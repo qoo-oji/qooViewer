@@ -180,7 +180,7 @@ struct FileBrowserNameEditingTests {
         let fixture = try await Fixture(label: "fb-name-dropped", files: ["a.txt"])
         fixture.state.requestRename(fixture.id("ghost.txt"))
         await fixture.state.settle()
-        #expect(fixture.state.renameRequest == nil)
+        #expect(fixture.state.requests.rename == nil)
     }
 
     // MARK: アイコン表示

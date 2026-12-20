@@ -1089,7 +1089,7 @@ struct SmartLibraryContent: View {
     /// 操作の結果の知らせ(「コレクションに登録」。ファイルブラウザの FileBrowserState.showToast と同じ見た目・長さ)。
     @State private var toast = ToastState()
     /// 出している「本の書き出し」のシート。
-    @State private var exportRequest: HomeBookExportRequest?
+    @State private var exportRequest: BookExportRequest?
     /// レイアウトの DB が変わった回数(本ごとの「切り取るときに残す位置」を読み直す契機。`cropAnchor(for:)`)。
     /// LayoutStore はこの種の変更で publish しない(CoverOverrideController.revision のコメント)ので、知らせを数える。
     @State private var layoutRevision = 0
@@ -1140,7 +1140,7 @@ struct SmartLibraryContent: View {
         .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
             layoutRevision &+= 1
         }
-        .homeBookExportSheet($exportRequest, allowsCoverSelection: !appState.isPrivateWindow)
+        .bookExportSheet($exportRequest, allowsCoverSelection: !appState.isPrivateWindow)
         // メニューバーの「Finder で表示」「ファイルブラウザで表示」(2026-09-23。選んでいる 1 冊。HomeMenuState.singleSmartBookTarget)。
         .onChange(of: home.menuRequest) { _, _ in
             handleBookMenuRequest()
@@ -1746,19 +1746,19 @@ struct SmartLibraryContent: View {
         }
     }
 
-    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(FileBrowserBookSheet.Export.make)。
+    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
     private func startExport(_ book: SmartBook, format: BookExportFormat) {
         guard exportRequest == nil else { return }
         withResolvedURL(for: book) { url in
             Task {
-                guard let export = await FileBrowserBookSheet.Export.make(
-                    url: url, bookID: book.id, isDirectory: book.kind == .folder, format: format, preferences: preferences,
+                guard let request = await BookExportRequest.make(
+                    book: BookExportRequest.unopenedBook(at: url, bookID: book.id), format: format, preferences: preferences,
                     bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
                     usesPageListCache: !appState.isPrivateWindow
                 ), exportRequest == nil else { return }
                 // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
-                appState.trackHomeBookExport(export.viewModel)
-                exportRequest = HomeBookExportRequest(export: export)
+                appState.trackHomeBookExport(request.viewModel)
+                exportRequest = request
             }
         }
     }

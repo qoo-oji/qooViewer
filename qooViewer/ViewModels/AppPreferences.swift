@@ -816,27 +816,32 @@ final class AppPreferences: ObservableObject {
     ///
     /// didSetからだけでなくinit()の最後からも呼ぶ(didSetは初期化中には走らないため)。
     /// 起動時の「OFFなら溜まっているぶんを消す」も、この起動時の1回が入口になっている。
+    private func applyThumbnailDiskCacheSettings() {
+        configureDiskCache(
+            isEnabled: thumbnailDiskCacheEnabled, limitMB: thumbnailDiskCacheLimitMB,
+            defaultMB: Self.defaultThumbnailDiskCacheLimitMB, range: Self.thumbnailDiskCacheLimitRangeMB
+        ) { await ThumbnailDiskCache.shared.configure(isEnabled: $0, maxTotalBytes: $1, generation: $2) }
+    }
+
+    /// 2 つのディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵)に共通の届け方。
     ///
     /// 呼び出しごとに世代番号を進めて渡す。独立した`Task`同士は到着順が保証されないので、
-    /// 受け手(ThumbnailDiskCache.configure)が古い世代を捨てられるようにするため。
-    private func applyThumbnailDiskCacheSettings() {
+    /// 受け手(DiskCacheBudget.configure)が古い世代を捨てられるようにするため。受け手はキャッシュごとに前の番号と比べるので、
+    /// 番号は 2 つのキャッシュで 1 つでよい。
+    private func configureDiskCache(
+        isEnabled: Bool, limitMB: Double, defaultMB: Double, range: ClosedRange<Double>,
+        _ configure: @escaping @Sendable (Bool, Int, UInt64) async -> Void
+    ) {
         // テスト用の保存先で作られたインスタンスは、実物のキャッシュ(共有のディレクトリ)に
         // 触らない。ここは設定OFFのときに溜まっているサムネイルを削除する入口でもあるため。
         guard sharesGlobalState else { return }
-        let isEnabled = thumbnailDiskCacheEnabled
-        let maxTotalBytes = Int(Self.clampedMegabytes(
-            thumbnailDiskCacheLimitMB, default: Self.defaultThumbnailDiskCacheLimitMB, range: Self.thumbnailDiskCacheLimitRangeMB
-        )) * 1024 * 1024
-        thumbnailDiskCacheConfigurationGeneration &+= 1
-        let generation = thumbnailDiskCacheConfigurationGeneration
-        Task {
-            await ThumbnailDiskCache.shared.configure(
-                isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation
-            )
-        }
+        let maxTotalBytes = Int(Self.clampedMegabytes(limitMB, default: defaultMB, range: range)) * 1024 * 1024
+        diskCacheConfigurationGeneration &+= 1
+        let generation = diskCacheConfigurationGeneration
+        Task { await configure(isEnabled, maxTotalBytes, generation) }
     }
-    /// applyThumbnailDiskCacheSettingsが進める世代番号(MainActor上でのみ触る)。
-    private var thumbnailDiskCacheConfigurationGeneration: UInt64 = 0
+    /// configureDiskCacheが進める世代番号(MainActor上でのみ触る)。
+    private var diskCacheConfigurationGeneration: UInt64 = 0
 
     /// ファイルブラウザの絵をディスクにも保存しておくか(FileBrowserThumbnailDiskCache、**既定はON**。改善要望7 段階 7a)。
     ///
@@ -861,21 +866,11 @@ final class AppPreferences: ObservableObject {
 
     /// applyThumbnailDiskCacheSettingsと同じ(起動時の1回と、変更のたびに世代番号付きで届ける)。
     private func applyFileBrowserThumbnailCacheSettings() {
-        guard sharesGlobalState else { return }
-        let isEnabled = fileBrowserThumbnailCacheEnabled
-        let maxTotalBytes = Int(Self.clampedMegabytes(
-            fileBrowserThumbnailCacheLimitMB, default: Self.defaultFileBrowserThumbnailCacheLimitMB,
-            range: Self.fileBrowserThumbnailCacheLimitRangeMB
-        )) * 1024 * 1024
-        fileBrowserThumbnailCacheConfigurationGeneration &+= 1
-        let generation = fileBrowserThumbnailCacheConfigurationGeneration
-        Task {
-            await FileBrowserThumbnailDiskCache.shared.configure(
-                isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation
-            )
-        }
+        configureDiskCache(
+            isEnabled: fileBrowserThumbnailCacheEnabled, limitMB: fileBrowserThumbnailCacheLimitMB,
+            defaultMB: Self.defaultFileBrowserThumbnailCacheLimitMB, range: Self.fileBrowserThumbnailCacheLimitRangeMB
+        ) { await FileBrowserThumbnailDiskCache.shared.configure(isEnabled: $0, maxTotalBytes: $1, generation: $2) }
     }
-    private var fileBrowserThumbnailCacheConfigurationGeneration: UInt64 = 0
 
     /// 起動時に、**見つからなくなった本をコレクションから外すか**を尋ねるかどうか
     /// (ユーザー要望 2026-09-10。既定OFF)。

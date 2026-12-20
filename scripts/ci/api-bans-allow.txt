@@ -28,7 +28,6 @@ COD-262 qooViewer/Views/Welcome/CollectionAutoFolderRow.swift 1
 COD-262 qooViewer/Views/Welcome/CollectionSidebar.swift 3
 COD-262 qooViewer/Views/Welcome/MarqueeSelection.swift 2
 COD-262 qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift 3
-COD-265 qooViewer/Views/ViewerView.swift 1
 COD-283 qooViewerTests/AppPreferencesTests.swift 1
 COD-283 qooViewerTests/KeyBindingStoreTests.swift 2
 COD-297 qooViewer/ViewModels/FileBrowserOperations.swift 1

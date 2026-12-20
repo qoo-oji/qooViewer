@@ -11,16 +11,16 @@ extension LibraryImportExportService {
     /// 同種の処理と同じ理由)。返るのは在ると確かめた場所だけなので、ここで本自体を読み込み直す(BookLoader)必要は無い。
     ///
     /// 存在の確かめと識別子の取得は、まとめて `FileSystem` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで解いていた)。
-    static func exportLayouts(layoutStore: LayoutStore) async -> ([ExportedBookLayoutEntry], [String]) {
+    static func exportLayouts(stores: Stores) async -> ([ExportedBookLayoutEntry], [String]) {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookLayoutEntry] = []
         var probes: [(bookmarkData: Data?, bookID: String, volumeUUID: String?, needsIdentifier: Bool)] = []
         // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-        let anchors = layoutStore.records.anchorsNow(for: Array(layoutStore.layoutBookIDs))
-        for bookID in layoutStore.layoutBookIDs {
-            let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-            let overrides = layoutStore.pageOverrides(forBookID: bookID)
-            let rotations = layoutStore.pageRotations(forBookID: bookID)
+        let anchors = stores.layouts.records.anchorsNow(for: Array(stores.layouts.layoutBookIDs))
+        for bookID in stores.layouts.layoutBookIDs {
+            let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
+            let overrides = stores.layouts.pageOverrides(forBookID: bookID)
+            let rotations = stores.layouts.pageRotations(forBookID: bookID)
             guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
 
             let fileNodeIdentifier = anchors[bookID]?.fileNodeIdentifier
@@ -73,7 +73,7 @@ extension LibraryImportExportService {
                 entries[index].inodeNumber = identifier.inodeNumber
                 entries[index].volumeDeviceNumber = identifier.volumeDeviceNumber
                 entries[index].volumeUUID = identifier.volumeUUID
-                layoutStore.records.backfill(bookID, identifier: identifier, recording: .kept)  // 行のある本の記録を補うだけ
+                stores.layouts.records.backfill(bookID, identifier: identifier, recording: .kept)  // 行のある本の記録を補うだけ
             }
             if !result.found {
                 skipped.append(bookID)
@@ -84,13 +84,13 @@ extension LibraryImportExportService {
 
     static func applyLayouts(
         _ layouts: [ExportedBookLayoutEntry], policy: ImportPolicy,
-        layoutStore: LayoutStore, bookmarkStore: BookmarkStore,
+        stores: Stores,
         cachesPageList: Bool, summary: inout ImportSummary
     ) async {
         for entry in layouts {
             guard let book = await loadBook(
                 bookID: entry.bookID, fileNodeIdentifier: entry.fileNodeIdentifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                stores: stores,
                 cachesPageList: cachesPageList, makesBookmark: true
             ) else {
                 summary.layoutsSkippedBookIDs.append(entry.bookID)
@@ -109,13 +109,13 @@ extension LibraryImportExportService {
             // 差し替え検知(2.5節)の指紋を正しく記録するため、必ず実ファイルを読み込んだ
             // MangaBook(book)を使う(ページを持たないスタブでは指紋が不正確になり、次に
             // この本を開いたときに誤って「差し替えられた」と判定されてしまう)。
-            let existingSettings = layoutStore.bookLayoutSettings(forBookID: bookID)
+            let existingSettings = stores.layouts.bookLayoutSettings(forBookID: bookID)
             // 手元のブックマークのうち鍵を持たない古い行(1.36 以前)の番号は、取り込む前の並びの従来順で数えたもの。並びを
             // 書き換える前に、その従来順の鍵を控えておく(下の振り直し。鍵を持つ行しか無ければ作らない ―― 並べ直しが要るので)。
-            let legacyKeysBeforeImport: [String] = bookmarkStore.bookmarks(forBookID: bookID).contains { $0.pageKey == nil }
+            let legacyKeysBeforeImport: [String] = stores.bookmarks.bookmarks(forBookID: bookID).contains { $0.pageKey == nil }
                 ? EffectivePageOrder.legacyOrderedPageKeys(
                     for: book, pageOrderOverride: existingSettings?.pageOrderOverride,
-                    excludedKeys: Set(layoutStore.pageOverrides(forBookID: bookID)
+                    excludedKeys: Set(stores.layouts.pageOverrides(forBookID: bookID)
                         .filter { $0.state == .excluded }.map(\.pageKey))
                 )
                 : []
@@ -123,7 +123,7 @@ extension LibraryImportExportService {
             if policy == .overwrite {
                 // 行ごとは消さない ―― JSONに無いコレクション表紙・カバー画像などが同居している
                 // (LayoutStore.discardPageLayoutのコメント参照)。
-                layoutStore.discardPageLayout(forBookID: bookID)
+                stores.layouts.discardPageLayout(forBookID: bookID)
             }
 
             // マージ時、本全体の設定(読み方向・見開き強制・ページ順)は「まだ何も設定されて
@@ -156,7 +156,7 @@ extension LibraryImportExportService {
             var pageChanges: [String: PageLayoutState] = [:]
             if let pages = layout.pages {
                 let existingKeys = policy == .merge
-                    ? Set(layoutStore.pageOverrides(forBookID: bookID).map(\.pageKey))
+                    ? Set(stores.layouts.pageOverrides(forBookID: bookID).map(\.pageKey))
                     : []
                 for (exportedKey, pageState) in pages {
                     let pageKey = relocatedKey(exportedKey)
@@ -169,7 +169,7 @@ extension LibraryImportExportService {
             // ページごとの画像の向き(2026-11-23)。マージ時は、手元に記録のあるページを上書きしない(ページ単位の設定と同じ)。
             var rotationChanges: [String: Int] = [:]
             if let rotations = layout.rotations {
-                let existingKeys = policy == .merge ? Set(layoutStore.pageRotations(forBookID: bookID).keys) : []
+                let existingKeys = policy == .merge ? Set(stores.layouts.pageRotations(forBookID: bookID).keys) : []
                 for (exportedKey, rotation) in rotations {
                     let pageKey = relocatedKey(exportedKey)
                     if policy == .merge, existingKeys.contains(pageKey) { continue }
@@ -177,7 +177,7 @@ extension LibraryImportExportService {
                 }
             }
 
-            layoutStore.applyImportedLayout(
+            stores.layouts.applyImportedLayout(
                 for: book,
                 readingDirection: readingDirection,
                 forcedDisplayMode: forcedDisplayMode,
@@ -190,12 +190,12 @@ extension LibraryImportExportService {
             // docs/07「ページの鍵」。2026-10-04 のレビューの R2-7: 以前は振り直さず、次に本を開くまで、ブックマーク一覧の番号・
             // 一括リネームの連番・「次のブックマーク」が古い並びのページを見た)。JSON のブックマークはこの後 `applyBookmarks` が
             // 取り込んだ後の並びで数えて足す。
-            let importedSettings = layoutStore.bookLayoutSettings(forBookID: bookID)
+            let importedSettings = stores.layouts.bookLayoutSettings(forBookID: bookID)
             let currentOrderedKeys = EffectivePageOrder.pageKeys(
                 for: book, pageOrderOverride: importedSettings?.pageOrderOverride,
-                excludedKeys: Set(layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey))
+                excludedKeys: Set(stores.layouts.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey))
             )
-            bookmarkStore.renumberBookmarks(forBookID: bookID, currentOrderedKeys: currentOrderedKeys) {
+            stores.bookmarks.renumberBookmarks(forBookID: bookID, currentOrderedKeys: currentOrderedKeys) {
                 legacyKeysBeforeImport
             }
             summary.layoutsImportedBooks += 1

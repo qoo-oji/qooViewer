@@ -95,7 +95,7 @@ struct CollectionDetailView: View {
     /// コレクションの設定のポップオーバー(LibraryPaneControls.isShowingSettingsのコメント)。
     @State private var isShowingSettings = false
     /// 出している「本の書き出し」のシート(2026-09-23)。
-    @State private var exportRequest: HomeBookExportRequest?
+    @State private var exportRequest: BookExportRequest?
     /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
     /// 頭文字で選ぶ(type-select)の入力の控え。
@@ -534,7 +534,7 @@ struct CollectionDetailView: View {
         // 右クリックの「本の書き出し」(2026-09-23)。ほかのシートとは別の階層に付ける ―― 同じビューに2つの.sheetを重ねると、
         // 片方しか出ないことがある(SwiftUIの既知の癖)。
         .background {
-            Color.clear.homeBookExportSheet($exportRequest, allowsCoverSelection: allowsEditing)
+            Color.clear.bookExportSheet($exportRequest, allowsCoverSelection: allowsEditing)
         }
         // 同期の見つからない本・フォルダの一覧(帯の「確認…」)。書き出しのシートとも別の階層に付ける(上と同じ理由)。
         .background {
@@ -743,7 +743,7 @@ struct CollectionDetailView: View {
         }
     }
 
-    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(FileBrowserBookSheet.Export.make)。
+    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
     /// 本はブックマークから解決した URL で渡す(書き出しがスコープを開けて読む。BookExportViewModel.exportOne)。
     private func startExport(_ itemID: UUID, format: BookExportFormat) {
         guard exportRequest == nil, let item = collectionStore.item(withID: itemID) else { return }
@@ -756,16 +756,14 @@ struct CollectionDetailView: View {
     }
 
     private func startExport(url: URL, bookID: String, format: BookExportFormat) {
-        let name = url.lastPathComponent
         Task {
-            guard let export = await FileBrowserBookSheet.Export.make(
-                url: url, bookID: bookID, isDirectory: !(isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)),
-                format: format, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+            guard let request = await BookExportRequest.make(
+                book: BookExportRequest.unopenedBook(at: url, bookID: bookID), format: format, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
                 metadataStore: metadataStore, collectionStore: collectionStore, usesPageListCache: allowsEditing
             ), exportRequest == nil else { return }
             // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
-            appState.trackHomeBookExport(export.viewModel)
-            exportRequest = HomeBookExportRequest(export: export)
+            appState.trackHomeBookExport(request.viewModel)
+            exportRequest = request
         }
     }
 

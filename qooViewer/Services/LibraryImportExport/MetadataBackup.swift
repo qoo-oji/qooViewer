@@ -8,10 +8,10 @@ extension LibraryImportExportService {
     /// 他のカテゴリと違い「ファイルが見つからなかった本」を集めていない(ExportResultへも
     /// 積まない)。メタデータは本の中身に一切依存しない情報で、書き出すために実ファイルを
     /// 開く必要が無く、ファイルが今そこにあるかどうかは書き出せるかどうかに影響しないため。
-    static func exportMetadata(metadataStore: BookMetadataStore) -> [ExportedBookMetadataEntry] {
-        let rows = metadataStore.allMetadata()
+    static func exportMetadata(stores: Stores) -> [ExportedBookMetadataEntry] {
+        let rows = stores.metadata.allMetadata()
         // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで(読書位置・ブックマーク・レイアウトと同じ)。
-        let anchors = metadataStore.records.anchorsNow(for: rows.map(\.bookID))
+        let anchors = stores.metadata.records.anchorsNow(for: rows.map(\.bookID))
         return rows
             .map { ExportedBookMetadataEntry($0, identifier: anchors[$0.bookID]?.fileNodeIdentifier) }
             // 出力の並びを安定させる(allMetadata()は辞書の値のため順不同)。同じ内容の
@@ -36,8 +36,7 @@ extension LibraryImportExportService {
     /// メタデータの編集ウインドウの一括の操作と同じ)。
     static func applyMetadata(
         _ entries: [ExportedBookMetadataEntry], policy: ImportPolicy,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
-        metadataStore: BookMetadataStore, summary: inout ImportSummary
+        stores: Stores, summary: inout ImportSummary
     ) async {
         // 1件ずつupsertせず、まとめてupsertAllへ渡す。1件ごとにsave()と変更通知が出ると、
         // 通知を購読しているウインドウのreload()が件数ぶん走り、件数の二乗に比例した
@@ -49,7 +48,7 @@ extension LibraryImportExportService {
         // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め
         // (書き込みはループの後の upsertAll だけなので、識別子の索引を作って使う)、解決はまとめて FileSystem の上で(`locateAll`)。
         let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
+            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: stores.layouts.records
         ), identifies: false)
         // 手がかりを後から作る本(bookID → 見つかった場所)。
         var locatorTargets: [String: URL] = [:]
@@ -65,7 +64,7 @@ extension LibraryImportExportService {
             // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
             // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
             // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
-            if policy == .merge, let existing = metadataStore.metadata(forBookID: bookID), !existing.isParsedOnly { continue }
+            if policy == .merge, let existing = stores.metadata.metadata(forBookID: bookID), !existing.isParsedOnly { continue }
             // 書き出した版の欄の版のまま入れる。版の無い以前のファイル(formatVersion 4 以前・qooMeta の書き出し)の行は、
             // qooMeta の欄が無ければ以前の版の欄の登録として入れる(空の欄を埋めるかを尋ねる。importedFieldsVersion)。
             batch.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
@@ -76,12 +75,12 @@ extension LibraryImportExportService {
         }
         // 「足す」は、照合の間(メインを譲っている間)に利用者が手を入れた行を変えない ―― 書く直前に確かめ直す(コードレビュー)。
         if policy == .merge {
-            batch.removeAll { metadataStore.metadata(forBookID: $0.bookID).map { !$0.isParsedOnly } ?? false }
+            batch.removeAll { stores.metadata.metadata(forBookID: $0.bookID).map { !$0.isParsedOnly } ?? false }
         }
         // ファイルの書誌を取り込み済みの印(行の値とは別に持つので、書いた後で立てる)は、区切りごとに立てる ―― 最後にまとめて立てると、
         // 区切りの間にその本を開いたとき、ファイルの書誌を取り込み直してしまう(コードレビュー)。
-        summary.metadataImportedBooks += await metadataStore.upsertAllInBatches(batch) { written in
-            metadataStore.markSourceMetadataImported(Set(written.map(\.bookID)).intersection(sourceImported))
+        summary.metadataImportedBooks += await stores.metadata.upsertAllInBatches(batch) { written in
+            stores.metadata.markSourceMetadataImported(Set(written.map(\.bookID)).intersection(sourceImported))
         }
         // 手がかりはファイルに触るので FileSystem の上でまとめて作る(上の型コメント)。書いた行のうち、まだ無いものにだけ入る。
         let written = Set(batch.map(\.bookID))
@@ -90,7 +89,7 @@ extension LibraryImportExportService {
             let locators = await FileSystem.run(urgency: .soon) { access in
                 targets.mapValues { BookMetadataStore.makeLocator(for: $0, access: access) }
             }
-            metadataStore.fillLocators(locators)
+            stores.metadata.fillLocators(locators)
         }
 
     }

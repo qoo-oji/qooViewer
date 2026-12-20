@@ -327,7 +327,7 @@ struct FileBrowserStateTests {
         await state.settle()
         #expect(FileBrowserState.id(of: state.currentFolder) == fixture.id(fixture.root))
         #expect(state.selection == [fixture.id(fixture.aFolder)])
-        #expect(state.scrollRequest?.id == fixture.id(fixture.aFolder))
+        #expect(state.requests.scroll?.id == fixture.id(fixture.aFolder))
 
         state.goBack()
         await state.settle()
@@ -375,37 +375,37 @@ struct FileBrowserStateTests {
         state.navigate(to: fixture.aFolder)
         await state.settle()
         // 入った先へは位置を戻さない。
-        #expect(state.scrollRestoreRequest == nil)
+        #expect(state.requests.scrollRestore == nil)
 
         list.origin = CGPoint(x: 0, y: 40)
         state.goBack()
         await state.settle()
-        let back = try #require(state.scrollRestoreRequest)
+        let back = try #require(state.requests.scrollRestore)
         #expect(back.origin == CGPoint(x: 0, y: 300))
         #expect(back.mode == .list)
-        #expect(state.scrollRequest?.id == fixture.id(fixture.aFolder))
-        #expect(state.scrollRequest?.placement == .centeredIfHidden)
+        #expect(state.requests.scroll?.id == fixture.id(fixture.aFolder))
+        #expect(state.requests.scroll?.placement == .centeredIfHidden)
 
         // 進む: a-folder を離れたときの位置へ。
         list.origin = CGPoint(x: 0, y: 500)
         state.goForward()
         await state.settle()
-        let forward = try #require(state.scrollRestoreRequest)
-        #expect(forward.serial != back.serial)
+        let forward = try #require(state.requests.scrollRestore)
+        #expect(forward != back)
         #expect(forward.origin == CGPoint(x: 0, y: 40))
 
         // 上へ: 戻るの直前が上の場所(root、離れたときの位置は 500)なら、その位置へ。
         state.goUp()
         await state.settle()
-        let up = try #require(state.scrollRestoreRequest)
-        #expect(up.serial != forward.serial)
+        let up = try #require(state.requests.scrollRestore)
+        #expect(up != forward)
         #expect(up.origin == CGPoint(x: 0, y: 500))
-        #expect(state.scrollRequest?.placement == .centeredIfHidden)
+        #expect(state.requests.scroll?.placement == .centeredIfHidden)
 
         // 別の場所へ入っただけでは出さない。
         state.navigate(to: fixture.bFolder)
         await state.settle()
-        #expect(state.scrollRestoreRequest?.serial == up.serial)
+        #expect(state.requests.scrollRestore == up)
     }
 
     @Test("絞り込み中に離れた場所・一覧が答えない場所へ戻っても位置は戻さない(元いたフォルダを中央へ寄せるだけ)")
@@ -422,8 +422,8 @@ struct FileBrowserStateTests {
         await state.settle()
         state.goBack()
         await state.settle()
-        #expect(state.scrollRestoreRequest == nil)
-        #expect(state.scrollRequest?.placement == .centeredIfHidden)
+        #expect(state.requests.scrollRestore == nil)
+        #expect(state.requests.scroll?.placement == .centeredIfHidden)
 
         // 絞り込み中に離れた(戻ると絞り込みは解けるので、絞った一覧の位置は別の所を指す)。
         state.listScrollReporter = list
@@ -433,7 +433,7 @@ struct FileBrowserStateTests {
         await state.settle()
         state.goBack()
         await state.settle()
-        #expect(state.scrollRestoreRequest == nil)
+        #expect(state.requests.scrollRestore == nil)
         #expect(state.selection == [fixture.id(fixture.aFolder)])
     }
 
@@ -460,9 +460,9 @@ struct FileBrowserStateTests {
         state.goForward()
         await state.settle()
         #expect(state.selection == [innerID])
-        #expect(state.scrollRequest?.id == innerID)
-        #expect(state.scrollRequest?.placement == .centeredIfHidden)
-        #expect(state.scrollRestoreRequest?.origin == CGPoint(x: 0, y: 120))
+        #expect(state.requests.scroll?.id == innerID)
+        #expect(state.requests.scroll?.placement == .centeredIfHidden)
+        #expect(state.requests.scrollRestore?.origin == CGPoint(x: 0, y: 120))
 
         // 親でない場所への戻る(a-folder → b-folder → 戻る)も選び直す。
         state.navigate(to: fixture.bFolder)
@@ -476,12 +476,12 @@ struct FileBrowserStateTests {
         state.navigate(to: fixture.bFolder)
         await state.settle()
         try FileManager.default.removeItem(at: fixture.inner)
-        let serial = state.scrollRequest?.serial
+        let request = state.requests.scroll
         state.goBack()
         await state.settle()
         #expect(state.selection.isEmpty)
-        #expect(state.scrollRequest?.serial == serial)
-        #expect(state.scrollRestoreRequest?.origin == CGPoint(x: 0, y: 120))
+        #expect(state.requests.scroll == request)
+        #expect(state.requests.scrollRestore?.origin == CGPoint(x: 0, y: 120))
     }
 
     @Test("離れた後に並べ替え・隠しファイル・表示形式を変えたら、戻っても進んでも位置は戻さない(同じ座標が別の項目を指す)")
@@ -499,12 +499,12 @@ struct FileBrowserStateTests {
             await state.settle()
             change()
             await state.settle()
-            let before = state.scrollRestoreRequest?.serial
+            let before = state.requests.scrollRestore
             state.goBack()
             await state.settle()
-            #expect((state.scrollRestoreRequest?.serial != before) == restoring)
+            #expect((state.requests.scrollRestore != before) == restoring)
             #expect(state.selection == [fixture.id(fixture.aFolder)])
-            #expect(state.scrollRequest?.placement == .centeredIfHidden)
+            #expect(state.requests.scroll?.placement == .centeredIfHidden)
         }
 
         state.navigate(to: fixture.root)
@@ -524,10 +524,10 @@ struct FileBrowserStateTests {
         await state.settle()
         state.sortKey = .name
         await state.settle()
-        let before = state.scrollRestoreRequest?.serial
+        let before = state.requests.scrollRestore
         state.goForward()
         await state.settle()
-        #expect(state.scrollRestoreRequest?.serial == before)
+        #expect(state.requests.scrollRestore == before)
     }
 
     @Test("戻るの読み込み中に選ぶ依頼(ペーストの後)が来ても、元いたフォルダを見せる依頼が先に使われるなら位置は戻す")
@@ -548,9 +548,9 @@ struct FileBrowserStateTests {
         // 読み込みの最中に、別のフォルダで済んだ操作が選ぶ依頼を置く(FileBrowserOperations の `reload(selecting:)`)。
         state.reload(selecting: [fixture.id(fixture.inner)])
         await state.settle()
-        #expect(state.scrollRestoreRequest?.origin == CGPoint(x: 0, y: 300))
+        #expect(state.requests.scrollRestore?.origin == CGPoint(x: 0, y: 300))
         #expect(state.selection == [fixture.id(fixture.aFolder)])
-        #expect(state.scrollRequest?.id == fixture.id(fixture.aFolder))
+        #expect(state.requests.scroll?.id == fixture.id(fixture.aFolder))
     }
 
     @Test("新しく移動すると、進むの履歴は捨てる")
@@ -657,7 +657,7 @@ struct FileBrowserStateTests {
         await state.settle()
         #expect(FileBrowserState.id(of: state.currentFolder) == fixture.id(fixture.root))
         #expect(state.selection == [fixture.id(target)])
-        #expect(state.scrollRequest?.id == fixture.id(target))
+        #expect(state.requests.scroll?.id == fixture.id(target))
         #expect(state.canGoBack)
     }
 
@@ -737,7 +737,7 @@ struct FileBrowserStateTests {
         #expect(state.selection == [ids[3]])
         state.moveSelection(.up, columns: 2)
         #expect(state.selection == [ids[1]])
-        #expect(state.scrollRequest?.id == ids[1])
+        #expect(state.requests.scroll?.id == ids[1])
 
         // クリックで選んだ項目(アイコン表示が起点を置く)から動く。
         state.selection = [ids[0], ids[3]]
@@ -778,22 +778,22 @@ struct FileBrowserStateTests {
         let ids = state.entries.map(\.id)
 
         state.requestRename(ids[0])
-        let first = try #require(state.renameRequest)
+        let first = try #require(state.requests.rename)
         state.requestRename(ids[1])
         // 古い依頼を済ませても、新しい依頼は下ろさない。
         state.finishRenameRequest(first)
         // 待ち: 周回(メインの順番で決まる。時間では決まらない)
         for _ in 0..<5 { await Task.yield() }
-        #expect(state.renameRequest?.id == ids[1])
+        #expect(state.requests.rename?.id == ids[1])
 
-        let second = try #require(state.renameRequest)
+        let second = try #require(state.requests.rename)
         state.finishRenameRequest(second)
-        _ = await eventuallyHere { state.renameRequest == nil }
-        #expect(state.renameRequest == nil)
+        _ = await eventuallyHere { state.requests.rename == nil }
+        #expect(state.requests.rename == nil)
 
         state.requestRename(ids[0])
         state.navigate(to: fixture.aFolder)
-        #expect(state.renameRequest == nil)
+        #expect(state.requests.rename == nil)
         await state.settle()
     }
 
@@ -812,7 +812,7 @@ struct FileBrowserStateTests {
         // 同じ文字の連打は次の同じ頭文字へ(大小文字は区別しない)。
         #expect(state.typeSelect("b", now: origin + 0.3))
         #expect(state.selection == [ids[2]])
-        #expect(state.scrollRequest?.id == ids[2])
+        #expect(state.requests.scroll?.id == ids[2])
         // 1秒空いたので "c" から打ち直し。
         #expect(state.typeSelect("c", now: origin + 1.5))
         #expect(state.selection == [ids[3]])
@@ -1011,19 +1011,21 @@ struct FileBrowserStateTests {
         let preferences = fixture.preferences
         let state = fixture.state
         preferences.fileBrowserReadOnly = false
-        let start = state.nameEditingCancelSerial
+        var last = state.requests.nameEditingCancelSerial
 
         preferences.fileBrowserReadOnly = true
-        #expect(state.nameEditingCancelSerial == start + 1)
+        #expect(state.requests.nameEditingCancelSerial > last)
+        last = state.requests.nameEditingCancelSerial
         // 変えられるようになる向きでは頼まない。
         preferences.fileBrowserReadOnly = false
-        #expect(state.nameEditingCancelSerial == start + 1)
+        #expect(state.requests.nameEditingCancelSerial == last)
         // ファイルブラウザ機能を OFF にしたときも同じ(FileBrowserOperations.isReadOnly と同じ条件)。
         preferences.fileBrowserFeatureEnabled = false
-        #expect(state.nameEditingCancelSerial == start + 2)
+        #expect(state.requests.nameEditingCancelSerial > last)
+        last = state.requests.nameEditingCancelSerial
         // すでに変えられない間の切り替えでは頼まない。
         preferences.fileBrowserReadOnly = true
-        #expect(state.nameEditingCancelSerial == start + 2)
+        #expect(state.requests.nameEditingCancelSerial == last)
     }
 
     /// Tab でのペインの行き来(2026-09-30、ユーザー要望。docs/15「Tab でのペインの行き来」)。焦点を動かすのは AppKit の一覧なので、
@@ -1034,24 +1036,24 @@ struct FileBrowserStateTests {
         let state = fixture.state
         state.navigate(to: fixture.root)
         await state.settle()
-        #expect(state.focusRequest == nil)
+        #expect(state.requests.focus == nil)
 
         state.requestFocus(.content)
-        let first = try #require(state.focusRequest)
+        let first = try #require(state.requests.focus)
         #expect(first.pane == .content)
         #expect(state.selection == [fixture.id(fixture.aFolder)], "先頭の項目(フォルダを上にした名前順)を選ぶ")
 
         // 選ばれていれば触らない。頼みは毎回新しい値になる(同じキーを続けて押しても一覧が拾える)。
         state.selection = [fixture.id(fixture.bFolder)]
         state.requestFocus(.content)
-        let second = try #require(state.focusRequest)
+        let second = try #require(state.requests.focus)
         #expect(second != first && second.pane == .content)
         #expect(state.selection == [fixture.id(fixture.bFolder)])
 
         // ツリーへ移すときは右ペインの選択に触らない。
         state.selection = []
         state.requestFocus(.tree)
-        #expect(state.focusRequest?.pane == .tree)
+        #expect(state.requests.focus?.pane == .tree)
         #expect(state.selection.isEmpty)
     }
 

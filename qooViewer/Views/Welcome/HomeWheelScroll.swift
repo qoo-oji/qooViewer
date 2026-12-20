@@ -328,7 +328,7 @@ extension HomeWheelScrollView {
 
 extension NSScrollView {
     /// 中身の座標の `rect` が縦に見えきっていれば何もせず、見えていなければその中央が見える範囲の縦の中央に来るよう動かす
-    /// (`FileBrowserState.ScrollPlacement.centeredIfHidden`)。見える範囲は、クリップビューの上下の余白(リスト表示の見出し)を除いた所。
+    /// (`FileBrowserRequests.ScrollPlacement.centeredIfHidden`)。見える範囲は、クリップビューの上下の余白(リスト表示の見出し)を除いた所。
     /// 上下反転の中身(NSTableView・NSCollectionView)だけを扱う。
     func scrollToCenterVerticallyIfHidden(_ rect: NSRect) {
         guard let documentView, documentView.isFlipped else { return }

@@ -116,13 +116,13 @@ extension LibraryImportExportService {
     ///   ブックマークの書き出し・取り込みでは作らない)。
     static func loadBook(
         bookID: String, fileNodeIdentifier: FileNodeIdentifier?,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
+        stores: Stores,
         cachesPageList: Bool, makesBookmark: Bool
     ) async -> MangaBook? {
         // StackNest の参照ファイルの本は、保存データの書き出しでも読み込みでも本を読み込まない(読み込みは StackNest へ問い合わせる。
         // 読み込みでは `apply` が先に外している ―― removingStackNestBooks)。
         guard !isStackNestReferenceFile(bookID) else { return nil }
-        let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: layoutStore.records)
+        let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: stores.layouts.records)
         guard let url = await FileSystem.run(urgency: .soon, { access in locate(hints, identifies: false, access: access)?.url }) else { return nil }
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }

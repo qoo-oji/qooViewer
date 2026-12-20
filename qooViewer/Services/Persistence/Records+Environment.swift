@@ -7,8 +7,7 @@ extension EnvironmentValues {
 }
 
 extension Records {
-    /// 必ず入っている前提で取り出す。入れ忘れは落とす(既定の空のコンテキストが黙って 0 件を返した前例 ―― LibraryExportWindow の
-    /// `backupStores` の assert と同じ考え方)。
+    /// 必ず入っている前提で取り出す。入れ忘れは落とす(既定の空のコンテキストが黙って 0 件を返した前例がある)。
     static func required(_ records: Records?, _ caller: StaticString = #fileID) -> Records {
         guard let records else { fatalError("\\.records が入っていない(\(caller)。QooViewerApp のシーンの注入)") }
         return records

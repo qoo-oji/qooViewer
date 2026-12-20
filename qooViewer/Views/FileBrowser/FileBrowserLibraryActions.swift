@@ -354,7 +354,7 @@ extension FileBrowserActions {
         }
     }
 
-    /// 「本の書き出し」▸ 形式。保存先の決め方はビューアの右クリックと同じ(ViewerView.startOpenBookExport):
+    /// 「本の書き出し」▸ 形式。保存先の決め方はビューアの右クリックと同じ(BookExportRequest.make):
     /// 環境設定「レイアウト」で決めてあれば何も尋ねず、決めていなければ先にフォルダを選んでもらう。
     ///
     /// ビューアと違って「書き出したあとの動作」「保存データ・履歴の削除」はしない ―― どちらも読んでいる本の続きを決める設定で、
@@ -362,23 +362,23 @@ extension FileBrowserActions {
     func exportBook(_ entries: [FileBrowserEntry], format: BookExportFormat) {
         guard canUseAsSingleBook(entries), let entry = entries.first.map(effective), state?.bookSheet == nil else { return }
         resolveBook(entry) { [weak self] url in
-            self?.presentExport(of: url, isDirectory: entry.isDirectory, format: format)
+            self?.presentExport(of: url, format: format)
         }
     }
 
-    private func presentExport(of url: URL, isDirectory: Bool, format: BookExportFormat) {
+    private func presentExport(of url: URL, format: BookExportFormat) {
         guard let state, state.bookSheet == nil, let preferences, let bookmarkStore, let layoutStore, let metadataStore
         else { return }
         let usesPageListCache = allowsSaving
         Task { @MainActor [weak state] in
-            guard let export = await FileBrowserBookSheet.Export.make(
-                url: url, bookID: url.path, isDirectory: isDirectory, format: format, preferences: preferences,
+            guard let request = await BookExportRequest.make(
+                book: BookExportRequest.unopenedBook(at: url, bookID: url.path), format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
                 usesPageListCache: usesPageListCache
             ) else { return }
             // フォルダを選んでいる間(シート)に別の頼みが入っていれば、そちらを残す。
             guard let state, state.bookSheet == nil else { return }
-            state.bookSheet = FileBrowserBookSheet(kind: .export(export))
+            state.bookSheet = request
         }
     }
 

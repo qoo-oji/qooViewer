@@ -145,45 +145,18 @@ struct FileBrowserPane: View {
             if appState.fileBrowserActions === actions { appState.fileBrowserActions = nil }
         }
         // メニューバーの「検索」(⌘F。2026-09-15)。行の中央の検索欄へ焦点を入れる。
-        .onChange(of: state.searchFocusRequest) { _, _ in
+        .onChange(of: state.requests.searchFocusSerial) { _, _ in
             isSearchFocused = true
         }
         .sheet(isPresented: $state.isShowingGoToFolder) {
             FileBrowserGoToFolderSheet(state: state)
         }
         // 右クリックの「本の書き出し」(段階 8。「メタデータの編集…」はシートをやめてインスペクタで直す。2026-09-30)。
-        .sheet(item: $state.bookSheet) { sheet in
-            bookSheet(sheet)
-        }
-    }
-
-    @ViewBuilder
-    private func bookSheet(_ sheet: FileBrowserBookSheet) -> some View {
-        switch sheet.kind {
-        case .export(let export):
-            OpenBookExportSheet(
-                viewModel: export.viewModel,
-                format: export.format,
-                book: export.book,
-                // 画面の状態が無い(本を開いていない)。DBに無い項目は3つの書き出しウインドウと同じく既定値。
-                displayState: nil,
-                initialDestination: export.destination,
-                asksBeforeExporting: export.asksBeforeExporting,
-                // カバーの指定はDBに残るので、シークレットウインドウでは選ばせない(ビューアの右クリックと同じ)。
-                allowsCoverSelection: !appState.isPrivateWindow
-            ) { [weak state] _ in
-                state?.bookSheet = nil
-            }
-            // シートが畳まれたら(本を開いてホームが外れた・ファイルブラウザの機能を切った)書き出しも止め、シートの印も下ろす
-            // (2026-10-05 の監査 A5-1。ホームの 2 つのシートの TW-6 と同じ ―― こちらだけ漏れていた)。印は窓ごとの
-            // FileBrowserState にあってホームが外れても残るので、残すと戻ったときにシートが出直し、何も尋ねない設定では同じ
-            // ViewModel で 2 本目の書き出しが始まった。止めないと、同名の確認を待つ書き出しは誰にも答えられないまま残り、
-            // 終了のたびに「作業の途中」と尋ねた。書き終えて閉じたときに呼んでも何もしない。
-            .onDisappear { [weak state] in
-                sheet.cancelExport()
-                if state?.bookSheet?.id == sheet.id { state?.bookSheet = nil }
-            }
-        }
+        // Binding は state を弱く掴む(シートの閉包がウインドウより長く残っても、FileBrowserState を生かさない)。
+        .bookExportSheet(
+            Binding(get: { [weak state] in state?.bookSheet }, set: { [weak state] in state?.bookSheet = $0 }),
+            allowsCoverSelection: !appState.isPrivateWindow
+        )
     }
 
     private func connectActions() {

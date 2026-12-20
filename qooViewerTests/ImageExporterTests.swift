@@ -280,7 +280,7 @@ struct ImageExporterTests {
         let temporary = try TemporaryDirectory("image-export")
         let source = PageImageFactory.data(number: 7, wide: false, fileExtension: "png")
         let url = temporary.file("out.png")
-        try await ImageExporter.writeSinglePage(data: source, to: url, placingWith: FileItems())
+        try await ImageExporter.write(source, to: url, placingWith: FileItems())
         #expect(try Data(contentsOf: url) == source)
         // 書き上げた一時の項目は残らない(窓口の一時の場所で書いてから置く ―― 表 2 の 14)。
         #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.url.path) == ["out.png"])
@@ -292,10 +292,10 @@ struct ImageExporterTests {
         // 存在しない中間フォルダ ―― 置けない。
         let url = temporary.file("no-such-directory/out.png")
         await #expect(throws: ImageExporter.ExportError.self) {
-            try await ImageExporter.writeSinglePage(data: Data([1, 2, 3]), to: url, placingWith: FileItems())
+            try await ImageExporter.write(Data([1, 2, 3]), to: url, placingWith: FileItems())
         }
         await #expect(throws: ImageExporter.ExportError.self) {
-            try await ImageExporter.writeCombinedImage(data: Data([1, 2, 3]), to: url, placingWith: FileItems())
+            try await ImageExporter.write(Data([1, 2, 3]), to: url, placingWith: FileItems())
         }
     }
 }

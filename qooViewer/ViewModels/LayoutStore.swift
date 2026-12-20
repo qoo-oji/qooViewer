@@ -322,30 +322,27 @@ final class LayoutStore: ObservableObject {
         )
     }
 
-    func setReadingDirectionOverride(for book: MangaBook, _ direction: ReadingDirection?, recording: Recording) {
+    /// 利用者が変えた本の設定を 1 つ書き、更新日を進めて知らせる。
+    private func changeSettings(for book: MangaBook, recording: Recording, _ change: (inout BookLayoutRow) -> Void) {
         updateSettings(for: book, recording: recording) {
-            $0.readingDirectionOverride = direction
+            change(&$0)
             $0.updatedAt = Date()
         }
         notifyChanged(bookID: book.id, recording: recording)
     }
 
+    func setReadingDirectionOverride(for book: MangaBook, _ direction: ReadingDirection?, recording: Recording) {
+        changeSettings(for: book, recording: recording) { $0.readingDirectionOverride = direction }
+    }
+
     func setForcedDisplayMode(for book: MangaBook, _ mode: DisplayMode?, recording: Recording) {
-        updateSettings(for: book, recording: recording) {
-            $0.forcedDisplayMode = mode
-            $0.updatedAt = Date()
-        }
-        notifyChanged(bookID: book.id, recording: recording)
+        changeSettings(for: book, recording: recording) { $0.forcedDisplayMode = mode }
     }
 
     /// ユーザー要望: 古いスキャン本(紙の黄ばみ等)を、きっちりした白黒に見えるよう補正する機能の
     /// 本単位でのON/OFF。ViewerViewModel.toggleContrastCorrectionから呼ばれる。
     func setContrastCorrectionEnabled(for book: MangaBook, _ enabled: Bool, recording: Recording) {
-        updateSettings(for: book, recording: recording) {
-            $0.contrastCorrectionEnabled = enabled
-            $0.updatedAt = Date()
-        }
-        notifyChanged(bookID: book.id, recording: recording)
+        changeSettings(for: book, recording: recording) { $0.contrastCorrectionEnabled = enabled }
     }
 
     /// ページ順序の補正(2.3節)。nilを渡すと自然順ソートに戻す(4.3節「表示順を初期化する」)。
@@ -382,11 +379,7 @@ final class LayoutStore: ObservableObject {
     }
 
     func setPageOrderOverride(for book: MangaBook, _ order: [String]?, recording: Recording) {
-        updateSettings(for: book, recording: recording) {
-            $0.pageOrderOverride = order
-            $0.updatedAt = Date()
-        }
-        notifyChanged(bookID: book.id, recording: recording)
+        changeSettings(for: book, recording: recording) { $0.pageOrderOverride = order }
     }
 
     /// ユーザー要望: EPUB/PDFのファイル自身が持っているレイアウト情報を、その本を初めて開いた

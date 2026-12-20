@@ -300,7 +300,7 @@ struct ContentView: View {
                     // 浮かせている間の位置をViewerViewへ知らせる。ページ一覧パネルを閉じる
                     // クリックの判定から、このパネルへのクリックを除くために要る
                     // (AppState.sidePanelScreenFrameのコメント参照)。
-                    .background(PanelScreenFrameAccessor { appState.sidePanelScreenFrame = $0 })
+                    .background(ViewFrameReporter(in: .screen) { appState.sidePanelScreenFrame = $0 })
                     .transition(.move(edge: panelPosition.edge))
             }
         }
@@ -1687,7 +1687,7 @@ struct ContentView: View {
         // 浮かせている表示のほうは、呼び出し側で別のフレーム(sidePanelScreenFrame)を報告している。
         .background {
             if isDocked {
-                PanelScreenFrameAccessor { appState.dockedSidePanelScreenFrame = $0 }
+                ViewFrameReporter(in: .screen) { appState.dockedSidePanelScreenFrame = $0 }
                     .onDisappear { appState.dockedSidePanelScreenFrame = .zero }
             }
         }

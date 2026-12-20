@@ -8,7 +8,7 @@ import SwiftUI
 /// スレッドを圧迫しハングしたように見えることがある(ProgressBarView.swiftの
 /// onContinuousHoverのコメント参照)。拡大鏡は本質的にマウス移動のたびに再描画が必要な
 /// 機能のため、この教訓を踏まえ、SwiftUIの状態更新を一切経由しない生のNSView自前描画で
-/// 実装する(ClickZoneArea/PageAreaFrameAccessorが同種の理由で既に生NSViewを使っているのと
+/// 実装する(ClickZoneArea/ViewFrameReporterが同種の理由で既に生NSViewを使っているのと
 /// 同じ考え方)。
 ///
 /// ViewerView.pageAreaのimagesRow(見開き中でも左右の画像をまとめて描画するHStack)に
@@ -46,7 +46,7 @@ struct LoupeOverlayView: NSViewRepresentable {
         // キーボードショートカットで拡大鏡をONにした直後(まだマウスを1pxも動かしていない)
         // 時点でも、現在のカーソル位置にすぐレンズが出るようにしておく。この時点ではまだ
         // AppKit側のviewDidMoveToWindow()が発火しておらずwindowがnilのことがある
-        // (WindowYPositionAccessor/PageAreaFrameAccessorと同じ理由の保険)ため、
+        // (ViewFrameReporterと同じ理由の保険)ため、
         // 次のランループでも再試行しておく。
         if nsView.hasMouseLocation == false {
             nsView.refreshMouseLocationFromScreen()

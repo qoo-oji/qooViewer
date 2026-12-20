@@ -354,13 +354,52 @@ struct SmartLibraryTests {
         }
     }
 
+    /// 以前の形(本どうしを直接比べる)。`sortedIndices` と答えが同じことをテストが確かめる。
+    private func sortedComparingBooks(_ books: [SmartBook], by key: SmartSortKey, ascending: Bool) -> [SmartBook] {
+        func text(_ a: String, _ b: String) -> ComparisonResult { a.localizedStandardCompare(b) }
+        func date(_ a: Date?, _ b: Date?) -> ComparisonResult {
+            switch (a, b) {
+            case let (a?, b?): return a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending)
+            case (nil, nil): return .orderedSame
+            // 日付の無い本は、向きに関わらず後ろ(下の反転の前に向きを見て入れ替える)。
+            case (nil, _): return ascending ? .orderedDescending : .orderedAscending
+            case (_, nil): return ascending ? .orderedAscending : .orderedDescending
+            }
+        }
+        func volume(_ book: SmartBook) -> Double {
+            let value = book.metadata.volumeSort ?? Double(book.metadata.volume) ?? .greatestFiniteMagnitude
+            return value.isNaN ? .greatestFiniteMagnitude : value
+        }
+        return books.sorted { a, b in
+            var result: ComparisonResult
+            switch key {
+            case .title: result = text(a.displayTitle, b.displayTitle)
+            case .fileName: result = text(a.fileName, b.fileName)
+            case .authors: result = text(a.metadata.authors.joined(separator: "、"), b.metadata.authors.joined(separator: "、"))
+            case .series:
+                let sa = a.metadata.series.isEmpty ? a.displayTitle : a.metadata.series
+                let sb = b.metadata.series.isEmpty ? b.displayTitle : b.metadata.series
+                result = text(sa, sb)
+                if result == .orderedSame {
+                    let va = volume(a), vb = volume(b)
+                    result = va == vb ? .orderedSame : (va < vb ? .orderedAscending : .orderedDescending)
+                }
+            case .dateAdded: result = date(a.dateAdded, b.dateAdded)
+            case .lastRead: result = date(a.lastRead, b.lastRead)
+            case .dateModified: result = date(a.modificationDate, b.modificationDate)
+            }
+            if result == .orderedSame { return text(a.fileName, b.fileName) == .orderedAscending }
+            return ascending ? result == .orderedAscending : result == .orderedDescending
+        }
+    }
+
     @Test("位置で並べる版(sortedIndices)は、本どうしを比べる以前の版と同じ並びを返す(2026-10-05 の効率の監査)")
     func sortedIndicesMatchComparingBooks() {
         let books = generatedBooks(count: 300, seed: 7)
         for key in SmartSortKey.allCases {
             for ascending in [true, false] {
                 #expect(SmartSort.sorted(books, by: key, ascending: ascending).map(\.id)
-                        == SmartSort.sortedComparingBooks(books, by: key, ascending: ascending).map(\.id))
+                        == sortedComparingBooks(books, by: key, ascending: ascending).map(\.id))
             }
         }
     }
@@ -398,7 +437,7 @@ struct SmartLibraryTests {
                             .filter { !$0.isEmpty }.joined(separator: "\n")))
                 }
             }
-            let expected = SmartSort.sortedComparingBooks(current, by: state.sortKey, ascending: state.sortAscending)
+            let expected = sortedComparingBooks(current, by: state.sortKey, ascending: state.sortAscending)
             #expect(state.visibleBooks.map(\.id) == expected.map(\.id), "\(label)")
             #expect(state.shelfCounts[nil] == books.count, "\(label)")
             for shelf in shelves {

@@ -123,9 +123,10 @@ final class InMemoryLibrary {
         keyBindings = KeyBindingStore(defaults: backup.defaults)
     }
 
-    /// `LibraryImportExportService` の 2026-09-23 に足したカテゴリの持ち主。
-    var backupStores: LibraryImportExportService.BackupStores {
-        LibraryImportExportService.BackupStores(
+    /// `LibraryImportExportService` が触る持ち主。
+    var stores: LibraryImportExportService.Stores {
+        LibraryImportExportService.Stores(
+            bookmarks: bookmarks, layouts: layouts, metadata: metadata, metadataRules: metadataRules, collections: collections,
             records: records, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
             autoRename: autoRename, preferences: preferences, keyBindings: keyBindings,
             defaults: backupDefaults, secretFolders: secretFolders
@@ -192,9 +193,7 @@ final class InMemoryLibrary {
     ) async -> LibraryImportExportService.ImportSummary {
         await LibraryImportExportService.apply(
             file, policies: policies,
-            bookmarkStore: bookmarks, layoutStore: layouts,
-            metadataStore: metadata, metadataRulesStore: metadataRules,
-            collectionStore: collections, backupStores: backupStores, cachesPageList: false
+            stores: stores, cachesPageList: false
         )
     }
 
@@ -209,9 +208,7 @@ final class InMemoryLibrary {
     ) async -> (QooLibraryExportFile, LibraryImportExportService.ExportResult) {
         await LibraryImportExportService.buildExportFile(
             selection: selection,
-            bookmarkStore: bookmarks, layoutStore: layouts,
-            metadataStore: metadata, metadataRulesStore: metadataRules,
-            collectionStore: collections, backupStores: backupStores, cachesPageList: false
+            stores: stores, cachesPageList: false
         )
     }
 

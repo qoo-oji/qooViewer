@@ -86,7 +86,7 @@ import SwiftUI
 ///
 /// ■ Tab でのペインの行き来(2026-09-30、ユーザー要望)
 /// Tab / ⇧Tab で右ペイン(リスト・アイコン表示)へ焦点を移す(`FileBrowserOutlineView.onTabKey` → `FileBrowserState.requestFocus`)。
-/// 右ペインからの Tab はこちらへ来る(`focusRequest`): 現在のフォルダの行が見えていればそれを選んで焦点を受け、見えていなければ
+/// 右ペインからの Tab はこちらへ来る(`requests.focus`): 現在のフォルダの行が見えていればそれを選んで焦点を受け、見えていなければ
 /// 「現在のフォルダまで開く」と同じ道筋(`reveal`)で開いて選んでから受ける(設定が OFF でも。開き終える前に利用者が別の行を
 /// クリックした・別のフォルダへ移ったら受けない ―― `focusRevealGeneration`)。道筋が切れた(隠しフォルダの下など)ときも焦点だけは受ける。
 ///
@@ -185,7 +185,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         coordinator.scrollView = scroll
         // 前のツリーの開き具合と位置(型コメント「作り直しても開き具合と位置は残す」)。ボリュームの一覧を読み終えてから戻す。
         coordinator.pendingRestore = state.takeSavedTreeState()
-        coordinator.appliedFocusRequest = state.focusRequest
+        coordinator.appliedFocusRequest = state.requests.focus
         coordinator.concealUntilRestored()
         coordinator.update(from: self)
         coordinator.start()
@@ -222,7 +222,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         }
         coordinator.outline = nil
         coordinator.scrollView = nil
-        coordinator.state = nil
+        coordinator.releaseState()
         coordinator.actions = nil
     }
 
@@ -339,7 +339,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var allowsEditingFavorites = false
         private var appliedFavorites: [FavoriteLocationStore.Item] = []
         private var appliedFolderID: String??
-        private var appliedChange: FileBrowserState.TreeReloadRequest?
+        private var appliedChange: FileBrowserRequests.TreeReload?
         /// 行に反映したカットの記憶(右ペインと同じく、カットしたフォルダの行を淡くする)。
         private var appliedCutPaths: Set<String> = []
         /// 子を読むときに隠しフォルダも出すか(FileBrowserState.showsHiddenFiles を写したもの。変わったら開いている行を読み直す)。
@@ -356,13 +356,15 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var pendingRevealFolderID: String?
         /// 「現在のフォルダまで開く」の世代(型コメントの「途中でやめる」)。
         private var revealGeneration = 0
-        /// 取り込んだ「焦点を移して」(`FileBrowserState.focusRequest`)。作った時点のものは済んだことにする(`makeNSView`)。
-        var appliedFocusRequest: FileBrowserState.FocusRequest?
+        /// 取り込んだ「焦点を移して」(`FileBrowserState.requests.focus`)。作った時点のものは済んだことにする(`makeNSView`)。
+        var appliedFocusRequest: FileBrowserRequests.Focus?
         /// 開き終えたら焦点を受ける展開の世代(型コメント「Tab でのペインの行き来」)。世代が進めば受けない。
         private var focusRevealGeneration: Int?
         /// 開いている行の見張り(型コメント「外での変更」)。
-        private var watcher: FolderWatch?
-        private var watchUpdateScheduled = false
+        private lazy var watch = FileBrowserTreeWatch(
+            openRows: { [weak self] mounts in self?.expandedLocalRows(mounts: mounts) ?? ([], []) },
+            onChange: { [weak self] ids, subtrees in self?.reloadExpandedRows(in: ids, subtrees: subtrees) }
+        )
         private var activationObserver: NSObjectProtocol?
 
         private let volumesGroup = Node(kind: .group(.volumes), url: nil, name: "", children: [])
@@ -380,10 +382,10 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var groups: [Node] {
             [volumesGroup] + (showsNetworkGroup ? [networkGroup] : []) + [homeGroup, favoritesGroup]
         }
-        private weak var networkServers: NetworkServerDirectory?
-        /// `NetworkServerDirectory.activate(client:)` に渡す、このツリーの番号。
-        private let networkClientID = UUID()
-        private var networkSubscriptions: [AnyCancellable] = []
+        private lazy var servers = FileBrowserTreeServers(
+            onServersChange: { [weak self] names, isDenied in self?.applyNetworkServers(names, isDenied: isDenied) },
+            onConnectingChange: { [weak self] in self?.refreshNetworkServerRows() }
+        )
         /// 環境設定で「ネットワーク」を出すか(`update` が写す)。
         private var showsNetwork = false
         /// `start` を通ったか(それまでは設定が変わっても探し始めない ―― `start` が始める)。
@@ -402,15 +404,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
             for group in groups { outline.expandItem(group) }
             reloadVolumes()
             hasStarted = true
-            if showsNetwork { startNetworkServers() }
-            watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
-                // ファイルの書き換えだけの知らせでは読み直さない(ツリーにはフォルダしか出ないので何も変わらない。
-                // `FolderEvent.isFileModificationOnly`。2026-10-05 の効率の監査 B13)。
-                let events = events.filter { !$0.isFileModificationOnly }
-                guard !events.isEmpty else { return }
-                // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
-                Task { @MainActor [weak self] in self?.handleExternalChange(events) }
-            })
+            if showsNetwork { servers.start() }
+            watch.start()
             activationObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
             ) { [weak self] _ in
@@ -421,80 +416,22 @@ struct FileBrowserTreeView: NSViewRepresentable {
             }
         }
 
+        /// ツリーが捨てられた。繋いでいる最中のサーバの結果も、もう右ペインを動かさない。
+        func releaseState() {
+            state = nil
+            servers.state = nil
+        }
+
         func stop() {
             hasStarted = false
-            stopNetworkServers()
+            servers.stop()
             volumeObservation = nil
             if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
             activationObserver = nil
-            watcher?.tearDown()
-            watcher = nil
+            watch.stop()
         }
 
         // MARK: 外での変更
-
-        /// 開いている行が変わったら、見張るフォルダを入れ替える。開閉が続いても 1 回にまとめる(次のランループで)。
-        ///
-        /// 根の行の書き方(記号リンクを解いたパス。`FileBrowserTreeWatchPlan`)は**根ごとに 1 回だけ** FileSystem の上で調べて覚える
-        /// (2026-10-10 の監査の 1)。ここは行の子を読み終えるたび・右ペインの一覧を取り込むたびに呼ばれるので、以前は呼ばれるたびに
-        /// すべての根を解き直していた ―― 何も変わらない回にもスレッドを起こし、リンクの先が応答しない共有なら 1 回 30 秒塞がった
-        /// スレッドが積もった。覚えた書き方は、根をたたんだとき(開き直せば調べ直す)とマウント表が変わったときに捨てる。
-        /// 調べている最中の根の配下の行は、調べ終えるまで見張らない(調べ終えたらもう一度ここを通る)。
-        private func scheduleWatchUpdate() {
-            guard !watchUpdateScheduled else { return }
-            watchUpdateScheduled = true
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.watchUpdateScheduled = false
-                guard let watcher = self.watcher else { return }
-                let mounts = FileSystem.volumes()
-                let mountPoints = mounts.all.map(\.rootPath)
-                if mountPoints != self.rootSpellingsMountPoints {
-                    // マウントされた・外れた共有の上へリンクが向くようになったかもしれない。調べ直す(調べている最中の結果も捨てる)。
-                    self.rootSpellingsMountPoints = mountPoints
-                    self.rootSpellings = [:]
-                    self.rootSpellingsGeneration &+= 1
-                    self.rootsBeingResolved = []
-                }
-                let (rows, rootPaths) = self.expandedLocalRows(mounts: mounts)
-                let openRoots = Set(rootPaths)
-                self.rootSpellings = self.rootSpellings.filter { openRoots.contains($0.key) }
-                let unknown = rootPaths.filter { self.rootSpellings[$0] == nil && !self.rootsBeingResolved.contains($0) }
-                if !unknown.isEmpty { self.resolveRootSpellings(unknown, mounts: mounts) }
-                let plan = FileBrowserTreeWatchPlan.make(
-                    rows: rows, roots: rootPaths.compactMap { self.rootSpellings[$0] },
-                    pendingRoots: openRoots.subtracting(self.rootSpellings.keys), mountTable: mounts
-                )
-                self.watchPlan = plan
-                await watcher.watch(plan.watchedPaths)
-            }
-        }
-
-        /// 根の書き方を FileSystem の上で調べ、覚えてから見張りを作り直す(`scheduleWatchUpdate`)。同じ根を重ねて調べない。
-        private func resolveRootSpellings(_ rootPaths: [String], mounts: VolumeTable) {
-            rootsBeingResolved.formUnion(rootPaths)
-            let generation = rootSpellingsGeneration
-            Task { @MainActor [weak self] in
-                let resolved = await FileSystem.run { access in
-                    rootPaths.map { FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: $0, mountTable: mounts, access: access) }
-                }
-                guard let self, self.rootSpellingsGeneration == generation else { return }
-                self.rootsBeingResolved.subtract(rootPaths)
-                for spellings in resolved { self.rootSpellings[spellings.rowPath] = spellings }
-                self.scheduleWatchUpdate()
-            }
-        }
-
-        /// 見張るフォルダと、知らせのパスを行のパスへ読み替える表(`FileBrowserTreeWatchPlan`)。
-        private var watchPlan = FileBrowserTreeWatchPlan.empty
-        /// 開いている根の行の書き方(根の行のパス → 書き方。`scheduleWatchUpdate`)。
-        private var rootSpellings: [String: FileBrowserTreeWatchPlan.RootSpellings] = [:]
-        /// いま FileSystem の上で書き方を調べている根の行のパス。
-        private var rootsBeingResolved: Set<String> = []
-        /// 書き方を調べたときのマウント表(マウント先の並び)。変わったら調べ直す。
-        private var rootSpellingsMountPoints: [String] = []
-        /// 覚えた書き方を捨てた回数(捨てる前に始めた調べの結果を据えない)。
-        private var rootSpellingsGeneration = 0
 
         /// 開いている(子を読む)ローカルの行のパスと、そのうち根の行(ボリューム・ホーム・よく使う項目)のパス。
         /// **ネットワーク上の行は含めない**(FSEvents はそこでは飛ばず、応答しない共有では生成が 30 秒塞ぐ。
@@ -512,28 +449,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 if node.kind != .folder, !roots.contains(path) { roots.append(path) }
             }
             return (rows, roots)
-        }
-
-        /// FSEvents が知らせたパス(ファイル単位)の親と、そのもの(フォルダ自身の中身の変化)の行を読み直す。知らせのパスは
-        /// 記号リンクを解いた書き方なので、リンクを含む根の下の行の書き方へも読み替えて当てる(`FileBrowserTreeWatchPlan`)。
-        /// **あふれた知らせ**(`mustScanSubdirectories`。個別の変更が省かれている)は、そのパスの配下の開いている行を全部読み直す
-        /// (右ペインの `eventsRequireReload` と同じ扱い。以前はそのパスと親の行しか読み直さなかった)。
-        private func handleExternalChange(_ events: [FolderEvent]) {
-            guard !events.isEmpty else { return }
-            var ids = Set<String>()
-            var subtrees: [String] = []
-            for event in events {
-                // **URL を作らずに文字列で親を求める**(2026-09-14 の 2 回目の監査 17)。`URL(fileURLWithPath:)` は `isDirectory:` を
-                // 渡さないとパスを stat するので、ダウンロードが続くフォルダでは FSEvents のパスごとにメインの上で stat が走っていた。
-                // 行の id は末尾の / を持たないパス(FileBrowserState.id(for:))なので、揃えて比べられる。
-                let path = PlaceKey.trimmingTrailingSlashes(event.path)
-                for spelling in watchPlan.rowPaths(forEventPath: path) {
-                    ids.insert(spelling)
-                    ids.insert((spelling as NSString).deletingLastPathComponent)
-                    if event.mustScanSubdirectories { subtrees.append(spelling) }
-                }
-            }
-            reloadExpandedRows(in: ids, subtrees: subtrees)
         }
 
         /// 最後に応えたフォルダの許可の変化(`FileBrowserState.folderAccessRevision`)。
@@ -574,12 +489,13 @@ struct FileBrowserTreeView: NSViewRepresentable {
         func update(from view: FileBrowserTreeView) {
             guard let outline else { return }
             state = view.state
-            if networkServers == nil, let directory = view.networkServers { networkServers = directory }
+            if servers.directory == nil { servers.directory = view.networkServers }
+            servers.state = view.state
             // 環境設定「ツリーに「ネットワーク」を表示」の切り替え。OFF にしたらグループを引っ込め、探すのもやめる。
             if view.showsNetwork != showsNetwork {
                 showsNetwork = view.showsNetwork
                 if hasStarted {
-                    if showsNetwork { startNetworkServers() } else { stopNetworkServers() }
+                    if showsNetwork { servers.start() } else { servers.stop() }
                 }
             }
             actions = view.actions
@@ -595,6 +511,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 || view.allowsEditingFavorites != allowsEditingFavorites {
                 outlineWidth = view.outlineWidth
                 locale = view.locale
+                servers.locale = locale
                 allowsEditingFavorites = view.allowsEditingFavorites
                 outline.outlineWidth = outlineWidth
                 needsRedraw = true
@@ -639,7 +556,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 }
                 outline.reloadItem(favoritesGroup, reloadChildren: true)
                 outline.expandItem(favoritesGroup)
-                scheduleWatchUpdate()
+                watch.setNeedsUpdate()
                 // 行を作り直すと選択が外れる。いまのフォルダの行を選び直す(2026-09-14 の実機検証で発見。並べ替えで、表示中の
                 // よく使う項目の行の選択が消えた)。下の `folderID != appliedFolderID` はフォルダが変わらないと通らない。
                 applySelection(folderID: appliedFolderID ?? nil)
@@ -648,7 +565,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 outline.reloadData()
                 for group in groups { outline.expandItem(group) }
             }
-            if let change = view.state.fileSystemChange, change != appliedChange {
+            if let change = view.state.requests.treeReload, change != appliedChange {
                 appliedChange = change
                 reloadExpandedRows(in: change.isUnknownScope ? nil : change.folderIDs)
             }
@@ -669,7 +586,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 applySelection(folderID: folderID)
             }
             // 右ペインからの Tab(型コメント「Tab でのペインの行き来」)。
-            if let request = view.state.focusRequest, request.pane == .tree, request != appliedFocusRequest {
+            if let request = view.state.requests.focus, request.pane == .tree, request != appliedFocusRequest {
                 appliedFocusRequest = request
                 focusTree(folderID: folderID)
             }
@@ -911,7 +828,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             applySelection(folderID: appliedFolderID ?? nil)
             let row = outline.row(forItem: node)
             // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は scrollRowToVisible で、今のフォルダの行がツリーの
-            // 端に来ていた。右の一覧の `ScrollPlacement.centeredIfHidden` と同じ)。
+            // 端に来ていた。右の一覧の `FileBrowserRequests.ScrollPlacement.centeredIfHidden` と同じ)。
             if row >= 0 { outline.enclosingScrollView?.scrollToCenterVerticallyIfHidden(outline.rect(ofRow: row)) }
         }
 
@@ -982,7 +899,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 }
                 outline.reloadItem(self.volumesGroup, reloadChildren: true)
                 outline.expandItem(self.volumesGroup)
-                self.scheduleWatchUpdate()
+                self.watch.setNeedsUpdate()
                 self.applySelection(folderID: self.appliedFolderID ?? nil)
                 self.hasLoadedVolumes = true
                 self.restorePendingTreeState()
@@ -999,7 +916,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 右ペインのフォルダから(親の違う)ツリーのサブフォルダへファイルを運んでも、運び先の親の行が並び替わらず、
         /// たたんで開き直すまで古い順のままだった(操作の `affected` は運び先と運び元のフォルダだけ。FSEvents も
         /// 運んだファイルのパスしか知らせない)。変わるのは変更日だけ(作成日は変わらず、フォルダはサイズを持たない)。
-        /// - Parameter subtrees: 配下の開いている行も全部読み直すパス(あふれた FSEvents の知らせ。`handleExternalChange`)。
+        /// - Parameter subtrees: 配下の開いている行も全部読み直すパス(あふれた FSEvents の知らせ。`FileBrowserTreeWatch`)。
         private func reloadExpandedRows(in folderIDs: Set<String>?, subtrees: [String] = []) {
             guard let outline else { return }
             let parentIDs: Set<String> = childSort.key == .modificationDate
@@ -1169,7 +1086,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             }
             applySelection(folderID: appliedFolderID ?? nil)
             // 開いていた子が消えた(外で消された)なら、見張るフォルダも変わる。
-            scheduleWatchUpdate()
+            watch.setNeedsUpdate()
             return created
         }
 
@@ -1302,7 +1219,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         }
 
         func outlineViewItemDidExpand(_ notification: Notification) {
-            scheduleWatchUpdate()
+            watch.setNeedsUpdate()
         }
 
         func outlineViewItemDidCollapse(_ notification: Notification) {
@@ -1311,7 +1228,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             node.children = nil
             node.loadGeneration += 1
             outline?.reloadItem(node, reloadChildren: true)
-            scheduleWatchUpdate()
+            watch.setNeedsUpdate()
         }
 
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -1547,45 +1464,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
 
         // MARK: ネットワーク
 
-        /// 見つかっているサーバの購読を始める(型コメント「ネットワーク」)。ツリーが画面にある間だけ探す。
-        private func startNetworkServers() {
-            guard let directory = networkServers, networkSubscriptions.isEmpty else { return }
-            networkSubscriptions = [
-                directory.$servers.combineLatest(directory.$isLocalNetworkDenied)
-                    .removeDuplicates { $0 == $1 }
-                    .sink { [weak self] names, denied in
-                        MainActor.assumeIsolated { self?.applyNetworkServers(names, isDenied: denied) }
-                    },
-                directory.$connectingServers.removeDuplicates().dropFirst().sink { [weak self] _ in
-                    // 回転表示は次のランループで(publish は値が入る前に届く)。
-                    DispatchQueue.main.async { self?.refreshNetworkServerRows() }
-                },
-            ]
-            directory.activate(client: networkClientID)
-            activatedNetworkServers = directory
-        }
-
-        /// 探させているサーバの一覧(`startNetworkServers` が印を付けた相手)。deinit の保険が外すためだけに持つ。
-        nonisolated(unsafe) private weak var activatedNetworkServers: NetworkServerDirectory?
-
-        /// 後始末は `stop`(dismantleNSView から)が正。それが来ないまま手放されたときの保険として、探索の印だけは外す(2026-10-25 の
-        /// リークの点検。印が残ると、ツリーが無いのに Bonjour の探索が XPC で続く)。購読・FSEvents はそれぞれ自分の後始末で止まる
-        /// (閉包は weak)。deinit はメインの上とは限らないので、外すのはメインへ回す。
-        deinit {
-            guard let directory = activatedNetworkServers else { return }
-            let id = networkClientID
-            Task { @MainActor in directory.deactivate(client: id) }
-        }
-
-        /// 見つかっているサーバの購読をやめ、グループを引っ込める(環境設定で OFF にした・ツリーが消える)。
-        private func stopNetworkServers() {
-            guard !networkSubscriptions.isEmpty else { return }
-            networkSubscriptions.removeAll()
-            networkServers?.deactivate(client: networkClientID)
-            activatedNetworkServers = nil
-            applyNetworkServers([], isDenied: false)
-        }
-
         /// サーバの行を一覧に合わせる(残るサーバの行は同じ Node を使い回す)。グループは 1 つ目が見つかったら出し、
         /// 全部消えたら引っ込める。ローカルネットワークの許可が無ければ、サーバの代わりに案内の行を 1 つ出す(型コメント「ネットワーク」)。
         private func applyNetworkServers(_ names: [String], isDenied: Bool) {
@@ -1636,7 +1514,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
 
         private func isBusyServer(_ node: Node) -> Bool {
             guard let server = node.serverName else { return false }
-            return networkServers?.isConnecting(to: server) ?? false
+            return servers.directory?.isConnecting(to: server) ?? false
         }
 
         private func isUnmounting(_ node: Node) -> Bool {
@@ -1652,89 +1530,15 @@ struct FileBrowserTreeView: NSViewRepresentable {
                   let node = outline.item(atRow: outline.clickedRow) as? Node
             else { return }
             if let server = node.serverName {
-                connect(to: server)
+                servers.connect(to: server)
             } else if node.kind == .networkNotice {
-                explainLocalNetworkAccess()
-            }
-        }
-
-        /// ローカルネットワークの許可の戻し方を案内し、望めばシステム設定を開く。「ローカルネットワーク」の画面を直接開く URL は
-        /// 無い(2026-10-25 実測: どの書き方でも「プライバシーとセキュリティ」の最初の画面まで)ので、その先は文で案内する。
-        /// 戻して qooViewer へ戻れば、探し直して並ぶ(`NetworkServerDirectory.refreshOnActivation`)。
-        private func explainLocalNetworkAccess() {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "qooViewer can’t look for devices on your local network.", language: locale)
-            alert.informativeText = String(
-                localized: "To allow it, open System Settings, choose Privacy & Security, then Local Network, and turn on qooViewer.",
-                language: locale
-            )
-            alert.addButton(withTitle: String(localized: "Open System Settings", language: locale))
-            alert.addButton(withTitle: String(localized: "Cancel", language: locale))
-            let window = outline?.window
-            Task {
-                guard await WindowSheet.run(alert, for: window) == .alertFirstButtonReturn,
-                      let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")
-                else { return }
-                NSWorkspace.shared.open(url)
+                servers.explainLocalNetworkAccess(in: outline.window)
             }
         }
 
         @objc private func connectFromMenu(_ sender: NSMenuItem) {
             guard let server = sender.representedObject as? String else { return }
-            connect(to: server)
-        }
-
-        /// サーバに繋ぐ(macOS が認証と共有の選択のダイアログを出す)。マウントされたら右ペインをそのボリュームへ移す。
-        /// 取り消したら何もしない。繋げなかったら理由を出す(CLAUDE.md「断る・失敗した入口は言う」)。
-        private func connect(to server: String) {
-            guard let directory = networkServers else { return UserFeedback.beep() }
-            Task { [weak self] in
-                guard let result = await directory.connect(serverName: server) else {
-                    // 同じサーバへ繋いでいる最中(認証や共有の選択のダイアログが出ている)。
-                    return UserFeedback.beep()
-                }
-                guard let self else { return }
-                switch result {
-                case .mounted(let mountPoints):
-                    guard let first = mountPoints.first else { return }
-                    self.state?.navigate(to: URL(filePath: first, directoryHint: .isDirectory))
-                case .cancelled:
-                    break
-                case .failed(let status) where status == EEXIST:
-                    // もうマウントしてある共有だけを選んだ。そのボリュームへ移る(2026-10-25 のレビュー)。
-                    // マウント先が見つからなければ何もしない(失敗の知らせは下の `.failed` と同じく macOS が出す)。
-                    if let existing = NetworkMountLookup.mountPoints(ofServer: server, in: FileSystem.volumes()).first {
-                        self.state?.navigate(to: URL(filePath: existing, directoryHint: .isDirectory))
-                    }
-                case .failed(let status) where status == NetworkVolumeConnectorPolicy.refusedStatus:
-                    // サービスが送らずに断った(一覧に無い名前など)。macOS は何も出していないので、ここで知らせる。
-                    self.showProblem(
-                        title: String(format: String(localized: "Couldn’t connect to “%@”.", language: self.locale), server),
-                        message: Self.message(forNetFSStatus: status)
-                    )
-                case .failed:
-                    // 認証・共有の選択のダイアログを許して頼んだ(`kNAUIOptionAllowUI`)ので、接続・マウントの失敗は macOS の
-                    // NetAuthAgent が自分のダイアログ(「サーバ“…”への接続で問題が起きました。」)で知らせ終えている。重ねて出さない
-                    // (2026-10-25 の実機: 共有の選択を 4 分待たせたらマウントが EPIPE で失敗し、macOS と qooViewer のアラートが続けて出た)。
-                    break
-                case .unavailable:
-                    self.showProblem(
-                        title: String(format: String(localized: "Couldn’t connect to “%@”.", language: self.locale), server),
-                        message: String(localized: "The network connection service isn’t available.", language: self.locale)
-                    )
-                }
-            }
-        }
-
-        /// NetFS の値(正 = errno、負 = OSStatus)を文にする(OS の言語。システムの文言)。
-        private static func message(forNetFSStatus status: Int32) -> String {
-            let domain = status > 0 ? NSPOSIXErrorDomain : NSOSStatusErrorDomain
-            return NSError(domain: domain, code: Int(status)).localizedDescription
-        }
-
-        private func showProblem(title: String, message: String) {
-            guard let presenter = state?.operations.presenter else { return UserFeedback.beep() }
-            presenter.showProblem(FileBrowserProblem(title: title, message: message))
+            servers.connect(to: server)
         }
 
         // MARK: アンマウント
@@ -1770,7 +1574,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 )
                 item.target = self
                 item.representedObject = server
-                item.isEnabled = !(networkServers?.isConnecting(to: server) ?? true)
+                item.isEnabled = !(servers.directory?.isConnecting(to: server) ?? true)
                 menu.addItem(item)
                 return
             }

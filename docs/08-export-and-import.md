@@ -99,9 +99,9 @@
 - 後始末: 形式ごとの「保存データ: 削除」「履歴: 削除」。読書位置は `ViewerViewModel.discardReadingState()`
   (行を握っているため。以後書かない)、残りはストア経由、履歴は `RecentFilesStore.remove`。
 - シートが出ている最中にウインドウを閉じられると、同名確認の `continuation` が永久に待つため
-  `cancel()` で `.skip` として再開する(書いている本も止まる)。ビューア(`ViewerView.cancelOpenBookExportIfNeeded`)・
+  `cancel()` で `.skip` として再開する(書いている本も止まる)。ビューア(`ViewerExport.cancelBookExport`)・
   ファイルブラウザ(`FileBrowserState.releaseResources`)に加え、**ホーム(コレクション・スマートライブラリ)から出したシートも**
-  (2026-10-04 の監査 TW-6): シートが畳まれたとき(`homeBookExportSheet` の `onDisappear`)と、ウインドウの `willClose`
+  (2026-10-04 の監査 TW-6): シートが畳まれたとき(`bookExportSheet` の `onDisappear`)と、ウインドウの `willClose`
   (作った側が `AppState.trackHomeBookExport` で控え、ContentView が `cancelHomeBookExports()` を呼ぶ ―― ウインドウごと閉じたときは
   `onDisappear` が来ないことがある)。以前は誰も取り消さず、同名確認の最中に閉じると `RunningWorkRegistry` に残って以後の終了のたびに
   「作業の途中」と尋ねられた。ファイルブラウザのシートも畳まれたら止め、シートの印(`FileBrowserState.bookSheet`)も下ろす(2026-10-05 の
@@ -208,7 +208,8 @@
 
 ## 保存データの JSON 書き出し・読み込み
 
-`LibraryImportExportService` と `LibraryJSONSchema`(`formatVersion` 7)。qooViewer 専用の
+`LibraryImportExportService` と `LibraryJSONSchema`(`formatVersion` 7)。`Services/LibraryImportExport/` に、入口と、
+種類(ブックマーク・レイアウト・メタデータ・コレクション・読書位置)ごとの書き出しと読み込みを分けて置いてあります。qooViewer 専用の
 1ファイルで、コレクション(コレクショングループ → コレクション → 本。JSON のキーは `libraries` のまま ―― 2026-12-05 の改名は UI の文言だけ)・ブックマーク・レイアウト・メタデータ・
 メタデータの推測ルール・**読書位置・スマートライブラリ・ファイルブラウザ・環境設定**を
 選んで出し入れします。3 で書き出したファイルは `libraries == nil`(= コレクションを含まない)として

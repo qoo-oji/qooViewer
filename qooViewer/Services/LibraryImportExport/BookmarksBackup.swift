@@ -4,25 +4,25 @@ import SwiftData
 /// 保存データのブックマーク(書き出しと読み込み)。
 extension LibraryImportExportService {
     static func exportBookmarks(
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
+        stores: Stores,
         cachesPageList: Bool
     ) async -> ([ExportedBookmarkEntry], [String]) {
         var result: [ExportedBookmarkEntry] = []
         var skipped: [String] = []
 
-        for group in bookmarkStore.groups {
+        for group in stores.bookmarks.groups {
             // 行(SwiftData のモデル)は**待つ前に値へ写す**(2026-10-25 のハング・クラッシュの監査 A6-4)。下の loadBook は本を
             // 読み込むので数秒待ちうる。その間にこの本のブックマークが消される(ビューアのトグル・編集ウインドウ・「差し替わった本」の
             // 片付け)と、待った後に消えた行を読んで落ちうる。ほかの書き出し(読書位置・レイアウト・コレクション)は先に写していた。
-            let bookmarks = bookmarkStore.bookmarks(forBookID: group.bookID)
+            let bookmarks = stores.bookmarks.bookmarks(forBookID: group.bookID)
                 .sorted { $0.pageIndex < $1.pageIndex }
                 .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
             guard !bookmarks.isEmpty else { continue }
             // この本の識別子は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
-            var fileNodeIdentifier = bookmarkStore.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
+            var fileNodeIdentifier = stores.bookmarks.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
             guard let book = await loadBook(
                 bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                stores: stores,
                 cachesPageList: cachesPageList, makesBookmark: false
             ) else {
                 skipped.append(group.bookID)
@@ -37,12 +37,12 @@ extension LibraryImportExportService {
             if fileNodeIdentifier == nil {
                 fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
                 if let fileNodeIdentifier {
-                    bookmarkStore.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier, recording: .kept)  // 行のある本の記録を補うだけ
+                    stores.bookmarks.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier, recording: .kept)  // 行のある本の記録を補うだけ
                 }
             }
-            let settings = layoutStore.bookLayoutSettings(forBookID: group.bookID)
+            let settings = stores.layouts.bookLayoutSettings(forBookID: group.bookID)
             let excludedKeys = Set(
-                layoutStore.pageOverrides(forBookID: group.bookID)
+                stores.layouts.pageOverrides(forBookID: group.bookID)
                     .filter { $0.state == .excluded }
                     .map(\.pageKey)
             )
@@ -78,14 +78,14 @@ extension LibraryImportExportService {
 
     static func applyBookmarks(
         _ bookmarks: [ExportedBookmarkEntry], policy: ImportPolicy,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
+        stores: Stores,
         cachesPageList: Bool, summary: inout ImportSummary
     ) async {
         for entry in bookmarks {
             guard !entry.bookmarks.isEmpty else { continue }
             guard let book = await loadBook(
                 bookID: entry.bookID, fileNodeIdentifier: entry.fileNodeIdentifier,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                stores: stores,
                 cachesPageList: cachesPageList, makesBookmark: false
             ) else {
                 summary.bookmarksSkippedBookIDs.append(entry.bookID)
@@ -108,9 +108,9 @@ extension LibraryImportExportService {
                 summary.secretFolderSkippedBookIDs.insert(bookID)
                 continue
             }
-            let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
+            let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
             let excludedKeys = Set(
-                layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
+                stores.layouts.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
             )
             let orderedKeys = EffectivePageOrder.pageKeys(
                 for: book, pageOrderOverride: settings?.pageOrderOverride, excludedKeys: excludedKeys
@@ -119,10 +119,10 @@ extension LibraryImportExportService {
             for (index, key) in orderedKeys.enumerated() { keyToIndex[key] = index }
 
             if policy == .overwrite {
-                bookmarkStore.deleteAllBookmarks(forBookID: bookID)
+                stores.bookmarks.deleteAllBookmarks(forBookID: bookID)
             } else if let resolvedFileNodeIdentifier {
                 // merge時、この本の記録が識別子を持たなければ、ついでに補完しておく(exportBookmarksの同種の処理と同じ理由)。
-                bookmarkStore.itemRecords.backfill(bookID, identifier: resolvedFileNodeIdentifier, recording: recording)
+                stores.bookmarks.itemRecords.backfill(bookID, identifier: resolvedFileNodeIdentifier, recording: recording)
             }
             // この本の分をまとめて 1 回で足す(`BookmarkStore.addBookmarks`)。
             var pendingRows: [BookmarkRow] = []
@@ -136,7 +136,7 @@ extension LibraryImportExportService {
                 // (番号だけの行にしない。Bookmark.pageKeyのコメント参照)。
                 pendingRows.append(BookmarkRow(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: bookmarkEntry.name))
             }
-            let addedCount = bookmarkStore.addBookmarks(
+            let addedCount = stores.bookmarks.addBookmarks(
                 pendingRows, forBookID: bookID, anchors: BookRowAnchors(fileNodeIdentifier: resolvedFileNodeIdentifier),
                 recording: recording
             )

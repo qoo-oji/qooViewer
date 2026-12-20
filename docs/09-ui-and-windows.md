@@ -25,7 +25,7 @@ ViewerView(本1冊)
  └─ シート・アラート: 伝播範囲、自動レイアウト確認、境界の毎回確認、書き出し
 ```
 
-`ViewerView.swift` は約 4800 行あります。`body` は型チェックが時間内に終わらない不具合を避ける
+`ViewerView.swift` は約 4000 行あります。`body` は型チェックが時間内に終わらない不具合を避ける
 ために、`windowContent` / `applyFileDropTarget` / `applyPreferenceChangeHandlers` /
 `handleOnAppear` / `handleOnDisappear` などへ切り出してあります。1つ `onChange` を足しただけで
 「reasonable time」の限界を超えた経緯があるので、モディファイアを足すときは切り出し先へ。
@@ -304,7 +304,7 @@ ViewerView(本1冊)
   **メニューバーの上へ抜けた場合はどちらにも届かない**ため `WindowMouseExitAccessor`
   (`NSTrackingArea` の `mouseExited`)で補う。誤検知があるので受けた側で実際の位置を確認する。
 - メニューを開いている間・サイドパネル由来のダイアログが出ている間は、隠さないし、新しく出しもしない。
-- ツールバーの下端の位置は `WindowYPositionAccessor` で AppKit に直接聞く(逆算するとタイトル
+- ツールバーの下端の位置は `ViewFrameReporter` で AppKit に直接聞く(逆算するとタイトル
   バーの実装でずれ、ボタンの下半分で反応しなくなった)。常に出しているツールバーも測る ―― 「プログレスバーを隠す」だけが ON の
   ときに測っていなかった頃は、どこで動かしてもプログレスバーが出た。まだ測れていない間は下端だけで決める。
 - 常時表示のときは HStack/VStack に組み込み(画像を押しのける)、隠すときは ZStack に浮かべる

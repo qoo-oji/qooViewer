@@ -251,7 +251,7 @@ struct WriteSideTests {
         let rules = temporary.file("rules.json")
         let log = ChangeLog()
         let items = FileItems(changeObserver: log.observer)
-        try await ImageExporter.writeCombinedImage(data: Data([1, 2, 3]), to: image, placingWith: items)
+        try await ImageExporter.write(Data([1, 2, 3]), to: image, placingWith: items)
         try await items.place(Data("{}".utf8), at: rules)
         #expect(log.created == [image, rules])
         #expect(Self.names(in: temporary.url) == ["page.png", "rules.json"])

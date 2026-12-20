@@ -736,13 +736,13 @@ struct FileBrowserIntegrationTests {
         await perform(.rename, on: folder)
         #expect(fixture.state.location.selectionKey == shelfKey)
         #expect(fixture.state.selection == [folder.id])
-        #expect(fixture.state.renameRequest?.id == folder.id)
+        #expect(fixture.state.requests.rename?.id == folder.id)
 
-        let before = fixture.state.quickLookRequest
+        let before = fixture.state.requests.quickLook
         await perform(.quickLook, on: folder)
         #expect(fixture.state.location.selectionKey == shelfKey)
         #expect(fixture.state.selection == [folder.id])
-        #expect(fixture.state.quickLookRequest != nil && fixture.state.quickLookRequest != before)
+        #expect(fixture.state.requests.quickLook != nil && fixture.state.requests.quickLook != before)
 
         await perform(.editMetadata, on: pictures)
         #expect(fixture.state.location.selectionKey == shelfKey)
@@ -1114,17 +1114,17 @@ struct FileBrowserIntegrationTests {
 
         // 押すと、選択の外を右クリックしていてもその項目を選び、一覧へ「出して」と頼む(閉じない)。
         fixture.state.selection = [first.id]
-        let before = fixture.state.quickLookRequest
+        let before = fixture.state.requests.quickLook
         let pressed = try item([second])
         #expect(pressed.isEnabled)
         #expect(NSApp.sendAction(try #require(pressed.action), to: pressed.target, from: pressed))
         #expect(fixture.state.selection == [second.id])
-        let request = try #require(fixture.state.quickLookRequest)
+        let request = try #require(fixture.state.requests.quickLook)
         #expect(request != before && !request.toggles)
 
         // メニューバーの ⌘Y は開け閉めの頼み。
         fixture.actions.toggleQuickLook()
-        #expect(fixture.state.quickLookRequest?.toggles == true)
+        #expect(fixture.state.requests.quickLook?.toggles == true)
 
         // 読み取り専用モードでも使える(何も書き換えない)。
         fixture.preferences.fileBrowserReadOnly = true

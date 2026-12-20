@@ -10,13 +10,13 @@ import Combine
 @MainActor
 final class KeyBindingStore: ObservableObject {
     /// RemappableKey.id -> ViewerAction(すべての表示モードで有効な、基本の割り当て)
-    @Published var keyBindings: [String: ViewerAction]
+    @Published var keyBindings = KeyBindingStore.defaultKeyBindings
     /// MouseTrigger.id -> ViewerAction(同上)
     ///
     /// キーボード側とまったく同じ形(識別子の文字列 -> 操作)にしてあるため、保存も読み込みも
     /// 同じ persistBindings/loadBindings を使い回せる。以前はInputTriggerという4択の
     /// 列挙型をキーにしていたため、マウス専用の保存・読み込み処理を別に持っていた。
-    @Published var mouseBindings: [String: ViewerAction]
+    @Published var mouseBindings = KeyBindingStore.defaultMouseBindings
 
     /// 「画面内に収める」以外の表示モードでのみ、上の基本の割り当てより優先して使われる上書き。
     /// 外側のキーがScalingMode、内側が基本と同じ形。
@@ -30,9 +30,9 @@ final class KeyBindingStore: ObservableObject {
     /// 基本(画面内に収める)とは別の辞書のため、同じキーが両方に現れてよい。むしろそれが
     /// この仕組みの目的で、同じspaceキーを「画面内に収める」では次のページ、
     /// 「横幅に合わせる(単ページ)」では1画面分進む+次のページ、と使い分けられる。
-    @Published var modeKeyBindings: [ScalingMode: [String: ViewerAction]]
+    @Published var modeKeyBindings = KeyBindingStore.defaultModeKeyBindings
     /// modeKeyBindingsのマウス版。
-    @Published var modeMouseBindings: [ScalingMode: [String: ViewerAction]]
+    @Published var modeMouseBindings = KeyBindingStore.defaultModeMouseBindings
 
     /// 表示モードごとの、マウスホイールを回したときの動作(WheelScrollBehavior参照)。
     ///
@@ -40,12 +40,12 @@ final class KeyBindingStore: ObservableObject {
     /// 「単ページ幅に合わせたときはホイールだけで読み進めたいが、拡大縮小しない(原寸で細部を見る)ときは
     /// 勝手にページが送られたくない」といった使い分けが自然にできるうえ、「入力2」タブに
     /// モード別のものと共通のものが混在せず、すべてモード別で揃う(ユーザーからの指摘)。
-    @Published var modeWheelBehaviors: [ScalingMode: WheelScrollBehavior]
+    @Published var modeWheelBehaviors = KeyBindingStore.defaultModeWheelBehaviors
 
     /// 表示モードごとの、「上/下/左/右へスクロール」1回あたりの移動量(ポイント)。
     /// cooViewerも同じ操作に移動量を持たせている(既定20。あちらは割り当て1件ごとに
     /// 編集できるが、qooViewerでは表示モードごとに1つとしている)。
-    @Published var modeScrollSteps: [ScalingMode: Double]
+    @Published var modeScrollSteps = KeyBindingStore.defaultModeScrollSteps
 
     /// 上書きの土台になる「基本」の表示モード。ここに割り当てたものが、上書きの無い
     /// 他のモードにもそのまま引き継がれる。
@@ -229,18 +229,12 @@ final class KeyBindingStore: ObservableObject {
     /// - Parameter defaults: 割り当ての保存先。既定は実際のアプリの保存先(`.standard`)。
     init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        keyBindings = Self.defaultKeyBindings
-        mouseBindings = Self.defaultMouseBindings
-        modeKeyBindings = Self.defaultModeKeyBindings
-        modeMouseBindings = Self.defaultModeMouseBindings
-        modeWheelBehaviors = Self.defaultModeWheelBehaviors
-        modeScrollSteps = Self.defaultModeScrollSteps
         load()
     }
 
     /// 保存先を読み直して、いまの割り当てを入れ替える(保存データの取り込みが環境設定を
     /// 書き替えたあとに呼ぶ。2026-09-23)。**保存先に何も無いキーは出荷時の割り当てへ戻す** ――
-    /// `init` とまったく同じ順に組み立てることで、「取り込んだファイルに無かった割り当てだけ
+    /// `init` と同じ既定の値から組み立てることで、「取り込んだファイルに無かった割り当てだけ
     /// 古いまま残る」という中途半端な状態を作らない。
     func reloadFromDefaults() {
         keyBindings = Self.defaultKeyBindings
@@ -258,14 +252,12 @@ final class KeyBindingStore: ObservableObject {
     /// 基本モード以外では、まずそのモードの上書きを引き、無ければ基本の割り当てへ
     /// フォールバックする(cooViewerのgetKeyAction:mod:mode:と同じ2段構え)。
     func resolvedAction(for key: RemappableKey, in mode: ScalingMode) -> ViewerAction? {
-        if mode != Self.baseMode, let action = modeKeyBindings[mode]?[key.id] { return action }
-        return keyBindings[key.id]
+        assignedAction(for: key, in: mode) ?? keyBindings[key.id]
     }
 
     /// resolvedAction(for:in:)のマウス版。
     func resolvedAction(for trigger: MouseTrigger, in mode: ScalingMode) -> ViewerAction? {
-        if mode != Self.baseMode, let action = modeMouseBindings[mode]?[trigger.id] { return action }
-        return mouseBindings[trigger.id]
+        assignedAction(for: trigger, in: mode) ?? mouseBindings[trigger.id]
     }
 
     /// クリックに対して、実際に実行すべき操作を解決する。
@@ -397,41 +389,37 @@ final class KeyBindingStore: ObservableObject {
     /// モードが違えば同じキーを別の操作に割り当ててよい(それがモード別設定の目的そのもの)。
     func addKeyBinding(_ action: ViewerAction, for key: RemappableKey, in mode: ScalingMode) {
         guard assignedAction(for: key, in: mode) != action else { return }
-        if mode == Self.baseMode {
-            keyBindings[key.id] = action
-        } else {
-            modeKeyBindings[mode, default: [:]][key.id] = action
-        }
-        persist()
+        assign(action, to: key.id, in: mode, base: \.keyBindings, modes: \.modeKeyBindings)
     }
 
     /// 指定したキー1つの割り当てだけを、そのモードから外す。
     func removeKeyBinding(for key: RemappableKey, in mode: ScalingMode) {
-        if mode == Self.baseMode {
-            keyBindings[key.id] = nil
-        } else {
-            modeKeyBindings[mode]?[key.id] = nil
-        }
-        persist()
+        assign(nil, to: key.id, in: mode, base: \.keyBindings, modes: \.modeKeyBindings)
     }
 
     /// addKeyBinding(_:for:in:)のマウス版。競合の確認は呼び出し側(設定画面)が行う。
     func addMouseBinding(_ action: ViewerAction, for trigger: MouseTrigger, in mode: ScalingMode) {
         guard assignedAction(for: trigger, in: mode) != action else { return }
-        if mode == Self.baseMode {
-            mouseBindings[trigger.id] = action
-        } else {
-            modeMouseBindings[mode, default: [:]][trigger.id] = action
-        }
-        persist()
+        assign(action, to: trigger.id, in: mode, base: \.mouseBindings, modes: \.modeMouseBindings)
     }
 
     /// 指定したトリガー1つの割り当てだけを、そのモードから外す。
     func removeMouseBinding(for trigger: MouseTrigger, in mode: ScalingMode) {
+        assign(nil, to: trigger.id, in: mode, base: \.mouseBindings, modes: \.modeMouseBindings)
+    }
+
+    /// キー・マウスの割り当て 1 つを書いて保存する(nil なら外す)。
+    private func assign(
+        _ action: ViewerAction?, to id: String, in mode: ScalingMode,
+        base: ReferenceWritableKeyPath<KeyBindingStore, [String: ViewerAction]>,
+        modes: ReferenceWritableKeyPath<KeyBindingStore, [ScalingMode: [String: ViewerAction]]>
+    ) {
         if mode == Self.baseMode {
-            mouseBindings[trigger.id] = nil
+            self[keyPath: base][id] = action
+        } else if let action {
+            self[keyPath: modes][mode, default: [:]][id] = action
         } else {
-            modeMouseBindings[mode]?[trigger.id] = nil
+            self[keyPath: modes][mode]?[id] = nil
         }
         persist()
     }

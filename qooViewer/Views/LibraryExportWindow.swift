@@ -201,11 +201,12 @@ struct LibraryExportWindow: View {
         .padding()
     }
 
-    /// 本ごとのデータ以外の持ち主(2026-09-23 に足した 4 カテゴリが使う)。
-    private var backupStores: LibraryImportExportService.BackupStores {
+    private var stores: LibraryImportExportService.Stores {
         // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストが黙って 0 件を返した ――
         // 2026-09-23 の 3 回目の監査の高 2。Records.required)。
-        return LibraryImportExportService.BackupStores(
+        return LibraryImportExportService.Stores(
+            bookmarks: bookmarkStore, layouts: layoutStore, metadata: metadataStore, metadataRules: metadataRulesStore,
+            collections: collectionStore,
             records: Records.required(records), smartLibrary: smartLibraryStore,
             favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
             preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore
@@ -242,10 +243,7 @@ struct LibraryExportWindow: View {
                     includeSettings: includeSettings
                 )
                 let (file, result) = await LibraryImportExportService.buildExportFile(
-                    selection: selection, bookmarkStore: bookmarkStore,
-                    layoutStore: layoutStore, metadataStore: metadataStore,
-                    metadataRulesStore: metadataRulesStore, collectionStore: collectionStore,
-                    backupStores: backupStores
+                    selection: selection, stores: stores
                 )
                 do {
                     try await LibraryImportExportService.write(file, to: url, placingWith: .shared)

@@ -2336,7 +2336,7 @@ private struct SidePanelPagesSectionView: View {
     ///
     /// - Parameter centered: 見えていなければ、最小限ではなく**縦の中央**へ寄せる(端では届く所まで)。移動の後に元いたフォルダ・束を
     ///   見せるとき(上へ・戻る)。最小限だと、下のほうにあった行が一覧の一番下に来ていた(2026-11-29、利用者の報告 ―― ファイル
-    ///   ブラウザの `FileBrowserState.ScrollPlacement.centeredIfHidden` と同じ決まり)。
+    ///   ブラウザの `FileBrowserRequests.ScrollPlacement.centeredIfHidden` と同じ決まり)。
     /// - Parameter base: 今の位置の代わりに、この位置にいるとして測る(これから戻す位置。`scrollOffsetIfReady` で求めた値)。
     ///   動かす必要が無ければ nil(呼び出し側は `base` へ動かす)。
     /// - Parameter keepsCentered: 見えていても**いつも縦の中央へ**(届く所まで)。ページ送りで今のページを中央に保つ(2026-11-29、

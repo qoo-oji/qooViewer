@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 ///
 /// 単一ページのエクスポートは、このenum自体は関与しない(呼び出し側がPageLoader.rawImageData(at:)
 /// で取得した生データ(デコード前、画質を落とさない)をそのままファイルへ書き込むだけで済むため。
-/// ViewerView.exportImage(_:)参照)。このenumは主に「見開きを結合してエクスポート」(2枚の画像を
+/// ViewerExport参照)。このenumは主に「見開きを結合してエクスポート」(2枚の画像を
 /// 実際に合成し、新しい画像データとしてエンコードし直す必要がある処理)と、両方のケースで
 /// 共通に使うファイル名・拡張子の決定を担当する。
 ///
@@ -65,7 +65,7 @@ nonisolated enum ImageExporter {
     ///
     /// **拡張子の決定はここ1箇所に集約すること。** 保存パネルに出す名前・allowedContentTypes・
     /// 実際のエンコードの3つが同じ値から決まっていないと、中身がPNGなのに名前が`.webp`という
-    /// ファイルができる(ViewerView.exportImage(_:)の.mergedSpread参照)。
+    /// ファイルができる(ViewerExportの.mergedSpread参照)。
     static func mergedFileExtension(leadingPage: PageRef, trailingPage: PageRef) -> String {
         mergedFileExtension(leadingSourceExtension: PageFileName.fileExtension(for: leadingPage))
     }
@@ -197,23 +197,12 @@ nonisolated enum ImageExporter {
         return ImageDecoder.encodedData(image, type: type.identifier, lossyQuality: type == .jpeg ? 0.92 : nil)
     }
 
-    // MARK: - 単一ページの書き出し
+    // MARK: - 書き出し
 
-    /// このページの生データ(デコード前、画質を落とさない)をそのまま `url` へ置く(窓口の一時の場所で書き上げてから置く ――
+    /// 画像のデータ(1 ページの元のデータか、結合したもの)をそのまま `url` へ置く(窓口の一時の場所で書き上げてから置く ――
     /// `FileItems.place(_:at:)`。計画 fs-commonization の表 2 の 14)。
     /// - Parameter fileItems: 置く窓口(アプリは `.shared` ―― ファイルブラウザ・サイドパネルへ変更が届く。テストは自前のもの)。
-    static func writeSinglePage(data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
-        do {
-            try await fileItems.place(data, at: url)
-        } catch {
-            throw ExportError.writeFailed(underlying: error)
-        }
-    }
-
-    /// 結合後の画像データを `url` へ置く(writeSinglePageと処理自体は同じだが、
-    /// エラーになったときの意味(元ファイルの複製 or 新規生成物)を呼び出し側で区別しやすいよう
-    /// 別名で用意している)。
-    static func writeCombinedImage(data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
+    static func write(_ data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
         do {
             try await fileItems.place(data, at: url)
         } catch {

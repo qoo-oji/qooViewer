@@ -19,7 +19,7 @@ final class ScrollGeometryBox {
 }
 
 /// SwiftUIのScrollViewを裏で描画しているNSScrollViewを取り出して、呼び出し側へ渡すための
-/// 何も描画しないヘルパービュー(PageAreaFrameAccessor/WindowMouseExitAccessorと同じ作り)。
+/// 何も描画しないヘルパービュー(ViewFrameReporter/WindowMouseExitAccessorと同じ作り)。
 ///
 /// なぜ必要か: スクロール送り(ViewerView.scrollByOneScreen)は「もう下端か」「横に動く余地が
 /// あるか」を正確に知る必要がある。当初はSwiftUIのScrollGeometry(onScrollGeometryChange)で

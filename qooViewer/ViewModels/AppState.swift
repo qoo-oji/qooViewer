@@ -370,7 +370,7 @@ final class AppState: ObservableObject {
     var isSidePanelFloatingOverlay: Bool { hideSidePanel && edgeReveal.isShown(.sidePanel) }
 
     /// ホバーで浮かせているサイドパネルの、スクリーン座標系での現在のフレーム
-    /// (ContentViewがPanelScreenFrameAccessorから受け取って更新する)。
+    /// (ContentViewがViewFrameReporterから受け取って更新する)。
     ///
     /// ページ一覧パネルを閉じるクリックの判定が、「画像表示エリアの上のクリック」から
     /// **その上に浮いているサイドパネルへのクリック**を除くために使う
@@ -764,7 +764,7 @@ final class AppState: ObservableObject {
     /// ホーム(コレクション・スマートライブラリ)から出した「本の書き出し」シートの VM(2026-10-04 の監査 TW-6)。
     ///
     /// ビューアとファイルブラウザの 1 冊書き出しは、ウインドウを閉じたときに`cancel()`で同名確認の待ちを解く
-    /// (ViewerView.cancelOpenBookExportIfNeeded、FileBrowserState.releaseResources)が、ホームのシートは View の
+    /// (ViewerExport.cancelBookExport、FileBrowserState.releaseResources)が、ホームのシートは View の
     /// `@State`に要求を持つだけで誰も取り消さなかった。同名確認の最中にタブ 1 枚の赤ボタンなどで閉じると、書き出しの Task が
     /// 答えを永久に待ち、`RunningWorkRegistry`に残って以後の終了のたびに「作業の途中」と尋ねられた。View の`onDisappear`は
     /// ウインドウごと閉じたときに来ないことがあるので(SmartLibraryPane の onAppear のコメント)、ウインドウの`willClose`から

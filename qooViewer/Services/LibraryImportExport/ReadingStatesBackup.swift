@@ -7,22 +7,19 @@ extension LibraryImportExportService {
     /// 同じ本のレイアウト設定が覚えているものを使い、無ければその場で実ファイルから取る
     /// (`exportLayouts` と同じ手順)。識別子が取れなくても bookID(パス)で書き出す ――
     /// メタデータと同じで、実ファイルが今そこに無くても書き出せることに意味がある。
-    static func exportReadingStates(
-        records: Records,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore
-    ) async -> [ExportedBookReadingState] {
+    static func exportReadingStates(stores: Stores) async -> [ExportedBookReadingState] {
         // 全部の行を書き出す(以前の全件フェッチと同じ)。
-        let states = records.all(ReadingStateRow.self).map(\.row)
+        let states = stores.records.all(ReadingStateRow.self).map(\.row)
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookReadingState] = []
         var hints: [(index: Int, hint: BookLocatorHints)] = []
         // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-        let anchors = layoutStore.records.anchorsNow(for: states.map(\.bookID))
+        let anchors = stores.layouts.records.anchorsNow(for: states.map(\.bookID))
         for state in states {
             let identifier = anchors[state.bookID]?.fileNodeIdentifier
             if identifier == nil {
                 hints.append((entries.count, bookLocatorHints(
-                    bookID: state.bookID, fileNodeIdentifier: nil, records: layoutStore.records
+                    bookID: state.bookID, fileNodeIdentifier: nil, records: stores.layouts.records
                 )))
             }
             entries.append(ExportedBookReadingState(
@@ -59,13 +56,12 @@ extension LibraryImportExportService {
     /// - overwrite: 同じ本の既存の行を書き替える。
     /// - merge: まだ読書位置を持っていない本にだけ入れる。
     static func applyReadingStates(
-        _ entries: [ExportedBookReadingState], policy: ImportPolicy, records: Records,
-        layoutStore: LayoutStore, summary: inout ImportSummary
+        _ entries: [ExportedBookReadingState], policy: ImportPolicy, stores: Stores, summary: inout ImportSummary
     ) async {
         // 他のカテゴリと同じく、ファイルノード識別子での照合を優先する(別の端末・移動後で
         // パスが変わっていても引き継げる)。手がかりはメインで項目ごとの記録(窓口 C)から集め、解決はまとめて FileSystem の上で(`locateAll`)。
         let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: layoutStore.records
+            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: stores.layouts.records
         ), identifies: false)
         for (index, entry) in entries.enumerated() {
             // 譲った所で、ここまでの分は窓口が保存する(書いた回の終わり。譲っている間にほかの所が書いた行は、窓口の写しに
@@ -95,7 +91,7 @@ extension LibraryImportExportService {
             row.recordedSourceModificationDate = entry.recordedSourceModificationDate
             row.recordedSourceFileSize = entry.recordedSourceFileSize
             row.isAtLastPage = entry.isAtLastPage ?? false
-            guard ReadingStates(records: records).restore(row, overwrites: policy == .overwrite, recording: recording) else { continue }
+            guard ReadingStates(records: stores.records).restore(row, overwrites: policy == .overwrite, recording: recording) else { continue }
             summary.readingStatesImportedBooks += 1
         }
     }
@@ -107,13 +103,13 @@ extension LibraryImportExportService {
         return min(nonNegative, pageCount - 1)
     }
 
-    static func exportSmartLibrary(store: SmartLibraryStore) -> ExportedSmartLibrary {
+    static func exportSmartLibrary(stores: Stores) -> ExportedSmartLibrary {
         var pins: [String: [SmartFacetValue]] = [:]
-        for (field, values) in store.pins where !values.isEmpty {
+        for (field, values) in stores.smartLibrary.pins where !values.isEmpty {
             pins[field.rawValue] = values
         }
         return ExportedSmartLibrary(
-            shelves: store.shelves, folderPaths: store.folders.map(\.path), pins: pins
+            shelves: stores.smartLibrary.shelves, folderPaths: stores.smartLibrary.folders.map(\.path), pins: pins
         )
     }
 

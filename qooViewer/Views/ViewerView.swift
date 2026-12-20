@@ -92,7 +92,7 @@ struct ViewerView: View {
     /// 表示中のページだけを起点にすると、相方のページへ動いたときに同じ見開きへ戻って止まるため)。
     @State private var thumbnailGridCursor: Int?
     /// ページ一覧(サムネイルグリッド)パネル自身の、スクリーン座標系での現在のフレーム
-    /// (PanelScreenFrameAccessor参照)。クリックがパネルの内側か外側かの判定に使う
+    /// (ViewFrameReporter参照)。クリックがパネルの内側か外側かの判定に使う
     /// (installThumbnailGridDismissMonitorIfNeeded参照)。
     @State private var thumbnailPanelScreenFrame: CGRect = .zero
     /// ページ一覧パネルの上で始まったマウス操作の押し始めを覚えておく入れ物
@@ -110,13 +110,8 @@ struct ViewerView: View {
     /// ここに置けば、上のthumbnailGridDismissMonitorと同じく`handleOnDisappear`からも
     /// 確実に外せる。
     @State private var thumbnailGridEventMonitor = EventMonitor()
-    /// 右クリックの「本の書き出し」で進行中の書き出し(OpenBookExportSheetの表示状態を兼ねる)。
-    /// nilなら何も出ていない。
-    @State private var openBookExport: OpenBookExportRequest?
-    /// 環境設定「レイアウト」の「書き出したあとの動作」が「毎回確認」のときに、書き出しを
-    /// 終えた直後に出すシートの表示状態(「最後のページで」の毎回確認とまったく同じ作りで、
-    /// 選択肢の正典もBookExportCompletionBehavior 1つに揃えてある)。
-    @State private var isShowingExportCompletionPrompt = false
+    /// 画像と本の書き出し(流れと、待ち・失敗・シートの状態)。
+    @StateObject private var export = ViewerExport()
     /// 「新しいウインドウで開く」「新しいタブで開く」(BookWindowOpener)
     /// で、指定したURLを持つ新しいウインドウをSwiftUIに作らせるための仕組み。
     @Environment(\.openWindow) private var openWindow
@@ -147,7 +142,7 @@ struct ViewerView: View {
     /// 逆算していたが、タイトルバーの実装の都合でこのcontentHeightが実際のツールバーの表示位置と
     /// 微妙にズレることがあり、ツールバーの上のほう(ボタンの上端付近)にカーソルがあるうちは
     /// 表示されるのに、少し下(ボタンの下半分など)に動かすと反応領域から外れて隠れてしまう
-    /// 不具合があった。WindowYPositionAccessor(下記)を使ってAppKit自身に「このビュー(=実際に
+    /// 不具合があった。ViewFrameReporterを使ってAppKit自身に「このビュー(=実際に
     /// 表示されているツールバーの下端)はウインドウ座標系のどこにあるか」を直接教えてもらう形に
     /// することで、タイトルバー・タブバーの実装詳細によらず正確な位置を得られるようにしている。
     @State private var toolbarBottomYInWindow: CGFloat = 0
@@ -210,18 +205,9 @@ struct ViewerView: View {
     @State private var isShowingPageInfoPanel = false
     @State private var pageInfoPanelPageKey: String?
 
-    /// 画像のエクスポート機能(要望)。エクスポート中に画像の読み込み・結合・書き込みのいずれかで
-    /// 失敗した場合のエラーメッセージ。nilなら非表示(applyLayoutAlerts参照)。
-    @State private var imageExportErrorMessage: String?
-    /// 「このページをエクスポート」の保存パネルを、いま出そうとしている最中かどうか。
-    /// 同じパネルが入れ子で開くのを防ぐためだけの目印(exportImage(_:)参照)。
-    @State private var isExportingImage = false
-    /// StackNest の本の 1 ページの書き出しで、保存パネルの前にページを取り寄せている間(待ちの回転表示を出す)。
-    @State private var isPreparingImageExport = false
-
     /// pageArea(見開き/単ページの画像表示領域)の、ウインドウ座標系(NSEvent.locationInWindowと
-    /// 同じ基準)でのフレーム。PageAreaFrameAccessorが自動的に最新の値を報告してくる
-    /// (詳細はPageAreaFrameAccessor/PageAreaFrameReportingViewのコメント参照)。
+    /// 同じ基準)でのフレーム。ViewFrameReporterが自動的に最新の値を報告してくる
+    /// (ViewFrameReporter参照)。
     /// コンテキストメニューを右クリックした位置が、見開きの左側・右側どちらのページの上か
     /// (設計コンセプト8.4節)を判定するために使う。
     @State private var pageAreaFrameInWindow: CGRect = .zero
@@ -568,7 +554,7 @@ struct ViewerView: View {
     /// 1枚のHStackとして描画している(pageArea参照)ため、左右のページを別々の
     /// SwiftUIビューに分けてそれぞれへ.contextMenuを付ける、という手も使えない。
     /// そのため、素のNSEventでクリック自体を(消費せず、通過させたまま)監視し、
-    /// pageAreaFrameInWindow(PageAreaFrameAccessorが報告する、pageAreaの
+    /// pageAreaFrameInWindow(ViewFrameReporterが報告する、pageAreaの
     /// ウインドウ座標系でのフレーム)と突き合わせて、クリックがその左半分・右半分の
     /// どちらで起きたかを覚えておく。実際にメニューが開かれる少し前(mouseDown時点)に
     /// 判定しておき、contextMenuContentが呼ばれる時点ではこの保存済みの値を参照するだけ、
@@ -744,7 +730,7 @@ struct ViewerView: View {
         viewModel.onPageBoundaryRequest = nil
         viewModel.stopSlideshow()
         viewModel.closeReadingSync()
-        cancelOpenBookExportIfNeeded()
+        export.cancelBookExport()
         // このViewerViewはもう画面に無いので、本1冊ぶんのメモリキャッシュと走っている
         // 読み込みを明示的に手放す(ViewerViewModel.releaseResourcesのコメント参照)。
         // clearAppStateBridgesIfStillOwnerと違いトークンで持ち主を判定しないのは、
@@ -820,272 +806,25 @@ struct ViewerView: View {
 
     // MARK: - 画像のエクスポート(要望)
 
-    /// 画像のエクスポートで実際に対象となるページの組み合わせ。呼び出し側(メニューバー経由の
-    /// appState.performImageExport、コンテキストメニューのExport Imageサブメニュー)が、
-    /// それぞれの手段でのページ番号の解決(見開き左右の判定、クリック位置の判定)を済ませたうえで
-    /// この列挙を組み立てる。leftIndex/rightIndexは常に画面上の左右(読み方向を反映済み)を表す。
-    private enum ImageExportRequest {
-        case singlePage(index: Int)
-        case mergedSpread(leftIndex: Int, rightIndex: Int)
-    }
-
-    /// StackNest の本の 1 ページの書き出し(`exportImage(.singlePage)` から。`isExportingImage` は立ててある)。
-    ///
-    /// ページの名前は仮のもの(`000041.jpg`)で、形式は中身からでないと決まらないので、保存パネルの**前に**ページを取り寄せ、
-    /// そのバイト列をそのまま書く(2026-10-18 のレビュー: 以前は形式を決めるための取り寄せとパネルの後の取り寄せで 2 回取り、
-    /// パネルが出るまで最長で数十秒、何も出さずに待った)。取り寄せている間は待ちの回転表示を出す。
-    private func exportStackNestPage(_ page: PageRef, at index: Int) {
-        isPreparingImageExport = true
-        Task {
-            defer { isExportingImage = false }
-            do {
-                let exportable = try await viewModel.exportableImage(at: index)
-                isPreparingImageExport = false
-                guard let exportable else {
-                    imageExportErrorMessage = String(localized: "Couldn't read the image to export.", language: preferences.effectiveLocale)
-                    return
-                }
-                guard let url = await presentImageExportSavePanel(
-                    defaultFileName: ImageExporter.defaultFileName(for: page, fileExtension: exportable.fileExtension),
-                    contentType: ImageExporter.contentType(forExtension: exportable.fileExtension)
-                ) else { return }
-                let data = exportable.data
-                try await ImageExporter.writeSinglePage(data: data, to: url, placingWith: .shared)
-            } catch {
-                isPreparingImageExport = false
-                imageExportErrorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    /// 画像のエクスポート本体。NSSavePanelで保存先を選んでもらってから、実際の画像の読み込み・
-    /// (結合が必要な場合は)合成・書き込みを非同期に行う
-    /// (パネルはこのウインドウのシート。WindowSheet)。パネルをキャンセルした場合は何もしない。
-    ///
-    /// 1ページの書き出しはパネルを出す前に拡張子の解決(await)を1回挟む(下のコメント参照)。
-    private func exportImage(_ request: ImageExportRequest) {
-        switch request {
-        case .singlePage(let index):
-            guard viewModel.book.pages.indices.contains(index) else { return }
-            // 保存パネルを二重に開かない。すぐ下の理由でパネルが出るまでに`await`を1回挟むため、
-            // その隙にもう一度この操作を起動できてしまう(パネルが出た後は WindowSheet が 2 つ目を断るが、
-            // 出る前の隙はこの判定で塞ぐ)。ここから`isExportingImage`の代入までに中断点が無い。
-            guard !isExportingImage else { return UserFeedback.beep() }
-            isExportingImage = true
-            let page = viewModel.book.pages[index]
-            if viewModel.book.isStackNestReference {
-                exportStackNestPage(page, at: index)
-                return
-            }
-            // 保存パネルを出す**前に**拡張子を確定させる。PDFのページは中の画像の形式を
-            // 読むまでjpg/pngが決まらず、決め打ちにすると中身と名前が食い違う
-            // (ViewerViewModel.exportableImageFileExtension(at:)のコメント参照)。
-            // 画像データ本体はまだ読まないので、パネルが出るまでの待ちはごく短い(StackNest の本は上の
-            // exportStackNestPage。形式を中身から決めるため、パネルの前にページを取り寄せる)。
-            Task {
-                defer { isExportingImage = false }
-                do {
-                    guard let ext = try await viewModel.exportableImageFileExtension(at: index) else { return }
-                    guard let url = await presentImageExportSavePanel(
-                        defaultFileName: ImageExporter.defaultFileName(for: page, fileExtension: ext),
-                        contentType: ImageExporter.contentType(forExtension: ext)
-                    ) else { return }
-                    // パネルを待つ間に別のウインドウでページの並びが変わっていれば、番号は別のページを指す。控えた鍵から番号を
-                    // 引き直し、並びから消えていれば書き出さない(2026-10-04、監査 V-12。以前は別のページを元の名前で保存した)。
-                    guard let currentIndex = viewModel.pageIndex(forPageKey: page.sortKey) else {
-                        imageExportErrorMessage = String(localized: "Couldn't read the image to export.", language: preferences.effectiveLocale)
-                        return
-                    }
-                    // PDFの本でも書き出せるよう、生データではなく
-                    // ViewerViewModel.exportableImage(at:)を使う(そちらのコメント参照)。
-                    guard let exportable = try await viewModel.exportableImage(at: currentIndex) else {
-                        imageExportErrorMessage = String(localized: "Couldn't read the image to export.", language: preferences.effectiveLocale)
-                        return
-                    }
-                    // 書き込みは FileSystem の上で(保存先が応答しない共有でもメインを止めない。2026-10-05 の効率の監査 A4)。
-                    let data = exportable.data
-                    try await ImageExporter.writeSinglePage(data: data, to: url, placingWith: .shared)
-                } catch {
-                    imageExportErrorMessage = error.localizedDescription
-                }
-            }
-        case .mergedSpread(let leftIndex, let rightIndex):
-            guard viewModel.book.pages.indices.contains(leftIndex),
-                  viewModel.book.pages.indices.contains(rightIndex), leftIndex != rightIndex
-            else { return }
-            // 「前・後」(ファイル名の決定・形式が異なる場合の優先側)は画面上の左右ではなく、
-            // 常に読み順(ページ番号が若い方)を基準にする(ImageExporterのコメント参照)。
-            let leadingIndex = min(leftIndex, rightIndex)
-            let trailingIndex = max(leftIndex, rightIndex)
-            let leadingPage = viewModel.book.pages[leadingIndex]
-            let trailingPage = viewModel.book.pages[trailingIndex]
-            let leftKey = viewModel.book.pages[leftIndex].sortKey
-            let rightKey = viewModel.book.pages[rightIndex].sortKey
-            guard !isExportingImage else { return UserFeedback.beep() }
-            isExportingImage = true
-            let isStackNestBook = viewModel.book.isStackNestReference
-            Task {
-                defer { isExportingImage = false }
-                // StackNest の本のページの名前は仮のもの(`000041.jpg`)なので、前の画像の形式は中身から決める(パネルの前に 1 枚
-                // 取り寄せる。待つ間は回転表示。2026-10-18 のレビュー: 以前は名前の jpg のまま、PNG のページも JPEG で書き出していた)。
-                let ext: String
-                if isStackNestBook {
-                    isPreparingImageExport = true
-                    let source = try? await viewModel.exportableImageFileExtension(at: leadingIndex)
-                    isPreparingImageExport = false
-                    guard let source else {
-                        imageExportErrorMessage = String(localized: "Couldn't read the image to export.", language: preferences.effectiveLocale)
-                        return
-                    }
-                    ext = ImageExporter.mergedFileExtension(leadingSourceExtension: source)
-                } else {
-                    ext = ImageExporter.mergedFileExtension(leadingPage: leadingPage, trailingPage: trailingPage)
-                }
-                guard let url = await presentImageExportSavePanel(
-                    defaultFileName: ImageExporter.defaultMergedFileName(
-                        leadingPage: leadingPage, trailingPage: trailingPage, fileExtension: ext),
-                    contentType: ImageExporter.contentType(forExtension: ext)
-                ) else { return }
-                // パネルの後で鍵から番号を引き直す(1 ページの書き出しと同じ。監査 V-12)。
-                guard let leftIndex = viewModel.pageIndex(forPageKey: leftKey),
-                      let rightIndex = viewModel.pageIndex(forPageKey: rightKey),
-                      let leftImage = await viewModel.fullResolutionImage(at: leftIndex),
-                      let rightImage = await viewModel.fullResolutionImage(at: rightIndex)
-                else {
-                    imageExportErrorMessage = String(localized: "Couldn't read the image to export.", language: preferences.effectiveLocale)
-                    return
-                }
-                do {
-                    let data = try await ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: ext)
-                    try await ImageExporter.writeCombinedImage(data: data, to: url, placingWith: .shared)
-                } catch {
-                    imageExportErrorMessage = error.localizedDescription
-                }
-            }
-        }
+    private func exportImage(_ request: ViewerExport.ImageRequest) {
+        export.exportImage(request, from: viewModel, preferences: preferences, window: hostWindowBox)
     }
 
     // MARK: - 本の書き出し(右クリックの「本の書き出し」。ユーザー要望)
 
-    /// 右クリックから始めた1冊ぶんの書き出し。シートの表示状態と、その書き出しに使う
-    /// ViewModelを一緒に持つ。
-    ///
-    /// ViewModelを`@State`で1つ持ち回すのではなく、書き出しのたびに作って捨てる形にしてある。
-    /// 3つの形式は別々のサブクラス(EpubExportViewModel等)なので、形式を選んだ時点でしか
-    /// 決められないため。作るのは軽い ―― 書き出しウインドウの対象一覧は組み立てない
-    /// (BookExportViewModel.initのloadsEligibleRows参照)。
-    private struct OpenBookExportRequest: Identifiable {
-        let id = UUID()
-        let format: BookExportFormat
-        let viewModel: BookExportViewModel
-        /// 書き出し先。シートを出す前に必ず決まっている(startOpenBookExport参照)。
-        let destination: OpenBookExportSheet.Destination
-        /// falseなら、シートは何も尋ねずに開いた瞬間から書き出しを始める。
-        let asksBeforeExporting: Bool
-    }
-
-    /// 右クリック →「本の書き出し」→ 形式を選んだときに呼ばれる。
-    ///
-    /// 保存先は**シートを出すより先に**決める(ユーザー要望)。
-    /// - 環境設定「レイアウト」でこの形式の保存先を決めてあれば、それを使って何も尋ねない。
-    /// - そうでなければ、その場でフォルダ選択パネルを開く。初期位置はこの形式で前回選んだ
-    ///   フォルダ。**キャンセルされたらシート自体を出さない**(保存先が決まっていないのに
-    ///   タイトルやカバーを尋ねる画面だけが残るのはおかしいため)。
-    private func startOpenBookExport(format: BookExportFormat) {
-        guard openBookExport == nil else { return }
-        let exportViewModel = format.makeExportViewModel(
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-            preferences: preferences, loadsEligibleRows: false
-        )
-        // シークレットウインドウ・記録を残さない本では、ページ一覧のディスクキャッシュを読み書きしない(BookExportViewModel.usesPageListCache)。
-        exportViewModel.usesPageListCache = !viewModel.skipsPersistence
-
-        // 保存先を決めてあっても、そのブックマークがもう解決できない(フォルダが消された・
-        // 外付けが外れている)ことはある。その場合は下のパネルへ落として、その場で選び直せる
-        // ようにする ―― 黙って何もしないよりよい。解決はメインの外で(LastUsedFolderMemory.lastFolder。2026-10-11 の規約監査)。
-        //
-        // フォルダの選択はこのウインドウのシート(2026-09-27。WindowSheet)。選んでいる間に同じ頼みが来ても、2 つ目のパネルは
-        // WindowSheet が断る。その間にメニューバーから別の本へ移っていたら、書き出しのシートは出さない。
-        let bookID = viewModel.book.id
-        let usesFixedFolder = preferences.bookExportDestinationMode(for: format) == .fixedFolder
-        Task {
-            if usesFixedFolder, let fixedFolder = await format.fixedFolder.lastFolder(records: metadataStore.records) {
-                guard openBookExport == nil, viewModel.book.id == bookID else { return }
-                openBookExport = OpenBookExportRequest(
-                    format: format, viewModel: exportViewModel,
-                    // 保存済みのブックマークから解決したフォルダなので、書き出しのあいだ
-                    // セキュリティスコープを開く必要がある。
-                    destination: .init(url: fixedFolder, isSecurityScoped: true),
-                    asksBeforeExporting: false
-                )
-                return
-            }
-            guard let chosen = await ExportDestinationPanel.present(
-                for: format, startingAt: nil, locale: preferences.effectiveLocale, window: hostWindow
-            ), openBookExport == nil, viewModel.book.id == bookID else { return }
-            openBookExport = OpenBookExportRequest(
-                format: format, viewModel: exportViewModel,
-                destination: .init(url: chosen, isSecurityScoped: false),
-                asksBeforeExporting: true
-            )
-        }
-    }
-
-    /// 進行中の「本の書き出し」があれば止めて、シートを畳む。
-    ///
-    /// このビューが消えるとき(本の切り替え・ウインドウを閉じる)に呼ぶ(監査で指摘)。
-    /// 「タブを閉じる」(closeTab)と赤い閉じるボタン(forceCloseWindow)はシートやその上の
-    /// 同名確認のアラートを素通りしてウインドウを閉じられるため、何もしないと書き出しのTaskが
-    /// 同名確認の答えを永久に待ち続け、書き出し用のPageLoaderと読み込んだ本を抱えたまま残る。
-    /// BookExportViewModel.cancel()がその待ちを「スキップ」で解く。
-    /// 書き出し中でなければ(シートも出ていなければ)何もしない。
-    private func cancelOpenBookExportIfNeeded() {
-        guard let openBookExport else { return }
-        openBookExport.viewModel.cancel()
-        self.openBookExport = nil
-    }
-
     /// 1冊の書き出しが成功したあとの後始末(環境設定「レイアウト」)。
     /// 保存データ・履歴を設定に従って片付けてから、「書き出したあとの動作」へ進む。
     private func finishOpenBookExport(format: BookExportFormat) {
-        cleanUpExportedBook(format: format)
+        export.cleanUpExportedBook(
+            format: format, of: viewModel, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+            metadataStore: metadataStore, recentFilesStore: recentFilesStore
+        )
 
         let behavior = preferences.bookExportCompletionBehavior
         if behavior == .ask {
-            isShowingExportCompletionPrompt = true
+            export.isShowingCompletionPrompt = true
         } else {
             performExportCompletionBehavior(behavior)
-        }
-    }
-
-    /// 書き出した本についてアプリが保存しているものを、設定に従って片付ける。
-    ///
-    /// DBへ書かない本(シークレットウインドウ・その場限りの本)では、そもそも消すものが無い
-    /// ので何もしない。
-    private func cleanUpExportedBook(format: BookExportFormat) {
-        guard !viewModel.skipsPersistence else { return }
-        let book = viewModel.book
-
-        if preferences.bookExportDataCleanup(for: format) == .delete {
-            // レイアウトは狭義のものだけ。コレクション表紙・切り出し位置は残す(コレクションの所属を残すのと揃える。2026-10-04 の
-            // 監査 BE-2 / §3 の決定 7。以前は行ごと消していた。BookDataDeletion)。
-            BookDataDeletion.deleteAfterExport(
-                forBookID: book.id, bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore
-            )
-            // 読書位置(BookReadingState)の行はビューアに消させる(以後そのビューアが書かないように。
-            // ViewerViewModel.discardReadingState()参照)。
-            viewModel.discardReadingState()
-        }
-
-        if preferences.bookExportHistoryCleanup(for: format) == .delete {
-            // 履歴の項目はブックマークとパスで照合する(RecentFilesStore.remove(_:)参照)。
-            // 同じ実体を指す項目が複数入っていることがあるので、一致するものをまとめて渡す。
-            // 比べるのは窓口 A の鍵(文字列だけ。`standardizedFileURL` は `/private` の扱いが実在に依り、ファイルに触る ―― 2026-12-13 の
-            // レビューの L6a。それより前は、`URL(fileURLWithPath:)` が項目ごとに lstat して応答しない共有の項目で止まった ―― 2026-10-06 の
-            // 応答性の点検 R3-8)。
-            let key = PlaceKey(book.sourceURL)
-            let matches = recentFilesStore.entries.filter { PlaceKey(path: $0.path) == key }
-            recentFilesStore.remove(matches)
         }
     }
 
@@ -1130,18 +869,6 @@ struct ViewerView: View {
         }
     }
 
-    /// 保存先のフォルダとファイル名を指定するためのウインドウ(要望)。このウインドウのシート
-    /// (2026-09-27。WindowSheet。以前はアプリモーダルの runModal())。
-    private func presentImageExportSavePanel(defaultFileName: String, contentType: UTType) async -> URL? {
-        let locale = preferences.effectiveLocale
-        let panel = ChoosingPanel.save(
-            [contentType], name: defaultFileName,
-            message: String(localized: "Choose where to save the exported image.", language: locale)
-        )
-        guard let url = await WindowSheet.chooseURLs(panel, for: hostWindow)?.first else { return nil }
-        return url
-    }
-
     /// pending.pageIndexを基準に、伝播範囲選択ダイアログ(applyLayoutAlerts参照)へ渡す選択肢を
     /// 絞り込む。規則そのものは`LayoutPropagationScope.available(forIndex:lastIndex:)`にあり、
     /// ここが決めるのは「どの空間の位置で見るか」だけ ―― この画面は**今開いている本の
@@ -1178,7 +905,7 @@ struct ViewerView: View {
 
     /// ツールバーの下端に置いて、その位置を測る(chromeAnswer)。
     private var toolbarBottomReader: some View {
-        WindowYPositionAccessor { toolbarBottomYInWindow = $0 }
+        ViewFrameReporter(in: .window) { toolbarBottomYInWindow = $0.minY }
             .frame(height: 0)
     }
 
@@ -1326,7 +1053,7 @@ struct ViewerView: View {
                     ThumbnailGridBackdropView()
                     // クリックがパネルの内側か外側かを判定するために、パネル自身の現在の
                     // スクリーン座標系でのフレームを常に把握しておく必要があり、パネル本体の
-                    // .backgroundに重ねたPanelScreenFrameAccessorから報告を受け取る
+                    // .backgroundに重ねたViewFrameReporterから報告を受け取る
                     // (thumbnailPanelScreenFrame/installThumbnailGridDismissMonitorIfNeeded参照)。
                     // 以前はここでThumbnailGridView全体の.backgroundとして取っていたが、
                     // パネルの大きさが環境設定の余白から決まる構成(ThumbnailGridView.body参照)に
@@ -1622,7 +1349,7 @@ struct ViewerView: View {
                 }
             }
             // 右クリックの「本の書き出し」(OpenBookExportSheet参照)。
-            .sheet(item: $openBookExport) { request in
+            .sheet(item: $export.bookExport) { request in
                 OpenBookExportSheet(
                     viewModel: request.viewModel,
                     format: request.format,
@@ -1640,7 +1367,7 @@ struct ViewerView: View {
                     // (指定がDBに残ってしまうため。OpenBookExportSheet参照)。
                     allowsCoverSelection: viewModel.recording == .kept
                 ) { didExport in
-                    relay.send { $0.openBookExport = nil }
+                    relay.send { $0.export.bookExport = nil }
                     guard didExport else { return }
                     // 保存先を設定済みだと書き出しは何も尋ねずに進み、この完了はユーザーの
                     // 操作と無関係なタイミングで届く。その瞬間にメニューバーのメニューが
@@ -1661,12 +1388,12 @@ struct ViewerView: View {
             }
             // 「書き出したあとの動作」が「毎回確認」のときのシート。「最後のページで」の
             // 毎回確認と同じ部品・同じ見た目で、選択肢だけが違う。
-            .sheet(isPresented: $isShowingExportCompletionPrompt) {
+            .sheet(isPresented: $export.isShowingCompletionPrompt) {
                 PageBoundaryChoiceSheet<BookExportCompletionBehavior>(
                     titleKey: "The book has been exported.", dimsAdjacentBookChoices: !viewModel.book.hasBrowsableLocation
                 ) { choice in
                     relay.send { view in
-                        view.isShowingExportCompletionPrompt = false
+                        view.export.isShowingCompletionPrompt = false
                         view.performExportCompletionBehavior(choice, chosenByUser: true)
                     }
                 }
@@ -1684,7 +1411,7 @@ struct ViewerView: View {
         // 対象ページが今の並びにあるときだけ出す(並びから消えたら閉じる。PendingLayoutStateChange のコメント)。
         let pendingLayoutPageIndex = pendingLayoutStateChange.flatMap { viewModel.pageIndex(forPageKey: $0.pageKey) }
         let hasPendingLayoutStateChange = pendingLayoutPageIndex != nil
-        let hasImageExportError = imageExportErrorMessage != nil
+        let hasImageExportError = export.imageErrorMessage != nil
         // 環境設定「本を開く」の「開始ページ」が「問い合わせる」のときだけ、
         // 前回位置から再開するかどうかを尋ねる(ViewerViewModel.init参照)。
         content
@@ -1815,19 +1542,19 @@ struct ViewerView: View {
             Text("The layout is rebuilt from the page shown now. You can’t undo this action.")
         }
         // 画像のエクスポート機能(要望)。読み込み・結合・書き込みのいずれかで失敗した場合のみ表示する
-        // (NSSavePanelをキャンセルした場合はexportImage自体が早期リターンするため、ここには来ない)。
+        // (保存パネルをキャンセルした場合は何も立てないので、ここには来ない)。
         .alert(
             "The image couldn’t be exported.",
             isPresented: Binding(
                 get: { hasImageExportError },
                 set: { isPresented in
-                    if !isPresented { relay.send { $0.imageExportErrorMessage = nil } }
+                    if !isPresented { relay.send { $0.export.imageErrorMessage = nil } }
                 }
             )
         ) {
             Button("OK") {}
         } message: {
-            Text(imageExportErrorMessage ?? "")
+            Text(export.imageErrorMessage ?? "")
         }
     }
 
@@ -2300,7 +2027,7 @@ struct ViewerView: View {
         // (コンテキストメニューだけがこの位置判定の恩恵を受けられる、という設計上の
         // 非対称性はそのため意図的なもの)。
         // isLastContextClickOnLeftHalfの検知の仕組みはcontextClickMonitor/
-        // PageAreaFrameAccessorのコメント参照。
+        // ViewFrameReporterのコメント参照。
         // DBへ書かない本(シークレットウインドウ、またはその場限りの本)ではレイアウトを
         // 保存できないので、サブメニューごと無効にする。**`.contextMenu` の中の `Menu` に `.disabled` は効かない**
         // (親が押せる見た目のまま残る。CLAUDE.md)ので、押せない Button で描く(FileBrowserDisabledSubmenu と同じ。2026-09-19)。
@@ -2406,7 +2133,7 @@ struct ViewerView: View {
         // ページ一覧のディスクキャッシュも読み書きしない。BookExportViewModel.usesPageListCache)。
         // `.contextMenu` の中の `Menu` に `.disabled` は効かないので、押せない Button で描く(上の「レイアウト」と同じ)。
         // StackNest の参照ファイルの本も書き出さない(MangaBook.canBeExported)。
-        if openBookExport != nil || !viewModel.book.canBeExported {
+        if export.bookExport != nil || !viewModel.book.canBeExported {
             Button("Export Book") {}
                 .disabled(true)
         } else {
@@ -2414,7 +2141,11 @@ struct ViewerView: View {
                 ForEach(BookExportFormat.allCases) { format in
                     Button(format.menuTitleKey) {
                         relay.send { view in
-                            view.startOpenBookExport(format: format)
+                            view.export.startBookExport(
+                                format: format, of: view.viewModel, preferences: view.preferences,
+                                bookmarkStore: view.bookmarkStore, layoutStore: view.layoutStore,
+                                metadataStore: view.metadataStore, window: view.hostWindow
+                            )
                         }
                     }
                 }
@@ -2701,7 +2432,7 @@ struct ViewerView: View {
     @ViewBuilder
     private var pageImageStatusOverlay: some View {
         Group {
-            if viewModel.isWaitingForPageImage || isPreparingImageExport {
+            if viewModel.isWaitingForPageImage || export.isPreparingImage {
                 ProgressView()
                     .controlSize(.large)
                     .padding(18)
@@ -2717,7 +2448,7 @@ struct ViewerView: View {
             }
         }
         .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.15), value: viewModel.isWaitingForPageImage || isPreparingImageExport)
+        .animation(.easeInOut(duration: 0.15), value: viewModel.isWaitingForPageImage || export.isPreparingImage)
     }
 
     private var pageArea: some View {
@@ -2898,10 +2629,10 @@ struct ViewerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // コンテキストメニューの右クリック位置判定(設計コンセプト8.4節)のために、
         // pageArea自身のウインドウ座標系でのフレームを常に最新に保っておく
-        // (contextClickMonitor/PageAreaFrameAccessor参照)。.backgroundなので、
+        // (contextClickMonitor/ViewFrameReporter参照)。.backgroundなので、
         // pageAreaと全く同じ位置・サイズになる(ヒットテストやクリック処理には一切影響しない)。
         .background(
-            PageAreaFrameAccessor { frame in
+            ViewFrameReporter(in: .window) { frame in
                 pageAreaFrameInWindow = frame
             }
         )
@@ -3108,7 +2839,7 @@ struct ViewerView: View {
     /// 組み立て直したもの。GeometryReaderのローカル変数を@Stateへ書き戻す方式は採っていない
     /// ― bodyの評価中に状態を書き換えることになり、際限のない再評価を招きうるため
     /// (ScrollGeometryBoxのコメントと同じ考え方)。表示領域の大きさは、pageAreaと常に同じ
-    /// 大きさが報告されているpageAreaFrameInWindow(PageAreaFrameAccessor参照)から得る。
+    /// 大きさが報告されているpageAreaFrameInWindow(ViewFrameReporter参照)から得る。
     private struct PageLayoutMetrics {
         /// 拡大率を掛ける前の、表示内容そのものの大きさ(画素単位)。
         let contentSize: CGSize
@@ -3130,16 +2861,6 @@ struct ViewerView: View {
         let baseScale = renderScale(contentSize: contentSize, containerSize: viewport)
         guard baseScale > 0 else { return nil }
         return PageLayoutMetrics(contentSize: contentSize, baseScale: baseScale, viewportSize: viewport)
-    }
-
-    /// ScrollViewの中身(documentView)の座標系で、画像そのものが置かれる左上の位置。
-    /// 画像が中身より小さい方向では中央に置かれるため、そのぶん原点がずれる
-    /// (scrollContentSize参照)。
-    private func contentOrigin(contentSize: CGSize, scale: CGFloat, scrollContentSize: CGSize) -> CGPoint {
-        CGPoint(
-            x: (scrollContentSize.width - contentSize.width * scale) / 2,
-            y: (scrollContentSize.height - contentSize.height * scale) / 2
-        )
     }
 
     /// ウインドウ座標系の点を、ページ表示領域の左上を原点とする座標へ変換する。
@@ -3169,12 +2890,9 @@ struct ViewerView: View {
         let scrollPosition = isPageAreaScrollable
             ? (ScrollViewBounds(scrollGeometryBox.scrollView)?.position ?? .zero)
             : .zero
-        let origin = contentOrigin(
-            contentSize: metrics.contentSize, scale: scale, scrollContentSize: scrollContent
-        )
-        return CGPoint(
-            x: (scrollPosition.x + viewportPoint.x - origin.x) / scale,
-            y: (scrollPosition.y + viewportPoint.y - origin.y) / scale
+        return PageAreaLayout.contentPoint(
+            atViewportPoint: viewportPoint, scrollPosition: scrollPosition, contentSize: metrics.contentSize,
+            scale: scale, scrollContentSize: scrollContent
         )
     }
 
@@ -3185,12 +2903,9 @@ struct ViewerView: View {
         let scrollContent = scrollContentSize(
             contentSize: metrics.contentSize, scale: scale, viewport: metrics.viewportSize
         )
-        let origin = contentOrigin(
-            contentSize: metrics.contentSize, scale: scale, scrollContentSize: scrollContent
-        )
-        return CGPoint(
-            x: origin.x + anchor.contentPoint.x * scale - anchor.viewportPoint.x,
-            y: origin.y + anchor.contentPoint.y * scale - anchor.viewportPoint.y
+        return PageAreaLayout.scrollTarget(
+            showing: anchor.contentPoint, atViewportPoint: anchor.viewportPoint, contentSize: metrics.contentSize,
+            scale: scale, scrollContentSize: scrollContent
         )
     }
 
@@ -3723,8 +3438,8 @@ struct ViewerView: View {
                 // handleOnDisappearと同じ理由で、資源の解放もここから先に行っておく
                 // (releaseResourcesは二度呼んでも何もしない)。
                 viewModel.releaseResources()
-                // 進行中の「本の書き出し」も止める(cancelOpenBookExportIfNeededのコメント参照)。
-                cancelOpenBookExportIfNeeded()
+                // 進行中の「本の書き出し」も止める(ViewerExport.cancelBookExportのコメント参照)。
+                export.cancelBookExport()
             }
         }
         windowObservers.append(closeToken)
@@ -3736,7 +3451,7 @@ struct ViewerView: View {
     ///
     /// 上端の判定に、ウインドウの高さからツールバーの高さを引いて逆算する方式は使わない。タイトルバーの実装の都合で実際の表示位置と
     /// 微妙にズレることがあり、ツールバーの上のほうにカーソルがあるうちは表示されるのに、少し下(ボタンの下半分など)に動かすと隠れて
-    /// しまう不具合があった。代わりに、ツールバーの下端を AppKit から直接もらった toolbarBottomYInWindow(WindowYPositionAccessor)と
+    /// しまう不具合があった。代わりに、ツールバーの下端を AppKit から直接もらった toolbarBottomYInWindow(ViewFrameReporter)と
     /// 比べる。まだ測れていない(0)間は「どこでも上端の中」になってしまうので、下端だけで決める。
     /// 下端は、ウインドウ座標の原点がそのままウインドウの最下端なので、実測したプログレスバーの高さと比べればよい。
     private func chromeAnswer(at location: CGPoint) -> EdgeReveal.Answer {
@@ -4282,180 +3997,6 @@ struct WindowAccessor: NSViewRepresentable {
         DispatchQueue.main.async {
             onResolve(nsView.window)
         }
-    }
-}
-
-/// 取り付けた場所(自身の原点)が、ウインドウ座標系(NSEvent.locationInWindowと同じ基準。
-/// 原点はウインドウ最下端、Y座標は上に行くほど大きい)のどこにあるかをコールバックで報告する、
-/// 何も描画しない高さ0のヘルパービュー。
-///
-/// ツールバー自動隠しの「マウスが近づいたら表示する」判定(chromeAnswer)で、
-/// 実際に表示されているツールバーの下端の位置を正確に知るために使う。以前は
-/// window.contentView.frame.height(ウインドウのコンテンツ領域の高さ)からツールバーの高さを
-/// 引いて逆算していたが、タイトルバーの実装の都合でこのcontentHeightが実際のツールバーの
-/// 表示位置と微妙にズレることがあった。convert(_:to:)はAppKit自身がイベント配信にも使っている
-/// のと同じ座標変換なので、タイトルバー・タブバーの表示有無やスタイルの実装詳細によらず、
-/// NSEvent.locationInWindowと直接比較できる正確な位置が得られる。
-private struct WindowYPositionAccessor: NSViewRepresentable {
-    let onChange: (CGFloat) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = WindowYPositionReportingView()
-        view.onPositionChange = onChange
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let view = nsView as? WindowYPositionReportingView else { return }
-        view.onPositionChange = onChange
-        // SwiftUI側のレイアウト変更(ウインドウのリサイズ、タブバーの表示切り替えなど)で
-        // このビューの位置が動いたときに、AppKitのlayout()が呼ばれるより前にここへ来ることが
-        // あるため、念のため次のランループで再度位置を報告しておく
-        // (WindowAccessorのDispatchQueue.main.asyncパターンにならった保険)。
-        DispatchQueue.main.async {
-            view.reportPosition()
-        }
-    }
-
-    /// 閉包を切る(ClickZoneArea.dismantleNSViewのコメント参照)。
-    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
-        (nsView as? WindowYPositionReportingView)?.onPositionChange = nil
-    }
-}
-
-/// WindowYPositionAccessorが差し込む実際のNSView。自身がウインドウに追加されたとき
-/// (viewDidMoveToWindow)、または自身の位置・サイズが変わったとき(layout。ウインドウの
-/// リサイズやタブバーの表示切り替えによる再レイアウトを含む)に、自動的に位置を再報告する。
-private final class WindowYPositionReportingView: NSView {
-    var onPositionChange: ((CGFloat) -> Void)?
-
-    override func layout() {
-        super.layout()
-        reportPosition()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        reportPosition()
-    }
-
-    func reportPosition() {
-        guard window != nil else { return }
-        // 自身のbounds原点(左下)を、ウインドウ座標系(NSEvent.locationInWindowと同じ基準)へ
-        // 変換する。このビューは高さ0で置いているので、この点がそのままツールバーの下端の
-        // Y座標になる。
-        let pointInWindow = convert(NSPoint.zero, to: nil)
-        onPositionChange?(pointInWindow.y)
-    }
-}
-
-/// 取り付けた場所(pageArea)自身のフレーム全体(原点+サイズ)が、ウインドウ座標系
-/// (NSEvent.locationInWindowと同じ基準)のどこにあるかをコールバックで報告する、透明な
-/// ヘルパービュー。WindowYPositionAccessorと同じ考え方だが、Y座標1点だけでなくフレーム
-/// 全体(X座標・幅を含む)が必要なため別に用意している。
-///
-/// コンテキストメニュー(右クリック、またはControl+左クリック)を起動したクリックが、
-/// 見開き表示中のpageAreaの左半分・右半分のどちらで起きたかを判定するために使う
-/// (設計コンセプト8.4節。contextClickMonitorのコメント参照)。
-private struct PageAreaFrameAccessor: NSViewRepresentable {
-    let onChange: (CGRect) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = PageAreaFrameReportingView()
-        view.onFrameChange = onChange
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let view = nsView as? PageAreaFrameReportingView else { return }
-        view.onFrameChange = onChange
-        // WindowYPositionAccessorと同じ理由(SwiftUI側のレイアウト変更がAppKitのlayout()より
-        // 先にここへ届くことがあるための保険)で、次のランループでも再度報告しておく。
-        DispatchQueue.main.async {
-            view.reportFrame()
-        }
-    }
-
-    /// 閉包を切る(ClickZoneArea.dismantleNSViewのコメント参照)。
-    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
-        (nsView as? PageAreaFrameReportingView)?.onFrameChange = nil
-    }
-}
-
-/// PageAreaFrameAccessorが実際に使うNSView本体。自身がウインドウに追加されたとき
-/// (viewDidMoveToWindow)、または自身の位置・サイズが変わったとき(layout。ウインドウの
-/// リサイズや表示モードの切り替えによる再レイアウトを含む)に、自動的にフレームを再報告する。
-/// 何も描画しない透明なビューで、.backgroundとして重ねているだけなのでヒットテストや
-/// クリック処理には一切影響しない。
-private final class PageAreaFrameReportingView: NSView {
-    var onFrameChange: ((CGRect) -> Void)?
-
-    override func layout() {
-        super.layout()
-        reportFrame()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        reportFrame()
-    }
-
-    func reportFrame() {
-        guard window != nil else { return }
-        // 自身のbounds全体を、ウインドウ座標系(NSEvent.locationInWindowと同じ基準)へ
-        // 変換する。.backgroundとして重ねているため、boundsはpageAreaと全く同じサイズになる。
-        let frameInWindow = convert(bounds, to: nil)
-        onFrameChange?(frameInWindow)
-    }
-}
-
-/// 取り付けた場所自身のフレーム全体が、スクリーン座標系(NSEvent.mouseLocationと同じ基準)の
-/// どこにあるかをコールバックで報告する、透明なヘルパービュー。PageAreaFrameAccessorと同じ
-/// 考え方だが、ウインドウ座標系ではなくスクリーン座標系まで変換する点が異なる
-/// (ページ一覧パネルの内側/外側の判定を、NSEventのモニタ側と同じ基準で行うため。
-/// installThumbnailGridDismissMonitorIfNeeded参照)。
-/// ThumbnailGridViewからも使うためprivateにしていない。
-struct PanelScreenFrameAccessor: NSViewRepresentable {
-    let onChange: (CGRect) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = PanelScreenFrameReportingView()
-        view.onFrameChange = onChange
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let view = nsView as? PanelScreenFrameReportingView else { return }
-        view.onFrameChange = onChange
-        DispatchQueue.main.async {
-            view.reportFrame()
-        }
-    }
-
-    /// 閉包を切る(ClickZoneArea.dismantleNSViewのコメント参照)。
-    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
-        (nsView as? PanelScreenFrameReportingView)?.onFrameChange = nil
-    }
-}
-
-private final class PanelScreenFrameReportingView: NSView {
-    var onFrameChange: ((CGRect) -> Void)?
-
-    override func layout() {
-        super.layout()
-        reportFrame()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        reportFrame()
-    }
-
-    func reportFrame() {
-        guard let window else { return }
-        let frameInWindow = convert(bounds, to: nil)
-        let frameOnScreen = window.convertToScreen(frameInWindow)
-        onFrameChange?(frameOnScreen)
     }
 }
 

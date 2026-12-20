@@ -1195,7 +1195,7 @@ struct FileBrowserOperationsTests {
         await fixture.finish()
         let first = fixture.root.appendingPathComponent(untitled)
         #expect(fixture.exists(first))
-        #expect(fixture.state.renameRequest?.id == FileBrowserState.id(for: first))
+        #expect(fixture.state.requests.rename?.id == FileBrowserState.id(for: first))
         #expect(fixture.state.selection == [FileBrowserState.id(for: first)])
 
         fixture.state.operations.newFolder(in: fixture.root)
@@ -1494,16 +1494,16 @@ struct FileBrowserOperationsTests {
         fixture.state.operations.copy([fixture.entry(file)])
         fixture.state.operations.paste(into: fixture.other)
         await fixture.finish()
-        let change = try #require(fixture.state.fileSystemChange)
+        let change = try #require(fixture.state.requests.treeReload)
         #expect(change.folderIDs.contains(FileBrowserState.id(for: fixture.other)))
         #expect(!change.isUnknownScope)
 
         // 取り消しはどのフォルダが変わったかを返さないので、全体を見直してもらう。
         fixture.state.operations.undo()
         await fixture.finish()
-        let undoChange = try #require(fixture.state.fileSystemChange)
+        let undoChange = try #require(fixture.state.requests.treeReload)
         #expect(undoChange.isUnknownScope)
-        #expect(undoChange.serial > change.serial)
+        #expect(undoChange != change)
     }
 
     // MARK: - 読み取り専用モード(段階 8.5)

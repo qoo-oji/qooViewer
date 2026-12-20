@@ -3752,7 +3752,7 @@ final class ViewerViewModel: ObservableObject {
         //
         // 経緯(ユーザー報告): 環境設定「レイアウト」の「保存データ」を「削除する」にして、
         // 見開き表示中の本を右クリックから書き出すと、その見開きが一時的に単ページ表示に
-        // なっていた。書き出し後の後始末(ViewerView.cleanUpExportedBook)がPageLayoutOverrideを
+        // なっていた。書き出し後の後始末(ViewerExport.cleanUpExportedBook)がPageLayoutOverrideを
         // 消す → layoutDataDidChange → ここ、という流れで、ページ単位の明示指定が消えたことで
         // ペア判定が横長ヒューリスティック側へ落ち、そこで初めてこの制約に引っかかっていた
         // (明示指定が残っているうちはshouldPairWithNextPageが手前で結論を出すため表面化しない)。

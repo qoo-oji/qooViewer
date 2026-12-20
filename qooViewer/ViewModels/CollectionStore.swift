@@ -919,18 +919,7 @@ final class CollectionStore: ObservableObject {
     func delete(_ collections: [CollectionRow]) {
         let collections = collections.compactMap(currentCollection)
         guard !collections.isEmpty else { return }
-        // カスケードで消える前に、カバー画像のファイルを消すためのidを集めておく
-        // (SwiftDataのcascadeはディスク上のファイルまでは面倒を見ない)。
-        let collectionIDs = collections.map(\.id)
-        let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
-        // 消える前に、常に先頭/末尾の指定から外しておく(clearPins(referencing:)参照)。
-        clearPins(referencing: Set(collectionIDs))
-        deleteRows(collectionIDs.map(RecordID.init(value:)))
-        notifyChanged()
-        removeCovers(itemIDs)
-        removeTileImages(collectionIDs)
-        for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
-        reload()
+        removeCovers(performDeletion(of: collections))
     }
 
     /// コレクションを別のライブラリへ移す(ユーザー要望 2026-09-09。右クリック → 「移動」)。
@@ -1140,23 +1129,11 @@ final class CollectionStore: ObservableObject {
         for (id, dates) in planned.fileDates { fileDatesByItemID[id] = dates }
     }
 
-    /// 多くの本をまとめてコレクションから外して消す(`remove(_:)`・`removeItems(forBookID:)`・`performRemoval`)。保存しない。
-    /// コレクションの側からまとめて外すのは窓口(2026-10-06 の応答性の点検 R4-1 ―― 1 冊ずつ消すと「消す冊数 × コレクションの冊数」に
-    /// なった。実測 1000/1 万冊で 6.4 秒 → 0.66 秒)。
-    private func deleteItems(_ items: [CollectionItemRow]) {
-        deleteRows(items.map { RecordID(value: $0.id) })
-    }
-
     /// 本をコレクションから外す(カバー画像のファイルも消す)。
     func remove(_ item: CollectionItemRow) {
         guard let item = currentItem(item) else { return }
-        let itemID = item.id
-        let bookID = item.bookID
-        deleteItems([item])
-        if let collectionID = item.collectionID { updateCollection(collectionID) { $0.updatedAt = Date() } }
-        notifyChanged(bookID: bookID)
-        removeCovers([itemID])
-        locationByItemID.removeValue(forKey: itemID)
+        performRemoval(of: [item], bookID: item.bookID)
+        removeCovers([item.id])
     }
 
     /// 本をまとめてコレクションから外す(編集モードで選んだぶんをゴミ箱から)。
@@ -1167,14 +1144,8 @@ final class CollectionStore: ObservableObject {
     func remove(_ items: [CollectionItemRow]) {
         let items = items.compactMap(currentItem)
         guard !items.isEmpty else { return }
-        let itemIDs = items.map(\.id)
-        let now = Date()
-        let touchedCollections = Set(items.compactMap(\.collectionID))
-        deleteItems(items)
-        for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
-        notifyChanged()
-        removeCovers(itemIDs)
-        for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
+        performRemoval(of: items)
+        removeCovers(items.map(\.id))
     }
 
     /// この本の登録をすべてのコレクションから外す(「本ごとの保存データを削除」から)。
@@ -1193,15 +1164,9 @@ final class CollectionStore: ObservableObject {
         guard !wanted.isEmpty else { return }
         let targets = wanted.flatMap { items(forBookID: $0) }
         guard !targets.isEmpty else { return }
-        let itemIDs = targets.map(\.id)
-        let now = Date()
-        let touchedCollections = Set(targets.compactMap(\.collectionID))
-        deleteItems(targets)
-        for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
         // 1 冊なら従来どおりその本の知らせ。何冊もなら本を限らない知らせ(受け手は全体を見直す)。
-        notifyChanged(bookID: wanted.count == 1 ? wanted.first : nil)
-        removeCovers(itemIDs)
-        for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
+        performRemoval(of: targets, bookID: wanted.count == 1 ? wanted.first : nil)
+        removeCovers(targets.map(\.id))
     }
 
     /// カバー抽出の結果を書き戻す(CollectionCoverExtractorから)。
@@ -1924,8 +1889,8 @@ final class CollectionStore: ObservableObject {
     /// mandatory な逆リレーションを持つ型の `delete(model:)` が `Constraint trigger violation: … mandatory OTO nullify inverse`
     /// で全件ぶん失敗し、フォルダのカスケードぶんしか消えなかった)。行をフェッチして1件ずつ消す。
     func deleteAll() {
-        // コレクションの側からまとめて外してから消す(`deleteItems` のコメント。1 件ずつだと冊数 × コレクションの冊数)。
-        deleteItems(allItems())
+        // コレクションの側からまとめて外してから消す(`performRemoval` のコメント。1 件ずつだと冊数 × コレクションの冊数)。
+        deleteRows(allItems().map { RecordID(value: $0.id) })
         deleteRows(allCollections().map { RecordID(value: $0.id) })
         deleteRows(allLibraries().map { RecordID(value: $0.id) })
         notifyChanged()
@@ -2244,26 +2209,33 @@ final class CollectionStore: ObservableObject {
         removeCovers(record.itemIDs.filter { item(withID: $0) == nil })
     }
 
-    /// `delete(_ collections:)` の中身から、表紙のファイルを消すところを除いたもの。
-    private func performDeletion(of collections: [CollectionRow]) {
+    /// コレクションを消す手順のうち、表紙のファイルを消すところを除いたもの(取り消せる削除は、取り消せなくなってから消す)。
+    /// 中にあった本の id を返す。
+    @discardableResult
+    private func performDeletion(of collections: [CollectionRow]) -> [UUID] {
+        // カスケードで消える前に、中の本の id を集めておく(SwiftDataのcascadeはディスク上のファイルまでは面倒を見ない)。
         let collectionIDs = collections.map(\.id)
         let itemIDs = collectionIDs.flatMap { itemsOf($0).map(\.id) }
+        // 消える前に、常に先頭/末尾の指定から外しておく(clearPins(referencing:)参照)。
         clearPins(referencing: Set(collectionIDs))
         deleteRows(collectionIDs.map(RecordID.init(value:)))
         notifyChanged()
         removeTileImages(collectionIDs)
         for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
         reload()
+        return itemIDs
     }
 
-    /// `remove(_ items:)` の中身から、表紙のファイルを消すところを除いたもの。
-    private func performRemoval(of items: [CollectionItemRow]) {
+    /// 本をコレクションから外す手順のうち、表紙のファイルを消すところを除いたもの(取り消せる削除は、取り消せなくなってから消す)。
+    /// まとめて外すのは窓口(2026-10-06 の応答性の点検 R4-1 ―― 1 冊ずつ消すと「消す冊数 × コレクションの冊数」になった。実測 1000/1 万冊で
+    /// 6.4 秒 → 0.66 秒)。`bookID` は 1 冊の本だけに関わるときに渡す(`notifyChanged(bookID:)`)。
+    private func performRemoval(of items: [CollectionItemRow], bookID: String? = nil) {
         let itemIDs = items.map(\.id)
         let now = Date()
         let touchedCollections = Set(items.compactMap(\.collectionID))
-        deleteItems(items)
+        deleteRows(items.map { RecordID(value: $0.id) })
         for id in touchedCollections { updateCollection(id) { $0.updatedAt = now } }
-        notifyChanged()
+        notifyChanged(bookID: bookID)
         for itemID in itemIDs { locationByItemID.removeValue(forKey: itemID) }
     }
 

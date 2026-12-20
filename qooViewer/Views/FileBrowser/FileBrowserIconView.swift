@@ -21,7 +21,7 @@ import SwiftUI
 /// **選ばれている 1 件の名前の文字の上をもう一度クリックすると、ダブルクリックの間隔を待って編集が始まる**(Finder と同じ。アイコンの部分・
 /// 名前の横の余白では始めない。途中でアプリのどこかを押す・キーを押す・ドラッグを始めれば取りやめ ―― `FileBrowserNameClickRename`)。
 /// 始める直前に、その項目が今の一覧とディスクにあるかを確かめる(`FileBrowserNameEditing.canBegin`)。新規フォルダの直後・右クリックの「名前を変更」は
-/// `FileBrowserState.renameRequest`。欄はセルの名前の `FileBrowserNameField` をそのまま編集できる形に切り替え、打った文字に合わせて下へ伸ばす。
+/// `FileBrowserState.requests.rename`。欄はセルの名前の `FileBrowserNameField` をそのまま編集できる形に切り替え、打った文字に合わせて下へ伸ばす。
 /// Return で確定、Esc で取りやめ、焦点が外れても確定、編集中のセルが画面から外れて使い回されるときも確定。**編集中は一覧を取り込まない**
 /// (リストと同じ理由 ―― 取り込むと添字がずれて別の項目の名前を変えうる。監査の 5)。待たせている間に編集中の項目が同じフォルダの
 /// 一覧から消えたら、取りやめて取り込む(2026-09-19。`FileBrowserNameEditing` の型コメント)。
@@ -267,7 +267,7 @@ struct FileBrowserIconView: NSViewRepresentable {
         private var entries: [FileBrowserEntry] = []
         private var revision = -1
         private var appliedCutPaths: Set<String> = []
-        /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.nameEditingCancelSerial`)。
+        /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.requests.nameEditingCancelSerial`)。
         private var appliedNameEditingCancelSerial = 0
         /// 状態からの依頼(スクロール・焦点・クイックルック)の取り込み(リスト表示と共通)。
         let requests = FileBrowserPaneRequests()
@@ -344,8 +344,8 @@ struct FileBrowserIconView: NSViewRepresentable {
             }
             // 読み取り専用モードを ON にした(ファイルブラウザ機能を OFF にした)。編集中なら打った名前を捨てて終える
             // (リストの update と同じ。2026-09-23、利用者の決定)。状態を変えるので SwiftUI の更新の外で。
-            if view.state.nameEditingCancelSerial != appliedNameEditingCancelSerial {
-                appliedNameEditingCancelSerial = view.state.nameEditingCancelSerial
+            if view.state.requests.nameEditingCancelSerial != appliedNameEditingCancelSerial {
+                appliedNameEditingCancelSerial = view.state.requests.nameEditingCancelSerial
                 if let cell = editing?.cell {
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.editing?.cell === cell else { return }
@@ -442,8 +442,8 @@ struct FileBrowserIconView: NSViewRepresentable {
             scrollToItem(index)
         }
 
-        /// 幅が違えば 1 行に並ぶ数が違い、同じ座標が別の項目を指す(FileBrowserState.ScrollRestoreRequest.width)。
-        func paneCanRestore(_ restore: FileBrowserState.ScrollRestoreRequest) -> Bool {
+        /// 幅が違えば 1 行に並ぶ数が違い、同じ座標が別の項目を指す(FileBrowserRequests.ScrollRestore.width)。
+        func paneCanRestore(_ restore: FileBrowserRequests.ScrollRestore) -> Bool {
             guard restore.mode == .icons, let clip = collection?.enclosingScrollView?.contentView else { return false }
             return abs(clip.bounds.width - restore.width) < 1
         }

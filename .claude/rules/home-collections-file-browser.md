@@ -87,7 +87,7 @@ new folder, rename, bulk rename, undo/redo) goes through `FileBrowserOperations`
 `FileBrowserOperationPresenting`), which is also the one place that refuses them while read-only mode is on — or the file browser feature is off —
 (`isReadOnly`; checked at each entrance, when a queued operation's turn comes (`enqueue` — queued ones are dropped, only a running one
 finishes), and by `asking` before and after a confirmation or sheet, so a sheet left up across the switch does nothing; an inline rename
-being typed is cancelled at the switch via `FileBrowserState.nameEditingCancelSerial` — user decisions 2026-09-23)
+being typed is cancelled at the switch via `FileBrowserState.requests.nameEditingCancelSerial` — user decisions 2026-09-23)
 (`AppPreferences.fileBrowserReadOnly`, **default ON**; the UI only dims items via `FileBrowserActions.allowsFileChanges`, and drags out
 become copy-only); tests inject a pseudo trash, a uniquely named pasteboard and a scripted presenter. An item is
 greyed out by the same predicate the action uses to refuse (`FileBrowserActions.canOpen` / `canChange` — which also

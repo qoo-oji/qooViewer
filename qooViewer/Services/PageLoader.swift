@@ -56,17 +56,8 @@ actor PageLoader {
     /// **このactor専用のインスタンス**で、他の隔離ドメインとは共有しない
     /// (NestedArchiveResolverの型コメント参照)。
     private let resolver: NestedArchiveResolver
-    /// PDFファイルごとにCGPDFDocumentを使い回す(アーカイブのreaders同様、actorの外から
-    /// 同時に触られることはないため安全に直列化される)。
-    private var pdfDocuments: [String: CGPDFDocument] = [:]
-    /// メモリ上に中身を抱えているPDF(書庫の中のPDF)のキーを、使った順に並べたもの
-    /// (末尾が直近)。ディスク上のPDFはmmapで読まれるためここには入れない
-    /// (pdfDocument(for:)のコメント参照)。
-    private var inMemoryPDFKeys: [String] = []
-    /// メモリ上に同時に載せておく書庫内PDFの本数。1本あたりPDFファイルのバイト列を
-    /// 丸ごと抱えるため、入れ子の書庫(NestedArchiveResolver.Limits.maxOpenReaders)より
-    /// 更に絞ってある。見開き2ページが別々のPDFにまたがっても取り出し直しが起きない数。
-    private static let maxInMemoryPDFDocuments = 3
+    /// 開いたPDFの使い回し(書庫の中のPDFだけ本数に上限。PDFDocumentCache)。
+    private var pdfDocuments = PDFDocumentCache()
     /// 進行中の先読み。範囲外になったときに、ラッパーのTaskだけでなくその内側で走っている
     /// 実際の読み込み(inFlightTasks)も打ち切れるよう、対応するキーを一緒に覚えておく
     /// (cancellableInFlightKeysのコメント参照)。indexからその都度book.pagesを引いて求める
@@ -112,16 +103,9 @@ actor PageLoader {
     /// (warmUpWideImageCacheForEntireBook)・表示のたびの周辺ページ判定(primeWideImageCache)・
     /// 自動レイアウト計算(wideImageAspectRatios)と、同じページへ複数の経路から到達しうる。
     /// 呼び出し側にもキャッシュ(wideImageCache)はあるが、あちらは判定結果(Bool)を持つもので、
-    /// 複数の経路が同時に走った場合は同じページの展開が重複しうる。幅・高さはページの内容が
-    /// 同じである限り不変なので、ここで素直に覚えておく。
-    ///
-    /// 画像本体と違いメモリをほとんど使わない(1ページあたり整数2つ)ため、NSCacheではなく
-    /// 素のDictionaryでよい。コントラスト補正の切り替え(setContrastCorrectionEnabled)でも
-    /// ピクセル寸法は変わらないため、そちらでは破棄しない。
-    private var pageSizeCache: [String: (width: Int, height: Int)] = [:]
-    /// pageSizeCacheに、まだディスク(BookPageListCache.Entry.pageSizes)へ書いていない
-    /// 寸法があるか(persistPageSizesIfNeededの判定)。
-    private var hasUnpersistedPageSizes = false
+    /// 複数の経路が同時に走った場合は同じページの展開が重複しうるので、ここでも覚えておく(PageSizeTable)。
+    /// コントラスト補正の切り替え(setContrastCorrectionEnabled)でもピクセル寸法は変わらないため、そちらでは破棄しない。
+    private var pageSizes = PageSizeTable()
 
     /// 表示・サムネイルのために読んだ書庫内エントリのバイト列から取ったヘッダー情報と、
     /// そのバイト数。キーはheaderCacheKey(for:)。
@@ -147,10 +131,6 @@ actor PageLoader {
     private var rarScanPageIDs: Set<String> = []
     /// 読み通しを止める旗(下調べの終わり・本を閉じたとき)。
     private var rarScanCancellation: Cancellation?
-    /// loadPersistedPageSizesで寸法が1つでも戻ってきたか(=この本の下調べは初回ではない)。
-    /// 初回の下調べだけは、寸法が既に分かっているページも読む(scanPage参照)。
-    private var hadPersistedPageSizes = false
-
     /// 進行中のpageSize(at:)を、ページごとに覚えておく(image(at:)のinFlightTasksと同じ考え方)。
     /// pageSizeはactorの外へ処理を逃がすようになった=途中で中断点(await)を挟むため、同じページ
     /// への問い合わせが複数の経路(warmUpWideImageCacheForEntireBook / primeWideImageCache /
@@ -447,7 +427,6 @@ actor PageLoader {
         cachedStackNestReader?.book.endMemoryReport(for: memoryOwnerID)
         cachedStackNestReader = nil
         pdfDocuments.removeAll()
-        inMemoryPDFKeys.removeAll()
         scanReader = nil
         scanReaderDecoderBytes = 0
         rarScanCancellation?.request()
@@ -498,7 +477,7 @@ actor PageLoader {
     ///
     /// 絵のキャッシュ(imageCache/thumbnailCache/gridThumbnailCache)・読み込み中の合流・ディスクのサムネイルは、向きを含めた
     /// 鍵(`cacheID(for:)`)で引く ―― 向きを変えると別の絵として読み直され、古い向きの絵は使われない(LRU で追い出される)。
-    /// 寸法のキャッシュ(pageSizeCache・保存した寸法)は**ファイルのとおりの寸法**のまま持ち、答えるときに向きを当てる(pageSize(at:))。
+    /// 寸法のキャッシュ(pageSizes・保存した寸法)は**ファイルのとおりの寸法**のまま持ち、答えるときに向きを当てる(pageSize(at:))。
     private var rotationOverrides: [String: Int]
 
     /// 向きの記録を差し替える(ビューアがレイアウトを読み直したとき。ViewerViewModel.reloadLayoutData)。
@@ -848,7 +827,7 @@ actor PageLoader {
     /// pageImageUnavailableのコメント参照)。書き出し先を作る前のこの段階で止めるほうがよい。
     ///
     /// 網越しの本(StackNestの参照ファイルの本)のページは、名前が仮のもの(`000001.jpg`。StackNestReferenceReader)で、
-    /// 届く画像はPNG・WebPのこともあるので、拡張子は中身からでないと決まらない。1ページの書き出し(ViewerView)は、この本では
+    /// 届く画像はPNG・WebPのこともあるので、拡張子は中身からでないと決まらない。1ページの書き出し(ViewerExport)は、この本では
     /// これを使わず、先にexportableImage(at:)でバイト列ごと取り寄せる(取り寄せを1回にし、待ちを見せるため。2026-10-18)。
     /// ここへ来た網越しのページは、取り寄せて中身から決める。取れなければ仮の名前の拡張子のまま進め、後の
     /// exportableImage(at:)がnilを返して「読み込めませんでした」になる。
@@ -896,12 +875,12 @@ actor PageLoader {
         return await applyingRotationOverride(to: size, of: page)
     }
 
-    /// ファイルのとおりの(向きの記録を当てる前の)寸法。キャッシュ(pageSizeCache・保存した寸法)が持つのはこちら。
+    /// ファイルのとおりの(向きの記録を当てる前の)寸法。キャッシュ(pageSizes・保存した寸法)が持つのはこちら。
     private func filePageSize(at index: Int) async -> (width: Int, height: Int)? {
         guard !isReleased else { return nil }
         guard book.pages.indices.contains(index) else { return nil }
         let page = book.pages[index]
-        if let cached = pageSizeCache[page.id] { return cached }
+        if let cached = pageSizes[page.id] { return cached }
         // 表示のために既に読んだページなら、そのときのヘッダー情報から答える(headerInfoCache参照)。
         if let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] {
             let size = (width: cached.header.pixelWidth, height: cached.header.pixelHeight)
@@ -939,7 +918,7 @@ actor PageLoader {
             // 壊れた PDF の巨大な箱で `Int(_:)` がトラップしないように(CGRect.hasUsablePDFPageSize。PDFPageGeometry が確かめる)。
             guard let geometry = PDFPageGeometry(page: pdfPage) else { return nil }
             let size = geometry.displayedPointSize
-            pageSizeCache[page.id] = size
+            notePageSize(size, for: page)
             return size
         }
 
@@ -1021,13 +1000,10 @@ actor PageLoader {
         return size
     }
 
-    /// 分かった寸法をpageSizeCacheへ入れ、書庫の本ならディスクへの書き戻し対象として印を付ける
-    /// (persistPageSizesIfNeeded参照)。
-    private func notePageSize(_ size: (width: Int, height: Int), for page: PageRef) {
-        if pageSizeCache[page.id] == nil, case .archive = page.source {
-            hasUnpersistedPageSizes = true
-        }
-        pageSizeCache[page.id] = size
+    private func notePageSize(_ size: PageSizeTable.Size, for page: PageRef) {
+        var isArchive = false
+        if case .archive = page.source { isArchive = true }
+        pageSizes.note(size, forPageID: page.id, isArchive: isArchive)
     }
 
     /// headerInfoCacheのキー。書庫内エントリとフォルダの本の画像ファイルが対象(PDFはCGPDFPageを見れば済むので要らない)。
@@ -1088,7 +1064,7 @@ actor PageLoader {
         var groupIndexByRoot: [URL: Int] = [:]
         var pageIDs = Set<String>()
         for page in book.pages {
-            guard pageSizeCache[page.id] == nil, case .archive(let locator, let entryPath) = page.source, !locator.isNested,
+            guard pageSizes[page.id] == nil, case .archive(let locator, let entryPath) = page.source, !locator.isNested,
                   archiveKind(forFileName: locator.rootURL.lastPathComponent) == .rar
             else { continue }
             let groupIndex: Int
@@ -1132,9 +1108,8 @@ actor PageLoader {
     private func noteRarScanSizes(_ sizes: [String: RarPageSize], pageIDsByEntry: [String: [String]]) {
         guard !isReleased else { return }
         for (entryPath, size) in sizes {
-            for pageID in pageIDsByEntry[entryPath] ?? [] where pageSizeCache[pageID] == nil {
-                hasUnpersistedPageSizes = true
-                pageSizeCache[pageID] = (size.width, size.height)
+            for pageID in pageIDsByEntry[entryPath] ?? [] {
+                pageSizes.note((size.width, size.height), forPageID: pageID, isArchive: true, replacing: false)
             }
         }
     }
@@ -1150,10 +1125,10 @@ actor PageLoader {
     /// 読み通しが走っていて、このページがその相手なら、寸法が届くまで(読み通しが終わるまで)待つ。届いた寸法を返す。
     private func waitForRarScan(_ page: PageRef) async -> (width: Int, height: Int)? {
         guard isRarScanRunning, rarScanPageIDs.contains(page.id) else { return nil }
-        while isRarScanRunning, pageSizeCache[page.id] == nil, !isReleased, !Task.isCancelled {
+        while isRarScanRunning, pageSizes[page.id] == nil, !isReleased, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))
         }
-        return pageSizeCache[page.id]
+        return pageSizes[page.id]
     }
 
     /// 下調べ用: pageSize(at:)と同じ寸法を返すが、**ルートが7zの本**では表示用とは別の専用reader
@@ -1195,10 +1170,10 @@ actor PageLoader {
     private func fileScanPage(at index: Int) async -> (width: Int, height: Int)? {
         guard !isReleased, book.pages.indices.contains(index) else { return nil }
         let page = book.pages[index]
-        let cachedSize = pageSizeCache[page.id]
+        let cachedSize = pageSizes[page.id]
         // ディスクキャッシュが設定でOFFなら作っても捨てられるだけなので、デコードもしない。
         let recording = diskCacheRecording
-        var makesThumbnail = recording == .kept && !contrastCorrectionEnabled && !hadPersistedPageSizes
+        var makesThumbnail = recording == .kept && !contrastCorrectionEnabled && !pageSizes.hadSaved
         if makesThumbnail {
             makesThumbnail = await diskCaches.thumbnails.isEnabled
         }
@@ -1287,27 +1262,16 @@ actor PageLoader {
         guard let sizes = await diskCaches.pageLists.pageSizes(forBookID: book.id, fingerprint: fingerprint),
               !isReleased
         else { return }
-        for page in book.pages {
-            guard pageSizeCache[page.id] == nil,
-                  let value = sizes[page.sortKey], value.count == 2, value[0] > 0, value[1] > 0
-            else { continue }
-            pageSizeCache[page.id] = (width: value[0], height: value[1])
-            hadPersistedPageSizes = true
-        }
+        pageSizes.adoptSaved(sizes, pages: book.pages)
     }
 
     /// 新しく分かったページ寸法を構造キャッシュへ書き戻す(下調べの後と、本を閉じるときに呼ぶ)。
     func persistPageSizesIfNeeded() async {
         let recording = diskCacheRecording
-        guard hasUnpersistedPageSizes, recording == .kept,
+        guard pageSizes.hasUnsaved, recording == .kept,
               let fingerprint = await pageSizePersistenceFingerprint()
         else { return }
-        hasUnpersistedPageSizes = false
-        var sizes: [String: [Int]] = [:]
-        for page in book.pages {
-            guard case .archive = page.source, let size = pageSizeCache[page.id] else { continue }
-            sizes[page.sortKey] = [size.width, size.height]
-        }
+        let sizes = pageSizes.takeUnsaved(pages: book.pages)
         await diskCaches.pageLists.storePageSizes(sizes, forBookID: book.id, fingerprint: fingerprint, recording: recording)
     }
 
@@ -2145,54 +2109,17 @@ actor PageLoader {
         }
     }
 
-    /// PDFファイルごとにCGPDFDocumentを使い回す。アーカイブのreader(for:)と同様の考え方。
-    ///
-    /// 書庫の中のPDF(ユーザー要望による、フォルダ/書庫の中のPDF・EPUBの統合。
-    /// BookLoader.collectPages参照)は、書庫からバイト列を取り出してCGDataProviderから作る。
-    /// この場合CoreGraphicsが中身を丸ごと抱えたままになるため、ディスク上のPDF(mmapで
-    /// 必要なところだけ読む)と違って常駐する ―― 章ごとにPDFが並んだ本で溜め込まないよう、
-    /// メモリ上のPDFだけは持っておく本数に上限を設けて古いものから手放す。
+    /// 開いたPDF(使い回す。PDFDocumentCache)。書庫の中のPDF(BookLoader.collectPages参照)は、書庫からバイト列を取り出して作る。
     private func pdfDocument(for container: PDFContainer) -> CGPDFDocument? {
-        let key = container.cacheKey
-        if let cached = pdfDocuments[key] {
-            // 使用順を更新するのはメモリ上のPDF(書庫の中のPDF)だけ。ディスク上のPDFは
-            // 追い出しの対象ではないので、順序の列にも入れない。
-            if case .entry = container { touchInMemoryPDF(key) }
-            return cached
-        }
-        let document: CGPDFDocument?
-        switch container {
-        case .file(let url):
-            // 窓口の読み手で読む。ネットワークボリューム上なら読み込み層を通し、残りを裏で取り寄せる(openPDFDocument のコメント)。
-            document = openPDFDocument(at: url, stagesWholeFile: stagesWholeFile)
-        case .entry(let locator, let entryPath):
-            guard let reader = reader(for: locator) else { return nil }
-            document = BookLoader.pdfDocument(atEntry: entryPath, in: reader)
-        }
-        guard let document else { return nil }
-        pdfDocuments[key] = document
-        if case .entry = container {
-            touchInMemoryPDF(key)
-            evictInMemoryPDFsIfNeeded()
-        }
-        return document
-    }
-
-    /// メモリ上に載っているPDF(書庫の中のPDF)の使用順を更新する。
-    private func touchInMemoryPDF(_ key: String) {
-        guard let index = inMemoryPDFKeys.firstIndex(of: key) else {
-            inMemoryPDFKeys.append(key)
-            return
-        }
-        inMemoryPDFKeys.append(inMemoryPDFKeys.remove(at: index))
-    }
-
-    /// 上限を超えたぶんを、使っていないものから手放す。次にそのページへ戻ってきたときに
-    /// 取り出し直されるだけで、動作は変わらない(NestedArchiveResolverのLRUと同じ考え方)。
-    private func evictInMemoryPDFsIfNeeded() {
-        while inMemoryPDFKeys.count > Self.maxInMemoryPDFDocuments {
-            let key = inMemoryPDFKeys.removeFirst()
-            pdfDocuments[key] = nil
+        pdfDocuments.document(for: container) {
+            switch container {
+            case .file(let url):
+                // 窓口の読み手で読む。ネットワークボリューム上なら読み込み層を通し、残りを裏で取り寄せる(openPDFDocument のコメント)。
+                return openPDFDocument(at: url, stagesWholeFile: stagesWholeFile)
+            case .entry(let locator, let entryPath):
+                guard let reader = reader(for: locator) else { return nil }
+                return BookLoader.pdfDocument(atEntry: entryPath, in: reader)
+            }
         }
     }
 

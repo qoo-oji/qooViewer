@@ -93,7 +93,7 @@ nonisolated enum PDFContainer: Hashable, Sendable {
         }
     }
 
-    /// 開いたCGPDFDocumentを使い回すためのキー(PageLoader.pdfDocuments)。
+    /// 開いたCGPDFDocumentを使い回すためのキー(PDFDocumentCache)。
     var cacheKey: String {
         switch self {
         case .file(let url): return url.path

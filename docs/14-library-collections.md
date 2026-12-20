@@ -1604,7 +1604,7 @@ StackNest では画面の上にある絞り込み(フィルタのポップオー
   欄には、選んだ本がみな同じフォルダにあればそのフォルダが最初から入る(そのまま作ればフォルダの本がすべて入る)。ファイルブラウザ・
   ドロップからの作成(2026-09-09 のユーザー要望)と同じで、スマートライブラリからも同じでよい(2026-09-23、利用者の判断)。「コピー」とドラッグは
   上の「本のコピーとドラッグ」。「このアプリケーションで開く」「本の書き出し」(2026-09-23)はファイルブラウザ・コレクションの中と同じ部品
-  (`HomeBookOpenWith` / `FileBrowserBookSheet.Export.make` → `homeBookExportSheet`。Views/Welcome/CrossFeatureActions.swift)。
+  (`HomeBookOpenWith` / `BookExportRequest.make` → `bookExportSheet`。Views/Export/BookExportRequest.swift)。
   メニューバーの「Finder で表示」「ファイルブラウザで表示」「メタデータの編集…」は、1 冊だけ選んでいる本を相手にする
   (選択を `WelcomeLibraryState.smartSelectedBookPaths` → `HomeMenuState.smartBookPaths` へ写し、依頼は `HomeMenuRequest` で画面が受ける)。
   対象フォルダの行の右クリックに「Finder で表示」「ファイルブラウザで表示」、対象フォルダの欄はフォルダのドロップを受ける

@@ -36,12 +36,14 @@ enum LibraryImportExportService {
         var includeSettings: Bool = false
     }
 
-    /// 本ごとのデータ以外を読み書きするための持ち主(2026-09-23 に足した 4 カテゴリだけが使う)。
-    ///
-    /// **省略できる**(nil ならその 4 カテゴリは書き出さない・取り込まない)。「ブックマーク・
-    /// レイアウトの編集」など、これらに用の無い画面の呼び出しをそのままにしておくため。
+    /// 書き出しと読み込みが触る持ち主を 1 つにまとめた値。
     @MainActor
-    struct BackupStores {
+    struct Stores {
+        var bookmarks: BookmarkStore
+        var layouts: LayoutStore
+        var metadata: BookMetadataStore
+        var metadataRules: MetadataRulesStore
+        var collections: CollectionStore
         /// 読書位置(`BookReadingState`)は保存データの行の窓口から読み書きする(2026-12-14 の段 1。アプリに 1 つ ―― `AppStores.records`)。
         var records: Records
         var smartLibrary: SmartLibraryStore
@@ -80,63 +82,55 @@ enum LibraryImportExportService {
     ///   既定のtrueのまま ―― 一度読んだ本のページ一覧は、次に開くときの近道として残しておく。
     static func buildExportFile(
         selection: ExportSelection,
-        bookmarkStore: BookmarkStore,
-        layoutStore: LayoutStore,
-        metadataStore: BookMetadataStore,
-        metadataRulesStore: MetadataRulesStore,
-        collectionStore: CollectionStore,
-        backupStores: BackupStores? = nil,
+        stores: Stores,
         cachesPageList: Bool = true
     ) async -> (QooLibraryExportFile, ExportResult) {
         var file = QooLibraryExportFile()
         var result = ExportResult()
         // 規則は設定ファイルを読み終えてから写す(読む前の既定の規則を書き出さない。MetadataRulesStore.isLoaded)。
-        await metadataRulesStore.waitUntilLoaded()
+        await stores.metadataRules.waitUntilLoaded()
 
         if selection.includeBookmarks {
             let (bookmarks, skipped) = await exportBookmarks(
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                stores: stores,
                 cachesPageList: cachesPageList
             )
             file.bookmarks = bookmarks
             result.skippedBookmarkBookIDs = skipped
         }
         if selection.includeLayouts {
-            let (layouts, skipped) = await exportLayouts(layoutStore: layoutStore)
+            let (layouts, skipped) = await exportLayouts(stores: stores)
             file.layouts = layouts
             result.skippedLayoutsBookIDs = skipped
         }
         if selection.includeMetadata {
-            file.metadata = exportMetadata(metadataStore: metadataStore)
+            file.metadata = exportMetadata(stores: stores)
         }
         if selection.includeMetadataRules {
-            file.metadataRules = metadataRulesStore.exportableRulesBundle
+            file.metadataRules = stores.metadataRules.exportableRulesBundle
         }
         if selection.includeCollections {
-            file.libraries = await exportCollections(collectionStore: collectionStore)
+            file.libraries = await exportCollections(stores: stores)
         }
-        if let backupStores {
-            if selection.includeReadingStates {
-                file.readingStates = await exportReadingStates(
-                    records: backupStores.records,
-                    bookmarkStore: bookmarkStore, layoutStore: layoutStore
-                )
-            }
-            if selection.includeSmartLibrary {
-                file.smartLibrary = exportSmartLibrary(store: backupStores.smartLibrary)
-            }
-            if selection.includeFileBrowser {
-                file.fileBrowser = ExportedFileBrowser(
-                    favoriteLocationPaths: backupStores.favoriteLocations.items.map(\.path),
-                    autoRenameRules: backupStores.autoRename.rules.map(ExportedAutoRenameRule.init),
-                    startupFavoritePath: backupStores.favoriteLocations
-                        .item(idString: backupStores.preferences.fileBrowserStartupFavoriteID)?.path
-                )
-            }
-            if selection.includeSettings {
-                file.settings = SettingsBackup.export(from: backupStores.defaults)
-                file.secretFolders = backupStores.secretFolders?.folders
-            }
+        if selection.includeReadingStates {
+            file.readingStates = await exportReadingStates(
+                stores: stores
+            )
+        }
+        if selection.includeSmartLibrary {
+            file.smartLibrary = exportSmartLibrary(stores: stores)
+        }
+        if selection.includeFileBrowser {
+            file.fileBrowser = ExportedFileBrowser(
+                favoriteLocationPaths: stores.favoriteLocations.items.map(\.path),
+                autoRenameRules: stores.autoRename.rules.map(ExportedAutoRenameRule.init),
+                startupFavoritePath: stores.favoriteLocations
+                    .item(idString: stores.preferences.fileBrowserStartupFavoriteID)?.path
+            )
+        }
+        if selection.includeSettings {
+            file.settings = SettingsBackup.export(from: stores.defaults)
+            file.secretFolders = stores.secretFolders?.folders
         }
         return (file, result)
     }
@@ -275,17 +269,12 @@ enum LibraryImportExportService {
     static func apply(
         _ file: QooLibraryExportFile,
         policies: ImportPolicies,
-        bookmarkStore: BookmarkStore,
-        layoutStore: LayoutStore,
-        metadataStore: BookMetadataStore,
-        metadataRulesStore: MetadataRulesStore,
-        collectionStore: CollectionStore,
-        backupStores: BackupStores? = nil,
+        stores: Stores,
         cachesPageList: Bool = true
     ) async -> ImportSummary {
         var summary = ImportSummary()
         // 規則は設定ファイルを読み終えてから置き換える(読み終えた中身で上書きされない。MetadataRulesStore.isLoaded)。
-        await metadataRulesStore.waitUntilLoaded()
+        await stores.metadataRules.waitUntilLoaded()
         // StackNest の本(参照ファイル)には保存データを残さない(MangaBook.leavesNoRecord)。取り込むファイルにあっても、どのカテゴリでも
         // 読み込まない(本を読み込むカテゴリは StackNest へ問い合わせることにもなる)。飛ばした冊数は結果に出す(見つからなかった本とは
         // 分けて数える)。
@@ -293,16 +282,15 @@ enum LibraryImportExportService {
         summary.stackNestSkippedBooks = stackNestBookIDs.count
         // シークレットフォルダは足すだけ(上書きでも外さない。QooLibraryExportFile.secretFolders のコメント)。ほかのカテゴリより先に
         // 足す(2026-12-16、要求 Q38): ファイルのシークレットフォルダの中の本の保存データは、下のカテゴリが書く前に飛ばす。
-        if let backupStores, let secretFolders = file.secretFolders, policies.settings != .ignore,
-           let store = backupStores.secretFolders {
+        if let secretFolders = file.secretFolders, policies.settings != .ignore,
+           let store = stores.secretFolders {
             summary.importedSecretFolderCount = store.importBackup(paths: secretFolders, replacingExisting: false)
         }
 
         if let libraries = file.libraries, policies.collections != .ignore {
             await applyCollections(
                 libraries, policy: policies.collections,
-                collectionStore: collectionStore,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                stores: stores,
                 summary: &summary
             )
         }
@@ -320,90 +308,87 @@ enum LibraryImportExportService {
         if let layouts = file.layouts, policies.layouts != .ignore {
             await applyLayouts(
                 layouts, policy: policies.layouts,
-                layoutStore: layoutStore, bookmarkStore: bookmarkStore,
+                stores: stores,
                 cachesPageList: cachesPageList, summary: &summary
             )
         }
         if let bookmarks = file.bookmarks, policies.bookmarks != .ignore {
             await applyBookmarks(
                 bookmarks, policy: policies.bookmarks,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                stores: stores,
                 cachesPageList: cachesPageList, summary: &summary
             )
         }
         if let metadata = file.metadata, policies.metadata != .ignore {
             await applyMetadata(
                 metadata, policy: policies.metadata,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, summary: &summary
+                stores: stores, summary: &summary
             )
         }
         if policies.metadataRules != .ignore {
             if let bundle = file.metadataRules {
-                summary.metadataRuleErrors = metadataRulesStore.replaceRules(withBundle: bundle)
+                summary.metadataRuleErrors = stores.metadataRules.replaceRules(withBundle: bundle)
                 summary.didImportMetadataRules = summary.metadataRuleErrors.isEmpty
             } else if let formats = file.metadataFormats {
                 // 以前の形(formatVersion 3・4)。ファイル名フォーマットだけを利用者のルールセットとして取り込む
                 // (QooLibraryExportFile.formatVersion のコメント)。
-                summary.metadataRuleErrors = metadataRulesStore.importLegacyFilenameFormats(formats.filenameFormats)
+                summary.metadataRuleErrors = stores.metadataRules.importLegacyFilenameFormats(formats.filenameFormats)
                 summary.didImportMetadataRules = summary.metadataRuleErrors.isEmpty
             }
         }
-        if let backupStores {
-            if let states = file.readingStates, policies.readingStates != .ignore {
-                await applyReadingStates(
-                    states, policy: policies.readingStates, records: backupStores.records, layoutStore: layoutStore,
-                    summary: &summary
-                )
+        if let states = file.readingStates, policies.readingStates != .ignore {
+            await applyReadingStates(
+                states, policy: policies.readingStates, stores: stores,
+                summary: &summary
+            )
+        }
+        if let smart = file.smartLibrary, policies.smartLibrary != .ignore {
+            // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
+            let importable = await BackupFolderPaths.importable(smart.folderPaths.map(PlaceKey.trimmingTrailingSlashes))
+            let added = stores.smartLibrary.importBackup(
+                shelves: smart.shelves, folderPaths: smart.folderPaths,
+                pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite, importable: importable
+            )
+            summary.smartLibraryImportedShelves += added.shelves
+            summary.smartLibraryImportedFolders += added.folders
+        }
+        if let browser = file.fileBrowser, policies.fileBrowser != .ignore {
+            let replacing = policies.fileBrowser == .overwrite
+            let rules = browser.autoRenameRules.map(\.rule)
+            // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
+            let importable = await BackupFolderPaths.importable(
+                browser.favoriteLocationPaths.map(FavoriteLocationStore.importPath(for:))
+                    + rules.flatMap { $0.targets.map(\.path) }
+            )
+            summary.fileBrowserImportedLocations += stores.favoriteLocations.importBackup(
+                paths: browser.favoriteLocationPaths, replacingExisting: replacing, importable: importable
+            )
+            summary.fileBrowserImportedAutoRenameRules += stores.autoRename.importBackup(
+                rules: rules, replacingExisting: replacing, importable: importable
+            )
+        }
+        if let settings = file.settings, policies.settings != .ignore {
+            summary.importedSettingsCount = SettingsBackup.apply(settings, to: stores.defaults)
+            // 保存先を書き替えただけでは、画面が握っている値は変わらない。3 つの持ち主へ読み直させる。
+            stores.preferences.reloadFromDefaults()
+            for profile in AppearanceProfile.allCases {
+                let live = profile == .normal
+                    ? stores.preferences.appearance : stores.preferences.privateAppearance
+                live.copyValues(from: AppearanceSettings(profile: profile, defaults: stores.defaults))
             }
-            if let smart = file.smartLibrary, policies.smartLibrary != .ignore {
-                // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
-                let importable = await BackupFolderPaths.importable(smart.folderPaths.map(PlaceKey.trimmingTrailingSlashes))
-                let added = backupStores.smartLibrary.importBackup(
-                    shelves: smart.shelves, folderPaths: smart.folderPaths,
-                    pins: decodePins(smart.pins), replacingExisting: policies.smartLibrary == .overwrite, importable: importable
-                )
-                summary.smartLibraryImportedShelves += added.shelves
-                summary.smartLibraryImportedFolders += added.folders
+            stores.keyBindings.reloadFromDefaults()
+            // ブックマークの並べ方は `SavedSettings.app` に直に持つ(テストの保存先では読まない ―― 実物の
+            // 設定に触らない)。
+            if stores.defaults.isApp {
+                stores.bookmarks.reloadSortOptionsFromDefaults()
             }
-            if let browser = file.fileBrowser, policies.fileBrowser != .ignore {
-                let replacing = policies.fileBrowser == .overwrite
-                let rules = browser.autoRenameRules.map(\.rule)
-                // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
-                let importable = await BackupFolderPaths.importable(
-                    browser.favoriteLocationPaths.map(FavoriteLocationStore.importPath(for:))
-                        + rules.flatMap { $0.targets.map(\.path) }
-                )
-                summary.fileBrowserImportedLocations += backupStores.favoriteLocations.importBackup(
-                    paths: browser.favoriteLocationPaths, replacingExisting: replacing, importable: importable
-                )
-                summary.fileBrowserImportedAutoRenameRules += backupStores.autoRename.importBackup(
-                    rules: rules, replacingExisting: replacing, importable: importable
-                )
-            }
-            if let settings = file.settings, policies.settings != .ignore {
-                summary.importedSettingsCount = SettingsBackup.apply(settings, to: backupStores.defaults)
-                // 保存先を書き替えただけでは、画面が握っている値は変わらない。3 つの持ち主へ読み直させる。
-                backupStores.preferences.reloadFromDefaults()
-                for profile in AppearanceProfile.allCases {
-                    let live = profile == .normal
-                        ? backupStores.preferences.appearance : backupStores.preferences.privateAppearance
-                    live.copyValues(from: AppearanceSettings(profile: profile, defaults: backupStores.defaults))
-                }
-                backupStores.keyBindings.reloadFromDefaults()
-                // ブックマークの並べ方は `SavedSettings.app` に直に持つ(テストの保存先では読まない ―― 実物の
-                // 設定に触らない)。
-                if backupStores.defaults.isApp {
-                    bookmarkStore.reloadSortOptionsFromDefaults()
-                }
-            }
-            // 「起動時のフォルダ: よく使う項目」の相手を、取り込んだ一覧の id に合わせ直す(2026-10-04 の監査 ST-12。設定の id は
-            // 書き出した側の項目のもの)。よく使う項目か設定のどちらかを取り込んだときだけ。
-            if (file.fileBrowser != nil && policies.fileBrowser != .ignore) || (file.settings != nil && policies.settings != .ignore) {
-                backupStores.favoriteLocations.reconcileStartupFavorite(
-                    preferences: backupStores.preferences, exportedPath: file.fileBrowser?.startupFavoritePath
-                )
-            }
+        }
+        // 「起動時のフォルダ: よく使う項目」の相手を、取り込んだ一覧の id に合わせ直す(2026-10-04 の監査 ST-12。設定の id は
+        // 書き出した側の項目のもの)。よく使う項目か設定のどちらかを取り込んだときだけ。
+        if (file.fileBrowser != nil && policies.fileBrowser != .ignore) || (file.settings != nil && policies.settings != .ignore) {
+            stores.favoriteLocations.reconcileStartupFavorite(
+                preferences: stores.preferences, exportedPath: file.fileBrowser?.startupFavoritePath
+            )
         }
         return summary
     }

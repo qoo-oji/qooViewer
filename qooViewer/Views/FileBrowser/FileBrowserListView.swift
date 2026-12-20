@@ -254,7 +254,7 @@ struct FileBrowserListView: NSViewRepresentable {
         private let menuBuilder = FileBrowserMenuBuilder()
         /// 名前のクリックから編集を始める予約(型コメント「名前の変更」)。
         let nameClickRename = FileBrowserNameClickRename()
-        /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.nameEditingCancelSerial`)。
+        /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.requests.nameEditingCancelSerial`)。
         private var appliedNameEditingCancelSerial = 0
         /// 状態からの依頼(スクロール・焦点・クイックルック)の取り込み(アイコン表示と共通)。
         let requests = FileBrowserPaneRequests()
@@ -283,7 +283,7 @@ struct FileBrowserListView: NSViewRepresentable {
             table?.scrollRowToVisible(index)
         }
 
-        func paneCanRestore(_ restore: FileBrowserState.ScrollRestoreRequest) -> Bool {
+        func paneCanRestore(_ restore: FileBrowserRequests.ScrollRestore) -> Bool {
             restore.mode == .list
         }
 
@@ -314,8 +314,8 @@ struct FileBrowserListView: NSViewRepresentable {
             applyHiddenColumns(from: view.state)
             // 読み取り専用モードを ON にした(ファイルブラウザ機能を OFF にした)。編集中なら打った名前を捨てて終える
             // (確定しても入口が断るだけなので、欄を残さない。2026-09-23、利用者の決定)。状態を変えるので SwiftUI の更新の外で。
-            if view.state.nameEditingCancelSerial != appliedNameEditingCancelSerial {
-                appliedNameEditingCancelSerial = view.state.nameEditingCancelSerial
+            if view.state.requests.nameEditingCancelSerial != appliedNameEditingCancelSerial {
+                appliedNameEditingCancelSerial = view.state.requests.nameEditingCancelSerial
                 if let field = editingNameField {
                     DispatchQueue.main.async { [weak self, weak field] in
                         guard let self, let field, self.editingNameField === field else { return }

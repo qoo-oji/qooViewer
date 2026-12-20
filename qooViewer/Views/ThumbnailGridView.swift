@@ -321,7 +321,7 @@ struct ThumbnailGridView: View {
             // このパネルには「隠す」設定が無いので、メニューは「調整…」の1項目だけになる
             // (理由はViewerPanelPart.pageListのコメント参照)。
             .panelPartContextMenu(for: .pageList)
-            .background(PanelScreenFrameAccessor(onChange: onPanelScreenFrameChange))
+            .background(ViewFrameReporter(in: .screen, onChange: onPanelScreenFrameChange))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
                 // 裏の NSScrollView がまだ見つかっていなくても、試し直しの末に必ず見せる(revealInitially)。

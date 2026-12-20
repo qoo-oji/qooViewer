@@ -523,10 +523,9 @@ struct LibraryImportWindow: View {
             // ―― 高 2。Records.required)。
             let summary = await LibraryImportExportService.apply(
                 loadedFile, policies: appliedPolicies,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, metadataRulesStore: metadataRulesStore,
-                collectionStore: collectionStore,
-                backupStores: LibraryImportExportService.BackupStores(
+                stores: LibraryImportExportService.Stores(
+                    bookmarks: bookmarkStore, layouts: layoutStore, metadata: metadataStore, metadataRules: metadataRulesStore,
+                    collections: collectionStore,
                     records: Records.required(records), smartLibrary: smartLibraryStore,
                     favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
                     preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore

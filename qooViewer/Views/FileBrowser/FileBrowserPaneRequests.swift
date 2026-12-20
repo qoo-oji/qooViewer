@@ -14,27 +14,27 @@ protocol FileBrowserPaneDisplay: AnyObject {
     var paneEntries: [FileBrowserEntry] { get }
     /// 項目の矩形(一覧の座標)。`layingOut` なら先にレイアウトを済ませる。
     func paneFrame(ofEntryAt index: Int, layingOut: Bool) -> NSRect?
-    /// 項目を端まで最小限に見せる(`FileBrowserState.ScrollPlacement.minimal`)。
+    /// 項目を端まで最小限に見せる(`FileBrowserRequests.ScrollPlacement.minimal`)。
     func paneScrollToVisible(entryAt index: Int)
     /// 戻る/進むで着いたときの位置の依頼を、この表示で使えるか(表示形式と、アイコン表示なら幅)。
-    func paneCanRestore(_ restore: FileBrowserState.ScrollRestoreRequest) -> Bool
+    func paneCanRestore(_ restore: FileBrowserRequests.ScrollRestore) -> Bool
     func showPaneQuickLook(toggles: Bool)
 }
 
 @MainActor
 final class FileBrowserPaneRequests {
-    private var appliedScroll: FileBrowserState.ScrollRequest?
-    /// 戻る/進むで着いたときの位置の依頼(`FileBrowserState.scrollRestoreRequest`)のうち、使い終えた(または使わない)もの。
-    private var appliedScrollRestore: FileBrowserState.ScrollRestoreRequest?
+    private var appliedScroll: FileBrowserRequests.Scroll?
+    /// 戻る/進むで着いたときの位置の依頼(`FileBrowserState.requests.scrollRestore`)のうち、使い終えた(または使わない)もの。
+    private var appliedScrollRestore: FileBrowserRequests.ScrollRestore?
     /// 作り直した一覧で見せる項目(`FileBrowserState.SavedScrollRestoration.reveal`。監査 FBU-8)。スクロールの依頼と同じ所
     /// (一覧を取り込んだ後)で 1 度だけ使う。
     private var pendingRevealID: String?
-    /// 取り込んだ「焦点を移して」(`FileBrowserState.focusRequest`)。作った時点のものは済んだことにする。
-    private var appliedFocusRequest: FileBrowserState.FocusRequest?
-    /// 取り込んだ「クイックルックを出して」(`FileBrowserState.quickLookRequest`)。作った時点のものは済んだことにする。
-    private var appliedQuickLookRequest: FileBrowserState.QuickLookRequest?
-    /// 取り込んだ「名前の編集を始めて」(`FileBrowserState.renameRequest`)。
-    private var appliedRename: FileBrowserState.ScrollRequest?
+    /// 取り込んだ「焦点を移して」(`FileBrowserState.requests.focus`)。作った時点のものは済んだことにする。
+    private var appliedFocusRequest: FileBrowserRequests.Focus?
+    /// 取り込んだ「クイックルックを出して」(`FileBrowserState.requests.quickLook`)。作った時点のものは済んだことにする。
+    private var appliedQuickLookRequest: FileBrowserRequests.QuickLook?
+    /// 取り込んだ「名前の編集を始めて」(`FileBrowserState.requests.rename`)。
+    private var appliedRename: FileBrowserRequests.Scroll?
 
     /// 状態の一覧を表示の写しへ取り込む(2026-12-18。E8 ―― 2 つの表示が同じ取り込みをそれぞれ書いていた)。一覧が新しい(番号か
     /// フォルダが変わった)ときだけ取り込んで true。フォルダが変わったなら、前のフォルダの位置へ戻している途中を取りやめる
@@ -53,7 +53,7 @@ final class FileBrowserPaneRequests {
 
     /// まだ取り込んでいない「名前の編集を始めて」の依頼を済ませ、その項目の位置を返す(一覧に無ければ nil で、依頼は残す)。
     func takeRenameRequest(from state: FileBrowserState, in entries: [FileBrowserEntry]) -> Int? {
-        guard let request = state.renameRequest, request != appliedRename,
+        guard let request = state.requests.rename, request != appliedRename,
               let index = entries.firstIndex(where: { $0.id == request.id })
         else { return nil }
         appliedRename = request
@@ -65,28 +65,28 @@ final class FileBrowserPaneRequests {
     /// FileBrowserState.savedScrollOrigins)を返す。戻すときは、残っている「この項目まで見せて」の依頼を済んだことにする(作り直した
     /// 一覧が古い依頼を拾うと、戻した位置から動いてしまう)。控えた後にもう一方の表示で選択を動かしていたら、そちらを見せる
     /// (FileBrowserState.takeSavedScrollRestoration。監査 FBU-8)。戻る/進むで着いたときの位置の依頼は、着いた時点の一覧だけが使う
-    /// (FileBrowserState.scrollRestoreRequest)。
+    /// (FileBrowserState.requests.scrollRestore)。
     func adoptWhenCreated(from state: FileBrowserState, mode: FileBrowserViewMode) -> FileBrowserState.SavedScrollRestoration? {
         let restoration = state.takeSavedScrollRestoration(for: mode)
-        if restoration != nil { appliedScroll = state.scrollRequest }
+        if restoration != nil { appliedScroll = state.requests.scroll }
         if case .reveal(let id) = restoration { pendingRevealID = id }
-        appliedScrollRestore = state.scrollRestoreRequest
-        appliedFocusRequest = state.focusRequest
-        appliedQuickLookRequest = state.quickLookRequest
+        appliedScrollRestore = state.requests.scrollRestore
+        appliedFocusRequest = state.requests.focus
+        appliedQuickLookRequest = state.requests.quickLook
         return restoration
     }
 
     /// ツリーからの Tab(FileBrowserState.requestFocus)と、右クリック・メニューバーの「クイックルック」
     /// (FileBrowserState.requestQuickLook)。焦点を動かす・パネルを出すのは SwiftUI の更新の外で(選択が一覧へ写った後)。
     func applyFocusAndQuickLook(from state: FileBrowserState, to display: FileBrowserPaneDisplay) {
-        if let request = state.focusRequest, request.pane == .content, request != appliedFocusRequest {
+        if let request = state.requests.focus, request.pane == .content, request != appliedFocusRequest {
             appliedFocusRequest = request
             DispatchQueue.main.async { [weak display] in
                 guard let list = display?.paneListView, let window = list.window else { return }
                 window.makeFirstResponder(list)
             }
         }
-        if let request = state.quickLookRequest, request != appliedQuickLookRequest {
+        if let request = state.requests.quickLook, request != appliedQuickLookRequest {
             appliedQuickLookRequest = request
             DispatchQueue.main.async { [weak display] in display?.showPaneQuickLook(toggles: request.toggles) }
         }
@@ -97,11 +97,11 @@ final class FileBrowserPaneRequests {
     func applyScroll(from state: FileBrowserState, to display: FileBrowserPaneDisplay) {
         let entries = display.paneEntries
         var restoringOrigin: CGPoint?
-        if let restore = state.scrollRestoreRequest, restore != appliedScrollRestore {
+        if let restore = state.requests.scrollRestore, restore != appliedScrollRestore {
             appliedScrollRestore = restore
             if display.paneCanRestore(restore) { restoringOrigin = restore.origin }
         }
-        if let request = state.scrollRequest, request != appliedScroll {
+        if let request = state.requests.scroll, request != appliedScroll {
             appliedScroll = request
             if let index = entries.firstIndex(where: { $0.id == request.id }) {
                 switch request.placement {
@@ -131,7 +131,7 @@ final class FileBrowserPaneRequests {
         }
     }
 
-    /// 項目が見えていなければ一覧の縦の中央へ(`FileBrowserState.ScrollPlacement.centeredIfHidden`)。
+    /// 項目が見えていなければ一覧の縦の中央へ(`FileBrowserRequests.ScrollPlacement.centeredIfHidden`)。
     private static func centerIfHidden(id: String, in display: FileBrowserPaneDisplay) {
         guard let index = display.paneEntries.firstIndex(where: { $0.id == id }),
               let frame = display.paneFrame(ofEntryAt: index, layingOut: true)
