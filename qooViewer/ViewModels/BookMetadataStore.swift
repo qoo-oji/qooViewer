@@ -452,7 +452,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// ユーザー要望(他のモデルと同様): メタデータが付いている本が、同一ボリューム内で移動・
     /// リネームされた場合でも登録内容を引き継げるようにする(ボリュームを跨いだ移動は諦める)。
-    /// LayoutStore.reconcileBookIDIfMoved(book:)と同じ考え方。AppState.open(url:)から、本を
+    /// LayoutStore.reconcileBookIDIfMoved(book:)と同じ考え方。BookOpening.open(url:)から、本を
     /// 開くたびに呼ばれる想定。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult

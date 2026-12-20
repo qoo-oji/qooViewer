@@ -106,7 +106,7 @@ final class LayoutStore: ObservableObject {
     /// 既に追従済み)とみなして何もしない。見つからない場合、この本のファイルノード識別子と
     /// 一致するBookLayoutSettingsを探し、見つかればそのbookIDと、同じ旧bookIDを持つ
     /// PageLayoutOverride(ページ単位設定)のbookIDをまとめて現在のパスへ書き換える。
-    /// AppState.open(url:)から、本を開くたびに呼ばれる想定。
+    /// BookOpening.open(url:)から、本を開くたびに呼ばれる想定。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult
     /// - Parameter candidates: この本と同じファイルノードを指す記録の鍵(呼び出し側が窓口 C の `ItemRecords.keys(sharing:)` で
@@ -138,7 +138,7 @@ final class LayoutStore: ObservableObject {
     }
 
     /// 付け替え漏れのページの鍵を直す(`PageKeyRelocation.repairs`。2026-09-21 より前に移したフォルダの本)。本を開いてページが分かった
-    /// 時点で呼ぶ(AppState.open)。直すものが無ければ何も書かない。
+    /// 時点で呼ぶ(BookOpening.open)。直すものが無ければ何も書かない。
     func repairStalePageKeys(forBookID bookID: String, currentPageKeys: [String]) {
         let settings = settingsEntry(forBookID: bookID)
         let row = settings?.row

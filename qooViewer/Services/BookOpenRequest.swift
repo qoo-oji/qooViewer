@@ -45,9 +45,9 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// この要求が上限を超えているかどうか。
     ///
     /// **セキュリティスコープを開く箇所は、開く前に必ずこれを見ること。**
-    /// 開く箇所は2つあり、以前は`AppState.open(request:)`にしか判定が無かった:
-    ///   ・`AppState.open(request:)` … 開いた本のぶんを、次に本を開くまで握り続ける
-    ///   ・`QooViewerApp.openInNewWindow` … 新しいウインドウへ渡すあいだだけ握る
+    /// 開く箇所は2つあり、以前は`BookOpening.open(request:)`にしか判定が無かった:
+    ///   ・`BookOpening.open(request:)` … 開いた本のぶんを、次に本を開くまで握り続ける
+    ///   ・`BookWindowOpener.open` … 新しいウインドウへ渡すあいだだけ握る
     ///     (`AccessScope.handOff`)
     /// 後者に判定が無かったため、「新しいウインドウ/タブで開く」やFinderからの複数選択では、
     /// この後どのみち上限で弾かれる要求のために**URLの数だけ拡張を消費**していた
@@ -73,7 +73,7 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
 
     /// 開いた直後に着地させるページ(`PageRef.id` = フォルダの本では画像のパス)。ファイルブラウザで画像を開いたとき、そのフォルダを
     /// 本として開く場合だけ持つ(環境設定「画像ファイルを開くとき」、2026-10-24。FileBrowserImageFileOpening)。保存された読書位置より
-    /// 優先する(AppState.pendingInitialPage)。値に入れるのは新しいタブ・ウインドウへも運ぶため(`WindowGroup` の値はこの型だけ)。
+    /// 優先する(BookOpening.pendingInitialPage)。値に入れるのは新しいタブ・ウインドウへも運ぶため(`WindowGroup` の値はこの型だけ)。
     ///
     /// **一度きりの指定**: 開けた本の控え(`AppState.lastOpenedBook` ―― 「直前の本へ戻る」・ウインドウの値)には残さない
     /// (残すと、戻るたびに読書位置ではなくこのページへ戻る)。同じ画像からは同じ値になるので、毎回変わる値ではない(型コメント)。
@@ -122,7 +122,7 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// 画像ファイルそのものを開く要求かどうか(1枚でも複数枚でも)。
     /// このとき出来上がる本は「その場限りの本」になり、DBにもディスクキャッシュにも履歴にも
     /// 何も残さない(MangaBook.BookOrigin.imageFiles参照)。読み込みを始める前にそれが分かるので、
-    /// キャッシュへ書くかどうかの判断(AppState.openのcachesPageList)にも使える。
+    /// キャッシュへ書くかどうかの判断(BookOpening.openのcachesPageList)にも使える。
     var opensImageFiles: Bool {
         !urls.isEmpty && urls.allSatisfy { isImageFile($0.lastPathComponent) }
     }

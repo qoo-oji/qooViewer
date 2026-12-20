@@ -80,7 +80,7 @@ struct ExternalMoveTests {
 
     @Test("本を開いたときの追従: 識別子を持たないメタデータの行も、ほかのストアが見つけた元のパスで付いてくる")
     func openingFollowsRowsWithoutIdentity() async throws {
-        // AppState.open と同じ手順(5 つの reconcile → 元のパスで applyBookRelocation)を、ストアの上で通す。
+        // BookOpening.open と同じ手順(5 つの reconcile → 元のパスで applyBookRelocation)を、ストアの上で通す。
         let library = try InMemoryLibrary(label: "outside-move-open-all")
         defer { library.close() }
         let temporary = try TemporaryDirectory("outside-move-open-all")

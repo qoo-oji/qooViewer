@@ -483,7 +483,7 @@ class BookExportViewModel: ObservableObject {
     /// バグ修正(ユーザー報告): 過去にレイアウトやブックマークを編集した本の元ファイル/フォルダを
     /// 後から削除しても、DB上のBookLayoutSettings/Bookmarkレコード自体は(設計コンセプト10.3節の
     /// 方針により)自動削除されず残り続けるため、それだけで一覧に表示されてしまっていた。
-    /// 実在が確認できた本だけに絞り込む(`StoredBookLocator.resolveNow`。ゴミ箱の中の本は出さない ―― 要求 Q43)。
+    /// 実在が確認できた本だけに絞り込む(`ItemStatus.usableURL`。ゴミ箱の中の本は出さない ―― 要求 Q43)。
     ///
     /// ユーザー報告と同じ構図の改善: この実在確認は、登録済みの本1冊ごとにセキュリティスコープ
     /// 付きブックマークの解決を行う。以前はこれをメインスレッドで同期実行していたため、本体が
@@ -534,29 +534,24 @@ class BookExportViewModel: ObservableObject {
         let mounts = FileSystem.volumes()
         Task { [weak self] in
             // 手がかりは記録(窓口 C)から。
-            let candidates = await StoredBookLocator.materials(forBookIDs: Array(bookIDs), records: records)
+            let candidates = Array(bookIDs)
+            let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
             var eligible: Set<String> = []
             var stalledMountPoints: Set<String> = []
-            for candidate in candidates {
-                let mountPoint = mounts.volume(containing: candidate.bookID)?.rootPath
+            for (bookID, material) in zip(candidates, materials) {
+                let mountPoint = mounts.volume(containing: bookID)?.rootPath
                 if let mountPoint, stalledMountPoints.contains(mountPoint) {
-                    eligible.insert(candidate.bookID)
+                    eligible.insert(bookID)
                     continue
                 }
-                let found = try? await FileSystem.withDeadline(Self.eligibilityCheckLimit) {
-                    await FileSystem.run { access in
-                        StoredBookLocator.resolveNow(candidate, purpose: .background, access: access) != nil
-                    }
-                }
-                switch found {
-                case true?:
-                    eligible.insert(candidate.bookID)
-                case false?:
-                    break
-                case nil:
-                    eligible.insert(candidate.bookID)
+                guard let status = await StoredBookLocator.check(
+                    [material], purpose: .background, within: Self.eligibilityCheckLimit)?.first
+                else {
+                    eligible.insert(bookID)
                     if let mountPoint { stalledMountPoints.insert(mountPoint) }
+                    continue
                 }
+                if status.usableURL != nil { eligible.insert(bookID) }
             }
             guard let self else { return }
             self.applyEligibleBookIDs(eligible, generation: generation)
@@ -710,8 +705,8 @@ class BookExportViewModel: ObservableObject {
     ///
     /// **メインでは走らせない**(2026-10-04 の監査 TW-21・決定 18)。以前はメインアクターで本の場所を解決し、フォルダを再帰で列挙して
     /// いたので、書き出す本が多い・フォルダの本が大きい・眠っている共有の本を含むと、「書き出す」を押した後に窓ごと固まった。
-    /// 手がかり(ブックマーク)はメインで値へ写し取り(`StoredBookLocator.Material`)、解決と列挙は `FileSystem` の上で行う。
-    private func sourceSizeMaterials() async -> [(direct: URL?, material: StoredBookLocator.Material)] {
+    /// 手がかり(ブックマーク)はメインで値へ写し取り(`ItemStatus.Material`)、解決と列挙は `FileSystem` の上で行う。
+    private func sourceSizeMaterials() async -> [(direct: URL?, material: ItemStatus.Material)] {
         let bookIDs = rows.filter { selectedBookIDs.contains($0.bookID) }.map(\.bookID)
         let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: layoutStore.records)
         return zip(bookIDs, materials).map { bookID, material in
@@ -721,14 +716,14 @@ class BookExportViewModel: ObservableObject {
 
     /// **ブロッキングする**(FileSystem の上で)。見つからない本は 0 として数える(以前と同じ)。
     nonisolated static func totalSourceSize(
-        of materials: [(direct: URL?, material: StoredBookLocator.Material)], access: borrowing FileAccess
+        of materials: [(direct: URL?, material: ItemStatus.Material)], access: borrowing FileAccess
     ) -> Int64 {
         var total: Int64 = 0
         let volumes = ItemStatus.Volumes.current()
         for (direct, material) in materials {
             if Cancellation.isRequestedInCurrentScope { break }
             // 開いている本を書き出すときの URL はそのまま(利用者が実際に開いた URL。`directSourceURLs`)。
-            guard let url = direct ?? StoredBookLocator.resolveNow(material, purpose: .background, volumes: volumes, access: access) else { continue }
+            guard let url = direct ?? ItemStatus.judge(material, volumes: volumes, access: access).usableURL else { continue }
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
             total += sourceSize(of: url, access: access)
@@ -834,7 +829,7 @@ class BookExportViewModel: ObservableObject {
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
         if let direct = directSourceURLs[bookID] { return direct }
         let material = await StoredBookLocator.material(forBookID: bookID, records: layoutStore.records)
-        guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
+        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else { return nil }
         return url
     }
 

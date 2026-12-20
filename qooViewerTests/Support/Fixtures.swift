@@ -112,7 +112,7 @@ nonisolated struct FixtureManifest: Decodable, Sendable {
 /// ここで固定する ―― TEST_HOST は実物のアプリなので、手元では自分の履歴・キャッシュと同じ
 /// コンテナで走る。テスト本文から `BookLoader.load` を直接呼ばないこと。
 ///
-/// 開いた本には、アプリの開く経路(`AppState.open` ほか)と同じく元ファイルの事実(`sourceFacts`)を添える(ブックマークは作らない)。
+/// 開いた本には、アプリの開く経路(`BookOpening.open` ほか)と同じく元ファイルの事実(`sourceFacts`)を添える(ブックマークは作らない)。
 /// 指紋・識別子は事実からしか作らない(計画 fs-commonization の表 2 の 2・16・19)ので、事実の無い本は「不具合の形」になる ――
 /// それを確かめるテストは `MangaBook(...)` を直接組む。
 nonisolated enum FixtureBook {

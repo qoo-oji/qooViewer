@@ -339,12 +339,12 @@ struct ViewerView: View {
                 switch request {
                 case .openSiblingBook(let forward, let landsOnEdge, let continuesSlideshow):
                     if forward {
-                        appState.openSibling(
+                        appState.opening.openSibling(
                             after: viewModel.book.sourceURL, landsOnFirstPage: landsOnEdge,
                             startsSlideshow: continuesSlideshow
                         )
                     } else {
-                        appState.openSibling(before: viewModel.book.sourceURL, landsOnLastPage: landsOnEdge)
+                        appState.opening.openSibling(before: viewModel.book.sourceURL, landsOnLastPage: landsOnEdge)
                     }
                 case .closeTab:
                     // 「タブを閉じる」はViewerAction.closeTabと同じ経路(タブが1枚ならウインドウごと)。
@@ -453,15 +453,15 @@ struct ViewerView: View {
             let pageIndex = target == .partner ? (partnerPageIndex ?? viewModel.currentIndex) : viewModel.currentIndex
             rotatePage(atIndex: pageIndex, command)
         }
-        // スライドショーが前の本の最後のページに達して、この本へ来た場合は続きを流す(AppState.pendingStartsSlideshow。
+        // スライドショーが前の本の最後のページに達して、この本へ来た場合は続きを流す(BookOpening.pendingStartsSlideshow。
         // 下の clearPendingInitialPage で一緒に捨てるので、その前に読む)。
-        if appState.pendingStartsSlideshow {
+        if appState.opening.pendingStartsSlideshow {
             viewModel.startSlideshow()
         }
         // 「同じフォルダの画像をすべて開く」の着地ページ指定は一度きり。ViewerViewModelの生成時に
         // 受け取り済みなので、ここで捨てて次に同じ本を開き直したときに再適用されないようにする
-        // (AppState.pendingInitialPage参照)。
-        appState.clearPendingInitialPage()
+        // (BookOpening.pendingInitialPage参照)。
+        appState.opening.clearPendingInitialPage()
 
         // DBへ書かない本(シークレットウインドウ、またはその場限りの本)では、書き込みを伴う
         // 橋渡し(ブックマークの追加・レイアウト変更)は登録しない。メニュー側は
@@ -1162,7 +1162,7 @@ struct ViewerView: View {
     /// 先に走る保証は無いのでここでも閉じておく(closeReadingSyncは二度呼んでも害が無い)。
     private func returnToWelcome() {
         viewModel.closeReadingSync()
-        appState.closeBook()
+        appState.opening.closeBook()
     }
 
     /// - Parameter chosenByUser: 「毎回確認」のシートで利用者が選んだ動作か。
@@ -1172,13 +1172,13 @@ struct ViewerView: View {
             // .askがここへ来ることは無い(finishOpenBookExportがシートへ回す)が、シートで
             // 何も選ばずに閉じられた場合と同じく「何もしない」で受ける。
             break
-        // 設定どおりに書き出しの後で動くときは、利用者がその場で頼んだのではない(開く意図を控えるだけ。AppState.openSibling の
+        // 設定どおりに書き出しの後で動くときは、利用者がその場で頼んだのではない(開く意図を控えるだけ。BookOpening.openSibling の
         // claimsOpenIntent。2026-10-04 のレビューの R6-1)。「毎回確認」のシートで選んだ「次の本へ」は利用者がその場で頼んだ
         // ものなので意図を進める(レビューの RC-5 ―― 以前はシートからも控えるだけで、先に頼まれて待っている入口に負けた)。
         case .nextBookFirstPage:
-            appState.openSibling(after: viewModel.book.sourceURL, landsOnFirstPage: true, claimsOpenIntent: chosenByUser)
+            appState.opening.openSibling(after: viewModel.book.sourceURL, landsOnFirstPage: true, claimsOpenIntent: chosenByUser)
         case .nextBook:
-            appState.openSibling(after: viewModel.book.sourceURL, claimsOpenIntent: chosenByUser)
+            appState.opening.openSibling(after: viewModel.book.sourceURL, claimsOpenIntent: chosenByUser)
         case .returnToWelcome:
             returnToWelcome()
         case .closeTab:
@@ -1449,7 +1449,7 @@ struct ViewerView: View {
         .onChange(of: viewModel.stackNestNotice) { _, notice in
             if let notice { showToast(notice.message) }
         }
-        // 本を開く前に出した知らせ(複数を落として開いたときの「開かなかったもの」。AppState.open(urls:))を、開いてから出す。
+        // 本を開く前に出した知らせ(複数を落として開いたときの「開かなかったもの」。BookOpening.open(urls:))を、開いてから出す。
         // StackNest の知らせも同じ: ビューモデルはこのビューより先に作られ、最初の見開きを読む間(ViewerHandoff が前の中身を
         // 出している間)に出した知らせは、上の onChange には届かない。
         .onAppear {
@@ -2053,7 +2053,7 @@ struct ViewerView: View {
             HStack(spacing: 0) {
                 Button {
                     relay.send { view in
-                        view.appState.openSibling(before: view.viewModel.book.sourceURL)
+                        view.appState.opening.openSibling(before: view.viewModel.book.sourceURL)
                     }
                 } label: {
                     Image(systemName: "chevron.up")
@@ -2066,7 +2066,7 @@ struct ViewerView: View {
 
                 Button {
                     relay.send { view in
-                        view.appState.openSibling(after: view.viewModel.book.sourceURL)
+                        view.appState.opening.openSibling(after: view.viewModel.book.sourceURL)
                     }
                 } label: {
                     Image(systemName: "chevron.down")
@@ -4105,9 +4105,9 @@ struct ViewerView: View {
             guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             isShowingAutoLayoutConfirmation = true
         case .previousBook:
-            appState.openSibling(before: viewModel.book.sourceURL)
+            appState.opening.openSibling(before: viewModel.book.sourceURL)
         case .nextBook:
-            appState.openSibling(after: viewModel.book.sourceURL)
+            appState.opening.openSibling(after: viewModel.book.sourceURL)
         case .returnToWelcome:
             returnToWelcome()
         case .toggleBookmark:
@@ -4159,7 +4159,7 @@ struct ViewerView: View {
         case .closeTab:
             guard let hostWindow else { return }
             if appState.currentBook != nil {
-                appState.closeBook()
+                appState.opening.closeBook()
             }
             hostWindow.close()
         case .quitApplication:

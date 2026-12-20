@@ -68,7 +68,7 @@ enum BookExportCompletionBehavior: String, CaseIterable, Identifiable, Codable, 
     case nextBookFirstPage
     /// 次の本を開く(その本の続きから。どこから始まるかは環境設定「開始ページ」に従う)。
     case nextBook
-    /// 「ホームへ戻る」。本だけ閉じて、同じウインドウにホームを出す(`AppState.closeBook()`)。
+    /// 「ホームへ戻る」。本だけ閉じて、同じウインドウにホームを出す(`BookOpening.closeBook()`)。
     /// ツールバー・画像の右クリックの「ホームへ戻る」と同じ動作。名前の経緯は`LastPageBehavior.returnToWelcome`参照。
     case returnToWelcome
     /// 「タブを閉じる」。`ViewerAction.closeTab`と同じ経路で、このタブ1枚だけを確認なしで閉じる

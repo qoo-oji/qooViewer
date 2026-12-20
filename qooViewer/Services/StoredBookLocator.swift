@@ -1,93 +1,66 @@
 import Foundation
 
-/// 保存データ(ブックマーク・レイアウト・メタデータ・コレクション)にしか居場所の手がかりが無い本の場所を、**メインの外で**解決する
-/// (2026-10-04 の監査 O-12・BE-12)。編集ウインドウ(ブックマーク・レイアウト / メタデータ)の「開く」とページのダブルクリック、
-/// 編集ウインドウの右ペインの読み込みが使う。
+/// 記録している本(保存データ・コレクション・履歴・スマートライブラリ・並びの「次の本」)が今どこにあるかを、**メインの外で**確かめる。
+/// 本を開く前の確かめはすべてここを通る(2026-12-20。docs/plans/book-opening-plan-2026-12-20.md)。
 ///
 /// ■ なぜ 1 つにまとめたか
-/// 以前は入口ごとに手がかりの選び方と解決の仕方が違った。ブックマーク・レイアウトの編集ウインドウの左ペインのダブルクリックは
-/// ブックマーク → レイアウトの順に `.userOpen` で**メインで同期に**解決し(電源の落ちた NAS では約 30 秒メインが止まる)、
-/// 右ペインの読み込み・ページのダブルクリックはレイアウトの行だけを見たので、ブックマークしか持たない本(許可の無い場所の本を直接
-/// 開いてブックマークだけ付けた)は「見つかりません」になった(左ペインでは開けるのに)。メタデータの編集の「開く」は既定の
-/// `.background` で解決し、繋がっていないボリュームの本を素のパスで新しい窓に渡してエラーにした。
+/// 以前は入口ごとに手がかりの選び方と解決の仕方が違った。編集ウインドウの左ペインのダブルクリックはメインで同期に解決し(電源の落ちた NAS
+/// では約 30 秒メインが止まる)、右ペインはレイアウトの行だけを見たので、ブックマークしか持たない本が「見つかりません」になった
+/// (2026-10-04 の監査 O-12・BE-12)。2026-12-20 までは、コレクション・スマートライブラリ・履歴・編集ウインドウ・次の本が、同じ材料の型・期限・
+/// 問い合わせをそれぞれに書いていた。
 ///
 /// ■ 形
-/// `CollectionItemOpenProbe`(コレクションの本を開く前の確かめ)と同じ: 材料(`Material`)はメインで値へ写し取り、解決は `FileSystem` の上で
-/// 期限つき。手がかりは項目ごとの記録(窓口 C)のブックマーク(以前はブックマーク → レイアウト → メタデータ → コレクションの行の
-/// 写しを順に試した ―― 同じ本の同じ手がかり)、無ければ記録したパスそのもの。
-/// ゴミ箱の中まで追った場所は見つからない扱い(`ItemStatus.usableURL`)。以前は編集ウインドウの「開く」だけがゴミ箱の中の本を開き、
-/// 開いたときの付け替えで保存データがゴミ箱の中のパスへ移っていた(監査 O-11)。
+/// 材料(`ItemStatus.Material`)はメインで値へ写し取り、判定(窓口 C の `ItemStatus.judge`)は `FileSystem` の上で期限つき。手がかりは
+/// 項目ごとの記録のブックマーク、無ければ記録したパスそのもの。開ける場所は `ItemStatus.usableURL`(ゴミ箱の中は開けない ―― 以前は
+/// 編集ウインドウの「開く」だけがゴミ箱の中の本を開き、保存データがゴミ箱の中のパスへ移った。監査 O-11)、開けない理由は `BookOpenFailure`。
 nonisolated enum StoredBookLocator {
-    /// 解決の材料。SwiftData のモデルはアクターを跨げないので、メインにいるうちに値へ写し取る。
-    struct Material: Sendable {
-        let bookID: String
-        /// 試すブックマーク(記録のもの)。
-        let bookmark: Data?
-        /// 記録したボリューム(記録のファイルノード識別子の UUID)。そのボリュームが繋がっていなければ、記録したパスに触らない
-        /// (2026-12-13 のレビューの M3 ―― 以前は渡しておらず、繋がっていない外付けの本のパスを毎回 stat していた)。
-        var volumeUUID: String? = nil
-    }
+    /// 期限。利用者が自分で開いた本なので、「次の本へ」の 5 秒(`BookOpening.sequenceProbeLimit`)よりずっと長く待つ ―― 眠っていた共有へ
+    /// 繋ぎに行くのは数秒〜十数秒かかり、繋がらなければ macOS が 30 秒ほどで自分のダイアログを出して解決が失敗する。期限はそれより先の、
+    /// 返ってこない場合(NFS の hard マウントなど)だけの歯止めで、過ぎたら待つのをやめる(I/O 自体は止まらない。FileSystem.withDeadline)。
+    static let limit: Duration = .seconds(45)
 
-    enum Outcome: Sendable {
-        case found(URL)
-        case notFound
-        /// 期限までに返ってこなかった(`CollectionItemOpenProbe` の型コメント「期限」)。
-        case timedOut
-    }
-
-    /// 期限は `CollectionItemOpenProbe` と同じ(利用者が自分で開いた本。眠っていた共有へ繋ぎに行く時間は待つ)。
-    static var limit: Duration { CollectionItemOpenProbe.limit }
-
+    /// 1 冊の材料(記録の手がかりを入れたもの)。
     @MainActor
-    static func material(forBookID bookID: String, records: ItemRecords) async -> Material {
-        let anchors = await records.anchors(for: bookID)
-        return Material(bookID: bookID, bookmark: anchors?.bookmarkData, volumeUUID: anchors?.fileNodeIdentifier?.volumeUUID)
+    static func material(forBookID bookID: String, records: ItemRecords) async -> ItemStatus.Material {
+        await materials(forBookIDs: [bookID], records: records)[0]
     }
 
-    /// 何冊ぶんも(1 回の問い合わせ)。
+    /// 何冊ぶんも(1 回の問い合わせ)。並びは `bookIDs` と同じ。
     @MainActor
-    static func materials(forBookIDs bookIDs: [String], records: ItemRecords) async -> [Material] {
+    static func materials(forBookIDs bookIDs: [String], records: ItemRecords) async -> [ItemStatus.Material] {
         let anchors = await records.anchors(for: bookIDs)
         return bookIDs.map {
-            Material(bookID: $0, bookmark: anchors[$0]?.bookmarkData, volumeUUID: anchors[$0]?.fileNodeIdentifier?.volumeUUID)
+            .init(recordedPath: $0, bookmark: anchors[$0]?.bookmarkData, volumeUUID: anchors[$0]?.fileNodeIdentifier?.volumeUUID)
         }
     }
 
-    /// 解決の本体。**ブロッキングする**(ボリュームへの問い合わせ)ので、メインから呼ばない。
+    /// 1 冊ごとの答え。期限までに返ってこなければ nil。
     ///
-    /// 場所の割り出しは窓口 C(`ItemStatus.judge`。解いた URL はスコープを開いてから見る ―― 2026-10-04 のレビューの R7-2、許可の無い場所の
-    /// 本を直接開いてブックマークだけ付けた本)。ブックマークで届かなければ、記録したパスに在るもの(ゴミ箱の外)を開く(以前どおり)。
-    /// 何冊も続けて解くときは、`volumes` を 1 つ作って渡す(マウント表とボリュームの UUID を 1 冊ごとに読み直さない)。
-    static func resolveNow(
-        _ material: Material, purpose: BookmarkPurpose, volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess
-    ) -> URL? {
-        ItemStatus.judge(
-            .init(recordedPath: material.bookID, bookmark: material.bookmark, volumeUUID: material.volumeUUID),
-            volumes: volumes, purpose: purpose, access: access).usableURL
-    }
-
-    /// 何冊もまとめて、1 回の `FileSystem` で解決する(メタデータの編集ウインドウの「コレクションに登録」。2026-10-11 の規約監査 ――
-    /// 以前は選んだ冊数ぶんメインで同期に解いていた)。冊数に比例して長くなるので期限は付けない。呼び出し側が取り消したら、
-    /// 残りは解かずに nil を返す。
-    static func resolveAll(_ materials: [Material], purpose: BookmarkPurpose) async -> [URL?] {
+    /// - Parameter purpose: 利用者が開く操作なら `.userOpen`(繋がっていない共有へ繋ぎに行く)。見つからなかったときの理由は裏の解決
+    ///   (繋ぎに行かない)で割り出し直す ―― 繋ぎに行って失敗したブックマークは「使えない」と答えることがあり、理由が分からなくなる。
+    /// - Parameter limit: 期限。nil なら付けない(冊数に比例して長くなるもの)。
+    /// - Parameter prerequisite: 確かめる前に待つもの(フォルダの許可の裏の解決 ―― 起動直後はネットワークボリュームの許可がまだ解決中で、
+    ///   読めずに「許可が無い」と出てしまう)。これも応答しない共有では戻らないので、同じ期限の中で待つ。
+    static func check(
+        _ materials: [ItemStatus.Material], purpose: BookmarkPurpose, within limit: Duration? = limit,
+        after prerequisite: (@Sendable () async -> Void)? = nil
+    ) async -> [ItemStatus]? {
         guard !materials.isEmpty else { return [] }
-        return await FileSystem.run { access in
-            let volumes = ItemStatus.Volumes.current()
-            return materials.map {
-                Cancellation.isRequestedInCurrentScope ? nil : resolveNow($0, purpose: purpose, volumes: volumes, access: access)
+        let judgeAll: @Sendable () async -> [ItemStatus] = {
+            await prerequisite?()
+            return await FileSystem.run { access in
+                // マウントの一覧とボリュームの UUID は 1 回だけ読む。
+                let volumes = ItemStatus.Volumes.current()
+                return materials.map { material in
+                    // 呼び出し側が取り消したら、残りは確かめない。
+                    if Cancellation.isRequestedInCurrentScope { return .undetermined(somethingAtRecordedPath: nil) }
+                    let status = ItemStatus.judge(material, volumes: volumes, purpose: purpose, access: access)
+                    guard purpose == .userOpen, status.usableURL == nil else { return status }
+                    return ItemStatus.judge(material, volumes: .current(), access: access)
+                }
             }
         }
-    }
-
-    /// `FileSystem` の上で、期限つきで解決する。
-    static func resolve(_ material: Material, purpose: BookmarkPurpose = .userOpen) async -> Outcome {
-        do {
-            let url = try await FileSystem.withDeadline(limit) {
-                await FileSystem.run { access in resolveNow(material, purpose: purpose, access: access) }
-            }
-            return url.map(Outcome.found) ?? .notFound
-        } catch {
-            return .timedOut
-        }
+        guard let limit else { return await judgeAll() }
+        return try? await FileSystem.withDeadline(limit, judgeAll)
     }
 }

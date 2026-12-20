@@ -1251,19 +1251,18 @@ struct SmartLibraryTests {
         let gone = temporary.file("gone.cbz")
         let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
 
-        #expect(SmartBookOpenProbe.presence(atPath: present.path) == .present)
-        #expect(SmartBookOpenProbe.presence(atPath: gone.path) == .missing)
-        #expect(SmartBookOpenProbe.presence(atPath: offline) == .volumeNotConnected)
-        let checked = await SmartBookOpenProbe.check(paths: [present.path, gone.path, offline])
-        #expect(checked == [.present, .missing, .volumeNotConnected])
+        let checked = try #require(await StoredBookLocator.check(
+            [present.path, gone.path, offline].map { .init(recordedPath: $0, bookmark: nil) }, purpose: .background))
+        #expect(checked.map { BookOpenFailure($0) } == [nil, .missing, .volumeNotConnected])
     }
 
-    @Test("ゴミ箱の中の本は「見つかりません」(要求 Q43)")
-    func aSmartBookInTheTrashIsMissing() throws {
+    @Test("ゴミ箱の中の本は開かず、ゴミ箱にあると言う(要求 Q43)")
+    func aSmartBookInTheTrashIsNotOpened() async throws {
         let temporary = try TemporaryDirectory("smart-open-trash")
         let book = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
         try Data().write(to: book)
-        #expect(SmartBookOpenProbe.presence(atPath: book.path) == .missing)
+        let status = await StoredBookLocator.check([.init(recordedPath: book.path, bookmark: nil)], purpose: .background)?.first
+        #expect(BookOpenFailure(status) == .inTrash)
     }
 }
 

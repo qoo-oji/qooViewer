@@ -43,7 +43,7 @@ final class LaunchCoordinator: ObservableObject {
     /// 現在開いているすべてのウインドウ/タブのAppStateへの弱参照一覧。
     /// 「すでに開いている本を新しいウインドウ/タブで開こうとしたときに、それを開いている
     /// 既存のウインドウ/タブをアクティブにする」機能のために保持する
-    /// (QooViewerApp.openInNewWindow参照)。ウインドウが閉じられればAppStateも解放される
+    /// (BookWindowOpener.open参照)。ウインドウが閉じられればAppStateも解放される
     /// べきなので、配列の要素はweakで保持し、参照が外れたものは都度取り除く
     /// (明示的なunregisterは行わない)。
     private var openAppStates: [WeakAppStateBox] = []

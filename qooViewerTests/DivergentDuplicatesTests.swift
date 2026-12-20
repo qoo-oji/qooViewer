@@ -76,13 +76,13 @@ struct DivergentDuplicatesTests {
     func openFailureNoticeQuotesToast() async {
         let japanese = Locale(identifier: "ja")
         var toasts: [String] = []
-        await OpenFailureNotice.show("“Sample” couldn’t be opened.", locale: japanese) { toasts.append($0) }
-        await OpenFailureNotice.show("“Sample” couldn’t be opened.", locale: Locale(identifier: "en")) { toasts.append($0) }
+        await BookOpenFailure.show("“Sample” couldn’t be opened.", locale: japanese) { toasts.append($0) }
+        await BookOpenFailure.show("“Sample” couldn’t be opened.", locale: Locale(identifier: "en")) { toasts.append($0) }
         #expect(toasts == ["「Sample」 couldn’t be opened.", "“Sample” couldn’t be opened."])
 
         let responder = ScriptedSheetResponder(replies: [.button(0)])
         await SheetScripting.$responder.withValue(responder) {
-            await OpenFailureNotice.show("“Sample” couldn’t be opened.", locale: japanese, toast: nil)
+            await BookOpenFailure.show("“Sample” couldn’t be opened.", locale: japanese, toast: nil)
         }
         let alert = responder.presentations.first
         #expect(alert?.kind == .alert)

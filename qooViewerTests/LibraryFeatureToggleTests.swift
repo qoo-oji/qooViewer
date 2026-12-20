@@ -508,8 +508,8 @@ struct LibraryFeatureToggleTests {
         state.collectionStore = library.collections
         let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
-        state.open(request: BookOpenRequest(moved))
-        await state.openTask?.value
+        state.opening.open(request: BookOpenRequest(moved))
+        await state.opening.openTask?.value
         #expect(library.records.rows(ReadingStateRow.self, bookID: moved.path).first?.row.lastPageIndex == 1)
         #expect(library.records.rows(ReadingStateRow.self, bookID: original.path).isEmpty)
 

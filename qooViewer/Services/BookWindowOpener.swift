@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// 「この本を新しいウインドウ/タブで開く」の**唯一の実装**。
 ///
@@ -16,12 +17,10 @@ import AppKit
 /// サイドパネル等の右クリックメニュー(BookOpenContextMenuItems)を足すにあたり、6つ目の
 /// コピーを作らずに済むよう、ここへ集約した。
 ///
-/// ■ 例外: QooViewerApp.openInNewWindow
-/// 「主ウインドウの役割を引き継ぐ」経路(actsAsPrimaryWindow。Finder/Dockから渡された本を、
-/// 再利用できるmainウインドウが無いときに受ける場合)だけは、前回終了時のフレームの復元と
-/// PrimaryWindowFrameKeeperによる追従という固有の後始末があり、あちらに残してある。
-/// ただし⑤⑥にあたる`newlyOpenedWindow(excluding:)`と`place(_:basedOn:asTab:)`は
-/// こちらのものを共有しているので、「新しいウインドウの見つけ方」と「置き方」の実装は1つだけ。
+/// 2026-12-20 に、メニューバーの写し(`QooViewerApp.openInNewWindow`・`openNewWindow`・`openNewTab`)もここへ吸収した。主ウインドウの役割を
+/// 引き継ぐ経路(Finder/Dockから渡された本を、再利用できるmainウインドウが無いときに受ける場合)も `actsAsPrimaryWindow` で通る。
+/// ウインドウは `openWindow` でSwiftUIに作らせる ―― 直接AppKitでNSWindow/NSHostingViewを組み立てると、SwiftUIのScene管理の外側に
+/// なり、作成直後にメニューバーのViewerメニューがすべてグレーアウトした。
 @MainActor
 enum BookWindowOpener {
     /// `request`の本を`destination`で開く。
@@ -35,6 +34,11 @@ enum BookWindowOpener {
     /// - Parameter onOpened: 実際に開き終えた(または既存のウインドウを前面に出し終えた)
     ///   あとに呼ぶ。「ブックマーク・レイアウトの編集」ウインドウが自分自身を閉じるために使う。
     ///   開けなかった場合(ウインドウが見つからなかった場合)は呼ばれない。
+    /// - Parameter actsAsPrimaryWindow: 新しいウインドウが主ウインドウ(LaunchCoordinator.primaryAppState)の役割を引き継ぐ場合はtrue
+    ///   (再利用できる既存のmainウインドウが無いときだけ)。派生元は持たず(`source` は nil)、シークレットかどうかは環境設定
+    ///   「シークレットモードで起動」に従う。カスケード配置は行わず、前回終了時のフレームで開く(カスケードで上書きすると復元した位置が
+    ///   失われる。実機で確認済みのバグ、ユーザー報告)。シークレットウインドウへ回すときも同じ位置に出す ―― 起動時に透明のまま閉じる
+    ///   主ウインドウが出るはずだった所で、ずらすと意味も無くずれたように見える(2026-10-03、利用者の指摘)。
     static func open(
         _ request: BookOpenRequest,
         to destination: BookOpenDestination,
@@ -42,8 +46,10 @@ enum BookWindowOpener {
         launchCoordinator: LaunchCoordinator,
         openWindow: OpenWindowAction,
         newWindowFrame: NSRect? = nil,
+        actsAsPrimaryWindow: Bool = false,
         onOpened: (() -> Void)? = nil
     ) {
+        let newWindowFrame = actsAsPrimaryWindow ? savedMainWindowFrame : newWindowFrame
         let windowGroupID = BookWindowGroup.id(for: destination, inheritingFrom: source)
         let opensPrivately = (windowGroupID == "private")
 
@@ -52,7 +58,8 @@ enum BookWindowOpener {
         // onOpened は回した先が開き終えたときに呼ぶ(開けなければ呼ばない ―― 呼ぶと、編集ウインドウが本も出ないまま閉じる。
         // コードレビューの指摘)。
         if openSecretBookPrivatelyIfNeeded(request, opensPrivately: opensPrivately, source: source,
-                                           launchCoordinator: launchCoordinator, openWindow: openWindow, onOpened: onOpened) {
+                                           launchCoordinator: launchCoordinator, openWindow: openWindow,
+                                           newWindowFrame: newWindowFrame, onOpened: onOpened) {
             return
         }
 
@@ -63,11 +70,113 @@ enum BookWindowOpener {
 
         presentNewWindow(
             groupID: windowGroupID, value: .book(request), destination: destination,
-            source: source, openWindow: openWindow, frameOverride: newWindowFrame, onOpened: onOpened
+            source: source, openWindow: openWindow, frameOverride: newWindowFrame
+        ) { newWindow in
+            if actsAsPrimaryWindow { adoptAsPrimaryWindow(newWindow, launchCoordinator: launchCoordinator) }
+            onOpened?()
+        }
+    }
+
+    /// 選んだ項目を下調べしてから、1 つの要求にまとめて新しいウインドウ/タブで開く(「新規ウインドウで開く…」・ファイルブラウザの
+    /// 「本として新規タブ…で開く」)。複数の本は先頭を開いて残りを「次の本・前の本」でたどる(2026-09-27。DroppedBooks)。
+    ///
+    /// 下調べは Dock・Finder からの「開く」と同じ `ExternalOpenPreparation`(2026-10-04 の監査 O-6)。以前は本を 1 冊も見つけない
+    /// (本でないものだけ)と下調べ前の要求のまま新しい窓を開き、**窓を 1 枚作ってからエラーを出していた**。開けるものが無ければ窓を
+    /// 作らず、`source` の窓(無ければアラート)に知らせる。本でないので並びに入れなかった数は、従来どおり知らせない(docs/04)。
+    ///
+    /// - Parameter source: 派生元(`open` と同じ)。下調べの間の札と知らせもここへ出す。
+    static func openPrepared(
+        _ urls: [URL], to destination: BookOpenDestination, from source: AppState?, order: SiblingBookOrder, locale: Locale,
+        launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction
+    ) {
+        Task { @MainActor [weak source, weak launchCoordinator] in
+            // 新しいタブ・ウインドウはこの窓の本と競わないので、開く意図は取らない。札の「中止」だけを見る。
+            let answer = await BookOpening.waitToOpen(in: source?.opening) {
+                await FileSystem.run { access in
+                    ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale, access: access)
+                }
+            }
+            guard let answer, let launchCoordinator else { return }
+            switch answer {
+            case .open(let request):
+                open(request, to: destination, from: source, launchCoordinator: launchCoordinator, openWindow: openWindow)
+            case .refuse(let message):
+                await BookOpenFailure.show(message, locale: locale, toast: source.map { $0.postViewerNotice })
+            }
+        }
+    }
+
+    /// 本を持たない(ホームから始まる)新しいウインドウ/タブを開く(「新規ノーマル/シークレットウインドウ」・「新規タブ」・Dock のメニュー)。
+    ///
+    /// WindowGroup は"normal"/"private"(値なし)。どちらもシークレットかどうかを固定で持っているので、行き先の選択がそのままウインドウの
+    /// 性質になる。"book"を使わない理由は `BookWindowGroup.id(forBrowsing:inheritingFrom:)`。置き方は本の新しいウインドウと同じ
+    /// (以前は`openWindow`を呼ぶだけで、違う大きさ・場所に開いていた。ユーザー報告)。基準にできるウインドウが1つも無ければ、起動時の
+    /// 主ウインドウと同じく前回終了時のフレームで開く(シークレットウインドウ自身はこのフレームを書き戻さない ――
+    /// ContentView.observeMainWindowFrameChanges参照)。
+    static func openHome(to destination: BookOpenDestination, from source: AppState?, openWindow: OpenWindowAction) {
+        presentNewWindow(
+            groupID: BookWindowGroup.id(forBrowsing: destination, inheritingFrom: source), value: nil, destination: destination,
+            source: source, openWindow: openWindow, frameOverride: source?.hostWindow == nil ? savedMainWindowFrame : nil
         )
     }
 
-    /// 新しいウインドウを作る前の 2 手(メニューバーの `QooViewerApp.openInNewWindow` と共通。2026-12-18 に写しをまとめた。
+    // MARK: - 開く先の選び方(2026-12-20。履歴と Finder からの「開く」が使う)
+
+    /// 環境設定「本を開く」の「履歴から」「Finderから」に従った開く先。nil は「そのウインドウで開く(置き換える)」。本を表示していない
+    /// (ホーム)なら、閉じるべき「現在の本」が無いので設定に関わらず nil。
+    nonisolated static func destination(following behavior: FinderOpenBehavior, hasOpenBook: Bool) -> BookOpenDestination? {
+        guard hasOpenBook else { return nil }
+        switch behavior {
+        case .replaceCurrentBook: return nil
+        case .newTab: return .newTab
+        case .newWindow: return .newWindow
+        }
+    }
+
+    /// 上の決まりで開く。シークレットかどうかは、新しいタブ・ウインドウへ開くとき `appState` のウインドウを引き継ぐ。
+    ///
+    /// - Parameter intent: 待ってから開くなら、待ち始めたときの開く意図(BookOpening.Intent)。このウインドウで開くときだけ照合する。
+    /// - Parameter openNew: 新しいタブ/ウインドウを開く手(AppDelegate は openWindow を持てないので渡してもらう)。
+    /// - Returns: このウインドウで開いた(置き換えた)なら true。サイドパネルを閉じるかどうかの判断に使う(別のタブ/ウインドウに
+    ///   開いたときは、一覧から次々に開けるようパネルを残す)。
+    @discardableResult
+    static func openFollowing(
+        _ behavior: FinderOpenBehavior, _ request: BookOpenRequest, in appState: AppState, intent: BookOpening.Intent?,
+        openNew: (BookOpenDestination) -> Void
+    ) -> Bool {
+        if let destination = destination(following: behavior, hasOpenBook: appState.currentBook != nil) {
+            openNew(destination)
+            return false
+        }
+        appState.opening.open(request: request, intent: intent)
+        return true
+    }
+
+    // MARK: - 新しいウインドウの基準
+
+    /// 新しいウインドウ・タブの基準(大きさ・位置・タブの追加先・シークレットかどうかの引き継ぎ)にする、手前の本のウインドウ。
+    ///
+    /// 以前は`NSApp.keyWindow`そのものを使っていたので、環境設定や道具のウインドウ(ブックマーク・レイアウトの編集、履歴の削除など)が
+    /// 手前だと、**そのウインドウの大きさ**で新しいウインドウが開き(高さ 480 前後のものもあり、本のウインドウの最小の大きさを下回る)、
+    /// 「新しいタブで開く」ではそのウインドウへタブを足そうとしていた(2026-09-27、表示の切り替えの監査の 14)。キーウインドウが本の
+    /// ウインドウでなければ、いちばん手前の本のウインドウ(⌘T と同じ考え方。Safari も環境設定が手前でもブラウザのウインドウを基準にする)。
+    /// 本のウインドウが 1 枚も無ければ nil(前回終了時のフレームへ落ちる)。
+    static func frontmostBookAppState(_ launchCoordinator: LaunchCoordinator) -> AppState? {
+        if let key = NSApp.keyWindow, let focused = launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow === key }) {
+            return focused
+        }
+        return launchCoordinator.frontmostContentAppState()
+    }
+
+    /// いま記憶してある主ウインドウのフレーム(起動時に 1 度だけ読む`savedMainWindowFrame`と違い、読むたびに最新)。
+    /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
+    static var savedMainWindowFrame: NSRect? {
+        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) else { return nil }
+        let rect = NSRectFromString(saved)
+        return rect.width > 0 && rect.height > 0 ? rect : nil
+    }
+
+    /// 新しいウインドウを作る前の 2 手(2026-12-18 に写しをまとめた。
     /// docs/plans/duplicate-implementations-audit-2026-12-18.md の B16)。
     ///
     /// 1. すでにこの本を開いているウインドウ/タブがあれば、同じ本をもう1つ開く代わりにそれをアクティブにして true を返す
@@ -77,7 +186,7 @@ enum BookWindowOpener {
     ///    LaunchCoordinator.openAppState(forBookAt:isPrivate:)参照)。StackNest の参照ファイルを StackNest が書き直していたら
     ///    (新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み直す(AppState.reloadIfStackNestReferenceChanged)。
     /// 2. 無ければ、渡しのためのセキュリティスコープを開いて false を返す。上限を超える要求は、この後どのウインドウが受け取っても
-    ///    `AppState.open(request:)`が弾くので開かない(拒否されるだけの要求のためにURLの数だけ拡張を消費しない ――
+    ///    `BookOpening.open(request:)`が弾くので開かない(拒否されるだけの要求のためにURLの数だけ拡張を消費しない ――
     ///    BookOpenRequest.exceedsImageSelectionLimit)。ウインドウ自体は開く ―― 黙って何も起きないより、開いた先でエラーが出るほうがよい。
     static func frontExistingWindowOrHandOff(
         _ request: BookOpenRequest, opensPrivately: Bool, launchCoordinator: LaunchCoordinator
@@ -113,9 +222,9 @@ enum BookWindowOpener {
                             isSecret: SecretFolderStore.isSecretAppWide)
     }
 
-    /// 回すなら回して true を返す。**新しい窓を作る所(ここと QooViewerApp.openInNewWindow)は、窓を作る前に**呼ぶ ―― ノーマルの窓が
+    /// 回すなら回して true を返す。**`open` は、窓を作る前に**呼ぶ ―― ノーマルの窓が
     /// 一瞬でも出ないように(利用者の要望: 「透明で起動して、透明なまま閉じる」ように、そもそも開いたように見えない)。今の窓で開く所
-    /// (AppState.open)は窓を作らないので、AppState.privateRedirect を経て ContentView がここの `openSecretBookPrivately` を呼ぶ。
+    /// (BookOpening.open)は窓を作らないので、BookOpening.privateRedirect を経て ContentView がここの `openSecretBookPrivately` を呼ぶ。
     @discardableResult
     static func openSecretBookPrivatelyIfNeeded(
         _ request: BookOpenRequest, opensPrivately: Bool, source: AppState?,
@@ -133,12 +242,12 @@ enum BookWindowOpener {
     /// それを前に出すだけ(`open` の重複の判定)。
     ///
     /// - Parameter newWindowFrame: 新しいシークレットウインドウを作るときの位置と大きさ。**回さなければ作られていたノーマルの窓の
-    ///   位置**を渡す(QooViewerApp.openInNewWindow)。とくに、窓が 1 つも無い状態で Finder から開いたときは主ウインドウの記憶した
+    ///   位置**を渡す。とくに、窓が 1 つも無い状態で Finder から開いたときは主ウインドウの記憶した
     ///   位置 ―― 起動時に透明のまま閉じる主ウインドウが出るはずだった所 ―― で、ずらすと利用者からは意味も無くずれたように見える
     ///   (2026-10-03、利用者の指摘)。nil なら元の窓を基準にずらす(`placedFrame`)。今の画面に載らない位置(外したディスプレイの
     ///   上など)なら使わない(`visibleFrameOrNil`)。
     /// - Parameter initialEdge, startsSlideshow: 着地の指定とスライドショー。今あるシークレットウインドウで入れ替えるときだけ効く
-    ///   (AppState.PrivateRedirect のコメント)。
+    ///   (BookOpening.PrivateRedirect のコメント)。
     /// - Parameter quietly: 通り抜けの移動(サイドパネルのフォルダブラウザで画像のフォルダへ入った。`recordsInHistory == false`)から
     ///   回すとき true。`openSecretBookPrivatelyQuietly` のコメント。
     static func openSecretBookPrivately(
@@ -155,10 +264,10 @@ enum BookWindowOpener {
             switch placement {
             case .replaceInPrivateWindow:
                 // その窓の本(またはホーム)と入れ替える。同じ本を別のシークレットウインドウで開いていれば、そちらを前に出す
-                // (AppState.open の重複の判定)。
+                // (BookOpening.open の重複の判定)。
                 host.hostWindow?.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
-                host.open(request: request, initialEdge: initialEdge, startsSlideshow: startsSlideshow)
+                host.opening.open(request: request, initialEdge: initialEdge, startsSlideshow: startsSlideshow)
                 onOpened?()
             default:
                 open(request, to: .newTab, from: host, launchCoordinator: launchCoordinator, openWindow: openWindow,
@@ -177,7 +286,7 @@ enum BookWindowOpener {
     /// 焦点もそちらへ移った(実測)。
     ///
     /// - 同じ本をもうシークレットウインドウで出していれば、何もしない(前にも出さない)。
-    /// - 前回回した先(`AppState.passThroughPrivateTarget`。まだその本を出している・読み込み中のとき)があれば、そこで入れ替える。
+    /// - 前回回した先(`BookOpening.passThroughPrivateTarget`。まだその本を出している・読み込み中のとき)があれば、そこで入れ替える。
     ///   無ければ、前回回した本をいま出しているシークレットウインドウを探す。
     /// - どちらも無い初回は、環境設定の開き先(タブ・入れ替え・新しい窓)のとおりに開き、開いた後で元の窓へ焦点を戻す。開いた窓が
     ///   その時点で分かれば、次の回のためにそれを控える。
@@ -186,22 +295,22 @@ enum BookWindowOpener {
     ) {
         guard let url = request.primaryURL else { return }
         if let shown = launchCoordinator.openAppState(forBookAt: url, isPrivate: true) {
-            source.notePassThroughPrivateTarget(shown, url: url)
+            source.opening.notePassThroughPrivateTarget(shown, url: url)
             return
         }
-        if let target = source.passThroughPrivateTarget(in: launchCoordinator) {
-            target.open(request: request, reusesExistingWindow: false)
+        if let target = source.opening.passThroughPrivateTarget(in: launchCoordinator) {
+            target.opening.open(request: request, reusesExistingWindow: false)
             // 開いた**後**の意図を控える(この要求そのものは数え終えている。R7-5)。
-            source.notePassThroughPrivateTarget(target, url: url)
+            source.opening.notePassThroughPrivateTarget(target, url: url)
             return
         }
         // 初回のタブ・窓を作っている最中(まだどの窓か分からない)なら、作り終えてからそこで開く(2026-10-04 のレビューの R7-5。
         // 以前はこの間の通り抜けごとにタブを足し、焦点も一瞬移った)。窓が分からないまま上限を過ぎたら回し直す(RC-6)。
-        if source.deferPassThroughWhileTargetIsPending(request) {
+        if source.opening.deferPassThroughWhileTargetIsPending(request) {
             retryPassThroughPendingWhenExpired(source: source, launchCoordinator: launchCoordinator, openWindow: openWindow)
             return
         }
-        source.notePassThroughPrivateTargetPending(url: url)
+        source.opening.notePassThroughPrivateTargetPending(url: url)
         let sourceWindow = source.hostWindow
         openSecretBookPrivately(
             request, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow,
@@ -209,13 +318,13 @@ enum BookWindowOpener {
                 // 開いた窓はこの時点で手前(キー)にある。次の回の入れ替え先として控えてから、焦点を元の窓へ戻す。
                 if let source, let key = NSApp.keyWindow, key !== sourceWindow,
                    let opened = launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow === key && $0.isPrivateWindow }) {
-                    source.notePassThroughPrivateTarget(opened, url: url)
+                    source.opening.notePassThroughPrivateTarget(opened, url: url)
                     // 作っている間に来た次の通り抜けは、ここで同じ窓に入れ替える。
-                    if let pending = source.takePassThroughPending(), let pendingURL = pending.primaryURL {
-                        opened.open(request: pending, reusesExistingWindow: false)
-                        source.notePassThroughPrivateTarget(opened, url: pendingURL)
+                    if let pending = source.opening.takePassThroughPending(), let pendingURL = pending.primaryURL {
+                        opened.opening.open(request: pending, reusesExistingWindow: false)
+                        source.opening.notePassThroughPrivateTarget(opened, url: pendingURL)
                     }
-                } else if let source, let pending = source.takePassThroughPending() {
+                } else if let source, let pending = source.opening.takePassThroughPending() {
                     // 開いた窓を見分けられなかった。作っている間に来た次の通り抜けは捨てずに、同じ静かな経路で回し直す
                     // (前回回した本を出しているシークレットウインドウがあればそこで入れ替わる。2026-10-04 のレビューの RC-6 ――
                     // 以前は黙って捨てていた)。
@@ -226,7 +335,7 @@ enum BookWindowOpener {
             })
     }
 
-    /// 初回の窓が分かるのを待つ間に控えた通り抜けを、上限(`AppState.passThroughPendingLimit`)を過ぎても窓が分からなければ回し直す
+    /// 初回の窓が分かるのを待つ間に控えた通り抜けを、上限(`BookOpening.passThroughPendingLimit`)を過ぎても窓が分からなければ回し直す
     /// (2026-10-04 のレビューの RC-6)。新しい窓が見つからないと `presentNewWindow` は onOpened を呼ばないので、以前は控えた要求が
     /// 次の通り抜けまで残り、次が来なければ黙って捨てられた。回し直すときも「常にシークレットウインドウで開く」の決まりは守る ――
     /// その間に設定が切れていたら、この窓で開く代わりに鳴らす(移動はもう済んでおり、後から勝手に本を出すと別の頼みに見える)。
@@ -234,9 +343,9 @@ enum BookWindowOpener {
         source: AppState, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction
     ) {
         Task { @MainActor [weak source] in
-            try? await Task.sleep(for: .seconds(AppState.passThroughPendingLimit + 0.1))
+            try? await Task.sleep(for: .seconds(BookOpening.passThroughPendingLimit + 0.1))
             guard let source, source.hostWindow != nil,
-                  let pending = source.takeExpiredPassThroughPending() else { return }
+                  let pending = source.opening.takeExpiredPassThroughPending() else { return }
             guard shouldOpenSecretBookPrivately(pending, opensPrivately: source.isPrivateWindow) else {
                 UserFeedback.beep()
                 return
@@ -283,19 +392,20 @@ enum BookWindowOpener {
         presentNewWindow(
             groupID: BookWindowGroup.id(forBrowsing: destination, inheritingFrom: source),
             value: .browse(folder, selecting: item), destination: destination, source: source,
-            openWindow: openWindow, onOpened: nil
+            openWindow: openWindow
         )
     }
 
-    /// ③〜⑧(型コメントの手順)。本もフォルダも同じ。
+    /// ③〜⑧(型コメントの手順)。本もフォルダもホームも同じ。
+    /// - Parameter value: WindowGroup の値。nil ならホームから始まるウインドウ。
     private static func presentNewWindow(
         groupID windowGroupID: String,
-        value: WindowContentRequest,
+        value: WindowContentRequest?,
         destination: BookOpenDestination,
         source: AppState?,
         openWindow: OpenWindowAction,
         frameOverride: NSRect? = nil,
-        onOpened: (() -> Void)?
+        onOpened: ((NSWindow) -> Void)? = nil
     ) {
         let sourceWindow = source?.hostWindow
         let opensPrivately = (windowGroupID == "private")
@@ -308,10 +418,14 @@ enum BookWindowOpener {
             basedOn: sourceWindow, hidesUntilTabbed: asTab
         )
         let existingWindowIDs = Set(NSApp.windows.map(ObjectIdentifier.init))
-        // 窓を作ると頼んだ時点の開く意図の番号を控える(作られた窓が最初の要求を開くときに引き取る。AppState.OpenIntent、
+        // 窓を作ると頼んだ時点の開く意図の番号を控える(作られた窓が最初の要求を開くときに引き取る。BookOpening.Intent、
         // 2026-10-04 のレビューの RC-2)。
-        if let request = value.bookRequest { AppState.noteWindowCreatingRequest(request) }
-        openWindow(id: windowGroupID, value: value)
+        if let request = value?.bookRequest { BookOpening.noteWindowCreatingRequest(request) }
+        if let value {
+            openWindow(id: windowGroupID, value: value)
+        } else {
+            openWindow(id: windowGroupID)
+        }
 
         Task { @MainActor in
             guard let newWindow = await newlyOpenedWindow(excluding: existingWindowIDs) else { return }
@@ -334,7 +448,138 @@ enum BookWindowOpener {
             }
             newWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            onOpened?()
+            onOpened?(newWindow)
+        }
+    }
+
+    /// `open(actsAsPrimaryWindow: true)` で開いたウインドウに、主ウインドウの役割(primaryAppState)と、位置・大きさの記憶を引き継がせる。
+    ///
+    /// 前回終了時の位置・大きさは `presentNewWindow` が当て終えている。ContentViewのWindowAccessor(restoreMainWindowFrameIfNeeded)に
+    /// 任せないのは、"book"ウインドウグループが`.windowResizability(.contentSize)`のため、WindowAccessorが発火する早いタイミングでは
+    /// まだSwiftUI自身の自動リサイズが済んでおらず、後からそちらに上書きされるため(ユーザー報告、実機で確認)。
+    private static func adoptAsPrimaryWindow(_ newWindow: NSWindow, launchCoordinator: LaunchCoordinator) {
+        // バグ修正(ユーザー報告): この「book」ウインドウは主ウインドウの役割を
+        // 引き継ぐが、"main" WindowGroupの通常の起動経路(ContentView.onAppear)を
+        // 経由しないため、launchCoordinator.primaryAppStateが自然にはこのウインドウを
+        // 指さない。これにより、(1)このウインドウを動かしても位置・サイズが記憶されない
+        // (ContentView.observeMainWindowFrameChangesはprimaryAppState === appStateの
+        // ときにしか登録されないため)、(2)続けて外部から本を開こうとしたときに
+        // 「再利用できる主ウインドウが無い」と誤判定され、このウインドウを再利用せず
+        // 毎回新しいウインドウを作ってしまう、という2つの不具合があった
+        // (frontmostContentAppStateによる再利用〈application(_:open:)参照〉は本を
+        // 表示していれば効くが、位置・サイズの記憶にはprimaryAppState自体の更新が必要)。
+        // このウインドウのAppStateを直接見つけ、ここで明示的にprimaryAppStateへ設定する。
+        guard let matchedAppState = launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow === newWindow }) else { return }
+        launchCoordinator.primaryAppState = matchedAppState
+
+        // バグ修正(ユーザー報告): この「book」ウインドウは主ウインドウの役割を
+        // 引き継ぐが、"main" WindowGroupの通常の起動経路(ContentView.onAppear)を
+        // 経由しないため、位置・サイズの記憶(ContentView.observeMainWindowFrameChanges
+        // 相当)がこのウインドウには自然には効かない。加えて、このウインドウは
+        // 「book」WindowGroup(`.windowResizability(.contentSize)`)に属するため、
+        // このウインドウ内で別の本へ切り替える(=主ウインドウとして使い続けたまま
+        // 外部から別の本を開く)たびに、SwiftUIが新しいコンテンツのサイズに合わせて
+        // フレームを自動で調整し直すことがあり(ページ画像のデコード完了を待って
+        // 複数回にわたって起こることもある)、これをユーザー操作と誤認してそのまま
+        // 保存してしまうと、手動で調整した位置・サイズが本を切り替えるたびに失われる
+        // (3冊目までの間で不定期に発生)。"main" WindowGroup
+        // (`.windowResizability(.automatic)`)ではコンテンツに合わせた強制的な
+        // 再調整が行われないためこの問題は起きない。
+        //
+        // 「今保存すべき位置・サイズ」をこのTask内だけで完結する状態
+        // (desiredFrame/isSettling)として自前で管理する。本の切り替え中
+        // (isSettling)は、SwiftUI側の自動調整による移動・リサイズをそのまま
+        // 保存せず、代わりにdesiredFrameへ強制的に戻し続ける。切り替え中でない
+        // ときの移動・リサイズだけを、正真正銘ユーザーによる操作とみなして
+        // desiredFrameを更新・保存する。
+        //
+        // これらの状態は複数のエスケープするクロージャ(通知の購読とTask)から
+        // 読み書きされるため、ローカルのvarではなくPrimaryWindowFrameKeeper
+        // (参照型)へまとめて持たせる(理由はそちらの型コメント参照)。
+        let keeper = PrimaryWindowFrameKeeper(desiredFrame: newWindow.frame)
+        let saveFrame: @Sendable (Notification) -> Void = { notification in
+            // queue: .mainで登録するため実行時には必ずMainActor上にいる。
+            MainActor.assumeIsolated {
+                guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
+                keeper.desiredFrame = window.frame
+                SavedSettings.app.set(
+                    NSStringFromRect(window.frame), forKey: "qooViewer.mainWindowFrame"
+                )
+            }
+        }
+        // バグ修正(ユーザー報告): 以下の購読とタスクは、以前はどちらも後始末を
+        // 一切していなかった。
+        // (1) didMove/didResizeの購読はトークンすら受け取っておらず、
+        //     removeObserverされることが無かった。NotificationCenterのobject:に
+        //     よるフィルタはポインタ一致で行われるため、解除し損ねた購読が残って
+        //     いる間に、閉じたウインドウとたまたま同じメモリアドレスに新しい
+        //     NSWindowが確保されると、その新しいウインドウの移動・リサイズが
+        //     「主ウインドウのフレーム」として保存されてしまう
+        //     (ViewerView.setUpWindowObserversの末尾、および
+        //     ContentView.observeMainWindowFrameChangesと同じ原因)。
+        // (2) 下の`for await`のループには終わらせる手段が無く、matchedAppState
+        //     (AppState)とlaunchCoordinatorを強参照したまま永久に生き続けていた。
+        //     ContentView側でウインドウが閉じるときにhostWindow/primaryAppStateを
+        //     nilへ戻して「閉じたら即座に解放される」ようにした意図を、この
+        //     タスクが打ち消してしまっていた。
+        // ウインドウが閉じる(NSWindow.willCloseNotification)タイミングで、
+        // 自分自身を含めて確実に後始末する。
+        keeper.tokens.add(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: newWindow, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                keeper.tearDown()
+            }
+        })
+        // バグ修正(ユーザー報告): すぐに登録すると、上のsetFrameによる復元がまだ
+        // 完全には収まっておらず、SwiftUI側がこの直後にもう一度自動でフレームを
+        // 調整し直すことがあり(このタイミングでもなお微妙にズレることが実機で
+        // 確認された)、その調整による移動をユーザー操作と誤認して「復元した値」を
+        // 「SwiftUIが調整し直した値」で即座に上書き保存してしまう不具合があった。
+        // 少し待ってSwiftUI側の調整が収まってから登録する。
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            // この待ち時間の間にウインドウが閉じられていた場合、上の後始末は
+            // 既に済んでしまっている。ここで登録すると解除される機会が二度と
+            // 訪れないため、何もせずに終える。
+            guard !keeper.isWindowClosed else { return }
+            keeper.tokens.add(NotificationCenter.default.addObserver(
+                forName: NSWindow.didMoveNotification, object: newWindow, queue: .main, using: saveFrame
+            ))
+            keeper.tokens.add(NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification, object: newWindow, queue: .main, using: saveFrame
+            ))
+        }
+        // 本を切り替えるたびに、切り替わった時点のdesiredFrame(=直前まで表示されて
+        // いた本での、ユーザーが最後に調整した値)を目標として、その後しばらくの間
+        // 繰り返し再適用し続けることで、後から入るどんな自動調整にも最終的に勝つ
+        // ようにする。
+        keeper.settlingTask = Task { @MainActor in
+            for await _ in matchedAppState.$currentBook.dropFirst().values {
+                // 内側のTask.sleepは`try?`で待っているためキャンセルされても
+                // そのまま進んでしまう。ウインドウが閉じられた後に保存まで
+                // 走らないよう、ループの頭で明示的に確認する。
+                guard !Task.isCancelled else { break }
+                keeper.isSettling = true
+                for _ in 0..<8 {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled,
+                          launchCoordinator.primaryAppState === matchedAppState,
+                          let window = matchedAppState.hostWindow else { break }
+                    if window.frame != keeper.desiredFrame {
+                        window.setFrame(keeper.desiredFrame, display: true)
+                    }
+                }
+                keeper.isSettling = false
+                // 併せて、この保存を「今もこのウインドウが主ウインドウである」場合に
+                // 限定する。以前はこの1行が上のガードの外にあったため、既に主ウインドウ
+                // ではなくなったウインドウのフレームで上書きされることがあった。
+                guard !Task.isCancelled,
+                      launchCoordinator.primaryAppState === matchedAppState else { continue }
+                SavedSettings.app.set(
+                    NSStringFromRect(keeper.desiredFrame), forKey: "qooViewer.mainWindowFrame"
+                )
+            }
         }
     }
 
@@ -602,3 +847,43 @@ enum BookWindowOpener {
     }
 }
 
+/// 「主ウインドウの役割を引き継いだbookウインドウ」1枚ぶんの、位置・サイズ記憶のための状態。
+/// `BookWindowOpener.open(actsAsPrimaryWindow: true)`の経路でのみ使う。
+///
+/// これらは本来ローカル変数で足りる内容だが、複数のエスケープするクロージャ
+/// (移動・リサイズ・クローズの購読と、フレームを再適用し続けるTask)が同じ状態を読み書きする。
+/// ローカルのvarのままだとSwift 6の並行性チェックが
+/// 「'x' mutated after capture by sendable closure」として警告するため、参照型へまとめてある
+/// (詳細はNotificationObserverTokensの型コメント参照)。
+///
+/// @MainActor: 購読はすべて`queue: .main`、Taskも`@MainActor`で走る。@MainActorにしておけば
+/// このクラス自体が暗黙にSendableになり、`@Sendable`なクロージャから安全にキャプチャできる。
+@MainActor
+private final class PrimaryWindowFrameKeeper {
+    /// 「今保存すべき位置・サイズ」。ユーザーが最後に自分で調整した値。
+    var desiredFrame: NSRect
+    /// 本の切り替えに伴うSwiftUI側の自動調整が収まるのを待っている最中かどうか。
+    /// この間の移動・リサイズはユーザー操作とみなさず、保存もしない。
+    var isSettling = false
+    /// ウインドウが既に閉じられたかどうか(遅延して登録される購読が、閉じた後に登録されて
+    /// しまわないようにするための確認用)。
+    private(set) var isWindowClosed = false
+    /// 切り替え後にdesiredFrameを繰り返し再適用するタスク。
+    var settlingTask: Task<Void, Never>?
+    /// 移動・リサイズ・クローズの購読トークン。
+    let tokens = NotificationObserverTokens()
+
+    init(desiredFrame: NSRect) {
+        self.desiredFrame = desiredFrame
+    }
+
+    /// ウインドウが閉じたときの後始末。購読を自分自身も含めてすべて解除し、タスクを畳む。
+    /// settlingTaskをnilに戻すのは、そのタスクのクロージャがこのインスタンスを強参照して
+    /// いるため(nilにしないと参照が循環したまま残る)。
+    func tearDown() {
+        isWindowClosed = true
+        tokens.removeAll()
+        settlingTask?.cancel()
+        settlingTask = nil
+    }
+}

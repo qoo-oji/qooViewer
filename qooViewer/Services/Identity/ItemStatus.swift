@@ -6,7 +6,7 @@ import os
 ///
 /// 以前は機能ごとに判定を持っていた(コレクションの `BookLocationResolver.resolve`・履歴の `probeForOpening` / `revalidate`・
 /// 最後の本の `LastActiveBookStore.resolve` / `LastBookPresence`・`StoredBookLocator`・書き出しの一覧・スマートライブラリの
-/// `SmartBookOpenProbe`・同期フォルダ・自動リネームの対象フォルダ ……)。手がかり(ブックマーク・記録したパス・ボリューム)から
+/// 開く前の確かめ・同期フォルダ・自動リネームの対象フォルダ ……)。手がかり(ブックマーク・記録したパス・ボリューム)から
 /// 場所を割り出す手順はここ 1 か所にし、各機能は答えを自分の扱い(淡色・掃除・尋ねる・開く)へ写すだけにする。
 ///
 /// ■ 7 通り

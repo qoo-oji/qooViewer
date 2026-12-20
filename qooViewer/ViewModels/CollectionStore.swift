@@ -1482,7 +1482,7 @@ final class CollectionStore: ObservableObject {
     // MARK: - 移動・リネームへの追従
 
     /// 同一ボリューム内での移動・リネームに追従する(LayoutStore・BookmarkStoreのreconcileBookIDIfMovedと
-    /// 同じ考え方・同じ手順。AppState.open(url:)から本を開くたびに呼ばれる)。
+    /// 同じ考え方・同じ手順。BookOpening.open(url:)から本を開くたびに呼ばれる)。
     ///
     /// **パスだけでなくtitleも新しいファイル名へ書き換える**(ユーザー要望 2026-09-10)。
     /// 当時のお気に入りがtitleに触れなかったのは、あちらには表示名を自分で付け替える操作があり、

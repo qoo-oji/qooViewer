@@ -117,7 +117,7 @@ each state gets a private center/clipboard and `AppStores` does not subscribe. O
 `TransferOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
 "restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
-(`ItemStatus.isInTrash`; everything the user uses — opening, lists, export, covers, info — reads `ItemStatus.usableURL` (Trash excluded); only code that identifies the same book for saved data — identifiers, saved-data export/import — reads `trackedURL` (Trash followed); never map the 7 answers by hand for these two, and `AppState.open` never
+(`ItemStatus.isInTrash`; everything the user uses — opening, lists, export, covers, info — reads `ItemStatus.usableURL` (Trash excluded); only code that identifies the same book for saved data — identifiers, saved-data export/import — reads `trackedURL` (Trash followed); never map the 7 answers by hand for these two, and `BookOpening.open` never
 relocates saved data to a path in the Trash). Audit and rationale: `docs/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
 Tab / ⇧Tab moves keyboard focus between the tree and the list/icon view through `FileBrowserState.requestFocus`
 (the AppKit lists never reached each other through the key view loop; a Tab from the right pane reveals the current folder's row through
@@ -126,7 +126,7 @@ the same `reveal` as "expand to current folder"), and Return in the tree toggles
 `fileBrowserImageFolderOpenAction` (2026-09-30, verified on a disposable volume). **The right pane's double-click/Return uses the same
 rule 1, and volumes/mount points never open as a book** (`FileBrowserActions.isVolumeOrMountPoint`); the right-click "Open" / "Open in New
 Tab/Window" items always open a folder in the file browser, and only with Option held turn into "Open as Book…" (folders only,
-`optionAlternate(for:actions:)`, opened like a drop — `AppState.open(urls:)` / `ExternalOpenPreparation.prepareForNewWindow`) — 2026-10-24,
+`optionAlternate(for:actions:)`, opened like a drop — `BookOpening.open(urls:)` / `ExternalOpenPreparation.prepareForNewWindow`) — 2026-10-24,
 after a volume opened as one book from "Open in New Tab". Opening one image file follows `fileBrowserImageFileOpenAction` (default: the whole
 folder as a book, landing on that image via `BookOpenRequest.initialPagePath`, which `lastOpenedBook` drops; docs/15「移動の規則」). Inline rename (list and icon view) is started only by the app, never by AppKit: name
 fields are not editable at rest (NSTableView's own click-to-edit ran from a private delayed perform that ignored drags and

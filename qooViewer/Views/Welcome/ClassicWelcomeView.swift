@@ -53,10 +53,10 @@ struct ClassicWelcomeView: View {
                         bookID: entry.path,
                         action: {
                             // 開けなければ理由を下に知らせる(2026-10-04 の監査 SP-7)。解決はメインの外で(監査 §2-4)。
-                            // 待つ間にこの窓で別の本が頼まれたら開かない(AppState.OpenIntent。2026-10-04 のレビューの R6-1)。
+                            // 待つ間にこの窓で別の本が頼まれたら開かない(BookOpening.Intent。2026-10-04 のレビューの R6-1)。
                             recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: true) {
                                 [appState] url, intent in
-                                appState.open(url: url, intent: intent)
+                                appState.opening.open(url: url, intent: intent)
                             }
                         },
                         // ユーザー要望: 履歴から1件だけ消せるようにする。
@@ -100,7 +100,7 @@ struct ClassicWelcomeView: View {
             // 「開く…」ボタンは自前の不透明な地を持つ部品なので、輪郭は付けない
             // (すりガラス面の決まりごとの例外側)。
             Button("Open…") {
-                appState.openWithPanel()
+                appState.opening.openWithPanel()
             }
             Text("You can also open by dragging and dropping here")
                 .font(.caption)

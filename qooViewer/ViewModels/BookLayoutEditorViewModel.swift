@@ -298,7 +298,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // サンドボックスの外で読めず「見つかりません」になった。左ペインのダブルクリックでは開けるのに)。裏の読み込みなので
         // 繋がっていないボリュームへは繋ぎに行かない(.background)。
         let material = await StoredBookLocator.material(forBookID: bookID, records: layoutStore.records)
-        guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else {
+        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else {
             // キャッシュから描けていても、本体が見つからないことに変わりはないので
             // 素直にエラー表示へ倒す(サムネイルもジャンプも機能しないため)。
             loadState = .failed

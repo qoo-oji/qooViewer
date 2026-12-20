@@ -18,7 +18,7 @@ nonisolated enum BookLoader {
     ///   載せてよい合計バイト数(環境設定「キャッシュ」の値。NestedArchiveResolver.Limits参照)。
     /// - Parameter onProgress: 読み込みの進み具合。**メインアクター外から呼ばれる**ため、
     ///   UIへ反映するなら呼び出し側でホップすること。読み込みは外付け/ネットワークボリューム上の
-    ///   本では長く待つため、ここで自分を強参照で捕まえないよう注意する(AppState.open参照)。
+    ///   本では長く待つため、ここで自分を強参照で捕まえないよう注意する(BookOpening.open参照)。
     /// - Parameter caches: ページ一覧のキャッシュの置き場所(BookDiskCaches 参照。テストは一時フォルダのものを渡す)。
     ///   `cachesPageList` が false ならどれを渡しても触らない。
     /// - Parameter onPageListStored: ページ一覧をキャッシュへ書き終えたとき(書かなかったときは呼ばない)。書き込みは
@@ -58,7 +58,7 @@ nonisolated enum BookLoader {
         let limits = NestedArchiveResolver.Limits.standard(inMemoryBytes: nestedArchiveMemoryLimitBytes)
         // 走査はブロッキングする I/O なので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-06 の応答性の点検
         // R7 ―― 以前は `Task.detached` で、応答しない共有の本を開くと協調スレッドプールのスレッドを 1 本塞いだ。プールが尽きると
-        // 無関係な Task まで止まり、読み込み中の札の時限(`Task.sleep`)も発火しなくなる)。呼び出し側の Task(AppState.openTask)の
+        // 無関係な Task まで止まり、読み込み中の札の時限(`Task.sleep`)も発火しなくなる)。呼び出し側の Task(BookOpening.openTask)の
         // 中止は FileSystem が中の `Cancellation` へ橋渡しし、走査は区切りごとに `checkLoadCancellation()` で見る(以前の `Task.detached` は
         // 中止を継承しないので、手で中へ伝えていた)。
         let book = try await FileSystem.run { access in
@@ -823,7 +823,7 @@ nonisolated enum BookLoader {
             title: BookFileName.displayName(forBookID: sortedURLs[0].path),
             // 「Finderで表示」やサイドパネルのフォルダアンカーが自然に動くよう、先頭ページの
             // URLを入れておく。これが実在ファイルを指すため、本を開くときのiノードによる移動追従
-            // (AppState.open内のreconcileBookIDIfMoved)を通すと**既存のDB行のbookIDが破壊される**。
+            // (BookOpening.open内のreconcileBookIDIfMoved)を通すと**既存のDB行のbookIDが破壊される**。
             // 同メソッドのskipsPersistenceガードが唯一の防御になっている点に注意。
             sourceURL: sortedURLs[0],
             pages: pages,

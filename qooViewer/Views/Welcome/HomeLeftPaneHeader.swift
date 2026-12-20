@@ -89,7 +89,7 @@ struct HomeLeftPaneHeader: View {
     /// 「本を開く…」(型コメント。ファイルブラウザ OFF の間だけ)。
     private var openButton: some View {
         iconButton(systemImage: "plus.rectangle.on.folder", help: "Open Book…") {
-            appState.openWithPanel()
+            appState.opening.openWithPanel()
         }
     }
 

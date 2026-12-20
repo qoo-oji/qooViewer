@@ -26,21 +26,22 @@ paths:
   Never call `runModal()` directly except for app-wide prompts (startup store warnings, the quit confirmation, launch recovery, Open in
   New Window…), and never `beginSheet` a hand-built sheet window — use `WindowSheet.run(sheetWindow:for:)` (2026-10-04, the bulk rename
   sheet stalled the operation queue when its window was closed). Anything that awaits before opening a book takes an
-  `AppState.OpenIntent` **when it starts waiting** (`beginOpenIntent()`; `beginOpenIntentForAnyWindow()` when the window is chosen only
+  `BookOpening.Intent` **when it starts waiting** (`beginOpenIntent()`; `beginOpenIntentForAnyWindow()` when the window is chosen only
   after the wait; `openIntentWithoutClaiming()` for opens nobody asked for — side-panel pass-through, launch reopen, slideshow/export next book), checks
   `isStillWanted(_:)` after the wait and passes it to `open(…intent:)`: **the later request wins**, dropped results stay silent
   (2026-10-04 review R6-1 — the old `openRequestToken` let whichever wait finished first win). A book window's own first request takes
-  the serial noted when the window was asked for (`AppState.noteWindowCreatingRequest`, called right before `openWindow` by the two
-  window-creating sites; RC-2), and opens into new tabs/windows are never cancelled by other opens (`PendingBookOpens`, RC-3). Other windows keep working during the sheet, so whatever runs after it re-checks feature flags, read-only mode and the open book.
+  the serial noted when the window was asked for (`BookOpening.noteWindowCreatingRequest`, called right before `openWindow` by
+  `BookWindowOpener.presentNewWindow`, the one window-creating site since 2026-12-20; RC-2), and opens into new tabs/windows are never cancelled by other opens (`PendingBookOpens`, RC-3). Other windows keep working during the sheet, so whatever runs after it re-checks feature flags, read-only mode and the open book.
   `close()` on a window with a sheet never calls the sheet's completion handler (measured), so `WindowSheet` ends its sheet with Cancel from
   `willClose` of every window under it (`CloseWatch`) — several close paths (single-tab red button, Close Window over background tabs, the
   slideshow's Close Tab) call `close()` without checking for sheets.
   Departures from macOS conventions found so far and whether each is deliberate: `docs/plans/macos-conventions-audit-2026-09-26.md`.
 - **A wait the user can feel shows something** (2026-10-06 responsiveness audit, `docs/plans/responsiveness-audit-2026-10-06.md`):
-  anything that awaits before opening a book (probes, sibling search, drop pre-scan, history/smart-library/editor-window checks, launch
-  reopen) shows the window's `BookLoadingOverlay` through `AppState.beginOpenWait(_:intent:)` / `endOpenWait` / `waitingToOpen` (pass
-  the `OpenIntent` when it replaces this window's book, so a later request drops the stale card; the card's Cancel sets
-  `isOpenWaitCancelled` for new-tab opens) — new entry points must too; tool windows use `PendingBookOpens` + `.pendingBookOpenIndicator`,
+  anything that awaits before opening a book (probes, sibling search, drop pre-scan, collection/history/smart-library/editor-window checks, "Open in
+  New Window…", launch reopen) shows the window's `BookLoadingOverlay` through `BookOpening.waitToOpen(in:_:intent:isEnabled:_:)` (2026-12-20; the one
+  flow: card, check, then drop the answer if cancelled, superseded or the feature went off — pass the `Intent` only when it replaces this
+  window's book; new-tab/window requests never drop each other and survive the asking window closing). The check itself is
+  `StoredBookLocator.check` (off-main, 45 s) and the reason it failed is `BookOpenFailure` (five reasons, same words everywhere) — new entry points must too; tool windows use `PendingBookOpens` + `.pendingBookOpenIndicator`,
   lists that load use `DelayedProgressIndicator` (boxed on a paintable surface), the viewer shows its own page-wait spinner
   (`ViewerViewModel.isWaitingForPageImage`) and "This page can't be displayed." File-browser work queued per window shows its preparing
   stage and the queued count in the bar (`FileBrowserOperations.enqueue(title:)`). **Indicator delays use `DispatchQueue.main.asyncAfter`,
@@ -52,8 +53,8 @@ paths:
   actor — it lstat()s the path (swift-foundation); use `URL(filePath:)`.
 - **An entry point that refuses or fails says so** (2026-10-04 audit, group 1-6): at least a beep, normally a toast
   (`AppState.postViewerNotice`) or an alert with the reason; an enabled-looking item that silently returns is a bug (dim it with the
-  action's own predicate instead). History entries are opened only through `RecentFilesStore.resolveForOpening(_:reportingTo:)` /
-  `(_:locale:report:)`, which names why (volume not connected / in the Trash / missing) the same way at every entrance.
+  action's own predicate instead). History entries are opened only through
+  `RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:then:)`, which names why (`BookOpenFailure`) the same way at every entrance.
 - **Deleting saved data the user made is undoable** (2026-09-27): bookmarks, history, collections/libraries and removal from a
   collection go through `DataUndoStack` (per book window, `\.dataUndoStack`; tool windows use `ownsDataUndoStack()`), which snapshots
   the values before deleting and re-creates identical rows on ⌘Z — restoring what it can and listing what it could not, with the reason,
@@ -90,9 +91,9 @@ matcher before entering (video thumbnail warmer, scanner registration, `makePend
   main actor, 2026-10-04 audit). The list lives in `qooViewer.secretFolders`
   (not `qooViewer.pref.*`: a settings reset must not silently restart recording) and joins the saved-data JSON with "Settings",
   import only adds. With "Always Open in a Private Window" on, secret books opened from a normal window are routed to a private
-  one (tab / replace / new window): window-creating paths (`BookWindowOpener.open`, `QooViewerApp.openInNewWindow`) route
+  one (tab / replace / new window): window-creating paths (`BookWindowOpener.open`) route
   **before** creating a window (`BookWindowOpener.openSecretBookPrivatelyIfNeeded`), in-window opens post
-  `AppState.privateRedirect` for `ContentView` — new entry points that open books must go through these. Each book window's
+  `BookOpening.privateRedirect` for `ContentView` — new entry points that open books must go through these. Each book window's
   WindowGroup value is kept equal to the shown book (`ContentView.windowValue`): `openWindow(id:value:)` fronts any window with
   an equal value instead of creating one. docs/06「シークレットフォルダ」, docs/plans/secret-folder-plan.md.
 - **A name that can be truncated shows its full text on hover** (2026-10-12, after the side panel's folder browser left long

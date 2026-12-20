@@ -451,11 +451,11 @@ final class ViewerViewModel: ObservableObject {
 
     /// - Parameter initialPageID: 開いた直後に表示したいページの`PageRef.id`(=ファイルのパス)。
     ///   「同じフォルダの画像をすべて開く」が、直前まで見ていた画像のページへ着地させるために使う
-    ///   (AppState.pendingInitialPage参照)。ページ番号ではなくIDなのは、フォルダを読み直すと
+    ///   (BookOpening.pendingInitialPage参照)。ページ番号ではなくIDなのは、フォルダを読み直すと
     ///   ページ数も並びも変わるため。見つからなければ何も指定しなかったのと同じ扱いにする。
     /// - Parameter initialEdge: 開いた直後に着地させたい端(先頭/末尾)。環境設定
     ///   「次の本の最初のページへ」「前の本の最後のページへ」でこの本へ来た場合だけ非nil
-    ///   (AppState.pendingInitialEdge参照)。initialPageIDの指定があればそちらが優先される
+    ///   (BookOpening.pendingInitialEdge参照)。initialPageIDの指定があればそちらが優先される
     ///   (どちらも積まれるのは「同じフォルダの画像をすべて開く」だけで、そこでは端の指定は無い)。
     /// - Parameter usesDiskCaches: 共有のディスクキャッシュ(サムネイルとページ寸法)を使うか。
     ///   既定(nil)は`!skipsPersistence` ―― これまでどおり、シークレットウインドウだけが使わない。
@@ -2635,7 +2635,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// - ループ: 先頭へ戻り、スライドショーは続く。
     /// - 次の本へ(最初のページへ): ここでは止め、開いた本で始め直してもらう。次の本は同じウインドウに新しい
-    ///   ビューアとして出るので、このビューモデルのタスクは続けられない(AppState.pendingStartsSlideshow)。次の本が
+    ///   ビューアとして出るので、このビューモデルのタスクは続けられない(BookOpening.pendingStartsSlideshow)。次の本が
     ///   無ければ何も開かず、止まったままになる。
     /// - ホームへ戻る・タブ/ウインドウを閉じる・何もしない: 止めてから、その動作をする。
     /// - 毎回確認: 止めてから、手で送ったときと同じシートを出す(選んだ動作ではスライドショーを続けない ――

@@ -59,7 +59,7 @@ nonisolated extension AutoRenameService {
 }
 
 nonisolated extension BookExportViewModel {
-    nonisolated static func totalSourceSize(of materials: [(direct: URL?, material: StoredBookLocator.Material)]) -> Int64 {
+    nonisolated static func totalSourceSize(of materials: [(direct: URL?, material: ItemStatus.Material)]) -> Int64 {
         FileSystem.onCurrentThread { totalSourceSize(of: materials, access: $0) }
     }
 }
@@ -538,12 +538,6 @@ nonisolated extension FileBrowserThumbnailKey {
 
     static func ofVideo(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
         FileSystem.onCurrentThread { ofVideo(url, mountTable: mountTable, access: $0) }
-    }
-}
-
-nonisolated extension SmartBookOpenProbe {
-    static func presence(atPath path: String, mounts: VolumeTable = FileSystem.volumes()) -> Presence {
-        FileSystem.onCurrentThread { presence(atPath: path, mounts: mounts, access: $0) }
     }
 }
 

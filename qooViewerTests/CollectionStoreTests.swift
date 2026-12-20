@@ -879,7 +879,7 @@ struct CollectionStoreTests {
         // 追従できない ―― これが修正前の全ストアの挙動で、UUIDの昇格が要る理由。
         #expect(library.collections.allRegisteredBookIDs() == [original.path])
 
-        // 本を開けたときの補完でUUIDが入り(AppState.openが記録に対して行う)、
+        // 本を開けたときの補完でUUIDが入り(BookOpening.openが記録に対して行う)、
         // 以降はデバイス番号のズレに巻き込まれない。
         let identifier = try #require(FileNodeIdentifier.current(for: moved))
         library.collections.records.backfill(original.path, identifier: identifier)

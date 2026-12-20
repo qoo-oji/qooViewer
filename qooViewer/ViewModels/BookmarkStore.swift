@@ -291,7 +291,7 @@ final class BookmarkStore: ObservableObject {
     ///
     /// 現在のbookID(パス)のブックマークが1件でも見つかれば、移動していない(または既に
     /// 追従済み)とみなして何もしない。見つからない場合、この本と同じファイルノードを指す記録の鍵(`candidates`)のうち
-    /// 行のあるパスの分をすべて、窓口の付け替え(`Records.rekeyBooks`)で現在のパスへ移す。AppState.open(url:)から、
+    /// 行のあるパスの分をすべて、窓口の付け替え(`Records.rekeyBooks`)で現在のパスへ移す。BookOpening.open(url:)から、
     /// 本を開くたびに呼ばれる想定。
     /// - Returns: 付け替えた元の `bookID`(複数あれば名前の順で最初の 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult

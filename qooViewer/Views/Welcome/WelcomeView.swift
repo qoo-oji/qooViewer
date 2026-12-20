@@ -232,9 +232,9 @@ struct WelcomeView: View {
         let order = preferences.siblingBookOrder
         // 自動登録フォルダの走査・ブックマークの作成を待つ間は札を出す(2026-10-06 の応答性の点検 R2-10)。
         let appState = appState
-        let wait = appState.beginOpenWait(.adding)
+        let wait = appState.opening.beginOpenWait(.adding)
         Task { [weak appState] in
-            defer { appState?.endOpenWait(wait) }
+            defer { appState?.opening.endOpenWait(wait) }
             var books = creation.books
             // 自動登録フォルダは実体のパスにしてから使う(CollectionStore.AutoFolder。走査で拾う本のパスも実体のパスになる)。
             var canonicalFolder: CollectionStore.AutoFolder?
@@ -270,7 +270,7 @@ struct WelcomeView: View {
                     count: skippedSecret, locale: preferences.effectiveLocale))
             }
             // 札の「中止」で打ち切ったら作らない。
-            guard appState?.isOpenWaitCancelled(wait) == false else { return }
+            guard appState?.opening.isOpenWaitCancelled(wait) == false else { return }
             // 本の入っていない作成(「＋」から)は、行を作らずに「本を追加」パネルへ進む。
             // 1冊目が入った時点でCollectionStore.createCollectionが行を作る ―― 選ばれていた
             // 自動登録フォルダも、そのときに書き込めるようパネルへ持たせる。
@@ -388,13 +388,13 @@ enum WelcomeDropHandling {
         }
         let order = preferences.siblingBookOrder
         let locale = preferences.effectiveLocale
-        let wait = waitHost?.beginOpenWait(.adding)
+        let wait = waitHost?.opening.beginOpenWait(.adding)
         let epoch = state.creationEpoch
         Task { [weak waitHost] in
-            defer { if let wait { waitHost?.endOpenWait(wait) } }
+            defer { if let wait { waitHost?.opening.endOpenWait(wait) } }
             let classified = await CollectionDropClassifier.classifyAsync(urls, order: order)
             defer { onFinished?() }
-            if let wait, waitHost?.isOpenWaitCancelled(wait) == true { return }
+            if let wait, waitHost?.opening.isOpenWaitCancelled(wait) == true { return }
             // 振り分け(フォルダの列挙)を待つ間にコレクションの機能が OFF になった・ホームから離れた(本を開いた ―― endEditing が
             // 待ち行列を空にした)・ほかの画面へ移ったなら、名前を訊く作成は積まない(監査 H-3。編集モードを無くす前は、
             // 編集モードの解除がこの歯止めだった ―― 2 回目のコードレビュー: 戻ってきたときに、覚えのないシートが出た)。
@@ -437,14 +437,14 @@ enum WelcomeDropHandling {
             return
         }
         // 待つ間は札を出す(`handle` の waitHost と同じ。R2-10)。
-        let wait = waitHost?.beginOpenWait(.adding)
+        let wait = waitHost?.opening.beginOpenWait(.adding)
         Task { [weak waitHost] in
-            defer { if let wait { waitHost?.endOpenWait(wait) } }
+            defer { if let wait { waitHost?.opening.endOpenWait(wait) } }
             let classified = await CollectionDropClassifier.classifyAsync(urls, order: order)
             await add(
                 classified, toCollection: collectionID,
                 collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale, notify: notify,
-                isCancelled: { wait.map { waitHost?.isOpenWaitCancelled($0) ?? false } ?? false }
+                isCancelled: { wait.map { waitHost?.opening.isOpenWaitCancelled($0) ?? false } ?? false }
             )
             onFinished?()
         }

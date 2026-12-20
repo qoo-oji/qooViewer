@@ -38,13 +38,10 @@ struct SidePanelLibraryTreeSection: View {
     /// 2026-10-04 の監査 §2-4。以前は `@EnvironmentObject` で持ち、表紙の抽出のたびに開いているコレクションの全冊を並べ替えていた)。
     @Environment(\.collectionAdding) private var collectionAdding
     @StateObject private var model = SidePanelLibraryTreeModel()
-    /// 確かめを待つ間に別の本が頼まれたかを見る(開く意図 `AppState.OpenIntent`。2026-10-04 の監査 SP-10・レビューの R6-1)。
+    /// 確かめを待つ間に別の本が頼まれたかを見る(開く意図 `BookOpening.Intent`。2026-10-04 の監査 SP-10・レビューの R6-1)。
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
     @Environment(\.revealInFileBrowser) private var revealInFileBrowser
-    /// 開く直前の確かめ(ブックマークの解決・存在確認)をメインの外で行う(CollectionItemOpenTracker。2026-09-27、
-    /// 表示の切り替えの監査の 11 ―― 以前はここでメインのまま `.userOpen` で解決し、応答しない共有の本だと約 30 秒固まった)。
-    @State private var openTracker = CollectionItemOpenTracker()
 
     @Binding var expandedLibraryIDs: Set<UUID>
     @Binding var expandedCollectionIDs: Set<UUID>
@@ -55,8 +52,8 @@ struct SidePanelLibraryTreeSection: View {
     let currentBookPath: String?
     /// 本を開く。要求にはそのコレクションの本の並び(`BookSequence`)が載る ―― 「次の本へ」「前の本へ」がコレクションの
     /// 並びをたどる(2026-09-22、利用者の指示)。
-    /// 待ち始めたときの開く意図を添える(項目のブックマークの解決を待ってから開く。AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
-    var onOpen: (BookOpenRequest, AppState.OpenIntent?) -> Void
+    /// 待ち始めたときの開く意図を添える(項目のブックマークの解決を待ってから開く。BookOpening.Intent、2026-10-04 のレビューの R6-1)。
+    var onOpen: (BookOpenRequest, BookOpening.Intent?) -> Void
     var onOpenInNewWindow: (BookOpenRequest, BookOpenDestination) -> Void
 
     private typealias Row = SidePanelLibraryTreeModel.Row
@@ -179,13 +176,6 @@ struct SidePanelLibraryTreeSection: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 0)
-            // 開く前の確かめが長引いている本(眠っている共有など)。以前はツリーに何も出ず、押しても何も起きないように見えた
-            // (2026-10-04 の監査 SP-10。ホームのコレクションのカバーと同じ回転表示。出すのは CollectionItemOpenTracker が
-            // 250ms 待ってから)。小さな部品で地を持たないが、輪郭は下の panelOutlinedContent が文字と一緒に付ける。
-            if openTracker.resolvingItemID == itemID {
-                ProgressView()
-                    .controlSize(.mini)
-            }
         }
         .panelOutlinedContent()
         .padding(.leading, Self.leadingInset(depth: row.depth))
@@ -208,7 +198,7 @@ struct SidePanelLibraryTreeSection: View {
                 onOpenIn: { destination in
                     guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
                     let makeRequest = requestMaker(opening: item)
-                    withResolvedURL(item) { url in onOpenInNewWindow(makeRequest(url), destination) }
+                    withResolvedURL(item, purpose: .opening) { url in onOpenInNewWindow(makeRequest(url), destination) }
                 }
             )
             Divider()
@@ -235,10 +225,10 @@ struct SidePanelLibraryTreeSection: View {
         guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
         let makeRequest = requestMaker(opening: item)
         // 確かめを待つ間(最長 45 秒)にこの窓で別の本を頼んでいたら、後から置き換えない(2026-10-04 の監査 SP-10。待ち始めるここで
-        // 開く意図を進める ―― 後から頼んだ方が勝つ。AppState.OpenIntent、レビューの R6-1)。
+        // 開く意図を進める ―― 後から頼んだ方が勝つ。BookOpening.Intent、レビューの R6-1)。
         let appState = appState
-        let intent = appState.beginOpenIntent()
-        withResolvedURL(item, stillWanted: { [weak appState] in appState?.isStillWanted(intent) == true }) { url in
+        let intent = appState.opening.beginOpenIntent()
+        withResolvedURL(item, purpose: .opening, intent: intent) { url in
             onOpen(makeRequest(url), intent)
         }
     }
@@ -253,36 +243,32 @@ struct SidePanelLibraryTreeSection: View {
         return { url in BookOpenRequest(url, sequence: sequence) }
     }
 
-    /// 開く直前にブックマークを解決する(メインの外で。`openTracker`)。見つからなければ窓の下に短く知らせる ―― 理由を
-    /// 書き分けたアラート(「本が見つかりません」)はウェルカム画面のコレクションの中が持っている。以前は警告音だけだった
-    /// (2026-10-06 の応答性の点検 R2-5)。
-    ///
-    /// 待った後は、ライブラリ機能が ON のままか(このツリーはライブラリ機能の一部)と、`stillWanted` があればそれを確かめる
-    /// (2026-10-04 の監査 SP-10)。
+    /// 開く直前にブックマークを解決する(メインの外で。StoredBookLocator.check ―― 2026-09-27、表示の切り替えの監査の 11。以前はここで
+    /// メインのまま `.userOpen` で解決し、応答しない共有の本だと約 30 秒固まった)。待つ間は窓の札(BookOpening.waitToOpen)。
+    /// 見つからなければ理由を窓の下に短く知らせる(以前は警告音だけだった。2026-10-06 の応答性の点検 R2-5)。
     private func withResolvedURL(
-        _ item: CollectionItemRow, stillWanted: (@MainActor () -> Bool)? = nil,
+        _ item: CollectionItemRow, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         perform body: @escaping @MainActor (URL) -> Void
     ) {
         let preferences = preferences
         guard let records = collectionStore?.records else { return UserFeedback.beep() }
-        let material = CollectionItemOpenProbe.Material(item)
-        let appState = appState
-        // 見つからない・応答しないときは理由を窓の下に出す(2026-10-06 の応答性の点検 R2-5。以前は待った末にビープだけだった)。
-        openTracker.resolve(
-            material, records: records,
-            stillWanted: { preferences.libraryFeatureEnabled && (stillWanted?() ?? true) },
-            onNotFound: { [weak appState] _ in
-                appState?.postViewerNotice(String(
-                    format: String(localized: "“%@” could not be found.", language: preferences.effectiveLocale), material.title
-                ))
-            },
-            onTimedOut: { [weak appState] in
-                appState?.postViewerNotice(
-                    RecentFilesStore.OpenFailure.timedOut.message(name: material.title, locale: preferences.effectiveLocale)
-                )
-            },
-            body
-        )
+        let (bookID, title) = (item.bookID, item.title)
+        Task { @MainActor [weak appState] in
+            // このツリーはライブラリ機能の一部。待つ間に OFF になったら捨てる。
+            let answer = await BookOpening.waitToOpen(
+                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled }
+            ) {
+                await StoredBookLocator.check(
+                    [await StoredBookLocator.material(forBookID: bookID, records: records)], purpose: .userOpen)
+            }
+            guard let answer else { return }
+            let status = answer?.first
+            if let url = status?.usableURL { return body(url) }
+            let locale = preferences.effectiveLocale
+            if let failure = BookOpenFailure(status) {
+                appState?.postViewerNotice(failure.message(name: title, locale: locale).quotedForToast(locale: locale))
+            }
+        }
     }
 
     /// 本の行のアイコン。コレクションに入るのは書庫・PDF・EPUB・フォルダだけなので、

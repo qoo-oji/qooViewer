@@ -9,7 +9,7 @@
   1枚でも複数枚でも同じ扱い。上限 1000 枚(それ以上は先頭 1000 枚)。並びは
   `naturalOrderSortedByPath`(正準順)。
 - それ以外(フォルダ・書庫・PDF・EPUB が混ざる)なら**先頭の1件だけ**。ただし、ウインドウへのドロップ・「開く…」パネル・
-  ファイルブラウザ(`AppState.open(urls:)`)と Dock・Finder(`application(_:open:)`)・「新規ウインドウで開く…」は、その前に
+  ファイルブラウザ(`BookOpening.open(urls:)`)と Dock・Finder(`application(_:open:)`)・「新規ウインドウで開く…」は、その前に
   **下調べする**(2026-09-27、`DroppedBooks`。ホームの操作の統一):
   - 複数なら、本だけを自然順に並べて(棚のフォルダは中の本に展開、中間フォルダは奥の最初の本)先頭を開き、残りを
     `BookSequence` に載せて「次の本・前の本」でたどる(コレクション・スマートライブラリから開いたときと同じ。下の「隣の本」)。
@@ -36,12 +36,12 @@
     本だけの並びを先に回し(`runExternalOpen`)、残りの並びをふつうに開く。上の O-9 / R6-3 の直しは「種類ごとに分かれて届く」ことを前提に
     していたが、フォルダの本 2 冊と cbz 1 冊を一度に渡すと先の回の下調べが終わる前に次の回が届いて先の回を取り消し、まとめ直した 3 冊の
     並びの先頭がシークレットの本だったので並びごと回され、ふつうの本はシークレットウインドウの「次の本へ」の先にしか無かった。回した側の
-    「開く」は今ある窓の開く意図を進める(`AppState.open` が回す手前の `noteOpenRequest` で進める)ので、**残りの意図は回し終えた後に取る** ―― 回すのも残りも
+    「開く」は今ある窓の開く意図を進める(`BookOpening.open` が回す手前の `noteOpenRequest` で進める)ので、**残りの意図は回し終えた後に取る** ―― 回すのも残りも
     `MenuBarMenuGate` を通して届いた順に走らせ、残りは番人を抜けた時点で `beginOpenIntentForAnyWindow()` を取る(頼まれた時点の意図を
     使うと、回した側の「開く」に負けて照合で捨てられる)。回さない(設定が OFF・回し先が無い)なら分けずに 1 つの要求のまま開く。
     テスト `HomeInteractionTests.externalOpenSplitsAMixedSequenceBySecrecy`(分け方だけ。窓の配線は実機)。
   - **待ってから本を開く入口は「開く意図」で照合し、後から頼んだ方が勝つ**(2026-10-04 の監査 O-7・SP-10、レビューの R6-1。
-    `AppState.OpenIntent`)。待ち始めるときに `beginOpenIntent()` で意図を進め、待った後に `isStillWanted(_:)` で照合し、開くときは
+    `BookOpening.Intent`)。待ち始めるときに `beginOpenIntent()` で意図を進め、待った後に `isStillWanted(_:)` で照合し、開くときは
     `open(request:intent:)` へ渡す(`open` も照合する)。その場で頼まれた `open(request:)`・利用者の中止(`cancelOpen()`)も意図を
     進める。読み込みの失敗・棚の本を別の窓へ譲る(`abandonLoad`)・`closeBook()`(スライドショーの末尾・書き出しの後の動作でも
     呼ばれる)は進めない。照合に落ちた結果は、利用者が後から別の本を頼んだので**鳴らさず知らせない**。
@@ -50,8 +50,8 @@
       開くときは意図の番号を引き継ぐ(新しい番号にすると、別の窓の意図として待っている入口まで捨てる)。焦点の無いメニューの
       「最近使った項目」は開く先の窓を押した時点で決めるので、その窓の `beginOpenIntent()`(置き換えるときだけ。レビューの RC-7 で
       記述を実装に合わせた)。
-    - 窓を作った要求は、窓を作ると頼んだ時点で時計から番号を取り(`AppState.noteWindowCreatingRequest`。窓を作る所 ――
-      `BookWindowOpener.presentNewWindow`・`QooViewerApp.openInNewWindow` ―― が `openWindow` の直前に呼ぶ)、作られた窓が最初の要求を
+    - 窓を作った要求は、窓を作ると頼んだ時点で時計から番号を取り(`BookOpening.noteWindowCreatingRequest`。窓を作る所 ――
+      `BookWindowOpener.presentNewWindow` ―― が `openWindow` の直前に呼ぶ)、作られた窓が最初の要求を
       開くときに引き取る(開いた回数は数えない)。それより前に取られた窓をまたぐ意図はその窓では通らない(レビューの RC-2。以前は
       新しい窓の番号が 0 のままで、編集ウインドウの「開く」が NAS の本を待つ間に作った本 B の窓で照合に通り、B が置き換わった)。
       窓が出た時点で新しく振らないのは、頼んだ後・窓が出る前に取られた意図(Finder から続けて届いた回)まで捨てさせないため。
@@ -70,7 +70,7 @@
       待つ入口が 2 つ重なると先に終わった方が開き、後から頼んだ方が黙って捨てられた(眠っている NAS の本をドロップ → 下調べの間に
       コレクションの本を押す → ドロップの本が出る)。照合の無い入口(ファイルブラウザの画像フォルダ・リンク、サイドパネルの
       通り抜け、編集ウインドウの「開く」)もあった。下調べは `FileSystem` の上(`Task.detached` をやめた)。次/前の本は表示中の本も見る。
-      コレクションの確かめは `CollectionItemOpenTracker.resolve(stillWanted:)` に渡す(機能が切られていても開かない)。
+      照合・中止・機能の OFF は `BookOpening.waitToOpen` が待った後に 1 か所で見る(2026-12-20)。
   - **本を渡されて起動したときの主ウインドウには本を開かない**(`AppDelegate.isLaunchingToOpenDocuments`)。そのウインドウは
     SwiftUI が起動の「開く」を受けて作ったもので、起動から 0.3 秒ほど経ってからそこへ本を開くと、以後タイトルが一切変わらなく
     なることがある(`.navigationTitle` の値は変わっても NSWindow へ届かない。6 回中 5 回。ふつうに起動した主ウインドウ・起動済みの
@@ -79,7 +79,7 @@
 - ランダムな値を含まない(同じ入力から同じ request ができる。`WindowGroup(for:)` の値として
   使うため)。
 
-## AppState.open(request:) の流れ
+## BookOpening.open(request:) の流れ
 
 1. 進行中の読み込みがあれば `openToken` を進めて結果を捨てる(`cancelOpen` も同じ)。
 2. 前の本の `securityScopedBookURLs` を閉じ、新しい URL を開く。開けなければ
@@ -94,17 +94,20 @@
 
 **開く前の確かめも同じ札で覆う**(2026-10-06 の応答性の点検 R2。[plans/responsiveness-audit-2026-10-06.md](plans/responsiveness-audit-2026-10-06.md))。
 `loadingProgress` が立つ前の待ち ―― 次の本/前の本の探索(`stepToSibling`・`openInSequence`)、ドロップ・「開く…」の下調べ(`open(urls:)`)、
-履歴(`RecentFilesStore.resolveForOpening`・サイドパネルの履歴)・スマートライブラリ(`withResolvedURL`)の確かめ、起動時の前回の本の確かめ ――
-は、`AppState.beginOpenWait(_:intent:)`〜`endOpenWait`(または `waitingToOpen`)で `activeOpenWaits` に印を立て、`ContentView` は
+履歴(`RecentFilesStore.resolveForOpening`)・コレクション・サイドパネルのライブラリ・スマートライブラリの確かめ、「新規ウインドウで開く…」の
+下調べ(`BookWindowOpener.openPrepared`)、起動時の前回の本の確かめ ――
+は、`BookOpening.waitToOpen(in:_:intent:isEnabled:_:)`(「本を開く」の中では `beginOpenWait`〜`endOpenWait`)で `activeOpenWaits` に印を立て、`ContentView` は
 `loadingProgress ?? (isWaitingToOpen ? 空の進捗 : nil)` を札へ渡す。以前は入口ごとに 0〜45 秒、何も出なかった(回転表示があるのは
-コレクションの本だけだった)。決まり:
+コレクションの本だけだった。2026-12-20 にコレクションとサイドパネルのライブラリもこの札に揃えた ―― 回転表示には取りやめる手段が無かった)。
+確かめの本体は `StoredBookLocator.check`(何冊でも、期限 45 秒)、開けない理由は `BookOpenFailure`(ボリュームが無い・ゴミ箱の中・無い・
+場所を読めない・応答しない)で、どの入口も同じ文で言う(出し方 ―― ダイアログ・トースト・シート ―― は画面ごと)。決まり:
 - 印は**次の周回で**下ろす(`endOpenWait`)。確かめの後に `open(request:)` が `loadingProgress` を立てるので、札は途切れず、400ms も
   測り直さない(以前は確かめの後にさらに 400ms 待ってから出た)。
-- この窓の本を置き換える入口は `OpenIntent` を渡す。**後から別の本が頼まれた(意図が進んだ)ら、待ちの途中でも印を下ろす**
+- この窓の本を置き換える入口は `Intent` を渡す。**後から別の本が頼まれた(意図が進んだ)ら、待ちの途中でも印を下ろす**
   (`dropSupersededOpenWaits`)―― 古い確かめの札が後から開いた本の上に残らない。
 - 札の「中止」(`cancelOpen`)は印をすべて下ろし、`openWaitsCancelledThrough` で新しいタブ・ウインドウへ開く確かめの結果も捨てさせる
   (置き換える入口は開く意図で捨てる)。窓が閉じた(`appState` が無い)ときは打ち切らない ―― 新しいタブで開く頼みは以前どおり開く。
-- 札の文言は `OpenWait.Purpose`: 開く(既定)/場所を確かめるだけ(スマートライブラリの「Finder に表示」「コピー」など。「本を探して
+- 札の文言は `BookOpening.Wait.Purpose`: 開く(既定)/場所を確かめるだけ(スマートライブラリとコレクションの「Finder に表示」など。「本を探して
   います…」)/コレクションへ足す(ホームへのドロップ。「本を追加しています…」)。
 - 札の時限は `DispatchQueue.main.asyncAfter`(`Task.sleep` はプールが塞がると発火しない ―― 待ちが長いのはまさにその場面)。
 - 窓に属さない編集ウインドウ(ブックマーク・レイアウト、メタデータ)は `PendingBookOpens.isShowingWait` で「本を探しています…」を出し、
@@ -139,7 +142,7 @@
 サイドパネルの見た目と一致します。2026-09-22 の監査までは、章ごとに画像を分けた本(2 行目)を棚・次の本が数えず、
 スマートライブラリは章を 1 冊ずつ、画像フォルダの本の中の書庫も別の本として並べていました。
 パッケージ(`.app`・`.rtfd` など)は本でも棚でもありません(一覧に出さず、中へ降りず、フォルダの本の読み込みでも中を読まない)。
-棚の先頭が画像の本ではない EPUB(小説など)なら、同じ棚の次の本へ進みます(`AppState.open`)。次の本・前の本(一覧の並びを含む)でも
+棚の先頭が画像の本ではない EPUB(小説など)なら、同じ棚の次の本へ進みます(`BookOpening.open`)。次の本・前の本(一覧の並びを含む)でも
 同じ向きへ飛ばして次を試します(2026-10-04 の監査 O-1・決定 2 の (c)。以前は棚を開いたときに限っていて、次の本が小説の EPUB だと
 そこで止まった ―― 下の「隣の本」)。
 
@@ -440,7 +443,7 @@ Unicode 名を持たない古い RAR4 は文字化けします。unrar ライブ
 (種類を混ぜる)。**サイドパネル機能が OFF のときはこの設定を無視**する(見えない設定に従わせない)。
 `AppPreferences.siblingBookOrder` がその打ち消しを一手に引き受け、読む側はそこだけを見ます。
 
-「次の本の最初のページへ」「前の本の最後のページへ」は `AppState.pendingInitialEdge` に積み、
+「次の本の最初のページへ」「前の本の最後のページへ」は `BookOpening.pendingInitialEdge` に積み、
 `ViewerViewModel.init` が読書位置より優先して着地させます。
 
 **スライドショーが最後のページに達したときも「最後のページで」に従う**(2026-09-27、利用者の指示。cooViewer と同じ ――
@@ -448,7 +451,7 @@ cooViewer のスライドショーは手でページを送るのと同じ処理�
 だけ止まる。coo-ona/cooViewer の `Controller.m` `lockedImageDisplay`)。以前は設定に関係なく止まるだけで、MANUAL もそう書いていた。
 `ViewerViewModel.handleSlideshowReachedEnd` が振り分ける: ループは先頭へ戻して続ける。「次の本へ」「次の本の最初のページへ」は
 このビューアのスライドショーを止め、`PageBoundaryRequest.openSiblingBook(continuesSlideshow: true)` で頼む。次の本は同じウインドウに
-**新しいビューア**として出るので、続きは `AppState.pendingStartsSlideshow` に積んで引き継ぐ(`pendingInitialEdge` と同じ扱い ――
+**新しいビューア**として出るので、続きは `BookOpening.pendingStartsSlideshow` に積んで引き継ぐ(`pendingInitialEdge` と同じ扱い ――
 `open(request:…)` が毎回上書きし、失敗・棚の読み替えで別のウインドウへ譲ったときは戻し、`ViewerView.handleOnAppear` が読んで
 `clearPendingInitialPage()` で捨てる)。次の本が無ければ何も開かないので、止まったまま。ホームへ戻る・タブ/ウインドウを閉じる・
 何もしないは止めてから、その動作。「毎回確認」は止めてからシートを出す(選んだ動作でスライドショーは続けない)。
@@ -456,11 +459,11 @@ cooViewer のスライドショーは手でページを送るのと同じ処理�
 **一覧から開いた本は、一覧の並びをたどる**(2026-09-22、利用者の指示)。コレクション(ホームの中・サイドパネルの
 ツリー)とスマートライブラリから開いた本は、要求に**そのとき見えていた並び**(検索・絞り込み・並べ替えの後。スマート
 ライブラリの束はその位置に中の本を巻の順に展開)を `BookSequence` として載せ(`BookOpenRequest.sequence`。新しいタブ/
-ウインドウへも渡る)、`AppState.bookSequence` に置く。「次の本へ」「前の本へ」(キー・メニュー・最後/最初のページでの移動)は
+ウインドウへも渡る)、`BookOpening.bookSequence` に置く。「次の本へ」「前の本へ」(キー・メニュー・最後/最初のページでの移動)は
 これがあれば `openInSequence` でこの並びをたどり、見つからない本は飛ばし、**端では止まる**(同じフォルダの本へは戻らない ――
-絞り込んだ範囲の外へ出ないため)。コレクションの本は項目のブックマークから(`BookSequence.Probe.resolve`)、
-スマートライブラリの本はパスから開く。**確かめはすべて FileSystem の上で、1 冊ごとに期限つき**(`BookSequence.Probe`、
-`AppState.sequenceProbeLimit` = 5 秒。2026-09-22 の 2 回目の監査): 1 クリックで 1 冊を確かめる一覧と違い、ここは見つからない本を
+絞り込んだ範囲の外へ出ないため)。コレクションの本は項目のブックマークから(`BookOpening.sequenceMaterial`)、
+スマートライブラリの本はパスから開く。**確かめはすべて FileSystem の上で、1 冊ごとに期限つき**(`StoredBookLocator.check`、
+`BookOpening.sequenceProbeLimit` = 5 秒。2026-09-22 の 2 回目の監査): 1 クリックで 1 冊を確かめる一覧と違い、ここは見つからない本を
 飛ばして残りの候補を順に試すので、以前のようにメインで確かめると「候補の数 × ネットワークの待ち」ぶん止まりえた。期限を過ぎたら
 **先へ進まずに止めて鳴らす**(飛ばすと、眠っていたディスクが起きれば開けた本を黙って越える)。繋がっていないボリューム上の
 パスはマウント表の綴りだけで飛ばす(期限切れは 2026-10-06 から「次の本のある場所が応答しませんでした」のトースト)。並びは開いた時点の写しで、一覧の側で後から絞り込みを

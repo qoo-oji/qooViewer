@@ -151,24 +151,25 @@ final class MetadataEditorModel {
 
     private static func locateBook(_ bookID: String, stores: Stores) async -> URL? {
         let material = await locatorMaterial(forBookID: bookID, stores: stores)
-        guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
+        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else { return nil }
         return url
     }
 
     /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileSystem で)。
     func locateBooks(_ bookIDs: [String]) async -> [URL?] {
-        await StoredBookLocator.resolveAll(
-            await StoredBookLocator.materials(forBookIDs: bookIDs, records: stores.metadataStore.records), purpose: .background)
+        // 冊数に比例して長くなるので期限は付けない(2026-10-11 の規約監査 ―― 以前は選んだ冊数ぶんメインで同期に解いていた)。
+        let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: stores.metadataStore.records)
+        return (await StoredBookLocator.check(materials, purpose: .background, within: nil) ?? []).map(\.usableURL)
     }
 
     /// 「開く」の前に場所を解決する材料(StoredBookLocator。2026-10-04 の監査 O-12 ―― 「開く」はメインの外で期限つき・`.userOpen` で
     /// 解決する。以前は上の resolveURL(既定の `.background`、メインで同期)で、繋がっていないボリュームの本は解決できず素のパスで
     /// 新しい窓を開いてエラーにした)。
-    func locatorMaterial(forBookID bookID: String) async -> StoredBookLocator.Material {
+    func locatorMaterial(forBookID bookID: String) async -> ItemStatus.Material {
         await Self.locatorMaterial(forBookID: bookID, stores: stores)
     }
 
-    private static func locatorMaterial(forBookID bookID: String, stores: Stores) async -> StoredBookLocator.Material {
+    private static func locatorMaterial(forBookID bookID: String, stores: Stores) async -> ItemStatus.Material {
         await StoredBookLocator.material(forBookID: bookID, records: stores.metadataStore.records)
     }
 
@@ -1103,19 +1104,16 @@ extension MetadataBookTableView {
         let name = URL(fileURLWithPath: book.id, isDirectory: false).lastPathComponent
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
-            let outcome = await StoredBookLocator.resolve(await model.locatorMaterial(forBookID: book.id))
+            let status = await StoredBookLocator.check([await model.locatorMaterial(forBookID: book.id)], purpose: .userOpen)?.first
             guard !Task.isCancelled else { return }
-            switch outcome {
-            case .found(let url):
+            if let url = status?.usableURL {
                 BookWindowOpener.open(
                     BookOpenRequest(url), to: .newNormalWindow, from: nil,
                     launchCoordinator: launchCoordinator, openWindow: openWindow
                 )
-            case .notFound:
-                showToast(String(format: String(localized: "“%@” could not be found.", language: locale), name))
-            case .timedOut:
-                // 以前はビープだけで、待たせた理由が分からなかった(R2-4)。
-                showToast(RecentFilesStore.OpenFailure.timedOut.message(name: name, locale: locale))
+            } else if let failure = BookOpenFailure(status) {
+                // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「見つかりません」だった)。
+                showToast(failure.message(name: name, locale: locale).quotedForToast(locale: locale))
             }
         }
     }

@@ -92,7 +92,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   ウインドウが生きている間はサムネイルのために開いたままにし、`deinit` で閉じる。
   同じ本を何度読み込んでも開くのは1回だけ(Set)。
 - `AccessScope.handOff`(以前の `SecurityScopedHandoff`): 履歴・コレクション・ブックマーク一覧から**別のウインドウ/タブ**へ
-  URL を渡すとき、受け取った側の `AppState.open(url:)` が走るのは次以降のランループなので、
+  URL を渡すとき、受け取った側の `BookOpening.open(url:)` が走るのは次以降のランループなので、
   渡す直前に開き、10 秒以内に受け取り側が引き取る(引き取ったら渡し側が閉じる)。
 - 存在確認だけの一時的な open/close(`fileExists(bookmark:)`)は、その場で対にする。
 
@@ -105,7 +105,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   ボリュームのマウント/アンマウントで非同期に(`RecentFilesStore`)。
 - コレクションの本の実在確認はキャッシュ(`CollectionStore.locationByItemID`)を読むだけ。未確認は「存在する」扱い
   (起動直後に全部が消えたように見えないため)。確認はメインアクターの外。
-- 書き出しウインドウの対象一覧の実在確認は `StoredBookLocator.resolveNow` でメインアクターの外。
+- 書き出しウインドウの対象一覧の実在確認は `StoredBookLocator.check` でメインアクターの外。
 - 「保存データの削除」の実在判定は3値(exists / missing / **unknown**)。アクセス権が無くて確認
   できない本を「消えた」と表示して削除を促さない。判定済みの本は再判定しない。
 - 履歴の削除ウインドウには「実在するか」の列を**意図的に置かない**。

@@ -11,7 +11,7 @@
 `BookExportFormat` の switch だけです(形式を増やすときに触るのは原則そのファイルだけ)。
 
 1. **対象一覧**: レイアウト・ブックマーク・メタデータ(EPUB/CBZ はカバー上書きも)のどれかを持つ本。
-   実在確認(`StoredBookLocator.resolveNow`。ゴミ箱の中の本は出さない)はメインアクターの外で行い、結果が返るまで直前の一覧を出したまま
+   実在確認(`StoredBookLocator.check`。ゴミ箱の中の本は出さない)はメインアクターの外で行い、結果が返るまで直前の一覧を出したまま
    (以前はウインドウを開くだけで、未接続ボリュームの本の数だけ秒単位ブロックした)。
    `bookmarksDidChange` / `layoutDataDidChange` / `bookMetadataDidChange`
    で読み直す(ウインドウは単一インスタンスで ViewModel が使い回されるため)。

@@ -75,7 +75,7 @@ final class FileBrowserActions {
         }
         let books = entries.filter(\.opensAsBook).map(\.url)
         if !books.isEmpty {
-            appState?.open(urls: books)
+            appState?.opening.open(urls: books)
         }
         for entry in entries where !entry.opensAsBook && !entry.isNavigableFolder {
             NSWorkspace.shared.openWithoutWaiting(entry.url)
@@ -108,14 +108,14 @@ final class FileBrowserActions {
     /// 本・画像のファイルを 1 つ、この窓で開く。画像は環境設定「画像ファイルを開くとき」に従う(フォルダ全体を本として、なら
     /// そのフォルダをその画像のページから。FileBrowserImageFileOpening)。
     /// - Parameter intent: 待ってから開くとき(リンクの先を解いた後)、待ち始めたときの開く意図。nil はその場で頼まれた要求。
-    private func openBookFile(_ entry: FileBrowserEntry, intent: AppState.OpenIntent?) {
+    private func openBookFile(_ entry: FileBrowserEntry, intent: BookOpening.Intent?) {
         guard let appState else { return }
         if case .folder(let folder, let page)? = imageFileTarget(for: entry) {
-            appState.open(folder: folder, landingOn: page, intent: intent)
+            appState.opening.open(folder: folder, landingOn: page, intent: intent)
         } else if let intent {
-            appState.open(url: entry.url, intent: intent)
+            appState.opening.open(url: entry.url, intent: intent)
         } else {
-            appState.open(urls: [entry.url])
+            appState.opening.open(urls: [entry.url])
         }
     }
 
@@ -156,7 +156,7 @@ final class FileBrowserActions {
     /// しない)。判定は直下に画像があるか(規則 1)だけ ―― 章ごとに画像フォルダを分けた本(規則 2)を本にすると、画像入りのフォルダを
     /// 1 つ持つだけの棚のフォルダやボリュームが本になる(ツリーの Return と同じ決まり。`openTreeRow`)。
     private func openFolder(
-        _ entry: FileBrowserEntry, fromMenu: Bool, inheritedIntent: AppState.OpenIntent? = nil
+        _ entry: FileBrowserEntry, fromMenu: Bool, inheritedIntent: BookOpening.Intent? = nil
     ) -> Task<Void, Never>? {
         guard let state else { return nil }
         let action = preferences?.fileBrowserImageFolderOpenAction ?? .openFolder
@@ -166,15 +166,15 @@ final class FileBrowserActions {
         }
         let startFolder = state.currentFolder
         // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2)。「開く」の
-        // 操作なので、待ち始めるここで開く意図を進める(後から頼んだ方が勝つ。AppState.OpenIntent)。リンクの先なら、リンクを
+        // 操作なので、待ち始めるここで開く意図を進める(後から頼んだ方が勝つ。BookOpening.Intent)。リンクの先なら、リンクを
         // 解き始めたときの意図を引き継ぐ(RC-1)。
-        let intent = inheritedIntent ?? appState?.beginOpenIntent()
+        let intent = inheritedIntent ?? appState?.opening.beginOpenIntent()
         return Task { [weak self] in
             let isBook = await Self.isImageFolder(entry.url)
             guard let self, let state = self.state else { return }
             if isBook {
-                guard let appState = self.appState, let intent, appState.isStillWanted(intent) else { return }
-                appState.open(url: entry.url, intent: intent)
+                guard let appState = self.appState, let intent, appState.opening.isStillWanted(intent) else { return }
+                appState.opening.open(url: entry.url, intent: intent)
             } else if state.currentFolder == startFolder {
                 // 調べている間に別のフォルダへ移っていたら、後から引き戻さない。
                 state.navigate(to: entry.url)
@@ -230,36 +230,21 @@ final class FileBrowserActions {
     /// フォルダを、**ウインドウへ落としたのと同じ決まり**で本として開く: 直下に画像がある・章ごとに画像フォルダを分けたフォルダは
     /// それ全体を 1 冊、棚は先頭の本、本が 1 冊も無ければ開かずに知らせる(DroppedBooks)。前もって画像フォルダかを調べない
     /// (下調べはそれぞれの開き方が待ちの札を出して行う)。
-    /// - Parameter destination: nil ならこの窓で(`AppState.open(urls:)` ―― ドロップと同じ入口)。新しいタブ・ウインドウなら、
-    ///   「新規ウインドウで開く…」と同じ下調べ(`ExternalOpenPreparation.prepareForNewWindow`)を待ってから、本が無ければ窓を作らずに
+    /// - Parameter destination: nil ならこの窓で(`BookOpening.open(urls:)` ―― ドロップと同じ入口)。新しいタブ・ウインドウなら、
+    ///   「新規ウインドウで開く…」と同じ下調べ(`BookWindowOpener.openPrepared`)を待ってから、本が無ければ窓を作らずに
     ///   この窓に知らせる。
     func openAsBook(_ entry: FileBrowserEntry, in destination: BookOpenDestination?) {
         guard canOpenAsBook([entry]), let appState else { return UserFeedback.beep() }
         let url = effective(entry).url
         guard let destination else {
-            appState.open(urls: [url])
+            appState.opening.open(urls: [url])
             return
         }
         guard let openWindow, let launchCoordinator else { return UserFeedback.beep() }
-        let order = preferences?.siblingBookOrder ?? .byName
-        let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
-        // 新しいタブ・ウインドウはこの窓の本と競わないので、開く意図は取らない(SidePanelView.resolve と同じ)。札の「中止」だけを見る。
-        let wait = appState.beginOpenWait()
-        Task { @MainActor [weak appState, weak launchCoordinator] in
-            let answer = await FileSystem.run { access in
-                ExternalOpenPreparation.prepareForNewWindow([url], order: order, locale: locale, access: access)
-            }
-            appState?.endOpenWait(wait)
-            guard appState?.isOpenWaitCancelled(wait) != true, let launchCoordinator else { return }
-            switch answer {
-            case .open(let request):
-                BookWindowOpener.open(
-                    request, to: destination, from: appState, launchCoordinator: launchCoordinator, openWindow: openWindow
-                )
-            case .refuse(let message):
-                await OpenFailureNotice.show(message, locale: locale, toast: appState.map { appState in { appState.postViewerNotice($0) } })
-            }
-        }
+        BookWindowOpener.openPrepared(
+            [url], to: destination, from: appState, order: preferences?.siblingBookOrder ?? .byName,
+            locale: preferences?.effectiveLocale ?? AppLanguage.currentLocale, launchCoordinator: launchCoordinator, openWindow: openWindow
+        )
     }
 
     func showInFinder(_ entries: [FileBrowserEntry]) {
@@ -579,8 +564,8 @@ final class FileBrowserActions {
     @discardableResult
     private func openLink(_ entry: FileBrowserEntry, fromMenu: Bool) -> Task<Void, Never>? {
         let link = entry.url
-        // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。AppState.OpenIntent)。
-        let intent = appState?.beginOpenIntent()
+        // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。BookOpening.Intent)。
+        let intent = appState?.opening.beginOpenIntent()
         return Task { [weak self] in
             let target = await FileSystem.run { access in FileBrowserLinkResolver.openingTargetInfo(of: link, access: access) }
             guard let self else { return }
@@ -598,12 +583,12 @@ final class FileBrowserActions {
     /// - Parameter intent: リンクを解き始めたときの開く意図。本を開くとき(先が本・画像、先が画像フォルダで本として開く側)に照合する
     ///   (フォルダの中へ移る・既定のアプリで開くのはこの窓の本と競わないので見ない)。先がフォルダなら `openFolder` へ引き継ぐ ――
     ///   そこで新しく取ると、リンクを解く間に後から頼まれた本に勝ってしまう(2026-10-04 のレビューの RC-1)。
-    private func openResolved(_ target: FileBrowserEntry, fromMenu: Bool, intent: AppState.OpenIntent?) -> Task<Void, Never>? {
+    private func openResolved(_ target: FileBrowserEntry, fromMenu: Bool, intent: BookOpening.Intent?) -> Task<Void, Never>? {
         if target.isNavigableFolder {
             return openFolder(target, fromMenu: fromMenu, inheritedIntent: intent)
         }
         if target.opensAsBook {
-            guard let appState, let intent, appState.isStillWanted(intent) else { return nil }
+            guard let appState, let intent, appState.opening.isStillWanted(intent) else { return nil }
             openBookFile(target, intent: intent)
         } else {
             NSWorkspace.shared.openWithoutWaiting(target.url)
@@ -630,14 +615,14 @@ final class FileBrowserActions {
             return nil
         }
         // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2。Return は「開く」の
-        // 操作なので、待ち始めるここで開く意図を進める。AppState.OpenIntent)。
-        let intent = appState?.beginOpenIntent()
+        // 操作なので、待ち始めるここで開く意図を進める。BookOpening.Intent)。
+        let intent = appState?.opening.beginOpenIntent()
         return Task { [weak self] in
             let isBook = await Self.isImageFolder(entry.url)
             guard let self, self.state != nil else { return }
             if isBook {
-                guard let appState = self.appState, let intent, appState.isStillWanted(intent) else { return }
-                appState.open(url: entry.url, intent: intent)
+                guard let appState = self.appState, let intent, appState.opening.isStillWanted(intent) else { return }
+                appState.opening.open(url: entry.url, intent: intent)
             } else {
                 otherwise()
             }

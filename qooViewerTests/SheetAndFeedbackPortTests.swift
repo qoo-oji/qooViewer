@@ -38,14 +38,14 @@ struct SheetAndFeedbackPortTests {
         let responder = ScriptedSheetResponder(replies: [.choose([book])])
 
         SheetScripting.$responder.withValue(responder) {
-            state.openWithPanel()
+            state.opening.openWithPanel()
         }
 
         #expect(await eventually { @MainActor in state.currentBook?.id == book.path })
-        await state.openTask?.value
+        await state.opening.openTask?.value
         #expect(responder.presentations.map(\.kind) == [.openPanel])
         #expect(responder.presentations.first?.prompt?.isEmpty == false)
-        state.closeBook()
+        state.opening.closeBook()
     }
 
     @Test("「開く…」のパネルを取り消すと、何も開かない")
@@ -56,12 +56,12 @@ struct SheetAndFeedbackPortTests {
         let responder = ScriptedSheetResponder(replies: [.cancel])
 
         SheetScripting.$responder.withValue(responder) {
-            state.openWithPanel()
+            state.opening.openWithPanel()
         }
 
         #expect(responder.presentations.count == 1)
         #expect(state.currentBook == nil)
-        #expect(state.openTask == nil)
+        #expect(state.opening.openTask == nil)
     }
 
     @Test("テストホストの中では、答える役も出す先も無いシートは出さずにキャンセルで終わる(誰も閉じないシートを残さない)")

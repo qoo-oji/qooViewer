@@ -55,7 +55,7 @@ struct ContentView: View {
     /// WindowGroup の値を揃えるための、いまの状態(WindowValueSync)。
     private var windowValueState: WindowValueState {
         if appState.currentBook != nil, let request = appState.lastOpenedBook?.request { return .shown(request) }
-        return appState.loadingProgress != nil ? .loading : .home
+        return appState.opening.loadingProgress != nil ? .loading : .home
     }
     /// このウインドウがシークレットウインドウかどうか(何を記録しないかの定義は
     /// `AppState.isPrivateWindow`のコメント参照)。
@@ -864,7 +864,7 @@ struct ContentView: View {
             // 補足: bookウインドウグループは`.windowResizability(.contentSize)`のため、
             // この時点(発火が早い)で適用してもSwiftUI自身の自動リサイズに後から上書きされて
             // しまう。そのため実際に主ウインドウの役割を引き継いだbookウインドウについては、
-            // QooViewerApp.swiftのopenInNewWindow側で(自動リサイズが収まった、より遅い
+            // BookWindowOpener.presentNewWindow側で(自動リサイズが収まった、より遅い
             // タイミングで)改めて復元している。ここでの呼び出しは、mainウインドウグループ
             // (.windowResizability(.automatic)で、この早いタイミングでも上書きされない)に対して
             // 意味を持つ。
@@ -927,7 +927,7 @@ struct ContentView: View {
             }
             // 「すでに開いている本を新しいウインドウ/タブで開こうとしたときに、既存の
             // ウインドウ/タブをアクティブにする」機能のために、このウインドウ/タブのAppStateを
-            // 開いている一覧へ登録する(QooViewerApp.openInNewWindow参照)。
+            // 開いている一覧へ登録する(BookWindowOpener.presentNewWindow参照)。
             launchCoordinator.registerOpenAppState(appState)
             if let folder = initialRequest?.browsedFolder {
                 // フォルダを新しいタブ/ウインドウのファイルブラウザで開いた(改善要望7 段階3)。
@@ -939,9 +939,9 @@ struct ContentView: View {
                 // このウインドウはこの本のために作られたので、既に同じ本を開いている
                 // ウインドウがあっても譲らない(譲ると中身の無いウインドウだけが残る。
                 // そもそも作る前にBookWindowOpenerが同じ判定を済ませている)。
-                appState.open(request: initialRequest, reusesExistingWindow: false, isInitialRequest: true)
+                appState.opening.open(request: initialRequest, reusesExistingWindow: false, isInitialRequest: true)
                 // 読み込みを始めずに終えた(選んだ画像が多すぎる等)ときは、待たずにホームとエラーを出す。
-                if appState.loadingProgress == nil, appState.currentBook == nil {
+                if appState.opening.loadingProgress == nil, appState.currentBook == nil {
                     awaitsInitialBook = false
                 }
             } else if appState.actsAsRegularWindow {
@@ -1078,20 +1078,20 @@ struct ContentView: View {
            let bookmarkData = LastActiveBookStore.recordedBookmarkData(records: metadataStore.records) {
             awaitsInitialBook = true
             // 利用者が頼んだのではない(起動時の動作)ので、開く意図は控えるだけで進めない ―― 確かめを待つ間に利用者が頼んだ本
-            // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
-            let intent = appState.openIntentWithoutClaiming()
+            // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(BookOpening.Intent、2026-10-04 のレビューの R6-1)。
+            let intent = appState.opening.openIntentWithoutClaiming()
             Task { @MainActor in
                 // 確かめの間(最長 2 秒)も読み込み中の札を出す(地だけが続かないように。2026-10-06 の応答性の点検 R2-8)。札の「中止」は
                 // 開く意図を進めるので、下の照合で降りてホームを出す。
-                let url = await appState.waitingToOpen(intent: intent) {
+                let url = await BookOpening.waitToOpen(in: appState.opening, intent: intent) {
                     await resolveLastActiveBookURLIfUnchanged(bookmarkData: bookmarkData)
                 }
-                guard let url, appState.currentBook == nil, appState.loadingProgress == nil, appState.isStillWanted(intent) else {
-                    if appState.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
+                guard let url, let url, appState.currentBook == nil, appState.opening.loadingProgress == nil else {
+                    if appState.opening.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
                     return
                 }
-                appState.open(url: url, intent: intent)
-                if appState.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
+                appState.opening.open(url: url, intent: intent)
+                if appState.opening.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
             }
         }
 
@@ -1168,7 +1168,7 @@ struct ContentView: View {
         appState.records = records
         appState.collectionStore = collectionStore
         // 「同じ本を二重に開かない」判定のため
-        // (AppState.open(request:reusesExistingWindow:)参照)。
+        // (BookOpening.open(request:reusesExistingWindow:)参照)。
         appState.launchCoordinator = launchCoordinator
         sidePanelBrowser.folderAccess = folderAccess
         sidePanelBrowser.preferences = preferences
@@ -1232,7 +1232,7 @@ struct ContentView: View {
 
     /// 主ウインドウのサイズ・位置を記憶するためのUserDefaultsキー。値は
     /// NSStringFromRectで文字列化した生のフレーム座標をそのまま保存する。
-    /// この文字列リテラルは、QooViewerApp.swiftのopenInNewWindow(actsAsPrimaryWindow:trueの
+    /// この文字列リテラルは、BookWindowOpener(savedMainWindowFrame。actsAsPrimaryWindow:trueの
     /// 分岐)でも直接指定されている(ContentViewのインスタンスメソッドをAppDelegate側から
     /// 呼べないため)。変更する場合はそちらも合わせて変更すること。
     private static let mainWindowFrameDefaultsKey = "qooViewer.mainWindowFrame"
@@ -1407,17 +1407,17 @@ struct ContentView: View {
         // 読み込み中の進捗と中止(BookLoadingOverlay参照)。サイドパネルの上には
         // 被せたくないので、HStackの外ではなくこのGroupに重ねる。
         .overlay {
-            // 開く前の確かめの間も同じ札を出す(AppState.activeOpenWaits。2026-10-06 の応答性の点検 R2)。
+            // 開く前の確かめの間も同じ札を出す(BookOpening.activeOpenWaits。2026-10-06 の応答性の点検 R2)。
             BookLoadingOverlay(
-                progress: appState.loadingProgress ?? (appState.isWaitingToOpen ? BookLoadProgress() : nil),
-                purpose: appState.loadingProgress == nil ? appState.openWaitPurpose : nil
+                progress: appState.opening.loadingProgress ?? (appState.opening.isWaitingToOpen ? BookLoadProgress() : nil),
+                purpose: appState.opening.loadingProgress == nil ? appState.opening.openWaitPurpose : nil
             ) {
-                appState.cancelOpen()
+                appState.opening.cancelOpen()
             }
         }
         // 最初の本の読み込みが終わった(開けた・開けなかった・中止した)ら、ホームを出してよい(awaitsInitialBook のコメント)。
         // 本が開けたときは、その本がビューアに出た時点で下ろす(下の viewerHandoff.shown。それまでは地のまま)。
-        .onChange(of: appState.loadingProgress == nil) { _, isIdle in
+        .onChange(of: appState.opening.loadingProgress == nil) { _, isIdle in
             if isIdle, appState.currentBook == nil { awaitsInitialBook = false }
             // 通り抜けで頼んだ本が出ないまま読み込みが終わったら、サイドパネルの見送りの印を下ろす(2026-10-04 のレビューの RC-4。
             // SidePanelBrowserState.handleOpenEnded)。
@@ -1431,9 +1431,9 @@ struct ContentView: View {
         .onChange(of: appState.currentBook.map(ViewerHandoff.viewIdentity(of:)), initial: true) { _, _ in
             viewerHandoff.update(to: appState.currentBook, makeModel: makeViewerModel)
         }
-        // シークレットフォルダの本をシークレットウインドウへ回す頼み(AppState.privateRedirect)。
+        // シークレットフォルダの本をシークレットウインドウへ回す頼み(BookOpening.privateRedirect)。
         .modifier(SecretFolderPrivateRedirect(
-            redirect: appState.privateRedirect,
+            redirect: appState.opening.privateRedirect,
             perform: { [weak appState, launchCoordinator, openWindow, wasCreatedForBook] redirect in
                 // 通り抜けの移動(サイドパネルのフォルダブラウザ。履歴に残さない要求)は、焦点を移さず同じタブで入れ替える
                 // (2026-10-04 の監査 O-4・決定 4。BookWindowOpener.openSecretBookPrivatelyQuietly)。
@@ -1442,7 +1442,7 @@ struct ContentView: View {
                     initialEdge: redirect.initialEdge, startsSlideshow: redirect.startsSlideshow,
                     quietly: !redirect.request.recordsInHistory)
                 // この本を開くためだけに作られた窓で、まだ一度も本を出していないなら閉じる。ノーマルの窓を作る所は作る前に回すので、
-                // ここへ来るのは棚を読み替えた先がシークレットフォルダの本だったときぐらい(AppState.open)。判定は AppState の
+                // ここへ来るのは棚を読み替えた先がシークレットフォルダの本だったときぐらい(BookOpening.open)。判定は AppState の
                 // いまの値で見る(読み込みをやめた知らせ・awaitsInitialBook の書き換えとの順序に頼らない。コードレビューの指摘)。
                 // **窓を作った要求から回したときだけ**(closesUnusedWindow。2026-10-04 の監査: 最初の本が開けずにホームへ戻った窓から
                 // 後で開いた本を回したときに、使っていた窓が閉じた)。
@@ -1481,16 +1481,16 @@ struct ContentView: View {
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
             // 「同じフォルダの画像をすべて開く」で着地したいページ。
-            // この本向けの指定でなければ渡さない(AppState.pendingInitialPage参照)。
+            // この本向けの指定でなければ渡さない(BookOpening.pendingInitialPage参照)。
             // 実際に消費したかどうかに関わらず、ViewerViewのonAppearが
-            // appState.clearPendingInitialPage()で必ず後始末する。
-            initialPageID: appState.pendingInitialPage
+            // appState.opening.clearPendingInitialPage()で必ず後始末する。
+            initialPageID: appState.opening.pendingInitialPage
                 .flatMap { $0.bookID == book.id ? $0.pageID : nil },
             // 「次の本の最初のページへ」「前の本の最後のページへ」で来た場合の
-            // 着地先(AppState.pendingInitialEdge参照)。こちらは本のIDで
+            // 着地先(BookOpening.pendingInitialEdge参照)。こちらは本のIDで
             // 絞り込めない代わりに、読み込みを始めるたびにAppState側が
             // 上書き/破棄している。
-            initialEdge: appState.pendingInitialEdge
+            initialEdge: appState.opening.pendingInitialEdge
         )
     }
 
@@ -1674,23 +1674,27 @@ struct ContentView: View {
             onExportPage: { index in appState.exportPageImage?(index) },
             onOpen: { url in
                 if dismissesOnAction { appState.isSidePanelRevealed = false }
-                appState.open(url: url)
+                appState.opening.open(url: url)
             },
             // 履歴モードの行のクリック。環境設定「履歴から」で新しいタブ/ウインドウに開いたときはパネルを残す
-            // (onOpenInNewWindow と同じ理由。AppState.openFromHistory の戻り値)。
+            // (onOpenInNewWindow と同じ理由。BookWindowOpener.openFollowing の戻り値)。
             onOpenFromHistory: { url, intent in
-                let openedHere = appState.openFromHistory(
-                    url, intent: intent, launchCoordinator: launchCoordinator, openWindow: openWindow)
+                let openedHere = BookWindowOpener.openFollowing(
+                    preferences.historyOpenBehavior, BookOpenRequest(url), in: appState, intent: intent
+                ) { destination in
+                    BookWindowOpener.open(
+                        BookOpenRequest(url), to: destination, from: appState,
+                        launchCoordinator: launchCoordinator, openWindow: openWindow)
+                }
                 if openedHere, dismissesOnAction { appState.isSidePanelRevealed = false }
             },
-            onHistoryOpenFailure: { message in appState.postViewerNotice(message) },
             onBrowseToFolder: { url, intent in
                 if dismissesOnAction { appState.isSidePanelRevealed = false }
                 // 履歴には残さない(SidePanelView.onBrowseToFolderのコメント参照)。
                 // 「開く」指示ではなく移動の結果そこが映るだけなので、同じ本を開いている
-                // 別のウインドウへも譲らない(AppState.open(request:reusesExistingWindow:)参照)。
+                // 別のウインドウへも譲らない(BookOpening.open(request:reusesExistingWindow:)参照)。
                 // 確かめ始めたときの控えで照合する(待つ間にこの窓で何か頼まれていたら開かない。2026-10-04 のレビューの R8a-1)。
-                appState.open(url: url, recordsInHistory: false, reusesExistingWindow: false, intent: intent)
+                appState.opening.open(url: url, recordsInHistory: false, reusesExistingWindow: false, intent: intent)
             },
             openIntentOwner: appState,
             onJumpToPage: { index in
@@ -1721,7 +1725,7 @@ struct ContentView: View {
             // ライブラリのツリーから(要求にコレクションの本の並びが載る。SidePanelView.onOpenRequest)。
             onOpenRequest: { request, intent in
                 if dismissesOnAction { appState.isSidePanelRevealed = false }
-                appState.open(request: request, intent: intent)
+                appState.opening.open(request: request, intent: intent)
             },
             onOpenRequestInNewWindow: { request, destination in
                 BookWindowOpener.open(
@@ -1747,7 +1751,7 @@ struct ContentView: View {
             // モード切替の左の「ウェルカム画面へ戻る」(改善要望5)。本を開いていなければnil
             // = ボタンは押せない(既にウェルカム画面なので戻る先が無い)。
             //
-            // appState.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への
+            // appState.opening.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への
             // 書き戻しを閉じる(closeReadingSync)必要があり、それを持っているのが
             // ViewerViewだけのため(ViewerView.returnToWelcome()参照)。
             onReturnToWelcome: appState.currentBook == nil
@@ -2340,11 +2344,11 @@ enum NoRecordReason: Equatable {
     }
 }
 
-/// シークレットフォルダの本をシークレットウインドウで開く頼みを受ける(AppState.privateRedirect。ContentView.bookOrHome の式を
+/// シークレットフォルダの本をシークレットウインドウで開く頼みを受ける(BookOpening.privateRedirect。ContentView.bookOrHome の式を
 /// 短くするため切り出してある ―― NoRecordNotice と同じ理由)。
 private struct SecretFolderPrivateRedirect: ViewModifier {
-    let redirect: AppState.PrivateRedirect?
-    let perform: (AppState.PrivateRedirect) -> Void
+    let redirect: BookOpening.PrivateRedirect?
+    let perform: (BookOpening.PrivateRedirect) -> Void
 
     func body(content: Content) -> some View {
         content.onChange(of: redirect) { _, redirect in

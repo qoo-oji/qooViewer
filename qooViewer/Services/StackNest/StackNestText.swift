@@ -16,7 +16,7 @@ nonisolated enum StackNestText {
     }
 }
 
-/// 参照ファイルの本を開けなかった理由。AppState.open はエラーの `errorDescription` をアラートに出すので、部品のエラーを
+/// 参照ファイルの本を開けなかった理由。BookOpening.open はエラーの `errorDescription` をアラートに出すので、部品のエラーを
 /// そのまま投げると qooViewer の表示言語ではない文言になりうる。BookLoader は部品のエラーをこの形にして投げる。
 nonisolated struct StackNestOpenError: LocalizedError, Equatable, Sendable {
     let error: StackNestViewerError

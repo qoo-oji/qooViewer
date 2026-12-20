@@ -140,8 +140,7 @@ private final class WindowCloseWatch {
 /// docs/plans/duplicate-implementations-audit-2026-12-18.md の E7。両ペインが同じ解決・同じ失敗の知らせ・同じアラートをそれぞれ
 /// 書いていたものをまとめた)。
 private struct EditorBookOpenFailure: Equatable {
-    enum Kind: Equatable { case notFound, timedOut }
-    let kind: Kind
+    let reason: BookOpenFailure
     let name: String
 }
 
@@ -154,16 +153,13 @@ private enum EditorBookOpening {
     /// 電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。場所はブックマーク → レイアウトの順(BE-12)。ゴミ箱の中まで追った場所は
     /// 「見つからない」(O-11)。
     static func locate(bookID: String, records: ItemRecords, failure: Binding<EditorBookOpenFailure?>) async -> URL? {
-        let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
+        let material = await StoredBookLocator.material(forBookID: bookID, records: records)
+        let status = await StoredBookLocator.check([material], purpose: .userOpen)?.first
         guard !Task.isCancelled else { return nil }
-        guard case .found(let url) = outcome else {
-            // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
-            let kind: EditorBookOpenFailure.Kind
-            if case .timedOut = outcome { kind = .timedOut } else { kind = .notFound }
-            failure.wrappedValue = EditorBookOpenFailure(kind: kind, name: BookFileName.displayName(forBookID: bookID))
-            return nil
+        if let reason = BookOpenFailure(status) {
+            failure.wrappedValue = EditorBookOpenFailure(reason: reason, name: BookFileName.displayName(forBookID: bookID))
         }
-        return url
+        return status?.usableURL
     }
 
     /// その本を出している窓(ノーマルの窓)があれば前へ出して true。
@@ -189,13 +185,8 @@ private extension View {
         ) { _ in
             Button("OK") { failure.wrappedValue = nil }
         } message: { failure in
-            switch failure.kind {
-            case .notFound:
-                Text("The file or folder for “") + Text(failure.name)
-                    + Text("” could not be found. It may have been moved or deleted.")
-            case .timedOut:
-                Text(RecentFilesStore.OpenFailure.timedOut.message(name: failure.name, locale: locale))
-            }
+            // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「移動または削除された可能性があります」だった)。
+            Text(failure.reason.message(name: failure.name, locale: locale))
         }
     }
 }
@@ -1164,16 +1155,16 @@ struct BookmarkEditorView: View {
         // 場所の解決は EditorBookOpening.locate(メインの外・期限つき)。
         let records = layoutStore.records
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
-        // いたら開かない ―― 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R7-3)。
-        let intent = AppState.beginOpenIntentForAnyWindow()
+        // いたら開かない ―― 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R7-3)。
+        let intent = BookOpening.beginOpenIntentForAnyWindow()
         pendingOpen.startReplacing {
             guard let url = await EditorBookOpening.locate(bookID: bookID, records: records, failure: $openFailure) else { return }
             // 開く先は、新しい窓と同じ性質の手前の窓(監査 M-8 = O-2。以前は性質を問わない手前の窓で、手前のシークレットウインドウで
             // 読んでいた本を置き換えた ―― 上の「もう開いている窓」はノーマルの窓しか探さないのに)。
             if let targetAppState = launchCoordinator.frontmostContentAppStateForUnfocusedOpen() {
-                guard targetAppState.isStillWanted(intent) else { return }
+                guard targetAppState.opening.isStillWanted(intent) else { return }
                 FileSystem.beginAccess(url).handOff()
-                targetAppState.open(url: url, intent: intent)
+                targetAppState.opening.open(url: url, intent: intent)
                 closeEditorWindow()
             } else {
                 FileSystem.beginAccess(url).handOff()
@@ -2298,19 +2289,19 @@ private struct BookmarkDetailPane: View {
         // メインで同期に解決し、ブックマークしか持たない本は左ペインのダブルクリックでは開けるのにここでは「見つかりません」だった。BE-12)。
         let records = layoutStore.records
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(R7-3。左ペインの openBook(bookID:) と同じ)。
-        let intent = AppState.beginOpenIntentForAnyWindow()
+        let intent = BookOpening.beginOpenIntentForAnyWindow()
         pendingOpen.startReplacing {
             guard let url = await EditorBookOpening.locate(bookID: bookID, records: records, failure: $openFailure) else { return }
             // 開く先は新しい窓と同じ性質の手前の窓(監査 M-8 = O-2)。無ければ BookWindowOpener で新しい窓(監査 O-3。シークレット
             // フォルダの本は窓を作る前にシークレットウインドウへ回る)。
             let targetAppState = launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
-            if let targetAppState, !targetAppState.isStillWanted(intent) { return }
+            if let targetAppState, !targetAppState.opening.isStillWanted(intent) { return }
             // ジャンプ先の候補を、開く**前**に決める(R7-4。waitAndJump のコメント)。
             let candidates = JumpCandidates(
                 bookID: bookID, url: url, target: targetAppState, launchCoordinator: launchCoordinator)
             FileSystem.beginAccess(url).handOff()
             if let targetAppState {
-                targetAppState.open(url: url, intent: intent)
+                targetAppState.opening.open(url: url, intent: intent)
             } else {
                 BookWindowOpener.open(
                     BookOpenRequest(url), to: .newWindow, from: nil,
@@ -2326,7 +2317,7 @@ private struct BookmarkDetailPane: View {
     /// 開いた先は性質を問わずに探す(監査 O-3: シークレットフォルダの本は開く先からシークレットウインドウへ回る)が、**開く前から
     /// その本を出していた窓は候補にしない** ―― 以前は全窓から「その本を出している窓」を探したので、同じ本を別のシークレット
     /// ウインドウで読んでいると、頼んだ窓で読み込みが始まった直後にそちらへ飛んで前へ出し、頼んだ窓はジャンプ無しで着地した。
-    /// 例外は、開く操作がその窓を前へ出すだけで終わる場合: 頼んだ窓と同じ性質で同じ本を出している窓(`AppState.open` の重複の
+    /// 例外は、開く操作がその窓を前へ出すだけで終わる場合: 頼んだ窓と同じ性質で同じ本を出している窓(`BookOpening.open` の重複の
     /// 判定)と、シークレットウインドウへ回る本のときのシークレットウインドウ(回した先の重複の判定で、出している窓が前に出る)。
     private struct JumpCandidates {
         let bookID: String

@@ -999,7 +999,7 @@ AppState → 閉包 → View の写し → `@EnvironmentObject` → AppState の
 訊く作成へ回る・同じ名前で作り直していた)。コレクションへ足す途中で機能が OFF になったときは、始めた操作を終わらせる(止めないもの)。
 
 **振り分け・ブックマークの作成を待つ間は窓の札を出す**(2026-10-06 の応答性の点検 R2-10。`WelcomeDropHandling.createCollections(waitHost:)`・
-`addDropped(waitHost:)`・「＋」からの作成 ―― `AppState.beginOpenWait(.adding)`、「本を追加しています…」)。以前は落とした後、名前のシートか
+`addDropped(waitHost:)`・「＋」からの作成 ―― `BookOpening.beginOpenWait(.adding)`、「本を追加しています…」)。以前は落とした後、名前のシートか
 トーストが出るまで何も出なかった(千冊の棚・ネットワークで数秒〜数十秒)。札の「中止」で打ち切ったら足さない(窓が閉じたときは
 打ち切らない)。振り分け(`classifyAsync`)は FileSystem の上。
 
@@ -1279,7 +1279,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 
 **ゴミ箱の中まで追った本は「ある」に数えない**(`ItemStatus.isInTrash`。2026-09-19、ユーザー決定)。ブックマークはゴミ箱へ
 送った本にも付いていくので、以前は捨てた本が棚に普通の本として並び、ゴミ箱の中から開けた。いまは `.missing` として淡く出し、
-開かない(`ItemStatus.usableURL` ―― 開く前の確かめは `CollectionItemOpenProbe` が FileSystem の上で行う)。ゴミ箱から戻せば(ファイルブラウザの取り消しでも)また見つかる。パスの綴り(`.Trash` / `.Trashes`)で見る。
+開かない(`ItemStatus.usableURL` ―― 開く前の確かめは `StoredBookLocator.check` が FileSystem の上で行う)。ゴミ箱から戻せば(ファイルブラウザの取り消しでも)また見つかる。パスの綴り(`.Trash` / `.Trashes`)で見る。
 
 `BookLocation`(→ `Services/BookLocationResolver.swift`)は4つ:
 
@@ -1388,7 +1388,7 @@ ON へ戻せば棚は元のまま見える。実行時に切り替わる(以前�
 **止めないもの**(保存データを正しく保つため):
 - アプリ自身が移した・名前を変えた本の付け替え(`BookRecordRelocator`)。同じボリュームの中の移動は ON へ戻したときの存在確認がブックマークで
   追えるが、**別のボリュームへ移した本は追えない** ―― ここで付け替えないと「見つからない本」になる。走るのはファイル操作のときだけ。
-- **本を開いたときの、Finder で移した・名前を変えた本への追従と識別子の補完**(`AppState.open` の `reconcileBookIDIfMoved` /
+- **本を開いたときの、Finder で移した・名前を変えた本への追従と識別子の補完**(`BookOpening.open` の `reconcileBookIDIfMoved` /
   `backfillFileNodeIdentifier`。2026-12-13 から識別子の補完は項目ごとの記録の `ItemRecords.backfill`)。ブックマーク・レイアウト・メタデータと **4 つ揃えて**付け替える。最初の版は「全件フェッチを伴うので
   コレクションの行には触らない。ON へ戻したときの存在確認がブックマークで追う」としていたが、存在確認が埋めるのは場所の辞書だけで `bookID` は
   直さない ―― コレクションの行だけが古いパスに残り、その行から `bookID` で引く表紙の指定とメタデータが、ON へ戻してその本をもう一度開くまで
@@ -1755,10 +1755,10 @@ SwiftUI の一覧の実測は `onAppear` より先に 1 回だけ届き、その
 表紙付きで出ることを実測)。表紙はメモリに残っていれば最初のフレームで同期に引く(`CollectionCoverThumbnail`・
 `SmartBookThumbnail`。ディスクとネットワークは今までどおり非同期)。本棚のタイルの先頭の数冊は控える
 (`CollectionStore.leadingItems`。以前はタイルごとにコレクションの全冊を並べ替えていた)。コレクションの本を開く前の確かめ
-(ブックマークの解決・存在確認)はメインの外で(`CollectionItemOpenProbe` / `CollectionItemOpenTracker`、長くて 45 秒。
-250ms を超えたら表紙に回転表示。サイドパネルの行も同じ)。スマートライブラリの本も同じ期限で確かめ(`SmartBookOpenProbe`。過ぎたら鳴らす)、
-「本が見つかりません」を理由で書き分ける ―― ボリュームが繋がっていない(綴りだけで分かる)/ その名前のものが無い / 読めない(許可が
-外れた)。起動直後のフォルダの許可の裏の解決は、同じ期限の中で待ってから確かめる(2026-10-04 の監査 O-5。以前は在るかだけを期限なしで
+(ブックマークの解決・存在確認)はメインの外で(`StoredBookLocator.check`、長くて 45 秒。
+400ms を超えたらウインドウに「中止」の付いた札 ―― `BookOpening.waitToOpen`。サイドパネルの行も同じ。2026-12-20 まで表紙・行の小さな
+回転表示だった)。スマートライブラリの本も同じ確かめで、開けない理由を書き分ける(`BookOpenFailure`)―― ボリュームが繋がっていない
+(綴りだけで分かる)/ ゴミ箱の中 / その名前のものが無い / 読めない(許可が外れた)/ 応答しない。起動直後のフォルダの許可の裏の解決は、同じ期限の中で待ってから確かめる(2026-10-04 の監査 O-5。以前は在るかだけを期限なしで
 見て、理由を問わず同じ文とパスだった)。
 
 `ViewerAction.returnToWelcome`(本だけ閉じてウインドウ/タブは残す)。ツールバー左端とサイドパネルの

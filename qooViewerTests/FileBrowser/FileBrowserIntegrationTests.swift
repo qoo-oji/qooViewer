@@ -230,7 +230,7 @@ struct FileBrowserIntegrationTests {
             await task?.value
             #expect(FileBrowserState.id(of: fixture.state.currentFolder) == FileBrowserState.id(for: folder))
         }
-        #expect(fixture.appState.openTask == nil)
+        #expect(fixture.appState.opening.openTask == nil)
 
         // ボリュームの行(根に画像があっても)とマウントポイントは調べずに中へ移動する。
         let volume = FileBrowserEntry(
@@ -240,7 +240,7 @@ struct FileBrowserIntegrationTests {
         fixture.state.navigate(to: shelf)
         #expect(fixture.actions.open([volume]) == nil)
         #expect(FileBrowserState.id(of: fixture.state.currentFolder) == FileBrowserState.id(for: imageFolder))
-        #expect(fixture.appState.openTask == nil)
+        #expect(fixture.appState.opening.openTask == nil)
     }
 
     @Test("右クリックの開く 4 項目は、フォルダ 1 つのときだけ ⌥ で「本として〜」に入れ替わる。ボリューム・マウントポイントでは淡色")
@@ -348,16 +348,16 @@ struct FileBrowserIntegrationTests {
 
         // 既定: フォルダ全体を本として、その画像のページから。
         #expect(fixture.actions.open([image]) == nil)
-        await fixture.appState.openTask?.value
+        await fixture.appState.opening.openTask?.value
         let book = try #require(fixture.appState.currentBook)
         #expect(book.id == folder.path)
         #expect(book.pages.count == 2)
-        #expect(fixture.appState.pendingInitialPage == AppState.PendingInitialPage(bookID: folder.path, pageID: image.url.path))
+        #expect(fixture.appState.opening.pendingInitialPage == BookOpening.PendingInitialPage(bookID: folder.path, pageID: image.url.path))
         // 「直前の本へ戻る」・ウインドウの値は読書位置から開き直す。
         let shown = try #require(fixture.appState.lastOpenedBook?.request)
         #expect(shown.urls.map(\.path) == [folder.path])
         #expect(shown.initialPagePath == nil)
-        fixture.appState.clearPendingInitialPage()
+        fixture.appState.opening.clearPendingInitialPage()
 
         // フォルダを読む許可が無ければ、その画像だけ。
         fixture.actions.folderAccessCheck = { _ in false }
@@ -367,12 +367,12 @@ struct FileBrowserIntegrationTests {
         fixture.actions.folderAccessCheck = { _ in true }
         fixture.preferences.fileBrowserImageFileOpenAction = .onlyThatImage
         #expect(fixture.actions.open([image]) == nil)
-        await fixture.appState.openProbeTask?.value
-        await fixture.appState.openTask?.value
+        await fixture.appState.opening.openProbeTask?.value
+        await fixture.appState.opening.openTask?.value
         let single = try #require(fixture.appState.currentBook)
         #expect(single.pages.count == 1)
         #expect(single.isTransient)
-        #expect(fixture.appState.pendingInitialPage == nil)
+        #expect(fixture.appState.opening.pendingInitialPage == nil)
         // 本・画像でないものは対象外。
         #expect(fixture.actions.imageFileTarget(for: fixture.entry(folder)) == nil)
     }
@@ -412,19 +412,19 @@ struct FileBrowserIntegrationTests {
 
         // 先が本でないフォルダなら中へ移るだけだが、リンクを解く間に頼まれた本(確かめを待っている)を捨てさせない。
         let shelfTask = fixture.actions.open([toShelf])
-        let later = fixture.appState.beginOpenIntent()
+        let later = fixture.appState.opening.beginOpenIntent()
         await shelfTask?.value
         #expect(FileBrowserState.id(of: fixture.state.currentFolder) == FileBrowserState.id(for: shelf))
-        try #require(fixture.appState.isStillWanted(later), "リンクの先のフォルダが、後から頼まれた本を捨てさせた")
+        try #require(fixture.appState.opening.isStillWanted(later), "リンクの先のフォルダが、後から頼まれた本を捨てさせた")
 
         // 先が画像フォルダでも、後から頼まれた本があれば開かない。
         fixture.state.navigate(to: root)
         await fixture.state.settle()
         let picturesTask = fixture.actions.open([toPictures])
-        _ = fixture.appState.beginOpenIntent()
+        _ = fixture.appState.opening.beginOpenIntent()
         await picturesTask?.value
-        #expect(fixture.appState.openTask == nil)
-        #expect(fixture.appState.loadingProgress == nil && fixture.appState.currentBook == nil)
+        #expect(fixture.appState.opening.openTask == nil)
+        #expect(fixture.appState.opening.loadingProgress == nil && fixture.appState.currentBook == nil)
     }
 
     @Test("フォルダはその中を、ファイルは入っているフォルダでその項目を選ぶ(Finder で開くと同じ)")

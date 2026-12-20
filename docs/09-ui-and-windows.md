@@ -59,7 +59,7 @@ ViewerView(本1冊)
 - `returnToWelcome`(本だけ閉じてホームへ。ウインドウ/タブは残る ―― 閉じるのは
   `closeTab`)は**キー・マウスとも既定の割り当てを持たない**。主な入り口はツールバー左端と
   サイドパネルのモード切替の左にあるボタンで、キー/マウスへ割り当てたい人だけが自分で割り当てる。
-  実体は `ViewerView.returnToWelcome()`(`closeReadingSync` → `AppState.closeBook()`)で、
+  実体は `ViewerView.returnToWelcome()`(`closeReadingSync` → `BookOpening.closeBook()`)で、
   最終ページの動作(`PageBoundaryBehavior`)・書き出し後の動作(`BookExportCompletionBehavior`)
   とも共通。`ViewerViewModel.onPageBoundaryRequest` からは `performViewerAction` 越しに呼ぶ
 - **ビューアのボタン・右クリックメニューの閉包は `ViewerView` を直接捕まえない**(2026-09-13)。
@@ -76,7 +76,7 @@ ViewerView(本1冊)
   (`PanelPartContextMenu`。値だけを捕まえる)。
   **新しくボタン・メニュー項目・Toggle を足すときもこの形にすること**(直接書いても動くので、
   漏れは実測でしか分からない ―― 測り方は [12](12-verification-and-debugging.md#閉じたウインドウが解放されるかの測り方))。
-- **ウインドウを閉じる2つの経路は、どちらも `AppState.closeBook()` を先に通す**(2026-09-13)。
+- **ウインドウを閉じる2つの経路は、どちらも `BookOpening.closeBook()` を先に通す**(2026-09-13)。
   Cmd+W とタブの×は `windowShouldClose`(タブ1枚)、赤い閉じるボタンと「ウインドウを閉じる」は
   `BookClosingWindowDelegate.forceCloseWindow`(タブすべて。`close()` を直に呼ぶので `windowShouldClose` を
   通らない)。**Cmd+W(File ▸ 閉じる = `performClose:`)は、閉じるボタンの差し替え先へ来る**: `performClose` は
@@ -147,7 +147,7 @@ ViewerView(本1冊)
   以前はホームが約 0.1 秒見えてから本へ替わり、ホームの一覧・表紙の読み込みも無駄に始まっていた。「前回の本を開き直す」起動も
   同じ(開き直すと決まる前の確かめ ―― ブックマークの解決・存在確認・指紋 ―― はメインの外で、長くて 2 秒。過ぎたらあきらめて
   ホームのまま。記録はメインで先に読む ―― 確かめている間にウインドウがキーになると、本を開いていない状態として消されるため)。
-- **新しいウインドウ・タブの基準は「手前の本のウインドウ」**(`QooViewerApp.frontmostBookWindow`、2026-09-27)。以前は
+- **新しいウインドウ・タブの基準は「手前の本のウインドウ」**(`BookWindowOpener.frontmostBookAppState`、2026-09-27)。以前は
   `NSApp.keyWindow` そのもので、環境設定や道具のウインドウが手前だと、その大きさで ⌘N のウインドウが開き、「新しいタブで開く」は
   そのウインドウへタブを足そうとした。
 - **Dock で開き直す主ウインドウも、画面に出る前に今の保存値を当てる**(`applicationShouldHandleReopen` → `expectNewWindow`)。
@@ -176,7 +176,7 @@ ViewerView(本1冊)
   先の本が 2 つになるか、同じ本なら後の回の本が並びから落ちた)。
 - **履歴から開くときの行き先は環境設定「本を開く」→「履歴から」**(`AppPreferences.historyOpenBehavior`、2026-09-28、利用者の要望)。
   「Finder から」と同じ `FinderOpenBehavior`(この本を閉じて開く / 新規タブ / 新規ウインドウ、既定は閉じて開く)で、
-  分岐は `AppState.openFromHistory`(純粋な判定は `historyOpenDestination`)の 1 箇所。効くのはファイルメニューの「最近使った項目を
+  分岐は `BookWindowOpener.openFollowing`(純粋な判定は `destination(following:hasOpenBook:)`)の 1 箇所で、「Finder から」も同じ関数を通る(2026-12-20)。効くのはファイルメニューの「最近使った項目を
   開く」とサイドパネルの「履歴」モードのクリックで、本を表示していないウインドウでは設定に関わらずそのウインドウで開く。新規タブ /
   ウインドウは `BookWindowOpener.open(…, to: .newTab / .newWindow, from: そのウインドウ)`(シークレットを引き継ぐ)。サイドパネルは
   別のタブ / ウインドウに開いたときパネルを閉じない(右クリックの「新規◯◯で開く」と同じ)。ホームの「履歴から開く」ポップオーバーと
@@ -829,7 +829,7 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
   操作と展開のエラー文は OS の言語の書き方だった)。
   文の長さは実際の幅で組んで確かめる: 日本語は文字ごとに折り返すので、句読点の位置しだいで途中の行が短く切れ、右に大きな空白が残る
   (2026-10-24 に全文言をアラートに入れて画素で測り、EPUB を開けない知らせと「すべてのデータを削除」の確認を書き直した)。
-- 本を開けないことの知らせは 1 つの口(`OpenFailureNotice.show`): 知らせる窓があればトースト(「」の括りへ替える)、無ければアラート
+- 本を開けないことの知らせは 1 つの口(`BookOpenFailure.show`): 知らせる窓があればトースト(「」の括りへ替える)、無ければアラート
   (2026-12-18 まで、焦点の無い ⌘O とファイルブラウザの ⌥ で開くときはトーストが “…” の括りで、窓が閉じた後は鳴らすだけだった)。
 - Finder と同じ働きの文は Finder の文(DesktopServicesPriv / Finder の Localizable)をそのまま使う: 削除の確認、エイリアスの元が見つからない
   (コレクション・スマートライブラリの本が開けない)、macOS が必要とするフォルダ、変更のアクセス権が無い、「常にこのアプリケーションで開く」の

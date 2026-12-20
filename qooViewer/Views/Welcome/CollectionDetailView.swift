@@ -71,9 +71,6 @@ struct CollectionDetailView: View {
     /// 描き直しで消えた行の属性を読んで落ちる(SwiftDataの "model instance was invalidated")。
     /// 削除するときはidから引き直し、無ければ黙って何もしない。
     @State private var missingBook: MissingBook?
-    /// 開く・Finder に表示するなどの前の、本 1 冊の確かめ(メインの外。CollectionItemOpenProbe の型コメント。
-    /// 2026-09-27、表示の切り替えの監査の 11)。確かめている本のカバーに回転表示を出す。
-    @State private var openTracker = CollectionItemOpenTracker()
 
     /// `.layoutDataDidChange` が届くたびに増やすだけの数。**この値自体は読まない。**
     ///
@@ -106,35 +103,22 @@ struct CollectionDetailView: View {
 
     /// 「本が見つかりません」の対象(missingBookのコメント参照)。
     ///
-    /// `reason`は開こうとして失敗した時点で割り出したもの(CollectionItemOpenProbe。中身は CollectionStore.location(for:) と同じ
-    /// 割り出しを、2026-09-27 からメインの外で)。
+    /// `reason`は開こうとして失敗した時点の確かめの答え(StoredBookLocator.check → BookOpenFailure)。
     /// **「見つからない」の理由は1つではない**ので、文言を分けるために持つ ―― 外付けを
     /// 外しているだけなら「削除」を勧めるべきではないし、ブックマークが使えなくなっただけなら
-    /// 実体はまだあるかもしれない(BookLocationの型コメント参照)。
+    /// 実体はまだあるかもしれない。
     private struct MissingBook {
         let id: UUID
         let title: String
-        let reason: BookLocation
-    }
-
-    /// 「本が見つかりません」の題。理由ごとに書き分ける(MissingBook.reason参照)。Finder のエイリアスの元が見つからないときの
-    /// アラートと同じく、**題 1 文で本の名前と理由を言い、本文は付けない**(ダイアログの作法 ―― docs/09。スマートライブラリと同じ文)。
-    private var missingBookTitle: String {
-        BookNotFoundText.title(name: missingBook?.title ?? "", reason: {
-            switch missingBook?.reason {
-            case .volumeUnavailable: .volumeNotConnected
-            case .unreachable: .unreadable
-            // .missing(ボリュームは付いているのに実体に届かない)と、確認が間に合っていない場合。
-            default: .missing
-            }
-        }(), locale: locale)
+        let reason: BookOpenFailure
     }
 
     private func presentMissingBook() {
         guard let missing = missingBook else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = missingBookTitle
+        // Finder のエイリアスの元が見つからないときのアラートと同じく、題 1 文で本の名前と理由を言い、本文は付けない(docs/09)。
+        alert.messageText = missing.reason.dialogTitle(name: missing.title, locale: locale)
         alert.addButton(withTitle: String(localized: "OK", language: locale))
         // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
         // (当時のお気に入りが見つからないときのアラートと同じ判断)。
@@ -261,27 +245,34 @@ struct CollectionDetailView: View {
     /// **解決と在るかの確かめはメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前はここで
     /// `CollectionStore.resolvedExistingURL(for:purpose: .userOpen)` と `location(for:)` をメインで呼んでいて、眠っている・
     /// 応答しない NAS の本を開こうとすると、SMB のタイムアウト(約 30 秒)まで何も出ないまま固まった
-    /// (CollectionItemOpenProbe の型コメント)。いまは待つ間もアプリは動き、長引けばカバーに回転表示が出る。
+    /// (StoredBookLocator の型コメント)。いまは待つ間もアプリは動き、長引けばウインドウに「中止」の付いた札が出る
+    /// (BookOpening.waitToOpen。2026-12-20 ―― 以前はカバーの小さな回転表示だけで、取りやめる手段が無かった)。
     /// `perform` は待った後に呼ばれるので、**モデル(`CollectionItem`)をそこで読まない** ―― 必要な値は呼ぶ前に写し取る
     /// (待つ間に別のウインドウが外していれば、モデルは使えなくなっている。missingBook のコメントと同じ理由)。
-    ///
-    /// 待った後は、ライブラリ機能が ON のままか(と、`stillWanted` があればそれ)を確かめる(2026-10-04 の監査 O-8 = SP-10)。
     private func withExistingURL(
-        of item: CollectionItemRow, stillWanted: (@MainActor () -> Bool)? = nil,
+        of item: CollectionItemRow, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         perform: @escaping @MainActor (URL) -> Void
     ) {
-        let material = CollectionItemOpenProbe.Material(item)
+        let (id, bookID, title) = (item.id, item.bookID, item.title)
         let preferences = preferences
-        let appState = appState
-        openTracker.resolve(material, records: collectionStore.records, stillWanted: {
-            preferences.libraryFeatureEnabled && (stillWanted?() ?? true)
-        }, onNotFound: { location in
-            missingBook = MissingBook(id: material.itemID, title: material.title, reason: location)
-        }, onTimedOut: { [weak appState] in
-            appState?.postViewerNotice(
-                RecentFilesStore.OpenFailure.timedOut.message(name: material.title, locale: preferences.effectiveLocale)
-            )
-        }, perform)
+        let records = collectionStore.records
+        Task { @MainActor [weak appState] in
+            let answer = await BookOpening.waitToOpen(
+                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled }
+            ) {
+                await StoredBookLocator.check(
+                    [await StoredBookLocator.material(forBookID: bookID, records: records)], purpose: .userOpen)
+            }
+            guard let answer else { return }
+            guard let status = answer?.first else {
+                appState?.postViewerNotice(
+                    BookOpenFailure.timedOut.message(name: title, locale: preferences.effectiveLocale)
+                        .quotedForToast(locale: preferences.effectiveLocale))
+                return
+            }
+            if let url = status.usableURL { return perform(url) }
+            missingBook = BookOpenFailure(status).map { MissingBook(id: id, title: title, reason: $0) }
+        }
     }
 
     private var header: some View {
@@ -604,17 +595,6 @@ struct CollectionDetailView: View {
             .overlay {
                 HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget(item))
             }
-            // 開く前の確かめが長引いている本(眠っている NAS へ繋ぎに行っている等)。以前は何も出ないまま固まっていた
-            // (withExistingURL(of:) のコメント。2026-09-27、表示の切り替えの監査の 11)。カバーの上に置くのですりガラス面の
-            // 輪郭は要らないが、どんな絵の上でも見えるように不透明な地の上に描く。
-            .overlay {
-                if openTracker.resolvingItemID == item.id {
-                    ProgressView()
-                        .controlSize(.small)
-                        .padding(8)
-                        .background(Color(nsColor: .windowBackgroundColor), in: Circle())
-                }
-            }
 
             // カバーの下の文字(設定が「表示しない」なら行ごと出さない)。すりガラス面に
             // 直接置く文字なので輪郭が要る(CLAUDE.mdの表)。
@@ -645,7 +625,7 @@ struct CollectionDetailView: View {
                 onOpenIn: { destination in
                     // 並びは押した時点のもの(待つ間に並びが変わっても、見ていた並びをたどる)。
                     let sequence = BookSequence.collection(items, opening: item)
-                    withExistingURL(of: item) { url in
+                    withExistingURL(of: item, purpose: .opening) { url in
                         BookWindowOpener.open(
                             BookOpenRequest(url, sequence: sequence),
                             to: destination, from: appState,
@@ -805,30 +785,16 @@ struct CollectionDetailView: View {
     /// ボリュームへの問い合わせになる)。見つかった本だけを載せ、1冊も無ければ
     /// 「本が見つかりません」。
     private func copy(_ targets: [CollectionItemRow]) {
-        let pending = targets.map { (id: $0.id, bookID: $0.bookID) }
+        let pending = targets.map { (id: $0.id, bookID: $0.bookID, title: $0.title) }
         let records = collectionStore.records
         Task { @MainActor in
-            // 手がかりは項目ごとの記録(窓口 C)。
-            let anchors = await records.anchors(for: pending.map(\.bookID))
-            let requests = pending.map {
-                (id: $0.id, bookID: $0.bookID, bookmark: anchors[$0.bookID]?.bookmarkData,
-                 volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID)
-            }
-            let resolved = await FileSystem.run { access in
-                let volumes = ItemStatus.Volumes.current()
-                return requests.map {
-                    (id: $0.id, url: ItemStatus.judge(
-                        .init(recordedPath: $0.bookID, bookmark: $0.bookmark, volumeUUID: $0.volumeUUID),
-                        volumes: volumes, purpose: .userOpen, access: access).usableURL)
-                }
-            }
-            let urls = resolved.compactMap(\.url)
+            // 冊数に比例して長くなるので期限は付けない。
+            let statuses = await StoredBookLocator.check(
+                await StoredBookLocator.materials(forBookIDs: pending.map(\.bookID), records: records), purpose: .userOpen, within: nil) ?? []
+            let urls = statuses.compactMap(\.usableURL)
             guard !urls.isEmpty else {
-                // 理由の割り出しもメインの外で(withExistingURL(of:) と同じ。2026-09-27、表示の切り替えの監査の 11)。
-                if let item = requests.first.flatMap({ collectionStore.item(withID: $0.id) }) {
-                    let material = await CollectionItemOpenProbe.Material(item).withAnchors(from: records)
-                    let location = await FileSystem.run { access in CollectionItemOpenProbe.location(of: material, access: access) }
-                    missingBook = MissingBook(id: material.itemID, title: material.title, reason: location)
+                missingBook = statuses.first.flatMap { BookOpenFailure($0) }.flatMap { reason in
+                    pending.first.map { MissingBook(id: $0.id, title: $0.title, reason: reason) }
                 }
                 return
             }
@@ -1011,11 +977,11 @@ struct CollectionDetailView: View {
         // 押した時点の並びを写しておく(確かめを待つ間に並びが変わっても、見ていた並びをたどる)。
         let sequence = BookSequence.collection(items, opening: item)
         // 確かめを待つ間にこの窓で別の本を頼んでいたら、後から置き換えない(O-8。待ち始めるここで開く意図を進める ――
-        // 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
+        // 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R6-1)。
         let appState = appState
-        let intent = appState.beginOpenIntent()
-        withExistingURL(of: item, stillWanted: { [weak appState] in appState?.isStillWanted(intent) == true }) { url in
-            appState.open(request: BookOpenRequest(url, sequence: sequence), intent: intent)
+        let intent = appState.opening.beginOpenIntent()
+        withExistingURL(of: item, purpose: .opening, intent: intent) { url in
+            appState.opening.open(request: BookOpenRequest(url, sequence: sequence), intent: intent)
         }
     }
 }

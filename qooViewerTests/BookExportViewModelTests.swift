@@ -102,10 +102,10 @@ struct BookExportViewModelTests {
         try Data(repeating: 1, count: 200).write(to: folder.appendingPathComponent("002.png"))
         let archive = environment.temporary.file("book.cbz")
         try Data(repeating: 1, count: 1_000).write(to: archive)
-        let materials: [(direct: URL?, material: StoredBookLocator.Material)] = [
-            (nil, StoredBookLocator.Material(bookID: folder.path, bookmark: nil)),
-            (archive, StoredBookLocator.Material(bookID: "/not/recorded.cbz", bookmark: nil)),
-            (nil, StoredBookLocator.Material(bookID: environment.temporary.file("gone.cbz").path, bookmark: nil)),
+        let materials: [(direct: URL?, material: ItemStatus.Material)] = [
+            (nil, ItemStatus.Material(recordedPath: folder.path, bookmark: nil)),
+            (archive, ItemStatus.Material(recordedPath: "/not/recorded.cbz", bookmark: nil)),
+            (nil, ItemStatus.Material(recordedPath: environment.temporary.file("gone.cbz").path, bookmark: nil)),
         ]
         let total = await FileSystem.run { _ in BookExportViewModel.totalSourceSize(of: materials) }
         #expect(total == 1_500)

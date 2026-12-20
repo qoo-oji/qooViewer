@@ -164,7 +164,7 @@ struct BookListRowsTests {
         await stores.lastFileSystemChangeHandling?.value
         #expect(stores.metadataCorpusStore.collectionBookIDs == [outside.path])
 
-        // 開いたときに見つけた移動(`AppState.open` が通る `BookRecordRelocator.relocate`)では 3 つの表は動かない(付け替えは `apply` だけ)。
+        // 開いたときに見つけた移動(`BookOpening.open` が通る `BookRecordRelocator.relocate`)では 3 つの表は動かない(付け替えは `apply` だけ)。
         let reopened = harness.temporary.file("reopened.cbz").path
         BookRecordRelocator.relocate(
             BookRelocationPlan(bookIDs: [outside.path: reopened], locators: [:]),

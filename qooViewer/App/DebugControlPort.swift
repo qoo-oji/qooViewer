@@ -7,7 +7,7 @@ import AppKit
 /// ■ なぜ要るのか
 /// 実機での検証の多くは見た目ではなく「どの窓に何が出ているか・メニューが淡色か」という状態の読み取りなのに、読む手段が
 /// アクセシビリティ(AX)しか無かった。AX は名前が古い(作り直したメニュー)・値が遅れる・SwiftUI のボタンに名前が無い、の 3 つの
-/// 問題があり、キー入力は最前面のアプリへ届くので送れない(docs/12)。ここは既存の入口(`AppState.open`・`selectMode`・メニューの項目
+/// 問題があり、キー入力は最前面のアプリへ届くので送れない(docs/12)。ここは既存の入口(`BookOpening.open`・`selectMode`・メニューの項目
 /// そのもの)を通して動かし、状態は値で書き出す。
 ///
 /// ■ 口の形(scripts/dev/qoo-debug-control.py が使う)
@@ -172,7 +172,7 @@ final class DebugControlPort {
             return try await open(arguments)
         case "closeBook":
             // `windowNumber` があればその窓(実機で、シークレットの窓の本だけを閉じるため)。
-            try appState(arguments).closeBook()
+            try appState(arguments).opening.closeBook()
             return [:] as [String: Any]
         case "perform":
             guard let raw = arguments["action"] as? String, let action = ViewerAction(rawValue: raw) else {
@@ -770,13 +770,13 @@ final class DebugControlPort {
             guard let number = arguments["windowNumber"] as? Int,
                   let state = stores.launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow?.windowNumber == number })
             else { throw Failure("no content window \(arguments["windowNumber"] ?? "nil")") }
-            state.open(url: url)
+            state.opening.open(url: url)
         default:
             // 外からの頼みなので、メニューが焦点の外から開くときと同じ相手(シークレットかどうかを新しい窓と揃える。CLAUDE.md)。
             guard let state = stores.launchCoordinator.frontmostContentAppStateForUnfocusedOpen() else {
                 throw Failure("no content window")
             }
-            state.open(url: url)
+            state.opening.open(url: url)
         }
         return ["path": url.path]
     }
@@ -887,8 +887,8 @@ enum DebugStateDump {
         var entry: [String: Any] = [
             "isFrontmost": isFrontmost,
             "isPrivateWindow": state.isPrivateWindow,
-            "isWaitingToOpen": state.isWaitingToOpen,
-            "isLoading": state.loadingProgress != nil,
+            "isWaitingToOpen": state.opening.isWaitingToOpen,
+            "isLoading": state.opening.loadingProgress != nil,
             "errorMessage": state.errorMessage ?? NSNull(),
             // 画面の下の知らせ(「本として開けません」など。実機で、開かなかった理由が出たかを読むため)。
             "viewerNotice": state.viewerNotice?.message ?? NSNull(),

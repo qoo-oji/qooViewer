@@ -64,7 +64,7 @@ enum LastPageBehavior: String, CaseIterable, Identifiable, Codable, Hashable, Pa
     case nextBookFirstPage
     /// 次の本を開く(その本の続きから。どこから始まるかは環境設定「開始ページ」に従う)
     case nextBook
-    /// 「ホームへ戻る」。本だけ閉じて、同じウインドウにホームを出す(AppState.closeBook())。
+    /// 「ホームへ戻る」。本だけ閉じて、同じウインドウにホームを出す(BookOpening.closeBook())。
     /// ツールバー左端のボタン・画像の右クリックの「ホームへ戻る」と同じ動作(ViewerAction.returnToWelcome)。
     ///
     /// 経緯(2026-09-26、ユーザーの指示): それまで下の`closeTab`を「本を閉じる」と呼んでいたが、画像の
@@ -115,7 +115,7 @@ enum PageBoundaryRequest: Equatable {
     /// - Parameter landsOnEdge: trueなら、読書位置の記憶や環境設定「開始ページ」より優先して
     ///   「次の本の最初のページ」「前の本の最後のページ」へ着地させる(AppState.PendingInitialEdge参照)。
     /// - Parameter continuesSlideshow: trueなら、開いた本でもスライドショーを続ける(スライドショーが最後のページに
-    ///   達して「次の本へ」になったとき。cooViewer と同じ。AppState.pendingStartsSlideshow参照)。
+    ///   達して「次の本へ」になったとき。cooViewer と同じ。BookOpening.pendingStartsSlideshow参照)。
     case openSiblingBook(forward: Bool, landsOnEdge: Bool, continuesSlideshow: Bool = false)
     /// 本だけ閉じてホームへ戻る(LastPageBehavior.returnToWelcome参照)
     case returnToWelcome

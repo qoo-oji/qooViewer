@@ -388,7 +388,7 @@ final class AppPreferences: ObservableObject {
     /// 既に本を表示している状態で、履歴(メニューバー「ファイル」→「最近使った項目を開く」、サイドパネルの「履歴」モード)から
     /// 別の本を開こうとしたときの挙動(2026-09-28、利用者の要望。既定は「現在の本を閉じて新しい本を開く」= それまでの挙動)。
     /// 「Finderから」と同じ問い・同じ選択肢なので `FinderOpenBehavior` をそのまま使う。まだ本を表示していない
-    /// (ホーム)ときは、設定に関わらずそのウインドウで開く(`AppState.openFromHistory`)。
+    /// (ホーム)ときは、設定に関わらずそのウインドウで開く(`BookWindowOpener.openFollowing`)。
     @Published var historyOpenBehavior: FinderOpenBehavior {
         didSet { defaults.set(historyOpenBehavior.rawValue, forKey: Keys.historyOpenBehavior) }
     }

@@ -1057,19 +1057,9 @@ struct SmartLibraryContent: View {
 
     private struct MissingBook {
         let path: String
-        let presence: SmartBookOpenProbe.Presence
+        let reason: BookOpenFailure
     }
 
-    /// 「本が見つかりません」の題(コレクションの同じアラートと同じ文 ―― BookNotFoundText。外しているだけなら「消えた」と読ませない)。
-    private func missingBookTitle(_ missing: MissingBook) -> String {
-        let name = (missing.path as NSString).lastPathComponent
-        let reason: BookNotFoundText.Reason = switch missing.presence {
-        case .volumeNotConnected: .volumeNotConnected
-        case .unreadable: .unreadable
-        case .missing, .present: .missing
-        }
-        return BookNotFoundText.title(name: name, reason: reason, locale: locale)
-    }
     /// グリッドのスクロール位置。選んだ枠を見える位置へ動かすときは、行の位置を実測から割り出して pt で渡す
     /// (`PanelListScrollTracker` の型コメント: Lazy コンテナの `scrollTo(id:anchor:)` は遠い行へ届かない)。
     @State private var scrollPosition = ScrollPosition()
@@ -1141,7 +1131,8 @@ struct SmartLibraryContent: View {
             guard let missing = missingBook else { return }
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = missingBookTitle(missing)
+            // 外しているだけの本を「消えた」と読ませない(BookOpenFailure)。
+            alert.messageText = missing.reason.dialogTitle(name: (missing.path as NSString).lastPathComponent, locale: locale)
             alert.addButton(withTitle: String(localized: "OK", language: locale))
             _ = WindowSheet.runAsFinderDialog(alert)
             missingBook = nil
@@ -2032,92 +2023,68 @@ struct SmartLibraryContent: View {
         )
     }
 
-    /// 本の実体の URL(パスそのもの。FolderAccessStore が許可した対象フォルダの中)を確かめてから `body` を呼ぶ。
-    /// 見つからなければ理由を添えて「本が見つかりません」(SmartBookOpenProbe)。
-    ///
-    /// **在るかの確かめは FileSystem の上で**(2026-09-22 の監査で指摘)。一覧は保存した前回のものを先に出すので、対象フォルダが
-    /// 眠っている・切れているネットワークのボリュームでも表紙は並ぶ。そこで main から `fileExists` を呼ぶと、クリック 1 回で
-    /// SMB のタイムアウト(30 秒)までアプリ全体が固まった。返ってこなければ期限で鳴らしてやめる(2026-10-04 の監査 O-5)。
-    ///
-    /// 待った後は、スマートライブラリ機能が ON のままか(と、`stillWanted` があればそれ)を確かめる(2026-10-04 の監査 O-8 = SP-10。
-    /// 以前は何も見ず、待つ間に別の本を開いても、確かめ終わった本がそれを置き換えた)。
+    /// 1 冊の `withResolvedURLs`。
     private func withResolvedURL(
-        for book: SmartBook, purpose: AppState.OpenWait.Purpose = .locating, intent: AppState.OpenIntent? = nil,
-        stillWanted: (@MainActor () -> Bool)? = nil, _ body: @escaping @MainActor (URL) -> Void
+        for book: SmartBook, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
+        _ body: @escaping @MainActor (URL) -> Void
     ) {
-        let url = URL(fileURLWithPath: book.id, isDirectory: book.kind == .folder)
-        let path = url.path
-        let preferences = preferences
-        let access = folderAccess
-        let appState = appState
-        let name = book.fileName
-        // 確かめの間は窓の札を出す(2026-10-06 の応答性の点検 R2。以前は最長 45 秒、何も出なかった)。札の「中止」で打ち切られたら
-        // 結果を捨てる。
-        let wait = appState.beginOpenWait(purpose, intent: intent)
-        Task { @MainActor [weak appState] in
-            defer { appState?.endOpenWait(wait) }
-            let presence = await SmartBookOpenProbe.check(paths: [path], firstAwaiting: {
-                await access.waitForPendingResolutions(covering: url)
-            })?.first
-            guard preferences.smartLibraryFeatureEnabled, stillWanted?() ?? true,
-                  appState?.isOpenWaitCancelled(wait) != true
-            else { return }
-            switch presence {
-            case .present: body(url)
-            case .some(let presence): missingBook = MissingBook(path: book.id, presence: presence)
-            case nil: appState?.postViewerNotice(Self.notRespondingNotice(name, locale: preferences.effectiveLocale))
-            }
-        }
+        withResolvedURLs(for: [book], purpose: purpose, intent: intent) { body($0[0]) }
     }
 
-    /// 何冊か(右クリックの相手)の URL を確かめてから `body` を呼ぶ。見つかった本だけを渡し、1 冊も見つからなければ
-    /// 「本が見つかりません」(先頭の本の理由)。確かめは FileSystem の上で、期限つき(`withResolvedURL` と同じ理由)。
-    private func withResolvedURLs(for books: [SmartBook], _ body: @escaping @MainActor ([URL]) -> Void) {
+    /// 本の実体の URL(パスそのもの。FolderAccessStore が許可した対象フォルダの中)を確かめてから `body` を呼ぶ。見つかった本だけを渡し、
+    /// 1 冊も見つからなければ理由を添えて「本が見つかりません」(先頭の本の理由。BookOpenFailure)。
+    ///
+    /// **在るかの確かめは FileSystem の上で、期限つき**(StoredBookLocator.check。2026-09-22 の監査で指摘)。一覧は保存した前回のものを
+    /// 先に出すので、対象フォルダが眠っている・切れているネットワークのボリュームでも表紙は並ぶ。そこで main から `fileExists` を呼ぶと、
+    /// クリック 1 回で SMB のタイムアウト(30 秒)までアプリ全体が固まった。スマートライブラリの本はブックマークを持たないので、
+    /// 確かめるのはパスだけ。
+    ///
+    /// 待つ間の札と、待った後の確かめ直し(機能の ON/OFF・中止・後からの頼み)は `BookOpening.waitToOpen`。
+    private func withResolvedURLs(
+        for books: [SmartBook], purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
+        _ body: @escaping @MainActor ([URL]) -> Void
+    ) {
         let urls = books.map { URL(fileURLWithPath: $0.id, isDirectory: $0.kind == .folder) }
-        let paths = urls.map(\.path)
         let preferences = preferences
         let access = folderAccess
-        let appState = appState
-        let name = books.first?.fileName ?? ""
-        let wait = appState.beginOpenWait(.locating)
         Task { @MainActor [weak appState] in
-            defer { appState?.endOpenWait(wait) }
-            let presences = await SmartBookOpenProbe.check(paths: paths, firstAwaiting: {
-                await access.waitForPendingResolutions()
-            })
-            guard preferences.smartLibraryFeatureEnabled, appState?.isOpenWaitCancelled(wait) != true else { return }
-            guard let presences else {
-                // 期限切れ。以前はビープだけで、45 秒待たせた理由が分からなかった(R2-5。履歴の確かめと同じ文)。
-                appState?.postViewerNotice(Self.notRespondingNotice(name, locale: preferences.effectiveLocale))
+            let answer = await BookOpening.waitToOpen(
+                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.smartLibraryFeatureEnabled }
+            ) {
+                // 起動直後はフォルダの許可の裏の解決を待つ(O-5)。1 冊なら、その本を覆う許可だけ。
+                await StoredBookLocator.check(
+                    urls.map { .init(recordedPath: $0.path, bookmark: nil) }, purpose: .background,
+                    after: {
+                        if urls.count == 1 {
+                            await access.waitForPendingResolutions(covering: urls[0])
+                        } else {
+                            await access.waitForPendingResolutions()
+                        }
+                    })
+            }
+            guard let answer, let first = books.first else { return }
+            let found = zip(urls, answer ?? []).filter { $0.1.usableURL != nil }.map(\.0)
+            if !found.isEmpty { return body(found) }
+            guard let status = answer?.first else {
+                // 期限切れ。以前はビープだけで、45 秒待たせた理由が分からなかった(R2-5)。
+                appState?.postViewerNotice(
+                    BookOpenFailure.timedOut.message(name: first.fileName, locale: preferences.effectiveLocale)
+                        .quotedForToast(locale: preferences.effectiveLocale))
                 return
             }
-            let found = zip(urls, presences).filter { $0.1 == .present }.map(\.0)
-            if found.isEmpty {
-                if let first = books.first, let presence = presences.first {
-                    missingBook = MissingBook(path: first.id, presence: presence)
-                }
-            } else {
-                body(found)
-            }
+            missingBook = BookOpenFailure(status).map { MissingBook(path: first.id, reason: $0) }
         }
-    }
-
-    /// 確かめが期限までに返ってこなかったときの知らせ(履歴と同じ文)。
-    static func notRespondingNotice(_ name: String, locale: Locale) -> String {
-        RecentFilesStore.OpenFailure.timedOut.message(name: name, locale: locale)
     }
 
     private func open(_ book: SmartBook) {
         // 見えている並びを渡す ―― 「次の本へ」「前の本へ」がこの並びをたどる(BookSequence)。
         let sequence = state.sequence(opening: book)
         // 確かめを待つ間にこの窓で別の本を頼んでいたら、後から置き換えない(O-8。待ち始めるここで開く意図を進める ――
-        // 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
+        // 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R6-1)。
         let appState = appState
-        let intent = appState.beginOpenIntent()
-        withResolvedURL(
-            for: book, purpose: .opening, intent: intent, stillWanted: { [weak appState] in appState?.isStillWanted(intent) == true }
-        ) {
-            appState.open(request: BookOpenRequest($0, sequence: sequence), intent: intent)
+        let intent = appState.opening.beginOpenIntent()
+        withResolvedURL(for: book, purpose: .opening, intent: intent) {
+            appState.opening.open(request: BookOpenRequest($0, sequence: sequence), intent: intent)
         }
     }
 }

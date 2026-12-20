@@ -324,7 +324,7 @@ struct ViewerViewModelTests {
             #expect(viewer.isSlideshowActive)
             #expect(requests.isEmpty)
         case .nextBook, .nextBookFirstPage:
-            // ここでは止め、次の本で始め直してもらう(AppState.pendingStartsSlideshow)。
+            // ここでは止め、次の本で始め直してもらう(BookOpening.pendingStartsSlideshow)。
             #expect(!viewer.isSlideshowActive)
             #expect(requests == [.openSiblingBook(forward: true, landsOnEdge: behavior == .nextBookFirstPage,
                                                   continuesSlideshow: true)])

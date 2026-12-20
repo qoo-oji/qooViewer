@@ -12,7 +12,8 @@ QooViewerApp (@main)
  └─ .commands ……………………………………………… メニューバー(FocusedValue 経由でウインドウと結ぶ)
 
 ContentView(ウインドウ/タブごと)
- ├─ AppState(このウインドウの状態。本を開く/閉じる、橋渡しクロージャ、メニュー用の値)
+ ├─ AppState(このウインドウの状態。橋渡しクロージャ、メニュー用の値)
+ │   └─ BookOpening(`opening`。本を開く/閉じる)
  ├─ SidePanelBrowserState(フォルダブラウザ。本の切替をまたいで生きる)
  ├─ BookContentsBrowserState(本の中身ブラウザ。本ごとに作り直す)
  ├─ WelcomeLibraryState(ホームの表示の状態。選択中のコレクショングループ・モード・並び順・3 画面で共通の左ペインの幅)
@@ -77,8 +78,11 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 
 `ContentView` が `@StateObject` として作り、ウインドウ/タブごとに独立しています。
 
-- 本を開く・閉じる(`open(request:)`、`closeBook()`、`openSibling`、`openAllImagesInCurrentFolder`)。
-  読み込みは世代トークン(`openToken`)で古い結果を捨て、`loadingProgress` で進捗を出す。
+- **本を開く・閉じるは `AppState.opening`(`BookOpening`、ウインドウごとに 1 つ。2026-12-20 に `AppState` から分けた)**:
+  `open(request:)`、`closeBook()`、`openSibling`、開く意図(`Intent`)、開く前の確かめの札(`waitToOpen`)、セキュリティスコープ、
+  一覧の並び(`bookSequence`)。読み込みは世代トークン(`openToken`)で古い結果を捨て、`loadingProgress` で進捗を出す。`AppState` は
+  ウインドウの状態(`currentBook` など)を持ち、`opening` の変化を自分の `objectWillChange` へ中継する。
+  新しいウインドウ・タブを作るのは `BookWindowOpener` だけ(→ [09](09-ui-and-windows.md))。
 - `isPrivateWindow`(`let`。ウインドウの生涯変わらない)。`actsAsRegularWindow` は
   「シークレットモードで起動」のときの最初のウインドウの扱い。
 - `hostWindow`(weak)、`currentBook`、`currentPageIndex`、`currentPartnerPageIndex`、
@@ -291,7 +295,7 @@ SwiftData のモデルの変更は SwiftUI の再描画を自動では起こし�
 
 1. 入口(ホームのコレクション・ドロップ・Finder・履歴・サイドパネル・隣の本)が
    `BookOpenRequest` を作る。複数の画像なら1冊のその場限りの本、それ以外は先頭1件だけ。
-2. `AppState.open(request:)` が前の本のセキュリティスコープを閉じ、新しい URL を開き、
+2. `BookOpening.open(request:)` が前の本のセキュリティスコープを閉じ、新しい URL を開き、
    `BookLoader.load(from:progress:)` の走査を `FileSystem` の上で走らせる(→ [04](04-book-loading.md))。
 3. 返ってきた `MangaBook` について、4つのストアで bookID の追従(inode による移動検知)、
    履歴の記録、`LastActiveBookStore` の更新、隣の本の一覧の再読み込みを行う。

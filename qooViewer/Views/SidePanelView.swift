@@ -82,22 +82,19 @@ struct SidePanelView: View {
     var onExportPage: ((Int) -> Void)?
     /// 一覧のファイル/フォルダを本として開く(上段のファイル・フォルダ行、下段の
     /// 「新しい本として開く」フォールバックの両方から呼ばれる)。呼び出し側でパネルを
-    /// 閉じてからAppState.open(url:)を行う。
+    /// 閉じてからBookOpening.open(request:)を行う。
     var onOpen: (URL) -> Void
     /// 「履歴」モードの行をクリックして開く。`onOpen` と違い、環境設定「本を開く」の「履歴から」に従って新しいタブ/ウインドウに
-    /// 開くことがある(2026-09-28。`AppState.openFromHistory`)。パネルを閉じるかどうかは呼び出し側が結果で決める。
+    /// 開くことがある(2026-09-28。`BookWindowOpener.openFollowing`)。パネルを閉じるかどうかは呼び出し側が結果で決める。
     /// 待ってから開く(ブックマークの解決を待った)ので、待ち始めたときの開く意図を添える(nil = 新しい窓・タブで開くので照合しない。
-    /// AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
-    var onOpenFromHistory: (URL, AppState.OpenIntent?) -> Void
-    /// 「履歴」モードの行が開けなかった(繋がっていないボリューム・消えた・ゴミ箱)ときの知らせを出す(2026-10-04 の監査 SP-7。
-    /// 呼び出し側は `AppState.postViewerNotice` へ渡す。以前は黙って何もしなかった)。
-    var onHistoryOpenFailure: (String) -> Void
+    /// BookOpening.Intent、2026-10-04 のレビューの R6-1)。
+    var onOpenFromHistory: (URL, BookOpening.Intent?) -> Void
     /// フォルダブラウザの移動でたどり着いたフォルダの画像を表示する(moveAndShowImages)。
     /// `onOpen`と違い**履歴に残さない** ―― 目的の本を探して通り抜けただけのフォルダで履歴が
     /// 埋まらないようにするため(BookOpenRequest.recordsInHistory参照)。
-    /// 画像があるかを確かめてから呼ぶので、確かめ始めたときの控え(`AppState.openIntentWithoutClaiming`)を添える(レビューの R8a-1)。
-    var onBrowseToFolder: (URL, AppState.OpenIntent) -> Void
-    /// 開く意図(AppState.OpenIntent)を取る相手(このウインドウの AppState)。**観察はしない** ―― 本のたびに変わる値をこのビューの
+    /// 画像があるかを確かめてから呼ぶので、確かめ始めたときの控え(`BookOpening.openIntentWithoutClaiming`)を添える(レビューの R8a-1)。
+    var onBrowseToFolder: (URL, BookOpening.Intent) -> Void
+    /// 開く意図(BookOpening.Intent)を取る相手(このウインドウの AppState)。**観察はしない** ―― 本のたびに変わる値をこのビューの
     /// 描き直しの契機にしないため、`@EnvironmentObject` ではなく弱い参照で持つ。
     weak var openIntentOwner: AppState?
     /// 下段で、既に本のページ一覧に含まれている画像をダブルクリックしたときのジャンプ。
@@ -119,7 +116,7 @@ struct SidePanelView: View {
     /// ライブラリのツリーから本を開く(`onOpen` / `onOpenInNewWindow` の要求版。要求にコレクションの本の並び
     /// ―― `BookSequence` ―― が載る。2026-09-22)。パネルを閉じるかどうかは `onOpen` / `onOpenInNewWindow` と同じ。
     /// 開く意図を添える(ツリーは項目のブックマークの解決を待ってから開く。R6-1)。
-    var onOpenRequest: (BookOpenRequest, AppState.OpenIntent?) -> Void
+    var onOpenRequest: (BookOpenRequest, BookOpening.Intent?) -> Void
     var onOpenRequestInNewWindow: (BookOpenRequest, BookOpenDestination) -> Void
 
     // MARK: - ブックマークモード用
@@ -309,8 +306,7 @@ struct SidePanelView: View {
                         recentFiles: recentFiles,
                         currentBookPath: currentBookPath,
                         onOpen: onOpenFromHistory,
-                        onOpenInNewWindow: onOpenInNewWindow,
-                        onOpenFailure: onHistoryOpenFailure
+                        onOpenInNewWindow: onOpenInNewWindow
                     )
                 }
             case .pages:
@@ -997,7 +993,7 @@ struct SidePanelView: View {
     /// (2026-10-04 のレビューの R8a-1。以前は待つ前に取った表示中の本と比べていて、何も確かめておらず、待つ間に履歴・⌘→・ドロップで
     /// 開いた本を、確かめ終えたフォルダが置き換えた)。
     ///
-    /// 開く意図は**控えるだけで進めない**(`openIntentWithoutClaiming`。AppState.OpenIntent の決まり)。移動は「開く」指示では
+    /// 開く意図は**控えるだけで進めない**(`openIntentWithoutClaiming`。BookOpening.Intent の決まり)。移動は「開く」指示では
     /// なく、画像が無ければ何も開かない ―― 意図を進めると、先に頼まれて確かめを待っている本(コレクション・履歴)を、画像の無い
     /// フォルダへ移っただけで捨てさせてしまう。
     /// `moveAndShowImages` が「直下に画像があるか」の確かめを待つ上限。
@@ -1006,7 +1002,7 @@ struct SidePanelView: View {
     private func moveAndShowImages(_ move: () -> Void) {
         move()
         guard let directory = folderState.currentDirectory, !isCurrentBookFolder(directory),
-              let intent = openIntentOwner?.openIntentWithoutClaiming() else { return }
+              let intent = openIntentOwner?.opening.openIntentWithoutClaiming() else { return }
         let folderState = folderState
         let onBrowseToFolder = onBrowseToFolder
         let owner = openIntentOwner
@@ -1017,13 +1013,13 @@ struct SidePanelView: View {
                 await FileSystem.run { access in DirectoryBrowser.directlyContainsImageFile(directory, access: access) }
             }) ?? false
             guard hasImages, let folderState, folderState.currentDirectory?.path == directory.path,
-                  owner?.isStillWanted(intent) == true
+                  owner?.opening.isStillWanted(intent) == true
             else { return }
             folderState.skipNextAnchorOnce(for: directory)
             onBrowseToFolder(directory, intent)
             // 読み込みを始めなかった(`open` の照合に落ちた・シークレットウインドウへ回した)なら、この窓の本は替わらないので、
             // 見送りの印をここで下ろす(読み込みが始まったなら、終わったときに ContentView が下ろす。2026-10-04 のレビューの RC-4)。
-            if let owner, owner.loadingProgress == nil {
+            if let owner, owner.opening.loadingProgress == nil {
                 folderState.handleOpenEnded(currentBook: owner.currentBook)
             }
         }
@@ -1523,13 +1519,13 @@ private struct BookContentsSectionView: View {
 
     private func handleImageClick(_ entry: BookInternalBrowsing.Entry) {
         // 入れ子の書庫は裏で書き出してから開く(BookContentsBrowserState.resolveImageClick)。待つ間に別の本が頼まれていたら開かない
-        // (後から頼んだ方が勝つ。AppState.OpenIntent)。意図は書き出しを始めたと分かってから取る(ページへ飛ぶだけのクリックで、
+        // (後から頼んだ方が勝つ。BookOpening.Intent)。意図は書き出しを始めたと分かってから取る(ページへ飛ぶだけのクリックで、
         // 待っているほかの入口を降ろさない)。
         let pendingIntent = PendingOpenIntent()
         let state = state
         let onOpen = onOpen
         let result = state.resolveImageClick(on: entry, bookPages: bookPages) { [weak owner = openIntentOwner] url in
-            guard let intent = pendingIntent.intent, owner?.isStillWanted(intent) == true else { return }
+            guard let intent = pendingIntent.intent, owner?.opening.isStillWanted(intent) == true else { return }
             // 一時コピーの寿命は開く側(AppState)へ移す(下の .openAsNewBook と同じ)。
             state.handOffTemporaryFile(url)
             onOpen(url)
@@ -1541,7 +1537,7 @@ private struct BookContentsSectionView: View {
             clickRevealUntil = Date().addingTimeInterval(0.5)
             onJumpToPage(index)
         case .materializingNewBook:
-            pendingIntent.intent = openIntentOwner?.beginOpenIntent()
+            pendingIntent.intent = openIntentOwner?.opening.beginOpenIntent()
         case .openAsNewBook(let url):
             // 入れ子の書庫を書き出した一時コピーなら、寿命は開く側(AppState)へ移す。この状態は本が替わった直後に解放されるので、
             // 持ったままだと開いたばかりの本のファイルを消す(2026-10-04 の監査 SP-4、実測: ページが真っ黒になった)。
@@ -1807,16 +1803,14 @@ private struct SidePanelHistorySectionView: View {
     /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
     @Environment(\.dataUndoStack) private var dataUndo
     @EnvironmentObject private var preferences: AppPreferences
-    /// 開く前の確かめを待つ間に、この窓で別の本が頼まれたかを見る(開く意図 `AppState.OpenIntent`。`resolve(_:replacesBook:then:)`)。
+    /// 開く前の確かめを待つ間に、この窓で別の本が頼まれたかを見る(開く意図 `BookOpening.Intent`。`open(_:)`)。
     @EnvironmentObject private var appState: AppState
     @ObservedObject var recentFiles: RecentFilesStore
     var currentBookPath: String?
     /// 行の「開く」(SidePanelView.onOpenFromHistory)。待ち始めたときの開く意図を添える(この窓の本を置き換えないなら nil)。
-    var onOpen: (URL, AppState.OpenIntent?) -> Void
+    var onOpen: (URL, BookOpening.Intent?) -> Void
     /// 行の右クリックから、新しいウインドウ/タブで開く(SidePanelView.onOpenInNewWindow)。
     var onOpenInNewWindow: (URL, BookOpenDestination) -> Void
-    /// 開けなかった理由の知らせ(SidePanelView.onHistoryOpenFailure)。
-    var onOpenFailure: (String) -> Void
 
     @State private var filterText = ""
 
@@ -1887,34 +1881,13 @@ private struct SidePanelHistorySectionView: View {
         }
     }
 
-    /// 開く直前の解決。開けなければ理由を知らせる(2026-10-04 の監査 SP-7。RecentFilesStore.resolveForOpening)。解決は
-    /// メインの外なので、開けたら `body` を呼ぶ(監査 §2-4)。
-    ///
-    /// この窓の本を置き換える開き方(`replacesBook`)なら、待ち始めるここで開く意図を進め、待つ間にこの窓で別の本が頼まれていたら
-    /// 開かない(後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R6-1)。新しいタブ・ウインドウへ開くときは
-    /// この窓の本と競わないので、意図を進めず照合もしない(以前は照合して、待つ間にこの窓で本を開くと新しいタブの頼みまで消えた)。
-    private func resolve(
-        _ entry: RecentFilesStore.Entry, replacesBook: Bool,
-        then body: @escaping @MainActor (URL, AppState.OpenIntent?) -> Void
-    ) {
-        let appState = appState
-        let intent = replacesBook ? appState.beginOpenIntent() : nil
-        // 確かめの間は窓の札を出す(2026-10-06 の応答性の点検 R2-3。以前は最長 45 秒、何も出なかった)。札の「中止」で打ち切られたら
-        // 新しいタブ・ウインドウへ開くものも結果を捨てる。
-        let wait = appState.beginOpenWait(intent: intent)
-        let task = recentFiles.resolveForOpening(
-            entry, locale: preferences.effectiveLocale, report: onOpenFailure,
-            stillWanted: { [weak appState] in
-                // 窓が閉じた(appState が無い)ときは、新しいタブ・ウインドウへ開く頼みを捨てない(以前と同じ)。
-                if appState?.isOpenWaitCancelled(wait) == true { return false }
-                guard let intent else { return true }
-                return appState?.isStillWanted(intent) == true
-            },
-            then: { url in body(url, intent) }
-        )
-        Task { @MainActor [weak appState] in
-            await task.value
-            appState?.endOpenWait(wait)
+    /// 行の本を環境設定「履歴から」に従って開く。開けなければ理由を知らせる(2026-10-04 の監査 SP-7。RecentFilesStore.resolveForOpening)。
+    /// 新しいタブ・ウインドウへ開くときは開く意図を進めない(以前は照合して、待つ間にこの窓で本を開くと新しいタブの頼みまで消えた)。
+    private func open(_ entry: RecentFilesStore.Entry) {
+        let destination = BookWindowOpener.destination(
+            following: preferences.historyOpenBehavior, hasOpenBook: appState.currentBook != nil)
+        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: destination == nil) { url, intent in
+            onOpen(url, intent)
         }
     }
 
@@ -1936,19 +1909,20 @@ private struct SidePanelHistorySectionView: View {
         .panelOutlinedAccent(in: Rectangle(), isEnabled: isCurrent)
         // パスまで見せることで、同名の本が複数ある場合に見分けられるようにする。
         .help(entry.path)
-        // 開く直前に初めてブックマークを解決する(消えた本は履歴から取り除かれ、開けない理由は知らせる ―― resolve(_:))。
+        // 開く直前に初めてブックマークを解決する(消えた本は履歴から取り除かれ、開けない理由は知らせる ―― open(_:))。
         .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) {
-            resolve(entry, replacesBook: appState.historyOpenReplacesCurrentBook) { url, intent in onOpen(url, intent) }
+            open(entry)
         }
         .sidePanelContextHighlight(rowID: "history:\(entry.id)")
         .contextMenu {
             HistoryEntryMenuItems(
                 entry: entry,
-                onOpen: {
-                    resolve(entry, replacesBook: appState.historyOpenReplacesCurrentBook) { url, intent in onOpen(url, intent) }
-                },
+                onOpen: { open(entry) },
                 onOpenIn: { destination in
-                    resolve(entry, replacesBook: false) { url, _ in onOpenInNewWindow(url, destination) }
+                    // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない。
+                    recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
+                        onOpenInNewWindow(url, destination)
+                    }
                 }
             )
         }
@@ -2814,5 +2788,5 @@ struct SidebarVisualEffectView: NSViewRepresentable {
 /// 始めたと分かってから入れ、書き出しが済んだときに読む。
 @MainActor
 private final class PendingOpenIntent {
-    var intent: AppState.OpenIntent?
+    var intent: BookOpening.Intent?
 }

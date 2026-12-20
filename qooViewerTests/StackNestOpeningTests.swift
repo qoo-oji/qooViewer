@@ -95,7 +95,7 @@ struct StackNestOpeningTests {
             _ = try await FixtureBook.load(fixture.referenceURL)
             Issue.record("401 なのに開けてしまった")
         } catch {
-            // AppState.open はこの errorDescription をアラートに出す。
+            // BookOpening.open はこの errorDescription をアラートに出す。
             #expect(
                 (error as? LocalizedError)?.errorDescription
                     == StackNestOpenError(error: StackNestViewerError(.expired)).errorDescription
@@ -433,8 +433,8 @@ struct StackNestOpeningTests {
         state.metadataStore = library.metadata
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
-        state.open(request: request)
-        await state.openTask?.value
+        state.opening.open(request: request)
+        await state.opening.openTask?.value
         let opened = try #require(state.currentBook)
         #expect(opened.stackNestReference?.token == StackNestTestBook.token)
         // 「直前の本へ戻る」は淡色(開き直すのは StackNest から)。置き場所の無い本なので、前後の本へは進まず理由を知らせ、
@@ -443,10 +443,10 @@ struct StackNestOpeningTests {
         #expect(!state.canReopenLastBook)
         // 前へ・次へのどちらも、それぞれ理由を知らせる(片方が黙って何もしない形を見逃さないよう、1 回ずつ確かめる)。
         let expectedNotice = AppState.noBrowsableLocationNotice(locale: preferences.effectiveLocale)
-        state.openSibling(after: fixture.referenceURL)
+        state.opening.openSibling(after: fixture.referenceURL)
         let afterNotice = try #require(state.viewerNotice)
         #expect(afterNotice.message == expectedNotice)
-        state.openSibling(before: fixture.referenceURL)
+        state.opening.openSibling(before: fixture.referenceURL)
         let beforeNotice = try #require(state.viewerNotice)
         #expect(beforeNotice.message == expectedNotice)
         #expect(beforeNotice.id != afterNotice.id)
@@ -456,14 +456,14 @@ struct StackNestOpeningTests {
         // 中身が同じ(同じ鍵): 今までどおり前へ出すだけ。開き直すと manifest を問い合わせるので、その数で見る。
         let manifestsBefore = fixture.manifestRequestCount
         await state.reloadIfStackNestReferenceChanged(request)?.value
-        await state.openTask?.value
+        await state.opening.openTask?.value
         #expect(fixture.manifestRequestCount == manifestsBefore)
         #expect(state.currentBook?.viewerIdentity == opened.viewerIdentity)
 
         // StackNest が同じパスへ新しい鍵で書き直した(施錠を変えた後に StackNest から開き直した): そのウインドウで読み込み直す。
         try fixture.writeReference(token: "renewed-token-0123456789", pageCount: 6, startPage: 3)
         await state.reloadIfStackNestReferenceChanged(request)?.value
-        await state.openTask?.value
+        await state.opening.openTask?.value
         #expect(state.currentBook?.id == opened.id)
         #expect(state.currentBook?.stackNestReference?.token == "renewed-token-0123456789")
         #expect(state.currentBook?.viewerIdentity != opened.viewerIdentity)
@@ -473,8 +473,8 @@ struct StackNestOpeningTests {
         let folder = fixture.temporary.file("Plain Book")
         try FixtureFolder.make(at: folder, pages: [.init("001.png", number: 1)])
         let plainRequest = BookOpenRequest(folder)
-        state.open(request: plainRequest)
-        await state.openTask?.value
+        state.opening.open(request: plainRequest)
+        await state.opening.openTask?.value
         #expect(state.currentBook?.sourceURL.path == folder.path)
         #expect(state.reloadIfStackNestReferenceChanged(plainRequest) == nil)
         // 履歴に残るのはフォルダの本だけ(StackNest の本は記録を残さない ―― MangaBook.leavesNoRecord)。
@@ -501,8 +501,8 @@ struct StackNestOpeningTests {
         let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
-        state.open(request: request)
-        await state.openTask?.value
+        state.opening.open(request: request)
+        await state.opening.openTask?.value
         #expect(state.currentBook?.stackNestReference?.token == StackNestTestBook.token)
         let folder = fixture.temporary.file("Plain Book")
         try FixtureFolder.make(at: folder, pages: [.init("001.png", number: 1)])
@@ -512,16 +512,16 @@ struct StackNestOpeningTests {
         try fixture.writeReference(token: "renewed-token-0123456789", pageCount: 6, startPage: 3)
         let manifestsBefore = fixture.manifestRequestCount
         let reload = state.reloadIfStackNestReferenceChanged(request)
-        let newer = state.beginOpenIntent()
+        let newer = state.opening.beginOpenIntent()
         await reload?.value
-        await state.openTask?.value
+        await state.opening.openTask?.value
         // 読み終えた後で古い本を読み込み直さない。
         #expect(fixture.manifestRequestCount == manifestsBefore)
         #expect(state.currentBook?.stackNestReference?.token == StackNestTestBook.token)
 
         // 後から頼まれた本は、読み込み直しに取り消されずに開く。
-        state.open(request: BookOpenRequest(folder), intent: newer)
-        await state.openTask?.value
+        state.opening.open(request: BookOpenRequest(folder), intent: newer)
+        await state.opening.openTask?.value
         #expect(state.currentBook?.sourceURL.path == folder.path)
         withExtendedLifetime((preferences, recentFiles)) {}
     }
@@ -542,15 +542,15 @@ struct StackNestOpeningTests {
         let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
         let request = BookOpenRequest(fixture.referenceURL)
-        state.open(request: request)
-        await state.openTask?.value
+        state.opening.open(request: request)
+        await state.opening.openTask?.value
         // このウインドウで、待ってから開く入口が先に待ち始めている(兄弟の探索など)。
-        let pending = state.beginOpenIntent()
+        let pending = state.opening.beginOpenIntent()
         // その間に、同じ本を開く別の要求が来た(参照ファイルは書き直されていない)。
         await state.reloadIfStackNestReferenceChanged(request)?.value
-        await state.openTask?.value
+        await state.opening.openTask?.value
         // 先に待っていた入口は、まだ開いてよい。
-        #expect(state.isStillWanted(pending))
+        #expect(state.opening.isStillWanted(pending))
         withExtendedLifetime((preferences, recentFiles)) {}
     }
 
@@ -569,9 +569,9 @@ struct StackNestOpeningTests {
         state.metadataStore = library.metadata
         let recentFiles = RecentFilesStore(defaults: suite.defaults, records: library.metadata.records)
         state.recentFiles = recentFiles
-        state.open(request: BookOpenRequest(fixture.referenceURL))
-        await state.openTask?.value
-        #expect(state.bookSequence == nil)
+        state.opening.open(request: BookOpenRequest(fixture.referenceURL))
+        await state.opening.openTask?.value
+        #expect(state.opening.bookSequence == nil)
         // 別のウインドウの一覧(並び)から同じ本が頼まれ、StackNest は参照ファイルを書き直していた。
         let sequence = try #require(BookSequence(
             entries: [.file(path: fixture.referenceURL.path), .file(path: fixture.temporary.file("Other.cbz").path)], position: 0
@@ -579,9 +579,9 @@ struct StackNestOpeningTests {
         let foreign = BookOpenRequest(fixture.referenceURL, sequence: sequence)
         try fixture.writeReference(token: "renewed-token-0123456789", pageCount: 6, startPage: 2)
         await state.reloadIfStackNestReferenceChanged(foreign)?.value
-        await state.openTask?.value
+        await state.opening.openTask?.value
         #expect(state.currentBook?.stackNestReference?.token == "renewed-token-0123456789")
-        #expect(state.bookSequence == nil)
+        #expect(state.opening.bookSequence == nil)
         withExtendedLifetime((preferences, recentFiles)) {}
     }
 

@@ -190,7 +190,7 @@ extension FileBrowserActions {
             break
         case .openInViewer:
             guard !urls.isEmpty else { return }
-            appState?.open(urls: urls)
+            appState?.opening.open(urls: urls)
         case let .transfer(plan, destination):
             state?.operations.drop(plan, into: destination)
         }

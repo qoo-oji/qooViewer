@@ -150,7 +150,7 @@ struct MangaBook: Identifiable, Hashable {
     /// この本を閉じた後にアプリ側の記録が一切残ってはいけないかどうか。
     /// シークレットウインドウ(AppState.isPrivateWindow)と並ぶ、もう一方の「書かない」条件。
     /// 実際のガードは、この値とisPrivateWindowをORした
-    /// ViewerViewModel.skipsPersistence / AppState.open内のローカル変数が担う。
+    /// ViewerViewModel.skipsPersistence / BookOpening.open内のローカル変数が担う。
     var isTransient: Bool { origin == .imageFiles }
 
     /// 入れ子の書庫を一時フォルダへ書き出したものを開いた本か(サイドパネルの中身ブラウザの「新しい本として開く」。
@@ -159,14 +159,14 @@ struct MangaBook: Identifiable, Hashable {
     /// 判定は窓口(`FileSystem.isTemporaryItem`。本が出来上がる前の開く要求の URL にも同じものを使う)。
     var isTemporaryCopy: Bool { FileSystem.isTemporaryItem(sourceURL) }
 
-    /// シークレットフォルダ(`SecretFolderStore`)の中の本か。**開いた時点の値**で、`AppState.open` が読み込んだ直後に入れる
+    /// シークレットフォルダ(`SecretFolderStore`)の中の本か。**開いた時点の値**で、`BookOpening.open` が読み込んだ直後に入れる
     /// (表示している間に一覧が変わっても揺れない ―― 次に開いたときから効く。利用者の決定 2026-10-03)。
     /// 真の本は保存データに何も残さず(`leavesNoRecord`)、表示している間はその窓をシークレットウインドウの見た目にする
     /// (`AppState.showsAsPrivate`)。
     var isInSecretFolder: Bool = false
 
     /// 本の実体について、保存データの行を作る・照らし合わせるときに要る事実(識別子・指紋・ブックマーク)。読み込んだ側が
-    /// メインの外で求めて入れる(`BookSourceFacts`。`AppState.open`・レイアウトの編集ウインドウ・保存データの取り込み)。
+    /// メインの外で求めて入れる(`BookSourceFacts`。`BookOpening.open`・レイアウトの編集ウインドウ・保存データの取り込み)。
     /// nil の本(テストが直接組んだ本)では、書き込み側がその場で求める。`==` / `hash` には入らない(下)。
     var sourceFacts: BookSourceFacts? = nil
 

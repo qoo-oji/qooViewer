@@ -455,7 +455,7 @@ final class FolderAccessStore: ObservableObject {
     func requestAccess(toFolder folder: URL?, message: String, locale: Locale, window: NSWindow? = nil) async -> Bool {
         if let folder {
             if isPathCovered(folder) { return true }
-            _ = try? await FileSystem.withDeadline(AppState.sequenceProbeLimit) { @MainActor in
+            _ = try? await FileSystem.withDeadline(BookOpening.sequenceProbeLimit) { @MainActor in
                 await self.waitForPendingResolutions(covering: folder)
             }
             if isPathCovered(folder) { return true }
