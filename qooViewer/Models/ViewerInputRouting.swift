@@ -79,7 +79,7 @@ enum ViewerInputDecision: Equatable {
     case pass
     /// 何もせず消費する。
     case consume
-    /// カーソルの自動非表示の解除・クロームの自動表示を行ってから通す。
+    /// カーソルの自動非表示の解除を行ってから通す。
     case mouseMoved
     case perform(ViewerAction)
     case closeThumbnailGrid
@@ -110,8 +110,7 @@ enum ViewerInputRouter {
 
     static func route(_ event: ViewerInputEvent, in context: ViewerInputContext) -> ViewerInputDecision {
         let menuModifiers = event.modifierFlags.intersection([.command, .option, .control])
-        // マウス移動(.mouseMoved)は、カーソル自動非表示の解除・ツールバー/プログレスバーの
-        // 自動表示のトリガーとして、サムネイル一覧表示中かどうかに関わらず常に処理する必要が
+        // マウス移動(.mouseMoved)は、カーソル自動非表示の解除のために、サムネイル一覧表示中かどうかに関わらず常に処理する必要が
         // ある。下のサムネイル一覧のガードより後ろにあると、サムネイル一覧を開いている間
         // マウスを動かしてもregisterMouseActivity()が呼ばれず、カーソル自動非表示のタイマーが
         // 解除されない(ユーザー報告: サムネイル一覧上でカーソルが見えなくなる)。

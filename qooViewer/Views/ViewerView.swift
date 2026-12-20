@@ -141,28 +141,8 @@ struct ViewerView: View {
     /// このウインドウに複数のタブがあるか。右クリックの「タブを閉じる」を、タブが1枚だけのときに
     /// 淡色にするため(WindowTabGroupObserver参照)。
     @StateObject private var tabGroupObserver = WindowTabGroupObserver()
-    /// 自動隠し中のツールバーを、マウスが画面端に近いために一時的に表示しているかどうか。
-    /// フルスクリーン中、またはウインドウ表示でもhideToolbarがONのときに使われる
-    /// (自動隠しが有効でないときは常にtrue相当として扱う。bodyの表示条件参照)。
-    ///
-    /// **最初は隠しておく**(2026-09-27、利用者の報告)。以前は true から始め、本を開いた時点(setUpWindowObservers)でも
-    /// true にしていたので、隠す設定なのに**カーソルを一度動かすまでツールバーとプログレスバーが出たまま**だった
-    /// (隠す判定はマウスの移動でしか走らない)。いまは隠した状態から始め、ウインドウが決まった時点のカーソルの位置で
-    /// 出すかどうかを決める(settleAutoRevealedChromeToCursor)。
-    @State private var isToolbarAutoRevealed = false
-    /// プログレスバー側の同じもの。以前はツールバーと1つの@Stateを共有していたが、
-    /// 「端に近づけてから表示されるまでの時間」を部分ごとに設定できるようにした
-    /// (ユーザー要望)ため、別々に持つ必要が出た。**表示のきっかけは今も共通**
-    /// (上端・下端どちらの帯に入っても両方が対象。updateAutoHiddenChromeVisibility参照)で、
-    /// 違うのは「何秒待ってから表示するか」だけ。
-    @State private var isProgressBarAutoRevealed = false
-    /// 上の2つを「表示までの時間」(環境設定)ぶん待ってから表示するための、待機中のタスク。
-    /// 待っている間にカーソルが帯から出たらキャンセルする(scheduleToolbarReveal参照)。
-    /// 遅延が0(既定)のときは使わず、その場で表示する。
-    @State private var toolbarRevealTask: Task<Void, Never>?
-    @State private var progressBarRevealTask: Task<Void, Never>?
     /// 自動隠し中のツールバーの「下端」の位置(NSEvent.locationInWindowと同じ、ウインドウ座標系での
-    /// Y座標)。updateAutoHiddenChromeVisibilityでのマウス位置判定に使う。
+    /// Y座標)。chromeAnswerでのマウス位置判定に使う。
     /// 以前は「window.contentView.frame.heightからツールバーの高さを引く」形で上端の位置を
     /// 逆算していたが、タイトルバーの実装の都合でこのcontentHeightが実際のツールバーの表示位置と
     /// 微妙にズレることがあり、ツールバーの上のほう(ボタンの上端付近)にカーソルがあるうちは
@@ -172,7 +152,7 @@ struct ViewerView: View {
     /// することで、タイトルバー・タブバーの実装詳細によらず正確な位置を得られるようにしている。
     @State private var toolbarBottomYInWindow: CGFloat = 0
     /// プログレスバー(ProgressBarView)の実際の描画済みの高さ。自動隠し中に
-    /// マウスを下端へ近づけたときの「反応する領域」の判定(updateAutoHiddenChromeVisibility)に、
+    /// マウスを下端へ近づけたときの「反応する領域」の判定(chromeAnswer)に、
     /// 固定値ではなくこの実測値を使う。
     @State private var progressBarHeight: CGFloat = 60
     /// NSWindow.didEnterFullScreenNotification / didExitFullScreenNotification /
@@ -383,15 +363,10 @@ struct ViewerView: View {
         appState.toggleBookmarkAtIndex = { index in
             toggleBookmark(atIndex: index)
         }
-        // カーソルがウインドウの外へ出たときに、自動表示中のツールバー/プログレスバーを
-        // 即座に隠すための橋渡し(AppState.hideAutoRevealedChromeのコメント参照)。
-        // 拡大鏡ON時の強制非表示(下の.onChange(of: viewModel.isLoupeActive))と同じ処理内容。
-        // 表示待ちのタスクの取り消しも含めて、後始末はhideAutoRevealedChromeNow()に集約して
-        // ある(カーソルがウインドウの外へ出たあとに待ち時間が明けて表示されてしまう、という
-        // 取り違えを防ぐため)。
-        appState.hideAutoRevealedChrome = {
-            hideAutoRevealedChromeNow()
-        }
+        // 隠す設定のツールバー/プログレスバーを、端に近づけたときに出すための規則(EdgeReveal)。ウインドウが決まった後の
+        // setUpWindowObservers でも合わせるが、どちらが先に来ても効くように、ここでも合わせておく。
+        appState.edgeReveal.setRule({ location, _ in chromeAnswer(at: location) }, for: .chrome)
+        appState.edgeReveal.settle(.chrome)
         // サイドパネル(ページモード)のサムネイル取得の橋渡し
         // (AppState.loadPageThumbnailのコメント参照)。ページ一覧グリッド
         // (ThumbnailGridView)と同じ、進捗バー用の軽量サムネイルキャッシュを共有する。
@@ -443,7 +418,7 @@ struct ViewerView: View {
 
         // DBへ書かない本(シークレットウインドウ、またはその場限りの本)では、書き込みを伴う
         // 橋渡し(ブックマークの追加・レイアウト変更)は登録しない。メニュー側は
-        // MenuCheckmarkStateのisPrivateWindow/isTransientBookで
+        // MenuCheckmarkStateのisPrivateWindow/shownBook.leavesNoRecordで
         // グレーアウトしているが、「ブックマーク・レイアウトの編集」ウインドウのように
         // activeBookAppState経由でこれらを呼ぶ経路もあるため、クロージャ自体を空けておく。
         if viewModel.skipsPersistence {
@@ -514,7 +489,6 @@ struct ViewerView: View {
                 return nil
             case .mouseMoved:
                 registerMouseActivity()
-                updateAutoHiddenChromeVisibility(forMouseLocationInWindow: event.locationInWindow)
                 return event
             case .perform(let action):
                 perform(action)
@@ -779,7 +753,6 @@ struct ViewerView: View {
         cursorAutoHide.cancel()
         toast.dismiss()
         zoomIndicatorTimer.cancel()
-        cancelPendingChromeReveal()
         if isCursorHidden {
             NSCursor.unhide()
             isCursorHidden = false
@@ -828,7 +801,7 @@ struct ViewerView: View {
         appState.jumpToPageIndex = nil
         appState.addBookmarkAction = nil
         appState.toggleBookmarkAtIndex = nil
-        appState.hideAutoRevealedChrome = nil
+        appState.edgeReveal.setRule(nil, for: .chrome)
         appState.updateLoadPageThumbnail(nil)
         appState.updateCurrentBookmarks([])
         appState.updateCurrentPageIndex(0)
@@ -842,12 +815,7 @@ struct ViewerView: View {
         appState.performAutoLayout = nil
         appState.performImageExport = nil
         appState.exportPageImage = nil
-        // ツールバー/プログレスバーの自動表示は、このViewerViewが持っていた状態そのもの。
-        // 本を閉じた(ウェルカム画面へ戻った)後もtrueのまま残ると、ContentView側から見て
-        // 「まだ自動表示中のものがある」という誤情報になり、ウインドウ外検知用のグローバル
-        // モニタが外れなくなる(ContentView.updateOutsideWindowMonitor参照)。
-        appState.isChromeAutoRevealed = false
-        appState.resetMenuCheckmarkState()
+        appState.updateMenu { $0.viewer = ViewerMenuState() }
     }
 
     // MARK: - 画像のエクスポート(要望)
@@ -1208,15 +1176,21 @@ struct ViewerView: View {
     /// プログレスバー側の同じもの(toolbarAutoHides参照)。
     private var progressBarAutoHides: Bool { isFullScreen || appState.hideProgressBar }
 
+    /// ツールバーの下端に置いて、その位置を測る(chromeAnswer)。
+    private var toolbarBottomReader: some View {
+        WindowYPositionAccessor { toolbarBottomYInWindow = $0 }
+            .frame(height: 0)
+    }
+
     /// bodyから切り出したZStack本体(handleOnAppearのコメント参照)。
     private var mainZStack: some View {
         // 自動隠しかどうかの判定(toolbarAutoHides/progressBarAutoHides)は、マウス位置に
-        // よる自動表示の側(updateAutoHiddenChromeVisibilityなど)と条件を1箇所で共有するため、
+        // よる自動表示の側(chromeAnswer)と条件を1箇所で共有するため、
         // このビューの計算プロパティにしてある。
         // 自動隠し中のツールバー・プログレスバーを、マウスが画面端に近づいたことで
         // 一時的に表示している状態かどうか。
-        let showToolbarOverlay = toolbarAutoHides && isToolbarAutoRevealed
-        let showProgressBarOverlay = progressBarAutoHides && isProgressBarAutoRevealed
+        let showToolbarOverlay = toolbarAutoHides && appState.edgeReveal.isShown(.toolbar)
+        let showProgressBarOverlay = progressBarAutoHides && appState.edgeReveal.isShown(.progressBar)
 
         // 自動隠しでない(常に表示する)ときは、以前と同じくVStackの一部として組み込み、
         // 画像表示エリアはその分だけ縮んだ残りの領域を使う。
@@ -1243,6 +1217,9 @@ struct ViewerView: View {
                         // 帯を右クリックしたら「ツールバーを隠す」(ユーザー要望)。背景を敷いた
                         // 後に付けることで、ボタンの無い余白も含めた帯全体が対象になる。
                         .panelPartContextMenu(for: .toolbar)
+                        // 「プログレスバーを隠す」だけがONのときも、上端(この帯)で反応させる。以前は測っていなかったので、
+                        // ウインドウのどこで動かしてもプログレスバーが出た(2026-12-20)。
+                        .overlay(alignment: .bottom) { toolbarBottomReader }
                     Divider()
                 }
                 pageArea
@@ -1279,13 +1256,8 @@ struct ViewerView: View {
                         // ツールバー(実際に表示されている帯)の下端が、ウインドウ座標系の
                         // どのY座標にあるかを実測する。この位置より上にマウスがあれば
                         // (=ツールバーの表示領域全体のどこであれ)表示を維持する
-                        // (updateAutoHiddenChromeVisibility参照)。
-                        .overlay(alignment: .bottom) {
-                            WindowYPositionAccessor { y in
-                                toolbarBottomYInWindow = y
-                            }
-                            .frame(height: 0)
-                        }
+                        // (chromeAnswer参照)。
+                        .overlay(alignment: .bottom) { toolbarBottomReader }
                     Spacer(minLength: 0)
                 }
                 .opacity(showToolbarOverlay ? 1 : 0)
@@ -1524,12 +1496,10 @@ struct ViewerView: View {
             // 拡大鏡ON時に、既に自動表示されているツールバー/プログレスバー/サイドパネルが
             // あれば直ちに隠す(ユーザー要望: マウスが端に近づいたことによる自動表示が
             // 拡大鏡での閲覧を妨げないようにするため。特にサイドパネル)。次のマウス移動を
-            // 待たずにここで即時反映する(updateAutoHiddenChromeVisibility/
-            // ContentView.installSidePanelHoverMonitorIfNeededのガードは、あくまで
-            // 「今後の自動表示を抑止する」だけで、既に表示中のものは閉じないため)。
+            // 待たずにここで即時反映する(chromeAnswer・ContentView.sidePanelAnswer が拡大鏡を見るのは、
+            // 次にマウスが動いたとき)。
             if isActive {
-                hideAutoRevealedChromeNow()
-                appState.isSidePanelRevealed = false
+                appState.edgeReveal.hide()
             }
         }
         .onChange(of: viewModel.displayMode) { _, _ in syncMenuCheckmarkState() }
@@ -2167,7 +2137,7 @@ struct ViewerView: View {
 
     /// ページ表示エリアを右クリックしたときのコンテキストメニュー。ページ移動・ブック移動を
     /// サブメニューにまとめ、見開き・読み方向・ブックマーク追加・スライドショー・フルスクリーンを
-    /// 単独の項目として並べる。メニューバー(QooViewerApp.swiftのCommandGroup/CommandMenu)とは
+    /// 単独の項目として並べる。メニューバー(App/MenuBar/のCommandGroup/CommandMenu)とは
     /// 異なり、ここではこのビュー自身の@StateObjectであるviewModelを直接参照できるため、
     /// チェックマークの更新にFocusedValueの値型変換のような回避策は不要
     /// (bodyがviewModelの@Publishedプロパティの変化のたびに再評価されるため)。
@@ -2276,7 +2246,7 @@ struct ViewerView: View {
         Divider()
 
         // ブックマークグループ・レイアウトグループの並び順、および文言はメニューバーの「編集」(Edit)メニュー内の対応する
-        // グループ(QooViewerApp.swiftのCommandGroup(after: .pasteboard))に合わせている。追加・削除は登録状態に応じて
+        // グループ(EditMenuCommands.swiftのCommandGroup(after: .pasteboard))に合わせている。追加・削除は登録状態に応じて
         // 文言・動作が切り替わる1つのトグル項目にまとめている(ツールバーと同じ考え方。ユーザー要望)。
         //
         // ユーザー報告: 見開き左の画像を右クリックして「現在のページをブックマークに追加」
@@ -2305,7 +2275,7 @@ struct ViewerView: View {
             }
             .disabled(viewModel.recording == .discarded)
         }
-        // メニューバー側のBookmark Listサブメニュー(QooViewerApp.swift)と同じ内容。
+        // メニューバー側のBookmark Listサブメニュー(EditMenuCommands.swift)と同じ内容。
         Menu("Bookmark List") {
             if appState.currentBookmarks.isEmpty {
                 Text("(No Bookmarks)")
@@ -2322,7 +2292,7 @@ struct ViewerView: View {
 
         Divider()
 
-        // レイアウト操作(設計コンセプト8.4節)。メニューバー版(QooViewerApp.swiftの
+        // レイアウト操作(設計コンセプト8.4節)。メニューバー版(EditMenuCommands.swiftの
         // 「編集」(Edit)メニュー内のLayoutグループ)とほぼ同じ内容だが、こちらはこのビュー自身の
         // viewModelを直接参照できるため、FocusedValue/AppStateのブリッジを経由せず直接呼び出せる。
         //
@@ -2473,7 +2443,7 @@ struct ViewerView: View {
         Divider()
 
         // ユーザー要望: 現在の本(ファイルまたはフォルダ)をFinderで開く。
-        // ファイルメニュー(QooViewerApp.swift)と同じ実装(AppState.revealCurrentBookInFinder)を
+        // ファイルメニュー(FileMenuCommands.swift)と同じ実装(AppState.revealCurrentBookInFinder)を
         // 共有する。
         Button("Show in Finder") {
             relay.send { view in
@@ -3614,8 +3584,8 @@ struct ViewerView: View {
 
         isFullScreen = window.styleMask.contains(.fullScreen)
         tabGroupObserver.attach(to: window)
-        // 隠す設定なら、カーソルが上端・下端の帯に無い限り隠したまま始める(isToolbarAutoRevealedのコメント)。
-        settleAutoRevealedChromeToCursor()
+        // 隠す設定なら、カーソルが上端・下端の帯に無い限り隠したまま始める(EdgeReveal.settleのコメント)。
+        appState.edgeReveal.settle(.chrome)
 
         // 「ブックマークの編集」ウインドウの「現在の本を追加」が
         // 「今読んでいる本」を特定できるように、このウインドウが(本を表示しているウインドウとして)
@@ -3632,14 +3602,14 @@ struct ViewerView: View {
             forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
         ) { _ in
             isFullScreen = true
-            // 本を開いたときと同じ(カーソルが帯に無ければ隠したまま。isToolbarAutoRevealedのコメント)。
-            MainActor.assumeIsolated { settleAutoRevealedChromeToCursor() }
+            // 本を開いたときと同じ(カーソルが帯に無ければ隠したまま。EdgeReveal.settleのコメント)。
+            MainActor.assumeIsolated { appState.edgeReveal.settle(.chrome) }
         }
         let exit = NotificationCenter.default.addObserver(
             forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main
         ) { _ in
             isFullScreen = false
-            MainActor.assumeIsolated { settleAutoRevealedChromeToCursor() }
+            MainActor.assumeIsolated { appState.edgeReveal.settle(.chrome) }
         }
         // NSCursor.hide()/unhide()はウインドウ単位ではなくアプリ全体に効く。そのため、
         // このウインドウがアクティブでなくなった(環境設定ウインドウや他のqooViewer
@@ -3763,217 +3733,28 @@ struct ViewerView: View {
         windowObservers.append(closeToken)
     }
 
-    /// フルスクリーン表示中、または表示メニューの「ツールバーを隠す」「プログレスバーを隠す」の
-    /// どちらかがONのウインドウ表示中に、マウスカーソルが画面(ウインドウ)の上端または下端に
-    /// 近づいたときだけツールバー・プログレスバーを表示する。どちらの自動隠しも有効でない
-    /// (フルスクリーンでなく、かつ両方の設定がOFFの)ときは何もしない(常に表示するため)。
-    /// カーソルのx座標と同様、実際に表示が変わる(=真偽値が反転する)ときだけ@Stateを
-    /// 書き換える(過去のプログレスバーの不具合の反省を踏まえた安全策)。
+    /// ツールバーとプログレスバーを、カーソルがこの位置にあるときに出すか(EdgeReveal.Rule。`location` はウインドウ座標)。
+    /// フルスクリーン表示中、または表示メニューの「ツールバーを隠す」「プログレスバーを隠す」のどちらかがONのときだけ意味を持つ。
+    /// 上端・下端のどちらに入っても、隠しているもの両方が対象。
     ///
-    /// 表示するのは、環境設定「表示までの時間」(ツールバーとプログレスバーで別々に設定できる。
-    /// 既定はどちらも0=即時)ぶん待ってから(scheduleToolbarReveal参照)。隠すほうは待たない。
-    private func updateAutoHiddenChromeVisibility(forMouseLocationInWindow location: CGPoint) {
-        // 拡大鏡(ルーペ)表示中は、カーソルを画面の上下端に近づけてもツールバー/
-        // プログレスバーを自動表示させない(ユーザー要望: 拡大鏡での閲覧を妨げないため)。
-        guard !appState.isLoupeActive else {
-            hideAutoRevealedChromeNow()
-            return
-        }
-        guard toolbarAutoHides || progressBarAutoHides,
-              hostWindow != nil else {
-            // 自動隠し自体が無効なときは、サイドパネル側から見て「ツールバー/プログレスバーが
-            // 今まさに表示されている」という誤情報にならないよう、必ず false に戻しておく。
-            cancelPendingChromeReveal()
-            if appState.isChromeAutoRevealed {
-                appState.isChromeAutoRevealed = false
-            }
-            return
-        }
-        // 上端(ツールバー側)の判定には、window.contentView.frame.heightからツールバーの高さを
-        // 引いて逆算する方式は使わない。タイトルバーの実装の都合でcontentHeightが実際の
-        // ツールバーの表示位置と微妙にズレることがあり(タブバーの有無による影響とは別の要因)、
-        // ツールバーの上のほうにカーソルがあるうちは表示されるのに、少し下(ボタンの下半分など)に
-        // 動かすと反応領域から外れて隠れてしまう不具合があったため。代わりに、
-        // toolbarBottomYInWindow(実際に表示されているツールバーの下端の、ウインドウ座標系での
-        // Y座標。WindowYPositionAccessor経由でAppKitから直接取得。タイトルバー・タブバーの
-        // 表示有無による位置のズレも自動的に反映される)より上にマウスがあるかどうかで判定する。
-        // 下端(プログレスバー側)は、ウインドウ座標系の原点(y=0)がそのままウインドウ最下端に
-        // 対応するため、実測したプログレスバーの高さ(progressBarHeight)とlocation.yを
-        // そのまま比較すればよい。
-        let shouldShow = location.y >= toolbarBottomYInWindow || location.y < progressBarHeight
-        // サイドパネル(hideSidePanel == trueでホバー表示中)が既にカーソルの主導権を握って
-        // いる場合、新たにツールバー/プログレスバーを表示させない(ユーザー報告: サイドパネルを
-        // 表示した状態でカーソルを上へ動かすと、ツールバーまで表示されてしまっていた)。
-        // 既に表示中のものを隠す方向(shouldShow == false)には影響しない。
-        guard shouldShow else {
-            hideAutoRevealedChromeNow()
-            return
-        }
-        if !isToolbarAutoRevealed, !isProgressBarAutoRevealed, appState.isSidePanelRevealed {
-            cancelPendingChromeReveal()
-            return
-        }
-        // 表示するのは「表示までの時間」(環境設定、既定0=即時)が経ってから。
-        // 帯に入っているあいだのマウス移動でここへ何度来ても、待機中のタスクは積み直さない。
-        if toolbarAutoHides {
-            scheduleToolbarReveal()
-        }
-        if progressBarAutoHides {
-            scheduleProgressBarReveal()
-        }
+    /// 上端の判定に、ウインドウの高さからツールバーの高さを引いて逆算する方式は使わない。タイトルバーの実装の都合で実際の表示位置と
+    /// 微妙にズレることがあり、ツールバーの上のほうにカーソルがあるうちは表示されるのに、少し下(ボタンの下半分など)に動かすと隠れて
+    /// しまう不具合があった。代わりに、ツールバーの下端を AppKit から直接もらった toolbarBottomYInWindow(WindowYPositionAccessor)と
+    /// 比べる。まだ測れていない(0)間は「どこでも上端の中」になってしまうので、下端だけで決める。
+    /// 下端は、ウインドウ座標の原点がそのままウインドウの最下端なので、実測したプログレスバーの高さと比べればよい。
+    private func chromeAnswer(at location: CGPoint) -> EdgeReveal.Answer {
+        // 拡大鏡(ルーペ)表示中は、カーソルを画面の上下端に近づけても自動表示させない(ユーザー要望: 拡大鏡での閲覧を妨げないため)。
+        guard !appState.menu.viewer.isLoupeActive else { return .outside }
+        guard Self.isInChromeBand(y: location.y, toolbarBottom: toolbarBottomYInWindow, progressBarHeight: progressBarHeight)
+        else { return .outside }
+        var delays: [EdgeReveal.Part: UInt64] = [:]
+        if toolbarAutoHides { delays[.toolbar] = appearance.toolbarRevealDelayNanoseconds }
+        if progressBarAutoHides { delays[.progressBar] = appearance.progressBarRevealDelayNanoseconds }
+        return delays.isEmpty ? .outside : .inside(delays)
     }
 
-    /// 自動隠しのツールバー/プログレスバーを、**いまのカーソルの位置**に合わせる(本を開いたとき・フルスクリーンに
-    /// 出入りしたとき。isToolbarAutoRevealedのコメント)。帯の中なら出し、外なら隠す。マウスの移動を待たない。
-    ///
-    /// ツールバーの下端(toolbarBottomYInWindow)をまだ測れていない(0)ときは、上端の帯の判定が「どこでも帯の中」になって
-    /// しまうので、下端の帯だけで決める(上端にカーソルがあれば、次にマウスを動かしたときに出る)。
-    private func settleAutoRevealedChromeToCursor() {
-        hideAutoRevealedChromeNow()
-        guard toolbarAutoHides || progressBarAutoHides, !appState.isLoupeActive, !appState.isSidePanelRevealed,
-              let window = hostWindow, window.isKeyWindow
-        else { return }
-        let screenLocation = NSEvent.mouseLocation
-        guard window.frame.contains(screenLocation) else { return }
-        let location = window.convertPoint(fromScreen: screenLocation)
-        let isInTopBand = toolbarBottomYInWindow > 0 && location.y >= toolbarBottomYInWindow
-        guard isInTopBand || location.y < progressBarHeight else { return }
-        // 帯に入ったとき(updateAutoHiddenChromeVisibility)と同じく、どちらの帯でも両方が対象。今ここにカーソルがあるので待たない。
-        if toolbarAutoHides { revealToolbarNow() }
-        if progressBarAutoHides { revealProgressBarNow() }
-    }
-
-    /// 自動表示中のツールバー/プログレスバーを、表示待ちのタスクごと今すぐ取り下げる。
-    /// カーソルが帯から出たとき・ウインドウの外へ出たとき(AppState.hideAutoRevealedChrome
-    /// 経由)・拡大鏡をONにしたときの、共通の後始末。
-    ///
-    /// 値が変わるときだけ書き戻す(@Publishedは同じ値の再代入でもobjectWillChangeを発火させ、
-    /// マウスを動かすたびにウインドウ全体が無駄に再評価されてしまうため。
-    /// ContentView.dismissAutoRevealedChromeIfCursorLeftWindowのコメント参照)。
-    private func hideAutoRevealedChromeNow() {
-        cancelPendingChromeReveal()
-        if isToolbarAutoRevealed {
-            isToolbarAutoRevealed = false
-        }
-        if isProgressBarAutoRevealed {
-            isProgressBarAutoRevealed = false
-        }
-        if appState.isChromeAutoRevealed {
-            appState.isChromeAutoRevealed = false
-        }
-    }
-
-    /// 表示待ちのタスクをすべて取り消す。
-    ///
-    /// nilのときに何もしないのは意味の無い代入を避けるためだけではない。ここはカーソルが帯の
-    /// 外にある間、マウスを動かすたびに呼ばれる経路にあり、@Stateへ代入すればTaskは
-    /// Equatableでないため毎回ビューの再評価が走ってしまう。
-    private func cancelPendingChromeReveal() {
-        cancelToolbarRevealTask()
-        cancelProgressBarRevealTask()
-    }
-
-    private func cancelToolbarRevealTask() {
-        guard let task = toolbarRevealTask else { return }
-        task.cancel()
-        toolbarRevealTask = nil
-    }
-
-    private func cancelProgressBarRevealTask() {
-        guard let task = progressBarRevealTask else { return }
-        task.cancel()
-        progressBarRevealTask = nil
-    }
-
-    /// ツールバーを「表示までの時間」(環境設定。ツールバー・プログレスバー・サイドパネルで
-    /// それぞれ独立)だけ待ってから表示する。0(既定)ならその場で表示する。
-    ///
-    /// 待っている間にカーソルが帯から出れば、updateAutoHiddenChromeVisibilityが
-    /// hideAutoRevealedChromeNow()を呼んでこのタスクを取り消すので、何も表示されないまま終わる
-    /// (ユーザー要望: 別のウインドウやメニューバーへ移動したいだけのときに、通りすがりで
-    /// 隠している部分が反応してしまうのを避けるため)。
-    private func scheduleToolbarReveal() {
-        guard !isToolbarAutoRevealed else { return }
-        let delay = appearance.toolbarRevealDelayNanoseconds
-        guard delay > 0 else {
-            cancelToolbarRevealTask()
-            revealToolbarNow()
-            return
-        }
-        // 既に待機中なら積み直さない。積み直すと、帯の中でカーソルを動かし続けている限り
-        // いつまでも表示されないことになる。
-        guard toolbarRevealTask == nil else { return }
-        toolbarRevealTask = Task {
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                toolbarRevealTask = nil
-                guard isAutoRevealBandStillActive() else { return }
-                revealToolbarNow()
-            }
-        }
-    }
-
-    /// プログレスバー側の同じもの(scheduleToolbarReveal参照)。待ち時間だけが別の設定値になる。
-    private func scheduleProgressBarReveal() {
-        guard !isProgressBarAutoRevealed else { return }
-        let delay = appearance.progressBarRevealDelayNanoseconds
-        guard delay > 0 else {
-            cancelProgressBarRevealTask()
-            revealProgressBarNow()
-            return
-        }
-        guard progressBarRevealTask == nil else { return }
-        progressBarRevealTask = Task {
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                progressBarRevealTask = nil
-                guard isAutoRevealBandStillActive() else { return }
-                revealProgressBarNow()
-            }
-        }
-    }
-
-    private func revealToolbarNow() {
-        if !isToolbarAutoRevealed {
-            isToolbarAutoRevealed = true
-        }
-        if !appState.isChromeAutoRevealed {
-            appState.isChromeAutoRevealed = true
-        }
-    }
-
-    private func revealProgressBarNow() {
-        if !isProgressBarAutoRevealed {
-            isProgressBarAutoRevealed = true
-        }
-        if !appState.isChromeAutoRevealed {
-            appState.isChromeAutoRevealed = true
-        }
-    }
-
-    /// 待ち時間が明けた瞬間に、「今もカーソルが上端/下端の帯の中にあり、表示してよい状態か」を
-    /// 現在のカーソル位置から確かめ直す。
-    ///
-    /// 待っている間にカーソルがウインドウの外(メニューバー・他のアプリのウインドウ)へ抜けると、
-    /// このビューのローカルモニタには.mouseMovedが届かず、タスクが取り消されないまま残ることが
-    /// ある。「メニューバーへ移動したいだけなのに反応する」のを避けるための設定なので、ここで
-    /// 取りこぼすと目的そのものを外す。判定内容はupdateAutoHiddenChromeVisibilityと同じで、
-    /// 入力をイベントの座標ではなく現在のカーソル位置(NSEvent.mouseLocation)に替えただけ。
-    private func isAutoRevealBandStillActive() -> Bool {
-        guard !appState.isLoupeActive else { return false }
-        guard toolbarAutoHides || progressBarAutoHides else { return false }
-        // 待っている間にサイドパネルが先に開いたら、そちらに主導権を譲る
-        // (updateAutoHiddenChromeVisibilityの同じ判定と揃えてある)。
-        guard !appState.isSidePanelRevealed else { return false }
-        guard let window = hostWindow, window.isKeyWindow else { return false }
-        let screenLocation = NSEvent.mouseLocation
-        guard window.frame.contains(screenLocation) else { return false }
-        // locationInWindowと同じ座標系(ウインドウのフレーム左下が原点)へ変換してから、
-        // 上端/下端の帯の判定にかける。
-        let location = window.convertPoint(fromScreen: screenLocation)
-        return location.y >= toolbarBottomYInWindow || location.y < progressBarHeight
+    static func isInChromeBand(y: CGFloat, toolbarBottom: CGFloat, progressBarHeight: CGFloat) -> Bool {
+        (toolbarBottom > 0 && y >= toolbarBottom) || y < progressBarHeight
     }
 
     /// メニューバーの各種チェックマーク・グレーアウト状態を、現在のviewModelの値で更新する。
@@ -3982,13 +3763,13 @@ struct ViewerView: View {
     /// 使う)。呼び出し箇所を1つにまとめることで、新しい状態を追加したときに一部のonChangeだけ
     /// 直し忘れる、というミスを防ぐ。
     private func syncMenuCheckmarkState() {
-        appState.updateMenuCheckmarkState(
+        let state = ViewerMenuState(
             isSlideshowActive: viewModel.isSlideshowActive,
             isLoupeActive: viewModel.isLoupeActive,
             isPinchZoomed: viewModel.pinchZoomFactor > 1,
             isPinchZoomedToMax: isPinchZoomedToLimit,
-            displayMode: viewModel.displayMode,
-            readingDirection: viewModel.readingDirection,
+            isSpreadMode: viewModel.displayMode == .spread,
+            isRightToLeft: viewModel.readingDirection == .rightToLeft,
             scalingMode: viewModel.scalingMode,
             isContrastCorrectionEnabled: viewModel.isContrastCorrectionEnabled,
             isPageShiftLocked: viewModel.isPageShiftLocked,
@@ -3999,6 +3780,7 @@ struct ViewerView: View {
             hasPartnerPageRotationOverride: partnerPageIndex.map { viewModel.hasPageRotationOverride(atIndex: $0) } ?? false,
             canRotatePages: viewModel.canRotatePages
         )
+        appState.updateMenu { $0.viewer = state }
     }
 
     /// 操作(キー/マウス)に対応する実際の処理を行う
@@ -4150,7 +3932,7 @@ struct ViewerView: View {
     /// (念のため)確実にこの本を対象にしてからウインドウを開く。
     private func showBookmarkEditor() {
         launchCoordinator.setActiveBookAppState(appState)
-        // メニューバー「Edit Bookmarks…」(QooViewerApp.swift)と同じく、開く直前に
+        // メニューバー「Edit Bookmarks…」(EditMenuCommands.swift)と同じく、開く直前に
         // .bookmarksを設定しておく。これが無いと、ウインドウが既に開いている状態で
         // 別の本を表示中にこのメソッドを呼び直しても、BookmarkEditorView側の選択中の本
         // (selectedBookID)が新しく表示している本へ再同期されない
@@ -4434,7 +4216,7 @@ private extension View {
     /// このビューが実際に描画された高さを、渡されたBindingへ書き込み続ける。自動隠し中の
     /// プログレスバーで、「マウスが近づいたら表示する」判定の反応領域(しきい値)を、
     /// 固定値ではなく実際の表示サイズに追従させるために使う(progressBarHeightの
-    /// コメント、updateAutoHiddenChromeVisibility参照)。
+    /// コメント、chromeAnswer参照)。
     func measuringHeight(into height: Binding<CGFloat>) -> some View {
         onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
@@ -4829,7 +4611,7 @@ private final class ClickZoneView: NSView {
 /// 原点はウインドウ最下端、Y座標は上に行くほど大きい)のどこにあるかをコールバックで報告する、
 /// 何も描画しない高さ0のヘルパービュー。
 ///
-/// ツールバー自動隠しの「マウスが近づいたら表示する」判定(updateAutoHiddenChromeVisibility)で、
+/// ツールバー自動隠しの「マウスが近づいたら表示する」判定(chromeAnswer)で、
 /// 実際に表示されているツールバーの下端の位置を正確に知るために使う。以前は
 /// window.contentView.frame.height(ウインドウのコンテンツ領域の高さ)からツールバーの高さを
 /// 引いて逆算していたが、タイトルバーの実装の都合でこのcontentHeightが実際のツールバーの

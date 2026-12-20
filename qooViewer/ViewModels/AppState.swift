@@ -146,11 +146,12 @@ final class AppState: ObservableObject {
         opening.appState = self
         // 読み込みの進み具合・待ちの札・シークレットへの回しは、今までどおりこのウインドウの状態の変化として届ける。
         openingChanges = opening.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        edgeRevealChanges = edgeReveal.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         // 削除の取り消しに「ファイルブラウザが出ている画面で積んだか」を付ける(DataUndoStack.recordsOnFileBrowserScreen。監査 M-2)。
-        // 編集メニューが振り分けに使う値(メニューの写しの homeMenu)と同じものを見る ―― 別の式で見ると、積んだ画面と取り出す画面の
+        // 編集メニューが振り分けに使う値(メニューの写しの home)と同じものを見る ―― 別の式で見ると、積んだ画面と取り出す画面の
         // 判定が食い違う。
         dataUndo.recordsOnFileBrowserScreen = { [weak self] in
-            guard let home = self?.homeMenu else { return false }
+            guard let home = self?.menu.home else { return false }
             return home.isShown && home.mode == .browser
         }
         // 表示中の本の書き込みの可否(`recording(forBookID:)`・ビューアの `recording`)は書く瞬間のシークレットフォルダの一覧で決まる
@@ -292,14 +293,13 @@ final class AppState: ObservableObject {
 
     /// 現在開いている本と同じフォルダにある、他の本のURL一覧(現在の本自身は除く)。
     /// 「Fileメニュー」→「同じフォルダのファイルを開く」の一覧に使う。
-    @Published private(set) var siblingBooks: [URL] = []
-    /// `siblingBooks` が変わるたびに進む番号(メニューバーの作り直しの契機。`MenuCheckmarkState.siblingBooksRevision`)。
     ///
-    /// **メニューは参照(`focusedAppState`)から読む一覧の変化では作り直されない**(MenuCheckmarkState の型コメントの実機の記録)。
+    /// 変わるたびに `MenuCheckmarkState.siblingBooksRevision` を進める(メニューバーの作り直しの契機)。**メニューは参照
+    /// (`focusedAppState`)から読む一覧の変化では作り直されない**(MenuCheckmarkState の型コメントの実機の記録)。
     /// 以前は一覧がこの値型に無く、許可を付けた後や並び順の設定を変えた後に走査が作り直しの**後**で終わると、「このフォルダへの
     /// アクセスを許可…」や前のフォルダの本が残った(2026-10-04 の監査 M-1)。一覧そのものを値に入れると、本体の評価のたびに
     /// 数千件の URL を比べることになるので、保留の後(`setSiblingBooks` の閉包の中)で進めた番号だけを入れる。
-    @Published private(set) var siblingBooksRevision = 0
+    @Published private(set) var siblingBooks: [URL] = []
 
     /// 現在表示中のビューワー(ViewerView)へ、メニューバーからの操作を橋渡しするためのクロージャ。
     /// ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
@@ -333,12 +333,10 @@ final class AppState: ObservableObject {
     /// 現在開いている本のブックマーク一覧。メニューバーの「ブックマーク」メニュー下部に
     /// 一覧表示するために、ViewerViewが自分自身のViewerViewModelの内容をここへ反映する
     /// (performViewerActionと同じ、本を表示している間だけ登録する仕組み)。
+    /// 変わるたびに `MenuCheckmarkState.currentBookmarksRevision` を進める(`siblingBooks` と同じ理由。2026-10-04 の監査 M-1)。
     @Published private(set) var currentBookmarks: [BookmarkRow] = []
-    /// `currentBookmarks` が変わるたびに進む番号(メニューバーの「ブックマーク一覧」の作り直しの契機。`siblingBooksRevision` と同じ理由。
-    /// 2026-10-04 の監査 M-1)。
-    @Published private(set) var currentBookmarksRevision = 0
     /// 現在表示中のページ番号(0始まり)。currentBookmarksと突き合わせることで「現在のページが
-    /// ブックマーク済みかどうか」を判定できる(ContentView.bodyでMenuCheckmarkStateを組み立てる
+    /// ブックマーク済みかどうか」を判定できる(`menu.isCurrentSpreadBookmarked` を決める
     /// ときに使う。currentBookmarksと同じ、ViewerViewが表示されている間だけ最新値を書き込む仕組み)。
     @Published private(set) var currentPageIndex = 0
     /// メニューバーの「ブックマーク」メニューの一覧から、特定のブックマークへジャンプするための
@@ -359,18 +357,17 @@ final class AppState: ObservableObject {
     /// ViewerViewModel.currentIndexと同じ空間)である点が異なる。
     var jumpToPageIndex: ((Int) -> Void)?
 
-    /// サイドパネル(フォルダブラウザ + 本の中身ブラウザ)が、表示メニューの「サイドパネルを
-    /// 隠す」がONのときの一時的なホバー表示中かどうか。hideSidePanelがOFF(既定)のときは
-    /// サイドパネルは常時表示されているため、この値は使われない(ContentView.body参照)。
-    /// 永続化は不要な一時的な表示状態のためdidSetは付けない。
-    @Published var isSidePanelRevealed = false
+    /// 端に近づけて出すもの(隠す設定のツールバー・プログレスバー・サイドパネル)の出し入れ。変化は自分の変化として届ける
+    /// (init の `edgeRevealChanges`)ので、`AppState` を購読していれば足りる。
+    let edgeReveal = EdgeReveal()
+    private var edgeRevealChanges: AnyCancellable?
 
     /// サイドパネルが、ViewerViewの上に一時的に浮かぶ形(ホバー表示中)で表示されているか
     /// どうか。常時表示中(hideSidePanel == false)はパネルが専用の領域を占めているだけで
     /// 本の上には重ならないため、この値はfalseになる。ViewerViewはtrueの間だけ、背後の本の
     /// ページ送り(スクロール/スワイプ/キーボード/コンテキストクリック)を無視する
     /// (showThumbnailGridと同じ扱い。ViewerView.makeScrollMonitor/makeContextClickMonitor参照)。
-    var isSidePanelFloatingOverlay: Bool { hideSidePanel && isSidePanelRevealed }
+    var isSidePanelFloatingOverlay: Bool { hideSidePanel && edgeReveal.isShown(.sidePanel) }
 
     /// ホバーで浮かせているサイドパネルの、スクリーン座標系での現在のフレーム
     /// (ContentViewがPanelScreenFrameAccessorから受け取って更新する)。
@@ -397,29 +394,6 @@ final class AppState: ObservableObject {
     ///
     /// sidePanelScreenFrameと同じ理由で`@Published`にしていない(読むのはNSEventモニタだけ)。
     var dockedSidePanelScreenFrame: CGRect = .zero
-
-    /// ツールバー・プログレスバーの自動隠し(hideToolbar/hideProgressBar、またはフルスクリーン中)
-    /// が、マウスカーソルの位置により今まさに一時的に表示されているかどうか。ViewerViewの
-    /// updateAutoHiddenChromeVisibilityが更新する。ContentView側のサイドパネルのホバー検知
-    /// (X座標だけを見る)と、ViewerView側のこの自動表示(Y座標だけを見る)は互いに独立した
-    /// 判定のため、何も対策しないとウインドウの角(左上・左下)ではどちらも同時に成立してしまい、
-    /// 「ツールバーの上を左へ移動していくとサイドパネルが表示されてツールバーが隠れる」
-    /// 「サイドパネルを表示した状態で上へ移動するとツールバーまで表示される」といった
-    /// 意図しない競合が起きる(ユーザー報告)。どちらか一方が先にカーソルの主導権を握って
-    /// いる間は、もう一方が新たに表示されないようにするための橋渡しとして使う
-    /// (ContentView.installSidePanelHoverMonitorIfNeeded参照)。
-    @Published var isChromeAutoRevealed = false
-
-    /// 自動表示中のツールバー/プログレスバーを、次のマウス移動を待たずに今すぐ隠すための橋渡し。
-    /// 表示・非表示の判定(Y座標)と実際の表示状態(@State)はどちらもViewerViewが持っているため、
-    /// performViewerAction等と同じく、ViewerViewが表示されている間だけ自分自身を登録する。
-    ///
-    /// 用途は「カーソルがウインドウの外へ出た」ときの一斉クローズ(ユーザー要望)。ViewerViewの
-    /// ローカルモニタはウインドウ内のマウス移動しか見ていないため、カーソルが外へ出たまま
-    /// 戻ってこない場合、自動表示されたツールバー/プログレスバーが出しっぱなしになる。
-    /// ウインドウ外への移動を検知しているContentView側から、サイドパネルを閉じるのと同じ
-    /// タイミングでこれを呼ぶ(ContentView.dismissAutoRevealedChromeIfCursorLeftWindow参照)。
-    var hideAutoRevealedChrome: (() -> Void)?
 
     /// サイドパネルの下段(本の中身ブラウザ)が、ダブルクリックされた画像ファイルのパスから
     /// 「それが本の何ページ目か」を特定するために参照する、現在の本のページ一覧。
@@ -541,7 +515,7 @@ final class AppState: ObservableObject {
             // 呼ばれるのは一覧が変わったときなので、比べ直さない)。
             guard let self else { return }
             self.currentBookmarks = bookmarks
-            self.currentBookmarksRevision &+= 1
+            self.updateMenu { $0.currentBookmarksRevision &+= 1 }
         }
         refreshIsCurrentPageBookmarked()
     }
@@ -561,69 +535,10 @@ final class AppState: ObservableObject {
     /// 古い一覧を見てしまう)。
     private var liveCurrentBookmarks: [BookmarkRow] = []
 
-    /// 表示中の見開き(起点のページと相方のページ)のどちらかにブックマークがあるか。編集メニューの「このページをブックマークに
-    /// 追加/から削除」の文言はこちら ―― 押したときの動き(`ViewerView.toggleCurrentPageBookmark`)とツールバー・右クリックは
-    /// 相方も数える(利用者の要望)。以前はメニューの写しだけ起点のページしか見ず、相方だけにブックマークがあると「追加」と
-    /// 出したまま相方のブックマークを消した(2026-10-04 の監査 V-3)。
-    ///
-    /// 以前はContentView.bodyがcurrentBookmarksとcurrentPageIndexから都度計算していたが、
-    /// currentPageIndexを保留しない(updateCurrentPageIndexのコメント参照)以上、そのままではスライドショーの
-    /// ページ送りでメニューを開いている最中に文言が変わりうる。項目数こそ変わらないものの、
-    /// メニューの再構築(NSMenu setItemArray:)が走ること自体がmacOS 26でのクラッシュの条件の
-    /// ため、メニューが読む値はここで保留付きの@Publishedとして持つ
-    /// (詳細はMenuBarMenuGateの型コメント参照)。
-    ///
-    /// 起点のページだけを見る `isCurrentPageBookmarked` もここにあったが、読み手が無かった(サイドパネルの「+」は自分の一覧から
-    /// 決める ―― 保留を通さない値で見るため)ので外した(2026-10-04 のレビュー R5-2)。「+」の淡色は
-    /// `SpreadBookmarkTargetBehavior.canAddBookmark`(押したときと同じ式。R5-1)。
-    @Published private(set) var isCurrentSpreadBookmarked = false
-
-    /// **ビューアに出ている本**(`ViewerHandoff.shown`)のうち、メニューバーが読む値。ContentView が詰め、メニューバーのメニューが
-    /// 開いている間は反映を保留する(fileBrowserMenu と同じ)。
-    ///
-    /// `currentBook` ではなく出ている本で作る(2026-10-04 の監査 M-6)。本を替えるときは新しい本の最初の見開きが揃うまで(最長
-    /// 300ms)前の中身を出しておく(ViewerHandoff)が、ビューアの登録(`performViewerAction` など)も前の本のまま残る。以前は
-    /// メニューの淡色だけが `currentBook`(新しい本)から作られ、シークレットフォルダの本 → ノーマルの本の間に押せた「ブックマークに
-    /// 追加」を前の本のビューアが黙って断る・ホーム → 本の間に表示メニューがビューアの項目に替わって ⌘1〜⌘4 が何もしない、が起きた。
-    /// ウインドウの題は `currentBook` に従う(secret-folder-plan.md の決定。外観とは 300ms ずれてよいとした)ので、ここには入れない。
-    @Published private(set) var menuShownBook = MenuShownBook()
-
-    func setMenuShownBook(_ book: MenuShownBook) {
-        MenuBarMenuGate.shared.run(menuGateKey("menuShownBook")) { [weak self] in
-            guard let self, self.menuShownBook != book else { return }
-            self.menuShownBook = book
-        }
-    }
-
-    /// ファイルブラウザがメニューバーへ出す値(取り消しの題・新規フォルダ・「移動」メニュー)。ContentView が詰め、
-    /// **メニューバーのメニューが開いている間は反映を保留する**(ContentView.fileBrowserMenuSnapshot のコメント)。
-    @Published private(set) var fileBrowserMenu = FileBrowserMenuSnapshot()
-
-    func setFileBrowserMenu(_ snapshot: FileBrowserMenuSnapshot) {
-        MenuBarMenuGate.shared.run(menuGateKey("fileBrowserMenu")) { [weak self] in
-            guard let self, self.fileBrowserMenu != snapshot else { return }
-            self.fileBrowserMenu = snapshot
-        }
-    }
-
-    /// ホーム画面がメニューバーの「ホーム」メニューなどへ出す値(2026-09-15。HomeMenuStateの型コメント)。ContentView が詰め、
-    /// fileBrowserMenu と同じく**メニューバーのメニューが開いている間は反映を保留する**。
-    @Published private(set) var homeMenu = HomeMenuState()
-
-    func setHomeMenu(_ state: HomeMenuState) {
-        MenuBarMenuGate.shared.run(menuGateKey("homeMenu")) { [weak self] in
-            guard let self, self.homeMenu != state else { return }
-            self.homeMenu = state
-        }
-    }
-
     private func refreshIsCurrentPageBookmarked() {
         let partner = currentPartnerPageIndex
-        let spreadFlag = liveCurrentBookmarks.contains { $0.pageIndex == currentPageIndex || $0.pageIndex == partner }
-        MenuBarMenuGate.shared.run(menuGateKey("isCurrentPageBookmarked")) { [weak self] in
-            guard let self else { return }
-            if self.isCurrentSpreadBookmarked != spreadFlag { self.isCurrentSpreadBookmarked = spreadFlag }
-        }
+        let isBookmarked = liveCurrentBookmarks.contains { $0.pageIndex == currentPageIndex || $0.pageIndex == partner }
+        updateMenu { $0.isCurrentSpreadBookmarked = isBookmarked }
     }
 
     /// 表示メニューの「ツールバーを隠す」。ウインドウ表示のときのみ効果があり、
@@ -651,8 +566,8 @@ final class AppState: ObservableObject {
     /// 中かどうかに関わらず常に効果がある(サイドパネルはツールバー/プログレスバーと違って
     /// フルスクリーン専用の別の自動隠し挙動を持たない)。既定はOFF(=常時表示)。ONのときだけ、
     /// マウスをウインドウの端(環境設定のsidePanelPositionで選んだ左右どちらか)に近づけたときの
-    /// 一時表示(isSidePanelRevealed)が意味を持つ
-    /// (ContentView.installSidePanelHoverMonitorIfNeeded参照)。
+    /// 一時表示(edgeReveal)が意味を持つ
+    /// (ContentView.sidePanelAnswer参照)。
     @Published var hideSidePanel = false {
         didSet {
             guard oldValue != hideSidePanel else { return }
@@ -660,65 +575,14 @@ final class AppState: ObservableObject {
             // 常時表示へ戻したら、ホバー表示中の印は落とす。浮いていたパネルは組み込みの
             // パネルに置き換わって見えなくなるが、この値が立ったままだとツールバー/
             // プログレスバーの自動表示が「サイドパネルが主導権を握っている」と見なされて
-            // 効かなくなる(ViewerView.updateAutoHiddenChromeVisibility参照。浮いている
+            // 効かなくなる(EdgeReveal.follow参照。浮いている
             // パネル自身の右クリックから隠す設定を外した場合、カーソルはウインドウの中なので
             // 自動で閉じる経路も通らない。監査で指摘)。
             if !hideSidePanel {
-                isSidePanelRevealed = false
+                edgeReveal.hide(.sidePanel)
             }
         }
     }
-
-    /// メニューバーの「スライドショー」の左にチェックマークを表示するための、
-    /// 現在スライドショーが実行中かどうか。ViewerViewが自分自身のViewerViewModelの状態を
-    /// ここへ反映する(currentBookmarksと同じ仕組み)。
-    @Published private(set) var isSlideshowActive = false
-    /// メニューバーの「Loupe」の左にチェックマークを表示するための、
-    /// 現在ルーペを表示中かどうか。isSlideshowActiveと同じ仕組み。
-    @Published private(set) var isLoupeActive = false
-    /// ピンチ拡大中か(表示メニューの「縮小」「拡大を解除」の淡色)。isLoupeActiveと同じ仕組み。
-    @Published private(set) var isPinchZoomed = false
-    /// ピンチ拡大が上限(環境設定の最大倍率)に達しているか(表示メニューの「拡大」の淡色。2026-10-04 の監査 V-19 ―― 以前は上限でも
-    /// 押せて、押しても何も変わらなかった)。isPinchZoomedと同じ仕組み。
-    @Published private(set) var isPinchZoomedToMax = false
-    /// メニューバーの「見開き」の左にチェックマークを表示するための、現在見開き表示かどうか。
-    @Published private(set) var isSpreadMode = false
-    /// メニューバーの「右から左へ」の左にチェックマークを表示するための、
-    /// 現在右から左(マンガの標準的な読み方向)かどうか。「移動」メニューの各項目
-    /// (次へ移動/前へ移動など)が、左右どちらの操作に対応するかもこの値を見て決める。
-    @Published private(set) var isRightToLeft = false
-    /// メニューバーの「表示モード切替」サブメニューで、現在のモードにチェックマークを
-    /// 表示するための値。
-    @Published private(set) var currentScalingMode: ScalingMode = .fitToScreen
-    /// メニューバーの「コントラスト補正(この本)」の左にチェックマークを表示するための、
-    /// 現在の本でこの機能がONかどうか(本単位で記憶。ViewerViewModel.isContrastCorrectionEnabled
-    /// 参照)。isSlideshowActive/isLoupeActiveと同じ仕組み。
-    @Published private(set) var isContrastCorrectionEnabled = false
-    /// 明示的なページ単位のレイアウト指定を持つ見開きを表示中、メニューバーの
-    /// 「1ページだけ送る/戻す」をグレーアウトするための値。
-    /// 詳細はViewerViewModel.isPageShiftLocked参照。
-    ///
-    /// 以前はここに読み方向・見開き強制・レイアウト編集全体のロック
-    /// (isReadingDirectionLocked / isDisplayModeLocked / hasAuthoritativeSourceLayout)も
-    /// 並んでいたが、ユーザー要望により「EPUB/PDFのファイル側の指定でユーザー操作を
-    /// ロックする」という扱い自体を廃止したため、いずれも削除した
-    /// (LayoutStore.importSourceLayoutIfNeeded参照)。
-    @Published private(set) var isPageShiftLocked = false
-    /// 見開き表示中に、実際に2ページとも表示されているかどうか(横長画像の自動単ページ化等で
-    /// 実際には1枚しか表示されていない場合はfalse)。Layoutメニューの中央グループの項目構成
-    /// (現在のページのみか、左右2ページ分か)の切り替えに使う。
-    @Published private(set) var hasPartnerPageDisplayed = false
-    /// 現在のページに、既にレイアウト上書き(PageLayoutOverride)が設定されているかどうか。
-    /// 「レイアウト情報を削除する」項目の表示/非表示に使う。
-    @Published private(set) var hasCurrentPageLayoutOverride = false
-    /// パートナーページ(見開き表示中の相方ページ)に、既にレイアウト上書きが設定されているかどうか。
-    @Published private(set) var hasPartnerPageLayoutOverride = false
-    /// 現在のページ・相方のページに、アプリが記録した画像の向き(PageRotationOverride)があるか。「画像を回転」の
-    /// 「元の向きに戻す」の淡色に使う(2026-11-23)。
-    @Published private(set) var hasCurrentPageRotationOverride = false
-    @Published private(set) var hasPartnerPageRotationOverride = false
-    /// いま画像を回せるか(中身の差し替えを確かめている間は回さない。ViewerViewModel.canRotatePages)。
-    @Published private(set) var canRotatePages = false
 
     /// メニューバーの「表示モード切替」サブメニューから、特定のモードへ直接切り替えるための
     /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
@@ -763,70 +627,40 @@ final class AppState: ObservableObject {
     /// できないため、loadPageThumbnail等と同じくこの橋渡しが必要になる。
     var exportPageImage: ((Int) -> Void)?
 
-    /// ViewerViewから、スライドショー/表示モード/読み方向/拡大縮小モードの現在値、および
-    /// EPUBによる各種ロック状態を反映するために呼ばれる。メニューバーのチェックマーク表示・
-    /// グレーアウトに使う(currentBookmarksと同じ仕組み)。
-    func updateMenuCheckmarkState(
-        isSlideshowActive: Bool,
-        isLoupeActive: Bool,
-        isPinchZoomed: Bool,
-        isPinchZoomedToMax: Bool,
-        displayMode: DisplayMode,
-        readingDirection: ReadingDirection,
-        scalingMode: ScalingMode,
-        isContrastCorrectionEnabled: Bool,
-        isPageShiftLocked: Bool,
-        hasPartnerPageDisplayed: Bool,
-        hasCurrentPageLayoutOverride: Bool,
-        hasPartnerPageLayoutOverride: Bool,
-        hasCurrentPageRotationOverride: Bool = false,
-        hasPartnerPageRotationOverride: Bool = false,
-        canRotatePages: Bool = false
-    ) {
-        // 値が実際に変わったときだけ代入する。@Publishedは代入のたびに(同じ値であっても)
-        // objectWillChangeを発火するため、無条件に代入すると1回の呼び出しで13回の変更通知が
-        // 出る。しかもこのメソッドの呼び出し元(ViewerView.syncMenuCheckmarkState)は10箇所ほどの
-        // .onChangeから呼ばれており、そのうちcurrentIndexとcurrentImages.countはページを1枚
-        // めくるたびに両方発火する。つまり、メニュー関連の値が1つも変わっていない通常のページ
-        // 送りでも、このAppStateを購読しているContentViewの再評価を何度も促していた
-        // (BookmarkStore.bookSortOptionのdidSetで、表示に影響しない再計算をやめたのと同じ考え方)。
-        //
-        // さらに、**メニューバーのメニューが開いている間はこの反映自体を保留する**。
-        // ここの値の多くはユーザーの操作と無関係に非同期で変わり(見開きのデコード完了で
-        // hasPartnerPageDisplayedが、スライドショーのページ送りでhasCurrentPageLayoutOverrideが)、
-        // しかもメニューの**項目数**を左右する:
-        //   ・hasPartnerPageDisplayed → 「画像のエクスポート」が1項目↔3項目、Layoutメニューが
-        //     左右2サブメニュー↔平坦
-        //   ・has(Current|Partner)PageLayoutOverride → 「レイアウト情報を削除する」の有無で4項目↔6項目
-        // 開いている最中に変わるとmacOS 26ではメニューの再構築でアプリが落ちる
-        // (詳細はMenuBarMenuGateの型コメント参照)。チェックマークやグレーアウトだけを
-        // 左右する値も含めてまとめて保留し、メニューを開いている間は一貫した1つの
-        // スナップショットを見せる(開いたままメニューの見た目が変わる必要は無い)。
-        MenuBarMenuGate.shared.run(menuGateKey("menuCheckmarkState")) { [weak self] in
-            guard let self else { return }
-            self.setIfChanged(&self.isSlideshowActive, isSlideshowActive)
-            self.setIfChanged(&self.isLoupeActive, isLoupeActive)
-            self.setIfChanged(&self.isPinchZoomed, isPinchZoomed)
-            self.setIfChanged(&self.isPinchZoomedToMax, isPinchZoomedToMax)
-            self.setIfChanged(&self.isSpreadMode, displayMode == .spread)
-            self.setIfChanged(&self.isRightToLeft, readingDirection == .rightToLeft)
-            self.setIfChanged(&self.currentScalingMode, scalingMode)
-            self.setIfChanged(&self.isContrastCorrectionEnabled, isContrastCorrectionEnabled)
-            self.setIfChanged(&self.isPageShiftLocked, isPageShiftLocked)
-            self.setIfChanged(&self.hasPartnerPageDisplayed, hasPartnerPageDisplayed)
-            self.setIfChanged(&self.hasCurrentPageLayoutOverride, hasCurrentPageLayoutOverride)
-            self.setIfChanged(&self.hasPartnerPageLayoutOverride, hasPartnerPageLayoutOverride)
-            self.setIfChanged(&self.hasCurrentPageRotationOverride, hasCurrentPageRotationOverride)
-            self.setIfChanged(&self.hasPartnerPageRotationOverride, hasPartnerPageRotationOverride)
-            self.setIfChanged(&self.canRotatePages, canRotatePages)
+    /// メニューバーが読む値(`MenuCheckmarkState`)。書くのは `updateMenu` だけ。
+    @Published private(set) var menu = MenuCheckmarkState()
+    /// 保留を通さない最新の値。
+    private var liveMenu = MenuCheckmarkState()
+
+    /// メニューバーが読む値を書く、ただ 1 つの口。書くのは ContentView(出ている本・ファイルブラウザ・ホーム)、ViewerView(`viewer`)、
+    /// このクラス(ブックマーク・同じフォルダのファイルの印)。
+    ///
+    /// **メニューバーのメニューが開いている間は反映を保留する。** 値の多くはユーザーの操作と無関係に非同期で変わり、しかもメニューの
+    /// **項目数**を左右する:
+    ///   ・viewer.hasPartnerPageDisplayed → 「画像のエクスポート」が1項目↔3項目、レイアウトのグループが左右2サブメニュー↔平坦
+    ///   ・viewer.has(Current|Partner)PageLayoutOverride → 「レイアウト情報を削除する」の有無で4項目↔6項目
+    ///   ・fileBrowser.navigation → 「移動」メニューの中身の入れ替わり
+    /// 開いている最中に変わると macOS 26 ではメニューの再構築でアプリが落ちる(MenuBarMenuGate の型コメント)。チェックマークや
+    /// グレーアウトだけを左右する値も含めてまとめて保留し、メニューを開いている間は一貫した1つのスナップショットを見せる。
+    ///
+    /// 値が変わったときだけ代入する。@Published は同じ値の代入でも発火し、ビューアはページを1枚めくるたびに2回以上ここへ来るので、
+    /// 無条件に代入するとこの AppState を購読している ContentView を何度も再評価させる。
+    func updateMenu(_ change: (inout MenuCheckmarkState) -> Void) {
+        change(&liveMenu)
+        MenuBarMenuGate.shared.run(menuGateKey("menu")) { [weak self] in
+            guard let self, self.menu != self.liveMenu else { return }
+            self.menu = self.liveMenu
         }
     }
 
-    /// 値が変わったときだけ代入する(@Publishedの不要な発火を避ける。
-    /// updateMenuCheckmarkState/resetMenuCheckmarkStateのコメント参照)。
-    private func setIfChanged<Value: Equatable>(_ storage: inout Value, _ newValue: Value) {
-        guard storage != newValue else { return }
-        storage = newValue
+    /// メニューバーへ渡す値(ContentView が `focusedSceneValue` で公開する)。保留した値に、このウインドウの設定を足したもの。
+    var menuCheckmarkState: MenuCheckmarkState {
+        var state = menu
+        state.isPrivateWindow = isPrivateWindow
+        state.hideToolbar = hideToolbar
+        state.hideProgressBar = hideProgressBar
+        state.hideSidePanel = hideSidePanel
+        return state
     }
 
     /// このAppStateを他と区別するための識別子(menuGateKey(_:)専用)。ObjectIdentifierの
@@ -851,7 +685,7 @@ final class AppState: ObservableObject {
         MenuBarMenuGate.shared.run(menuGateKey("siblingBooks")) { [weak self] in
             guard let self, self.siblingBooks != newValue else { return }
             self.siblingBooks = newValue
-            self.siblingBooksRevision &+= 1
+            self.updateMenu { $0.siblingBooksRevision &+= 1 }
         }
     }
 
@@ -863,34 +697,8 @@ final class AppState: ObservableObject {
         setSiblingBooks([])
     }
 
-    /// ViewerViewが閉じるとき(本を閉じたとき)に、メニューバーのチェックマーク状態をクリアする。
-    func resetMenuCheckmarkState() {
-        // updateMenuCheckmarkStateと同じ理由で、変わったものだけ代入し、メニューバーの
-        // メニューが開いている間は保留する(同じキーを使うことで、保留中に更新とリセットが
-        // 重なっても最後の1つだけが適用される)。
-        MenuBarMenuGate.shared.run(menuGateKey("menuCheckmarkState")) { [weak self] in
-            guard let self else { return }
-            self.setIfChanged(&self.isSlideshowActive, false)
-            self.setIfChanged(&self.isLoupeActive, false)
-            self.setIfChanged(&self.isPinchZoomed, false)
-            self.setIfChanged(&self.isPinchZoomedToMax, false)
-            self.setIfChanged(&self.isSpreadMode, false)
-            self.setIfChanged(&self.isRightToLeft, false)
-            self.setIfChanged(&self.currentScalingMode, .fitToScreen)
-            self.setIfChanged(&self.isContrastCorrectionEnabled, false)
-            self.setIfChanged(&self.isPageShiftLocked, false)
-            self.setIfChanged(&self.hasPartnerPageDisplayed, false)
-            self.setIfChanged(&self.hasCurrentPageLayoutOverride, false)
-            self.setIfChanged(&self.hasPartnerPageLayoutOverride, false)
-            self.setIfChanged(&self.hasCurrentPageRotationOverride, false)
-            self.setIfChanged(&self.hasPartnerPageRotationOverride, false)
-            self.setIfChanged(&self.canRotatePages, false)
-        }
-    }
-
     /// performViewerAction/jumpToBookmark/addBookmarkAction/setScalingMode、および
-    /// currentBookmarks・各種メニューチェックマーク状態(updateMenuCheckmarkState/
-    /// resetMenuCheckmarkState)は、「今表示しているViewerViewが自分自身をappStateへ
+    /// currentBookmarks・メニューのチェックマークの値(`updateMenu` の `viewer`)は、「今表示しているViewerViewが自分自身をappStateへ
     /// 登録する/閉じるときに取り除く」という仕組みで管理している。
     ///
     /// このAppState自体はウインドウ(タブ)ごとに1つだけ作られ、同じウインドウ内で本を
@@ -1150,7 +958,7 @@ final class AppState: ObservableObject {
         guard let currentURL = currentBook?.sourceURL else { return }
         // StackNest の参照ファイルの本の親フォルダは StackNest の Application Support の中(本の部屋)。許可を求めない
         // (2026-10-18 のレビュー: 許可すると、その中の参照ファイルをファイルブラウザから改名・ゴミ箱へ移せるようになった)。
-        // メニューは同じ条件で淡色(MenuCheckmarkState.isCurrentBookStackNestReference。MangaBook.hasBrowsableLocation)。
+        // メニューは同じ条件で淡色(MenuCheckmarkState.shownBook.isStackNestReference。MangaBook.hasBrowsableLocation)。
         guard !lacksBrowsableLocation() else { return noteNoBrowsableLocation() }
         let parent = currentURL.deletingLastPathComponent()
 
@@ -1187,11 +995,11 @@ final class AppState: ObservableObject {
     }
 
     /// `url` の本(nil なら画面に出ている本)に、qooViewer から辿れる置き場所が無いか(MangaBook.hasBrowsableLocation ―― StackNest
-    /// の本)。読み込みの受け渡しの間は `currentBook` と画面の本(`menuShownBook`)が違うことがあるので、`url` がどちらかの本ならその本で
+    /// の本)。読み込みの受け渡しの間は `currentBook` と画面の本(`menu.shownBook`)が違うことがあるので、`url` がどちらかの本ならその本で
     /// 決める。
     func lacksBrowsableLocation(_ url: URL? = nil) -> Bool {
         if let book = currentBook, url == nil || book.sourceURL == url, !book.hasBrowsableLocation { return true }
-        return menuShownBook.isStackNestReference && (url == nil || menuShownBook.sourceURL == url)
+        return menu.shownBook.isStackNestReference && (url == nil || menu.shownBook.sourceURL == url)
     }
 
     /// 置き場所の無い本なので断ったことを知らせる(キー・境界の動作・開いたままの古いメニューのように、淡色を通らずに届いた入口)。
@@ -1224,7 +1032,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// - Parameter shownURL: 相手にする本の場所。メニューバーは画面に出ている本(`menuShownBook.sourceURL`)を渡す(レビュー R5-3)。
+    /// - Parameter shownURL: 相手にする本の場所。メニューバーは画面に出ている本(`menu.shownBook.sourceURL`)を渡す(レビュー R5-3)。
     ///   nil なら `currentBook`。
     func revealCurrentBookInFinder(_ shownURL: URL? = nil) {
         guard let url = shownURL ?? currentBook?.sourceURL else { return }
@@ -1291,96 +1099,96 @@ final class FocusedAppStateReference {
 /// まとめて値型として公開する。書き込み(実際にトグルする操作)は、これまでどおり
 /// qooViewerAppStateReference(AppState を弱く持つ箱)の先のクロージャ/プロパティ経由で行う。
 struct MenuCheckmarkState: Equatable {
-    /// フォーカス中のウインドウのビューアに本が出ているか(`AppState.menuShownBook`。監査 M-6 ―― 以前メニューは `focusedAppState?.currentBook`
-    /// を参照で読み、受け渡し中は新しい本、画面と操作の相手は前の本、とずれた)。メニューの「本を開いているか」はこれで見る。
-    var hasBook = false
-    /// 画面に出ている本が StackNest の本か(`menuShownBook`。監査 M-6 ―― メニューの淡色は写しから読む)。置き場所の無い本として前の本・次の本・同じフォルダのファイルを開く・Finder / ファイルブラウザで表示・フォルダへのアクセスの
-    /// 許可を淡色にする(MangaBook.hasBrowsableLocation)。
-    var isCurrentBookStackNestReference = false
     /// フォーカス中のウインドウがシークレットウインドウかどうか(AppState.isPrivateWindow)。
     /// メニューバー側で、書き込みを伴う項目(ブックマーク/レイアウト/メタデータの
-    /// 編集)のグレーアウトと、「最近開いたファイル」を空にする判定に使う。ウェルカム画面の
-    /// ウインドウでも値が必要なので、ViewerViewではなくContentViewが常に詰める。
+    /// 編集)のグレーアウトと、「最近開いたファイル」を空にする判定に使う。
     var isPrivateWindow = false
-    /// フォーカス中のウインドウが「その場限りの本」(MangaBook.isTransient)を表示しているかどうか。
-    /// 書き込みを伴う項目のグレーアウトにはisPrivateWindowとORして使う。
-    /// **「最近開いたファイル」を空にする判定には使わない** — その場限りの本を開いていても
-    /// 履歴そのものは通常どおり見せる(AppState.isPrivateWindowのコメント参照)。
-    ///
-    /// 書き込み系のグレーアウトに加えて、Fileメニューの「このフォルダの画像をすべて開く」の
-    /// 有効/無効にも使う(その本が画像を直接開いた本のときだけ意味のある操作のため。
-    /// AppState.openAllImagesInCurrentFolder参照)。
-    var isTransientBook = false
-    /// フォーカス中のウインドウの本が、保存データに何も残さない本か(`MangaBook.leavesNoRecord` ―― その場限りの本と、
-    /// 一時フォルダに書き出した入れ子の書庫)。書き込みを伴う項目のグレーアウトはこちらと`isPrivateWindow`をORする。
-    /// 2026-09-23 の監査まではグレーアウトも`isTransientBook`で見ていて、一時フォルダの本では項目が押せるのに
-    /// 何も起きなかった(実際に断るのは`ViewerViewModel.skipsPersistence` = `leavesNoRecord`)。
-    var currentBookLeavesNoRecord = false
     var hideToolbar = false
     var hideProgressBar = false
     var hideSidePanel = false
-    var isSlideshowActive = false
-    var isLoupeActive = false
-    var isPinchZoomed = false
-    /// ピンチ拡大が上限に達しているか(「拡大」の淡色。AppState.isPinchZoomedToMax)。
-    var isPinchZoomedToMax = false
-    var isSpreadMode = false
-    var isRightToLeft = false
-    var scalingMode: ScalingMode = .fitToScreen
-    /// 現在の本で、古いスキャン本を白黒補正して表示する機能(ユーザー要望、本単位で記憶)が
-    /// ONかどうか。
-    var isContrastCorrectionEnabled = false
-    /// 明示的なレイアウト指定を持つ見開きを表示中trueになり、メニューバーの
-    /// 「1ページだけ送る/戻す」をグレーアウトする(詳細はViewerViewModelの同名プロパティ参照)。
-    var isPageShiftLocked = false
-    /// 同じく、表示中の見開き(起点と相方のページ)にブックマークがあるか(編集メニューの「このページをブックマークに追加/から削除」の
-    /// 文言。押したときの動きと同じく相方も数える ―― AppState.isCurrentSpreadBookmarked、監査 V-3)。
+    /// **ビューアに出ている本**(`ViewerHandoff.shown`)の値。
+    ///
+    /// `currentBook` ではなく出ている本で作る(2026-10-04 の監査 M-6)。本を替えるときは新しい本の最初の見開きが揃うまで(最長
+    /// 300ms)前の中身を出しておく(ViewerHandoff)が、ビューアの登録(`performViewerAction` など)も前の本のまま残る。以前は
+    /// メニューの淡色だけが `currentBook`(新しい本)から作られ、シークレットフォルダの本 → ノーマルの本の間に押せた「ブックマークに
+    /// 追加」を前の本のビューアが黙って断る・ホーム → 本の間に表示メニューがビューアの項目に替わって ⌘1〜⌘4 が何もしない、が起きた。
+    /// ウインドウの題は `currentBook` に従う(secret-folder-plan.md の決定。外観とは 300ms ずれてよいとした)ので、ここには入れない。
+    var shownBook = MenuShownBook()
+    var viewer = ViewerMenuState()
+    /// 表示中の見開き(起点のページと相方のページ)のどちらかにブックマークがあるか。編集メニューの「このページをブックマークに
+    /// 追加/から削除」の文言はこちら ―― 押したときの動き(`ViewerView.toggleCurrentPageBookmark`)とツールバー・右クリックは
+    /// 相方も数える(利用者の要望)。以前はメニューの写しだけ起点のページしか見ず、相方だけにブックマークがあると「追加」と
+    /// 出したまま相方のブックマークを消した(2026-10-04 の監査 V-3)。
+    ///
+    /// ページ番号とブックマークの一覧から都度計算しないのは、ページ番号(AppState.updateCurrentPageIndex)を保留しないため ――
+    /// スライドショーのページ送りで、メニューを開いている最中に文言が変わる。サイドパネルの「+」の淡色は別の判定
+    /// (`SpreadBookmarkTargetBehavior.canAddBookmark`。押したときと同じ式。R5-1)。
     var isCurrentSpreadBookmarked = false
-    /// 「同じフォルダのファイルを開く」「ブックマーク一覧」の中身が変わった印(AppState.siblingBooksRevision / currentBookmarksRevision。
-    /// 監査 M-1)。メニューは中身をフォーカス中の AppState から読むが、それだけでは作り直されないので、この値の変化を契機にする。
+    /// 「同じフォルダのファイルを開く」「ブックマーク一覧」の中身(AppState.siblingBooks / currentBookmarks)が変わった印(監査 M-1)。
+    /// メニューは中身をフォーカス中の AppState から読むが、それだけでは作り直されないので、この値の変化を契機にする。
     var siblingBooksRevision = 0
     var currentBookmarksRevision = 0
-    /// 見開き表示中に、実際に2ページとも表示されているかどうか。Layoutメニューの項目構成
-    /// (現在のページのみか、左右2ページ分か)の切り替えに使う。
-    var hasPartnerPageDisplayed = false
-    /// 現在のページに既にレイアウト上書きが設定されているかどうか
-    /// (「レイアウト情報を削除する」項目の表示/非表示に使う)。
-    var hasCurrentPageLayoutOverride = false
-    /// パートナーページに既にレイアウト上書きが設定されているかどうか。
-    var hasPartnerPageLayoutOverride = false
-    /// 現在のページ・相方のページに、アプリが記録した画像の向きがあるか(「元の向きに戻す」の淡色)。
-    var hasCurrentPageRotationOverride = false
-    var hasPartnerPageRotationOverride = false
-    /// いま画像を回せるか(ViewerViewModel.canRotatePages)。
-    var canRotatePages = false
-    /// ファイルブラウザの「取り消す」「やり直す」の対象の名前(改善要望7 段階4)。ファイルブラウザが
-    /// 画面に出ていない・積まれていないなら nil(編集メニューの項目を淡色にする)。
-    var fileBrowserUndoTitle: String?
-    var fileBrowserRedoTitle: String?
-    /// その操作の新しさ(FileBrowserMenuSnapshot.undoRecency)。
-    var fileBrowserUndoRecency: Int?
-    var fileBrowserRedoRecency: Int?
-    /// ファイルメニューの「新規フォルダ」(⇧⌘N)を使えるか(ファイルブラウザがフォルダを表示中)。
-    var canCreateFolderInFileBrowser = false
-    /// ファイルブラウザが出ているなら、その戻る/進む/上へ の可否。**nil でない間、「移動」メニューの中身が
-    /// Finder の「移動」メニューと同じ項目に入れ替わる**(FileBrowserGoMenuItems)。
-    var fileBrowserNavigation: FileBrowserMenuNavigation?
-    /// ファイルブラウザで選んでいる項目について、ファイル・編集メニューの項目を押せるか(2026-09-15)。
-    /// ファイルブラウザが出ていなければ nil(項目はすべて淡色)。
-    var fileBrowserSelection: FileBrowserMenuSelection?
-    /// ホーム画面の値(「ホーム」メニュー・表示メニュー。2026-09-15)。
-    var homeMenu = HomeMenuState()
+    var fileBrowser = FileBrowserMenuSnapshot()
+    /// ホーム画面の値(「ホーム」メニュー・表示メニュー。2026-09-15。HomeMenuStateの型コメント)。
+    var home = HomeMenuState()
 }
 
-/// ビューアに出ている本のうち、メニューバーが読む値(AppState.menuShownBook)。
+/// メニューバーが読む値のうち、ビューアが一度に書くもの(`ViewerView.syncMenuCheckmarkState`)。本を閉じると既定値へ戻す。
+///
+/// 値は非同期に変わり(見開きのデコード完了・スライドショーのページ送り)、`hasPartnerPageDisplayed` と
+/// `has(Current|Partner)PageLayoutOverride` はメニューの**項目数**も左右する(AppState.updateMenu のコメント)。
+struct ViewerMenuState: Equatable {
+    var isSlideshowActive = false
+    var isLoupeActive = false
+    /// ピンチ拡大中か(表示メニューの「縮小」「拡大を解除」の淡色)。
+    var isPinchZoomed = false
+    /// ピンチ拡大が上限(環境設定の最大倍率)に達しているか(表示メニューの「拡大」の淡色。2026-10-04 の監査 V-19 ―― 以前は上限でも
+    /// 押せて、押しても何も変わらなかった)。
+    var isPinchZoomedToMax = false
+    var isSpreadMode = false
+    /// 右から左(マンガの標準的な読み方向)か。「移動」メニューの各項目(次へ移動/前へ移動など)が、左右どちらの操作に対応するかも
+    /// この値を見て決める。
+    var isRightToLeft = false
+    var scalingMode: ScalingMode = .fitToScreen
+    /// 古いスキャン本を白黒補正して表示する機能(ユーザー要望、本単位で記憶)がONかどうか。
+    /// 2026-12-20 までは、AppState の項目ごとの写しから詰め替えるときに渡し忘れていて、チェックマークが一度も付かなかった。
+    var isContrastCorrectionEnabled = false
+    /// 明示的なページ単位のレイアウト指定を持つ見開きを表示中、「1ページだけ送る/戻す」をグレーアウトする
+    /// (ViewerViewModel.isPageShiftLocked)。
+    var isPageShiftLocked = false
+    /// 見開き表示中に、実際に2ページとも表示されているかどうか(横長画像の自動単ページ化等で実際には1枚しか表示されていない場合は
+    /// false)。レイアウトのグループの項目構成(現在のページのみか、左右2ページ分か)の切り替えに使う。
+    var hasPartnerPageDisplayed = false
+    /// 現在のページ・相方のページに、レイアウト上書き(PageLayoutOverride)があるか(「レイアウト情報を削除する」項目の表示/非表示)。
+    var hasCurrentPageLayoutOverride = false
+    var hasPartnerPageLayoutOverride = false
+    /// 現在のページ・相方のページに、アプリが記録した画像の向き(PageRotationOverride)があるか(「元の向きに戻す」の淡色。2026-11-23)。
+    var hasCurrentPageRotationOverride = false
+    var hasPartnerPageRotationOverride = false
+    /// いま画像を回せるか(中身の差し替えを確かめている間は回さない。ViewerViewModel.canRotatePages)。
+    var canRotatePages = false
+}
+
+/// ビューアに出ている本のうち、メニューバーが読む値(MenuCheckmarkState.shownBook)。
 struct MenuShownBook: Equatable {
+    /// メニューの「本を開いているか」はこれで見る(監査 M-6 ―― 以前メニューは `focusedAppState?.currentBook` を参照で読み、受け渡し中は
+    /// 新しい本、画面と操作の相手は前の本、とずれた)。
     var hasBook = false
+    /// 「その場限りの本」(MangaBook.isTransient)か。Fileメニューの「このフォルダの画像をすべて開く」の有効/無効に使う
+    /// (その本が画像を直接開いた本のときだけ意味のある操作のため)。
+    /// **「最近開いたファイル」を空にする判定には使わない** — その場限りの本を開いていても
+    /// 履歴そのものは通常どおり見せる(AppState.isPrivateWindowのコメント参照)。
     var isTransient = false
+    /// 保存データに何も残さない本か(`MangaBook.leavesNoRecord` ―― その場限りの本と、一時フォルダに書き出した入れ子の書庫など)。
+    /// 書き込みを伴う項目のグレーアウトはこちらと`isPrivateWindow`をORする。
+    /// 2026-09-23 の監査まではグレーアウトも`isTransient`で見ていて、一時フォルダの本では項目が押せるのに
+    /// 何も起きなかった(実際に断るのは`ViewerViewModel.skipsPersistence` = `leavesNoRecord`)。
     var leavesNoRecord = false
     /// 本の場所。メニューバーの「Finder で表示」「ファイルブラウザで表示」の相手(2026-10-04 のレビュー R5-3 ―― 淡色をこの写しで
     /// 決めるのに、押したときは `currentBook` を見ていたので、受け渡しの間は画面に出ていない新しい本を示した)。
     var sourceURL: URL?
-    /// StackNest の参照ファイルの本か(MenuCheckmarkState.isCurrentBookStackNestReference)。
+    /// StackNest の参照ファイルの本か。置き場所の無い本として前の本・次の本・同じフォルダのファイルを開く・Finder / ファイルブラウザで表示・
+    /// フォルダへのアクセスの許可を淡色にする(MangaBook.hasBrowsableLocation)。
     var isStackNestReference = false
 
     init() {}
@@ -1396,15 +1204,22 @@ struct MenuShownBook: Equatable {
     }
 }
 
-/// ファイルブラウザがメニューバーへ出す値のひとまとまり(AppState.fileBrowserMenu)。
+/// ファイルブラウザがメニューバーへ出す値のひとまとまり(MenuCheckmarkState.fileBrowser)。
 struct FileBrowserMenuSnapshot: Equatable {
+    /// 「取り消す」「やり直す」の対象の名前(改善要望7 段階4)。ファイルブラウザが画面に出ていない・積まれていないなら nil
+    /// (編集メニューの項目を淡色にする)。
     var undoTitle: String?
     var redoTitle: String?
     /// 取り消し・やり直しの一番上の操作の新しさ(`UndoRecency`。編集メニューが削除の取り消しと並べるときに比べる。監査 M-2)。
     var undoRecency: Int?
     var redoRecency: Int?
+    /// ファイルメニューの「新規フォルダ」(⇧⌘N)を使えるか(ファイルブラウザがフォルダを表示中)。
     var canCreateFolder = false
+    /// ファイルブラウザが出ているなら、その戻る/進む/上へ の可否。**nil でない間、「移動」メニューの中身が
+    /// Finder の「移動」メニューと同じ項目に入れ替わる**(FileBrowserGoMenuItems)。
     var navigation: FileBrowserMenuNavigation?
+    /// 選んでいる項目について、ファイル・編集メニューの項目を押せるか(2026-09-15)。
+    /// ファイルブラウザが出ていなければ nil(項目はすべて淡色)。
     var selection: FileBrowserMenuSelection?
 }
 

@@ -612,7 +612,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   元から一覧に載り、それを編集するのは保存データの編集なので止めない。
 - **本の書き出し**はシークレットウインドウでもできる(保存データを書かない)が、ページ一覧のディスクキャッシュは読み書きしない
   (`BookExportViewModel.usesPageListCache`。書き出し本体とカバー欄の両方。2026-09-23 まではどちらも既定のまま使っていた)。
-- メニューバーのグレーアウトは `isPrivateWindow || currentBookLeavesNoRecord`(`MenuCheckmarkState`)。実際に断る側
+- メニューバーのグレーアウトは `isPrivateWindow || shownBook.leavesNoRecord`(`MenuCheckmarkState`)。実際に断る側
   (`skipsPersistence`)と同じ条件 ―― 2026-09-23 まではメニューだけ `isTransient` を見ていて、一時フォルダに書き出した入れ子の書庫では
   押せるのに何も起きなかった。淡色にできないキー・マウスの割り当て(ブックマーク・自動レイアウト)は、断ったときに理由
   (シークレットウインドウ / シークレットフォルダの本 / この本)をトーストで出す(`ViewerView.noteNothingIsRecorded`。2026-10-04 の監査 X-10)。

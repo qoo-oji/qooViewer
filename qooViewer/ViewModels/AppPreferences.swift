@@ -444,7 +444,7 @@ final class AppPreferences: ObservableObject {
     /// 表示メニューの「サイドパネルを隠す」。hideToolbarと同じ理由でここに持たせている。
     /// hideToolbar/hideProgressBarと異なり、サイドパネルは既定でOFF(=常時表示)。ONにすると
     /// ツールバー/プログレスバーの自動隠しと同様、マウスをウインドウ左端に近づけたときだけ
-    /// 一時的に表示される(ContentView.installSidePanelHoverMonitorIfNeeded参照)。
+    /// 一時的に表示される(ContentView.sidePanelAnswer参照)。
     @Published var hideSidePanel: Bool {
         didSet { defaults.set(hideSidePanel, forKey: Keys.hideSidePanel) }
     }
@@ -459,7 +459,7 @@ final class AppPreferences: ObservableObject {
     /// 「常時表示か、ホバーで一時表示か」を切り替えるだけなのに対し、こちらはOFFにすると
     /// サイドパネル自体を一切表示しなくする(ContentView.body参照)。OFFの間は、表示メニューの
     /// 「サイドパネルを隠す」項目もメニューごと非表示になる(意味の無い設定を見せないため。
-    /// QooViewerApp.swiftのCommandGroup参照)。
+    /// ViewMenuCommands.swift参照)。
     @Published var sidePanelFeatureEnabled: Bool {
         didSet { defaults.set(sidePanelFeatureEnabled, forKey: Keys.sidePanelFeatureEnabled) }
     }
@@ -655,7 +655,7 @@ final class AppPreferences: ObservableObject {
     /// 環境設定「一般」タブの、サイドパネルをウインドウのどちら側に表示するか(既定は左。
     /// SidePanelPosition参照)。常時表示・ホバーでの一時表示のどちらにも同じ値が効き、
     /// ホバー時にパネルが出現する反応領域(ウインドウ端の狭い帯)もこの設定に合わせて
-    /// 左右が入れ替わる(ContentView.updateSidePanelReveal参照)。
+    /// 左右が入れ替わる(ContentView.sidePanelAnswer参照)。
     /// sidePanelWidth/sidePanelModeと同じくアプリ全体で1つの値として持つ。
     @Published var sidePanelPosition: SidePanelPosition {
         didSet { defaults.set(sidePanelPosition.rawValue, forKey: Keys.sidePanelPosition) }

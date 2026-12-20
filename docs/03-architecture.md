@@ -89,7 +89,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
   `currentBookPages`(実効順のページ一覧。サイドパネルが追従するために公開)。
 - **橋渡しクロージャ**: `performViewerAction`、`jumpToBookmark`、`jumpToPageIndex`、
   `addBookmarkAction`、`toggleBookmarkAtIndex`、
-  `fetchResourceSnapshot`、`loadPageThumbnail`、`exportPageImage`、`hideAutoRevealedChrome`、
+  `fetchResourceSnapshot`、`loadPageThumbnail`、`exportPageImage`、
   `performLayoutStateChange` など。`ViewerView` が `onAppear` で登録し `onDisappear` で外す。
   同じウインドウで本を切り替えると古い `ViewerView` の `onDisappear` が新しい登録を消して
   しまうため、`activeViewerToken`(UUID)で「自分が登録したものか」を確認してから外す。
@@ -97,12 +97,15 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
   `FileBrowserState`(ファイルブラウザの現在のフォルダ・一覧・選択・戻る/進む、書く操作の窓口
   `FileBrowserOperations` と取り消しの `FileCommandStack`。`willClose` で `releaseResources()`)、`SidePanelBrowserState`。どれも `ContentView` の `@StateObject` で、本を開いている
   間もウインドウの中に残る(→ [15](15-file-browser.md))。
-- **メニュー用の値**: `MenuCheckmarkState`(値型)にチェックマークや有効/無効の判定に必要な
+- **端に近づけて出すもの**: `EdgeReveal`(ウインドウごとに 1 つ。隠す設定のツールバー・プログレスバー・サイドパネル)。`ViewerView` と
+  `ContentView` は「この位置は帯の中か」を答える規則を登録し、待つ・譲り合う・隠すはこの型が決める(→ [09](09-ui-and-windows.md)「帯とパネルの自動表示」)。
+- **メニュー用の値**: `MenuCheckmarkState`(値型。ビューアの値 `ViewerMenuState` などの入れ子)にチェックマークや有効/無効の判定に必要な
   Bool をまとめ、`FocusedValue` でメニューバーへ渡す。**クラス参照ではなく値型**なのは、
   `FocusedValue` の変化検知が値の比較で行われるため(クラスを渡すと中身が変わっても
   メニューが更新されない)。ファイルブラウザの「取り消す/やり直す」の題と「新規フォルダ」の可否も
   ここに入れ、実行は `AppState.fileBrowser`(weak)を通す(→ [15](15-file-browser.md))。
-  **メニューが読む値はすべてここへ入れる**(2026-10-04 の監査 §1-4、段 5 で決まりにした)。中身を `focusedAppState` の参照から
+  **書く口は `AppState.updateMenu` の 1 つ**(2026-12-20。それまでは項目ごとの `@Published`・引数・詰め替えの 3 か所に並べて書き、コントラスト補正を
+  渡し忘れてチェックマークが付かなかった)。**メニューが読む値はすべてここへ入れる**(2026-10-04 の監査 §1-4、段 5 で決まりにした)。中身を `focusedAppState` の参照から
   読む一覧(同じフォルダのファイル・ブックマーク一覧)も、変わった印(`siblingBooksRevision` など)をここへ入れて作り直しの契機にする。
 - **メニューバーはウインドウのオブジェクトを弱くしか持たない**(2026-10-25、`leaks --traceTree` で実測)。フォーカス中の `AppState`
   は、`AppState` そのものではなく、それを弱く持つ箱 `FocusedAppStateReference`(`AppState.focusReference`、ウインドウごとに 1 つ)
@@ -213,7 +216,9 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 
 ## メニューバーと MenuBarMenuGate
 
-メニューバーは `QooViewerApp` の `.commands` に全部あります。File / Edit(
+メニューバーは `QooViewerApp` の `.commands` に並べ、ファイル・編集・表示・移動の中身は `App/MenuBar/` の 1 メニュー 1 型
+(`MenuBarCommands`)にあります(2026-12-20)。フォーカス中のウインドウの値は `QooViewerApp` の本体が読んで `MenuBarContext` で渡します ――
+`Commands` の型の中で `@FocusedValue` を読むと、届かない・古いまま残るという報告があります。File / Edit(
 ブックマーク・レイアウト・メタデータの編集もここ)/ View(`CommandGroup(after: .toolbar)` で
 標準の View メニューへ統合)/ Move(`CommandMenu`)/ Home(`CommandMenu`、2026-09-15)/ Window。
 ホーム画面(本棚・ファイルブラウザ)向けの項目の割り振りは [09](09-ui-and-windows.md#メニューバーのホーム画面の項目)。

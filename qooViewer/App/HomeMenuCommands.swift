@@ -772,9 +772,9 @@ final class HomeZoomInEqualsKeyMonitor {
                   window.attachedSheet == nil,
                   event.modifierFlags.intersection([.command, .option, .control]) == .command,
                   event.charactersIgnoringModifiers == "=",
-                  HomeViewMenuItems.canResize(appState.homeMenu)
+                  HomeViewMenuItems.canResize(appState.menu.home)
             else { return event }
-            HomeViewMenuItems.resize(larger: true, appState: appState, home: appState.homeMenu)
+            HomeViewMenuItems.resize(larger: true, appState: appState, home: appState.menu.home)
             return nil
         }
     }

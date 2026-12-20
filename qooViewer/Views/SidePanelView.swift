@@ -1698,7 +1698,7 @@ private struct SidePanelBookmarksSectionView: View {
             HStack(spacing: 6) {
                 // 足す相手に既にあるときも淡色(2026-10-04 の監査 SP-5。以前は押せて、`addBookmark()` の重複の guard で黙って戻った)。
                 // 足す相手は「見開きでブックマークを追加するとき」で決まる(canAddBookmark。レビュー R5-1)―― 編集メニューの文言
-                // (起点か相方のどちらかにあれば「削除」。AppState.isCurrentSpreadBookmarked)とは別の判定。
+                // (起点か相方のどちらかにあれば「削除」。MenuCheckmarkState.isCurrentSpreadBookmarked)とは別の判定。
                 SidePanelNavButton(
                     systemName: "plus",
                     isDisabled: !hasBook || !allowsEditing || !canAddBookmark,

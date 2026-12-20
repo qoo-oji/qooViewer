@@ -30,7 +30,7 @@ freshness) — the 2026-09-22 audit found ~40 such gaps. File-operation progress
 cover extraction/existence check); the menu bar's **Home** menu (2026-09-15) reads library/collection names from
 `HomeMenuDirectoryStore`, a value copy that publishes only when names, order or membership change. Home-screen menu
 items (Home menu; file-browser items in File/Edit; View menu swapped while Home is shown) read per-window values from
-`MenuCheckmarkState.homeMenu` / `.fileBrowserSelection`, and anything that needs a sheet/alert owned by a view goes
+`MenuCheckmarkState.home` / `.fileBrowser.selection`, and anything that needs a sheet/alert owned by a view goes
 through `WelcomeLibraryState.menuRequest` (docs/09「メニューバーのホーム画面の項目」). **The whole library feature can be
 switched off at run time** (Settings ▸ General ▸ "Enable Collections" — "Enable Libraries" until 2026-12-05 —,
 `AppPreferences.libraryFeatureEnabled`, default ON; 2026-09-21): Home shows only the other enabled features (with only the file

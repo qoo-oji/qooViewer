@@ -136,7 +136,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 
 ## 「移動」メニュー(2026-09-13、ユーザー要望)
 
-ファイルブラウザが出ている間(`MenuCheckmarkState.fileBrowserNavigation` が nil でない間)、「移動」メニューの中身が
+ファイルブラウザが出ている間(`MenuCheckmarkState.fileBrowser.navigation` が nil でない間)、「移動」メニューの中身が
 `FileBrowserGoMenuItems` に入れ替わる。**この機の Finder の「移動」メニューを AX で読んだ並びとキー**:
 戻る ⌘[ / 進む ⌘] / 内包しているフォルダ ⌘↑ / 起動ディスクを選択 ⇧⌘↑ ― 書類 ⇧⌘O / デスクトップ ⇧⌘D / ダウンロード ⌥⌘L /
 ホームフォルダ ⇧⌘H(⌥ でライブラリ)/ コンピュータ ⇧⌘C / アプリケーション ⇧⌘A / ユーティリティ ⇧⌘U ― フォルダへ移動… ⇧⌘G。
@@ -1243,7 +1243,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
     (`TransferUndo.canRetryTrashing`)。何度試しても送れないのに履歴の一番上に居座り、下の操作へ ⌘Z が届かなかった。完全削除の代わりにはしない。
     新規フォルダの取り消しは、読めないフォルダを空とみなさない。
   - 取り消しの題・新規フォルダ・「移動」メニューの中身(ファイルブラウザ用 ↔ 通常で項目の数が変わる)は、`ContentView` が
-    `FileBrowserMenuSnapshot` にまとめて `AppState.setFileBrowserMenu` へ渡し、**`MenuBarMenuGate` で保留してから** `MenuCheckmarkState` へ出す
+    `FileBrowserMenuSnapshot` にまとめて `AppState.updateMenu` へ渡し、**`MenuBarMenuGate` で保留してから** `MenuCheckmarkState` へ出す
     (以前は直に詰めていたので、メニューを開いている間に操作が終わる・モードが変わると、macOS 26 のメニューの再構築のクラッシュ条件に当たりえた)。
 - 衝突の確認は「両方を残す(既定のボタン)/ 置き換える / スキップ / 中止」(+「すべてに適用」)。Finder の既定は「置き換える」だが、
   Return 1 回で既存の項目がゴミ箱へ行かないよう「両方を残す」を既定のままにした。宛先にゴミ箱が無ければ「置き換えると元の項目はすぐに
@@ -1422,7 +1422,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 - 報告の題に操作の名前(`displayName`。「「x」の移動」「3 項目のコピー」)を入れるときは、題の側でかぎ括弧を付けない(名前が自分で括弧を持つので重なる。2026-09-14)。
   空き容量が足りないときに見せる「必要な量」は、比べた値と同じ「書く量 + 余裕」。
 - 取り消す/やり直す: 編集メニュー(`CommandGroup(replacing: .undoRedo)`)。題はフォーカス中のウインドウの
-  `MenuCheckmarkState.fileBrowserUndoTitle`(ファイルブラウザが出ているときだけ)。テキストを編集中ならその欄の `undo:` へ流す。
+  `MenuCheckmarkState.fileBrowser.undoTitle`(ファイルブラウザが出ているときだけ)。テキストを編集中ならその欄の `undo:` へ流す。
   その画面で積んだ保存データの削除(帯・履歴の吹き出し・メニュー)が新しければ、そちらを先に出す(`DataUndoMenuRoute`。
   2026-10-04 の監査 M-2 ―― [09](09-ui-and-windows.md)「その他の小さな約束」の振り分け)。
 - 進捗の帯(`FileBrowserProgressBar`): パスバーの上。400ms 以内に終わる操作では出さない。「N 件中 M 件目 — バイト — 残り約」+ 中止。

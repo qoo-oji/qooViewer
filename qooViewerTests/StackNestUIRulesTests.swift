@@ -60,7 +60,7 @@ struct StackNestUIRulesTests {
             == String(localized: "Nothing is saved in a private window.", language: locale))
     }
 
-    @Test("置き場所の無い本か: 本の受け渡しの間は、画面に出ている本(menuShownBook)で答える")
+    @Test("置き場所の無い本か: 本の受け渡しの間は、画面に出ている本(MenuCheckmarkState.shownBook)で答える")
     func lacksBrowsableLocationFollowsTheShownBook() async throws {
         let fixture = try StackNestTestBook(pageCount: 3)
         defer { fixture.close() }
@@ -68,7 +68,7 @@ struct StackNestUIRulesTests {
         let state = AppState(isPrivateWindow: false, usesPageListCache: false)
         #expect(!state.lacksBrowsableLocation())
         // 画面にはまだ StackNest の本が出ている(currentBook は替わっていない・次の本の読み込み中)。
-        state.setMenuShownBook(MenuShownBook(book))
+        state.updateMenu { $0.shownBook = MenuShownBook(book) }
         #expect(state.lacksBrowsableLocation())
         #expect(state.lacksBrowsableLocation(fixture.referenceURL))
         // ほかの本の URL を名指ししたら、その本ではない。

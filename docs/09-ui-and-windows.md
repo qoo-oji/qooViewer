@@ -259,7 +259,7 @@ ViewerView(本1冊)
   今の表示モードの大きさへ戻す(実寸は実寸表示のウインドウがある。利用者の判断)。橋渡しは `AppState.performViewerZoom`
   (`ViewerAction` には足さない ―― あちらはキー・マウスの割り当て画面の一覧でもある)。US 配列の ⌘= はメニューに届かないので、
   ビューアのキーのモニタが受ける(ホームの `HomeZoomInEqualsKeyMonitor` と同じ理由)。拡大鏡の表示中は淡色。「拡大」は上限に達したら
-  淡色(`MenuCheckmarkState.isPinchZoomedToMax`。⌘= のモニタは鳴らす。2026-10-04 の監査 V-19 ―― 以前は押せて何も起きなかった)。
+  淡色(`MenuCheckmarkState.viewer.isPinchZoomedToMax`。⌘= のモニタは鳴らす。2026-10-04 の監査 V-19 ―― 以前は押せて何も起きなかった)。
   ページ・表示モード・見開き・読み方向が変わったら解除。
 
 ### 表示モード(ScalingMode)と スクロール送り
@@ -297,17 +297,20 @@ ViewerView(本1冊)
 ## 帯とパネルの自動表示
 
 - ツールバー/プログレスバー/サイドパネルは「隠す」設定でウインドウ端の帯にカーソルが入ると
-  現れる。表示までの遅延は3面で別々(既定 0)。帯から出たら待ちをキャンセル。
+  現れる。表示までの遅延は3面で別々(既定 0)。帯から出たら待ちをキャンセル。出し入れは 1 つの型 `EdgeReveal` が持ち
+  (2026-12-20)、画面は帯の判定(`ViewerView.chromeAnswer`・`ContentView.sidePanelAnswer`)だけを答える。先に出ている端があれば、
+  もう片方は出ない。
 - カーソルがウインドウの外へ出たら即座に隠す。マウス移動のローカル/グローバルモニタに加え、
   **メニューバーの上へ抜けた場合はどちらにも届かない**ため `WindowMouseExitAccessor`
   (`NSTrackingArea` の `mouseExited`)で補う。誤検知があるので受けた側で実際の位置を確認する。
-- メニューを開いている間・サイドパネル由来のダイアログが出ている間は隠さない。
+- メニューを開いている間・サイドパネル由来のダイアログが出ている間は、隠さないし、新しく出しもしない。
 - ツールバーの下端の位置は `WindowYPositionAccessor` で AppKit に直接聞く(逆算するとタイトル
-  バーの実装でずれ、ボタンの下半分で反応しなくなった)。
+  バーの実装でずれ、ボタンの下半分で反応しなくなった)。常に出しているツールバーも測る ―― 「プログレスバーを隠す」だけが ON の
+  ときに測っていなかった頃は、どこで動かしてもプログレスバーが出た。まだ測れていない間は下端だけで決める。
 - 常時表示のときは HStack/VStack に組み込み(画像を押しのける)、隠すときは ZStack に浮かべる
   (出入りのたびに画像サイズが変わってちらつかないため)。
 - **本を開いたとき・フルスクリーンに出入りしたときは、その時点のカーソルの位置で出すかを決める**
-  (`ViewerView.settleAutoRevealedChromeToCursor`、2026-09-27)。以前は「出ている」から始めていたので、隠す設定なのに
+  (`EdgeReveal.settle`、2026-09-27)。以前は「出ている」から始めていたので、隠す設定なのに
   カーソルを一度動かすまでツールバーとプログレスバーが出たままだった(隠す判定はマウスの移動でしか走らない)。
 
 ## サイドパネル(SidePanelView)
@@ -626,8 +629,8 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   押した基準をそのまま入れる。2026-12-05 までは「編集モード」の `isEditing.toggle()` もこの形だった)。メニューの値は保留されうるので、`isOn` を信じると 1 回目が効かないことがある(AX で続けて押して実測)。
 - **項目の数は変えない**(`MenuBarMenuGate`)。表示メニューの入れ替えは本を開く・閉じるときだけ(「移動」メニューと同じ理由で安全)。
   本棚とファイルブラウザで表示メニューの並びは同じにし、意味の無い項目は淡色。
-- **値の渡し方**: ウインドウごとの値は `ContentView` が `HomeMenuState` / `FileBrowserMenuSelection` を組み、`AppState.setHomeMenu` /
-  `setFileBrowserMenu` がメニューを開いている間は保留してから `MenuCheckmarkState` へ出す(下の「メニューバーの写しの決まり」)。ファイルブラウザの可否は右クリックと同じ
+- **値の渡し方**: ウインドウごとの値は `ContentView` が `HomeMenuState` / `FileBrowserMenuSelection` を組み、`AppState.updateMenu` が
+  メニューを開いている間は保留してから `MenuCheckmarkState` へ出す(下の「メニューバーの写しの決まり」)。ファイルブラウザの可否は右クリックと同じ
   `FileBrowserMenuCommand.isEnabled` を引く(口は `AppState.fileBrowserActions`。持ち主はペイン)。
   **ファイルブラウザの可否は入力が変わるまで作り直さない**(`FileBrowserMenuSelectionMemo`。4 回目の監査)。`ContentView` の本体は
   `FileBrowserState` の publish のたび(ピンチなど。当時はツリーの幅のドラッグの 1 イベントごとにも ―― 左ペインの幅は 2026-12-05 に `WelcomeLibraryState.leftPaneWidth` へ移り、ドラッグ中は publish しない)に評価され、判定は選んだ項目を何度も歩くので、
@@ -663,7 +666,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
 組み直されない(`MenuCheckmarkState` の型コメントの実機の記録)ので、次を守る。新しいメニューの項目を足すときも同じ。
 
 - **メニューが読む値は値型の写し(`MenuCheckmarkState`)に入れる。** `focusedAppState`(クラスの参照)から読んだ値の変化では作り直されない。
-  中身を参照から読む一覧(「同じフォルダのファイルを開く」「ブックマーク一覧」)は、変わった印(`AppState.siblingBooksRevision` /
+  中身を参照から読む一覧(「同じフォルダのファイルを開く」「ブックマーク一覧」)は、変わった印(`siblingBooksRevision` /
   `currentBookmarksRevision`)を写しに入れ、サブメニューの中身に `.id` で渡す(サブメニューの中身は入力が変わらなければ使い回される)。
   以前は許可を付けた後・並び順を変えた後に走査が作り直しの後で終わると、「アクセスを許可…」や前のフォルダの本が残った(監査 M-1)。
   印は `MenuBarMenuGate` で保留した**後**に進める(メニューを開いている間に中身が変わらない)。古い一覧が残っても、ブックマークへ飛ぶ側が
@@ -676,11 +679,11 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   数える(`isCurrentSpreadBookmarked`。監査 V-3)。サイドパネルの「+」は足しうるページ(「見開きでブックマークを追加するとき」で
   決まる)がどれも登録済みなら淡色で、押したときと同じ式(`SpreadBookmarkTargetBehavior.canAddBookmark`。SP-5、レビュー R5-1 ――
   起点のページだけで決めていた頃は、「毎回尋ねる」で相方へ足せなかった)。サイドパネルは保留の無い自分の一覧から決める。
-- **本についての値はビューアに出ている本から**(`AppState.menuShownBook` ← `ViewerHandoff.shown`。監査 M-6)。本を替えるときは最長 300ms
+- **本についての値はビューアに出ている本から**(`MenuCheckmarkState.shownBook` ← `ViewerHandoff.shown`。監査 M-6)。本を替えるときは最長 300ms
   前の中身とビューアの登録が残るので、`currentBook` から作るとメニューの淡色と操作の相手が別の本を指した。ホームが出ているか
   (`HomeMenuState.isShown`)・ファイルブラウザが出ているかも同じ。ウインドウの題は `currentBook` に従う(secret-folder-plan の決定)。
-  **押したときの分岐も同じ写しで**(レビュー R5-3): 「Finder で表示」「ファイルブラウザで表示」は `menuShownBook.sourceURL` の本を示し、
-  「検索」は `homeMenu.isShown` で断り、書き出し・「メタデータの編集…」の「ホームの選択を相手にするか」は `menuShownBook.hasBook` で
+  **押したときの分岐も同じ写しで**(レビュー R5-3): 「Finder で表示」「ファイルブラウザで表示」は `shownBook.sourceURL` の本を示し、
+  「検索」は `home.isShown` で断り、書き出し・「メタデータの編集…」の「ホームの選択を相手にするか」は `shownBook.hasBook` で
   決める(以前は `currentBook` で分け、ホーム → 本の受け渡しの間は、ホームの選択で押せた項目がまだ出ていない本を相手にした)。
 - **淡色のサブメニューは `MenuBarSubmenu` で描く**(押せない `Button` に描き分ける)。メニューバーの `Menu` に `.disabled` を付けても中の項目が
   淡色になるだけで親は押せる見た目のまま残り、淡色のときに中身を作らない項目は空のサブメニューを出した(監査 X-1。`.contextMenu` の中と同じ ――
@@ -961,7 +964,7 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
   - 編集メニューの振り分けは: 文字の入力中 → その欄、メタデータの編集ウインドウ → その窓、道具のウインドウ → その窓の積み場所、
     本のウインドウ → **ファイルブラウザが出ていなければ削除の積み場所、出ていれば、その画面で積んだ削除とファイル操作の新しいほう**
     (見えている所の操作を戻す。`DataUndoMenuRoute`)。積むときに「ファイルブラウザが出ている画面で積んだか」を控え
-    (`DataUndoStack.recordsOnFileBrowserScreen`。判定は取り出す側と同じメニューの写しの `homeMenu`)、新しさは積んだ・戻した・やり直した
+    (`DataUndoStack.recordsOnFileBrowserScreen`。判定は取り出す側と同じメニューの写しの `home`)、新しさは積んだ・戻した・やり直した
     時の通し番号(`UndoRecency`。ファイル操作の `FileCommandStack.undoRecency` と比べる。ファイル操作の取り消しを途中で止めたときは、
     1 件でも戻していれば取り直す ―― レビュー R5-4)。本棚・ビューアで積んだ削除は、ファイルブラウザの
     間は出さず、その画面へ戻ると出る。2026-10-04 の監査 M-2(§3 の決定 13)までは、ファイルブラウザが出ている間は削除の積み場所を一切

@@ -17,7 +17,7 @@ enum ViewerAction: String, CaseIterable, Identifiable, Codable, Hashable {
     /// spatialLeft/spatialRightが画面上の位置(左右)を基準にするのに対し、こちらは
     /// 常に同じ意味(次/前)になる。マウスホイールのように、画面上の位置とは無関係に
     /// 「進む/戻る」という一定の操作感を期待される入力に向く(メニューバーの「移動」メニュー
-    /// 「次へ移動」と同じ考え方。QooViewerApp.swift・ViewerView.swiftのcontextMenuContent参照)。
+    /// 「次へ移動」と同じ考え方。App/MenuBar/・ViewerView.swiftのcontextMenuContent参照)。
     case moveNext
     /// 読み方向に関わらず、常に物語的な「前のページ」へ戻る。moveNext参照。
     case movePrevious

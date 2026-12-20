@@ -102,20 +102,6 @@ struct ContentView: View {
     /// `bookContentsBrowser`(と作っている最中の`bookContentsBrowserTask`)がどの本のものか。下段が見えていない間は作らないので、
     /// 見えたときに「この本のぶんをもう作ったか」を確かめるのに使う(PDF・EPUB は作っても nil なので、nil かどうかでは分からない)。
     @State private var bookContentsBrowserBookID: String?
-    /// サイドパネル側のホバー検知用ローカルモニタ。ViewerView.makeScrollMonitorとは
-    /// 完全に独立した、X座標の帯だけを見る単純なもの。
-    @State private var sidePanelHoverMonitor = EventMonitor()
-    /// カーソルがウインドウの外へ出たことを検知するためのグローバルモニタ(他のアプリ宛ての
-    /// マウス移動を監視する)。自動表示中のもの(サイドパネル/ツールバー/プログレスバー)が
-    /// 1つでもある間だけ取り付ける(updateOutsideWindowMonitor参照)。
-    @State private var outsideWindowMonitor = EventMonitor()
-    /// このアプリのメニューが今開かれているかどうか(installMenuTrackingObserversIfNeeded参照)。
-    /// 開いている間は、ホバー表示中のサイドパネルを閉じない。
-    @State private var isMenuTracking = false
-    /// 端の帯に入ってから、環境設定の「表示までの時間」(サイドパネルぶん)が経つのを待って
-    /// いるタスク。待っている間に帯から出たらキャンセルする(scheduleSidePanelReveal参照)。
-    /// 遅延が0(既定)のときは使わず、その場で表示する。
-    @State private var sidePanelRevealTask: Task<Void, Never>?
 
     // MARK: - サイドパネルの行の右クリックからのリネーム・削除(ユーザー要望)
 
@@ -132,8 +118,6 @@ struct ContentView: View {
     private var isSidePanelEditingDialogPresented: Bool {
         renamingBookmark != nil
     }
-    /// 上記を検知するためのNSMenu.didBeginTracking/didEndTrackingの購読。
-    @State private var menuTrackingObservers: [NSObjectProtocol] = []
     /// サイドパネルが出現する、ウインドウ端(左右どちらに置いているかによる)からの反応領域の幅。
     private static let sidePanelRevealBandWidth: CGFloat = 20
     /// 「サイドパネルを隠す」ON時、表示中のパネルが閉じるまでの、パネルのビューア側の端
@@ -310,7 +294,7 @@ struct ContentView: View {
             // こちらはあえてHStackに組み込まず画像の上に浮かべる(表示・非表示のたびに
             // 画像のサイズが変わってちらつくのを避けるため)。preferences.sidePanelFeatureEnabled
             // がOFF(環境設定「一般」タブ)のときは、サイドパネル機能自体を丸ごと無効化する。
-            if preferences.sidePanelFeatureEnabled && appState.hideSidePanel && appState.isSidePanelRevealed
+            if preferences.sidePanelFeatureEnabled && appState.hideSidePanel && appState.edgeReveal.isShown(.sidePanel)
                 && !isSidePanelSuppressedForWelcome {
                 sidePanelView(dismissesOnAction: true, isDocked: false)
                     // 浮かせている間の位置をViewerViewへ知らせる。ページ一覧パネルを閉じる
@@ -390,18 +374,17 @@ struct ContentView: View {
             // 次のマウス移動で「パネルより内側にいる」と判定されて即座に閉じることになり、
             // ちらついて見えるため。常時表示中は表示位置が入れ替わるだけで、この値は使われない。
             .onChange(of: preferences.sidePanelPosition) { _, _ in
-                appState.isSidePanelRevealed = false
+                appState.edgeReveal.hide(.sidePanel)
             }
             // サイドパネル機能そのものをOFFにしたときも同じ。浮いていたパネルは消えるが、
-            // isSidePanelRevealedが立ったまま残ると、ツールバー/プログレスバーの自動表示が
+            // EdgeReveal で出たことになったまま残ると、ツールバー/プログレスバーの自動表示が
             // 「サイドパネルが主導権を握っている」と見なされてカーソルがウインドウの外へ出るまで
             // 効かず、機能を再びONにした瞬間に端へ近づけてもいないのにパネルが浮く(監査で指摘。
             // 環境設定ウインドウがこのウインドウに重なっていると、カーソルが枠の外へ出ないため
             // 自動で閉じる経路も通らない)。「サイドパネルを隠す」をOFFにした場合の同じ後始末は
             // AppState.hideSidePanelのdidSetが持つ。
             .onChange(of: preferences.sidePanelFeatureEnabled) { _, _ in
-                cancelPendingSidePanelReveal()
-                appState.isSidePanelRevealed = false
+                appState.edgeReveal.hide(.sidePanel)
             }
             // 環境設定「ライブラリを有効にする」をこのウインドウのホームへ写す(WelcomeLibraryState.isLibraryFeatureEnabled)。OFFにしたら
             // 本棚の出しかけのシート・編集モードも畳む。テストホストのウインドウは設定に関わらず本棚のまま
@@ -429,8 +412,7 @@ struct ContentView: View {
             // ONにした)、ホバーで浮いていたパネルを下ろす(isSidePanelSuppressedForWelcome参照。本を閉じたときの後始末と同じ理由)。
             .onChange(of: welcomeLibrary.mode) { _, _ in
                 if isSidePanelSuppressedForWelcome {
-                    cancelPendingSidePanelReveal()
-                    appState.isSidePanelRevealed = false
+                    appState.edgeReveal.hide(.sidePanel)
                 }
             }
             // 「同じフォルダのファイルを開く」の一覧を、並び順に関わる設定が変わったその場で
@@ -625,8 +607,7 @@ struct ContentView: View {
 
     /// ウインドウの本体。**4 つの式に分けてある**(2026-10-04): 監査の修正で modifier が増えた後、この 1 本の連鎖が手元の
     /// Xcode 27 でも型推論に約 9 秒かかっていた(`-warn-long-function-bodies`。CI の Xcode 26.6 は同じ形の ViewerView の連鎖で
-    /// 「unable to type-check this expression in reasonable time」を出した)。連鎖をジェネリックな関数で区切り、メニューの写し
-    /// (`MenuCheckmarkState` の 30 個ほどの引数)は型の決まった計算プロパティにして、1 つの式の推論を小さく保つ。
+    /// 「unable to type-check this expression in reasonable time」を出した)。連鎖をジェネリックな関数で区切り、1 つの式の推論を小さく保つ。
     /// modifier を足すときは、足した側の関数がまた長くならないようにする。
     private var windowBody: some View {
         applyWindowLifecycle(to: applyWindowObservers(to: applyWindowEnvironment(to:
@@ -637,7 +618,7 @@ struct ContentView: View {
     /// 環境・フォーカスの値・メニューバーへの写し・題(windowBody の分割の 1 つ目)。
     private func applyWindowEnvironment<Content: View>(to content: Content) -> some View {
         content
-        .animation(.easeInOut(duration: 0.15), value: appState.isSidePanelRevealed)
+        .animation(.easeInOut(duration: 0.15), value: appState.edgeReveal.isShown(.sidePanel))
         .animation(.easeInOut(duration: 0.15), value: appState.hideSidePanel)
         // サイドパネル追加後、ウインドウがキーのときだけタイトルバーにまで達する青い
         // アクセントカラーの縦線が報告された。原因はSidePanelView自身の背景ではなく、
@@ -663,14 +644,14 @@ struct ContentView: View {
         // メニューバーのチェックマーク表示専用に、値型でも同じ内容を公開する
         // (AppStateというクラス参照だけではチェックマークの更新が効かなかったための対処。
         // 詳細はAppState.swiftのMenuCheckmarkStateのコメント参照)。
-        .focusedSceneValue(\.qooViewerMenuCheckmarkState, menuCheckmarkState)
+        .focusedSceneValue(\.qooViewerMenuCheckmarkState, appState.menuCheckmarkState)
         .onChange(of: fileBrowserMenuSnapshot, initial: true) { _, snapshot in
-            appState.setFileBrowserMenu(snapshot)
+            appState.updateMenu { $0.fileBrowser = snapshot }
         }
         .onChange(of: homeMenuState, initial: true) { _, state in
-            appState.setHomeMenu(state)
+            appState.updateMenu { $0.home = state }
         }
-        // ビューアに出ている本をメニューの写しへ(AppState.menuShownBook。監査 M-6)。閉包の無い modifier にしてあるのは、この本体の
+        // ビューアに出ている本をメニューの写しへ(MenuCheckmarkState.shownBook。監査 M-6)。閉包の無い modifier にしてあるのは、この本体の
         // 式の型の推論を重くしないため(bookOrHome のコメント。CI の Xcode 26.6 が止まったことがある)。
         .modifier(MenuShownBookSync(book: MenuShownBook(viewerHandoff.shown?.book), appState: appState))
         .frame(minWidth: 900, minHeight: 640)
@@ -706,17 +687,16 @@ struct ContentView: View {
             // サイドパネル上段(フォルダブラウザ)を、新しく開いた本のフォルダへ再アンカーする。
             // 再アンカーの契機はこの「本の切り替わり」**だけ**にしてある。以前はパネルを
             // 隠す設定のとき、ホバーで表示されるたびにも再アンカーしていた
-            // (installSidePanelHoverMonitorIfNeeded)が、それだとフォルダブラウザで奥へ
+            // が、それだとフォルダブラウザで奥へ
             // 移動した状態がパネルが隠れるたびに失われ、常時表示のときと挙動が食い違っていた。
             // ユーザーの指示で、隠す設定でも常時表示と同じ(移動した場所はそのまま保たれ、
             // 本が切り替わったときだけ本の場所へ移る)に揃えた。
             sidePanelBrowser.handlePanelRevealed(currentBook: appState.currentBook)
             // 本を閉じてウェルカム画面へ戻ったとき、ホバー表示中だったパネルの後始末をする
             // (isSidePanelSuppressedForWelcome参照。表示条件からは外れて見えなくなるが、
-            // isSidePanelRevealedが立ったまま残るとツールバー等の自動表示が抑えられる)。
+            // EdgeReveal で出たことになったまま残るとツールバー等の自動表示が抑えられる)。
             if isSidePanelSuppressedForWelcome {
-                cancelPendingSidePanelReveal()
-                appState.isSidePanelRevealed = false
+                appState.edgeReveal.hide(.sidePanel)
             }
         }
         // サイドパネル下段(本の中身ブラウザ)を、今実際に表示されているページへ追従させる
@@ -745,36 +725,26 @@ struct ContentView: View {
         .onChange(of: sidePanelWidth) { _, newValue in
             preferences.sidePanelWidth = Double(newValue)
         }
-        // カーソルがウインドウの外へ出たことを検知するグローバルモニタは、閉じるべきものが
-        // 表示されている間だけ取り付ける(updateOutsideWindowMonitor参照)。
-        .onChange(of: hasAutoRevealedChrome) { _, _ in
-            updateOutsideWindowMonitor()
-        }
     }
 
     /// 出入り・ウインドウの外観と参照・アラート(windowBody の分割の 3 つ目)。
     private func applyWindowLifecycle<Content: View>(to content: Content) -> some View {
         content
         .onAppear {
-            installSidePanelHoverMonitorIfNeeded()
-            updateOutsideWindowMonitor()
-            installMenuTrackingObserversIfNeeded()
+            startEdgeReveal()
             scheduleSecretFolderMigrationNotice()
         }
         .onDisappear {
-            removeSidePanelHoverMonitor()
-            removeOutsideWindowMonitor()
-            removeMenuTrackingObservers()
+            appState.edgeReveal.stop()
         }
         // カーソルがメニューバーの上へ抜けた場合は、ローカル/グローバルどちらのマウス移動
         // モニタにもイベントが届かないため、AppKitのNSTrackingAreaによる検知で補う
         // (WindowMouseExitAccessorのコメント参照)。誤検知の可能性があるため、実際に閉じるか
-        // どうかはdismissAutoRevealedChromeIfCursorLeftWindow側でカーソル位置を見て判断する。
+        // どうかはEdgeReveal.closeIfCursorLeft側でカーソル位置を見て判断する。
         // 環境設定「外観」のライト/ダークとタイトルバーの色、内容領域の地(WindowChrome.swift参照)。
         .windowChrome(window: appState.hostWindow)
         .background(WindowMouseExitAccessor {
-            guard let window = appState.hostWindow else { return }
-            dismissAutoRevealedChromeIfCursorLeftWindow(window)
+            appState.edgeReveal.closeIfCursorLeft()
         })
         .background(WindowAccessor { window in
             // バグ修正(ユーザー報告): SwiftUIは、ウインドウが閉じた後もこのViewをすぐには
@@ -1004,58 +974,6 @@ struct ContentView: View {
             let message = appState.errorMessage ?? ""
             Text(message == String(localized: "The book could not be opened.", language: preferences.effectiveLocale) ? "" : message)
         }
-    }
-
-    /// メニューバーのチェックマーク表示専用に、値型でも同じ内容を公開する
-    /// (AppStateというクラス参照だけではチェックマークの更新が効かなかったための対処。
-    /// 詳細はAppState.swiftのMenuCheckmarkStateのコメント参照)。windowBody の連鎖の中に直接書くと型推論が重くなるので、
-    /// 型の決まったプロパティにしてある(windowBody のコメント)。
-    private var menuCheckmarkState: MenuCheckmarkState {
-        MenuCheckmarkState(
-            // 本についての値は**ビューアに出ている本**から(AppState.menuShownBook。監査 M-6)。
-            hasBook: appState.menuShownBook.hasBook,
-            isCurrentBookStackNestReference: appState.menuShownBook.isStackNestReference,
-            isPrivateWindow: appState.isPrivateWindow,
-            isTransientBook: appState.menuShownBook.isTransient,
-            currentBookLeavesNoRecord: appState.menuShownBook.leavesNoRecord,
-            hideToolbar: appState.hideToolbar,
-            hideProgressBar: appState.hideProgressBar,
-            hideSidePanel: appState.hideSidePanel,
-            isSlideshowActive: appState.isSlideshowActive,
-            isLoupeActive: appState.isLoupeActive,
-            isPinchZoomed: appState.isPinchZoomed,
-            isPinchZoomedToMax: appState.isPinchZoomedToMax,
-            isSpreadMode: appState.isSpreadMode,
-            isRightToLeft: appState.isRightToLeft,
-            scalingMode: appState.currentScalingMode,
-            isPageShiftLocked: appState.isPageShiftLocked,
-            // 以前はここでcurrentBookmarksとcurrentPageIndexから都度計算していたが、
-            // currentPageIndexはサイドパネルの追従のため保留対象から外してあるため、その
-            // ままではメニューを開いている最中(スライドショーのページ送り)に文言が変わり、
-            // メニューの再構築でmacOS 26のクラッシュを引き起こしうる。AppState側で保留付きの
-            // @Publishedとして持つ値をそのまま読む(AppState.isCurrentSpreadBookmarked参照)。
-            // 文言は見開きの相方も数える値(押したときの動きと同じ。監査 V-3)。
-            isCurrentSpreadBookmarked: appState.isCurrentSpreadBookmarked,
-            // 同じフォルダのファイル・ブックマーク一覧は中身を参照から読むので、変わった印を値で渡す(監査 M-1)。
-            // どちらも保留の後で進む番号なので、メニューを開いている最中に中身が変わることはない。
-            siblingBooksRevision: appState.siblingBooksRevision,
-            currentBookmarksRevision: appState.currentBookmarksRevision,
-            hasPartnerPageDisplayed: appState.hasPartnerPageDisplayed,
-            hasCurrentPageLayoutOverride: appState.hasCurrentPageLayoutOverride,
-            hasPartnerPageLayoutOverride: appState.hasPartnerPageLayoutOverride,
-            hasCurrentPageRotationOverride: appState.hasCurrentPageRotationOverride,
-            hasPartnerPageRotationOverride: appState.hasPartnerPageRotationOverride,
-            canRotatePages: appState.canRotatePages,
-            // ファイルブラウザの値は AppState の保留付きの値を読む(fileBrowserMenuSnapshot のコメント)。
-            fileBrowserUndoTitle: appState.fileBrowserMenu.undoTitle,
-            fileBrowserRedoTitle: appState.fileBrowserMenu.redoTitle,
-            fileBrowserUndoRecency: appState.fileBrowserMenu.undoRecency,
-            fileBrowserRedoRecency: appState.fileBrowserMenu.redoRecency,
-            canCreateFolderInFileBrowser: appState.fileBrowserMenu.canCreateFolder,
-            fileBrowserNavigation: appState.fileBrowserMenu.navigation,
-            fileBrowserSelection: appState.fileBrowserMenu.selection,
-            homeMenu: appState.homeMenu
-        )
     }
 
     /// アプリ起動時に一度だけ(最初のウインドウでだけ)、「前回開いていた本を自動的に開く」
@@ -1352,9 +1270,7 @@ struct ContentView: View {
                 // 外し損ねるとモニタのクロージャがこのContentViewのコピー(=appState)を
                 // 掴んだまま残り、閉じたウインドウぶんのモニタが積み上がる。二重に外しても
                 // 害は無い(それぞれnilを見て何もしない)。
-                removeSidePanelHoverMonitor()
-                removeOutsideWindowMonitor()
-                removeMenuTrackingObservers()
+                appState.edgeReveal.stop()
                 // ファイルブラウザのFSEventsの監視と購読も(FileBrowserState.releaseResources)。
                 fileBrowser.releaseResources()
                 // ホームから出した「本の書き出し」も止める(同名確認の待ちを解く。2026-10-04 の監査 TW-6)。
@@ -1595,7 +1511,7 @@ struct ContentView: View {
     private var isSidePanelBrowserModeOnScreen: Bool {
         guard preferences.sidePanelFeatureEnabled, !isSidePanelSuppressedForWelcome,
               preferences.sidePanelMode == .browser else { return false }
-        return !appState.hideSidePanel || appState.isSidePanelRevealed
+        return !appState.hideSidePanel || appState.edgeReveal.isShown(.sidePanel)
     }
 
     /// フォルダブラウザ(ブラウザモードの上段)の一覧が今画面に出ているか。置き場所の無い本(StackNest の本)を開いている間は、
@@ -1621,28 +1537,20 @@ struct ContentView: View {
     /// onChange(of: welcomeLibrary.mode) が持つ。
     ///
     /// 常時表示(showsDockedSidePanel)とホバーでの一時表示(bodyのオーバーレイ分岐・
-    /// updateSidePanelReveal・isSidePanelRevealBandStillActive)の**両方**を止める。
+    /// sidePanelAnswer)の**両方**を止める。
     /// 片方だけにすると、「常時表示にしていれば出ないのに、隠す設定にすると端で出てくる」
     /// という食い違いになる。
     ///
     /// 本を閉じた瞬間にホバーで浮いていたパネルの後始末は、currentBookの変化を受ける側が持つ
-    /// (onChange(of: appState.currentBook?.id)の中でisSidePanelRevealedを下ろしている)。
+    /// (onChange(of: appState.currentBook?.id)の中で EdgeReveal.hide を呼ぶ)。
     private var isSidePanelSuppressedForWelcome: Bool {
         appState.currentBook == nil && welcomeLibrary.mode != .classic
-    }
-
-    /// カーソルの位置によって一時的に表示されているもの(ホバー表示中のサイドパネル、
-    /// またはツールバー/プログレスバー)が1つでもあるかどうか。カーソルがウインドウの外へ
-    /// 出たときに閉じる対象があるかの判定であり、ウインドウ外検知用のグローバルモニタを
-    /// 取り付けておく条件そのもの(updateOutsideWindowMonitor参照)。
-    private var hasAutoRevealedChrome: Bool {
-        appState.isSidePanelRevealed || appState.isChromeAutoRevealed
     }
 
     /// サイドパネル本体を組み立てる。常時表示(HStackへの組み込み)・hideSidePanel時の
     /// ホバー表示(ZStackオーバーレイ)の両方から呼ばれ、違いはdismissesOnActionだけ。
     /// 常時表示中は「本を開く」「ページへジャンプする」操作をしてもパネル自体は消える
-    /// 必要が無い(isSidePanelRevealedを操作しても常時表示の可視条件には影響しないため
+    /// 必要が無い(EdgeReveal を隠しても常時表示の可視条件には影響しないため
     /// 実害は無いが、意味の無い代入を避けるため呼び分けている)。
     @ViewBuilder
     private func sidePanelView(dismissesOnAction: Bool, isDocked: Bool) -> some View {
@@ -1671,7 +1579,7 @@ struct ContentView: View {
             bookSourceURL: appState.currentBook?.sourceURL,
             onExportPage: { index in appState.exportPageImage?(index) },
             onOpen: { url in
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
+                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
                 appState.opening.open(url: url)
             },
             // 履歴モードの行のクリック。環境設定「履歴から」で新しいタブ/ウインドウに開いたときはパネルを残す
@@ -1684,10 +1592,10 @@ struct ContentView: View {
                         BookOpenRequest(url), to: destination, from: appState,
                         launchCoordinator: launchCoordinator, openWindow: openWindow)
                 }
-                if openedHere, dismissesOnAction { appState.isSidePanelRevealed = false }
+                if openedHere, dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
             },
             onBrowseToFolder: { url, intent in
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
+                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
                 // 履歴には残さない(SidePanelView.onBrowseToFolderのコメント参照)。
                 // 「開く」指示ではなく移動の結果そこが映るだけなので、同じ本を開いている
                 // 別のウインドウへも譲らない(BookOpening.open(request:reusesExistingWindow:)参照)。
@@ -1697,7 +1605,7 @@ struct ContentView: View {
             openIntentOwner: appState,
             onJumpToPage: { index in
                 appState.jumpToPageIndex?(index)
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
+                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
             },
             // 一覧を辿っている途中なので、パネルは閉じない(SidePanelView.onShowSteppedInPage)。
             onShowSteppedInPage: { index in appState.jumpToPageIndex?(index) },
@@ -1722,7 +1630,7 @@ struct ContentView: View {
             },
             // ライブラリのツリーから(要求にコレクションの本の並びが載る。SidePanelView.onOpenRequest)。
             onOpenRequest: { request, intent in
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
+                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
                 appState.opening.open(request: request, intent: intent)
             },
             onOpenRequestInNewWindow: { request, destination in
@@ -1758,7 +1666,7 @@ struct ContentView: View {
             onEditBookmarks: { showBookmarkEditorWindow() },
             onJumpToBookmark: { bookmark in
                 appState.jumpToBookmark?(bookmark)
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
+                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
             },
             onRenameBookmark: { bookmark in
                 sidePanelRenameText = ""
@@ -1797,28 +1705,16 @@ struct ContentView: View {
         openWindow(id: "editBookmarks")
     }
 
-    /// サイドパネルのホバー表示/非表示を検知する、ウインドウ内`.mouseMoved`のローカルモニタ。
-    /// ViewerView.makeScrollMonitorとは完全に独立しており、カーソルのX座標だけを見て判定する。
-    ///
-    /// このウインドウ宛て以外のマウス移動(このアプリの他のウインドウ・環境設定ウインドウなど)は
-    /// ホバー表示の判定には使わないが、そのときカーソルが幾何的にもこのウインドウの外にあれば、
-    /// 自動表示中のものを閉じる対象になる(dismissAutoRevealedChromeIfCursorLeftWindow参照)。
-    private func installSidePanelHoverMonitorIfNeeded() {
-        sidePanelHoverMonitor.install(matching: [.mouseMoved]) { event in
-            guard let window = appState.hostWindow else { return event }
-            // カーソルがウインドウの外へ出ていれば、ホバー表示の判定より先にすべて閉じる。
-            if dismissAutoRevealedChromeIfCursorLeftWindow(window) { return event }
-            guard event.window === window else { return event }
-            updateSidePanelReveal(forMouseLocationInWindow: event.locationInWindow, window: window)
-            return event
-        }
+    /// 端に近づけて出すもの(EdgeReveal)の見張りを始め、サイドパネルの規則を登録する。
+    private func startEdgeReveal() {
+        let appState = appState
+        appState.edgeReveal.start { [weak appState] in appState?.hostWindow }
+        appState.edgeReveal.setRule({ sidePanelAnswer(at: $0, in: $1) }, for: .sidePanel)
     }
 
-    /// マウスカーソルの位置に応じて、ホバー表示中のサイドパネルを表示/非表示する。
+    /// サイドパネルを、カーソルがこの位置にあるときに出すか(EdgeReveal.Rule。`location` はウインドウ座標)。
     ///
-    /// 表示メニューの「サイドパネルを隠す」がOFF(既定)のときは、サイドパネルは常時表示
-    /// されているため何もしない(hideToolbar/hideProgressBarのY座標版の自動隠しが
-    /// フルスクリーン中またはON時にしか意味を持たないのと同じ考え方)。ONのときだけ、
+    /// 表示メニューの「サイドパネルを隠す」がONのときだけ意味を持つ(OFFなら常時表示されている)。
     /// 表示前はウインドウ端の狭い帯(sidePanelRevealBandWidth)に入ったら表示し、表示後は
     /// パネル自体の表示幅(sidePanelWidth。ユーザーがドラッグで調整できるため固定値ではない。
     /// 表示前の帯よりずっと広い)よりビューア側へ出たら閉じる。もし表示後も同じ狭い帯を
@@ -1830,56 +1726,21 @@ struct ContentView: View {
     /// 左右どちらの端を見るかは環境設定(sidePanelPosition)で決まる。判定はウインドウ座標系の
     /// X座標(常に左が原点)で行い、右側配置のときはウインドウの内容幅から見た距離に読み替える。
     ///
-    /// ツールバー/プログレスバーの自動表示(Y座標の帯、ViewerView側)とは判定ロジック・
-    /// 描画レイヤーともに独立しているが、パネル側の端の上下の角では両方の帯が同時に
-    /// 成立し得る。何も対策しないと、表示中のツールバーの上をカーソルが横へ移動して
-    /// 端に近づいただけでサイドパネルまで表示されてしまう(ユーザー報告)。
-    /// appState.isChromeAutoRevealed(ツールバー/プログレスバーが今まさに表示されているか)を
-    /// 見て、それらが既にカーソルの主導権を握っている間は新たに表示しない。
-    ///
-    /// 表示するのは、環境設定「表示までの時間」のサイドパネルぶん(既定0=即時)を待ってから
-    /// (scheduleSidePanelReveal参照)。隠すほうは待たない。
-    private func updateSidePanelReveal(forMouseLocationInWindow location: CGPoint, window: NSWindow) {
-        guard preferences.sidePanelFeatureEnabled, appState.hideSidePanel else {
-            cancelPendingSidePanelReveal()
-            return
-        }
-        // ウェルカム画面でサイドパネルを出さない設定のときは、端に近づいても反応しない
-        // (isSidePanelSuppressedForWelcome参照)。
-        guard !isSidePanelSuppressedForWelcome else {
-            cancelPendingSidePanelReveal()
-            return
-        }
-        // 拡大鏡(ルーペ)表示中は、カーソルを端に近づけてもサイドパネルを表示させない
-        // (ユーザー要望: 拡大鏡での閲覧を妨げないため。ONにした瞬間の強制非表示は
-        // ViewerViewのisLoupeActiveのonChange側で行う)。
-        guard !appState.isLoupeActive else {
-            cancelPendingSidePanelReveal()
-            return
-        }
-        // メニューが開いている間は、表示も非表示も行わない
-        // (installMenuTrackingObserversIfNeededのコメント参照)。
-        guard !isMenuTracking else { return }
-        // パネルの行から開いたリネーム・削除のダイアログが出ている間も同じ
-        // (isSidePanelEditingDialogPresentedのコメント参照)。
-        guard !isSidePanelEditingDialogPresented else { return }
-        let distanceFromPanelEdge = distanceFromPanelEdge(forMouseLocationInWindow: location, window: window)
-        if appState.isSidePanelRevealed {
-            // + sidePanelHideMargin: パネルのビューア側の端にある幅調整ハンドル
-            // (widthDragHitArea)自体が境界(sidePanelWidth)ぎりぎりの位置にあるため、
-            // 余裕を持たせないとハンドルをつかもうとしただけでここに引っかかり隠れてしまう
-            // (ユーザー報告)。
-            if distanceFromPanelEdge > sidePanelWidth + Self.sidePanelHideMargin {
-                appState.isSidePanelRevealed = false
-            }
-        } else if distanceFromPanelEdge <= Self.sidePanelRevealBandWidth, !appState.isChromeAutoRevealed {
-            // ここでフォルダブラウザを再アンカーしてはいけない(本の切り替わりを見ている
-            // .onChange(of: appState.currentBook?.id)のコメント参照)。表示するだけ。
-            scheduleSidePanelReveal()
-        } else {
-            // 帯から出たら、表示待ちは取り消す(通りすがりでは表示しない)。
-            cancelPendingSidePanelReveal()
-        }
+    /// 出すときにフォルダブラウザを再アンカーしてはいけない(本の切り替わりを見ている
+    /// .onChange(of: appState.currentBook?.id)のコメント参照)。
+    private func sidePanelAnswer(at location: CGPoint, in window: NSWindow) -> EdgeReveal.Answer {
+        // パネルの行から開いたダイアログの間は、隠す設定かに関わらず何も出し入れしない。ダイアログはウインドウの
+        // 外側にはみ出さないが、そこへカーソルを運ぶ途中でウインドウの外を通ることはある。
+        guard !isSidePanelEditingDialogPresented else { return .hold }
+        guard preferences.sidePanelFeatureEnabled, appState.hideSidePanel, !isSidePanelSuppressedForWelcome else { return .outside }
+        // 拡大鏡(ルーペ)表示中は、カーソルを端に近づけても表示させない(ユーザー要望: 拡大鏡での閲覧を妨げないため)。
+        guard !appState.menu.viewer.isLoupeActive else { return .outside }
+        // + sidePanelHideMargin: パネルのビューア側の端にある幅調整ハンドル(widthDragHitArea)自体が境界(sidePanelWidth)
+        // ぎりぎりの位置にあるため、余裕を持たせないとハンドルをつかもうとしただけで隠れてしまう(ユーザー報告)。
+        let band = appState.edgeReveal.isShown(.sidePanel)
+            ? sidePanelWidth + Self.sidePanelHideMargin : Self.sidePanelRevealBandWidth
+        guard distanceFromPanelEdge(forMouseLocationInWindow: location, window: window) <= band else { return .outside }
+        return .inside([.sidePanel: effectiveAppearance.sidePanelRevealDelayNanoseconds])
     }
 
     /// パネルを置いている側のウインドウ端から、カーソルまでの距離。左配置ならX座標そのもの、
@@ -1894,190 +1755,6 @@ struct ContentView: View {
             let contentWidth = window.contentView?.bounds.width ?? window.frame.width
             return contentWidth - location.x
         }
-    }
-
-    /// サイドパネルを、環境設定の「表示までの時間」(ツールバー・プログレスバー・サイドパネルで
-    /// それぞれ独立して設定できる)だけ待ってから表示する。0(既定)ならその場で表示する。
-    ///
-    /// 待っている間にカーソルが帯から出れば、上のupdateSidePanelRevealがこのタスクを取り消すので、
-    /// パネルは出てこないまま終わる(ユーザー要望: 別のウインドウやメニューバーへカーソルを
-    /// 動かしたいだけのときに、通りすがりで隠している部分が反応するのを避けるため)。
-    private func scheduleSidePanelReveal() {
-        let delay = effectiveAppearance.sidePanelRevealDelayNanoseconds
-        guard delay > 0 else {
-            cancelPendingSidePanelReveal()
-            appState.isSidePanelRevealed = true
-            return
-        }
-        // 既に待機中なら積み直さない。積み直すと、帯の中でカーソルを動かし続けている限り
-        // いつまでも表示されないことになる。
-        guard sidePanelRevealTask == nil else { return }
-        sidePanelRevealTask = Task {
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                sidePanelRevealTask = nil
-                guard isSidePanelRevealBandStillActive() else { return }
-                appState.isSidePanelRevealed = true
-            }
-        }
-    }
-
-    /// 表示待ちのタスクを取り消す。nilのときに何もしないのは意味の無い代入を避けるためだけでは
-    /// ない。ここはカーソルが帯の外にある間、マウスを動かすたびに呼ばれる経路にあり、@Stateへ
-    /// 代入すればTaskはEquatableでないため毎回ビューの再評価が走ってしまう。
-    private func cancelPendingSidePanelReveal() {
-        guard let task = sidePanelRevealTask else { return }
-        task.cancel()
-        sidePanelRevealTask = nil
-    }
-
-    /// 待ち時間が明けた瞬間に、「今もカーソルが端の帯の中にあり、表示してよい状態か」を
-    /// 現在のカーソル位置から確かめ直す。
-    ///
-    /// 待っている間にカーソルがウインドウの外(メニューバー・他のアプリのウインドウ)へ抜けると、
-    /// ローカルモニタには何も届かず、タスクが取り消されないまま残ることがある。
-    /// 「メニューバーへ移動したいだけなのに反応する」のを避けるための設定なので、ここで
-    /// 取りこぼすと目的そのものを外す。判定内容はupdateSidePanelRevealと同じで、入力を
-    /// イベントの座標ではなく現在のカーソル位置(NSEvent.mouseLocation)に替えただけ。
-    private func isSidePanelRevealBandStillActive() -> Bool {
-        guard preferences.sidePanelFeatureEnabled, appState.hideSidePanel else { return false }
-        guard !isSidePanelSuppressedForWelcome else { return false }
-        guard !appState.isLoupeActive, !isMenuTracking, !isSidePanelEditingDialogPresented else { return false }
-        guard !appState.isChromeAutoRevealed else { return false }
-        guard let window = appState.hostWindow, window.isKeyWindow else { return false }
-        let screenLocation = NSEvent.mouseLocation
-        guard window.frame.contains(screenLocation) else { return false }
-        // locationInWindowと同じ座標系(ウインドウのフレーム左下が原点)へ変換してから、
-        // 端の帯の判定にかける。
-        let location = window.convertPoint(fromScreen: screenLocation)
-        return distanceFromPanelEdge(forMouseLocationInWindow: location, window: window)
-            <= Self.sidePanelRevealBandWidth
-    }
-
-    /// カーソルがこのウインドウの外に出ていれば、マウスの位置によって自動表示されているもの
-    /// (ホバー表示中のサイドパネル、およびツールバー/プログレスバー)をすべて閉じ、trueを返す
-    /// (ユーザー要望)。
-    ///
-    /// 呼び出し経路は3つあり、いずれも「カーソルが外に出たかもしれない」という通知でしかない。
-    /// 実際に閉じるかどうかの判断はすべてここに集約している。
-    /// - ローカルモニタ: このアプリ宛てのマウス移動(installSidePanelHoverMonitorIfNeeded)
-    /// - グローバルモニタ: 他のアプリ宛てのマウス移動(updateOutsideWindowMonitor)
-    /// - NSTrackingArea: メニューバーへ抜けた場合など、上の2つに届かない経路
-    ///   (WindowMouseExitAccessor)
-    ///
-    /// 判定はウインドウのフレーム(スクリーン座標)に入っているかどうかだけで行う。他のアプリの
-    /// ウインドウがこのウインドウの上に重なっており、その上をカーソルが通っている場合は「外」とは
-    /// 見なさないが、その場合そもそもパネル自体が隠れて見えておらず実害が無いため、判定を
-    /// 複雑にしてまで扱う必要は無いと判断した。
-    ///
-    /// ツールバー/プログレスバー側は、実際の表示状態(ViewerViewの@State)を直接触れないため
-    /// AppState経由の橋渡し(hideAutoRevealedChrome)を呼ぶ。本を開いていない(ViewerViewが
-    /// 無い)ときはnilで、閉じるべきものも無いため何も起きない。
-    @discardableResult
-    private func dismissAutoRevealedChromeIfCursorLeftWindow(_ window: NSWindow) -> Bool {
-        guard !window.frame.contains(NSEvent.mouseLocation) else { return false }
-        // メニューが開いている間は閉じない。開いたメニュー自体がウインドウの外へはみ出して
-        // 表示されるため、その上へカーソルを動かしただけでここへ来てしまう
-        // (installMenuTrackingObserversIfNeededのコメント参照)。カーソルが外に出ていること
-        // 自体は事実なので、戻り値はtrueのまま返す。
-        guard !isMenuTracking else { return true }
-        // パネルの行から開いたダイアログが出ている間も閉じない。ダイアログはウインドウの
-        // 外側にはみ出さないが、そこへカーソルを運ぶ途中でウインドウの外を通ることはある。
-        guard !isSidePanelEditingDialogPresented else { return true }
-        // 表示待ちの予約は、まだ何も表示されていなくても(=下のhasAutoRevealedChromeが
-        // falseでも)取り消す必要がある。外へ出たあとに待ち時間が明けて表示される、という
-        // 取り違えを防ぐため。
-        cancelPendingSidePanelReveal()
-        // 閉じるものが1つも無ければ、外に出ていること(戻り値)だけ伝えて何もしない。
-        // このアプリの他のウインドウ(環境設定ウインドウなど)の上でマウスを動かしている間は
-        // ローカルモニタがマウス移動のたびにここへ来るため、無条件に@Publishedへ書き戻すと、
-        // 値が変わらなくてもobjectWillChangeが毎回発火し、ウインドウ全体が無駄に再評価される。
-        guard hasAutoRevealedChrome else { return true }
-        if appState.isSidePanelRevealed {
-            appState.isSidePanelRevealed = false
-        }
-        appState.hideAutoRevealedChrome?()
-        return true
-    }
-
-    /// カーソルがウインドウの外へ出たことを、他のアプリの上を通っている間も検知できるように
-    /// するためのグローバルモニタを、必要に応じて付け外しする。
-    ///
-    /// ローカルモニタ(installSidePanelHoverMonitorIfNeeded)はこのアプリ宛てのイベントしか
-    /// 見られないため、カーソルが他のアプリのウインドウやデスクトップの上へ出ていくと、
-    /// そこから先のマウス移動が一切届かない。ページ一覧パネルの「外側クリックで閉じる」
-    /// (ViewerView.installThumbnailGridOutsideClickMonitorsIfNeeded)と同じく、ローカルと
-    /// グローバルの2本立てにすることで、どちらの経路でも確実に検知する。
-    ///
-    /// グローバルモニタはこのアプリの外で起きるマウス移動すべてで呼ばれるため、閉じるべきものが
-    /// 1つでも表示されている間(isSidePanelRevealed / isChromeAutoRevealed)だけ取り付ける。
-    /// なお、このモニタからはホバー表示の判定(updateSidePanelReveal)は行わない。他のアプリの
-    /// ウインドウがこのウインドウに重なっている場合、カーソルはそのアプリの上にあるのに座標だけは
-    /// このウインドウの内側、という状態があり得るため。
-    private func updateOutsideWindowMonitor() {
-        guard hasAutoRevealedChrome else {
-            removeOutsideWindowMonitor()
-            return
-        }
-        outsideWindowMonitor.installGlobal(matching: [.mouseMoved]) { _ in
-            guard let window = appState.hostWindow else { return }
-            dismissAutoRevealedChromeIfCursorLeftWindow(window)
-        }
-    }
-
-    /// このアプリのメニュー(メニューバー、右クリックメニュー、そしてサイドパネル上部の
-    /// 並べ替えメニューのようなウインドウ内のポップアップ)が開いている間は、ホバー表示中の
-    /// サイドパネルを閉じないようにするための購読を取り付ける。
-    ///
-    /// 開いたメニューはウインドウの外へはみ出して表示されるため、何もしないと、メニューの
-    /// 項目を選ぼうとカーソルを動かした瞬間に「カーソルがウインドウの外へ出た」と判定され、
-    /// メニューを載せているパネルごと消えてしまう(メニューも道連れに閉じる)。
-    ///
-    /// さらに、メニューのトラッキング中にSwiftUIのビューを消すと、macOS 26では
-    /// トラッキング中のメインメニュー再構築(NSMenu setItemArray:)が走ってクラッシュすることが
-    /// 分かっている(ViewerView.pendingThumbnailGridDismissAfterMenuのコメント参照)。
-    /// つまりここで閉じないことは、見た目だけの問題ではない。
-    ///
-    /// object: nilなので、このアプリ内のどのメニューが開いても反応する(ViewerView側の
-    /// カーソル自動非表示の抑止と同じ形)。メニューが閉じた時点でカーソルが本当にウインドウの
-    /// 外にあれば、そこで改めて閉じる。
-    private func installMenuTrackingObserversIfNeeded() {
-        guard menuTrackingObservers.isEmpty else { return }
-        let didBeginTracking = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { _ in
-            isMenuTracking = true
-        }
-        let didEndTracking = NotificationCenter.default.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { _ in
-            isMenuTracking = false
-            // 閉じ直後のこの時点ではまだメニューの後始末が走っている可能性があるため、
-            // ビューを消し得る判定は次のループへ回す(macOS 26のクラッシュを避けるための
-            // ViewerView側の対処と同じ考え方)。
-            DispatchQueue.main.async {
-                guard let window = appState.hostWindow else { return }
-                dismissAutoRevealedChromeIfCursorLeftWindow(window)
-            }
-        }
-        menuTrackingObservers = [didBeginTracking, didEndTracking]
-    }
-
-    private func removeMenuTrackingObservers() {
-        for token in menuTrackingObservers {
-            NotificationCenter.default.removeObserver(token)
-        }
-        menuTrackingObservers = []
-    }
-
-    private func removeSidePanelHoverMonitor() {
-        sidePanelHoverMonitor.remove()
-        cancelPendingSidePanelReveal()
-    }
-
-    private func removeOutsideWindowMonitor() {
-        outsideWindowMonitor.remove()
     }
 
     /// 本が切り替わる(開く/閉じる/次の本・前の本へ移動する)たびに、サイドパネル下段
@@ -2212,14 +1889,14 @@ private struct SidePanelEditingDialogs: ViewModifier {
     }
 }
 
-/// ビューアに出ている本の値を AppState の写しへ渡す(`AppState.setMenuShownBook`。監査 M-6)。
+/// ビューアに出ている本の値を AppState の写しへ渡す(`MenuCheckmarkState.shownBook`。監査 M-6)。
 private struct MenuShownBookSync: ViewModifier {
     let book: MenuShownBook
     let appState: AppState
 
     func body(content: Content) -> some View {
         content.onChange(of: book, initial: true) { _, book in
-            appState.setMenuShownBook(book)
+            appState.updateMenu { $0.shownBook = book }
         }
     }
 }

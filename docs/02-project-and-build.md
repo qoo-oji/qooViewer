@@ -6,7 +6,7 @@
 qooViewer/
 ├── qooViewer.xcodeproj/          Xcode プロジェクト(共有スキーム付き。Package.resolved もここ)
 ├── qooViewer/
-│   ├── App/                      QooViewerApp(全シーンとメニューバー)、AppStores
+│   ├── App/                      QooViewerApp(全シーン)、MenuBar/(メニューごとの中身)、AppStores
 │   ├── Models/                   値型・列挙・SwiftData モデル(約50ファイル)
 │   ├── Services/                 読み込み・デコード・書き出し・OS との橋渡し(nonisolated が多い)
 │   ├── ViewModels/               ObservableObject(ストア・画面ごとの状態)

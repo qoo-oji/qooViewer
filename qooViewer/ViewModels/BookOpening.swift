@@ -623,7 +623,7 @@ final class BookOpening: ObservableObject {
                 // メニューを開いて待っている最中に読み込みが完了しがち**で、その瞬間の
                 // currentBookの発火は (1) ウインドウタイトルの変更を通じて、開いている最中の
                 // ウインドウメニューの項目リスト全体を何度も作り直させ(実測: 追跡中に262回の
-                // 項目追加/削除/変更)、(2) MenuCheckmarkStateのisTransientBookを変えて
+                // 項目追加/削除/変更)、(2) MenuCheckmarkStateのshownBookを変えて
                 // メニューバー全体の再構築も引き起こしうる。
                 // どちらもmacOS 26のメニュー実装では描画崩れ/NSRangeExceptionの条件になる
                 // (詳細はMenuBarMenuGateの型コメント参照)。ユーザー報告(2026-08-30、

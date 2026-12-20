@@ -3,10 +3,10 @@ import SwiftUI
 
 /// カーソルがウインドウの外へ出たことを検知して、コールバックを1回だけ呼ぶ透明なビュー。
 /// 「カーソルがウインドウの外に出たら、自動表示中のサイドパネル/ツールバー/プログレスバーを
-/// 閉じる」機能(ContentView.dismissAutoRevealedChromeIfCursorLeftWindow)のために使う。
+/// 閉じる」機能(EdgeReveal.closeIfCursorLeft)のために使う。
 ///
 /// 【なぜNSEventのモニタだけでは足りないのか】
-/// ContentViewは同じ目的で、マウス移動のローカルモニタ(このアプリ宛て)とグローバルモニタ
+/// EdgeRevealは同じ目的で、マウス移動のローカルモニタ(このアプリ宛て)とグローバルモニタ
 /// (他のアプリ宛て)の2本を持っている。しかしカーソルがメニューバーの上へ抜けた場合、その
 /// 領域のマウス移動はどちらのモニタにも届かない(実機で確認済み。他のアプリのウインドウや
 /// デスクトップの上へ出た場合はグローバルモニタで検知できるため、抜けていたのはこの経路だけ)。
@@ -17,7 +17,7 @@ import SwiftUI
 /// NSTrackingAreaの`mouseExited`は、ポップオーバーやメニューがカーソルの上に重なった場合など、
 /// 実際にはウインドウの外へ出ていない場面でも発生しうる。そのため呼び出し側は、通知を受けた
 /// 時点でカーソルが本当にウインドウのフレームの外にあるかを必ず確認する
-/// (dismissAutoRevealedChromeIfCursorLeftWindowが行う)。このビュー自身は「確認すべき
+/// (EdgeReveal.closeIfCursorLeftが行う)。このビュー自身は「確認すべき
 /// タイミング」を知らせるだけで、判断はしない。
 struct WindowMouseExitAccessor: NSViewRepresentable {
     let onExit: () -> Void

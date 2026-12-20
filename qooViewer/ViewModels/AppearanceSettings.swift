@@ -140,7 +140,7 @@ final class AppearanceSettings: ObservableObject {
     ///
     /// ユーザー要望: 別のウインドウやメニューバーへカーソルを動かしたいだけなのに、通りすがりで
     /// 隠していた部分が反応するのが鬱陶しいことがある。待っている間にカーソルを端から離せば
-    /// 表示されないままになる(ViewerView.scheduleToolbarReveal参照)。
+    /// 表示されないままになる(EdgeReveal参照)。
     ///
     /// 待ち時間はツールバー・プログレスバー・サイドパネルで**別々に**持つ(ユーザー要望)。
     /// ツールバーとプログレスバーは従来どおり「上端/下端どちらの帯でも両方が対象」という
@@ -157,7 +157,7 @@ final class AppearanceSettings: ObservableObject {
         didSet { defaults.set(progressBarRevealDelay, forKey: profile.key(Keys.progressBarRevealDelay)) }
     }
     /// サイドパネル側の同じもの(toolbarRevealDelay参照)。こちらのきっかけは左右どちらかの
-    /// 端の帯(ContentView.updateSidePanelReveal参照)。
+    /// 端の帯(ContentView.sidePanelAnswer参照)。
     @Published var sidePanelRevealDelay: Double {
         didSet { defaults.set(sidePanelRevealDelay, forKey: profile.key(Keys.sidePanelRevealDelay)) }
     }
