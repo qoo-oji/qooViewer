@@ -18,7 +18,7 @@ import Foundation
 ///
 /// actorそのものは(このプロジェクトの既定のMainActor隔離とは無関係に)固有の隔離を持つため、
 /// `nonisolated`の指定は不要かつ書けない(ThumbnailDiskCacheと同じ)。
-actor BookPageListCache {
+actor BookPageListCache: DiskCache {
     static let shared = BookPageListCache()
 
     /// 1冊分のキャッシュ。
@@ -189,33 +189,23 @@ actor BookPageListCache {
     /// 50MBで1400〜2000冊分に相当する。リソースモニタと環境設定「キャッシュ」が分母として表示する。
     nonisolated static let maxTotalBytes: Int = 50 * 1024 * 1024
 
-    /// 置き場(~/Library/Caches/<bundle id>/BookPageLists。文書の窓口、段 10)。作成に失敗した場合はnilになり、
-    /// このキャッシュは「常にミスする」だけの無害な存在になる。
-    ///
-    /// `nonisolated let`にしてあるのは、読み書きの本体(JSONの変換とファイルI/O)をこのactorの
-    /// **外**(FileSystem の上)で実行するため。actor上で実行すると、1冊分の書き込みや容量点検のあいだ、他の本の
-    /// ページ一覧の読み出しがすべて待たされる。読み出しは「ブックマーク・レイアウトの編集」
-    /// ウインドウで本を選び直したときの表示速度に直結するため、待たせたくない
-    /// (ThumbnailDiskCacheのfolderと同じ理由・同じ形)。
-    private nonisolated let folder: DocumentFolder?
-    /// 刈り込みの帳簿(DiskCacheBudget。いつも有効で、上限は固定)。実際にactorの隔離が要るのはこれだけなので、ここだけをactor上に残す。
+    /// 置き場(~/Library/Caches/<bundle id>/BookPageLists)。読み出しは「ブックマーク・レイアウトの編集」ウインドウで本を選び直したときの
+    /// 表示速度に直結するため、待たせたくない(読み書きを actor の外で行う ―― `DiskCache`)。
+    nonisolated let folder: DocumentFolder?
+    nonisolated static let isFlat = true
+    /// 刈り込みの帳簿(DiskCacheBudget。いつも有効で、上限は固定)。
     /// 2026-10-25 のリークの点検までは起動後の最初の書き込みで 1 回だけ点検していて、長く起動したままだと上限の 50MB を超えて溜まった。
-    private var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: BookPageListCache.maxTotalBytes), configured: true)
+    var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: BookPageListCache.maxTotalBytes), configured: true)
 
     private init() {
         // 作るのは起動ごとに 1 度(書き込みは親のフォルダを作らない。リソースモニタのページ一覧の行も、書く前から「—」ではなく 0 になる)。
-        folder = DiskCacheFolder.creating(.pageLists)
+        folder = Self.creating(.pageLists)
     }
 
     /// 置き場を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
     /// テストが実物のキャッシュ(利用者のサムネイル/ページ一覧)へ書き込まないようにするため。
     init(folder: DocumentFolder?) {
         self.folder = folder
-    }
-
-    /// 後始末(刈り込む・合計・全削除)の部品。直下だけを見て、全削除の後は空の置き場を作り直す。
-    private nonisolated var cacheFolder: DiskCacheFolder? {
-        folder.map { DiskCacheFolder(folder: $0, directChildrenOnly: true, recreatesAfterRemovingAll: true) }
     }
 
     /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う(直下に置く)。
@@ -264,13 +254,8 @@ actor BookPageListCache {
         let name = Self.entryName(forBookID: bookID)
         // 読み比べ・符号化・書き込みは FileSystem の上で(段 10)。
         let written = await FileSystem.run(urgency: .soon) { access in Self.store(entry, as: name, in: folder, recording: recording, access: access) }
-
-        // 起動後の最初の書き込みと、その後は一定量書き足すたびに容量を点検する(ThumbnailDiskCacheと同じ考え方)。
         // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
-        // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
-        // 読み出しを待たせないため)。直下だけを見る。
-        guard let limit = await claimTrim(afterWriting: written) else { return }
-        await cacheFolder?.trim(toFit: limit)
+        await trimIfNeeded(afterWriting: written)
     }
 
     /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
@@ -384,29 +369,11 @@ actor BookPageListCache {
         }
     }
 
-    private func claimTrim(afterWriting bytes: Int) -> Int? {
-        budget.claimTrim(afterWriting: bytes)
-    }
-
-    /// いまディスク上で占めている合計バイト数(環境設定「キャッシュ」の表示用。直下だけ)。
-    /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(folderのコメント参照)。走査は FileSystem の上(段 10)。
-    @concurrent nonisolated func totalBytes() async -> Int {
-        await cacheFolder?.totalBytes() ?? 0
-    }
-
     /// 1 冊ぶんを捨てる(本ごとの保存データの削除。中身は本のパスとページ名なので、保存データを消したのに残すと消え残りになる。
     /// 2026-09-22 の監査)。
     @concurrent nonisolated func remove(forBookIDs bookIDs: [String]) async {
         guard let folder else { return }
         let names = bookIDs.map(Self.entryName(forBookID:))
         await FileSystem.run(urgency: .soon) { access in for name in names { folder.remove(name, using: access) } }
-    }
-
-    /// キャッシュを丸ごと捨てる(環境設定「リセット」タブの一括削除、および「キャッシュ」タブの
-    /// 「ページ一覧のキャッシュを今すぐ削除」から呼ばれる)。消した後に空の置き場を作り直す(書き込みは親のフォルダを
-    /// 作らないため。リソースモニタのページ一覧の行も「—」ではなく 0 になる)。削除は FileSystem の上(段 10)。
-    func removeAll() async {
-        await cacheFolder?.removeAll()
-        budget.didRemoveAll()
     }
 }

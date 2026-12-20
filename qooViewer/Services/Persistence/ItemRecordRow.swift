@@ -6,7 +6,7 @@ import SwiftData
 ///
 /// 本の鍵(`RecordRow`)も自前の id も持たない。鍵(`key`)の重なりは `ItemRecords` が 1 か所で防ぎ、鍵と iノードは窓口の欄の索引
 /// (`Records.rows(_:where:equals:)`)で引く(以前はモデルの `#Index` と `#Predicate` の取得)。
-nonisolated struct ItemRecordRow: Equatable {
+nonisolated struct ItemRecordRow: Equatable, HoldsFileNode {
     var key: String
     var spelling: String
     var bookmarkData: Data?
@@ -23,19 +23,6 @@ nonisolated struct ItemRecordRow: Equatable {
         self.spelling = spelling
         owners = ","
         updatedAt = Date()
-    }
-
-    /// inode とデバイス番号が揃っているときだけ識別子として返す(行の列と同じ決まり)。
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        get {
-            guard let inodeNumber, let volumeDeviceNumber else { return nil }
-            return FileNodeIdentifier(inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID)
-        }
-        set {
-            inodeNumber = newValue?.inodeNumber
-            volumeDeviceNumber = newValue?.volumeDeviceNumber
-            volumeUUID = newValue?.volumeUUID
-        }
     }
 }
 

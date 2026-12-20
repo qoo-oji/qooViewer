@@ -1004,7 +1004,7 @@ struct SmartLibraryContent: View {
     @EnvironmentObject private var folderAccess: FolderAccessStore
     /// 右クリックの「コレクションを作成」「コレクションに登録」(2026-09-23、利用者の指示。ファイルブラウザの右クリックと同じ)。
     @EnvironmentObject private var collectionStore: CollectionStore
-    @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    @Environment(\.collectionAdding) private var collectionAdding
     /// 右クリックの「本の書き出し」(2026-09-23)。
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var bookmarkStore: BookmarkStore
@@ -1714,22 +1714,7 @@ struct SmartLibraryContent: View {
     /// 「コレクションに登録」▸ コレクション。同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
     private func addToCollection(_ books: [SmartBook], collectionID: UUID) {
         guard allowsCollections else { return }
-        let locale = locale
-        withResolvedURLs(for: books) { [home, collectionStore, coverExtractor] urls in
-            // 本を確かめているあいだにライブラリ機能を OFF にされていたら登録しない(OFF の間はコレクションの行に触らない)。
-            guard home.isLibraryFeatureEnabled else { return }
-            Task { @MainActor in
-                guard let result = await CollectionBookAdding.add(
-                    urls, to: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor,
-                    isStillEnabled: { home.isLibraryFeatureEnabled }
-                ) else { return }
-                showToast(FileBrowserActions.addedToCollectionMessage(
-                    addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                    collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
-                    refusedAsSynced: result.refusedAsSynced
-                ))
-            }
-        }
+        withResolvedURLs(for: books) { [collectionAdding] urls in collectionAdding.add(urls, to: collectionID, report: showToast) }
     }
 
     private func showToast(_ message: String) {

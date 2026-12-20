@@ -398,7 +398,7 @@ struct FileBrowserIconView: NSViewRepresentable {
             } else if reconfiguringVisibleItems {
                 reconfigureVisibleItems()
             } else if refreshingThumbnails {
-                refreshVisibleThumbnails()
+                reconfigureVisibleItems(thumbnailsOnly: true)
             }
             if needsReload || state.selectionRevision != appliedSelectionRevision {
                 applySelection(from: state)
@@ -454,21 +454,13 @@ struct FileBrowserIconView: NSViewRepresentable {
             collection.scrollToVisible(frame.insetBy(dx: 0, dy: -FileBrowserIconView.spacing))
         }
 
-        private func reconfigureVisibleItems() {
+        /// - Parameter thumbnailsOnly: 絵の依頼だけを確かめ直す(見た目は組み直さない)。出どころが変わっていないセルは何もしない
+        ///   (`FileBrowserIconItem.requestThumbnail`)。
+        private func reconfigureVisibleItems(thumbnailsOnly: Bool = false) {
             guard let collection else { return }
             for indexPath in collection.indexPathsForVisibleItems() {
                 guard let item = collection.item(at: indexPath) as? FileBrowserIconItem else { continue }
-                configure(item, at: indexPath.item)
-            }
-        }
-
-        /// 見えているセルの絵の依頼だけを確かめ直す(見た目は組み直さない)。出どころが変わっていないセルは何もしない
-        /// (`FileBrowserIconItem.requestThumbnail`)。
-        private func refreshVisibleThumbnails() {
-            guard let collection else { return }
-            for indexPath in collection.indexPathsForVisibleItems() {
-                guard let item = collection.item(at: indexPath) as? FileBrowserIconItem else { continue }
-                requestThumbnail(for: item, at: indexPath.item)
+                configure(item, at: indexPath.item, thumbnailOnly: thumbnailsOnly)
             }
         }
 
@@ -486,36 +478,23 @@ struct FileBrowserIconView: NSViewRepresentable {
             return item
         }
 
-        private func configure(_ item: FileBrowserIconItem, at index: Int) {
+        private func configure(_ item: FileBrowserIconItem, at index: Int, thumbnailOnly: Bool = false) {
             guard entries.indices.contains(index), let state else { return }
             let entry = entries[index]
             let kind = FileBrowserThumbnailProvider.kind(
                 for: entry, currentFolder: displayedFolder, mountTable: mountTable, includesVideo: includesVideo
             )
-            item.cell.configure(
-                entry: entry, kind: kind, iconSize: iconSize, outlineWidth: outlineWidth,
-                isDimmed: state.isCut(entry) || entry.isHidden, isDropTarget: dropTargetID == entry.id
-            )
-            requestThumbnail(for: item, entry: entry, kind: kind, isPrivate: state.isPrivate)
-        }
-
-        private func requestThumbnail(for item: FileBrowserIconItem, at index: Int) {
-            guard entries.indices.contains(index), let state else { return }
-            let entry = entries[index]
-            let kind = FileBrowserThumbnailProvider.kind(
-                for: entry, currentFolder: displayedFolder, mountTable: mountTable, includesVideo: includesVideo
-            )
-            requestThumbnail(for: item, entry: entry, kind: kind, isPrivate: state.isPrivate)
-        }
-
-        private func requestThumbnail(
-            for item: FileBrowserIconItem, entry: FileBrowserEntry, kind: BookThumbnailer.Kind?, isPrivate: Bool
-        ) {
+            if !thumbnailOnly {
+                item.cell.configure(
+                    entry: entry, kind: kind, iconSize: iconSize, outlineWidth: outlineWidth,
+                    isDimmed: state.isCut(entry) || entry.isHidden, isDropTarget: dropTargetID == entry.id
+                )
+            }
             guard let thumbnails else { return }
             item.requestThumbnail(
                 entry: entry, kind: kind, iconSize: iconSize,
                 sourceKey: kind.map { thumbnails.sourceKey(for: entry, kind: $0) } ?? "",
-                provider: thumbnails, savesToDisk: !isPrivate, currentFolder: displayedFolder, listingRevision: revision
+                provider: thumbnails, savesToDisk: !state.isPrivate, currentFolder: displayedFolder, listingRevision: revision
             )
         }
 
@@ -824,24 +803,11 @@ struct FileBrowserIconView: NSViewRepresentable {
 
         // MARK: 右クリック
 
-        /// 右クリック: 選択に含まれるセルならその全部、外ならその 1 件だけ(選択は変えない。Finder・リストと同じ)。
-        /// セルの外(余白)ならペースト・新規フォルダ・表示・表示順序。
         func menuNeedsUpdate(_ menu: NSMenu) {
             guard let collection else { return }
-            let folder = displayedFolder
-            guard let clicked = collection.clickedIndexPath?.item, entries.indices.contains(clicked) else {
-                FileBrowserMenuBuilder.rebuild(
-                    menu, for: FileBrowserMenuContext(kind: .background, entries: [], folder: folder),
-                    actions: actions, locale: locale
-                )
-                return
-            }
-            let selected = collection.selectionIndexPaths.map(\.item).sorted()
-            let targets = selected.contains(clicked)
-                ? selected.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
-                : [entries[clicked]]
             FileBrowserMenuBuilder.rebuild(
-                menu, for: FileBrowserMenuContext(kind: .of(entries[clicked]), entries: targets, folder: folder),
+                menu, entries: entries, clicked: collection.clickedIndexPath?.item ?? -1,
+                selected: IndexSet(collection.selectionIndexPaths.map(\.item)), folder: displayedFolder,
                 actions: actions, locale: locale
             )
         }

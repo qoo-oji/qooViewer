@@ -85,136 +85,112 @@ final class MoveFilesCommand: FileCommand {
     }
 }
 
-/// コピー。取り消しは**作ったものをゴミ箱へ**(完全には消さない ―― 取り消しが新しいデータ喪失を持ち込まない)。
+/// 新しいものを作る操作(コピー・圧縮・展開・エイリアス)。取り消しは**作ったものをゴミ箱へ**(完全には消さない ―― 取り消しが新しい
+/// データ喪失を持ち込まない。作ったそのものでなくなった項目には触らない)。元の項目には触っていない。
 @MainActor
-final class CopyFilesCommand: FileCommand {
-    private let items: [URL]
-    private let destination: URL
-    private let options: TransferOptions
+final class CreateItemsCommand: FileCommand {
+    private let name: (Locale) -> String
+    private let create: (FileCommandContext?) async throws -> (receipts: [TransferReceipt], result: FileCommandResult)
     private let fileOps: FileItems
-    private(set) var outcome = TransferOutcome()
-
-    init(items: [URL], destination: URL, options: TransferOptions, fileOps: FileItems = .shared) {
-        self.items = items
-        self.destination = destination
-        self.options = options
-        self.fileOps = fileOps
-    }
-
-    var displayName: String {
-        AppLanguage.currentLocale.text(items, one: "Copy of “%@”", many: "Copy of %lld Items")
-    }
-
-    let completionSound: SystemSoundEffect? = .operationComplete
-    var primaryItems: [URL] { items }
-
-    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
-        outcome = try await fileOps.transfer(items, to: destination, .copy, options: context?.applied(to: options) ?? options)
-        return .from(outcome)
-    }
-
-    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
-        await TransferUndo.trashCreated(outcome.receipts, fileOps: fileOps)
-    }
-}
-
-/// 圧縮(段階 6)。取り消しは**作った zip をゴミ箱へ**(コピーの取り消しと同じ考え。元の項目には触っていない)。
-@MainActor
-final class CompressFilesCommand: FileCommand {
-    private let items: [URL]
-    private let destination: URL
-    private let baseName: String
-    private let fileExtension: String
-    private let context: FileCommandContext
-    private let fileOps: FileItems
-    private(set) var receipt: TransferReceipt?
-
-    init(
-        items: [URL], destination: URL, baseName: String, fileExtension: String,
-        context: FileCommandContext = FileCommandContext(), fileOps: FileItems = .shared
-    ) {
-        self.items = items
-        self.destination = destination
-        self.baseName = baseName
-        self.fileExtension = fileExtension
-        self.context = context
-        self.fileOps = fileOps
-    }
-
-    var displayName: String {
-        AppLanguage.currentLocale.text(items, one: "Compression of “%@”", many: "Compression of %lld Items")
-    }
-
-    let completionSound: SystemSoundEffect? = .operationComplete
-
-    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
-        let context = context ?? self.context
-        receipt = try await fileOps.compress(
-            items, into: destination, baseName: baseName, fileExtension: fileExtension,
-            progress: context.progress, cancellation: context.cancellation
-        )
-        guard receipt != nil else { throw CancellationError() }
-        return .success
-    }
-
-    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
-        guard let receipt else { return .impossible(reason: TransferUndo.nothingToRestore) }
-        return await TransferUndo.trashCreated([receipt], fileOps: fileOps)
-    }
-}
-
-/// 展開(段階 6)。取り消しは**置いた項目をゴミ箱へ**(「ここに展開」は展開先の既存の項目と混ざるので、フォルダ丸ごとではなく
-/// 置いたものだけ。「〈名前〉に展開」は作ったフォルダ 1 つ)。書庫そのものには触っていない。
-///
-/// 使えないエントリ(危険なパス・記号リンク)を捨てたときは、展開が済んでいても一部だけ済んだとして報告に並べる。
-@MainActor
-final class ExtractArchivesCommand: FileCommand {
-    private let archives: [URL]
-    private let destination: URL
-    private let placement: ArchiveExtractor.Placement
-    private let limits: ArchiveExtractionLimits
-    private let context: FileCommandContext
-    private let fileOps: FileItems
+    let completionSound: SystemSoundEffect?
+    let primaryItems: [URL]
     private(set) var receipts: [TransferReceipt] = []
 
-    init(
-        archives: [URL], destination: URL, placement: ArchiveExtractor.Placement, limits: ArchiveExtractionLimits = .standard,
-        context: FileCommandContext = FileCommandContext(), fileOps: FileItems = .shared
+    private init(
+        name: @escaping (Locale) -> String, sound: SystemSoundEffect? = .operationComplete, primaryItems: [URL] = [], fileOps: FileItems,
+        create: @escaping (FileCommandContext?) async throws -> (receipts: [TransferReceipt], result: FileCommandResult)
     ) {
-        self.archives = archives
-        self.destination = destination
-        self.placement = placement
-        self.limits = limits
-        self.context = context
-        self.fileOps = fileOps
+        (self.name, completionSound, self.primaryItems, self.fileOps, self.create) = (name, sound, primaryItems, fileOps, create)
     }
 
-    var displayName: String {
-        AppLanguage.currentLocale.text(archives, one: "Extraction of “%@”", many: "Extraction of %lld Archives")
-    }
-
-    let completionSound: SystemSoundEffect? = .operationComplete
+    var displayName: String { name(AppLanguage.currentLocale) }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
-        let context = context ?? self.context
-        let outcome = try await fileOps.extract(
-            archives, into: destination, placement: placement, limits: limits,
-            progress: context.progress, cancellation: context.cancellation
-        )
-        receipts = outcome.receipts
-        if outcome.wasCancelled, receipts.isEmpty { throw CancellationError() }
-        let rejected = outcome.rejections.map { item in
-            FailedItem(
-                name: "\(item.archive.lastPathComponent): \(item.rejection.path)", reason: item.rejection.reason.message
-            )
-        }
-        let failures = outcome.failures + rejected
-        guard !failures.isEmpty || outcome.wasCancelled else { return .success }
-        return .partial(succeeded: receipts.count, failures: failures, wasCancelled: outcome.wasCancelled)
+        let created = try await create(context)
+        receipts = created.receipts
+        return created.result
     }
 
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         await TransferUndo.trashCreated(receipts, fileOps: fileOps)
+    }
+
+    static func copy(
+        _ items: [URL], to destination: URL, options: TransferOptions, fileOps: FileItems = .shared
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            name: { $0.text(items, one: "Copy of “%@”", many: "Copy of %lld Items") }, primaryItems: items, fileOps: fileOps
+        ) { context in
+            let outcome = try await fileOps.transfer(items, to: destination, .copy, options: context?.applied(to: options) ?? options)
+            return (outcome.receipts, .from(outcome))
+        }
+    }
+
+    /// 圧縮(段階 6)。
+    static func compress(
+        _ items: [URL], into destination: URL, baseName: String, fileExtension: String, context: FileCommandContext, fileOps: FileItems
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            name: { $0.text(items, one: "Compression of “%@”", many: "Compression of %lld Items") }, fileOps: fileOps
+        ) { redoContext in
+            let context = redoContext ?? context
+            guard let receipt = try await fileOps.compress(
+                items, into: destination, baseName: baseName, fileExtension: fileExtension,
+                progress: context.progress, cancellation: context.cancellation
+            ) else { throw CancellationError() }
+            return ([receipt], .success)
+        }
+    }
+
+    /// 展開(段階 6)。「ここに展開」は展開先の既存の項目と混ざるので、取り消しはフォルダ丸ごとではなく置いたものだけ。「〈名前〉に展開」は
+    /// 作ったフォルダ 1 つ。
+    ///
+    /// 使えないエントリ(危険なパス・記号リンク)を捨てたときは、展開が済んでいても一部だけ済んだとして報告に並べる。
+    static func extract(
+        _ archives: [URL], into destination: URL, placement: ArchiveExtractor.Placement, limits: ArchiveExtractionLimits,
+        context: FileCommandContext, fileOps: FileItems
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            name: { $0.text(archives, one: "Extraction of “%@”", many: "Extraction of %lld Archives") }, fileOps: fileOps
+        ) { redoContext in
+            let context = redoContext ?? context
+            let outcome = try await fileOps.extract(
+                archives, into: destination, placement: placement, limits: limits,
+                progress: context.progress, cancellation: context.cancellation
+            )
+            if outcome.wasCancelled, outcome.receipts.isEmpty { throw CancellationError() }
+            let rejected = outcome.rejections.map { item in
+                FailedItem(
+                    name: "\(item.archive.lastPathComponent): \(item.rejection.path)", reason: item.rejection.reason.message
+                )
+            }
+            let failures = outcome.failures + rejected
+            guard !failures.isEmpty || outcome.wasCancelled else { return (outcome.receipts, .success) }
+            return (
+                outcome.receipts,
+                .partial(succeeded: outcome.receipts.count, failures: failures, wasCancelled: outcome.wasCancelled)
+            )
+        }
+    }
+
+    /// エイリアスを作成(2026-10-01)。
+    static func makeAliases(
+        _ items: [URL], localization: String = FinderAliasName.finderLocalization(), fileOps: FileItems
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            // 「取り消す」の後ろ・報告の文に入る名前なので名詞の形(日本語で「エイリアスを作成を取り消す」にならないように。
+            // メニュー項目の「エイリアスを作成」とは別のキー ―― 2026-10-24)。
+            name: { $0.text("Make Alias (operation name)") }, sound: nil, fileOps: fileOps
+        ) { _ in
+            let outcome = await fileOps.makeAliases(of: items) { shownName, isTaken in
+                FinderAliasName.firstAvailable(
+                    base: FinderAliasName.baseName(displayName: shownName, localization: localization), isTaken: isTaken
+                )
+            }
+            if outcome.failures.isEmpty { return (outcome.receipts, .success) }
+            // 1 つも作れなければ積まない(`hasEffect`)。失敗は「一部だけ済んだ」の知らせに並ぶ。
+            return (outcome.receipts, .partial(succeeded: outcome.receipts.count, failures: outcome.failures, wasCancelled: false))
+        }
     }
 }
 
@@ -676,45 +652,6 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
 
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         .impossible(reason: AppLanguage.currentLocale.text("Items deleted immediately can’t be restored."))
-    }
-}
-
-/// エイリアスを作成(2026-10-01)。取り消しは**作ったエイリアスをゴミ箱へ**(Finder の ⌘Z と同じ。圧縮の取り消しと同じく、作ったそのもの
-/// でなくなった項目には触らない)。元の項目には触っていない。
-@MainActor
-final class MakeAliasesCommand: FileCommand {
-    private let items: [URL]
-    private let localization: String
-    private let fileOps: FileItems
-    private(set) var receipts: [TransferReceipt] = []
-
-    init(items: [URL], localization: String = FinderAliasName.finderLocalization(), fileOps: FileItems = .shared) {
-        self.items = items
-        self.localization = localization
-        self.fileOps = fileOps
-    }
-
-    var displayName: String {
-        // 「取り消す」の後ろ・報告の文に入る名前なので名詞の形(日本語で「エイリアスを作成を取り消す」にならないように。
-        // メニュー項目の「エイリアスを作成」とは別のキー ―― 2026-10-24)。
-        AppLanguage.currentLocale.text("Make Alias (operation name)")
-    }
-
-    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
-        let localization = localization
-        let outcome = await fileOps.makeAliases(of: items) { shownName, isTaken in
-            FinderAliasName.firstAvailable(
-                base: FinderAliasName.baseName(displayName: shownName, localization: localization), isTaken: isTaken
-            )
-        }
-        receipts = outcome.receipts
-        if outcome.failures.isEmpty { return .success }
-        // 1 つも作れなければ積まない(`hasEffect`)。失敗は「一部だけ済んだ」の知らせに並ぶ。
-        return .partial(succeeded: receipts.count, failures: outcome.failures, wasCancelled: false)
-    }
-
-    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
-        await TransferUndo.trashCreated(receipts, fileOps: fileOps)
     }
 }
 

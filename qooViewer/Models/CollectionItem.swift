@@ -89,14 +89,6 @@ nonisolated final class CollectionItem {
         self.coverAspect = 0
     }
 
-    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
-    var legacyFileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
-
     /// 保存済みのrawValueを列挙型として読む(未知の値は`.pending`として扱い、抽出をやり直させる)。
     var coverState: CollectionCoverStatus {
         get { CollectionCoverStatus(rawValue: coverStatus) ?? .pending }
@@ -109,6 +101,6 @@ nonisolated final class CollectionItem {
 extension CollectionItem: HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
-        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: addedAt)
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: addedAt)
     }
 }

@@ -131,14 +131,6 @@ nonisolated final class BookMetadata {
         self.updatedAt = now
     }
 
-    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
-    var legacyFileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
-
     // 計算した欄(著者の並び・値の形・巻数の数と書き出し)と静的な関数は、値の型 `BookMetadataRow` へ移した(2026-12-14、DB 操作の
     // 共通部品化の段 4。機能は値の型と行の窓口 `Records` だけを使う)。
 }
@@ -281,6 +273,6 @@ extension Notification.Name {
 extension BookMetadata: HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
-        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: updatedAt)
     }
 }

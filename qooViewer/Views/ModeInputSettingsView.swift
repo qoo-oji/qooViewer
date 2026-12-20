@@ -117,10 +117,8 @@ struct ModeInputSettingsView: View {
                     "Distance per Scroll Step",
                     value: bindingForScrollStep,
                     in: KeyBindingStore.scrollStepRange,
-                    step: 5
-                ) { value in
-                    "\(Int(value)) pt"
-                }
+                    step: 5, unit: " pt"
+                )
             }
 
             SettingsResetSection(

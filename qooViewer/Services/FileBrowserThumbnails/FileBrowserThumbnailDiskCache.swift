@@ -58,7 +58,7 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
 ///
 /// 刈り込みの規則(上限を超えたら最終アクセスの古い順に 8 割まで)と、読み書きを actor の外で行う作りは
 /// ThumbnailDiskCache と同じ(刈り込み・使用量・消すのは文書の窓口の `trim`・`totalBytes`・`removeAll`。読み書きは FileSystem の上 ―― 段 10)。
-actor FileBrowserThumbnailDiskCache {
+actor FileBrowserThumbnailDiskCache: DiskCache {
     static let shared = FileBrowserThumbnailDiskCache()
 
     static let maxPixelSize: CGFloat = 512
@@ -67,12 +67,9 @@ actor FileBrowserThumbnailDiskCache {
     typealias Configuration = DiskCacheBudget.Configuration
 
     /// 設定と刈り込みの帳簿。configure が届くまでは無効(起動直後、設定を読む前に書き始めない)。
-    private var budget = DiskCacheBudget(.init(isEnabled: false, maxTotalBytes: 200 * 1024 * 1024))
+    var budget = DiskCacheBudget(.init(isEnabled: false, maxTotalBytes: 200 * 1024 * 1024))
 
-    /// 置き場(文書の窓口。段 10)。`nil` なら常にミスする。
     nonisolated let folder: DocumentFolder?
-    /// 後始末(刈り込む・合計・全削除)の部品。
-    private nonisolated var cacheFolder: DiskCacheFolder? { folder.map { DiskCacheFolder(folder: $0) } }
 
     private init() {
         folder = .browserThumbnails
@@ -129,47 +126,15 @@ actor FileBrowserThumbnailDiskCache {
             await FileSystem.run(urgency: .soon) { access in folder.remove(name, using: access) }
             return
         }
-        guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await cacheFolder?.trim(toFit: limit)
+        await trimIfNeeded(afterWriting: data.count)
     }
-
-    var isEnabled: Bool { budget.isEnabled }
 
     /// 先に作っておく役(FileBrowserVideoThumbnailWarmer)が、1 回の掃引で書いてよいバイト数。**上限の半分から、いまの使用量を引いた残り**
     /// (2026-09-14 の 2 回目の監査 22)。以前の先読み役は上限を知らずに書き続け、上限を超える量の動画がよく使う項目にあると、刈り込みが
     /// 作ったばかりの絵やアイコン表示の絵を追い出し、次の起動でまた作り直す、を繰り返した。残りの半分はアイコン表示が見たものに空けておく。
     /// 使用量はディスクを数える(掃引の始めに 1 回だけ呼ぶ)。
     @concurrent nonisolated func bytesAvailableForWarming() async -> Int {
-        guard let cacheFolder else { return 0 }
-        let limit = await budget.configuration.maxTotalBytes
-        return max(0, limit / 2 - (await cacheFolder.totalBytes()))
-    }
-
-    // MARK: - 設定(AppPreferences が押し込む)
-
-    /// OFF になったらその場で消し、有効化・上限を下げたときは書き込みを待たずに刈り込む。起動後の最初の 1 回は
-    /// 値が変わっていなくても後始末を走らせる。古い世代の呼び出しは捨てる(ThumbnailDiskCache.configure と同じ)。
-    func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
-        // 予算(有効か・上限・世代)は置き場所が無くても受け取る(`cacheFolder?.follow(budget.configure(…))` と書くと、置き場所が
-        // nil のとき引数ごと評価されない)。
-        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
-        cacheFolder?.follow(followUp)
-    }
-
-    private func claimTrim(afterWriting bytes: Int) -> Int? {
-        budget.claimTrim(afterWriting: bytes)
-    }
-
-    // MARK: - 使用量と削除(環境設定「キャッシュ」)
-
-    /// 大きさはディスクの上で確保されている量で数える(窓口の `totalBytes`。刈り込みと同じ)。走査は FileSystem の上(段 10)。
-    @concurrent nonisolated func totalBytes() async -> Int {
-        await cacheFolder?.totalBytes() ?? 0
-    }
-
-    /// 丸ごと消す。削除は actor の外で行い、終わってから戻る(呼び出し側が使用量を測り直す)。
-    func removeAll() async {
-        await cacheFolder?.removeAll()
-        budget.didRemoveAll()
+        guard folder != nil else { return 0 }
+        return max(0, await budget.configuration.maxTotalBytes / 2 - (await totalBytes()))
     }
 }

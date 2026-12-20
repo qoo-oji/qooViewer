@@ -1189,6 +1189,23 @@ enum FileBrowserMenuCommand {
 /// AppKitの一覧(リスト・ツリー)の右クリックメニューを組む。項目は`FileBrowserMenuCommand`に委ねる。
 @MainActor
 enum FileBrowserMenuBuilder {
+    /// 一覧(リスト・アイコン)の右クリック: 押したものが選択に含まれるならその全部、外ならその 1 件だけ(選択は変えない。Finder と
+    /// 同じ)。項目の外(`clicked` が範囲の外)ならペースト・新規フォルダ・表示・表示順序。
+    static func rebuild(
+        _ menu: NSMenu, entries: [FileBrowserEntry], clicked: Int, selected: IndexSet, folder: URL?,
+        actions: FileBrowserActions?, locale: Locale
+    ) {
+        let isOnEntry = entries.indices.contains(clicked)
+        let targets = !isOnEntry ? IndexSet() : selected.contains(clicked) ? selected : IndexSet(integer: clicked)
+        rebuild(
+            menu, for: FileBrowserMenuContext(
+                kind: isOnEntry ? .of(entries[clicked]) : .background,
+                entries: targets.compactMap { entries.indices.contains($0) ? entries[$0] : nil }, folder: folder
+            ),
+            actions: actions, locale: locale
+        )
+    }
+
     /// `menu`の中身を`context`向けに作り直す。空きスペースには「表示」「表示順序」のサブメニューも付ける。
     static func rebuild(_ menu: NSMenu, for context: FileBrowserMenuContext, actions: FileBrowserActions?, locale: Locale) {
         menu.removeAllItems()

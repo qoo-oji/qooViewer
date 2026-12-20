@@ -25,16 +25,17 @@ struct CacheSettingsView: View {
     /// (usageTaskID参照)。
     @Environment(\.controlActiveState) private var controlActiveState
 
-    /// いまキャッシュが使っているディスク容量。計測が終わるまではnil。
-    @State private var usedBytes: Int?
-    /// 「今すぐ削除」の実行中(ボタンの二度押しを防ぐ)。
-    @State private var isDeleting = false
-    /// ページ一覧のキャッシュ(BookPageListCache)の使用量と削除中フラグ(サムネイルと同じ扱い)。
-    @State private var pageListBytes: Int?
-    @State private var isDeletingPageLists = false
-    /// ファイルブラウザの絵のキャッシュ(FileBrowserThumbnailDiskCache。改善要望7 段階 7a)の使用量と削除中フラグ。
-    @State private var fileBrowserThumbnailBytes: Int?
-    @State private var isDeletingFileBrowserThumbnails = false
+    private struct DiskUsage {
+        /// いまキャッシュが使っているディスク容量。計測が終わるまではnil。
+        var bytes: Int?
+        /// 「今すぐ削除」の実行中(ボタンの二度押しを防ぐ)。
+        var isDeleting = false
+    }
+    @State private var thumbnails = DiskUsage()
+    /// ページ一覧のキャッシュ(BookPageListCache)。
+    @State private var pageLists = DiskUsage()
+    /// ファイルブラウザの絵のキャッシュ(FileBrowserThumbnailDiskCache。改善要望7 段階 7a)。
+    @State private var fileBrowserThumbnails = DiskUsage()
     /// 使用量を測り直させるための合図。削除の直後など、値が変わったはずのタイミングで
     /// 進めると`.task(id:)`が走り直す。
     @State private var usageRefreshToken = 0
@@ -51,10 +52,9 @@ struct CacheSettingsView: View {
                     value: $preferences.pageImageCacheLimitMB,
                     in: AppPreferences.pageImageCacheLimitRangeMB,
                     step: 50,
-                    help: "Decoded pages near the one you are reading stay in memory so that turning back is instant. This is the limit per open book. Larger values turn pages faster after going back; smaller values use less memory."
-                ) { value in
-                    "\(Int(value)) MB"
-                }
+                    help: "Decoded pages near the one you are reading stay in memory so that turning back is instant. This is the limit per open book. Larger values turn pages faster after going back; smaller values use less memory.",
+                    unit: " MB"
+                )
                 // 入れ子の書庫(書庫の中の書庫)を開いたときの置き場。ページ画像と違って
                 // 「本を開く速さ」ではなく「章をまたぐときの速さ」に効く設定なので、
                 // 同じメモリの話として並べつつ、吹き出しで役割の違いを言い切っておく。
@@ -63,10 +63,9 @@ struct CacheSettingsView: View {
                     value: $preferences.nestedArchiveMemoryLimitMB,
                     in: AppPreferences.nestedArchiveMemoryLimitRangeMB,
                     step: 32,
-                    help: "When a book has other archives inside it, each one is opened only when you reach it, and the most recently used ones are kept here. Larger values move between chapters faster; smaller values use less memory. An archive larger than this is written to a temporary file instead, and how much of that is kept follows this setting too. At 0, a temporary file is always used."
-                ) { value in
-                    "\(Int(value)) MB"
-                }
+                    help: "When a book has other archives inside it, each one is opened only when you reach it, and the most recently used ones are kept here. Larger values move between chapters faster; smaller values use less memory. An archive larger than this is written to a temporary file instead, and how much of that is kept follows this setting too. At 0, a temporary file is always used.",
+                    unit: " MB"
+                )
             }
 
             // 先読み。どちらも「速くするためにメモリを前もって使う」設定で、上の上限の中に
@@ -79,9 +78,7 @@ struct CacheSettingsView: View {
                     in: 0...10,
                     step: 1,
                     help: "Higher values turn pages faster but use more memory."
-                ) { value in
-                    "\(Int(value))"
-                }
+                )
                 // プレビューを出さない設定のときは、先読みしても何も起きない(その設定は
                 // 「外観」に残っている。理由は吹き出しに書いてある)。淡色は外観の両方の揃いを見る(PreviewPreloadToggle)。
                 PreviewPreloadToggle(
@@ -101,10 +98,9 @@ struct CacheSettingsView: View {
                     value: $preferences.thumbnailDiskCacheLimitMB,
                     in: AppPreferences.thumbnailDiskCacheLimitRangeMB,
                     step: 50,
-                    help: "When the cache would grow past this size, the thumbnails you looked at longest ago are deleted first."
-                ) { value in
-                    "\(Int(value)) MB"
-                }
+                    help: "When the cache would grow past this size, the thumbnails you looked at longest ago are deleted first.",
+                    unit: " MB"
+                )
                 // OFFのあいだはキャッシュそのものが存在しないので、上限を決めても効き目が無い。
                 // 触れるままにしておくと「設定したのに何も起きない」に見えるため、灰色にする
                 // (「一般」の“前回の本を開く”をシークレット起動中に無効化するのと同じ扱い)。
@@ -124,10 +120,9 @@ struct CacheSettingsView: View {
                     value: $preferences.fileBrowserThumbnailCacheLimitMB,
                     in: AppPreferences.fileBrowserThumbnailCacheLimitRangeMB,
                     step: 50,
-                    help: "When the cache would grow past this size, the pictures you looked at longest ago are deleted first."
-                ) { value in
-                    "\(Int(value)) MB"
-                }
+                    help: "When the cache would grow past this size, the pictures you looked at longest ago are deleted first.",
+                    unit: " MB"
+                )
                 .disabled(!preferences.fileBrowserThumbnailCacheEnabled)
             }
 
@@ -138,50 +133,26 @@ struct CacheSettingsView: View {
                 // 「項目名 / 使用量 + 削除ボタン」にする(書き出し先の「フォルダ」行と同じ、
                 // 値の右にボタンを置く形。BookExportFormatSettingsView.fixedFolderRow参照)。
                 // 説明は常時表示せず、ⓘの吹き出しに置く(SettingsControls.swift冒頭の方針)。
-                SettingRow(
+                usageRow(
                     "Thumbnail cache",
-                    help: "Page thumbnails saved on disk, against the maximum size above. Deleting them does not affect your bookmarks or reading history; pages are simply decoded again the next time you need them."
-                ) {
-                    HStack(spacing: 8) {
-                        Text(usedBytesDescription)
-                            .monospacedDigit()
-                        Button("Delete", role: .destructive) {
-                            deleteNow()
-                        }
-                        // 空のときに押せても何も起きない。計測中(nil)は押させない。
-                        .disabled(isDeleting || (usedBytes ?? 0) == 0)
-                    }
-                }
+                    help: "Page thumbnails saved on disk, against the maximum size above. Deleting them does not affect your bookmarks or reading history; pages are simply decoded again the next time you need them.",
+                    usage: $thumbnails
+                ) { await ThumbnailDiskCache.shared.removeAll() }
                 // ページ一覧・構造・ページ寸法のキャッシュ(BookPageListCache)。サムネイルと違って
                 // ON/OFFは無い(上限50MB固定で、古いものから自動で削る)が、ユーザーが自分で消せる
                 // 手段と使用量の表示は要る(ユーザー要望: 知らないところでディスクが増えないこと)。
                 // 吹き出しの上限は BookPageListCache.maxTotalBytes から書く(以前は「50 MB」を手で揃えていた。B34)。
-                SettingRow(
+                usageRow(
                     "Page list cache",
-                    help: "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under \(pageListLimitDescription), oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window."
-                ) {
-                    HStack(spacing: 8) {
-                        Text(pageListBytesDescription)
-                            .monospacedDigit()
-                        Button("Delete", role: .destructive) {
-                            deletePageListsNow()
-                        }
-                        .disabled(isDeletingPageLists || (pageListBytes ?? 0) == 0)
-                    }
-                }
-                SettingRow(
+                    help: "The order, names and image sizes of the pages of books you have opened, so that a book opens without scanning its archive again. Kept under \(pageListLimitDescription), oldest first. Deleting it only means the next open of a book scans it again. Nothing is written for books opened in a private window.",
+                    usage: $pageLists
+                ) { await BookPageListCache.shared.removeAll() }
+                // メモリに残っている絵はそのまま(ファイルを変えるわけではないので、見えている絵を消す理由が無い)。
+                usageRow(
                     "File browser thumbnail cache",
-                    help: "Pictures shown in the file browser's icon view, against the maximum size above. Deleting them does not change any file; the pictures are simply made again the next time a folder is shown."
-                ) {
-                    HStack(spacing: 8) {
-                        Text(Self.sizeDescription(fileBrowserThumbnailBytes, locale: preferences.effectiveLocale))
-                            .monospacedDigit()
-                        Button("Delete", role: .destructive) {
-                            deleteFileBrowserThumbnailsNow()
-                        }
-                        .disabled(isDeletingFileBrowserThumbnails || (fileBrowserThumbnailBytes ?? 0) == 0)
-                    }
-                }
+                    help: "Pictures shown in the file browser's icon view, against the maximum size above. Deleting them does not change any file; the pictures are simply made again the next time a folder is shown.",
+                    usage: $fileBrowserThumbnails
+                ) { await FileBrowserThumbnailDiskCache.shared.removeAll() }
             }
 
             SettingsResetSection(
@@ -214,17 +185,28 @@ struct CacheSettingsView: View {
         return "\(settings)|\(activationCount)|\(usageRefreshToken)"
     }
 
-    private var usedBytesDescription: String {
-        guard let usedBytes else {
-            // 測っている最中。空("0 バイト")と紛らわしくならない表示にしておく。
-            return "—"
+    /// 「項目名 / 使用量 + 削除ボタン」の1行。
+    private func usageRow(
+        _ title: LocalizedStringKey, help: LocalizedStringKey, usage: Binding<DiskUsage>, removeAll: @escaping () async -> Void
+    ) -> some View {
+        SettingRow(title, help: help) {
+            HStack(spacing: 8) {
+                // 測っている最中は、空("0 バイト")と紛らわしくならない表示にしておく。
+                Text(usage.wrappedValue.bytes.map { Int64($0).byteCountText(locale: preferences.effectiveLocale) } ?? "—")
+                    .monospacedDigit()
+                Button("Delete", role: .destructive) {
+                    usage.wrappedValue.isDeleting = true
+                    Task {
+                        // removeAll()の完了を待ってから測り直すので、refreshUsageのような読み直しは要らない。
+                        await removeAll()
+                        usage.wrappedValue.isDeleting = false
+                        usageRefreshToken += 1
+                    }
+                }
+                // 空のときに押せても何も起きない。計測中(nil)は押させない。
+                .disabled(usage.wrappedValue.isDeleting || (usage.wrappedValue.bytes ?? 0) == 0)
+            }
         }
-        return Int64(usedBytes).byteCountText(locale: preferences.effectiveLocale)
-    }
-
-    private static func sizeDescription(_ bytes: Int?, locale: Locale) -> String {
-        guard let bytes else { return "—" }
-        return Int64(bytes).byteCountText(locale: locale)
     }
 
     /// ページ一覧のキャッシュの上限(吹き出しの文言)。
@@ -232,52 +214,18 @@ struct CacheSettingsView: View {
         Int64(BookPageListCache.maxTotalBytes).byteCountText(locale: preferences.effectiveLocale, style: .memory)
     }
 
-    private var pageListBytesDescription: String {
-        guard let pageListBytes else { return "—" }
-        return Int64(pageListBytes).byteCountText(locale: preferences.effectiveLocale)
-    }
-
     private func refreshUsage() async {
-        pageListBytes = await BookPageListCache.shared.totalBytes()
-        usedBytes = await ThumbnailDiskCache.shared.totalBytes()
-        fileBrowserThumbnailBytes = await FileBrowserThumbnailDiskCache.shared.totalBytes()
+        pageLists.bytes = await BookPageListCache.shared.totalBytes()
+        thumbnails.bytes = await ThumbnailDiskCache.shared.totalBytes()
+        fileBrowserThumbnails.bytes = await FileBrowserThumbnailDiskCache.shared.totalBytes()
         // トグルや上限の変更による削除・刈り込みは、環境設定とは別のタスクで進んでいる
         // (AppPreferences.applyThumbnailDiskCacheSettings → ThumbnailDiskCache.configure)。
         // どちらが先に終わるかは決まっていないので、一拍おいてもう一度だけ読み直し、
         // 古い数字が画面に残ったままにならないようにする。
         try? await Task.sleep(for: .milliseconds(500))
         guard !Task.isCancelled else { return }
-        usedBytes = await ThumbnailDiskCache.shared.totalBytes()
-        fileBrowserThumbnailBytes = await FileBrowserThumbnailDiskCache.shared.totalBytes()
-    }
-
-    private func deleteFileBrowserThumbnailsNow() {
-        isDeletingFileBrowserThumbnails = true
-        Task {
-            // メモリに残っている絵はそのまま(ファイルを変えるわけではないので、見えている絵を消す理由が無い)。
-            await FileBrowserThumbnailDiskCache.shared.removeAll()
-            isDeletingFileBrowserThumbnails = false
-            usageRefreshToken += 1
-        }
-    }
-
-    private func deletePageListsNow() {
-        isDeletingPageLists = true
-        Task {
-            await BookPageListCache.shared.removeAll()
-            isDeletingPageLists = false
-            usageRefreshToken += 1
-        }
-    }
-
-    private func deleteNow() {
-        isDeleting = true
-        Task {
-            // removeAll()の完了を待ってから測り直すので、こちらは上のような読み直しは要らない。
-            await ThumbnailDiskCache.shared.removeAll()
-            isDeleting = false
-            usageRefreshToken += 1
-        }
+        thumbnails.bytes = await ThumbnailDiskCache.shared.totalBytes()
+        fileBrowserThumbnails.bytes = await FileBrowserThumbnailDiskCache.shared.totalBytes()
     }
 }
 

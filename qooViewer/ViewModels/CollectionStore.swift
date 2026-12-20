@@ -814,13 +814,15 @@ final class CollectionStore: ObservableObject {
     /// カバー画像そのものは作り直さない ―― 保存してあるのは切っていない画像で、枠へ合わせるのは
     /// 表示のたびに行うため、切り替えは即時かつ無損失(CoverImageResolver.cropped(_:to:anchor:)
     /// のコメント参照)。`.collectionsDidChange`で他のウインドウの一覧も描き直される。
+    /// nil の項目は今のまま。
     func setCoverAppearance(
-        _ library: LibraryRow, aspectRatio: CoverAspectRatio, anchor: CoverCropAnchor, fit: CoverFit
+        _ library: LibraryRow, aspectRatio: CoverAspectRatio? = nil, anchor: CoverCropAnchor? = nil, fit: CoverFit? = nil
     ) {
         guard let library = currentLibrary(library) else { return }
+        let (aspectRatio, anchor) = (aspectRatio ?? library.coverAspectRatio, anchor ?? library.coverCropAnchor)
         // 正方形の枠では「向きで切り替える」は選べない(CoverFit.byOrientation)。形を正方形へ変えたとき・読み込んだ値がそうなって
         // いるときは「切り取って埋める」へ戻す。
-        let fit = fit.available(frameAspect: aspectRatio.value)
+        let fit = (fit ?? library.coverFit).available(frameAspect: aspectRatio.value)
         guard library.coverAspectRatio != aspectRatio || library.coverCropAnchor != anchor
                 || library.coverFit != fit else {
             return

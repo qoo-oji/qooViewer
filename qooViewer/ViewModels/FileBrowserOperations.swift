@@ -79,7 +79,7 @@ final class FileBrowserOperations: ObservableObject {
     /// ファイルを変える操作を断るか(環境設定「読み取り専用」、**または「ファイルブラウザを有効にする」が OFF**)。環境設定が届いていなければ
     /// 断る側に倒す。
     ///
-    /// 見るのは操作の入口、順番が来て始めるとき(`enqueue`。並んでいる間に切り替わったら始めない)、確認・シートを出す前と
+    /// 見るのは受け付けるときと、順番が来て始めるとき(どちらも `enqueue`。並んでいる間に切り替わったら始めない)、確認・シートを出す前と
     /// **出している間に切り替わったとき**(`asking`)。ファイルに触り始めた操作は、途中で切り替わっても最後までやる。
     var isReadOnly: Bool {
         guard let preferences = state?.preferences else { return true }
@@ -198,31 +198,22 @@ final class FileBrowserOperations: ObservableObject {
     ///   表示の更新が保留される(MenuBarMenuGate)ので、その間に操作が終わると、表示と違う操作を戻していた)。nil なら確かめない。
     @discardableResult
     func undo(shownTitle: String? = nil) -> Task<Void, Never> {
-        guard !isReadOnly, let expected = commandStack?.nextUndo else { return Task {} }
-        if let shownTitle, expected.displayName != shownTitle { return Task {} }
-        return enqueue { [weak self] in
-            guard let self, let stack = self.commandStack else { return }
-            await self.runUndoOrRedo(expected, isRedo: false) { context in
-                await stack.undo(in: context, expecting: expected)
-            }
-        }
+        undoOrRedo(isRedo: false, shownTitle: shownTitle)
     }
 
     @discardableResult
     func redo(shownTitle: String? = nil) -> Task<Void, Never> {
-        guard !isReadOnly, let expected = commandStack?.nextRedo else { return Task {} }
-        if let shownTitle, expected.displayName != shownTitle { return Task {} }
-        return enqueue { [weak self] in
-            guard let self, let stack = self.commandStack else { return }
-            await self.runUndoOrRedo(expected, isRedo: true) { context in
-                await stack.redo(in: context, expecting: expected)
-            }
-        }
+        undoOrRedo(isRedo: true, shownTitle: shownTitle)
     }
 
-    private func runUndoOrRedo(
-        _ command: any FileCommand, isRedo: Bool, _ body: (FileCommandContext) async -> FileUndoOutcome
-    ) async {
+    private func undoOrRedo(isRedo: Bool, shownTitle: String?) -> Task<Void, Never> {
+        guard let expected = isRedo ? commandStack?.nextRedo : commandStack?.nextUndo else { return Task {} }
+        if let shownTitle, expected.displayName != shownTitle { return Task {} }
+        return enqueue { [weak self] in await self?.runUndoOrRedo(expected, isRedo: isRedo) }
+    }
+
+    private func runUndoOrRedo(_ command: any FileCommand, isRedo: Bool) async {
+        guard let stack = commandStack else { return }
         let cancellation = Cancellation()
         let locale = AppLanguage.currentLocale
         let title = String(
@@ -232,9 +223,10 @@ final class FileBrowserOperations: ObservableObject {
         let token = beginActivity(title: title, cancellation: cancellation)
         // やり直しの衝突は、このときの中止の旗に繋いだ口で尋ねる(実行時の口は実行時の旗を立てる)。
         let options = transferOptions(policy: .ask, cancellation: cancellation)
-        let outcome = await body(FileCommandContext(
+        let context = FileCommandContext(
             progress: options.progress, cancellation: cancellation, conflictResolver: options.conflictResolver
-        ))
+        )
+        let outcome = isRedo ? await stack.redo(in: context, expecting: command) : await stack.undo(in: context, expecting: command)
         endActivity(token)
         didChangeFileSystem(inUnknownScope: true)
         // 中止は FileCommandStack が `.cancelled` にして返す(知らせることが無ければ黙る)。**中止ボタンを押していても `.failed` は見せる**
@@ -305,7 +297,6 @@ final class FileBrowserOperations: ObservableObject {
         // カットの記憶を下ろすのは**移動を実際に始めるとき**(2026-09-21 の監査の L2)。以前はここで下ろしていたので、確認
         // (ロック・取り消せない移動)で止めた・確認の最中に読み取り専用やファイルブラウザ OFF へ切り替えて捨てられた・開いている
         // 本で断られた、どの場合も覚えだけが消え、もう一度 ⌘V するとコピーになった。
-        guard !isReadOnly else { return Task {} }
         return transfer(
             moving: isMove ? urls : [], copying: isMove ? [] : urls, to: folder,
             releasingCut: isMove ? clipboard.map { ($0, cutPaths) } : nil
@@ -315,7 +306,6 @@ final class FileBrowserOperations: ObservableObject {
     /// 移動またはコピー(ペースト)。
     @discardableResult
     func transfer(_ urls: [URL], to folder: URL, isMove: Bool) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         return transfer(moving: isMove ? urls : [], copying: isMove ? [] : urls, to: folder)
     }
 
@@ -323,7 +313,6 @@ final class FileBrowserOperations: ObservableObject {
     /// (`CompositeFileCommand`。検討メモ §9)。
     @discardableResult
     func drop(_ plan: FileDropPlan, into folder: URL) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         return transfer(moving: plan.moves, copying: plan.copies, to: folder)
     }
 
@@ -388,10 +377,10 @@ final class FileBrowserOperations: ObservableObject {
                 // 同じフォルダへのコピーは複製(「両方残す」。Finder の「のコピー」に当たる)。
                 var duplicate = options
                 duplicate.conflictPolicy = .keepBoth
-                commands.append(CopyFilesCommand(items: duplicates, destination: folder, options: duplicate, fileOps: self.fileOps))
+                commands.append(CreateItemsCommand.copy(duplicates, to: folder, options: duplicate, fileOps: self.fileOps))
             }
             if !copiers.isEmpty {
-                commands.append(CopyFilesCommand(items: copiers, destination: folder, options: options, fileOps: self.fileOps))
+                commands.append(CreateItemsCommand.copy(copiers, to: folder, options: options, fileOps: self.fileOps))
             }
             guard !commands.isEmpty else { return }
             let urls = movers + duplicates + copiers
@@ -409,7 +398,7 @@ final class FileBrowserOperations: ObservableObject {
                 // 運んだものを選ぶ(今のフォルダへ貼ったとき)。
                 let placed = commands.flatMap { child -> [URL] in
                     (child as? MoveFilesCommand)?.outcome.receipts.map(\.destination)
-                        ?? (child as? CopyFilesCommand)?.outcome.receipts.map(\.destination) ?? []
+                        ?? (child as? CreateItemsCommand)?.receipts.map(\.destination) ?? []
                 }
                 return placed
             }
@@ -433,7 +422,6 @@ final class FileBrowserOperations: ObservableObject {
     }
 
     private func remove(_ entries: [FileBrowserEntry], immediately: Bool) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let selected = entries.filter { !$0.isVolume }.map(\.url)
         return enqueue { [weak self] in
             guard let self, !selected.isEmpty, !self.refusesBecauseOpenInViewer(selected) else { return }
@@ -503,7 +491,6 @@ final class FileBrowserOperations: ObservableObject {
     /// 新規フォルダ。作ったら選んで、名前の編集を始めてもらう(`state.requestRename`)。
     @discardableResult
     func newFolder(in folder: URL) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         return enqueue(title: AppLanguage.currentLocale.text("Creating a New Folder…")) { [weak self] in
             guard let self else { return }
             let existing = await Self.names(in: folder) ?? []
@@ -522,11 +509,10 @@ final class FileBrowserOperations: ObservableObject {
     /// (Finder と同じく名前の編集は始めない)。全体で 1 回の取り消し(作ったエイリアスをゴミ箱へ)。ボリュームそのものは外す。
     @discardableResult
     func makeAliases(_ entries: [FileBrowserEntry]) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let items = entries.filter { !$0.isVolume }.map(\.url)
         return enqueue(title: AppLanguage.currentLocale.text("Making Aliases…")) { [weak self] in
             guard let self, !items.isEmpty else { return }
-            let command = MakeAliasesCommand(items: items, fileOps: self.fileOps)
+            let command = CreateItemsCommand.makeAliases(items, fileOps: self.fileOps)
             let affected = Array(Set(items.map { $0.deletingLastPathComponent() }))
             await self.run(command, title: nil, cancellation: nil, affected: affected) { _ in command.receipts.map(\.destination) }
         }
@@ -535,7 +521,6 @@ final class FileBrowserOperations: ObservableObject {
     /// 名前の変更(インラインの編集が確定したとき)。同じ名前なら何もしない。
     @discardableResult
     func rename(_ entry: FileBrowserEntry, to newName: String) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let url = entry.url
         let renamingTitle = AppLanguage.currentLocale.text("Renaming “%@”…", url.lastPathComponent)
         return enqueue(title: renamingTitle) { [weak self] in
@@ -620,7 +605,6 @@ final class FileBrowserOperations: ObservableObject {
     /// 付くのは押した瞬間の結果)。
     @discardableResult
     func bulkRename(_ entries: [FileBrowserEntry]) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let order = Dictionary((state?.entries ?? []).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let targets = entries.filter { !$0.isVolume }
             .enumerated()
@@ -683,7 +667,6 @@ final class FileBrowserOperations: ObservableObject {
     /// - Parameter items: 実際に入れるもの(エイリアスを先の実体に置き換えたもの。`FileBrowserActions.compress`)。nil なら `entries` そのもの。
     ///   zip の置き場所と「同じフォルダ」の検査は**選んだ項目**(`entries`)で行い、zip の名前は入れるものから付ける。
     func compress(_ entries: [FileBrowserEntry], items: [URL]? = nil, choosingDestination: Bool = false) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let selected = entries.filter { !$0.isVolume }.map(\.url)
         let urls = items ?? selected
         let fileExtension = state?.preferences?.fileBrowserCompressionFormat.fileExtension ?? "zip"
@@ -700,13 +683,13 @@ final class FileBrowserOperations: ObservableObject {
             }
             let cancellation = Cancellation()
             // 名前: 1 つなら入れるものの名前(エイリアスなら先の実体の名前)、複数なら選んだ項目のフォルダの名前。
-            let command = CompressFilesCommand(
-                items: urls, destination: destination, baseName: ZipCompressor.archiveBaseName(for: urls.count == 1 ? urls : selected),
+            let command = CreateItemsCommand.compress(
+                urls, into: destination, baseName: ZipCompressor.archiveBaseName(for: urls.count == 1 ? urls : selected),
                 fileExtension: fileExtension, context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
             let title = AppLanguage.currentLocale.text(urls, one: "Compressing “%@”…", many: "Compressing %lld items…")
             await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
-                command.receipt.map { [$0.destination] } ?? []
+                command.receipts.map(\.destination)
             }
         }
     }
@@ -720,7 +703,6 @@ final class FileBrowserOperations: ObservableObject {
         _ entries: [FileBrowserEntry], archives: [URL]? = nil, placement: ArchiveExtractor.Placement,
         choosingDestination: Bool = false
     ) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let archives = archives ?? entries.filter(\.isExtractableArchive).map(\.url)
         let anchor = entries.first?.url
         let limits = extractionLimits
@@ -735,8 +717,8 @@ final class FileBrowserOperations: ObservableObject {
                 destination = chosen
             }
             let cancellation = Cancellation()
-            let command = ExtractArchivesCommand(
-                archives: archives, destination: destination, placement: placement, limits: limits,
+            let command = CreateItemsCommand.extract(
+                archives, into: destination, placement: placement, limits: limits,
                 context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
             let title = AppLanguage.currentLocale.text(archives, one: "Extracting “%@”…", many: "Extracting %lld archives…")
@@ -790,6 +772,8 @@ final class FileBrowserOperations: ObservableObject {
     ///   `run` が自分の帯を出せば、その帯に替わる。
     @discardableResult
     private func enqueue(title: String? = nil, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        // ここに並ぶのはどれもファイルを変える操作(型コメント「読み取り専用モード」)。
+        guard !isReadOnly else { return Task {} }
         let previous = queueTail
         let preparingTitle = title ?? AppLanguage.currentLocale.text("Preparing…")
         // **並んでいる間も自分と状態を持っておく**(2026-09-15 の 3 回目の監査)。仕事の閉包は `[weak self]` で、状態は弱く持つので、以前は
@@ -804,8 +788,7 @@ final class FileBrowserOperations: ObservableObject {
         let workToken = runningWork?.begin()
         let task = Task { @MainActor [self] in
             await previous?.value
-            // 並んでいる間に読み取り専用を ON にした(ファイルブラウザ機能を OFF にした)なら始めない(型コメント「読み取り専用モード」)。
-            // ここに並ぶのはどれもファイルを変える操作。
+            // 並んでいる間に読み取り専用を ON にした(ファイルブラウザ機能を OFF にした)なら始めない。
             if !waitsForPrevious || !isReadOnly {
                 let preparing = beginActivity(title: preparingTitle, cancellation: nil)
                 preparingActivityID = preparing

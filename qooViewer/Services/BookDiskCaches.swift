@@ -26,7 +26,7 @@ nonisolated extension BookDiskCaches {
     init(folder: DocumentFolder, access: borrowing FileAccess) {
         let pageLists = folder.subfolder("BookPageLists")
         let thumbnails = folder.subfolder("Thumbnails")
-        // ページ一覧の保管庫は書き込みでフォルダを作らない(既定の置き場所は `shared` を作るときにメインの外で作る ―― `DiskCacheFolder.creating`)。
+        // ページ一覧の保管庫は書き込みでフォルダを作らない(既定の置き場所は `shared` を作るときにメインの外で作る ―― `DiskCache.creating`)。
         for folder in [pageLists, thumbnails] {
             try? folder.create(using: access)
         }

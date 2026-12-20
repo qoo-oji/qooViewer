@@ -196,8 +196,7 @@ final class FileBrowserCellView: NSTableCellView {
     private(set) var accessoryButton: FileBrowserOutlinedIconButton?
 
     /// 行の右端に記号だけのボタンを出す / 消す(`symbol` が nil なら消す)。見出しの「＋」(ツリーの `GroupCellView`)と同じ作り:
-    /// 輪郭はボタン自身が描き(すりガラス面の決まり)、後ろのウインドウでは自分で薄くする(`.sourceList` はセルに足したボタンを
-    /// 薄くしない ―― `GroupCellView.applyWindowDimming` のコメント)。
+    /// 輪郭も後ろのウインドウでの薄さも、ボタン自身が受け持つ(`FileBrowserOutlinedIconButton`)。
     ///
     /// **ボタンはセルの中に置く**: 行(`NSTableRowView`)に付けるとセルの外の行の右端まで寄せられるが、アクセシビリティの木に出なくなり
     /// (AppKit は行の下のセルの中身しかたどらない。セルの `accessibilityChildren` を上書きしても載らなかった)、VoiceOver から押せなかった
@@ -212,14 +211,9 @@ final class FileBrowserCellView: NSTableCellView {
             return
         }
         let button = accessoryButton ?? {
-            let button = FileBrowserOutlinedIconButton(frame: .zero)
-            button.imagePosition = .imageOnly
-            button.isBordered = false
-            button.bezelStyle = .regularSquare
-            button.translatesAutoresizingMaskIntoConstraints = false
+            let button = FileBrowserOutlinedIconButton()
             addSubview(button)
             accessoryButton = button
-            defer { observeKeyWindowForAccessory() }
             accessoryConstraints = [
                 label.trailingAnchor.constraint(lessThanOrEqualTo: button.leadingAnchor, constant: -4),
                 button.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -240,30 +234,6 @@ final class FileBrowserCellView: NSTableCellView {
             fieldTrailing.isActive = false
             NSLayoutConstraint.activate(accessoryConstraints)
         }
-        applyAccessoryDimming()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        observeKeyWindowForAccessory()
-    }
-
-    /// 右端のボタンを持つセルだけがウインドウのキーの出入りを購読する(リストの数千のセルには購読を足さない)。
-    /// セレクタ形式(解放時に自動で外れる。`GroupCellView.viewDidMoveToWindow` と同じ)。
-    private func observeKeyWindowForAccessory() {
-        guard accessoryButton != nil else { return }
-        let center = NotificationCenter.default
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            center.removeObserver(self, name: name, object: nil)
-            if let window {
-                center.addObserver(self, selector: #selector(applyAccessoryDimming), name: name, object: window)
-            }
-        }
-        applyAccessoryDimming()
-    }
-
-    @objc private func applyAccessoryDimming() {
-        accessoryButton?.alphaValue = window?.isKeyWindow ?? true ? 1 : InactiveWindowDimming.opacity
     }
 
     @available(*, unavailable)
@@ -431,8 +401,37 @@ final class FileBrowserOutlinedIconButton: NSButton {
         didSet { if outlineWidth != oldValue { needsDisplay = true } }
     }
 
+    convenience init() {
+        self.init(frame: .zero)
+        imagePosition = .imageOnly
+        isBordered = false
+        bezelStyle = .regularSquare
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    // 後ろのウインドウでは薄くする(InactiveWindowDimming)。`.sourceList` の一覧は、後ろのウインドウでセルの
+    // `textField` / `imageView`(行の名前とアイコン、見出しの文字)を自分で 50% にするが、セルに足したボタンには
+    // 手を出さないので、見出しの「＋」だけが濃いまま残った(実機 2026-09-30)。AppKit が薄くする契機はキーウインドウの出入り。
+    // セレクタ形式の購読にする(解放時に自動で外れる。閉包形式だと、ウインドウごと捨てられたセルの購読が残る)。
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let window {
+                center.addObserver(self, selector: #selector(applyWindowDimming), name: name, object: window)
+            }
+        }
+        applyWindowDimming()
+    }
+
+    @objc private func applyWindowDimming() {
+        alphaValue = window?.isKeyWindow ?? true ? 1 : InactiveWindowDimming.opacity
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        if outlineWidth > 0, let image, let tinted = Self.tinted(image, color: fileBrowserOutlineColor(for: self)) {
+        if outlineWidth > 0, let image, image.size.width > 0, image.size.height > 0 {
+            let tinted = image.filled(with: fileBrowserOutlineColor(for: self))
             let size = image.size
             let origin = NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
             let base = NSRect(origin: origin, size: size)
@@ -445,12 +444,13 @@ final class FileBrowserOutlinedIconButton: NSButton {
         }
         super.draw(dirtyRect)
     }
+}
 
-    private static func tinted(_ image: NSImage, color: NSColor) -> NSImage? {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        return NSImage(size: size, flipped: false) { rect in
-            image.draw(in: rect)
+private extension NSImage {
+    /// 形はそのまま、`color` の 1 色で塗った絵。
+    func filled(with color: NSColor) -> NSImage {
+        NSImage(size: size, flipped: false) { rect in
+            self.draw(in: rect)
             color.set()
             rect.fill(using: .sourceAtop)
             return true
@@ -633,21 +633,12 @@ class FileBrowserOutlineView: NSOutlineView {
 
     /// テンプレートの絵を「反対色の輪郭 + 文字色(副)の本体」で焼き直す。
     private static func outlined(_ image: NSImage, width: CGFloat, outline: NSColor) -> NSImage {
-        let size = image.size
-        let result = NSImage(size: size, flipped: false) { rect in
-            func tinted(_ color: NSColor) -> NSImage {
-                NSImage(size: size, flipped: false) { inner in
-                    image.draw(in: inner)
-                    color.set()
-                    inner.fill(using: .sourceAtop)
-                    return true
-                }
-            }
-            let back = tinted(outline)
+        let result = NSImage(size: image.size, flipped: false) { rect in
+            let back = image.filled(with: outline)
             for direction in PanelContentShadow.outlineDirections {
                 back.draw(in: rect.offsetBy(dx: direction.x * width, dy: direction.y * width))
             }
-            tinted(.secondaryLabelColor).draw(in: rect)
+            image.filled(with: .secondaryLabelColor).draw(in: rect)
             return true
         }
         result.isTemplate = false

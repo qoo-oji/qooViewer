@@ -718,26 +718,14 @@ struct FileBrowserListView: NSViewRepresentable {
             actions.open(targets)
         }
 
-        /// 右クリック: 選択に含まれる行ならその全部、外ならその1行だけ(選択は変えない。Finderと同じ)。
-        /// 行の外(空きスペース)ならペースト・新規フォルダ・表示・表示順序。
         func menuNeedsUpdate(_ menu: NSMenu) {
             guard let table else { return }
             if menu === headerMenu {
                 rebuildHeaderMenu(menu)
                 return
             }
-            let clicked = table.clickedRow
-            let folder = displayedFolder
-            guard clicked >= 0, entries.indices.contains(clicked) else {
-                FileBrowserMenuBuilder.rebuild(
-                    menu, for: FileBrowserMenuContext(kind: .background, entries: [], folder: folder),
-                    actions: actions, locale: locale
-                )
-                return
-            }
-            let targets = table.contextRows.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
             FileBrowserMenuBuilder.rebuild(
-                menu, for: FileBrowserMenuContext(kind: .of(entries[clicked]), entries: targets, folder: folder),
+                menu, entries: entries, clicked: table.clickedRow, selected: table.selectedRowIndexes, folder: displayedFolder,
                 actions: actions, locale: locale
             )
         }

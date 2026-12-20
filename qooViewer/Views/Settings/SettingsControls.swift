@@ -594,6 +594,7 @@ struct SettingsSlider: View {
 
     /// - Parameters:
     ///   - step: 値の刻み。ステッパー(⬆⬇)はこの刻みで動く。
+    ///   - unit: 整数で出す値の後ろに付ける単位。ほかの書き方は`format`で渡す。
     ///   - showsStepper: 現在値の右に⬆⬇のステッパーを添える。
     ///     刻みが細かい設定でだけ使うこと ―― スライダーの1ステップが1pt未満になると
     ///     ドラッグでは狙った値に止められなくなるため(スライダーの実効幅はおよそ300pt
@@ -622,7 +623,8 @@ struct SettingsSlider: View {
         showsStepper: Bool = false,
         sliderStep: Double? = nil,
         commitsOnRelease: Bool = false,
-        format: @escaping (Double) -> String
+        unit: String = "",
+        format: ((Double) -> String)? = nil
     ) {
         self.title = title
         self._value = value
@@ -632,7 +634,7 @@ struct SettingsSlider: View {
         self.help = help
         self.showsStepper = showsStepper
         self.commitsOnRelease = commitsOnRelease
-        self.format = format
+        self.format = format ?? { "\(Int($0))\(unit)" }
     }
 
     /// 表示する値(ドラッグの途中ならその値)。

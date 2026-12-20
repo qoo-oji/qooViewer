@@ -70,11 +70,7 @@ struct CollectionAddingContext {
                 decidedNotSecret: decidedNotSecret,
                 isStillEnabled: { context.isLibraryFeatureEnabled }
             ) else { return }
-            report(FileBrowserActions.addedToCollectionMessage(
-                addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
-                refusedAsSynced: result.refusedAsSynced
-            ))
+            report(result.message(locale: locale))
         }
     }
 }

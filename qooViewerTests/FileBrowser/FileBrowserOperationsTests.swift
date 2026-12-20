@@ -1263,7 +1263,7 @@ struct FileBrowserOperationsTests {
         // 言葉は OS の言語で変わる(CI の機械は英語)。窓口(下の 2 つ目)と同じく OS の言語で作り、名前は規則から求める
         // (言語ごとの名前の規則は FinderAliasNameTests)。
         let localization = FinderAliasName.finderLocalization()
-        let command = MakeAliasesCommand(items: [file, fixture.sub], localization: localization, fileOps: fixture.state.operations.fileOps)
+        let command = CreateItemsCommand.makeAliases([file, fixture.sub], localization: localization, fileOps: fixture.state.operations.fileOps)
         _ = try await fixture.state.commandStack.run(command)
         let fileAliasName = FinderAliasName.baseName(displayName: "a.txt", localization: localization)
         let fileAlias = fixture.root.appendingPathComponent(fileAliasName)
@@ -1298,7 +1298,7 @@ struct FileBrowserOperationsTests {
         await fixture.showRoot()
         let file = fixture.root.appendingPathComponent("a.txt")
         let gone = fixture.root.appendingPathComponent("gone.txt")
-        let command = MakeAliasesCommand(items: [gone, file], localization: "en", fileOps: fixture.state.operations.fileOps)
+        let command = CreateItemsCommand.makeAliases([gone, file], localization: "en", fileOps: fixture.state.operations.fileOps)
         let result = try await fixture.state.commandStack.run(command)
         guard case let .partial(succeeded, failures, _) = result else {
             Issue.record("一部だけ済んだことにならなかった: \(String(describing: result))")

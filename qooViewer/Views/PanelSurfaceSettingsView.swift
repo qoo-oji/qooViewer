@@ -212,53 +212,42 @@ struct PanelSurfaceSettingsView: View {
                 "Thumbnail Size",
                 value: $appearance.thumbnailGridCellSize,
                 in: AppearanceSettings.thumbnailGridCellSizeRange,
-                step: 10
-            ) { value in
-                "\(Int(value)) pt"
-            }
+                step: 10, unit: " pt"
+            )
             SettingsSlider(
                 "Horizontal Spacing",
                 value: $appearance.thumbnailGridHorizontalSpacing,
                 in: AppearanceSettings.thumbnailGridSpacingRange,
-                step: 2
-            ) { value in
-                "\(Int(value)) pt"
-            }
+                step: 2, unit: " pt"
+            )
             SettingsSlider(
                 "Vertical Spacing",
                 value: $appearance.thumbnailGridVerticalSpacing,
                 in: AppearanceSettings.thumbnailGridSpacingRange,
-                step: 2
-            ) { value in
-                "\(Int(value)) pt"
-            }
+                step: 2, unit: " pt"
+            )
             SettingsSlider(
                 "Side Margins",
                 value: $appearance.thumbnailGridHorizontalMarginPercent,
                 in: AppearanceSettings.thumbnailGridMarginPercentRange,
                 step: 1,
-                help: "Percentage of the viewer area left empty on each side of the page list. The number of columns is calculated from the remaining width, the thumbnail size, and the spacing."
-            ) { value in
-                "\(Int(value))%"
-            }
+                help: "Percentage of the viewer area left empty on each side of the page list. The number of columns is calculated from the remaining width, the thumbnail size, and the spacing.",
+                unit: "%"
+            )
             SettingsSlider(
                 "Top and Bottom Margins",
                 value: $appearance.thumbnailGridVerticalMarginPercent,
                 in: AppearanceSettings.thumbnailGridMarginPercentRange,
-                step: 1
-            ) { value in
-                "\(Int(value))%"
-            }
+                step: 1, unit: "%"
+            )
             // ここから下がユーザー要望による追加分。
             SettingsPicker("Caption Under Each Thumbnail", selection: $appearance.thumbnailGridCaptionStyle)
             SettingsSlider(
                 "Caption Size",
                 value: $appearance.thumbnailGridCaptionFontSize,
                 in: AppearanceSettings.thumbnailGridCaptionFontSizeRange,
-                step: 1
-            ) { value in
-                "\(Int(value)) pt"
-            }
+                step: 1, unit: " pt"
+            )
             // キャプションを出さない設定のときは、大きさを決めても何も起きない。
             .disabled(appearance.thumbnailGridCaptionStyle == .none)
             SettingsPicker("Current Page Highlight", selection: borderColorSelection)
@@ -357,10 +346,8 @@ struct PanelSurfaceSettingsView: View {
                 "Caption Size",
                 value: $appearance.smartLibraryCaptionFontSize,
                 in: AppearanceSettings.smartLibraryCaptionFontSizeRange,
-                step: 1
-            ) { value in
-                "\(Int(value)) pt"
-            }
+                step: 1, unit: " pt"
+            )
             SettingsColorRow(
                 "Series Stack Color",
                 color: appearance.effectiveSmartLibrarySeriesSheet,
@@ -402,10 +389,8 @@ struct PanelSurfaceSettingsView: View {
                 "Collection Name Size",
                 value: $appearance.collectionTileNameFontSize,
                 in: AppearanceSettings.collectionTileNameFontSizeRange,
-                step: 1
-            ) { value in
-                "\(Int(value)) pt"
-            }
+                step: 1, unit: " pt"
+            )
             // 札の右下の冊数バッジの大きさ(ユーザー要望 2026-09-13。3段。
             // CollectionTileBadgeSize参照)。
             SettingsPicker("Book Count Badge Size", selection: $appearance.collectionTileBadgeSize)
@@ -460,10 +445,8 @@ struct PanelSurfaceSettingsView: View {
                 "Caption Size",
                 value: $appearance.collectionCoverCaptionFontSize,
                 in: AppearanceSettings.collectionCoverCaptionFontSizeRange,
-                step: 1
-            ) { value in
-                "\(Int(value)) pt"
-            }
+                step: 1, unit: " pt"
+            )
             // 文字を出さない設定のときは、大きさを決めても何も起きない
             // (ページ一覧の「文字の大きさ」と同じ扱い)。
             .disabled(appearance.collectionCoverCaptionStyle == .none)
@@ -498,9 +481,7 @@ struct PanelSurfaceSettingsView: View {
                     in: AppearanceSettings.filmstripThumbnailCountRange,
                     step: 1,
                     help: "The thumbnails always fill the width of the bar, so showing fewer of them makes each one larger."
-                ) { value in
-                    "\(Int(value))"
-                }
+                )
                 // ページ一覧の同名の設定と同じ意味・同じ名前(効く先だけが違う)。選択肢は
                 // あちらより1つ多い ―― フィルムストリップは元々2行出しているため
                 // (FilmstripCaptionStyle参照)。
@@ -516,10 +497,9 @@ struct PanelSurfaceSettingsView: View {
                     value: $appearance.filmstripFontSize,
                     in: AppearanceSettings.filmstripFontSizeRange,
                     step: 1,
-                    help: "Applies to the file name, the page number, and the location shown above thumbnails that live in a folder inside the book."
-                ) { value in
-                    "\(Int(value)) pt"
-                }
+                    help: "Applies to the file name, the page number, and the location shown above thumbnails that live in a folder inside the book.",
+                    unit: " pt"
+                )
                 SettingsToggle(
                     "Dim the Other Pages",
                     isOn: $appearance.filmstripDimsOtherPages,
@@ -531,10 +511,9 @@ struct PanelSurfaceSettingsView: View {
                     value: $appearance.filmstripHighlightBorderWidth,
                     in: AppearanceSettings.filmstripHighlightBorderWidthRange,
                     step: 1,
-                    help: "The thickness of the border around the thumbnail under the pointer."
-                ) { value in
-                    "\(Int(value)) pt"
-                }
+                    help: "The thickness of the border around the thumbnail under the pointer.",
+                    unit: " pt"
+                )
             }
             .disabled(!appearance.showProgressBarThumbnailPreview)
         } header: {

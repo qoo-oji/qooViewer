@@ -99,49 +99,8 @@ extension FileBrowserActions {
                 isStillEnabled: { [weak self] in self?.isLibraryFeatureEnabled == true }
             ), let self else { return }
             // 本棚ではないので登録しても画面に変化が無い。何が入ったかを短く知らせる(ユーザー要望 2026-09-14)。
-            self.state?.showToast(Self.addedToCollectionMessage(
-                addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                collectionName: result.collectionName,
-                locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent,
-                skippedSecretCount: result.skippedSecretCount, refusedAsSynced: result.refusedAsSynced
-            ))
+            self.state?.showToast(result.message(locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent))
         }
-    }
-
-    /// 「コレクションに登録」の後の知らせの文。1 冊なら本の名前、複数なら冊数。既に入っていて足さなかった本
-    /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
-    static func addedToCollectionMessage(
-        addedTitles: [String], requestedCount: Int, collectionName: String, locale: Locale, skippedSecretCount: Int = 0,
-        refusedAsSynced: Bool = false
-    ) -> String {
-        // フォルダと同期しているコレクションには足せなかった(CollectionBookAdding.Result.refusedAsSynced)。
-        guard !refusedAsSynced else {
-            return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
-        }
-        // シークレットフォルダの本を入れなかったことを添える(CollectionStore.makePendingItems)。
-        guard skippedSecretCount == 0 else {
-            let secret = CollectionStore.secretBooksNotAddedMessage(count: skippedSecretCount, locale: locale)
-            guard requestedCount > 0 else { return secret }
-            return addedToCollectionMessage(
-                addedTitles: addedTitles, requestedCount: requestedCount, collectionName: collectionName, locale: locale
-            ) + " " + secret
-        }
-        let addedCount = addedTitles.count
-        if addedCount == 0 {
-            return locale.text("Already in the collection “%@”", collectionName)
-        }
-        if addedCount < requestedCount {
-            return locale.text(
-                "Added %1$lld of %2$lld books to the collection “%3$@” (the rest were already in it)",
-                addedCount,
-                requestedCount,
-                collectionName
-            )
-        }
-        if addedCount == 1 {
-            return locale.text("Added “%1$@” to the collection “%2$@”", addedTitles[0], collectionName)
-        }
-        return locale.text("Added %1$lld books to the collection “%2$@”", addedCount, collectionName)
     }
 
     // MARK: - スマートライブラリの対象に追加(2026-09-23、利用者の指示)

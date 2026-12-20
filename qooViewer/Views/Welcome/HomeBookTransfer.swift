@@ -241,6 +241,38 @@ enum CollectionBookAdding {
         var skippedSecretCount = 0
         /// フォルダと同期しているコレクションなので足さなかった(CollectionRow.isSynced。2026-12-05)。
         var refusedAsSynced = false
+
+        /// 「コレクションに登録」の後の知らせの文。1 冊なら本の名前、複数なら冊数。既に入っていて足さなかった本
+        /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
+        func message(locale: Locale) -> String {
+            // フォルダと同期しているコレクションには足せなかった。
+            guard !refusedAsSynced else {
+                return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
+            }
+            // シークレットフォルダの本を入れなかったことを添える(CollectionStore.makePendingItems)。
+            guard skippedSecretCount == 0 else {
+                let secret = CollectionStore.secretBooksNotAddedMessage(count: skippedSecretCount, locale: locale)
+                guard requestedCount > 0 else { return secret }
+                return Result(addedTitles: addedTitles, requestedCount: requestedCount, collectionName: collectionName)
+                    .message(locale: locale) + " " + secret
+            }
+            let addedCount = addedTitles.count
+            if addedCount == 0 {
+                return locale.text("Already in the collection “%@”", collectionName)
+            }
+            if addedCount < requestedCount {
+                return locale.text(
+                    "Added %1$lld of %2$lld books to the collection “%3$@” (the rest were already in it)",
+                    addedCount,
+                    requestedCount,
+                    collectionName
+                )
+            }
+            if addedCount == 1 {
+                return locale.text("Added “%1$@” to the collection “%2$@”", addedTitles[0], collectionName)
+            }
+            return locale.text("Added %1$lld books to the collection “%2$@”", addedCount, collectionName)
+        }
     }
 
     /// - Returns: 登録した結果。コレクションが待っている間に消された・入れる本が無ければ nil。

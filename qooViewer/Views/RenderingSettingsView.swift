@@ -22,19 +22,16 @@ struct RenderingSettingsView: View {
                     "Maximum Upscale for Images Smaller Than the Window",
                     value: $preferences.maxUpscalePercent,
                     in: 100...800,
-                    step: 10
-                ) { value in
-                    "\(Int(value))%"
-                }
+                    step: 10, unit: "%"
+                )
                 SettingsSlider(
                     "Maximum Pinch Zoom on a Trackpad",
                     value: $preferences.maxPinchZoomPercent,
                     in: 100...800,
                     step: 10,
-                    help: "100% turns pinch zoom off."
-                ) { value in
-                    "\(Int(value))%"
-                }
+                    help: "100% turns pinch zoom off.",
+                    unit: "%"
+                )
             }
 
             Section("Image Quality") {
@@ -52,18 +49,14 @@ struct RenderingSettingsView: View {
                     "Magnification",
                     value: $preferences.loupeMagnificationPercent,
                     in: 100...800,
-                    step: 10
-                ) { value in
-                    "\(Int(value))%"
-                }
+                    step: 10, unit: "%"
+                )
                 SettingsSlider(
                     "Diameter",
                     value: $preferences.loupeDiameter,
                     in: 200...600,
-                    step: 10
-                ) { value in
-                    "\(Int(value))pt"
-                }
+                    step: 10, unit: "pt"
+                )
             }
 
             // 「前後に先読みするページ数」は、メモリの使用量に直結する設定を1画面に集める方針

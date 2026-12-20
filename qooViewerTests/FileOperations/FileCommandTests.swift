@@ -369,7 +369,7 @@ struct FileCommandsTests {
     func copyUndoTrashesTheCopies() async throws {
         let file = try write("x", to: "copy-src/a.txt")
         let destination = try temporary.directory("copy-dst")
-        let command = CopyFilesCommand(items: [file], destination: destination, options: .init(conflictPolicy: .ask), fileOps: fileOps)
+        let command = CreateItemsCommand.copy([file], to: destination, options: .init(conflictPolicy: .ask), fileOps: fileOps)
         _ = try await command.execute()
         #expect(try await command.undo() == .complete)
         #expect(FileManager.default.fileExists(atPath: file.path))
@@ -381,8 +381,8 @@ struct FileCommandsTests {
         let files = [try write("new a", to: "replace-src/a.txt"), try write("new b", to: "replace-src/b.txt")]
         let oldA = try write("old a", to: "replace-dst/a.txt")
         let oldB = try write("old b", to: "replace-dst/b.txt")
-        let command = CopyFilesCommand(
-            items: files, destination: oldA.deletingLastPathComponent(), options: .init(conflictPolicy: .replace), fileOps: fileOps
+        let command = CreateItemsCommand.copy(
+            files, to: oldA.deletingLastPathComponent(), options: .init(conflictPolicy: .replace), fileOps: fileOps
         )
         _ = try await command.execute()
         try FileManager.default.removeItem(at: oldB)
@@ -434,7 +434,7 @@ struct FileCommandsTests {
     func copyUndoLeavesReplacedItems() async throws {
         let file = try write("x", to: "identity-src/a.txt")
         let destination = try temporary.directory("identity-dst")
-        let command = CopyFilesCommand(items: [file], destination: destination, options: .init(conflictPolicy: .ask), fileOps: fileOps)
+        let command = CreateItemsCommand.copy([file], to: destination, options: .init(conflictPolicy: .ask), fileOps: fileOps)
         _ = try await command.execute()
         let copy = destination.appendingPathComponent("a.txt")
         try FileManager.default.removeItem(at: copy)
@@ -519,7 +519,7 @@ struct FileCommandsTests {
         let destination = try temporary.directory("no-trash-undo/dst")
         let stack = FileCommandStack()
         try await stack.run(olderFolder(url: temporary.file("no-trash-undo/older"), fileOps: noTrash))
-        let copy = CopyFilesCommand(items: [file], destination: destination, options: .init(conflictPolicy: .ask), fileOps: noTrash)
+        let copy = CreateItemsCommand.copy([file], to: destination, options: .init(conflictPolicy: .ask), fileOps: noTrash)
         try await stack.run(copy)
 
         guard case .failed(_, _, false) = await stack.undo() else {

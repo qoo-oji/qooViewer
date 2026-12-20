@@ -234,10 +234,7 @@ extension LibraryImportExportService {
             let importedFit = exportedLibrary.coverFit.flatMap(CoverFit.init(rawValue:))
             if importedAspect != nil || importedAnchor != nil || importedFit != nil {
                 stores.collections.setCoverAppearance(
-                    library,
-                    aspectRatio: importedAspect ?? library.coverAspectRatio,
-                    anchor: importedAnchor ?? library.coverCropAnchor,
-                    fit: importedFit ?? library.coverFit
+                    library, aspectRatio: importedAspect, anchor: importedAnchor, fit: importedFit
                 )
             }
 

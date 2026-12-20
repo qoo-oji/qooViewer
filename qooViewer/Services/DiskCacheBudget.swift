@@ -100,16 +100,22 @@ nonisolated struct DiskCacheBudget: Sendable {
     }
 }
 
-/// ディスクキャッシュの置き場に対する、FileSystem の上で行う後始末(作る・刈り込む・合計・全削除)。ページのサムネイル・
-/// ファイルブラウザの絵・ページ一覧の 3 つのキャッシュが同じ処理をそれぞれ写していたものをまとめた(2026-12-18。
-/// docs/plans/duplicate-implementations-audit-2026-12-18.md の E4)。どれも actor の外(FileSystem の決まった実行先)で走る ――
-/// actor の上で走らせると、走査・削除のあいだ他の本・他のウインドウの読み出しがすべて待たされる。
-nonisolated struct DiskCacheFolder: Sendable {
-    let folder: DocumentFolder
-    /// 直下だけを数える・刈り込む(ページ一覧のキャッシュ)。
-    var directChildrenOnly = false
-    /// 全削除の後に空の置き場を作り直す(書き込みが親のフォルダを作らないキャッシュ。リソースモニタの行も「—」ではなく 0 になる)。
-    var recreatesAfterRemovingAll = false
+/// ページのサムネイル・ファイルブラウザの絵・ページ一覧の 3 つのディスクキャッシュが共有する、設定と後始末(作る・刈り込む・合計・全削除)。
+///
+/// 実際に actor の隔離が要るのは帳簿(`budget`)だけなので、読み書きの本体と後始末はどれも actor の**外**(FileSystem の決まった実行先)で
+/// 行う ―― actor の上で走らせると、書き込み・走査・削除のあいだ他の本・他のウインドウの読み出しがすべて待たされる。
+nonisolated protocol DiskCache: Actor {
+    /// 置き場(文書の窓口。段 10)。`nil`(Caches が取れなかった)ならこのキャッシュは「常にミスする」だけの無害な存在になる。
+    nonisolated var folder: DocumentFolder? { get }
+    var budget: DiskCacheBudget { get set }
+    /// 置き場の直下だけに置き、書き込みが親のフォルダを作らない(ページ一覧)。数える・刈り込むのも直下だけにし、全削除の後は空の置き場を
+    /// 作り直す(リソースモニタの行も「—」ではなく 0 になる)。ほかのキャッシュで作り直さないのは、使われない殻だけが ~/Library/Caches に
+    /// 残り続けるのを避けるため。
+    nonisolated static var isFlat: Bool { get }
+}
+
+nonisolated extension DiskCache {
+    static var isFlat: Bool { false }
 
     /// 置き場のフォルダを、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン(`AppStores.Dependencies.live` が
     /// 最初に `BookDiskCaches.shared` に触る所)で作っていた(docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。
@@ -119,33 +125,68 @@ nonisolated struct DiskCacheFolder: Sendable {
         return folder
     }
 
-    /// 設定が変わった後の後始末(`DiskCacheBudget.configure` の答え)。完了は待たない(呼び出し元は環境設定のトグルで、待たせる意味が
-    /// 無い)。OFF で消した後に空のフォルダを作り直さないのは、使われない殻だけが ~/Library/Caches に残り続けるのを避けるため。
-    func follow(_ followUp: DiskCacheBudget.FollowUp) {
+    /// 書き足した後の容量の点検。毎回走らせるほどの頻度は不要(点検自体がディレクトリ全走査になる)なので、起動後の 1 回目と、そこから
+    /// 一定量を書き足したときだけ走らせる。
+    @concurrent func trimIfNeeded(afterWriting bytes: Int) async {
+        guard let folder, let limit = await claimTrim(afterWriting: bytes) else { return }
+        await Self.trim(folder, toFit: limit)
+    }
+
+    private static func trim(_ folder: DocumentFolder, toFit limit: Int) async {
+        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: limit, recursive: !isFlat, using: access) }
+    }
+
+    /// いまディスクの上で確保されている量(刈り込みと同じ数え方)。環境設定「キャッシュ」が、「どれだけ溜まっているのか」を実際の数字で
+    /// 見せるために使う(サムネイルのキャッシュを作り直した発端が「気づかないうちに数百MB」だったので、見えること自体に意味がある)。
+    @concurrent func totalBytes() async -> Int {
+        guard let folder else { return 0 }
+        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(recursive: !Self.isFlat, using: access) }
+    }
+}
+
+extension DiskCache {
+    /// 設定でONかどうか。読み書きの入口が最初に見る値。
+    var isEnabled: Bool { budget.isEnabled }
+
+    private func claimTrim(afterWriting bytes: Int) -> Int? {
+        budget.claimTrim(afterWriting: bytes)
+    }
+
+    /// 環境設定「キャッシュ」の内容を受け取る。AppPreferencesが、起動時に一度と、
+    /// ユーザーがトグル/スライダーを動かすたびに呼ぶ。後始末の完了は待たない(呼び出し元を待たせる意味が無い)。
+    ///
+    /// ■ OFFにされたら「速やかに」消す
+    /// これは単に書き込みを止めるだけでは足りない。この設定を入れる前のqooViewerは
+    /// 黙ってページのサムネイルのキャッシュを作り続けていたので、**この版を初めて起動した時点で既に数百MBが
+    /// 溜まっている**ユーザーがいる(まさにこの機能の発端になった報告)。そちらの既定はOFFなので、
+    /// 起動直後にここへOFFが届き、そのぶんが自動的に片付く。
+    ///
+    /// ■ 上限を下げたときもその場で刈り込む
+    /// 「次にサムネイルを1枚書いたら効く」では、設定した本人には効いていないように見える。
+    /// 有効化された瞬間と、上限が下がった瞬間には、書き込みを待たずに点検する。
+    ///
+    /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を
+    ///   既に受け取っていれば、この呼び出しは無視する(DiskCacheBudget のコメント参照)。
+    func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
+        // 予算(有効か・上限・世代)は置き場所が無くても受け取る。
+        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
+        guard let folder else { return }
         switch followUp {
         case .nothing: return
         case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
-        case .trim(let limit): Task { await trim(toFit: limit) }
+        case .trim(let limit): Task { await Self.trim(folder, toFit: limit) }
         }
     }
 
-    /// 上限に収まるよう刈り込む(書き足した後の点検 `DiskCacheBudget.claimTrim` の答え)。
-    func trim(toFit limit: Int) async {
-        await FileSystem.run(urgency: .soon) { access in
-            folder.trim(toFit: limit, recursive: !directChildrenOnly, using: access)
-        }
-    }
-
-    /// ディスクの上で確保されている量(刈り込みと同じ数え方)。
-    func totalBytes() async -> Int {
-        await FileSystem.run(urgency: .soon) { access in folder.totalBytes(recursive: !directChildrenOnly, using: access) }
-    }
-
-    /// 丸ごと消す。終わってから戻る(呼び出し側が使用量を測り直す)。
+    /// 丸ごと捨てる(環境設定の「キャッシュ」画面と「リセット」画面から使う)。削除が終わってから戻る(呼び出し側が使用量を
+    /// 測り直すため)。上限は2000MBまで設定でき、数秒かかりうるが、`await`で待つあいだはactorが解放されるので、他の読み書きは通る。
     func removeAll() async {
-        await FileSystem.run(urgency: .soon) { access in
-            folder.removeAll(using: access)
-            if recreatesAfterRemovingAll { try? folder.create(using: access) }
+        if let folder {
+            await FileSystem.run(urgency: .soon) { access in
+                folder.removeAll(using: access)
+                if Self.isFlat { try? folder.create(using: access) }
+            }
         }
+        budget.didRemoveAll()
     }
 }

@@ -633,30 +633,23 @@ final class BookContentsBrowserState: ObservableObject {
         case epub(EpubStructure)
     }
 
-    func goBack() {
-        guard let entry = backStack.popLast() else { return }
-        let (level, locator) = (entry.level, entry.locator)
+    func goBack() { moveInHistory(from: \.backStack, to: \.forwardStack) }
+
+    func goForward() { moveInHistory(from: \.forwardStack, to: \.backStack) }
+
+    private func moveInHistory(
+        from source: ReferenceWritableKeyPath<BookContentsBrowserState, [HistoryEntry]>,
+        to other: ReferenceWritableKeyPath<BookContentsBrowserState, [HistoryEntry]>
+    ) {
+        guard let entry = self[keyPath: source].popLast() else { return }
         historyMoveSerial &+= 1
         awaitsSteppedInListing = false
-        forwardStack.append(currentHistoryEntry())
+        self[keyPath: other].append(currentHistoryEntry())
         // 戻り先を離れたときの位置へ(位置が無ければ先頭から)。
         arrivalOffset = entry.scrollOffset ?? 0
         arrivalKeepsCentered = false
-        currentLevel = level
-        currentLocator = locator
-        reload()
-    }
-
-    func goForward() {
-        guard let entry = forwardStack.popLast() else { return }
-        let (level, locator) = (entry.level, entry.locator)
-        historyMoveSerial &+= 1
-        awaitsSteppedInListing = false
-        backStack.append(currentHistoryEntry())
-        arrivalOffset = entry.scrollOffset ?? 0
-        arrivalKeepsCentered = false
-        currentLevel = level
-        currentLocator = locator
+        currentLevel = entry.level
+        currentLocator = entry.locator
         reload()
     }
 

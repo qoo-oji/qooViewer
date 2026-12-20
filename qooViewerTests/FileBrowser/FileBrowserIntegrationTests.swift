@@ -1465,23 +1465,23 @@ struct FileBrowserIntegrationTests {
         let items = { fixture.library.collections.items(in: collection, sort: .nameAscending) }
         #expect(Set(items().map(\.bookID)) == [first.path, second.path])
         // 登録の後に知らせが出る(棚の 2 冊のうち 1 冊は入っていた)。
-        #expect(fixture.state.toast.message == FileBrowserActions.addedToCollectionMessage(
-            addedTitles: ["02"], requestedCount: 2, collectionName: "Shelf", locale: locale
-        ))
+        #expect(fixture.state.toast.message == CollectionBookAdding.Result(
+            addedTitles: ["02"], requestedCount: 2, collectionName: "Shelf"
+        ).message(locale: locale))
         await fixture.actions.addToCollection([fixture.entry(second)], collectionID: collection.id)?.value
         #expect(items().count == 2)
-        #expect(fixture.state.toast.message == FileBrowserActions.addedToCollectionMessage(
-            addedTitles: [], requestedCount: 1, collectionName: "Shelf", locale: locale
-        ))
+        #expect(fixture.state.toast.message == CollectionBookAdding.Result(
+            addedTitles: [], requestedCount: 1, collectionName: "Shelf"
+        ).message(locale: locale))
     }
 
     @Test("「コレクションに登録」の知らせは、1 冊なら名前・複数なら冊数・入っていた本があればそれも伝える")
     func addedToCollectionMessageWording() {
         let ja = Locale(identifier: "ja")
         func message(_ titles: [String], of requested: Int) -> String {
-            FileBrowserActions.addedToCollectionMessage(
-                addedTitles: titles, requestedCount: requested, collectionName: "Shelf", locale: ja
-            )
+            CollectionBookAdding.Result(
+                addedTitles: titles, requestedCount: requested, collectionName: "Shelf"
+            ).message(locale: ja)
         }
         #expect(message(["Book"], of: 1) == "「Book」をコレクション「Shelf」に登録しました")
         #expect(message(["A", "B", "C"], of: 3) == "3 冊をコレクション「Shelf」に登録しました")

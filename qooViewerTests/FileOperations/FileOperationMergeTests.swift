@@ -110,7 +110,7 @@ struct FileOperationMergeTests {
         let (source, destination) = try makeFolders()
         let merged = destination.appendingPathComponent("F")
         let options = TransferOptions(conflictPolicy: .ask, conflictResolver: { _ in ConflictDecision(.merge) })
-        let command = CopyFilesCommand(items: [source], destination: destination, options: options, fileOps: service)
+        let command = CreateItemsCommand.copy([source], to: destination, options: options, fileOps: service)
 
         _ = try await command.execute()
         let undone = try await command.undo()

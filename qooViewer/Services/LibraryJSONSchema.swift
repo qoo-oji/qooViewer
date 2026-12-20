@@ -76,27 +76,8 @@ struct QooLibraryExportFile: Codable {
 }
 
 /// 1 冊ぶんの項目。パスで見つからない本を、書き出した時点のファイルノードでも引けるようにする。
-protocol ExportedBookEntry: Codable {
+protocol ExportedBookEntry: Codable, HoldsFileNode {
     var bookID: String { get set }
-    var inodeNumber: Int64? { get set }
-    var volumeDeviceNumber: Int64? { get set }
-    var volumeUUID: String? { get set }
-}
-
-extension ExportedBookEntry {
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        get {
-            guard let inodeNumber, let volumeDeviceNumber else { return nil }
-            return FileNodeIdentifier(
-                inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-            )
-        }
-        set {
-            inodeNumber = newValue?.inodeNumber
-            volumeDeviceNumber = newValue?.volumeDeviceNumber
-            volumeUUID = newValue?.volumeUUID
-        }
-    }
 }
 
 // MARK: - コレクション

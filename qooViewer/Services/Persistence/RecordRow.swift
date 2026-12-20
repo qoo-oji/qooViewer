@@ -191,6 +191,6 @@ nonisolated struct LegacyAnchor: Sendable {
 }
 
 /// 旧列を持つモデル(ブックマーク・本の設定・メタデータ・コレクションの本)。窓口の中(`Records.legacyAnchors(of:)`)だけが読む。
-nonisolated protocol HoldsLegacyAnchors: PersistentModel {
+nonisolated protocol HoldsLegacyAnchors: PersistentModel, HoldsFileNode {
     var legacyAnchor: LegacyAnchor { get }
 }

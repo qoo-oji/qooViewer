@@ -126,10 +126,9 @@ struct ReadingSettingsView: View {
                     value: $preferences.thumbnailHoverPreviewSize,
                     in: AppPreferences.thumbnailHoverPreviewSizeRange,
                     step: 20,
-                    help: "Applies to thumbnails in the page list, the side panel's page mode, the bookmark editor, and the export windows."
-                ) { value in
-                    "\(Int(value)) pt"
-                }
+                    help: "Applies to thumbnails in the page list, the side panel's page mode, the bookmark editor, and the export windows.",
+                    unit: " pt"
+                )
             }
 
             SettingsResetSection(

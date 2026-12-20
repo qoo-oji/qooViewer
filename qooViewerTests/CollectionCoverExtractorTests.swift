@@ -290,7 +290,7 @@ struct CollectionCoverExtractorTests {
         let first = makeExtractor()
         first.enqueue([mixedItem, plainItem])
         await first.waitUntilIdle()
-        await first.settlePageOrderEvaluation()
+        await first.settleOneTimeEvaluations()
         first.releaseResources()
         #expect(await coverNumber(of: mixedItem, in: library) == 1)
         let revision = library.collections.coverRevision(for: mixedItem)
@@ -299,7 +299,7 @@ struct CollectionCoverExtractorTests {
         let second = makeExtractor()
         // 作り直しを待つ間も表紙は出たまま(pending へ戻さない)。
         #expect(library.collections.current(mixedItem)?.coverState == .ready)
-        await second.settlePageOrderEvaluation()
+        await second.settleOneTimeEvaluations()
         await second.waitUntilIdle()
         second.releaseResources()
         #expect(second.extractionAttemptCount == 1)
@@ -312,7 +312,7 @@ struct CollectionCoverExtractorTests {
         // 一度きり。次の起動では何もしない。
         let third = makeExtractor()
         defer { third.releaseResources() }
-        await third.settlePageOrderEvaluation()
+        await third.settleOneTimeEvaluations()
         await third.waitUntilIdle()
         #expect(third.extractionAttemptCount == 0)
     }
@@ -347,7 +347,7 @@ struct CollectionCoverExtractorTests {
             cachedPageList: { _ in nil }
         )
         defer { second.releaseResources() }
-        await second.settlePageOrderEvaluation()
+        await second.settleOneTimeEvaluations()
         await second.waitUntilIdle()
 
         #expect(second.extractionAttemptCount == 0)
@@ -397,7 +397,7 @@ struct CollectionCoverExtractorTests {
         let second = makeExtractor()
         // 作り直しを待つ間も表紙は出たまま(pending へ戻さない)。
         #expect(library.collections.current(pdfItem)?.coverState == .ready)
-        await second.settlePDFCoverEvaluation()
+        await second.settleOneTimeEvaluations()
         await second.waitUntilIdle()
         second.releaseResources()
         // PDF の本と、PDF のページを含むフォルダの本の 2 冊だけ。
@@ -408,7 +408,7 @@ struct CollectionCoverExtractorTests {
         // 一度きり。
         let third = makeExtractor()
         defer { third.releaseResources() }
-        await third.settlePDFCoverEvaluation()
+        await third.settleOneTimeEvaluations()
         await third.waitUntilIdle()
         #expect(third.extractionAttemptCount == 0)
     }

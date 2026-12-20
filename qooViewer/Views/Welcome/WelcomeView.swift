@@ -484,9 +484,10 @@ enum WelcomeDropHandling {
         }
         let added = collectionStore.add(pending, to: collection)
         coverExtractor.enqueue(added)
-        notify(FileBrowserActions.addedToCollectionMessage(
-            addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name, locale: locale,
-            skippedSecretCount: skippedSecret))
+        notify(CollectionBookAdding.Result(
+            addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name,
+            skippedSecretCount: skippedSecret
+        ).message(locale: locale))
         return true
     }
 
@@ -508,34 +509,16 @@ enum WelcomeDropHandling {
             notify(noBooksMessage(locale: locale))
             return
         }
-        // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsの
-        // コメント参照)。待っている間に消されたコレクションには足さないよう、戻ってから
-        // idで引き直す。
-        let pending = await CollectionStore.makePendingItems(for: books)
-        guard !isCancelled() else { return }
-        // シークレットフォルダの本は入れない(makePendingItems が外す)。
-        let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
-        guard let collection = collectionStore.collection(withID: collectionID) else {
+        guard let result = await CollectionBookAdding.add(
+            books, to: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor,
+            isStillEnabled: { !isCancelled() }
+        ) else {
             // 待つ間に消えた。黙って捨てずに知らせる(監査 H-9)。
-            notify(collectionGoneMessage(locale: locale))
+            if !isCancelled(), collectionStore.collection(withID: collectionID) == nil { notify(collectionGoneMessage(locale: locale)) }
             return
         }
-        // 待つ間に同期を ON にされていたら、足さない(待つ前の確認だけでは足りない ―― 7 回目のコードレビュー)。
-        guard !collection.isSynced else {
-            notify(CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale))
-            return
-        }
-        guard !pending.isEmpty else {
-            if skippedSecret > 0 { notify(CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale)) }
-            return
-        }
-        let added = collectionStore.add(pending, to: collection)
-        coverExtractor.enqueue(added)
-        var message = FileBrowserActions.addedToCollectionMessage(
-            addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name, locale: locale,
-            skippedSecretCount: skippedSecret
-        )
-        if skipped > 0 { message += " " + skippedMessage(skipped, locale: locale) }
+        var message = result.message(locale: locale)
+        if skipped > 0, result.requestedCount > 0 { message += " " + skippedMessage(skipped, locale: locale) }
         notify(message)
     }
 

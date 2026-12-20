@@ -146,9 +146,7 @@ struct GeneralSettingsView: View {
                     help: "Shown in the File menu's Open Recent and in the side panel's History mode. Lowering it deletes the oldest history as soon as you release the slider. This can't be undone.",
                     // ドラッグの途中で通り過ぎた小さい値で切り詰めない(ST-6)。
                     commitsOnRelease: true
-                ) { value in
-                    "\(Int(value))"
-                }
+                )
             }
 
             // 自動アップデート(2026-10-10、利用者の要望で既定 ON)。アプリ自身のことでほかの設定の前提にならないので末尾。
@@ -212,9 +210,7 @@ private struct BooksToKeepDataForSlider: View {
             // ラベルに入れると長すぎるので、ホバーの吹き出しへ。
             help: "Reading positions, layouts, and bookmarks are kept for this many books. The least recently opened are discarded first.",
             commitsOnRelease: true
-        ) { value in
-            "\(Int(value))"
-        }
+        )
         .onAppear { shownRange = AppPreferences.maxTrackedBooksCountSliderRange(current: value) }
         .onChange(of: value) { _, newValue in
             shownRange = AppPreferences.maxTrackedBooksCountSliderRange(current: newValue, keeping: shownRange)

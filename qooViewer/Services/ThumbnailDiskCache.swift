@@ -24,7 +24,7 @@ import UniformTypeIdentifiers
 ///
 /// actorそのものは(このプロジェクトの既定のMainActor隔離とは無関係に)固有の隔離を持つため、
 /// `nonisolated`の指定は不要かつ書けない。複数の本・複数のウインドウから同時に触っても安全。
-actor ThumbnailDiskCache {
+actor ThumbnailDiskCache: DiskCache {
     static let shared = ThumbnailDiskCache()
 
     /// 設定と刈り込みの帳簿(DiskCacheBudget)。configure が届くまでは無効 ―― 起動直後に 1 枚でも書いてしまうことを防ぐ。
@@ -34,20 +34,13 @@ actor ThumbnailDiskCache {
     /// 以前はこのキャッシュを黙って作り続けており(上限200MB固定、ユーザーには存在も
     /// 止める手段も見えない)、ディスクを食っていることに気づく機会が無かった。
     /// 上限の初期値(200MB)は置き値で、正典はAppPreferences側(defaultThumbnailDiskCacheLimitMB)。
-    private var budget = DiskCacheBudget(.init(isEnabled: false, maxTotalBytes: 200 * 1024 * 1024))
+    var budget = DiskCacheBudget(.init(isEnabled: false, maxTotalBytes: 200 * 1024 * 1024))
 
-    /// 保存先(~/Library/Caches/<bundle id>/PageThumbnails)。作成に失敗した場合はnilになり、
-    /// このキャッシュは「常にミスする」だけの無害な存在になる。
-    ///
-    /// `nonisolated let`にしてあるのは、読み書きの本体(デコード・PNGエンコード・ファイルI/O)を
-    /// このactorの**外**で実行するため。actor上で実行すると、1枚のサムネイルの書き込みや
-    /// 容量点検のあいだ、他の本・他のウインドウからの読み出しがすべて待たされる
-    /// (このactorはsharedの1インスタンスしか無く、全ての本のサムネイルがここを通る)。
-    /// 実際にactorの隔離が要るのは、設定と刈り込みの帳簿(budget)の読み書きだけなので、そこだけをactor上に残す。
-    /// サムネイルの置き場(文書の窓口。段 10)。`nil`ならディスクキャッシュ自体が使えない(Cachesが取れなかった)。
+    /// 保存先(~/Library/Caches/<bundle id>/PageThumbnails)。
     nonisolated let folder: DocumentFolder?
+
     private init() {
-        folder = DiskCacheFolder.creating(.pageThumbnails)
+        folder = Self.creating(.pageThumbnails)
     }
 
     /// 置き場を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
@@ -55,9 +48,6 @@ actor ThumbnailDiskCache {
     init(folder: DocumentFolder?) {
         self.folder = folder
     }
-
-    /// 後始末(作る・刈り込む・合計・全削除)の部品。
-    private nonisolated var cacheFolder: DiskCacheFolder? { folder.map { DiskCacheFolder(folder: $0) } }
 
     // MARK: - キー
 
@@ -154,70 +144,7 @@ actor ThumbnailDiskCache {
         // 書き込みは FileSystem の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
         let written = await FileSystem.run(urgency: .soon) { access in (try? folder.write(data, as: name, recording: recording, using: access)) != nil }
         guard written else { return }
-
-        // 容量の点検。毎回走らせるほどの頻度は不要(点検自体がディレクトリ全走査になる)なので、
-        // 起動後の1回目と、そこから一定量を書き足したときだけ走らせる。
-        // 「走らせてよいか」の判定はactorの状態の読み書きを伴うのでactor上で行い、実際の走査は
-        // その外で行う(走査中に他のサムネイル読み出しを待たせないため)。
-        guard let limit = await claimTrim(afterWriting: data.count) else { return }
-        await cacheFolder?.trim(toFit: limit)
-    }
-
-    // MARK: - 設定
-
-    /// 環境設定「キャッシュ」の内容を受け取る。AppPreferencesが、起動時に一度と、
-    /// ユーザーがトグル/スライダーを動かすたびに呼ぶ。
-    ///
-    /// ■ OFFにされたら「速やかに」消す
-    /// これは単に書き込みを止めるだけでは足りない。この設定を入れる前のqooViewerは
-    /// 黙ってキャッシュを作り続けていたので、**この版を初めて起動した時点で既に数百MBが
-    /// 溜まっている**ユーザーがいる(まさにこの機能の発端になった報告)。既定はOFFなので、
-    /// 起動直後にここへOFFが届き、そのぶんが自動的に片付く。
-    ///
-    /// ■ 上限を下げたときもその場で刈り込む
-    /// 「次にサムネイルを1枚書いたら効く」では、設定した本人には効いていないように見える。
-    /// 有効化された瞬間と、上限が下がった瞬間には、書き込みを待たずに点検する。
-    ///
-    /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を
-    ///   既に受け取っていれば、この呼び出しは無視する(DiskCacheBudget のコメント参照)。
-    func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
-        // store()は書くたびに親のフォルダを作るので、OFF で消した後に親が無くてもそのまま再開できる(DiskCacheFolder.follow)。
-        // 予算(有効か・上限・世代)は置き場所が無くても受け取る(`cacheFolder?.follow(budget.configure(…))` と書くと、置き場所が
-        // nil のとき引数ごと評価されない)。
-        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
-        cacheFolder?.follow(followUp)
-    }
-
-    /// 読み書きの入口(thumbnail/store)が最初に見る値。
-    /// actorの状態のうち、`nonisolated`な読み書きから参照する必要があるのはこれだけ。
-    /// 設定でONかどうか(PageLoader.scanPageが「作っても捨てられるだけ」の判定に使う)。
-    var isEnabled: Bool { budget.isEnabled }
-
-    // MARK: - 容量の管理
-
-    /// いまキャッシュが使っているディスク容量。環境設定「キャッシュ」画面が、
-    /// 「どれだけ溜まっているのか」を実際の数字で見せるために使う
-    /// (この機能の発端が「気づかないうちに数百MB」だったので、見えること自体に意味がある)。
-    ///
-    /// `nonisolated`: ディレクトリ全走査をactorの上で行わないため。走査は FileSystem の上で(段 10)。
-    @concurrent nonisolated func totalBytes() async -> Int {
-        await cacheFolder?.totalBytes() ?? 0
-    }
-
-    /// キャッシュを丸ごと捨てる(環境設定の「キャッシュ」画面と「リセット」画面から使う)。
-    /// 削除が終わってから戻る(呼び出し側が使用量を測り直すため)。
-    ///
-    /// 削除そのものはactorの外で行う。上限は2000MBまで設定でき、数秒かかりうる削除を
-    /// actorの上で行うと、そのあいだ全ての本のthumbnail()/store()が`await isEnabled`で
-    /// 待たされてページ一覧のサムネイルが止まる(監査で指摘)。`await`で待つあいだは
-    /// actorが解放されるので、他の読み書きは通る。
-    func removeAll() async {
-        await cacheFolder?.removeAll()
-        budget.didRemoveAll()
-    }
-
-    private func claimTrim(afterWriting bytes: Int) -> Int? {
-        budget.claimTrim(afterWriting: bytes)
+        await trimIfNeeded(afterWriting: data.count)
     }
 }
 

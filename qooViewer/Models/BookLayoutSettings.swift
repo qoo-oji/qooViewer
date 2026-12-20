@@ -188,14 +188,6 @@ nonisolated final class BookLayoutSettings {
         self.updatedAt = Date()
     }
 
-    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
-    var legacyFileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
-
     // 読み方向・見開き・並び・切り出し位置の計算した欄と、行が何を持つかの判定(`isBookLevelSettingEmpty`・`hasCoverOverride`・
     // `hasShelfCoverOverride`・`holdsNonExportedData`)は、値の型 `BookLayoutRow` へ移した(2026-12-14、DB 操作の共通部品化の段 3)。
     // 機能はこのモデルに触れず、行の窓口(`Records`)の値の型を読み書きする。
@@ -215,6 +207,6 @@ extension Notification.Name {
 extension BookLayoutSettings: HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
-        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: updatedAt)
     }
 }
