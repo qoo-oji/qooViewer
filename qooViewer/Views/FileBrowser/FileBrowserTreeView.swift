@@ -419,18 +419,23 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// **ネットワーク上の行は含めない**(FSEvents はそこでは飛ばず、応答しない共有では生成が 30 秒塞ぐ。
         /// そちらはアクティブ化の `reloadRemoteExpandedRows` が追いつかせる。2026-09-14 の監査の 4)。
         private func expandedLocalRows(mounts: VolumeTable) -> (rows: [String], roots: [String]) {
-            guard let outline else { return ([], []) }
             var rows: [String] = []
             var roots: [String] = []
-            for row in 0..<outline.numberOfRows {
-                guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url,
-                      outline.isItemExpanded(node), !mounts.traits(of: url).mayStall
-                else { continue }
+            for (node, url) in folderRows where outline?.isItemExpanded(node) == true && !mounts.traits(of: url).mayStall {
                 let path = FileBrowserState.id(for: url)
                 rows.append(path)
                 if node.kind != .folder, !roots.contains(path) { roots.append(path) }
             }
             return (rows, roots)
+        }
+
+        /// 出ている行のうち、子のフォルダを読む行(上から。親が先に来る)。
+        private var folderRows: [(node: Node, url: URL)] {
+            guard let outline else { return [] }
+            return (0..<outline.numberOfRows).compactMap { row in
+                guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url else { return nil }
+                return (node, url)
+            }
         }
 
         /// 最後に応えたフォルダの許可の変化(`FileBrowserState.folderAccessRevision`)。
@@ -443,8 +448,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             guard let outline else { return }
             let mounts = FileSystem.volumes()
             var collapsed: [Node] = []
-            for row in 0..<outline.numberOfRows {
-                guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url else { continue }
+            for (node, url) in folderRows {
                 if outline.isItemExpanded(node) {
                     if node.children?.isEmpty == true { loadChildren(of: node) }
                 } else if node.hasSubfolders == nil, !mounts.traits(of: url).mayStall {
@@ -458,14 +462,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private func reloadRemoteExpandedRows() {
             guard let outline else { return }
             let mounts = FileSystem.volumes()
-            var ids = Set<String>()
-            for row in 0..<outline.numberOfRows {
-                guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url,
-                      outline.isItemExpanded(node), mounts.traits(of: url).mayStall
-                else { continue }
-                ids.insert(FileBrowserState.id(for: url))
-            }
-            if !ids.isEmpty { reloadExpandedRows(in: ids) }
+            let remote = folderRows.filter { outline.isItemExpanded($0.node) && mounts.traits(of: $0.url).mayStall }
+            if !remote.isEmpty { reloadExpandedRows(in: Set(remote.map { FileBrowserState.id(for: $0.url) })) }
         }
 
         func update(from view: FileBrowserTreeView) {
@@ -691,13 +689,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 捨てるツリーの開いている行(上から。親が先に来る)と位置を控える(`dismantleNSView` から)。
         func saveTreeState(scrollOrigin: CGPoint) {
             guard let outline, let state else { return }
-            var expanded: [String] = []
-            for row in 0..<outline.numberOfRows {
-                guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, outline.isItemExpanded(node),
-                      let key = restoreKey(for: node)
-                else { continue }
-                expanded.append(key)
-            }
+            var expanded = folderRows.filter { outline.isItemExpanded($0.node) }.compactMap { restoreKey(for: $0.node) }
             // 開き直す途中で捨てられたら、まだ開いていない行の控えも引き継ぐ(次に作ったときに続きから)。
             if let pending = pendingRestore {
                 for key in pending.expandedKeys where !expanded.contains(key) { expanded.append(key) }
@@ -715,12 +707,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
             Task { [weak self] in
                 guard let self else { return }
                 for key in saved.expandedKeys {
-                    guard self.revealGeneration == generation, let outline = self.outline else { break }
+                    guard self.revealGeneration == generation, self.outline != nil else { break }
                     // 親は先に開いてあるので、見えている行から探せる。無ければ(消えた・たためない)飛ばす。
-                    guard let node = (0..<outline.numberOfRows).lazy
-                        .compactMap({ outline.item(atRow: $0) as? Node })
-                        .first(where: { $0.loadsChildren && self.restoreKey(for: $0) == key })
-                    else { continue }
+                    guard let node = self.folderRows.first(where: { self.restoreKey(for: $0.node) == key })?.node else { continue }
                     _ = await self.expandedChildren(of: node, generation: generation)
                 }
                 self.pendingRestore = nil
@@ -905,8 +894,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 ? Set((folderIDs ?? []).map { ($0 as NSString).deletingLastPathComponent })
                 : []
             var collapsed: [Node] = []
-            for row in 0..<outline.numberOfRows {
-                guard let node = outline.item(atRow: row) as? Node, node.loadsChildren, let url = node.url else { continue }
+            for (node, url) in folderRows {
                 let id = FileBrowserState.id(for: url)
                 let isChanged = folderIDs?.contains(id) ?? true
                     || subtrees.contains { PlaceKey.path(id, isAtOrUnder: $0) }
@@ -1084,19 +1072,24 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private func adoptPaneListing(_ listing: FileBrowserState.LoadedFolderListing) {
             guard let outline, listing.includesHidden == includesHidden else { return }
             // 組み直すと行の番号が動くので、先に集める(同じフォルダが別の根の下にも出る)。
-            let nodes = (0..<outline.numberOfRows).compactMap { outline.item(atRow: $0) as? Node }.filter { node in
-                node.loadsChildren && node.selectionKey == listing.folderID && node.children != nil
+            let nodes = folderRows.map(\.node).filter { node in
+                node.selectionKey == listing.folderID && node.children != nil
                     && !node.isLoadingChildren && outline.isItemExpanded(node)
             }
             var asksPaneToReload = false
-            for node in nodes {
-                switch listing.treeAction(forTreeChildrenReadAt: node.childrenReadTicket, folders: shownListings(of: node)) {
-                case .adopt: install(listing, in: node, outline: outline)
-                case .keep: break
-                case .askPaneToReload: asksPaneToReload = true
-                }
-            }
+            for node in nodes where follow(listing, in: node, outline: outline) { asksPaneToReload = true }
             if asksPaneToReload { state?.reloadForTree(folderID: listing.folderID) }
+        }
+
+        /// 行の子を右ペインの一覧と突き合わせる(`LoadedFolderListing.treeAction`)。右ペインに読み直してもらうなら true。
+        private func follow(_ listing: FileBrowserState.LoadedFolderListing, in node: Node, outline: NSOutlineView) -> Bool {
+            switch listing.treeAction(
+                forTreeChildrenReadAt: node.childrenReadTicket, folders: (node.children ?? []).compactMap(\.listing)
+            ) {
+            case .adopt: install(listing, in: node, outline: outline); return false
+            case .keep: return false
+            case .askPaneToReload: return true
+            }
         }
 
         /// 右ペインの一覧で行の子を組み直す(三角の有無は、いる子は今のまま、新しく現れた子は調べ直す)。
@@ -1110,11 +1103,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
             reprobe(created.filter { $0.url.map { !mounts.traits(of: $0).mayStall } ?? false })
         }
 
-        /// 行の子が持っている一覧の値(右ペインの一覧と比べる)。
-        private func shownListings(of node: Node) -> [FileBrowserEntry] {
-            (node.children ?? []).compactMap(\.listing)
-        }
-
         /// 自分で読み終えた行の子を、右ペインに出ている同じフォルダの一覧と突き合わせる(`LoadedFolderListing.treeAction`)。
         /// - 右ペインがそのフォルダを読んでいる最中なら比べない(読み終えたら `adoptPaneListing` がこの行の値と比べる。以前はここで
         ///   読み直しを重ねて頼み、同じ知らせで読み始めた右ペインに、読み終えてからもう 1 回読ませていた ―― 2026-10-10 の監査の 4)。
@@ -1125,11 +1113,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                   !state.isReadingFolder(key),
                   let listing = state.loadedFolderListing, listing.folderID == key, listing.includesHidden == includesHidden
             else { return }
-            switch listing.treeAction(forTreeChildrenReadAt: node.childrenReadTicket, folders: shownListings(of: node)) {
-            case .adopt: install(listing, in: node, outline: outline)
-            case .keep: break
-            case .askPaneToReload: state.reloadForTree(folderID: key)
-            }
+            if follow(listing, in: node, outline: outline) { state.reloadForTree(folderID: key) }
         }
 
         /// 行の回転表示を、見えているセルへ当てる(見えていなければ、次に作るセルが `viewFor` で当てる)。
@@ -1137,8 +1121,10 @@ struct FileBrowserTreeView: NSViewRepresentable {
             guard let outline else { return }
             let row = outline.row(forItem: node)
             guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileBrowserCellView else { return }
-            cell.setBusy(node.showsBusy)
+            cell.setBusy(isBusy(node))
         }
+
+        private func isBusy(_ node: Node) -> Bool { node.showsBusy || isBusyServer(node) || isUnmounting(node) }
 
         // MARK: データ
 
@@ -1260,7 +1246,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 cell.setAccessory(symbol: nil, help: "", outlineWidth: outlineWidth, target: nil, action: nil)
             }
             cell.alphaValue = isDimmed(node) ? 0.5 : 1
-            cell.setBusy(node.showsBusy || isBusyServer(node) || isUnmounting(node))
+            cell.setBusy(isBusy(node))
             return cell
         }
 
@@ -1485,13 +1471,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         }
 
         private func refreshNetworkServerRows() {
-            guard let outline else { return }
-            for node in networkGroup.children ?? [] {
-                let row = outline.row(forItem: node)
-                guard row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? FileBrowserCellView
-                else { continue }
-                cell.setBusy(isBusyServer(node))
-            }
+            for node in networkGroup.children ?? [] { applyBusy(of: node) }
         }
 
         private func isBusyServer(_ node: Node) -> Bool {

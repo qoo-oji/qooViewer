@@ -23,9 +23,9 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
     var seriesID: SeriesID?
     var flags: Set<BookProposal.Flag>
     /// ロックしているか。鍵が掛かっている間は直せず、規則を変えても値が変わらない。
-    let isLocked: Bool
+    private(set) var isLocked: Bool
     /// 本の実体が見つからない(灰色で出し、右クリックから保存データを削除できる)。
-    let isMissing: Bool
+    private(set) var isMissing: Bool
 
     // 並べ替えの鍵(1 冊につき 1 度だけ作る。理由は qooMeta の MetadataBookRow のコメント)。
     private let authorsKey: String
@@ -35,7 +35,7 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
     /// ファイル名順での順位(小さいほうが先)。開いたときに 1 度だけ決める。
     let fileRank: Int
     /// 中身の見分け(1 冊につき 1 度だけ作る)。
-    private let contentID: Int
+    private var contentID: Int
     /// 2 段以上になる欄の段の数(1 段の欄は入れない。ほとんどの本は空)。一覧の行の高さを、欄の値を組み立てずに決めるため
     /// (qooMeta の `BookRow`)。段を持つのは著者・原作・情報だけ(`holdsSeveralInQooViewer`)。
     let tallFields: [QMBookMetadata.Field: Int]
@@ -82,31 +82,17 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
 
     /// 提案はそのまま、確定した内容と登録の有無だけを替えた行。
     func with(confirmation: Confirmation, isLocked: Bool, isMissing: Bool) -> MetadataBookRow {
-        MetadataBookRow(copying: self, confirmation: confirmation, isLocked: isLocked, isMissing: isMissing)
-    }
-
-    private init(copying row: MetadataBookRow, confirmation: Confirmation, isLocked: Bool, isMissing: Bool) {
-        id = row.id
-        fileName = row.fileName
-        matchedFormat = row.matchedFormat
-        metadata = row.metadata
-        self.confirmation = confirmation
-        seriesID = row.seriesID
-        flags = row.flags
-        self.isLocked = isLocked
-        self.isMissing = isMissing
-        authorsKey = row.authorsKey
-        volumeKey = row.volumeKey
-        seriesKey = row.seriesKey
-        searchText = row.searchText
-        tallFields = row.tallFields
-        fileRank = row.fileRank
+        var row = self
+        row.confirmation = confirmation
+        row.isLocked = isLocked
+        row.isMissing = isMissing
         var hasher = Hasher()
-        hasher.combine(row.contentID)
+        hasher.combine(contentID)
         hasher.combine(confirmation)
         hasher.combine(isLocked)
         hasher.combine(isMissing)
-        contentID = hasher.finalize()
+        row.contentID = hasher.finalize()
+        return row
     }
 
     func matches(_ query: LibrarySearchQuery) -> Bool { query.matches(normalized: searchText) }
@@ -249,16 +235,13 @@ final class MetadataWorkspace {
     /// 1 冊の中の、ある欄の 1 段。
     struct LineSelection: Hashable {
         let id: MetadataBookRow.ID
-        let column: LineColumn
+        /// 段を持つ欄(値をいくつも持てる欄 ―― 著者・原作・情報)。qooMeta はシリーズと巻数の組も段にする(足したシリーズ)が、
+        /// qooViewer はシリーズを 1 つに固定したので持たない(利用者の判断 2026-10-01)。
+        let column: QMBookMetadata.Field
         /// 上からの段の番号(0 が一番上)。
         var index: Int
     }
 
-    /// 段を持つ欄(値をいくつも持てる欄 ―― 著者・原作・情報)。qooMeta はシリーズと巻数の組も段にする(足したシリーズ)が、
-    /// qooViewer はシリーズを 1 つに固定したので持たない(利用者の判断 2026-10-01)。
-    enum LineColumn: Hashable {
-        case field(QMBookMetadata.Field)
-    }
     /// 「この本を見える位置へ」の頼み(画面が受けて一覧をスクロールする。`reveal`)。同じ本へ 2 度頼めるよう通し番号を持つ
     /// (スマートライブラリの `SmartLibraryViewState.RevealRequest` と同じ形)。
     private(set) var revealRequest: RevealRequest?
@@ -569,12 +552,19 @@ final class MetadataWorkspace {
     private func refreshFromGenerator() {
         committed &+= 1
         let count = committed
-        let previous = tail
-        working += 1
-        tail = Task { [generator] in
-            await previous?.value
+        enqueue { [generator] in
             await generator.update()
             self.reflected = max(self.reflected, count)
+        }
+    }
+
+    /// 前に積んだ仕事が済んでから流す。
+    private func enqueue(_ work: @escaping () async -> Void) {
+        let previous = tail
+        working += 1
+        tail = Task {
+            await previous?.value
+            await work()
             self.working -= 1
         }
     }
@@ -797,9 +787,6 @@ final class MetadataWorkspace {
         return number
     }
 
-    /// 巻数(並べ替え用)を欄に出す文字(一覧の列と同じ。整数なら小数点を付けない)。
-    nonisolated static func volumeSortText(_ value: Double) -> String { QMBookMetadata.volumeSortText(value) }
-
     /// 巻の表記を変えるときの直した欄: 確定した巻数(並べ替え用)は外す(新しい表記と食い違った数を残さない。
     /// qooMeta の `BulkEdit` と同じ)。
     private static func fieldsForNewVolume(_ confirmation: Confirmation) -> ConfirmedFields {
@@ -866,10 +853,8 @@ final class MetadataWorkspace {
     }
 
     /// その段の数(今の値で。段が 1 つも無い欄も、見た目は空の 1 段)。
-    private func lineCount(_ column: LineColumn, of id: MetadataBookRow.ID) -> Int {
-        switch column {
-        case .field(let field): max(1, currentValues(field, of: id).count)
-        }
+    private func lineCount(_ field: QMBookMetadata.Field, of id: MetadataBookRow.ID) -> Int {
+        max(1, currentValues(field, of: id).count)
     }
 
     /// その段を、その本の中で上 / 下へ動かせるか。ロックした本と、セルを書き換えている最中(`isEditingCell`)は動かさない。
@@ -884,12 +869,9 @@ final class MetadataWorkspace {
     func moveLine(up: Bool) {
         guard let line = lineSelection, canMoveLine(line, up: up) else { return }
         let target = line.index + (up ? -1 : 1)
-        switch line.column {
-        case .field(let field):
-            var list = currentValues(field, of: line.id)
-            list.swapAt(line.index, target)
-            set(field, to: list, for: [line.id])
-        }
+        var list = currentValues(line.column, of: line.id)
+        list.swapAt(line.index, target)
+        set(line.column, to: list, for: [line.id])
         lineSelection?.index = target
     }
 
@@ -1052,42 +1034,33 @@ final class MetadataWorkspace {
         // 古い行の値でロックして、直した値が消えた)。DB へは値と一緒に書く(ロックした行は直した欄を持たない)。
         // まだ読みの届いていない直しが無ければ、見えている値でその場でロックする(待つと、その間にほかの本を直した影響
         // ―― 錨でシリーズが変わるなど ―― まで入ってしまう)。
-        if committed == reflected {
-            var values: [String: BookMetadataValues] = [:]
-            for id in targets { if let row = row(id) { values[id] = row.values } }
-            for id in targets { states[id] = BookMetadataRowState(isLocked: true, ruleSet: states[id]?.ruleSet) }
-            forgetUndo(for: targets)
-            refreshRegistration(Array(targets))
-            commit(Array(values.keys), lockValues: values)
-            return
-        }
+        let values = committed == reflected ? shownValues(targets) : nil
         for id in targets { states[id] = BookMetadataRowState(isLocked: true, ruleSet: states[id]?.ruleSet) }
         forgetUndo(for: targets)
         refreshRegistration(Array(targets))
+        if let values { return commit(Array(values.keys), lockValues: values) }
         // 待っている間に、メタデータ生成の回(行の形を DB から読み直す)や外の変更の知らせ(`applyExternalChanges`)が、まだ DB に
         // 鍵の無い行の形で `states` を上書きする。以前は読みが届いた後に `isLocked(id)` で確かめ直していたので、書き換え中のセルを
         // 確定させた直後に鍵を押すと(2026-10-04 の監査 MD-7 の直しで、確定が鍵の直前に入るようになった)、上書きで鍵が外れ、
         // 押した鍵が黙って掛からなかった(実機で確認)。待っている鍵は別に覚え、利用者が外した(`unlock`)ものだけを除く。
         pendingLockIDs.formUnion(targets)
-        let previous = tail
-        working += 1
-        tail = Task { [generator] in
-            await previous?.value
+        enqueue { [generator] in
             await generator.update()
             // 待つ間に付け替えで行が移っていたら、移った先の行へ掛ける(`currentID`。2026-10-04 のレビューの R4-2 ―― 待っている鍵も
             // `carryRelocations` が移す)。以前は古い bookID の行が無くなって、押した鍵が黙って掛からなかった。
             let lockTargets = Set(targets.map(self.currentID))
             let wanted = lockTargets.filter { self.pendingLockIDs.contains($0) && self.states[$0] != nil }
             self.pendingLockIDs.subtract(lockTargets)
-            var values: [String: BookMetadataValues] = [:]
-            for id in wanted {
-                self.states[id] = BookMetadataRowState(isLocked: true, ruleSet: self.states[id]?.ruleSet)
-                if let row = self.row(id) { values[id] = row.values }
-            }
-            self.working -= 1
+            for id in wanted { self.states[id] = BookMetadataRowState(isLocked: true, ruleSet: self.states[id]?.ruleSet) }
+            let values = self.shownValues(wanted)
             self.refreshRegistration(Array(values.keys))
             self.commit(Array(values.keys), lockValues: values)
         }
+    }
+
+    /// 行に見えている値。
+    private func shownValues(_ ids: Set<String>) -> [String: BookMetadataValues] {
+        Dictionary(ids.compactMap { id in row(id).map { (id, $0.values) } }, uniquingKeysWith: { a, _ in a })
     }
 
     /// 鍵を押して、直しの読みが届くのを待っている本(`setLocked` の待つ道)。待っている間に `states` が DB の形で上書きされても
@@ -1111,10 +1084,7 @@ final class MetadataWorkspace {
         refreshRegistration(Array(targets))
         commit(Array(full.keys))
 
-        let previous = tail
-        working += 1
-        tail = Task { [generator] in
-            await previous?.value
+        enqueue { [generator] in
             await generator.settle()
             // 待つ間に付け替えで行が移っていたら、移った先の行を絞る(`currentID`。R4-2)。
             let shownFull = Dictionary(full.map { (self.currentID($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
@@ -1138,7 +1108,6 @@ final class MetadataWorkspace {
                 self.states[id]?.edits = edits
                 narrowed.append(id)
             }
-            self.working -= 1
             guard !narrowed.isEmpty else { return }
             self.refreshRegistration(narrowed)
             self.commit(narrowed)

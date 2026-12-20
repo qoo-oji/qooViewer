@@ -93,8 +93,8 @@ struct MetadataBookTable: NSViewRepresentable {
         var isHideable: Bool { self != .fileName && self != .lock }
 
         /// 段を持つ欄としての見分け(段の選択と「上へ」「下へ」に使う)。値をいくつも持てる欄(著者・原作・情報)だけ。
-        var lineColumn: MetadataWorkspace.LineColumn? {
-            if case .field(let field) = self, field.holdsSeveralInQooViewer { return .field(field) }
+        var lineColumn: QMBookMetadata.Field? {
+            if case .field(let field) = self, field.holdsSeveralInQooViewer { return field }
             return nil
         }
 
@@ -725,7 +725,7 @@ struct MetadataBookTable: NSViewRepresentable {
                 isInserting = edit.inserting
                 let value = (edit.cell.label(at: edit.line)?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
                 changesRow = edit.inserting ? !value.isEmpty : value != edit.original
-                if changesRow || edit.inserting, case .field(let field)? = edit.column.lineColumn {
+                if changesRow || edit.inserting, let field = edit.column.lineColumn {
                     lineSpan = MetadataWorkspace.linePieces(field, value).count
                 }
             }
@@ -830,7 +830,7 @@ struct MetadataBookTable: NSViewRepresentable {
         ///   - value: 直したばかりの段の値(著者を「、」で分けたときは、分けた数だけ下に足す)。
         func startInsertion(after line: Int?, of bookID: String, column: Column, currentLines: [String]? = nil,
                             value: String? = nil) {
-            guard let table, editing == nil, let row = index(of: bookID), column.lineColumn != nil else { return }
+            guard let table, editing == nil, let row = index(of: bookID), let field = column.lineColumn else { return }
             let target = column
             var lines = target.lines(of: book(row))
             var at = line.map { $0 + 1 } ?? lines.count
@@ -838,19 +838,9 @@ struct MetadataBookTable: NSViewRepresentable {
                 // 直したばかりの段を、書いた値で見せる(著者は分けた数だけ段が増え、空にした段は消える)。
                 lines = currentLines
                 let text = (value ?? "").trimmingCharacters(in: .whitespaces)
-                switch column.lineColumn {
-                case .field(let field)?:
-                    let pieces = MetadataWorkspace.linePieces(field, text)
-                    if pieces.isEmpty {
-                        lines.remove(at: line)
-                        at = line
-                    } else {
-                        lines.replaceSubrange(line...line, with: pieces)
-                        at = line + pieces.count
-                    }
-                case nil:
-                    break
-                }
+                let pieces = MetadataWorkspace.linePieces(field, text)
+                lines.replaceSubrange(line...line, with: pieces)
+                at = line + pieces.count
             }
             // 値の無い欄(空の 1 段)に足すときは、その空の段に書く。
             if lines == [""] { lines = [] }

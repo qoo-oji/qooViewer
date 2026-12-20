@@ -1014,9 +1014,7 @@ final class FileBrowserState: ObservableObject {
     ///
     /// `extending`(⇧)なら、起点(⇧ を付けずに最後に選んだ項目)から移動先までを選ぶ(Finder・スマートライブラリと同じ)。
     func moveSelection(_ direction: GridKeyboardNavigation.Direction, columns: Int, extending: Bool = false) {
-        let current = selectionAnchor.flatMap { anchor in
-            selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
-        } ?? entries.firstIndex(where: { selection.contains($0.id) })
+        let current = anchorIndex
         guard let target = GridKeyboardNavigation.target(
             from: current, count: entries.count, columns: columns, direction: direction
         ) else { return }
@@ -1038,6 +1036,13 @@ final class FileBrowserState: ObservableObject {
         requests.scroll = .init(id: id)
     }
 
+    /// 矢印キーと type-select の起点の位置。
+    private var anchorIndex: Int? {
+        selectionAnchor.flatMap { anchor in
+            selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
+        } ?? entries.firstIndex(where: { selection.contains($0.id) })
+    }
+
     /// 矢印キーと type-select の起点を置く(アイコン表示でクリックして選んだ項目)。
     func setSelectionAnchor(_ id: String?) {
         selectionAnchor = id
@@ -1055,10 +1060,7 @@ final class FileBrowserState: ObservableObject {
     /// - Returns: 選び直したか(テストのための戻り値。キーは見つからなくても受けたことにする)。
     @discardableResult
     func typeSelect(_ characters: String, now: Date = Date()) -> Bool {
-        let current = selectionAnchor.flatMap { anchor in
-            selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
-        } ?? entries.firstIndex(where: { selection.contains($0.id) })
-        guard let index = typeSelector.match(characters, count: entries.count, current: current, now: now, name: { entries[$0].displayName })
+        guard let index = typeSelector.match(characters, count: entries.count, current: anchorIndex, now: now, name: { entries[$0].displayName })
         else { return false }
         let id = entries[index].id
         selection = [id]
@@ -1260,13 +1262,10 @@ final class FileBrowserState: ObservableObject {
     private func resort() {
         guard !allEntries.isEmpty else { return }
         let sorted = sort.sorted(allEntries)
-        guard sorted.map(\.id) != allEntries.map(\.id) else {
-            allEntriesOrder = (currentFolder, sort)
-            return
-        }
-        allEntries = sorted
+        let isReordered = sorted.map(\.id) != allEntries.map(\.id)
+        if isReordered { allEntries = sorted }
         allEntriesOrder = (currentFolder, sort)
-        applyFilter()
+        if isReordered { applyFilter() }
     }
 
     /// 読んだ項目 `read` が、前の一覧 `previous` と同じ項目の集まり(値もすべて同じ)なら `previous`(その並び)を返す。違えば nil。
@@ -1464,15 +1463,6 @@ final class FileBrowserState: ObservableObject {
         }
     }
 
-    /// FSEvents が知らせたパスのどれかが、そのフォルダ自身か直下の項目か(`spellings` は `watchedFolderSpellings`)。
-    nonisolated static func changedPaths(_ paths: [String], touchFolderSpelledAs spellings: Set<PlaceKey>) -> Bool {
-        guard !spellings.isEmpty else { return false }
-        return paths.contains { raw in
-            let key = PlaceKey(path: raw)
-            return spellings.contains(key) || spellings.contains(key.parent)
-        }
-    }
-
     /// 起動ボリュームの利用者のデータは `/System/Volumes/Data` の上にあり、FSEvents がその頭を付けて知らせることがある
     /// (`/` を見張ったとき)。一覧・ツリーの行は頭の無いパスなので揃える(揃えるのは窓口 A の `PlaceKey.spelling(of:)`。
     /// 以前ここにあった `pathOutsideDataVolume` は呼ぶ所が無くなったので消した ―― 2026-12-13 のレビューの L6b)。
@@ -1525,20 +1515,16 @@ final class FileBrowserState: ObservableObject {
     /// FSEvents はネットワークボリュームでは飛ばず、アプリが止められている間の変更も取りこぼしうる
     /// (FolderWatch の型コメント)。アクティブになったときと、ボリュームの着脱でも読み直す。
     private func observeSystem() {
-        let appActive = NotificationCenter.default
-            .publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in
+        systemObservations = [
+            NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
                 self?.handleFolderChanged()
                 self?.refreshPasteboardState()
-            }
-        // ペーストボードの中身は購読できないので、ほかのアプリ・ほかのウインドウから戻ってきたときに確かめ直す
-        // (`pasteboardHasFiles` のコメント)。
-        let windowKey = NotificationCenter.default
-            .publisher(for: NSWindow.didBecomeKeyNotification)
-            .sink { [weak self] _ in self?.refreshPasteboardState() }
-        let volumes = FileSystem.volumeChanges([.mounted, .unmounted, .renamed])
-            .sink { [weak self] _ in self?.handleFolderChanged() }
-        systemObservations = [appActive, windowKey, volumes]
+            },
+            // ペーストボードの中身は購読できないので、ほかのアプリ・ほかのウインドウから戻ってきたときに確かめ直す
+            // (`pasteboardHasFiles` のコメント)。
+            NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification) { [weak self] _ in self?.refreshPasteboardState() },
+            FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in self?.handleFolderChanged() },
+        ]
         refreshPasteboardState()
     }
 

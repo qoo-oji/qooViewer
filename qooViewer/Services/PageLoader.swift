@@ -524,24 +524,20 @@ actor PageLoader {
     func fileRotation(of page: PageRef) async -> Int {
         if let cached = fileRotationCache[page.id] { return cached }
         let rotation: Int
-        switch page.source {
-        case .pdf(let container, let pageIndex):
-            guard let pdfPage = pdfPage(in: container, at: pageIndex),
-                  let geometry = PDFPageGeometry(page: pdfPage)
-            else { return 0 }
-            rotation = geometry.rotation
-        case .file(let url):
-            if let cached = notedHeader(for: page.source) {
-                rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
-            } else {
+        if let cached = notedHeader(for: page.source) {
+            rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
+        } else {
+            switch page.source {
+            case .pdf(let container, let pageIndex):
+                guard let pdfPage = pdfPage(in: container, at: pageIndex),
+                      let geometry = PDFPageGeometry(page: pdfPage)
+                else { return 0 }
+                rotation = geometry.rotation
+            case .file(let url):
                 // ヘッダーだけを読む(ImageDecoder.headerInfo(ofFileAt:))。読むのは `FileSystem` の上で(pageSize(at:)と同じ)。
                 let header = await FileSystem.run { _ in ImageDecoder.headerInfo(ofFileAt: url) }
                 rotation = PageRotation.rotation(forOrientation: header?.orientation ?? 1)
-            }
-        case .archive(let locator, let entryPath):
-            if let cached = notedHeader(for: page.source) {
-                rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
-            } else if remoteReader(for: page.source) != nil {
+            case .archive where remoteReader(for: page.source) != nil:
                 // 網越しのページ(StackNest)は取り寄せ直さない(2026-11-23 のレビュー: 以前は表示の列でページ全体をもう 1 回取り寄せ、
                 // awaitRemote も通らなかった)。進んでいる絵の取り寄せがあれば待ち、その中身から控えたヘッダーで答える
                 // (filePageSize と同じ)。無ければ分からないので 0 とし、覚えない(次に絵を読んだ後で読み直す)。
@@ -551,7 +547,7 @@ actor PageLoader {
                 }
                 guard let cached = notedHeader(for: page.source) else { return 0 }
                 rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
-            } else {
+            case .archive(let locator, let entryPath):
                 // 先頭だけを伸長して向きを読む(pageSize(at:)と同じ。向きの指定は JPEG の先頭の EXIF にある)。
                 guard let reader = reader(for: locator) else { return 0 }
                 let prefix = try? reader.dataPrefix(at: entryPath, maxByteCount: Self.headerProbeByteCount)

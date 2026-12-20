@@ -216,27 +216,21 @@ actor FileItems {
     /// 移すとき、ロックされた項目は `options.unlockingLocked` のときだけ運ぶ(`movingIsBlockedByLock`)。
     func transfer(_ items: [URL], to folder: URL, _ mode: TransferMode, options: TransferOptions = .init()) async throws -> TransferOutcome {
         let allowsCloning = allowsCloning
-        switch mode {
-        case .copy:
-            let outcome = try await transfer(items, to: folder, options: options, isMove: false) { source, target, onBytes, access in
-                try Self.copyItem(source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
+        let isMove = mode == .move
+        let unlocking = options.unlockingLocked
+        let outcome = try await transfer(items, to: folder, options: options, isMove: isMove) { source, target, onBytes, access in
+            guard isMove else {
+                return try Self.copyItem(source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
             }
-            changeObserver?(FileSystemChange(created: outcome.receipts.map(\.destination),
-                                             replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
-                                             replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
-            return outcome
-        case .move:
-            let unlocking = options.unlockingLocked
-            let outcome = try await transfer(items, to: folder, options: options, isMove: true) { source, target, onBytes, access in
-                try Self.withLocksLifted(from: source, to: target, allowed: unlocking, access: access) {
-                    try Self.moveItem(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
-                }
+            return try Self.withLocksLifted(from: source, to: target, allowed: unlocking, access: access) {
+                try Self.moveItem(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
             }
-            changeObserver?(FileSystemChange(relocations: outcome.receipts.map { .init(from: $0.source, to: $0.destination) },
-                                             replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
-                                             replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
-            return outcome
         }
+        changeObserver?(FileSystemChange(relocations: isMove ? outcome.receipts.map { .init(from: $0.source, to: $0.destination) } : [],
+                                         created: isMove ? [] : outcome.receipts.map(\.destination),
+                                         replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
+                                         replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
+        return outcome
     }
 
     /// 移動でロックが邪魔をするか(2026-09-14)。同じボリュームなら rename(2) なので項目自身のロックだけが断り(EPERM)、

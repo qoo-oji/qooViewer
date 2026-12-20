@@ -1,3 +1,4 @@
+import QooMetaKit
 import SwiftUI
 
 /// インスペクタのメタデータの欄(2026-09-30。それまでの 1 冊ぶんのメタデータ編集シート `BookMetadataSheet` の欄と書き方を移した)。
@@ -527,7 +528,7 @@ struct HomeInspectorMetadataSection: View {
             (key, key == .authors ? draft.authors : draft.allValues(key.rawValue))
         })
         openedLines = lines
-        volumeSortText = draft.volumeSort.map(MetadataWorkspace.volumeSortText) ?? ""
+        volumeSortText = draft.volumeSort.map(QMBookMetadata.volumeSortText) ?? ""
         openedVolumeSortText = volumeSortText
         loadedRow = LoadedRow(row)
         didLoad = true

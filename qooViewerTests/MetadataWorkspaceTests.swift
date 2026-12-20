@@ -1039,7 +1039,7 @@ extension MetadataWorkspaceTests {
 
         // 2 段目を選んで上へ。
         workspace.selection = [first]
-        workspace.lineSelection = .init(id: first, column: .field(.info), index: 1)
+        workspace.lineSelection = .init(id: first, column: .info, index: 1)
         #expect(workspace.canMoveLine(try #require(workspace.lineSelection), up: true))
         #expect(!workspace.canMoveLine(try #require(workspace.lineSelection), up: false))
         // セルを書き換えている最中は動かさない(書き換えている段は番号で覚えているので、動かすと確定が別の値に入る)。
@@ -1060,7 +1060,7 @@ extension MetadataWorkspaceTests {
         #expect(stored.isLocked)
         #expect(stored.values.values(.info) == ["架空の付記B", "架空の付記A"])
         #expect(workspace.row(first)?.metadata.values(.info) == ["架空の付記B", "架空の付記A"])
-        #expect(!workspace.canMoveLine(.init(id: first, column: .field(.info), index: 1), up: true))
+        #expect(!workspace.canMoveLine(.init(id: first, column: .info, index: 1), up: true))
         workspace.setLocked([first], false)
         await workspace.settle()
         #expect(library.metadata.record(forBookID: first)?.values.values(.info) == ["架空の付記B", "架空の付記A"])
