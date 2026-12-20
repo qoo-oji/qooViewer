@@ -1317,9 +1317,7 @@ final class MetadataWorkspace {
         var previous: [String: BookMetadataRowState] = [:]
         var changed: [String] = []
         for id in ids.map(currentID) {
-            guard positionByID[id] != nil else { continue }
-            let before = states[id] ?? BookMetadataRowState(isLocked: false)
-            guard !before.isLocked else { continue }
+            guard let before = editableState(id) else { continue }
             var after = before
             change(id, &after.edits)
             if let ruleSet { after.ruleSet = ruleSet }
@@ -1328,6 +1326,17 @@ final class MetadataWorkspace {
             states[id] = after
             changed.append(id)
         }
+        finishEdit(name, changed: changed, previous: previous)
+    }
+
+    /// 書き換えてよい本(一覧にあり、ロックしていない)の今の形。
+    private func editableState(_ id: String) -> BookMetadataRowState? {
+        guard positionByID[id] != nil else { return nil }
+        let state = states[id] ?? BookMetadataRowState(isLocked: false)
+        return state.isLocked ? nil : state
+    }
+
+    private func finishEdit(_ name: String, changed: [String], previous: [String: BookMetadataRowState]) {
         guard !changed.isEmpty else { return }
         undoSteps.append(Step(name: name, states: previous))
         if undoSteps.count > Self.undoLimit { undoSteps.removeFirst() }

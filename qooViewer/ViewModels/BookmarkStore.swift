@@ -329,7 +329,13 @@ final class BookmarkStore: ObservableObject {
         for targets: [BookmarkRow], currentOrderedKeys: [String], recording: Recording, legacyOrderedKeys: () -> [String]
     ) -> (resolved: [UUID: Int], didChange: Bool) {
         guard !targets.isEmpty else { return ([:], false) }
-        let legacyOrderedKeys = targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
+        return renumber(targets, currentOrderedKeys: currentOrderedKeys, recording: recording,
+                        legacyOrderedKeys: targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : [])
+    }
+
+    private func renumber(
+        _ targets: [BookmarkRow], currentOrderedKeys: [String], recording: Recording, legacyOrderedKeys: [String]
+    ) -> (resolved: [UUID: Int], didChange: Bool) {
         var indexByKey: [String: Int] = [:]
         indexByKey.reserveCapacity(currentOrderedKeys.count)
         for (index, key) in currentOrderedKeys.enumerated() where indexByKey[key] == nil {

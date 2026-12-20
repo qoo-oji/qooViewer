@@ -204,6 +204,10 @@ final class CollectionStore: ObservableObject {
         let recordID = RecordID(value: id)
         let old = rows.row(CollectionItemRow.self, id: recordID)
         rows.update(CollectionItemRow.self, id: recordID, recording: .kept, change)
+        noteItemWrite(recordID, old: old)
+    }
+
+    private func noteItemWrite(_ recordID: RecordID, old: CollectionItemRow?) {
         guard let old, let new = rows.row(CollectionItemRow.self, id: recordID), new != old else { return }
         var coverOnly = old
         coverOnly.coverState = new.coverState

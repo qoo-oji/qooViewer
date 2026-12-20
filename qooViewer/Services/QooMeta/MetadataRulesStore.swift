@@ -179,7 +179,7 @@ final class MetadataRulesStore {
         if unparsableDiffIssue != nil { return setRulesDiff("") }
         var next = changes
         next.reset(half)
-        return setRulesDiff(next.isEmpty ? "" : String(decoding: next.data(), as: UTF8.self))
+        return setChanges(next)
     }
 
     /// 規則を 1 か所変える。組み立ててみて誤りがあれば、変えずに理由を返す(画面がその場で示す)。
@@ -188,7 +188,11 @@ final class MetadataRulesStore {
         if let refusal = refusalForUnparsableDiff { return refusal }
         var next = changes
         body(&next)
-        return setRulesDiff(next.isEmpty ? "" : String(decoding: next.data(), as: UTF8.self))
+        return setChanges(next)
+    }
+
+    private func setChanges(_ changes: RuleChanges) -> [String] {
+        setRulesDiff(changes.isEmpty ? "" : String(decoding: changes.data(), as: UTF8.self))
     }
 
     /// 規則の差分を入れ替える。読めたら効かせ、誤りがあれば既定のままにして理由を返す。

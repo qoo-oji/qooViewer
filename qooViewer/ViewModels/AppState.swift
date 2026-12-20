@@ -554,6 +554,10 @@ final class AppState: ObservableObject {
     /// 無条件に代入するとこの AppState を購読している ContentView を何度も再評価させる。
     func updateMenu(_ change: (inout MenuCheckmarkState) -> Void) {
         change(&liveMenu)
+        publishMenu()
+    }
+
+    private func publishMenu() {
         MenuBarMenuGate.shared.run(menuGateKey("menu")) { [weak self] in
             guard let self, self.menu != self.liveMenu else { return }
             self.menu = self.liveMenu
