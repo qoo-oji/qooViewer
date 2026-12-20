@@ -309,15 +309,12 @@ final class LayoutStore: ObservableObject {
     /// 枠へ合わせるのは表示のたびに行うようになったため、抽出が要るのは「どの画像か」だけ。
     func shelfCoverSnapshot(forBookID bookID: String) -> CoverImageResolver.OverrideSnapshot {
         let settings = bookLayoutSettings(forBookID: bookID)
-        let excludedKeys = Set(
-            pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-        )
         return CoverImageResolver.OverrideSnapshot(
             coverPageKey: settings?.shelfCoverPageKey,
             chosenImage: settings?.shelfCoverImageFileName
                 .flatMap { coverSourceStore.document(forFileName: $0) }.map { .stored($0) },
             pageOrderOverride: settings?.pageOrderOverride,
-            excludedKeys: excludedKeys,
+            excludedKeys: excludedPageKeys(forBookID: bookID),
             pageRotations: pageRotations(forBookID: bookID)
         )
     }
@@ -817,6 +814,11 @@ final class LayoutStore: ObservableObject {
     }
 
     // MARK: - ページ単位の設定(PageLayoutOverride)
+
+    /// 一覧から除いたページの鍵。
+    func excludedPageKeys(forBookID bookID: String) -> Set<String> {
+        Set(pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey))
+    }
 
     /// 指定した本のページ単位設定をすべて取得する(順不同)。
     ///

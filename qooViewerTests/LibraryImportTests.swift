@@ -157,7 +157,7 @@ struct LibraryImportTests {
 
         await library.apply(
             QooLibraryExportFile(layouts: [layoutEntry(source, pageOrder: source.pageKeys.reversed())]),
-            policies: LibraryImportExportService.ImportPolicies(layouts: .overwrite)
+            policies: [.layouts: .overwrite]
         )
 
         // 逆順にしたので、1 枚目は最後(番号 3)。以前は本を開くまで 0 のままだった。
@@ -219,7 +219,7 @@ struct LibraryImportTests {
         await library.apply(file, policies: .all(.merge))
         #expect(library.bookmarkRows(forBookID: source.book.id).map(\.name) == ["自分で付けた名前"])
 
-        await library.apply(file, policies: LibraryImportExportService.ImportPolicies(bookmarks: .overwrite))
+        await library.apply(file, policies: [.bookmarks: .overwrite])
         #expect(library.bookmarkRows(forBookID: source.book.id).map(\.name) == ["JSON の名前"])
     }
 
@@ -314,7 +314,7 @@ struct LibraryImportTests {
                     source, forcedDisplayMode: DisplayMode.single.stableID, pages: [source.key(2): .excluded]
                 )]
             ),
-            policies: LibraryImportExportService.ImportPolicies(layouts: .overwrite)
+            policies: [.layouts: .overwrite]
         )
 
         let settings = try #require(library.layouts.bookLayoutSettings(forBookID: source.book.id))
@@ -361,7 +361,7 @@ struct LibraryImportTests {
 
         await library.apply(
             QooLibraryExportFile(metadata: [second]),
-            policies: LibraryImportExportService.ImportPolicies(metadata: .overwrite)
+            policies: [.metadata: .overwrite]
         )
         #expect(library.metadata.metadata(forBookID: bookID)?.author == "あとの著者")
     }
@@ -437,7 +437,7 @@ struct LibraryImportTests {
                     exclusionPatterns: ["\\(同人\\)"]
                 )
             ),
-            policies: LibraryImportExportService.ImportPolicies(metadataRules: .overwrite)
+            policies: [.metadataRules: .overwrite]
         )
 
         #expect(summary.didImportMetadataRules)
@@ -770,7 +770,7 @@ struct LibraryImportTests {
         )
         await library.apply(
             collectionsFile([source], library: "New", collection: "新しい棚"),
-            policies: LibraryImportExportService.ImportPolicies(collections: .overwrite)
+            policies: [.collections: .overwrite]
         )
 
         #expect(library.collections.libraries.map(\.name) == ["New"])
@@ -973,7 +973,7 @@ struct LibraryImportTests {
                     source, forcedDisplayMode: DisplayMode.single.stableID, pages: [source.key(2): .excluded]
                 )]
             ),
-            policies: LibraryImportExportService.ImportPolicies(layouts: .overwrite)
+            policies: [.layouts: .overwrite]
         )
 
         let settings = try #require(library.layouts.bookLayoutSettings(forBookID: source.book.id))
@@ -997,7 +997,7 @@ struct LibraryImportTests {
 
         await library.apply(
             QooLibraryExportFile(libraries: []),
-            policies: LibraryImportExportService.ImportPolicies(collections: .overwrite)
+            policies: [.collections: .overwrite]
         )
 
         #expect(library.collections.membershipCount(forBookID: source.book.id) == 1)
@@ -1023,7 +1023,7 @@ struct LibraryImportTests {
         file.libraries?[0].collections[0].books[0].volumeDeviceNumber = identifier.volumeDeviceNumber
         file.libraries?[0].collections[0].books[0].volumeUUID = identifier.volumeUUID
         let summary = await library.apply(
-            file, policies: LibraryImportExportService.ImportPolicies(collections: .overwrite)
+            file, policies: [.collections: .overwrite]
         )
 
         #expect(summary.collectionsSkippedBookIDs.isEmpty)

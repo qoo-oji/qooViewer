@@ -259,9 +259,7 @@ final class CoverOverrideController: ObservableObject {
     private func resolveDefaultCoverName(forBookID bookID: String, generation: Int) async {
         // 行の値は待つ前に写し取る(待っている間に行が消えうる。本の場所の解決が非同期になって待ちが増えた ―― 2026-10-11 の規約監査)。
         let pageOrderOverride = layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride
-        let excludedKeys = Set(
-            layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-        )
+        let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
 
         if cachesPageList(forBookID: bookID),
            let cached = await diskCaches.pageLists.pageList(forBookID: bookID), !cached.pages.isEmpty {
@@ -323,9 +321,7 @@ final class CoverOverrideController: ObservableObject {
             snapshot = layoutStore.shelfCoverSnapshot(forBookID: bookID)
         case .coverImage:
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-            let excludedKeys = Set(
-                layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-            )
+            let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
             // 行の値は待つ前に読む(待っている間に書き換わりうる)。
             let coverPageKey = settings?.coverPageKey
             let pageOrderOverride = settings?.pageOrderOverride

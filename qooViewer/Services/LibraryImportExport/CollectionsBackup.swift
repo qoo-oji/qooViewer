@@ -80,9 +80,7 @@ extension LibraryImportExportService {
         for (pending, identifier) in zip(missing, identifiers) {
             guard let identifier else { continue }
             let (l, c, b) = (pending.path[0], pending.path[1], pending.path[2])
-            libraries[l].collections[c].books[b].inodeNumber = identifier.inodeNumber
-            libraries[l].collections[c].books[b].volumeDeviceNumber = identifier.volumeDeviceNumber
-            libraries[l].collections[c].books[b].volumeUUID = identifier.volumeUUID
+            libraries[l].collections[c].books[b].fileNodeIdentifier = identifier
             stores.collections.records.backfill(pending.bookID, identifier: identifier, recording: .kept)  // コレクションの行は常に記録する
         }
         return libraries

@@ -8,37 +8,11 @@ import UniformTypeIdentifiers
 /// 「ブックマーク・レイアウトの編集」ウインドウと同じく、本を今開いているかどうかに関わらず
 /// メニューバーの「ファイル」メニューからいつでも開ける独立ウインドウとして実装している。
 struct LibraryExportWindow: View {
-    @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @EnvironmentObject private var layoutStore: LayoutStore
-    @EnvironmentObject private var metadataStore: BookMetadataStore
-    @Environment(MetadataRulesStore.self) private var metadataRulesStore
-    @EnvironmentObject private var collectionStore: CollectionStore
+    let stores: LibraryImportExportService.Stores
     @EnvironmentObject private var preferences: AppPreferences
-    // 2026-09-23: 本ごとのデータ以外(読書位置・スマートライブラリ・ファイルブラウザ・環境設定)。
-    @EnvironmentObject private var smartLibraryStore: SmartLibraryStore
-    @EnvironmentObject private var favoriteLocations: FavoriteLocationStore
-    @EnvironmentObject private var autoRenameStore: AutoRenameStore
-    @EnvironmentObject private var keyBindingStore: KeyBindingStore
-    @EnvironmentObject private var secretFolderStore: SecretFolderStore
-    /// 読書位置(`ReadingStateRow`)を読むための、アプリ全体で 1 つの行の窓口。
-    @Environment(\.records) private var records
-    @Environment(\.dismiss) private var dismiss
 
-    @State private var includeBookmarks = true
-    @State private var includeLayouts = true
-    @State private var includeMetadata = true
-    /// メタデータの規則(qooMeta。アプリ全体の設定。2026-09-21 までは「フォーマット定義」)は、本ごとのデータとは
-    /// 性質が違ううえ、取り込み側の設定を丸ごと置き換えるものになるため、既定ではチェックを外しておく。
-    @State private var includeMetadataRules = false
-    /// コレクション(改善要望5)。本ごとのデータと同じく既定でチェックを入れておく。
-    @State private var includeCollections = true
-    /// 読書位置(2026-09-23)。本ごとのデータなので既定でチェックを入れておく。
-    @State private var includeReadingStates = true
-    @State private var includeSmartLibrary = true
-    @State private var includeFileBrowser = true
-    /// 環境設定は、取り込み側のアプリ全体の設定を置き換えるものなので、規則と同じく既定では外しておく
-    /// (バックアップとして丸ごと取っておくときは「すべて」で入れる)。
-    @State private var includeSettings = false
+    /// 書き出す種類。アプリ全体の設定を置き換える種類は、既定では外しておく(バックアップとして丸ごと取っておくときは「すべて」で入れる)。
+    @State private var selection = Set(LibraryImportExportService.Category.allCases.filter { !$0.replacesAppSettings })
     @State private var isExporting = false
     @State private var resultMessage: String?
     @State private var didSucceed = false
@@ -48,56 +22,20 @@ struct LibraryExportWindow: View {
     /// だった(LibraryImportExportService.ExportResult.allSkippedFilePaths参照)。
     @State private var skippedFilePaths: [String] = []
 
-    private var hasSelection: Bool {
-        includeBookmarks || includeLayouts || includeMetadata
-            || includeMetadataRules || includeCollections
-            || includeReadingStates || includeSmartLibrary || includeFileBrowser || includeSettings
-    }
-
-    /// 「すべて」を押したところか(押すと全部にチェックが入る)。バックアップとして取っておく
-    /// 使い方(利用者の運用 2026-09-23: この JSON とコレクション表紙の組で環境を戻す)では、
-    /// 10 個のチェックを毎回入れ直すことになるため。
-    private var isEverythingSelected: Bool {
-        includeBookmarks && includeLayouts
-            && includeMetadata && includeMetadataRules && includeCollections
-            && includeReadingStates && includeSmartLibrary && includeFileBrowser && includeSettings
-    }
-
-    private func selectEverything() {
-        includeBookmarks = true
-        includeLayouts = true
-        includeMetadata = true
-        includeMetadataRules = true
-        includeCollections = true
-        includeReadingStates = true
-        includeSmartLibrary = true
-        includeFileBrowser = true
-        includeSettings = true
-    }
-
-    // バグ修正(ユーザー報告): 以前はボタン行もFormの1Sectionとして中に含めていたが、
-    // .formStyle(.grouped)のFormはList相当のスクロール領域として自身の親(このウインドウ)の
-    // 高さいっぱいに広がろうとする性質があり、内容が少ないとSection同士の間に大きな空白が
-    // 生まれ、結果としてウインドウの上下左右に無駄な余白ができてしまっていた。
-    // 本の書き出しウインドウ(ExportWindowContent.bottomBar)と同じ構成に揃え、ボタン行はForm
-    // (スクロール領域)の外側、VStack(spacing: 0)の中でDivider()の下に独立して置くことで、
-    // ウインドウの高さがトグル部分とボタン行の実際の高さの合計に自然に収まるようにした
-    // (ボタンを背景色の付いた箱で囲むのではなく、区切り線+右下配置という見た目もこれで揃う)。
     var body: some View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    Toggle("Collections", isOn: $includeCollections)
-                    Toggle("Bookmarks", isOn: $includeBookmarks)
-                    Toggle("Page Layout Settings", isOn: $includeLayouts)
-                    Toggle("Metadata", isOn: $includeMetadata)
-                    Toggle("Metadata Rules", isOn: $includeMetadataRules)
-                    Toggle("Reading Positions", isOn: $includeReadingStates)
-                    Toggle("Smart Library", isOn: $includeSmartLibrary)
-                    Toggle("File Browser", isOn: $includeFileBrowser)
-                    Toggle("Settings", isOn: $includeSettings)
-                    Button("Select All") { selectEverything() }
-                        .disabled(isEverythingSelected)
+                    ForEach(LibraryImportExportService.Category.allCases, id: \.self) { category in
+                        Toggle(category.titleKey, isOn: Binding(
+                            get: { selection.contains(category) },
+                            set: { if $0 { selection.insert(category) } else { selection.remove(category) } }
+                        ))
+                    }
+                    // 「すべて」: バックアップとして取っておく使い方(利用者の運用 2026-09-23: この JSON とコレクション表紙の組で環境を
+                    // 戻す)では、チェックを毎回入れ直すことになるため。
+                    Button("Select All") { selection = Set(LibraryImportExportService.Category.allCases) }
+                        .disabled(selection.count == LibraryImportExportService.Category.allCases.count)
                 } footer: {
                     Text("Together with the collection covers, a file that includes everything restores this Mac's setup, apart from folder access permissions. This creates a single JSON file that only qooViewer can read back in. ComicInfo.xml is not supported.")
                         .font(.caption)
@@ -164,53 +102,11 @@ struct LibraryExportWindow: View {
             .scrollIndicators(.hidden)
 
             Divider()
-            bottomSection
+            SavedDataTransferBar(
+                runningMessage: isExporting ? "Exporting saved data… It continues even if you close this window." : nil,
+                title: "Export Saved Data", isDisabled: selection.isEmpty, action: exportButtonTapped)
         }
         .frame(minWidth: 440, idealWidth: 440, maxWidth: 520)
-    }
-
-    /// ユーザー要望: 「ライブラリデータをエクスポート」ボタンをウインドウ右下へ移動し、
-    /// その左に「キャンセル」ボタンを追加してほしい。EPUB出力ウインドウの
-    /// 「EPUB出力を開始」ボタンと同じアクセントカラー(既定ボタン=.keyboardShortcut(
-    /// .defaultAction))になるよう揃える。
-    @ViewBuilder
-    private var bottomSection: some View {
-        HStack {
-            Spacer()
-            if isExporting {
-                ProgressView()
-                    .controlSize(.small)
-                // 実行中は止められない(読み込みは途中で切ると保存データが半分だけ書き換わる)。以前は「キャンセル」が押せて、
-                // 窓を閉じるだけで処理は最後まで続いていた(2026-10-04 の監査 TW-12)。淡色にして、閉じても続くことを言葉で示す。
-                Text("Exporting saved data… It continues even if you close this window.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Button("Cancel") {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-            .disabled(isExporting)
-
-            Button("Export Saved Data") {
-                exportButtonTapped()
-            }
-            .disabled(!hasSelection || isExporting)
-            .keyboardShortcut(.defaultAction)
-        }
-        .padding()
-    }
-
-    private var stores: LibraryImportExportService.Stores {
-        // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストが黙って 0 件を返した ――
-        // 2026-09-23 の 3 回目の監査の高 2。Records.required)。
-        return LibraryImportExportService.Stores(
-            bookmarks: bookmarkStore, layouts: layoutStore, metadata: metadataStore, metadataRules: metadataRulesStore,
-            collections: collectionStore,
-            records: Records.required(records), smartLibrary: smartLibraryStore,
-            favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
-            preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore
-        )
     }
 
     private func exportButtonTapped() {
@@ -232,16 +128,6 @@ struct LibraryExportWindow: View {
             let workToken = RunningWorkRegistry.forCurrentProcess?.begin()
             Task {
                 defer { if let workToken { RunningWorkRegistry.forCurrentProcess?.end(workToken) } }
-                let selection = LibraryImportExportService.ExportSelection(
-                    includeBookmarks: includeBookmarks,
-                    includeLayouts: includeLayouts, includeMetadata: includeMetadata,
-                    includeMetadataRules: includeMetadataRules,
-                    includeCollections: includeCollections,
-                    includeReadingStates: includeReadingStates,
-                    includeSmartLibrary: includeSmartLibrary,
-                    includeFileBrowser: includeFileBrowser,
-                    includeSettings: includeSettings
-                )
                 let (file, result) = await LibraryImportExportService.buildExportFile(
                     selection: selection, stores: stores
                 )
@@ -257,5 +143,40 @@ struct LibraryExportWindow: View {
                 isExporting = false
             }
         }
+    }
+}
+
+/// 保存データの書き出し・読み込みのウインドウの下の行。
+///
+/// ユーザー要望: 実行のボタンをウインドウ右下に、その左に「キャンセル」ボタンを置き、EPUB出力ウインドウの
+/// 「EPUB出力を開始」ボタンと同じアクセントカラー(既定ボタン=.keyboardShortcut(.defaultAction))にする。
+struct SavedDataTransferBar: View {
+    /// 実行中に出す説明。nil なら実行していない。
+    let runningMessage: LocalizedStringKey?
+    let title: LocalizedStringKey
+    let isDisabled: Bool
+    let action: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        HStack {
+            Spacer()
+            if let runningMessage {
+                ProgressView()
+                    .controlSize(.small)
+                // 実行中は止められない(読み込みは途中で切ると保存データが半分だけ書き換わる)。以前は「キャンセル」が押せて、
+                // 窓を閉じるだけで処理は最後まで続いていた(2026-10-04 の監査 TW-12)。淡色にして、閉じても続くことを言葉で示す。
+                Text(runningMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(runningMessage != nil)
+            Button(title, action: action)
+                .disabled(isDisabled || runningMessage != nil)
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding()
     }
 }

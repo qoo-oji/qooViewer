@@ -257,12 +257,12 @@ enum HomeBookOpenWith {
 /// 「本の書き出し」のサブメニュー(SwiftUI の右クリック用。ファイルブラウザ・ビューアの右クリックと同じ 3 形式)。
 struct BookExportMenu: View {
     let isEnabled: Bool
-    let start: @MainActor @Sendable (BookExportFormat) -> Void
+    let start: @MainActor (BookExportFormat) -> Void
     @Environment(\.locale) private var locale
 
     var body: some View {
         MenuNodeItems(nodes: [.submenu(
-            title: locale.text("Export Book"), isEnabled: isEnabled, children: BookExportFormat.menuNodes(locale: locale, start: start)
+            title: locale.text("Export Book"), isEnabled: isEnabled, children: BookExportFormat.menuNodes(locale: locale) { start($0) }
         )])
     }
 }
@@ -270,7 +270,7 @@ struct BookExportMenu: View {
 extension BookExportFormat {
     /// 「本の書き出し」のサブメニューの中身。
     @MainActor
-    static func menuNodes(locale: Locale, start: @escaping @MainActor @Sendable (BookExportFormat) -> Void) -> [MenuNode] {
+    static func menuNodes(locale: Locale, start: @escaping @MainActor (BookExportFormat) -> Void) -> [MenuNode] {
         allCases.map { format in .item(title: locale.text(format.menuTitle)) { start(format) } }
     }
 }

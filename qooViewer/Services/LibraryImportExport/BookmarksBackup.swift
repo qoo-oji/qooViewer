@@ -41,11 +41,7 @@ extension LibraryImportExportService {
                 }
             }
             let settings = stores.layouts.bookLayoutSettings(forBookID: group.bookID)
-            let excludedKeys = Set(
-                stores.layouts.pageOverrides(forBookID: group.bookID)
-                    .filter { $0.state == .excluded }
-                    .map(\.pageKey)
-            )
+            let excludedKeys = stores.layouts.excludedPageKeys(forBookID: group.bookID)
             // 鍵を持っていればそれが権威(Bookmark.pageKey参照)。持っていない古い行だけ、
             // 番号から引く ―― ただしその番号は**従来順**で記録されているため、今の実効順で
             // 引くと別のページの鍵を書き出してしまう(BookExportViewModel.exportOneの
@@ -109,9 +105,7 @@ extension LibraryImportExportService {
                 continue
             }
             let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
-            let excludedKeys = Set(
-                stores.layouts.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-            )
+            let excludedKeys = stores.layouts.excludedPageKeys(forBookID: bookID)
             let orderedKeys = EffectivePageOrder.pageKeys(
                 for: book, pageOrderOverride: settings?.pageOrderOverride, excludedKeys: excludedKeys
             )

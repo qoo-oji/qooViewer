@@ -70,9 +70,7 @@ extension LibraryImportExportService {
         for (index, result) in probed.enumerated() {
             let bookID = probes[index].bookID
             if let identifier = result.identifier {
-                entries[index].inodeNumber = identifier.inodeNumber
-                entries[index].volumeDeviceNumber = identifier.volumeDeviceNumber
-                entries[index].volumeUUID = identifier.volumeUUID
+                entries[index].fileNodeIdentifier = identifier
                 stores.layouts.records.backfill(bookID, identifier: identifier, recording: .kept)  // 行のある本の記録を補うだけ
             }
             if !result.found {
@@ -115,8 +113,7 @@ extension LibraryImportExportService {
             let legacyKeysBeforeImport: [String] = stores.bookmarks.bookmarks(forBookID: bookID).contains { $0.pageKey == nil }
                 ? EffectivePageOrder.legacyOrderedPageKeys(
                     for: book, pageOrderOverride: existingSettings?.pageOrderOverride,
-                    excludedKeys: Set(stores.layouts.pageOverrides(forBookID: bookID)
-                        .filter { $0.state == .excluded }.map(\.pageKey))
+                    excludedKeys: stores.layouts.excludedPageKeys(forBookID: bookID)
                 )
                 : []
 
@@ -193,7 +190,7 @@ extension LibraryImportExportService {
             let importedSettings = stores.layouts.bookLayoutSettings(forBookID: bookID)
             let currentOrderedKeys = EffectivePageOrder.pageKeys(
                 for: book, pageOrderOverride: importedSettings?.pageOrderOverride,
-                excludedKeys: Set(stores.layouts.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey))
+                excludedKeys: stores.layouts.excludedPageKeys(forBookID: bookID)
             )
             stores.bookmarks.renumberBookmarks(forBookID: bookID, currentOrderedKeys: currentOrderedKeys) {
                 legacyKeysBeforeImport

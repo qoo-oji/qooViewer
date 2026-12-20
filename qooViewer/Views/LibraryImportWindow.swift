@@ -13,26 +13,14 @@ import UniformTypeIdentifiers
 /// 「ライブラリデータをインポート」ボタンはどちらも常に表示したままにし、対象カテゴリが無い/
 /// ファイル未選択の間は無効化(グレーアウト)するだけにする。
 struct LibraryImportWindow: View {
-    @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @EnvironmentObject private var layoutStore: LayoutStore
-    @EnvironmentObject private var metadataStore: BookMetadataStore
-    @Environment(MetadataRulesStore.self) private var metadataRulesStore
-    @EnvironmentObject private var collectionStore: CollectionStore
+    let stores: LibraryImportExportService.Stores
     @EnvironmentObject private var collectionCoverExtractor: CollectionCoverExtractor
     @EnvironmentObject private var preferences: AppPreferences
-    // 2026-09-23: 本ごとのデータ以外(読書位置・スマートライブラリ・ファイルブラウザ・環境設定)。
-    @EnvironmentObject private var smartLibraryStore: SmartLibraryStore
-    @EnvironmentObject private var favoriteLocations: FavoriteLocationStore
-    @EnvironmentObject private var autoRenameStore: AutoRenameStore
-    @EnvironmentObject private var keyBindingStore: KeyBindingStore
-    @EnvironmentObject private var secretFolderStore: SecretFolderStore
-    @Environment(\.records) private var records
-    @Environment(\.dismiss) private var dismiss
 
     @State private var loadedFile: QooLibraryExportFile?
     @State private var sourceFileName: String?
     /// カテゴリごとの取り込み方針(ピッカー)。開き直すたびに既定から始める(`resetForNextOpen`)。
-    @State private var policies = Self.defaultPolicies
+    @State private var policies: LibraryImportExportService.ImportPolicies = [:]
     @State private var isImporting = false
     /// 選んだファイルを読んでいる間(読み込みは FileSystem の上。`LibraryImportExportService.read`)。
     @State private var isReadingFile = false
@@ -45,63 +33,15 @@ struct LibraryImportWindow: View {
     /// 閉じたときに読み込みの途中だったので、次に開いたときに捨てる(`handlePresence`)。
     @State private var resetsWhenIdle = false
 
-    /// 方針の既定。
-    /// 以前のファイルの`favorites`(お気に入り。2026-10-24 に機能ごと削除)は読み飛ばす。
-    /// 規則(qooMeta。以前はフォーマット定義)は「取り込む=自分の設定を丸ごと置き換える」操作になるため、既定は無視。
-    /// マージという選択肢自体が無い(ImportPolicies.metadataRulesのコメント参照)。
-    /// 2026-09-23 に足した環境設定も規則と同じく「置き換えるか取り込まないか」の2択で、既定は無視。
-    /// ほかは ImportPolicies の既定(マージ)のまま。
-    private static var defaultPolicies: LibraryImportExportService.ImportPolicies {
-        LibraryImportExportService.ImportPolicies(
-            metadataRules: .ignore,
-            settings: .ignore
-        )
-    }
-
     /// 結果の欄に出すもの。**読み込んだ時点の**ファイルと方針を控える(2026-10-04 の監査 TW-9)。以前は結果の各行を「いまのピッカー」と
     /// 「いまのファイル」で出し分けていたので、読み込んだ後で方針を変える・別のファイルを選ぶと、結果の欄が実際にしたことと違う
     /// ことを言った(「無視」に変えた行が消える、取り込んでいないファイルのカテゴリの行が出る)。
     private struct ImportOutcome {
         let summary: LibraryImportExportService.ImportSummary
-        let file: QooLibraryExportFile
-        let policies: LibraryImportExportService.ImportPolicies
+        /// 取り込んだ種類(ファイルにあり、方針が「無視」でなかったもの)。
+        let imported: Set<LibraryImportExportService.Category>
     }
 
-    /// ファイルに含まれているカテゴリかどうか(ユーザー要望: 方針ピッカーは、ファイルを
-    /// 選ぶ前も含めて常に表示し続け、対象カテゴリが無い/ファイル未選択の間だけ無効化する
-    /// ことで、選んだ瞬間にピッカーが増減してレイアウトが変わらないようにしたい)。
-    private var categories: FileCategories { FileCategories(loadedFile) }
-
-    /// ファイルが持っているカテゴリ。ピッカーの淡色は選んでいるファイルで、結果の欄は読み込んだときのファイル(`ImportOutcome.file`)で決める。
-    private struct FileCategories {
-        let hasCollections: Bool
-        let hasBookmarks: Bool
-        let hasLayouts: Bool
-        let hasMetadata: Bool
-        /// 規則(新しい形の `metadataRules` か、以前の形の `metadataFormats`)を含むか。
-        let hasMetadataRules: Bool
-        let hasReadingStates: Bool
-        let hasSmartLibrary: Bool
-        let hasFileBrowser: Bool
-        let hasSettings: Bool
-
-        init(_ file: QooLibraryExportFile?) {
-            hasCollections = file?.libraries?.isEmpty == false
-            hasBookmarks = file?.bookmarks?.isEmpty == false
-            hasLayouts = file?.layouts?.isEmpty == false
-            hasMetadata = file?.metadata?.isEmpty == false
-            hasMetadataRules = file?.metadataRules != nil || file?.metadataFormats != nil
-            hasReadingStates = file?.readingStates?.isEmpty == false
-            hasSmartLibrary = file?.smartLibrary != nil
-            hasFileBrowser = file?.fileBrowser != nil
-            hasSettings = file?.settings?.values.isEmpty == false || file?.secretFolders?.isEmpty == false
-        }
-    }
-
-    // バグ修正(ユーザー報告): LibraryExportWindowと同じ理由(コメント参照)で、ボタン行を
-    // Form(スクロール領域)の外側、VStack(spacing: 0)の中でDivider()の下に独立させ、
-    // EPUB出力ウインドウと同じ「区切り線+右下配置」の見た目・ウインドウの縦サイズが内容に
-    // 自然に収まる挙動に揃えた。
     var body: some View {
         VStack(spacing: 0) {
             Form {
@@ -150,43 +90,17 @@ struct LibraryImportWindow: View {
                 // ファイルを選ぶ前も常に表示したまま(隠さない)にし、対象カテゴリが無い間は
                 // 触れないようグレーアウトするだけにしたい。
                 Section {
-                    policyPicker("Collections", selection: $policies.collections)
-                        .disabled(!categories.hasCollections || isImporting)
-                    policyPicker("Bookmarks", selection: $policies.bookmarks)
-                        .disabled(!categories.hasBookmarks || isImporting)
-                    // ユーザー要望: 「ページレイアウトの設定」から「の設定」を省き、
-                    // ブックマークなどの見出しと同じ体裁の「ページレイアウト」にしたい。
-                    policyPicker("Page Layout", selection: $policies.layouts)
-                        .disabled(!categories.hasLayouts || isImporting)
-                    policyPicker("Metadata", selection: $policies.metadata)
-                        .disabled(!categories.hasMetadata || isImporting)
-                    // フォーマット定義は本ごとのデータではなくアプリ全体の設定のため、
-                    // 「マージ」を選べるようにしても意味のある結果にならない。
-                    // 置き換えるか取り込まないかの2択だけを出す。
-                    Picker("Metadata Rules", selection: $policies.metadataRules) {
-                        Text(LibraryImportExportService.ImportPolicy.overwrite.titleKey)
-                            .tag(LibraryImportExportService.ImportPolicy.overwrite)
-                        Text(LibraryImportExportService.ImportPolicy.ignore.titleKey)
-                            .tag(LibraryImportExportService.ImportPolicy.ignore)
+                    ForEach(LibraryImportExportService.Category.allCases, id: \.self) { category in
+                        // ユーザー要望: 「ページレイアウトの設定」から「の設定」を省き、
+                        // ブックマークなどの見出しと同じ体裁の「ページレイアウト」にしたい。
+                        Picker(category == .layouts ? "Page Layout" : category.titleKey, selection: Binding(
+                            get: { policies[category] ?? category.defaultPolicy }, set: { policies[category] = $0 }
+                        )) {
+                            ForEach(category.policyChoices) { Text($0.titleKey).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(loadedFile.map(category.isContained(in:)) != true || isImporting)
                     }
-                    .pickerStyle(.segmented)
-                    .disabled(!categories.hasMetadataRules || isImporting)
-                    // 2026-09-23 に足したカテゴリ。
-                    policyPicker("Reading Positions", selection: $policies.readingStates)
-                        .disabled(!categories.hasReadingStates || isImporting)
-                    policyPicker("Smart Library", selection: $policies.smartLibrary)
-                        .disabled(!categories.hasSmartLibrary || isImporting)
-                    policyPicker("File Browser", selection: $policies.fileBrowser)
-                        .disabled(!categories.hasFileBrowser || isImporting)
-                    // 環境設定もアプリ全体の設定なので、規則と同じく2択(ImportPolicies.settings)。
-                    Picker("Settings", selection: $policies.settings) {
-                        Text(LibraryImportExportService.ImportPolicy.overwrite.titleKey)
-                            .tag(LibraryImportExportService.ImportPolicy.overwrite)
-                        Text(LibraryImportExportService.ImportPolicy.ignore.titleKey)
-                            .tag(LibraryImportExportService.ImportPolicy.ignore)
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(!categories.hasSettings || isImporting)
                 } footer: {
                     Text("Overwrite replaces existing data for the books mentioned in the file. Merge only adds what's missing, without changing anything that already exists. Ignore skips that category entirely.")
                         .font(.caption)
@@ -195,7 +109,9 @@ struct LibraryImportWindow: View {
 
                 if let outcome {
                     Section("Result") {
-                        importSummaryView(outcome)
+                        ForEach(Array(resultLines(outcome).enumerated()), id: \.offset) { _, line in
+                            Text(line.text).font(.caption).foregroundStyle(line.style)
+                        }
                     }
                 }
             }
@@ -217,7 +133,9 @@ struct LibraryImportWindow: View {
             .scrollIndicators(.hidden)
 
             Divider()
-            bottomSection
+            SavedDataTransferBar(
+                runningMessage: isImporting ? "Importing saved data… It continues even if you close this window." : nil,
+                title: "Import Saved Data", isDisabled: loadedFile == nil || isReadingFile, action: importButtonTapped)
         }
         .frame(minWidth: 460, idealWidth: 460, maxWidth: 540)
         // 出た・閉じた(補助ウインドウの共通の決まり。View.auxiliaryWindowPresence のコメント)。
@@ -250,213 +168,89 @@ struct LibraryImportWindow: View {
         isReadingFile = false
         loadedFile = nil
         sourceFileName = nil
-        policies = Self.defaultPolicies
+        policies = [:]
         outcome = nil
         loadErrorMessage = nil
         hasPromptedForFile = false
     }
 
-    /// ユーザー要望: 「ライブラリデータをインポート」ボタンは、ファイルを選ぶ前も
-    /// 常にウインドウ右下に表示し、選ぶまでは無効化するだけにしたい。左に
-    /// 「キャンセル」ボタンを追加し、EPUB出力ウインドウの「EPUB出力を開始」ボタンと
-    /// 同じアクセントカラー(既定ボタン=.keyboardShortcut(.defaultAction))に揃える。
-    @ViewBuilder
-    private var bottomSection: some View {
-        HStack {
-            Spacer()
-            if isImporting {
-                ProgressView()
-                    .controlSize(.small)
-                // 実行中は止められない(読み込みは途中で切ると保存データが半分だけ書き換わる)。以前は「キャンセル」が押せて、
-                // 窓を閉じるだけで処理は最後まで続いていた(2026-10-04 の監査 TW-12)。淡色にして、閉じても続くことを言葉で示す。
-                Text("Importing saved data… It continues even if you close this window.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Button("Cancel") {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-            .disabled(isImporting)
-
-            Button("Import Saved Data") {
-                importButtonTapped()
-            }
-            .disabled(loadedFile == nil || isImporting || isReadingFile)
-            .keyboardShortcut(.defaultAction)
+    /// 結果の欄の行。
+    private func resultLines(_ outcome: ImportOutcome) -> [(text: String, style: Color)] {
+        let (summary, locale) = (outcome.summary, preferences.effectiveLocale)
+        var lines: [(text: String, style: Color)] = []
+        func add(_ text: String, _ style: Color = .primary) { lines.append((text, style)) }
+        func addSkipped(_ bookIDs: [String]) {
+            if !bookIDs.isEmpty { add(locale.text("%d book(s) were skipped because their files couldn't be found.", bookIDs.count), .orange) }
         }
-        .padding()
-    }
-
-    @ViewBuilder
-    private func policyPicker(
-        _ titleKey: LocalizedStringKey, selection: Binding<LibraryImportExportService.ImportPolicy>
-    ) -> some View {
-        Picker(titleKey, selection: selection) {
-            ForEach(LibraryImportExportService.ImportPolicy.allCases) { policy in
-                Text(policy.titleKey).tag(policy)
-            }
-        }
-        .pickerStyle(.segmented)
-    }
-
-    @ViewBuilder
-    private func metadataSummaryRows(_ outcome: ImportOutcome) -> some View {
-        let summary = outcome.summary
-        let categories = FileCategories(outcome.file)
-        let policies = outcome.policies
-        if categories.hasMetadata, policies.metadata != .ignore {
-            Text(
-                preferences.effectiveLocale.text("Metadata: %d book(s) imported.", summary.metadataImportedBooks)
-            )
-            .font(.caption)
-        }
-        if summary.didImportMetadataRules {
-            Text("Metadata rules were replaced with the ones in the file.")
-                .font(.caption)
-        }
-        if !summary.metadataRuleErrors.isEmpty {
-            Text(preferences.effectiveLocale.text(
-                "The metadata rules in the file could not be read, so they were not imported: %@",
-                summary.metadataRuleErrors.joined(separator: " / ")
-            ))
-                .font(.caption)
-                .foregroundStyle(.orange)
-        }
-    }
-
-    @ViewBuilder
-    private func importSummaryView(_ outcome: ImportOutcome) -> some View {
-        let summary = outcome.summary
-        let categories = FileCategories(outcome.file)
-        let policies = outcome.policies
         // StackNest の本は保存データを残さないので、どのカテゴリでも読み込まない(LibraryImportExportService.removingStackNestBooks)。
         if summary.stackNestSkippedBooks > 0 {
-            Text(
-                preferences.effectiveLocale.text(
-                    "%d book(s) from StackNest were skipped because StackNest books leave no saved data.", summary.stackNestSkippedBooks
-                )
-            )
-            .font(.caption)
-            .foregroundStyle(.orange)
+            add(locale.text(
+                "%d book(s) from StackNest were skipped because StackNest books leave no saved data.", summary.stackNestSkippedBooks
+            ), .orange)
         }
         // シークレットフォルダの本は、コレクションのほかは読み込まない(LibraryImportExportService.ImportSummary.secretFolderSkippedBookIDs)。
         if !summary.secretFolderSkippedBookIDs.isEmpty {
-            Text(
-                preferences.effectiveLocale.text(
-                    "%d book(s) in secret folders were skipped for bookmarks, layouts, metadata and reading positions because books in secret folders leave no saved data.",
-                    summary.secretFolderSkippedBookIDs.count
-                )
-            )
-            .font(.caption)
-            .foregroundStyle(.orange)
+            add(locale.text(
+                "%d book(s) in secret folders were skipped for bookmarks, layouts, metadata and reading positions because books in secret folders leave no saved data.",
+                summary.secretFolderSkippedBookIDs.count
+            ), .orange)
         }
-        if categories.hasCollections, policies.collections != .ignore {
-            Text(
-                preferences.effectiveLocale.text(
-                    "Collections: %d collection group(s), %d collection(s), %d book(s) imported.",
-                    summary.collectionsImportedLibraries,
-                    summary.collectionsImportedCollections,
-                    summary.collectionsImportedBooks
-                )
-            )
-            .font(.caption)
-            if !summary.collectionsSkippedBookIDs.isEmpty {
-                Text(
-                    preferences.effectiveLocale.text(
-                        "%d book(s) were skipped because their files couldn't be found.", summary.collectionsSkippedBookIDs.count
-                    )
-                )
-                .font(.caption)
-                .foregroundStyle(.orange)
-            }
+        if outcome.imported.contains(.collections) {
+            add(locale.text(
+                "Collections: %d collection group(s), %d collection(s), %d book(s) imported.",
+                summary.collectionsImportedLibraries, summary.collectionsImportedCollections, summary.collectionsImportedBooks
+            ))
+            addSkipped(summary.collectionsSkippedBookIDs)
         }
-        if categories.hasBookmarks, policies.bookmarks != .ignore {
-            Text(
-                preferences.effectiveLocale.text(
-                    "Bookmarks: %d bookmark(s) across %d book(s) imported.",
-                    summary.bookmarksImportedEntries,
-                    summary.bookmarksImportedBooks
-                )
-            )
-            .font(.caption)
-            if !summary.bookmarksSkippedBookIDs.isEmpty {
-                Text(
-                    preferences.effectiveLocale.text(
-                        "%d book(s) were skipped because their files couldn't be found.", summary.bookmarksSkippedBookIDs.count
-                    )
-                )
-                .font(.caption)
-                .foregroundStyle(.orange)
-            }
+        if outcome.imported.contains(.bookmarks) {
+            add(locale.text(
+                "Bookmarks: %d bookmark(s) across %d book(s) imported.", summary.bookmarksImportedEntries, summary.bookmarksImportedBooks
+            ))
+            addSkipped(summary.bookmarksSkippedBookIDs)
         }
-        if categories.hasLayouts, policies.layouts != .ignore {
-            Text(
-                preferences.effectiveLocale.text("Page Layout Settings: %d book(s) imported.", summary.layoutsImportedBooks)
-            )
-            .font(.caption)
-            if !summary.layoutsSkippedBookIDs.isEmpty {
-                Text(
-                    preferences.effectiveLocale.text(
-                        "%d book(s) were skipped because their files couldn't be found.", summary.layoutsSkippedBookIDs.count
-                    )
-                )
-                .font(.caption)
-                .foregroundStyle(.orange)
-            }
+        if outcome.imported.contains(.layouts) {
+            add(locale.text("Page Layout Settings: %d book(s) imported.", summary.layoutsImportedBooks))
+            addSkipped(summary.layoutsSkippedBookIDs)
         }
-        // メタデータ関連の行は、ViewBuilderが1つのビュー本体で扱える子の数の上限
-        // (10個)を超えないよう、別のメソッドへ切り出してある。
-        metadataSummaryRows(outcome)
-        backupSummaryRows(outcome)
-    }
-
-    /// 2026-09-23 に足したカテゴリの結果(同じく子の数の上限のため別のメソッド)。
-    @ViewBuilder
-    private func backupSummaryRows(_ outcome: ImportOutcome) -> some View {
-        let summary = outcome.summary
-        let categories = FileCategories(outcome.file)
-        let policies = outcome.policies
-        let locale = preferences.effectiveLocale
-        if categories.hasReadingStates, policies.readingStates != .ignore {
-            Text(locale.text("Reading Positions: %d book(s) imported.", summary.readingStatesImportedBooks))
-                .font(.caption)
+        if outcome.imported.contains(.metadata) {
+            add(locale.text("Metadata: %d book(s) imported.", summary.metadataImportedBooks))
         }
-        if categories.hasSmartLibrary, policies.smartLibrary != .ignore {
-            Text(locale.text(
+        if summary.didImportMetadataRules { add(locale.text("Metadata rules were replaced with the ones in the file.")) }
+        if !summary.metadataRuleErrors.isEmpty {
+            add(locale.text(
+                "The metadata rules in the file could not be read, so they were not imported: %@",
+                summary.metadataRuleErrors.joined(separator: " / ")
+            ), .orange)
+        }
+        if outcome.imported.contains(.readingStates) {
+            add(locale.text("Reading Positions: %d book(s) imported.", summary.readingStatesImportedBooks))
+        }
+        if outcome.imported.contains(.smartLibrary) {
+            add(locale.text(
                 "Smart Library: %d smart collection(s), %d target folder(s) imported.",
-                summary.smartLibraryImportedShelves,
-                summary.smartLibraryImportedFolders
+                summary.smartLibraryImportedShelves, summary.smartLibraryImportedFolders
             ))
-                .font(.caption)
         }
-        if categories.hasFileBrowser, policies.fileBrowser != .ignore {
-            Text(locale.text(
+        if outcome.imported.contains(.fileBrowser) {
+            add(locale.text(
                 "File Browser: %d favorite location(s), %d auto rename rule(s) imported.",
-                summary.fileBrowserImportedLocations,
-                summary.fileBrowserImportedAutoRenameRules
+                summary.fileBrowserImportedLocations, summary.fileBrowserImportedAutoRenameRules
             ))
-                .font(.caption)
             // 対象フォルダの確認の印は持ち込まない(AutoRenameStore.importBackup)。黙って何も
             // 起きないと「壊れている」と見えるので、そのことを書いておく。
             if summary.fileBrowserImportedAutoRenameRules > 0 {
-                Text("Auto rename won't touch the imported folders until you confirm their contents again.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                add(locale.text("Auto rename won't touch the imported folders until you confirm their contents again."), .secondary)
             }
         }
-        if categories.hasSettings, policies.settings != .ignore {
-            Text(locale.text("Settings: %d setting(s) imported.", summary.importedSettingsCount))
-                .font(.caption)
+        if outcome.imported.contains(.settings) {
+            add(locale.text("Settings: %d setting(s) imported.", summary.importedSettingsCount))
             if summary.importedSecretFolderCount > 0 {
-                Text(locale.text("Secret Folders: %d folder(s) added.", summary.importedSecretFolderCount))
-                    .font(.caption)
+                add(locale.text("Secret Folders: %d folder(s) added.", summary.importedSecretFolderCount))
             }
             // メニューバーと表示言語は起動し直すまで切り替わらない(AppLanguage の型コメント)。
-            Text("The menu bar follows the imported display language from the next launch.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            add(locale.text("The menu bar follows the imported display language from the next launch."), .secondary)
         }
+        return lines
     }
 
     private func chooseFileButtonTapped() {
@@ -514,15 +308,11 @@ struct LibraryImportWindow: View {
             // ―― 高 2。Records.required)。
             let summary = await LibraryImportExportService.apply(
                 loadedFile, policies: appliedPolicies,
-                stores: LibraryImportExportService.Stores(
-                    bookmarks: bookmarkStore, layouts: layoutStore, metadata: metadataStore, metadataRules: metadataRulesStore,
-                    collections: collectionStore,
-                    records: Records.required(records), smartLibrary: smartLibraryStore,
-                    favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
-                    preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore
-                )
+                stores: stores
             )
-            outcome = ImportOutcome(summary: summary, file: loadedFile, policies: appliedPolicies)
+            outcome = ImportOutcome(summary: summary, imported: Set(LibraryImportExportService.Category.allCases.filter {
+                $0.isContained(in: loadedFile) && appliedPolicies[$0] ?? $0.defaultPolicy != .ignore
+            }))
             // 取り込んだ本のカバーはpendingのまま置いてある(applyCollections参照)。
             // ここで待ち行列へ入れておくと、ウェルカム画面を開いた時点で埋まり始める。
             collectionCoverExtractor.refill()

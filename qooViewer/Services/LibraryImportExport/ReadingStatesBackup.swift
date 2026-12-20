@@ -43,9 +43,7 @@ extension LibraryImportExportService {
         let located = await locateAll(hints.map(\.hint), identifies: true)
         for (pending, found) in zip(hints, located) {
             guard let identifier = found?.identifier else { continue }
-            entries[pending.index].inodeNumber = identifier.inodeNumber
-            entries[pending.index].volumeDeviceNumber = identifier.volumeDeviceNumber
-            entries[pending.index].volumeUUID = identifier.volumeUUID
+            entries[pending.index].fileNodeIdentifier = identifier
         }
         return entries.sorted { $0.bookID < $1.bookID }
     }

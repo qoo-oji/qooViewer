@@ -120,9 +120,7 @@ struct BulkRenameBookmarksSheet: View {
         guard let cached = await diskCaches.pageLists.pageList(forBookID: bookID),
               !cached.pages.isEmpty else { return nil }
         let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-        let excludedKeys = Set(
-            layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-        )
+        let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
         // キャッシュのEntryはpageOrderSourceを持たないため、bookID(パス)の拡張子から判定する
         // (BookExportViewModel.resolveDefaultCoverNameと同じ)。
         let pageOrderSource: PageOrderSource =

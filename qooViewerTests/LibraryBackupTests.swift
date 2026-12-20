@@ -167,7 +167,7 @@ struct LibraryBackupTests {
 
         // 同じ Mac へよく使う項目だけを上書きで取り込み直しても(設定は取り込まない)、手元の項目の id は変わらない。
         var policies = LibraryImportExportService.ImportPolicies.all(.ignore)
-        policies.fileBrowser = .overwrite
+        policies[.fileBrowser] = .overwrite
         _ = await source.apply(file, policies: policies)
         #expect(source.favoriteLocations.item(idString: source.preferences.fileBrowserStartupFavoriteID)?.path == chosen.path)
     }

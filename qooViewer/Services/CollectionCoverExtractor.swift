@@ -705,9 +705,7 @@ final class CollectionCoverExtractor: ObservableObject {
         }
         if signature.shelfCoverPageKey == nil, signature.shelfCoverImageFileName == nil {
             signature.pageOrderOverride = settings?.pageOrderOverride
-            signature.excludedKeys = Set(
-                layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-            )
+            signature.excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
         }
         return signature
     }

@@ -204,7 +204,7 @@ final class InMemoryLibrary {
     /// 検査される**ので、メインアクターに分離された型の静的プロパティは書けない
     /// (`ExportHarness` に同じ落とし穴の記録がある)。
     func buildExportFile(
-        _ selection: LibraryImportExportService.ExportSelection
+        _ selection: Set<LibraryImportExportService.Category>
     ) async -> (QooLibraryExportFile, LibraryImportExportService.ExportResult) {
         await LibraryImportExportService.buildExportFile(
             selection: selection,
@@ -230,26 +230,17 @@ final class InMemoryLibrary {
     }
 }
 
-extension LibraryImportExportService.ExportSelection {
+extension Set<LibraryImportExportService.Category> {
     /// すべてのカテゴリを書き出す選択。
-    static let everything = Self(
-        includeBookmarks: true, includeLayouts: true,
-        includeMetadata: true, includeMetadataRules: true, includeCollections: true,
-        includeReadingStates: true, includeSmartLibrary: true, includeFileBrowser: true,
-        includeSettings: true
-    )
+    static let everything = Self(LibraryImportExportService.Category.allCases)
 }
 
-extension LibraryImportExportService.ImportPolicies {
+extension [LibraryImportExportService.Category: LibraryImportExportService.ImportPolicy] {
     /// すべてのカテゴリを同じ方針で取り込む(規則は overwrite / ignore の 2 択なので、
     /// merge を渡した場合はそのまま渡す ―― 規則の取り込みは方針の値を見ずに
     /// 丸ごと差し替えるため、ignore 以外は同じ意味になる)。
     static func all(_ policy: LibraryImportExportService.ImportPolicy) -> Self {
-        Self(
-            bookmarks: policy, layouts: policy, metadata: policy,
-            metadataRules: policy, collections: policy, readingStates: policy,
-            smartLibrary: policy, fileBrowser: policy, settings: policy
-        )
+        Self(uniqueKeysWithValues: LibraryImportExportService.Category.allCases.map { ($0, policy) })
     }
 }
 

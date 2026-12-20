@@ -125,9 +125,9 @@ struct SecretFolderTests {
         defer { destination.close() }
         destination.secretFolders.add(URL(fileURLWithPath: "/架空/手元", isDirectory: true))
         // 環境設定のカテゴリを読まないなら足さない。
-        await destination.apply(file, policies: LibraryImportExportService.ImportPolicies())
+        await destination.apply(file, policies: [:])
         #expect(destination.secretFolders.folders == ["/架空/手元"])
-        let summary = await destination.apply(file, policies: LibraryImportExportService.ImportPolicies(settings: .overwrite))
+        let summary = await destination.apply(file, policies: [.settings: .overwrite])
         #expect(summary.importedSecretFolderCount == 1)
         #expect(destination.secretFolders.folders == ["/架空/手元", "/架空/秘密"])
     }

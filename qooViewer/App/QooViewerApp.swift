@@ -855,12 +855,12 @@ struct QooViewerApp: App {
         // 同じく、bookmarkStore/layoutStoreなどは行の窓口を共有する、
         // アプリ全体で1つだけのインスタンスをそのまま渡す。
         toolWindow(locale.text("Export Saved Data"), id: "libraryExport") {
-            LibraryExportWindow()
+            LibraryExportWindow(stores: stores.savedData)
         }
         .windowResizability(.contentSize)
 
         toolWindow(locale.text("Import Saved Data"), id: "libraryImport") {
-            LibraryImportWindow()
+            LibraryImportWindow(stores: stores.savedData)
         }
         .windowResizability(.contentSize)
 

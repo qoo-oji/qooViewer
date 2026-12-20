@@ -894,3 +894,15 @@ final class MenuBarMenuRefresher: ObservableObject {
         }
     }
 }
+
+extension AppStores {
+    /// 保存データの書き出し・読み込みが触る持ち主。
+    var savedData: LibraryImportExportService.Stores {
+        LibraryImportExportService.Stores(
+            bookmarks: bookmarkStore, layouts: layoutStore, metadata: metadataStore, metadataRules: metadataRulesStore,
+            collections: collectionStore, records: records, smartLibrary: smartLibraryStore,
+            favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
+            preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore
+        )
+    }
+}

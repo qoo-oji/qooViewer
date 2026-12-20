@@ -967,7 +967,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         let bookID = bookID
         bookmarkStore.renumberBookmarks(forBookID: bookID, currentOrderedKeys: currentOrderedKeys) {
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-            let excludedKeys = Set(layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey))
+            let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
             return EffectivePageOrder.legacyOrderedPageKeys(
                 for: book, pageOrderOverride: settings?.pageOrderOverride, excludedKeys: excludedKeys
             )
