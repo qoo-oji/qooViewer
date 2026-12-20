@@ -101,11 +101,7 @@ nonisolated enum EpubStructureResolver {
     /// - Parameter maxPages: 見つけたページがこの数に達したら、spine の残りを見ない(ファイルブラウザの絵は先頭の 1 ページだけが要る。
     ///   ページごとに XHTML を読むので、数百ページの EPUB で全部を読むと一覧の絵 1 枚に数百回の伸長が要った ―― 2026-09-14 の監査)。
     static func resolve(reader: ArchiveReading, maxPages: Int? = nil) throws -> EpubStructure {
-        let opfPath = try resolveOPFPath(reader: reader)
-        let opfData = try markupData(reader: reader, at: opfPath)
-        let packageDocument = try parsePackageDocument(data: opfData)
-
-        let opfDirectory = directory(of: opfPath)
+        let (packageDocument, opfDirectory) = try packageDocument(reader: reader)
         let allPaths = ExistingPaths(try reader.listFilePaths())
 
         // 同じ文書を指す itemref が何度出ても、XHTML を読み直さない(2026-10-25 のハング・クラッシュの監査 #16。8MB の OPF に
@@ -165,12 +161,16 @@ nonisolated enum EpubStructureResolver {
 
     // MARK: - package document (OPF)
 
-    private static func parsePackageDocument(data: Data) throws -> PackageDocumentParserDelegate {
+    /// パッケージ文書と、その置き場所(中の相対パスの起点)。
+    private static func packageDocument(
+        reader: ArchiveReading
+    ) throws -> (document: PackageDocumentParserDelegate, directory: String) {
+        let opfPath = try resolveOPFPath(reader: reader)
         let delegate = PackageDocumentParserDelegate()
-        guard delegate.parse(data), !delegate.spineItemRefs.isEmpty else {
+        guard delegate.parse(try markupData(reader: reader, at: opfPath)), !delegate.spineItemRefs.isEmpty else {
             throw EpubStructureError.packageDocumentNotReadable
         }
-        return delegate
+        return (delegate, directory(of: opfPath))
     }
 
     // MARK: - 各spine項目 → 実際の画像パスの解決
@@ -362,10 +362,7 @@ nonisolated enum EpubStructureResolver {
     /// パッケージ文書(OPF)を読めなかったら nil を返す(2026-09-26)。空の値は「書誌情報が
     /// 無い」、nil は「確かめられなかった」 ―― ViewerViewModel は前者だけを覚えて次から読まない(BookPageListCache.Entry.sourceProbe)。
     static func resolveMetadataIfReadable(reader: ArchiveReading) -> SourceBookMetadata? {
-        guard let opfPath = try? resolveOPFPath(reader: reader),
-              let opfData = try? markupData(reader: reader, at: opfPath),
-              let packageDocument = try? parsePackageDocument(data: opfData)
-        else { return nil }
+        guard let packageDocument = try? packageDocument(reader: reader).document else { return nil }
 
         var metadata = SourceBookMetadata()
         metadata.title = packageDocument.dcTitle ?? ""
@@ -456,15 +453,11 @@ nonisolated enum EpubStructureResolver {
     /// 項目が無い・壊れている(同じファイルなら何度読んでも同じ)は空の配列、パッケージ文書・一覧・nav 文書を**読めなかった**
     /// ときは nil(「目次が無い本」と覚えない。`resolveMetadataIfReadable` と同じ)。
     static func resolveTableOfContentsIfReadable(reader: ArchiveReading, structure: EpubStructure) -> [EpubTOCEntry]? {
-        guard let opfPath = try? resolveOPFPath(reader: reader),
-              let opfData = try? markupData(reader: reader, at: opfPath),
-              let packageDocument = try? parsePackageDocument(data: opfData)
-        else { return nil }
+        guard let (packageDocument, opfDirectory) = try? packageDocument(reader: reader) else { return nil }
 
         guard let navItem = packageDocument.manifestItems.values.first(where: { $0.properties.contains("nav") })
         else { return [] }
 
-        let opfDirectory = directory(of: opfPath)
         guard let listedPaths = try? reader.listFilePaths() else { return nil }
         let allPaths = ExistingPaths(listedPaths)
         let candidateNavPath = resolvedPath(base: opfDirectory, relative: navItem.href)
@@ -689,6 +682,7 @@ private nonisolated final class PackageDocumentParserDelegate: XMLElementReader 
                 spineItemRefs.append(SpineItemRef(idref: idref, properties: properties))
             }
         case "meta":
+            currentCapture = nil
             if let property = attributeDict["property"] {
                 // EPUB3形式。値は要素のテキストとして書かれるため、終了タグまで蓄積する。
                 let refines = attributeDict["refines"].map { $0.hasPrefix("#") ? String($0.dropFirst()) : $0 }
@@ -698,9 +692,6 @@ private nonisolated final class PackageDocumentParserDelegate: XMLElementReader 
                 // 同じnameが複数あった場合は最初の1件を採用する(EPUB2のmetaに重複の規定は無く、
                 // 実ファイルでも先頭が主たる値である場合が多いため)。
                 if metaByName[name] == nil { metaByName[name] = content }
-                currentCapture = nil
-            } else {
-                currentCapture = nil
             }
         case "title":
             // dc:title。複数ある(主題名と副題など)場合は最初の1件だけを使う。

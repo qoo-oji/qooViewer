@@ -1195,9 +1195,7 @@ final class MetadataWorkspace {
     private func searchChanged() {
         pendingSearch?.cancel()
         guard !searchText.isEmpty else { return applyFilters() }
-        pendingSearch = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
+        pendingSearch = Task.after(.milliseconds(150)) { [weak self] in
             self?.applyFilters()
         }
     }

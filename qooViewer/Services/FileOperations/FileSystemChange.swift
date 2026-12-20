@@ -293,8 +293,7 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
         isScheduled = true
         lock.unlock()
         guard schedules else { return }
-        Task { @MainActor in
-            try? await Task.sleep(for: Self.coalescingInterval)
+        Task.after(Self.coalescingInterval) {
             self.flush()
         }
     }

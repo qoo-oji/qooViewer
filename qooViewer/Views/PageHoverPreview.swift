@@ -24,9 +24,8 @@ final class DelayedHover {
             isPresented = false
             return
         }
-        task = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: delayNanoseconds)
-            guard !Task.isCancelled, canPresent() else { return }
+        task = Task.after(.nanoseconds(Int64(delayNanoseconds))) { [weak self] in
+            guard canPresent() else { return }
             self?.isPresented = true
         }
     }

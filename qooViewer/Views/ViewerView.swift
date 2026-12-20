@@ -241,9 +241,7 @@ struct ViewerView: View {
         // 読み捨てるため、一定時間経ってから有効にする(詳細はisClickZoneArmedのコメント参照)。
         isClickZoneArmed = false
         clickZoneArmTask?.cancel()
-        clickZoneArmTask = Task {
-            try? await Task.sleep(nanoseconds: UInt64(clickZoneArmDelay * 1_000_000_000))
-            guard !Task.isCancelled else { return }
+        clickZoneArmTask = Task.after(.seconds(clickZoneArmDelay)) {
             isClickZoneArmed = true
         }
         // 以下でappStateへ書き込むより前に、まず自分自身のトークンを登録する

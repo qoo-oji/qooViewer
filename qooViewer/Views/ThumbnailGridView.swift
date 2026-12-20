@@ -300,7 +300,7 @@ struct ThumbnailGridView: View {
             }
             // 矢印キーで表示中のページが動いたら、そのページの行を中央に保つ(2026-09-27、監査 32 ―― ViewerView のキーのモニタが動かす。
             // 2026-11-29 から、見えていても中央へ。届く所に収めるので、先頭・末尾の近くでは動かない。reveal(index:columns:))。
-            .onChange(of: viewModel.currentIndex) { _, index in reveal(index: index, columns: count) }
+            .onChange(of: viewModel.currentIndex) { reveal(columns: count) }
             // パネルの背景の濃さと重ね色は環境設定「外観」に従う(ユーザー要望)。
             // 既定値では従来の .background(.regularMaterial, in:) と同じ描画になる。
             .panelSurfaceBackground(
@@ -342,21 +342,24 @@ struct ThumbnailGridView: View {
         return rows > 0 && measured > spacing ? measured : Self.gridRowHeight(from: appearance)
     }
 
+    /// 今のページの行の、並んだ中身の中での上端・下端と、行の間隔。
+    private func currentRow(bounds: ScrollViewBounds, columns: Int) -> (top: CGFloat, bottom: CGFloat, pitch: CGFloat) {
+        let pitch = rowPitch(bounds: bounds, columns: columns)
+        let top = Self.contentPadding + CGFloat(viewModel.currentIndex / max(1, columns)) * pitch
+        return (top, top + pitch - CGFloat(appearance.thumbnailGridVerticalSpacing), pitch)
+    }
+
     /// 開いた直後に、今のページの行を見せる(2026-11-29)。**見えていればそのまま、見えていなければ縦の中央へ**(端の行は届く所まで。
     /// ファイルブラウザ・サイドパネルの移動と同じ決まり)。中身がその行まで並ぶ高さになるのを待ってから動かす(LazyVGrid の高さは
     /// 作った直後は決まっていない)。待ちきれなければ届く所まで動かして見せる(隠したままにしない)。
     private func revealInitially(columns: Int, attempt: Int = 0) {
         // 試し直しが待っている間の別の入口(onAppear と裏の NSScrollView が見つかったとき)は、その試し直しに任せる。
         guard !didInitialReveal, attempt > 0 || !isInitialRevealScheduled else { return }
-        let index = viewModel.currentIndex
         guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else {
             retryInitialReveal(columns: columns, attempt: attempt)
             return
         }
-        let pitch = rowPitch(bounds: bounds, columns: columns)
-        let rowHeight = pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)
-        let top = Self.contentPadding + CGFloat(index / max(1, columns)) * pitch
-        let bottom = top + rowHeight
+        let (top, bottom, pitch) = currentRow(bounds: bounds, columns: columns)
         // 今のページの行を縦の中央に(届く所まで ―― 先頭の近くでは動かない。開いている間のページ送りと同じ。2026-11-29、利用者の指示)。
         let centered = min(max(0, (top + bottom) / 2 - bounds.visibleSize.height / 2), bounds.maxY)
         // 見せてよい: 行が並んでいて、見えきっていて、中央(届く所)から半行以内。中身の高さの見積もりが伸びるたびに中央の位置も少し
@@ -389,7 +392,7 @@ struct ThumbnailGridView: View {
     private func retryInitialReveal(columns: Int, attempt: Int) {
         guard attempt < 20 else {
             // 待ちきれなかった: 今の寸法で届く所まで動かしてから見せる(何もせずに見せると、今のページが画面の外のまま)。
-            revealWithCurrentLayout(columns: columns)
+            reveal(columns: columns)
             didInitialReveal = true
             return
         }
@@ -400,24 +403,13 @@ struct ThumbnailGridView: View {
         }
     }
 
-    /// 今の寸法のまま、今のページの行を中央へ寄せた位置(届く所まで)へ動かす(`retryInitialReveal` が待ちきれなかったとき)。
-    private func revealWithCurrentLayout(columns: Int) {
-        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else { return }
-        let pitch = rowPitch(bounds: bounds, columns: columns)
-        let top = Self.contentPadding + CGFloat(viewModel.currentIndex / max(1, columns)) * pitch
-        let target = top + (pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)) / 2 - bounds.visibleSize.height / 2
-        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
-    }
-
     /// 開いている間にページが動いたら(矢印キー)、今のページの行を**縦の中央に保つ**(届く所まで。2026-11-29、利用者の指示 ―― 以前は
     /// 外れたら最小限で、送り続けると今のページが下端に張り付いた。実機: 0.85 の位置で止まった)。先頭の近くでは中央まで寄せられない
     /// ので動かない。
-    private func reveal(index: Int, columns: Int) {
-        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView) else { return }
-        let pitch = rowPitch(bounds: bounds, columns: columns)
-        let rowHeight = pitch - CGFloat(appearance.thumbnailGridVerticalSpacing)
-        let top = Self.contentPadding + CGFloat(index / max(1, columns)) * pitch
-        let target = min(max(0, top + rowHeight / 2 - bounds.visibleSize.height / 2), bounds.maxY)
+    private func reveal(columns: Int) {
+        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else { return }
+        let (top, bottom, _) = currentRow(bounds: bounds, columns: columns)
+        let target = min(max(0, (top + bottom) / 2 - bounds.visibleSize.height / 2), bounds.maxY)
         guard abs(target - bounds.position.y) > 0.5 else { return }
         bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
     }

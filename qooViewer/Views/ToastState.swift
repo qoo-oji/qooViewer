@@ -16,9 +16,7 @@ final class ToastState {
     func show(_ message: String) {
         dismissTask?.cancel()
         self.message = message
-        dismissTask = Task { [weak self] in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
+        dismissTask = Task.after(ToastDuration.duration(for: message)) { [weak self] in
             self?.message = nil
         }
     }

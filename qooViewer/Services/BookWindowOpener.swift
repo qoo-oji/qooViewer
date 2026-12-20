@@ -351,8 +351,7 @@ enum BookWindowOpener {
     private static func retryPassThroughPendingWhenExpired(
         source: AppState, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction
     ) {
-        Task { @MainActor [weak source] in
-            try? await Task.sleep(for: .seconds(BookOpening.passThroughPendingLimit + 0.1))
+        Task.after(.seconds(BookOpening.passThroughPendingLimit + 0.1)) { [weak source] in
             guard let source, source.hostWindow != nil,
                   let pending = source.opening.takeExpiredPassThroughPending() else { return }
             guard shouldOpenSecretBookPrivately(pending, opensPrivately: source.isPrivateWindow) else {
@@ -535,8 +534,7 @@ enum BookWindowOpener {
         // 確認された)、その調整による移動をユーザー操作と誤認して「復元した値」を
         // 「SwiftUIが調整し直した値」で即座に上書き保存してしまう不具合があった。
         // 少し待ってSwiftUI側の調整が収まってから登録する。
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+        Task.after(.milliseconds(300)) {
             // この待ち時間の間にウインドウが閉じられていた場合、上の後始末は
             // 既に済んでしまっている。ここで登録すると解除される機会が二度と
             // 訪れないため、何もせずに終える。

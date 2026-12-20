@@ -376,8 +376,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
     /// まだ書き込みが止まっていないファイルを、少し待ってからもう一度見る。
     private func scheduleRecheck() {
         guard recheckTask == nil else { return }
-        recheckTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(CollectionAutoFolderScan.recheckDelay))
+        recheckTask = Task.after(.seconds(CollectionAutoFolderScan.recheckDelay)) { [weak self] in
             guard let self, !Task.isCancelled else { return }
             self.recheckTask = nil
             self.recheckPendingFiles()

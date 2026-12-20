@@ -48,16 +48,16 @@ final class BookContentsBrowserState: ObservableObject {
 
     weak var preferences: AppPreferences?
 
-    private var currentLevel: BookEntryLevel
-    private var currentLocator: ArchiveLocator?
+    /// 一覧の 1 つの階層と、それが書庫の中ならその座標。
+    private typealias Place = (level: BookEntryLevel, locator: ArchiveLocator?)
+    private var current: Place
     /// いま出ている一覧(下段。弱参照)。階層を離れるときにスクロール位置を聞く(`SidePanelBrowserState.listScrollReporter` と同じ)。
     weak var listScrollReporter: PanelListScrollReporting?
     /// 戻る/進むの履歴の 1 件。階層と、そこを離れたときの一覧の位置(2026-11-29、利用者の要望 ―― 上段・ファイルブラウザと
     /// 同じ決まり。以前は階層だけを積み、戻ると一覧が先頭から見えていた ―― 実機で測った)。ページ送りで辿り直した道筋
     /// (`applyResolvedLevel`)は位置を持たない。
     private struct HistoryEntry {
-        let level: BookEntryLevel
-        let locator: ArchiveLocator?
+        let place: Place
         var scrollOffset: CGFloat?
     }
 
@@ -73,7 +73,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 今の階層を、履歴に積む 1 件にする(位置は、一覧が今の階層を出し終えていて、その行数を測っているときだけ)。
     private func currentHistoryEntry() -> HistoryEntry {
         let offset = isListingPending ? nil : listScrollReporter?.scrollOffset(showingRowCount: entries.count)
-        return HistoryEntry(level: currentLevel, locator: currentLocator, scrollOffset: offset)
+        return HistoryEntry(place: current, scrollOffset: offset)
     }
 
     /// 移動の後の位置の頼みが残っているか(画面が、一覧を測り終えるのを待っている間)。
@@ -86,13 +86,12 @@ final class BookContentsBrowserState: ObservableObject {
         self.arrivalOffset = nil
         return reachable
     }
-    /// 本自身のルート階層(init時点のcurrentLevel/currentLocatorと同じ値。以後変更しない)。
+    /// 本自身のルート階層(init時点のcurrentと同じ値。以後変更しない)。
     /// revealCurrentPage(sortKeys:)が、現在どこにいるかに関わらず常に本の最初から
     /// たどり直せるようにするために保持する。
     /// varなのは、releaseResources()でここが握っている書庫のファイルハンドルも
     /// その場で手放すため(以後この状態オブジェクトは使われない)。
-    private var rootLevel: BookEntryLevel
-    private let rootLocator: ArchiveLocator?
+    private var root: Place
     /// 入れ子の書庫を開く係。**この状態オブジェクト専用のインスタンス**で、ビューア側
     /// (PageLoader)のものとは共有しない(NestedArchiveResolverの型コメント参照 ――
     /// スレッド安全性を持たせない代わりに、所有者ごとに1つ持つ約束にしてある)。
@@ -181,7 +180,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 今どこにいるか分かるようボタンの下にファイル名を表示したい。
     var currentLocationName: String? {
         guard !isAtRootLevel else { return nil }
-        return Self.displayName(for: currentLevel)
+        return Self.displayName(for: current.level)
     }
 
     private static func displayName(for level: BookEntryLevel) -> String? {
@@ -202,20 +201,17 @@ final class BookContentsBrowserState: ObservableObject {
             if !prefix.isEmpty {
                 // 仮想フォルダの中 ― prefixは"chapter1/nested/"のように末尾"/"付きなので、
                 // 末尾のスラッシュを除いた最後の要素がそのままフォルダ名。
-                let trimmed = prefix.hasSuffix("/") ? String(prefix.dropLast()) : prefix
-                if let slash = trimmed.range(of: "/", options: .backwards) {
-                    return String(trimmed[trimmed.index(after: slash.lowerBound)...])
-                }
-                return trimmed
+                return lastComponent(prefix.hasSuffix("/") ? String(prefix.dropLast()) : prefix)
             }
             // prefixが空 ― ネストした書庫そのものの直下。ファイル名はmatchKeyPrefix
             // (踏み込んだ書庫エントリのパスの積み重ね)の末尾の要素から取る。
-            guard let matchKeyPrefix else { return nil }
-            if let slash = matchKeyPrefix.range(of: "/", options: .backwards) {
-                return String(matchKeyPrefix[matchKeyPrefix.index(after: slash.lowerBound)...])
-            }
-            return matchKeyPrefix
+            return matchKeyPrefix.map(lastComponent)
         }
+    }
+
+    private static func lastComponent(_ path: String) -> String {
+        guard let slash = path.range(of: "/", options: .backwards) else { return path }
+        return String(path[slash.upperBound...])
     }
 
     /// 本がフォルダ、対応アーカイブ形式(zip/cbz/rar/cbr/7z/cb7)、直接渡された画像ファイル、StackNest の本
@@ -233,24 +229,24 @@ final class BookContentsBrowserState: ObservableObject {
     }
 
     /// ファイルに触らずに最上位が決まる本(画像ファイルの本・StackNest の本)の最上位。それ以外は nil。メインで呼んでよい。
-    private static func rootWithoutFiles(of book: MangaBook) -> PreparedRoot? {
+    private static func rootWithoutFiles(of book: MangaBook) -> Place? {
         // 直接渡された画像ファイルの本(ユーザー要望)。sourceURLは先頭1ページの画像でしかなく
         // フォルダでも書庫でもないため、以下のsourceURLを見る判定には掛けられない。
         // 辿るべき中身の階層が無いので、渡された画像そのものを平坦な1階層として見せる。
         if book.origin == .imageFiles {
-            return .imageFiles(book.pages.compactMap { page in
+            return (.imageFileList(book.pages.compactMap { page in
                 guard case .file(let url) = page.source else { return nil }
                 return url
-            })
+            }), nil)
         }
         // StackNest の本(2026-10-18、利用者の指示「本の中身ブラウザは出す」): 参照ファイルは書庫ではなく、ページは StackNest から
         // 1 枚ずつ取り寄せるので、書庫として開いて一覧を取らない(開けば manifest の問い合わせが増え、同期の読み手で待つことになる)。
         // 本のページ(名前は StackNest の番号)をそのまま平坦な 1 階層として見せる。行の鍵はページの sortKey(押すとそのページへ)。
         // ファイルに触らないので、メインで作ってよい。
         if book.isStackNestReference {
-            return .pages(fileName: book.title, book.pages.map {
+            return (.documentPages(fileName: book.title, pages: book.pages.map {
                 BookDocumentPage(displayName: $0.displayName, matchKey: $0.sortKey)
-            })
+            }), nil)
         }
         return nil
     }
@@ -266,44 +262,30 @@ final class BookContentsBrowserState: ObservableObject {
         if let root = rootWithoutFiles(of: book) { return BookContentsBrowserState(book: book, root: root) }
         // FileSystem で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
         let prepared = await FileSystem.run { access in
-            prepareRoot(of: book, access: access).map(PreparedRootHandoff.init)
+            prepareRoot(of: book, access: access).map(ReaderHandoff.init)
         }
         guard let prepared else { return nil }
-        return BookContentsBrowserState(book: book, root: prepared.root)
+        return BookContentsBrowserState(book: book, root: prepared.value)
     }
 
     /// 本の最上位の階層(フォルダ・書庫)。書庫なら開いて一覧まで取る。どちらでもなければ nil。
-    private nonisolated static func prepareRoot(of book: MangaBook, access: borrowing FileAccess) -> PreparedRoot? {
+    private nonisolated static func prepareRoot(of book: MangaBook, access: borrowing FileAccess) -> Place? {
         let url = book.sourceURL
         guard let info = try? access.info(url, followingLinks: true, [.kind]).get() else { return nil }
-        if info.kind == .folder { return .folder(url) }
+        if info.kind == .folder { return (.folder(url), nil) }
         guard isArchiveFile(url.lastPathComponent),
               let archive = try? NestedArchiveResolver.openRootArchive(at: url),
               let allPaths = try? archive.reader.listFilePaths()
         else { return nil }
-        return .archive(url, archive, allPaths)
+        // matchKeyPrefix: nil ― 本自身のルート書庫そのものなので、BookLoader.loadArchiveの
+        // sortKeyPrefix: nilと同じ(sortKey/matchKeyはエントリのパスそのもの)。
+        return (.archive(archive: archive, allPaths: allPaths, prefix: "", matchKeyPrefix: nil), ArchiveLocator(rootURL: url))
     }
 
-    private init(book: MangaBook, root: PreparedRoot) {
+    private init(book: MangaBook, root: Place) {
         bookPageKeys = Set(book.pages.map(\.sortKey))
-        switch root {
-        case .imageFiles(let urls):
-            currentLevel = .imageFileList(urls)
-            currentLocator = nil
-        case .pages(let fileName, let pages):
-            currentLevel = .documentPages(fileName: fileName, pages: pages)
-            currentLocator = nil
-        case .folder(let url):
-            currentLevel = .folder(url)
-            currentLocator = nil
-        case .archive(let url, let archive, let allPaths):
-            // matchKeyPrefix: nil ― 本自身のルート書庫そのものなので、BookLoader.loadArchiveの
-            // sortKeyPrefix: nilと同じ(sortKey/matchKeyはエントリのパスそのもの)。
-            currentLevel = .archive(archive: archive, allPaths: allPaths, prefix: "", matchKeyPrefix: nil)
-            currentLocator = ArchiveLocator(rootURL: url)
-        }
-        rootLevel = currentLevel
-        rootLocator = currentLocator
+        current = root
+        self.root = root
         memoryRegistration.activate(in: MemoryUsageRegistry.forCurrentProcess, role: .bookContents) { [weak self] in
             await MainActor.run { [weak self] in self?.memoryUsageItems() ?? [] }
         }
@@ -321,9 +303,8 @@ final class BookContentsBrowserState: ObservableObject {
         backStack.removeAll()
         forwardStack.removeAll()
         arrivalOffset = nil
-        currentLevel = .imageFileList([])
-        rootLevel = .imageFileList([])
-        currentLocator = nil
+        current = (.imageFileList([]), nil)
+        root = current
         entries = []
         // 裏の一覧・階層探しの結果は、戻ってきても当てない。
         listingGeneration &+= 1
@@ -338,7 +319,8 @@ final class BookContentsBrowserState: ObservableObject {
         memoryRegistration.end()
         // 裏で reader を使う仕事が走っていれば、解決役はそれが終わってから手放す(`finishReaderWork`。型コメント)。
         if readerWorkTask == nil { resolver.purgeAll() }
-        removeIndependentTemporaryFiles()
+        // 渡していない一時ファイルを手放す(窓口が FileSystem の上で消す)。
+        temporaryFiles.removeAll()
     }
 
     /// 裏で reader を使う仕事が終わった(`readerWorkTask` の後始末)。`releaseResources` が待つ間に呼ばれていたら、解決役を手放して
@@ -348,15 +330,6 @@ final class BookContentsBrowserState: ObservableObject {
         guard isReleased else { return false }
         resolver.purgeAll()
         return true
-    }
-
-    deinit {
-        // 持っている一時ファイル(`temporaryFiles`)は、この値と一緒に手放され、窓口が消す(FileSystem の上で)。
-    }
-
-    /// 渡していない一時ファイルを手放す(窓口が FileSystem の上で消す)。
-    private func removeIndependentTemporaryFiles() {
-        temporaryFiles.removeAll()
     }
 
     /// 今開いている本の実際のページ順(sortKey → 読書順の位置)。一覧の並びはこれに従う
@@ -408,7 +381,7 @@ final class BookContentsBrowserState: ObservableObject {
         for generation: Int
     ) -> (source: BookInternalBrowsing.ListingSource, pageOrder: [String: Int])? {
         guard listingGeneration == generation else { return nil }
-        return (BookInternalBrowsing.listingSource(for: currentLevel), pageOrder)
+        return (BookInternalBrowsing.listingSource(for: current.level), pageOrder)
     }
 
     private func finishListing(_ result: Result<[BookInternalBrowsing.Entry], Error>, generation: Int) {
@@ -479,21 +452,19 @@ final class BookContentsBrowserState: ObservableObject {
         // 開くと食い違うので、押しても何もしない(ローカルの本ならほんの一瞬)。
         guard !isListingPending else { return }
         // 開くのは裏で(型コメント)。reader は箱で渡し、終わるまでメインは触らない。
-        let input = ReaderHandoff(value: (target: target, level: currentLevel, locator: currentLocator, resolver: resolver))
+        let input = ReaderHandoff(value: (target: target, place: current, resolver: resolver))
         let serial = historyMoveSerial
         readerWorkTask = Task { [weak self] in
             let output = await FileSystem.run { _ in
                 ReaderHandoff(value: Result {
-                    try Self.openContainer(
-                        input.value.target, from: input.value.level, locator: input.value.locator, resolver: input.value.resolver
-                    )
+                    try Self.openContainer(input.value.target, from: input.value.place, resolver: input.value.resolver)
                 })
             }
             self?.finishNavigate(output.value, historyMoveSerial: serial)
         }
     }
 
-    private func finishNavigate(_ result: Result<(BookEntryLevel, ArchiveLocator?)?, Error>, historyMoveSerial serial: Int) {
+    private func finishNavigate(_ result: Result<Place?, Error>, historyMoveSerial serial: Int) {
         guard !finishReaderWork() else { return }
         // 待つ間に戻る・進むで階層を離れていたら、離れた階層の子へは入らない(踏み込みを取りやめたのと同じ)。
         guard serial == historyMoveSerial else {
@@ -507,8 +478,7 @@ final class BookContentsBrowserState: ObservableObject {
             // 踏み込んだ先は先頭から(以前は前の一覧の位置のまま見せていた)。
             arrivalOffset = 0
             arrivalKeepsCentered = false
-            currentLevel = next.0
-            currentLocator = next.1
+            current = next
             awaitsSteppedInListing = true
             reload()
             return
@@ -531,9 +501,9 @@ final class BookContentsBrowserState: ObservableObject {
     /// その挙動を保つ)。
     /// **裏で呼ぶ**(reader を使う。型コメント)ので nonisolated。解決役は呼ぶ側の 1 つを渡す。
     private nonisolated static func openContainer(
-        _ target: BookInternalBrowsing.NavigateTarget, from level: BookEntryLevel, locator: ArchiveLocator?,
-        resolver: NestedArchiveResolver
-    ) throws -> (BookEntryLevel, ArchiveLocator?)? {
+        _ target: BookInternalBrowsing.NavigateTarget, from place: Place, resolver: NestedArchiveResolver
+    ) throws -> Place? {
+        let (level, locator) = place
         // .imageFileListの階層はコンテナを1件も含まない(navigateTargetが常にnil)ため、
         // ここへ辿り着くことはない。
         switch target {
@@ -543,16 +513,11 @@ final class BookContentsBrowserState: ObservableObject {
             // フォルダの本の中のPDF/EPUB。matchKeyPrefixは、BookLoader.collectPages(inFolder:)が
             // そのファイルへ渡すsortKeyPrefix(= fileURL.path)と全く同じ。
             // locatorは「新しい本として開く」の対象(resolveImageClick参照)。そのファイル自身。
-            return (
-                try documentLevel(fileName: url.lastPathComponent, matchKeyPrefix: url.path) {
-                    // ディスク上に実在するので取り出しは要らない(フォルダの中の書庫と同じ)。
-                    if isPDFFile(url.lastPathComponent) {
-                        return .pdf(openPDFDocument(at: url), .file(url))
-                    }
-                    return .epub(try EpubStructureResolver.resolve(reader: try makeArchiveReader(for: url)))
-                },
-                ArchiveLocator(rootURL: url)
-            )
+            // ディスク上に実在するので取り出しは要らない(フォルダの中の書庫と同じ)。
+            let names = isPDFFile(url.lastPathComponent)
+                ? pageNames(of: openPDFDocument(at: url), in: .file(url))
+                : pageNames(of: try EpubStructureResolver.resolve(reader: try makeArchiveReader(for: url)))
+            return (documentLevel(fileName: url.lastPathComponent, matchKeyPrefix: url.path, pageNames: names), ArchiveLocator(rootURL: url))
         case .documentEntry(let entryPath):
             guard case .archive(let parentArchive, _, _, let parentMatchKeyPrefix) = level,
                   let locator
@@ -562,20 +527,16 @@ final class BookContentsBrowserState: ObservableObject {
             let name = (entryPath as NSString).lastPathComponent
             let matchKeyPrefix = parentMatchKeyPrefix.map { "\($0)/\(entryPath)" } ?? entryPath
             let nested = locator.appending(entryPath)
-            return (
-                try documentLevel(fileName: name, matchKeyPrefix: matchKeyPrefix) {
-                    if isPDFFile(name) {
-                        return .pdf(
-                            BookLoader.pdfDocument(atEntry: entryPath, in: parentArchive.reader),
-                            .entry(locator: locator, entryPath: entryPath)
-                        )
-                    }
-                    // EPUBはzipコンテナなので、ネストした書庫と全く同じ取り出し方で開ける。
-                    let child = try resolver.openTransient(nested, parentReader: parentArchive.reader)
-                    return .epub(try EpubStructureResolver.resolve(reader: child.reader))
-                },
-                nested
-            )
+            let names = if isPDFFile(name) {
+                pageNames(of: BookLoader.pdfDocument(atEntry: entryPath, in: parentArchive.reader),
+                          in: .entry(locator: locator, entryPath: entryPath))
+            } else {
+                // EPUBはzipコンテナなので、ネストした書庫と全く同じ取り出し方で開ける。
+                pageNames(of: try EpubStructureResolver.resolve(
+                    reader: try resolver.openTransient(nested, parentReader: parentArchive.reader).reader
+                ))
+            }
+            return (documentLevel(fileName: name, matchKeyPrefix: matchKeyPrefix, pageNames: names), nested)
         case .archiveVirtualFolder(let prefix):
             // 同じreaderのまま仮想パスを深くするだけ(I/O無し)なので、matchKeyPrefixは
             // 変わらない(BookInternalBrowsing.archiveEntriesのコメント参照 ―
@@ -594,43 +555,46 @@ final class BookContentsBrowserState: ObservableObject {
             guard case .archive(let parentArchive, _, _, let parentMatchKeyPrefix) = level,
                   let locator
             else { return nil }
-            return try openNestedArchive(
-                entryPath: entryPath, parentArchive: parentArchive, parentLocator: locator,
-                parentMatchKeyPrefix: parentMatchKeyPrefix, resolver: resolver
-            )
+            // ネストしたアーカイブエントリへ踏み込む。
+            //
+            // zip/cbzはメモリ上のまま、rar/cbr/7z/cb7は一時ファイルへ書き出してから開く ―― という
+            // 使い分けは解決役(NestedArchiveResolver)がまとめて面倒を見るので、ここは座標を1段
+            // 深くして渡すだけでよい。以前はこのメソッドが自前で書き出しと後始末をしており、
+            // BookLoader側と同じ処理が2つ存在していた。
+            //
+            // **解決役のLRUには載せない(openTransient)。** 開いた書庫の寿命は、この下段ブラウザの
+            // 移動履歴(current / backStack / forwardStack)がそのまま持つ ―― そしてその履歴は
+            // 「今いる枝」しか保持しない(深さは最大でも入れ子の上限)。LRUにも載せると、
+            // 履歴が持っているぶんとは別に予算いっぱいまで溜まり、ビューア側のぶんと二重に
+            // ディスクを使うことになる。戻る/進むで同じ階層へ戻ったときは履歴が持っている
+            // OpenArchiveをそのまま使い回すので、取り出し直しも起きない。
+            //
+            // matchKeyPrefixは、踏み込む前の階層のものからBookLoaderの
+            // nestedSortKeyPrefix(= sortKeyPrefix.map { "\($0)/\(path)" } ?? path)と全く同じ式で
+            // 組み立てる。
+            let nested = locator.appending(entryPath)
+            let archive = try resolver.openTransient(nested, parentReader: parentArchive.reader)
+            let allPaths = try archive.reader.listFilePaths()
+            let matchKeyPrefix = parentMatchKeyPrefix.map { "\($0)/\(entryPath)" } ?? entryPath
+            return (.archive(archive: archive, allPaths: allPaths, prefix: "", matchKeyPrefix: matchKeyPrefix), nested)
         }
     }
 
     /// PDF/EPUBの中身の階層を組み立てる。行の名前とmatchKeyは、BookLoaderがページを
     /// 作るときと**同じ式**で組み立てる(BookLoader.documentPageSortKey / PDFContainer.
     /// pageDisplayName)。ここが食い違うと、ダブルクリックしても本のページとして認識されない。
-    private nonisolated static func documentLevel(
-        fileName: String, matchKeyPrefix: String, resolve: () throws -> ResolvedDocument
-    ) rethrows -> BookEntryLevel {
-        let pages: [BookDocumentPage]
-        switch try resolve() {
-        case .pdf(let document, let container):
-            pages = (0..<(document?.numberOfPages ?? 0)).map { index in
-                BookDocumentPage(
-                    displayName: container.pageDisplayName(pageIndex: index),
-                    matchKey: BookLoader.documentPageSortKey(index: index, prefix: matchKeyPrefix)
-                )
-            }
-        case .epub(let structure):
-            pages = structure.pages.enumerated().map { index, page in
-                BookDocumentPage(
-                    displayName: (page.entryPath as NSString).lastPathComponent,
-                    matchKey: BookLoader.documentPageSortKey(index: index, prefix: matchKeyPrefix)
-                )
-            }
-        }
-        return .documentPages(fileName: fileName, pages: pages)
+    private nonisolated static func documentLevel(fileName: String, matchKeyPrefix: String, pageNames: [String]) -> BookEntryLevel {
+        .documentPages(fileName: fileName, pages: pageNames.enumerated().map { index, name in
+            BookDocumentPage(displayName: name, matchKey: BookLoader.documentPageSortKey(index: index, prefix: matchKeyPrefix))
+        })
     }
 
-    /// documentLevelが受け取る、解決済みのPDF/EPUB。
-    private nonisolated enum ResolvedDocument {
-        case pdf(CGPDFDocument?, PDFContainer)
-        case epub(EpubStructure)
+    private nonisolated static func pageNames(of document: CGPDFDocument?, in container: PDFContainer) -> [String] {
+        (0..<(document?.numberOfPages ?? 0)).map { container.pageDisplayName(pageIndex: $0) }
+    }
+
+    private nonisolated static func pageNames(of epub: EpubStructure) -> [String] {
+        epub.pages.map { ($0.entryPath as NSString).lastPathComponent }
     }
 
     func goBack() { moveInHistory(from: \.backStack, to: \.forwardStack) }
@@ -648,8 +612,7 @@ final class BookContentsBrowserState: ObservableObject {
         // 戻り先を離れたときの位置へ(位置が無ければ先頭から)。
         arrivalOffset = entry.scrollOffset ?? 0
         arrivalKeepsCentered = false
-        currentLevel = entry.level
-        currentLocator = entry.locator
+        current = entry.place
         reload()
     }
 
@@ -666,7 +629,7 @@ final class BookContentsBrowserState: ObservableObject {
     ///
     /// resolveLevelが返すpathは、ルートから対象の直前の階層まで「navigate(_:)を1回ずつ
     /// 手動で辿った場合と全く同じ」経路になるようbackStackを丸ごと置き換える(単に直前の
-    /// currentLevelを1件pushするだけだと、goUp()がその直前の階層 ― ページ送りで通り過ぎた
+    /// currentを1件pushするだけだと、goUp()がその直前の階層 ― ページ送りで通り過ぎた
     /// 別の書庫など、対象の実際の親ではない場所 ― に戻ってしまう不具合になっていた。
     /// ユーザー報告: ページ送りで書庫ファイルを移動した後「1階層上へ」を押すと、1つ前の
     /// 書庫ファイルに戻ってしまう)。
@@ -690,7 +653,7 @@ final class BookContentsBrowserState: ObservableObject {
         let generation = listingGeneration
         let token = UUID()
         revealToken = token
-        let start = BookInternalBrowsing.listingSource(for: rootLevel)
+        let start = BookInternalBrowsing.listingSource(for: root.level)
         let order = pageOrder
         let matchKey = sortKeys[0]
         revealTask = Task { [weak self] in
@@ -716,38 +679,36 @@ final class BookContentsBrowserState: ObservableObject {
         guard listingGeneration == generation else { return }
         // 辿った段を階層へ戻す。裏で辿るのは実在するフォルダと、出発点の書庫の中の仮想フォルダだけなので、書庫の段は
         // 出発点(本のルート)の書庫・座標をそのまま使う。
-        let levels: [(BookEntryLevel, ArchiveLocator?)] = walk.steps.enumerated().map { index, source in
-            if index == 0 { return (rootLevel, rootLocator) }
+        let places: [Place] = walk.steps.enumerated().map { index, source in
+            if index == 0 { return root }
             switch source {
             case .folder(let url):
                 return (.folder(url), nil)
             case .archive(let allPaths, let prefix, let matchKeyPrefix):
-                guard case .archive(let archive, _, _, _) = rootLevel else { return (rootLevel, rootLocator) }
-                return (.archive(archive: archive, allPaths: allPaths, prefix: prefix, matchKeyPrefix: matchKeyPrefix), rootLocator)
+                guard case .archive(let archive, _, _, _) = root.level else { return root }
+                return (.archive(archive: archive, allPaths: allPaths, prefix: prefix, matchKeyPrefix: matchKeyPrefix), root.locator)
             case .documentPages, .imageFileList:
                 // 裏では踏み込まない(`walk` の switch)。出発点だけがこれになりうる。
-                return (rootLevel, rootLocator)
+                return root
             }
         }
-        guard let last = levels.last else { return }
+        guard let last = places.last else { return }
         switch walk.outcome {
         case .found:
-            applyResolvedLevel(path: Array(levels.dropLast()), final: last, entries: walk.entries, sortKeys: sortKeys)
+            applyResolvedLevel((Array(places.dropLast()), last, walk.entries), sortKeys: sortKeys)
         case .needsContainer(let target):
             // ここから先は reader が要る(書庫・PDF・EPUB を開く)。それも裏で辿る(型コメント)。待つ間に階層が動いたら(世代が
             // 進んだら)当てない。
             let input = ReaderHandoff(value: (
-                target: target, last: last, levels: levels, resolver: resolver, pageOrder: pageOrder, matchKey: sortKeys[0]
+                target: target, last: last, places: places, resolver: resolver, pageOrder: pageOrder, matchKey: sortKeys[0]
             ))
             readerWorkTask = Task { [weak self] in
                 let output = await FileSystem.run { access in
                     let value = input.value
-                    let next = try? Self.openContainer(
-                        value.target, from: value.last.0, locator: value.last.1, resolver: value.resolver
-                    )
+                    let next = try? Self.openContainer(value.target, from: value.last, resolver: value.resolver)
                     return ReaderHandoff(value: next.flatMap {
                         Self.resolveLevel(
-                            forMatchKey: value.matchKey, from: $0, path: value.levels,
+                            forMatchKey: value.matchKey, from: $0, path: value.places,
                             pageOrder: value.pageOrder, resolver: value.resolver, access: access
                         )
                     })
@@ -759,39 +720,34 @@ final class BookContentsBrowserState: ObservableObject {
         }
     }
 
+    /// 探し当てた階層と、そこまでの段・そこの一覧。
+    private typealias ResolvedPlace = (path: [Place], final: Place, entries: [BookInternalBrowsing.Entry])
+
     /// 裏で書庫・PDF・EPUB を開いて辿った結果を当てる(`finishReveal` の `.needsContainer`)。
     private func finishContainerReveal(
-        _ resolved: (
-            path: [(BookEntryLevel, ArchiveLocator?)], final: (BookEntryLevel, ArchiveLocator?),
-            entries: [BookInternalBrowsing.Entry]
-        )?,
-        sortKeys: [String], generation: Int
+        _ resolved: ResolvedPlace?, sortKeys: [String], generation: Int
     ) {
         guard !finishReaderWork() else { return }
         defer { applyPendingReveal() }
         guard listingGeneration == generation, let resolved else { return }
-        applyResolvedLevel(path: resolved.path, final: resolved.final, entries: resolved.entries, sortKeys: sortKeys)
+        applyResolvedLevel(resolved, sortKeys: sortKeys)
     }
 
     /// 探し当てた階層へ切り替える。一覧は探すときに作ったものを使う(同じ並び順で作ってあるので、取り直さない)。
-    private func applyResolvedLevel(
-        path: [(BookEntryLevel, ArchiveLocator?)], final: (BookEntryLevel, ArchiveLocator?),
-        entries newEntries: [BookInternalBrowsing.Entry], sortKeys: [String]
-    ) {
-        backStack = path.map { HistoryEntry(level: $0.0, locator: $0.1, scrollOffset: nil) }
+    private func applyResolvedLevel(_ resolved: ResolvedPlace, sortKeys: [String]) {
+        backStack = resolved.path.map { HistoryEntry(place: $0, scrollOffset: nil) }
         forwardStack.removeAll()
         // ページ送りで別の階層へ移った: 先頭から置き、今のページの行を中央に保つ(ページ送りの決まり。続けて読んで次の章へ移ったときは、
         // その章の最初の行なので先頭のまま ―― 中央まで寄せられない。2026-11-29、利用者の指示)。
         arrivalOffset = 0
         arrivalKeepsCentered = true
         awaitsSteppedInListing = false
-        currentLevel = final.0
-        currentLocator = final.1
+        current = resolved.final
         // 前の階層の一覧を作っている仕事があっても、その結果は当てない。
         listingGeneration &+= 1
         listingTask?.cancel()
         listingTask = nil
-        entries = newEntries
+        entries = resolved.entries
         navigationErrorMessage = nil
         highlightedMatchKeys = Set(sortKeys)
     }
@@ -803,7 +759,7 @@ final class BookContentsBrowserState: ObservableObject {
         revealCurrentPage(sortKeys: sortKeys)
     }
 
-    /// revealCurrentPage用: 本のルート(rootLevel)から出発し、entries(at:)とnavigateTargetを
+    /// revealCurrentPage用: 本のルート(root)から出発し、entries(at:)とnavigateTargetを
     /// 使って、与えられたmatchKey(=PageRef.sortKey)を含む階層まで実際に1階層ずつ辿る
     /// (navigate(_:)を手動で繰り返した場合と全く同じ経路になる ― 「今の階層のentries一覧の
     /// 中に、対象を配下に含むコンテナ(フォルダ/ネストした書庫)を探し、そこへ踏み込む」を
@@ -818,30 +774,24 @@ final class BookContentsBrowserState: ObservableObject {
     /// 容器の中に入っているかの判定は `BookInternalBrowsing.matchKey(_:isContainedIn:)`(裏の `walk` と共用)。
     /// **裏で呼ぶ**(reader を使う)ので nonisolated。並び順と解決役は呼ぶ側のものを渡す。
     private nonisolated static func resolveLevel(
-        forMatchKey matchKey: String, from start: (BookEntryLevel, ArchiveLocator?),
-        path initialPath: [(BookEntryLevel, ArchiveLocator?)], pageOrder: [String: Int], resolver: NestedArchiveResolver,
-        access: borrowing FileAccess
-    ) -> (
-        path: [(BookEntryLevel, ArchiveLocator?)], final: (BookEntryLevel, ArchiveLocator?),
-        entries: [BookInternalBrowsing.Entry]
-    )? {
-        var level = start.0
-        var locator = start.1
+        forMatchKey matchKey: String, from start: Place, path initialPath: [Place],
+        pageOrder: [String: Int], resolver: NestedArchiveResolver, access: borrowing FileAccess
+    ) -> ResolvedPlace? {
+        var place = start
         var path = initialPath
         for _ in 0..<Self.maxResolutionDepth {
             guard let levelEntries = try? BookInternalBrowsing.entries(
-                at: level, pageOrder: pageOrder, access: access
+                at: place.level, pageOrder: pageOrder, access: access
             ) else { return nil }
             if levelEntries.contains(where: { $0.matchKey == matchKey }) {
-                return (path, (level, locator), levelEntries)
+                return (path, place, levelEntries)
             }
             guard let container = levelEntries.first(where: {
                 $0.isContainer && BookInternalBrowsing.matchKey(matchKey, isContainedIn: $0.matchKey)
             }), let target = container.navigateTarget,
-                let next = try? openContainer(target, from: level, locator: locator, resolver: resolver) else { return nil }
-            path.append((level, locator))
-            level = next.0
-            locator = next.1
+                let next = try? openContainer(target, from: place, resolver: resolver) else { return nil }
+            path.append(place)
+            place = next
         }
         return nil
     }
@@ -887,9 +837,9 @@ final class BookContentsBrowserState: ObservableObject {
             return .jumpToPage(index)
         }
         if bookPageKeys.contains(entry.matchKey) { return .excludedPage }
-        // 一覧を作っている最中は、行と今の階層(currentLocator)が食い違う(navigate のコメント)。reader を使う仕事が走っている
+        // 一覧を作っている最中は、行と今の階層(current)が食い違う(navigate のコメント)。reader を使う仕事が走っている
         // 間も、書き出し(親の reader を使う)を始めない。
-        guard !isListingPending, let locator = currentLocator else { return .unavailable }
+        guard !isListingPending, let locator = current.locator else { return .unavailable }
         guard locator.isNested else { return .openAsNewBook(locator.rootURL) }
         let input = ReaderHandoff(value: (locator: locator, resolver: resolver))
         readerWorkTask = Task { [weak self] in
@@ -917,34 +867,6 @@ final class BookContentsBrowserState: ObservableObject {
         return true
     }
 
-    /// ネストしたアーカイブエントリへ踏み込む。
-    ///
-    /// zip/cbzはメモリ上のまま、rar/cbr/7z/cb7は一時ファイルへ書き出してから開く ―― という
-    /// 使い分けは解決役(NestedArchiveResolver)がまとめて面倒を見るので、ここは座標を1段
-    /// 深くして渡すだけでよい。以前はこのメソッドが自前で書き出しと後始末をしており、
-    /// BookLoader側と同じ処理が2つ存在していた。
-    ///
-    /// **解決役のLRUには載せない(openTransient)。** 開いた書庫の寿命は、この下段ブラウザの
-    /// 移動履歴(currentLevel / backStack / forwardStack)がそのまま持つ ―― そしてその履歴は
-    /// 「今いる枝」しか保持しない(深さは最大でも入れ子の上限)。LRUにも載せると、
-    /// 履歴が持っているぶんとは別に予算いっぱいまで溜まり、ビューア側のぶんと二重に
-    /// ディスクを使うことになる。戻る/進むで同じ階層へ戻ったときは履歴が持っている
-    /// OpenArchiveをそのまま使い回すので、取り出し直しも起きない。
-    ///
-    /// parentMatchKeyPrefixは踏み込む前の階層のmatchKeyPrefix。BookLoaderの
-    /// nestedSortKeyPrefix(= sortKeyPrefix.map { "\($0)/\(path)" } ?? path)と全く同じ式で、
-    /// この新しい階層のmatchKeyPrefixを組み立てる。
-    private nonisolated static func openNestedArchive(
-        entryPath: String, parentArchive: OpenArchive, parentLocator: ArchiveLocator,
-        parentMatchKeyPrefix: String?, resolver: NestedArchiveResolver
-    ) throws -> (BookEntryLevel, ArchiveLocator?) {
-        let locator = parentLocator.appending(entryPath)
-        let archive = try resolver.openTransient(locator, parentReader: parentArchive.reader)
-        let allPaths = try archive.reader.listFilePaths()
-        let matchKeyPrefix = parentMatchKeyPrefix.map { "\($0)/\(entryPath)" } ?? entryPath
-        return (.archive(archive: archive, allPaths: allPaths, prefix: "", matchKeyPrefix: matchKeyPrefix), locator)
-    }
-
     /// 「新しい本として開く」で書き出した一時ファイルを、開く側へ渡す(以後ここでは消さない)。開く側の `AppState` が引き受ける
     /// (`AppState.ownedTemporaryCopies`。`temporaryFiles` のコメント)。書き出したものでなければ何もしない。
     func handOffTemporaryFile(_ url: URL) {
@@ -959,26 +881,8 @@ final class BookContentsBrowserState: ObservableObject {
     }
 }
 
-/// 本の中身ブラウザの最上位の階層の下ごしらえ(`BookContentsBrowserState.prepareRoot`)。
-private nonisolated enum PreparedRoot {
-    case imageFiles([URL])
-    /// StackNest の本のページ(`make(book:)` のコメント)。
-    case pages(fileName: String, [BookDocumentPage])
-    case folder(URL)
-    /// 本そのものの書庫(開いた状態)と、その一覧。
-    case archive(URL, OpenArchive, [String])
-}
-
-/// reader を使う仕事の材料と結果を、メインと裏の間で受け渡す箱(`BookContentsBrowserState` の型コメント)。`PreparedRootHandoff` と同じ
-/// 約束 ―― 渡した側は、受け取った側が返すまでその reader(と解決役)に触らない(`readerWorkTask` が走っている間は入口が断る)。
+/// reader を使う仕事の材料と結果を、メインと裏の間で受け渡す箱(`BookContentsBrowserState` の型コメント)。中の `OpenArchive`
+/// (の reader)はスレッド安全ではないので、渡した側は、受け取った側が返すまでその reader(と解決役)に触らない(`readerWorkTask` が走っている間は入口が断る)。
 private nonisolated struct ReaderHandoff<Value>: @unchecked Sendable {
     let value: Value
-}
-
-/// 裏で用意した最上位の階層を、メインへ渡すための箱(`BookContentsBrowserState.make(book:)`)。
-///
-/// 中の`OpenArchive`(の reader)はスレッド安全ではないが、用意した裏の処理はこの箱を返した時点で手放し、以後はメインだけが
-/// 触る(同時に 2 つのスレッドから使われることは無い)。そのための`@unchecked`。
-private nonisolated struct PreparedRootHandoff: @unchecked Sendable {
-    let root: PreparedRoot
 }

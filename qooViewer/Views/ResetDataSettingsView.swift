@@ -214,8 +214,7 @@ struct ResetDataSettingsView: View {
         hasRequestedQuit = false
         guard !isWaitingToRetryQuit else { return }
         isWaitingToRetryQuit = true
-        Task { @MainActor in
-            try? await Task.sleep(for: quitDelayAfterReset)
+        Task.after(quitDelayAfterReset) {
             while RunningWorkRegistry.shared.hasRunningWork {
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -291,8 +290,7 @@ struct ResetDataSettingsView: View {
         didReset = true
         isShowingCompletion = true
         // 放っておかれても終える(ST-4)。この Task はウインドウが閉じても走り続ける。
-        Task {
-            try? await Task.sleep(for: Self.quitDelayAfterReset)
+        Task.after(Self.quitDelayAfterReset) {
             Self.quitAfterReset()
         }
     }

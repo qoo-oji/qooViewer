@@ -96,10 +96,8 @@ final class AutoRenameService: ObservableObject {
     private var runScheduled: Task<Void, Never>?
     /// 書き終わりの判定の前回の観測(項目のパスごと)。
     private var observations: [String: AutoRename.Observation] = [:]
-    /// 見直しの予約(フォルダごと。二重に積まない)。
-    private var rechecks: [String: Task<Void, Never>] = [:]
-    /// 見直しの予約の時刻(`scheduleRecheck`。早い方の頼みで入れ直すため)。
-    private var recheckDeadlines: [String: Date] = [:]
+    /// 見直しの予約と、その時刻(フォルダごと。二重に積まない。早い方の頼みで入れ直す ―― `scheduleRecheck`)。
+    private var rechecks: [String: (task: Task<Void, Never>, deadline: Date)] = [:]
     /// 自分が名前を変えたパス(元と新しい方)。そのイベントは読み飛ばす。
     private var recentlyRenamed: [String: Date] = [:]
     /// 同じ見送りを何度も実行ログに書かない(パス + 理由)。
@@ -202,9 +200,8 @@ final class AutoRenameService: ObservableObject {
         availabilityRecheck = nil
         missingRecheckTask?.cancel()
         missingRecheckTask = nil
-        rechecks.values.forEach { $0.cancel() }
+        rechecks.values.forEach { $0.task.cancel() }
         rechecks.removeAll()
-        recheckDeadlines.removeAll()
         needsAnotherAvailabilityPass = false
         pendingFullScan = false
         pendingShallowFolders.removeAll()
@@ -455,13 +452,7 @@ final class AutoRenameService: ObservableObject {
     private func refreshAvailabilitySoon() {
         guard isStarted else { return }
         availabilityRecheck?.cancel()
-        let delay = coalescingDelay
-        let generation = generation
-        availabilityRecheck = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard let self, !Task.isCancelled, self.isCurrent(generation) else { return }
-            self.refreshAvailability()
-        }
+        availabilityRecheck = after(coalescingDelay) { $0.refreshAvailability() }
     }
 
     /// 全部の対象の状態を読み直し、見つからない対象を OFF にし、確認を待つ対象と走査し直す対象を決める。
@@ -542,12 +533,9 @@ final class AutoRenameService: ObservableObject {
             store.markMissing(targetIDs: confirmedMissing)
         }
         if needsRecheck, missingRecheckTask == nil {
-            let delay = missingConfirmationDelay
-            missingRecheckTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay + 0.05))
-                guard let self, !Task.isCancelled, self.isCurrent(generation) else { return }
-                self.missingRecheckTask = nil
-                self.refreshAvailability()
+            missingRecheckTask = after(missingConfirmationDelay + 0.05) {
+                $0.missingRecheckTask = nil
+                $0.refreshAvailability()
             }
         }
         await refreshMoveSuggestions(generation: generation)
@@ -751,13 +739,9 @@ final class AutoRenameService: ObservableObject {
 
     private func scheduleRun() {
         guard isStarted, runScheduled == nil else { return }
-        let delay = coalescingDelay
-        let generation = generation
-        runScheduled = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard let self, !Task.isCancelled, self.isCurrent(generation) else { return }
-            self.runScheduled = nil
-            self.startRunIfNeeded()
+        runScheduled = after(coalescingDelay) {
+            $0.runScheduled = nil
+            $0.startRunIfNeeded()
         }
     }
 
@@ -792,13 +776,8 @@ final class AutoRenameService: ObservableObject {
 
     private func runPendingWork(generation: UInt64) async {
         guard isCurrent(generation) else { return }
-        guard !isPausedForReadOnly, !preferences.fileBrowserReadOnly else {
-            pendingShallowFolders.removeAll()
-            pendingDeepFolders.removeAll()
-            return
-        }
         let plan = makePlan()
-        guard !plan.isEmpty else {
+        guard !isPausedForReadOnly, !preferences.fileBrowserReadOnly, !plan.isEmpty else {
             pendingShallowFolders.removeAll()
             pendingDeepFolders.removeAll()
             return
@@ -976,19 +955,21 @@ final class AutoRenameService: ObservableObject {
     private func scheduleRecheck(folder: String, after delay: TimeInterval) {
         guard isStarted else { return }
         let deadline = Date().addingTimeInterval(delay)
-        if rechecks[folder] != nil {
-            guard let current = recheckDeadlines[folder], deadline < current else { return }
-            rechecks[folder]?.cancel()
+        if let current = rechecks[folder] {
+            guard deadline < current.deadline else { return }
+            current.task.cancel()
         }
-        let generation = generation
-        recheckDeadlines[folder] = deadline
-        rechecks[folder] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard let self, !Task.isCancelled, self.isCurrent(generation) else { return }
-            self.rechecks[folder] = nil
-            self.recheckDeadlines[folder] = nil
-            self.pendingShallowFolders.insert(folder)
-            self.scheduleRun()
+        rechecks[folder] = (after(delay) {
+            $0.rechecks[folder] = nil
+            $0.pendingShallowFolders.insert(folder)
+            $0.scheduleRun()
+        }, deadline)
+    }
+
+    /// 少し待ってからの仕事(止めた・始め直した後なら行わない)。
+    private func after(_ delay: TimeInterval, _ work: @escaping (AutoRenameService) -> Void) -> Task<Void, Never> {
+        .after(.seconds(delay)) { [weak self, generation] in
+            if let self, self.isCurrent(generation) { work(self) }
         }
     }
 

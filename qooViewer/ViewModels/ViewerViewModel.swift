@@ -3468,9 +3468,9 @@ final class ViewerViewModel: ObservableObject {
             pendingLayoutReloadFocusPageKey = focusPageKey
         }
         layoutReloadDebounceTask?.cancel()
-        layoutReloadDebounceTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 16_000_000) // 約1フレーム
-            guard !Task.isCancelled, let self, !self.hasReleasedResources else { return }
+        layoutReloadDebounceTask = Task.after(.milliseconds(16)) { [weak self] in
+            // 約1フレーム
+            guard let self, !self.hasReleasedResources else { return }
             self.layoutReloadDebounceTask = nil
             let pendingFocusPageKey = self.pendingLayoutReloadFocusPageKey
             self.pendingLayoutReloadFocusPageKey = nil

@@ -114,47 +114,30 @@ struct HomeMenuItems: View {
     let openAutoRenameSettings: @MainActor () -> Void
 
     /// モードの切り替え(左ペインの最上部のボタンと同じ)。切り替える相手が居る機能だけ(出せるモードが 2 つ以上のとき)。
-    private var showsFileBrowserToggle: Bool {
-        isFileBrowserFeatureEnabled && (isLibraryFeatureEnabled || isSmartLibraryFeatureEnabled)
-    }
-    private var showsSmartLibraryToggle: Bool {
-        isSmartLibraryFeatureEnabled && (isLibraryFeatureEnabled || isFileBrowserFeatureEnabled)
+    private var showsModeToggles: Bool {
+        [isLibraryFeatureEnabled, isFileBrowserFeatureEnabled, isSmartLibraryFeatureEnabled].count { $0 } > 1
     }
 
-    private var showsCollectionsToggle: Bool {
-        isLibraryFeatureEnabled && (isFileBrowserFeatureEnabled || isSmartLibraryFeatureEnabled)
+    private func modeToggle(_ title: LocalizedStringKey, _ mode: WelcomeMode) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { [home] in home.isShown && home.mode == mode },
+            set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(mode) }
+        ))
+        .disabled(!home.isShown)
     }
 
     var body: some View {
-        if showsFileBrowserToggle {
-            Toggle("File Browser", isOn: Binding(
-                get: { [home] in home.isShown && home.mode == .browser },
-                set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.browser) }
-            ))
-            .disabled(!home.isShown)
-        }
-        // スマートライブラリ(左ペインの最上部のボタンと同じ。2026-09-21)。
-        if showsSmartLibraryToggle {
-            Toggle("Smart Library", isOn: Binding(
-                get: { [home] in home.isShown && home.mode == .smart },
-                set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.smart) }
-            ))
-            .disabled(!home.isShown)
-        }
-        // コレクション(左ペインの最上部のボタンと同じ。2026-12-05 ―― それまではライブラリのチップが入口を兼ねていた)。
-        if showsCollectionsToggle {
-            Toggle("Collections", isOn: Binding(
-                get: { [home] in home.isShown && home.mode == .shelf },
-                set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.shelf) }
-            ))
-            .disabled(!home.isShown)
+        if showsModeToggles {
+            if isFileBrowserFeatureEnabled { modeToggle("File Browser", .browser) }
+            if isSmartLibraryFeatureEnabled { modeToggle("Smart Library", .smart) }
+            if isLibraryFeatureEnabled { modeToggle("Collections", .shelf) }
         }
         if isLibraryFeatureEnabled {
             libraryItems
         }
         // 「自動リネームの設定…」の前の区切り。ライブラリが OFF でも、切り替えの項目が上にあれば区切る
         // (2026-09-22 の組み合わせの監査: ライブラリ OFF・ファイルブラウザ ON・スマートライブラリ ON で、切り替えの直下に続いていた)。
-        if isFileBrowserFeatureEnabled, isLibraryFeatureEnabled || showsFileBrowserToggle || showsSmartLibraryToggle {
+        if isFileBrowserFeatureEnabled, showsModeToggles {
             Divider()
         }
         if isFileBrowserFeatureEnabled {
@@ -322,10 +305,6 @@ struct HomeMenuItems: View {
 private struct HomeMenuSubmenuIdentity: Hashable {
     let selectionRevision: Int
     let directory: HomeMenuDirectory
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.selectionRevision == rhs.selectionRevision && lhs.directory == rhs.directory
-    }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(selectionRevision)

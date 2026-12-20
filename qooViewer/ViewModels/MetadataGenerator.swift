@@ -213,9 +213,7 @@ final class MetadataGenerator {
     /// 少し待ってから読む(続けて頼まれたら最後から数える)。
     func schedule(delay: Duration = .milliseconds(300)) {
         scheduled?.cancel()
-        scheduled = Task { [weak self] in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled else { return }
+        scheduled = Task.after(delay) { [weak self] in
             self?.enqueue()
         }
     }

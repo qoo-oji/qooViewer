@@ -178,9 +178,8 @@ final class EdgeReveal: ObservableObject {
         if !now.isEmpty { shown.formUnion(now) }
         // 既に待っているものは積み直さない。積み直すと、帯の中で動かし続けている限りいつまでも出ない。
         for (part, delay) in hidden where delay > 0 && waits[part] == nil {
-            waits[part] = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: delay)
-                guard !Task.isCancelled, let self else { return }
+            waits[part] = Task.after(.nanoseconds(Int64(delay))) { [weak self] in
+                guard let self else { return }
                 waits[part] = nil
                 // 待つ間にウインドウの外(メニューバー・ほかのアプリ)へ抜けると移動の知らせが届かず、待ちが取り消されないまま残ることがある。
                 // それを避けるための設定なので、出す前に今の位置で確かめ直す。

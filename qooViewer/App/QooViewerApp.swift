@@ -1502,8 +1502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 以前は「空のまま残っている主ウインドウ」なら何でも閉じたので、使い回せなかった理由が「シークレットモードで起動」の
         // 設定を後から切り替えたこと(主ウインドウの性質と合わない)だったときに、利用者がホームとして使っていたウインドウまで
         // 閉じていた。
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+        Task.after(.milliseconds(1200)) { [weak self] in
             guard let suspect = suspectBeforeOpen,
                   suspect.currentBook == nil,
                   let suspectWindow = suspect.hostWindow,

@@ -2474,11 +2474,7 @@ private struct PageRowView: View {
                                 } else {
                                     lastBookmarkNameTapDate = now
                                     renameTask?.cancel()
-                                    renameTask = Task {
-                                        try? await Task.sleep(
-                                            nanoseconds: UInt64(NSEvent.doubleClickInterval * 1_000_000_000)
-                                        )
-                                        guard !Task.isCancelled else { return }
+                                    renameTask = Task.after(.seconds(NSEvent.doubleClickInterval)) {
                                         onRenameBookmark(bookmark)
                                     }
                                 }

@@ -1756,9 +1756,8 @@ extension ContentView {
     fileprivate func scheduleSecretFolderMigrationNotice() {
         guard secretFolderStore.hasPendingMigrationNotice else { return }
         let locale = preferences.effectiveLocale
-        Task { @MainActor [weak appState, secretFolderStore, openSettings] in
+        Task.after(.seconds(1)) { [weak appState, secretFolderStore, openSettings] in
             // 窓が出来上がってから(シートの親が要る)。
-            try? await Task.sleep(for: .seconds(1))
             guard secretFolderStore.hasPendingMigrationNotice, !Self.isPresentingSecretFolderMigrationNotice,
                   let window = appState?.hostWindow, window.isVisible
             else { return }

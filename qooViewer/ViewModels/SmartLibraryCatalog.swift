@@ -336,9 +336,7 @@ final class SmartLibraryCatalog: ObservableObject {
         guard isFeatureEnabled else { return }
         if rescan { invalidateScan() }
         pending?.cancel()
-        pending = Task { [weak self] in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled else { return }
+        pending = Task.after(delay) { [weak self] in
             self?.rebuild()
         }
     }

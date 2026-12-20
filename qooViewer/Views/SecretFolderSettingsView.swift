@@ -206,9 +206,7 @@ struct SecretFolderSettingsView: View {
             recountsWhenShown = true
             return
         }
-        recountTask = Task {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
+        recountTask = Task.after(.milliseconds(250)) {
             recount()
         }
     }

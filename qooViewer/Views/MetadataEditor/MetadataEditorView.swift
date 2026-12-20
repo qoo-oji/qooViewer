@@ -409,9 +409,7 @@ final class MetadataEditorModel {
     /// 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせで取りやめることがある(取り消されたら作り直さない)。
     private func scheduleReopen() {
         guard reopenTask == nil else { return }
-        reopenTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
+        reopenTask = Task.after(.milliseconds(300)) { [weak self] in
             self?.goneAwaitingRelocation = []
             await self?.reopen()
             self?.reopenTask = nil

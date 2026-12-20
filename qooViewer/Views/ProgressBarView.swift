@@ -445,9 +445,7 @@ struct ProgressBarView: View {
         for range: ClosedRange<Int>, centeredOn centerIndex: Int, pixelSize: CGFloat
     ) {
         thumbnailLoadDebounceTask?.cancel()
-        thumbnailLoadDebounceTask = Task {
-            try? await Task.sleep(nanoseconds: 90_000_000)
-            guard !Task.isCancelled else { return }
+        thumbnailLoadDebounceTask = Task.after(.milliseconds(90)) {
             ensureThumbnailsLoaded(for: range, centeredOn: centerIndex, pixelSize: pixelSize)
         }
     }
