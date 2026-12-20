@@ -4,14 +4,10 @@ import Testing
 
 @testable import qooViewer
 
-/// 3 つの書き出しウインドウの、**形式ごとの差分**
-/// (ViewModels/CbzExportViewModel.swift / EpubExportViewModel.swift / PDFExportViewModel.swift)。
+/// 書き出しの ViewModel の、**形式ごとの差分**(ViewModels/BookExportViewModel.swift の `export(_:to:)`・`supportsCoverSelection` と、
+/// `BookExportOptions` の既定値)。共通の流れは `BookExportViewModelTests` が見る。
 ///
-/// 共通部分は基底クラスの `BookExportViewModelTests` が見ている。ここに残るのは各サブクラスが
-/// 持つものだけ ―― `format` / `supportsCoverSelection` / 集めた材料を自分の形式の
-/// ExportInput・ExportOptions へ詰め替えるところ。
-///
-/// 見方は `prepare` → `write` の往復。`write` はサブクラスの `export(_:to:)` を呼ぶので、
+/// 見方は `prepare` → `write` の往復。`write` は `export(_:to:)` を呼ぶので、
 /// **詰め替えの結果は実物の出力を読み直せば分かる**(スタブで受け止めると、詰め替えを間違えても
 /// テストは通ってしまう)。書き出しの中身そのものは段階 3 の `CbzExportTests` などの担当なので、
 /// ここでは「ViewModel の値が出力まで届くか」だけを見る。
@@ -48,36 +44,8 @@ struct ExportFormatViewModelTests {
 
         /// 対象一覧は組み立てない(登録済みの全本の実在確認が走るため)。
         func viewModel(for format: BookExportFormat) -> BookExportViewModel {
-            switch format {
-            case .cbz: return cbz()
-            case .epub: return epub()
-            case .pdf: return pdf()
-            }
-        }
-
-        func cbz() -> CbzExportViewModel {
-            let viewModel = CbzExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
-            )
-            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileItems.shared に触れない)。
-            viewModel.fileOperations = FileItems()
-            return viewModel
-        }
-
-        func epub() -> EpubExportViewModel {
-            let viewModel = EpubExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-                metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
-            )
-            // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileItems.shared に触れない)。
-            viewModel.fileOperations = FileItems()
-            return viewModel
-        }
-
-        func pdf() -> PDFExportViewModel {
-            let viewModel = PDFExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts,
+            let viewModel = BookExportViewModel(
+                format: format, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, preferences: preferences, loadsEligibleRows: false
             )
             // 書き出したファイルを置く窓口は、変更の知らせ先を持たないもの(共有の FileItems.shared に触れない)。
@@ -90,7 +58,7 @@ struct ExportFormatViewModelTests {
             let folder = try source.temp.directory("\(name)-\(UUID().uuidString)")
             let prepared = await viewModel.prepare(row: row, book: book, displayState: nil)
             try await viewModel.write(prepared, to: folder)
-            return folder.appendingPathComponent("\(row.displayName).\(viewModel.outputFileExtension)")
+            return folder.appendingPathComponent("\(row.displayName).\(viewModel.format.fileExtension)")
         }
 
         /// 巻数だけを登録する(シリーズ名が無いと PDF は XMP 自体を書かない)。
@@ -160,7 +128,7 @@ struct ExportFormatViewModelTests {
         #expect(withoutExcludedPages == 3)
 
         let viewModel = environment.viewModel(for: format)
-        viewModel.includeExcludedPages = true
+        viewModel.options.includeExcludedPages = true
         let withExcluded = try await environment.write(viewModel, name: "on")
         let withExcludedPages = try await FixtureBook.load(withExcluded).pages.count
         #expect(withExcludedPages == 4)
@@ -172,11 +140,11 @@ struct ExportFormatViewModelTests {
         defer { environment.close() }
         environment.setSeries("シリーズ", index: "3")
 
-        let off = try await environment.write(environment.cbz(), name: "off")
+        let off = try await environment.write(environment.viewModel(for: .cbz), name: "off")
         #expect(try comicInfo(in: off).volume == nil)
 
-        let viewModel = environment.cbz()
-        viewModel.writesVolumeElement = true
+        let viewModel = environment.viewModel(for: .cbz)
+        viewModel.options.writesVolumeElement = true
         let on = try await environment.write(viewModel, name: "on")
         #expect(try comicInfo(in: on).volume == 3)
     }
@@ -188,11 +156,11 @@ struct ExportFormatViewModelTests {
 
         // 期待値は環境から取る ―― 言語はアプリの表示言語設定(「システムに従う」なら OS の
         // ロケール)から決まるので、手元と CI で違う値になる。
-        let cbz = environment.cbz()
+        let cbz = environment.viewModel(for: .cbz)
         let expected = cbz.exportLanguageCode
         #expect(try comicInfo(in: try await environment.write(cbz, name: "cbz")).languageISO == expected)
 
-        let opfText = try opf(in: try await environment.write(environment.epub(), name: "epub"))
+        let opfText = try opf(in: try await environment.write(environment.viewModel(for: .epub), name: "epub"))
         #expect(opfText.contains(">\(expected)<"))
     }
 
@@ -204,12 +172,12 @@ struct ExportFormatViewModelTests {
         defer { environment.close() }
         environment.setSeries("シリーズ", index: "上")
 
-        let info = try comicInfo(in: try await environment.write(environment.cbz()))
+        let info = try comicInfo(in: try await environment.write(environment.viewModel(for: .cbz)))
         #expect(info.series == "シリーズ")
         #expect(info.number == "上")
         // Volume は xs:int なので、書く指定でも数値でなければ入らない。
-        let viewModel = environment.cbz()
-        viewModel.writesVolumeElement = true
+        let viewModel = environment.viewModel(for: .cbz)
+        viewModel.options.writesVolumeElement = true
         #expect(try comicInfo(in: try await environment.write(viewModel, name: "volume")).volume == nil)
     }
 
@@ -219,12 +187,12 @@ struct ExportFormatViewModelTests {
         defer { environment.close() }
 
         environment.setSeries("シリーズ", index: "上")
-        let dropped = try opf(in: try await environment.write(environment.epub(), name: "non-numeric"))
+        let dropped = try opf(in: try await environment.write(environment.viewModel(for: .epub), name: "non-numeric"))
         #expect(dropped.contains("シリーズ"))
         #expect(!dropped.contains("group-position"))
 
         environment.setSeries("シリーズ", index: "3")
-        let kept = try opf(in: try await environment.write(environment.epub(), name: "numeric"))
+        let kept = try opf(in: try await environment.write(environment.viewModel(for: .epub), name: "numeric"))
         #expect(kept.contains("group-position"))
     }
 
@@ -234,12 +202,12 @@ struct ExportFormatViewModelTests {
         defer { environment.close() }
 
         environment.setSeries("シリーズ", index: "上")
-        let dropped = try xmp(in: try await environment.write(environment.pdf(), name: "non-numeric"))
+        let dropped = try xmp(in: try await environment.write(environment.viewModel(for: .pdf), name: "non-numeric"))
         #expect(dropped.series == "シリーズ")
         #expect(dropped.seriesIndex.isEmpty)
 
         environment.setSeries("シリーズ", index: "3")
-        let kept = try xmp(in: try await environment.write(environment.pdf(), name: "numeric"))
+        let kept = try xmp(in: try await environment.write(environment.viewModel(for: .pdf), name: "numeric"))
         #expect(kept.seriesIndex == "3")
     }
 
@@ -254,11 +222,11 @@ struct ExportFormatViewModelTests {
         defer { environment.close() }
         environment.setSeries("シリーズ", volume: "上", volumeSort: 1)
 
-        let opfText = try opf(in: try await environment.write(environment.epub(), name: "epub"))
+        let opfText = try opf(in: try await environment.write(environment.viewModel(for: .epub), name: "epub"))
         #expect(opfText.contains("<meta refines=\"#series\" property=\"group-position\">1</meta>"))
         #expect(opfText.contains("<meta name=\"calibre:series_index\" content=\"1\"/>"))
 
-        let pdfMetadata = try xmp(in: try await environment.write(environment.pdf(), name: "pdf"))
+        let pdfMetadata = try xmp(in: try await environment.write(environment.viewModel(for: .pdf), name: "pdf"))
         #expect(pdfMetadata.seriesIndex == "1")
     }
 
@@ -266,8 +234,8 @@ struct ExportFormatViewModelTests {
     func cbzWritesTheSortVolumeAsNumber() async throws {
         let environment = try await Environment.make(label: "volume-sort-cbz")
         defer { environment.close() }
-        let viewModel = environment.cbz()
-        viewModel.writesVolumeElement = true
+        let viewModel = environment.viewModel(for: .cbz)
+        viewModel.options.writesVolumeElement = true
 
         environment.setSeries("シリーズ", volume: "上", volumeSort: 1)
         let whole = try comicInfo(in: try await environment.write(viewModel, name: "whole"))
@@ -288,7 +256,7 @@ struct ExportFormatViewModelTests {
         let environment = try await Environment.make(label: "volume-sort-reimport")
         defer { environment.close() }
         environment.setSeries("シリーズ", volume: "総集編1", volumeSort: 4.5)
-        let url = try await environment.write(environment.epub())
+        let url = try await environment.write(environment.viewModel(for: .epub))
 
         let source = EpubStructureResolver.resolveMetadata(reader: try ZipArchiveReader(url: url))
         #expect(source.seriesIndex == "4.5")
@@ -315,7 +283,7 @@ struct ExportFormatViewModelTests {
             for: environment.book, pageKey: coverKey, displayName: "003.png"
         )
 
-        for viewModel in [environment.cbz() as BookExportViewModel, environment.epub()] {
+        for viewModel in [environment.viewModel(for: .cbz) as BookExportViewModel, environment.viewModel(for: .epub)] {
             #expect(viewModel.supportsCoverSelection)
             let prepared = await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
             guard case .existingPage(let pageKey) = prepared.coverOverride else {
@@ -326,7 +294,7 @@ struct ExportFormatViewModelTests {
         }
 
         // PDF は「ページではないカバー」の仕組みを持たないため、DB に指定があっても無視する。
-        let pdf = environment.pdf()
+        let pdf = environment.viewModel(for: .pdf)
         #expect(!pdf.supportsCoverSelection)
         #expect(await pdf.prepare(row: environment.row, book: environment.book, displayState: nil).coverOverride == nil)
     }
@@ -339,7 +307,7 @@ struct ExportFormatViewModelTests {
     func aCoverChosenThroughTheControllerReachesTheExport() async throws {
         let environment = try await Environment.make(label: "cover-controller")
         defer { environment.close() }
-        let viewModel = environment.cbz()
+        let viewModel = environment.viewModel(for: .cbz)
         let coverKey = environment.source.key(2)
         let page = try #require(environment.book.pages.first { $0.sortKey == coverKey })
 
@@ -380,7 +348,7 @@ struct ExportFormatViewModelTests {
         let environment = try await Environment.make(pages: 1, label: "renumber-\(format.rawValue)")
         defer { environment.close() }
 
-        #expect(environment.viewModel(for: format).renumberImagesSequentially == (format == .cbz))
+        #expect(environment.viewModel(for: format).options.renumberImagesSequentially == (format == .cbz))
     }
 
     @Test("Volume にも書き出すかは、環境設定の既定値から始まる(CBZ 専用)")
@@ -388,9 +356,9 @@ struct ExportFormatViewModelTests {
         let environment = try await Environment.make(pages: 1, label: "volume-default")
         defer { environment.close() }
 
-        #expect(!environment.cbz().writesVolumeElement)
+        #expect(!environment.viewModel(for: .cbz).options.writesVolumeElement)
         environment.preferences.bookExportWritesVolumeElement = true
-        #expect(environment.cbz().writesVolumeElement)
+        #expect(environment.viewModel(for: .cbz).options.writesVolumeElement)
     }
 
     @Test("開き直すたびの既定への戻しは、Volume にも効く(2026-10-04 の監査 TW-3)")
@@ -398,15 +366,15 @@ struct ExportFormatViewModelTests {
         let environment = try await Environment.make(pages: 1, label: "volume-reset")
         defer { environment.close() }
 
-        let viewModel = environment.cbz()
+        let viewModel = environment.viewModel(for: .cbz)
         // 前回このウインドウで ON にした。環境設定の既定は OFF のまま。
-        viewModel.writesVolumeElement = true
+        viewModel.options.writesVolumeElement = true
         viewModel.resetOptionsToDefaults()
-        #expect(!viewModel.writesVolumeElement)
+        #expect(!viewModel.options.writesVolumeElement)
 
         // 環境設定で既定を変えてから開き直すと、その値から始まる(init は二度と走らない)。
         environment.preferences.bookExportWritesVolumeElement = true
         viewModel.resetOptionsToDefaults()
-        #expect(viewModel.writesVolumeElement)
+        #expect(viewModel.options.writesVolumeElement)
     }
 }

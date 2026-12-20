@@ -134,13 +134,13 @@ enum ExportInputs {
     }
 
     /// 既定のオプション(画面の既定値と同じ)。
-    static let cbzOptions = CbzExportOptions(
+    static let cbzOptions = BookExportOptions(
         renumberImagesSequentially: true, includeExcludedPages: false, writesVolumeElement: false
     )
-    static let epubOptions = EpubExportOptions(
+    static let epubOptions = BookExportOptions(
         renumberImagesSequentially: true, includeExcludedPages: false
     )
-    static let pdfOptions = PDFExportOptions(includeExcludedPages: false)
+    static let pdfOptions = BookExportOptions(includeExcludedPages: false)
 }
 
 /// 書き出した実物を、**外部の検品ツールに渡すために**テストの添付ファイルとして残す。

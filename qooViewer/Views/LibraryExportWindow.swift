@@ -79,7 +79,7 @@ struct LibraryExportWindow: View {
     // .formStyle(.grouped)のFormはList相当のスクロール領域として自身の親(このウインドウ)の
     // 高さいっぱいに広がろうとする性質があり、内容が少ないとSection同士の間に大きな空白が
     // 生まれ、結果としてウインドウの上下左右に無駄な余白ができてしまっていた。
-    // EPUB出力ウインドウ(EpubExportWindow.bottomSection)と同じ構成に揃え、ボタン行はForm
+    // 本の書き出しウインドウ(ExportWindowContent.bottomBar)と同じ構成に揃え、ボタン行はForm
     // (スクロール領域)の外側、VStack(spacing: 0)の中でDivider()の下に独立して置くことで、
     // ウインドウの高さがトグル部分とボタン行の実際の高さの合計に自然に収まるようにした
     // (ボタンを背景色の付いた箱で囲むのではなく、区切り線+右下配置という見た目もこれで揃う)。

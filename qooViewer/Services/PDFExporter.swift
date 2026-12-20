@@ -2,16 +2,6 @@ import Foundation
 import CoreGraphics
 import ImageIO
 
-/// PDF書き出しのオプション。EpubExportOptionsと異なりrenumberImagesSequentially相当の項目は
-/// 無い(PDFはページごとに独立したファイルを持たず、1つのファイルへ直接描画するため、
-/// 画像ファイル名という概念自体が無い)。
-struct PDFExportOptions {
-    /// 除外(非表示)ページを含めるか。false(既定)なら除外ページはPDFに含めない
-    /// (EpubExportOptions.includeExcludedPagesと同じ既定)。
-    var includeExcludedPages: Bool
-}
-
-
 /// フォルダ・zip/cbz・rar/cbr・7z/cb7から読み込んだMangaBookとブックマーク情報を、qooViewer
 /// 自身のブックマークをPDFのアウトライン(しおり)として埋め込んだ1つのPDFファイルとして
 /// 書き出す。EpubExporterのPDF版(設計としてはEPUB書き出し機能と対になる)。
@@ -25,13 +15,13 @@ struct PDFExportOptions {
 /// 既存のCGPDFDocument(読み取り専用)とは別のAPI(CGPDFContextCreateWithURL系)だが、
 /// 同じCoreGraphicsフレームワークの標準APIのため追加の依存は不要。
 ///
-/// nonisolated: BookLoader/EpubExporterと同じくメインスレッド外(PDFExportWindowが管理する
+/// nonisolated: BookLoader/EpubExporterと同じくメインスレッド外(書き出しのViewModelが管理する
 /// バックグラウンドタスク)から呼ばれるため、Xcode 26既定のMainActor自動分離の対象外にしている。
 nonisolated enum PDFExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: BookExportInput, options: PDFExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
         let source = try BookExportSource(
             book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
             includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations

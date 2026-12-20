@@ -21,39 +21,24 @@ struct ShelfCoverImportWindow: View {
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.records) private var records
 
-    @State private var viewModel: ShelfCoverImportViewModel?
-
     var body: some View {
-        Group {
-            if let viewModel {
-                ShelfCoverImportContentView(viewModel: viewModel)
-            } else {
-                Color.clear
-                    .onAppear {
-                        viewModel = ShelfCoverImportViewModel(
-                            sources: KnownBooks.Sources(
-                                metadataStore: metadataStore, bookmarkStore: bookmarkStore,
-                                layoutStore: layoutStore,
-                                collectionStore: collectionStore, records: Records.required(records)
-                            ),
-                            preferences: preferences
-                        )
-                    }
-            }
+        OwnedWindowModel {
+            ShelfCoverImportViewModel(
+                sources: KnownBooks.Sources(
+                    metadataStore: metadataStore, bookmarkStore: bookmarkStore,
+                    layoutStore: layoutStore,
+                    collectionStore: collectionStore, records: Records.required(records)
+                ),
+                preferences: preferences
+            )
+        } content: {
+            ShelfCoverImportContentView(viewModel: $0)
         }
-        .frame(minWidth: 900, minHeight: 480)
     }
 }
 
-/// 実体。ViewModelを`@ObservedObject`で直接観測する。
-///
-/// **バグ修正(ユーザー報告 2026-09-11): 当初は親の`@State`に入れたViewModelを1つのビューから
-/// 直に読んでいた。`@State`はObservableObjectの`@Published`を観測しないので、zipを選んでも
-/// 一覧が出てこなかった**(「ファイルを選択してもウインドウの状態が変化しない」)。
-/// 「メタデータの編集」と同じ2段構え ―― 親が作って持ち、子が観測する ―― に直してある。
 private struct ShelfCoverImportContentView: View {
     @ObservedObject var viewModel: ShelfCoverImportViewModel
-    /// 列幅の実測に使う表示言語(他の一覧ウインドウと同じ理由・同じ書き方)。
     @Environment(\.locale) private var locale
 
     @State private var columnCustomization = TableColumnCustomization<ShelfCoverImportViewModel.Row>()
@@ -72,48 +57,35 @@ private struct ShelfCoverImportContentView: View {
     private static let statusColumnWidth: CGFloat = 220
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if !viewModel.rows.isEmpty {
-                    rowTable
-                } else {
-                    emptyState
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                statusBar
-            }
-            .toolbar { toolbarItems }
-            .searchable(text: $viewModel.searchText, placement: .toolbar, prompt: Text("Search"))
-            .hardTopScrollEdgeEffect()
-        }
-        .onChange(of: viewModel.rows.count) { _, _ in autoSizeColumnsIfNeeded() }
-        // 閉じたら読み込んだ zip と一覧を捨てる(ShelfCoverImportViewModel.setPresented。2026-10-04 の監査 TW-22)。
-        .auxiliaryWindowPresence { viewModel.setPresented($0) }
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        if viewModel.isLoading {
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ContentUnavailableView(
-                "No Collection Covers Loaded",
-                systemImage: "photo.on.rectangle.angled",
-                description: Text(
-                    "Choose a zip file of collection covers. Each image is matched to a book by its file name, and you can check the result before importing."
+        ListWindow(searchText: $viewModel.searchText) {
+            if !viewModel.rows.isEmpty {
+                rowTable
+            } else if viewModel.isLoading {
+                ProgressView()
+            } else {
+                ContentUnavailableView(
+                    "No Collection Covers Loaded",
+                    systemImage: "photo.on.rectangle.angled",
+                    description: Text(
+                        "Choose a zip file of collection covers. Each image is matched to a book by its file name, and you can check the result before importing."
+                    )
                 )
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
+            }
+        } status: {
+            Text("\(viewModel.shownRows.count) of \(viewModel.rows.count) images shown")
 
-    // MARK: - ツールバー
-
-    @ToolbarContentBuilder
-    private var toolbarItems: some ToolbarContent {
-        ToolbarItemGroup {
+            if viewModel.importableCount > 0 {
+                ListWindowStatusSeparator()
+                Text("\(viewModel.importableCount) will be imported")
+                    .monospacedDigit()
+            }
+            if !viewModel.ignoredEntryNames.isEmpty {
+                ListWindowStatusSeparator()
+                Text("\(viewModel.ignoredEntryNames.count) skipped")
+                    .monospacedDigit()
+            }
+            ListWindowResult(message: viewModel.resultMessage, didSucceed: viewModel.didSucceed)
+        } tools: {
             Button {
                 chooseFile()
             } label: {
@@ -122,17 +94,9 @@ private struct ShelfCoverImportContentView: View {
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.isLoading || viewModel.isApplying)
 
-            Toggle(isOn: Binding(
-                get: { isEveryMatchedRowSelected },
-                set: { viewModel.setAllSelected($0) }
-            )) {
-                Label("Select All", systemImage: "checkmark.rectangle.stack")
-            }
-            .toggleStyle(.button)
-            .labelStyle(.titleAndIcon)
-            .help("Select All / Deselect All")
-            // 取り込みの最中は選び直させない(監査 TW-19。ShelfCoverImportViewModel.setSelection のコメント)。
-            .disabled(viewModel.rows.isEmpty || viewModel.isApplying)
+            SelectAllToggle(isOn: $viewModel.isEveryMatchedRowSelected)
+                // 取り込みの最中は選び直させない(監査 TW-19。ShelfCoverImportViewModel.setSelection のコメント)。
+                .disabled(viewModel.rows.isEmpty || viewModel.isApplying)
 
             if viewModel.isApplying {
                 ProgressView().controlSize(.small)
@@ -146,11 +110,19 @@ private struct ShelfCoverImportContentView: View {
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.importableCount == 0 || viewModel.isApplying)
         }
-    }
-
-    private var isEveryMatchedRowSelected: Bool {
-        let selectable = viewModel.rows.filter { $0.candidates.count == 1 }
-        return !selectable.isEmpty && selectable.allSatisfy { $0.selectedBookID != nil }
+        .autoSizesColumns(rowCount: viewModel.rows.count, isDone: $didAutoSizeColumns) {
+            entryColumnWidth = ExportColumnWidthEstimator.idealWidth(
+                for: viewModel.rows.map(\.entryName),
+                minWidth: Self.entryColumnMin, maxWidth: Self.entryColumnMax, extraChrome: 12
+            )
+            bookColumnWidth = ExportColumnWidthEstimator.idealWidth(
+                for: viewModel.rows.map { $0.selectedBookID ?? $0.candidates.first ?? "" },
+                minWidth: Self.bookColumnMin, maxWidth: Self.bookColumnMax,
+                extraChrome: 32 // メニューの矢印ぶん
+            )
+        }
+        // 閉じたら読み込んだ zip と一覧を捨てる(ShelfCoverImportViewModel.setPresented。2026-10-04 の監査 TW-22)。
+        .auxiliaryWindowPresence { viewModel.setPresented($0) }
     }
 
     // MARK: - 一覧
@@ -183,7 +155,6 @@ private struct ShelfCoverImportContentView: View {
             .customizationID("book")
             .disabledCustomizationBehavior([.reorder, .visibility])
         }
-        // 自動調整が済んだ時点で一度だけ作り直す(他の一覧ウインドウと同じ理由)。
         .id(didAutoSizeColumns)
     }
 
@@ -192,53 +163,6 @@ private struct ShelfCoverImportContentView: View {
         if row.candidates.isEmpty { return .secondary }
         if row.selectedBookID == nil { return .orange }
         return .primary
-    }
-
-    /// 列幅を、実際に並ぶ文字列の長さから決める(他の一覧ウインドウと同じ部品)。
-    private func autoSizeColumnsIfNeeded() {
-        guard !didAutoSizeColumns, !viewModel.rows.isEmpty else { return }
-        entryColumnWidth = ExportColumnWidthEstimator.idealWidth(
-            for: viewModel.rows.map(\.entryName),
-            minWidth: Self.entryColumnMin, maxWidth: Self.entryColumnMax, extraChrome: 12
-        )
-        bookColumnWidth = ExportColumnWidthEstimator.idealWidth(
-            for: viewModel.rows.map { $0.selectedBookID ?? $0.candidates.first ?? "" },
-            minWidth: Self.bookColumnMin, maxWidth: Self.bookColumnMax,
-            extraChrome: 32 // メニューの矢印ぶん
-        )
-        didAutoSizeColumns = true
-    }
-
-    // MARK: - 下部
-
-    private var statusBar: some View {
-        ListWindowStatusBar {
-            Group {
-                Text("\(viewModel.shownRows.count) of \(viewModel.rows.count) images shown")
-
-                if viewModel.importableCount > 0 {
-                    ListWindowStatusSeparator()
-                    Text("\(viewModel.importableCount) will be imported")
-                        .monospacedDigit()
-                }
-                if !viewModel.ignoredEntryNames.isEmpty {
-                    ListWindowStatusSeparator()
-                    Text("\(viewModel.ignoredEntryNames.count) skipped")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                if let message = viewModel.resultMessage {
-                    ListWindowStatusSeparator()
-                    Label {
-                        Text(message)
-                    } icon: {
-                        Image(systemName: viewModel.didSucceed
-                            ? "checkmark.circle" : "exclamationmark.triangle")
-                    }
-                    .foregroundStyle(viewModel.didSucceed ? Color.primary : Color.orange)
-                }
-            }
-        }
     }
 
     // MARK: - ファイルを選ぶ
@@ -252,10 +176,10 @@ private struct ShelfCoverImportContentView: View {
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
-            didAutoSizeColumns = false
             Task {
                 await viewModel.load(zipAt: url)
-                autoSizeColumnsIfNeeded()
+                // 選び直した zip の名前で測り直す。
+                didAutoSizeColumns = false
             }
         }
     }

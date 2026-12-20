@@ -445,7 +445,7 @@ final class LayoutStore: ObservableObject {
 
     /// カバー画像が上書き設定されている本のbookID一覧。読み方向やページ順の上書きが無くても、
     /// カバーだけ上書きしている本をEPUB出力ウインドウの対象一覧に含められるようにするため
-    /// (EpubExportViewModel.reload参照。isBookLevelSettingEmptyはカバー関連のプロパティを
+    /// (BookExportViewModel.reload参照。isBookLevelSettingEmptyはカバー関連のプロパティを
     /// 考慮していないため、layoutBookIDsだけでは拾えない)。
     func coverOverrideBookIDs() -> Set<String> {
         Set(allBookLayoutSettings().filter(\.hasCoverOverride).map(\.bookID))

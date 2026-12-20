@@ -330,7 +330,7 @@ struct StackNestOpeningTests {
         let harness = try ViewerHarness()
         defer { harness.close() }
         let viewModel = ExportListViewModel(
-            bookmarkStore: harness.library.bookmarks, layoutStore: harness.library.layouts,
+            format: .cbz, bookmarkStore: harness.library.bookmarks, layoutStore: harness.library.layouts,
             metadataStore: harness.library.metadata, preferences: harness.preferences, loadsEligibleRows: false
         )
         let plain = harness.temporary.file("plain.cbz").path
@@ -656,7 +656,6 @@ struct StackNestOpeningTests {
 
 /// 書き出しの 1 冊が実際に書かれたかを数える(書き込みは差し替え)。
 private final class ExportListViewModel: BookExportViewModel {
-    override var format: BookExportFormat { .cbz }
     private(set) var writtenCount = 0
     override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws { writtenCount += 1 }
 }

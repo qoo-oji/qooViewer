@@ -15,9 +15,6 @@ import Testing
 struct BookExportViewModelTests {
     /// 実際には書き出さず、材料と「書いた瞬間の様子」だけを控えるサブクラス。
     private final class StubExportViewModel: BookExportViewModel {
-        override var format: BookExportFormat { .cbz }
-        override var supportsCoverSelection: Bool { true }
-
         private(set) var writtenTo: [URL] = []
         /// `export` が呼ばれた時点で、この URL がまだ存在していたか。
         var sourceURLToWatch: URL?
@@ -65,7 +62,7 @@ struct BookExportViewModelTests {
 
         func makeViewModel() -> StubExportViewModel {
             let viewModel = StubExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts,
+                format: .cbz, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, preferences: preferences,
                 // 対象一覧は組み立てない(登録済みの全本の実在確認が走るため)。
                 loadsEligibleRows: false
@@ -292,7 +289,7 @@ struct BookExportViewModelTests {
         #expect(await viewModel.prepare(row: row, book: book, displayState: nil)
             .bookmarks.map(\.pageKey) == ["p3"])
 
-        viewModel.includeExcludedPages = true
+        viewModel.options.includeExcludedPages = true
         #expect(await viewModel.prepare(row: row, book: book, displayState: nil)
             .bookmarks.map(\.pageKey) == ["p2"])
     }

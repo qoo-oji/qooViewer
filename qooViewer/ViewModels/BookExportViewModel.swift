@@ -4,23 +4,15 @@ import Foundation
 import SwiftUI
 import Combine
 
-/// EPUB / PDF / CBZ の各出力ウインドウが共通で使うロジックの基底クラス。
-///
-/// 元々はEpubExportViewModelだけがあり、PDF出力を足す際にほぼ丸ごとコピーされ、
-/// 「EpubExportViewModelの同種のコメント参照」という注意書きで2本が並行して保守されていた。
-/// CBZ出力を足すと3本目の同じコピーになるため、共通部分をここへ集約し、各形式は
-/// 「1冊ぶんの材料をどの形で書き出すか」の差分だけを持つサブクラスにしてある。
+/// EPUB / PDF / CBZ の書き出しウインドウと、1冊だけ書き出すシートのロジック。形式の違いは`BookExportFormat`と、
+/// 材料を書き出し側へ渡す`export(_:to:)`だけ(形式ごとのサブクラスは2026-12-20になくした)。
 ///
 /// ここに集約したもの:
 /// - 対象一覧の組み立てと実在確認(reload / applyEligibleBookIDs)
 /// - タイトル・著者名の編集欄(titleOverrides / authorOverrides)
-/// - カバー画像の選択(supportsCoverSelectionがtrueのサブクラスのみ使う)
+/// - カバー画像の選択(supportsCoverSelectionがtrueの形式のみ使う)
 /// - 出力先の空き容量チェック
 /// - 出力の進捗・キャンセル・同名ファイル確認・失敗集約(startExport)
-///
-/// サブクラスが必ず用意するもの(下の「サブクラスの拡張点」参照):
-/// - format
-/// - export(_:to:)
 ///
 /// @MainActor: SwiftUIのView(@ObservedObject)から直接観測される。
 @MainActor
@@ -80,7 +72,7 @@ class BookExportViewModel: ObservableObject {
     }
 
     /// 1冊ぶんの書き出しに必要な材料のうち、形式に依らない共通部分。
-    /// 基底クラスがDB・ファイルから集めてサブクラスのexport(_:to:)へ渡す
+    /// DB・ファイルから集めてexport(_:to:)へ渡す
     /// (各形式のBookExportInputは、この内容を自分の語彙へ詰め替えるだけで済む)。
     struct PreparedBook {
         let row: Row
@@ -92,7 +84,7 @@ class BookExportViewModel: ObservableObject {
         /// pageKey -> 利用者が記録した画像の向き(PageRotationOverride。書き出す画像はこの向きにする)。
         var pageRotations: [String: Int] = [:]
         /// 見開き/単ページ。本ごとの上書き・画面・ファイル自身の指定・最後にビューアで表示していた状態のどれも無ければnil
-        /// (一度も開いていない本。サブクラス側で指定を書かない)。
+        /// (一度も開いていない本。指定を書かない)。
         let forcedDisplayMode: DisplayMode?
         /// 本ごとの上書きが無い場合は環境設定の既定読み方向で埋めた、常に確定した読み方向。
         ///
@@ -105,7 +97,7 @@ class BookExportViewModel: ObservableObject {
         let readingDirection: ReadingDirection
         /// 実際の出力順に対応するpageKeyへ解決済みのブックマーク。
         let bookmarks: [ExportBookmark]
-        /// カバーの上書き指定(supportsCoverSelectionがfalseのサブクラスでは常にnil)。
+        /// カバーの上書き指定(supportsCoverSelectionがfalseの形式では常にnil)。
         let coverOverride: ExportCoverOverride?
         /// この画面で編集されたタイトル。空文字/nilなら未編集扱い。
         let title: String?
@@ -211,23 +203,13 @@ class BookExportViewModel: ObservableObject {
 
     // MARK: - 出力オプション
 
-    /// 画像ファイルの連番リネーム。ONの場合、書き出す順序(ページ順補正を反映済み)を基準に、
-    /// 桁数可変の連番("000.jpg"など)へリネームする。
-    ///
-    /// PDF出力はページごとの画像ファイル名という概念自体を持たないため、この値を使わない
-    /// (PDFExportOptionsにも対応する項目は無い)。既定値は形式によって異なるため、
-    /// 必要なサブクラスが自身のinitで設定し直す(CBZは既定ONにしている。理由はそちら参照)。
-    @Published var renumberImagesSequentially = false
-    /// 除外(非表示)ページを含めるか。false(既定)なら除外ページは出力に含めない。
-    @Published var includeExcludedPages = false
+    /// 出力オプション。画面のトグルは、環境設定「レイアウト」の形式ごとの既定値(ユーザー要望)から始まる、その1回限りの上書き。
+    @Published var options: BookExportOptions
 
-    /// 上の2つを環境設定「レイアウト」の形式ごとの既定値へ戻す。initが取り込むのと同じ値で、
-    /// 出力ウインドウが開かれるたびにExportWindowContentの`auxiliaryWindowPresence`から呼ぶ(理由はそちらの
-    /// コメント参照)。**形式が自分の項目を持つサブクラスは、上書きしてそれも戻す**(CbzExportViewModel の
-    /// Volume。2026-10-04 の監査 TW-3 まで戻し忘れていた)。
+    /// オプションを既定値へ戻す。initが取り込むのと同じ値で、出力ウインドウが開かれるたびにExportWindowContentの
+    /// `auxiliaryWindowPresence`から呼ぶ(理由はそちらのコメント参照)。
     func resetOptionsToDefaults() {
-        renumberImagesSequentially = preferences.bookExportRenumbersImages(for: format)
-        includeExcludedPages = preferences.bookExportIncludesExcludedPages(for: format)
+        options = BookExportOptions(defaultsFor: format, in: preferences)
     }
 
     // MARK: - 実行中の状態
@@ -305,27 +287,17 @@ class BookExportViewModel: ObservableObject {
     ///   なので、そもそも一覧を経由してはいけない(exportOpenBook(_:to:)参照)。
     ///
     ///   一覧を持たないインスタンスは変更通知も購読しない(reload()する相手が無いため)。
-    /// - Parameter collectionStore: 元ファイルのURLを解決する手がかりを1つ増やすためだけに
-    ///   受け取る(コレクションに登録した本はセキュリティスコープ付きブックマークを持っている)。
-    ///   コレクションを持たない経路(単体テスト、ビューアからの1冊書き出し)はnilのままでよい。
     init(
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
-        preferences: AppPreferences, collectionStore: CollectionStore? = nil,
+        format: BookExportFormat, bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
+        preferences: AppPreferences,
         loadsEligibleRows: Bool = true
     ) {
+        self.format = format
         self.bookmarkStore = bookmarkStore
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore
         self.preferences = preferences
-        self.collectionStore = collectionStore
-        // 書き出しオプションの初期値は、環境設定「レイアウト」の形式ごとの既定値から取る
-        // (ユーザー要望。AppPreferences.bookExportRenumbersImages参照)。画面のトグルは
-        // ここから始まる、その1回限りの上書きとして残る。
-        //
-        // formatはサブクラスが上書きする計算プロパティだが、Swiftではサブクラスの
-        // 格納プロパティはsuper.init()より前に初期化が済んでいるため、ここから呼んで問題ない。
-        self.renumberImagesSequentially = preferences.bookExportRenumbersImages(for: format)
-        self.includeExcludedPages = preferences.bookExportIncludesExcludedPages(for: format)
+        self.options = BookExportOptions(defaultsFor: format, in: preferences)
         guard loadsEligibleRows else { return }
         reload()
 
@@ -441,40 +413,52 @@ class BookExportViewModel: ObservableObject {
         reload()
     }
 
-    // MARK: - サブクラスの拡張点
+    // MARK: - 形式
 
     /// このViewModelが書き出す形式。
-    ///
-    /// Swiftには抽象メンバーの仕組みが無いため、既定実装をpreconditionFailureにして
-    /// 「サブクラスで必ず上書きすること」を実行時に強制している(この基底クラスは
-    /// 直接インスタンス化されない)。
-    ///
-    /// 以前はここが`outputFileExtension`("epub"/"pdf"/"cbz")という文字列だった。形式ごとの
-    /// 既定オプション(環境設定「レイアウト」)を読むのに形式そのものが要るようになったため、
-    /// 拡張子を持つ`BookExportFormat`へ置き換えてある(拡張子はそちらから引ける)。
-    var format: BookExportFormat {
-        preconditionFailure("サブクラスで必ず上書きすること")
-    }
+    let format: BookExportFormat
 
-    /// 出力ファイルの拡張子。出力先のファイル名の決定にだけ使う。
-    final var outputFileExtension: String { format.fileExtension }
+    /// カバー画像の選択機能を持つか(EPUB / CBZ。ユーザー要望)。持つ形式では、カバー画像だけを上書き設定している本も対象一覧に
+    /// 含め、カバー列の解決処理も動かす。PDFは「ページではないカバー画像」の仕組みが無く、実質的に1ページ目がカバーになるので持たない。
+    var supportsCoverSelection: Bool { format != .pdf }
 
-    /// カバー画像の選択機能を持つか。trueのサブクラス(EPUB / CBZ)では、カバー画像だけを
-    /// 上書き設定している本も対象一覧に含め、カバー列の解決処理も動かす。
-    /// PDF出力はカバーの概念自体を持たないためfalse(BookExportInputのコメント参照)。
-    var supportsCoverSelection: Bool { false }
-
-    /// 1冊ぶんの実際の書き出し。基底クラスが集めた材料を、BookExportInputと自分の形式のOptionsへ
-    /// 詰め替えてExporterを呼ぶだけでよい。
+    /// 1冊ぶんの実際の書き出し(テストが差し替える)。集めた材料をBookExportInputへ詰め替えて、形式のExporterを呼ぶ。
     func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
-        preconditionFailure("サブクラスで必ず上書きすること")
+        let metadata = prepared.metadata
+        let input = BookExportInput(
+            book: prepared.book,
+            pageOrderOverride: prepared.pageOrderOverride,
+            pageOverrides: prepared.pageOverrides,
+            readingDirection: prepared.readingDirection,
+            forcedDisplayMode: prepared.forcedDisplayMode,
+            bookmarks: prepared.bookmarks,
+            coverOverride: prepared.coverOverride,
+            titleOverride: prepared.title,
+            author: prepared.author,
+            // シリーズ名・巻数はこの画面に入力欄が無く、メタデータDBの登録内容をそのまま使う(ユーザー要望)。
+            series: metadata?.series,
+            // ComicInfoのNumberはxs:stringなので生の巻数のまま(「上」「下」も書ける)。EPUBのgroup-positionとPDFの
+            // calibre:series_indexは数値必須のうえ「シリーズの中の位置」なので、並べ替え用の数(BookMetadata.exportableVolumeSort)。
+            seriesIndex: format == .cbz ? metadata?.seriesIndex : metadata?.exportableVolumeSort,
+            language: exportLanguageCode,
+            additionalAuthors: prepared.additionalAuthors,
+            genre: metadata?.genre,
+            notes: metadata?.info,
+            volumeSort: metadata?.volumeSort.flatMap(BookMetadataRow.exportableVolumeText),
+            pageRotations: prepared.pageRotations
+        )
+        switch format {
+        case .cbz: try await CbzExporter.export(input, options: options, to: destination)
+        case .epub: try await EpubExporter.export(input, options: options, to: destination)
+        case .pdf: try await PDFExporter.export(input, options: options, to: destination)
+        }
     }
 
     // MARK: - 対象一覧
 
     /// 対象一覧を読み直す。レイアウト情報・ブックマーク情報・メタデータのいずれかを持つ本を
     /// 対象にする。カバー画像だけを上書き設定している本(読み方向・ページ順等の上書きは無い)は、
-    /// カバー選択機能を持つサブクラスでのみ対象に含める(layoutStore.layoutBookIDsは
+    /// カバー選択機能を持つ形式でのみ対象に含める(layoutStore.layoutBookIDsは
     /// isBookLevelSettingEmptyでカバー関連プロパティを見ていないため、これだけでは拾えない)。
     ///
     /// 元のファイル形式による制限は設けない(ユーザー要望。zip/cbz・rar/cbr・7z/cb7・pdf・
@@ -641,22 +625,18 @@ class BookExportViewModel: ObservableObject {
 
     /// ユーザー要望により、上部の「選択」メニュー(4条件)と「選択解除」ボタンは廃止し、
     /// 代わりに一覧のタイトル行にチェックボックスを設けて全選択/全選択解除を行う形にした
-    /// (各出力ウインドウのExportWindowContent.selectAllBinding参照)。
+    /// (ツールバーの SelectAllToggle)。
     ///
     /// 対象は**今一覧に出ている行だけ**(ユーザーの指示: 「絞り込んだ状態ですべて選択を
     /// クリックすると、絞り込んだファイルだけがチェックボックスがONになる」)。絞り込みで
     /// 隠れている行の選択には触れないため、「Aで絞って全選択 → Bで絞ってさらに全選択 →
-    /// まとめて書き出す」という積み上げ方ができる(保存データの削除ウインドウの
-    /// LibraryCleanupViewModel.setAllShownRowsSelectedと同じ扱い)。
-    final func selectAll() { selectedBookIDs.setSelected(shownRows.map(\.bookID), true) }
-    final func deselectAll() { selectedBookIDs.setSelected(shownRows.map(\.bookID), false) }
-
-    /// 今一覧に出ている行がすべて選択されているか(ツールバーの「すべて選択」トグルの状態)。
-    var isEveryShownRowSelected: Bool {
-        selectedBookIDs.containsEvery(of: shownRows.map(\.bookID))
+    /// まとめて書き出す」という積み上げ方ができる(保存データの削除ウインドウと同じ扱い)。
+    final var isEveryShownRowSelected: Bool {
+        get { selectedBookIDs[containsEvery: shownRows.map(\.bookID)] }
+        set { selectedBookIDs[containsEvery: shownRows.map(\.bookID)] = newValue }
     }
 
-    // MARK: - カバー画像(supportsCoverSelectionがtrueのサブクラスのみ使う)
+    // MARK: - カバー画像(supportsCoverSelectionがtrueの形式のみ使う)
 
     /// カバー画像の選び方そのもの(表示名の解決・ページピッカー・外部ファイル・既定に戻す)。
     ///
@@ -809,7 +789,7 @@ class BookExportViewModel: ObservableObject {
     /// **確かめている間(最長 `diskSpaceCheckLimit`)にウインドウが閉じられたら書き出さない**(2026-10-04 のレビューの R8a-2)。以前は
     /// 待った後にそのまま `startExport` へ進んだので、閉じたウインドウの裏で書き出しが始まり、結果のシートは次に開いたときに出た。
     /// 閉じて開き直した場合も、開き直した一覧は読み直されているので書き出さない(押し直してもらう)。行のチェックは確かめている間
-    /// 淡色(`isBusy`。ExportSelectionCell)なので、選択は押したときのまま。
+    /// 淡色(`isBusy`。ExportWindowContentのチェックボックス列)なので、選択は押したときのまま。
     final func exportAfterCheckingDiskSpace(destinationFolder: URL) async -> DiskSpaceCheckedExport {
         let serial = presentationSerial
         let hasSpace = await hasSufficientDiskSpace(at: destinationFolder)
@@ -835,9 +815,6 @@ class BookExportViewModel: ObservableObject {
 
     /// 上のdirect分。exportOpenBook(_:displayState:to:)が呼ばれたときだけ埋まる。
     private var directSourceURLs: [String: URL] = [:]
-
-    /// URL解決の手がかりを増やすためだけに持つ(initのコメント参照)。
-    private weak var collectionStore: CollectionStore?
 
     /// いま開いている本を書き出すときに、**画面で見えているとおり**に補うための表示状態。
     /// exportOpenBook(_:displayState:to:)が呼ばれたときだけ埋まる(3つの書き出しウインドウは
@@ -1025,7 +1002,7 @@ class BookExportViewModel: ObservableObject {
         return true
     }
 
-    /// 1冊ぶんの材料をDB・ファイルから集め、出力先を確定して、サブクラスのexport(_:to:)へ渡す。
+    /// 1冊ぶんの材料をDB・ファイルから集め、出力先を確定して、export(_:to:)へ渡す。
     /// - Parameter noticesApplied: `row` へ当て済みの付け替えの知らせの数(runExport が Task を作る前に数える)。
     private func exportOne(row target: Row, destinationFolder: URL, noticesApplied: Int) async throws {
         // Task へ移る間に届いた付け替えを当ててから引く(以前はここで数え始めたので、それらを当てずに古い bookID で引き、「見つからない」
@@ -1069,7 +1046,7 @@ class BookExportViewModel: ObservableObject {
         // この関数内で2回(EffectivePageOrder.pageKeys呼び出し用とPreparedBook用)使うぶんを
         // まとめて1回だけ読んでおく(結果は同一)。
         let pageOrderOverride = settings?.pageOrderOverride
-        let excludedKeys = includeExcludedPages
+        let excludedKeys = options.includeExcludedPages
             ? []
             : Set(overrides.filter { $0.value == .excluded }.map(\.key))
         let legacyOrderedKeys = EffectivePageOrder.legacyOrderedPageKeys(
@@ -1128,13 +1105,13 @@ class BookExportViewModel: ObservableObject {
         return prepared
     }
 
-    /// 集めた材料を、サブクラスの `export(_:to:)` に書かせて出力先へ置く。
+    /// 集めた材料を、`export(_:to:)` に書かせて出力先へ置く。
     /// 同名ファイルの確認・一時ファイル・置き換えはここが持つ(`prepare` と分けてある理由は
     /// そちらのコメント参照)。
     func write(_ prepared: PreparedBook, to destinationFolder: URL) async throws {
         let row = prepared.row
         let destinationFileURL = destinationFolder
-            .appendingPathComponent("\(row.displayName).\(outputFileExtension)")
+            .appendingPathComponent("\(row.displayName).\(format.fileExtension)")
         // 本を読んでいる間に取り消されたら、ここで止める(TW-4)。
         try Task.checkCancellation()
         // 出力先への問い合わせ・置き換えは FileSystem の上で(2026-10-05 の監査の範囲外の指摘。以前はメインで、保存先が応答しない共有だと
@@ -1157,9 +1134,9 @@ class BookExportViewModel: ObservableObject {
         // 別ボリュームをまたがないため最後の置き換えが単なるリネームで済み、書き出しの途中で失敗したり、ユーザーがキャンセル
         // したりした場合も、出力先には中途半端なファイルが残らない(PDFExporterが「壊れたファイルだけが残る」不具合を直したときと
         // 同じ考え方を、3つの形式すべてに効く1か所へ寄せたもの)。失敗・中止で置かなかった一時ファイルは、手放した時点で窓口が消す。
-        let outputFileExtension = outputFileExtension
+        let fileExtension = format.fileExtension
         let temporary = try await FileSystem.run { access in
-            try access.temporaryFile(.forPlacing(at: destinationFileURL), extension: outputFileExtension)
+            try access.temporaryFile(.forPlacing(at: destinationFileURL), extension: fileExtension)
         }
         do {
             try await export(prepared, to: .temporary(temporary))

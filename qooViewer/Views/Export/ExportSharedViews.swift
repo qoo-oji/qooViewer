@@ -2,12 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// EPUB / PDF / CBZ の各出力ウインドウが共有する部品。
-///
-/// 元々はEpubExportWindow内のprivateな型としてだけ存在し、PDF出力ウインドウを足す際に
-/// 「PDF」を頭に付けた同じ実装がもう1組コピーされていた。CBZ出力ウインドウで3組目に
-/// なるため、形式に依存しないものをここへ集約した(ViewModel側をBookExportViewModelへ
-/// 集約したのと同じ理由)。
+/// 書き出しウインドウ(ExportWindowContent)と1冊だけ書き出すシート(OpenBookExportSheet)が共有する部品。
 
 /// 出力ウインドウの各列(ファイル名・タイトル・著者名)の幅を、ウインドウを開いた時点の
 /// 一覧の内容に応じて自動調整するための計算ロジック(ユーザー要望: 各列に表示する文字列の
@@ -189,40 +184,27 @@ struct ExportResultSheet: View {
 /// 出す必要が生まれたため、ここへ集約した(3か所で内容を揃える、というこのリポジトリの
 /// 既定の作法。`PageContextMenuItems`のコメント参照)。
 ///
-/// 受け取るのは基底クラスの`BookExportViewModel`。CBZ固有の項目だけは、その場で
-/// `CbzExportViewModel`へ降ろして観測し直す(同じインスタンスなので、どちらで観測しても
-/// 変更通知は届く)。
+/// どの項目を出すかはBookExportFormatが決める(環境設定「レイアウト」の既定値の行と同じ判断を2か所に書かないため。
+/// BookExportFormat.supportsImageRenumbering参照)。
 struct BookExportFormatOptions: View {
-    let format: BookExportFormat
     @ObservedObject var viewModel: BookExportViewModel
 
     var body: some View {
-        // どの項目を出すかはBookExportFormatが決める(環境設定「レイアウト」の既定値の行と
-        // 同じ判断を2か所に書かないため。BookExportFormat.supportsImageRenumbering参照)。
+        let format = viewModel.format
         if format == .cbz {
-            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.renumberImagesSequentially)
+            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.options.renumberImagesSequentially)
                 // CBZには読み順を表すメタデータが無く、ファイル名の並び順だけが順序を決めるため、
                 // OFFにするとページの並べ替え・除外が他アプリで再現されないことがある
                 // (この補足はCBZにしか当てはまらないので、EPUBの同じ項目には付けない)。
                 .help("CBZ files have no page-order metadata, so readers sort by file name. Turn this off only if you want to keep the original file names.")
         } else if format.supportsImageRenumbering {
-            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.renumberImagesSequentially)
+            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.options.renumberImagesSequentially)
         }
-        Toggle("Include Excluded Pages", isOn: $viewModel.includeExcludedPages)
-        if format.supportsComicInfoVolumeElement, let cbz = viewModel as? CbzExportViewModel {
-            CbzVolumeElementToggle(viewModel: cbz)
+        Toggle("Include Excluded Pages", isOn: $viewModel.options.includeExcludedPages)
+        if format.supportsComicInfoVolumeElement {
+            Toggle("Also Write the Volume Number to ComicInfo\u{2019}s Volume Element", isOn: $viewModel.options.writesVolumeElement)
+                .help("Kavita reads Volume as the volume number, but Komga appends it to the series name, which can split a series into one series per volume.")
         }
-    }
-}
-
-/// CBZ固有の1項目。`writesVolumeElement`は`CbzExportViewModel`にしかないため、双方向の
-/// Bindingを作るにはその型として観測している必要がある。
-private struct CbzVolumeElementToggle: View {
-    @ObservedObject var viewModel: CbzExportViewModel
-
-    var body: some View {
-        Toggle("Also Write the Volume Number to ComicInfo\u{2019}s Volume Element", isOn: $viewModel.writesVolumeElement)
-            .help("Kavita reads Volume as the volume number, but Komga appends it to the series name, which can split a series into one series per volume.")
     }
 }
 

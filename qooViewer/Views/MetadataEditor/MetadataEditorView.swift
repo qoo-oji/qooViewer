@@ -860,7 +860,7 @@ struct MetadataBookTableView: View {
             }
         }
         // 確かめの窓は 1 つの `.alert` にまとめる(シリーズ名の確かめは AppKit で出す ―― `applySeriesName` のコメント)。
-        .alert(alertTitle, isPresented: Binding(get: { tableAlert != nil }, set: { if !$0 { tableAlert = nil } }),
+        .alert(alertTitle, isPresented: $tableAlert.isPresent,
                presenting: tableAlert) { alert in
             switch alert {
             case .delete(let ids):

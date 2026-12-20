@@ -177,10 +177,7 @@ private extension View {
     func editorBookOpenFailureAlert(_ failure: Binding<EditorBookOpenFailure?>, locale: Locale) -> some View {
         alert(
             "Could Not Open Book",
-            isPresented: Binding(
-                get: { failure.wrappedValue != nil },
-                set: { isPresented in if !isPresented { failure.wrappedValue = nil } }
-            ),
+            isPresented: failure.isPresent,
             presenting: failure.wrappedValue
         ) { _ in
             Button("OK") { failure.wrappedValue = nil }
@@ -472,37 +469,6 @@ struct BookmarkEditorView: View {
         }
     }
 
-    /// 並べ替えメニューの「基準」側(名前/追加日時/更新日時)。昇順・降順は保ったまま基準だけを
-    /// 差し替える(ユーザー要望: 基準と昇順/降順を別々に選べるようにしたい)。
-    /// 並べ替えは結果を即座に見たい操作のため、他のメニューと同じくwithoutAnimationを通す
-    /// (このファイル冒頭のコメント参照)。
-    private var sortFieldBinding: Binding<ItemSortOption.Field> {
-        withoutAnimation(
-            Binding(
-                get: { bookmarkStore.bookSortOption.field },
-                set: { newField in
-                    bookmarkStore.bookSortOption = ItemSortOption(
-                        field: newField, ascending: bookmarkStore.bookSortOption.isAscending
-                    )
-                }
-            )
-        )
-    }
-
-    /// 並べ替えメニューの「昇順/降順」側。基準は保ったまま向きだけを差し替える。
-    private var sortAscendingBinding: Binding<Bool> {
-        withoutAnimation(
-            Binding(
-                get: { bookmarkStore.bookSortOption.isAscending },
-                set: { isAscending in
-                    bookmarkStore.bookSortOption = ItemSortOption(
-                        field: bookmarkStore.bookSortOption.field, ascending: isAscending
-                    )
-                }
-            )
-        )
-    }
-
     /// bookFilter・searchTextを適用し、bookmarkStore.bookSortOptionに従って並べた最終的な行一覧。
     private var filteredSortedRows: [EditorBookRow] {
         var rows = mergedRows
@@ -751,7 +717,7 @@ struct BookmarkEditorView: View {
                         // 「タイトル」を出さないため(ブックマークには名前しか無い。
                         // ItemSortOptionの型コメント参照)。
                         Menu {
-                            Picker(selection: sortFieldBinding) {
+                            Picker(selection: withoutAnimation($bookmarkStore.bookSortOption.field)) {
                                 ForEach(ItemSortOption.Field.withoutTitle) { field in
                                     Label {
                                         Text(field.titleKey)
@@ -767,7 +733,7 @@ struct BookmarkEditorView: View {
 
                             Divider()
 
-                            Picker(selection: sortAscendingBinding) {
+                            Picker(selection: withoutAnimation($bookmarkStore.bookSortOption.isAscending)) {
                                 Text("Ascending").tag(true)
                                 Text("Descending").tag(false)
                             } label: {
@@ -918,12 +884,7 @@ struct BookmarkEditorView: View {
             // 含む)を新規に作り直すため、どちらの問題も構造的に解消できる
             // (SelectAllTextField.makeNSViewが呼ばれるたびに、そのときのrenameTextの値で
             // 新しいNSTextFieldが作られ、必ず全選択状態でフォーカスされる)。
-            .sheet(
-                isPresented: Binding(
-                    get: { renamingBookmark != nil },
-                    set: { isPresented in if !isPresented { renamingBookmark = nil } }
-                )
-            ) {
+            .sheet(isPresented: $renamingBookmark.isPresent) {
                 BookmarkRenameSheet(
                     text: $renameText,
                     onSave: {
@@ -955,10 +916,7 @@ struct BookmarkEditorView: View {
             // 4.4節「ブックマークを全削除」の確認。
             .alert(
                 "Delete All Bookmarks?",
-                isPresented: Binding(
-                    get: { pendingDeleteBookmarksBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteBookmarksBookID = nil } }
-                )
+                isPresented: $pendingDeleteBookmarksBookID.isPresent
             ) {
                 Button("Cancel", role: .cancel) { pendingDeleteBookmarksBookID = nil }
                 Button("Delete", role: .destructive) {
@@ -979,10 +937,7 @@ struct BookmarkEditorView: View {
             // 4.4節「レイアウトを全削除」の確認。
             .alert(
                 "Delete All Layout Info?",
-                isPresented: Binding(
-                    get: { pendingDeleteLayoutBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteLayoutBookID = nil } }
-                )
+                isPresented: $pendingDeleteLayoutBookID.isPresent
             ) {
                 Button("Cancel", role: .cancel) { pendingDeleteLayoutBookID = nil }
                 Button("Delete", role: .destructive) {
@@ -1005,10 +960,7 @@ struct BookmarkEditorView: View {
             // そのまま両方呼ぶだけ(新しい削除ロジック自体は追加していない)。
             .alert(
                 "Delete All Bookmarks and Layouts?",
-                isPresented: Binding(
-                    get: { pendingDeleteBookmarksAndLayoutBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteBookmarksAndLayoutBookID = nil } }
-                )
+                isPresented: $pendingDeleteBookmarksAndLayoutBookID.isPresent
             ) {
                 Button("Cancel", role: .cancel) { pendingDeleteBookmarksAndLayoutBookID = nil }
                 Button("Delete", role: .destructive) {
@@ -1621,14 +1573,7 @@ private struct BookmarkDetailPane: View {
         .pendingBookOpenIndicator(pendingOpen)
         // 3.3節の伝播範囲選択。ViewerView.swiftと全く同じ文言・選択肢・部品(ChoiceListSheet)を使う。
         // `.confirmationDialog`は選択肢 4 つ + キャンセルで 4 つ目を捨て、キャンセルを「OK」に変えた(2026-10-24 に実測)。
-        .sheet(
-            isPresented: Binding(
-                get: { pendingLayoutChange != nil },
-                set: { isPresented in
-                    if !isPresented { pendingLayoutChange = nil }
-                }
-            )
-        ) {
+        .sheet(isPresented: $pendingLayoutChange.isPresent) {
             if let pending = pendingLayoutChange {
                 ChoiceListSheet<LayoutPropagationScope?>(
                     titleKey: "Apply Layout Change To…",

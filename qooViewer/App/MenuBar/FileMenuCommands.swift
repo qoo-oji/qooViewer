@@ -332,17 +332,17 @@ struct FileMenuCommands: MenuBarCommands {
             // ファイルブラウザで本を 1 冊選んでいるときは、書き出しのウインドウではなくその本を書き出す(2026-09-15。
             // 右クリックの「本の書き出し」と同じ。FileBrowserActions.exportBook)。
             Button("Export as EPUB…") {
-                exportFromMenu(.epub, windowID: "epubExport")
+                exportFromMenu(.epub)
             }
             // PDF出力(ユーザー要望: EPUB出力と同様、ブックマーク・タイトル・著者名を
             // 埋め込んだPDFを書き出せるようにしたい)。EPUB出力の直下に配置する。
             Button("Export as PDF…") {
-                exportFromMenu(.pdf, windowID: "pdfExport")
+                exportFromMenu(.pdf)
             }
             // CBZ出力(ユーザー要望: DB上のメタデータをComicInfo.xmlとして埋め込んだ
             // cbzを書き出せるようにしたい)。PDF出力の直下に配置する。
             Button("Export as CBZ…") {
-                exportFromMenu(.cbz, windowID: "cbzExport")
+                exportFromMenu(.cbz)
             }
         }
     }
@@ -391,14 +391,14 @@ struct FileMenuCommands: MenuBarCommands {
 
     /// ファイルメニューの「EPUB/PDF/CBZとして書き出す…」。ファイルブラウザで本を1冊選んでいればその本を書き出し
     /// (右クリックの「本の書き出し」と同じ)、それ以外は従来どおり書き出しのウインドウを開く(2026-09-15)。
-    private func exportFromMenu(_ format: BookExportFormat, windowID: String) {
+    private func exportFromMenu(_ format: BookExportFormat) {
         // 本が出ているかは画面に出ている本の写しで見る(レビュー R5-3。ファイルブラウザの選択の写しと同じ時点の値)。
         if let appState = focusedAppState, !appState.menu.shownBook.hasBook,
            appState.menu.fileBrowser.selection?.canExportBook == true,
            let actions = appState.fileBrowserActions {
             actions.exportBook(actions.state?.selectedEntries ?? [], format: format)
         } else {
-            openWindow(id: windowID)
+            openWindow(id: format.windowID)
         }
     }
 

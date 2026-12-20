@@ -1,16 +1,6 @@
 import Foundation
 import ImageIO
 
-/// EPUB書き出し(設計コンセプト7.2節)のオプション。
-struct EpubExportOptions {
-    /// 画像ファイルの連番リネーム。ONの場合、書き出す順序(2.3節のページ順補正を反映済み)を
-    /// 基準に、桁数可変の連番("000.jpg"など)へリネームする。
-    var renumberImagesSequentially: Bool
-    /// 除外(非表示)ページを含めるか。false(既定)なら除外ページはEPUBに含めない。
-    var includeExcludedPages: Bool
-}
-
-
 /// EpubStructureResolverの逆方向。フォルダ・zip/cbz・rar/cbr・7z/cb7から読み込んだMangaBookと
 /// レイアウト・ブックマーク情報を、固定レイアウト(pre-paginated)のコミックEPUBとして書き出す
 /// (設計コンセプト7節)。
@@ -20,7 +10,7 @@ struct EpubExportOptions {
 /// するため)。zip の書き込みは書庫の共通部品の `ZipWriter`(中は ZIPFoundation ―― 読み込みの `ZipArchiveReader` と同じ
 /// パッケージ)。
 ///
-/// nonisolated: BookLoader/PageLoaderと同じくメインスレッド外(EpubExportWindowが管理する
+/// nonisolated: BookLoader/PageLoaderと同じくメインスレッド外(書き出しのViewModelが管理する
 /// バックグラウンドタスク)から呼ばれるため、Xcode 26既定のMainActor自動分離の対象外にしている。
 nonisolated enum EpubExporter {
     private static let textDirectory = "Text"
@@ -103,7 +93,7 @@ nonisolated enum EpubExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: BookExportInput, options: EpubExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
         let source = try BookExportSource(
             book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
             includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations

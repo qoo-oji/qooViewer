@@ -102,7 +102,7 @@ struct FormatsPane: View {
             saved = PresetDraft(now)
             if !wasDirty { draft = saved }
         }
-        .confirmationDialog("There are unsaved changes", isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } })) {
+        .confirmationDialog("There are unsaved changes", isPresented: $pendingSelection.isPresent) {
             Button("Discard the changes and move on", role: .destructive) { if let next = pendingSelection { load(next) } }
         } message: {
             Text("The changes you made to “%@” take effect only once you save them.".ui(draft.preset.displayName))

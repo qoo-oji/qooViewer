@@ -31,10 +31,10 @@ struct EpubExportTests {
 
     /// `options` を省くと既定(画面の既定値と同じ)。既定引数の式には `ExportInputs.epubOptions` を
     /// 直接は書けない ―― 既定引数はメインアクター外として検査されるため(`MangaBook` と同じく
-    /// `EpubExportOptions` もメインアクターの型)。nil を受けて中で解く。
+    /// `BookExportOptions` もメインアクターの型)。nil を受けて中で解く。
     private func export(
         _ source: ExportSource, _ input: BookExportInput,
-        options: EpubExportOptions? = nil, name: String = "book"
+        options: BookExportOptions? = nil, name: String = "book"
     ) async throws -> Exported {
         let url = source.destination("\(name).epub")
         try await EpubExporter.export(input, options: options ?? ExportInputs.epubOptions, to: .anyPlace(url))
@@ -79,7 +79,7 @@ struct EpubExportTests {
         let source = try await ExportSource.folder(pages: 3, label: "epub-names")
         let exported = try await export(
             source, ExportInputs.epub(source, pageOrderOverride: source.pageKeys.reversed()),
-            options: EpubExportOptions(renumberImagesSequentially: false, includeExcludedPages: false),
+            options: BookExportOptions(renumberImagesSequentially: false, includeExcludedPages: false),
             name: "names"
         )
         #expect(exported.structure.pages.map(\.entryPath) == [

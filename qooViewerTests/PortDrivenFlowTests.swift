@@ -137,8 +137,8 @@ struct PortDrivenFlowTests {
             let source = try FixtureFolder.make(
                 at: temporary.file("book-\(records)"), pages: [.init("p01.png", number: 1), .init("p02.png", number: 2)]
             )
-            let viewModel = CbzExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            let viewModel = BookExportViewModel(
+                format: .cbz, bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
                 preferences: preferences, loadsEligibleRows: false
             )
             viewModel.diskCaches = caches

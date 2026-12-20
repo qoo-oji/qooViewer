@@ -493,6 +493,8 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
 ### 一覧ウインドウの共通の形
 
 メタデータの編集・書き出し3種・ブックマーク/レイアウトの編集・保存データの削除・履歴の削除は同じ形です。新設するときは全部やってください。
+検索欄を持つ一覧は枠ごと `ListWindow`(ツールバー・検索欄・ステータスバー)、ViewModel の持ち方は `OwnedWindowModel`、「すべて選択」・
+チェックボックス列・行の削除ボタン・選択件数・列幅を 1 回だけ測る `autoSizesColumns` も `Views/ListWindow.swift` にあります(2026-12-20)。
 
 1. 操作(検索・絞り込み・並べ替え・追加)はタイトルバーのツールバーへ。中身に見出しや説明文を置かない。
 2. 一覧はツールバーの下へスクロールして潜る(`ScrollEdgeEffect.hardTopScrollEdgeEffect()`、macOS 26 のみ効く)。
@@ -505,7 +507,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
    `EmptyView` は幅を持たず列がずれる)。
 7. チェックは絞り込みをまたいで積み上がる。「すべて選択」は表示中の行だけ。
 8. 検索欄は `releasesFocusOnOutsideClick()`(欄の外のクリック・Return・Esc でフォーカスを外す)。
-9. ViewModel は `@EnvironmentObject` が揃ってから作るため、親は素の `@State` で持ち、
+9. ViewModel は `@EnvironmentObject` が揃ってから作るため、親は素の `@State` で持ち(`OwnedWindowModel`)、
    観測は `@ObservedObject` を持つ子ビューに任せる(親が観測しないと再描画されない)。
 10. 単一インスタンスの `Window` なので、変更通知を購読して一覧を読み直す。
 

@@ -547,15 +547,56 @@ struct QooViewerApp: App {
     /// ON の間も「ウインドウ」メニューには並べない。OFF にした時点で開いていたウインドウは、自分で閉じる(AutoRenameSettingsWindow)。
     /// 開いている間だけメニュー下端のウインドウの一覧に載せる指定も、あちらにある(`.commandsRemoved()` は一覧からも外してしまう)。
     private func autoRenameSettingsScene(locale: Locale) -> some Scene {
-        Window(locale.text("Auto Rename Settings"), id: AutoRenameSettingsWindow.windowID) {
+        toolWindow(locale.text("Auto Rename Settings"), id: AutoRenameSettingsWindow.windowID) {
             AutoRenameSettingsWindow()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .defaultSize(width: 1100, height: 820)
         .windowToolbarStyle(.unified)
         .commandsRemoved()
+    }
+
+    /// 補助ウインドウのシーン。題は表示言語で引いた String で渡す(`Window("キー", id:)` は OS の言語で解決される)。
+    ///
+    /// 状態は復元しない(2026-09-27): 本のウインドウは復元しないので、付けないと「ウインドウを残して終了」の次の起動で道具の
+    /// ウインドウだけが戻る(applicationSupportsSecureRestorableState のコメント)。
+    private func toolWindow(_ title: String, id: String, @ViewBuilder content: @escaping () -> some View) -> some Scene {
+        Window(title, id: id) {
+            content().appEnvironment(stores, locale: currentLocale)
+        }
+        .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
+    }
+
+    /// 本の書き出しウインドウ(3 つの形式で同じ)。操作をツールバーに載せているため、タイトルとツールバーを 1 行にまとめる。
+    private func exportWindow(_ title: String, _ format: BookExportFormat) -> some Scene {
+        toolWindow(title, id: format.windowID) { BookExportWindow(format: format) }
+            .windowResizability(.contentSize)
+            .windowToolbarStyle(.unified)
+    }
+
+    /// ホームから始まる本のウインドウ(「新規シークレットウインドウ」「新規ノーマルウインドウ」)のシーン。
+    ///
+    /// "book"の`.contentSize`ではなく"main"と同じ`.automatic` + `.defaultSize`にする(ユーザー要望「サイズ・位置を通常の新規
+    /// ウインドウと同様に」)。ここのウインドウは必ずホームから始まるため、`.contentSize`だとその後で本を開いた瞬間にSwiftUIが
+    /// 中身の大きさに合わせてフレームを作り直し、BookWindowOpenerで合わせた位置・サイズが失われる(PrimaryWindowFrameKeeper周りの
+    /// コメントと同じ現象)。`.automatic`だけだと初期サイズの手がかりが無く画面いっぱいに広がるので、`.defaultSize`も与える
+    /// (詳細は"main" WindowGroupのコメント参照)。
+    private func homeWindowGroup(id: String, isPrivate: Bool, locale: Locale) -> some Scene {
+        WindowGroup(id: id, for: WindowContentRequest.self) { requestBinding in
+            contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: isPrivate, windowValue: requestBinding)
+        }
+        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
+        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
+        .defaultWindowPlacement { _, _ in
+            BookWindowOpener.pendingWindowPlacement()
+        }
+        .windowResizability(.automatic)
+        .defaultSize(width: 900, height: 640)
+        // SwiftUIに外部イベント(Finder/Dockからの「開く」、URL)を契機としたウインドウの自動生成を
+        // させない("main" WindowGroupのコメント参照)。
+        .handlesExternalEvents(matching: [])
+        .restorationBehavior(.disabled)
+        .environment(\.locale, locale)
     }
 
     var body: some Scene {
@@ -730,65 +771,15 @@ struct QooViewerApp: App {
         .restorationBehavior(.disabled)
         .environment(\.locale, locale)
 
-        // シークレットウインドウ(File › 新規シークレットウインドウ)専用のWindowGroup。
-        // 中身は"book"と同じContentViewだが、isPrivateWindow: trueで作る点だけが違う
-        // (AppState.isPrivateWindowのコメント参照)。値(URL)は省略可能で、メニューからは
-        // 値なし(openWindow(id:))でウェルカム画面として開き、シークレットウインドウからの
-        // 「新しいウインドウ/タブで開く」はURL付きで開く(BookWindowOpener.open参照)。
-        // 状態復元は"book"と同じ理由で無効化する。そもそも次回起動時にシークレットウインドウが
-        // 復活してはならない。
-        WindowGroup(id: "private", for: WindowContentRequest.self) { requestBinding in
-            contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: true, windowValue: requestBinding)
-        }
-        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
-        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
-        .defaultWindowPlacement { _, _ in
-            BookWindowOpener.pendingWindowPlacement()
-        }
-        // ここだけ"book"の`.contentSize`ではなく"main"と同じ`.automatic` + `.defaultSize`に
-        // している(ユーザー要望「サイズ・位置を通常の新規ウインドウと同様に」)。シークレット
-        // ウインドウは必ずウェルカム画面から始まるため、その後で本を開いた瞬間に
-        // `.contentSize`のSwiftUIが新しいコンテンツの大きさに合わせてウインドウのフレームを
-        // 作り直してしまい、openNewPrivateWindowで合わせた位置・サイズが失われていた
-        // (この「本を切り替えるたびにフレームが作り直される」現象自体は、BookWindowOpener.presentNewWindowの
-        // PrimaryWindowFrameKeeper周りのコメントに記録されているものと同じ)。`.automatic`だけだと
-        // 今度は初期サイズの手がかりが無くなり画面いっぱいに広がるため、"main"と同様に
-        // `.defaultSize`で既定サイズを与える(詳細は"main" WindowGroupのコメント参照)。
-        .windowResizability(.automatic)
-        .defaultSize(width: 900, height: 640)
-        // SwiftUIに外部イベント(Finder/Dockからの「開く」、URL)を契機としたウインドウの自動生成を
-        // させない(下の"main" WindowGroupのコメント参照)。
-        .handlesExternalEvents(matching: [])
-        .restorationBehavior(.disabled)
-        .environment(\.locale, locale)
+        // シークレットウインドウ(File › 新規シークレットウインドウ)。中身は"book"と同じContentViewだが、isPrivateWindow: trueで作る
+        // (AppState.isPrivateWindowのコメント参照)。値(URL)は省略可能で、メニューからは値なし(openWindow(id:))でウェルカム画面として
+        // 開き、シークレットウインドウからの「新しいウインドウ/タブで開く」はURL付きで開く(BookWindowOpener.open参照)。
+        // 状態を復元しないので、次回起動時にシークレットウインドウが復活することはない。
+        homeWindowGroup(id: "private", isPrivate: true, locale: locale)
 
-        // 「新規ノーマルウインドウ」(File メニュー / Dockアイコンの右クリック)専用の
-        // WindowGroup。環境設定「シークレットモードで起動」がONでも、**必ず記録の残る
-        // 通常のウインドウ**として開くための入口(ユーザー要望)。
-        //
-        // ■ なぜ"book"を使い回さないのか
-        // "book"は`.windowResizability(.contentSize)`で、SwiftUIが中身の大きさに合わせて
-        // ウインドウのフレームを作り直す。この項目はウェルカム画面から始まるため、その後で
-        // 本を開いた瞬間にフレームが作り直され、openNewWindow(isPrivate:)で合わせた位置・
-        // サイズが失われてしまう ―― これは"private"を`.automatic`にした理由とまったく同じ
-        // 現象である(すぐ上の"private" WindowGroupのコメント参照)。同じ性質の入口なので、
-        // Sceneの指定も"private"に完全に揃えてある。
-        WindowGroup(id: "normal", for: WindowContentRequest.self) { requestBinding in
-            contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: false, windowValue: requestBinding)
-        }
-        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
-        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
-        .defaultWindowPlacement { _, _ in
-            BookWindowOpener.pendingWindowPlacement()
-        }
-        .windowResizability(.automatic)
-        .defaultSize(width: 900, height: 640)
-        // 状態復元は"book"/"private"と同じ理由で無効化する。
-        // SwiftUIに外部イベント(Finder/Dockからの「開く」、URL)を契機としたウインドウの自動生成を
-        // させない(下の"main" WindowGroupのコメント参照)。
-        .handlesExternalEvents(matching: [])
-        .restorationBehavior(.disabled)
-        .environment(\.locale, locale)
+        // 「新規ノーマルウインドウ」(File メニュー / Dockアイコンの右クリック)。環境設定「シークレットモードで起動」がONでも、
+        // **必ず記録の残る通常のウインドウ**として開くための入口(ユーザー要望)。
+        homeWindowGroup(id: "normal", isPrivate: false, locale: locale)
 
         Settings {
             SettingsView()
@@ -825,8 +816,6 @@ struct QooViewerApp: App {
         // 4. 削除 ―― 保存データの削除 → 履歴の削除
         // 5. メニューに出さないもの(`.commandsRemoved()`)
         // 新しい補助ウインドウを足すときは、宣言する位置で「ウインドウ」メニューのどこに並ぶかが決まることに気を付ける。
-        // ■ どの Window にも `.restorationBehavior(.disabled)` を付ける(2026-09-27): 本のウインドウは復元しないので、付けないと
-        //   「ウインドウを残して終了」の次の起動で道具のウインドウだけが戻る(applicationSupportsSecureRestorableState のコメント)。
         // 「ブックマーク・レイアウトの編集」ウインドウ(独立ウインドウ、設計コンセプト4節)。
         // 以前は本を表示しているウインドウのシートで、かつ「今開いている本」のブックマークだけを
         // 扱っていたが、当時の「お気に入りの編集」ウインドウ(削除済み)と見た目・操作感を揃えるため、
@@ -837,13 +826,10 @@ struct QooViewerApp: App {
         // フィルタ(4.5節)の橋渡しに使う(BookmarkListView.swift参照)。preferencesは、右ペインの
         // ページ一覧読み込み(BookLayoutEditorViewModel)が横長画像ヒューリスティックの閾値
         // (preferences.singlePageAspectRatioThreshold)を参照するために必要。
-        Window(locale.text("Edit Bookmarks & Layout"), id: "editBookmarks") {
+        toolWindow(locale.text("Edit Bookmarks & Layout"), id: "editBookmarks") {
             BookmarkEditorWindow()
                 .ownsDataUndoStack()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         // 絞り込み・並べ替え(左ペイン)と、上下・一括操作・読み方向・ページの絞り込み
         // (右ペイン)をツールバーに載せているため、タイトルとツールバーを1行にまとめた
@@ -856,12 +842,9 @@ struct QooViewerApp: App {
         // 一覧には「このアプリが知っている本」をすべて並べるため、bookmarkStore/
         // layoutStore/metadataStoreに加えて、読書履歴(読書位置の行)を読むための
         // 行の窓口も必要になる(他のシーンと同じく`\.records`で渡す)。
-        Window(locale.text("Edit Metadata"), id: "editMetadata") {
+        toolWindow(locale.text("Edit Metadata"), id: "editMetadata") {
             MetadataEditorWindow()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         .defaultSize(width: 1280, height: 780)
         // 検索欄と「解析の設定」「抽出の設定」をツールバーに載せているため、タイトルとツールバーを
@@ -870,112 +853,56 @@ struct QooViewerApp: App {
 
         // qooMeta の規則の窓(2026-09-21、ファイル名の解析を qooMeta へ置き換えたときに移植)。**当たる処理の段ごとに窓を分ける**
         // (qooMeta と同じ)。メタデータの編集ウインドウのツールバーと、一覧の右クリックから開く。
-        Window(locale.text("File Name Parsing"), id: FileNameRulesView.windowID) {
+        toolWindow(locale.text("File Name Parsing"), id: FileNameRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { FileNameRulesView(settings: metadataRulesStore) }
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         // 3 ペインが最初から収まる幅(ルールセットの一覧 + 組の一覧 + 型 1 行が切れない幅)。
         .defaultSize(width: 1240, height: 820)
 
-        Window(locale.text("Series and Volume Extraction"), id: SeriesRulesView.windowID) {
+        toolWindow(locale.text("Series and Volume Extraction"), id: SeriesRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { SeriesRulesView(settings: metadataRulesStore) }
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .defaultSize(width: 1080, height: 760)
 
-        // 7節: EPUB出力専用ウインドウ。
-        Window(locale.text("Export as EPUB"), id: "epubExport") {
-            EpubExportWindow()
-                .appEnvironment(stores, locale: locale)
-        }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
-        .windowResizability(.contentSize)
-        // 「すべて選択」「出力オプション…」をツールバーに載せているため、タイトルと
-        // ツールバーを1行にまとめた純正アプリと同じ見た目にする(ExportWindowContent参照)。
-        .windowToolbarStyle(.unified)
-
-        // PDF出力専用ウインドウ。EPUB出力ウインドウと同じ構成。
-        Window(locale.text("Export as PDF"), id: "pdfExport") {
-            PDFExportWindow()
-                .appEnvironment(stores, locale: locale)
-        }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
-        .windowResizability(.contentSize)
-        // 「すべて選択」「出力オプション…」をツールバーに載せているため、タイトルと
-        // ツールバーを1行にまとめた純正アプリと同じ見た目にする(ExportWindowContent参照)。
-        .windowToolbarStyle(.unified)
-
-        // CBZ出力専用ウインドウ。EPUB/PDF出力ウインドウと同じ構成。
-        Window(locale.text("Export as CBZ"), id: "cbzExport") {
-            CbzExportWindow()
-                .appEnvironment(stores, locale: locale)
-        }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
-        .windowResizability(.contentSize)
-        // 「すべて選択」「出力オプション…」をツールバーに載せているため、タイトルと
-        // ツールバーを1行にまとめた純正アプリと同じ見た目にする(ExportWindowContent参照)。
-        .windowToolbarStyle(.unified)
+        // 本の書き出し(7節。3つの形式は同じウインドウ)。
+        exportWindow(locale.text("Export as EPUB"), .epub)
+        exportWindow(locale.text("Export as PDF"), .pdf)
+        exportWindow(locale.text("Export as CBZ"), .cbz)
 
         // 6節: JSONエクスポート/インポート用の独立ウインドウ。「ブックマーク・レイアウトの編集」と
         // 同じく、bookmarkStore/layoutStoreなどは行の窓口を共有する、
         // アプリ全体で1つだけのインスタンスをそのまま渡す。
-        Window(locale.text("Export Saved Data"), id: "libraryExport") {
+        toolWindow(locale.text("Export Saved Data"), id: "libraryExport") {
             LibraryExportWindow()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
 
-        Window(locale.text("Import Saved Data"), id: "libraryImport") {
+        toolWindow(locale.text("Import Saved Data"), id: "libraryImport") {
             LibraryImportWindow()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
 
         // コレクション表紙をzipにまとめて書き出す(ユーザー要望 2026-09-11)。保存データの
         // 書き出しとは別のウインドウにしてある(ShelfCoverExportWindowの型コメント参照)。
-        Window(
-            locale.text("Export Collection Covers"), id: "shelfCoverExport"
-        ) {
+        toolWindow(locale.text("Export Collection Covers"), id: "shelfCoverExport") {
             ShelfCoverExportWindow()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         // 一覧ウインドウなので、対になる読み込みと同じくツールバーは統合スタイル。
         .windowToolbarStyle(.unified)
 
         // コレクション表紙をzipから読み込む(ユーザー要望 2026-09-11)。名前で本と結び付ける
         // ので、母体になるストアを一式渡す(KnownBooks参照)。
-        Window(
-            locale.text("Import Collection Covers"), id: "shelfCoverImport"
-        ) {
+        toolWindow(locale.text("Import Collection Covers"), id: "shelfCoverImport") {
             ShelfCoverImportWindow()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowToolbarStyle(.unified)
 
         // 「本ごとの保存データの削除」ウインドウ(独立ウインドウ)。環境設定「リセット」タブの
         // ボタンからのみ開く(ユーザー要望: 環境設定からのみ呼び出せるものでよい)。
         // 実在判定にfolderAccess(許可済みフォルダ)を、読書履歴の削除に行の窓口を使う。
-        Window(locale.text("Delete Saved Data"), id: "libraryCleanup") {
+        toolWindow(locale.text("Delete Saved Data"), id: "libraryCleanup") {
             LibraryCleanupWindow()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         // 絞り込み・すべて選択・削除・検索欄をツールバーに載せているため、タイトルと
         // ツールバーを1行にまとめた純正アプリと同じ見た目にする(メタデータの編集・
@@ -987,13 +914,10 @@ struct QooViewerApp: App {
         // 似た機能なのに名前も見た目もバラバラだった)。同じく環境設定「リセット」タブの
         // ボタンからのみ開く。
         // 履歴はSwiftDataではなくUserDefaultsに入っているため、必要なのはrecentFilesだけ。
-        Window(locale.text("Delete History"), id: "historyCleanup") {
+        toolWindow(locale.text("Delete History"), id: "historyCleanup") {
             HistoryCleanupWindow()
                 .ownsDataUndoStack()
-                .appEnvironment(stores, locale: locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         .windowToolbarStyle(.unified)
 

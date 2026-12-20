@@ -934,12 +934,7 @@ struct ContentView: View {
         // 起動時の「見つからなくなった本をコレクションから外しますか」(既定OFFの設定)。
         // 主ウインドウでしか出ない ―― 数えるのも尋ねるのも起動時の1回だけ
         // (performLaunchActionsIfNeededがLaunchCoordinatorの旗で1度に絞っている)。
-        .sheet(
-            isPresented: Binding(
-                get: { pendingMissingBookSweep != nil },
-                set: { if !$0 { pendingMissingBookSweep = nil } }
-            )
-        ) {
+        .sheet(isPresented: $pendingMissingBookSweep.isPresent) {
             if let sweep = pendingMissingBookSweep {
                 // 閉包は ContentView の写しを掴まない(AppKit のダイアログの部品が閉じた後も最後の閉包を持つことがある ――
                 // docs/12「閉じたウインドウが解放されるかの測り方」の `AppKitDialogBridge.lastDialogValues`。写しは AppState・
@@ -1863,10 +1858,7 @@ private struct SidePanelEditingDialogs: ViewModifier {
         content
         .alert(
             "Rename Bookmark",
-            isPresented: Binding(
-                get: { renamingBookmark != nil },
-                set: { isPresented in if !isPresented { renamingBookmark = nil } }
-            )
+            isPresented: $renamingBookmark.isPresent
         ) {
             TextField("Name", text: $renameText)
             // 名前を入れる面の確定ボタンはどこも「名前を変更」(ダイアログの作法 ―― docs/09)。

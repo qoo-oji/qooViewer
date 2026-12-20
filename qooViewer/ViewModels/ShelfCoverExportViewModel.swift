@@ -94,19 +94,8 @@ final class ShelfCoverExportViewModel: ObservableObject {
     }
 
     var isEveryShownRowSelected: Bool {
-        selectedBookIDs.containsEvery(of: shownRows.map(\.bookID))
-    }
-
-    func setAllShownSelected(_ isSelected: Bool) {
-        selectedBookIDs.setSelected(shownRows.map(\.bookID), isSelected)
-    }
-
-    func setSelected(_ isSelected: Bool, bookID: String) {
-        if isSelected {
-            selectedBookIDs.insert(bookID)
-        } else {
-            selectedBookIDs.remove(bookID)
-        }
+        get { selectedBookIDs[containsEvery: shownRows.map(\.bookID)] }
+        set { selectedBookIDs[containsEvery: shownRows.map(\.bookID)] = newValue }
     }
 
     // MARK: - 書き出し

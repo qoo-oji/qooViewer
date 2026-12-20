@@ -3,8 +3,7 @@ import AppKit
 
 /// 1 冊の「本の書き出し」のシート(OpenBookExportSheet)の頼み。ビューア・ファイルブラウザ・ホームの右クリックが同じものを使う。
 ///
-/// 書き出し用の ViewModel は書き出しのたびに作って捨てる(3 つの形式は別々のサブクラスなので、形式を選ぶまで決められない。
-/// 書き出しウインドウの対象一覧は組み立てないので軽い ―― BookExportViewModel.init の loadsEligibleRows)。
+/// 書き出し用の ViewModel は書き出しのたびに作って捨てる(書き出しウインドウの対象一覧は組み立てないので軽い ―― BookExportViewModel.init の loadsEligibleRows)。
 struct BookExportRequest: Identifiable {
     let id = UUID()
     let format: BookExportFormat
@@ -38,7 +37,7 @@ struct BookExportRequest: Identifiable {
     static func make(
         book: MangaBook, format: BookExportFormat, preferences: AppPreferences,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
-        collectionStore: CollectionStore? = nil, usesPageListCache: Bool, window: NSWindow? = nil
+        usesPageListCache: Bool, window: NSWindow? = nil
     ) async -> BookExportRequest? {
         let destination: OpenBookExportSheet.Destination
         let asks: Bool
@@ -54,9 +53,9 @@ struct BookExportRequest: Identifiable {
             destination = .init(url: chosen, isSecurityScoped: false)
             asks = true
         }
-        let viewModel = format.makeExportViewModel(
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-            preferences: preferences, collectionStore: collectionStore, loadsEligibleRows: false
+        let viewModel = BookExportViewModel(
+            format: format, bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
+            preferences: preferences, loadsEligibleRows: false
         )
         viewModel.usesPageListCache = usesPageListCache
         return BookExportRequest(

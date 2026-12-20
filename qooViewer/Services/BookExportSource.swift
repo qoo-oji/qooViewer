@@ -64,6 +64,35 @@ struct BookExportInput {
     var pageRotations: [String: Int] = [:]
 }
 
+/// 書き出しのオプション(3 つの形式に共通。形式が持たない項目は読まれない ―― 画面に出すかは `BookExportFormat` が決める)。
+struct BookExportOptions: Equatable {
+    /// 画像ファイルの連番リネーム。ON の場合、書き出す順序(ページ順の補正を反映済み)を基準に、桁数可変の連番("000.jpg" など)へ変える。
+    /// **CBZ では既定 ON** ―― CBZ には読み順を表すメタデータが無く、どのリーダーもファイル名の並び順だけでページ順を決めるため、
+    /// 並べ替え・除外をした本は連番にしないと書き出した先で元の順に戻る(spine が読み順を持つ EPUB とは事情が違う)。
+    /// PDF はページごとの画像ファイル名という概念が無い。
+    var renumberImagesSequentially = false
+    /// 除外(非表示)ページを含めるか。
+    var includeExcludedPages = false
+    /// ComicInfo.xml の `Volume` 要素にも巻数を書き出すか(CBZ だけ)。
+    ///
+    /// Kavita は `Volume` を「巻」として扱うため ON にすると表示が正確になるが、Komga は `Volume` をシリーズ名へ
+    /// `<Series> (<Volume>)` の形で連結するため、巻ごとに別シリーズへ分裂しうる(ComicInfo.volume のコメント)。どちらの
+    /// サーバーを使うかで正解が変わるので、ユーザーが選べるようにしてある。
+    var writesVolumeElement = false
+}
+
+extension BookExportOptions {
+    /// 環境設定「レイアウト」の既定値。
+    @MainActor
+    init(defaultsFor format: BookExportFormat, in preferences: AppPreferences) {
+        self.init(
+            renumberImagesSequentially: preferences.bookExportRenumbersImages(for: format),
+            includeExcludedPages: preferences.bookExportIncludesExcludedPages(for: format),
+            writesVolumeElement: preferences.bookExportWritesVolumeElement
+        )
+    }
+}
+
 /// 本の書き出し(CBZ・EPUB・PDF)が共通に使う、書き出すページの用意・書誌の整え方・失敗の知らせ(2026-12-18。
 /// docs/plans/duplicate-implementations-audit-2026-12-18.md の B1)。3 つの書き出しが同じ前半をそれぞれ写していたものをまとめた。
 nonisolated struct BookExportSource {

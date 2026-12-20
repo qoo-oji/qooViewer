@@ -126,7 +126,7 @@ struct MissingBooksCleanupSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(sweep.books) { book in
-                    Toggle(isOn: binding(book.id, in: $checkedBooks)) {
+                    Toggle(isOn: $checkedBooks[contains: book.id]) {
                         CollectionBookListRow(book: book, locale: locale)
                     }
                     .toggleStyle(.checkbox)
@@ -137,7 +137,7 @@ struct MissingBooksCleanupSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, sweep.books.isEmpty ? 0 : 4)
                     ForEach(sweep.goneFolderCollections) { gone in
-                        Toggle(isOn: binding(gone.id, in: $checkedCollections)) {
+                        Toggle(isOn: $checkedCollections[contains: gone.id]) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(gone.name)
                                     .font(.callout)
@@ -157,15 +157,6 @@ struct MissingBooksCleanupSheet: View {
             .padding(8)
         }
         .collectionBookListBox(height: 220)
-    }
-
-    private func binding(_ id: UUID, in set: Binding<Set<UUID>>) -> Binding<Bool> {
-        Binding(
-            get: { set.wrappedValue.contains(id) },
-            set: { isOn in
-                if isOn { set.wrappedValue.insert(id) } else { set.wrappedValue.remove(id) }
-            }
-        )
     }
 }
 

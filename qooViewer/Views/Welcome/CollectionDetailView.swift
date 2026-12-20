@@ -759,7 +759,7 @@ struct CollectionDetailView: View {
         Task {
             guard let request = await BookExportRequest.make(
                 book: BookExportRequest.unopenedBook(at: url, bookID: bookID), format: format, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, collectionStore: collectionStore, usesPageListCache: allowsEditing
+                metadataStore: metadataStore, usesPageListCache: allowsEditing
             ), exportRequest == nil else { return }
             // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
             appState.trackHomeBookExport(request.viewModel)

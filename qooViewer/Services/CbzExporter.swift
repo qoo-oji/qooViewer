@@ -1,26 +1,5 @@
 import Foundation
 
-/// CBZ書き出しのオプション。
-struct CbzExportOptions {
-    /// 画像ファイルの連番リネーム。**CBZでは既定ON**(CbzExportViewModelのinit参照)。
-    ///
-    /// CBZには読み順を表すメタデータが存在せず、どのリーダーもアーカイブ内のファイル名の
-    /// 並び順だけでページ順を決める。そのためqooViewerでページを並べ替えたり除外したりして
-    /// いる本は、連番へ振り直さない限り、書き出した先で元のファイル名順に戻ってしまう
-    /// (spineが読み順を持つEPUBとは事情が異なる)。
-    var renumberImagesSequentially: Bool
-    /// 除外(非表示)ページを含めるか。false(既定)なら除外ページはCBZに含めない。
-    var includeExcludedPages: Bool
-    /// ComicInfo.xmlの`Volume`要素にも巻数を書き出すか(既定OFF)。
-    ///
-    /// Kavitaは`Volume`を「巻」として扱うためONにすると表示が正確になるが、Komgaは
-    /// `Volume`をシリーズ名へ`<Series> (<Volume>)`の形で連結するため、巻ごとに別シリーズへ
-    /// 分裂しうる(ComicInfo.volumeのコメント参照)。どちらのサーバーを使うかで正解が
-    /// 変わるので、ユーザーが選べるようにしてある。
-    var writesVolumeElement: Bool
-}
-
-
 /// フォルダ・zip/cbz・rar/cbr・7z/cb7・PDF・EPUBから読み込んだMangaBookを、ページ画像を
 /// そのまま格納したzip(=CBZ)として書き出し、DB上の書誌メタデータ・ブックマーク・
 /// レイアウトをルート直下の`ComicInfo.xml`として同梱する。
@@ -64,7 +43,7 @@ nonisolated enum CbzExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: BookExportInput, options: CbzExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
         let source = try BookExportSource(
             book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
             includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
@@ -198,7 +177,7 @@ nonisolated enum CbzExporter {
 
     /// カバー(必要なら)＋本文ページを、実際にzipへ書く順序で並べ、ファイル名まで確定させる。
     private static func planEntries(
-        input: BookExportInput, options: CbzExportOptions, orderedPages: [PageRef],
+        input: BookExportInput, options: BookExportOptions, orderedPages: [PageRef],
         originalIndexByKey: [String: Int], pageLoader: PageLoader
     ) async throws -> [PlannedEntry] {
         // 元がPDFの本は、ページに「元のファイル名」という単位が無いため、連番リネームの
@@ -314,7 +293,7 @@ nonisolated enum CbzExporter {
     /// 情報を上書きする。**qooViewerが値を持たない項目には触れない** — 引き継いだ内容を
     /// 消さないため(型コメント参照)。
     private static func applyMetadata(
-        to info: inout ComicInfo, input: BookExportInput, options: CbzExportOptions, pages: [ComicInfoPage]
+        to info: inout ComicInfo, input: BookExportInput, options: BookExportOptions, pages: [ComicInfoPage]
     ) {
         // book.titleは元のファイル/フォルダ名なので、ファイル名と同じ理由でNFCへ揃える
         // (nfcNormalizedForExportのコメント参照)。ユーザーが入力した値も同じ扱いで通す。

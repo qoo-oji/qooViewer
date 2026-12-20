@@ -86,37 +86,21 @@ nonisolated enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Ha
         }
     }
 
+    // case の名前(= 保存される値)は「基準 + 向き」なので、2 つの軸はそこから読み書きする。
+    private static let directions = (ascending: "Ascending", descending: "Descending")
+
     var field: Field {
-        switch self {
-        case .nameAscending, .nameDescending: return .name
-        case .titleAscending, .titleDescending: return .title
-        case .dateAddedAscending, .dateAddedDescending: return .dateAdded
-        case .dateUpdatedAscending, .dateUpdatedDescending: return .dateUpdated
-        case .dateCreatedAscending, .dateCreatedDescending: return .dateCreated
-        case .dateModifiedAscending, .dateModifiedDescending: return .dateModified
-        }
+        get { Field(rawValue: String(rawValue.dropLast((isAscending ? Self.directions.ascending : Self.directions.descending).count)))! }
+        set { self = Self(field: newValue, ascending: isAscending) }
     }
 
     var isAscending: Bool {
-        switch self {
-        case .nameAscending, .titleAscending, .dateAddedAscending, .dateUpdatedAscending,
-             .dateCreatedAscending, .dateModifiedAscending:
-            return true
-        case .nameDescending, .titleDescending, .dateAddedDescending, .dateUpdatedDescending,
-             .dateCreatedDescending, .dateModifiedDescending:
-            return false
-        }
+        get { rawValue.hasSuffix(Self.directions.ascending) }
+        set { self = Self(field: field, ascending: newValue) }
     }
 
     init(field: Field, ascending: Bool) {
-        switch field {
-        case .name: self = ascending ? .nameAscending : .nameDescending
-        case .title: self = ascending ? .titleAscending : .titleDescending
-        case .dateAdded: self = ascending ? .dateAddedAscending : .dateAddedDescending
-        case .dateUpdated: self = ascending ? .dateUpdatedAscending : .dateUpdatedDescending
-        case .dateCreated: self = ascending ? .dateCreatedAscending : .dateCreatedDescending
-        case .dateModified: self = ascending ? .dateModifiedAscending : .dateModifiedDescending
-        }
+        self = Self(rawValue: field.rawValue + (ascending ? Self.directions.ascending : Self.directions.descending))!
     }
 
     var titleKey: LocalizedStringKey {
@@ -137,16 +121,7 @@ nonisolated enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Ha
     }
 
     /// ソートメニューに添えるアイコン。
-    var systemImage: String {
-        switch self {
-        case .nameAscending, .nameDescending: return "textformat"
-        case .titleAscending, .titleDescending: return "text.book.closed"
-        case .dateAddedAscending, .dateAddedDescending: return "calendar"
-        case .dateUpdatedAscending, .dateUpdatedDescending: return "clock.arrow.circlepath"
-        case .dateCreatedAscending, .dateCreatedDescending: return "calendar.badge.plus"
-        case .dateModifiedAscending, .dateModifiedDescending: return "pencil.and.list.clipboard"
-        }
-    }
+    var systemImage: String { field.systemImage }
 }
 
 /// `ItemSortOption.sortedItems` に渡す、1 項目ぶんの並べ替えの値(比べるたびに引き直さないよう、1 項目 1 回だけ取り出す)。

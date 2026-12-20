@@ -199,16 +199,22 @@ final class ShelfCoverImportViewModel: ObservableObject {
         rows[index].isFromManifest = false
     }
 
-    /// 取り込める行をすべて選ぶ/すべて外す(ツールバーの「すべて選択」)。
-    func setAllSelected(_ isSelected: Bool) {
-        guard !isApplying else { return }
-        for index in rows.indices {
-            if isSelected {
-                // 候補が複数ある行は、どれか1つを勝手に選ばない(型コメント参照)。
-                guard rows[index].candidates.count == 1 else { continue }
-                rows[index].selectedBookID = rows[index].candidates[0]
-            } else {
-                rows[index].selectedBookID = nil
+    /// 候補が1つに決まる行がすべて選ばれているか(ツールバーの「すべて選択」)。書くと、その行をすべて選ぶ/全部の行を外す。
+    var isEveryMatchedRowSelected: Bool {
+        get {
+            let selectable = rows.filter { $0.candidates.count == 1 }
+            return !selectable.isEmpty && selectable.allSatisfy { $0.selectedBookID != nil }
+        }
+        set {
+            guard !isApplying else { return }
+            for index in rows.indices {
+                if newValue {
+                    // 候補が複数ある行は、どれか1つを勝手に選ばない(型コメント参照)。
+                    guard rows[index].candidates.count == 1 else { continue }
+                    rows[index].selectedBookID = rows[index].candidates[0]
+                } else {
+                    rows[index].selectedBookID = nil
+                }
             }
         }
     }

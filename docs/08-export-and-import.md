@@ -4,11 +4,9 @@
 
 ### 共通の流れ(BookExportViewModel)
 
-3形式は元々3つの独立したウインドウ+ViewModel のコピーでしたが、CBZ を足す時点で共通部分を
-基底クラス `BookExportViewModel` へ集約し、各形式は `format` と `export(_:to:)` だけを持つ
-サブクラス(`EpubExportViewModel` / `PDFExportViewModel` / `CbzExportViewModel`)になりました。
-画面側も `ExportWindowContent` + `ExportWindowConfiguration` が共通で、形式が決めるのは
-`BookExportFormat` の switch だけです(形式を増やすときに触るのは原則そのファイルだけ)。
+3形式は同じ ViewModel(`BookExportViewModel(format:)`)・同じウインドウ(`BookExportWindow(format:)`)・同じオプション
+(`BookExportOptions`)です(2026-12-20。それまでは形式ごとにサブクラス・ウインドウ・オプションの型が 1 つずつあった)。形式の違いは
+`BookExportFormat` の switch(文言・カバー列・オプションの項目)と、材料を Exporter へ渡す `BookExportViewModel.export(_:to:)` だけです。
 
 1. **対象一覧**: レイアウト・ブックマーク・メタデータ(EPUB/CBZ はカバー上書きも)のどれかを持つ本。
    実在確認(`StoredBookLocator.check`。ゴミ箱の中の本は出さない)はメインアクターの外で行い、結果が返るまで直前の一覧を出したまま

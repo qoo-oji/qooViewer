@@ -80,12 +80,7 @@ struct WelcomeLibraryPane: View {
         // 「本を追加」パネル。WelcomeView側には既に名前入力のシートが付いているため、
         // **別のビューに**付ける(SwiftUIでは同じビューに複数の`.sheet`を付けると
         // 後から付けたほうだけが効く)。
-        .sheet(
-            isPresented: Binding(
-                get: { state.addingBooks != nil },
-                set: { if !$0 { state.addingBooks = nil } }
-            )
-        ) {
+        .sheet(isPresented: $state.addingBooks.isPresent) {
             if let target = state.addingBooks {
                 AddBooksPanel(
                     target: Binding(
@@ -180,7 +175,7 @@ private struct WelcomeSortMenu: View {
 
     var body: some View {
         Menu {
-            Picker(selection: fieldBinding) {
+            Picker(selection: $option.field) {
                 ForEach(fields) { field in
                     Text(field.titleKey).tag(field)
                 }
@@ -191,7 +186,7 @@ private struct WelcomeSortMenu: View {
 
             Divider()
 
-            Picker(selection: ascendingBinding) {
+            Picker(selection: $option.isAscending) {
                 Text("Ascending").tag(true)
                 Text("Descending").tag(false)
             } label: {
@@ -213,19 +208,5 @@ private struct WelcomeSortMenu: View {
         .fixedSize()
         .panelOutlinedContent()
         .help("Sort By")
-    }
-
-    private var fieldBinding: Binding<ItemSortOption.Field> {
-        Binding(
-            get: { option.field },
-            set: { option = ItemSortOption(field: $0, ascending: option.isAscending) }
-        )
-    }
-
-    private var ascendingBinding: Binding<Bool> {
-        Binding(
-            get: { option.isAscending },
-            set: { option = ItemSortOption(field: option.field, ascending: $0) }
-        )
     }
 }

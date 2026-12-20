@@ -784,7 +784,7 @@ final class AppPreferences: ObservableObject {
     /// (BookExportViewModel.init参照)。触ってもここの既定値は変わらない。
     ///
     /// 出荷時の既定値は、この設定を入れる前の固定の初期値をそのまま引き継いでいる
-    /// (CBZの連番リネームだけON。理由はCbzExportOptions.renumberImagesSequentially参照)。
+    /// (CBZの連番リネームだけON。理由はBookExportOptions.renumberImagesSequentially参照)。
     @Setting(perFormat: "renumbersImages", fallback: { $0 == .cbz }, decode: { (stored: Bool) in stored }, encode: { $0 })
     private var bookExportRenumbersImages: [BookExportFormat: Bool]
     @Setting(perFormat: "includesExcludedPages", fallback: { _ in false }, decode: { (stored: Bool) in stored }, encode: { $0 })
@@ -793,7 +793,7 @@ final class AppPreferences: ObservableObject {
     @Setting("qooViewer.pref.bookExport.cbz.writesVolumeElement", .layout) var bookExportWritesVolumeElement = false
 
     /// 画像ファイルを連番へリネームするか。PDF書き出しはページごとの画像ファイル名という概念を
-    /// 持たないため、この値を使わない(画面にも出さない。PDFExportOptions参照)。
+    /// 持たないため、この値を使わない(画面にも出さない。BookExportFormat.supportsImageRenumbering参照)。
     func bookExportRenumbersImages(for format: BookExportFormat) -> Bool {
         bookExportRenumbersImagesBinding(for: format).wrappedValue
     }

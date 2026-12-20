@@ -177,7 +177,7 @@ struct OpenBookExportSheet: View {
             // 3つの書き出しウインドウの「書き出しオプション…」と同じ項目・同じ並び
             // (BookExportFormatOptions参照)。
             VStack(alignment: .leading, spacing: 8) {
-                BookExportFormatOptions(format: format, viewModel: viewModel)
+                BookExportFormatOptions(viewModel: viewModel)
             }
 
             HStack {

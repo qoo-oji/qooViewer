@@ -131,7 +131,7 @@ struct SmartLibrarySidebar: View {
         // 取り消せない削除(DataUndoStack に積まない)なので、Finder の削除の確認と同じく「この操作は取り消せません。」だけを添える。
         .alert(
             "Delete the smart collection “\(deleting?.name ?? "")”?",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+            isPresented: $deleting.isPresent
         ) {
             Button("Cancel", role: .cancel) { deleting = nil }
             Button("Delete", role: .destructive) {
