@@ -52,10 +52,6 @@ nonisolated enum FileNameValidation {
         return name
     }
 
-    static func isAcceptable(_ raw: String) -> Bool {
-        (try? validated(raw)) != nil
-    }
-
     // MARK: - 衝突しない名前
 
     /// `name` が `isTaken` で塞がっていれば、Finder と同じ `name 2.ext`、`name 3.ext` … の最初に空いた名前。

@@ -8,7 +8,6 @@ private func pairedButtonWidth(_ labels: [String]) -> CGFloat {
 /// 今ある項目に掛ける前の確認(docs/plans/auto-rename-study.md §8 の 2)。変わる名前と、変えずに見送る項目を並べる。
 struct AutoRenameConfirmationSheet: View {
     @EnvironmentObject private var service: AutoRenameService
-    @EnvironmentObject private var store: AutoRenameStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     /// 開いた時点の確認待ちの対象(開いている間に増えたものは次の確認へ回す)。呼び出し側がシートを開いたときの値を渡す

@@ -179,10 +179,6 @@ nonisolated struct SmartShelfRule: Codable, Hashable, Identifiable, Sendable {
         }
     }
 
-    func matches(_ book: SmartBook, now: Date) -> Bool {
-        matcher(now: now)(book)
-    }
-
     /// 多くの本に当てるための形(`SmartShelfConditions.matcher`)。文字の条件は、条件の文字を 1 回だけ畳む。
     func matcher(now: Date) -> (SmartBook) -> Bool {
         guard field.valueType == .text else { return { book in self.matchesNonText(book, now: now) } }

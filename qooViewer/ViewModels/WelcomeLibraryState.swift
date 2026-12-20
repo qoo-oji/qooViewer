@@ -596,15 +596,6 @@ final class WelcomeLibraryState: ObservableObject {
         if itemSelection != GridSelection() { itemSelection = GridSelection() }
     }
 
-    /// ⌘ クリック。選ばれていなければ足し、選ばれていれば外す。
-    func toggleCollectionSelection(_ id: UUID) {
-        collectionSelection.click(id, .toggle, order: [])
-    }
-
-    func toggleItemSelection(_ id: UUID) {
-        itemSelection.click(id, .toggle, order: [])
-    }
-
     /// コレクションの中から一覧へ戻る(見出しの ‹・⌘↑・Esc)。出てきたコレクションを選んだ状態にする
     /// (スマートライブラリで束から出たときと同じ。矢印キーでそのまま隣へ進める)。
     ///

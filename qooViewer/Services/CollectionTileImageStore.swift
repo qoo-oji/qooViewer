@@ -418,12 +418,6 @@ actor CollectionTileImageStore {
         }
     }
 
-    func removeAll() async {
-        memoryCache.removeAll()
-        guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
-    }
-
     /// 1つのコレクションについて、新しいものから`sheetsPerCollection`枚だけ残す。
     /// 本を1冊足すたびに署名が変わるので、これが無いと古い札が延々と積もる。
     /// 容量の刈り込みは窓口の `trim`(上限は固定なので世代管理は持たない)。

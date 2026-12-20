@@ -20,7 +20,6 @@ import UniformTypeIdentifiers
 /// - 左上に「直前の本へ戻る」(`HomeLastBookButton`、2026-09-28。ほかのホームでは左ペインの最上部にあるボタン)
 struct ClassicWelcomeView: View {
     @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var recentFiles: RecentFilesStore
     /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
     @Environment(\.dataUndoStack) private var dataUndo

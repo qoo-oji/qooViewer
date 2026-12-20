@@ -822,42 +822,6 @@ struct SettingsColorRow: View {
     }
 }
 
-// MARK: - 箇条書き
-
-/// 並列に並ぶ項目を箇条書きで見せるためのブロック。
-///
-/// 「お気に入り・ブックマーク・レイアウト設定・読書履歴が破損したり…」のように、
-/// 中黒で並列要素をつないだ長い一文は、どこまでが列挙でどこからが述語なのかを
-/// 読み手が毎回組み立て直す必要があり、走査しづらい。
-/// 列挙は列挙として縦に割り、地の文は短い1文に保つ。
-struct SettingsBulletList: View {
-    private let items: [LocalizedStringKey]
-
-    init(_ items: [LocalizedStringKey]) {
-        self.items = items
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(items.indices, id: \.self) { index in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: "•")
-                        .foregroundStyle(.secondary)
-                        // 記号はVoiceOverでは読み上げない(項目の本文だけ読ませる)。
-                        .accessibilityHidden(true)
-                    Text(items[index])
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-        // 小さく薄い補足文としてではなく、本文として描く。
-        // 使っているのは「リセット」画面の「何が消えるのか」だけで、そこは
-        // 読み飛ばされては困る箇所だから(ResetDataSettingsView のコメント参照)。
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 // MARK: - 画面の土台
 
 /// 環境設定の各画面(サイドバーで選ぶ1項目分)の外枠。

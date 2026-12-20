@@ -157,10 +157,6 @@ final class SmartLibraryStore: ObservableObject {
 
     // MARK: - ピン留め
 
-    func isPinned(_ value: SmartFacetValue, in field: SmartFacetField) -> Bool {
-        pins[field]?.contains(value) ?? false
-    }
-
     func togglePin(_ value: SmartFacetValue, in field: SmartFacetField) {
         var values = pins[field] ?? []
         if let index = values.firstIndex(of: value) { values.remove(at: index) } else { values.append(value) }

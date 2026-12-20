@@ -714,14 +714,6 @@ final class MetadataWorkspace {
         }
     }
 
-    func revert(_ field: QMBookMetadata.Field, for ids: Set<MetadataBookRow.ID>) {
-        edit("Revert %@ to the proposal".ui(field.labelKey.ui), ids) { input in
-            var fields = input.confirmation.fields
-            fields[field] = nil
-            input.confirmation = input.confirmation.withFields(fields)
-        }
-    }
-
     // MARK: - シリーズの操作
 
     func suggestedSeriesName(for ids: Set<MetadataBookRow.ID>) -> String? {
@@ -911,11 +903,6 @@ final class MetadataWorkspace {
         edit("Redo parsing and extraction".ui, ids) { input in
             input.confirmation = .none
         }
-    }
-
-    /// 直した欄を持つ、ロックしていない本。
-    var unlockedEditedIDs: Set<String> {
-        Set(books.lazy.filter(\.hasUnlockedEdits).map(\.id))
     }
 
     /// ツールバーの「メタデータを再生成」の相手: **選んだ本のうち**ロックしていない本(選んでいなければ無し。一覧の全部に
@@ -1466,18 +1453,6 @@ nonisolated extension Confirmation {
         case .none, .fields: fields.isEmpty ? .none : .fields(fields)
         case .series(let name, let volume, _): .series(name: name, volume: volume, fields: fields)
         case .notInSeries: .notInSeries(fields: fields)
-        }
-    }
-
-    /// すべての欄とシリーズ・巻が確定しているか(登録済みの本を開いたときの形)。
-    var isFullyConfirmed: Bool {
-        let editable: [QooMetaKit.BookMetadata.Field] = [.title, .authors, .genre, .event, .source, .info]
-        switch self {
-        case .none, .fields: return false
-        case .series(_, let volume, let fields):
-            return volume != nil && editable.allSatisfy { fields[$0] != nil }
-        case .notInSeries(let fields):
-            return editable.allSatisfy { fields[$0] != nil }
         }
     }
 }

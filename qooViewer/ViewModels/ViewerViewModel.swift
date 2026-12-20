@@ -1114,9 +1114,6 @@ final class ViewerViewModel: ObservableObject {
     /// 拡大の高解像度画像の届け出(init の末尾、`releaseResources` で外す)。この本の PageLoader の行へ足す。
     private lazy var zoomMemoryRegistration = MemoryUsageRegistration(ownerID: pageLoader.memoryOwnerID)
 
-    /// リソースモニタの「メモリ」の内訳で、この本の行を見分ける印(ResourceMonitorSnapshot.memoryOwnerID)。
-    var memoryOwnerID: UUID { pageLoader.memoryOwnerID }
-
     /// releaseResources()が既に走ったか。onDisappearとウインドウのwillCloseの両方から
     /// 呼ばれうるので、冊数の二重減算と無駄な後始末を避ける。
     private var hasReleasedResources = false
@@ -1950,11 +1947,6 @@ final class ViewerViewModel: ObservableObject {
         )
     }
 
-    func pageImage(at index: Int) async -> CGImage? {
-        guard book.pages.indices.contains(index) else { return nil }
-        return await pageLoader.pageImage(at: index)
-    }
-
     // MARK: - 画像のエクスポート(要望)
 
     /// 「このページをエクスポート」で書き出す画像データと、その拡張子。
@@ -2074,7 +2066,7 @@ final class ViewerViewModel: ObservableObject {
     /// EPUBの目次(nav.xhtml)から、ブックマークを自動的に取り込む(設計コンセプト7.5節「逆方向」)。
     /// この本にまだブックマークが1件も無い場合に限り行う。目次が無い/解析できない/リンク先が
     /// どのページにも一致しない場合は何もしない。EPUB2形式のtoc.ncxへのフォールバックは
-    /// 未対応(EpubStructureResolver.resolveTableOfContentsのコメント参照)。
+    /// 未対応(EpubStructureResolver.resolveTableOfContentsIfReadableのコメント参照)。
     ///
     /// EPUBのzipコンテナを(BookLoader.loadEpubとは別に)もう一度読み直す必要がある
     /// (MangaBook自体は目次データを保持していないため。本を開くたびに毎回この処理を行うのは
@@ -2328,7 +2320,7 @@ final class ViewerViewModel: ObservableObject {
     /// PDFもEPUBと同じく(BookLoader.loadPDFとは別に)PDFKitでもう一度読み直す必要がある
     /// (MangaBook自体はアウトラインデータを保持していないため。BookLoader側はページ描画に
     /// 使うCGPDFDocumentしか開いておらず、アウトラインの読み取りにはPDFKitを使うため
-    /// (PDFStructureResolver.resolveOutline参照)、どのみち専用の読み込みが必要になる)。
+    /// (PDFStructureResolver.resolveOutlineIfReadable参照)、どのみち専用の読み込みが必要になる)。
     private func autoImportPDFOutlineAsBookmarksIfNeeded() async {
         guard !hasAnyBookmark else { return }
         let sourceURL = book.sourceURL
@@ -2370,17 +2362,6 @@ final class ViewerViewModel: ObservableObject {
         bookmarkStore.addBookmarks(
             rows, forBookID: book.id, anchors: BookRowAnchors(fileNodeIdentifier: book.recordFileNodeIdentifier), recording: recording
         )
-    }
-
-    /// 現在の起点ページ(currentIndex)にブックマークを追加する。以前はこのメソッドが
-    /// 唯一のブックマーク追加経路で、見開き表示中でも常にcurrentIndex側だけを対象にしていたが、
-    /// ユーザー報告(見開き表示でのブックマーク追加対象を左右で正しく指定できるようにしてほしい)
-    /// を受けて、対象ページを明示的に指定できるaddBookmark(atIndex:)を新設した。こちらは
-    /// その薄いラッパーとして残している(呼び出し元を洗い出したところ、見開きの相方ページを
-    /// 意図的に対象にする経路は無く、すべてcurrentIndexを渡していたことを確認済み)。
-    @discardableResult
-    func addBookmark() -> Bool {
-        addBookmark(atIndex: currentIndex)
     }
 
     /// `indices` のページに**表示している**ブックマーク(`bookmarks`)を、ストアの行で返す(ビューアのトグルの削除側。削除はストアの

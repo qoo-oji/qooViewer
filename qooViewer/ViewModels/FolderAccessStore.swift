@@ -235,11 +235,6 @@ final class FolderAccessStore: ObservableObject {
         return true
     }
 
-    /// 許可を取り消す(開いているフォルダから)。そのフォルダを開いた許可をすべて取り消す。
-    func remove(_ entry: Entry) {
-        for grant in grants where grant.entry?.id == entry.id { remove(grant) }
-    }
-
     /// 許可を取り消す(環境設定の一覧の 1 行。開いていない ―― 外したボリューム・解決できない ―― 許可も取り消せる。ST-3)。
     /// 照合はブックマークのデータそのもの(解決しない。ST-16)。開いていたフォルダは、ほかの許可が同じフォルダを開いていなければ閉じる。
     func remove(_ grant: Grant) {

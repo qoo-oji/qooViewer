@@ -496,13 +496,6 @@ actor PageLoader {
         return "\(page.id)#rot\(rotation)"
     }
 
-    /// ファイルそのものの向き(時計回りの回転。画像は EXIF の向き、PDF は `/Rotate`)。分からなければ 0。
-    /// 利用者がいまの向きから回す(ViewerViewModel.rotatePage)ときの基準と、向きを差し替えたページの寸法に使う。
-    func fileRotation(at index: Int) async -> Int {
-        guard book.pages.indices.contains(index) else { return 0 }
-        return await fileRotation(of: book.pages[index])
-    }
-
     /// いま描いている向き(記録があればそれ、無ければファイルの向き)。
     func effectiveRotation(at index: Int) async -> Int {
         guard book.pages.indices.contains(index) else { return 0 }
@@ -514,7 +507,7 @@ actor PageLoader {
     /// ファイルの向き(page.id ごとに覚える。ファイルが変われば本は開き直される)。
     private var fileRotationCache: [String: Int] = [:]
 
-    private func fileRotation(of page: PageRef) async -> Int {
+    func fileRotation(of page: PageRef) async -> Int {
         if let cached = fileRotationCache[page.id] { return cached }
         let rotation: Int
         switch page.source {
@@ -2228,11 +2221,6 @@ actor PageLoader {
         let reader = try? StackNestReferenceReader(reference: reference, at: url)
         cachedStackNestReader = reader
         return reader
-    }
-
-    /// 入れ子の書庫のためにいま使っている資源(リソースモニタ用)。
-    func nestedArchiveStatistics() -> NestedArchiveResolver.Statistics {
-        resolver.statistics()
     }
 
     /// 環境設定「入れ子書庫をメモリに置く上限」の変更を反映する。

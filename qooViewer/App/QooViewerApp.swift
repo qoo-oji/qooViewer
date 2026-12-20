@@ -30,27 +30,9 @@ struct QooViewerApp: App {
     // 以下は、各ストアを個別の@StateObjectとして持っていた頃からのbody内の参照
     // (`preferences.…`など)をそのまま生かすための読み替え。実体はすべてstoresの中にある。
     private var preferences: AppPreferences { stores.preferences }
-    private var keyBindingStore: KeyBindingStore { stores.keyBindingStore }
-    private var folderAccess: FolderAccessStore { stores.folderAccess }
-    private var favoriteLocations: FavoriteLocationStore { stores.favoriteLocations }
-    private var smartLibraryStore: SmartLibraryStore { stores.smartLibraryStore }
-    private var smartLibraryCatalog: SmartLibraryCatalog { stores.smartLibraryCatalog }
-    private var fileBrowserThumbnails: FileBrowserThumbnailProvider { stores.fileBrowserThumbnails }
-    private var resourceSampler: ProcessResourceSampler { stores.resourceSampler }
-    private var bookmarkStore: BookmarkStore { stores.bookmarkStore }
-    private var layoutStore: LayoutStore { stores.layoutStore }
-    private var metadataStore: BookMetadataStore { stores.metadataStore }
     private var metadataRulesStore: MetadataRulesStore { stores.metadataRulesStore }
-    private var secretFolderStore: SecretFolderStore { stores.secretFolderStore }
     private var collectionStore: CollectionStore { stores.collectionStore }
-    private var collectionCoverExtractor: CollectionCoverExtractor { stores.collectionCoverExtractor }
-    private var collectionAutoFolderScanner: CollectionAutoFolderScanner {
-        stores.collectionAutoFolderScanner
-    }
     private var launchCoordinator: LaunchCoordinator { stores.launchCoordinator }
-    private var autoRenameStore: AutoRenameStore { stores.autoRenameStore }
-    private var autoRenameService: AutoRenameService { stores.autoRenameService }
-    private var autoRenameLog: AutoRenameActivityLog { stores.autoRenameLog }
     /// メニューバー(アプリ全体で1つ)から、今アクティブな(キーウインドウの)AppStateを
     /// 参照するための仕組み。詳細はAppState.swiftのFocusedValues拡張のコメント参照。
     /// 受け取るのは AppState を弱く持つ箱(メニューの閉包はこの構造体ごと捕まえるので、AppState を直に持つと、閉じたウインドウの

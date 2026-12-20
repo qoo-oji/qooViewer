@@ -19,13 +19,6 @@ enum SpreadBookmarkTargetBehavior: String, CaseIterable, Identifiable, Codable, 
 
     var id: String { rawValue }
 
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .defaultSide: return "Always Use the Default Side (Based on Reading Direction)"
-        case .askEachTime: return "Ask Each Time"
-        }
-    }
-
     /// クリック位置の無い「今のページを追加」が足しうるページ(`ViewerView.addCurrentPageBookmark` の分岐そのもの)。
     /// 相方を表示中で「毎回尋ねる」なら起点と相方の 2 つ(どちらに足すかを尋ねる)、それ以外は起点のページだけ。
     ///

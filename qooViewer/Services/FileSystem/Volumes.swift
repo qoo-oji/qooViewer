@@ -308,11 +308,6 @@ nonisolated extension FileSystem {
         VolumeTable.reading()
     }
 
-    /// `url` が載っているボリューム(`volumes().volume(containing:)` の短縮。1 回だけ聞く所用)。
-    static func volume(of url: URL) -> VolumeInfo? {
-        volumes().volume(containing: url)
-    }
-
     /// ボリュームの着脱・改名の知らせ。**メインで届く**。購読は窓口に 1 つ(`VolumeNotices.shared`)で、呼ぶたびに購読者ごとの流れを返す。
     static func volumeChanges(_ kinds: Set<VolumeChange> = [.mounted, .unmounted]) -> AnyPublisher<VolumeChange, Never> {
         VolumeNotices.shared.changes(kinds)

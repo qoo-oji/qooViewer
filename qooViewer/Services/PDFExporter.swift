@@ -222,7 +222,7 @@ nonisolated enum PDFExporter {
     /// ブックマーク一覧を、CGPDFContextSetOutlineが受け取る形式のCFDictionary木へ変換する
     /// (kCGPDFOutlineTitle/kCGPDFOutlineDestination/kCGPDFOutlineChildrenの3キー。
     /// kCGPDFOutlineDestinationの値は1始まりのページ番号を表すCFNumber。
-    /// CGPDFDocument.hのコメント、およびPDFStructureResolver.resolveOutlineが読み取り側で
+    /// CGPDFDocument.hのコメント、およびPDFStructureResolver.resolveOutlineIfReadableが読み取り側で
     /// 使っているkCGPDFOutlineキー一式と対になる)。ネスト(章立て)は行わず、EPUBの目次と同じく
     /// フラットな一覧として埋め込む。1件も無ければnilを返す(アウトライン自体を設定しない)。
     private static func makeOutline(

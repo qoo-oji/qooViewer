@@ -909,10 +909,6 @@ final class CollectionStore: ObservableObject {
         reload()
     }
 
-    func delete(_ collection: CollectionRow) {
-        delete([collection])
-    }
-
     /// コレクションをまとめて削除する(編集モードで選んだぶんをゴミ箱から)。
     /// 1件ずつ消すとそのたびにsave()と通知が走るため、まとめて消して保存は1回だけにする
     /// (removeItems(forBookID:)と同じ理由)。
@@ -920,27 +916,6 @@ final class CollectionStore: ObservableObject {
         let collections = collections.compactMap(currentCollection)
         guard !collections.isEmpty else { return }
         removeCovers(performDeletion(of: collections))
-    }
-
-    /// コレクションを別のライブラリへ移す(ユーザー要望 2026-09-09。右クリック → 「移動」)。
-    ///
-    /// 移す先に同じ名前のコレクションがあるときは**何もしない** ―― 同じライブラリの中で名前が
-    /// 重複しないという決まり(hasCollectionNamed)を、移動だけ例外にはできない。UI側は
-    /// `canMove(_:to:)`で先に見て、その行を選べないようにする(押しても何も起きないボタンを
-    /// 押させない)。
-    @discardableResult
-    func move(_ collection: CollectionRow, to library: LibraryRow) -> Bool {
-        guard canMove(collection, to: library) else { return false }
-        // 元のライブラリの「常に先頭/末尾」の指定から外す(clearPins(referencing:)参照)。
-        clearPins(referencing: [collection.id])
-        updateCollection(collection.id) { collection in
-            collection.libraryID = library.id
-            // 「更新順」の並びで、移したものが上に来るようにする(棚をいじった記録として素直)。
-            collection.updatedAt = Date()
-        }
-        notifyChanged()
-        reload()
-        return true
     }
 
     /// コレクションをまとめて別のライブラリへ移す(編集モードで選んだぶんを右クリックから。
@@ -1129,13 +1104,6 @@ final class CollectionStore: ObservableObject {
         for (id, dates) in planned.fileDates { fileDatesByItemID[id] = dates }
     }
 
-    /// 本をコレクションから外す(カバー画像のファイルも消す)。
-    func remove(_ item: CollectionItemRow) {
-        guard let item = currentItem(item) else { return }
-        performRemoval(of: [item], bookID: item.bookID)
-        removeCovers([item.id])
-    }
-
     /// 本をまとめてコレクションから外す(編集モードで選んだぶんをゴミ箱から)。
     ///
     /// `.collectionsDidChange`に**本は付けない** ―― 複数の本にまたがるので
@@ -1146,12 +1114,6 @@ final class CollectionStore: ObservableObject {
         guard !items.isEmpty else { return }
         performRemoval(of: items)
         removeCovers(items.map(\.id))
-    }
-
-    /// この本の登録をすべてのコレクションから外す(「本ごとの保存データを削除」から)。
-    /// 1件ずつremove(_:)を呼ぶとそのたびにsave()が走るため、まとめて消して保存は1回にする。
-    func removeItems(forBookID bookID: String) {
-        removeItems(forBookIDs: [bookID])
     }
 
     /// 何冊ぶんかの登録をまとめて外す(`BookSavedDataEraser.deleteAllData`)。保存と通知は 1 回。

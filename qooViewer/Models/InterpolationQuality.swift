@@ -26,13 +26,6 @@ enum InterpolationQuality: String, CaseIterable, Identifiable, Codable, Hashable
         self.init(rawValue: storedRawValue)
     }
 
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .high: return "High Quality"
-        case .defaultQuality: return "Standard"
-        }
-    }
-
     var swiftUIInterpolation: Image.Interpolation {
         switch self {
         case .high: return .high

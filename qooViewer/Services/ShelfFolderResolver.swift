@@ -161,12 +161,6 @@ nonisolated enum ShelfFolderResolver {
         return entry.containsSubdirectory && isSingleBookFolder(entry.url, access: access)
     }
 
-    /// `folder`が棚なら、その直下に並んでいる本。棚でなければnil。
-    static func directBooks(in folder: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL]? {
-        guard case .shelf(let books) = role(of: folder, order: order, access: access) else { return nil }
-        return books
-    }
-
     /// `folder`を開いたときに実際に開くべき本。`folder`自身が1冊ならそれを返し、棚なら中を
     /// 順に見て最初に見つかった本を返す。本が1冊も無ければnil(呼び出し側は次の項目へ進むか、
     /// 元のフォルダをそのまま開く)。

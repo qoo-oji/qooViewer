@@ -43,15 +43,6 @@ nonisolated enum ImageExporter {
         "\(PageFileName.originalBaseName(for: page)).\(fileExtension ?? PageFileName.fileExtension(for: page))"
     }
 
-    /// 見開きを結合してエクスポートする場合の既定のファイル名。
-    /// 要望: 「(前のファイル名)-(後のファイル名).拡張子」。「前・後」は画面上の左右
-    /// (読み方向によって入れ替わる)ではなく、常に読み順(ページ番号が若い方が「前」)を基準にする
-    /// (呼び出し側がleading/trailingとして、読み順どおりに解決済みのPageRefを渡す)。
-    static func defaultMergedFileName(leadingPage: PageRef, trailingPage: PageRef) -> String {
-        let ext = mergedFileExtension(leadingPage: leadingPage, trailingPage: trailingPage)
-        return "\(PageFileName.originalBaseName(for: leadingPage))-\(PageFileName.originalBaseName(for: trailingPage)).\(ext)"
-    }
-
     /// 結合後に書き出すファイル形式(拡張子)。要望: 元の画像に揃える。左右で形式が異なる場合は
     /// 「前の画像」(読み順で先のページ、leadingPage)に合わせる。
     ///
@@ -73,7 +64,10 @@ nonisolated enum ImageExporter {
         canWrite(fileExtension: source) ? source : "png"
     }
 
-    /// `defaultMergedFileName(leadingPage:trailingPage:)` の、拡張子を呼び出し側が決めた版。
+    /// 見開きを結合してエクスポートする場合の既定のファイル名(拡張子は呼び出し側が決める)。
+    /// 要望: 「(前のファイル名)-(後のファイル名).拡張子」。「前・後」は画面上の左右
+    /// (読み方向によって入れ替わる)ではなく、常に読み順(ページ番号が若い方が「前」)を基準にする
+    /// (呼び出し側がleading/trailingとして、読み順どおりに解決済みのPageRefを渡す)。
     static func defaultMergedFileName(leadingPage: PageRef, trailingPage: PageRef, fileExtension ext: String) -> String {
         "\(PageFileName.originalBaseName(for: leadingPage))-\(PageFileName.originalBaseName(for: trailingPage)).\(ext)"
     }

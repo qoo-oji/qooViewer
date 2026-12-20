@@ -518,10 +518,6 @@ final class SmartLibraryViewState: ObservableObject {
         selection.contextTargets(clicked: item, among: gridItems)
     }
 
-    func resizeCovers(byMagnification magnification: CGFloat) {
-        coverSize = Self.coverSizeRange.clamping(coverSize * magnification)
-    }
-
     /// インスペクタのメタデータの欄に焦点がある間、絞り込みから外れても並びに残す本(`SmartBook.id`。2026-10-04 の監査 SL-3・決定 5)。
     ///
     /// 直した値が今の絞り込み(棚の条件・クイックフィルタ・ブラウザのボタン・検索・開いている束)から外れると、約 0.4 秒後の集め直しで
@@ -680,8 +676,4 @@ final class SmartLibraryViewState: ObservableObject {
             }
         }
     }
-}
-
-private extension ClosedRange where Bound == CGFloat {
-    func clamping(_ value: CGFloat) -> CGFloat { Swift.min(upperBound, Swift.max(lowerBound, value)) }
 }

@@ -198,20 +198,6 @@ struct FolderMemoryTests {
         #expect(subject.lastFolderPath() == fixture.beta.path)
     }
 
-    @Test("忘れるとキーが全部消える(「初期設定に戻す」がここまで届くように)")
-    func forgettingClearsBothKeys() async throws {
-        let fixture = try Fixture("folder-memory-forget")
-        let subject = memory(fixture, key: "test.forgetting")
-        await subject.remember(fixture.alpha, panelDirectory: fixture.temporary.url, records: fixture.records)
-        subject.forget()
-
-        #expect(await subject.lastFolder(records: fixture.records) == nil)
-        #expect(subject.lastFolderPath() == nil)
-        #expect(fixture.suite.storedDomain["test.forgetting"] == nil)
-        #expect(fixture.suite.storedDomain["test.forgetting.path"] == nil)
-        #expect(fixture.suite.storedDomain["test.forgetting.panelDirectory"] == nil)
-    }
-
     @Test("用途ごとに別のキーで、お互いに干渉しない")
     func eachPurposeKeepsItsOwnFolder() async throws {
         let fixture = try Fixture("folder-memory-keys")
@@ -221,9 +207,6 @@ struct FolderMemoryTests {
         await pdf.remember(fixture.beta, records: fixture.records)
 
         #expect(await epub.lastFolder(records: fixture.records)?.path == fixture.alpha.path)
-        #expect(await pdf.lastFolder(records: fixture.records)?.path == fixture.beta.path)
-        epub.forget()
-        #expect(await epub.lastFolder(records: fixture.records) == nil)
         #expect(await pdf.lastFolder(records: fixture.records)?.path == fixture.beta.path)
     }
 

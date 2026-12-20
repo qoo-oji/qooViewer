@@ -736,9 +736,6 @@ final class AppPreferences: ObservableObject {
     func bookExportDestinationMode(for format: BookExportFormat) -> BookExportDestinationMode {
         bookExportDestinationModeBinding(for: format).wrappedValue
     }
-    func setBookExportDestinationMode(_ mode: BookExportDestinationMode, for format: BookExportFormat) {
-        bookExportDestinationModes[format] = mode
-    }
     func bookExportDestinationModeBinding(for format: BookExportFormat) -> Binding<BookExportDestinationMode> {
         formatBinding(\.bookExportDestinationModes, format)
     }

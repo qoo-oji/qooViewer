@@ -143,13 +143,6 @@ struct LastUsedFolderMemory {
         (defaults.value(forKey: pathDefaultsKey) as String?)
     }
 
-    /// 記憶しているフォルダを忘れる(環境設定で「毎回確認」へ戻したときなど)。
-    func forget() {
-        defaults.remove(forKey: defaultsKey)
-        defaults.remove(forKey: pathDefaultsKey)
-        defaults.remove(forKey: panelDirectoryDefaultsKey)
-    }
-
     /// 以前 UserDefaults に書いていたブックマークを片付ける(起動の準備 ―― `AppStores.prepareItemRecords` ―― で、本の表からの移行の後に)。
     /// `records` を渡す(固定の保存先)なら、記録がまだブックマークを持たないときだけ記録へ移す。渡さない(パネルの場所だけの用途)
     /// なら、読む所の無かったブックマークを消すだけ。値の写しだけでファイルに触れない。

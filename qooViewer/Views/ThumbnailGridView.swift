@@ -46,7 +46,6 @@ struct ThumbnailGridView: View {
     /// 確実に外せる ―― 各モニタの解除を二重に置く、既存のやり方に揃えたもの
     /// (ViewerView.thumbnailGridEventMonitor参照)。
     let eventMonitor: EventMonitor
-    @EnvironmentObject private var preferences: AppPreferences
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
 

@@ -1805,7 +1805,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
   ただしリンク自身の更新日時は先が変わっても動かないので、**セルは一覧を読み直すたびにリンクの絵を頼み直す**(`contentKey` に
   一覧の `revision`。変わっていなければ提供役がメモリの絵を返すだけ。レビュー 2026-09-29)。セルのメモリの近道(`cachedThumbnail`)は
   リンクでは「描くだけ」で、頼みは続ける(2026-10-04 の監査 FBU-3 ―― 近道で return して解き直しに届かず、消えた・入れ替わった先の
-  絵が残った)。`purgeMemory` / `releaseMemory` で忘れる。
+  絵が残った)。`releaseMemory` で忘れる。
 - 先がさらにエイリアスのファイルなら追う(`aliasTarget` が `maxAliasHops` = 8 段まで。輪は諦める)。記号リンクの鎖は `followSymbolicLinks`。
 - **矢印のバッジはセルが重ねる**(`FileBrowserIconCellView`。絵に焼き込むと先と共有できない)。絵の描き方は `thumbnailKind` = 先の種類
   (`aliasTargetKind`): 本・画像ならページの影、画像フォルダなら**フォルダのアイコン**の上(リンク自身の種類のアイコンは白紙なので使わない)、

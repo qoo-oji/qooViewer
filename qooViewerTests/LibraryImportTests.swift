@@ -984,7 +984,6 @@ struct LibraryImportTests {
         // JSON が持っていないもの: 残る(以前は行ごと消え、表紙の画像は隔離の後に消えていた)。
         #expect(settings.shelfCoverImageFileName == storedName)
         #expect(settings.coverCropAnchor == .end)
-        #expect(library.layouts.shelfCoverImageFileNames() == [storedName])
     }
 
     @Test("libraries が空の JSON を overwrite で読んでも、コレクションは消えない")

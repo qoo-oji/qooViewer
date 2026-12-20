@@ -455,23 +455,12 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
         return presentCount == present.count
     }
 
-    var fractionComplete: Double {
-        lock.lock(); defer { lock.unlock() }
-        return present.isEmpty ? 1 : Double(presentCount) / Double(present.count)
-    }
-
     /// 取り寄せをやめる。以後、手元に無い部分の読みは失敗する(本を閉じた後など)。
     func stop() {
         lock.lock()
         stopped = true
         lock.broadcast()
         lock.unlock()
-    }
-
-    /// 残りを裏で取り寄せ始める(取りやめない頼み。テストと、手放すまで取り寄せ続けてよい利用者のため)。
-    /// 本を開く経路は `StagedFillLease`(手放したら頼みも取り下げる)を使う。
-    func startBackgroundFill() {
-        beginBackgroundFill()
     }
 
     /// 裏の取り寄せを頼む(`endBackgroundFill` と対にする)。揃っている・空のファイルでは何もしない(待つスレッドを作らない ――
@@ -846,14 +835,6 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
         lock.unlock()
         // 強参照はロックの外で手放す(ここで記述子が閉じる)。
         released.removeAll()
-    }
-
-    /// 猶予を今すぐ切る(テスト用)。
-    func expireAllHolds() {
-        lock.lock()
-        holds.removeAll()
-        live = live.filter { $0.value.source != nil }
-        lock.unlock()
     }
 
     /// `lock` を持って呼ぶ。

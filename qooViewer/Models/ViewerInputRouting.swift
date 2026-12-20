@@ -308,9 +308,6 @@ struct ViewerWheelInput: Equatable {
         case perform(ViewerAction?)
         /// 1画面ぶん送る(ViewerScrollPlanner.oneScreen)。
         case scrollByOneScreen(forward: Bool, allowPageChange: Bool)
-
-        /// このイベントをスクロールに使わなかったか(反転の肩代わりをしない)。
-        var didHandle: Bool { self != .unhandled }
     }
 
     /// ホイールのイベント 1 つ。

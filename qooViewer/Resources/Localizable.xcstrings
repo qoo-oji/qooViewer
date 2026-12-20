@@ -2385,22 +2385,6 @@
         }
       }
     },
-    "” could not be found. It may have been moved or deleted." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "” could not be found. It may have been moved or deleted."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "」のファイルまたはフォルダが見つかりませんでした。移動または削除された可能性があります。"
-          }
-        }
-      }
-    },
     "” in the basic settings, which this display mode also uses. When both apply, the one that names a side of the screen wins." : {
       "localizations" : {
         "en" : {
@@ -2461,22 +2445,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "」に割り当て済みです。"
-          }
-        }
-      }
-    },
-    "”. Add it here as well?" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "”. Add it here as well?"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "」に登録されています。ここにも追加しますか?"
           }
         }
       }
@@ -5561,22 +5529,6 @@
         }
       }
     },
-    "Add Anyway" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add Anyway"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "それでも追加"
-          }
-        }
-      }
-    },
     "Add Bookmark" : {
       "localizations" : {
         "en" : {
@@ -5782,22 +5734,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "テキストを追加"
-          }
-        }
-      }
-    },
-    "Add This Book" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add This Book"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この本を追加"
           }
         }
       }
@@ -6399,38 +6335,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "常にこのアプリケーションで開く"
-          }
-        }
-      }
-    },
-    "Always Start from the Beginning" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Always Start from the Beginning"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "常に最初から表示する"
-          }
-        }
-      }
-    },
-    "Always Use the Default Side (Based on Reading Direction)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Always Use the Default Side (Based on Reading Direction)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "読み方向に応じた既定側を常に使う"
           }
         }
       }
@@ -8477,22 +8381,6 @@
         }
       }
     },
-    "Cannot Create Folder" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cannot Create Folder"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォルダを作成できません"
-          }
-        }
-      }
-    },
     "Caption Size" : {
       "localizations" : {
         "en" : {
@@ -9590,22 +9478,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本を閉じてから、もう一度試してください。"
-          }
-        }
-      }
-    },
-    "Close This Book and Open the New One" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close This Book and Open the New One"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この本を閉じて新しい本を開く"
           }
         }
       }
@@ -11208,38 +11080,6 @@
         }
       }
     },
-    "Date Added (Newest First)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Date Added (Newest First)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "追加日時(新しい順)"
-          }
-        }
-      }
-    },
-    "Date Added (Oldest First)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Date Added (Oldest First)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "追加日時(古い順)"
-          }
-        }
-      }
-    },
     "Date Created" : {
       "localizations" : {
         "en" : {
@@ -11252,26 +11092,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "作成日"
-          }
-        }
-      }
-    },
-    "Date Created (Newest First)" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作成日(新しい順)"
-          }
-        }
-      }
-    },
-    "Date Created (Oldest First)" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "作成日(古い順)"
           }
         }
       }
@@ -11292,26 +11112,6 @@
         }
       }
     },
-    "Date Modified (Newest First)" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "変更日(新しい順)"
-          }
-        }
-      }
-    },
-    "Date Modified (Oldest First)" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "変更日(古い順)"
-          }
-        }
-      }
-    },
     "Date Updated" : {
       "localizations" : {
         "en" : {
@@ -11324,38 +11124,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新日時"
-          }
-        }
-      }
-    },
-    "Date Updated (Newest First)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Date Updated (Newest First)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新日時(新しい順)"
-          }
-        }
-      }
-    },
-    "Date Updated (Oldest First)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Date Updated (Oldest First)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "更新日時(古い順)"
           }
         }
       }
@@ -14943,22 +14711,6 @@
         }
       }
     },
-    "File name parsing" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "File name parsing"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイル名の解析"
-          }
-        }
-      }
-    },
     "File Name Parsing" : {
       "localizations" : {
         "en" : {
@@ -16472,22 +16224,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高"
-          }
-        }
-      }
-    },
-    "High Quality" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "High Quality"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "高品質"
           }
         }
       }
@@ -18970,23 +18706,6 @@
         }
       }
     },
-    "Lock the values in the fields. The change is saved with Save" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lock the values in the fields. The change is saved with Save"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "欄の値をロックします。ロックの変更は「保存」で書き込まれます"
-          }
-        }
-      }
-    },
     "Locked" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19017,23 +18736,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ロック中: 欄は変えられません。変えるにはロックを外してください。"
-          }
-        }
-      }
-    },
-    "Locked: the fields can’t be changed. Unlock to edit them. The change is saved with Save" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Locked: the fields can’t be changed. Unlock to edit them. The change is saved with Save"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ロック中: 欄は変えられません。変えるにはロックを外してください。ロックの変更は「保存」で書き込まれます"
           }
         }
       }
@@ -20348,38 +20050,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "名前"
-          }
-        }
-      }
-    },
-    "Name (A–Z)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Name (A–Z)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "名前(A→Z)"
-          }
-        }
-      }
-    },
-    "Name (Z–A)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Name (Z–A)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "名前(Z→A)"
           }
         }
       }
@@ -22550,38 +22220,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開き先"
-          }
-        }
-      }
-    },
-    "Open in a New Tab" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open in a New Tab"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新規タブで開く"
-          }
-        }
-      }
-    },
-    "Open in a New Window" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open in a New Window"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新規ウインドウで開く"
           }
         }
       }
@@ -26471,22 +26109,6 @@
         }
       }
     },
-    "Resume from Last Page" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Resume from Last Page"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "前回表示したページから再開する"
-          }
-        }
-      }
-    },
     "Return to “%@”" : {
       "localizations" : {
         "en" : {
@@ -27629,22 +27251,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "シリーズ"
-          }
-        }
-      }
-    },
-    "Series and volume extraction" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Series and volume extraction"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "シリーズと巻数の抽出"
           }
         }
       }
@@ -29158,22 +28764,6 @@
         }
       }
     },
-    "Start from the Beginning if Last Page Was Reached" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start from the Beginning if Last Page Was Reached"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "前回最後のページを表示した場合は最初から表示する"
-          }
-        }
-      }
-    },
     "Start in Full Screen" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -30202,22 +29792,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ファイルまたはフォルダが見つかりませんでした。"
-          }
-        }
-      }
-    },
-    "The file or folder for “" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The file or folder for “"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「"
           }
         }
       }
@@ -31657,22 +31231,6 @@
         }
       }
     },
-    "This book is already in “" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This book is already in “"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この本はすでに「"
-          }
-        }
-      }
-    },
     "This book is in a secret folder, so its cover can’t be changed." : {
       "localizations" : {
         "en" : {
@@ -32272,38 +31830,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "タイトル"
-          }
-        }
-      }
-    },
-    "Title (A–Z)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Title (A–Z)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タイトル(A→Z)"
-          }
-        }
-      }
-    },
-    "Title (Z–A)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Title (Z–A)"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タイトル(Z→A)"
           }
         }
       }
@@ -32961,22 +32487,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "名称未設定フォルダ"
-          }
-        }
-      }
-    },
-    "Untitled Folder" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Untitled Folder"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "無題のフォルダ"
           }
         }
       }

@@ -482,11 +482,6 @@ final class BookmarkStore: ObservableObject {
         locale.text("The bookmark was deleted before the new name was saved.")
     }
 
-    /// 値で受けても、書くのは id から引き直した今の行(rename(bookmarkID:to:) と同じ)。
-    func rename(_ bookmark: BookmarkRow, to newName: String, recording: Recording) {
-        rename(bookmarkID: bookmark.id, to: newName, recording: recording)
-    }
-
     /// JSONインポート・ページ並べ替えと同じ理由で見つかった、もう1つの「1件ごとにSQLiteへ
     /// コミット」の箇所への対応。BulkRenameBookmarksWindow.applyRenaming参照。
     ///
@@ -521,12 +516,6 @@ final class BookmarkStore: ObservableObject {
         rebuildGroups()
         postChange(bookID: bookID)
         return changedCount
-    }
-
-    /// ブックマークを削除する。rename(_:to:)と同じく、本が今開いているかどうかに関わらず
-    /// 直接行を消す(id から引き直した今の行。もう無ければ何もしない)。
-    func delete(_ bookmark: BookmarkRow) {
-        deleteRecording([bookmark])
     }
 
     // MARK: - 取り消せる削除(2026-09-27、監査 34。DataUndoStack)

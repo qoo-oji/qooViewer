@@ -102,26 +102,6 @@ nonisolated enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Ha
     init(field: Field, ascending: Bool) {
         self = Self(rawValue: field.rawValue + (ascending ? Self.directions.ascending : Self.directions.descending))!
     }
-
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .nameAscending: return "Name (A–Z)"
-        case .nameDescending: return "Name (Z–A)"
-        case .titleAscending: return "Title (A–Z)"
-        case .titleDescending: return "Title (Z–A)"
-        case .dateAddedAscending: return "Date Added (Oldest First)"
-        case .dateAddedDescending: return "Date Added (Newest First)"
-        case .dateUpdatedAscending: return "Date Updated (Oldest First)"
-        case .dateUpdatedDescending: return "Date Updated (Newest First)"
-        case .dateCreatedAscending: return "Date Created (Oldest First)"
-        case .dateCreatedDescending: return "Date Created (Newest First)"
-        case .dateModifiedAscending: return "Date Modified (Oldest First)"
-        case .dateModifiedDescending: return "Date Modified (Newest First)"
-        }
-    }
-
-    /// ソートメニューに添えるアイコン。
-    var systemImage: String { field.systemImage }
 }
 
 /// `ItemSortOption.sortedItems` に渡す、1 項目ぶんの並べ替えの値(比べるたびに引き直さないよう、1 項目 1 回だけ取り出す)。

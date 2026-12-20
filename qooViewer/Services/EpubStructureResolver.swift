@@ -20,7 +20,7 @@ struct EpubPageEntry {
     /// このページに対応するspine項目自体(manifest item)が指すパス。通常は画像を包む
     /// XHTMLラッパーのパスで、entryPathとは異なる(media-typeが画像そのものの場合はentryPathと
     /// 同じ値になる)。目次(nav.xhtml)のリンク先とページを対応付けるために使う
-    /// (7.5節「逆方向」、resolveTableOfContents参照)。
+    /// (7.5節「逆方向」、resolveTableOfContentsIfReadable参照)。
     let sourceHref: String
 }
 
@@ -39,7 +39,7 @@ struct EpubTOCEntry {
 ///
 /// ユーザー要望: ファイルを初めて開いたとき、ファイルに埋め込まれているメタデータを読み込んで
 /// DBに登録し、以降の表示はDB側に従う(ファイル側の情報はDBの初期値としてのみ扱う)。
-/// EpubStructureResolver.resolveMetadata / PDFStructureResolver.resolveMetadataが返す。
+/// EpubStructureResolver / PDFStructureResolver の resolveMetadataIfReadable が返す。
 ///
 /// 各項目は「ファイルに書かれていなければ空文字」。すべてが空の場合、呼び出し側は
 /// 「取り込むものが無かった」として何も登録しない(BookMetadataStore.upsertは、4項目すべてが
@@ -364,11 +364,8 @@ nonisolated enum EpubStructureResolver {
     /// 省略しているファイルも実在するため、`series`が1つも見つからない場合は、typeの無い
     /// belongs-to-collectionを次善の候補として採用する(`set`など明示的に別の種類だと
     /// 書かれているものだけを除外する)。
-    static func resolveMetadata(reader: ArchiveReading) -> SourceBookMetadata {
-        resolveMetadataIfReadable(reader: reader) ?? SourceBookMetadata()
-    }
-
-    /// `resolveMetadata(reader:)` の、パッケージ文書(OPF)を読めなかったら nil を返す版(2026-09-26)。空の値は「書誌情報が
+    ///
+    /// パッケージ文書(OPF)を読めなかったら nil を返す(2026-09-26)。空の値は「書誌情報が
     /// 無い」、nil は「確かめられなかった」 ―― ViewerViewModel は前者だけを覚えて次から読まない(BookPageListCache.Entry.sourceProbe)。
     static func resolveMetadataIfReadable(reader: ArchiveReading) -> SourceBookMetadata? {
         guard let opfPath = try? resolveOPFPath(reader: reader),
@@ -460,11 +457,8 @@ nonisolated enum EpubStructureResolver {
     /// 「取り込めるものが無かった」として何もしないだけでよいため)。
     ///
     /// EPUB2のtoc.ncxへのフォールバックは行わない(未対応。13節)。
-    static func resolveTableOfContents(reader: ArchiveReading, structure: EpubStructure) -> [EpubTOCEntry] {
-        resolveTableOfContentsIfReadable(reader: reader, structure: structure) ?? []
-    }
-
-    /// `resolveTableOfContents(reader:structure:)` の、書庫を読めなかったら nil を返す版(2026-09-26)。nav 文書が無い・目次の
+    ///
+    /// 書庫を読めなかったら nil を返す(2026-09-26)。nav 文書が無い・目次の
     /// 項目が無い・壊れている(同じファイルなら何度読んでも同じ)は空の配列、パッケージ文書・一覧・nav 文書を**読めなかった**
     /// ときは nil(「目次が無い本」と覚えない。`resolveMetadataIfReadable` と同じ)。
     static func resolveTableOfContentsIfReadable(reader: ArchiveReading, structure: EpubStructure) -> [EpubTOCEntry]? {
@@ -606,7 +600,7 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
         let href: String
         let mediaType: String
         /// item要素のproperties属性(スペース区切り)。EPUB3のnav文書は"nav"を持つことで識別される
-        /// (resolveTableOfContents参照)。
+        /// (resolveTableOfContentsIfReadable参照)。
         let properties: Set<String>
     }
     struct SpineItemRef {
@@ -617,7 +611,7 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
     /// `<meta property="..." id="..." refines="...">テキスト</meta>` を1件そのまま保持したもの。
     /// EPUB3のシリーズ情報は、本体のmeta(belongs-to-collection)と、それをid経由で参照して
     /// 補足するmeta(collection-type / group-position)の組で表されるため、解析中は素の形で
-    /// 集めておき、あとからまとめて突き合わせる(resolveMetadata参照)。
+    /// 集めておき、あとからまとめて突き合わせる(resolveMetadataIfReadable参照)。
     struct PropertyMeta {
         let property: String
         let id: String?
@@ -631,7 +625,7 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
     private(set) var pageProgressionDirection: String?
     private(set) var renditionSpread: String?
 
-    // MARK: - 書誌メタデータ(resolveMetadataが使う)
+    // MARK: - 書誌メタデータ(resolveMetadataIfReadableが使う)
 
     private(set) var dcTitle: String?
     private(set) var dcCreator: String?

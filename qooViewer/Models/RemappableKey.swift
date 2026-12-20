@@ -63,52 +63,6 @@ struct RemappableKey: Codable, Hashable, Identifiable {
         return special + plain + withOption + withControl
     }()
 
-    /// SwiftUIの `.onKeyPress` が渡してくる KeyPress から対応する RemappableKey を求める。
-    /// 修飾キーはshift/option/controlに対応(command付きや、OS標準の操作と衝突しやすい
-    /// 組み合わせは認識せずnilを返す。詳細は型のドキュメントコメント参照)。
-    static func from(_ press: KeyPress) -> RemappableKey? {
-        let modifiers = press.modifiers
-        guard !modifiers.contains(.command) else { return nil }
-
-        switch press.key {
-        case .leftArrow:
-            if modifiers.isEmpty { return .leftArrow }
-            if modifiers == .shift { return .shiftLeftArrow }
-            if modifiers == .option { return .optionLeftArrow }
-            return nil
-        case .rightArrow:
-            if modifiers.isEmpty { return .rightArrow }
-            if modifiers == .shift { return .shiftRightArrow }
-            if modifiers == .option { return .optionRightArrow }
-            return nil
-        case .upArrow: return modifiers.isEmpty ? .upArrow : nil
-        case .downArrow: return modifiers.isEmpty ? .downArrow : nil
-        case .home: return modifiers.isEmpty ? .home : nil
-        case .end: return modifiers.isEmpty ? .end : nil
-        case .pageUp: return modifiers.isEmpty ? .pageUp : nil
-        case .pageDown: return modifiers.isEmpty ? .pageDown : nil
-        case .space:
-            if modifiers.isEmpty { return .space }
-            if modifiers == .shift { return .shiftSpace }
-            if modifiers == .option { return .optionSpace }
-            return nil
-        case .tab:
-            if modifiers.isEmpty { return .tab }
-            if modifiers == .shift { return .shiftTab }
-            return nil
-        default:
-            let character = press.key.character
-            guard character.isLetter || character.isNumber else { return nil }
-            let lowered = Character(character.lowercased())
-            // 文字キーは、素押し/shift押しのどちらも同じ(大文字小文字を区別しない)扱いにする
-            // (以前からの挙動を踏襲。single-letterのメニューアクセラレータ的な使い方を想定しているため)。
-            if modifiers.isEmpty || modifiers == .shift { return .character(lowered) }
-            if modifiers == .option { return .optionCharacter(lowered) }
-            if modifiers == .control { return .controlCharacter(lowered) }
-            return nil
-        }
-    }
-
     /// NSEventのkeyDownイベントから対応するRemappableKeyを求める。
     ///
     /// 当初はSwiftUIの `.onKeyPress` (上のfrom(_:)) だけを使っていたが、環境によっては

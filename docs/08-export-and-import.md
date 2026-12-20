@@ -114,7 +114,7 @@
 元が PDF のページを書き出すときは、**読む側のアプリに頼らず、PDF で見たとおりの向きになるようにする**(2026-11-23、ユーザー判断
 「描画ソフトに依存しないように」。表示側の決まりは [04](04-book-loading.md)「PDF と EPUB」)。
 
-- EPUB・CBZ・1 ページの画像の書き出し(`PageLoader.exportableImage` → `PDFImageExtractor.extractImageData`): 埋め込み画像を
+- EPUB・CBZ・1 ページの画像の書き出し(`PageLoader.exportableImage` → `PDFImageExtractor.extractParts` / `finish`): 埋め込み画像を
   そのまま渡すのは、`/Rotate` が無く、JPEG なら EXIF の向きも無い(または 1)ときだけ。それ以外は画素を PDF の見え方に揃えて、
   **向きの指定を付けずに**出し直す。
   - `/Rotate` のあるページ: 画像を時計回りに回す。JPEG は品質 0.95 で圧縮し直す(ユーザー判断: EXIF の向きだけ書き換える案は、

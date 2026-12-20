@@ -2247,9 +2247,6 @@ private struct SidePanelPagesSectionView: View {
     weak var scrollView: NSScrollView?
     /// グリッドの列の数(スマートライブラリのグリッドが入れる。制御口が枠の位置を割り出すため)。
     var columns = 1
-    /// 制御口が読む、最後に測った寸法と、そのときの行数。
-    var currentMetrics: Metrics? { metrics }
-    var observedRowCount: Int { rowCount }
 
     /// 制御口へ返す寸法: 位置・見える高さ・行数・縦に見えきっている行の範囲と、`highlightedRows` の行の縦位置(0 = 上端、1 = 下端)。
     func debugGeometry(highlightedRows: [Int]) -> [String: Any] {

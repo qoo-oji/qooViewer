@@ -104,11 +104,6 @@ final class SecretFolderStore: ObservableObject {
     // 正規化の揺れ(NFD/NFC)と末尾の `/` も揃える)は、共通部品の `PlaceKey` が引き取った(2026-12-13。データ側の頭も揃うようになった)。
     // 鍵は NFC にそろえてあるので、`Matcher` は UTF-8 のバイト列で比べてよい。
 
-    /// `path` がシークレットフォルダそのものか、その中(サブフォルダを含む)にあるか(1 回きりの判定。続けて確かめるなら `Matcher`)。
-    nonisolated static func contains(path: String, in folders: [String]) -> Bool {
-        Matcher(folders).contains(path: path)
-    }
-
     /// アプリの一覧の写しで確かめる(`currentAppWideMatcher` の読み方)。
     nonisolated static func isSecretAppWide(path: String) -> Bool {
         currentAppWideMatcher.contains(path: path)

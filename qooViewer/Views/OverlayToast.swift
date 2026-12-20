@@ -10,7 +10,6 @@ import SwiftUI
 /// 地は環境設定「外観」のオーバーレイの面で塗られるので、文字には `.panelOutlinedContent()` を掛ける
 /// (`panelSurfaceBackground` が配る太さを、その内側の文字が読む)。
 struct OverlayToast: View {
-    @EnvironmentObject private var preferences: AppPreferences
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
 

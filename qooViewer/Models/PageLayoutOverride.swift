@@ -23,7 +23,7 @@ import SwiftData
 /// 行をinsert()+save()する」というパターンが疑わしいと判断した(SwiftDataの一意制約付き
 /// upsert処理に起因すると思われる、既知のフレームワーク側の不具合カテゴリと一致する)。
 /// 一意性自体は元々アプリ側でも保証している(setPageLayoutState/setPageLayoutStatesが、
-/// insertする前に必ずpageOverride(forBookID:pageKey:)/pageOverrides(forBookID:)で
+/// insertする前に必ずpageOverrides(forBookID:)で
 /// 既存行の有無を確認してから分岐しているため、同じ(bookID, pageKey)の組み合わせで重複行が
 /// 作られることは無い)ため、SwiftData側の一意制約に頼る必要が無い。
 @Model

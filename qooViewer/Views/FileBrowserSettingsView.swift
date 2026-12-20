@@ -165,7 +165,7 @@ struct FileBrowserSettingsView: View {
     }
 
     /// よく使う項目から1つ選ぶ。登録が無ければ淡色(選べるものが無い)。選ばれていた項目が
-    /// 登録から外されていれば、ホームを開く(FileBrowserState.startupFolder)。
+    /// 登録から外されていれば、ホームを開く(FileBrowserState.startupLocation)。
     @ViewBuilder
     private var favoritePicker: some View {
         let items = favoriteLocations.items

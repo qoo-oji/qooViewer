@@ -1328,12 +1328,6 @@ final class FileBrowserState: ObservableObject {
 
     // MARK: - 起動時のフォルダ
 
-    /// 環境設定「起動時に表示するフォルダ」を解決する(実フォルダ。コンピュータは nil)。`startupLocation` の
-    /// 読み替え。
-    func startupFolder() -> URL? {
-        startupLocation().folder
-    }
-
     /// 環境設定「起動時に表示するフォルダ」を解決する。見つからない指定はホームへ読み替える。「最後に表示したフォルダ」が
     /// 最近の項目で、いまは出せない(設定 OFF・シークレット)ならホーム。
     func startupLocation() -> FileBrowserLocation {

@@ -59,19 +59,4 @@ nonisolated final class BookReadingState {
         self.scalingModeRaw = scalingMode.rawValue
         self.updatedAt = Date()
     }
-
-    var displayMode: DisplayMode {
-        get { DisplayMode(rawValue: displayModeRaw) ?? .spread }
-        set { displayModeRaw = newValue.rawValue }
-    }
-
-    var readingDirection: ReadingDirection {
-        get { ReadingDirection(rawValue: readingDirectionRaw) ?? .rightToLeft }
-        set { readingDirectionRaw = newValue.rawValue }
-    }
-
-    var scalingMode: ScalingMode {
-        get { ScalingMode(rawValue: scalingModeRaw) ?? .fitToScreen }
-        set { scalingModeRaw = newValue.rawValue }
-    }
 }

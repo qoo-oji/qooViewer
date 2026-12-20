@@ -275,18 +275,6 @@ nonisolated struct MemoryUsageItem: Equatable, Sendable {
         MemoryUsageItem(kind: kind, usedBytes: images.reduce(0) { $0 + $1.bytesPerRow * $1.height }, count: images.count)
     }
 
-    /// 本を読む `PageLoader` の項目(3 つのキャッシュ・メモリの上の入れ子の書庫・7z のデコーダ)。
-    static func items(from statistics: PageCacheStatistics) -> [MemoryUsageItem] {
-        [
-            MemoryUsageItem(kind: .pageImages, usedBytes: statistics.pageImages.totalBytes,
-                            limitBytes: statistics.pageImageLimitBytes, count: statistics.pageImages.count),
-            MemoryUsageItem(kind: .thumbnails, usedBytes: statistics.thumbnails.totalBytes,
-                            limitBytes: statistics.thumbnailLimitBytes, count: statistics.thumbnails.count),
-            MemoryUsageItem(kind: .gridThumbnails, usedBytes: statistics.gridThumbnails.totalBytes,
-                            limitBytes: statistics.gridThumbnailLimitBytes, count: statistics.gridThumbnails.count),
-        ] + items(nestedArchives: statistics.nestedArchives)
-    }
-
     /// 入れ子の書庫と 7z のデコーダの 2 項目。
     static func items(nestedArchives: NestedArchiveResolver.Statistics) -> [MemoryUsageItem] {
         [
@@ -308,11 +296,6 @@ nonisolated struct MemoryUsageOwner: Equatable, Sendable, Identifiable {
     /// 合計に足す項目の和。
     var totalBytes: Int {
         items.filter(\.kind.countsTowardTotal).reduce(0) { $0 + $1.usedBytes }
-    }
-
-    /// 見積もり(合計に足さない項目)の和。
-    var estimatedBytes: Int {
-        items.filter { !$0.kind.countsTowardTotal }.reduce(0) { $0 + $1.usedBytes }
     }
 
     var isEmpty: Bool { items.allSatisfy { $0.usedBytes == 0 } }

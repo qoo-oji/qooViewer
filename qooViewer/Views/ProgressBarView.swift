@@ -34,10 +34,6 @@ import AppKit
 /// 表示になる(hoverPageNumberBadge参照。サムネイルの読み込み自体も行わない)。
 struct ProgressBarView: View {
     @ObservedObject var viewModel: ViewerViewModel
-    /// 環境設定「閲覧中の動作」の「カーソルを合わせたページをプレビュー」。OFFのときは、
-    /// フィルムストリップの代わりにカーソル位置に対応するページ番号だけを表示するシンプルな
-    /// 表示にする(hoverPageNumberBadge参照。サムネイルの読み込み自体も行わなくなる)。
-    @EnvironmentObject private var preferences: AppPreferences
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
 

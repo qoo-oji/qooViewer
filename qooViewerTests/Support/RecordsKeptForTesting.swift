@@ -196,7 +196,9 @@ extension LayoutStore {
     }
 
     func setCoverPageKey(forBookID bookID: String, anchors: BookRowAnchors?, pageKey: String, displayName: String) {
-        setCoverPageKey(forBookID: bookID, anchors: anchors, pageKey: pageKey, displayName: displayName, recording: .kept)
+        applyCoverPageKey(
+            to: existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: .kept), bookID: bookID,
+            pageKey: pageKey, displayName: displayName, recording: .kept)
     }
 
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL) async throws {

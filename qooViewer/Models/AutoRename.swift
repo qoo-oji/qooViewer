@@ -201,12 +201,6 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     func signature(for rule: AutoRenameRule) -> String {
         [rule.confirmationSignature, path, includesSubfolders ? "subfolders" : "direct"].joined(separator: "\u{0}")
     }
-
-    /// `folder` の直下の項目がこの対象に含まれるか(対象そのもの、または「サブフォルダを含める」ときの配下のフォルダ)。
-    func covers(folder: String) -> Bool {
-        let folder = PlaceKey.spelling(of: folder)
-        return folder == path || (includesSubfolders && PlaceKey.path(folder, isAtOrUnder: path))
-    }
 }
 
 /// 自動リネームの名前の決め方と、書き終わりの判定(純粋関数。ファイルには触らない ―― 触る部分は AutoRenameFileSystem)。

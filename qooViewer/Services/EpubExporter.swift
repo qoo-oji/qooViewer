@@ -517,7 +517,7 @@ nonisolated enum EpubExporter {
         // 読み取る側のソフトによって対応している形式が違うため、片方だけでは取りこぼす。
         //
         // 1. EPUB3の標準形式。belongs-to-collectionにidを振り、collection-typeとgroup-positionを
-        //    refinesでそれに結び付ける(EpubStructureResolver.resolveMetadataが読む形と同じ)。
+        //    refinesでそれに結び付ける(EpubStructureResolver.resolveMetadataIfReadableが読む形と同じ)。
         // 2. Calibre独自の拡張メタデータ。EPUB2形式のname/content属性で書く。
         //    Calibreをはじめ、この形式にしか対応していない読み手が多いため併記する。
         if let series {

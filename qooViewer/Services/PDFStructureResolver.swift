@@ -119,7 +119,7 @@ nonisolated enum PDFStructureResolver {
     // MARK: - Document Info → 書誌メタデータ
 
     /// PDFから、タイトル・著者・シリーズ名・巻数を読み取る。
-    /// 本を初めて開いたときにDBへ取り込むために使う(EpubStructureResolver.resolveMetadataのPDF版)。
+    /// 本を初めて開いたときにDBへ取り込むために使う(EpubStructureResolver.resolveMetadataIfReadableのPDF版)。
     ///
     /// ■ 読み取り先とその優先順位
     /// PDFにはシリーズ名・巻数を表す標準的なフィールドが存在せず、この領域ではCalibreが使う
@@ -134,11 +134,8 @@ nonisolated enum PDFStructureResolver {
     ///    **これはqooViewerが以前使っていた独自形式**で、書き出しでは既に使っていない。
     ///    その頃に書き出したPDFを今でも正しく読めるようにするためだけに残してある
     ///    (parseSeriesKeywords参照)。
-    static func resolveMetadata(url: URL) -> SourceBookMetadata {
-        resolveMetadataIfReadable(url: url) ?? SourceBookMetadata()
-    }
-
-    /// `resolveMetadata(url:)` の、PDF を開けず何も読めなかったら nil を返す版(2026-09-26)。空の値は「書誌情報が無い」、
+    ///
+    /// PDF を開けず何も読めなかったら nil を返す(2026-09-26)。空の値は「書誌情報が無い」、
     /// nil は「確かめられなかった」 ―― ViewerViewModel は前者だけを覚えて次から読まない(BookPageListCache.Entry.sourceProbe)。
     static func resolveMetadataIfReadable(url: URL) -> SourceBookMetadata? {
         var metadata = SourceBookMetadata()
@@ -218,17 +215,14 @@ nonisolated enum PDFStructureResolver {
 
     // MARK: - アウトライン(しおり) → ブックマーク
 
-    /// PDFのアウトラインを、EpubStructureResolver.resolveTableOfContentsと同じ形の
-    /// (タイトル, ページインデックス)の配列にフラット化する。アウトラインが無い/開けない場合は
+    /// PDFのアウトラインを、EpubStructureResolver.resolveTableOfContentsIfReadableと同じ形の
+    /// (タイトル, ページインデックス)の配列にフラット化する。アウトラインが無い場合は
     /// 空配列を返す(呼び出し元のViewerViewModelは、EPUBの目次が無い場合と同様に何もしない)。
     ///
     /// 木構造は深さ優先で辿り、出現順にフラット化する。ラベルまたは宛先ページのどちらかが
     /// 取れない項目(URIアクションなど、ページ以外へのリンクを持つ項目)は読み飛ばす。
-    static func resolveOutline(url: URL) -> [PDFOutlineEntry] {
-        resolveOutlineIfReadable(url: url) ?? []
-    }
-
-    /// `resolveOutline(url:)` の、PDF を開けなかったら nil を返す版(2026-09-26。空の配列は「アウトラインが無い」。
+    ///
+    /// PDF を開けなかったら nil を返す(2026-09-26。空の配列は「アウトラインが無い」。
     /// `resolveMetadataIfReadable` と同じ)。
     ///
     /// `openPDFDocument(at:)`(ネットワーク上の PDF を読み込み層に通す窓口)を通さず PDFKit で直に開くのは、`resolveMetadataIfReadable`

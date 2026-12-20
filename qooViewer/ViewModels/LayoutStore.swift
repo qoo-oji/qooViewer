@@ -268,7 +268,7 @@ final class LayoutStore: ObservableObject {
     /// 手がかり(識別子とブックマーク)は呼び出し側が**メインの外で**作って渡す(`BookRowAnchors.gather`。2026-10-11 の規約監査 ――
     /// 以前は本の URL を受け取り、ここでメインで作っていた。書き出しウインドウ・メタデータの編集ウインドウのカバー列から呼ばれ、
     /// ネットワークの本では 1 回ごとに往復を待った)。
-    private func existingOrNewSettings(forBookID bookID: String, anchors: BookRowAnchors?, recording: Recording) -> RecordID {
+    func existingOrNewSettings(forBookID bookID: String, anchors: BookRowAnchors?, recording: Recording) -> RecordID {
         if let existing = settingsEntry(forBookID: bookID) {
             return existing.id
         }
@@ -462,22 +462,7 @@ final class LayoutStore: ObservableObject {
         )
     }
 
-    /// 上の、**本を読み込まずに**書く版(コレクションのメタデータ編集シート・「メタデータの編集」
-    /// ウインドウのカバー列から使う。existingOrNewSettings(forBookID:anchors:)のコメント参照)。
-    ///
-    /// MangaBook版と別の入り口にしてあるのは、行を新しく作るときに差し替え検知の指紋を
-    /// 記録できるかどうかだけが違うため ―― 本を開いている呼び出し元からその機会を奪わないよう、
-    /// 実際の書き込みだけを下のapplyCoverPageKeyへ寄せてある。
-    func setCoverPageKey(
-        forBookID bookID: String, anchors: BookRowAnchors?, pageKey: String, displayName: String, recording: Recording
-    ) {
-        applyCoverPageKey(
-            to: existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording), bookID: bookID,
-            pageKey: pageKey, displayName: displayName, recording: recording
-        )
-    }
-
-    private func applyCoverPageKey(
+    func applyCoverPageKey(
         to settingsID: RecordID, bookID: String, pageKey: String, displayName: String, recording: Recording
     ) {
         rows.update(BookLayoutRow.self, id: settingsID, recording: recording) { settings in
@@ -493,7 +478,7 @@ final class LayoutStore: ObservableObject {
 
     /// 本に含まれない専用ファイルをカバーに指定する。このファイルは本の一部として扱わない
     /// (LayoutStore/BookLoaderのどこからも参照しない)ため、ビューアのページ一覧には現れない。
-    /// **本を読み込まずに**書く(setCoverPageKey(forBookID:anchors:pageKey:displayName:)と同じ事情)。画像のブックマークもメインの
+    /// **本を読み込まずに**書く(existingOrNewSettings(forBookID:anchors:)のコメント参照)。画像のブックマークもメインの
     /// 外で作る(2026-10-11 の規約監査。呼び出し元の無かった MangaBook 版はこのとき外した)。
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL, recording: Recording) async throws {
         // 手がかりは記録の共通の手順で作る。作れなければその理由を投げる(カバーを選ぶ画面が知らせる)。
@@ -545,11 +530,6 @@ final class LayoutStore: ObservableObject {
     /// 加えるため。coverOverrideBookIDs()と同じ趣旨)。
     func shelfCoverBookIDs() -> Set<String> {
         Set(allBookLayoutSettings().filter(\.hasShelfCoverOverride).map(\.bookID))
-    }
-
-    /// いま参照されている表紙の元画像のファイル名(起動時の孤児掃除用)。
-    func shelfCoverImageFileNames() -> Set<String> {
-        Set(allBookLayoutSettings().compactMap(\.shelfCoverImageFileName))
     }
 
     /// 起動時に一度、どの行からも参照されていない表紙の元画像を掃除する。
@@ -687,11 +667,6 @@ final class LayoutStore: ObservableObject {
         rows.afterSaving { saved in
             if saved { store.remove(fileName: fileName) }
         }
-    }
-
-    /// いま表紙に指定されている本の中のページ(未指定・画像指定ならnil)。
-    func shelfCoverPageKey(forBookID bookID: String) -> String? {
-        bookLayoutSettings(forBookID: bookID)?.shelfCoverPageKey
     }
 
     /// 表紙に指定されている画像の保存名(未指定・ページ指定ならnil)。
@@ -852,21 +827,6 @@ final class LayoutStore: ObservableObject {
     /// 全件フェッチでは正しく該当行が見つかっていた)。
     func pageOverrides(forBookID bookID: String) -> [PageLayoutRow] {
         rows.rows(PageLayoutRow.self, bookID: bookID).map(\.row)
-    }
-
-    /// 指定した1ページの設定を取得する(未設定=「レイアウトなし」ならnil)。
-    ///
-    /// 以前はcompositeKey(bookID+pageKeyを合成した@Attribute(.unique)のString)を対象に
-    /// 個別に#Predicateでフェッチしていたが、ページのレイアウトを変更すると意図しない他の
-    /// ページ(場合によっては本の全ページ)まで同じ状態に変わって見える不具合が報告された
-    /// (ユーザー報告)。原因を完全に特定できてはいないが、bookIDだけで絞り込む
-    /// pageOverrides(forBookID:)(こちらは他の判定(除外ページの検出等)で問題なく機能している)を
-    /// 使って一度全件取得し、pageKeyの一致をSwift側で(SwiftDataの#Predicateに頼らず)判定する
-    /// 形に変更することで、compositeKey列を対象にした述語評価が疑わしいケースを避ける。
-    /// 呼び出し元(Pickerの表示・レイアウト変更前の既存行チェック等)はいずれも1ページずつの
-    /// 呼び出しのため、ページ数が多い本でもこの線形探索によるコストは問題にならない。
-    func pageOverride(forBookID bookID: String, pageKey: String) -> PageLayoutRow? {
-        pageOverrides(forBookID: bookID).first { $0.pageKey == pageKey }
     }
 
     /// その本のページ単位の行を pageKey で引ける辞書にする(書き込む所が既存の行を探すため)。同じpageKeyの行が複数あった場合は、

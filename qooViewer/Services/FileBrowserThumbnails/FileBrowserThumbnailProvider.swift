@@ -112,9 +112,6 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private var shelfSignatures: [String: ShelfSignature] = [:]
     private static let shelfSignaturesLimit = 5000
 
-    /// キャッシュを消した回数(`sourceKey` に入れて、消したらセルに頼み直させる)。
-    private var purgeGeneration: UInt64 = 0
-
     /// 作れなかった絵(型コメント)。上限を超えたら丸ごと忘れる(試し直すだけで害は無い)。
     private var failedKeys: Set<String> = []
     private static let failedKeysLimit = 5000
@@ -608,14 +605,14 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     /// `revision` はコレクションの変更のたびに(表紙を 1 冊抽出するたびにも)進むので、それだけを鍵にすると、見えている
     /// すべてのセルが(全ウインドウで)頼み直し・使い捨ての CGImage の作り直し・描き直しを表紙 1 枚ごとに繰り返していた
     /// (2026-09-25 の監査)。出どころ(表紙ができた・差し替わった、表紙の指定が変わった、ライブラリ機能の切り替え)が
-    /// 変わったときだけ鍵が変わる。キャッシュを消した(`purgeMemory`)ときも変わる(`purgeGeneration`)。
+    /// 変わったときだけ鍵が変わる。
     /// `revision` は今までどおり進む ―― セルはそれで描き直され、そのときこの鍵を読み直す。
     func sourceKey(for entry: FileBrowserEntry, kind: BookThumbnailer.Kind) -> String {
         // 記号リンク・エイリアスは先の出どころ(先の表紙ができた・変わったら頼み直す)。まだ解いていなければ自分の鍵。
         if kind == .alias, let target = aliasTargets[Self.itemKey(for: entry)], let pictureKind = target.pictureKind {
             return "alias|" + sourceKey(for: target.entry, kind: pictureKind)
         }
-        return "\(resolveSource(for: entry, kind: kind).0)|\(purgeGeneration)"
+        return "\(resolveSource(for: entry, kind: kind).0)"
     }
 
     /// 出どころと、段を含まない鍵(型コメント「どこから」)。表紙は項目の更新日時と無関係に、表紙の差し替え回数で鍵を変える。
@@ -846,16 +843,6 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     }
 
     // MARK: - キャッシュの削除
-
-    /// メモリの絵と「作れなかった」の記憶を捨てて、セルに頼み直させる(環境設定でキャッシュを消したとき)。
-    func purgeMemory() {
-        memory.removeAll()
-        failedKeys.removeAll()
-        aliasTargets.removeAll()
-        refusedAliasKeys.removeAll()
-        purgeGeneration &+= 1
-        revision &+= 1
-    }
 
     /// メモリの絵だけを手放す(ファイルブラウザ・スマートライブラリの両方を OFF にしたとき。AppStores)。どのセルも見えていない
     /// ので頼み直させない。ON に戻れば、ディスクキャッシュから引き直すだけ(2026-09-25 の監査 ―― 以前は OFF の間も

@@ -2735,11 +2735,6 @@ struct ViewerView: View {
 
     // 端に着いているかどうかの許容誤差は ViewerScrollMetrics.edgeEpsilon(理由のコメントもそちら)。
 
-    /// 「端まで」を表す十分大きな値。実際の可動範囲はSwiftUIがクランプしてくれるため、
-    /// contentSizeがまだ新しいページのものに更新されていない瞬間に呼んでも、最終的に
-    /// 正しい隅へ収まる。
-    private static let scrollFarEdge: CGFloat = 1_000_000
-
     /// いまのスクロール位置(スクロールできないモード・取れないときは nil)。
     private var scrollMetrics: ViewerScrollMetrics? {
         guard isPageAreaScrollable, let bounds = ScrollViewBounds(scrollGeometryBox.scrollView) else { return nil }
@@ -3657,10 +3652,10 @@ struct ViewerView: View {
     /// 付いていれば削除、どちらにも付いていなければ追加する(isCurrentPageBookmarked参照)。
     /// 削除は、見開きの起点ページ(currentIndex)・相方ページ(partnerPageIndex)の両方を対象に
     /// 探し、付いているものをすべて削除する(両方に付いていれば両方削除する。ユーザー要望)。
-    /// 追加はViewerViewModel.addBookmark()(重複チェック込み)で常にcurrentIndex側に1件だけ
+    /// 追加はViewerViewModel.addBookmark(atIndex:)(重複チェック込み)で常にcurrentIndex側に1件だけ
     /// 追加する(相方ページへは追加しない。追加の対象を2ページに広げてほしいという要望では
     /// なかったため)。削除はすべての本を横断するBookmarkStore.delete(_:)を直接呼ぶ
-    /// (ViewerViewModelは削除処理自体を持たない。理由はViewerViewModel.addBookmark()直後の
+    /// (ViewerViewModelは削除処理自体を持たない。理由はViewerViewModel.addBookmark(atIndex:)直後の
     /// コメント参照)。削除後はNotification.Name.bookmarksDidChange経由でviewModel.bookmarksが
     /// 自動的に読み直される(ViewerViewModelのbookmarksChangeObserver参照)。
     ///
@@ -3676,7 +3671,7 @@ struct ViewerView: View {
     /// それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
     /// のは、bookmarkStore.delete(_:)がこのストア自身のキャッシュ無効化・bookmarksDidChange通知
     /// までまとめて行う唯一の削除口だからで(ViewerViewModel側に独自の削除処理を重複して持たせ
-    /// ない設計。ViewerViewModel.addBookmark()直後のコメント参照)、コンテキストの分裂とは無関係に
+    /// ない設計。ViewerViewModel.addBookmark(atIndex:)直後のコメント参照)、コンテキストの分裂とは無関係に
     /// 引き続きこの経路を使う。
     private func toggleCurrentPageBookmark() {
         guard let bookmarkStore = appState.bookmarkStore else { return }
