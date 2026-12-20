@@ -20,11 +20,7 @@ final class SmartLibraryViewState: ObservableObject {
         static let selectedShelf = "qooViewer.smartLibrary.selectedShelf"
         /// ブラウザのボタンの並び(2026-09-22 から数が変えられる。以前の 3 列固定の鍵とは別)。
         static let facetFields = "qooViewer.smartLibrary.browserFields"
-        static let sortKey = "qooViewer.smartLibrary.sortKey"
-        static let sortAscending = "qooViewer.smartLibrary.sortAscending"
-        static let coverSize = "qooViewer.smartLibrary.coverSize"
         static let grouping = "qooViewer.smartLibrary.grouping"
-        static let viewMode = "qooViewer.smartLibrary.viewMode"
         /// 束ねる設定が「シリーズでまとめる」の ON/OFF だった頃の鍵(読むだけ。`grouping` が無いときの初期値に使う)。
         static let legacyGroupsBySeries = "qooViewer.smartLibrary.groupsBySeries"
     }
@@ -87,25 +83,14 @@ final class SmartLibraryViewState: ObservableObject {
         didSet { if facetSelection != oldValue { narrowingChanged() } }
     }
     @Published var searchText = "" { didSet { if searchText != oldValue { narrowingChanged() } } }
-    @Published var sortKey: SmartSortKey {
-        didSet {
-            guard sortKey != oldValue else { return }
-            defaults.set(sortKey.rawValue, forKey: Keys.sortKey)
-            narrowingChanged()
-        }
-    }
-    @Published var sortAscending: Bool {
-        didSet {
-            guard sortAscending != oldValue else { return }
-            defaults.set(sortAscending, forKey: Keys.sortAscending)
-            narrowingChanged()
-        }
+    @Setting("qooViewer.smartLibrary.sortKey") var sortKey: SmartSortKey = .title { didSet { if sortKey != oldValue { narrowingChanged() } } }
+    @Setting("qooViewer.smartLibrary.sortAscending") var sortAscending = true {
+        didSet { if sortAscending != oldValue { narrowingChanged() } }
     }
     /// 同じシリーズ / 同じ著者の本を 1 つの束にまとめて並べるか(2026-09-22、利用者の指示。`SmartGrouping`)。保存する。
-    @Published var grouping: SmartGrouping {
+    @Setting(Keys.grouping) var grouping: SmartGrouping = .none {
         didSet {
             guard grouping != oldValue else { return }
-            defaults.set(grouping.rawValue, forKey: Keys.grouping)
             // 束ね方を変えたら、開いていた束からは出る(その束はもう無い。出た束を選び直すこともしない)。
             openedGroup = nil
             pendingSelectionID = nil
@@ -145,12 +130,8 @@ final class SmartLibraryViewState: ObservableObject {
     }
     /// 表紙のグリッドかリストか(2026-09-22、利用者の指示)。保存する。選択・絞り込み・束はどちらでも同じものを使う。
     /// グリッドへ移ると束の中の本の行は見えなくなるので、その選択は束の選択へ置き換える(`pruneSelection`。監査 SL-2)。
-    @Published var viewMode: SmartLibraryViewMode {
-        didSet {
-            guard viewMode != oldValue else { return }
-            defaults.set(viewMode.rawValue, forKey: Keys.viewMode)
-            pruneSelection()
-        }
+    @Setting("qooViewer.smartLibrary.viewMode") var viewMode: SmartLibraryViewMode = .grid {
+        didSet { if viewMode != oldValue { pruneSelection() } }
     }
     /// 環境設定「スマートライブラリ」→「先頭の著者だけを使う」(2026-09-23、利用者の要望。
     /// `AppPreferences.smartLibraryUsesFirstAuthorOnly` ―― 画面が渡す)。
@@ -172,7 +153,8 @@ final class SmartLibraryViewState: ObservableObject {
             narrowingChanged()
         }
     }
-    @Published var coverSize: CGFloat { didSet { defaults.set(Double(coverSize), forKey: Keys.coverSize) } }
+    @Setting("qooViewer.smartLibrary.coverSize", range: SmartLibraryViewState.coverSizeRange)
+    var coverSize: CGFloat = SmartLibraryViewState.defaultCoverSize
 
     // MARK: 作り置き
 
@@ -297,13 +279,11 @@ final class SmartLibraryViewState: ObservableObject {
         } else {
             facetFields = Self.defaultFacetFields
         }
-        sortKey = SmartSortKey(rawValue: (defaults.value(forKey: Keys.sortKey) as String?) ?? "") ?? .title
-        sortAscending = (defaults.value(forKey: Keys.sortAscending) as Bool?) ?? true
-        grouping = SmartGrouping(rawValue: (defaults.value(forKey: Keys.grouping) as String?) ?? "")
-            ?? ((defaults.value(forKey: Keys.legacyGroupsBySeries) as Bool? ?? false) ? .series : .none)
-        viewMode = SmartLibraryViewMode(rawValue: (defaults.value(forKey: Keys.viewMode) as String?) ?? "") ?? .grid
-        coverSize = (defaults.value(forKey: Keys.coverSize) as Double?)
-            .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
+        AnySetting.connect(self, to: defaults, willChange: objectWillChange)
+        if SmartGrouping(rawValue: (defaults.value(forKey: Keys.grouping) as String?) ?? "") == nil,
+           defaults.value(forKey: Keys.legacyGroupsBySeries) ?? false {
+            _grouping.value = .series
+        }
     }
 
     /// 本の一覧・保存したスマートシェルフが変わった(画面から渡す)。

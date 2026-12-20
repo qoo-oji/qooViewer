@@ -330,7 +330,7 @@ final class KeyBindingStore: ObservableObject {
     /// 読むときに設定画面のスライダーと同じ範囲(`scrollStepRange`)へ収める(2026-10-04 の監査 ST-13 ―― 手で直した値・
     /// 取り込んだ値がそのまま効いていた。CLAUDE.md「numeric preferences are clamped where they are read」)。
     func scrollStep(in mode: ScalingMode) -> Double {
-        AppPreferences.clampedMegabytes(
+        AppPreferences.storedDouble(
             modeScrollSteps[mode] ?? Self.defaultScrollStep, default: Self.defaultScrollStep, range: Self.scrollStepRange
         )
     }

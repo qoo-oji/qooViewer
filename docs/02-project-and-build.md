@@ -412,13 +412,11 @@ suite 1 つにつき cfprefsd がフォルダを 1 つ開く仕組み自体は�
 Release 版を起動しないでください(空の設定で動きます)。
 
 網羅の 2 つ(`mutationTouchesEverySetting` と各画面の「初期設定に戻す」)は **Mirror で
-`@Published` を総なめ**にします(`qooViewerTests/Support/AppPreferencesProbe.swift`)。設定を 1 つ
+`@Setting` を総なめ**にします(`qooViewerTests/Support/AppPreferencesProbe.swift`)。設定を 1 つ
 足したときに、テスト側の書き写しが古いまま静かに素通りするのを防ぐためです ―― 新しい設定は
 自動的に一覧へ載り、下ごしらえ(`mutateEverySetting`)や画面の担当表への足し忘れは、その
-プロパティ名を挙げて落ちます。担当表をテスト側に別途置いているのは、`keys(for:)` にあって
-`apply(_:for:)` に無い設定は保存先を見るだけでは見つからないためです(消し忘れたキーの古い値を
-`apply` が読み直して戻すので、画面も保存先も「戻っていない」で一致してしまう。ユーザー報告:
-「文字の影」だけリセットされない)。
+プロパティ名を挙げて落ちます。担当表をテスト側に別途置いているのは、
+宣言(`@Setting`)に書いた画面の間違いが、保存先を見るだけでは見つからないためです。
 
 **テストは共有の保存先に触れません。** TEST_HOST は実物のアプリなので、手元では自分の履歴・
 キャッシュ・SwiftData と同じコンテナで走ります。本を開くときは `FixtureBook.load`

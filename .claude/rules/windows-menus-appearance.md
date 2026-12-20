@@ -71,7 +71,7 @@ windows, the original keys) and `preferences.privateAppearance` (private windows
 `privateWindowsUseOwnAppearance` (default OFF). Views read `@EnvironmentObject var appearance: AppearanceSettings`: every
 scene injects the normal set next to `preferences`, and `ContentView.body` overrides it with the window's own set, so a new
 scene that injects `preferences` must inject `preferences.appearance` too (a missing environment object crashes). A new
-appearance setting goes into `AppearanceSettings` (`allKeys` + `copyValues`; `AppearanceSettingsTests` names what you
-missed). Per-window light/dark and the title-bar color go through SwiftUI (`.preferredColorScheme`,
+setting is one `@Setting` declaration (key, default, range, the pane whose reset covers it) in `AppearanceSettings` or `AppPreferences` —
+there is no other list to extend; add it to the tests' `mutateEvery…` (they name what you missed). Per-window light/dark and the title-bar color go through SwiftUI (`.preferredColorScheme`,
 `.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)` in Views/WindowChrome.swift): setting `NSWindow.appearance` or
 `titlebarAppearsTransparent` from AppKit is written back by SwiftUI on the next update (measured with KVO).

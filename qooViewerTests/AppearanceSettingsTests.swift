@@ -50,7 +50,7 @@ struct AppearanceSettingsTests {
         let after = settingsSnapshot(of: a)
         let notReset = after.keys.filter { after[$0] != shipping[$0] }.sorted()
         #expect(notReset.isEmpty, "戻っていない設定: \(notReset.joined(separator: ", "))")
-        // allKeys に無い設定は、保存先に古い値が残って読み直しで戻ってくる(ユーザー報告:「文字の影」だけリセットされない)。
+        // 鍵を消し忘れた設定は、保存先に古い値が残って読み直しで戻ってくる(ユーザー報告:「文字の影」だけリセットされない)。
         let stored = settingsSnapshot(of: Self.settings(profile, in: suite.makePreferences()))
         let mismatched = after.keys.filter { after[$0] != stored[$0] }.sorted()
         #expect(mismatched.isEmpty, "保存先と食い違う設定: \(mismatched.joined(separator: ", "))")
@@ -80,8 +80,8 @@ struct AppearanceSettingsTests {
         // ノーマルのキーは変えてはいけない(変えると既存の利用者の設定が消える)。
         #expect(stored["qooViewer.pref.appAppearance"] as? String == "dark")
         #expect(stored["qooViewer.pref.appAppearance.privateWindow"] as? String == "light")
-        #expect(p.appearance.allKeys.allSatisfy { !$0.hasSuffix(".privateWindow") })
-        #expect(p.privateAppearance.allKeys.allSatisfy { $0.hasSuffix(".privateWindow") })
+        #expect(p.appearance.settings.flatMap(\.keys).allSatisfy { !$0.hasSuffix(".privateWindow") })
+        #expect(p.privateAppearance.settings.flatMap(\.keys).allSatisfy { $0.hasSuffix(".privateWindow") })
     }
 
     @Test("片方の揃いを動かしても戻しても、もう片方は動かない", arguments: AppearanceProfile.allCases)

@@ -42,7 +42,8 @@ enum SettingsBackup {
         "qooViewer.pref.appleLanguagesOverrideApplied",
         // 廃止した設定(PageOrder.retiredSettingKey)。読み替えは済んでいる。
         "qooViewer.pref.usesFinderSortOrder",
-        // 廃止した「初回起動時に決めた読み方向」(AppPreferences.Keys.retiredDefaultReadingDirection)。
+        // 廃止した「初回起動時に決めた読み方向」。読まないが、前の版へ戻したときに
+        // そのまま使えるように消さない(`PageOrder.retiredSettingKey` と同じ扱い)。
         "qooViewer.pref.defaultReadingDirection",
         // 廃止した「ツリーの最上部に最近の項目を表示」(2026-12-05。履歴のボタンへ一本化)。
         "qooViewer.pref.fileBrowser.showsRecents",

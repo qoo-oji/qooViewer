@@ -460,17 +460,18 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 
 ### AppPreferences
 
-- 1プロパティ=1キー(`qooViewer.pref.*`)、`didSet` で即保存。**init 内の代入では didSet が
-  走らない**ので、init の最後で `applyThumbnailDiskCacheSettings()` と外観の適用を明示的に呼ぶ。
-- 「初期設定に戻す」は、その画面のキーを UserDefaults から消し、`AppPreferences()` をもう1つ作り、
-  その画面ぶんだけコピーする(`resetToDefaults(_:)`)。**既定値の正典は init の `?? 既定値` だけ**
-  にし、2箇所に散らばらせないため。設定を1つ増やしたら `keys(for:)` と `apply(_:for:)` の
-  両方へ足す(足し忘れるとその項目だけ戻らない。「文字の影」だけ戻らない、という報告があった)。
-  画面の置き場所と `keys(for:)` は必ず揃える。
+- 設定 1 つは宣言 1 か所(`@Setting`、`ViewModels/Setting.swift`。2026-12-20): 保存の鍵(`qooViewer.pref.*`)・既定値・範囲・
+  「初期設定に戻す」で戻す画面をそこに書く。読み込み・保存・戻す・取り込みは宣言を Mirror で数えて行うので、ほかに足す一覧は無い
+  (以前は鍵の一覧・`@Published`・`didSet`・init・`keys(for:)`・`apply(_:for:)` の 6 か所。足し忘れて「文字の影」だけ戻らない、という
+  報告があった)。見え方は `@Published` と同じ(`$x`・`objectWillChange` の順)。ホーム・ファイルブラウザ・スマートライブラリの
+  ウインドウごとの値も同じ宣言を使う。
+- 保存したあとに働くことは `onChange` に書く。**読み込みでは走らない**ので、`applyThumbnailDiskCacheSettings()` と外観の適用は
+  init の最後で明示的に呼ぶ。
+- 「初期設定に戻す」は、その画面の設定の鍵を消して読み直す(`resetToDefaults(_:)`)。画面の置き場所と宣言の画面は必ず揃える。
 - **値を下げるとデータが消える設定(保持件数2つ)は「初期設定に戻す」の対象外**。
 - 外観タブの設定は `AppearanceSettings` が持つ(2026-09-22。ノーマルウインドウ用とシークレットウインドウ用の 2 揃い)。
   ノーマルの揃いは従来のキーのまま、シークレットの揃いは同じキーの末尾に `.privateWindow`。「初期設定に戻す」は揃いごと
-  (`AppearanceSettings.resetToDefaults()` と `allKeys`。足し忘れは `AppearanceSettingsTests` が名前を挙げて落とす)。
+  (`AppearanceSettings.resetToDefaults()` )。
   シークレットの揃いを初めて使うときにノーマルから写したかは `qooViewer.pref.privateAppearanceInitialized` に記録する
   (→ [09](09-ui-and-windows.md)「その他の小さな約束」)。
 - 旧キー(`loopBehavior` → `firstPageBehavior` / `lastPageBehavior`、`interpolationQuality` の
@@ -481,7 +482,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   (`RecentFilesStore.maxCount`、`AppPreferences.isPrivateModeDefault`)。
   `AppPreferences` のプロパティ自身を読んでよいのは環境設定画面のトグルだけ。
 - **撤去した設定のキーは UserDefaults から消さない**(古い版を起動した人の設定を壊さないため。
-  プロパティと `keys(for:)` からは外すので「初期設定に戻す」でも消えない)。2026-09-13 に撤去したもの:
+  プロパティは外すので「初期設定に戻す」でも消えない)。2026-09-13 に撤去したもの:
   `qooViewer.pref.usesFinderSortOrder`(並び順を Finder に揃える。`PageOrder.retiredSettingKey` として
   表紙の一度きりの作り直しだけが読む)、`qooViewer.pref.showSidePanelOnWelcome`(ウェルカム画面でも
   表示する)、`qooViewer.pref.showRecentFilesOnWelcome`(最近開いた本を表示する)。どれも読まれていない。

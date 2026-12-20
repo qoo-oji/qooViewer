@@ -6,7 +6,7 @@ import Foundation
 /// このフォルダ(Services/Persistence/)の中だけにするための口で、読み書きは今の UserDefaults の呼び出しをそのまま呼ぶ:
 /// - 写しを持たない(外から書かれた値とのずれを作らない)。呼んだスレッドでそのまま読み書きする(試作の実測で読みは 1 万回 4 ms、
 ///   書きは 1 回 約 64 µs ―― 提案 §6.6)。
-/// - 既定値と範囲の丸めは読む所(`AppPreferences` の init の `?? 既定値`・`storedDouble`)のまま。ここは「値が無い」を nil で返す。
+/// - 既定値と範囲の丸めは設定の宣言(`Setting`)にある。ここは「値が無い」を nil で返す。
 /// - 画面の束縛は `SavedSettingBinding`(2026-12-18)。窓口の外に残すもの(計画の表 7): NSTableView の列の保存・Sparkle の口・
 ///   OS の共通の領域を読む `CFPreferencesCopyValue`・登録の領域(`register(defaults:)`、保存されない)。
 nonisolated struct SavedSettings: Hashable, @unchecked Sendable {

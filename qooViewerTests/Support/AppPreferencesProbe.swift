@@ -5,7 +5,7 @@ import SwiftUI
 
 // MARK: - すべての設定を総なめにする
 
-/// `AppPreferences`(または `AppearanceSettings`)のすべての `@Published` プロパティを「プロパティ名 → 文字列」に写し取る。
+/// `AppPreferences`(または `AppearanceSettings`)のすべての設定(`@Setting`)を「プロパティ名 → 文字列」に写し取る。
 ///
 /// **Mirror で総なめにしているのが要**。設定を 1 つ足したときに、テスト側の書き写しが古いまま
 /// 静かに素通りする(その項目だけ確認されない)のを防ぐため ―― 新しい設定はここに自動で載り、
@@ -15,18 +15,9 @@ import SwiftUI
 func settingsSnapshot(of preferences: some AnyObject) -> [String: String] {
     var result: [String: String] = [:]
     for child in Mirror(reflecting: preferences).children {
-        // `@Published var x` の実体は `_x: Published<T>`。それ以外の格納プロパティ
-        // (`defaults` など)は設定ではないので見ない。
-        guard let label = child.label, label.hasPrefix("_") else { continue }
-        guard
-            let storage = Mirror(reflecting: child.value).children
-                .first(where: { $0.label == "storage" }),
-            // `Published.storage` は `.value(T)` か `.publisher(...)` の列挙。`$x` を購読すると
-            // 後者へ移る(そうなると値が取り出せない)。テストは購読しないので必ず前者。
-            let payload = Mirror(reflecting: storage.value).children.first,
-            payload.label == "value"
-        else { continue }
-        result[String(label.dropFirst())] = stableDescription(payload.value)
+        // `@Setting var x` の実体は `_x: Setting<T>`。それ以外の格納プロパティは設定ではないので見ない。
+        guard let label = child.label, label.hasPrefix("_"), let setting = child.value as? AnySetting else { continue }
+        result[String(label.dropFirst())] = stableDescription(setting.currentValue)
     }
     return result
 }

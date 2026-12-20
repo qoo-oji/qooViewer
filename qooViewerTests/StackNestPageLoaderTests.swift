@@ -291,7 +291,8 @@ struct StackNestPageLoaderTests {
         let gates = (0..<6).map { fixture.holdPage($0) }
         defer { gates.forEach { $0.open() } }
         let thumbnails = (0..<6).map { index in Task { await loader.thumbnail(at: index) } }
-        let reference = try #require(book.stackNestReference)
+        let stored = await book.stackNestReference
+        let reference = try #require(stored)
         let shared = try StackNestSessions.shared.book(for: reference, at: await book.sourceURL)
         #expect(await Self.waitUntil { shared.gate.inUseCount(.background) == StackNestRequestGate.backgroundLimit })
         var waited = false

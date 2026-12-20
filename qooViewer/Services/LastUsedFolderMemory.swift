@@ -162,7 +162,7 @@ struct LastUsedFolderMemory {
     }
 
     /// 「初期設定に戻す」がこの記憶ごと消せるように、使っているキーを公開する
-    /// (AppPreferences.keys(for:)参照)。
+    /// (AppPreferences.resetToDefaults参照)。
     var defaultsKeys: [String] { [defaultsKey, pathDefaultsKey, panelDirectoryDefaultsKey] }
 }
 

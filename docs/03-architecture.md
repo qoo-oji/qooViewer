@@ -40,7 +40,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 
 | 型 | 保存先 | 役割 |
 |---|---|---|
-| `AppPreferences` | UserDefaults | 環境設定。1プロパティ=1キー、`didSet` で即保存 |
+| `AppPreferences` | UserDefaults | 環境設定。設定 1 つは宣言 1 か所(`@Setting`)、代入で即保存 |
 | `RecentFilesStore` | UserDefaults | 履歴(セキュリティスコープ付きブックマーク+パスのキャッシュ) |
 | `FolderAccessStore` | UserDefaults | 環境設定「フォルダのアクセス権」。起動中ずっとアクセスを開いたまま維持 |
 | `CollectionStore` | SwiftData | コレクショングループ(`BookLibrary`。2026-12-05 までの UI 名は「ライブラリ」)/ コレクション / その中の本。**`allObjectWillChangePublishers` に入れない**(表紙の抽出・存在確認のたびに publish するので、つなぐと名前が変わっていなくてもメニューが作り直される) |
@@ -256,7 +256,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 | `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM |
 | `bookMetadataDidChange` | `BookMetadataStore` | 本 | `ViewerViewModel`(ツールバーの表示名)、各 VM |
 | `lastShownDisplaySettingsDidChange` | `ReadingStates`(読み方向・見開きが変わったときだけ) | 本 | 編集 VM |
-| `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の didSet | ― | `RecentFilesStore` |
+| `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の変更 | ― | `RecentFilesStore` |
 | `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ本(複数の本にまたがる一括削除では無し)。表紙の結果だけなら `isCoverResult` | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
 
 約束事:

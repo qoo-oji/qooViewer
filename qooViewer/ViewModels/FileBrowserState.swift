@@ -33,12 +33,8 @@ protocol FileBrowserListScrollReporting: AnyObject {
 @MainActor
 final class FileBrowserState: ObservableObject {
     private enum Keys {
-        static let viewMode = "qooViewer.fileBrowser.viewMode"
-        static let hiddenListColumns = "qooViewer.fileBrowser.hiddenListColumns"
-        static let iconSize = "qooViewer.fileBrowser.iconSize"
         static let lastFolderPath = "qooViewer.fileBrowser.lastFolderPath"
         static let bulkRename = "qooViewer.fileBrowser.bulkRename"
-        static let showsHiddenFiles = "qooViewer.fileBrowser.showsHiddenFiles"
     }
 
     /// 保存が無いときに隠す列。作成日は既定で出さない(2026-09-14、ユーザーの判断)。
@@ -200,22 +196,13 @@ final class FileBrowserState: ObservableObject {
         return .origin(saved.origin)
     }
 
-    @Published var viewMode: FileBrowserViewMode {
-        didSet {
-            guard viewMode != oldValue else { return }
-            defaults.set(viewMode.rawValue, forKey: Keys.viewMode)
-        }
-    }
+    @Setting("qooViewer.fileBrowser.viewMode") var viewMode: FileBrowserViewMode = .list
 
     /// 隠しファイル(名前が`.`で始まる・`UF_HIDDEN`)も出すか(2026-09-27、利用者の指示)。表示メニュー「隠しファイルを表示」
     /// ⇧⌘. で切り替える(Finder と同じキー。環境設定には置かない)。表示形式と同じくウインドウごとの値で、最後に選んだ値を
     /// 次に開くウインドウが引き継ぐ。変えたら今のフォルダを読み直す(ツリーは`FileBrowserTreeView`が自分で読み直す)。
-    @Published var showsHiddenFiles: Bool {
-        didSet {
-            guard showsHiddenFiles != oldValue else { return }
-            defaults.set(showsHiddenFiles, forKey: Keys.showsHiddenFiles)
-            reload()
-        }
+    @Setting("qooViewer.fileBrowser.showsHiddenFiles") var showsHiddenFiles = false {
+        didSet { if showsHiddenFiles != oldValue { reload() } }
     }
 
     /// 並べ替えの基準。**サイドパネルのフォルダブラウザと同じ 1 つの設定**(`AppPreferences.folderBrowserSortKey`)を
@@ -258,19 +245,13 @@ final class FileBrowserState: ObservableObject {
 
     /// リスト表示で隠している列(`FileBrowserListView.Column.rawValue`。2026-09-14、ユーザー要望)。見出しの右クリックで切り替える。
     /// 名前の列は隠せない(Finder と同じ)。列の並びと幅は`NSTableView`の`autosaveName`が保存する。
-    @Published var hiddenListColumns: Set<String> {
-        didSet {
-            guard hiddenListColumns != oldValue else { return }
-            defaults.set(hiddenListColumns.sorted(), forKey: Keys.hiddenListColumns)
-        }
-    }
+    @Setting(
+        FileBrowserState.defaultHiddenListColumns, keys: ["qooViewer.fileBrowser.hiddenListColumns"], pane: nil,
+        load: { ($0.value(forKey: $1[0]) as [String]?).map(Set.init) }, store: { $1.set($0.sorted(), forKey: $2[0]) }
+    ) var hiddenListColumns: Set<String>
 
-    @Published var iconSize: CGFloat {
-        didSet {
-            guard iconSize != oldValue else { return }
-            defaults.set(Double(iconSize), forKey: Keys.iconSize)
-        }
-    }
+    @Setting("qooViewer.fileBrowser.iconSize", range: FileBrowserState.iconSizeRange)
+    var iconSize: CGFloat = FileBrowserState.defaultIconSize
 
     /// 検索欄(現フォルダの絞り込みだけ。決定事項 Q9)。**変わったら、見えなくなった項目を選択から外す**
     /// (見えていないものに後段の操作が効くのを防ぐ。WelcomeLibraryState.searchTextと同じ決まり)。
@@ -677,16 +658,11 @@ final class FileBrowserState: ObservableObject {
         self.defaults = defaults
         self.changeCenter = changeCenter ?? .defaultForState()
         self.cutClipboard = cutClipboard ?? .defaultForState()
-        viewMode = FileBrowserViewMode(rawValue: (defaults.value(forKey: Keys.viewMode) as String?) ?? "") ?? .list
-        showsHiddenFiles = (defaults.value(forKey: Keys.showsHiddenFiles) as Bool? ?? false)
-        hiddenListColumns = (defaults.value(forKey: Keys.hiddenListColumns) as [String]?).map(Set.init)
-            ?? Self.defaultHiddenListColumns
-        iconSize = (defaults.value(forKey: Keys.iconSize) as Double?)
-            .map { Self.clamp(CGFloat($0), to: Self.iconSizeRange) } ?? Self.defaultIconSize
         watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
             // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
             Task { @MainActor [weak self] in self?.handleChangedPaths(events) }
         })
+        AnySetting.connect(self, to: defaults, willChange: objectWillChange)
         observeSystem()
         changeObservation = self.changeCenter.changes.sink { [weak self] change in
             self?.handleFileSystemChange(change)
