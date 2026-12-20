@@ -1818,11 +1818,9 @@ extension ContentView {
             else { return }
             Self.isPresentingSecretFolderMigrationNotice = true
             defer { Self.isPresentingSecretFolderMigrationNotice = false }
-            let alert = NSAlert()
-            alert.messageText = locale.text("Excluded folders are now secret folders.")
-            alert.informativeText = locale.text("Books in them leave no history or saved data.")
-            alert.addButton(withTitle: locale.text("OK"))
-            alert.addButton(withTitle: locale.text("Open Settings…"))
+            let alert = NSAlert(
+                locale.text("Excluded folders are now secret folders."), locale.text("Books in them leave no history or saved data."),
+                .plain(locale.text("OK")), .plain(locale.text("Open Settings…")))
             let response = await WindowSheet.run(alert, for: window)
             guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
             secretFolderStore.markMigrationNoticeShown()

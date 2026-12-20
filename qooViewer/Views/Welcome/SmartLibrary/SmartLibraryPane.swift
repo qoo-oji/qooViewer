@@ -129,17 +129,11 @@ struct SmartLibrarySidebar: View {
             }
         }
         // 取り消せない削除(DataUndoStack に積まない)なので、Finder の削除の確認と同じく「この操作は取り消せません。」だけを添える。
-        .alert(
-            "Delete the smart collection “\(deleting?.name ?? "")”?",
-            isPresented: $deleting.isPresent
+        .confirmationAlert(
+            Text("Delete the smart collection “\(deleting?.name ?? "")”?"), isPresented: $deleting.isPresent,
+            message: Text("You can’t undo this action.")
         ) {
-            Button("Cancel", role: .cancel) { deleting = nil }
-            Button("Delete", role: .destructive) {
-                if let deleting { store.removeShelf(id: deleting.id) }
-                deleting = nil
-            }
-        } message: {
-            Text("You can’t undo this action.")
+            if let deleting { store.removeShelf(id: deleting.id) }
         }
     }
 
@@ -1110,12 +1104,9 @@ struct SmartLibraryContent: View {
         // Finder のエイリアスの元が見つからないときと同じ、ウインドウから切り離したダイアログ(docs/09「ダイアログとシートの作法」)。
         .task(id: missingBook?.path) {
             guard let missing = missingBook else { return }
-            let alert = NSAlert()
-            alert.alertStyle = .warning
             // 外しているだけの本を「消えた」と読ませない(BookOpenFailure)。
-            alert.messageText = missing.reason.dialogTitle(name: (missing.path as NSString).lastPathComponent, locale: locale)
-            alert.addButton(withTitle: locale.text("OK"))
-            _ = WindowSheet.runAsFinderDialog(alert)
+            _ = WindowSheet.runAsFinderDialog(NSAlert(
+                missing.reason.dialogTitle(name: (missing.path as NSString).lastPathComponent, locale: locale), "", .plain(locale.text("OK"))))
             missingBook = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in

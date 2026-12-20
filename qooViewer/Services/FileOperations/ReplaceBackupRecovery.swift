@@ -24,12 +24,9 @@ enum ReplaceBackupRecovery {
             // 崩れて出るので戻した(同じ直しのレビュー)。見えないアラートで止まって見えた件は、見張りがアラートを窓と取り違えない
             // ようにして直してある(BookWindowOpener.isContentWindowCandidate)。
             for notice in notices(for: outcomes) {
-                let alert = NSAlert()
-                alert.alertStyle = notice.isWarning ? .warning : .informational
-                alert.messageText = notice.title
-                alert.informativeText = notice.message
-                alert.addButton(withTitle: AppLanguage.currentLocale.text("OK"))
-                alert.runModal()
+                NSAlert(
+                    notice.title, notice.message, style: notice.isWarning ? .warning : .informational,
+                    .plain(AppLanguage.currentLocale.text("OK"))).runModal()
             }
         }
     }

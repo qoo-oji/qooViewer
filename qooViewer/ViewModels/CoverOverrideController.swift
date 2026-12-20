@@ -561,13 +561,9 @@ final class CoverOverrideController: ObservableObject {
     /// 出さずに終える(以前はここで `isRunningTests` を見て出さなかったので、知らせることをテストで確かめられなかった)。
     private func reportCoverFileFailure(_ fileURL: URL, error: Error) {
         let locale = preferences.effectiveLocale
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent)
-        alert.informativeText = error.localizedDescription
-        // ボタンを足さないと AppKit が OS の言語の「OK」を付ける(表示言語の設定に従わない)。
-        alert.addButton(withTitle: locale.text("OK"))
-        WindowSheet.begin(alert) { _ in }
+        WindowSheet.begin(NSAlert(
+            locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent), error.localizedDescription,
+            .plain(locale.text("OK")))) { _ in }
     }
 
     /// カバーの上書きを解除し、既定(先頭ページ)に戻す。

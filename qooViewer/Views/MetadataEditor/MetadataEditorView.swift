@@ -533,11 +533,11 @@ struct MetadataEditorContent: View {
         } message: {
             Text(verbatim: "%lld books were registered with only the author, title, series and volume, so their genre, event, source work and info are empty. Fill only the empty fields from the file names (the registered values stay locked), or unlock them and parse and extract them again from the file names (the locked values are thrown away).".ui(model.outdatedBookIDs.count))
         }
-        .alert("Regenerate the metadata?", isPresented: $confirmsReparseAll) {
-            Button("Cancel", role: .cancel) {}
-            Button("Regenerate", role: .destructive) { workspace.reparseFromFileNames(workspace.regenerationTargets) }
-        } message: {
-            Text(verbatim: "%lld unlocked books are parsed and extracted again from their file names, and the values you edited are thrown away. Locked books are left alone. You can undo this with Undo.".ui(workspace.regenerationTargets.count))
+        .confirmationAlert(
+            Text("Regenerate the metadata?"), isPresented: $confirmsReparseAll, confirm: "Regenerate",
+            message: Text(verbatim: regenerationMessage(count: workspace.regenerationTargets.count))
+        ) {
+            workspace.reparseFromFileNames(workspace.regenerationTargets)
         }
         // シークレットフォルダが変わったら一覧を作り直す(その中の本は並べない。SecretFolderStore)。2026-10-03 までは、
         // この窓のツールバーの「除外フォルダ設定」のシートで変えていた(環境設定の「シークレットフォルダ」へ移した)。
@@ -866,7 +866,7 @@ struct MetadataBookTableView: View {
             case .delete(let ids):
                 Text(verbatim: "The metadata of %lld books is deleted and they are removed from this list. The books themselves are not deleted. This can't be undone.".ui(ids.count))
             case .regenerate(let ids):
-                Text(verbatim: "%lld unlocked books are parsed and extracted again from their file names, and the values you edited are thrown away. Locked books are left alone. You can undo this with Undo.".ui(ids.count))
+                Text(verbatim: regenerationMessage(count: ids.count))
             }
         }
         .toastOverlay(toast)
@@ -964,12 +964,11 @@ struct MetadataBookTableView: View {
         Task { @MainActor in
             let preview = await workspace.previewSetSeries(name, for: ids)
             guard preview.others > 0 else { return workspace.setSeries(name, for: ids) }
-            let alert = NSAlert()
-            alert.messageText = "Make “%@” the series?".ui(name)
-            alert.informativeText = "This also changes %1$lld books you did not pick: %2$lld gain a series and %3$lld lose one."
-                .ui(preview.others, preview.gained, preview.lost)
-            alert.addButton(withTitle: "Apply anyway".ui)
-            alert.addButton(withTitle: "Cancel".ui)
+            let alert = NSAlert(
+                "Make “%@” the series?".ui(name),
+                "This also changes %1$lld books you did not pick: %2$lld gain a series and %3$lld lose one."
+                    .ui(preview.others, preview.gained, preview.lost),
+                .plain("Apply anyway".ui), .plain("Cancel".ui))
             let apply = { [workspace] in workspace.setSeries(name, for: ids) }
             WindowSheet.begin(alert) { response in
                 if response == .alertFirstButtonReturn { apply() }
@@ -1284,3 +1283,8 @@ struct MetadataEditorSheetView: View {
     }
 }
 
+/// 「メタデータを再生成しますか?」の本文(ツールバーと右クリックの両方)。
+@MainActor
+private func regenerationMessage(count: Int) -> String {
+    "%lld unlocked books are parsed and extracted again from their file names, and the values you edited are thrown away. Locked books are left alone. You can undo this with Undo.".ui(count)
+}

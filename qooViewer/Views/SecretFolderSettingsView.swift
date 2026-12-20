@@ -122,17 +122,11 @@ struct SecretFolderSettingsView: View {
             }
         }
         // 履歴は数え直さずに描くたびに見る(件数は環境設定の保持件数まで)。
-        .alert(
-            "Delete the saved data and history of the books in this folder?",
-            isPresented: $deleting.isPresent
+        .confirmationAlert(
+            Text("Delete the saved data and history of the books in this folder?"), isPresented: $deleting.isPresent,
+            message: Text(verbatim: deletionMessage)
         ) {
-            Button("Cancel", role: .cancel) { deleting = nil }
-            Button("Delete", role: .destructive) {
-                if let deleting { deleteData(in: deleting) }
-                deleting = nil
-            }
-        } message: {
-            Text(verbatim: deletionMessage)
+            if let deleting { deleteData(in: deleting) }
         }
     }
 

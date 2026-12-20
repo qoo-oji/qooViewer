@@ -64,13 +64,10 @@ final class FileBrowserTreeServers {
     /// 無い(2026-10-25 実測: どの書き方でも「プライバシーとセキュリティ」の最初の画面まで)ので、その先は文で案内する。
     /// 戻して qooViewer へ戻れば、探し直して並ぶ(`NetworkServerDirectory.refreshOnActivation`)。
     func explainLocalNetworkAccess(in window: NSWindow?) {
-        let alert = NSAlert()
-        alert.messageText = locale.text("qooViewer can’t look for devices on your local network.")
-        alert.informativeText = locale.text(
-            "To allow it, open System Settings, choose Privacy & Security, then Local Network, and turn on qooViewer."
-        )
-        alert.addButton(withTitle: locale.text("Open System Settings"))
-        alert.addButton(withTitle: locale.text("Cancel"))
+        let alert = NSAlert(
+            locale.text("qooViewer can’t look for devices on your local network."),
+            locale.text("To allow it, open System Settings, choose Privacy & Security, then Local Network, and turn on qooViewer."),
+            .plain(locale.text("Open System Settings")), .plain(locale.text("Cancel")))
         Task {
             guard await WindowSheet.run(alert, for: window) == .alertFirstButtonReturn,
                   let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")

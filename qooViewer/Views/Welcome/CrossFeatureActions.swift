@@ -219,12 +219,9 @@ enum HomeBookOpenWith {
             do {
                 _ = try await NSWorkspace.shared.open([url], withApplicationAt: application, configuration: configuration)
             } catch {
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = OpenWithApplications.failureTitle(application: application, locale: locale)
-                alert.informativeText = error.localizedDescription
-                // ボタンを足さないと AppKit が OS の言語の「OK」を付ける(表示言語の設定に従わない)。
-                alert.addButton(withTitle: locale.text("OK"))
+                let alert = NSAlert(
+                    OpenWithApplications.failureTitle(application: application, locale: locale), error.localizedDescription,
+                    .plain(locale.text("OK")))
                 WindowSheet.begin(alert, for: NSApp.keyWindow ?? NSApp.mainWindow) { _ in }
             }
         }

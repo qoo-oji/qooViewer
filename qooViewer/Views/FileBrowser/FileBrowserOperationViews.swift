@@ -30,18 +30,13 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// どちらも青くせず、Return では何も起きない。Esc は「キャンセル」(実測)。ゴミ箱の無い場所(SMB)でも Finder は同じ文を出す
     /// (以前は「ゴミ箱の無いボリュームにあるため…」と理由を変えていた)。
     func confirmImmediateDeletion(of urls: [URL], reason: ImmediateDeletionReason) async -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = locale.text(
-                urls, one: "Are you sure you want to delete “%@”?", many: "Are you sure you want to delete the %lld selected items?")
-        alert.informativeText = urls.count == 1
-            ? locale.text("This item will be deleted immediately. You can’t undo this action.")
-            : locale.text("%lld items will be deleted immediately. You can’t undo this action.", urls.count)
-        let delete = alert.addButton(withTitle: locale.text("Delete"))
-        delete.hasDestructiveAction = true
-        delete.keyEquivalent = ""
-        let cancel = alert.addButton(withTitle: locale.text("Cancel"))
-        cancel.keyEquivalent = "\u{1b}"
+        let alert = NSAlert(
+            locale.text(
+                urls, one: "Are you sure you want to delete “%@”?", many: "Are you sure you want to delete the %lld selected items?"),
+            urls.count == 1
+                ? locale.text("This item will be deleted immediately. You can’t undo this action.")
+                : locale.text("%lld items will be deleted immediately. You can’t undo this action.", urls.count),
+            .destructive(locale.text("Delete")), .escape(locale.text("Cancel")))
         return WindowSheet.runAsFinderDialog(alert) == .alertFirstButtonReturn
     }
 
@@ -217,21 +212,17 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// Finder の「“.”(ドット)で始まる名前を使ってもよろしいですか?」。左「キャンセル」(Esc)、右「ドットを使用」(Return)。
     /// 隠しファイルを出していないときは、Finder と同じく「“.”(ドット)で始まる名前はシステムだけが使用できます。…」(OK)で断る。
     func confirmLeadingDot(allowsUse: Bool) async -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
         guard allowsUse else {
-            alert.messageText = locale.text(
-                "You can’t use a name that begins with a dot “.”, because these names are reserved for the system. Please choose another name."
-            )
-            alert.addButton(withTitle: locale.text("OK"))
-            _ = WindowSheet.runAsFinderDialog(alert)
+            _ = WindowSheet.runAsFinderDialog(NSAlert(
+                locale.text(
+                    "You can’t use a name that begins with a dot “.”, because these names are reserved for the system. Please choose another name."
+                ), "", .plain(locale.text("OK"))))
             return false
         }
-        alert.messageText = locale.text("Are you sure you want to use a name that begins with a dot “.”?")
-        alert.informativeText = locale.text("The system treats items with these names as invisible files.")
-        alert.addButton(withTitle: locale.text("Use Dot"))
-        let cancel = alert.addButton(withTitle: locale.text("Cancel"))
-        cancel.keyEquivalent = "\u{1b}"
+        let alert = NSAlert(
+            locale.text("Are you sure you want to use a name that begins with a dot “.”?"),
+            locale.text("The system treats items with these names as invisible files."),
+            .plain(locale.text("Use Dot")), .escape(locale.text("Cancel")))
         return WindowSheet.runAsFinderDialog(alert) == .alertFirstButtonReturn
     }
 
@@ -239,34 +230,28 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// 右の「“.zip”を保持」が既定(Return。何も変わらない側)、左が「“.cbz”を使用」/「削除」。
     func confirmExtensionChange(from oldExtension: String, to newExtension: String) async -> ExtensionChangeDecision {
         let old = "." + oldExtension
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = newExtension.isEmpty
-            ? locale.text("Are you sure you want to remove the extension “%@”?", old)
-            : locale.text("Are you sure you want to change the extension from “%1$@” to “%2$@”?", old, "." + newExtension)
-        alert.informativeText = locale.text("If you make this change, your document may open in a different application.")
-        alert.addButton(withTitle: locale.text("Keep %@", old))
-        alert.addButton(withTitle: newExtension.isEmpty
-            ? locale.text("Remove")
-            : locale.text("Use %@", "." + newExtension))
+        let alert = NSAlert(
+            newExtension.isEmpty
+                ? locale.text("Are you sure you want to remove the extension “%@”?", old)
+                : locale.text("Are you sure you want to change the extension from “%1$@” to “%2$@”?", old, "." + newExtension),
+            locale.text("If you make this change, your document may open in a different application."),
+            .plain(locale.text("Keep %@", old)),
+            .plain(newExtension.isEmpty ? locale.text("Remove") : locale.text("Use %@", "." + newExtension)))
         return WindowSheet.runAsFinderDialog(alert) == .alertFirstButtonReturn ? .keep : .use
     }
 
     /// Finder の「名前“…”はすでに使用されています。別の名前を選んでください。」(OK)。拡張子のある名前は Finder と同じく
     /// 「拡張子“.txt”を含む名前“…”は…」(実測)。閉じたら名前の編集へ戻る(呼ぶ側)。
     func reportNameTaken(_ name: String) async {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
         let pathExtension = (name as NSString).pathExtension
-        alert.messageText = pathExtension.isEmpty
+        let title = pathExtension.isEmpty
             ? locale.text("The name “%@” is already taken. Please choose a different name.", name)
             : locale.text(
                 "The name “%1$@” with extension “%2$@” is already taken. Please choose a different name.",
                 (name as NSString).deletingPathExtension,
                 "." + pathExtension
             )
-        alert.addButton(withTitle: locale.text("OK"))
-        _ = WindowSheet.runAsFinderDialog(alert)
+        _ = WindowSheet.runAsFinderDialog(NSAlert(title, "", .plain(locale.text("OK"))))
     }
 
     func requestBulkRename(_ request: BulkRenameRequest) async -> BulkRenameSettings? {
@@ -296,19 +281,11 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         switch problem.presentation {
         case .finderDialog:
             // Finder と同じ働きの断り(それ自身へのペースト・macOS が必要とするフォルダなど)は Finder と同じ独立したダイアログ。
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = problem.title
-            alert.informativeText = problem.message
-            alert.addButton(withTitle: locale.text("OK"))
+            let alert = NSAlert(problem.title, problem.message, .plain(locale.text("OK")))
             Task { @MainActor in _ = WindowSheet.runAsFinderDialog(alert) }
         case .alert:
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = problem.title
-            alert.informativeText = problem.message
-            alert.addButton(withTitle: locale.text("OK"))
-            Task { _ = await run(alert) }
+            let alert = NSAlert(problem.title, problem.message, .plain(locale.text("OK")))
+            Task { _ = await WindowSheet.run(alert, for: appState?.hostWindow) }
         case let .row(item):
             let owner = appState?.hostWindow
             let text = Self.joined(problem.title, problem.message)
@@ -321,10 +298,6 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
                 ), owner: owner)
             }
         }
-    }
-
-    private func run(_ alert: NSAlert) async -> NSApplication.ModalResponse {
-        await WindowSheet.run(alert, for: appState?.hostWindow)
     }
 
     private func windowTitle(for action: LockedItemAction) -> String {

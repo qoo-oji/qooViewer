@@ -140,25 +140,16 @@ struct CollectionSidebar: View {
         }
         .collectionRenameSheet(renamingID: $renamingCollectionID, in: library, collectionStore: collectionStore)
         // 行の右クリックの「削除…」の確認(文言は中央の札の「削除…」と同じ。CollectionGridView)。
-        .alert(
-            "Delete the collection “\(deletingCollection?.name ?? "")”?",
-            isPresented: Binding(
-                get: { deletingCollection != nil },
-                set: { if !$0 { deletingCollectionID = nil } }
-            )
+        .confirmationAlert(
+            Text("Delete the collection “\(deletingCollection?.name ?? "")”?"),
+            isPresented: Binding(get: { deletingCollection != nil }, set: { if !$0 { deletingCollectionID = nil } }),
+            message: Text("Book files aren’t deleted.")
         ) {
-            Button("Cancel", role: .cancel) { deletingCollectionID = nil }
-            Button("Delete", role: .destructive) {
-                // 確認を出している間に別のウインドウが消している・移していることがあるので、引き直す。
-                if let target = deletingCollection {
-                    // 中を開いているコレクションなら、先に一覧へ戻す(消した行を中央の画面が描き直しで読まないように)。
-                    if state.openedCollectionID == target.id { state.openedCollectionID = nil }
-                    DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
-                }
-                deletingCollectionID = nil
-            }
-        } message: {
-            Text("Book files aren’t deleted.")
+            // 確認を出している間に別のウインドウが消している・移していることがあるので、引き直す。
+            guard let target = deletingCollection else { return }
+            // 中を開いているコレクションなら、先に一覧へ戻す(消した行を中央の画面が描き直しで読まないように)。
+            if state.openedCollectionID == target.id { state.openedCollectionID = nil }
+            DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
         }
         .onChange(of: deletingCollectionID != nil && deletingCollection == nil) { _, isStale in
             if isStale { deletingCollectionID = nil }
@@ -737,24 +728,15 @@ struct CollectionGroupDialogs: View {
                 sheet = nil
                 deletingID = nil
             }
-            .alert(
-                "Delete the collection group “\(deletingID.flatMap { collectionStore.library(withID: $0)?.displayName(language: locale) } ?? "")”?",
-                isPresented: Binding(
-                    get: { deletingID != nil && state.isLibraryFeatureEnabled },
-                    set: { if !$0 { deletingID = nil } }
-                )
+            .confirmationAlert(
+                Text("Delete the collection group “\(deletingID.flatMap { collectionStore.library(withID: $0)?.displayName(language: locale) } ?? "")”?"),
+                isPresented: Binding(get: { deletingID != nil && state.isLibraryFeatureEnabled }, set: { if !$0 { deletingID = nil } }),
+                message: Text("Its collections are deleted too. Book files aren’t deleted.")
             ) {
-                Button("Cancel", role: .cancel) { deletingID = nil }
-                Button("Delete", role: .destructive) {
-                    // 押した時点でも確かめる(X-3。アラートが下りる前の一瞬に OFF になった場合)。
-                    if state.isLibraryFeatureEnabled,
-                       let group = deletingID.flatMap({ collectionStore.library(withID: $0) }) {
-                        DataUndoStack.deleteLibrary(group, in: collectionStore, recordingOn: dataUndo)
-                    }
-                    deletingID = nil
+                // 押した時点でも確かめる(X-3。アラートが下りる前の一瞬に OFF になった場合)。
+                if state.isLibraryFeatureEnabled, let group = deletingID.flatMap({ collectionStore.library(withID: $0) }) {
+                    DataUndoStack.deleteLibrary(group, in: collectionStore, recordingOn: dataUndo)
                 }
-            } message: {
-                Text("Its collections are deleted too. Book files aren’t deleted.")
             }
             // メニューバーの「ホーム」メニュー・左ペインのボタンと右クリックから(WelcomeLibraryState.menuRequest)。
             .onChange(of: state.menuRequest) { _, _ in

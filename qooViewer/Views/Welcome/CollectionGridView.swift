@@ -115,18 +115,10 @@ struct CollectionGridView: View {
             state.showCollections(order)
         }
         .collectionRenameSheet(renamingID: $renamingCollectionID, in: library, collectionStore: collectionStore)
-        .alert(
+        .confirmationAlert(
             deletionTitle,
-            isPresented: Binding(
-                get: { !deletingCollectionIDs.isEmpty },
-                set: { if !$0 { deletingCollectionIDs = [] } }
-            )
-        ) {
-            Button("Cancel", role: .cancel) { deletingCollectionIDs = [] }
-            Button("Delete", role: .destructive) { confirmDeletion() }
-        } message: {
-            Text("Book files aren’t deleted.")
-        }
+            isPresented: Binding(get: { !deletingCollectionIDs.isEmpty }, set: { if !$0 { deletingCollectionIDs = [] } }),
+            message: Text("Book files aren’t deleted."), action: confirmDeletion)
         .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
             layoutRevision &+= 1
         }

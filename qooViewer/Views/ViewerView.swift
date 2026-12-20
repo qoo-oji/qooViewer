@@ -1445,22 +1445,15 @@ struct ViewerView: View {
         // 3.3節の伝播範囲選択ダイアログ側と同じくPhase2では簡略化し、常に「保持」として扱う
         // (LayoutAutoCalculator.recalculateが除外ページを計算対象に含めないことで実現している)。
         // 本全体を上書きして取り消せないので、取り消せない操作の作法(赤いボタン・既定なし。docs/09)。
-        .alert(
-            "Auto-layout the whole book?",
-            isPresented: $isShowingAutoLayoutConfirmation
-        ) {
-            Button("Cancel", role: .cancel) {}
-            Button("Auto-Layout", role: .destructive) {
-                relay.send { view in
-                    Task {
-                        await view.viewModel.autoLayoutFromCurrentView()
-                        view.syncMenuCheckmarkState()
-                    }
+        .confirmationAlert(
+            Text("Auto-layout the whole book?"), isPresented: $isShowingAutoLayoutConfirmation, confirm: "Auto-Layout",
+            message: Text("The layout is rebuilt from the page shown now. You can’t undo this action."),
+            action: relayed { view in
+                Task {
+                    await view.viewModel.autoLayoutFromCurrentView()
+                    view.syncMenuCheckmarkState()
                 }
-            }
-        } message: {
-            Text("The layout is rebuilt from the page shown now. You can’t undo this action.")
-        }
+            })
         // 画像のエクスポート機能(要望)。読み込み・結合・書き込みのいずれかで失敗した場合のみ表示する
         // (保存パネルをキャンセルした場合は何も立てないので、ここには来ない)。
         .alert(

@@ -69,11 +69,6 @@ nonisolated enum BookOpenFailure: Error, Equatable {
             toast(message.quotedForToast(locale: locale))
             return
         }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = locale.text("The book couldn’t be opened.")
-        alert.informativeText = message
-        alert.addButton(withTitle: locale.text("OK"))
-        _ = await WindowSheet.run(alert)
+        _ = await WindowSheet.run(NSAlert(locale.text("The book couldn’t be opened."), message, .plain(locale.text("OK"))))
     }
 }

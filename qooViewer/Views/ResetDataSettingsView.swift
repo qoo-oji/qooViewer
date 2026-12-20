@@ -175,16 +175,10 @@ struct ResetDataSettingsView: View {
         }
         // 「間違ってクリックした場合に備えて」の確認アラート。既存の「Delete Folder?」等と
         // 同じ、ごく普通のCancel/Delete形式(要望どおり、文字入力による二重確認などは行わない)。
-        .alert("Delete All Data?", isPresented: $isShowingConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                performReset()
-            }
-        } message: {
-            Text(
-                "This deletes all saved data except folder access permissions and quits qooViewer. You can’t undo this action."
-            )
-        }
+        .confirmationAlert(
+            Text("Delete All Data?"), isPresented: $isShowingConfirmation,
+            message: Text("This deletes all saved data except folder access permissions and quits qooViewer. You can’t undo this action."),
+            action: performReset)
         // 削除はすでに完了しているため、ここでの選択肢は「Quit Now」の1つだけにしてある
         // (「キャンセルして使い続ける」という選択肢を出すと、削除済みのモデルを参照したままの
         // 状態でアプリを使い続けられるかのように誤解させてしまうため)。

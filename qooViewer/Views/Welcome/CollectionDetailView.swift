@@ -98,11 +98,8 @@ struct CollectionDetailView: View {
 
     private func presentMissingBook() {
         guard let missing = missingBook else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
         // Finder のエイリアスの元が見つからないときのアラートと同じく、題 1 文で本の名前と理由を言い、本文は付けない(docs/09)。
-        alert.messageText = missing.reason.dialogTitle(name: missing.title, locale: locale)
-        alert.addButton(withTitle: locale.text("OK"))
+        let alert = NSAlert(missing.reason.dialogTitle(name: missing.title, locale: locale), "", .plain(locale.text("OK")))
         // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
         // (当時のお気に入りが見つからないときのアラートと同じ判断)。
         // フォルダと同期しているコレクションでも出さない(手では外せない。見つからない本は同期の確認の一覧で尋ねる)。
@@ -328,20 +325,17 @@ struct CollectionDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // 「本が見つかりません」(body)・本の削除(header)とは別の階層に付ける ―― 同じビューに`.alert`を2つ
         // 重ねると片方しか出ないことがある。文言は一覧の右クリックの「削除…」と同じ(CollectionGridView)。
-        .alert("Delete the collection “\(collection.name)”?", isPresented: $isDeletingCollection) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                // 先に一覧へ戻す(WelcomeLibraryPaneは消えたコレクションなら黙って一覧を出すが、消した行を
-                // この画面が描き直しで読まないよう、idを先に外しておく)。
-                let id = collection.id
-                state.openedCollectionID = nil
-                // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
-                if let target = collectionStore.collection(withID: id) {
-                    DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
-                }
+        .confirmationAlert(
+            Text("Delete the collection “\(collection.name)”?"), isPresented: $isDeletingCollection, message: Text("Book files aren’t deleted.")
+        ) {
+            // 先に一覧へ戻す(WelcomeLibraryPaneは消えたコレクションなら黙って一覧を出すが、消した行を
+            // この画面が描き直しで読まないよう、idを先に外しておく)。
+            let id = collection.id
+            state.openedCollectionID = nil
+            // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
+            if let target = collectionStore.collection(withID: id) {
+                DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
             }
-        } message: {
-            Text("Book files aren’t deleted.")
         }
     }
 

@@ -200,39 +200,29 @@ struct QooViewerApp: App {
             return container
         } catch {
             NSLog("qooViewer: ModelContainer creation failed, will ask the user whether to reset the store: \(error)")
+            let locale = AppLanguage.currentLocale
 
             // 空きが無い・保存データのフォルダへ書けないなら、消しても開けない(2026-10-25 のハング・クラッシュの監査 A4-4)。
             // 以前はどんな失敗でも「削除して続行」を勧め、消した後の作り直しもやはり失敗して落ち、保存データは無駄に失われていた。
             // その場合は消さずに理由を伝えて終わる。
             // 開けなかったときの確かめと削除も、ストアを開く所の例外(FileSystem の型コメント「例外」。出すダイアログを決める)。
             if FileSystem.onCurrentThread({ RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url, access: $0) }) {
-                let alert = NSAlert()
-                alert.alertStyle = .critical
-                alert.messageText = AppLanguage.currentLocale.text("Your saved data can’t be opened.")
-                alert.informativeText = AppLanguage.currentLocale.text(
-                    "There isn’t enough free space, or qooViewer can’t write to the folder that holds its saved data."
-                )
-                alert.addButton(withTitle: AppLanguage.currentLocale.text("Quit"))
-                alert.runModal()
+                NSAlert(
+                    locale.text("Your saved data can’t be opened."),
+                    locale.text("There isn’t enough free space, or qooViewer can’t write to the folder that holds its saved data."),
+                    style: .critical, .plain(locale.text("Quit"))).runModal()
                 exit(1)
             }
 
-            let alert = NSAlert()
-            alert.alertStyle = .critical
             // 文は短く(ダイアログの作法 ―― docs/09。2026-10-24 に 197 字から縮めた)。何が起きるかだけを書く。
-            alert.messageText = AppLanguage.currentLocale.text("Your saved data can’t be opened.")
-            alert.informativeText = AppLanguage.currentLocale.text(
-                "It may not work with this version of qooViewer. If you continue, all of your saved data is deleted."
-            )
             // 取り返しのつかない操作の作法(docs/09「ダイアログとシートの作法」): 右に赤い「削除して続行」、**既定のボタンは無い**
             // (2026-09-26 に Return 1 回で保存データが消えないよう既定を「削除せずに終了」へ移し、2026-10-24 に Finder の「すぐに削除」と
             // 同じく既定なしへ揃えた)。左の「削除せずに終了」は Esc。
-            let deleteButton = alert.addButton(withTitle: AppLanguage.currentLocale.text("Delete and Continue"))
-            deleteButton.hasDestructiveAction = true
-            deleteButton.keyEquivalent = ""
-            let quitButton = alert.addButton(withTitle: AppLanguage.currentLocale.text("Quit Without Deleting"))
-            quitButton.keyEquivalent = "\u{1b}"
-            let response = alert.runModal()
+            let response = NSAlert(
+                locale.text("Your saved data can’t be opened."),
+                locale.text("It may not work with this version of qooViewer. If you continue, all of your saved data is deleted."),
+                style: .critical, .destructive(locale.text("Delete and Continue")), .escape(locale.text("Quit Without Deleting"))
+            ).runModal()
             guard response == .alertFirstButtonReturn else {
                 // この時点ではSwiftUIのRunLoop/NSApplicationのイベントループがまだ本格的に
                 // 始まっていないため、NSApplication.terminate(_:)に頼らずexit(0)で確実に
@@ -246,12 +236,9 @@ struct QooViewerApp: App {
                 StoreSchemaGuard.recordOpened(in: .app)
                 return container
             } catch {
-                let failureAlert = NSAlert()
-                failureAlert.alertStyle = .critical
-                failureAlert.messageText = AppLanguage.currentLocale.text("qooViewer couldn’t start.")
-                failureAlert.informativeText = AppLanguage.currentLocale.text("It couldn’t start even after deleting the saved data.")
-                failureAlert.addButton(withTitle: AppLanguage.currentLocale.text("OK"))
-                failureAlert.runModal()
+                NSAlert(
+                    locale.text("qooViewer couldn’t start."), locale.text("It couldn’t start even after deleting the saved data."),
+                    style: .critical, .plain(locale.text("OK"))).runModal()
                 // 理由は伝えたので、クラッシュとしてではなく終わる(以前は fatalError で、起動のたびにクラッシュの報告が出た)。
                 NSLog("qooViewer: Failed to create ModelContainer even after resetting the store: \(error)")
                 exit(1)
@@ -284,16 +271,11 @@ struct QooViewerApp: App {
         NSLog("qooViewer: the store was written by a newer version; asking before opening it")
 
         let locale = AppLanguage.currentLocale
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = locale.text("Your saved data was used by a newer qooViewer.")
-        alert.informativeText = locale.text("If you open it with this version, data only the newer version uses is deleted.")
         // 取り返しのつかない操作の作法: 右に赤い「それでも開く」(既定なし)、左の「終了」が Esc(docs/09)。
-        let openButton = alert.addButton(withTitle: locale.text("Open Anyway"))
-        openButton.hasDestructiveAction = true
-        openButton.keyEquivalent = ""
-        let quitButton = alert.addButton(withTitle: locale.text("Quit"))
-        quitButton.keyEquivalent = "\u{1b}"
+        let alert = NSAlert(
+            locale.text("Your saved data was used by a newer qooViewer."),
+            locale.text("If you open it with this version, data only the newer version uses is deleted."),
+            style: .critical, .destructive(locale.text("Open Anyway")), .escape(locale.text("Quit")))
         guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
     }
 
@@ -1605,16 +1587,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isAskingToQuit { return .terminateCancel }
         guard RunningWorkRegistry.shared.hasRunningWork else { return terminateAfterFlushingStackNestProgress() }
         let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = locale.text("Quit while work is in progress?")
-        alert.informativeText = locale.text("Copying or exporting stops partway.")
         // 途中で止める操作の作法: 右に赤い「終了」(既定なし)、左の「キャンセル」が Esc(docs/09)。
-        let quitButton = alert.addButton(withTitle: locale.text("Quit"))
-        quitButton.hasDestructiveAction = true
-        quitButton.keyEquivalent = ""
-        let cancelButton = alert.addButton(withTitle: locale.text("Cancel"))
-        cancelButton.keyEquivalent = "\u{1b}"
+        let alert = NSAlert(
+            locale.text("Quit while work is in progress?"), locale.text("Copying or exporting stops partway."),
+            .destructive(locale.text("Quit")), .escape(locale.text("Cancel")))
         isAskingToQuit = true
         defer { isAskingToQuit = false }
         guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
@@ -1934,11 +1910,8 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
         }
 
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = locale.text("Close this window and all of its tabs?")
-        alert.addButton(withTitle: locale.text("Close Window"))
-        alert.addButton(withTitle: locale.text("Cancel"))
+        let alert = NSAlert(
+            locale.text("Close this window and all of its tabs?"), "", .plain(locale.text("Close Window")), .plain(locale.text("Cancel")))
         WindowSheet.begin(alert, for: window) { response in
             if response == .alertFirstButtonReturn { close() }
         }

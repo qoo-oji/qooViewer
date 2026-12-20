@@ -883,69 +883,49 @@ struct BookmarkEditorView: View {
             ) {
                 Button("OK", role: .cancel) {}
             }
-            // 4.4節「ブックマークを全削除」の確認。
-            .alert(
-                "Delete All Bookmarks?",
-                isPresented: $pendingDeleteBookmarksBookID.isPresent
+            // 4.4節「ブックマークを全削除」の確認。取り消せるようになった(2026-09-27、監査 34)。「ブックマークとレイアウトをすべて
+            // 削除」はレイアウトを戻せないので取り消せないまま。
+            .confirmationAlert(
+                Text("Delete All Bookmarks?"), isPresented: $pendingDeleteBookmarksBookID.isPresent,
+                message: Text("This deletes every bookmark in this book. You can undo this with Edit ▸ Undo.")
             ) {
-                Button("Cancel", role: .cancel) { pendingDeleteBookmarksBookID = nil }
-                Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteBookmarksBookID, stillListed(bookID) {
-                        DataUndoStack.deleteAllBookmarks(forBookID: bookID, in: bookmarkStore, recordingOn: dataUndo)
-                    }
-                    pendingDeleteBookmarksBookID = nil
-                    // 全削除の結果、左ペインの絞り込みが「ブックマークあり」「レイアウトあり」の
-                    // いずれかのままだと、編集中だった本が一覧から消えて選択・編集できなくなる
-                    // ことがある(ユーザー要望)。「すべて」に戻すことで常に編集中の本が
-                    // 見え続けるようにする。
-                    bookFilter = .all
+                if let bookID = pendingDeleteBookmarksBookID, stillListed(bookID) {
+                    DataUndoStack.deleteAllBookmarks(forBookID: bookID, in: bookmarkStore, recordingOn: dataUndo)
                 }
-            } message: {
-                // 取り消せるようになった(2026-09-27、監査 34)。「ブックマークとレイアウトをすべて削除」はレイアウトを戻せないので取り消せないまま。
-                Text("This deletes every bookmark in this book. You can undo this with Edit ▸ Undo.")
+                // 全削除の結果、左ペインの絞り込みが「ブックマークあり」「レイアウトあり」の
+                // いずれかのままだと、編集中だった本が一覧から消えて選択・編集できなくなる
+                // ことがある(ユーザー要望)。「すべて」に戻すことで常に編集中の本が
+                // 見え続けるようにする。
+                bookFilter = .all
             }
             // 4.4節「レイアウトを全削除」の確認。
-            .alert(
-                "Delete All Layout Info?",
-                isPresented: $pendingDeleteLayoutBookID.isPresent
+            .confirmationAlert(
+                Text("Delete All Layout Info?"), isPresented: $pendingDeleteLayoutBookID.isPresent,
+                message: Text("This permanently deletes every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
             ) {
-                Button("Cancel", role: .cancel) { pendingDeleteLayoutBookID = nil }
-                Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteLayoutBookID, stillListed(bookID) {
-                        // 確認文が言うとおり狭義のレイアウトだけ(コレクション表紙・切り出し位置・書き出し用のカバーは残す。
-                        // 2026-10-04 の監査 BE-2 まで行ごと消していた。BookDataDeletion)。
-                        BookDataDeletion.deleteLayout(forBookID: bookID, layoutStore: layoutStore)
-                    }
-                    pendingDeleteLayoutBookID = nil
-                    // 上のブックマーク全削除と同じ理由(ユーザー要望)。
-                    bookFilter = .all
+                if let bookID = pendingDeleteLayoutBookID, stillListed(bookID) {
+                    // 確認文が言うとおり狭義のレイアウトだけ(コレクション表紙・切り出し位置・書き出し用のカバーは残す。
+                    // 2026-10-04 の監査 BE-2 まで行ごと消していた。BookDataDeletion)。
+                    BookDataDeletion.deleteLayout(forBookID: bookID, layoutStore: layoutStore)
                 }
-            } message: {
-                Text("This permanently deletes every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
+                // 上のブックマーク全削除と同じ理由(ユーザー要望)。
+                bookFilter = .all
             }
             // ユーザー要望「ブックマークおよびレイアウトを全削除」の確認。左ペインの
             // 右クリックメニュー、右ペインの「一括操作…」メニューの両方から呼ばれる
             // (pendingDeleteBookmarksAndLayoutBookIDのコメント参照)。実行内容は、上の
             // 「ブックマークを全削除」「レイアウトを全削除」それぞれの削除ロジックを
             // そのまま両方呼ぶだけ(新しい削除ロジック自体は追加していない)。
-            .alert(
-                "Delete All Bookmarks and Layouts?",
-                isPresented: $pendingDeleteBookmarksAndLayoutBookID.isPresent
+            .confirmationAlert(
+                Text("Delete All Bookmarks and Layouts?"), isPresented: $pendingDeleteBookmarksAndLayoutBookID.isPresent,
+                message: Text("This permanently deletes every bookmark and every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
             ) {
-                Button("Cancel", role: .cancel) { pendingDeleteBookmarksAndLayoutBookID = nil }
-                Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteBookmarksAndLayoutBookID, stillListed(bookID) {
-                        // レイアウトは上の「レイアウトをすべて削除」と同じ範囲(監査 BE-2。BookDataDeletion)。
-                        BookDataDeletion.deleteBookmarksAndLayout(
-                            forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore
-                        )
-                    }
-                    pendingDeleteBookmarksAndLayoutBookID = nil
-                    // 上のブックマーク全削除・レイアウト全削除と同じ理由(ユーザー要望)。
-                    bookFilter = .all
+                if let bookID = pendingDeleteBookmarksAndLayoutBookID, stillListed(bookID) {
+                    // レイアウトは上の「レイアウトをすべて削除」と同じ範囲(監査 BE-2。BookDataDeletion)。
+                    BookDataDeletion.deleteBookmarksAndLayout(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
                 }
-            } message: {
-                Text("This permanently deletes every bookmark and every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
+                // 上のブックマーク全削除・レイアウト全削除と同じ理由(ユーザー要望)。
+                bookFilter = .all
             }
             // 4.4節「一括リネーム」(5節)。以前は独立したWindowシーンを開き、対象のbookIDは
             // launchCoordinator経由で渡していたが、常にこのウインドウの中の操作から開くもの
