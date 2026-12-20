@@ -1,7 +1,7 @@
 import Foundation
 
 /// 本(フォルダ / zip・cbz / rar・cbr / 7z・cb7)の中から`ComicInfo.xml`を探して解析する。
-/// EpubStructureResolver.resolveMetadata / PDFStructureResolver.resolveMetadataのCBZ版。
+/// EpubStructureResolver / PDFStructureResolver の resolveMetadataIfReadableのCBZ版。
 ///
 /// 用途は2つある:
 /// - 本を初めて開いたときに、書誌メタデータ・読み方向・ブックマークをDBの初期値として取り込む

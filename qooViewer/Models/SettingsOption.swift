@@ -19,6 +19,17 @@ import SwiftUI
 /// したがって `shortTitleKey` は、**それ単体で意味が通る**必要がある。
 /// 説明を足したくなったら、まず名前のほうを見直すこと。
 protocol SettingsOption: CaseIterable, Identifiable, Hashable {
-    /// ポップアップの行および閉じた状態に表示する短い名前。
+    /// 選択肢の名前。
+    var titleKey: LocalizedStringKey { get }
+    /// ポップアップの行および閉じた状態に表示する短い名前。`titleKey` のままで短く収まるなら書かない(下の既定)。
     var shortTitleKey: LocalizedStringKey { get }
+}
+
+extension SettingsOption {
+    var shortTitleKey: LocalizedStringKey { titleKey }
+}
+
+/// 文字列の生の値を持つ選択肢の `id`(`Identifiable` を名乗るだけでよい)。
+nonisolated extension RawRepresentable where Self: Identifiable, RawValue == String {
+    var id: String { rawValue }
 }

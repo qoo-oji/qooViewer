@@ -11,8 +11,6 @@ enum BookExportDestinationMode: String, CaseIterable, Identifiable, Codable, Has
     case askEachTime
     /// あらかじめ決めておいた1つのフォルダへ、何も尋ねずに書き出す。
     case fixedFolder
-
-    var id: String { rawValue }
 }
 
 /// 書き出しが終わった本について、アプリが保存しているものをどうするか(形式ごと・
@@ -26,8 +24,6 @@ enum BookExportCleanup: String, CaseIterable, Identifiable, Codable, Hashable {
     case keep
     /// 削除する。
     case delete
-
-    var id: String { rawValue }
 }
 
 /// レイアウトの保存データを持っていない本を開いたときに、自動でレイアウトを計算するかどうか
@@ -47,8 +43,6 @@ enum MissingLayoutAutoLayout: String, CaseIterable, Identifiable, Codable, Hasha
     case firstPageSingle
     /// 1ページ目を見開きの1枚目(2ページ目と組む)として、本全体を自動レイアウトする。
     case firstPageSpread
-
-    var id: String { rawValue }
 }
 
 /// 右クリックの「本の書き出し」で、いま開いている本の書き出しが終わったあとの動作
@@ -68,7 +62,7 @@ enum BookExportCompletionBehavior: String, CaseIterable, Identifiable, Codable, 
     case nextBookFirstPage
     /// 次の本を開く(その本の続きから。どこから始まるかは環境設定「開始ページ」に従う)。
     case nextBook
-    /// 「ホームへ戻る」。本だけ閉じて、同じウインドウにホームを出す(`AppState.closeBook()`)。
+    /// 「ホームへ戻る」。本だけ閉じて、同じウインドウにホームを出す(`BookOpening.closeBook()`)。
     /// ツールバー・画像の右クリックの「ホームへ戻る」と同じ動作。名前の経緯は`LastPageBehavior.returnToWelcome`参照。
     case returnToWelcome
     /// 「タブを閉じる」。`ViewerAction.closeTab`と同じ経路で、このタブ1枚だけを確認なしで閉じる
@@ -79,8 +73,6 @@ enum BookExportCompletionBehavior: String, CaseIterable, Identifiable, Codable, 
     case closeWindow
     /// そのつどシートで尋ねる。
     case ask
-
-    var id: String { rawValue }
 
     static var promptChoices: [BookExportCompletionBehavior] { allCases.filter { $0 != .ask } }
     static var doNothing: BookExportCompletionBehavior { .none }

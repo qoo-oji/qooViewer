@@ -167,7 +167,7 @@ struct LibraryBackupTests {
 
         // 同じ Mac へよく使う項目だけを上書きで取り込み直しても(設定は取り込まない)、手元の項目の id は変わらない。
         var policies = LibraryImportExportService.ImportPolicies.all(.ignore)
-        policies.fileBrowser = .overwrite
+        policies[.fileBrowser] = .overwrite
         _ = await source.apply(file, policies: policies)
         #expect(source.favoriteLocations.item(idString: source.preferences.fileBrowserStartupFavoriteID)?.path == chosen.path)
     }
@@ -279,6 +279,29 @@ struct LibraryBackupTests {
         }
         #expect(SettingsBackup.isBackupKey("qooViewer.pref.slideshowInterval"))
         #expect(SettingsBackup.isBackupKey("qooViewer.keyBindings.v1"))
+    }
+
+    // MARK: - ゴミ箱の中の本
+
+    @Test("ゴミ箱の中のコレクションの本にも、今の識別子を書く(バックアップ。戻したときに辿れる)")
+    func trashedCollectionBooksKeepTheirIdentifier() async throws {
+        let library = try InMemoryLibrary(label: "backup-trash")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("backup-trash")
+        let book = temporary.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let bookmark = try book.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let group = try #require(library.collections.libraries.first)
+        _ = try #require(library.collections.createCollection(
+            name: "c", in: group, items: [.init(url: book, bookmarkData: bookmark, title: "book", identifier: nil)]))
+        let trashed = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
+        try FileManager.default.moveItem(at: book, to: trashed)
+
+        let (file, _) = await library.buildExportFile(.everything)
+        let exported = try #require(file.libraries?.first?.collections.first?.books.first)
+        #expect(exported.bookID == book.path)
+        let inode = try #require(FileManager.default.attributesOfItem(atPath: trashed.path)[.systemFileNumber] as? NSNumber)
+        #expect(exported.inodeNumber == inode.int64Value)
     }
 
     // MARK: - 古いファイル

@@ -118,15 +118,8 @@ nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
             if waiter.resume(with: nil) { QLThumbnailGenerator.shared.cancel(box.request) }
         }
         guard let thumbnail else { return nil }
-        let made = ImageBox(image: thumbnail)
-        let displaySize = preparation.displaySize
-        // 縮め直しは画素を描くので、呼び出し側のアクターの外で。
-        return await FileSystem.run { _ in ImageBox(image: VideoThumbnailAspect.corrected(made.image, displaySize: displaySize)) }.image
-    }
-
-    /// CGImage を借りたスレッドへ渡す箱(作ったあとは誰も書き換えない)。
-    private struct ImageBox: @unchecked Sendable {
-        let image: CGImage
+        // 縮め直しは画素を描く。この関数は `@concurrent` なので、呼び出し側のアクターの外で走る。
+        return VideoThumbnailAspect.corrected(thumbnail, displaySize: preparation.displaySize)
     }
 
     /// 完了・期限・取り消しのうち、最初に来たものだけで戻す箱。
@@ -193,14 +186,6 @@ nonisolated struct CompositeVideoThumbnailLoader: VideoThumbnailLoading {
     /// private にしないのは、既定の並びをテストで確かめるため。
     let loaders: [any VideoThumbnailLoading]
 
-    init(loaders: [any VideoThumbnailLoading]) {
-        self.loaders = loaders
-    }
-
-    init() {
-        self.init(loaders: [QuickLookVideoThumbnailLoader(), RetaggedHEVCThumbnailLoader()])
-    }
-
     @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
         for loader in loaders {
             // 取り消されていたら次を試さない(画面の外へ出たセルの頼みが、代わりの経路のぶんだけ余計に走らないように)。
@@ -208,5 +193,11 @@ nonisolated struct CompositeVideoThumbnailLoader: VideoThumbnailLoading {
             if let image = await loader.makeThumbnail(for: url, maxPixelSize: maxPixelSize) { return image }
         }
         return nil
+    }
+}
+
+nonisolated extension CompositeVideoThumbnailLoader {
+    init() {
+        self.init(loaders: [QuickLookVideoThumbnailLoader(), RetaggedHEVCThumbnailLoader()])
     }
 }

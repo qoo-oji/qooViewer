@@ -36,8 +36,7 @@ nonisolated final class CollectionItem {
     /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
     /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` が窓口の `Records.legacyAnchors(of:)` を通して ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data
-    /// この本のファイル/フォルダ名(フォルダはそのまま、ファイルは拡張子を落とす。
-    /// `CollectionStore.itemTitle(for:isDirectory:)`)。ツールチップ(`.help`)、
+    /// この本のファイル/フォルダ名(書庫・PDF・EPUB・画像の拡張子だけを落とす。`BookFileName.displayName`)。ツールチップ(`.help`)、
     /// 「本が見つかりません」のアラート、カバー下のキャプション(設定が「ファイル名」のとき)で使う。
     ///
     /// 登録時の名前で固定ではなく、**iノードで同一ファイルと確定したリネームには追従する**
@@ -90,14 +89,6 @@ nonisolated final class CollectionItem {
         self.coverAspect = 0
     }
 
-    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
-    var legacyFileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
-
     /// 保存済みのrawValueを列挙型として読む(未知の値は`.pending`として扱い、抽出をやり直させる)。
     var coverState: CollectionCoverStatus {
         get { CollectionCoverStatus(rawValue: coverStatus) ?? .pending }
@@ -107,9 +98,9 @@ nonisolated final class CollectionItem {
 
 // Identifiableへの明示的な適合は付けていない(SwiftUI側では`ForEach(..., id: \.id)`のように明示的にidを指定して使う)。
 
-extension CollectionItem: HoldsLegacyAnchors {
+extension CollectionItem: nonisolated HoldsFileNode, HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
-        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: addedAt)
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: addedAt)
     }
 }

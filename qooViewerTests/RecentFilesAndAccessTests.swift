@@ -175,6 +175,28 @@ struct RecentFilesAndAccessTests {
         #expect(store.entries.map(\.path) == [book.path])
     }
 
+    @Test("ブックマークが使えなくても、記録したパスに在る本は開け、掃除でも行が残る(別の Mac へ移した・バックアップから戻した後)")
+    func aBookWithAnUnusableBookmarkOpensFromItsPath() async throws {
+        let suite = PreferencesSuite(label: "recent-unusable-bookmark")
+        let temporary = try TemporaryDirectory("recent-unusable-bookmark")
+        let book = temporary.file("book.cbz")
+        let gone = temporary.file("gone.cbz")
+        try Data().write(to: book)
+        let broken = Data([0xFF, 0x00, 0x01])
+        let records = try TestItemRecords.make()
+        Self.seedHistory(records, [(book.path, broken), (gone.path, broken)])
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+
+        let entry = RecentFilesStore.Entry(path: book.path, isDirectory: false)
+        let opened = try await store.resolveForOpening(entry).get()
+        #expect(opened.standardizedFileURL.path == book.standardizedFileURL.path)
+
+        store.scheduleRefresh()
+        // 無い本の行が落ちたら確かめ直しは済んでいる。
+        _ = await eventuallyHere { !store.entries.contains(where: { $0.path == gone.path }) }
+        #expect(store.entries.map(\.path) == [book.path])
+    }
+
     @Test("「すべて削除」で表の行が消える")
     func removeAllClearsStoredRows() async throws {
         let suite = PreferencesSuite(label: "recent")
@@ -241,15 +263,12 @@ struct RecentFilesAndAccessTests {
         #expect(resolved.standardizedFileURL.path == present.standardizedFileURL.path)
 
         // 知らせは理由ごとの文で、名前を含む。
-        let reported = OpenFailureReports()
         // 解決はメインの外(FileSystem)で、開けたら閉包を呼ぶ形(2026-10-04 の監査 §2-4)。開けなければ閉包は呼ばない。
-        await store.resolveForOpening(
-            offlineEntry, locale: Locale(identifier: "en"), report: { reported.messages.append($0) },
-            then: { reported.opened.append($0) }
-        ).value
-        #expect(reported.opened.isEmpty)
-        #expect(reported.messages.count == 1)
-        #expect(reported.messages.first?.contains(offlineEntry.displayName) == true)
+        let window = AppState(usesPageListCache: false)
+        var opened: [URL] = []
+        await store.resolveForOpening(offlineEntry, reportingTo: window, replacesBook: false) { url, _ in opened.append(url) }.value
+        #expect(opened.isEmpty)
+        #expect(window.viewerNotice?.message.contains(offlineEntry.displayName) == true)
     }
 
     /// 2026-10-04 のレビューの R8a-3。以前は確かめの中で行を取り除いていたので、待つ間に別の本を開くと(`stillWanted` が false)、
@@ -266,20 +285,18 @@ struct RecentFilesAndAccessTests {
         let entry = try #require(store.entries.first { $0.path == gone.path })
         try FileManager.default.removeItem(at: gone)
 
-        let reported = OpenFailureReports()
-        await store.resolveForOpening(
-            entry, locale: Locale(identifier: "en"), report: { reported.messages.append($0) },
-            stillWanted: { false }, then: { reported.opened.append($0) }
-        ).value
-        #expect(reported.messages.isEmpty)
+        let window = AppState(usesPageListCache: false)
+        var opened: [URL] = []
+        let dropped = store.resolveForOpening(entry, reportingTo: window, replacesBook: true) { url, _ in opened.append(url) }
+        _ = window.opening.beginOpenIntent()
+        await dropped.value
+        #expect(window.viewerNotice == nil)
         #expect(store.entries.contains { $0.path == gone.path }, "知らせずに行を取り除いた")
 
         // まだ頼まれているなら、取り除いて知らせる(段 6 の「押したら消えた」を戻さない)。
-        await store.resolveForOpening(
-            entry, locale: Locale(identifier: "en"), report: { reported.messages.append($0) },
-            then: { reported.opened.append($0) }
-        ).value
-        #expect(reported.messages.count == 1)
+        await store.resolveForOpening(entry, reportingTo: window, replacesBook: true) { url, _ in opened.append(url) }.value
+        #expect(opened.isEmpty)
+        #expect(window.viewerNotice != nil)
         #expect(!store.entries.contains { $0.path == gone.path })
     }
 
@@ -295,12 +312,6 @@ struct RecentFilesAndAccessTests {
     /// 履歴だけを持つ付け替えの役(4 つのストアは無し。読書位置と記録は窓口が動かす)。
     private static func relocator(_ records: ItemRecords) -> BookRecordRelocator {
         BookRecordRelocator(bookmarkStore: nil, layoutStore: nil, metadataStore: nil, collectionStore: nil, records: records.records)
-    }
-
-    @MainActor
-    private final class OpenFailureReports {
-        var messages: [String] = []
-        var opened: [URL] = []
     }
 
     /// 段 11 で並びが開いた時刻になっても、取り消しは消す前の位置へ戻す(段 11 より前と同じ。2026-12-16 の照合の指摘 1)。

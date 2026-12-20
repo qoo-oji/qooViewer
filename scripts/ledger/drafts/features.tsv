@@ -42,7 +42,7 @@ qooViewer/(ViewModels/AutoRenameStore|Services/AutoRename/[A-Za-z]+|Models/AutoR
 # --- メタデータ ---
 qooViewer/(ViewModels/(BookMetadataStore|MetadataCorpusStore|MetadataGenerator|BookTitleResolver)|Services/QooMeta/[A-Za-z]+|Models/BookMetadata|Views/(MetadataEditor/[A-Za-z]+|MetadataRules/[A-Za-z]+|MetadataButtonWidthEstimator))\.swift$	F-metadata	メタデータ
 # --- 本の書き出し ---
-qooViewer/(ViewModels/(BookExportViewModel|CbzExportViewModel|EpubExportViewModel|PDFExportViewModel)|Services/(BookExportShared|CbzExporter|EpubExporter|PDFExporter|PDFCatalogAugmenter|PDFXMPMetadata|ImageExporter|ExportArchiveWriter)|Models/(BookExport[A-Za-z]+|ImageExportKind)|Views/(Export/[A-Za-z]+|CbzExportWindow|EpubExportWindow|PDFExportWindow|BookExportFormatSettingsView|ExportIndicatorIcon))\.swift$	F-export	本の書き出し
+qooViewer/(ViewModels/(BookExportViewModel)|Services/(BookExportShared|CbzExporter|EpubExporter|PDFExporter|PDFCatalogAugmenter|PDFXMPMetadata|ImageExporter|ExportArchiveWriter)|Models/(BookExport[A-Za-z]+|ImageExportKind)|Views/(Export/[A-Za-z]+|BookExportFormatSettingsView|ExportIndicatorIcon))\.swift$	F-export	本の書き出し
 # --- 保存データの書き出し・読み込み ---
 qooViewer/(Services/(LibraryImportExportService|LibraryJSONSchema|SettingsBackup)|Views/(LibraryExportWindow|LibraryImportWindow|DataTransferSettingsView|ResetDataSettingsView))\.swift$	F-backup	保存データの書き出し・読み込み・初期化
 # --- シークレット ---
@@ -61,4 +61,4 @@ qooViewer/(ViewModels/WelcomeLibraryState|Models/(HomeMenuState|GridKeyboardNavi
 qooViewer/(App/(QooViewerApp|AppStores|AppStoresDependencies|StoreSchemaGuard|TextEditingMenuState)|ViewModels/(AppState|LaunchCoordinator)|Services/(BookWindowOpener|BookOpenRequest|MenuBarMenuGate|MenuBarTracking|WindowsMenuGrouper|TabbedWindowCloseMenuRouter|RunningWorkRegistry|RuntimeEnvironment|UserFeedback|NotificationObserverTokens|LastUsedFolderMemory|DebugLiveInstances)|Models/(BookWindowGroup|WindowContentRequest|WindowTitle|BookOpenDestination)|Views/(ContentView|WindowChrome|WindowSheet|WindowActivationClick|WindowMouseExitAccessor|WindowTabGroupObserver|PendingBookOpens|AuxiliaryWindowPresence|BookFileDropTarget|BookOpenContextMenuItems|UnobservedStores))\.swift$	F-app	起動・ウインドウ・メニュー・開く経路
 qooViewer/App/DebugControlPort\.swift$	F-debug	Debug の制御口
 # --- 共通の画面部品 ---
-qooViewer/Views/(DelayedProgressIndicator|FocusReleasingField|FormatBadgeView|HoverCursor|InactiveWindowDimming|LazyCellImageBudget|ListWindowStatusBar|PanelIconButtonLabel|PanelPartContextMenu|PanelSurfaceBackground|ScrollEdgeEffect|ScrollViewAccessor|SelectAllTextField|SelectionEmphasis|TableFlexibleColumnFitter)\.swift$	U-common	共通の画面部品
+qooViewer/Views/(DelayedProgressIndicator|FocusReleasingField|FormatBadgeView|HoverCursor|InactiveWindowDimming|LazyCellImageBudget|ListWindow|PanelIconButtonLabel|PanelPartContextMenu|PanelSurfaceBackground|ScrollEdgeEffect|ScrollViewAccessor|SelectAllTextField|SelectionEmphasis|TableFlexibleColumnFitter)\.swift$	U-common	共通の画面部品

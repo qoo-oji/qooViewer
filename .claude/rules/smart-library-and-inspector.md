@@ -28,7 +28,7 @@ in the same group/filters/selection; it was the pane's `@StateObject` until 2026
 is applied by `SmartLibraryViewState.update(books:shelves:)` making first-author-only copies, so facets, conditions, search,
 sort and the list column all agree; the DB and `catalog.json` are never touched. "Cover Shape"
 (`AppPreferences.smartLibraryCoverShape` / `SmartLibraryCoverShape`: match the image — the default, uncropped in a 2:3 frame —
-or 2:3 / 1:1 / 3:2 cropped when drawn) is one app-wide value; every cell keeps `coverShape.heightRatio`. "Fit to Shape"
+or 2:3 / 1:1 / 3:2 cropped when drawn) is one app-wide value; every cell keeps `SmartLibraryCoverShape.heightRatio`. "Fit to Shape"
 (`AppPreferences.smartLibraryCoverFit` / `CoverFit`, 2026-09-24) is the same crop / add-margins / by-orientation choice libraries have per
 library (`BookLibrary.coverFit`; by orientation crops covers facing the frame's way and pads the rest, decided per cover by
 `CoverFit.resolved`, and is unavailable — hidden and reset to crop — for a square frame): margins keep the frame size, centre the uncropped cover and fill the frame with the margin colour
@@ -58,9 +58,9 @@ book contents browser and the smart library grid's group exit follow the same ru
 docs/09, docs/14). **Any list or grid that appears, switches content or is jumped to with a marked item (current page, book row,
 selection) shows it centered if it is not fully visible** (page list panel, side panel modes, smart library, file browser tree,
 Edit Metadata — 2026-11-29); lists that follow the reader (page list panel, side panel pages mode and book contents, the side panel folder browser's book row) keep the
-current page / book row centered on every page turn and next/previous book — clamped (`offsetToReveal(keepsCentered:)`), so nothing scrolls
+current page / book row centered on every page turn and next/previous book — clamped (`offsetToReveal(mode: .keepCentered)`), so nothing scrolls
 until the row reaches the middle (user decision; an earlier report against "scrolls from the first page turn" was about `anchor: .center`);
-exceptions: a click in the list itself (0.5 s, `clickRevealUntil` / `noteBookOpenedFromList`), a change of the list's content only
+exceptions: a click in the list itself (0.5 s, `PanelListScrollTracker.noteClick` / `noteBookOpenedFromList`), a change of the list's content only
 (`pages` / `entries`) and, for the folder browser's book row, once the user scrolls (`consumeUserScroll` → `userDidScroll`) use
 "center if hidden"; arrow keys in other lists keep the minimal scroll. New lists follow this; the Debug port's
 `scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first

@@ -104,11 +104,6 @@ final class SecretFolderStore: ObservableObject {
     // 正規化の揺れ(NFD/NFC)と末尾の `/` も揃える)は、共通部品の `PlaceKey` が引き取った(2026-12-13。データ側の頭も揃うようになった)。
     // 鍵は NFC にそろえてあるので、`Matcher` は UTF-8 のバイト列で比べてよい。
 
-    /// `path` がシークレットフォルダそのものか、その中(サブフォルダを含む)にあるか(1 回きりの判定。続けて確かめるなら `Matcher`)。
-    nonisolated static func contains(path: String, in folders: [String]) -> Bool {
-        Matcher(folders).contains(path: path)
-    }
-
     /// アプリの一覧の写しで確かめる(`currentAppWideMatcher` の読み方)。
     nonisolated static func isSecretAppWide(path: String) -> Bool {
         currentAppWideMatcher.contains(path: path)
@@ -146,15 +141,10 @@ final class SecretFolderStore: ObservableObject {
         setFolders(folders.filter { PlaceKey(path: $0) != target })
     }
 
-    /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(FavoriteLocationStore.relocate と同じ規則)。
+    /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(規則は FileSystemChange.relocating)。
     func relocate(using change: FileSystemChange) {
-        guard !change.relocations.isEmpty else { return }
-        var seen = Set<String>()
-        let relocated = folders.compactMap { path -> String? in
-            let new = change.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes) ?? path
-            return seen.insert(new).inserted ? new : nil
-        }
-        if relocated != folders { setFolders(relocated) }
+        guard let relocated = change.relocating(folders, path: { $0 }, rebuild: { $1 }) else { return }
+        setFolders(relocated)
     }
 
     /// 保存データの JSON から読み込む。**無いフォルダも落とさない** ―― 繋がっていないボリュームの上かもしれず、残しておいても

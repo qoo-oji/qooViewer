@@ -4,7 +4,7 @@ import Testing
 @testable import qooViewer
 
 /// 窓口 C の判定(`ItemStatus.judge` / `judgePath`)の 7 通りを、使い捨てのフォルダの上で固定する。各機能の写し方は、それぞれの今のテスト
-/// (`BookLocationTests`・`BookURLResolverTests`・`BookExistenceProbeRecordedPathTests` ……)が答えを固定している。
+/// (`BookLocationTests`・`BookExistenceProbeRecordedPathTests` ……)が答えを固定している。
 struct ItemStatusTests {
     private static func bookmark(_ url: URL) throws -> Data {
         try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -33,7 +33,62 @@ struct ItemStatusTests {
         try FileManager.default.moveItem(at: before, to: after)
 
         let status = Self.judge(before.path, bookmark: data)
-        #expect(status.presentURL?.lastPathComponent == "after.cbz")
+        guard case .present(let url) = status else {
+            Issue.record("not reported as present")
+            return
+        }
+        #expect(url.lastPathComponent == "after.cbz")
+    }
+
+    @Test("ブックマークの先が消えていれば、記録したパスに在るものを添える(使う所も見分ける所もそれ)")
+    func aGoneBookmarkFallsBackToTheRecordedPath() throws {
+        let temporary = try TemporaryDirectory("item-status-fallback")
+        let recorded = temporary.file("alpha.cbz")
+        let other = temporary.file("beta.cbz")
+        for url in [recorded, other] { try Data("a".utf8).write(to: url) }
+        let data = try Self.bookmark(other)
+        // 在る間はブックマークが記録したパスより先に効く。
+        #expect(Self.judge(recorded.path, bookmark: data).usableURL?.lastPathComponent == "beta.cbz")
+        try FileManager.default.removeItem(at: other)
+
+        let status = Self.judge(recorded.path, bookmark: data)
+        #expect(status.usableURL?.path == recorded.path)
+        #expect(status.trackedURL?.path == recorded.path)
+    }
+
+    // MARK: - 答えの読み方(usableURL・trackedURL)
+
+    private static let outside = URL(fileURLWithPath: "/tmp/book.cbz")
+    private static let trashed = URL(fileURLWithPath: "/Volumes/X/.Trashes/501/book.cbz")
+    private static let nowhere: [ItemStatus] = [
+        .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined(somethingAtRecordedPath: nil),
+    ]
+
+    @Test("usableURL: 利用者が使う場所。ゴミ箱の中は使えない")
+    func usableURLLeavesTheTrashOut() {
+        #expect(ItemStatus.present(Self.outside).usableURL == Self.outside)
+        #expect(ItemStatus.undetermined(somethingAtRecordedPath: Self.outside).usableURL == Self.outside)
+        #expect(ItemStatus.undetermined(somethingAtRecordedPath: Self.trashed).usableURL == nil)
+        #expect(ItemStatus.inTrash(Self.trashed).usableURL == nil)
+        #expect(Self.nowhere.allSatisfy { $0.usableURL == nil })
+    }
+
+    @Test("trackedURL: 保存データのために同じ本を見分ける場所。ゴミ箱の中も追う")
+    func trackedURLFollowsIntoTheTrash() {
+        #expect(ItemStatus.present(Self.outside).trackedURL == Self.outside)
+        #expect(ItemStatus.inTrash(Self.trashed).trackedURL == Self.trashed)
+        #expect(ItemStatus.undetermined(somethingAtRecordedPath: Self.trashed).trackedURL == Self.trashed)
+        #expect(Self.nowhere.allSatisfy { $0.trackedURL == nil })
+    }
+
+    @Test("パスだけの判定も、ゴミ箱の中に在るものは inTrash(無ければ absent)")
+    func pathJudgementReportsTheTrash() throws {
+        let temporary = try TemporaryDirectory("item-status-path-trash")
+        let book = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
+        let mounts = FileSystem.volumes()
+        #expect(ItemStatus.judgePath(book, mounts: mounts) == .absent)
+        try Data("a".utf8).write(to: book)
+        #expect(ItemStatus.judgePath(book, mounts: mounts) == .inTrash(book))
     }
 
     @Test("ブックマークの先も記録したパスも無ければ absent")
@@ -276,7 +331,7 @@ struct ItemStatusTests {
         #expect(Self.judgeFolder(file.path) == .absent)
         let link = temporary.file("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
-        #expect(Self.judgeFolder(link.path).presentURL != nil)
+        #expect(Self.judgeFolder(link.path) == .present(URL(filePath: link.path, directoryHint: .isDirectory)))
         #expect(Self.judgeFolder(link.path, followsLink: false) == .absent)
         // 4. 無い: ブックマークが無ければ問い合わせの答えのまま。
         let path = temporary.file("gone").path
@@ -292,7 +347,11 @@ struct ItemStatusTests {
         let movedData = try Self.bookmark(moved)
         let renamed = temporary.file("renamed")
         try FileManager.default.moveItem(at: moved, to: renamed)
-        #expect(Self.judgeFolder(moved.path, bookmark: movedData).presentURL?.lastPathComponent == "renamed")
+        guard case .present(let found) = Self.judgeFolder(moved.path, bookmark: movedData) else {
+            Issue.record("the moved folder was not found")
+            return
+        }
+        #expect(found.lastPathComponent == "renamed")
 
         let trashed = try temporary.directory("trashed")
         let trashedData = try Self.bookmark(trashed)

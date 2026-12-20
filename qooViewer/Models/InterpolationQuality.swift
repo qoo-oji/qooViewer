@@ -12,8 +12,6 @@ enum InterpolationQuality: String, CaseIterable, Identifiable, Codable, Hashable
     case high
     case defaultQuality
 
-    var id: String { rawValue }
-
     /// UserDefaultsに保存されたrawValueから復元する。廃止した"low"は、見た目が同一だった
     /// `defaultQuality`へ読み替える(以前その設定にしていた人の描画を変えないため)。
     /// それ以外の未知の値・未設定はnil(呼び出し側が既定値を入れる)。
@@ -24,13 +22,6 @@ enum InterpolationQuality: String, CaseIterable, Identifiable, Codable, Hashable
             return
         }
         self.init(rawValue: storedRawValue)
-    }
-
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .high: return "High Quality"
-        case .defaultQuality: return "Standard"
-        }
     }
 
     var swiftUIInterpolation: Image.Interpolation {

@@ -53,11 +53,7 @@ struct MouseBindingSettingsView: View {
     var body: some View {
         SettingsPaneContainer {
             Section {
-                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(assignableActions) { action in
-                        MouseBindingRow(action: action, store: store, mode: editingMode)
-                    }
-                }
+                BindingGrid(assignableActions) { MouseBindingRow(action: $0, store: store, mode: editingMode) }
             } header: {
                 Text("Mouse")
             } footer: {
@@ -167,12 +163,11 @@ struct MouseBindingRow: View {
     }
 
     private func addTriggerIfAvailable(_ trigger: MouseTrigger) {
-        // 隠した機能の操作は断る理由に数えない(KeyBindingStore.conflictingAction。監査 BE-14)。
-        if let existing = store.conflictingAction(for: trigger, in: mode), existing != action {
+        if let existing = store.assignedAction(for: trigger, in: mode), existing != action {
             alert = TriggerAlert(trigger: trigger, kind: .conflict(existing: existing))
             return
         }
-        store.addMouseBinding(action, for: trigger, in: mode)
+        store.assign(action, to: trigger, in: mode)
         if let (other, otherAction, fromBase) = overlappingAssignment(with: trigger) {
             alert = TriggerAlert(
                 trigger: trigger, kind: .overlap(other: other, otherAction: otherAction, fromBase: fromBase)
@@ -181,66 +176,29 @@ struct MouseBindingRow: View {
     }
 
     var body: some View {
-        GridRow(alignment: .top) {
-            Text(action.titleKey)
-                .frame(minWidth: 160, alignment: .leading)
-                .padding(.top, 2)
-
-            // 複数のトリガーが割り当てられている場合、横に並べると行の高さがバラバラになって
-            // かえって見づらいため、1トリガー1行で縦に並べる(追加用の+ボタンは一番下)。
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(store.triggers(for: action, in: mode)) { trigger in
-                    HStack(spacing: 3) {
-                        trigger.label
-                            .font(.callout)
-                        Button {
-                            store.removeMouseBinding(for: trigger, in: mode)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Remove This Trigger")
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.secondary.opacity(0.15), in: Capsule())
-                }
-
+        BindingRow(
+            action: action, inputs: MouseTrigger.selectable.filter { store.assignedAction(for: $0, in: mode) == action },
+            removeHelp: "Remove This Trigger", addHelp: "Add a Trigger",
+            label: \.label, remove: { store.assign(nil, to: $0, in: mode) }
+        ) {
+            ForEach(availableGroups) { group in
                 Menu {
-                    ForEach(availableGroups) { group in
-                        Menu {
-                            ForEach(availableTriggers(in: group)) { trigger in
-                                Button {
-                                    addTriggerIfAvailable(trigger)
-                                } label: {
-                                    modifierLabel(for: trigger)
-                                }
-                            }
+                    ForEach(availableTriggers(in: group)) { trigger in
+                        Button {
+                            addTriggerIfAvailable(trigger)
                         } label: {
-                            group.label
+                            modifierLabel(for: trigger)
                         }
                     }
                 } label: {
-                    Image(systemName: "plus.circle")
+                    group.label
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Add a Trigger")
             }
-            .gridColumnAlignment(.leading)
         }
         .alert(item: $alert) { alert in
             switch alert.kind {
             case .conflict(let existing):
-                return Alert(
-                    title: Text("Trigger Already In Use"),
-                    message: Text("“") + alert.trigger.label
-                        + Text("” is already assigned to “") + Text(existing.titleKey)
-                        + Text("”."),
-                    dismissButton: .default(Text("OK"))
-                )
+                return .alreadyAssigned("Trigger Already In Use", alert.trigger.label, to: existing)
             case .overlap(let other, let otherAction, let fromBase):
                 return Alert(
                     title: Text("Trigger Overlaps Another"),

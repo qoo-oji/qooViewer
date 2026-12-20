@@ -25,16 +25,6 @@ nonisolated extension CollectionStore {
         FileSystem.onCurrentThread { makePendingItem(for: url, access: $0) }
     }
 
-    nonisolated static func existingURL(
-        fromBookmark data: Data?, recordedPath: String?, volumeUUID: String? = nil,
-        purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes? = nil
-    ) -> URL? {
-        FileSystem.onCurrentThread {
-            existingURL(fromBookmark: data, recordedPath: recordedPath, volumeUUID: volumeUUID, purpose: purpose,
-                        volumes: volumes, access: $0)
-        }
-    }
-
     nonisolated static func syncFolderStatus(_ probe: SyncFolderProbe, volumes: ItemStatus.Volumes) -> SyncFolderStatus {
         FileSystem.onCurrentThread { syncFolderStatus(probe, volumes: volumes, access: $0) }
     }
@@ -48,19 +38,7 @@ nonisolated extension BookLocationResolver {
     }
 }
 
-nonisolated extension BookURLResolver {
-    static func resolvedURL(
-        _ candidates: Candidates, purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes = .current()
-    ) -> URL? {
-        FileSystem.onCurrentThread { resolvedURL(candidates, purpose: purpose, volumes: volumes, access: $0) }
-    }
-}
-
 nonisolated extension BookExistenceProbe {
-    func evaluate(volumes: ItemStatus.Volumes = .current()) -> Result {
-        FileSystem.onCurrentThread { evaluate(volumes: volumes, access: $0) }
-    }
-
     func evaluateAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> Result {
         FileSystem.onCurrentThread { evaluateAtRecordedPath(volumes: volumes, access: $0) }
     }
@@ -81,7 +59,7 @@ nonisolated extension AutoRenameService {
 }
 
 nonisolated extension BookExportViewModel {
-    nonisolated static func totalSourceSize(of materials: [(direct: URL?, material: StoredBookLocator.Material)]) -> Int64 {
+    nonisolated static func totalSourceSize(of materials: [(direct: URL?, material: ItemStatus.Material)]) -> Int64 {
         FileSystem.onCurrentThread { totalSourceSize(of: materials, access: $0) }
     }
 }
@@ -457,9 +435,11 @@ nonisolated extension DirectoryBrowser {
     static func directlyContainsImageFile(_ directory: URL) -> Bool {
         FileSystem.onCurrentThread { directlyContainsImageFile(directory, access: $0) }
     }
+}
 
-    static func displayName(for url: URL) -> String {
-        FileSystem.onCurrentThread { displayName(for: url, access: $0) }
+nonisolated extension FileBrowserListing {
+    static func displayName(of url: URL) -> String {
+        FileSystem.onCurrentThread { displayName(of: url, access: $0) }
     }
 }
 
@@ -558,12 +538,6 @@ nonisolated extension FileBrowserThumbnailKey {
 
     static func ofVideo(_ url: URL, mountTable: VolumeTable) -> FileBrowserThumbnailKey? {
         FileSystem.onCurrentThread { ofVideo(url, mountTable: mountTable, access: $0) }
-    }
-}
-
-nonisolated extension SmartBookOpenProbe {
-    static func presence(atPath path: String, mounts: VolumeTable = FileSystem.volumes()) -> Presence {
-        FileSystem.onCurrentThread { presence(atPath: path, mounts: mounts, access: $0) }
     }
 }
 

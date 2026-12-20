@@ -25,7 +25,7 @@ ViewerView(本1冊)
  └─ シート・アラート: 伝播範囲、自動レイアウト確認、境界の毎回確認、書き出し
 ```
 
-`ViewerView.swift` は約 4800 行あります。`body` は型チェックが時間内に終わらない不具合を避ける
+`ViewerView.swift` は約 4000 行あります。`body` は型チェックが時間内に終わらない不具合を避ける
 ために、`windowContent` / `applyFileDropTarget` / `applyPreferenceChangeHandlers` /
 `handleOnAppear` / `handleOnDisappear` などへ切り出してあります。1つ `onChange` を足しただけで
 「reasonable time」の限界を超えた経緯があるので、モディファイアを足すときは切り出し先へ。
@@ -59,7 +59,7 @@ ViewerView(本1冊)
 - `returnToWelcome`(本だけ閉じてホームへ。ウインドウ/タブは残る ―― 閉じるのは
   `closeTab`)は**キー・マウスとも既定の割り当てを持たない**。主な入り口はツールバー左端と
   サイドパネルのモード切替の左にあるボタンで、キー/マウスへ割り当てたい人だけが自分で割り当てる。
-  実体は `ViewerView.returnToWelcome()`(`closeReadingSync` → `AppState.closeBook()`)で、
+  実体は `ViewerView.returnToWelcome()`(`closeReadingSync` → `BookOpening.closeBook()`)で、
   最終ページの動作(`PageBoundaryBehavior`)・書き出し後の動作(`BookExportCompletionBehavior`)
   とも共通。`ViewerViewModel.onPageBoundaryRequest` からは `performViewerAction` 越しに呼ぶ
 - **ビューアのボタン・右クリックメニューの閉包は `ViewerView` を直接捕まえない**(2026-09-13)。
@@ -70,13 +70,16 @@ ViewerView(本1冊)
   (`ViewerActionRelay`。中身は onAppear で入れ、onDisappear とウインドウを閉じるときに空にする)。
   `NSViewRepresentable` に閉包を渡すなら `dismantleNSView` で切る、`NSTrackingArea(owner: self)` は
   ウインドウから外れたら外す、Binding の閉包は `AppState` を weak で捕まえる、も同じ理由。
+  **ジェスチャーとホバーの閉包も同じ**(2026-12-20): SwiftUI のフォーカスの代理(`FocusBridge.keyViewProxyCache`)が、取り除いた
+  ViewerView の応答者を閉包ごと持ち続け、プログレスバーのタップの閉包から `ViewerViewModel` と `PageLoader` が窓ごとに 1 つ残っていた
+  (`ProgressBarView.pointerTracker` で、値と弱い参照だけを捕まえる形にした)。
   2026-09-27 の監査で、まだ直接捕まえていた所を直した: 右クリックメニューのルーペ・フルスクリーンの Toggle、ページ一覧の右クリックへ
   渡す `onExportPage` / `onToggleBookmark`、レイアウトの確認・再開の問い合わせ・画像の書き出しの失敗のアラートと確認ダイアログ
   (`applyLayoutAlerts`。@State の値は body を作るたびに読んだ値を渡し、ビューモデルは weak で読む)、パネルの右クリックの「調整…」
   (`PanelPartContextMenu`。値だけを捕まえる)。
   **新しくボタン・メニュー項目・Toggle を足すときもこの形にすること**(直接書いても動くので、
   漏れは実測でしか分からない ―― 測り方は [12](12-verification-and-debugging.md#閉じたウインドウが解放されるかの測り方))。
-- **ウインドウを閉じる2つの経路は、どちらも `AppState.closeBook()` を先に通す**(2026-09-13)。
+- **ウインドウを閉じる2つの経路は、どちらも `BookOpening.closeBook()` を先に通す**(2026-09-13)。
   Cmd+W とタブの×は `windowShouldClose`(タブ1枚)、赤い閉じるボタンと「ウインドウを閉じる」は
   `BookClosingWindowDelegate.forceCloseWindow`(タブすべて。`close()` を直に呼ぶので `windowShouldClose` を
   通らない)。**Cmd+W(File ▸ 閉じる = `performClose:`)は、閉じるボタンの差し替え先へ来る**: `performClose` は
@@ -123,9 +126,12 @@ ViewerView(本1冊)
 - **新しいウインドウは、画面に出る前に行き先を当てる**(2026-09-27、利用者の指摘「一瞬小さいウインドウが出る」)。以前は
   `openWindow` のあと `newlyOpenedWindow` で見つけてから `place` で位置・大きさを決めていて、それまでの約 70ms、WindowGroup の既定の
   大きさ(900×640)で画面の中ほどに出ていた(CGWindowList を 4ms おきに読んで実測)。今は開く側が `BookWindowOpener.expectNewWindow`
-  で行き先を控え、"book"/"normal"/"private" の `.defaultWindowPlacement`(macOS 15)がそれを最初の位置・大きさとして SwiftUI に渡す。
-  **`WindowPlacement` の位置・大きさは中身の領域(タイトルバーを除く)で、座標は主画面の左上が原点の下向き**(実測。フレームの
-  大きさを渡すとタイトルバーのぶん高くなった)。WindowAccessor は同じ値を当て直すだけ(`applyPendingPlacement`)。タブで開く
+  で行き先を控え、画面に出る前の `didMove` の知らせと、SwiftUI が前に出したときのキーウインドウの知らせ(どちらも同期。アプリが裏にいると後者は
+  出た後になる)の場で当てる。**`.defaultWindowPlacement` は使わない**
+  (2026-12-20 に外した): 付けた WindowGroup のウインドウは、フルスクリーンから戻るたびに高さがタイトルバーのぶん(32pt)伸びた。
+  AppKit が元の枠へ戻した直後に、SwiftUI がフレームの高さを中身の高さとして当て直す。外しても画面に出るときの枠の動きは変わらない
+  (どちらも実測)。
+  WindowAccessor は同じ値を当て直すだけ(`applyPendingPlacement`)。タブで開く
   ウインドウは、SwiftUI が前に出したときのキーウインドウの知らせ(同期)で透明にし、タブへ入れる**直前**に戻す ―― WindowAccessor で
   透明にしても、その前の約 20ms、ずれた位置に 1 枚のウインドウとして見えていた。タブへ入れた**後**に戻していた間は、
   `addTabbedWindow` が元のタブを外してから新しいタブが見えるまでの約 10〜27ms、このアプリのウインドウがどこにも無いフレームが
@@ -147,7 +153,7 @@ ViewerView(本1冊)
   以前はホームが約 0.1 秒見えてから本へ替わり、ホームの一覧・表紙の読み込みも無駄に始まっていた。「前回の本を開き直す」起動も
   同じ(開き直すと決まる前の確かめ ―― ブックマークの解決・存在確認・指紋 ―― はメインの外で、長くて 2 秒。過ぎたらあきらめて
   ホームのまま。記録はメインで先に読む ―― 確かめている間にウインドウがキーになると、本を開いていない状態として消されるため)。
-- **新しいウインドウ・タブの基準は「手前の本のウインドウ」**(`QooViewerApp.frontmostBookWindow`、2026-09-27)。以前は
+- **新しいウインドウ・タブの基準は「手前の本のウインドウ」**(`BookWindowOpener.frontmostBookAppState`、2026-09-27)。以前は
   `NSApp.keyWindow` そのもので、環境設定や道具のウインドウが手前だと、その大きさで ⌘N のウインドウが開き、「新しいタブで開く」は
   そのウインドウへタブを足そうとした。
 - **Dock で開き直す主ウインドウも、画面に出る前に今の保存値を当てる**(`applicationShouldHandleReopen` → `expectNewWindow`)。
@@ -176,7 +182,7 @@ ViewerView(本1冊)
   先の本が 2 つになるか、同じ本なら後の回の本が並びから落ちた)。
 - **履歴から開くときの行き先は環境設定「本を開く」→「履歴から」**(`AppPreferences.historyOpenBehavior`、2026-09-28、利用者の要望)。
   「Finder から」と同じ `FinderOpenBehavior`(この本を閉じて開く / 新規タブ / 新規ウインドウ、既定は閉じて開く)で、
-  分岐は `AppState.openFromHistory`(純粋な判定は `historyOpenDestination`)の 1 箇所。効くのはファイルメニューの「最近使った項目を
+  分岐は `BookWindowOpener.openFollowing`(純粋な判定は `destination(following:hasOpenBook:)`)の 1 箇所で、「Finder から」も同じ関数を通る(2026-12-20)。効くのはファイルメニューの「最近使った項目を
   開く」とサイドパネルの「履歴」モードのクリックで、本を表示していないウインドウでは設定に関わらずそのウインドウで開く。新規タブ /
   ウインドウは `BookWindowOpener.open(…, to: .newTab / .newWindow, from: そのウインドウ)`(シークレットを引き継ぐ)。サイドパネルは
   別のタブ / ウインドウに開いたときパネルを閉じない(右クリックの「新規◯◯で開く」と同じ)。ホームの「履歴から開く」ポップオーバーと
@@ -203,7 +209,7 @@ ViewerView(本1冊)
 - ビューアのイベントモニタは**判定と実行を分けてある**(2026-10-11)。どのイベントを何に使うか(ページ一覧・情報パネル・サイドパネルの
   上での扱い、⌘=、Esc の順)は `ViewerInputRouter`、ホイール・スワイプ・2本指のジェスチャーの間引きと「端まで来たら」は
   `ViewerWheelInput`、1 画面送り・ページの入りの隅の行き先は `ViewerScrollPlanner`(Models/ViewerInputRouting.swift。理由のコメントも
-  そちら)。`ViewerView.makeScrollMonitor` は判定を受けて実行するだけ。入力の扱いを変えるときは判定の側を直し、
+  そちら)。`ViewerView.installScrollMonitor`(`EventMonitor` で付ける)は判定を受けて実行するだけ。入力の扱いを変えるときは判定の側を直し、
   `ViewerInputRoutingTests` に場合を足す。
 
 ### ウインドウを前に出すクリック(WindowActivationClickFilter、2026-10-07、ユーザー要望)
@@ -256,10 +262,10 @@ ViewerView(本1冊)
 - ピンチ拡大(`pinchZoomFactor`): 1.0 以上、上限は環境設定。永続化しない(一時的な操作)。
   表示メニューの「拡大」⌘+ /「縮小」⌘- /「拡大を解除」⌘0 も同じ倍率を 1.25 倍ずつ動かす(2026-09-27、監査 31。Preview と同じキー)。
   中心は表示領域の中央(メニューから選んだときポインタはメニューの上にある)。⌘0 は Preview の「実際のサイズ」ではなく
-  今の表示モードの大きさへ戻す(実寸は実寸表示のウインドウがある。利用者の判断)。橋渡しは `AppState.performViewerZoom`
+  今の表示モードの大きさへ戻す(実寸は実寸表示のウインドウがある。利用者の判断)。橋渡しは `ViewerBridge.performViewerZoom`
   (`ViewerAction` には足さない ―― あちらはキー・マウスの割り当て画面の一覧でもある)。US 配列の ⌘= はメニューに届かないので、
   ビューアのキーのモニタが受ける(ホームの `HomeZoomInEqualsKeyMonitor` と同じ理由)。拡大鏡の表示中は淡色。「拡大」は上限に達したら
-  淡色(`MenuCheckmarkState.isPinchZoomedToMax`。⌘= のモニタは鳴らす。2026-10-04 の監査 V-19 ―― 以前は押せて何も起きなかった)。
+  淡色(`MenuCheckmarkState.viewer.isPinchZoomedToMax`。⌘= のモニタは鳴らす。2026-10-04 の監査 V-19 ―― 以前は押せて何も起きなかった)。
   ページ・表示モード・見開き・読み方向が変わったら解除。
 
 ### 表示モード(ScalingMode)と スクロール送り
@@ -297,17 +303,20 @@ ViewerView(本1冊)
 ## 帯とパネルの自動表示
 
 - ツールバー/プログレスバー/サイドパネルは「隠す」設定でウインドウ端の帯にカーソルが入ると
-  現れる。表示までの遅延は3面で別々(既定 0)。帯から出たら待ちをキャンセル。
+  現れる。表示までの遅延は3面で別々(既定 0)。帯から出たら待ちをキャンセル。出し入れは 1 つの型 `EdgeReveal` が持ち
+  (2026-12-20)、画面は帯の判定(`ViewerView.chromeAnswer`・`ContentView.sidePanelAnswer`)だけを答える。先に出ている端があれば、
+  もう片方は出ない。
 - カーソルがウインドウの外へ出たら即座に隠す。マウス移動のローカル/グローバルモニタに加え、
   **メニューバーの上へ抜けた場合はどちらにも届かない**ため `WindowMouseExitAccessor`
   (`NSTrackingArea` の `mouseExited`)で補う。誤検知があるので受けた側で実際の位置を確認する。
-- メニューを開いている間・サイドパネル由来のダイアログが出ている間は隠さない。
-- ツールバーの下端の位置は `WindowYPositionAccessor` で AppKit に直接聞く(逆算するとタイトル
-  バーの実装でずれ、ボタンの下半分で反応しなくなった)。
+- メニューを開いている間・サイドパネル由来のダイアログが出ている間は、隠さないし、新しく出しもしない。
+- ツールバーの下端の位置は `ViewFrameReporter` で AppKit に直接聞く(逆算するとタイトル
+  バーの実装でずれ、ボタンの下半分で反応しなくなった)。常に出しているツールバーも測る ―― 「プログレスバーを隠す」だけが ON の
+  ときに測っていなかった頃は、どこで動かしてもプログレスバーが出た。まだ測れていない間は下端だけで決める。
 - 常時表示のときは HStack/VStack に組み込み(画像を押しのける)、隠すときは ZStack に浮かべる
   (出入りのたびに画像サイズが変わってちらつかないため)。
 - **本を開いたとき・フルスクリーンに出入りしたときは、その時点のカーソルの位置で出すかを決める**
-  (`ViewerView.settleAutoRevealedChromeToCursor`、2026-09-27)。以前は「出ている」から始めていたので、隠す設定なのに
+  (`EdgeReveal.settle`、2026-09-27)。以前は「出ている」から始めていたので、隠す設定なのに
   カーソルを一度動かすまでツールバーとプログレスバーが出たままだった(隠す判定はマウスの移動でしか走らない)。
 
 ## サイドパネル(SidePanelView)
@@ -316,7 +325,7 @@ ViewerView(本1冊)
 下段コレクションのツリー。見出しは「コレクション」―― 2026-12-05 までは「ライブラリ」)・履歴・ページ・リソース。幅 220〜480pt、左右どちらにも置ける。
 モード切替の並びの左端には「ホームへ戻る」ボタンと区切り線がある。モードの選択肢では
 ないので、高さはモードボタンと同じ 30pt、**幅は等分に加えず 30pt 固定**で、押しても選択状態には
-ならない。本を開いていなければ無効(`onReturnToWelcome == nil`)。
+ならない。本を開いていなければ無効(`appState.currentBook == nil`)。
 ブックマークモードの上段は以前はお気に入りのツリーだった(2026-10-24 に機能ごと削除)。コレクション機能が OFF の間は
 ブックマーク一覧が全高を使う1列構成になる(履歴・ページと同じ形)。
 AppState を参照しない作り(参照するとページ送りのたびに本体が再評価される。`PanelPartContextMenu`
@@ -373,7 +382,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   進むで着いたときは、目印の行が見えていなければ縦の中央へ(`highlightPlacement` = `.centerIfHidden` →
   `offsetToReveal(centered:fromOffset:)`)。見えるかは戻した後の、今の表示領域で測る(離れた後にウインドウを縮めても中央へ寄る ――
   実機で確かめた)。**本を開いた・替えたとき(同じフォルダの中の本の送りを含む)は本の行を中央に保つ**(`.keepCentered` →
-  `offsetToReveal(keepsCentered:)`。下の「ページ送りは中央に保つ」と同じ)。中央に保つのは利用者が一覧を動かすまで(`PanelListScrollTracker.consumeUserScroll` →
+  `offsetToReveal(mode: .keepCentered)`。下の「ページ送りは中央に保つ」と同じ)。中央に保つのは利用者が一覧を動かすまで(`PanelListScrollTracker.consumeUserScroll` →
   `userDidScroll` で `.centerIfHidden` に戻す ―― 残すと、後の読み直し・並べ替えのたびに手で送った一覧を本の行へ引き戻した。同日のレビュー。
   置き終えた時点でやめる形は、本を替えた直後に下段がまだ出ず上段が一時的にパネル全体の高さへ広がり、その高さで「まだ中央より上」と判じて
   終わってしまった ―― 実機)。頼んだスクロール(`noteScrolled` の行き先へ向かう動き。控えは着いたか 0.8 秒で下ろす ―― 行き先ちょうどで止まらないと
@@ -381,16 +390,16 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   収め直された)は、利用者の操作に数えない(PR #4 のレビュー: 大きさの変化まで数えて、本の行を中央に保つのが黙って止まっていた)。上段の行から
   開いた印(`bookOpenedFromList`)は、`handlePanelRevealed` の入口で必ず下ろし、開けなかったとき(`handleOpenEnded`)も下ろす。上段の行から本を
   開いたときは、押した行なので中央に保たない(`noteBookOpenedFromList`)。**パネルが出たとき**(隠していたパネルが出た・モードを切り替えた)も、目印の行が
-  見えていなければ中央へ(`scrollToHighlightedFolder(centered: true)`。寸法を測る前なら `folderPendingRevealCentered` で次の実測へ
+  見えていなければ中央へ(`scrollToHighlightedFolder(centered: true)`。寸法を測る前なら `PanelListScrollTracker.pendingRevealMode` で次の実測へ
   持ち越す)。下段・ページモードは、出たとき・本を替えたとき(ページモードは `.id(thumbnailGeneration)` で作り直されて onAppear を
   通る)、今のページの行を見えていても中央に保つ(2026-11-29、利用者の点検の依頼。修正前に実機で測った: 150 ページの本の 120 ページ目で、ページモードは 0.91、下段は 0.94 の
-  位置)。**ページ送りは今のページの行を中央に保つ**(同日、利用者の指示。`offsetToReveal(keepsCentered: true)` ―― 届く所に収めた中央なので、
+  位置)。**ページ送りは今のページの行を中央に保つ**(同日、利用者の指示。`offsetToReveal(mode: .keepCentered)` ―― 届く所に収めた中央なので、
   先頭のうちは一覧を動かさず、行が中央に来てから一覧が動き、末尾では止まる。以前「ページ送りのたびに中央へ寄せ直して目障り」と言われたのは
   `proxy.scrollTo(anchor: .center)` が最初のページ送りから動いていたため。修正前は最小限で、読み進めると今のページが下端に張り付いていた ――
   実機: ページモード 0.91・下段 0.96・ページ一覧パネル 0.85・本の送り 0.88 と進んだまま。修正後はどれも 0.47〜0.50 に留まる)。パネルが出たとき・
   本を替えたときも同じく中央に保つ(見えていても)。下段でページ送りが別の階層へ移ったとき(`applyResolvedLevel`、`arrivalKeepsCentered`)も
   先頭から置いて中央に保つ。戻る・進む・踏み込むは「戻した位置で見えていなければ中央へ」(戻した位置を活かす)。**例外は 2 つ**(同日のレビュー):
-  一覧の行をクリックしてそのページへ移った直後(0.5 秒の間。`clickRevealUntil` ―― 押した行が滑っていき、続けて押すと別の行に当たった)と、
+  一覧の行をクリックしてそのページへ移った直後(0.5 秒の間。`PanelListScrollTracker.noteClick` ―― 押した行が滑っていき、続けて押すと別の行に当たった)と、
   一覧の中身だけが変わったとき(除外・並べ替えの補正 ―― `pages` / `entries` の変化)は「見えていなければ中央へ」。見開きの 2 行が見える高さに
   収まらないときは、読み順で先の行を上端に置く。**一覧を動かしたら
   `PanelListScrollTracker.noteScrolled(to:)` で控えの位置を行き先へ進める**: 実測が届く前に来た次の「見せる」(見開きの相方の分の強調の
@@ -404,7 +413,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   該当階層まで**ルートから辿り直す**(`revealCurrentPage`。単に push すると「1階層上」が
   通り過ぎた別の書庫へ戻る)。並びは本のページ順そのもの(フォルダを上にまとめない)。
   逆向きに、**利用者が踏み込んだ階層の直下に本のページの画像があれば、ビューアもその最初のページ(本の順、除外したページは
-  飛ばす)へ移る**(2026-10-08、ユーザー提案。`steppedInPageRequest` → パネルが `onShowSteppedInPage`。パネルを自動で隠す設定でも
+  飛ばす)へ移る**(2026-10-08、ユーザー提案。`steppedInPageRequest` → パネルが `jumpToPageIndex` だけを呼ぶ。パネルを自動で隠す設定でも
   閉じない)。移らないのは: 今のページがその階層の中(直下か、その下の容器)にあるとき、直下に本のページの画像が無いとき、
   上へ・戻る・進む・ページ送りの追従で階層が替わったとき。以前は踏み込んでも一覧だけが替わり、その食い違いは次のページ送りで
   一覧が引き戻されて消えるだけだった(上段は踏み込むとその画像を表示する ―― `moveAndShowImages` ―― のとも不揃いだった)。
@@ -490,6 +499,8 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
 ### 一覧ウインドウの共通の形
 
 メタデータの編集・書き出し3種・ブックマーク/レイアウトの編集・保存データの削除・履歴の削除は同じ形です。新設するときは全部やってください。
+検索欄を持つ一覧は枠ごと `ListWindow`(ツールバー・検索欄・ステータスバー)、ViewModel の持ち方は `OwnedWindowModel`、「すべて選択」・
+チェックボックス列・行の削除ボタン・選択件数・列幅を 1 回だけ測る `autoSizesColumns` も `Views/ListWindow.swift` にあります(2026-12-20)。
 
 1. 操作(検索・絞り込み・並べ替え・追加)はタイトルバーのツールバーへ。中身に見出しや説明文を置かない。
 2. 一覧はツールバーの下へスクロールして潜る(`ScrollEdgeEffect.hardTopScrollEdgeEffect()`、macOS 26 のみ効く)。
@@ -502,7 +513,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
    `EmptyView` は幅を持たず列がずれる)。
 7. チェックは絞り込みをまたいで積み上がる。「すべて選択」は表示中の行だけ。
 8. 検索欄は `releasesFocusOnOutsideClick()`(欄の外のクリック・Return・Esc でフォーカスを外す)。
-9. ViewModel は `@EnvironmentObject` が揃ってから作るため、親は素の `@State` で持ち、
+9. ViewModel は `@EnvironmentObject` が揃ってから作るため、親は素の `@State` で持ち(`OwnedWindowModel`)、
    観測は `@ObservedObject` を持つ子ビューに任せる(親が観測しないと再描画されない)。
 10. 単一インスタンスの `Window` なので、変更通知を購読して一覧を読み直す。
 
@@ -558,8 +569,8 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
     ボリュームの付け外し・アプリ自身のファイル操作の知らせ(直前の本に関わるものだけ)。確かめは `FileSystem` の上で期限つき
     (5 秒。過ぎたら状態を変えない)、走っている間に頼まれたぶんは終わってから 1 回にまとめる。
   - 確かめるのは**ボタンが開くもの**(`request.urls`。開いたときのパスで、ブックマークはたどらない ―― 移った先を見つけて
-    「在る」と答えると、押しても開けない)。「無い」と答えるのは `ENOENT` / `ENOTDIR` と繋がっていないボリューム(綴りだけで
-    判定)だけで、許可が無い・読めない・応答しないは「分からない」= 変えない(`LastBookPresence`)。
+    「在る」と答えると、押しても開けない)。「無い」と答えるのは `ENOENT` / `ENOTDIR` と、繋がっていないボリューム・ゴミ箱の中
+    (どちらも綴りだけで判定)だけで、許可が無い・読めない・応答しないは「分からない」= 変えない(`LastBookPresence`)。
   - 本が元の場所へ戻れば(ゴミ箱から戻した・取り消した・繋ぎ直した)また押せる。ただし**在るのに開けなかった**本は、在ると
     確かめ直しても戻さない(戻すと、押す → 失敗の知らせ → また押せる、を繰り返す)。別の本を開ければ、控えごと置き換わる。
     ツールチップは押せない理由を題名つきで言う(見つかりません / 開けませんでした)。
@@ -626,8 +637,8 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   押した基準をそのまま入れる。2026-12-05 までは「編集モード」の `isEditing.toggle()` もこの形だった)。メニューの値は保留されうるので、`isOn` を信じると 1 回目が効かないことがある(AX で続けて押して実測)。
 - **項目の数は変えない**(`MenuBarMenuGate`)。表示メニューの入れ替えは本を開く・閉じるときだけ(「移動」メニューと同じ理由で安全)。
   本棚とファイルブラウザで表示メニューの並びは同じにし、意味の無い項目は淡色。
-- **値の渡し方**: ウインドウごとの値は `ContentView` が `HomeMenuState` / `FileBrowserMenuSelection` を組み、`AppState.setHomeMenu` /
-  `setFileBrowserMenu` がメニューを開いている間は保留してから `MenuCheckmarkState` へ出す(下の「メニューバーの写しの決まり」)。ファイルブラウザの可否は右クリックと同じ
+- **値の渡し方**: ウインドウごとの値は `ContentView` が `HomeMenuState` / `FileBrowserMenuSelection` を組み、`AppState.updateMenu` が
+  メニューを開いている間は保留してから `MenuCheckmarkState` へ出す(下の「メニューバーの写しの決まり」)。ファイルブラウザの可否は右クリックと同じ
   `FileBrowserMenuCommand.isEnabled` を引く(口は `AppState.fileBrowserActions`。持ち主はペイン)。
   **ファイルブラウザの可否は入力が変わるまで作り直さない**(`FileBrowserMenuSelectionMemo`。4 回目の監査)。`ContentView` の本体は
   `FileBrowserState` の publish のたび(ピンチなど。当時はツリーの幅のドラッグの 1 イベントごとにも ―― 左ペインの幅は 2026-12-05 に `WelcomeLibraryState.leftPaneWidth` へ移り、ドラッグ中は publish しない)に評価され、判定は選んだ項目を何度も歩くので、
@@ -663,7 +674,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
 組み直されない(`MenuCheckmarkState` の型コメントの実機の記録)ので、次を守る。新しいメニューの項目を足すときも同じ。
 
 - **メニューが読む値は値型の写し(`MenuCheckmarkState`)に入れる。** `focusedAppState`(クラスの参照)から読んだ値の変化では作り直されない。
-  中身を参照から読む一覧(「同じフォルダのファイルを開く」「ブックマーク一覧」)は、変わった印(`AppState.siblingBooksRevision` /
+  中身を参照から読む一覧(「同じフォルダのファイルを開く」「ブックマーク一覧」)は、変わった印(`siblingBooksRevision` /
   `currentBookmarksRevision`)を写しに入れ、サブメニューの中身に `.id` で渡す(サブメニューの中身は入力が変わらなければ使い回される)。
   以前は許可を付けた後・並び順を変えた後に走査が作り直しの後で終わると、「アクセスを許可…」や前のフォルダの本が残った(監査 M-1)。
   印は `MenuBarMenuGate` で保留した**後**に進める(メニューを開いている間に中身が変わらない)。古い一覧が残っても、ブックマークへ飛ぶ側が
@@ -676,15 +687,15 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   数える(`isCurrentSpreadBookmarked`。監査 V-3)。サイドパネルの「+」は足しうるページ(「見開きでブックマークを追加するとき」で
   決まる)がどれも登録済みなら淡色で、押したときと同じ式(`SpreadBookmarkTargetBehavior.canAddBookmark`。SP-5、レビュー R5-1 ――
   起点のページだけで決めていた頃は、「毎回尋ねる」で相方へ足せなかった)。サイドパネルは保留の無い自分の一覧から決める。
-- **本についての値はビューアに出ている本から**(`AppState.menuShownBook` ← `ViewerHandoff.shown`。監査 M-6)。本を替えるときは最長 300ms
+- **本についての値はビューアに出ている本から**(`MenuCheckmarkState.shownBook` ← `ViewerHandoff.shown`。監査 M-6)。本を替えるときは最長 300ms
   前の中身とビューアの登録が残るので、`currentBook` から作るとメニューの淡色と操作の相手が別の本を指した。ホームが出ているか
   (`HomeMenuState.isShown`)・ファイルブラウザが出ているかも同じ。ウインドウの題は `currentBook` に従う(secret-folder-plan の決定)。
-  **押したときの分岐も同じ写しで**(レビュー R5-3): 「Finder で表示」「ファイルブラウザで表示」は `menuShownBook.sourceURL` の本を示し、
-  「検索」は `homeMenu.isShown` で断り、書き出し・「メタデータの編集…」の「ホームの選択を相手にするか」は `menuShownBook.hasBook` で
+  **押したときの分岐も同じ写しで**(レビュー R5-3): 「Finder で表示」「ファイルブラウザで表示」は `shownBook.sourceURL` の本を示し、
+  「検索」は `home.isShown` で断り、書き出し・「メタデータの編集…」の「ホームの選択を相手にするか」は `shownBook.hasBook` で
   決める(以前は `currentBook` で分け、ホーム → 本の受け渡しの間は、ホームの選択で押せた項目がまだ出ていない本を相手にした)。
 - **淡色のサブメニューは `MenuBarSubmenu` で描く**(押せない `Button` に描き分ける)。メニューバーの `Menu` に `.disabled` を付けても中の項目が
   淡色になるだけで親は押せる見た目のまま残り、淡色のときに中身を作らない項目は空のサブメニューを出した(監査 X-1。`.contextMenu` の中と同じ ――
-  `FileBrowserDisabledSubmenu`)。
+  `DisabledSubmenu`)。
 - **古い有効表示のまま押されたら、入口と同じ判定で確かめ直して鳴らす**(ファイルブラウザの項目は `FileBrowserFileMenuItems.perform`。監査 FBA-5)。
 - **メニューバーの文言をコードで組むときは起動時の言語**(`AppLanguage.menuBarLocale`。監査 M-7 ―― [02](02-project-and-build.md)「ローカライズ」)。
 
@@ -770,7 +781,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   `SettingsWindowResizabilityAccessor` が `.resizable` を足す(内部識別子でウインドウを探さない)。
 - **項目の置き場所と並び**(2026-09-27、環境設定の点検。利用者が提案から選んだ): 「単ページ扱いの閾値」は「画像の表示」から
   「レイアウト」の先頭へ(画像の描き方ではなく見開きの組み方の規則)、「見開き表示中のブックマーク」は「本を開く」から「閲覧中の動作」へ
-  (本を開くときではなく読んでいる間の設定)。「初期設定に戻す」の範囲(`AppPreferences.keys(for:)` / `apply(_:for:)`)も一緒に移した
+  (本を開くときではなく読んでいる間の設定)。「初期設定に戻す」の範囲(設定の宣言 `@Setting` の画面)も一緒に移した
   (`AppPreferencesTests` の画面ごとの一覧が見張る)。**並びは、より根本的なもの(他の設定・機能の前提になるもの)ほど上**、
   根本度が同じくらいのものの間だけ触る頻度で並べる(利用者の基準。触る頻度を重要度と取り違えて表示言語を末尾へ回し、「最悪」と
   言われた)。「一般」は言語 → ホーム(機能の有無)→ 起動時(シークレットモードで起動を先頭)→ ウインドウとタブ → サイドパネル
@@ -825,8 +836,12 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
   同じ文をダイアログとトーストの両方で出すときは、文はダイアログの “…” で書き、トーストへ渡すところで `quotedForToast(locale:)` を通す
   (逆は `quotedForDialog(locale:)`。どちらも日本語のときだけ、外側の 1 組だけを替える ―― 名前そのものの括弧は変えない。
   Models/AppLanguage.swift)。数は桁区切りで出す(`formatted(.number.locale(locale))`。「100001個」は読みにくかった)。
+  バイト数は表示言語の書き方で 1 つの口から(`Int64.byteCountText(locale:)`。2026-12-18 まで、ページ情報・インスペクタ・ファイルブラウザ・
+  操作と展開のエラー文は OS の言語の書き方だった)。
   文の長さは実際の幅で組んで確かめる: 日本語は文字ごとに折り返すので、句読点の位置しだいで途中の行が短く切れ、右に大きな空白が残る
   (2026-10-24 に全文言をアラートに入れて画素で測り、EPUB を開けない知らせと「すべてのデータを削除」の確認を書き直した)。
+- 本を開けないことの知らせは 1 つの口(`BookOpenFailure.show`): 知らせる窓があればトースト(「」の括りへ替える)、無ければアラート
+  (2026-12-18 まで、焦点の無い ⌘O とファイルブラウザの ⌥ で開くときはトーストが “…” の括りで、窓が閉じた後は鳴らすだけだった)。
 - Finder と同じ働きの文は Finder の文(DesktopServicesPriv / Finder の Localizable)をそのまま使う: 削除の確認、エイリアスの元が見つからない
   (コレクション・スマートライブラリの本が開けない)、macOS が必要とするフォルダ、変更のアクセス権が無い、「常にこのアプリケーションで開く」の
   失敗、アプリケーションの選択、名前の変更の 3 つの確認(下)。
@@ -957,7 +972,7 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
   - 編集メニューの振り分けは: 文字の入力中 → その欄、メタデータの編集ウインドウ → その窓、道具のウインドウ → その窓の積み場所、
     本のウインドウ → **ファイルブラウザが出ていなければ削除の積み場所、出ていれば、その画面で積んだ削除とファイル操作の新しいほう**
     (見えている所の操作を戻す。`DataUndoMenuRoute`)。積むときに「ファイルブラウザが出ている画面で積んだか」を控え
-    (`DataUndoStack.recordsOnFileBrowserScreen`。判定は取り出す側と同じメニューの写しの `homeMenu`)、新しさは積んだ・戻した・やり直した
+    (`DataUndoStack.recordsOnFileBrowserScreen`。判定は取り出す側と同じメニューの写しの `home`)、新しさは積んだ・戻した・やり直した
     時の通し番号(`UndoRecency`。ファイル操作の `FileCommandStack.undoRecency` と比べる。ファイル操作の取り消しを途中で止めたときは、
     1 件でも戻していれば取り直す ―― レビュー R5-4)。本棚・ビューアで積んだ削除は、ファイルブラウザの
     間は出さず、その画面へ戻ると出る。2026-10-04 の監査 M-2(§3 の決定 13)までは、ファイルブラウザが出ている間は削除の積み場所を一切
@@ -1020,7 +1035,7 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
     元のウインドウの `appearance` を継ぐ。
   - 環境設定「外観」は、スイッチが ON の間だけ「編集する外観」(`SettingsNavigator.editingAppearanceProfile`、外観の画面を離れると
     ノーマルへ戻る)で編集する揃いを選び、子ページも含めて全部がその揃いを編集する。「初期設定に戻す」は編集中の揃いだけを戻す
-    (`AppearanceSettings.resetToDefaults()`。`AppPreferences.keys(for: .appearance)` は空)。「ウインドウ」欄の 2 つ(固有の外観を使うか・
+    (`AppearanceSettings.resetToDefaults()`。`AppPreferences` の設定に `.appearance` の画面は無い)。「ウインドウ」欄の 2 つ(固有の外観を使うか・
     シークレットウインドウの目印)は揃いの外の値なので戻さず、吹き出しもそう言う(2026-10-04 の監査 ST-15)。
   - **環境設定のほかの画面が外観の値で淡色を決めるときは、効く揃いを全部見る**(環境設定の窓はノーマルの揃いしか受けない)。
     「キャッシュ」の「表示中のサムネイルの拡大画像を先に用意」は、どちらかの揃いでページ一覧のプレビューが出るなら触れる

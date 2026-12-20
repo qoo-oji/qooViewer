@@ -15,9 +15,6 @@ import Testing
 struct BookExportViewModelTests {
     /// 実際には書き出さず、材料と「書いた瞬間の様子」だけを控えるサブクラス。
     private final class StubExportViewModel: BookExportViewModel {
-        override var format: BookExportFormat { .cbz }
-        override var supportsCoverSelection: Bool { true }
-
         private(set) var writtenTo: [URL] = []
         /// `export` が呼ばれた時点で、この URL がまだ存在していたか。
         var sourceURLToWatch: URL?
@@ -65,7 +62,7 @@ struct BookExportViewModelTests {
 
         func makeViewModel() -> StubExportViewModel {
             let viewModel = StubExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts,
+                format: .cbz, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
                 metadataStore: library.metadata, preferences: preferences,
                 // 対象一覧は組み立てない(登録済みの全本の実在確認が走るため)。
                 loadsEligibleRows: false
@@ -102,10 +99,10 @@ struct BookExportViewModelTests {
         try Data(repeating: 1, count: 200).write(to: folder.appendingPathComponent("002.png"))
         let archive = environment.temporary.file("book.cbz")
         try Data(repeating: 1, count: 1_000).write(to: archive)
-        let materials: [(direct: URL?, material: StoredBookLocator.Material)] = [
-            (nil, StoredBookLocator.Material(bookID: folder.path, bookmark: nil)),
-            (archive, StoredBookLocator.Material(bookID: "/not/recorded.cbz", bookmark: nil)),
-            (nil, StoredBookLocator.Material(bookID: environment.temporary.file("gone.cbz").path, bookmark: nil)),
+        let materials: [(direct: URL?, material: ItemStatus.Material)] = [
+            (nil, ItemStatus.Material(recordedPath: folder.path, bookmark: nil)),
+            (archive, ItemStatus.Material(recordedPath: "/not/recorded.cbz", bookmark: nil)),
+            (nil, ItemStatus.Material(recordedPath: environment.temporary.file("gone.cbz").path, bookmark: nil)),
         ]
         let total = await FileSystem.run { _ in BookExportViewModel.totalSourceSize(of: materials) }
         #expect(total == 1_500)
@@ -292,7 +289,7 @@ struct BookExportViewModelTests {
         #expect(await viewModel.prepare(row: row, book: book, displayState: nil)
             .bookmarks.map(\.pageKey) == ["p3"])
 
-        viewModel.includeExcludedPages = true
+        viewModel.options.includeExcludedPages = true
         #expect(await viewModel.prepare(row: row, book: book, displayState: nil)
             .bookmarks.map(\.pageKey) == ["p2"])
     }
@@ -529,5 +526,44 @@ struct BookExportViewModelTests {
         #expect(controller.resolvedCoverNames[book.id] == nil)
         await controller.refreshCoverName(forBookID: book.id)
         #expect(controller.coverDisplayName(forBookID: book.id) == "p3.jpg")
+    }
+
+    // MARK: - ゴミ箱(要求 Q43)
+
+    @Test("ゴミ箱へ入れた本は、書き出しの一覧に出ない")
+    func aTrashedBookIsNotListed() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let kept = env.temporary.file("kept.cbz")
+        let trashed = env.temporary.file("trashed.cbz")
+        for url in [kept, trashed] {
+            try Data("a".utf8).write(to: url)
+            env.library.metadata.upsert(
+                bookID: url.path, author: "a", title: "t", series: "", seriesIndex: "", anchors: .probe(url))
+        }
+        let trash = try env.temporary.directory(".Trash")
+        try FileManager.default.moveItem(at: trashed, to: trash.appendingPathComponent("trashed.cbz"))
+
+        let viewModel = env.makeViewModel()
+        viewModel.reload()
+        _ = await eventuallyHere { !viewModel.isLoadingRows }
+        #expect(viewModel.rows.map(\.bookID) == [kept.path])
+    }
+
+    @Test("カバーに選んだ画像をゴミ箱へ入れたら使わない。戻せばまた使う")
+    func aTrashedCoverImageIsNotUsed() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let book = env.book("book")
+        let cover = env.temporary.file("cover.jpg")
+        try Data("a".utf8).write(to: cover)
+        try await env.library.layouts.setExternalCover(forBookID: book.id, anchors: nil, fileURL: cover)
+        #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) != nil)
+
+        let trashed = try env.temporary.directory(".Trash").appendingPathComponent("cover.jpg")
+        try FileManager.default.moveItem(at: cover, to: trashed)
+        #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) == nil)
+        try FileManager.default.moveItem(at: trashed, to: cover)
+        #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) != nil)
     }
 }

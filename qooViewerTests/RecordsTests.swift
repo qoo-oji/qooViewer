@@ -172,7 +172,7 @@ struct RecordsTests {
 
         let moved = library.records.rekeyBooks(
             ["/x/vol-01.cbz": "/y/vol-02.cbz", "/x/folder": "/y/series.vol2", "/x/kept.cbz": "/y/renamed.cbz"],
-            in: [CollectionItemRow.self], directoryBookIDs: ["/y/series.vol2"]
+            in: [CollectionItemRow.self]
         )
 
         #expect(moved.count == 3)
@@ -749,7 +749,7 @@ final class NotificationLog {
 
     init(_ name: Notification.Name, object: AnyObject? = nil) {
         token = NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) { [weak self] note in
-            let bookID = note.userInfo?["bookID"] as? String
+            let bookID = SavedDataChange(note)?.onlyBookID
             MainActor.assumeIsolated {
                 self?.count += 1
                 if let bookID { self?.bookIDs.append(bookID) }

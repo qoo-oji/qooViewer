@@ -786,7 +786,7 @@ struct FileOperationServiceTests {
 
     @Test("ゴミ箱の無い場所では送らずに断る")
     func trashRefusesWhereThereIsNoTrash() async throws {
-        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in false }))
+        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in false }))
         let file = try write("x", to: "no-trash/a.txt")
         await #expect(throws: FileOperationError.trashUnavailable(file)) { _ = try await noTrash.moveToTrash([file]) }
         #expect(FileManager.default.fileExists(atPath: file.path))
@@ -1016,7 +1016,7 @@ struct FileOperationServiceTests {
     @Test("起動ボリュームにはゴミ箱がある")
     func bootVolumeHasATrash() async {
         let url = temporary.url
-        let hasTrash = await FileSystem.run { _ in TrashAvailability.hasTrash(for: url) }
+        let hasTrash = await FileSystem.run { access in TrashAvailability.hasTrash(for: url, access: access) }
         #expect(hasTrash)
     }
 }

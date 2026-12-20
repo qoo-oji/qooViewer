@@ -2,12 +2,10 @@ import SwiftUI
 import AppKit
 
 /// 左ペイン(4.1節)の絞り込みドロップダウン。
-enum EditorBookFilter: String, CaseIterable, Identifiable {
+enum EditorBookFilter: String, SettingsOption {
     case all
     case hasBookmarks
     case hasLayout
-
-    var id: String { rawValue }
 
     var titleKey: LocalizedStringKey {
         switch self {
@@ -19,11 +17,9 @@ enum EditorBookFilter: String, CaseIterable, Identifiable {
 }
 
 /// 右ペイン(4.2節)の絞り込みドロップダウン。
-enum EditorPageFilter: String, CaseIterable, Identifiable {
+enum EditorPageFilter: String, SettingsOption {
     case all
     case hasBookmarks
-
-    var id: String { rawValue }
 
     var titleKey: LocalizedStringKey {
         switch self {
@@ -49,9 +45,7 @@ private func withoutAnimation<Value>(_ binding: Binding<Value>) -> Binding<Value
     Binding(
         get: { binding.wrappedValue },
         set: { newValue in
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
+            withTransaction(\.disablesAnimations, true) {
                 binding.wrappedValue = newValue
             }
         }
@@ -74,6 +68,205 @@ private final class ListAnchorBox {
     var frameInWindow: NSRect? {
         guard let view, view.window != nil else { return nil }
         return view.convert(view.bounds, to: nil)
+    }
+
+    /// この一覧の**行の上**でのダブルクリックか(左ペインの本・右ペインのページの 2 つの見張りが同じ判定をそれぞれ書いていたのを
+    /// まとめた。B33)。行の無い余白をダブルクリックしただけで開いてしまわないよう、実際に行の上かを確かめる。SwiftUIのListの
+    /// 実体はNSTableViewのサブクラス(公開API)なので、クリック位置の祖先をたどって見つけ、row(at:)で判定できる(行の上でなければ-1)。
+    func isDoubleClickOnRow(_ event: NSEvent) -> Bool {
+        guard event.clickCount == 2,
+              let listFrame = frameInWindow,
+              view?.window === event.window,
+              listFrame.contains(event.locationInWindow),
+              let hitView = event.window?.contentView?.hitTest(event.locationInWindow)
+        else { return false }
+        var current: NSView? = hitView
+        while let candidate = current {
+            if let table = candidate as? NSTableView {
+                return table.row(at: table.convert(event.locationInWindow, from: nil)) >= 0
+            }
+            current = candidate.superview
+        }
+        return false
+    }
+
+    /// 一覧の行のダブルクリックで `action` を呼ぶ見張りを張る(左ペインの本・右ペインのページの 2 つが同じ張り方をそれぞれ
+    /// 書いていたのをまとめた。E7)。SwiftUI のジェスチャーをセルに置けないため SwiftUI の外(NSEvent のローカルモニタ)で検知する。
+    /// 開く対象は「今選択されている行」でよい ―― ダブルクリックの1回目のクリックで、NSTableView が既にその行を選択し終えている。
+    func watchRowDoubleClicks(with monitor: EventMonitor, _ action: @escaping @MainActor () -> Void) {
+        monitor.install(matching: [.leftMouseDown]) { [weak self] event in
+            guard let self, self.isDoubleClickOnRow(event) else { return event }
+            action()
+            return event
+        }
+    }
+}
+
+/// 編集ウインドウが閉じるときの保険の購読(左ペイン・右ペインが同じ「同じウインドウには一度だけ張り、閉じたら外す」を
+/// それぞれ書いていたのをまとめた。B33)。WindowAccessorは何度も呼ばれるので、同じウインドウには一度しか張らない。
+@MainActor
+private final class WindowCloseWatch {
+    private weak var window: NSWindow?
+    private let tokens = NotificationObserverTokens()
+
+    func watch(_ window: NSWindow?, onClose: @escaping @MainActor () -> Void) {
+        guard let window, self.window !== window else { return }
+        self.window = window
+        tokens.removeAll()
+        tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in
+            // self を掴むのは、持ち主のビューが先に消えてもこの保険を働かせるため(stop で手放す)。
+            onClose()
+            self.stop()
+        })
+    }
+
+    func stop() {
+        tokens.removeAll()
+        window = nil
+    }
+}
+
+/// 編集ウインドウ(左ペインの本・右ペインのページ)から本を開くときの、2 つのペインに共通の手順(2026-12-18。
+/// docs/plans/duplicate-implementations-audit-2026-12-18.md の E7。両ペインが同じ解決・同じ失敗の知らせ・同じアラートをそれぞれ
+/// 書いていたものをまとめた)。
+private struct EditorBookOpenFailure: Equatable {
+    let reason: BookOpenFailure
+    let name: String
+}
+
+@MainActor
+private enum EditorBookOpening {
+    /// 場所を解く。見つからなければ(期限切れを含む)`failure` へ書いて nil。待つ間に取り消されたら(編集ウインドウを閉じた・置き換える
+    /// 「開く」をまた押した。PendingBookOpens。R7-3)何も知らせずに nil ―― 利用者はもう別のことをしている。
+    ///
+    /// 解決はメインの外で、期限つき(StoredBookLocator。2026-10-04 の監査 O-12 ―― 以前はメインで同期に `.userOpen` の解決をして、
+    /// 電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。場所はブックマーク → レイアウトの順(BE-12)。ゴミ箱の中まで追った場所は
+    /// 「見つからない」(O-11)。
+    static func locate(bookID: String, records: ItemRecords, failure: Binding<EditorBookOpenFailure?>) async -> URL? {
+        let material = await StoredBookLocator.material(forBookID: bookID, records: records)
+        let status = await StoredBookLocator.check([material], purpose: .userOpen)?.first
+        guard !Task.isCancelled else { return nil }
+        if let reason = BookOpenFailure(status) {
+            failure.wrappedValue = EditorBookOpenFailure(reason: reason, name: BookFileName.displayName(forBookID: bookID))
+        }
+        return status?.usableURL
+    }
+
+    /// 本を開いて、編集ウインドウを閉じる。出している窓があれば前へ出し、無ければ手前の窓で開く(それも無ければ新しい窓)。
+    ///
+    /// - Parameter pageIndex: 開いた後に飛ぶページ。ページ番号を直接指定してジャンプする手段がperformViewerAction(ViewerActionは
+    ///   相対移動のみ)経由には無いため、ViewerBridge.jumpToPageIndexという専用の橋渡しを使う(jumpToBookmarkと同じ仕組み)。
+    static func open(
+        bookID: String, atPageIndex pageIndex: Int? = nil, records: ItemRecords, pending: PendingBookOpens,
+        failure: Binding<EditorBookOpenFailure?>, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction,
+        closeEditor: @escaping () -> Void
+    ) {
+        if let shown = launchCoordinator.openAppState(forBookID: bookID) {
+            if let pageIndex { shown.viewer?.jumpToPageIndex(pageIndex) }
+            shown.hostWindow?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return closeEditor()
+        }
+        // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
+        // いたら開かない ―― 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R7-3)。
+        let intent = BookOpening.beginOpenIntentForAnyWindow()
+        pending.startReplacing {
+            guard let url = await locate(bookID: bookID, records: records, failure: failure) else { return }
+            // 開く先は、新しい窓と同じ性質の手前の窓(監査 M-8 = O-2。以前は性質を問わない手前の窓で、手前のシークレットウインドウで
+            // 読んでいた本を置き換えた ―― 上の「もう開いている窓」はノーマルの窓しか探さないのに)。
+            let target = launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
+            if let target, !target.opening.isStillWanted(intent) { return }
+            // ジャンプ先の候補を、開く**前**に決める(R7-4。waitAndJump のコメント)。
+            let jump = pageIndex.map {
+                ($0, JumpCandidates(bookID: bookID, url: url, target: target, launchCoordinator: launchCoordinator))
+            }
+            FileSystem.beginAccess(url).handOff()
+            if let target {
+                target.opening.open(url: url, intent: intent)
+                if jump == nil { closeEditor() }
+            } else {
+                // 本を表示しているウインドウが1つも無いので、引き継ぐ相手がいない。環境設定に従う(BookWindowGroup参照)。
+                // 窓を作るのは BookWindowOpener を通す(監査 O-3。以前は openWindow を直に呼び、シークレットフォルダの本では
+                // ノーマルの窓が一瞬できてから閉じた ―― docs/06「窓を作る所は作る前に回す」)。
+                BookWindowOpener.open(
+                    BookOpenRequest(url), to: .newWindow, from: nil,
+                    launchCoordinator: launchCoordinator, openWindow: openWindow,
+                    onOpened: jump == nil ? closeEditor : nil
+                )
+            }
+            if let (pageIndex, candidates) = jump {
+                await waitAndJump(
+                    toPageIndex: pageIndex, candidates: candidates, launchCoordinator: launchCoordinator, closeEditor: closeEditor)
+            }
+        }
+    }
+
+    /// ページのダブルクリックで開いた本の、ジャンプしてよい窓(2026-10-04 のレビューの R7-4)。
+    ///
+    /// 開いた先は性質を問わずに探す(監査 O-3: シークレットフォルダの本は開く先からシークレットウインドウへ回る)が、**開く前から
+    /// その本を出していた窓は候補にしない** ―― 以前は全窓から「その本を出している窓」を探したので、同じ本を別のシークレット
+    /// ウインドウで読んでいると、頼んだ窓で読み込みが始まった直後にそちらへ飛んで前へ出し、頼んだ窓はジャンプ無しで着地した。
+    /// 例外は、開く操作がその窓を前へ出すだけで終わる場合: 頼んだ窓と同じ性質で同じ本を出している窓(`BookOpening.open` の重複の
+    /// 判定)と、シークレットウインドウへ回る本のときのシークレットウインドウ(回した先の重複の判定で、出している窓が前に出る)。
+    private struct JumpCandidates {
+        let bookID: String
+        let target: AppState?
+        let shownBefore: Set<ObjectIdentifier>
+        /// 開く操作が前へ出すだけになる、出していた窓。
+        let fronted: ObjectIdentifier?
+        let routesToPrivate: Bool
+
+        @MainActor
+        init(bookID: String, url: URL, target: AppState?, launchCoordinator: LaunchCoordinator) {
+            self.bookID = bookID
+            self.target = target
+            shownBefore = Set(launchCoordinator.allOpenAppStates.filter { $0.currentBook?.id == bookID }.map(ObjectIdentifier.init))
+            let opensPrivately = target?.isPrivateWindow ?? AppPreferences.isPrivateModeDefault
+            fronted = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately).map(ObjectIdentifier.init)
+            routesToPrivate = BookWindowOpener.shouldOpenSecretBookPrivately(BookOpenRequest(url), opensPrivately: opensPrivately)
+        }
+
+        @MainActor
+        func accepts(_ appState: AppState) -> Bool {
+            guard appState.currentBook?.id == bookID, appState.viewer != nil else { return false }
+            let id = ObjectIdentifier(appState)
+            if appState === target || !shownBefore.contains(id) || id == fronted { return true }
+            return routesToPrivate && appState.isPrivateWindow
+        }
+    }
+
+    /// 本が開くのを待って、そのページへ飛ぶ。飛ぶ先は `candidates` が決める(R7-4)。5 秒待って開かなければ(読み込みの失敗は
+    /// その窓が知らせる)やめる。編集ウインドウを閉じた・置き換える「開く」をまた押したらやめる(呼ぶ側の PendingBookOpens の取り消し)。
+    private static func waitAndJump(
+        toPageIndex pageIndex: Int, candidates: JumpCandidates, launchCoordinator: LaunchCoordinator, closeEditor: () -> Void
+    ) async {
+        for _ in 0..<200 {
+            guard !Task.isCancelled else { return }
+            if let appState = launchCoordinator.allOpenAppStates.first(where: candidates.accepts) {
+                appState.viewer?.jumpToPageIndex(pageIndex)
+                appState.hostWindow?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                closeEditor()
+                return
+            }
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+    }
+}
+
+private extension View {
+    /// 開けなかった本のアラート(見つからない/期限切れ)。
+    func editorBookOpenFailureAlert(_ failure: Binding<EditorBookOpenFailure?>, locale: Locale) -> some View {
+        alert(
+            "Could Not Open Book",
+            isPresented: failure.isPresent,
+            presenting: failure.wrappedValue
+        ) { _ in
+            Button("OK") { failure.wrappedValue = nil }
+        } message: { failure in
+            // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「移動または削除された可能性があります」だった)。
+            Text(failure.reason.message(name: failure.name, locale: locale))
+        }
     }
 }
 
@@ -164,6 +357,45 @@ private struct EditorBookRow: Identifiable {
     }
 }
 
+/// 一括リネームのシートの対象。`.sheet(item:)`はIdentifiableを要求するため、bookIDを包む。
+private struct BulkRenameTarget: Identifiable {
+    let bookID: String
+    var id: String { bookID }
+}
+
+/// 確認を出している、1 冊ぶんの保存データの「すべて削除」(4.4節)。
+private struct PendingBookDeletion {
+    enum Kind {
+        /// 取り消せる(2026-09-27、監査 34)。
+        case bookmarks
+        case layout
+        /// ユーザー要望: 左ペインの右クリックメニューにあった「ブックマークを全削除」
+        /// 「レイアウトを全削除」は別々の2項目に見えて分かりづらい・押し間違えやすいとのことで、
+        /// 「ブックマークおよびレイアウトを全削除」の1項目に統合した(右ペインの「一括操作…」
+        /// メニューには、既存の個別2項目に加えてこの統合版も追加した)。レイアウトを戻せないので、取り消せない。
+        case bookmarksAndLayout
+
+        var titleKey: LocalizedStringKey {
+            switch self {
+            case .bookmarks: "Delete All Bookmarks?"
+            case .layout: "Delete All Layout Info?"
+            case .bookmarksAndLayout: "Delete All Bookmarks and Layouts?"
+            }
+        }
+
+        var messageKey: LocalizedStringKey {
+            switch self {
+            case .bookmarks: "This deletes every bookmark in this book. You can undo this with Edit ▸ Undo."
+            case .layout: "This permanently deletes every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone."
+            case .bookmarksAndLayout: "This permanently deletes every bookmark and every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone."
+            }
+        }
+    }
+
+    let kind: Kind
+    var bookID: String
+}
+
 /// 「ブックマーク・レイアウトの編集」ウインドウ(独立ウインドウ。Window(id: "editBookmarks")、
 /// QooViewerApp.swift参照)の実際のコンテンツ。
 ///
@@ -188,13 +420,11 @@ struct BookmarkEditorView: View {
     /// ファイル名のダブルクリックで本を開く機能(ユーザー要望)のための、NSEventローカルモニタの
     /// トークン。なぜSwiftUIのジェスチャーではなくこの方式なのかは、installDoubleClickMonitor()の
     /// コメント参照。
-    @State private var doubleClickMonitor: Any?
+    @State private var doubleClickMonitor = EventMonitor()
     /// 上のモニタが「この一覧の中で起きたクリックか」を判定するために使う、一覧の矩形。
     @State private var listAnchorBox = ListAnchorBox()
     /// ウインドウが閉じるときに上のモニタを確実に外すための購読(observeWindowClose参照)。
-    @State private var windowCloseTokens = NotificationObserverTokens()
-    /// その購読を張ったウインドウ(同じウインドウに二重に張らないため)。
-    @State private var closeObservedWindowBox = WeakWindowBox()
+    @State private var windowCloseWatch = WindowCloseWatch()
     @State private var renamingBookmark: BookmarkRow?
     /// 名前を変えようとしたブックマークが、保存の時点でもう無かった(BE-10)。
     @State private var isShowingRenamedBookmarkGone = false
@@ -203,33 +433,13 @@ struct BookmarkEditorView: View {
     @State private var bookFilter: EditorBookFilter = .all
     @State private var searchText = ""
 
-    /// 4.4節「一括リネーム」から開く一括リネームウインドウの対象bookID。
-    @State private var pendingBulkRenameBookID: String?
-
-    /// 一括リネームのシートの対象。`.sheet(item:)`はIdentifiableを要求するため、bookIDを包む。
-    private struct BulkRenameTarget: Identifiable {
-        let bookID: String
-        var id: String { bookID }
-    }
-
-    private var bulkRenameTargetBinding: Binding<BulkRenameTarget?> {
-        Binding(
-            get: { pendingBulkRenameBookID.map(BulkRenameTarget.init) },
-            set: { pendingBulkRenameBookID = $0?.bookID }
-        )
-    }
-    /// 4.4節「ブックマークを全削除」の確認ダイアログの対象bookID。
-    @State private var pendingDeleteBookmarksBookID: String?
-    /// 4.4節「レイアウトを全削除」の確認ダイアログの対象bookID。
-    @State private var pendingDeleteLayoutBookID: String?
-    /// ユーザー要望: 左ペインの右クリックメニューにあった「ブックマークを全削除」
-    /// 「レイアウトを全削除」は別々の2項目に見えて分かりづらい・押し間違えやすいとのことで、
-    /// 「ブックマークおよびレイアウトを全削除」の1項目に統合した(右ペインの「一括操作…」
-    /// メニューには、既存の個別2項目に加えてこの統合版も追加した)。この確認ダイアログの対象bookID。
-    @State private var pendingDeleteBookmarksAndLayoutBookID: String?
+    /// 4.4節「一括リネーム」のシートの対象。
+    @State private var bulkRenameTarget: BulkRenameTarget?
+    /// 確認を出している「すべて削除」(4.4節)。
+    @State private var pendingDeletion: PendingBookDeletion?
 
     /// ユーザー要望: 左ペインでファイル名をダブルクリックしたら、その本を開く。
-    /// BookmarkDetailPane.editorWindow/openErrorBookNameと同じ役割・同じ仕組み(このView自身も
+    /// BookmarkDetailPane.editorWindow/openFailureと同じ役割・同じ仕組み(このView自身も
     /// 同じNSWindow上にあるため、独自にWindowAccessorで取得する)。
     /// 予防: NSWindowは強参照で持たない(ViewerView.WeakWindowBoxのコメント参照)。
     @State private var editorWindowBox = WeakWindowBox()
@@ -241,9 +451,8 @@ struct BookmarkEditorView: View {
     @State private var isEditorWindowPresented = true
     /// 場所の解決を待っている「開く」(PendingBookOpens。R7-3・RC-3)。
     @State private var pendingOpen = PendingBookOpens()
-    @State private var openErrorBookName: String?
-    /// 場所の解決が期限までに返ってこなかった本の名前(アラート)。
-    @State private var openTimedOutBookName: String?
+    /// 開けなかった本(見つからない/場所の解決が期限までに返ってこなかった。アラート)。
+    @State private var openFailure: EditorBookOpenFailure?
 
     @Environment(\.openWindow) private var openWindow
 
@@ -337,36 +546,13 @@ struct BookmarkEditorView: View {
     /// 開く対象は「今選択されている本」でよい。ダブルクリックの1回目のクリックで、
     /// NSTableViewが既にその行を選択し終えているため。
     private func installDoubleClickMonitor() {
-        guard doubleClickMonitor == nil else { return }
-        doubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { event in
-            guard event.clickCount == 2,
-                  let listFrame = listAnchorBox.frameInWindow,
-                  listAnchorBox.view?.window === event.window,
-                  listFrame.contains(event.locationInWindow),
-                  let hitView = event.window?.contentView?.hitTest(event.locationInWindow)
-            else { return event }
-            // 行の無い余白をダブルクリックしただけで開いてしまわないよう、実際に行の上かを
-            // 確かめる。SwiftUIのListの実体はNSTableViewのサブクラス(公開API)なので、
-            // クリック位置の祖先をたどって見つけ、row(at:)で判定できる(行の上でなければ-1)。
-            var tableView: NSTableView?
-            var current: NSView? = hitView
-            while let view = current {
-                if let table = view as? NSTableView {
-                    tableView = table
-                    break
-                }
-                current = view.superview
-            }
-            guard let tableView else { return event }
-            let pointInTable = tableView.convert(event.locationInWindow, from: nil)
-            guard tableView.row(at: pointInTable) >= 0 else { return event }
+        listAnchorBox.watchRowDoubleClicks(with: doubleClickMonitor) {
             // 開くのは**ハイライトされている行の本**(一覧と同じ effectiveSelectedBookID)。以前は素の `selectedBookID` を開いていて、
             // 絞り込みで隠れた本 A の代わりに本 B がハイライトされているとき、B の行(既に選ばれているので List の setter が呼ばれない)
             // をダブルクリックすると、画面に見えていない A が開いた(2026-10-04、監査 BE-3。実機で確認)。
             if let bookID = effectiveSelectedBookID(in: filteredSortedRows) {
                 openBook(bookID: bookID)
             }
-            return event
         }
     }
 
@@ -377,54 +563,11 @@ struct BookmarkEditorView: View {
     /// クロージャがこのビューのコピーを掴んだまま残り、開き直すたびに1本ずつ増える。
     /// WindowAccessorは何度も呼ばれるので、同じウインドウには一度しか張らない。
     private func observeWindowClose(_ window: NSWindow?) {
-        guard let window, closeObservedWindowBox.window !== window else { return }
-        closeObservedWindowBox.window = window
-        windowCloseTokens.removeAll()
-        windowCloseTokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            // queue: .mainのため実行時には必ずMainActor上(プロジェクト内の同種の箇所と同じ対処)。
-            MainActor.assumeIsolated {
-                if let doubleClickMonitor {
-                    NSEvent.removeMonitor(doubleClickMonitor)
-                }
-                doubleClickMonitor = nil
-                // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
-                pendingOpen.cancelAll()
-                windowCloseTokens.removeAll()
-            }
-        })
-    }
-
-    /// 並べ替えメニューの「基準」側(名前/追加日時/更新日時)。昇順・降順は保ったまま基準だけを
-    /// 差し替える(ユーザー要望: 基準と昇順/降順を別々に選べるようにしたい)。
-    /// 並べ替えは結果を即座に見たい操作のため、他のメニューと同じくwithoutAnimationを通す
-    /// (このファイル冒頭のコメント参照)。
-    private var sortFieldBinding: Binding<ItemSortOption.Field> {
-        withoutAnimation(
-            Binding(
-                get: { bookmarkStore.bookSortOption.field },
-                set: { newField in
-                    bookmarkStore.bookSortOption = ItemSortOption(
-                        field: newField, ascending: bookmarkStore.bookSortOption.isAscending
-                    )
-                }
-            )
-        )
-    }
-
-    /// 並べ替えメニューの「昇順/降順」側。基準は保ったまま向きだけを差し替える。
-    private var sortAscendingBinding: Binding<Bool> {
-        withoutAnimation(
-            Binding(
-                get: { bookmarkStore.bookSortOption.isAscending },
-                set: { isAscending in
-                    bookmarkStore.bookSortOption = ItemSortOption(
-                        field: bookmarkStore.bookSortOption.field, ascending: isAscending
-                    )
-                }
-            )
-        )
+        windowCloseWatch.watch(window) {
+            doubleClickMonitor.remove()
+            // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
+            pendingOpen.cancelAll()
+        }
     }
 
     /// bookFilter・searchTextを適用し、bookmarkStore.bookSortOptionに従って並べた最終的な行一覧。
@@ -438,25 +581,12 @@ struct BookmarkEditorView: View {
         case .hasLayout:
             rows = rows.filter { $0.hasLayoutData }
         }
-        let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedSearch.isEmpty {
-            rows = rows.filter { $0.displayName.localizedCaseInsensitiveContains(trimmedSearch) }
+        if let query = LibrarySearchQuery(searchText) {
+            rows = rows.filter { query.matches(normalized: LibrarySearchQuery.normalized($0.displayName)) }
         }
-        switch bookmarkStore.bookSortOption {
-        // 「タイトル」(書誌のタイトル)はこの一覧の基準には出さない。名前として扱う理由は
-        // BookmarkStore.sortedGroups(_:by:)と同じ。
-        case .nameAscending, .titleAscending, .dateCreatedAscending, .dateModifiedAscending:
-            rows.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-        case .nameDescending, .titleDescending, .dateCreatedDescending, .dateModifiedDescending:
-            rows.sort { $0.displayName.localizedStandardCompare($1.displayName) == .orderedDescending }
-        case .dateAddedAscending:
-            rows.sort { $0.earliestDate < $1.earliestDate }
-        case .dateAddedDescending:
-            rows.sort { $0.earliestDate > $1.earliestDate }
-        case .dateUpdatedAscending:
-            rows.sort { $0.latestDate < $1.latestDate }
-        case .dateUpdatedDescending:
-            rows.sort { $0.latestDate > $1.latestDate }
+        // 「タイトル」(書誌のタイトル)はこの一覧の基準には出さない。名前として扱う理由は BookmarkStore.sortedGroups(_:by:)と同じ。
+        rows = bookmarkStore.bookSortOption.sortedItems(rows) {
+            ItemSortKeys(name: $0.displayName, added: $0.earliestDate, updated: $0.latestDate, id: $0.bookID)
         }
         return rows
     }
@@ -627,7 +757,7 @@ struct BookmarkEditorView: View {
                             )
                             Divider()
                             Button("Delete All Bookmarks and Layouts…", role: .destructive) {
-                                pendingDeleteBookmarksAndLayoutBookID = row.bookID
+                                pendingDeletion = PendingBookDeletion(kind: .bookmarksAndLayout, bookID: row.bookID)
                             }
                             .disabled(row.bookmarkCount == 0 && !row.hasLayoutData)
                         }
@@ -650,33 +780,7 @@ struct BookmarkEditorView: View {
                 // 「Filter Books」「Filter Pages」と別々にして取り違えを防ぐ。
                 .toolbar {
                     ToolbarItemGroup(placement: .principal) {
-                        // ユーザー要望: 「絞り込み」という見出しは出さず、絞り込みの
-                        // マークを選択中の値の先頭に付ける(見出しと値で横に長くなって
-                        // いたぶんを詰める)。各項目をLabelにすると、閉じているときの
-                        // ボタンにもマーク付きで表示される。ラベル自体はlabelsHiddenで
-                        // 残してあるためVoiceOverでは読み上げられ、マウスには
-                        // ツールチップで補う。
-                        //
-                        // ツールバーの上では、Label項目のPickerは既定だとアイコンだけに
-                        // 畳まれて選択中の文字が消える(実測)。.labelStyle(.titleAndIcon)を
-                        // 明示して、ペイン内に置いていたときと同じ「マーク＋選択中の値」に戻す。
-                        Picker(selection: withoutAnimation($bookFilter)) {
-                            ForEach(EditorBookFilter.allCases) { filter in
-                                Label {
-                                    Text(filter.titleKey)
-                                } icon: {
-                                    Image(systemName: "line.3.horizontal.decrease.circle")
-                                }
-                                .tag(filter)
-                            }
-                        } label: {
-                            Text("Filter Books")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .labelStyle(.titleAndIcon)
-                        .fixedSize()
-                        .help("Filter Books")
+                        ListFilterPicker(titleKey: "Filter Books", selection: withoutAnimation($bookFilter))
 
                         // 並べ替え(ユーザー要望: 「名前(A→Z)」「名前(Z→A)」…と6項目を
                         // 並べる形ではなく、基準3種類と昇順/降順の2つを別々に選ばせる形に
@@ -688,7 +792,7 @@ struct BookmarkEditorView: View {
                         // 「タイトル」を出さないため(ブックマークには名前しか無い。
                         // ItemSortOptionの型コメント参照)。
                         Menu {
-                            Picker(selection: sortFieldBinding) {
+                            Picker(selection: withoutAnimation($bookmarkStore.bookSortOption.field)) {
                                 ForEach(ItemSortOption.Field.withoutTitle) { field in
                                     Label {
                                         Text(field.titleKey)
@@ -704,7 +808,7 @@ struct BookmarkEditorView: View {
 
                             Divider()
 
-                            Picker(selection: sortAscendingBinding) {
+                            Picker(selection: withoutAnimation($bookmarkStore.bookSortOption.isAscending)) {
                                 Text("Ascending").tag(true)
                                 Text("Descending").tag(false)
                             } label: {
@@ -753,7 +857,7 @@ struct BookmarkEditorView: View {
                 // 右ペインのページ一覧は選択がネイティブではないため、あちらには自前の
                 // 実装が残っている。pageListContentのコメント参照)。
                 // ウインドウのタイトルは表示言語で引いたStringを渡す(QooViewerAppのWindow群のコメント参照)。
-                .navigationTitle(String(localized: "Bookmarks & Layout", language: preferences.effectiveLocale))
+                .navigationTitle(preferences.effectiveLocale.text("Bookmarks & Layout"))
                 .navigationSplitViewColumnWidth(min: 220, ideal: sidebarWidth, max: 560)
                 .onAppear {
                     installDoubleClickMonitor()
@@ -774,10 +878,7 @@ struct BookmarkEditorView: View {
                     }
                 }
                 .onDisappear {
-                    if let doubleClickMonitor {
-                        NSEvent.removeMonitor(doubleClickMonitor)
-                    }
-                    doubleClickMonitor = nil
+                    doubleClickMonitor.remove()
                 }
                 .onChange(of: launchCoordinator.pendingEditorInitialFocus) { _, newValue in
                     // applyInitialFocus自身が末尾でpendingEditorInitialFocusをnilへ戻すため
@@ -800,9 +901,7 @@ struct BookmarkEditorView: View {
                     // (withoutAnimationと同じ理由で、行が動く様子を見せる必要は無いため
                     // アニメーションは付けない)。
                     guard let newValue else { return }
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
+                    withTransaction(\.disablesAnimations, true) {
                         proxy.scrollTo(newValue, anchor: .center)
                     }
                 }
@@ -823,10 +922,8 @@ struct BookmarkEditorView: View {
                         initialPageFilter: bookFilter == .hasBookmarks ? .hasBookmarks : .all,
                         renamingBookmark: $renamingBookmark,
                         renameText: $renameText,
-                        pendingBulkRenameBookID: $pendingBulkRenameBookID,
-                        pendingDeleteBookmarksBookID: $pendingDeleteBookmarksBookID,
-                        pendingDeleteLayoutBookID: $pendingDeleteLayoutBookID,
-                        pendingDeleteBookmarksAndLayoutBookID: $pendingDeleteBookmarksAndLayoutBookID
+                        bulkRenameTarget: $bulkRenameTarget,
+                        pendingDeletion: $pendingDeletion
                     )
                     // bookIDだけでなくinitialFocusGenerationも識別子に含める理由は
                     // initialFocusGenerationのコメント参照(右ペインのpageFilter初期値が
@@ -858,12 +955,7 @@ struct BookmarkEditorView: View {
             // 含む)を新規に作り直すため、どちらの問題も構造的に解消できる
             // (SelectAllTextField.makeNSViewが呼ばれるたびに、そのときのrenameTextの値で
             // 新しいNSTextFieldが作られ、必ず全選択状態でフォーカスされる)。
-            .sheet(
-                isPresented: Binding(
-                    get: { renamingBookmark != nil },
-                    set: { isPresented in if !isPresented { renamingBookmark = nil } }
-                )
-            ) {
+            .sheet(isPresented: $renamingBookmark.isPresent) {
                 BookmarkRenameSheet(
                     text: $renameText,
                     onSave: {
@@ -892,83 +984,22 @@ struct BookmarkEditorView: View {
             ) {
                 Button("OK", role: .cancel) {}
             }
-            // 4.4節「ブックマークを全削除」の確認。
-            .alert(
-                "Delete All Bookmarks?",
-                isPresented: Binding(
-                    get: { pendingDeleteBookmarksBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteBookmarksBookID = nil } }
-                )
+            // 4.4節の「すべて削除」の確認。
+            .confirmationAlert(
+                Text((pendingDeletion?.kind ?? .bookmarks).titleKey), isPresented: $pendingDeletion.isPresent,
+                message: Text((pendingDeletion?.kind ?? .bookmarks).messageKey)
             ) {
-                Button("Cancel", role: .cancel) { pendingDeleteBookmarksBookID = nil }
-                Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteBookmarksBookID, stillListed(bookID) {
-                        DataUndoStack.deleteAllBookmarks(forBookID: bookID, in: bookmarkStore, recordingOn: dataUndo)
-                    }
-                    pendingDeleteBookmarksBookID = nil
-                    // 全削除の結果、左ペインの絞り込みが「ブックマークあり」「レイアウトあり」の
-                    // いずれかのままだと、編集中だった本が一覧から消えて選択・編集できなくなる
-                    // ことがある(ユーザー要望)。「すべて」に戻すことで常に編集中の本が
-                    // 見え続けるようにする。
-                    bookFilter = .all
-                }
-            } message: {
-                // 取り消せるようになった(2026-09-27、監査 34)。「ブックマークとレイアウトをすべて削除」はレイアウトを戻せないので取り消せないまま。
-                Text("This deletes every bookmark in this book. You can undo this with Edit ▸ Undo.")
-            }
-            // 4.4節「レイアウトを全削除」の確認。
-            .alert(
-                "Delete All Layout Info?",
-                isPresented: Binding(
-                    get: { pendingDeleteLayoutBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteLayoutBookID = nil } }
-                )
-            ) {
-                Button("Cancel", role: .cancel) { pendingDeleteLayoutBookID = nil }
-                Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteLayoutBookID, stillListed(bookID) {
-                        // 確認文が言うとおり狭義のレイアウトだけ(コレクション表紙・切り出し位置・書き出し用のカバーは残す。
-                        // 2026-10-04 の監査 BE-2 まで行ごと消していた。BookDataDeletion)。
-                        BookDataDeletion.deleteLayout(forBookID: bookID, layoutStore: layoutStore)
-                    }
-                    pendingDeleteLayoutBookID = nil
-                    // 上のブックマーク全削除と同じ理由(ユーザー要望)。
-                    bookFilter = .all
-                }
-            } message: {
-                Text("This permanently deletes every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
-            }
-            // ユーザー要望「ブックマークおよびレイアウトを全削除」の確認。左ペインの
-            // 右クリックメニュー、右ペインの「一括操作…」メニューの両方から呼ばれる
-            // (pendingDeleteBookmarksAndLayoutBookIDのコメント参照)。実行内容は、上の
-            // 「ブックマークを全削除」「レイアウトを全削除」それぞれの削除ロジックを
-            // そのまま両方呼ぶだけ(新しい削除ロジック自体は追加していない)。
-            .alert(
-                "Delete All Bookmarks and Layouts?",
-                isPresented: Binding(
-                    get: { pendingDeleteBookmarksAndLayoutBookID != nil },
-                    set: { isPresented in if !isPresented { pendingDeleteBookmarksAndLayoutBookID = nil } }
-                )
-            ) {
-                Button("Cancel", role: .cancel) { pendingDeleteBookmarksAndLayoutBookID = nil }
-                Button("Delete", role: .destructive) {
-                    if let bookID = pendingDeleteBookmarksAndLayoutBookID, stillListed(bookID) {
-                        // レイアウトは上の「レイアウトをすべて削除」と同じ範囲(監査 BE-2。BookDataDeletion)。
-                        BookDataDeletion.deleteBookmarksAndLayout(
-                            forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore
-                        )
-                    }
-                    pendingDeleteBookmarksAndLayoutBookID = nil
-                    // 上のブックマーク全削除・レイアウト全削除と同じ理由(ユーザー要望)。
-                    bookFilter = .all
-                }
-            } message: {
-                Text("This permanently deletes every bookmark and every layout setting (reading direction, page order, single/spread page settings, image rotation) in this book. This cannot be undone.")
+                if let pendingDeletion, stillListed(pendingDeletion.bookID) { delete(pendingDeletion) }
+                // 全削除の結果、左ペインの絞り込みが「ブックマークあり」「レイアウトあり」の
+                // いずれかのままだと、編集中だった本が一覧から消えて選択・編集できなくなる
+                // ことがある(ユーザー要望)。「すべて」に戻すことで常に編集中の本が
+                // 見え続けるようにする。
+                bookFilter = .all
             }
             // 4.4節「一括リネーム」(5節)。以前は独立したWindowシーンを開き、対象のbookIDは
             // launchCoordinator経由で渡していたが、常にこのウインドウの中の操作から開くもの
             // なので、このウインドウ上のシートにした(BulkRenameBookmarksSheetのコメント参照)。
-            .sheet(item: bulkRenameTargetBinding) { target in
+            .sheet(item: $bulkRenameTarget) { target in
                 BulkRenameBookmarksSheet(bookID: target.bookID)
                     .environmentObject(bookmarkStore)
                     .environmentObject(layoutStore)
@@ -982,29 +1013,7 @@ struct BookmarkEditorView: View {
                 observeWindowClose(window)
             })
             .auxiliaryWindowPresence { isEditorWindowPresented = $0 }
-            .alert(
-                "Could Not Open Book",
-                isPresented: Binding(
-                    get: { openErrorBookName != nil },
-                    set: { isPresented in if !isPresented { openErrorBookName = nil } }
-                )
-            ) {
-                Button("OK") { openErrorBookName = nil }
-            } message: {
-                Text("The file or folder for “") + Text(openErrorBookName ?? "")
-                    + Text("” could not be found. It may have been moved or deleted.")
-            }
-            .alert(
-                "Could Not Open Book",
-                isPresented: Binding(
-                    get: { openTimedOutBookName != nil },
-                    set: { isPresented in if !isPresented { openTimedOutBookName = nil } }
-                )
-            ) {
-                Button("OK") { openTimedOutBookName = nil }
-            } message: {
-                Text(RecentFilesStore.OpenFailure.timedOut.message(name: openTimedOutBookName ?? "", locale: preferences.effectiveLocale))
-            }
+            .editorBookOpenFailureAlert($openFailure, locale: preferences.effectiveLocale)
             .pendingBookOpenIndicator(pendingOpen)
             // 編集中の本が付け替えられた(改名・移動・自動リネーム・アプリの外での移動を見つけた付け替え)。選択と出している確認の
             // 相手を新しい bookID へ移す(2026-10-04 の監査 BE-7。BookRelocationNotice)。以前は選択が古いパスのまま行を失い、今の本か
@@ -1013,12 +1022,22 @@ struct BookmarkEditorView: View {
             .onReceive(NotificationCenter.default.publisher(for: .booksDidRelocate)) { note in
                 guard let notice = BookRelocationNotice(note) else { return }
                 if let id = selectedBookID { selectedBookID = notice.current(id) }
-                if let id = pendingDeleteBookmarksBookID { pendingDeleteBookmarksBookID = notice.current(id) }
-                if let id = pendingDeleteLayoutBookID { pendingDeleteLayoutBookID = notice.current(id) }
-                if let id = pendingDeleteBookmarksAndLayoutBookID {
-                    pendingDeleteBookmarksAndLayoutBookID = notice.current(id)
-                }
+                if let id = pendingDeletion?.bookID { pendingDeletion?.bookID = notice.current(id) }
             }
+        }
+    }
+
+    private func delete(_ deletion: PendingBookDeletion) {
+        let bookID = deletion.bookID
+        switch deletion.kind {
+        case .bookmarks:
+            DataUndoStack.deleteAllBookmarks(forBookID: bookID, in: bookmarkStore, recordingOn: dataUndo)
+        case .layout:
+            // 確認文が言うとおり狭義のレイアウトだけ(コレクション表紙・切り出し位置・書き出し用のカバーは残す。
+            // 2026-10-04 の監査 BE-2 まで行ごと消していた。BookDataDeletion)。
+            BookDataDeletion.deleteLayout(forBookID: bookID, layoutStore: layoutStore)
+        case .bookmarksAndLayout:
+            BookDataDeletion.deleteBookmarksAndLayout(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
         }
     }
 
@@ -1105,56 +1124,10 @@ struct BookmarkEditorView: View {
     }
 
     /// ユーザー要望: 左ペインでファイル名をダブルクリックしたら、その本を開く。
-    /// BookmarkDetailPane.openBookAndJump(toPageIndex:)と同じ「既存のウインドウ/タブがあれば
-    /// それを前面に出す・無ければ既存のフロントウインドウで開くか新規ウインドウを作る」という
-    /// 分岐を踏襲するが、こちらは特定のページへジャンプする必要が無いぶん単純になっている。
     private func openBook(bookID: String) {
-        if let existingAppState = launchCoordinator.openAppState(forBookID: bookID) {
-            existingAppState.hostWindow?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            closeEditorWindow()
-            return
-        }
-
-        // 場所の解決はメインの外で、期限つき(StoredBookLocator。2026-10-04 の監査 O-12 ―― 以前はメインで同期に `.userOpen` の
-        // 解決をして、電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
-        let records = layoutStore.records
-        // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
-        // いたら開かない ―― 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R7-3)。
-        let intent = AppState.beginOpenIntentForAnyWindow()
-        pendingOpen.startReplacing {
-            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
-            // 待つ間に編集ウインドウを閉じた・置き換える「開く」をまた押した(PendingBookOpens)。鳴らさない ―― 利用者はもう別のことを
-            // している。
-            guard !Task.isCancelled else { return }
-            guard case .found(let url) = outcome else {
-                // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
-                if case .timedOut = outcome {
-                    openTimedOutBookName = BookFileName.displayName(forBookID: bookID)
-                } else {
-                    openErrorBookName = BookFileName.displayName(forBookID: bookID)
-                }
-                return
-            }
-            // 開く先は、新しい窓と同じ性質の手前の窓(監査 M-8 = O-2。以前は性質を問わない手前の窓で、手前のシークレットウインドウで
-            // 読んでいた本を置き換えた ―― 上の「もう開いている窓」はノーマルの窓しか探さないのに)。
-            if let targetAppState = launchCoordinator.frontmostContentAppStateForUnfocusedOpen() {
-                guard targetAppState.isStillWanted(intent) else { return }
-                FileSystem.beginAccess(url).handOff()
-                targetAppState.open(url: url, intent: intent)
-                closeEditorWindow()
-            } else {
-                FileSystem.beginAccess(url).handOff()
-                // 本を表示しているウインドウが1つも無いので、引き継ぐ相手がいない。環境設定に従う(BookWindowGroup参照)。
-                // 窓を作るのは BookWindowOpener を通す(監査 O-3。以前は openWindow を直に呼び、シークレットフォルダの本では
-                // ノーマルの窓が一瞬できてから閉じた ―― docs/06「窓を作る所は作る前に回す」)。
-                BookWindowOpener.open(
-                    BookOpenRequest(url), to: .newWindow, from: nil,
-                    launchCoordinator: launchCoordinator, openWindow: openWindow,
-                    onOpened: { closeEditorWindow() }
-                )
-            }
-        }
+        EditorBookOpening.open(
+            bookID: bookID, records: layoutStore.records, pending: pendingOpen, failure: $openFailure,
+            launchCoordinator: launchCoordinator, openWindow: openWindow, closeEditor: closeEditorWindow)
     }
 
     /// 左ペインの右クリックメニューから、その本を新しいウインドウ/タブで開く。
@@ -1171,17 +1144,7 @@ struct BookmarkEditorView: View {
         // 「開く」では取り消さない ―― 続けて 2 冊を新しいタブで開くと、先の 1 冊が黙って開かれなかった(PendingBookOpens。
         // 2026-10-04 のレビューの RC-3)。
         pendingOpen.startInNewWindow {
-            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
-            guard !Task.isCancelled else { return }
-            guard case .found(let url) = outcome else {
-                // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
-                if case .timedOut = outcome {
-                    openTimedOutBookName = BookFileName.displayName(forBookID: bookID)
-                } else {
-                    openErrorBookName = BookFileName.displayName(forBookID: bookID)
-                }
-                return
-            }
+            guard let url = await EditorBookOpening.locate(bookID: bookID, records: records, failure: $openFailure) else { return }
             BookWindowOpener.open(
                 BookOpenRequest(url),
                 to: destination,
@@ -1212,32 +1175,14 @@ private struct BookmarkRenameSheet: View {
     @Binding var text: String
     let onSave: () -> Void
     let onCancel: () -> Void
-    @Environment(\.locale) private var locale
 
     var body: some View {
-        // 2 つのボタンは同じ幅(ラベルに幅を与える。CollectionNameSheet と同じ作り)。
-        let labelWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Cancel", language: locale), String(localized: "Save", language: locale)],
-            minWidth: 60,
-            chrome: 0
-        )
         VStack(alignment: .leading, spacing: 12) {
             Text("Rename Bookmark")
                 .font(.headline)
             SelectAllTextField(text: $text, onSubmit: onSave)
                 .frame(height: 22)
-            HStack {
-                Spacer()
-                // Esc で閉じる(2026-09-27、監査 38)。シートの中の `role: .cancel` だけでは Esc に割り当たらない(アラートと違う)。
-                Button(role: .cancel, action: onCancel) {
-                    Text("Cancel").frame(width: labelWidth)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button(action: onSave) {
-                    Text("Save").frame(width: labelWidth)
-                }
-                .keyboardShortcut(.defaultAction)
-            }
+            SheetButtons(confirm: "Save", onCancel: onCancel, onConfirm: onSave)
         }
         .padding(20)
         .frame(width: 320)
@@ -1401,10 +1346,8 @@ private struct BookmarkDetailPane: View {
 
     @Binding var renamingBookmark: BookmarkRow?
     @Binding var renameText: String
-    @Binding var pendingBulkRenameBookID: String?
-    @Binding var pendingDeleteBookmarksBookID: String?
-    @Binding var pendingDeleteLayoutBookID: String?
-    @Binding var pendingDeleteBookmarksAndLayoutBookID: String?
+    @Binding var bulkRenameTarget: BulkRenameTarget?
+    @Binding var pendingDeletion: PendingBookDeletion?
 
     @StateObject private var viewModel: BookLayoutEditorViewModel
 
@@ -1419,12 +1362,11 @@ private struct BookmarkDetailPane: View {
     @FocusState private var isPageListFocused: Bool
     /// ダブルクリックでのジャンプ用のNSEventローカルモニタ(installDoubleClickMonitor参照)と、
     /// 「そのクリックがこの一覧の中か」を判定するための一覧の矩形。
-    @State private var doubleClickMonitor: Any?
+    @State private var doubleClickMonitor = EventMonitor()
     @State private var listAnchorBox = ListAnchorBox()
     /// ウインドウが閉じるときにモニタとPageLoaderを確実に手放すための購読
-    /// (observeWindowClose参照)と、それを張ったウインドウ。
-    @State private var windowCloseTokens = NotificationObserverTokens()
-    @State private var closeObservedWindowBox = WeakWindowBox()
+    /// (observeWindowClose参照)。
+    @State private var windowCloseWatch = WindowCloseWatch()
     /// 各行が@Stateに保持したサムネイル・プレビューの合計量の帳簿。List(NSTableView backed)も
     /// 画面外へスクロールした行の保持物を半分程度は抱えたままにするため(LazyCellImageBudgetの
     /// 型コメント参照)、予算(128MB)を超えたら一覧を`.id(epoch)`で作り直してまとめて解放する。
@@ -1440,9 +1382,8 @@ private struct BookmarkDetailPane: View {
     /// その3倍強を固定値で持てば、作り直し直後の画面内ぶんの読み直しだけで再び予算へ達する
     /// ループは起きない(SidePanelPagesSectionViewと同じ考え方)。
     private static let budgetMinimumCellCount = 120
-    @State private var openErrorBookName: String?
-    /// 場所の解決が期限までに返ってこなかった本の名前(アラート)。
-    @State private var openTimedOutBookName: String?
+    /// 開けなかった本(見つからない/場所の解決が期限までに返ってこなかった。アラート)。
+    @State private var openFailure: EditorBookOpenFailure?
     /// 予防: NSWindowは強参照で持たない(ViewerView.WeakWindowBoxのコメント参照)。
     @State private var editorWindowBox = WeakWindowBox()
     private var editorWindow: NSWindow? { editorWindowBox.window }
@@ -1490,10 +1431,8 @@ private struct BookmarkDetailPane: View {
         initialPageFilter: EditorPageFilter,
         renamingBookmark: Binding<BookmarkRow?>,
         renameText: Binding<String>,
-        pendingBulkRenameBookID: Binding<String?>,
-        pendingDeleteBookmarksBookID: Binding<String?>,
-        pendingDeleteLayoutBookID: Binding<String?>,
-        pendingDeleteBookmarksAndLayoutBookID: Binding<String?>
+        bulkRenameTarget: Binding<BulkRenameTarget?>,
+        pendingDeletion: Binding<PendingBookDeletion?>
     ) {
         self.bookID = bookID
         self.bookmarkStore = bookmarkStore
@@ -1501,10 +1440,8 @@ private struct BookmarkDetailPane: View {
         self.preferences = preferences
         _renamingBookmark = renamingBookmark
         _renameText = renameText
-        _pendingBulkRenameBookID = pendingBulkRenameBookID
-        _pendingDeleteBookmarksBookID = pendingDeleteBookmarksBookID
-        _pendingDeleteLayoutBookID = pendingDeleteLayoutBookID
-        _pendingDeleteBookmarksAndLayoutBookID = pendingDeleteBookmarksAndLayoutBookID
+        _bulkRenameTarget = bulkRenameTarget
+        _pendingDeletion = pendingDeletion
         // 呼び出し元(「ブックマークの編集」/「レイアウトの編集」)に応じた左ペインの初期絞り込み
         // (BookmarkEditorView.applyInitialFocus)と、右ペインのこの初期絞り込みを一致させる
         // (ユーザー報告: お気に入りメニューから「ブックマークの編集」を呼び出すと、左ペインは
@@ -1536,7 +1473,7 @@ private struct BookmarkDetailPane: View {
     /// 参照)。除外ページが1件でもある場合は、以前はここも一緒に無効化していたが、
     /// viewModel.movePages(displayedPageKeys:fromOffsets:toOffset:)側でこのインデックス空間の
     /// 食い違いを吸収するようにしたため、除外ページがあっても並べ替えできる
-    /// (上下ボタン(movePageUp/movePageDown)は選んだ行を読めるページの並びで1つ動かし、除外ページはドラッグと同じく
+    /// (上下ボタン(moveSelectedPage(by:))は選んだ行を読めるページの並びで1つ動かし、除外ページはドラッグと同じく
     /// 直前の読めるページに付いて動く。除外行・一覧に出ていない行・絞り込み中・端の行では押せない ―― canMoveSelectedPage(by:)。監査 BE-8、レビュー R2-5)。
     private var displayedRows: [BookLayoutEditorViewModel.Row] {
         let base: [BookLayoutEditorViewModel.Row]
@@ -1552,7 +1489,7 @@ private struct BookmarkDetailPane: View {
         }
         let included = base.filter { $0.effectiveReadingIndex != nil }
         let excluded = base.filter { $0.effectiveReadingIndex == nil }
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            .sorted { $0.location.fileName.localizedStandardCompare($1.location.fileName) == .orderedAscending }
         return included + excluded
     }
 
@@ -1584,10 +1521,7 @@ private struct BookmarkDetailPane: View {
             installDoubleClickMonitor()
         }
         .onDisappear {
-            if let doubleClickMonitor {
-                NSEvent.removeMonitor(doubleClickMonitor)
-            }
-            doubleClickMonitor = nil
+            doubleClickMonitor.remove()
             // この右ペインはもう画面に無いので、この本のPageLoaderのメモリキャッシュと
             // 走っている読み込みを明示的に手放す(BookLayoutEditorViewModel.releaseResourcesの
             // コメント参照。ViewerView.handleOnDisappearと同じ考え方)。
@@ -1596,8 +1530,7 @@ private struct BookmarkDetailPane: View {
             // 新しいペインは空の @State から同じウインドウへ購読を足す。外していなかったので、古いペインの写し(=
             // BookLayoutEditorViewModel と PageLoader、セキュリティスコープ)が NotificationCenter に掴まれたままウインドウを
             // 閉じるまで残った(「ブックマークの編集」を 5 回呼び直して VM 5 個・PageLoader 5 個)。
-            windowCloseTokens.removeAll()
-            closeObservedWindowBox.window = nil
+            windowCloseWatch.stop()
         }
         .background(WindowAccessor { window in
             editorWindowBox.window = window
@@ -1610,40 +1543,11 @@ private struct BookmarkDetailPane: View {
             // ツールバーの幅はボタンに使う。
             window?.titleVisibility = .hidden
         })
-        .alert(
-            "Could Not Open Book",
-            isPresented: Binding(
-                get: { openErrorBookName != nil },
-                set: { isPresented in if !isPresented { openErrorBookName = nil } }
-            )
-        ) {
-            Button("OK") { openErrorBookName = nil }
-        } message: {
-            Text("The file or folder for “") + Text(openErrorBookName ?? "")
-                + Text("” could not be found. It may have been moved or deleted.")
-        }
-        .alert(
-            "Could Not Open Book",
-            isPresented: Binding(
-                get: { openTimedOutBookName != nil },
-                set: { isPresented in if !isPresented { openTimedOutBookName = nil } }
-            )
-        ) {
-            Button("OK") { openTimedOutBookName = nil }
-        } message: {
-            Text(RecentFilesStore.OpenFailure.timedOut.message(name: openTimedOutBookName ?? "", locale: preferences.effectiveLocale))
-        }
+        .editorBookOpenFailureAlert($openFailure, locale: preferences.effectiveLocale)
         .pendingBookOpenIndicator(pendingOpen)
         // 3.3節の伝播範囲選択。ViewerView.swiftと全く同じ文言・選択肢・部品(ChoiceListSheet)を使う。
         // `.confirmationDialog`は選択肢 4 つ + キャンセルで 4 つ目を捨て、キャンセルを「OK」に変えた(2026-10-24 に実測)。
-        .sheet(
-            isPresented: Binding(
-                get: { pendingLayoutChange != nil },
-                set: { isPresented in
-                    if !isPresented { pendingLayoutChange = nil }
-                }
-            )
-        ) {
+        .sheet(isPresented: $pendingLayoutChange.isPresent) {
             if let pending = pendingLayoutChange {
                 ChoiceListSheet<LayoutPropagationScope?>(
                     titleKey: "Apply Layout Change To…",
@@ -1678,31 +1582,11 @@ private struct BookmarkDetailPane: View {
     /// ジャンプ先は「今選択されているページ」でよい。ダブルクリックの1回目のクリックで、
     /// NSTableViewが既にその行を選択し終えているため。
     private func installDoubleClickMonitor() {
-        guard doubleClickMonitor == nil else { return }
-        doubleClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { event in
-            guard event.clickCount == 2,
-                  let listFrame = listAnchorBox.frameInWindow,
-                  listAnchorBox.view?.window === event.window,
-                  listFrame.contains(event.locationInWindow),
-                  let hitView = event.window?.contentView?.hitTest(event.locationInWindow)
-            else { return event }
-            var tableView: NSTableView?
-            var current: NSView? = hitView
-            while let view = current {
-                if let table = view as? NSTableView {
-                    tableView = table
-                    break
-                }
-                current = view.superview
-            }
-            guard let tableView else { return event }
-            let pointInTable = tableView.convert(event.locationInWindow, from: nil)
-            guard tableView.row(at: pointInTable) >= 0 else { return event }
+        listAnchorBox.watchRowDoubleClicks(with: doubleClickMonitor) {
             if let selectedPageKey,
                let row = displayedRows.first(where: { $0.pageKey == selectedPageKey }) {
                 openBookAndJump(toPageIndex: row.effectiveReadingIndex)
             }
-            return event
         }
     }
 
@@ -1713,25 +1597,14 @@ private struct BookmarkDetailPane: View {
     /// @StateObjectのBookLayoutEditorViewModel(=PageLoader。書庫のハンドルとサムネイル)を
     /// 抱えている。.onDisappearが呼ばれない経路で閉じられると、releaseResources()も走らず
     /// 本1冊ぶんの資源がウインドウを開き直すたびに積み上がる。二重に呼んでも害は無い
-    /// (removeMonitorはnilを見て何もせず、releaseResourcesは2回目以降何もしない)。
+    /// (モニタの remove は外した後なら何もせず、releaseResourcesは2回目以降何もしない)。
     private func observeWindowClose(_ window: NSWindow?) {
-        guard let window, closeObservedWindowBox.window !== window else { return }
-        closeObservedWindowBox.window = window
-        windowCloseTokens.removeAll()
-        windowCloseTokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                if let doubleClickMonitor {
-                    NSEvent.removeMonitor(doubleClickMonitor)
-                }
-                doubleClickMonitor = nil
-                viewModel.releaseResources()
-                // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
-                pendingOpen.cancelAll()
-                windowCloseTokens.removeAll()
-            }
-        })
+        windowCloseWatch.watch(window) {
+            doubleClickMonitor.remove()
+            viewModel.releaseResources()
+            // 閉じた編集ウインドウの「開く」は、もう頼まれていない(R7-3)。
+            pendingOpen.cancelAll()
+        }
     }
 
     /// カーソルキーの上下で、右ペインのページ選択を1つ動かす(nextSelectionIndexのコメント参照)。
@@ -1902,7 +1775,7 @@ private struct BookmarkDetailPane: View {
             //
             // 除外ページが1件でもある場合は、以前はここも一緒に無効化していた(除外ページは
             // displayedRowsで最後尾へファイル名順に回すため、rowsとのインデックス空間が
-            // 食い違うため)が、上下矢印ボタン(movePageUp/movePageDown)はpageKeyでrows自体を
+            // 食い違うため)が、上下矢印ボタン(moveSelectedPage(by:))はpageKeyでrows自体を
             // 直接操作するため除外ページがあっても問題なく動作しており、ドラッグだけ使えないのは
             // 不自然だというユーザー報告を受けて、movePages(displayedPageKeys:fromOffsets:
             // toOffset:)側でインデックス空間の変換を行うように修正し、この制限を外した。
@@ -2015,15 +1888,13 @@ private struct BookmarkDetailPane: View {
             Divider()
 
             Text("Page")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .frame(width: columnWidths.pageNumber, alignment: .trailing)
 
             ResizableColumnDivider(width: $columnWidths.pageNumber, measurementKey: "header:0")
 
             Text("Thumbnail")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .frame(width: columnWidths.thumbnail)
@@ -2031,15 +1902,13 @@ private struct BookmarkDetailPane: View {
             ResizableColumnDivider(width: $columnWidths.thumbnail, measurementKey: "header:1")
 
             Text("Layout")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .frame(width: columnWidths.layout, alignment: .leading)
 
             ResizableColumnDivider(width: $columnWidths.layout, measurementKey: "header:2")
 
             Text("Bookmark")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         // バグ修正: HStackに明示的な高さが無いと、内部のDivider()やResizableColumnDividerの
@@ -2109,21 +1978,8 @@ private struct BookmarkDetailPane: View {
     @ToolbarContentBuilder
     private var pageToolbarItems: some ToolbarContent {
         ToolbarItemGroup(placement: .principal) {
-            Button {
-                movePageUp()
-            } label: {
-                Image(systemName: "chevron.up")
-            }
-            .disabled(!canMoveSelectedPage(by: -1))
-            .help("Move Selected Page Earlier")
-
-            Button {
-                movePageDown()
-            } label: {
-                Image(systemName: "chevron.down")
-            }
-            .disabled(!canMoveSelectedPage(by: 1))
-            .help("Move Selected Page Later")
+            moveButton("chevron.up", by: -1, help: "Move Selected Page Earlier")
+            moveButton("chevron.down", by: 1, help: "Move Selected Page Later")
 
             // ページの読み込みが終わるまでの表示。
             if !viewModel.isBookReady {
@@ -2138,7 +1994,7 @@ private struct BookmarkDetailPane: View {
             // 今は「一括操作…」→読み方向→絞り込みの順)。
             Menu {
                 Button("Bulk Rename Bookmarks…") {
-                    pendingBulkRenameBookID = bookID
+                    bulkRenameTarget = BulkRenameTarget(bookID: bookID)
                 }
                 .disabled(bookmarkStore.bookmarks(forBookID: bookID).isEmpty || !viewModel.canEdit)
 
@@ -2147,21 +2003,21 @@ private struct BookmarkDetailPane: View {
                 Divider()
 
                 Button("Delete All Bookmarks…", role: .destructive) {
-                    pendingDeleteBookmarksBookID = bookID
+                    pendingDeletion = PendingBookDeletion(kind: .bookmarks, bookID: bookID)
                 }
                 .disabled(bookmarkStore.bookmarks(forBookID: bookID).isEmpty)
 
                 Button("Delete All Layout Info…", role: .destructive) {
-                    pendingDeleteLayoutBookID = bookID
+                    pendingDeletion = PendingBookDeletion(kind: .layout, bookID: bookID)
                 }
                 .disabled(!layoutStore.layoutBookIDs.contains(bookID))
 
                 // ユーザー要望: 左ペインの右クリックメニューに追加した「ブックマークおよび
-                // レイアウトを全削除」(pendingDeleteBookmarksAndLayoutBookIDのコメント参照)を、
+                // レイアウトを全削除」(PendingBookDeletion.Kind.bookmarksAndLayoutのコメント参照)を、
                 // こちらの「一括操作…」メニューにも追加してほしいとのことで追加した。
                 // 上の個別2項目(ブックマークのみ/レイアウトのみを削除)はそのまま残している。
                 Button("Delete All Bookmarks and Layouts…", role: .destructive) {
-                    pendingDeleteBookmarksAndLayoutBookID = bookID
+                    pendingDeletion = PendingBookDeletion(kind: .bookmarksAndLayout, bookID: bookID)
                 }
                 .disabled(bookmarkStore.bookmarks(forBookID: bookID).isEmpty && !layoutStore.layoutBookIDs.contains(bookID))
 
@@ -2210,28 +2066,8 @@ private struct BookmarkDetailPane: View {
             // 終わるまでは操作させない(viewModel.isBookReadyのコメント参照)。シークレットフォルダの本も(`canEdit`)。
             .disabled(!viewModel.isBookReady || !viewModel.canEdit)
 
-            // 左ペインの絞り込みと同じ見せ方(見出しは出さず、マークを選択中の値の
-            // 先頭に付ける)に揃える。ツールバーの上ではLabel項目のPickerがアイコンだけに
-            // 畳まれるため、左ペイン側と同じく.labelStyle(.titleAndIcon)を明示する。
-            // ツールチップは「ページを絞り込む」と、左ペイン側(本を絞り込む)と別の文言にして
-            // 取り違えを防ぐ。
-            Picker(selection: withoutAnimation($pageFilter)) {
-                ForEach(EditorPageFilter.allCases) { filter in
-                    Label {
-                        Text(filter.titleKey)
-                    } icon: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                    }
-                    .tag(filter)
-                }
-            } label: {
-                Text("Filter Pages")
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .labelStyle(.titleAndIcon)
-            .fixedSize()
-            .help("Filter Pages")
+            // ツールチップは「ページを絞り込む」と、左ペイン側(本を絞り込む)と別の文言にして取り違えを防ぐ。
+            ListFilterPicker(titleKey: "Filter Pages", selection: withoutAnimation($pageFilter))
         }
     }
 
@@ -2247,16 +2083,16 @@ private struct BookmarkDetailPane: View {
         return viewModel.canMovePage(withKey: selectedPageKey, by: offset)
     }
 
-    private func movePageUp() {
-        guard canMoveSelectedPage(by: -1), let selectedPageKey,
-              let index = viewModel.rows.firstIndex(where: { $0.pageKey == selectedPageKey }) else { return }
-        viewModel.movePageUp(at: index)
+    private func moveButton(_ systemImage: String, by offset: Int, help: LocalizedStringKey) -> some View {
+        Button { moveSelectedPage(by: offset) } label: { Image(systemName: systemImage) }
+            .disabled(!canMoveSelectedPage(by: offset))
+            .help(help)
     }
 
-    private func movePageDown() {
-        guard canMoveSelectedPage(by: 1), let selectedPageKey,
+    private func moveSelectedPage(by offset: Int) {
+        guard canMoveSelectedPage(by: offset), let selectedPageKey,
               let index = viewModel.rows.firstIndex(where: { $0.pageKey == selectedPageKey }) else { return }
-        viewModel.movePageDown(at: index)
+        viewModel.movePage(at: index, by: offset)
     }
 
     /// 行(ページ)ごとの「+」ボタンから、そのページへ直接ブックマークを追加する。
@@ -2268,7 +2104,7 @@ private struct BookmarkDetailPane: View {
     /// アクションであり、(1)この本を今開いていなければopenAppStateがnilになり常に無反応、
     /// (2)開いていても、クリックした行のページとビューアの現在ページが一致しない限り
     /// 別のページに追加されてしまう、という2つの不具合があった(ユーザー報告により発覚)。
-    /// bookmarkStore.addBookmark(bookID:pageIndex:name:)は本を開いているかどうかに関わらず
+    /// bookmarkStore.addBookmarkは本を開いているかどうかに関わらず
     /// 直接SwiftDataへ書き込めるため、ここではそちらを使い、指定したpageIndexへ確実に
     /// 追加する。ブックマークの命名規則(「Page N」+作成時点の表示言語)はViewerViewModel.
     /// addBookmark()と同じものをそろえる。
@@ -2278,7 +2114,7 @@ private struct BookmarkDetailPane: View {
     ///   実効順の番号を持っているため、並びが入れ替わる本では別のページの鍵が焼き付いてしまう。
     private func addBookmark(atPageIndex pageIndex: Int?, pageKey: String) {
         guard let pageIndex else { return }
-        let pagePrefix = String(localized: "Page", language: preferences.effectiveLocale)
+        let pagePrefix = preferences.effectiveLocale.text("Page")
         // ユーザー要望: ここで新規作成するブックマークにもファイルノード識別子(iノード番号)を
         // 記録したい。この本を今開いているとは限らないため、ViewerViewModel.addBookmarkのように
         // 既に読み込み済みのbook.sourceURLを使うことはできず、都度解決する
@@ -2286,140 +2122,29 @@ private struct BookmarkDetailPane: View {
         //
         // 解決はメインアクターの外で行う。セキュリティスコープ付きブックマークの解決と存在確認は、
         // 対象が未接続の外付け/ネットワークボリュームを指していると秒単位ブロックしうるため、
-        // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる
-        // (LayoutStore.resolvedURL(bookmarkData:bookID:)のコメント参照)。DBを読む部分だけを
+        // メインスレッドで行うとブックマークを1つ付けるだけで画面が固まる。DBを読む部分だけを
         // ここで済ませ、Sendableな値だけを渡す。
         let records = layoutStore.records
         let targetBookID = bookID
         Task {
-            // 手がかりは項目ごとの記録(窓口 C)。
-            let anchors = await records.anchors(for: targetBookID)
-            let bookmarkData = anchors?.bookmarkData
-            let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
-            // FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-            let fileNodeIdentifier = await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
-                guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: targetBookID, volumeUUID: volumeUUID, access: access) else {
-                    return nil
-                }
-                let scope = FileSystem.beginAccess(url)
-                defer { scope.end() }
-                return FileNodeIdentifier.current(for: url, access: access)
-            }
+            let fileNodeIdentifier = await StoredBookLocator.fileNodeIdentifier(forBookID: targetBookID, records: records)
             // 書く瞬間の判定(要求 Q38。この画面の本の判定 ―― 本のパスと解決した場所 ―― は `viewModel.recording`)。
             bookmarkStore.addBookmark(
                 bookID: targetBookID, pageIndex: pageIndex, pageKey: pageKey,
                 name: "\(pagePrefix) \(pageIndex + 1)",
-                fileNodeIdentifier: fileNodeIdentifier, recording: viewModel.recording
+                anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), recording: viewModel.recording
             )
         }
     }
 
     /// サムネイルのダブルクリックでそのページへジャンプする(4.2節)。
-    /// BookmarkStore版のopenBookAndJump(to:)と同じ「既存/新規ウインドウ/置き換え」の
-    /// 3通りの分岐を踏襲するが、対象はBookmarkではなくページ番号のため、簡略化した
-    /// 専用のジャンプ処理をここに持つ。除外ページ(effectiveReadingIndexがnil)は
+    /// 除外ページ(effectiveReadingIndexがnil)は
     /// 通常の読書フローに存在しないため、ジャンプ自体を行わない。
     private func openBookAndJump(toPageIndex pageIndex: Int?) {
         guard let pageIndex else { return }
-
-        if let existingAppState = launchCoordinator.openAppState(forBookID: bookID) {
-            // ページ番号を直接指定してジャンプする手段がperformViewerAction(ViewerActionは
-            // 相対移動のみ)経由には無いため、AppState.jumpToPageIndexという専用の橋渡しを使う
-            // (jumpToBookmarkと同じ仕組み。詳細はAppState.swiftのコメント参照)。
-            existingAppState.jumpToPageIndex?(pageIndex)
-            existingAppState.hostWindow?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            closeEditorWindow()
-            return
-        }
-
-        // 場所はブックマーク → レイアウトの順に、メインの外で期限つきで解決する(StoredBookLocator。2026-10-04 の監査 BE-12・O-12 ――
-        // 以前はレイアウトの行だけをメインで同期に解決し、ブックマークしか持たない本は左ペインのダブルクリックでは開けるのに
-        // ここでは「見つかりません」だった)。ゴミ箱の中まで追った場所は「見つからない」(O-11)。
-        let records = layoutStore.records
-        // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(R7-3。左ペインの openBook(bookID:) と同じ)。
-        let intent = AppState.beginOpenIntentForAnyWindow()
-        pendingOpen.startReplacing {
-            let outcome = await StoredBookLocator.resolve(await StoredBookLocator.material(forBookID: bookID, records: records))
-            // 待つ間に編集ウインドウを閉じた・置き換える「開く」をまた押した(PendingBookOpens。R7-3)。
-            guard !Task.isCancelled else { return }
-            guard case .found(let url) = outcome else {
-                // 期限切れは理由を出す(2026-10-06 の応答性の点検 R2-4。以前はビープだけだった)。
-                if case .timedOut = outcome {
-                    openTimedOutBookName = BookFileName.displayName(forBookID: bookID)
-                } else {
-                    openErrorBookName = BookFileName.displayName(forBookID: bookID)
-                }
-                return
-            }
-            // 開く先は新しい窓と同じ性質の手前の窓(監査 M-8 = O-2)。無ければ BookWindowOpener で新しい窓(監査 O-3。シークレット
-            // フォルダの本は窓を作る前にシークレットウインドウへ回る)。
-            let targetAppState = launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
-            if let targetAppState, !targetAppState.isStillWanted(intent) { return }
-            // ジャンプ先の候補を、開く**前**に決める(R7-4。waitAndJump のコメント)。
-            let candidates = JumpCandidates(
-                bookID: bookID, url: url, target: targetAppState, launchCoordinator: launchCoordinator)
-            FileSystem.beginAccess(url).handOff()
-            if let targetAppState {
-                targetAppState.open(url: url, intent: intent)
-            } else {
-                BookWindowOpener.open(
-                    BookOpenRequest(url), to: .newWindow, from: nil,
-                    launchCoordinator: launchCoordinator, openWindow: openWindow
-                )
-            }
-            await waitAndJump(toPageIndex: pageIndex, candidates: candidates)
-        }
-    }
-
-    /// ページのダブルクリックで開いた本の、ジャンプしてよい窓(2026-10-04 のレビューの R7-4)。
-    ///
-    /// 開いた先は性質を問わずに探す(監査 O-3: シークレットフォルダの本は開く先からシークレットウインドウへ回る)が、**開く前から
-    /// その本を出していた窓は候補にしない** ―― 以前は全窓から「その本を出している窓」を探したので、同じ本を別のシークレット
-    /// ウインドウで読んでいると、頼んだ窓で読み込みが始まった直後にそちらへ飛んで前へ出し、頼んだ窓はジャンプ無しで着地した。
-    /// 例外は、開く操作がその窓を前へ出すだけで終わる場合: 頼んだ窓と同じ性質で同じ本を出している窓(`AppState.open` の重複の
-    /// 判定)と、シークレットウインドウへ回る本のときのシークレットウインドウ(回した先の重複の判定で、出している窓が前に出る)。
-    private struct JumpCandidates {
-        let bookID: String
-        let target: AppState?
-        let shownBefore: Set<ObjectIdentifier>
-        /// 開く操作が前へ出すだけになる、出していた窓。
-        let fronted: ObjectIdentifier?
-        let routesToPrivate: Bool
-
-        @MainActor
-        init(bookID: String, url: URL, target: AppState?, launchCoordinator: LaunchCoordinator) {
-            self.bookID = bookID
-            self.target = target
-            shownBefore = Set(launchCoordinator.allOpenAppStates.filter { $0.currentBook?.id == bookID }.map(ObjectIdentifier.init))
-            let opensPrivately = target?.isPrivateWindow ?? AppPreferences.isPrivateModeDefault
-            fronted = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately).map(ObjectIdentifier.init)
-            routesToPrivate = BookWindowOpener.shouldOpenSecretBookPrivately(BookOpenRequest(url), opensPrivately: opensPrivately)
-        }
-
-        @MainActor
-        func accepts(_ appState: AppState) -> Bool {
-            guard appState.currentBook?.id == bookID, appState.jumpToPageIndex != nil else { return false }
-            let id = ObjectIdentifier(appState)
-            if appState === target || !shownBefore.contains(id) || id == fronted { return true }
-            return routesToPrivate && appState.isPrivateWindow
-        }
-    }
-
-    /// 本が開くのを待って、そのページへ飛ぶ。飛ぶ先は `candidates` が決める(R7-4)。5 秒待って開かなければ(読み込みの失敗は
-    /// その窓が知らせる)やめる。編集ウインドウを閉じた・置き換える「開く」をまた押したらやめる(呼ぶ側の PendingBookOpens の取り消し)。
-    private func waitAndJump(toPageIndex pageIndex: Int, candidates: JumpCandidates) async {
-        for _ in 0..<200 {
-            guard !Task.isCancelled else { return }
-            if let appState = launchCoordinator.allOpenAppStates.first(where: candidates.accepts) {
-                appState.jumpToPageIndex?(pageIndex)
-                appState.hostWindow?.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
-                closeEditorWindow()
-                return
-            }
-            try? await Task.sleep(nanoseconds: 25_000_000)
-        }
+        EditorBookOpening.open(
+            bookID: bookID, atPageIndex: pageIndex, records: layoutStore.records, pending: pendingOpen, failure: $openFailure,
+            launchCoordinator: launchCoordinator, openWindow: openWindow, closeEditor: closeEditorWindow)
     }
 
     private func closeEditorWindow() {
@@ -2476,36 +2201,12 @@ private struct PageLayoutStateMenuButton: View {
     }
 
     private func showMenu() {
-        // NSMenuItem.targetは強参照ではないため、メニューが出ている間ハンドラを生かしておく
-        // 必要がある。popUp(positioning:at:in:)はメニューが閉じるまで戻らない(モーダル)ので、
-        // このローカル変数の寿命でちょうど足りる。
-        let handler = PageLayoutMenuHandler(onChange: onChange)
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-
-        let noLayoutItem = NSMenuItem(
-            title: String(localized: "No Layout", language: locale),
-            action: #selector(PageLayoutMenuHandler.selectState(_:)),
-            keyEquivalent: ""
-        )
-        noLayoutItem.target = handler
-        // representedObjectがnil = 「レイアウトなし」(PageLayoutStateにはこの状態を表す
-        // ケースが無い。PageLayoutState.swiftのコメント参照)。
-        noLayoutItem.representedObject = nil
-        noLayoutItem.state = currentState == nil ? .on : .off
-        menu.addItem(noLayoutItem)
-
-        for state in PageLayoutState.allCases {
-            let item = NSMenuItem(
-                title: state.title(locale: locale),
-                action: #selector(PageLayoutMenuHandler.selectState(_:)),
-                keyEquivalent: ""
-            )
-            item.target = handler
-            item.representedObject = state.rawValue
-            item.state = state == currentState ? .on : .off
-            menu.addItem(item)
-        }
+        // nil = 「レイアウトなし」(PageLayoutStateにはこの状態を表すケースが無い。PageLayoutState.swiftのコメント参照)。
+        let menu = NSMenu(nodes: ([nil] + PageLayoutState.allCases).map { state in
+            .toggle(title: state?.title(locale: locale) ?? locale.text("No Layout"), state: state == currentState ? .on : .off) {
+                onChange(state)
+            }
+        })
 
         // 表示位置はクリックしたイベントの位置から決める。
         //
@@ -2525,22 +2226,6 @@ private struct PageLayoutStateMenuButton: View {
             // (in: nilのときatはスクリーン座標)。
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
-    }
-}
-
-/// NSMenuItemのaction(セレクタ)を、SwiftUI側のクロージャへ橋渡しするだけの受け皿。
-/// NSMenuItemはブロックを直接受け取れないため、target/action用のNSObjectが必要になる。
-@MainActor
-private final class PageLayoutMenuHandler: NSObject {
-    private let onChange: (PageLayoutState?) -> Void
-
-    init(onChange: @escaping (PageLayoutState?) -> Void) {
-        self.onChange = onChange
-    }
-
-    @objc func selectState(_ sender: NSMenuItem) {
-        let rawValue = sender.representedObject as? String
-        onChange(rawValue.flatMap(PageLayoutState.init(rawValue:)))
     }
 }
 
@@ -2578,18 +2263,8 @@ private struct PageRowView: View {
     var onRetainedImage: (CGImage) -> Void = { _ in }
 
     @State private var thumbnail: CGImage?
-    /// カーソルが小さいサムネイルの上にあるかどうか。拡大プレビュー用のpopoverの表示制御に使う
-    /// (thumbnailPreviewContent参照)。
-    @State private var isHoveringThumbnail = false
-    /// 拡大プレビュー用のフル解像度画像。一度読み込めば、同じ行を何度ホバーしても読み込み直さない
-    /// よう@Stateにキャッシュしておく(素早くホバーを出し入れしたときのちらつき防止)。
-    @State private var previewImage: CGImage?
-    /// previewImageをデコードしたときの解像度。設定が変わっていれば読み直すための控え
-    /// (ThumbnailGridView.ThumbnailCell.loadPreviewImageIfNeeded参照)。
-    @State private var previewPixelSize: CGFloat = 0
-    /// ホバー開始から実際にpopoverを出すまでの遅延用タスク(bodyの.onHoverのコメント参照)。
-    @State private var hoverPreviewTask: Task<Void, Never>?
-    /// ホバー開始から実際にpopoverを出すまでの遅延(ナノ秒)。
+    /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
+    @State private var preview = PagePreviewImage()
     /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
     /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
     /// 分からなくなるため。ユーザー指示)。
@@ -2693,21 +2368,10 @@ private struct PageRowView: View {
                 .offset(x: columnDividerCorrections[0] ?? 0)
 
             // サムネイル列。
-            ZStack {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.secondary.opacity(0.12))
-                if let thumbnail {
-                    Image(decorative: thumbnail, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
+            PageThumbnailImage(image: thumbnail, base: .secondary.opacity(0.12))
             .frame(width: columnWidths.thumbnail, height: columnWidths.thumbnailHeight)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .help(row.fullPath)
+            .help(row.location.fullPath)
             // ユーザー報告(ラグの原因調査): 以前はここに専用の.onTapGesture(count: 2){ onJump() }を
             // 付けていたが、行全体(selectableContent末尾の.simultaneousGesture)が同じクリックを
             // 既に検知してonJump()を呼ぶため、実質的に不要な重複だった。この位置にクリック回数2の
@@ -2724,33 +2388,10 @@ private struct PageRowView: View {
                     onRetainedImage(thumbnail)
                 }
             }
-            // カーソルをホバーしている間、大きなプレビューとファイル名を表示する(ユーザー要望)。
-            // 一覧に常時並ぶ小さいサムネイル(44x60、進捗バー用の軽量な解像度)だけでは
-            // ファイル名も読みづらく、絵柄の確認もしづらいための補助。
-            //
-            // ホバーした瞬間に即座にpopoverを出さず、一定時間(hoverPreviewDelayNanoseconds)
-            // ホバーし続けた場合にだけ表示するようにしている。ドラッグ&ドロップ並べ替え
-            // (List.onMove)の掴み始めの位置がこのサムネイル・ドラッグハンドル付近になりやすく、
-            // 即座にホバー判定・popover表示が走ると、ドラッグでの並べ替え操作が意図せず妨げられる
-            // (ユーザー報告)ため。ドラッグ操作では指を置いてすぐ動かすため、この遅延の間に
-            // カーソルが離れてタスクがキャンセルされ、popoverは表示されない。意図的に静止して
-            // 見るホバープレビューの用途では、この程度の遅延は体感上問題にならない。
-            .onHover { hovering in
-                hoverPreviewTask?.cancel()
-                if hovering {
-                    hoverPreviewTask = Task {
-                        try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                        guard !Task.isCancelled else { return }
-                        isHoveringThumbnail = true
-                    }
-                } else {
-                    hoverPreviewTask = nil
-                    isHoveringThumbnail = false
-                }
-            }
-            .popover(isPresented: $isHoveringThumbnail, arrowEdge: .trailing) {
-                thumbnailPreviewContent
-            }
+            // 小さいサムネイル(44x60、進捗バー用の軽量な解像度)だけではファイル名も絵柄も確かめづらいための補助。出すまでの遅延は、
+            // 並べ替えのドラッグ(List.onMove)の掴み始めを吹き出しが妨げないためでもある(ユーザー報告。DelayedHover)。
+            .pageHoverPreview($preview, location: row.location,
+                              onRetained: onRetainedImage) { _ in await viewModel.previewImage(rawIndex: row.rawIndex) }
 
             ColumnDividerLine(measurementKey: "row:1")
                 .offset(x: columnDividerCorrections[1] ?? 0)
@@ -2829,11 +2470,7 @@ private struct PageRowView: View {
                                 } else {
                                     lastBookmarkNameTapDate = now
                                     renameTask?.cancel()
-                                    renameTask = Task {
-                                        try? await Task.sleep(
-                                            nanoseconds: UInt64(NSEvent.doubleClickInterval * 1_000_000_000)
-                                        )
-                                        guard !Task.isCancelled else { return }
+                                    renameTask = Task.after(.seconds(NSEvent.doubleClickInterval)) {
                                         onRenameBookmark(bookmark)
                                     }
                                 }
@@ -2871,8 +2508,7 @@ private struct PageRowView: View {
             } else {
                 // 除外ページ(通常の読書フローに存在しないため、ブックマークは追加できない)。
                 Text("Excluded (Hidden)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -2897,64 +2533,6 @@ private struct PageRowView: View {
         //   自前のNSEvent.doubleClickInterval比較(ユーザー報告)
         // どちらもセル内にジェスチャーが在ることに起因していた問題であり、ネイティブ選択では
         // ハイライトがマウスダウンで確定し、並べ替えドラッグとも競合しない。
-    }
-
-    /// サムネイルをホバーしたときのpopoverの中身。フル解像度画像(previewImage)とファイル名を
-    /// 縦に並べる。popoverが実際に画面へ表示されるたびに.taskが実行される(SwiftUIのpopoverは
-    /// 表示のたびにコンテンツビューを作り直すため)ので、まだ読み込んでいなければそこで
-    /// 読み込む。previewImageは@Stateとして親(PageRowView)側に持たせているため、閉じて
-    /// 再度ホバーしても読み込み直さない。
-    private var thumbnailPreviewContent: some View {
-        VStack(spacing: 8) {
-            Group {
-                if let previewImage {
-                    Image(decorative: previewImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                }
-            }
-            // ユーザー要望により、以前(280x280)よりひとまわり…もうふたまわりほど大きくした。
-            .frame(
-                width: preferences.thumbnailHoverPreviewSideLength,
-                height: preferences.thumbnailHoverPreviewSideLength
-            )
-
-            VStack(spacing: 2) {
-                // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけでは
-                // どの章のページか分からない(章ごとに001.jpgから振り直されている本では
-                // 同じ名前が一覧に何度も並ぶ)。本の直下からの相対パスを、ファイル名より
-                // 一段弱い見た目で上に添える(ユーザー要望)。直下の画像ではnil。
-                if let folderPath = row.folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Text(row.displayName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: preferences.thumbnailHoverPreviewSideLength)
-            // 2 行に収まらない名前の全体(サムネイルと同じ。2026-10-12)。
-            .help(row.fullPath)
-        }
-        .padding(12)
-        .task {
-            // 解像度が設定と違えば読み直す(ThumbnailGridView.ThumbnailCell.
-            // loadPreviewImageIfNeededと同じ理由)。
-            let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-            guard previewImage == nil || previewPixelSize != pixelSize else { return }
-            guard let loaded = await viewModel.previewImage(rawIndex: row.rawIndex), !Task.isCancelled
-            else { return }
-            previewImage = loaded
-            previewPixelSize = pixelSize
-            onRetainedImage(loaded)
-        }
     }
 }
 

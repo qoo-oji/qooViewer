@@ -13,7 +13,7 @@ import SwiftData
 /// ものとして扱う(ツールバーのファイル名表示は、タイトルのみ登録なら「タイトル」、
 /// 著者も登録済みなら「[著者] タイトル」を表示する。ViewerViewModel.displayTitle参照)。
 ///
-/// `BookReadingState`と異なり`LibraryDataPruner`による自動削除の対象外とし、無制限に保持する
+/// `BookReadingState`と異なり`ReadingStates.prune`による自動削除の対象外とし、無制限に保持する
 /// (Bookmark/BookLayoutSettingsと同じ扱い。設計コンセプト10.3節「手間をかけて登録した情報が
 /// アプリの都合で勝手に消えることを避ける」という方針に従う)。
 ///
@@ -131,14 +131,6 @@ nonisolated final class BookMetadata {
         self.updatedAt = now
     }
 
-    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
-    var legacyFileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
-
     // 計算した欄(著者の並び・値の形・巻数の数と書き出し)と静的な関数は、値の型 `BookMetadataRow` へ移した(2026-12-14、DB 操作の
     // 共通部品化の段 4。機能は値の型と行の窓口 `Records` だけを使う)。
 }
@@ -171,21 +163,6 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
 
     /// `moreValues` の鍵になる欄(qooMeta の `Field` の rawValue。著者は `authors` の並びそのもの)。
     static let moreValueKeys = ["source", "info"]
-
-    init(title: String = "", authors: [String] = [], genre: String = "", event: String = "", source: String = "",
-         info: String = "", series: String = "", volume: String = "", volumeSort: Double? = nil,
-         moreValues: [String: [String]] = [:]) {
-        self.title = title
-        self.authors = authors
-        self.genre = genre
-        self.event = event
-        self.source = source
-        self.info = info
-        self.series = series
-        self.volume = volume
-        self.volumeSort = volumeSort
-        self.moreValues = moreValues
-    }
 
     /// 先頭の著者(1 人だけを書く所 ―― 表示・PDF の Author の既定・古い保存データ)。
     var author: String { authors.first ?? "" }
@@ -241,20 +218,6 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
         case title, authors, genre, event, source, info, series, volume, volumeSort, moreValues
     }
 
-    init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "",
-                  authors: try c.decodeIfPresent([String].self, forKey: .authors) ?? [],
-                  genre: try c.decodeIfPresent(String.self, forKey: .genre) ?? "",
-                  event: try c.decodeIfPresent(String.self, forKey: .event) ?? "",
-                  source: try c.decodeIfPresent(String.self, forKey: .source) ?? "",
-                  info: try c.decodeIfPresent(String.self, forKey: .info) ?? "",
-                  series: try c.decodeIfPresent(String.self, forKey: .series) ?? "",
-                  volume: try c.decodeIfPresent(String.self, forKey: .volume) ?? "",
-                  volumeSort: try c.decodeIfPresent(Double.self, forKey: .volumeSort),
-                  moreValues: try c.decodeIfPresent([String: [String]].self, forKey: .moreValues) ?? [:])
-    }
-
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(title, forKey: .title)
@@ -270,6 +233,22 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
     }
 }
 
+nonisolated extension BookMetadataValues {
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "",
+                  authors: try c.decodeIfPresent([String].self, forKey: .authors) ?? [],
+                  genre: try c.decodeIfPresent(String.self, forKey: .genre) ?? "",
+                  event: try c.decodeIfPresent(String.self, forKey: .event) ?? "",
+                  source: try c.decodeIfPresent(String.self, forKey: .source) ?? "",
+                  info: try c.decodeIfPresent(String.self, forKey: .info) ?? "",
+                  series: try c.decodeIfPresent(String.self, forKey: .series) ?? "",
+                  volume: try c.decodeIfPresent(String.self, forKey: .volume) ?? "",
+                  volumeSort: try c.decodeIfPresent(Double.self, forKey: .volumeSort),
+                  moreValues: try c.decodeIfPresent([String: [String]].self, forKey: .moreValues) ?? [:])
+    }
+}
+
 /// `BookMetadata.extraValuesData` の中身(2 つ目からの値)。
 nonisolated struct BookMetadataExtraValues: Hashable, Sendable, Codable {
     var moreValues: [String: [String]] = [:]
@@ -277,14 +256,13 @@ nonisolated struct BookMetadataExtraValues: Hashable, Sendable, Codable {
     var isEmpty: Bool { moreValues.isEmpty }
 }
 
-/// 書誌メタデータの追加・変更・削除が、変更した側(BookMetadataStore、または今開いている
-/// ViewerViewModel)以外にも通知されるようにするための共通の通知名。
+/// 書誌メタデータの追加・変更・削除が、変更した側(BookMetadataStore)
+/// 以外にも通知されるようにするための共通の通知名。
 /// Notification.Name.bookmarksDidChange / .layoutDataDidChangeと同じ考え方・同じ理由
 /// (「メタデータの編集」ウインドウ・EPUB/PDF出力ウインドウ・今開いている本のビューアが、
 /// 同じSwiftDataのモデルを同時に参照しうるため)。
 ///
-/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる。全件リセットの場合は
-/// userInfoを付けずに投げる。
+/// 中身は`SavedDataChange`。出すのはBookMetadataStoreだけ。
 extension Notification.Name {
     static let bookMetadataDidChange = Notification.Name("qooViewer.bookMetadataDidChange")
     /// ロックしていない行を新しいパスへ付け替えた(移動・名前の変更への追従)。その行の値は古いファイル名の読みなので、
@@ -292,9 +270,9 @@ extension Notification.Name {
     static let bookMetadataUnlockedRowsRelocated = Notification.Name("qooViewer.bookMetadataUnlockedRowsRelocated")
 }
 
-extension BookMetadata: HoldsLegacyAnchors {
+extension BookMetadata: nonisolated HoldsFileNode, HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
-        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: updatedAt)
     }
 }

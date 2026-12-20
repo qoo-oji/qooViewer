@@ -51,14 +51,14 @@ struct CbzExportTests {
     }
 
     /// 連番リネームを切ると元の名前が残るぶん、**書き出した順は読み手には伝わらない**
-    /// (既定を ON にしている理由。CbzExportOptions のコメント)。この性質自体を固定しておく。
+    /// (既定を ON にしている理由。BookExportOptions のコメント)。この性質自体を固定しておく。
     @Test("連番リネームを切ると元の名前が残り、開き直すと名前順に戻る")
     func originalNamesLoseTheReorder() async throws {
         let source = try await ExportSource.folder(pages: 3, label: "cbz-names")
         let destination = source.destination("names.cbz")
         try await CbzExporter.export(
             ExportInputs.cbz(source, pageOrderOverride: source.pageKeys.reversed()),
-            options: CbzExportOptions(
+            options: BookExportOptions(
                 renumberImagesSequentially: false, includeExcludedPages: false, writesVolumeElement: false
             ),
             to: .anyPlace(destination)
@@ -75,7 +75,7 @@ struct CbzExportTests {
         let destination = source.destination("excluded.cbz")
         try await CbzExporter.export(
             ExportInputs.cbz(source, pageOverrides: [source.key(2): .excluded]),
-            options: CbzExportOptions(
+            options: BookExportOptions(
                 renumberImagesSequentially: true, includeExcludedPages: true, writesVolumeElement: false
             ),
             to: .anyPlace(destination)
@@ -88,7 +88,7 @@ struct CbzExportTests {
         let source = try await ExportSource.folder(pages: 2, label: "cbz-empty")
         let destination = source.destination("empty.cbz")
         let overrides = Dictionary(uniqueKeysWithValues: source.pageKeys.map { ($0, PageLayoutState.excluded) })
-        await #expect(throws: CbzExportError.self) {
+        await #expect(throws: BookExportError.self) {
             try await CbzExporter.export(
                 ExportInputs.cbz(source, pageOverrides: overrides),
                 options: ExportInputs.cbzOptions, to: .anyPlace(destination)
@@ -159,7 +159,7 @@ struct CbzExportTests {
                 pageOrderOverride: source.pageKeys.reversed(),
                 bookmarks: [ExportBookmark(pageKey: source.key(3), name: "最初のページ")]
             ),
-            options: CbzExportOptions(
+            options: BookExportOptions(
                 renumberImagesSequentially: false, includeExcludedPages: false, writesVolumeElement: false
             ),
             to: .anyPlace(destination)
@@ -176,7 +176,7 @@ struct CbzExportTests {
     @Test("Volume を書く指定のときだけ、整数の巻数が Volume にも入る")
     func volumeElement() async throws {
         let source = try await ExportSource.folder(pages: 2, label: "cbz-volume")
-        let options = CbzExportOptions(
+        let options = BookExportOptions(
             renumberImagesSequentially: true, includeExcludedPages: false, writesVolumeElement: true
         )
         let numeric = source.destination("volume.cbz")
@@ -232,7 +232,7 @@ struct CbzExportTests {
         let destination = source.destination("nfc.cbz")
         try await CbzExporter.export(
             ExportInputs.cbz(source, title: "\u{304B}\u{3099}", series: "\u{304B}\u{3099}"),
-            options: CbzExportOptions(
+            options: BookExportOptions(
                 renumberImagesSequentially: false, includeExcludedPages: false, writesVolumeElement: false
             ),
             to: .anyPlace(destination)

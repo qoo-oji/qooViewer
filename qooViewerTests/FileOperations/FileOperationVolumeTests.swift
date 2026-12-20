@@ -316,7 +316,7 @@ struct FileOperationVolumeTests {
     func freshLocalVolumeHasATrash() async throws {
         guard let volume = DisposableVolume.make(.fat32, "fresh-trash") else { return }
         let url = volume.url
-        let hasTrash = await FileSystem.run { _ in TrashAvailability.hasTrash(for: url) }
+        let hasTrash = await FileSystem.run { access in TrashAvailability.hasTrash(for: url, access: access) }
         #expect(hasTrash)
     }
 }

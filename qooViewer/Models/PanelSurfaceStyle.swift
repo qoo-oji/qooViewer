@@ -44,24 +44,9 @@ enum PanelSurface: String, CaseIterable, Identifiable, Hashable {
     /// (「まとめて設定したい」という要望の趣旨にも沿う)。
     case overlays
 
-    var id: String { rawValue }
-
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .pageList: "Page List Panel"
-        case .toolbar: "Toolbar"
-        case .progressBar: "Progress Bar"
-        case .sidePanel: "Side Panel"
-        case .welcome: "Home"
-        case .overlays: "Other Panels"
-        }
-    }
-
-    /// `titleKey`と同じ名前を、ウインドウのタイトル用に`String`として引くためのもの。
-    /// 環境設定「外観」で面ごとの子ページを開いたときのタイトルに使う(PanelSurfaceSettingsView参照)。
+    /// 名前。環境設定「外観」の行と、面ごとの子ページのタイトルに使う(PanelSurfaceSettingsView参照)。
     /// `.navigationTitle(Text(key))`だとOSの言語で解決されて環境設定「表示言語」に従わないため、
     /// `SettingsPane.titleValue`と同じく`String.LocalizationValue`で持って`title(language:)`で引く。
-    /// 文字列は`titleKey`と同じ綴りを保つこと(翻訳を共有している)。
     var titleValue: String.LocalizationValue {
         switch self {
         case .pageList: "Page List Panel"
@@ -75,7 +60,7 @@ enum PanelSurface: String, CaseIterable, Identifiable, Hashable {
 
     /// 面の名前を、環境設定「表示言語」(View の `@Environment(\.locale)`)で引いたもの。
     func title(language locale: Locale) -> String {
-        String(localized: titleValue, language: locale)
+        locale.text(titleValue)
     }
 
     /// この面の既定値。**すべて「これまでの見た目と1ピクセルも変わらない」値**にしてある

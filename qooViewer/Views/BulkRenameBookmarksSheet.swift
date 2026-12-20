@@ -16,8 +16,6 @@ enum LastBookmarkTreatment: String, CaseIterable, Identifiable {
     case colophon
     case bonus
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .normal: return "Normal Bookmark"
@@ -27,7 +25,7 @@ enum LastBookmarkTreatment: String, CaseIterable, Identifiable {
         }
     }
 
-    /// String(localized:language:)で使う、実際にリネームする際の固定名。
+    /// Locale.text(_:)で使う、実際にリネームする際の固定名。
     /// .normalの場合は固定名を持たない(連番リネームの対象に含める)。
     var fixedNameKey: String.LocalizationValue? {
         switch self {
@@ -120,9 +118,7 @@ struct BulkRenameBookmarksSheet: View {
         guard let cached = await diskCaches.pageLists.pageList(forBookID: bookID),
               !cached.pages.isEmpty else { return nil }
         let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-        let excludedKeys = Set(
-            layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-        )
+        let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
         // キャッシュのEntryはpageOrderSourceを持たないため、bookID(パス)の拡張子から判定する
         // (BookExportViewModel.resolveDefaultCoverNameと同じ)。
         let pageOrderSource: PageOrderSource =
@@ -137,20 +133,11 @@ struct BulkRenameBookmarksSheet: View {
     /// ボタンとして置く必要がある。並び(キャンセル→既定ボタン)とショートカットの割り当ては、
     /// このアプリの他のダイアログと揃えてある。
     private var bottomBar: some View {
-        HStack {
-            Spacer()
-
-            Button("Cancel") {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-
-            Button("Apply") {
-                applyRenaming(bookID: currentBookID, bookmarks: sortedBookmarks)
-                dismiss()
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(sortedBookmarks.isEmpty && !assignFixedCover)
+        SheetButtons(confirm: "Apply", isDisabled: sortedBookmarks.isEmpty && !assignFixedCover) {
+            dismiss()
+        } onConfirm: {
+            applyRenaming(bookID: currentBookID, bookmarks: sortedBookmarks)
+            dismiss()
         }
         .padding()
     }
@@ -349,8 +336,7 @@ struct BulkRenameBookmarksSheet: View {
     private func prefixSuffixEditorPopover(title: LocalizedStringKey, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
             TextField("", text: text)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 160)
@@ -405,16 +391,16 @@ struct BulkRenameBookmarksSheet: View {
 
     /// 画面で選んだ設定を、表示言語で解決済みの文字列にして渡す。
     ///
-    /// 「表紙」の翻訳キーは、EPUB 出力ウインドウの列見出し(EpubExportWindow.swift)の "Cover" とは
+    /// 「表紙」の翻訳キーは、書き出しウインドウの列見出し(ExportWindowContent.swift)の "Cover" とは
     /// **意図的に別のキー**にしてある。あちらは列見出しの訳語(カバー画像)でよいが、ここで
     /// 割り当てるのはブックマークの名前そのもの(ユーザー要望:「表紙」)なので、共用すると
     /// 列見出しの訳語まで意図せず変わってしまう。
     private var renameOptions: BulkBookmarkRenaming.Options {
         BulkBookmarkRenaming.Options(
             assignsFixedCover: assignFixedCover,
-            coverName: String(localized: "Cover Bookmark Name", language: preferences.effectiveLocale),
+            coverName: preferences.effectiveLocale.text("Cover Bookmark Name"),
             lastBookmarkFixedName: lastBookmarkTreatment.fixedNameKey.map {
-                String(localized: $0, language: preferences.effectiveLocale)
+                preferences.effectiveLocale.text($0)
             },
             startNumber: startNumber,
             prefix: prefix,
@@ -438,7 +424,7 @@ struct BulkRenameBookmarksSheet: View {
         let store = bookmarkStore
 
         // 先頭ページにブックマークが無い場合は自動で追加する(5節)。本を今開いているかどうかに
-        // 関わらず動作させる必要があるため、BookmarkStore.addBookmark(bookID:pageIndex:name:)を
+        // 関わらず動作させる必要があるため、BookmarkStore.addBookmarkを
         // 直接呼ぶ(ViewerViewModel.addBookmarkは今開いている本にしか使えないため)。
         // 名前の決定そのものは、この後の共通の規則(BulkBookmarkRenaming)に任せる。
         guard assignFixedCover, !bookmarks.contains(where: isOnCoverPage) else {
@@ -455,19 +441,8 @@ struct BulkRenameBookmarksSheet: View {
         let records = layoutStore.records
         let follower = BookIDFollower(bookID)
         Task {
-            // 手がかりは項目ごとの記録(窓口 C)。
-            let anchors = await records.anchors(for: bookID)
-            let bookmarkData = anchors?.bookmarkData
-            let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             let lookup = try? await FileSystem.withDeadline(StoredBookLocator.limit) {
-                await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
-                    guard let url = LayoutStore.resolvedURL(bookmarkData: bookmarkData, bookID: bookID, volumeUUID: volumeUUID, access: access) else {
-                        return nil
-                    }
-                    let scope = FileSystem.beginAccess(url)
-                    defer { scope.end() }
-                    return FileNodeIdentifier.current(for: url, access: access)
-                }
+                await StoredBookLocator.fileNodeIdentifier(forBookID: bookID, records: records)
             }
             let target = follower.current
             // 移っていたら、古い場所で求めた識別子は使わない(別のボリュームへ写して消した本では消えたファイルのもの)。
@@ -480,7 +455,7 @@ struct BulkRenameBookmarksSheet: View {
             store.addBookmark(
                 bookID: target, pageIndex: 0, pageKey: targetCoverKey,
                 name: options.coverName,
-                fileNodeIdentifier: fileNodeIdentifier,
+                anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier),
                 recording: Recording.of(bookID: target, leavesNoRecord: false)
             )
             let sorted = store.bookmarks(forBookID: target).sorted { $0.pageIndex < $1.pageIndex }

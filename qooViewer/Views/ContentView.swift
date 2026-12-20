@@ -44,7 +44,7 @@ struct ContentView: View {
     /// ファイルブラウザで開くため(改善要望7 段階3。WindowContentRequestのコメント参照)。
     var initialRequest: WindowContentRequest?
     /// このウインドウの WindowGroup の値(book / private / normal。"main" は nil)。**表示中の本に合わせて書き換える**
-    /// (`WindowValueSync`)。`openWindow(id:value:)` は同じ値のウインドウがあれば新しく作らずにそれを前へ出すので、値が作ったときの
+    /// (`applyShownBookObservers`)。`openWindow(id:value:)` は同じ値のウインドウがあれば新しく作らずにそれを前へ出すので、値が作ったときの
     /// 本のままだと、別の本へ移ったウインドウが「その本の窓」として前に出るだけで、本は開かない(2026-10-03、実機で判明:
     /// シークレットフォルダの本を「入れ替え」で開いた後に、入れ替えられた本を新しいシークレットウインドウで開けなかった。
     /// 次の本・前の本で移った窓でも同じことが起きていた)。
@@ -52,10 +52,10 @@ struct ContentView: View {
     /// 本を開くために作った窓か(作ったときの値。`initialRequest` は windowValue を揃えるたびに変わるので、こちらで覚える)。
     @State private var wasCreatedForBook: Bool
 
-    /// WindowGroup の値を揃えるための、いまの状態(WindowValueSync)。
+    /// WindowGroup の値を揃えるための、いまの状態(applyShownBookObservers)。
     private var windowValueState: WindowValueState {
         if appState.currentBook != nil, let request = appState.lastOpenedBook?.request { return .shown(request) }
-        return appState.loadingProgress != nil ? .loading : .home
+        return appState.opening.loadingProgress != nil ? .loading : .home
     }
     /// このウインドウがシークレットウインドウかどうか(何を記録しないかの定義は
     /// `AppState.isPrivateWindow`のコメント参照)。
@@ -102,20 +102,6 @@ struct ContentView: View {
     /// `bookContentsBrowser`(と作っている最中の`bookContentsBrowserTask`)がどの本のものか。下段が見えていない間は作らないので、
     /// 見えたときに「この本のぶんをもう作ったか」を確かめるのに使う(PDF・EPUB は作っても nil なので、nil かどうかでは分からない)。
     @State private var bookContentsBrowserBookID: String?
-    /// サイドパネル側のホバー検知用ローカルモニタ。ViewerView.makeScrollMonitorとは
-    /// 完全に独立した、X座標の帯だけを見る単純なもの。
-    @State private var sidePanelHoverMonitor: Any?
-    /// カーソルがウインドウの外へ出たことを検知するためのグローバルモニタ(他のアプリ宛ての
-    /// マウス移動を監視する)。自動表示中のもの(サイドパネル/ツールバー/プログレスバー)が
-    /// 1つでもある間だけ取り付ける(updateOutsideWindowMonitor参照)。
-    @State private var outsideWindowMonitor: Any?
-    /// このアプリのメニューが今開かれているかどうか(installMenuTrackingObserversIfNeeded参照)。
-    /// 開いている間は、ホバー表示中のサイドパネルを閉じない。
-    @State private var isMenuTracking = false
-    /// 端の帯に入ってから、環境設定の「表示までの時間」(サイドパネルぶん)が経つのを待って
-    /// いるタスク。待っている間に帯から出たらキャンセルする(scheduleSidePanelReveal参照)。
-    /// 遅延が0(既定)のときは使わず、その場で表示する。
-    @State private var sidePanelRevealTask: Task<Void, Never>?
 
     // MARK: - サイドパネルの行の右クリックからのリネーム・削除(ユーザー要望)
 
@@ -132,8 +118,6 @@ struct ContentView: View {
     private var isSidePanelEditingDialogPresented: Bool {
         renamingBookmark != nil
     }
-    /// 上記を検知するためのNSMenu.didBeginTracking/didEndTrackingの購読。
-    @State private var menuTrackingObservers: [NSObjectProtocol] = []
     /// サイドパネルが出現する、ウインドウ端(左右どちらに置いているかによる)からの反応領域の幅。
     private static let sidePanelRevealBandWidth: CGFloat = 20
     /// 「サイドパネルを隠す」ON時、表示中のパネルが閉じるまでの、パネルのビューア側の端
@@ -245,7 +229,7 @@ struct ContentView: View {
         base: String, book: MangaBook?, isPrivateWindow: Bool, preferences: AppPreferences
     ) -> String {
         let titled = book?.isStackNestReference == true
-            ? String(localized: "(StackNest) \(base)", language: preferences.effectiveLocale)
+            ? preferences.effectiveLocale.text("(StackNest) \(base)")
             : base
         guard isPrivateWindow || book?.isInSecretFolder == true else { return titled }
         return preferences.privateWindowTitle(for: titled)
@@ -268,7 +252,7 @@ struct ContentView: View {
             mode: welcomeLibrary.mode,
             folderName: WindowTitle.locationName(
                 fileBrowser.location,
-                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale)
+                computerTitle: preferences.effectiveLocale.text("Computer")
             ),
             // 既定のライブラリは DB の文字列でなく表示言語の名前(チップ・ホームメニューと同じ `displayName(language:)`。
             // 2026-10-04 の監査 M-5 = H-10 ―― `name` を直に読んでいて、既定名を作ったときの言語のまま題に出ていた)。
@@ -310,13 +294,13 @@ struct ContentView: View {
             // こちらはあえてHStackに組み込まず画像の上に浮かべる(表示・非表示のたびに
             // 画像のサイズが変わってちらつくのを避けるため)。preferences.sidePanelFeatureEnabled
             // がOFF(環境設定「一般」タブ)のときは、サイドパネル機能自体を丸ごと無効化する。
-            if preferences.sidePanelFeatureEnabled && appState.hideSidePanel && appState.isSidePanelRevealed
+            if preferences.sidePanelFeatureEnabled && appState.hideSidePanel && appState.edgeReveal.isShown(.sidePanel)
                 && !isSidePanelSuppressedForWelcome {
                 sidePanelView(dismissesOnAction: true, isDocked: false)
                     // 浮かせている間の位置をViewerViewへ知らせる。ページ一覧パネルを閉じる
                     // クリックの判定から、このパネルへのクリックを除くために要る
                     // (AppState.sidePanelScreenFrameのコメント参照)。
-                    .background(PanelScreenFrameAccessor { appState.sidePanelScreenFrame = $0 })
+                    .background(ViewFrameReporter(in: .screen) { appState.sidePanelScreenFrame = $0 })
                     .transition(.move(edge: panelPosition.edge))
             }
         }
@@ -390,18 +374,17 @@ struct ContentView: View {
             // 次のマウス移動で「パネルより内側にいる」と判定されて即座に閉じることになり、
             // ちらついて見えるため。常時表示中は表示位置が入れ替わるだけで、この値は使われない。
             .onChange(of: preferences.sidePanelPosition) { _, _ in
-                appState.isSidePanelRevealed = false
+                appState.edgeReveal.hide(.sidePanel)
             }
             // サイドパネル機能そのものをOFFにしたときも同じ。浮いていたパネルは消えるが、
-            // isSidePanelRevealedが立ったまま残ると、ツールバー/プログレスバーの自動表示が
+            // EdgeReveal で出たことになったまま残ると、ツールバー/プログレスバーの自動表示が
             // 「サイドパネルが主導権を握っている」と見なされてカーソルがウインドウの外へ出るまで
             // 効かず、機能を再びONにした瞬間に端へ近づけてもいないのにパネルが浮く(監査で指摘。
             // 環境設定ウインドウがこのウインドウに重なっていると、カーソルが枠の外へ出ないため
             // 自動で閉じる経路も通らない)。「サイドパネルを隠す」をOFFにした場合の同じ後始末は
             // AppState.hideSidePanelのdidSetが持つ。
             .onChange(of: preferences.sidePanelFeatureEnabled) { _, _ in
-                cancelPendingSidePanelReveal()
-                appState.isSidePanelRevealed = false
+                appState.edgeReveal.hide(.sidePanel)
             }
             // 環境設定「ライブラリを有効にする」をこのウインドウのホームへ写す(WelcomeLibraryState.isLibraryFeatureEnabled)。OFFにしたら
             // 本棚の出しかけのシート・編集モードも畳む。テストホストのウインドウは設定に関わらず本棚のまま
@@ -429,8 +412,7 @@ struct ContentView: View {
             // ONにした)、ホバーで浮いていたパネルを下ろす(isSidePanelSuppressedForWelcome参照。本を閉じたときの後始末と同じ理由)。
             .onChange(of: welcomeLibrary.mode) { _, _ in
                 if isSidePanelSuppressedForWelcome {
-                    cancelPendingSidePanelReveal()
-                    appState.isSidePanelRevealed = false
+                    appState.edgeReveal.hide(.sidePanel)
                 }
             }
             // 「同じフォルダのファイルを開く」の一覧を、並び順に関わる設定が変わったその場で
@@ -625,19 +607,41 @@ struct ContentView: View {
 
     /// ウインドウの本体。**4 つの式に分けてある**(2026-10-04): 監査の修正で modifier が増えた後、この 1 本の連鎖が手元の
     /// Xcode 27 でも型推論に約 9 秒かかっていた(`-warn-long-function-bodies`。CI の Xcode 26.6 は同じ形の ViewerView の連鎖で
-    /// 「unable to type-check this expression in reasonable time」を出した)。連鎖をジェネリックな関数で区切り、メニューの写し
-    /// (`MenuCheckmarkState` の 30 個ほどの引数)は型の決まった計算プロパティにして、1 つの式の推論を小さく保つ。
+    /// 「unable to type-check this expression in reasonable time」を出した)。連鎖をジェネリックな関数で区切り、1 つの式の推論を小さく保つ。
     /// modifier を足すときは、足した側の関数がまた長くならないようにする。
     private var windowBody: some View {
         applyWindowLifecycle(to: applyWindowObservers(to: applyWindowEnvironment(to:
-            applyPreferenceChangeHandlers(to: applySidePanelVisibilityHandler(to: applyFileDropTarget(to: windowContent)))
+            applyPreferenceChangeHandlers(to: applySidePanelVisibilityHandler(to:
+                applyBookmarkRenameDialog(to: applyFileDropTarget(to: windowContent))
+            ))
         )))
+    }
+
+    /// サイドパネルの行を右クリックして行う、ブックマークのリネームのダイアログ(ユーザー要望)。SidePanelView ではなくここに付けるのは、
+    /// パネルを隠す設定のときパネル自体はホバーで出入りするため(`renamingBookmark` のコメント)。ブックマークの削除は確認せずその場で
+    /// 消える(SidePanelView 側のコメント参照)。
+    private func applyBookmarkRenameDialog<Content: View>(to content: Content) -> some View {
+        content.alert("Rename Bookmark", isPresented: $renamingBookmark.isPresent) {
+            TextField("Name", text: $sidePanelRenameText)
+            // 名前を入れる面の確定ボタンはどこも「名前を変更」(ダイアログの作法 ―― docs/09)。
+            Button("Rename") {
+                // 保存の時点で id から引き直す。アラートを出している間に別のウインドウで消されていれば、書かずに知らせる
+                // (2026-10-04 の監査 BE-10 = SP-14。BookmarkStore.rename(bookmarkID:to:))。
+                if let bookmark = renamingBookmark, !bookmarkStore.rename(
+                    bookmarkID: bookmark.id, to: sidePanelRenameText, recording: appState.recording(forBookID: bookmark.bookID)
+                ) {
+                    appState.postViewerNotice(BookmarkStore.renamedBookmarkGoneMessage(locale: preferences.effectiveLocale))
+                }
+                renamingBookmark = nil
+            }
+            Button("Cancel", role: .cancel) { renamingBookmark = nil }
+        }
     }
 
     /// 環境・フォーカスの値・メニューバーへの写し・題(windowBody の分割の 1 つ目)。
     private func applyWindowEnvironment<Content: View>(to content: Content) -> some View {
         content
-        .animation(.easeInOut(duration: 0.15), value: appState.isSidePanelRevealed)
+        .animation(.easeInOut(duration: 0.15), value: appState.edgeReveal.isShown(.sidePanel))
         .animation(.easeInOut(duration: 0.15), value: appState.hideSidePanel)
         // サイドパネル追加後、ウインドウがキーのときだけタイトルバーにまで達する青い
         // アクセントカラーの縦線が報告された。原因はSidePanelView自身の背景ではなく、
@@ -663,16 +667,13 @@ struct ContentView: View {
         // メニューバーのチェックマーク表示専用に、値型でも同じ内容を公開する
         // (AppStateというクラス参照だけではチェックマークの更新が効かなかったための対処。
         // 詳細はAppState.swiftのMenuCheckmarkStateのコメント参照)。
-        .focusedSceneValue(\.qooViewerMenuCheckmarkState, menuCheckmarkState)
+        .focusedSceneValue(\.qooViewerMenuCheckmarkState, appState.menuCheckmarkState)
         .onChange(of: fileBrowserMenuSnapshot, initial: true) { _, snapshot in
-            appState.setFileBrowserMenu(snapshot)
+            appState.updateMenu { $0.fileBrowser = snapshot }
         }
         .onChange(of: homeMenuState, initial: true) { _, state in
-            appState.setHomeMenu(state)
+            appState.updateMenu { $0.home = state }
         }
-        // ビューアに出ている本をメニューの写しへ(AppState.menuShownBook。監査 M-6)。閉包の無い modifier にしてあるのは、この本体の
-        // 式の型の推論を重くしないため(bookOrHome のコメント。CI の Xcode 26.6 が止まったことがある)。
-        .modifier(MenuShownBookSync(book: MenuShownBook(viewerHandoff.shown?.book), appState: appState))
         .frame(minWidth: 900, minHeight: 640)
         // ウインドウ/タブのタイトルバーおよびタブバーに表示される文字列。本を開いている間は
         // その本のタイトル(ファイル/フォルダ名)を表示し、どのタブが何の本を開いているか
@@ -706,17 +707,16 @@ struct ContentView: View {
             // サイドパネル上段(フォルダブラウザ)を、新しく開いた本のフォルダへ再アンカーする。
             // 再アンカーの契機はこの「本の切り替わり」**だけ**にしてある。以前はパネルを
             // 隠す設定のとき、ホバーで表示されるたびにも再アンカーしていた
-            // (installSidePanelHoverMonitorIfNeeded)が、それだとフォルダブラウザで奥へ
+            // が、それだとフォルダブラウザで奥へ
             // 移動した状態がパネルが隠れるたびに失われ、常時表示のときと挙動が食い違っていた。
             // ユーザーの指示で、隠す設定でも常時表示と同じ(移動した場所はそのまま保たれ、
             // 本が切り替わったときだけ本の場所へ移る)に揃えた。
             sidePanelBrowser.handlePanelRevealed(currentBook: appState.currentBook)
             // 本を閉じてウェルカム画面へ戻ったとき、ホバー表示中だったパネルの後始末をする
             // (isSidePanelSuppressedForWelcome参照。表示条件からは外れて見えなくなるが、
-            // isSidePanelRevealedが立ったまま残るとツールバー等の自動表示が抑えられる)。
+            // EdgeReveal で出たことになったまま残るとツールバー等の自動表示が抑えられる)。
             if isSidePanelSuppressedForWelcome {
-                cancelPendingSidePanelReveal()
-                appState.isSidePanelRevealed = false
+                appState.edgeReveal.hide(.sidePanel)
             }
         }
         // サイドパネル下段(本の中身ブラウザ)を、今実際に表示されているページへ追従させる
@@ -745,36 +745,26 @@ struct ContentView: View {
         .onChange(of: sidePanelWidth) { _, newValue in
             preferences.sidePanelWidth = Double(newValue)
         }
-        // カーソルがウインドウの外へ出たことを検知するグローバルモニタは、閉じるべきものが
-        // 表示されている間だけ取り付ける(updateOutsideWindowMonitor参照)。
-        .onChange(of: hasAutoRevealedChrome) { _, _ in
-            updateOutsideWindowMonitor()
-        }
     }
 
     /// 出入り・ウインドウの外観と参照・アラート(windowBody の分割の 3 つ目)。
     private func applyWindowLifecycle<Content: View>(to content: Content) -> some View {
         content
         .onAppear {
-            installSidePanelHoverMonitorIfNeeded()
-            updateOutsideWindowMonitor()
-            installMenuTrackingObserversIfNeeded()
+            startEdgeReveal()
             scheduleSecretFolderMigrationNotice()
         }
         .onDisappear {
-            removeSidePanelHoverMonitor()
-            removeOutsideWindowMonitor()
-            removeMenuTrackingObservers()
+            appState.edgeReveal.stop()
         }
         // カーソルがメニューバーの上へ抜けた場合は、ローカル/グローバルどちらのマウス移動
         // モニタにもイベントが届かないため、AppKitのNSTrackingAreaによる検知で補う
         // (WindowMouseExitAccessorのコメント参照)。誤検知の可能性があるため、実際に閉じるか
-        // どうかはdismissAutoRevealedChromeIfCursorLeftWindow側でカーソル位置を見て判断する。
+        // どうかはEdgeReveal.closeIfCursorLeft側でカーソル位置を見て判断する。
         // 環境設定「外観」のライト/ダークとタイトルバーの色、内容領域の地(WindowChrome.swift参照)。
         .windowChrome(window: appState.hostWindow)
         .background(WindowMouseExitAccessor {
-            guard let window = appState.hostWindow else { return }
-            dismissAutoRevealedChromeIfCursorLeftWindow(window)
+            appState.edgeReveal.closeIfCursorLeft()
         })
         .background(WindowAccessor { window in
             // バグ修正(ユーザー報告): SwiftUIは、ウインドウが閉じた後もこのViewをすぐには
@@ -815,26 +805,20 @@ struct ContentView: View {
             // 起動時のウインドウ・⌘N・「新規ウインドウで開く」が別々の WindowGroup でも、「すべてのウインドウを結合」とタブのドラッグで
             // まとめられるように。
             window?.tabbingIdentifier = BookWindowGroup.tabbingIdentifier(isPrivate: isPrivateWindow)
-            // 「新規ウインドウ/タブ」で開いたウインドウなら、開く側が控えた位置・大きさを当て直す(最初の位置・大きさは
-            // `.defaultWindowPlacement` で渡してある。BookWindowOpener.expectNewWindow。以前は既定の大きさで一瞬出てから飛んでいた)。
+            // 「新規ウインドウ/タブ」で開いたウインドウなら、開く側が控えた位置・大きさを当て直す(画面に出たその場でも
+            // 当てている。BookWindowOpener.expectNewWindow。以前は既定の大きさで一瞬出てから飛んでいた)。
             if let window {
                 BookWindowOpener.applyPendingPlacement(to: window)
-            }
-            // 赤い閉じるボタン・Cmd+W の閉じ方を、本を開く前から揃える(BookClosingWindowDelegate.install のコメント。
-            // 以前は本を一度も開いていないタブだけ、赤いボタンが確認なしにタブ 1 枚を閉じていた)。
-            if let window {
+                // 赤い閉じるボタン・Cmd+W の閉じ方を、本を開く前から揃える(BookClosingWindowDelegate.install のコメント。
+                // 以前は本を一度も開いていないタブだけ、赤いボタンが確認なしにタブ 1 枚を閉じていた)。
                 BookClosingWindowDelegate.install(on: window, appState: appState, preferences: preferences)
-            }
-            // 環境設定「外観」の「タイトルバーの色」(WindowTitleBarColor参照)。ウインドウが決まった時点で一度塗り、
-            // 以後の変更は windowChrome(window:) が塗り直す(ライト/ダークはそちらが SwiftUI に渡す)。
-            if let window {
+                // 環境設定「外観」の「タイトルバーの色」(WindowTitleBarColor参照)。ウインドウが決まった時点で一度塗り、
+                // 以後の変更は windowChrome(window:) が塗り直す(ライト/ダークはそちらが SwiftUI に渡す)。
                 WindowTitleBarColor.apply(effectiveAppearance.titleBarColor, to: window)
-            }
-            // このウインドウがキーウインドウになるたびに、「前回終了時にアクティブだった
-            // 画面/タブの本を復元する」機能のために、今表示している本のURLを記録しておく
-            // (すべてのウインドウ/タブが対象。「main」「book」どちらのウインドウグループでも
-            // 同様に動作してよいため、下のフレーム記憶と違って主ウインドウ限定にはしない)。
-            if let window {
+                // このウインドウがキーウインドウになるたびに、「前回終了時にアクティブだった
+                // 画面/タブの本を復元する」機能のために、今表示している本のURLを記録しておく
+                // (すべてのウインドウ/タブが対象。「main」「book」どちらのウインドウグループでも
+                // 同様に動作してよいため、下のフレーム記憶と違って主ウインドウ限定にはしない)。
                 observeWindowBecameKey(window)
             }
             // ウインドウのサイズ・位置を次回起動時に記憶する。AppKit標準の
@@ -864,7 +848,7 @@ struct ContentView: View {
             // 補足: bookウインドウグループは`.windowResizability(.contentSize)`のため、
             // この時点(発火が早い)で適用してもSwiftUI自身の自動リサイズに後から上書きされて
             // しまう。そのため実際に主ウインドウの役割を引き継いだbookウインドウについては、
-            // QooViewerApp.swiftのopenInNewWindow側で(自動リサイズが収まった、より遅い
+            // BookWindowOpener.presentNewWindow側で(自動リサイズが収まった、より遅い
             // タイミングで)改めて復元している。ここでの呼び出しは、mainウインドウグループ
             // (.windowResizability(.automatic)で、この早いタイミングでも上書きされない)に対して
             // 意味を持つ。
@@ -927,7 +911,7 @@ struct ContentView: View {
             }
             // 「すでに開いている本を新しいウインドウ/タブで開こうとしたときに、既存の
             // ウインドウ/タブをアクティブにする」機能のために、このウインドウ/タブのAppStateを
-            // 開いている一覧へ登録する(QooViewerApp.openInNewWindow参照)。
+            // 開いている一覧へ登録する(BookWindowOpener.presentNewWindow参照)。
             launchCoordinator.registerOpenAppState(appState)
             if let folder = initialRequest?.browsedFolder {
                 // フォルダを新しいタブ/ウインドウのファイルブラウザで開いた(改善要望7 段階3)。
@@ -939,9 +923,9 @@ struct ContentView: View {
                 // このウインドウはこの本のために作られたので、既に同じ本を開いている
                 // ウインドウがあっても譲らない(譲ると中身の無いウインドウだけが残る。
                 // そもそも作る前にBookWindowOpenerが同じ判定を済ませている)。
-                appState.open(request: initialRequest, reusesExistingWindow: false, isInitialRequest: true)
+                appState.opening.open(request: initialRequest, reusesExistingWindow: false, isInitialRequest: true)
                 // 読み込みを始めずに終えた(選んだ画像が多すぎる等)ときは、待たずにホームとエラーを出す。
-                if appState.loadingProgress == nil, appState.currentBook == nil {
+                if appState.opening.loadingProgress == nil, appState.currentBook == nil {
                     awaitsInitialBook = false
                 }
             } else if appState.actsAsRegularWindow {
@@ -953,23 +937,10 @@ struct ContentView: View {
                 performLaunchActionsIfNeeded()
             }
         }
-        // サイドパネルの行の右クリックから開く、リネーム・削除のダイアログ一式
-        // (ユーザー要望)。中身は下のSidePanelEditingDialogsを参照。
-        .sidePanelEditingDialogs(
-            renamingBookmark: $renamingBookmark,
-            renameText: $sidePanelRenameText,
-            onNotice: { message in appState.postViewerNotice(message) },
-            recordingFor: { bookID in appState.recording(forBookID: bookID) }
-        )
         // 起動時の「見つからなくなった本をコレクションから外しますか」(既定OFFの設定)。
         // 主ウインドウでしか出ない ―― 数えるのも尋ねるのも起動時の1回だけ
         // (performLaunchActionsIfNeededがLaunchCoordinatorの旗で1度に絞っている)。
-        .sheet(
-            isPresented: Binding(
-                get: { pendingMissingBookSweep != nil },
-                set: { if !$0 { pendingMissingBookSweep = nil } }
-            )
-        ) {
+        .sheet(isPresented: $pendingMissingBookSweep.isPresent) {
             if let sweep = pendingMissingBookSweep {
                 // 閉包は ContentView の写しを掴まない(AppKit のダイアログの部品が閉じた後も最後の閉包を持つことがある ――
                 // docs/12「閉じたウインドウが解放されるかの測り方」の `AppKitDialogBridge.lastDialogValues`。写しは AppState・
@@ -1002,60 +973,8 @@ struct ContentView: View {
             Button("OK") { [weak appState] in appState?.errorMessage = nil }
         } message: {
             let message = appState.errorMessage ?? ""
-            Text(message == String(localized: "The book could not be opened.", language: preferences.effectiveLocale) ? "" : message)
+            Text(message == preferences.effectiveLocale.text("The book could not be opened.") ? "" : message)
         }
-    }
-
-    /// メニューバーのチェックマーク表示専用に、値型でも同じ内容を公開する
-    /// (AppStateというクラス参照だけではチェックマークの更新が効かなかったための対処。
-    /// 詳細はAppState.swiftのMenuCheckmarkStateのコメント参照)。windowBody の連鎖の中に直接書くと型推論が重くなるので、
-    /// 型の決まったプロパティにしてある(windowBody のコメント)。
-    private var menuCheckmarkState: MenuCheckmarkState {
-        MenuCheckmarkState(
-            // 本についての値は**ビューアに出ている本**から(AppState.menuShownBook。監査 M-6)。
-            hasBook: appState.menuShownBook.hasBook,
-            isCurrentBookStackNestReference: appState.menuShownBook.isStackNestReference,
-            isPrivateWindow: appState.isPrivateWindow,
-            isTransientBook: appState.menuShownBook.isTransient,
-            currentBookLeavesNoRecord: appState.menuShownBook.leavesNoRecord,
-            hideToolbar: appState.hideToolbar,
-            hideProgressBar: appState.hideProgressBar,
-            hideSidePanel: appState.hideSidePanel,
-            isSlideshowActive: appState.isSlideshowActive,
-            isLoupeActive: appState.isLoupeActive,
-            isPinchZoomed: appState.isPinchZoomed,
-            isPinchZoomedToMax: appState.isPinchZoomedToMax,
-            isSpreadMode: appState.isSpreadMode,
-            isRightToLeft: appState.isRightToLeft,
-            scalingMode: appState.currentScalingMode,
-            isPageShiftLocked: appState.isPageShiftLocked,
-            // 以前はここでcurrentBookmarksとcurrentPageIndexから都度計算していたが、
-            // currentPageIndexはサイドパネルの追従のため保留対象から外してあるため、その
-            // ままではメニューを開いている最中(スライドショーのページ送り)に文言が変わり、
-            // メニューの再構築でmacOS 26のクラッシュを引き起こしうる。AppState側で保留付きの
-            // @Publishedとして持つ値をそのまま読む(AppState.isCurrentSpreadBookmarked参照)。
-            // 文言は見開きの相方も数える値(押したときの動きと同じ。監査 V-3)。
-            isCurrentSpreadBookmarked: appState.isCurrentSpreadBookmarked,
-            // 同じフォルダのファイル・ブックマーク一覧は中身を参照から読むので、変わった印を値で渡す(監査 M-1)。
-            // どちらも保留の後で進む番号なので、メニューを開いている最中に中身が変わることはない。
-            siblingBooksRevision: appState.siblingBooksRevision,
-            currentBookmarksRevision: appState.currentBookmarksRevision,
-            hasPartnerPageDisplayed: appState.hasPartnerPageDisplayed,
-            hasCurrentPageLayoutOverride: appState.hasCurrentPageLayoutOverride,
-            hasPartnerPageLayoutOverride: appState.hasPartnerPageLayoutOverride,
-            hasCurrentPageRotationOverride: appState.hasCurrentPageRotationOverride,
-            hasPartnerPageRotationOverride: appState.hasPartnerPageRotationOverride,
-            canRotatePages: appState.canRotatePages,
-            // ファイルブラウザの値は AppState の保留付きの値を読む(fileBrowserMenuSnapshot のコメント)。
-            fileBrowserUndoTitle: appState.fileBrowserMenu.undoTitle,
-            fileBrowserRedoTitle: appState.fileBrowserMenu.redoTitle,
-            fileBrowserUndoRecency: appState.fileBrowserMenu.undoRecency,
-            fileBrowserRedoRecency: appState.fileBrowserMenu.redoRecency,
-            canCreateFolderInFileBrowser: appState.fileBrowserMenu.canCreateFolder,
-            fileBrowserNavigation: appState.fileBrowserMenu.navigation,
-            fileBrowserSelection: appState.fileBrowserMenu.selection,
-            homeMenu: appState.homeMenu
-        )
     }
 
     /// アプリ起動時に一度だけ(最初のウインドウでだけ)、「前回開いていた本を自動的に開く」
@@ -1078,20 +997,20 @@ struct ContentView: View {
            let bookmarkData = LastActiveBookStore.recordedBookmarkData(records: metadataStore.records) {
             awaitsInitialBook = true
             // 利用者が頼んだのではない(起動時の動作)ので、開く意図は控えるだけで進めない ―― 確かめを待つ間に利用者が頼んだ本
-            // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
-            let intent = appState.openIntentWithoutClaiming()
+            // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(BookOpening.Intent、2026-10-04 のレビューの R6-1)。
+            let intent = appState.opening.openIntentWithoutClaiming()
             Task { @MainActor in
                 // 確かめの間(最長 2 秒)も読み込み中の札を出す(地だけが続かないように。2026-10-06 の応答性の点検 R2-8)。札の「中止」は
                 // 開く意図を進めるので、下の照合で降りてホームを出す。
-                let url = await appState.waitingToOpen(intent: intent) {
+                let url = await BookOpening.waitToOpen(in: appState.opening, intent: intent) {
                     await resolveLastActiveBookURLIfUnchanged(bookmarkData: bookmarkData)
                 }
-                guard let url, appState.currentBook == nil, appState.loadingProgress == nil, appState.isStillWanted(intent) else {
-                    if appState.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
+                guard let url, let url, appState.currentBook == nil, appState.opening.loadingProgress == nil else {
+                    if appState.opening.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
                     return
                 }
-                appState.open(url: url, intent: intent)
-                if appState.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
+                appState.opening.open(url: url, intent: intent)
+                if appState.opening.loadingProgress == nil, appState.currentBook == nil { awaitsInitialBook = false }
             }
         }
 
@@ -1168,7 +1087,7 @@ struct ContentView: View {
         appState.records = records
         appState.collectionStore = collectionStore
         // 「同じ本を二重に開かない」判定のため
-        // (AppState.open(request:reusesExistingWindow:)参照)。
+        // (BookOpening.open(request:reusesExistingWindow:)参照)。
         appState.launchCoordinator = launchCoordinator
         sidePanelBrowser.folderAccess = folderAccess
         sidePanelBrowser.preferences = preferences
@@ -1230,23 +1149,13 @@ struct ContentView: View {
         }
     }
 
-    /// 主ウインドウのサイズ・位置を記憶するためのUserDefaultsキー。値は
-    /// NSStringFromRectで文字列化した生のフレーム座標をそのまま保存する。
-    /// この文字列リテラルは、QooViewerApp.swiftのopenInNewWindow(actsAsPrimaryWindow:trueの
-    /// 分岐)でも直接指定されている(ContentViewのインスタンスメソッドをAppDelegate側から
-    /// 呼べないため)。変更する場合はそちらも合わせて変更すること。
-    private static let mainWindowFrameDefaultsKey = "qooViewer.mainWindowFrame"
-
     /// 前回終了時に保存しておいたウインドウのフレーム(位置・サイズ)があれば、そのまま
     /// 適用する。AppKit標準のNSWindow.setFrameUsingNameも試したが、内部で「画面の
     /// 表示可能領域を基準に位置を自動調整する」処理が働くらしく、Dockに隙間なく
     /// 寄せて終了しても次回起動時にDockから離れて復元されてしまう不具合があったため、
     /// ここでは生のCGRectをそのまま渡す、より単純で予測可能な方式にしている。
     private func restoreMainWindowFrameIfNeeded(_ window: NSWindow) {
-        guard let saved = (SavedSettings.app.value(forKey: Self.mainWindowFrameDefaultsKey) as String?) else { return }
-        let rect = NSRectFromString(saved)
-        guard rect.width > 0, rect.height > 0 else { return }
-        window.setFrame(rect, display: true)
+        if let frame = BookWindowOpener.savedMainWindowFrame { window.setFrame(frame, display: true) }
     }
 
     /// ウインドウの移動・リサイズのたびに、そのときのフレームをUserDefaultsへ保存する。
@@ -1268,36 +1177,18 @@ struct ContentView: View {
         // そちらの型コメント参照(自分自身を解除する購読を素直に書くと、Swift 6の並行性
         // チェックが「mutated after capture by sendable closure」として警告するため)。
         let tokens = NotificationObserverTokens()
-        let save: @Sendable (Notification) -> Void = { notification in
-            // queue: .mainで登録するため実行時には必ずMainActor上にいる
-            // (NSWindow.frame・Self.mainWindowFrameDefaultsKeyはどちらもMainActor隔離)。
-            MainActor.assumeIsolated {
-                guard let window = notification.object as? NSWindow else { return }
-                // ライブリサイズの間は書かず、終わったとき(didEndLiveResize)に 1 回だけ書く(2026-10-05 の効率の監査 C10。以前は
-                // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
-                // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
-                if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
-                SavedSettings.app.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
-            }
+        let save: @MainActor (Notification) -> Void = { notification in
+            guard let window = notification.object as? NSWindow else { return }
+            // ライブリサイズの間は書かず、終わったとき(didEndLiveResize)に 1 回だけ書く(2026-10-05 の効率の監査 C10。以前は
+            // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
+            // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
+            if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
+            BookWindowOpener.savedMainWindowFrame = window.frame
         }
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification, object: window, queue: .main, using: save
-        ))
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didResizeNotification, object: window, queue: .main, using: save
-        ))
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main, using: save
-        ))
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            // queue: .mainのため実行時には必ずMainActor上だが、クロージャの型は静的には
-            // MainActor隔離だと分からない(プロジェクト内の同種の箇所と同じ対処)。
-            MainActor.assumeIsolated {
-                tokens.removeAll()
-            }
-        })
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification, object: window, save))
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didResizeNotification, object: window, save))
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didEndLiveResizeNotification, object: window, save))
+        tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in tokens.removeAll() })
     }
 
     /// このウインドウがキーウインドウになるたびに、今表示している本(なければ「本を
@@ -1323,55 +1214,42 @@ struct ContentView: View {
     private func observeWindowBecameKey(_ window: NSWindow) {
         // トークンの持ち方についてはNotificationObserverTokensの型コメント参照。
         let tokens = NotificationObserverTokens()
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-        ) { _ in
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification, object: window) { _ in
             updateLastActiveBookRecordIfKeyWindow()
         })
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ
-            // 自体の型は静的にMainActor隔離だと分からないため、MainActor隔離のappState.
-            // hostWindow / launchCoordinator.primaryAppStateをそのまま読み書きすると警告になる
-            // (BookmarkStore.init/ViewerViewModel.initなど、プロジェクト内の同種の箇所と同じ
-            // 理由・同じ対処)。
-            MainActor.assumeIsolated {
-                if appState.hostWindow === window {
-                    appState.hostWindow = nil
-                }
-                // 閉じた後に WindowAccessor がこのウインドウで呼ばれても受け取らない(アプリが隠れているときの判定に使う)。
-                appState.closedHostWindow = window
-                if launchCoordinator.primaryAppState === appState {
-                    launchCoordinator.primaryAppState = nil
-                }
-                launchCoordinator.bookWindowWillClose(appState)
-                // NSEventのモニタとメニュー追跡の購読も、ここで確実に外す(監査で指摘)。
-                // 通常は.onDisappearが外すが、ウインドウごと閉じられたときに.onDisappearが
-                // 呼ばれないことがある(ViewerView.setUpWindowObservers末尾のコメント参照)。
-                // 外し損ねるとモニタのクロージャがこのContentViewのコピー(=appState)を
-                // 掴んだまま残り、閉じたウインドウぶんのモニタが積み上がる。二重に外しても
-                // 害は無い(それぞれnilを見て何もしない)。
-                removeSidePanelHoverMonitor()
-                removeOutsideWindowMonitor()
-                removeMenuTrackingObservers()
-                // ファイルブラウザのFSEventsの監視と購読も(FileBrowserState.releaseResources)。
-                fileBrowser.releaseResources()
-                // ホームから出した「本の書き出し」も止める(同名確認の待ちを解く。2026-10-04 の監査 TW-6)。
-                appState.cancelHomeBookExports()
-                // 本の中身ブラウザが握っている入れ子の書庫(ファイルハンドル・一時ファイル・メモリ)も(2026-09-25 の監査)。
-                // 普段は本が閉じたときの onChange が手放すが、ウインドウごと閉じたときにそれが走る保証は無い。
-                bookContentsBrowserTask?.cancel()
-                bookContentsBrowser?.releaseResources()
-                // スマートライブラリの本集めに付けた印も外す(onDisappear が来ないと、画面が無いのに集め直し続ける)。
-                smartLibrary.releaseCatalogActivation()
-                // 最初の見開きを待っている本があれば、そのビューモデルの資源も手放す(ViewerHandoff)。
-                viewerHandoff.discardPending()
-                // 削除の取り消しはこのウインドウと一緒に消えるので、積んだものの後始末(削除したままのコレクションの表紙のファイル)を
-                // ここで済ませる(2026-10-25 の点検。以前は次の起動の掃除まで残した ―― DataUndoStack の型コメント)。
-                appState.dataUndo.removeAll()
-                tokens.removeAll()
+        tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in
+            if appState.hostWindow === window {
+                appState.hostWindow = nil
             }
+            // 閉じた後に WindowAccessor がこのウインドウで呼ばれても受け取らない(アプリが隠れているときの判定に使う)。
+            appState.closedHostWindow = window
+            if launchCoordinator.primaryAppState === appState {
+                launchCoordinator.primaryAppState = nil
+            }
+            launchCoordinator.bookWindowWillClose(appState)
+            // NSEventのモニタとメニュー追跡の購読も、ここで確実に外す(監査で指摘)。
+            // 通常は.onDisappearが外すが、ウインドウごと閉じられたときに.onDisappearが
+            // 呼ばれないことがある(ViewerView.setUpWindowObservers末尾のコメント参照)。
+            // 外し損ねるとモニタのクロージャがこのContentViewのコピー(=appState)を
+            // 掴んだまま残り、閉じたウインドウぶんのモニタが積み上がる。二重に外しても
+            // 害は無い(それぞれnilを見て何もしない)。
+            appState.edgeReveal.stop()
+            // ファイルブラウザのFSEventsの監視と購読も(FileBrowserState.releaseResources)。
+            fileBrowser.releaseResources()
+            // ホームから出した「本の書き出し」も止める(同名確認の待ちを解く。2026-10-04 の監査 TW-6)。
+            appState.cancelHomeBookExports()
+            // 本の中身ブラウザが握っている入れ子の書庫(ファイルハンドル・一時ファイル・メモリ)も(2026-09-25 の監査)。
+            // 普段は本が閉じたときの onChange が手放すが、ウインドウごと閉じたときにそれが走る保証は無い。
+            bookContentsBrowserTask?.cancel()
+            bookContentsBrowser?.releaseResources()
+            // スマートライブラリの本集めに付けた印も外す(onDisappear が来ないと、画面が無いのに集め直し続ける)。
+            smartLibrary.releaseCatalogActivation()
+            // 最初の見開きを待っている本があれば、そのビューモデルの資源も手放す(ViewerHandoff)。
+            viewerHandoff.discardPending()
+            // 削除の取り消しはこのウインドウと一緒に消えるので、積んだものの後始末(削除したままのコレクションの表紙のファイル)を
+            // ここで済ませる(2026-10-25 の点検。以前は次の起動の掃除まで残した ―― DataUndoStack の型コメント)。
+            appState.dataUndo.removeAll()
+            tokens.removeAll()
         })
     }
 
@@ -1381,7 +1259,7 @@ struct ContentView: View {
     /// CI の Xcode 26.6 のコンパイラが「式の型を妥当な時間で決められない」で止まった(手元の Xcode 27 では通っていた)。
     /// 足した 3 つ(ViewerHandoff への受け渡しと awaitsInitialBook を下ろす所)も、ここに付ける。
     private var bookOrHome: some View {
-        Group {
+        applyShownBookObservers(to: Group {
             if let shown = viewerHandoff.shown {
                 // .id(book.id) を付けることで、次の本/前の本に切り替えたときに
                 // ViewerViewModel(StateObject)が確実に作り直され、ページ位置などが
@@ -1389,9 +1267,7 @@ struct ContentView: View {
                 // ビューモデルは ViewerHandoff が先に作って最初の見開きを読ませたもの(makeViewerModel)。
                 // それが揃うまでは、この分岐は前の本のまま(またはホームのまま)になる。
                 ViewerView(
-                    book: shown.book, records: Records.required(records), preferences: preferences,
-                    layoutStore: layoutStore, metadataStore: metadataStore,
-                    preparedModel: shown.model,
+                    viewModel: shown.model, preferences: preferences,
                     // フルスクリーンのまま本を替えても、最初のフレームからフルスクリーンの配置で描く(ViewerView.isFullScreen)。
                     startsInFullScreen: appState.hostWindow?.styleMask.contains(.fullScreen) ?? false
                 )
@@ -1407,17 +1283,17 @@ struct ContentView: View {
         // 読み込み中の進捗と中止(BookLoadingOverlay参照)。サイドパネルの上には
         // 被せたくないので、HStackの外ではなくこのGroupに重ねる。
         .overlay {
-            // 開く前の確かめの間も同じ札を出す(AppState.activeOpenWaits。2026-10-06 の応答性の点検 R2)。
+            // 開く前の確かめの間も同じ札を出す(BookOpening.activeOpenWaits。2026-10-06 の応答性の点検 R2)。
             BookLoadingOverlay(
-                progress: appState.loadingProgress ?? (appState.isWaitingToOpen ? BookLoadProgress() : nil),
-                purpose: appState.loadingProgress == nil ? appState.openWaitPurpose : nil
+                progress: appState.opening.loadingProgress ?? (appState.opening.isWaitingToOpen ? BookLoadProgress() : nil),
+                purpose: appState.opening.loadingProgress == nil ? appState.opening.openWaitPurpose : nil
             ) {
-                appState.cancelOpen()
+                appState.opening.cancelOpen()
             }
         }
         // 最初の本の読み込みが終わった(開けた・開けなかった・中止した)ら、ホームを出してよい(awaitsInitialBook のコメント)。
         // 本が開けたときは、その本がビューアに出た時点で下ろす(下の viewerHandoff.shown。それまでは地のまま)。
-        .onChange(of: appState.loadingProgress == nil) { _, isIdle in
+        .onChange(of: appState.opening.loadingProgress == nil) { _, isIdle in
             if isIdle, appState.currentBook == nil { awaitsInitialBook = false }
             // 通り抜けで頼んだ本が出ないまま読み込みが終わったら、サイドパネルの見送りの印を下ろす(2026-10-04 のレビューの RC-4。
             // SidePanelBrowserState.handleOpenEnded)。
@@ -1431,41 +1307,59 @@ struct ContentView: View {
         .onChange(of: appState.currentBook.map(ViewerHandoff.viewIdentity(of:)), initial: true) { _, _ in
             viewerHandoff.update(to: appState.currentBook, makeModel: makeViewerModel)
         }
-        // シークレットフォルダの本をシークレットウインドウへ回す頼み(AppState.privateRedirect)。
-        .modifier(SecretFolderPrivateRedirect(
-            redirect: appState.privateRedirect,
-            perform: { [weak appState, launchCoordinator, openWindow, wasCreatedForBook] redirect in
-                // 通り抜けの移動(サイドパネルのフォルダブラウザ。履歴に残さない要求)は、焦点を移さず同じタブで入れ替える
-                // (2026-10-04 の監査 O-4・決定 4。BookWindowOpener.openSecretBookPrivatelyQuietly)。
-                BookWindowOpener.openSecretBookPrivately(
-                    redirect.request, source: appState, launchCoordinator: launchCoordinator, openWindow: openWindow,
-                    initialEdge: redirect.initialEdge, startsSlideshow: redirect.startsSlideshow,
-                    quietly: !redirect.request.recordsInHistory)
-                // この本を開くためだけに作られた窓で、まだ一度も本を出していないなら閉じる。ノーマルの窓を作る所は作る前に回すので、
-                // ここへ来るのは棚を読み替えた先がシークレットフォルダの本だったときぐらい(AppState.open)。判定は AppState の
-                // いまの値で見る(読み込みをやめた知らせ・awaitsInitialBook の書き換えとの順序に頼らない。コードレビューの指摘)。
-                // **窓を作った要求から回したときだけ**(closesUnusedWindow。2026-10-04 の監査: 最初の本が開けずにホームへ戻った窓から
-                // 後で開いた本を回したときに、使っていた窓が閉じた)。
-                guard redirect.closesUnusedWindow, wasCreatedForBook, let appState, appState.currentBook == nil,
-                      appState.lastOpenedBook == nil, let window = appState.hostWindow else { return }
-                window.alphaValue = 0
-                window.close()
-            }))
-        .modifier(WindowValueSync(windowValue: windowValue, state: windowValueState))
-        .modifier(NoRecordNotice(
-            reason: NoRecordReason(shown: viewerHandoff.shown?.book), isPrivateWindow: isPrivateWindow,
-            post: { [appState, preferences] reason in
-                switch reason {
-                case .secretFolder:
-                    appState.postViewerNotice(String(
-                        localized: "Books in secret folders leave no history or saved data.",
-                        language: preferences.effectiveLocale))
-                case .stackNest:
-                    appState.postViewerNotice(String(
-                        localized: "Books from StackNest leave no history or saved data.",
-                        language: preferences.effectiveLocale))
-                }
-            }))
+        )
+    }
+
+    /// 出ている本・開く頼みの変化を、ほかの窓・メニュー・ウインドウの値へ伝える(bookOrHome の式を短くするため分けてある)。
+    private func applyShownBookObservers<Content: View>(to content: Content) -> some View {
+        content
+        // シークレットフォルダの本をシークレットウインドウへ回す頼み(BookOpening.privateRedirect)。
+        .onChange(of: appState.opening.privateRedirect) { [weak appState, launchCoordinator, openWindow, wasCreatedForBook] _, redirect in
+            guard let redirect else { return }
+            // 通り抜けの移動(サイドパネルのフォルダブラウザ。履歴に残さない要求)は、焦点を移さず同じタブで入れ替える
+            // (2026-10-04 の監査 O-4・決定 4。BookWindowOpener.openSecretBookPrivatelyQuietly)。
+            BookWindowOpener.openSecretBookPrivately(
+                redirect.request, source: appState, launchCoordinator: launchCoordinator, openWindow: openWindow,
+                initialEdge: redirect.initialEdge, startsSlideshow: redirect.startsSlideshow,
+                quietly: !redirect.request.recordsInHistory)
+            // この本を開くためだけに作られた窓で、まだ一度も本を出していないなら閉じる。ノーマルの窓を作る所は作る前に回すので、
+            // ここへ来るのは棚を読み替えた先がシークレットフォルダの本だったときぐらい(BookOpening.open)。判定は AppState の
+            // いまの値で見る(読み込みをやめた知らせ・awaitsInitialBook の書き換えとの順序に頼らない。コードレビューの指摘)。
+            // **窓を作った要求から回したときだけ**(closesUnusedWindow。2026-10-04 の監査: 最初の本が開けずにホームへ戻った窓から
+            // 後で開いた本を回したときに、使っていた窓が閉じた)。
+            guard redirect.closesUnusedWindow, wasCreatedForBook, let appState, appState.currentBook == nil,
+                  appState.lastOpenedBook == nil, let window = appState.hostWindow else { return }
+            window.alphaValue = 0
+            window.close()
+        }
+        // ウインドウの WindowGroup の値を、表示中の本の要求に揃える(`windowValue` のコメント)。本を閉じてホームに戻ったら・最初の本の
+        // 読み込みが本を出さずに終わったら(開けなかった・やめた)nil。揃えるのは変わったときだけ(最初の値は、そのウインドウを作った
+        // 要求そのもの)。読み込み中は触らない。
+        .onChange(of: windowValueState) { _, state in
+            guard let windowValue else { return }
+            let value: WindowContentRequest?
+            switch state {
+            case .loading: return
+            case .shown(let request): value = .book(request)
+            case .home: value = nil
+            }
+            if windowValue.wrappedValue != value { windowValue.wrappedValue = value }
+        }
+        // シークレットフォルダの本・StackNest の本がビューアに出たら知らせる(ノーマルの窓で、シークレットの見た目へ切り替わったとき。
+        // SecretFolderStore・MangaBook.leavesNoRecord)。そうでない本から替わったとき(理由が替わったときも)だけで、シークレットフォルダの
+        // 中で次の本へ進んだときのように同じ理由の本が続くあいだは繰り返さない。
+        .onChange(of: NoRecordReason(shown: viewerHandoff.shown?.book)) { _, reason in
+            guard let reason, !isPrivateWindow else { return }
+            let locale = preferences.effectiveLocale
+            switch reason {
+            case .secretFolder: appState.postViewerNotice(locale.text("Books in secret folders leave no history or saved data."))
+            case .stackNest: appState.postViewerNotice(locale.text("Books from StackNest leave no history or saved data."))
+            }
+        }
+        // ビューアに出ている本をメニューの写しへ(MenuCheckmarkState.shownBook。監査 M-6)。
+        .onChange(of: MenuShownBook(viewerHandoff.shown?.book), initial: true) { _, book in
+            appState.updateMenu { $0.shownBook = book }
+        }
     }
 
     /// ViewerHandoff が先に作る、本のビューモデル(以前は ViewerView の init が作っていた。引数はそのとき渡していたもの)。
@@ -1477,20 +1371,20 @@ struct ContentView: View {
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
         return ViewerViewModel(
             book: book, records: Records.required(records), preferences: preferences,
-            layoutStore: layoutStore, metadataStore: metadataStore,
+            layoutStore: layoutStore, metadataStore: metadataStore, bookmarkStore: bookmarkStore,
             skipsPersistence: rule.skipsPersistence,
             writesBackToStackNest: rule.writesBackToStackNest,
             // 「同じフォルダの画像をすべて開く」で着地したいページ。
-            // この本向けの指定でなければ渡さない(AppState.pendingInitialPage参照)。
+            // この本向けの指定でなければ渡さない(BookOpening.pendingInitialPage参照)。
             // 実際に消費したかどうかに関わらず、ViewerViewのonAppearが
-            // appState.clearPendingInitialPage()で必ず後始末する。
-            initialPageID: appState.pendingInitialPage
+            // appState.opening.clearPendingInitialPage()で必ず後始末する。
+            initialPageID: appState.opening.pendingInitialPage
                 .flatMap { $0.bookID == book.id ? $0.pageID : nil },
             // 「次の本の最初のページへ」「前の本の最後のページへ」で来た場合の
-            // 着地先(AppState.pendingInitialEdge参照)。こちらは本のIDで
+            // 着地先(BookOpening.pendingInitialEdge参照)。こちらは本のIDで
             // 絞り込めない代わりに、読み込みを始めるたびにAppState側が
             // 上書き/破棄している。
-            initialEdge: appState.pendingInitialEdge
+            initialEdge: appState.opening.pendingInitialEdge
         )
     }
 
@@ -1562,7 +1456,7 @@ struct ContentView: View {
 
         let bookID = probe.url.path
         // 行は窓口の写しから。重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)。
-        guard let state = Records.required(records).rows(ReadingStateRow.self, bookID: bookID).first?.row,
+        guard let state = ReadingStates(records: Records.required(records)).entry(forBookID: bookID)?.row,
               let recordedModificationDate = state.recordedSourceModificationDate else {
             // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
             // データ)場合は、比較のしようがないので復元してよいものとして扱う。
@@ -1597,7 +1491,7 @@ struct ContentView: View {
     private var isSidePanelBrowserModeOnScreen: Bool {
         guard preferences.sidePanelFeatureEnabled, !isSidePanelSuppressedForWelcome,
               preferences.sidePanelMode == .browser else { return false }
-        return !appState.hideSidePanel || appState.isSidePanelRevealed
+        return !appState.hideSidePanel || appState.edgeReveal.isShown(.sidePanel)
     }
 
     /// フォルダブラウザ(ブラウザモードの上段)の一覧が今画面に出ているか。置き場所の無い本(StackNest の本)を開いている間は、
@@ -1623,149 +1517,35 @@ struct ContentView: View {
     /// onChange(of: welcomeLibrary.mode) が持つ。
     ///
     /// 常時表示(showsDockedSidePanel)とホバーでの一時表示(bodyのオーバーレイ分岐・
-    /// updateSidePanelReveal・isSidePanelRevealBandStillActive)の**両方**を止める。
+    /// sidePanelAnswer)の**両方**を止める。
     /// 片方だけにすると、「常時表示にしていれば出ないのに、隠す設定にすると端で出てくる」
     /// という食い違いになる。
     ///
     /// 本を閉じた瞬間にホバーで浮いていたパネルの後始末は、currentBookの変化を受ける側が持つ
-    /// (onChange(of: appState.currentBook?.id)の中でisSidePanelRevealedを下ろしている)。
+    /// (onChange(of: appState.currentBook?.id)の中で EdgeReveal.hide を呼ぶ)。
     private var isSidePanelSuppressedForWelcome: Bool {
         appState.currentBook == nil && welcomeLibrary.mode != .classic
-    }
-
-    /// カーソルの位置によって一時的に表示されているもの(ホバー表示中のサイドパネル、
-    /// またはツールバー/プログレスバー)が1つでもあるかどうか。カーソルがウインドウの外へ
-    /// 出たときに閉じる対象があるかの判定であり、ウインドウ外検知用のグローバルモニタを
-    /// 取り付けておく条件そのもの(updateOutsideWindowMonitor参照)。
-    private var hasAutoRevealedChrome: Bool {
-        appState.isSidePanelRevealed || appState.isChromeAutoRevealed
     }
 
     /// サイドパネル本体を組み立てる。常時表示(HStackへの組み込み)・hideSidePanel時の
     /// ホバー表示(ZStackオーバーレイ)の両方から呼ばれ、違いはdismissesOnActionだけ。
     /// 常時表示中は「本を開く」「ページへジャンプする」操作をしてもパネル自体は消える
-    /// 必要が無い(isSidePanelRevealedを操作しても常時表示の可視条件には影響しないため
+    /// 必要が無い(EdgeReveal を隠しても常時表示の可視条件には影響しないため
     /// 実害は無いが、意味の無い代入を避けるため呼び分けている)。
     @ViewBuilder
     private func sidePanelView(dismissesOnAction: Bool, isDocked: Bool) -> some View {
         SidePanelView(
             folderState: sidePanelBrowser,
             bookContentsState: bookContentsBrowser,
-            mode: $preferences.sidePanelMode,
             width: $sidePanelWidth,
-            position: preferences.sidePanelPosition,
             // 背景のすりガラスのぼかし方の使い分け(SidePanelView.isDockedのコメント参照)。
             isDocked: isDocked,
-            bookPages: appState.currentBookPages,
-            // バグ修正: 以前は`appState.fetchResourceSnapshot`をそのまま渡していた。受け取る
-            // リソースモニタは1秒ごとのループを長寿命の`.task`で回しており、Viewはstructなので
-            // そのループは「Taskが始まった時点のView(=そのときのクロージャ)」を掴み続ける。
-            // 同じウインドウで本を切り替えるとappState側のクロージャは新しい本のものに
-            // 差し替わるが、走り続けているループは古いクロージャを呼び続けるため、モニタが
-            // 前の本の値のまま固まる(サイドパネルのモードを切り替えて節を作り直すと直る、
-            // という形で再現を確認した)。呼ばれた時点でappStateを引き直すワンクッションを
-            // 挟むことで、ループが古いコピーを持っていても常に「今表示している本」を指す。
-            // AppState は弱く掴む(2026-10-25 のリークの点検): 1 秒ごとのループ(ResourceMonitorView.tickLoop)は `.task` の取り消しだけで
-            // 止まるので、ウインドウを閉じてもその取り消しが来なければ、強く掴んだ閉包が閉じた窓の AppState を毎秒動かし続ける。
-            fetchResourceSnapshot: { [weak appState] in await appState?.fetchResourceSnapshot?() },
-            // 右クリックの「Finderで開く」「画像をエクスポート」用(ユーザー要望)。
-            // どちらもViewerViewが持つ実装への橋渡し(AppState.exportPageImage参照)。
-            bookSourceURL: appState.currentBook?.sourceURL,
-            onExportPage: { index in appState.exportPageImage?(index) },
-            onOpen: { url in
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
-                appState.open(url: url)
-            },
-            // 履歴モードの行のクリック。環境設定「履歴から」で新しいタブ/ウインドウに開いたときはパネルを残す
-            // (onOpenInNewWindow と同じ理由。AppState.openFromHistory の戻り値)。
-            onOpenFromHistory: { url, intent in
-                let openedHere = appState.openFromHistory(
-                    url, intent: intent, launchCoordinator: launchCoordinator, openWindow: openWindow)
-                if openedHere, dismissesOnAction { appState.isSidePanelRevealed = false }
-            },
-            onHistoryOpenFailure: { message in appState.postViewerNotice(message) },
-            onBrowseToFolder: { url, intent in
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
-                // 履歴には残さない(SidePanelView.onBrowseToFolderのコメント参照)。
-                // 「開く」指示ではなく移動の結果そこが映るだけなので、同じ本を開いている
-                // 別のウインドウへも譲らない(AppState.open(request:reusesExistingWindow:)参照)。
-                // 確かめ始めたときの控えで照合する(待つ間にこの窓で何か頼まれていたら開かない。2026-10-04 のレビューの R8a-1)。
-                appState.open(url: url, recordsInHistory: false, reusesExistingWindow: false, intent: intent)
-            },
-            openIntentOwner: appState,
-            onJumpToPage: { index in
-                appState.jumpToPageIndex?(index)
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
-            },
-            // 一覧を辿っている途中なので、パネルは閉じない(SidePanelView.onShowSteppedInPage)。
-            onShowSteppedInPage: { index in appState.jumpToPageIndex?(index) },
-            // ページの右クリックからのブックマークの追加/削除(ユーザー要望)。実装は
-            // ViewerViewが持つため橋渡し越しに呼ぶ(AppState.toggleBookmarkAtIndex参照)。
-            // パネルは閉じない ―― 続けて別のページにも付けられるようにするため。
-            onToggleBookmarkAtPage: { index in appState.toggleBookmarkAtIndex?(index) },
-            // 行の右クリックからの「新規ノーマル/シークレットウインドウ・新規タブで開く」
-            // (ユーザー要望)。開き方の判断も実際の手順もBookWindowOpenerが1箇所で持つ。
-            // 派生元(from:)はこのウインドウのAppState ―― 新しいタブの追加先と、
-            // 「新規タブで開く」がシークレットを引き継ぐかどうかがここで決まる。
-            //
-            // パネルは閉じない(SidePanelView.onOpenInNewWindowのコメント参照)。
-            onOpenInNewWindow: { url, destination in
-                BookWindowOpener.open(
-                    BookOpenRequest(url),
-                    to: destination,
-                    from: appState,
-                    launchCoordinator: launchCoordinator,
-                    openWindow: openWindow
-                )
-            },
-            // ライブラリのツリーから(要求にコレクションの本の並びが載る。SidePanelView.onOpenRequest)。
-            onOpenRequest: { request, intent in
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
-                appState.open(request: request, intent: intent)
-            },
-            onOpenRequestInNewWindow: { request, destination in
-                BookWindowOpener.open(
-                    request, to: destination, from: appState,
-                    launchCoordinator: launchCoordinator, openWindow: openWindow
-                )
-            },
-            bookmarks: appState.currentBookmarks,
-            currentPageIndex: appState.currentPageIndex,
-            partnerPageIndex: appState.currentPartnerPageIndex,
-            hasBook: appState.currentBook != nil,
-            currentBookPath: appState.currentBook?.id,
-            loadPageThumbnail: appState.loadPageThumbnail,
-            isPrivateWindow: isPrivateWindow,
-            // ＋/鉛筆(ブックマークの追加/編集)は、履歴の非表示とは別条件。
-            // その場限りの本でも無効にする必要があるが、履歴そのものは通常どおり見せる
-            // (SidePanelViewのallowsLibraryEditingのコメント参照)。
-            // 書く瞬間の判定(要求 Q38。シークレットフォルダの一覧が変わると AppState が描き直させる)。
-            allowsLibraryEditing: appState.currentBook.map { appState.recording(forBookID: $0.id) == .kept } ?? !isPrivateWindow,
-            bookLacksBrowsableLocation: appState.currentBook?.hasBrowsableLocation == false,
-            loadPageImage: appState.loadPageImage,
-            pageThumbnailGeneration: appState.pageThumbnailGeneration,
-            // モード切替の左の「ウェルカム画面へ戻る」(改善要望5)。本を開いていなければnil
-            // = ボタンは押せない(既にウェルカム画面なので戻る先が無い)。
-            //
-            // appState.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への
-            // 書き戻しを閉じる(closeReadingSync)必要があり、それを持っているのが
-            // ViewerViewだけのため(ViewerView.returnToWelcome()参照)。
-            onReturnToWelcome: appState.currentBook == nil
-                ? nil : { appState.performViewerAction?(.returnToWelcome) },
-            onAddBookmark: { appState.addBookmarkAction?() },
-            onEditBookmarks: { showBookmarkEditorWindow() },
-            onJumpToBookmark: { bookmark in
-                appState.jumpToBookmark?(bookmark)
-                if dismissesOnAction { appState.isSidePanelRevealed = false }
-            },
+            dismiss: { if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) } },
+            onEditBookmarks: showBookmarkEditorWindow,
             onRenameBookmark: { bookmark in
                 sidePanelRenameText = ""
                 renamingBookmark = bookmark
                 DispatchQueue.main.async { sidePanelRenameText = bookmark.name }
-            },
-            // ブックマークだけは確認を挟まずその場で消す(SidePanelView側のコメント参照)。
-            onDeleteBookmark: { [weak appState] bookmark in
-                DataUndoStack.deleteBookmarks([bookmark], in: bookmarkStore, recordingOn: appState?.dataUndo)
             },
             // ブックマークモード下段のライブラリのツリーは、このウインドウのウェルカム画面と
             // 同じ並び順で並べる(SidePanelLibraryTreeSectionの型コメント)。
@@ -1777,7 +1557,7 @@ struct ContentView: View {
         // 浮かせている表示のほうは、呼び出し側で別のフレーム(sidePanelScreenFrame)を報告している。
         .background {
             if isDocked {
-                PanelScreenFrameAccessor { appState.dockedSidePanelScreenFrame = $0 }
+                ViewFrameReporter(in: .screen) { appState.dockedSidePanelScreenFrame = $0 }
                     .onDisappear { appState.dockedSidePanelScreenFrame = .zero }
             }
         }
@@ -1795,29 +1575,16 @@ struct ContentView: View {
         openWindow(id: "editBookmarks")
     }
 
-    /// サイドパネルのホバー表示/非表示を検知する、ウインドウ内`.mouseMoved`のローカルモニタ。
-    /// ViewerView.makeScrollMonitorとは完全に独立しており、カーソルのX座標だけを見て判定する。
-    ///
-    /// このウインドウ宛て以外のマウス移動(このアプリの他のウインドウ・環境設定ウインドウなど)は
-    /// ホバー表示の判定には使わないが、そのときカーソルが幾何的にもこのウインドウの外にあれば、
-    /// 自動表示中のものを閉じる対象になる(dismissAutoRevealedChromeIfCursorLeftWindow参照)。
-    private func installSidePanelHoverMonitorIfNeeded() {
-        guard sidePanelHoverMonitor == nil else { return }
-        sidePanelHoverMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { event in
-            guard let window = appState.hostWindow else { return event }
-            // カーソルがウインドウの外へ出ていれば、ホバー表示の判定より先にすべて閉じる。
-            if dismissAutoRevealedChromeIfCursorLeftWindow(window) { return event }
-            guard event.window === window else { return event }
-            updateSidePanelReveal(forMouseLocationInWindow: event.locationInWindow, window: window)
-            return event
-        }
+    /// 端に近づけて出すもの(EdgeReveal)の見張りを始め、サイドパネルの規則を登録する。
+    private func startEdgeReveal() {
+        let appState = appState
+        appState.edgeReveal.start { [weak appState] in appState?.hostWindow }
+        appState.edgeReveal.setRule({ sidePanelAnswer(at: $0, in: $1) }, for: .sidePanel)
     }
 
-    /// マウスカーソルの位置に応じて、ホバー表示中のサイドパネルを表示/非表示する。
+    /// サイドパネルを、カーソルがこの位置にあるときに出すか(EdgeReveal.Rule。`location` はウインドウ座標)。
     ///
-    /// 表示メニューの「サイドパネルを隠す」がOFF(既定)のときは、サイドパネルは常時表示
-    /// されているため何もしない(hideToolbar/hideProgressBarのY座標版の自動隠しが
-    /// フルスクリーン中またはON時にしか意味を持たないのと同じ考え方)。ONのときだけ、
+    /// 表示メニューの「サイドパネルを隠す」がONのときだけ意味を持つ(OFFなら常時表示されている)。
     /// 表示前はウインドウ端の狭い帯(sidePanelRevealBandWidth)に入ったら表示し、表示後は
     /// パネル自体の表示幅(sidePanelWidth。ユーザーがドラッグで調整できるため固定値ではない。
     /// 表示前の帯よりずっと広い)よりビューア側へ出たら閉じる。もし表示後も同じ狭い帯を
@@ -1829,56 +1596,21 @@ struct ContentView: View {
     /// 左右どちらの端を見るかは環境設定(sidePanelPosition)で決まる。判定はウインドウ座標系の
     /// X座標(常に左が原点)で行い、右側配置のときはウインドウの内容幅から見た距離に読み替える。
     ///
-    /// ツールバー/プログレスバーの自動表示(Y座標の帯、ViewerView側)とは判定ロジック・
-    /// 描画レイヤーともに独立しているが、パネル側の端の上下の角では両方の帯が同時に
-    /// 成立し得る。何も対策しないと、表示中のツールバーの上をカーソルが横へ移動して
-    /// 端に近づいただけでサイドパネルまで表示されてしまう(ユーザー報告)。
-    /// appState.isChromeAutoRevealed(ツールバー/プログレスバーが今まさに表示されているか)を
-    /// 見て、それらが既にカーソルの主導権を握っている間は新たに表示しない。
-    ///
-    /// 表示するのは、環境設定「表示までの時間」のサイドパネルぶん(既定0=即時)を待ってから
-    /// (scheduleSidePanelReveal参照)。隠すほうは待たない。
-    private func updateSidePanelReveal(forMouseLocationInWindow location: CGPoint, window: NSWindow) {
-        guard preferences.sidePanelFeatureEnabled, appState.hideSidePanel else {
-            cancelPendingSidePanelReveal()
-            return
-        }
-        // ウェルカム画面でサイドパネルを出さない設定のときは、端に近づいても反応しない
-        // (isSidePanelSuppressedForWelcome参照)。
-        guard !isSidePanelSuppressedForWelcome else {
-            cancelPendingSidePanelReveal()
-            return
-        }
-        // 拡大鏡(ルーペ)表示中は、カーソルを端に近づけてもサイドパネルを表示させない
-        // (ユーザー要望: 拡大鏡での閲覧を妨げないため。ONにした瞬間の強制非表示は
-        // ViewerViewのisLoupeActiveのonChange側で行う)。
-        guard !appState.isLoupeActive else {
-            cancelPendingSidePanelReveal()
-            return
-        }
-        // メニューが開いている間は、表示も非表示も行わない
-        // (installMenuTrackingObserversIfNeededのコメント参照)。
-        guard !isMenuTracking else { return }
-        // パネルの行から開いたリネーム・削除のダイアログが出ている間も同じ
-        // (isSidePanelEditingDialogPresentedのコメント参照)。
-        guard !isSidePanelEditingDialogPresented else { return }
-        let distanceFromPanelEdge = distanceFromPanelEdge(forMouseLocationInWindow: location, window: window)
-        if appState.isSidePanelRevealed {
-            // + sidePanelHideMargin: パネルのビューア側の端にある幅調整ハンドル
-            // (widthDragHitArea)自体が境界(sidePanelWidth)ぎりぎりの位置にあるため、
-            // 余裕を持たせないとハンドルをつかもうとしただけでここに引っかかり隠れてしまう
-            // (ユーザー報告)。
-            if distanceFromPanelEdge > sidePanelWidth + Self.sidePanelHideMargin {
-                appState.isSidePanelRevealed = false
-            }
-        } else if distanceFromPanelEdge <= Self.sidePanelRevealBandWidth, !appState.isChromeAutoRevealed {
-            // ここでフォルダブラウザを再アンカーしてはいけない(本の切り替わりを見ている
-            // .onChange(of: appState.currentBook?.id)のコメント参照)。表示するだけ。
-            scheduleSidePanelReveal()
-        } else {
-            // 帯から出たら、表示待ちは取り消す(通りすがりでは表示しない)。
-            cancelPendingSidePanelReveal()
-        }
+    /// 出すときにフォルダブラウザを再アンカーしてはいけない(本の切り替わりを見ている
+    /// .onChange(of: appState.currentBook?.id)のコメント参照)。
+    private func sidePanelAnswer(at location: CGPoint, in window: NSWindow) -> EdgeReveal.Answer {
+        // パネルの行から開いたダイアログの間は、隠す設定かに関わらず何も出し入れしない。ダイアログはウインドウの
+        // 外側にはみ出さないが、そこへカーソルを運ぶ途中でウインドウの外を通ることはある。
+        guard !isSidePanelEditingDialogPresented else { return .hold }
+        guard preferences.sidePanelFeatureEnabled, appState.hideSidePanel, !isSidePanelSuppressedForWelcome else { return .outside }
+        // 拡大鏡(ルーペ)表示中は、カーソルを端に近づけても表示させない(ユーザー要望: 拡大鏡での閲覧を妨げないため)。
+        guard !appState.menu.viewer.isLoupeActive else { return .outside }
+        // + sidePanelHideMargin: パネルのビューア側の端にある幅調整ハンドル(widthDragHitArea)自体が境界(sidePanelWidth)
+        // ぎりぎりの位置にあるため、余裕を持たせないとハンドルをつかもうとしただけで隠れてしまう(ユーザー報告)。
+        let band = appState.edgeReveal.isShown(.sidePanel)
+            ? sidePanelWidth + Self.sidePanelHideMargin : Self.sidePanelRevealBandWidth
+        guard distanceFromPanelEdge(forMouseLocationInWindow: location, window: window) <= band else { return .outside }
+        return .inside([.sidePanel: effectiveAppearance.sidePanelRevealDelayNanoseconds])
     }
 
     /// パネルを置いている側のウインドウ端から、カーソルまでの距離。左配置ならX座標そのもの、
@@ -1893,197 +1625,6 @@ struct ContentView: View {
             let contentWidth = window.contentView?.bounds.width ?? window.frame.width
             return contentWidth - location.x
         }
-    }
-
-    /// サイドパネルを、環境設定の「表示までの時間」(ツールバー・プログレスバー・サイドパネルで
-    /// それぞれ独立して設定できる)だけ待ってから表示する。0(既定)ならその場で表示する。
-    ///
-    /// 待っている間にカーソルが帯から出れば、上のupdateSidePanelRevealがこのタスクを取り消すので、
-    /// パネルは出てこないまま終わる(ユーザー要望: 別のウインドウやメニューバーへカーソルを
-    /// 動かしたいだけのときに、通りすがりで隠している部分が反応するのを避けるため)。
-    private func scheduleSidePanelReveal() {
-        let delay = effectiveAppearance.sidePanelRevealDelayNanoseconds
-        guard delay > 0 else {
-            cancelPendingSidePanelReveal()
-            appState.isSidePanelRevealed = true
-            return
-        }
-        // 既に待機中なら積み直さない。積み直すと、帯の中でカーソルを動かし続けている限り
-        // いつまでも表示されないことになる。
-        guard sidePanelRevealTask == nil else { return }
-        sidePanelRevealTask = Task {
-            try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                sidePanelRevealTask = nil
-                guard isSidePanelRevealBandStillActive() else { return }
-                appState.isSidePanelRevealed = true
-            }
-        }
-    }
-
-    /// 表示待ちのタスクを取り消す。nilのときに何もしないのは意味の無い代入を避けるためだけでは
-    /// ない。ここはカーソルが帯の外にある間、マウスを動かすたびに呼ばれる経路にあり、@Stateへ
-    /// 代入すればTaskはEquatableでないため毎回ビューの再評価が走ってしまう。
-    private func cancelPendingSidePanelReveal() {
-        guard let task = sidePanelRevealTask else { return }
-        task.cancel()
-        sidePanelRevealTask = nil
-    }
-
-    /// 待ち時間が明けた瞬間に、「今もカーソルが端の帯の中にあり、表示してよい状態か」を
-    /// 現在のカーソル位置から確かめ直す。
-    ///
-    /// 待っている間にカーソルがウインドウの外(メニューバー・他のアプリのウインドウ)へ抜けると、
-    /// ローカルモニタには何も届かず、タスクが取り消されないまま残ることがある。
-    /// 「メニューバーへ移動したいだけなのに反応する」のを避けるための設定なので、ここで
-    /// 取りこぼすと目的そのものを外す。判定内容はupdateSidePanelRevealと同じで、入力を
-    /// イベントの座標ではなく現在のカーソル位置(NSEvent.mouseLocation)に替えただけ。
-    private func isSidePanelRevealBandStillActive() -> Bool {
-        guard preferences.sidePanelFeatureEnabled, appState.hideSidePanel else { return false }
-        guard !isSidePanelSuppressedForWelcome else { return false }
-        guard !appState.isLoupeActive, !isMenuTracking, !isSidePanelEditingDialogPresented else { return false }
-        guard !appState.isChromeAutoRevealed else { return false }
-        guard let window = appState.hostWindow, window.isKeyWindow else { return false }
-        let screenLocation = NSEvent.mouseLocation
-        guard window.frame.contains(screenLocation) else { return false }
-        // locationInWindowと同じ座標系(ウインドウのフレーム左下が原点)へ変換してから、
-        // 端の帯の判定にかける。
-        let location = window.convertPoint(fromScreen: screenLocation)
-        return distanceFromPanelEdge(forMouseLocationInWindow: location, window: window)
-            <= Self.sidePanelRevealBandWidth
-    }
-
-    /// カーソルがこのウインドウの外に出ていれば、マウスの位置によって自動表示されているもの
-    /// (ホバー表示中のサイドパネル、およびツールバー/プログレスバー)をすべて閉じ、trueを返す
-    /// (ユーザー要望)。
-    ///
-    /// 呼び出し経路は3つあり、いずれも「カーソルが外に出たかもしれない」という通知でしかない。
-    /// 実際に閉じるかどうかの判断はすべてここに集約している。
-    /// - ローカルモニタ: このアプリ宛てのマウス移動(installSidePanelHoverMonitorIfNeeded)
-    /// - グローバルモニタ: 他のアプリ宛てのマウス移動(updateOutsideWindowMonitor)
-    /// - NSTrackingArea: メニューバーへ抜けた場合など、上の2つに届かない経路
-    ///   (WindowMouseExitAccessor)
-    ///
-    /// 判定はウインドウのフレーム(スクリーン座標)に入っているかどうかだけで行う。他のアプリの
-    /// ウインドウがこのウインドウの上に重なっており、その上をカーソルが通っている場合は「外」とは
-    /// 見なさないが、その場合そもそもパネル自体が隠れて見えておらず実害が無いため、判定を
-    /// 複雑にしてまで扱う必要は無いと判断した。
-    ///
-    /// ツールバー/プログレスバー側は、実際の表示状態(ViewerViewの@State)を直接触れないため
-    /// AppState経由の橋渡し(hideAutoRevealedChrome)を呼ぶ。本を開いていない(ViewerViewが
-    /// 無い)ときはnilで、閉じるべきものも無いため何も起きない。
-    @discardableResult
-    private func dismissAutoRevealedChromeIfCursorLeftWindow(_ window: NSWindow) -> Bool {
-        guard !window.frame.contains(NSEvent.mouseLocation) else { return false }
-        // メニューが開いている間は閉じない。開いたメニュー自体がウインドウの外へはみ出して
-        // 表示されるため、その上へカーソルを動かしただけでここへ来てしまう
-        // (installMenuTrackingObserversIfNeededのコメント参照)。カーソルが外に出ていること
-        // 自体は事実なので、戻り値はtrueのまま返す。
-        guard !isMenuTracking else { return true }
-        // パネルの行から開いたダイアログが出ている間も閉じない。ダイアログはウインドウの
-        // 外側にはみ出さないが、そこへカーソルを運ぶ途中でウインドウの外を通ることはある。
-        guard !isSidePanelEditingDialogPresented else { return true }
-        // 表示待ちの予約は、まだ何も表示されていなくても(=下のhasAutoRevealedChromeが
-        // falseでも)取り消す必要がある。外へ出たあとに待ち時間が明けて表示される、という
-        // 取り違えを防ぐため。
-        cancelPendingSidePanelReveal()
-        // 閉じるものが1つも無ければ、外に出ていること(戻り値)だけ伝えて何もしない。
-        // このアプリの他のウインドウ(環境設定ウインドウなど)の上でマウスを動かしている間は
-        // ローカルモニタがマウス移動のたびにここへ来るため、無条件に@Publishedへ書き戻すと、
-        // 値が変わらなくてもobjectWillChangeが毎回発火し、ウインドウ全体が無駄に再評価される。
-        guard hasAutoRevealedChrome else { return true }
-        if appState.isSidePanelRevealed {
-            appState.isSidePanelRevealed = false
-        }
-        appState.hideAutoRevealedChrome?()
-        return true
-    }
-
-    /// カーソルがウインドウの外へ出たことを、他のアプリの上を通っている間も検知できるように
-    /// するためのグローバルモニタを、必要に応じて付け外しする。
-    ///
-    /// ローカルモニタ(installSidePanelHoverMonitorIfNeeded)はこのアプリ宛てのイベントしか
-    /// 見られないため、カーソルが他のアプリのウインドウやデスクトップの上へ出ていくと、
-    /// そこから先のマウス移動が一切届かない。ページ一覧パネルの「外側クリックで閉じる」
-    /// (ViewerView.installThumbnailGridOutsideClickMonitorsIfNeeded)と同じく、ローカルと
-    /// グローバルの2本立てにすることで、どちらの経路でも確実に検知する。
-    ///
-    /// グローバルモニタはこのアプリの外で起きるマウス移動すべてで呼ばれるため、閉じるべきものが
-    /// 1つでも表示されている間(isSidePanelRevealed / isChromeAutoRevealed)だけ取り付ける。
-    /// なお、このモニタからはホバー表示の判定(updateSidePanelReveal)は行わない。他のアプリの
-    /// ウインドウがこのウインドウに重なっている場合、カーソルはそのアプリの上にあるのに座標だけは
-    /// このウインドウの内側、という状態があり得るため。
-    private func updateOutsideWindowMonitor() {
-        guard hasAutoRevealedChrome else {
-            removeOutsideWindowMonitor()
-            return
-        }
-        guard outsideWindowMonitor == nil else { return }
-        outsideWindowMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
-            guard let window = appState.hostWindow else { return }
-            dismissAutoRevealedChromeIfCursorLeftWindow(window)
-        }
-    }
-
-    /// このアプリのメニュー(メニューバー、右クリックメニュー、そしてサイドパネル上部の
-    /// 並べ替えメニューのようなウインドウ内のポップアップ)が開いている間は、ホバー表示中の
-    /// サイドパネルを閉じないようにするための購読を取り付ける。
-    ///
-    /// 開いたメニューはウインドウの外へはみ出して表示されるため、何もしないと、メニューの
-    /// 項目を選ぼうとカーソルを動かした瞬間に「カーソルがウインドウの外へ出た」と判定され、
-    /// メニューを載せているパネルごと消えてしまう(メニューも道連れに閉じる)。
-    ///
-    /// さらに、メニューのトラッキング中にSwiftUIのビューを消すと、macOS 26では
-    /// トラッキング中のメインメニュー再構築(NSMenu setItemArray:)が走ってクラッシュすることが
-    /// 分かっている(ViewerView.pendingThumbnailGridDismissAfterMenuのコメント参照)。
-    /// つまりここで閉じないことは、見た目だけの問題ではない。
-    ///
-    /// object: nilなので、このアプリ内のどのメニューが開いても反応する(ViewerView側の
-    /// カーソル自動非表示の抑止と同じ形)。メニューが閉じた時点でカーソルが本当にウインドウの
-    /// 外にあれば、そこで改めて閉じる。
-    private func installMenuTrackingObserversIfNeeded() {
-        guard menuTrackingObservers.isEmpty else { return }
-        let didBeginTracking = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { _ in
-            isMenuTracking = true
-        }
-        let didEndTracking = NotificationCenter.default.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { _ in
-            isMenuTracking = false
-            // 閉じ直後のこの時点ではまだメニューの後始末が走っている可能性があるため、
-            // ビューを消し得る判定は次のループへ回す(macOS 26のクラッシュを避けるための
-            // ViewerView側の対処と同じ考え方)。
-            DispatchQueue.main.async {
-                guard let window = appState.hostWindow else { return }
-                dismissAutoRevealedChromeIfCursorLeftWindow(window)
-            }
-        }
-        menuTrackingObservers = [didBeginTracking, didEndTracking]
-    }
-
-    private func removeMenuTrackingObservers() {
-        for token in menuTrackingObservers {
-            NotificationCenter.default.removeObserver(token)
-        }
-        menuTrackingObservers = []
-    }
-
-    private func removeSidePanelHoverMonitor() {
-        if let sidePanelHoverMonitor {
-            NSEvent.removeMonitor(sidePanelHoverMonitor)
-        }
-        sidePanelHoverMonitor = nil
-        cancelPendingSidePanelReveal()
-    }
-
-    private func removeOutsideWindowMonitor() {
-        if let outsideWindowMonitor {
-            NSEvent.removeMonitor(outsideWindowMonitor)
-        }
-        outsideWindowMonitor = nil
     }
 
     /// 本が切り替わる(開く/閉じる/次の本・前の本へ移動する)たびに、サイドパネル下段
@@ -2170,66 +1711,6 @@ struct ContentView: View {
 }
 
 
-/// サイドパネルの行を右クリックして行う、ブックマークのリネームのダイアログ(ユーザー要望)。
-///
-/// ■ なぜContentViewのbodyに直接書かないのか
-/// 以前はお気に入りのリネーム・削除と合わせて5つの`.alert`をbodyへ重ね、Swiftの型チェックが時間内に終わらなくなった
-/// (`the compiler is unable to type-check this expression in reasonable time`)。SwiftUIのbodyは修飾子を重ねるたびに型が
-/// 入れ子になって膨らむため、まとまった一式はこうしてModifierへ切り出し、body側の式を短く保つ。
-///
-/// ■ なぜSidePanelViewではなくContentView側にあるのか
-/// パネルを隠す設定のときパネル自体はホバーで出入りするが、このビューは常にある。
-/// また、ダイアログが出ている間だけホバーによる自動非表示を止める必要があり、その判断は
-/// ホバーの監視を持つContentViewにしか書けない(ContentView.isSidePanelEditingDialogPresented
-/// のコメント参照)。ブックマークの削除は確認せずその場で消える(SidePanelView側のコメント参照)。
-private struct SidePanelEditingDialogs: ViewModifier {
-    @EnvironmentObject private var preferences: AppPreferences
-    @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @Binding var renamingBookmark: BookmarkRow?
-    @Binding var renameText: String
-    /// 名前を変えようとしたブックマークがもう無かったときの知らせ(AppState.postViewerNotice。BE-10)。
-    var onNotice: (String) -> Void
-    /// 書き込みを記録するか(AppState.recording(forBookID:))。
-    var recordingFor: (String) -> Recording
-
-    func body(content: Content) -> some View {
-        content
-        .alert(
-            "Rename Bookmark",
-            isPresented: Binding(
-                get: { renamingBookmark != nil },
-                set: { isPresented in if !isPresented { renamingBookmark = nil } }
-            )
-        ) {
-            TextField("Name", text: $renameText)
-            // 名前を入れる面の確定ボタンはどこも「名前を変更」(ダイアログの作法 ―― docs/09)。
-            Button("Rename") {
-                // 保存の時点で id から引き直す。アラートを出している間に別のウインドウで消されていれば、書かずに知らせる
-                // (2026-10-04 の監査 BE-10 = SP-14。BookmarkStore.rename(bookmarkID:to:))。
-                if let bookmark = renamingBookmark, !bookmarkStore.rename(
-                    bookmarkID: bookmark.id, to: renameText, recording: recordingFor(bookmark.bookID)
-                ) {
-                    onNotice(BookmarkStore.renamedBookmarkGoneMessage(locale: preferences.effectiveLocale))
-                }
-                renamingBookmark = nil
-            }
-            Button("Cancel", role: .cancel) { renamingBookmark = nil }
-        }
-    }
-}
-
-/// ビューアに出ている本の値を AppState の写しへ渡す(`AppState.setMenuShownBook`。監査 M-6)。
-private struct MenuShownBookSync: ViewModifier {
-    let book: MenuShownBook
-    let appState: AppState
-
-    func body(content: Content) -> some View {
-        content.onChange(of: book, initial: true) { _, book in
-            appState.setMenuShownBook(book)
-        }
-    }
-}
-
 /// `ContentView.fileBrowserMenuSelection` の覚え書き。鍵が同じなら前の値を返す(本体の評価の中で使うので publish しない)。
 @MainActor
 private final class FileBrowserMenuSelectionMemo {
@@ -2262,21 +1743,6 @@ private final class FileBrowserMenuSelectionMemo {
     }
 }
 
-private extension View {
-    func sidePanelEditingDialogs(
-        renamingBookmark: Binding<BookmarkRow?>,
-        renameText: Binding<String>,
-        onNotice: @escaping (String) -> Void,
-        recordingFor: @escaping (String) -> Recording
-    ) -> some View {
-        modifier(SidePanelEditingDialogs(
-            renamingBookmark: renamingBookmark,
-            renameText: renameText,
-            onNotice: onNotice,
-            recordingFor: recordingFor
-        ))
-    }
-}
 
 
 extension ContentView {
@@ -2290,19 +1756,16 @@ extension ContentView {
     fileprivate func scheduleSecretFolderMigrationNotice() {
         guard secretFolderStore.hasPendingMigrationNotice else { return }
         let locale = preferences.effectiveLocale
-        Task { @MainActor [weak appState, secretFolderStore, openSettings] in
+        Task.after(.seconds(1)) { [weak appState, secretFolderStore, openSettings] in
             // 窓が出来上がってから(シートの親が要る)。
-            try? await Task.sleep(for: .seconds(1))
             guard secretFolderStore.hasPendingMigrationNotice, !Self.isPresentingSecretFolderMigrationNotice,
                   let window = appState?.hostWindow, window.isVisible
             else { return }
             Self.isPresentingSecretFolderMigrationNotice = true
             defer { Self.isPresentingSecretFolderMigrationNotice = false }
-            let alert = NSAlert()
-            alert.messageText = String(localized: "Excluded folders are now secret folders.", language: locale)
-            alert.informativeText = String(localized: "Books in them leave no history or saved data.", language: locale)
-            alert.addButton(withTitle: String(localized: "OK", language: locale))
-            alert.addButton(withTitle: String(localized: "Open Settings…", language: locale))
+            let alert = NSAlert(
+                locale.text("Excluded folders are now secret folders."), locale.text("Books in them leave no history or saved data."),
+                .plain(locale.text("OK")), .plain(locale.text("Open Settings…")))
             let response = await WindowSheet.run(alert, for: window)
             guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
             secretFolderStore.markMigrationNoticeShown()
@@ -2314,24 +1777,7 @@ extension ContentView {
     }
 }
 
-/// シークレットフォルダの本・StackNest の本がビューアに出たら知らせる(ノーマルの窓で、シークレットの見た目へ切り替わったとき。
-/// SecretFolderStore・MangaBook.leavesNoRecord)。シークレットフォルダの中で次の本へ進んだときは出さない。
-/// ContentView.bookOrHome の式を短くするため切り出してある(そこのコメント: CI の Xcode 26.6 が型を決めきれずに止まる)。
-private struct NoRecordNotice: ViewModifier {
-    let reason: NoRecordReason?
-    let isPrivateWindow: Bool
-    let post: (NoRecordReason) -> Void
-
-    func body(content: Content) -> some View {
-        // そうでない本から替わったとき(理由が替わったときも)だけ知らせる。同じ理由の本が続くあいだは繰り返さない。
-        content.onChange(of: reason) { previous, reason in
-            guard let reason, reason != previous, !isPrivateWindow else { return }
-            post(reason)
-        }
-    }
-}
-
-/// 出ている本が記録を残さない理由のうち、ノーマルの窓で知らせるもの(NoRecordNotice)。StackNest の本はシークレットフォルダの中に
+/// 出ている本が記録を残さない理由のうち、ノーマルの窓で知らせるもの。StackNest の本はシークレットフォルダの中に
 /// あっても StackNest の本として知らせる(参照ファイルの場所は本の置き場所ではない)。
 enum NoRecordReason: Equatable {
     case secretFolder, stackNest
@@ -2348,42 +1794,10 @@ enum NoRecordReason: Equatable {
     }
 }
 
-/// シークレットフォルダの本をシークレットウインドウで開く頼みを受ける(AppState.privateRedirect。ContentView.bookOrHome の式を
-/// 短くするため切り出してある ―― NoRecordNotice と同じ理由)。
-private struct SecretFolderPrivateRedirect: ViewModifier {
-    let redirect: AppState.PrivateRedirect?
-    let perform: (AppState.PrivateRedirect) -> Void
-
-    func body(content: Content) -> some View {
-        content.onChange(of: redirect) { _, redirect in
-            if let redirect { perform(redirect) }
-        }
-    }
-}
-
-/// ウインドウの WindowGroup の値を、表示中の本の要求に揃える(ContentView.windowValue のコメント)。本を閉じてホームに戻ったら・
-/// 最初の本の読み込みが本を出さずに終わったら(開けなかった・やめた)nil。揃えるのは変わったときだけ(最初の値は、そのウインドウを
-/// 作った要求そのもの)。読み込み中は触らない。
-enum WindowValueState: Equatable {
+/// ウインドウの値を何に揃えるか(ContentView.applyShownBookObservers)。
+private enum WindowValueState: Equatable {
     case loading
     case shown(BookOpenRequest)
     case home
 }
 
-private struct WindowValueSync: ViewModifier {
-    let windowValue: Binding<WindowContentRequest?>?
-    let state: WindowValueState
-
-    func body(content: Content) -> some View {
-        content.onChange(of: state) { _, state in
-            guard let windowValue else { return }
-            let value: WindowContentRequest?
-            switch state {
-            case .loading: return
-            case .shown(let request): value = .book(request)
-            case .home: value = nil
-            }
-            if windowValue.wrappedValue != value { windowValue.wrappedValue = value }
-        }
-    }
-}

@@ -49,8 +49,6 @@ enum FileBrowserStartupLocation: String, CaseIterable, Identifiable, Hashable {
     case favorite
     /// 最後に表示したフォルダ。まだ無ければホーム。
     case lastFolder
-
-    var id: String { rawValue }
 }
 
 /// 他のアプリ(Finder など)からファイルブラウザへ項目をドロップしたときにすること
@@ -65,8 +63,6 @@ enum FileBrowserExternalDropAction: String, CaseIterable, Identifiable, Hashable
     case openInViewer
     /// 落とした場所へコピー・移動する(Finder と同じ規則。FileDropPlan)。
     case copyOrMove
-
-    var id: String { rawValue }
 }
 
 /// ファイルブラウザの右ペイン(リスト・アイコン)で、画像フォルダ(**直下に画像があるフォルダ**。規則 1 ――
@@ -87,8 +83,6 @@ enum FileBrowserImageFolderOpenAction: String, CaseIterable, Identifiable, Hasha
     /// 本としてビューアで開く。
     case openInViewer
 
-    var id: String { rawValue }
-
     /// 画像フォルダを本として開くか(ダブルクリック / Return)。
     var opensAsBook: Bool { self == .openInViewer }
 }
@@ -105,8 +99,6 @@ enum FileBrowserImageFileOpenAction: String, CaseIterable, Identifiable, Hashabl
     case onlyThatImage
     /// その画像が入っているフォルダを、その画像のページから本として開く(メニューの「このフォルダの画像をすべて開く」と同じ本)。
     case wholeFolder
-
-    var id: String { rawValue }
 }
 
 /// ファイルブラウザで画像ファイルを 1 つ開いたときに、実際に開くもの(`FileBrowserImageFileOpenAction`)。
@@ -145,7 +137,6 @@ enum FileBrowserCompressionFormat: String, CaseIterable, Identifiable, Hashable 
     case zip
     case cbz
 
-    var id: String { rawValue }
     var fileExtension: String { rawValue }
 }
 
@@ -159,8 +150,6 @@ enum FileBrowserRevealDestination: String, CaseIterable, Identifiable, Hashable 
     case newNormalWindow
     case newPrivateWindow
 
-    var id: String { rawValue }
-
     /// 新しいタブ/ウインドウの開き方(BookWindowOpener の行き先)。
     var bookOpenDestination: BookOpenDestination {
         switch self {
@@ -172,7 +161,7 @@ enum FileBrowserRevealDestination: String, CaseIterable, Identifiable, Hashable 
 }
 
 extension FileBrowserRevealDestination: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .newTab: "New Tab"
         case .newNormalWindow: "New Normal Window"
@@ -182,7 +171,7 @@ extension FileBrowserRevealDestination: SettingsOption {
 }
 
 extension FileBrowserCompressionFormat: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .zip: "ZIP (.zip)"
         case .cbz: "Comic Book ZIP (.cbz)"
@@ -191,7 +180,7 @@ extension FileBrowserCompressionFormat: SettingsOption {
 }
 
 extension FileBrowserExternalDropAction: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .openInViewer: "Open in Viewer"
         case .copyOrMove: "Copy or Move"
@@ -200,7 +189,7 @@ extension FileBrowserExternalDropAction: SettingsOption {
 }
 
 extension FileBrowserImageFolderOpenAction: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .openFolder: "Open Folder"
         case .openInViewer: "Open in Viewer"
@@ -209,7 +198,7 @@ extension FileBrowserImageFolderOpenAction: SettingsOption {
 }
 
 extension FileBrowserImageFileOpenAction: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .onlyThatImage: "Only That Image"
         case .wholeFolder: "Whole Folder as a Book"
@@ -218,7 +207,7 @@ extension FileBrowserImageFileOpenAction: SettingsOption {
 }
 
 extension FileBrowserStartupLocation: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .home: "Home Folder"
         case .favorite: "Favorite Location"

@@ -8,7 +8,7 @@ import Testing
 /// ホームの操作の統一(2026-09-27。docs/plans/home-interaction-design.md)のうち、画面を出さずに確かめられるもの。
 ///
 /// - クリック・キーの読み方(HomeGridInteraction)―― 本棚の 2 画面とスマートライブラリが同じ規則で読む
-/// - 頭文字で選ぶ(HomeTypeSelect)
+/// - 頭文字で選ぶ(TypeSelect)
 /// - 識別子の型を引数にした選択(GridSelection)
 /// - 落としたものの下調べ(DroppedBooks)―― 開けないものを開きに行かない・複数の本を並びにする
 @MainActor
@@ -53,11 +53,18 @@ struct HomeInteractionTests {
         #expect(I.keyCommand(key: .return, characters: "\r", modifiers: .command) == nil)
     }
 
+    @Test("⌫(U+007F で届く)と ⌦ を削除のキーと読み、頭文字とは読まない", arguments: ["\u{7F}", "\u{F728}"] as [Character])
+    func deleteKeys(character: Character) {
+        let key = KeyEquivalent(character)
+        #expect(HomeGridInteraction.isDelete(key))
+        #expect(HomeGridInteraction.keyCommand(key: key, characters: String(character), modifiers: []) == nil)
+    }
+
     // MARK: - 頭文字
 
     @Test("頭文字: 1 文字は今の位置の次から一巡、2 文字以上は先頭から。間が空いたら打ち直し。大小・全角半角は区別しない")
     func typeSelect() {
-        var select = HomeTypeSelect()
+        var select = TypeSelect()
         let names = ["Alpha", "beta", "Bravo", "ｃｈａｒｌｉｅ"]
         let start = Date(timeIntervalSince1970: 1_000_000)
         #expect(select.match("b", names: names, current: nil, now: start) == 1)
@@ -195,12 +202,12 @@ struct HomeInteractionTests {
             Issue.record("空のフォルダ 1 つで窓を作ろうとした")
             return
         }
-        #expect(single == String(format: String(localized: "“%@” can’t be opened as a book.", language: locale), "empty"))
+        #expect(single == locale.text("“%@” can’t be opened as a book.", "empty"))
         guard case .refuse(let several) = ExternalOpenPreparation.prepareForNewWindow([empty, note], order: .byName, locale: locale) else {
             Issue.record("本でないものだけで窓を作ろうとした")
             return
         }
-        #expect(several == String(localized: "None of the items can be opened as a book.", language: locale))
+        #expect(several == locale.text("None of the items can be opened as a book."))
         guard case .open(let request) = ExternalOpenPreparation.prepareForNewWindow([empty, book], order: .byName, locale: locale) else {
             Issue.record("本を開かなかった")
             return

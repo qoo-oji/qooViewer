@@ -12,15 +12,4 @@ enum ReopenBehavior: String, CaseIterable, Identifiable, Codable, Hashable {
     case fromStartIfFinishedLastTime
     /// そのつど「前回表示したページから再開しますか?」と尋ねる
     case ask
-
-    var id: String { rawValue }
-
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .resume: return "Resume from Last Page"
-        case .alwaysFromStart: return "Always Start from the Beginning"
-        case .fromStartIfFinishedLastTime: return "Start from the Beginning if Last Page Was Reached"
-        case .ask: return "Ask Each Time"
-        }
-    }
 }

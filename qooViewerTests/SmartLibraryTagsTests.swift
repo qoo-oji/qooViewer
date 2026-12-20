@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -143,7 +144,8 @@ struct SmartLibraryTagsTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(folder.url)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")))
+                                          records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")),
+                                          volumeChanges: Empty().eraseToAnyPublisher())
         catalog.activate()
         #expect(await eventuallyHere { catalog.hasLoaded && catalog.books.count == 1 })
         #expect(catalog.books.first?.tags == ["A"])
@@ -219,7 +221,8 @@ struct SmartLibraryTagsTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(folder.url)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")))
+                                          records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")),
+                                          volumeChanges: Empty().eraseToAnyPublisher())
         let stuck = StuckReads()
         catalog.tagRefreshReader = { _, _ in stuck.read() }
         catalog.activate()
@@ -264,7 +267,8 @@ struct SmartLibraryTagsTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(folder.url)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")))
+                                          records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")),
+                                          volumeChanges: Empty().eraseToAnyPublisher())
         #expect(catalog.refreshTags() == nil)
         #expect(await eventuallyHere { catalog.hasLoaded && catalog.books.first?.tags == ["A"] })
 

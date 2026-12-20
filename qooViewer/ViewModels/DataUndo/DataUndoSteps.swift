@@ -17,12 +17,11 @@ final class BookmarkDeletionUndo: DataUndoStep {
     init(store: BookmarkStore, snapshots: [BookmarkRow]) {
         self.store = store
         self.snapshots = snapshots
-        title = String(localized: "Bookmark Deletion", language: AppLanguage.menuBarLocale)
-        relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
-            .sink { [weak self] notification in
-                guard let notice = BookRelocationNotice(notification) else { return }
-                MainActor.assumeIsolated { self?.followRelocation(notice) }
-            }
+        title = AppLanguage.menuBarLocale.text("Bookmark Deletion")
+        relocationSubscription = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] notification in
+            guard let notice = BookRelocationNotice(notification) else { return }
+            self?.followRelocation(notice)
+        }
     }
 
     /// 積んでいる間に本が付け替えられたら、控えも新しい bookID・ページの鍵へ移す(2026-10-04 の監査 BE-13)。以前は消した時点の値の
@@ -59,7 +58,7 @@ final class HistoryRemovalUndo: DataUndoStep {
     init(store: RecentFilesStore, record: RecentFilesStore.RemovalRecord) {
         self.store = store
         self.record = record
-        title = String(localized: "History Deletion", language: AppLanguage.menuBarLocale)
+        title = AppLanguage.menuBarLocale.text("History Deletion")
     }
 
     func undo() -> DataUndoOutcome {
@@ -77,74 +76,48 @@ final class HistoryRemovalUndo: DataUndoStep {
     func discard() {}
 }
 
-/// コレクション・ライブラリの削除。表紙のファイルは、削除したまま積み場所から捨てられたときに消す(CollectionStore のコメント)。
+/// コレクション・ライブラリの削除と、コレクションからの本の削除。表紙のファイルは、削除したまま積み場所から捨てられたときに消す
+/// (CollectionStore のコメント)。
 @MainActor
-final class CollectionDeletionUndo: DataUndoStep {
+final class CollectionRemovalUndo: DataUndoStep {
     private weak var store: CollectionStore?
-    private let record: CollectionStore.CollectionDeletionRecord
+    private let restore: (CollectionStore) -> DataUndoOutcome
+    private let reapply: (CollectionStore) -> DataUndoOutcome
+    private let finalize: (CollectionStore) -> Void
     /// いま削除した状態か(取り消した後に捨てられたなら、表紙は消さない)。
-    private var isDeleted = true
+    private var isRemoved = true
     let title: String
 
     init(store: CollectionStore, record: CollectionStore.CollectionDeletionRecord) {
         self.store = store
-        self.record = record
-        title = String(
-            localized: record.library == nil ? "Collection Deletion" : "Collection Group Deletion",
-            language: AppLanguage.menuBarLocale
-        )
+        title = AppLanguage.menuBarLocale.text(record.library == nil ? "Collection Deletion" : "Collection Group Deletion")
+        restore = { $0.restore(record) }
+        reapply = { $0.reapply(record) ? .done : .failed }
+        finalize = { $0.finalizeDeletion(record) }
     }
-
-    func undo() -> DataUndoOutcome {
-        guard let store else { return .failed }
-        let outcome = store.restore(record)
-        if outcome.applied { isDeleted = false }
-        return outcome
-    }
-
-    func redo() -> DataUndoOutcome {
-        guard let store, store.reapply(record) else { return .failed }
-        isDeleted = true
-        return .done
-    }
-
-    func discard() {
-        guard isDeleted else { return }
-        store?.finalizeDeletion(record)
-    }
-}
-
-/// コレクションからの削除。表紙のファイルの扱いは CollectionDeletionUndo と同じ。
-@MainActor
-final class CollectionItemRemovalUndo: DataUndoStep {
-    private weak var store: CollectionStore?
-    private let record: CollectionStore.ItemRemovalRecord
-    private var isRemoved = true
-    let title: String
 
     init(store: CollectionStore, record: CollectionStore.ItemRemovalRecord) {
         self.store = store
-        self.record = record
-        title = String(localized: "Removal from Collection", language: AppLanguage.menuBarLocale)
+        title = AppLanguage.menuBarLocale.text("Removal from Collection")
+        restore = { $0.restore(record) }
+        reapply = { $0.reapply(record) }
+        finalize = { $0.finalizeRemoval(record) }
     }
 
     func undo() -> DataUndoOutcome {
-        guard let store else { return .failed }
-        let outcome = store.restore(record)
+        let outcome = store.map(restore) ?? .failed
         if outcome.applied { isRemoved = false }
         return outcome
     }
 
     func redo() -> DataUndoOutcome {
-        guard let store else { return .failed }
-        let outcome = store.reapply(record)
+        let outcome = store.map(reapply) ?? .failed
         if outcome.applied { isRemoved = true }
         return outcome
     }
 
     func discard() {
-        guard isRemoved else { return }
-        store?.finalizeRemoval(record)
+        if isRemoved { store.map(finalize) }
     }
 }
 
@@ -181,7 +154,7 @@ extension DataUndoStack {
             return
         }
         guard let record = store.deleteRecording(collections) else { return }
-        stack.push(CollectionDeletionUndo(store: store, record: record))
+        stack.push(CollectionRemovalUndo(store: store, record: record))
     }
 
     static func deleteLibrary(_ library: LibraryRow, in store: CollectionStore, recordingOn stack: DataUndoStack?) {
@@ -190,7 +163,7 @@ extension DataUndoStack {
             return
         }
         guard let record = store.deleteRecording(library) else { return }
-        stack.push(CollectionDeletionUndo(store: store, record: record))
+        stack.push(CollectionRemovalUndo(store: store, record: record))
     }
 
     /// 見つからない本の一覧で、チェックした本を外し、コレクションを削除する(起動時の掃除・同期の一覧。MissingBooksCleanupSheet)。
@@ -213,10 +186,10 @@ extension DataUndoStack {
         // 外してから削除する(空になるコレクションの中の本は、外す側の控えに入る)。取り消しは逆順(コレクションを戻してから本を戻す)。
         var steps: [any DataUndoStep] = []
         if let record = store.removeRecording(plan.items, includesSynced: sweep.includesSynced) {
-            steps.append(CollectionItemRemovalUndo(store: store, record: record))
+            steps.append(CollectionRemovalUndo(store: store, record: record))
         }
         if let record = store.deleteRecording(plan.collections) {
-            steps.append(CollectionDeletionUndo(store: store, record: record))
+            steps.append(CollectionRemovalUndo(store: store, record: record))
         }
         guard !steps.isEmpty else { return }
         // 編集メニューの名前は、コレクションの削除を含むならそちら(⌘Z 1 回で削除したコレクションも戻ることが読めるように)。
@@ -236,7 +209,7 @@ extension DataUndoStack {
             return
         }
         guard let record = store.removeRecording(items, includesSynced: includesSynced) else { return }
-        stack.push(CollectionItemRemovalUndo(store: store, record: record))
+        stack.push(CollectionRemovalUndo(store: store, record: record))
     }
 }
 

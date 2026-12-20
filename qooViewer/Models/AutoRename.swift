@@ -28,64 +28,41 @@ nonisolated struct AutoRenameRule: Codable, Identifiable, Equatable, Sendable {
         case fileExtension
     }
 
-    var id: UUID
+    var id = UUID()
     /// 利用者が付けた名前。空なら中身から付ける(`displayName`)。
-    var name: String
-    var isEnabled: Bool
-    var operation: Operation
-    var find: String
-    var replaceWith: String
-    var replaceScope: ReplaceScope
+    var name = ""
+    var isEnabled = true
+    var operation: Operation = .replaceText
+    var find = ""
+    var replaceWith = ""
+    var replaceScope: ReplaceScope = .name
     /// 「テキストを追加」で付ける文字列。
-    var addedText: String
-    var addPlacement: BulkRename.Placement
+    var addedText = ""
+    var addPlacement: BulkRename.Placement = .afterName
     /// 大文字小文字を区別するか(§8 の 3。既定は区別しない ―― Finder の一括リネームと同じ)。「テキストを追加」では「既に付いているか」の判定に使う。
-    var isCaseSensitive: Bool
+    var isCaseSensitive = false
     /// フォルダの名前も変えるか(§8 の 5。**既定 OFF**。コピー中のフォルダの名前を変えると Finder のコピーそのものが失敗するため ―― §9.2)。
     /// OFF でもサブフォルダの中のファイルは変える(「サブフォルダを含める」とは別の設定)。拡張子を置き換える規則はフォルダに掛けない。
-    var includesFolders: Bool
-    var targets: [AutoRenameTarget]
-
-    init(
-        id: UUID = UUID(), name: String = "", isEnabled: Bool = true, operation: Operation = .replaceText,
-        find: String = "", replaceWith: String = "", replaceScope: ReplaceScope = .name,
-        addedText: String = "", addPlacement: BulkRename.Placement = .afterName,
-        isCaseSensitive: Bool = false, includesFolders: Bool = false, targets: [AutoRenameTarget] = []
-    ) {
-        self.id = id
-        self.name = name
-        self.isEnabled = isEnabled
-        self.operation = operation
-        self.find = find
-        self.replaceWith = replaceWith
-        self.replaceScope = replaceScope
-        self.addedText = addedText
-        self.addPlacement = addPlacement
-        self.isCaseSensitive = isCaseSensitive
-        self.includesFolders = includesFolders
-        self.targets = targets
-    }
+    var includesFolders = false
+    var targets: [AutoRenameTarget] = []
 
     /// 一覧に出す名前。名前が空なら中身から(「“foo” → “bar”」「“.zip” → “.cbz”」「“[tag] ” + 名前」)、中身も空なら「名称未設定の規則」。
     func displayName(locale: Locale) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
-        guard hasEffect else { return String(localized: "Untitled Rule", language: locale) }
+        guard hasEffect else { return locale.text("Untitled Rule") }
         switch operation {
         case .replaceText:
             switch replaceScope {
             case .name:
-                return String(format: String(localized: "“%1$@” → “%2$@”", language: locale), find, replaceWith)
+                return locale.text("“%1$@” → “%2$@”", find, replaceWith)
             case .fileExtension:
-                return String(
-                    format: String(localized: "“%1$@” → “%2$@”", language: locale),
-                    "." + AutoRename.bareExtension(find), "." + AutoRename.bareExtension(replaceWith)
-                )
+                return locale.text("“%1$@” → “%2$@”", "." + AutoRename.bareExtension(find), "." + AutoRename.bareExtension(replaceWith))
             }
         case .addText:
             switch addPlacement {
-            case .beforeName: return String(format: String(localized: "“%@” + Name", language: locale), addedText)
-            case .afterName: return String(format: String(localized: "Name + “%@”", language: locale), addedText)
+            case .beforeName: return locale.text("“%@” + Name", addedText)
+            case .afterName: return locale.text("Name + “%@”", addedText)
             }
         }
     }
@@ -122,7 +99,9 @@ nonisolated struct AutoRenameRule: Codable, Identifiable, Equatable, Sendable {
         case id, name, isEnabled, operation, find, replaceWith, replaceScope, addedText, addPlacement, isCaseSensitive,
              includesFolders, targets
     }
+}
 
+nonisolated extension AutoRenameRule {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -204,12 +183,6 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
     func signature(for rule: AutoRenameRule) -> String {
         [rule.confirmationSignature, path, includesSubfolders ? "subfolders" : "direct"].joined(separator: "\u{0}")
     }
-
-    /// `folder` の直下の項目がこの対象に含まれるか(対象そのもの、または「サブフォルダを含める」ときの配下のフォルダ)。
-    func covers(folder: String) -> Bool {
-        let folder = PlaceKey.spelling(of: folder)
-        return folder == path || (includesSubfolders && PlaceKey.path(folder, isAtOrUnder: path))
-    }
 }
 
 /// 自動リネームの名前の決め方と、書き終わりの判定(純粋関数。ファイルには触らない ―― 触る部分は AutoRenameFileSystem)。
@@ -231,28 +204,8 @@ nonisolated enum AutoRename {
         }
 
         var operation: Operation
-        var isCaseSensitive: Bool
-        var includesFolders: Bool
-
-        init(operation: Operation, isCaseSensitive: Bool = false, includesFolders: Bool = false) {
-            self.operation = operation
-            self.isCaseSensitive = isCaseSensitive
-            self.includesFolders = includesFolders
-        }
-
-        /// ファイル名の置き換え。
-        init(find: String, replaceWith: String, isCaseSensitive: Bool = false, includesFolders: Bool = false) {
-            self.init(operation: .replace(find: find, with: replaceWith, scope: .name), isCaseSensitive: isCaseSensitive,
-                      includesFolders: includesFolders)
-        }
-
-        init(_ rule: AutoRenameRule) {
-            let operation: Operation = switch rule.operation {
-            case .replaceText: .replace(find: rule.find, with: rule.replaceWith, scope: rule.replaceScope)
-            case .addText: .add(text: rule.addedText, placement: rule.addPlacement)
-            }
-            self.init(operation: operation, isCaseSensitive: rule.isCaseSensitive, includesFolders: rule.includesFolders)
-        }
+        var isCaseSensitive = false
+        var includesFolders = false
 
         var appliesToFolders: Bool {
             guard includesFolders else { return false }
@@ -490,5 +443,20 @@ nonisolated enum AutoRenameFileSystem {
         else { return nil }
         return .init(size: size, modified: stamp.date)
     }
+}
 
+nonisolated extension AutoRename.RuleText {
+    /// ファイル名の置き換え。
+    init(find: String, replaceWith: String, isCaseSensitive: Bool = false, includesFolders: Bool = false) {
+        self.init(operation: .replace(find: find, with: replaceWith, scope: .name), isCaseSensitive: isCaseSensitive,
+                  includesFolders: includesFolders)
+    }
+
+    init(_ rule: AutoRenameRule) {
+        let operation: Operation = switch rule.operation {
+        case .replaceText: .replace(find: rule.find, with: rule.replaceWith, scope: rule.replaceScope)
+        case .addText: .add(text: rule.addedText, placement: rule.addPlacement)
+        }
+        self.init(operation: operation, isCaseSensitive: rule.isCaseSensitive, includesFolders: rule.includesFolders)
+    }
 }

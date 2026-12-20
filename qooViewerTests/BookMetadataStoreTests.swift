@@ -42,7 +42,7 @@ struct BookMetadataStoreTests {
         let written = try #require(library.records.rows(BookMetadataRow.self, bookID: oldID).first)
         library.records.update(BookMetadataRow.self, id: written.id) { $0.updatedAt = Self.olderDate }
 
-        let plan = BookRelocationPlan(bookIDs: [oldID: newID], locators: [:], directoryBookIDs: [])
+        let plan = BookRelocationPlan(bookIDs: [oldID: newID], locators: [:])
         #expect(library.metadata.applyBookRelocation(plan) == 1)
         #expect(library.metadata.metadata(forBookID: newID)?.updatedAt == Self.olderDate)
     }

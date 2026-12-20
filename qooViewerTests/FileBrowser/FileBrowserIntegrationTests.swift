@@ -230,7 +230,7 @@ struct FileBrowserIntegrationTests {
             await task?.value
             #expect(FileBrowserState.id(of: fixture.state.currentFolder) == FileBrowserState.id(for: folder))
         }
-        #expect(fixture.appState.openTask == nil)
+        #expect(fixture.appState.opening.openTask == nil)
 
         // ボリュームの行(根に画像があっても)とマウントポイントは調べずに中へ移動する。
         let volume = FileBrowserEntry(
@@ -240,7 +240,7 @@ struct FileBrowserIntegrationTests {
         fixture.state.navigate(to: shelf)
         #expect(fixture.actions.open([volume]) == nil)
         #expect(FileBrowserState.id(of: fixture.state.currentFolder) == FileBrowserState.id(for: imageFolder))
-        #expect(fixture.appState.openTask == nil)
+        #expect(fixture.appState.opening.openTask == nil)
     }
 
     @Test("右クリックの開く 4 項目は、フォルダ 1 つのときだけ ⌥ で「本として〜」に入れ替わる。ボリューム・マウントポイントでは淡色")
@@ -250,11 +250,10 @@ struct FileBrowserIntegrationTests {
         let folder = try fixture.imageFolder("Pictures")
         let book = try fixture.archive("book.cbz")
         let english = Locale(identifier: "en")
-        let builder = FileBrowserMenuBuilder()
 
         func alternates(_ kind: FileBrowserMenuKind, _ entries: [FileBrowserEntry]) -> [String: NSMenuItem] {
             let menu = NSMenu()
-            builder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: kind, entries: entries, folder: nil),
                 actions: fixture.actions, locale: english
             )
@@ -348,16 +347,16 @@ struct FileBrowserIntegrationTests {
 
         // 既定: フォルダ全体を本として、その画像のページから。
         #expect(fixture.actions.open([image]) == nil)
-        await fixture.appState.openTask?.value
+        await fixture.appState.opening.openTask?.value
         let book = try #require(fixture.appState.currentBook)
         #expect(book.id == folder.path)
         #expect(book.pages.count == 2)
-        #expect(fixture.appState.pendingInitialPage == AppState.PendingInitialPage(bookID: folder.path, pageID: image.url.path))
+        #expect(fixture.appState.opening.pendingInitialPage == BookOpening.PendingInitialPage(bookID: folder.path, pageID: image.url.path))
         // 「直前の本へ戻る」・ウインドウの値は読書位置から開き直す。
         let shown = try #require(fixture.appState.lastOpenedBook?.request)
         #expect(shown.urls.map(\.path) == [folder.path])
         #expect(shown.initialPagePath == nil)
-        fixture.appState.clearPendingInitialPage()
+        fixture.appState.opening.clearPendingInitialPage()
 
         // フォルダを読む許可が無ければ、その画像だけ。
         fixture.actions.folderAccessCheck = { _ in false }
@@ -367,12 +366,12 @@ struct FileBrowserIntegrationTests {
         fixture.actions.folderAccessCheck = { _ in true }
         fixture.preferences.fileBrowserImageFileOpenAction = .onlyThatImage
         #expect(fixture.actions.open([image]) == nil)
-        await fixture.appState.openProbeTask?.value
-        await fixture.appState.openTask?.value
+        await fixture.appState.opening.openProbeTask?.value
+        await fixture.appState.opening.openTask?.value
         let single = try #require(fixture.appState.currentBook)
         #expect(single.pages.count == 1)
         #expect(single.isTransient)
-        #expect(fixture.appState.pendingInitialPage == nil)
+        #expect(fixture.appState.opening.pendingInitialPage == nil)
         // 本・画像でないものは対象外。
         #expect(fixture.actions.imageFileTarget(for: fixture.entry(folder)) == nil)
     }
@@ -412,19 +411,19 @@ struct FileBrowserIntegrationTests {
 
         // 先が本でないフォルダなら中へ移るだけだが、リンクを解く間に頼まれた本(確かめを待っている)を捨てさせない。
         let shelfTask = fixture.actions.open([toShelf])
-        let later = fixture.appState.beginOpenIntent()
+        let later = fixture.appState.opening.beginOpenIntent()
         await shelfTask?.value
         #expect(FileBrowserState.id(of: fixture.state.currentFolder) == FileBrowserState.id(for: shelf))
-        try #require(fixture.appState.isStillWanted(later), "リンクの先のフォルダが、後から頼まれた本を捨てさせた")
+        try #require(fixture.appState.opening.isStillWanted(later), "リンクの先のフォルダが、後から頼まれた本を捨てさせた")
 
         // 先が画像フォルダでも、後から頼まれた本があれば開かない。
         fixture.state.navigate(to: root)
         await fixture.state.settle()
         let picturesTask = fixture.actions.open([toPictures])
-        _ = fixture.appState.beginOpenIntent()
+        _ = fixture.appState.opening.beginOpenIntent()
         await picturesTask?.value
-        #expect(fixture.appState.openTask == nil)
-        #expect(fixture.appState.loadingProgress == nil && fixture.appState.currentBook == nil)
+        #expect(fixture.appState.opening.openTask == nil)
+        #expect(fixture.appState.opening.loadingProgress == nil && fixture.appState.currentBook == nil)
     }
 
     @Test("フォルダはその中を、ファイルは入っているフォルダでその項目を選ぶ(Finder で開くと同じ)")
@@ -736,13 +735,13 @@ struct FileBrowserIntegrationTests {
         await perform(.rename, on: folder)
         #expect(fixture.state.location.selectionKey == shelfKey)
         #expect(fixture.state.selection == [folder.id])
-        #expect(fixture.state.renameRequest?.id == folder.id)
+        #expect(fixture.state.requests.rename?.id == folder.id)
 
-        let before = fixture.state.quickLookRequest
+        let before = fixture.state.requests.quickLook
         await perform(.quickLook, on: folder)
         #expect(fixture.state.location.selectionKey == shelfKey)
         #expect(fixture.state.selection == [folder.id])
-        #expect(fixture.state.quickLookRequest != nil && fixture.state.quickLookRequest != before)
+        #expect(fixture.state.requests.quickLook != nil && fixture.state.requests.quickLook != before)
 
         await perform(.editMetadata, on: pictures)
         #expect(fixture.state.location.selectionKey == shelfKey)
@@ -944,7 +943,7 @@ struct FileBrowserIntegrationTests {
         #expect(titles(.createCollection) == ["Collection Group", "Second"])
         #expect(titles(.addToCollection) == ["Collection Group", "Second"])
         let menu = NSMenu()
-        FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+        FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
         let createItem = try #require(menu.items.first { $0.title == "Create Collection" })
         #expect(createItem.submenu?.items.map(\.title) == ["Collection Group", "Second"])
     }
@@ -958,8 +957,7 @@ struct FileBrowserIntegrationTests {
         let book = try fixture.archive("book.cbz")
         let context = FileBrowserMenuContext(kind: .file, entries: [fixture.entry(book)], folder: nil)
         let menu = NSMenu()
-        let builder = FileBrowserMenuBuilder()
-        builder.rebuild(menu, for: context, actions: fixture.actions, locale: Locale(identifier: "en"))
+        FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: Locale(identifier: "en"))
 
         let exportItem = try #require(menu.items.first { $0.title == "Export Book" })
         let formats = try #require(exportItem.submenu?.items)
@@ -1013,7 +1011,7 @@ struct FileBrowserIntegrationTests {
         }
         func titles(_ context: FileBrowserMenuContext) -> [String] {
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+            FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
             return menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
         }
         let disk = volume("Disk", unmountable: true)
@@ -1100,10 +1098,9 @@ struct FileBrowserIntegrationTests {
         #expect(!FileBrowserMenuCommand.groups(for: .background).joined().contains(.quickLook))
 
         // 項目の target は弱い参照なので、組む側を生かしておく。
-        let builder = FileBrowserMenuBuilder()
         let menu = NSMenu()
         func item(_ entries: [FileBrowserEntry]) throws -> NSMenuItem {
-            builder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: .file, entries: entries, folder: nil),
                 actions: fixture.actions, locale: english
             )
@@ -1114,17 +1111,17 @@ struct FileBrowserIntegrationTests {
 
         // 押すと、選択の外を右クリックしていてもその項目を選び、一覧へ「出して」と頼む(閉じない)。
         fixture.state.selection = [first.id]
-        let before = fixture.state.quickLookRequest
+        let before = fixture.state.requests.quickLook
         let pressed = try item([second])
         #expect(pressed.isEnabled)
         #expect(NSApp.sendAction(try #require(pressed.action), to: pressed.target, from: pressed))
         #expect(fixture.state.selection == [second.id])
-        let request = try #require(fixture.state.quickLookRequest)
+        let request = try #require(fixture.state.requests.quickLook)
         #expect(request != before && !request.toggles)
 
         // メニューバーの ⌘Y は開け閉めの頼み。
         fixture.actions.toggleQuickLook()
-        #expect(fixture.state.quickLookRequest?.toggles == true)
+        #expect(fixture.state.requests.quickLook?.toggles == true)
 
         // 読み取り専用モードでも使える(何も書き換えない)。
         fixture.preferences.fileBrowserReadOnly = true
@@ -1164,12 +1161,11 @@ struct FileBrowserIntegrationTests {
         defer { fixture.close() }
         let book = try fixture.archive("book.cbz")
         let english = Locale(identifier: "en")
-        let builder = FileBrowserMenuBuilder()
 
         func alternates(_ kind: FileBrowserMenuKind) -> [String: String] {
             let menu = NSMenu()
             let entries = kind == .background ? [] : [fixture.entry(book)]
-            builder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: kind, entries: entries, folder: nil),
                 actions: fixture.actions, locale: english
             )
@@ -1194,7 +1190,7 @@ struct FileBrowserIntegrationTests {
 
         // 入れ替わる側もサブメニューを持ち、末尾は「その他…」。
         let menu = NSMenu()
-        builder.rebuild(
+        FileBrowserMenuBuilder.rebuild(
             menu, for: FileBrowserMenuContext(kind: .file, entries: [fixture.entry(book)], folder: nil),
             actions: fixture.actions, locale: english
         )
@@ -1211,7 +1207,7 @@ struct FileBrowserIntegrationTests {
         let english = Locale(identifier: "en")
         func titles() -> [String] {
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+            FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
             return menu.items.map(\.title)
         }
         #expect(titles().contains("Create Collection") && titles().contains("Add to Collection"))
@@ -1220,7 +1216,7 @@ struct FileBrowserIntegrationTests {
         #expect(!titles().contains("Create Collection") && !titles().contains("Add to Collection"))
         // 区切り線が 2 本続かない(空になった群を残さない)。
         let menu = NSMenu()
-        FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+        FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
         for (index, item) in menu.items.enumerated() where item.isSeparatorItem {
             #expect(index > 0 && !menu.items[index - 1].isSeparatorItem)
         }
@@ -1247,7 +1243,7 @@ struct FileBrowserIntegrationTests {
         }
         func titles(_ kind: FileBrowserMenuKind, _ entries: [FileBrowserEntry]) -> [String] {
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: kind, entries: entries, folder: nil), actions: fixture.actions,
                 locale: english
             )
@@ -1272,7 +1268,7 @@ struct FileBrowserIntegrationTests {
         #expect(fixture.actions.addToSmartLibrary([folder]) == nil)
         // 区切り線が 2 本続かない(空になった群を残さない)。
         let menu = NSMenu()
-        FileBrowserMenuBuilder().rebuild(
+        FileBrowserMenuBuilder.rebuild(
             menu, for: FileBrowserMenuContext(kind: .folder, entries: [folder], folder: nil), actions: fixture.actions,
             locale: english
         )
@@ -1312,7 +1308,7 @@ struct FileBrowserIntegrationTests {
         await fixture.actions.addToSmartLibrary([shelf, imageFolder])?.value
         #expect(store.folders.map(\.path) == [PlaceKey.trimmingTrailingSlashes(shelfURL.standardizedFileURL.path)])
         #expect(fixture.presenter.problems.count == 1)
-        #expect(fixture.state.toastMessage != nil)
+        #expect(fixture.state.toast.message != nil)
         // 足したフォルダは登録済み ―― 画像フォルダは残っているので、2 つを選べばまだ押せる。
         #expect(!fixture.actions.canAddToSmartLibrary([shelf]))
     }
@@ -1469,23 +1465,23 @@ struct FileBrowserIntegrationTests {
         let items = { fixture.library.collections.items(in: collection, sort: .nameAscending) }
         #expect(Set(items().map(\.bookID)) == [first.path, second.path])
         // 登録の後に知らせが出る(棚の 2 冊のうち 1 冊は入っていた)。
-        #expect(fixture.state.toastMessage == FileBrowserActions.addedToCollectionMessage(
-            addedTitles: ["02"], requestedCount: 2, collectionName: "Shelf", locale: locale
-        ))
+        #expect(fixture.state.toast.message == CollectionBookAdding.Result(
+            addedTitles: ["02"], requestedCount: 2, collectionName: "Shelf"
+        ).message(locale: locale))
         await fixture.actions.addToCollection([fixture.entry(second)], collectionID: collection.id)?.value
         #expect(items().count == 2)
-        #expect(fixture.state.toastMessage == FileBrowserActions.addedToCollectionMessage(
-            addedTitles: [], requestedCount: 1, collectionName: "Shelf", locale: locale
-        ))
+        #expect(fixture.state.toast.message == CollectionBookAdding.Result(
+            addedTitles: [], requestedCount: 1, collectionName: "Shelf"
+        ).message(locale: locale))
     }
 
     @Test("「コレクションに登録」の知らせは、1 冊なら名前・複数なら冊数・入っていた本があればそれも伝える")
     func addedToCollectionMessageWording() {
         let ja = Locale(identifier: "ja")
         func message(_ titles: [String], of requested: Int) -> String {
-            FileBrowserActions.addedToCollectionMessage(
-                addedTitles: titles, requestedCount: requested, collectionName: "Shelf", locale: ja
-            )
+            CollectionBookAdding.Result(
+                addedTitles: titles, requestedCount: requested, collectionName: "Shelf"
+            ).message(locale: ja)
         }
         #expect(message(["Book"], of: 1) == "「Book」をコレクション「Shelf」に登録しました")
         #expect(message(["A", "B", "C"], of: 3) == "3 冊をコレクション「Shelf」に登録しました")

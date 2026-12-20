@@ -36,8 +36,6 @@ nonisolated enum PageLayoutState: String, CaseIterable, Identifiable, Codable, H
     /// EPUBには対応する概念が無い、qooViewer独自の状態。
     case excluded
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .single: return "Single Page"
@@ -56,10 +54,10 @@ nonisolated enum PageLayoutState: String, CaseIterable, Identifiable, Codable, H
     /// `@Environment(\.locale)`で受け取ったものをそのまま渡せばよい。
     func title(locale: Locale) -> String {
         switch self {
-        case .single: return String(localized: "Single Page", language: locale)
-        case .spreadRight: return String(localized: "Spread Right", language: locale)
-        case .spreadLeft: return String(localized: "Spread Left", language: locale)
-        case .excluded: return String(localized: "Excluded (Hidden)", language: locale)
+        case .single: return locale.text("Single Page")
+        case .spreadRight: return locale.text("Spread Right")
+        case .spreadLeft: return locale.text("Spread Left")
+        case .excluded: return locale.text("Excluded (Hidden)")
         }
     }
 

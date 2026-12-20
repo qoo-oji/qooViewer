@@ -165,7 +165,8 @@ struct MetadataGeneratorTests {
         store.addFolder(root)
         let corpus = MetadataCorpusStore(records: library.records)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records, corpusStore: corpus)
+                                          records: library.records, corpusStore: corpus,
+                                          volumeChanges: Empty().eraseToAnyPublisher())
         catalog.activate()
         defer { catalog.deactivate() }
         #expect(await wait { catalog.hasLoaded })

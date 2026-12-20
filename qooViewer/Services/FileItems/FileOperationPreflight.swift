@@ -215,14 +215,14 @@ nonisolated enum FileOperationPreflight {
     /// 宛先の空き容量(窓口の `volumeDetails` ―― 2 つの値の大きい方。以前ここは ForImportantUsage が 0 より大きければそれを使っていた:
     /// **小さなボリュームでは 0 を返す**(200MB の空のイメージで 0。qooLibrary 実測)。計画 fs-commonization の表 2 の 12)。
     static func availableCapacity(at url: URL, access: borrowing FileAccess) -> Int64? {
-        access.availableCapacity(of: existingAncestor(of: url, access: access))
+        access.availableCapacity(of: nearestExistingFolder(atOrAbove: url, access: access))
     }
 
     /// 空き容量の検査に足す余裕。固定 64MB だと空きが 64MB を下回るボリュームでどんな小さなコピーも
     /// 断ってしまう(qooLibrary で発覚)ので、ボリューム全体の 5% を上限にする。
     static func freeSpaceMargin(at url: URL, access: borrowing FileAccess) -> Int64 {
         let requested: Int64 = 64 * 1024 * 1024
-        guard let total = access.volumeDetails(of: existingAncestor(of: url, access: access))?.totalCapacity, total > 0
+        guard let total = access.volumeDetails(of: nearestExistingFolder(atOrAbove: url, access: access))?.totalCapacity, total > 0
         else { return requested }
         return min(requested, Int64(total) / 20)
     }
@@ -285,10 +285,13 @@ nonisolated enum FileOperationPreflight {
         }
     }
 
-    /// 実在する祖先(これから作る場所の問い合わせ用)。ルートで止める(`/..` で無限ループしない)。
-    private static func existingAncestor(of url: URL, access: borrowing FileAccess) -> URL {
+    /// `url` かその祖先のうち、最初に実在するフォルダ。ルートで止める(`/..` で無限ループしない)。
+    /// これから作る場所の空き容量の問い合わせと、ファイルブラウザ・サイドパネルが消えたフォルダからの退避先
+    /// (`FileBrowserListing.nearestExistingAncestor`)が使う(2026-12-18 に 2 つの写しをまとめた。B14)。**ブロッキングするのでFileSystemの上で。**
+    static func nearestExistingFolder(atOrAbove url: URL, access: borrowing FileAccess) -> URL {
         var target = url
-        while !access.exists(target, followingLinks: true), target.pathComponents.count > 1 {
+        while target.pathComponents.count > 1 {
+            if case .success(let info) = access.info(target, followingLinks: true, [.kind]), info.kind == .folder { return target }
             target = target.deletingLastPathComponent()
         }
         return target

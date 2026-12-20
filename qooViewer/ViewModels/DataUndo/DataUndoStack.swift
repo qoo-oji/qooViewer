@@ -60,7 +60,10 @@ final class DataUndoStack {
     private struct Entry {
         let step: any DataUndoStep
         let isFromFileBrowserScreen: Bool
-        let recency: Int
+        /// 積んだ・戻した・やり直した時点で取る。
+        let recency = UndoRecency.next()
+
+        @MainActor var top: Top { Top(title: step.title, isFromFileBrowserScreen: isFromFileBrowserScreen, recency: recency) }
     }
 
     @ObservationIgnored private var undoSteps: [Entry] = []
@@ -70,36 +73,30 @@ final class DataUndoStack {
     func push(_ step: any DataUndoStep) {
         for dropped in redoSteps { dropped.step.discard() }
         redoSteps.removeAll()
-        undoSteps.append(Entry(step: step, isFromFileBrowserScreen: recordsOnFileBrowserScreen(), recency: UndoRecency.next()))
+        undoSteps.append(Entry(step: step, isFromFileBrowserScreen: recordsOnFileBrowserScreen()))
         if undoSteps.count > Self.depth { undoSteps.removeFirst().step.discard() }
         publish()
     }
 
     /// ⌘Z。戻せるものは戻し、戻せなかったものは理由と一緒に知らせる(`shortfallReport`)。1 つも戻せなかった(相手が別の操作で
     /// 消えていた等)ときは、その操作を捨てる。
-    func undo() {
-        guard let entry = undoSteps.popLast() else { return }
-        let outcome = entry.step.undo()
-        if outcome.applied {
-            // 戻したことが「いちばん新しい操作」(⇧⌘Z でファイル操作のやり直しと比べるとき)。積んだ画面はそのまま。
-            redoSteps.append(Entry(step: entry.step, isFromFileBrowserScreen: entry.isFromFileBrowserScreen, recency: UndoRecency.next()))
-        } else {
-            entry.step.discard()
-        }
-        report(outcome, isRedo: false)
-        publish()
-    }
+    func undo() { move(from: \.undoSteps, to: \.redoSteps, isRedo: false) }
 
     /// ⇧⌘Z。扱いは `undo()` と同じ。
-    func redo() {
-        guard let entry = redoSteps.popLast() else { return }
-        let outcome = entry.step.redo()
+    func redo() { move(from: \.redoSteps, to: \.undoSteps, isRedo: true) }
+
+    private func move(
+        from: ReferenceWritableKeyPath<DataUndoStack, [Entry]>, to: ReferenceWritableKeyPath<DataUndoStack, [Entry]>, isRedo: Bool
+    ) {
+        guard let entry = self[keyPath: from].popLast() else { return }
+        let outcome = isRedo ? entry.step.redo() : entry.step.undo()
         if outcome.applied {
-            undoSteps.append(Entry(step: entry.step, isFromFileBrowserScreen: entry.isFromFileBrowserScreen, recency: UndoRecency.next()))
+            // 戻したことが「いちばん新しい操作」(⇧⌘Z でファイル操作のやり直しと比べるとき)。積んだ画面はそのまま。
+            self[keyPath: to].append(Entry(step: entry.step, isFromFileBrowserScreen: entry.isFromFileBrowserScreen))
         } else {
             entry.step.discard()
         }
-        report(outcome, isRedo: true)
+        report(outcome, isRedo: isRedo)
         publish()
     }
 
@@ -124,8 +121,7 @@ final class DataUndoStack {
     }
 
     private func publish() {
-        let undo = undoSteps.last.map { Top(title: $0.step.title, isFromFileBrowserScreen: $0.isFromFileBrowserScreen, recency: $0.recency) }
-        let redo = redoSteps.last.map { Top(title: $0.step.title, isFromFileBrowserScreen: $0.isFromFileBrowserScreen, recency: $0.recency) }
+        let (undo, redo) = (undoSteps.last?.top, redoSteps.last?.top)
         if undo != undoTop { undoTop = undo }
         if redo != redoTop { redoTop = redo }
     }

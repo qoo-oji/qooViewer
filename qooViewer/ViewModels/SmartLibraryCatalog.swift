@@ -148,7 +148,8 @@ final class SmartLibraryCatalog: ObservableObject {
 
     init(metadataStore: BookMetadataStore, store: SmartLibraryStore, rulesStore: MetadataRulesStore,
          records: Records, catalogDocument: DocumentRef? = nil, corpusStore: MetadataCorpusStore? = nil,
-         generator: MetadataGenerator? = nil, secretFolderChanges: NotificationCenter = .default) {
+         generator: MetadataGenerator? = nil, secretFolderChanges: NotificationCenter = .default,
+         volumeChanges: AnyPublisher<VolumeChange, Never> = FileSystem.volumeChanges()) {
         self.secretFolderChanges = secretFolderChanges
         self.corpusStore = corpusStore
         self.generator = generator
@@ -160,8 +161,9 @@ final class SmartLibraryCatalog: ObservableObject {
         // ボリュームを付けた・外したら、前に探した結果は捨てる(2026-09-22 の監査。以前は捨てず、外付けが無いときに探した空の結果が
         // 付けた後も残った)。画面が出ていなくても捨てる。
         // 知らせはメインで届く(窓口が揃える。2026-09-23 の 3 回目の監査の低 ―― 以前は購読ごとにメインへ移していた)。
-        FileSystem.volumeChanges()
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.handleVolumeChange() } }
+        // テストは自分の流れを渡す(ほかのテストが本当にボリュームを外すと、確かめている最中の一覧が探し直しになる。2026-12-20)。
+        volumeChanges
+            .sink { [weak self] _ in self?.handleVolumeChange() }
             .store(in: &volumeSubscriptions)
     }
 
@@ -336,9 +338,7 @@ final class SmartLibraryCatalog: ObservableObject {
         guard isFeatureEnabled else { return }
         if rescan { invalidateScan() }
         pending?.cancel()
-        pending = Task { [weak self] in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled else { return }
+        pending = Task.after(delay) { [weak self] in
             self?.rebuild()
         }
     }

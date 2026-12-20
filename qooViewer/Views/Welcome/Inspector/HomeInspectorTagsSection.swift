@@ -293,7 +293,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     ) rethrows -> T {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。
         guard let bookmark = target.bookmark,
-              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current(), access: access).presentURL
+              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current(), access: access).usableURL
         else {
             return try body(target.url)
         }
@@ -384,7 +384,7 @@ struct HomeInspectorTagsSection: View {
     @ViewBuilder
     private func tagList(_ tags: [FinderTag]) -> some View {
         if tags.isEmpty {
-            message(String(localized: "No Tags", language: locale))
+            message(locale.text("No Tags"))
         } else {
             FlowLayout(spacing: 4) {
                 // ファイルの値なので同じ名前が 2 つあることも、名前が空のこともありうる(位置を識別子にする)。
@@ -426,7 +426,7 @@ struct HomeInspectorTagsSection: View {
     }
 
     private func removeTitle(_ name: String) -> String {
-        String(format: String(localized: "Remove Tag “%@”", language: locale), name)
+        locale.text("Remove Tag “%@”", name)
     }
 
     // MARK: - 足す
@@ -488,9 +488,7 @@ struct HomeInspectorTagsSection: View {
                 fileBrowserEnabled: preferences.fileBrowserFeatureEnabled, location: location
             )
         } onLateFailure: { [weak appState] failed in
-            appState?.postViewerNotice(String(
-                format: String(localized: "The tags of “%@” couldn’t be changed.", language: locale), failed.url.lastPathComponent
-            ))
+            appState?.postViewerNotice(locale.text("The tags of “%@” couldn’t be changed.", failed.url.lastPathComponent))
         }
     }
 
@@ -507,8 +505,7 @@ struct HomeInspectorTagsSection: View {
 
     private func message(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryNote()
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .panelOutlinedContent()
@@ -518,24 +515,24 @@ struct HomeInspectorTagsSection: View {
         switch refusal {
         // 窓ごと見るだけなので、欄ごとに理由を出さない(docs/14「インスペクタ」)。
         case .privateWindow: nil
-        case .readOnlyMode: String(localized: "Tags can’t be changed in read-only mode.", language: locale)
-        case .fileBrowserOff: String(localized: "Tags can’t be changed while the file browser is turned off.", language: locale)
-        case .networkVolume: String(localized: "Tags on network volumes can only be viewed.", language: locale)
-        case .notWritable: String(localized: "This item’s tags can’t be changed.", language: locale)
+        case .readOnlyMode: locale.text("Tags can’t be changed in read-only mode.")
+        case .fileBrowserOff: locale.text("Tags can’t be changed while the file browser is turned off.")
+        case .networkVolume: locale.text("Tags on network volumes can only be viewed.")
+        case .notWritable: locale.text("This item’s tags can’t be changed.")
         }
     }
 
     private func unavailableText(_ reason: HomeInspectorTagsModel.Unavailable) -> String {
         switch reason {
-        case .denied: String(localized: "qooViewer doesn’t have access to this item’s tags.", language: locale)
-        case .protectedLocation: String(localized: "Tags aren’t read for items in this protected location.", language: locale)
-        case .corrupted: String(localized: "This item’s tag data is damaged, so it can’t be shown.", language: locale)
-        case .notFound, .failed: String(localized: "This item’s tags couldn’t be read.", language: locale)
+        case .denied: locale.text("qooViewer doesn’t have access to this item’s tags.")
+        case .protectedLocation: locale.text("Tags aren’t read for items in this protected location.")
+        case .corrupted: locale.text("This item’s tag data is damaged, so it can’t be shown.")
+        case .notFound, .failed: locale.text("This item’s tags couldn’t be read.")
         }
     }
 
     private func applyErrorText(_ failure: FinderTagStore.WriteError) -> String {
-        let summary = String(localized: "The tags couldn’t be changed.", language: locale)
+        let summary = locale.text("The tags couldn’t be changed.")
         if case .failed(let code) = failure {
             return "\(summary) \(String(cString: strerror(code)))"
         }

@@ -20,11 +20,7 @@ final class SmartLibraryViewState: ObservableObject {
         static let selectedShelf = "qooViewer.smartLibrary.selectedShelf"
         /// ブラウザのボタンの並び(2026-09-22 から数が変えられる。以前の 3 列固定の鍵とは別)。
         static let facetFields = "qooViewer.smartLibrary.browserFields"
-        static let sortKey = "qooViewer.smartLibrary.sortKey"
-        static let sortAscending = "qooViewer.smartLibrary.sortAscending"
-        static let coverSize = "qooViewer.smartLibrary.coverSize"
         static let grouping = "qooViewer.smartLibrary.grouping"
-        static let viewMode = "qooViewer.smartLibrary.viewMode"
         /// 束ねる設定が「シリーズでまとめる」の ON/OFF だった頃の鍵(読むだけ。`grouping` が無いときの初期値に使う)。
         static let legacyGroupsBySeries = "qooViewer.smartLibrary.groupsBySeries"
     }
@@ -87,25 +83,14 @@ final class SmartLibraryViewState: ObservableObject {
         didSet { if facetSelection != oldValue { narrowingChanged() } }
     }
     @Published var searchText = "" { didSet { if searchText != oldValue { narrowingChanged() } } }
-    @Published var sortKey: SmartSortKey {
-        didSet {
-            guard sortKey != oldValue else { return }
-            defaults.set(sortKey.rawValue, forKey: Keys.sortKey)
-            narrowingChanged()
-        }
-    }
-    @Published var sortAscending: Bool {
-        didSet {
-            guard sortAscending != oldValue else { return }
-            defaults.set(sortAscending, forKey: Keys.sortAscending)
-            narrowingChanged()
-        }
+    @Setting("qooViewer.smartLibrary.sortKey") var sortKey: SmartSortKey = .title { didSet { if sortKey != oldValue { narrowingChanged() } } }
+    @Setting("qooViewer.smartLibrary.sortAscending") var sortAscending = true {
+        didSet { if sortAscending != oldValue { narrowingChanged() } }
     }
     /// 同じシリーズ / 同じ著者の本を 1 つの束にまとめて並べるか(2026-09-22、利用者の指示。`SmartGrouping`)。保存する。
-    @Published var grouping: SmartGrouping {
+    @Setting(Keys.grouping) var grouping: SmartGrouping = .none {
         didSet {
             guard grouping != oldValue else { return }
-            defaults.set(grouping.rawValue, forKey: Keys.grouping)
             // 束ね方を変えたら、開いていた束からは出る(その束はもう無い。出た束を選び直すこともしない)。
             openedGroup = nil
             pendingSelectionID = nil
@@ -145,12 +130,8 @@ final class SmartLibraryViewState: ObservableObject {
     }
     /// 表紙のグリッドかリストか(2026-09-22、利用者の指示)。保存する。選択・絞り込み・束はどちらでも同じものを使う。
     /// グリッドへ移ると束の中の本の行は見えなくなるので、その選択は束の選択へ置き換える(`pruneSelection`。監査 SL-2)。
-    @Published var viewMode: SmartLibraryViewMode {
-        didSet {
-            guard viewMode != oldValue else { return }
-            defaults.set(viewMode.rawValue, forKey: Keys.viewMode)
-            pruneSelection()
-        }
+    @Setting("qooViewer.smartLibrary.viewMode") var viewMode: SmartLibraryViewMode = .grid {
+        didSet { if viewMode != oldValue { pruneSelection() } }
     }
     /// 環境設定「スマートライブラリ」→「先頭の著者だけを使う」(2026-09-23、利用者の要望。
     /// `AppPreferences.smartLibraryUsesFirstAuthorOnly` ―― 画面が渡す)。
@@ -172,7 +153,8 @@ final class SmartLibraryViewState: ObservableObject {
             narrowingChanged()
         }
     }
-    @Published var coverSize: CGFloat { didSet { defaults.set(Double(coverSize), forKey: Keys.coverSize) } }
+    @Setting("qooViewer.smartLibrary.coverSize", range: SmartLibraryViewState.coverSizeRange)
+    var coverSize: CGFloat = SmartLibraryViewState.defaultCoverSize
 
     // MARK: 作り置き
 
@@ -221,8 +203,7 @@ final class SmartLibraryViewState: ObservableObject {
     @Published private(set) var scrollResetSerial = 0
     private var pendingScrollReset = false
     /// type-select の溜めた文字と、最後に打った時刻(ファイルブラウザのアイコン表示と同じ規則。`typeSelect`)。
-    private var typeSelectBuffer = ""
-    private var typeSelectLastInput: Date?
+    private var typeSelector = TypeSelect()
     private var revealSerial = 0
 
     private let defaults: SavedSettings
@@ -298,13 +279,11 @@ final class SmartLibraryViewState: ObservableObject {
         } else {
             facetFields = Self.defaultFacetFields
         }
-        sortKey = SmartSortKey(rawValue: (defaults.value(forKey: Keys.sortKey) as String?) ?? "") ?? .title
-        sortAscending = (defaults.value(forKey: Keys.sortAscending) as Bool?) ?? true
-        grouping = SmartGrouping(rawValue: (defaults.value(forKey: Keys.grouping) as String?) ?? "")
-            ?? ((defaults.value(forKey: Keys.legacyGroupsBySeries) as Bool? ?? false) ? .series : .none)
-        viewMode = SmartLibraryViewMode(rawValue: (defaults.value(forKey: Keys.viewMode) as String?) ?? "") ?? .grid
-        coverSize = (defaults.value(forKey: Keys.coverSize) as Double?)
-            .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
+        AnySetting.connect(self, to: defaults, willChange: objectWillChange)
+        if SmartGrouping(rawValue: (defaults.value(forKey: Keys.grouping) as String?) ?? "") == nil,
+           defaults.value(forKey: Keys.legacyGroupsBySeries) ?? false {
+            _grouping.value = .series
+        }
     }
 
     /// 本の一覧・保存したスマートシェルフが変わった(画面から渡す)。
@@ -492,35 +471,19 @@ final class SmartLibraryViewState: ObservableObject {
     }
 
     /// type-select(2026-09-22)。打った文字を表示名の先頭に持つ枠を 1 つだけ選び、その枠を返す(画面がスクロールする)。
-    /// 見つからなければ選択は変えず nil。規則はファイルブラウザのアイコン表示と同じ(`FileBrowserState.typeSelect`):
-    /// 前の入力から `FileBrowserState.typeSelectResetInterval` 過ぎたら打ち直し、1 文字(同じ文字の連打を含む)は今の選択の
-    /// 次から一巡、2 文字以上は先頭から。大小文字・濁点の有無・全角半角は区別しない。表示名は表紙の下の 1 行目
+    /// 見つからなければ選択は変えず nil。規則は `TypeSelect`。表示名は表紙の下の 1 行目
     /// (本は題 ―― 著者でまとめた一覧では著者名、束は束の名前)。
     func typeSelect(_ characters: String, now: Date = Date()) -> String? {
-        guard !characters.isEmpty else { return nil }
-        if let last = typeSelectLastInput, now.timeIntervalSince(last) < FileBrowserState.typeSelectResetInterval {
-            typeSelectBuffer += characters
-        } else {
-            typeSelectBuffer = characters
-        }
-        typeSelectLastInput = now
-        guard !gridItems.isEmpty else { return nil }
-        let buffer = typeSelectBuffer
-        let isSingleCharacter = Set(buffer.lowercased()).count == 1
-        let needle = isSingleCharacter ? String(buffer.prefix(1)) : buffer
         let current = selection.cursor.flatMap { cursor in
             selection.contains(cursor) ? gridItems.firstIndex(where: { $0.id == cursor }) : nil
         } ?? gridItems.firstIndex(where: { selection.contains($0.id) })
-        let start = isSingleCharacter ? ((current ?? -1) + 1) : 0
-        let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]
         let authorOnly = grouping == .author && openedGroup == nil
-        for offset in 0..<gridItems.count {
-            let item = gridItems[(start + offset) % gridItems.count]
-            guard displayName(of: item, authorOnly: authorOnly).range(of: needle, options: options) != nil else { continue }
-            selection.select(item.id)
-            return item.id
-        }
-        return nil
+        let items = gridItems
+        guard let index = typeSelector.match(
+            characters, count: items.count, current: current, now: now, name: { displayName(of: items[$0], authorOnly: authorOnly) }
+        ) else { return nil }
+        selection.select(items[index].id)
+        return items[index].id
     }
 
     /// 表紙の下の 1 行目(`SmartBookCell` / `SmartGroupCell` と同じ決め方)。
@@ -552,12 +515,7 @@ final class SmartLibraryViewState: ObservableObject {
     /// 右クリックした枠を相手にする操作の対象。**右クリックした枠が選択に入っていれば選択の全部、入っていなければ
     /// その枠だけ**(Finder と同じ。コレクションの中のカバーの `contextTargets` とも同じ)。
     func contextTargets(for item: SmartGridItem) -> [SmartGridItem] {
-        guard selection.contains(item.id), selection.ids.count > 1 else { return [item] }
-        return selectedItems
-    }
-
-    func resizeCovers(byMagnification magnification: CGFloat) {
-        coverSize = Self.coverSizeRange.clamping(coverSize * magnification)
+        selection.contextTargets(clicked: item, among: gridItems)
     }
 
     /// インスペクタのメタデータの欄に焦点がある間、絞り込みから外れても並びに残す本(`SmartBook.id`。2026-10-04 の監査 SL-3・決定 5)。
@@ -718,8 +676,4 @@ final class SmartLibraryViewState: ObservableObject {
             }
         }
     }
-}
-
-private extension ClosedRange where Bound == CGFloat {
-    func clamping(_ value: CGFloat) -> CGFloat { Swift.min(upperBound, Swift.max(lowerBound, value)) }
 }

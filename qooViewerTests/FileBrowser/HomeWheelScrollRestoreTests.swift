@@ -6,7 +6,7 @@ import Testing
 /// 一覧のスクロール位置を戻す部品(Views/Welcome/HomeWheelScroll.swift の `restoreScrollOrigin(_:then:)` / `cancelRestore`)。
 ///
 /// ファイルブラウザの戻る/進むは、着いた一覧をこれで離れたときの位置へ戻し、戻し終えてから元いたフォルダを中央へ寄せる
-/// (FileBrowserState.scrollRestoreRequest)。ここで見るのは、実機では狙って作れない間合い(レビュー 2026-11-29):
+/// (FileBrowserState.requests.scrollRestore)。ここで見るのは、実機では狙って作れない間合い(レビュー 2026-11-29):
 /// - 戻している途中に次のフォルダへ移ったら取りやめ、前のフォルダの位置を当てない(`cancelRestore`)
 /// - 戻し終えた後の後始末(中央寄せ)は次の周回で 1 度だけ呼び、それまで透明のまま
 ///

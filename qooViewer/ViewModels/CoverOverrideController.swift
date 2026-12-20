@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import Combine
 import Foundation
 import SwiftUI
@@ -175,27 +176,18 @@ final class CoverOverrideController: ObservableObject {
         self.layoutStore = layoutStore
         self.preferences = preferences
         self.resolveURL = resolveURL
-        // ほかの画面でのカバーの指定・並べ替え・除外で控えを捨てる(invalidateCoverNames)。知らせの "bookID" があればその本だけ、
-        // 付け替えなら関わった本(古い・新しい bookID)、どちらも無ければ全部。
+        // ほかの画面でのカバーの指定・並べ替え・除外で控えを捨てる(invalidateCoverNames)。知らせに本があればその本だけ、
+        // 無ければ全部。
         layoutChangeSubscription = NotificationCenter.default.publisher(for: .layoutDataDidChange)
             .sink { [weak self] notification in
-                MainActor.assumeIsolated {
-                    if let bookID = notification.userInfo?["bookID"] as? String {
-                        self?.invalidateCoverNames(forBookIDs: [bookID])
-                    } else if let relocated = notification.userInfo?[BookRelocationPlan.relocatedBookIDsUserInfoKey] as? Set<String> {
-                        self?.invalidateCoverNames(forBookIDs: relocated)
-                    } else {
-                        self?.invalidateCoverNames(forBookIDs: nil)
-                    }
-                }
+                guard let change = SavedDataChange(notification) else { return }
+                self?.invalidateCoverNames(forBookIDs: change.bookIDs)
             }
         relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
             .sink { [weak self] notification in
-                MainActor.assumeIsolated {
-                    guard let self, let notice = BookRelocationNotice(notification) else { return }
-                    self.inFlightWriteTargets = self.inFlightWriteTargets.mapValues { notice.current($0) }
-                    self.pendingCropAnchors = notice.rekeyed(self.pendingCropAnchors)
-                }
+                guard let self, let notice = BookRelocationNotice(notification) else { return }
+                self.inFlightWriteTargets = self.inFlightWriteTargets.mapValues { notice.current($0) }
+                self.pendingCropAnchors = notice.rekeyed(self.pendingCropAnchors)
             }
     }
 
@@ -210,7 +202,7 @@ final class CoverOverrideController: ObservableObject {
 
     /// カバー列の表示文字列。まだ解決できていない間は読み込み中であることが分かる文字列を返す。
     func coverDisplayName(forBookID bookID: String) -> String {
-        resolvedCoverNames[bookID] ?? String(localized: "Loading…", language: preferences.effectiveLocale)
+        resolvedCoverNames[bookID] ?? preferences.effectiveLocale.text("Loading…")
     }
 
     /// この本のカバー表示名を最新化する。呼び出し元(カバー列のセル)の.taskから、行の表示中に
@@ -238,7 +230,7 @@ final class CoverOverrideController: ObservableObject {
             // しれない(それがそもそも分離した理由。BookLayoutSettingsの型コメント参照)。
             if settings.shelfCoverImageFileName != nil {
                 storeCoverName(
-                    String(localized: "Selected Image", language: preferences.effectiveLocale),
+                    preferences.effectiveLocale.text("Selected Image"),
                     forBookID: bookID, generation: generation
                 )
                 return
@@ -267,9 +259,7 @@ final class CoverOverrideController: ObservableObject {
     private func resolveDefaultCoverName(forBookID bookID: String, generation: Int) async {
         // 行の値は待つ前に写し取る(待っている間に行が消えうる。本の場所の解決が非同期になって待ちが増えた ―― 2026-10-11 の規約監査)。
         let pageOrderOverride = layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride
-        let excludedKeys = Set(
-            layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-        )
+        let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
 
         if cachesPageList(forBookID: bookID),
            let cached = await diskCaches.pageLists.pageList(forBookID: bookID), !cached.pages.isEmpty {
@@ -331,9 +321,7 @@ final class CoverOverrideController: ObservableObject {
             snapshot = layoutStore.shelfCoverSnapshot(forBookID: bookID)
         case .coverImage:
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-            let excludedKeys = Set(
-                layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-            )
+            let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
             // 行の値は待つ前に読む(待っている間に書き換わりうる)。
             let coverPageKey = settings?.coverPageKey
             let pageOrderOverride = settings?.pageOrderOverride
@@ -509,6 +497,22 @@ final class CoverOverrideController: ObservableObject {
         noteCoverDidChange()
     }
 
+    /// 表紙にする画像ファイルを選ばせて、選ばれたら表紙にする(ホームのインスペクタ・表紙の編集・書き出しの表紙の欄。2026-12-18 に
+    /// 3 つの写しをまとめた。docs/plans/duplicate-implementations-audit-2026-12-18.md の B26)。
+    /// - Parameter onChosen: 選ばれたとき(表紙にする前)に呼ぶ(書き出しの欄がシートを閉じる)。
+    func chooseCoverFile(forBookID bookID: String, locale: Locale, onChosen: (() -> Void)? = nil) {
+        let panel = ChoosingPanel.open(
+            .files([.image]),
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose an image to use as the cover.")
+        )
+        WindowSheet.beginChoosing(panel) { [weak self] urls in
+            guard let self, let url = urls?.first else { return }
+            Task { await self.setCoverFile(forBookID: bookID, fileURL: url) }
+            onChosen?()
+        }
+    }
+
     /// 本に含まれない画像ファイルを指定する。行き先で扱いが違う:
     /// - `.coverImage`: そのファイルへのブックマークを持つ(従来どおり。書き出しのたびに
     ///   元ファイルを読み直すので、原寸のまま書き出せる)
@@ -543,9 +547,7 @@ final class CoverOverrideController: ObservableObject {
                 try await layoutStore.setShelfCoverImage(
                     forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
                 )
-                resolvedCoverNames[target] = String(
-                    localized: "Selected Image", language: preferences.effectiveLocale
-                )
+                resolvedCoverNames[target] = preferences.effectiveLocale.text("Selected Image")
             }
         } catch {
             reportCoverFileFailure(fileURL, error: error)
@@ -559,15 +561,9 @@ final class CoverOverrideController: ObservableObject {
     /// 出さずに終える(以前はここで `isRunningTests` を見て出さなかったので、知らせることをテストで確かめられなかった)。
     private func reportCoverFileFailure(_ fileURL: URL, error: Error) {
         let locale = preferences.effectiveLocale
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(
-            format: String(localized: "“%@” couldn’t be used as the cover.", language: locale), fileURL.lastPathComponent
-        )
-        alert.informativeText = error.localizedDescription
-        // ボタンを足さないと AppKit が OS の言語の「OK」を付ける(表示言語の設定に従わない)。
-        alert.addButton(withTitle: String(localized: "OK", language: locale))
-        WindowSheet.begin(alert) { _ in }
+        WindowSheet.begin(NSAlert(
+            locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent), error.localizedDescription,
+            .plain(locale.text("OK")))) { _ in }
     }
 
     /// カバーの上書きを解除し、既定(先頭ページ)に戻す。

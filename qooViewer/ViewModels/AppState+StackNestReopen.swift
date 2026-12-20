@@ -19,7 +19,7 @@ extension AppState {
     /// 同じ鍵で読み込み直しても新しいことは無い。その本に恒久的な失敗が記録されていれば、開くのに失敗して本が閉じてしまう。
     ///
     /// 参照ファイルは FileSystem で読む(数百バイトだが、応答しないボリュームの上でもメインを止めない)ので、読み込み直すのは
-    /// 前へ出した後になる。読む間は待ちの札(`waitingToOpen`)を出す。読めないファイルは今までどおり前へ出すだけ。
+    /// 前へ出した後になる。読む間は待ちの札(`BookOpening.waitToOpen`)を出す。読めないファイルは今までどおり前へ出すだけ。
     /// 意図を取るのが読んだ後なのは、CLAUDE.md の「待ち始めるときに取る」の意図的な例外(下の「先に頼まれていた本を捨てない」)。
     ///
     /// ■ 読んでいる間に頼まれた本が勝つ・先に頼まれていた本を捨てない(2026-10-18 のレビュー)
@@ -41,7 +41,7 @@ extension AppState {
         guard !request.bundlesMultipleImages, let url = request.primaryURL,
               isStackNestReferenceFile(url.lastPathComponent), currentBook != nil
         else { return nil }
-        let noted = openIntentWithoutClaiming()
+        let noted = opening.openIntentWithoutClaiming()
         // 呼び出し側はウインドウを見つけてから呼ぶ(hostWindow がある)。読んでいる間にそのウインドウが閉じられたら(弱い参照が
         // 外れる)読み込まない。ウインドウの無い AppState(試験)はこの確かめを飛ばす。
         let hadWindow = hostWindow != nil
@@ -49,20 +49,20 @@ extension AppState {
             // 待つ間は窓の待ちの札を出す(数百バイトなのでふつうは札の出る前に終わる。応答しないボリュームの上でも何か出す ――
             // CLAUDE.md「A wait the user can feel shows something」)。
             guard let self else { return }
-            let reference = await self.waitingToOpen {
+            let reference = await BookOpening.waitToOpen(in: self.opening, intent: noted) {
                 await FileSystem.run { _ in try? StackNestBookReference.loadThroughFileSystem(url) }
             }
             // 読んでいる間に、このウインドウで別の本が頼まれた・開いた・別の本へ替わった・閉じられたら何もしない(同じ本かは
             // openAppState(forBookAt:) と同じくパスで)。
-            guard self.isStillWanted(noted), !hadWindow || self.hostWindow != nil, let reference,
+            guard let reference, let reference, !hadWindow || self.hostWindow != nil,
                   let shown = self.currentBook,
                   shown.sourceURL.path == url.path,
                   Self.reloadsForStackNestReference(showing: shown, read: reference)
             else { return }
-            let intent = self.beginOpenIntent()
+            let intent = self.opening.beginOpenIntent()
             // このウインドウへ開く(ほかのウインドウを探さない)。
-            self.open(
-                request: BookOpenRequest(url, recordsInHistory: request.recordsInHistory, sequence: self.bookSequence),
+            self.opening.open(
+                request: BookOpenRequest(url, recordsInHistory: request.recordsInHistory, sequence: self.opening.bookSequence),
                 reusesExistingWindow: false, intent: intent
             )
         }

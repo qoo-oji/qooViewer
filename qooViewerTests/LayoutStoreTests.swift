@@ -275,7 +275,7 @@ struct LayoutStoreTests {
         let token = NotificationCenter.default.addObserver(
             forName: .layoutDataDidChange, object: nil, queue: nil
         ) { notification in
-            guard let bookID = notification.userInfo?["bookID"] as? String,
+            guard let bookID = SavedDataChange(notification)?.onlyBookID,
                   bookID.hasPrefix(prefix) else { return }
             counter.increment()
         }
@@ -294,7 +294,7 @@ struct LayoutStoreTests {
         let secondToken = NotificationCenter.default.addObserver(
             forName: .layoutDataDidChange, object: nil, queue: nil
         ) { notification in
-            guard notification.userInfo?["bookID"] as? String == notifiedPrefix else { return }
+            guard SavedDataChange(notification)?.onlyBookID == notifiedPrefix else { return }
             secondCounter.increment()
         }
         defer { NotificationCenter.default.removeObserver(secondToken) }
@@ -540,7 +540,7 @@ struct LayoutStoreTests {
         row.updatedAt = Self.olderDate
         library.records.insert(row, anchors: nil)
         let plan = BookRelocationPlan(
-            bookIDs: ["/qooViewerTests/relocate/old.cbz": "/qooViewerTests/relocate/new.cbz"], locators: [:], directoryBookIDs: []
+            bookIDs: ["/qooViewerTests/relocate/old.cbz": "/qooViewerTests/relocate/new.cbz"], locators: [:]
         )
         #expect(library.layouts.applyBookRelocation(plan) == 1)
         #expect(library.layouts.bookLayoutSettings(forBookID: "/qooViewerTests/relocate/new.cbz")?.updatedAt == Self.olderDate)

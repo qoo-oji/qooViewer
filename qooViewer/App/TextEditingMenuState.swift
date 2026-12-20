@@ -26,7 +26,7 @@ final class TextEditingMenuState: ObservableObject {
     @Published private(set) var isEditingText = false
     /// 欄の取り消し・やり直しの題と可否。編集していない間は既定の値。
     @Published private(set) var textUndo = TextUndoState()
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [AnyCancellable] = []
 
     struct TextUndoState: Equatable {
         var undoTitle: String?
@@ -45,10 +45,10 @@ final class TextEditingMenuState: ObservableObject {
             .NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
         ]
         for name in names {
-            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            observers.append(center.onMain(name) { [weak self] _ in
                 // 編集の終わり・キーの入れ替わりの通知の時点では、ファーストレスポンダがまだ移っていない。
                 DispatchQueue.main.async { [weak self] in
-                    MainActor.assumeIsolated { self?.refresh() }
+                    self?.refresh()
                 }
             })
         }

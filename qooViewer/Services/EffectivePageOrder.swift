@@ -52,6 +52,15 @@ nonisolated enum EffectivePageOrder {
         pageOrderOverride: [String]?, excludedKeys: Set<String>,
         usesLegacyOrder: Bool = false
     ) -> [Page] {
+        order(of: pages.map(\.sortKey), pageOrderSource: pageOrderSource, pageOrderOverride: pageOrderOverride,
+              excludedKeys: excludedKeys, usesLegacyOrder: usesLegacyOrder).map { pages[$0] }
+    }
+
+    /// 並べた順の番号(ページの型の数だけ複製されないよう、鍵だけで決める)。
+    private static func order(
+        of keys: [String], pageOrderSource: PageOrderSource, pageOrderOverride: [String]?, excludedKeys: Set<String>,
+        usesLegacyOrder: Bool
+    ) -> [Int] {
         // 渡ってくるpagesは必ず**正準順**(BookLoader/構造キャッシュが持つ順。
         // PageOrder.swift冒頭の「並び順の全体設計」参照)。すでに並べ替え済みの一覧を渡すと、
         // ユーザーの並べ替え(pageOrderOverride)を名前順で踏み潰すため**渡してはならない**。
@@ -62,20 +71,20 @@ nonisolated enum EffectivePageOrder {
         // (従来順で並べる`usesLegacyOrder`の経路と式を1本にしておく意味もある)。
         //
         // PDF・EPUB(.document)はファイル自身が持つページ順なので並べ替えない。
-        var ordered = pages
+        var ordered = Array(keys.indices)
         if pageOrderSource == .fileName {
             let compare = usesLegacyOrder ? compareLegacyPageOrder : compareCanonicalPageOrder
-            ordered.sort { compare($0.sortKey, $1.sortKey) == .orderedAscending }
+            ordered.sort { compare(keys[$0], keys[$1]) == .orderedAscending }
         }
         if let pageOrderOverride {
             // 同じ鍵のページは、その鍵が書かれた回数だけ、元の並びの順に 1 枚ずつ割り当てる(2026-10-25 のハング・クラッシュの監査
             // A1-6)。鍵はページ数より多くは使わない: 保存データの JSON(手で直されうる)に重なった鍵があっても同じページを 2 回並べず、
             // 本の側に同じ sortKey のページが 2 枚ある(入れ子の `a.zip` と `a.zip/` フォルダの同居)なら、鍵が 2 度書かれていれば
             // 2 枚とも並ぶ。以前は鍵 → 最後のページの 1 対 1 で、前者では同じページが 2 回並び、後者では先のページが消えた。
-            var pagesByKey: [String: [Page]] = [:]
-            for page in ordered { pagesByKey[page.sortKey, default: []].append(page) }
+            var pagesByKey: [String: [Int]] = [:]
+            for page in ordered { pagesByKey[keys[page], default: []].append(page) }
             var usedCount: [String: Int] = [:]
-            var reordered: [Page] = []
+            var reordered: [Int] = []
             for key in pageOrderOverride {
                 guard let candidates = pagesByKey[key] else { continue }
                 let used = usedCount[key] ?? 0
@@ -86,15 +95,15 @@ nonisolated enum EffectivePageOrder {
             // 並べ替えに書かれていなかったページ(書かれた回数を超えた同じ鍵のページを含む)は、元の並びのまま後ろへ。
             var skip = usedCount
             for page in ordered {
-                if let remaining = skip[page.sortKey], remaining > 0 {
-                    skip[page.sortKey] = remaining - 1
+                if let remaining = skip[keys[page]], remaining > 0 {
+                    skip[keys[page]] = remaining - 1
                     continue
                 }
                 reordered.append(page)
             }
             ordered = reordered
         }
-        return ordered.filter { !excludedKeys.contains($0.sortKey) }
+        return ordered.filter { !excludedKeys.contains(keys[$0]) }
     }
 
     /// MangaBookを受け取る版(呼び出し側の大半はこちら)。並べ替えの可否は本の

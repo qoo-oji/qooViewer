@@ -93,8 +93,8 @@ struct MetadataBookTable: NSViewRepresentable {
         var isHideable: Bool { self != .fileName && self != .lock }
 
         /// 段を持つ欄としての見分け(段の選択と「上へ」「下へ」に使う)。値をいくつも持てる欄(著者・原作・情報)だけ。
-        var lineColumn: MetadataWorkspace.LineColumn? {
-            if case .field(let field) = self, field.holdsSeveralInQooViewer { return .field(field) }
+        var lineColumn: QMBookMetadata.Field? {
+            if case .field(let field) = self, field.holdsSeveralInQooViewer { return field }
             return nil
         }
 
@@ -129,18 +129,6 @@ struct MetadataBookTable: NSViewRepresentable {
         }
     }
 
-    /// 右クリックのメニューの項目(画面の側が組む)。`children` があればサブメニュー。
-    struct MenuItem {
-        var title: String
-        var isEnabled = true
-        var state: NSControl.StateValue = .off
-        var children: [MenuItem]?
-        var action: (() -> Void)?
-        var isSeparator = false
-
-        static var separator: MenuItem { MenuItem(title: "", isSeparator: true) }
-    }
-
     /// 本の全体と、そのうち一覧に出す本の位置(並べ替え・絞り込み済み)。**行の写しは受け取らない**
     /// (全冊ぶんの行をもう 1 組作らないため。`MetadataWorkspace.visiblePositions`)。
     var books: [MetadataBookRow]
@@ -168,7 +156,7 @@ struct MetadataBookTable: NSViewRepresentable {
     /// 段を足した(足した位置・書いた文字)。空の文字では呼ばない。
     var insert: (Column, Int, String, MetadataBookRow) -> Void
     /// 右クリックのメニュー(右クリックした本、または選んだ本すべてについて)。
-    var contextMenu: (Set<MetadataBookRow.ID>) -> [MenuItem]
+    var contextMenu: (Set<MetadataBookRow.ID>) -> [MenuNode]
     /// 鍵の列を押した(その本のロックを切り替える)。
     var toggleLock: (MetadataBookRow.ID) -> Void
     /// 表紙の列のセルの中身(SwiftUI)。
@@ -235,17 +223,11 @@ struct MetadataBookTable: NSViewRepresentable {
         // 行の右クリック。中身は開くときに作る。
         let rowMenu = NSMenu()
         rowMenu.delegate = coordinator
-        rowMenu.autoenablesItems = false
         table.menu = rowMenu
         coordinator.table = table
         coordinator.refreshVisibleColumns()
 
-        let scroll = NSScrollView()
-        scroll.documentView = table
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
+        let scroll = NSScrollView(document: table, scrollsHorizontally: true)
         coordinator.apply(self, initial: true)
         #if DEBUG
         DebugScrollProbes.register("metadataTable") { [weak table] in DebugScrollProbes.selectedRowGeometry(table) }
@@ -288,13 +270,6 @@ struct MetadataBookTable: NSViewRepresentable {
         }
 
         override var isFlipped: Bool { true }
-
-        override init(frame: NSRect) {
-            super.init(frame: frame)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("コードで組み立てる") }
 
         private func makeLabel() -> NSTextField {
             let label = NSTextField(labelWithString: "")
@@ -453,8 +428,8 @@ struct MetadataBookTable: NSViewRepresentable {
         /// `expectedLineCount` は書いたあとのその欄の段の数(これだけの段の行が届いたら移る)、`serial` は待ちきれないときの打ち切りの
         /// 突き合わせ。**「行が変わったら」では待たない** ―― 確定するとまず直した欄の印だけが変わった行(値はまだ前のまま)が届き、
         /// それを見て古い段の数で移っていた(2026-10-01 の実機検証)。
-        private var pendingTabMove: (column: Column, line: Int, span: Int, bookID: String, forward: Bool, expectedLineCount: Int,
-                                     serial: Int)?
+        private var pendingTabMove: (move: TabMove, expectedLineCount: Int, serial: Int)?
+        private typealias TabMove = (column: Column, line: Int, span: Int, bookID: String, forward: Bool)
         private var tabMoveSerial = 0
         /// 見えている列(行の高さは、見えている列の段の数で決める。隠した列の段で行を伸ばさない)。
         private var visibleColumns: [Column] = Column.all
@@ -743,7 +718,7 @@ struct MetadataBookTable: NSViewRepresentable {
                 isInserting = edit.inserting
                 let value = (edit.cell.label(at: edit.line)?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
                 changesRow = edit.inserting ? !value.isEmpty : value != edit.original
-                if changesRow || edit.inserting, case .field(let field)? = edit.column.lineColumn {
+                if changesRow || edit.inserting, let field = edit.column.lineColumn {
                     lineSpan = MetadataWorkspace.linePieces(field, value).count
                 }
             }
@@ -757,7 +732,7 @@ struct MetadataBookTable: NSViewRepresentable {
             // 次の回ではまだ古い行のまま。著者の 1 段に「A、B」と書いて Tab を押すと、2 段に分かれる前の段の数で行き先を決め、
             // B の段へ行かずに隣の列へ飛んでいた)。届かないまま(読み直しても行が同じ)なら、少し待って古い行のまま移る。
             if let edited, movement == NSTextMovement.tab.rawValue || movement == NSTextMovement.backtab.rawValue {
-                let forward = movement == NSTextMovement.tab.rawValue
+                let move: TabMove = (edited.column, edited.line, lineSpan, edited.bookID, movement == NSTextMovement.tab.rawValue)
                 if changesRow, let row = index(of: edited.bookID) {
                     tabMoveSerial &+= 1
                     let serial = tabMoveSerial
@@ -766,42 +741,37 @@ struct MetadataBookTable: NSViewRepresentable {
                     let values = shown == [""] ? 0 : shown.count
                     let replaced = isInserting || values == 0 ? 0 : 1
                     let expected = max(1, values - replaced + lineSpan)
-                    pendingTabMove = (edited.column, edited.line, lineSpan, edited.bookID, forward, expected, serial)
+                    pendingTabMove = (move, expected, serial)
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                        guard let self, let move = self.pendingTabMove, move.serial == serial else { return }
+                        guard let self, self.pendingTabMove?.serial == serial else { return }
                         self.pendingTabMove = nil
-                        self.moveEditing(from: move.column, line: move.line, span: move.span, of: move.bookID,
-                                         forward: move.forward)
+                        self.moveEditing(move)
                     }
                 } else {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.moveEditing(from: edited.column, line: edited.line, span: lineSpan, of: edited.bookID,
-                                          forward: forward)
-                    }
+                    DispatchQueue.main.async { [weak self] in self?.moveEditing(move) }
                 }
             }
         }
 
         /// 待っていた Tab / ⇧Tab の行き先へ、直した本の行が届いていたら移る(`apply` が行を入れたあと)。
         private func runPendingTabMoveIfRowArrived() {
-            guard let move = pendingTabMove else { return }
+            guard let (move, expectedLineCount, _) = pendingTabMove else { return }
             guard editing == nil, let row = index(of: move.bookID) else {
                 // 書き換えをほかで始めた・本が一覧から外れたら、移らない。
                 pendingTabMove = nil
                 return
             }
-            guard move.column.lines(of: book(row)).count == move.expectedLineCount else { return }
+            guard move.column.lines(of: book(row)).count == expectedLineCount else { return }
             pendingTabMove = nil
             // 入れたばかりの行の高さ・セルが整ってから入る(次の回)。
-            DispatchQueue.main.async { [weak self] in
-                self?.moveEditing(from: move.column, line: move.line, span: move.span, of: move.bookID, forward: move.forward)
-            }
+            DispatchQueue.main.async { [weak self] in self?.moveEditing(move) }
         }
 
         /// Tab / ⇧Tab の行き先へ書き換えを移す。行き先の候補は、同じ欄の残りの段、その先の列の段(前へ戻るときは下の段から)。
         /// 直せない段は飛ばし、直せる段が端まで無ければ表へ戻る。`span` は、確定した段が書いたあとに占める段の数(分かれた著者は
         /// 2 以上、消えた段は 0)。次の段は書いたあとの並びで数える: 分かれた著者なら 2 人目の段、消えた段なら繰り上がった下の段。
-        private func moveEditing(from column: Column, line: Int, span: Int = 1, of bookID: String, forward: Bool) {
+        private func moveEditing(_ move: TabMove) {
+            let (column, line, span, bookID, forward) = move
             guard let table, editing == nil, let row = index(of: bookID) else { return }
             let visible = table.tableColumns.indices.filter { !table.tableColumns[$0].isHidden }
             guard let start = visible.firstIndex(where: { Column(table.tableColumns[$0].identifier) == column }) else { return }
@@ -848,34 +818,23 @@ struct MetadataBookTable: NSViewRepresentable {
         ///   - value: 直したばかりの段の値(著者を「、」で分けたときは、分けた数だけ下に足す)。
         func startInsertion(after line: Int?, of bookID: String, column: Column, currentLines: [String]? = nil,
                             value: String? = nil) {
-            guard let table, editing == nil, let row = index(of: bookID), column.lineColumn != nil else { return }
-            let target = column
-            var lines = target.lines(of: book(row))
+            guard let table, editing == nil, let row = index(of: bookID), let field = column.lineColumn else { return }
+            var lines = column.lines(of: book(row))
             var at = line.map { $0 + 1 } ?? lines.count
             if let currentLines, let line, currentLines.indices.contains(line) {
                 // 直したばかりの段を、書いた値で見せる(著者は分けた数だけ段が増え、空にした段は消える)。
                 lines = currentLines
                 let text = (value ?? "").trimmingCharacters(in: .whitespaces)
-                switch column.lineColumn {
-                case .field(let field)?:
-                    let pieces = MetadataWorkspace.linePieces(field, text)
-                    if pieces.isEmpty {
-                        lines.remove(at: line)
-                        at = line
-                    } else {
-                        lines.replaceSubrange(line...line, with: pieces)
-                        at = line + pieces.count
-                    }
-                case nil:
-                    break
-                }
+                let pieces = MetadataWorkspace.linePieces(field, text)
+                lines.replaceSubrange(line...line, with: pieces)
+                at = line + pieces.count
             }
             // 値の無い欄(空の 1 段)に足すときは、その空の段に書く。
             if lines == [""] { lines = [] }
             at = min(at, lines.count)
             lines.insert("", at: at)
-            insertion = (bookID, target, lines)
-            guard let columnIndex = table.tableColumns.firstIndex(where: { $0.identifier == target.identifier }),
+            insertion = (bookID, column, lines)
+            guard let columnIndex = table.tableColumns.firstIndex(where: { $0.identifier == column.identifier }),
                   !table.tableColumns[columnIndex].isHidden else {
                 insertion = nil
                 return UserFeedback.beep()
@@ -939,11 +898,13 @@ struct MetadataBookTable: NSViewRepresentable {
             // 列を出す・隠す(見出しの上で右クリック)。ファイル名と鍵の列は隠せない。
             for tableColumn in table.tableColumns {
                 guard let column = Column(tableColumn.identifier), column.isHideable else { continue }
-                let item = NSMenuItem(title: column.titleKey.ui, action: #selector(toggleColumn(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = tableColumn
-                item.state = tableColumn.isHidden ? .off : .on
-                menu.addItem(item)
+                menu.add([.toggle(title: column.titleKey.ui, state: tableColumn.isHidden ? .off : .on) { [weak self] in
+                    guard let self else { return }
+                    tableColumn.isHidden.toggle()
+                    refreshVisibleColumns()
+                    // 隠した列の段で伸びていた行は縮み、出した列の段で伸びる。
+                    noteHeights(IndexSet(integersIn: 0..<rowCount))
+                }])
             }
         }
 
@@ -951,10 +912,7 @@ struct MetadataBookTable: NSViewRepresentable {
         private func clickedIDs(in table: NSTableView) -> Set<String> {
             let clicked = table.clickedRow
             guard clicked >= 0, clicked < rowCount else { return [] }
-            if table.selectedRowIndexes.contains(clicked) {
-                return Set(table.selectedRowIndexes.compactMap { $0 < rowCount ? book($0).id : nil })
-            }
-            return [book(clicked).id]
+            return Set(table.contextRows.compactMap { $0 < rowCount ? book($0).id : nil })
         }
 
         private func fillRowMenu(_ menu: NSMenu, in table: NSTableView) {
@@ -965,50 +923,15 @@ struct MetadataBookTable: NSViewRepresentable {
                column.lineColumn != nil {
                 let book = book(table.clickedRow)
                 let bookID = book.id
-                let item = MenuItem(title: "Add a Line to “%@”".ui(column.titleKey.ui),
-                                    isEnabled: ids.count == 1 && parent.canEdit(column, book, 1)) { [weak self] in
-                    self?.startInsertion(after: nil, of: bookID, column: column)
-                }
-                menu.addItem(makeItem(item))
-                menu.addItem(.separator())
+                menu.add([
+                    .item(title: "Add a Line to “%@”".ui(column.titleKey.ui),
+                          isEnabled: ids.count == 1 && parent.canEdit(column, book, 1)) { [weak self] in
+                        self?.startInsertion(after: nil, of: bookID, column: column)
+                    },
+                    .separator,
+                ])
             }
-            for item in parent.contextMenu(ids) { menu.addItem(makeItem(item)) }
-        }
-
-        private func makeItem(_ item: MenuItem) -> NSMenuItem {
-            if item.isSeparator { return .separator() }
-            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-            menuItem.isEnabled = item.isEnabled
-            menuItem.state = item.state
-            if let children = item.children {
-                let submenu = NSMenu()
-                submenu.autoenablesItems = false
-                for child in children { submenu.addItem(makeItem(child)) }
-                menuItem.submenu = submenu
-            } else if let action = item.action {
-                menuItem.target = self
-                menuItem.action = #selector(runMenuItem(_:))
-                menuItem.representedObject = ActionBox(action)
-            }
-            return menuItem
-        }
-
-        /// メニューの項目に持たせる閉包(**名前を `perform(_:)` にしない** ―― NSObject の `performSelector:` に化ける。CLAUDE.md)。
-        private final class ActionBox: NSObject {
-            let run: () -> Void
-            init(_ run: @escaping () -> Void) { self.run = run }
-        }
-
-        @objc func runMenuItem(_ sender: NSMenuItem) {
-            (sender.representedObject as? ActionBox)?.run()
-        }
-
-        @objc func toggleColumn(_ sender: NSMenuItem) {
-            guard let tableColumn = sender.representedObject as? NSTableColumn else { return }
-            tableColumn.isHidden.toggle()
-            refreshVisibleColumns()
-            // 隠した列の段で伸びていた行は縮み、出した列の段で伸びる。
-            noteHeights(IndexSet(integersIn: 0..<rowCount))
+            menu.add(parent.contextMenu(ids))
         }
     }
 }

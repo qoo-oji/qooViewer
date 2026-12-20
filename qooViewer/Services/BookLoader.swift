@@ -18,7 +18,7 @@ nonisolated enum BookLoader {
     ///   載せてよい合計バイト数(環境設定「キャッシュ」の値。NestedArchiveResolver.Limits参照)。
     /// - Parameter onProgress: 読み込みの進み具合。**メインアクター外から呼ばれる**ため、
     ///   UIへ反映するなら呼び出し側でホップすること。読み込みは外付け/ネットワークボリューム上の
-    ///   本では長く待つため、ここで自分を強参照で捕まえないよう注意する(AppState.open参照)。
+    ///   本では長く待つため、ここで自分を強参照で捕まえないよう注意する(BookOpening.open参照)。
     /// - Parameter caches: ページ一覧のキャッシュの置き場所(BookDiskCaches 参照。テストは一時フォルダのものを渡す)。
     ///   `cachesPageList` が false ならどれを渡しても触らない。
     /// - Parameter onPageListStored: ページ一覧をキャッシュへ書き終えたとき(書かなかったときは呼ばない)。書き込みは
@@ -58,7 +58,7 @@ nonisolated enum BookLoader {
         let limits = NestedArchiveResolver.Limits.standard(inMemoryBytes: nestedArchiveMemoryLimitBytes)
         // 走査はブロッキングする I/O なので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-06 の応答性の点検
         // R7 ―― 以前は `Task.detached` で、応答しない共有の本を開くと協調スレッドプールのスレッドを 1 本塞いだ。プールが尽きると
-        // 無関係な Task まで止まり、読み込み中の札の時限(`Task.sleep`)も発火しなくなる)。呼び出し側の Task(AppState.openTask)の
+        // 無関係な Task まで止まり、読み込み中の札の時限(`Task.sleep`)も発火しなくなる)。呼び出し側の Task(BookOpening.openTask)の
         // 中止は FileSystem が中の `Cancellation` へ橋渡しし、走査は区切りごとに `checkLoadCancellation()` で見る(以前の `Task.detached` は
         // 中止を継承しないので、手で中へ伝えていた)。
         let book = try await FileSystem.run { access in
@@ -317,12 +317,7 @@ nonisolated enum BookLoader {
             ))
         }
         // 並べ替えはしない。保存されているのは読み込み時に並べ替え済みの順そのもの。
-        return MangaBook(
-            id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
-            sourceURL: url,
-            pages: pages
-        )
+        return book(at: url, pages: pages)
     }
 
     private static func loadSync(
@@ -410,15 +405,7 @@ nonisolated enum BookLoader {
 
         // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
         // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
-        let sortedPages = pages.sorted {
-            compareCanonicalPageOrder($0.sortKey, $1.sortKey) == .orderedAscending
-        }
-        return MangaBook(
-            id: url.path,
-            title: url.lastPathComponent,
-            sourceURL: url,
-            pages: sortedPages
-        )
+        return book(at: url, pages: PageOrder.canonicallySorted(pages))
     }
 
     /// loadFolderの実処理。フォルダを再帰的に辿り、画像ファイルはそのままページ化し、
@@ -520,15 +507,7 @@ nonisolated enum BookLoader {
 
         // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
         // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
-        let sortedPages = pages.sorted {
-            compareCanonicalPageOrder($0.sortKey, $1.sortKey) == .orderedAscending
-        }
-        return MangaBook(
-            id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
-            sourceURL: url,
-            pages: sortedPages
-        )
+        return book(at: url, pages: PageOrder.canonicallySorted(pages))
     }
 
     /// 書庫の中に書庫が何重に入れ子になっていても壊れたアーカイブなどで無限に再帰しないための
@@ -673,10 +652,8 @@ nonisolated enum BookLoader {
     /// (CGDataProvider)から作ると、そのバイト列を丸ごと抱えたままになるため、ディスク上の
     /// PDF(CoreGraphicsがmmapで必要なところだけ読む)と違って中身のぶんだけ常駐する。
     static func pdfDocument(atEntry path: String, in reader: ArchiveReading) -> CGPDFDocument? {
-        if let declared = reader.entryUncompressedSize(at: path), Int64(declared) > maxInMemoryPDFBytes {
-            return nil
-        }
-        guard let data = try? reader.data(at: path), Int64(data.count) <= maxInMemoryPDFBytes,
+        // 上限は申告と、伸長した量の両方で見る(ArchiveReading.data(at:limit:))。
+        guard let data = try? reader.data(at: path, limit: maxInMemoryPDFBytes),
               let provider = CGDataProvider(data: data as CFData)
         else { return nil }
         return CGPDFDocument(provider)
@@ -737,7 +714,7 @@ nonisolated enum BookLoader {
     /// PDFStructureResolver.resolveLayoutHintのコメント参照)。目次(アウトライン)の読み取りは
     /// ここでは行わない。EPUBの目次と同じく、ブックマークが1件も無い場合にのみ意味を持つ処理の
     /// ため、本を開くたびに毎回コストをかける必要が無く、ViewerViewModelが必要になったタイミングで
-    /// 都度読み込む(autoImportPDFOutlineAsBookmarksIfNeeded参照)。
+    /// 都度読み込む(autoImportTableOfContentsIfNeeded参照)。
     private static func loadPDF(_ url: URL) throws -> MangaBook {
         // 窓口の読み手で読む(ネットワークボリューム上なら読み込み層。openPDFDocument のコメント)。
         guard let document = openPDFDocument(at: url) else { throw BookLoaderError.notFound }
@@ -747,10 +724,8 @@ nonisolated enum BookLoader {
         let pages = pdfPages(
             of: document, container: .file(url), idPrefix: url.path, sortKeyPrefix: nil
         )
-        return MangaBook(
-            id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
-            sourceURL: url,
+        return book(
+            at: url,
             pages: pages,
             // PDFのページ順はファイル自身のもの。名前順ではないので並べ替えない。
             pageOrderSource: .document,
@@ -782,10 +757,8 @@ nonisolated enum BookLoader {
         let pages = epubPages(
             of: structure, locator: ArchiveLocator(rootURL: url), idPrefix: url.path, sortKeyPrefix: nil
         )
-        return MangaBook(
-            id: url.path,
-            title: url.deletingPathExtension().lastPathComponent,
-            sourceURL: url,
+        return book(
+            at: url,
             pages: pages,
             // EPUBのページ順はspineが決める。名前順ではないので並べ替えない。
             pageOrderSource: .document,
@@ -847,10 +820,10 @@ nonisolated enum BookLoader {
             id: "qooviewer-image-files:\(UUID().uuidString)",
             // 先頭ページのファイル名。枚数を添えた表示名の組み立ては、アプリ内の表示言語設定を
             // 参照できる表示層が行う(MangaBook.displayName(locale:)参照)。
-            title: sortedURLs[0].deletingPathExtension().lastPathComponent,
+            title: BookFileName.displayName(forBookID: sortedURLs[0].path),
             // 「Finderで表示」やサイドパネルのフォルダアンカーが自然に動くよう、先頭ページの
             // URLを入れておく。これが実在ファイルを指すため、本を開くときのiノードによる移動追従
-            // (AppState.open内のreconcileBookIDIfMoved)を通すと**既存のDB行のbookIDが破壊される**。
+            // (BookOpening.open内のreconcileBookIDIfMoved)を通すと**既存のDB行のbookIDが破壊される**。
             // 同メソッドのskipsPersistenceガードが唯一の防御になっている点に注意。
             sourceURL: sortedURLs[0],
             pages: pages,
@@ -862,14 +835,32 @@ nonisolated enum BookLoader {
     /// idには実在パスをそのまま使えるが、**それでもDBには一切書かない**(origin: .imageFiles)。
     /// 存在確認はloadSyncが済ませているためthrowしない。
     private static func loadSingleImage(_ url: URL) -> MangaBook {
-        MangaBook(
-            id: url.path,
-            // 拡張子を落とすのはloadPDF/loadEpubと同じ流儀。
-            title: url.deletingPathExtension().lastPathComponent,
-            sourceURL: url,
+        book(
+            at: url,
             // sortKeyにフルパスを使うのはloadFolderと同じ(collectPages(inFolder:)参照)。
             pages: [PageRef(id: url.path, sortKey: url.path, source: .file(url))],
             origin: .imageFiles
+        )
+    }
+
+    /// ファイル・フォルダ 1 つの本を組む。id はパス、題は本の名前の規則(`BookFileName`)。フォルダ・書庫・PDF・EPUB・画像 1 枚・
+    /// ページ一覧のキャッシュがそれぞれ同じ組み立てを写していたものをまとめた(2026-12-18。
+    /// docs/plans/duplicate-implementations-audit-2026-12-18.md の E12)。並べ替えは呼び出し側(名前順の本は `PageOrder.canonicallySorted`)。
+    private static func book(
+        at url: URL,
+        pages: [PageRef],
+        pageOrderSource: PageOrderSource = .fileName,
+        sourceLayoutHint: SourceLayoutHint? = nil,
+        origin: BookOrigin = .fileSystem
+    ) -> MangaBook {
+        MangaBook(
+            id: url.path,
+            title: BookFileName.displayName(forBookID: url.path),
+            sourceURL: url,
+            pages: pages,
+            pageOrderSource: pageOrderSource,
+            sourceLayoutHint: sourceLayoutHint,
+            origin: origin
         )
     }
 }
@@ -887,13 +878,11 @@ enum BookLoaderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notFound:
-            return String(localized: "The file or folder could not be found.", language: AppLanguage.currentLocale)
+            return AppLanguage.currentLocale.text("The file or folder could not be found.")
         case .noPages:
-            return String(localized: "No supported images were found.", language: AppLanguage.currentLocale)
+            return AppLanguage.currentLocale.text("No supported images were found.")
         case .epubNotPictureBook:
-            return String(
-                localized: "This EPUB can’t be opened because it isn’t an image-based (fixed-layout) book.", language: AppLanguage.currentLocale
-            )
+            return AppLanguage.currentLocale.text("This EPUB can’t be opened because it isn’t an image-based (fixed-layout) book.")
         }
     }
 }

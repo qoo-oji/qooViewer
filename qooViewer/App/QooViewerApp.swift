@@ -30,28 +30,9 @@ struct QooViewerApp: App {
     // 以下は、各ストアを個別の@StateObjectとして持っていた頃からのbody内の参照
     // (`preferences.…`など)をそのまま生かすための読み替え。実体はすべてstoresの中にある。
     private var preferences: AppPreferences { stores.preferences }
-    private var keyBindingStore: KeyBindingStore { stores.keyBindingStore }
-    private var recentFiles: RecentFilesStore { stores.recentFiles }
-    private var folderAccess: FolderAccessStore { stores.folderAccess }
-    private var favoriteLocations: FavoriteLocationStore { stores.favoriteLocations }
-    private var smartLibraryStore: SmartLibraryStore { stores.smartLibraryStore }
-    private var smartLibraryCatalog: SmartLibraryCatalog { stores.smartLibraryCatalog }
-    private var fileBrowserThumbnails: FileBrowserThumbnailProvider { stores.fileBrowserThumbnails }
-    private var resourceSampler: ProcessResourceSampler { stores.resourceSampler }
-    private var bookmarkStore: BookmarkStore { stores.bookmarkStore }
-    private var layoutStore: LayoutStore { stores.layoutStore }
-    private var metadataStore: BookMetadataStore { stores.metadataStore }
     private var metadataRulesStore: MetadataRulesStore { stores.metadataRulesStore }
-    private var secretFolderStore: SecretFolderStore { stores.secretFolderStore }
     private var collectionStore: CollectionStore { stores.collectionStore }
-    private var collectionCoverExtractor: CollectionCoverExtractor { stores.collectionCoverExtractor }
-    private var collectionAutoFolderScanner: CollectionAutoFolderScanner {
-        stores.collectionAutoFolderScanner
-    }
     private var launchCoordinator: LaunchCoordinator { stores.launchCoordinator }
-    private var autoRenameStore: AutoRenameStore { stores.autoRenameStore }
-    private var autoRenameService: AutoRenameService { stores.autoRenameService }
-    private var autoRenameLog: AutoRenameActivityLog { stores.autoRenameLog }
     /// メニューバー(アプリ全体で1つ)から、今アクティブな(キーウインドウの)AppStateを
     /// 参照するための仕組み。詳細はAppState.swiftのFocusedValues拡張のコメント参照。
     /// 受け取るのは AppState を弱く持つ箱(メニューの閉包はこの構造体ごと捕まえるので、AppState を直に持つと、閉じたウインドウの
@@ -66,6 +47,12 @@ struct QooViewerApp: App {
     /// 「新しいウインドウで開く」「新しいタブで開く」で、指定したURLを持つ新しいウインドウを
     /// SwiftUIに作らせるための仕組み(下の"book" WindowGroup参照)。
     @Environment(\.openWindow) private var openWindow
+    /// メニューの型へ渡す値(MenuBarContext の型コメント)。
+    private var menuBarContext: MenuBarContext {
+        MenuBarContext(
+            stores: stores, revision: menuBarRefresher.revision, focusedReference: focusedAppStateReference,
+            state: menuCheckmarkState, openWindow: openWindow)
+    }
     /// "main" WindowGroupの.handlesExternalEventsを起動後に空集合へ切り替えるためのフラグ
     /// (そこのコメント参照)。mainウインドウが最初に表示された時点でtrueになる。
     @State private var suppressesExternalEventWindows = false
@@ -91,7 +78,7 @@ struct QooViewerApp: App {
     /// これを渡すのは"main"だけ。「新しいウインドウで開く」("normal"/"private")は、
     /// 主ウインドウの大きさとは関係なく開く既定のまま(900x640)にしてある。
     private static let defaultMainWindowSize: CGSize =
-        savedMainWindowFrame?.size ?? CGSize(width: 900, height: 640)
+        BookWindowOpener.savedMainWindowFrame?.size ?? CGSize(width: 900, height: 640)
 
     /// 起動時にmainウインドウを開く位置。前回終了時のフレームの原点を、`.defaultPosition`が
     /// 受け取る`UnitPoint`へ翻訳したもの。分からなければ中央(SwiftUIの既定と同じ)。
@@ -113,7 +100,7 @@ struct QooViewerApp: App {
     /// ディスプレイが今は無い)は中央のまま。`.defaultPosition`が基準にするのは主画面なので、
     /// 別の画面を基準に計算しても合わせようがない。
     private static let defaultMainWindowPosition: UnitPoint = {
-        guard let frame = savedMainWindowFrame, let screen = NSScreen.main else { return .center }
+        guard let frame = BookWindowOpener.savedMainWindowFrame, let screen = NSScreen.main else { return .center }
         let visible = screen.visibleFrame
         guard visible.intersects(frame) else { return .center }
         let slackX = visible.width - frame.width
@@ -122,16 +109,6 @@ struct QooViewerApp: App {
         let x = slackX > 0 ? (frame.minX - visible.minX) / slackX : 0.5
         let y = slackY > 0 ? 1 - (frame.minY - visible.minY) / slackY : 0.5
         return UnitPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
-    }()
-
-    /// 前回終了時のmainウインドウのフレーム(無ければnil)。
-    /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
-    private static let savedMainWindowFrame: CGRect? = {
-        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?)
-        else { return nil }
-        let rect = NSRectFromString(saved)
-        guard rect.width > 0, rect.height > 0 else { return nil }
-        return rect
     }()
 
     /// ブックマーク・読書履歴(BookReadingState)・ページレイアウト設定・
@@ -213,41 +190,29 @@ struct QooViewerApp: App {
             return container
         } catch {
             NSLog("qooViewer: ModelContainer creation failed, will ask the user whether to reset the store: \(error)")
+            let locale = AppLanguage.currentLocale
 
             // 空きが無い・保存データのフォルダへ書けないなら、消しても開けない(2026-10-25 のハング・クラッシュの監査 A4-4)。
             // 以前はどんな失敗でも「削除して続行」を勧め、消した後の作り直しもやはり失敗して落ち、保存データは無駄に失われていた。
             // その場合は消さずに理由を伝えて終わる。
             // 開けなかったときの確かめと削除も、ストアを開く所の例外(FileSystem の型コメント「例外」。出すダイアログを決める)。
             if FileSystem.onCurrentThread({ RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url, access: $0) }) {
-                let alert = NSAlert()
-                alert.alertStyle = .critical
-                alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
-                alert.informativeText = String(
-                    localized: "There isn’t enough free space, or qooViewer can’t write to the folder that holds its saved data.",
-                    language: AppLanguage.currentLocale
-                )
-                alert.addButton(withTitle: String(localized: "Quit", language: AppLanguage.currentLocale))
-                alert.runModal()
+                NSAlert(
+                    locale.text("Your saved data can’t be opened."),
+                    locale.text("There isn’t enough free space, or qooViewer can’t write to the folder that holds its saved data."),
+                    style: .critical, .plain(locale.text("Quit"))).runModal()
                 exit(1)
             }
 
-            let alert = NSAlert()
-            alert.alertStyle = .critical
             // 文は短く(ダイアログの作法 ―― docs/09。2026-10-24 に 197 字から縮めた)。何が起きるかだけを書く。
-            alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
-            alert.informativeText = String(
-                localized: "It may not work with this version of qooViewer. If you continue, all of your saved data is deleted.",
-                language: AppLanguage.currentLocale
-            )
             // 取り返しのつかない操作の作法(docs/09「ダイアログとシートの作法」): 右に赤い「削除して続行」、**既定のボタンは無い**
             // (2026-09-26 に Return 1 回で保存データが消えないよう既定を「削除せずに終了」へ移し、2026-10-24 に Finder の「すぐに削除」と
             // 同じく既定なしへ揃えた)。左の「削除せずに終了」は Esc。
-            let deleteButton = alert.addButton(withTitle: String(localized: "Delete and Continue", language: AppLanguage.currentLocale))
-            deleteButton.hasDestructiveAction = true
-            deleteButton.keyEquivalent = ""
-            let quitButton = alert.addButton(withTitle: String(localized: "Quit Without Deleting", language: AppLanguage.currentLocale))
-            quitButton.keyEquivalent = "\u{1b}"
-            let response = alert.runModal()
+            let response = NSAlert(
+                locale.text("Your saved data can’t be opened."),
+                locale.text("It may not work with this version of qooViewer. If you continue, all of your saved data is deleted."),
+                style: .critical, .destructive(locale.text("Delete and Continue")), .escape(locale.text("Quit Without Deleting"))
+            ).runModal()
             guard response == .alertFirstButtonReturn else {
                 // この時点ではSwiftUIのRunLoop/NSApplicationのイベントループがまだ本格的に
                 // 始まっていないため、NSApplication.terminate(_:)に頼らずexit(0)で確実に
@@ -261,165 +226,15 @@ struct QooViewerApp: App {
                 StoreSchemaGuard.recordOpened(in: .app)
                 return container
             } catch {
-                let failureAlert = NSAlert()
-                failureAlert.alertStyle = .critical
-                failureAlert.messageText = String(localized: "qooViewer couldn’t start.", language: AppLanguage.currentLocale)
-                failureAlert.informativeText = String(
-                    localized: "It couldn’t start even after deleting the saved data.", language: AppLanguage.currentLocale
-                )
-                failureAlert.addButton(withTitle: String(localized: "OK", language: AppLanguage.currentLocale))
-                failureAlert.runModal()
+                NSAlert(
+                    locale.text("qooViewer couldn’t start."), locale.text("It couldn’t start even after deleting the saved data."),
+                    style: .critical, .plain(locale.text("OK"))).runModal()
                 // 理由は伝えたので、クラッシュとしてではなく終わる(以前は fatalError で、起動のたびにクラッシュの報告が出た)。
                 NSLog("qooViewer: Failed to create ModelContainer even after resetting the store: \(error)")
                 exit(1)
             }
         }
     }()
-
-    /// 表示メニューの「サイドパネルを表示/隠す」⌃⌘S。本を開いている間の項目と、3つともOFF(ライブラリ・ファイルブラウザ・スマートライブラリ)のホームの項目で共用する(呼ぶ側が
-    /// 環境設定「サイドパネルを有効にする」を見て、OFFなら丸ごと省く)。
-    ///
-    /// ツールバー・プログレスバーの項目とあわせて、チェックの付く「隠す」ではなく名前が「表示」と「隠す」で入れ替わる項目にした
-    /// (2026-09-27、監査 20。macOS の「ツールバーを表示/隠す」「サイドバーを表示/隠す」と同じ形。キーもそれに合わせた)。
-    private var sidePanelVisibilityButton: some View {
-        let isHidden = menuCheckmarkState?.hideSidePanel ?? false
-        return Button(ViewerPanelPart.sidePanel.visibilityTitleKey(isHidden: isHidden)) { [weak focusedAppState] in
-            focusedAppState?.hideSidePanel.toggle()
-        }
-        .keyboardShortcut("s", modifiers: [.command, .control])
-    }
-
-    /// 本を表示しているとき(と本棚)の「移動」メニューの中身。ファイルブラウザの間は FileBrowserGoMenuItems に入れ替わる。
-    @ViewBuilder
-    private var viewerMoveMenuItems: some View {
-        // ビューアに出ている本で見る(MenuCheckmarkState.hasBook。監査 M-6)。
-        let hasBook = menuCheckmarkState?.hasBook == true
-        // 「右から左へ」がONのときは左方向が「次」、右方向が「前」になる
-        // (マンガの標準的な読み方向)。OFFのときはその逆(左が前、右が次)。
-        // menuCheckmarkStateを読むのはチェックマークの不具合と同じ理由
-        // (値型のFocusedValueでないと変化が検知されないため)。
-        let isRightToLeft = menuCheckmarkState?.isRightToLeft ?? false
-
-        Button("Move to Next") {
-            focusedAppState?.performViewerAction?(isRightToLeft ? .spatialLeft : .spatialRight)
-        }
-        .disabled(!hasBook)
-
-        Button("Move to Previous") {
-            focusedAppState?.performViewerAction?(isRightToLeft ? .spatialRight : .spatialLeft)
-        }
-        .disabled(!hasBook)
-
-        Divider()
-
-        // EPUBが見開き内の配置(page-spread-left/right/center)を明示している場合、
-        // この調整でその組み合わせを崩してしまわないよう無効化する
-        // (詳細はViewerViewModel.isPageShiftLocked参照)。
-        Button("Shift One Page to Next") {
-            focusedAppState?.performViewerAction?(isRightToLeft ? .shiftOnePageLeft : .shiftOnePageRight)
-        }
-        .disabled(!hasBook || (menuCheckmarkState?.isPageShiftLocked ?? false))
-
-        Button("Shift One Page to Previous") {
-            focusedAppState?.performViewerAction?(isRightToLeft ? .shiftOnePageRight : .shiftOnePageLeft)
-        }
-        .disabled(!hasBook || (menuCheckmarkState?.isPageShiftLocked ?? false))
-
-        Divider()
-
-        Button("Move to First") {
-            focusedAppState?.performViewerAction?(.firstPage)
-        }
-        .disabled(!hasBook)
-
-        Button("Move to Last") {
-            focusedAppState?.performViewerAction?(.lastPage)
-        }
-        .disabled(!hasBook)
-
-        Divider()
-
-        // 置き場所の無い本(StackNest の本)には前後の本が無い(MangaBook.hasBrowsableLocation)。
-        let hasAdjacentBooks = hasBook && menuCheckmarkState?.isCurrentBookStackNestReference != true
-
-        // 相手は淡色と同じ「画面に出ている本」(menuShownBook。レビュー R5-3 と同じ決まり ―― 以前は currentBook で、本の受け渡しの間は
-        // 画面に出ていない次の本から進もうとした)。
-        Button("Go to Previous Book") {
-            if let url = focusedAppState?.menuShownBook.sourceURL {
-                focusedAppState?.openSibling(before: url)
-            }
-        }
-        .disabled(!hasAdjacentBooks)
-
-        Button("Go to Next Book") {
-            if let url = focusedAppState?.menuShownBook.sourceURL {
-                focusedAppState?.openSibling(after: url)
-            }
-        }
-        .disabled(!hasAdjacentBooks)
-    }
-
-    /// ファイルメニューの「EPUB/PDF/CBZとして書き出す…」。ファイルブラウザで本を1冊選んでいればその本を書き出し
-    /// (右クリックの「本の書き出し」と同じ)、それ以外は従来どおり書き出しのウインドウを開く(2026-09-15)。
-    private func exportFromMenu(_ format: BookExportFormat, windowID: String) {
-        // 本が出ているかは画面に出ている本の写しで見る(レビュー R5-3。ファイルブラウザの選択の写しと同じ時点の値)。
-        if let appState = focusedAppState, !appState.menuShownBook.hasBook,
-           appState.fileBrowserMenu.selection?.canExportBook == true,
-           let actions = appState.fileBrowserActions {
-            actions.exportBook(actions.state?.selectedEntries ?? [], format: format)
-        } else {
-            openWindow(id: windowID)
-        }
-    }
-
-    /// 編集メニューの「メタデータの編集…」で、ウインドウの一覧から選び出してもらう本(2026-09-23、利用者の指示)。
-    ///
-    /// ホーム画面で本を 1 冊だけ選んでいるときのその本 ―― ファイルブラウザの選択か、コレクションの中で選んだ 1 冊。
-    /// 本の id はパス(`BookLoader` が付ける id。ファイルブラウザから開くシートと同じ引き方)。本を読んでいるウインドウ・
-    /// 複数選択・選んでいないときは nil(窓を開くだけ)。**DB に登録があるかはここでは見ない** ―― 一覧に無い本なら
-    /// `MetadataWorkspace.reveal` が何もしない。
-    private func metadataRevealTarget(_ appState: AppState?) -> String? {
-        // 本を読んでいるかは画面に出ている本の写しで見る(レビュー R5-3。ホーム → 本の受け渡しの間はホームの選択が相手)。
-        guard let appState, !appState.menuShownBook.hasBook else { return nil }
-        if appState.fileBrowserMenu.selection?.canEditMetadata == true,
-           let entries = appState.fileBrowserActions?.state?.selectedEntries, entries.count == 1 {
-            return entries[0].url.path
-        }
-        if let itemID = appState.homeMenu.singleItemTarget {
-            return collectionStore.item(withID: itemID)?.bookID
-        }
-        // スマートライブラリで 1 冊だけ選んでいる本(2026-09-23)。
-        return appState.homeMenu.singleSmartBookTarget
-    }
-
-    /// 編集メニューの「取り消す」が相手にする、保存データの削除の積み場所(DataUndoStack)。メタデータの編集ウインドウが前に
-    /// あるときは使わない(呼ぶ側が先に見る)。道具のウインドウ(`DataUndoRouter`)が前にあればその窓のもの、無ければ手前の本のウインドウの
-    /// もの。**ファイルブラウザが出ているときも本のウインドウのものを返す** ―― ファイル操作とどちらを出すかは `DataUndoMenuRoute` が
-    /// 決める(2026-10-04 の監査 M-2、§3 の決定 13。以前はここで nil を返し、その画面の帯・吹き出し・メニューでした削除が「取り消す」に
-    /// 出なかった)。
-    private var dataUndoTarget: DataUndoStack? {
-        guard MetadataEditorUndoRouter.shared.workspace == nil else { return nil }
-        if let stack = DataUndoRouter.shared.stack { return stack }
-        return focusedAppState?.dataUndo
-    }
-
-    /// 本のウインドウの積み場所(道具のウインドウのものでない)を相手にしているときに、ファイルブラウザが出ているか。道具のウインドウが
-    /// 前にあるときはファイル操作を出さない(今までどおり)。
-    private var isDataUndoTargetOnFileBrowser: Bool {
-        guard DataUndoRouter.shared.stack == nil else { return false }
-        let home = menuCheckmarkState?.homeMenu
-        return home?.isShown == true && home?.mode == .browser
-    }
-
-    /// 「メニューを消去」を積む先(2026-10-04 の監査 M-3)。編集メニューが取り出すのと同じ順(`dataUndoTarget`)で選び、本のウインドウに
-    /// 焦点が無い(環境設定・メタデータの編集ウインドウが手前)ときは、手前のノーマルの本のウインドウへ積む ―― 以前は積まずに消し、
-    /// 「⌘Z で取り消せる」が守られなかった。シークレットウインドウへは積まない(履歴を見せない窓に「履歴の削除を取り消す」を出さない)。
-    /// どこにも窓が無ければ積まずに消す(macOS の「メニューを消去」と同じく確認もしない)。
-    private var clearMenuUndoTarget: DataUndoStack? {
-        if let stack = DataUndoRouter.shared.stack { return stack }
-        if let focusedAppState { return focusedAppState.isPrivateWindow ? nil : focusedAppState.dataUndo }
-        return launchCoordinator.frontmostContentAppState(matchingPrivacy: false)?.dataUndo
-    }
 
     /// キーウインドウでテキストを編集中か(編集メニューの「取り消す」をその欄へ流す。改善要望7 段階4)。
     static var isEditingText: Bool {
@@ -446,18 +261,11 @@ struct QooViewerApp: App {
         NSLog("qooViewer: the store was written by a newer version; asking before opening it")
 
         let locale = AppLanguage.currentLocale
-        let alert = NSAlert()
-        alert.alertStyle = .critical
-        alert.messageText = String(localized: "Your saved data was used by a newer qooViewer.", language: locale)
-        alert.informativeText = String(
-            localized: "If you open it with this version, data only the newer version uses is deleted.", language: locale
-        )
         // 取り返しのつかない操作の作法: 右に赤い「それでも開く」(既定なし)、左の「終了」が Esc(docs/09)。
-        let openButton = alert.addButton(withTitle: String(localized: "Open Anyway", language: locale))
-        openButton.hasDestructiveAction = true
-        openButton.keyEquivalent = ""
-        let quitButton = alert.addButton(withTitle: String(localized: "Quit", language: locale))
-        quitButton.keyEquivalent = "\u{1b}"
+        let alert = NSAlert(
+            locale.text("Your saved data was used by a newer qooViewer."),
+            locale.text("If you open it with this version, data only the newer version uses is deleted."),
+            style: .critical, .destructive(locale.text("Open Anyway")), .escape(locale.text("Quit")))
         guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
     }
 
@@ -621,7 +429,7 @@ struct QooViewerApp: App {
     /// (ViewerView.toggleCurrentPageBookmark等)で必要になっていた。単一のmainContextに統一する
     /// ことで、同じ行を指すBookmark/BookLayoutSettings等はどこから取得しても同一の
     /// オブジェクトになり、この種の「別コンテキストのオブジェクトを渡すと静かに何も起きない」
-    /// クラスの問題が構造的に起きなくなる。またAppState.open(url:)が本を開くたびに呼ぶ
+    /// クラスの問題が構造的に起きなくなる。またBookOpening.open(request:)が本を開くたびに呼ぶ
     /// layoutStore/bookmarkStoreそれぞれのreconcileBookIDIfMoved(book:)も、
     /// 同じmainContextに対する変更として扱われるようになる。
     ///
@@ -678,58 +486,7 @@ struct QooViewerApp: App {
             // 別に、ウインドウの中身にも直接付ける。Sceneに付けただけでは中身の`Text`には届かず、
             // 環境設定ウインドウ(SettingsView自身に付けている)だけが言語を切り替えられて、本の
             // ウインドウはOSの言語のまま残っていた(監査で発覚)。
-            .environment(\.locale, currentLocale)
-            .environmentObject(preferences)
-            .environmentObject(preferences.appearance)
-            .environmentObject(keyBindingStore)
-            .environmentObject(recentFiles)
-            .environmentObject(folderAccess)
-            .environmentObject(favoriteLocations)
-            // ホームのスマートライブラリ(2026-09-21)。
-            .environmentObject(smartLibraryStore)
-            .environmentObject(smartLibraryCatalog)
-            // シークレットフォルダ(2026-10-03。右クリックの追加・外す、インスペクタの注意書き)。
-            .environmentObject(secretFolderStore)
-            .environmentObject(bookmarkStore)
-            .environmentObject(layoutStore)
-            .environmentObject(metadataStore)
-            .environmentObject(collectionStore)
-            .environmentObject(collectionCoverExtractor)
-            .environmentObject(collectionAutoFolderScanner)
-            .environmentObject(fileBrowserThumbnails)
-            // ファイルブラウザの右クリックの「自動リネーム」(2026-09-15)。
-            .environmentObject(autoRenameStore)
-            .environmentObject(autoRenameService)
-            // ホームのインスペクタのメタデータの欄(HomeInspectorMetadataSection)がファイル名からの推測に使う。
-            .environment(metadataRulesStore)
-            .environmentObject(launchCoordinator)
-            .environmentObject(resourceSampler)
-            // ビューア・サイドパネルの「コレクションに登録」(2026-09-23)。名前は写しから引き、ストアは購読しない
-            // (CollectionAddingContext の型コメント)。
-            .environmentObject(stores.homeMenuDirectory)
-            .environment(\.collectionAdding, collectionAddingContext)
-            // 描画では読まないストアを購読せずに渡す(UnobservedStores。2026-10-05 の効率の監査 B9)。
-            .environment(\.unobservedStores, unobservedStores)
-            // 保存データの行の窓口(2026-12-14 の段 1)。行を読み書きする画面へ届ける。
-            .environment(\.records, stores.records)
-    }
-
-    /// 購読せずに渡すストア(UnobservedStores)。
-    private var unobservedStores: UnobservedStores {
-        UnobservedStores(
-            collectionStore: collectionStore, coverExtractor: collectionCoverExtractor, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, recentFiles: recentFiles, folderAccess: folderAccess,
-            launchCoordinator: launchCoordinator, autoRenameStore: autoRenameStore, autoRenameService: autoRenameService,
-            smartLibraryStore: smartLibraryStore, secretFolderStore: secretFolderStore,
-            networkServers: stores.networkServers
-        )
-    }
-
-    /// 「コレクションに登録」に要るもの(CollectionAddingContext)。
-    private var collectionAddingContext: CollectionAddingContext {
-        CollectionAddingContext(
-            collectionStore: collectionStore, coverExtractor: collectionCoverExtractor, preferences: preferences
-        )
+            .appEnvironment(stores, locale: currentLocale)
     }
 
     /// 「自動リネームの設定」ウインドウ(2026-09-15、ユーザー要望。docs/plans/auto-rename-study.md)。
@@ -744,22 +501,51 @@ struct QooViewerApp: App {
     /// ON の間も「ウインドウ」メニューには並べない。OFF にした時点で開いていたウインドウは、自分で閉じる(AutoRenameSettingsWindow)。
     /// 開いている間だけメニュー下端のウインドウの一覧に載せる指定も、あちらにある(`.commandsRemoved()` は一覧からも外してしまう)。
     private func autoRenameSettingsScene(locale: Locale) -> some Scene {
-        Window(String(localized: "Auto Rename Settings", language: locale), id: AutoRenameSettingsWindow.windowID) {
+        toolWindow(locale.text("Auto Rename Settings"), id: AutoRenameSettingsWindow.windowID) {
             AutoRenameSettingsWindow()
-                .environmentObject(autoRenameStore)
-                .environmentObject(autoRenameService)
-                .environmentObject(autoRenameLog)
-                .environmentObject(favoriteLocations)
-                .environmentObject(folderAccess)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .defaultSize(width: 1100, height: 820)
         .windowToolbarStyle(.unified)
         .commandsRemoved()
+    }
+
+    /// 補助ウインドウのシーン。題は表示言語で引いた String で渡す(`Window("キー", id:)` は OS の言語で解決される)。
+    ///
+    /// 状態は復元しない(2026-09-27): 本のウインドウは復元しないので、付けないと「ウインドウを残して終了」の次の起動で道具の
+    /// ウインドウだけが戻る(applicationSupportsSecureRestorableState のコメント)。
+    private func toolWindow(_ title: String, id: String, @ViewBuilder content: @escaping () -> some View) -> some Scene {
+        Window(title, id: id) {
+            content().appEnvironment(stores, locale: currentLocale)
+        }
+        .restorationBehavior(.disabled)
+        .handlesExternalEvents(matching: [])
+    }
+
+    /// 本の書き出しウインドウ(3 つの形式で同じ)。操作をツールバーに載せているため、タイトルとツールバーを 1 行にまとめる。
+    private func exportWindow(_ title: String, _ format: BookExportFormat) -> some Scene {
+        toolWindow(title, id: format.windowID) { BookExportWindow(format: format) }
+            .windowResizability(.contentSize)
+            .windowToolbarStyle(.unified)
+    }
+
+    /// ホームから始まる本のウインドウ(「新規シークレットウインドウ」「新規ノーマルウインドウ」)のシーン。
+    ///
+    /// "book"の`.contentSize`ではなく"main"と同じ`.automatic` + `.defaultSize`にする(ユーザー要望「サイズ・位置を通常の新規
+    /// ウインドウと同様に」)。ここのウインドウは必ずホームから始まるため、`.contentSize`だとその後で本を開いた瞬間にSwiftUIが
+    /// 中身の大きさに合わせてフレームを作り直し、BookWindowOpenerで合わせた位置・サイズが失われる(PrimaryWindowFrameKeeper周りの
+    /// コメントと同じ現象)。`.automatic`だけだと初期サイズの手がかりが無く画面いっぱいに広がるので、`.defaultSize`も与える
+    /// (詳細は"main" WindowGroupのコメント参照)。
+    private func homeWindowGroup(id: String, isPrivate: Bool, locale: Locale) -> some Scene {
+        WindowGroup(id: id, for: WindowContentRequest.self) { requestBinding in
+            contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: isPrivate, windowValue: requestBinding)
+        }
+        .windowResizability(.automatic)
+        .defaultSize(width: 900, height: 640)
+        // SwiftUIに外部イベント(Finder/Dockからの「開く」、URL)を契機としたウインドウの自動生成を
+        // させない("main" WindowGroupのコメント参照)。
+        .handlesExternalEvents(matching: [])
+        .restorationBehavior(.disabled)
+        .environment(\.locale, locale)
     }
 
     var body: some Scene {
@@ -780,13 +566,17 @@ struct QooViewerApp: App {
                     // Finderから別の本を開こうとしたとき(環境設定「本を開く」の「Finderから」が
                     // 「新しいタブ/ウインドウで開く」の場合)に、AppDelegate自身は持たない
                     // openWindow環境値を使ってウインドウ/タブを作るための橋渡し。
-                    appDelegate.openInNewWindowOrTab = { request, asTab, tabTarget, actsAsPrimaryWindow in
-                        openInNewWindow(request, asTab: asTab, tabTarget: tabTarget, actsAsPrimaryWindow: actsAsPrimaryWindow)
+                    appDelegate.openInNewWindowOrTab = { request, destination, source, actsAsPrimaryWindow in
+                        BookWindowOpener.open(
+                            request, to: destination,
+                            // 派生元が分からなければ手前の本のウインドウ。主ウインドウの代わりに開くときは派生元を持たない。
+                            from: actsAsPrimaryWindow ? nil : source ?? BookWindowOpener.frontmostBookAppState(launchCoordinator),
+                            launchCoordinator: launchCoordinator, openWindow: openWindow, actsAsPrimaryWindow: actsAsPrimaryWindow)
                     }
                     // Dockアイコンの右クリックメニュー(ユーザー要望)からの新規ウインドウ。
                     // 同じ理由(AppDelegateはopenWindow環境値を持てない)での橋渡し。
                     appDelegate.openNewWindowFromDock = { isPrivate in
-                        openNewWindow(isPrivate: isPrivate)
+                        menuBarContext.openNewWindow(isPrivate: isPrivate)
                     }
                 }
         }
@@ -853,549 +643,11 @@ struct QooViewerApp: App {
                 }
                 .disabled(!stores.appUpdater.canCheckForUpdates)
             }
-            CommandGroup(replacing: .newItem) {
-                // グループ1: 通常の「開く」(単一ウインドウ内で、選んだファイル/フォルダに置き換える)
-                // 本のウインドウが手前に無いとき(ウインドウが1枚も無い・環境設定などが手前)も押せる
-                // (2026-09-26。Preview・TextEditと同じ)。以前は淡色で、ウインドウをすべて閉じた後に⌘Oが
-                // 効かなかった。そのときは「新規ウインドウで開く…」と同じく新しいウインドウで開く。
-                Button("Open…") {
-                    if let focusedAppState {
-                        focusedAppState.openWithPanel()
-                    } else {
-                        openPickedURLInNewWindow()
-                    }
-                }
-                .keyboardShortcut("o", modifiers: .command)
+            FileMenuCommands(context: menuBarContext)
 
-                Divider()
+            ViewMenuCommands(context: menuBarContext)
 
-                // グループ2: 新しいウインドウ/タブ
-                // 「新規タブで開く…」はここに無い(2026-09-27、利用者の指示。監査 docs/plans/macos-conventions-audit-2026-09-26.md の 6)。
-                // 代わりに Safari・Finder と同じ「新規タブ」⌘T を下に置く ―― 空のタブ(ホーム)を足し、本はそこで開く。
-                Button("Open in New Window…") {
-                    openPickedURLInNewWindow()
-                }
-
-                // ユーザー要望: Google Chromeのシークレットウインドウに倣った、「開いた本の情報を
-                // 一切残さない」ウインドウ。ウェルカム画面から始まり、そこで開いた本(および
-                // そこから「新しいタブで開く」したタブ)は履歴・読書位置・ブックマーク等を
-                // 書かない(何を書かないかはAppState.isPrivateWindowのコメント参照)。
-                // 同じ「新しいウインドウを作る」仲間としてこのグループに置く。ショートカットは
-                // 当初Chrome/Safariと同じ⇧⌘Nだったが、改善要望7 段階4(2026-09-13)でファイルブラウザの
-                // 「新規フォルダ」をFinderと同じ⇧⌘Nにするため、⌥⌘Nへ移した(ユーザーの指示)。
-                //
-                // ■ 2項目とも、環境設定「シークレットモードで起動」の値に関わらず常に置く
-                // (ユーザーの指示)。設定に応じて1項目のラベルと動作を入れ替える案もあったが、
-                //   ・同じ位置の同じ項目が、設定によって別物になるのは分かりにくい
-                //   ・メニューを開いている最中に項目数が変わるとmacOS 26で落ちる
-                //     (MenuBarMenuGate参照)。設定は別ウインドウから変えられるため、
-                //     項目数が動かない形にしておくほうが安全
-                // という2点から、常に両方を並べる形にしてある。
-                //
-                // 「新規ウインドウ」ではなく「新規ノーマルウインドウ」という名前なのは、
-                // シークレットが既定の状態では**こちらが例外**になるため。名前だけで
-                // どちらが記録の残るウインドウなのか分かるようにしたい(ユーザーの指示)。
-                Button("New Normal Window") {
-                    openNewWindow(isPrivate: false)
-                }
-                .keyboardShortcut("n", modifiers: .command)
-
-                Button("New Private Window") {
-                    openNewWindow(isPrivate: true)
-                }
-                .keyboardShortcut("n", modifiers: [.command, .option])
-
-                // 「新規タブ」⌘T(2026-09-27、利用者の指示。Safari・Finder と同じキー)。手前のウインドウにホームのタブを足す。
-                // シークレットかどうかはそのウインドウから引き継ぐ(記録の残るタブと残らないタブを同じタブバーに並べない。
-                // BookOpenDestination.newTab のコメント)。本のウインドウが手前に無ければ、新しいウインドウを開く(Safari と同じ)。
-                Button("New Tab") {
-                    openNewTab()
-                }
-                .keyboardShortcut("t", modifiers: .command)
-
-                // 環境設定「ファイルブラウザを有効にする」がOFFの間は、ファイルブラウザの項目を丸ごと省く(2026-09-21。
-                // 「サイドパネルを隠す」と同じ省き方。設定は環境設定ウインドウでしか変わらないので、メニューを開いている最中には変わらない)。
-                if preferences.fileBrowserFeatureEnabled {
-                    // ファイルブラウザの新規フォルダ(改善要望7 段階4)。Finderと同じ⇧⌘N。表示中のフォルダに作り、
-                    // そのまま名前の編集が始まる。ファイルブラウザが出ていない・コンピュータ(ボリュームの一覧)を
-                    // 表示中は淡色(項目の数は変えない ―― MenuBarMenuGate参照)。
-                    Button("New Folder") {
-                        guard let browser = focusedAppState?.fileBrowser, let folder = browser.currentFolder else { return }
-                        browser.operations.newFolder(in: folder)
-                    }
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
-                    .disabled(menuCheckmarkState?.canCreateFolderInFileBrowser != true)
-
-                    Divider()
-
-                    // ファイルブラウザで選んだ項目への操作(2026-09-15。Finder のファイルメニューと同じく、ファイルそのものへの
-                    // 操作をここに置く。HomeMenuCommands.swift の冒頭のコメント)。ファイルブラウザが出ていなければ淡色。
-                    FileBrowserFileMenuItems(
-                        selection: menuCheckmarkState?.fileBrowserSelection,
-                        appState: focusedAppState,
-                        // メニューバーの文言は起動時の言語で揃える(AppLanguage.menuBarLocale。監査 M-7)。
-                        locale: AppLanguage.menuBarLocale
-                    )
-                }
-
-                Divider()
-
-                // グループ3: 現在の本と関連するファイルを開く(同じフォルダ内)
-                // 中身はフォーカス中の AppState から読むので、変わった印(siblingBooksRevision)を `.id` に渡して組み直させる
-                // (2026-10-04 の監査 M-1。参照の値の変化ではメニューは作り直されず、サブメニューの中身は入力が変わらなければ使い回される ――
-                // docs/09「メニューバーのホーム画面の項目」の件数の実測)。
-                // 本を開いていないとき・置き場所の無い本(StackNest の本。MangaBook.hasBrowsableLocation)では、サブメニューごと淡色
-                // (MenuBarSubmenu ―― `Menu` に `.disabled` は効かない。以前は本が無くても開けて、淡色の 1 項目だけが出た)。
-                MenuBarSubmenu(
-                    "Open File in Same Folder",
-                    isEnabled: menuCheckmarkState?.hasBook == true && menuCheckmarkState?.isCurrentBookStackNestReference != true
-                ) {
-                    Group {
-                        if let focusedAppState, !focusedAppState.siblingBooks.isEmpty {
-                            // 閉包は AppState を弱く掴む(2026-10-25 のリークの点検、実測: このサブメニューの ForEach と項目の閉包が、閉じた
-                            // ウインドウの AppState を、次にフォーカスが動いてメニューが組み直されるまで掴んでいた)。外側の閉包が強く掴むと
-                            // 内側を weak にしても同じなので、外側で弱くする(#ImplicitStrongCapture)。
-                            ForEach(focusedAppState.siblingBooks, id: \.self) { [weak focusedAppState] url in
-                                // タイトルは拡張子を除いた名前のため、同名のcbz/epubなど拡張子違いの
-                                // 同じ本が同じフォルダに並ぶと見分けがつかない(ユーザー報告)。
-                                // 拡張子バッジのプレーンテキスト版を末尾に付けて区別できるようにする。
-                                Button(
-                                    FormatBadgeView.plainTextTitle(
-                                        baseName: BookFileName.displayName(forBookID: url.path), bookID: url.path
-                                    )
-                                ) {
-                                    focusedAppState?.open(url: url)
-                                }
-                            }
-                        } else {
-                            Button("Grant Access to This Folder…") { [weak focusedAppState] in
-                                focusedAppState?.grantAccessToCurrentFolder()
-                            }
-                            .disabled(menuCheckmarkState?.hasBook != true)
-                        }
-                    }
-                    .id(menuCheckmarkState?.siblingBooksRevision ?? 0)
-                }
-
-                // ユーザー要望: 画像を直接開いた本(その場限りの本。読書位置もブックマークも
-                // 記録されない)から、普通のフォルダの本へ移るための導線。
-                // 直前まで見ていた画像のページに着地する(AppState.openAllImagesInCurrentFolder参照)。
-                //
-                // **条件に関わらず常にこの1項目を置き、.disabledで切り替えること。**
-                // メニューを開いている最中に項目数が変わると、macOS 26のメニュー実装が
-                // NSRangeExceptionで落ちる(MenuBarMenuGateの型コメント参照)。
-                Button("Open All Images in This Folder") {
-                    focusedAppState?.openAllImagesInCurrentFolder()
-                }
-                // 対象は画像を直接開いた本だけ(フォルダや書庫の本は既にフォルダ単位で開かれて
-                // いる)。表示中のページではなく本の種別で判定するのは、ページ送りのたびに
-                // 変わる値をメニューへ渡すと、メニューを開いたままスライドショーでページが
-                // 進んだ瞬間にメニューが作り直されてしまうため(MenuBarMenuGate参照)。
-                // 画像を直接開いた本のページは構造上すべて画像ファイルなので、これで足りる。
-                .disabled(menuCheckmarkState?.isTransientBook != true)
-
-                // ユーザー要望: 現在の本(ファイルまたはフォルダ)をFinderで開く。
-                // 「同じフォルダのファイルを開く」と同じ「今の本の場所」に関するグループの
-                // 一員として、間に区切り線を挟まずすぐ下に置く。
-                //
-                // 本を開いていないときは、ホーム画面で選んでいるものに効く(2026-09-15): ファイルブラウザの選択、
-                // またはコレクションの中で 1 冊だけ選んでいる本(実体の解決と「本が見つかりません」はその画面が持つ)。
-                Button("Show in Finder") { [weak focusedAppState] in
-                    guard let appState = focusedAppState else { return }
-                    let home = appState.homeMenu
-                    // 分岐も淡色と同じ写し(画面に出ている本 ―― menuShownBook)で決める(2026-10-04 のレビュー R5-3)。以前は
-                    // `currentBook` を見たので、ホームから本へ受け渡す間(最長 300ms、画面はホームのまま)はファイルブラウザの選択で
-                    // 押せた項目が、まだ出ていない新しい本を Finder で示した。
-                    if let shownURL = appState.menuShownBook.sourceURL {
-                        appState.revealCurrentBookInFinder(shownURL)
-                    } else if appState.fileBrowserMenu.selection?.canShowInFinder == true,
-                              let actions = appState.fileBrowserActions {
-                        actions.showInFinder(actions.state?.selectedEntries ?? [])
-                    } else if let item = home.singleItemTarget {
-                        appState.welcomeLibrary?.request(.showItemInFinder(item))
-                    } else if let path = home.singleSmartBookTarget {
-                        // スマートライブラリで選んでいる本(2026-09-23)。在るかの確かめと「本が見つかりません」はその画面が持つ。
-                        appState.welcomeLibrary?.request(.showSmartBookInFinder(path))
-                    }
-                }
-                // 置き場所の無い本(StackNest の本)を読んでいる間は淡色(MangaBook.hasBrowsableLocation)。
-                .disabled(
-                    menuCheckmarkState?.isCurrentBookStackNestReference == true
-                        || (menuCheckmarkState?.hasBook != true
-                            && menuCheckmarkState?.fileBrowserSelection?.canShowInFinder != true
-                            && menuCheckmarkState?.homeMenu.hasSingleBookTarget != true)
-                )
-                // 「ファイルブラウザで開く」(改善要望7 段階 8)。本を開いているウインドウからは、行き先は常に
-                // 環境設定「ファイルブラウザ」の新規タブ/ウインドウ(FileBrowserReveal)。コレクションの中で選んだ本は、
-                // 右クリックと同じくこのウインドウのファイルブラウザへ。
-                if preferences.fileBrowserFeatureEnabled {
-                    Button("Show in File Browser") { [weak focusedAppState] in
-                        guard let appState = focusedAppState else { return }
-                        // 「Finder で表示」と同じく、画面に出ている本で分ける(レビュー R5-3)。
-                        if let shownURL = appState.menuShownBook.sourceURL {
-                            appState.revealCurrentBookInFileBrowser(openWindow: openWindow, shownURL: shownURL)
-                        } else if let item = appState.homeMenu.singleItemTarget {
-                            appState.welcomeLibrary?.request(.showItemInFileBrowser(item))
-                        } else if let path = appState.homeMenu.singleSmartBookTarget {
-                            appState.welcomeLibrary?.request(.showSmartBookInFileBrowser(path))
-                        }
-                    }
-                    .disabled(
-                        menuCheckmarkState?.isCurrentBookStackNestReference == true
-                            || (menuCheckmarkState?.hasBook != true && menuCheckmarkState?.homeMenu.hasSingleBookTarget != true)
-                    )
-                }
-                // 「コレクションに登録」(2026-09-23、利用者の指示)。読んでいる本を相手にする(ビューアの右クリックと同じ)。
-                // ライブラリ機能が OFF の間は出さない。シークレットウインドウ・その場限りの本・本を開いていないときは淡色
-                // (AppState.canAddCurrentBookToCollection)。名前は「ホーム」メニューと同じ写し(HomeMenuDirectoryStore)。
-                if preferences.libraryFeatureEnabled {
-                    // 判定は値の写し(MenuCheckmarkState)からも引く ―― `focusedAppState` は参照なので、同じ窓で本が替わっても
-                    // メニューが組み直されないことがある(2026-10-03、ノーマルの本からシークレットフォルダの本へ移ったときに実機で)。
-                    // 淡色は押せない Button で描く: メニューバーの `Menu` にも `.disabled` は効かず、親項目は押せる見た目のまま
-                    // だった(同日、実機の AX で確認。`.contextMenu` の中と同じ ―― FileBrowserDisabledSubmenu)。
-                    // ライブラリの既定の名前などはメニューバーの言語(起動時の言語)で組む。淡色の題も同じ ―― 以前は表示言語で引いて
-                    // いたので、実行中に表示言語を替えると、この項目だけが新しい言語になった(2026-10-04 の監査 M-7、実測)。
-                    MenuBarSubmenu(
-                        "Add to Collection",
-                        isEnabled: focusedAppState?.canAddCurrentBookToCollection == true
-                            && menuCheckmarkState.map({ $0.hasBook && !$0.isPrivateWindow && !$0.currentBookLeavesNoRecord }) == true
-                    ) {
-                        FileBrowserMenuNodeItems(nodes: CollectionMenuLibrary.addMenuNodes(
-                            for: CollectionMenuLibrary.libraries(
-                                from: stores.homeMenuDirectory.directory, locale: AppLanguage.menuBarLocale
-                            ),
-                            locale: AppLanguage.menuBarLocale
-                        ) { [weak focusedAppState, collectionAddingContext] collectionID in
-                            focusedAppState?.addCurrentBook(toCollection: collectionID, using: collectionAddingContext)
-                        })
-                    }
-                }
-
-                Divider()
-
-                // グループ4: 開いた履歴から選んで開く
-                Menu("Open Recent") {
-                    // シークレットウインドウがフォーカス中は、(通常ウインドウで作られた)履歴も
-                    // 見せない(ユーザー要望。AppState.isPrivateWindowのコメント参照)。
-                    // 空のときは何も並べない(macOS の標準どおり、淡色の「メニューを消去」だけ。2026-09-27、監査 23 ―― それまでは淡色の
-                    // 「(なし)」を出していた)。
-                    let showsEntries = !recentFiles.entries.isEmpty && menuCheckmarkState?.isPrivateWindow != true
-                    if showsEntries {
-                        ForEach(recentFiles.entries) { entry in
-                            // entry.displayNameは拡張子を除いた名前(RecentFilesStore.Entry参照)。
-                            // 同名のcbz/epubなど拡張子違いの同じ本を開いた履歴が並ぶと見分けが
-                            // つかない(ユーザー報告)ため、上の「同じフォルダのファイルを開く」と
-                            // 同様に拡張子バッジのプレーンテキスト版を末尾に付ける。
-                            // bookIDに渡すのはキャッシュ済みのパス。メニューを組み立てる
-                            // 時点でブックマークを解決してはいけない(それがメニュー描画を
-                            // 止めていた原因。RecentFilesStoreの型コメント参照)。解決は
-                            // 実際に選ばれた瞬間だけ行う。
-                            Button(
-                                FormatBadgeView.plainTextTitle(baseName: entry.displayName, bookID: entry.path)
-                            ) {
-                                // 開けなければ、開く先になるはずだった窓に理由を知らせる(窓が無ければアラート。2026-10-04 の
-                                // 監査 SP-7 = M-4。以前は黙って何もしなかった)。
-                                // 解決はメインの外で(RecentFilesStore.resolveForOpening。2026-10-04 の監査 §2-4)。
-                                // 開く先の窓は押した時点で決め、その窓の本を置き換えるなら開く意図を進める(解決を待つ間に
-                                // その窓で別の本が頼まれたら開かない。AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
-                                let target = focusedAppState ?? launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
-                                recentFiles.resolveForOpening(
-                                    entry, reportingTo: target, replacesBook: target?.historyOpenReplacesCurrentBook ?? false
-                                ) { [weak target] url, intent in
-                                    FileSystem.beginAccess(url).handOff()
-                                    openRecentAccordingToPreference(url, in: target, intent: intent)
-                                }
-                            }
-                        }
-                    }
-
-                    // ユーザー要望: ここに出る履歴を消せるようにしたい。
-                    //
-                    // **条件に関わらず常にこの区切り線と項目を置き、.disabledで切り替えること。**
-                    // メニューを開いている最中に項目数が変わると、macOS 26のメニュー実装が
-                    // NSRangeExceptionで落ちる(MenuBarMenuGateの型コメント参照)。
-                    // 上の一覧と違い、こちらは件数が0でも項目そのものは残る。
-                    //
-                    // シークレットウインドウがフォーカス中も無効にする。そのウインドウでは
-                    // 履歴を一切見せない約束なので、見えていないものを消す操作だけができるのは
-                    // 筋が通らない(上の一覧の出し分けと同じ理由)。
-                    // 区切り線は一覧があるときだけ(一覧の項目数と一緒に変わるので、上の「項目数を変えない」約束の外にはならない。
-                    // 一覧の出し分けと同じ条件で、メニューを開いている最中には変わらない)。
-                    if showsEntries {
-                        Divider()
-                    }
-                    // ⌘Z で取り消せる(2026-09-27、監査 34)。積むのは手前のウインドウ。
-                    // 積む先は編集メニューが取り出すのと同じ順で選ぶ(clearMenuUndoTarget。監査 M-3)。
-                    Button("Clear Menu") {
-                        DataUndoStack.removeAllHistory(in: recentFiles, recordingOn: clearMenuUndoTarget)
-                    }
-                    .disabled(recentFiles.entries.isEmpty || menuCheckmarkState?.isPrivateWindow == true)
-                }
-            }
-
-            // Fileメニューの標準「閉じる」(Cmd+W)の直前(=上のグループ2〜4を含むnewItemグループの
-            // 直後)に置くグループ。
-            //
-            // ■ 保存データ/コレクション表紙の読み込み・書き出しはここに無い(2026-09-11)
-            // 元は先頭に「読み込み…」「書き出し…」が並んでいたが、**どちらも実際の利用頻度が
-            // ごく低い**という指摘を受けて環境設定「読み込みと書き出し」へ移した
-            // (DataTransferSettingsViewの型コメント参照)。このメニューに残すのは
-            // 「いま開いている本」に効く操作と、本そのものを書き出す操作だけにする。
-            CommandGroup(after: .newItem) {
-                Divider()
-                // 画像のエクスポート機能(要望)。本を開いていないと
-                // 実行しようがないため無効化する(EPUB出力・DBインポート/エクスポートと異なり
-                // hasBook不問にはしない)。見開き表示中で、かつ実際に2ページとも表示されている
-                // (hasPartnerPageDisplayed)ときだけ左右2件+結合の3件を、それ以外(単一ページ表示、
-                // または見開き表示中でも横長画像の自動単ページ化等で実際には1枚しか表示されて
-                // いない場合)は「このページをエクスポート」の1件のみを出す(ViewerView.
-                // contextMenuContentのExport Imageサブメニューと同じ判定基準)。
-                // 本が出ていないときは押せない Button で描く(`Menu` + `.disabled` では親が押せる見た目のまま。監査 X-1)。
-                MenuBarSubmenu("Export Image", isEnabled: menuCheckmarkState?.hasBook == true) {
-                    if menuCheckmarkState?.isSpreadMode == true, menuCheckmarkState?.hasPartnerPageDisplayed == true {
-                        Button("Export Right Page…") {
-                            focusedAppState?.performImageExport?(.rightPage)
-                        }
-                        Button("Export Left Page…") {
-                            focusedAppState?.performImageExport?(.leftPage)
-                        }
-                        Button("Combine Spread and Export…") {
-                            focusedAppState?.performImageExport?(.mergedSpread)
-                        }
-                    } else {
-                        Button("Export This Page…") {
-                            focusedAppState?.performImageExport?(.currentPage)
-                        }
-                    }
-                }
-
-                Divider()
-                // 8.1節「epub出力」グループ。本を開いていなくても有効(hasBook不問、
-                // 「ブックマーク・レイアウトの編集」ウインドウと同じ考え方)。
-                //
-                // ファイルブラウザで本を 1 冊選んでいるときは、書き出しのウインドウではなくその本を書き出す(2026-09-15。
-                // 右クリックの「本の書き出し」と同じ。FileBrowserActions.exportBook)。
-                Button("Export as EPUB…") {
-                    exportFromMenu(.epub, windowID: "epubExport")
-                }
-                // PDF出力(ユーザー要望: EPUB出力と同様、ブックマーク・タイトル・著者名を
-                // 埋め込んだPDFを書き出せるようにしたい)。EPUB出力の直下に配置する。
-                Button("Export as PDF…") {
-                    exportFromMenu(.pdf, windowID: "pdfExport")
-                }
-                // CBZ出力(ユーザー要望: DB上のメタデータをComicInfo.xmlとして埋め込んだ
-                // cbzを書き出せるようにしたい)。PDF出力の直下に配置する。
-                Button("Export as CBZ…") {
-                    exportFromMenu(.cbz, windowID: "cbzExport")
-                }
-            }
-
-            // 以前は「Viewer」という独立したメニューだったが、標準の「表示」(View)メニューに
-            // 統合してほしいという要望を受けて、CommandMenu("View")という「新しいトップレベル
-            // メニューを作る」仕組みを使っていた。しかしCommandMenuは、たとえ既存メニューと
-            // 同じタイトルを付けても実際にはマージされず、標準の「View」メニュー(AppKitが
-            // 自動的に追加する「Enter Full Screen」などを含む)とは別に、同名の2つ目のメニューが
-            // できてしまっていた。CommandGroup(after: .toolbar)を使うと、既存の標準「View」
-            // メニューの中に項目を追記する形になり、メニューが1つにまとまる。
-            // ページ/ファイルの移動に関する項目は「移動」(Move)メニューへ、ブックマーク関連の
-            // 項目は「ブックマーク」(Bookmark)メニューへ、それぞれ分離してある。
-            // 「閉じる」は、Fileメニューの標準「閉じる」(Cmd+W)がこの役割を兼ねるように
-            // したため、ここからは削除した(QooViewerApp.swift下部のBookClosingWindowDelegate、
-            // およびViewerView.swiftのsetUpWindowObserversでの委譲設定を参照)。
-            CommandGroup(after: .toolbar) {
-                // ホーム画面を出している間は、ホーム画面の見せ方の項目に入れ替える(2026-09-15。HomeViewMenuItems)。
-                // 入れ替わるのは本を開く・閉じるときだけで、メニューを開いている最中には起きない(「移動」メニューと同じ)。
-                if menuCheckmarkState?.homeMenu.isShown == true {
-                    HomeViewMenuItems(
-                        isLibraryFeatureEnabled: preferences.libraryFeatureEnabled,
-                        isFileBrowserFeatureEnabled: preferences.fileBrowserFeatureEnabled,
-                        isSmartLibraryFeatureEnabled: preferences.smartLibraryFeatureEnabled,
-                        home: menuCheckmarkState?.homeMenu ?? HomeMenuState(), appState: focusedAppState
-                    )
-                    // ライブラリ・ファイルブラウザ・スマートライブラリが3つともOFFのホーム(本棚を足す前のウェルカム画面)ではサイドパネルが出る
-                    // (ContentView.isSidePanelSuppressedForWelcome)ので、v1.42 までと同じく「サイドパネルを表示/隠す」を置く。
-                    if preferences.sidePanelFeatureEnabled && menuCheckmarkState?.homeMenu.mode == .classic {
-                        sidePanelVisibilityButton
-                    }
-                } else {
-                    // ビューアに出ている本で見る(MenuCheckmarkState.hasBook。監査 M-6)。
-                    let hasBook = menuCheckmarkState?.hasBook == true
-
-                    // ウインドウ表示のときは、この設定のON/OFFで表示/非表示を切り替える。
-                    // フルスクリーン中は、この設定に関わらず常にフルスクリーン用の自動隠し/自動表示
-                    // (マウスを画面端に近づけたときだけ表示)が優先される。ONのときは、ウインドウ
-                    // 表示中でもフルスクリーンと同様、マウスを上下端に近づけると一時的に表示される
-                    // (ViewerView.bodyのshowToolbar/showProgressBar、
-                    // updateAutoHiddenChromeVisibility参照)。
-                    //
-                    // 名前が「表示」と「隠す」で入れ替わる(sidePanelVisibilityButton のコメント)。キーはツールバーが macOS の標準の ⌥⌘T、
-                    // プログレスバーは標準の項目が無いので ⌥⌘P(利用者の指定で P。Finder の「パスバーを表示/隠す」と同じキー)。
-                    Button(ViewerPanelPart.toolbar.visibilityTitleKey(isHidden: menuCheckmarkState?.hideToolbar ?? false)) {
-                        [weak focusedAppState] in
-                        focusedAppState?.hideToolbar.toggle()
-                    }
-                    .keyboardShortcut("t", modifiers: [.command, .option])
-                    .disabled(!hasBook)
-
-                    Button(ViewerPanelPart.progressBar.visibilityTitleKey(isHidden: menuCheckmarkState?.hideProgressBar ?? false)) {
-                        [weak focusedAppState] in
-                        focusedAppState?.hideProgressBar.toggle()
-                    }
-                    .keyboardShortcut("p", modifiers: [.command, .option])
-                    .disabled(!hasBook)
-
-                    // サイドパネルは既定で常時表示。ONにすると、ツールバー/プログレスバーの
-                    // 「隠す」と同様、マウスをウインドウの端(環境設定「一般」タブで選んだ左右
-                    // どちらか)に近づけたときだけ一時的に表示される
-                    // (ContentView.updateSidePanelReveal参照)。ウェルカム画面
-                    // (本を開いていない状態)でもボリューム一覧をたどれるようにしたい機能のため、
-                    // hideToolbar/hideProgressBarと異なりhasBookによる無効化はしない。
-                    //
-                    // 環境設定「一般」タブの「Enable Side Panel」がOFFのときは、この項目自体を
-                    // 無効化(.disabled)ではなくメニューから丸ごと省く。パネル自体が表示されない
-                    // 状態でこの項目だけ残しても意味が無いため(ユーザー要望)。Commandsも
-                    // ViewBuilderと同様に結果ビルダーのため、if で丸ごと省ける。
-                    if preferences.sidePanelFeatureEnabled {
-                        // 本を開いていない間はどちらに倒してもパネルは出てこないため
-                        // (ContentView.isSidePanelSuppressedForWelcome)、hideToolbar/hideProgressBarと
-                        // 同じくグレーアウトする(効かない設定を触れるままにしない)。
-                        sidePanelVisibilityButton.disabled(!hasBook)
-                    }
-
-                    Divider()
-
-                    Button("Show Page Grid") {
-                        focusedAppState?.performViewerAction?(.showThumbnailGrid)
-                    }
-                    .disabled(!hasBook)
-
-                    Divider()
-
-                    // 実行中かどうかという明確なON/OFF状態があるため、Buttonではなく
-                    // Toggleにして、実行中は左にチェックマークが表示されるようにしている
-                    // (isOnの値自体はAppState側の状態から取るだけで、setクロージャでは
-                    // クリックのたびにトグル用のアクションを呼ぶだけでよい)。
-                    Toggle(
-                        "Slideshow",
-                        isOn: Binding(
-                            get: { menuCheckmarkState?.isSlideshowActive ?? false },
-                            set: { _ in focusedAppState?.performViewerAction?(.toggleSlideshow) }
-                        )
-                    )
-                    .disabled(!hasBook)
-
-                    // ルーペ(qooViewer独自の追加機能)。スライドショーと同じ、実行中かどうかを
-                    // チェックマークで表すToggle形式(ユーザー要望: スライドショーと同じ並びに配置)。
-                    Toggle(
-                        "Loupe",
-                        isOn: Binding(
-                            get: { menuCheckmarkState?.isLoupeActive ?? false },
-                            set: { _ in focusedAppState?.performViewerAction?(.toggleLoupe) }
-                        )
-                    )
-                    .disabled(!hasBook)
-
-                    Divider()
-
-                    // 見開き/単ページも同様に、ON/OFFのチェックマークで表す
-                    // (ONのとき見開き表示、OFFのとき単ページ表示)。
-                    // 以前はEPUB/PDFのファイル側が見開きを強制している間グレーアウトしていたが、
-                    // ユーザー要望によりそのロック自体を廃止したため、本を開いてさえいれば常に
-                    // 操作できる(LayoutStore.importSourceLayoutIfNeeded参照)。
-                    Toggle(
-                        "Spread",
-                        isOn: Binding(
-                            get: { menuCheckmarkState?.isSpreadMode ?? false },
-                            set: { _ in focusedAppState?.performViewerAction?(.toggleDisplayMode) }
-                        )
-                    )
-                    .disabled(!hasBook)
-
-                    // 読み方向も同様に、現在右から左かどうかというON/OFF状態をチェックマークで表す
-                    // (ONのとき右から左=マンガの標準的な読み方向。「移動」メニューの各項目の
-                    // 左右の意味も、この値によって切り替わる)。
-                    // EPUBがpage-progression-directionで読み方向を明示している間は同様にグレーアウトする。
-                    Toggle(
-                        "Right-to-Left",
-                        isOn: Binding(
-                            get: { menuCheckmarkState?.isRightToLeft ?? false },
-                            set: { _ in focusedAppState?.performViewerAction?(.toggleReadingDirection) }
-                        )
-                    )
-                    .disabled(!hasBook)
-
-                    // 古いスキャン本(紙の黄ばみ等)を、きっちりした白黒に見えるよう補正する機能
-                    // (ユーザー要望)。本単位で記憶するON/OFFのため、見開き/読み方向と同じ
-                    // チェックマーク付きToggle形式にする。EPUB/PDF由来のロックに相当するものが
-                    // 無いため、hasBook以外の無効化条件は無い。
-                    Toggle(
-                        "Contrast Correction",
-                        isOn: Binding(
-                            get: { menuCheckmarkState?.isContrastCorrectionEnabled ?? false },
-                            set: { _ in focusedAppState?.performViewerAction?(.toggleContrastCorrection) }
-                        )
-                    )
-                    .disabled(!hasBook)
-
-                    // 表示モードの切り替えは複数から選ぶものなので、単純なON/OFFのToggleではなく
-                    // 直接選べるサブメニューにし、現在選ばれているモードにチェックマークを表示する。
-                    // 各モードには ⌘1〜⌘4 を割り当てている(cooViewer準拠。詳細は
-                    // ScalingMode.menuShortcutKeyのコメント参照)。
-                    MenuBarSubmenu("Cycle Display Mode", isEnabled: hasBook) {
-                        ForEach(ScalingMode.allCases) { mode in
-                            Toggle(
-                                mode.titleKey,
-                                isOn: Binding(
-                                    get: { menuCheckmarkState?.scalingMode == mode },
-                                    set: { isOn in
-                                        guard isOn else { return }
-                                        focusedAppState?.setScalingMode?(mode)
-                                    }
-                                )
-                            )
-                            .keyboardShortcut(mode.menuShortcutKey, modifiers: .command)
-                        }
-                    }
-
-                    Divider()
-
-                    // ピンチ拡大をメニューとキーからも(2026-09-27、監査 31。Preview と同じ ⌘+ / ⌘- / ⌘0)。
-                    // 中身は ViewerView.performZoomStep。拡大鏡の表示中は、ピンチと同じく拡大を拡大鏡に任せる。
-                    let isLoupeActive = menuCheckmarkState?.isLoupeActive ?? false
-                    let isPinchZoomed = menuCheckmarkState?.isPinchZoomed ?? false
-                    // 上限(環境設定の最大倍率)に達したら淡色(2026-10-04 の監査 V-19。以前は押せて何も起きなかった)。
-                    let isPinchZoomedToMax = menuCheckmarkState?.isPinchZoomedToMax ?? false
-                    Button("Zoom In") { [weak focusedAppState] in focusedAppState?.performViewerZoom?(.zoomIn) }
-                        .keyboardShortcut("+", modifiers: .command)
-                        .disabled(!hasBook || isLoupeActive || isPinchZoomedToMax)
-                    Button("Zoom Out") { [weak focusedAppState] in focusedAppState?.performViewerZoom?(.zoomOut) }
-                        .keyboardShortcut("-", modifiers: .command)
-                        .disabled(!hasBook || isLoupeActive || !isPinchZoomed)
-                    Button("Reset Zoom") { [weak focusedAppState] in focusedAppState?.performViewerZoom?(.reset) }
-                        .keyboardShortcut("0", modifiers: .command)
-                        .disabled(!hasBook || isLoupeActive || !isPinchZoomed)
-
-                    // macOSが自動的に追加する「フルスクリーンにする」/「フルスクリーンを解除」は、
-                    // 左にアイコンが付くため、区切り線を挟まず同じ並びにしてしまうと、
-                    // 「見開き」「右から左へ」「表示モード切替」の文字列がアイコンの分だけ余分に
-                    // 右にインデントされてしまう。区切り線を入れてフルスクリーン項目を独立した
-                    // グループにすることで、この並びのインデントをそろえる。
-                    Divider()
-                }
-            }
-
-            // 英語のメニュー名は Finder・Preview と同じ "Go"(2026-09-27 まで "Move"。監査 19)。日本語は「移動」のまま。
-            CommandMenu("Go") {
-                // ファイルブラウザを表示している間は、Finder の「移動」メニューと同じ項目に入れ替える
-                // (改善要望7 段階4 の追加要望。FileBrowserGoMenuItems のコメント)。項目の数が変わるのは
-                // 本を開く・閉じる・本棚と切り替えるときだけで、どれもメニューを開いている最中には起きない
-                // (MenuBarMenuGate の「開いている最中に項目数が変わると落ちる」に当たらない)。
-                if let navigation = menuCheckmarkState?.fileBrowserNavigation {
-                    FileBrowserGoMenuItems(navigation: navigation, browser: focusedAppState?.fileBrowser)
-                } else {
-                    viewerMoveMenuItems
-                }
-            }
+            GoMenuCommands(context: menuBarContext)
 
             // 「ホーム」メニュー(2026-09-15、ユーザー決定。名前は画面の名前「ホーム」から。HomeMenuCommands.swift の冒頭のコメント)。
             // 項目は常に同じ並びで、本を読んでいるウインドウでは全部淡色。ショートカットは付けない。
@@ -1408,8 +660,8 @@ struct QooViewerApp: App {
                         isLibraryFeatureEnabled: preferences.libraryFeatureEnabled,
                         isFileBrowserFeatureEnabled: preferences.fileBrowserFeatureEnabled,
                         isSmartLibraryFeatureEnabled: preferences.smartLibraryFeatureEnabled,
-                        home: menuCheckmarkState?.homeMenu ?? HomeMenuState(),
-                        selection: menuCheckmarkState?.fileBrowserSelection,
+                        home: menuCheckmarkState?.home ?? HomeMenuState(),
+                        selection: menuCheckmarkState?.fileBrowser.selection,
                         directory: stores.homeMenuDirectory.directory,
                         appState: focusedAppState,
                         collectionStore: collectionStore,
@@ -1420,301 +672,7 @@ struct QooViewerApp: App {
                 }
             }
 
-            // 要望: 標準の「編集」(Edit)メニューのうち、取り消す/やり直す(undoRedo)は
-            // このアプリにアンドゥ機能自体が無いため見せかけになってしまうので、空の内容で
-            // 置き換えて取り除く。一方カット/コピー/ペースト/すべてを選択(pasteboard)は、
-            // ブックマークのリネーム欄・検索欄などの実テキスト編集フィールドで実際に機能する
-            // (以前はこのアプリにテキスト編集機能自体が無いという前提でこちらも空にしていたが、
-            // それらのフィールドが追加されたことで前提が崩れ、Cmd+Aで全選択できない等の不具合の
-            // 原因になっていた。ユーザー報告で発覚)。SwiftUIの既定のpasteboardコマンド group は
-            // 現在のファーストレスポンダに応じて自動的に有効/無効を切り替えてくれるため、あえて
-            // 独自実装はせずSwiftUIの既定のままにしておく。
-            //
-            // 改善要望7 段階4(2026-09-13): ファイルブラウザのファイル操作の取り消し/やり直しをここに置く。
-            // 題はフォーカス中のウインドウの MenuCheckmarkState(値型)から引く。ファイルブラウザが出ていない・
-            // 積まれていないときは淡色(本の表示中に ⌘Z がファイル操作を戻すと、何が戻ったのか見えない)。
-            // テキスト欄を編集中なら、ファイル操作ではなくその欄の取り消しへ流す。**そのときは淡色にしない**
-            // (2026-09-19 の総点検。以前は淡色の条件がファイル操作の履歴だけで、読み取り専用モード・本の表示中・補助ウインドウでは
-            // 欄の ⌘Z が効かなかった ―― TextEditingMenuState の型コメント)。
-            CommandGroup(replacing: .undoRedo) {
-                // メタデータの編集ウインドウが前にあれば、その窓の取り消し(2026-09-21。MetadataEditorUndoRouter)。
-                let metadataWorkspace = MetadataEditorUndoRouter.shared.workspace
-                // 保存データの削除の取り消し(2026-09-27、監査 34。DataUndoStack): 道具のウインドウ(ブックマーク・レイアウトの編集、
-                // 履歴の削除)が前にあればその窓のもの、本のウインドウではそのウインドウのもの。ファイルブラウザが出ているときは、
-                // **その画面で積んだ削除**(帯・吹き出し・メニュー)とファイル操作の新しいほう(2026-10-04 の監査 M-2、§3 の決定 13。
-                // DataUndoMenuRoute)。それまではファイルブラウザが出ている間は削除の積み場所を見ず、確認文の「取り消せます」が守られなかった。
-                let dataUndoStack = dataUndoTarget
-                let fileBrowserShown = isDataUndoTargetOnFileBrowser
-                // 道具のウインドウが前にあるときはファイル操作を出さない(今までどおり。その窓の積み場所だけ)。
-                let offersFileBrowser = DataUndoRouter.shared.stack == nil
-                let undoRoute = DataUndoMenuRoute.choose(
-                    data: dataUndoStack?.undoTop, fileBrowserShown: fileBrowserShown,
-                    fileBrowserRecency: offersFileBrowser && menuCheckmarkState?.fileBrowserUndoTitle != nil
-                        ? menuCheckmarkState?.fileBrowserUndoRecency ?? 0 : nil
-                )
-                let redoRoute = DataUndoMenuRoute.choose(
-                    data: dataUndoStack?.redoTop, fileBrowserShown: fileBrowserShown,
-                    fileBrowserRecency: offersFileBrowser && menuCheckmarkState?.fileBrowserRedoTitle != nil
-                        ? menuCheckmarkState?.fileBrowserRedoRecency ?? 0 : nil
-                )
-                let undoTitle = metadataWorkspace.map { $0.undoName } ?? {
-                    switch undoRoute {
-                    case .data: dataUndoStack?.undoTitle
-                    case .fileBrowser: menuCheckmarkState?.fileBrowserUndoTitle
-                    case nil: nil
-                    }
-                }()
-                let redoTitle = metadataWorkspace.map { $0.redoName } ?? {
-                    switch redoRoute {
-                    case .data: dataUndoStack?.redoTitle
-                    case .fileBrowser: menuCheckmarkState?.fileBrowserRedoTitle
-                    case nil: nil
-                    }
-                }()
-                let isEditingText = stores.textEditingMenuState.isEditingText
-                // 欄を編集中は欄の取り消しなので、題と可否は欄のもの(「タイプ入力を取り消す」。2026-09-27、監査 22 ――
-                // TextEditingMenuState の型コメント)。ファイル操作の名前は出さない。
-                let textUndo = stores.textEditingMenuState.textUndo
-                Button(isEditingText
-                       ? textUndo.undoTitle ?? String(localized: "Undo")
-                       : undoTitle.map { String(format: String(localized: "Undo %@"), $0) } ?? String(localized: "Undo")) { [weak dataUndoStack] in
-                    if Self.isEditingText {
-                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-                    } else if let metadataWorkspace = MetadataEditorUndoRouter.shared.workspace {
-                        metadataWorkspace.undo()
-                    } else if undoRoute == .data {
-                        dataUndoStack?.undo()
-                    } else if undoRoute == .fileBrowser {
-                        focusedAppState?.fileBrowser?.operations.undo(shownTitle: undoTitle)
-                    }
-                }
-                .keyboardShortcut("z", modifiers: .command)
-                .disabled(isEditingText ? !textUndo.canUndo : undoTitle == nil)
-                Button(isEditingText
-                       ? textUndo.redoTitle ?? String(localized: "Redo")
-                       : redoTitle.map { String(format: String(localized: "Redo %@"), $0) } ?? String(localized: "Redo")) { [weak dataUndoStack] in
-                    if Self.isEditingText {
-                        NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
-                    } else if let metadataWorkspace = MetadataEditorUndoRouter.shared.workspace {
-                        metadataWorkspace.redo()
-                    } else if redoRoute == .data {
-                        dataUndoStack?.redo()
-                    } else if redoRoute == .fileBrowser {
-                        focusedAppState?.fileBrowser?.operations.redo(shownTitle: redoTitle)
-                    }
-                }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(isEditingText ? !textUndo.canRedo : redoTitle == nil)
-            }
-
-            // 「編集」(Edit)メニューの実際の内容。以前は「お気に入り」「レイアウト」という独立したトップレベルメニュー
-            // (CommandMenu)だったが、この「編集」メニューへ統合した(要望)。CommandGroup(after: .pasteboard)は、標準のカット/コピー/
-            // ペースト/すべてを選択グループの直後に項目を挿入する。ブックマーク→レイアウトのグループの並び順、および各グループ内の
-            // 並び順はユーザーの指示により変えていない(お気に入りのグループは 2026-10-24 に機能ごと削除した)。追加・削除は別々の項目では
-            // なく、現在のページの登録状態に応じて文言・動作が切り替わる1つのトグル項目にまとめている(ツールバー・コンテキストメニューと同じ)。
-            CommandGroup(after: .pasteboard) {
-                // ファイルブラウザの「ここに項目を移動」(⌥⌘V。Finder と同じキー。2026-09-15 までは一覧のキー操作だけだった)。
-                // ファイルブラウザ機能がOFFの間は出さない。
-                // Finder では「ペースト」の ⌥ の代わりの項目だが、ここでは常に見せる。「ペースト」は SwiftUI の標準の群(.pasteboard)の
-                // 項目で `.modifierKeyAlternate` を付けられず、群ごと置き換えると手前の欄に合わせた淡色が効かなくなる(監査 16、2026-09-27 に
-                // 利用者の判断で「このまま」。「すぐに削除…」のほうは代わりの項目にした ―― HomeMenuCommands.swift)。
-                if preferences.fileBrowserFeatureEnabled {
-                Button("Move Item Here") { [weak focusedAppState] in
-                    guard HomeMenuKeyRouting.shouldPerformOnSelection(forwardingTextAction: nil),
-                          let actions = focusedAppState?.fileBrowserActions
-                    else { return }
-                    // 淡色の判定はペーストボードの写し(FileBrowserState.pasteboardHasFiles)なので古いことがある。押した時点で
-                    // 確かめ、貼れなければ鳴らして写しを直す(黙っていると押しても何も起きないように見える)。
-                    guard actions.canPerform(.moveItemHere) else {
-                        UserFeedback.beep()
-                        actions.state?.refreshPasteboardState()
-                        return
-                    }
-                    actions.perform(.moveItemHere)
-                }
-                .homeMenuShortcut("v", modifiers: [.command, .option], isActive: menuCheckmarkState?.fileBrowserSelection != nil)
-                .disabled(menuCheckmarkState?.fileBrowserSelection?.canMoveItemHere != true)
-
-                Divider()
-                }
-
-                // ホーム画面の検索欄へ(⌘F。本棚はコレクション/本の検索、ファイルブラウザはフォルダの中の検索)。
-                // ライブラリもファイルブラウザもスマートライブラリもOFF(本棚を足す前のウェルカム画面)なら、検索する相手が無いので出さない。
-                if preferences.libraryFeatureEnabled || preferences.fileBrowserFeatureEnabled
-                    || preferences.smartLibraryFeatureEnabled {
-                Button("Search") { [weak focusedAppState] in
-                    // 淡色と同じ写し(ホームが出ているか)で断る(レビュー R5-3。以前は `currentBook == nil` で、ホーム → 本の
-                    // 受け渡しの間は、ホームが出ていて押せるのに何もしなかった)。
-                    guard let appState = focusedAppState, appState.homeMenu.isShown else { return }
-                    if appState.homeMenu.mode == .browser {
-                        appState.fileBrowser?.requestSearchFocus()
-                    } else {
-                        appState.welcomeLibrary?.request(.focusSearch)
-                    }
-                }
-                .homeMenuShortcut("f", modifiers: .command, isActive: menuCheckmarkState?.homeMenu.isShown == true)
-                .disabled(menuCheckmarkState?.homeMenu.isShown != true)
-                }
-
-                // ビューアに出ている本で見る(MenuCheckmarkState.hasBook。監査 M-6)。
-                let hasBook = menuCheckmarkState?.hasBook == true
-                // シークレットウインドウがフォーカス中か、記録を残さない本(直接渡された画像から
-                // 作った本・一時フォルダに書き出した入れ子の書庫。MangaBook.leavesNoRecord)を表示中は、書き込みを伴う項目(ブックマークの
-                // 追加・各編集ウインドウ・レイアウト変更)をすべて無効にする。
-                // 一覧(Bookmark List)は読み取りだけなので使える。
-                // 変数名がisPrivateのままなのは以前からの経緯だが、判定条件は
-                // ViewerViewModel.skipsPersistenceと同じものになっている。
-                let isPrivate = menuCheckmarkState.map { $0.isPrivateWindow || $0.currentBookLeavesNoRecord } ?? false
-                // 以前はここに、EPUB/PDFのファイル側がレイアウトを規定している本で
-                // レイアウト操作をまとめて無効化するためのisLayoutLockedがあった。
-                // ユーザー要望によりそのロック自体を廃止したため、レイアウト関連の項目は
-                // 「本を開いているかどうか」だけで判定する。
-
-                Divider()
-
-                // グループ1: ブックマーク(追加/削除→編集→一覧の順)
-                // 文言は見開きの相方も数える(押したときの動き・ツールバーと同じ。監査 V-3)。
-                Button(
-                    menuCheckmarkState?.isCurrentSpreadBookmarked == true
-                        ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks"
-                ) {
-                    focusedAppState?.performViewerAction?(.toggleBookmark)
-                }
-                .disabled(!hasBook || isPrivate)
-
-                // performViewerAction(ViewerViewが表示されている
-                // 間だけ登録されるクロージャ)には頼らず、直接openWindowで開く。以前は
-                // focusedAppState?.performViewerAction?(.showBookmarkList)経由だったが、
-                // 「ブックマークの編集」がすべての本を横断する構成になった今、この操作は
-                // 特定の本が focusedAppState として存在すること自体に依存する理由が無い。
-                // それどころか、.id(book.id)によってViewerViewが本の切り替えのたびに
-                // 作り直される(ContentView.swift参照)関係で、短時間に連続して本を切り替えた
-                // 直後はperformViewerActionの登録が一時的に外れている可能性があり、
-                // 「メニューからブックマーク編集を選んでもウインドウが開かない」不具合の
-                // 原因になっていた。
-                Button("Edit Bookmarks…") {
-                    launchCoordinator.pendingEditorInitialFocus = .bookmarks
-                    openWindow(id: "editBookmarks")
-                }
-                .disabled(isPrivate)
-
-                // ブックマーク一覧を(要望6により)フラットな並びではなくサブメニューにまとめる。
-                // 中身は「同じフォルダのファイルを開く」と同じく、変わった印(currentBookmarksRevision)で組み直させる(監査 M-1)。
-                // 古い一覧が残っても別の本のページへ飛ばないよう、飛ぶ側でも本を確かめる(ViewerViewModel.jump(to:))。
-                MenuBarSubmenu("Bookmark List", isEnabled: hasBook) {
-                    Group {
-                        if let focusedAppState, !focusedAppState.currentBookmarks.isEmpty {
-                            // 「同じフォルダのファイルを開く」と同じく AppState を弱く掴む(外側の閉包で)。
-                            ForEach(focusedAppState.currentBookmarks, id: \.id) { [weak focusedAppState] bookmark in
-                                Button("\(bookmark.name) (\(bookmark.pageIndex + 1))") {
-                                    focusedAppState?.jumpToBookmark?(bookmark)
-                                }
-                            }
-                        } else {
-                            Text("(No Bookmarks)")
-                        }
-                    }
-                    .id(menuCheckmarkState?.currentBookmarksRevision ?? 0)
-                }
-
-                Divider()
-
-                // グループ2: ページレイアウト制御(設計コンセプト8.2節)。ここではこのビュー自身の
-                // @StateObjectであるViewerViewModelへ直接アクセスできないため、「移動」「上の
-                // ブックマーク」グループと同じFocusedValueブリッジ
-                // (focusedAppState.performLayoutStateChange/performLayoutClear/
-                // performAutoLayout)を経由する。項目の有効/無効・件数構成はmenuCheckmarkState
-                // (値型。AppState.swiftのコメント参照)の現在値で判定する。
-                Button("Auto-Layout Based on Current View") {
-                    focusedAppState?.performAutoLayout?()
-                }
-                .disabled(!hasBook || isPrivate)
-
-                // ユーザー要望: 「自動でレイアウトする」の下、および下の「レイアウトの編集…」の
-                // 上にあった区切り線は削除した(このグループ内は1つの塊として見せる)。
-
-                if menuCheckmarkState?.hasPartnerPageDisplayed == true {
-                    // 見開き表示中に実際に2ページとも表示されている場合は、8.2節の通り
-                    // 左右それぞれのページ用に5項目ずつ(計10項目)並べる。設計doc本文は
-                    // フラットな10項目を想定しているが、視認性のためLeft Page/Right Pageの
-                    // サブメニューにまとめている(ViewerView.contextMenuContentのLayoutサブメニューと
-                    // 同じ考え方)。
-                    MenuBarSubmenu("Left Page", isEnabled: hasBook && !isPrivate) {
-                        layoutMenuItems(
-                            target: menuCheckmarkState?.isRightToLeft == true ? .partner : .current,
-                            hasOverride: menuCheckmarkState?.isRightToLeft == true
-                                ? (menuCheckmarkState?.hasPartnerPageLayoutOverride ?? false)
-                                : (menuCheckmarkState?.hasCurrentPageLayoutOverride ?? false)
-                        )
-                    }
-
-                    MenuBarSubmenu("Right Page", isEnabled: hasBook && !isPrivate) {
-                        layoutMenuItems(
-                            target: menuCheckmarkState?.isRightToLeft == true ? .current : .partner,
-                            hasOverride: menuCheckmarkState?.isRightToLeft == true
-                                ? (menuCheckmarkState?.hasCurrentPageLayoutOverride ?? false)
-                                : (menuCheckmarkState?.hasPartnerPageLayoutOverride ?? false)
-                        )
-                    }
-                } else {
-                    layoutMenuItems(target: .current, hasOverride: menuCheckmarkState?.hasCurrentPageLayoutOverride ?? false)
-                        .disabled(!hasBook || isPrivate)
-                }
-
-                // 「画像を回転」(2026-11-23、ユーザー要望)。見開きで 2 ページとも出ているときは左右を別々に回せるよう、
-                // 左のページ・右のページの見出しで分ける(レイアウトの Left Page / Right Page と同じ対応)。記録を残さない本
-                // (シークレットウインドウなど)でもメモリの上で回せるので、isPrivate では淡色にしない(ViewerViewModel.rotatePage)。
-                MenuBarSubmenu("Rotate Image", isEnabled: hasBook && menuCheckmarkState?.canRotatePages == true) {
-                    if menuCheckmarkState?.hasPartnerPageDisplayed == true {
-                        let isRightToLeft = menuCheckmarkState?.isRightToLeft == true
-                        Section("Left Page") {
-                            rotationMenuItems(
-                                target: isRightToLeft ? .partner : .current,
-                                hasOverride: isRightToLeft
-                                    ? (menuCheckmarkState?.hasPartnerPageRotationOverride ?? false)
-                                    : (menuCheckmarkState?.hasCurrentPageRotationOverride ?? false)
-                            )
-                        }
-                        Section("Right Page") {
-                            rotationMenuItems(
-                                target: isRightToLeft ? .current : .partner,
-                                hasOverride: isRightToLeft
-                                    ? (menuCheckmarkState?.hasCurrentPageRotationOverride ?? false)
-                                    : (menuCheckmarkState?.hasPartnerPageRotationOverride ?? false)
-                            )
-                        }
-                    } else {
-                        rotationMenuItems(
-                            target: .current, hasOverride: menuCheckmarkState?.hasCurrentPageRotationOverride ?? false
-                        )
-                    }
-                }
-
-                // 「レイアウトの編集…」(8.2節)。4節の「ブックマーク・レイアウトの編集」
-                // ウインドウを、4.5節の「レイアウトの編集」用フィルタで開く。本を開いていなくても
-                // 有効(hasBook不問。上の「Edit Bookmarks…」と同じ)。
-                Button("Edit Layout…") {
-                    launchCoordinator.pendingEditorInitialFocus = .layout
-                    openWindow(id: "editBookmarks")
-                }
-                .disabled(isPrivate)
-
-                // ユーザー要望: 「レイアウトの編集」の下に区切り線を挟んで「メタデータの編集」を
-                // 追加する。上の2つ(ブックマーク/レイアウトの編集)と同じく、本を開いていなくても
-                // 有効(hasBook不問)。
-                Divider()
-
-                //
-                // **この項目はいつも「メタデータの編集」ウインドウを開く**(2026-09-23、利用者の指示)。以前は、ホーム画面で
-                // 本を 1 冊選んでいるとその本のシートを出していた(2026-09-15)が、シートは右クリックの「メタデータの編集…」に
-                // 残し、メニューからは一覧を開く。選んでいる本が DB に登録してあれば、その行を選んで見える位置まで運ぶ
-                // (`MetadataEditorReveal`。登録の無い本 ―― 棚やふつうのフォルダを選んでいるときも ―― なら、ただ開くだけ)。
-                Button("Edit Metadata…") { [weak focusedAppState] in
-                    MetadataEditorReveal.shared.request(bookID: metadataRevealTarget(focusedAppState))
-                    openWindow(id: "editMetadata")
-                }
-                .disabled(isPrivate)
-            }
+            EditMenuCommands(context: menuBarContext)
 
             // ヘルプメニュー。ヘルプブック(CFBundleHelpBookName)は作らず、GitHub 上の MANUAL.md を開く(2026-09-27、利用者の判断。
             // 監査 26)。置き換えないと既定の「qooViewer ヘルプ」が「ヘルプはありません」を出すだけになる。検索欄は AppKit のもので残る。
@@ -1741,11 +699,6 @@ struct QooViewerApp: App {
             contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: false, windowValue: requestBinding)
         }
         .windowResizability(.contentSize)
-        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
-        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
-        .defaultWindowPlacement { _, _ in
-            BookWindowOpener.pendingWindowPlacement()
-        }
         // バグ修正(ユーザー報告): "main" WindowGroupと同じ理由で、こちらの状態復元も
         // 無効化する。当初は"main"だけに適用していたが、AppDelegate.application(_:open:)が
         // 再利用できるmainウインドウが無いときに、この"book" WindowGroupを主ウインドウの
@@ -1762,90 +715,19 @@ struct QooViewerApp: App {
         .restorationBehavior(.disabled)
         .environment(\.locale, locale)
 
-        // シークレットウインドウ(File › 新規シークレットウインドウ)専用のWindowGroup。
-        // 中身は"book"と同じContentViewだが、isPrivateWindow: trueで作る点だけが違う
-        // (AppState.isPrivateWindowのコメント参照)。値(URL)は省略可能で、メニューからは
-        // 値なし(openWindow(id:))でウェルカム画面として開き、シークレットウインドウからの
-        // 「新しいウインドウ/タブで開く」はURL付きで開く(openInNewWindow参照)。
-        // 状態復元は"book"と同じ理由で無効化する。そもそも次回起動時にシークレットウインドウが
-        // 復活してはならない。
-        WindowGroup(id: "private", for: WindowContentRequest.self) { requestBinding in
-            contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: true, windowValue: requestBinding)
-        }
-        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
-        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
-        .defaultWindowPlacement { _, _ in
-            BookWindowOpener.pendingWindowPlacement()
-        }
-        // ここだけ"book"の`.contentSize`ではなく"main"と同じ`.automatic` + `.defaultSize`に
-        // している(ユーザー要望「サイズ・位置を通常の新規ウインドウと同様に」)。シークレット
-        // ウインドウは必ずウェルカム画面から始まるため、その後で本を開いた瞬間に
-        // `.contentSize`のSwiftUIが新しいコンテンツの大きさに合わせてウインドウのフレームを
-        // 作り直してしまい、openNewPrivateWindowで合わせた位置・サイズが失われていた
-        // (この「本を切り替えるたびにフレームが作り直される」現象自体は、openInNewWindowの
-        // PrimaryWindowFrameKeeper周りのコメントに記録されているものと同じ)。`.automatic`だけだと
-        // 今度は初期サイズの手がかりが無くなり画面いっぱいに広がるため、"main"と同様に
-        // `.defaultSize`で既定サイズを与える(詳細は"main" WindowGroupのコメント参照)。
-        .windowResizability(.automatic)
-        .defaultSize(width: 900, height: 640)
-        // SwiftUIに外部イベント(Finder/Dockからの「開く」、URL)を契機としたウインドウの自動生成を
-        // させない(下の"main" WindowGroupのコメント参照)。
-        .handlesExternalEvents(matching: [])
-        .restorationBehavior(.disabled)
-        .environment(\.locale, locale)
+        // シークレットウインドウ(File › 新規シークレットウインドウ)。中身は"book"と同じContentViewだが、isPrivateWindow: trueで作る
+        // (AppState.isPrivateWindowのコメント参照)。値(URL)は省略可能で、メニューからは値なし(openWindow(id:))でウェルカム画面として
+        // 開き、シークレットウインドウからの「新しいウインドウ/タブで開く」はURL付きで開く(BookWindowOpener.open参照)。
+        // 状態を復元しないので、次回起動時にシークレットウインドウが復活することはない。
+        homeWindowGroup(id: "private", isPrivate: true, locale: locale)
 
-        // 「新規ノーマルウインドウ」(File メニュー / Dockアイコンの右クリック)専用の
-        // WindowGroup。環境設定「シークレットモードで起動」がONでも、**必ず記録の残る
-        // 通常のウインドウ**として開くための入口(ユーザー要望)。
-        //
-        // ■ なぜ"book"を使い回さないのか
-        // "book"は`.windowResizability(.contentSize)`で、SwiftUIが中身の大きさに合わせて
-        // ウインドウのフレームを作り直す。この項目はウェルカム画面から始まるため、その後で
-        // 本を開いた瞬間にフレームが作り直され、openNewWindow(isPrivate:)で合わせた位置・
-        // サイズが失われてしまう ―― これは"private"を`.automatic`にした理由とまったく同じ
-        // 現象である(すぐ上の"private" WindowGroupのコメント参照)。同じ性質の入口なので、
-        // Sceneの指定も"private"に完全に揃えてある。
-        WindowGroup(id: "normal", for: WindowContentRequest.self) { requestBinding in
-            contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: false, windowValue: requestBinding)
-        }
-        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
-        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
-        .defaultWindowPlacement { _, _ in
-            BookWindowOpener.pendingWindowPlacement()
-        }
-        .windowResizability(.automatic)
-        .defaultSize(width: 900, height: 640)
-        // 状態復元は"book"/"private"と同じ理由で無効化する。
-        // SwiftUIに外部イベント(Finder/Dockからの「開く」、URL)を契機としたウインドウの自動生成を
-        // させない(下の"main" WindowGroupのコメント参照)。
-        .handlesExternalEvents(matching: [])
-        .restorationBehavior(.disabled)
-        .environment(\.locale, locale)
+        // 「新規ノーマルウインドウ」(File メニュー / Dockアイコンの右クリック)。環境設定「シークレットモードで起動」がONでも、
+        // **必ず記録の残る通常のウインドウ**として開くための入口(ユーザー要望)。
+        homeWindowGroup(id: "normal", isPrivate: false, locale: locale)
 
         Settings {
             SettingsView()
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environmentObject(keyBindingStore)
-                .environmentObject(folderAccess)
-                // 環境設定「ファイルブラウザ」の起動時のフォルダで、よく使う項目から選ばせる。
-                .environmentObject(favoriteLocations)
-                // 「リセット」画面が履歴(最近開いたファイル)の消去も担当するため
-                // (ResetDataSettingsView参照。ユーザー要望)。
-                .environmentObject(recentFiles)
-                // 「リセット」タブ(ResetDataSettingsView)がbookmarkStoreの
-                // 一括削除メソッド、および行の窓口経由で読書位置を操作する必要があるため、
-                // 他のScene(WindowGroup)と同様にここでもbookmarkStore/窓口を渡す。
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                // 「シークレットフォルダ」(2026-10-03)。一覧と、フォルダの中に残っている保存データ・履歴の削除。
-                .environmentObject(secretFolderStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                // 「一般」▸「アップデート」が、アップデーターが動いているか(Debug では動かない)で淡色を決める。
-                .environmentObject(stores.appUpdater)
-                .environment(\.records, stores.records)
-                .environment(\.locale, locale)
+                .appEnvironment(stores, locale: locale)
         }
         // 環境設定ウインドウを初めて開いたときの大きさ。
         // 2ペイン構成(サイドバー+右ペイン)にしたぶん、TabView時代の580×500では横が足りない。
@@ -1865,7 +747,7 @@ struct QooViewerApp: App {
 
         // 補助ウインドウのタイトルは、`Window("キー", id:)`だとSwiftUIがOSの言語で解決してしまい
         // 環境設定「表示言語」に従わない(Scene側の`.environment(\.locale, ...)`も効かない)ため、
-        // 表示言語で引いたStringを渡す(String(localized:language:)のコメント参照)。以下の
+        // 表示言語で引いたStringを渡す(Locale.text(_:)のコメント参照)。以下の
         // Windowすべて同じ。
 
         // ■ 以下の Window の並び = 「ウインドウ」メニューの並び(2026-09-27、利用者の指摘)
@@ -1878,8 +760,6 @@ struct QooViewerApp: App {
         // 4. 削除 ―― 保存データの削除 → 履歴の削除
         // 5. メニューに出さないもの(`.commandsRemoved()`)
         // 新しい補助ウインドウを足すときは、宣言する位置で「ウインドウ」メニューのどこに並ぶかが決まることに気を付ける。
-        // ■ どの Window にも `.restorationBehavior(.disabled)` を付ける(2026-09-27): 本のウインドウは復元しないので、付けないと
-        //   「ウインドウを残して終了」の次の起動で道具のウインドウだけが戻る(applicationSupportsSecureRestorableState のコメント)。
         // 「ブックマーク・レイアウトの編集」ウインドウ(独立ウインドウ、設計コンセプト4節)。
         // 以前は本を表示しているウインドウのシートで、かつ「今開いている本」のブックマークだけを
         // 扱っていたが、当時の「お気に入りの編集」ウインドウ(削除済み)と見た目・操作感を揃えるため、
@@ -1890,18 +770,10 @@ struct QooViewerApp: App {
         // フィルタ(4.5節)の橋渡しに使う(BookmarkListView.swift参照)。preferencesは、右ペインの
         // ページ一覧読み込み(BookLayoutEditorViewModel)が横長画像ヒューリスティックの閾値
         // (preferences.singlePageAspectRatioThreshold)を参照するために必要。
-        Window(String(localized: "Edit Bookmarks & Layout", language: locale), id: "editBookmarks") {
+        toolWindow(locale.text("Edit Bookmarks & Layout"), id: "editBookmarks") {
             BookmarkEditorWindow()
                 .ownsDataUndoStack()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(launchCoordinator)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         // 絞り込み・並べ替え(左ペイン)と、上下・一括操作・読み方向・ページの絞り込み
         // (右ペイン)をツールバーに載せているため、タイトルとツールバーを1行にまとめた
@@ -1914,30 +786,9 @@ struct QooViewerApp: App {
         // 一覧には「このアプリが知っている本」をすべて並べるため、bookmarkStore/
         // layoutStore/metadataStoreに加えて、読書履歴(読書位置の行)を読むための
         // 行の窓口も必要になる(他のシーンと同じく`\.records`で渡す)。
-        Window(String(localized: "Edit Metadata", language: locale), id: "editMetadata") {
+        toolWindow(locale.text("Edit Metadata"), id: "editMetadata") {
             MetadataEditorWindow()
-                .environmentObject(metadataStore)
-                // 実体の確かめ(フォルダのアクセス権)と、実体の無い本の保存データの削除(2026-09-21)。
-                .environmentObject(folderAccess)
-                .environment(metadataRulesStore)
-                // 並べる本と値はメタデータ生成から受け取る(2026-09-22。MetadataGenerator)。
-                .environment(\.metadataGenerator, stores.metadataGenerator)
-                // アプリの外で名前を変えた本の保存データの付け替え(2026-09-22)。
-                .environment(\.foundMoves, stores.foundMoves)
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                    .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                // 右クリックの「開く」「コレクションに登録」(2026-09-23)。
-                .environmentObject(launchCoordinator)
-                .environmentObject(stores.homeMenuDirectory)
-                .environment(\.collectionAdding, collectionAddingContext)
-                .environment(\.records, stores.records)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         .defaultSize(width: 1280, height: 780)
         // 検索欄と「解析の設定」「抽出の設定」をツールバーに載せているため、タイトルとツールバーを
@@ -1946,175 +797,56 @@ struct QooViewerApp: App {
 
         // qooMeta の規則の窓(2026-09-21、ファイル名の解析を qooMeta へ置き換えたときに移植)。**当たる処理の段ごとに窓を分ける**
         // (qooMeta と同じ)。メタデータの編集ウインドウのツールバーと、一覧の右クリックから開く。
-        Window(String(localized: "File Name Parsing", language: locale), id: FileNameRulesView.windowID) {
+        toolWindow(locale.text("File Name Parsing"), id: FileNameRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { FileNameRulesView(settings: metadataRulesStore) }
-                .environment(metadataRulesStore)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         // 3 ペインが最初から収まる幅(ルールセットの一覧 + 組の一覧 + 型 1 行が切れない幅)。
         .defaultSize(width: 1240, height: 820)
 
-        Window(String(localized: "Series and Volume Extraction", language: locale), id: SeriesRulesView.windowID) {
+        toolWindow(locale.text("Series and Volume Extraction"), id: SeriesRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { SeriesRulesView(settings: metadataRulesStore) }
-                .environment(metadataRulesStore)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .defaultSize(width: 1080, height: 760)
 
-        // 7節: EPUB出力専用ウインドウ。
-        Window(String(localized: "Export as EPUB", language: locale), id: "epubExport") {
-            EpubExportWindow()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-        }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
-        .windowResizability(.contentSize)
-        // 「すべて選択」「出力オプション…」をツールバーに載せているため、タイトルと
-        // ツールバーを1行にまとめた純正アプリと同じ見た目にする(ExportWindowContent参照)。
-        .windowToolbarStyle(.unified)
-
-        // PDF出力専用ウインドウ。EPUB出力ウインドウと同じ構成。
-        Window(String(localized: "Export as PDF", language: locale), id: "pdfExport") {
-            PDFExportWindow()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-        }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
-        .windowResizability(.contentSize)
-        // 「すべて選択」「出力オプション…」をツールバーに載せているため、タイトルと
-        // ツールバーを1行にまとめた純正アプリと同じ見た目にする(ExportWindowContent参照)。
-        .windowToolbarStyle(.unified)
-
-        // CBZ出力専用ウインドウ。EPUB/PDF出力ウインドウと同じ構成。
-        Window(String(localized: "Export as CBZ", language: locale), id: "cbzExport") {
-            CbzExportWindow()
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-        }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
-        .windowResizability(.contentSize)
-        // 「すべて選択」「出力オプション…」をツールバーに載せているため、タイトルと
-        // ツールバーを1行にまとめた純正アプリと同じ見た目にする(ExportWindowContent参照)。
-        .windowToolbarStyle(.unified)
+        // 本の書き出し(7節。3つの形式は同じウインドウ)。
+        exportWindow(locale.text("Export as EPUB"), .epub)
+        exportWindow(locale.text("Export as PDF"), .pdf)
+        exportWindow(locale.text("Export as CBZ"), .cbz)
 
         // 6節: JSONエクスポート/インポート用の独立ウインドウ。「ブックマーク・レイアウトの編集」と
         // 同じく、bookmarkStore/layoutStoreなどは行の窓口を共有する、
         // アプリ全体で1つだけのインスタンスをそのまま渡す。
-        Window(String(localized: "Export Saved Data", language: locale), id: "libraryExport") {
-            LibraryExportWindow()
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(smartLibraryStore)
-                .environmentObject(favoriteLocations)
-                .environmentObject(autoRenameStore)
-                .environmentObject(keyBindingStore)
-                .environmentObject(secretFolderStore)
-                .environment(metadataRulesStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-                .environment(\.records, stores.records)
+        toolWindow(locale.text("Export Saved Data"), id: "libraryExport") {
+            LibraryExportWindow(stores: stores.savedData)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
 
-        Window(String(localized: "Import Saved Data", language: locale), id: "libraryImport") {
-            LibraryImportWindow()
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(collectionCoverExtractor)
-                .environmentObject(smartLibraryStore)
-                .environmentObject(favoriteLocations)
-                .environmentObject(autoRenameStore)
-                .environmentObject(keyBindingStore)
-                .environmentObject(secretFolderStore)
-                .environment(metadataRulesStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-                .environment(\.records, stores.records)
+        toolWindow(locale.text("Import Saved Data"), id: "libraryImport") {
+            LibraryImportWindow(stores: stores.savedData)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
 
         // コレクション表紙をzipにまとめて書き出す(ユーザー要望 2026-09-11)。保存データの
         // 書き出しとは別のウインドウにしてある(ShelfCoverExportWindowの型コメント参照)。
-        Window(
-            String(localized: "Export Collection Covers", language: locale), id: "shelfCoverExport"
-        ) {
+        toolWindow(locale.text("Export Collection Covers"), id: "shelfCoverExport") {
             ShelfCoverExportWindow()
-                .environmentObject(layoutStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         // 一覧ウインドウなので、対になる読み込みと同じくツールバーは統合スタイル。
         .windowToolbarStyle(.unified)
 
         // コレクション表紙をzipから読み込む(ユーザー要望 2026-09-11)。名前で本と結び付ける
         // ので、母体になるストアを一式渡す(KnownBooks参照)。
-        Window(
-            String(localized: "Import Collection Covers", language: locale), id: "shelfCoverImport"
-        ) {
+        toolWindow(locale.text("Import Collection Covers"), id: "shelfCoverImport") {
             ShelfCoverImportWindow()
-                .environmentObject(metadataStore)
-                .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                    .environmentObject(collectionStore)
-                .environmentObject(preferences)
-                .environmentObject(preferences.appearance)
-                .environment(\.locale, locale)
-                .environment(\.records, stores.records)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowToolbarStyle(.unified)
 
         // 「本ごとの保存データの削除」ウインドウ(独立ウインドウ)。環境設定「リセット」タブの
         // ボタンからのみ開く(ユーザー要望: 環境設定からのみ呼び出せるものでよい)。
         // 実在判定にfolderAccess(許可済みフォルダ)を、読書履歴の削除に行の窓口を使う。
-        Window(String(localized: "Delete Saved Data", language: locale), id: "libraryCleanup") {
+        toolWindow(locale.text("Delete Saved Data"), id: "libraryCleanup") {
             LibraryCleanupWindow()
-                    .environmentObject(bookmarkStore)
-                .environmentObject(layoutStore)
-                .environmentObject(metadataStore)
-                .environmentObject(collectionStore)
-                .environmentObject(folderAccess)
-                .environment(\.records, stores.records)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         // 絞り込み・すべて選択・削除・検索欄をツールバーに載せているため、タイトルと
         // ツールバーを1行にまとめた純正アプリと同じ見た目にする(メタデータの編集・
@@ -2126,14 +858,10 @@ struct QooViewerApp: App {
         // 似た機能なのに名前も見た目もバラバラだった)。同じく環境設定「リセット」タブの
         // ボタンからのみ開く。
         // 履歴はSwiftDataではなくUserDefaultsに入っているため、必要なのはrecentFilesだけ。
-        Window(String(localized: "Delete History", language: locale), id: "historyCleanup") {
+        toolWindow(locale.text("Delete History"), id: "historyCleanup") {
             HistoryCleanupWindow()
                 .ownsDataUndoStack()
-                .environmentObject(recentFiles)
-                .environment(\.locale, locale)
         }
-        .restorationBehavior(.disabled)
-        .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
         .windowToolbarStyle(.unified)
 
@@ -2141,522 +869,6 @@ struct QooViewerApp: App {
         autoRenameSettingsScene(locale: locale)
     }
 
-    /// 「新規ウインドウで開く…」。ファイル/フォルダ選択パネルを表示し、選択したURLを新しく作成したウインドウで開く
-    /// (「新規タブで開く…」は 2026-09-27 に「新規タブ」⌘T へ置き換えた。ファイルメニューのコメント)。
-    ///
-    /// ウインドウ自体は`openWindow(id: "book", value: request)`でSwiftUIに作らせる
-    /// (上の"book" WindowGroup参照)。以前は直接AppKitでNSWindow/NSHostingViewを
-    /// 組み立てていたが、その方法だとSwiftUIのScene管理の外側になってしまい、
-    /// 作成直後にメニューバーのViewerメニューがすべてグレーアウトする不具合があったため、
-    /// この方式に変更した。ウインドウのサイズを元のウインドウに合わせる処理・タブとして
-    /// 追加する処理は、SwiftUIが実際にNSWindowを作り終えるのを少し待ってから、
-    /// NSApp.windowsの差分で新しいウインドウを見つけて後処理する形で行う。
-    private func openPickedURLInNewWindow() {
-        let locale = currentLocale
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        // AppState.openWithPanelと同じ理由で複数選択を許可する。
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Open", language: locale)
-        panel.message = String(
-            // 画像ファイルも開けるようになったため文面を更新。画像は複数選択して1冊にまとめられる
-            // (BookOpenRequest.init(openingCandidates:)参照)。
-            localized: "Choose a book to open. Selecting several images opens them as one book.",
-            // `locale:` は書式だけを替え、訳文は OS の言語のものになる(CLAUDE.md「Localization」)。表示言語で引くのは `language:`
-            // (2026-10-11 の規約監査で直した)。
-            language: locale
-        )
-        // アプリモーダル(どのウインドウにも属さない頼み)。選ばれた場所は WindowSheet が読む(テストが答えを差し込める口)。
-        guard let urls = WindowSheet.chooseURLsAppModally(panel) else { return }
-        // 複数の本を選んだら、先頭を開いて残りを「次の本・前の本」でたどる(2026-09-27。DroppedBooks)。
-        //
-        // 下調べは Dock・Finder からの「開く」と同じ `ExternalOpenPreparation.prepare`(2026-10-04 の監査 O-6)。以前は
-        // `BookOpenRequest.sequenced` が本を 1 冊も見つけない(1 件だけ選んだ・本でないものだけ)と下調べ前の要求のまま新しい窓を
-        // 開き、本でないもの(空のフォルダ・対応しないファイル)だと**窓を 1 枚作ってからエラーを出していた**。⌘O・ドロップ・Finder は
-        // 開かずに知らせる。開けるものが無ければ窓を作らず、手前の窓(無ければアラート)に知らせる。
-        // 本でないので並びに入れなかった数は、従来どおり知らせない(開く先の窓が後から決まる。docs/04)。
-        let order = preferences.siblingBookOrder
-        Task { @MainActor in
-            // 決め方は `prepareForNewWindow`(テストはそこを通る。2026-10-04 のレビューの R6-6)。
-            switch await FileSystem.run({ access in ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale, access: access) }) {
-            case .open(let request):
-                openInNewWindow(request, asTab: false, tabTarget: nil)
-            case .refuse(let message):
-                if let target = focusedAppState ?? launchCoordinator.frontmostContentAppState() {
-                    target.postViewerNotice(message)
-                } else {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = String(localized: "The book couldn’t be opened.", language: locale)
-                    alert.informativeText = message
-                    alert.addButton(withTitle: String(localized: "OK", language: locale))
-                    _ = await WindowSheet.run(alert)
-                }
-            }
-        }
-    }
-
-    /// 「最近使った項目を開く」から選んだ本を、環境設定「本を開く」の「履歴から」に従って開く(2026-09-28。
-    /// 分岐は `AppState.openFromHistory`)。相手のウインドウの探し方と、内容ウインドウが 1 枚も無いときの扱いは
-    /// `openURLPreferringFocusedWindow` と同じ。
-    ///
-    /// 焦点が無いときの相手は、新しい窓と同じ性質の手前の窓(2026-10-04 の監査 M-8 = O-2。
-    /// `LaunchCoordinator.frontmostContentAppStateForUnfocusedOpen`。以前は手前のシークレットウインドウで開いた)。
-    ///
-    /// - Parameter chosenTarget: 押した時点で決めた相手の窓(解決を待つ間に閉じられていれば、今の焦点から選び直す)。
-    /// - Parameter intent: 相手の窓の本を置き換えるときに、押した時点で進めた開く意図(AppState.OpenIntent)。
-    private func openRecentAccordingToPreference(_ url: URL, in chosenTarget: AppState? = nil, intent: AppState.OpenIntent? = nil) {
-        if let chosenTarget, chosenTarget.hostWindow != nil {
-            chosenTarget.openFromHistory(url, intent: intent, launchCoordinator: launchCoordinator, openWindow: openWindow)
-        } else if let target = focusedAppState ?? launchCoordinator.frontmostContentAppStateForUnfocusedOpen() {
-            target.openFromHistory(url, launchCoordinator: launchCoordinator, openWindow: openWindow)
-        } else {
-            openInNewWindow(BookOpenRequest(url), asTab: false, tabTarget: nil, actsAsPrimaryWindow: true)
-        }
-    }
-
-    /// focusedAppStateを最優先しつつ、無ければ「本を表示しているどこかのウインドウ」
-    /// (launchCoordinator.frontmostContentAppState()。「ブックマークの編集」等の
-    /// コンテンツウインドウ以外にフォーカスがあるだけの場合を救う)、それも無ければ
-    /// (=コンテンツウインドウが1枚も無い、すべて閉じた状態を含む)新しいウインドウを開いて
-    /// そこへ開く。「最近使ったファイル」メニューが、コンテンツウインドウにフォーカスが無い
-    /// (0枚を含む)ときに何も起きなくなる不具合の対策(ユーザー報告。当時のお気に入りの一覧にも
-    /// 同じ不具合があった)。
-    private func openURLPreferringFocusedWindow(_ url: URL) {
-        // 焦点が無ければ、新しい窓と同じ性質の手前の窓(監査 M-8)。
-        if let target = focusedAppState ?? launchCoordinator.frontmostContentAppStateForUnfocusedOpen() {
-            target.open(url: url)
-        } else {
-            openInNewWindow(BookOpenRequest(url), asTab: false, tabTarget: nil, actsAsPrimaryWindow: true)
-        }
-    }
-
-    /// いま記憶してある主ウインドウのフレーム(起動時に 1 度だけ読む`savedMainWindowFrame`と違い、読むたびに最新)。
-    /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
-    static var currentSavedMainWindowFrame: NSRect? {
-        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) else { return nil }
-        let rect = NSRectFromString(saved)
-        return rect.width > 0 && rect.height > 0 ? rect : nil
-    }
-
-    /// File › 「新規ノーマルウインドウ」/「新規シークレットウインドウ」、およびDockアイコンの
-    /// 右クリックメニューの同名の項目。指定されたWindowGroupのインスタンスを、値(URL)なし=
-    /// ウェルカム画面として開く(AppState.isPrivateWindowのコメント参照)。
-    ///
-    /// - Parameter isPrivate: trueなら"private"、falseなら"normal" WindowGroup。
-    ///   どちらのWindowGroupもシークレットかどうかを固定で持っている(環境設定
-    ///   「シークレットモードで起動」に左右されない)ので、ここでの選択がそのまま
-    ///   ウインドウの性質になる。"book"ではなく"normal"を使う理由は、そちらのScene定義の
-    ///   コメント参照(ウェルカム画面から始まるウインドウのリサイズの都合)。
-    ///
-    /// バグ修正(ユーザー報告): 以前はここで`openWindow(id: "private")`を呼ぶだけだったため、
-    /// サイズ・位置の決定がまるごとSwiftUI任せになり、「新しいウインドウで開く」で作られる
-    /// 通常の新規ウインドウとは違う大きさ・場所に開いていた。通常の新規ウインドウと同じ
-    /// 扱い(元のウインドウと同じサイズ + 右下へのカスケード配置)にするため、
-    /// openInNewWindowと同じ手順で開いたウインドウを捕まえて配置する。
-    private func openNewWindow(isPrivate: Bool) {
-        let previousKeyWindow = frontmostBookWindow
-        // 画面に出る前に行き先を当てる(BookWindowOpener.expectNewWindow。以前は既定の大きさで一瞬出てから飛んでいた)。
-        BookWindowOpener.expectNewWindow(
-            frame: previousKeyWindow.map { BookWindowOpener.placedFrame(basedOn: $0, asTab: false) }
-                ?? Self.currentSavedMainWindowFrame,
-            basedOn: previousKeyWindow,
-            hidesUntilTabbed: false
-        )
-        let existingWindowIDs = Set(NSApp.windows.map(ObjectIdentifier.init))
-        openWindow(id: isPrivate ? "private" : "normal")
-
-        Task { @MainActor in
-            guard let newWindow = await BookWindowOpener.newlyOpenedWindow(excluding: existingWindowIDs) else { return }
-
-            if let previousKeyWindow {
-                BookWindowOpener.place(newWindow, basedOn: previousKeyWindow, asTab: false)
-            } else if let rect = Self.currentSavedMainWindowFrame {
-                // 基準にできるウインドウが1つも無い場合(ウインドウをすべて閉じた状態で⌥⌘Nを
-                // 押した場合)は、起動時の主ウインドウと同じく、前回終了時に記憶しておいた
-                // フレームで開く。ここでも「通常の新規ウインドウと同じ」に見えるようにするため。
-                // なお、シークレットウインドウ自身はこのフレームを書き戻さない
-                // (主ウインドウにはならないため。ContentView.onAppear /
-                // observeMainWindowFrameChanges参照)。
-                newWindow.setFrame(rect, display: true)
-            }
-
-            newWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    /// 新しいウインドウ・タブの基準(大きさ・位置・タブの追加先・シークレットかどうかの引き継ぎ)にする、手前の本のウインドウ。
-    ///
-    /// 以前は`NSApp.keyWindow`そのものを使っていたので、環境設定や道具のウインドウ(ブックマーク・レイアウトの編集、履歴の削除など)が
-    /// 手前だと、**そのウインドウの大きさ**で新しいウインドウが開き(高さ 480 前後のものもあり、本のウインドウの最小の大きさを下回る)、
-    /// 「新しいタブで開く」ではそのウインドウへタブを足そうとしていた(2026-09-27、表示の切り替えの監査の 14)。キーウインドウが本の
-    /// ウインドウでなければ、いちばん手前の本のウインドウ(⌘T と同じ考え方。Safari も環境設定が手前でもブラウザのウインドウを基準にする)。
-    /// 本のウインドウが 1 枚も無ければ nil(前回終了時のフレームへ落ちる)。
-    private var frontmostBookWindow: NSWindow? {
-        if let key = NSApp.keyWindow, launchCoordinator.allOpenAppStates.contains(where: { $0.hostWindow === key }) {
-            return key
-        }
-        return launchCoordinator.frontmostContentAppState()?.hostWindow
-    }
-
-    /// File ›「新規タブ」⌘T(2026-09-27)。手前の本のウインドウに、ホームから始まる空のタブを足す。
-    ///
-    /// 足すタブは"normal"/"private"の WindowGroup(値なし=ホーム。openNewWindow と同じ)で、シークレットかどうかは手前のウインドウから
-    /// 引き継ぐ。タブバーの「＋」(SwiftUI が"main"の WindowGroup で作り、ContentView.resolveAmbiguousNewMainWindow が見分ける)とは
-    /// 別の経路で、こちらは自分で開いて自分でタブへ入れるので、見分けの推測を通らない。
-    /// 本のウインドウが手前に無い(ウインドウが 1 枚も無い・補助ウインドウや環境設定が手前)ときは、Safari と同じく新しいウインドウを
-    /// 開く。性質は環境設定「シークレットモードで起動」に従う(⌘N と違って性質を名前で選ぶ項目ではないので、起動時のウインドウと同じ)。
-    private func openNewTab() {
-        // 手前の本のウインドウ。FocusedValue はキーウインドウのものしか届かないので、補助ウインドウや環境設定が手前のときは
-        // メインウインドウ(本のウインドウのまま残る)から引く(Safari も、環境設定が手前でも ⌘T はブラウザのウインドウへタブを足す)。
-        let source = focusedAppState
-            ?? launchCoordinator.allOpenAppStates.first { $0.hostWindow != nil && $0.hostWindow === NSApp.mainWindow }
-        guard let source, let sourceWindow = source.hostWindow else {
-            openNewWindow(isPrivate: AppPreferences.isPrivateModeDefault)
-            return
-        }
-        // タブへ入れるまで透明にして、元のウインドウと同じ位置・大きさで作る(BookWindowOpener.expectNewWindow)。
-        BookWindowOpener.expectNewWindow(
-            frame: BookWindowOpener.placedFrame(basedOn: sourceWindow, asTab: true), basedOn: sourceWindow, hidesUntilTabbed: true
-        )
-        let existingWindowIDs = Set(NSApp.windows.map(ObjectIdentifier.init))
-        openWindow(id: source.isPrivateWindow ? "private" : "normal")
-
-        Task { @MainActor in
-            guard let newWindow = await BookWindowOpener.newlyOpenedWindow(excluding: existingWindowIDs) else { return }
-            BookWindowOpener.place(newWindow, basedOn: sourceWindow, asTab: true)
-            // 透明を戻すのはタブへ入れる**前**(BookWindowOpener.revealIfHiddenUntilTabbed のコメント)。
-            BookWindowOpener.revealIfHiddenUntilTabbed(newWindow)
-            sourceWindow.addTabbedWindow(newWindow, ordered: .above)
-            newWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    /// 指定したURLを、新しいウインドウ(またはタブ)で開く実際の処理。上のメニュー
-    /// (openPickedURLInNewWindow、ファイル選択パネルで選んだURL)だけでなく、Finderから
-    /// (ダブルクリックや「このアプリケーションで開く」で)別の本を開こうとしたときの環境設定
-    /// 「Finderから開いたとき」が「新しいタブ/ウインドウで開く」の場合にも使う
-    /// (AppDelegate.openInNewWindowOrTab経由。AppDelegate自身はSwiftUIのopenWindow環境値を
-    /// 持てないため、その処理自体はこちらに委譲している)。
-    ///
-    /// - Parameter tabTarget: タブとして追加する先を明示的に指定したい場合に渡す
-    ///   (Finderからの「開く」で、本を開いているAppStateのウインドウへ確実に追加するために使う。
-    ///   詳細はAppState.hostWindowのコメント参照)。nilの場合は、これまで通り呼び出し時点の
-    ///   NSApp.keyWindowを使う(メニューからの「新しいタブで開く」は、操作時に必ずこのアプリが
-    ///   最前面にあるため、この既定の挙動で問題ない)。
-    /// - Parameter actsAsPrimaryWindow: この新しいウインドウが主ウインドウ(LaunchCoordinator.
-    ///   primaryAppState)の役割を引き継ぐ場合はtrue(現状、AppDelegate.application(_:open:)が
-    ///   再利用できる既存のmainウインドウが無いと判断した場合にだけtrueで呼ぶ)。trueの場合、
-    ///   下のカスケード配置は行わない。ContentView.swiftのWindowAccessorが、主ウインドウ自身に
-    ///   対して別途restoreMainWindowFrameIfNeededで前回終了時の位置・サイズを復元するため、
-    ///   ここでカスケード配置(前面にあった何か別のウインドウを基準にした位置)で上書きして
-    ///   しまうと、その復元結果が失われてしまう(実機で確認済みのバグ、ユーザー報告)。
-    ///   呼び出し時点でこの判断が確定しているため、`newWindow`が実際にprimaryAppStateの
-    ///   ウインドウになったかどうかを後から調べる(WindowAccessor経由の非同期反映を待つ必要が
-    ///   あり、タイミングによっては間に合わない)よりも確実。
-    ///
-    /// なお、指定したURLの本がすでに他のウインドウ/タブで開かれている場合は、新しく
-    /// ウインドウ/タブを作らず、既存のものをアクティブにするだけにする
-    /// (LaunchCoordinator.registerOpenAppState/openAppState(forBookAt:)参照)。
-    private func openInNewWindow(_ request: BookOpenRequest, asTab: Bool, tabTarget: NSWindow?, actsAsPrimaryWindow: Bool = false) {
-        let previousKeyWindow = tabTarget ?? frontmostBookWindow
-
-        // 新しいウインドウ/タブをシークレットにするかどうか。
-        //
-        // 基本は**派生元をそのまま引き継ぐ**。シークレットウインドウから「新しいタブで開く」
-        // をしたタブだけ記録される、では意味が無いし、逆に「新規ノーマルウインドウ」から
-        // 派生したタブが勝手にシークレットになるのも困る(ユーザーの想定: ノーマルウインドウと
-        // そこから派生したものだけが通常のウインドウ)。
-        //
-        // 派生元が分からない場合 ―― 主ウインドウの代わりとして開く場合
-        // (actsAsPrimaryWindow。Finder等の外部から渡された本)や、基準にできるウインドウが
-        // 1つも無い場合 ―― は、環境設定「シークレットモードで起動」に従う。以前ここは
-        // 「主ウインドウの代わりなら常に通常ウインドウ」と決め打ちしていたが、それだと
-        // 「Finderから開いた場合もシークレットで開きたい」という要望を満たせない
-        // (主ウインドウ側の役割の問題はAppState.actsAsRegularWindowで解いてある)。
-        let sourceAppState = actsAsPrimaryWindow
-            ? nil
-            : launchCoordinator.allOpenAppStates.first { $0.hostWindow === previousKeyWindow }
-        let windowGroupID = BookWindowGroup.id(inheritingFrom: sourceAppState)
-        let opensPrivately = (windowGroupID == "private")
-
-        // シークレットフォルダの本で、環境設定「常にシークレットウインドウで開く」が ON なら、ノーマルの窓を作らずにシークレットウインドウへ
-        // 回す(BookWindowOpener.openSecretBookPrivatelyIfNeeded)。Finder から本を渡されての起動でも、透明にしてある主ウインドウ
-        // (hideLaunchWindowWhenShown)は、回した先の窓が出た後の後始末(runExternalOpen)で閉じるので、ノーマルの窓は一度も見えない。
-        // 新しいシークレットウインドウは、回さなければノーマルの窓が出ていた位置に出す(主ウインドウの代わりなら前回終了時の位置 ――
-        // 起動時に透明のまま閉じる主ウインドウが出るはずだった所。ずらすと意味も無くずれたように見える。2026-10-03、利用者の指摘)。
-        if BookWindowOpener.openSecretBookPrivatelyIfNeeded(
-            request, opensPrivately: opensPrivately,
-            source: sourceAppState,
-            launchCoordinator: launchCoordinator, openWindow: openWindow,
-            // タブで開くつもりだった要求も、新しい窓としてずらした位置へ(タブの位置 = 元の窓に重なり、開いたように見えない)。
-            newWindowFrame: actsAsPrimaryWindow
-                ? Self.currentSavedMainWindowFrame
-                : previousKeyWindow.map { BookWindowOpener.placedFrame(basedOn: $0, asTab: false) }
-        ) {
-            return
-        }
-
-        // すでにこの本を(このウインドウ以外の別のウインドウ/タブで)開いている場合は、
-        // 同じ本をもう1つ開いてしまわないよう、新しいウインドウ/タブを作る代わりに
-        // そのウインドウ/タブをアクティブにするだけにする(タブの場合、makeKeyAndOrderFrontで
-        // そのタブ自体も自動的に最前面に選択される)。
-        //
-        // 探す相手は「これから作ろうとしているウインドウと**同じ性質**のもの」に限る。
-        // 記録の残るウインドウで開きたいのに、同じ本を開いているシークレットウインドウが
-        // 前面に出てきてしまっては、開いたつもりの記録がどこにも残らない(その逆も同じ)。
-        // 複数の画像を1冊にまとめる要求は、この判定の対象外にする(まとめた本は「同じ本」という
-        // 同一性を持たない。LaunchCoordinator.openAppState(forBookAt:isPrivate:)参照)。
-        if !request.bundlesMultipleImages, let url = request.primaryURL,
-           let existingAppState = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately),
-           let existingWindow = existingAppState.hostWindow {
-            // StackNest の参照ファイルを StackNest が書き直していたら(新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み直す
-            // (AppState.reloadIfStackNestReferenceChanged)。
-            existingAppState.reloadIfStackNestReferenceChanged(request)
-            existingWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        // 上限を超える要求は、この後どのウインドウが受け取っても`AppState.open(request:)`が
-        // 弾く。ここで渡しのためのセキュリティスコープまで開いてしまうと、拒否されるだけの
-        // 要求のためにURLの数だけ拡張を消費することになるため、そのときは開かない
-        // (BookOpenRequest.exceedsImageSelectionLimitのコメント参照)。
-        // ウインドウ自体は従来どおり開く ―― 開かずに黙って何も起きないより、開いた先で
-        // 「一度に開ける画像が多すぎる」というエラーが出るほうが、何が起きたのか分かる。
-        if !request.exceedsImageSelectionLimit {
-            FileSystem.beginAccess(request.urls).handOff()
-        }
-
-        // 画面に出る前に行き先を当てる(BookWindowOpener.expectNewWindow)。主ウインドウの代わりなら前回終了時のフレーム、
-        // それ以外は下の BookWindowOpener.place と同じ値。
-        let asTabIntoSource = asTab && previousKeyWindow != nil && !actsAsPrimaryWindow
-        BookWindowOpener.expectNewWindow(
-            frame: actsAsPrimaryWindow
-                ? Self.currentSavedMainWindowFrame
-                : previousKeyWindow.map { BookWindowOpener.placedFrame(basedOn: $0, asTab: asTab) },
-            basedOn: previousKeyWindow,
-            hidesUntilTabbed: asTabIntoSource
-        )
-        let existingWindowIDs = Set(NSApp.windows.map(ObjectIdentifier.init))
-        // 窓を作ると頼んだ時点の開く意図の番号を控える(BookWindowOpener.presentNewWindow と同じ。レビューの RC-2)。
-        AppState.noteWindowCreatingRequest(request)
-        openWindow(id: windowGroupID, value: WindowContentRequest.book(request))
-
-        Task { @MainActor in
-            guard let newWindow = await BookWindowOpener.newlyOpenedWindow(excluding: existingWindowIDs) else { return }
-
-            // actsAsPrimaryWindowがtrueの場合はカスケード配置を行わず、代わりに前回終了時の
-            // ウインドウ位置・サイズを復元する(詳細はこの関数のドキュメントコメント参照)。
-            //
-            // バグ修正(ユーザー報告): 当初はContentView.swiftのWindowAccessor
-            // (restoreMainWindowFrameIfNeeded)に復元を任せていたが、"book"ウインドウグループは
-            // `.windowResizability(.contentSize)`のため、WindowAccessorが発火する早い
-            // タイミングではまだSwiftUI自身のコンテンツサイズに基づく自動リサイズが済んでおらず、
-            // 後からそちらに上書きされてしまい、復元した位置・サイズが失われる不具合が実機で
-            // 確認された。ここ(SwiftUIによる自動リサイズが収まった後の、下のカスケード配置と
-            // 同じタイミング)で改めて復元することで、上書きされないようにする。
-            // UserDefaultsのキー文字列はContentView.swift(mainWindowFrameDefaultsKey/
-            // restoreMainWindowFrameIfNeeded)と同じものを直接指定している(ContentViewはstruct
-            // のインスタンスメソッドのため、AppDelegate側からは直接呼べない)。
-            guard !actsAsPrimaryWindow else {
-                if let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) {
-                    let rect = NSRectFromString(saved)
-                    if rect.width > 0, rect.height > 0 {
-                        newWindow.setFrame(rect, display: true)
-                    }
-                }
-                newWindow.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
-
-                // バグ修正(ユーザー報告): この「book」ウインドウは主ウインドウの役割を
-                // 引き継ぐが、"main" WindowGroupの通常の起動経路(ContentView.onAppear)を
-                // 経由しないため、launchCoordinator.primaryAppStateが自然にはこのウインドウを
-                // 指さない。これにより、(1)このウインドウを動かしても位置・サイズが記憶されない
-                // (ContentView.observeMainWindowFrameChangesはprimaryAppState === appStateの
-                // ときにしか登録されないため)、(2)続けて外部から本を開こうとしたときに
-                // 「再利用できる主ウインドウが無い」と誤判定され、このウインドウを再利用せず
-                // 毎回新しいウインドウを作ってしまう、という2つの不具合があった
-                // (frontmostContentAppStateによる再利用〈application(_:open:)参照〉は本を
-                // 表示していれば効くが、位置・サイズの記憶にはprimaryAppState自体の更新が必要)。
-                // このウインドウのAppStateを直接見つけ、ここで明示的にprimaryAppStateへ設定する。
-                if let matchedAppState = launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow === newWindow }) {
-                    launchCoordinator.primaryAppState = matchedAppState
-
-                    // バグ修正(ユーザー報告): この「book」ウインドウは主ウインドウの役割を
-                    // 引き継ぐが、"main" WindowGroupの通常の起動経路(ContentView.onAppear)を
-                    // 経由しないため、位置・サイズの記憶(ContentView.observeMainWindowFrameChanges
-                    // 相当)がこのウインドウには自然には効かない。加えて、このウインドウは
-                    // 「book」WindowGroup(`.windowResizability(.contentSize)`)に属するため、
-                    // このウインドウ内で別の本へ切り替える(=主ウインドウとして使い続けたまま
-                    // 外部から別の本を開く)たびに、SwiftUIが新しいコンテンツのサイズに合わせて
-                    // フレームを自動で調整し直すことがあり(ページ画像のデコード完了を待って
-                    // 複数回にわたって起こることもある)、これをユーザー操作と誤認してそのまま
-                    // 保存してしまうと、手動で調整した位置・サイズが本を切り替えるたびに失われる
-                    // (3冊目までの間で不定期に発生)。"main" WindowGroup
-                    // (`.windowResizability(.automatic)`)ではコンテンツに合わせた強制的な
-                    // 再調整が行われないためこの問題は起きない。
-                    //
-                    // 「今保存すべき位置・サイズ」をこのTask内だけで完結する状態
-                    // (desiredFrame/isSettling)として自前で管理する。本の切り替え中
-                    // (isSettling)は、SwiftUI側の自動調整による移動・リサイズをそのまま
-                    // 保存せず、代わりにdesiredFrameへ強制的に戻し続ける。切り替え中でない
-                    // ときの移動・リサイズだけを、正真正銘ユーザーによる操作とみなして
-                    // desiredFrameを更新・保存する。
-                    //
-                    // これらの状態は複数のエスケープするクロージャ(通知の購読とTask)から
-                    // 読み書きされるため、ローカルのvarではなくPrimaryWindowFrameKeeper
-                    // (参照型)へまとめて持たせる(理由はそちらの型コメント参照)。
-                    let keeper = PrimaryWindowFrameKeeper(desiredFrame: newWindow.frame)
-                    let saveFrame: @Sendable (Notification) -> Void = { notification in
-                        // queue: .mainで登録するため実行時には必ずMainActor上にいる。
-                        MainActor.assumeIsolated {
-                            guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
-                            keeper.desiredFrame = window.frame
-                            SavedSettings.app.set(
-                                NSStringFromRect(window.frame), forKey: "qooViewer.mainWindowFrame"
-                            )
-                        }
-                    }
-                    // バグ修正(ユーザー報告): 以下の購読とタスクは、以前はどちらも後始末を
-                    // 一切していなかった。
-                    // (1) didMove/didResizeの購読はトークンすら受け取っておらず、
-                    //     removeObserverされることが無かった。NotificationCenterのobject:に
-                    //     よるフィルタはポインタ一致で行われるため、解除し損ねた購読が残って
-                    //     いる間に、閉じたウインドウとたまたま同じメモリアドレスに新しい
-                    //     NSWindowが確保されると、その新しいウインドウの移動・リサイズが
-                    //     「主ウインドウのフレーム」として保存されてしまう
-                    //     (ViewerView.setUpWindowObserversの末尾、および
-                    //     ContentView.observeMainWindowFrameChangesと同じ原因)。
-                    // (2) 下の`for await`のループには終わらせる手段が無く、matchedAppState
-                    //     (AppState)とlaunchCoordinatorを強参照したまま永久に生き続けていた。
-                    //     ContentView側でウインドウが閉じるときにhostWindow/primaryAppStateを
-                    //     nilへ戻して「閉じたら即座に解放される」ようにした意図を、この
-                    //     タスクが打ち消してしまっていた。
-                    // ウインドウが閉じる(NSWindow.willCloseNotification)タイミングで、
-                    // 自分自身を含めて確実に後始末する。
-                    keeper.tokens.add(NotificationCenter.default.addObserver(
-                        forName: NSWindow.willCloseNotification, object: newWindow, queue: .main
-                    ) { _ in
-                        MainActor.assumeIsolated {
-                            keeper.tearDown()
-                        }
-                    })
-                    // バグ修正(ユーザー報告): すぐに登録すると、上のsetFrameによる復元がまだ
-                    // 完全には収まっておらず、SwiftUI側がこの直後にもう一度自動でフレームを
-                    // 調整し直すことがあり(このタイミングでもなお微妙にズレることが実機で
-                    // 確認された)、その調整による移動をユーザー操作と誤認して「復元した値」を
-                    // 「SwiftUIが調整し直した値」で即座に上書き保存してしまう不具合があった。
-                    // 少し待ってSwiftUI側の調整が収まってから登録する。
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 300_000_000)
-                        // この待ち時間の間にウインドウが閉じられていた場合、上の後始末は
-                        // 既に済んでしまっている。ここで登録すると解除される機会が二度と
-                        // 訪れないため、何もせずに終える。
-                        guard !keeper.isWindowClosed else { return }
-                        keeper.tokens.add(NotificationCenter.default.addObserver(
-                            forName: NSWindow.didMoveNotification, object: newWindow, queue: .main, using: saveFrame
-                        ))
-                        keeper.tokens.add(NotificationCenter.default.addObserver(
-                            forName: NSWindow.didResizeNotification, object: newWindow, queue: .main, using: saveFrame
-                        ))
-                    }
-                    // 本を切り替えるたびに、切り替わった時点のdesiredFrame(=直前まで表示されて
-                    // いた本での、ユーザーが最後に調整した値)を目標として、その後しばらくの間
-                    // 繰り返し再適用し続けることで、後から入るどんな自動調整にも最終的に勝つ
-                    // ようにする。
-                    keeper.settlingTask = Task { @MainActor in
-                        for await _ in matchedAppState.$currentBook.dropFirst().values {
-                            // 内側のTask.sleepは`try?`で待っているためキャンセルされても
-                            // そのまま進んでしまう。ウインドウが閉じられた後に保存まで
-                            // 走らないよう、ループの頭で明示的に確認する。
-                            guard !Task.isCancelled else { break }
-                            keeper.isSettling = true
-                            for _ in 0..<8 {
-                                try? await Task.sleep(nanoseconds: 250_000_000)
-                                guard !Task.isCancelled,
-                                      launchCoordinator.primaryAppState === matchedAppState,
-                                      let window = matchedAppState.hostWindow else { break }
-                                if window.frame != keeper.desiredFrame {
-                                    window.setFrame(keeper.desiredFrame, display: true)
-                                }
-                            }
-                            keeper.isSettling = false
-                            // 併せて、この保存を「今もこのウインドウが主ウインドウである」場合に
-                            // 限定する。以前はこの1行が上のガードの外にあったため、既に主ウインドウ
-                            // ではなくなったウインドウのフレームで上書きされることがあった。
-                            guard !Task.isCancelled,
-                                  launchCoordinator.primaryAppState === matchedAppState else { continue }
-                            SavedSettings.app.set(
-                                NSStringFromRect(keeper.desiredFrame), forKey: "qooViewer.mainWindowFrame"
-                            )
-                        }
-                    }
-                }
-                return
-            }
-
-            BookWindowOpener.place(newWindow, basedOn: previousKeyWindow, asTab: asTab)
-
-            // 透明を戻すのはタブへ入れる**前**(BookWindowOpener.revealIfHiddenUntilTabbed のコメント)。
-            BookWindowOpener.revealIfHiddenUntilTabbed(newWindow)
-            if asTab, let previousKeyWindow {
-                previousKeyWindow.addTabbedWindow(newWindow, ordered: .above)
-            }
-            newWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    /// 「編集」(Edit)メニュー内のレイアウトグループの、1ページ分の項目群(設計コンセプト3.2節)。
-    /// ViewerView.layoutStateMenuItems(forPageIndex:)と同じ構成だが、こちらは
-    /// ViewerViewModelへ直接アクセスできないため、focusedAppState経由のクロージャを呼ぶ。
-    /// 「レイアウト情報を削除する」は、hasOverride(menuCheckmarkState由来の現在値)が
-    /// trueの場合のみ表示する。
-    @ViewBuilder
-    private func layoutMenuItems(target: LayoutMenuTarget, hasOverride: Bool) -> some View {
-        Button("Set as Single Page") {
-            focusedAppState?.performLayoutStateChange?(target, .single)
-        }
-        Button("Set as Spread Right Page") {
-            focusedAppState?.performLayoutStateChange?(target, .spreadRight)
-        }
-        Button("Set as Spread Left Page") {
-            focusedAppState?.performLayoutStateChange?(target, .spreadLeft)
-        }
-        Button("Set as Excluded (Hidden)") {
-            focusedAppState?.performLayoutStateChange?(target, .excluded)
-        }
-        if hasOverride {
-            Divider()
-            Button("Delete Layout Info") {
-                focusedAppState?.performLayoutClear?(target)
-            }
-        }
-    }
-
-    /// 「画像を回転」の 1 ページ分の項目(右クリックメニューの ViewerView.rotationMenuItems(forPageIndex:) と並び・文言を揃える)。
-    /// 「元の向きに戻す」は記録のあるページでだけ押せる(項目の数は変えない)。
-    @ViewBuilder
-    private func rotationMenuItems(target: LayoutMenuTarget, hasOverride: Bool) -> some View {
-        Button("Rotate Right 90°") {
-            focusedAppState?.performPageRotation?(target, .rotateRight)
-        }
-        Button("Rotate Left 90°") {
-            focusedAppState?.performPageRotation?(target, .rotateLeft)
-        }
-        Button("Rotate 180°") {
-            focusedAppState?.performPageRotation?(target, .rotate180)
-        }
-        Divider()
-        Button("Reset to Original Orientation") {
-            focusedAppState?.performPageRotation?(target, .reset)
-        }
-        .disabled(!hasOverride)
-    }
 }
 
 /// Finderで「このアプリケーションで開く」を選んだときや、対応拡張子のファイルを
@@ -2670,18 +882,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var records: Records?
     /// Finderから(ダブルクリックや「このアプリケーションで開く」で)別の本を開こうとしたときの
     /// 環境設定「本を開く」の「Finderから」が「新しいタブ/ウインドウで開く」の場合に使う、実際に
-    /// ウインドウ/タブを開くためのクロージャ(QooViewerApp.openInNewWindow(_:asTab:tabTarget:
-    /// actsAsPrimaryWindow:)への橋渡し。AppDelegate自身はSwiftUIのopenWindow環境値を持てない
-    /// ため)。第1引数は開く対象(URL1つとは限らない。BookOpenRequest参照)、第2引数はasTab
-    /// (trueなら新しいタブ、falseなら新しいウインドウ)、第3引数は
-    /// タブとして追加する先を明示的に指定する場合のウインドウ(通常はprimaryAppState.hostWindow。
-    /// nilならNSApp.keyWindowが使われる)、第4引数はactsAsPrimaryWindow(このウインドウが
-    /// 主ウインドウの役割を引き継ぐ場合はtrue。openInNewWindowのコメント参照)。
-    var openInNewWindowOrTab: ((BookOpenRequest, Bool, NSWindow?, Bool) -> Void)?
+    /// ウインドウ/タブを開くためのクロージャ(`BookWindowOpener.open` への橋渡し。AppDelegate自身はSwiftUIのopenWindow環境値を
+    /// 持てないため)。第1引数は開く対象(URL1つとは限らない。BookOpenRequest参照)、第2引数は新しいタブかウインドウか、第3引数は
+    /// 派生元のウインドウ(タブの追加先・大きさの基準。nilなら手前の本のウインドウ)、第4引数はこのウインドウが主ウインドウの役割を
+    /// 引き継ぐか(`BookWindowOpener.open` の `actsAsPrimaryWindow`)。
+    var openInNewWindowOrTab: ((BookOpenRequest, BookOpenDestination, AppState?, Bool) -> Void)?
 
     /// Dockアイコンの右クリックメニュー(ユーザー要望)から、新しいウインドウを開くための
     /// 橋渡し。引数はシークレットかどうか。AppDelegate自身はSwiftUIのopenWindow環境値を
-    /// 持てないため、openInNewWindowOrTabと同じくQooViewerApp側の実装
+    /// 持てないため、openInNewWindowOrTabと同じくQooViewerApp側の手
     /// (openNewWindow(isPrivate:))を受け取る。
     var openNewWindowFromDock: ((Bool) -> Void)?
 
@@ -2702,8 +911,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // (どちらが記録の残るウインドウなのかが名前だけで分かるようにするため。
         //  Fileメニュー側の「新規ノーマルウインドウ」のコメント参照)。
         let items: [(title: String, isPrivate: Bool)] = [
-            (String(localized: "New Normal Window", language: locale), false),
-            (String(localized: "New Private Window", language: locale), true),
+            (locale.text("New Normal Window"), false),
+            (locale.text("New Private Window"), true),
         ]
         for entry in items {
             let item = NSMenuItem(
@@ -2790,7 +999,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 「ファイル」メニューかどうかは、タイトル(ローカライズで変わる)ではなく、このアプリが
     /// 必ず置いている項目の有無で判定する。**下の定数はファイルメニューの実際の項目と必ず一致させること**
     /// (2026-09-27 に日本語を「CBZとして書き出す…」へ改めた。監査 19)。
-    private var fileMenuTrackingObserver: NSObjectProtocol?
+    private var fileMenuTrackingObserver: AnyCancellable?
     private static let fileMenuOwnItemTitles: Set<String> = ["Export as CBZ…", "CBZとして書き出す…"]
 
     @MainActor
@@ -2836,11 +1045,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // コードの中で参照している」という警告(Swift 6言語モードではエラーになる)が出る。
         // 外側のクロージャに入った直後にguard let selfで弱参照を1回だけ強参照(let、値が
         // 変わらないことが保証される)に変換し、その強参照だけを内側のTaskへ渡すようにする。
-        fileMenuTrackingObserver = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        fileMenuTrackingObserver = NotificationCenter.default.onMain(NSMenu.didBeginTrackingNotification) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
                 self.collapseFileMenuSeparators()
@@ -2916,8 +1121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // SwiftUI が開く "main" のウインドウの既定の位置・大きさ(`.defaultSize`/`.defaultPosition`)は起動時に 1 度だけ読んだ値なので、
         // この起動の間にウインドウを動かしていると、その古い位置に出てから ContentView の復元で今の保存値へ飛んでいた
         // (2026-09-27、表示の切り替えの監査の 16)。新しいウインドウと同じく、画面に出たその場で今の保存値を当てる
-        // (BookWindowOpener.expectNewWindow。"main" に`.defaultWindowPlacement`は無いが、キーウインドウの知らせの場で当てる)。
-        BookWindowOpener.expectNewWindow(frame: QooViewerApp.currentSavedMainWindowFrame, hidesUntilTabbed: false)
+        // (BookWindowOpener.expectNewWindow。キーウインドウの知らせの場で当てる)。
+        BookWindowOpener.expectNewWindow(frame: BookWindowOpener.savedMainWindowFrame, hidesUntilTabbed: false)
         return true
     }
 
@@ -2936,14 +1141,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // まとめ直したものを同じウインドウで開き直す(環境設定「Finder から開いたとき」で新しいタブ・ウインドウにしない ――
         // 利用者にとっては 1 回の操作なので)。
         let now = Date()
-        let merging = externalOpenGroup.map { now.timeIntervalSince($0.startedAt) < Self.externalOpenMergeWindow } ?? false
-        let group = ExternalOpenGroup(
-            urls: (merging ? externalOpenGroup?.urls ?? [] : []) + urls,
-            startedAt: merging ? externalOpenGroup?.startedAt ?? now : now,
-            openedIn: merging ? externalOpenGroup?.openedIn : nil,
-            openedInNewWindowBookURL: merging ? externalOpenGroup?.openedInNewWindowBookURL : nil,
-            routedPrivatelyPaths: merging ? externalOpenGroup?.routedPrivatelyPaths ?? [] : []
-        )
+        var group = externalOpenGroup ?? ExternalOpenGroup(startedAt: now)
+        if now.timeIntervalSince(group.startedAt) >= Self.externalOpenMergeWindow { group = ExternalOpenGroup(startedAt: now) }
+        group.urls += urls
         externalOpenGroup = group
         externalOpenTask?.cancel()
         let order = preferences?.siblingBookOrder ?? .byName
@@ -2952,7 +1152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let waitsForMoreBatches = isLaunchingToOpenDocuments
         // 下調べを待つ間に、開く先になる窓で利用者が別の本を頼んだら、その窓では開かない(開く意図。2026-10-04 のレビューの
         // R6-1 ―― 後から頼んだ方が勝つ)。開く先は下調べの後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する。
-        let intent = AppState.beginOpenIntentForAnyWindow()
+        let intent = BookOpening.beginOpenIntentForAnyWindow()
         externalOpenTask = Task { @MainActor [weak self] in
             // 本を渡されて起動したときは、残りの回(約 50ms 後)が届くのを待ってから始める。1 回目だけで新しい本のウインドウを
             // 作ってしまうと、2 回目がもう 1 枚のウインドウを作る(起動済みなら、2 回目は 1 回目のウインドウで開き直すので待たない)。
@@ -2980,9 +1180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.isLaunchingToOpenDocuments = false
                 self.revealLaunchWindow()
                 let message = candidates.count == 1
-                    ? String(format: String(localized: "“%@” can’t be opened as a book.", language: locale),
-                             candidates[0].lastPathComponent)
-                    : String(localized: "None of the items can be opened as a book.", language: locale)
+                    ? locale.text("“%@” can’t be opened as a book.", candidates[0].lastPathComponent)
+                    : locale.text("None of the items can be opened as a book.")
                 self.noticeTarget?.postViewerNotice(message)
                 return
             }
@@ -2998,41 +1197,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 request = secretSplit.other
                 takesFreshIntent = true
             }
-            // 残りを開く。シークレットの本を回したときは、回した側の「開く」が今ある窓の意図を進める(AppState.open の noteOpenRequest。
-            // 回すのは privateRedirect の手前)ので、残りの意図は**回し終えた後に**取る ―― 回すのも残りもメニューの番人
-            // (MenuBarMenuGate)を通して、届いた順に走らせる。
-            let openRest: (@escaping @MainActor (AppState.OpenIntent) -> Void) -> Void = { body in
-                guard takesFreshIntent else { return body(intent) }
-                MenuBarMenuGate.shared.run("AppDelegate.open-rest-\(UUID().uuidString)") {
-                    body(AppState.beginOpenIntentForAnyWindow())
-                }
-            }
             // 先の回をもう開いたウインドウがあれば、そこで開き直す(上のコメント)。
-            if let target = self.externalOpenGroup?.openedIn, target.hostWindow != nil {
-                let rest = request
-                openRest { target.open(request: rest, intent: $0) }
-                if prepared.skipped > 0 { target.postViewerNotice(AppState.skippedNotice(prepared.skipped, locale: locale)) }
-                return
-            }
+            var target = self.externalOpenGroup?.openedIn
+            if target?.hostWindow == nil { target = nil }
             // 先の回が新しいタブ・ウインドウで開いた(環境設定「Finder から開いたとき」)なら、そのウインドウは開いた時点では
             // 手元に無い(SwiftUI が後から作る)。その本を読み込んだウインドウを少し待って探し、そこで開き直す(2026-09-27 の監査。
             // 以前はもう 1 枚タブ・ウインドウを開いて先の本が 2 つになるか、先の本と同じ本なら後の回の本が並びから落ちていた)。
-            if let firstBookURL = self.externalOpenGroup?.openedInNewWindowBookURL {
-                let isPrivate = AppPreferences.isPrivateModeDefault
-                for _ in 0..<30 {
-                    if let target = self.launchCoordinator?.openAppState(forBookAt: firstBookURL, isPrivate: isPrivate),
-                       target.hostWindow != nil {
-                        let rest = request
-                        openRest { target.open(request: rest, intent: $0) }
-                        if prepared.skipped > 0 { target.postViewerNotice(AppState.skippedNotice(prepared.skipped, locale: locale)) }
-                        return
+            if target == nil, let firstBookURL = self.externalOpenGroup?.openedInNewWindowBookURL {
+                target = await self.waitForWindow(showing: firstBookURL, isPrivate: AppPreferences.isPrivateModeDefault)
+                guard !Task.isCancelled else { return }
+            }
+            if let target {
+                if takesFreshIntent {
+                    // 残りを開く。シークレットの本を回したときは、回した側の「開く」が今ある窓の意図を進める(BookOpening.open の
+                    // noteOpenRequest。回すのは privateRedirect の手前)ので、残りの意図は**回し終えた後に**取る ―― 回すのも残りも
+                    // メニューの番人(MenuBarMenuGate)を通して、届いた順に走らせる。
+                    let rest = request
+                    MenuBarMenuGate.shared.run("AppDelegate.open-rest-\(UUID().uuidString)") {
+                        target.opening.open(request: rest, intent: BookOpening.beginOpenIntentForAnyWindow())
                     }
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled else { return }
+                } else {
+                    target.opening.open(request: request, intent: intent)
                 }
+                if prepared.skipped > 0 { target.postViewerNotice(BookOpening.skippedNotice(prepared.skipped, locale: locale)) }
+                return
             }
             self.runExternalOpen(request, skipped: prepared.skipped, locale: locale, intent: takesFreshIntent ? nil : intent)
         }
+    }
+
+    /// その本を読み込んだウインドウ。SwiftUI が後から作るので、長くて 3 秒待って探す(取り消されたら・出てこなければ nil)。
+    private func waitForWindow(showing book: URL, isPrivate: Bool) async -> AppState? {
+        for _ in 0..<30 {
+            if let found = launchCoordinator?.openAppState(forBookAt: book, isPrivate: isPrivate), found.hostWindow != nil { return found }
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return nil }
+        }
+        return nil
     }
 
     /// `application(_:open:)` で 1 つにまとめる間隔(秒)。最初の回からこの間に届いた回をまとめる(上のコメントの実測: 起動済みで約 320ms)。
@@ -3040,8 +1241,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// まとめている最中の外部からの「開く」。
     private struct ExternalOpenGroup {
-        var urls: [URL]
-        var startedAt: Date
+        var urls: [URL] = []
+        let startedAt: Date
         /// 先の回を開いたウインドウ(まとめ直したものはここで開き直す)。
         weak var openedIn: AppState?
         /// 先の回を新しいタブ・ウインドウで開いたときの、その本(`openedIn` は取れない。まとめ直したものは、この本を読み込んだ
@@ -3092,18 +1293,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let request = BookOpenRequest(url)
         let isPrivate = AppPreferences.isPrivateModeDefault
         Task { @MainActor [weak self] in
-            var parent: NSWindow?
-            for _ in 0..<30 {
-                guard let self else { return }
-                if let window = self.launchCoordinator?.openAppState(forBookAt: previousURL, isPrivate: isPrivate)?.hostWindow {
-                    parent = window
-                    break
-                }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            let fallback = self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)?.hostWindow
+            let found = await self?.waitForWindow(showing: previousURL, isPrivate: isPrivate)
+            let parent = found ?? self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)
             MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") { [weak self] in
-                self?.openInNewWindowOrTab?(request, true, parent ?? fallback, false)
+                self?.openInNewWindowOrTab?(request, .newTab, parent, false)
             }
         }
     }
@@ -3149,20 +1342,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let tokens = NotificationObserverTokens()
         launchWindowObserverTokens = tokens
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
-            tokens.add(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                MainActor.assumeIsolated {
-                    // 起動時の警告(復旧の知らせなど)のアラート・パネルは主ウインドウではない。それを透明にすると、見えないモーダルの
-                    // アラートでアプリが止まって見えた(2026-10-25 のハング・クラッシュの監査 A4-2)。主ウインドウになりうる窓だけを見る。
-                    guard let self, let window = notification.object as? NSWindow,
-                          BookWindowOpener.isContentWindowCandidate(window) else { return }
-                    tokens.removeAll()
-                    self.launchWindowObserverTokens = nil
-                    guard self.isLaunchingToOpenDocuments else { return }
-                    window.alphaValue = 0
-                    self.hiddenLaunchWindow = window
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                        MainActor.assumeIsolated { self?.revealLaunchWindow() }
-                    }
+            tokens.add(NotificationCenter.default.onMain(name) { [weak self] notification in
+                // 起動時の警告(復旧の知らせなど)のアラート・パネルは主ウインドウではない。それを透明にすると、見えないモーダルの
+                // アラートでアプリが止まって見えた(2026-10-25 のハング・クラッシュの監査 A4-2)。主ウインドウになりうる窓だけを見る。
+                guard let self, let window = notification.object as? NSWindow,
+                      BookWindowOpener.isContentWindowCandidate(window) else { return }
+                tokens.removeAll()
+                self.launchWindowObserverTokens = nil
+                guard self.isLaunchingToOpenDocuments else { return }
+                window.alphaValue = 0
+                self.hiddenLaunchWindow = window
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                    MainActor.assumeIsolated { self?.revealLaunchWindow() }
                 }
             })
         }
@@ -3182,7 +1373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `application(_:open:)` の続き(下調べを終えてから)。
     /// - Parameter intent: 頼まれた時点の開く意図。nil なら、番人を通って走る時点で取る(シークレットの本を先に回した残り。
     ///   `application(_:open:)` の openRest のコメント)。
-    private func runExternalOpen(_ request: BookOpenRequest, skipped: Int, locale: Locale, intent: AppState.OpenIntent?) {
+    private func runExternalOpen(_ request: BookOpenRequest, skipped: Int, locale: Locale, intent: BookOpening.Intent?) {
         // メニューバーのメニューが開いている間に外部(AppleScript・openコマンド等)から本を
         // 渡された場合は、メニューが閉じるまで保留する。ウインドウの再利用でも新規作成でも、
         // ウインドウタイトルの変更・ウインドウの生成・FocusedValueの変化を伴い、開いている
@@ -3197,7 +1388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 開く前に決める(開く窓は「シークレットモードで起動」の性質で選ばれる。performExternalOpen)。
             let routedPrivately = BookWindowOpener.shouldOpenSecretBookPrivately(
                 request, opensPrivately: AppPreferences.isPrivateModeDefault)
-            let target = self.performExternalOpen(request: request, intent: intent ?? AppState.beginOpenIntentForAnyWindow())
+            let target = self.performExternalOpen(request: request, intent: intent ?? BookOpening.beginOpenIntentForAnyWindow())
             if routedPrivately {
                 // シークレットウインドウへ回した。まとめ直しの回はこの本を除いて、ふつうに開く(O-9。ExternalOpenGroup のコメント)。
                 // 並びの本も控える(R6-3。回した先の窓がたどる)。
@@ -3207,7 +1398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.externalOpenGroup?.openedIn = target
                 if target == nil, request.urls.count == 1 { self.externalOpenGroup?.openedInNewWindowBookURL = request.urls[0] }
             }
-            if skipped > 0 { target?.postViewerNotice(AppState.skippedNotice(skipped, locale: locale)) }
+            if skipped > 0 { target?.postViewerNotice(BookOpening.skippedNotice(skipped, locale: locale)) }
         }
     }
 
@@ -3216,8 +1407,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// - Returns: 本を開いたウインドウ(新しいウインドウ・タブを作ったときは nil)。
     @discardableResult
     /// - Parameter intent: 頼まれた時点の開く意図(`application(_:open:)`)。今ある窓で開くとき、その窓でその後に別の本が頼まれて
-    ///   いれば開かない(`AppState.open(request:intent:)`)。新しい窓・タブで開くときは使わない(競う相手が居ない)。
-    private func performExternalOpen(request: BookOpenRequest, intent: AppState.OpenIntent) -> AppState? {
+    ///   いれば開かない(`BookOpening.open(request:intent:)`)。新しい窓・タブで開くときは使わない(競う相手が居ない)。
+    private func performExternalOpen(request: BookOpenRequest, intent: BookOpening.Intent) -> AppState? {
         // バグ修正(ユーザー報告): primaryAppStateそのものの有無だけでなく、
         // その`hostWindow`が今も実際に存在するかも確認する。SwiftUIのWindowGroup(id:)の
         // 標準の状態復元は、ウインドウを閉じてもその中身(@StateObjectのappState)をすぐには
@@ -3260,9 +1451,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // 再利用できる既存のmainウインドウが無い状態。「新しいウインドウ/タブで開く」と同じ経路
-        // (openInNewWindowOrTab、実体はopenInNewWindow)で、自前で新しい「book」ウインドウを
+        // (openInNewWindowOrTab、実体はBookWindowOpener.open)で、自前で新しい「book」ウインドウを
         // 開く。このウインドウは主ウインドウの役割を引き継ぐため、actsAsPrimaryWindow: trueを
-        // 渡す(openInNewWindowのドキュメントコメント参照。前回終了時の位置・サイズが
+        // 渡す(BookWindowOpener.openのドキュメントコメント参照。前回終了時の位置・サイズが
         // 正しく復元されるようにするため)。
         //
         // バグ修正(ユーザー報告): 以前はここで、AppKit/SwiftUIが外部アプリからの「開く」呼び出し
@@ -3278,13 +1469,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 「book」ウインドウを開く方が安全なため、この設計は採用していない。
         //
         // なお、この時点でのprimaryAppState(nilの可能性もある)を、この直後に開くbookウインドウ
-        // 自身と取り違えないよう先に捕まえておく。openInNewWindow(actsAsPrimaryWindow: true)
+        // 自身と取り違えないよう先に捕まえておく。BookWindowOpener.open(actsAsPrimaryWindow: true)
         // 側で、開いたbookウインドウ自身をlaunchCoordinator.primaryAppStateへ設定し直す処理が
-        // 走るため(位置・サイズの記憶を有効にするため。openInNewWindow参照)、下の後始末を
+        // 走るため(位置・サイズの記憶を有効にするため。adoptAsPrimaryWindow参照)、下の後始末を
         // 呼び出し後のprimaryAppStateから判定してしまうと、常にそのbookウインドウ自身を「空の
         // 余分なウインドウ」と誤認してしまう。
         let suspectBeforeOpen = launchCoordinator?.primaryAppState
-        openInNewWindowOrTab?(request, false, nil, true)
+        openInNewWindowOrTab?(request, .newWindow, nil, true)
 
         // AppKit/SwiftUIが既定動作として空のmainウインドウを自動生成する挙動は、各Sceneに
         // `.handlesExternalEvents(matching: [])`を付けたことで実機では起こらなくなった
@@ -3301,8 +1492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 以前は「空のまま残っている主ウインドウ」なら何でも閉じたので、使い回せなかった理由が「シークレットモードで起動」の
         // 設定を後から切り替えたこと(主ウインドウの性質と合わない)だったときに、利用者がホームとして使っていたウインドウまで
         // 閉じていた。
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+        Task.after(.milliseconds(1200)) { [weak self] in
             guard let suspect = suspectBeforeOpen,
                   suspect.currentBook == nil,
                   let suspectWindow = suspect.hostWindow,
@@ -3317,7 +1507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// application(_:open:)から、実際に存在が確認できているprimaryAppStateへURLを開く処理。
     /// - Returns: 本を開いたウインドウ(新しいタブ・ウインドウを作ったときは nil)。
     private func openInPrimaryWindow(
-        _ request: BookOpenRequest, primaryAppState: AppState, intent: AppState.OpenIntent
+        _ request: BookOpenRequest, primaryAppState: AppState, intent: BookOpening.Intent
     ) -> AppState? {
         // ウインドウがDockに最小化された状態のままFinderから本を開くと、以前はウインドウの
         // 中身(表示中の本)だけが差し替わり、ウインドウ自体はDockに最小化されたまま
@@ -3331,25 +1521,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hostWindow.deminiaturize(nil)
         }
 
-        // まだ本を表示していない(Welcome画面)場合は、環境設定に関わらず常にそのウインドウで
-        // そのまま開く。既に本を表示している場合だけ、環境設定「本を開く」の「Finderから」に従う。
-        guard primaryAppState.currentBook != nil else {
-            primaryAppState.open(request: request, intent: intent)
-            return primaryAppState
+        // タブの追加先は、その時点でのNSApp.keyWindow(Finderから開いた直後は、まだ本来のウインドウがキーウインドウになっていない
+        // ことがあり、不確実)ではなく、「本を開いていると確認したAppStateそのもの」のウインドウ。
+        let openedHere = BookWindowOpener.openFollowing(
+            preferences?.finderOpenBehavior ?? .replaceCurrentBook, request, in: primaryAppState, intent: intent
+        ) { destination in
+            openInNewWindowOrTab?(request, destination, primaryAppState, false)
         }
-        switch preferences?.finderOpenBehavior ?? .replaceCurrentBook {
-        case .replaceCurrentBook:
-            primaryAppState.open(request: request, intent: intent)
-            return primaryAppState
-        case .newTab:
-            // タブの追加先は、その時点でのNSApp.keyWindow(Finderから開いた直後は、まだ
-            // 本来のウインドウがキーウインドウになっていないことがあり、不確実)ではなく、
-            // 「本を開いていると確認したAppStateそのもの」が持つウインドウを明示的に渡す。
-            openInNewWindowOrTab?(request, true, primaryAppState.hostWindow, false)
-        case .newWindow:
-            openInNewWindowOrTab?(request, false, primaryAppState.hostWindow, false)
-        }
-        return nil
+        return openedHere ? primaryAppState : nil
     }
 
     /// 環境設定の「すべてのウインドウを閉じたときにqooViewerを終了する」がONのときだけ、
@@ -3376,16 +1555,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if isAskingToQuit { return .terminateCancel }
         guard RunningWorkRegistry.shared.hasRunningWork else { return terminateAfterFlushingStackNestProgress() }
         let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(localized: "Quit while work is in progress?", language: locale)
-        alert.informativeText = String(localized: "Copying or exporting stops partway.", language: locale)
         // 途中で止める操作の作法: 右に赤い「終了」(既定なし)、左の「キャンセル」が Esc(docs/09)。
-        let quitButton = alert.addButton(withTitle: String(localized: "Quit", language: locale))
-        quitButton.hasDestructiveAction = true
-        quitButton.keyEquivalent = ""
-        let cancelButton = alert.addButton(withTitle: String(localized: "Cancel", language: locale))
-        cancelButton.keyEquivalent = "\u{1b}"
+        let alert = NSAlert(
+            locale.text("Quit while work is in progress?"), locale.text("Copying or exporting stops partway."),
+            .destructive(locale.text("Quit")), .escape(locale.text("Cancel")))
         isAskingToQuit = true
         defer { isAskingToQuit = false }
         guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
@@ -3574,7 +1747,7 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
         // 本が開いている場合は、ウインドウを閉じる前に読書状態(最後に表示していたページなど)
         // を保存しておく(closeBook()の副作用)。ウインドウ自体は常に閉じる(true)。
         if let appState, appState.currentBook != nil {
-            appState.closeBook()
+            appState.opening.closeBook()
         }
         return originalDelegate?.windowShouldClose?(sender) ?? true
     }
@@ -3656,7 +1829,7 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
             // docs/13-history-and-known-limitations.md)ので、アクセスが開いたままになっていた。
             if let closingAppState = (windowToClose.delegate as? BookClosingWindowDelegate)?.appState,
                closingAppState.currentBook != nil {
-                closingAppState.closeBook()
+                closingAppState.opening.closeBook()
             }
             windowToClose.close()
         }
@@ -3705,11 +1878,8 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
         }
 
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = String(localized: "Close this window and all of its tabs?", language: locale)
-        alert.addButton(withTitle: String(localized: "Close Window", language: locale))
-        alert.addButton(withTitle: String(localized: "Cancel", language: locale))
+        let alert = NSAlert(
+            locale.text("Close this window and all of its tabs?"), "", .plain(locale.text("Close Window")), .plain(locale.text("Cancel")))
         WindowSheet.begin(alert, for: window) { response in
             if response == .alertFirstButtonReturn { close() }
         }
@@ -3727,46 +1897,5 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
             return nil
         }
         return originalDelegate
-    }
-}
-
-/// 「主ウインドウの役割を引き継いだbookウインドウ」1枚ぶんの、位置・サイズ記憶のための状態。
-/// AppDelegate.openInNewWindow(actsAsPrimaryWindow: true)の経路でのみ使う。
-///
-/// これらは本来ローカル変数で足りる内容だが、複数のエスケープするクロージャ
-/// (移動・リサイズ・クローズの購読と、フレームを再適用し続けるTask)が同じ状態を読み書きする。
-/// ローカルのvarのままだとSwift 6の並行性チェックが
-/// 「'x' mutated after capture by sendable closure」として警告するため、参照型へまとめてある
-/// (詳細はNotificationObserverTokensの型コメント参照)。
-///
-/// @MainActor: 購読はすべて`queue: .main`、Taskも`@MainActor`で走る。@MainActorにしておけば
-/// このクラス自体が暗黙にSendableになり、`@Sendable`なクロージャから安全にキャプチャできる。
-@MainActor
-private final class PrimaryWindowFrameKeeper {
-    /// 「今保存すべき位置・サイズ」。ユーザーが最後に自分で調整した値。
-    var desiredFrame: NSRect
-    /// 本の切り替えに伴うSwiftUI側の自動調整が収まるのを待っている最中かどうか。
-    /// この間の移動・リサイズはユーザー操作とみなさず、保存もしない。
-    var isSettling = false
-    /// ウインドウが既に閉じられたかどうか(遅延して登録される購読が、閉じた後に登録されて
-    /// しまわないようにするための確認用)。
-    private(set) var isWindowClosed = false
-    /// 切り替え後にdesiredFrameを繰り返し再適用するタスク。
-    var settlingTask: Task<Void, Never>?
-    /// 移動・リサイズ・クローズの購読トークン。
-    let tokens = NotificationObserverTokens()
-
-    init(desiredFrame: NSRect) {
-        self.desiredFrame = desiredFrame
-    }
-
-    /// ウインドウが閉じたときの後始末。購読を自分自身も含めてすべて解除し、タスクを畳む。
-    /// settlingTaskをnilに戻すのは、そのタスクのクロージャがこのインスタンスを強参照して
-    /// いるため(nilにしないと参照が循環したまま残る)。
-    func tearDown() {
-        isWindowClosed = true
-        tokens.removeAll()
-        settlingTask?.cancel()
-        settlingTask = nil
     }
 }

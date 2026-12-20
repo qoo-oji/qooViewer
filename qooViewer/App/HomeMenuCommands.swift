@@ -55,7 +55,7 @@ enum HomeMenuKeyRouting {
 /// メニューバーのサブメニュー。**淡色のときは押せない `Button` で描く**(2026-10-04 の監査 X-1)。
 ///
 /// メニューバーの `Menu` に `.disabled` を付けても、中の項目が淡色になるだけで親の項目は押せる見た目のまま残る(2026-10-03・10-04 の実機。
-/// `.contextMenu` の中と同じ ―― FileBrowserDisabledSubmenu)。淡色のときに中身を作らない項目(「コレクションに登録」「このアプリケーションで
+/// `.contextMenu` の中と同じ ―― DisabledSubmenu)。淡色のときに中身を作らない項目(「コレクションに登録」「このアプリケーションで
 /// 開く」)では、押せる見た目の親を開くと空のサブメニューが出た。中の項目に `.disabled` を足しても親の見た目は変わらないので、親ごと
 /// 描き分ける。押せない `Button` には矢印が出ないが、項目の数は変わらない(MenuBarMenuGate)。
 ///
@@ -63,13 +63,13 @@ enum HomeMenuKeyRouting {
 /// 閉包の暗黙の強い捕まえと食い違う(Swift 6.4 の #ImplicitStrongCapture)うえ、閉じたウインドウを次の作り直しまで抱える。
 struct MenuBarSubmenu<Content: View>: View {
     private let label: Text
-    private let disabledLabel: FileBrowserDisabledSubmenu
+    private let disabledLabel: DisabledSubmenu
     let isEnabled: Bool
     private let content: Content
 
     init(_ titleKey: LocalizedStringKey, isEnabled: Bool, @ViewBuilder content: () -> Content) {
         label = Text(titleKey)
-        disabledLabel = FileBrowserDisabledSubmenu(titleKey)
+        disabledLabel = DisabledSubmenu(titleKey)
         self.isEnabled = isEnabled
         self.content = content()
     }
@@ -114,47 +114,30 @@ struct HomeMenuItems: View {
     let openAutoRenameSettings: @MainActor () -> Void
 
     /// モードの切り替え(左ペインの最上部のボタンと同じ)。切り替える相手が居る機能だけ(出せるモードが 2 つ以上のとき)。
-    private var showsFileBrowserToggle: Bool {
-        isFileBrowserFeatureEnabled && (isLibraryFeatureEnabled || isSmartLibraryFeatureEnabled)
-    }
-    private var showsSmartLibraryToggle: Bool {
-        isSmartLibraryFeatureEnabled && (isLibraryFeatureEnabled || isFileBrowserFeatureEnabled)
+    private var showsModeToggles: Bool {
+        [isLibraryFeatureEnabled, isFileBrowserFeatureEnabled, isSmartLibraryFeatureEnabled].count { $0 } > 1
     }
 
-    private var showsCollectionsToggle: Bool {
-        isLibraryFeatureEnabled && (isFileBrowserFeatureEnabled || isSmartLibraryFeatureEnabled)
+    private func modeToggle(_ title: LocalizedStringKey, _ mode: WelcomeMode) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { [home] in home.isShown && home.mode == mode },
+            set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(mode) }
+        ))
+        .disabled(!home.isShown)
     }
 
     var body: some View {
-        if showsFileBrowserToggle {
-            Toggle("File Browser", isOn: Binding(
-                get: { [home] in home.isShown && home.mode == .browser },
-                set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.browser) }
-            ))
-            .disabled(!home.isShown)
-        }
-        // スマートライブラリ(左ペインの最上部のボタンと同じ。2026-09-21)。
-        if showsSmartLibraryToggle {
-            Toggle("Smart Library", isOn: Binding(
-                get: { [home] in home.isShown && home.mode == .smart },
-                set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.smart) }
-            ))
-            .disabled(!home.isShown)
-        }
-        // コレクション(左ペインの最上部のボタンと同じ。2026-12-05 ―― それまではライブラリのチップが入口を兼ねていた)。
-        if showsCollectionsToggle {
-            Toggle("Collections", isOn: Binding(
-                get: { [home] in home.isShown && home.mode == .shelf },
-                set: { [weak appState] _ in appState?.welcomeLibrary?.selectMode(.shelf) }
-            ))
-            .disabled(!home.isShown)
+        if showsModeToggles {
+            if isFileBrowserFeatureEnabled { modeToggle("File Browser", .browser) }
+            if isSmartLibraryFeatureEnabled { modeToggle("Smart Library", .smart) }
+            if isLibraryFeatureEnabled { modeToggle("Collections", .shelf) }
         }
         if isLibraryFeatureEnabled {
             libraryItems
         }
         // 「自動リネームの設定…」の前の区切り。ライブラリが OFF でも、切り替えの項目が上にあれば区切る
         // (2026-09-22 の組み合わせの監査: ライブラリ OFF・ファイルブラウザ ON・スマートライブラリ ON で、切り替えの直下に続いていた)。
-        if isFileBrowserFeatureEnabled, isLibraryFeatureEnabled || showsFileBrowserToggle || showsSmartLibraryToggle {
+        if isFileBrowserFeatureEnabled, showsModeToggles {
             Divider()
         }
         if isFileBrowserFeatureEnabled {
@@ -277,7 +260,7 @@ struct HomeMenuItems: View {
         // 淡色のときは中身を作らないので、`Menu` のままだと押せる見た目の親から空のサブメニューが出た(監査 X-1)。
         MenuBarSubmenu("Add to Collection", isEnabled: selection?.canUseAsBooks == true) {
             if let actions = appState?.fileBrowserActions, let selection, selection.canUseAsBooks {
-                FileBrowserMenuNodeItems(nodes: FileBrowserMenuCommand.addToCollection.dynamicChildren(
+                MenuNodeItems(nodes: FileBrowserMenuCommand.addToCollection.dynamicChildren(
                     in: FileBrowserMenuContext(
                         kind: .file, entries: actions.state?.selectedEntries ?? [], folder: actions.state?.currentFolder
                     ),
@@ -322,10 +305,6 @@ struct HomeMenuItems: View {
 private struct HomeMenuSubmenuIdentity: Hashable {
     let selectionRevision: Int
     let directory: HomeMenuDirectory
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.selectionRevision == rhs.selectionRevision && lhs.directory == rhs.directory
-    }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(selectionRevision)
@@ -382,7 +361,7 @@ struct FileBrowserFileMenuItems: View {
         MenuBarSubmenu("Open With", isEnabled: selection?.canOpenWith == true) {
             if let actions = appState?.fileBrowserActions, let selection, selection.canOpenWith {
                 let entries = actions.state?.selectedEntries ?? []
-                FileBrowserMenuNodeItems(nodes: OpenWithApplications.shared.menuNodes(
+                MenuNodeItems(nodes: OpenWithApplications.shared.menuNodes(
                     for: actions.openWithApplications(for: entries), locale: locale,
                     open: { [weak actions] application in actions?.open(entries, withApplicationAt: application) },
                     chooseOther: { [weak actions] in actions?.chooseApplicationAndOpen(entries) }
@@ -491,15 +470,15 @@ struct FileBrowserFileMenuItems: View {
     private var renameTitle: String {
         let count = selection?.renameCount ?? 0
         return count > 1
-            ? String(format: String(localized: "Rename %lld Items…", language: locale), count)
-            : String(localized: "Rename", language: locale)
+            ? locale.text("Rename %lld Items…", count)
+            : locale.text("Rename")
     }
 
     private var extractToFolderTitle: String {
         if let name = selection?.extractFolderName {
-            return String(format: String(localized: "Extract to “%@”", language: locale), name)
+            return locale.text("Extract to “%@”", name)
         }
-        return String(localized: "Extract Each to Its Own Folder", language: locale)
+        return locale.text("Extract Each to Its Own Folder")
     }
 
     /// - Parameter allowed: 入口(`FileBrowserActions` の各操作の冒頭の guard)と**同じ判定**。断られるなら鳴らして何もしない
@@ -575,14 +554,14 @@ struct HomeViewMenuItems: View {
         MenuBarSubmenu("Sort By", isEnabled: home.isShown && home.mode != .smart) {
             if isBrowser {
                 ForEach(FolderBrowserSortKey.allCases) { [weak appState] key in
-                    Toggle(key.titleKey, isOn: Binding(
+                    Toggle(AppLanguage.menuBarLocale.text(key.titleValue), isOn: Binding(
                         get: { [home] in home.browserSortKey == key },
                         set: { [weak appState] _ in appState?.fileBrowser?.sortKey = key }
                     ))
                 }
                 Divider()
                 ForEach(FolderBrowserSortDirection.allCases) { [weak appState] direction in
-                    Toggle(direction.titleKey, isOn: Binding(
+                    Toggle(AppLanguage.menuBarLocale.text(direction.titleValue), isOn: Binding(
                         get: { [home] in home.browserSortDirection == direction },
                         set: { [weak appState] _ in appState?.fileBrowser?.sortDirection = direction }
                     ))
@@ -764,31 +743,22 @@ private struct HomeZoomInEqualsKey: ViewModifier {
 /// 効かなかった。US 配列の ⌘= はキーボードの種類を ANSI にした合成イベント(CGEvent の keyboardEventKeyboardType = 40)で確かめた。
 @MainActor
 final class HomeZoomInEqualsKeyMonitor {
-    /// deinitから外すためにnonisolated(unsafe)。触るのはメインスレッドだけ(FileBrowserNavigationGestureMonitor と同じ)。
-    nonisolated(unsafe) private var token: Any?
+    private let monitor = EventMonitor()
 
     func install(appState: AppState) {
-        guard token == nil else { return }
-        token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak appState] event in
+        monitor.install(matching: .keyDown) { [weak appState] event in
             guard let appState, let window = appState.hostWindow, event.window === window,
                   window.attachedSheet == nil,
                   event.modifierFlags.intersection([.command, .option, .control]) == .command,
                   event.charactersIgnoringModifiers == "=",
-                  HomeViewMenuItems.canResize(appState.homeMenu)
+                  HomeViewMenuItems.canResize(appState.menu.home)
             else { return event }
-            HomeViewMenuItems.resize(larger: true, appState: appState, home: appState.homeMenu)
+            HomeViewMenuItems.resize(larger: true, appState: appState, home: appState.menu.home)
             return nil
         }
     }
 
     func remove() {
-        guard let token else { return }
-        NSEvent.removeMonitor(token)
-        self.token = nil
-    }
-
-    // `.onDisappear`はウインドウを閉じたときに必ず来るとは限らない。取り外し損ねても、箱が解放されれば外れる。
-    deinit {
-        if let token { NSEvent.removeMonitor(token) }
+        monitor.remove()
     }
 }

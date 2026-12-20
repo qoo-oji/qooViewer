@@ -23,7 +23,7 @@ extension View {
     func bookFileDropTarget(
         isTargeted: Binding<Bool>, refusesDrop: @escaping () -> Bool = { false }, openURLs: @escaping ([URL]) -> Void
     ) -> some View {
-        fileURLDropTarget(isTargeted: isTargeted, refusesDrop: refusesDrop, receiveURLs: openURLs)
+        fileURLDropTarget(isTargeted: isTargeted, refusesDrop: refusesDrop) { urls, _ in openURLs(urls) }
     }
 
     /// 落とされたファイル/フォルダのURLを受け取るだけのドロップ先(本を開くとは限らない版)。
@@ -36,27 +36,38 @@ extension View {
     /// - インスペクタの表紙(BookCoverEditAreas.swift。2026-09-30 まではメタデータ編集シートの表紙) ―― 落とされた画像1枚を
     ///   カバーにする。ウインドウ本体の受け口(本を開く)より手前で受ける
     ///
+    /// - Parameters:
+    ///   - isEnabled: 使えないときは受け口を付けない ―― 付けたまま断ると、ウインドウ全体の受け口へ回らない。
+    ///   - receiveURLs: 2 つめは、ホームから始まった本のドラッグだったか(HomeBookDragTracker)。**落とした時点で**訊いておく ――
+    ///     URL の取り出しは非同期で、終わる頃にはドラッグ元の記録が下りている。
+    ///
     /// NSItemProviderからURLを取り出すところは`loadDroppedFileURLs`の1か所に残してある(`DropDelegate`で受ける
     /// インスペクタの列 ―― HomeInspectorDropDelegate ―― もそれを使う)。
+    @ViewBuilder
     func fileURLDropTarget(
-        isTargeted: Binding<Bool>, refusesDrop: @escaping () -> Bool = { false },
-        receiveURLs: @escaping ([URL]) -> Void
+        isEnabled: Bool = true, isTargeted: Binding<Bool>, refusesDrop: @escaping () -> Bool = { false },
+        receiveURLs: @escaping (_ urls: [URL], _ isFromHome: Bool) -> Void
     ) -> some View {
-        onDrop(of: [.fileURL], isTargeted: isTargeted) { providers in
-            guard !providers.isEmpty, !refusesDrop() else { return false }
-            // providersを1つも捨てずに全部からURLを取り出してからまとめて開く
-            // (ユーザー要望: Finderで複数選択した画像をまとめて開く)。
-            //
-            // 1件ずつ順番にawaitしている。loadObjectのコールバックは任意のスレッドから順不同で
-            // 呼ばれるうえ、URLを取り出せず失敗するアイテムも混ざりうるため、コールバックの
-            // 到着順に頼らない形にしておきたい。並列化しない代わりに集計コードが要らず、
-            // 実際の待ち時間もペーストボードの読み出しだけなので問題にならない
-            // (大量選択の主な経路はFinder/Dockからのapplication(_:open:)で、そちらはそもそも
-            // NSItemProviderを経由しない)。
-            Task { @MainActor in
-                receiveURLs(await loadDroppedFileURLs(from: providers))
+        if isEnabled {
+            onDrop(of: [.fileURL], isTargeted: isTargeted) { providers in
+                guard !providers.isEmpty, !refusesDrop() else { return false }
+                let isFromHome = HomeBookDragTracker.isDraggingFromHome
+                // providersを1つも捨てずに全部からURLを取り出してからまとめて開く
+                // (ユーザー要望: Finderで複数選択した画像をまとめて開く)。
+                //
+                // 1件ずつ順番にawaitしている。loadObjectのコールバックは任意のスレッドから順不同で
+                // 呼ばれるうえ、URLを取り出せず失敗するアイテムも混ざりうるため、コールバックの
+                // 到着順に頼らない形にしておきたい。並列化しない代わりに集計コードが要らず、
+                // 実際の待ち時間もペーストボードの読み出しだけなので問題にならない
+                // (大量選択の主な経路はFinder/Dockからのapplication(_:open:)で、そちらはそもそも
+                // NSItemProviderを経由しない)。
+                Task { @MainActor in
+                    receiveURLs(await loadDroppedFileURLs(from: providers), isFromHome)
+                }
+                return true
             }
-            return true
+        } else {
+            self
         }
     }
 }
@@ -67,20 +78,9 @@ extension View {
 func loadDroppedFileURLs(from providers: [NSItemProvider]) async -> [URL] {
     var droppedURLs: [URL] = []
     for provider in providers {
-        if let url = await loadFileURL(from: provider) {
+        if let url = await FileURLTransfer.fileURL(from: provider) {
             droppedURLs.append(url)
         }
     }
     return droppedURLs
-}
-
-/// NSItemProvider.loadObjectのコールバックをasyncで待てるようにした薄いラッパー。
-/// コールバックは仕様上ちょうど1回だけ呼ばれるため、continuationの二重再開は起こらない。
-@MainActor
-private func loadFileURL(from provider: NSItemProvider) async -> URL? {
-    await withCheckedContinuation { continuation in
-        _ = provider.loadObject(ofClass: URL.self) { url, _ in
-            continuation.resume(returning: url)
-        }
-    }
 }

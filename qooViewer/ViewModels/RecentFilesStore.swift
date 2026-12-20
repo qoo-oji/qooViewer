@@ -69,14 +69,8 @@ final class RecentFilesStore: ObservableObject {
         ))
     }
 
-    /// 環境設定で保持件数が変更されたときに、その場で切り詰めるための監視トークン。
-    private var limitChangeObserver: NSObjectProtocol?
-    /// アプリがアクティブになったときに再検証するための監視トークン。
-    private var activationObserver: NSObjectProtocol?
-    /// ボリュームのマウント/アンマウントで再検証するための監視トークン(NSWorkspaceの通知)。
-    private var volumeObservation: AnyCancellable?
-    /// 付け替え(`BookRecordRelocator` が窓口で行を付け替えた後の知らせ)で一覧を作り直すための監視トークン。
-    private var relocationObserver: NSObjectProtocol?
+    /// 保持件数の設定・アプリの前面化・ボリュームの着脱・本の付け替えの購読(init)。
+    private var subscriptions: [AnyCancellable] = []
     /// 非同期の再検証(scheduleRefresh)が実行中かどうか。前回が終わらないうちに何本も
     /// 走らせないよう間引く。
     private var isRefreshing = false
@@ -104,58 +98,24 @@ final class RecentFilesStore: ObservableObject {
 
         // 保持件数を減らしたときに、次に本を開くまで古い履歴が残り続けないよう、その場で
         // 切り詰める。これはキャッシュを切るだけなのでファイルアクセスは発生しない。
-        // queue: .mainにより実行時には必ずMainActor上で呼ばれるが、クロージャ自体の型は
-        // 静的にMainActor隔離だと分からないため、MainActor.assumeIsolatedで明示する
-        // (ViewerViewModel.swiftの同種のコメント参照。Task {
-        // @MainActor in ... }で包むとselfのキャプチャに関する別の警告/エラーになる)。
-        limitChangeObserver = NotificationCenter.default.addObserver(
-            forName: .recentFilesLimitDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.applyLimit()
-            }
-        }
+        subscriptions.append(NotificationCenter.default.onMain(.recentFilesLimitDidChange) { [weak self] _ in self?.applyLimit() })
 
         // 再検証のきっかけ。以前はメニューを開くたびに行っていたが、それがメニュー描画を
         // 止める原因だった(型のコメント参照)。代わりに、一覧が古くなっている可能性が
         // 生まれたタイミングだけを拾う。
         //   ・アプリがアクティブになったとき: 裏でFinderから削除・移動・リネームされた場合
         //   ・ボリュームのマウント/アンマウント: 外付け・ネットワークドライブの抜き差し
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.scheduleRefresh()
-            }
-        }
-        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleRefresh() }
-        }
+        subscriptions.append(NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            self?.scheduleRefresh()
+        })
+        subscriptions.append(FileSystem.volumeChanges().sink { [weak self] _ in
+            self?.scheduleRefresh()
+        })
         // 本が移った(窓口が行を付け替えた後の知らせ)。一覧のパスを今の行から作り直す。
-        relocationObserver = NotificationCenter.default.addObserver(
-            forName: .booksDidRelocate, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.publish(self.stored())
-            }
-        }
-    }
-
-    /// 予防: このストアはアプリ全体で1つ(QooViewerAppの@StateObject)で、実際にはアプリ終了まで
-    /// 解放されないため現状これが呼ばれることは無い。ただし購読を登録したまま解除しない形を
-    /// 残しておくと、将来ライフサイクルが変わったときに(NotificationCenterがクロージャを
-    /// 強参照し続けるため)そのままリークになる。BookmarkStore.deinitと同じ形で対にしておく。
-    deinit {
-        if let limitChangeObserver {
-            NotificationCenter.default.removeObserver(limitChangeObserver)
-        }
-        if let activationObserver {
-            NotificationCenter.default.removeObserver(activationObserver)
-        }
-        if let relocationObserver {
-            NotificationCenter.default.removeObserver(relocationObserver)
-        }
+        subscriptions.append(NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] _ in
+            guard let self else { return }
+            self.publish(self.stored())
+        })
     }
 
     // MARK: - 記録・取り出し
@@ -245,9 +205,9 @@ final class RecentFilesStore: ObservableObject {
     ///
     /// **解決と存在の確かめは `FileSystem` の上で、期限つき**(2026-10-04 の監査 §2-4・決定 18「ブロッキング I/O をメインで同期にしない」)。
     /// 段 6 で理由を返す形にした後も、ここはメインで同期に解決していたので、眠っている共有の本を履歴から開くとその間アプリごと止まった。
-    /// 期限(`CollectionItemOpenProbe.limit`。利用者が自分で開いた本なので、眠っていた共有へ繋ぎに行く時間は待つ)を過ぎたら、
+    /// 期限(`StoredBookLocator.limit`。利用者が自分で開いた本なので、眠っていた共有へ繋ぎに行く時間は待つ)を過ぎたら、
     /// 行は残して `.timedOut`(無いとは言い切れない)。
-    func resolveForOpening(_ entry: Entry) async -> Result<URL, OpenFailure> {
+    func resolveForOpening(_ entry: Entry) async -> Result<URL, BookOpenFailure> {
         let result = await probeForOpening(entry)
         removeIfGone(entry, after: result)
         return result
@@ -255,172 +215,60 @@ final class RecentFilesStore: ObservableObject {
 
     /// `resolveForOpening(_:)` の確かめだけ(行は取り除かない)。取り除くのは、待った後で開くと決まってから(`removeIfGone`)
     /// ―― 待つ間に別の本を頼んだので結果を捨てるときに、行だけが知らせなしで消えないように(2026-10-04 のレビューの R8a-3)。
-    private func probeForOpening(_ entry: Entry) async -> Result<URL, OpenFailure> {
+    private func probeForOpening(_ entry: Entry) async -> Result<URL, BookOpenFailure> {
         // 繋がっていないボリュームは、マウントの一覧だけで分かるので I/O の前に答える(期限を待たせない)。
         if FileSystem.volumes().isOnDisconnectedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
             return .failure(.volumeNotConnected)
         }
         // 記録にブックマークが無ければ、記録したパスだけで見る(裏の確かめ `revalidate` と同じ材料。2026-12-13 のレビューの H1b ――
         // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
-        let anchors = await records.anchors(for: entry.path)
-        let bookmark = anchors?.bookmarkData
-        let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
-        let recordedPath = entry.path
-        do {
-            return try await FileSystem.withDeadline(CollectionItemOpenProbe.limit) {
-                await FileSystem.run { access in Self.probeForOpening(bookmark, recordedPath: recordedPath, volumeUUID: volumeUUID, access: access) }
-            }
-        } catch {
-            return .failure(.timedOut)
-        }
+        let material = entry.path.isEmpty
+            ? ItemStatus.Material(recordedPath: nil, bookmark: nil)
+            : await StoredBookLocator.material(forBookID: entry.path, records: records)
+        // 裏の解決 ―― 繋がっていない共有へは繋ぎに行かない。
+        let status = await StoredBookLocator.check([material], purpose: .background)?.first
+        if let url = status?.usableURL { return .success(url) }
+        return .failure(BookOpenFailure(status) ?? .missing)
     }
 
-    /// 消えた・ゴミ箱の中の本の行を取り除く(`OpenFailure.removesEntry`)。
-    private func removeIfGone(_ entry: Entry, after result: Result<URL, OpenFailure>) {
+    /// 消えた・ゴミ箱の中の本の行を取り除く(`BookOpenFailure.removesEntry`)。
+    private func removeIfGone(_ entry: Entry, after result: Result<URL, BookOpenFailure>) {
         if case .failure(let failure) = result, failure.removesEntry { remove(entry) }
     }
 
-    /// 開く前の確かめの本体(窓口 C の `ItemStatus.judge`。**ブロッキングする**ので FileSystem の上で)を、履歴の扱いへ写す。
-    ///
-    /// 「無い」(行を取り除く)と言うのは、OS がその名前のものは無いと答えたとき・許可が無くて見えないとき・ブックマークが使えないとき
-    /// (以前どおり)。応答しない・読めない(ETIMEDOUT・EIO など)だけは「応答しません」で行を残す ―― 以前は解決の失敗も `fileExists` の
-    /// false も理由を見ずに「無い」とし、マウントが残ったまま応答しない共有の本は約 30 秒後に「見つかりません」になって**履歴の行が
-    /// 消えた**(2026-10-06 の応答性の点検 R2-3)。許可の無さを「応答しません」にすると、消した本の行がいつまでも残る(コードレビュー)。
-    /// 記録したボリュームが繋がっていなければ「ボリュームが繋がっていません」(行は残す。2026-12-13 のレビューの M3)。
-    nonisolated private static func probeForOpening(
-        _ bookmark: Data?, recordedPath: String, volumeUUID: String?, access: borrowing FileAccess
-    ) -> Result<URL, OpenFailure> {
-        let status = ItemStatus.judge(
-            .init(recordedPath: recordedPath.isEmpty ? nil : recordedPath, bookmark: bookmark, volumeUUID: volumeUUID),
-            volumes: .current(), access: access)
-        switch status {
-        case .present(let url): return .success(url)
-        case .inTrash: return .failure(.inTrash)
-        case .volumeNotConnected: return .failure(.volumeNotConnected)
-        case .absent, .noPermission, .undetermined: return .failure(.missing)
-        case .notResponding: return .failure(.timedOut)
-        }
-    }
-
-    /// 履歴の項目を開けなかった理由(`resolveForOpening(_:)`)。
-    enum OpenFailure: Error, Equatable {
-        /// その本があったボリュームが繋がっていない。行は残す(繋げばまた開ける)。
-        case volumeNotConnected
-        /// ゴミ箱の中まで追った(`ItemStatus.isInTrash`)。行は取り除いた。
-        case inTrash
-        /// 解決できない・実体が無い。移動と削除は区別できないので、どちらとも言わない(コレクションの「本が見つかりません」と同じ)。
-        /// 行は取り除いた。
-        case missing
-        /// 期限までに確かめが返ってこなかった(応答しない共有)。無いとは言い切れないので行は残す。
-        case timedOut
-
-        /// 行を取り除く理由か(上の各 case の説明)。
-        var removesEntry: Bool {
-            switch self {
-            case .inTrash, .missing: true
-            case .volumeNotConnected, .timedOut: false
-            }
-        }
-
-        /// 知らせの文。`name` は履歴に出ていた名前(`Entry.displayName`)。行を取り除いたものは、そう書く ―― 一覧から黙って消えると
-        /// 「押したら消えた」としか見えない。
-        func message(name: String, locale: Locale) -> String {
-            switch self {
-            case .volumeNotConnected:
-                String(format: String(
-                    localized: "The volume for “%@” can’t be found.", language: locale
-                ), name)
-            case .inTrash:
-                String(format: String(
-                    localized: "“%@” can’t be opened because it’s in the Trash.", language: locale
-                ), name)
-            case .missing:
-                String(format: String(
-                    localized: "“%@” can’t be found.", language: locale
-                ), name)
-            case .timedOut:
-                String(format: String(
-                    localized: "The location of “%@” isn’t responding.", language: locale
-                ), name)
-            }
-        }
-    }
-
-    /// 履歴の項目を開くための解決と、開けなかったときの知らせ(SP-7)。4 つの入口はすべてこれ(か下の `reportingTo:` 版)を通す。
+    /// 履歴の項目を開くための解決と、開けなかったときの知らせ(SP-7)。4 つの入口はすべてこれを通す。
     /// 解決はメインの外(`resolveForOpening(_:)`)なので、開けたら `body` を呼ぶ形(2026-10-04 の監査 §2-4)。
     ///
-    /// - Parameter report: 知らせの文を受け取る口。ふつうはその窓のビューア・ホームの下のトースト(`AppState.postViewerNotice`。
-    ///   ドロップで開かなかったものと同じ口)。nil(知らせる先の窓が無い ―― メニューバーの「最近使った項目」で本の窓が 1 枚も無い)
-    ///   ならアラートにする。鳴らすだけでは理由が分からない。
-    /// - Parameter stillWanted: 待った後に確かめ直すこと(その間に同じ窓で別の本が頼まれていたら開かない。false なら知らせもせず、
-    ///   消えた本の行も取り除かない ―― 取り除くなら知らせる約束なので、次に押したときに取り除いて知らせる。2026-10-04 のレビューの
-    ///   R8a-3。以前は確かめの中で取り除いていて、待つ間に別の本を開くと行だけが知らせなしで消えた)。
+    /// 待つ間に同じ窓で別の本が頼まれた・札の「中止」が押されたら、開かず知らせもせず、消えた本の行も取り除かない ―― 取り除くなら
+    /// 知らせる約束なので、次に押したときに取り除いて知らせる(2026-10-04 のレビューの R8a-3。以前は確かめの中で取り除いていて、待つ間に
+    /// 別の本を開くと行だけが知らせなしで消えた)。
+    ///
+    /// - Parameter appState: 待つ間の札と知らせを出す窓(知らせはビューア・ホームの下のトースト)。nil(メニューバーの「最近使った項目」で
+    ///   本の窓が 1 枚も無い)ならアラートにする。鳴らすだけでは理由が分からない。
+    /// - Parameter replacesBook: 開けたら `appState` の窓の本を置き換える(その窓で開く)か。置き換えるなら、待ち始めるここでその窓の
+    ///   開く意図を進める(後から頼んだ方が勝つ。BookOpening.Intent)。意図は `body` へ渡すので、開くときにそのまま渡す。新しいタブ・
+    ///   ウインドウへ開くなら(false)その窓の本と競わない。
     /// - Returns: 解決の Task(テストのための口)。
     @discardableResult
     func resolveForOpening(
-        _ entry: Entry, locale: Locale, report: ((String) -> Void)?,
-        stillWanted: @escaping @MainActor () -> Bool = { true },
-        then body: @escaping @MainActor (URL) -> Void
+        _ entry: Entry, reportingTo appState: AppState?, replacesBook: Bool,
+        then body: @escaping @MainActor (URL, BookOpening.Intent?) -> Void
     ) -> Task<Void, Never> {
-        Task { @MainActor [self] in
-            let result = await probeForOpening(entry)
-            guard stillWanted() else { return }
+        let intent = replacesBook ? appState?.opening.beginOpenIntent() : nil
+        let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
+        return Task { @MainActor [self, weak appState] in
+            guard let result = await BookOpening.waitToOpen(
+                in: appState?.opening, intent: intent, { await probeForOpening(entry) }) else { return }
             removeIfGone(entry, after: result)
             switch result {
             case .success(let url):
-                body(url)
+                body(url, intent)
             case .failure(let failure):
-                let message = failure.message(name: entry.displayName, locale: locale)
-                if let report {
-                    // トーストでは名前を「」で括る(文はアラートと共通で “…”。docs/09 の括りの決まり ―― 2026-10-24 の実機確認で
-                    // トーストに “履歴C” と出ていた)。
-                    report(message.quotedForToast(locale: locale))
-                } else {
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = String(localized: "The book couldn’t be opened.", language: locale)
-                    alert.informativeText = message
-                    alert.addButton(withTitle: String(localized: "OK", language: locale))
-                    _ = await WindowSheet.run(alert)
-                }
+                // トーストでは名前を「」で括る(文はアラートと共通で “…”。2026-10-24 の実機確認でトーストに “履歴C” と出ていた)。
+                await BookOpenFailure.show(
+                    failure.message(name: entry.displayName, locale: locale), locale: locale, toast: appState.map { $0.postViewerNotice })
             }
         }
-    }
-
-    /// `resolveForOpening(_:locale:report:stillWanted:then:)` の、知らせを `appState` の窓へ出す版。
-    ///
-    /// - Parameter replacesBook: 開けたら `appState` の窓の本を置き換える(その窓で開く)か。置き換えるなら、待ち始めるここでその窓の
-    ///   開く意図を進め(`AppState.beginOpenIntent`)、待つ間にその窓で別の本が頼まれていたら開かない(後から頼んだ方が勝つ。
-    ///   コレクションの本の確かめと同じ。監査 SP-10・2026-10-04 のレビューの R6-1)。意図は `body` へ渡すので、開くときに
-    ///   `AppState.open(url:intent:)` へそのまま渡す。新しいタブ・ウインドウへ開くなら(false)意図を進めず照合もしない(その窓の
-    ///   本と競わない)。
-    @discardableResult
-    func resolveForOpening(
-        _ entry: Entry, reportingTo appState: AppState?, replacesBook: Bool,
-        then body: @escaping @MainActor (URL, AppState.OpenIntent?) -> Void
-    ) -> Task<Void, Never> {
-        let intent = replacesBook ? appState?.beginOpenIntent() : nil
-        // 確かめの間は窓の札を出す(2026-10-06 の応答性の点検 R2。以前は最長 45 秒、何も出ず、吹き出しは押した瞬間に閉じていた)。
-        // 札の「中止」で打ち切られたら、新しいタブ・ウインドウへ開くものも結果を捨てる(置き換えるものは開く意図で捨てる)。
-        let wait = appState?.beginOpenWait(intent: intent)
-        let task = resolveForOpening(
-            entry, locale: appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale,
-            report: appState.map { appState in { appState.postViewerNotice($0) } },
-            stillWanted: { [weak appState] in
-                // 窓が閉じた(appState が無い)ときは打ち切らない ―― 新しいタブ・ウインドウへ開く頼みは、頼んだ窓が無くても開く。
-                if let wait, appState?.isOpenWaitCancelled(wait) == true { return false }
-                guard let intent else { return true }
-                return appState?.isStillWanted(intent) == true
-            },
-            then: { url in body(url, intent) }
-        )
-        if let appState, let wait {
-            Task { @MainActor [weak appState] in
-                await task.value
-                appState?.endOpenWait(wait)
-            }
-        }
-        return task
     }
 
     /// 履歴をすべて消去する(ユーザー要望)。
@@ -714,15 +562,15 @@ final class RecentFilesStore: ObservableObject {
                 result.append(keep)
                 continue
             }
-            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは在るもの(ゴミ箱の外)と繋がっていないボリュームのものだけ ―― 解決できない・
-            // 応答しない・ゴミ箱の中は以前どおり落とす。
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは使えるもの(`usableURL`。開くときと同じ)と繋がっていないボリュームの
+            // ものだけ ―― 解決できない・応答しない・ゴミ箱の中は落とす。
             let status = ItemStatus.judge(
                 .init(recordedPath: item.path, bookmark: item.bookmark, volumeUUID: item.volumeUUID), volumes: volumes, access: access)
             if status == .volumeNotConnected {
                 result.append(keep)
                 continue
             }
-            guard let url = status.presentURL else {
+            guard let url = status.usableURL else {
                 result.append(Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil))
                 continue
             }

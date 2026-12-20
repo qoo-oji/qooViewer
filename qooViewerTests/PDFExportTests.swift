@@ -15,10 +15,10 @@ struct PDFExportTests {
 
     /// `options` を省くと既定(画面の既定値と同じ)。既定引数の式には `ExportInputs.pdfOptions` を
     /// 直接は書けない ―― 既定引数はメインアクター外として検査されるため(`MangaBook` と同じく
-    /// `PDFExportOptions` もメインアクターの型)。nil を受けて中で解く。
+    /// `BookExportOptions` もメインアクターの型)。nil を受けて中で解く。
     private func export(
-        _ source: ExportSource, _ input: PDFExportInput,
-        options: PDFExportOptions? = nil, name: String = "book"
+        _ source: ExportSource, _ input: BookExportInput,
+        options: BookExportOptions? = nil, name: String = "book"
     ) async throws -> URL {
         let url = source.destination("\(name).pdf")
         try await PDFExporter.export(input, options: options ?? ExportInputs.pdfOptions, to: .anyPlace(url))
@@ -66,7 +66,7 @@ struct PDFExportTests {
         let source = try await ExportSource.folder(pages: 2, label: "pdf-empty")
         let destination = source.destination("empty.pdf")
         let overrides = Dictionary(uniqueKeysWithValues: source.pageKeys.map { ($0, PageLayoutState.excluded) })
-        await #expect(throws: PDFExportError.self) {
+        await #expect(throws: BookExportError.self) {
             try await PDFExporter.export(
                 ExportInputs.pdf(source, pageOverrides: overrides),
                 options: ExportInputs.pdfOptions, to: .anyPlace(destination)

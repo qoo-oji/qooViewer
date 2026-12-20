@@ -117,15 +117,8 @@ nonisolated enum OrientationBaking {
 
     /// 向きの指定を付けずに `type` の形式で書く。描き先から作った CGImage はメタデータを持たないので、元の EXIF も写らない。
     static func encoded(_ image: CGImage, type: String) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil) else { return nil }
-        var properties: [CFString: Any] = [:]
-        if UTType(type)?.conforms(to: .jpeg) == true || UTType(type)?.conforms(to: .heic) == true {
-            properties[kCGImageDestinationLossyCompressionQuality] = jpegQuality
-        }
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
+        let isLossy = UTType(type)?.conforms(to: .jpeg) == true || UTType(type)?.conforms(to: .heic) == true
+        return ImageDecoder.encodedData(image, type: type, lossyQuality: isLossy ? jpegQuality : nil)
     }
 
     // MARK: - 下回り

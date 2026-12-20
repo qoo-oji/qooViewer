@@ -30,18 +30,6 @@ import SwiftUI
 /// ■ リーク
 /// 閉包・delegate・メニューは `dismantleNSView` で切る(CLAUDE.md「NSViewRepresentable の callbacks」)。
 struct SmartLibraryListView: NSViewRepresentable {
-    /// 右クリックのメニューの項目(画面が組む)。
-    struct MenuItem {
-        var title: String
-        var isEnabled = true
-        var action: (() -> Void)?
-        var isSeparator = false
-        /// サブメニュー(「コレクションを作成」〈ライブラリが複数のとき〉・「コレクションに登録」)。あれば `action` は使わない。
-        var submenu: [FileBrowserMenuNode]?
-
-        static var separator: MenuItem { MenuItem(title: "", isSeparator: true) }
-    }
-
     let items: [SmartGridItem]
     let selection: SmartGridSelection
     let sortKey: SmartSortKey
@@ -68,7 +56,7 @@ struct SmartLibraryListView: NSViewRepresentable {
     /// ⌘↑(束から出る)。出られなければ false。
     var onLeaveGroup: () -> Bool
     /// 右クリックした行と、相手にする行(選択に入っていれば選択の全部)。
-    var menu: (_ clicked: SmartGridItem, _ targets: [SmartGridItem]) -> [MenuItem]
+    var menu: (_ clicked: SmartGridItem, _ targets: [SmartGridItem]) -> [MenuNode]
     /// ⌘C(選んでいる行。束の行も含む ―― 何を運ぶかは画面が決める)。
     var onCopy: ([SmartGridItem]) -> Void
     /// 行のドラッグが始まった(運ぶ本の URL)。同じウインドウの「本を開く」受け口が断るための記録を付ける(HomeBookDragTracker。
@@ -83,26 +71,12 @@ struct SmartLibraryListView: NSViewRepresentable {
     func makeNSView(context: Context) -> HomeWheelScrollView {
         let coordinator = context.coordinator
         let outline = SmartLibraryOutlineView()
-        outline.style = .plain
-        outline.backgroundColor = .clear
-        outline.usesAlternatingRowBackgroundColors = false
-        outline.allowsMultipleSelection = true
-        outline.allowsEmptySelection = true
-        outline.allowsColumnReordering = true
-        outline.allowsColumnResizing = true
-        outline.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        outline.rowHeight = 22
-        outline.intercellSpacing = NSSize(width: 6, height: 0)
-        outline.gridStyleMask = []
-        outline.focusRingType = .none
+        outline.styleAsHomeList()
         outline.indentationPerLevel = 14
-        // 不透明な地を持つ見出しに差し替える(FileBrowserTableHeaderView のコメント)。
-        let headerHeight = outline.headerView?.frame.height ?? 28
-        outline.headerView = FileBrowserTableHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: headerHeight))
 
         for column in Column.allCases {
             let tableColumn = NSTableColumn(identifier: column.identifier)
-            tableColumn.title = String(localized: String.LocalizationValue(column.titleKey), language: locale)
+            tableColumn.title = locale.text(String.LocalizationValue(column.titleKey))
             tableColumn.width = column.defaultWidth
             tableColumn.minWidth = column.minWidth
             tableColumn.isHidden = column.isHiddenByDefault
@@ -131,7 +105,6 @@ struct SmartLibraryListView: NSViewRepresentable {
 
         let rowMenu = NSMenu()
         rowMenu.delegate = coordinator
-        rowMenu.autoenablesItems = false
         outline.menu = rowMenu
         let headerMenu = NSMenu()
         headerMenu.delegate = coordinator
@@ -139,13 +112,7 @@ struct SmartLibraryListView: NSViewRepresentable {
         coordinator.headerMenu = headerMenu
 
         // ホイール1ノッチのスクロール量を設定に従わせる(HomeWheelScroll)。
-        let scroll = HomeWheelScrollView()
-        scroll.documentView = outline
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.borderType = .noBorder
+        let scroll = HomeWheelScrollView(document: outline, scrollsHorizontally: true)
 
         coordinator.outline = outline
         // 題の列を見えている幅に合わせる(保存された幅が今の幅より広いと、題の列に余りがあるのに右の列が見切れる。
@@ -162,10 +129,7 @@ struct SmartLibraryListView: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: HomeWheelScrollView, context: Context) {
-        // 1ノッチ = 設定の行数ぶん(行の高さ + 行間)。
-        if let outline = context.coordinator.outline {
-            scroll.wheelStepDistance = (outline.rowHeight + outline.intercellSpacing.height) * CGFloat(wheelScrollRows)
-        }
+        scroll.setWheelStep(rows: wheelScrollRows)
         context.coordinator.apply(self, initial: false)
     }
 
@@ -175,18 +139,11 @@ struct SmartLibraryListView: NSViewRepresentable {
             parent.scrollMemory.save(scroll.scrollOriginForSaving, for: parent.scrollKey)
         }
         if let outline = coordinator.outline {
-            outline.dataSource = nil
-            outline.delegate = nil
-            outline.target = nil
-            outline.doubleAction = nil
+            outline.disconnect()
             outline.onOpenSelection = nil
             outline.onLeaveGroup = nil
             outline.onCopy = nil
             outline.canCopy = nil
-            outline.menu?.delegate = nil
-            outline.menu = nil
-            outline.headerView?.menu?.delegate = nil
-            outline.headerView?.menu = nil
         }
         coordinator.columnFitter.detach()
         coordinator.headerMenu = nil
@@ -300,7 +257,6 @@ struct SmartLibraryListView: NSViewRepresentable {
         private var locale: Locale?
         private var lastRevealSerial: Int?
         private var lastScrollResetSerial: Int?
-        private var dateFormatter = DateFormatter()
 
         func apply(_ parent: SmartLibraryListView, initial: Bool, restoringScroll: Bool = false) {
             self.parent = parent
@@ -311,13 +267,9 @@ struct SmartLibraryListView: NSViewRepresentable {
             if initial { expandedIDs = parent.expandedGroupIDs }
             if locale != parent.locale {
                 locale = parent.locale
-                dateFormatter = DateFormatter()
-                dateFormatter.locale = parent.locale
-                dateFormatter.dateStyle = .medium
-                dateFormatter.timeStyle = .short
                 for column in Column.allCases {
                     outline.tableColumn(withIdentifier: column.identifier)?.title =
-                        String(localized: String.LocalizationValue(column.titleKey), language: parent.locale)
+                        parent.locale.text(String.LocalizationValue(column.titleKey))
                 }
                 needsReload = true
             }
@@ -438,19 +390,8 @@ struct SmartLibraryListView: NSViewRepresentable {
         }
 
         func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-            let rowView = (outlineView.makeView(withIdentifier: Self.rowIdentifier, owner: nil) as? FileBrowserRowView)
-                ?? {
-                    let view = FileBrowserRowView()
-                    view.identifier = Self.rowIdentifier
-                    return view
-                }()
-            rowView.outlineWidth = outlineWidth
-            let row = outlineView.row(forItem: item)
-            rowView.isStriped = row >= 0 && row % 2 == 1
-            return rowView
+            outlineView.homeListRowView(row: outlineView.row(forItem: item), outlineWidth: outlineWidth)
         }
-
-        private static let rowIdentifier = NSUserInterfaceItemIdentifier("smartLibrary.row")
 
         func outlineView(_ outlineView: NSOutlineView, typeSelectStringFor tableColumn: NSTableColumn?, item: Any) -> String? {
             guard tableColumn?.identifier == Column.title.identifier, let node = item as? Node else { return nil }
@@ -493,7 +434,7 @@ struct SmartLibraryListView: NSViewRepresentable {
                     let series = Set(books.compactMap { SmartGrouping.series.key(of: $0) })
                     if series.count == 1 { return series.first ?? "" }
                     if series.count > 1 {
-                        return String(format: String(localized: "%lld series", language: locale ?? .current), series.count)
+                        return (locale ?? .current).text("%lld series", series.count)
                     }
                     return ""
                 default: return ""
@@ -504,6 +445,7 @@ struct SmartLibraryListView: NSViewRepresentable {
         private func text(of book: SmartBook, column: Column) -> String {
             let locale = locale ?? .current
             let metadata = book.metadata
+            let listDate = { (date: Date) in DisplayDateFormat.string(date, locale: locale, style: .list) }
             switch column {
             case .title: return book.displayTitle
             case .authors: return metadata.authors.joined(separator: ", ")
@@ -512,12 +454,12 @@ struct SmartLibraryListView: NSViewRepresentable {
             case .genre: return metadata.genre
             case .source: return metadata.source
             case .event: return metadata.event
-            case .kind: return String(localized: String.LocalizationValue(book.kind.titleKey), language: locale)
+            case .kind: return locale.text(String.LocalizationValue(book.kind.titleKey))
             case .progress: return book.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
-            case .readState: return String(localized: String.LocalizationValue(book.readState.titleKey), language: locale)
-            case .dateAdded: return book.dateAdded.map(dateFormatter.string(from:)) ?? ""
-            case .lastRead: return book.lastRead.map(dateFormatter.string(from:)) ?? ""
-            case .dateModified: return book.modificationDate.map(dateFormatter.string(from:)) ?? ""
+            case .readState: return locale.text(String.LocalizationValue(book.readState.titleKey))
+            case .dateAdded: return book.dateAdded.map(listDate) ?? ""
+            case .lastRead: return book.lastRead.map(listDate) ?? ""
+            case .dateModified: return book.modificationDate.map(listDate) ?? ""
             case .fileName: return book.fileName
             }
         }
@@ -624,54 +566,19 @@ struct SmartLibraryListView: NSViewRepresentable {
                 // 列を出す・隠す(題の列は隠せない)。
                 for tableColumn in outline.tableColumns {
                     guard let column = Column(rawValue: tableColumn.identifier.rawValue), column.isHideable else { continue }
-                    let item = NSMenuItem(title: tableColumn.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = tableColumn
-                    item.state = tableColumn.isHidden ? .off : .on
-                    menu.addItem(item)
+                    menu.add([.toggle(title: tableColumn.title, state: tableColumn.isHidden ? .off : .on) { [weak self] in
+                        tableColumn.isHidden.toggle()
+                        // 列を出し入れしたら題の列で幅を吸収する(ファイルブラウザのリストと同じ)。
+                        self?.columnFitter.fit()
+                    }])
                 }
                 return
             }
             let clicked = outline.clickedRow
             guard clicked >= 0, let clickedNode = node(atRow: clicked), let parent else { return }
-            let targets: [SmartGridItem] = outline.selectedRowIndexes.contains(clicked)
-                ? outline.selectedRowIndexes.compactMap { node(atRow: $0)?.item }
-                : [clickedNode.item]
-            for item in parent.menu(clickedNode.item, targets) { menu.addItem(makeItem(item)) }
+            menu.add(parent.menu(clickedNode.item, outline.contextRows.compactMap { node(atRow: $0)?.item }))
         }
 
-        private func makeItem(_ item: MenuItem) -> NSMenuItem {
-            if item.isSeparator { return .separator() }
-            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-            menuItem.isEnabled = item.isEnabled
-            if let submenu = item.submenu {
-                menuItem.submenu = FileBrowserMenuBuilder.menu(from: submenu)
-                return menuItem
-            }
-            if let action = item.action {
-                menuItem.target = self
-                menuItem.action = #selector(runMenuItem(_:))
-                menuItem.representedObject = ActionBox(action)
-            }
-            return menuItem
-        }
-
-        /// メニューの項目に持たせる閉包(**名前を `perform(_:)` にしない** ―― NSObject の `performSelector:` に化ける。CLAUDE.md)。
-        private final class ActionBox: NSObject {
-            let run: () -> Void
-            init(_ run: @escaping () -> Void) { self.run = run }
-        }
-
-        @objc func runMenuItem(_ sender: NSMenuItem) {
-            (sender.representedObject as? ActionBox)?.run()
-        }
-
-        @objc func toggleColumn(_ sender: NSMenuItem) {
-            guard let tableColumn = sender.representedObject as? NSTableColumn else { return }
-            tableColumn.isHidden.toggle()
-            // 列を出し入れしたら題の列で幅を吸収する(ファイルブラウザのリストと同じ)。
-            columnFitter.fit()
-        }
     }
 }
 

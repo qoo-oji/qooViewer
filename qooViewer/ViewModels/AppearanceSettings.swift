@@ -37,94 +37,26 @@ enum AppearanceProfile: String, CaseIterable, Hashable, Sendable {
 /// どのシーンにも `preferences.appearance` を渡す)。
 ///
 /// ■ ライト/ダーク(appAppearance)
-/// ノーマルの揃いの値だけがアプリ全体(`NSApp.appearance`)に効く(`appliesToApp`)。シークレットの揃いの値は、
+/// ノーマルの揃いの値だけが、実際のアプリの保存先のときだけ、アプリ全体(`NSApp.appearance`)に効く(テストの suite では外へ出る
+/// 副作用を起こさない。AppPreferences.sharesGlobalState と同じ考え方)。シークレットの揃いの値は、
 /// そのウインドウの `NSWindow.appearance` として ContentView が掛ける(WindowAppearance参照)。
-///
-/// 各設定のコメントは AppPreferences にあった頃のまま(「keys(for:)」とあるのは、いまはこの型の `allKeys`)。
 @MainActor
 final class AppearanceSettings: ObservableObject {
-    enum Keys {
-        static let backgroundColorOption = "qooViewer.pref.backgroundColorOption"
-        static let customBackgroundColor = "qooViewer.pref.customBackgroundColor"
-        static let toolbarRevealDelay = "qooViewer.pref.toolbarRevealDelay"
-        static let progressBarRevealDelay = "qooViewer.pref.progressBarRevealDelay"
-        static let sidePanelRevealDelay = "qooViewer.pref.sidePanelRevealDelay"
-        static let toolbarDockedGlass = "qooViewer.pref.toolbarDockedGlass"
-        static let progressBarDockedGlass = "qooViewer.pref.progressBarDockedGlass"
-        static let sidePanelDockedGlass = "qooViewer.pref.sidePanelDockedGlass"
-        static let welcomeGlass = "qooViewer.pref.welcomeGlass"
-        static let collectionCoverCaptionStyle = "qooViewer.pref.collectionCoverCaptionStyle"
-        static let collectionCoverCaptionFontSize = "qooViewer.pref.collectionCoverCaptionFontSize"
-        static let collectionTileNameFontSize = "qooViewer.pref.collectionTileNameFontSize"
-        static let collectionTileBadgeSize = "qooViewer.pref.collectionTileBadgeSize"
-        static let collectionTileBackgroundColor = "qooViewer.pref.collectionTileBackgroundColor"
-        static let smartLibraryCaptionFontSize = "qooViewer.pref.smartLibraryCaptionFontSize"
-        static let smartLibrarySeriesSheetColor = "qooViewer.pref.smartLibrarySeriesSheetColor"
-        static let collectionCoverMarginColor = "qooViewer.pref.collectionCoverMarginColor"
-        static let smartLibraryCoverMarginColor = "qooViewer.pref.smartLibraryCoverMarginColor"
-        static let smartLibraryBadgeSize = "qooViewer.pref.smartLibraryBadgeSize"
-        static let homeListWheelScrollRows = "qooViewer.pref.homeListWheelScrollRows"
-        static let homeGridWheelScrollRows = "qooViewer.pref.homeGridWheelScrollRows"
-        static let appAppearance = "qooViewer.pref.appAppearance"
-        static let titleBarColor = "qooViewer.pref.titleBarColor"
-        static let showProgressBarThumbnailPreview = "qooViewer.pref.showProgressBarThumbnailPreview"
-        /// プログレスバーのフィルムストリップの見た目(ユーザー要望)。上のON/OFFと同じく
-        /// 環境設定「外観」の「プログレスバーのフィルムストリップ」セクションに並ぶ。
-        static let filmstripThumbnailCount = "qooViewer.pref.filmstripThumbnailCount"
-        static let filmstripFontSize = "qooViewer.pref.filmstripFontSize"
-        static let filmstripCaptionStyle = "qooViewer.pref.filmstripCaptionStyle"
-        static let filmstripDimsOtherPages = "qooViewer.pref.filmstripDimsOtherPages"
-        static let filmstripHighlightColorOption = "qooViewer.pref.filmstripHighlightColorOption"
-        static let filmstripHighlightCustomColor = "qooViewer.pref.filmstripHighlightCustomColor"
-        static let filmstripHighlightBorderWidth = "qooViewer.pref.filmstripHighlightBorderWidth"
-        static let thumbnailGridCellSize = "qooViewer.pref.thumbnailGridCellSize"
-        static let thumbnailGridHorizontalSpacing = "qooViewer.pref.thumbnailGridHorizontalSpacing"
-        static let thumbnailGridVerticalSpacing = "qooViewer.pref.thumbnailGridVerticalSpacing"
-        static let thumbnailGridHorizontalMarginPercent = "qooViewer.pref.thumbnailGridHorizontalMarginPercent"
-        static let thumbnailGridVerticalMarginPercent = "qooViewer.pref.thumbnailGridVerticalMarginPercent"
-        static let showThumbnailHoverPreview = "qooViewer.pref.showThumbnailHoverPreview"
-        static let thumbnailGridCaptionStyle = "qooViewer.pref.thumbnailGridCaptionStyle"
-        static let thumbnailGridCaptionFontSize = "qooViewer.pref.thumbnailGridCaptionFontSize"
-        static let thumbnailGridBorderColorOption = "qooViewer.pref.thumbnailGridBorderColorOption"
-        static let thumbnailGridBorderCustomColor = "qooViewer.pref.thumbnailGridBorderCustomColor"
-        static let thumbnailGridWheelScrollRows = "qooViewer.pref.thumbnailGridWheelScrollRows"
-        /// すりガラスの面ごとの設定(PanelSurface参照)。面の識別子ごとに3つのキーへ分かれる。
-        /// 面を1つ増やしてもここは触らなくてよい(PanelSurface.allCasesから導出される)。
-        static func panelSurfaceMaterialOpacity(_ surface: PanelSurface) -> String {
-            "qooViewer.pref.surface.\(surface.rawValue).materialOpacity"
-        }
-        static func panelSurfaceTintColor(_ surface: PanelSurface) -> String {
-            "qooViewer.pref.surface.\(surface.rawValue).tintColor"
-        }
-        static func panelSurfaceTintOpacity(_ surface: PanelSurface) -> String {
-            "qooViewer.pref.surface.\(surface.rawValue).tintOpacity"
-        }
-        static func panelSurfaceContentShadowLevel(_ surface: PanelSurface) -> String {
-            "qooViewer.pref.surface.\(surface.rawValue).contentShadowLevel"
-        }
-    }
-
     let profile: AppearanceProfile
-    private let defaults: SavedSettings
-    /// ノーマルの揃いで、かつ実際のアプリの保存先のときだけ、ライト/ダークをアプリ全体へ掛ける
-    /// (テストの suite では外へ出る副作用を起こさない。AppPreferences.sharesGlobalState と同じ考え方)。
-    private let appliesToApp: Bool
+    let objectWillChange = ObservableObjectPublisher()
+    /// 宣言したすべての設定(宣言の順)。
+    private(set) var settings: [AnySetting] = []
 
     /// ビューワーの背景色(プリセット、または「カスタム」)
-    @Published var backgroundColorOption: BackgroundColorOption {
-        didSet { defaults.set(backgroundColorOption.rawValue, forKey: profile.key(Keys.backgroundColorOption)) }
-    }
+    @Setting("qooViewer.pref.backgroundColorOption") var backgroundColorOption: BackgroundColorOption = .black
     /// `backgroundColorOption`が`.custom`のときに使う、ユーザーが自分で指定した背景色。
     /// 環境設定「外観」の「ビューア」→「背景色」で「カスタム」を選ぶと開くダイアログ
     /// (CustomColorPickerSheet)で編集する。
     ///
     /// プリセット側(`backgroundColorOption`)とは独立に保存しているので、いったんプリセットの
     /// 黒に戻してから再び「カスタム」を選び直しても、作った色はそのまま残る。
-    @Published var customBackgroundColor: RGBColorValue {
-        didSet {
-            defaults.set(customBackgroundColor.hexString, forKey: profile.key(Keys.customBackgroundColor))
-        }
-    }
+    @Setting("qooViewer.pref.customBackgroundColor", decode: RGBColorValue.init(hexString:), encode: \.hexString)
+    var customBackgroundColor: RGBColorValue = AppearanceSettings.defaultCustomBackgroundColor
     /// カスタム背景色をまだ一度も指定していないときの初期値(暗めのグレー)。
     /// 既定のプリセットである黒と近すぎず、かつ長時間の閲覧で目に痛くない明るさを選んである。
     static let defaultCustomBackgroundColor = RGBColorValue(red: 64, green: 64, blue: 64)
@@ -140,27 +72,23 @@ final class AppearanceSettings: ObservableObject {
     ///
     /// ユーザー要望: 別のウインドウやメニューバーへカーソルを動かしたいだけなのに、通りすがりで
     /// 隠していた部分が反応するのが鬱陶しいことがある。待っている間にカーソルを端から離せば
-    /// 表示されないままになる(ViewerView.scheduleToolbarReveal参照)。
+    /// 表示されないままになる(EdgeReveal参照)。
     ///
     /// 待ち時間はツールバー・プログレスバー・サイドパネルで**別々に**持つ(ユーザー要望)。
     /// ツールバーとプログレスバーは従来どおり「上端/下端どちらの帯でも両方が対象」という
     /// 同じきっかけで表示されるが、そこから何秒待つかだけがこの3つの値で決まる。
     ///
     /// 環境設定の画面上は「外観」の面ごとのセクション(ツールバー/プログレスバー/サイドパネル)に
-    /// あり、リセットの担当もそちらの画面になる(keys(for:)の.appearance参照。**画面の置き場所と
-    /// keys(for:)は必ず揃えること**)。
-    @Published var toolbarRevealDelay: Double {
-        didSet { defaults.set(toolbarRevealDelay, forKey: profile.key(Keys.toolbarRevealDelay)) }
-    }
+    /// あり、リセットの担当もそちらの画面になる。
+    @Setting("qooViewer.pref.toolbarRevealDelay", range: AppearanceSettings.autoRevealDelayRange)
+    var toolbarRevealDelay: Double = 0
     /// プログレスバー側の同じもの(toolbarRevealDelay参照)。
-    @Published var progressBarRevealDelay: Double {
-        didSet { defaults.set(progressBarRevealDelay, forKey: profile.key(Keys.progressBarRevealDelay)) }
-    }
+    @Setting("qooViewer.pref.progressBarRevealDelay", range: AppearanceSettings.autoRevealDelayRange)
+    var progressBarRevealDelay: Double = 0
     /// サイドパネル側の同じもの(toolbarRevealDelay参照)。こちらのきっかけは左右どちらかの
-    /// 端の帯(ContentView.updateSidePanelReveal参照)。
-    @Published var sidePanelRevealDelay: Double {
-        didSet { defaults.set(sidePanelRevealDelay, forKey: profile.key(Keys.sidePanelRevealDelay)) }
-    }
+    /// 端の帯(ContentView.sidePanelAnswer参照)。
+    @Setting("qooViewer.pref.sidePanelRevealDelay", range: AppearanceSettings.autoRevealDelayRange)
+    var sidePanelRevealDelay: Double = 0
     /// 隠していない(常に表示の)状態のツールバーにも、ウインドウの背後(デスクトップ/
     /// 他のウインドウ)がうっすら透けるすりガラスを敷くかどうか。
     ///
@@ -170,65 +98,43 @@ final class AppearanceSettings: ObservableObject {
     /// 色の層だけ(重ね色の設定は従来から常時表示にも効いていたので、それはOFFでも効く)、
     /// サイドパネルはウインドウ内をぼかすサイドバーのすりガラス。
     /// 自動的に隠す設定で画像の上に浮かべる帯/パネルには、この設定は関係しない。
-    @Published var toolbarDockedGlass: Bool {
-        didSet { defaults.set(toolbarDockedGlass, forKey: profile.key(Keys.toolbarDockedGlass)) }
-    }
+    @Setting("qooViewer.pref.toolbarDockedGlass") var toolbarDockedGlass = false
     /// プログレスバー側の同じもの(toolbarDockedGlass参照)。
-    @Published var progressBarDockedGlass: Bool {
-        didSet { defaults.set(progressBarDockedGlass, forKey: profile.key(Keys.progressBarDockedGlass)) }
-    }
+    @Setting("qooViewer.pref.progressBarDockedGlass") var progressBarDockedGlass = false
     /// サイドパネル側の同じもの(toolbarDockedGlass参照)。
-    @Published var sidePanelDockedGlass: Bool {
-        didSet { defaults.set(sidePanelDockedGlass, forKey: profile.key(Keys.sidePanelDockedGlass)) }
-    }
+    @Setting("qooViewer.pref.sidePanelDockedGlass") var sidePanelDockedGlass = false
     /// ウェルカム画面版の同じもの(toolbarDockedGlass参照。既定OFFの理由も同じ)。
     /// ウェルカム画面には「隠す」状態が無いので、これは画面全体のすりガラス
     /// (と面の設定一式)を使うかどうかのスイッチになる。OFFなら従来どおり、
     /// ウインドウの地の色のまま何も敷かない(WelcomeView参照)。
-    @Published var welcomeGlass: Bool {
-        didSet { defaults.set(welcomeGlass, forKey: profile.key(Keys.welcomeGlass)) }
-    }
+    @Setting("qooViewer.pref.welcomeGlass") var welcomeGlass = false
     /// コレクションの中で、本のカバーの下に何を書くか(CollectionCoverCaptionStyle参照)。
     /// 既定は「表示しない」= 従来どおりカバーだけが並ぶ。
     ///
     /// すりガラスの設定ではないが、**ウェルカム画面の見え方を決める設定はウェルカム画面の
     /// ページに揃える**という「外観」の方針(AppearanceSettingsView冒頭)に従って、
     /// 環境設定「外観」→「ウェルカム画面」に置いてある。
-    @Published var collectionCoverCaptionStyle: CollectionCoverCaptionStyle {
-        didSet {
-            defaults.set(collectionCoverCaptionStyle.rawValue, forKey: profile.key(Keys.collectionCoverCaptionStyle))
-        }
-    }
+    @Setting("qooViewer.pref.collectionCoverCaptionStyle") var collectionCoverCaptionStyle: CollectionCoverCaptionStyle = .none
     /// カバーの下の文字の大きさ(pt)。
     ///
     /// 既定の10ptは、設定にする前に使っていた`.caption`の実寸そのもの ―― 既定値のままなら
     /// 見た目は1ピクセルも変わらない(filmstripFontSize / thumbnailGridCaptionFontSizeと
     /// 同じ考え方)。**範囲もページ一覧の「文字の大きさ」と揃えてある**(片方だけ別の範囲にしない)。
-    @Published var collectionCoverCaptionFontSize: Double {
-        didSet {
-            defaults.set(collectionCoverCaptionFontSize, forKey: profile.key(Keys.collectionCoverCaptionFontSize))
-        }
-    }
+    @Setting("qooViewer.pref.collectionCoverCaptionFontSize", range: AppearanceSettings.collectionCoverCaptionFontSizeRange)
+    var collectionCoverCaptionFontSize: Double = 10
     static let collectionCoverCaptionFontSizeRange: ClosedRange<Double> = 8...20
 
     /// コレクションの一覧(札)で、札の下に出るコレクション名の文字の大きさ(pt)。
     ///
     /// 既定の13ptは、設定にする前の`Text`の既定(macOSの`.body` = システムのフォントサイズ)
     /// そのもの ―― 既定値のままなら見た目は1ピクセルも変わらない。範囲は上の2つと揃える。
-    @Published var collectionTileNameFontSize: Double {
-        didSet {
-            defaults.set(collectionTileNameFontSize, forKey: profile.key(Keys.collectionTileNameFontSize))
-        }
-    }
+    @Setting("qooViewer.pref.collectionTileNameFontSize", range: AppearanceSettings.collectionTileNameFontSizeRange)
+    var collectionTileNameFontSize: Double = 13
     static let collectionTileNameFontSizeRange: ClosedRange<Double> = 8...20
 
     /// コレクションの札の右下に出す冊数バッジの大きさ(ユーザー要望 2026-09-13。
     /// CollectionTileBadgeSize参照)。既定の`.small`は設定にする前の大きさ。
-    @Published var collectionTileBadgeSize: CollectionTileBadgeSize {
-        didSet {
-            defaults.set(collectionTileBadgeSize.rawValue, forKey: profile.key(Keys.collectionTileBadgeSize))
-        }
-    }
+    @Setting("qooViewer.pref.collectionTileBadgeSize") var collectionTileBadgeSize: CollectionTileBadgeSize = .small
 
     /// コレクションの一覧(札)の地の色。**nil = 既定**(`defaultCollectionTileBackground`)。
     ///
@@ -244,72 +150,33 @@ final class AppearanceSettings: ObservableObject {
     /// 既定は`Color.primary.opacity(0.07)`= ライト/ダークのどちらにも馴染む薄い地で、
     /// 色を1つ決め打ちで保存するとこの追従が失われる。「未指定」を別の状態として持ち、
     /// 「初期設定に戻す」とは別に、行の右の矢印ボタンでいつでもここへ戻せる。
-    @Published var collectionTileBackgroundColor: RGBColorValue? {
-        didSet {
-            // nilは「キーごと消す」。空文字などの番人を書くと、既定値の判定が
-            // 「無い or 空」の2通りになってしまう。
-            if let hexString = collectionTileBackgroundColor?.hexString {
-                defaults.set(hexString, forKey: profile.key(Keys.collectionTileBackgroundColor))
-            } else {
-                defaults.remove(forKey: profile.key(Keys.collectionTileBackgroundColor))
-            }
-        }
-    }
+    @Setting("qooViewer.pref.collectionTileBackgroundColor", decode: RGBColorValue.init(hexString:), encode: \.?.hexString)
+    var collectionTileBackgroundColor: RGBColorValue? = nil
 
     /// スマートライブラリの表紙の下の文字(題・著者、シリーズの束ならシリーズ名・著者)の大きさ(pt。2026-09-22、利用者の要望)。
     /// 既定の10ptは設定にする前の`.caption`の実寸。範囲はコレクションの「カバーの下の文字」と揃える。
-    @Published var smartLibraryCaptionFontSize: Double {
-        didSet {
-            defaults.set(smartLibraryCaptionFontSize, forKey: profile.key(Keys.smartLibraryCaptionFontSize))
-        }
-    }
+    @Setting("qooViewer.pref.smartLibraryCaptionFontSize", range: AppearanceSettings.smartLibraryCaptionFontSizeRange)
+    var smartLibraryCaptionFontSize: Double = 10
     static let smartLibraryCaptionFontSizeRange: ClosedRange<Double> = 8...20
 
     /// スマートライブラリの束の右下に出す冊数バッジの大きさ(2026-09-22、利用者の要望。コレクションの札の
     /// `collectionTileBadgeSize` と同じ 3 段で、別に持つ)。
-    @Published var smartLibraryBadgeSize: CollectionTileBadgeSize {
-        didSet {
-            defaults.set(smartLibraryBadgeSize.rawValue, forKey: profile.key(Keys.smartLibraryBadgeSize))
-        }
-    }
+    @Setting("qooViewer.pref.smartLibraryBadgeSize") var smartLibraryBadgeSize: CollectionTileBadgeSize = .small
 
     /// スマートライブラリのシリーズの束で、表紙の後ろに重ねる紙の色(2026-09-22、利用者の要望)。**nil = 既定**
     /// (`defaultSmartLibrarySeriesSheet`。明暗の外観に追従するコントロールの地の色)。札の地の色と同じく「未指定」を別の状態で持つ。
-    @Published var smartLibrarySeriesSheetColor: RGBColorValue? {
-        didSet {
-            // nilは「キーごと消す」(collectionTileBackgroundColorと同じ理由)。
-            if let hexString = smartLibrarySeriesSheetColor?.hexString {
-                defaults.set(hexString, forKey: profile.key(Keys.smartLibrarySeriesSheetColor))
-            } else {
-                defaults.remove(forKey: profile.key(Keys.smartLibrarySeriesSheetColor))
-            }
-        }
-    }
+    @Setting("qooViewer.pref.smartLibrarySeriesSheetColor", decode: RGBColorValue.init(hexString:), encode: \.?.hexString)
+    var smartLibrarySeriesSheetColor: RGBColorValue? = nil
 
     /// ライブラリの「形の合わせ方」が「余白を付ける」(`CoverFit.pad`)のとき、表紙の周りの余白を塗る色(2026-09-24、利用者の要望)。
     /// **nil = 既定の白**(`defaultCoverMargin`)。余白を透明にしていた最初の版では、横長の表紙を縦長の枠に収めても地が
     /// 透けるだけで縦長の形に見えなかった(利用者の報告)。枠ごと塗って、表紙を枠の形のカードとして見せる。
-    @Published var collectionCoverMarginColor: RGBColorValue? {
-        didSet {
-            // nilは「キーごと消す」(collectionTileBackgroundColorと同じ理由)。
-            if let hexString = collectionCoverMarginColor?.hexString {
-                defaults.set(hexString, forKey: profile.key(Keys.collectionCoverMarginColor))
-            } else {
-                defaults.remove(forKey: profile.key(Keys.collectionCoverMarginColor))
-            }
-        }
-    }
+    @Setting("qooViewer.pref.collectionCoverMarginColor", decode: RGBColorValue.init(hexString:), encode: \.?.hexString)
+    var collectionCoverMarginColor: RGBColorValue? = nil
 
     /// スマートライブラリの同じもの(環境設定「スマートライブラリ」の「形の合わせ方」が「余白を付ける」のとき)。**nil = 既定の白**。
-    @Published var smartLibraryCoverMarginColor: RGBColorValue? {
-        didSet {
-            if let hexString = smartLibraryCoverMarginColor?.hexString {
-                defaults.set(hexString, forKey: profile.key(Keys.smartLibraryCoverMarginColor))
-            } else {
-                defaults.remove(forKey: profile.key(Keys.smartLibraryCoverMarginColor))
-            }
-        }
-    }
+    @Setting("qooViewer.pref.smartLibraryCoverMarginColor", decode: RGBColorValue.init(hexString:), encode: \.?.hexString)
+    var smartLibraryCoverMarginColor: RGBColorValue? = nil
 
     // MARK: - ホーム画面のホイールのスクロール量(ユーザー要望 2026-09-23)
 
@@ -322,11 +189,8 @@ final class AppearanceSettings: ObservableObject {
     /// 既定の3行は、macOSの一般的なホイールの感覚に合わせた値(ユーザーの判断)。設定にする前は、
     /// 高解像度ホイールのマウスだと行の高さに関わらず1ノッチ13ptしか動かなかった
     /// (`HomeWheelScroll`の型コメント。実測値はThumbnailGridView.isWheelOriginated)。
-    @Published var homeListWheelScrollRows: Double {
-        didSet {
-            defaults.set(homeListWheelScrollRows, forKey: profile.key(Keys.homeListWheelScrollRows))
-        }
-    }
+    @Setting("qooViewer.pref.homeListWheelScrollRows", range: AppearanceSettings.homeListWheelScrollRowsRange)
+    var homeListWheelScrollRows: Double = 3
     /// 下限0.5行はページ一覧と揃える。上限は10行 ―― リストの行は22ptと低く、5行では一度に動く量が
     /// 110ptにしかならないため(グリッドと違って1行が画面を占めない)。
     ///
@@ -340,11 +204,8 @@ final class AppearanceSettings: ObservableObject {
     /// コレクションの中のカバー・スマートライブラリのグリッド。
     ///
     /// 上限が5行なのはページ一覧と同じ理由(それ以上だと1ノッチで画面が丸ごと入れ替わる)。
-    @Published var homeGridWheelScrollRows: Double {
-        didSet {
-            defaults.set(homeGridWheelScrollRows, forKey: profile.key(Keys.homeGridWheelScrollRows))
-        }
-    }
+    @Setting("qooViewer.pref.homeGridWheelScrollRows", range: AppearanceSettings.homeGridWheelScrollRowsRange)
+    var homeGridWheelScrollRows: Double = 1
     /// 刻みは0.5行(リスト側と同じ)。
     static let homeGridWheelScrollRowsRange: ClosedRange<Double> = 0.5...5
 
@@ -353,16 +214,8 @@ final class AppearanceSettings: ObservableObject {
     /// nil(既定)は「システムの標準のタイトルバー」。札の地の色(collectionTileBackgroundColor)と同じく「未指定」を
     /// 別の状態として持つ ―― 標準のタイトルバーは明暗の外観に追従する素材で、1色に決め打ちするとそれが失われるため。
     /// 塗り方は WindowTitleBarColor(ウインドウの地の色 + 透明なタイトルバー)。
-    @Published var titleBarColor: RGBColorValue? {
-        didSet {
-            // nilは「キーごと消す」(collectionTileBackgroundColorと同じ理由)。
-            if let hexString = titleBarColor?.hexString {
-                defaults.set(hexString, forKey: profile.key(Keys.titleBarColor))
-            } else {
-                defaults.remove(forKey: profile.key(Keys.titleBarColor))
-            }
-        }
-    }
+    @Setting("qooViewer.pref.titleBarColor", decode: RGBColorValue.init(hexString:), encode: \.?.hexString)
+    var titleBarColor: RGBColorValue? = nil
 
     /// 色を指定していないときの札の地(明暗どちらの外観にも馴染む薄い地)。
     static let defaultCollectionTileBackground = Color.primary.opacity(0.07)
@@ -409,7 +262,7 @@ final class AppearanceSettings: ObservableObject {
     var sidePanelRevealDelayNanoseconds: UInt64 { Self.revealDelayNanoseconds(sidePanelRevealDelay) }
     private static func revealDelayNanoseconds(_ seconds: Double) -> UInt64 {
         // 範囲へ収めてから(範囲の外の値で UInt64 の変換がトラップしない。2026-09-23 の 3 回目の監査の中 3)。
-        UInt64(AppPreferences.clampedMegabytes(seconds, default: 0, range: autoRevealDelayRange) * 1_000_000_000)
+        UInt64(AppPreferences.storedDouble(seconds, default: 0, range: autoRevealDelayRange) * 1_000_000_000)
     }
 
     /// アプリの外観(ライト/ダーク。既定は「システムに従う」)。
@@ -417,12 +270,7 @@ final class AppearanceSettings: ObservableObject {
     /// 表示言語はSceneごとの`.environment(\.locale, ...)`で効かせるが、こちらはウインドウの外の
     /// AppKitのUI(ダイアログ・カラーパネル・Dockメニュー)にも効かせる必要があるため、
     /// SwiftUIではなくNSApp.appearanceで反映する(AppAppearanceApplierの型コメント参照)。
-    @Published var appAppearance: AppAppearance {
-        didSet {
-            defaults.set(appAppearance.rawValue, forKey: profile.key(Keys.appAppearance))
-            if appliesToApp { AppAppearanceApplier.shared.apply(appAppearance) }
-        }
-    }
+    @Setting("qooViewer.pref.appAppearance") var appAppearance: AppAppearance = .system
 
     /// プログレスバーにカーソルを合わせたときに、フィルムストリップ(サムネイル・ファイル名・
     /// ページ番号を含むプレビュー)を表示するかどうか(既定ON)。OFFにすると、サムネイルの
@@ -434,15 +282,7 @@ final class AppearanceSettings: ObservableObject {
     /// 見た目の設定(枚数・文字の大きさ・強調)を足すにあたって、**この1つだけ別の画面に残すと
     /// 「どれがどこに効くのか分からない」**からで、ページ一覧の拡大プレビューを「外観」へ
     /// 移したときとまったく同じ理由(AppearanceSettingsView.pageListSectionのコメント参照)。
-    /// keys(for:)/apply(_:for:)での担当も`.reading`から`.appearance`へ移してある。
-    @Published var showProgressBarThumbnailPreview: Bool {
-        didSet {
-            defaults.set(
-                showProgressBarThumbnailPreview,
-                forKey: profile.key(Keys.showProgressBarThumbnailPreview)
-            )
-        }
-    }
+    @Setting("qooViewer.pref.showProgressBarThumbnailPreview") var showProgressBarThumbnailPreview = true
 
     // MARK: - プログレスバーのフィルムストリップの見た目(ユーザー要望)
 
@@ -458,9 +298,8 @@ final class AppearanceSettings: ObservableObject {
     /// ときに1枚が画面を突き抜けるほど大きくならないよう、1枚の幅には上限がある
     /// (ProgressBarView.maxCellWidth参照)。
     /// SettingsSliderがDoubleを扱うため、枚数もDoubleとして持つ(recentFilesLimitと同じ)。
-    @Published var filmstripThumbnailCount: Double {
-        didSet { defaults.set(filmstripThumbnailCount, forKey: profile.key(Keys.filmstripThumbnailCount)) }
-    }
+    @Setting("qooViewer.pref.filmstripThumbnailCount", range: AppearanceSettings.filmstripThumbnailCountRange)
+    var filmstripThumbnailCount: Double = 9
     static let filmstripThumbnailCountRange: ClosedRange<Double> = 3...15
 
     /// フィルムストリップのサムネイルに添える文字として何を出すか(FilmstripCaptionStyle参照)。
@@ -469,11 +308,7 @@ final class AppearanceSettings: ObservableObject {
     /// 枚数を増やすとファイル名は潰れて読めなくなり、ただの帯になってしまうため、
     /// 出す情報を選べるようにした(ユーザー要望)。カーソル位置のページ番号だけは
     /// この設定に関わらず常に出す(理由はFilmstripCaptionStyleのコメント参照)。
-    @Published var filmstripCaptionStyle: FilmstripCaptionStyle {
-        didSet {
-            defaults.set(filmstripCaptionStyle.rawValue, forKey: profile.key(Keys.filmstripCaptionStyle))
-        }
-    }
+    @Setting("qooViewer.pref.filmstripCaptionStyle") var filmstripCaptionStyle: FilmstripCaptionStyle = .fileNameAndPageNumber
 
     /// フィルムストリップのサムネイルに添える文字(ファイル名・ページ番号・書庫内の相対パス)の
     /// 大きさ(pt、既定10)。
@@ -482,9 +317,8 @@ final class AppearanceSettings: ObservableObject {
     /// macOSではこの2つはどちらも10ptなので、既定値のままなら見た目は1ピクセルも変わらない
     /// (thumbnailGridCaptionFontSizeの既定11ptと同じ考え方)。
     /// 範囲もページ一覧の「文字の大きさ」と揃えてある(片方だけ別の範囲にしない)。
-    @Published var filmstripFontSize: Double {
-        didSet { defaults.set(filmstripFontSize, forKey: profile.key(Keys.filmstripFontSize)) }
-    }
+    @Setting("qooViewer.pref.filmstripFontSize", range: AppearanceSettings.filmstripFontSizeRange)
+    var filmstripFontSize: Double = 10
     static let filmstripFontSizeRange: ClosedRange<Double> = 8...20
 
     /// カーソル位置以外のサムネイルを暗くするか(既定ON=従来どおり)。
@@ -493,9 +327,7 @@ final class AppearanceSettings: ObservableObject {
     /// 相対的に目立つようにする。暗くされたページの中身を読み取りたい場合に邪魔になる
     /// (画像そのものが暗いページでは特に)ため、OFFにできるようにした。OFFでも、
     /// カーソル直下のセルは枠・光彩・ページ番号バッジの色で区別が付く。
-    @Published var filmstripDimsOtherPages: Bool {
-        didSet { defaults.set(filmstripDimsOtherPages, forKey: profile.key(Keys.filmstripDimsOtherPages)) }
-    }
+    @Setting("qooViewer.pref.filmstripDimsOtherPages") var filmstripDimsOtherPages = true
 
     /// カーソル位置のサムネイルを強調する色(プリセット、または「カスタム」)。
     /// 枠線・光彩(shadow)・ページ番号バッジの3つに同じ色を使う(ProgressBarView参照)。
@@ -504,21 +336,10 @@ final class AppearanceSettings: ObservableObject {
     /// 「サムネイルの中の1枚を色で示す」というまったく同じ用途で、同じ選択肢が要るため
     /// (同じ意味の列挙を2つ持つと、片方にだけ色を足したときに食い違う)。
     /// 既定の`.accent`は従来どおりシステムの強調表示の色(多くの環境では青)。
-    @Published var filmstripHighlightColorOption: PageBorderColorOption {
-        didSet {
-            defaults.set(
-                filmstripHighlightColorOption.rawValue, forKey: profile.key(Keys.filmstripHighlightColorOption)
-            )
-        }
-    }
+    @Setting("qooViewer.pref.filmstripHighlightColorOption") var filmstripHighlightColorOption: PageBorderColorOption = .accent
     /// 上が`.custom`のときに使うRGB値(thumbnailGridBorderCustomColorとまったく同じ考え方)。
-    @Published var filmstripHighlightCustomColor: RGBColorValue {
-        didSet {
-            defaults.set(
-                filmstripHighlightCustomColor.hexString, forKey: profile.key(Keys.filmstripHighlightCustomColor)
-            )
-        }
-    }
+    @Setting("qooViewer.pref.filmstripHighlightCustomColor", decode: RGBColorValue.init(hexString:), encode: \.hexString)
+    var filmstripHighlightCustomColor: RGBColorValue = AppearanceSettings.defaultFilmstripHighlightCustomColor
     /// カスタムの強調色をまだ一度も指定していないときの初期値。ページ一覧の枠と同じ橙
     /// (既定の`.accent`から遠く、暗いサムネイルの上でも埋もれない色)。
     static let defaultFilmstripHighlightCustomColor = RGBColorValue(red: 255, green: 149, blue: 0)
@@ -534,72 +355,48 @@ final class AppearanceSettings: ObservableObject {
     /// カーソル位置のサムネイルの枠線の太さ(pt、既定3)。強調していないセルの枠は1ptのまま。
     /// 上限8ptは、サムネイルを小さくしている(=枚数を多くしている)ときに枠だけで
     /// セルが埋まってしまわない範囲。
-    @Published var filmstripHighlightBorderWidth: Double {
-        didSet {
-            defaults.set(
-                filmstripHighlightBorderWidth, forKey: profile.key(Keys.filmstripHighlightBorderWidth)
-            )
-        }
-    }
+    @Setting("qooViewer.pref.filmstripHighlightBorderWidth", range: AppearanceSettings.filmstripHighlightBorderWidthRange)
+    var filmstripHighlightBorderWidth: Double = 3
     static let filmstripHighlightBorderWidthRange: ClosedRange<Double> = 1...8
 
     // MARK: - ページ一覧(サムネイルグリッド)。ユーザー要望: サイズ・間隔・余白を調整したい
 
     /// ページ一覧のサムネイル1枚の大きさ(pt、正方形の一辺)。パネル上部のスライダーと
     /// 環境設定「閲覧中の動作」の両方から同じ値を変える。以前は120pt固定だった。
-    @Published var thumbnailGridCellSize: Double {
-        didSet { defaults.set(thumbnailGridCellSize, forKey: profile.key(Keys.thumbnailGridCellSize)) }
-    }
+    @Setting("qooViewer.pref.thumbnailGridCellSize", range: AppearanceSettings.thumbnailGridCellSizeRange)
+    var thumbnailGridCellSize: Double = 120
     static let thumbnailGridCellSizeRange: ClosedRange<Double> = 80...320
     /// サムネイル同士の横の間隔(pt)。
-    @Published var thumbnailGridHorizontalSpacing: Double {
-        didSet { defaults.set(thumbnailGridHorizontalSpacing, forKey: profile.key(Keys.thumbnailGridHorizontalSpacing)) }
-    }
+    @Setting("qooViewer.pref.thumbnailGridHorizontalSpacing", range: AppearanceSettings.thumbnailGridSpacingRange)
+    var thumbnailGridHorizontalSpacing: Double = 10
     /// サムネイル同士の縦の間隔(pt)。
-    @Published var thumbnailGridVerticalSpacing: Double {
-        didSet { defaults.set(thumbnailGridVerticalSpacing, forKey: profile.key(Keys.thumbnailGridVerticalSpacing)) }
-    }
+    @Setting("qooViewer.pref.thumbnailGridVerticalSpacing", range: AppearanceSettings.thumbnailGridSpacingRange)
+    var thumbnailGridVerticalSpacing: Double = 10
     static let thumbnailGridSpacingRange: ClosedRange<Double> = 0...40
     /// パネルの左右に残す余白(画像表示領域の幅に対する片側の%)。列数は残りの幅から自動で決まる。
-    @Published var thumbnailGridHorizontalMarginPercent: Double {
-        didSet { defaults.set(thumbnailGridHorizontalMarginPercent, forKey: profile.key(Keys.thumbnailGridHorizontalMarginPercent)) }
-    }
+    @Setting("qooViewer.pref.thumbnailGridHorizontalMarginPercent", range: AppearanceSettings.thumbnailGridMarginPercentRange)
+    var thumbnailGridHorizontalMarginPercent: Double = 10
     /// パネルの上下に残す余白(画像表示領域の高さに対する片側の%)。
-    @Published var thumbnailGridVerticalMarginPercent: Double {
-        didSet { defaults.set(thumbnailGridVerticalMarginPercent, forKey: profile.key(Keys.thumbnailGridVerticalMarginPercent)) }
-    }
+    @Setting("qooViewer.pref.thumbnailGridVerticalMarginPercent", range: AppearanceSettings.thumbnailGridMarginPercentRange)
+    var thumbnailGridVerticalMarginPercent: Double = 5
     static let thumbnailGridMarginPercentRange: ClosedRange<Double> = 0...40
 
     /// サムネイルの下に何を書くか(ThumbnailCaptionStyle参照)。既定はこれまでどおりページ番号。
-    @Published var thumbnailGridCaptionStyle: ThumbnailCaptionStyle {
-        didSet {
-            defaults.set(thumbnailGridCaptionStyle.rawValue, forKey: profile.key(Keys.thumbnailGridCaptionStyle))
-        }
-    }
+    @Setting("qooViewer.pref.thumbnailGridCaptionStyle") var thumbnailGridCaptionStyle: ThumbnailCaptionStyle = .pageNumber
     /// サムネイルの下の文字の大きさ(pt)。既定の11ptは、従来使っていた`.caption2`の実寸に
     /// 合わせたもの(値を変えていない人の見た目が変わらないようにするため)。
-    @Published var thumbnailGridCaptionFontSize: Double {
-        didSet {
-            defaults.set(thumbnailGridCaptionFontSize, forKey: profile.key(Keys.thumbnailGridCaptionFontSize))
-        }
-    }
+    @Setting("qooViewer.pref.thumbnailGridCaptionFontSize", range: AppearanceSettings.thumbnailGridCaptionFontSizeRange)
+    var thumbnailGridCaptionFontSize: Double = 11
     /// 下限8ptは、Retinaでもぎりぎり字形が潰れない大きさ。上限20ptは、サムネイルの最小サイズ
     /// (80pt)に対して文字が主役になってしまわない範囲。
     static let thumbnailGridCaptionFontSizeRange: ClosedRange<Double> = 8...20
 
     /// 表示中のページを示す枠の色(プリセット、または「カスタム」)。ユーザー要望。
-    @Published var thumbnailGridBorderColorOption: PageBorderColorOption {
-        didSet {
-            defaults.set(thumbnailGridBorderColorOption.rawValue, forKey: profile.key(Keys.thumbnailGridBorderColorOption))
-        }
-    }
+    @Setting("qooViewer.pref.thumbnailGridBorderColorOption") var thumbnailGridBorderColorOption: PageBorderColorOption = .accent
     /// 上が`.custom`のときに使うRGB値。`customBackgroundColor`とまったく同じ考え方で、
     /// プリセットへ戻してからカスタムを選び直しても、作った色はそのまま残る。
-    @Published var thumbnailGridBorderCustomColor: RGBColorValue {
-        didSet {
-            defaults.set(thumbnailGridBorderCustomColor.hexString, forKey: profile.key(Keys.thumbnailGridBorderCustomColor))
-        }
-    }
+    @Setting("qooViewer.pref.thumbnailGridBorderCustomColor", decode: RGBColorValue.init(hexString:), encode: \.hexString)
+    var thumbnailGridBorderCustomColor: RGBColorValue = AppearanceSettings.defaultThumbnailGridBorderCustomColor
     /// カスタムの枠色をまだ一度も指定していないときの初期値。既定の`.accent`(多くの環境では青)
     /// から遠く、暗いサムネイルの上でも埋もれない橙にしてある。
     static let defaultThumbnailGridBorderCustomColor = RGBColorValue(red: 255, green: 149, blue: 0)
@@ -620,11 +417,8 @@ final class AppearanceSettings: ObservableObject {
     /// スクロールには効かせない。理由は`invertTwoFingerScrolling`が逆にトラックパッド
     /// だけを対象にしているのと同じで、両者は操作の質が違い、片方に合う値がもう片方では
     /// 極端になるため(そちらのコメント参照)。
-    @Published var thumbnailGridWheelScrollRows: Double {
-        didSet {
-            defaults.set(thumbnailGridWheelScrollRows, forKey: profile.key(Keys.thumbnailGridWheelScrollRows))
-        }
-    }
+    @Setting("qooViewer.pref.thumbnailGridWheelScrollRows", range: AppearanceSettings.thumbnailGridWheelScrollRowsRange)
+    var thumbnailGridWheelScrollRows: Double = 1
     /// 下限0.5行は「1ノッチで半行ぶんだけ動かして、行の途中を覗く」用途。上限5行は、
     /// それ以上にすると1ノッチで画面が丸ごと入れ替わり、どこを見ていたか分からなくなるため。
     ///
@@ -635,53 +429,33 @@ final class AppearanceSettings: ObservableObject {
     // MARK: - すりガラスの面ごとの見た目(ユーザー要望)
 
     /// ページ一覧パネルの背景。
-    @Published var pageListSurfaceStyle: PanelSurfaceStyle {
-        didSet { Self.save(pageListSurfaceStyle, for: .pageList, profile: profile, defaults: defaults) }
-    }
+    @Setting(surface: .pageList) var pageListSurfaceStyle: PanelSurfaceStyle
     /// ツールバーの背景(自動的に隠す設定のときに重ねて表示される帯)。
-    @Published var toolbarSurfaceStyle: PanelSurfaceStyle {
-        didSet { Self.save(toolbarSurfaceStyle, for: .toolbar, profile: profile, defaults: defaults) }
-    }
+    @Setting(surface: .toolbar) var toolbarSurfaceStyle: PanelSurfaceStyle
     /// プログレスバーの背景(同上)。
-    @Published var progressBarSurfaceStyle: PanelSurfaceStyle {
-        didSet { Self.save(progressBarSurfaceStyle, for: .progressBar, profile: profile, defaults: defaults) }
-    }
+    @Setting(surface: .progressBar) var progressBarSurfaceStyle: PanelSurfaceStyle
     /// サイドパネルの背景。
-    @Published var sidePanelSurfaceStyle: PanelSurfaceStyle {
-        didSet { Self.save(sidePanelSurfaceStyle, for: .sidePanel, profile: profile, defaults: defaults) }
-    }
+    @Setting(surface: .sidePanel) var sidePanelSurfaceStyle: PanelSurfaceStyle
     /// 上記以外の浮かぶ表示(「情報を見る」パネル・トースト・拡大率表示)の背景。
-    @Published var welcomeSurfaceStyle: PanelSurfaceStyle {
-        didSet { Self.save(welcomeSurfaceStyle, for: .welcome, profile: profile, defaults: defaults) }
-    }
-    @Published var overlaySurfaceStyle: PanelSurfaceStyle {
-        didSet { Self.save(overlaySurfaceStyle, for: .overlays, profile: profile, defaults: defaults) }
-    }
+    @Setting(surface: .welcome) var welcomeSurfaceStyle: PanelSurfaceStyle
+    @Setting(surface: .overlays) var overlaySurfaceStyle: PanelSurfaceStyle
 
-    /// 面を指定して現在の設定を読む。環境設定「外観」画面が`PanelSurface.allCases`を
-    /// そのまま並べられるようにするための窓口(4面ぶんの`if`を画面側に書かせないため)。
-    func surfaceStyle(for surface: PanelSurface) -> PanelSurfaceStyle {
+    /// 面を指定した設定。環境設定「外観」画面が`PanelSurface.allCases`を
+    /// そのまま並べられるようにするための窓口(面ごとの`if`を画面側に書かせないため)。
+    private func surfaceSetting(_ surface: PanelSurface) -> Setting<PanelSurfaceStyle> {
         switch surface {
-        case .pageList: return pageListSurfaceStyle
-        case .toolbar: return toolbarSurfaceStyle
-        case .progressBar: return progressBarSurfaceStyle
-        case .sidePanel: return sidePanelSurfaceStyle
-        case .welcome: return welcomeSurfaceStyle
-        case .overlays: return overlaySurfaceStyle
+        case .pageList: _pageListSurfaceStyle
+        case .toolbar: _toolbarSurfaceStyle
+        case .progressBar: _progressBarSurfaceStyle
+        case .sidePanel: _sidePanelSurfaceStyle
+        case .welcome: _welcomeSurfaceStyle
+        case .overlays: _overlaySurfaceStyle
         }
     }
 
-    /// 面を指定して設定を書く(上の対)。
-    func setSurfaceStyle(_ style: PanelSurfaceStyle, for surface: PanelSurface) {
-        switch surface {
-        case .pageList: pageListSurfaceStyle = style
-        case .toolbar: toolbarSurfaceStyle = style
-        case .progressBar: progressBarSurfaceStyle = style
-        case .sidePanel: sidePanelSurfaceStyle = style
-        case .welcome: welcomeSurfaceStyle = style
-        case .overlays: overlaySurfaceStyle = style
-        }
-    }
+    func surfaceStyle(for surface: PanelSurface) -> PanelSurfaceStyle { surfaceSetting(surface).wrappedValue }
+
+    func setSurfaceStyle(_ style: PanelSurfaceStyle, for surface: PanelSurface) { surfaceSetting(surface).wrappedValue = style }
 
     /// 面を指定したBinding。`ForEach(PanelSurface.allCases)`の中からスライダー等へ直接渡せる。
     func surfaceStyleBinding(for surface: PanelSurface) -> Binding<PanelSurfaceStyle> {
@@ -691,297 +465,61 @@ final class AppearanceSettings: ObservableObject {
         )
     }
 
-    private static func save(
-        _ style: PanelSurfaceStyle, for surface: PanelSurface, profile: AppearanceProfile, defaults: SavedSettings
-    ) {
-        defaults.set(style.materialOpacity, forKey: profile.key(Keys.panelSurfaceMaterialOpacity(surface)))
-        defaults.set(style.tintColor.hexString, forKey: profile.key(Keys.panelSurfaceTintColor(surface)))
-        defaults.set(style.tintOpacity, forKey: profile.key(Keys.panelSurfaceTintOpacity(surface)))
-        defaults.set(style.contentShadowLevel, forKey: profile.key(Keys.panelSurfaceContentShadowLevel(surface)))
-    }
-
-    /// 保存済みの設定を読む。1つでも欠けていればその項目だけ既定値で補う
-    /// (面を後から増やしたときに、既存ユーザーの環境で既定値が使われるようにするため)。
-    private static func loadSurfaceStyle(
-        for surface: PanelSurface, profile: AppearanceProfile, defaults: SavedSettings
-    ) -> PanelSurfaceStyle {
-        let fallback = surface.defaultStyle
-        let materialOpacity =
-            (defaults.value(forKey: profile.key(Keys.panelSurfaceMaterialOpacity(surface))) as Double?)
-            ?? fallback.materialOpacity
-        let tintColor =
-            ((defaults.value(forKey: profile.key(Keys.panelSurfaceTintColor(surface))) as String?).flatMap(RGBColorValue.init(hexString:)))
-            ?? fallback.tintColor
-        let tintOpacity =
-            (defaults.value(forKey: profile.key(Keys.panelSurfaceTintOpacity(surface))) as Double?)
-            ?? fallback.tintOpacity
-        let contentShadowLevel =
-            (defaults.value(forKey: profile.key(Keys.panelSurfaceContentShadowLevel(surface))) as Int?)
-            ?? fallback.contentShadowLevel
-        return PanelSurfaceStyle(
-            materialOpacity: materialOpacity, tintColor: tintColor, tintOpacity: tintOpacity,
-            contentShadowLevel: contentShadowLevel
-        )
-    }
-
     /// ページ一覧のサムネイルにカーソルを合わせたとき拡大プレビュー(ポップオーバー)を出すか。
     /// OFFにしたい、というユーザー要望。**ページ一覧だけ**に効く。サイドパネルのページモード・
     /// ブックマーク編集・書き出しウインドウの同種のプレビューには効かせない(それらのサムネイルは
     /// サイズ調整が無く、拡大が無いと何のページか分からなくなるため。ユーザー指示)。
-    @Published var showThumbnailHoverPreview: Bool {
-        didSet { defaults.set(showThumbnailHoverPreview, forKey: profile.key(Keys.showThumbnailHoverPreview)) }
-    }
+    @Setting("qooViewer.pref.showThumbnailHoverPreview") var showThumbnailHoverPreview = true
 
     init(profile: AppearanceProfile, defaults: SavedSettings) {
         self.profile = profile
-        self.defaults = defaults
-        self.appliesToApp = profile == .normal && defaults.isApp
-        self.backgroundColorOption =
-            BackgroundColorOption(rawValue: (defaults.value(forKey: profile.key(Keys.backgroundColorOption)) as String?) ?? "") ?? .black
-        self.customBackgroundColor =
-            RGBColorValue(hexString: (defaults.value(forKey: profile.key(Keys.customBackgroundColor)) as String?) ?? "")
-            ?? Self.defaultCustomBackgroundColor
-        // 数値はどれも設定画面の範囲へ収めて読む(保存データの JSON の取り込みが範囲を見ないため。AppPreferences.storedDouble)。
-        // 既定は0(待たずに表示)。この設定を入れる前と同じ挙動にしておく。
-        self.toolbarRevealDelay = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.toolbarRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
-        self.progressBarRevealDelay = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.progressBarRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
-        self.sidePanelRevealDelay = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.sidePanelRevealDelay)), default: 0, range: Self.autoRevealDelayRange)
-        self.appAppearance = AppAppearance(rawValue: (defaults.value(forKey: profile.key(Keys.appAppearance)) as String?) ?? "") ?? .system
-        self.showProgressBarThumbnailPreview =
-            (defaults.value(forKey: profile.key(Keys.showProgressBarThumbnailPreview)) as Bool?) ?? true
-        // フィルムストリップの見た目。既定値はどれも「これまでの見た目と1ピクセルも変わらない」値
-        // (9枚・10pt・暗くする・アクセントカラー・3pt)。
-        self.filmstripThumbnailCount =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.filmstripThumbnailCount)), default: 9, range: Self.filmstripThumbnailCountRange)
-        self.filmstripFontSize = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.filmstripFontSize)), default: 10, range: Self.filmstripFontSizeRange)
-        self.filmstripCaptionStyle =
-            FilmstripCaptionStyle(rawValue: (defaults.value(forKey: profile.key(Keys.filmstripCaptionStyle)) as String?) ?? "")
-            ?? .fileNameAndPageNumber
-        self.filmstripDimsOtherPages =
-            (defaults.value(forKey: profile.key(Keys.filmstripDimsOtherPages)) as Bool?) ?? true
-        self.filmstripHighlightColorOption =
-            PageBorderColorOption(rawValue: (defaults.value(forKey: profile.key(Keys.filmstripHighlightColorOption)) as String?) ?? "")
-            ?? .accent
-        self.filmstripHighlightCustomColor =
-            (defaults.value(forKey: profile.key(Keys.filmstripHighlightCustomColor)) as String?).flatMap(RGBColorValue.init(hexString:))
-            ?? Self.defaultFilmstripHighlightCustomColor
-        self.filmstripHighlightBorderWidth =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.filmstripHighlightBorderWidth)), default: 3, range: Self.filmstripHighlightBorderWidthRange)
-        self.thumbnailGridCellSize = AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridCellSize)), default: 120, range: Self.thumbnailGridCellSizeRange)
-        self.thumbnailGridHorizontalSpacing =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridHorizontalSpacing)), default: 10, range: Self.thumbnailGridSpacingRange)
-        self.thumbnailGridVerticalSpacing =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridVerticalSpacing)), default: 10, range: Self.thumbnailGridSpacingRange)
-        self.thumbnailGridHorizontalMarginPercent =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridHorizontalMarginPercent)), default: 10, range: Self.thumbnailGridMarginPercentRange)
-        self.thumbnailGridVerticalMarginPercent =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridVerticalMarginPercent)), default: 5, range: Self.thumbnailGridMarginPercentRange)
-        self.showThumbnailHoverPreview = (defaults.value(forKey: profile.key(Keys.showThumbnailHoverPreview)) as Bool?) ?? true
-        self.thumbnailGridCaptionStyle =
-            ThumbnailCaptionStyle(rawValue: (defaults.value(forKey: profile.key(Keys.thumbnailGridCaptionStyle)) as String?) ?? "")
-            ?? .pageNumber
-        self.thumbnailGridCaptionFontSize =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridCaptionFontSize)), default: 11, range: Self.thumbnailGridCaptionFontSizeRange)
-        self.thumbnailGridBorderColorOption =
-            PageBorderColorOption(rawValue: (defaults.value(forKey: profile.key(Keys.thumbnailGridBorderColorOption)) as String?) ?? "")
-            ?? .accent
-        self.thumbnailGridBorderCustomColor =
-            (defaults.value(forKey: profile.key(Keys.thumbnailGridBorderCustomColor)) as String?).flatMap(RGBColorValue.init(hexString:))
-            ?? Self.defaultThumbnailGridBorderCustomColor
-        self.thumbnailGridWheelScrollRows =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.thumbnailGridWheelScrollRows)), default: 1, range: Self.thumbnailGridWheelScrollRowsRange)
-        self.pageListSurfaceStyle = Self.loadSurfaceStyle(for: .pageList, profile: profile, defaults: defaults)
-        self.toolbarSurfaceStyle = Self.loadSurfaceStyle(for: .toolbar, profile: profile, defaults: defaults)
-        self.progressBarSurfaceStyle = Self.loadSurfaceStyle(for: .progressBar, profile: profile, defaults: defaults)
-        self.sidePanelSurfaceStyle = Self.loadSurfaceStyle(for: .sidePanel, profile: profile, defaults: defaults)
-        self.welcomeSurfaceStyle = Self.loadSurfaceStyle(for: .welcome, profile: profile, defaults: defaults)
-        self.overlaySurfaceStyle = Self.loadSurfaceStyle(for: .overlays, profile: profile, defaults: defaults)
-        // 背後を透かすすりガラスの4スイッチ。既定OFF(toolbarDockedGlassのコメント参照)。
-        self.toolbarDockedGlass = (defaults.value(forKey: profile.key(Keys.toolbarDockedGlass)) as Bool?) ?? false
-        self.progressBarDockedGlass =
-            (defaults.value(forKey: profile.key(Keys.progressBarDockedGlass)) as Bool?) ?? false
-        self.sidePanelDockedGlass =
-            (defaults.value(forKey: profile.key(Keys.sidePanelDockedGlass)) as Bool?) ?? false
-        self.welcomeGlass = (defaults.value(forKey: profile.key(Keys.welcomeGlass)) as Bool?) ?? false
-        self.collectionCoverCaptionStyle =
-            CollectionCoverCaptionStyle(
-                rawValue: (defaults.value(forKey: profile.key(Keys.collectionCoverCaptionStyle)) as String?) ?? ""
-            ) ?? .none
-        self.collectionCoverCaptionFontSize =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.collectionCoverCaptionFontSize)), default: 10, range: Self.collectionCoverCaptionFontSizeRange)
-        self.collectionTileNameFontSize =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.collectionTileNameFontSize)), default: 13, range: Self.collectionTileNameFontSizeRange)
-        self.collectionTileBadgeSize =
-            CollectionTileBadgeSize(
-                rawValue: (defaults.value(forKey: profile.key(Keys.collectionTileBadgeSize)) as String?) ?? ""
-            ) ?? .small
-        self.collectionTileBackgroundColor =
-            (defaults.value(forKey: profile.key(Keys.collectionTileBackgroundColor)) as String?)
-            .flatMap(RGBColorValue.init(hexString:))
-        self.titleBarColor = (defaults.value(forKey: profile.key(Keys.titleBarColor)) as String?).flatMap(RGBColorValue.init(hexString:))
-        self.smartLibraryCaptionFontSize =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.smartLibraryCaptionFontSize)), default: 10, range: Self.smartLibraryCaptionFontSizeRange)
-        self.smartLibraryBadgeSize =
-            CollectionTileBadgeSize(rawValue: (defaults.value(forKey: profile.key(Keys.smartLibraryBadgeSize)) as String?) ?? "")
-            ?? .small
-        self.smartLibrarySeriesSheetColor =
-            (defaults.value(forKey: profile.key(Keys.smartLibrarySeriesSheetColor)) as String?).flatMap(RGBColorValue.init(hexString:))
-        self.collectionCoverMarginColor =
-            (defaults.value(forKey: profile.key(Keys.collectionCoverMarginColor)) as String?).flatMap(RGBColorValue.init(hexString:))
-        self.smartLibraryCoverMarginColor =
-            (defaults.value(forKey: profile.key(Keys.smartLibraryCoverMarginColor)) as String?).flatMap(RGBColorValue.init(hexString:))
-        self.homeListWheelScrollRows =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.homeListWheelScrollRows)), default: 3, range: Self.homeListWheelScrollRowsRange)
-        self.homeGridWheelScrollRows =
-            AppPreferences.storedDouble(defaults.value(forKey: profile.key(Keys.homeGridWheelScrollRows)), default: 1, range: Self.homeGridWheelScrollRowsRange)
-        // didSet は初期化では走らないので、ライト/ダークはここから1回。最初のウインドウが作られるより前
+        settings = AnySetting.connect(self, to: defaults, willChange: objectWillChange, key: profile.key)
+        guard profile == .normal, defaults.isApp else { return }
+        _appAppearance.onChange = { [unowned self] in AppAppearanceApplier.shared.apply(appAppearance) }
+        // onChange は初期化では走らないので、ライト/ダークはここから1回。最初のウインドウが作られるより前
         // (AppStores 経由で QooViewerApp.init() から呼ばれる)なので、既定の外観が一瞬見えてから切り替わる、ということにはならない。
-        if appliesToApp { AppAppearanceApplier.shared.apply(appAppearance) }
+        AppAppearanceApplier.shared.apply(appAppearance)
     }
 
     // MARK: - 揃いごと写す・戻す
 
-    /// この揃いが使う保存キー(ノーマルなら従来のキー、シークレットなら末尾に `.privateWindow`)のすべて。
-    /// 設定を1つ足したら**ここにも足すこと**(AppearanceSettingsTests が網羅を確かめる)。
-    var allKeys: [String] {
-        let plain: [String] = [
-            // アプリ全体のライト/ダーク。画面上もこの画面のいちばん上にある
-            // (AppearanceSettingsView.appSection参照)。
-            Keys.appAppearance,
-            Keys.titleBarColor,
-            Keys.backgroundColorOption,
-            Keys.customBackgroundColor,
-            Keys.thumbnailGridCellSize,
-            Keys.thumbnailGridHorizontalSpacing,
-            Keys.thumbnailGridVerticalSpacing,
-            Keys.thumbnailGridHorizontalMarginPercent,
-            Keys.thumbnailGridVerticalMarginPercent,
-            Keys.thumbnailGridCaptionStyle,
-            Keys.thumbnailGridCaptionFontSize,
-            Keys.thumbnailGridBorderColorOption,
-            Keys.thumbnailGridBorderCustomColor,
-            // 拡大プレビューのON/OFFは、画面上も「外観」→「ページ一覧」にある
-            // (ページ一覧にしか効かないため)。**画面の置き場所とここは必ず揃えること** ――
-            // 食い違うと、その画面の「初期設定に戻す」で戻らない項目や、別の画面のボタンで
-            // 勝手に戻る項目が生まれる。先読み(preloadThumbnailGridPreviews)は
-            // 「キャッシュ」画面へ移した(AppPreferences.keys(for:)のcase .cache参照)。
-            Keys.showThumbnailHoverPreview,
-            // ホイールのスクロール行数もページ一覧パネル専用なので、画面ごと
-            // こちらへ移してある(ユーザーの指示)。
-            Keys.thumbnailGridWheelScrollRows,
-            // プログレスバーのフィルムストリップ一式。ON/OFFも見た目の設定も画面上は
-            // 同じセクションに並んでいるので、担当もまとめてこの画面
-            // (AppearanceSettingsView.filmstripSection参照)。
-            Keys.showProgressBarThumbnailPreview,
-            Keys.filmstripThumbnailCount,
-            Keys.filmstripCaptionStyle,
-            Keys.filmstripFontSize,
-            Keys.filmstripDimsOtherPages,
-            Keys.filmstripHighlightColorOption,
-            Keys.filmstripHighlightCustomColor,
-            Keys.filmstripHighlightBorderWidth,
-            // 「表示までの時間」は、面ごとのセクション(ツールバー/プログレスバー/
-            // サイドパネル)の中にあるので、この画面の担当
-            // (AppearanceSettingsView.revealDelayBinding(for:)参照)。
-            Keys.toolbarRevealDelay,
-            Keys.progressBarRevealDelay,
-            Keys.sidePanelRevealDelay,
-            // 背後を透かすすりガラスの4スイッチも、面ごとのセクションに並ぶ設定なので
-            // この画面の担当(AppearanceSettingsView.behindWindowGlassBinding(for:)参照)。
-            Keys.toolbarDockedGlass,
-            Keys.progressBarDockedGlass,
-            Keys.sidePanelDockedGlass,
-            Keys.welcomeGlass,
-            // コレクションのカバーの下の表示も、画面上は「外観」→「ウェルカム画面」に
-            // ある(PanelSurfaceSettingsView.welcomeSection参照)。
-            Keys.collectionCoverCaptionStyle,
-            Keys.collectionCoverCaptionFontSize,
-            Keys.collectionTileNameFontSize,
-            Keys.collectionTileBadgeSize,
-            Keys.collectionTileBackgroundColor,
-            Keys.collectionCoverMarginColor,
-            // スマートライブラリも画面上は「外観」→「ホーム」にある(PanelSurfaceSettingsView.smartLibrarySection)。
-            Keys.smartLibraryCaptionFontSize,
-            Keys.smartLibrarySeriesSheetColor,
-            Keys.smartLibraryCoverMarginColor,
-            Keys.smartLibraryBadgeSize,
-            // ホーム画面のホイールのスクロール量も、画面上は「外観」→「ホーム」にある
-            // (PanelSurfaceSettingsView.homeScrollingSection。ページ一覧のものと同じ扱い)。
-            Keys.homeListWheelScrollRows,
-            Keys.homeGridWheelScrollRows,
-        ]
-        // 面ごとの設定を1つ増やしたら**ここにも足すこと**。resetToDefaults() は保存先から読み直すので、キーを消し忘れると
-        // 古い値がそのまま戻ってきて「初期設定に戻す」が効かない(ユーザー報告: 「文字の影」だけリセットされない)。
-        let surfaces = PanelSurface.allCases.flatMap {
-            [
-                Keys.panelSurfaceMaterialOpacity($0),
-                Keys.panelSurfaceTintColor($0),
-                Keys.panelSurfaceTintOpacity($0),
-                Keys.panelSurfaceContentShadowLevel($0),
-            ]
-        }
-        return (plain + surfaces).map(profile.key)
-    }
-
-    /// 別の揃いの値をすべて写す。代入で各プロパティの didSet が走り、この揃いのキーへ書かれる。
-    /// シークレットの揃いを初めて使うときにノーマルの値から始める(AppPreferences.privateWindowsUseOwnAppearance)のと、
-    /// 「初期設定に戻す」(下)に使う。設定を1つ足したら**ここにも足すこと**(テストが名前を挙げて落ちる)。
+    /// 別の揃いの値をすべて写す。代入と同じに知らせて、この揃いのキーへ書く。シークレットの揃いを初めて使うときに
+    /// ノーマルの値から始める(AppPreferences.privateWindowsUseOwnAppearance)のと、保存データの取り込みに使う。
     func copyValues(from source: AppearanceSettings) {
-        backgroundColorOption = source.backgroundColorOption
-        customBackgroundColor = source.customBackgroundColor
-        toolbarRevealDelay = source.toolbarRevealDelay
-        progressBarRevealDelay = source.progressBarRevealDelay
-        sidePanelRevealDelay = source.sidePanelRevealDelay
-        toolbarDockedGlass = source.toolbarDockedGlass
-        progressBarDockedGlass = source.progressBarDockedGlass
-        sidePanelDockedGlass = source.sidePanelDockedGlass
-        welcomeGlass = source.welcomeGlass
-        collectionCoverCaptionStyle = source.collectionCoverCaptionStyle
-        collectionCoverCaptionFontSize = source.collectionCoverCaptionFontSize
-        collectionTileNameFontSize = source.collectionTileNameFontSize
-        collectionTileBadgeSize = source.collectionTileBadgeSize
-        collectionTileBackgroundColor = source.collectionTileBackgroundColor
-        smartLibraryCaptionFontSize = source.smartLibraryCaptionFontSize
-        smartLibrarySeriesSheetColor = source.smartLibrarySeriesSheetColor
-        collectionCoverMarginColor = source.collectionCoverMarginColor
-        smartLibraryCoverMarginColor = source.smartLibraryCoverMarginColor
-        smartLibraryBadgeSize = source.smartLibraryBadgeSize
-        homeListWheelScrollRows = source.homeListWheelScrollRows
-        homeGridWheelScrollRows = source.homeGridWheelScrollRows
-        titleBarColor = source.titleBarColor
-        appAppearance = source.appAppearance
-        showProgressBarThumbnailPreview = source.showProgressBarThumbnailPreview
-        filmstripThumbnailCount = source.filmstripThumbnailCount
-        filmstripCaptionStyle = source.filmstripCaptionStyle
-        filmstripFontSize = source.filmstripFontSize
-        filmstripDimsOtherPages = source.filmstripDimsOtherPages
-        filmstripHighlightColorOption = source.filmstripHighlightColorOption
-        filmstripHighlightCustomColor = source.filmstripHighlightCustomColor
-        filmstripHighlightBorderWidth = source.filmstripHighlightBorderWidth
-        thumbnailGridCellSize = source.thumbnailGridCellSize
-        thumbnailGridHorizontalSpacing = source.thumbnailGridHorizontalSpacing
-        thumbnailGridVerticalSpacing = source.thumbnailGridVerticalSpacing
-        thumbnailGridHorizontalMarginPercent = source.thumbnailGridHorizontalMarginPercent
-        thumbnailGridVerticalMarginPercent = source.thumbnailGridVerticalMarginPercent
-        thumbnailGridCaptionStyle = source.thumbnailGridCaptionStyle
-        thumbnailGridCaptionFontSize = source.thumbnailGridCaptionFontSize
-        thumbnailGridBorderColorOption = source.thumbnailGridBorderColorOption
-        thumbnailGridBorderCustomColor = source.thumbnailGridBorderCustomColor
-        thumbnailGridWheelScrollRows = source.thumbnailGridWheelScrollRows
-        showThumbnailHoverPreview = source.showThumbnailHoverPreview
-        for surface in PanelSurface.allCases {
-            setSurfaceStyle(source.surfaceStyle(for: surface), for: surface)
-        }
+        for (setting, other) in zip(settings, source.settings) { setting.copy(from: other) }
     }
 
     /// 環境設定「外観」の「初期設定に戻す」。**この揃いだけ**を出荷時の値へ戻す(もう一方の揃いには触れない)。
-    ///
-    /// 先にキーを消してから、既定値だけを持つ揃い(消した後の保存先から読み直したもの)を写す ―― キーを消し忘れると
-    /// 読み直しで古い値が戻ってくるので、`allKeys` の網羅が効く(AppPreferences.resetToDefaults と同じ作り)。
     func resetToDefaults() {
-        for key in allKeys {
-            defaults.remove(forKey: key)
-        }
-        copyValues(from: AppearanceSettings(profile: profile, defaults: defaults))
+        for setting in settings { setting.reset() }
+    }
+}
+
+private extension Setting<PanelSurfaceStyle> {
+    /// すりガラスの面ごとの見た目(PanelSurface参照)。面の識別子ごとに4つのキーへ分かれる。1つでも欠けていればその項目だけ
+    /// 既定値で補う(面を後から増やしたときに、既存ユーザーの環境で既定値が使われるようにするため)。
+    convenience init(surface: PanelSurface) {
+        let fallback = surface.defaultStyle
+        self.init(
+            fallback,
+            keys: ["materialOpacity", "tintColor", "tintOpacity", "contentShadowLevel"]
+                .map { "qooViewer.pref.surface.\(surface.rawValue).\($0)" },
+            pane: nil,
+            load: { settings, keys in
+                PanelSurfaceStyle(
+                    materialOpacity: settings.value(forKey: keys[0]) ?? fallback.materialOpacity,
+                    tintColor: (settings.value(forKey: keys[1]) as String?).flatMap(RGBColorValue.init(hexString:))
+                        ?? fallback.tintColor,
+                    tintOpacity: settings.value(forKey: keys[2]) ?? fallback.tintOpacity,
+                    contentShadowLevel: settings.value(forKey: keys[3]) ?? fallback.contentShadowLevel
+                )
+            },
+            store: { style, settings, keys in
+                settings.set(style.materialOpacity, forKey: keys[0])
+                settings.set(style.tintColor.hexString, forKey: keys[1])
+                settings.set(style.tintOpacity, forKey: keys[2])
+                settings.set(style.contentShadowLevel, forKey: keys[3])
+            }
+        )
     }
 }

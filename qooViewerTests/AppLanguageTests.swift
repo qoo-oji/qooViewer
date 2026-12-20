@@ -9,7 +9,7 @@ import Testing
 /// 切り替わらない ―― あの `locale:` は埋め込む数値などの書式にしか効かず、翻訳そのものは常に
 /// `Bundle.main`(= OS の言語)から引かれる。アプリ内の全箇所がそれで書かれていたために、
 /// ウインドウのタイトル・NSAlert の文言・ViewModel が組み立てる文字列が OS の言語のまま
-/// 残っていた(監査で発覚)。ここで固定するのは、`String(localized:language:)` が
+/// 残っていた(監査で発覚)。ここで固定するのは、`Locale.text(_:)` が
 /// **翻訳の選択まで**切り替えることそのもの。
 ///
 /// OS の言語がどちらでも同じ結果になるように書く(手元は日本語、CI は英語)。
@@ -21,30 +21,30 @@ struct AppLanguageTests {
 
     @Test("language: を渡すと、翻訳そのものが指定した言語で引かれる")
     func theLanguageParameterSelectsTheTranslation() {
-        #expect(String(localized: "Single Page", language: japanese) == "単ページ")
-        #expect(String(localized: "Single Page", language: english) == "Single Page")
-        #expect(String(localized: "Spread Right", language: japanese) == "見開き右")
-        #expect(String(localized: "Spread Right", language: english) == "Spread Right")
+        #expect(japanese.text("Single Page") == "単ページ")
+        #expect(english.text("Single Page") == "Single Page")
+        #expect(japanese.text("Spread Right") == "見開き右")
+        #expect(english.text("Spread Right") == "Spread Right")
     }
 
     @Test("同じキーでも、言語が違えば違う文字列になる")
     func differentLanguagesGiveDifferentStrings() {
         // OS の言語に依存しない形の確認 ―― Foundation の `locale:` 版ではここが必ず一致してしまう。
-        #expect(String(localized: "Follow System", language: japanese)
-            != String(localized: "Follow System", language: english))
+        #expect(japanese.text("Follow System")
+            != english.text("Follow System"))
     }
 
     @Test("翻訳を持たない言語は Bundle.main に任せる(落ちない)")
     func anUnsupportedLanguageFallsBackToTheMainBundle() {
         #expect(Locale(identifier: "fr").displayLanguageBundle == Bundle.main)
         // 引けること自体は保証する(何語になるかは OS の言語リスト次第)。
-        #expect(!String(localized: "Single Page", language: Locale(identifier: "fr")).isEmpty)
+        #expect(!(Locale(identifier: "fr")).text("Single Page").isEmpty)
     }
 
     @Test("地域付きのロケールでも、言語コードで .lproj を引ける")
     func regionalLocalesResolveByLanguageCode() {
-        #expect(String(localized: "Single Page", language: Locale(identifier: "ja_JP")) == "単ページ")
-        #expect(String(localized: "Single Page", language: Locale(identifier: "en_US")) == "Single Page")
+        #expect((Locale(identifier: "ja_JP")).text("Single Page") == "単ページ")
+        #expect((Locale(identifier: "en_US")).text("Single Page") == "Single Page")
     }
 
     @Test("PageLayoutState.title(locale:) も同じ言語で引く")

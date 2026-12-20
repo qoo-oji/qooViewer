@@ -1,0 +1,73 @@
+(プロパティ)	s:9qooViewer03QooB3AppV15keyBindingStore33_6356E950E2262B3A7E076DB556CFDE3CLLAA03KeyfG0Cvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer0B4ViewV15keyBindingStore33_E221052EB073E47F4E84CCBAFB7C8A84LLAA03KeyeF0Cvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer13KeyBindingRowV5storeAA0cD5StoreCvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer15MouseBindingRowV5storeAA03KeyD5StoreCvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer16FileBrowserStateC9bookSheetAA0cd4BookG0VSgvp	call:FileBrowserBookSheet.(型)
+(プロパティ)	s:9qooViewer19LibraryExportWindowV12backupStores33_333EB6E3F086B8C71429A4AD31DF8E59LLAA0c6ImportD7ServiceO06BackupG0Vvp	call:LibraryImportExportService.(型)
+(プロパティ)	s:9qooViewer19LibraryExportWindowV15keyBindingStore33_333EB6E3F086B8C71429A4AD31DF8E59LLAA03KeygH0Cvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer19LibraryImportWindowV0D7Outcome33_1EB78A912064999CEADCC195F735E40FLLV7summaryAA0cD13ExportServiceO0D7SummaryVvp	call:LibraryImportExportService.(型)
+(プロパティ)	s:9qooViewer19LibraryImportWindowV0D7Outcome33_1EB78A912064999CEADCC195F735E40FLLV8policiesAA0cD13ExportServiceO0D8PoliciesVvp	call:LibraryImportExportService.(型)
+(プロパティ)	s:9qooViewer19LibraryImportWindowV15defaultPolicies33_1EB78A912064999CEADCC195F735E40FLLAA0cD13ExportServiceO0dG0VvpZ	call:LibraryImportExportService.(型)
+(プロパティ)	s:9qooViewer19LibraryImportWindowV15keyBindingStore33_1EB78A912064999CEADCC195F735E40FLLAA03KeygH0Cvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer19SmartLibraryContentV014$s9qooViewer19cdE89V13exportRequest33_5D78472E0EF2B92AD42A64517C9DEAD4LL5StatefMp_20_initialStoredValue_fMu_02_5jklmnopQ0LL7SwiftUI9LazyStateVyAA21HomeBookExportRequestVSgGvgZ	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer19SmartLibraryContentV014$s9qooViewer19cdE89V13exportRequest33_5D78472E0EF2B92AD42A64517C9DEAD4LL5StatefMp_20_initialStoredValue_fMu_02_5jklmnopQ0LL7SwiftUI9LazyStateVyAA21HomeBookExportRequestVSgGvpZ	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer19SmartLibraryContentV13exportRequest33_5D78472E0EF2B92AD42A64517C9DEAD4LLAA014HomeBookExportG0VSgvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer19SmartLibraryContentV14$exportRequest33_5D78472E0EF2B92AD42A64517C9DEAD4LL7SwiftUI7BindingVyAA014HomeBookExportG0VSgGvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer19SmartLibraryContentV14_exportRequest33_5D78472E0EF2B92AD42A64517C9DEAD4LL7SwiftUI5StateVyAA014HomeBookExportG0VSgGSgvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer19SmartLibraryContentV15__exportRequest33_5D78472E0EF2B92AD42A64517C9DEAD4LL7SwiftUI9LazyStateVyAA014HomeBookExportG0VSgGvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer20CollectionDetailViewV014$s9qooViewer20cdE89V13exportRequest33_D87B90BBCFB2F1EA76E686A9CE92325ALL5StatefMp_20_initialStoredValue_fMu_01_jklmnopQ1ALL7SwiftUI9LazyStateVyAA21HomeBookExportRequestVSgGvgZ	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer20CollectionDetailViewV014$s9qooViewer20cdE89V13exportRequest33_D87B90BBCFB2F1EA76E686A9CE92325ALL5StatefMp_20_initialStoredValue_fMu_01_jklmnopQ1ALL7SwiftUI9LazyStateVyAA21HomeBookExportRequestVSgGvpZ	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer20CollectionDetailViewV13exportRequest33_D87B90BBCFB2F1EA76E686A9CE92325ALLAA014HomeBookExportG0VSgvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer20CollectionDetailViewV14$exportRequest33_D87B90BBCFB2F1EA76E686A9CE92325ALL7SwiftUI7BindingVyAA014HomeBookExportG0VSgGvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer20CollectionDetailViewV14_exportRequest33_D87B90BBCFB2F1EA76E686A9CE92325ALL7SwiftUI5StateVyAA014HomeBookExportG0VSgGSgvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer20CollectionDetailViewV15__exportRequest33_D87B90BBCFB2F1EA76E686A9CE92325ALL7SwiftUI9LazyStateVyAA014HomeBookExportG0VSgGvp	call:HomeBookExportRequest.(型)
+(プロパティ)	s:9qooViewer21HomeBookExportRequestV6exportAA011FileBrowserD5SheetV0E0Vvp	call:FileBrowserBookSheet.(型)
+(プロパティ)	s:9qooViewer21ModeInputSettingsViewV014$s9qooViewer21cdeF85V07editingC033_2C4AC0EFDA45CBBF2EEC3D2E58CE5D65LL5StatefMp_20_initialStoredValue_fMu_02_2klmnopqrS0LL7SwiftUI9LazyStateVyAA07ScalingC0OGvgZ	call:KeyBindingStore.(型), call:KeyBindingStore.overridableModes
+(プロパティ)	s:9qooViewer21ModeInputSettingsViewV014$s9qooViewer21cdeF85V07editingC033_2C4AC0EFDA45CBBF2EEC3D2E58CE5D65LL5StatefMp_20_initialStoredValue_fMu_02_2klmnopqrS0LL7SwiftUI9LazyStateVyAA07ScalingC0OGvpZ	call:KeyBindingStore.(型), call:KeyBindingStore.overridableModes
+(プロパティ)	s:9qooViewer21ModeInputSettingsViewV08$editingC033_2C4AC0EFDA45CBBF2EEC3D2E58CE5D65LL7SwiftUI7BindingVyAA07ScalingC0OGvp	call:KeyBindingStore.(型), call:KeyBindingStore.overridableModes
+(プロパティ)	s:9qooViewer21ModeInputSettingsViewV08_editingC033_2C4AC0EFDA45CBBF2EEC3D2E58CE5D65LL7SwiftUI5StateVyAA07ScalingC0OGSgvp	call:KeyBindingStore.(型), call:KeyBindingStore.overridableModes
+(プロパティ)	s:9qooViewer21ModeInputSettingsViewV09__editingC033_2C4AC0EFDA45CBBF2EEC3D2E58CE5D65LL7SwiftUI9LazyStateVyAA07ScalingC0OGvp	call:KeyBindingStore.(型), call:KeyBindingStore.overridableModes
+(プロパティ)	s:9qooViewer21ModeInputSettingsViewV5store33_2C4AC0EFDA45CBBF2EEC3D2E58CE5D65LLAA15KeyBindingStoreCvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer22KeyBindingSettingsViewV5store33_5DE40D8D42FBF3A48581723AE82E731CLLAA0cD5StoreCvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer24MouseBindingSettingsViewV5store33_E1DDDC550A5F3D033B1D4EDACBB347C3LLAA03KeyD5StoreCvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer26LibraryImportExportServiceO12BackupStoresV11keyBindingsAA15KeyBindingStoreCvp	call:KeyBindingStore.(型)
+(プロパティ)	s:9qooViewer9AppStoresC15keyBindingStoreAA03KeyfG0Cvp	call:KeyBindingStore.(型)
+qooViewer/App/AppStores.swift	init(dependencies:)	call:KeyBindingStore.(型), call:KeyBindingStore.init(defaults:)
+qooViewer/Services/LibraryImportExportService.swift	apply(_:policies:bookmarkStore:layoutStore:metadataStore:metadataRulesStore:collectionStore:backupStores:cachesPageList:)	call:KeyBindingStore.reloadFromDefaults()
+qooViewer/ViewModels/FileBrowserState.swift	releaseResources()	call:FileBrowserBookSheet.cancelExport()
+qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift	presentExport(of:isDirectory:format:)	call:FileBrowserBookSheet.(型), call:FileBrowserBookSheet.make(url:bookID:isDirectory:format:preferences:bookmarkStore:layoutStore:metadataStore:collectionStore:usesPageListCache:)
+qooViewer/Views/FileBrowser/FileBrowserPane.swift	bookSheet(_:)	call:FileBrowserBookSheet.(型), call:FileBrowserBookSheet.cancelExport(), call:FileBrowserBookSheet.id
+qooViewer/Views/KeyBindingSettingsView.swift	addKeyBindingIfAvailable(_:)	call:KeyBindingStore.addKeyBinding(_:for:in:), call:KeyBindingStore.conflictingAction(for:in:)
+qooViewer/Views/KeyBindingSettingsView.swift	getter:availableKeysToAdd	call:KeyBindingStore.assignedAction(for:in:)
+qooViewer/Views/KeyBindingSettingsView.swift	getter:body	call:KeyBindingStore.keys(for:in:), call:KeyBindingStore.removeKeyBinding(for:in:), call:KeyBindingStore.resetToDefaults(in:)
+qooViewer/Views/KeyBindingSettingsView.swift	getter:editingMode	call:KeyBindingStore.(型), call:KeyBindingStore.baseMode
+qooViewer/Views/LibraryExportWindow.swift	exportButtonTapped()	call:LibraryImportExportService.(型), call:LibraryImportExportService.buildExportFile(selection:bookmarkStore:layoutStore:metadataStore:metadataRulesStore:collectionStore:backupStores:cachesPageList:), call:LibraryImportExportService.getter:allSkippedFilePaths, call:LibraryImportExportService.write(_:to:placingWith:)
+qooViewer/Views/LibraryExportWindow.swift	getter:backupStores	call:LibraryImportExportService.(型)
+qooViewer/Views/LibraryImportWindow.swift	backupSummaryRows(_:)	call:LibraryImportExportService.(型), call:LibraryImportExportService.fileBrowser, call:LibraryImportExportService.readingStates, call:LibraryImportExportService.settings, call:LibraryImportExportService.smartLibrary
+qooViewer/Views/LibraryImportWindow.swift	chooseFileButtonTapped()	call:LibraryImportExportService.(型), call:LibraryImportExportService.read(from:)
+qooViewer/Views/LibraryImportWindow.swift	getter:body	call:LibraryImportExportService.(型), call:LibraryImportExportService.bookmarks, call:LibraryImportExportService.collections, call:LibraryImportExportService.fileBrowser, call:LibraryImportExportService.getter:titleKey, call:LibraryImportExportService.layouts, call:LibraryImportExportService.metadata, call:LibraryImportExportService.metadataRules, call:LibraryImportExportService.readingStates, call:LibraryImportExportService.settings, call:LibraryImportExportService.smartLibrary
+qooViewer/Views/LibraryImportWindow.swift	getter:defaultPolicies	call:LibraryImportExportService.(型), call:LibraryImportExportService.metadataRules, call:LibraryImportExportService.settings
+qooViewer/Views/LibraryImportWindow.swift	importButtonTapped()	call:LibraryImportExportService.(型), call:LibraryImportExportService.apply(_:policies:bookmarkStore:layoutStore:metadataStore:metadataRulesStore:collectionStore:backupStores:cachesPageList:)
+qooViewer/Views/LibraryImportWindow.swift	importSummaryView(_:)	call:LibraryImportExportService.(型), call:LibraryImportExportService.bookmarks, call:LibraryImportExportService.collections, call:LibraryImportExportService.layouts
+qooViewer/Views/LibraryImportWindow.swift	metadataSummaryRows(_:)	call:LibraryImportExportService.(型), call:LibraryImportExportService.metadata
+qooViewer/Views/LibraryImportWindow.swift	policyPicker(_:selection:)	call:LibraryImportExportService.(型), call:LibraryImportExportService.getter:titleKey
+qooViewer/Views/ModeInputSettingsView.swift	editingMode	call:KeyBindingStore.(型), call:KeyBindingStore.overridableModes
+qooViewer/Views/ModeInputSettingsView.swift	getter:bindingForScrollStep	call:KeyBindingStore.scrollStep(in:), call:KeyBindingStore.setScrollStep(_:in:)
+qooViewer/Views/ModeInputSettingsView.swift	getter:bindingForWheelBehavior	call:KeyBindingStore.setWheelBehavior(_:in:), call:KeyBindingStore.wheelBehavior(in:)
+qooViewer/Views/ModeInputSettingsView.swift	getter:body	call:KeyBindingStore.(型), call:KeyBindingStore.overridableModes, call:KeyBindingStore.resetToDefaults(in:), call:KeyBindingStore.scrollStepRange, call:KeyBindingStore.wheelBehavior(in:)
+qooViewer/Views/MouseBindingSettingsView.swift	addTriggerIfAvailable(_:)	call:KeyBindingStore.addMouseBinding(_:for:in:), call:KeyBindingStore.conflictingAction(for:in:)
+qooViewer/Views/MouseBindingSettingsView.swift	availableTriggers(in:)	call:KeyBindingStore.assignedAction(for:in:)
+qooViewer/Views/MouseBindingSettingsView.swift	getter:body	call:KeyBindingStore.removeMouseBinding(for:in:), call:KeyBindingStore.resetToDefaults(in:), call:KeyBindingStore.triggers(for:in:)
+qooViewer/Views/MouseBindingSettingsView.swift	getter:editingMode	call:KeyBindingStore.(型), call:KeyBindingStore.baseMode
+qooViewer/Views/MouseBindingSettingsView.swift	overlappingAssignment(with:)	call:KeyBindingStore.assignedAction(for:in:), call:KeyBindingStore.resolvedAction(for:in:)
+qooViewer/Views/ViewerView.swift	clickAction(button:zone:modifiers:)	call:KeyBindingStore.resolvedClickAction(button:zone:modifiers:in:)
+qooViewer/Views/ViewerView.swift	dismissThumbnailGridIfGestureAssigned(_:)	call:KeyBindingStore.resolvedDragAction(button:direction:modifiers:in:)
+qooViewer/Views/ViewerView.swift	dragAction(button:direction:modifiers:)	call:KeyBindingStore.resolvedDragAction(button:direction:modifiers:in:)
+qooViewer/Views/ViewerView.swift	getter:hasClickZoneAction	call:KeyBindingStore.hasAnyPointerAction(in:)
+qooViewer/Views/ViewerView.swift	handleScroll(deltaY:isInverted:modifiers:)	call:KeyBindingStore.wheelBehavior(in:)
+qooViewer/Views/ViewerView.swift	installScrollMonitor()	call:KeyBindingStore.resolvedAction(for:in:)
+qooViewer/Views/ViewerView.swift	scrollByStep(dx:dy:)	call:KeyBindingStore.scrollStep(in:)
+qooViewer/Views/ViewerView.swift	wheelAction(_:modifiers:)	call:KeyBindingStore.resolvedAction(for:in:)
+qooViewer/Views/Welcome/CollectionDetailView.swift	startExport(url:bookID:format:)	call:FileBrowserBookSheet.(型), call:FileBrowserBookSheet.make(url:bookID:isDirectory:format:preferences:bookmarkStore:layoutStore:metadataStore:collectionStore:usesPageListCache:), call:HomeBookExportRequest.(型)
+qooViewer/Views/Welcome/CrossFeatureActions.swift	homeBookExportSheet(_:allowsCoverSelection:)	call:FileBrowserBookSheet.(型), call:HomeBookExportRequest.(型)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	startExport(_:format:)	call:FileBrowserBookSheet.(型), call:FileBrowserBookSheet.make(url:bookID:isDirectory:format:preferences:bookmarkStore:layoutStore:metadataStore:collectionStore:usesPageListCache:), call:HomeBookExportRequest.(型)

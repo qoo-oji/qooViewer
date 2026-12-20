@@ -31,10 +31,10 @@ struct SettingsView: View {
     /// 8画面もあると、毎回「一般」から目的の画面まで探し直すことになるため
     /// (macOSのシステム設定も直前の画面を憶えている)。
     /// 保存済みの値が未知の文字列だった場合(将来caseを削除・改名したときなど)は
-    /// `@AppStorage` が既定値を返すので、「一般」が開くだけで壊れない。
+    /// 束縛(`SavedSettingBinding`)が既定値を返すので、「一般」が開くだけで壊れない。
     /// キーの綴りはSettingsNavigatorと共有する。あちらが「特定の画面を開いた状態で
     /// 環境設定を呼び出す」ためにこのキーへ直接書き込むため(SettingsNavigator参照)。
-    @AppStorage(SettingsNavigator.selectedPaneDefaultsKey) private var selectedPane: SettingsPane = .general
+    @SavedSettingBinding(SettingsNavigator.selectedPaneDefaultsKey) private var selectedPane: SettingsPane = .general
     /// 環境設定「表示言語」(QooViewerAppがSceneごとに`.environment(\.locale, ...)`で流している)。
     /// 画面の名前をウインドウのタイトルに出すときに使う(SettingsPane.titleValue参照)。
     @Environment(\.locale) private var locale
@@ -179,10 +179,8 @@ struct SettingsView: View {
     /// 全画面で共通の場所(ここ)に1つだけ置く。戻る先の状態と、どの画面が子ページを持つかは
     /// `SettingsNavigator`にある(AppearanceSettingsView / LayoutSettingsView参照)。
     private var backButton: some View {
-        Button {
+        Button("Back", systemImage: "chevron.left") {
             navigator.closeSubpage(in: selectedPane)
-        } label: {
-            Label("Back", systemImage: "chevron.left")
         }
         .help(Text("Back"))
         // Finder/Safariの「戻る」と同じキー。

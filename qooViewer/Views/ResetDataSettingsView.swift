@@ -110,8 +110,7 @@ struct ResetDataSettingsView: View {
                 Text("Clean Up")
             } footer: {
                 Text("Each opens a window listing what qooViewer has saved, so you can pick what you no longer need and delete it. The files themselves are never touched.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -142,10 +141,8 @@ struct ResetDataSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
 
-                Button(role: .destructive) {
+                Button("Delete All Data…", systemImage: "trash", role: .destructive) {
                     isShowingConfirmation = true
-                } label: {
-                    Label("Delete All Data…", systemImage: "trash")
                 }
             } header: {
                 // 「危険な操作」という文字だけでは、他の画面のSectionヘッダと同じ重さで流し読み
@@ -175,16 +172,10 @@ struct ResetDataSettingsView: View {
         }
         // 「間違ってクリックした場合に備えて」の確認アラート。既存の「Delete Folder?」等と
         // 同じ、ごく普通のCancel/Delete形式(要望どおり、文字入力による二重確認などは行わない)。
-        .alert("Delete All Data?", isPresented: $isShowingConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) {
-                performReset()
-            }
-        } message: {
-            Text(
-                "This deletes all saved data except folder access permissions and quits qooViewer. You can’t undo this action."
-            )
-        }
+        .confirmationAlert(
+            Text("Delete All Data?"), isPresented: $isShowingConfirmation,
+            message: Text("This deletes all saved data except folder access permissions and quits qooViewer. You can’t undo this action."),
+            action: performReset)
         // 削除はすでに完了しているため、ここでの選択肢は「Quit Now」の1つだけにしてある
         // (「キャンセルして使い続ける」という選択肢を出すと、削除済みのモデルを参照したままの
         // 状態でアプリを使い続けられるかのように誤解させてしまうため)。
@@ -223,8 +214,7 @@ struct ResetDataSettingsView: View {
         hasRequestedQuit = false
         guard !isWaitingToRetryQuit else { return }
         isWaitingToRetryQuit = true
-        Task { @MainActor in
-            try? await Task.sleep(for: quitDelayAfterReset)
+        Task.after(quitDelayAfterReset) {
             while RunningWorkRegistry.shared.hasRunningWork {
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -242,8 +232,8 @@ struct ResetDataSettingsView: View {
     private var cleanUpButtonWidth: CGFloat {
         MetadataButtonWidthEstimator.equalWidth(
             for: [
-                String(localized: "Delete Saved Data…", language: locale),
-                String(localized: "Delete History…", language: locale)
+                locale.text("Delete Saved Data…"),
+                locale.text("Delete History…")
             ],
             minWidth: 0,
             chrome: Self.labelIconChrome
@@ -300,8 +290,7 @@ struct ResetDataSettingsView: View {
         didReset = true
         isShowingCompletion = true
         // 放っておかれても終える(ST-4)。この Task はウインドウが閉じても走り続ける。
-        Task {
-            try? await Task.sleep(for: Self.quitDelayAfterReset)
+        Task.after(Self.quitDelayAfterReset) {
             Self.quitAfterReset()
         }
     }

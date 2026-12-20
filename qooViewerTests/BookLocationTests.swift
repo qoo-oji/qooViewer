@@ -104,8 +104,8 @@ struct BookLocationTests {
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .unreachable)
     }
 
-    @Test("ブックマークが使えなくても、記録してあるパスに実体があれば unreachable")
-    func anExistingRecordedPathPreventsMissing() throws {
+    @Test("ブックマークが使えなくても、記録してあるパスに実体があれば found(ゴミ箱の中なら unreachable)")
+    func anExistingRecordedPathIsFound() throws {
         let workspace = try TemporaryDirectory("location-path")
         let url = workspace.file("a.cbz")
         try Data("a".utf8).write(to: url)
@@ -114,7 +114,10 @@ struct BookLocationTests {
             itemID: UUID(), bookmark: Data(repeating: 0xAB, count: 256),
             recordedPath: url.path, volumeUUID: nil
         )
-        #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .unreachable)
+        #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .found(URL(fileURLWithPath: url.path)))
+
+        let trashed = try workspace.directory(".Trash").appendingPathComponent("a.cbz")
+        #expect(BookLocationResolver.location(for: .undetermined(somethingAtRecordedPath: trashed)) == .unreachable)
     }
 
     @Test("許可の外で見えない本は unreachable ―― 掃除の対象(missing)にしない(2026-12-13 の見直し、H2)")
@@ -129,8 +132,8 @@ struct BookLocationTests {
         let url = workspace.file("a.cbz")
         try Data("a".utf8).write(to: url)
 
-        #expect(CollectionStore.existingURL(fromBookmark: nil, recordedPath: url.path)?.path == url.path)
-        #expect(CollectionStore.existingURL(fromBookmark: nil, recordedPath: workspace.file("gone.cbz").path) == nil)
+        #expect(ItemStatus.judge(.init(recordedPath: url.path), volumes: .current()).usableURL?.path == url.path)
+        #expect(ItemStatus.judge(.init(recordedPath: workspace.file("gone.cbz").path), volumes: .current()).usableURL == nil)
         let probe = BookLocationResolver.Probe(itemID: UUID(), bookmark: nil, recordedPath: url.path, volumeUUID: nil)
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .found(URL(fileURLWithPath: url.path)))
     }
@@ -189,29 +192,12 @@ extension BookLocationTests {
         try FileManager.default.moveItem(at: original, to: moved)
 
         // ブックマークしか持たない本(BE-12: 以前の右ペインはレイアウトの行しか見ず、記録したパスだけで「見つかりません」)。
-        let followed = await StoredBookLocator.resolve(
-            .init(bookID: original.path, bookmark: bookmark), purpose: .background
-        )
-        guard case .found(let url) = followed else {
-            Issue.record("moved book was not found: \(followed)")
-            return
-        }
-        #expect(url.lastPathComponent == "after.cbz")
-
-        // 手がかりが無くても、記録したパスに在れば見つかる。
-        let byPath = await StoredBookLocator.resolve(.init(bookID: moved.path, bookmark: nil), purpose: .background)
-        guard case .found = byPath else {
-            Issue.record("book at the recorded path was not found: \(byPath)")
-            return
-        }
-
-        // どちらも無ければ見つからない。
-        let missing = await StoredBookLocator.resolve(
-            .init(bookID: workspace.file("gone.cbz").path, bookmark: nil), purpose: .background
-        )
-        guard case .notFound = missing else {
-            Issue.record("a missing book was reported as \(missing)")
-            return
-        }
+        // 手がかりが無くても、記録したパスに在れば見つかる。どちらも無ければ見つからない。
+        let found = try #require(await StoredBookLocator.check([
+            .init(recordedPath: original.path, bookmark: bookmark),
+            .init(recordedPath: moved.path, bookmark: nil),
+            .init(recordedPath: workspace.file("gone.cbz").path, bookmark: nil),
+        ], purpose: .background)).map { $0.usableURL?.lastPathComponent }
+        #expect(found == ["after.cbz", "after.cbz", nil])
     }
 }

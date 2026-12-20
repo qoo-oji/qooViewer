@@ -12,7 +12,8 @@ QooViewerApp (@main)
  └─ .commands ……………………………………………… メニューバー(FocusedValue 経由でウインドウと結ぶ)
 
 ContentView(ウインドウ/タブごと)
- ├─ AppState(このウインドウの状態。本を開く/閉じる、橋渡しクロージャ、メニュー用の値)
+ ├─ AppState(このウインドウの状態。橋渡しクロージャ、メニュー用の値)
+ │   └─ BookOpening(`opening`。本を開く/閉じる)
  ├─ SidePanelBrowserState(フォルダブラウザ。本の切替をまたいで生きる)
  ├─ BookContentsBrowserState(本の中身ブラウザ。本ごとに作り直す)
  ├─ WelcomeLibraryState(ホームの表示の状態。選択中のコレクショングループ・モード・並び順・3 画面で共通の左ペインの幅)
@@ -39,7 +40,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 
 | 型 | 保存先 | 役割 |
 |---|---|---|
-| `AppPreferences` | UserDefaults | 環境設定。1プロパティ=1キー、`didSet` で即保存 |
+| `AppPreferences` | UserDefaults | 環境設定。設定 1 つは宣言 1 か所(`@Setting`)、代入で即保存 |
 | `RecentFilesStore` | UserDefaults | 履歴(セキュリティスコープ付きブックマーク+パスのキャッシュ) |
 | `FolderAccessStore` | UserDefaults | 環境設定「フォルダのアクセス権」。起動中ずっとアクセスを開いたまま維持 |
 | `CollectionStore` | SwiftData | コレクショングループ(`BookLibrary`。2026-12-05 までの UI 名は「ライブラリ」)/ コレクション / その中の本。**`allObjectWillChangePublishers` に入れない**(表紙の抽出・存在確認のたびに publish するので、つなぐと名前が変わっていなくてもメニューが作り直される) |
@@ -77,15 +78,18 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 
 `ContentView` が `@StateObject` として作り、ウインドウ/タブごとに独立しています。
 
-- 本を開く・閉じる(`open(request:)`、`closeBook()`、`openSibling`、`openAllImagesInCurrentFolder`)。
-  読み込みは世代トークン(`openToken`)で古い結果を捨て、`loadingProgress` で進捗を出す。
+- **本を開く・閉じるは `AppState.opening`(`BookOpening`、ウインドウごとに 1 つ。2026-12-20 に `AppState` から分けた)**:
+  `open(request:)`、`closeBook()`、`openSibling`、開く意図(`Intent`)、開く前の確かめの札(`waitToOpen`)、セキュリティスコープ、
+  一覧の並び(`bookSequence`)。読み込みは世代トークン(`openToken`)で古い結果を捨て、`loadingProgress` で進捗を出す。`AppState` は
+  ウインドウの状態(`currentBook` など)を持ち、`opening` の変化を自分の `objectWillChange` へ中継する。
+  新しいウインドウ・タブを作るのは `BookWindowOpener` だけ(→ [09](09-ui-and-windows.md))。
 - `isPrivateWindow`(`let`。ウインドウの生涯変わらない)。`actsAsRegularWindow` は
   「シークレットモードで起動」のときの最初のウインドウの扱い。
 - `hostWindow`(weak)、`currentBook`、`currentPageIndex`、`currentPartnerPageIndex`、
   `currentBookPages`(実効順のページ一覧。サイドパネルが追従するために公開)。
-- **橋渡しクロージャ**: `performViewerAction`、`jumpToBookmark`、`jumpToPageIndex`、
+- **橋渡しクロージャ**: `AppState.viewer`(`ViewerBridge`。ビューアが 1 つにまとめて登録し、外すときは nil)の `performViewerAction`、`jumpToBookmark`、`jumpToPageIndex`、
   `addBookmarkAction`、`toggleBookmarkAtIndex`、
-  `fetchResourceSnapshot`、`loadPageThumbnail`、`exportPageImage`、`hideAutoRevealedChrome`、
+  `fetchResourceSnapshot`、`loadPageThumbnail`、`exportPageImage`、
   `performLayoutStateChange` など。`ViewerView` が `onAppear` で登録し `onDisappear` で外す。
   同じウインドウで本を切り替えると古い `ViewerView` の `onDisappear` が新しい登録を消して
   しまうため、`activeViewerToken`(UUID)で「自分が登録したものか」を確認してから外す。
@@ -93,12 +97,15 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
   `FileBrowserState`(ファイルブラウザの現在のフォルダ・一覧・選択・戻る/進む、書く操作の窓口
   `FileBrowserOperations` と取り消しの `FileCommandStack`。`willClose` で `releaseResources()`)、`SidePanelBrowserState`。どれも `ContentView` の `@StateObject` で、本を開いている
   間もウインドウの中に残る(→ [15](15-file-browser.md))。
-- **メニュー用の値**: `MenuCheckmarkState`(値型)にチェックマークや有効/無効の判定に必要な
+- **端に近づけて出すもの**: `EdgeReveal`(ウインドウごとに 1 つ。隠す設定のツールバー・プログレスバー・サイドパネル)。`ViewerView` と
+  `ContentView` は「この位置は帯の中か」を答える規則を登録し、待つ・譲り合う・隠すはこの型が決める(→ [09](09-ui-and-windows.md)「帯とパネルの自動表示」)。
+- **メニュー用の値**: `MenuCheckmarkState`(値型。ビューアの値 `ViewerMenuState` などの入れ子)にチェックマークや有効/無効の判定に必要な
   Bool をまとめ、`FocusedValue` でメニューバーへ渡す。**クラス参照ではなく値型**なのは、
   `FocusedValue` の変化検知が値の比較で行われるため(クラスを渡すと中身が変わっても
   メニューが更新されない)。ファイルブラウザの「取り消す/やり直す」の題と「新規フォルダ」の可否も
   ここに入れ、実行は `AppState.fileBrowser`(weak)を通す(→ [15](15-file-browser.md))。
-  **メニューが読む値はすべてここへ入れる**(2026-10-04 の監査 §1-4、段 5 で決まりにした)。中身を `focusedAppState` の参照から
+  **書く口は `AppState.updateMenu` の 1 つ**(2026-12-20。それまでは項目ごとの `@Published`・引数・詰め替えの 3 か所に並べて書き、コントラスト補正を
+  渡し忘れてチェックマークが付かなかった)。**メニューが読む値はすべてここへ入れる**(2026-10-04 の監査 §1-4、段 5 で決まりにした)。中身を `focusedAppState` の参照から
   読む一覧(同じフォルダのファイル・ブックマーク一覧)も、変わった印(`siblingBooksRevision` など)をここへ入れて作り直しの契機にする。
 - **メニューバーはウインドウのオブジェクトを弱くしか持たない**(2026-10-25、`leaks --traceTree` で実測)。フォーカス中の `AppState`
   は、`AppState` そのものではなく、それを弱く持つ箱 `FocusedAppStateReference`(`AppState.focusReference`、ウインドウごとに 1 つ)
@@ -209,7 +216,9 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 
 ## メニューバーと MenuBarMenuGate
 
-メニューバーは `QooViewerApp` の `.commands` に全部あります。File / Edit(
+メニューバーは `QooViewerApp` の `.commands` に並べ、ファイル・編集・表示・移動の中身は `App/MenuBar/` の 1 メニュー 1 型
+(`MenuBarCommands`)にあります(2026-12-20)。フォーカス中のウインドウの値は `QooViewerApp` の本体が読んで `MenuBarContext` で渡します ――
+`Commands` の型の中で `@FocusedValue` を読むと、届かない・古いまま残るという報告があります。File / Edit(
 ブックマーク・レイアウト・メタデータの編集もここ)/ View(`CommandGroup(after: .toolbar)` で
 標準の View メニューへ統合)/ Move(`CommandMenu`)/ Home(`CommandMenu`、2026-09-15)/ Window。
 ホーム画面(本棚・ファイルブラウザ)向けの項目の割り振りは [09](09-ui-and-windows.md#メニューバーのホーム画面の項目)。
@@ -236,34 +245,35 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 
 ## 通知(NotificationCenter)
 
-SwiftData のモデルの変更は SwiftUI の再描画を自動では起こしません。このアプリでは各ストアと
-`ViewerViewModel` がそれぞれ配列のキャッシュを持ち、変更した側が通知を投げ、購読側が読み直す
-方式で統一しています。
+保存データの行の変更は SwiftUI の再描画を自動では起こしません。行を書いたストアが通知を投げ、購読側が読み直す
+方式で統一しています。**表ごとに書く口は 1 つ(ストア)で、通知を出すのもその口だけ**です(2026-12-20。以前はビューアも
+ブックマーク・読書位置を直接書いて通知していた)。中身は `SavedDataChange`(変わった本 ―― 1 冊・付け替えの新旧・全部 ―― と、
+操作したページ・番号だけ・表紙の結果の印)で、受け手は `concerns(_:)` で自分の本かを見ます。
 
-| 通知名 | 投げる側 | userInfo | 購読側 |
+| 通知名 | 投げる側 | 中身 | 購読側 |
 |---|---|---|---|
-| `bookmarksDidChange` | `BookmarkStore`、`ViewerViewModel` | `bookID`(全件リセット時は無し) | `ViewerViewModel`、`BookmarkStore`、書き出し・メタデータ編集の VM |
-| `layoutDataDidChange` | `LayoutStore`、`ViewerViewModel`、`BookLayoutEditorViewModel` | `bookID`、任意で `focusPageKey` | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM |
-| `bookMetadataDidChange` | `BookMetadataStore` | `bookID` | `ViewerViewModel`(ツールバーの表示名)、各 VM |
-| `bookReadingStatesDidDelete` | `LibraryCleanupViewModel` | `bookIDs`(Set) | `ViewerViewModel`(以後その行へ書かない) |
-| `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の didSet | ― | `RecentFilesStore` |
-| `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ `bookID`(複数の本にまたがる一括削除では無し) | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
+| `bookmarksDidChange` | `BookmarkStore` | 本。番号を振り直しただけなら `renumberedOnly` | `ViewerViewModel`(`renumberedOnly` は読み飛ばす)、書き出し・メタデータ編集の VM |
+| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM |
+| `bookMetadataDidChange` | `BookMetadataStore` | 本 | `ViewerViewModel`(ツールバーの表示名)、各 VM |
+| `lastShownDisplaySettingsDidChange` | `ReadingStates`(読み方向・見開きが変わったときだけ) | 本 | 編集 VM |
+| `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の変更 | ― | `RecentFilesStore` |
+| `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ本(複数の本にまたがる一括削除では無し)。表紙の結果だけなら `isCoverResult` | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
 
 約束事:
 
-- 購読は `queue: .main` で登録し、クロージャの中は `MainActor.assumeIsolated { }` で包む。
-  `Task { @MainActor in }` にすると Swift 6 の並行性チェックで別の警告になるうえ、余分な
-  非同期ホップが増える。
-- 自分が投げた通知は `notification.object === self` で読み飛ばす(全件フェッチが二重に走る)。
-- `deinit` で `removeObserver` する。`deinit` の中で `MainActor.assumeIsolated` は使わない
-  (メインスレッド以外で解放された瞬間にトラップする。`SidePanelContextMenuHighlight` のコメント)。
+- 購読は `NotificationCenter.onMain(_:object:_:)`(`Services/NotificationObserverTokens.swift`)で登録する。メインで届き、
+  戻り値(`AnyCancellable`)を手放せば解ける。`Task { @MainActor in }` で受けると余分な非同期ホップが増える。
+- 書いた側は、通知とは別に自分で読み直さない(ビューアの一覧も、自分の追加をストアの通知で読み直す)。
+- 本を開く途中(ビューアの init)から書く口は、一覧の組み直しと通知をメインの次の番で行う(`BookmarkStore.postChangeNextTurn`)。
+- `deinit` の中で `MainActor.assumeIsolated` は使わない(メインスレッド以外で解放された瞬間にトラップする)。購読は手放せば
+  解けるので、`deinit` に後始末を書く必要は無い。
 
 ## 並行処理の規約
 
 - 既定隔離が `MainActor` なので、**メインアクターの外で使うものには `nonisolated` を明示する**
   (型・関数・static プロパティ・enum の計算プロパティ)。対象は `PageLoader`(actor)、
   `BookLoader` の走査、各 Exporter、`DirectoryBrowser`、`SiblingFinder`、
-  `MetadataRulesStore` の static な読み取り(qooMeta)、`SmartLibraryScanner`、`BookURLResolver`、`LibraryCleanupViewModel.evaluate` など。
+  `MetadataRulesStore` の static な読み取り(qooMeta)、`SmartLibraryScanner`、`ItemStatus`、`StoredBookLocator` など。
   正典は `Services/Archives/ArchiveReading.swift` 冒頭のコメント。
 - 書庫の reader(`ArchiveReading`)は `Sendable` ではなく、スレッドセーフでもない。
   **`PageLoader`(actor)の中でだけ触る。** デコード(CPU 負荷)は actor の外の `Task` で行い、
@@ -291,7 +301,7 @@ SwiftData のモデルの変更は SwiftUI の再描画を自動では起こし�
 
 1. 入口(ホームのコレクション・ドロップ・Finder・履歴・サイドパネル・隣の本)が
    `BookOpenRequest` を作る。複数の画像なら1冊のその場限りの本、それ以外は先頭1件だけ。
-2. `AppState.open(request:)` が前の本のセキュリティスコープを閉じ、新しい URL を開き、
+2. `BookOpening.open(request:)` が前の本のセキュリティスコープを閉じ、新しい URL を開き、
    `BookLoader.load(from:progress:)` の走査を `FileSystem` の上で走らせる(→ [04](04-book-loading.md))。
 3. 返ってきた `MangaBook` について、4つのストアで bookID の追従(inode による移動検知)、
    履歴の記録、`LastActiveBookStore` の更新、隣の本の一覧の再読み込みを行う。

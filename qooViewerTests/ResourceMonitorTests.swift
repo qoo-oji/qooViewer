@@ -96,10 +96,10 @@ struct ResourceAnomalyDetectorTests {
         liveNetworkCopyCount: Int = 0
     ) -> ResourceAnomalyDetector.Input {
         .init(
-            bookSnapshot: book, memory: memory, storage: storage, isDiskCacheEnabled: isDiskCacheEnabled,
-            diskCacheLimitBytes: diskCacheLimitBytes, isFileBrowserCacheEnabled: isFileBrowserCacheEnabled,
-            fileBrowserCacheLimitBytes: fileBrowserCacheLimitBytes, bookReaderCount: bookReaderCount,
-            liveNetworkCopyCount: liveNetworkCopyCount
+            bookSnapshot: book, memory: memory, storage: storage,
+            diskCache: .init(isEnabled: isDiskCacheEnabled, maxTotalBytes: diskCacheLimitBytes),
+            fileBrowserCache: .init(isEnabled: isFileBrowserCacheEnabled, maxTotalBytes: fileBrowserCacheLimitBytes),
+            bookReaderCount: bookReaderCount, liveNetworkCopyCount: liveNetworkCopyCount
         )
     }
 
@@ -273,7 +273,7 @@ struct ResourceAnomalyDetectorTests {
     func theDiskCacheLimitIncludesTheTrimSlack() {
         let detector = ResourceAnomalyDetector()
         let limit = 1_000_000
-        let slack = ThumbnailDiskCache.trimThreshold(for: limit)
+        let slack = DiskCacheBudget.trimThreshold(for: limit)
         #expect(slack > 0)
         // 上限は超えているが、本体はまだ刈り込まなくてよいと判断する範囲。
         #expect(detector.evaluate(input(storage: Factory.storage(thumbnailCacheBytes: limit + slack),
@@ -286,7 +286,7 @@ struct ResourceAnomalyDetectorTests {
     func theDiskCacheAnomalyIsReportedOnTheFirstScan() {
         let detector = ResourceAnomalyDetector()
         let limit = 1_000
-        let over = limit + ThumbnailDiskCache.trimThreshold(for: limit) + 1
+        let over = limit + DiskCacheBudget.trimThreshold(for: limit) + 1
         #expect(detector.evaluate(input(storage: Factory.storage(thumbnailCacheBytes: over),
                                         diskCacheLimitBytes: limit)) == [.diskCacheOverLimit])
     }
@@ -297,7 +297,7 @@ struct ResourceAnomalyDetectorTests {
         #expect(detector.evaluate(input(storage: Factory.storage(fileBrowserThumbnailCacheBytes: 1),
                                         isFileBrowserCacheEnabled: false)) == [.fileBrowserCacheDisabledButPresent])
         let limit = 1_000_000
-        let slack = ThumbnailDiskCache.trimThreshold(for: limit)
+        let slack = DiskCacheBudget.trimThreshold(for: limit)
         #expect(detector.evaluate(input(storage: Factory.storage(fileBrowserThumbnailCacheBytes: limit + slack),
                                         fileBrowserCacheLimitBytes: limit)).isEmpty)
         #expect(detector.evaluate(input(storage: Factory.storage(fileBrowserThumbnailCacheBytes: limit + slack + 1),

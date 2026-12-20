@@ -34,8 +34,8 @@ struct PortDrivenFlowTests {
         state.layoutStore = library.layouts
         state.metadataStore = library.metadata
         state.folderAccess = folderAccess
-        state.open(request: BookOpenRequest(book))
-        await state.openTask?.value
+        state.opening.open(request: BookOpenRequest(book))
+        await state.opening.openTask?.value
         try #require(state.currentBook?.id == book.path)
         #expect(folderAccess.isPathCovered(shelf) == false)
 
@@ -48,7 +48,7 @@ struct PortDrivenFlowTests {
         let panel = try #require(responder.presentations.first)
         #expect(panel.kind == .openPanel)
         #expect(panel.directoryURL?.standardizedFileURL.path == shelf.standardizedFileURL.path)
-        state.closeBook()
+        state.opening.closeBook()
     }
 
     @Test("許可のパネルを取り消すと、何も足さない")
@@ -64,8 +64,8 @@ struct PortDrivenFlowTests {
         let state = AppState(isPrivateWindow: false, usesPageListCache: false)
         state.preferences = library.preferences
         state.folderAccess = folderAccess
-        state.open(request: BookOpenRequest(book))
-        await state.openTask?.value
+        state.opening.open(request: BookOpenRequest(book))
+        await state.opening.openTask?.value
         let responder = ScriptedSheetResponder(replies: [.cancel])
 
         SheetScripting.$responder.withValue(responder) {
@@ -75,7 +75,7 @@ struct PortDrivenFlowTests {
         #expect(await eventually { @MainActor in responder.presentations.count == 1 })
         #expect(folderAccess.isPathCovered(shelf) == false)
         #expect(folderAccess.entries.isEmpty)
-        state.closeBook()
+        state.opening.closeBook()
     }
 
     // MARK: - 「ブックマーク・レイアウトの編集」の右ペイン
@@ -137,8 +137,8 @@ struct PortDrivenFlowTests {
             let source = try FixtureFolder.make(
                 at: temporary.file("book-\(records)"), pages: [.init("p01.png", number: 1), .init("p02.png", number: 2)]
             )
-            let viewModel = CbzExportViewModel(
-                bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            let viewModel = BookExportViewModel(
+                format: .cbz, bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
                 preferences: preferences, loadsEligibleRows: false
             )
             viewModel.diskCaches = caches

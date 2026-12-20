@@ -16,7 +16,7 @@ struct GeneralSettingsView: View {
             // 言語(すべての表示の前提)→ ホームの機能の有無 → 起動時 → ウインドウとタブ → サイドパネル(ウインドウの中のパネルの
             // 話なので、ウインドウとタブの下。利用者の指示)→ データの保持(保存データ → 履歴)。言語を「一度決めたら触らない」として末尾へ回したら、利用者に
             // 「最悪」と言われて戻した ―― 触る頻度は重要度ではない(根本度が同じくらいのものの間でだけ、触る頻度で並べる)。
-            Section {
+            Section("Language") {
                 // ウインドウの中身は選んだ瞬間に切り替わるが、メニューバーとOSが出すダイアログは
                 // 次回の起動から(AppLanguage.applyAppleLanguagesOverride参照)。それを吹き出しで言う。
                 SettingsPicker(
@@ -24,11 +24,9 @@ struct GeneralSettingsView: View {
                     selection: $preferences.displayLanguage,
                     help: "Windows switch right away. The menu bar and system dialogs switch the next time qooViewer starts."
                 )
-            } header: {
-                Text("Language")
             }
 
-            Section {
+            Section("Home") {
                 // 並びは帯の左からと同じ: ファイルブラウザ・スマートライブラリ・ライブラリ(2026-09-22、利用者の指示。2026-09-27 の
                 // 点検で影響の大きさ順に並べ替える案を出したが、利用者の判断でこのまま)。
                 // ユーザー要望 2026-09-21。3 つとも OFF にすると、ホームは本棚を足す前のウェルカム画面に戻る
@@ -55,11 +53,9 @@ struct GeneralSettingsView: View {
                 )
                 // 「クリック 1 回で開く」「見つからなくなった本の削除を尋ねる」は「ライブラリ」の画面へ移した(2026-09-27、利用者の指示。
                 // この欄は大きな機能の ON/OFF だけにする。LibrarySettingsView)。
-            } header: {
-                Text("Home")
             }
 
-            Section {
+            Section("On Launch") {
                 // 並び(2026-09-27): シークレットモードを先頭に ―― 記録を残すかどうかという、この欄のほかの項目の前提を決める設定で、
                 // 下の「前回読んでいた本を開き直す」を淡色にする側でもある。
                 // ユーザー要望: アプリの通常起動・Finderからのダブルクリック・Dockアイコンへの
@@ -84,11 +80,9 @@ struct GeneralSettingsView: View {
                 // `help:` が無かった)。
                 .disabled(preferences.launchInPrivateMode)
                 SettingsToggle("Start in Full Screen", isOn: $preferences.launchFullScreen)
-            } header: {
-                Text("On Launch")
             }
 
-            Section {
+            Section("Windows & Tabs") {
                 SettingsToggle(
                     "Quit When the Last Window Closes",
                     isOn: $preferences.quitWhenLastWindowClosed
@@ -97,11 +91,9 @@ struct GeneralSettingsView: View {
                     "Confirm Before Closing a Window with Several Tabs",
                     isOn: $preferences.confirmBeforeClosingMultipleTabsWindow
                 )
-            } header: {
-                Text("Windows & Tabs")
             }
 
-            Section {
+            Section("Side Panel") {
                 SettingsToggle(
                     "Enable Side Panel",
                     isOn: $preferences.sidePanelFeatureEnabled,
@@ -136,17 +128,13 @@ struct GeneralSettingsView: View {
                         help: "Applies to Go to Next/Previous Book and to File ▸ Open File in Same Folder. Folder books and file books are then visited in the order shown in the panel, instead of separately. When off, books follow name order."
                     )
                 }
-            } header: {
-                Text("Side Panel")
             }
 
-            Section {
+            Section("Saved Data") {
                 BooksToKeepDataForSlider(value: $preferences.maxTrackedBooksCount)
-            } header: {
-                Text("Saved Data")
             }
 
-            Section {
+            Section("History") {
                 SettingsSlider(
                     "Recent Files to Keep",
                     value: $preferences.recentFilesLimit,
@@ -158,18 +146,14 @@ struct GeneralSettingsView: View {
                     help: "Shown in the File menu's Open Recent and in the side panel's History mode. Lowering it deletes the oldest history as soon as you release the slider. This can't be undone.",
                     // ドラッグの途中で通り過ぎた小さい値で切り詰めない(ST-6)。
                     commitsOnRelease: true
-                ) { value in
-                    "\(Int(value))"
-                }
-            } header: {
-                Text("History")
+                )
             }
 
             // 自動アップデート(2026-10-10、利用者の要望で既定 ON)。アプリ自身のことでほかの設定の前提にならないので末尾。
             // 値は AppPreferences が持ち、AppUpdater が Sparkle へ流す(AppPreferences.checksForUpdatesAutomatically)。
             // アップデーターが動いていない(Debug ビルド・署名の鍵を入れていないビルド)ときは淡色にして、理由を吹き出しに出す
             // (押しても何も起きない項目を押せるように見せない。CLAUDE.md)。
-            Section {
+            Section("Updates") {
                 SettingsToggle(
                     "Check for Updates Automatically",
                     isOn: $preferences.checksForUpdatesAutomatically,
@@ -187,12 +171,10 @@ struct GeneralSettingsView: View {
                     )
                     .disabled(!updater.isAvailable)
                 }
-            } header: {
-                Text("Updates")
             }
 
             // 説明文がこの画面だけ長いのは、対象外にしている2つがあるため
-            // (AppPreferences.keys(for:)の「対象外にしている設定」参照)。下げると保存済みの
+            // (AppPreferences.resetToDefaults参照)。下げると保存済みの
             // データがその場で消える設定なので、「設定を戻す」操作では触らない。
             SettingsResetSection(
                 help: "Restores every setting on this page, except Books to Keep Data For and Recent Files to Keep — lowering those would discard data you have already saved. Other pages, and your bookmarks and reading history, are not affected."
@@ -228,9 +210,7 @@ private struct BooksToKeepDataForSlider: View {
             // ラベルに入れると長すぎるので、ホバーの吹き出しへ。
             help: "Reading positions, layouts, and bookmarks are kept for this many books. The least recently opened are discarded first.",
             commitsOnRelease: true
-        ) { value in
-            "\(Int(value))"
-        }
+        )
         .onAppear { shownRange = AppPreferences.maxTrackedBooksCountSliderRange(current: value) }
         .onChange(of: value) { _, newValue in
             shownRange = AppPreferences.maxTrackedBooksCountSliderRange(current: newValue, keeping: shownRange)

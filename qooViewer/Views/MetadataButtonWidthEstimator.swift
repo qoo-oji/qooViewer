@@ -31,3 +31,35 @@ enum MetadataButtonWidthEstimator {
         return max(minWidth, (widest + chrome).rounded(.up))
     }
 }
+
+/// シートの最下段の、取り消しと確定のボタン。幅は長い方の文言に揃える。
+///
+/// **幅はボタンではなくラベルに与える。** `Button(...).frame(width:)`では、与えた幅は
+/// レイアウト上の枠にしか効かず、実際に描かれるベゼルは文字列の長さのまま枠の中央に
+/// 置かれる(実測)。ラベル側を同じ幅にすれば、ベゼルもその幅+左右のインセットで揃う。余白(chrome)を0にしているのはそのため。
+///
+/// Esc は明示して割り当てる(2026-09-27、監査 38)。シートの中の `role: .cancel` だけでは割り当たらない(アラートと違う)。
+/// 消す・外す確定(`isDestructive`)は Return では押せない。
+struct SheetButtons: View {
+    var cancel: String.LocalizationValue = "Cancel"
+    let confirm: String.LocalizationValue
+    var isDestructive = false
+    var isDisabled = false
+    var minWidth: CGFloat = 60
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let titles = [locale.text(cancel), locale.text(confirm)]
+        let width = MetadataButtonWidthEstimator.equalWidth(for: titles, minWidth: minWidth, chrome: 0)
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
+            Button(role: .cancel, action: onCancel) { Text(verbatim: titles[0]).frame(width: width) }
+                .keyboardShortcut(.cancelAction)
+            Button(role: isDestructive ? .destructive : nil, action: onConfirm) { Text(verbatim: titles[1]).frame(width: width) }
+                .keyboardShortcut(isDestructive ? nil : .defaultAction)
+                .disabled(isDisabled)
+        }
+    }
+}

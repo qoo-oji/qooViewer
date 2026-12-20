@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -17,15 +18,15 @@ struct MenuBarStateTests {
         state.updateCurrentPageIndex(2)
         state.updateCurrentPartnerPageIndex(3)
         // 以前は起点のページ(2)だけを見て「追加」と出し、押すと相方のブックマークを消した。
-        #expect(state.isCurrentSpreadBookmarked)
+        #expect(state.menu.isCurrentSpreadBookmarked)
 
         // 相方が居なくなれば(単ページ・横長の自動単ページ化)、見開きの判定も外れる。
         state.updateCurrentPartnerPageIndex(nil)
-        #expect(!state.isCurrentSpreadBookmarked)
+        #expect(!state.menu.isCurrentSpreadBookmarked)
 
         // 起点のページにあれば、相方が居なくても。
         state.updateCurrentPageIndex(3)
-        #expect(state.isCurrentSpreadBookmarked)
+        #expect(state.menu.isCurrentSpreadBookmarked)
     }
 
     @Test("サイドパネルの「+」は、押したときに足しうるページのどれかが空いているときだけ押せる(2026-10-04 のレビュー R5-1)")
@@ -52,26 +53,50 @@ struct MenuBarStateTests {
     func bookmarkListRevisionAdvancesOnEveryUpdate() {
         let state = AppState(usesPageListCache: false)
         var bookmark = BookmarkRow(bookID: "/book", pageIndex: 0, name: "first")
-        let start = state.currentBookmarksRevision
+        let start = state.menu.currentBookmarksRevision
         state.updateCurrentBookmarks([bookmark])
-        #expect(state.currentBookmarksRevision == start &+ 1)
+        #expect(state.menu.currentBookmarksRevision == start &+ 1)
         // 名前だけ変わった同じ行(配列の比較では見分けられない)でも進める。
         bookmark.name = "renamed"
         state.updateCurrentBookmarks([bookmark])
-        #expect(state.currentBookmarksRevision == start &+ 2)
+        #expect(state.menu.currentBookmarksRevision == start &+ 2)
     }
 
     @Test("メニューの「本が出ているか」は、ビューアに出ている本から作る(監査 M-6)")
     func menuShownBookFollowsTheShownBook() {
         let state = AppState(usesPageListCache: false)
-        #expect(!state.menuShownBook.hasBook)
+        #expect(!state.menu.shownBook.hasBook)
         let book = MangaBook(id: "/shown", title: "shown", sourceURL: URL(fileURLWithPath: "/shown"), pages: [])
-        state.setMenuShownBook(MenuShownBook(book))
-        #expect(state.menuShownBook.hasBook)
-        #expect(state.menuShownBook.sourceURL == book.sourceURL)
-        #expect(!state.menuShownBook.leavesNoRecord)
-        state.setMenuShownBook(MenuShownBook(nil))
-        #expect(state.menuShownBook == MenuShownBook())
+        state.updateMenu { $0.shownBook = MenuShownBook(book) }
+        #expect(state.menu.shownBook.hasBook)
+        #expect(state.menu.shownBook.sourceURL == book.sourceURL)
+        #expect(!state.menu.shownBook.leavesNoRecord)
+        state.updateMenu { $0.shownBook = MenuShownBook(nil) }
+        #expect(state.menu.shownBook == MenuShownBook())
+    }
+
+    @Test("ビューアの値はまとめて 1 つの値でメニューへ届く(コントラスト補正も。知らせは変わったときに 1 回だけ)")
+    func viewerValuesReachTheMenuAsOneValue() {
+        let state = AppState(isPrivateWindow: true, usesPageListCache: false)
+        var changes = 0
+        let watch = state.objectWillChange.sink { changes += 1 }
+        let viewer = ViewerMenuState(
+            isSlideshowActive: true, isSpreadMode: true, scalingMode: .fitToScreen, isContrastCorrectionEnabled: true,
+            hasPartnerPageDisplayed: true)
+        state.updateMenu { $0.viewer = viewer }
+        #expect(changes == 1)
+        // 以前は、項目ごとの写しから詰め替えるときに渡し忘れていて、コントラスト補正のチェックマークが付かなかった。
+        #expect(state.menuCheckmarkState.viewer.isContrastCorrectionEnabled)
+        #expect(state.menuCheckmarkState.viewer == viewer)
+        state.updateMenu { $0.viewer = viewer }
+        #expect(changes == 1)
+        watch.cancel()
+
+        // このウインドウの設定は、書くたびに写さず、渡すときに足す。
+        state.hideToolbar = true
+        #expect(state.menuCheckmarkState.hideToolbar)
+        #expect(!state.menuCheckmarkState.hideProgressBar)
+        #expect(state.menuCheckmarkState.isPrivateWindow)
     }
 
     @Test("本のウインドウの削除の取り消しは、ファイルブラウザが出ている画面で積んだかを覚える(監査 M-2)")
@@ -80,18 +105,18 @@ struct MenuBarStateTests {
         var home = HomeMenuState()
         home.isShown = true
         home.mode = .shelf
-        state.setHomeMenu(home)
+        state.updateMenu { $0.home = home }
         state.dataUndo.push(MenuBarTestStep(title: "shelf"))
         #expect(state.dataUndo.undoTop?.isFromFileBrowserScreen == false)
 
         home.mode = .browser
-        state.setHomeMenu(home)
+        state.updateMenu { $0.home = home }
         state.dataUndo.push(MenuBarTestStep(title: "browser"))
         #expect(state.dataUndo.undoTop?.isFromFileBrowserScreen == true)
 
         // 本を読んでいる間(ホームが出ていない)はファイルブラウザの画面ではない。
         home.isShown = false
-        state.setHomeMenu(home)
+        state.updateMenu { $0.home = home }
         state.dataUndo.push(MenuBarTestStep(title: "viewer"))
         #expect(state.dataUndo.undoTop?.isFromFileBrowserScreen == false)
     }

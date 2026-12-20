@@ -99,56 +99,8 @@ extension FileBrowserActions {
                 isStillEnabled: { [weak self] in self?.isLibraryFeatureEnabled == true }
             ), let self else { return }
             // 本棚ではないので登録しても画面に変化が無い。何が入ったかを短く知らせる(ユーザー要望 2026-09-14)。
-            self.state?.showToast(Self.addedToCollectionMessage(
-                addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                collectionName: result.collectionName,
-                locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent,
-                skippedSecretCount: result.skippedSecretCount, refusedAsSynced: result.refusedAsSynced
-            ))
+            self.state?.showToast(result.message(locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent))
         }
-    }
-
-    /// 「コレクションに登録」の後の知らせの文。1 冊なら本の名前、複数なら冊数。既に入っていて足さなかった本
-    /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
-    static func addedToCollectionMessage(
-        addedTitles: [String], requestedCount: Int, collectionName: String, locale: Locale, skippedSecretCount: Int = 0,
-        refusedAsSynced: Bool = false
-    ) -> String {
-        // フォルダと同期しているコレクションには足せなかった(CollectionBookAdding.Result.refusedAsSynced)。
-        guard !refusedAsSynced else {
-            return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
-        }
-        // シークレットフォルダの本を入れなかったことを添える(CollectionStore.makePendingItems)。
-        guard skippedSecretCount == 0 else {
-            let secret = CollectionStore.secretBooksNotAddedMessage(count: skippedSecretCount, locale: locale)
-            guard requestedCount > 0 else { return secret }
-            return addedToCollectionMessage(
-                addedTitles: addedTitles, requestedCount: requestedCount, collectionName: collectionName, locale: locale
-            ) + " " + secret
-        }
-        let addedCount = addedTitles.count
-        if addedCount == 0 {
-            return String(
-                format: String(localized: "Already in the collection “%@”", language: locale), collectionName
-            )
-        }
-        if addedCount < requestedCount {
-            return String(
-                format: String(localized: "Added %1$lld of %2$lld books to the collection “%3$@” (the rest were already in it)",
-                               language: locale),
-                addedCount, requestedCount, collectionName
-            )
-        }
-        if addedCount == 1 {
-            return String(
-                format: String(localized: "Added “%1$@” to the collection “%2$@”", language: locale),
-                addedTitles[0], collectionName
-            )
-        }
-        return String(
-            format: String(localized: "Added %1$lld books to the collection “%2$@”", language: locale),
-            addedCount, collectionName
-        )
     }
 
     // MARK: - スマートライブラリの対象に追加(2026-09-23、利用者の指示)
@@ -219,10 +171,9 @@ extension FileBrowserActions {
         names: [String], secretRefused: [URL] = [], locale: Locale
     ) -> FileBrowserProblem {
         let title = names.count == 1
-            ? String(format: String(localized: "“%@” is a book, so it can’t be a target folder.", language: locale), names[0])
-            : String(localized: "The selected folders are books, so they can’t be target folders.", language: locale)
-        var message = String(localized: "Add the folder that holds the books.",
-                             language: locale)
+            ? locale.text("“%@” is a book, so it can’t be a target folder.", names[0])
+            : locale.text("The selected folders are books, so they can’t be target folders.")
+        var message = locale.text("Add the folder that holds the books.")
         if !secretRefused.isEmpty {
             message += "\n\n" + SmartLibraryTargetAdding.secretRefusedMessage(secretRefused, locale: locale)
         }
@@ -308,10 +259,7 @@ extension FileBrowserActions {
             if let firstFailure {
                 // Finder の文(項目を名指しする。2026-10-24)。
                 self.state?.operations.presenter?.showProblem(FileBrowserProblem(
-                    title: String(
-                        format: String(localized: "You can’t change the item “%@” to always open in the selected application.", language: locale),
-                        firstFailure.name
-                    ),
+                    title: locale.text("You can’t change the item “%@” to always open in the selected application.", firstFailure.name),
                     message: firstFailure.reason,
                     presentation: .finderDialog
                 ))
@@ -354,7 +302,7 @@ extension FileBrowserActions {
         }
     }
 
-    /// 「本の書き出し」▸ 形式。保存先の決め方はビューアの右クリックと同じ(ViewerView.startOpenBookExport):
+    /// 「本の書き出し」▸ 形式。保存先の決め方はビューアの右クリックと同じ(BookExportRequest.make):
     /// 環境設定「レイアウト」で決めてあれば何も尋ねず、決めていなければ先にフォルダを選んでもらう。
     ///
     /// ビューアと違って「書き出したあとの動作」「保存データ・履歴の削除」はしない ―― どちらも読んでいる本の続きを決める設定で、
@@ -362,23 +310,23 @@ extension FileBrowserActions {
     func exportBook(_ entries: [FileBrowserEntry], format: BookExportFormat) {
         guard canUseAsSingleBook(entries), let entry = entries.first.map(effective), state?.bookSheet == nil else { return }
         resolveBook(entry) { [weak self] url in
-            self?.presentExport(of: url, isDirectory: entry.isDirectory, format: format)
+            self?.presentExport(of: url, format: format)
         }
     }
 
-    private func presentExport(of url: URL, isDirectory: Bool, format: BookExportFormat) {
+    private func presentExport(of url: URL, format: BookExportFormat) {
         guard let state, state.bookSheet == nil, let preferences, let bookmarkStore, let layoutStore, let metadataStore
         else { return }
         let usesPageListCache = allowsSaving
         Task { @MainActor [weak state] in
-            guard let export = await FileBrowserBookSheet.Export.make(
-                url: url, bookID: url.path, isDirectory: isDirectory, format: format, preferences: preferences,
+            guard let request = await BookExportRequest.make(
+                book: BookExportRequest.unopenedBook(at: url, bookID: url.path), format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
                 usesPageListCache: usesPageListCache
             ) else { return }
             // フォルダを選んでいる間(シート)に別の頼みが入っていれば、そちらを残す。
             guard let state, state.bookSheet == nil else { return }
-            state.bookSheet = FileBrowserBookSheet(kind: .export(export))
+            state.bookSheet = request
         }
     }
 
@@ -418,10 +366,10 @@ extension FileBrowserActions {
 
     static func noBooksProblem(names: [String], forCollection: Bool, locale: Locale) -> FileBrowserProblem {
         let title = names.count == 1
-            ? String(format: String(localized: "“%@” isn’t a book.", language: locale), names[0])
-            : String(localized: "The selected items aren’t books.", language: locale)
+            ? locale.text("“%@” isn’t a book.", names[0])
+            : locale.text("The selected items aren’t books.")
         // 説明は 1 文だけ(ダイアログの作法 ―― docs/09)。
-        let message = String(localized: "Archives, PDF and EPUB files, and folders of images can be books.", language: locale)
+        let message = locale.text("Archives, PDF and EPUB files, and folders of images can be books.")
         return FileBrowserProblem(title: title, message: message)
     }
 
@@ -464,16 +412,6 @@ extension FileBrowserEntry {
     }
 }
 
-/// 右クリックメニューのうち、中身が場面で変わるサブメニューの項目(段階 8)。リスト・ツリー(AppKit)と
-/// アイコン表示(SwiftUI)が同じものを描く。**閉包は FileBrowserActions を weak で持つ**(FileBrowserActions の型コメント)。
-enum FileBrowserMenuNode {
-    case item(title: String, image: NSImage?, isEnabled: Bool, action: @MainActor () -> Void)
-    /// チェックの付く項目(自動リネームの規則。2026-09-15)。押すと `action`(値の反転は受け取る側が決める)。
-    case toggle(title: String, isOn: Bool, isEnabled: Bool, action: @MainActor () -> Void)
-    case submenu(title: String, isEnabled: Bool, children: [FileBrowserMenuNode])
-    case separator
-}
-
 extension FileBrowserMenuCommand {
     /// 中身が場面で変わるサブメニュー(コレクションを作成〈ライブラリが複数のとき〉・このアプリケーションで開く・
     /// 常にこのアプリケーションで開く・コレクションに登録・本の書き出し)。
@@ -481,7 +419,7 @@ extension FileBrowserMenuCommand {
     @MainActor
     func dynamicChildren(
         in context: FileBrowserMenuContext, actions: FileBrowserActions, locale: Locale
-    ) -> [FileBrowserMenuNode]? {
+    ) -> [MenuNode]? {
         let entries = context.entries
         switch self {
         case .openWith:
@@ -508,25 +446,9 @@ extension FileBrowserMenuCommand {
         case .autoRename:
             return actions.autoRenameMenuNodes(for: entries, locale: locale)
         case .exportBook:
-            return BookExportFormat.allCases.map { format in
-                .item(
-                    title: String(localized: format.menuTitleResource, language: locale), image: nil, isEnabled: true,
-                    action: { [weak actions] in actions?.exportBook(entries, format: format) }
-                )
-            }
+            return BookExportFormat.menuNodes(locale: locale) { [weak actions] format in actions?.exportBook(entries, format: format) }
         default:
             return nil
-        }
-    }
-}
-
-extension BookExportFormat {
-    /// `menuTitleKey` の文字列版(AppKit のメニュー項目用。同じキー)。
-    var menuTitleResource: String.LocalizationValue {
-        switch self {
-        case .epub: "Export This Book as EPUB"
-        case .pdf: "Export This Book as PDF"
-        case .cbz: "Export This Book as CBZ"
         }
     }
 }

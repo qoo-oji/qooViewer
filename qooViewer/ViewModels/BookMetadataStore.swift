@@ -212,10 +212,9 @@ final class BookMetadataStore: ObservableObject {
         if registered != registeredBookIDs { registeredBookIDs = registered }
         advanceRevision(changing: changedBookIDs)
         // どの本かを特定しない通知として1回だけ投げる(全件リセットと同じ形。
-        // 購読側は"bookID"が無い通知を「本を問わず対象」として扱う。BookMetadata.swift参照)。
+        // 購読側は本の無い通知を「本を問わず対象」として扱う。SavedDataChange参照)。
         // 1 冊だけのときは、その本の通知にする(開いている本のビューアが、自分の本かどうかを見分けられるように)。
-        let userInfo: [String: Any]? = changedBookIDs.count == 1 ? ["bookID": changedBookIDs[0]] : nil
-        NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: userInfo)
+        SavedDataChange(bookIDs: changedBookIDs.count == 1 ? [changedBookIDs[0]] : nil).post(.bookMetadataDidChange, from: self)
         return importedCount
     }
 
@@ -254,9 +253,9 @@ final class BookMetadataStore: ObservableObject {
         /// 登録する値。nil なら登録を外す。
         let values: BookMetadataValues?
         /// 分かる場合は本の場所の手がかり(upsert(...)のanchorsと同じ意味。メインの外で作ったもの)。
-        let anchors: BookRowAnchors?
+        var anchors: BookRowAnchors?
         /// 欄の版(BookMetadataRow.fieldsVersion)。以前の保存データの JSON から読んだ行は 0。
-        let fieldsVersion: Int
+        var fieldsVersion = BookMetadataRow.currentFieldsVersion
         /// ロックと直した欄。nil なら今の行のまま(新しい行は、`onlyIfUnlocked` でなければロックして作る ―― 保存データの
         /// 読み込みのように、利用者が登録した値を入れる経路)。
         var state: BookMetadataRowState?
@@ -265,18 +264,6 @@ final class BookMetadataStore: ObservableObject {
         var onlyIfUnlocked = false
         /// 記録するか(窓口の書く口へ渡す。本ごとに決める ―― `Recording.of`)。`values` が nil(登録を外す)の件は見ない。
         let recording: Recording
-
-        init(bookID: String, values: BookMetadataValues?, anchors: BookRowAnchors? = nil,
-             fieldsVersion: Int = BookMetadataRow.currentFieldsVersion, state: BookMetadataRowState? = nil,
-             onlyIfUnlocked: Bool = false, recording: Recording) {
-            self.recording = recording
-            self.bookID = bookID
-            self.values = values
-            self.anchors = anchors
-            self.fieldsVersion = fieldsVersion
-            self.state = state
-            self.onlyIfUnlocked = onlyIfUnlocked
-        }
     }
 
     /// 1件ぶんの登録内容を反映する。**save()も通知も行わない**(呼び出し側がまとめて行う)。
@@ -396,7 +383,7 @@ final class BookMetadataStore: ObservableObject {
         rows.delete(targets.map(\.id))
         registeredBookIDs.subtract(targets.map(\.row.bookID))
         revision &+= 1
-        NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
+        SavedDataChange().post(.bookMetadataDidChange, from: self)
         return targets.count
     }
 
@@ -436,7 +423,7 @@ final class BookMetadataStore: ObservableObject {
         }
         guard count > 0 else { return 0 }
         revision &+= 1
-        NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
+        SavedDataChange().post(.bookMetadataDidChange, from: self)
         return count
     }
 
@@ -452,7 +439,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// ユーザー要望(他のモデルと同様): メタデータが付いている本が、同一ボリューム内で移動・
     /// リネームされた場合でも登録内容を引き継げるようにする(ボリュームを跨いだ移動は諦める)。
-    /// LayoutStore.reconcileBookIDIfMoved(book:)と同じ考え方。AppState.open(url:)から、本を
+    /// LayoutStore.reconcileBookIDIfMoved(book:)と同じ考え方。BookOpening.open(url:)から、本を
     /// 開くたびに呼ばれる想定。
     /// - Returns: 付け替えた元の `bookID`(複数あれば 1 つ)。付け替えなかったら nil。AppState がこの元のパスで、4 つのストア・読書位置・記録をまとめて付け替える(`BookRecordRelocator.relocate`)。
     @discardableResult
@@ -504,7 +491,7 @@ final class BookMetadataStore: ObservableObject {
         let relocatedUnlocked = moved.values.contains { metadata(forBookID: $0)?.isLocked == false }
         registeredBookIDs = knownBookIDs
         revision &+= 1
-        NotificationCenter.default.post(name: .bookMetadataDidChange, object: self, userInfo: nil)
+        SavedDataChange().post(.bookMetadataDidChange, from: self)
         if relocatedUnlocked { NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self) }
         return moved.count
     }
@@ -550,9 +537,7 @@ final class BookMetadataStore: ObservableObject {
             registeredBookIDs.remove(bookID)
         }
         advanceRevision(changing: [bookID] + otherBookIDs)
-        NotificationCenter.default.post(
-            name: .bookMetadataDidChange, object: self, userInfo: ["bookID": bookID]
-        )
+        SavedDataChange(bookIDs: [bookID]).post(.bookMetadataDidChange, from: self)
     }
 
     /// `revision` を進める。`allRecords()` の控えが今の `revision` のものなら、書いた本の項目だけを差し替えて新しい `revision` の

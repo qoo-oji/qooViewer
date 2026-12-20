@@ -19,6 +19,7 @@ struct PageInfoPanelView: View {
     let info: PageImageInfo
 
     @State private var thumbnail: CGImage?
+    @Environment(\.locale) private var locale
 
     private static let dateFormatStyle = Date.FormatStyle(date: .abbreviated, time: .shortened)
 
@@ -37,7 +38,7 @@ struct PageInfoPanelView: View {
                 }
                 if let fileSizeBytes = info.fileSizeBytes {
                     row(label: "Size") {
-                        Text(ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file))
+                        Text(fileSizeBytes.byteCountText(locale: locale))
                     }
                 }
                 if let location = info.location {
@@ -108,17 +109,7 @@ struct PageInfoPanelView: View {
 
     @ViewBuilder
     private var thumbnailView: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.15))
-            if let thumbnail {
-                Image(decorative: thumbnail, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .padding(2)
-            } else {
-                ProgressView().controlSize(.small)
-            }
-        }
+        PageThumbnailImage(image: thumbnail, cornerRadius: 6, margin: 2)
         .frame(width: 120, height: 120)
     }
 
@@ -151,7 +142,7 @@ struct PageInfoPanelView: View {
 /// 「情報を見る」のパネルの中身。相手は**開いた時点のページの鍵**で固定する(2026-10-04 の監査 V-11)。以前は表示中の見開きと
 /// 右クリックの位置(`ViewerView.infoContextPageIndex`)から描くたびに引き直していたので、パネルを出したままページが送れると
 /// (キーのモニタはパネルを見ていなかった)、黙って別のページの情報に変わった。今はパネルの間はページ送りも止める
-/// (`ViewerView.makeScrollMonitor`)。情報がまだ無ければ取得を待って描き直す ―― キャッシュは @Published でないので、
+/// (`ViewerView.installScrollMonitor`)。情報がまだ無ければ取得を待って描き直す ―― キャッシュは @Published でないので、
 /// 以前は「読み込み中…」のまま残った。
 struct PageInfoPanelContent: View {
     let viewModel: ViewerViewModel

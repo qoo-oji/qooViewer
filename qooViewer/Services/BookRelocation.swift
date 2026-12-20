@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// **アプリ自身が**移した・名前を変えた本の保存データを、新しいパスへ付け替える段取り(2026-09-19 の監査の H1。
@@ -22,18 +23,10 @@ nonisolated struct BookRelocationPlan: Sendable {
     let bookIDs: [String: String]
     /// 新しい `bookID` → 取り直した手がかり(別ボリュームへ移したものだけ)。記録(窓口 C)の付け替えが書く(`ItemRecords.rekey`)。
     let locators: [String: BookRowAnchors]
-    /// 新しい `bookID` のうちフォルダの本(棚のキャプションの付け替えに使う。`derivedTitle`)。
-    let directoryBookIDs: Set<String>
 
     var isEmpty: Bool { bookIDs.isEmpty }
 
-    /// 付け替えの知らせ(`.layoutDataDidChange` / `.bookmarksDidChange`)の userInfo の鍵。値は付け替えた本の古い・新しい
-    /// `bookID`(`Set<String>`)。`"bookID"` の無い知らせは「全部が変わった」として受け手が全部を読み直すので、開いている本の
-    /// ビューアはこれを見て、自分の本が入っていなければ読み直さない(2026-09-25 の監査。以前はアプリの中でファイルを 1 つ
-    /// 動かすたびに、開いている全冊のビューアが Bookmark の全件のフェッチとレイアウトの組み直しをしていた)。
-    static let relocatedBookIDsUserInfoKey = "relocatedBookIDs"
-
-    /// `moves` で付け替えた本の古い・新しい `bookID`(知らせに付ける)。
+    /// `moves` で付け替えた本の古い・新しい `bookID`(`SavedDataChange.bookIDs`)。
     static func relocatedBookIDs(_ moves: [String: String]) -> Set<String> {
         Set(moves.keys).union(moves.values)
     }
@@ -68,7 +61,6 @@ nonisolated struct BookRelocationPlan: Sendable {
     static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
         var locators: [String: BookRowAnchors] = [:]
-        var directories: Set<String> = []
         // 移った元の祖先を持たない本は、組を 1 つずつ当てる前に外す(パスの深さぶんの辞書引き)。以前は記録のある全冊に
         // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
         // (2026-10-05 の効率の監査 A3)。
@@ -79,12 +71,11 @@ nonisolated struct BookRelocationPlan: Sendable {
                   let new = relocator.relocatedPath(for: old), new != old else { continue }
             bookIDs[old] = new
             let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
-            if (try? access.info(newURL, followingLinks: true, [.kind]).get())?.kind == .folder { directories.insert(new) }
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
             // 付け替え先の手がかりは記録の共通の手順で作る。
             locators[new] = BookRowAnchors.probe(newURL, access: access)
         }
-        return BookRelocationPlan(bookIDs: bookIDs, locators: locators, directoryBookIDs: directories)
+        return BookRelocationPlan(bookIDs: bookIDs, locators: locators)
     }
 
     /// 2 つの計画を合わせる(`BookRecordRelocator.apply` が、計画を作っている間に増えた行のぶんを足す。2026-10-04 のレビューの R4-1)。
@@ -92,16 +83,8 @@ nonisolated struct BookRelocationPlan: Sendable {
     func merging(_ other: BookRelocationPlan) -> BookRelocationPlan {
         BookRelocationPlan(
             bookIDs: bookIDs.merging(other.bookIDs) { mine, _ in mine },
-            locators: locators.merging(other.locators) { mine, _ in mine },
-            directoryBookIDs: directoryBookIDs.union(other.directoryBookIDs)
+            locators: locators.merging(other.locators) { mine, _ in mine }
         )
-    }
-
-    /// 本のファイル名から決まる題(`BookLoader` が `MangaBook.title` に入れるのと同じ: フォルダは名前そのまま、ファイルは拡張子を除く)。
-    /// パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-    static func derivedTitle(forBookID bookID: String, isDirectory: Bool) -> String {
-        let url = URL(filePath: bookID, directoryHint: isDirectory ? .isDirectory : .notDirectory)
-        return isDirectory ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
     }
 }
 
@@ -157,7 +140,7 @@ nonisolated enum PageKeyRelocation {
 /// ■ なぜ要るか
 /// 付け替えはストアの行を書き換えるだけで、**画面の側が握っている bookID**(書き出しウインドウのチェックと題の編集、編集ウインドウの
 /// 選択・保留中の確認・取り消しの控え、メタデータの編集の一覧、インスペクタの打ちかけ)は古いパスのまま残った(TW-5・BE-7・BE-13・
-/// MD-2・SL-1)。ストアの知らせ(`relocatedBookIDsUserInfoKey`)は古い・新しい bookID を混ぜた集合で、対応が無い。
+/// MD-2・SL-1)。ストアの知らせ(`SavedDataChange`)は古い・新しい bookID を混ぜた集合で、対応が無い。
 ///
 /// ■ なぜこの形か(採らなかった案)
 /// - 画面が `FileSystemChangeCenter` を購読する案: あの箱が運ぶのは**アプリの中の操作**だけで、アプリの外での移動を見つけた経路
@@ -208,16 +191,16 @@ nonisolated struct BookRelocationNotice: Sendable {
     /// 2 つが同じ先へ移ったら、古い bookID の名前順で先のほう(`BookRelocationPlan.moves` と同じ)。
     func rekeyed<Value>(_ dictionary: [String: Value]) -> [String: Value] {
         var result: [String: Value] = [:]
-        var moved: [(old: String, new: String, value: Value)] = []
+        var moved: [(old: String, new: String)] = []
         for (bookID, value) in dictionary {
             if let new = newBookID(for: bookID) {
-                moved.append((bookID, new, value))
+                moved.append((bookID, new))
             } else {
                 result[bookID] = value
             }
         }
         for entry in moved.sorted(by: { $0.old < $1.old }) where result[entry.new] == nil {
-            result[entry.new] = entry.value
+            result[entry.new] = dictionary[entry.old]
         }
         return result
     }
@@ -244,20 +227,14 @@ nonisolated struct BookRelocationNotice: Sendable {
 @MainActor
 final class BookIDFollower {
     private(set) var current: String
-    private var observer: NSObjectProtocol?
+    private var observer: AnyCancellable?
 
     init(_ bookID: String) {
         current = bookID
-        observer = NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: .main) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let self, let notice = BookRelocationNotice(note) else { return }
-                self.current = notice.current(self.current)
-            }
+        observer = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] note in
+            guard let self, let notice = BookRelocationNotice(note) else { return }
+            self.current = notice.current(self.current)
         }
-    }
-
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 }
 

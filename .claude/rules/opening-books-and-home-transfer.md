@@ -1,6 +1,7 @@
 ---
 paths:
   - "qooViewer/ViewModels/AppState.swift"
+  - "qooViewer/ViewModels/BookOpening.swift"
   - "qooViewer/App/**"
   - "qooViewer/Views/Welcome/**"
   - "qooViewer/Models/BookSequence.swift"
@@ -9,7 +10,7 @@ paths:
 <!-- CLAUDE.md の 663〜682 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
 
 **Books opened from a collection or the smart library carry the list they came from** (`BookSequence` on
-`BookOpenRequest.sequence` → `AppState.bookSequence`, 2026-09-22): next/previous book walks that snapshot (skipping missing
+`BookOpenRequest.sequence` → `BookOpening.bookSequence`, 2026-09-22): next/previous book walks that snapshot (skipping missing
 books, stopping at the ends; every check runs on `FileSystem` with a per-book deadline and a timeout stops the walk) instead of the folder siblings; opening a book any other way clears it (docs/04「隣の本」).
 **A failed load never closes the book on screen** (2026-10-04 audit O-1, decision 2): `open(request:)` keeps it (`restoreState`) and toasts
 the reason; next/previous book (siblings and sequences) skip non-picture EPUBs and try the next one (`BookStep`). Opens from an unfocused

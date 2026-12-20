@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 ///
 /// 単一ページのエクスポートは、このenum自体は関与しない(呼び出し側がPageLoader.rawImageData(at:)
 /// で取得した生データ(デコード前、画質を落とさない)をそのままファイルへ書き込むだけで済むため。
-/// ViewerView.exportImage(_:)参照)。このenumは主に「見開きを結合してエクスポート」(2枚の画像を
+/// ViewerExport参照)。このenumは主に「見開きを結合してエクスポート」(2枚の画像を
 /// 実際に合成し、新しい画像データとしてエンコードし直す必要がある処理)と、両方のケースで
 /// 共通に使うファイル名・拡張子の決定を担当する。
 ///
@@ -23,11 +23,9 @@ nonisolated enum ImageExporter {
         var errorDescription: String? {
             switch self {
             case .combineFailed:
-                return String(localized: "Couldn't create the combined image.", language: AppLanguage.currentLocale)
+                return AppLanguage.currentLocale.text("Couldn't create the combined image.")
             case .writeFailed(let underlying):
-                return String(
-                    format: String(localized: "Couldn't save the image: %@", language: AppLanguage.currentLocale), underlying.localizedDescription
-                )
+                return AppLanguage.currentLocale.text("Couldn't save the image: %@", underlying.localizedDescription)
             }
         }
     }
@@ -39,19 +37,10 @@ nonisolated enum ImageExporter {
     /// - Parameter fileExtension: 実際に書き出す形式の拡張子。PDFのページは中の画像の形式
     ///   (JPEG/PNG)を読むまで確定しないため、呼び出し側が
     ///   `ViewerViewModel.exportableImageFileExtension(at:)`で解決したものを渡す。
-    ///   省略した場合は`fileExtension(for:)`(PDFなら常にjpg)を使う ―― 見開きの結合など、
+    ///   省略した場合は`PageFileName.fileExtension(for:)`(PDFなら常にjpg)を使う ―― 見開きの結合など、
     ///   出力形式をこちらで決める用途向け。
     static func defaultFileName(for page: PageRef, fileExtension: String? = nil) -> String {
-        "\(baseName(for: page)).\(fileExtension ?? self.fileExtension(for: page))"
-    }
-
-    /// 見開きを結合してエクスポートする場合の既定のファイル名。
-    /// 要望: 「(前のファイル名)-(後のファイル名).拡張子」。「前・後」は画面上の左右
-    /// (読み方向によって入れ替わる)ではなく、常に読み順(ページ番号が若い方が「前」)を基準にする
-    /// (呼び出し側がleading/trailingとして、読み順どおりに解決済みのPageRefを渡す)。
-    static func defaultMergedFileName(leadingPage: PageRef, trailingPage: PageRef) -> String {
-        let ext = mergedFileExtension(leadingPage: leadingPage, trailingPage: trailingPage)
-        return "\(baseName(for: leadingPage))-\(baseName(for: trailingPage)).\(ext)"
+        "\(PageFileName.originalBaseName(for: page)).\(fileExtension ?? PageFileName.fileExtension(for: page))"
     }
 
     /// 結合後に書き出すファイル形式(拡張子)。要望: 元の画像に揃える。左右で形式が異なる場合は
@@ -65,9 +54,9 @@ nonisolated enum ImageExporter {
     ///
     /// **拡張子の決定はここ1箇所に集約すること。** 保存パネルに出す名前・allowedContentTypes・
     /// 実際のエンコードの3つが同じ値から決まっていないと、中身がPNGなのに名前が`.webp`という
-    /// ファイルができる(ViewerView.exportImage(_:)の.mergedSpread参照)。
+    /// ファイルができる(ViewerExportの.mergedSpread参照)。
     static func mergedFileExtension(leadingPage: PageRef, trailingPage: PageRef) -> String {
-        mergedFileExtension(leadingSourceExtension: fileExtension(for: leadingPage))
+        mergedFileExtension(leadingSourceExtension: PageFileName.fileExtension(for: leadingPage))
     }
 
     /// 前の画像の形式(拡張子)が名前からは分からないとき(StackNest の本の仮の名前。中身から決めた拡張子を渡す)の版。
@@ -75,9 +64,12 @@ nonisolated enum ImageExporter {
         canWrite(fileExtension: source) ? source : "png"
     }
 
-    /// `defaultMergedFileName(leadingPage:trailingPage:)` の、拡張子を呼び出し側が決めた版。
+    /// 見開きを結合してエクスポートする場合の既定のファイル名(拡張子は呼び出し側が決める)。
+    /// 要望: 「(前のファイル名)-(後のファイル名).拡張子」。「前・後」は画面上の左右
+    /// (読み方向によって入れ替わる)ではなく、常に読み順(ページ番号が若い方が「前」)を基準にする
+    /// (呼び出し側がleading/trailingとして、読み順どおりに解決済みのPageRefを渡す)。
     static func defaultMergedFileName(leadingPage: PageRef, trailingPage: PageRef, fileExtension ext: String) -> String {
-        "\(baseName(for: leadingPage))-\(baseName(for: trailingPage)).\(ext)"
+        "\(PageFileName.originalBaseName(for: leadingPage))-\(PageFileName.originalBaseName(for: trailingPage)).\(ext)"
     }
 
     /// ImageIOがこの拡張子の形式を**書き出せる**か。
@@ -115,33 +107,6 @@ nonisolated enum ImageExporter {
         return type
     }
 
-    static func fileExtension(for page: PageRef) -> String {
-        switch page.source {
-        case .file(let url):
-            return url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
-        case .archive(_, let entryPath):
-            let ext = (entryPath as NSString).pathExtension
-            return ext.isEmpty ? "jpg" : ext.lowercased()
-        case .pdf:
-            // PDFページ自体には元のファイル形式が無いため、結合時はJPEGとして書き出す。
-            return "jpg"
-        }
-    }
-
-    /// NFCへ揃えるのは、EPUB/CBZ書き出しと同じ理由(nfcNormalizedForExportのコメント参照)。
-    /// 書き出し先はディスク上のフォルダだが、そのままWindowsへ渡されうるファイル名である点は
-    /// 書庫の中のエントリ名と変わらない。
-    private static func baseName(for page: PageRef) -> String {
-        switch page.source {
-        case .file(let url):
-            return nfcNormalizedForExport(url.deletingPathExtension().lastPathComponent)
-        case .archive(_, let entryPath):
-            return nfcNormalizedForExport(((entryPath as NSString).lastPathComponent as NSString).deletingPathExtension)
-        case .pdf(let container, let pageIndex):
-            return nfcNormalizedForExport("\(container.baseName)-\(pageIndex + 1)")
-        }
-    }
-
     // MARK: - 見開きの結合
 
     /// 見開きを構成する2枚の画像を左右に結合し、新しい画像データとしてエンコードする。
@@ -163,7 +128,9 @@ nonisolated enum ImageExporter {
     ///     高さが低い方に合わせて、もう一方をアスペクト比を保ったまま縮小する
     ///     (どちらか一方だけを歪めて引き伸ばすと画質・見た目を損なうため、縮小のみで揃える)。
     ///   - 幅は、高さ調整後の左右それぞれの幅の合計。
-    static func combine(leftImage: CGImage, rightImage: CGImage, outputExtension: String) throws -> Data {
+    ///
+    /// 原寸の 2 枚を描いて符号化する(PNG なら数百 ms)ので、メインの外で走る(2026-10-05 の効率の監査 A4)。
+    @concurrent nonisolated static func combine(leftImage: CGImage, rightImage: CGImage, outputExtension: String) async throws -> Data {
         guard let combinedImage = combinedCGImage(leftImage: leftImage, rightImage: rightImage) else {
             throw ExportError.combineFailed
         }
@@ -216,40 +183,18 @@ nonisolated enum ImageExporter {
 
     private static func encode(_ image: CGImage, extension ext: String) -> Data? {
         let type = contentType(forExtension: ext)
-        let mutableData = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            mutableData, type.identifier as CFString, 1, nil
-        ) else { return nil }
-
-        var options: [CFString: Any] = [:]
-        if type == .jpeg {
-            // 元がJPEGの場合、画質劣化をできるだけ抑えつつ現実的なファイルサイズに収める。
-            // (EPUB書き出しは生データをそのまま複製するため圧縮設定を持たないが、こちらは
-            // 結合のため再エンコードが避けられず、初めて圧縮率の指定が必要になる箇所)
-            options[kCGImageDestinationLossyCompressionQuality] = 0.92
-        }
-        CGImageDestinationAddImage(destination, image, options as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return mutableData as Data
+        // 元がJPEGの場合、画質劣化をできるだけ抑えつつ現実的なファイルサイズに収める。
+        // (EPUB書き出しは生データをそのまま複製するため圧縮設定を持たないが、こちらは
+        // 結合のため再エンコードが避けられず、初めて圧縮率の指定が必要になる箇所)
+        return ImageDecoder.encodedData(image, type: type.identifier, lossyQuality: type == .jpeg ? 0.92 : nil)
     }
 
-    // MARK: - 単一ページの書き出し
+    // MARK: - 書き出し
 
-    /// このページの生データ(デコード前、画質を落とさない)をそのまま `url` へ置く(窓口の一時の場所で書き上げてから置く ――
+    /// 画像のデータ(1 ページの元のデータか、結合したもの)をそのまま `url` へ置く(窓口の一時の場所で書き上げてから置く ――
     /// `FileItems.place(_:at:)`。計画 fs-commonization の表 2 の 14)。
     /// - Parameter fileItems: 置く窓口(アプリは `.shared` ―― ファイルブラウザ・サイドパネルへ変更が届く。テストは自前のもの)。
-    static func writeSinglePage(data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
-        do {
-            try await fileItems.place(data, at: url)
-        } catch {
-            throw ExportError.writeFailed(underlying: error)
-        }
-    }
-
-    /// 結合後の画像データを `url` へ置く(writeSinglePageと処理自体は同じだが、
-    /// エラーになったときの意味(元ファイルの複製 or 新規生成物)を呼び出し側で区別しやすいよう
-    /// 別名で用意している)。
-    static func writeCombinedImage(data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
+    static func write(_ data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
         do {
             try await fileItems.place(data, at: url)
         } catch {

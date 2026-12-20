@@ -34,11 +34,7 @@ final class FavoriteLocationStore: ObservableObject {
 
     init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let decoded = defaults.decoded([Item].self, forKey: Self.defaultsKey, keepsUnreadable: true) {
-            items = decoded
-        } else {
-            items = []
-        }
+        items = defaults.decoded([Item].self, forKey: Self.defaultsKey, keepsUnreadable: true) ?? []
     }
 
     /// 登録する。同じパスが既にあれば何もしない。
@@ -138,17 +134,7 @@ final class FavoriteLocationStore: ObservableObject {
     /// - Returns: 付け替えたか。
     @discardableResult
     func relocate(using change: FileSystemChange) -> Bool {
-        guard !change.relocations.isEmpty else { return false }
-        var relocated: [Item] = []
-        var seen = Set<String>()
-        var changed = false
-        for item in items {
-            let path = change.relocatedPath(for: item.path).map(PlaceKey.trimmingTrailingSlashes) ?? item.path
-            if path != item.path { changed = true }
-            guard seen.insert(path).inserted else { continue }
-            relocated.append(path == item.path ? item : Item(id: item.id, path: path))
-        }
-        guard changed else { return false }
+        guard let relocated = change.relocating(items, path: \.path, rebuild: { Item(id: $0.id, path: $1) }) else { return false }
         items = relocated
         save()
         return true

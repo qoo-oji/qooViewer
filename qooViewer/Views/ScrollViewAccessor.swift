@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import AppKit
 
@@ -8,13 +9,18 @@ import AppKit
 /// ページ一覧パネルのホイールスクロール量(ユーザー要望)でも同じものが必要になったため、
 /// ファイルへ切り出して共有している。**中身は切り出し前から変えていない。**
 
+/// スクロール送りが参照する、裏のNSScrollViewの入れ物。
+///
+/// @Stateに値を直接持たせると、スクロールのたびにbodyが再構築されてしまう
+/// (実際、当初の実装ではそれが原因でホイールの縦スクロールが効かなくなっていた)。
+/// bodyからは読まない参照型に入れることで、更新しても再描画を起こさない。
 final class ScrollGeometryBox {
     /// SwiftUIのScrollViewを実際に描画しているNSScrollView(ScrollViewAccessor参照)。
     weak var scrollView: NSScrollView?
 }
 
 /// SwiftUIのScrollViewを裏で描画しているNSScrollViewを取り出して、呼び出し側へ渡すための
-/// 何も描画しないヘルパービュー(PageAreaFrameAccessor/WindowMouseExitAccessorと同じ作り)。
+/// 何も描画しないヘルパービュー(ViewFrameReporter/WindowMouseExitAccessorと同じ作り)。
 ///
 /// なぜ必要か: スクロール送り(ViewerView.scrollByOneScreen)は「もう下端か」「横に動く余地が
 /// あるか」を正確に知る必要がある。当初はSwiftUIのScrollGeometry(onScrollGeometryChange)で
@@ -42,10 +48,10 @@ struct ScrollViewAccessor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     /// documentViewのフレーム変化を購読する係。Viewは値型で作り直されるため、購読の
-    /// 登録・解除を持てるのはCoordinatorだけ(deinitで確実に解除する)。
+    /// 登録・解除を持てるのはCoordinatorだけ。
     final class Coordinator {
         var parent: ScrollViewAccessor
-        private var observation: NSObjectProtocol?
+        private var observation: AnyCancellable?
         private weak var observedDocumentView: NSView?
 
         init(_ parent: ScrollViewAccessor) { self.parent = parent }
@@ -57,23 +63,15 @@ struct ScrollViewAccessor: NSViewRepresentable {
             stopObserving()
             observedDocumentView = documentView
             documentView.postsFrameChangedNotifications = true
-            observation = NotificationCenter.default.addObserver(
-                forName: NSView.frameDidChangeNotification, object: documentView, queue: .main
-            ) { [weak self] _ in
-                // queue: .main で登録しているため必ずメインスレッドで呼ばれる。
-                MainActor.assumeIsolated {
-                    self?.parent.onDocumentFrameChange()
-                }
+            observation = NotificationCenter.default.onMain(NSView.frameDidChangeNotification, object: documentView) { [weak self] _ in
+                self?.parent.onDocumentFrameChange()
             }
         }
 
         func stopObserving() {
-            if let observation { NotificationCenter.default.removeObserver(observation) }
             observation = nil
             observedDocumentView = nil
         }
-
-        deinit { stopObserving() }
     }
 
     func makeNSView(context: Context) -> NSView {

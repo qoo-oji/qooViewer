@@ -24,7 +24,7 @@ import SwiftData
 ///   処理はテストのストアが消えた時点で何もしなくなるが、影響はテストホストのメニューの
 ///   更新だけで、保存されるものは何も無い。
 /// - ブックマークの書き込みは `NotificationCenter.default` へ `.bookmarksDidChange` を投げる。
-///   アプリ側のストアはこれを受けて**自分の**保存先を読み直すだけ(読み取りのみ)。
+///   アプリ側で受けるものは**自分の**保存先を読み直すだけ(読み取りのみ)。
 @MainActor
 final class InMemoryLibrary {
     let container: ModelContainer
@@ -123,9 +123,10 @@ final class InMemoryLibrary {
         keyBindings = KeyBindingStore(defaults: backup.defaults)
     }
 
-    /// `LibraryImportExportService` の 2026-09-23 に足したカテゴリの持ち主。
-    var backupStores: LibraryImportExportService.BackupStores {
-        LibraryImportExportService.BackupStores(
+    /// `LibraryImportExportService` が触る持ち主。
+    var stores: LibraryImportExportService.Stores {
+        LibraryImportExportService.Stores(
+            bookmarks: bookmarks, layouts: layouts, metadata: metadata, metadataRules: metadataRules, collections: collections,
             records: records, smartLibrary: smartLibrary, favoriteLocations: favoriteLocations,
             autoRename: autoRename, preferences: preferences, keyBindings: keyBindings,
             defaults: backupDefaults, secretFolders: secretFolders
@@ -135,12 +136,11 @@ final class InMemoryLibrary {
     /// このライブラリを閉じる。**テストの最後に必ず呼ぶこと**(`defer { library.close() }`)。
     ///
     /// ストアが張っている通知の購読を、コンテナが解放されるより**前に**外すためのもの。
-    /// 外さないと、捨てられている最中のストアが他のテストの `.bookmarksDidChange` で
+    /// 外さないと、捨てられている最中のストアがほかの通知で
     /// 目を覚まし、解放されかけた保存先へフェッチしに行ってテストホストごと落ちる
-    /// (2026-09-06 に実測。`BookmarkStore.releaseResources` のコメント参照)。
+    /// (2026-09-06 に実測)。
     /// deinit に任せられないのは、解放がメインスレッド以外で始まると通知の処理と重なるため。
     func close() {
-        bookmarks.releaseResources()
         collections.releaseResources()
         metadataRulesSuite.release()
         backupSuite.release()
@@ -193,9 +193,7 @@ final class InMemoryLibrary {
     ) async -> LibraryImportExportService.ImportSummary {
         await LibraryImportExportService.apply(
             file, policies: policies,
-            bookmarkStore: bookmarks, layoutStore: layouts,
-            metadataStore: metadata, metadataRulesStore: metadataRules,
-            collectionStore: collections, backupStores: backupStores, cachesPageList: false
+            stores: stores, cachesPageList: false
         )
     }
 
@@ -206,13 +204,11 @@ final class InMemoryLibrary {
     /// 検査される**ので、メインアクターに分離された型の静的プロパティは書けない
     /// (`ExportHarness` に同じ落とし穴の記録がある)。
     func buildExportFile(
-        _ selection: LibraryImportExportService.ExportSelection
+        _ selection: Set<LibraryImportExportService.Category>
     ) async -> (QooLibraryExportFile, LibraryImportExportService.ExportResult) {
         await LibraryImportExportService.buildExportFile(
             selection: selection,
-            bookmarkStore: bookmarks, layoutStore: layouts,
-            metadataStore: metadata, metadataRulesStore: metadataRules,
-            collectionStore: collections, backupStores: backupStores, cachesPageList: false
+            stores: stores, cachesPageList: false
         )
     }
 
@@ -234,26 +230,17 @@ final class InMemoryLibrary {
     }
 }
 
-extension LibraryImportExportService.ExportSelection {
+extension Set<LibraryImportExportService.Category> {
     /// すべてのカテゴリを書き出す選択。
-    static let everything = Self(
-        includeBookmarks: true, includeLayouts: true,
-        includeMetadata: true, includeMetadataRules: true, includeCollections: true,
-        includeReadingStates: true, includeSmartLibrary: true, includeFileBrowser: true,
-        includeSettings: true
-    )
+    static let everything = Self(LibraryImportExportService.Category.allCases)
 }
 
-extension LibraryImportExportService.ImportPolicies {
+extension [LibraryImportExportService.Category: LibraryImportExportService.ImportPolicy] {
     /// すべてのカテゴリを同じ方針で取り込む(規則は overwrite / ignore の 2 択なので、
     /// merge を渡した場合はそのまま渡す ―― 規則の取り込みは方針の値を見ずに
     /// 丸ごと差し替えるため、ignore 以外は同じ意味になる)。
     static func all(_ policy: LibraryImportExportService.ImportPolicy) -> Self {
-        Self(
-            bookmarks: policy, layouts: policy, metadata: policy,
-            metadataRules: policy, collections: policy, readingStates: policy,
-            smartLibrary: policy, fileBrowser: policy, settings: policy
-        )
+        Self(uniqueKeysWithValues: LibraryImportExportService.Category.allCases.map { ($0, policy) })
     }
 }
 

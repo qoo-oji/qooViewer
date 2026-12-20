@@ -90,11 +90,7 @@ actor CollectionCoverStore {
             guard let source = document.imageSource() else { return nil }
             let image: CGImage?
             if let maxPixelSize {
-                image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize.rounded()),
-                ] as CFDictionary)
+                image = ImageDecoder.decode(source: source, maxPixelSize: maxPixelSize)
             } else {
                 image = CGImageSourceCreateImageAtIndex(source, 0, nil)
             }
@@ -106,7 +102,7 @@ actor CollectionCoverStore {
     /// - Parameter revision: 絵の差し替え回数(CollectionStore.coverRevision(for:))。
     @concurrent nonisolated func cachedImage(for itemID: UUID, revision: Int, maxPixelSize: CGFloat) async -> CGImage? {
         let key = Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize)
-        if let cached = memoryCache.image(forKey: key) { return cached }
+        if let cached = memoryCache.object(forKey: key) { return cached }
         guard let image = await image(for: itemID, maxPixelSize: maxPixelSize) else { return nil }
         memoryCache.store(image, forKey: key)
         return image
@@ -119,7 +115,7 @@ actor CollectionCoverStore {
     /// 戻るたびに表紙が一斉に「空 → 絵」と点滅していた。セルの body がこれで最初のフレームから絵を描く(棚の札の
     /// `CollectionTile.sheetImage(forKey:request:)` と同じ手)。ロック 1 回の辞書引きなのでメインから呼んでよい。
     nonisolated func memoryCachedImage(for itemID: UUID, revision: Int, maxPixelSize: CGFloat) -> CGImage? {
-        memoryCache.image(forKey: Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize))
+        memoryCache.object(forKey: Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize))
     }
 
     /// カバーを保存する。呼び出し側(CollectionCoverExtractor)は失敗を
@@ -132,16 +128,9 @@ actor CollectionCoverStore {
         // 一度メモリ上でJPEGにしてから、窓口の `write`(原子的。置き場のフォルダも作る)で書き出す。
         // 直接ファイルへ書くと、書き込み途中のファイルを表示側(image(for:))が読みうる
         // (ThumbnailDiskCache.storeと同じ理由)。
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(
-            destination, image,
-            [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
-        )
-        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-        let data = output as Data, document = document(for: itemID)
+        guard let data = ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality)
+        else { throw CocoaError(.fileWriteUnknown) }
+        let document = document(for: itemID)
         // 書き込みは FileSystem の上で(段 10 ―― 以前はこの actor の上で書いていた)。
         // コレクションの表紙はコレクションの項目(行は常に `.kept`)の部品。シークレットフォルダの本は抽出の側が断る
         // (CollectionCoverExtractor ―― 要求 Q38 の表 4「コレクションへの追加と表紙」)。
@@ -179,14 +168,8 @@ actor CollectionCoverStore {
     func sweepOrphans(keeping itemIDs: Set<UUID>) async {
         let folder = folder
         await FileSystem.run(urgency: .soon) { access in
-            for entry in folder.entries(using: access) where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
-                let base = (entry.name as NSString).deletingPathExtension
-                // UUIDとして読めないファイルは、このアプリが書いたものではないので触らない。
-                guard let id = UUID(uuidString: base) else { continue }
-                if !itemIDs.contains(id) {
-                    folder.remove(entry.name, using: access)
-                }
-            }
+            // 名前は "<itemID>.jpg"。
+            folder.removeOrphans(withExtension: "jpg", keeping: itemIDs, owner: { UUID(uuidString: $0) }, using: access)
         }
     }
 }

@@ -165,16 +165,16 @@ struct LibraryCleanupTests {
 
         viewModel.searchText = "alpha"
         #expect(viewModel.rows.map(\.bookID) == [env.id("alpha")])
-        viewModel.setAllShownRowsSelected(true)
+        viewModel.isEveryShownRowSelected = true
 
         viewModel.searchText = "beta"
         // 一覧に出ていない本の選択は保持する(選択は一覧の見え方ではなくユーザーの意思)。
         #expect(viewModel.selectedBookIDs == [env.id("alpha")])
-        viewModel.setAllShownRowsSelected(true)
+        viewModel.isEveryShownRowSelected = true
         #expect(viewModel.selectedBookIDs == [env.id("alpha"), env.id("beta")])
 
         // 「表示中をすべて選択解除」も、表示されていない行には触れない。
-        viewModel.setAllShownRowsSelected(false)
+        viewModel.isEveryShownRowSelected = false
         #expect(viewModel.selectedBookIDs == [env.id("alpha")])
 
         viewModel.searchText = ""
@@ -189,7 +189,7 @@ struct LibraryCleanupTests {
         env.library.bookmarks.addBookmark(bookID: env.id("a"), pageIndex: 0, name: "a")
         env.library.bookmarks.addBookmark(bookID: env.id("b"), pageIndex: 0, name: "b")
         let viewModel = env.makeViewModel()
-        viewModel.setAllShownRowsSelected(true)
+        viewModel.isEveryShownRowSelected = true
         #expect(viewModel.selectedBookIDs.count == 2)
 
         viewModel.deleteAllData(forBookIDs: [env.id("a")])
@@ -223,7 +223,7 @@ struct LibraryCleanupTests {
         let viewModel = env.makeViewModel()
         #expect(await waitForExistence(of: bookID, in: viewModel, toBe: .missing))
         viewModel.filter = .missingOnly
-        viewModel.setAllShownRowsSelected(true)
+        viewModel.isEveryShownRowSelected = true
 
         // 閉じている間に本が戻り、別の本に保存データができた。
         viewModel.setPresented(false)

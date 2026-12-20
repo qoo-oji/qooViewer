@@ -95,23 +95,12 @@ struct FileBrowserPane: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     // 操作の結果の知らせ(「コレクションに登録」。FileBrowserState.showToast)。一覧の下に浮かべ、
                     // クリックは一覧へ通す。見た目はビューアのトーストと共通(OverlayToast。文字の輪郭もそちらで掛ける)。
-                    .overlay(alignment: .bottom) {
-                        ZStack {
-                            if let message = state.toastMessage {
-                                OverlayToast(message: message)
-                                    .padding(.horizontal, 16)
-                                    .padding(.bottom, 20)
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            }
-                        }
-                        .allowsHitTesting(false)
-                        .animation(.easeInOut(duration: 0.2), value: state.toastMessage)
-                    }
+                    .toastOverlay(state.toast)
                 FileBrowserProgressBar(operations: state.operations)
                 Divider()
                 FileBrowserPathBar(
                     folder: state.currentFolder,
-                    computerTitle: String(localized: "Computer", language: locale),
+                    computerTitle: locale.text("Computer"),
                     actions: actions,
                     onNavigate: { [weak state] folder in state?.navigate(to: folder) }
                 )
@@ -156,45 +145,18 @@ struct FileBrowserPane: View {
             if appState.fileBrowserActions === actions { appState.fileBrowserActions = nil }
         }
         // メニューバーの「検索」(⌘F。2026-09-15)。行の中央の検索欄へ焦点を入れる。
-        .onChange(of: state.searchFocusRequest) { _, _ in
+        .onChange(of: state.requests.searchFocusSerial) { _, _ in
             isSearchFocused = true
         }
         .sheet(isPresented: $state.isShowingGoToFolder) {
             FileBrowserGoToFolderSheet(state: state)
         }
         // 右クリックの「本の書き出し」(段階 8。「メタデータの編集…」はシートをやめてインスペクタで直す。2026-09-30)。
-        .sheet(item: $state.bookSheet) { sheet in
-            bookSheet(sheet)
-        }
-    }
-
-    @ViewBuilder
-    private func bookSheet(_ sheet: FileBrowserBookSheet) -> some View {
-        switch sheet.kind {
-        case .export(let export):
-            OpenBookExportSheet(
-                viewModel: export.viewModel,
-                format: export.format,
-                book: export.book,
-                // 画面の状態が無い(本を開いていない)。DBに無い項目は3つの書き出しウインドウと同じく既定値。
-                displayState: nil,
-                initialDestination: export.destination,
-                asksBeforeExporting: export.asksBeforeExporting,
-                // カバーの指定はDBに残るので、シークレットウインドウでは選ばせない(ビューアの右クリックと同じ)。
-                allowsCoverSelection: !appState.isPrivateWindow
-            ) { [weak state] _ in
-                state?.bookSheet = nil
-            }
-            // シートが畳まれたら(本を開いてホームが外れた・ファイルブラウザの機能を切った)書き出しも止め、シートの印も下ろす
-            // (2026-10-05 の監査 A5-1。ホームの 2 つのシートの TW-6 と同じ ―― こちらだけ漏れていた)。印は窓ごとの
-            // FileBrowserState にあってホームが外れても残るので、残すと戻ったときにシートが出直し、何も尋ねない設定では同じ
-            // ViewModel で 2 本目の書き出しが始まった。止めないと、同名の確認を待つ書き出しは誰にも答えられないまま残り、
-            // 終了のたびに「作業の途中」と尋ねた。書き終えて閉じたときに呼んでも何もしない。
-            .onDisappear { [weak state] in
-                sheet.cancelExport()
-                if state?.bookSheet?.id == sheet.id { state?.bookSheet = nil }
-            }
-        }
+        // Binding は state を弱く掴む(シートの閉包がウインドウより長く残っても、FileBrowserState を生かさない)。
+        .bookExportSheet(
+            Binding(get: { [weak state] in state?.bookSheet }, set: { [weak state] in state?.bookSheet = $0 }),
+            allowsCoverSelection: !appState.isPrivateWindow
+        )
     }
 
     private func connectActions() {
@@ -230,13 +192,13 @@ struct FileBrowserPane: View {
     private var header: some View {
         WelcomePaneHeaderLayout {
             HStack(spacing: 2) {
-                SidePanelNavButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
+                PanelIconButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
                     state.goBack()
                 }
-                SidePanelNavButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
+                PanelIconButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
                     state.goForward()
                 }
-                SidePanelNavButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
+                PanelIconButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
                     state.goUp()
                 }
             }
@@ -260,7 +222,7 @@ struct FileBrowserPane: View {
                 ForEach(FileBrowserViewMode.allCases, id: \.self) { mode in
                     FileBrowserViewModeButton(mode: mode, selection: $state.viewMode)
                 }
-                FileBrowserSortMenu(key: $state.sortKey, direction: $state.sortDirection)
+                PanelSortMenu(key: $state.sortKey, direction: $state.sortDirection)
                 // いちばん右はインスペクタ(右ペイン)の出し入れ(2026-12-05 から、どの画面でも操作列の右端。それまでは帯の右端)。
                 HomeInspectorToggleButton(state: home)
             }
@@ -320,9 +282,9 @@ struct FileBrowserPane: View {
                 } else if state.entries.isEmpty {
                     Group {
                         if !state.filterText.isEmpty {
-                            WelcomeNoMatchesMessage(textKey: "No items match your search.")
+                            WelcomeMessage(textKey: "No items match your search.")
                         } else {
-                            FileBrowserMessage(systemImage: "folder", textKey: "This folder is empty.")
+                            WelcomeMessage(systemImage: "folder", textKey: "This folder is empty.")
                         }
                     }
                     .allowsHitTesting(false)
@@ -336,7 +298,7 @@ struct FileBrowserPane: View {
         switch error {
         case .needsAccess:
             VStack(spacing: 12) {
-                FileBrowserMessage(
+                WelcomeMessage(
                     systemImage: "lock",
                     textKey: "You don’t have permission to see the contents of this folder."
                 )
@@ -349,9 +311,9 @@ struct FileBrowserPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .notFound, .volumeUnavailable:
-            FileBrowserMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
+            WelcomeMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
         case .other(let message):
-            FileBrowserMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
+            WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
         }
     }
 
@@ -364,26 +326,6 @@ struct FileBrowserPane: View {
             coordinateSpace: Self.coordinateSpace, liveWidth: $liveTreeWidth,
             onCommit: { [home] width in home.leftPaneWidth = width }
         )
-    }
-}
-
-/// 案内(空のフォルダ・読めないフォルダ)。すりガラス面に直に置く文字なので輪郭を掛ける。
-struct FileBrowserMessage: View {
-    let systemImage: String
-    let textKey: LocalizedStringKey
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 40))
-                .foregroundStyle(.secondary)
-            Text(textKey)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .panelOutlinedContent()
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -410,20 +352,15 @@ struct PanelViewModeButton: View {
     let helpKey: LocalizedStringKey
     let isSelected: Bool
     let action: () -> Void
-    /// 選択中の地の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
-    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PanelIconButtonLabel.cornerRadius, style: .continuous)
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .medium))
                 // 選ばれていないときは地がほぼ無いので輪郭を掛ける。選択中は不透明な地(アクセント色 / 後ろでは灰色)。
                 .panelOutlinedContent(isEnabled: !isSelected)
                 .frame(width: PanelIconButtonLabel.width, height: PanelIconButtonLabel.height)
-                .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
-                .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+                .selectionFill(isSelected, cornerRadius: PanelIconButtonLabel.cornerRadius)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -431,41 +368,3 @@ struct PanelViewModeButton: View {
     }
 }
 
-/// 並べ替えメニュー。サイドパネルの並べ替え(SidePanelSortMenu)と同じ作り・同じ決まり事。
-private struct FileBrowserSortMenu: View {
-    @Binding var key: FolderBrowserSortKey
-    @Binding var direction: FolderBrowserSortDirection
-
-    var body: some View {
-        Menu {
-            Picker(selection: $key) {
-                ForEach(FolderBrowserSortKey.allCases) { key in
-                    Text(key.titleKey).tag(key)
-                }
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-
-            Divider()
-
-            Picker(selection: $direction) {
-                ForEach(FolderBrowserSortDirection.allCases) { direction in
-                    Text(direction.titleKey).tag(direction)
-                }
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .panelIconButtonLabel()
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // 以下2つはSidePanelSortMenuで実測済みの決まり事(あちらのコメント参照)。
-        .fixedSize()
-        .panelOutlinedContent()
-        .help("Sort By")
-    }
-}

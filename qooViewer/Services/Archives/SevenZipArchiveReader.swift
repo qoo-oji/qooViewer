@@ -96,9 +96,16 @@ nonisolated final class SevenZipArchiveReader: ArchiveReading {
     }
 
     func data(at path: String) throws -> Data {
+        try data(at: path, limit: .max)
+    }
+
+    /// 申告だけを比べれば足りる: フォークの `readData(entry:)` は索引の大きさ(`entry.uncompressedSize`)で取り出しを打ち切るので、
+    /// 申告を偽っても申告より多くは返らない(SevenZip.swift の ArchiveStreaming.swift の readData)。
+    func data(at path: String, limit: Int64) throws -> Data {
         guard let entry = entryByPath[path] else {
             throw ArchiveReaderError.entryNotFound
         }
+        try checkDeclaredSize(at: path, limit: limit)
         return try archive.readData(entry: entry)
     }
 

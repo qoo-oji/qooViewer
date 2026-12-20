@@ -5,7 +5,7 @@ import AppKit
 // ビューア(ViewerView)のローカルのイベントモニタ・ホイール・スワイプ・トラックパッドの処理は、以前はすべてビューの中に書かれて
 // いて、テストから一度も通せなかった(「GUI 無しで確かめる口」の点検、docs/02「テストの口」)。ここに置くのは**判定だけ** ――
 // どのイベントを何に使うか・連続発火をどう間引くか・1 画面ぶんの送りがどこへ動くか。実際にスクロールさせる・操作を実行する・
-// カーソルを出すのはビューの仕事のまま(ViewerView.makeScrollMonitor が判定を受けて実行する)。
+// カーソルを出すのはビューの仕事のまま(ViewerView.installScrollMonitor が判定を受けて実行する)。
 //
 // どの判定も、ユーザー報告で直してきた振る舞いの集まりなので、**理由のコメントは判定と一緒にここへ移してある**。
 
@@ -79,7 +79,7 @@ enum ViewerInputDecision: Equatable {
     case pass
     /// 何もせず消費する。
     case consume
-    /// カーソルの自動非表示の解除・クロームの自動表示を行ってから通す。
+    /// カーソルの自動非表示の解除を行ってから通す。
     case mouseMoved
     case perform(ViewerAction)
     case closeThumbnailGrid
@@ -110,8 +110,7 @@ enum ViewerInputRouter {
 
     static func route(_ event: ViewerInputEvent, in context: ViewerInputContext) -> ViewerInputDecision {
         let menuModifiers = event.modifierFlags.intersection([.command, .option, .control])
-        // マウス移動(.mouseMoved)は、カーソル自動非表示の解除・ツールバー/プログレスバーの
-        // 自動表示のトリガーとして、サムネイル一覧表示中かどうかに関わらず常に処理する必要が
+        // マウス移動(.mouseMoved)は、カーソル自動非表示の解除のために、サムネイル一覧表示中かどうかに関わらず常に処理する必要が
         // ある。下のサムネイル一覧のガードより後ろにあると、サムネイル一覧を開いている間
         // マウスを動かしてもregisterMouseActivity()が呼ばれず、カーソル自動非表示のタイマーが
         // 解除されない(ユーザー報告: サムネイル一覧上でカーソルが見えなくなる)。
@@ -309,9 +308,6 @@ struct ViewerWheelInput: Equatable {
         case perform(ViewerAction?)
         /// 1画面ぶん送る(ViewerScrollPlanner.oneScreen)。
         case scrollByOneScreen(forward: Bool, allowPageChange: Bool)
-
-        /// このイベントをスクロールに使わなかったか(反転の肩代わりをしない)。
-        var didHandle: Bool { self != .unhandled }
     }
 
     /// ホイールのイベント 1 つ。

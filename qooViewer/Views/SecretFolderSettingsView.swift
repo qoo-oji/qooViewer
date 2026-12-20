@@ -38,7 +38,7 @@ struct SecretFolderSettingsView: View {
 
     var body: some View {
         SettingsPaneContainer {
-            Section {
+            Section("Secret Folders") {
                 if secretFolders.folders.isEmpty {
                     Text("No secret folders yet.")
                         .font(.subheadline)
@@ -50,12 +50,10 @@ struct SecretFolderSettingsView: View {
                 }
                 Button("Add Folder…") { addFolders() }
                     .help("Books in a secret folder and its subfolders leave no history, saved data or metadata, wherever they are opened from. While such a book is shown, its window looks like a private window.")
-            } header: {
-                Text("Secret Folders")
             }
 
             // 開き方(2026-10-03、利用者の要望)。既定 OFF ―― OFF なら、ノーマルの窓がその本を表示している間だけシークレットの見た目になる。
-            Section {
+            Section("Opening") {
                 SettingsToggle(
                     "Always Open in a Private Window",
                     isOn: $preferences.secretFolderBooksOpenPrivately,
@@ -67,11 +65,9 @@ struct SecretFolderSettingsView: View {
                     help: "Where to open the book. As a Tab and In Place of the Book use the frontmost private window (In Place of the Book closes the book it shows); without one, a new private window opens."
                 )
                 .disabled(!preferences.secretFolderBooksOpenPrivately)
-            } header: {
-                Text("Opening")
             }
 
-            Section {
+            Section("While a Book in a Secret Folder Is Shown") {
                 LabeledContent("Appearance") {
                     HStack(spacing: 8) {
                         Text(preferences.privateWindowsUseOwnAppearance
@@ -85,8 +81,6 @@ struct SecretFolderSettingsView: View {
                     }
                 }
                 .help("While a book in a secret folder is shown, its window uses the appearance of private windows. Unless private windows have their own appearance (Settings ▸ Appearance), only the private window mark in the title tells them apart.")
-            } header: {
-                Text("While a Book in a Secret Folder Is Shown")
             }
 
             SettingsResetSection(
@@ -107,7 +101,7 @@ struct SecretFolderSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .bookMetadataDidChange)) { _ in scheduleRecount() }
         .onReceive(NotificationCenter.default.publisher(for: .collectionsDidChange)) { note in
             // 表紙の抽出・実在の確かめの知らせは保存データの増減ではない(CollectionStore を購読しないのと同じ理由で数え直さない)。
-            if note.userInfo?[Notification.Name.collectionsDidChangeIsCoverResultKey] as? Bool == true { return }
+            if SavedDataChange(note)?.isCoverResult == true { return }
             scheduleRecount()
         }
         .onDisappear {
@@ -122,17 +116,11 @@ struct SecretFolderSettingsView: View {
             }
         }
         // 履歴は数え直さずに描くたびに見る(件数は環境設定の保持件数まで)。
-        .alert(
-            "Delete the saved data and history of the books in this folder?",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+        .confirmationAlert(
+            Text("Delete the saved data and history of the books in this folder?"), isPresented: $deleting.isPresent,
+            message: Text(verbatim: deletionMessage)
         ) {
-            Button("Cancel", role: .cancel) { deleting = nil }
-            Button("Delete", role: .destructive) {
-                if let deleting { deleteData(in: deleting) }
-                deleting = nil
-            }
-        } message: {
-            Text(verbatim: deletionMessage)
+            if let deleting { deleteData(in: deleting) }
         }
     }
 
@@ -218,9 +206,7 @@ struct SecretFolderSettingsView: View {
             recountsWhenShown = true
             return
         }
-        recountTask = Task {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
+        recountTask = Task.after(.milliseconds(250)) {
             recount()
         }
     }
@@ -259,14 +245,10 @@ struct SecretFolderSettingsView: View {
     }
 
     private func addFolders() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.canCreateDirectories = false
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(
-            localized: "Choose folders whose books should leave no history, saved data or metadata.", language: locale
+        let panel = ChoosingPanel.open(
+            .folders, allowsMultiple: true, canCreateFolders: false,
+            prompt: locale.text("Add"),
+            message: locale.text("Choose folders whose books should leave no history, saved data or metadata.")
         )
         // 読む権限は要らない(パスで比べるだけ)ので、FolderAccessStore には足さない。
         WindowSheet.beginChoosing(panel) { urls in

@@ -15,7 +15,7 @@ struct DisposableVolumeTrashTests {
         let root = volume.mountPoint.standardizedFileURL.path + "/"
         let live = FileOperationEnvironment.live
         var environment = live
-        environment.hasTrash = { url in isUnder(url, root) && live.hasTrash(url) }
+        environment.hasTrash = { url, access in isUnder(url, root) && live.hasTrash(url, access) }
         environment.recycle = { urls in
             guard urls.allSatisfy({ isUnder($0, root) }) else {
                 return ([:], ItemProblem(foundationError: CocoaError(.fileWriteNoPermission)))

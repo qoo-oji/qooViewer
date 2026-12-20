@@ -84,13 +84,30 @@ nonisolated struct PDFPageGeometry: Sendable, Equatable {
     }
 
     /// 原点が左下の描き先(画素で `pixelSize(scale:)` の大きさ)へ、倍率・回転・枠の原点を掛けて枠で切る。
-    /// このあと `drawPDFPage` すれば、PDFKit で見たとおりの向きと範囲で描かれる。
+    /// このあと `drawPDFPage` すれば、PDFKit で見たとおりの向きと範囲で描かれる(`draw(_:in:scale:)` の中)。
     /// `CGPDFPage.getDrawingTransform` は拡大しない(縮小だけ)ので使わない。
-    func prepare(_ context: CGContext, scale: CGFloat) {
+    private func prepare(_ context: CGContext, scale: CGFloat) {
         context.scaleBy(x: scale, y: scale)
         Self.applyClockwiseRotation(rotation, to: context, width: box.width, height: box.height)
         context.translateBy(x: -box.minX, y: -box.minY)
         context.clip(to: box)
+    }
+
+    /// ページを見たとおりの向きと範囲で描く(描き先は画素で `pixelSize(scale:)` の大きさ)。本の表示(PageLoader.renderPDFPixels)・
+    /// ファイルブラウザの絵(BookThumbnailer.render)・PDF の書き出し(PDFExporter)が同じ手順を写していたものをまとめた
+    /// (2026-12-18、B23。2026-11-23 までは片方だけ `/Rotate` を見ていた)。描き先の状態は戻す。
+    /// - Parameter onWhite: 先に白で塗る(絵にするとき。透明な PDF が一覧の地の色に溶けず、ほかの画像のページと同じく不透明に扱える
+    ///   ように)。PDF へ写す書き出しは塗らない(元のページの透明をそのまま残す)。
+    func draw(_ page: CGPDFPage, in context: CGContext, scale: CGFloat, onWhite: Bool = true) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        if onWhite {
+            let (pixelWidth, pixelHeight) = pixelSize(scale: scale)
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight)))
+        }
+        prepare(context, scale: scale)
+        context.drawPDFPage(page)
     }
 
     /// 幅 `width`・高さ `height` のものを時計回りに `rotation` 度回して、原点が左下の描き先に収める変換を掛ける

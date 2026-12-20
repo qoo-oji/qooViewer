@@ -67,7 +67,7 @@ struct ModeInputSettingsView: View {
 
     var body: some View {
         SettingsPaneContainer {
-            Section {
+            Section("Display Mode") {
                 SettingsPickerRow(
                     "Display Mode to Configure",
                     selection: $editingMode,
@@ -79,28 +79,15 @@ struct ModeInputSettingsView: View {
                         Text(mode.titleKey).tag(mode)
                     }
                 }
-            } header: {
-                Text("Display Mode")
+            }
+
+            Section("Keyboard") {
+                BindingGrid(assignableActions) { KeyBindingRow(action: $0, store: store, mode: editingMode) }
             }
 
             Section {
-                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(assignableActions) { action in
-                        KeyBindingRow(action: action, store: store, mode: editingMode)
-                    }
-                }
-            } header: {
-                Text("Keyboard")
-            }
-
-            Section {
-                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(assignableActions) { action in
-                        MouseBindingRow(
-                            action: action, store: store, mode: editingMode,
-                            includesWheel: false, includesDrag: false
-                        )
-                    }
+                BindingGrid(assignableActions) {
+                    MouseBindingRow(action: $0, store: store, mode: editingMode, includesWheel: false, includesDrag: false)
                 }
             } header: {
                 Text("Mouse")
@@ -111,7 +98,7 @@ struct ModeInputSettingsView: View {
             // この画面の設定はすべて表示モードごとに独立させている。cooViewerのCanScrollModeは
             // アプリ全体で1つの設定だが、それをそのまま持ち込むとこの画面に「モード別のもの」と
             // 「共通のもの」が混在し、どれがどちらか分からなくなる(ユーザーからの指摘)。
-            Section {
+            Section("Mouse Wheel") {
                 SettingsPickerRow(
                     "When Scrolling Is Possible",
                     selection: bindingForWheelBehavior,
@@ -123,21 +110,15 @@ struct ModeInputSettingsView: View {
                         Text(behavior.titleKey).tag(behavior)
                     }
                 }
-            } header: {
-                Text("Mouse Wheel")
             }
 
-            Section {
+            Section("Scrolling") {
                 SettingsSlider(
                     "Distance per Scroll Step",
                     value: bindingForScrollStep,
                     in: KeyBindingStore.scrollStepRange,
-                    step: 5
-                ) { value in
-                    "\(Int(value)) pt"
-                }
-            } header: {
-                Text("Scrolling")
+                    step: 5, unit: " pt"
+                )
             }
 
             SettingsResetSection(

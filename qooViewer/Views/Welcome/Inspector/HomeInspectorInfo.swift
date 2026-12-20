@@ -24,8 +24,7 @@ struct HomeInspectorTitle: View {
                 .help(name)
             if let subtitle, !subtitle.isEmpty {
                 Text(verbatim: subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
             }
@@ -125,29 +124,12 @@ struct HomeInspectorFileFacts: Equatable {
     }
 }
 
-/// 値の書き方(日付はファイルブラウザのリストと同じ DateFormatter、ただし省かない長い形。大きさは Finder と同じ数え方)。
+/// 値の書き方(日付は DisplayDateFormat の省かない長い形。大きさは Finder と同じ数え方)。
 @MainActor
 enum HomeInspectorFormat {
-    private static var dateFormatters: [String: DateFormatter] = [:]
-
     static func date(_ date: Date?, locale: Locale) -> String {
         guard let date else { return "--" }
-        let key = locale.identifier
-        let formatter: DateFormatter
-        if let cached = dateFormatters[key] {
-            formatter = cached
-        } else {
-            formatter = DateFormatter()
-            formatter.locale = locale
-            formatter.dateStyle = .long
-            formatter.timeStyle = .short
-            dateFormatters[key] = formatter
-        }
-        return formatter.string(from: date)
-    }
-
-    static func size(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        return DisplayDateFormat.string(date, locale: locale, style: .detail)
     }
 
     /// 場所(入っているフォルダのパス)。ホームフォルダの中は `~` で縮める(実際のホーム。サンドボックスのコンテナではない)。
@@ -164,8 +146,8 @@ enum HomeInspectorFormat {
     }
 
     /// 名前の下の 1 行(種類・サイズ)。
-    static func subtitle(kind: String?, size: Int64?) -> String {
-        [kind, size.map(Self.size)].compactMap { $0 }.joined(separator: " – ")
+    static func subtitle(kind: String?, size: Int64?, locale: Locale) -> String {
+        [kind, size.map { $0.byteCountText(locale: locale) }].compactMap { $0 }.joined(separator: " – ")
     }
 }
 
@@ -211,7 +193,7 @@ struct HomeInspectorFileInfoSection: View {
         guard !facts.isMissing else {
             return [HomeInspectorInfoRow(label: "Location", value: HomeInspectorFormat.location(of: facts.url),
                                          help: facts.url.path),
-                    HomeInspectorInfoRow(label: "Status", value: String(localized: "Not Found", language: locale))]
+                    HomeInspectorInfoRow(label: "Status", value: locale.text("Not Found"))]
         }
         // 場所をいちばん上に(2026-09-30、利用者の指示)。続けて種類・サイズ・日付。
         var rows: [HomeInspectorInfoRow] = [
@@ -225,13 +207,13 @@ struct HomeInspectorFileInfoSection: View {
     }
 
     private var sizeText: String? {
-        if let size = facts.size { return HomeInspectorFormat.size(size) }
+        if let size = facts.size { return size.byteCountText(locale: locale) }
         guard facts.isFolder else { return nil }
         switch folderSize {
-        case .measuring?: return String(localized: "Calculating…", language: locale)
+        case .measuring?: return locale.text("Calculating…")
         case .measured(let bytes, let isPartial)?:
-            let text = HomeInspectorFormat.size(bytes)
-            return isPartial ? String(format: String(localized: "More than %@", language: locale), text) : text
+            let text = bytes.byteCountText(locale: locale)
+            return isPartial ? locale.text("More than %@", text) : text
         case .unavailable?, nil: return "--"
         }
     }
@@ -488,8 +470,7 @@ struct HomeInspectorMessage: View {
                     .foregroundStyle(.secondary)
             }
             Text(verbatim: text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.callout)
                 .multilineTextAlignment(.center)
         }
         .panelOutlinedContent()

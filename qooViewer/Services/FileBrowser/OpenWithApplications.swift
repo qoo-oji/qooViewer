@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import UniformTypeIdentifiers
 
@@ -42,22 +43,18 @@ final class OpenWithApplications {
     private var details: [String: Candidate] = [:]
     /// メインの外で名前を読んでいる最中のアプリ。
     private var detailsLoading: Set<String> = []
-    private var activationObserver: NSObjectProtocol?
+    private var activationObserver: AnyCancellable?
 
     /// 1 つはアプリ全体の `shared`。テストは自分のものを作る(共有の控えに触らない)。
     init() {
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
             // アイコンも読み直す(2026-10-25 のリークの点検。アプリを入れ替えたら絵も変わるのに、起動の間ずっと最初の絵を持っていた)。
             // 読み直しが済むまでは前の絵を出す(読むのはメインの外なので、忘れるだけだと前面へ来るたびに汎用の絵へ戻る)。
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.cache.removeAll()
-                self.details.removeAll()
-                self.staleIcons = self.iconCache
-                self.iconCache.removeAll()
-            }
+            guard let self else { return }
+            self.cache.removeAll()
+            self.details.removeAll()
+            self.staleIcons = self.iconCache
+            self.iconCache.removeAll()
         }
     }
 
@@ -179,14 +176,14 @@ final class OpenWithApplications {
     // MARK: - メニューと開く処理(ファイルブラウザとコレクションの右クリックで共有)
 
     /// 「このアプリケーションで開く」のサブメニューの中身。既定のアプリ・区切り・残り・区切り・「その他…」。
-    /// **閉包は呼び出し側が weak で包んだものを渡す**(FileBrowserMenuNode の型コメント)。
+    /// **閉包は呼び出し側が weak で包んだものを渡す**(MenuNode の型コメント)。
     func menuNodes(
         for applications: [Application], locale: Locale,
         open: @escaping @MainActor (URL) -> Void, chooseOther: @escaping @MainActor () -> Void
-    ) -> [FileBrowserMenuNode] {
-        var nodes: [FileBrowserMenuNode] = applications.map { application in
+    ) -> [MenuNode] {
+        var nodes: [MenuNode] = applications.map { application in
             let title = application.isDefault
-                ? String(format: String(localized: "%@ (default)", language: locale), application.name)
+                ? locale.text("%@ (default)", application.name)
                 : application.name
             let url = application.url
             return .item(title: title, image: icon(for: application), isEnabled: true, action: { open(url) })
@@ -196,7 +193,7 @@ final class OpenWithApplications {
         }
         if !nodes.isEmpty { nodes.append(.separator) }
         nodes.append(.item(
-            title: String(localized: "Other…", language: locale), image: nil, isEnabled: true, action: { chooseOther() }
+            title: locale.text("Other…"), action: { chooseOther() }
         ))
         return nodes
     }
@@ -205,29 +202,28 @@ final class OpenWithApplications {
     /// サンドボックスから開けないことがある(型コメント)。パネルは右クリックされたウインドウのシート(2026-09-27。WindowSheet)。
     /// - Parameter itemNames: 開く項目の名前(パネルの文に入れる。Finder の「書類“…”を開くアプリケーションを選択します。」と同じ文)。
     static func chooseApplication(locale: Locale, itemNames: [String] = [], then: @escaping (URL) -> Void) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.prompt = String(localized: "Open", language: locale)
-        panel.message = itemNames.count == 1
-            ? String(format: String(localized: "Choose an application to open the document “%@”.", language: locale), itemNames[0])
-            : String(format: String(localized: "Choose an application to open the %lld items.", language: locale), max(itemNames.count, 1))
-        WindowSheet.beginChoosing(panel) { urls in
+        WindowSheet.beginChoosing(choosingPanel(locale: locale, itemNames: itemNames)) { urls in
             guard let url = urls?.first else { return }
             then(url)
         }
     }
 
+    private static func choosingPanel(locale: Locale, itemNames: [String]) -> NSOpenPanel {
+        let panel = ChoosingPanel.open(
+            .files([.applicationBundle]),
+            prompt: locale.text("Open"),
+            startingAt: URL(fileURLWithPath: "/Applications", isDirectory: true)
+        )
+        panel.message = itemNames.count == 1
+            ? locale.text("Choose an application to open the document “%@”.", itemNames[0])
+            : locale.text("Choose an application to open the %lld items.", max(itemNames.count, 1))
+        return panel
+    }
+
     /// 失敗を知らせる題(「“%@”で開けませんでした」)。名前はメインの外で読んで覚えたもの、無ければファイル名から(アプリの中を
     /// メインで読まない。`applications(for:isDirectory:isPackage:)` と同じ扱い)。
     static func failureTitle(application: URL, locale: Locale) -> String {
-        String(
-            format: String(localized: "The items couldn’t be opened with “%@”.", language: locale),
-            shared.details[application.path]?.name ?? nameFromFileName(application)
-        )
+        locale.text("The items couldn’t be opened with “%@”.", shared.details[application.path]?.name ?? nameFromFileName(application))
     }
 
     /// 並べ方の本体(テストのための口)。

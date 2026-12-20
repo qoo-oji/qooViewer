@@ -56,11 +56,39 @@ nonisolated enum FinderReveal {
         }
     }
 
+    /// 本をいくつかまとめて見せる(スマートライブラリ・メタデータの編集の複数選択。2026-12-18 にまとめた ―― メタデータの編集はフォルダの本
+    /// 1 冊でも親で選んでいて、ほかの画面と見え方が違った)。1 つなら `reveal(_:isDirectory:)`(フォルダは開く)、2 つ以上は親で選ぶ。
+    /// - Parameter isDirectory: 1 つのときの種別(`reveal(_:isDirectory:)` の同名の引数)。
+    static func reveal(_ urls: [URL], isDirectory: Bool? = nil) {
+        guard urls.count != 1 else { return reveal(urls[0], isDirectory: isDirectory) }
+        guard !urls.isEmpty else { return }
+        carryOut(plan(for: urls, isDirectory: nil))
+    }
+
+    /// 見せ方(テストの口)。
+    enum Plan: Equatable {
+        /// Finder でこのフォルダを開く。
+        case open(URL)
+        /// 親フォルダを開いてこれらを選ぶ。
+        case select([URL])
+    }
+
+    /// 見せ方の決まり: 1 つのフォルダなら開き、1 つのファイルなら親で選ぶ(`NSWorkspace.open` でファイルを開くと既定のアプリが起動する ――
+    /// 目的は場所の確認)。2 つ以上は種別に関わらず親で選ぶ。
+    /// - Parameter isDirectory: 1 つのときの種別(2 つ以上なら見ない)。
+    static func plan(for urls: [URL], isDirectory: Bool?) -> Plan {
+        if urls.count == 1, isDirectory == true { return .open(urls[0]) }
+        return .select(urls)
+    }
+
     private static func performReveal(_ url: URL, isDirectory: Bool) {
-        if isDirectory {
-            NSWorkspace.shared.openWithoutWaiting(url)
-        } else {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+        carryOut(plan(for: [url], isDirectory: isDirectory))
+    }
+
+    private static func carryOut(_ plan: Plan) {
+        switch plan {
+        case .open(let url): NSWorkspace.shared.openWithoutWaiting(url)
+        case .select(let urls): NSWorkspace.shared.activateFileViewerSelecting(urls)
         }
     }
 

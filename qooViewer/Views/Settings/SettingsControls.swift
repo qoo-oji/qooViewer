@@ -594,6 +594,7 @@ struct SettingsSlider: View {
 
     /// - Parameters:
     ///   - step: 値の刻み。ステッパー(⬆⬇)はこの刻みで動く。
+    ///   - unit: 整数で出す値の後ろに付ける単位。ほかの書き方は`format`で渡す。
     ///   - showsStepper: 現在値の右に⬆⬇のステッパーを添える。
     ///     刻みが細かい設定でだけ使うこと ―― スライダーの1ステップが1pt未満になると
     ///     ドラッグでは狙った値に止められなくなるため(スライダーの実効幅はおよそ300pt
@@ -622,7 +623,8 @@ struct SettingsSlider: View {
         showsStepper: Bool = false,
         sliderStep: Double? = nil,
         commitsOnRelease: Bool = false,
-        format: @escaping (Double) -> String
+        unit: String = "",
+        format: ((Double) -> String)? = nil
     ) {
         self.title = title
         self._value = value
@@ -632,7 +634,7 @@ struct SettingsSlider: View {
         self.help = help
         self.showsStepper = showsStepper
         self.commitsOnRelease = commitsOnRelease
-        self.format = format
+        self.format = format ?? { "\(Int($0))\(unit)" }
     }
 
     /// 表示する値(ドラッグの途中ならその値)。
@@ -729,13 +731,8 @@ struct SettingsSlider: View {
 struct SettingsResetSection: View {
     /// 何が戻るのか(および何が戻らないのか)の説明。ラベルは全画面共通なので、
     /// 画面ごとの違いはここだけで表す。
-    private let help: LocalizedStringKey
-    private let action: () -> Void
-
-    init(help: LocalizedStringKey, action: @escaping () -> Void) {
-        self.help = help
-        self.action = action
-    }
+    let help: LocalizedStringKey
+    let action: () -> Void
 
     var body: some View {
         Section {
@@ -790,20 +787,26 @@ struct SettingsColorRow: View {
         self.action = action
     }
 
+    /// 「未指定 = 既定」を持つ色の行。未指定のまま開いたときは`startingColor`から始める(既定の見た目に近い色。真っ黒から
+    /// 始めると、少し変えたいだけの人が毎回遠回りになる)。
+    init(
+        _ title: LocalizedStringKey, color: Binding<RGBColorValue?>, shown: Color,
+        startingColor: RGBColorValue = RGBColorValue(red: 128, green: 128, blue: 128),
+        help: LocalizedStringKey, sheetTitle: LocalizedStringKey, picking: Binding<ColorPicking?>
+    ) {
+        self.init(title, color: shown, help: help, reset: color.wrappedValue == nil ? nil : { color.wrappedValue = nil }) {
+            picking.wrappedValue = ColorPicking(titleKey: sheetTitle, initialColor: color.wrappedValue ?? startingColor) {
+                color.wrappedValue = $0
+            }
+        }
+    }
+
     var body: some View {
         SettingRow(title, help: help) {
             HStack(spacing: 8) {
                 Button(action: action) {
                     HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(color)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    // 白や白に近い色が行の地に溶けないよう、常に薄い枠線を敷く
-                                    // (CustomColorPickerSheetのパレットのマスと同じ理由)。
-                                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                            )
-                            .frame(width: 36, height: 16)
+                        ColorSwatch(color: color, width: 36, height: 16)
                         Text("Change…")
                     }
                 }
@@ -822,39 +825,25 @@ struct SettingsColorRow: View {
     }
 }
 
-// MARK: - 箇条書き
+// MARK: - 押すと進む行
 
-/// 並列に並ぶ項目を箇条書きで見せるためのブロック。
-///
-/// 「お気に入り・ブックマーク・レイアウト設定・読書履歴が破損したり…」のように、
-/// 中黒で並列要素をつないだ長い一文は、どこまでが列挙でどこからが述語なのかを
-/// 読み手が毎回組み立て直す必要があり、走査しづらい。
-/// 列挙は列挙として縦に割り、地の文は短い1文に保つ。
-struct SettingsBulletList: View {
-    private let items: [LocalizedStringKey]
-
-    init(_ items: [LocalizedStringKey]) {
-        self.items = items
-    }
+/// 押すと詳しい設定を開く行。右端に「押すと進む」印を置く(システム設定の一覧の行と同じ)。
+struct SettingsDisclosureRow<Content: View>: View {
+    let action: () -> Void
+    @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(items.indices, id: \.self) { index in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: "•")
-                        .foregroundStyle(.secondary)
-                        // 記号はVoiceOverでは読み上げない(項目の本文だけ読ませる)。
-                        .accessibilityHidden(true)
-                    Text(items[index])
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        Button(action: action) {
+            HStack(spacing: 10) {
+                content
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
+            .contentShape(Rectangle())
         }
-        // 小さく薄い補足文としてではなく、本文として描く。
-        // 使っているのは「リセット」画面の「何が消えるのか」だけで、そこは
-        // 読み飛ばされては困る箇所だから(ResetDataSettingsView のコメント参照)。
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
     }
 }
 
@@ -872,11 +861,7 @@ struct SettingsBulletList: View {
 /// 8画面のどれも中身を書き換えずに済んでいる。
 /// (型名は当時 `SettingsTabContainer` だったが、もうタブではないので改名した。)
 struct SettingsPaneContainer<Content: View>: View {
-    private let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
+    @ViewBuilder let content: Content
 
     var body: some View {
         Form {
@@ -884,5 +869,21 @@ struct SettingsPaneContainer<Content: View>: View {
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// 色の見本(色の行・すりガラス面の一覧・色を選ぶシート)。
+struct ColorSwatch: View {
+    let color: Color
+    var cornerRadius: CGFloat = 4
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape.fill(color)
+            // 白・白に近い色・透明が背景に溶けないよう、常に薄い枠線を敷く。
+            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+            .frame(width: width, height: height)
     }
 }

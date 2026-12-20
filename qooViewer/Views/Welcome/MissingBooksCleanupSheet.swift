@@ -60,13 +60,7 @@ struct MissingBooksCleanupSheet: View {
     }
 
     var body: some View {
-        // 幅はボタンではなくラベルに与える(CollectionNameSheetの同じコメント参照)。
-        let labelWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Cancel", language: locale), String(localized: "Remove", language: locale)],
-            minWidth: 60,
-            chrome: 0
-        )
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             // 題は問い 1 文、説明は 1 文だけ(ダイアログの作法 ―― docs/09。設定の場所や仕組みの説明は書かない)。
             // 削除の候補のコレクション(同期フォルダが見つからない)が並ぶときは、そのことを題で言う(「外す」で消えるのが本だけ
             // ではないので)。
@@ -96,23 +90,15 @@ struct MissingBooksCleanupSheet: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Button(role: .cancel) {
-                    onCancel()
-                    dismiss()
-                } label: {
-                    Text("Cancel").frame(width: labelWidth)
-                }
-                .keyboardShortcut(.cancelAction)
-                // 削除なので、Returnの既定ボタンにはしない(うっかり確定させない。⌘Z で戻せるが、決めるのは押した人)。
-                Button(role: .destructive) {
-                    onRemove(checkedBooks, checkedCollections)
-                    dismiss()
-                } label: {
-                    Text("Remove").frame(width: labelWidth)
-                }
-                .disabled(checkedBooks.isEmpty && checkedCollections.isEmpty)
+            // 削除なので、Returnの既定ボタンにはしない(うっかり確定させない。⌘Z で戻せるが、決めるのは押した人)。
+            SheetButtons(
+                confirm: "Remove", isDestructive: true, isDisabled: checkedBooks.isEmpty && checkedCollections.isEmpty
+            ) {
+                onCancel()
+                dismiss()
+            } onConfirm: {
+                onRemove(checkedBooks, checkedCollections)
+                dismiss()
             }
         }
         .padding(20)
@@ -126,7 +112,7 @@ struct MissingBooksCleanupSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(sweep.books) { book in
-                    Toggle(isOn: binding(book.id, in: $checkedBooks)) {
+                    Toggle(isOn: $checkedBooks[contains: book.id]) {
                         CollectionBookListRow(book: book, locale: locale)
                     }
                     .toggleStyle(.checkbox)
@@ -137,13 +123,12 @@ struct MissingBooksCleanupSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, sweep.books.isEmpty ? 0 : 4)
                     ForEach(sweep.goneFolderCollections) { gone in
-                        Toggle(isOn: binding(gone.id, in: $checkedCollections)) {
+                        Toggle(isOn: $checkedCollections[contains: gone.id]) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(gone.name)
                                     .font(.callout)
                                 Text(gone.folderPath)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .secondaryNote()
                                     .truncationMode(.middle)
                                     .lineLimit(1)
                                     .help(gone.folderPath)
@@ -157,15 +142,6 @@ struct MissingBooksCleanupSheet: View {
             .padding(8)
         }
         .collectionBookListBox(height: 220)
-    }
-
-    private func binding(_ id: UUID, in set: Binding<Set<UUID>>) -> Binding<Bool> {
-        Binding(
-            get: { set.wrappedValue.contains(id) },
-            set: { isOn in
-                if isOn { set.wrappedValue.insert(id) } else { set.wrappedValue.remove(id) }
-            }
-        )
     }
 }
 
@@ -187,8 +163,8 @@ struct CollectionBookListRow: View {
     /// 見つからない本・同期の確認の一覧の 1 冊(同期の一覧だけ理由が付く)。
     init(book: CollectionStore.MissingBookSweep.Book, locale: Locale) {
         let reason = switch book.reason {
-        case .outsideFolder?: String(localized: "Not in the synced folder", language: locale)
-        case .missing?: String(localized: "Can’t be found", language: locale)
+        case .outsideFolder?: locale.text("Not in the synced folder")
+        case .missing?: locale.text("Can’t be found")
         case nil: ""
         }
         self.init(title: book.title, path: book.path, details: [book.collectionName, reason])
@@ -200,8 +176,7 @@ struct CollectionBookListRow: View {
                 .font(.callout)
             if !path.isEmpty {
                 Text(path)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .truncationMode(.middle)
                     .lineLimit(1)
                     .help(path)

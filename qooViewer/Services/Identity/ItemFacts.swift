@@ -46,10 +46,6 @@ nonisolated struct ItemFacts: Sendable, Equatable {
         )
     }
 
-    static func read(path: String, followsLink: Bool, access: borrowing FileAccess) -> ItemFacts? {
-        read(URL(filePath: path), followsLink: followsLink, access: access)
-    }
-
     /// ボリュームの UUID(`volumeUUIDStringKey`)。読めなければ nil。
     static func volumeUUID(of url: URL, access: borrowing FileAccess) -> String? {
         (try? access.info(url, followingLinks: false, [.volume]).get())?.volumeUUID

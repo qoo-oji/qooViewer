@@ -30,8 +30,8 @@ extension FileBrowserActions {
         // ビューアで開いている本がこのボリュームにある(ファイルブラウザの操作と同じ判定 ―― 本そのもの・祖先・中身)。
         if FileBrowserOperations.openBookConflict(among: [url], openBookPaths: state.operations.openBookPaths()) != nil {
             return showEjectProblem(
-                title: String(format: String(localized: "“%@” can’t be unmounted while a book on it is open.", language: locale), name),
-                message: String(localized: "Close the book, then try again.", language: locale)
+                title: locale.text("“%@” can’t be unmounted while a book on it is open.", name),
+                message: locale.text("Close the book, then try again.")
             )
         }
         // qooViewer の作業(ファイルブラウザのコピー・移動・圧縮、書き出し、保存データの読み込み)が走っている・並んでいる間は断る。
@@ -39,10 +39,8 @@ extension FileBrowserActions {
         // 残る ―― 2026-10-25 のレビュー)。
         if RunningWorkRegistry.forCurrentProcess?.hasRunningWork == true || state.operations.isBusy {
             return showEjectProblem(
-                title: String(
-                    format: String(localized: "“%@” can’t be unmounted while qooViewer is working on files.", language: locale), name
-                ),
-                message: String(localized: "Try again after the work finishes.", language: locale)
+                title: locale.text("“%@” can’t be unmounted while qooViewer is working on files.", name),
+                message: locale.text("Try again after the work finishes.")
             )
         }
         state.setUnmounting(path, true)
@@ -51,7 +49,7 @@ extension FileBrowserActions {
             state?.setUnmounting(path, false)
             if let error {
                 self?.showEjectProblem(
-                    title: String(format: String(localized: "“%@” couldn’t be unmounted.", language: locale), name),
+                    title: locale.text("“%@” couldn’t be unmounted.", name),
                     message: error.localizedDescription
                 )
                 return

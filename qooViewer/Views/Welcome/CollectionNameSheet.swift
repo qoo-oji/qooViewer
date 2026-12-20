@@ -26,16 +26,7 @@ struct CollectionNameSheet: View {
         }
 
         /// 確定ボタン。作成は「Create」、リネームは「Rename」。
-        var confirmKey: LocalizedStringKey {
-            switch self {
-            case .newCollection, .newLibrary: return "Create"
-            case .renameCollection, .renameLibrary: return "Rename"
-            }
-        }
-
-        /// 幅の実測に使う、確定ボタンのローカライズ用キーの文字列表現
-        /// (LocalizedStringKeyからは文字列を取り出せないため、実測用に別に持つ)。
-        var confirmLiteral: String.LocalizationValue {
+        var confirmKey: String.LocalizationValue {
             switch self {
             case .newCollection, .newLibrary: return "Create"
             case .renameCollection, .renameLibrary: return "Rename"
@@ -93,7 +84,6 @@ struct CollectionNameSheet: View {
     /// 提示のBindingがfalseになって閉じる、という形にしている。
     var dismissesOnFinish: Bool = true
 
-    @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
     @State private var name: String = ""
     /// 選ばれている自動登録フォルダ(欄を出しているときだけ意味がある)。
@@ -113,19 +103,7 @@ struct CollectionNameSheet: View {
     }
 
     var body: some View {
-        // **幅はボタンではなくラベルに与える。** `Button(...).frame(width:)`では、与えた幅は
-        // レイアウト上の枠にしか効かず、実際に描かれるベゼルは文字列の長さのまま枠の中央に
-        // 置かれる(実測: `Button(...).frame(width:)` の幅はレイアウト上の枠にしか効かない)。ラベル側を同じ幅にすれば、
-        // ベゼルもその幅+左右のインセットで揃う。余白(chrome)を0にしているのはそのため。
-        let labelWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [
-                String(localized: "Cancel", language: locale),
-                String(localized: kind.confirmLiteral, language: locale),
-            ],
-            minWidth: 60,
-            chrome: 0
-        )
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             Text(kind.titleKey)
                 .font(.headline)
 
@@ -166,20 +144,11 @@ struct CollectionNameSheet: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Button(role: .cancel) {
-                    onCancel()
-                    if dismissesOnFinish { dismiss() }
-                } label: {
-                    Text("Cancel").frame(width: labelWidth)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button { commitIfPossible() } label: {
-                    Text(kind.confirmKey).frame(width: labelWidth)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(validationMessage != nil)
+            SheetButtons(confirm: kind.confirmKey, isDisabled: validationMessage != nil) {
+                onCancel()
+                if dismissesOnFinish { dismiss() }
+            } onConfirm: {
+                commitIfPossible()
             }
         }
         .padding(20)

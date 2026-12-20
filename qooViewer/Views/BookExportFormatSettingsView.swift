@@ -149,17 +149,13 @@ struct BookExportFormatSettingsView: View {
     @discardableResult
     private func chooseFixedFolder() async -> Bool {
         let locale = preferences.effectiveLocale
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "Choose", language: locale)
-        panel.message = String(
-            localized: "Choose the folder to always export to.", language: locale
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose the folder to always export to."),
+            // 固定の保存先そのものの中からは開かない(LastUsedFolderMemory.folderPanelStartDirectory(current:))。
+            startingAt: format.fixedFolder.folderPanelStartDirectory() ?? format.lastUsedFolder.folderPanelStartDirectory()
         )
-        // 固定の保存先そのものの中からは開かない(LastUsedFolderMemory.folderPanelStartDirectory(current:))。
-        panel.directoryURL = format.fixedFolder.folderPanelStartDirectory()
-            ?? format.lastUsedFolder.folderPanelStartDirectory()
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
         await format.fixedFolder.remember(
             folder, panelDirectory: panel.directoryURL, records: ItemRecords(records: Records.required(records)))

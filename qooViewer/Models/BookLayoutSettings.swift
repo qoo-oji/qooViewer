@@ -9,7 +9,7 @@ import SwiftData
 /// 肩代わりするためのモデル(設計コンセプト2章参照)。ページ単位の設定は`PageLayoutOverride`
 /// が別途持つ。
 ///
-/// `BookReadingState`/`Bookmark`と異なり、`LibraryDataPruner`による自動削除の対象外とし、
+/// `BookReadingState`/`Bookmark`と異なり、`ReadingStates.prune`による自動削除の対象外とし、
 /// 無制限に保持する(10.3節)。そのため、他の本ごとのデータと違って際限なく増えうる前提で
 /// 扱う必要がある(4.1節の編集ウインドウに検索機能を設ける、等)。
 ///
@@ -188,34 +188,25 @@ nonisolated final class BookLayoutSettings {
         self.updatedAt = Date()
     }
 
-    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
-    var legacyFileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
-
     // 読み方向・見開き・並び・切り出し位置の計算した欄と、行が何を持つかの判定(`isBookLevelSettingEmpty`・`hasCoverOverride`・
     // `hasShelfCoverOverride`・`holdsNonExportedData`)は、値の型 `BookLayoutRow` へ移した(2026-12-14、DB 操作の共通部品化の段 3)。
     // 機能はこのモデルに触れず、行の窓口(`Records`)の値の型を読み書きする。
 }
 
 /// レイアウト設定(BookLayoutSettings/PageLayoutOverride)の追加・変更・削除が、変更した側
-/// (LayoutStore、または今開いているViewerViewModel)以外にも通知されるようにするための
+/// (LayoutStore)以外にも通知されるようにするための
 /// 共通の通知名。Bookmark.swiftのNotification.Name.bookmarksDidChangeと同じ考え方・同じ理由
 /// (「ブックマーク・レイアウトの編集」ウインドウと、今開いている本のViewerViewModelが、
 /// 同じSwiftDataのモデルを同時に参照しうるため)。
 ///
-/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる(アプリの中の移動では、付け替えた本の組を
-/// `BookRelocationPlan.relocatedBookIDsUserInfoKey` で入れる)。
+/// 中身は`SavedDataChange`。出すのはLayoutStoreだけ。
 extension Notification.Name {
     static let layoutDataDidChange = Notification.Name("qooViewer.layoutDataDidChange")
 }
 
-extension BookLayoutSettings: HoldsLegacyAnchors {
+extension BookLayoutSettings: nonisolated HoldsFileNode, HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
-        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: updatedAt)
     }
 }

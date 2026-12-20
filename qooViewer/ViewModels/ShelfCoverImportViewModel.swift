@@ -88,11 +88,10 @@ final class ShelfCoverImportViewModel: ObservableObject {
 
     /// 検索で絞り込んだ後の行。
     var shownRows: [Row] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return rows }
+        // 行は取り込む zip の中の絵の数(上限つき)なので、打つたびに畳む。
+        guard let query = LibrarySearchQuery(searchText) else { return rows }
         return rows.filter { row in
-            row.entryName.localizedCaseInsensitiveContains(query)
-                || (row.selectedBookID?.localizedCaseInsensitiveContains(query) ?? false)
+            query.matchesAny(normalized: ([row.entryName] + (row.selectedBookID.map { [$0] } ?? [])).map(LibrarySearchQuery.normalized))
         }
     }
 
@@ -163,10 +162,7 @@ final class ShelfCoverImportViewModel: ObservableObject {
             rows = []
             ignoredEntryNames = []
             didSucceed = false
-            resultMessage = String(
-                format: String(localized: "Couldn't read the zip file: %@", language: preferences.effectiveLocale),
-                error.localizedDescription
-            )
+            resultMessage = preferences.effectiveLocale.text("Couldn't read the zip file: %@", error.localizedDescription)
         case .success(let read):
             let known = matchableBooks().books
             let index = KnownBooks.index(of: known)
@@ -203,16 +199,22 @@ final class ShelfCoverImportViewModel: ObservableObject {
         rows[index].isFromManifest = false
     }
 
-    /// 取り込める行をすべて選ぶ/すべて外す(ツールバーの「すべて選択」)。
-    func setAllSelected(_ isSelected: Bool) {
-        guard !isApplying else { return }
-        for index in rows.indices {
-            if isSelected {
-                // 候補が複数ある行は、どれか1つを勝手に選ばない(型コメント参照)。
-                guard rows[index].candidates.count == 1 else { continue }
-                rows[index].selectedBookID = rows[index].candidates[0]
-            } else {
-                rows[index].selectedBookID = nil
+    /// 候補が1つに決まる行がすべて選ばれているか(ツールバーの「すべて選択」)。書くと、その行をすべて選ぶ/全部の行を外す。
+    var isEveryMatchedRowSelected: Bool {
+        get {
+            let selectable = rows.filter { $0.candidates.count == 1 }
+            return !selectable.isEmpty && selectable.allSatisfy { $0.selectedBookID != nil }
+        }
+        set {
+            guard !isApplying else { return }
+            for index in rows.indices {
+                if newValue {
+                    // 候補が複数ある行は、どれか1つを勝手に選ばない(型コメント参照)。
+                    guard rows[index].candidates.count == 1 else { continue }
+                    rows[index].selectedBookID = rows[index].candidates[0]
+                } else {
+                    rows[index].selectedBookID = nil
+                }
             }
         }
     }
@@ -288,35 +290,21 @@ final class ShelfCoverImportViewModel: ObservableObject {
                 }
             }
         }
-        var message = String(
-            format: String(localized: "Imported %lld collection covers.", language: locale),
-            Int64(imported)
-        )
+        var message = locale.text("Imported %lld collection covers.", Int64(imported))
         if reencoded > 0 {
-            message += " " + String(
-                format: String(
-                    localized: "%lld were larger than the limit and were reduced.", language: locale
-                ), Int64(reencoded)
-            )
+            message += " " + locale.text("%lld were larger than the limit and were reduced.", Int64(reencoded))
         }
         if failed > 0 {
-            message += " " + String(
-                format: String(localized: "%lld couldn't be imported.", language: locale), Int64(failed)
-            )
+            message += " " + locale.text("%lld couldn't be imported.", Int64(failed))
         }
         if stale > 0 {
-            message += " " + String(
-                format: String(
-                    localized: "%lld weren't imported because their books have moved since the zip was loaded. Choose the zip again to match them anew.",
-                    language: locale
-                ), Int64(stale)
+            message += " " + locale.text(
+                "%lld weren't imported because their books have moved since the zip was loaded. Choose the zip again to match them anew.",
+                Int64(stale)
             )
         }
         if secret > 0 {
-            message += " " + String(
-                format: String(localized: "%lld weren't imported because their books are in secret folders.", language: locale),
-                Int64(secret)
-            )
+            message += " " + locale.text("%lld weren't imported because their books are in secret folders.", Int64(secret))
         }
         didSucceed = failed == 0 && stale == 0 && secret == 0
         resultMessage = message
@@ -333,7 +321,7 @@ final class ShelfCoverImportViewModel: ObservableObject {
     private func anchorsForNewRow(forBookID bookID: String) async -> BookRowAnchors? {
         guard sources.layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
         let material = await StoredBookLocator.material(forBookID: bookID, records: sources.layoutStore.records)
-        guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
+        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else { return nil }
         return await BookRowAnchors.gather(url)
     }
 
@@ -346,35 +334,35 @@ final class ShelfCoverImportViewModel: ObservableObject {
             return Self.reasonText(reason, locale: locale)
         }
         if row.candidates.isEmpty {
-            return String(localized: "No matching book", language: locale)
+            return locale.text("No matching book")
         }
         if row.candidates.count > 1, row.selectedBookID == nil {
-            return String(localized: "Several books match", language: locale)
+            return locale.text("Several books match")
         }
         if case .reencode(let reason) = row.verdict {
             return Self.reasonText(reason, locale: locale)
         }
         return row.isFromManifest
-            ? String(localized: "Matched by the zip's own list", language: locale)
-            : String(localized: "Matched by file name", language: locale)
+            ? locale.text("Matched by the zip's own list")
+            : locale.text("Matched by file name")
     }
 
     static func reasonText(_ reason: ImageIntegrityCheck.Reason, locale: Locale) -> String {
         switch reason {
         case .unreadable:
-            return String(localized: "Not a readable image", language: locale)
+            return locale.text("Not a readable image")
         case .unsupportedFormat:
-            return String(localized: "Unsupported image format", language: locale)
+            return locale.text("Unsupported image format")
         case .multipleFrames:
-            return String(localized: "Contains more than one frame", language: locale)
+            return locale.text("Contains more than one frame")
         case .dimensionMismatch:
-            return String(localized: "The image's size doesn't match its header", language: locale)
+            return locale.text("The image's size doesn't match its header")
         case .trailingData:
-            return String(localized: "Extra data follows the image", language: locale)
+            return locale.text("Extra data follows the image")
         case .tooLarge:
-            return String(localized: "Larger than the limit — will be reduced", language: locale)
+            return locale.text("Larger than the limit — will be reduced")
         case .formatNotVerifiable:
-            return String(localized: "Will be converted to JPEG", language: locale)
+            return locale.text("Will be converted to JPEG")
         }
     }
 }

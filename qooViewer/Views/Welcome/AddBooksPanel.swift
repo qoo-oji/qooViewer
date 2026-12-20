@@ -100,18 +100,17 @@ struct AddBooksPanel: View {
             HStack(alignment: .firstTextBaseline) {
                 if let notice {
                     Text(verbatim: notice)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                // 幅はボタンではなくラベルへ(CollectionNameSheet の同じコメント参照)。
+                // 幅はボタンではなくラベルへ(SheetButtons のコメント参照)。
                 // 1つきりのボタンなので揃える相手はいないが、「完了」の2文字だけの
                 // 小さすぎるボタンにしないための下限として使う。
                 Button { dismiss() } label: {
                     Text("Done").frame(
                         width: MetadataButtonWidthEstimator.equalWidth(
-                            for: [String(localized: "Done", language: locale)],
+                            for: [locale.text("Done")],
                             minWidth: 60, chrome: 0
                         )
                     )
@@ -162,7 +161,7 @@ struct AddBooksPanel: View {
                 )
                 .allowsHitTesting(false)
         }
-        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls in
+        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls, _ in
             add(urls)
         }
     }
@@ -194,14 +193,10 @@ struct AddBooksPanel: View {
     // MARK: - 追加
 
     private func chooseWithPanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(
-            localized: "Choose books to add to this collection.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .filesAndFolders, allowsMultiple: true,
+            prompt: locale.text("Add"),
+            message: locale.text("Choose books to add to this collection.")
         )
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にライブラリ機能が切られていたら足さない。
         WindowSheet.beginChoosing(panel) { urls in
@@ -306,11 +301,9 @@ struct AddBooksPanel: View {
         if skipped > 0 { parts.append(WelcomeDropHandling.skippedMessage(skipped, locale: locale)) }
         let duplicates = pending.count - added.count
         if duplicates == 1 {
-            parts.append(String(localized: "1 book was already in the collection.", language: locale))
+            parts.append(locale.text("1 book was already in the collection."))
         } else if duplicates > 1 {
-            parts.append(String(
-                format: String(localized: "%lld books were already in the collection.", language: locale), duplicates
-            ))
+            parts.append(locale.text("%lld books were already in the collection.", duplicates))
         }
         notice = parts.isEmpty ? nil : parts.joined(separator: " ")
         return into

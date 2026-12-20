@@ -51,7 +51,7 @@ struct PageRotationTests {
         let old = "/books/old", new = "/books/new"
         let book = MangaBook(id: old, title: "old", sourceURL: URL(filePath: old, directoryHint: .isDirectory), pages: [])
         library.layouts.setPageRotation(for: book, pageKey: old + "/001.jpg", rotation: 90)
-        library.layouts.applyBookRelocation(BookRelocationPlan(bookIDs: [old: new], locators: [:], directoryBookIDs: []))
+        library.layouts.applyBookRelocation(BookRelocationPlan(bookIDs: [old: new], locators: [:]))
         #expect(library.layouts.pageRotations(forBookID: old).isEmpty)
         #expect(library.layouts.pageRotations(forBookID: new) == [new + "/001.jpg": 90])
     }
@@ -111,7 +111,7 @@ struct PageRotationTests {
 
         // 記録が無ければファイルどおり(向き 6 = 時計回り 90°)。
         let plain = PageLoader(book: book, usesThumbnailDiskCache: false)
-        #expect(await plain.fileRotation(at: 0) == 90)
+        #expect(await plain.fileRotation(of: book.pages[0]) == 90)
         #expect(await plain.effectiveRotation(at: 0) == 90)
         #expect(Quadrants.corners(of: try #require(await plain.pageImage(at: 0))) == .uprightRotatedClockwise(90))
         await plain.releaseAllResources()
@@ -159,7 +159,7 @@ struct PageRotationTests {
         let key = try #require(book.pages.first?.sortKey)
         let loader = PageLoader(book: book, usesThumbnailDiskCache: false, rotationOverrides: [key: 90])
         defer { Task { await loader.releaseAllResources() } }
-        #expect(await loader.fileRotation(at: 0) == 180)
+        #expect(await loader.fileRotation(of: book.pages[0]) == 180)
         #expect(Quadrants.corners(of: try #require(await loader.pageImage(at: 0))) == .uprightRotatedClockwise(90))
         let size = try #require(await loader.pageSize(at: 0))
         #expect(size.width == Quadrants.height && size.height == Quadrants.width)

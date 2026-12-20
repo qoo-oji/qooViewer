@@ -3,7 +3,7 @@ import SwiftUI
 /// 本を1冊まるごと書き出せる形式(EPUB / PDF / CBZ)。
 ///
 /// この3つは元々「EPUBの書き出し」「PDFの書き出し」「CBZの書き出し」という3つのウインドウ
-/// としてだけ存在し、形式ごとの違いは各ウインドウが自前の定数(`ExportWindowConfiguration`)
+/// としてだけ存在し、形式ごとの違いは各ウインドウが自前の定数
 /// として持っていた。そこへ
 ///   ・ビューアの右クリックから、いま開いている本をそのまま書き出す導線
 ///   ・環境設定「レイアウト」の、形式ごとの保存先/保存データ/履歴の設定
@@ -17,13 +17,11 @@ enum BookExportFormat: String, CaseIterable, Identifiable, Codable, Hashable {
     case pdf
     case cbz
 
-    var id: String { rawValue }
-
     /// 出力ファイルの拡張子。
     var fileExtension: String { rawValue }
 
     /// 画像ファイルの連番リネームという概念を持つか。
-    /// PDFはページごとの画像ファイル名という概念自体を持たない(PDFExportOptions参照)。
+    /// PDFはページごとの画像ファイル名という概念自体を持たない(1つのファイルへ直接描画する)。
     ///
     /// 環境設定「レイアウト」の既定値の行と、書き出しウインドウ/シートのオプションの
     /// 両方がこれを見る ―― 片方にだけ項目が出る、という食い違いを作らないため。
@@ -41,7 +39,7 @@ enum BookExportFormat: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 末尾に「…」を付けていない。「…」は「押すと必ず何か尋ねられる」ことを表す記号だが、
     /// この項目は環境設定で固定の保存先を決めてあれば**何も尋ねずにその場で書き出す**
     /// (ユーザー要望の中心。新しい本を開く→書き出す、を操作なしで繰り返せるようにするため)。
-    var menuTitleKey: LocalizedStringKey {
+    var menuTitle: String.LocalizationValue {
         switch self {
         // ウインドウ名の"Export as EPUB"(「EPUBの書き出し」)とは**別のキー**にしてある。
         // あちらは一覧から選んでまとめて書き出すウインドウの名前、こちらはいま開いている本に
@@ -84,35 +82,33 @@ enum BookExportFormat: String, CaseIterable, Identifiable, Codable, Hashable {
     /// パネルの初期位置(`lastUsedFolder`)とは別に持つ理由はそちらのコメント参照。
     var fixedFolder: LastUsedFolderMemory { .fixedExportFolder(self) }
 
-    /// この形式の書き出しを行うViewModel。
-    ///
-    /// - Parameter loadsEligibleRows: 書き出しウインドウの対象一覧を組み立てるか。
-    ///   ビューアから1冊だけ書き出す場合はfalse(理由は`BookExportViewModel.init`参照)。
-    @MainActor
-    func makeExportViewModel(
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
-        preferences: AppPreferences, collectionStore: CollectionStore? = nil,
-        loadsEligibleRows: Bool
-    ) -> BookExportViewModel {
+    /// 書き出しウインドウのシーンのid。
+    var windowID: String { rawValue + "Export" }
+
+    /// 書き出しウインドウの、対象になる本が1冊も無いときの説明文。
+    var emptyDescriptionKey: LocalizedStringKey {
         switch self {
-        case .epub:
-            EpubExportViewModel(
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                preferences: preferences, collectionStore: collectionStore,
-                loadsEligibleRows: loadsEligibleRows
-            )
-        case .pdf:
-            PDFExportViewModel(
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                preferences: preferences, collectionStore: collectionStore,
-                loadsEligibleRows: loadsEligibleRows
-            )
-        case .cbz:
-            CbzExportViewModel(
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                preferences: preferences, collectionStore: collectionStore,
-                loadsEligibleRows: loadsEligibleRows
-            )
+        case .epub: "Books need bookmarks, page layout settings, or metadata before they can be exported as EPUB."
+        case .pdf: "Books need bookmarks, page layout settings, or metadata before they can be exported as PDF."
+        case .cbz: "Books need bookmarks, page layout settings, or metadata before they can be exported as CBZ."
+        }
+    }
+
+    /// 書き出しウインドウの進捗シートの見出し。
+    var progressTitleKey: LocalizedStringKey {
+        switch self {
+        case .epub: "Exporting EPUB Files…"
+        case .pdf: "Exporting PDF Files…"
+        case .cbz: "Exporting CBZ Files…"
+        }
+    }
+
+    /// 書き出しウインドウの保存先パネルの説明(表示言語で引く)。
+    var destinationPanelMessage: String.LocalizationValue {
+        switch self {
+        case .epub: "Choose a destination folder for the exported EPUB files."
+        case .pdf: "Choose a destination folder for the exported PDF files."
+        case .cbz: "Choose a destination folder for the exported CBZ files."
         }
     }
 }

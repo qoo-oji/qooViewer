@@ -98,7 +98,7 @@ actor FileItems {
     /// 2 つの差し替え口に分かれていた ―― テストでゴミ箱を無しにすると、確認の文と実際の動きが同じ答えになる)。
     func canTrash(_ items: [URL]) async -> Bool {
         let environment = environment
-        return await FileSystem.run { _ in TrashAvailability.hasTrash(forAll: items, using: environment.hasTrash) }
+        return await FileSystem.run { access in TrashAvailability.hasTrash(forAll: items, access: access, using: environment.hasTrash) }
     }
 
     // MARK: - 新規フォルダ
@@ -216,27 +216,21 @@ actor FileItems {
     /// 移すとき、ロックされた項目は `options.unlockingLocked` のときだけ運ぶ(`movingIsBlockedByLock`)。
     func transfer(_ items: [URL], to folder: URL, _ mode: TransferMode, options: TransferOptions = .init()) async throws -> TransferOutcome {
         let allowsCloning = allowsCloning
-        switch mode {
-        case .copy:
-            let outcome = try await transfer(items, to: folder, options: options, isMove: false) { source, target, onBytes, access in
-                try Self.copyItem(source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
+        let isMove = mode == .move
+        let unlocking = options.unlockingLocked
+        let outcome = try await transfer(items, to: folder, options: options, isMove: isMove) { source, target, onBytes, access in
+            guard isMove else {
+                return try Self.copyItem(source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
             }
-            changeObserver?(FileSystemChange(created: outcome.receipts.map(\.destination),
-                                             replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
-                                             replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
-            return outcome
-        case .move:
-            let unlocking = options.unlockingLocked
-            let outcome = try await transfer(items, to: folder, options: options, isMove: true) { source, target, onBytes, access in
-                try Self.withLocksLifted(from: source, to: target, allowed: unlocking, access: access) {
-                    try Self.moveItem(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
-                }
+            return try Self.withLocksLifted(from: source, to: target, allowed: unlocking, access: access) {
+                try Self.moveItem(from: source, to: target, allowsCloning: allowsCloning, onBytesCopied: onBytes, access: access)
             }
-            changeObserver?(FileSystemChange(relocations: outcome.receipts.map { .init(from: $0.source, to: $0.destination) },
-                                             replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
-                                             replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
-            return outcome
         }
+        changeObserver?(FileSystemChange(relocations: isMove ? outcome.receipts.map { .init(from: $0.source, to: $0.destination) } : [],
+                                         created: isMove ? [] : outcome.receipts.map(\.destination),
+                                         replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
+                                         replacedIntoTrash: Self.replacedIntoTrash(outcome.receipts)))
+        return outcome
     }
 
     /// 移動でロックが邪魔をするか(2026-09-14)。同じボリュームなら rename(2) なので項目自身のロックだけが断り(EPERM)、
@@ -360,8 +354,7 @@ actor FileItems {
     func moveToTrash(_ items: [URL], unlockingLocked: Bool = false) async throws -> TrashOutcome {
         guard let first = items.first else { return TrashOutcome() }
         let environment = environment
-        let hasTrash = await FileSystem.run { _ in TrashAvailability.hasTrash(forAll: items, using: environment.hasTrash) }
-        guard hasTrash else { throw FileOperationError.trashUnavailable(first) }
+        guard await canTrash(items) else { throw FileOperationError.trashUnavailable(first) }
 
         var outcome = TrashOutcome()
         // macOS が要るフォルダ(ホームとその標準のフォルダなど)は送らない(2026-10-04 の監査 FBA-11。画面は淡色にし、入口 ――
@@ -450,7 +443,7 @@ actor FileItems {
         for item in items {
             let failure: String? = await FileSystem.run { access in
                 guard Self.itemExists(at: item, access: access) else {
-                    return String(localized: "The item could not be found.", language: AppLanguage.currentLocale)
+                    return AppLanguage.currentLocale.text("The item could not be found.")
                 }
                 // **ボリュームそのもの・ボリュームがマウントされているフォルダは消さない**(2026-09-23 の 3 回目の監査の高 1)。
                 // `removeItem` はマウントの境界を越えて中へ降りるので、マウントポイントを渡すとボリュームの中身を全部消してから
@@ -504,17 +497,17 @@ actor FileItems {
             guard let trashURL = receipt.trashURL else {
                 outcome.failures.append(FailedItem(
                     url: receipt.originalURL,
-                    reason: String(localized: "The item’s location in the Trash is unknown.", language: AppLanguage.currentLocale)
+                    reason: AppLanguage.currentLocale.text("The item’s location in the Trash is unknown.")
                 ))
                 continue
             }
             let failure: String? = await FileSystem.run { access in
                 // 送ったそのものがまだゴミ箱にあるか(TrashReceipt.identity)。
                 guard FileIdentity.matches(trashURL, receipt.identity, access: access) else {
-                    return String(localized: "The item is no longer in the Trash.", language: AppLanguage.currentLocale)
+                    return AppLanguage.currentLocale.text("The item is no longer in the Trash.")
                 }
                 guard Self.itemExists(at: receipt.originalURL.deletingLastPathComponent(), access: access) else {
-                    return String(localized: "The original folder no longer exists.", language: AppLanguage.currentLocale)
+                    return AppLanguage.currentLocale.text("The original folder no longer exists.")
                 }
                 // ロックしたまま送った項目(trash の unlockingLocked)は、ゴミ箱の中でもロックされていて rename できない。
                 // 外して戻し、戻した先で掛け直す。戻せなければゴミ箱の中で掛け直す。
@@ -565,8 +558,7 @@ actor FileItems {
         var remaining = items
         var skippedForLongNames: [URL] = []
         if let resolver = options.longNameResolver {
-            let candidates = items
-            let tooLong = await FileSystem.run { _ in FileOperationPreflight.itemsWithNamesTooLong(candidates, destination: folder, mounts: FileSystem.volumes()) }
+            let tooLong = FileOperationPreflight.itemsWithNamesTooLong(items, destination: folder, mounts: FileSystem.volumes())
             if !tooLong.isEmpty {
                 guard await resolver(tooLong) else {
                     options.cancellation.request()
@@ -784,7 +776,8 @@ actor FileItems {
         var mergeInto: URL?
     }
 
-    private nonisolated enum ConflictCheck: Sendable {
+    /// `indirect` は、大きな中身を写すコードを減らすため(値の意味は変わらない。`FileOperationError` と同じ)。
+    private nonisolated indirect enum ConflictCheck: Sendable {
         case decided(ResolvedDestination)
         case skip
         case needsUserDecision
@@ -942,7 +935,7 @@ actor FileItems {
             // ゴミ箱の無い場所では退避をすぐに消すので、中のロックも**退避する前に**見る(2026-09-14。以前は退避を消す
             // 途中でロックされた子に当たって止まり、記録が残って次の起動で警告された ―― 計画 §4.11)。
             // 利用者が確認で「続ける」と答えていれば(unlockingLocked)、項目自身のロックを外して退避する。
-            let deletesImmediately = !environment.hasTrash(target.deletingLastPathComponent())
+            let deletesImmediately = !environment.hasTrash(target.deletingLastPathComponent(), access)
             var unlockedReplaced = false
             if replacingIsBlockedByLock(target, deletesImmediately: deletesImmediately, access: access) {
                 guard decision.unlockingLocked else { throw FileOperationError.itemLocked(target) }
@@ -1022,7 +1015,7 @@ actor FileItems {
         if let backup = resolved.backupOfReplaced {
             // 退避は**消さずにゴミ箱へ**(「置き換える」の直後の Undo で、置き換えられた元を手で戻せる)。
             // ゴミ箱へ送れない場所(SMB)では消すしかない ―― そこで「置き換える」を選ぶ前の確認は段階 4 の UI の仕事。
-            let hasTrash = environment.hasTrash(backup.deletingLastPathComponent())
+            let hasTrash = environment.hasTrash(backup.deletingLastPathComponent(), access)
             if hasTrash {
                 replacedInTrash = environment.trashItemSynchronously(backup, access)
             }

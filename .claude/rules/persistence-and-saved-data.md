@@ -4,7 +4,7 @@ paths:
   - "qooViewer/Services/Persistence/**"
   - "qooViewer/ViewModels/*Store*.swift"
   - "qooViewer/App/**"
-  - "qooViewer/Services/LibraryImportExportService.swift"
+  - "qooViewer/Services/LibraryImportExport/**"
   - "qooViewerTests/**"
 ---
 

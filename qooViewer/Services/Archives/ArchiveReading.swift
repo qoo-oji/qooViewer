@@ -34,15 +34,7 @@ nonisolated struct ArchiveEntryDescriptor: Sendable, Equatable {
     let uncompressedSize: UInt64
     let modified: Date?
     /// 暗号化されている(rar だけが見分けられる)。
-    let isEncrypted: Bool
-
-    init(path: String, kind: Kind, uncompressedSize: UInt64, modified: Date?, isEncrypted: Bool = false) {
-        self.path = path
-        self.kind = kind
-        self.uncompressedSize = uncompressedSize
-        self.modified = modified
-        self.isEncrypted = isEncrypted
-    }
+    var isEncrypted = false
 }
 
 /// zip / 7z / rar など、圧縮ファイルの中身を読み出すための共通インターフェース。
@@ -56,6 +48,13 @@ protocol ArchiveReading {
     nonisolated func listFilePaths() throws -> [String]
     /// 指定パスのファイルをDataとして取り出す
     nonisolated func data(at path: String) throws -> Data
+    /// 指定パスのファイルを、`limit` バイトまでDataとして取り出す。索引の申告か、**実際に伸長した量**が `limit` を超えたら
+    /// `ArchiveReaderError.entryTooLarge` を投げる(伸長爆弾よけ。2026-12-18 にページの表示・書き出し・寸法の下調べ・サムネイル・
+    /// 表紙の読み込み・書庫の中の PDF の上限をここへまとめた。それまでは申告だけを比べる所・全部読んでから比べる所があり、申告を
+    /// 小さく偽ったエントリはメモリを使い切るまで伸長しえた)。
+    ///
+    /// 各 reader は `data(at:)` と同じ読み(格納のチャンクをそのまま持つ・読みの単位など、速さのための工夫)の中で数える。
+    nonisolated func data(at path: String, limit: Int64) throws -> Data
     /// 指定パスのファイルの先頭maxByteCountバイトだけを取り出す(それより小さいエントリなら
     /// 全体)。画像のヘッダー(JPEGのSOFマーカー、PNGのIHDRチャンク等)だけを読めれば十分な
     /// 用途(PageLoader.pageSize/pageImageInfo)向け。
@@ -138,6 +137,23 @@ extension ArchiveReading {
     /// 対応していないため、この既定実装のまま(=従来通りの全体読み)になる。
     nonisolated func dataPrefix(at path: String, maxByteCount: Int) throws -> Data {
         try data(at: path)
+    }
+
+    /// data(at:limit:)の既定実装: 申告を比べ、`readEntry(at:)` のチャンクを数えながら溜め、超えた時点で伸長を打ち切る
+    /// (zip・rar・7z の reader は `data(at:)` と同じ速さの読みの中で数える版で上書きしている)。
+    nonisolated func data(at path: String, limit: Int64) throws -> Data {
+        try checkDeclaredSize(at: path, limit: limit)
+        var data = Data()
+        try readEntry(at: path) { chunk in
+            guard Int64(data.count) + Int64(chunk.count) <= limit else { throw ArchiveReaderError.entryTooLarge }
+            data.append(chunk)
+        }
+        return data
+    }
+
+    /// 索引の申告が `limit` を超えていれば投げる(伸長を始める前に断れるぶん)。
+    nonisolated func checkDeclaredSize(at path: String, limit: Int64) throws {
+        if let declared = entryUncompressedSize(at: path), declared > limit { throw ArchiveReaderError.entryTooLarge }
     }
 
     /// entryUncompressedSize(at:)の既定実装。3形式とも上書きしているため実際には使われないが、
@@ -339,4 +355,25 @@ private nonisolated func makeArchiveReader(kind: ArchiveKind, file: ReadableFile
     case .rar:
         return try RarArchiveReader(file: file)
     }
+}
+
+/// 目的のバイト数に達したことを伝えるためだけの内部エラー。読み出し側は「途中で止める」APIを持たないが、チャンクを受け取る
+/// クロージャがthrowできるので、それを打ち切りの合図として使い、`collectPrefix` で握り潰す。
+private nonisolated struct PrefixReached: Error {}
+
+/// `read` が流すチャンクを、`maxByteCount` に達するまで溜めて返す。
+nonisolated func collectPrefix(
+    upTo maxByteCount: Int, reserving capacity: Int = 0, _ read: (_ consume: (Data) throws -> Void) throws -> Void
+) throws -> Data {
+    var result = Data()
+    result.reserveCapacity(capacity)
+    do {
+        try read { chunk in
+            result.append(chunk)
+            if result.count >= maxByteCount { throw PrefixReached() }
+        }
+    } catch is PrefixReached {
+        // 必要なぶんが読めたので打ち切っただけ。正常系。
+    }
+    return result
 }

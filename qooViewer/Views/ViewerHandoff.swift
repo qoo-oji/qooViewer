@@ -41,9 +41,6 @@ final class ViewerHandoff: ObservableObject {
     /// 最初の見開きを待つ長さの上限。デコードは合成の本で 30〜50ms、大きな画像で 100〜200ms ほど。
     static let maximumWait: Duration = .milliseconds(300)
 
-    /// 最初の見開きを待っている最中か(ホームの代わりにビューアの地を出し続けるかの判定に使う)。
-    var isPreparing: Bool { pending != nil }
-
     /// `AppState.currentBook` が変わったら呼ぶ。
     /// - Parameter makeModel: その本のビューモデルを作る(ViewerView の init と同じ引数で)。
     func update(to book: MangaBook?, makeModel: (MangaBook) -> ViewerViewModel) {
@@ -71,7 +68,7 @@ final class ViewerHandoff: ObservableObject {
         readinessSubscription = model.$currentImages
             .first { !$0.isEmpty }
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.showPending(bookID: bookID) }
+                self?.showPending(bookID: bookID)
             }
         timeoutGeneration &+= 1
         let generation = timeoutGeneration

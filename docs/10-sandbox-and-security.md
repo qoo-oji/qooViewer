@@ -23,7 +23,10 @@ appcast と更新の書庫だけ。→ [自動アップデート](#自動アッ�
 だけです。**書庫ファイルを1つ開いただけでは、同じフォルダの他のファイルは見えません。**
 「次の本へ/前の本へ」「同じフォルダのファイルを開く」「サイドパネルのフォルダブラウザ」は、
 フォルダのアクセス権が無いと空になります。その場合は `AppState.ensureAccess` /
-`SidePanelBrowserState.requestFolderAccess` がその場で許可を求めるパネルを出します。
+`SidePanelBrowserState.requestFolderAccess` がその場で許可を求めるパネルを出します。「アクセスを許可…」の口は 1 つ
+(`FolderAccessStore.requestAccess`。本の「同じフォルダ」・サイドパネル・ファイルブラウザ・コレクションの自動登録フォルダ・自動リネーム・設定):
+覆う許可が起動直後でまだ解決中なら済むまで(期限つきで)待ち、覆われていればパネルを出さない(2026-12-18 まで、本の「同じフォルダ」以外は
+解決中でも必ずパネルを出した)。
 
 ## セキュリティスコープ付きブックマークを持つ場所
 
@@ -63,8 +66,9 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 
 `bookID` はパス文字列でしかなく、それだけでは(許可済みフォルダの配下でない限り)開けません。
 ブックマークを持たない古い行は、本を開けた(=アクセス権がある)タイミングで補完します(`backfill*`)。
-複数のストアが同じ本のブックマークを持ちうるので、`BookURLResolver.Candidates` は全部を集めて
-解決できたものを使います。
+ブックマークは項目ごとの記録(`ItemRecords`)に 1 つだけ持ち、場所は `ItemStatus.judge` の答えから読みます: 利用者が使う所(開く・
+一覧・書き出し・表紙・情報の表示)は `usableURL`(ゴミ箱の中は使えない)、保存データのために同じ本を見分ける所(識別子・保存データの
+書き出しと読み込み)は `trackedURL`(ゴミ箱の中も追う)。
 
 ## 約束事
 
@@ -88,7 +92,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   ウインドウが生きている間はサムネイルのために開いたままにし、`deinit` で閉じる。
   同じ本を何度読み込んでも開くのは1回だけ(Set)。
 - `AccessScope.handOff`(以前の `SecurityScopedHandoff`): 履歴・コレクション・ブックマーク一覧から**別のウインドウ/タブ**へ
-  URL を渡すとき、受け取った側の `AppState.open(url:)` が走るのは次以降のランループなので、
+  URL を渡すとき、受け取った側の `BookOpening.open(url:)` が走るのは次以降のランループなので、
   渡す直前に開き、10 秒以内に受け取り側が引き取る(引き取ったら渡し側が閉じる)。
 - 存在確認だけの一時的な open/close(`fileExists(bookmark:)`)は、その場で対にする。
 
@@ -101,7 +105,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   ボリュームのマウント/アンマウントで非同期に(`RecentFilesStore`)。
 - コレクションの本の実在確認はキャッシュ(`CollectionStore.locationByItemID`)を読むだけ。未確認は「存在する」扱い
   (起動直後に全部が消えたように見えないため)。確認はメインアクターの外。
-- 書き出しウインドウの対象一覧の実在確認は `BookURLResolver` でメインアクターの外。
+- 書き出しウインドウの対象一覧の実在確認は `StoredBookLocator.check` でメインアクターの外。
 - 「保存データの削除」の実在判定は3値(exists / missing / **unknown**)。アクセス権が無くて確認
   できない本を「消えた」と表示して削除を促さない。判定済みの本は再判定しない。
 - 履歴の削除ウインドウには「実在するか」の列を**意図的に置かない**。
@@ -125,11 +129,11 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 別に確かめる(`ItemStatus.judge` の「ボリュームが繋がっていない」の段 ―― `VolumeTable.isOnDisconnectedVolume` と記録したボリュームの UUID。2026-12-13 までは `BookLocationResolver.isVolumeAvailable`。`BookExistenceProbe` は以前、
 許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。
 
-### 存在確認の判定順(LibraryCleanupViewModel.evaluate)
+### 存在確認の判定順(`BookExistenceProbe.locateAtRecordedPath`)
 
-1. いずれかのストアのブックマークから URL を解決できるなら、開いて `fileExists`(最も確実)。
-2. 解決できなくても許可済みフォルダの配下なら、素のパスの `fileExists` を信用する。
-3. どちらでもなければ、`fileExists` が成功すれば存在する。失敗は「無い」のか「見えない」のか
+1. 記録のブックマークから場所を割り出せるなら、それが記録したパスと同じ場所かを見る(別の場所・ゴミ箱の中なら、記録したパスには無い)。
+2. 割り出せなくても許可済みフォルダの配下なら、記録したパスに在るかの答えを信用する。
+3. どちらでもなければ、在ると見えれば存在する。見えないのは「無い」のか「許可が無い」のか
    区別できないので `.unknown`。
 
 ### ブックマークの解決は削除されていても成功しうる
@@ -473,7 +477,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   保存データの読み込みも、どのカテゴリでも参照ファイルの本を外し(`LibraryImportExportService.removingStackNestBooks`。StackNest へも
   問い合わせない)、外した冊数を結果に出します。表示している間は外観をシークレットの
   揃いにし、タイトルを「(StackNest) 題名」(シークレットウインドウでは「(シークレット) (StackNest) 題名」)にし、出たときに一度だけ
-  知らせます(`ContentView.showsAsPrivate`・`NoRecordNotice`。シークレットウインドウでは知らせない)。ブックマークとレイアウトを
+  知らせます(`ContentView.showsAsPrivate`・`NoRecordReason`。シークレットウインドウでは知らせない)。ブックマークとレイアウトを
   StackNest の本で使えるようにするか(同じ本だと確かめる手がかり ―― manifest の `etag` など ―― を何にするか)は、別に決めます。今は
   記録を残さない本として淡色です。
 - **開く位置**: いつも参照ファイルの `startPage` から開き、再開の確認は出しません(`ViewerViewModel.stackNestStartPageID`)。

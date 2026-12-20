@@ -354,13 +354,52 @@ struct SmartLibraryTests {
         }
     }
 
+    /// 以前の形(本どうしを直接比べる)。`sortedIndices` と答えが同じことをテストが確かめる。
+    private func sortedComparingBooks(_ books: [SmartBook], by key: SmartSortKey, ascending: Bool) -> [SmartBook] {
+        func text(_ a: String, _ b: String) -> ComparisonResult { a.localizedStandardCompare(b) }
+        func date(_ a: Date?, _ b: Date?) -> ComparisonResult {
+            switch (a, b) {
+            case let (a?, b?): return a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending)
+            case (nil, nil): return .orderedSame
+            // 日付の無い本は、向きに関わらず後ろ(下の反転の前に向きを見て入れ替える)。
+            case (nil, _): return ascending ? .orderedDescending : .orderedAscending
+            case (_, nil): return ascending ? .orderedAscending : .orderedDescending
+            }
+        }
+        func volume(_ book: SmartBook) -> Double {
+            let value = book.metadata.volumeSort ?? Double(book.metadata.volume) ?? .greatestFiniteMagnitude
+            return value.isNaN ? .greatestFiniteMagnitude : value
+        }
+        return books.sorted { a, b in
+            var result: ComparisonResult
+            switch key {
+            case .title: result = text(a.displayTitle, b.displayTitle)
+            case .fileName: result = text(a.fileName, b.fileName)
+            case .authors: result = text(a.metadata.authors.joined(separator: "、"), b.metadata.authors.joined(separator: "、"))
+            case .series:
+                let sa = a.metadata.series.isEmpty ? a.displayTitle : a.metadata.series
+                let sb = b.metadata.series.isEmpty ? b.displayTitle : b.metadata.series
+                result = text(sa, sb)
+                if result == .orderedSame {
+                    let va = volume(a), vb = volume(b)
+                    result = va == vb ? .orderedSame : (va < vb ? .orderedAscending : .orderedDescending)
+                }
+            case .dateAdded: result = date(a.dateAdded, b.dateAdded)
+            case .lastRead: result = date(a.lastRead, b.lastRead)
+            case .dateModified: result = date(a.modificationDate, b.modificationDate)
+            }
+            if result == .orderedSame { return text(a.fileName, b.fileName) == .orderedAscending }
+            return ascending ? result == .orderedAscending : result == .orderedDescending
+        }
+    }
+
     @Test("位置で並べる版(sortedIndices)は、本どうしを比べる以前の版と同じ並びを返す(2026-10-05 の効率の監査)")
     func sortedIndicesMatchComparingBooks() {
         let books = generatedBooks(count: 300, seed: 7)
         for key in SmartSortKey.allCases {
             for ascending in [true, false] {
                 #expect(SmartSort.sorted(books, by: key, ascending: ascending).map(\.id)
-                        == SmartSort.sortedComparingBooks(books, by: key, ascending: ascending).map(\.id))
+                        == sortedComparingBooks(books, by: key, ascending: ascending).map(\.id))
             }
         }
     }
@@ -398,7 +437,7 @@ struct SmartLibraryTests {
                             .filter { !$0.isEmpty }.joined(separator: "\n")))
                 }
             }
-            let expected = SmartSort.sortedComparingBooks(current, by: state.sortKey, ascending: state.sortAscending)
+            let expected = sortedComparingBooks(current, by: state.sortKey, ascending: state.sortAscending)
             #expect(state.visibleBooks.map(\.id) == expected.map(\.id), "\(label)")
             #expect(state.shelfCounts[nil] == books.count, "\(label)")
             for shelf in shelves {
@@ -1030,7 +1069,8 @@ struct SmartLibraryTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records)
+                                          records: library.records,
+                                          volumeChanges: Empty().eraseToAnyPublisher())
 
         catalog.activate()
         #expect(await wait { catalog.hasLoaded })
@@ -1065,7 +1105,8 @@ struct SmartLibraryTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(URL(fileURLWithPath: "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)", isDirectory: true))
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records, catalogDocument: .testFile(cacheURL))
+                                          records: library.records, catalogDocument: .testFile(cacheURL),
+                                          volumeChanges: Empty().eraseToAnyPublisher())
 
         catalog.activate()
         #expect(await wait { catalog.hasLoaded })
@@ -1081,7 +1122,8 @@ struct SmartLibraryTests {
             try Data().write(to: root.appendingPathComponent(name))
         }
         let first = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                        records: library.records, catalogDocument: .testFile(cacheURL))
+                                        records: library.records, catalogDocument: .testFile(cacheURL),
+                                        volumeChanges: Empty().eraseToAnyPublisher())
         first.activate()
         #expect(await wait { first.hasLoaded && first.books.count == 3 })
         #expect(await wait { FileManager.default.fileExists(atPath: cacheURL.path) })
@@ -1109,7 +1151,8 @@ struct SmartLibraryTests {
         try Data().write(to: root.appendingPathComponent("架空の本 丁.zip"))
         let corpus = MetadataCorpusStore(records: library.records)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records, catalogDocument: .testFile(cacheURL), corpusStore: corpus)
+                                          records: library.records, catalogDocument: .testFile(cacheURL), corpusStore: corpus,
+                                          volumeChanges: Empty().eraseToAnyPublisher())
         let privateWindow = NSObject()
         let normalWindow = NSObject()
 
@@ -1155,7 +1198,8 @@ struct SmartLibraryTests {
         // 集め直しが読み込みより確実に遅くなるよう、本を増やしてから開き直す。
         for index in 0..<1500 { try Data().write(to: root.appendingPathComponent("架空の本 \(index).zip")) }
         let second = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                         records: library.records, catalogDocument: .testFile(cacheURL))
+                                         records: library.records, catalogDocument: .testFile(cacheURL),
+                                         volumeChanges: Empty().eraseToAnyPublisher())
         let publishedCounts = Box<[Int]>([])
         let subscription = second.$books.sink { if !$0.isEmpty { publishedCounts.value.append($0.count) } }
         defer { subscription.cancel() }
@@ -1181,7 +1225,8 @@ struct SmartLibraryTests {
         let written = try FileManager.default.attributesOfItem(atPath: cacheURL.path)[.modificationDate] as? Date
 
         let second = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                         records: library.records, catalogDocument: .testFile(cacheURL))
+                                         records: library.records, catalogDocument: .testFile(cacheURL),
+                                         volumeChanges: Empty().eraseToAnyPublisher())
         second.activate()
         #expect(await wait { second.hasLoaded && second.books.count == 3 })
         await second.waitForPendingSaves()
@@ -1204,7 +1249,8 @@ struct SmartLibraryTests {
         let store = SmartLibraryStore(defaults: suite.defaults)
         store.addFolder(root)
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
-                                          records: library.records)
+                                          records: library.records,
+                                          volumeChanges: Empty().eraseToAnyPublisher())
         catalog.activate()
         #expect(catalog.isLoading)
         catalog.setFeatureEnabled(false)
@@ -1251,11 +1297,18 @@ struct SmartLibraryTests {
         let gone = temporary.file("gone.cbz")
         let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
 
-        #expect(SmartBookOpenProbe.presence(atPath: present.path) == .present)
-        #expect(SmartBookOpenProbe.presence(atPath: gone.path) == .missing)
-        #expect(SmartBookOpenProbe.presence(atPath: offline) == .volumeNotConnected)
-        let checked = await SmartBookOpenProbe.check(paths: [present.path, gone.path, offline])
-        #expect(checked == [.present, .missing, .volumeNotConnected])
+        let checked = try #require(await StoredBookLocator.check(
+            [present.path, gone.path, offline].map { .init(recordedPath: $0, bookmark: nil) }, purpose: .background))
+        #expect(checked.map { BookOpenFailure($0) } == [nil, .missing, .volumeNotConnected])
+    }
+
+    @Test("ゴミ箱の中の本は開かず、ゴミ箱にあると言う(要求 Q43)")
+    func aSmartBookInTheTrashIsNotOpened() async throws {
+        let temporary = try TemporaryDirectory("smart-open-trash")
+        let book = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
+        try Data().write(to: book)
+        let status = await StoredBookLocator.check([.init(recordedPath: book.path, bookmark: nil)], purpose: .background)?.first
+        #expect(BookOpenFailure(status) == .inTrash)
     }
 }
 

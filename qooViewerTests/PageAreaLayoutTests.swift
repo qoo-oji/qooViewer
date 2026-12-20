@@ -149,4 +149,27 @@ struct PageAreaLayoutTests {
             contentSize: content, scale: 8, viewport: viewport, scalingMode: .noScale)
             == CGSize(width: 800, height: 800))
     }
+
+    // MARK: - 拡大の位置合わせ
+
+    @Test("カーソルの下の点は、拡大した後もカーソルの下に残る", arguments: [CGPoint(x: 100, y: 50), CGPoint(x: 390, y: 10)])
+    func zoomKeepsThePointUnderTheCursor(cursor: CGPoint) {
+        let content = CGSize(width: 300, height: 900)
+        let viewport = CGSize(width: 400, height: 400)
+        func scrollContent(_ scale: CGFloat) -> CGSize {
+            PageAreaLayout.scrollContentSize(contentSize: content, scale: scale, viewport: viewport, scalingMode: .fitToScreen)
+        }
+        func point(scale: CGFloat, scrolledTo position: CGPoint) -> CGPoint {
+            PageAreaLayout.contentPoint(
+                atViewportPoint: cursor, scrollPosition: position, contentSize: content, scale: scale,
+                scrollContentSize: scrollContent(scale))
+        }
+        let before = point(scale: 0.5, scrolledTo: CGPoint(x: 0, y: 25))
+        let target = PageAreaLayout.scrollTarget(
+            showing: before, atViewportPoint: cursor, contentSize: content, scale: 2, scrollContentSize: scrollContent(2))
+        let after = point(scale: 2, scrolledTo: target)
+        #expect(abs(after.x - before.x) < 0.001 && abs(after.y - before.y) < 0.001)
+        // 横は表示領域より狭いので中央に置かれる: 画像の左端は (400 - 300 * 0.5) / 2 = 125 にある。
+        #expect(abs(before.x - (cursor.x - 125) / 0.5) < 0.001)
+    }
 }

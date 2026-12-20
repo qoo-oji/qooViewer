@@ -7,8 +7,6 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
     case japanese
     case english
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .system: return "Follow System"
@@ -27,7 +25,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
         }
     }
 
-    /// この設定で実際に使う Locale。`String(localized:language:)` や `.environment(\.locale, ...)` に渡す。
+    /// この設定で実際に使う Locale。`text(_:)` を呼ぶか `.environment(\.locale, ...)` に渡す。
     nonisolated var locale: Locale { localeOverride ?? Self.systemLocale }
 
     /// 「システムに従う」で使う Locale。
@@ -68,7 +66,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
     /// **メニューバーの文言を組み立てる言語** ―― 起動時に決まったアプリの言語(`Bundle.main` が選んだローカライズ)。
     ///
     /// メニューバーの項目名は実行中に表示言語を替えても変わらない(下の `applyAppleLanguagesOverride`。`LocalizedStringKey` と
-    /// `language:` を付けない `String(localized:)` は起動時の言語で引かれる)。以前は一部の項目だけ `String(localized:language:)` に
+    /// `Locale.text` を通さない `String(localized:)` は起動時の言語で引かれる)。以前は一部の項目だけ `Locale.text(_:)` に
     /// 表示言語を渡していたので、切り替えた直後のファイルメニューで「Rename」「Add to Collection」だけが英語になり、ほかは日本語の
     /// まま混ざった(2026-10-04 の監査 M-7、実測)。メニューバーの文言を自分で組み立てるときは、表示言語ではなくこれを渡して起動時の言語に
     /// 揃える(ライブラリの既定の名前・「N 項目の名前を変更…」・取り消しの題など)。ウインドウの中の文言は今までどおり表示言語で引く。
@@ -83,7 +81,7 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
     /// ボタン・`String(localized:)`のすべて)にも効かせる。
     ///
     /// 起動中に切り替わるのは、SwiftUIの`.environment(\.locale, ...)`に従うウインドウの中身と、
-    /// `String(localized:language:)`で組み立てている文字列だけ。メニューバー(`.commands`)の
+    /// `Locale.text(_:)`で組み立てている文字列だけ。メニューバー(`.commands`)の
     /// 項目名は、Sceneに`.environment(\.locale, ...)`を付けてもOSの言語のまま変わらない
     /// (SwiftUIに切り替える手段が無い)。そこで、macOSの「システム設定 › 一般 › 言語と地域 ›
     /// アプリケーション」がアプリごとの言語を指定するのと同じ仕組み ―― アプリ自身の
@@ -142,8 +140,8 @@ extension Locale {
     }()
 }
 
-extension String {
-    /// 環境設定「表示言語」の言語で翻訳を引く `String(localized:)`。
+extension Locale {
+    /// 環境設定「表示言語」の言語で翻訳を引く。`arguments` を渡すと、訳した文の `%@` `%lld` に入れる。
     ///
     /// **Foundation の `String(localized:locale:)` の `locale:` は翻訳の選択には関わらない。**
     /// あれは埋め込む数値などの書式にだけ効き、翻訳そのものは常に `Bundle.main`、つまり OS の
@@ -154,19 +152,27 @@ extension String {
     /// 切り替えても、View の `Text`(こちらは `.environment(\.locale, ...)` に従う)以外 ――
     /// ウインドウのタイトル、NSAlert/NSOpenPanel の文言、ViewModel が組み立てる文字列 ――
     /// は OS の言語のまま残っていた(監査で発覚。数値の書式だけが切り替わることで判明)。
-    /// ラベルを `locale:` ではなく `language:` にしているのは、Foundation のものと取り違えて
-    /// 同じ不具合を作り直さないため。表示言語で引く文字列は必ずこちらを使うこと。
+    /// 表示言語で引く文字列は必ずこちらを使うこと。
     ///
-    /// - Parameter locale: `preferences.effectiveLocale` または View の `@Environment(\.locale)`。
-    nonisolated init(localized keyAndValue: String.LocalizationValue, language locale: Locale) {
-        self.init(localized: keyAndValue, bundle: locale.displayLanguageBundle, locale: locale)
+    /// 呼ぶのは `preferences.effectiveLocale` または View の `@Environment(\.locale)`。
+    nonisolated func text(_ key: String.LocalizationValue) -> String {
+        String(localized: key, bundle: displayLanguageBundle, locale: self)  // qoo-allow: COD-297 翻訳は bundle で選ぶ
+    }
+
+    nonisolated func text(_ key: String.LocalizationValue, _ arguments: any CVarArg...) -> String {
+        String(format: text(key), arguments: arguments)
+    }
+
+    /// 1 件ならその名前で(`one` の %@)、複数なら件数で(`many` の %lld)言う文。
+    nonisolated func text(_ items: [URL], one: String.LocalizationValue, many: String.LocalizationValue) -> String {
+        items.count == 1 ? text(one, items[0].lastPathComponent) : text(many, items.count)
     }
 }
 
 extension String {
     /// ダイアログ用の “…” で名前を括った文を、トースト・メニューの括り(日本語では「…」)にする(docs/09「ダイアログとシートの作法」:
     /// 名前はダイアログでは “…”、メニュー・トースト・画面の中の文では「」)。同じ文をアラートとトーストの両方に使う所
-    /// (履歴の本が開けない知らせ ―― `RecentFilesStore.OpenFailure.message`)が、トーストへ渡すときに通す。英語は “…” のまま。
+    /// (履歴の本が開けない知らせ ―― `BookOpenFailure.message`)が、トーストへ渡すときに通す。英語は “…” のまま。
     ///
     /// 換えるのは**最初の開き括弧と最後の閉じ括弧だけ**(文の型の括り)。間に入る名前そのものに括弧があっても(「“作品”第1巻」)
     /// 名前は変えない(2026-10-24 のレビュー)。そのため**名前を 1 つだけ括る文**にだけ使う(名前が 2 つある文では括りが食い違う)。

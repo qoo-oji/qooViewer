@@ -47,8 +47,7 @@ struct DataTransferSettingsView: View {
                 // (2026-10-04 の監査 ST-15 ―― 以前は formatVersion 5 までの 5 つだけを挙げ、読書位置・スマートライブラリ・
                 // ファイルブラウザ・環境設定・シークレットフォルダが抜けていた)。
                 Text("Collections, bookmarks, page layout settings, metadata and its rules, reading positions, the smart library, the file browser’s favorite locations and Auto Rename rules, and your settings (including secret folders), as a single JSON file that only qooViewer can read back in. Collection covers are not included — use the section below for those.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -70,8 +69,7 @@ struct DataTransferSettingsView: View {
                 Text("Collection Covers")
             } footer: {
                 Text("One image per book, as a zip file named after each book. Only books whose collection cover is an image you chose are included. Reading one back matches each image to a book by its file name, and shows you the result before importing.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -81,10 +79,10 @@ struct DataTransferSettingsView: View {
     private var buttonWidth: CGFloat {
         MetadataButtonWidthEstimator.equalWidth(
             for: [
-                String(localized: "Import Saved Data…", language: locale),
-                String(localized: "Export Saved Data…", language: locale),
-                String(localized: "Import Collection Covers…", language: locale),
-                String(localized: "Export Collection Covers…", language: locale),
+                locale.text("Import Saved Data…"),
+                locale.text("Export Saved Data…"),
+                locale.text("Import Collection Covers…"),
+                locale.text("Export Collection Covers…"),
             ],
             minWidth: 0,
             chrome: Self.labelIconChrome

@@ -61,8 +61,7 @@ nonisolated final class Bookmark {
     var updatedAt: Date = Date()
 
     /// EPUBの目次(nav.xhtml)、またはPDFのアウトライン(しおり)から自動的に取り込んだ
-    /// ブックマークかどうか(ViewerViewModel.autoImportEpubTableOfContentsAsBookmarksIfNeeded/
-    /// autoImportPDFOutlineAsBookmarksIfNeeded参照)。
+    /// ブックマークかどうか(ViewerViewModel.autoImportTableOfContentsIfNeeded参照)。
     ///
     /// 名前はEPUB対応時の名残でisEpubDerivedのままだが、PDFのアウトライン由来のブックマークにも
     /// 同じ意味で使う(SwiftDataの永続化属性のため、意味を広げた後付けのリネームは既存ユーザーの
@@ -111,18 +110,10 @@ nonisolated final class Bookmark {
         self.createdAt = now
         self.updatedAt = now
     }
-
-    /// 移行の元だけ(`legacyAnchor` → `Records.legacyAnchors(of:)`)。inodeNumber/volumeDeviceNumberが両方揃っている場合のみ識別子として返す。
-    var legacyFileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
 }
 
-/// ブックマークの追加・削除・リネームが、この変更を直接行った側(ViewerViewModelまたは
-/// BookmarkStore)以外にも通知されるようにするための共通の通知名。
+/// ブックマークの追加・削除・リネームが、この変更を直接行った側(BookmarkStore)
+/// 以外にも通知されるようにするための共通の通知名。
 ///
 /// ブックマークは「今開いている本の中の一覧」(ViewerViewModel.bookmarks)と「すべての本を
 /// 横断した一覧」(BookmarkStore、「ブックマークの編集」ウインドウ)の2箇所から同時に同じ
@@ -130,19 +121,17 @@ nonisolated final class Bookmark {
 /// 削除する)。どちらも値の型(`BookmarkRow`)の配列を持つので、窓口の行が変わっても配列は
 /// 自動的には変わらない(2026-12-14 の段 2 までは `@Model` の行を共有し、欄の変化だけは観察で
 /// 伝わっていたが、値にしたので欄の変化も知らせで伝える)。この通知を**行を書き換えるたびに**投げ、
-/// 双方がobserveして自分の配列を読み直すことで、開いているウインドウがいくつあっても
+/// 受ける側が自分の配列を読み直すことで、開いているウインドウがいくつあっても
 /// 表示が食い違わないようにする。
 ///
-/// userInfoの"bookID"(String)には、変更があった本のbookIDを入れる
-/// (ViewerViewModel側が「自分の本に関係する変更か」を判定するために使う。BookmarkStore側は
-/// 横断的に全件を扱うため、bookIDに関わらず常に読み直す)。
+/// 中身は`SavedDataChange`。行を書くのも知らせを出すのもBookmarkStoreだけ(2026-12-20)。
 extension Notification.Name {
     static let bookmarksDidChange = Notification.Name("qooViewer.bookmarksDidChange")
 }
 
-extension Bookmark: HoldsLegacyAnchors {
+extension Bookmark: nonisolated HoldsFileNode, HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
-        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: legacyFileNodeIdentifier, date: updatedAt)
+        LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: updatedAt)
     }
 }

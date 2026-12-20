@@ -31,7 +31,7 @@ import Foundation
 /// 「先頭の本」は、サイドパネル上段に見えているのと同じ並びの先頭にする(SiblingBookOrder)。
 /// そうすることで、棚を開く → 「次の本へ」で2冊目、という並びが一覧の見た目と一致する。
 ///
-/// nonisolated: メインスレッド外(AppState.openの読み込みTask)から呼ぶため
+/// nonisolated: メインスレッド外(BookOpening.openの読み込みTask)から呼ぶため
 /// (詳細はArchiveReading.swift冒頭のコメント参照)。
 nonisolated enum ShelfFolderResolver {
     /// 棚を辿る深さの上限。これを超えたら諦めて呼び出し側のフォルダをそのまま開く
@@ -159,12 +159,6 @@ nonisolated enum ShelfFolderResolver {
         guard entry.isDirectory else { return true }
         if entry.containsImageFile { return true }
         return entry.containsSubdirectory && isSingleBookFolder(entry.url, access: access)
-    }
-
-    /// `folder`が棚なら、その直下に並んでいる本。棚でなければnil。
-    static func directBooks(in folder: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL]? {
-        guard case .shelf(let books) = role(of: folder, order: order, access: access) else { return nil }
-        return books
     }
 
     /// `folder`を開いたときに実際に開くべき本。`folder`自身が1冊ならそれを返し、棚なら中を

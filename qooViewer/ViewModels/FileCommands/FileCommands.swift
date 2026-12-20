@@ -3,7 +3,7 @@ import Foundation
 // ファイルブラウザの個々の操作(改善要望7 段階 2、2026-09-13。qooLibrary の FileCommands.swift を写したもの)。
 // どの操作も、取り消しは**実行時に受け取った受領書だけ**を頼りに組み立てる(実行後に画面や名前から推測しない)。
 //
-// 圧縮・展開(段階 6)は CompressFilesCommand / ExtractArchivesCommand。
+// コピー・圧縮・展開・エイリアスは CreateItemsCommand。
 
 extension FileItems {
     /// ファイルブラウザのコマンドと自動リネームが既定で使うインスタンス。状態を持たないので 1 つで足りる。
@@ -40,31 +40,18 @@ final class MoveFilesCommand: FileCommand {
     /// **取り消しを途中で止めた後は、残りの件数で名乗る**(2026-09-15 の実機検証。以前は「4000 項目の移動を取り消す」のままで、
     /// 1347 件しか残っていないのに全部を戻すように読めた)。やり直しは全部を運び直すので、全部を戻し終えたら元の名前へ戻る。
     var displayName: String {
-        let locale = AppLanguage.currentLocale
-        let named = remainingToUndo ?? items
-        return named.count == 1
-            ? String(format: String(localized: "Move of “%@”", language: locale), named[0].lastPathComponent)
-            : String(format: String(localized: "Move of %lld Items", language: locale), named.count)
+        AppLanguage.currentLocale.text(remainingToUndo ?? items, one: "Move of “%@”", many: "Move of %lld Items")
     }
 
     /// ペースト・D&D の完了音(Finder もペーストで鳴らす)。
     let completionSound: SystemSoundEffect? = .operationComplete
     var primaryItems: [URL] { items }
+    var placedItems: [URL] { outcome.receipts.map(\.destination) }
 
-    func execute() async throws -> FileCommandResult {
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         remainingToUndo = nil
-        outcome = try await fileOps.transfer(items, to: destination, .move, options: options)
+        outcome = try await fileOps.transfer(items, to: destination, .move, options: context?.applied(to: options) ?? options)
         return .from(outcome)
-    }
-
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        remainingToUndo = nil
-        outcome = try await fileOps.transfer(items, to: destination, .move, options: context.applied(to: options))
-        return .from(outcome)
-    }
-
-    func undo() async throws -> FileUndoResult {
-        try await undo(in: FileCommandContext())
     }
 
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
@@ -99,65 +86,143 @@ final class MoveFilesCommand: FileCommand {
     }
 }
 
-/// コピー。取り消しは**作ったものをゴミ箱へ**(完全には消さない ―― 取り消しが新しいデータ喪失を持ち込まない)。
+/// 新しいものを作る操作(コピー・圧縮・展開・エイリアス)。取り消しは**作ったものをゴミ箱へ**(完全には消さない ―― 取り消しが新しい
+/// データ喪失を持ち込まない。作ったそのものでなくなった項目には触らない)。元の項目には触っていない。
 @MainActor
-final class CopyFilesCommand: FileCommand {
-    private let items: [URL]
-    private let destination: URL
-    private let options: TransferOptions
+final class CreateItemsCommand: FileCommand {
+    private let name: (Locale) -> String
+    private let create: (FileCommandContext?) async throws -> (receipts: [TransferReceipt], result: FileCommandResult)
     private let fileOps: FileItems
-    private(set) var outcome = TransferOutcome()
+    let completionSound: SystemSoundEffect?
+    let primaryItems: [URL]
+    private(set) var receipts: [TransferReceipt] = []
+    var placedItems: [URL] { receipts.map(\.destination) }
 
-    init(items: [URL], destination: URL, options: TransferOptions, fileOps: FileItems = .shared) {
-        self.items = items
-        self.destination = destination
-        self.options = options
-        self.fileOps = fileOps
+    private init(
+        name: @escaping (Locale) -> String, sound: SystemSoundEffect? = .operationComplete, primaryItems: [URL] = [], fileOps: FileItems,
+        create: @escaping (FileCommandContext?) async throws -> (receipts: [TransferReceipt], result: FileCommandResult)
+    ) {
+        (self.name, completionSound, self.primaryItems, self.fileOps, self.create) = (name, sound, primaryItems, fileOps, create)
     }
 
-    var displayName: String {
-        let locale = AppLanguage.currentLocale
-        return items.count == 1
-            ? String(format: String(localized: "Copy of “%@”", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Copy of %lld Items", language: locale), items.count)
+    var displayName: String { name(AppLanguage.currentLocale) }
+
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
+        let created = try await create(context)
+        receipts = created.receipts
+        return created.result
     }
 
-    let isUndoable = true
-    let completionSound: SystemSoundEffect? = .operationComplete
-    var primaryItems: [URL] { items }
-
-    func execute() async throws -> FileCommandResult {
-        outcome = try await fileOps.transfer(items, to: destination, .copy, options: options)
-        return .from(outcome)
+    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
+        await TransferUndo.trashCreated(receipts, fileOps: fileOps)
     }
 
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        outcome = try await fileOps.transfer(items, to: destination, .copy, options: context.applied(to: options))
-        return .from(outcome)
-    }
-
-    func undo() async throws -> FileUndoResult {
-        guard !outcome.receipts.isEmpty else { return .impossible(reason: TransferUndo.nothingToRestore) }
-        // **作ったそのものだけを**ゴミ箱へ(FileIdentity の型コメント。同じ名前の別の項目に変わっていたら触らない)。
-        let receipts = outcome.receipts
-        let (ours, changed) = await FileSystem.run { access in TransferUndo.partitionByIdentity(receipts, access: access) }
-        // 理由を決める確かめ(lstat)も FileSystem の上で(ほかの `changedReason` の呼び出しと同じ。2026-10-11 の規約監査)。
-        let changedFailures = await FileSystem.run { access in
-            changed.map { FailedItem(url: $0.destination, reason: TransferUndo.changedReason(for: $0.destination, access: access)) }
+    static func copy(
+        _ items: [URL], to destination: URL, options: TransferOptions, fileOps: FileItems = .shared
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            name: { $0.text(items, one: "Copy of “%@”", many: "Copy of %lld Items") }, primaryItems: items, fileOps: fileOps
+        ) { context in
+            let outcome = try await fileOps.transfer(items, to: destination, .copy, options: context?.applied(to: options) ?? options)
+            return (outcome.receipts, .from(outcome))
         }
-        guard !ours.isEmpty else { return .impossible(reason: changedFailures[0].reason) }
-        // コピーの取り消しは受領書をまとめて 1 回でゴミ箱へ(ゴミ箱の無い場所では取り消せない ――
-        // 黙って完全削除しない)。ロックされた元をコピーするとロックも写るので、**自分が作ったものに限って**
-        // 尋ねずにロックを外して送る(ゴミ箱の中でロックは掛け直される)。
+    }
+
+    /// 圧縮(段階 6)。
+    static func compress(
+        _ items: [URL], into destination: URL, baseName: String, fileExtension: String, context: FileCommandContext, fileOps: FileItems
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            name: { $0.text(items, one: "Compression of “%@”", many: "Compression of %lld Items") }, fileOps: fileOps
+        ) { redoContext in
+            let context = redoContext ?? context
+            guard let receipt = try await fileOps.compress(
+                items, into: destination, baseName: baseName, fileExtension: fileExtension,
+                progress: context.progress, cancellation: context.cancellation
+            ) else { throw CancellationError() }
+            return ([receipt], .success)
+        }
+    }
+
+    /// 展開(段階 6)。「ここに展開」は展開先の既存の項目と混ざるので、取り消しはフォルダ丸ごとではなく置いたものだけ。「〈名前〉に展開」は
+    /// 作ったフォルダ 1 つ。
+    ///
+    /// 使えないエントリ(危険なパス・記号リンク)を捨てたときは、展開が済んでいても一部だけ済んだとして報告に並べる。
+    static func extract(
+        _ archives: [URL], into destination: URL, placement: ArchiveExtractor.Placement, limits: ArchiveExtractionLimits,
+        context: FileCommandContext, fileOps: FileItems
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            name: { $0.text(archives, one: "Extraction of “%@”", many: "Extraction of %lld Archives") }, fileOps: fileOps
+        ) { redoContext in
+            let context = redoContext ?? context
+            let outcome = try await fileOps.extract(
+                archives, into: destination, placement: placement, limits: limits,
+                progress: context.progress, cancellation: context.cancellation
+            )
+            if outcome.wasCancelled, outcome.receipts.isEmpty { throw CancellationError() }
+            let rejected = outcome.rejections.map { item in
+                FailedItem(
+                    name: "\(item.archive.lastPathComponent): \(item.rejection.path)", reason: item.rejection.reason.message
+                )
+            }
+            let failures = outcome.failures + rejected
+            guard !failures.isEmpty || outcome.wasCancelled else { return (outcome.receipts, .success) }
+            return (
+                outcome.receipts,
+                .partial(succeeded: outcome.receipts.count, failures: failures, wasCancelled: outcome.wasCancelled)
+            )
+        }
+    }
+
+    /// エイリアスを作成(2026-10-01)。
+    static func makeAliases(
+        _ items: [URL], localization: String = FinderAliasName.finderLocalization(), fileOps: FileItems
+    ) -> CreateItemsCommand {
+        CreateItemsCommand(
+            // 「取り消す」の後ろ・報告の文に入る名前なので名詞の形(日本語で「エイリアスを作成を取り消す」にならないように。
+            // メニュー項目の「エイリアスを作成」とは別のキー ―― 2026-10-24)。
+            name: { $0.text("Make Alias (operation name)") }, sound: nil, fileOps: fileOps
+        ) { _ in
+            let outcome = await fileOps.makeAliases(of: items) { shownName, isTaken in
+                FinderAliasName.firstAvailable(
+                    base: FinderAliasName.baseName(displayName: shownName, localization: localization), isTaken: isTaken
+                )
+            }
+            if outcome.failures.isEmpty { return (outcome.receipts, .success) }
+            // 1 つも作れなければ積まない(`hasEffect`)。失敗は「一部だけ済んだ」の知らせに並ぶ。
+            return (outcome.receipts, .partial(succeeded: outcome.receipts.count, failures: outcome.failures, wasCancelled: false))
+        }
+    }
+}
+
+/// 移動・コピーの取り消しの共通部分。`undo` のまとめ運びを直接確かめられるよう internal(テスト)。
+@MainActor
+enum TransferUndo {
+    /// 操作で**作った**項目をゴミ箱へ送る(コピー・圧縮・展開・エイリアスの取り消し)。**作ったそのものだけ**で、同じ名前の別の項目に
+    /// 変わっていたら触らない(FileIdentity の型コメント)。受領書をまとめて 1 回で送る。ゴミ箱の無い場所では取り消せない ―― 黙って
+    /// 完全削除しない。何も送れず、作ったものがまだそのまま残っているなら試し直せる。
+    static func trashCreated(_ receipts: [TransferReceipt], fileOps: FileItems) async -> FileUndoResult {
+        guard !receipts.isEmpty else { return .impossible(reason: nothingToRestore) }
+        let reasons = await FileSystem.run { access in
+            receipts.map { changedReason(for: $0.destination, since: $0.identity, access: access) }
+        }
+        let ours = zip(receipts, reasons).filter { $0.1 == nil }.map(\.0)
+        var failures = zip(receipts, reasons).compactMap { receipt, reason in
+            reason.map { FailedItem(url: receipt.destination, reason: $0) }
+        }
+        guard !ours.isEmpty else { return .impossible(reason: failures[0].reason) }
+        let isUnchanged = failures.isEmpty
         let trashed: TrashOutcome
         do {
+            // ロックされた元をコピーするとロックも写り、展開したものは作った後で利用者がロックしうる。どちらも**自分が作ったもの**なので、
+            // 尋ねずにロックを外して送る(ゴミ箱の中でロックは掛け直される)。
             trashed = try await fileOps.moveToTrash(ours.map(\.destination), unlockingLocked: true)
         } catch {
-            // 何も送れていない。作ったものは残っているので、原因が片付けば試し直せる(別の項目に変わったものが無ければ)。
-            return .impossible(reason: error.localizedDescription, canRetry: changed.isEmpty && TransferUndo.canRetryTrashing(after: error))
+            return .impossible(reason: error.localizedDescription, canRetry: isUnchanged && canRetryTrashing(after: error))
         }
-        var failures = changedFailures + trashed.failures
-        // 「置き換える」で退避した元の項目があれば、空いた場所へ戻す(送れた項目の分だけ)。
+        failures += trashed.failures
+        // 「置き換える」で退避した元の項目があれば、空いた場所へ戻す(送れた項目の分だけ。置き換えるのはコピーだけ)。
         let sent = Set(trashed.receipts.map(\.originalURL))
         let replaced = ours.filter { sent.contains($0.destination) }.compactMap { receipt in
             receipt.replacedItemInTrash.map {
@@ -167,157 +232,7 @@ final class CopyFilesCommand: FileCommand {
         failures += await fileOps.restoreFromTrash(replaced).failures
         if failures.isEmpty { return .complete }
         return trashed.receipts.isEmpty
-            ? .impossible(reason: failures[0].reason, canRetry: changed.isEmpty)
-            : .partial(succeeded: trashed.receipts.count, failures: failures)
-    }
-}
-
-/// 圧縮(段階 6)。取り消しは**作った zip をゴミ箱へ**(コピーの取り消しと同じ考え。元の項目には触っていない)。
-@MainActor
-final class CompressFilesCommand: FileCommand {
-    private let items: [URL]
-    private let destination: URL
-    private let baseName: String
-    private let fileExtension: String
-    private var progress: ProgressSink?
-    private var cancellation: Cancellation
-    private let fileOps: FileItems
-    private(set) var receipt: TransferReceipt?
-
-    init(
-        items: [URL], destination: URL, baseName: String, fileExtension: String, progress: ProgressSink? = nil,
-        cancellation: Cancellation = Cancellation(), fileOps: FileItems = .shared
-    ) {
-        self.items = items
-        self.destination = destination
-        self.baseName = baseName
-        self.fileExtension = fileExtension
-        self.progress = progress
-        self.cancellation = cancellation
-        self.fileOps = fileOps
-    }
-
-    var displayName: String {
-        let locale = AppLanguage.currentLocale
-        return items.count == 1
-            ? String(format: String(localized: "Compression of “%@”", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Compression of %lld Items", language: locale), items.count)
-    }
-
-    let isUndoable = true
-    let completionSound: SystemSoundEffect? = .operationComplete
-
-    func execute() async throws -> FileCommandResult {
-        receipt = try await fileOps.compress(
-            items, into: destination, baseName: baseName, fileExtension: fileExtension,
-            progress: progress, cancellation: cancellation
-        )
-        guard receipt != nil else { throw CancellationError() }
-        return .success
-    }
-
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        progress = context.progress
-        cancellation = context.cancellation
-        return try await execute()
-    }
-
-    func undo() async throws -> FileUndoResult {
-        guard let receipt else { return .impossible(reason: TransferUndo.nothingToRestore) }
-        return await TransferUndo.trashCreated([receipt], fileOps: fileOps)
-    }
-}
-
-/// 展開(段階 6)。取り消しは**置いた項目をゴミ箱へ**(「ここに展開」は展開先の既存の項目と混ざるので、フォルダ丸ごとではなく
-/// 置いたものだけ。「〈名前〉に展開」は作ったフォルダ 1 つ)。書庫そのものには触っていない。
-///
-/// 使えないエントリ(危険なパス・記号リンク)を捨てたときは、展開が済んでいても一部だけ済んだとして報告に並べる。
-@MainActor
-final class ExtractArchivesCommand: FileCommand {
-    private let archives: [URL]
-    private let destination: URL
-    private let placement: ArchiveExtractor.Placement
-    private let limits: ArchiveExtractionLimits
-    private var progress: ProgressSink?
-    private var cancellation: Cancellation
-    private let fileOps: FileItems
-    private(set) var receipts: [TransferReceipt] = []
-
-    init(
-        archives: [URL], destination: URL, placement: ArchiveExtractor.Placement, limits: ArchiveExtractionLimits = .standard,
-        progress: ProgressSink? = nil, cancellation: Cancellation = Cancellation(), fileOps: FileItems = .shared
-    ) {
-        self.archives = archives
-        self.destination = destination
-        self.placement = placement
-        self.limits = limits
-        self.progress = progress
-        self.cancellation = cancellation
-        self.fileOps = fileOps
-    }
-
-    var displayName: String {
-        let locale = AppLanguage.currentLocale
-        return archives.count == 1
-            ? String(format: String(localized: "Extraction of “%@”", language: locale), archives[0].lastPathComponent)
-            : String(format: String(localized: "Extraction of %lld Archives", language: locale), archives.count)
-    }
-
-    let isUndoable = true
-    let completionSound: SystemSoundEffect? = .operationComplete
-
-    func execute() async throws -> FileCommandResult {
-        let outcome = try await fileOps.extract(
-            archives, into: destination, placement: placement, limits: limits, progress: progress, cancellation: cancellation
-        )
-        receipts = outcome.receipts
-        if outcome.wasCancelled, receipts.isEmpty { throw CancellationError() }
-        let rejected = outcome.rejections.map { item in
-            FailedItem(
-                name: "\(item.archive.lastPathComponent): \(item.rejection.path)", reason: item.rejection.reason.message
-            )
-        }
-        let failures = outcome.failures + rejected
-        guard !failures.isEmpty || outcome.wasCancelled else { return .success }
-        return .partial(succeeded: receipts.count, failures: failures, wasCancelled: outcome.wasCancelled)
-    }
-
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        progress = context.progress
-        cancellation = context.cancellation
-        return try await execute()
-    }
-
-    func undo() async throws -> FileUndoResult {
-        await TransferUndo.trashCreated(receipts, fileOps: fileOps)
-    }
-}
-
-/// 移動・コピーの取り消しの共通部分。`undo` のまとめ運びを直接確かめられるよう internal(テスト)。
-@MainActor
-enum TransferUndo {
-    /// 操作で**作った**項目をゴミ箱へ送る(圧縮・展開の取り消し)。作ったそのものでなくなった項目には触らない。
-    /// 何も送れず、作ったものがまだそのまま残っているなら試し直せる。
-    static func trashCreated(_ receipts: [TransferReceipt], fileOps: FileItems) async -> FileUndoResult {
-        guard !receipts.isEmpty else { return .impossible(reason: nothingToRestore) }
-        let (ours, changed) = await FileSystem.run { access in partitionByIdentity(receipts, access: access) }
-        // 理由を決める確かめ(lstat)も FileSystem の上で(2026-10-11 の規約監査)。
-        let changedFailures = await FileSystem.run { access in
-            changed.map { FailedItem(url: $0.destination, reason: changedReason(for: $0.destination, access: access)) }
-        }
-        guard !ours.isEmpty else { return .impossible(reason: changedFailures[0].reason) }
-        let trashed: TrashOutcome
-        do {
-            // 展開したものの中にロックされた項目は作らない(書庫のフラグは写さない)が、作った後で利用者がロックしたなら、
-            // 自分が作ったものなので尋ねずに外して送る(コピーの取り消しと同じ)。
-            trashed = try await fileOps.moveToTrash(ours.map(\.destination), unlockingLocked: true)
-        } catch {
-            return .impossible(reason: error.localizedDescription, canRetry: changed.isEmpty && canRetryTrashing(after: error))
-        }
-        let failures = changedFailures + trashed.failures
-        if failures.isEmpty { return .complete }
-        return trashed.receipts.isEmpty
-            ? .impossible(reason: failures[0].reason, canRetry: changed.isEmpty)
+            ? .impossible(reason: failures[0].reason, canRetry: isUnchanged)
             : .partial(succeeded: trashed.receipts.count, failures: failures)
     }
 
@@ -330,28 +245,19 @@ enum TransferUndo {
     }
 
     static var nothingToRestore: String {
-        String(localized: "There’s nothing to undo.", language: AppLanguage.currentLocale)
+        AppLanguage.currentLocale.text("There’s nothing to undo.")
     }
 
-    /// 操作のあとで、同じ場所の項目が別のものに変わっていた・無くなっていた。
-    nonisolated static func changedReason(for url: URL, access: borrowing FileAccess) -> String {
-        access.exists(url, followingLinks: false)
-            ? String(localized: "The item at this location was replaced after the operation, so it was left as it is.", language: AppLanguage.currentLocale)
-            : String(localized: "The item could not be found.", language: AppLanguage.currentLocale)
+    /// `url` が操作したそのもの(`identity`)なら nil、別のものに変わっていた・無くなっていたならその理由。取り消しが手を付ける前に確かめる。
+    nonisolated static func changedReason(for url: URL, since identity: FileIdentity?, access: borrowing FileAccess) -> String? {
+        if FileIdentity.matches(url, identity, access: access) { return nil }
+        return access.exists(url, followingLinks: false)
+            ? AppLanguage.currentLocale.text("The item at this location was replaced after the operation, so it was left as it is.")
+            : AppLanguage.currentLocale.text("The item could not be found.")
     }
 
-    /// 受領書を「置いたそのものがまだある」と「変わった・無い」に分ける。ブロッキングするので FileSystem の上で呼ぶ。
-    nonisolated static func partitionByIdentity(_ receipts: [TransferReceipt], access: borrowing FileAccess) -> (ours: [TransferReceipt], changed: [TransferReceipt]) {
-        var ours: [TransferReceipt] = []
-        var changed: [TransferReceipt] = []
-        for receipt in receipts {
-            if FileIdentity.matches(receipt.destination, receipt.identity, access: access) {
-                ours.append(receipt)
-            } else {
-                changed.append(receipt)
-            }
-        }
-        return (ours, changed)
+    static func changedReason(for url: URL, since identity: FileIdentity?) async -> String? {
+        await FileSystem.run { access in changedReason(for: url, since: identity, access: access) }
     }
 
     /// `undo` の結果と、片付いた(戻した・試し直しても戻らない)受領書の添字(`receipts` の中の位置)。
@@ -386,18 +292,18 @@ enum TransferUndo {
         var resolved: Set<Int> = []
 
         // **運んだそのものだけを戻す**(FileIdentity の型コメント)。
-        let identities = await FileSystem.run { access in receipts.map { FileIdentity.matches($0.destination, $0.identity, access: access) } }
+        let reasons = await FileSystem.run { access in
+            receipts.map { changedReason(for: $0.destination, since: $0.identity, access: access) }
+        }
         var ours: [Int] = []
         // 後に動かしたものから戻す(同じ名前の項目を続けて運んだとき、前のものの場所を先に空けない)。
         for index in receipts.indices.reversed() {
-            if identities[index] {
-                ours.append(index)
-            } else {
-                let destination = receipts[index].destination
-                let reason = await FileSystem.run { access in changedReason(for: destination, access: access) }
-                failures.append(FailedItem(url: destination, reason: reason))
+            if let reason = reasons[index] {
+                failures.append(FailedItem(url: receipts[index].destination, reason: reason))
                 hasPermanentFailure = true
                 resolved.insert(index)
+            } else {
+                ours.append(index)
             }
         }
         // 戻す先(元のフォルダ)ごとの組。組の並びは、その組の最後に運んだ項目の順。
@@ -423,9 +329,8 @@ enum TransferUndo {
             if restoredAt.lastPathComponent != receipt.source.lastPathComponent {
                 failures.append(FailedItem(
                     url: receipt.source,
-                    reason: String(
-                        format: String(localized: "An item with the same name was already there, so it was put back as “%@”.", language: locale),
-                        restoredAt.lastPathComponent
+                    reason: locale.text(
+                        "An item with the same name was already there, so it was put back as “%@”.", restoredAt.lastPathComponent
                     )
                 ))
             } else if problem == nil {
@@ -563,22 +468,21 @@ final class RenameFileCommand: FileCommand {
     }
 
     var displayName: String {
-        String(format: String(localized: "Rename of “%@”", language: AppLanguage.currentLocale), item.lastPathComponent)
+        AppLanguage.currentLocale.text("Rename of “%@”", item.lastPathComponent)
     }
 
-    let isUndoable = true
+    var placedItems: [URL] { receipt.map { [$0.renamed] } ?? [] }
 
-    func execute() async throws -> FileCommandResult {
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         receipt = try await fileOps.rename(item, to: newName, unlockingLocked: unlockingLocked)
         return .success
     }
 
-    func undo() async throws -> FileUndoResult {
+    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         guard let receipt else { return .impossible(reason: TransferUndo.nothingToRestore) }
         // 名前を変えたそのものか(FileIdentity の型コメント)。
-        let isOurs = await FileSystem.run { access in FileIdentity.matches(receipt.renamed, receipt.identity, access: access) }
-        guard isOurs else {
-            return .impossible(reason: await FileSystem.run { access in TransferUndo.changedReason(for: receipt.renamed, access: access) })
+        if let reason = await TransferUndo.changedReason(for: receipt.renamed, since: receipt.identity) {
+            return .impossible(reason: reason)
         }
         do {
             _ = try await fileOps.rename(receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true)
@@ -601,41 +505,36 @@ final class RenameFileCommand: FileCommand {
 final class BulkRenameFileCommand: FileCommand {
     private let renames: [(item: URL, newName: String)]
     private let unlockingLocked: Bool
-    private var progress: ProgressSink?
-    private var cancellation: Cancellation
+    private let context: FileCommandContext
     private let fileOps: FileItems
     private(set) var receipts: [RenameReceipt] = []
+    var placedItems: [URL] { receipts.map(\.renamed) }
 
     init(
-        renames: [(item: URL, newName: String)], unlockingLocked: Bool = false, progress: ProgressSink? = nil,
-        cancellation: Cancellation = Cancellation(), fileOps: FileItems = .shared
+        renames: [(item: URL, newName: String)], unlockingLocked: Bool = false,
+        context: FileCommandContext = FileCommandContext(), fileOps: FileItems = .shared
     ) {
         self.renames = renames
         self.unlockingLocked = unlockingLocked
-        self.progress = progress
-        self.cancellation = cancellation
+        self.context = context
         self.fileOps = fileOps
     }
 
     var displayName: String {
-        let locale = AppLanguage.currentLocale
-        return renames.count == 1
-            ? String(format: String(localized: "Rename of “%@”", language: locale), renames[0].item.lastPathComponent)
-            : String(format: String(localized: "Rename of %lld Items", language: locale), renames.count)
+        AppLanguage.currentLocale.text(renames.map(\.item), one: "Rename of “%@”", many: "Rename of %lld Items")
     }
 
-    let isUndoable = true
-
-    func execute() async throws -> FileCommandResult {
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
+        let context = context ?? self.context
         receipts = []
         var failures: [FailedItem] = []
         var report = FileOperationProgress(totalItems: renames.count)
         for (index, rename) in renames.enumerated() {
             report.completedItems = index
             report.currentItemName = rename.item.lastPathComponent
-            progress?.report(report)
-            if cancellation.isRequested {
-                let notProcessed = String(localized: "Not processed.", language: AppLanguage.currentLocale)
+            context.progress?.report(report)
+            if context.cancellation.isRequested {
+                let notProcessed = AppLanguage.currentLocale.text("Not processed.")
                 failures += renames[index...].map { FailedItem(url: $0.item, reason: notProcessed) }
                 return .partial(succeeded: receipts.count, failures: failures, wasCancelled: true)
             }
@@ -650,24 +549,15 @@ final class BulkRenameFileCommand: FileCommand {
         return failures.isEmpty ? .success : .partial(succeeded: receipts.count, failures: failures, wasCancelled: false)
     }
 
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        progress = context.progress
-        cancellation = context.cancellation
-        return try await execute()
-    }
-
     /// 後に変えたものから元の名前へ戻す。変えたそのものでなくなった項目(FileIdentity の型コメント)には触らない。
-    func undo() async throws -> FileUndoResult {
+    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         guard !receipts.isEmpty else { return .impossible(reason: TransferUndo.nothingToRestore) }
         var restored = 0
         var failures: [FailedItem] = []
         var hasPermanentFailure = false
         for receipt in receipts.reversed() {
-            let isOurs = await FileSystem.run { access in FileIdentity.matches(receipt.renamed, receipt.identity, access: access) }
-            guard isOurs else {
-                failures.append(FailedItem(
-                    url: receipt.renamed, reason: await FileSystem.run { access in TransferUndo.changedReason(for: receipt.renamed, access: access) }
-                ))
+            if let reason = await TransferUndo.changedReason(for: receipt.renamed, since: receipt.identity) {
+                failures.append(FailedItem(url: receipt.renamed, reason: reason))
                 hasPermanentFailure = true
                 continue
             }
@@ -703,23 +593,19 @@ final class TrashFilesCommand: FileCommand {
     }
 
     var displayName: String {
-        let locale = AppLanguage.currentLocale
-        return items.count == 1
-            ? String(format: String(localized: "Move of “%@” to the Trash", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Move of %lld Items to the Trash", language: locale), items.count)
+        AppLanguage.currentLocale.text(items, one: "Move of “%@” to the Trash", many: "Move of %lld Items to the Trash")
     }
 
-    let isUndoable = true
     let completionSound: SystemSoundEffect? = .moveToTrash
 
-    func execute() async throws -> FileCommandResult {
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         outcome = try await fileOps.moveToTrash(items, unlockingLocked: unlockingLocked)
         let restorable = outcome.receipts.filter { $0.trashURL != nil }.count
         guard !outcome.failures.isEmpty || restorable != items.count else { return .success }
         return .partial(succeeded: restorable, failures: outcome.failures, wasCancelled: false)
     }
 
-    func undo() async throws -> FileUndoResult {
+    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         guard !outcome.receipts.isEmpty else { return .impossible(reason: TransferUndo.nothingToRestore) }
         let restored = await fileOps.restoreFromTrash(outcome.receipts)
         if restored.failures.isEmpty { return .complete }
@@ -756,65 +642,21 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
     }
 
     var displayName: String {
-        let locale = AppLanguage.currentLocale
-        return items.count == 1
-            ? String(format: String(localized: "Deletion of “%@”", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Deletion of %lld Items", language: locale), items.count)
+        AppLanguage.currentLocale.text(items, one: "Deletion of “%@”", many: "Deletion of %lld Items")
     }
 
     let isUndoable = false
     let completionSound: SystemSoundEffect? = .permanentDelete
 
-    func execute() async throws -> FileCommandResult {
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         outcome = await fileOps.deletePermanently(items, unlockingLocked: unlockingLocked)
         return outcome.failures.isEmpty
             ? .success
             : .partial(succeeded: outcome.deleted.count, failures: outcome.failures, wasCancelled: false)
     }
 
-    func undo() async throws -> FileUndoResult {
-        .impossible(reason: String(localized: "Items deleted immediately can’t be restored.", language: AppLanguage.currentLocale))
-    }
-}
-
-/// エイリアスを作成(2026-10-01)。取り消しは**作ったエイリアスをゴミ箱へ**(Finder の ⌘Z と同じ。圧縮の取り消しと同じく、作ったそのもの
-/// でなくなった項目には触らない)。元の項目には触っていない。
-@MainActor
-final class MakeAliasesCommand: FileCommand {
-    private let items: [URL]
-    private let localization: String
-    private let fileOps: FileItems
-    private(set) var receipts: [TransferReceipt] = []
-
-    init(items: [URL], localization: String = FinderAliasName.finderLocalization(), fileOps: FileItems = .shared) {
-        self.items = items
-        self.localization = localization
-        self.fileOps = fileOps
-    }
-
-    var displayName: String {
-        // 「取り消す」の後ろ・報告の文に入る名前なので名詞の形(日本語で「エイリアスを作成を取り消す」にならないように。
-        // メニュー項目の「エイリアスを作成」とは別のキー ―― 2026-10-24)。
-        String(localized: "Make Alias (operation name)", language: AppLanguage.currentLocale)
-    }
-
-    let isUndoable = true
-
-    func execute() async throws -> FileCommandResult {
-        let localization = localization
-        let outcome = await fileOps.makeAliases(of: items) { shownName, isTaken in
-            FinderAliasName.firstAvailable(
-                base: FinderAliasName.baseName(displayName: shownName, localization: localization), isTaken: isTaken
-            )
-        }
-        receipts = outcome.receipts
-        if outcome.failures.isEmpty { return .success }
-        // 1 つも作れなければ積まない(`hasEffect`)。失敗は「一部だけ済んだ」の知らせに並ぶ。
-        return .partial(succeeded: receipts.count, failures: outcome.failures, wasCancelled: false)
-    }
-
-    func undo() async throws -> FileUndoResult {
-        await TransferUndo.trashCreated(receipts, fileOps: fileOps)
+    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
+        .impossible(reason: AppLanguage.currentLocale.text("Items deleted immediately can’t be restored."))
     }
 }
 
@@ -822,6 +664,7 @@ final class MakeAliasesCommand: FileCommand {
 @MainActor
 final class CreateFolderCommand: FileCommand {
     let url: URL
+    var placedItems: [URL] { [url] }
     private let fileOps: FileItems
     /// 作った直後のフォルダの実体(FileIdentity の型コメント)。
     private var identity: FileIdentity?
@@ -833,25 +676,21 @@ final class CreateFolderCommand: FileCommand {
 
     var displayName: String {
         // 名詞の形(「新規フォルダの作成を取り消す」。メニュー項目の「新規フォルダ」とは別のキー ―― 2026-10-24)。
-        String(localized: "New Folder (operation name)", language: AppLanguage.currentLocale)
+        AppLanguage.currentLocale.text("New Folder (operation name)")
     }
 
-    let isUndoable = true
-
-    func execute() async throws -> FileCommandResult {
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         try await fileOps.createFolder(at: url)
         let target = url
         identity = await FileSystem.run { access in FileIdentity.of(target, access: access) }
         return .success
     }
 
-    func undo() async throws -> FileUndoResult {
+    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         let target = url
-        let identity = identity
         // 作ったそのフォルダか(同じ名前の別のフォルダを、空だからといってゴミ箱へ送らない)。
-        let isOurs = await FileSystem.run { access in FileIdentity.matches(target, identity, access: access) }
-        guard isOurs else {
-            return .impossible(reason: await FileSystem.run { access in TransferUndo.changedReason(for: target, access: access) })
+        if let reason = await TransferUndo.changedReason(for: target, since: identity) {
+            return .impossible(reason: reason)
         }
         // **メインアクターで一覧を読まない**(応答しない共有で ⌘Z がメインスレッドを止める)。
         // 読めなければ空とみなさない(2026-09-14 の 2 回目の監査。以前は読めないフォルダを空として、中身ごとゴミ箱へ送りえた)。
@@ -866,9 +705,7 @@ final class CreateFolderCommand: FileCommand {
         case .failure(let error): return .impossible(reason: error.localizedDescription, canRetry: true)
         }
         guard isEmpty else {
-            return .impossible(reason: String(
-                localized: "The folder isn’t empty, so it was left in place.", language: AppLanguage.currentLocale
-            ))
+            return .impossible(reason: AppLanguage.currentLocale.text("The folder isn’t empty, so it was left in place."))
         }
         do {
             _ = try await fileOps.moveToTrash([url])

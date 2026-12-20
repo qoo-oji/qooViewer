@@ -215,7 +215,7 @@ struct SidePanelBrowserStateTests {
         let tracker = PanelListScrollTracker()
         measure(tracker, offsetY: 0, rowCount: 100)   // 見える高さ 200(10 行)
         // 行 30〜45(600〜920、高さ 320 > 200): 先の行の上端 600 へ。
-        #expect(tracker.offsetToReveal(rows: 30...45, rowCount: 100, keepsCentered: true) == 600)
+        #expect(tracker.offsetToReveal(rows: 30...45, rowCount: 100, mode: .keepCentered) == 600)
     }
 
     @Test("離れた後に並べ替えを変えたら、戻っても先頭から")
@@ -242,24 +242,24 @@ struct SidePanelBrowserStateTests {
     func trackerRevealsCenteredOrMinimal() {
         let tracker = PanelListScrollTracker()
         measure(tracker, offsetY: 0, rowCount: 100)   // 0〜200 が見えている(10 行)
-        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, centered: true) == nil)
+        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, mode: .centerIfHidden) == nil)
         // 行 50(1000〜1020)。最小限なら下端に合わせて 820、中央なら 1010 − 100 = 910。
         #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100) == 820)
-        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, centered: true) == 910)
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, mode: .centerIfHidden) == 910)
         // 戻す位置(base)から測る: 900 にいれば行 50 は見えている。
-        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, centered: true, fromOffset: 900) == nil)
+        #expect(tracker.offsetToReveal(rows: 50...50, rowCount: 100, mode: .centerIfHidden, fromOffset: 900) == nil)
         // 末尾は届く所まで(2000 − 200)。
-        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, centered: true) == 1800)
+        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, mode: .centerIfHidden) == 1800)
         #expect(tracker.scrollOffsetIfReady(5000, rowCount: 100) == 1800)
         #expect(tracker.scrollOffsetIfReady(10, rowCount: 99) == nil)
 
         // 中央に保つ(ページ送り): 中央より上の行は動かさず、中央を過ぎた行は中央へ、末尾は届く所まで(2026-11-29、利用者の指示)。
         measure(tracker, offsetY: 0, rowCount: 100)
-        #expect(tracker.offsetToReveal(rows: 3...3, rowCount: 100, keepsCentered: true) == nil)   // 中心 70 < 100: 動かさない
-        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, keepsCentered: true) == 10)    // 中心 110: 10 動かす
-        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, keepsCentered: true) == 1800)
+        #expect(tracker.offsetToReveal(rows: 3...3, rowCount: 100, mode: .keepCentered) == nil)   // 中心 70 < 100: 動かさない
+        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 100, mode: .keepCentered) == 10)    // 中心 110: 10 動かす
+        #expect(tracker.offsetToReveal(rows: 99...99, rowCount: 100, mode: .keepCentered) == 1800)
         measure(tracker, offsetY: 410, rowCount: 100)
-        #expect(tracker.offsetToReveal(rows: 25...25, rowCount: 100, keepsCentered: true) == nil) // もう中央(中心 510)
+        #expect(tracker.offsetToReveal(rows: 25...25, rowCount: 100, mode: .keepCentered) == nil) // もう中央(中心 510)
     }
 
     // MARK: - 移動と履歴

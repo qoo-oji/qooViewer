@@ -20,7 +20,6 @@ import UniformTypeIdentifiers
 /// - 左上に「直前の本へ戻る」(`HomeLastBookButton`、2026-09-28。ほかのホームでは左ペインの最上部にあるボタン)
 struct ClassicWelcomeView: View {
     @EnvironmentObject private var appState: AppState
-    @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var recentFiles: RecentFilesStore
     /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
     @Environment(\.dataUndoStack) private var dataUndo
@@ -42,7 +41,7 @@ struct ClassicWelcomeView: View {
         // (アプリ内の表示言語)で1回だけ解決してから両方に使う。
         let columns = [
             recentEntries.isEmpty ? nil : WelcomeQuickOpenColumn(
-                title: String(localized: "Recent Files", language: locale),
+                title: locale.text("Recent Files"),
                 items: recentEntries.map { entry in
                     // bookIDはキャッシュ済みのパス。ここでブックマークを解決しては
                     // いけない(RecentFilesStoreの型コメント参照)。解決するのは
@@ -53,10 +52,10 @@ struct ClassicWelcomeView: View {
                         bookID: entry.path,
                         action: {
                             // 開けなければ理由を下に知らせる(2026-10-04 の監査 SP-7)。解決はメインの外で(監査 §2-4)。
-                            // 待つ間にこの窓で別の本が頼まれたら開かない(AppState.OpenIntent。2026-10-04 のレビューの R6-1)。
+                            // 待つ間にこの窓で別の本が頼まれたら開かない(BookOpening.Intent。2026-10-04 のレビューの R6-1)。
                             recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: true) {
                                 [appState] url, intent in
-                                appState.open(url: url, intent: intent)
+                                appState.opening.open(url: url, intent: intent)
                             }
                         },
                         // ユーザー要望: 履歴から1件だけ消せるようにする。
@@ -72,27 +71,7 @@ struct ClassicWelcomeView: View {
         ].compactMap { $0 }
 
         VStack(spacing: 16) {
-            if appState.isPrivateWindow {
-                // シークレットウインドウであることと、その意味(何も記録されない)を、本を開く前に
-                // 明示する。タイトルバーの「(シークレット)」だけでは見落とされるため。
-                VStack(spacing: 6) {
-                    Label("Private Window", systemImage: "eyeglasses")
-                        .font(.headline)
-                    Text("Books opened in this window leave no trace: no history, reading position, bookmarks, layouts, metadata, or thumbnail cache is saved.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                // 文字だけの塊なので、面の「文字の影」設定に乗せる(すりガラス面の決まりごと。
-                // CLAUDE.mdとpanelOutlinedContentのコメント参照。以下の文字・アイコンも同じ)。
-                .panelOutlinedContent()
-                .padding(.bottom, 8)
-            }
-            Image(systemName: "books.vertical")
-                .font(.system(size: 56))
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
+            EmptyHomeHeader(isPrivateWindow: appState.isPrivateWindow)
             Text("Open a manga folder, or a\nzip/cbz, rar/cbr, 7z/cb7, PDF, or EPUB file")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -100,7 +79,7 @@ struct ClassicWelcomeView: View {
             // 「開く…」ボタンは自前の不透明な地を持つ部品なので、輪郭は付けない
             // (すりガラス面の決まりごとの例外側)。
             Button("Open…") {
-                appState.openWithPanel()
+                appState.opening.openWithPanel()
             }
             Text("You can also open by dragging and dropping here")
                 .font(.caption)
@@ -149,7 +128,7 @@ struct ClassicWelcomeView: View {
 /// ウェルカム画面の「最近開いたファイル」の1件分の項目。
 ///
 /// privateでないのは、列幅の計算(WelcomeQuickOpenWidth.resolved)をテストから呼ぶため
-/// (ThumbnailDiskCache.trimThresholdと同じ理由)。使うのはこのファイルの中だけ。
+/// (DiskCacheBudget.trimThresholdと同じ理由)。使うのはこのファイルの中だけ。
 struct WelcomeQuickOpenItem: Identifiable {
     let id: String
     let title: String
@@ -312,5 +291,60 @@ private struct WelcomeQuickOpenList: View {
         } else {
             button
         }
+    }
+}
+
+/// 何も並んでいないホームの上の部分: シークレットウインドウの断り書きと、本の絵。
+struct EmptyHomeHeader: View {
+    let isPrivateWindow: Bool
+
+    var body: some View {
+        if isPrivateWindow {
+            // シークレットウインドウであることと、その意味(何も記録されない)を、本を開く前に
+            // 明示する。タイトルバーの「(シークレット)」だけでは見落とされるため。
+            VStack(spacing: 6) {
+                Label("Private Window", systemImage: "eyeglasses")
+                    .font(.headline)
+                Text("Books opened in this window leave no trace: no history, reading position, bookmarks, layouts, metadata, or thumbnail cache is saved.")
+                    .secondaryNote(.callout)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+            // 文字だけの塊なので、面の「文字の影」設定に乗せる(すりガラス面の決まりごと。
+            // CLAUDE.mdとpanelOutlinedContentのコメント参照。以下の文字・アイコンも同じ)。
+            .panelOutlinedContent()
+            .padding(.bottom, 8)
+        }
+        Image(systemName: "books.vertical")
+            .font(.system(size: 56))
+            .foregroundStyle(.secondary)
+            .panelOutlinedContent()
+    }
+}
+
+/// 並べるものが無いホームの中央の案内(コレクションの一覧・コレクションの中・スマートライブラリ)。
+struct HomeEmptyMessage<Header: View, Footer: View>: View {
+    let title: LocalizedStringKey
+    let hint: LocalizedStringKey
+    @ViewBuilder var header: Header
+    @ViewBuilder var footer: Footer
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Spacer(minLength: 0)
+            header
+            Text(title)
+                .foregroundStyle(.secondary)
+                .panelOutlinedContent()
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .panelOutlinedContent()
+            footer
+            Spacer(minLength: 0)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

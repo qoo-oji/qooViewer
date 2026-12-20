@@ -251,7 +251,7 @@ struct WriteSideTests {
         let rules = temporary.file("rules.json")
         let log = ChangeLog()
         let items = FileItems(changeObserver: log.observer)
-        try await ImageExporter.writeCombinedImage(data: Data([1, 2, 3]), to: image, placingWith: items)
+        try await ImageExporter.write(Data([1, 2, 3]), to: image, placingWith: items)
         try await items.place(Data("{}".utf8), at: rules)
         #expect(log.created == [image, rules])
         #expect(Self.names(in: temporary.url) == ["page.png", "rules.json"])
@@ -303,7 +303,7 @@ struct WriteSideTests {
         let trash = try temporary.directory("PseudoTrash")
         let file = temporary.file("a.txt")
         try Data("a".utf8).write(to: file)
-        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in false }))
+        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in false }))
         await #expect(throws: FileOperationError.trashUnavailable(file)) { _ = try await noTrash.moveToTrash([file]) }
 
         let items = FileItems(environment: .pseudoTrash(at: trash))
@@ -329,7 +329,7 @@ struct WriteSideTests {
         let trash = try temporary.directory("PseudoTrash")
         let file = temporary.file("a.txt")
         try Data("a".utf8).write(to: file)
-        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in false }))
+        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in false }))
         #expect(await !noTrash.canTrash([file]))
         await #expect(throws: FileOperationError.trashUnavailable(file)) { _ = try await noTrash.moveToTrash([file]) }
         let items = FileItems(environment: .pseudoTrash(at: trash))

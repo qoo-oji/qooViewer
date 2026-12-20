@@ -70,11 +70,7 @@ struct CollectionAddingContext {
                 decidedNotSecret: decidedNotSecret,
                 isStillEnabled: { context.isLibraryFeatureEnabled }
             ) else { return }
-            report(FileBrowserActions.addedToCollectionMessage(
-                addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
-                refusedAsSynced: result.refusedAsSynced
-            ))
+            report(result.message(locale: locale))
         }
     }
 }
@@ -114,23 +110,19 @@ struct AddToCollectionMenu: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let title = String(localized: "Add to Collection", language: locale)
-        if isEnabled, !books.isEmpty {
-            let adding = adding
-            let books = books
-            let decidedNotSecret: Set<String> = booksAreDecidedNotSecret ? Set(books.map(\.path)) : []
-            let report: @MainActor @Sendable (String) -> Void = report
-            Menu(title) {
-                FileBrowserMenuNodeItems(nodes: CollectionMenuLibrary.addMenuNodes(
-                    for: CollectionMenuLibrary.libraries(from: directory.directory, locale: locale), locale: locale
-                ) { collectionID in
-                    adding.add(books, to: collectionID, decidedNotSecret: decidedNotSecret, report: report)
-                })
-            }
-        } else {
-            // `.contextMenu` の中の `Menu` には `.disabled` が効かない(FileBrowserDisabledSubmenu の型コメント)。
-            FileBrowserDisabledSubmenu(title: title)
-        }
+        let isEnabled = isEnabled && !books.isEmpty
+        let adding = adding
+        let books = books
+        let decidedNotSecret: Set<String> = booksAreDecidedNotSecret ? Set(books.map(\.path)) : []
+        let report: @MainActor @Sendable (String) -> Void = report
+        MenuNodeItems(nodes: [.submenu(
+            title: locale.text("Add to Collection"), isEnabled: isEnabled,
+            children: isEnabled ? CollectionMenuLibrary.addMenuNodes(
+                for: CollectionMenuLibrary.libraries(from: directory.directory, locale: locale), locale: locale
+            ) { collectionID in
+                adding.add(books, to: collectionID, decidedNotSecret: decidedNotSecret, report: report)
+            } : []
+        )])
     }
 }
 
@@ -157,12 +149,13 @@ enum SmartLibraryTargetAdding {
     /// シークレットフォルダなので足さなかったときの知らせの文。
     static func secretRefusedMessage(_ refused: [URL], locale: Locale) -> String {
         refused.count == 1
-            ? String(format: String(localized: "“%@” is in a secret folder, so it wasn’t added to the smart library.", language: locale),
-                     // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― メインで、応答しない共有の上の
+            ? locale.text(
+                "“%@” is in a secret folder, so it wasn’t added to the smart library.",
+                // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― メインで、応答しない共有の上の
                      // シークレットフォルダなら止まる。2026-10-05 の監査 A1-5。フォルダの名前なので拡張子を隠す違いも無い)。
-                     refused[0].lastPathComponent)
-            : String(format: String(localized: "%lld folders are in secret folders, so they weren’t added to the smart library.",
-                                    language: locale), refused.count)
+                     refused[0].lastPathComponent
+            )
+            : locale.text("%lld folders are in secret folders, so they weren’t added to the smart library.", refused.count)
     }
 
     /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileSystem` の上で調べる
@@ -196,12 +189,13 @@ enum SmartLibraryTargetAdding {
     /// 足したときの知らせの文。
     static func addedMessage(_ added: [URL], locale: Locale) -> String {
         added.count == 1
-            ? String(format: String(localized: "Added “%@” to the smart library’s target folders", language: locale),
-                     // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― 上の `secretRefusedMessage` と同じ理由。
+            ? locale.text(
+                "Added “%@” to the smart library’s target folders",
+                // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― 上の `secretRefusedMessage` と同じ理由。
                      // 2026-10-11 の規約監査)。違いは、「書類」「ピクチャ」など Finder の訳した名前ではなくフォルダの実名を出すこと。
-                     added[0].lastPathComponent)
-            : String(format: String(localized: "Added %lld folders to the smart library’s target folders", language: locale),
-                     added.count)
+                     added[0].lastPathComponent
+            )
+            : locale.text("Added %lld folders to the smart library’s target folders", added.count)
     }
 }
 
@@ -221,158 +215,55 @@ enum HomeBookOpenWith {
             do {
                 _ = try await NSWorkspace.shared.open([url], withApplicationAt: application, configuration: configuration)
             } catch {
-                let alert = NSAlert()
-                alert.alertStyle = .warning
-                alert.messageText = OpenWithApplications.failureTitle(application: application, locale: locale)
-                alert.informativeText = error.localizedDescription
-                // ボタンを足さないと AppKit が OS の言語の「OK」を付ける(表示言語の設定に従わない)。
-                alert.addButton(withTitle: String(localized: "OK", language: locale))
+                let alert = NSAlert(
+                    OpenWithApplications.failureTitle(application: application, locale: locale), error.localizedDescription,
+                    .plain(locale.text("OK")))
                 WindowSheet.begin(alert, for: NSApp.keyWindow ?? NSApp.mainWindow) { _ in }
             }
         }
     }
 
-    /// 本のパスの名前だけで候補を引く(ディスクに触らない。本は書庫・PDF・EPUB のファイルか、画像のフォルダ)。
-    static func applications(forBookAt path: String) -> [OpenWithApplications.Application] {
+    /// 「このアプリケーションで開く」のサブメニュー(2026-09-14、ユーザー要望。ファイルブラウザの右クリックと同じ中身)。選んだアプリの
+    /// 場所を `open` へ渡す。複数選んでいる間は淡色にする(`isEnabled`。ほかの 1 冊向けの項目と同じ)。
+    ///
+    /// **候補は本のパスの名前だけで引く**(SwiftUI の `.contextMenu` の中身はセルの本体評価の一部として組まれるので、ここでディスクに
+    /// 触らない。BookOpenContextMenuItems の型コメント)。本は書庫・PDF・EPUB のファイルか、画像のフォルダのどちらか。
+    static func menuNode(
+        forBookAt path: String, isEnabled: Bool, locale: Locale, open: @escaping @MainActor (URL) -> Void
+    ) -> MenuNode {
+        guard isEnabled else { return .submenu(title: locale.text("Open With"), isEnabled: false, children: []) }
         let name = (path as NSString).lastPathComponent
         let isFile = isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
         // `URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する(2026-10-11 の規約監査)。向きは名前で決めたものを渡す。
-        return OpenWithApplications.shared.applications(
+        let applications = OpenWithApplications.shared.applications(
             for: URL(filePath: path, directoryHint: isFile ? .notDirectory : .isDirectory), isDirectory: !isFile, isPackage: false
         )
+        return .submenu(title: locale.text("Open With"), children: OpenWithApplications.shared.menuNodes(
+            for: applications, locale: locale, open: open,
+            chooseOther: { OpenWithApplications.chooseApplication(locale: locale, itemNames: [name], then: open) }
+        ))
     }
 }
 
 // MARK: - 本の書き出し(ホームの本)
 
-/// ホームの本の「本の書き出し」のシートの頼み(ファイルブラウザの FileBrowserBookSheet.Export と同じ材料)。
-struct HomeBookExportRequest: Identifiable {
-    let id = UUID()
-    let export: FileBrowserBookSheet.Export
-}
-
-extension FileBrowserBookSheet.Export {
-    /// 本を開かずに書き出すシートの材料。保存先の決め方はビューアの右クリックと同じ(ViewerView.startOpenBookExport):
-    /// 環境設定「レイアウト」で決めてあれば何も尋ねず、決めていなければ先にフォルダを選んでもらう(やめたら nil)。
-    /// フォルダの選択は操作されたウインドウのシート(WindowSheet)なので async ―― 選んでいる間にほかのウインドウは動く。
-    ///
-    /// - Parameters:
-    ///   - url: 本の実体(コレクションの本ならブックマークから解決した URL ―― 書き出しがスコープを開けて読む)。
-    ///   - bookID: 保存データの鍵(本のパス)。
-    ///   - usesPageListCache: ページ一覧のディスクキャッシュを読み書きするか。**シークレットウインドウでは false**
-    ///     (BookExportViewModel.usesPageListCache)。既定値を置かない ―― 呼ぶ側に必ず決めさせる。
-    @MainActor
-    static func make(
-        url: URL, bookID: String, isDirectory: Bool, format: BookExportFormat, preferences: AppPreferences,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
-        collectionStore: CollectionStore? = nil, usesPageListCache: Bool
-    ) async -> FileBrowserBookSheet.Export? {
-        let destination: OpenBookExportSheet.Destination
-        let asks: Bool
-        if preferences.bookExportDestinationMode(for: format) == .fixedFolder, let fixed = await format.fixedFolder.lastFolder(records: metadataStore.records) {
-            destination = .init(url: fixed, isSecurityScoped: true)
-            asks = false
-        } else {
-            guard let chosen = await ExportDestinationPanel.present(
-                for: format, startingAt: nil, locale: preferences.effectiveLocale
-            ) else { return nil }
-            destination = .init(url: chosen, isSecurityScoped: false)
-            asks = true
-        }
-        let viewModel = format.makeExportViewModel(
-            bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-            preferences: preferences, collectionStore: collectionStore, loadsEligibleRows: false
-        )
-        viewModel.usesPageListCache = usesPageListCache
-        let book = MangaBook(
-            id: bookID, title: CollectionStore.itemTitle(for: url, isDirectory: isDirectory), sourceURL: url, pages: []
-        )
-        return .init(format: format, viewModel: viewModel, book: book, destination: destination, asksBeforeExporting: asks)
-    }
-}
-
-extension View {
-    /// 「本の書き出し」のシート(ファイルブラウザの右クリックと同じ OpenBookExportSheet)。
-    func homeBookExportSheet(_ request: Binding<HomeBookExportRequest?>, allowsCoverSelection: Bool) -> some View {
-        sheet(item: request) { shown in
-            let export = shown.export
-            OpenBookExportSheet(
-                viewModel: export.viewModel,
-                format: export.format,
-                book: export.book,
-                // 本を開いていない。DBに無い項目は3つの書き出しウインドウと同じく既定値。
-                displayState: nil,
-                initialDestination: export.destination,
-                asksBeforeExporting: export.asksBeforeExporting,
-                // カバーの指定はDBに残るので、シークレットウインドウでは選ばせない(ビューアの右クリックと同じ)。
-                allowsCoverSelection: allowsCoverSelection
-            ) { _ in
-                request.wrappedValue = nil
-            }
-            // シートが畳まれたら(本を開いてホームが外れた・書き出しの途中で消えた)書き出しも止める(2026-10-04 の監査 TW-6)。
-            // 終えて閉じたときに呼んでも何もしない。ウインドウごと閉じたときにここが来ないことがあるので、作った側が
-            // `AppState.trackHomeBookExport`でウインドウの willClose からも取り消せるようにしてある。
-            .onDisappear { export.viewModel.cancel() }
-        }
-    }
-}
-
 /// 「本の書き出し」のサブメニュー(SwiftUI の右クリック用。ファイルブラウザ・ビューアの右クリックと同じ 3 形式)。
 struct BookExportMenu: View {
-    var isEnabled = true
+    let isEnabled: Bool
     let start: @MainActor (BookExportFormat) -> Void
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let title = String(localized: "Export Book", language: locale)
-        if isEnabled {
-            Menu(title) {
-                ForEach(BookExportFormat.allCases) { format in
-                    Button(format.menuTitleKey) { start(format) }
-                }
-            }
-        } else {
-            FileBrowserDisabledSubmenu(title: title)
-        }
+        MenuNodeItems(nodes: [.submenu(
+            title: locale.text("Export Book"), isEnabled: isEnabled, children: BookExportFormat.menuNodes(locale: locale) { start($0) }
+        )])
     }
 }
 
 extension BookExportFormat {
-    /// 「本の書き出し」のサブメニューの中身(AppKit の右クリック用)。
+    /// 「本の書き出し」のサブメニューの中身。
     @MainActor
-    static func menuNodes(locale: Locale, start: @escaping @MainActor (BookExportFormat) -> Void) -> [FileBrowserMenuNode] {
-        allCases.map { format in
-            .item(
-                title: String(localized: format.menuTitleResource, language: locale), image: nil, isEnabled: true,
-                action: { start(format) }
-            )
-        }
-    }
-}
-
-/// ホームの本(コレクション・スマートライブラリ)が開けないときのアラートの題(2026-10-24、Finder に揃えた)。
-///
-/// Finder のエイリアスの元が見つからないときと同じく、**題 1 文で本の名前と理由を言う**(本文は付けない ―― ダイアログの作法、
-/// docs/09)。ボリュームが無いときは Finder の「“…”のボリュームが見つかりません。」、元が無いときは「“…”は、オリジナルの項目が
-/// 見つからなかったため開けません。」をそのまま使う。
-enum BookNotFoundText {
-    enum Reason {
-        /// ボリュームが付いていない(外しているだけ。消えたと読ませない)。
-        case volumeNotConnected
-        /// 場所を読めない(アクセス権が外れた・今は読めない)。実体はまだあるかもしれない。
-        case unreadable
-        /// 付いているボリュームに実体が無い。
-        case missing
-    }
-
-    static func title(name: String, reason: Reason, locale: Locale) -> String {
-        switch reason {
-        case .volumeNotConnected:
-            String(format: String(localized: "The volume for “%@” can’t be found.", language: locale), name)
-        case .unreadable:
-            String(format: String(localized: "“%@” can’t be opened because its location can’t be read.", language: locale), name)
-        case .missing:
-            String(format: String(localized: "“%@” can’t be opened because the original item can’t be found.", language: locale), name)
-        }
+    static func menuNodes(locale: Locale, start: @escaping @MainActor (BookExportFormat) -> Void) -> [MenuNode] {
+        allCases.map { format in .item(title: locale.text(format.menuTitle)) { start(format) } }
     }
 }

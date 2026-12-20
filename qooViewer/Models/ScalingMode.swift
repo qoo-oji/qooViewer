@@ -32,8 +32,6 @@ enum ScalingMode: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 拡大縮小しない(原寸のまま表示し、縦横ともスクロール)
     case noScale
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .fitToScreen: return "Fit to Screen"

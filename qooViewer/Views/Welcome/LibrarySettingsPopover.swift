@@ -61,7 +61,9 @@ struct LibrarySettingsPopover: View {
             Divider()
 
             group("Cover Shape") {
-                Picker(selection: aspectRatioSelection) {
+                Picker(selection: Binding(
+                    get: { current.coverAspectRatio }, set: { collectionStore.setCoverAppearance(library, aspectRatio: $0) }
+                )) {
                     Text("Portrait (2:3)").tag(CoverAspectRatio.portrait)
                     Text("Square (1:1)").tag(CoverAspectRatio.square)
                     Text("Landscape (3:2)").tag(CoverAspectRatio.landscape)
@@ -71,7 +73,9 @@ struct LibrarySettingsPopover: View {
             }
 
             group("Fit to Shape") {
-                Picker(selection: fitSelection) {
+                Picker(selection: Binding(
+                    get: { current.coverFit }, set: { collectionStore.setCoverAppearance(library, fit: $0) }
+                )) {
                     Text("Crop to Fill").tag(CoverFit.crop)
                     Text("Add Margins").tag(CoverFit.pad)
                     // 正方形の枠では選べないので出さない(CoverFit.byOrientation)。淡色にしたかったが、`.radioGroup` の
@@ -85,7 +89,9 @@ struct LibrarySettingsPopover: View {
             }
 
             group("Keep When Cropping") {
-                Picker(selection: cropAnchorSelection) {
+                Picker(selection: Binding(
+                    get: { current.coverCropAnchor }, set: { collectionStore.setCoverAppearance(library, anchor: $0) }
+                )) {
                     Text("Top / Left").tag(CoverCropAnchor.start)
                     Text("Center").tag(CoverCropAnchor.center)
                     Text("Bottom / Right").tag(CoverCropAnchor.end)
@@ -124,10 +130,7 @@ struct LibrarySettingsPopover: View {
     private func pinGroup(
         _ title: LocalizedStringKey, selection: Binding<UUID?>, excluding: UUID?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.subheadline)
-                .fontWeight(.semibold)
+        group(title) {
             Picker(selection: selection) {
                 Text("None").tag(UUID?.none)
                 ForEach(sortedCollections.filter { $0.id != excluding }, id: \.id) { collection in
@@ -137,7 +140,6 @@ struct LibrarySettingsPopover: View {
                 EmptyView()
             }
             .pickerStyle(.menu)
-            .labelsHidden()
             // 長い名前のコレクションに引きずられて面が横に伸びないよう、上限を決めておく
             // (ライブラリ名と同じ扱い)。**alignment: .leading を必ず付ける** ―― 既定の
             // .center だと、メニューが上限240の枠の中央へ寄って、上の見出しやラジオの左端と
@@ -171,21 +173,8 @@ struct LibrarySettingsPopover: View {
         }
     }
 
-    /// DBが唯一の持ち主なので`@State`には写さず毎回読む(ExportCoverPickerContentの
-    /// cropAnchorSelectionと同じ形)。別のウインドウが変えても次の描画で揃う。
-    private var aspectRatioSelection: Binding<CoverAspectRatio> {
-        Binding(
-            get: { current.coverAspectRatio },
-            set: {
-                collectionStore.setCoverAppearance(
-                    library, aspectRatio: $0, anchor: current.coverCropAnchor, fit: current.coverFit
-                )
-            }
-        )
-    }
-
-    /// 常に先頭/末尾に表示するコレクション。DBが唯一の持ち主なので`@State`には写さない
-    /// (aspectRatioSelectionと同じ形)。
+    /// 常に先頭/末尾に表示するコレクション。この画面の値はどれもDBが唯一の持ち主なので`@State`には写さず毎回読む
+    /// (ExportCoverPickerContentのcropAnchorSelectionと同じ形)。別のウインドウが変えても次の描画で揃う。
     private func pinnedSelection(atStart: Bool) -> Binding<UUID?> {
         Binding(
             get: {
@@ -196,28 +185,6 @@ struct LibrarySettingsPopover: View {
             set: { id in
                 let collection = id.flatMap { collectionStore.collection(withID: $0) }
                 collectionStore.setPinnedCollection(collection, atStart: atStart, in: library)
-            }
-        )
-    }
-
-    private var cropAnchorSelection: Binding<CoverCropAnchor> {
-        Binding(
-            get: { current.coverCropAnchor },
-            set: {
-                collectionStore.setCoverAppearance(
-                    library, aspectRatio: current.coverAspectRatio, anchor: $0, fit: current.coverFit
-                )
-            }
-        )
-    }
-
-    private var fitSelection: Binding<CoverFit> {
-        Binding(
-            get: { current.coverFit },
-            set: {
-                collectionStore.setCoverAppearance(
-                    library, aspectRatio: current.coverAspectRatio, anchor: current.coverCropAnchor, fit: $0
-                )
             }
         )
     }

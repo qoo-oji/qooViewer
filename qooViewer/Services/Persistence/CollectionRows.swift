@@ -47,7 +47,7 @@ nonisolated struct LibraryRow: Hashable, Identifiable {
 
     /// 既定のライブラリの見出し。
     static func defaultName(language: Locale) -> String {
-        String(localized: "Collection Group", language: language)
+        language.text("Collection Group")
     }
 
     /// 表示言語ごとの既定名すべて。
@@ -229,12 +229,12 @@ nonisolated extension CollectionItemRow: OwnedRow, ChildRow {
     /// ページの鍵を持たない。
     mutating func relocatePageKeys(_ relocate: (String) -> String?) {}
 
-    /// 題が元のファイル名から作った題(フォルダは名前そのまま、ファイルは拡張子を除く ―― どちらの作り方でも)のときだけ、新しい本の
-    /// 題にする(2026-12-15、DB の共通化の I9。以前はアプリの中の移動と開いたときの付け替えが CollectionStore の中でそれぞれ書き換えていた)。
-    mutating func relocateTitle(fromBookID old: String, toBookID new: String, isDirectory: Bool) {
-        guard [false, true].contains(where: { title == BookRelocationPlan.derivedTitle(forBookID: old, isDirectory: $0) })
-        else { return }
-        title = BookRelocationPlan.derivedTitle(forBookID: new, isDirectory: isDirectory)
+    /// 題が元のファイル名から作った題(`BookFileName.displayName`。2026-12-18 より前に名前そのままで作った題 ―― 名前が拡張子で終わる
+    /// フォルダの本 ―― も)のときだけ、新しい本の題にする(2026-12-15、DB の共通化の I9。以前はアプリの中の移動と開いたときの付け替えが
+    /// CollectionStore の中でそれぞれ書き換えていた)。
+    mutating func relocateTitle(fromBookID old: String, toBookID new: String) {
+        guard title == BookFileName.displayName(forBookID: old) || title == (old as NSString).lastPathComponent else { return }
+        title = BookFileName.displayName(forBookID: new)
     }
 
     var parentID: UUID? {

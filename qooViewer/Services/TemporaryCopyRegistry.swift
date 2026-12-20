@@ -43,8 +43,7 @@ final class TemporaryCopyRegistry {
         let key = Self.key(file.url)
         let token = UUID()
         handedOff[key] = (token, file)
-        Task { [weak self] in
-            try? await Task.sleep(for: Self.unclaimedLifetime)
+        Task.after(Self.unclaimedLifetime) { [weak self] in
             guard let self, self.handedOff[key]?.token == token, self.ownerCounts[key] == nil else { return }
             // 手放す(ほかに持ち主が居なければ窓口が消す)。
             self.handedOff.removeValue(forKey: key)

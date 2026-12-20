@@ -98,8 +98,7 @@ struct BookListsTimingTests {
         let clock = ContinuousClock()
         let total = clock.measure {
             for index in 0..<count {
-                NotificationCenter.default.post(
-                    name: .layoutDataDidChange, object: library.layouts, userInfo: ["bookID": "/s11-books/redo/\(index).cbz"])
+                SavedDataChange(bookIDs: ["/s11-books/redo/\(index).cbz"]).post(.layoutDataDidChange, from: library.layouts)
             }
         }
         Self.report("cover redo remember x\(count): main \(total)")

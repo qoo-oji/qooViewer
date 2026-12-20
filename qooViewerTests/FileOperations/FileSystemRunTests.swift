@@ -78,7 +78,8 @@ struct FileSystemRunTests {
     }
 
     @Test("期限を過ぎたら待つのをやめる(本体は止めない)", .timeLimit(.minutes(1)))
-    func deadlineStopsWaiting() async throws {
+    // 期限を計るので、メインの外で走る(並んで走るテストがメインを期限より長く塞ぐと、届いた答えをメインで受け取れずに落ちた)。
+    nonisolated func deadlineStopsWaiting() async throws {
         let release = DispatchSemaphore(value: 0)
         let finished = Cancellation()
         // 段 6 から期限の失敗は窓口の答え `ItemProblem.timedOut`(利用者の項目の操作が `FileOperationError.timedOut` へ写す)。

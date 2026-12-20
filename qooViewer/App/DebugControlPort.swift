@@ -7,7 +7,7 @@ import AppKit
 /// ■ なぜ要るのか
 /// 実機での検証の多くは見た目ではなく「どの窓に何が出ているか・メニューが淡色か」という状態の読み取りなのに、読む手段が
 /// アクセシビリティ(AX)しか無かった。AX は名前が古い(作り直したメニュー)・値が遅れる・SwiftUI のボタンに名前が無い、の 3 つの
-/// 問題があり、キー入力は最前面のアプリへ届くので送れない(docs/12)。ここは既存の入口(`AppState.open`・`selectMode`・メニューの項目
+/// 問題があり、キー入力は最前面のアプリへ届くので送れない(docs/12)。ここは既存の入口(`BookOpening.open`・`selectMode`・メニューの項目
 /// そのもの)を通して動かし、状態は値で書き出す。
 ///
 /// ■ 口の形(scripts/dev/qoo-debug-control.py が使う)
@@ -172,19 +172,19 @@ final class DebugControlPort {
             return try await open(arguments)
         case "closeBook":
             // `windowNumber` があればその窓(実機で、シークレットの窓の本だけを閉じるため)。
-            try appState(arguments).closeBook()
+            try appState(arguments).opening.closeBook()
             return [:] as [String: Any]
         case "perform":
             guard let raw = arguments["action"] as? String, let action = ViewerAction(rawValue: raw) else {
                 throw Failure("unknown viewer action: \(arguments["action"] ?? "nil")")
             }
             // `windowNumber` があればその窓(シークレットの窓の本を動かすため。2026-11-29)。
-            guard let performer = try appState(arguments).performViewerAction else { throw Failure("no viewer is shown") }
+            guard let performer = try appState(arguments).viewer?.performViewerAction else { throw Failure("no viewer is shown") }
             performer(action)
             return [:] as [String: Any]
         case "jumpToPage":
             guard let index = arguments["index"] as? Int else { throw Failure("missing index") }
-            guard let jump = try appState(arguments).jumpToPageIndex else { throw Failure("no viewer is shown") }
+            guard let jump = try appState(arguments).viewer?.jumpToPageIndex else { throw Failure("no viewer is shown") }
             jump(index)
             return [:] as [String: Any]
         case "selectHomeMode":
@@ -419,7 +419,7 @@ final class DebugControlPort {
             // 右クリックメニューを、AppKit の一覧が組むのと同じ部品(FileBrowserMenuBuilder)で組んで中身を返す(⌥ で入れ替わる項目も)。
             let (context, actions) = try await fileBrowserMenuContext(arguments)
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(menu, for: context, actions: actions, locale: stores.preferences.effectiveLocale)
+            FileBrowserMenuBuilder.rebuild(menu, for: context, actions: actions, locale: stores.preferences.effectiveLocale)
             return menu.items.map { item -> [String: Any] in
                 var entry: [String: Any] = ["title": item.title, "isEnabled": item.isEnabled, "isSeparator": item.isSeparatorItem]
                 if item.isAlternate { entry["isAlternate"] = true }
@@ -770,13 +770,13 @@ final class DebugControlPort {
             guard let number = arguments["windowNumber"] as? Int,
                   let state = stores.launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow?.windowNumber == number })
             else { throw Failure("no content window \(arguments["windowNumber"] ?? "nil")") }
-            state.open(url: url)
+            state.opening.open(url: url)
         default:
             // 外からの頼みなので、メニューが焦点の外から開くときと同じ相手(シークレットかどうかを新しい窓と揃える。CLAUDE.md)。
             guard let state = stores.launchCoordinator.frontmostContentAppStateForUnfocusedOpen() else {
                 throw Failure("no content window")
             }
-            state.open(url: url)
+            state.opening.open(url: url)
         }
         return ["path": url.path]
     }
@@ -887,8 +887,8 @@ enum DebugStateDump {
         var entry: [String: Any] = [
             "isFrontmost": isFrontmost,
             "isPrivateWindow": state.isPrivateWindow,
-            "isWaitingToOpen": state.isWaitingToOpen,
-            "isLoading": state.loadingProgress != nil,
+            "isWaitingToOpen": state.opening.isWaitingToOpen,
+            "isLoading": state.opening.loadingProgress != nil,
             "errorMessage": state.errorMessage ?? NSNull(),
             // 画面の下の知らせ(「本として開けません」など。実機で、開かなかった理由が出たかを読むため)。
             "viewerNotice": state.viewerNotice?.message ?? NSNull(),
@@ -896,7 +896,7 @@ enum DebugStateDump {
             "fileBrowserFolder": state.fileBrowser?.currentFolder?.path ?? NSNull(),
             // ファイルブラウザのペインが出ている(FileBrowserState.activate 済み)か。
             "isFileBrowserPaneActive": state.fileBrowser?.isVisible ?? false,
-            "isSidePanelRevealed": state.isSidePanelRevealed,
+            "isSidePanelRevealed": state.edgeReveal.isShown(.sidePanel),
             "hideToolbar": state.hideToolbar,
             "hideProgressBar": state.hideProgressBar,
             "hideSidePanel": state.hideSidePanel,
@@ -910,12 +910,12 @@ enum DebugStateDump {
                 "shownPageCount": state.currentBookPages.count,
                 "currentPageIndex": state.currentPageIndex,
                 "partnerPageIndex": state.currentPartnerPageIndex ?? NSNull(),
-                "isSpreadMode": state.isSpreadMode,
-                "isRightToLeft": state.isRightToLeft,
-                "scalingMode": state.currentScalingMode.rawValue,
-                "isSlideshowActive": state.isSlideshowActive,
-                "isLoupeActive": state.isLoupeActive,
-                "isPinchZoomed": state.isPinchZoomed,
+                "isSpreadMode": state.menu.viewer.isSpreadMode,
+                "isRightToLeft": state.menu.viewer.isRightToLeft,
+                "scalingMode": state.menu.viewer.scalingMode.rawValue,
+                "isSlideshowActive": state.menu.viewer.isSlideshowActive,
+                "isLoupeActive": state.menu.viewer.isLoupeActive,
+                "isPinchZoomed": state.menu.viewer.isPinchZoomed,
                 "bookmarkCount": state.currentBookmarks.count,
                 "leavesNoRecord": book.leavesNoRecord,
                 // 今この本へ書くか(書き込みの項目の淡色と同じ値 `AppState.recording(forBookID:)`。シークレットフォルダは書く瞬間の一覧で

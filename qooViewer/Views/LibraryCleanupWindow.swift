@@ -8,10 +8,6 @@ import AppKit
 /// クロームの置き方・件数表示の位置・文言の形はそちらと揃えてある。
 /// 環境設定の「リセット」タブからのみ開ける
 /// (ResetDataSettingsView参照。日常的に押す種類のボタンではないため、他の画面には置かない)。
-///
-/// MetadataEditorWindowと同じ構成: ViewModelは複数の@EnvironmentObjectを受け取ってから
-/// 組み立てる必要があるため、まず素の@Stateで持ち、実体の表示・状態観測は@ObservedObjectを持つ
-/// 子ビューへ委ねる。
 struct LibraryCleanupWindow: View {
     @EnvironmentObject private var bookmarkStore: BookmarkStore
     @EnvironmentObject private var layoutStore: LayoutStore
@@ -20,26 +16,18 @@ struct LibraryCleanupWindow: View {
     @EnvironmentObject private var folderAccess: FolderAccessStore
     @Environment(\.records) private var records
 
-    @State private var viewModel: LibraryCleanupViewModel?
-
     var body: some View {
-        Group {
-            if let viewModel {
-                LibraryCleanupContentView(viewModel: viewModel)
-            } else {
-                ProgressView()
-                    .frame(minWidth: 900, minHeight: 460)
-                    .onAppear {
-                        viewModel = LibraryCleanupViewModel(
-                            collectionStore: collectionStore,
-                            bookmarkStore: bookmarkStore,
-                            layoutStore: layoutStore,
-                            metadataStore: metadataStore,
-                            folderAccess: folderAccess,
-                            records: Records.required(records)
-                        )
-                    }
-            }
+        OwnedWindowModel {
+            LibraryCleanupViewModel(
+                collectionStore: collectionStore,
+                bookmarkStore: bookmarkStore,
+                layoutStore: layoutStore,
+                metadataStore: metadataStore,
+                folderAccess: folderAccess,
+                records: Records.required(records)
+            )
+        } content: {
+            LibraryCleanupContentView(viewModel: $0)
         }
     }
 }
@@ -54,167 +42,30 @@ private struct LibraryCleanupContentView: View {
     /// (メタデータの編集・書き出し3種)は列幅を自由に変えられるのに、このウインドウだけ
     /// 変えられなかった(ユーザー指摘: 似た構成なのに片方だけできないのはUXとしてだめ)。
     @State private var columnCustomization = TableColumnCustomization<LibraryCleanupViewModel.Row>()
-    /// パス列の「開いた直後の幅」。実際に並ぶパスの長さを実測して決める(下のautoSizeColumnsIfNeeded)。
-    @State private var pathColumnWidth: CGFloat = LibraryCleanupContentView.pathColumnMin
-    /// 自動調整を、行が出そろった時点で1回だけ実行するためのフラグ(以降はユーザーの
-    /// ドラッグを優先し、削除のたびに勝手にリサイズしない。書き出しウインドウと同じ考え方)。
+    /// パス列の「開いた直後の幅」。実際に並ぶパスの長さを実測して決める。
+    @State private var pathColumnWidth: CGFloat = ExportColumnWidthEstimator.pathColumnMin
     @State private var didAutoSizeColumns = false
 
-    /// パス列がこれ以上狭くならない下限と、自動調整の上限。
-    private static let pathColumnMin: CGFloat = 220
-    private static let pathColumnMax: CGFloat = 620
-
     /// 削除確認の対象。nilの間は確認ダイアログを出さない。
-    /// 行の削除ボタンによる1冊だけの削除と、チェックボックスで選んだ複数冊の削除の両方を
-    /// この1つの状態で扱う。
-    @State private var pendingDeletion: PendingDeletion?
+    @State private var pendingDeletion: PendingListDeletion?
 
-    private struct PendingDeletion: Identifiable {
-        /// 1冊だけの場合はその表示名、まとめて削除の場合はnil。
-        let displayName: String?
-        let bookIDs: [String]
-        /// 確認ダイアログを出し分けるためだけの識別子。bookIDsを連結して作ると、
-        /// 数千冊を選んだときに巨大な文字列が毎回できてしまうため、
-        /// この構造体を作るときに1つ振る。
-        let id = UUID()
-    }
-
-    /// クローム(絞り込み・すべて選択・選択した項目を削除・検索欄)はコンテンツ領域ではなく
-    /// ウインドウのツールバーに置き、一覧はその下へスクロールして潜る。「メタデータの編集」
-    /// 「EPUB/PDF/CBZの書き出し」「ブックマーク・レイアウトの編集」と
-    /// 同じ形(ユーザー指摘: このウインドウだけ古い作りだった)。
-    ///
-    /// `.searchable`はナビゲーションコンテナの中でだけツールバーへ載るため、Tableを
-    /// NavigationStackで包んでいる。素のVStackに付けるとツールバーに出ない(実測)。
     var body: some View {
-        NavigationStack {
-            Group {
-                if viewModel.rows.isEmpty {
-                    ContentUnavailableView(
-                        viewModel.totalRowCount == 0 ? "No Saved Book Data" : "No Matching Books",
-                        systemImage: viewModel.totalRowCount == 0 ? "internaldrive" : "magnifyingglass",
-                        description: Text(
-                            viewModel.totalRowCount == 0
-                                ? "qooViewer isn't storing data for any book yet."
-                                : "No book matches the current filter or search text."
-                        )
+        ListWindow(searchText: $viewModel.searchText) {
+            if viewModel.rows.isEmpty {
+                ContentUnavailableView(
+                    viewModel.totalRowCount == 0 ? "No Saved Book Data" : "No Matching Books",
+                    systemImage: viewModel.totalRowCount == 0 ? "internaldrive" : "magnifyingglass",
+                    description: Text(
+                        viewModel.totalRowCount == 0
+                            ? "qooViewer isn't storing data for any book yet."
+                            : "No book matches the current filter or search text."
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    bookTable
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                statusBar
-            }
-            .toolbar {
-                toolbarItems
-            }
-            // ツールバー右端のネイティブな検索欄。ウインドウが狭いと自動で虫眼鏡に畳まれる。
-            // 自前のTextFieldに付けていた`.releasesFocusOnOutsideClick()`は、ネイティブの
-            // 検索欄がEsc・欄外クリックでのフォーカス解除を自前で持つため不要になった。
-            .searchable(text: $viewModel.searchText, placement: .toolbar, prompt: Text("Search"))
-            // ツールバーの下へ潜る一覧の、上端の縁の効果(ScrollEdgeEffect.swift参照)。
-            .hardTopScrollEdgeEffect()
-        }
-        .frame(minWidth: 900, minHeight: 480)
-        // 一覧はDBから同期に埋まるが、実在判定は後から入る。表示直後と行が入った瞬間の
-        // 両方で試みる(実際に走るのは最初の1回だけ。書き出しウインドウと同じ)。
-        .onAppear { autoSizeColumnsIfNeeded() }
-        .onChange(of: viewModel.totalRowCount) { _, _ in autoSizeColumnsIfNeeded() }
-        // 開き直したら一覧と実在の判定を作り直し、閉じたら選択を捨てる(LibraryCleanupViewModel.setPresented。2026-10-04 の監査 TW-7)。
-        // 閉じたら削除の確認の相手も捨てる(赤いボタンで確認ごと窓を閉じた後に開き直すと、古い相手のまま確認が出直す恐れがあった。
-        // 2026-10-04 のレビューの R1-5。相手は View の @State で、窓を閉じても残る ―― auxiliaryWindowPresence のコメント)。
-        .auxiliaryWindowPresence { isPresented in
-            viewModel.setPresented(isPresented)
-            if !isPresented { pendingDeletion = nil }
-        }
-        .alert(item: $pendingDeletion) { deletion in
-            Alert(
-                title: Text(
-                    deletion.displayName == nil
-                        ? "Delete saved data for \(deletion.bookIDs.count) books?"
-                        : "Delete saved data for “\(deletion.displayName ?? "")”?"
-                ),
-                // 説明は結果が予想と違う所だけ(ダイアログの作法 ―― docs/09。以前は消すものの一覧と「ファイル自体には触れません」
-                // 「この操作は取り消せません」の 3 文だった。2026-10-24 の実機確認)。
-                message: Text("The book file isn’t deleted. You can’t undo this action."),
-                primaryButton: .destructive(Text("Delete")) {
-                    viewModel.deleteAllData(forBookIDs: deletion.bookIDs)
-                },
-                secondaryButton: .cancel()
-            )
-        }
-    }
-
-    // MARK: - ツールバー
-
-    /// 絞り込み・すべて選択・選択した項目を削除。並び順と見た目は、同じ役割の項目を持つ他の
-    /// ウインドウに揃えてある(絞り込みのPicker = ブックマーク・レイアウトの編集、
-    /// すべて選択のトグル = 書き出しウインドウ)。
-    @ToolbarContentBuilder
-    private var toolbarItems: some ToolbarContent {
-        ToolbarItemGroup {
-            // 絞り込み。ツールバーの上ではLabel項目のPickerは既定だとアイコンだけに畳まれて
-            // 選択中の文字が消えるため、.labelStyle(.titleAndIcon)を明示する
-            // (BookmarkListViewの「Filter Books」と同じ書き方・同じ理由)。
-            Picker(selection: $viewModel.filter) {
-                ForEach(LibraryCleanupViewModel.Filter.allCases) { filter in
-                    Label {
-                        Text(filter.titleKey)
-                    } icon: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                    }
-                    .tag(filter)
-                }
-            } label: {
-                Text("Filter Books")
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .labelStyle(.titleAndIcon)
-            .fixedSize()
-            .help("Filter Books")
-
-            // すべて選択/すべて選択解除。ツールバーにチェックボックスは載らないため、
-            // 押している間だけ色が付くトグルボタンにする(書き出しウインドウと同じ形・
-            // 同じアイコン)。対象は**今一覧に出ている行だけ**で、絞り込みで隠れている行の
-            // 選択には触れない(LibraryCleanupViewModel.setAllShownRowsSelected参照)。
-            Toggle(isOn: Binding(
-                get: { viewModel.isEveryShownRowSelected },
-                set: { viewModel.setAllShownRowsSelected($0) }
-            )) {
-                Label("Select All", systemImage: "checkmark.rectangle.stack")
-            }
-            .toggleStyle(.button)
-            .labelStyle(.titleAndIcon)
-            .help("Select All / Deselect All")
-            .disabled(viewModel.rows.isEmpty)
-
-            Button(role: .destructive) {
-                pendingDeletion = PendingDeletion(
-                    displayName: nil,
-                    bookIDs: Array(viewModel.selectedBookIDs)
                 )
-            } label: {
-                Label("Delete Selected…", systemImage: "trash")
+            } else {
+                bookTable
             }
-            .labelStyle(.titleAndIcon)
-            .help("Delete Selected…")
-            .disabled(viewModel.selectedBookIDs.isEmpty)
-        }
-    }
-
-    // MARK: - 下部
-
-    /// 件数の表示。位置・見た目は他の一覧ウインドウと共通(ListWindowStatusBar参照)。
-    ///
-    /// 選択は絞り込み・検索をまたいで残る(LibraryCleanupViewModel.selectedBookIDs参照)ため、
-    /// 「今いくつ消えるのか」が一覧を見ただけでは分からないことがある。選択件数を常に出しておく。
-    /// 実在確認の進行中表示と「見つからない件数」も、以前は上部の自前の行に置いていたが、
-    /// どちらも操作ではなく状態なのでここへ移した。
-    private var statusBar: some View {
-        ListWindowStatusBar {
+        } status: {
+            // 実在確認の進行中表示と「見つからない件数」も、操作ではなく状態なのでここに出す。
             if viewModel.isCheckingExistence {
                 ProgressView()
                     .controlSize(.small)
@@ -228,11 +79,45 @@ private struct LibraryCleanupContentView: View {
                     .foregroundStyle(.orange)
             }
 
-            if !viewModel.selectedBookIDs.isEmpty {
-                ListWindowStatusSeparator()
-                Text("\(viewModel.selectedBookIDs.count) selected")
-                    .monospacedDigit()
+            ListWindowSelectedCount(count: viewModel.selectedBookIDs.count)
+        } tools: {
+            ListFilterPicker(titleKey: "Filter Books", selection: $viewModel.filter)
+
+            SelectAllToggle(isOn: $viewModel.isEveryShownRowSelected)
+                .disabled(viewModel.rows.isEmpty)
+
+            Button("Delete Selected…", systemImage: "trash", role: .destructive) {
+                pendingDeletion = PendingListDeletion(name: nil, ids: Array(viewModel.selectedBookIDs))
             }
+            .labelStyle(.titleAndIcon)
+            .help("Delete Selected…")
+            .disabled(viewModel.selectedBookIDs.isEmpty)
+        }
+        .autoSizesColumns(rowCount: viewModel.totalRowCount, isDone: $didAutoSizeColumns) {
+            pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: viewModel.rows.map(\.path))
+        }
+        // 開き直したら一覧と実在の判定を作り直し、閉じたら選択を捨てる(LibraryCleanupViewModel.setPresented。2026-10-04 の監査 TW-7)。
+        // 閉じたら削除の確認の相手も捨てる(赤いボタンで確認ごと窓を閉じた後に開き直すと、古い相手のまま確認が出直す恐れがあった。
+        // 2026-10-04 のレビューの R1-5。相手は View の @State で、窓を閉じても残る ―― auxiliaryWindowPresence のコメント)。
+        .auxiliaryWindowPresence { isPresented in
+            viewModel.setPresented(isPresented)
+            if !isPresented { pendingDeletion = nil }
+        }
+        .alert(item: $pendingDeletion) { deletion in
+            Alert(
+                title: Text(
+                    deletion.name == nil
+                        ? "Delete saved data for \(deletion.ids.count) books?"
+                        : "Delete saved data for “\(deletion.name ?? "")”?"
+                ),
+                // 説明は結果が予想と違う所だけ(ダイアログの作法 ―― docs/09。以前は消すものの一覧と「ファイル自体には触れません」
+                // 「この操作は取り消せません」の 3 文だった。2026-10-24 の実機確認)。
+                message: Text("The book file isn’t deleted. You can’t undo this action."),
+                primaryButton: .destructive(Text("Delete")) {
+                    viewModel.deleteAllData(forBookIDs: deletion.ids)
+                },
+                secondaryButton: .cancel()
+            )
         }
     }
 
@@ -246,11 +131,11 @@ private struct LibraryCleanupContentView: View {
             // 空のLocalizedStringKeyを文字列カタログへ登録させたくないためText(verbatim:)で
             // 書く ―― EPUB/CBZ/PDF出力ウインドウの同じ列と同じ書き方(ExportWindowContent参照)。
             // TableColumnの見出しはTextしか置けないため、「すべて選択」はこの列の頭ではなく
-            // ツールバーのトグルボタンにある(toolbarItems参照)。
+            // ツールバーのトグルボタンにある(SelectAllToggle)。
             TableColumn(Text(verbatim: "")) { row in
-                LibraryCleanupSelectionCell(row: row, viewModel: viewModel)
+                ListSelectionCell(name: row.fileName, isOn: $viewModel.selectedBookIDs[contains: row.bookID])
             }
-            .width(20)
+            .width(ListSelectionCell.width)
             .disabledCustomizationBehavior(.all)
 
             // ユーザー指摘: パスの末尾はファイル名そのものなので、ファイル名の列は重複していた。
@@ -268,7 +153,7 @@ private struct LibraryCleanupContentView: View {
                     FormatBadgeView(bookID: row.bookID)
                 }
             }
-            .width(min: Self.pathColumnMin, ideal: pathColumnWidth)
+            .width(min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
             .customizationID("path")
             .disabledCustomizationBehavior([.reorder, .visibility])
 
@@ -289,33 +174,14 @@ private struct LibraryCleanupContentView: View {
             .disabledCustomizationBehavior(.all)
 
             TableColumn(Text(verbatim: "")) { row in
-                Button("Delete", role: .destructive) {
-                    pendingDeletion = PendingDeletion(displayName: row.fileName, bookIDs: [row.bookID])
+                ListRowDeleteButton {
+                    pendingDeletion = PendingListDeletion(name: row.fileName, ids: [row.bookID])
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
-            .width(actionColumnWidth)
+            .width(ListRowDeleteButton.columnWidth(locale))
             .disabledCustomizationBehavior(.all)
         }
-        // 自動調整した幅(=.width(ideal:))が決まるのはTable生成より1描画ぶん後になる。
-        // Tableは一度決めた列幅をidealの変化では作り直さないため、済んだ時点で一度だけ
-        // 作り直す(ユーザーがドラッグした幅はcolumnCustomizationが外で保持している)。
         .id(didAutoSizeColumns)
-    }
-
-    /// パス列の幅を、実際に並ぶパスの長さから決める(ユーザー指摘: 他のウインドウは列の中の
-    /// 文字列を実測して幅を合わせているのに、このウインドウだけ決め打ちだった)。
-    /// 書き出しウインドウのファイル名列と同じ部品・同じ余白の足し方を使う。
-    private func autoSizeColumnsIfNeeded() {
-        guard !didAutoSizeColumns, !viewModel.rows.isEmpty else { return }
-        pathColumnWidth = ExportColumnWidthEstimator.idealWidth(
-            for: viewModel.rows.map(\.path),
-            minWidth: Self.pathColumnMin,
-            maxWidth: Self.pathColumnMax,
-            extraChrome: 44 // 形式バッジぶんの余白
-        )
-        didAutoSizeColumns = true
     }
 
     /// 実在列の幅。「見つかりました」「見つかりません」「確認中…」「不明」のうち最も長いものが
@@ -324,11 +190,11 @@ private struct LibraryCleanupContentView: View {
     private var existenceColumnWidth: CGFloat {
         ExportColumnWidthEstimator.idealWidth(
             for: [
-                String(localized: "Found", language: locale),
-                String(localized: "Missing", language: locale),
-                String(localized: "Checking…", language: locale),
-                String(localized: "Unknown", language: locale),
-                String(localized: "File", language: locale)
+                locale.text("Found"),
+                locale.text("Missing"),
+                locale.text("Checking…"),
+                locale.text("Unknown"),
+                locale.text("File")
             ],
             minWidth: 70,
             maxWidth: 200,
@@ -342,21 +208,10 @@ private struct LibraryCleanupContentView: View {
         max(
             ExportIndicatorIcon.totalWidth(iconCount: 4) + 8,
             ExportColumnWidthEstimator.idealWidth(
-                for: [String(localized: "Saved Data", language: locale)],
+                for: [locale.text("Saved Data")],
                 minWidth: 0, maxWidth: 200
             )
         )
-    }
-
-    /// 行の削除ボタンの列幅。小さいサイズのボタンの実寸を文言から見積もる
-    /// (メタデータの編集ウインドウの登録/削除ボタン列と同じ部品・同じ値の使い方)。
-    private var actionColumnWidth: CGFloat {
-        MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Delete", language: locale)],
-            minWidth: 40,
-            font: .systemFont(ofSize: NSFont.smallSystemFontSize),
-            chrome: MetadataButtonWidthEstimator.smallChrome
-        ) + 8
     }
 
     /// 元ファイルの実在。「見つからない」と「確認できない」を明確に描き分ける
@@ -407,35 +262,5 @@ private struct LibraryCleanupContentView: View {
             .font(.caption)
             .foregroundStyle(isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.secondary.opacity(0.25)))
             .help(help)
-    }
-}
-
-/// チェックボックス列のセル。双方向のBindingを作るためにViewModelを観測している必要があるため、
-/// TableColumnのクロージャに直接書かず小さなビューに分けてある
-/// (出力ウインドウのExportSelectionCellと同じ理由・同じ形)。
-private struct LibraryCleanupSelectionCell: View {
-    let row: LibraryCleanupViewModel.Row
-    @ObservedObject var viewModel: LibraryCleanupViewModel
-
-    var body: some View {
-        Toggle(
-            isOn: Binding(
-                get: { viewModel.selectedBookIDs.contains(row.bookID) },
-                set: { isOn in
-                    if isOn {
-                        viewModel.selectedBookIDs.insert(row.bookID)
-                    } else {
-                        viewModel.selectedBookIDs.remove(row.bookID)
-                    }
-                }
-            )
-        ) {
-            // 見た目としては隠すが、VoiceOverがどの行のチェックボックスなのかを読めるように
-            // ファイル名をラベルに入れておく(空にすると「チェックボックス」としか読まれない)。
-            // ここはString変数なので文字列カタログには登録されない。
-            Text(row.fileName)
-        }
-        .toggleStyle(.checkbox)
-        .labelsHidden()
     }
 }

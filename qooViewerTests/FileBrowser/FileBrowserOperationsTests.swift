@@ -30,6 +30,9 @@ struct FileBrowserOperationsTests {
         /// 「すぐに削除されます」の確認が出ている間に起こすこと(別のウインドウで本を開くなど)。
         var whileDeletionPromptIsUp: (() -> Void)?
 
+        /// ロックされた項目の確認が出ている間に起こすこと。
+        var whileLockedPromptIsUp: (() -> Void)?
+
         func confirmImmediateDeletion(of urls: [URL], reason: ImmediateDeletionReason) async -> Bool {
             deletionPrompts.append(urls)
             deletionReasons.append(reason)
@@ -39,6 +42,7 @@ struct FileBrowserOperationsTests {
 
         func confirmLockedItems(_ urls: [URL], totalCount: Int, action: LockedItemAction) async -> LockedItemsDecision {
             lockedPrompts.append((urls, totalCount, action))
+            whileLockedPromptIsUp?()
             return lockedAnswer
         }
 
@@ -138,7 +142,7 @@ struct FileBrowserOperationsTests {
             trash = try temporary.directory("PseudoTrash")
             try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
             let operations = state.operations
-            operations.fileOps = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in hasTrash }))
+            operations.fileOps = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in hasTrash }))
             operations.pasteboard = pasteboard
             operations.presenter = presenter
         }
@@ -645,6 +649,23 @@ struct FileBrowserOperationsTests {
         #expect(fixture.exists(file))
         #expect(fixture.names(in: fixture.other) == ["b.txt"])
         FileItems.setLocked(file, false)
+    }
+
+    @Test("移動する項目が全部ロックされていてスキップしても、一緒に落とした写す項目は運ぶ")
+    func droppingOnlyLockedMovesStillCopiesTheRest() async throws {
+        let fixture = try Fixture("fbops-drop-skiplocked")
+        let file = fixture.root.appendingPathComponent("a.txt")
+        let copied = fixture.sub.appendingPathComponent("b.txt")
+        try Data("b".utf8).write(to: copied)
+        FileItems.setLocked(file, true)
+        defer { FileItems.setLocked(file, false) }
+        fixture.presenter.lockedAnswer = .skipLocked
+        fixture.state.operations.drop(FileDropPlan(moves: [file], copies: [copied]), into: fixture.other)
+        await fixture.finish()
+        #expect(fixture.presenter.lockedPrompts.map(\.totalCount) == [2])
+        #expect(fixture.exists(file))
+        #expect(fixture.exists(copied))
+        #expect(fixture.names(in: fixture.other) == ["b.txt"])
     }
 
     @Test("名前の変更は Finder と同じ 3 つの確認を出す: ドットで始まる名前・拡張子の変更・同じ名前(断れば変えずに編集へ戻す)")
@@ -1168,13 +1189,13 @@ struct FileBrowserOperationsTests {
     func newFolderRequestsRename() async throws {
         let fixture = try Fixture("fbops-newfolder")
         await fixture.showRoot()
-        let untitled = String(localized: "untitled folder", language: AppLanguage.currentLocale)
+        let untitled = AppLanguage.currentLocale.text("untitled folder")
 
         fixture.state.operations.newFolder(in: fixture.root)
         await fixture.finish()
         let first = fixture.root.appendingPathComponent(untitled)
         #expect(fixture.exists(first))
-        #expect(fixture.state.renameRequest?.id == FileBrowserState.id(for: first))
+        #expect(fixture.state.requests.rename?.id == FileBrowserState.id(for: first))
         #expect(fixture.state.selection == [FileBrowserState.id(for: first)])
 
         fixture.state.operations.newFolder(in: fixture.root)
@@ -1242,7 +1263,7 @@ struct FileBrowserOperationsTests {
         // 言葉は OS の言語で変わる(CI の機械は英語)。窓口(下の 2 つ目)と同じく OS の言語で作り、名前は規則から求める
         // (言語ごとの名前の規則は FinderAliasNameTests)。
         let localization = FinderAliasName.finderLocalization()
-        let command = MakeAliasesCommand(items: [file, fixture.sub], localization: localization, fileOps: fixture.state.operations.fileOps)
+        let command = CreateItemsCommand.makeAliases([file, fixture.sub], localization: localization, fileOps: fixture.state.operations.fileOps)
         _ = try await fixture.state.commandStack.run(command)
         let fileAliasName = FinderAliasName.baseName(displayName: "a.txt", localization: localization)
         let fileAlias = fixture.root.appendingPathComponent(fileAliasName)
@@ -1277,7 +1298,7 @@ struct FileBrowserOperationsTests {
         await fixture.showRoot()
         let file = fixture.root.appendingPathComponent("a.txt")
         let gone = fixture.root.appendingPathComponent("gone.txt")
-        let command = MakeAliasesCommand(items: [gone, file], localization: "en", fileOps: fixture.state.operations.fileOps)
+        let command = CreateItemsCommand.makeAliases([gone, file], localization: "en", fileOps: fixture.state.operations.fileOps)
         let result = try await fixture.state.commandStack.run(command)
         guard case let .partial(succeeded, failures, _) = result else {
             Issue.record("一部だけ済んだことにならなかった: \(String(describing: result))")
@@ -1338,7 +1359,7 @@ struct FileBrowserOperationsTests {
         #expect(fixture.state.selection == Set(["F00001", "F00002.txt", "F00003.txt"].map {
             FileBrowserState.id(for: fixture.root.appendingPathComponent($0))
         }))
-        #expect(fixture.state.commandStack.undoTitle == String(format: String(localized: "Rename of %lld Items", language: AppLanguage.currentLocale), 3))
+        #expect(fixture.state.commandStack.undoTitle == AppLanguage.currentLocale.text("Rename of %lld Items", 3))
         #expect(fixture.state.bulkRenameSettings == Self.counterAnswer("F"))
 
         fixture.state.operations.undo()
@@ -1420,6 +1441,30 @@ struct FileBrowserOperationsTests {
         #expect(fixture.names(in: fixture.root) == ["F00002.txt", "a.txt", "sub"])
     }
 
+    @Test("一括リネームのロックの確認の間に、選んだ項目のどれかが開かれたら断る(名前が変わらない項目でも)")
+    func bulkRenameIsRefusedWhenAnyChosenItemOpensDuringTheLockPrompt() async throws {
+        let fixture = try Fixture("fbops-bulk-open")
+        let unchanged = fixture.root.appendingPathComponent("F00001.txt")
+        try Data("1".utf8).write(to: unchanged)
+        let locked = fixture.root.appendingPathComponent("z.txt")
+        try Data("z".utf8).write(to: locked)
+        await fixture.showRoot()
+        FileItems.setLocked(locked, true)
+        defer { FileItems.setLocked(locked, false) }
+        fixture.presenter.bulkRenameAnswer = Self.counterAnswer("F")
+        fixture.presenter.lockedAnswer = .proceed
+        fixture.presenter.whileLockedPromptIsUp = { [operations = fixture.state.operations] in
+            operations.openBookPaths = { [unchanged.path] }
+        }
+        // 番号は表示の並び(名前の順)で付く。`F00001.txt` は 1 番で今の名前のまま、`z.txt` だけが変わる。
+        fixture.state.operations.bulkRename([unchanged, locked].map(fixture.entry))
+        await fixture.finish()
+        #expect(fixture.presenter.lockedPrompts.map(\.urls) == [[locked]])
+        #expect(fixture.presenter.lockedPrompts.map(\.totalCount) == [1], "名前が変わらない項目は数えない")
+        #expect(fixture.names(in: fixture.root) == ["F00001.txt", "a.txt", "sub", "z.txt"])
+        #expect(fixture.presenter.problems.count == 1)
+    }
+
     @Test("同じ名前への変更は何もせず、積まない")
     func renameToSameNameDoesNothing() async throws {
         let fixture = try Fixture("fbops-rename-same")
@@ -1449,16 +1494,16 @@ struct FileBrowserOperationsTests {
         fixture.state.operations.copy([fixture.entry(file)])
         fixture.state.operations.paste(into: fixture.other)
         await fixture.finish()
-        let change = try #require(fixture.state.fileSystemChange)
+        let change = try #require(fixture.state.requests.treeReload)
         #expect(change.folderIDs.contains(FileBrowserState.id(for: fixture.other)))
         #expect(!change.isUnknownScope)
 
         // 取り消しはどのフォルダが変わったかを返さないので、全体を見直してもらう。
         fixture.state.operations.undo()
         await fixture.finish()
-        let undoChange = try #require(fixture.state.fileSystemChange)
+        let undoChange = try #require(fixture.state.requests.treeReload)
         #expect(undoChange.isUnknownScope)
-        #expect(undoChange.serial > change.serial)
+        #expect(undoChange != change)
     }
 
     // MARK: - 読み取り専用モード(段階 8.5)
@@ -1755,13 +1800,13 @@ struct FileBrowserOperationsTests {
     @Test("操作の名前を入れる題はかぎ括弧で囲まない(名前の側が「…」の展開 のように括弧を持つので、重なって「「…」の展開」になった)")
     func operationNameTitlesDoNotNestQuotes() {
         let ja = Locale(identifier: "ja")
-        let name = String(format: String(localized: "Extraction of “%@”", language: ja), "slip.zip")
+        let name = ja.text("Extraction of “%@”", "slip.zip")
         let titles: [String.LocalizationValue] = [
             "%@ couldn’t be completed.", "%@ was stopped, but some items couldn’t be put back.",
             "%@ could only be partly undone.", "%@ could only be partly redone.", "%@ couldn’t be undone.", "%@ couldn’t be redone.",
         ]
         for title in titles {
-            let text = String(format: String(localized: title, language: ja), name)
+            let text = ja.text(title, name)
             #expect(text.hasPrefix("「slip.zip」の展開"), "\(text)")
             #expect(!text.contains("「「"), "\(text)")
         }

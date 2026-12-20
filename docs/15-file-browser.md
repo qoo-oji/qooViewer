@@ -107,7 +107,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 - **本を開いてホームへ戻っても、一覧とツリーは離れたときの姿**(2026-09-27、利用者の報告と指示)。ホームの画面は本を開いている
   間は捨てられ、戻ると作り直される。右の一覧(リスト・アイコン)は捨てるときにスクロール位置を `FileBrowserState` に控え、同じ
   フォルダのまま作り直されたらそこから見せる(`saveScrollOrigin` / `HomeWheelScrollView.restoreScrollOrigin`。戻すときは残っている
-  「見せて」の依頼を済んだことにする)。控えにはその時点のスクロールの依頼の通し番号と選択の版も入れ、**控えた後にもう一方の表示で
+  「見せて」の依頼を済んだことにする)。控えにはその時点のスクロールの依頼の印と選択の版も入れ、**控えた後にもう一方の表示で
   依頼が出ていれば控えを使わずに依頼を拾い、選択だけが変わっていれば選んだ項目を見せる**(`takeSavedScrollRestoration`。2026-10-04 の
   監査 FBU-8 ―― 表示形式を切り替えて選択を動かしてから戻すと、古い位置へ戻って選んだ項目が見えなかった)。左のツリーは開いている行(根 + パス)と位置を控え、上から 1 段ずつ開き直してから位置を戻す
   (`FileBrowserTreeView` の型コメント「作り直しても開き具合と位置は残す」)。どちらもウインドウごとで、アプリを終えれば消える。
@@ -136,7 +136,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 
 ## 「移動」メニュー(2026-09-13、ユーザー要望)
 
-ファイルブラウザが出ている間(`MenuCheckmarkState.fileBrowserNavigation` が nil でない間)、「移動」メニューの中身が
+ファイルブラウザが出ている間(`MenuCheckmarkState.fileBrowser.navigation` が nil でない間)、「移動」メニューの中身が
 `FileBrowserGoMenuItems` に入れ替わる。**この機の Finder の「移動」メニューを AX で読んだ並びとキー**:
 戻る ⌘[ / 進む ⌘] / 内包しているフォルダ ⌘↑ / 起動ディスクを選択 ⇧⌘↑ ― 書類 ⇧⌘O / デスクトップ ⇧⌘D / ダウンロード ⌥⌘L /
 ホームフォルダ ⇧⌘H(⌥ でライブラリ)/ コンピュータ ⇧⌘C / アプリケーション ⇧⌘A / ユーティリティ ⇧⌘U ― フォルダへ移動… ⇧⌘G。
@@ -393,13 +393,15 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
   (`startupLocation`。パスは必ず `/` で始まる)。設定のキー(`qooViewer.pref.fileBrowser.showsRecents`)は読まなくなっただけで、消さない。
   場所は `FileBrowserLocation`(コンピュータ・フォルダ)で持つ。
 - 表示中のフォルダは `FolderChangeWatcher`(FSEvents)で見張り、**見えている間だけ**。アプリのアクティブ化とボリュームの着脱でも読み直す。
-  読み直すのは**フォルダ自身か直下の項目が変わったときだけ**(`FileBrowserState.changedPaths(_:touchFolderSpelledAs:)`。FSEvents はリンクを
+  読み直すのは**フォルダ自身か直下の項目が変わったときだけ**(`FileBrowserState.eventsRequireReload(_:ofFolderSpelledAs:)`。FSEvents はリンクを
   解いたパスで知らせるので `/private/var` の書き方も持つ)。FSEvents は階層全体のイベントを返すので、以前はホームフォルダを表示している間
   `~/Library` の下の書き込みで 0.3 秒ごとに読み直し、前の列挙を取り消すため、列挙の遅いフォルダの配下で書き込みが続くと一覧が出なかった
   (2026-09-14 の監査)。読み込み中に届いた変更は取り消さずに、読み終えてから 1 回だけ読み直す。ネットワーク上のフォルダは見張らない
   (FSEvents が飛ばず、応答しない共有では生成が 30 秒塞ぐ。ツリーも同じ)。見張る場所を入れ替えるときの `sinceWhen` は、止めた時点の
   システム全体のイベント ID(以前は古いストリームが最後に受けた ID で、`FullHistory` のため移った先の古い履歴が再生された)。
 - 種類(「種類」列)は拡張子ごとに 1 回 LaunchServices へ問い合わせる。**文字列は OS の言語**(アプリの表示言語には従わない。LaunchServices の説明文を他の言語で引く手段が無い)。
+  引き方は 1 つ(`FileBrowserListing.typeDescription`。記号リンク・エイリアスは実体と別に引く)で、サイドパネルのフォルダ一覧も同じものを使う
+  (2026-12-18 まではサイドパネルだけ自分の写しで、リンクと実体が同じ拡張子だと先に出た方の種類が両方に付いた)。
 
 ## アプリ自身の変更の知らせ(`FileSystemChange`、2026-09-19)
 
@@ -437,7 +439,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
 メニューの「エイリアスを作成」の下(空きスペースには出さない。ツリーの行は 2026-10-04 から ―― 右ペインへ出してから)、メニューバーはファイルメニューの ⌘Y(Finder と同じ)。題は
 「クイックルック」だけ(macOS 27 の Finder の右クリック・ファイルメニューと同じ。名前入りの「「名前」をクイックルック」は以前の macOS の
 Finder で、最初はそれを手本にしていたが、2026-10-01 に実物を見て改めた)。パネルの受け手は一覧の NSView なので、項目は
-`FileBrowserState.requestQuickLook` で頼むだけで、一覧の Coordinator が `update` で拾って出す(Tab の `focusRequest` と同じ形。作った時点の
+`FileBrowserState.requestQuickLook` で頼むだけで、一覧の Coordinator が `update` で拾って出す(Tab の `requests.focus` と同じ形。作った時点の
 頼みは済んだことにする)。パネルは選択を見せるので、**選択の外の項目を右クリックしたときはその項目を選んでから**頼む
 (`FileBrowserActions.quickLook`。ダブルクリックと同じ考え)。右クリックは後ろのウインドウ・前面でないアプリでも開き、⌘Y はツリーに焦点が
 あっても届くので、`FileBrowserQuickLook.show(toggles:)` はアプリを前に出し、その一覧のウインドウをキーにして一覧を焦点にしてから出す。
@@ -485,7 +487,7 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
 ## 移動の規則
 
 - ダブルクリック / Return(リストは ⌘↓ も)= フォルダなら中へ移動、本と画像は qooViewer で開く
-  (`AppState.open(urls:)`。複数選択は `BookOpenRequest` の規則。画像 1 つは下の「画像ファイルを開くとき」)、それ以外は既定のアプリ。
+  (`BookOpening.open(urls:)`。複数選択は `BookOpenRequest` の規則。画像 1 つは下の「画像ファイルを開くとき」)、それ以外は既定のアプリ。
   記号リンク・エイリアスは**先の項目を開いたのと同じ**(`FileBrowserActions.openLink` → `openResolved`: 先がフォルダなら中へ ―― 画像フォルダの
   開き方の設定に従う、本なら qooViewer、アプリなら起動。→「記号リンクとエイリアスの先」)。
   メニューバーの「開く」をクリックしたときは右クリックの「開く」と同じ(下)。⌘↓ はダブルクリックと同じ。
@@ -510,13 +512,13 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
     メニューバーの「開く」も ⌥ で「本として開く」(⌥⌘↓。`.modifierKeyAlternate`。インスペクタの欄の ⌥⌘↓ は欄のボタンが先に受け、届いても
     一覧に焦点が無ければ何もしない ―― `HomeMenuKeyRouting`)。
   - 「本として〜」は**ボリュームそのもの・マウントポイントでは淡色**(`canOpenAsBook`)。それ以外のフォルダでは前もって調べず、
-    **ウインドウへ落としたのと同じ決まり**で開く: この窓なら `AppState.open(urls:)`(下調べ・待ちの札・本が無ければ知らせる)、新しいタブ・
+    **ウインドウへ落としたのと同じ決まり**で開く: この窓なら `BookOpening.open(urls:)`(下調べ・待ちの札・本が無ければ知らせる)、新しいタブ・
     ウインドウなら「新規ウインドウで開く…」と同じ下調べ(`ExternalOpenPreparation.prepareForNewWindow`)を待ちの札を出して待ち、本が無ければ
     窓を作らずにこの窓に知らせる。直下に画像がある・章ごとに分けたフォルダはそれ全体で 1 冊、棚は先頭の本。
 - **画像ファイルを開くとき**(環境設定「ファイルブラウザ ▸ 画像ファイルを開くとき ▸ 開くもの」、`fileBrowserImageFileOpenAction`、
   **既定「フォルダ全体を本として」**。2026-10-24、ユーザー決定): 画像を 1 つだけ開いたとき(ダブルクリック・Return・⌘↓・右クリックの
   「開く」「新規タブ/ウインドウで開く」・メニューバーの「開く」・リンクの先が画像)、その画像が入っているフォルダを、その画像のページから
-  本として開く(メニューの「このフォルダの画像をすべて開く」と同じ本。`FileBrowserImageFileOpening`、`AppState.open(folder:landingOn:)`)。
+  本として開く(メニューの「このフォルダの画像をすべて開く」と同じ本。`FileBrowserImageFileOpening`、`BookOpening.open(folder:landingOn:)`)。
   - 既定をこちらにしたのは、右クリックの「開く」がフォルダを常に中へ移すようになって、既定の設定では画像フォルダを本として開く手段が ⌥ の裏に
     隠れたため(フォルダに入って画像を開けば本として読める)。「その画像だけ」を選べば従来どおり 1 枚だけの本(何も記録しない)。
   - 複数の画像を選んで開いたときは設定に関係なく、それらだけを 1 冊にまとめる(`BookOpenRequest(openingCandidates:)`)。
@@ -526,7 +528,7 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
     そのフォルダを読む許可が `FolderAccessStore` に無い(開いても 1 枚も見つからない。許可のパネルは出さない)。どれもファイルに触らずに決める。
   - フォルダの本は直下の画像だけでなく、サブフォルダの画像とフォルダの中の書庫・PDF・EPUB のページも含む(フォルダそのものを開いたときと同じ)。
     書庫が並んだ棚の中の画像では大きな本になるが、そのまま開く(ユーザー決定。読み込みは中止できる)。
-  - 着地のページは `BookOpenRequest.initialPagePath` に載せる(新しいタブ・ウインドウへも `WindowGroup` の値として運ぶ)。`AppState.open(request:)`
+  - 着地のページは `BookOpenRequest.initialPagePath` に載せる(新しいタブ・ウインドウへも `WindowGroup` の値として運ぶ)。`BookOpening.open(request:)`
     が読み込みを始めるところで `pendingInitialPage` に積み(別のウインドウを前へ出して終えたときは積まない)、開けた本の控え
     (`lastOpenedBook` ―― 「直前の本へ戻る」・ウインドウの値)からは外す(戻るたびにこのページへ戻らないように)。同じフォルダの本を
     別のウインドウで開いていれば、そちらを前に出す(ページはそのまま。同じ本を二重に開かない決まり)。
@@ -535,8 +537,8 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
 - **戻る・進むは、その場所を離れたときの一覧のスクロール位置へ戻す**(2026-11-29、利用者の要望: 多数のサブフォルダがあるフォルダで
   スクロールしてサブフォルダへ入り、戻ると、元いたフォルダが一覧の一番下に来ていた)。場所を離れるとき(移動・上へ・戻る・進む・reveal)に
   いま出ている一覧(`FileBrowserState.listScrollReporter`、リスト・アイコンの Coordinator が弱参照で答える)へ位置を聞き、履歴の 1 件
-  (`HistoryEntry`)に添える。着いた一覧を読み終えた時点で `scrollRestoreRequest` を出し、一覧は位置を戻して(`restoreScrollOrigin(_:then:)`)
-  から、選んだフォルダがそこで見えていなければ縦の中央へ寄せる(`ScrollPlacement.centeredIfHidden`)。上へも、戻るの直前が上の場所なら
+  (`HistoryEntry`)に添える。着いた一覧を読み終えた時点で `requests.scrollRestore` を出し、一覧は位置を戻して(`restoreScrollOrigin(_:then:)`)
+  から、選んだフォルダがそこで見えていなければ縦の中央へ寄せる(`FileBrowserRequests.ScrollPlacement.centeredIfHidden`)。上へも、戻るの直前が上の場所なら
   同じ位置へ戻す。位置を添えないのは、一覧が今の場所を描いていない・絞り込み中(戻ると絞り込みは解ける)・一覧が出ていないとき。
   着いたときに**位置を測ったときと表示形式・並べ替え・隠しファイルの表示・アイコンの大きさ(アイコン表示)・一覧の幅(アイコン表示)の
   どれかが違えば位置は使わない**(同じ座標が別の項目を指す。`ListArrangement`、レビュー 2026-11-29)―― そのときは選んだフォルダを
@@ -669,7 +671,7 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
   ダイアログが出るため)。**ネットワーク越しの場所はマウント表で除外**(子の数だけ往復しない)。
 - 調べていない・調べられない行(ボリューム・ホームフォルダ・よく使う項目の根、除外した場所、読めない場所)は `nil` で、三角を出す
   (誤って消すと行き止まり、誤って出しても開いたら空、の非対称)。
-- 自分の操作のあと(`fileSystemChange`)は、開いている行を読み直し、閉じている行の三角を調べ直す。**取り消し・やり直しは
+- 自分の操作のあと(`requests.treeReload`)は、開いている行を読み直し、閉じている行の三角を調べ直す。**取り消し・やり直しは
   どのフォルダが変わったか分からない**ので `isUnknownScope` で全体を見直す(以前は何も知らせず、取り消しで戻ったフォルダがツリーに
   出てこなかった)。閉じている行の調べ直しは**まとめて 1 本の `FileSystem` で順に**行う(1 行ずつ投げると、取り消しのたびに閉じた行の数だけ
   スレッドが同時に立った。2026-09-14 の監査)。
@@ -744,7 +746,7 @@ ON なら右ペインで移動するたびに、現在のフォルダを含む�
 `isFileBrowserPaneSwitchKey`)で、焦点のあるペインからもう一方へ移す。
 
 - 仕組み: 一覧の `keyDown` が `FileBrowserState.requestFocus(_:)` を呼び(ツリー = `FileBrowserOutlineView.onTabKey`、リスト =
-  `FileBrowserTableView.onTabKey`、アイコン = `FileBrowserCollectionViewHandling.focusTree`)、`focusRequest`(通し番号付き)の変化を
+  `FileBrowserTableView.onTabKey`、アイコン = `FileBrowserCollectionViewHandling.focusTree`)、`requests.focus`(頼むたびに別の値)の変化を
   相手の一覧が `update` で拾って `makeFirstResponder` する(SwiftUI の更新の外で)。作った時点の頼みは済んだことにする
   (表示の切り替えでリストとアイコン表示が入れ替わっても、古い Tab が効かない)。
 - **右ペインへ**: 何も選ばれていなければ先頭の項目を選ぶ(焦点が移ったことが見えるように。選ばれていれば触らない)。
@@ -1127,12 +1129,12 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 - **フォルダは淡色にせず、選んだときに調べる**(一覧の読み込みで子フォルダの中を見ない方針。右クリックの「開く」と同じ)。
   メタデータ・書き出しは `ShelfFolderResolver` が画像フォルダ(`.book`)と答えたときだけ進み、そうでなければ「「…」は本ではありません。」を出す。
   コレクションも、本が 1 冊も無ければ同じ報告。
-- 中身が場面で変わるサブメニュー(このアプリケーションで開く・コレクションに登録・本の書き出し)は `FileBrowserMenuNode` の木にして、
-  AppKit(`FileBrowserMenuBuilder`)と SwiftUI(`FileBrowserMenuNodeItems`)が同じものを描く。閉包は `FileBrowserActions` を weak で持つ。
-  AppKit の項目は閉包を `MenuNodeBox`(target。項目の `representedObject` で生かす)に入れる。**その action を `perform(_:)` と名付けない** ――
+- 中身が場面で変わるサブメニュー(このアプリケーションで開く・コレクションに登録・本の書き出し)は `MenuNode` の木にして、
+  AppKit(`FileBrowserMenuBuilder`)と SwiftUI(`MenuNodeItems`)が同じものを描く。閉包は `FileBrowserActions` を weak で持つ。
+  AppKit の項目は閉包を `MenuNodeBox`(`Views/MenuNode.swift`。target。項目の `representedObject` で生かす)に入れる。**その action を `perform(_:)` と名付けない** ――
   NSObject の `performSelector:` と名前がぶつかって `#selector` がそちらを指し、押しても何も起きなかった(実機で発見。テストはメニューを通らず通っていた。
   いまは `FileBrowserIntegrationTests` がメニューを組んで action が NSObject のメソッドでないことを確かめる)。
-- **`FileBrowserMenuNode.item` の画像(このアプリケーションで開くのアプリアイコン)は表示を指定してある**(2026-09-18)。macOS 27 SDK で
+- **`MenuNode.item` の画像(このアプリケーションで開くのアプリアイコン)は表示を指定してある**(2026-09-18)。macOS 27 SDK で
   リンクすると、AppKit・SwiftUI どちらのメニューでも項目の画像は既定で隠れ、普通の画像(アプリアイコン)まで消えていた(実機で確認)。
   Finder は 27 でもアイコンを出すので、AppKit は `NSMenuItem.showsImageOnMacOS27()`(`preferredImageVisibility = .visible`。
   26 SDK には無い API なので `#if compiler(>=6.4)` で包む)、SwiftUI は `.labelStyle(.titleAndIcon)` で揃えた。SF Symbols の項目は OS の既定に任せる。
@@ -1241,7 +1243,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
     (`TransferUndo.canRetryTrashing`)。何度試しても送れないのに履歴の一番上に居座り、下の操作へ ⌘Z が届かなかった。完全削除の代わりにはしない。
     新規フォルダの取り消しは、読めないフォルダを空とみなさない。
   - 取り消しの題・新規フォルダ・「移動」メニューの中身(ファイルブラウザ用 ↔ 通常で項目の数が変わる)は、`ContentView` が
-    `FileBrowserMenuSnapshot` にまとめて `AppState.setFileBrowserMenu` へ渡し、**`MenuBarMenuGate` で保留してから** `MenuCheckmarkState` へ出す
+    `FileBrowserMenuSnapshot` にまとめて `AppState.updateMenu` へ渡し、**`MenuBarMenuGate` で保留してから** `MenuCheckmarkState` へ出す
     (以前は直に詰めていたので、メニューを開いている間に操作が終わる・モードが変わると、macOS 26 のメニューの再構築のクラッシュ条件に当たりえた)。
 - 衝突の確認は「両方を残す(既定のボタン)/ 置き換える / スキップ / 中止」(+「すべてに適用」)。Finder の既定は「置き換える」だが、
   Return 1 回で既存の項目がゴミ箱へ行かないよう「両方を残す」を既定のままにした。宛先にゴミ箱が無ければ「置き換えると元の項目はすぐに
@@ -1339,7 +1341,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   Finder の動作は検索しても情報が割れていて、突き合わせていない。
 - ゴミ箱: `TrashAvailability` で見て、無い場所が混ざれば「すぐに削除されます」の確認(既定のボタンはキャンセル)→ 完全削除(積まない)。
 - 新規フォルダ: ファイルメニュー(⇧⌘N。Finder と同じ。「新規シークレットウインドウ」は ⌥⌘N へ移した)・右クリック。
-  「名称未設定フォルダ」(ぶつかれば 2 から数えて最初に空いた番号。この機の Finder と 6 通りで突き合わせて同じ、2026-09-14)で作り、表示中のフォルダなら選んで名前の編集を始める(`renameRequest`)。
+  「名称未設定フォルダ」(ぶつかれば 2 から数えて最初に空いた番号。この機の Finder と 6 通りで突き合わせて同じ、2026-09-14)で作り、表示中のフォルダなら選んで名前の編集を始める(`requests.rename`)。
 - 名前の変更(リスト): 名前の欄は `FileBrowserNameField`。**選ばれた 1 行の名前の文字をもう一度クリックしてダブルクリックの間隔だけ待つ**
   (アイコン表示と同じ仕組み。下の「名前の編集を始める・続ける決まり」)、または右クリックの「名前を変更」で始まり、
   編集中は表示名ではなく実際の名前を出して拡張子の前までを選ぶ。Esc で取りやめ。**編集中は一覧の読み直しを待たせる**(消えるため)。
@@ -1353,7 +1355,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   以前は「アイコンより下」全部で、名前の横の余白でも始まった)、新規フォルダの直後、右クリックの「名前を変更」。Return で確定、Esc で取りやめ、
   ほかをクリックして焦点が外れても・表示形式を切り替えても・編集中のセルが画面から外れて使い回されても確定。**編集中は一覧の取り込みを待たせる**(リストと同じ)。
   名前の変更が済んだあとに変えた項目を選び直すのは、**その項目がまだ選ばれているときだけ**(余白をクリックして確定したら選択は外れたまま)。
-- 名前の編集の依頼(`renameRequest`)は、一覧が編集を始めたら `finishRenameRequest` で下ろし、フォルダを移ったら捨てる。
+- 名前の編集の依頼(`requests.rename`)は、一覧が編集を始めたら `finishRenameRequest` で下ろし、フォルダを移ったら捨てる。
   残しておくと、表示形式を切り替えて作り直された一覧が古い依頼を拾い直して、頼んでいない編集を始める。**読み終えた一覧に相手が無ければ捨て、
   絞り込みで隠れているなら絞り込みを解く**(`settleRenameRequest`。2026-09-19 ―― 絞り込み中に新規フォルダを作ると依頼が残り、後で絞り込みを
   解いた時点で編集が始まった)。ペースト・展開などで置いた項目が絞り込みで 1 つも見えないときも絞り込みを解く(reveal と同じ)。
@@ -1385,7 +1387,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   - リストの再クリックでの編集は `NSTableView` の標準に任せていた。編集を始めるのは AppKit の内側の遅延実行(`-[NSTableRowData _delayMakeFirstResponder:]`、
     実機のスタックで確認)で、アプリの状態を見ない。押し直しがダブルクリック扱いになるとこの予約は取り消されず、操作の途中で編集が始まった
     (使い捨てボリュームに合成イベントで再現。報告の操作そのものは 9 通り試して再現できていない)。→ **名前の欄はふだん編集できない欄**にし
-    (`editingName` を入れるのは `beginEditingName` だけ。AppKit の予約が走っても焦点を受けない)、クリックの判定は `FileBrowserTableView.mouseDown`、
+    (編集できる欄にするのは `startNameEditing` だけ。AppKit の予約が走っても焦点を受けない)、クリックの判定は `FileBrowserTableView.mouseDown`、
     待つのは `FileBrowserNameClickRename`。予約は**アプリのどこかでの押し下げ・キー**(イベントモニタ)・ドラッグの開始・編集の開始で取りやめ、
     待ち終わってもボタンが押されたまま・ウインドウがキーでない・その 1 件だけを選んでいないなら始めない。以前のアイコン表示は一覧の中の押し下げだけを
     数えていたので、ツリーで押した操作を見落としえた。`FileBrowserTableView.hitTest` は編集中でない名前の欄を当たり先にしない(判定を単純にした)。
@@ -1420,7 +1422,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 - 報告の題に操作の名前(`displayName`。「「x」の移動」「3 項目のコピー」)を入れるときは、題の側でかぎ括弧を付けない(名前が自分で括弧を持つので重なる。2026-09-14)。
   空き容量が足りないときに見せる「必要な量」は、比べた値と同じ「書く量 + 余裕」。
 - 取り消す/やり直す: 編集メニュー(`CommandGroup(replacing: .undoRedo)`)。題はフォーカス中のウインドウの
-  `MenuCheckmarkState.fileBrowserUndoTitle`(ファイルブラウザが出ているときだけ)。テキストを編集中ならその欄の `undo:` へ流す。
+  `MenuCheckmarkState.fileBrowser.undoTitle`(ファイルブラウザが出ているときだけ)。テキストを編集中ならその欄の `undo:` へ流す。
   その画面で積んだ保存データの削除(帯・履歴の吹き出し・メニュー)が新しければ、そちらを先に出す(`DataUndoMenuRoute`。
   2026-10-04 の監査 M-2 ―― [09](09-ui-and-windows.md)「その他の小さな約束」の振り分け)。
 - 進捗の帯(`FileBrowserProgressBar`): パスバーの上。400ms 以内に終わる操作では出さない。「N 件中 M 件目 — バイト — 残り約」+ 中止。
@@ -1436,7 +1438,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   `DelayedProgressIndicator`(0.3 秒後、不透明な地の上)を出す(以前は「空のフォルダ」と見分けがつかなかった)。ツリーで三角を開いたときは、
   子を読み終えるまで行のアイコンを回転表示に替える(`FileBrowserCellView.setBusy`・`Node.showsBusy`。0.3 秒後)。
 - 操作のあと: 表示中のフォルダを読み直して運んだものを選ぶ(ネットワークでは FSEvents が飛ばない)。ツリーは
-  `fileSystemChange` を受けて、**開いていて子を読み終えている行だけ**読み直す(同じパスの行は同じ Node を使い回し、孫の開閉を保つ)。
+  `requests.treeReload` を受けて、**開いていて子を読み終えている行だけ**読み直す(同じパスの行は同じ Node を使い回し、孫の開閉を保つ)。
 
 ## 操作の問い合わせ(2026-10-24、ユーザー要望「Finder 準拠に」)
 
@@ -1515,7 +1517,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 - 名前の編集: リスト・アイコン表示とも `FileBrowserNameEditing.canBegin` で断る(2026-09-19 まではリストが
   `FileBrowserTableView.validateProposedFirstResponder` で名前の欄に焦点を渡さなかった)。アイコン表示も 2026-09-15 から AppKit
   (`NSCollectionView`)で、右クリックのメニューは開くたびに組み直す(SwiftUI だった頃は `isReadOnly` を値で受け取らないと淡色が古いまま残った)。
-  **編集中に読み取り専用を ON にした(機能を OFF にした)ら、その場で打った名前を捨てて編集を終える**(`FileBrowserState.nameEditingCancelSerial`。
+  **編集中に読み取り専用を ON にした(機能を OFF にした)ら、その場で打った名前を捨てて編集を終える**(`FileBrowserState.requests.nameEditingCancelSerial`。
   2026-09-23、利用者の決定。以前は欄が残り、Return で確定すると入口が黙って断って元の名前に戻った)。
 - ドロップ: `FileBrowserDropDecision.make(allowsFileChanges:)` が運ぶ判定を `.refuse` にする(受け口としては断る ―― 型コメントの
   「ウインドウ全体のドロップ先との関係」)。他のアプリからの「ビューアで開く」はそのまま。
@@ -1528,7 +1530,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 
 - **SwiftUI の `.contextMenu` の中の `Menu` には `.disabled` が効かない**(macOS 26.6、最小の再現アプリで実測。`Menu` / `Group` / `Section` への
   `.disabled`、`\.isEnabled`、`menuStyle`、`primaryAction` のどれでも親項目は押せる見た目のまま、中の項目だけ淡色)。アイコン表示の右クリックで
-  「圧縮」「展開」が押せるように見えた。淡色のサブメニューは押せない `Button` で描く(`FileBrowserDisabledSubmenu`。矢印は出ないが項目の数は同じ)。
+  「圧縮」「展開」が押せるように見えた。淡色のサブメニューは押せない `Button` で描く(`DisabledSubmenu`。矢印は出ないが項目の数は同じ)。
   AppKit のメニュー(リスト・ツリー)は `autoenablesItems = false` + `isEnabled` で正しく淡色になる。
 - **名前の欄が当たり先になる状態**: アイコン表示の右クリックでサブメニューを開いて Esc で閉じたあと、リストの `hitTest` が
   `validateProposedFirstResponder` を尋ねずに名前の欄を返すようになった(ログで実測。ウインドウはキーのまま)。右クリックが表に届かずメニューが開かない、
@@ -1580,7 +1582,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
   (コピー中のフォルダの名前を変えると Finder のコピーそのものが失敗する。検討メモ §9.2)。
 - **変えない場面**: 読み取り専用モードの間 / 対象が使えない(よく使う項目の外・ボリュームの未接続や別のディスク・ネットワーク・権限なし・見つからない)/
   今ある項目に掛けることをまだ確認していない対象(中身を変えた・ON にした・足した対象。変わる項目が無ければ黙って確認済みにする)/
-  書き込みが終わっていない(Finder のコピー中の印 `brok`/`MACS`、ファイルは 2 回の観測、フォルダは配下全部の 2 回の観測)/ ビューアで開いている本とそれを含むフォルダ /
+  書き込みが終わっていない(Finder のコピー中の印 `brok`/`MACS`、ファイルは 2 回の観測、フォルダは配下全部の 2 回の観測)/ ビューアで開いている本とそれを含むフォルダ、開いている本の中の項目(場所の重なりは `FileItems.overlaps` 1 つ。2026-12-18 までは中の項目を見ていなかった) /
   もう一度かけると変わる・使えない名前になる(実行ログに 1 回だけ残す)/ 実行ログから元に戻した項目(`AutoRenameStore.excludedPaths`)。
 - 衝突は一括リネームと同じ `name 2` で避け、避けた名前にもう一度規則をかけて変わらないことを確かめる。名前の比べ方は
   `FileNameValidation.foldedForComparison`(NFC + Unicode の大文字小文字の畳み込み。2026-10-25 までは `lowercased()` で、大文字小文字を
@@ -1630,7 +1632,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
 ## 圧縮・展開(段階 6、2026-09-14)
 
 右クリックの「圧縮」「展開」のサブメニュー。コードは `Services/Archives/{ZipCompressor, ArchiveExtractor, ArchiveExtractionPlan}.swift`(書庫の共通部品)と
-`Services/FileItems/FileItems+Archives.swift`、コマンドは `CompressFilesCommand` / `ExtractArchivesCommand`(FileCommands.swift)、窓口は
+`Services/FileItems/FileItems+Archives.swift`、コマンドは `CreateItemsCommand`(FileCommands.swift。コピー・エイリアスと共通)、窓口は
 `FileBrowserOperations.compress` / `extract`。
 
 | 項目 | すること |
@@ -1684,7 +1686,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
 
 右クリック(一覧のファイル・フォルダ、2026-10-04 からツリーの行も。空きスペースには出さない)とファイルメニューの ⌃⌘A。選んだ項目のそれぞれの**隣に**
 Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じく名前の編集は始めない)。取り消しは作ったエイリアスをゴミ箱へ
-(`MakeAliasesCommand`。圧縮の取り消しと同じく、作ったそのものでなくなった項目には触らない)。淡色の条件は `canMakeAlias`: 圧縮と同じく
+(`CreateItemsCommand`。圧縮の取り消しと同じく、作ったそのものでなくなった項目には触らない)。淡色の条件は `canMakeAlias`: 圧縮と同じく
 同じフォルダの項目だけ・ボリュームそのものは除く・読み取り専用モードと読めていない表示中のフォルダでは淡色。**元の項目は変えないので、
 ビューアで開いている本でも作れる。**
 
@@ -1768,7 +1770,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
 - **頼み直すのは出どころが変わったセルだけ**(2026-09-25 の監査)。提供役の `revision` は「どれかの表紙が変わった」という全体の合図なので、
   それだけで見えている全セル(全ウインドウ)が頼み直し・CGImage を作り直し・描き直していた(表紙の抽出中は 1 冊ごと)。今はセルが
   `sourceKey(for:kind:)`(どこから持ってくるか ―― 表紙の JPEG・指定した画像・ページ・ディスクキャッシュの鍵 ―― と、メモリを捨てた世代)を
-  鍵に持ち、`revision` が進んだときは見えているセルの鍵だけ比べる(`FileBrowserIconView.refreshVisibleThumbnails`)。スマートライブラリの
+  鍵に持ち、`revision` が進んだときは見えているセルの鍵だけ比べる(`FileBrowserIconView` の `syncWithState(refreshingThumbnails:)`)。スマートライブラリの
   表紙のセルも同じ鍵を使う。ファイルブラウザとスマートライブラリの両方を OFF にすると、提供役のメモリ(最大 96MB)を手放す。
 
 ### アプリケーションのアイコン(2026-09-14、ユーザー要望)
@@ -1803,7 +1805,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
   ただしリンク自身の更新日時は先が変わっても動かないので、**セルは一覧を読み直すたびにリンクの絵を頼み直す**(`contentKey` に
   一覧の `revision`。変わっていなければ提供役がメモリの絵を返すだけ。レビュー 2026-09-29)。セルのメモリの近道(`cachedThumbnail`)は
   リンクでは「描くだけ」で、頼みは続ける(2026-10-04 の監査 FBU-3 ―― 近道で return して解き直しに届かず、消えた・入れ替わった先の
-  絵が残った)。`purgeMemory` / `releaseMemory` で忘れる。
+  絵が残った)。`releaseMemory` で忘れる。
 - 先がさらにエイリアスのファイルなら追う(`aliasTarget` が `maxAliasHops` = 8 段まで。輪は諦める)。記号リンクの鎖は `followSymbolicLinks`。
 - **矢印のバッジはセルが重ねる**(`FileBrowserIconCellView`。絵に焼き込むと先と共有できない)。絵の描き方は `thumbnailKind` = 先の種類
   (`aliasTargetKind`): 本・画像ならページの影、画像フォルダなら**フォルダのアイコン**の上(リンク自身の種類のアイコンは白紙なので使わない)、
@@ -1862,7 +1864,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
   解けていない(断られた・まだ)リンクは自分自身として扱われる。
 - **開く**(`FileBrowserActions.openLink`): **控えは使わず**、いつも場所を選ばずに `openingTargetInfo` で解いてから(解いた先は控えにも
   入れる。監査 FBU-2)。先がフォルダなら `openFolder`(画像フォルダの開き方の設定・右クリックの反対の動作もそのまま)、本なら
-  `AppState.open`、それ以外(アプリを含む)は `NSWorkspace.open`。先が無い・stat できないときはリンク自身を `NSWorkspace.open` へ
+  `BookOpening.open`、それ以外(アプリを含む)は `NSWorkspace.open`。先が無い・stat できないときはリンク自身を `NSWorkspace.open` へ
   渡す(先が本当に無ければ LaunchServices が Finder と同じ「元の項目が見つかりません」を出す。2026-09-29 のレビューまでは鳴らすだけ
   だった)。複数の「開く」はリンクを含むと淡色(フォルダと同じ)。
 - **先で見る判定**: 新規タブ/ウインドウ(`canOpenInNewWindow` / `open(_:in:)`)、コレクション・メタデータ・書き出し・スマート

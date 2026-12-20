@@ -53,20 +53,22 @@ struct WelcomeGridColumns: Equatable {
     }
 }
 
-/// 検索に一致するものが無いときの案内(一覧・コレクションの中で共通)。
-/// すりガラス面に直接置く文字なので輪郭を掛ける(CLAUDE.mdの表)。
-struct WelcomeNoMatchesMessage: View {
+/// 一覧の代わりに出す案内(空・読めない・検索に一致するものが無い)。すりガラス面に直に置く文字なので輪郭を掛ける(CLAUDE.mdの表)。
+struct WelcomeMessage: View {
+    var systemImage = "magnifyingglass"
     let textKey: LocalizedStringKey
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
+            Image(systemName: systemImage)
                 .font(.system(size: 40))
                 .foregroundStyle(.secondary)
             Text(textKey)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .panelOutlinedContent()
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -20,18 +20,19 @@ struct EpubPageEntry {
     /// このページに対応するspine項目自体(manifest item)が指すパス。通常は画像を包む
     /// XHTMLラッパーのパスで、entryPathとは異なる(media-typeが画像そのものの場合はentryPathと
     /// 同じ値になる)。目次(nav.xhtml)のリンク先とページを対応付けるために使う
-    /// (7.5節「逆方向」、resolveTableOfContents参照)。
+    /// (7.5節「逆方向」、resolveTableOfContentsIfReadable参照)。
     let sourceHref: String
 }
 
-/// EPUBの目次(nav.xhtml)から読み取った1項目。設計コンセプト7.5節「逆方向」
+/// EPUBの目次(nav.xhtml)・PDFのアウトライン(Acrobatでいう「しおり」)・ComicInfo.xmlから読み取った1項目。設計コンセプト7.5節「逆方向」
 /// (目次があり、その本にまだブックマークが1件も無い場合に自動でブックマークとして取り込む)で使う。
 /// EPUB3のnav.xhtmlのみに対応し、EPUB2のtoc.ncxへのフォールバックは行わない
 /// (未対応であることを明示。13節の未確定事項の一つとして扱う)。
-struct EpubTOCEntry {
+struct TableOfContentsEntry {
     let title: String
-    /// EpubStructure.pagesのインデックス(=BookLoader.loadEpubが作るMangaBook.pagesのインデックスと
-    /// 同じ空間。EPUBはPageLayoutOverrideの対象外のため、この2つの配列の並びは常に一致する)。
+    /// BookLoaderが作るMangaBook.pagesのインデックス(0始まり)。EPUBはEpubStructure.pagesと同じ空間(PageLayoutOverrideの
+    /// 対象外のため、この2つの配列の並びは常に一致する)、PDFはPDFDocument.index(for:)がそのまま返す値
+    /// (CGPDFDocumentの1始まりのページ番号とは異なる)。
     let pageIndex: Int
 }
 
@@ -39,7 +40,7 @@ struct EpubTOCEntry {
 ///
 /// ユーザー要望: ファイルを初めて開いたとき、ファイルに埋め込まれているメタデータを読み込んで
 /// DBに登録し、以降の表示はDB側に従う(ファイル側の情報はDBの初期値としてのみ扱う)。
-/// EpubStructureResolver.resolveMetadata / PDFStructureResolver.resolveMetadataが返す。
+/// EpubStructureResolver / PDFStructureResolver の resolveMetadataIfReadable が返す。
 ///
 /// 各項目は「ファイルに書かれていなければ空文字」。すべてが空の場合、呼び出し側は
 /// 「取り込むものが無かった」として何も登録しない(BookMetadataStore.upsertは、4項目すべてが
@@ -101,11 +102,7 @@ nonisolated enum EpubStructureResolver {
     /// - Parameter maxPages: 見つけたページがこの数に達したら、spine の残りを見ない(ファイルブラウザの絵は先頭の 1 ページだけが要る。
     ///   ページごとに XHTML を読むので、数百ページの EPUB で全部を読むと一覧の絵 1 枚に数百回の伸長が要った ―― 2026-09-14 の監査)。
     static func resolve(reader: ArchiveReading, maxPages: Int? = nil) throws -> EpubStructure {
-        let opfPath = try resolveOPFPath(reader: reader)
-        let opfData = try markupData(reader: reader, at: opfPath)
-        let packageDocument = try parsePackageDocument(data: opfData)
-
-        let opfDirectory = directory(of: opfPath)
+        let (packageDocument, opfDirectory) = try packageDocument(reader: reader)
         let allPaths = ExistingPaths(try reader.listFilePaths())
 
         // 同じ文書を指す itemref が何度出ても、XHTML を読み直さない(2026-10-25 のハング・クラッシュの監査 #16。8MB の OPF に
@@ -157,9 +154,7 @@ nonisolated enum EpubStructureResolver {
             throw EpubStructureError.containerNotReadable
         }
         let delegate = ContainerDocumentParserDelegate()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse(), let opfPath = delegate.opfPath, !opfPath.isEmpty else {
+        guard delegate.parse(data), let opfPath = delegate.opfPath, !opfPath.isEmpty else {
             throw EpubStructureError.containerNotReadable
         }
         return opfPath
@@ -167,14 +162,16 @@ nonisolated enum EpubStructureResolver {
 
     // MARK: - package document (OPF)
 
-    private static func parsePackageDocument(data: Data) throws -> PackageDocumentParserDelegate {
+    /// パッケージ文書と、その置き場所(中の相対パスの起点)。
+    private static func packageDocument(
+        reader: ArchiveReading
+    ) throws -> (document: PackageDocumentParserDelegate, directory: String) {
+        let opfPath = try resolveOPFPath(reader: reader)
         let delegate = PackageDocumentParserDelegate()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse(), !delegate.spineItemRefs.isEmpty else {
+        guard delegate.parse(try markupData(reader: reader, at: opfPath)), !delegate.spineItemRefs.isEmpty else {
             throw EpubStructureError.packageDocumentNotReadable
         }
-        return delegate
+        return (delegate, directory(of: opfPath))
     }
 
     // MARK: - 各spine項目 → 実際の画像パスの解決
@@ -229,9 +226,7 @@ nonisolated enum EpubStructureResolver {
     /// する(ZipArchiveReaderの文字コード自動判定と同じく、実用上のロバストさを優先する方針)。
     private static func firstImageReference(in data: Data) -> String? {
         let delegate = FirstImageReferenceParserDelegate()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        if parser.parse(), let href = delegate.imageHref {
+        if delegate.parse(data), let href = delegate.imageHref {
             return href
         }
         return firstImageReferenceUsingRegex(in: data)
@@ -364,17 +359,11 @@ nonisolated enum EpubStructureResolver {
     /// 省略しているファイルも実在するため、`series`が1つも見つからない場合は、typeの無い
     /// belongs-to-collectionを次善の候補として採用する(`set`など明示的に別の種類だと
     /// 書かれているものだけを除外する)。
-    static func resolveMetadata(reader: ArchiveReading) -> SourceBookMetadata {
-        resolveMetadataIfReadable(reader: reader) ?? SourceBookMetadata()
-    }
-
-    /// `resolveMetadata(reader:)` の、パッケージ文書(OPF)を読めなかったら nil を返す版(2026-09-26)。空の値は「書誌情報が
+    ///
+    /// パッケージ文書(OPF)を読めなかったら nil を返す(2026-09-26)。空の値は「書誌情報が
     /// 無い」、nil は「確かめられなかった」 ―― ViewerViewModel は前者だけを覚えて次から読まない(BookPageListCache.Entry.sourceProbe)。
     static func resolveMetadataIfReadable(reader: ArchiveReading) -> SourceBookMetadata? {
-        guard let opfPath = try? resolveOPFPath(reader: reader),
-              let opfData = try? markupData(reader: reader, at: opfPath),
-              let packageDocument = try? parsePackageDocument(data: opfData)
-        else { return nil }
+        guard let packageDocument = try? packageDocument(reader: reader).document else { return nil }
 
         var metadata = SourceBookMetadata()
         metadata.title = packageDocument.dcTitle ?? ""
@@ -460,23 +449,16 @@ nonisolated enum EpubStructureResolver {
     /// 「取り込めるものが無かった」として何もしないだけでよいため)。
     ///
     /// EPUB2のtoc.ncxへのフォールバックは行わない(未対応。13節)。
-    static func resolveTableOfContents(reader: ArchiveReading, structure: EpubStructure) -> [EpubTOCEntry] {
-        resolveTableOfContentsIfReadable(reader: reader, structure: structure) ?? []
-    }
-
-    /// `resolveTableOfContents(reader:structure:)` の、書庫を読めなかったら nil を返す版(2026-09-26)。nav 文書が無い・目次の
+    ///
+    /// 書庫を読めなかったら nil を返す(2026-09-26)。nav 文書が無い・目次の
     /// 項目が無い・壊れている(同じファイルなら何度読んでも同じ)は空の配列、パッケージ文書・一覧・nav 文書を**読めなかった**
     /// ときは nil(「目次が無い本」と覚えない。`resolveMetadataIfReadable` と同じ)。
-    static func resolveTableOfContentsIfReadable(reader: ArchiveReading, structure: EpubStructure) -> [EpubTOCEntry]? {
-        guard let opfPath = try? resolveOPFPath(reader: reader),
-              let opfData = try? markupData(reader: reader, at: opfPath),
-              let packageDocument = try? parsePackageDocument(data: opfData)
-        else { return nil }
+    static func resolveTableOfContentsIfReadable(reader: ArchiveReading, structure: EpubStructure) -> [TableOfContentsEntry]? {
+        guard let (packageDocument, opfDirectory) = try? packageDocument(reader: reader) else { return nil }
 
         guard let navItem = packageDocument.manifestItems.values.first(where: { $0.properties.contains("nav") })
         else { return [] }
 
-        let opfDirectory = directory(of: opfPath)
         guard let listedPaths = try? reader.listFilePaths() else { return nil }
         let allPaths = ExistingPaths(listedPaths)
         let candidateNavPath = resolvedPath(base: opfDirectory, relative: navItem.href)
@@ -484,9 +466,7 @@ nonisolated enum EpubStructureResolver {
         guard let navData = try? markupData(reader: reader, at: navPath) else { return nil }
 
         let delegate = NavTOCParserDelegate()
-        let parser = XMLParser(data: navData)
-        parser.delegate = delegate
-        guard parser.parse(), !delegate.entries.isEmpty else { return [] }
+        guard delegate.parse(navData), !delegate.entries.isEmpty else { return [] }
 
         var hrefToPageIndex: [String: Int] = [:]
         for (index, page) in structure.pages.enumerated() {
@@ -494,12 +474,12 @@ nonisolated enum EpubStructureResolver {
         }
 
         let navDirectory = directory(of: navPath)
-        var result: [EpubTOCEntry] = []
+        var result: [TableOfContentsEntry] = []
         for entry in delegate.entries {
             let candidatePath = resolvedPath(base: navDirectory, relative: entry.href)
             let resolvedHref = matchExistingPath(candidatePath, in: allPaths) ?? candidatePath
             guard let pageIndex = hrefToPageIndex[resolvedHref] else { continue }
-            result.append(EpubTOCEntry(title: entry.title, pageIndex: pageIndex))
+            result.append(TableOfContentsEntry(title: entry.title, pageIndex: pageIndex))
         }
         return result
     }
@@ -580,33 +560,58 @@ nonisolated enum EpubStructureResolver {
     }
 }
 
+/// XMLParser の要素の始まりと終わりを、名前空間の接頭辞を外した名前で受ける。`text` が nil でない間は、要素の中の文字をそこへ集める。
+private nonisolated class XMLElementReader: NSObject, XMLParserDelegate {
+    func parse(_ data: Data) -> Bool {
+        let parser = XMLParser(data: data)
+        parser.delegate = self
+        return parser.parse()
+    }
+
+    var text: String?
+
+    func start(_ name: String, _ attributeDict: [String: String]) {}
+
+    /// - Parameter text: ここまでに集めた文字(前後の空白を除いたもの)。集めていなければ nil。
+    func end(_ name: String, text: String?) {}
+
+    func parser(
+        _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        start(localName(of: elementName), attributeDict)
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text?.append(string)
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        end(localName(of: elementName), text: text?.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
 /// META-INF/container.xmlから、package document(OPF)のパスを取り出すためのXMLパーサ委譲先。
 /// nonisolated: 上のEpubStructureResolver(nonisolated enum)から、メインスレッド外で
 /// インスタンス化・アクセスされるため、こちらもXcode既定のMainActor自動分離の対象外にしておく
 /// 必要がある(ZipArchiveReader.swiftのString.Encoding拡張と同じ理由・同じ対処)。
-private nonisolated final class ContainerDocumentParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class ContainerDocumentParserDelegate: XMLElementReader {
     private(set) var opfPath: String?
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        guard opfPath == nil, localName(of: elementName) == "rootfile" else { return }
+    override func start(_ name: String, _ attributeDict: [String: String]) {
+        guard opfPath == nil, name == "rootfile" else { return }
         opfPath = attributeDict["full-path"]
     }
 }
 
 /// package document(OPF)から、manifest・spine・一部のmetadataを取り出すためのXMLパーサ委譲先。
 /// nonisolated: ContainerDocumentParserDelegateと同じ理由。
-private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class PackageDocumentParserDelegate: XMLElementReader {
     struct ManifestItem {
         let href: String
         let mediaType: String
         /// item要素のproperties属性(スペース区切り)。EPUB3のnav文書は"nav"を持つことで識別される
-        /// (resolveTableOfContents参照)。
+        /// (resolveTableOfContentsIfReadable参照)。
         let properties: Set<String>
     }
     struct SpineItemRef {
@@ -617,7 +622,7 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
     /// `<meta property="..." id="..." refines="...">テキスト</meta>` を1件そのまま保持したもの。
     /// EPUB3のシリーズ情報は、本体のmeta(belongs-to-collection)と、それをid経由で参照して
     /// 補足するmeta(collection-type / group-position)の組で表されるため、解析中は素の形で
-    /// 集めておき、あとからまとめて突き合わせる(resolveMetadata参照)。
+    /// 集めておき、あとからまとめて突き合わせる(resolveMetadataIfReadable参照)。
     struct PropertyMeta {
         let property: String
         let id: String?
@@ -631,7 +636,7 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
     private(set) var pageProgressionDirection: String?
     private(set) var renditionSpread: String?
 
-    // MARK: - 書誌メタデータ(resolveMetadataが使う)
+    // MARK: - 書誌メタデータ(resolveMetadataIfReadableが使う)
 
     private(set) var dcTitle: String?
     private(set) var dcCreator: String?
@@ -648,8 +653,9 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
         case dcTitle
         case dcCreator
     }
-    private var currentCapture: TextCapture?
-    private var currentMetaText = ""
+    private var currentCapture: TextCapture? {
+        didSet { text = currentCapture == nil ? nil : "" }
+    }
 
     /// いま`<metadata>`の中にいるかどうか。
     ///
@@ -659,19 +665,11 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
     /// 出る場面は限られるが、判定の根拠を「たまたま先に現れるから」に頼らないようにしておく。
     private var isInsideMetadata = false
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        switch localName(of: elementName) {
+    override func start(_ name: String, _ attributeDict: [String: String]) {
+        var properties: Set<String> { Set((attributeDict["properties"] ?? "").split(separator: " ").map(String.init)) }
+        switch name {
         case "item":
             if let id = attributeDict["id"], let href = attributeDict["href"] {
-                let properties = Set(
-                    (attributeDict["properties"] ?? "").split(separator: " ").map(String.init)
-                )
                 manifestItems[id] = ManifestItem(
                     href: href, mediaType: attributeDict["media-type"] ?? "", properties: properties
                 )
@@ -682,15 +680,10 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
             pageProgressionDirection = attributeDict["page-progression-direction"]
         case "itemref":
             if let idref = attributeDict["idref"] {
-                let properties = Set(
-                    (attributeDict["properties"] ?? "")
-                        .split(separator: " ")
-                        .map(String.init)
-                )
                 spineItemRefs.append(SpineItemRef(idref: idref, properties: properties))
             }
         case "meta":
-            currentMetaText = ""
+            currentCapture = nil
             if let property = attributeDict["property"] {
                 // EPUB3形式。値は要素のテキストとして書かれるため、終了タグまで蓄積する。
                 let refines = attributeDict["refines"].map { $0.hasPrefix("#") ? String($0.dropFirst()) : $0 }
@@ -700,71 +693,48 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
                 // 同じnameが複数あった場合は最初の1件を採用する(EPUB2のmetaに重複の規定は無く、
                 // 実ファイルでも先頭が主たる値である場合が多いため)。
                 if metaByName[name] == nil { metaByName[name] = content }
-                currentCapture = nil
-            } else {
-                currentCapture = nil
             }
         case "title":
             // dc:title。複数ある(主題名と副題など)場合は最初の1件だけを使う。
             currentCapture = (isInsideMetadata && dcTitle == nil) ? .dcTitle : nil
-            currentMetaText = ""
         case "creator":
             // dc:creator。同じく最初の1件だけを使う(共著は先頭の著者を代表として扱う)。
             currentCapture = (isInsideMetadata && dcCreator == nil) ? .dcCreator : nil
-            currentMetaText = ""
         default:
             break
         }
     }
 
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard currentCapture != nil else { return }
-        currentMetaText += string
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?
-    ) {
-        if localName(of: elementName) == "metadata" { isInsideMetadata = false }
-        guard let currentCapture else { return }
-        let text = currentMetaText.trimmingCharacters(in: .whitespacesAndNewlines)
+    override func end(_ name: String, text: String?) {
+        if name == "metadata" { isInsideMetadata = false }
+        guard let currentCapture, let text else { return }
         switch currentCapture {
         case .meta(let property, let id, let refines):
-            guard localName(of: elementName) == "meta" else { return }
+            guard name == "meta" else { return }
             if property == "rendition:spread" {
                 renditionSpread = text
             }
             propertyMetas.append(PropertyMeta(property: property, id: id, refines: refines, text: text))
         case .dcTitle:
-            guard localName(of: elementName) == "title" else { return }
+            guard name == "title" else { return }
             if !text.isEmpty { dcTitle = text }
         case .dcCreator:
-            guard localName(of: elementName) == "creator" else { return }
+            guard name == "creator" else { return }
             if !text.isEmpty { dcCreator = text }
         }
         self.currentCapture = nil
-        currentMetaText = ""
     }
 }
 
 /// XHTML/HTMLの中身から、最初の<img>または<image>(SVG)の参照先を1つだけ取り出すための
 /// XMLパーサ委譲先。見つかった時点で以降の要素は無視してよいが、XMLParserを途中で止めるAPIは
 /// 無いため、単純にimageHrefが既に設定済みなら何もしないという形で「最初の1つだけ」を保証する。
-private nonisolated final class FirstImageReferenceParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class FirstImageReferenceParserDelegate: XMLElementReader {
     private(set) var imageHref: String?
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
+    override func start(_ name: String, _ attributeDict: [String: String]) {
         guard imageHref == nil else { return }
-        switch localName(of: elementName) {
+        switch name {
         case "img":
             imageHref = attributeDict["src"]
         case "image":
@@ -779,21 +749,12 @@ private nonisolated final class FirstImageReferenceParserDelegate: NSObject, XML
 /// 順番に取り出すためのXMLパーサ委譲先。ネストしたnav要素は通常のEPUBには現れない前提で、
 /// 単純なフラグの真偽で「今toc navの中にいるか」を管理する(FirstImageReferenceParserDelegateと
 /// 同じく実用上のロバストさを優先する方針)。
-private nonisolated final class NavTOCParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class NavTOCParserDelegate: XMLElementReader {
     private(set) var entries: [(href: String, title: String)] = []
     private var isInsideTOCNav = false
     private var currentHref: String?
-    private var currentTitle = ""
-    private var isCapturingLinkText = false
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        let name = localName(of: elementName)
+    override func start(_ name: String, _ attributeDict: [String: String]) {
         if name == "nav" {
             if attributeDict["epub:type"] == "toc" || attributeDict["type"] == "toc" {
                 isInsideTOCNav = true
@@ -802,30 +763,13 @@ private nonisolated final class NavTOCParserDelegate: NSObject, XMLParserDelegat
         }
         guard isInsideTOCNav, name == "a", let href = attributeDict["href"] else { return }
         currentHref = href
-        currentTitle = ""
-        isCapturingLinkText = true
+        text = ""
     }
 
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard isCapturingLinkText else { return }
-        currentTitle += string
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?
-    ) {
-        let name = localName(of: elementName)
-        if name == "a", isCapturingLinkText {
-            isCapturingLinkText = false
-            if let href = currentHref {
-                let trimmedTitle = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmedTitle.isEmpty {
-                    entries.append((href: href, title: trimmedTitle))
-                }
-            }
+    override func end(_ name: String, text: String?) {
+        if name == "a", let text {
+            self.text = nil
+            if let href = currentHref, !text.isEmpty { entries.append((href: href, title: text)) }
             currentHref = nil
         } else if name == "nav" {
             isInsideTOCNav = false

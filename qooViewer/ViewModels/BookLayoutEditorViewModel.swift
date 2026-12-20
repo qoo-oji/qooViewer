@@ -24,35 +24,23 @@ final class BookLayoutEditorViewModel: ObservableObject {
         /// BookLoaderが返す自然順のbook.pages内でのインデックス。PageLoader.thumbnail(at:)は
         /// この自然順インデックスを基準にするため、並べ替え後の表示位置とは別に保持する。
         let rawIndex: Int
-        let displayName: String
-        /// この画像が入っているフォルダ/書庫の、本の直下からの相対パス(PageLocation.folderPath)。
-        /// 本の直下にある画像ではnil。
-        let folderPath: String?
+        /// 名前と、本の中での居場所。
+        let location: PageLocation
         /// 除外ページを取り除いた「読書順」でのインデックス(ViewerViewModel.currentIndexと
         /// 同じ空間)。ジャンプ先・＋で作るブックマークの番号に使う。除外ページはnil。
         /// ブックマークとの突き合わせは番号ではなく鍵(pageKey)で行う(bookmarksByRowKey。監査 BE-1)。
-        let effectiveReadingIndex: Int?
+        var effectiveReadingIndex: Int?
         var id: String { pageKey }
-
-        /// ツールチップ等、1つの文字列で「本の中のどこの画像か」を示したいときに使う
-        /// (PageLocation.fullPathと同じ組み立て)。
-        var fullPath: String {
-            guard let folderPath else { return displayName }
-            return "\(folderPath)/\(displayName)"
-        }
     }
 
     /// rebuildRowsが必要とするページ情報だけを抜き出したもの。
     ///
-    /// 行の組み立てにはPageRef.sortKeyとdisplayName、それにその画像の居場所(folderPath)しか
-    /// 要らない。MangaBookから作る経路と、ディスクキャッシュ(BookPageListCache)から作る経路の
+    /// 行の組み立てにはPageRef.sortKeyと、その画像の名前と居場所しか要らない。MangaBookから作る経路と、ディスクキャッシュ(BookPageListCache)から作る経路の
     /// 両方でこの型を使うことで、本体の読み込みを待たずに同じ行を組み立てられるようにしている。
     struct PageDescriptor: Equatable, Sendable {
         let sortKey: String
-        let displayName: String
-        /// PageLocation.folderPath。キャッシュがこの項目を持たない古い版だった場合はnilになり、
-        /// 本体の読み込み完了後に行が組み立て直されて埋まる。
-        let folderPath: String?
+        /// キャッシュが folderPath を持たない古い版だった場合はそこが nil になり、本体の読み込み完了後に行が組み立て直されて埋まる。
+        let location: PageLocation
     }
 
     enum LoadState: Equatable {
@@ -76,7 +64,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// layoutStore.pageOverride(forBookID:pageKey:)でSwiftDataへ直接フェッチしていたが、
     /// 「あるページのレイアウトを変更すると無関係な他のページまで変わって見える/レイアウトなしに
     /// 戻ってしまう」という不具合が報告された(ユーザー報告)。1回のレイアウト変更の中で
-    /// 複数ページへの書き込み(anchorPinStates + LayoutAutoCalculator.recalculateの結果の反映)が
+    /// 複数ページへの書き込み(LayoutAutoCalculator.statesの結果の反映)が
     /// 連続して発生する際、各行が「今この瞬間のSwiftDataの状態」を都度フェッチしに行くと、
     /// 書き込みの合間の一時的な状態を拾ってしまう余地があった。そのため、書き込みが完了した
     /// 後にこのViewModelが1回だけ確定させたスナップショットをPublishし、各行はそれだけを
@@ -115,9 +103,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
     /// 追加・変更の操作を使えるか(淡色と「シークレットフォルダの本のため、保存しません。」の判定)。削除の操作はこれを見ない。
     var canEdit: Bool { recording == .kept }
-    private var secretFoldersObserver: NSObjectProtocol?
-    /// シークレットフォルダの一覧の変わった知らせを聞く先(`AppState.init(secretFolderChanges:)` と同じ)。
-    private let secretFolderChanges: NotificationCenter
+    private var secretFoldersObserver: AnyCancellable?
 
     /// load()で開いたセキュリティスコープ(窓口の `AccessScope`)。
     ///
@@ -132,7 +118,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private var securityScope: AccessScope?
 
     /// この本の実効的な読み方向。「見開き右/見開き左」を実際の画面上の右/左と一致させるため、
-    /// anchor(forPageKey:explicitState:in:)/anchorPinStates/setPageLayoutの計算にこれを使う。
+    /// setPageLayoutの計算にこれを使う。
     /// 優先順位はビューアで開いたときと同じ: 本ごとの上書き(BookLayoutSettings) > まだ取り込んでいない
     /// ファイル自身(EPUB/PDF/ComicInfo)の指定 > 最後にビューアで表示していた向き(BookReadingState) > 環境設定の既定値。
     ///
@@ -156,7 +142,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         return lastShownReadingDirection ?? preferences.defaultReadingDirection
     }
 
-    /// 最後にビューアで表示していた読み方向(LayoutStore.lastShownDisplaySettings)。effectiveReadingDirection は
+    /// 最後にビューアで表示していた読み方向(ReadingStates.lastShownDisplaySettings)。effectiveReadingDirection は
     /// ページごとの計算で何度も読まれるので、DB の全件フェッチを毎回しないよう控えておく。作ったときと load()、
     /// この本宛ての layoutDataDidChange と lastShownDisplaySettingsDidChange で読み直す(2026-10-04 の監査 BE-5 まで、
     /// BookReadingState の変化は誰も知らせず、ビューアの r キーで向きを変えても右ペインは古い向きのままだった)。
@@ -164,7 +150,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private var lastShownReadingDirection: ReadingDirection? {
         didSet { if lastShownReadingDirection != oldValue { objectWillChange.send() } }
     }
-    private var lastShownDisplayObserver: NSObjectProtocol?
+    private var lastShownDisplayObserver: AnyCancellable?
 
     /// この本のレイアウトデータが、このViewModel自身の書き込みメソッドを経由せずに変更された
     /// 場合(例: BookmarkListView.swift「レイアウトを全削除」ボタンがlayoutStore.
@@ -177,7 +163,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 一斉に正しい状態へ更新される)という不具合(ユーザー報告)があった。ViewerViewModelの
     /// layoutDataChangeObserverと同じ考え方で、この本(bookID)宛ての変更通知を購読し、
     /// 気づいたら都度refreshEffectiveIndices()で読み直す。
-    private var layoutDataChangeObserver: NSObjectProtocol?
+    private var layoutDataChangeObserver: AnyCancellable?
 
     /// ページ一覧・サムネイルのディスクキャッシュの置き場所(BookDiskCaches。テストは一時フォルダのものを渡す)。
     private let diskCaches: BookDiskCaches
@@ -187,41 +173,23 @@ final class BookLayoutEditorViewModel: ObservableObject {
         diskCaches: BookDiskCaches = .shared, secretFolderChanges: NotificationCenter = .default
     ) {
         self.bookID = bookID
-        self.secretFolderChanges = secretFolderChanges
         self.diskCaches = diskCaches
         self.layoutStore = layoutStore
         self.preferences = preferences
         self.bookmarkStore = bookmarkStore
-        self.lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
+        self.lastShownReadingDirection = ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: bookID)?.readingDirection
 
         let ownBookID = bookID
         // シークレットフォルダの一覧が変わったら、編集の可否を決め直して描き直させる(canEdit は書く瞬間の一覧を読む)。
-        secretFoldersObserver = secretFolderChanges.addObserver(
-            forName: SecretFolderStore.didChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        secretFoldersObserver = secretFolderChanges.onMain(SecretFolderStore.didChange) { [weak self] _ in self?.objectWillChange.send() }
+        layoutDataChangeObserver = NotificationCenter.default.onMain(.layoutDataDidChange) { [weak self] notification in
+            guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
+            self?.reloadLastShownReadingDirection()
+            self?.refreshEffectiveIndices()
         }
-        layoutDataChangeObserver = NotificationCenter.default.addObserver(
-            forName: .layoutDataDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ
-            // 自体の型はMainActorに分離されていないため、コンパイラは静的にそれを保証できない
-            // (ViewerViewModel.layoutDataChangeObserver/BookmarkStore.changeObserverの
-            // 同種のコメント参照)。
-            MainActor.assumeIsolated {
-                let changedBookID = notification.userInfo?["bookID"] as? String
-                guard changedBookID == nil || changedBookID == ownBookID else { return }
-                self?.reloadLastShownReadingDirection()
-                self?.refreshEffectiveIndices()
-            }
-        }
-        lastShownDisplayObserver = NotificationCenter.default.addObserver(
-            forName: LayoutStore.lastShownDisplaySettingsDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                guard notification.userInfo?["bookID"] as? String == ownBookID else { return }
-                self?.reloadLastShownReadingDirection()
-            }
+        lastShownDisplayObserver = NotificationCenter.default.onMain(.lastShownDisplaySettingsDidChange) { [weak self] notification in
+            guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
+            self?.reloadLastShownReadingDirection()
         }
         #if DEBUG
         DebugLiveInstances.didCreate("BookLayoutEditorViewModel")
@@ -232,15 +200,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         #if DEBUG
         DebugLiveInstances.didRelease("BookLayoutEditorViewModel")
         #endif
-        if let layoutDataChangeObserver {
-            NotificationCenter.default.removeObserver(layoutDataChangeObserver)
-        }
-        if let lastShownDisplayObserver {
-            NotificationCenter.default.removeObserver(lastShownDisplayObserver)
-        }
-        if let secretFoldersObserver {
-            secretFolderChanges.removeObserver(secretFoldersObserver)
-        }
         // load()で開いたセキュリティスコープ付きアクセスを閉じる(securityScopeのコメント参照)。
         // pageLoaderが既に開いているファイルハンドルはこの呼び出しでは無効にならないため、
         // 読み込み中のサムネイル取得が残っていても影響しない(どのみち結果はもう表示されない)。
@@ -260,7 +219,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     }
 
     private func reloadLastShownReadingDirection() {
-        lastShownReadingDirection = layoutStore.lastShownDisplaySettings(forBookID: bookID)?.readingDirection
+        lastShownReadingDirection = ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: bookID)?.readingDirection
     }
 
     /// releaseResources()が既に走ったか(二重の後始末を避ける。ViewerViewModelと同じ形)。
@@ -287,7 +246,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
         let cached = await diskCaches.pageLists.pageList(forBookID: bookID)
         let cachedDescriptors = cached?.pages.map {
-            PageDescriptor(sortKey: $0.sortKey, displayName: $0.displayName, folderPath: $0.folderPath)
+            PageDescriptor(sortKey: $0.sortKey, location: PageLocation(fileName: $0.displayName, folderPath: $0.folderPath))
         }
         if let cachedDescriptors, !cachedDescriptors.isEmpty {
             rebuildRows(from: cachedDescriptors)
@@ -301,7 +260,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // サンドボックスの外で読めず「見つかりません」になった。左ペインのダブルクリックでは開けるのに)。裏の読み込みなので
         // 繋がっていないボリュームへは繋ぎに行かない(.background)。
         let material = await StoredBookLocator.material(forBookID: bookID, records: layoutStore.records)
-        guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else {
+        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else {
             // キャッシュから描けていても、本体が見つからないことに変わりはないので
             // 素直にエラー表示へ倒す(サムネイルもジャンプも機能しないため)。
             loadState = .failed
@@ -340,13 +299,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         pageLoaderGeneration &+= 1
         isBookReady = true
 
-        let descriptors = loaded.pages.map {
-            PageDescriptor(
-                sortKey: $0.sortKey,
-                displayName: $0.displayName,
-                folderPath: $0.location(inBookAt: loaded.sourceURL).folderPath
-            )
-        }
+        let descriptors = Self.descriptors(of: loaded)
         // キャッシュから描いた内容と同じなら組み立て直さない(無駄な再描画とちらつきを避ける)。
         // キャッシュへの書き戻しはBookLoader.load(from:)側で一括して行うため、ここでは不要
         // (BookLoader.loadのコメント参照)。
@@ -378,19 +331,12 @@ final class BookLayoutEditorViewModel: ObservableObject {
         )
         pageLoaderGeneration &+= 1
         isBookReady = true
-        rebuildRows(from: loaded)
+        rebuildRows(from: Self.descriptors(of: loaded))
         loadState = .loaded
     }
 
-    /// pageOrderOverride(2.3節)を反映した表示順でrowsを組み立て直す。
-    private func rebuildRows(from book: MangaBook) {
-        rebuildRows(from: book.pages.map {
-            PageDescriptor(
-                sortKey: $0.sortKey,
-                displayName: $0.displayName,
-                folderPath: $0.location(inBookAt: book.sourceURL).folderPath
-            )
-        })
+    private static func descriptors(of book: MangaBook) -> [PageDescriptor] {
+        book.pages.map { PageDescriptor(sortKey: $0.sortKey, location: $0.location(inBookAt: book.sourceURL)) }
     }
 
     /// この本のページ順の由来。本体を読み込めた後はMangaBookの値そのもの。キャッシュから
@@ -411,6 +357,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         ).map(\.sortKey)
     }
 
+    /// pageOrderOverride(2.3節)を反映した表示順でrowsを組み立て直す。
     private func rebuildRows(from pages: [PageDescriptor]) {
         pageDescriptors = pages
         let overrideOrder = layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride
@@ -433,13 +380,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             pages.enumerated().map { ($1.sortKey, $0) }, uniquingKeysWith: { first, _ in first }
         )
         let baseRows = orderedPages.map { page in
-            Row(
-                pageKey: page.sortKey,
-                rawIndex: rawIndexByKey[page.sortKey] ?? 0,
-                displayName: page.displayName,
-                folderPath: page.folderPath,
-                effectiveReadingIndex: nil
-            )
+            Row(pageKey: page.sortKey, rawIndex: rawIndexByKey[page.sortKey] ?? 0, location: page.location)
         }
         let overridesByKey = currentOverridesByKey()
         pageLayoutStates = overridesByKey
@@ -468,24 +409,13 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private func recomputeEffectiveIndices(for rows: [Row], overridesByKey: [String: PageLayoutState]) -> [Row] {
         var counter = 0
         return rows.map { row in
-            guard overridesByKey[row.pageKey] != .excluded else {
-                return Row(
-                pageKey: row.pageKey,
-                rawIndex: row.rawIndex,
-                displayName: row.displayName,
-                folderPath: row.folderPath,
-                effectiveReadingIndex: nil
-            )
+            var row = row
+            row.effectiveReadingIndex = nil
+            if overridesByKey[row.pageKey] != .excluded {
+                row.effectiveReadingIndex = counter
+                counter += 1
             }
-            let index = counter
-            counter += 1
-            return Row(
-                pageKey: row.pageKey,
-                rawIndex: row.rawIndex,
-                displayName: row.displayName,
-                folderPath: row.folderPath,
-                effectiveReadingIndex: index
-            )
+            return row
         }
     }
 
@@ -520,7 +450,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// これはrows(pageOrderOverrideとして永続化される「真の」並び順)とは別のインデックス
     /// 空間のため、そのままrowsへ適用すると誤った位置に並べ替えてしまう
     /// (以前はこれを避けるため、除外ページが1件でもある間はドラッグ自体を丸ごと無効化して
-    /// いたが、上下ボタン(movePageUp/movePageDown)はpageKeyでrows自体を直接操作するため
+    /// いたが、上下ボタン(movePage(at:by:))はpageKeyでrows自体を直接操作するため
     /// 除外ページがあっても問題なく動作しており、ドラッグだけ使えないのは不自然だという
     /// ユーザー報告を受けて、この関数側でインデックス空間の変換を行うように修正した)。
     ///
@@ -531,7 +461,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 正しく反映することを優先している。
     func movePages(displayedPageKeys: [String], fromOffsets source: IndexSet, toOffset destination: Int) {
         // ドラッグでつまんだ(=ユーザーが直接操作した)ページを、更新後のビューア画面の表示に
-        // 含めるための対象として通知する(ユーザー要望。postLayoutFocusChange参照)。
+        // 含めるための対象として通知する(ユーザー要望。LayoutStore.noteEditedPage参照)。
         // 複数選択のドラッグは現状のUIでは起こらない想定だが、念のため最初の1件を使う。
         let focusPageKey = source.first.flatMap { displayedPageKeys.indices.contains($0) ? displayedPageKeys[$0] : nil }
 
@@ -569,29 +499,21 @@ final class BookLayoutEditorViewModel: ObservableObject {
         applyNewOrder(reordered, focusPageKey: focusPageKey)
     }
 
-    /// 上へ/下へ(選んだ行を 1 つ動かす)。**読めるページの並びで 1 つ**動かす(除外ページは、ドラッグと同じく直前の読めるページに
-    /// 付いたまま動く ―― `movePages`)。
-    ///
-    /// 以前は真の並び(`rows`。除外ページを含む)で隣と入れ替えていたので、隣が除外ページだと表示は何も変わらないのに並びと
-    /// 見開きの指定だけが書き換わり、除外ページを選んで押すと、読めるページの隣り合いは変わっていないのに見開き左右が外れた
-    /// (2026-10-04、監査 BE-8)。除外ページ(読書順の番号を持たない行)は動かさない(画面の上へ/下へも淡色 ―― BookmarkListView)。
-    func movePageUp(at index: Int) {
-        moveReadablePage(at: index, by: -1)
-    }
-
-    func movePageDown(at index: Int) {
-        moveReadablePage(at: index, by: 1)
-    }
-
     /// 上へ(`offset` が -1)/下へ(+1)で、このページを動かせるか: 読めるページで、読めるページの並びの端でないとき(2026-10-04 の
-    /// レビュー R2-5。以前は端の行でも押せて、黙って何もしなかった)。`moveReadablePage` と同じ判定。
+    /// レビュー R2-5。以前は端の行でも押せて、黙って何もしなかった)。`movePage` と同じ判定。
     func canMovePage(withKey pageKey: String, by offset: Int) -> Bool {
         let readable = rows.filter { $0.effectiveReadingIndex != nil }.map(\.pageKey)
         guard let position = readable.firstIndex(of: pageKey) else { return false }
         return readable.indices.contains(position + offset)
     }
 
-    private func moveReadablePage(at index: Int, by offset: Int) {
+    /// 上へ(`offset` が -1)/下へ(+1)。選んだ行を 1 つ動かす。**読めるページの並びで 1 つ**動かす(除外ページは、ドラッグと同じく直前の読めるページに
+    /// 付いたまま動く ―― `movePages`)。
+    ///
+    /// 以前は真の並び(`rows`。除外ページを含む)で隣と入れ替えていたので、隣が除外ページだと表示は何も変わらないのに並びと
+    /// 見開きの指定だけが書き換わり、除外ページを選んで押すと、読めるページの隣り合いは変わっていないのに見開き左右が外れた
+    /// (2026-10-04、監査 BE-8)。除外ページ(読書順の番号を持たない行)は動かさない(画面の上へ/下へも淡色 ―― BookmarkListView)。
+    func movePage(at index: Int, by offset: Int) {
         // 押せるか(淡色)と同じ判定で断る(除外ページ・端の行)。
         guard rows.indices.contains(index), canMovePage(withKey: rows[index].pageKey, by: offset) else { return }
         let readable = rows.filter { $0.effectiveReadingIndex != nil }.map(\.pageKey)
@@ -610,7 +532,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     func resetOrder() {
         guard let book else { return }
         layoutStore.setPageOrderOverride(for: book, nil, recording: recording)
-        rebuildRows(from: book)
+        rebuildRows(from: Self.descriptors(of: book))
     }
 
     /// 見開きの隣り合い(次・前のページ)。**読めるページだけ**で見る(除外ページは読む流れに無いので、除外ページを挟んで
@@ -637,7 +559,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// - Parameter focusPageKey: ユーザーが直接動かしたページ(ドラッグでつまんだ行、または
     ///   上下ボタンで動かした選択中の行)。指定があれば、この本を今開いている他のウインドウ/
     ///   タブへ「更新後の表示にこのページを含めてほしい」と伝える(ユーザー要望。
-    ///   postLayoutFocusChange参照)。resetOrder(本全体の並び順初期化)には単一の対象ページが
+    ///   LayoutStore.noteEditedPage参照)。resetOrder(本全体の並び順初期化)には単一の対象ページが
     ///   無いため、呼び出し元では渡さない。
     private func applyNewOrder(_ newRows: [Row], focusPageKey: String? = nil) {
         guard let book else { return }
@@ -686,10 +608,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 動かしえた ―― 2026-10-04、監査 BE-1)。
         renumberBookmarks()
         if let focusPageKey {
-            postLayoutFocusChange(pageKey: focusPageKey)
+            layoutStore.noteEditedPage(focusPageKey, ofBookID: bookID)
         }
         if didClearAny {
-            reorderWarningMessage = String(localized: "Pages were reordered. Some layout settings need to be redone.", language: preferences.effectiveLocale)
+            reorderWarningMessage = preferences.effectiveLocale.text("Pages were reordered. Some layout settings need to be redone.")
         }
     }
 
@@ -714,54 +636,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
             }
             return overridesByKey[row.pageKey] == .excluded ? nil : row.pageKey
         }
-    }
-
-    /// 「見開き右/見開き左」を実際の画面上の右/左と一致させるため、どちらのページと組むか
-    /// (前のページ/次のページ)の判定を読み方向(effectiveReadingDirection)で入れ替える
-    /// (ViewerViewModel.anchor(forPageAtIndex:explicitState:)の同種のコメント参照)。
-    private func anchor(forPageKey pageKey: String, explicitState: PageLayoutState, in readableKeys: [String]) -> LayoutAutoCalculator.Anchor {
-        guard explicitState != .excluded, let index = readableKeys.firstIndex(of: pageKey) else {
-            return LayoutAutoCalculator.Anchor(pageKeys: [pageKey])
-        }
-        let pairsWithNextPage: Bool
-        switch explicitState {
-        case .spreadRight:
-            pairsWithNextPage = effectiveReadingDirection == .rightToLeft
-        case .spreadLeft:
-            pairsWithNextPage = effectiveReadingDirection != .rightToLeft
-        case .single, .excluded:
-            return LayoutAutoCalculator.Anchor(pageKeys: [pageKey])
-        }
-        if pairsWithNextPage {
-            guard index + 1 < readableKeys.count else { return LayoutAutoCalculator.Anchor(pageKeys: [pageKey]) }
-            return LayoutAutoCalculator.Anchor(pageKeys: [pageKey, readableKeys[index + 1]])
-        } else {
-            guard index - 1 >= 0 else { return LayoutAutoCalculator.Anchor(pageKeys: [pageKey]) }
-            return LayoutAutoCalculator.Anchor(pageKeys: [readableKeys[index - 1], pageKey])
-        }
-    }
-
-    /// anchor.pageKeysは常に[先に読むページ, 2番目に読むページ]の順(anchor(forPageKey:
-    /// explicitState:in:)参照)。どちらに「見開き右」「見開き左」を割り当てるかは読み方向による。
-    ///
-    /// 以前(writeAnchorPin)はこの場でlayoutStore.setPageLayoutStateを直接呼んでいたが、
-    /// 呼び出し元が直前にsetPageLayoutStates(まとめ書き)を済ませているため、1回のレイアウト
-    /// 操作でsave()+通知が最大3回発生していた。値を返すだけにして呼び出し元でplannedへ
-    /// マージしてもらう(ViewerViewModel.anchorPinStatesと同じ修正・同じ理由)。
-    private func anchorPinStates(
-        _ anchor: LayoutAutoCalculator.Anchor, explicitState: PageLayoutState
-    ) -> [String: PageLayoutState] {
-        if anchor.pageKeys.count >= 2, let earlier = anchor.pageKeys.first, let later = anchor.pageKeys.dropFirst().first {
-            let isRTL = effectiveReadingDirection == .rightToLeft
-            // 辞書リテラルにしないのはViewerViewModel.anchorPinStatesと同じ理由(コメント参照)。
-            var states: [String: PageLayoutState] = [:]
-            states[earlier] = isRTL ? .spreadRight : .spreadLeft
-            states[later] = isRTL ? .spreadLeft : .spreadRight
-            return states
-        } else if let only = anchor.pageKeys.first {
-            return [only: explicitState]
-        }
-        return [:]
     }
 
     private func isWideImage(width: Int, height: Int) -> Bool {
@@ -793,7 +667,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// ビューアのViewerViewModel.setPageLayout(atIndex:to:scope:)と同じアルゴリズムを、
     /// この編集ウインドウのrows(除外ページも含む)向けに再構成したもの。
     ///
-    /// overridesByKeyは、起点ページ自身への書き込み(anchorPinStates)より前の時点で1回だけ
+    /// overridesByKeyは、書き込みより前の時点で1回だけ
     /// 取得したスナップショットを使う。そちら自体が「他のページ」の除外状態を変えることは無い
     /// (起点ページ自身の状態しか書き込まない)ため、この後のreadableKeys/
     /// wideImageAspectRatios/recalculateの計算中に除外状態が変化する心配はない。
@@ -810,67 +684,21 @@ final class BookLayoutEditorViewModel: ObservableObject {
             repositionExcludedPageByFilename(pageKey: pageKey, overridesByKey: overridesByKey)
         }
 
-        guard scope != .thisPageOnly else {
-            // 「このページだけ」は、ユーザーが直接操作したページ自身の行だけを書き換える。
-            // 以前はここでもwriteAnchorPin(見開き左/右の相方ページへの書き込みを含む)を
-            // 呼んでいたが、「ページ2を見開き左に設定すると、指示していないページ3まで
-            // 見開き右に変わる」というユーザー報告により、相方ページへは触れない仕様に変更した。
-            // 見開き左/右は、相方ページに明示的な設定が無くても表示時に自動でペアと判定される
-            // (ViewerViewModel.shouldPairWithNextPage/layoutHint参照: 隣接する2ページの
-            // どちらか一方でも明示指定があれば、もう一方がcenter/left(またはcenter/right)相当
-            // でない限りペア表示になる)ため、相方ページの行を書き換える必要は無い。
-            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
-            layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: state, recording: recording)
-            // 除外状態が変わった可能性がある(このページ自身が除外される/除外から戻る)ため、
-            // effectiveReadingIndexを振り直す。
-            refreshEffectiveIndices()
-            postLayoutFocusChange(pageKey: pageKey)
-            return
-        }
-
-        let readable = readableKeys(currentPageKey: pageKey, newState: state, overridesByKey: overridesByKey)
-        let pageAnchor = anchor(forPageKey: pageKey, explicitState: state, in: readable)
+        // 書くのはreadable(除外ページを取り除いた読書順キー列)の範囲だけなので、「除外」設定済みのページに触れることは無い
+        // (3.3節・要望)。まとめて1回のトランザクションとして書き込む(setPageLayoutStatesのコメント参照)。
+        let readable = scope == .thisPageOnly ? []
+            : readableKeys(currentPageKey: pageKey, newState: state, overridesByKey: overridesByKey)
         let wideness = await wideImageAspectRatios(for: readable)
-        let planned = LayoutAutoCalculator.recalculate(
-            orderedPageKeys: readable, anchor: pageAnchor, scope: scope,
+        let states = LayoutAutoCalculator.states(
+            setting: pageKey, to: state, in: readable, scope: scope,
             isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft
         )
-        // plannedはreadable(既に除外ページを取り除いた読書順キー列)の範囲内でしか計算されない
-        // ため、この書き込みが「除外」設定済みのページに触れることは無い(3.3節・要望)。
-        // 1件ずつsetPageLayoutStateを呼ぶのではなく、まとめて1回のトランザクションとして
-        // 書き込む(setPageLayoutStatesのコメント参照。連続した個別書き込みが原因と思われる
-        // 不具合(ユーザー報告)への対策)。起点ページ自身への書き込み(anchorPinStates)も、
-        // 別の書き込みとして分けずにここへマージして1回で済ませる。
-        //
-        // マージの向きは「anchorPinStatesがplannedを上書きする」。これは以前
-        // writeAnchorPinをplannedの適用より後に呼んでいたのと同じ意味になる
-        // (ViewerViewModel.setPageLayoutと同じ修正・同じ理由)。
-        //
-        // 経緯(ユーザー報告): 本の先頭ページを「見開き左」に設定しても、実際には「単一
-        // ページ」に置き換わってしまう不具合があった。原因は書き込み順序にあった:
-        // writeAnchorPinを先に呼ぶと、いったんは正しくspreadLeftが書き込まれるが、
-        // scope==.wholeBookの場合、直後にLayoutAutoCalculator.recalculateが内部で
-        // anchorPin(起点の組み合わせをそのまま固定する処理。本来はViewerViewModel.
-        // autoLayoutFromCurrentView()向けに「現在表示されている組み合わせ」から起点の状態を
-        // 再構成するための関数で、ユーザーが直接指定したstateそのものは知らない)を再計算し、
-        // plannedに含めてしまう。先頭ページは相方(1つ前のページ)が存在しないためAnchorが
-        // 1件だけになり、この場合anchorPinの実装は常に.singleを返す(2ページ揃った通常の
-        // ケースでは「見開き左/右」を返すため、この不具合は表面化しなかった)。この.singleが
-        // 後からlayoutStore.setPageLayoutStates(planned)で書き込まれ、直前にwriteAnchorPinが
-        // 書いた正しいspreadLeftを上書きしてしまっていた。writeAnchorPinをplannedの適用
-        // より後に呼ぶことで、ユーザーが直接指定したstateが常に最終的な書き込みとして
-        // 勝つようにする(2ページ揃った通常のケースでは、planned側のanchorPinと
-        // anchorPinStatesが同じ値を書くため、どちらが勝っても結果は変わらない)。
-        var merged = planned
-        for (pinnedPageKey, pinnedState) in anchorPinStates(pageAnchor, explicitState: state) {
-            merged[pinnedPageKey] = pinnedState
-        }
         layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, merged, recording: recording)
+        layoutStore.setPageLayoutStates(for: book, states, recording: recording)
         // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
         // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
         refreshEffectiveIndices()
-        postLayoutFocusChange(pageKey: pageKey)
+        layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
     }
 
     /// 4.2節の「レイアウト」ドロップダウンで「レイアウトなし」に戻した場合。伝播範囲の選択は
@@ -887,7 +715,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             repositionExcludedPageByFilename(pageKey: pageKey, overridesByKey: overridesByKey)
         }
         refreshEffectiveIndices()
-        postLayoutFocusChange(pageKey: pageKey)
+        layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
     }
 
     /// 除外(非表示)から除外以外の状態に変更されたページを、ファイル名基準の自然順で想定される
@@ -934,20 +762,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
         rows = reordered
         layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
-    }
-
-    /// この本のレイアウト設定を、この編集ウインドウから直接操作したページ(pageKey)込みで
-    /// 変更したことを、この本を今開いているウインドウ/タブ(ビューア)へ伝える。
-    /// layoutStore.setPageLayoutState/setPageOrderOverride自体が既にbookIDのみの通知
-    /// (.layoutDataDidChange)を投げているが、userInfoに"focusPageKey"を追加したこの通知を
-    /// 別途投げることで、ViewerViewModel.layoutDataChangeObserverが「どのページを更新後の
-    /// 表示に含めるべきか」を判定できるようにする(ユーザー要望: 「更新後のビューア画面は、
-    /// 直接操作されたページを表示に含める」。ViewerViewModel.postLayoutFocusChangeと対になる)。
-    private func postLayoutFocusChange(pageKey: String) {
-        guard let book else { return }
-        NotificationCenter.default.post(
-            name: .layoutDataDidChange, object: nil, userInfo: ["bookID": book.id, "focusPageKey": pageKey]
-        )
     }
 
     /// ページごとの画像の向き(PageRotationOverride。2026-11-23)。サムネイルをビューアで見たとおりの向きにする。
@@ -1008,7 +822,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         let bookID = bookID
         bookmarkStore.renumberBookmarks(forBookID: bookID, currentOrderedKeys: currentOrderedKeys) {
             let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-            let excludedKeys = Set(layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey))
+            let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
             return EffectivePageOrder.legacyOrderedPageKeys(
                 for: book, pageOrderOverride: settings?.pageOrderOverride, excludedKeys: excludedKeys
             )

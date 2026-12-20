@@ -28,24 +28,16 @@ final class MetadataCorpusStore {
     private var cachedRows: [String: CorpusBookRow]?
     /// 記録したコレクションの本の集合の控え(`recordsCollectionBook`)。
     private var recordedCollectionBookIDs: Set<String>?
-    private var relocationObserver: NSObjectProtocol?
+    private var relocationObserver: AnyCancellable?
 
     init(records: Records) {
         self.records = records
         // 本が移った(窓口が行を付け替えた後の知らせ)。記録が変わっていれば知らせる。
-        relocationObserver = NotificationCenter.default.addObserver(
-            forName: .booksDidRelocate, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let before = self.cachedRows else { return }
-                self.invalidate()
-                if self.rowsByBook != before { self.changes.send() }
-            }
+        relocationObserver = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] _ in
+            guard let self, let before = self.cachedRows else { return }
+            self.invalidate()
+            if self.rowsByBook != before { self.changes.send() }
         }
-    }
-
-    deinit {
-        if let relocationObserver { NotificationCenter.default.removeObserver(relocationObserver) }
     }
 
     private var rowsByBook: [String: CorpusBookRow] {

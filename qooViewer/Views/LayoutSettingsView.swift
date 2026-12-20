@@ -75,7 +75,7 @@ struct LayoutSettingsView: View {
     // MARK: - 0. 見開きの組み方
 
     private var spreadSection: some View {
-        Section {
+        Section("Spread Display") {
             // 何と何の比なのかだけラベルへ引き上げ、判定の全文は吹き出しに残す
             // (「〜以上なら単ページ」という規則はラベルに収まらない)。
             SettingsSlider(
@@ -87,22 +87,18 @@ struct LayoutSettingsView: View {
             ) { value in
                 String(format: "%.2f", value)
             }
-        } header: {
-            Text("Spread Display")
         }
     }
 
     // MARK: - 1. レイアウトの保存データを持っていない本を開いたとき
 
     private var autoLayoutSection: some View {
-        Section {
+        Section("Opening a Book Without Layout Data") {
             SettingsPicker(
                 "Auto-Layout",
                 selection: $preferences.missingLayoutAutoLayout,
                 help: "Lays out the whole book the same way “Auto-Layout Based on Current View” does, using the first page as the starting point. Books that already have layout data — including EPUB and PDF, whose layout is imported the first time you open them — are left alone."
             )
-        } header: {
-            Text("Opening a Book Without Layout Data")
         }
     }
 
@@ -111,7 +107,7 @@ struct LayoutSettingsView: View {
     /// 形式ごとの子ページへ進む行の一覧。並びは`BookExportFormat.allCases`のまま
     /// (形式を足してもこのファイルは触らなくてよい)。
     private var formatsSection: some View {
-        Section {
+        Section("Export by Format") {
             ForEach(BookExportFormat.allCases) { format in
                 BookExportFormatRow(
                     format: format,
@@ -124,15 +120,13 @@ struct LayoutSettingsView: View {
                     navigator.openedLayoutFormat = format
                 }
             }
-        } header: {
-            Text("Export by Format")
         }
     }
 
     // MARK: - 3. 書き出したあとの動作
 
     private var completionSection: some View {
-        Section {
+        Section("Exporting the Book You Are Reading") {
             // 行のラベルはセクション見出しの言い換えにしない(SettingsControlsの3層の方針)。
             // 見出しが「いつの話か」を言い切っているので、ここは「そのあと何を決めるのか」
             // だけでよい。
@@ -141,8 +135,6 @@ struct LayoutSettingsView: View {
                 selection: $preferences.bookExportCompletionBehavior,
                 help: "“Return to Home” closes only the book and shows Home in the same window. “Close Tab” closes this tab (the window too, if it is the only tab). “Close Window” closes the window and all its tabs."
             )
-        } header: {
-            Text("Exporting the Book You Are Reading")
         }
     }
 }
@@ -164,29 +156,20 @@ private struct BookExportFormatRow: View {
     let open: () -> Void
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                // 形式名は固有名詞なので翻訳しない(BookExportFormat.displayName参照)。
-                Text(verbatim: format.displayName)
-                Spacer(minLength: 12)
-                summary
-                    .foregroundStyle(.secondary)
-                // 「押すと進む」印。システム設定の一覧の行と同じ。
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
+        SettingsDisclosureRow(action: open) {
+            // 形式名は固有名詞なので翻訳しない(BookExportFormat.displayName参照)。
+            Text(verbatim: format.displayName)
+            Spacer(minLength: 12)
+            summary
+                .foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private var summary: some View {
         switch destination {
         case .askEachTime:
-            Text(BookExportDestinationMode.askEachTime.shortTitleKey)
+            Text(BookExportDestinationMode.askEachTime.titleKey)
         case .fixedFolder:
             // 書き出しウインドウと同じ見せ方(フォルダのアイコン+パス。長ければ真ん中を省略)。
             ExportDestinationLabel(path: fixedFolderPath)

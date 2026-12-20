@@ -29,61 +29,30 @@ final class SidePanelContextMenuHighlight: ObservableObject {
 
     /// いまカーソルが乗っている行のID(上記の理由で@Publishedにはしない)。
     private var hoveredRowID: String?
-    /// NotificationCenterの購読トークン。
-    ///
-    /// `NotificationObserverTokens`(@MainActor)ではなく素の配列で持つ。あの箱は
-    /// 「自分自身を解除する購読」のためにあるもので、ここの2つはトークンを外から預かるだけ
-    /// なので必要が無く、代わりに`deinit`が`MainActor.assumeIsolated`を通さざるを得なくなる。
-    /// **`deinit`の中の`MainActor.assumeIsolated`は、メインスレッド以外で解放された瞬間に
-    /// トラップする**(オブジェクトがいつどのスレッドで解放されるかは、SwiftUIが保証して
-    /// いない)。素の配列なら`deinit`から`removeObserver`を直接呼べる ―― あれはスレッド
-    /// セーフなので、隔離を偽る必要そのものが無くなる(RecentFilesStore.deinitと同じ形)。
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [AnyCancellable] = []
 
     init() {
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { [weak self] notification in
-            // queue: .mainで登録しているため実行時には必ずMainActor上にいる
-            // (プロジェクト内の同種の箇所と同じ対処)。
-            MainActor.assumeIsolated {
-                guard let self, let hovered = self.hoveredRowID else { return }
-                // メニューバーのメニューは対象外。カーソルを動かして開いた場合は行から
-                // 外れているので`hoveredRowID`がnilになるが、キーボードショートカットで
-                // 開いた場合はカーソルが行の上に残ったままなので、それだけでは足りない。
-                guard let menu = notification.object as? NSMenu,
-                      !Self.isMainMenuDescendant(menu)
-                else { return }
-                self.highlightedRowID = hovered
+        observers.append(NotificationCenter.default.onMain(NSMenu.didBeginTrackingNotification) { [weak self] notification in
+            guard let self, let hovered = self.hoveredRowID else { return }
+            // メニューバーのメニューは対象外。カーソルを動かして開いた場合は行から
+            // 外れているので`hoveredRowID`がnilになるが、キーボードショートカットで
+            // 開いた場合はカーソルが行の上に残ったままなので、それだけでは足りない。
+            guard let menu = notification.object as? NSMenu,
+                  !Self.isMainMenuDescendant(menu)
+            else { return }
+            self.highlightedRowID = hovered
+        })
+        observers.append(NotificationCenter.default.onMain(NSMenu.didEndTrackingNotification) { [weak self] _ in
+            guard let self, self.highlightedRowID != nil else { return }
+            // didEndTrackingはメインスレッドから同期配送されるため、このクロージャは
+            // AppKitがまだメニューのトラッキングを巻き戻している最中に走る。その最中に
+            // SwiftUI側を触ると、macOS 26でメニューの再構築が走って落ちることがある
+            // (ViewerViewのページ一覧の後始末に同じ対処と、その経緯が書いてある)。
+            // 1回ランループを跨いでから消す。
+            DispatchQueue.main.async {
+                self.highlightedRowID = nil
             }
         })
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.highlightedRowID != nil else { return }
-                // didEndTrackingはメインスレッドから同期配送されるため、このクロージャは
-                // AppKitがまだメニューのトラッキングを巻き戻している最中に走る。その最中に
-                // SwiftUI側を触ると、macOS 26でメニューの再構築が走って落ちることがある
-                // (ViewerViewのページ一覧の後始末に同じ対処と、その経緯が書いてある)。
-                // 1回ランループを跨いでから消す。
-                DispatchQueue.main.async {
-                    self.highlightedRowID = nil
-                }
-            }
-        })
-    }
-
-    deinit {
-        // NotificationCenterはクロージャを強参照し続けるため、解除しないとそのままリークになる
-        // (RecentFilesStore.deinitと同じ理由・同じ形)。
-        //
-        // `MainActor.assumeIsolated`で囲わないこと。deinitがどのスレッドで走るかは
-        // SwiftUIが保証しておらず、メイン以外で走った瞬間にトラップする(observersのコメント参照)。
-        // `removeObserver`はスレッドセーフなので、そのまま呼んでよい。
-        for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
-        }
     }
 
     /// そのメニューがメニューバー(NSApp.mainMenu)の一部かどうか。

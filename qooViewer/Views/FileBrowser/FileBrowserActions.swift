@@ -75,7 +75,7 @@ final class FileBrowserActions {
         }
         let books = entries.filter(\.opensAsBook).map(\.url)
         if !books.isEmpty {
-            appState?.open(urls: books)
+            appState?.opening.open(urls: books)
         }
         for entry in entries where !entry.opensAsBook && !entry.isNavigableFolder {
             NSWorkspace.shared.openWithoutWaiting(entry.url)
@@ -108,14 +108,14 @@ final class FileBrowserActions {
     /// 本・画像のファイルを 1 つ、この窓で開く。画像は環境設定「画像ファイルを開くとき」に従う(フォルダ全体を本として、なら
     /// そのフォルダをその画像のページから。FileBrowserImageFileOpening)。
     /// - Parameter intent: 待ってから開くとき(リンクの先を解いた後)、待ち始めたときの開く意図。nil はその場で頼まれた要求。
-    private func openBookFile(_ entry: FileBrowserEntry, intent: AppState.OpenIntent?) {
+    private func openBookFile(_ entry: FileBrowserEntry, intent: BookOpening.Intent?) {
         guard let appState else { return }
         if case .folder(let folder, let page)? = imageFileTarget(for: entry) {
-            appState.open(folder: folder, landingOn: page, intent: intent)
+            appState.opening.open(folder: folder, landingOn: page, intent: intent)
         } else if let intent {
-            appState.open(url: entry.url, intent: intent)
+            appState.opening.open(url: entry.url, intent: intent)
         } else {
-            appState.open(urls: [entry.url])
+            appState.opening.open(urls: [entry.url])
         }
     }
 
@@ -152,33 +152,19 @@ final class FileBrowserActions {
     ///   渡されたらそれを引き継ぎ、新しく進めない(2026-10-04 のレビューの RC-1 ―― 以前はここで新しい意図を取ったので、リンクを
     ///   解く間に後から頼まれた本に勝ち、画像フォルダがその本を置き換える・確かめを待っているその本を捨てさせていた)。
     ///
-    /// 本として開く側でも、**ボリューム・マウントポイントは調べずに中へ移動する**(2026-10-24。根に画像があってもボリューム全体を 1 冊に
-    /// しない)。判定は直下に画像があるか(規則 1)だけ ―― 章ごとに画像フォルダを分けた本(規則 2)を本にすると、画像入りのフォルダを
-    /// 1 つ持つだけの棚のフォルダやボリュームが本になる(ツリーの Return と同じ決まり。`openTreeRow`)。
+    /// 本とみなすフォルダの決まりは `openTreeRow`(ツリーの Return と同じ)。
     private func openFolder(
-        _ entry: FileBrowserEntry, fromMenu: Bool, inheritedIntent: AppState.OpenIntent? = nil
+        _ entry: FileBrowserEntry, fromMenu: Bool, inheritedIntent: BookOpening.Intent? = nil
     ) -> Task<Void, Never>? {
         guard let state else { return nil }
-        let action = preferences?.fileBrowserImageFolderOpenAction ?? .openFolder
-        guard !fromMenu, action.opensAsBook, !Self.isVolumeOrMountPoint(entry) else {
+        guard !fromMenu else {
             state.navigate(to: entry.url)
             return nil
         }
         let startFolder = state.currentFolder
-        // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2)。「開く」の
-        // 操作なので、待ち始めるここで開く意図を進める(後から頼んだ方が勝つ。AppState.OpenIntent)。リンクの先なら、リンクを
-        // 解き始めたときの意図を引き継ぐ(RC-1)。
-        let intent = inheritedIntent ?? appState?.beginOpenIntent()
-        return Task { [weak self] in
-            let isBook = await Self.isImageFolder(entry.url)
-            guard let self, let state = self.state else { return }
-            if isBook {
-                guard let appState = self.appState, let intent, appState.isStillWanted(intent) else { return }
-                appState.open(url: entry.url, intent: intent)
-            } else if state.currentFolder == startFolder {
-                // 調べている間に別のフォルダへ移っていたら、後から引き戻さない。
-                state.navigate(to: entry.url)
-            }
+        return openTreeRow(entry, inheritedIntent: inheritedIntent) { [weak state] in
+            // 調べている間に別のフォルダへ移っていたら、後から引き戻さない。
+            if let state, state.currentFolder == startFolder { state.navigate(to: entry.url) }
         }
     }
 
@@ -230,36 +216,21 @@ final class FileBrowserActions {
     /// フォルダを、**ウインドウへ落としたのと同じ決まり**で本として開く: 直下に画像がある・章ごとに画像フォルダを分けたフォルダは
     /// それ全体を 1 冊、棚は先頭の本、本が 1 冊も無ければ開かずに知らせる(DroppedBooks)。前もって画像フォルダかを調べない
     /// (下調べはそれぞれの開き方が待ちの札を出して行う)。
-    /// - Parameter destination: nil ならこの窓で(`AppState.open(urls:)` ―― ドロップと同じ入口)。新しいタブ・ウインドウなら、
-    ///   「新規ウインドウで開く…」と同じ下調べ(`ExternalOpenPreparation.prepareForNewWindow`)を待ってから、本が無ければ窓を作らずに
+    /// - Parameter destination: nil ならこの窓で(`BookOpening.open(urls:)` ―― ドロップと同じ入口)。新しいタブ・ウインドウなら、
+    ///   「新規ウインドウで開く…」と同じ下調べ(`BookWindowOpener.openPrepared`)を待ってから、本が無ければ窓を作らずに
     ///   この窓に知らせる。
     func openAsBook(_ entry: FileBrowserEntry, in destination: BookOpenDestination?) {
         guard canOpenAsBook([entry]), let appState else { return UserFeedback.beep() }
         let url = effective(entry).url
         guard let destination else {
-            appState.open(urls: [url])
+            appState.opening.open(urls: [url])
             return
         }
         guard let openWindow, let launchCoordinator else { return UserFeedback.beep() }
-        let order = preferences?.siblingBookOrder ?? .byName
-        let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
-        // 新しいタブ・ウインドウはこの窓の本と競わないので、開く意図は取らない(SidePanelView.resolve と同じ)。札の「中止」だけを見る。
-        let wait = appState.beginOpenWait()
-        Task { @MainActor [weak appState, weak launchCoordinator] in
-            let answer = await FileSystem.run { access in
-                ExternalOpenPreparation.prepareForNewWindow([url], order: order, locale: locale, access: access)
-            }
-            appState?.endOpenWait(wait)
-            guard appState?.isOpenWaitCancelled(wait) != true, let launchCoordinator else { return }
-            switch answer {
-            case .open(let request):
-                BookWindowOpener.open(
-                    request, to: destination, from: appState, launchCoordinator: launchCoordinator, openWindow: openWindow
-                )
-            case .refuse(let message):
-                if let appState { appState.postViewerNotice(message) } else { UserFeedback.beep() }
-            }
-        }
+        BookWindowOpener.openPrepared(
+            [url], to: destination, from: appState, order: preferences?.siblingBookOrder ?? .byName,
+            locale: preferences?.effectiveLocale ?? AppLanguage.currentLocale, launchCoordinator: launchCoordinator, openWindow: openWindow
+        )
     }
 
     func showInFinder(_ entries: [FileBrowserEntry]) {
@@ -425,9 +396,7 @@ final class FileBrowserActions {
 
     /// 圧縮できるか(段階 6)。同じフォルダの項目だけ(1 つの zip の置き場所が決まらない)。
     func canCompress(_ entries: [FileBrowserEntry]) -> Bool {
-        guard canWrite(entries), let parent = entries.first?.url.deletingLastPathComponent() else { return false }
-        let parentID = FileBrowserState.id(for: parent)
-        return entries.allSatisfy { FileBrowserState.id(for: $0.url.deletingLastPathComponent()) == parentID }
+        canWrite(entries) && FileBrowserOperations.commonFolder(of: entries.map(\.url)) != nil
     }
 
     /// 展開できるか(段階 6)。**選んだ全部が書庫のときだけ**(書庫でない項目が混ざったら淡色。何が展開されるのか曖昧にしない)。
@@ -479,27 +448,16 @@ final class FileBrowserActions {
 
     // MARK: - アクセス権・よく使う項目
 
-    /// いま見ようとしているフォルダの読み取りを許可してもらう(SidePanelBrowserState.requestFolderAccessと同じ形)。
+    /// いま見ようとしているフォルダの読み取りを許可してもらう(FolderAccessStore.requestAccess。許可が付いた・既に覆われていたら読み直す)。
     func requestAccessToCurrentFolder() {
-        guard let state, let folder = state.currentFolder else { return }
+        guard let state, let folder = state.currentFolder, let folderAccess else { return }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folder
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(
-            localized: "Grant access to this folder.",
-            language: locale
-        )
-        // 操作されたウインドウのシート(2026-09-27。WindowSheet)。
-        WindowSheet.beginChoosing(panel) { [self] urls in
-            guard let granted = urls?.first else { return }
-            Task {
-                await folderAccess?.add(url: granted)
-                state.reload()
-            }
+        Task {
+            guard await folderAccess.requestAccess(
+                toFolder: folder, message: locale.text("Grant access to this folder."),
+                locale: locale
+            ) else { return }
+            state.reload()
         }
     }
 
@@ -508,15 +466,11 @@ final class FileBrowserActions {
     func addFavoriteLocation() {
         guard allowsSaving else { return }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = favoriteLocationPanelStartDirectory()
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(
-            localized: "Choose a folder to add to Favorite Locations.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: locale.text("Add"),
+            message: locale.text("Choose a folder to add to Favorite Locations."),
+            startingAt: favoriteLocationPanelStartDirectory()
         )
         // 操作されたウインドウのシート(2026-09-27。WindowSheet)。その間にファイルブラウザ機能が切られていたら足さない。
         WindowSheet.beginChoosing(panel) { [self] urls in
@@ -594,8 +548,8 @@ final class FileBrowserActions {
     @discardableResult
     private func openLink(_ entry: FileBrowserEntry, fromMenu: Bool) -> Task<Void, Never>? {
         let link = entry.url
-        // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。AppState.OpenIntent)。
-        let intent = appState?.beginOpenIntent()
+        // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。BookOpening.Intent)。
+        let intent = appState?.opening.beginOpenIntent()
         return Task { [weak self] in
             let target = await FileSystem.run { access in FileBrowserLinkResolver.openingTargetInfo(of: link, access: access) }
             guard let self else { return }
@@ -613,12 +567,12 @@ final class FileBrowserActions {
     /// - Parameter intent: リンクを解き始めたときの開く意図。本を開くとき(先が本・画像、先が画像フォルダで本として開く側)に照合する
     ///   (フォルダの中へ移る・既定のアプリで開くのはこの窓の本と競わないので見ない)。先がフォルダなら `openFolder` へ引き継ぐ ――
     ///   そこで新しく取ると、リンクを解く間に後から頼まれた本に勝ってしまう(2026-10-04 のレビューの RC-1)。
-    private func openResolved(_ target: FileBrowserEntry, fromMenu: Bool, intent: AppState.OpenIntent?) -> Task<Void, Never>? {
+    private func openResolved(_ target: FileBrowserEntry, fromMenu: Bool, intent: BookOpening.Intent?) -> Task<Void, Never>? {
         if target.isNavigableFolder {
             return openFolder(target, fromMenu: fromMenu, inheritedIntent: intent)
         }
         if target.opensAsBook {
-            guard let appState, let intent, appState.isStillWanted(intent) else { return nil }
+            guard let appState, let intent, appState.opening.isStillWanted(intent) else { return nil }
             openBookFile(target, intent: intent)
         } else {
             NSWorkspace.shared.openWithoutWaiting(target.url)
@@ -636,23 +590,26 @@ final class FileBrowserActions {
     /// 持つだけの棚のフォルダ(よく使う項目の根など)が Return で本として開き、展開できなかった(使い捨てボリュームでの実機検証、
     /// 2026-09-30。利用者の指示で規則 1 だけにした)。
     @discardableResult
-    func openTreeRow(_ entry: FileBrowserEntry, otherwise: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+    func openTreeRow(
+        _ entry: FileBrowserEntry, inheritedIntent: BookOpening.Intent? = nil, otherwise: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never>? {
         guard state != nil else { return nil }
         let action = preferences?.fileBrowserImageFolderOpenAction ?? .openFolder
-        // ボリューム(根の行)・マウントポイントは本にしない(`openFolder` と同じ。2026-10-24)。
+        // ボリューム(根の行)・マウントポイントは調べない(2026-10-24。根に画像があってもボリューム全体を 1 冊にしない)。
         guard action.opensAsBook, !Self.isVolumeOrMountPoint(entry) else {
             otherwise()
             return nil
         }
-        // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2。Return は「開く」の
-        // 操作なので、待ち始めるここで開く意図を進める。AppState.OpenIntent)。
-        let intent = appState?.beginOpenIntent()
+        // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2)。「開く」の
+        // 操作なので、待ち始めるここで開く意図を進める(後から頼んだ方が勝つ。BookOpening.Intent)。リンクの先なら、リンクを
+        // 解き始めたときの意図を引き継ぐ(RC-1)。
+        let intent = inheritedIntent ?? appState?.opening.beginOpenIntent()
         return Task { [weak self] in
             let isBook = await Self.isImageFolder(entry.url)
             guard let self, self.state != nil else { return }
             if isBook {
-                guard let appState = self.appState, let intent, appState.isStillWanted(intent) else { return }
-                appState.open(url: entry.url, intent: intent)
+                guard let appState = self.appState, let intent, appState.opening.isStillWanted(intent) else { return }
+                appState.opening.open(url: entry.url, intent: intent)
             } else {
                 otherwise()
             }
@@ -713,27 +670,37 @@ protocol FileBrowserEditResponding: AnyObject {
 extension FileBrowserActions: FileBrowserEditResponding {
     func canPerform(_ command: FileBrowserEditCommand) -> Bool {
         guard let state else { return false }
+        return canPerform(command, on: state.selectedEntries, in: state.currentFolder)
+    }
+
+    func perform(_ command: FileBrowserEditCommand) {
+        guard let state else { return }
+        carryOut(command, on: state.selectedEntries, in: state.currentFolder)
+    }
+
+    private func canPerform(_ command: FileBrowserEditCommand, on entries: [FileBrowserEntry], in folder: URL?) -> Bool {
+        guard let state else { return false }
         switch command {
-        case .copy: return canModify(state.selectedEntries)
-        case .copyPathname: return canCopyPathnames(state.selectedEntries)
-        case .cut, .moveToTrash, .deleteImmediately: return canChange(state.selectedEntries)
-        case .paste, .moveItemHere: return canPaste(into: state.currentFolder)
+        case .copy: return canModify(entries)
+        case .copyPathname: return canCopyPathnames(entries)
+        case .cut, .moveToTrash, .deleteImmediately: return canChange(entries)
+        case .paste, .moveItemHere: return canPaste(into: folder)
         case .goBack: return state.canGoBack
         case .goForward: return state.canGoForward
         case .goUp: return state.canGoUp
         }
     }
 
-    func perform(_ command: FileBrowserEditCommand) {
-        guard let state, canPerform(command) else { return }
+    private func carryOut(_ command: FileBrowserEditCommand, on entries: [FileBrowserEntry], in folder: URL?) {
+        guard let state, canPerform(command, on: entries, in: folder) else { return }
         switch command {
-        case .copy: copy(state.selectedEntries)
-        case .copyPathname: copyPathnames(state.selectedEntries)
-        case .cut: cut(state.selectedEntries)
-        case .paste: paste(into: state.currentFolder)
-        case .moveItemHere: paste(into: state.currentFolder, forceMove: true)
-        case .moveToTrash: moveToTrash(state.selectedEntries)
-        case .deleteImmediately: deleteImmediately(state.selectedEntries)
+        case .copy: copy(entries)
+        case .copyPathname: copyPathnames(entries)
+        case .cut: cut(entries)
+        case .paste: paste(into: folder)
+        case .moveItemHere: paste(into: folder, forceMove: true)
+        case .moveToTrash: moveToTrash(entries)
+        case .deleteImmediately: deleteImmediately(entries)
         case .goBack: state.goBack()
         case .goForward: state.goForward()
         case .goUp: state.goUp()
@@ -758,26 +725,18 @@ struct FileBrowserTreeEditTarget {
 ///   (2026-10-04 の監査 FBA-7)。
 extension FileBrowserActions {
     func canPerformInTree(_ command: FileBrowserEditCommand, on target: FileBrowserTreeEditTarget?) -> Bool {
-        guard state != nil, let target else { return false }
+        guard let target else { return false }
         switch command {
-        case .copy: return canModify([target.entry])
-        case .cut, .moveToTrash, .deleteImmediately: return !target.isRoot && canChange([target.entry])
-        case .paste, .moveItemHere: return canPaste(into: target.entry.url)
-        default: return false
+        case .copy, .paste, .moveItemHere: break
+        case .cut, .moveToTrash, .deleteImmediately: if target.isRoot { return false }
+        case .copyPathname, .goBack, .goForward, .goUp: return false
         }
+        return canPerform(command, on: [target.entry], in: target.entry.url)
     }
 
     func performInTree(_ command: FileBrowserEditCommand, on target: FileBrowserTreeEditTarget?) {
         guard let target, canPerformInTree(command, on: target) else { return }
-        switch command {
-        case .copy: copy([target.entry])
-        case .cut: cut([target.entry])
-        case .paste: paste(into: target.entry.url)
-        case .moveItemHere: paste(into: target.entry.url, forceMove: true)
-        case .moveToTrash: moveToTrash([target.entry])
-        case .deleteImmediately: deleteImmediately([target.entry])
-        default: break
-        }
+        carryOut(command, on: [target.entry], in: target.entry.url)
     }
 
     /// ツリーの行を右ペインへ出せるか(`performOnTreeRowInList` の前提)。根の行(`isTreeRoot`)と、親フォルダの無い行は出せない ――
@@ -951,7 +910,13 @@ enum FileBrowserMenuCommand {
 
     private static func allGroups(for kind: FileBrowserMenuKind) -> [[FileBrowserMenuCommand]] {
         switch kind {
-        case .folder:
+        case .folder, .tree:
+            // ツリーの行も、同じフォルダなら右ペインのフォルダと同じメニューにする(2026-10-04、ユーザー要望)。コピー・カットはツリーの
+            // キー ⌘C / ⌘X と揃えた。根の行はカット・ゴミ箱に入れる(⌥ ですぐに削除)・名前を変更・クイックルック・メタデータの編集を淡色に
+            // する(isTreeRoot)。圧縮・エイリアス・コレクション・書き出しは項目の URL だけで済むので同じに出す(できたものは行のフォルダの
+            // 親に置かれる)。名前を変更・クイックルック・メタデータの編集は一覧の選択を使うので、右ペインを親フォルダへ移して選んでから行う
+            // (`FileBrowserActions.performOnTreeRowInList`)。表示中のフォルダをゴミ箱に入れたら、右ペインは残っている祖先へ移る
+            // (FileBrowserState の読み込みの notFound)。
             [[.open, .openInNewTab, .openInNewNormalWindow, .openInNewPrivateWindow, .openWith],
              [.moveToTrash],
              [.getInfo, .rename, .compress, .makeAlias, .quickLook],
@@ -969,22 +934,6 @@ enum FileBrowserMenuCommand {
              [.showInFinder],
              [.createCollection, .addToCollection],
              [.editMetadata, .exportBook]]
-        case .tree:
-            // 同じフォルダなら右ペインのフォルダと同じメニューにする(2026-10-04、ユーザー要望)。コピー・カットはツリーのキー ⌘C / ⌘X と
-            // 揃えた。根の行はカット・ゴミ箱に入れる(⌥ ですぐに削除)・名前を変更・クイックルック・メタデータの編集を淡色にする(isTreeRoot)。
-            // 圧縮・エイリアス・コレクション・書き出しは項目の URL だけで済むので同じに出す(できたものは行のフォルダの親に置かれる)。
-            // 名前を変更・クイックルック・メタデータの編集は一覧の選択を使うので、右ペインを親フォルダへ移して選んでから行う
-            // (`FileBrowserActions.performOnTreeRowInList`)。表示中のフォルダをゴミ箱に入れたら、右ペインは残っている祖先へ移る
-            // (FileBrowserState の読み込みの notFound)。
-            [[.open, .openInNewTab, .openInNewNormalWindow, .openInNewPrivateWindow, .openWith],
-             [.moveToTrash],
-             [.getInfo, .rename, .compress, .makeAlias, .quickLook],
-             [.copy, .cut, .paste, .newFolder],
-             [.showInFinder, .addToFavoriteLocations],
-             [.createCollection, .addToCollection],
-             [.editMetadata, .exportBook],
-             [.addToSmartLibrary, .autoRename],
-             [.secretFolder]]
         case .background:
             // 「表示」「表示順序」のサブメニューは組む側が足す(FileBrowserMenuBuilder)。
             [[.paste, .newFolder]]
@@ -1067,24 +1016,22 @@ enum FileBrowserMenuCommand {
     func title(in context: FileBrowserMenuContext, locale: Locale, actions: FileBrowserActions? = nil) -> String {
         // 一覧にそのまま載っているフォルダなら「外す」(項目の数は変わらない)。
         if self == .secretFolder, actions?.isListedSecretFolder(context.entries) == true {
-            return String(localized: "Remove from Secret Folders", language: locale)
+            return locale.text("Remove from Secret Folders")
         }
         if self == .eject, let entry = FileBrowserActions.ejectTarget(context.entries) {
-            return String(format: String(localized: "Eject “%@”", language: locale), entry.displayName)
+            return locale.text("Eject “%@”", entry.displayName)
         }
         if self == .rename, context.entries.count > 1 {
-            return String(format: String(localized: "Rename %lld Items…", language: locale), context.entries.count)
+            return locale.text("Rename %lld Items…", context.entries.count)
         }
         // 「〈名前〉に展開」は作るフォルダの名前を出す(Finder の「アーカイブユーティリティ」は名前を見せずに作るので、何ができるか分からない)。
         if self == .extractToFolder {
             if context.entries.count == 1, let entry = context.entries.first {
-                return String(
-                    format: String(localized: "Extract to “%@”", language: locale), ArchiveExtractor.folderName(for: entry.url)
-                )
+                return locale.text("Extract to “%@”", ArchiveExtractor.folderName(for: entry.url))
             }
-            return String(localized: "Extract Each to Its Own Folder", language: locale)
+            return locale.text("Extract Each to Its Own Folder")
         }
-        return String(localized: title, language: locale)
+        return locale.text(title)
     }
 
     /// サブメニューの中身(サブメニューを持たない項目は nil)。
@@ -1175,6 +1122,10 @@ enum FileBrowserMenuCommand {
     @MainActor
     func perform(in context: FileBrowserMenuContext, actions: FileBrowserActions) {
         let entries = context.entries
+        if context.kind == .tree, let entry = entries.first, self == .editMetadata || self == .rename || self == .quickLook {
+            actions.performOnTreeRowInList(self, entry)
+            return
+        }
         switch self {
         case .open: actions.openFromMenu(entries)
         case .openInNewTab: entries.first.map { actions.open($0, in: .newTab) }
@@ -1185,12 +1136,7 @@ enum FileBrowserMenuCommand {
         case .openAsBookInNewNormalWindow: entries.first.map { actions.openAsBook($0, in: .newNormalWindow) }
         case .openAsBookInNewPrivateWindow: entries.first.map { actions.openAsBook($0, in: .newPrivateWindow) }
         case .createCollection: actions.createCollection(from: entries)
-        case .editMetadata:
-            if context.kind == .tree, let entry = entries.first {
-                actions.performOnTreeRowInList(self, entry)
-            } else {
-                actions.editMetadata(entries)
-            }
+        case .editMetadata: actions.editMetadata(entries)
         // サブメニューを持つ項目(中身は submenu / dynamicChildren)。
         case .addToCollection, .openWith, .alwaysOpenWith, .compress, .extract, .exportBook, .autoRename: break
         case .compressHere: actions.compress(entries, choosingDestination: false)
@@ -1198,12 +1144,7 @@ enum FileBrowserMenuCommand {
         case .extractHere: actions.extract(entries, placement: .contents, choosingDestination: false)
         case .extractToFolder: actions.extract(entries, placement: .ownFolder, choosingDestination: false)
         case .extractTo: actions.extract(entries, placement: .contents, choosingDestination: true)
-        case .rename:
-            if context.kind == .tree, let entry = entries.first {
-                actions.performOnTreeRowInList(self, entry)
-            } else {
-                actions.beginRename(entries)
-            }
+        case .rename: actions.beginRename(entries)
         case .copy: actions.copy(entries)
         case .copyPathname: actions.copyPathnames(entries)
         case .cut: actions.cut(entries)
@@ -1216,12 +1157,7 @@ enum FileBrowserMenuCommand {
         case .secretFolder: actions.toggleSecretFolder(entries)
         case .showInFinder: actions.showInFinder(entries)
         case .getInfo: actions.showInfo(entries)
-        case .quickLook:
-            if context.kind == .tree, let entry = entries.first {
-                actions.performOnTreeRowInList(self, entry)
-            } else {
-                actions.quickLook(entries)
-            }
+        case .quickLook: actions.quickLook(entries)
         case .makeAlias: actions.makeAliases(entries)
         case .eject: FileBrowserActions.ejectTarget(entries).map { actions.ejectVolume($0) }
         }
@@ -1230,18 +1166,28 @@ enum FileBrowserMenuCommand {
 
 /// AppKitの一覧(リスト・ツリー)の右クリックメニューを組む。項目は`FileBrowserMenuCommand`に委ねる。
 @MainActor
-final class FileBrowserMenuBuilder: NSObject {
-    private var context = FileBrowserMenuContext(kind: .background, entries: [], folder: nil)
-    private weak var actions: FileBrowserActions?
+enum FileBrowserMenuBuilder {
+    /// 一覧(リスト・アイコン)の右クリック: 押したものが選択に含まれるならその全部、外ならその 1 件だけ(選択は変えない。Finder と
+    /// 同じ)。項目の外(`clicked` が範囲の外)ならペースト・新規フォルダ・表示・表示順序。
+    static func rebuild(
+        _ menu: NSMenu, entries: [FileBrowserEntry], clicked: Int, selected: IndexSet, folder: URL?,
+        actions: FileBrowserActions?, locale: Locale
+    ) {
+        let isOnEntry = entries.indices.contains(clicked)
+        let targets = !isOnEntry ? IndexSet() : selected.contains(clicked) ? selected : IndexSet(integer: clicked)
+        rebuild(
+            menu, for: FileBrowserMenuContext(
+                kind: isOnEntry ? .of(entries[clicked]) : .background,
+                entries: targets.compactMap { entries.indices.contains($0) ? entries[$0] : nil }, folder: folder
+            ),
+            actions: actions, locale: locale
+        )
+    }
 
     /// `menu`の中身を`context`向けに作り直す。空きスペースには「表示」「表示順序」のサブメニューも付ける。
-    func rebuild(_ menu: NSMenu, for context: FileBrowserMenuContext, actions: FileBrowserActions?, locale: Locale) {
+    static func rebuild(_ menu: NSMenu, for context: FileBrowserMenuContext, actions: FileBrowserActions?, locale: Locale) {
         menu.removeAllItems()
-        // 既定の autoenablesItems = true は、対象がアクションに応答するだけで項目を有効にし、`isEnabled` を
-        // 無視する(段階3から、淡色にしたはずの項目がすべて押せる状態だった。段階4の実機検証 2026-09-13)。
-        menu.autoenablesItems = false
-        self.context = context
-        self.actions = actions
+        menu.autoenablesItems = false // 理由は NSMenu.add(_:)
         guard let actions else { return }
         for group in FileBrowserMenuCommand.groups(
             for: context.kind, includesLibrary: actions.isLibraryFeatureEnabled,
@@ -1249,249 +1195,59 @@ final class FileBrowserMenuBuilder: NSObject {
         ) {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             for command in group {
-                menu.addItem(fullMenuItem(for: command, locale: locale, actions: actions))
+                menu.addItem(item(for: command, in: context, locale: locale, actions: actions))
                 // ⌥ を押している間だけ入れ替わる項目(Finder と同じ)。AppKit の決まり: 元の項目の**すぐ後ろ**に置き、
                 // キーは同じ(どちらも無し)で修飾キーだけ違える。メニューを開いたまま ⌥ を押す・離すと、その場で入れ替わる。
                 if let alternate = command.optionAlternate(for: context.entries, actions: actions) {
-                    let item = fullMenuItem(for: alternate, locale: locale, actions: actions)
+                    let item = self.item(for: alternate, in: context, locale: locale, actions: actions)
                     item.isAlternate = true
                     item.keyEquivalentModifierMask = [.option]
                     menu.addItem(item)
                 }
                 // アンマウントできるボリュームなら「ゴミ箱に入れる」(と ⌥ の「すぐに削除…」)の後ろに「“名前”を取り出す」。
                 if command == .moveToTrash, FileBrowserActions.ejectTarget(context.entries) != nil {
-                    menu.addItem(fullMenuItem(for: .eject, locale: locale, actions: actions))
+                    menu.addItem(item(for: .eject, in: context, locale: locale, actions: actions))
                 }
             }
         }
         guard context.kind == .background, let state = actions.state else { return }
         menu.addItem(.separator())
-        let view = NSMenu()
-        for mode in FileBrowserViewMode.allCases {
-            let item = NSMenuItem(title: String(localized: mode.menuTitle, language: locale),
-                                  action: #selector(chooseViewMode(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = mode.rawValue
-            item.state = state.viewMode == mode ? .on : .off
-            view.addItem(item)
-        }
-        let viewItem = NSMenuItem(title: String(localized: "View", language: locale), action: nil, keyEquivalent: "")
-        viewItem.submenu = view
-        menu.addItem(viewItem)
-
-        let sort = NSMenu()
-        for key in FolderBrowserSortKey.allCases {
-            let item = NSMenuItem(title: String(localized: key.titleValue, language: locale),
-                                  action: #selector(chooseSortKey(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = key.rawValue
-            item.state = state.sortKey == key ? .on : .off
-            sort.addItem(item)
-        }
-        sort.addItem(.separator())
-        for direction in FolderBrowserSortDirection.allCases {
-            let item = NSMenuItem(title: String(localized: direction.titleValue, language: locale),
-                                  action: #selector(chooseSortDirection(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = direction.rawValue
-            item.state = state.sortDirection == direction ? .on : .off
-            sort.addItem(item)
-        }
-        let sortItem = NSMenuItem(title: String(localized: "Sort By", language: locale), action: nil, keyEquivalent: "")
-        sortItem.submenu = sort
-        menu.addItem(sortItem)
+        menu.add([
+            .submenu(title: locale.text("View"), children: FileBrowserViewMode.allCases.map { mode in
+                .toggle(title: locale.text(mode.menuTitle), state: state.viewMode == mode ? .on : .off) { [weak state] in
+                    state?.viewMode = mode
+                }
+            }),
+            .submenu(title: locale.text("Sort By"), children: FolderBrowserSortKey.allCases.map { key in
+                .toggle(title: locale.text(key.titleValue), state: state.sortKey == key ? .on : .off) { [weak state] in
+                    state?.sortKey = key
+                }
+            } + [.separator] + FolderBrowserSortDirection.allCases.map { direction in
+                .toggle(title: locale.text(direction.titleValue), state: state.sortDirection == direction ? .on : .off) {
+                    [weak state] in state?.sortDirection = direction
+                }
+            }),
+        ])
     }
 
     /// 1 項目ぶん(サブメニューを持つものは中身ごと)。
-    private func fullMenuItem(for command: FileBrowserMenuCommand, locale: Locale, actions: FileBrowserActions) -> NSMenuItem {
-        let item = menuItem(for: command, locale: locale, actions: actions)
+    private static func item(
+        for command: FileBrowserMenuCommand, in context: FileBrowserMenuContext, locale: Locale, actions: FileBrowserActions
+    ) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: command.title(in: context, locale: locale, actions: actions), isEnabled: command.isEnabled(in: context, actions: actions)
+        ) { [weak actions] in
+            if let actions { command.perform(in: context, actions: actions) }
+        }
         if let nodes = command.dynamicChildren(in: context, actions: actions, locale: locale) {
-            item.action = nil
-            item.submenu = Self.menu(from: nodes)
+            item.submenu = NSMenu(nodes: nodes)
         } else if let children = command.submenu {
-            item.action = nil
             let submenu = NSMenu()
             submenu.autoenablesItems = false
-            for child in children {
-                submenu.addItem(menuItem(for: child, locale: locale, actions: actions))
-            }
+            submenu.items = children.map { Self.item(for: $0, in: context, locale: locale, actions: actions) }
             item.submenu = submenu
         }
         return item
     }
-
-    private func menuItem(for command: FileBrowserMenuCommand, locale: Locale, actions: FileBrowserActions) -> NSMenuItem {
-        let item = NSMenuItem(
-            title: command.title(in: context, locale: locale, actions: actions),
-            action: #selector(performCommand(_:)), keyEquivalent: ""
-        )
-        item.target = self
-        item.representedObject = CommandBox(command)
-        item.isEnabled = command.isEnabled(in: context, actions: actions)
-        return item
-    }
-
-    /// 場面で変わるサブメニュー(FileBrowserMenuNode)を NSMenu に。スマートライブラリのリストの右クリックも使う。
-    static func menu(from nodes: [FileBrowserMenuNode]) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for node in nodes {
-            switch node {
-            case .separator:
-                menu.addItem(.separator())
-            case .item(let title, let image, let isEnabled, let action):
-                let item = NSMenuItem(title: title, action: #selector(MenuNodeBox.invokeAction(_:)), keyEquivalent: "")
-                let box = MenuNodeBox(action)
-                item.target = box
-                // target は weak なので、箱は項目の representedObject に持たせて生かす。
-                item.representedObject = box
-                item.image = image
-                item.showsImageOnMacOS27()
-                item.isEnabled = isEnabled
-                menu.addItem(item)
-            case .toggle(let title, let isOn, let isEnabled, let action):
-                let item = NSMenuItem(title: title, action: #selector(MenuNodeBox.invokeAction(_:)), keyEquivalent: "")
-                let box = MenuNodeBox(action)
-                item.target = box
-                item.representedObject = box
-                item.state = isOn ? .on : .off
-                item.isEnabled = isEnabled
-                menu.addItem(item)
-            case .submenu(let title, let isEnabled, let children):
-                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                item.submenu = Self.menu(from: children)
-                item.isEnabled = isEnabled
-                menu.addItem(item)
-            }
-        }
-        return menu
-    }
-
-    /// 場面で変わる項目の閉包を NSMenuItem の target にするための箱。
-    ///
-    /// **action を `perform(_:)` と名付けない**(段階 8 の実機検証 2026-09-14)。NSObject の `perform(_:)`(`performSelector:`)と
-    /// 名前がぶつかり、`#selector` がそちらを指して、項目を押しても何も起きなかった(テストはメニューを通らないので通っていた)。
-    private final class MenuNodeBox: NSObject {
-        let action: @MainActor () -> Void
-        init(_ action: @escaping @MainActor () -> Void) { self.action = action }
-        @objc func invokeAction(_ sender: NSMenuItem) { action() }
-    }
-
-    @objc private func performCommand(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? CommandBox, let actions else { return }
-        box.command.perform(in: context, actions: actions)
-    }
-
-    @objc private func chooseViewMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let mode = FileBrowserViewMode(rawValue: raw) else { return }
-        actions?.state?.viewMode = mode
-    }
-
-    @objc private func chooseSortKey(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let key = FolderBrowserSortKey(rawValue: raw) else { return }
-        actions?.state?.sortKey = key
-    }
-
-    @objc private func chooseSortDirection(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let direction = FolderBrowserSortDirection(rawValue: raw) else { return }
-        actions?.state?.sortDirection = direction
-    }
-
-    /// 項目の`representedObject`に列挙型を載せるための箱。
-    private final class CommandBox: NSObject {
-        let command: FileBrowserMenuCommand
-        init(_ command: FileBrowserMenuCommand) { self.command = command }
-    }
 }
 
-/// 場面で変わるサブメニューの中身(SwiftUI 版)。
-struct FileBrowserMenuNodeItems: View {
-    let nodes: [FileBrowserMenuNode]
-
-    var body: some View {
-        ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
-            switch node {
-            case .separator:
-                Divider()
-            case .item(let title, let image, let isEnabled, let action):
-                Button {
-                    action()
-                } label: {
-                    if let image {
-                        // macOS 27 SDK ではメニューの画像が既定で隠れる(NSMenuItem.showsImageOnMacOS27 のコメント)。
-                        // SwiftUI 側は`.titleAndIcon`で表示を指定する(macOS 27 のリリースノートが示す方法)。
-                        Label { Text(verbatim: title) } icon: { Image(nsImage: image) }
-                            .labelStyle(.titleAndIcon)
-                    } else {
-                        Text(verbatim: title)
-                    }
-                }
-                .disabled(!isEnabled)
-            case .toggle(let title, let isOn, let isEnabled, let action):
-                // Toggle の `set` は渡される値を使わない(HomeMenuItems の型コメント)。
-                Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
-                    Text(verbatim: title)
-                }
-                .disabled(!isEnabled)
-            case .submenu(let title, let isEnabled, let children):
-                if isEnabled {
-                    Menu {
-                        FileBrowserMenuNodeItems(nodes: children)
-                    } label: {
-                        Text(verbatim: title)
-                    }
-                } else {
-                    FileBrowserDisabledSubmenu(title: title)
-                }
-            }
-        }
-    }
-}
-
-/// 淡色のサブメニューの代わり。**SwiftUI の `.contextMenu` の中の `Menu` には `.disabled` が効かない**(2026-09-14、macOS 26.6 で実測。
-/// `.disabled` を `Menu` / `Group` / `Section` に付ける・`\.isEnabled` を入れる・`menuStyle` を変える・`primaryAction` 付き、のどれも親項目は
-/// 押せる見た目のままで、中の項目だけが淡色になった)。押せない `Button` は矢印が出ないが、項目の数は変わらない。
-/// ファイルブラウザのアイコン表示は 2026-09-15 に AppKit のメニューへ移ったので、使うのはコレクションの中の右クリック。
-///
-/// **メニューバーの `Menu` も同じ**(2026-10-03 と 2026-10-04 の実機: 親は押せる見た目のまま、中の項目は淡色)。メニューバーでは
-/// `MenuBarSubmenu` がこれで描き分ける(監査 X-1。淡色のときに中身を空にしていた「コレクションに登録」「このアプリケーションで開く」は、
-/// 押せる見た目の親を開くと空のサブメニューが出た)。
-struct FileBrowserDisabledSubmenu: View {
-    private let label: Text
-
-    init(title: String) {
-        label = Text(verbatim: title)
-    }
-
-    /// 題が LocalizedStringKey のとき(メニューバー。`Text` の引き方は `Menu("…")` と同じ)。
-    init(_ titleKey: LocalizedStringKey) {
-        label = Text(titleKey)
-    }
-
-    var body: some View {
-        Button {} label: { label }
-            .disabled(true)
-    }
-}
-
-extension NSMenuItem {
-    /// 画像を必ず表示させる。`FileBrowserMenuNode.item`の画像(「このアプリケーションで開く」のアプリアイコン)用。
-    ///
-    /// ■ macOS 27 SDK でリンクするとメニューの画像が既定で隠れる(2026-09-18、実機で確認)
-    /// macOS 27 から、メニューバーと右クリックメニューの項目の画像は AppKit が表示するかどうかを決め、
-    /// 既定では隠す。SF Symbols は 26 SDK 以降でリンクしたアプリから、アプリアイコンのような普通の画像も
-    /// **27 SDK でリンクしたアプリから**隠れる(macOS 27 リリースノート 170477566 / 179374305)。
-    /// Finder の「このアプリケーションで開く」は 27 でもアイコン付きなので、それに揃えて表示を指定する。
-    /// SF Symbols の項目(ほかのメニュー)は OS の新しい既定に任せ、ここは通さない。
-    ///
-    /// `preferredImageVisibility`は macOS 27 SDK にしかないので、`#if compiler`で 26 SDK(CI の Xcode 26.6)の
-    /// ビルドから外す。26 SDK でリンクしたビルドは普通の画像が隠れないので、外れても見た目は変わらない。
-    func showsImageOnMacOS27() {
-        #if compiler(>=6.4)
-        if #available(macOS 27.0, *) {
-            preferredImageVisibility = .visible
-        }
-        #endif
-    }
-}

@@ -179,15 +179,11 @@ nonisolated enum NetworkVolumeReading {
 
     /// `folder` の下の書庫を「ネットワーク上」とみなす(テスト専用)。終わったら `endTreatingAsRemoteForTesting`。
     static func treatAsRemoteForTesting(_ folder: URL) {
-        testLock.lock()
-        testRemoteFolders.insert(PlaceKey(folder))
-        testLock.unlock()
+        _ = testLock.withLock { testRemoteFolders.insert(PlaceKey(folder)) }
     }
 
     static func endTreatingAsRemoteForTesting(_ folder: URL) {
-        testLock.lock()
-        testRemoteFolders.remove(PlaceKey(folder))
-        testLock.unlock()
+        _ = testLock.withLock { testRemoteFolders.remove(PlaceKey(folder)) }
     }
 
     private static func isTreatedAsRemoteForTesting(_ url: URL) -> Bool {
@@ -267,19 +263,7 @@ nonisolated final class LocalFileSource: RandomAccessSource {
 
     /// 呼んだ側のバッファへ直接読む(Data を挟まない。パッケージ・CoreGraphics・ImageIO の読みはどれもここを通る)。
     func read(at offset: UInt64, into buffer: UnsafeMutableRawBufferPointer) throws -> Int {
-        guard let base = buffer.baseAddress, buffer.count > 0, offset < size else { return 0 }
-        let length = Int(min(UInt64(buffer.count), size - offset))
-        var done = 0
-        while done < length {
-            let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
-            if n < 0 {
-                if errno == EINTR { continue }
-                throw RandomAccessSourceError.readFailed(errno)
-            }
-            if n == 0 { break }
-            done += n
-        }
-        return done
+        try preadFully(fd: fd, offset: offset, into: buffer, size: size)
     }
 }
 
@@ -302,24 +286,29 @@ nonisolated final class MemoryDataSource: RandomAccessSource {
     }
 }
 
-/// `offset` から `count` バイト(ファイルの終わりで短くなる)を、短い読みを繰り返して読み切る。
+/// `offset` から `buffer` の大きさまで(ファイルの終わりで短くなる)を、短い読みを繰り返して読み切る。読めた数を返す。
+nonisolated func preadFully(fd: Int32, offset: UInt64, into buffer: UnsafeMutableRawBufferPointer, size: UInt64) throws -> Int {
+    guard let base = buffer.baseAddress, buffer.count > 0, offset < size else { return 0 }
+    let length = Int(min(UInt64(buffer.count), size - offset))
+    var done = 0
+    while done < length {
+        let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
+        if n < 0 {
+            if errno == EINTR { continue }
+            throw RandomAccessSourceError.readFailed(errno)
+        }
+        if n == 0 { break }
+        done += n
+    }
+    return done
+}
+
+/// `offset` から `count` バイト(ファイルの終わりで短くなる)。
 nonisolated func preadFully(fd: Int32, offset: UInt64, count: Int, size: UInt64) throws -> Data {
     guard count > 0, offset < size else { return Data() }
     let length = Int(min(UInt64(count), size - offset))
     var data = Data(count: length)
-    var done = 0
-    try data.withUnsafeMutableBytes { buffer in
-        guard let base = buffer.baseAddress else { return }
-        while done < length {
-            let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
-            if n < 0 {
-                if errno == EINTR { continue }
-                throw RandomAccessSourceError.readFailed(errno)
-            }
-            if n == 0 { break }
-            done += n
-        }
-    }
+    let done = try data.withUnsafeMutableBytes { try preadFully(fd: fd, offset: offset, into: $0, size: size) }
     if done < length { data.removeSubrange(done..<length) }
     return data
 }
@@ -374,7 +363,7 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
 
     /// 以下は `lock` で守る。
     private let lock = NSCondition()
-    private var remoteFD: Int32
+    private var remote: LocalFileSource?
     private var present: [Bool]
     private var presentCount = 0
     private var fetching: Set<Int> = []
@@ -408,16 +397,9 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
 
     init(url: URL, blockSize: Int = 64 << 10, readAhead: Int = 4 << 20, backgroundChunk: Int = 2 << 20,
          cacheDirectory: URL? = nil) throws {
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
-        guard fd >= 0 else { throw RandomAccessSourceError.cannotOpen }
-        var st = stat()
-        // 負の大きさは開けない扱い(LocalFileSource と同じ。`UInt64(…)` で trap した)。
-        guard fstat(fd, &st) == 0, st.st_size >= 0 else {
-            close(fd)
-            throw RandomAccessSourceError.cannotOpen
-        }
-        remoteFD = fd
-        size = UInt64(st.st_size)
+        let remote = try LocalFileSource(url: url)
+        self.remote = remote
+        size = remote.size
         self.blockSize = blockSize
         self.readAhead = readAhead
         self.backgroundChunk = max(blockSize, backgroundChunk)
@@ -432,7 +414,6 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
     }
 
     deinit {
-        if remoteFD >= 0 { close(remoteFD) }
         if cacheFD >= 0 {
             close(cacheFD)
             unlink(cacheURL.path)
@@ -455,23 +436,12 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
         return presentCount == present.count
     }
 
-    var fractionComplete: Double {
-        lock.lock(); defer { lock.unlock() }
-        return present.isEmpty ? 1 : Double(presentCount) / Double(present.count)
-    }
-
     /// 取り寄せをやめる。以後、手元に無い部分の読みは失敗する(本を閉じた後など)。
     func stop() {
-        lock.lock()
-        stopped = true
-        lock.broadcast()
-        lock.unlock()
-    }
-
-    /// 残りを裏で取り寄せ始める(取りやめない頼み。テストと、手放すまで取り寄せ続けてよい利用者のため)。
-    /// 本を開く経路は `StagedFillLease`(手放したら頼みも取り下げる)を使う。
-    func startBackgroundFill() {
-        beginBackgroundFill()
+        lock.withLock {
+            stopped = true
+            lock.broadcast()
+        }
     }
 
     /// 裏の取り寄せを頼む(`endBackgroundFill` と対にする)。揃っている・空のファイルでは何もしない(待つスレッドを作らない ――
@@ -539,9 +509,7 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
             // 手元へ書けなかった(空きが無いなど)。ネットワークから直接読んで返す(ページが読めなくならないように)。
             return try readRemoteDirectly(offset: offset, count: Int(end - offset))
         }
-        lock.lock()
-        let fd = cacheFD
-        lock.unlock()
+        let fd = lock.withLock { cacheFD }
         // 揃ったブロックがあるなら一時ファイルはある(作ってから取り寄せる)。
         return try preadFully(fd: fd, offset: offset, count: Int(end - offset), size: size)
     }
@@ -549,11 +517,8 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
     /// 手元へ置かずに、ネットワーク上のファイルから直接読む(一時ファイルへ書けなかったとき)。記述子が閉じるのは全部揃った
     /// ときだけで、そのときは手元へ書けているのでここへは来ない。
     private func readRemoteDirectly(offset: UInt64, count: Int) throws -> Data {
-        lock.lock()
-        let fd = remoteFD
-        lock.unlock()
-        guard fd >= 0 else { throw RandomAccessSourceError.stopped }
-        return try preadFully(fd: fd, offset: offset, count: count, size: size)
+        guard let remote = lock.withLock({ remote }) else { throw RandomAccessSourceError.stopped }
+        return try remote.read(at: offset, count: count)
     }
 
     private func block(containing offset: UInt64) -> Int {
@@ -635,27 +600,16 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
 
     /// 全部揃ったら、ネットワーク上のファイルの記述子を閉じる(`lock` を持って呼ぶ)。
     private func closeRemoteIfComplete() {
-        guard presentCount == present.count, remoteFD >= 0 else { return }
-        close(remoteFD)
-        remoteFD = -1
+        if presentCount == present.count { remote = nil }
     }
 
     private func fetch(_ run: ClosedRange<Int>) throws {
         let start = UInt64(run.lowerBound) * UInt64(blockSize)
         let length = Int(min(size - start, UInt64(run.count) * UInt64(blockSize)))
-        lock.lock()
-        let fd = remoteFD
-        let cfd: Int32
-        do {
-            cfd = try cacheDescriptor()
-        } catch {
-            lock.unlock()
-            throw error
-        }
-        lock.unlock()
+        let (remote, cfd) = try lock.withLock { (self.remote, try cacheDescriptor()) }
         // 取り寄せ中のブロックがある間は全部揃わないので、ここで記述子が閉じられることは無い。
-        guard fd >= 0 else { throw RandomAccessSourceError.stopped }
-        let data = try preadFully(fd: fd, offset: start, count: length, size: size)
+        guard let remote else { throw RandomAccessSourceError.stopped }
+        let data = try remote.read(at: start, count: length)
         // 読んでいる間にファイルが短くなった(サーバ側で書き換えられた)。中途半端なブロックを手元に置かない。
         guard data.count == length else { throw RandomAccessSourceError.readFailed(EIO) }
         try data.withUnsafeBytes { buffer in
@@ -725,9 +679,7 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
             try ensure(blocks: start...end, required: start...start, isForeground: false)
         } catch {
             // 読めなかった(切断など)・手元へ書けなかった。裏の取り寄せはやめる(前景の読みは、それぞれの読みで失敗を受け取る)。
-            lock.lock()
-            backgroundRunning = false
-            lock.unlock()
+            lock.withLock { backgroundRunning = false }
             return false
         }
         return true
@@ -797,10 +749,7 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
     /// その後ろで待たされた。同じファイルを 2 つのスレッドが同時に開いたら、先に登録したほうを使い、後のものは捨てる。
     func source(for url: URL) throws -> StagedFileSource {
         guard let key = Self.key(for: url) else { throw RandomAccessSourceError.cannotOpen }
-        lock.lock()
-        let existing = live[key]?.source
-        lock.unlock()
-        let opened = try existing ?? StagedFileSource(url: url)
+        let opened = try lock.withLock { live[key]?.source } ?? StagedFileSource(url: url)
         let source: StagedFileSource
         lock.lock()
         if let registered = live[key]?.source {
@@ -833,27 +782,7 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
     /// 読み手がいるもの(開いている本)は、読み手が持つので残る。
     func releaseHolds(onVolume mountPoint: String) {
         let prefix = mountPoint.hasSuffix("/") ? mountPoint : mountPoint + "/"
-        lock.lock()
-        var released: [StagedFileSource] = []
-        for (key, hold) in holds {
-            let path = key.split(separator: "|", maxSplits: 1).first.map(String.init) ?? ""
-            if path.hasPrefix(prefix) {
-                released.append(hold.source)
-                holds[key] = nil
-            }
-        }
-        live = live.filter { $0.value.source != nil || holds[$0.key] != nil }
-        lock.unlock()
-        // 強参照はロックの外で手放す(ここで記述子が閉じる)。
-        released.removeAll()
-    }
-
-    /// 猶予を今すぐ切る(テスト用)。
-    func expireAllHolds() {
-        lock.lock()
-        holds.removeAll()
-        live = live.filter { $0.value.source != nil }
-        lock.unlock()
+        releaseHolds { key, _ in key.split(separator: "|", maxSplits: 1).first?.hasPrefix(prefix) == true }
     }
 
     /// `lock` を持って呼ぶ。
@@ -861,27 +790,25 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
         guard sweepTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + gracePeriod, repeating: gracePeriod / 2)
-        timer.setEventHandler { [weak self] in self?.sweep() }
+        timer.setEventHandler { [weak self] in self?.releaseHolds { $1 <= Date() } }
         sweepTimer = timer
         timer.resume()
     }
 
-    private func sweep() {
-        lock.lock()
-        let now = Date()
-        var released: [StagedFileSource] = []
-        for (key, hold) in holds where hold.expiry <= now {
-            released.append(hold.source)
-            holds[key] = nil
+    /// 当てはまる猶予(鍵・期限)を切る。猶予が無くなれば見回りも止める。
+    private func releaseHolds(where isReleased: (String, Date) -> Bool) {
+        let released = lock.withLock {
+            let released = holds.filter { isReleased($0.key, $0.value.expiry) }
+            for key in released.keys { holds[key] = nil }
+            live = live.filter { $0.value.source != nil || holds[$0.key] != nil }
+            if holds.isEmpty {
+                sweepTimer?.cancel()
+                sweepTimer = nil
+            }
+            return released
         }
-        live = live.filter { $0.value.source != nil || holds[$0.key] != nil }
-        if holds.isEmpty {
-            sweepTimer?.cancel()
-            sweepTimer = nil
-        }
-        lock.unlock()
-        // 強参照はここで手放す(利用者がいなければ、ここで一時ファイルが消える)。ロックの外で。
-        released.removeAll()
+        // 強参照はロックの外で手放す(利用者がいなければ、ここで記述子が閉じて一時ファイルが消える)。
+        withExtendedLifetime(released) {}
     }
 }
 

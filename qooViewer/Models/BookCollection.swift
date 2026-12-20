@@ -75,13 +75,7 @@ nonisolated final class BookCollection {
 /// ライブラリ・コレクション・その中の本の変更を、変更した側以外のウインドウへも伝えるための
 /// 通知名(Notification.Name.bookmarksDidChange / .layoutDataDidChangeと同じ考え方)。
 ///
-/// userInfoの`"bookID"`(String)には、**本に関わる変更**(追加・削除・カバーの抽出結果)の
-/// ときだけ、その本のbookIDを入れる。ライブラリ/コレクション自体の作成・リネーム・削除では
-/// userInfoを付けない。
+/// 中身は`SavedDataChange`。**本に関わる変更**(追加・削除・カバーの抽出結果)のときだけ、その本を入れる。
 extension Notification.Name {
     static let collectionsDidChange = Notification.Name("qooViewer.collectionsDidChange")
-    /// userInfo のこの鍵が true なら、カバーの抽出の結果(`.ready` / `.failed`)を書いただけの変更(2026-09-25)。
-    /// 抽出役(CollectionCoverExtractor)は、この知らせでは待ち行列を組み直さない ―― 結果が新しい「抽出待ち」を生むことは無いのに、
-    /// 以前は 1 冊終わるたびに全登録の走査(全冊の控え取り・抽出待ちの絞り込み)をやり直していた(冊数の 2 乗)。
-    static let collectionsDidChangeIsCoverResultKey = "isCoverResult"
 }

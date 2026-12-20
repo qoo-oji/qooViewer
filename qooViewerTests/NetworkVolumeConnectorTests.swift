@@ -182,6 +182,56 @@ struct NetworkServerDirectoryTests {
     }
 }
 
+/// ツリーがサーバを探す・繋ぐ所(`FileBrowserTreeServers`)。
+@MainActor
+struct FileBrowserTreeServersTests {
+    private func settle() async {
+        // 待ち: 周回(メインの順番で決まる。時間では決まらない)
+        for _ in 0..<5 { await Task.yield() }
+    }
+
+    @Test("繋いだボリュームへ移るのは、まだ出ているツリーの右ペインだけ")
+    func connectResultReachesOnlyAShownTree() async throws {
+        let temporary = try TemporaryDirectory("tree-servers")
+        let suite = PreferencesSuite(label: "tree-servers")
+        defer { withExtendedLifetime(suite) {} }
+        let share = try temporary.directory("share"), other = try temporary.directory("other")
+        let fake = FakeNetworkVolumeConnector()
+        let directory = NetworkServerDirectory(transport: fake)
+        let state = FileBrowserState(defaults: suite.defaults)
+        defer { state.releaseResources() }
+        var shown: [[String]] = []
+        let servers = FileBrowserTreeServers(onServersChange: { names, _ in shown.append(names) }, onConnectingChange: {})
+        servers.directory = directory
+        servers.state = state
+
+        servers.start()
+        servers.start()
+        #expect(fake.startCount == 1, "始めたままの 2 回目は重ねない")
+        fake.send(["NAS-A"])
+        await settle()
+        #expect(shown.last == ["NAS-A"])
+
+        servers.connect(to: "NAS-A")
+        await settle()
+        fake.finishMount(with: .mounted([share.path]))
+        await settle()
+        #expect(state.currentFolder?.path == share.path)
+
+        // 繋いでいる間にツリーが捨てられたら、右ペインを動かさない。
+        servers.connect(to: "NAS-A")
+        await settle()
+        servers.state = nil
+        fake.finishMount(with: .mounted([other.path]))
+        await settle()
+        #expect(state.currentFolder?.path == share.path)
+
+        servers.stop()
+        #expect(fake.stopCount == 1)
+        #expect(shown.last == [])
+    }
+}
+
 /// アンマウントのボタンを付けるボリューム(VolumeUnmounting)。マウント表は作り物なので、ネットワーク越しの行と、付けない行だけを確かめる
 /// (ローカルの外付けかどうかはボリュームへの問い合わせで決まる ―― 実機で確かめる)。
 struct VolumeUnmountingTests {

@@ -157,10 +157,6 @@ final class SmartLibraryStore: ObservableObject {
 
     // MARK: - ピン留め
 
-    func isPinned(_ value: SmartFacetValue, in field: SmartFacetField) -> Bool {
-        pins[field]?.contains(value) ?? false
-    }
-
     func togglePin(_ value: SmartFacetValue, in field: SmartFacetField) {
         var values = pins[field] ?? []
         if let index = values.firstIndex(of: value) { values.remove(at: index) } else { values.append(value) }
@@ -191,20 +187,10 @@ final class SmartLibraryStore: ObservableObject {
         save()
     }
 
-    /// アプリ自身が名前を変えた・移したフォルダの登録を新しいパスへ付け替える(FavoriteLocationStore.relocate と同じ規則)。
+    /// アプリ自身が名前を変えた・移したフォルダの登録を新しいパスへ付け替える(規則は FileSystemChange.relocating)。
     @discardableResult
     func relocate(using change: FileSystemChange) -> Bool {
-        guard !change.relocations.isEmpty else { return false }
-        var relocated: [Folder] = []
-        var seen = Set<String>()
-        var changed = false
-        for folder in folders {
-            let path = change.relocatedPath(for: folder.path).map(PlaceKey.trimmingTrailingSlashes) ?? folder.path
-            if path != folder.path { changed = true }
-            guard seen.insert(path).inserted else { continue }
-            relocated.append(path == folder.path ? folder : Folder(id: folder.id, path: path))
-        }
-        guard changed else { return false }
+        guard let relocated = change.relocating(folders, path: \.path, rebuild: { Folder(id: $0.id, path: $1) }) else { return false }
         folders = relocated
         save()
         return true

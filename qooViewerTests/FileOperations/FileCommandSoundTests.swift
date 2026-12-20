@@ -25,12 +25,12 @@ struct FileCommandSoundTests {
 
         init(sound: SystemSoundEffect?) { completionSound = sound }
 
-        func execute() async throws -> FileCommandResult {
+        func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
             if let error { throw error }
             return result
         }
 
-        func undo() async throws -> FileUndoResult { .complete }
+        func undo(in context: FileCommandContext) async throws -> FileUndoResult { .complete }
     }
 
     @Test(arguments: SystemSoundEffect.allCases)
@@ -58,7 +58,7 @@ struct FileCommandSoundTests {
         let url = URL(fileURLWithPath: "/tmp/qooViewerTests-never/a")
         let folder = URL(fileURLWithPath: "/tmp/qooViewerTests-never", isDirectory: true)
         #expect(MoveFilesCommand(items: [url], destination: folder, options: .init()).completionSound == .operationComplete)
-        #expect(CopyFilesCommand(items: [url], destination: folder, options: .init()).completionSound == .operationComplete)
+        #expect(CreateItemsCommand.copy([url], to: folder, options: .init()).completionSound == .operationComplete)
         #expect(TrashFilesCommand(items: [url]).completionSound == .moveToTrash)
         #expect(DeleteFilesImmediatelyCommand(items: [url]).completionSound == .permanentDelete)
         #expect(RenameFileCommand(item: url, newName: "b").completionSound == nil)
@@ -66,7 +66,7 @@ struct FileCommandSoundTests {
         let composite = CompositeFileCommand(displayName: "c", children: [
             RenameFileCommand(item: url, newName: "b"),
             TrashFilesCommand(items: [url]),
-            CopyFilesCommand(items: [url], destination: folder, options: .init()),
+            CreateItemsCommand.copy([url], to: folder, options: .init()),
         ])
         #expect(composite.completionSound == .moveToTrash)
     }

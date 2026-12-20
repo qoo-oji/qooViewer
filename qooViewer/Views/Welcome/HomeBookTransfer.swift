@@ -75,7 +75,7 @@ enum HomeBookDragTracker {
     }
 
     /// どのウインドウからであれ、ホームから始まった本のドラッグの最中か(左ペインのコレクションの行が「登録済みの本を
-    /// 運んできた」と読むため。CollectionTileDropTarget)。
+    /// 運んできた」と読むため。`fileURLDropTarget`)。
     static var isDraggingFromHome: Bool { isActive }
 }
 
@@ -194,26 +194,26 @@ extension CollectionMenuLibrary {
     /// (サブメニューにせず、押すとそのまま名前を訊く)。
     static func createMenuNodes(
         for libraries: [CollectionMenuLibrary], create: @escaping @MainActor (UUID) -> Void
-    ) -> [FileBrowserMenuNode]? {
+    ) -> [MenuNode]? {
         guard libraries.count > 1 else { return nil }
         return libraries.map { library in
-            .item(title: library.name, image: nil, isEnabled: true, action: { create(library.id) })
+            .item(title: library.name, action: { create(library.id) })
         }
     }
 
     /// 「コレクションに登録」のサブメニュー。ライブラリが 1 つなら 1 段で並べる(ライブラリの名前を見せる意味が無い)。
     static func addMenuNodes(
         for libraries: [CollectionMenuLibrary], locale: Locale, add: @escaping @MainActor (UUID) -> Void
-    ) -> [FileBrowserMenuNode] {
-        func collectionItems(_ library: CollectionMenuLibrary) -> [FileBrowserMenuNode] {
+    ) -> [MenuNode] {
+        func collectionItems(_ library: CollectionMenuLibrary) -> [MenuNode] {
             guard !library.collections.isEmpty else {
                 return [.item(
-                    title: String(localized: "No Collections", language: locale), image: nil, isEnabled: false, action: {}
+                    title: locale.text("No Collections"), isEnabled: false, action: {}
                 )]
             }
             return library.collections.map { collection in
                 .item(
-                    title: collection.name, image: nil, isEnabled: !library.syncedCollectionIDs.contains(collection.id),
+                    title: collection.name, isEnabled: !library.syncedCollectionIDs.contains(collection.id),
                     action: { add(collection.id) })
             }
         }
@@ -241,6 +241,38 @@ enum CollectionBookAdding {
         var skippedSecretCount = 0
         /// フォルダと同期しているコレクションなので足さなかった(CollectionRow.isSynced。2026-12-05)。
         var refusedAsSynced = false
+
+        /// 「コレクションに登録」の後の知らせの文。1 冊なら本の名前、複数なら冊数。既に入っていて足さなかった本
+        /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
+        func message(locale: Locale) -> String {
+            // フォルダと同期しているコレクションには足せなかった。
+            guard !refusedAsSynced else {
+                return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
+            }
+            // シークレットフォルダの本を入れなかったことを添える(CollectionStore.makePendingItems)。
+            guard skippedSecretCount == 0 else {
+                let secret = CollectionStore.secretBooksNotAddedMessage(count: skippedSecretCount, locale: locale)
+                guard requestedCount > 0 else { return secret }
+                return Result(addedTitles: addedTitles, requestedCount: requestedCount, collectionName: collectionName)
+                    .message(locale: locale) + " " + secret
+            }
+            let addedCount = addedTitles.count
+            if addedCount == 0 {
+                return locale.text("Already in the collection “%@”", collectionName)
+            }
+            if addedCount < requestedCount {
+                return locale.text(
+                    "Added %1$lld of %2$lld books to the collection “%3$@” (the rest were already in it)",
+                    addedCount,
+                    requestedCount,
+                    collectionName
+                )
+            }
+            if addedCount == 1 {
+                return locale.text("Added “%1$@” to the collection “%2$@”", addedTitles[0], collectionName)
+            }
+            return locale.text("Added %1$lld books to the collection “%2$@”", addedCount, collectionName)
+        }
     }
 
     /// - Returns: 登録した結果。コレクションが待っている間に消された・入れる本が無ければ nil。

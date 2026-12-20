@@ -22,23 +22,14 @@ final class WindowTabGroupObserver: ObservableObject {
     private weak var window: NSWindow?
     private weak var observedGroup: NSWindowTabGroup?
     private var groupObservation: NSKeyValueObservation?
-    /// deinitから外すためにnonisolated(unsafe)(触るのはメインスレッドだけ)。
-    nonisolated(unsafe) private var becomeKeyObserver: NSObjectProtocol?
-
-    /// detach が来ないまま手放されたときの保険(2026-10-25 のリークの点検。閉包は weak self だが、購読の登録だけが残り続けた)。
-    /// KVO の `groupObservation` は自分の deinit で外れる。
-    deinit {
-        if let becomeKeyObserver { NotificationCenter.default.removeObserver(becomeKeyObserver) }
-    }
+    private var becomeKeyObserver: AnyCancellable?
 
     /// 見張るウインドウを決める(nilなら見張りをやめる)。ViewerViewのsetUpWindowObserversから呼ぶ。
     func attach(to window: NSWindow?) {
         detach()
         self.window = window
         guard let window else { return }
-        becomeKeyObserver = NotificationCenter.default.addObserver(
-            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-        ) { @Sendable [weak self] _ in
+        becomeKeyObserver = NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification, object: window) { [weak self] _ in
             Task { @MainActor [weak self] in self?.refresh() }
         }
         refresh()
@@ -46,9 +37,6 @@ final class WindowTabGroupObserver: ObservableObject {
 
     /// 見張りをやめる。ViewerViewが消えるとき(handleOnDisappear)に呼ぶ。
     func detach() {
-        if let becomeKeyObserver {
-            NotificationCenter.default.removeObserver(becomeKeyObserver)
-        }
         becomeKeyObserver = nil
         groupObservation?.invalidate()
         groupObservation = nil

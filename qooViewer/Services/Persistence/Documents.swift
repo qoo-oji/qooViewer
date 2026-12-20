@@ -208,7 +208,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         guard let file = location(name) else { return nil }
         let base = (name as NSString).deletingPathExtension
         let fileExtension = (name as NSString).pathExtension
-        let prefix = "\((base as NSString).lastPathComponent).unreadable-"
+        let prefix = UnreadableCopy.prefix(for: (base as NSString).lastPathComponent)
         let original = try? access.read(file)
         let folder = file.deletingLastPathComponent()
         let kept = ((try? access.list(folder, ListOptions(includesHidden: true))) ?? [])
@@ -220,8 +220,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
                 return relative(candidate.lastPathComponent)
             }
         }
-        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
-        let copyName = prefix + stamp + (fileExtension.isEmpty ? "" : ".\(fileExtension)")
+        let copyName = prefix + UnreadableCopy.stamp() + (fileExtension.isEmpty ? "" : ".\(fileExtension)")
         do {
             try access.copy(file, to: folder.appendingPathComponent(copyName, isDirectory: false))
             return relative(copyName)
@@ -254,6 +253,18 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         Self.requireOffMain()
         return listing(recursive: recursive, DiskFootprint.fields.union(.kind), using: access)
             .reduce(0) { total, item in item.info.kind == .file ? total + DiskFootprint.bytes(item.info) : total }
+    }
+
+    /// 行の残っていない絵を消す(直下の `<拡張子>` のファイルのうち、名前から読めた持ち主の id が `keeping` に無いもの)。名前から
+    /// 持ち主が読めないファイルはこのアプリが書いたものではないので触らない。コレクションの表紙と焼いた札の絵が、同じ掃除をそれぞれ
+    /// 写していたものをまとめた(2026-12-18、B5)。
+    func removeOrphans(
+        withExtension ext: String, keeping ids: Set<UUID>, owner: (_ baseName: String) -> UUID?, using access: borrowing FileAccess
+    ) {
+        for entry in entries(using: access) where (entry.name as NSString).pathExtension.lowercased() == ext {
+            guard let id = owner((entry.name as NSString).deletingPathExtension), !ids.contains(id) else { continue }
+            remove(entry.name, using: access)
+        }
     }
 
     /// 上限を超えていたら、日時(最終アクセスの印)の古いものから上限の 8 割まで消す(削除のたびにすぐ上限へ戻らないように)。

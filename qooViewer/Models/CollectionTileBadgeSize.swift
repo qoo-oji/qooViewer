@@ -16,8 +16,6 @@ enum CollectionTileBadgeSize: String, CaseIterable, Identifiable, Codable, Hasha
     case medium
     case large
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .small: return "Small"

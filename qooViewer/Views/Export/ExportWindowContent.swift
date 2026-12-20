@@ -2,30 +2,30 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// 各出力ウインドウ(EPUB / PDF / CBZ)の、形式ごとに異なるところだけを束ねた設定。
-/// 一覧・列幅・進捗・結果・出力先選択といった残りの部分はExportWindowContentが共通で持つ。
-struct ExportWindowConfiguration {
-    /// カバー列を表示するか。EPUB/CBZはカバー画像を選べるためtrue、PDFはカバーの概念自体が
-    /// 無いためfalse(BookExportViewModel.supportsCoverSelectionと必ず揃えること)。
-    let showsCoverColumn: Bool
-    /// 対象になる本が1冊も無いときの説明文。
-    let emptyDescription: LocalizedStringKey
-    /// 一覧の下に常時表示しておく注意書き(PDFの「見開き情報は失われる」など)。不要ならnil。
-    let warningBanner: LocalizedStringKey?
-    let progressTitle: LocalizedStringKey
-    /// 出力ファイルの拡張子。同名確認のメッセージに使う。
-    let fileExtension: String
-    /// 出力先フォルダ選択パネルに出すメッセージ。アプリ内表示言語で解決する必要があるため
-    /// (OSのロケールとは独立しているため。QooViewerApp参照)、Localeを受け取る形にしてある。
-    let destinationPanelMessage: (Locale) -> String
-    let lastUsedFolder: LastUsedFolderMemory
-    /// ウインドウの最小幅の下限(列幅から計算した値とのmaxを取る)。
-    let minimumWindowWidth: CGFloat
+/// 本の書き出しウインドウ(ファイルメニューの「EPUB / PDF / CBZ の書き出し…」。設計コンセプト7節)。「ブックマーク・レイアウトの編集」と
+/// 同じく、本を開いているかどうかに関わらずいつでも開ける。3つの形式で違うのは文言・カバー列・オプションの項目だけで、
+/// どれも`BookExportFormat`が答える。
+struct BookExportWindow: View {
+    let format: BookExportFormat
+
+    @EnvironmentObject private var bookmarkStore: BookmarkStore
+    @EnvironmentObject private var layoutStore: LayoutStore
+    @EnvironmentObject private var metadataStore: BookMetadataStore
+    @EnvironmentObject private var preferences: AppPreferences
+
+    var body: some View {
+        OwnedWindowModel(minWidth: ExportWindowContent.minimumWidth(for: format)) {
+            BookExportViewModel(
+                format: format, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
+                metadataStore: metadataStore, preferences: preferences
+            )
+        } content: {
+            ExportWindowContent(viewModel: $0)
+        }
+    }
 }
 
 /// 一覧の右端に並ぶインジケータ列(レイアウト/ブックマーク/メタデータ)の寸法。
-/// 列の幅指定とウインドウ最小幅の計算の双方から参照するため、ジェネリックな
-/// ExportWindowContentの外に出してある(型引数を書かずに参照できるようにするため)。
 enum ExportRowMetrics {
     /// アイコン3つ(レイアウト/ブックマーク/メタデータ)を並べた領域の幅。
     /// スロットの寸法とアイコンの出し分け方はExportIndicatorIconにまとめてある
@@ -36,15 +36,13 @@ enum ExportRowMetrics {
     /// 前後に足していたが、一覧をネイティブのTableへ置き換えてからは列の左右余白はTableが
     /// 持つため、アイコン3つ分に僅かな余裕を足すだけにしてある。
     static let indicatorColumnWidth: CGFloat = indicatorIconsWidth + 8
-    /// 先頭のチェックボックス列の幅。
-    static let checkboxColumnWidth: CGFloat = 20
 }
 
 /// ファイル名列・タイトル列・著者名列・カバー列の「開いた直後の幅」(ユーザー要望: 各列に
 /// 表示する文字列の長さに応じて、ウインドウ幅と各列の幅を自動調整してほしい)。
 /// TableColumnの`.width(min:ideal:)`のidealとして渡す値で、以降はユーザーがヘッダーの
 /// 区切り線をドラッグして自由に変えられる(結果はTableColumnCustomizationが保持する)。
-/// カバー列はshowsCoverColumnがfalseなら使わない。
+/// カバー列は、カバーを選べない形式(PDF)では使わない。
 struct ExportColumnWidths: Equatable {
     /// 各列がこれ以上狭くならない下限。ウインドウの最小幅の算出にも使う。
     static let fileNameMin: CGFloat = 130
@@ -58,16 +56,8 @@ struct ExportColumnWidths: Equatable {
     var cover: CGFloat = 150
 }
 
-/// 出力ウインドウの実体表示。@ObservedObjectでViewModelを直接観測するため、rows/selection/
-/// isExporting等のすべての変化がここで正しく再描画される(各Windowの親ビュー自身は
-/// ViewModelを観測していないため、この子ビューを分けないと@Publishedの変化が再描画に
-/// 反映されない)。
-///
-/// 形式ごとの出力オプション(チェックボックス群)だけはoptionsクロージャで受け取る。
-struct ExportWindowContent<Options: View>: View {
+private struct ExportWindowContent: View {
     @ObservedObject var viewModel: BookExportViewModel
-    let configuration: ExportWindowConfiguration
-    @ViewBuilder let options: () -> Options
 
     @EnvironmentObject private var preferences: AppPreferences
     /// ユーザー要望: 「出力を開始」ボタンの左に「キャンセル」ボタンを追加し、書き出さずに
@@ -77,16 +67,13 @@ struct ExportWindowContent<Options: View>: View {
     @State private var insufficientSpaceMessage: String?
     /// 固定の保存先のブックマークを解いている間(`startExportButtonTapped`)。ボタンを淡色にし、長引けば回転表示を出す。
     @State private var isResolvingDestination = false
-    /// 形式ごとの出力オプション(optionsクロージャ)を出すポップオーバーの表示状態
+    /// 形式ごとの出力オプションを出すポップオーバーの表示状態
     /// (ユーザー要望: チェックボックス類は常時表示ではなく、ボタンを押したときだけ出す)。
     @State private var isOptionsPopoverPresented = false
     /// 対象一覧の絞り込み(ExportFilterOptions)を出すポップオーバーの表示状態。
     /// 出し方は隣の「書き出しオプション…」と揃えてある(ユーザーの指示)。
     @State private var isFilterPopoverPresented = false
     @State private var columnWidths = ExportColumnWidths()
-    /// autoSizeColumnsIfNeeded()を、一覧の行が出そろった時点で1回だけ実行するためのフラグ
-    /// (SidebarWidthEstimatorと同じ考え方。以降はユーザーの手動ドラッグを優先し、
-    /// 内容の変化のたびに勝手にリサイズしないようにする)。
     @State private var didAutoSizeColumns = false
     /// ユーザーがタイトル行の区切り線をドラッグして変えた列幅を、Tableに保持させるための入れ物
     /// (ユーザー要望: タイトル行の区切り線をドラッグして列の幅を調整できるようにしてほしい)。
@@ -98,7 +85,7 @@ struct ExportWindowContent<Options: View>: View {
     /// 各列の幅以外に、1行が必ず使う固定幅。チェックボックス列＋インジケータ列に加え、
     /// Table(insetスタイル)の左右余白・列間の隙間・スクロールバーのためのおおよその余裕。
     private var fixedChromeWidth: CGFloat {
-        ExportRowMetrics.checkboxColumnWidth + ExportRowMetrics.indicatorColumnWidth + 72
+        ListSelectionCell.width + ExportRowMetrics.indicatorColumnWidth + 72
     }
 
     /// 各列の下限幅から逆算した、ウインドウに最低限必要な幅(ユーザー要望: 右端の
@@ -106,38 +93,27 @@ struct ExportWindowContent<Options: View>: View {
     /// Table自身が横スクロールで面倒を見る。
     private var contentMinWidth: CGFloat {
         ExportColumnWidths.fileNameMin + ExportColumnWidths.titleMin + ExportColumnWidths.authorMin
-            + (configuration.showsCoverColumn ? ExportColumnWidths.coverMin : 0)
+            + (viewModel.supportsCoverSelection ? ExportColumnWidths.coverMin : 0)
             + fixedChromeWidth
     }
 
-    /// ユーザー要望: 各列に表示する文字列の長さに応じて、ウインドウ幅と各列の幅を自動調整して
-    /// ほしい。一覧に並ぶ内容(ファイル名・タイトル・著者名)を基に、省略表示("…")にならずに
-    /// 済む幅をあらかじめ計算する。SidebarWidthEstimatorと同じく、リストの内容が変わるたびに
-    /// 勝手にリサイズされると使い勝手が悪いため、行が出そろった最初の1回だけ行う
-    /// (以降はユーザーのドラッグ=columnCustomizationに委ねる)。
-    ///
-    /// バグ修正(ユーザー報告: PDF/CBZ出力ウインドウでファイル名列が狭いまま省略表示になり、
-    /// インジケータ列の左に異様に広い余白ができる): 以前はこれを.onAppearからだけ呼んでいた。
-    /// しかしviewModel.rowsは、元ファイルの実在確認をメインアクターの外へ逃がした結果
-    /// (reload()のTask.detached参照)、必ず.onAppearより後に埋まる。そのため
-    /// rows.isEmptyのguardに毎回はじかれ、自動調整は事実上一度も動いていなかった。
-    /// 行が入った時点でも呼ぶようにして、実際に自動調整が効くようにする。
-    private func autoSizeColumnsIfNeeded() {
-        guard !didAutoSizeColumns, !viewModel.rows.isEmpty else { return }
-        let fileNames = viewModel.rows.map(\.displayName)
-        let titles = viewModel.rows.map { viewModel.titleOverrides[$0.bookID] ?? $0.displayName }
-        let authors = viewModel.rows.map { viewModel.authorOverrides[$0.bookID] ?? "" }
+    /// 形式ごとの、ウインドウの最小幅の下限(列幅から計算した値とのmaxを取る)。
+    static func minimumWidth(for format: BookExportFormat) -> CGFloat { format == .pdf ? 700 : 820 }
+
+    /// ユーザー要望: 一覧に並ぶ内容(ファイル名・タイトル・著者名)を基に、省略表示("…")にならずに済む列幅を決める。
+    private func measureColumns() {
         columnWidths.fileName = ExportColumnWidthEstimator.idealWidth(
-            for: fileNames, minWidth: ExportColumnWidths.fileNameMin, maxWidth: 420,
+            for: viewModel.rows.map(\.displayName), minWidth: ExportColumnWidths.fileNameMin, maxWidth: 420,
             extraChrome: 44 // フォーマットバッジぶんの余白
         )
         columnWidths.title = ExportColumnWidthEstimator.idealWidth(
-            for: titles, minWidth: ExportColumnWidths.titleMin, maxWidth: 420
+            for: viewModel.rows.map { viewModel.titleOverrides[$0.bookID] ?? $0.displayName },
+            minWidth: ExportColumnWidths.titleMin, maxWidth: 420
         )
         columnWidths.author = ExportColumnWidthEstimator.idealWidth(
-            for: authors, minWidth: ExportColumnWidths.authorMin, maxWidth: 260
+            for: viewModel.rows.map { viewModel.authorOverrides[$0.bookID] ?? "" },
+            minWidth: ExportColumnWidths.authorMin, maxWidth: 260
         )
-        didAutoSizeColumns = true
     }
 
     var body: some View {
@@ -152,7 +128,7 @@ struct ExportWindowContent<Options: View>: View {
                 ContentUnavailableView(
                     "No Eligible Books",
                     systemImage: "square.and.arrow.up",
-                    description: Text(configuration.emptyDescription)
+                    description: Text(viewModel.format.emptyDescriptionKey)
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewModel.shownRows.isEmpty {
@@ -167,10 +143,6 @@ struct ExportWindowContent<Options: View>: View {
             } else {
                 bookTable
             }
-
-            if let warningBanner = configuration.warningBanner {
-                warningBannerView(warningBanner)
-            }
         }
         // 「すべて選択」と「出力オプション…」はウインドウのツールバーへ載せる(純正のmacOSアプリと
         // 同じ作法。以前は下部のボタン行に4つとも並べていた)。確定操作(キャンセル/出力を開始)は
@@ -184,10 +156,8 @@ struct ExportWindowContent<Options: View>: View {
                 bottomBar
             }
         }
-        .frame(minWidth: max(configuration.minimumWindowWidth, contentMinWidth), minHeight: 480)
-        // 一覧が非同期に埋まるため、表示直後と「行が入った瞬間」の両方で試みる
-        // (autoSizeColumnsIfNeeded()のコメント参照。実際に走るのは最初の1回だけ)。
-        .onAppear { autoSizeColumnsIfNeeded() }
+        .frame(minWidth: max(Self.minimumWidth(for: viewModel.format), contentMinWidth), minHeight: 480)
+        .autoSizesColumns(rowCount: viewModel.rows.count, isDone: $didAutoSizeColumns, measure: measureColumns)
         // 出た・閉じた(補助ウインドウの共通の決まり。View.auxiliaryWindowPresence のコメント)。
         .auxiliaryWindowPresence { presented in
             if presented {
@@ -202,12 +172,9 @@ struct ExportWindowContent<Options: View>: View {
             // 閉じている間に変わった分を、出たときに読み直す(BookExportViewModel.isPresented のコメント)。
             viewModel.setPresented(presented)
         }
-        .onChange(of: viewModel.rows.count) { _, _ in autoSizeColumnsIfNeeded() }
         .alert(
             "Not Enough Free Space",
-            isPresented: Binding(
-                get: { insufficientSpaceMessage != nil }, set: { if !$0 { insufficientSpaceMessage = nil } }
-            )
+            isPresented: $insufficientSpaceMessage.isPresent
         ) {
             Button("OK", role: .cancel) { insufficientSpaceMessage = nil }
         } message: {
@@ -216,8 +183,8 @@ struct ExportWindowContent<Options: View>: View {
         .sheet(isPresented: .constant(viewModel.isExporting)) {
             ExportProgressSheet(
                 viewModel: viewModel,
-                progressTitle: configuration.progressTitle,
-                fileExtension: configuration.fileExtension
+                progressTitle: viewModel.format.progressTitleKey,
+                fileExtension: viewModel.format.fileExtension
             )
         }
         .sheet(isPresented: Binding(get: { viewModel.didFinish }, set: { if !$0 { viewModel.acknowledgeFinish() } })) {
@@ -225,56 +192,7 @@ struct ExportWindowContent<Options: View>: View {
         }
     }
 
-    /// この書き出し形式が構造的に持てない情報について、常に表示しておく注意書き
-    /// (PDFの見開き/読み方向など)。一過性の通知ではなく機能の恒常的な制約のため、
-    /// BookmarkListView.reorderWarningMessageと違って閉じるボタンは付けない。
-    ///
-    /// 見た目は「メール」などが使う角丸のインラインバナー。以前はウインドウ幅いっぱいの
-    /// オレンジ色の帯だったが、面積のわりに強い色で、ウインドウの構造の一部(下部バーの一種)
-    /// のようにも見えていた。角丸のカードにして左右に余白を取り、一覧の内容に添えられた
-    /// 注意書きだと分かる形にしている。
-    private func warningBannerView(_ message: LocalizedStringKey) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.caption)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.orange.opacity(0.10))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.25))
-        )
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-    }
-
     // MARK: - 対象一覧
-
-    /// 一覧のすべての行が選択されているかどうか。「すべて選択」チェックボックスと双方向に
-    /// 結び付けることで、チェックすると全選択、外すと全選択解除になる(ユーザー要望:
-    /// 上部の「選択」メニュー・「選択解除」ボタンを廃止し、チェックボックスに一本化する)。
-    ///
-    /// 絞り込み中は「今一覧に出ている行」だけが対象(BookExportViewModel.selectAll参照)。
-    private var selectAllBinding: Binding<Bool> {
-        Binding(
-            get: { viewModel.isEveryShownRowSelected },
-            set: { isOn in
-                if isOn {
-                    viewModel.selectAll()
-                } else {
-                    viewModel.deselectAll()
-                }
-            }
-        )
-    }
 
     /// 対象の本の一覧。macOSネイティブの表(Table)で描く。
     ///
@@ -292,9 +210,12 @@ struct ExportWindowContent<Options: View>: View {
             // 見出しの無い列。空のLocalizedStringKeyを文字列カタログへ登録させたくないため
             // Text(verbatim:)で書く。幅の変更・並べ替え・非表示のいずれもさせない。
             TableColumn(Text(verbatim: "")) { row in
-                ExportSelectionCell(row: row, viewModel: viewModel)
+                ListSelectionCell(name: row.displayName, isOn: $viewModel.selectedBookIDs[contains: row.bookID])
+                    // 書き出し中・空き容量を確かめている間は変えさせない(確かめた後に書き出すのは押したときの選択。2026-10-04 の
+                    // レビューの R8a-2 ―― 以前は確かめている最長 30 秒の間にチェックを変えられ、書き出す本が押したときと変わった)。
+                    .disabled(viewModel.isBusy)
             }
-            .width(ExportRowMetrics.checkboxColumnWidth)
+            .width(ListSelectionCell.width)
             .disabledCustomizationBehavior(.all)
 
             // ファイル名列(ユーザー要望: タイトル列の左に、元のファイル名を表示する列を
@@ -338,7 +259,7 @@ struct ExportWindowContent<Options: View>: View {
             .customizationID("author")
             .disabledCustomizationBehavior([.reorder, .visibility])
 
-            if configuration.showsCoverColumn {
+            if viewModel.supportsCoverSelection {
                 TableColumn("Cover") { row in
                     ExportCoverCell(bookID: row.bookID, controller: viewModel.coverController)
                 }
@@ -368,10 +289,6 @@ struct ExportWindowContent<Options: View>: View {
             .disabledCustomizationBehavior(.all)
         }
         .tableStyle(.inset)
-        // 一覧は非同期に埋まるため、自動調整した幅(=.width(ideal:))が決まるのは最初の
-        // Table生成より1描画ぶん後になる。Tableは一度決めた列幅をidealの変化では作り直さない
-        // ため、自動調整が済んだ時点で一度だけ作り直す(ユーザーがドラッグして変えた幅は
-        // columnCustomizationがこのビューの外で保持しているので、これで失われることはない)。
         .id(didAutoSizeColumns)
     }
 
@@ -382,20 +299,9 @@ struct ExportWindowContent<Options: View>: View {
         // 全選択/全解除(ユーザー要望: 「選択」メニュー・「選択解除」ボタンを廃止し、
         // チェックボックス1つに一本化する)。一覧をネイティブのTableへ置き換えた際に
         // タイトル行から下部のボタン行へ移し、さらにツールバーへ移した。
-        // ツールバーにチェックボックスは載らないため、押している間だけ色が付く
-        // トグルボタン(すべて選択されているときON)にしてある。
         ToolbarItem {
-            Toggle(isOn: selectAllBinding) {
-                // アイコンはユーザー選択。Finderの「すべてを選択」(角丸の枠＋中身)と同じ系統の
-                // 図形にしたいが、Finderのものは`character.textbox`で中身が表示言語で変わる文字
-                // (日本語では「あ」)なので、一覧の項目を全部選ぶ意味に合う
-                // "checkmark.rectangle.stack"にしてある。
-                Label("Select All", systemImage: "checkmark.rectangle.stack")
-            }
-            .toggleStyle(.button)
-            .labelStyle(.titleAndIcon)
-            .help("Select All / Deselect All")
-            .disabled(viewModel.shownRows.isEmpty || viewModel.isBusy)
+            SelectAllToggle(isOn: $viewModel.isEveryShownRowSelected)
+                .disabled(viewModel.shownRows.isEmpty || viewModel.isBusy)
         }
 
         // 対象一覧の絞り込み(ユーザー要望)。位置は「すべて選択」と「書き出しオプション…」の
@@ -455,7 +361,7 @@ struct ExportWindowContent<Options: View>: View {
                 // 中身はToggleが1〜3個だけなので、Formの列レイアウトではなく素直に左揃えで縦に
                 // 並べる(ポップオーバーは内容に合わせて縮むため、幅は下限だけ与えておく)。
                 VStack(alignment: .leading, spacing: 8) {
-                    options()
+                    BookExportFormatOptions(viewModel: viewModel)
                 }
                 .padding(16)
                 .frame(minWidth: 260, alignment: .leading)
@@ -474,12 +380,7 @@ struct ExportWindowContent<Options: View>: View {
         ListWindowStatusBar {
             Text("\(viewModel.shownRows.count) of \(viewModel.rows.count) books shown")
                 .monospacedDigit()
-
-            if !viewModel.selectedBookIDs.isEmpty {
-                ListWindowStatusSeparator()
-                Text("\(viewModel.selectedBookIDs.count) selected")
-                    .monospacedDigit()
-            }
+            ListWindowSelectedCount(count: viewModel.selectedBookIDs.count)
         }
     }
 
@@ -553,7 +454,7 @@ struct ExportWindowContent<Options: View>: View {
             Task {
                 // 決めてあってもブックマークが解決できない(フォルダが消された・外付けが外れている)
                 // ことはある。その場合はパネルへ落とし、その場で選び直せるようにする
-                // (ViewerView.startOpenBookExportと同じ考え方)。解決はメインの外で。
+                // (BookExportRequest.makeと同じ考え方)。解決はメインの外で。
                 let fixed = await viewModel.format.fixedFolder.lastFolder(records: viewModel.metadataStore.records)
                 isResolvingDestination = false
                 guard viewModel.isStillPresented(token) else { return }
@@ -572,17 +473,16 @@ struct ExportWindowContent<Options: View>: View {
 
     /// 保存先をパネルで選んでもらってから書き出す。
     private func chooseDestinationAndExport(locale: Locale) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "Choose", language: locale)
-        panel.message = configuration.destinationPanelMessage(locale)
-        panel.directoryURL = configuration.lastUsedFolder.folderPanelStartDirectory()
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: locale.text("Choose"),
+            message: locale.text(viewModel.format.destinationPanelMessage),
+            startingAt: viewModel.format.lastUsedFolder.folderPanelStartDirectory()
+        )
         WindowSheet.beginChoosing(panel) { urls in
             guard let destination = urls?.first else { return }
             let panelDirectory = panel.directoryURL
-            configuration.lastUsedFolder.remember(destination, panelDirectory: panelDirectory)
+            viewModel.format.lastUsedFolder.remember(destination, panelDirectory: panelDirectory)
             // パネルで今まさに選んだフォルダには既に権限が付いているので、開き直す必要は無い。
             startExport(to: destination, isSecurityScoped: false, locale: locale)
         }
@@ -598,40 +498,11 @@ struct ExportWindowContent<Options: View>: View {
             // 元の本を走査し、その間ウインドウが固まった)。確かめている間に閉じられたら書き出さない(exportAfterCheckingDiskSpace。
             // 2026-10-04 のレビューの R8a-2)。
             if await viewModel.exportAfterCheckingDiskSpace(destinationFolder: destination) == .insufficientSpace {
-                insufficientSpaceMessage = String(
-                    localized: "The destination volume doesn't have enough free space (at least 1.2× the total size of the selected books is required). Choose a different destination, or select fewer books.",
-                    language: locale
+                insufficientSpaceMessage = locale.text(
+                    "The destination volume doesn't have enough free space (at least 1.2× the total size of the selected books is required). Choose a different destination, or select fewer books."
                 )
             }
         }
-    }
-}
-
-/// チェックボックス列のセル。双方向Bindingを作るためにViewModelを観測している必要があるため、
-/// TableColumnのクロージャに直接書かず小さなビューに分けてある。
-private struct ExportSelectionCell: View {
-    let row: BookExportViewModel.Row
-    @ObservedObject var viewModel: BookExportViewModel
-
-    var body: some View {
-        Toggle(
-            "",
-            isOn: Binding(
-                get: { viewModel.selectedBookIDs.contains(row.bookID) },
-                set: { isOn in
-                    if isOn {
-                        viewModel.selectedBookIDs.insert(row.bookID)
-                    } else {
-                        viewModel.selectedBookIDs.remove(row.bookID)
-                    }
-                }
-            )
-        )
-        .toggleStyle(.checkbox)
-        .labelsHidden()
-        // 書き出し中・空き容量を確かめている間は変えさせない(確かめた後に書き出すのは押したときの選択。2026-10-04 のレビューの
-        // R8a-2 ―― 以前は確かめている最長 30 秒の間にチェックを変えられ、書き出す本が押したときと変わった)。
-        .disabled(viewModel.isBusy)
     }
 }
 
@@ -656,15 +527,12 @@ struct ExportCoverCell: View {
     @State private var isCoverPickerPresented = false
     /// カバーの名前にカーソルを乗せている間に出す、いまのカバーの吹き出し(2026-09-23、ユーザー要望)。
     /// ページを選ぶ画面の行のサムネイルと同じく、環境設定の遅延の後にだけ出す。
-    @State private var isHoverPreviewPresented = false
-    @State private var hoverPreviewTask: Task<Void, Never>?
+    @State private var hover = DelayedHover()
     @EnvironmentObject private var preferences: AppPreferences
 
     var body: some View {
         Button {
-            hoverPreviewTask?.cancel()
-            hoverPreviewTask = nil
-            isHoverPreviewPresented = false
+            hover.dismiss()
             isCoverPickerPresented = true
         } label: {
             HStack(spacing: 4) {
@@ -688,23 +556,15 @@ struct ExportCoverCell: View {
             : controller.target == .coverImage
             ? Text("Change Cover Image") : Text("Change Collection Cover")))
         .onHover { hovering in
-            hoverPreviewTask?.cancel()
-            guard hovering, !isCoverPickerPresented else {
-                hoverPreviewTask = nil
-                isHoverPreviewPresented = false
-                return
-            }
-            hoverPreviewTask = Task {
-                try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                guard !Task.isCancelled, !isCoverPickerPresented else { return }
-                isHoverPreviewPresented = true
-            }
+            hover.update(hovering: hovering && !isCoverPickerPresented,
+                         delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds,
+                         canPresent: { !isCoverPickerPresented })
         }
         // 同じビューに.popoverを2つ重ねると片方しか出ないことがあるので、吹き出しは背景の透明なビューに付ける。
         // 列は一覧の右端なので、左へ出す。
         .background {
             Color.clear
-                .popover(isPresented: $isHoverPreviewPresented, arrowEdge: .leading) {
+                .popover(isPresented: $hover.isPresented, arrowEdge: .leading) {
                     CoverHoverPreview(bookID: bookID, controller: controller)
                 }
         }
@@ -724,16 +584,10 @@ struct ExportCoverCell: View {
         // メタデータの編集ウインドウの一覧では、このセルを別の本の行へ使い回す(NSHostingView の rootView を入れ替えるだけなので
         // `@State` が残る)。吹き出しの待ち・吹き出し・選ぶ画面を前の本のまま持ち越さない(2026-09-23 の 3 回目の監査の低)。
         .onChange(of: bookID) {
-            dismissTransientPresentation()
+            hover.dismiss()
             isCoverPickerPresented = false
         }
-        .onDisappear { dismissTransientPresentation() }
-    }
-
-    private func dismissTransientPresentation() {
-        hoverPreviewTask?.cancel()
-        hoverPreviewTask = nil
-        isHoverPreviewPresented = false
+        .onDisappear { hover.dismiss() }
     }
 }
 
@@ -757,8 +611,7 @@ private struct CoverHoverPreview: View {
             .frame(width: side, height: side)
 
             Text(controller.coverDisplayName(forBookID: bookID))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.center)
@@ -766,6 +619,29 @@ private struct CoverHoverPreview: View {
                 .frame(maxWidth: side)
         }
         .padding(12)
+    }
+}
+
+/// 読み込んだ絵(鍵が違う間は回る印、読めなければその旨)。枠いっぱいに、切らずに収める。
+private struct LoadedPreviewImage: View {
+    let loaded: (key: String, image: CGImage?)?
+    let key: String
+
+    var body: some View {
+        if let loaded, loaded.key == key {
+            if let image = loaded.image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                Text("No Preview")
+                    .secondaryNote()
+            }
+        } else {
+            ProgressView()
+                .controlSize(.small)
+        }
     }
 }
 
@@ -784,23 +660,7 @@ private struct CoverPreviewImage: View {
 
     var body: some View {
         let key = key
-        Group {
-            if let loaded, loaded.key == key {
-                if let image = loaded.image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    Text("No Preview")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
+        LoadedPreviewImage(loaded: loaded, key: key)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: key) {
             let image = await controller.coverPreviewImage(forBookID: bookID, maxPixelSize: pixelSize)
@@ -852,11 +712,9 @@ struct ExportCoverPickerContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
+            Button("Reset to Default (First Page)", systemImage: "arrow.counterclockwise") {
                 controller.resetCover(forBookID: bookID)
                 dismiss()
-            } label: {
-                Label("Reset to Default (First Page)", systemImage: "arrow.counterclockwise")
             }
             .buttonStyle(.plain)
             .padding(8)
@@ -882,10 +740,8 @@ struct ExportCoverPickerContent: View {
 
             Divider()
 
-            Button {
+            Button("Choose File…", systemImage: "doc.badge.plus") {
                 chooseExternalFile()
-            } label: {
-                Label("Choose File…", systemImage: "doc.badge.plus")
             }
             .buttonStyle(.plain)
             .padding(8)
@@ -913,19 +769,14 @@ struct ExportCoverPickerContent: View {
 
             Divider()
 
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Choose") {
-                    if let loadedBook, let selectedPageKey,
-                       let page = loadedBook.pages.first(where: { $0.sortKey == selectedPageKey }) {
-                        controller.setCover(forBookID: bookID, book: loadedBook, page: page)
-                    }
-                    dismiss()
+            SheetButtons(confirm: "Choose", isDisabled: selectedPageKey == nil) {
+                dismiss()
+            } onConfirm: {
+                if let loadedBook, let selectedPageKey,
+                   let page = loadedBook.pages.first(where: { $0.sortKey == selectedPageKey }) {
+                    controller.setCover(forBookID: bookID, book: loadedBook, page: page)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selectedPageKey == nil)
+                dismiss()
             }
             .padding(8)
         }
@@ -995,18 +846,7 @@ struct ExportCoverPickerContent: View {
     }
 
     private func chooseExternalFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.image]
-        panel.message = String(localized: "Choose an image to use as the cover.", language: preferences.effectiveLocale)
-        panel.prompt = String(localized: "Choose", language: preferences.effectiveLocale)
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            Task { await controller.setCoverFile(forBookID: bookID, fileURL: url) }
-            dismiss()
-        }
+        controller.chooseCoverFile(forBookID: bookID, locale: preferences.effectiveLocale, onChosen: { dismiss() })
     }
 }
 
@@ -1041,21 +881,7 @@ private struct CoverPickerPreviewPane: View {
         VStack(spacing: 6) {
             Group {
                 if let selected {
-                    if let pageImage, pageImage.key == selected.page.sortKey {
-                        if let image = pageImage.image {
-                            Image(decorative: image, scale: 1)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                        } else {
-                            Text("No Preview")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
+                    LoadedPreviewImage(loaded: pageImage, key: selected.page.sortKey)
                 } else {
                     CoverPreviewImage(bookID: bookID, controller: controller, pixelSize: Self.pixelSize)
                 }
@@ -1066,8 +892,7 @@ private struct CoverPickerPreviewPane: View {
             let caption = selected.map { $0.page.location(inBookAt: book?.sourceURL ?? URL(filePath: bookID)).fullPath }
                 ?? controller.coverDisplayName(forBookID: bookID)
             Text(verbatim: caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.center)
@@ -1104,22 +929,8 @@ private struct ExportCoverPickerPageRow: View {
     let isSelected: Bool
     let onSelect: () -> Void
 
-    /// カーソルが小さいサムネイルの上にあるかどうか(拡大プレビュー用のpopoverの表示制御)。
-    @State private var isHoveringThumbnail = false
-    /// 拡大プレビュー用のフル解像度画像。一度読み込めば、同じ行を何度ホバーしても読み込み直さない
-    /// よう@Stateにキャッシュしておく。
-    @State private var previewImage: CGImage?
-    /// previewImageをデコードしたときの解像度。設定が変わっていれば読み直すための控え
-    /// (ThumbnailGridView.ThumbnailCell.loadPreviewImageIfNeeded参照)。
-    @State private var previewPixelSize: CGFloat = 0
-    /// ホバー開始から実際にpopoverを出すまでの遅延用タスク。
-    @State private var hoverPreviewTask: Task<Void, Never>?
-    /// ホバー開始から実際にpopoverを出すまでの遅延(ナノ秒)。BookmarkListView.PageRowViewと同じ値。
-    /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
-    /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
-    /// 分からなくなるため。ユーザー指示)。
-    @EnvironmentObject private var preferences: AppPreferences
-
+    /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
+    @State private var preview = PagePreviewImage()
     /// このページの本の中での居場所(ファイル名 + 書庫内フォルダ/入れ子書庫の相対パス)。
     private var location: PageLocation { page.location(inBookAt: bookSourceURL) }
 
@@ -1130,18 +941,7 @@ private struct ExportCoverPickerPageRow: View {
             HStack(spacing: 8) {
                 thumbnailView
                 VStack(alignment: .leading, spacing: 1) {
-                    // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけでは
-                    // どの章のページか分からない(章ごとに001.jpgから振り直されている本では
-                    // 同じ名前が一覧に何度も並ぶ)。本の直下からの相対パスを、ファイル名より
-                    // 一段弱い見た目で上に添える(ユーザー要望)。直下の画像ではnilになり、
-                    // 従来どおりファイル名だけの1行になる。
-                    if let folderPath = location.folderPath {
-                        Text(folderPath)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
+                    location.folderPathLine
                     Text(location.fileName)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1183,91 +983,11 @@ private struct ExportCoverPickerPageRow: View {
 
     @ViewBuilder
     private var thumbnailView: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.secondary.opacity(0.12))
-            if let image = thumbnail ?? thumbnails.images[page.id] {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
+        PageThumbnailImage(image: thumbnail ?? thumbnails.images[page.id], base: .secondary.opacity(0.12))
         .frame(width: 32, height: 44)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        // ユーザー要望: サムネイルにカーソルを乗せている間、拡大プレビューとファイル名を
-        // 表示したい。BookmarkListView.PageRowViewと同じく、ホバーした瞬間に即座にpopoverを
-        // 出さず、一定時間(hoverPreviewDelayNanoseconds)ホバーし続けた場合にだけ表示する。
-        .onHover { hovering in
-            hoverPreviewTask?.cancel()
-            if hovering {
-                hoverPreviewTask = Task {
-                    try? await Task.sleep(nanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds)
-                    guard !Task.isCancelled else { return }
-                    isHoveringThumbnail = true
-                }
-            } else {
-                hoverPreviewTask = nil
-                isHoveringThumbnail = false
-            }
-        }
-        .popover(isPresented: $isHoveringThumbnail, arrowEdge: .trailing) {
-            thumbnailPreviewContent
-        }
-    }
-
-    /// サムネイルをホバーしたときのpopoverの中身。フル解像度画像(previewImage)とファイル名を
-    /// 縦に並べる。BookmarkListView.PageRowView.thumbnailPreviewContentと同じ構成・同じサイズ
-    /// (一辺は環境設定。AppPreferences.thumbnailHoverPreviewSideLength)。
-    private var thumbnailPreviewContent: some View {
-        VStack(spacing: 8) {
-            Group {
-                if let previewImage {
-                    Image(decorative: previewImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                }
-            }
-            .frame(
-                width: preferences.thumbnailHoverPreviewSideLength,
-                height: preferences.thumbnailHoverPreviewSideLength
-            )
-
-            VStack(spacing: 2) {
-                // 行と同じ理由で、本の中での居場所も添える(location参照)。
-                if let folderPath = location.folderPath {
-                    Text(folderPath)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Text(location.fileName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: preferences.thumbnailHoverPreviewSideLength)
-            // 2 行に収まらない名前の全体(行と同じ。2026-10-12)。
-            .help(location.fullPath)
-        }
-        .padding(12)
-        .task {
-            // ポップオーバーの枠に合わせた解像度で読む(ViewerViewModel.loadPreviewImage参照)。
-            // 解像度が設定と違えば読み直す(ThumbnailGridView.ThumbnailCell.
-            // loadPreviewImageIfNeededと同じ理由)。
-            let pixelSize = preferences.thumbnailHoverPreviewPixelSize
-            guard previewImage == nil || previewPixelSize != pixelSize, let pageLoader else { return }
-            guard let loaded = await pageLoader.gridThumbnail(
-                at: index, maxPixelSize: pixelSize, usesDiskCache: false
-            ), !Task.isCancelled else { return }
-            previewImage = loaded
-            previewPixelSize = pixelSize
+        .pageHoverPreview($preview, location: location) { pixelSize in
+            await pageLoader?.gridThumbnail(at: index, maxPixelSize: pixelSize, usesDiskCache: false)
         }
     }
 }

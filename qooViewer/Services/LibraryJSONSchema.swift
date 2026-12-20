@@ -75,6 +75,11 @@ struct QooLibraryExportFile: Codable {
     var secretFolders: [String]?
 }
 
+/// 1 冊ぶんの項目。パスで見つからない本を、書き出した時点のファイルノードでも引けるようにする。
+protocol ExportedBookEntry: Codable, HoldsFileNode {
+    var bookID: String { get set }
+}
+
 // MARK: - コレクション
 
 /// 1つのライブラリと、その中のコレクション。階層が2段で固定なので、フラットな配列 + 親idではなく素直な入れ子で持つ。
@@ -138,7 +143,7 @@ struct ExportedCollection: Codable {
 /// セキュリティスコープ付きブックマーク(bookmarkData)は**含めない**。ほかのカテゴリの書き出しも
 /// 含めていない ―― ブックマークは書き出した端末の中でしか意味を持たないため、取り込み側で
 /// 実体を探して作り直す。
-struct ExportedCollectionBook: Codable {
+struct ExportedCollectionBook: ExportedBookEntry {
     var bookID: String
     var inodeNumber: Int64?
     var volumeDeviceNumber: Int64?
@@ -151,13 +156,6 @@ struct ExportedCollectionBook: Codable {
     var volumeUUID: String?
     var title: String
     var addedAt: Date
-
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
 }
 
 // MARK: - 書誌メタデータ
@@ -168,7 +166,7 @@ struct ExportedCollectionBook: Codable {
 ///
 /// ブックマーク(pageIndex→pageKey変換が要る)やレイアウトと違い、メタデータは本の中身に
 /// 依存しない情報のため、書き出し・読み込みのどちらでも実ファイルを開く必要が無い。
-struct ExportedBookMetadataEntry: Codable {
+struct ExportedBookMetadataEntry: ExportedBookEntry {
     var bookID: String
     var inodeNumber: Int64?
     var volumeDeviceNumber: Int64?
@@ -217,13 +215,6 @@ struct ExportedBookMetadataEntry: Codable {
     var importedState: BookMetadataRowState {
         guard locked == false else { return BookMetadataRowState(isLocked: true, ruleSet: ruleSet) }
         return .unlocked(edits: edits, ruleSet: ruleSet)
-    }
-
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
     }
 
     /// qooMeta の欄を 1 つでも書いてある行か(formatVersion 5 で書いた行)。
@@ -297,7 +288,7 @@ struct ExportedBookmark: Codable {
 /// 1冊分のブックマーク一式。以前は`[String: [ExportedBookmark]]`(キー: bookID)だったが、
 /// ユーザー要望によりファイルノード識別子(iノード番号)も持たせられるよう、bookIDを含む
 /// 配列要素の形に変更した(当時のお気に入りの書き出しと同じ考え方)。
-struct ExportedBookmarkEntry: Codable {
+struct ExportedBookmarkEntry: ExportedBookEntry {
     /// MangaBook.id(フォルダ/アーカイブファイルのパス)と同じ形式の文字列。
     ///
     /// ユーザー要望: iノード番号による管理に変更したい。ここのbookIDは、あくまで参考情報
@@ -316,13 +307,6 @@ struct ExportedBookmarkEntry: Codable {
     /// デバイス番号で照合する。
     var volumeUUID: String?
     var bookmarks: [ExportedBookmark]
-
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
 }
 
 // MARK: - ページレイアウト設定
@@ -344,7 +328,7 @@ struct ExportedBookLayout: Codable {
 
 /// 1冊分のレイアウト設定 + bookID。以前は`[String: ExportedBookLayout]`(キー: bookID)だったが、
 /// ExportedBookmarkEntryと同じ理由でbookIDを含む配列要素の形に変更した。
-struct ExportedBookLayoutEntry: Codable {
+struct ExportedBookLayoutEntry: ExportedBookEntry {
     /// 参考情報。インポート時の主たる照合手段はinodeNumber/volumeDeviceNumber
     /// (LibraryImportExportService参照)。
     var bookID: String
@@ -358,13 +342,6 @@ struct ExportedBookLayoutEntry: Codable {
     /// デバイス番号で照合する。
     var volumeUUID: String?
     var layout: ExportedBookLayout
-
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
 }
 
 struct ExportedPageState: Codable {
@@ -424,7 +401,7 @@ extension DisplayMode {
 /// 利用者の運用に合わせて足した(2026-09-23)。それまでは読書位置だけがどのカテゴリにも
 /// 入っておらず、取り込んだ先ではすべての本が 1 ページ目からになっていた
 /// (スマートライブラリの「読んだ割合」「最後に読んだ日」もこの行から来る)。
-struct ExportedBookReadingState: Codable {
+struct ExportedBookReadingState: ExportedBookEntry {
     var bookID: String
     var inodeNumber: Int64?
     var volumeDeviceNumber: Int64?
@@ -442,13 +419,6 @@ struct ExportedBookReadingState: Codable {
     var recordedSourceFileSize: Int64?
     /// 最終ページまで読んだか(「読んだ割合」の表示と「読了」の絞り込みが見る)。
     var isAtLastPage: Bool?
-
-    var fileNodeIdentifier: FileNodeIdentifier? {
-        guard let inodeNumber, let volumeDeviceNumber else { return nil }
-        return FileNodeIdentifier(
-            inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID
-        )
-    }
 }
 
 // MARK: - スマートライブラリ(2026-09-23)
@@ -525,9 +495,8 @@ struct ExportedAutoRenameRule: Codable {
 /// ■ なぜ 1 項目ずつ書き出さないのか
 /// 設定は 200 近くあり、増え続ける。項目ごとに JSON の欄を作ると、設定を 1 つ足すたびに
 /// 書き出し・取り込みの両方へ足す必要があり、足し忘れが「その設定だけ戻らない」という形で
-/// 静かに現れる。キーと値のままなら、足し忘れようがない(キーの一覧そのものは
-/// `AppPreferences.backupKeys` / `AppearanceSettings.allKeys` / `KeyBindingStore.backupKeys` が持ち、
-/// 網羅はテストが確かめる)。
+/// 静かに現れる。キーと値のままなら、足し忘れようがない(どのキーを入れるかは
+/// `SettingsBackup.isBackupKey` が決める)。
 ///
 /// ■ 取り込みは「書いてあるキーだけ上書き」(利用者の指示 2026-09-23)
 /// 無いキーは手元の値のまま。新しい設定が増えたあとでも古いバックアップを読める

@@ -113,7 +113,7 @@ enum ResourceAnomaly: Hashable, Identifiable {
 ///   1枚が上限より大きい場合はその1枚を残す仕様なので、それを誤報にしない。
 /// - 先読みの判定は「残留しているページ」ではなく「先読みタスクが走っているページ」で見る。
 ///   残留は上限内ならいくら残っていても正常(それがキャッシュの役目)。
-/// - ディスクキャッシュの上限超過は、本体の刈り込みの余裕(`ThumbnailDiskCache.trimThreshold`)を
+/// - ディスクキャッシュの上限超過は、本体の刈り込みの余裕(`DiskCacheBudget.trimThreshold`)を
 ///   足した値を境目にする。本体が「まだ刈り込まなくてよい」と判断する範囲は異常ではない。
 ///   ページ一覧のキャッシュ(起動ごとに 1 度だけ刈り込む)とコレクションのタイル(数百枚ごと)は、刈り込みの間に上限を超えるのが
 ///   仕様なので、上限の 2 倍を超えたときだけにする(刈り込みが働いていないことを捕まえる)。
@@ -144,10 +144,8 @@ final class ResourceAnomalyDetector {
         /// メモリの内訳の全員(MemoryUsageRegistry.report())。
         var memory: [MemoryUsageOwner] = []
         var storage: StorageUsage?
-        var isDiskCacheEnabled: Bool
-        var diskCacheLimitBytes: Int
-        var isFileBrowserCacheEnabled: Bool = true
-        var fileBrowserCacheLimitBytes: Int = .max
+        var diskCache: DiskCacheBudget.Configuration
+        var fileBrowserCache: DiskCacheBudget.Configuration
         /// 本を読んでいる持ち主の数(MemoryUsageBreakdown.bookReaderCount)。
         var bookReaderCount: Int
         /// 読み込み層が知っているネットワークボリュームの写しの数(StagedFileRegistry.liveCount)。
@@ -171,9 +169,8 @@ final class ResourceAnomalyDetector {
         for owner in input.memory {
             for item in owner.items where ResourceAnomaly.memoryKindsWithLimit.contains(item.kind) {
                 let key = StreakKey(ownerID: owner.id, kind: item.kind)
-                let persisted = advancingStreaks
-                    ? persists(key, item.isOverLimit) : hasPersisted(key, item.isOverLimit)
-                if persisted { overKinds.insert(item.kind) }
+                if advancingStreaks { overLimitStreaks[key] = item.isOverLimit ? (overLimitStreaks[key] ?? 0) + 1 : 0 }
+                if item.isOverLimit, (overLimitStreaks[key] ?? 0) >= Self.persistenceThreshold { overKinds.insert(item.kind) }
             }
         }
         for kind in ResourceAnomaly.memoryKindsWithLimit where overKinds.contains(kind) {
@@ -185,24 +182,20 @@ final class ResourceAnomalyDetector {
         }
 
         if let storage = input.storage {
-            if let diskCacheBytes = storage.thumbnailCacheBytes {
-                if !input.isDiskCacheEnabled, diskCacheBytes > 0 {
-                    found.append(.diskCacheDisabledButPresent)
-                } else if input.isDiskCacheEnabled,
-                          diskCacheBytes > input.diskCacheLimitBytes
-                            + ThumbnailDiskCache.trimThreshold(for: input.diskCacheLimitBytes) {
-                    found.append(.diskCacheOverLimit)
+            func check(
+                _ bytes: Int?, _ cache: DiskCacheBudget.Configuration, remaining: ResourceAnomaly, overLimit: ResourceAnomaly
+            ) {
+                guard let bytes else { return }
+                if !cache.isEnabled {
+                    if bytes > 0 { found.append(remaining) }
+                } else if bytes > cache.maxTotalBytes + DiskCacheBudget.trimThreshold(for: cache.maxTotalBytes) {
+                    found.append(overLimit)
                 }
             }
-            if let fileBrowserBytes = storage.fileBrowserThumbnailCacheBytes {
-                if !input.isFileBrowserCacheEnabled, fileBrowserBytes > 0 {
-                    found.append(.fileBrowserCacheDisabledButPresent)
-                } else if input.isFileBrowserCacheEnabled,
-                          fileBrowserBytes > input.fileBrowserCacheLimitBytes
-                            + ThumbnailDiskCache.trimThreshold(for: input.fileBrowserCacheLimitBytes) {
-                    found.append(.fileBrowserCacheOverLimit)
-                }
-            }
+            check(storage.thumbnailCacheBytes, input.diskCache,
+                  remaining: .diskCacheDisabledButPresent, overLimit: .diskCacheOverLimit)
+            check(storage.fileBrowserThumbnailCacheBytes, input.fileBrowserCache,
+                  remaining: .fileBrowserCacheDisabledButPresent, overLimit: .fileBrowserCacheOverLimit)
             if let pageListBytes = storage.pageListCacheBytes, pageListBytes > BookPageListCache.maxTotalBytes * 2 {
                 found.append(.pageListCacheFarOverLimit)
             }
@@ -229,22 +222,5 @@ final class ResourceAnomalyDetector {
         }
 
         return found
-    }
-
-    /// `persists`の、回数を動かさない版(`evaluate(advancingStreaks: false, _:)`)。今が超過していて、これまでの拍で
-    /// 既に`persistenceThreshold`回続いていれば true。
-    private func hasPersisted(_ key: StreakKey, _ condition: Bool) -> Bool {
-        condition && (overLimitStreaks[key] ?? 0) >= Self.persistenceThreshold
-    }
-
-    /// `condition`が`persistenceThreshold`回連続でtrueならtrue。falseが来たらリセット。
-    private func persists(_ key: StreakKey, _ condition: Bool) -> Bool {
-        guard condition else {
-            overLimitStreaks[key] = 0
-            return false
-        }
-        let streak = (overLimitStreaks[key] ?? 0) + 1
-        overLimitStreaks[key] = streak
-        return streak >= Self.persistenceThreshold
     }
 }

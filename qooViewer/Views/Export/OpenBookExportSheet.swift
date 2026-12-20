@@ -14,7 +14,7 @@ import AppKit
 /// 「毎回確認」のときは、メニューの項目を選んだ**その場でフォルダ選択パネルが開き**、
 /// 選んでからこのシートが出る(ユーザー要望)。そのためシートに来た時点で保存先は必ず
 /// 決まっていて、この画面のそれは「いまどこへ書き出すか」の表示と、選び直しの導線になる。
-/// パネルでキャンセルした場合はシート自体が出ない(ViewerView.startOpenBookExport参照)。
+/// パネルでキャンセルした場合はシート自体が出ない(BookExportRequest.make参照)。
 ///
 /// ■ 何も尋ねずに終わる場合がある
 /// 環境設定「レイアウト」で保存先を決めてあると、パネルもこの画面も出ず、開いた瞬間から
@@ -100,7 +100,7 @@ struct OpenBookExportSheet: View {
     private var configurationView: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(format.menuTitleKey)
+                Text(preferences.effectiveLocale.text(format.menuTitle))
                     .font(.headline)
                 Text(displayName)
                     .font(.subheadline)
@@ -177,24 +177,17 @@ struct OpenBookExportSheet: View {
             // 3つの書き出しウインドウの「書き出しオプション…」と同じ項目・同じ並び
             // (BookExportFormatOptions参照)。
             VStack(alignment: .leading, spacing: 8) {
-                BookExportFormatOptions(format: format, viewModel: viewModel)
+                BookExportFormatOptions(viewModel: viewModel)
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    onFinish(false)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button("Export") {
-                    // 始めた印はボタンの動作の中で同期に立てる(2026-10-04 の監査 TW-15)。以前は Task の中の`run`で立てていたので、
-                    // メインキューの消化をはさまずに 2 回押されると、書き出しが 2 本走りえた。
-                    guard let destination, !didStart else { return }
-                    didStart = true
-                    Task { await run(destination) }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(didStart)
+            SheetButtons(confirm: "Export", isDisabled: didStart) {
+                onFinish(false)
+            } onConfirm: {
+                // 始めた印はボタンの動作の中で同期に立てる(2026-10-04 の監査 TW-15)。以前は Task の中の`run`で立てていたので、
+                // メインキューの消化をはさまずに 2 回押されると、書き出しが 2 本走りえた。
+                guard let destination, !didStart else { return }
+                didStart = true
+                Task { await run(destination) }
             }
         }
         .padding(20)
@@ -230,7 +223,7 @@ struct OpenBookExportSheet: View {
     // MARK: - 実行
 
     private var displayName: String {
-        book.sourceURL.deletingPathExtension().lastPathComponent
+        BookFileName.displayName(forBookID: book.sourceURL.path)
     }
 
     private func chooseDestination() {
@@ -272,7 +265,7 @@ struct OpenBookExportSheet: View {
 
 /// 「本の書き出し」で保存先フォルダを選ばせるパネル。
 ///
-/// メニューの項目を選んだ直後(ViewerView.startOpenBookExport)と、シートの「変更…」の
+/// メニューの項目を選んだ直後(BookExportRequest.make)と、シートの「変更…」の
 /// 両方から呼ぶため、ここに1つだけ置いてある。選んだフォルダは、次にこのパネルを開いたときの
 /// 初期位置として記憶する(LastUsedFolderMemory)。
 @MainActor
@@ -287,13 +280,12 @@ enum ExportDestinationPanel {
     static func present(
         for format: BookExportFormat, startingAt: URL?, locale: Locale, window: NSWindow? = nil
     ) async -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = String(localized: "Choose", language: locale)
-        panel.message = String(localized: "Choose a destination folder for the exported book.", language: locale)
-        panel.directoryURL = format.lastUsedFolder.folderPanelStartDirectory(current: startingAt)
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose a destination folder for the exported book."),
+            startingAt: format.lastUsedFolder.folderPanelStartDirectory(current: startingAt)
+        )
         guard let folder = await WindowSheet.chooseURLs(panel, for: window)?.first else { return nil }
         format.lastUsedFolder.remember(folder, panelDirectory: panel.directoryURL)
         return folder

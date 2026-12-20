@@ -129,17 +129,11 @@ struct SmartLibrarySidebar: View {
             }
         }
         // 取り消せない削除(DataUndoStack に積まない)なので、Finder の削除の確認と同じく「この操作は取り消せません。」だけを添える。
-        .alert(
-            "Delete the smart collection “\(deleting?.name ?? "")”?",
-            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+        .confirmationAlert(
+            Text("Delete the smart collection “\(deleting?.name ?? "")”?"), isPresented: $deleting.isPresent,
+            message: Text("You can’t undo this action.")
         ) {
-            Button("Cancel", role: .cancel) { deleting = nil }
-            Button("Delete", role: .destructive) {
-                if let deleting { store.removeShelf(id: deleting.id) }
-                deleting = nil
-            }
-        } message: {
-            Text("You can’t undo this action.")
+            if let deleting { store.removeShelf(id: deleting.id) }
         }
     }
 
@@ -148,18 +142,13 @@ struct SmartLibrarySidebar: View {
     private var shelvesSection: some View {
         VStack(alignment: .leading, spacing: 2) {
             SmartSidebarHeader(titleKey: "Smart Collections") {
-                Button {
+                PanelIconButton(systemName: "plus", isDisabled: !allowsEditing, help: "New Smart Collection…") {
                     editing = SmartShelfEditorTarget(shelf: SmartShelf(
                         name: "", conditions: SmartShelfConditions(rules: [SmartShelfRule(field: .genre)])), isNew: true)
-                } label: {
-                    Image(systemName: "plus").panelIconButtonLabel()
                 }
-                .buttonStyle(.borderless)
-                .disabled(!allowsEditing)
-                .help("New Smart Collection…")
             }
             SmartSidebarRow(
-                systemImage: "books.vertical", title: String(localized: "All Books", language: locale),
+                systemImage: "books.vertical", title: locale.text("All Books"),
                 count: state.shelfCounts[nil], isSelected: state.selectedShelfID == nil
             ) {
                 state.selectedShelfID = nil
@@ -175,7 +164,7 @@ struct SmartLibrarySidebar: View {
                     Button("Edit Conditions…") { editing = SmartShelfEditorTarget(shelf: shelf, isNew: false) }
                         .disabled(!allowsEditing)
                     Button("Duplicate") {
-                        store.duplicate(id: shelf.id, copySuffix: String(localized: " copy", language: locale))
+                        store.duplicate(id: shelf.id, copySuffix: locale.text(" copy"))
                     }
                     .disabled(!allowsEditing)
                     Divider()
@@ -192,13 +181,7 @@ struct SmartLibrarySidebar: View {
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             SmartSidebarHeader(titleKey: "Target Folders") {
-                Button {
-                    catalog.reload()
-                } label: {
-                    Image(systemName: "arrow.clockwise").panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help("Look for Books Again")
+                PanelIconButton(systemName: "arrow.clockwise", help: "Look for Books Again") { catalog.reload() }
             }
             ForEach(store.folders) { folder in
                 HStack(spacing: 6) {
@@ -223,16 +206,14 @@ struct SmartLibrarySidebar: View {
                 .contentShape(Rectangle())
                 // 右クリックで Finder / ファイルブラウザでフォルダを見に行く(2026-09-23、利用者の指示。外すのは右の −)。
                 .contextMenu {
-                    Button("Show in Finder") { showFolderInFinder(folder.url) }
+                    Button("Show in Finder") { FinderReveal.reveal(folder.url) }
                     if revealInFileBrowser.isFeatureEnabled {
                         Button("Show in File Browser") { revealInFileBrowser(folder.url, isDirectory: true) }
                     }
                 }
             }
-            Button {
+            Button("Add Folder…", systemImage: "plus") {
                 addFolder()
-            } label: {
-                Label("Add Folder…", systemImage: "plus")
             }
             .buttonStyle(.link)
             .disabled(!allowsEditing)
@@ -255,23 +236,11 @@ struct SmartLibrarySidebar: View {
                     .allowsHitTesting(false)
             }
         }
-        .modifier(SmartFolderDropTarget(
+        .fileURLDropTarget(
             isEnabled: allowsEditing, isTargeted: $isFolderDropTargeted,
             refusesDrop: { [weak appState] in appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false },
-            receive: { urls in addDroppedFolders(urls) }
-        ))
-    }
-
-    /// 対象フォルダを Finder で開く。在るかの確かめは FileSystem の上で(ネットワークのボリュームで main を止めない)。
-    private func showFolderInFinder(_ url: URL) {
-        let path = url.path
-        Task { @MainActor in
-            if await FileSystem.run({ access in access.exists(URL(filePath: path), followingLinks: true) }) {
-                FinderReveal.reveal(url)
-            } else {
-                UserFeedback.beep()
-            }
-        }
+            receiveURLs: { urls, _ in addDroppedFolders(urls) }
+        )
     }
 
     /// 対象フォルダの欄へ落とされたフォルダを足す(2026-09-23、利用者の指示。ファイルブラウザの右クリックの「スマートライブラリの
@@ -304,12 +273,11 @@ struct SmartLibrarySidebar: View {
 
     /// 対象フォルダを足す。読む権限は FolderAccessStore に一本化(よく使う項目と同じ。SmartLibraryStore の型コメント)。
     private func addFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(localized: "Choose folders to show in the smart library.", language: locale)
+        let panel = ChoosingPanel.open(
+            .folders, allowsMultiple: true,
+            prompt: locale.text("Add"),
+            message: locale.text("Choose folders to show in the smart library.")
+        )
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にスマートライブラリ機能が切られていたら足さない(上のドロップと同じ)。
         let locale = locale
         WindowSheet.beginChoosing(panel) { [weak appState] urls in
@@ -344,10 +312,7 @@ struct SmartLibrarySidebar: View {
                 } label: {
                     Image(systemName: "plus").panelIconButtonLabel()
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .panelOutlinedContent()
+                .panelIconMenu()
                 .disabled(addable.isEmpty)
                 .help("Add Browser Button")
             }
@@ -430,10 +395,8 @@ private struct SmartSidebarRow: View {
     let count: Int?
     let isSelected: Bool
     let action: () -> Void
-    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         HStack(spacing: 6) {
             Image(systemName: systemImage)
                 .frame(width: 16)
@@ -446,16 +409,14 @@ private struct SmartSidebarRow: View {
             if let count {
                 Text(verbatim: "\(count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(isSelected ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .panelOutlinedContent(isEnabled: !isSelected)
-        .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
-        .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
-        .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-        .contentShape(shape)
+        .selectionFill(isSelected, cornerRadius: 5)
+        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .onTapGesture(perform: action)
     }
 }
@@ -463,10 +424,10 @@ private struct SmartSidebarRow: View {
 /// 値の見出し(「(空)」と、形式の欄の値は訳す)。
 private func smartFacetLabel(_ value: SmartFacetValue, field: SmartFacetField, locale: Locale) -> String {
     switch value {
-    case .empty: return String(localized: "(empty)", language: locale)
+    case .empty: return locale.text("(empty)")
     case .value(let v):
         if field == .kind, let kind = SmartBookKind(rawValue: v) {
-            return String(localized: String.LocalizationValue(kind.titleKey), language: locale)
+            return locale.text(String.LocalizationValue(kind.titleKey))
         }
         return v
     }
@@ -655,7 +616,7 @@ private struct SmartFacetPanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 // 標準の検索欄(虫眼鏡と消去ボタン。2026-10-24、利用者の決定: 部品を標準に寄せる)。
-                SmartFacetSearchField(text: $query, placeholder: String(localized: "Search", language: locale))
+                SmartFacetSearchField(text: $query, placeholder: locale.text("Search"))
                 Button("Clear Selection") { state.clearFacet(field) }
                     .disabled(selected.isEmpty)
             }
@@ -665,15 +626,13 @@ private struct SmartFacetPanel: View {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     if !pinned.isEmpty {
                         Section {
-                            ForEach(pinned) { row in rowView(row, isSelected: selected.contains(row.value), isPinned: true) }
+                            ForEach(pinned) { row in rowView(row, isSelected: selected.contains(row.value)) }
                         } header: {
                             sectionHeader("Pinned")
                         }
                     }
                     Section {
-                        ForEach(others) { row in
-                            rowView(row, isSelected: selected.contains(row.value), isPinned: row.isPinned)
-                        }
+                        ForEach(others) { row in rowView(row, isSelected: selected.contains(row.value)) }
                     } header: {
                         if !pinned.isEmpty { sectionHeader("All") }
                     }
@@ -728,9 +687,9 @@ private struct SmartFacetPanel: View {
             .background(.bar)
     }
 
-    private func rowView(_ row: Row, isSelected: Bool, isPinned: Bool) -> some View {
+    private func rowView(_ row: Row, isSelected: Bool) -> some View {
         SmartFacetPanelRow(
-            title: row.title, count: row.count, isSelected: isSelected, isPinned: isPinned,
+            title: row.title, count: row.count, isSelected: isSelected, isPinned: row.isPinned,
             allowsPinning: allowsPinning,
             onToggle: { state.toggleFacet(row.value, in: field) },
             onPin: { [allowsPinning] in
@@ -971,12 +930,7 @@ private struct SmartKindPicker: View {
                         .buttonStyle(.link)
                         Divider()
                         ForEach(SmartBookKind.allCases, id: \.self) { kind in
-                            Toggle(LocalizedStringKey(kind.titleKey), isOn: Binding(
-                                get: { selection.contains(kind) },
-                                set: { isOn in
-                                    if isOn { selection.insert(kind) } else { selection.remove(kind) }
-                                }
-                            ))
+                            Toggle(LocalizedStringKey(kind.titleKey), isOn: $selection[contains: kind])
                             .toggleStyle(.checkbox)
                         }
                     }
@@ -988,8 +942,8 @@ private struct SmartKindPicker: View {
 
     private var currentTitle: String {
         let chosen = SmartBookKind.allCases.filter(selection.contains)
-        guard !chosen.isEmpty else { return String(localized: "Any", language: locale) }
-        return chosen.map { String(localized: String.LocalizationValue($0.titleKey), language: locale) }
+        guard !chosen.isEmpty else { return locale.text("Any") }
+        return chosen.map { locale.text(String.LocalizationValue($0.titleKey)) }
             .joined(separator: ", ")
     }
 }
@@ -1002,12 +956,12 @@ private struct SmartFilterPicker<Value: Hashable>: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let titles = options.map { String(localized: String.LocalizationValue($0.1), language: locale) }
+        let titles = options.map { locale.text(String.LocalizationValue($0.1)) }
         // 並び: 「指定なし」(0)・区切り線(1)・選択肢(2…)。
         let selectedIndex = selection.flatMap { value in options.firstIndex { $0.0 == value } }.map { $0 + 2 } ?? 0
         SmartFilterRow(titleKey: titleKey) {
             SmartFilterPopUpButton(
-                items: [String(localized: "Any", language: locale), nil] + titles,
+                items: [locale.text("Any"), nil] + titles,
                 selectedIndex: selectedIndex,
                 onSelect: { [options] index in
                     selection = index >= 2 && options.indices.contains(index - 2) ? options[index - 2].0 : nil
@@ -1032,7 +986,7 @@ struct SmartLibraryContent: View {
     @EnvironmentObject private var folderAccess: FolderAccessStore
     /// 右クリックの「コレクションを作成」「コレクションに登録」(2026-09-23、利用者の指示。ファイルブラウザの右クリックと同じ)。
     @EnvironmentObject private var collectionStore: CollectionStore
-    @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    @Environment(\.collectionAdding) private var collectionAdding
     /// 右クリックの「本の書き出し」(2026-09-23)。
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var bookmarkStore: BookmarkStore
@@ -1048,7 +1002,7 @@ struct SmartLibraryContent: View {
     @FocusState private var isSearchFocused: Bool
     /// グリッドがキーの行き先か(矢印キー・Return を受ける。選択の枠の色もこれで決まる ―― `SelectionEmphasisBorder`)。
     @FocusState private var isGridFocused: Bool
-    /// 余白から帯を引いてまとめて選ぶ(MarqueeSelection。`@State` で持つだけで購読しない理由は CollectionGridView の同じ宣言)。
+    /// 余白から帯を引いてまとめて選ぶ(MarqueeSelection。`@State` で持つだけで購読しない理由は HomeShelfGrid の同じ宣言)。
     @State private var marquee = MarqueeSelection()
     /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
@@ -1058,31 +1012,21 @@ struct SmartLibraryContent: View {
 
     private struct MissingBook {
         let path: String
-        let presence: SmartBookOpenProbe.Presence
+        let reason: BookOpenFailure
     }
 
-    /// 「本が見つかりません」の題(コレクションの同じアラートと同じ文 ―― BookNotFoundText。外しているだけなら「消えた」と読ませない)。
-    private func missingBookTitle(_ missing: MissingBook) -> String {
-        let name = (missing.path as NSString).lastPathComponent
-        let reason: BookNotFoundText.Reason = switch missing.presence {
-        case .volumeNotConnected: .volumeNotConnected
-        case .unreadable: .unreadable
-        case .missing, .present: .missing
-        }
-        return BookNotFoundText.title(name: name, reason: reason, locale: locale)
-    }
     /// グリッドのスクロール位置。選んだ枠を見える位置へ動かすときは、行の位置を実測から割り出して pt で渡す
     /// (`PanelListScrollTracker` の型コメント: Lazy コンテナの `scrollTo(id:anchor:)` は遠い行へ届かない)。
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollTracker = PanelListScrollTracker(verticalPadding: Self.gridPadding, rowSpacing: Self.spacing)
     /// 寸法を実測する前に頼まれた「見せる」相手(実測が届いたらやり直す)。
-    @State private var pendingRevealID: String?
-    /// `pendingRevealID` の見せ方(束から出た: 戻す位置と、見えていなければ中央へ。`SmartLibraryViewState.RevealRequest`)。
-    @State private var pendingRevealPlacement: RevealPlacement?
+    @State private var pendingReveal: Reveal?
 
-    private struct RevealPlacement: Equatable {
+    /// 見せる相手と見せ方(束から出た: 戻す位置と、見えていなければ中央へ。`SmartLibraryViewState.RevealRequest`)。
+    private struct Reveal: Equatable {
+        let id: String
         var restoringY: CGFloat?
-        var centered: Bool
+        var centered = false
     }
     /// 本を開いて戻ってきたとき・リストから切り替えたときに、離れたときの位置へ戻す段取り(HomeScrollMemory)。
     @State private var scrollRestorer = HomeScrollRestorer()
@@ -1098,10 +1042,9 @@ struct SmartLibraryContent: View {
     /// CollectionMenuLibrary.libraries)。本体評価の中で書き換えるので `@State` の値ではなく入れ物に持つ。
     @State private var collectionMenuCache = CollectionMenuCacheBox()
     /// 操作の結果の知らせ(「コレクションに登録」。ファイルブラウザの FileBrowserState.showToast と同じ見た目・長さ)。
-    @State private var toastMessage: String?
-    @State private var toastDismissTask: Task<Void, Never>?
+    @State private var toast = ToastState()
     /// 出している「本の書き出し」のシート。
-    @State private var exportRequest: HomeBookExportRequest?
+    @State private var exportRequest: BookExportRequest?
     /// レイアウトの DB が変わった回数(本ごとの「切り取るときに残す位置」を読み直す契機。`cropAnchor(for:)`)。
     /// LayoutStore はこの種の変更で publish しない(CoverOverrideController.revision のコメント)ので、知らせを数える。
     @State private var layoutRevision = 0
@@ -1141,35 +1084,22 @@ struct SmartLibraryContent: View {
         // Finder のエイリアスの元が見つからないときと同じ、ウインドウから切り離したダイアログ(docs/09「ダイアログとシートの作法」)。
         .task(id: missingBook?.path) {
             guard let missing = missingBook else { return }
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = missingBookTitle(missing)
-            alert.addButton(withTitle: String(localized: "OK", language: locale))
-            _ = WindowSheet.runAsFinderDialog(alert)
+            // 外しているだけの本を「消えた」と読ませない(BookOpenFailure)。
+            _ = WindowSheet.runAsFinderDialog(NSAlert(
+                missing.reason.dialogTitle(name: (missing.path as NSString).lastPathComponent, locale: locale), "", .plain(locale.text("OK"))))
             missingBook = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
             layoutRevision &+= 1
         }
-        .homeBookExportSheet($exportRequest, allowsCoverSelection: !appState.isPrivateWindow)
+        .bookExportSheet($exportRequest, allowsCoverSelection: !appState.isPrivateWindow)
         // メニューバーの「Finder で表示」「ファイルブラウザで表示」(2026-09-23。選んでいる 1 冊。HomeMenuState.singleSmartBookTarget)。
         .onChange(of: home.menuRequest) { _, _ in
             handleBookMenuRequest()
         }
         // 操作の結果の知らせ。一覧の下に浮かべ、クリックは一覧へ通す(FileBrowserPane と同じ作り。文字の輪郭は OverlayToast が掛ける)。
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if let toastMessage {
-                    OverlayToast(message: toastMessage)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 20)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: toastMessage)
-        }
-        .onDisappear { toastDismissTask?.cancel() }
+        .toastOverlay(toast)
+        .onDisappear { toast.dismiss() }
     }
 
     private var header: some View {
@@ -1187,15 +1117,14 @@ struct SmartLibraryContent: View {
                     // Esc はここ(キー等価)では受けない(2026-10-04 の監査 SL-5)。キー等価は焦点のある欄の keyDown より先に
                     // 処理されるので、インスペクタの題名欄で Esc を押すと束から出た(実測)。グリッドの `handleKey` とリストの
                     // keyDown が、一覧に焦点があるときだけ受ける(ライブラリのグリッド ―― HomeGridInteraction ―― と同じ)。
-                    .help(String(format: String(localized: "Back to %@", language: locale),
-                                 state.selectedShelf?.name ?? String(localized: "All Books", language: locale)))
+                    .help(locale.text("Back to %@", state.selectedShelf?.name ?? locale.text("All Books")))
                     Text(verbatim: series)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(series)
                 } else {
-                    let shelfName = state.selectedShelf?.name ?? String(localized: "All Books", language: locale)
+                    let shelfName = state.selectedShelf?.name ?? locale.text("All Books")
                     Text(verbatim: shelfName)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
@@ -1238,7 +1167,7 @@ struct SmartLibraryContent: View {
     }
 
     /// 束ねない / シリーズで束ねる / 著者で束ねる。束ねている間はアイコンが塗りつぶしになる。
-    /// 形は並べ替えのメニューと同じ(WelcomeSortMenu の決まり事: fixedSize と、Menu 自体への輪郭)。
+    /// 形は並べ替えのメニューと同じ(panelIconMenu)。
     private var groupingMenu: some View {
         Menu {
             Picker(selection: $state.grouping) {
@@ -1251,74 +1180,44 @@ struct SmartLibraryContent: View {
             Image(systemName: state.grouping == .none ? "square.stack" : "square.stack.fill")
                 .panelIconButtonLabel()
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .panelOutlinedContent()
-        .help(String(localized: String.LocalizationValue(state.grouping.titleKey), language: locale))
+        .panelIconMenu()
+        .help(locale.text(String.LocalizationValue(state.grouping.titleKey)))
     }
 
     private var countText: String {
         if state.openedGroup != nil {
-            return String(format: String(localized: "%lld books", language: locale), state.gridItems.count)
+            return locale.text("%lld books", state.gridItems.count)
         }
         let visible = state.visibleBooks.count
         let total = state.shelfBookCount
         if visible == total {
-            return String(format: String(localized: "%lld books", language: locale), total)
+            return locale.text("%lld books", total)
         }
-        return String(format: String(localized: "%1$lld of %2$lld books", language: locale), visible, total)
+        return locale.text("%1$lld of %2$lld books", visible, total)
     }
 
     private var sortMenu: some View {
-        Menu {
-            Picker(selection: Binding(get: { state.sortKey }, set: { key in
+        PanelSortMenu(
+            keys: SmartSortKey.allCases,
+            key: Binding(get: { state.sortKey }, set: { key in
                 state.sortKey = key
                 state.sortAscending = key.defaultAscending
-            })) {
-                ForEach(SmartSortKey.allCases, id: \.self) { key in
-                    Text(LocalizedStringKey(key.titleKey)).tag(key)
-                }
-            } label: { EmptyView() }
-            .pickerStyle(.inline)
-            Divider()
-            Picker(selection: $state.sortAscending) {
-                Text("Ascending").tag(true)
-                Text("Descending").tag(false)
-            } label: { EmptyView() }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .panelIconButtonLabel()
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // WelcomeSortMenu と同じ決まり事(fixedSize と、Menu 自体への輪郭)。
-        .fixedSize()
-        .panelOutlinedContent()
-        .help("Sort By")
+            }),
+            isAscending: $state.sortAscending
+        ) { key, _ in Text(LocalizedStringKey(key.titleKey)) }
     }
 
     private var emptyMessage: some View {
-        VStack(spacing: 10) {
-            Spacer(minLength: 0)
-            Text(catalog.books.isEmpty ? "No books to show" : "No books match")
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
-            Text(catalog.books.isEmpty
-                 ? "Books in the target folders you add on the left appear here."
-                 : "Change the conditions or the filters on the left.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .panelOutlinedContent()
+        HomeEmptyMessage(
+            title: catalog.books.isEmpty ? "No books to show" : "No books match",
+            hint: catalog.books.isEmpty
+                ? "Books in the target folders you add on the left appear here."
+                : "Change the conditions or the filters on the left."
+        ) {} footer: {
             if state.isNarrowing {
                 Button("Clear All Filters") { state.clearNarrowing() }
             }
-            Spacer(minLength: 0)
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// その本の表紙を切るときに残す位置(2026-09-23、利用者の要望)。ライブラリと同じく**本ごとの指定
@@ -1330,7 +1229,7 @@ struct SmartLibraryContent: View {
         return layoutStore.bookLayoutSettings(forBookID: book.id)?.coverCropAnchor ?? preferences.smartLibraryCoverCropAnchor
     }
 
-    /// 帳簿の下限セル数(CollectionGridView.minimumCellCount と同じ見積もり。表紙 + 下の 2 行)。
+    /// 帳簿の下限セル数(HomeShelfGrid と同じ見積もり。表紙 + 下の 2 行)。
     private var minimumCellCount: Int {
         LazyCellImageBudget.minimumCellCount(
             visibleSize: gridSize, cellWidth: state.coverSize,
@@ -1345,7 +1244,7 @@ struct SmartLibraryContent: View {
     }
 
     /// グリッドの作り直しの鍵。帳簿の世代に加えて、並ぶものが総入れ替えになる場面(棚の切り替え・束を開く/戻る)でも
-    /// 作り直す ―― Lazy コンテナは ForEach の中身が入れ替わっても前のセルを手放さない(CollectionGridView の gridID と同じ)。
+    /// 作り直す ―― Lazy コンテナは ForEach の中身が入れ替わっても前のセルを手放さない(HomeShelfGrid の gridID と同じ)。
     private var gridID: String {
         "\(cellImageBudget.epoch)|\(state.selectedShelfID?.uuidString ?? "")|\(state.openedGroup ?? "")"
     }
@@ -1393,43 +1292,35 @@ struct SmartLibraryContent: View {
             ScrollView {
                 LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: Self.spacing) {
                     ForEach(state.gridItems) { item in
-                        let isSelected = state.selection.contains(item.id)
+                        let style = { (first: SmartBook?) in
+                            SmartCoverStyle(
+                                shape: preferences.smartLibraryCoverShape, fit: preferences.smartLibraryCoverFit,
+                                cropAnchor: first.map(cropAnchor(for:)) ?? .center,
+                                isSelected: state.selection.contains(item.id), isFocused: isGridFocused,
+                                isContextTarget: isContextTarget(item),
+                                savesToDisk: !appState.isPrivateWindow, onImageRetained: noteRetained
+                            )
+                        }
                         switch item {
                         case .book(let book):
                             SmartBookCell(
-                                book: book, width: state.coverSize, coverShape: preferences.smartLibraryCoverShape,
-                                coverFit: preferences.smartLibraryCoverFit, cropAnchor: cropAnchor(for: book),
+                                book: book, width: state.coverSize, style: style(book),
                                 // 著者でまとめている一覧では、束と同じく著者名だけを出す(2026-09-22、利用者の指示)。
-                                showsAuthorOnly: state.grouping == .author && state.openedGroup == nil,
-                                isSelected: isSelected, isFocused: isGridFocused,
-                                isContextTarget: isContextTarget(item),
-                                savesToDisk: !appState.isPrivateWindow, onImageRetained: noteRetained
+                                showsAuthorOnly: state.grouping == .author && state.openedGroup == nil
                             )
                                 .onTapGesture { clicked(item) }
                                 .contextMenuHover(id: item.id, in: contextHighlight)
                                 .marqueeCell(item.id, in: marquee)
                                 // Finder などへ運ぶと本がコピーされる(2026-09-23。HomeBookTransfer.swift の冒頭)。
                                 .homeBookDragSource { beginDrag(from: item) }
-                                .contextMenu { contextMenu(for: item) }
+                                .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: state.contextTargets(for: item))) }
                         case .group(let grouping, let name, let books):
                             SmartGroupCell(grouping: grouping, name: name, books: books, width: state.coverSize,
-                                           coverShape: preferences.smartLibraryCoverShape,
-                                           coverFit: preferences.smartLibraryCoverFit,
-                                           cropAnchor: books.first.map(cropAnchor(for:)) ?? .center,
-                                           isSelected: isSelected, isFocused: isGridFocused,
-                                           isContextTarget: isContextTarget(item),
-                                           savesToDisk: !appState.isPrivateWindow, onImageRetained: noteRetained)
+                                           style: style(books.first))
                                 .onTapGesture { clicked(item) }
                                 .contextMenuHover(id: item.id, in: contextHighlight)
                                 .marqueeCell(item.id, in: marquee)
-                                .contextMenu {
-                                    Button(grouping == .author ? "Show Books by This Author" : "Show Books in Series") {
-                                        state.openedGroup = name
-                                    }
-                                    if grouping == .series, let first = books.first {
-                                        Button("Open First Volume") { open(first) }
-                                    }
-                                }
+                                .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: [item])) }
                         }
                     }
                 }
@@ -1466,13 +1357,7 @@ struct SmartLibraryContent: View {
             }
             .scrollPosition($scrollPosition)
             // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker)。
-            .onScrollGeometryChange(for: PanelListScrollTracker.Metrics.self) { geometry in
-                PanelListScrollTracker.Metrics(
-                    offsetY: geometry.contentOffset.y,
-                    visibleRect: geometry.visibleRect,
-                    contentHeight: geometry.contentSize.height
-                )
-            } action: { _, newValue in
+            .onPanelListScroll { newValue in
                 #if DEBUG
                 scrollTracker.columns = columns.count
                 state.debugGridScrollTracker = scrollTracker
@@ -1480,8 +1365,8 @@ struct SmartLibraryContent: View {
                     scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
                 }
                 #endif
-                if scrollTracker.update(newValue, rowCount: rowCount(columns: columns.count)), let pendingRevealID {
-                    reveal(pendingRevealID, placement: pendingRevealPlacement)
+                if scrollTracker.update(newValue, rowCount: rowCount(columns: columns.count)), let pendingReveal {
+                    reveal(pendingReveal)
                 }
             }
             // 位置を控え、戻す途中なら届く高さになったところで戻す(HomeScrollRestorer)。
@@ -1525,7 +1410,7 @@ struct SmartLibraryContent: View {
         }
         .onChange(of: state.revealRequest) { _, request in
             // 束から出た(このときだけ届く)。束へ入る前の位置へ戻し、出てきた束が見えていなければ中央へ。
-            if let request { reveal(request.id, placement: RevealPlacement(restoringY: request.restoringY, centered: true)) }
+            if let request { reveal(Reveal(id: request.id, restoringY: request.restoringY, centered: true)) }
         }
         // 本を開いて戻ってきたとき(状態はウインドウが持つので、選んでいた本も開いていた束も残っている)・リストから切り替えたときは、
         // **離れたときの位置から**(2026-09-27。HomeScrollMemory)。控えが無ければ(初めて見る場面)、選んでいる枠が見える所から
@@ -1534,20 +1419,18 @@ struct SmartLibraryContent: View {
             let saved = state.scrollMemory.take(for: state.scrollKey(for: .grid)).map(\.y).flatMap { $0 > 0.5 ? $0 : nil }
             scrollRestorer.begin(saved) { y in scrollPosition.scrollTo(y: y) }
             if saved != nil {
-                pendingRevealID = nil
-                pendingRevealPlacement = nil
+                pendingReveal = nil
                 return
             }
             // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は最小限で、選んでいた本が端に来た)。
             if let id = state.selection.cursor.flatMap({ state.selection.contains($0) ? $0 : nil })
                 ?? state.gridItems.first(where: { state.selection.contains($0.id) })?.id {
-                reveal(id, placement: RevealPlacement(restoringY: nil, centered: true))
+                reveal(Reveal(id: id, centered: true))
             }
         }
         // 絞り込み・検索・並べ替え・棚・束ね方を変えたら先頭から(`SmartLibraryViewState.scrollResetSerial`)。
         .onChange(of: state.scrollResetSerial) { _, _ in
-            pendingRevealID = nil
-            pendingRevealPlacement = nil
+            pendingReveal = nil
             scrollRestorer.begin(nil) { _ in }
             scrollPosition.scrollTo(edge: .top)
         }
@@ -1556,9 +1439,9 @@ struct SmartLibraryContent: View {
         } action: { size in
             gridSize = size
             // 列の数はこの寸法から割り出す。寸法より先に届いた「見せて」は、寸法が決まってからやり直す。
-            if let pendingRevealID { reveal(pendingRevealID, placement: pendingRevealPlacement) }
+            if let pendingReveal { reveal(pendingReveal) }
         }
-        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(`.id` の外に付ける ―― CollectionGridView の同じ箇所)。
+        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(`.id` の外に付ける ―― HomeShelfGrid の同じ箇所)。
         .onChange(of: gridID) { marquee.forgetFrames() }
     }
 
@@ -1579,10 +1462,9 @@ struct SmartLibraryContent: View {
     /// この枠が右クリックの相手か(枠を描く)。本は、右クリックした本が選択の中なら選んだ本の全部(`contextTargets`)。
     /// 束の右クリックは選択に関係なくその束だけが相手。
     private func isContextTarget(_ item: SmartGridItem) -> Bool {
-        guard let highlighted = contextHighlight.highlightedRowID else { return false }
-        if highlighted == item.id { return true }
-        guard case .book = item, state.selection.contains(highlighted), state.selection.ids.count > 1 else { return false }
-        return state.selection.contains(item.id)
+        // 束は選択に入っていても、右クリックした本の組には枠を描かない(束は 1 つずつの相手)。
+        guard case .book = item else { return contextHighlight.highlightedRowID == item.id }
+        return state.selection.isContextTarget(item.id, highlighted: contextHighlight.highlightedRowID)
     }
 
     /// 枠を開く: 本は開き、束はその中へ。
@@ -1605,52 +1487,26 @@ struct SmartLibraryContent: View {
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        let modifiers = press.modifiers
-        guard modifiers.isDisjoint(with: [.option, .control]) else { return .ignored }
-        let command = modifiers.contains(.command)
-        let extending = modifiers.contains(.shift)
+        guard let command = HomeGridInteraction.keyCommand(
+            key: press.key, characters: press.characters, modifiers: press.modifiers
+        ) else { return .ignored }
         let columns = columnCount
         var target: String?
-        switch press.key {
-        case .return, KeyEquivalent("\u{03}"):
-            // Return とテンキーの Enter。
-            guard !command else { return .ignored }
+        switch command {
+        case .open:
             openSelection()
-            return .handled
-        case .upArrow where command:
-            guard state.openedGroup != nil else { return .ignored }
-            state.openedGroup = nil
-            return .handled
-        case .escape where !command:
+        case .leave:
             // 束から出る(焦点がグリッドにあるときだけ。見出しの戻るボタンのコメント、監査 SL-5)。
             guard state.openedGroup != nil else { return .ignored }
             state.openedGroup = nil
-            return .handled
-        case .downArrow where command:
-            openSelection()
-            return .handled
-        case _ where command:
-            return .ignored
-        case .upArrow: target = state.moveSelection(.up, extending: extending, columns: columns)
-        case .downArrow: target = state.moveSelection(.down, extending: extending, columns: columns)
-        case .leftArrow: target = state.moveSelection(.left, extending: extending, columns: columns)
-        case .rightArrow: target = state.moveSelection(.right, extending: extending, columns: columns)
-        case .home: target = state.jumpSelection(.first, extending: extending)
-        case .end: target = state.jumpSelection(.last, extending: extending)
-        case .pageUp: target = state.jumpSelection(.pageUp(pageStep(columns: columns)), extending: extending)
-        case .pageDown: target = state.jumpSelection(.pageDown(pageStep(columns: columns)), extending: extending)
-        default:
-            // 文字のキーは type-select(`SmartLibraryViewState.typeSelect`)。制御文字・矢印などの機能キー(U+F700〜)は受けない。
-            let characters = press.characters
-            guard !characters.isEmpty,
-                  characters.unicodeScalars.allSatisfy({ scalar in
-                      !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
-                          && scalar.value != 0x7F
-                  })
-            else { return .ignored }
+        case .move(let direction, let extending):
+            target = state.moveSelection(direction, extending: extending, columns: columns)
+        case .jump(let kind, let extending):
+            target = state.jumpSelection(kind.gridJump(step: pageStep(columns: columns)), extending: extending)
+        case .typeSelect(let characters):
             target = state.typeSelect(characters)
         }
-        if let target { reveal(target) }
+        if let target { reveal(Reveal(id: target)) }
         return .handled
     }
 
@@ -1662,184 +1518,107 @@ struct SmartLibraryContent: View {
     /// 枠を見える位置へ(見えていれば動かさない。はみ出していればそのぶんだけ。アニメーションはしない ―― 矢印キーを
     /// 押し続けたときに追いつかない)。寸法をまだ実測していなければ、届いたときにやり直す。
     ///
-    /// - Parameter placement: 束から出たとき(`SmartLibraryViewState.RevealRequest`)。`restoringY` があれば先にその位置へ置いたとして
+    /// 束から出たとき(`SmartLibraryViewState.RevealRequest`)は、`restoringY` があれば先にその位置へ置いたとして
     ///   測り、見えていなければ中央へ寄せる(1 回の scrollTo で。2026-11-29 ―― 以前は束の中の位置のまま最小限に動かしたので、
-    ///   出てきた束がグリッドの一番下に来ていた)。nil なら最小限(矢印キーなど)。
-    private func reveal(_ id: String, placement: RevealPlacement? = nil) {
-        guard let index = state.gridItems.firstIndex(where: { $0.id == id }) else {
-            pendingRevealID = nil
-            pendingRevealPlacement = nil
+    ///   出てきた束がグリッドの一番下に来ていた)。`centered` でなければ最小限(矢印キーなど)。
+    private func reveal(_ request: Reveal) {
+        guard let index = state.gridItems.firstIndex(where: { $0.id == request.id }) else {
+            pendingReveal = nil
             return
         }
         let columns = columnCount
         let row = index / columns
         let rows = rowCount(columns: columns)
         var target: CGFloat?
-        if let restoringY = placement?.restoringY {
+        if let restoringY = request.restoringY {
             // 寸法が今の並びのものになるまで待つ(保留の旗が立ち、次の実測でやり直す)。
             if let base = scrollTracker.scrollOffsetIfReady(restoringY, rowCount: rows) {
-                target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, centered: true, fromOffset: base) ?? base
+                target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: .centerIfHidden, fromOffset: base) ?? base
             }
         } else {
-            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, centered: placement?.centered ?? false)
+            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: request.centered ? .centerIfHidden : .minimal)
         }
-        if let target {
-            scrollPosition.scrollTo(y: target)
-            scrollTracker.noteScrolled(to: target)
-        }
-        let pending = scrollTracker.hasPendingReveal ? id : nil
-        if pendingRevealID != pending { pendingRevealID = pending }
-        let pendingPlacement = pending == nil ? nil : placement
-        if pendingRevealPlacement != pendingPlacement { pendingRevealPlacement = pendingPlacement }
+        scrollTracker.scroll($scrollPosition, to: target)
+        let pending = scrollTracker.hasPendingReveal ? request : nil
+        if pendingReveal != pending { pendingReveal = pending }
     }
 
-    /// 本の右クリック。**右クリックした本が選択に入っていれば選んだ本の全部が相手**(`SmartLibraryViewState.contextTargets`)。
-    /// 1 冊を相手にする操作(開く・ファイルブラウザで表示・メタデータの編集)は、複数が相手のあいだ淡色にする
-    /// (コレクションの中のカバーと同じ。押せてしまうと、どの 1 冊に効くのか画面から読めない)。
-    /// 「情報を見る」はファイルブラウザの右クリックと同じ Finder の情報ウインドウ(2026-09-22、利用者の指示)。
-    /// リスト表示の右クリック(`listMenu`)も同じ項目・同じ動き。
-    @ViewBuilder
-    private func contextMenu(for item: SmartGridItem) -> some View {
-        let items = state.contextTargets(for: item)
-        let targets = Self.books(in: items)
-        // 「1 つだけ」は束も数えて決める(2026-10-04、監査 SL-11。以前は本だけを数え、本と束をまとめて選ぶと、インスペクタは
-        // 「2 項目」なのに「開く」「メタデータの編集…」が 1 冊に効いた)。
-        let isSingle = items.count == 1 && targets.count == 1
-        if let book = targets.first {
-            BookOpenContextMenuItems(
-                onOpen: { open(book) },
-                onOpenIn: { openIn(book, $0) }
-            )
-            .disabled(!isSingle)
-            openWithMenu(for: book, isEnabled: isSingle)
-            if showsCollections {
-                Divider()
-                collectionMenuItems(for: targets)
-            }
-            Divider()
-            Button("Copy") { copy(targets) }
-            Divider()
-            Button("Show in Finder") { showInFinder(targets) }
-            if revealInFileBrowser.isFeatureEnabled {
-                Button("Show in File Browser") { showInFileBrowser(book) }
-                    .disabled(!isSingle)
-            }
-            Button("Get Info") { getInfo(targets) }
-            Divider()
-            // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
-            Button("Edit Metadata…") { editMetadata(book) }
-                .disabled(!allowsEditing || !isSingle)
-            // 「本の書き出し」(2026-09-23。ファイルブラウザの右クリックと同じ。書き出し自体は保存データを書かないので、シークレット
-            // ウインドウでも使える ―― カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
-            BookExportMenu(isEnabled: isSingle && exportRequest == nil) { format in startExport(book, format: format) }
-        }
-    }
-
-    /// 「このアプリケーションで開く」(2026-09-23。コレクションの中の本と同じ中身。候補は名前だけで引く)。
-    @ViewBuilder
-    private func openWithMenu(for book: SmartBook, isEnabled: Bool) -> some View {
-        let title = String(localized: "Open With", language: locale)
-        if isEnabled {
-            Menu(title) { FileBrowserMenuNodeItems(nodes: openWithNodes(for: book)) }
-        } else {
-            FileBrowserDisabledSubmenu(title: title)
-        }
-    }
-
-    private func openWithNodes(for book: SmartBook) -> [FileBrowserMenuNode] {
-        let locale = locale
-        return OpenWithApplications.shared.menuNodes(
-            for: HomeBookOpenWith.applications(forBookAt: book.id), locale: locale,
-            open: { application in openWith(book, application: application) },
-            chooseOther: {
-                OpenWithApplications.chooseApplication(locale: locale, itemNames: [(book.id as NSString).lastPathComponent]) { application in
-                    openWith(book, application: application)
-                }
-            }
-        )
-    }
-
-    private func openWith(_ book: SmartBook, application: URL) {
-        let locale = locale
-        withResolvedURL(for: book, purpose: .opening) { url in
-            HomeBookOpenWith.open(url, withApplicationAt: application, scoped: false, locale: locale)
-        }
-    }
-
-    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(FileBrowserBookSheet.Export.make)。
+    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
     private func startExport(_ book: SmartBook, format: BookExportFormat) {
         guard exportRequest == nil else { return }
         withResolvedURL(for: book) { url in
             Task {
-                guard let export = await FileBrowserBookSheet.Export.make(
-                    url: url, bookID: book.id, isDirectory: book.kind == .folder, format: format, preferences: preferences,
+                guard let request = await BookExportRequest.make(
+                    book: BookExportRequest.unopenedBook(at: url, bookID: book.id), format: format, preferences: preferences,
                     bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
                     usesPageListCache: !appState.isPrivateWindow
                 ), exportRequest == nil else { return }
                 // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
-                appState.trackHomeBookExport(export.viewModel)
-                exportRequest = HomeBookExportRequest(export: export)
+                appState.trackHomeBookExport(request.viewModel)
+                exportRequest = request
             }
         }
     }
 
-    /// リスト表示の右クリック(AppKit のメニュー。中身はグリッドの `contextMenu` / 束の右クリックと同じ)。
-    private func listMenu(clicked: SmartGridItem, targets: [SmartGridItem]) -> [SmartLibraryListView.MenuItem] {
-        func title(_ key: String.LocalizationValue) -> String { String(localized: key, language: locale) }
-        typealias Item = SmartLibraryListView.MenuItem
+    /// 右クリックのメニュー。グリッド(SwiftUI)とリスト(AppKit)が同じ並びを描く。束なら、その束だけが相手。
+    ///
+    /// 本は、**右クリックした本が選択に入っていれば選んだ本の全部が相手**(`targets`。`SmartLibraryViewState.contextTargets`)。
+    /// 1 冊を相手にする操作(開く・ファイルブラウザで表示・メタデータの編集)は、複数が相手のあいだ淡色にする
+    /// (コレクションの中のカバーと同じ。押せてしまうと、どの 1 冊に効くのか画面から読めない)。
+    /// 「情報を見る」はファイルブラウザの右クリックと同じ Finder の情報ウインドウ(2026-09-22、利用者の指示)。
+    private func contextMenu(clicked: SmartGridItem, targets: [SmartGridItem]) -> [MenuNode] {
+        let locale = locale
+        func title(_ key: String.LocalizationValue) -> String { locale.text(key) }
         if case .group(let grouping, let name, let books) = clicked {
-            var items = [Item(title: title(grouping == .author ? "Show Books by This Author" : "Show Books in Series"),
-                              action: { state.openedGroup = name })]
-            if grouping == .series, let first = books.first {
-                items.append(Item(title: title("Open First Volume"), action: { open(first) }))
-            }
-            return items
+            var nodes: [MenuNode] = [
+                .item(title: title(grouping == .author ? "Show Books by This Author" : "Show Books in Series")) { state.openedGroup = name },
+            ]
+            if grouping == .series, let first = books.first { nodes.append(.item(title: title("Open First Volume")) { open(first) }) }
+            return nodes
         }
         let books = Self.books(in: targets)
         guard let book = books.first else { return [] }
-        // 束も数える(contextMenu(for:) と同じ。監査 SL-11)。
+        // 「1 つだけ」は束も数えて決める(2026-10-04、監査 SL-11。以前は本だけを数え、本と束をまとめて選ぶと、インスペクタは
+        // 「2 項目」なのに「開く」「メタデータの編集…」が 1 冊に効いた)。
         let isSingle = targets.count == 1 && books.count == 1
-        var items: [Item] = [
-            Item(title: title("Open"), isEnabled: isSingle, action: { open(book) }),
+        var nodes: [MenuNode] = [
+            .item(title: title("Open"), isEnabled: isSingle) { open(book) },
             .separator,
-            Item(title: title("Open in New Normal Window"), isEnabled: isSingle, action: { openIn(book, .newNormalWindow) }),
-            Item(title: title("Open in New Private Window"), isEnabled: isSingle, action: { openIn(book, .newPrivateWindow) }),
-            Item(title: title("Open in New Tab"), isEnabled: isSingle, action: { openIn(book, .newTab) }),
-            Item(title: title("Open With"), isEnabled: isSingle, submenu: isSingle ? openWithNodes(for: book) : []),
+            .item(title: title("Open in New Normal Window"), isEnabled: isSingle) { openIn(book, .newNormalWindow) },
+            .item(title: title("Open in New Private Window"), isEnabled: isSingle) { openIn(book, .newPrivateWindow) },
+            .item(title: title("Open in New Tab"), isEnabled: isSingle) { openIn(book, .newTab) },
+            HomeBookOpenWith.menuNode(forBookAt: book.id, isEnabled: isSingle, locale: locale) { application in
+                withResolvedURL(for: book, purpose: .opening) { url in
+                    HomeBookOpenWith.open(url, withApplicationAt: application, scoped: false, locale: locale)
+                }
+            },
         ]
         if showsCollections {
-            let libraries = collectionMenuLibraries()
-            let isEnabled = allowsCollections
-            items.append(.separator)
-            if let nodes = CollectionMenuLibrary.createMenuNodes(for: libraries, create: { createCollection(from: books, libraryID: $0) }) {
-                items.append(Item(title: title("Create Collection"), isEnabled: isEnabled, submenu: nodes))
-            } else {
-                items.append(Item(
-                    title: title("Create Collection"), isEnabled: isEnabled, action: { createCollection(from: books, libraryID: nil) }
-                ))
-            }
-            items.append(Item(
-                title: title("Add to Collection"), isEnabled: isEnabled,
-                submenu: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) { addToCollection(books, collectionID: $0) }
-            ))
+            nodes.append(.separator)
+            nodes += collectionMenuNodes(for: books)
         }
-        items += [
+        nodes += [
             .separator,
-            Item(title: title("Copy"), action: { copy(books) }),
+            .item(title: title("Copy")) { copy(books) },
             .separator,
-            Item(title: title("Show in Finder"), action: { showInFinder(books) }),
+            .item(title: title("Show in Finder")) { showInFinder(books) },
         ]
         if revealInFileBrowser.isFeatureEnabled {
-            items.append(Item(title: title("Show in File Browser"), isEnabled: isSingle, action: { showInFileBrowser(book) }))
+            nodes.append(.item(title: title("Show in File Browser"), isEnabled: isSingle) { showInFileBrowser(book) })
         }
-        items.append(Item(title: title("Get Info"), action: { getInfo(books) }))
-        items.append(.separator)
-        items.append(Item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle, action: { editMetadata(book) }))
-        items.append(Item(
-            title: title("Export Book"), isEnabled: isSingle && exportRequest == nil,
-            submenu: BookExportFormat.menuNodes(locale: locale) { format in startExport(book, format: format) }
-        ))
-        return items
+        nodes += [
+            .item(title: title("Get Info")) { getInfo(books) },
+            .separator,
+            // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
+            .item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle) { editMetadata(book) },
+            // 「本の書き出し」(2026-09-23。ファイルブラウザの右クリックと同じ。書き出し自体は保存データを書かないので、シークレット
+            // ウインドウでも使える ―― カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
+            .submenu(
+                title: title("Export Book"), isEnabled: isSingle && exportRequest == nil,
+                children: BookExportFormat.menuNodes(locale: locale) { startExport(book, format: $0) }
+            ),
+        ]
+        return nodes
     }
 
     /// メニューバーから、選んでいる本を Finder / ファイルブラウザで表示する。在るかの確かめは右クリックと同じ(withResolvedURL)。
@@ -1873,38 +1652,22 @@ struct SmartLibraryContent: View {
         allowsEditing && home.isLibraryFeatureEnabled
     }
 
-    private func collectionMenuLibraries() -> [CollectionMenuLibrary] {
-        CollectionMenuLibrary.libraries(
-            in: collectionStore, sort: home.collectionSort, locale: locale, cache: &collectionMenuCache.cache
-        )
-    }
-
     /// 「コレクションを作成」「コレクションに登録」(グリッドの右クリック)。ライブラリが複数なら作る先はサブメニューで選ぶ
     /// (ファイルブラウザと同じ形。FileBrowserMenuCommand.dynamicChildren)。
-    @ViewBuilder
-    private func collectionMenuItems(for books: [SmartBook]) -> some View {
-        if allowsCollections {
-            enabledCollectionMenuItems(for: books)
-        } else {
-            // `.contextMenu` の中の `Menu` には `.disabled` が効かない(FileBrowserDisabledSubmenu の型コメント)。
-            FileBrowserDisabledSubmenu(title: String(localized: "Create Collection", language: locale))
-            FileBrowserDisabledSubmenu(title: String(localized: "Add to Collection", language: locale))
-        }
-    }
-
-    @ViewBuilder
-    private func enabledCollectionMenuItems(for books: [SmartBook]) -> some View {
-        let libraries = collectionMenuLibraries()
-        if let nodes = CollectionMenuLibrary.createMenuNodes(for: libraries, create: { createCollection(from: books, libraryID: $0) }) {
-            Menu("Create Collection") { FileBrowserMenuNodeItems(nodes: nodes) }
-        } else {
-            Button("Create Collection") { createCollection(from: books, libraryID: nil) }
-        }
-        Menu("Add to Collection") {
-            FileBrowserMenuNodeItems(nodes: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) {
+    private func collectionMenuNodes(for books: [SmartBook]) -> [MenuNode] {
+        let title = locale.text("Create Collection")
+        let addTitle = locale.text("Add to Collection")
+        guard allowsCollections else { return [.item(title: title, isEnabled: false) {}, .submenu(title: addTitle, isEnabled: false, children: [])] }
+        let libraries = CollectionMenuLibrary.libraries(
+            in: collectionStore, sort: home.collectionSort, locale: locale, cache: &collectionMenuCache.cache
+        )
+        let creation = CollectionMenuLibrary.createMenuNodes(for: libraries) { createCollection(from: books, libraryID: $0) }
+        return [
+            creation.map { .submenu(title: title, children: $0) } ?? .item(title: title) { createCollection(from: books, libraryID: nil) },
+            .submenu(title: addTitle, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) {
                 addToCollection(books, collectionID: $0)
-            })
-        }
+            }),
+        ]
     }
 
     /// 「コレクションを作成」。名前を訊くシート(ホームが持つ。WelcomeView.creationSheet)を積む。ここに並ぶのは 1 冊ずつの本なので、
@@ -1921,33 +1684,9 @@ struct SmartLibraryContent: View {
     /// 「コレクションに登録」▸ コレクション。同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
     private func addToCollection(_ books: [SmartBook], collectionID: UUID) {
         guard allowsCollections else { return }
-        let locale = locale
-        withResolvedURLs(for: books) { [home, collectionStore, coverExtractor] urls in
-            // 本を確かめているあいだにライブラリ機能を OFF にされていたら登録しない(OFF の間はコレクションの行に触らない)。
-            guard home.isLibraryFeatureEnabled else { return }
-            Task { @MainActor in
-                guard let result = await CollectionBookAdding.add(
-                    urls, to: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor,
-                    isStillEnabled: { home.isLibraryFeatureEnabled }
-                ) else { return }
-                showToast(FileBrowserActions.addedToCollectionMessage(
-                    addedTitles: result.addedTitles, requestedCount: result.requestedCount,
-                    collectionName: result.collectionName, locale: locale, skippedSecretCount: result.skippedSecretCount,
-                    refusedAsSynced: result.refusedAsSynced
-                ))
-            }
-        }
+        withResolvedURLs(for: books) { [collectionAdding] urls in collectionAdding.add(urls, to: collectionID, report: { toast.show($0) }) }
     }
 
-    private func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        toastMessage = message
-        toastDismissTask = Task { @MainActor in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            toastMessage = nil
-        }
-    }
 
     /// 右クリックの「コピー」・⌘C。本の実体をペーストボードへ(Finder へ貼るとコピーになる。HomeBookTransfer.swift の冒頭)。
     /// 束は運ばない(ファイルとしての実体が無い)。本が無ければ鳴らす。
@@ -1994,13 +1733,7 @@ struct SmartLibraryContent: View {
     }
 
     private func showInFinder(_ books: [SmartBook]) {
-        withResolvedURLs(for: books) { urls in
-            if urls.count == 1, let url = urls.first {
-                FinderReveal.reveal(url)
-            } else {
-                NSWorkspace.shared.activateFileViewerSelecting(urls)
-            }
-        }
+        withResolvedURLs(for: books) { FinderReveal.reveal($0) }
     }
 
     private func showInFileBrowser(_ book: SmartBook) {
@@ -2049,124 +1782,104 @@ struct SmartLibraryContent: View {
                 state.openedGroup = nil
                 return true
             },
-            menu: { clicked, targets in listMenu(clicked: clicked, targets: targets) },
+            menu: contextMenu(clicked:targets:),
             onCopy: { items in copy(items) },
             onDragBegan: { [weak appState] urls in HomeBookDragTracker.begin(urls, from: appState) }
         )
     }
 
-    /// 本の実体の URL(パスそのもの。FolderAccessStore が許可した対象フォルダの中)を確かめてから `body` を呼ぶ。
-    /// 見つからなければ理由を添えて「本が見つかりません」(SmartBookOpenProbe)。
-    ///
-    /// **在るかの確かめは FileSystem の上で**(2026-09-22 の監査で指摘)。一覧は保存した前回のものを先に出すので、対象フォルダが
-    /// 眠っている・切れているネットワークのボリュームでも表紙は並ぶ。そこで main から `fileExists` を呼ぶと、クリック 1 回で
-    /// SMB のタイムアウト(30 秒)までアプリ全体が固まった。返ってこなければ期限で鳴らしてやめる(2026-10-04 の監査 O-5)。
-    ///
-    /// 待った後は、スマートライブラリ機能が ON のままか(と、`stillWanted` があればそれ)を確かめる(2026-10-04 の監査 O-8 = SP-10。
-    /// 以前は何も見ず、待つ間に別の本を開いても、確かめ終わった本がそれを置き換えた)。
+    /// 1 冊の `withResolvedURLs`。
     private func withResolvedURL(
-        for book: SmartBook, purpose: AppState.OpenWait.Purpose = .locating, intent: AppState.OpenIntent? = nil,
-        stillWanted: (@MainActor () -> Bool)? = nil, _ body: @escaping @MainActor (URL) -> Void
+        for book: SmartBook, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
+        _ body: @escaping @MainActor (URL) -> Void
     ) {
-        let url = URL(fileURLWithPath: book.id, isDirectory: book.kind == .folder)
-        let path = url.path
-        let preferences = preferences
-        let access = folderAccess
-        let appState = appState
-        let name = book.fileName
-        // 確かめの間は窓の札を出す(2026-10-06 の応答性の点検 R2。以前は最長 45 秒、何も出なかった)。札の「中止」で打ち切られたら
-        // 結果を捨てる。
-        let wait = appState.beginOpenWait(purpose, intent: intent)
-        Task { @MainActor [weak appState] in
-            defer { appState?.endOpenWait(wait) }
-            let presence = await SmartBookOpenProbe.check(paths: [path], firstAwaiting: {
-                await access.waitForPendingResolutions(covering: url)
-            })?.first
-            guard preferences.smartLibraryFeatureEnabled, stillWanted?() ?? true,
-                  appState?.isOpenWaitCancelled(wait) != true
-            else { return }
-            switch presence {
-            case .present: body(url)
-            case .some(let presence): missingBook = MissingBook(path: book.id, presence: presence)
-            case nil: appState?.postViewerNotice(Self.notRespondingNotice(name, locale: preferences.effectiveLocale))
-            }
-        }
+        withResolvedURLs(for: [book], purpose: purpose, intent: intent) { body($0[0]) }
     }
 
-    /// 何冊か(右クリックの相手)の URL を確かめてから `body` を呼ぶ。見つかった本だけを渡し、1 冊も見つからなければ
-    /// 「本が見つかりません」(先頭の本の理由)。確かめは FileSystem の上で、期限つき(`withResolvedURL` と同じ理由)。
-    private func withResolvedURLs(for books: [SmartBook], _ body: @escaping @MainActor ([URL]) -> Void) {
+    /// 本の実体の URL(パスそのもの。FolderAccessStore が許可した対象フォルダの中)を確かめてから `body` を呼ぶ。見つかった本だけを渡し、
+    /// 1 冊も見つからなければ理由を添えて「本が見つかりません」(先頭の本の理由。BookOpenFailure)。
+    ///
+    /// **在るかの確かめは FileSystem の上で、期限つき**(StoredBookLocator.check。2026-09-22 の監査で指摘)。一覧は保存した前回のものを
+    /// 先に出すので、対象フォルダが眠っている・切れているネットワークのボリュームでも表紙は並ぶ。そこで main から `fileExists` を呼ぶと、
+    /// クリック 1 回で SMB のタイムアウト(30 秒)までアプリ全体が固まった。スマートライブラリの本はブックマークを持たないので、
+    /// 確かめるのはパスだけ。
+    ///
+    /// 待つ間の札と、待った後の確かめ直し(機能の ON/OFF・中止・後からの頼み)は `BookOpening.waitToOpen`。
+    private func withResolvedURLs(
+        for books: [SmartBook], purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
+        _ body: @escaping @MainActor ([URL]) -> Void
+    ) {
         let urls = books.map { URL(fileURLWithPath: $0.id, isDirectory: $0.kind == .folder) }
-        let paths = urls.map(\.path)
         let preferences = preferences
         let access = folderAccess
-        let appState = appState
-        let name = books.first?.fileName ?? ""
-        let wait = appState.beginOpenWait(.locating)
         Task { @MainActor [weak appState] in
-            defer { appState?.endOpenWait(wait) }
-            let presences = await SmartBookOpenProbe.check(paths: paths, firstAwaiting: {
-                await access.waitForPendingResolutions()
-            })
-            guard preferences.smartLibraryFeatureEnabled, appState?.isOpenWaitCancelled(wait) != true else { return }
-            guard let presences else {
-                // 期限切れ。以前はビープだけで、45 秒待たせた理由が分からなかった(R2-5。履歴の確かめと同じ文)。
-                appState?.postViewerNotice(Self.notRespondingNotice(name, locale: preferences.effectiveLocale))
+            let answer = await BookOpening.waitToOpen(
+                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.smartLibraryFeatureEnabled }
+            ) {
+                // 起動直後はフォルダの許可の裏の解決を待つ(O-5)。1 冊なら、その本を覆う許可だけ。
+                await StoredBookLocator.check(
+                    urls.map { .init(recordedPath: $0.path, bookmark: nil) }, purpose: .background,
+                    after: {
+                        if urls.count == 1 {
+                            await access.waitForPendingResolutions(covering: urls[0])
+                        } else {
+                            await access.waitForPendingResolutions()
+                        }
+                    })
+            }
+            guard let answer, let first = books.first else { return }
+            let found = zip(urls, answer ?? []).filter { $0.1.usableURL != nil }.map(\.0)
+            if !found.isEmpty { return body(found) }
+            guard let status = answer?.first else {
+                // 期限切れ。以前はビープだけで、45 秒待たせた理由が分からなかった(R2-5)。
+                appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: first.fileName, locale: preferences.effectiveLocale))
                 return
             }
-            let found = zip(urls, presences).filter { $0.1 == .present }.map(\.0)
-            if found.isEmpty {
-                if let first = books.first, let presence = presences.first {
-                    missingBook = MissingBook(path: first.id, presence: presence)
-                }
-            } else {
-                body(found)
-            }
+            missingBook = BookOpenFailure(status).map { MissingBook(path: first.id, reason: $0) }
         }
-    }
-
-    /// 確かめが期限までに返ってこなかったときの知らせ(履歴と同じ文)。
-    static func notRespondingNotice(_ name: String, locale: Locale) -> String {
-        RecentFilesStore.OpenFailure.timedOut.message(name: name, locale: locale)
     }
 
     private func open(_ book: SmartBook) {
         // 見えている並びを渡す ―― 「次の本へ」「前の本へ」がこの並びをたどる(BookSequence)。
         let sequence = state.sequence(opening: book)
         // 確かめを待つ間にこの窓で別の本を頼んでいたら、後から置き換えない(O-8。待ち始めるここで開く意図を進める ――
-        // 後から頼んだ方が勝つ。AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
+        // 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R6-1)。
         let appState = appState
-        let intent = appState.beginOpenIntent()
-        withResolvedURL(
-            for: book, purpose: .opening, intent: intent, stillWanted: { [weak appState] in appState?.isStillWanted(intent) == true }
-        ) {
-            appState.open(request: BookOpenRequest($0, sequence: sequence), intent: intent)
+        let intent = appState.opening.beginOpenIntent()
+        withResolvedURL(for: book, purpose: .opening, intent: intent) {
+            appState.opening.open(request: BookOpenRequest($0, sequence: sequence), intent: intent)
         }
     }
+}
+
+/// 表紙 1 枚の見せ方(本のセル・束のセルから `SmartBookThumbnail` へそのまま渡る)。
+private struct SmartCoverStyle {
+    /// 表紙の形(環境設定「スマートライブラリ」。枠の高さと、切るかどうか)。
+    let shape: SmartLibraryCoverShape
+    /// 形の合わせ方(環境設定「スマートライブラリ」)。余白を付けるなら切らない。
+    let fit: CoverFit
+    /// 切るときに残す位置(本ごとの指定 ?? 環境設定。`SmartLibraryContent.cropAnchor(for:)`)。
+    let cropAnchor: CoverCropAnchor
+    /// 選択の枠(表紙の絵の実際の大きさに掛ける ―― 枠に掛けると細長い表紙の左右が空く。紙と同じ理由)と、グリッドがキーの
+    /// 行き先か(その色)。
+    let isSelected: Bool
+    let isFocused: Bool
+    /// 右クリックの相手か(枠を描く。HomeContextMenuTargetBorder。2026-09-27)。
+    let isContextTarget: Bool
+    /// 作った表紙をディスクキャッシュへ書くか(シークレットウインドウは false。FileBrowserThumbnailProvider の型コメント)。
+    let savesToDisk: Bool
+    /// 表紙の絵をセルが持ったときに呼ぶ(グリッドの帳簿。SmartLibraryContent.cellImageBudget)。
+    let onImageRetained: (CGImage) -> Void
 }
 
 /// 表紙 1 枚と、その下の題・著者。
 private struct SmartBookCell: View {
     let book: SmartBook
     let width: CGFloat
-    /// 表紙の形(環境設定「スマートライブラリ」。枠の高さと、切るかどうか)。
-    var coverShape: SmartLibraryCoverShape = .matchImage
-    /// 形の合わせ方(環境設定「スマートライブラリ」)。余白を付けるなら切らない。
-    var coverFit: CoverFit = .crop
-    /// 切るときに残す位置(本ごとの指定 ?? 環境設定。`SmartLibraryContent.cropAnchor(for:)`)。
-    var cropAnchor: CoverCropAnchor = .center
+    let style: SmartCoverStyle
     /// 著者名だけを出す(著者でまとめた一覧の、1 冊だけの著者の本。束の下と揃える)。著者の無い本は題を出す
     /// (出せる名前が無いので)。
     var showsAuthorOnly = false
-    /// 選んでいるか・グリッドがキーの行き先か(選択の枠の色。`SmartBookThumbnail`)。
-    var isSelected = false
-    var isFocused = true
-    /// 右クリックの相手か(`SmartBookThumbnail`)。
-    var isContextTarget = false
-    /// 作った表紙をディスクキャッシュへ書くか(シークレットウインドウは false。FileBrowserThumbnailProvider の型コメント)。
-    var savesToDisk = true
-    /// 表紙の絵をセルが持ったときに呼ぶ(グリッドの帳簿。SmartLibraryContent.cellImageBudget)。
-    var onImageRetained: (CGImage) -> Void = { _ in }
     @EnvironmentObject private var appearance: AppearanceSettings
 
     var body: some View {
@@ -2174,12 +1887,7 @@ private struct SmartBookCell: View {
         // (設定にする前の .caption / .caption2 は macOS ではどちらも 10pt)。
         let fontSize = appearance.smartLibraryCaptionFontSize
         VStack(spacing: 4) {
-            SmartBookThumbnail(book: book, width: width, height: width * coverShape.heightRatio,
-                               frameAspect: coverShape.cropAspect, fit: coverFit, cropAnchor: cropAnchor,
-                               marginColor: appearance.effectiveSmartLibraryCoverMargin,
-                               alignment: coverShape.uncroppedAlignment, isSelected: isSelected, isFocused: isFocused,
-                               isContextTarget: isContextTarget,
-                               savesToDisk: savesToDisk, onImageRetained: onImageRetained)
+            SmartBookThumbnail(book: book, width: width, height: width * style.shape.heightRatio, style: style)
             SmartCaptionLines(fontSize: fontSize, width: width) {
                 if showsAuthorOnly, let author = book.metadata.authors.first, !author.isEmpty {
                     Text(verbatim: author)
@@ -2255,15 +1963,8 @@ private struct SmartGroupCell: View {
     let name: String
     let books: [SmartBook]
     let width: CGFloat
-    var coverShape: SmartLibraryCoverShape = .matchImage
-    var coverFit: CoverFit = .crop
-    /// 前に出す 1 冊目の表紙を切るときに残す位置。
-    var cropAnchor: CoverCropAnchor = .center
-    var isSelected = false
-    var isFocused = true
-    var isContextTarget = false
-    var savesToDisk = true
-    var onImageRetained: (CGImage) -> Void = { _ in }
+    /// 切るときに残す位置は、前に出す 1 冊目の表紙のもの。
+    let style: SmartCoverStyle
     @EnvironmentObject private var appearance: AppearanceSettings
 
     /// 名前の下の 2 行目。シリーズの束は著者。**著者の束は何も出さない**(2026-09-22、利用者の指示: 著者でまとめたら、
@@ -2286,26 +1987,21 @@ private struct SmartGroupCell: View {
             if counts[first] == nil { order.append(first) }
             counts[first, default: 0] += 1
         }
-        return order.max { (counts[$0] ?? 0) < (counts[$1] ?? 0) || ((counts[$0] ?? 0) == (counts[$1] ?? 0)
-            && (order.firstIndex(of: $0) ?? 0) > (order.firstIndex(of: $1) ?? 0)) }
+        let most = counts.values.max()
+        return order.first { counts[$0] == most }
     }
 
     /// 後ろの紙のずらし幅。
     private var offset: CGFloat { max(3, width * 0.035) }
 
     var body: some View {
-        let height = width * coverShape.heightRatio
+        let height = width * style.shape.heightRatio
         VStack(spacing: 4) {
             if let first = books.first {
                 // 紙をずらすぶん(右と上に 2 枚ぶん)を空けて、表紙はその内側に描く。
                 SmartBookThumbnail(
-                    book: first, width: width - offset * 2, height: height - offset * 2,
-                    frameAspect: coverShape.cropAspect, fit: coverFit, cropAnchor: cropAnchor,
-                    marginColor: appearance.effectiveSmartLibraryCoverMargin,
-                    alignment: coverShape.uncroppedAlignment,
-                    stack: .init(layers: 2, offset: offset, count: books.count),
-                    isSelected: isSelected, isFocused: isFocused, isContextTarget: isContextTarget,
-                    savesToDisk: savesToDisk, onImageRetained: onImageRetained
+                    book: first, width: width - offset * 2, height: height - offset * 2, style: style,
+                    stack: .init(layers: 2, offset: offset, count: books.count)
                 )
                 .frame(width: width, height: height, alignment: .bottomLeading)
             }
@@ -2340,27 +2036,15 @@ private struct SmartBookThumbnail: View {
     let book: SmartBook
     let width: CGFloat
     let height: CGFloat
-    /// 枠の比(幅 ÷ 高さ。`SmartLibraryCoverShape.cropAspect`)。nil(「実際の画像に合わせる」)なら切らずに箱へ収める。
+    let style: SmartCoverStyle
+    var stack: Stack?
+
+    /// 枠の比(幅 ÷ 高さ)。nil(「実際の画像に合わせる」)なら切らずに箱へ収める。
     /// 枠があるときは、その比の枠を `width`×`height` に収めた大きさで描く(束は紙のずらし幅を引いた箱なので、箱の比と
     /// 少し違う)。切るか余白を付けるかは `fit` を**この表紙の比で**解決して決める(`CoverFit.resolved`。「向きで切り替える」は
     /// 表紙ごとに違うので、絵が届いてから決める)。切るなら絵をその比に切って(`cropAnchor` の所を残す)枠いっぱいに、
-    /// 余白なら枠を `marginColor` で塗って絵を中央に収め、枠ごと 1 枚の表紙として描く(紙・バッジ・選択の枠も枠に合わせる)。
-    var frameAspect: CGFloat?
-    var fit: CoverFit = .crop
-    /// 切るときに残す位置(切らないときは使わない)。
-    var cropAnchor: CoverCropAnchor = .center
-    /// 余白を付けるときの余白の色。
-    var marginColor: Color = AppearanceSettings.defaultCoverMargin
-    /// 絵を枠のどこへ置くか(切らないときだけ違いが出る。`SmartLibraryCoverShape.uncroppedAlignment`)。
-    var alignment: Alignment = .bottom
-    var stack: Stack?
-    /// 選択の枠(表紙の絵の実際の大きさに掛ける ―― 枠に掛けると細長い表紙の左右が空く。紙と同じ理由)。
-    var isSelected = false
-    var isFocused = true
-    /// 右クリックの相手か(枠を描く。HomeContextMenuTargetBorder。2026-09-27)。
-    var isContextTarget = false
-    var savesToDisk = true
-    var onImageRetained: (CGImage) -> Void = { _ in }
+    /// 余白なら枠を余白の色で塗って絵を中央に収め、枠ごと 1 枚の表紙として描く(紙・バッジ・選択の枠も枠に合わせる)。
+    private var frameAspect: CGFloat? { style.shape.cropAspect }
     @EnvironmentObject private var appearance: AppearanceSettings
 
     @EnvironmentObject private var thumbnails: FileBrowserThumbnailProvider
@@ -2415,21 +2099,21 @@ private struct SmartBookThumbnail: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: width), style: .continuous)
-        ZStack(alignment: alignment) {
+        ZStack(alignment: style.shape.uncroppedAlignment) {
             if let image = displayedImage {
                 // この表紙に実際に使う合わせ方(枠が無ければ nil = 切らずに収める)。
                 let mode = frameAspect.map {
-                    fit.resolved(imageAspect: image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 0, frameAspect: $0)
+                    style.fit.resolved(imageAspect: image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 0, frameAspect: $0)
                 }
                 let cropAspect = mode == .crop ? frameAspect : nil
-                let padding = mode == .pad ? frameAspect.map { (aspect: $0, color: marginColor) } : nil
+                let padding = mode == .pad ? frameAspect.map { (aspect: $0, color: appearance.effectiveSmartLibraryCoverMargin) } : nil
                 // 絵を描く大きさ(紙とバッジをこの大きさに合わせる)。切らないなら絵を枠に収めた大きさ、切るならその比の枠。
                 let box = CGSize(width: width, height: height)
-                let size = (cropAspect ?? padding?.aspect).map { Self.fittedSize(aspect: $0, in: box) }
+                let size = (cropAspect ?? padding?.aspect).map { CoverImageResolver.fittedSize(aspect: $0, in: box) }
                     ?? Self.fittedSize(of: image, in: box)
                 // 切るのは表示のたび(ライブラリのカバーと同じ。CoverImageResolver.cropped のコメント)。CGImage の切り出しは
                 // 画素を写さないので軽い。切った後の端数は下の .fill と枠で吸収する。
-                let drawn = cropAspect.map { cropCache.cropped(image, to: $0, anchor: cropAnchor) } ?? image
+                let drawn = cropAspect.map { cropCache.cropped(image, to: $0, anchor: style.cropAnchor) } ?? image
                 ZStack {
                     // 余白を付けるときは枠を余白の色で塗る(ライブラリの CollectionCoverThumbnail と同じ見た目)。
                     if let padding { padding.color }
@@ -2442,15 +2126,15 @@ private struct SmartBookThumbnail: View {
                     .clipShape(shape)
                     .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
                     .overlay { selectionBorder(shape: shape) }
-                    .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget) }
+                    .panelOutlinedAccent(in: shape, isEnabled: style.isSelected)
+                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: style.isContextTarget) }
                     .background(alignment: .bottomLeading) { stackedSheets(shape: shape) }
                     .overlay(alignment: .bottomTrailing) { countBadge }
             } else {
                 shape.fill(Color.secondary.opacity(0.15))
                     .panelOutlinedFrame(in: shape)
                     .overlay { selectionBorder(shape: shape) }
-                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget) }
+                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: style.isContextTarget) }
                     .background(alignment: .bottomLeading) { stackedSheets(shape: shape) }
                     .overlay(alignment: .bottomTrailing) { countBadge }
                     .overlay {
@@ -2464,7 +2148,7 @@ private struct SmartBookThumbnail: View {
                     }
             }
         }
-        .frame(width: width, height: height, alignment: alignment)
+        .frame(width: width, height: height, alignment: style.shape.uncroppedAlignment)
         // 引き直しの契機は「出どころ」(`contentKey`)と「段」(`pixelSize`)だけ(2026-09-25 の監査)。以前は表示の幅(pt)と
         // 提供役の `revision` を入れていたので、スライダー・ピンチで幅が 1pt 変わるたび、表紙が 1 冊できるたびに、見えている
         // 全セルが頼み直して使い捨ての CGImage を作り、帳簿(LazyCellImageBudget)に積んでグリッドの作り直しを呼び込んでいた。
@@ -2498,7 +2182,7 @@ private struct SmartBookThumbnail: View {
     /// 引く段。切るときは、枠からはみ出して捨てるぶんも見込んで 1.5 倍で引く(2:3 の絵を 1:1 や 3:2 の枠いっぱいに合わせると、
     /// 長いほうの辺は枠の長いほうの辺の 1.5 倍になる。3:2 の絵を 2:3 の枠に合わせても同じ)。
     private var pixelSize: CGFloat {
-        let displaySize = max(width, height) * (frameAspect == nil || fit == .pad ? 1 : 1.5)
+        let displaySize = max(width, height) * (frameAspect == nil || style.fit == .pad ? 1 : 1.5)
         return FileBrowserThumbnailProvider.pixelTier(forDisplaySize: displaySize, scale: displayScale)
     }
 
@@ -2513,23 +2197,15 @@ private struct SmartBookThumbnail: View {
     /// 枠(`box`)に縦横比を保って収めた大きさ。
     static func fittedSize(of image: CGImage, in box: CGSize) -> CGSize {
         guard image.width > 0, image.height > 0 else { return box }
-        return fittedSize(aspect: CGFloat(image.width) / CGFloat(image.height), in: box)
+        return CoverImageResolver.fittedSize(aspect: CGFloat(image.width) / CGFloat(image.height), in: box)
     }
 
-    /// 比(幅 ÷ 高さ)`aspect` の長方形を、枠(`box`)に収めた大きさ。
-    static func fittedSize(aspect: CGFloat, in box: CGSize) -> CGSize {
-        guard aspect > 0, box.height > 0 else { return box }
-        if aspect > box.width / box.height {
-            return CGSize(width: box.width, height: box.width / aspect)
-        }
-        return CGSize(width: box.height * aspect, height: box.height)
-    }
 
     /// 選択の枠(コレクションの中のカバーと同じ形。すりガラス面の色に溶けないよう、呼ぶ側で反対色の縁も掛ける)。
     @ViewBuilder
     private func selectionBorder(shape: RoundedRectangle) -> some View {
-        if isSelected {
-            SelectionEmphasisBorder(shape: shape, isFocused: isFocused)
+        if style.isSelected {
+            SelectionEmphasisBorder(shape: shape, isFocused: style.isFocused)
         }
     }
 
@@ -2585,7 +2261,7 @@ private struct SmartBookThumbnail: View {
             image = early
             loadedTier = pixelSize
             loadedContentKey = contentKey
-            onImageRetained(early)
+            style.onImageRetained(early)
             return
         }
         // スピナーは、絵が少し待っても届かないときだけ出す(2026-09-27、表示の切り替えの監査)。ディスクキャッシュから引ける
@@ -2601,7 +2277,7 @@ private struct SmartBookThumbnail: View {
         }
         defer { spinnerTimer?.isCancelled = true }
         // 探したときに記録した鍵で引く(ネットワークの本でもファイルを読みに行かずに、保存してある表紙が出る)。
-        let buffer = await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: savesToDisk,
+        let buffer = await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: style.savesToDisk,
                                                 knownKey: book.thumbnailKey)
         guard !Task.isCancelled else { return }
         guard let made = buffer?.makeImage() else {
@@ -2612,27 +2288,11 @@ private struct SmartBookThumbnail: View {
         image = made
         loadedTier = pixelSize
         loadedContentKey = contentKey
-        onImageRetained(made)
+        style.onImageRetained(made)
     }
 }
 
 /// 表紙のスピナーを出すまでの時限の取り消し印(`asyncAfter` は取り消せないので、届いたときに見る)。
 private final class SpinnerTimer {
     var isCancelled = false
-}
-
-/// 対象フォルダの欄の受け口(使えないときは付けない ―― 付けたまま断ると、ウインドウ全体の受け口へ回らない)。
-private struct SmartFolderDropTarget: ViewModifier {
-    let isEnabled: Bool
-    @Binding var isTargeted: Bool
-    let refusesDrop: () -> Bool
-    let receive: ([URL]) -> Void
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.fileURLDropTarget(isTargeted: $isTargeted, refusesDrop: refusesDrop, receiveURLs: receive)
-        } else {
-            content
-        }
-    }
 }

@@ -26,29 +26,29 @@ extension FileBrowserActions {
         return service.eligibility(ofFolder: entry.url) == .available
     }
 
-    func autoRenameMenuNodes(for entries: [FileBrowserEntry], locale: Locale) -> [FileBrowserMenuNode] {
+    func autoRenameMenuNodes(for entries: [FileBrowserEntry], locale: Locale) -> [MenuNode] {
         guard let store = autoRenameStore, let entry = entries.first else { return [] }
         let canShow = canShowAutoRenameMenu(entries)
         let isEnabled = canConfigureAutoRename(entries)
         let folder = entry.url
         let path = PlaceKey.spelling(of: folder)
-        var nodes: [FileBrowserMenuNode] = store.rules.map { rule in
+        var nodes: [MenuNode] = store.rules.map { rule in
             let contains = store.ruleContains(path: path, ruleID: rule.id)
             // 外すのはいつでも(対象から外れたフォルダの後始末)。入れるのは入れられるフォルダで、規則に空きがあるときだけ。
             return .toggle(
-                title: rule.displayName(locale: locale), isOn: contains,
+                title: rule.displayName(locale: locale), state: contains ? .on : .off,
                 isEnabled: canShow && (contains || (isEnabled && rule.targets.count < AutoRename.maxTargetsPerRule)),
                 action: { [weak self] in self?.toggleAutoRename(folder: folder, ruleID: rule.id) }
             )
         }
         if !nodes.isEmpty { nodes.append(.separator) }
         nodes.append(.item(
-            title: String(localized: "New Rule for This Folder…", language: locale), image: nil,
+            title: locale.text("New Rule for This Folder…"), image: nil,
             isEnabled: isEnabled && store.canAddRule,
             action: { [weak self] in self?.createAutoRenameRule(for: folder) }
         ))
         nodes.append(.item(
-            title: String(localized: "Auto Rename Settings…", language: locale), image: nil, isEnabled: true,
+            title: locale.text("Auto Rename Settings…"),
             action: { [weak self] in self?.openAutoRenameSettings(selecting: nil) }
         ))
         return nodes

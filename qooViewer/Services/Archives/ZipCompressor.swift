@@ -37,7 +37,7 @@ nonisolated enum ZipCompressor {
     static func archiveBaseName(for items: [URL]) -> String {
         if items.count == 1, let item = items.first { return item.lastPathComponent }
         let parent = items.first?.deletingLastPathComponent().lastPathComponent ?? ""
-        return parent.isEmpty || parent == "/" ? String(localized: "Archive", language: AppLanguage.currentLocale) : parent
+        return parent.isEmpty || parent == "/" ? AppLanguage.currentLocale.text("Archive") : parent
     }
 
     /// 入れるものを並べる。**読めないフォルダ・調べられない項目は、どの深さでも失敗させる**(黙って欠けた zip を作らない)。
@@ -123,17 +123,6 @@ nonisolated enum ZipCompressor {
         name.hasPrefix(".") || name == "Icon\r"
     }
 
-    /// 無圧縮で入れる拡張子(既に圧縮されている形式)。
-    static let storedExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "jxl",
-        "zip", "cbz", "rar", "cbr", "7z", "cb7", "gz", "bz2", "xz", "zst", "lz4",
-        "pdf", "epub",
-        "mp4", "m4v", "mov", "mkv", "webm", "avi", "mp3", "m4a", "aac", "flac", "ogg", "opus",
-    ]
-
-    static func compressionMethod(for entryPath: String) -> CompressionMethod {
-        storedExtensions.contains((entryPath as NSString).pathExtension.lowercased()) ? .none : .deflate
-    }
 
     /// 作業フォルダ(`FileItems` が出力先の隣に作って渡す)の中の書庫の名前。
     static let workArchiveName = "archive.zip"
@@ -266,7 +255,7 @@ nonisolated enum ZipCompressor {
             var position: Int64 = 0
             try archive.addEntry(
                 with: source.entryPath, type: .file, uncompressedSize: source.size, modificationDate: modified,
-                permissions: permissions, compressionMethod: compressionMethod(for: source.entryPath),
+                permissions: permissions, compressionMethod: ZipWriter.compressionMethod(for: source.entryPath),
                 bufferSize: 1 << 20
             ) { _, size in
                 if Cancellation.isRequestedInCurrentScope { throw CancellationError() }

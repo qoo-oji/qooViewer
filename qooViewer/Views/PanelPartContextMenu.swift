@@ -18,7 +18,7 @@ enum ViewerPanelPart {
     /// 「この部品を表示/隠す」項目の文言。今の設定が「隠す」なら「表示」、そうでなければ「隠す」
     /// (2026-09-27 まではチェックの付く「隠す」だった。macOS の「ツールバーを表示/隠す」と同じ形へ。監査 20)。
     /// 文言はメニューバー「表示」メニューの対応する項目
-    /// (QooViewerApp.swiftのCommandGroup(after: .toolbar))と**同じ文字列を共有する**。
+    /// (ViewMenuCommands.swiftのCommandGroup(after: .toolbar))と**同じ文字列を共有する**。
     /// 同じ設定を2か所から切り替えるのに呼び名が違うと、別々の機能に見えてしまうため。
     /// ページ一覧パネルには呼ばない(`hasVisibilitySetting`)。
     func visibilityTitleKey(isHidden: Bool) -> LocalizedStringKey {
@@ -108,7 +108,7 @@ private struct PanelPartContextMenu: ViewModifier {
             }
     }
 
-    /// メニューバー側(QooViewerApp.swift)と同じく、書き込み先はAppState。
+    /// メニューバー側(ViewMenuCommands.swift)と同じく、書き込み先はAppState。
     /// AppStateのdidSetがAppPreferencesへ書き戻し、UserDefaultsに残る
     /// (AppState.hideToolbarのコメント参照)ので、次回起動時にも状態が再現する。
     /// 「隠す」設定を持たない部品(ページ一覧パネル)ではnil。

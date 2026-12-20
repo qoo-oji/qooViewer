@@ -1,6 +1,5 @@
 import Foundation
 import CoreGraphics
-import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -122,9 +121,8 @@ nonisolated struct CollectionTileImageRequest: Sendable, Equatable {
             text += "|\(cell.itemID.uuidString):\(cell.anchor.rawValue):"
             text += String(format: "%.4f", cell.coverAspect)
         }
-        let digest = SHA256.hash(data: Data(text.utf8))
         // 32文字(128bit)あれば衝突は考えなくてよく、ファイル名も短く保てる。
-        self.signature = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+        self.signature = SHA256Hex.of(text, prefixBytes: 16)
     }
 }
 
@@ -193,8 +191,7 @@ actor CollectionTileImageStore {
 
     /// 合成中の注文(署名 → タスク)。同じ札を2枚同時に焼かない。
     private var inFlight: [String: Task<Void, Never>] = [:]
-    private var activeComposes = 0
-    private var composeWaiters: [CheckedContinuation<Void, Never>] = []
+    private var composeSlots = ConcurrencySlots(limit: CollectionTileImageStore.maxConcurrentComposes)
     /// 起動後に一度でも容量の刈り込みを行ったか。
     private var hasTrimmed = false
     /// 前回の刈り込み以降に焼いた枚数。点検はディレクトリの全走査なので毎回は走らせず、
@@ -240,13 +237,13 @@ actor CollectionTileImageStore {
     /// メモリにあるぶんだけを**同期で**返す。グリッドが作り直された直後の最初のフレームで、
     /// `.task`の到着を待たずに描くために使う(CollectionTileImageCacheの型コメント参照)。
     nonisolated func cachedImage(forKey key: String) -> CGImage? {
-        memoryCache.image(forKey: key)
+        memoryCache.object(forKey: key)
     }
 
     /// 同じ絵の、**大きさを問わない**復号済みの1枚(メモリにあるぶんだけ、同期で)。
-    /// ちょうどの大きさが届くまでのつなぎに使う(CollectionTileImageCache.mostRecentImageのコメント)。
+    /// ちょうどの大きさが届くまでのつなぎに使う(MemoryLRUCache.mostRecentのコメント)。
     nonisolated func cachedImage(anySizeFor request: CollectionTileImageRequest) -> CGImage? {
-        memoryCache.mostRecentImage(withPrefix: Self.sheetKeyPrefix(request))
+        memoryCache.mostRecent(withPrefix: Self.sheetKeyPrefix(request))
     }
 
     /// 焼いた絵を返す。まだ無ければ焼いてから返す。焼けなければnil(表示側はカバーを
@@ -255,7 +252,7 @@ actor CollectionTileImageStore {
     /// - Parameter pixelSize: 復号する最大辺。呼び出し側が表示サイズから量子化して渡す。
     func image(for request: CollectionTileImageRequest, pixelSize: Int) async -> CGImage? {
         let key = Self.cacheKey(request, pixelSize: pixelSize)
-        if let hit = memoryCache.image(forKey: key) { return hit }
+        if let hit = memoryCache.object(forKey: key) { return hit }
         guard let folder else { return nil }
         let name = Self.entryName(for: request)
 
@@ -274,10 +271,7 @@ actor CollectionTileImageStore {
     private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
         await FileSystem.run(touching: .appContainerOnly) { (_: borrowing FileAccess) -> DecodedImage? in
             guard let source = folder.imageSource(name),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                      kCGImageSourceCreateThumbnailFromImageAlways: true,
-                      kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
-                  ] as CFDictionary)
+                  let image = ImageDecoder.decode(source: source, maxPixelSize: CGFloat(maxPixelSize))
             else { return nil }
             return DecodedImage(image: image)
         }?.image
@@ -369,16 +363,7 @@ actor CollectionTileImageStore {
     /// 書くと、書き込み途中のファイルを表示側(decode)が読みうる(CollectionCoverStore.writeと
     /// 同じ理由)。
     private nonisolated static func jpegData(_ image: CGImage) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(
-            destination, image,
-            [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
-        )
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
+        ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality)
     }
 
     /// いま容量の点検を行ってよいか。走査そのものはこの外(actorの外)で行う。
@@ -392,24 +377,14 @@ actor CollectionTileImageStore {
 
     // MARK: - 同時実行数
 
+    /// 起こされた時点で枠は自分のもの(ConcurrencySlots のコメント)。
     private func acquireComposeSlot() async {
-        if activeComposes < Self.maxConcurrentComposes {
-            activeComposes += 1
-            return
-        }
-        // 起こされた時点でスロットは自分のもの(releaseComposeSlotがactiveComposesを
-        // 減らさずに次を起こす)。PageLoader.acquireDecodeSlotと同じ規約。
-        await withCheckedContinuation { continuation in
-            composeWaiters.append(continuation)
-        }
+        if composeSlots.takeIfFree() { return }
+        await withCheckedContinuation { composeSlots.enqueue($0) }
     }
 
     private func releaseComposeSlot() {
-        if !composeWaiters.isEmpty {
-            composeWaiters.removeFirst().resume()
-        } else {
-            activeComposes -= 1
-        }
+        composeSlots.release()
     }
 
     // MARK: - 後始末
@@ -434,26 +409,13 @@ actor CollectionTileImageStore {
     /// 同じ役目)。同じ通りがけに容量の刈り込みも済ませる。
     @concurrent nonisolated func sweepOrphans(keeping collectionIDs: Set<UUID>) async {
         guard let folder else { return }
-        let keep = Set(collectionIDs.map { $0.uuidString })
         await FileSystem.run(urgency: .soon) { access in
-            for entry in folder.entries(using: access) where (entry.name as NSString).pathExtension.lowercased() == "jpg" {
-                let base = (entry.name as NSString).deletingPathExtension
-                // "<collectionID>-<署名>"。このアプリが書いたものでなければ触らない。
-                guard let separator = base.lastIndex(of: "-"),
-                      UUID(uuidString: String(base[base.startIndex..<separator])) != nil
-                else { continue }
-                if !keep.contains(String(base[base.startIndex..<separator])) {
-                    folder.remove(entry.name, using: access)
-                }
-            }
+            // 名前は "<collectionID>-<署名>.jpg"。
+            folder.removeOrphans(withExtension: "jpg", keeping: collectionIDs, owner: { base in
+                base.lastIndex(of: "-").flatMap { UUID(uuidString: String(base[..<$0])) }
+            }, using: access)
             folder.trim(toFit: Self.maxTotalBytes, using: access)
         }
-    }
-
-    func removeAll() async {
-        memoryCache.removeAll()
-        guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
     }
 
     /// 1つのコレクションについて、新しいものから`sheetsPerCollection`枚だけ残す。

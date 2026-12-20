@@ -25,25 +25,14 @@ nonisolated enum DroppedBooks {
 
     static func single(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> Single {
         // 見つからないものは従来どおり開きに行く(読み込みが「見つかりません」を出す)。
-        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return .open }
-        guard kind == .folder else {
-            let name = url.lastPathComponent
-            // StackNest の本の参照ファイルも本として開く(書庫の拡張子の一覧には入れていない。isStackNestReferenceFile)。
-            return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isImageFile(name)
-                || isStackNestReferenceFile(name) ? .open : .nothing
-        }
-        // 画像が直下にあれば(開くフォルダの本はほとんどこれ)、名前だけの列挙で最初の画像を見つけた時点で答える。以前はどの
-        // フォルダも、属性付きの一覧を「読めるか」「立ち位置」「奥の本」のために 2〜3 回作っていて、棚を落とすと何も出ないまま
-        // 待った(2026-10-06 の応答性の点検 R2-6)。一覧は 1 回だけ作って立ち位置に渡す(どちらでもない中間フォルダだけは、奥の本を
-        // 探すのにもう一度読む ―― `resolvedBookURL`)。
-        if DirectoryBrowser.directlyContainsImageFile(url, access: access) { return .open }
-        // 読めないフォルダは「分からない」(アクセスを求める導線へ)。
-        guard let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort, access: access) else { return .open }
-        switch ShelfFolderResolver.role(of: listing, access: access) {
-        case .book: return .open
-        case .shelf(let books) where !books.isEmpty: return .open
-        default: return ShelfFolderResolver.resolvedBookURL(for: url, order: order, access: access) == url ? .nothing : .open
-        }
+        guard let kind = kind(of: url, access: access) else { return .open }
+        // 画像ファイル 1 枚は、開くときだけ本になる(並びには入れない ―― `booksIn`)。
+        if kind != .folder, isImageFile(url.lastPathComponent) { return .open }
+        return booksIn(url, kind: kind, order: order, access: access).isEmpty ? .nothing : .open
+    }
+
+    private static func kind(of url: URL, access: borrowing FileAccess) -> ItemKind? {
+        (try? access.info(url, followingLinks: true, [.kind]).get())?.kind
     }
 
     struct Multiple: Equatable, Sendable {
@@ -59,7 +48,7 @@ nonisolated enum DroppedBooks {
         var books: [URL] = []
         var skipped = 0
         for url in naturalOrderSortedByPath(unique) {
-            let found = booksIn(url, order: order, access: access)
+            let found = booksIn(url, kind: kind(of: url, access: access), order: order, access: access)
             if found.isEmpty { skipped += 1 } else { books.append(contentsOf: found) }
         }
         return Multiple(books: books, skipped: skipped)
@@ -67,14 +56,19 @@ nonisolated enum DroppedBooks {
 
     /// 1 つのものから並びに入れる本。画像ファイル 1 枚は入れない(その場限りの本で、並びの 1 冊として開き直せない ――
     /// CollectionDropClassifier と同じ扱い)。
-    private static func booksIn(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL] {
-        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return [] }
+    private static func booksIn(_ url: URL, kind: ItemKind?, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL] {
+        guard let kind else { return [] }
         guard kind == .folder else {
             let name = url.lastPathComponent
+            // StackNest の本の参照ファイルも本として開く(書庫の拡張子の一覧には入れていない。isStackNestReferenceFile)。
             return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isStackNestReferenceFile(name) ? [url] : []
         }
+        // 画像が直下にあれば(開くフォルダの本はほとんどこれ)、名前だけの列挙で最初の画像を見つけた時点で答える。以前はどの
+        // フォルダも、属性付きの一覧を「読めるか」「立ち位置」「奥の本」のために 2〜3 回作っていて、棚を落とすと何も出ないまま
+        // 待った(2026-10-06 の応答性の点検 R2-6)。一覧は 1 回だけ作って立ち位置に渡す(どちらでもない中間フォルダだけは、奥の本を
+        // 探すのにもう一度読む ―― `resolvedBookURL`)。
         if DirectoryBrowser.directlyContainsImageFile(url, access: access) { return [url] }
-        // 読めないフォルダはそのまま入れる(開いたときにアクセスを求める)。一覧は 1 回だけ作る(`single` と同じ)。
+        // 読めないフォルダは「分からない」のでそのまま入れる(開いたときにアクセスを求める)。
         guard let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort, access: access) else { return [url] }
         switch ShelfFolderResolver.role(of: listing, access: access) {
         case .book:
@@ -143,8 +137,8 @@ nonisolated enum ExternalOpenPreparation {
     ) -> NewWindowOpen {
         if let request = prepare(urls, order: order, access: access).request { return .open(request) }
         let message = urls.count == 1
-            ? String(format: String(localized: "“%@” can’t be opened as a book.", language: locale), urls[0].lastPathComponent)
-            : String(localized: "None of the items can be opened as a book.", language: locale)
+            ? locale.text("“%@” can’t be opened as a book.", urls[0].lastPathComponent)
+            : locale.text("None of the items can be opened as a book.")
         return .refuse(message: message)
     }
 

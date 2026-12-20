@@ -35,31 +35,25 @@ final class WindowsMenuGrouper {
 
     private init() {
         let center = NotificationCenter.default
-        tokens.add(center.addObserver(
-            forName: NSApplication.didUpdateNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                // 続けざまに届くイベント(マウスの移動・ドラッグの途中・スクロール・ピンチなど)の後では確かめない(2026-10-05 の
-                // 効率の監査 C11。以前はイベント 1 つごとに一覧の項目を取り出して並べ直しの要否を求めていた)。タブの結合・切り離し・
-                // 並べ替えは、マウスを離したとき・メニューやキーの操作で終わるので、その後のイベントで拾える。
-                // ただしドラッグで結合・切り離したタブは、AppKit のドラッグの中で終わり、最後のイベントがドラッグのまま届きうる
-                // (その後マウスを動かすだけでは拾えず、次にクリックした「ウインドウ」メニューが古い並びで開いた ―― 2026-10-05 の
-                // コードレビュー)。続けざまのイベントの後は、少し後に 1 回だけ確かめる(`scheduleDeferredCheck`)。
-                if let type = NSApp.currentEvent?.type, Self.continuousEventTypes.contains(type) {
-                    self?.scheduleDeferredCheck()
-                    return
-                }
-                self?.regroupIfNeeded()
+        tokens.add(center.onMain(NSApplication.didUpdateNotification) { [weak self] _ in
+            // 続けざまに届くイベント(マウスの移動・ドラッグの途中・スクロール・ピンチなど)の後では確かめない(2026-10-05 の
+            // 効率の監査 C11。以前はイベント 1 つごとに一覧の項目を取り出して並べ直しの要否を求めていた)。タブの結合・切り離し・
+            // 並べ替えは、マウスを離したとき・メニューやキーの操作で終わるので、その後のイベントで拾える。
+            // ただしドラッグで結合・切り離したタブは、AppKit のドラッグの中で終わり、最後のイベントがドラッグのまま届きうる
+            // (その後マウスを動かすだけでは拾えず、次にクリックした「ウインドウ」メニューが古い並びで開いた ―― 2026-10-05 の
+            // コードレビュー)。続けざまのイベントの後は、少し後に 1 回だけ確かめる(`scheduleDeferredCheck`)。
+            if let type = NSApp.currentEvent?.type, Self.continuousEventTypes.contains(type) {
+                self?.scheduleDeferredCheck()
+                return
             }
+            self?.regroupIfNeeded()
         })
         for name in [NSMenu.didAddItemNotification, NSMenu.didRemoveItemNotification] {
-            tokens.add(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                MainActor.assumeIsolated {
-                    guard let self, !self.isReordering, let menu = notification.object as? NSMenu,
-                          menu === NSApp.windowsMenu
-                    else { return }
-                    self.scheduleRegroup()
-                }
+            tokens.add(center.onMain(name) { [weak self] notification in
+                guard let self, !self.isReordering, let menu = notification.object as? NSMenu,
+                      menu === NSApp.windowsMenu
+                else { return }
+                self.scheduleRegroup()
             })
         }
     }
@@ -90,11 +84,9 @@ final class WindowsMenuGrouper {
         guard !isScheduled else { return }
         isScheduled = true
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isScheduled = false
-                self.regroupIfNeeded()
-            }
+            guard let self else { return }
+            self.isScheduled = false
+            self.regroupIfNeeded()
         }
     }
 

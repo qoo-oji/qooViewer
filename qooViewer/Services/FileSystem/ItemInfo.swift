@@ -54,7 +54,7 @@ nonisolated extension ItemProblem: LocalizedError {
         // 期限(`FileSystem.withDeadline`)は、以前それを投げていた `FileOperationError.timedOut` と同じ文(段 6 で窓口の型へ)。
         if case .timedOut(let seconds) = self {
             let shown = seconds < 1 ? String(format: "%.1f", seconds) : String(Int(seconds))
-            return String(format: String(localized: "The volume didn’t respond within %@ seconds.", language: AppLanguage.currentLocale), shown)
+            return AppLanguage.currentLocale.text("The volume didn’t respond within %@ seconds.", shown)
         }
         return NSError(domain: NSPOSIXErrorDomain, code: Int(representativeErrno)).localizedDescription
     }

@@ -105,7 +105,7 @@ final class ViewerHarness {
     ) -> ViewerViewModel {
         let viewer = ViewerViewModel(
             book: book, records: library.records, preferences: preferences,
-            layoutStore: library.layouts, metadataStore: library.metadata,
+            layoutStore: library.layouts, metadataStore: library.metadata, bookmarkStore: library.bookmarks,
             skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
             stackNestProgressRegistry: stackNestProgressRegistry,
             // 実物のアプリと共有するディスクキャッシュ(サムネイル・ページ寸法)には触れない。

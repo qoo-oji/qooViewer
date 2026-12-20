@@ -34,16 +34,7 @@ final class FolderAccessStore: ObservableObject {
 
         init(url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) {
             self.url = url
-            displayName = Self.displayName(of: url, mounts: mounts, access: access)
-        }
-
-        static func displayName(of url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> String {
-            if !mounts.traits(of: url).mayStall, !mounts.isOnDisconnectedVolume(url),
-               let localizedName = (try? access.info(url, followingLinks: false, [.localizedName]).get())?.localizedName,
-               !localizedName.isEmpty {
-                return localizedName
-            }
-            return url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+            displayName = FileBrowserListing.displayName(of: url, mounts: mounts, access: access)
         }
 
         static func == (a: Entry, b: Entry) -> Bool { a.url == b.url }
@@ -142,7 +133,7 @@ final class FolderAccessStore: ObservableObject {
         // ボリュームを付けた・外したら解決し直す(2026-09-22 の監査。以前は起動時・追加・削除のときしか解決せず、外付けを挿さずに
         // 起動すると、挿した後も次の起動まで「許可が無い」扱いで、自動登録・自動リネーム・スマートライブラリ・隣の本が黙って止まった)。
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadInBackground() }
+            self?.reloadInBackground()
         }
     }
 
@@ -242,11 +233,6 @@ final class FolderAccessStore: ObservableObject {
         adoptResolvedFolder(resolvedEntry, from: newData, announcesGain: false)
         rebuildGrants()
         return true
-    }
-
-    /// 許可を取り消す(開いているフォルダから)。そのフォルダを開いた許可をすべて取り消す。
-    func remove(_ entry: Entry) {
-        for grant in grants where grant.entry?.id == entry.id { remove(grant) }
     }
 
     /// 許可を取り消す(環境設定の一覧の 1 行。開いていない ―― 外したボリューム・解決できない ―― 許可も取り消せる。ST-3)。
@@ -447,6 +433,35 @@ final class FolderAccessStore: ObservableObject {
         }
         entries = (entries + [entry]).sorted { $0.url.path < $1.url.path }
         if announcesGain { accessGained.send() }
+    }
+
+    /// フォルダの読み取りの許可を頼むパネル(2026-12-18 に 6 つの写しをここへまとめた。解決中の許可を待つのは本の「同じフォルダ」だけで、
+    /// ほかの「アクセスを許可…」は起動直後だと許可してあるのにパネルを出した)。
+    ///
+    /// - `folder` を既に覆う許可があればパネルを出さずに true。起動直後は許可のブックマークがまだ裏で解決中のことがあるので
+    ///   (`reloadInBackground`)、覆いうる解決だけを待ってから確かめる。応答しない共有の許可で戻らないことがあるので、待つのは期限まで。
+    /// - パネルで選んだフォルダを足す。アクセスの開閉はこのストアが一手に持つので、**呼び出し側で startAccessing… しない**
+    ///   (以前それをやって対になる stop が漏れていた。`accessedURLsByPath` のコメント)。
+    /// - Parameters:
+    ///   - folder: 許可がほしいフォルダ(パネルの初めの場所)。nil なら覆うかを確かめず、選んだものを足すだけ(環境設定の「フォルダを追加…」)。
+    ///   - window: パネルを出す窓(WindowSheet。nil ならキーウインドウ)。
+    /// - Returns: `folder` が覆われたか(`folder` が nil なら何か選んだか)。パネルを取り消したら false。利用者が親フォルダなど
+    ///   別の場所を選んでも、`folder` が配下に入れば true。
+    func requestAccess(toFolder folder: URL?, message: String, locale: Locale, window: NSWindow? = nil) async -> Bool {
+        if let folder {
+            if isPathCovered(folder) { return true }
+            _ = try? await FileSystem.withDeadline(BookOpening.sequenceProbeLimit) { @MainActor in
+                await self.waitForPendingResolutions(covering: folder)
+            }
+            if isPathCovered(folder) { return true }
+        }
+        let panel = ChoosingPanel.open(
+            .folders, canCreateFolders: false,
+            prompt: locale.text("Grant Access"), message: message, startingAt: folder
+        )
+        guard let granted = await WindowSheet.chooseURLs(panel, for: window)?.first else { return false }
+        _ = await add(url: granted)
+        return folder.map(isPathCovered) ?? true
     }
 
     /// 裏の解決がまだ済んでいない許可のうち、`url` を覆いうるもの(`url` の祖先を指すもの)を待つ。

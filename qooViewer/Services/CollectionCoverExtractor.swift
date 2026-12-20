@@ -112,10 +112,8 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 抽出中にもう一度作り直しを頼まれたitem。走っている抽出は古い条件で読み始めているので、
     /// 終わったらもう一度積む(refreshCoversForRetiredOrderSettingIfNeeded)。
     private var redoAfterExtraction: Set<UUID> = []
-    /// 撤去した並び順の設定の後始末の判定(ページ一覧のキャッシュを読む)。
-    private var pageOrderEvaluation: Task<Void, Never>?
-    /// PDF の描き方を直したあとの表紙の作り直しの判定(refreshPDFCoversForRenderingFixIfNeeded。ページ一覧のキャッシュを読む)。
-    private var pdfCoverEvaluation: Task<Void, Never>?
+    /// 表紙の一度きりの作り直し(refreshCoversOnce)の判定。ページ一覧のキャッシュを読む。
+    private var oneTimeEvaluations: [Task<Void, Never>] = []
     /// 表紙の読み込みを始める直前に呼ぶ(**テストのための口**)。「抽出の最中にライブラリ機能を OFF にする」を、時間に頼らずに起こす。
     var willLoadCoverImageForTesting: (@MainActor () async -> Void)?
     /// 本のページ一覧のキャッシュの読み口(**テストのための口**。既定はBookPageListCache.shared)。
@@ -173,7 +171,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// OFF の間に変わった本の表(`CoverRedoRow`)を持つ行の窓口(コレクションと同じ窓口)。
     private var rows: Records { collectionStore.records.records }
 
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [AnyCancellable] = []
     /// `.collectionsDidChange` による積み直しを次のメインの周回へ予約済みか。同じ周回に届いた知らせは 1 回の積み直しにまとめる
     /// (2026-10-25 のハング・クラッシュの監査 #12: 一括の削除・取り込みは 1 冊・1 コレクションごとに知らせ、そのたびに
     /// 全登録を走査する積み直しが走って、冊数 × 登録数の仕事がメインで続いた)。
@@ -203,40 +201,25 @@ final class CollectionCoverExtractor: ObservableObject {
         let pageLists = diskCaches.pageLists
         self.cachedPageList = cachedPageList ?? { await pageLists.pageList(forBookID: $0)?.pages }
 
-        // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ自体の
-        // 型はMainActorに分離されていないため、コンパイラは静的にそれを保証できない
-        // (ViewerViewModel の同種のコメント参照)。
-        let layoutObserver = NotificationCenter.default.addObserver(
-            forName: .layoutDataDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                self?.handleLayoutChange(bookID: notification.userInfo?["bookID"] as? String)
-            }
+        let layoutObserver = NotificationCenter.default.onMain(.layoutDataDidChange) { [weak self] notification in
+            self?.handleLayoutChange(bookID: SavedDataChange(notification)?.onlyBookID)
         }
         // 本が増えた/やり直しの印が付いた、を取りこぼさないための保険。まだ抽出していない本を
         // 拾うだけなので、自分の書き込みで呼ばれても何も起きない(収束する)。
         //
-        // 抽出の結果を書いただけの知らせ(`collectionsDidChangeIsCoverResultKey`)では組み直さない(2026-09-25 の監査)。
+        // 抽出の結果を書いただけの知らせ(`SavedDataChange.isCoverResult`)では組み直さない(2026-09-25 の監査)。
         // 結果は新しい「抽出待ち」を生まないのに、組み直しは全登録を走査する(`seedSignatures` と `itemsAwaitingCover`)ので、
         // 1 冊終わるたびに走らせると、登録の多い棚の作り直しでメインを冊数の 2 乗ぶん使っていた。
-        let collectionsObserver = NotificationCenter.default.addObserver(
-            forName: .collectionsDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            let isCoverResult = notification.userInfo?[Notification.Name.collectionsDidChangeIsCoverResultKey] as? Bool == true
-            MainActor.assumeIsolated {
-                guard !isCoverResult else { return }
-                self?.scheduleRefill()
-            }
+        let collectionsObserver = NotificationCenter.default.onMain(.collectionsDidChange) { [weak self] notification in
+            let isCoverResult = SavedDataChange(notification)?.isCoverResult == true
+            guard !isCoverResult else { return }
+            self?.scheduleRefill()
         }
         // 一時的な理由で見送ったitemを、戻ってきた時点で積み直す(deferredItemIDsのコメント参照)。
-        let activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isLibraryFeatureEnabled, !self.deferredItemIDs.isEmpty else { return }
-                self.deferredItemIDs.removeAll()
-                self.refill()
-            }
+        let activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            guard let self, self.isLibraryFeatureEnabled, !self.deferredItemIDs.isEmpty else { return }
+            self.deferredItemIDs.removeAll()
+            self.refill()
         }
         observers = [layoutObserver, collectionsObserver, activationObserver]
         // `@Published`の投影はwillSetで飛ぶ(ストアの値はまだ差し替わっていない)ので、
@@ -247,7 +230,7 @@ final class CollectionCoverExtractor: ObservableObject {
         existenceCancellable = collectionStore.$locationByItemID
             .dropFirst()
             .sink { [weak self] locations in
-                MainActor.assumeIsolated { self?.refill(locations: locations) }
+                self?.refill(locations: locations)
             }
 
         // ライブラリ機能がOFFなら、下ごしらえは最初にONになるまで先送り(isLibraryFeatureEnabledのコメント)。
@@ -374,19 +357,10 @@ final class CollectionCoverExtractor: ObservableObject {
         rows.insert(CoverRedoRow(bookID: bookID), recording: Recording.of(bookID: bookID, leavesNoRecord: false))
     }
 
-    deinit {
-        for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
-        }
-    }
-
     /// 購読を外して待ち行列を空にする。**テストのための口**(CollectionStore.releaseResourcesと
     /// 同じ理由)。
     func releaseResources() {
         cancelAll()
-        for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         observers = []
         existenceCancellable = nil
     }
@@ -446,12 +420,10 @@ final class CollectionCoverExtractor: ObservableObject {
         // 予約の後に止められた(cancelAll・releaseResources は runGeneration を進める)なら積み直さない。
         let generation = runGeneration
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isRefillScheduled = false
-                guard self.runGeneration == generation else { return }
-                self.refill()
-            }
+            guard let self else { return }
+            self.isRefillScheduled = false
+            guard self.runGeneration == generation else { return }
+            self.refill()
         }
     }
 
@@ -507,10 +479,8 @@ final class CollectionCoverExtractor: ObservableObject {
         queue.removeAll()
         queuedIDs.removeAll()
         redoAfterExtraction.removeAll()
-        pageOrderEvaluation?.cancel()
-        pageOrderEvaluation = nil
-        pdfCoverEvaluation?.cancel()
-        pdfCoverEvaluation = nil
+        oneTimeEvaluations.forEach { $0.cancel() }
+        oneTimeEvaluations = []
         currentTask?.cancel()
         if let currentTask { lastCancelledTask = currentTask }
         currentTask = nil
@@ -572,7 +542,7 @@ final class CollectionCoverExtractor: ObservableObject {
         // 控えのほうは本を解決せずにDBの値から作る(signature(forBookID:)参照)。
         let snapshot = layoutStore.shelfCoverSnapshot(forBookID: bookID)
         // ブックマークの解決と存在確認はボリュームへの問い合わせなので、メインスレッドでは行わない(2026-09-25 の監査。応答しない
-        // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。`existingURL` は FileSystem の上から呼ぶための口。
+        // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。
         let generationBeforeResolving = runGeneration
         // 手がかりは項目ごとの記録(窓口 C)。
         let anchors = await collectionStore.records.anchors(for: bookID)
@@ -589,7 +559,9 @@ final class CollectionCoverExtractor: ObservableObject {
         do {
             url = try await FileSystem.withDeadline(Self.resolutionLimit) {
                 await FileSystem.run { access in
-                    CollectionStore.existingURL(fromBookmark: bookmarkData, recordedPath: bookID, volumeUUID: volumeUUID, access: access)
+                    ItemStatus.judge(
+                        .init(recordedPath: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), volumes: .current(),
+                        access: access).usableURL
                 }
             }
         } catch {
@@ -643,8 +615,9 @@ final class CollectionCoverExtractor: ObservableObject {
             let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
             if url != nil, snapshot.chosenImage == nil,
                await FileSystem.run({ access in
-                   CollectionStore.existingURL(
-                       fromBookmark: currentBookmark, recordedPath: currentBookID, volumeUUID: currentVolumeUUID, access: access)
+                   ItemStatus.judge(
+                       .init(recordedPath: currentBookID, bookmark: currentBookmark, volumeUUID: currentVolumeUUID),
+                       volumes: .current(), access: access).usableURL
                }) == nil {
                 return
             }
@@ -704,9 +677,7 @@ final class CollectionCoverExtractor: ObservableObject {
         }
         if signature.shelfCoverPageKey == nil, signature.shelfCoverImageFileName == nil {
             signature.pageOrderOverride = settings?.pageOrderOverride
-            signature.excludedKeys = Set(
-                layoutStore.pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey)
-            )
+            signature.excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
         }
         return signature
     }
@@ -778,28 +749,32 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 待ち行列へ積むだけにして、書き終えた時点で差し替える(CollectionStore.setCoverReadyが
     /// 描き直しの合図を出す)。本が見つからなければextractが何もせずに戻り、古い表紙が残る。
     func refreshCoversForRetiredOrderSettingIfNeeded() {
-        let doneKey = "qooViewer.collections.retiredOrderSettingCovers"
-        guard (defaults.value(forKey: PageOrder.retiredSettingKey) as Bool?) == false,
-              !(defaults.value(forKey: doneKey) as Bool? ?? false)
-        else { return }
-        // SwiftDataのモデルはメインアクターの外へ渡せないので、判定に要る値へ写し取る。
-        struct Candidate: Sendable {
-            let bookID: String
-            let isDocument: Bool
-            let snapshot: CoverImageResolver.OverrideSnapshot
+        guard (defaults.value(forKey: PageOrder.retiredSettingKey) as Bool?) == false else { return }
+        let cachedPageList = cachedPageList
+        refreshCoversOnce(doneKey: "qooViewer.collections.retiredOrderSettingCovers") { bookID, snapshot in
+            // 表紙のページを指定した本と、ファイル自身のページ順で読む PDF/EPUB は、並びが変わっても表紙が変わらない。
+            guard snapshot.coverPageKey == nil, !isPDFFile(bookID), !isEpubFile(bookID) else { return false }
+            guard let pages = await cachedPageList(bookID), !pages.isEmpty else { return true }
+            var before = snapshot
+            before.usesLegacyOrder = true
+            return CoverImageResolver.firstPage(of: pages, pageOrderSource: .fileName, snapshot: before)?.sortKey
+                != CoverImageResolver.firstPage(of: pages, pageOrderSource: .fileName, snapshot: snapshot)?.sortKey
         }
+    }
+
+    /// `.ready` の表紙のうち `isAffected` に当たる本だけを、`doneKey` の印で一度だけ作り直す。利用者が用意した画像を表紙に
+    /// している本は、ページを描かないので訊かない。
+    private func refreshCoversOnce(
+        doneKey: String,
+        isAffected: @escaping @Sendable (_ bookID: String, _ snapshot: CoverImageResolver.OverrideSnapshot) async -> Bool
+    ) {
+        guard !(defaults.value(forKey: doneKey) as Bool? ?? false) else { return }
+        // SwiftDataのモデルはメインアクターの外へ渡せないので、判定に要る値へ写し取る。
         var seen: Set<String> = []
-        var candidates: [Candidate] = []
-        for item in collectionStore.allItems() where item.coverState == .ready {
-            guard seen.insert(item.bookID).inserted else { continue }
+        var candidates: [(bookID: String, snapshot: CoverImageResolver.OverrideSnapshot)] = []
+        for item in collectionStore.allItems() where item.coverState == .ready && seen.insert(item.bookID).inserted {
             let snapshot = layoutStore.shelfCoverSnapshot(forBookID: item.bookID)
-            // 表紙を指定している本は、並び順と関係が無い。
-            guard snapshot.coverPageKey == nil, snapshot.chosenImage == nil else { continue }
-            candidates.append(Candidate(
-                bookID: item.bookID,
-                isDocument: isPDFFile(item.bookID) || isEpubFile(item.bookID),
-                snapshot: snapshot
-            ))
+            if snapshot.chosenImage == nil { candidates.append((item.bookID, snapshot)) }
         }
         // 済み印は**待ち行列へ積んだ時点で**立てる。積んだ抽出が終わる前にアプリを終えると
         // その本は古い表紙のまま残るが、そのために毎回の起動で全冊を判定し直すほうが高くつく。
@@ -807,26 +782,14 @@ final class CollectionCoverExtractor: ObservableObject {
             defaults.set(true, forKey: doneKey)
             return
         }
-        let cachedPageList = cachedPageList
-        pageOrderEvaluation = Task { [weak self] in
-            // 判定はメインの外で(ページ一覧のキャッシュを引いて先頭を比べるだけ)。`Task.detached` は外側の取り消しを受け継がないので、
+        oneTimeEvaluations.append(Task { [weak self, candidates] in
+            // 判定はメインの外で(ページ一覧のキャッシュを引いて見るだけ)。`Task.detached` は外側の取り消しを受け継がないので、
             // 取り消しを手で渡す(2026-10-11 の規約監査 ―― 以前は中の `Task.isCancelled` が効かず、止めても全冊ぶん判定し続けた)。
             let evaluation = Task.detached(priority: .utility) { () -> [String] in
                 var affected: [String] = []
                 for candidate in candidates {
                     if Task.isCancelled { return [] }
-                    // PDF/EPUBはファイル自身のページ順なので、名前の照合で先頭は変わらない。
-                    guard !candidate.isDocument else { continue }
-                    guard let pages = await cachedPageList(candidate.bookID), !pages.isEmpty else {
-                        affected.append(candidate.bookID)
-                        continue
-                    }
-                    var before = candidate.snapshot
-                    before.usesLegacyOrder = true
-                    let after = candidate.snapshot
-                    let oldFirst = CoverImageResolver.firstPage(of: pages, pageOrderSource: .fileName, snapshot: before)
-                    let newFirst = CoverImageResolver.firstPage(of: pages, pageOrderSource: .fileName, snapshot: after)
-                    if oldFirst?.sortKey != newFirst?.sortKey { affected.append(candidate.bookID) }
+                    if await isAffected(candidate.bookID, candidate.snapshot) { affected.append(candidate.bookID) }
                 }
                 return affected
             }
@@ -834,7 +797,7 @@ final class CollectionCoverExtractor: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             self.refreshCovers(forBookIDs: affected)
             self.defaults.set(true, forKey: doneKey)
-        }
+        })
     }
 
     // MARK: - PDF の描き方を直したあとの一度きりの作り直し(2026-11-23)
@@ -856,53 +819,13 @@ final class CollectionCoverExtractor: ObservableObject {
         // テストの中で走る実物のアプリ(TEST_HOST)では何もしない(rememberChangeWhileDisabled と同じ条件)。開発機の Debug の保存データ
         // (本番の写し)の PDF の本を、テストの間に読みに行って表紙を描き直すことになる(2026-11-23、全体のテストの実行で実際に走った)。
         guard !(RuntimeEnvironment.isRunningTests && defaults.isApp) else { return }
-        let doneKey = Self.pdfCoverRenderingFixDoneKey
-        guard !(defaults.value(forKey: doneKey) as Bool? ?? false) else { return }
-        struct Candidate: Sendable {
-            let bookID: String
-            let isPDF: Bool
-        }
-        var seen: Set<String> = []
-        var candidates: [Candidate] = []
-        for item in collectionStore.allItems() where item.coverState == .ready {
-            guard seen.insert(item.bookID).inserted else { continue }
-            guard layoutStore.shelfCoverSnapshot(forBookID: item.bookID).chosenImage == nil else { continue }
-            // EPUB は PDF を含まない(画像だけの本)。
-            guard !isEpubFile(item.bookID) else { continue }
-            candidates.append(Candidate(bookID: item.bookID, isPDF: isPDFFile(item.bookID)))
-        }
-        guard !candidates.isEmpty else {
-            defaults.set(true, forKey: doneKey)
-            return
-        }
         let cachedPageList = cachedPageList
-        pdfCoverEvaluation = Task { [weak self] in
-            // 判定はメインの外で(ページ一覧のキャッシュを引くだけ。refreshCoversForRetiredOrderSettingIfNeeded と同じ形で、取り消しを手で渡す)。
-            let evaluation = Task.detached(priority: .utility) { () -> [String] in
-                var affected: [String] = []
-                for candidate in candidates {
-                    if Task.isCancelled { return [] }
-                    if candidate.isPDF {
-                        affected.append(candidate.bookID)
-                        continue
-                    }
-                    guard let pages = await cachedPageList(candidate.bookID) else { continue }
-                    if pages.contains(where: { $0.idSuffix?.contains("#pdf#") == true }) {
-                        affected.append(candidate.bookID)
-                    }
-                }
-                return affected
-            }
-            let affected = await withTaskCancellationHandler { await evaluation.value } onCancel: { evaluation.cancel() }
-            guard !Task.isCancelled, let self else { return }
-            self.refreshCovers(forBookIDs: affected)
-            self.defaults.set(true, forKey: doneKey)
+        refreshCoversOnce(doneKey: Self.pdfCoverRenderingFixDoneKey) { bookID, _ in
+            if isPDFFile(bookID) { return true }
+            // EPUB は PDF を含まない。
+            guard !isEpubFile(bookID), let pages = await cachedPageList(bookID) else { return false }
+            return pages.contains { $0.idSuffix?.contains("#pdf#") == true }
         }
-    }
-
-    /// PDF の表紙の作り直しの判定が終わるまで待つ(**テストのための口**)。
-    func settlePDFCoverEvaluation() async {
-        await pdfCoverEvaluation?.value
     }
 
     /// 表紙を出したまま、これらの本のカバーを作り直す(refreshCoversForRetiredOrderSettingIfNeededのコメント)。
@@ -920,9 +843,9 @@ final class CollectionCoverExtractor: ObservableObject {
         enqueue(items)
     }
 
-    /// 撤去した並び順の設定の後始末の判定が終わるまで待つ(**テストのための口**)。
-    func settlePageOrderEvaluation() async {
-        await pageOrderEvaluation?.value
+    /// 一度きりの作り直しの判定が終わるまで待つ(**テストのための口**)。
+    func settleOneTimeEvaluations() async {
+        for evaluation in oneTimeEvaluations { await evaluation.value }
     }
 
     // MARK: - カバー画像と表紙の分離(2026-09-11の一度きりの移行)

@@ -164,10 +164,10 @@ struct BookListRowsTests {
         await stores.lastFileSystemChangeHandling?.value
         #expect(stores.metadataCorpusStore.collectionBookIDs == [outside.path])
 
-        // 開いたときに見つけた移動(`AppState.open` が通る `BookRecordRelocator.relocate`)では 3 つの表は動かない(付け替えは `apply` だけ)。
+        // 開いたときに見つけた移動(`BookOpening.open` が通る `BookRecordRelocator.relocate`)では 3 つの表は動かない(付け替えは `apply` だけ)。
         let reopened = harness.temporary.file("reopened.cbz").path
         BookRecordRelocator.relocate(
-            BookRelocationPlan(bookIDs: [outside.path: reopened], locators: [:], directoryBookIDs: []),
+            BookRelocationPlan(bookIDs: [outside.path: reopened], locators: [:]),
             bookmarkStore: nil, layoutStore: nil, metadataStore: nil, collectionStore: nil, records: records)
         #expect(bookIDs(RecentBookRow.self, in: records) == [outside.path])
         #expect(bookIDs(CoverRedoRow.self, in: records) == [outside.path])
@@ -358,8 +358,7 @@ struct BookListRowsTests {
 
         extractor.setLibraryFeatureEnabled(false)
         for index in 0...CollectionCoverExtractor.maxBooksChangedWhileDisabled {
-            NotificationCenter.default.post(
-                name: .layoutDataDidChange, object: library.layouts, userInfo: ["bookID": temporary.file("fake-\(index).cbz").path])
+            SavedDataChange(bookIDs: [temporary.file("fake-\(index).cbz").path]).post(.layoutDataDidChange, from: library.layouts)
         }
         #expect(!bookIDs(CoverRedoRow.self, in: library.records).contains { $0.hasPrefix(temporary.url.path) })
         #expect(suite.defaults.value(forKey: CollectionCoverExtractor.changedTooManyWhileDisabledKey) as Bool? == true)

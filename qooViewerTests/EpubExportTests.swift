@@ -31,10 +31,10 @@ struct EpubExportTests {
 
     /// `options` を省くと既定(画面の既定値と同じ)。既定引数の式には `ExportInputs.epubOptions` を
     /// 直接は書けない ―― 既定引数はメインアクター外として検査されるため(`MangaBook` と同じく
-    /// `EpubExportOptions` もメインアクターの型)。nil を受けて中で解く。
+    /// `BookExportOptions` もメインアクターの型)。nil を受けて中で解く。
     private func export(
-        _ source: ExportSource, _ input: EpubExportInput,
-        options: EpubExportOptions? = nil, name: String = "book"
+        _ source: ExportSource, _ input: BookExportInput,
+        options: BookExportOptions? = nil, name: String = "book"
     ) async throws -> Exported {
         let url = source.destination("\(name).epub")
         try await EpubExporter.export(input, options: options ?? ExportInputs.epubOptions, to: .anyPlace(url))
@@ -79,7 +79,7 @@ struct EpubExportTests {
         let source = try await ExportSource.folder(pages: 3, label: "epub-names")
         let exported = try await export(
             source, ExportInputs.epub(source, pageOrderOverride: source.pageKeys.reversed()),
-            options: EpubExportOptions(renumberImagesSequentially: false, includeExcludedPages: false),
+            options: BookExportOptions(renumberImagesSequentially: false, includeExcludedPages: false),
             name: "names"
         )
         #expect(exported.structure.pages.map(\.entryPath) == [
@@ -88,12 +88,30 @@ struct EpubExportTests {
         #expect(try exported.pageNumbers() == [3, 2, 1])
     }
 
+    /// xhtml の名前は画像の名前から拡張子を外したものなので、画像の名前だけで重なりを見ると 2 つのページの xhtml が同じ名前になる。
+    @Test("名前が同じで形式だけ違うページも、cover という名前のページと専用の表紙も、別々のファイルになる")
+    func namesDifferingOnlyByFormatStayApart() async throws {
+        let source = try await ExportSource.folder(named: ["001.jpg", "001.png", "cover.png"], label: "epub-same-stem")
+        let exported = try await export(
+            source,
+            ExportInputs.epub(
+                source, coverOverride: .externalFile(data: PageImageFactory.png(number: 99), fileExtension: "png")
+            ),
+            options: BookExportOptions(renumberImagesSequentially: false, includeExcludedPages: false),
+            name: "same-stem"
+        )
+        #expect(try exported.pageNumbers().sorted() == [1, 2, 3])
+        let opf = try exported.text(at: "OEBPS/package.opf")
+        #expect(opf.contains("href=\"Images/cover-2.png\" media-type=\"image/png\" properties=\"cover-image\""))
+        #expect(opf.contains("<reference type=\"cover\" title=\"Cover\" href=\"Text/cover-2.xhtml\"/>"))
+    }
+
     @Test("書き出せるページが 1 枚も無ければ noEligiblePages(ファイルは作らない)")
     func noEligiblePages() async throws {
         let source = try await ExportSource.folder(pages: 2, label: "epub-empty")
         let destination = source.destination("empty.epub")
         let overrides = Dictionary(uniqueKeysWithValues: source.pageKeys.map { ($0, PageLayoutState.excluded) })
-        await #expect(throws: EpubExportError.self) {
+        await #expect(throws: BookExportError.self) {
             try await EpubExporter.export(
                 ExportInputs.epub(source, pageOverrides: overrides),
                 options: ExportInputs.epubOptions, to: .anyPlace(destination)
@@ -163,11 +181,14 @@ struct EpubExportTests {
         #expect(book.sourceLayoutHint == SourceLayoutHint(pageProgressionDirection: direction, forcedDisplayMode: mode))
     }
 
-    @Test("指定が無ければ読み方向も見開き強制も書かない")
+    /// 読み方向は画面からは常に確定した値が渡る(PreparedBook.readingDirection)ので、常に書く。書くかどうかが
+    /// 指定で変わるのは見開き強制だけ(BookExportInput。2026-12-18 に 3 形式の入力を 1 つにまとめたとき、
+    /// 画面からは通らない「読み方向の指定無し」を外した)。
+    @Test("見開き強制の指定が無ければ rendition:spread を書かない(読み方向は常に書く)")
     func noLayoutHints() async throws {
         let source = try await ExportSource.folder(pages: 2, label: "epub-nolayout")
         let exported = try await export(source, ExportInputs.epub(source), name: "nolayout")
-        #expect(exported.structure.pageProgressionDirection == nil)
+        #expect(exported.structure.pageProgressionDirection == .rightToLeft)
         #expect(exported.structure.forcedDisplayMode == nil)
     }
 

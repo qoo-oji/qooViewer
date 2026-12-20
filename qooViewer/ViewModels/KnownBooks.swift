@@ -31,7 +31,7 @@ enum KnownBooks {
         bookIDs.formUnion(sources.bookmarkStore.groups.map(\.bookID))
         bookIDs.formUnion(sources.collectionStore.allRegisteredBookIDs())
         // 読書位置。一度でも開いた本はすべてここに含まれるため、実質的にこれが母体になる
-        // (BookReadingStateはLibraryDataPrunerによって上限件数まで自動的に間引かれる。
+        // (BookReadingStateはReadingStates.pruneによって上限件数まで自動的に間引かれる。
         // 環境設定「一般」の「データを保持する本の数」参照)。
         bookIDs.formUnion(sources.records.all(ReadingStateRow.self).map(\.row.bookID))
         return bookIDs

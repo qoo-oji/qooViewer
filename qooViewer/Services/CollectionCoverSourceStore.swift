@@ -112,15 +112,8 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
         guard let image = ImageDecoder.decode(data, maxPixelSize: Self.maxPixelSize) else {
             throw StoreError.notAnImage
         }
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            output, UTType.jpeg.identifier as CFString, 1, nil
-        ) else { throw StoreError.encodeFailed }
-        CGImageDestinationAddImage(
-            destination, image, [kCGImageDestinationLossyCompressionQuality: Self.jpegQuality] as CFDictionary
-        )
-        guard CGImageDestinationFinalize(destination) else { throw StoreError.encodeFailed }
-        let encoded = output as Data
+        guard let encoded = ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality)
+        else { throw StoreError.encodeFailed }
         return try await FileSystem.run { access in try write(encoded, fileExtension: "jpg", access: access) }
     }
 

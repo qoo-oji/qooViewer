@@ -122,7 +122,7 @@ final class MetadataEditorModel {
     private let stores: Stores
     /// コレクションの表紙の指定(改善要望5 §5.4。一覧の「コレクションの表紙」の列)。
     let coverController: CoverOverrideController
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var observers: [AnyCancellable] = []
     /// 走っている実在の確かめ(通し番号 → 仕事)。全冊の確かめと `close` は、**全部**を取り消す(2026-10-04 のレビューの R4-4 ――
     /// 以前は最後の 1 つだけを持ち、一部の確かめが全冊の確かめを待つ間にそれと入れ替わったので、後の全冊の確かめ・閉じたときの
     /// 取り消しが前の全冊の確かめに届かず、閉じた後も付け替えまで進み、新しい確かめより後に終わると古い灰色で上書きした)。
@@ -144,32 +144,21 @@ final class MetadataEditorModel {
     /// **メインの外で解く**(`StoredBookLocator`、裏の解決 `.background`。2026-10-11 の規約監査 ―― 以前は同期の閉包で、メインで
     /// 各ストアのブックマークを順に解いて存在を確かめていた。「コレクションに登録」では選んだ冊数ぶん、カバー列では見えている行ごと)。
     /// 手がかりの順(ブックマーク → レイアウト → メタデータ → コレクション)とゴミ箱の中を「見つからない」とする決まり
-    /// (ItemStatus.outsideTrash。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
+    /// (ItemStatus.usableURL。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
     func locateBook(_ bookID: String) async -> URL? {
-        await Self.locateBook(bookID, stores: stores)
+        await Self.locateBook(bookID, records: metadataStore.records)
     }
 
-    private static func locateBook(_ bookID: String, stores: Stores) async -> URL? {
-        let material = await locatorMaterial(forBookID: bookID, stores: stores)
-        guard case .found(let url) = await StoredBookLocator.resolve(material, purpose: .background) else { return nil }
-        return url
+    private static func locateBook(_ bookID: String, records: ItemRecords) async -> URL? {
+        let material = await StoredBookLocator.material(forBookID: bookID, records: records)
+        return await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL
     }
 
     /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileSystem で)。
     func locateBooks(_ bookIDs: [String]) async -> [URL?] {
-        await StoredBookLocator.resolveAll(
-            await StoredBookLocator.materials(forBookIDs: bookIDs, records: stores.metadataStore.records), purpose: .background)
-    }
-
-    /// 「開く」の前に場所を解決する材料(StoredBookLocator。2026-10-04 の監査 O-12 ―― 「開く」はメインの外で期限つき・`.userOpen` で
-    /// 解決する。以前は上の resolveURL(既定の `.background`、メインで同期)で、繋がっていないボリュームの本は解決できず素のパスで
-    /// 新しい窓を開いてエラーにした)。
-    func locatorMaterial(forBookID bookID: String) async -> StoredBookLocator.Material {
-        await Self.locatorMaterial(forBookID: bookID, stores: stores)
-    }
-
-    private static func locatorMaterial(forBookID bookID: String, stores: Stores) async -> StoredBookLocator.Material {
-        await StoredBookLocator.material(forBookID: bookID, records: stores.metadataStore.records)
+        // 冊数に比例して長くなるので期限は付けない(2026-10-11 の規約監査 ―― 以前は選んだ冊数ぶんメインで同期に解いていた)。
+        let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: metadataStore.records)
+        return (await StoredBookLocator.check(materials, purpose: .background, within: nil) ?? []).map(\.usableURL)
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,
@@ -184,7 +173,7 @@ final class MetadataEditorModel {
         // ストアはアプリで 1 つずつなので、閉包が持っても窓を残さない。
         coverController = CoverOverrideController(target: .collectionCover, layoutStore: stores.layoutStore,
                                                   preferences: preferences,
-                                                  resolveURL: { [stores] bookID in await Self.locateBook(bookID, stores: stores) })
+                                                  resolveURL: { [records = metadataStore.records] in await Self.locateBook($0, records: records) })
     }
 
     /// 開くたびに進める番号(`close` で進む)。待っている間に閉じられた・作り直しが重なった `open` は、待ち終えてから何もしない
@@ -261,7 +250,7 @@ final class MetadataEditorModel {
     }
 
     private func makeProbes(_ bookIDs: some Sequence<String>) -> [BookExistenceProbe] {
-        BookExistenceProbe.make(bookIDs: bookIDs, records: stores.metadataStore.records, folderAccess: stores.folderAccess)
+        BookExistenceProbe.make(bookIDs: bookIDs, records: metadataStore.records, folderAccess: stores.folderAccess)
     }
 
     /// 本の実体があるかを、画面の外で確かめる(`BookExistenceProbe.evaluateAtRecordedPath`。この窓は本をパスで並べるので、
@@ -366,57 +355,49 @@ final class MetadataEditorModel {
     private func observeStoreChanges(of workspace: MetadataWorkspace) {
         // 本の付け替え(MD-2): 一覧の行・選択などを新しい bookID へ移す。付け替えで行が消えたために頼んでいた作り直しは取りやめる
         // (`goneAwaitingRelocation`。ストアの知らせはこの知らせより先に届く)。
-        observers.append(NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: .main) {
-            [weak self, weak workspace] notification in
+        observers.append(NotificationCenter.default.onMain(.booksDidRelocate) { [weak self, weak workspace] notification in
             guard let notice = BookRelocationNotice(notification) else { return }
-            MainActor.assumeIsolated {
-                guard let self, let workspace else { return }
-                workspace.followRelocation(notice)
-                if !self.goneAwaitingRelocation.isEmpty,
-                   self.goneAwaitingRelocation.isSubset(of: workspace.relocatingBookIDs) {
-                    self.goneAwaitingRelocation = []
-                    self.reopenTask?.cancel()
-                    self.reopenTask = nil
-                }
+            guard let self, let workspace else { return }
+            workspace.followRelocation(notice)
+            if !self.goneAwaitingRelocation.isEmpty,
+               self.goneAwaitingRelocation.isSubset(of: workspace.relocatingBookIDs) {
+                self.goneAwaitingRelocation = []
+                self.reopenTask?.cancel()
+                self.reopenTask = nil
             }
         })
         // 窓を開いた後のファイルの変化(MD-3): アプリの中の変化は関わる本だけ、ボリュームの着脱は全冊を確かめ直す。
-        fileSystemChangeSubscription = fileSystemChanges.changes.sink { [weak self] change in
-            MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
-        }
-        volumeObservation = FileSystem.volumeChanges().sink { [weak self, weak workspace] _ in
-            MainActor.assumeIsolated {
-                guard let self, let workspace, workspace === self.workspace else { return }
-                self.checkExistence(of: workspace)
+        observers.append(fileSystemChanges.changes.sink { [weak self] change in
+            self?.handleFileSystemChange(change)
+        })
+        observers.append(FileSystem.volumeChanges().sink { [weak self, weak workspace] _ in
+            guard let self, let workspace, workspace === self.workspace else { return }
+            self.checkExistence(of: workspace)
+        })
+        let observer = NotificationCenter.default.onMain(.bookMetadataDidChange, object: metadataStore) { [weak self, weak workspace] notification in
+            guard let self, let workspace, !workspace.isWritingBack else { return }
+            let changedBookID = SavedDataChange(notification)?.onlyBookID
+            let ids: [String]
+            if let bookID = changedBookID {
+                ids = workspace.contains(bookID) ? [bookID] : []
+            } else {
+                ids = workspace.bookIDs
             }
-        }
-        let observer = NotificationCenter.default.addObserver(
-            forName: .bookMetadataDidChange, object: metadataStore, queue: .main
-        ) { [weak self, weak workspace] notification in
-            MainActor.assumeIsolated {
-                guard let self, let workspace, !workspace.isWritingBack else { return }
-                let ids: [String]
-                if let bookID = notification.userInfo?["bookID"] as? String {
-                    ids = workspace.contains(bookID) ? [bookID] : []
-                } else {
-                    ids = workspace.bookIDs
-                }
-                var changes: [String: BookMetadataRecord?] = [:]
-                for id in ids { changes[id] = .some(self.metadataStore.record(forBookID: id)) }
-                // 知らせが「全部」(bookID 無し)で、行が消えた本があれば一覧を作り直す(2026-09-22 の監査): 移動・名前の変更の
-                // 付け替えでは、古いパスの行が消えて新しいパスに移る。一覧から外すだけだと、新しいパスの本が出ないまま残った。
-                let gone = Set(changes.filter {
-                    $0.value == nil && workspace.row($0.key) != nil && self.metadataStore.deletedThisSession.contains($0.key) == false
-                }.keys)
-                if notification.userInfo?["bookID"] == nil, !gone.isEmpty {
-                    // 付け替えなら、続いて届く付け替えの知らせで行が移る(作り直さない。MD-2)。届かなければ作り直す。
-                    if gone.isSubset(of: workspace.relocatingBookIDs) { return }
-                    self.goneAwaitingRelocation.formUnion(gone)
-                    self.scheduleReopen()
-                    return
-                }
-                workspace.applyExternalChanges(changes)
+            var changes: [String: BookMetadataRecord?] = [:]
+            for id in ids { changes[id] = .some(self.metadataStore.record(forBookID: id)) }
+            // 知らせが「全部」(bookID 無し)で、行が消えた本があれば一覧を作り直す(2026-09-22 の監査): 移動・名前の変更の
+            // 付け替えでは、古いパスの行が消えて新しいパスに移る。一覧から外すだけだと、新しいパスの本が出ないまま残った。
+            let gone = Set(changes.filter {
+                $0.value == nil && workspace.row($0.key) != nil && self.metadataStore.deletedThisSession.contains($0.key) == false
+            }.keys)
+            if changedBookID == nil, !gone.isEmpty {
+                // 付け替えなら、続いて届く付け替えの知らせで行が移る(作り直さない。MD-2)。届かなければ作り直す。
+                if gone.isSubset(of: workspace.relocatingBookIDs) { return }
+                self.goneAwaitingRelocation.formUnion(gone)
+                self.scheduleReopen()
+                return
             }
+            workspace.applyExternalChanges(changes)
         }
         observers.append(observer)
     }
@@ -424,15 +405,11 @@ final class MetadataEditorModel {
     @ObservationIgnored private var reopenTask: Task<Void, Never>?
     /// 行が消えたので作り直しを頼んだ本のうち、付け替えの知らせを待っているもの(付け替えなら作り直さない。MD-2)。
     @ObservationIgnored private var goneAwaitingRelocation: Set<String> = []
-    @ObservationIgnored private var fileSystemChangeSubscription: AnyCancellable?
-    @ObservationIgnored private var volumeObservation: AnyCancellable?
 
     /// 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせで取りやめることがある(取り消されたら作り直さない)。
     private func scheduleReopen() {
         guard reopenTask == nil else { return }
-        reopenTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
+        reopenTask = Task.after(.milliseconds(300)) { [weak self] in
             self?.goneAwaitingRelocation = []
             await self?.reopen()
             self?.reopenTask = nil
@@ -448,10 +425,7 @@ final class MetadataEditorModel {
 
     func close() {
         openGeneration += 1
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        observers.removeAll()
-        volumeObservation = nil
-        fileSystemChangeSubscription = nil
+        observers = []
         goneAwaitingRelocation = []
         cancelExistenceChecks()
         if MetadataEditorUndoRouter.shared.workspace === workspace { MetadataEditorUndoRouter.shared.workspace = nil }
@@ -545,11 +519,11 @@ struct MetadataEditorContent: View {
         } message: {
             Text(verbatim: "%lld books were registered with only the author, title, series and volume, so their genre, event, source work and info are empty. Fill only the empty fields from the file names (the registered values stay locked), or unlock them and parse and extract them again from the file names (the locked values are thrown away).".ui(model.outdatedBookIDs.count))
         }
-        .alert("Regenerate the metadata?", isPresented: $confirmsReparseAll) {
-            Button("Cancel", role: .cancel) {}
-            Button("Regenerate", role: .destructive) { workspace.reparseFromFileNames(workspace.regenerationTargets) }
-        } message: {
-            Text(verbatim: "%lld unlocked books are parsed and extracted again from their file names, and the values you edited are thrown away. Locked books are left alone. You can undo this with Undo.".ui(workspace.regenerationTargets.count))
+        .confirmationAlert(
+            Text("Regenerate the metadata?"), isPresented: $confirmsReparseAll, confirm: "Regenerate",
+            message: Text(verbatim: regenerationMessage(count: workspace.regenerationTargets.count))
+        ) {
+            workspace.reparseFromFileNames(workspace.regenerationTargets)
         }
         // シークレットフォルダが変わったら一覧を作り直す(その中の本は並べない。SecretFolderStore)。2026-10-03 までは、
         // この窓のツールバーの「除外フォルダ設定」のシートで変えていた(環境設定の「シークレットフォルダ」へ移した)。
@@ -627,9 +601,7 @@ enum MetadataEditorToolbarItems {
             .help("Select All / Deselect All")
         }
         ToolbarItem {
-            Button { requestRegenerate() } label: {
-                Label("Regenerate Metadata", systemImage: "arrow.triangle.2.circlepath")
-            }
+            Button("Regenerate Metadata", systemImage: "arrow.triangle.2.circlepath") { requestRegenerate() }
             .labelStyle(.titleAndIcon)
             .disabled(workspace?.regenerationTargets.isEmpty ?? true)
             .help("Parses and extracts the selected unlocked books again from their file names, throwing away the values you edited")
@@ -646,18 +618,14 @@ enum MetadataEditorToolbarItems {
             .help("Locks the metadata of the selected books, or unlocks it")
         }
         ToolbarItem {
-            Button { openParsingSettings() } label: {
-                Label("Parsing Settings", systemImage: "doc.text.magnifyingglass")
-            }
+            Button("Parsing Settings", systemImage: "doc.text.magnifyingglass") { openParsingSettings() }
             .labelStyle(.titleAndIcon)
             // 選んでいる本のルールセットを選んで開くので、中身ができるまでは押せない。
             .disabled(workspace == nil)
             .help("Look at and correct the rule sets that read file names: the formats, the author separators and the words that choose a rule set")
         }
         ToolbarItem {
-            Button { openExtractionSettings() } label: {
-                Label("Extraction Settings", systemImage: "list.bullet.indent")
-            }
+            Button("Extraction Settings", systemImage: "list.bullet.indent") { openExtractionSettings() }
             .labelStyle(.titleAndIcon)
             .disabled(workspace == nil)
             .help("Look at and correct the rules that derive the series and volume: policies, word rules and word lists")
@@ -680,7 +648,7 @@ struct MetadataFilterBar: View {
     var body: some View {
         HStack(spacing: 16) {
             MetadataValueFilterMenu(title: "Genre", values: workspace.genreValues, selection: workspace.genreFilter) {
-                workspace.setGenreFilter($0)
+                workspace.genreFilter = $0
             }
             MetadataValueFilterMenu(title: "Authors", values: workspace.authorValues, selection: workspace.authorFilter) {
                 workspace.authorFilter = $0
@@ -691,11 +659,7 @@ struct MetadataFilterBar: View {
             .pickerStyle(.menu)
             .fixedSize()
             if isFiltering {
-                Button("Clear the filters") {
-                    workspace.setGenreFilter(nil)
-                    workspace.authorFilter = nil
-                    workspace.stateFilter = .all
-                }
+                Button("Clear the filters") { workspace.clearFilters() }
                 .buttonStyle(.link)
             }
             Spacer()
@@ -725,11 +689,11 @@ struct MetadataLineMoveButtons: View {
     var body: some View {
         let line = workspace.lineSelection
         ControlGroup {
-            Button { workspace.moveLine(up: true) } label: { Label("Move Up", systemImage: "chevron.up") }
+            Button("Move Up", systemImage: "chevron.up") { workspace.moveLine(up: true) }
                 .keyboardShortcut(.upArrow, modifiers: [.option, .command])
                 .disabled(line.map { !workspace.canMoveLine($0, up: true) } ?? true)
                 .help("Moves the selected line up within its book (Option-Command-Up Arrow)")
-            Button { workspace.moveLine(up: false) } label: { Label("Move Down", systemImage: "chevron.down") }
+            Button("Move Down", systemImage: "chevron.down") { workspace.moveLine(up: false) }
                 .keyboardShortcut(.downArrow, modifiers: [.option, .command])
                 .disabled(line.map { !workspace.canMoveLine($0, up: false) } ?? true)
                 .help("Moves the selected line down within its book (Option-Command-Down Arrow)")
@@ -800,8 +764,7 @@ struct MetadataBookTableView: View {
     @Environment(\.collectionAdding) private var collectionAdding
     @Environment(\.openWindow) private var openWindow
     /// 「コレクションに登録」の結果の知らせ(一覧の下に浮かべる)。
-    @State private var toastMessage: String?
-    @State private var toastDismissTask: Task<Void, Never>?
+    @State private var toast = ToastState()
     /// 「開く」が本の場所の解決を待っている間の表示(2026-10-06 の応答性の点検 R2-4。PendingBookOpens)。
     @State private var pendingOpen = PendingBookOpens()
     /// 出している確かめの窓(1 つの `.alert` で出す。body のコメント)。
@@ -861,7 +824,7 @@ struct MetadataBookTableView: View {
             }
         }
         // 確かめの窓は 1 つの `.alert` にまとめる(シリーズ名の確かめは AppKit で出す ―― `applySeriesName` のコメント)。
-        .alert(alertTitle, isPresented: Binding(get: { tableAlert != nil }, set: { if !$0 { tableAlert = nil } }),
+        .alert(alertTitle, isPresented: $tableAlert.isPresent,
                presenting: tableAlert) { alert in
             switch alert {
             case .delete(let ids):
@@ -879,35 +842,14 @@ struct MetadataBookTableView: View {
             case .delete(let ids):
                 Text(verbatim: "The metadata of %lld books is deleted and they are removed from this list. The books themselves are not deleted. This can't be undone.".ui(ids.count))
             case .regenerate(let ids):
-                Text(verbatim: "%lld unlocked books are parsed and extracted again from their file names, and the values you edited are thrown away. Locked books are left alone. You can undo this with Undo.".ui(ids.count))
+                Text(verbatim: regenerationMessage(count: ids.count))
             }
         }
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if let toastMessage {
-                    OverlayToast(message: toastMessage)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 20)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .allowsHitTesting(false)
-            .animation(.easeInOut(duration: 0.2), value: toastMessage)
-        }
+        .toastOverlay(toast)
         .pendingBookOpenIndicator(pendingOpen)
         .onDisappear {
-            toastDismissTask?.cancel()
+            toast.dismiss()
             pendingOpen.cancelAll()
-        }
-    }
-
-    private func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        toastMessage = message
-        toastDismissTask = Task { @MainActor in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            toastMessage = nil
         }
     }
 
@@ -994,12 +936,11 @@ struct MetadataBookTableView: View {
         Task { @MainActor in
             let preview = await workspace.previewSetSeries(name, for: ids)
             guard preview.others > 0 else { return workspace.setSeries(name, for: ids) }
-            let alert = NSAlert()
-            alert.messageText = "Make “%@” the series?".ui(name)
-            alert.informativeText = "This also changes %1$lld books you did not pick: %2$lld gain a series and %3$lld lose one."
-                .ui(preview.others, preview.gained, preview.lost)
-            alert.addButton(withTitle: "Apply anyway".ui)
-            alert.addButton(withTitle: "Cancel".ui)
+            let alert = NSAlert(
+                "Make “%@” the series?".ui(name),
+                "This also changes %1$lld books you did not pick: %2$lld gain a series and %3$lld lose one."
+                    .ui(preview.others, preview.gained, preview.lost),
+                .plain("Apply anyway".ui), .plain("Cancel".ui))
             let apply = { [workspace] in workspace.setSeries(name, for: ids) }
             WindowSheet.begin(alert) { response in
                 if response == .alertFirstButtonReturn { apply() }
@@ -1010,8 +951,7 @@ struct MetadataBookTableView: View {
     // MARK: 右クリック
 
     /// 右クリックのメニュー。1 冊だけでも複数でも同じ並び(その場で意味の無い項目は淡色)。
-    private func contextMenu(_ ids: Set<String>) -> [MetadataBookTable.MenuItem] {
-        typealias Item = MetadataBookTable.MenuItem
+    private func contextMenu(_ ids: Set<String>) -> [MenuNode] {
         let books = ids.compactMap { workspace.row($0) }
         let editable = Set(books.filter { !$0.isLocked }.map(\.id))
         let lockedIDs = Set(books.filter(\.isLocked).map(\.id))
@@ -1020,85 +960,71 @@ struct MetadataBookTableView: View {
         // 一覧の順(連番はこの順に振る)。
         let orderedEditable = workspace.rows.map(\.id).filter { editable.contains($0) }
 
-        var items: [Item] = []
-        // ロック
-        if !lockedIDs.isEmpty && lockedIDs.count == ids.count {
-            items.append(Item(title: "Unlock".ui) { workspace.setLocked(ids, false) })
-        } else {
-            items.append(Item(title: "Lock".ui) { workspace.setLocked(ids, true) })
-            if !lockedIDs.isEmpty {
-                items.append(Item(title: "Unlock".ui) { workspace.setLocked(lockedIDs, false) })
-            }
-        }
-        items.append(.separator)
-        // シリーズと巻
-        items.append(Item(title: "Make Into One Series…".ui, isEnabled: hasEditable) { sheet = .series(editable) })
-        items.append(Item(title: "Number the Volumes…".ui, isEnabled: orderedEditable.count > 1) {
-            sheet = .numbering(orderedEditable)
-        })
-        items.append(Item(title: "Remove From Series".ui, isEnabled: hasEditable) { workspace.removeFromSeries(editable) })
-        items.append(Item(title: "Clear Volume Number".ui, isEnabled: hasEditable) { workspace.clearVolumes(editable) })
-        items.append(Item(title: "Revert Series to Proposal".ui, isEnabled: hasEditable) {
-            workspace.revertSeries(editable)
-        })
-        items.append(.separator)
         // 欄。シリーズと巻も並べる(2026-09-22、利用者の指摘: まとめて変える所にシリーズが無い)。中身は一覧の欄を
         // 直接直したときと同じ(`commit`): シリーズは確定した名前、空ならシリーズから外す。巻はシリーズ名のある本だけ。
         let fields: [QMBookMetadata.Field] = [.title, .authors, .series, .volume, .genre, .event, .source, .info]
-        items.append(Item(title: "Change a Field".ui, isEnabled: hasEditable, children: fields.map { field in
-            Item(title: field.labelKey.ui + "…") { sheet = .field(field, editable) }
-        }))
-        items.append(.separator)
-        // 読み直す
-        // 名前はツールバーのボタンと揃える(利用者の指示 2026-09-21)。
-        items.append(Item(title: "Regenerate Metadata".ui, isEnabled: hasEditable) {
-            tableAlert = .regenerate(editable)
-        })
         // ファイル名の解析ルール: 使うルールセットを切り替えるだけ(読み直しは「メタデータを再生成」。利用者の指示 2026-09-21)。
         let overridden = Set(ids.filter { workspace.hasPresetOverride($0) })
-        var ruleSetItems: [Item] = [
-            Item(title: "Automatic".ui,
-                 state: overridden.isEmpty ? .on : (overridden.count == ids.count ? .off : .mixed)) {
+        var ruleSetItems: [MenuNode] = [
+            .toggle(title: "Automatic".ui,
+                    state: overridden.isEmpty ? .on : (overridden.count == ids.count ? .off : .mixed)) {
                 workspace.setRuleSet(editable, to: nil)
             },
             .separator,
         ]
         ruleSetItems += workspace.rules.presetCatalog.entries.map { entry in
             let chosen = Set(overridden.filter { workspace.presetName(for: $0) == entry.id })
-            return Item(title: entry.preset.displayName,
-                        state: chosen.isEmpty ? .off : (chosen.count == ids.count ? .on : .mixed)) {
+            return .toggle(title: entry.preset.displayName,
+                           state: chosen.isEmpty ? .off : (chosen.count == ids.count ? .on : .mixed)) {
                 workspace.setRuleSet(editable, to: entry.id)
             }
         }
-        items.append(Item(title: "File Name Parsing Rules".ui, isEnabled: hasEditable, children: ruleSetItems))
-        items.append(.separator)
-        // どの本でも削除できる: 一覧から消え、DB の登録と下書きも消える(利用者の指示 2026-09-22。以前は「登録か下書きが
-        // ある本だけ」で、提案のままの本では淡色だった ―― 削除したいのに押せず、押せない理由も見えなかった)。
-        // 「このフォルダを対象外にする」は、一覧に並ぶのは本なのにフォルダを指す項目で分かりにくい、と外した(同日)。
-        // 対象外のフォルダは、ツールバーの対象外のフォルダのシートで足す。
-        items.append(Item(title: "Delete Metadata…".ui) {
-            tableAlert = .delete(ids)
-        })
-        items.append(.separator)
+        var items: [MenuNode] = []
+        if lockedIDs.count < ids.count { items.append(.item(title: "Lock".ui) { workspace.setLocked(ids, true) }) }
+        if !lockedIDs.isEmpty { items.append(.item(title: "Unlock".ui) { workspace.setLocked(lockedIDs, false) }) }
+        items += [
+            .separator,
+            .item(title: "Make Into One Series…".ui, isEnabled: hasEditable) { sheet = .series(editable) },
+            .item(title: "Number the Volumes…".ui, isEnabled: orderedEditable.count > 1) { sheet = .numbering(orderedEditable) },
+            .item(title: "Remove From Series".ui, isEnabled: hasEditable) { workspace.removeFromSeries(editable) },
+            .item(title: "Clear Volume Number".ui, isEnabled: hasEditable) { workspace.clearVolumes(editable) },
+            .item(title: "Revert Series to Proposal".ui, isEnabled: hasEditable) { workspace.revertSeries(editable) },
+            .separator,
+            .submenu(title: "Change a Field".ui, isEnabled: hasEditable, children: fields.map { field in
+                .item(title: field.labelKey.ui + "…") { sheet = .field(field, editable) }
+            }),
+            .separator,
+            // 読み直す。名前はツールバーのボタンと揃える(利用者の指示 2026-09-21)。
+            .item(title: "Regenerate Metadata".ui, isEnabled: hasEditable) { tableAlert = .regenerate(editable) },
+            .submenu(title: "File Name Parsing Rules".ui, isEnabled: hasEditable, children: ruleSetItems),
+            .separator,
+            // どの本でも削除できる: 一覧から消え、DB の登録と下書きも消える(利用者の指示 2026-09-22。以前は「登録か下書きが
+            // ある本だけ」で、提案のままの本では淡色だった ―― 削除したいのに押せず、押せない理由も見えなかった)。
+            // 「このフォルダを対象外にする」は、一覧に並ぶのは本なのにフォルダを指す項目で分かりにくい、と外した(同日)。
+            // 対象外のフォルダは、ツールバーの対象外のフォルダのシートで足す。
+            .item(title: "Delete Metadata…".ui) { tableAlert = .delete(ids) },
+            .separator,
+        ]
         // ほかの機能へ(2026-09-23、利用者の指示)。開く・ファイルブラウザで表示は 1 冊だけ、見つからない本では淡色。
         // 「コレクションに登録」は見つかる本だけを入れる。相手の機能が OFF なら出さない。
         let found = books.filter { !$0.isMissing }
         let single = books.count == 1 ? found.first : nil
-        items.append(Item(title: "Open".ui, isEnabled: single != nil) { if let single { openBook(single) } })
+        items.append(.item(title: "Open".ui, isEnabled: single != nil) { if let single { openBook(single) } })
         if preferences.fileBrowserFeatureEnabled {
-            items.append(Item(title: "Show in File Browser".ui, isEnabled: single != nil) {
+            items.append(.item(title: "Show in File Browser".ui, isEnabled: single != nil) {
                 if let single { showInFileBrowser(single) }
             })
         }
         if preferences.libraryFeatureEnabled {
             let libraries = CollectionMenuLibrary.libraries(from: directory.directory, locale: preferences.effectiveLocale)
-            items.append(Item(title: "Add to Collection".ui, isEnabled: !found.isEmpty,
-                              children: collectionItems(libraries) { addToCollection(found, collectionID: $0) }))
+            items.append(.submenu(title: "Add to Collection".ui, isEnabled: !found.isEmpty, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: preferences.effectiveLocale) {
+                addToCollection(found, collectionID: $0)
+            }))
         }
         items.append(.separator)
         // どこにある本かを辿れるように(2026-09-22、利用者の要望)。見つからない本は、残っているいちばん近いフォルダを開く。
-        items.append(Item(title: "Show in Finder".ui) { showInFinder(books) })
-        items.append(Item(title: "Copy File Name".ui) {
+        items.append(.item(title: "Show in Finder".ui) { showInFinder(books) })
+        items.append(.item(title: "Copy File Name".ui) {
             let names = ids.sorted().map { URL(fileURLWithPath: $0, isDirectory: false).lastPathComponent }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
@@ -1117,23 +1043,22 @@ extension MetadataBookTableView {
     /// 場所はメインの外で期限つきに解決し、見つからなければ開かずに知らせる(2026-10-04 の監査 O-12。ブックマーク・レイアウトの
     /// 編集ウインドウと同じ StoredBookLocator。以前は解決できないと素のパスで新しい窓を開き、窓の中でエラーにした)。
     fileprivate func openBook(_ book: MetadataBookRow) {
-        let model = model
+        let records = model.metadataStore.records
         let name = URL(fileURLWithPath: book.id, isDirectory: false).lastPathComponent
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
-            let outcome = await StoredBookLocator.resolve(await model.locatorMaterial(forBookID: book.id))
+            // 利用者が頼んだ「開く」なので `.userOpen`(繋がっていないボリュームへも繋ぎに行く)。
+            let material = await StoredBookLocator.material(forBookID: book.id, records: records)
+            let status = await StoredBookLocator.check([material], purpose: .userOpen)?.first
             guard !Task.isCancelled else { return }
-            switch outcome {
-            case .found(let url):
+            if let url = status?.usableURL {
                 BookWindowOpener.open(
                     BookOpenRequest(url), to: .newNormalWindow, from: nil,
                     launchCoordinator: launchCoordinator, openWindow: openWindow
                 )
-            case .notFound:
-                showToast(String(format: String(localized: "“%@” could not be found.", language: locale), name))
-            case .timedOut:
-                // 以前はビープだけで、待たせた理由が分からなかった(R2-4)。
-                showToast(RecentFilesStore.OpenFailure.timedOut.message(name: name, locale: locale))
+            } else if let failure = BookOpenFailure(status) {
+                // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「見つかりません」だった)。
+                toast.show(failure.toast(name: name, locale: locale))
             }
         }
     }
@@ -1154,36 +1079,19 @@ extension MetadataBookTableView {
         Task { @MainActor in
             let located = await model.locateBooks(ids)
             let urls = zip(ids, located).map { id, url in url ?? URL(filePath: id) }
-            adding.add(urls, to: collectionID) { [self] message in showToast(message) }
+            adding.add(urls, to: collectionID) { [toast] in toast.show($0) }
         }
     }
 
-    /// 「コレクションに登録」のサブメニュー(ライブラリが 1 つなら 1 段。CollectionMenuLibrary.addMenuNodes と同じ形)。
-    fileprivate func collectionItems(
-        _ libraries: [CollectionMenuLibrary], add: @escaping (UUID) -> Void
-    ) -> [MetadataBookTable.MenuItem] {
-        typealias Item = MetadataBookTable.MenuItem
-        func items(_ library: CollectionMenuLibrary) -> [Item] {
-            guard !library.collections.isEmpty else { return [Item(title: "No Collections".ui, isEnabled: false)] }
-            // フォルダと同期しているコレクションは淡色(手では足せない。ほかの「コレクションに登録」と同じ ――
-            // CollectionMenuLibrary.syncedCollectionIDs)。
-            return library.collections.map { collection in
-                Item(title: collection.name, isEnabled: !library.syncedCollectionIDs.contains(collection.id)) {
-                    add(collection.id)
-                }
-            }
-        }
-        if libraries.count == 1, let only = libraries.first { return items(only) }
-        return libraries.map { Item(title: $0.name, children: items($0)) }
-    }
-
-    /// 「Finder で表示」。実在する本は Finder で選び(`activateFileViewerSelecting` はこのアプリの読む権限を要らない)、
+    /// 「Finder で表示」。実在する本は Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らない)、
     /// 見つからない本(名前を変えた・消した・未接続のボリューム)は、残っているいちばん近いフォルダを開く。
     fileprivate func showInFinder(_ books: [MetadataBookRow]) {
         // パスから作るだけ(`URL(fileURLWithPath:)` は本ごとに lstat する。2026-10-06 の応答性の点検 R3-6)。
         let found = books.filter { !$0.isMissing }.map { URL(filePath: $0.id) }
         if !found.isEmpty {
-            NSWorkspace.shared.activateFileViewerSelecting(found)
+            // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
+            // 確かめにファイルへ触らない。スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
+            FinderReveal.reveal(found, isDirectory: found.count == 1 ? BookFileName.looksLikeFolderBook(found[0].path) : nil)
             return
         }
         // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
@@ -1221,28 +1129,16 @@ struct MetadataEditorSheetView: View {
     let applySeries: (String, Set<String>) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
     @State private var text = ""
     @State private var start = 1
     @State private var width = 2
 
     var body: some View {
-        let buttonWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Cancel", language: locale), String(localized: "Apply", language: locale)],
-            minWidth: 60, chrome: 0
-        )
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: title).font(.headline)
             content
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Button(role: .cancel) { dismiss() } label: { Text("Cancel").frame(width: buttonWidth) }
-                    .keyboardShortcut(.cancelAction)
-                // 確定のボタンは何をするかの動詞(2026-09-27、監査の 14。以前は「OK」)。
-                Button { apply(); dismiss() } label: { Text("Apply").frame(width: buttonWidth) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canApply)
-            }
+            // 確定のボタンは何をするかの動詞(2026-09-27、監査の 14。以前は「OK」)。
+            SheetButtons(confirm: "Apply", isDisabled: !canApply, onCancel: { dismiss() }, onConfirm: { apply(); dismiss() })
         }
         .padding(20)
         .frame(width: 420)
@@ -1263,12 +1159,12 @@ struct MetadataEditorSheetView: View {
         case .series(let ids):
             TextField("Series name", text: $text, prompt: Text(verbatim: workspace.suggestedSeriesName(for: ids) ?? ""))
                 .textFieldStyle(.roundedBorder)
-            Text("Leave it empty to use the suggested name.").font(.caption).foregroundStyle(.secondary)
+            Text("Leave it empty to use the suggested name.").secondaryNote()
         case .numbering:
             Stepper(value: $start, in: 0...9999) { Text(verbatim: "Start at %lld".ui(start)) }
             Stepper(value: $width, in: 0...4) { Text(verbatim: "Digits %lld".ui(width)) }
             Text("Numbers the books in the order the list shows them. Books with no series name are left alone.")
-                .font(.caption).foregroundStyle(.secondary)
+                .secondaryNote()
                 .fixedSize(horizontal: false, vertical: true)
         case .field(let field, _):
             if field.holdsSeveralInQooViewer {
@@ -1277,7 +1173,7 @@ struct MetadataEditorSheetView: View {
                     .font(.body)
                     .frame(height: 90)
                     .border(.separator)
-                Text("Write one value per line.").font(.caption).foregroundStyle(.secondary)
+                Text("Write one value per line.").secondaryNote()
             } else {
                 TextField("", text: $text)
                     .textFieldStyle(.roundedBorder)
@@ -1285,16 +1181,16 @@ struct MetadataEditorSheetView: View {
             switch field {
             case .series:
                 Text("Every book you picked is put in this series. Empty removes them from their series.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .secondaryNote()
             case .volume:
                 Text("Every book you picked gets this volume. Books with no series name are left alone. Empty clears the volume.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .secondaryNote()
                     .fixedSize(horizontal: false, vertical: true)
             default:
                 if field == .authors {
-                    Text("Separate several authors with 、").font(.caption).foregroundStyle(.secondary)
+                    Text("Separate several authors with 、").secondaryNote()
                 }
-                Text("Every book you picked gets this value. Empty clears the field.").font(.caption).foregroundStyle(.secondary)
+                Text("Every book you picked gets this value. Empty clears the field.").secondaryNote()
             }
         }
     }
@@ -1334,3 +1230,8 @@ struct MetadataEditorSheetView: View {
     }
 }
 
+/// 「メタデータを再生成しますか?」の本文(ツールバーと右クリックの両方)。
+@MainActor
+private func regenerationMessage(count: Int) -> String {
+    "%lld unlocked books are parsed and extracted again from their file names, and the values you edited are thrown away. Locked books are left alone. You can undo this with Undo.".ui(count)
+}

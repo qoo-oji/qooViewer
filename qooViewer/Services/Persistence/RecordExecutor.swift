@@ -49,24 +49,21 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
 
     /// 表の全部の行を読み、行の値と id を読んだ順で返す。読めなければ nil(窓口はこの回を空として答え、写しにしない)。
     /// 自前の id を持つ表(`IdentifiedRow`)は行の id を窓口の id にし、同じ id の行が 2 つあれば先のものを残す。
-    func load<R: StoredRow>(_ type: R.Type) -> [(id: RecordID, row: R)]? {
+    func load(_ type: any StoredRow.Type) -> [(id: RecordID, row: any StoredRow)]? {
         queue.sync {
-            let fetched: [R.Model]
-            do {
-                if faults.failsFetch(String(describing: R.self)) { throw InjectedFault() }
-                fetched = try context.fetch(FetchDescriptor<R.Model>())
-            } catch {
-                Self.logger.fault("fetch failed for \(String(describing: R.self), privacy: .public): \(error.localizedDescription, privacy: .public)")
-                return nil
-            }
             var map: [RecordID: any PersistentModel] = [:]
-            var rows: [(id: RecordID, row: R)] = []
-            for model in fetched {
-                let row = R(model: model)
-                let id = (row as? any IdentifiedRow).map { RecordID(value: $0.id) } ?? RecordID(value: UUID())
-                guard map[id] == nil else { continue }
-                map[id] = model
-                rows.append((id, row))
+            var rows: [(id: RecordID, row: any StoredRow)] = []
+            do {
+                if faults.failsFetch(String(describing: type)) { throw InjectedFault() }
+                try type.fetch(in: context) { model, row in
+                    let id = RecordID(value: row.ownID ?? UUID())
+                    guard map[id] == nil else { return }
+                    map[id] = model
+                    rows.append((id, row))
+                }
+            } catch {
+                Self.logger.fault("fetch failed for \(String(describing: type), privacy: .public): \(error.localizedDescription, privacy: .public)")
+                return nil
             }
             models[ObjectIdentifier(type)] = map
             return rows
@@ -99,49 +96,39 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
     // MARK: 送る口(メインは待たない)
 
     /// 行を足す。`rows` の id は窓口の写しが振ったもの。親を持つ表の行は、親ごとにまとめて親の子の並びへつなぐ。
-    func insert<R: StoredRow>(_ rows: [(id: RecordID, row: R)]) {
+    func insert(_ type: any StoredRow.Type, _ rows: [(id: RecordID, row: any StoredRow)]) {
         queue.async { [self] in
-            var map = models[ObjectIdentifier(R.self)] ?? [:]
-            var added: [(row: R, model: R.Model)] = []
-            for (id, row) in rows {
-                let model = row.makeModel()
-                row.write(to: model, changedFrom: nil)
+            let added = rows.map { id, row in
+                let model = row.makeWrittenModel()
                 context.insert(model)
-                if map[id] == nil { map[id] = model }
-                added.append((row, model))
+                if models[ObjectIdentifier(type)]?[id] == nil { models[ObjectIdentifier(type), default: [:]][id] = model }
+                return (row: row, model: model)
             }
-            models[ObjectIdentifier(R.self)] = map
-            if let childType = R.self as? any ChildRow.Type {
-                link(childType, added.map { ($0.row as any StoredRow, $0.model as any PersistentModel) })
-            }
+            link(type, added)
         }
     }
 
-    /// 行の `old` から変わった欄だけをモデルへ書く。親を持つ表で親の id が変わったら、つなぎ替える。消えた行には何もしない。
-    func update<R: StoredRow>(_ type: R.Type, id: RecordID, old: R, new: R) {
+    /// 行の `old` から変わった欄だけをモデルへ書く。親を持つ表で親の id が変わったら、前の親から外して新しい親へつなぐ。消えた行には
+    /// 何もしない。
+    func update(_ type: any StoredRow.Type, id: RecordID, old: any StoredRow, new: any StoredRow) {
         queue.async { [self] in
-            guard let model = models[ObjectIdentifier(type)]?[id] as? R.Model else { return }
-            new.write(to: model, changedFrom: old)
-            if let childType = type as? any ChildRow.Type {
-                relink(childType, old: old, new: new, model: model)
-            }
+            guard let model = models[ObjectIdentifier(type)]?[id] else { return }
+            new.write(toErased: model, changedFrom: old)
+            guard old.parentKey != new.parentKey else { return }
+            unlink(type, [(old, model)])
+            link(type, [(new, model)])
         }
     }
 
     /// 行を消す。`rows` は消す行の今の値(親を持つ表なら、親ごとにまとめて親から外してから消す)。`unlinks` が false なら外さない
     /// (付け替えで移った先の行を譲らせるとき ―― 以前の `rekeyBooks` と同じ)。
-    func delete<R: StoredRow>(_ type: R.Type, rows: [(id: RecordID, row: R)], unlinks: Bool = true) {
+    func delete(_ type: any StoredRow.Type, rows: [(id: RecordID, row: any StoredRow)], unlinks: Bool = true) {
         queue.async { [self] in
-            var map = models[ObjectIdentifier(type)] ?? [:]
-            let removing = rows.compactMap { id, row in map[id].map { (id, row, $0) } }
-            if unlinks, let childType = type as? any ChildRow.Type {
-                unlink(childType, removing.map { ($0.1 as any StoredRow, $0.2) })
+            let removing = rows.compactMap { id, row in
+                models[ObjectIdentifier(type)]?.removeValue(forKey: id).map { (row: row, model: $0) }
             }
-            for (id, _, model) in removing {
-                context.delete(model)
-                map[id] = nil
-            }
-            models[ObjectIdentifier(type)] = map
+            if unlinks { unlink(type, removing) }
+            for (_, model) in removing { context.delete(model) }
         }
     }
 
@@ -187,38 +174,30 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
         var errorDescription: String? { "injected by RecordFaults" }
     }
 
-    /// 足した子の行を、親ごとにまとめて親の子の並びへつなぐ(1 行ずつ足すと逆向きの配列を毎回書き直す ―― CLAUDE.md)。
-    private func link<C: ChildRow>(_ type: C.Type, _ added: [(any StoredRow, any PersistentModel)]) {
-        var groups: [UUID: [C.Model]] = [:]
-        for (row, model) in added {
-            guard let row = row as? C, let parent = row.parentID, let model = model as? C.Model else { continue }
-            groups[parent, default: []].append(model)
-        }
-        let parents = models[ObjectIdentifier(C.Parent.self)] ?? [:]
-        for (parent, children) in groups {
-            guard let parentModel = parents[RecordID(value: parent)] as? C.Parent.Model else { continue }
-            parentModel[keyPath: C.children].append(contentsOf: children)
-        }
+    /// 足した子の行を、親ごとにまとめて親の子の並びへつなぐ(1 行ずつ足すと逆向きの配列を毎回書き直す ―― CLAUDE.md)。親を持たない表では
+    /// 何もしない(`unlink` も)。
+    private func link(_ type: any StoredRow.Type, _ added: [(row: any StoredRow, model: any PersistentModel)]) {
+        forEachParent(type, added) { type, models, parent in type.attach(models, to: parent) }
     }
 
     /// 消す子の行を、親ごとにまとめて親の子の並びから外す。
-    private func unlink<C: ChildRow>(_ type: C.Type, _ removing: [(any StoredRow, any PersistentModel)]) {
-        var groups: [UUID: Set<ObjectIdentifier>] = [:]
-        for (row, model) in removing {
-            guard let row = row as? C, let parent = row.parentID else { continue }
-            groups[parent, default: []].insert(ObjectIdentifier(model))
-        }
-        let parents = models[ObjectIdentifier(C.Parent.self)] ?? [:]
-        for (parent, children) in groups {
-            guard let parentModel = parents[RecordID(value: parent)] as? C.Parent.Model else { continue }
-            parentModel[keyPath: C.children].removeAll { children.contains(ObjectIdentifier($0)) }
+    private func unlink(_ type: any StoredRow.Type, _ removing: [(row: any StoredRow, model: any PersistentModel)]) {
+        forEachParent(type, removing) { type, models, parent in
+            type.detach(Set(models.map { ObjectIdentifier($0) }), from: parent)
         }
     }
 
-    /// 親の id が変わった子の行を、前の親から外して新しい親へつなぐ。
-    private func relink<C: ChildRow>(_ type: C.Type, old: any StoredRow, new: any StoredRow, model: any PersistentModel) {
-        guard let old = old as? C, let new = new as? C, old.parentID != new.parentID else { return }
-        unlink(type, [(old, model)])
-        link(type, [(new, model)])
+    private func forEachParent(
+        _ type: any StoredRow.Type, _ rows: [(row: any StoredRow, model: any PersistentModel)],
+        _ body: (any ChildRow.Type, [any PersistentModel], _ parent: any PersistentModel) -> Void
+    ) {
+        guard let type = type as? any ChildRow.Type, let parents = models[ObjectIdentifier(type.parentRowType)] else { return }
+        var groups: [UUID: [any PersistentModel]] = [:]
+        for (row, model) in rows {
+            if let parent = row.parentKey { groups[parent, default: []].append(model) }
+        }
+        for (parent, children) in groups {
+            if let parent = parents[RecordID(value: parent)] { body(type, children, parent) }
+        }
     }
 }

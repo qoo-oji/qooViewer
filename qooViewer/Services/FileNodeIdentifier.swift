@@ -108,3 +108,24 @@ struct FileNodeIdentifier: Hashable, Codable {
     }
 }
 
+/// 識別子を 3 つの列に分けて持つもの(保存データの行・旧列を持つモデル・書き出した JSON の項目)。
+nonisolated protocol HoldsFileNode {
+    var inodeNumber: Int64? { get set }
+    var volumeDeviceNumber: Int64? { get set }
+    var volumeUUID: String? { get set }
+}
+
+nonisolated extension HoldsFileNode {
+    /// inode とデバイス番号が揃っているときだけ識別子として返す。
+    var fileNodeIdentifier: FileNodeIdentifier? {
+        get {
+            guard let inodeNumber, let volumeDeviceNumber else { return nil }
+            return FileNodeIdentifier(inodeNumber: inodeNumber, volumeDeviceNumber: volumeDeviceNumber, volumeUUID: volumeUUID)
+        }
+        set {
+            inodeNumber = newValue?.inodeNumber
+            volumeDeviceNumber = newValue?.volumeDeviceNumber
+            volumeUUID = newValue?.volumeUUID
+        }
+    }
+}

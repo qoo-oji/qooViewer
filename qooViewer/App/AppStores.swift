@@ -115,8 +115,7 @@ final class AppStores: ObservableObject {
     private var outsideMoveAttempted: Set<String> = []
     /// フォルダの設定の、アプリの外での移動に付いていくための控え(FolderSettingBookmarks)。テストの中では持たない。
     private var folderSettingBookmarks: FolderSettingBookmarks?
-    private var folderSettingObservers: [NSObjectProtocol] = []
-    private var folderSettingVolumeObservation: AnyCancellable?
+    private var folderSettingObservers: [AnyCancellable] = []
     /// テキストの欄を編集しているか(編集メニューの「取り消す」「やり直す」の淡色。TextEditingMenuState の型コメント)。
     let textEditingMenuState = TextEditingMenuState()
     /// 自動アップデート(Sparkle。2026-10-10、AppUpdater の型コメント)。アプリのメニューの「アップデートを確認…」が
@@ -329,7 +328,7 @@ final class AppStores: ObservableObject {
             // 見つけた所はどれも同じ 1 本の知らせ(FoundMoves)へ渡す。
             collectionStore.foundMoves = foundMoves
             fileSystemChangeSubscription = changeCenter.changes.sink { [weak self] change in
-                MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
+                self?.handleFileSystemChange(change)
             }
         }
         // 規則の設定ファイルを読み終えてから行う起動の仕事(規則・下書き・corpus.json はメインの外で読む ―― 2026-12-17 までは
@@ -404,19 +403,13 @@ final class AppStores: ObservableObject {
                 grantedFolders?.isPathCovered(URL(filePath: path, directoryHint: .isDirectory)) ?? false
             }
             let center = NotificationCenter.default
-            folderSettingObservers.append(center.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() } })
-            folderSettingVolumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() }
-            }
-            folderSettingObservers.append(center.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let bookmarks = self.folderSettingBookmarks else { return }
-                    Task { await bookmarks.sync() }
-                }
+            folderSettingObservers.append(center.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+                self?.scheduleFolderSettingFollow()
+            })
+            folderSettingObservers.append(FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in self?.scheduleFolderSettingFollow() })
+            folderSettingObservers.append(center.onMain(NSApplication.didResignActiveNotification) { [weak self] _ in
+                guard let self, let bookmarks = self.folderSettingBookmarks else { return }
+                Task { await bookmarks.sync() }
             })
         }
         // 起動時の掃除(CollectionCoverExtractorのinitの移行の**後**であること。sweepLibraryOrphansIfNeeded のコメント)。
@@ -426,7 +419,7 @@ final class AppStores: ObservableObject {
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] isEnabled in
-                MainActor.assumeIsolated { self?.applyFileBrowserFeature(isEnabled) }
+                self?.applyFileBrowserFeature(isEnabled)
             }
         // 「スマートライブラリを有効にする」(2026-09-22)。OFF で止まるものと止まらないものは SmartLibraryCatalog の型コメント
         // 「OFF にしたとき」。画面・「ホーム」メニューの項目・メタデータの編集ウインドウの対象フォルダは、それぞれが設定を読む。
@@ -434,19 +427,17 @@ final class AppStores: ObservableObject {
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] isEnabled in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.smartLibraryCatalog.setFeatureEnabled(isEnabled)
-                    // `$` の購読は値が書き換わる前に届くので、切り替わった側の値は引数で渡す(AppStores の他の購読と同じ)。
-                    self.releaseThumbnailMemoryIfUnused(fileBrowserEnabled: self.preferences.fileBrowserFeatureEnabled,
-                                                        smartLibraryEnabled: isEnabled)
-                }
+                guard let self else { return }
+                self.smartLibraryCatalog.setFeatureEnabled(isEnabled)
+                // `$` の購読は値が書き換わる前に届くので、切り替わった側の値は引数で渡す(AppStores の他の購読と同じ)。
+                self.releaseThumbnailMemoryIfUnused(fileBrowserEnabled: self.preferences.fileBrowserFeatureEnabled,
+                                                    smartLibraryEnabled: isEnabled)
             }
         libraryFeatureSubscription = preferences.$libraryFeatureEnabled
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] isEnabled in
-                MainActor.assumeIsolated { self?.applyLibraryFeature(isEnabled) }
+                self?.applyLibraryFeature(isEnabled)
             }
     }
 
@@ -465,7 +456,7 @@ final class AppStores: ObservableObject {
     /// ■ 止めないもの(保存データを正しく保つための仕事)
     /// - アプリ自身が移した・名前を変えた本の付け替え(`BookRecordRelocator`)。別のボリュームへ移した本は、ここで付け替えないと
     ///   ONへ戻したときに「見つからない本」になる(同じボリュームの中ならブックマークが追うが、ボリュームをまたぐと追えない)
-    /// - 本を開いたときの、Finder で移した・名前を変えた本への追従と識別子の補完(AppState.open の `reconcileBookIDIfMoved` /
+    /// - 本を開いたときの、Finder で移した・名前を変えた本への追従と識別子の補完(BookOpening.open の `reconcileBookIDIfMoved` /
     ///   `ItemRecords.backfill`)。ブックマーク・レイアウト・メタデータと**4つ揃えて**付け替える ―― コレクションの行だけ
     ///   古いパスに残すと、その行から`bookID`で引く表紙の指定とメタデータが外れる(いったんは止めていた。2026-09-21 の監査の D2)
     /// - 保存データの書き出し・読み込み・削除(コレクションも対象のまま)
@@ -696,17 +687,15 @@ final class AppStores: ObservableObject {
         collectionStore.$revision
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
             .sink { [weak self] _ in
-                MainActor.assumeIsolated {
-                    // `revision` は表紙を 1 枚抽出するたびにも進む。本の顔ぶれが変わっていなければ写し直さない(全冊の Set と
-                    // シークレットフォルダの照合・並べ替え。2026-10-05 の効率の監査 C13)。
-                    guard let self, self.collectionStore.itemMembershipRevision != self.lastRecordedCollectionRevision else { return }
-                    self.recordCollectionBooks()
-                }
+                // `revision` は表紙を 1 枚抽出するたびにも進む。本の顔ぶれが変わっていなければ写し直さない(全冊の Set と
+                // シークレットフォルダの照合・並べ替え。2026-10-05 の効率の監査 C13)。
+                guard let self, self.collectionStore.itemMembershipRevision != self.lastRecordedCollectionRevision else { return }
+                self.recordCollectionBooks()
             }
             .store(in: &metadataCorpusSubscriptions)
         smartLibraryStore.$folders
             .sink { [weak self] folders in
-                MainActor.assumeIsolated { self?.metadataCorpusStore.keepSmartLibraryRoots(folders.map(\.path)) }
+                self?.metadataCorpusStore.keepSmartLibraryRoots(folders.map(\.path))
             }
             .store(in: &metadataCorpusSubscriptions)
         // シークレットフォルダの本は記録に残さない(corpus.json は本のパスを持つ。SecretFolderStore の型コメント)。
@@ -717,11 +706,9 @@ final class AppStores: ObservableObject {
         secretFolderStore.$folders
             .dropFirst()
             .sink { [weak self] folders in
-                MainActor.assumeIsolated {
-                    let secret = SecretFolderStore.Matcher(folders)
-                    self?.metadataCorpusStore.removeBooks(where: { secret.contains(path: $0) })
-                    self?.recordCollectionBooks(excluding: secret)
-                }
+                let secret = SecretFolderStore.Matcher(folders)
+                self?.metadataCorpusStore.removeBooks(where: { secret.contains(path: $0) })
+                self?.recordCollectionBooks(excluding: secret)
             }
             .store(in: &metadataCorpusSubscriptions)
         let secretFolders = secretFolderStore.matcher
@@ -805,11 +792,7 @@ final class AppStores: ObservableObject {
         metadataCorpusSubscriptions = []
         folderSettingFollowTask?.cancel()
         folderSettingFollowTask = nil
-        for observer in folderSettingObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         folderSettingObservers = []
-        folderSettingVolumeObservation = nil
         collectionStore.foundMoves = nil
         metadataGenerator.stop()
         autoRenameService.stop()
@@ -817,7 +800,6 @@ final class AppStores: ObservableObject {
         collectionAutoFolderScanner.releaseResources()
         collectionCoverExtractor.releaseResources()
         collectionStore.releaseResources()
-        bookmarkStore.releaseResources()
     }
 
     /// 最後に受けたファイルの変化の後始末(付け替えの完了 → 実体の確かめ直しの予約)。**テストのための口**で、テストは知らせを
@@ -880,9 +862,7 @@ final class MenuBarMenuRefresher: ObservableObject {
                 .sink { [weak self] _ in
                     // 全ストアが@MainActorなので発火は常にメインスレッド
                     // (違反していればここで即座に落ちて気付ける)。
-                    MainActor.assumeIsolated {
-                        self?.scheduleBump()
-                    }
+                    self?.scheduleBump()
                 }
                 .store(in: &subscriptions)
         }
@@ -895,13 +875,23 @@ final class MenuBarMenuRefresher: ObservableObject {
         // これでbodyの再評価は必ず変更後の値を読み、かつ同じターン内の複数ストアの発火が
         // 1回の再評価にまとまる。
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isBumpScheduled = false
-                MenuBarMenuGate.shared.run("MenuBarMenuRefresher.revision") { [weak self] in
-                    self?.revision &+= 1
-                }
+            guard let self else { return }
+            self.isBumpScheduled = false
+            MenuBarMenuGate.shared.run("MenuBarMenuRefresher.revision") { [weak self] in
+                self?.revision &+= 1
             }
         }
+    }
+}
+
+extension AppStores {
+    /// 保存データの書き出し・読み込みが触る持ち主。
+    var savedData: LibraryImportExportService.Stores {
+        LibraryImportExportService.Stores(
+            bookmarks: bookmarkStore, layouts: layoutStore, metadata: metadataStore, metadataRules: metadataRulesStore,
+            collections: collectionStore, records: records, smartLibrary: smartLibraryStore,
+            favoriteLocations: favoriteLocations, autoRename: autoRenameStore,
+            preferences: preferences, keyBindings: keyBindingStore, secretFolders: secretFolderStore
+        )
     }
 }

@@ -37,16 +37,16 @@ struct ImageExporterTests {
 
     @Test("フォルダ・書庫のページは元の拡張子を小文字で使う")
     func theExtensionFollowsTheOriginalFile() {
-        #expect(ImageExporter.fileExtension(for: filePage("/books/vol1/001.PNG")) == "png")
-        #expect(ImageExporter.fileExtension(for: filePage("/books/vol1/001.jpeg")) == "jpeg")
-        #expect(ImageExporter.fileExtension(for: archivePage("ch01/002.WebP")) == "webp")
+        #expect(PageFileName.fileExtension(for: filePage("/books/vol1/001.PNG")) == "png")
+        #expect(PageFileName.fileExtension(for: filePage("/books/vol1/001.jpeg")) == "jpeg")
+        #expect(PageFileName.fileExtension(for: archivePage("ch01/002.WebP")) == "webp")
     }
 
     @Test("拡張子が無ければ jpg、PDF のページも jpg(元の形式が無いため)")
     func theFallbackExtensionIsJpeg() {
-        #expect(ImageExporter.fileExtension(for: filePage("/books/vol1/001")) == "jpg")
-        #expect(ImageExporter.fileExtension(for: archivePage("ch01/002")) == "jpg")
-        #expect(ImageExporter.fileExtension(for: pdfPage(0)) == "jpg")
+        #expect(PageFileName.fileExtension(for: filePage("/books/vol1/001")) == "jpg")
+        #expect(PageFileName.fileExtension(for: archivePage("ch01/002")) == "jpg")
+        #expect(PageFileName.fileExtension(for: pdfPage(0)) == "jpg")
     }
 
     @Test("結合後の形式は「読み順で先のページ」に合わせる")
@@ -210,10 +210,10 @@ struct ImageExporterTests {
     }
 
     @Test("結合したデータは指定した形式で読み戻せる", arguments: ["png", "jpg"])
-    func theCombinedDataIsEncodedInTheRequestedFormat(ext: String) throws {
+    func theCombinedDataIsEncodedInTheRequestedFormat(ext: String) async throws {
         let left = solid(width: 20, height: 30, rgb: (255, 0, 0))
         let right = solid(width: 20, height: 30, rgb: (0, 0, 255))
-        let data = try ImageExporter.combine(leftImage: left, rightImage: right, outputExtension: ext)
+        let data = try await ImageExporter.combine(leftImage: left, rightImage: right, outputExtension: ext)
 
         let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
         let type = try #require(CGImageSourceGetType(source) as String?)
@@ -225,7 +225,7 @@ struct ImageExporterTests {
 
     @Test("ページとして開けるどの形式の本でも、見開きを結合して書き出せる",
           arguments: ["jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "tif", "tiff", "avif"])
-    func everySupportedPageFormatCanBeExportedAsASpread(sourceExtension: String) throws {
+    func everySupportedPageFormatCanBeExportedAsASpread(sourceExtension: String) async throws {
         // 画面の経路(ViewerView.exportImage の .mergedSpread)と同じ順序 ―― 先に拡張子を
         // 決め、その拡張子で名前・保存パネルの形式・エンコードのすべてを揃える。
         let leading = filePage("/books/vol1/001.\(sourceExtension)")
@@ -235,7 +235,7 @@ struct ImageExporterTests {
         #expect(name.hasSuffix(".\(ext)"))
 
         let image = solid(width: 10, height: 10, rgb: (128, 128, 128))
-        let data = try ImageExporter.combine(leftImage: image, rightImage: image, outputExtension: ext)
+        let data = try await ImageExporter.combine(leftImage: image, rightImage: image, outputExtension: ext)
         #expect(!data.isEmpty)
 
         // 書き出したバイト列が、名前どおりの形式として読み戻せる。
@@ -244,7 +244,7 @@ struct ImageExporterTests {
     }
 
     @Test("webp の本の見開きは PNG として書き出される(利用者から見た結末)")
-    func aWebPSpreadIsExportedAsPNG() throws {
+    func aWebPSpreadIsExportedAsPNG() async throws {
         let leading = filePage("/books/vol1/001.webp")
         let trailing = filePage("/books/vol1/002.webp")
         let ext = ImageExporter.mergedFileExtension(leadingPage: leading, trailingPage: trailing)
@@ -253,7 +253,7 @@ struct ImageExporterTests {
 
         let left = solid(width: 20, height: 30, rgb: (255, 0, 0))
         let right = solid(width: 20, height: 30, rgb: (0, 0, 255))
-        let data = try ImageExporter.combine(leftImage: left, rightImage: right, outputExtension: ext)
+        let data = try await ImageExporter.combine(leftImage: left, rightImage: right, outputExtension: ext)
         let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
         #expect(CGImageSourceGetType(source) as String? == UTType.png.identifier)
         // 可逆なので、結合した画素がそのまま残る。
@@ -264,12 +264,12 @@ struct ImageExporterTests {
     }
 
     @Test("結合は黙って形式を倒さない(名前と中身が食い違わないよう、決定は入口の 1 箇所)")
-    func combineItselfStaysStrict() {
+    func combineItselfStaysStrict() async {
         // `mergedFileExtension` を通さずに書けない形式を渡したら、PNG を書くのではなく失敗させる
         // ―― ここで倒すと、保存パネルに出した `.webp` という名前のファイルに PNG が入る。
         let image = solid(width: 10, height: 10, rgb: (128, 128, 128))
-        #expect(throws: ImageExporter.ExportError.self) {
-            try ImageExporter.combine(leftImage: image, rightImage: image, outputExtension: "webp")
+        await #expect(throws: ImageExporter.ExportError.self) {
+            try await ImageExporter.combine(leftImage: image, rightImage: image, outputExtension: "webp")
         }
     }
 
@@ -280,7 +280,7 @@ struct ImageExporterTests {
         let temporary = try TemporaryDirectory("image-export")
         let source = PageImageFactory.data(number: 7, wide: false, fileExtension: "png")
         let url = temporary.file("out.png")
-        try await ImageExporter.writeSinglePage(data: source, to: url, placingWith: FileItems())
+        try await ImageExporter.write(source, to: url, placingWith: FileItems())
         #expect(try Data(contentsOf: url) == source)
         // 書き上げた一時の項目は残らない(窓口の一時の場所で書いてから置く ―― 表 2 の 14)。
         #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.url.path) == ["out.png"])
@@ -292,10 +292,10 @@ struct ImageExporterTests {
         // 存在しない中間フォルダ ―― 置けない。
         let url = temporary.file("no-such-directory/out.png")
         await #expect(throws: ImageExporter.ExportError.self) {
-            try await ImageExporter.writeSinglePage(data: Data([1, 2, 3]), to: url, placingWith: FileItems())
+            try await ImageExporter.write(Data([1, 2, 3]), to: url, placingWith: FileItems())
         }
         await #expect(throws: ImageExporter.ExportError.self) {
-            try await ImageExporter.writeCombinedImage(data: Data([1, 2, 3]), to: url, placingWith: FileItems())
+            try await ImageExporter.write(Data([1, 2, 3]), to: url, placingWith: FileItems())
         }
     }
 }

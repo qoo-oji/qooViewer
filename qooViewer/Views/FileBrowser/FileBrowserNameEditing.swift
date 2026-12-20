@@ -45,6 +45,29 @@ enum FileBrowserNameEditing {
     }
 }
 
+/// 名前の編集を始める前の、ディスクにまだあるかの確かめ(リストとアイコン表示が 1 つずつ持つ。2026-12-18 の E8 ―― 2 つの表示が同じ
+/// 確かめ方をそれぞれ書いていた)。確かめはメインの外で(`FileBrowserNameEditing.itemExists`)、答えの後に呼び出し側の判定を
+/// もう一度通してから始める(答えの前に一覧が変わった・ほかの操作が入ったら始めない)。
+@MainActor
+final class FileBrowserNameEditCheck {
+    /// 答えを待っている確かめ(テストが待つ)。
+    private(set) var task: Task<Void, Never>?
+    /// 項目がディスクにまだあるか(テストで差し替える)。
+    var itemExists: @Sendable (URL) async -> Bool = FileBrowserNameEditing.itemExists(at:)
+
+    /// - Parameters:
+    ///   - recheck: 答えの後に、その項目の今の位置を判定し直す(始めてはいけなければ nil)。
+    ///   - start: 位置を受けて編集を始める。
+    func begin(_ entry: FileBrowserEntry, recheck: @escaping @MainActor (String) -> Int?, start: @escaping @MainActor (Int) -> Void) {
+        let id = entry.id
+        let itemExists = itemExists
+        task = Task {
+            guard await itemExists(entry.url), let index = recheck(id) else { return }
+            start(index)
+        }
+    }
+}
+
 /// 選ばれている 1 件の名前をもう一度クリックしてから、ダブルクリックの間隔だけ待って名前の編集を始める予約(Finder と同じ)。
 /// リストとアイコン表示が 1 つずつ持つ。
 ///
@@ -54,8 +77,9 @@ enum FileBrowserNameEditing {
 @MainActor
 final class FileBrowserNameClickRename {
     private var pending: Task<Void, Never>?
-    /// deinitから外すためにnonisolated(unsafe)(HomeWheelScroll の WheelMonitor と同じ)。触るのはメインスレッドだけ。
-    nonisolated(unsafe) private var monitor: Any?
+    /// 押し下げ・キーで予約を取りやめる見張り。待っている間に持ち主が手放されると、Task の `guard let self` が `stop()` より先に抜け、
+    /// モニタだけがアプリに残った(2026-10-25 のリークの点検)ので、持ち主と一緒に外れる EventMonitor に持たせる。
+    private let monitor = EventMonitor()
     /// 待つ(ダブルクリックの間隔。テストはすぐ戻る待ちに差し替える)。
     var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) }
 
@@ -65,9 +89,7 @@ final class FileBrowserNameClickRename {
     @discardableResult
     func schedule(_ begin: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         cancel()
-        monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
-        ) { [weak self] event in
+        monitor.install(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
             self?.cancel()
             return event
         }
@@ -91,15 +113,6 @@ final class FileBrowserNameClickRename {
 
     private func stop() {
         pending = nil
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            self.monitor = nil
-        }
-    }
-
-    /// 待っている間に持ち主が手放されると、Task の `guard let self` が `stop()` より先に抜け、モニタだけがアプリに残った
-    /// (2026-10-25 のリークの点検。ふだんはリスト・アイコン表示の dismantleNSView が `cancel()` を呼ぶので、その保険)。
-    deinit {
-        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor.remove()
     }
 }

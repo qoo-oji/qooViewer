@@ -11,8 +11,6 @@ enum BackgroundColorOption: String, CaseIterable, Identifiable, Codable, Hashabl
     case sepia
     case custom
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .black: return "Black"

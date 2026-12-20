@@ -20,8 +20,6 @@ import SwiftUI
 struct RecentBooksPopover: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var recentFiles: RecentFilesStore
-    /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
-    @Environment(\.dataUndoStack) private var dataUndo
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
@@ -86,20 +84,7 @@ struct RecentBooksPopover: View {
     }
 
     private func row(for entry: RecentFilesStore.Entry) -> some View {
-        HStack(spacing: 8) {
-            Image(
-                systemName: entry.isDirectory
-                    ? "folder"
-                    : sidePanelFileIconName(fileName: entry.displayURL.lastPathComponent)
-            )
-            .frame(width: 16)
-            .foregroundStyle(.secondary)
-            Text(entry.displayName)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-            FormatBadgeView(bookID: entry.path)
-        }
+        HistoryEntryLabel(entry: entry, showsFormatBadge: true)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .contentShape(Rectangle())
@@ -110,28 +95,22 @@ struct RecentBooksPopover: View {
             open(entry)
         }
         .contextMenu {
-            BookOpenContextMenuItems(
+            HistoryEntryMenuItems(
+                entry: entry,
                 onOpen: { open(entry) },
                 onOpenIn: { destination in
                     dismiss()
                     let (appState, launchCoordinator, openWindow) = (appState, launchCoordinator, openWindow)
-                    // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない(開く意図を進めない。AppState.OpenIntent)。
+                    // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない(開く意図を進めない。BookOpening.Intent)。
                     recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
                         BookWindowOpener.open(
                             BookOpenRequest(url), to: destination, from: appState,
                             launchCoordinator: launchCoordinator, openWindow: openWindow
                         )
                     }
-                }
+                },
+                beforeLeaving: { dismiss() }
             )
-            Divider()
-            Button("Show in Finder") {
-                FinderReveal.reveal(entry.displayURL, isDirectory: entry.isDirectory)
-            }
-            Divider()
-            Button("Remove from History", role: .destructive) {
-                DataUndoStack.removeHistory([entry], in: recentFiles, recordingOn: dataUndo)
-            }
         }
     }
 
@@ -142,9 +121,9 @@ struct RecentBooksPopover: View {
         dismiss()
         let appState = appState
         // この窓で開く(本を出していない窓)。解決を待つ間にこの窓で別の本が頼まれたら開かない(後から頼んだ方が勝つ。
-        // AppState.OpenIntent、2026-10-04 のレビューの R6-1)。
+        // BookOpening.Intent、2026-10-04 のレビューの R6-1)。
         recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: true) { url, intent in
-            appState.open(url: url, intent: intent)
+            appState.opening.open(url: url, intent: intent)
         }
     }
 }

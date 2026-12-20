@@ -2,12 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// EPUB / PDF / CBZ の各出力ウインドウが共有する部品。
-///
-/// 元々はEpubExportWindow内のprivateな型としてだけ存在し、PDF出力ウインドウを足す際に
-/// 「PDF」を頭に付けた同じ実装がもう1組コピーされていた。CBZ出力ウインドウで3組目に
-/// なるため、形式に依存しないものをここへ集約した(ViewModel側をBookExportViewModelへ
-/// 集約したのと同じ理由)。
+/// 書き出しウインドウ(ExportWindowContent)と1冊だけ書き出すシート(OpenBookExportSheet)が共有する部品。
 
 /// 出力ウインドウの各列(ファイル名・タイトル・著者名)の幅を、ウインドウを開いた時点の
 /// 一覧の内容に応じて自動調整するための計算ロジック(ユーザー要望: 各列に表示する文字列の
@@ -16,6 +11,15 @@ import UniformTypeIdentifiers
 enum ExportColumnWidthEstimator {
     /// テキスト自体の幅以外に、列の左右パディングなどでおおよそ必要になる余白。
     private static let baseChrome: CGFloat = 20
+
+    /// 保存データの削除ウインドウ(本ごと・履歴)のパス列。下限と自動調整の上限、形式バッジ(・アイコン)ぶんの余白は 2 つで同じ
+    /// (2026-12-18 に写しをまとめた。B25)。
+    static let pathColumnMin: CGFloat = 220
+    static let pathColumnMax: CGFloat = 620
+
+    static func pathColumnWidth(for paths: [String]) -> CGFloat {
+        idealWidth(for: paths, minWidth: pathColumnMin, maxWidth: pathColumnMax, extraChrome: 44)
+    }
 
     /// - Parameters:
     ///   - texts: この列に実際に表示されるテキストの一覧。
@@ -68,23 +72,20 @@ struct ExportProgressSheet: View {
             )
             .frame(width: 320)
             Text(viewModel.currentBookDisplayName ?? "")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(viewModel.currentBookDisplayName ?? "")
                 .frame(width: 320)
             Text(
-                String(format: String(localized: "%d of %d", language: locale), viewModel.completedCount, viewModel.totalCount)
+                locale.text("%d of %d", viewModel.completedCount, viewModel.totalCount)
             )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryNote()
             // 押したら見た目でも分かるようにする(2026-10-04 の監査 TW-4。以前は押しても何も変わらず、いま書いている本は
             // 最後まで書かれていた)。止まるのはいま書いているページの次。
             if viewModel.wasCancelled {
                 Text("Cancelling…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
             Button("Cancel") {
                 viewModel.cancel()
@@ -103,23 +104,22 @@ struct ExportProgressSheet: View {
 
     private func askOverwrite(_ displayName: String) async {
         let fileName = displayName + "." + fileExtension
-        let skip = String(localized: "Skip", language: locale)
-        let stop = String(localized: "Stop", language: locale)
-        let replace = String(localized: "Replace", language: locale)
+        let skip = locale.text("Skip")
+        let stop = locale.text("Stop")
+        let replace = locale.text("Replace")
         let hasMore = viewModel.totalCount - viewModel.completedCount > 1
         let icon = UTType(filenameExtension: fileExtension).map { NSWorkspace.shared.icon(for: $0) } ?? NSWorkspace.shared.icon(for: .data)
         // 持ち主は書き出しのシートを出しているウインドウ(シートそのものではない ―― シートは書き終えると閉じる)。
         let owner = NSApp.keyWindow.map { $0.sheetParent ?? $0 }
         let answer = await FileOperationPromptCenter.shared.ask(FileOperationPrompt(
             icon: icon,
-            message: String(
-                format: String(localized: "An item named “%@” already exists in this location. Do you want to replace it with the one you’re exporting?", language: locale),
-                fileName
+            message: locale.text(
+                "An item named “%@” already exists in this location. Do you want to replace it with the one you’re exporting?", fileName
             ),
             buttons: [skip, stop, replace],
-            checkboxTitle: hasMore ? String(localized: "Apply to All", language: locale) : nil,
+            checkboxTitle: hasMore ? locale.text("Apply to All") : nil,
             answerWhenOwnerCloses: 1,
-            windowTitle: String(localized: "Export", language: locale)
+            windowTitle: locale.text("Export")
         ), owner: owner)
         guard viewModel.pendingOverwriteBookDisplayName == displayName else { return }
         switch answer.button {
@@ -142,10 +142,7 @@ struct ExportResultSheet: View {
             Text(viewModel.wasCancelled ? LocalizedStringKey("Export Cancelled") : LocalizedStringKey("Export Complete"))
                 .font(.headline)
             Text(
-                String(
-                    format: String(localized: "%d of %d book(s) exported successfully.", language: locale),
-                    viewModel.successCount, viewModel.totalCount
-                )
+                locale.text("%d of %d book(s) exported successfully.", viewModel.successCount, viewModel.totalCount)
             )
             if !viewModel.failures.isEmpty {
                 Text("Failed:")
@@ -156,8 +153,7 @@ struct ExportResultSheet: View {
                         Text(failure.displayName)
                             .font(.callout)
                         Text(failure.message)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .secondaryNote()
                     }
                 }
                 .frame(minHeight: 120)
@@ -184,40 +180,27 @@ struct ExportResultSheet: View {
 /// 出す必要が生まれたため、ここへ集約した(3か所で内容を揃える、というこのリポジトリの
 /// 既定の作法。`PageContextMenuItems`のコメント参照)。
 ///
-/// 受け取るのは基底クラスの`BookExportViewModel`。CBZ固有の項目だけは、その場で
-/// `CbzExportViewModel`へ降ろして観測し直す(同じインスタンスなので、どちらで観測しても
-/// 変更通知は届く)。
+/// どの項目を出すかはBookExportFormatが決める(環境設定「レイアウト」の既定値の行と同じ判断を2か所に書かないため。
+/// BookExportFormat.supportsImageRenumbering参照)。
 struct BookExportFormatOptions: View {
-    let format: BookExportFormat
     @ObservedObject var viewModel: BookExportViewModel
 
     var body: some View {
-        // どの項目を出すかはBookExportFormatが決める(環境設定「レイアウト」の既定値の行と
-        // 同じ判断を2か所に書かないため。BookExportFormat.supportsImageRenumbering参照)。
+        let format = viewModel.format
         if format == .cbz {
-            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.renumberImagesSequentially)
+            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.options.renumberImagesSequentially)
                 // CBZには読み順を表すメタデータが無く、ファイル名の並び順だけが順序を決めるため、
                 // OFFにするとページの並べ替え・除外が他アプリで再現されないことがある
                 // (この補足はCBZにしか当てはまらないので、EPUBの同じ項目には付けない)。
                 .help("CBZ files have no page-order metadata, so readers sort by file name. Turn this off only if you want to keep the original file names.")
         } else if format.supportsImageRenumbering {
-            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.renumberImagesSequentially)
+            Toggle("Renumber Image Files Sequentially", isOn: $viewModel.options.renumberImagesSequentially)
         }
-        Toggle("Include Excluded Pages", isOn: $viewModel.includeExcludedPages)
-        if format.supportsComicInfoVolumeElement, let cbz = viewModel as? CbzExportViewModel {
-            CbzVolumeElementToggle(viewModel: cbz)
+        Toggle("Include Excluded Pages", isOn: $viewModel.options.includeExcludedPages)
+        if format.supportsComicInfoVolumeElement {
+            Toggle("Also Write the Volume Number to ComicInfo\u{2019}s Volume Element", isOn: $viewModel.options.writesVolumeElement)
+                .help("Kavita reads Volume as the volume number, but Komga appends it to the series name, which can split a series into one series per volume.")
         }
-    }
-}
-
-/// CBZ固有の1項目。`writesVolumeElement`は`CbzExportViewModel`にしかないため、双方向の
-/// Bindingを作るにはその型として観測している必要がある。
-private struct CbzVolumeElementToggle: View {
-    @ObservedObject var viewModel: CbzExportViewModel
-
-    var body: some View {
-        Toggle("Also Write the Volume Number to ComicInfo\u{2019}s Volume Element", isOn: $viewModel.writesVolumeElement)
-            .help("Kavita reads Volume as the volume number, but Komga appends it to the series name, which can split a series into one series per volume.")
     }
 }
 

@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 
 /// 一覧(NSTableView / NSOutlineView)の「伸び縮みする列」(ファイルブラウザのリストの名前、スマートライブラリのリストの題)を、
@@ -17,14 +18,8 @@ import AppKit
 final class TableFlexibleColumnFitter {
     private weak var table: NSTableView?
     private var flexibleColumn: NSUserInterfaceItemIdentifier?
-    /// deinitから外すためにnonisolated(unsafe)(触るのはメインスレッドだけ)。
-    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    private var observers: [AnyCancellable] = []
     private var isFitting = false
-
-    /// detach(dismantleNSView から)が来ないまま手放されたときの保険(2026-10-25 のリークの点検)。
-    deinit {
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
-    }
 
     /// 一覧と、その伸び縮みする列を受け持つ。一覧は `NSScrollView` に入れてから渡すこと。
     func attach(to table: NSTableView, flexibleColumn identifier: NSUserInterfaceItemIdentifier) {
@@ -33,21 +28,13 @@ final class TableFlexibleColumnFitter {
         flexibleColumn = identifier
         guard let clip = table.enclosingScrollView?.contentView else { return }
         clip.postsFrameChangedNotifications = true
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSView.frameDidChangeNotification, object: clip, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fit() }
-        })
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSTableView.columnDidResizeNotification, object: table, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                guard let self, !self.isFitting,
-                      let resized = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
-                      resized.identifier != self.flexibleColumn
-                else { return }
-                self.fit()
-            }
+        observers.append(NotificationCenter.default.onMain(NSView.frameDidChangeNotification, object: clip) { [weak self] _ in self?.fit() })
+        observers.append(NotificationCenter.default.onMain(NSTableView.columnDidResizeNotification, object: table) { [weak self] notification in
+            guard let self, !self.isFitting,
+                  let resized = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
+                  resized.identifier != self.flexibleColumn
+            else { return }
+            self.fit()
         })
         // 保存された幅が戻り、一覧が並べ終わってから合わせる。
         DispatchQueue.main.async { [weak self] in self?.fit() }
@@ -55,7 +42,6 @@ final class TableFlexibleColumnFitter {
 
     /// 購読を外す(`dismantleNSView` から。閉包が一覧を持ち続けないように ―― CLAUDE.md のリークの決まり)。
     func detach() {
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         table = nil
         flexibleColumn = nil

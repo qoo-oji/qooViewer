@@ -190,7 +190,7 @@ extension FileBrowserActions {
             break
         case .openInViewer:
             guard !urls.isEmpty else { return }
-            appState?.open(urls: urls)
+            appState?.opening.open(urls: urls)
         case let .transfer(plan, destination):
             state?.operations.drop(plan, into: destination)
         }
@@ -203,15 +203,11 @@ extension FileBrowserActions {
         // 「アプリの中から、前に運んだ項目を」と取り違えられた。AppKit の受け口はドラッグ元を確かめられるので、ここで捨てる
         // (SwiftUI の `DropInfo` には元が無いので、この受け口を一度通るまでは古い記録のまま)。
         if info.draggingSource == nil { FileBrowserDragTracker.end() }
-        let urls = FileBrowserDragTracker.items ?? Self.fileURLs(in: info.draggingPasteboard)
+        let urls = FileBrowserDragTracker.items ?? FileURLTransfer.fileURLs(in: info.draggingPasteboard)
         let decision = dropDecision(
             urls: urls, into: destination, allowsMove: info.draggingSourceOperationMask.allowsFileMove
         )
         return (decision, urls)
-    }
-
-    static func fileURLs(in pasteboard: NSPasteboard) -> [URL] {
-        (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
     }
 
     /// 出し口のペーストボードに書くもの(ボリュームそのものは運ばない)。
@@ -297,7 +293,7 @@ struct FileBrowserDropDelegate: DropDelegate {
         Task { @MainActor in
             var urls: [URL] = []
             for provider in providers {
-                if let url = await Self.loadFileURL(from: provider) { urls.append(url) }
+                if let url = await FileURLTransfer.fileURL(from: provider) { urls.append(url) }
             }
             let decision = actions.dropDecision(urls: urls, into: destination, allowsMove: allowsMove, modifiers: modifiers)
             actions.performDrop(decision, urls: urls)
@@ -316,7 +312,7 @@ struct FileBrowserDropDelegate: DropDelegate {
 
     private func currentProposal() -> (proposal: DropProposal, isAccepted: Bool) {
         let isExternal = FileBrowserDragTracker.items == nil
-        let urls = isExternal ? FileBrowserActions.fileURLs(in: NSPasteboard(name: .drag)) : []
+        let urls = isExternal ? FileURLTransfer.fileURLs(in: NSPasteboard(name: .drag)) : []
         let decision = actions.dropDecision(
             urls: urls, into: destination,
             allowsMove: isExternal ? FileDropPlan.externalSourceAllowsMoveForSwiftUIDrop : FileBrowserDragTracker.allowsMove
@@ -328,14 +324,6 @@ struct FileBrowserDropDelegate: DropDelegate {
             return (DropProposal(operation: .copy), true)
         }
         return (decision.dropProposal, decision.isAccepted)
-    }
-
-    private static func loadFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                continuation.resume(returning: url)
-            }
-        }
     }
 }
 

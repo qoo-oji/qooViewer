@@ -185,20 +185,6 @@ nonisolated enum CoverImageResolver {
         var usesLegacyOrder = false
         /// ページごとの画像の向き(PageRotationOverride。pageKey → 回転、2026-11-23)。表紙の絵もビューアで見たとおりの向きにする。
         var pageRotations: [String: Int] = [:]
-
-        init(
-            coverPageKey: String? = nil,
-            chosenImage: ChosenImage? = nil,
-            pageOrderOverride: [String]? = nil,
-            excludedKeys: Set<String> = [],
-            pageRotations: [String: Int] = [:]
-        ) {
-            self.pageRotations = pageRotations
-            self.coverPageKey = coverPageKey
-            self.chosenImage = chosenImage
-            self.pageOrderOverride = pageOrderOverride
-            self.excludedKeys = excludedKeys
-        }
     }
 
     /// この本のコレクション表紙を、最大`maxPixelSize`で復号する。失敗した場合はnil。
@@ -404,19 +390,8 @@ nonisolated enum CoverImageResolver {
         }
     }
 
-    /// この比の画像を枠へ収めるとき、実際にどこかを切ることになるか。
-    ///
-    /// メタデータ編集で「残す位置」の指定を有効にするかどうかの判定に使う ―― 比がぴったり
-    /// 合っている本に位置を選ばせても、選んだ結果が何も変わらない。判定は画素数ではなく比だけで
-    /// 行うため、cropped(_:to:anchor:)の整数丸めと厳密に一致させる必要は無い(1%の差は
-    /// 「切らない」として扱う)。
-    static func cropsAnyEdge(imageAspect: CGFloat, targetAspect: CGFloat) -> Bool {
-        guard imageAspect > 0, targetAspect > 0 else { return false }
-        return abs(imageAspect - targetAspect) > targetAspect * 0.01
-    }
-
     /// 比(幅 ÷ 高さ)`aspect`の長方形を、縦横比を保ったまま`box`に収めた大きさ(`CoverFit.pad`の絵の大きさ)。
-    /// 比が分からない(0以下)ときは`box`そのもの。
+    /// 比が分からない(0以下)ときは`box`そのもの。スマートライブラリの表紙の枠もこれを使う(2026-12-18 に写しをまとめた。B28)。
     static func fittedSize(aspect: CGFloat, in box: CGSize) -> CGSize {
         guard aspect > 0, box.width > 0, box.height > 0 else { return box }
         if aspect > box.width / box.height {

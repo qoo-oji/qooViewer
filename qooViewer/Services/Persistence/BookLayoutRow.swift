@@ -205,4 +205,29 @@ nonisolated extension BookLayoutRow: OwnedRow {
         }
         if old?.updatedAt != updatedAt { model.updatedAt = updatedAt }
     }
+
+    /// 書き出し用のカバーの指定を入れ替える(ページか、本に含まれないファイルの一方だけ。どちらも無ければ既定に戻る)。
+    mutating func setCover(pageKey: String? = nil, pageDisplayName: String? = nil, file: URL? = nil) {
+        coverPageKey = pageKey
+        coverPageDisplayName = pageDisplayName
+        externalCoverPath = file?.path
+        externalCoverBookmarkData = nil
+        externalCoverFileName = file?.lastPathComponent
+        updatedAt = Date()
+    }
+
+    /// コレクション表紙の指定を入れ替える(ページか、保管庫の画像の一方だけ。どちらも無ければ既定に戻る)。
+    mutating func setShelfCover(pageKey: String? = nil, pageDisplayName: String? = nil, imageFileName: String? = nil) {
+        shelfCoverPageKey = pageKey
+        shelfCoverPageDisplayName = pageDisplayName
+        shelfCoverImageFileName = imageFileName
+        updatedAt = Date()
+    }
+
+    /// 中身の差し替えを見分ける指紋を記録する。
+    mutating func record(_ fingerprint: ContentFingerprint.Snapshot) {
+        recordedPageCount = fingerprint.pageCount
+        recordedSourceModificationDate = fingerprint.modificationDate
+        recordedSourceFileSize = fingerprint.fileSize
+    }
 }

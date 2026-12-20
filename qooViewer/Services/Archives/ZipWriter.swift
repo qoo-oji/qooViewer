@@ -27,6 +27,27 @@ nonisolated final class ZipWriter: @unchecked Sendable {
         return ZipWriter(archive: try Archive(url: url.url, accessMode: .create))
     }
 
+    /// 無圧縮(格納)で入れる拡張子: 既に圧縮されている形式で、deflate しても数 % も縮まらず CPU 時間だけが積み上がる。
+    /// CBZ の書き出しとファイルブラウザの「圧縮」が同じ一覧を使う(2026-12-18 に 2 つの一覧をまとめた。CBZ には heif・jxl が無く、
+    /// 圧縮には jp2 が無かった)。
+    static let storedExtensions: Set<String> = [
+        "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "jxl", "jp2",
+        "zip", "cbz", "rar", "cbr", "7z", "cb7", "gz", "bz2", "xz", "zst", "lz4",
+        "pdf", "epub",
+        "mp4", "m4v", "mov", "mkv", "webm", "avi", "mp3", "m4a", "aac", "flac", "ogg", "opus",
+    ]
+
+    /// エントリの名前の拡張子で決める: deflate するか(`storedExtensions` なら格納)。`addEntry(compressed:)` へ渡す形
+    /// (書庫の外は ZIPFoundation の型を見ない ―― check-api-bans Q42)。
+    static func compresses(_ entryPath: String) -> Bool {
+        !storedExtensions.contains((entryPath as NSString).pathExtension.lowercased())
+    }
+
+    /// `compresses(_:)` を ZIPFoundation の圧縮の方式で(ファイルブラウザの「圧縮」が使う)。
+    static func compressionMethod(for entryPath: String) -> CompressionMethod {
+        compresses(entryPath) ? .deflate : .none
+    }
+
     /// 1 エントリを書く。`compressed` が偽なら格納(無圧縮)。
     func addEntry(path: String, data: Data, compressed: Bool, access: borrowing FileAccess) throws {
         guard let archive else { throw CocoaError(.fileWriteUnknown) }

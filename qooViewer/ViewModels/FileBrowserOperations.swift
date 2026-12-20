@@ -79,7 +79,7 @@ final class FileBrowserOperations: ObservableObject {
     /// ファイルを変える操作を断るか(環境設定「読み取り専用」、**または「ファイルブラウザを有効にする」が OFF**)。環境設定が届いていなければ
     /// 断る側に倒す。
     ///
-    /// 見るのは操作の入口、順番が来て始めるとき(`enqueue`。並んでいる間に切り替わったら始めない)、確認・シートを出す前と
+    /// 見るのは受け付けるときと、順番が来て始めるとき(どちらも `enqueue`。並んでいる間に切り替わったら始めない)、確認・シートを出す前と
     /// **出している間に切り替わったとき**(`asking`)。ファイルに触り始めた操作は、途中で切り替わっても最後までやる。
     var isReadOnly: Bool {
         guard let preferences = state?.preferences else { return true }
@@ -103,17 +103,47 @@ final class FileBrowserOperations: ObservableObject {
         openBookCheck: [URL] = [], _ ask: (any FileBrowserOperationPresenting) async -> Answer
     ) async -> Answer? {
         guard let presenter, !isReadOnly else { return nil }
+        let hiddenPreparing = hidePreparing()
+        let answer = await ask(presenter)
+        return acceptsAnswer(restoring: hiddenPreparing, openBookCheck: openBookCheck) ? answer : nil
+    }
+
+    // `asking` の前後。答えの型が要らない所を分けてある(中に書くと、答えの型の数だけ複製される)。
+
+    private func hidePreparing() -> FileBrowserActivity? {
         // 尋ねている間は前段の帯(「準備しています…」)を下げる ―― 確認の後ろで「準備しています」が出続けないように。答えを
         // もらったら出し直す(`enqueue` の title)。
         let hiddenPreparing = pendingActivity.flatMap { $0.id == preparingActivityID ? $0 : nil }
         if let hiddenPreparing { endActivity(hiddenPreparing.id) }
-        let answer = await ask(presenter)
+        return hiddenPreparing
+    }
+
+    private func acceptsAnswer(restoring hiddenPreparing: FileBrowserActivity?, openBookCheck: [URL]) -> Bool {
         if let hiddenPreparing, pendingActivity == nil {
             _ = beginActivity(title: hiddenPreparing.title, cancellation: nil, id: hiddenPreparing.id)
         }
-        if isReadOnly { return nil }
-        if !openBookCheck.isEmpty, refusesBecauseOpenInViewer(openBookCheck) { return nil }
-        return answer
+        return !isReadOnly && (openBookCheck.isEmpty || !refusesBecauseOpenInViewer(openBookCheck))
+    }
+
+    /// **ロックされた項目があれば先に尋ねる**(2026-09-14。以前は OS が断って「権限がありません」と出るだけだった)。続ける項目と、
+    /// ロックを外すかを返す(「ロックされた項目をスキップ」なら外した残り。1 つも残らなければ空で、どうするかは呼ぶ側)。nil は中止。
+    ///
+    /// - Parameter isBlocked: その操作の邪魔になるロックか。操作ごとに違う(呼ぶ側のコメント)。
+    private func confirmingLocks(
+        on urls: [URL], action: LockedItemAction, totalCount: Int, openBookCheck: [URL],
+        isBlocked: @escaping @Sendable (URL, borrowing FileAccess) -> Bool
+    ) async -> (urls: [URL], unlocks: Bool)? {
+        let locked = await FileSystem.run { access in urls.filter { isBlocked($0, access) } }
+        guard !locked.isEmpty else { return (urls, false) }
+        switch await asking(openBookCheck: openBookCheck, { await $0.confirmLockedItems(locked, totalCount: totalCount, action: action) }) ?? .stop {
+        case .proceed:
+            return (urls, true)
+        case .skipLocked:
+            let lockedSet = Set(locked)
+            return (urls.filter { !lockedSet.contains($0) }, false)
+        case .stop:
+            return nil
+        }
     }
 
     // MARK: - 開いている本
@@ -129,8 +159,8 @@ final class FileBrowserOperations: ObservableObject {
         guard let conflict = Self.openBookConflict(among: urls, openBookPaths: openBookPaths()) else { return false }
         let locale = AppLanguage.currentLocale
         presenter?.showProblem(FileBrowserProblem(
-            title: String(format: String(localized: "“%@” is open in qooViewer.", language: locale), conflict.lastPathComponent),
-            message: String(localized: "Close the book, then try again.", language: locale)
+            title: locale.text("“%@” is open in qooViewer.", conflict.lastPathComponent),
+            message: locale.text("Close the book, then try again.")
         ))
         return true
     }
@@ -168,43 +198,35 @@ final class FileBrowserOperations: ObservableObject {
     ///   表示の更新が保留される(MenuBarMenuGate)ので、その間に操作が終わると、表示と違う操作を戻していた)。nil なら確かめない。
     @discardableResult
     func undo(shownTitle: String? = nil) -> Task<Void, Never> {
-        guard !isReadOnly, let expected = commandStack?.nextUndo else { return Task {} }
-        if let shownTitle, expected.displayName != shownTitle { return Task {} }
-        return enqueue { [weak self] in
-            guard let self, let stack = self.commandStack else { return }
-            await self.runUndoOrRedo(expected, isRedo: false) { context in
-                await stack.undo(in: context, expecting: expected)
-            }
-        }
+        undoOrRedo(isRedo: false, shownTitle: shownTitle)
     }
 
     @discardableResult
     func redo(shownTitle: String? = nil) -> Task<Void, Never> {
-        guard !isReadOnly, let expected = commandStack?.nextRedo else { return Task {} }
-        if let shownTitle, expected.displayName != shownTitle { return Task {} }
-        return enqueue { [weak self] in
-            guard let self, let stack = self.commandStack else { return }
-            await self.runUndoOrRedo(expected, isRedo: true) { context in
-                await stack.redo(in: context, expecting: expected)
-            }
-        }
+        undoOrRedo(isRedo: true, shownTitle: shownTitle)
     }
 
-    private func runUndoOrRedo(
-        _ command: any FileCommand, isRedo: Bool, _ body: (FileCommandContext) async -> FileUndoOutcome
-    ) async {
+    private func undoOrRedo(isRedo: Bool, shownTitle: String?) -> Task<Void, Never> {
+        guard let expected = isRedo ? commandStack?.nextRedo : commandStack?.nextUndo else { return Task {} }
+        if let shownTitle, expected.displayName != shownTitle { return Task {} }
+        return enqueue { [weak self] in await self?.runUndoOrRedo(expected, isRedo: isRedo) }
+    }
+
+    private func runUndoOrRedo(_ command: any FileCommand, isRedo: Bool) async {
+        guard let stack = commandStack else { return }
         let cancellation = Cancellation()
         let locale = AppLanguage.currentLocale
         let title = String(
-            format: isRedo ? String(localized: "Redoing %@…", language: locale) : String(localized: "Undoing %@…", language: locale),
+            format: isRedo ? locale.text("Redoing %@…") : locale.text("Undoing %@…"),
             command.displayName
         )
         let token = beginActivity(title: title, cancellation: cancellation)
         // やり直しの衝突は、このときの中止の旗に繋いだ口で尋ねる(実行時の口は実行時の旗を立てる)。
         let options = transferOptions(policy: .ask, cancellation: cancellation)
-        let outcome = await body(FileCommandContext(
+        let context = FileCommandContext(
             progress: options.progress, cancellation: cancellation, conflictResolver: options.conflictResolver
-        ))
+        )
+        let outcome = isRedo ? await stack.redo(in: context, expecting: command) : await stack.undo(in: context, expecting: command)
         endActivity(token)
         didChangeFileSystem(inUnknownScope: true)
         // 中止は FileCommandStack が `.cancelled` にして返す(知らせることが無ければ黙る)。**中止ボタンを押していても `.failed` は見せる**
@@ -247,7 +269,7 @@ final class FileBrowserOperations: ObservableObject {
 
     /// ペーストボードにファイルがあるか(メニューの淡色の判定。ファイルシステムには触らない)。
     var canPaste: Bool {
-        pasteboard.canReadObject(forClasses: [NSURL.self], options: Self.fileURLOptions)
+        FileURLTransfer.hasFileURLs(in: pasteboard)
     }
 
     /// ⌘V(`forceMove` なら ⌥⌘V「ここに項目を移動」)。`folder` へ貼る。
@@ -275,7 +297,6 @@ final class FileBrowserOperations: ObservableObject {
         // カットの記憶を下ろすのは**移動を実際に始めるとき**(2026-09-21 の監査の L2)。以前はここで下ろしていたので、確認
         // (ロック・取り消せない移動)で止めた・確認の最中に読み取り専用やファイルブラウザ OFF へ切り替えて捨てられた・開いている
         // 本で断られた、どの場合も覚えだけが消え、もう一度 ⌘V するとコピーになった。
-        guard !isReadOnly else { return Task {} }
         return transfer(
             moving: isMove ? urls : [], copying: isMove ? [] : urls, to: folder,
             releasingCut: isMove ? clipboard.map { ($0, cutPaths) } : nil
@@ -285,7 +306,6 @@ final class FileBrowserOperations: ObservableObject {
     /// 移動またはコピー(ペースト)。
     @discardableResult
     func transfer(_ urls: [URL], to folder: URL, isMove: Bool) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         return transfer(moving: isMove ? urls : [], copying: isMove ? [] : urls, to: folder)
     }
 
@@ -293,7 +313,6 @@ final class FileBrowserOperations: ObservableObject {
     /// (`CompositeFileCommand`。検討メモ §9)。
     @discardableResult
     func drop(_ plan: FileDropPlan, into folder: URL) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         return transfer(moving: plan.moves, copying: plan.copies, to: folder)
     }
 
@@ -311,26 +330,16 @@ final class FileBrowserOperations: ObservableObject {
             guard !self.refusesBecauseOpenInViewer(movers), !self.refusesProtectedLocation(movers) else { return }
             let duplicates = copies.filter(isInDestination)
             var copiers = copies.filter { !isInDestination($0) }
-            // **ロックされた項目の移動は先に尋ねる**(2026-09-14。以前は OS が断って「権限がありません」と出るだけだった)。
-            // 「続ける」ならロックを外して運び、運んだ先で掛け直す。「ロックされた項目をスキップ」なら外す。
+            // 「続ける」ならロックを外して運び、運んだ先で掛け直す。
             var unlocksMovers = false
             if !movers.isEmpty {
-                let candidates = movers
-                let locked = await FileSystem.run { access in
-                    let mounts = FileSystem.volumes()
-                    return candidates.filter { FileItems.movingIsBlockedByLock($0, to: folder, mounts: mounts, access: access) }
-                }
-                if !locked.isEmpty {
-                    switch await self.asking(openBookCheck: movers, { await $0.confirmLockedItems(locked, totalCount: movers.count + copies.count, action: .move) }) ?? .stop {
-                    case .proceed:
-                        unlocksMovers = true
-                    case .skipLocked:
-                        let lockedSet = Set(locked)
-                        movers.removeAll { lockedSet.contains($0) }
-                    case .stop:
-                        return
-                    }
-                }
+                let mounts = FileSystem.volumes()
+                guard let confirmed = await self.confirmingLocks(
+                    on: movers, action: .move, totalCount: movers.count + copies.count, openBookCheck: movers,
+                    isBlocked: { FileItems.movingIsBlockedByLock($0, to: folder, mounts: mounts, access: $1) }
+                ) else { return }
+                movers = confirmed.urls
+                unlocksMovers = confirmed.unlocks
             }
             // **取り消しで戻せない移動は、先に尋ねる**(2026-09-14、ユーザー決定)。Finder などでコピーした許可の無い場所の
             // 項目は、項目自身の許可で移動できてしまうが、元のフォルダへは書けないので ⌘Z が「アクセス権がありません」で
@@ -368,10 +377,10 @@ final class FileBrowserOperations: ObservableObject {
                 // 同じフォルダへのコピーは複製(「両方残す」。Finder の「のコピー」に当たる)。
                 var duplicate = options
                 duplicate.conflictPolicy = .keepBoth
-                commands.append(CopyFilesCommand(items: duplicates, destination: folder, options: duplicate, fileOps: self.fileOps))
+                commands.append(CreateItemsCommand.copy(duplicates, to: folder, options: duplicate, fileOps: self.fileOps))
             }
             if !copiers.isEmpty {
-                commands.append(CopyFilesCommand(items: copiers, destination: folder, options: options, fileOps: self.fileOps))
+                commands.append(CreateItemsCommand.copy(copiers, to: folder, options: options, fileOps: self.fileOps))
             }
             guard !commands.isEmpty else { return }
             let urls = movers + duplicates + copiers
@@ -385,14 +394,7 @@ final class FileBrowserOperations: ObservableObject {
             let title = Self.activityTitle(count: count, kind: kind)
             // ここから先は運ぶ(途中で中止しても、運び終えたぶんはもう移っている)。
             releasingCut?.clipboard.clear(ifHolding: releasingCut?.paths ?? [])
-            await self.run(command, title: title, cancellation: cancellation, affected: [folder] + urls.map { $0.deletingLastPathComponent() }) { result in
-                // 運んだものを選ぶ(今のフォルダへ貼ったとき)。
-                let placed = commands.flatMap { child -> [URL] in
-                    (child as? MoveFilesCommand)?.outcome.receipts.map(\.destination)
-                        ?? (child as? CopyFilesCommand)?.outcome.receipts.map(\.destination) ?? []
-                }
-                return placed
-            }
+            await self.run(command, title: title, cancellation: cancellation, affected: [folder] + urls.map { $0.deletingLastPathComponent() })
         }
     }
 
@@ -413,7 +415,6 @@ final class FileBrowserOperations: ObservableObject {
     }
 
     private func remove(_ entries: [FileBrowserEntry], immediately: Bool) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let selected = entries.filter { !$0.isVolume }.map(\.url)
         return enqueue { [weak self] in
             guard let self, !selected.isEmpty, !self.refusesBecauseOpenInViewer(selected) else { return }
@@ -433,20 +434,19 @@ final class FileBrowserOperations: ObservableObject {
             if let volume = mountPoints.first {
                 self.presenter?.showProblem(FileBrowserProblem(
                     title: FileOperationError.volumeCannotBeDeleted(volume).localizedDescription,
-                    message: String(localized: "To remove it, eject it in the Finder.", language: AppLanguage.currentLocale)
+                    message: AppLanguage.currentLocale.text("To remove it, eject it in the Finder.")
                 ))
                 return
             }
             // macOS が要るフォルダ(ホームとその標準のフォルダなど)は、確認を出す前に断る(2026-10-04 の監査 FBA-11。画面は淡色 ――
             // `FileBrowserActions.canChange`。エンジンも断る)。
             guard !self.refusesProtectedLocation(remaining) else { return }
-            var urls = remaining
             let canTrash = immediately ? false : await self.fileOps.canTrash(selected)
             if !canTrash {
                 // **完全に削除するなら、親を変える許可の無い項目は確認を出す前に断る**(2026-10-04 の監査 FBA-11、実測: 書き込めない親の
                 // 中のフォルダは、中身を全部消した後で「削除できませんでした」になり、フォルダだけが空で残った)。エンジンも消す前に断るが、
                 // 確認で「削除」を押させてから断るより先に知らせる。ゴミ箱へ送るほうは見ない(改名なので、許可が無ければ何も動かない)。
-                let deleting = urls
+                let deleting = remaining
                 let refusal = await FileSystem.run { (access: borrowing FileAccess) -> FileOperationError? in
                     // 最初に断る 1 件で止める(`lazy` の閉包は逃げるので取っ手を捕まえられない ―― 素の繰り返しで書く)。
                     for item in deleting {
@@ -459,40 +459,23 @@ final class FileBrowserOperations: ObservableObject {
                     return
                 }
                 let reason: ImmediateDeletionReason = immediately ? .requested : .noTrash
-                guard await self.asking(openBookCheck: urls, { await $0.confirmImmediateDeletion(of: urls, reason: reason) }) == true else { return }
+                guard await self.asking(openBookCheck: deleting, { await $0.confirmImmediateDeletion(of: deleting, reason: reason) }) == true else { return }
             }
             // ロックされた項目は確認してから(Finder と同じ「続ける / 中止」)。ゴミ箱へ送るなら項目自身のロックだけが
             // 邪魔をする(中にロックされた項目があるフォルダは送れる。実測)が、完全に削除するなら中の項目も見る。
-            let candidates = urls
-            let locked = await FileSystem.run { access in
-                candidates.filter { canTrash ? FileItems.isLocked($0, access: access) : FileItems.containsLockedItem($0, access: access) }
-            }
-            var unlocking = false
-            if !locked.isEmpty {
-                let action: LockedItemAction = canTrash ? .trash : .deleteImmediately
-                switch await self.asking(openBookCheck: urls, { await $0.confirmLockedItems(locked, totalCount: urls.count, action: action) }) ?? .stop {
-                case .proceed:
-                    unlocking = true
-                case .skipLocked:
-                    let lockedSet = Set(locked)
-                    urls.removeAll { lockedSet.contains($0) }
-                    guard !urls.isEmpty else { return }
-                case .stop:
-                    return
-                }
-            }
+            guard let confirmed = await self.confirmingLocks(
+                on: remaining, action: canTrash ? .trash : .deleteImmediately, totalCount: remaining.count, openBookCheck: remaining,
+                isBlocked: { canTrash ? FileItems.isLocked($0, access: $1) : FileItems.containsLockedItem($0, access: $1) }
+            ), !confirmed.urls.isEmpty else { return }
+            let urls = confirmed.urls
             let command: any FileCommand = canTrash
-                ? TrashFilesCommand(items: urls, unlockingLocked: unlocking, fileOps: self.fileOps)
-                : DeleteFilesImmediatelyCommand(items: urls, unlockingLocked: unlocking, fileOps: self.fileOps)
+                ? TrashFilesCommand(items: urls, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
+                : DeleteFilesImmediatelyCommand(items: urls, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
             let locale = AppLanguage.currentLocale
             let title = canTrash
-                ? (urls.count == 1
-                    ? String(format: String(localized: "Moving “%@” to the Trash…", language: locale), urls[0].lastPathComponent)
-                    : String(format: String(localized: "Moving %lld items to the Trash…", language: locale), urls.count))
-                : (urls.count == 1
-                    ? String(format: String(localized: "Deleting “%@”…", language: locale), urls[0].lastPathComponent)
-                    : String(format: String(localized: "Deleting %lld items…", language: locale), urls.count))
-            await self.run(command, title: title, cancellation: nil, affected: urls.map { $0.deletingLastPathComponent() }) { _ in [] }
+                ? locale.text(urls, one: "Moving “%@” to the Trash…", many: "Moving %lld items to the Trash…")
+                : locale.text(urls, one: "Deleting “%@”…", many: "Deleting %lld items…")
+            await self.run(command, title: title, cancellation: nil, affected: urls.map { $0.deletingLastPathComponent() })
         }
     }
 
@@ -501,14 +484,13 @@ final class FileBrowserOperations: ObservableObject {
     /// 新規フォルダ。作ったら選んで、名前の編集を始めてもらう(`state.requestRename`)。
     @discardableResult
     func newFolder(in folder: URL) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
-        return enqueue(title: String(localized: "Creating a New Folder…", language: AppLanguage.currentLocale)) { [weak self] in
+        return enqueue(title: AppLanguage.currentLocale.text("Creating a New Folder…")) { [weak self] in
             guard let self else { return }
             let existing = await Self.names(in: folder) ?? []
             let name = FileNameValidation.untitledFolderName(existing: existing)
             let url = folder.appendingPathComponent(name, isDirectory: true)
             let command = CreateFolderCommand(url: url, fileOps: self.fileOps)
-            await self.run(command, title: nil, cancellation: nil, affected: [folder]) { _ in [url] }
+            await self.run(command, title: nil, cancellation: nil, affected: [folder])
             if let state = self.state, FileBrowserState.id(of: state.currentFolder) == FileBrowserState.id(for: folder),
                await FileSystem.run({ access in access.exists(url, followingLinks: false) }) {
                 state.requestRename(FileBrowserState.id(for: url))
@@ -520,24 +502,20 @@ final class FileBrowserOperations: ObservableObject {
     /// (Finder と同じく名前の編集は始めない)。全体で 1 回の取り消し(作ったエイリアスをゴミ箱へ)。ボリュームそのものは外す。
     @discardableResult
     func makeAliases(_ entries: [FileBrowserEntry]) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let items = entries.filter { !$0.isVolume }.map(\.url)
-        return enqueue(title: String(localized: "Making Aliases…", language: AppLanguage.currentLocale)) { [weak self] in
+        return enqueue(title: AppLanguage.currentLocale.text("Making Aliases…")) { [weak self] in
             guard let self, !items.isEmpty else { return }
-            let command = MakeAliasesCommand(items: items, fileOps: self.fileOps)
+            let command = CreateItemsCommand.makeAliases(items, fileOps: self.fileOps)
             let affected = Array(Set(items.map { $0.deletingLastPathComponent() }))
-            await self.run(command, title: nil, cancellation: nil, affected: affected) { _ in command.receipts.map(\.destination) }
+            await self.run(command, title: nil, cancellation: nil, affected: affected)
         }
     }
 
     /// 名前の変更(インラインの編集が確定したとき)。同じ名前なら何もしない。
     @discardableResult
     func rename(_ entry: FileBrowserEntry, to newName: String) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let url = entry.url
-        let renamingTitle = String(
-            format: String(localized: "Renaming “%@”…", language: AppLanguage.currentLocale), url.lastPathComponent
-        )
+        let renamingTitle = AppLanguage.currentLocale.text("Renaming “%@”…", url.lastPathComponent)
         return enqueue(title: renamingTitle) { [weak self] in
             guard let self else { return }
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -546,18 +524,15 @@ final class FileBrowserOperations: ObservableObject {
             // 編集へ戻す(Finder も戻す)。
             guard let newName = await self.confirmedRenameName(for: entry, typed: newName) else { return }
             // ロックされた項目は尋ねてから(移動と同じ。2026-09-14)。
-            var unlocking = false
-            if await FileSystem.run({ access in FileItems.isLocked(url, access: access) }) {
-                guard await self.asking(openBookCheck: [url], { await $0.confirmLockedItems([url], totalCount: 1, action: .rename) }) == .proceed else { return }
-                unlocking = true
-            }
-            let command = RenameFileCommand(item: url, newName: newName, unlockingLocked: unlocking, fileOps: self.fileOps)
-            await self.run(command, title: nil, cancellation: nil, affected: [url.deletingLastPathComponent()]) { [weak self] _ in
+            guard let confirmed = await self.confirmingLocks(
+                on: [url], action: .rename, totalCount: 1, openBookCheck: [url], isBlocked: { FileItems.isLocked($0, access: $1) }
+            ), !confirmed.urls.isEmpty else { return }
+            let command = RenameFileCommand(item: url, newName: newName, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
+            await self.run(command, title: nil, cancellation: nil, affected: [url.deletingLastPathComponent()]) {
                 // **名前を変えた項目がまだ選ばれているときだけ**選び直す(2026-09-14)。アイコン表示で編集中に余白をクリックすると、
                 // 焦点が外れて確定する間に余白のクリックが選択を外すが、確定した名前の変更が済んでから選び直していたので、
                 // 選択が外れなかった(計画 §4.10)。Return で確定したときは選ばれたままなので、今までどおり選ぶ。
-                guard self?.state?.selection.contains(FileBrowserState.id(for: url)) == true else { return [] }
-                return command.receipt.map { [$0.renamed] } ?? []
+                self.state?.selection.contains(FileBrowserState.id(for: url)) == true
             }
         }
     }
@@ -622,20 +597,16 @@ final class FileBrowserOperations: ObservableObject {
     /// 付くのは押した瞬間の結果)。
     @discardableResult
     func bulkRename(_ entries: [FileBrowserEntry]) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let order = Dictionary((state?.entries ?? []).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let targets = entries.filter { !$0.isVolume }
             .enumerated()
             .sorted { (order[$0.element.id] ?? Int.max, $0.offset) < (order[$1.element.id] ?? Int.max, $1.offset) }
             .map(\.element.url)
         return enqueue { [weak self] in
-            guard let self, let state = self.state, let first = targets.first else { return }
+            guard let self, let state = self.state else { return }
             guard !self.refusesBecauseOpenInViewer(targets), !self.refusesProtectedLocation(targets) else { return }
-            let folder = first.deletingLastPathComponent()
-            let folderID = FileBrowserState.id(for: folder)
-            guard targets.allSatisfy({ FileBrowserState.id(for: $0.deletingLastPathComponent()) == folderID }) else { return }
             let names = targets.map(\.lastPathComponent)
-            guard let existing = await Self.names(in: folder) else { return }
+            guard let folder = Self.commonFolder(of: targets), let existing = await Self.names(in: folder) else { return }
             let request = BulkRenameRequest(names: names, existingNames: existing, settings: state.bulkRenameSettings)
             guard let settings = await self.asking(openBookCheck: targets, { await $0.requestBulkRename(request) }) ?? nil else { return }
             state.bulkRenameSettings = settings
@@ -648,38 +619,27 @@ final class FileBrowserOperations: ObservableObject {
             if let problem = BulkRename.firstProblem(in: plan), let reason = problem.problem {
                 // シートが押させないはずだが、決め直した結果で出たときの受け皿。何も変えない(Finder と同じ)。
                 self.presenter?.showProblem(FileBrowserProblem(
-                    title: String(localized: "The items couldn’t be renamed.", language: locale),
+                    title: locale.text("The items couldn’t be renamed."),
                     message: reason.message(for: problem.originalName, locale: locale)
                 ))
                 return
             }
-            var renames = zip(targets, plan).filter { $0.1.isChanged }.map { (item: $0.0, newName: $0.1.newName) }
-            guard !renames.isEmpty else { return }
+            let changes = zip(targets, plan).filter { $0.1.isChanged }.map { (item: $0.0, newName: $0.1.newName) }
+            guard !changes.isEmpty else { return }
             // ロックされた項目は尋ねてから(1 件の名前の変更と同じ)。
-            let candidates = renames.map(\.item)
-            let locked = await FileSystem.run { access in candidates.filter { FileItems.isLocked($0, access: access) } }
-            var unlocking = false
-            if !locked.isEmpty {
-                switch await self.asking(openBookCheck: targets, { await $0.confirmLockedItems(locked, totalCount: renames.count, action: .rename) }) ?? .stop {
-                case .proceed:
-                    unlocking = true
-                case .skipLocked:
-                    let lockedSet = Set(locked)
-                    renames.removeAll { lockedSet.contains($0.item) }
-                    guard !renames.isEmpty else { return }
-                case .stop:
-                    return
-                }
-            }
+            guard let confirmed = await self.confirmingLocks(
+                on: changes.map(\.item), action: .rename, totalCount: changes.count, openBookCheck: targets,
+                isBlocked: { FileItems.isLocked($0, access: $1) }
+            ), !confirmed.urls.isEmpty else { return }
+            let remaining = Set(confirmed.urls)
+            let renames = changes.filter { remaining.contains($0.item) }
             let cancellation = Cancellation()
             let sink = progressSink()
             let command = BulkRenameFileCommand(
-                renames: renames, unlockingLocked: unlocking, progress: sink, cancellation: cancellation, fileOps: self.fileOps
+                renames: renames, unlockingLocked: confirmed.unlocks, context: FileCommandContext(progress: sink, cancellation: cancellation), fileOps: self.fileOps
             )
-            let title = String(format: String(localized: "Renaming %lld items…", language: locale), renames.count)
-            await self.run(command, title: title, cancellation: cancellation, affected: [folder]) { _ in
-                command.receipts.map(\.renamed)
-            }
+            let title = locale.text("Renaming %lld items…", renames.count)
+            await self.run(command, title: title, cancellation: cancellation, affected: [folder])
         }
     }
 
@@ -694,34 +654,21 @@ final class FileBrowserOperations: ObservableObject {
     /// - Parameter items: 実際に入れるもの(エイリアスを先の実体に置き換えたもの。`FileBrowserActions.compress`)。nil なら `entries` そのもの。
     ///   zip の置き場所と「同じフォルダ」の検査は**選んだ項目**(`entries`)で行い、zip の名前は入れるものから付ける。
     func compress(_ entries: [FileBrowserEntry], items: [URL]? = nil, choosingDestination: Bool = false) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let selected = entries.filter { !$0.isVolume }.map(\.url)
         let urls = items ?? selected
         let fileExtension = state?.preferences?.fileBrowserCompressionFormat.fileExtension ?? "zip"
         return enqueue { [weak self] in
-            guard let self, let first = urls.first, let anchor = selected.first else { return }
-            let parent = anchor.deletingLastPathComponent()
-            let parentID = FileBrowserState.id(for: parent)
-            guard selected.allSatisfy({ FileBrowserState.id(for: $0.deletingLastPathComponent()) == parentID }) else { return }
-            var destination = parent
-            if choosingDestination {
-                guard let chosen = await self.asking({ await $0.chooseDestinationFolder(for: .compress(count: urls.count), startingAt: parent) }) ?? nil
-                else { return }
-                destination = chosen
-            }
+            guard let self, !urls.isEmpty, let parent = Self.commonFolder(of: selected),
+                  let destination = await self.destination(for: .compress(count: urls.count), in: parent, choosing: choosingDestination)
+            else { return }
             let cancellation = Cancellation()
             // 名前: 1 つなら入れるものの名前(エイリアスなら先の実体の名前)、複数なら選んだ項目のフォルダの名前。
-            let command = CompressFilesCommand(
-                items: urls, destination: destination, baseName: ZipCompressor.archiveBaseName(for: urls.count == 1 ? urls : selected),
-                fileExtension: fileExtension, progress: self.progressSink(), cancellation: cancellation, fileOps: self.fileOps
+            let command = CreateItemsCommand.compress(
+                urls, into: destination, baseName: ZipCompressor.archiveBaseName(for: urls.count == 1 ? urls : selected),
+                fileExtension: fileExtension, context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
-            let locale = AppLanguage.currentLocale
-            let title = urls.count == 1
-                ? String(format: String(localized: "Compressing “%@”…", language: locale), first.lastPathComponent)
-                : String(format: String(localized: "Compressing %lld items…", language: locale), urls.count)
-            await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
-                command.receipt.map { [$0.destination] } ?? []
-            }
+            let title = AppLanguage.currentLocale.text(urls, one: "Compressing “%@”…", many: "Compressing %lld items…")
+            await self.run(command, title: title, cancellation: cancellation, affected: [destination])
         }
     }
 
@@ -734,33 +681,33 @@ final class FileBrowserOperations: ObservableObject {
         _ entries: [FileBrowserEntry], archives: [URL]? = nil, placement: ArchiveExtractor.Placement,
         choosingDestination: Bool = false
     ) -> Task<Void, Never> {
-        guard !isReadOnly else { return Task {} }
         let archives = archives ?? entries.filter(\.isExtractableArchive).map(\.url)
         let anchor = entries.first?.url
         let limits = extractionLimits
         return enqueue { [weak self] in
-            guard let self, let first = archives.first, let anchor else { return }
-            var destination = anchor.deletingLastPathComponent()
-            if choosingDestination {
-                let startingFolder = destination
-                guard let chosen = await self.asking({
-                    await $0.chooseDestinationFolder(for: .extract(count: archives.count), startingAt: startingFolder)
-                }) ?? nil else { return }
-                destination = chosen
-            }
+            guard let self, !archives.isEmpty, let anchor, let destination = await self.destination(
+                for: .extract(count: archives.count), in: anchor.deletingLastPathComponent(), choosing: choosingDestination
+            ) else { return }
             let cancellation = Cancellation()
-            let command = ExtractArchivesCommand(
-                archives: archives, destination: destination, placement: placement, limits: limits,
-                progress: self.progressSink(), cancellation: cancellation, fileOps: self.fileOps
+            let command = CreateItemsCommand.extract(
+                archives, into: destination, placement: placement, limits: limits,
+                context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
-            let locale = AppLanguage.currentLocale
-            let title = archives.count == 1
-                ? String(format: String(localized: "Extracting “%@”…", language: locale), first.lastPathComponent)
-                : String(format: String(localized: "Extracting %lld archives…", language: locale), archives.count)
-            await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
-                command.receipts.map(\.destination)
-            }
+            let title = AppLanguage.currentLocale.text(archives, one: "Extracting “%@”…", many: "Extracting %lld archives…")
+            await self.run(command, title: title, cancellation: cancellation, affected: [destination])
         }
+    }
+
+    /// 圧縮・展開したものの置き場所: 選んだ項目のあるフォルダか、尋ねて選んだフォルダ(やめたら nil)。
+    private func destination(for purpose: ArchiveDestinationPurpose, in folder: URL, choosing: Bool) async -> URL? {
+        choosing ? await asking { await $0.chooseDestinationFolder(for: purpose, startingAt: folder) } ?? nil : folder
+    }
+
+    /// 項目がどれも同じフォルダにあれば、そのフォルダ。
+    static func commonFolder(of urls: [URL]) -> URL? {
+        guard let folder = urls.first?.deletingLastPathComponent() else { return nil }
+        let id = FileBrowserState.id(for: folder)
+        return urls.allSatisfy { FileBrowserState.id(for: $0.deletingLastPathComponent()) == id } ? folder : nil
     }
 
     /// 帯へ繋ぐ進捗の受け口。**最新の 1 件だけを、間を空けてメインアクターへ渡す**(`ProgressRelay`。2026-09-15 の実機検証)。
@@ -807,8 +754,10 @@ final class FileBrowserOperations: ObservableObject {
     ///   `run` が自分の帯を出せば、その帯に替わる。
     @discardableResult
     private func enqueue(title: String? = nil, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        // ここに並ぶのはどれもファイルを変える操作(型コメント「読み取り専用モード」)。
+        guard !isReadOnly else { return Task {} }
         let previous = queueTail
-        let preparingTitle = title ?? String(localized: "Preparing…", language: AppLanguage.currentLocale)
+        let preparingTitle = title ?? AppLanguage.currentLocale.text("Preparing…")
         // **並んでいる間も自分と状態を持っておく**(2026-09-15 の 3 回目の監査)。仕事の閉包は `[weak self]` で、状態は弱く持つので、以前は
         // 走っている操作の途中でウインドウを閉じると、後ろに並んでいた操作(ペースト・取り消し)が確認も報告も無く捨てられていた
         // (`detachFromWindow` の「並んでいる操作は止めない」と食い違う)。持つのは並んだ仕事が終わるまでだけ。
@@ -821,8 +770,7 @@ final class FileBrowserOperations: ObservableObject {
         let workToken = runningWork?.begin()
         let task = Task { @MainActor [self] in
             await previous?.value
-            // 並んでいる間に読み取り専用を ON にした(ファイルブラウザ機能を OFF にした)なら始めない(型コメント「読み取り専用モード」)。
-            // ここに並ぶのはどれもファイルを変える操作。
+            // 並んでいる間に読み取り専用を ON にした(ファイルブラウザ機能を OFF にした)なら始めない。
             if !waitsForPrevious || !isReadOnly {
                 let preparing = beginActivity(title: preparingTitle, cancellation: nil)
                 preparingActivityID = preparing
@@ -849,18 +797,17 @@ final class FileBrowserOperations: ObservableObject {
 
     /// コマンドを積み場所で実行し、帯・読み直し・選択・報告までを済ませる。
     ///
-    /// - Parameter placed: 成功後に選ぶ項目(今のフォルダの中のものだけが効く)。
+    /// 置いた項目(`FileCommand.placedItems`)を選ぶ(今のフォルダの中のものだけが効く)。
+    /// - Parameter selectsPlaced: 済んだ時点で、選んでよいか。
     private func run(
         _ command: any FileCommand, title: String?, cancellation: Cancellation?, affected: [URL],
-        placed: (FileCommandResult?) -> [URL]
+        selectsPlaced: () -> Bool = { true }
     ) async {
         guard let stack = commandStack else { return }
         let token = title.map { beginActivity(title: $0, cancellation: cancellation) }
         var problem: FileBrowserProblem?
-        var result: FileCommandResult?
         do {
-            result = try await stack.run(command)
-            problem = result.flatMap { FileBrowserProblem.afterRun($0, operationName: command.displayName) }
+            problem = FileBrowserProblem.afterRun(try await stack.run(command), operationName: command.displayName)
         } catch let rollback as CompositeRollbackError {
             problem = FileBrowserProblem(
                 title: rollback.localizedDescription, message: FileBrowserProblem.listing(rollback.failures), presentation: .row(item: nil)
@@ -871,7 +818,7 @@ final class FileBrowserOperations: ObservableObject {
             }
         }
         if let token { endActivity(token) }
-        didChangeFileSystem(affected: affected, selecting: placed(result))
+        didChangeFileSystem(affected: affected, selecting: selectsPlaced() ? command.placedItems : [])
         // **帯を片付けてから見せる**(型コメント)。
         if let problem { presenter?.showProblem(problem) }
     }
@@ -1006,10 +953,8 @@ final class FileBrowserOperations: ObservableObject {
     }
 
     private func readPasteboardURLs() -> [URL] {
-        (pasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLOptions) as? [URL]) ?? []
+        FileURLTransfer.fileURLs(in: pasteboard)
     }
-
-    private static let fileURLOptions: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
 
     /// `item` を移動したあと、取り消しで元のフォルダへ戻せるか = 元のフォルダへ書けるか。
     ///
@@ -1058,9 +1003,9 @@ final class FileBrowserOperations: ObservableObject {
     /// 取り消しの題(「%lld 項目の移動」など)。
     static func transferName(count: Int, kind: TransferKind, locale: Locale = AppLanguage.currentLocale) -> String {
         let format = switch kind {
-        case .move: String(localized: "Move of %lld Items", language: locale)
-        case .copy: String(localized: "Copy of %lld Items", language: locale)
-        case .moveAndCopy: String(localized: "Move and Copy of %lld Items", language: locale)
+        case .move: locale.text("Move of %lld Items")
+        case .copy: locale.text("Copy of %lld Items")
+        case .moveAndCopy: locale.text("Move and Copy of %lld Items")
         }
         return String(format: format, count)
     }
@@ -1068,9 +1013,9 @@ final class FileBrowserOperations: ObservableObject {
     /// 進捗の帯の題。
     static func activityTitle(count: Int, kind: TransferKind, locale: Locale = AppLanguage.currentLocale) -> String {
         let format = switch kind {
-        case .move: String(localized: "Moving %lld items…", language: locale)
-        case .copy: String(localized: "Copying %lld items…", language: locale)
-        case .moveAndCopy: String(localized: "Moving and copying %lld items…", language: locale)
+        case .move: locale.text("Moving %lld items…")
+        case .copy: locale.text("Copying %lld items…")
+        case .moveAndCopy: locale.text("Moving and copying %lld items…")
         }
         return String(format: format, count)
     }
@@ -1124,13 +1069,6 @@ struct FileBrowserActivity: Equatable, Identifiable {
     /// バイトが動き始めた時刻(残り時間の見積りはここからの平均速度。計測 1 秒未満なら出さない)。
     var bytesStartedAt: Date?
 
-    init(id: UUID, title: String, progress: FileOperationProgress, isCancellable: Bool) {
-        self.id = id
-        self.title = title
-        self.progress = progress
-        self.isCancellable = isCancellable
-    }
-
     /// 残り秒数。総量が分からない・動き始めて 1 秒未満・まだ速度が出ていないなら nil。
     func estimatedSecondsRemaining(now: Date = Date()) -> TimeInterval? {
         guard let started = bytesStartedAt, progress.totalBytes > 0, progress.completedBytes > 0 else { return nil }
@@ -1164,10 +1102,8 @@ struct FileBrowserProblem: Equatable {
     static func partialFailure(operationName: String, failures: [FailedItem]) -> FileBrowserProblem {
         let locale = AppLanguage.currentLocale
         return FileBrowserProblem(
-            title: String(
-                // 操作の名前は入れない(「エイリアスを作成で処理できなかった…」のように文が崩れた ―― 2026-10-24。どの項目か・なぜかは一覧が言う)。
-                localized: "Some items couldn’t be processed.", language: locale
-            ),
+            // 操作の名前は入れない(「エイリアスを作成で処理できなかった…」のように文が崩れた ―― 2026-10-24。どの項目か・なぜかは一覧が言う)。
+            title: locale.text("Some items couldn’t be processed."),
             message: listing(failures, locale: locale),
             presentation: .row(item: failures.count == 1 ? failures[0].url : nil)
         )
@@ -1182,7 +1118,7 @@ struct FileBrowserProblem: Equatable {
         switch error as? FileOperationError {
         case .insufficientFreeSpace? where item != nil:
             return FileBrowserProblem(
-                title: String(format: String(localized: "The item “%@” can’t be copied because there isn’t enough free space.", language: locale), item!.lastPathComponent),
+                title: locale.text("The item “%@” can’t be copied because there isn’t enough free space.", item!.lastPathComponent),
                 message: "", presentation: .row(item: item)
             )
         case .destinationInsideSource?:
@@ -1195,7 +1131,7 @@ struct FileBrowserProblem: Equatable {
             let description = error.localizedDescription
             return FileBrowserProblem(
                 title: description.isEmpty
-                    ? String(format: String(localized: "%@ couldn’t be completed.", language: locale), operationName.quotedForDialog(locale: locale))
+                    ? locale.text("%@ couldn’t be completed.", operationName.quotedForDialog(locale: locale))
                     : description,
                 message: "", presentation: .row(item: item)
             )
@@ -1224,8 +1160,8 @@ struct FileBrowserProblem: Equatable {
             return FileBrowserProblem(
                 title: String(
                     format: isRedo
-                        ? String(localized: "%@ could only be partly redone.", language: locale)
-                        : String(localized: "%@ could only be partly undone.", language: locale),
+                        ? locale.text("%@ could only be partly redone.")
+                        : locale.text("%@ could only be partly undone."),
                     // 操作の名前はメニュー(「取り消す」の項目)と同じ「」括りなので、行の題では “…” にする(docs/09 の括りの決まり。
                     // 2026-10-24 の実機確認で「「動かす.zip」の移動は…」と出ていた)。
                     name.quotedForDialog(locale: locale)
@@ -1236,15 +1172,13 @@ struct FileBrowserProblem: Equatable {
         case let .failed(name, reason, canRetry):
             var message = reason
             if canRetry {
-                message += "\n\n" + String(
-                    localized: "It’s still in the Undo history, so you can try again after fixing the problem.", language: locale
-                )
+                message += "\n\n" + locale.text("It’s still in the Undo history, so you can try again after fixing the problem.")
             }
             return FileBrowserProblem(
                 title: String(
                     format: isRedo
-                        ? String(localized: "%@ couldn’t be redone.", language: locale)
-                        : String(localized: "%@ couldn’t be undone.", language: locale),
+                        ? locale.text("%@ couldn’t be redone.")
+                        : locale.text("%@ couldn’t be undone."),
                     name.quotedForDialog(locale: locale)
                 ),
                 message: message,
@@ -1264,10 +1198,7 @@ struct FileBrowserProblem: Equatable {
             return "\(name): \(item.reason)"
         }
         if failures.count > listedFailureLimit {
-            lines.append(String(
-                format: String(localized: "…and %lld more.", language: locale),
-                failures.count - listedFailureLimit
-            ))
+            lines.append(locale.text("…and %lld more.", failures.count - listedFailureLimit))
         }
         return lines.joined(separator: "\n")
     }

@@ -12,9 +12,7 @@ enum SecretFolderPrivatePlacement: String, CaseIterable, Identifiable, Hashable,
     /// 毎回、新しいシークレットウインドウで開く。
     case newPrivateWindow
 
-    var id: String { rawValue }
-
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .tabInPrivateWindow: "As a Tab in a Private Window"
         case .replaceInPrivateWindow: "In Place of the Book in a Private Window"

@@ -22,11 +22,11 @@ import SwiftUI
 /// パネル面(PanelSurface)ではないので、文字の輪郭処理(.panelOutlinedContent等)は不要
 /// ―― 背景は`.regularMaterial`で、ユーザーが任意の色で塗れる面ではない。
 struct BookLoadingOverlay: View {
-    /// 読み込み中でなければnil(このときオーバーレイは何も描かない)。開く前の確かめの間(`AppState.isWaitingToOpen`)は、
+    /// 読み込み中でなければnil(このときオーバーレイは何も描かない)。開く前の確かめの間(`BookOpening.isWaitingToOpen`)は、
     /// 件数の無い値を渡す(2026-10-06 の応答性の点検 R2 ―― 確かめから読み込みへ途切れずに出し続ける)。
     let progress: BookLoadProgress?
-    /// 開く前の確かめの種類(本の場所を確かめているだけ・コレクションへ足している。`AppState.OpenWait.Purpose`)。nil は本を開いている。
-    var purpose: AppState.OpenWait.Purpose?
+    /// 開く前の確かめの種類(本の場所を確かめているだけ・コレクションへ足している。`BookOpening.Wait.Purpose`)。nil は本を開いている。
+    var purpose: BookOpening.Wait.Purpose?
     let onCancel: () -> Void
 
     /// 表示までの待ち時間。「反応が無い」と感じ始める手前に置いてある。
@@ -94,8 +94,7 @@ struct BookLoadingOverlay: View {
                 }
                 if let name = progress.currentArchiveName {
                     Text(name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote()
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(name)

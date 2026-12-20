@@ -117,12 +117,10 @@ extension BookMetadataStore.BatchEntry {
 
 extension BookmarkStore {
     /// 2026-12-16 までの引数名(`persists`)のまま。false は `.discarded`(書く口が行に触れない)。
-    static func resolveKeys(
-        for targets: [BookmarkRow], legacyOrderedKeys: [String], currentOrderedKeys: [String], persists: Bool,
-        records: Records
+    func resolveKeys(
+        for targets: [BookmarkRow], legacyOrderedKeys: [String], currentOrderedKeys: [String], persists: Bool
     ) -> (resolved: [UUID: Int], didChange: Bool) {
-        resolveKeys(for: targets, legacyOrderedKeys: legacyOrderedKeys, currentOrderedKeys: currentOrderedKeys,
-                    recording: persists ? .kept : .discarded, records: records)
+        resolveKeys(for: targets, currentOrderedKeys: currentOrderedKeys, recording: persists ? .kept : .discarded) { legacyOrderedKeys }
     }
 
     @discardableResult
@@ -131,7 +129,7 @@ extension BookmarkStore {
         fileNodeIdentifier: FileNodeIdentifier? = nil
     ) -> Bool {
         addBookmark(bookID: bookID, pageIndex: pageIndex, pageKey: pageKey, name: name,
-                    fileNodeIdentifier: fileNodeIdentifier, recording: .kept)
+                    anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), recording: .kept)
     }
 
     @discardableResult
@@ -139,7 +137,8 @@ extension BookmarkStore {
         bookID: String, entries: [(pageIndex: Int, pageKey: String?, name: String)],
         fileNodeIdentifier: FileNodeIdentifier? = nil
     ) -> Int {
-        addBookmarks(bookID: bookID, entries: entries, fileNodeIdentifier: fileNodeIdentifier, recording: .kept)
+        addBookmarks(entries.map { BookmarkRow(bookID: bookID, pageIndex: $0.pageIndex, pageKey: $0.pageKey, name: $0.name) },
+                     forBookID: bookID, anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), recording: .kept)
     }
 
     @discardableResult
@@ -197,7 +196,9 @@ extension LayoutStore {
     }
 
     func setCoverPageKey(forBookID bookID: String, anchors: BookRowAnchors?, pageKey: String, displayName: String) {
-        setCoverPageKey(forBookID: bookID, anchors: anchors, pageKey: pageKey, displayName: displayName, recording: .kept)
+        applyCoverPageKey(
+            to: existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: .kept), bookID: bookID,
+            pageKey: pageKey, displayName: displayName, recording: .kept)
     }
 
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL) async throws {

@@ -1,14 +1,8 @@
 import SwiftUI
 
-/// 組のボタン(キャンセル / 実行)の幅をそろえる(ユーザー指摘の繰り返し。MetadataButtonWidthEstimator.equalWidth)。
-private func pairedButtonWidth(_ labels: [String]) -> CGFloat {
-    MetadataButtonWidthEstimator.equalWidth(for: labels, minWidth: 80, chrome: 0)
-}
-
 /// 今ある項目に掛ける前の確認(docs/plans/auto-rename-study.md §8 の 2)。変わる名前と、変えずに見送る項目を並べる。
 struct AutoRenameConfirmationSheet: View {
     @EnvironmentObject private var service: AutoRenameService
-    @EnvironmentObject private var store: AutoRenameStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     /// 開いた時点の確認待ちの対象(開いている間に増えたものは次の確認へ回す)。呼び出し側がシートを開いたときの値を渡す
@@ -29,8 +23,7 @@ struct AutoRenameConfirmationSheet: View {
             Text("Rename Items Already in the Folders?")
                 .font(.headline)
             Text("These rules apply to items that are already in their target folders. Items added later are renamed without asking.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             if didRebuildPreview {
                 Label(
@@ -81,24 +74,16 @@ struct AutoRenameConfirmationSheet: View {
             .frame(minHeight: 260)
             HStack {
                 if let items {
-                    Text(String(
-                        format: String(localized: "%1$lld items will be renamed · %2$lld left as they are", language: locale),
-                        items.filter { $0.newName != nil }.count, items.filter { $0.newName == nil }.count
+                    Text(locale.text(
+                        "%1$lld items will be renamed · %2$lld left as they are",
+                        items.filter { $0.newName != nil }.count,
+                        items.filter { $0.newName == nil }.count
                     ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                 }
-                Spacer()
-                let width = pairedButtonWidth([
-                    String(localized: "Not Now", language: locale), String(localized: "Rename", language: locale),
-                ])
-                Button {
+                SheetButtons(cancel: "Not Now", confirm: "Rename", isDisabled: items == nil, minWidth: 80) {
                     dismiss()
-                } label: {
-                    Text("Not Now").frame(minWidth: width)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button {
+                } onConfirm: {
                     guard let preview else { return }
                     // 見せた一覧と同じ規則のときだけ確認する(AutoRenameService.confirm(_:))。違えば作り直して見せ直す。
                     if service.confirm(preview) {
@@ -108,11 +93,7 @@ struct AutoRenameConfirmationSheet: View {
                         didRebuildPreview = true
                         previewRevision += 1
                     }
-                } label: {
-                    Text("Rename").frame(minWidth: width)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(items == nil)
             }
         }
         .padding(20)
@@ -138,8 +119,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
             Text("Target Folders That Seem to Have Moved")
                 .font(.headline)
             Text("These target folders weren’t found where they were, so they were turned off. Choose the ones to update to the new location. Rules that were on go back on after you check the changes.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             Table(service.moveSuggestions, selection: $rowSelection) {
                 TableColumn("Update") { suggestion in
@@ -181,30 +161,19 @@ struct AutoRenameMoveSuggestionsSheet: View {
                 .disabled(ids.isEmpty)
             }
             .frame(minHeight: 220)
-            HStack {
-                Spacer()
-                let width = pairedButtonWidth([
-                    String(localized: "Cancel", language: locale), String(localized: "Update", language: locale),
-                ])
-                Button {
+            // 押して何かが起きるときだけ押せる(TW-17。以前は `chosen` が空かだけを見ていて、残ったチェックが「更新できる」で
+            // なくなった行だけだと、押せるのに何もしなかった)。
+            SheetButtons(
+                confirm: "Update",
+                isDisabled: !service.moveSuggestions.contains { chosen.contains($0.id) && $0.status == .updatable }, minWidth: 80
+            ) {
+                dismiss()
+            } onConfirm: {
+                let selected = service.moveSuggestions.filter { chosen.contains($0.id) && $0.status == .updatable }
+                Task {
+                    await service.applyMoveSuggestions(selected)
                     dismiss()
-                } label: {
-                    Text("Cancel").frame(minWidth: width)
                 }
-                .keyboardShortcut(.cancelAction)
-                Button {
-                    let selected = service.moveSuggestions.filter { chosen.contains($0.id) && $0.status == .updatable }
-                    Task {
-                        await service.applyMoveSuggestions(selected)
-                        dismiss()
-                    }
-                } label: {
-                    Text("Update").frame(minWidth: width)
-                }
-                .keyboardShortcut(.defaultAction)
-                // 押して何かが起きるときだけ押せる(TW-17。以前は `chosen` が空かだけを見ていて、残ったチェックが「更新できる」で
-                // なくなった行だけだと、押せるのに何もしなかった)。
-                .disabled(!service.moveSuggestions.contains { chosen.contains($0.id) && $0.status == .updatable })
             }
         }
         .padding(20)
@@ -230,15 +199,15 @@ struct AutoRenameMoveSuggestionsSheet: View {
                 .truncationMode(.head)
                 .help(Text(verbatim: suggestion.foundPath ?? ""))
         case .inTrash:
-            reason(String(localized: "In the Trash", language: locale))
+            reason(locale.text("In the Trash"))
         case .outsideFavorites:
-            reason(String(localized: "Not in Favorite Locations", language: locale))
+            reason(locale.text("Not in Favorite Locations"))
         case .networkVolume:
-            reason(String(localized: "On a network volume", language: locale))
+            reason(locale.text("On a network volume"))
         case .noAccess:
-            reason(String(localized: "No access", language: locale))
+            reason(locale.text("No access"))
         case .notFound:
-            reason(String(localized: "Couldn’t be found", language: locale))
+            reason(locale.text("Couldn’t be found"))
         }
     }
 
@@ -297,9 +266,8 @@ struct AutoRenameActivityLogSheet: View {
                     .foregroundStyle(.orange)
             }
             HStack {
-                Text(String(format: String(localized: "%lld entries", language: locale), log.entries.count))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(locale.text("%lld entries", log.entries.count))
+                    .secondaryNote()
                 Spacer()
                 Button("Restore Original Names") {
                     Task { restoreProblem = await service.restore(entryIDs: selection) }
@@ -329,22 +297,22 @@ struct AutoRenameActivityLogSheet: View {
                 .lineLimit(1)
                 .help(Text(verbatim: newName))
         case .skipped(let result, let reason):
-            Label(String(format: String(localized: "Left as it is: %@", language: locale), reason), systemImage: "minus.circle")
+            Label(locale.text("Left as it is: %@", reason), systemImage: "minus.circle")
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .help(Text(verbatim: "\(result)\n\(reason)"))
         case .failed(let newName, let message):
-            Label(String(format: String(localized: "Couldn’t rename to “%1$@”: %2$@", language: locale), newName, message),
+            Label(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message),
                   systemImage: "xmark.octagon")
                 .foregroundStyle(.red)
                 .lineLimit(1)
                 // 新しい名前も省略されうるので、文の全体を出す(2026-10-12 ―― 以前は理由だけだった)。
-                .help(Text(verbatim: String(format: String(localized: "Couldn’t rename to “%1$@”: %2$@", language: locale), newName, message)))
+                .help(Text(verbatim: locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message)))
         case .restored(let fromName):
-            Label(String(format: String(localized: "Restored from “%@”", language: locale), fromName), systemImage: "arrow.uturn.backward")
+            Label(locale.text("Restored from “%@”", fromName), systemImage: "arrow.uturn.backward")
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .help(Text(verbatim: String(format: String(localized: "Restored from “%@”", language: locale), fromName)))
+                .help(Text(verbatim: locale.text("Restored from “%@”", fromName)))
         }
     }
 }

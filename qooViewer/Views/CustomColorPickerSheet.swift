@@ -1,6 +1,62 @@
 import AppKit
 import SwiftUI
 
+/// 色の指定ダイアログの1回ぶん。画面は`@State`に持ち、`.sheet(item:)`へ渡す(シートは行ではなく画面の土台側に付ける ――
+/// SettingsColorRowのコメント参照)。
+///
+/// 画面の値(`@State`)なので、参照1つで済むクラスにしてある(構造体にすると、文言と閉包ごと写すコードが画面ごとに作られる)。
+final class ColorPicking: Identifiable {
+    /// ダイアログの見出しに出す、何の色を選んでいるのかを表す文言。
+    let titleKey: LocalizedStringKey
+    /// ダイアログを開いた時点のカスタム色(編集の出発点)。
+    let initialColor: RGBColorValue
+    /// 「選択」が押されたときだけ、確定した色を渡して呼ばれる。キャンセル時は呼ばれない。
+    let onCommit: (RGBColorValue) -> Void
+    /// キャンセルされたときだけ呼ばれる(Binding.customizingが、選択を開く前の値へ戻すのに使う)。
+    ///
+    /// `.sheet(onDismiss:)`ではなく専用のクロージャにしているのは、あちらが「選択」とキャンセルの
+    /// どちらでも呼ばれてしまい区別できないため。このシートはシート外クリックでは閉じず、
+    /// Escは下の「キャンセル」ボタン(`.cancelAction`)が受けるので、閉じる経路は
+    /// 「選択」とキャンセルの2つしかなく、取りこぼしは起きない。
+    let onCancel: () -> Void
+
+    init(
+        titleKey: LocalizedStringKey, initialColor: RGBColorValue,
+        onCommit: @escaping (RGBColorValue) -> Void, onCancel: @escaping () -> Void = {}
+    ) {
+        self.titleKey = titleKey
+        self.initialColor = initialColor
+        self.onCommit = onCommit
+        self.onCancel = onCancel
+    }
+}
+
+extension Binding where Value == ColorPicking? {
+    /// プリセットのポップアップ用のBinding。値を保存するだけでなく、「カスタム」が選ばれたらその場で色の指定ダイアログを開く。
+    ///
+    /// `.onChange`ではなくBindingの`set`側で開いているのは、**既に「カスタム」が選ばれている
+    /// 状態でもう一度「カスタム」を選び直したとき**にも開けるようにするため。`.onChange`は
+    /// 値が変わったときにしか呼ばれないので、その場合に何も起きず、一度別のプリセットへ
+    /// 逃げてから戻る以外に色を編集し直す方法が無くなってしまう。
+    ///
+    /// キャンセルされたら、選択自体を開く前の値へ戻す(「キャンセルしたのに色の種類だけ変わってしまった」を防ぐため)。
+    /// 直前も「カスタム」だったなら、色だけが元のまま残る。
+    func customizing<Option: Equatable>(
+        _ option: Binding<Option>, custom: Option, titleKey: LocalizedStringKey, color: Binding<RGBColorValue>
+    ) -> Binding<Option> {
+        Binding<Option>(get: { option.wrappedValue }, set: { newValue in
+            let previous = option.wrappedValue
+            option.wrappedValue = newValue
+            guard newValue == custom else { return }
+            wrappedValue = ColorPicking(titleKey: titleKey, initialColor: color.wrappedValue) {
+                color.wrappedValue = $0
+            } onCancel: {
+                option.wrappedValue = previous
+            }
+        })
+    }
+}
+
 /// 任意の色を指定するためのダイアログ。
 ///
 /// 元はビューアの背景色専用(`BackgroundColorPickerSheet`)だったが、「外観」画面の追加で
@@ -18,36 +74,13 @@ import SwiftUI
 /// 呼び出し元へ渡す。キャンセルすると何も起きないので、いじった結果が気に入らなければ
 /// そのまま閉じれば元の色のままになる。
 struct CustomColorPickerSheet: View {
-    /// ダイアログの見出しに出す、何の色を選んでいるのかを表す文言。
-    /// 呼び出し元ごとに違うのはここだけなので、パラメータもこれ1つに留めてある。
-    let titleKey: LocalizedStringKey
-    /// ダイアログを開いた時点のカスタム色(編集の出発点)。
-    let initialColor: RGBColorValue
-    /// 「選択」が押されたときだけ、確定した色を渡して呼ばれる。キャンセル時は呼ばれない。
-    let onCommit: (RGBColorValue) -> Void
-    /// キャンセルされたときだけ呼ばれる。呼び出し元は「カスタム」を選んだこと自体を
-    /// ダイアログを開く前の値へ戻すのに使う(AppearanceSettingsView参照)。
-    ///
-    /// `.sheet(onDismiss:)`ではなく専用のクロージャにしているのは、あちらが「選択」とキャンセルの
-    /// どちらでも呼ばれてしまい区別できないため。このシートはシート外クリックでは閉じず、
-    /// Escは下の「キャンセル」ボタン(`.cancelAction`)が受けるので、閉じる経路は
-    /// 「選択」とキャンセルの2つしかなく、取りこぼしは起きない。
-    let onCancel: () -> Void
-
+    private let picking: ColorPicking
     @Environment(\.dismiss) private var dismiss
     @State private var workingColor: RGBColorValue
 
-    init(
-        titleKey: LocalizedStringKey,
-        initialColor: RGBColorValue,
-        onCommit: @escaping (RGBColorValue) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        self.titleKey = titleKey
-        self.initialColor = initialColor
-        self.onCommit = onCommit
-        self.onCancel = onCancel
-        self._workingColor = State(initialValue: initialColor)
+    init(_ picking: ColorPicking) {
+        self.picking = picking
+        self._workingColor = State(initialValue: picking.initialColor)
     }
 
     var body: some View {
@@ -78,7 +111,7 @@ struct CustomColorPickerSheet: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(titleKey)
+            Text(picking.titleKey)
                 .font(.headline)
             Text("Pick a color from the palette, then fine-tune it with the RGB sliders.")
                 .font(.subheadline)
@@ -116,13 +149,7 @@ struct CustomColorPickerSheet: View {
         return Button {
             workingColor = entry
         } label: {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(entry.color)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        // 白や白に近いマスが背景に溶けないよう、全マスに薄い枠線を敷く。
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                )
+            ColorSwatch(color: entry.color, width: Self.swatchSize, height: Self.swatchSize)
                 .overlay {
                     if isSelected {
                         // チェックマークの色は下地の明るさで反転させる(暗いマスの上の黒い
@@ -132,7 +159,6 @@ struct CustomColorPickerSheet: View {
                             .foregroundStyle(entry.isLight ? Color.black : Color.white)
                     }
                 }
-                .frame(width: Self.swatchSize, height: Self.swatchSize)
         }
         .buttonStyle(.plain)
         .help(entry.hexString)
@@ -201,13 +227,7 @@ struct CustomColorPickerSheet: View {
 
     private var preview: some View {
         VStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(workingColor.color)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                )
-                .frame(width: 84, height: 84)
+            ColorSwatch(color: workingColor.color, cornerRadius: 8, width: 84, height: 84)
                 .accessibilityLabel(Text("Preview"))
                 .accessibilityValue(Text(workingColor.hexString))
 
@@ -226,24 +246,18 @@ struct CustomColorPickerSheet: View {
             // 開いた時点の色に戻す。パレットとスライダーで散々いじったあと、
             // ダイアログを閉じずにやり直せるようにするための逃げ道。
             Button("Revert") {
-                workingColor = initialColor
+                workingColor = picking.initialColor
             }
-            .disabled(workingColor == initialColor)
-
-            Spacer()
-
-            Button("Cancel", role: .cancel) {
-                onCancel()
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
+            .disabled(workingColor == picking.initialColor)
 
             // 確定のボタンは何をするかの動詞(2026-09-27、監査 docs/plans/macos-conventions-audit-2026-09-26.md の 14。以前は「OK」)。
-            Button("Choose") {
-                onCommit(workingColor)
+            SheetButtons(confirm: "Choose") {
+                picking.onCancel()
+                dismiss()
+            } onConfirm: {
+                picking.onCommit(workingColor)
                 dismiss()
             }
-            .keyboardShortcut(.defaultAction)
         }
         .padding(16)
     }

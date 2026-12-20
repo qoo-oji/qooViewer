@@ -24,7 +24,7 @@ import SwiftUI
 ///
 /// **落とされたファイルの入っていたフォルダにも、打ったパスにも権限は付いてこない。**
 /// その場合は「アクセスを許可」を出して、既存の導線
-/// (AppState.ensureAccess(toFolder:message:)と同じ形のNSOpenPanel)で許可してもらう。
+/// (FolderAccessStore.requestAccess。本の「同じフォルダ」の許可と同じ口)で許可してもらう。
 /// 許可されるまで自動登録は静かに何もしない。
 ///
 /// シート/ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない
@@ -138,7 +138,7 @@ struct CollectionAutoFolderRow: View {
             // 空にすれば自動登録なしへ戻る(「クリア」のボタンを置かない理由)。
             folder = derived.isEmpty ? nil : URL(fileURLWithPath: derived, isDirectory: true)
         }
-        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls in
+        .fileURLDropTarget(isTargeted: $isDropTargeted) { urls, _ in
             adoptDroppedFolder(urls)
         }
     }
@@ -150,7 +150,7 @@ struct CollectionAutoFolderRow: View {
     /// ここではドロップ中の枠を自分で太らせたい、という事情も重なる。
     private var pathField: some View {
         TextField(
-            String(localized: "None (no auto-add)", language: locale), text: $pathText
+            locale.text("None (no auto-add)"), text: $pathText
         )
         .textFieldStyle(.plain)
         .lineLimit(1)
@@ -180,15 +180,11 @@ struct CollectionAutoFolderRow: View {
     }
 
     private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = panelStartDirectory()
-        panel.prompt = String(localized: "Choose", language: locale)
-        panel.message = String(
-            localized: "Choose a folder whose new books are added to this collection.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose a folder whose new books are added to this collection."),
+            startingAt: panelStartDirectory()
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let chosen = urls?.first else { return }
@@ -233,22 +229,13 @@ struct CollectionAutoFolderRow: View {
         }
     }
 
-    /// 権限の付いていないフォルダ(落とされたファイルの親など)への許可を求める。
-    /// AppState.ensureAccess(toFolder:message:)と同じ形・同じ保存先。
+    /// 権限の付いていないフォルダ(落とされたファイルの親など)への許可を求める(FolderAccessStore.requestAccess)。
     private func grantAccess(to folder: URL) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folder
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(
-            localized: "Grant access to this folder.",
-            language: locale
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let granted = urls?.first else { return }
-            Task { await folderAccess.add(url: granted) }
+        Task {
+            _ = await folderAccess.requestAccess(
+                toFolder: folder, message: locale.text("Grant access to this folder."),
+                locale: locale
+            )
         }
     }
 }
@@ -271,10 +258,11 @@ nonisolated enum FolderExistenceProbe {
             await FileSystem.run { access in
                 // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は
                 // `fileExists` を自分で呼んでいた)。欄は許可を問わず、そのパスにフォルダが在るかだけを答える(案内は欄が許可を別に見る)。
-                ItemStatus.judgeFolder(
+                if case .present = ItemStatus.judgeFolder(
                     atPath: path, recordedVolume: nil, hasAccess: true, bookmark: nil, followsLink: true, volumes: .current(),
                     access: access
-                ).presentURL != nil
+                ) { return true }
+                return false
             }
         }
     }

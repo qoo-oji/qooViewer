@@ -148,10 +148,8 @@ final class NameCheck {
         beforeHasher.combine(names.count)
         let newBeforeKey = beforeHasher.finalize()
         let known = newBeforeKey == beforeKey && beforeOutcomes.count == names.count ? beforeOutcomes : nil
-        task = Task { [weak self] in
+        task = Task.after(.milliseconds(300)) { [weak self] in
             // 打っている途中の型で何度も読み直さない(1 文字ごとに蔵書ぜんぶを読むことになる)。
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
             // 外側の Task を取り消しても `Task.detached` には伝わらない。以前は打ち直すたびに、取り消された回の判定も全冊ぶん
             // 最後まで走り(規則が遅いと 1 冊あたり qooMeta の予算 20ms)、協調スレッドを占める回が積み上がった(2026-10-25 の
             // ハング・クラッシュの監査 #9)。取り消しを中へ伝え、中でも 64 冊ごとに見て打ち切る。
@@ -212,8 +210,6 @@ struct NameCheckPane: View {
 
     enum Filter: String, CaseIterable, Identifiable {
         case problems, changed, all
-        var id: String { rawValue }
-
         var title: String {
             switch self {
             case .problems: "Not read in full"
@@ -409,7 +405,7 @@ private struct NameCheckRow: View {
                 // 2 行に収まらない名前の全体(2026-10-12)。
                 Text(marked).font(.body.monospaced()).textSelection(.enabled).lineLimit(2)
                     .help(String(marked.characters))
-                Text(reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(reason).secondaryNote().lineLimit(2)
             }
             Spacer(minLength: 0)
             // 読み残しの行だけ、その括弧を除外する文字列へ足す釦を出す。

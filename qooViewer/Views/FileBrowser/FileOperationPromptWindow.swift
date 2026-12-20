@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 
 /// ファイル操作の問い合わせと報告を、**Finder の「コピー」「ゴミ箱」ウインドウの行と同じ形で**見せる(2026-10-24、ユーザー決定)。
@@ -48,7 +49,7 @@ final class FileOperationPromptCenter {
     /// 新しい行が先頭。
     private var rows: [PromptRowView] = []
     private var window: FileOperationPromptWindow?
-    private var ownerObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
+    private var ownerObservers: [ObjectIdentifier: AnyCancellable] = [:]
 
     /// 行を出して、ボタンが押されるまで待つ。待っている仕事が取り消されたら、持ち主が閉じたときと同じ答え
     /// (`answerWhenOwnerCloses`、無ければ左端)で行を片付けて返る(書き出しの中止で行が残らないように)。
@@ -100,19 +101,14 @@ final class FileOperationPromptCenter {
         }
         // 閉じるのを見張る相手を、行の残っている持ち主だけにする。
         let owners = Set(rows.compactMap { $0.owner.map(ObjectIdentifier.init) })
-        for (id, observer) in ownerObservers where !owners.contains(id) {
-            NotificationCenter.default.removeObserver(observer)
-            ownerObservers[id] = nil
-        }
+        ownerObservers = ownerObservers.filter { owners.contains($0.key) }
     }
 
     private func watch(_ owner: NSWindow) {
         let id = ObjectIdentifier(owner)
         guard ownerObservers[id] == nil else { return }
-        ownerObservers[id] = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: owner, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.ownerWillClose(id) }
+        ownerObservers[id] = NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: owner) { [weak self] _ in
+            self?.ownerWillClose(id)
         }
     }
 

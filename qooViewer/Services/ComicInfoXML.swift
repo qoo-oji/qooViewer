@@ -85,7 +85,7 @@ nonisolated enum ComicInfoXML {
     private static func appendText(_ lines: inout [String], _ name: String, _ value: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        lines.append("  <\(name)>\(escape(trimmed))</\(name)>")
+        lines.append("  <\(name)>\(trimmed.escapedForXML())</\(name)>")
     }
 
     private static func appendInt(_ lines: inout [String], _ name: String, _ value: Int?) {
@@ -110,10 +110,10 @@ nonisolated enum ComicInfoXML {
                 attributes.append("ImageSize=\"\(imageSize)\"")
             }
             if let key = page.key, !key.isEmpty {
-                attributes.append("Key=\"\(escape(key))\"")
+                attributes.append("Key=\"\(key.escapedForXML())\"")
             }
             if let bookmark = page.bookmark, !bookmark.isEmpty {
-                attributes.append("Bookmark=\"\(escape(bookmark))\"")
+                attributes.append("Bookmark=\"\(bookmark.escapedForXML())\"")
             }
             if let width = page.imageWidth {
                 attributes.append("ImageWidth=\"\(width)\"")
@@ -124,42 +124,6 @@ nonisolated enum ComicInfoXML {
             lines.append("    <Page \(attributes.joined(separator: " ")) />")
         }
         lines.append("  </Pages>")
-    }
-
-    /// XMLのテキスト・属性値としての最小限のエスケープに加えて、XML 1.0が文書内に持てない
-    /// 制御文字を取り除く。
-    ///
-    /// 取り除きが必要なのは、ここへ来る文字列にユーザーが自由入力したブックマーク名・
-    /// タイトル・著者名が含まれるため。制御文字が1つ混ざっただけでXMLとして壊れ、読み手側は
-    /// ComicInfo.xmlどころかファイル全体を開けなくなることがある(EPUB書き出しで、ファイル名の
-    /// "&"をエスケープせずに書いてOPFが壊れたのと同じ種類の問題)。
-    private static func escape(_ text: String) -> String {
-        var result = ""
-        result.reserveCapacity(text.count)
-        for scalar in text.unicodeScalars {
-            switch scalar {
-            case "&": result += "&amp;"
-            case "<": result += "&lt;"
-            case ">": result += "&gt;"
-            case "\"": result += "&quot;"
-            case "'": result += "&apos;"
-            default:
-                guard isAllowedInXML(scalar) else { continue }
-                result.unicodeScalars.append(scalar)
-            }
-        }
-        return result
-    }
-
-    /// XML 1.0のChar生成規則で許される文字かどうか。
-    private static func isAllowedInXML(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x9, 0xA, 0xD: return true
-        case 0x20...0xD7FF: return true
-        case 0xE000...0xFFFD: return true
-        case 0x10000...0x10FFFF: return true
-        default: return false
-        }
     }
 
     // MARK: - 解析

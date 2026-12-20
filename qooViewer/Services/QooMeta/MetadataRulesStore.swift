@@ -179,7 +179,7 @@ final class MetadataRulesStore {
         if unparsableDiffIssue != nil { return setRulesDiff("") }
         var next = changes
         next.reset(half)
-        return setRulesDiff(next.isEmpty ? "" : String(decoding: next.data(), as: UTF8.self))
+        return setChanges(next)
     }
 
     /// 規則を 1 か所変える。組み立ててみて誤りがあれば、変えずに理由を返す(画面がその場で示す)。
@@ -188,7 +188,11 @@ final class MetadataRulesStore {
         if let refusal = refusalForUnparsableDiff { return refusal }
         var next = changes
         body(&next)
-        return setRulesDiff(next.isEmpty ? "" : String(decoding: next.data(), as: UTF8.self))
+        return setChanges(next)
+    }
+
+    private func setChanges(_ changes: RuleChanges) -> [String] {
+        setRulesDiff(changes.isEmpty ? "" : String(decoding: changes.data(), as: UTF8.self))
     }
 
     /// 規則の差分を入れ替える。読めたら効かせ、誤りがあれば既定のままにして理由を返す。
@@ -235,22 +239,10 @@ final class MetadataRulesStore {
 
     // MARK: - 1 冊ぶんの読み取り(一覧を持たない所から)
 
-    /// bookID(フルパス)から、解析に使う「拡張子を除いたファイル名」を求める。
-    ///
-    /// 単純に`deletingPathExtension()`を使うと、拡張子を持たないフォルダ名の一部が拡張子として
-    /// 削られてしまう(例: 「作品名 vol.3」というフォルダが「作品名 vol」になり、巻数が
-    /// 取れなくなる)。qooViewerが本として開けるファイル形式の拡張子である場合にだけ削ることで、
-    /// フォルダ名を壊さないようにする。
-    ///
-    /// 元は `MetadataEditorViewModel.baseName(forBookID:)`(2026-09-21 に窓の作り直しでここへ移した)。表紙の名前の照合
-    /// (`KnownBooks.matchKey` など)も使うので、**正規化はしない**(qooMeta へ渡す形は `parsingName`)。
+    /// bookID(フルパス)から、解析に使う「拡張子を除いたファイル名」(`BookFileName.displayName` ―― フォルダ名の「作品名 vol.3」を
+    /// 削らない規則はそちら。元は `MetadataEditorViewModel.baseName(forBookID:)`)。
     nonisolated static func baseName(forBookID bookID: String) -> String {
-        // 向きを渡す(渡さないと、ディレクトリかを確かめにパスへ stat する ―― 名前を読むだけなのに、冊数ぶん・ネットワークの本なら
-        // サーバーへの往復になる。2026-09-25 の監査)。名前の取り出しは向きに関わらず同じ。
-        let url = URL(fileURLWithPath: bookID, isDirectory: false)
-        let fileName = url.lastPathComponent
-        guard isArchiveFile(fileName) || isPDFFile(fileName) || isEpubFile(fileName) else { return fileName }
-        return url.deletingPathExtension().lastPathComponent
+        BookFileName.displayName(forBookID: bookID)
     }
 
     /// qooMeta へ渡す名前: `baseName` を合成済みの形へ揃えたもの(`BookName.normalized`。macOS はファイル名を分解形で
@@ -405,41 +397,18 @@ final class MetadataRulesStore {
 
     // MARK: - 保存
 
-    nonisolated private struct Stored: Codable, Sendable {
+    nonisolated fileprivate struct Stored: Codable, Sendable {
         var rulesDiff: String = ""
         var stamps: [MetadataStamp] = []
         /// 以前の対象外のフォルダ(読むだけ。`legacyExcludedFolders`)。
         var excludedFolders: [String] = []
-
-        init(rulesDiff: String, stamps: [MetadataStamp], excludedFolders: [String]) {
-            self.rulesDiff = rulesDiff
-            self.stamps = stamps
-            self.excludedFolders = excludedFolders
-        }
-
-        /// **鍵が無くても、知らない値があっても、読める所だけを読む**(qooMeta の `AppSettings.Stored` と同じ)。
-        init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            var skipped = false
-            func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
-                guard c.contains(key) else { return fallback }
-                if let value = try? c.decode(T.self, forKey: key) { return value }
-                skipped = true
-                return fallback
-            }
-            rulesDiff = read(.rulesDiff, "")
-            let readStamps = read(.stamps, [Lossy<MetadataStamp>]())
-            stamps = readStamps.compactMap(\.value)
-            excludedFolders = read(.excludedFolders, [String]())
-            skippedSomething = skipped || stamps.count != readStamps.count
-        }
 
         var skippedSomething = false
 
         enum CodingKeys: String, CodingKey { case rulesDiff, stamps, excludedFolders }
     }
 
-    nonisolated private struct Lossy<Value: Decodable>: Decodable {
+    nonisolated fileprivate struct Lossy<Value: Decodable>: Decodable {
         var value: Value?
         init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
     }
@@ -583,12 +552,6 @@ nonisolated struct MetadataStamp: Codable, Hashable, Identifiable {
     /// 欄 → 値(並びの欄は値の並び)。
     var values: [QMBookMetadata.Field: [String]]
 
-    init(id: UUID = UUID(), name: String, values: [QMBookMetadata.Field: [String]]) {
-        self.id = id
-        self.name = name
-        self.values = values
-    }
-
     /// 押したときに何が変わるかの短い説明。
     var summary: String {
         QMBookMetadata.Field.allCases.compactMap { field in
@@ -600,6 +563,15 @@ nonisolated struct MetadataStamp: Codable, Hashable, Identifiable {
     // 欄は文字列の鍵にする(Swift の既定の書き方だと鍵と値が交互に並ぶ配列になり、手で直せない)。
     enum CodingKeys: String, CodingKey { case id, name, values }
 
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(Dictionary(uniqueKeysWithValues: values.map { ($0.key.rawValue, $0.value) }), forKey: .values)
+    }
+}
+
+nonisolated extension MetadataStamp {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -609,13 +581,6 @@ nonisolated struct MetadataStamp: Codable, Hashable, Identifiable {
             guard let field = QMBookMetadata.Field(rawValue: pair.key) else { return }
             result[field] = pair.value
         }
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(name, forKey: .name)
-        try c.encode(Dictionary(uniqueKeysWithValues: values.map { ($0.key.rawValue, $0.value) }), forKey: .values)
     }
 }
 
@@ -691,5 +656,24 @@ nonisolated extension Confirmation {
             changed = true
         }
         return changed ? withFields(fields) : self
+    }
+}
+
+nonisolated extension MetadataRulesStore.Stored {
+    /// **鍵が無くても、知らない値があっても、読める所だけを読む**(qooMeta の `AppSettings.Stored` と同じ)。
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        var skipped = false
+        func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            guard c.contains(key) else { return fallback }
+            if let value = try? c.decode(T.self, forKey: key) { return value }
+            skipped = true
+            return fallback
+        }
+        rulesDiff = read(.rulesDiff, "")
+        let readStamps = read(.stamps, [MetadataRulesStore.Lossy<MetadataStamp>]())
+        stamps = readStamps.compactMap(\.value)
+        excludedFolders = read(.excludedFolders, [String]())
+        skippedSomething = skipped || stamps.count != readStamps.count
     }
 }

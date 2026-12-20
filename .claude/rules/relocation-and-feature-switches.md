@@ -19,7 +19,7 @@ through `FileSystemChange.foundOutsideTheApp` (applied simultaneously, never cha
 in-app changes stay chained. Which rows move is decided after the
 move (`BookRelocationPlan.moves`), a "Replace" destination's old rows move to the replaced item's Trash path (`replacedIntoTrash`) and back
 on undo (`returnedFromTrash`) — only rows of an item not trashed are erased (`FileSystemChange.replaced`), and "is it there *at this
-path*" is `BookExistenceProbe.locateAtRecordedPath` — plain `evaluate()` follows the bookmark and says "exists" for an old path. **What
+path*" is `BookExistenceProbe.locateAtRecordedPath` — a plain `ItemStatus.judge` follows the bookmark and says "present" for an old path. **What
 counts as a book** is one rule (`ShelfFolderResolver.isBookEntry`: rule 1 images inside, rule 2 chapter folders; packages never) shared by
 shelves, siblings and `SmartLibraryScanner`; non-book folders' saved data is erased at launch (`NonBookFolderSweeper`), but only for folders
 confirmed by reading every child (`BookExistenceProbe.isNonBookFolder` — "could not read" is never "not a book"). When a feature
@@ -30,7 +30,7 @@ freshness) — the 2026-09-22 audit found ~40 such gaps. File-operation progress
 cover extraction/existence check); the menu bar's **Home** menu (2026-09-15) reads library/collection names from
 `HomeMenuDirectoryStore`, a value copy that publishes only when names, order or membership change. Home-screen menu
 items (Home menu; file-browser items in File/Edit; View menu swapped while Home is shown) read per-window values from
-`MenuCheckmarkState.homeMenu` / `.fileBrowserSelection`, and anything that needs a sheet/alert owned by a view goes
+`MenuCheckmarkState.home` / `.fileBrowser.selection`, and anything that needs a sheet/alert owned by a view goes
 through `WelcomeLibraryState.menuRequest` (docs/09「メニューバーのホーム画面の項目」). **The whole library feature can be
 switched off at run time** (Settings ▸ General ▸ "Enable Collections" — "Enable Libraries" until 2026-12-05 —,
 `AppPreferences.libraryFeatureEnabled`, default ON; 2026-09-21): Home shows only the other enabled features (with only the file

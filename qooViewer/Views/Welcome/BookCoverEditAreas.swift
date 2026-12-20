@@ -114,19 +114,7 @@ struct CollectionCoverEditArea: View {
 
 
     private func chooseExternalFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.image]
-        panel.message = String(
-            localized: "Choose an image to use as the cover.", language: locale
-        )
-        panel.prompt = String(localized: "Choose", language: locale)
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            Task { await controller.setCoverFile(forBookID: item.bookID, fileURL: url) }
-        }
+        controller.chooseCoverFile(forBookID: item.bookID, locale: locale)
     }
 }
 
@@ -352,17 +340,7 @@ struct FileBrowserCoverArea: View {
     }
 
     private func chooseExternalFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.image]
-        panel.message = String(localized: "Choose an image to use as the cover.", language: locale)
-        panel.prompt = String(localized: "Choose", language: locale)
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            Task { await controller.setCoverFile(forBookID: bookID, fileURL: url) }
-        }
+        controller.chooseCoverFile(forBookID: bookID, locale: locale)
     }
 }
 

@@ -24,12 +24,9 @@ enum ReplaceBackupRecovery {
             // 崩れて出るので戻した(同じ直しのレビュー)。見えないアラートで止まって見えた件は、見張りがアラートを窓と取り違えない
             // ようにして直してある(BookWindowOpener.isContentWindowCandidate)。
             for notice in notices(for: outcomes) {
-                let alert = NSAlert()
-                alert.alertStyle = notice.isWarning ? .warning : .informational
-                alert.messageText = notice.title
-                alert.informativeText = notice.message
-                alert.addButton(withTitle: String(localized: "OK", language: AppLanguage.currentLocale))
-                alert.runModal()
+                NSAlert(
+                    notice.title, notice.message, style: notice.isWarning ? .warning : .informational,
+                    .plain(AppLanguage.currentLocale.text("OK"))).runModal()
             }
         }
     }
@@ -57,7 +54,7 @@ enum ReplaceBackupRecovery {
         var notices: [Notice] = []
         if !restored.isEmpty {
             notices.append(Notice(
-                title: String(localized: "Items that were being replaced were put back.", language: locale),
+                title: locale.text("Items that were being replaced were put back."),
                 // 本文は戻した場所の一覧だけ(ダイアログの作法 ―― 題が何をしたかを言っている。docs/09)。
                 message: listing(restored.map(\.path), locale: locale),
                 isWarning: false
@@ -65,13 +62,11 @@ enum ReplaceBackupRecovery {
         }
         if !orphaned.isEmpty {
             notices.append(Notice(
-                title: String(localized: "Some items that were being replaced couldn’t be put back.", language: locale),
+                title: locale.text("Some items that were being replaced couldn’t be put back."),
                 // 一覧は置き換え先の場所(利用者が知っている場所)で書く。以前は退避の隠しフォルダのパス
                 // (`.qooViewer-replace-<UUID>/…`)をそのまま出し、4 行に折り返して読めなかった(2026-10-24 の実機確認)。
                 // 隠しフォルダは同じフォルダにあると説明の文が言っている(Finder で隠しファイルを表示すれば見える)。
-                message: String(
-                    localized: "The originals are kept as hidden items in the same folder.", language: locale
-                ) + "\n" + listing(orphaned.map {
+                message: locale.text("The originals are kept as hidden items in the same folder.") + "\n" + listing(orphaned.map {
                     // 同じフォルダに戻せなかった退避が 2 つ以上あっても見分けられるよう、隠しフォルダの名前を頭だけ添える(UUID まで
                     // 全部出すと 7 行に折り返した ―― 2026-10-24 の実機確認。頭の 8 字で Finder の一覧でも見分けられる)。
                     "\($0.target.path) (\(String($0.backup.deletingLastPathComponent().lastPathComponent.prefix(FileItems.replaceHolderPrefix.count + 8)))…): \($0.reason)"
@@ -85,10 +80,7 @@ enum ReplaceBackupRecovery {
     private static func listing(_ lines: [String], locale: Locale) -> String {
         var shown = lines.prefix(FileBrowserProblem.listedFailureLimit).map { $0 }
         if lines.count > FileBrowserProblem.listedFailureLimit {
-            shown.append(String(
-                format: String(localized: "…and %lld more.", language: locale),
-                lines.count - FileBrowserProblem.listedFailureLimit
-            ))
+            shown.append(locale.text("…and %lld more.", lines.count - FileBrowserProblem.listedFailureLimit))
         }
         return shown.joined(separator: "\n")
     }

@@ -165,13 +165,13 @@ nonisolated enum ArchiveEntryRejection: Error, Sendable, Equatable {
         let locale = AppLanguage.currentLocale
         switch self {
         case .unsafePath:
-            return String(localized: "It was skipped because its path points outside the destination folder.", language: locale)
+            return locale.text("It was skipped because its path points outside the destination folder.")
         case .invalidCharacters:
-            return String(localized: "It was skipped because its name contains control characters.", language: locale)
+            return locale.text("It was skipped because its name contains control characters.")
         case .nameTooLong:
-            return String(localized: "It was skipped because its name is too long.", language: locale)
+            return locale.text("It was skipped because its name is too long.")
         case .symbolicLink:
-            return String(localized: "Symbolic links aren’t extracted.", language: locale)
+            return locale.text("Symbolic links aren’t extracted.")
         }
     }
 }

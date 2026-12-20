@@ -4,7 +4,7 @@ import Foundation
 ///
 /// ■ 「無い」と「分からない」を分ける
 /// 無いと答えるのは、**その名前のものが無い**と OS が答えたとき(`ENOENT` / `ENOTDIR`)と、載っていたボリュームが繋がって
-/// いないときだけ。許可が無い・読めない・応答しない、は「分からない」で、ボタンの状態を変えない ―― 読めなかったことを
+/// いないとき、ゴミ箱の中のとき(利用者にとって、ゴミ箱に入れた = 削除した。要求 Q43)だけ。許可が無い・読めない・応答しない、は「分からない」で、ボタンの状態を変えない ―― 読めなかったことを
 /// 「無い」に読み替えると、押せば開ける本のボタンが淡色になる。
 ///
 /// ■ 確かめるのは開いたときのパス
@@ -34,12 +34,12 @@ nonisolated enum LastBookPresence: Sendable, Equatable {
 
     private static func probe(_ url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> LastBookPresence {
         // 判定は窓口 C(`ItemStatus.judgePath`)。繋がっていないボリュームは綴りだけで分かるので触らない(外れたあとも空のフォルダが
-        // 残ることがある)。開くとき(AppState.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る(開かずに見ると、
+        // 残ることがある)。開くとき(BookOpening.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る(開かずに見ると、
         // 在る本がサンドボックスに隠されて見えない)。リンクはたどる: 記号リンクの本は、先が無ければ開けない。
         switch ItemStatus.judgePath(url, mounts: mounts, scoped: true, access: access) {
         case .present: return .present
-        case .absent, .volumeNotConnected: return .absent
-        case .inTrash, .notResponding, .noPermission, .undetermined: return .unknown
+        case .inTrash, .absent, .volumeNotConnected: return .absent
+        case .notResponding, .noPermission, .undetermined: return .unknown
         }
     }
 }

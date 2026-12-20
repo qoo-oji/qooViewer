@@ -34,10 +34,6 @@ import AppKit
 /// 表示になる(hoverPageNumberBadge参照。サムネイルの読み込み自体も行わない)。
 struct ProgressBarView: View {
     @ObservedObject var viewModel: ViewerViewModel
-    /// 環境設定「閲覧中の動作」の「カーソルを合わせたページをプレビュー」。OFFのときは、
-    /// フィルムストリップの代わりにカーソル位置に対応するページ番号だけを表示するシンプルな
-    /// 表示にする(hoverPageNumberBadge参照。サムネイルの読み込み自体も行わなくなる)。
-    @EnvironmentObject private var preferences: AppPreferences
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
 
@@ -104,13 +100,6 @@ struct ProgressBarView: View {
     /// 落ち着いてから初めてサムネイル読み込みを開始する(マウスを素早く動かしただけで
     /// 大量の読み込み要求が発生するのを防ぐため)。
     @State private var thumbnailLoadDebounceTask: Task<Void, Never>?
-    /// 実際に読み込めたサムネイルから測った縦横比(幅/高さ)のサンプル。セルの枠は「最初の1枚」
-    /// ではなく、ここに溜めた**複数ページの中央値**に合わせる ―― 先頭だけ横長のカバーがある本で、
-    /// その1枚に全セルの形が引きずられないようにするため(ページ一覧とまったく同じ理由・同じ
-    /// 手順。ThumbnailGridViewのaspectSamples参照)。
-    @State private var aspectSamples: [CGFloat] = []
-    /// 中央値を確定したら以降は動かさない(サンプルが増えるたびに枠の形が変わってちらつくのを防ぐ)。
-    @State private var measuredPageAspect: CGFloat?
 
     private let barHeight: CGFloat = 6
     private let hitAreaHeight: CGFloat = 28
@@ -130,32 +119,12 @@ struct ProgressBarView: View {
     /// 360ptは、サムネイルのデコード解像度の上限(720px)を2倍のRetina画面で使い切る大きさ。
     private let maxCellHeight: CGFloat = 360
 
-    /// セル枠の縦横比(幅/高さ)の初期値。実際のページのサムネイルが読めたら、その実寸から
-    /// 測った中央値(measuredPageAspect)へ差し替える。
-    ///
-    /// 以前はページの形に関わらず 1 : 1.2 の枠に`.fit`で収めていたため、多くの漫画
-    /// (≒0.66)ではサムネイルの左右に黒いプレースホルダーの帯が残っていた(ユーザー報告)。
-    /// ページ一覧が同じ指摘を受けて実測に合わせる形になっているので、こちらも揃える
-    /// (ThumbnailGridView.defaultCellAspectRatio参照。既定値0.66も同じ)。
-    private static let defaultCellAspectRatio: CGFloat = 0.66
+    /// サムネイルの枠の縦横比(PageAspectSampler。ページ一覧とプログレスバーで同じ決め方)。
+    @State private var pageAspect = PageAspectSampler()
+    private var effectiveCellAspect: CGFloat { pageAspect.aspect }
 
-    /// 中央値を確定するのに必要なサンプル数。短い本では総ページ数で頭打ちにする。
-    private var aspectSampleTarget: Int { min(viewModel.pageCount, 9) }
-
-    /// 実際に使う縦横比。確定前は既定値。極端な値でレイアウトが破綻しないよう安全域へ収める
-    /// (ページ一覧と同じ範囲)。
-    private var effectiveCellAspect: CGFloat {
-        let raw = measuredPageAspect ?? Self.defaultCellAspectRatio
-        return min(max(raw, 0.35), 2.0)
-    }
-
-    /// サンプルを1つ受け取り、目標数に達したら中央値を確定する。
     private func recordAspectSample(_ aspect: CGFloat) {
-        guard measuredPageAspect == nil, aspect.isFinite, aspect > 0 else { return }
-        aspectSamples.append(aspect)
-        guard aspectSamples.count >= aspectSampleTarget else { return }
-        let sorted = aspectSamples.sorted()
-        measuredPageAspect = sorted[sorted.count / 2]
+        pageAspect.record(aspect, pageCount: viewModel.pageCount)
     }
 
     /// セル1枚の高さ。幅はバーを均等割りして決まる(cellWidth(for:)参照)ので、
@@ -209,29 +178,19 @@ struct ProgressBarView: View {
             // 考え方)。
             // ボタンの閉包は viewModel を弱く掴む(.borderless の Button は AppKit のボタンに閉包を渡し、閉じた後も残ることがある ――
             // ViewerActionRelay の型コメント。2026-10-25 のリークの点検)。向きも閉包の中で viewModel から読む(self を掴まない)。
-            Button { [weak viewModel] in
+            PanelIconButton(systemName: "arrow.left.to.line", help: isRightToLeft ? "Move to Last" : "Move to First") { [weak viewModel] in
                 guard let viewModel else { return }
                 viewModel.jump(toPageIndex: viewModel.readingDirection == .rightToLeft ? viewModel.pageCount - 1 : 0)
-            } label: {
-                Image(systemName: "arrow.left.to.line")
-                    .panelIconButtonLabel()
             }
-            .buttonStyle(.borderless)
-            .help(isRightToLeft ? "Move to Last" : "Move to First")
 
             progressBar
 
             // バーの右側のボタン。左側とは逆に、「右から左へ」がONのときは先頭へ、
             // OFFのときは末尾へ移動する。
-            Button { [weak viewModel] in
+            PanelIconButton(systemName: "arrow.right.to.line", help: isRightToLeft ? "Move to First" : "Move to Last") { [weak viewModel] in
                 guard let viewModel else { return }
                 viewModel.jump(toPageIndex: viewModel.readingDirection == .rightToLeft ? 0 : viewModel.pageCount - 1)
-            } label: {
-                Image(systemName: "arrow.right.to.line")
-                    .panelIconButtonLabel()
             }
-            .buttonStyle(.borderless)
-            .help(isRightToLeft ? "Move to First" : "Move to Last")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)
@@ -248,6 +207,7 @@ struct ProgressBarView: View {
     /// 独立したプロパティに切り出している。
     private var progressBar: some View {
         GeometryReader { geo in
+            let trackPointer = pointerTracker(width: geo.size.width)
             ZStack(alignment: isRightToLeft ? .trailing : .leading) {
                 // バーは外観に関わらず白で描いている。明るい面(重ね色を白にした場合など)の
                 // 上では白地に白で消えてしまうため、輪郭を掛ける。**色は黒を明示する** ――
@@ -269,51 +229,20 @@ struct ProgressBarView: View {
                 Color.white.opacity(0.001)
                     .contentShape(Rectangle())
                     .frame(height: hitAreaHeight)
-                    .onContinuousHover(coordinateSpace: .local) { phase in
+                    .onContinuousHover(coordinateSpace: .local) { [hoverIndex = $hoverIndex, hoverXPosition = $hoverXPosition] phase in
                         switch phase {
                         case .active(let location):
-                            let index = pageIndex(atX: location.x, width: geo.size.width)
-                            let slot = highlightSlot(atX: location.x, width: geo.size.width)
-                            // 実際に表示へ影響する(=ページ番号またはスロット位置が変わる)
-                            // ときだけ@Stateを書き換える。マウスが1px動くたびに無条件で状態を
-                            // 更新すると、見た目に影響がなくても毎回このView全体
-                            // (GeometryReaderを含む)の再描画を引き起こしてしまい、これが
-                            // 積み重なるとメインスレッドを圧迫してハングしたように見えることが
-                            // 分かっている(過去の不具合の原因)。同じ理由で、カーソルの
-                            // x座標そのものは@Stateに保持しない。
-                            if hoverIndex != index || hoverSlot != slot {
-                                hoverIndex = index
-                                hoverSlot = slot
-                            }
-                            // サムネイルプレビューがOFFのときだけ、カーソルのx座標をそのまま
-                            // 保持してバッジをカーソルに追従させる。この表示にはサムネイルの
-                            // デコードもフィルムストリップの再描画コストも伴わないため、上記の
-                            // 「1pxごとには更新しない」制約を適用する必要がない
-                            // (詳細はhoverXPositionのコメント参照)。
-                            if !appearance.showProgressBarThumbnailPreview {
-                                hoverXPosition = location.x
-                            }
+                            trackPointer(location.x, false)
                         case .ended:
-                            if hoverIndex != nil {
-                                hoverIndex = nil
+                            if hoverIndex.wrappedValue != nil {
+                                hoverIndex.wrappedValue = nil
                             }
-                            hoverXPosition = nil
+                            hoverXPosition.wrappedValue = nil
                         }
                     }
                     .gesture(
                         SpatialTapGesture(coordinateSpace: .local)
-                            .onEnded { value in
-                                let index = pageIndex(atX: value.location.x, width: geo.size.width)
-                                let slot = highlightSlot(atX: value.location.x, width: geo.size.width)
-                                viewModel.jump(toPageIndex: index)
-                                if hoverIndex != index || hoverSlot != slot {
-                                    hoverIndex = index
-                                    hoverSlot = slot
-                                }
-                                if !appearance.showProgressBarThumbnailPreview {
-                                    hoverXPosition = value.location.x
-                                }
-                            }
+                            .onEnded { trackPointer($0.location.x, true) }
                     )
 
                 if let hoverIndex {
@@ -333,6 +262,39 @@ struct ProgressBarView: View {
             }
         }
         .frame(height: hitAreaHeight)
+    }
+
+    /// カーソルのx座標をホバーの表示へ映す閉包。2 つ目の引数が true(クリック)なら、その下のページへ移る。
+    ///
+    /// **ホバーとタップの閉包に self を捕まえさせない**(viewModel は弱く掴む)。SwiftUI のフォーカスの代理
+    /// (`FocusBridge.keyViewProxyCache`)が、取り除いた ViewerView の応答者をこの閉包ごと持ち続けるので、self を捕まえていた
+    /// 2026-12-20 までは、本を閉じた後も `ViewerViewModel` と `PageLoader` が窓ごとに 1 つ残っていた。
+    private func pointerTracker(width: CGFloat) -> (CGFloat, Bool) -> Void {
+        { [weak viewModel, hoverIndex = $hoverIndex, hoverSlot = $hoverSlot, hoverXPosition = $hoverXPosition,
+           visibleCount = filmstripVisibleCount, showsThumbnails = appearance.showProgressBarThumbnailPreview] x, jumps in
+            guard let viewModel else { return }
+            let index = FilmstripLayout.pageIndex(
+                atX: x, width: width, pageCount: viewModel.pageCount, isRightToLeft: viewModel.readingDirection == .rightToLeft
+            )
+            if jumps { viewModel.jump(toPageIndex: index) }
+            // カーソルの画面上のx座標に応じて、ホバー中のページをフィルムストリップの何番目に表示するか
+            // (読む方向に関わらず、画面上の実際の左右位置とスロット番号がそのまま対応する)。
+            let slot = FilmstripLayout.highlightSlot(atX: x, width: width, visibleCount: visibleCount)
+            // 実際に表示へ影響する(=ページ番号またはスロット位置が変わる)ときだけ@Stateを書き換える。マウスが1px動く
+            // たびに無条件で状態を更新すると、見た目に影響がなくても毎回このView全体(GeometryReaderを含む)の再描画を
+            // 引き起こしてしまい、これが積み重なるとメインスレッドを圧迫してハングしたように見えることが分かっている
+            // (過去の不具合の原因)。同じ理由で、カーソルのx座標そのものは@Stateに保持しない。
+            if hoverIndex.wrappedValue != index || hoverSlot.wrappedValue != slot {
+                hoverIndex.wrappedValue = index
+                hoverSlot.wrappedValue = slot
+            }
+            // サムネイルプレビューがOFFのときだけ、カーソルのx座標をそのまま保持してバッジをカーソルに追従させる。
+            // この表示にはサムネイルのデコードもフィルムストリップの再描画コストも伴わないため、上記の「1pxごとには
+            // 更新しない」制約を適用する必要がない(詳細はhoverXPositionのコメント参照)。
+            if !showsThumbnails {
+                hoverXPosition.wrappedValue = x
+            }
+        }
     }
 
     /// フィルムストリップの1セル分の幅。ウインドウの横幅いっぱいに filmstripVisibleCount 枚が
@@ -486,9 +448,7 @@ struct ProgressBarView: View {
         for range: ClosedRange<Int>, centeredOn centerIndex: Int, pixelSize: CGFloat
     ) {
         thumbnailLoadDebounceTask?.cancel()
-        thumbnailLoadDebounceTask = Task {
-            try? await Task.sleep(nanoseconds: 90_000_000)
-            guard !Task.isCancelled else { return }
+        thumbnailLoadDebounceTask = Task.after(.milliseconds(90)) {
             ensureThumbnailsLoaded(for: range, centeredOn: centerIndex, pixelSize: pixelSize)
         }
     }
@@ -530,32 +490,12 @@ struct ProgressBarView: View {
             // ファイル名を出さない設定のときは、この行も出さない(ファイル名を補うための
             // 行なので、単独で残しても手掛かりにならない。FilmstripCaptionStyle参照)。
             if captionStyle.showsFileName, let folderPath = location.folderPath {
-                Text(folderPath)
-                    .font(labelFont)
-                    .foregroundStyle(.white.opacity(isDimmed ? 0.5 : 0.7))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
-                    .frame(width: cellWidth)
+                nameLabel(folderPath, opacity: isDimmed ? 0.5 : 0.7, width: cellWidth)
             }
 
-            ZStack {
-                // 読み込み中と、枠に比率の合わないページ(横長の見開きなど)のときにだけ
-                // 見える下地。枠が実測の縦横比(effectiveCellAspect)に合っているので、
-                // 通常のページでは画像が枠いっぱいに収まり、この下地は見えなくなる。
-                // 画像に余白(padding)を付けていないのも、そのぶんの帯を残さないため
-                // (ページ一覧のセルと同じ作り。ThumbnailGridViewのbody参照)。
-                RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.75))
-                if let cgImage = shownThumbnail(at: index) {
-                    Image(decorative: cgImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-            }
+            // 枠が実測の縦横比(effectiveCellAspect)に合っているので、通常のページでは画像が枠いっぱいに収まり、下地は見えない。
+            // 画像に余白を付けていないのも、そのぶんの帯を残さないため(ページ一覧のセルと同じ作り。ThumbnailGridViewのbody参照)。
+            PageThumbnailImage(image: shownThumbnail(at: index), cornerRadius: 5, base: .black.opacity(0.75))
             // ハイライトされていないセルの画像だけを少し暗くすることで、カーソル直下の
             // セルが相対的に明るく目立つようにする(画像そのものの再デコードは発生しない)。
             // 暗くされたページの中身を読み取りたい場合のために、環境設定でOFFにできる。
@@ -598,15 +538,7 @@ struct ProgressBarView: View {
             )
 
             if captionStyle.showsFileName {
-                Text(location.fileName)
-                    .font(labelFont)
-                    .foregroundStyle(.white.opacity(isDimmed ? 0.7 : 0.95))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
-                    .frame(width: cellWidth)
+                nameLabel(location.fileName, opacity: isDimmed ? 0.7 : 0.95, width: cellWidth)
             }
 
             if isHighlighted {
@@ -633,6 +565,19 @@ struct ProgressBarView: View {
             }
         }
         .frame(width: cellWidth)
+    }
+
+    /// セルに添える名前の 1 行(暗い地の上の白い文字)。
+    private func nameLabel(_ text: String, opacity: Double, width: CGFloat) -> some View {
+        Text(text)
+            .font(labelFont)
+            .foregroundStyle(.white.opacity(opacity))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 3))
+            .frame(width: width)
     }
 
     /// ページに対応する画像の、本の中での居場所(ファイル名と、書庫内フォルダ/入れ子の書庫の
@@ -720,19 +665,5 @@ struct ProgressBarView: View {
         guard viewModel.pageCount > 0 else { return 0 }
         let fraction = CGFloat(viewModel.currentIndex + 1) / CGFloat(viewModel.pageCount)
         return totalWidth * min(max(fraction, 0), 1)
-    }
-
-    private func pageIndex(atX x: CGFloat, width: CGFloat) -> Int {
-        FilmstripLayout.pageIndex(
-            atX: x, width: width, pageCount: viewModel.pageCount, isRightToLeft: isRightToLeft
-        )
-    }
-
-    /// カーソルの画面上のx座標(左端0〜右端1に正規化)に応じて、ホバー中のページを
-    /// フィルムストリップのスロットのうち何番目(0が左端、filmstripVisibleCount-1が右端)に
-    /// 表示するかを決める。読む方向(RTL/LTR)に関わらず、画面上の実際の左右位置と
-    /// スロット番号がそのまま対応するよう、rawFraction(反転前)をそのまま使う。
-    private func highlightSlot(atX x: CGFloat, width: CGFloat) -> Int {
-        FilmstripLayout.highlightSlot(atX: x, width: width, visibleCount: filmstripVisibleCount)
     }
 }

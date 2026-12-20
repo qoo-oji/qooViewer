@@ -62,10 +62,8 @@ struct AutoRenameSettingsWindow: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
+                Button("Activity Log", systemImage: "list.bullet.rectangle") {
                     sheet = .activityLog
-                } label: {
-                    Label("Activity Log", systemImage: "list.bullet.rectangle")
                 }
                 .help(Text("Activity Log"))
             }
@@ -174,8 +172,7 @@ struct AutoRenameSettingsWindow: View {
                 .help(Text("Delete Rule"))
                 Spacer()
                 Text("Applied from top to bottom")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -233,10 +230,7 @@ struct AutoRenameSettingsWindow: View {
             }
             if !service.moveSuggestions.isEmpty {
                 AutoRenameBanner(systemImage: "arrow.right.circle", tint: .orange) {
-                    Text(String(
-                        format: String(localized: "%lld target folders seem to have moved.", language: locale),
-                        service.moveSuggestions.count
-                    ))
+                    Text(locale.text("%lld target folders seem to have moved.", service.moveSuggestions.count))
                 } action: {
                     Button("Review…") { sheet = .moveSuggestions }
                 }
@@ -248,9 +242,9 @@ struct AutoRenameSettingsWindow: View {
         let enabledRules = store.rules.filter(\.isEnabled).count
         let targets = store.rules.flatMap(\.targets)
         return HStack(spacing: 6) {
-            Text(String(format: String(localized: "%1$lld of %2$lld rules on", language: locale), enabledRules, store.rules.count))
+            Text(locale.text("%1$lld of %2$lld rules on", enabledRules, store.rules.count))
             ListWindowStatusSeparator()
-            Text(String(format: String(localized: "%lld target folders", language: locale), targets.count))
+            Text(locale.text("%lld target folders", targets.count))
             if service.isPausedForReadOnly {
                 ListWindowStatusSeparator()
                 Text("Paused (read-only mode)")
@@ -359,14 +353,12 @@ private struct AutoRenameRuleEditor: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Rule") {
                 TextField("Name", text: binding(\.name), prompt: Text(verbatim: AutoRenameRule(
                     operation: rule.operation, find: rule.find, replaceWith: rule.replaceWith, replaceScope: rule.replaceScope,
                     addedText: rule.addedText, addPlacement: rule.addPlacement
                 ).displayName(locale: locale)))
                 Toggle("On", isOn: binding(\.isEnabled))
-            } header: {
-                Text("Rule")
             }
 
             Section {
@@ -419,19 +411,13 @@ private struct AutoRenameRuleEditor: View {
                     AutoRenameTargetRow(ruleID: ruleID, target: target)
                 }
                 HStack {
-                    Button {
+                    Button("Add Folder…", systemImage: "plus") {
                         chooseFolder()
-                    } label: {
-                        Label("Add Folder…", systemImage: "plus")
                     }
                     .disabled(rule.targets.count >= AutoRename.maxTargetsPerRule)
                     Spacer()
-                    Text(String(
-                        format: String(localized: "%1$lld / %2$lld", language: locale),
-                        rule.targets.count, AutoRename.maxTargetsPerRule
-                    ))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    Text(locale.text("%1$lld / %2$lld", rule.targets.count, AutoRename.maxTargetsPerRule))
+                    .secondaryNote()
                 }
                 if let addProblem {
                     Label(addProblem, systemImage: "exclamationmark.triangle")
@@ -442,8 +428,7 @@ private struct AutoRenameRuleEditor: View {
                 Text("Target Folders")
             } footer: {
                 Text("Only folders in Favorite Locations, or folders inside them, can be targets. Folders on network volumes can’t be used.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
             }
         }
         .formStyle(.grouped)
@@ -454,17 +439,15 @@ private struct AutoRenameRuleEditor: View {
         case .replaceText:
             switch rule.replaceScope {
             case .name:
-                return String(localized: "Every match in the name is replaced. The extension is left as it is.", language: locale)
+                return locale.text("Every match in the name is replaced. The extension is left as it is.")
             case .fileExtension:
-                return String(
-                    localized: "The last extension is replaced only when it matches the text exactly (for example zip → cbz). Folders are never changed by this rule.",
-                    language: locale
+                return locale.text(
+                    "The last extension is replaced only when it matches the text exactly (for example zip → cbz). Folders are never changed by this rule."
                 )
             }
         case .addText:
-            return String(
-                localized: "The text is added before the name or before the extension. Names that already start or end with the text are left as they are.",
-                language: locale
+            return locale.text(
+                "The text is added before the name or before the extension. Names that already start or end with the text are left as they are."
             )
         }
     }
@@ -472,25 +455,21 @@ private struct AutoRenameRuleEditor: View {
     private var emptyRuleMessage: String {
         switch rule.operation {
         case .replaceText where rule.replaceScope == .fileExtension:
-            String(localized: "Enter both extensions. This rule renames nothing until then.", language: locale)
+            locale.text("Enter both extensions. This rule renames nothing until then.")
         case .replaceText:
-            String(localized: "Enter the text to find. This rule renames nothing until then.", language: locale)
+            locale.text("Enter the text to find. This rule renames nothing until then.")
         case .addText:
-            String(localized: "Enter the text to add. This rule renames nothing until then.", language: locale)
+            locale.text("Enter the text to add. This rule renames nothing until then.")
         }
     }
 
     private func chooseFolder() {
         addProblem = nil
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = panelStartDirectory()
-        panel.prompt = String(localized: "Add", language: locale)
-        panel.message = String(
-            localized: "Choose a folder in Favorite Locations, or a folder inside one, to rename items in automatically.",
-            language: locale
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: locale.text("Add"),
+            message: locale.text("Choose a folder in Favorite Locations, or a folder inside one, to rename items in automatically."),
+            startingAt: panelStartDirectory()
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
@@ -525,10 +504,10 @@ private struct AutoRenameRuleEditor: View {
     static func message(for result: AutoRenameService.AddTargetResult, locale: Locale) -> String? {
         switch result {
         case .added: nil
-        case .alreadyAdded: String(localized: "That folder is already a target of this rule.", language: locale)
-        case .limitReached: String(localized: "This rule already has as many target folders as it can.", language: locale)
-        case .ineligible(.networkVolume): String(localized: "Folders on network volumes can’t be targets.", language: locale)
-        case .ineligible: String(localized: "Choose a folder in Favorite Locations, or a folder inside one.", language: locale)
+        case .alreadyAdded: locale.text("That folder is already a target of this rule.")
+        case .limitReached: locale.text("This rule already has as many target folders as it can.")
+        case .ineligible(.networkVolume): locale.text("Folders on network volumes can’t be targets.")
+        case .ineligible: locale.text("Choose a folder in Favorite Locations, or a folder inside one.")
         }
     }
 }
@@ -544,14 +523,14 @@ private struct AutoRenameTargetRow: View {
 
     private var problem: (message: String, isMissing: Bool)? {
         if target.state == .disabledMissing {
-            return (String(localized: "Not found", language: locale), true)
+            return (locale.text("Not found"), true)
         }
         switch service.availability[target.id] {
-        case .outsideFavorites?: return (String(localized: "Not in Favorite Locations", language: locale), false)
-        case .volumeNotConnected?: return (String(localized: "The volume isn’t connected", language: locale), false)
-        case .networkVolume?: return (String(localized: "On a network volume", language: locale), false)
-        case .noAccess?: return (String(localized: "No access", language: locale), false)
-        case .missing?: return (String(localized: "Not found", language: locale), true)
+        case .outsideFavorites?: return (locale.text("Not in Favorite Locations"), false)
+        case .volumeNotConnected?: return (locale.text("The volume isn’t connected"), false)
+        case .networkVolume?: return (locale.text("On a network volume"), false)
+        case .noAccess?: return (locale.text("No access"), false)
+        case .missing?: return (locale.text("Not found"), true)
         case .available?, nil: return nil
         }
     }
@@ -608,19 +587,13 @@ private struct AutoRenameTargetRow: View {
     }
 
     private func grantAccess() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = target.url
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(localized: "To rename items in this folder automatically, please select and grant access to it.", language: locale)
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            Task {
-                await folderAccess.add(url: url)
-                service.refreshAvailability()
-            }
+        Task {
+            guard await folderAccess.requestAccess(
+                toFolder: target.url,
+                message: locale.text("To rename items in this folder automatically, please select and grant access to it."),
+                locale: locale
+            ) else { return }
+            service.refreshAvailability()
         }
     }
 }

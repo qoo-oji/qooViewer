@@ -37,8 +37,7 @@ private struct FileBrowserNavigationGestures: ViewModifier {
 /// 起こしたフリックの**慣性のぶん**だけ ―― 通すと、移った先の一覧が勢いで横へ流れる。
 @MainActor
 final class FileBrowserNavigationGestureMonitor {
-    /// deinitから外すためにnonisolated(unsafe)。触るのはメインスレッドだけ(MagnifyMonitor と同じ)。
-    nonisolated(unsafe) private var token: Any?
+    private let monitor = EventMonitor()
     private var tracker = FileBrowserSwipeTracker()
     /// 移動を起こしたフリックの慣性を捨てている最中か。
     private var isSwallowingMomentum = false
@@ -46,10 +45,7 @@ final class FileBrowserNavigationGestureMonitor {
     private var pressedButton: Int?
 
     func install(appState: AppState, actions: FileBrowserActions) {
-        guard token == nil else { return }
-        token = NSEvent.addLocalMonitorForEvents(
-            matching: [.scrollWheel, .swipe, .otherMouseDown, .otherMouseUp]
-        ) { [weak self, weak appState, weak actions] event in
+        monitor.install(matching: [.scrollWheel, .swipe, .otherMouseDown, .otherMouseUp]) { [weak self, weak appState, weak actions] event in
             guard let self, let window = appState?.hostWindow, event.window === window,
                   window.attachedSheet == nil
             else { return event }
@@ -58,17 +54,11 @@ final class FileBrowserNavigationGestureMonitor {
     }
 
     func remove() {
-        guard let token else { return }
-        NSEvent.removeMonitor(token)
-        self.token = nil
+        guard monitor.isInstalled else { return }
+        monitor.remove()
         tracker = FileBrowserSwipeTracker()
         isSwallowingMomentum = false
         pressedButton = nil
-    }
-
-    // `.onDisappear`はウインドウを閉じたときに必ず来るとは限らない。取り外し損ねても、箱が解放されれば外れる。
-    deinit {
-        if let token { NSEvent.removeMonitor(token) }
     }
 
     private func handle(

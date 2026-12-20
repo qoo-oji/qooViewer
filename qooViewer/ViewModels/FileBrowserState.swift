@@ -4,7 +4,7 @@ import CoreServices
 import Foundation
 
 /// 一覧(リスト・アイコンの Coordinator)が、今の姿を状態へ答える口(`FileBrowserState.listScrollReporter`)。
-/// 戻る/進むの履歴に、離れたときのスクロール位置を添えるため(`FileBrowserState.scrollRestoreRequest`)。
+/// 戻る/進むの履歴に、離れたときのスクロール位置を添えるため(`FileBrowserState.requests.scrollRestore`)。
 protocol FileBrowserListScrollReporting: AnyObject {
     /// 今の一覧の姿。一覧がまだ無い・ウインドウに出ていないなら nil。
     var listScrollSnapshot: FileBrowserState.ListScrollSnapshot? { get }
@@ -33,12 +33,8 @@ protocol FileBrowserListScrollReporting: AnyObject {
 @MainActor
 final class FileBrowserState: ObservableObject {
     private enum Keys {
-        static let viewMode = "qooViewer.fileBrowser.viewMode"
-        static let hiddenListColumns = "qooViewer.fileBrowser.hiddenListColumns"
-        static let iconSize = "qooViewer.fileBrowser.iconSize"
         static let lastFolderPath = "qooViewer.fileBrowser.lastFolderPath"
         static let bulkRename = "qooViewer.fileBrowser.bulkRename"
-        static let showsHiddenFiles = "qooViewer.fileBrowser.showsHiddenFiles"
     }
 
     /// 保存が無いときに隠す列。作成日は既定で出さない(2026-09-14、ユーザーの判断)。
@@ -50,8 +46,6 @@ final class FileBrowserState: ObservableObject {
     /// (CollectionCoverStore.maxPixelSize)、アイコン表示のためだけに大きい段を足すことはしない(ユーザーの判断)。
     static let iconSizeRange: ClosedRange<CGFloat> = 48...450
     static let defaultIconSize: CGFloat = 96
-    /// 戻る/進むの履歴の上限。古いものから捨てる。
-    static let historyDepth = 100
 
     /// いま表示しているフォルダ。nil は「コンピュータ」(ボリュームの一覧。FileBrowserLocation の型コメント)。
     @Published private(set) var currentFolder: URL?
@@ -86,42 +80,8 @@ final class FileBrowserState: ObservableObject {
     /// 2026-10-04 の監査 FBA-11: 親に書けない項目の「すぐに削除…」が中身を全部消してから失敗していた)。「コンピュータ」では true
     /// (項目ごとの親は見ない ―― 断るのは入口とエンジン)。
     @Published private(set) var isCurrentFolderWritable = true
-    /// 一覧に、この項目が見える位置までスクロールしてほしい(上へ移動・戻る・reveal のあと)。
-    /// `serial`は同じ項目への2回目の依頼を別物にするため。
-    @Published private(set) var scrollRequest: ScrollRequest?
-
-    struct ScrollRequest: Equatable {
-        let id: String
-        let serial: Int
-        /// 見せ方。ふつうは端まで最小限に動かす(`scrollRowToVisible`。矢印キー・type-select はこれ)。
-        var placement: ScrollPlacement = .minimal
-    }
-
-    /// `ScrollRequest` の見せ方。
-    enum ScrollPlacement: Equatable {
-        /// 見える所まで最小限に動かす(項目は一覧の端に来る)。
-        case minimal
-        /// すでに見えていれば動かさず、見えていなければ一覧の縦の中央へ(移動の後に元いたフォルダを見せる ―― 上へ・戻る・reveal)。
-        /// 以前は `.minimal` だったので、下のほうのサブフォルダから戻ると、そのフォルダが一覧の一番下に来ていた(2026-11-29、利用者の要望)。
-        case centeredIfHidden
-    }
-
-    /// 戻る/進む(と、直前の場所への上へ)で着いた一覧を、その場所を離れたときのスクロール位置へ戻してほしい(2026-11-29、利用者の要望:
-    /// 多数のサブフォルダのあるフォルダでスクロールしてサブフォルダへ入り、戻ると位置が失われていた)。位置は離れるときに一覧から
-    /// 聞いて履歴に添える(`HistoryEntry`、`listScrollReporter`)。一覧を読み終えた時点で出し、同じ読み終わりで元いたフォルダを見せる
-    /// 依頼(`.centeredIfHidden`)も出る ―― 一覧は位置を戻してから、その項目が見えていなければ中央へ寄せる。
-    /// 一覧を作り直した直後は拾わない(着いた時点の一覧だけが使う。古い依頼が作り直した一覧を動かさないため)。
-    @Published private(set) var scrollRestoreRequest: ScrollRestoreRequest?
-    private var scrollRestoreSerial = 0
-
-    struct ScrollRestoreRequest: Equatable {
-        /// 位置を測った表示形式。違う表示形式の一覧はこの位置を使わない(行とセルでは同じ座標が別の所を指す)。
-        let mode: FileBrowserViewMode
-        let origin: CGPoint
-        /// 位置を測ったときの一覧の幅。アイコン表示は幅で 1 行に並ぶ数が変わるので、違えば位置を使わない(リスト表示は見ない)。
-        let width: CGFloat
-        let serial: Int
-    }
+    /// 一覧・ツリー・検索欄への頼み(スクロール・焦点・クイックルック・名前の編集・検索・ツリーの読み直し)。
+    @Published private(set) var requests = FileBrowserRequests()
 
     /// 一覧のその時点の姿(`FileBrowserListScrollReporting`)。
     struct ListScrollSnapshot: Equatable {
@@ -131,14 +91,14 @@ final class FileBrowserState: ObservableObject {
         let entriesRevision: Int
         let mode: FileBrowserViewMode
         let origin: CGPoint
-        /// 一覧の見えている幅(`ScrollRestoreRequest.width`)。
+        /// 一覧の見えている幅(`FileBrowserRequests.ScrollRestore.width`)。
         let width: CGFloat
     }
 
     /// いま出ている一覧(リスト・アイコンの Coordinator。弱参照)。場所を離れるときにスクロール位置を聞く。
     weak var listScrollReporter: FileBrowserListScrollReporting?
 
-    /// 戻る/進むの履歴の 1 件。場所と、離れたときの一覧の位置(`scrollRestoreRequest`)。
+    /// 戻る/進むの履歴の 1 件。場所と、離れたときの一覧の位置(`requests.scrollRestore`)。
     private struct HistoryEntry: Equatable {
         var location: FileBrowserLocation
         var scroll: HistoryScroll?
@@ -174,14 +134,14 @@ final class FileBrowserState: ObservableObject {
     /// 無く、先頭から見せ直していた(2026-09-27、利用者の報告)。一覧が捨てられるときに控え、同じフォルダのまま作り直されたら
     /// そこから見せる(`HomeWheelScrollView.restoreScrollOrigin`)。控えは一度使ったら捨てる。
     ///
-    /// 控えには、その時点のスクロールの依頼の通し番号と選択の版も入れる(2026-10-04 の監査 FBU-8)。表示形式を切り替えて
+    /// 控えには、その時点のスクロールの依頼の印と選択の版も入れる(2026-10-04 の監査 FBU-8)。表示形式を切り替えて
     /// もう一方で選択を動かしてから戻ると、以前は古い位置へ戻ったうえで新しい依頼を「済んだ」扱いにし、選んだ項目が見えなかった。
     private var savedScrollOrigins: [FileBrowserViewMode: SavedScrollOrigin] = [:]
 
     private struct SavedScrollOrigin {
         let folder: URL?
         let origin: CGPoint
-        let scrollSerial: Int?
+        let scrollToken: UUID?
         let selectionRevision: Int
     }
 
@@ -216,7 +176,7 @@ final class FileBrowserState: ObservableObject {
     /// 捨てる一覧のスクロール位置を控える(`dismantleNSView` から)。
     func saveScrollOrigin(_ origin: CGPoint, for mode: FileBrowserViewMode, folder: URL?) {
         savedScrollOrigins[mode] = SavedScrollOrigin(
-            folder: folder, origin: origin, scrollSerial: scrollRequest?.serial, selectionRevision: selectionRevision
+            folder: folder, origin: origin, scrollToken: requests.scroll?.token, selectionRevision: selectionRevision
         )
     }
 
@@ -228,7 +188,7 @@ final class FileBrowserState: ObservableObject {
     /// - どれでもない → 控えた位置へ(`.origin`)。
     func takeSavedScrollRestoration(for mode: FileBrowserViewMode) -> SavedScrollRestoration? {
         guard let saved = savedScrollOrigins.removeValue(forKey: mode), saved.folder == currentFolder else { return nil }
-        guard saved.scrollSerial == scrollRequest?.serial else { return nil }
+        guard saved.scrollToken == requests.scroll?.token else { return nil }
         if saved.selectionRevision != selectionRevision,
            let first = entries.first(where: { selection.contains($0.id) }) {
             return .reveal(id: first.id)
@@ -236,22 +196,13 @@ final class FileBrowserState: ObservableObject {
         return .origin(saved.origin)
     }
 
-    @Published var viewMode: FileBrowserViewMode {
-        didSet {
-            guard viewMode != oldValue else { return }
-            defaults.set(viewMode.rawValue, forKey: Keys.viewMode)
-        }
-    }
+    @Setting("qooViewer.fileBrowser.viewMode") var viewMode: FileBrowserViewMode = .list
 
     /// 隠しファイル(名前が`.`で始まる・`UF_HIDDEN`)も出すか(2026-09-27、利用者の指示)。表示メニュー「隠しファイルを表示」
     /// ⇧⌘. で切り替える(Finder と同じキー。環境設定には置かない)。表示形式と同じくウインドウごとの値で、最後に選んだ値を
     /// 次に開くウインドウが引き継ぐ。変えたら今のフォルダを読み直す(ツリーは`FileBrowserTreeView`が自分で読み直す)。
-    @Published var showsHiddenFiles: Bool {
-        didSet {
-            guard showsHiddenFiles != oldValue else { return }
-            defaults.set(showsHiddenFiles, forKey: Keys.showsHiddenFiles)
-            reload()
-        }
+    @Setting("qooViewer.fileBrowser.showsHiddenFiles") var showsHiddenFiles = false {
+        didSet { if showsHiddenFiles != oldValue { reload() } }
     }
 
     /// 並べ替えの基準。**サイドパネルのフォルダブラウザと同じ 1 つの設定**(`AppPreferences.folderBrowserSortKey`)を
@@ -294,19 +245,13 @@ final class FileBrowserState: ObservableObject {
 
     /// リスト表示で隠している列(`FileBrowserListView.Column.rawValue`。2026-09-14、ユーザー要望)。見出しの右クリックで切り替える。
     /// 名前の列は隠せない(Finder と同じ)。列の並びと幅は`NSTableView`の`autosaveName`が保存する。
-    @Published var hiddenListColumns: Set<String> {
-        didSet {
-            guard hiddenListColumns != oldValue else { return }
-            defaults.set(hiddenListColumns.sorted(), forKey: Keys.hiddenListColumns)
-        }
-    }
+    @Setting(
+        FileBrowserState.defaultHiddenListColumns, keys: ["qooViewer.fileBrowser.hiddenListColumns"], pane: nil,
+        load: { ($0.value(forKey: $1[0]) as [String]?).map(Set.init) }, store: { $1.set($0.sorted(), forKey: $2[0]) }
+    ) var hiddenListColumns: Set<String>
 
-    @Published var iconSize: CGFloat {
-        didSet {
-            guard iconSize != oldValue else { return }
-            defaults.set(Double(iconSize), forKey: Keys.iconSize)
-        }
-    }
+    @Setting("qooViewer.fileBrowser.iconSize", range: FileBrowserState.iconSizeRange)
+    var iconSize: CGFloat = FileBrowserState.defaultIconSize
 
     /// 検索欄(現フォルダの絞り込みだけ。決定事項 Q9)。**変わったら、見えなくなった項目を選択から外す**
     /// (見えていないものに後段の操作が効くのを防ぐ。WelcomeLibraryState.searchTextと同じ決まり)。
@@ -328,29 +273,18 @@ final class FileBrowserState: ObservableObject {
     /// カットの記憶。書き換えは `FileBrowserOperations` がここへ。
     let cutClipboard: FileCutClipboard
     private var cutObservation: AnyCancellable?
-    /// 名前の編集を始めてほしい項目(新規フォルダの直後・右クリックの「名前を変更」)。
-    /// 一覧はこの項目が見えるようになった時点で編集を始める。
-    @Published private(set) var renameRequest: ScrollRequest?
     /// 名前の編集へ戻すときに欄へ入れる文字(`requestRename(_:text:)`)。
     private var renameRetryText: [String: String] = [:]
-    /// 名前の編集を取りやめてほしい(読み取り専用モードを ON にした・ファイルブラウザ機能を OFF にした)。値は増えるだけの通し番号で、
-    /// リストとアイコン表示が変化を拾って、編集中なら打った名前を捨てて終える(2026-09-23、利用者の決定。以前は編集の欄が残り、Return で
-    /// 確定すると入口が黙って断って元の名前に戻った)。
-    @Published private(set) var nameEditingCancelSerial = 0
     /// 「移動」メニューの「フォルダへ移動…」のシートを出しているか。
     @Published var isShowingGoToFolder = false
-    /// 右クリックの「メタデータの編集…」「本の書き出し」のシート(段階 8)。nil なら出していない。
-    @Published var bookSheet: FileBrowserBookSheet?
-    /// 自分の操作でファイルが変わったフォルダ(ツリーが開いている行を読み直す)。
-    @Published private(set) var fileSystemChange: TreeReloadRequest?
+    /// 右クリックの「本の書き出し」のシート(段階 8)。nil なら出していない。
+    @Published var bookSheet: BookExportRequest?
     /// 右ペインが最後に読み終えたフォルダの一覧のうち、ツリーの子に出るもの(`LoadedFolderListing` の型コメント)。
     /// 読み終えるたびに(中身が前と同じでも)通し番号が進む。フォルダ以外の場所・読めなかったとき・別の場所へ移ったときは nil。
     @Published private(set) var loadedFolderListing: LoadedFolderListing?
     private var loadedFolderListingSerial = 0
     /// 右ペインの下に短い間だけ浮かべる知らせ(OverlayToast)。nil なら出していない。`showToast(_:)` で出す。
-    @Published private(set) var toastMessage: String?
-    /// 検索欄を広げて焦点を入れてほしい(メニューバーの「検索」⌘F。2026-09-15)。値は増えるだけの通し番号で、ペインが変化を拾う。
-    @Published private(set) var searchFocusRequest = 0
+    let toast = ToastState()
     /// よく使う項目の「＋」で最後に足したフォルダと、パネルを閉じた時点で見ていた場所(`NSOpenPanel.directoryURL`)。
     /// 足した直後は一覧がそのフォルダの中へ移動するので、次の「＋」を今のフォルダから始めると「中に入った状態」で
     /// パネルが開いてしまう(2026-09-15、ユーザー指摘)。一覧がまだそのフォルダにいる間だけ親から始める。表示には使わないので
@@ -358,7 +292,7 @@ final class FileBrowserState: ObservableObject {
     var lastAddedFavoriteLocation: (added: URL, panelDirectory: URL)?
 
     func requestSearchFocus() {
-        searchFocusRequest &+= 1
+        requests.searchFocusSerial += 1
     }
 
     /// Tab で焦点を移す先(2026-09-30、ユーザー要望。docs/15「Tab でのペインの行き来」)。
@@ -369,15 +303,6 @@ final class FileBrowserState: ObservableObject {
         case content
     }
 
-    struct FocusRequest: Equatable {
-        let pane: FocusPane
-        let serial: Int
-    }
-
-    /// 焦点を移してほしい(Tab / ⇧Tab。AppKit の一覧が `update` で変化を拾い、`makeFirstResponder` する)。
-    @Published private(set) var focusRequest: FocusRequest?
-    private var focusSerial = 0
-
     /// 焦点をもう一方のペインへ移す。右ペインへ移すとき何も選ばれていなければ先頭の項目を選ぶ ―― 焦点が移ったことが
     /// 見えるように(ツリーへ移すときは現在のフォルダの行が選ばれる)。
     func requestFocus(_ pane: FocusPane) {
@@ -385,11 +310,9 @@ final class FileBrowserState: ObservableObject {
             selection = [first.id]
             selectionRangeOrigin = nil
             selectionAnchor = first.id
-            scrollSerial += 1
-            scrollRequest = ScrollRequest(id: first.id, serial: scrollSerial)
+            requests.scroll = .init(id: first.id)
         }
-        focusSerial += 1
-        focusRequest = FocusRequest(pane: pane, serial: focusSerial)
+        requests.focus = .init(pane: pane)
     }
 
     /// 一覧がウインドウから外れた時点で焦点を持っていたペイン(`FileBrowserPaneFocusKeeper`)。作り直した同じペインの一覧が
@@ -414,34 +337,14 @@ final class FileBrowserState: ObservableObject {
         return true
     }
 
-    struct QuickLookRequest: Equatable {
-        /// 出ていれば閉じる(メニューバーの ⌘Y。右クリックは閉じずに出す)。
-        let toggles: Bool
-        let serial: Int
-    }
-
-    /// クイックルックを出してほしい(右クリック・メニューバーの「クイックルック」。2026-10-01)。パネルの受け手は一覧(リスト・アイコン)の
-    /// AppKit のビューなので、一覧が `update` で変化を拾って出す(FileBrowserQuickLook.show)。見せるのはいまの選択。
-    @Published private(set) var quickLookRequest: QuickLookRequest?
-    private var quickLookSerial = 0
-
     func requestQuickLook(toggles: Bool) {
-        quickLookSerial += 1
-        quickLookRequest = QuickLookRequest(toggles: toggles, serial: quickLookSerial)
+        requests.quickLook = .init(toggles: toggles)
     }
 
     /// アイコンの大きさを 1 段変える(メニューバーの「拡大」「縮小」。2026-09-15)。
     func stepIconSize(larger: Bool) {
         let next = Self.clamp(iconSize * (larger ? 1.25 : 0.8), to: Self.iconSizeRange)
         if next != iconSize { iconSize = next }
-    }
-
-    struct TreeReloadRequest: Equatable {
-        let serial: Int
-        /// 変わったフォルダの id(`FileBrowserState.id(for:)`)。
-        let folderIDs: Set<String>
-        /// どのフォルダが変わったか分からない(取り消し・やり直し)。ツリーは開いている行と三角を全部見直す。
-        var isUnknownScope = false
     }
 
     /// 右ペインが読み終えた一覧から、ツリーの子に出るもの(中へ移動できるフォルダ)だけを抜いたもの(2026-10-10、ユーザー報告
@@ -534,7 +437,7 @@ final class FileBrowserState: ObservableObject {
         didSet {
             guard folderAccess !== oldValue else { return }
             folderAccessObservation = folderAccess?.accessChanged.sink { [weak self] in
-                MainActor.assumeIsolated { self?.handleFolderAccessChange() }
+                self?.handleFolderAccessChange()
             }
         }
     }
@@ -566,8 +469,8 @@ final class FileBrowserState: ObservableObject {
         )
     }
 
-    var canGoBack: Bool { !backStack.isEmpty }
-    var canGoForward: Bool { !forwardStack.isEmpty }
+    var canGoBack: Bool { history.canGoBack }
+    var canGoForward: Bool { history.canGoForward }
     /// 「コンピュータ」より上は無い。
     var canGoUp: Bool { currentFolder != nil }
 
@@ -696,8 +599,8 @@ final class FileBrowserState: ObservableObject {
         normalizedNamesCache = names
         return FileBrowserListing.filtered(allEntries, normalizedNames: names, by: filterText)
     }
-    private var backStack: [HistoryEntry] = []
-    private var forwardStack: [HistoryEntry] = []
+    /// 戻る/進むの履歴(上限 NavigationHistory.depth。古いものから捨てる)。
+    private var history = NavigationHistory<HistoryEntry>()
     private var generation = 0
     private var hasStarted = false
     /// 次に画面に出たときの行き先(prepare / show)。
@@ -705,7 +608,7 @@ final class FileBrowserState: ObservableObject {
     private(set) var isVisible = false
     /// 読み込みが終わったら選んでスクロールする項目(上へ・戻る・reveal)。
     private var pendingReveal: String?
-    /// 読み込みが終わったら一覧を戻す位置(戻る・進む。`scrollRestoreRequest`)。
+    /// 読み込みが終わったら一覧を戻す位置(戻る・進む。`requests.scrollRestore`)。
     private var pendingScrollRestore: HistoryScroll?
     /// 読み込みが終わったら選び直す項目(戻る・進むで、離れたときに選んでいたもの。`HistoryEntry.selection`)。
     private var pendingHistorySelection: Set<String>?
@@ -714,8 +617,6 @@ final class FileBrowserState: ObservableObject {
     /// 上の 2 つの依頼を、読み直しを待つために 1 度持ち越したか。**持ち越すのは 1 度だけ**(2026-09-15 の 3 回目の監査。書き込みの続くフォルダでは
     /// 読み込むたびに読み直しの旗が立つので、以前は依頼をいつまでも持ち越し、静かになった後で利用者が選び直した選択を上書きした)。
     private var didDeferPendingRequests = false
-    private var changeSerial = 0
-    private var renameSerial = 0
     private var sessionBulkRenameSettings: BulkRenameSettings?
     private var stackObservation: AnyCancellable?
     /// 矢印キーと type-select の起点(最後にクリック・矢印・type-select で選んだ項目)。
@@ -724,16 +625,14 @@ final class FileBrowserState: ObservableObject {
     /// ⇧ を付けずに動く・クリックで起点を置き直すと捨てる。
     private var selectionRangeOrigin: String?
     /// type-select で溜めている文字と、最後に打った時刻。
-    private var typeSelectBuffer = ""
-    private var typeSelectLastInput: Date?
-    private var scrollSerial = 0
+    private var typeSelector = TypeSelect()
     private var watcher: FolderWatch?
     /// 見張っているフォルダを FSEvents が知らせてくる書き方で(`watchedFolderSpellings`)。
     private(set) var watchedFolderIDs: Set<PlaceKey> = []
     /// 読み込みの最中に FSEvents が変更を知らせた。読み終えたらもう一度読む(`handleChangedPaths` のコメント)。
     private var needsReloadAfterLoad = false
     private var preferenceObservation: AnyCancellable?
-    /// 読み取り専用モード・ファイルブラウザ機能の切り替えの購読(`nameEditingCancelSerial`)。
+    /// 読み取り専用モード・ファイルブラウザ機能の切り替えの購読(`requests.nameEditingCancelSerial`)。
     private var fileChangePermissionObservation: AnyCancellable?
     private var systemObservations: [AnyCancellable] = []
     /// ペーストボードにファイルがあるか(メニューバーの「ここに項目を移動」⌥⌘V を淡色にするための写し。2026-09-19 の総点検)。
@@ -747,7 +646,6 @@ final class FileBrowserState: ObservableObject {
     /// アンマウントしている最中のボリューム(マウント先の `standardizedFileURL.path`。`FileBrowserActions.ejectVolume`、2026-10-27)。
     /// ツリーの取り出しの印と右クリックの「取り出す」を淡色にし、ツリーの行に回転表示を出す(押し重ねさせない)。
     @Published private(set) var unmountingVolumePaths: Set<String> = []
-    private var toastDismissTask: Task<Void, Never>?
     private let defaults: SavedSettings
     /// アプリ自身がファイルを動かした知らせ(`FileSystemChange` の型コメント)。操作の側(`FileBrowserOperations`)も、済んだ直後に
     /// ここへ溜まった知らせを配らせる。
@@ -760,25 +658,18 @@ final class FileBrowserState: ObservableObject {
         self.defaults = defaults
         self.changeCenter = changeCenter ?? .defaultForState()
         self.cutClipboard = cutClipboard ?? .defaultForState()
-        viewMode = FileBrowserViewMode(rawValue: (defaults.value(forKey: Keys.viewMode) as String?) ?? "") ?? .list
-        showsHiddenFiles = (defaults.value(forKey: Keys.showsHiddenFiles) as Bool? ?? false)
-        hiddenListColumns = (defaults.value(forKey: Keys.hiddenListColumns) as [String]?).map(Set.init)
-            ?? Self.defaultHiddenListColumns
-        iconSize = (defaults.value(forKey: Keys.iconSize) as Double?)
-            .map { Self.clamp(CGFloat($0), to: Self.iconSizeRange) } ?? Self.defaultIconSize
         watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
             // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
             Task { @MainActor [weak self] in self?.handleChangedPaths(events) }
         })
+        AnySetting.connect(self, to: defaults, willChange: objectWillChange)
         observeSystem()
         changeObservation = self.changeCenter.changes.sink { [weak self] change in
-            MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
+            self?.handleFileSystemChange(change)
         }
         cutObservation = self.cutClipboard.$paths.sink { [weak self] paths in
-            MainActor.assumeIsolated {
-                guard let self, self.cutPaths != paths else { return }
-                self.cutPaths = paths
-            }
+            guard let self, self.cutPaths != paths else { return }
+            self.cutPaths = paths
         }
         operations.state = self
         // 取り消しの題が変わったら、メニューバーの値(ContentViewのMenuCheckmarkState)を作り直してもらう。
@@ -900,12 +791,10 @@ final class FileBrowserState: ObservableObject {
         // 走っている操作の報告は捨てない(確認は断る側で答える。FileBrowserOperations.detachFromWindow)。
         operations.detachFromWindow()
         // 書き出しの同名確認を待ったままウインドウが閉じると、書き出しの Task が答えを待ち続ける
-        // (ViewerView.cancelOpenBookExportIfNeeded と同じ)。
-        bookSheet?.cancelExport()
+        // (ViewerExport.cancelBookExport と同じ)。
+        bookSheet?.viewModel.cancel()
         bookSheet = nil
-        toastDismissTask?.cancel()
-        toastDismissTask = nil
-        toastMessage = nil
+        toast.dismiss()
     }
 
     // MARK: - 知らせ
@@ -913,13 +802,7 @@ final class FileBrowserState: ObservableObject {
     /// 操作の結果を右ペインの下に、文の長さに応じた時間(`ToastDuration`)だけ出す(ユーザー要望 2026-09-14: 右クリックから
     /// コレクションに登録したとき)。出している間に次が来たら差し替えて数え直す(ViewerView.showToast と同じ)。
     func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        toastMessage = message
-        toastDismissTask = Task { [weak self] in
-            try? await Task.sleep(for: ToastDuration.duration(for: message))
-            guard !Task.isCancelled else { return }
-            self?.toastMessage = nil
-        }
+        toast.show(message)
     }
 
     // MARK: - 移動
@@ -941,8 +824,7 @@ final class FileBrowserState: ObservableObject {
             updateWatcher()
             return
         }
-        pushBack(currentHistoryEntry())
-        forwardStack.removeAll()
+        history.visit(leaving: currentHistoryEntry())
         move(to: target, selecting: nil)
     }
 
@@ -953,21 +835,19 @@ final class FileBrowserState: ObservableObject {
     func goUp() {
         guard let leaving = currentFolder else { return }
         let destination = Self.normalized(Self.location(of: Self.parent(of: leaving)))
-        let restoring = backStack.last.flatMap { $0.location == destination ? $0.scroll : nil }
-        pushBack(currentHistoryEntry())
-        forwardStack.removeAll()
+        let restoring = history.lastBack.flatMap { $0.location == destination ? $0.scroll : nil }
+        history.visit(leaving: currentHistoryEntry())
         move(to: destination, selecting: Self.id(for: leaving), restoring: restoring)
     }
 
     /// 戻る。**戻り先が直前のフォルダの親なら、そのフォルダを選ぶ**(上へ移動したのと同じ見え方にする)。一覧は、戻り先を
-    /// 離れたときのスクロール位置へ戻し、選んだフォルダがそこで見えていなければ中央へ寄せる(`scrollRestoreRequest`)。
+    /// 離れたときのスクロール位置へ戻し、選んだフォルダがそこで見えていなければ中央へ寄せる(`requests.scrollRestore`)。
     ///
     /// 戻り先が親でなければ、戻り先で離れたときに選んでいた項目を選び直す(進むと同じ。2026-11-29)。
     func goBack() {
-        guard let entry = backStack.popLast() else { return }
-        let previous = entry.location
         let leaving = currentFolder
-        forwardStack.append(currentHistoryEntry())
+        guard let entry = history.goBack(leaving: currentHistoryEntry()) else { return }
+        let previous = entry.location
         if let leaving, Self.id(of: Self.parent(of: leaving)) == previous.folder.map(Self.id(for:)) {
             move(to: previous, selecting: Self.id(for: leaving), restoring: entry.scroll)
         } else {
@@ -979,8 +859,7 @@ final class FileBrowserState: ObservableObject {
     /// 位置で見えていれば位置のまま、見えていなければ中央へ寄せる(元いたフォルダを見せる戻ると同じ `.centeredIfHidden`)。選んで
     /// いた項目が無い(・もう無い)なら位置を戻すだけ。
     func goForward() {
-        guard let entry = forwardStack.popLast() else { return }
-        pushBack(currentHistoryEntry())
+        guard let entry = history.goForward(leaving: currentHistoryEntry()) else { return }
         move(to: entry.location, selecting: nil, restoring: entry.scroll, reselecting: entry.selection)
     }
 
@@ -1004,8 +883,7 @@ final class FileBrowserState: ObservableObject {
     func reveal(_ url: URL) {
         let parent = Self.location(of: Self.parent(of: url))
         if parent.selectionKey != location.selectionKey {
-            pushBack(currentHistoryEntry())
-            forwardStack.removeAll()
+            history.visit(leaving: currentHistoryEntry())
         }
         move(to: parent, selecting: Self.id(for: url))
     }
@@ -1136,9 +1014,7 @@ final class FileBrowserState: ObservableObject {
     ///
     /// `extending`(⇧)なら、起点(⇧ を付けずに最後に選んだ項目)から移動先までを選ぶ(Finder・スマートライブラリと同じ)。
     func moveSelection(_ direction: GridKeyboardNavigation.Direction, columns: Int, extending: Bool = false) {
-        let current = selectionAnchor.flatMap { anchor in
-            selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
-        } ?? entries.firstIndex(where: { selection.contains($0.id) })
+        let current = anchorIndex
         guard let target = GridKeyboardNavigation.target(
             from: current, count: entries.count, columns: columns, direction: direction
         ) else { return }
@@ -1157,8 +1033,14 @@ final class FileBrowserState: ObservableObject {
             selectionRangeOrigin = nil
         }
         selectionAnchor = id
-        scrollSerial += 1
-        scrollRequest = ScrollRequest(id: id, serial: scrollSerial)
+        requests.scroll = .init(id: id)
+    }
+
+    /// 矢印キーと type-select の起点の位置。
+    private var anchorIndex: Int? {
+        selectionAnchor.flatMap { anchor in
+            selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
+        } ?? entries.firstIndex(where: { selection.contains($0.id) })
     }
 
     /// 矢印キーと type-select の起点を置く(アイコン表示でクリックして選んだ項目)。
@@ -1170,7 +1052,7 @@ final class FileBrowserState: ObservableObject {
     /// type-select(アイコン表示。リスト表示は`NSTableView`の標準)。打った文字を名前の先頭に持つ項目を1件だけ選んで、
     /// 見える位置へスクロールする。見つからなければ選択は変えない。
     ///
-    /// - 前の入力から`typeSelectResetInterval`が過ぎたら打ち直し(溜めた文字を捨てる)。
+    /// - 前の入力から`TypeSelect.resetInterval`が過ぎたら打ち直し(溜めた文字を捨てる)。
     /// - **1文字のとき(同じ文字の連打を含む)は、いま選んでいる項目の次から**探して一巡する ―― 同じ頭文字の項目を
     ///   順に渡り歩ける。**2文字以上は先頭から**(打ち足すたびに選択が先へ逃げない)。
     /// - 比べ方は大小文字・濁点の有無・全角半角を区別しない、先頭一致(表示名)。
@@ -1178,38 +1060,14 @@ final class FileBrowserState: ObservableObject {
     /// - Returns: 選び直したか(テストのための戻り値。キーは見つからなくても受けたことにする)。
     @discardableResult
     func typeSelect(_ characters: String, now: Date = Date()) -> Bool {
-        guard !characters.isEmpty else { return false }
-        if let last = typeSelectLastInput, now.timeIntervalSince(last) < Self.typeSelectResetInterval {
-            typeSelectBuffer += characters
-        } else {
-            typeSelectBuffer = characters
-        }
-        typeSelectLastInput = now
-        guard !entries.isEmpty else { return false }
-
-        let buffer = typeSelectBuffer
-        let isSingleCharacter = Set(buffer.lowercased()).count == 1
-        let needle = isSingleCharacter ? String(buffer.prefix(1)) : buffer
-        let current = selectionAnchor.flatMap { anchor in
-            selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
-        } ?? entries.firstIndex(where: { selection.contains($0.id) })
-        let start = isSingleCharacter ? ((current ?? -1) + 1) : 0
-        let options: String.CompareOptions = [.anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-        for offset in 0..<entries.count {
-            let index = (start + offset) % entries.count
-            guard entries[index].displayName.range(of: needle, options: options) != nil else { continue }
-            let id = entries[index].id
-            selection = [id]
-            selectionAnchor = id
-            scrollSerial += 1
-            scrollRequest = ScrollRequest(id: id, serial: scrollSerial)
-            return true
-        }
-        return false
+        guard let index = typeSelector.match(characters, count: entries.count, current: anchorIndex, now: now, name: { entries[$0].displayName })
+        else { return false }
+        let id = entries[index].id
+        selection = [id]
+        selectionAnchor = id
+        requests.scroll = .init(id: id)
+        return true
     }
-
-    /// type-select の打ち直しまでの間隔(秒)。
-    static let typeSelectResetInterval: TimeInterval = 1
 
     /// 選んでいる項目(表示順)。**選択と一覧が変わるまでは作り直さない**(2026-09-15 の 4 回目の監査)。ContentView はこの状態の
     /// publish のたび(ピンチ・ツリーの幅のドラッグの 1 イベントごと)にメニューバーの値を作り、メニューバーも評価のたびに読むので、
@@ -1267,7 +1125,7 @@ final class FileBrowserState: ObservableObject {
             return
         }
         didDeferPendingRequests = false
-        // 戻る・進むで着いた一覧の位置(`scrollRestoreRequest`)。元いたフォルダを見せる依頼より先に出す(一覧は位置を戻してから見せる)。
+        // 戻る・進むで着いた一覧の位置(`requests.scrollRestore`)。元いたフォルダを見せる依頼より先に出す(一覧は位置を戻してから見せる)。
         // - 下で選ぶ依頼(ペースト)のほうが使われるなら、そちらの項目を見せるほうを取る。**見せる依頼があればそちらが先に使われ、選ぶ依頼は
         //   残る**ので、そのときは位置を戻す(レビュー 2026-11-29: 以前は選ぶ依頼があるだけで位置を捨て、どちらも約束どおりにならなかった。
         //   戻るの読み込み中に別のフォルダへのペーストが済むと、`reload(selecting:)` が選ぶ依頼を置く)。
@@ -1276,10 +1134,7 @@ final class FileBrowserState: ObservableObject {
             pendingScrollRestore = nil
             let selectionWins = pendingReveal == nil && pendingHistorySelection == nil && pendingSelection != nil
             if !selectionWins, restore.mode == viewMode, restore.arrangement == currentArrangement(for: restore.mode) {
-                scrollRestoreSerial += 1
-                scrollRestoreRequest = ScrollRestoreRequest(
-                    mode: restore.mode, origin: restore.origin, width: restore.width, serial: scrollRestoreSerial
-                )
+                requests.scrollRestore = .init(mode: restore.mode, origin: restore.origin, width: restore.width)
             }
         }
         if let reveal = pendingReveal {
@@ -1291,19 +1146,17 @@ final class FileBrowserState: ObservableObject {
             }
             selection = [reveal]
             applyFilter()
-            scrollSerial += 1
-            scrollRequest = ScrollRequest(id: reveal, serial: scrollSerial, placement: .centeredIfHidden)
+            requests.scroll = .init(id: reveal, placement: .centeredIfHidden)
         } else if let wanted = pendingHistorySelection {
             // 戻る・進む: 離れたときに選んでいた項目のうち、まだあるものを選び直す(絞り込みは移動で解けている)。一覧で最初のものを、
-            // 戻した位置で見えていなければ中央へ(`scrollRestoreRequest` と同じ読み終わりで出す ―― 一覧は位置を戻してから見る)。
+            // 戻した位置で見えていなければ中央へ(`requests.scrollRestore` と同じ読み終わりで出す ―― 一覧は位置を戻してから見る)。
             pendingHistorySelection = nil
             applyFilter()
             let present = entries.filter { wanted.contains($0.id) }
             selection = Set(present.map(\.id))
             if let first = present.first {
                 selectionAnchor = first.id
-                scrollSerial += 1
-                scrollRequest = ScrollRequest(id: first.id, serial: scrollSerial, placement: .centeredIfHidden)
+                requests.scroll = .init(id: first.id, placement: .centeredIfHidden)
             }
         } else if let wanted = pendingSelection {
             pendingSelection = nil
@@ -1322,8 +1175,7 @@ final class FileBrowserState: ObservableObject {
             if !visible.isEmpty {
                 selection = Set(visible.map(\.id))
                 selectionAnchor = visible[0].id
-                scrollSerial += 1
-                scrollRequest = ScrollRequest(id: visible[0].id, serial: scrollSerial)
+                requests.scroll = .init(id: visible[0].id)
             }
         } else {
             applyFilter()
@@ -1334,9 +1186,9 @@ final class FileBrowserState: ObservableObject {
     /// 絞り込みを解く(reveal と同じ)。以前は「その id が一覧に現れるまで」残り続けたので、絞り込み中に新規フォルダを作ると、
     /// **後で絞り込みを解いた時点で名前の編集が始まった**(実測)。読み直しが控えている間は待つ(作った項目がまだ無い一覧かもしれない)。
     private func settleRenameRequest() {
-        guard let request = renameRequest, !needsReloadAfterLoad else { return }
+        guard let request = requests.rename, !needsReloadAfterLoad else { return }
         guard allEntries.contains(where: { $0.id == request.id }) else {
-            renameRequest = nil
+            requests.rename = nil
             return
         }
         if !filterText.isEmpty, !filteredAllEntries().contains(where: { $0.id == request.id }) {
@@ -1369,12 +1221,10 @@ final class FileBrowserState: ObservableObject {
         } else if !isLoading {
             reload()
         }
-        renameSerial += 1
-        renameRequest = ScrollRequest(id: id, serial: renameSerial)
+        requests.rename = .init(id: id)
         selection = [id]
         selectionAnchor = id
-        scrollSerial += 1
-        scrollRequest = ScrollRequest(id: id, serial: scrollSerial)
+        requests.scroll = .init(id: id)
     }
 
     /// 名前の変更を断ったあと、打った名前のまま編集へ戻す(Finder の「名前“…”はすでに使用されています。」の後と同じ。2026-10-24)。
@@ -1391,36 +1241,31 @@ final class FileBrowserState: ObservableObject {
     /// 一覧が名前の編集を始めたら返してもらう。**残しておくと、表示形式を切り替えて作り直された一覧が
     /// 古い依頼をもう一度拾って、頼んでもいない編集を始める**(一覧は作り直すと「済んだ依頼」を覚えていない)。
     /// 一覧の更新の最中に呼ばれうるので、次のランループで下ろす。
-    func finishRenameRequest(_ request: ScrollRequest) {
+    func finishRenameRequest(_ request: FileBrowserRequests.Scroll) {
         Task { @MainActor [weak self] in
-            guard let self, self.renameRequest == request else { return }
-            self.renameRequest = nil
+            guard let self, self.requests.rename == request else { return }
+            self.requests.rename = nil
         }
     }
 
     /// どこが変わったか分からない変更(取り消し・やり直し。コマンドは何を戻したかを場所で返さない)。
     func noteFileSystemChangeInUnknownScope() {
-        changeSerial += 1
-        fileSystemChange = TreeReloadRequest(serial: changeSerial, folderIDs: [], isUnknownScope: true)
+        requests.treeReload = .init(folderIDs: [], isUnknownScope: true)
     }
 
     func noteFileSystemChange(in folders: [URL]) {
         guard !folders.isEmpty else { return }
-        changeSerial += 1
-        fileSystemChange = TreeReloadRequest(serial: changeSerial, folderIDs: Set(folders.map { Self.id(for: $0) }))
+        requests.treeReload = .init(folderIDs: Set(folders.map { Self.id(for: $0) }))
     }
 
     /// 並べ直す。**並びが変わらなければ一覧を差し替えない**(同じ変更を、自分で書いたときと購読の両方から受けるため)。
     private func resort() {
         guard !allEntries.isEmpty else { return }
         let sorted = sort.sorted(allEntries)
-        guard sorted.map(\.id) != allEntries.map(\.id) else {
-            allEntriesOrder = (currentFolder, sort)
-            return
-        }
-        allEntries = sorted
+        let isReordered = sorted.map(\.id) != allEntries.map(\.id)
+        if isReordered { allEntries = sorted }
         allEntriesOrder = (currentFolder, sort)
-        applyFilter()
+        if isReordered { applyFilter() }
     }
 
     /// 読んだ項目 `read` が、前の一覧 `previous` と同じ項目の集まり(値もすべて同じ)なら `previous`(その並び)を返す。違えば nil。
@@ -1448,7 +1293,7 @@ final class FileBrowserState: ObservableObject {
     }
 
     /// 表示する場所を差し替えて読み込む。履歴は触らない(呼び出し側が積む)。
-    /// - Parameter restoring: 読み終えたら一覧を戻す位置(戻る・進む。`scrollRestoreRequest`)。
+    /// - Parameter restoring: 読み終えたら一覧を戻す位置(戻る・進む。`requests.scrollRestore`)。
     /// - Parameter reselecting: 読み終えたら選び直す項目(戻る・進む。`HistoryEntry.selection`)。`reveal` があればそちらが先。
     private func move(
         to location: FileBrowserLocation, selecting reveal: String?, restoring: HistoryScroll? = nil,
@@ -1464,7 +1309,7 @@ final class FileBrowserState: ObservableObject {
             applyFilter()
             loadError = nil
             // 前のフォルダの項目への名前の編集の依頼は、もう叶わない(finishRenameRequest のコメント)。
-            renameRequest = nil
+            requests.rename = nil
         }
         // ペーストした項目を選ぶ依頼は、移動・reveal の依頼が上書きする(フォルダが変わったときは 3 回目の監査 ―― 戻ってきたときに勝手に選ばない。
         // **同じフォルダの reveal でも捨てる**(4 回目の監査。reveal の依頼だけを使い、選ぶ依頼は残っていたので、後の読み直しで利用者が
@@ -1480,18 +1325,7 @@ final class FileBrowserState: ObservableObject {
         updateWatcher()
     }
 
-    private func pushBack(_ entry: HistoryEntry) {
-        backStack.append(entry)
-        if backStack.count > Self.historyDepth { backStack.removeFirst() }
-    }
-
     // MARK: - 起動時のフォルダ
-
-    /// 環境設定「起動時に表示するフォルダ」を解決する(実フォルダ。コンピュータは nil)。`startupLocation` の
-    /// 読み替え。
-    func startupFolder() -> URL? {
-        startupLocation().folder
-    }
 
     /// 環境設定「起動時に表示するフォルダ」を解決する。見つからない指定はホームへ読み替える。「最後に表示したフォルダ」が
     /// 最近の項目で、いまは出せない(設定 OFF・シークレット)ならホーム。
@@ -1567,13 +1401,12 @@ final class FileBrowserState: ObservableObject {
         func relocatedEntry(_ entry: HistoryEntry) -> HistoryEntry {
             HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: relocatedSelection(entry.selection))
         }
-        backStack = backStack.map(relocatedEntry)
-        forwardStack = forwardStack.map(relocatedEntry)
+        history.relocate(relocatedEntry)
         if displaced != nil {
             let moved = relocatedSelection(selection)
             if moved != selection { selection = moved }
         }
-        if let request = renameRequest, change.displaces(request.id) { renameRequest = nil }
+        if let request = requests.rename, change.displaces(request.id) { requests.rename = nil }
         cutClipboard.forget(displacedBy: change)
 
         if let folder = currentFolder, let path = change.relocatedPath(for: folder.path) {
@@ -1601,7 +1434,7 @@ final class FileBrowserState: ObservableObject {
     /// FSEvents は渡したパスの**階層全体**のイベントを返す。以前はパスを見ずに読み直していたので、ホーム(既定の起動フォルダ)や
     /// `/` を表示している間は `~/Library` の下の書き込みで 0.3 秒ごとに再列挙が走り続けた。しかも `reload()` は前の列挙を
     /// 取り消すので、列挙に 0.3 秒以上かかるフォルダの配下でダウンロードやコピーが続く間は**一覧が永遠に出なかった**。
-    /// そこで (1) 直下だけを見る(ツリーの `handleExternalChange` と同じ形)、(2) 読み込み中に届いたら取り消さずに
+    /// そこで (1) 直下だけを見る(ツリーの `FileBrowserTreeWatch.handleEvents` と同じ形)、(2) 読み込み中に届いたら取り消さずに
     /// 読み終えてからもう 1 回だけ読む。
     ///
     /// 2026-09-19 の監査で 2 つ足した(`eventsRequireReload`): **直下のフォルダの中で項目が増えた・減った・名前が変わった**ときも読み直す
@@ -1627,15 +1460,6 @@ final class FileBrowserState: ObservableObject {
             if event.isStructuralChange, spellings.contains(parent.parent) { return true }
             guard event.mustScanSubdirectories else { return false }
             return spellings.contains { $0.isAtOrUnder(key) || key.isAtOrUnder($0) }
-        }
-    }
-
-    /// FSEvents が知らせたパスのどれかが、そのフォルダ自身か直下の項目か(`spellings` は `watchedFolderSpellings`)。
-    nonisolated static func changedPaths(_ paths: [String], touchFolderSpelledAs spellings: Set<PlaceKey>) -> Bool {
-        guard !spellings.isEmpty else { return false }
-        return paths.contains { raw in
-            let key = PlaceKey(path: raw)
-            return spellings.contains(key) || spellings.contains(key.parent)
         }
     }
 
@@ -1691,20 +1515,16 @@ final class FileBrowserState: ObservableObject {
     /// FSEvents はネットワークボリュームでは飛ばず、アプリが止められている間の変更も取りこぼしうる
     /// (FolderWatch の型コメント)。アクティブになったときと、ボリュームの着脱でも読み直す。
     private func observeSystem() {
-        let appActive = NotificationCenter.default
-            .publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in
+        systemObservations = [
+            NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
                 self?.handleFolderChanged()
                 self?.refreshPasteboardState()
-            }
-        // ペーストボードの中身は購読できないので、ほかのアプリ・ほかのウインドウから戻ってきたときに確かめ直す
-        // (`pasteboardHasFiles` のコメント)。
-        let windowKey = NotificationCenter.default
-            .publisher(for: NSWindow.didBecomeKeyNotification)
-            .sink { [weak self] _ in self?.refreshPasteboardState() }
-        let volumes = FileSystem.volumeChanges([.mounted, .unmounted, .renamed])
-            .sink { [weak self] _ in self?.handleFolderChanged() }
-        systemObservations = [appActive, windowKey, volumes]
+            },
+            // ペーストボードの中身は購読できないので、ほかのアプリ・ほかのウインドウから戻ってきたときに確かめ直す
+            // (`pasteboardHasFiles` のコメント)。
+            NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification) { [weak self] _ in self?.refreshPasteboardState() },
+            FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in self?.handleFolderChanged() },
+        ]
         refreshPasteboardState()
     }
 
@@ -1724,7 +1544,7 @@ final class FileBrowserState: ObservableObject {
         .dropFirst()
         .filter { $0 }
         .sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.nameEditingCancelSerial &+= 1 }
+            self?.requests.nameEditingCancelSerial += 1
         }
         preferenceObservation = Publishers.Merge3(
             preferences.$fileBrowserFoldersFirst.dropFirst().removeDuplicates().map { _ in () },
@@ -1769,34 +1589,5 @@ final class FileBrowserState: ObservableObject {
 
     private static func clamp(_ value: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
         min(range.upperBound, max(range.lowerBound, value))
-    }
-}
-
-/// ファイルブラウザの右クリックから出す本のシート(改善要望7 段階 8、2026-09-14)。
-///
-/// 「メタデータの編集…」のシート(`BookMetadataSheet`)は 2026-09-30 に廃止した(ホームのインスペクタで直す。
-/// FileBrowserActions.editMetadata)。残るのは「本の書き出し」だけ。
-struct FileBrowserBookSheet: Identifiable {
-    enum Kind {
-        /// 「本の書き出し」。ビューアの右クリックと同じシート(OpenBookExportSheet)を、本を開かずに出す。
-        case export(Export)
-    }
-
-    /// 書き出しの材料(ViewerView.OpenBookExportRequest と同じもの)。
-    struct Export {
-        let format: BookExportFormat
-        let viewModel: BookExportViewModel
-        /// 書き出す本。**ページは読まない**(`pages` は空): シートが使うのは id と場所だけで、書き出しは
-        /// `BookLoader.load` で読み直す(BookExportViewModel.exportOne)。先に読むと大きな書庫を 2 回読むことになる。
-        let book: MangaBook
-        let destination: OpenBookExportSheet.Destination
-        let asksBeforeExporting: Bool
-    }
-
-    let id = UUID()
-    let kind: Kind
-
-    func cancelExport() {
-        if case .export(let export) = kind { export.viewModel.cancel() }
     }
 }

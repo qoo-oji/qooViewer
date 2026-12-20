@@ -18,8 +18,6 @@ enum BookExportSourceFormat: String, CaseIterable, Identifiable {
     case epub
     case folder
 
-    var id: String { rawValue }
-
     /// この選択肢に含まれる拡張子(小文字)。フォルダは拡張子を持たないため空
     /// (判定はmatches(bookID:)側で行う)。
     private var fileExtensions: Set<String> {

@@ -38,10 +38,10 @@ struct LaunchAndTerminationFileWorkTests {
         })
         let reader = MetadataRulesStore(document: DocumentRef(folder: diffFolder, name: "settings.json"), legacyDefaults: nil)
         #expect(!reader.isLoaded)
+        var stores = library.stores
+        stores.metadataRules = reader
         let (exported, _) = await LibraryImportExportService.buildExportFile(
-            selection: .everything, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
-            metadataStore: library.metadata, metadataRulesStore: reader, collectionStore: library.collections,
-            cachesPageList: false)
+            selection: .everything, stores: stores, cachesPageList: false)
         #expect(exported.metadataRules == savedDiff)
 
         // 下書き: 作る所では読まず、移すときに読んで行へ移し、ファイルを消す。

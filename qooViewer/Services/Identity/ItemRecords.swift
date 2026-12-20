@@ -59,10 +59,6 @@ struct ItemRecords {
 
     let records: Records
 
-    init(records: Records) {
-        self.records = records
-    }
-
     // MARK: - 書く(値だけ。ファイルに触れない)
 
     /// 鍵の記録に手がかりを書き、札を付ける。

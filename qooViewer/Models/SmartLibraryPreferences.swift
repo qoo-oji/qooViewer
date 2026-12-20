@@ -20,8 +20,6 @@ enum SmartLibraryCoverShape: String, CaseIterable, Identifiable, Hashable {
     case square
     case landscape
 
-    var id: String { rawValue }
-
     /// 切り取る枠の比(幅 ÷ 高さ)。「実際の画像に合わせる」は nil(切らない)。
     var cropAspect: CGFloat? {
         switch self {
@@ -51,9 +49,7 @@ enum SmartLibraryCoverShape: String, CaseIterable, Identifiable, Hashable {
 /// 準拠はメインアクターに閉じたもの(isolated conformance)にする。付けないと、Xcode 26.6(CI)の Swift 6.2 は
 /// 「main actor の側へ跨ぐ」警告を出す(CI は警告をエラーにする。2026-09-23 に Build が落ちた。手元の Xcode 27 は黙っていた)。
 extension CoverCropAnchor: @MainActor SettingsOption {
-    var id: String { rawValue }
-
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .start: "Top / Left"
         case .center: "Center"
@@ -65,9 +61,7 @@ extension CoverCropAnchor: @MainActor SettingsOption {
 /// 環境設定「スマートライブラリ」の「形の合わせ方」のポップアップ。文言はライブラリの設定と同じ(LibrarySettingsPopover)。
 /// 隔離の付いた準拠にする理由は `CoverCropAnchor` と同じ。
 extension CoverFit: @MainActor SettingsOption {
-    var id: String { rawValue }
-
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .crop: "Crop to Fill"
         case .pad: "Add Margins"
@@ -77,7 +71,7 @@ extension CoverFit: @MainActor SettingsOption {
 }
 
 extension SmartLibraryCoverShape: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .matchImage: "Match the Image"
         // ライブラリの「カバーの形」と同じ文言(LibrarySettingsPopover)。

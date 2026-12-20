@@ -64,8 +64,8 @@ struct LaunchCoordinatorTests {
         /// 本を開いて登録簿へ入れたウインドウを 1 つ作る。
         func openWindow(_ request: BookOpenRequest, isPrivate: Bool = false) async -> AppState {
             let state = makeAppState(isPrivate: isPrivate)
-            state.open(request: request)
-            await state.openTask?.value
+            state.opening.open(request: request)
+            await state.opening.openTask?.value
             coordinator.registerOpenAppState(state)
             return state
         }

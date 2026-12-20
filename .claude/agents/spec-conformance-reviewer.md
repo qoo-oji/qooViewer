@@ -21,6 +21,12 @@ Report only places where the change does not do what the plan, a requirement or 
 | 場所 | `file:line` in the diff |
 | 何が違うか | one sentence |
 
+Requirement Q45 (no new implementation of what a shared part already does): for every new 口 in table 3, every new
+function in table 5 and every new `func` in the diff, search `qooViewer/Services/` (Grep) for an existing part that does the
+same work, and check the plan's 「既存の同じ働き」/「共通部品との重なり」 cell against what you find. Report a cell that says
+「無し」 when such a part exists, or names a source that does not match the code. This is a mismatch with Q45, not a missing
+abstraction.
+
 Do not report style, naming, comments, missing abstractions, extra tests for cases that cannot happen, or anything that is
 not a mismatch with a written requirement, rule or plan row. A reviewer asked to find problems always finds something; if
 the change matches, say 「不一致なし」 and stop. Write in Japanese, tables and bullets only.

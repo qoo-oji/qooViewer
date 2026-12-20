@@ -8,7 +8,7 @@ import Foundation
 /// `live` をボリュームの中に限って使い、そのボリュームの `.Trashes` へ送る(2026-12-18、利用者の判断)。差し替えの口はこの部品の側に残る(表 3 の trash)。
 nonisolated struct FileOperationEnvironment: Sendable {
     /// その場所にゴミ箱があるか。FileSystem の上で呼ばれる。
-    var hasTrash: @Sendable (URL) -> Bool
+    var hasTrash: @Sendable (URL, borrowing FileAccess) -> Bool
     /// ゴミ箱へ送る。元の URL → ゴミ箱の中の URL の対応表と、失敗(一部だけ送れた場合も)を返す。
     /// 完了ハンドラが来ないことがある API なので、呼び出し側が期限を付ける。
     var recycle: @Sendable ([URL]) async -> (mapping: [URL: URL], problem: ItemProblem?)
@@ -21,7 +21,7 @@ nonisolated struct FileOperationEnvironment: Sendable {
     /// 本物。`FileManager.trashItem` ではなく `NSWorkspace.recycle` を使うのは、Finder の「戻す」と
     /// 互換にするため(qooLibrary と同じ)。
     static let live = FileOperationEnvironment(
-        hasTrash: { TrashAvailability.hasTrash(for: $0) },
+        hasTrash: { TrashAvailability.hasTrash(for: $0, access: $1) },
         recycle: { urls in await FileSystem.trash(urls) },
         trashItemSynchronously: { url, access in access.trashNow(url) }
     )
@@ -30,7 +30,7 @@ nonisolated struct FileOperationEnvironment: Sendable {
     /// 退避の記録は、指定が無ければゴミ箱の代わりのフォルダの隣に置く(本物の記録にもほかのテストの記録にも触れない)。
     static func pseudoTrash(
         at trashFolder: URL,
-        hasTrash: @escaping @Sendable (URL) -> Bool = { _ in true },
+        hasTrash: @escaping @Sendable (URL, borrowing FileAccess) -> Bool = { _, _ in true },
         replaceJournal: ReplaceBackupJournal? = nil
     ) -> FileOperationEnvironment {
         @Sendable func moveIntoTrash(_ url: URL, _ access: borrowing FileAccess) -> URL? {

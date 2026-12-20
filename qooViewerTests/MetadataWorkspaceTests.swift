@@ -517,7 +517,7 @@ extension MetadataWorkspaceTests {
         ])
 
         // アプリでの順(BookRecordRelocator.apply): ストアとメタデータ生成を付け替えてから、知らせが届く。
-        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:], directoryBookIDs: []))
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:]))
         generator.relocate(using: change)
         workspace.followRelocation(BookRelocationNotice(change: change))
         await workspace.settle()
@@ -546,7 +546,7 @@ extension MetadataWorkspaceTests {
         let change = FileSystemChange(relocations: [
             .init(from: URL(fileURLWithPath: first), to: URL(fileURLWithPath: moved)),
         ])
-        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:], directoryBookIDs: []))
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [first: moved], locators: [:]))
         generator.relocate(using: change)
         workspace.followRelocation(BookRelocationNotice(change: change))
 
@@ -1039,7 +1039,7 @@ extension MetadataWorkspaceTests {
 
         // 2 段目を選んで上へ。
         workspace.selection = [first]
-        workspace.lineSelection = .init(id: first, column: .field(.info), index: 1)
+        workspace.lineSelection = .init(id: first, column: .info, index: 1)
         #expect(workspace.canMoveLine(try #require(workspace.lineSelection), up: true))
         #expect(!workspace.canMoveLine(try #require(workspace.lineSelection), up: false))
         // セルを書き換えている最中は動かさない(書き換えている段は番号で覚えているので、動かすと確定が別の値に入る)。
@@ -1060,7 +1060,7 @@ extension MetadataWorkspaceTests {
         #expect(stored.isLocked)
         #expect(stored.values.values(.info) == ["架空の付記B", "架空の付記A"])
         #expect(workspace.row(first)?.metadata.values(.info) == ["架空の付記B", "架空の付記A"])
-        #expect(!workspace.canMoveLine(.init(id: first, column: .field(.info), index: 1), up: true))
+        #expect(!workspace.canMoveLine(.init(id: first, column: .info, index: 1), up: true))
         workspace.setLocked([first], false)
         await workspace.settle()
         #expect(library.metadata.record(forBookID: first)?.values.values(.info) == ["架空の付記B", "架空の付記A"])

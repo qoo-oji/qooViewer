@@ -82,6 +82,7 @@
 | FSEvents の続きの位置 | 見張るものが無くなっても持ち越す | 忘れる | 数時間後に戻るとその間の履歴がまとめて届いた(ホームフォルダで 180 秒に 2,587 件。2026-09-14 の 2 回目の監査) |
 | ファイルブラウザの書庫の絵の読み方 | 画像エントリ自身の 64MB だけ | 前にある量(256MB)・BCJ2 のブロック(64MB)にも上限、間引けない形式の画像は 3200 万画素まで | 細工された・巨大な書庫や BMP で、フォルダを表示しただけで 1 件あたり数百 MB〜2GB を確保した(実測。2026-09-14 の 2 回目の監査) |
 | 展開で読み飛ばすエントリ | 限度に数えない | 宣言サイズを限度に数える | ソリッドの書庫で、捨てるエントリに隠した伸長爆弾が限度を通り抜けた(2026-09-14 の 2 回目の監査) |
+| 書庫のエントリをメモリへ読むときの上限 | ページ・寸法の下調べ・書庫の中の PDF は申告の大きさだけ比べて(または全部読んでから比べて)読む | 書庫の部品の `data(at:limit:)` 1 つ: 伸長しながら数え、上限を超えたら読まない(7z はフォークが申告の大きさで止める) | 申告を小さく偽ったエントリはメモリを使い切るまで伸長しえた。サムネイル・表紙の読み込みだけが数えていた(2026-12-18) |
 | 動画の絵の先回りとディスクキャッシュ | 上限を知らずに書く | 上限の半分まで | 刈り込みと作り直しが起動のたびに続いた(2026-09-14 の 2 回目の監査) |
 | ゴミ箱から戻すときの確認 | 場所に何かあれば戻す | 送った直後の実体と一致するときだけ | ゴミ箱を空にした後で同じ名前を捨てると、⌘Z が別の項目を戻した(2026-09-14 の 2 回目の監査) |
 | SwiftUI の受け口の他のアプリからの移動 | 常に移動を許す | Finder からのときだけ | コピーしか許さないアプリから落とした項目を移動しえた(2026-09-14 の 2 回目の監査)。翌日アイコン表示を AppKit にしたので、効くのは一覧の外(操作列など)だけ |
@@ -140,17 +141,6 @@
   日本語ロケールと英語ロケールで逆になる)。アプリとしては Finder に合わせている以上これが正しく、
   テストの golden 側で「名前の頭を ASCII にして並びを決める」ことで避けている(2026-09-05、
   CI が英語ロケールで走って発覚)。
-- **CI のランナーでは、本を閉じてホームへ戻ると、最後の本の `ViewerViewModel` と `PageLoader` が 1 つ残る**(2026-10-11、CI の制御口の
-  確かめ `scripts/ci/smoke-control-port.py` で発見。macOS 26 と 27 の両方)。**手元の実機(macOS 27、アプリが前面・キーの窓)では残らない**
-  ―― 同じ日に Debug 版のシークレットの窓で本を開いて閉じ、3 秒後に `ViewerViewModel`・`PageLoader` とも 0 だった。ランナーではアプリが
-  前面にならない(`isAppActive` が false のまま)ので、フォーカスの代理の掃除が走らないのだと考えているが、確かめてはいない。`heap` / `leaks --traceTree` の持ち主は
-  `FocusBridge.keyViewProxyCache`(ウインドウのホスティングビュー)→ `FocusableViewResponder`(ViewerView の `.focusable()`)→
-  `ContextMenuResponder` → `ContentShapeResponder` → `SpatialTapGesture` の応答者 → `HoverResponder` → `ProgressBarView` の
-  タップの閉包(`viewModel` を捕まえる)。SwiftUI がフォーカスの代理を、取り除いたビューのぶんまで持ち続けている。本を替えると
-  入れ替わるので窓 1 枚に 1 つまでで、資源(ページのキャッシュ・書庫)は `releaseResources()` で先に手放している(`openBookIDs` は空)。
-  ランナーでは空のイベントを流しても描き直させても 20 秒は残った。公開の報告は見つからなかった。利用者の環境で起きないなら
-  直さない判断もありうる(直すなら、閉包が VM を捕まえない形にする・消える前にフォーカスを外す)。それまで CI はこの確かめを警告に
-  とどめ、持ち主を出し続ける。
 - **EPUB**: 固定レイアウトの画像 EPUB のみ。目次は nav.xhtml だけ(`toc.ncx` へのフォールバック
   未対応)。
 - **ファイルブラウザ**(2026-09-14 時点): アイコンは種類の汎用アイコン、パスバーはパスの綴りのまま、「種類」列は OS の言語、
@@ -310,7 +300,7 @@ suite の一覧は [02](02-project-and-build.md#テストターゲットqooviewe
 `PageLayoutState ↔ PageSpreadPosition` / `PagePixelCache` / `BookPageListCache.Entry` の旧版 JSON /
 `ThumbnailDiskCache.trimThreshold` / `TemporaryFileStore.isStaleEntry` / `ImageDecoder` /
 `ContrastCorrector` / `DirectoryBrowser.sortedEntries` / `SiblingFinder` / `FileNodeIdentifier` /
-`QooLibraryExportFile` の往復と版 2 / `RemappableKey`・`MouseTrigger` / `String(localized:language:)`。
+`QooLibraryExportFile` の往復と版 2 / `RemappableKey`・`MouseTrigger` / `Locale.text(_:)`。
 
 計画から変えたところ:
 - **旧版の JSON はフィクスチャにしなかった**(`Fixtures/json/` を作っていない)。読めるテキストなので、
@@ -463,7 +453,7 @@ rar 7.2x は `-ma4` が無く RAR4 を作れない。
 
 **変更しなくても書ける(単に無い)テスト**(→ **段階 6 ですべて実装した**。下の「段階 6」参照):
 `ResourceAnomalyDetector.evaluate`、
-`TitleAuthorFilenameParser`、`ContentFingerprint`、`LibraryDataPruner`、`StorageUsageScanner`、
+`TitleAuthorFilenameParser`、`ContentFingerprint`、`LibraryDataPruner`(今は `ReadingStates.prune`)、`StorageUsageScanner`、
 `ImageExporter`、`PagePixelBuffer`、`ResourceHistory`、`PageLoader`(`usesThumbnailDiskCache: false`。
 テストからの参照は 2 か所だけ)、`FavoritesStore` の上限と `move(folder:to:)` の循環禁止、
 `BookmarkStore.resolveKeys` / `updatePageIndices` / `renameBookmarks`、`LayoutStore` の
@@ -742,7 +732,7 @@ Mirror で間接的に押さえているものを除くと、**段階 5 の項�
 
 | # | 対象 | 開けた口 | 載せた検証 |
 | --- | --- | --- | --- |
-| 1 | `BookURLResolver` | 不要(`static`・`nonisolated`) | 3 つのストアへの問い合わせの連鎖を写したものなので、**優先順位と素のパスへのフォールバックがどの段階で効くか**。特に「メタデータ側の候補は素のパスが実在しない本にしか効かない」という、読み流すと気付かない分岐 |
+| 1 | `BookURLResolver` | 不要(`static`・`nonisolated`) | 3 つのストアへの問い合わせの連鎖を写したものなので、**優先順位と素のパスへのフォールバックがどの段階で効くか**。特に「メタデータ側の候補は素のパスが実在しない本にしか効かない」という、読み流すと気付かない分岐(この型とテストは 2026-12-19 に消した。場所の読み方は `ItemStatus.usableURL`・`trackedURL`、確かめは `ItemStatusTests`) |
 | 2 | `LastUsedFolderMemory` / `LastActiveBookStore` | `init(defaults:)` / 3 つの関数の `defaults:`(既定 `.standard`) | 保存されるのが**パスの文字列ではなくブックマーク**であること(サンドボックスでは次の起動でパスへアクセスできない)、表示用のパスを別のキーへ控えること、忘れると 2 つとも消えること、記録した本が消えていたら復元しないこと |
 | 3 | `SidePanelBrowserState` | `reloadTask` を `private(set)` に(`AppState.openTask` と同じ口) | 履歴スタックと上へ移動、本を開いたときの再アンカー(画像を直接開いた本だけもう 1 階層上)、パネル内クリックの見送り、読み込みの結果(一覧・「直下に画像があるか」・アクセス権が要るかを空フォルダと区別すること)、ディスクを読み直さない並べ替え |
 
@@ -772,7 +762,7 @@ Mirror で間接的に押さえているものを除くと、**段階 5 の項�
 | # | 対象 | 判断 | 載せた検証 |
 | --- | --- | --- | --- |
 | 1 | `SecurityScopedHandoff` | 猶予を引数(`releaseAfter:`、既定は従来どおり 10 秒)にし、解放の Task を `@discardableResult` で返す。返す値は**実際に閉じた URL** | 開けた URL だけを**1 本の**Task がまとめて閉じること(URL 1 つにつき Task 1 本を作らないこと)、開けなかった URL には手を出さないこと、渡す URL が無ければ Task を作らないこと、猶予がウインドウの出現待ち(0.5 秒)よりずっと長いこと |
-| 2 | `CbzExportViewModel` / `EpubExportViewModel` / `PDFExportViewModel` | サブクラス側は分けない。`prepare` → `write` の往復で**実物を書き出して読み直す**(詰め替えをスタブで受け止めると、間違えてもテストが通る) | どの Exporter が呼ばれるか(拡張子・その形式として開き直せること)、オプションが出力まで届くこと(除外ページ・CBZ の `Volume`・言語)、巻数の書き方の違い、カバーの上書きが PDF には渡らないこと、開いた直後のオプションが環境設定の既定から始まること |
+| 2 | `CbzExportViewModel` / `EpubExportViewModel` / `PDFExportViewModel` | サブクラス側は分けない(サブクラス自体も 2026-12-20 になくし、`BookExportViewModel(format:)` 1 つにした)。`prepare` → `write` の往復で**実物を書き出して読み直す**(詰め替えをスタブで受け止めると、間違えてもテストが通る) | どの Exporter が呼ばれるか(拡張子・その形式として開き直せること)、オプションが出力まで届くこと(除外ページ・CBZ の `Volume`・言語)、巻数の書き方の違い、カバーの上書きが PDF には渡らないこと、開いた直後のオプションが環境設定の既定から始まること |
 
 **段階 8 で分かったこと(実測)**
 
@@ -809,7 +799,7 @@ Mirror で間接的に押さえているものを除くと、**段階 5 の項�
 | `ThumbnailDiskCache.init(directory:)` / `BookPageListCache.init(directory:)` | ディスクキャッシュの保存先を作業フォルダへ |
 | `ViewerViewModel(usesDiskCaches:)` / `AppState(usesPageListCache:)` / `BookLayoutEditorViewModel.load(book:usesDiskCaches:)` | DB へは書くがディスクキャッシュには触れない、を表す |
 | `ViewerViewModel.settle()` / `AppState.openTask`(`private(set)`) | 起動時に投げた `Task` を待ち合わせる |
-| `BookmarkStore.releaseResources()` / `CollectionStore.releaseResources()` | 張った購読を外す(下の「必ず守ること」参照) |
+| `CollectionStore.releaseResources()` | 張った購読を外す(下の「必ず守ること」参照) |
 | `BookExportViewModel.prepare(row:book:displayState:)` / `write(_:to:)` | 材料集めと書き込みを分ける |
 | `QooViewerApp.performPendingStoreResetIfNeeded(defaults:storeURL:domainName:cacheDirectories:)` / `removeOrphanedAuxiliaryStoreFiles(at:)` | 実物のストア・キャッシュ・環境設定を消さずに確かめる |
 | `MetadataEditorViewModel.releaseResources()`(段階 6) | 張った通知の購読を deinit を待たずに外す |
@@ -833,7 +823,7 @@ SwiftData + 5 つのストア)、`PreferencesSuite`(その場限りの `UserDefa
 - **共有の保存先に触れない。** `UserDefaults.standard` / `*.shared` のキャッシュ /
   `QooViewerApp.modelContainer.mainContext` は不可。上の口を使う。
 - **`InMemoryLibrary` は `defer { library.close() }`。** 外さないと、捨てられている最中のストアが
-  他のテストの `.bookmarksDidChange` で目を覚まし、テストホストごと落ちる(B3 参照)。
+  他のテストの通知で目を覚まし、テストホストごと落ちる(B3 参照)。
 - **時間で待たない。** `settle()` / `await openTask?.value` のように、合図は処理そのものから出す
   (段階 2 参照)。
 - **環境で変わる既定値は明示する。** 読み方向の既定は表示言語(テストではシステムの言語)から決まる(手元は右開き、

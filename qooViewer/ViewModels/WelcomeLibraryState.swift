@@ -29,14 +29,7 @@ final class WelcomeLibraryState: ObservableObject {
 
     private enum Keys {
         static let selectedLibraryID = "qooViewer.welcome.selectedLibraryID"
-        static let collectionSort = "qooViewer.welcome.collectionSort"
-        static let itemSort = "qooViewer.welcome.itemSort"
-        static let tileSize = "qooViewer.welcome.tileSize"
-        static let coverSize = "qooViewer.welcome.coverSize"
         static let mode = "qooViewer.welcome.mode"
-        static let showsInspector = "qooViewer.welcome.showsInspector"
-        static let inspectorWidth = "qooViewer.welcome.inspectorWidth"
-        static let inspectorMode = "qooViewer.welcome.inspectorMode"
         static let leftPaneWidth = "qooViewer.welcome.leftPaneWidth"
         /// 左ペインの幅を画面ごとに持っていた頃のファイルブラウザの鍵(2026-12-05 まで)。共通の幅の最初の値として 1 度だけ読む。
         static let legacyFileBrowserTreeWidth = "qooViewer.fileBrowser.treeWidth"
@@ -154,12 +147,8 @@ final class WelcomeLibraryState: ObservableObject {
     /// それまではファイルブラウザ(`FileBrowserState.treeWidth`)とスマートライブラリ(`SmartLibraryViewState.sidebarWidth`)が
     /// 別々に持っていたが、トップバーを無くしてモードの切り替えを左ペインの最上部(`HomeLeftPaneHeader`)へ移したので、
     /// 別々のままだと画面を切り替えるたびにそのボタンの幅と位置が動く。最初の値はファイルブラウザの保存値を引き継ぐ。
-    @Published var leftPaneWidth: CGFloat {
-        didSet {
-            guard leftPaneWidth != oldValue else { return }
-            defaults.set(Double(leftPaneWidth), forKey: Keys.leftPaneWidth)
-        }
-    }
+    @Setting(Keys.leftPaneWidth, range: WelcomeLibraryState.leftPaneWidthRange)
+    var leftPaneWidth: CGFloat = WelcomeLibraryState.defaultLeftPaneWidth
 
     /// 下限は、最上部のボタン列(直前の本・履歴・本を開く + モード 3 つ)が潰れない幅。
     static let leftPaneWidthRange: ClosedRange<CGFloat> = 200...480
@@ -173,31 +162,18 @@ final class WelcomeLibraryState: ObservableObject {
     /// (⇧⌘P)・中央の操作列の右端のボタン(2026-12-05 まではトップバーの右端)で切り替える。値はウインドウごとに持ち、
     /// 最後に切り替えた値を次に開くウインドウが引き継ぐ(ファイルブラウザの表示形式・隠しファイルと同じ扱い)。
     /// 3 つとも OFF のホーム(`.classic`)には出さない(`showsInspector`)。
-    @Published var isInspectorShown: Bool {
-        didSet {
-            guard isInspectorShown != oldValue else { return }
-            defaults.set(isInspectorShown, forKey: Keys.showsInspector)
-            if !isInspectorShown { inspectorFocusRequest = nil }
-        }
+    @Setting("qooViewer.welcome.showsInspector") var isInspectorShown = false {
+        didSet { if oldValue, !isInspectorShown { inspectorFocusRequest = nil } }
     }
 
     /// インスペクタの幅(左の区切り線を掴んで変える。ファイルブラウザのツリーの幅と同じく、離したときに書く)。
-    @Published var inspectorWidth: CGFloat {
-        didSet {
-            guard inspectorWidth != oldValue else { return }
-            defaults.set(Double(inspectorWidth), forKey: Keys.inspectorWidth)
-        }
-    }
+    @Setting("qooViewer.welcome.inspectorWidth", range: WelcomeLibraryState.inspectorWidthRange)
+    var inspectorWidth: CGFloat = WelcomeLibraryState.defaultInspectorWidth
 
     /// インスペクタに出すもの(上端の切り替え。2026-10-11、利用者の要望)。「情報」は選んでいるもの、「リソース」はリソースモニタ
     /// (ResourceMonitorView)。ホームではサイドパネルが出ないので、ホームでリソースモニタを見る場所がここ(以前は本を開いている間の
     /// サイドパネルにしか無かった)。値はウインドウごとに持ち、最後に切り替えた値を次に開くウインドウが引き継ぐ(`isInspectorShown` と同じ)。
-    @Published var inspectorMode: HomeInspectorMode {
-        didSet {
-            guard inspectorMode != oldValue else { return }
-            defaults.set(inspectorMode.rawValue, forKey: Keys.inspectorMode)
-        }
-    }
+    @Setting("qooViewer.welcome.inspectorMode") var inspectorMode: HomeInspectorMode = .info
 
     static let inspectorWidthRange: ClosedRange<CGFloat> = 220...480
     static let defaultInspectorWidth: CGFloat = 280
@@ -283,7 +259,7 @@ final class WelcomeLibraryState: ObservableObject {
             } else {
                 defaults.remove(forKey: Keys.selectedLibraryID)
             }
-            // 画面が移ったら選択を捨てる(selectedCollectionIDsのコメント参照)。
+            // 画面が移ったら選択を捨てる(collectionSelectionのコメント参照)。
             clearSelection()
             // 別の棚を見始めたら検索も捨てる(searchTextのコメント参照)。
             searchText = ""
@@ -299,7 +275,7 @@ final class WelcomeLibraryState: ObservableObject {
             guard openedCollectionID != oldValue else { return }
             // 出たコレクションの位置の控えは捨てる(入り直したら先頭から。一覧へ戻ったときは一覧の控えから ―― HomeScrollMemory)。
             if let oldValue { scrollMemory.forget(Self.scrollKey(collection: oldValue)) }
-            // 画面が移ったら選択を捨てる(selectedCollectionIDsのコメント参照)。
+            // 画面が移ったら選択を捨てる(collectionSelectionのコメント参照)。
             clearSelection()
             // 検索はここでは触らない。一覧へ戻るときは残し、中へ入るときに残すかどうかは
             // 入り口のopenCollection(_:keepingSearch:)が先に決めてある(searchTextのコメント参照)。
@@ -321,7 +297,7 @@ final class WelcomeLibraryState: ObservableObject {
     /// 中に一致する本がある棚を開いたときも残す ―― 探していた本がそのまま絞り込まれて出る。
     ///
     /// **変わったら選択を捨てる。** 絞り込みで見えなくなったものが選択に残ると、ゴミ箱が
-    /// 見えていないものを消す(selectedCollectionIDsのコメントと同じ決まり)。
+    /// 見えていないものを消す(collectionSelectionのコメントと同じ決まり)。
     @Published var searchText: String = "" {
         didSet {
             guard searchText != oldValue else { return }
@@ -358,17 +334,6 @@ final class WelcomeLibraryState: ObservableObject {
     /// 消された場合は、削除の直前にidを引き直す側(画面)が黙って取りこぼす。
     @Published var collectionSelection = GridSelection<UUID>()
     @Published var itemSelection = GridSelection<UUID>()
-
-    /// 選んだコレクションの集合(帯・全選択・メニューが書く。起点と位置は残っていれば保つ)。
-    var selectedCollectionIDs: Set<UUID> {
-        get { collectionSelection.ids }
-        set { collectionSelection.set(newValue, cursor: collectionSelection.cursor) }
-    }
-
-    var selectedItemIDs: Set<UUID> {
-        get { itemSelection.ids }
-        set { itemSelection.set(newValue, cursor: itemSelection.cursor) }
-    }
 
     // MARK: - 表示中の並びと、操作の相手(2026-10-04、状態と画面の監査 H-1)
 
@@ -443,33 +408,12 @@ final class WelcomeLibraryState: ObservableObject {
         itemSelection.isEmpty ? [] : shownItemIDs.filter(itemSelection.contains)
     }
 
-    @Published var collectionSort: ItemSortOption {
-        didSet {
-            guard collectionSort != oldValue else { return }
-            defaults.set(collectionSort.rawValue, forKey: Keys.collectionSort)
-        }
-    }
-
-    @Published var itemSort: ItemSortOption {
-        didSet {
-            guard itemSort != oldValue else { return }
-            defaults.set(itemSort.rawValue, forKey: Keys.itemSort)
-        }
-    }
-
-    @Published var tileSize: CGFloat {
-        didSet {
-            guard tileSize != oldValue else { return }
-            defaults.set(Double(tileSize), forKey: Keys.tileSize)
-        }
-    }
-
-    @Published var coverSize: CGFloat {
-        didSet {
-            guard coverSize != oldValue else { return }
-            defaults.set(Double(coverSize), forKey: Keys.coverSize)
-        }
-    }
+    @Setting("qooViewer.welcome.collectionSort") var collectionSort: ItemSortOption = .nameAscending
+    @Setting("qooViewer.welcome.itemSort") var itemSort: ItemSortOption = .nameAscending
+    @Setting("qooViewer.welcome.tileSize", range: WelcomeLibraryState.tileSizeRange)
+    var tileSize: CGFloat = WelcomeLibraryState.defaultTileSize
+    @Setting("qooViewer.welcome.coverSize", range: WelcomeLibraryState.coverSizeRange)
+    var coverSize: CGFloat = WelcomeLibraryState.defaultCoverSize
 
     /// トラックパッドのピンチで札の大きさを変える(ユーザー要望 2026-09-13)。`magnification`は
     /// 1イベントぶんの変化量なので、いまの大きさに`(1 + magnification)`を掛けて積み上げる
@@ -622,28 +566,14 @@ final class WelcomeLibraryState: ObservableObject {
             restoresMode ? (WelcomeMode(rawValue: (defaults.value(forKey: Keys.mode) as String?) ?? "") ?? .shelf) : .shelf,
             library: isLibraryEnabled, fileBrowser: isFileBrowserEnabled, smart: isSmartEnabled
         )
-        collectionSort = ItemSortOption(
-            rawValue: (defaults.value(forKey: Keys.collectionSort) as String?) ?? ""
-        ) ?? .nameAscending
-        itemSort = ItemSortOption(
-            rawValue: (defaults.value(forKey: Keys.itemSort) as String?) ?? ""
-        ) ?? .nameAscending
-        // objectがnil(まだ一度も保存していない)ときだけ既定値。0.0との区別が要るため
-        // double(forKey:)を直に読まない。
-        tileSize = (defaults.value(forKey: Keys.tileSize) as Double?)
-            .map { Self.tileSizeRange.clamping(CGFloat($0)) } ?? Self.defaultTileSize
-        coverSize = (defaults.value(forKey: Keys.coverSize) as Double?)
-            .map { Self.coverSizeRange.clamping(CGFloat($0)) } ?? Self.defaultCoverSize
+        AnySetting.connect(self, to: defaults, willChange: objectWillChange)
         // 共通の幅がまだ無ければ、画面ごとに持っていた頃の幅を引き継ぐ(ファイルブラウザとスマートライブラリの広いほう ―― 狭い
         // ほうに合わせると、広げてあった側の長い名前が切れる。7 回目のコードレビュー: スマートライブラリの幅を読んでいなかった)。
-        let legacyWidths = [Keys.legacyFileBrowserTreeWidth, Keys.legacySmartLibrarySidebarWidth]
-            .compactMap { (defaults.value(forKey: $0) as Double?) }
-        leftPaneWidth = ((defaults.value(forKey: Keys.leftPaneWidth) as Double?) ?? legacyWidths.max())
-            .map { Self.leftPaneWidthRange.clamping(CGFloat($0)) } ?? Self.defaultLeftPaneWidth
-        isInspectorShown = (defaults.value(forKey: Keys.showsInspector) as Bool? ?? false)
-        inspectorMode = HomeInspectorMode(rawValue: (defaults.value(forKey: Keys.inspectorMode) as String?) ?? "") ?? .info
-        inspectorWidth = (defaults.value(forKey: Keys.inspectorWidth) as Double?)
-            .map { Self.inspectorWidthRange.clamping(CGFloat($0)) } ?? Self.defaultInspectorWidth
+        if (defaults.value(forKey: Keys.leftPaneWidth) as Double?) == nil,
+           let legacy = [Keys.legacyFileBrowserTreeWidth, Keys.legacySmartLibrarySidebarWidth]
+               .compactMap({ defaults.value(forKey: $0) as Double? }).max() {
+            _leftPaneWidth.value = Self.leftPaneWidthRange.clamping(CGFloat(legacy))
+        }
     }
 
     /// ホームから離れた回数(`endEditing` が進める。publish しない)。落としたものの振り分けを待つ仕事が、待つ間にホームから
@@ -651,7 +581,7 @@ final class WelcomeLibraryState: ObservableObject {
     private(set) var creationEpoch = 0
 
     /// 本を開いたとき・ウェルカム画面から離れるときの後始末。出しかけのシートを
-    /// 畳む(コレクションの中に居ることと選択は保つ ―― openedCollectionID・selectedCollectionIDsのコメント参照)。
+    /// 畳む(コレクションの中に居ることと選択は保つ ―― openedCollectionID・collectionSelectionのコメント参照)。
     func endEditing() {
         // 待っている最中の「落としたものからコレクションを作る」を捨てさせる(WelcomeDropHandling.createCollections)。
         creationEpoch &+= 1
@@ -664,15 +594,6 @@ final class WelcomeLibraryState: ObservableObject {
     func clearSelection() {
         if collectionSelection != GridSelection() { collectionSelection = GridSelection() }
         if itemSelection != GridSelection() { itemSelection = GridSelection() }
-    }
-
-    /// ⌘ クリック。選ばれていなければ足し、選ばれていれば外す。
-    func toggleCollectionSelection(_ id: UUID) {
-        collectionSelection.click(id, .toggle, order: [])
-    }
-
-    func toggleItemSelection(_ id: UUID) {
-        itemSelection.click(id, .toggle, order: [])
     }
 
     /// コレクションの中から一覧へ戻る(見出しの ‹・⌘↑・Esc)。出てきたコレクションを選んだ状態にする

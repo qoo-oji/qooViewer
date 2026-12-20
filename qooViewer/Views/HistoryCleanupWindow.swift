@@ -27,18 +27,11 @@ struct HistoryCleanupWindow: View {
     @EnvironmentObject private var recentFiles: RecentFilesStore
     /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
     @Environment(\.dataUndoStack) private var dataUndo
-    /// 列幅の実測に使う表示言語(LibraryCleanupWindowと同じ理由・同じ書き方)。
     @Environment(\.locale) private var locale
 
-    /// 列幅のドラッグ変更の保持先・パス列の実測幅・自動調整の実行済みフラグ。
-    /// 「本ごとの保存データの削除」とまったく同じ作りにしてある(ユーザー指摘: 似た構成の
-    /// ウインドウで、片方だけ列幅を変えられない・幅が中身に合わないのはUXとしてだめ)。
     @State private var columnCustomization = TableColumnCustomization<RecentFilesStore.Entry>()
-    @State private var pathColumnWidth: CGFloat = HistoryCleanupWindow.pathColumnMin
+    @State private var pathColumnWidth: CGFloat = ExportColumnWidthEstimator.pathColumnMin
     @State private var didAutoSizeColumns = false
-
-    private static let pathColumnMin: CGFloat = 220
-    private static let pathColumnMax: CGFloat = 620
 
     @State private var searchText = ""
     /// チェックの付いている項目(RecentFilesStore.Entry.id、すなわちパス)。
@@ -47,69 +40,56 @@ struct HistoryCleanupWindow: View {
     /// 同じ理由)。代わりに下部へ選択件数を常に出し、確認ダイアログでも件数を必ず見せる。
     @State private var selectedPaths: Set<String> = []
     /// 削除確認の対象。nilの間は確認ダイアログを出さない。
-    /// 行の削除ボタンによる1件だけの削除と、チェックボックスで選んだ複数件の削除の両方を
-    /// この1つの状態で扱う(LibraryCleanupWindow.PendingDeletionと同じ形)。
-    @State private var pendingDeletion: PendingDeletion?
-
-    private struct PendingDeletion: Identifiable {
-        /// 1件だけの場合はその表示名、まとめて削除の場合はnil。
-        let displayName: String?
-        let paths: Set<String>
-        let id = UUID()
-    }
+    @State private var pendingDeletion: PendingListDeletion?
 
     /// 検索で絞り込んだあとの一覧。並び順は履歴そのもの(新しい順)のまま変えない ――
     /// 「最近開いたファイル」メニューやサイドパネルの履歴モードと同じ並びで探せるほうが、
     /// 消したい項目に行き着きやすい。
     private var shownEntries: [RecentFilesStore.Entry] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return recentFiles.entries }
+        // 履歴は高々 200 件(AppPreferences.recentFilesLimitRange)なので、打つたびに畳む。
+        guard let query = LibrarySearchQuery(searchText) else { return recentFiles.entries }
         return recentFiles.entries.filter {
-            $0.displayName.localizedCaseInsensitiveContains(query)
-                || $0.path.localizedCaseInsensitiveContains(query)
+            query.matchesAny(normalized: [LibrarySearchQuery.normalized($0.displayName), LibrarySearchQuery.normalized($0.path)])
         }
     }
 
-    /// 一覧に出ている項目がすべて選ばれているか(ツールバーの「すべて選択」の状態)。
-    private var isEveryShownEntrySelected: Bool {
-        let shown = shownEntries
-        return !shown.isEmpty && shown.allSatisfy { selectedPaths.contains($0.id) }
-    }
-
-    /// `.searchable`はナビゲーションコンテナの中でだけツールバーへ載るため、Tableを
-    /// NavigationStackで包んでいる。素のVStackに付けるとツールバーに出ない(実測)。
     var body: some View {
-        NavigationStack {
-            Group {
-                if shownEntries.isEmpty {
-                    ContentUnavailableView(
-                        recentFiles.entries.isEmpty ? "No History Entries" : "No Matching Books",
-                        systemImage: recentFiles.entries.isEmpty ? "clock" : "magnifyingglass",
-                        description: Text(
-                            recentFiles.entries.isEmpty
-                                ? "qooViewer hasn't recorded any book you opened yet."
-                                : "No book matches the current search text."
-                        )
+        ListWindow(searchText: $searchText) {
+            if shownEntries.isEmpty {
+                ContentUnavailableView(
+                    recentFiles.entries.isEmpty ? "No History Entries" : "No Matching Books",
+                    systemImage: recentFiles.entries.isEmpty ? "clock" : "magnifyingglass",
+                    description: Text(
+                        recentFiles.entries.isEmpty
+                            ? "qooViewer hasn't recorded any book you opened yet."
+                            : "No book matches the current search text."
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    entryTable
-                }
+                )
+            } else {
+                entryTable
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                statusBar
+        } status: {
+            // 履歴に並ぶのもフォルダ/書庫/PDF/EPUB=「本」なので、数え方も文言も
+            // 「保存データの削除」と**同じ文字列**を使う(ユーザー指摘: 同じものを
+            // 「冊」と「件」で数え分けていた)。
+            Text("\(shownEntries.count) of \(recentFiles.entries.count) books shown")
+            ListWindowSelectedCount(count: selectedPaths.count)
+        } tools: {
+            // 「本ごとの保存データの削除」の同名の項目と、順番もアイコンも文言も揃えてある
+            // (あちらにある絞り込みは、履歴には絞り込む軸が無いので置かない)。
+            SelectAllToggle(isOn: $selectedPaths[containsEvery: shownEntries.map(\.id)])
+                .disabled(shownEntries.isEmpty)
+
+            Button("Delete Selected…", systemImage: "trash", role: .destructive) {
+                pendingDeletion = PendingListDeletion(name: nil, ids: Array(selectedPaths))
             }
-            .toolbar {
-                toolbarItems
-            }
-            .searchable(text: $searchText, placement: .toolbar, prompt: Text("Search"))
-            // ツールバーの下へ潜る一覧の、上端の縁の効果(ScrollEdgeEffect.swift参照)。
-            .hardTopScrollEdgeEffect()
+            .labelStyle(.titleAndIcon)
+            .help("Delete Selected…")
+            .disabled(selectedPaths.isEmpty)
         }
-        // 大きさも対になるウインドウと揃える(ユーザー指摘)。
-        .frame(minWidth: 900, minHeight: 480)
-        .onAppear { autoSizeColumnsIfNeeded() }
-        .onChange(of: recentFiles.entries.count) { _, _ in autoSizeColumnsIfNeeded() }
+        .autoSizesColumns(rowCount: recentFiles.entries.count, isDone: $didAutoSizeColumns) {
+            pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: recentFiles.entries.map(\.path))
+        }
         // 削除の結果として消えた項目のチェックを外す。ここで外しておかないと、次に開いた同じ
         // ファイルが履歴の先頭へ戻ってきたとき(パスが同じなのでidも同じ)、身に覚えのない
         // チェックが付いた状態で現れることになる。
@@ -119,59 +99,21 @@ struct HistoryCleanupWindow: View {
         .alert(item: $pendingDeletion) { deletion in
             Alert(
                 title: Text(
-                    deletion.displayName == nil
-                        ? "Remove \(deletion.paths.count) books from the history?"
-                        : "Remove “\(deletion.displayName ?? "")” from the history?"
+                    deletion.name == nil
+                        ? "Remove \(deletion.ids.count) books from the history?"
+                        : "Remove “\(deletion.name ?? "")” from the history?"
                 ),
                 // 説明は 1 文(ダイアログの作法 ―― docs/09。取り消し方の案内は書かない)。取り消せる(DataUndoStack)ので赤くせず、
                 // 「取り除く」を既定にする(取り消せない操作だけを赤く・既定なしにする決まり。2026-10-24)。
                 message: Text("Book files aren’t deleted."),
                 primaryButton: .default(Text("Remove")) {
+                    let ids = Set(deletion.ids)
                     DataUndoStack.removeHistory(
-                        recentFiles.entries.filter { deletion.paths.contains($0.id) }, in: recentFiles, recordingOn: dataUndo
+                        recentFiles.entries.filter { ids.contains($0.id) }, in: recentFiles, recordingOn: dataUndo
                     )
                 },
                 secondaryButton: .cancel()
             )
-        }
-    }
-
-    // MARK: - ツールバー
-
-    /// すべて選択・選択した項目を削除。「本ごとの保存データの削除」の同名の項目と、順番も
-    /// アイコンも文言も揃えてある(あちらにある絞り込みは、履歴には絞り込む軸が無いので置かない)。
-    @ToolbarContentBuilder
-    private var toolbarItems: some ToolbarContent {
-        ToolbarItemGroup {
-            // ツールバーにチェックボックスは載らないため、押している間だけ色が付くトグル
-            // ボタンにする(書き出しウインドウ・LibraryCleanupWindowと同じ形・同じアイコン)。
-            // 対象は今一覧に出ている項目だけで、検索で隠れている項目の選択には触れない。
-            Toggle(isOn: Binding(
-                get: { isEveryShownEntrySelected },
-                set: { isSelected in
-                    let shown = shownEntries.map(\.id)
-                    if isSelected {
-                        selectedPaths.formUnion(shown)
-                    } else {
-                        selectedPaths.subtract(shown)
-                    }
-                }
-            )) {
-                Label("Select All", systemImage: "checkmark.rectangle.stack")
-            }
-            .toggleStyle(.button)
-            .labelStyle(.titleAndIcon)
-            .help("Select All / Deselect All")
-            .disabled(shownEntries.isEmpty)
-
-            Button(role: .destructive) {
-                pendingDeletion = PendingDeletion(displayName: nil, paths: selectedPaths)
-            } label: {
-                Label("Delete Selected…", systemImage: "trash")
-            }
-            .labelStyle(.titleAndIcon)
-            .help("Delete Selected…")
-            .disabled(selectedPaths.isEmpty)
         }
     }
 
@@ -186,9 +128,9 @@ struct HistoryCleanupWindow: View {
             // 登録させたくないためText(verbatim:)で書く(LibraryCleanupWindow/
             // ExportWindowContentの同じ列と同じ書き方)。
             TableColumn(Text(verbatim: "")) { entry in
-                HistoryCleanupSelectionCell(entry: entry, selectedPaths: $selectedPaths)
+                ListSelectionCell(name: entry.displayName, isOn: $selectedPaths[contains: entry.id])
             }
-            .width(20)
+            .width(ListSelectionCell.width)
             .disabledCustomizationBehavior(.all)
 
             // 表示するのはフルパス1列だけ(「本ごとの保存データの削除」でファイル名の列が
@@ -209,94 +151,18 @@ struct HistoryCleanupWindow: View {
                     FormatBadgeView(bookID: entry.path)
                 }
             }
-            .width(min: Self.pathColumnMin, ideal: pathColumnWidth)
+            .width(min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
             .customizationID("path")
             .disabledCustomizationBehavior([.reorder, .visibility])
 
-            // 幅は決め打ちにせず、ボタンの文言から実測する(ユーザー指摘: 決め打ちだと中身に
-            // 対して無駄に広い。「本ごとの保存データの削除」の同じ列・メタデータの編集
-            // ウインドウの登録/削除ボタン列と、同じ部品で同じように求める)。
             TableColumn(Text(verbatim: "")) { entry in
-                Button("Delete", role: .destructive) {
-                    pendingDeletion = PendingDeletion(
-                        displayName: entry.displayName, paths: [entry.id]
-                    )
+                ListRowDeleteButton {
+                    pendingDeletion = PendingListDeletion(name: entry.displayName, ids: [entry.id])
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
-            .width(actionColumnWidth)
+            .width(ListRowDeleteButton.columnWidth(locale))
             .disabledCustomizationBehavior(.all)
         }
-        // 自動調整が済んだ時点で一度だけ作り直す(理由はLibraryCleanupWindowの同じ行参照)。
         .id(didAutoSizeColumns)
-    }
-
-    /// パス列の幅を、実際に並ぶパスの長さから決める(LibraryCleanupWindowと同じ部品・同じ値)。
-    private func autoSizeColumnsIfNeeded() {
-        guard !didAutoSizeColumns, !recentFiles.entries.isEmpty else { return }
-        pathColumnWidth = ExportColumnWidthEstimator.idealWidth(
-            for: recentFiles.entries.map(\.path),
-            minWidth: Self.pathColumnMin,
-            maxWidth: Self.pathColumnMax,
-            extraChrome: 44 // 形式バッジ＋フォルダ/ファイルのアイコンぶんの余白
-        )
-        didAutoSizeColumns = true
-    }
-
-    /// 行の削除ボタンの列幅。
-    private var actionColumnWidth: CGFloat {
-        MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Delete", language: locale)],
-            minWidth: 40,
-            font: .systemFont(ofSize: NSFont.smallSystemFontSize),
-            chrome: MetadataButtonWidthEstimator.smallChrome
-        ) + 8
-    }
-
-    // MARK: - 下部
-
-    /// 件数の表示。位置・見た目は他の一覧ウインドウと共通(ListWindowStatusBar参照)。
-    private var statusBar: some View {
-        ListWindowStatusBar {
-            // 履歴に並ぶのもフォルダ/書庫/PDF/EPUB=「本」なので、数え方も文言も
-            // 「保存データの削除」と**同じ文字列**を使う(ユーザー指摘: 同じものを
-            // 「冊」と「件」で数え分けていた)。
-            Text("\(shownEntries.count) of \(recentFiles.entries.count) books shown")
-
-            if !selectedPaths.isEmpty {
-                ListWindowStatusSeparator()
-                Text("\(selectedPaths.count) selected")
-                    .monospacedDigit()
-            }
-        }
-    }
-}
-
-/// チェックボックス列のセル。LibraryCleanupSelectionCellと同じ役割だが、こちらの選択状態は
-/// ViewModelではなく親ビューの@Stateにあるため、Bindingをそのまま受け取る。
-private struct HistoryCleanupSelectionCell: View {
-    let entry: RecentFilesStore.Entry
-    @Binding var selectedPaths: Set<String>
-
-    var body: some View {
-        Toggle(
-            isOn: Binding(
-                get: { selectedPaths.contains(entry.id) },
-                set: { isOn in
-                    if isOn {
-                        selectedPaths.insert(entry.id)
-                    } else {
-                        selectedPaths.remove(entry.id)
-                    }
-                }
-            )
-        ) {
-            // 見た目としては隠すが、VoiceOverがどの行のチェックボックスなのかを読めるように
-            // ファイル名をラベルに入れておく(LibraryCleanupSelectionCellと同じ)。
-            Text(entry.displayName)
-        }
-        .toggleStyle(.checkbox)
-        .labelsHidden()
     }
 }

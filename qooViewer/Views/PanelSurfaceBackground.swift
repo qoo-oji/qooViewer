@@ -224,16 +224,9 @@ private struct PanelControlWell: ViewModifier {
     }
 }
 
-/// `panelContentOutline(width:)`が配り、`panelOutlinedContent()`が読む輪郭の太さ(pt)。
-private struct PanelContentOutlineWidthKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
 extension EnvironmentValues {
-    var panelContentOutlineWidth: CGFloat {
-        get { self[PanelContentOutlineWidthKey.self] }
-        set { self[PanelContentOutlineWidthKey.self] = newValue }
-    }
+    /// `panelContentOutline(width:)`が配り、`panelOutlinedContent()`が読む輪郭の太さ(pt)。
+    @Entry var panelContentOutlineWidth: CGFloat = 0
 }
 
 private struct PanelContentOutline: ViewModifier {

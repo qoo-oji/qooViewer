@@ -4,14 +4,12 @@
 
 ### 共通の流れ(BookExportViewModel)
 
-3形式は元々3つの独立したウインドウ+ViewModel のコピーでしたが、CBZ を足す時点で共通部分を
-基底クラス `BookExportViewModel` へ集約し、各形式は `format` と `export(_:to:)` だけを持つ
-サブクラス(`EpubExportViewModel` / `PDFExportViewModel` / `CbzExportViewModel`)になりました。
-画面側も `ExportWindowContent` + `ExportWindowConfiguration` が共通で、形式が決めるのは
-`BookExportFormat` の switch だけです(形式を増やすときに触るのは原則そのファイルだけ)。
+3形式は同じ ViewModel(`BookExportViewModel(format:)`)・同じウインドウ(`BookExportWindow(format:)`)・同じオプション
+(`BookExportOptions`)です(2026-12-20。それまでは形式ごとにサブクラス・ウインドウ・オプションの型が 1 つずつあった)。形式の違いは
+`BookExportFormat` の switch(文言・カバー列・オプションの項目)と、材料を Exporter へ渡す `BookExportViewModel.export(_:to:)` だけです。
 
 1. **対象一覧**: レイアウト・ブックマーク・メタデータ(EPUB/CBZ はカバー上書きも)のどれかを持つ本。
-   実在確認(`BookURLResolver`)はメインアクターの外で行い、結果が返るまで直前の一覧を出したまま
+   実在確認(`StoredBookLocator.check`。ゴミ箱の中の本は出さない)はメインアクターの外で行い、結果が返るまで直前の一覧を出したまま
    (以前はウインドウを開くだけで、未接続ボリュームの本の数だけ秒単位ブロックした)。
    `bookmarksDidChange` / `layoutDataDidChange` / `bookMetadataDidChange`
    で読み直す(ウインドウは単一インスタンスで ViewModel が使い回されるため)。
@@ -33,6 +31,7 @@
    書き出したファイルを本として初めて開いたときの取り込みでは、ファイルの巻数を表示用と並べ替え用の両方に入れる
    (`BookMetadataStore.upsert(…volumeSort:)`)。
 4. **カバー**(EPUB/CBZ): 既定は実質的な先頭ページ(構造キャッシュがあれば読み込みなしで解決)。
+   選んだ画像ファイルがゴミ箱の中なら使わない(無いときと同じ。`ItemStatus.usableURL`)。
    本の中のページか、本に含まれない外部ファイルを指定できる(外部ファイルは本の一部として
    扱わず、ビューアには現れない)。カバー列の名前の控えは `.layoutDataDidChange` で捨てて求め直す(2026-10-04 の監査 TW-2。
    以前はもう 1 つの書き出しウインドウ・1 冊書き出しシートでのカバー変更、ビューアでの並べ替え・先頭ページの除外が、開いたままの列に
@@ -83,7 +82,7 @@
 
 3 つの書き出しウインドウ(画面の状態が無い)では、読み方向と見開きを **本ごとの上書き > まだ取り込んでいないファイル自身の
 指定(`sourceLayoutHint`、`didImportSourceLayout` が立っていないときだけ) > 最後にビューアで表示していた状態
-(`LayoutStore.lastShownDisplaySettings` = `BookReadingState`) > 環境設定の既定** の順で決めます(ビューアで開いたときと同じ順)。
+(`ReadingStates.lastShownDisplaySettings` = `BookReadingState`) > 環境設定の既定** の順で決めます(ビューアで開いたときと同じ順)。
 2026-09-26 までは上書きが無ければすぐ既定で、r キーで左開きに直して読んでいた本(上書きは作られない)が既定の右開きで、
 一度も開いていない EPUB/PDF もファイルの向きではなく既定で書き出されていました。見開きは、どれも無ければ指定を書きません。
 
@@ -98,9 +97,9 @@
 - 後始末: 形式ごとの「保存データ: 削除」「履歴: 削除」。読書位置は `ViewerViewModel.discardReadingState()`
   (行を握っているため。以後書かない)、残りはストア経由、履歴は `RecentFilesStore.remove`。
 - シートが出ている最中にウインドウを閉じられると、同名確認の `continuation` が永久に待つため
-  `cancel()` で `.skip` として再開する(書いている本も止まる)。ビューア(`ViewerView.cancelOpenBookExportIfNeeded`)・
+  `cancel()` で `.skip` として再開する(書いている本も止まる)。ビューア(`ViewerExport.cancelBookExport`)・
   ファイルブラウザ(`FileBrowserState.releaseResources`)に加え、**ホーム(コレクション・スマートライブラリ)から出したシートも**
-  (2026-10-04 の監査 TW-6): シートが畳まれたとき(`homeBookExportSheet` の `onDisappear`)と、ウインドウの `willClose`
+  (2026-10-04 の監査 TW-6): シートが畳まれたとき(`bookExportSheet` の `onDisappear`)と、ウインドウの `willClose`
   (作った側が `AppState.trackHomeBookExport` で控え、ContentView が `cancelHomeBookExports()` を呼ぶ ―― ウインドウごと閉じたときは
   `onDisappear` が来ないことがある)。以前は誰も取り消さず、同名確認の最中に閉じると `RunningWorkRegistry` に残って以後の終了のたびに
   「作業の途中」と尋ねられた。ファイルブラウザのシートも畳まれたら止め、シートの印(`FileBrowserState.bookSheet`)も下ろす(2026-10-05 の
@@ -115,7 +114,7 @@
 元が PDF のページを書き出すときは、**読む側のアプリに頼らず、PDF で見たとおりの向きになるようにする**(2026-11-23、ユーザー判断
 「描画ソフトに依存しないように」。表示側の決まりは [04](04-book-loading.md)「PDF と EPUB」)。
 
-- EPUB・CBZ・1 ページの画像の書き出し(`PageLoader.exportableImage` → `PDFImageExtractor.extractImageData`): 埋め込み画像を
+- EPUB・CBZ・1 ページの画像の書き出し(`PageLoader.exportableImage` → `PDFImageExtractor.extractParts` / `finish`): 埋め込み画像を
   そのまま渡すのは、`/Rotate` が無く、JPEG なら EXIF の向きも無い(または 1)ときだけ。それ以外は画素を PDF の見え方に揃えて、
   **向きの指定を付けずに**出し直す。
   - `/Rotate` のあるページ: 画像を時計回りに回す。JPEG は品質 0.95 で圧縮し直す(ユーザー判断: EXIF の向きだけ書き換える案は、
@@ -155,6 +154,9 @@
   (並べ替え用の数、無ければ表示用を数に読めたときだけ。整数なら整数表記)。
 - ファイル名は NFC 正規化(`BookExportShared.nfcNormalizedForExport`)。フォルダの本の NFD 名が
   そのまま zip に入ると読めないリーダーがあるため。
+- ページの名前は **xhtml の名前で重ならないように決め、画像の名前はそれに揃える**(`001-2.xhtml` と `001-2.png`)。2026-12-20 までは
+  画像の名前で決めていたので、形式だけ違う同名のページ(`001.jpg` と `001.png`)の xhtml が同じ名前になり、片方が失われた。ページでない
+  カバーのファイルは `cover` で、同じ名前のページがあれば番号を付ける。
 - JPEG/PNG/GIF 以外(WebP など)は PNG へ変換する(EPUB のコア画像形式に合わせる)。
 - `dc:language` は表示言語のコード。
 - 検証は epubcheck と Kindle Previewer 3 の CLI(→ [12](12-verification-and-debugging.md))。
@@ -165,6 +167,8 @@
 - CoreGraphics には `/ViewerPreferences`(読み方向)・`/PageLayout`(見開き)・XMP を書く API が
   無いため、**書き終えたあとに `PDFCatalogAugmenter` が増分更新で Catalog へ書き加える**。
   XMP には dc:title/creator(著者の全員)/subject(ジャンル)と calibre の `series` / `series_index`(`PDFXMPMetadata`)。
+  値の書き方は ComicInfo.xml・EPUB と同じ 1 つ(`String.escapedForXML`: 5 文字の置き換えと、XML に書けない制御文字を落とす。2026-12-18 ――
+  それまで XMP だけ制御文字をそのまま書き、題に制御文字のある本で不正な XML になった)。
   XMP は Info 辞書より優先されるので、Info 辞書と同じ値を書く(2026-09-22 までは先頭の著者だけで、XMP を読む Calibre では
   2 人目以降が消えていた)。シリーズ名が無ければ XMP 自体を書かない(`PDFXMPMetadata.packet`)。
 - ページ単位のレイアウト(このページだけ単独/左右)は PDF に対応する概念が無く、失われる
@@ -205,7 +209,8 @@
 
 ## 保存データの JSON 書き出し・読み込み
 
-`LibraryImportExportService` と `LibraryJSONSchema`(`formatVersion` 7)。qooViewer 専用の
+`LibraryImportExportService` と `LibraryJSONSchema`(`formatVersion` 7)。`Services/LibraryImportExport/` に、入口と、
+種類(ブックマーク・レイアウト・メタデータ・コレクション・読書位置)ごとの書き出しと読み込みを分けて置いてあります。qooViewer 専用の
 1ファイルで、コレクション(コレクショングループ → コレクション → 本。JSON のキーは `libraries` のまま ―― 2026-12-05 の改名は UI の文言だけ)・ブックマーク・レイアウト・メタデータ・
 メタデータの推測ルール・**読書位置・スマートライブラリ・ファイルブラウザ・環境設定**を
 選んで出し入れします。3 で書き出したファイルは `libraries == nil`(= コレクションを含まない)として
@@ -250,6 +255,7 @@
 - メタデータの行の識別子(`inodeNumber`・`volumeDeviceNumber`・`volumeUUID`)は、ほかの項目と同じく項目ごとの同定の記録から書き、記録に
   識別子の無い本は書かない(2026-12-15、DB 段 6。それまでは 2026-12-13 から書かなくなった行の旧列の値を書いていた)。
 - 書き出し側は、書き出す本の URL を解決できたタイミングで識別子の補完(`backfill*`)も行う。
+  ゴミ箱の中の本も辿って書く(`ItemStatus.trackedURL`。この JSON はバックアップ。コレクションの本だけは 2026-12-19 まで書かなかった)。
 - 読み込み画面は、ファイルを選ぶ前後で部品を増減させない(選んだ瞬間にレイアウトが跳ねるため。
   無効化だけで対応)。
 - コレクション(`ExportedLibrary` / `ExportedCollection` / `ExportedCollectionBook`)は**表紙の画像を
@@ -353,9 +359,8 @@
     「置き換え / 無視」の 2 択で、既定は**無視**。
   - 保存先を書き替えただけでは画面が握っている値は変わらないので、`AppPreferences.reloadFromDefaults()`・
     `AppearanceSettings.copyValues(from:)`(両方の揃い)・`KeyBindingStore.reloadFromDefaults()` を呼ぶ。
-    `reloadFromDefaults` は画面ごとの `apply(_:for:)` を全画面ぶん回したうえで、**どの画面にも並んで
-    いない設定**(保管件数の 2 つ・「表示」メニューやパネル自身が変える値)を足している ――
-    `keys(for:)` はそれらを意図的に外しているが、バックアップから戻すときは全部戻すのが正しい。
+    `reloadFromDefaults` は宣言したすべての設定を読み直す。「初期設定に戻す」の対象外(保管件数の 2 つ・「表示」メニューや
+    パネル自身が変える値)も、バックアップから戻すときは全部戻すのが正しい。
     ただし**保管件数の 2 つは下げない**(今より大きいときだけ取り込む。2026-09-23 の 3 回目の監査の中 4): 下げると最近開いた本の
     履歴がその場で切り詰められ(履歴はバックアップに入らない)、読書位置も次に本を開いたときに間引かれる。
   - **値の形と範囲**(同じ監査の中 3): 取り込みは数でない数と、手元の値と種類の違う値(真偽値の設定へ文字列など)を書かない。
@@ -375,7 +380,7 @@
 ### シークレットフォルダ(formatVersion 7)
 
 2026-10-03 に足した `QooLibraryExportFile.secretFolders`(パスの配列。`SecretFolderStore`)。設定は環境設定の画面にあるので、
-新しいカテゴリを作らず**「環境設定」のカテゴリと一緒に**書き出し・取り込む(`ExportSelection.includeSettings` / `ImportPolicies.settings`)。
+新しいカテゴリを作らず**「環境設定」のカテゴリと一緒に**書き出し・取り込む(`LibraryImportExportService.Category.settings`)。
 `qooViewer.pref.*` に置かない(「初期設定に戻す」で消えないように)ので、`SettingsBackup` の接頭辞では拾えず、別の欄にしてある。
 
 - **取り込みは足すだけ**: 「置き換え」でも手元のシークレットフォルダを外さない(外すと、そのフォルダの本の記録が黙って始まる。

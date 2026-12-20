@@ -18,6 +18,8 @@ final class ShelfCoverExportViewModel: ObservableObject {
         let fileName: String
         /// 保管庫の中の実体。
         let source: DocumentRef
+        /// 検索欄の照合用に畳んだファイル名と bookID(LibrarySearchQuery.matchesAny。行を組むときに 1 度だけ)。
+        let searchFields: [String]
     }
 
     @Published private(set) var rows: [Row] = []
@@ -56,7 +58,10 @@ final class ShelfCoverExportViewModel: ObservableObject {
     func reload(keepingSelection: Bool = false) {
         let previousIDs = Set(rows.map(\.bookID))
         rows = layoutStore.shelfCoverArchiveEntries().map {
-            Row(bookID: $0.bookID, fileName: $0.fileName, source: $0.source)
+            Row(
+                bookID: $0.bookID, fileName: $0.fileName, source: $0.source,
+                searchFields: [LibrarySearchQuery.normalized($0.fileName), LibrarySearchQuery.normalized($0.bookID)]
+            )
         }
         let currentIDs = Set(rows.map(\.bookID))
         if keepingSelection {
@@ -84,34 +89,13 @@ final class ShelfCoverExportViewModel: ObservableObject {
     }
 
     var shownRows: [Row] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return rows }
-        return rows.filter {
-            $0.fileName.localizedCaseInsensitiveContains(query)
-                || $0.bookID.localizedCaseInsensitiveContains(query)
-        }
+        guard let query = LibrarySearchQuery(searchText) else { return rows }
+        return rows.filter { query.matchesAny(normalized: $0.searchFields) }
     }
 
     var isEveryShownRowSelected: Bool {
-        let shown = shownRows
-        return !shown.isEmpty && shown.allSatisfy { selectedBookIDs.contains($0.bookID) }
-    }
-
-    func setAllShownSelected(_ isSelected: Bool) {
-        let shown = shownRows.map(\.bookID)
-        if isSelected {
-            selectedBookIDs.formUnion(shown)
-        } else {
-            selectedBookIDs.subtract(shown)
-        }
-    }
-
-    func setSelected(_ isSelected: Bool, bookID: String) {
-        if isSelected {
-            selectedBookIDs.insert(bookID)
-        } else {
-            selectedBookIDs.remove(bookID)
-        }
+        get { selectedBookIDs[containsEvery: shownRows.map(\.bookID)] }
+        set { selectedBookIDs[containsEvery: shownRows.map(\.bookID)] = newValue }
     }
 
     // MARK: - 書き出し
@@ -151,17 +135,11 @@ final class ShelfCoverExportViewModel: ObservableObject {
         switch outcome {
         case .success(let result):
             didSucceed = result.skipped.isEmpty
-            resultMessage = String(
-                format: String(localized: "Exported %lld collection covers.", language: locale),
-                Int64(result.written)
-            )
+            resultMessage = locale.text("Exported %lld collection covers.", Int64(result.written))
             skippedBookIDs = result.skipped
         case .failure(let error):
             didSucceed = false
-            resultMessage = String(
-                format: String(localized: "Export failed: %@", language: locale),
-                error.localizedDescription
-            )
+            resultMessage = locale.text("Export failed: %@", error.localizedDescription)
         }
         // 書き出している間に変わった表紙(消した・設定した)を一覧へ映す(`reload` のコメント)。結果の文言とチェックは残す。
         reload(keepingSelection: true)

@@ -100,21 +100,21 @@ struct ThumbnailDiskCacheTrimThresholdTests {
     func theThresholdIsFivePercentClamped() {
         let mb = 1024 * 1024
         // 上限が小さいときに全走査が頻発しないよう、下は 1MB。
-        #expect(ThumbnailDiskCache.trimThreshold(for: 0) == 1 * mb)
-        #expect(ThumbnailDiskCache.trimThreshold(for: 10 * mb) == 1 * mb)
-        #expect(ThumbnailDiskCache.trimThreshold(for: 20 * mb) == 1 * mb)
+        #expect(DiskCacheBudget.trimThreshold(for: 0) == 1 * mb)
+        #expect(DiskCacheBudget.trimThreshold(for: 10 * mb) == 1 * mb)
+        #expect(DiskCacheBudget.trimThreshold(for: 20 * mb) == 1 * mb)
         // 5% が 1MB を超えたら、そちらを使う。
-        #expect(ThumbnailDiskCache.trimThreshold(for: 200 * mb) == 10 * mb)
+        #expect(DiskCacheBudget.trimThreshold(for: 200 * mb) == 10 * mb)
         // 上限が大きいときに超過が広がりすぎないよう、上は 16MB。
-        #expect(ThumbnailDiskCache.trimThreshold(for: 320 * mb) == 16 * mb)
-        #expect(ThumbnailDiskCache.trimThreshold(for: 4096 * mb) == 16 * mb)
+        #expect(DiskCacheBudget.trimThreshold(for: 320 * mb) == 16 * mb)
+        #expect(DiskCacheBudget.trimThreshold(for: 4096 * mb) == 16 * mb)
     }
 
     @Test("実際の使用量が収まる範囲(上限の8割〜上限+threshold)は、上限に対して単調")
     func theThresholdNeverShrinksAsTheLimitGrows() {
         // リソースモニタの異常判定(ResourceAnomalyDetector)もこの式で境目を引く。
         let limits = [0, 1, 8, 20, 50, 200, 320, 1024].map { $0 * 1024 * 1024 }
-        let thresholds = limits.map(ThumbnailDiskCache.trimThreshold(for:))
+        let thresholds = limits.map(DiskCacheBudget.trimThreshold(for:))
         #expect(thresholds == thresholds.sorted())
     }
 }

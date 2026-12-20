@@ -36,7 +36,7 @@ struct FileBrowserNameEditingTests {
         let list = try ListHarness(fixture: fixture)
         defer { list.close() }
         let answer = OneShotSignal()
-        list.coordinator.itemExistsForNameEdit = { _ in
+        list.coordinator.nameEditCheck.itemExists = { _ in
             _ = await answer.wait()
             return true
         }
@@ -46,7 +46,7 @@ struct FileBrowserNameEditingTests {
         list.coordinator.update(from: list.view)
         #expect(!(list.window.firstResponder is NSTextView), "確かめの答えの前に編集が始まった")
         answer.fire()
-        await list.coordinator.nameEditCheck?.value
+        await list.coordinator.nameEditCheck.task?.value
         let editor = try #require(list.window.firstResponder as? NSTextView, "答えの後に編集が始まらない")
         #expect(editor.string == "b.txt")
         list.window.makeFirstResponder(list.table)
@@ -54,7 +54,7 @@ struct FileBrowserNameEditingTests {
 
         // 答えの前に別のフォルダへ移ったら、答えが来ても始めない。
         let late = OneShotSignal()
-        list.coordinator.itemExistsForNameEdit = { _ in
+        list.coordinator.nameEditCheck.itemExists = { _ in
             _ = await late.wait()
             return true
         }
@@ -63,7 +63,7 @@ struct FileBrowserNameEditingTests {
         fixture.state.navigate(to: fixture.url("dest"))
         await fixture.state.settle()
         late.fire()
-        await list.coordinator.nameEditCheck?.value
+        await list.coordinator.nameEditCheck.task?.value
         #expect(!(list.window.firstResponder is NSTextView), "答えの前に一覧が変わったのに編集が始まった")
     }
 
@@ -180,7 +180,7 @@ struct FileBrowserNameEditingTests {
         let fixture = try await Fixture(label: "fb-name-dropped", files: ["a.txt"])
         fixture.state.requestRename(fixture.id("ghost.txt"))
         await fixture.state.settle()
-        #expect(fixture.state.renameRequest == nil)
+        #expect(fixture.state.requests.rename == nil)
     }
 
     // MARK: アイコン表示
@@ -286,7 +286,7 @@ struct FileBrowserNameEditingTests {
         /// 一覧を取り込み、名前の編集が始まるならディスクの確かめの答えまで待つ。
         func update() async {
             coordinator.update(from: view)
-            await coordinator.nameEditCheck?.value
+            await coordinator.nameEditCheck.task?.value
         }
 
         func nameField(row: Int) -> FileBrowserNameField? {
@@ -342,7 +342,7 @@ struct FileBrowserNameEditingTests {
         func update() async {
             coordinator.update(from: view)
             collection.layoutSubtreeIfNeeded()
-            await coordinator.nameEditCheck?.value
+            await coordinator.nameEditCheck.task?.value
         }
 
         func close() {

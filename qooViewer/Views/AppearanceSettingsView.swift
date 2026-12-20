@@ -79,22 +79,8 @@ private struct AppearanceSettingsContent: View {
     /// 環境設定「表示言語」。子ページのタイトルを引くのに使う(SettingsView参照)。
     @Environment(\.locale) private var locale
 
-
-    /// 色の指定ダイアログの編集対象。この画面が持つのはタイトルバーの色とビューアの背景色だけ
-    /// (面ごとの色は子ページが持つ。PanelSurfaceSettingsView参照)。
-    /// `.sheet(isPresented:)`ではなく`.sheet(item:)`にしてあるのは、子ページと形を揃えるため。
-    private enum ColorTarget: Identifiable, Hashable {
-        /// ビューアの背景色(「カスタム」を選んだとき)。
-        case background
-        /// 本のウインドウのタイトルバーの色(AppPreferences.titleBarColor)。
-        case titleBar
-
-        var id: Self { self }
-    }
-
-    @State private var colorTarget: ColorTarget?
-    /// 「カスタム」を選んでダイアログを開いた直前の選択。キャンセルされたら戻す(revert参照)。
-    @State private var backgroundOptionBeforeCustomizing: BackgroundColorOption?
+    /// 開いている色の指定ダイアログ(面ごとの色は子ページが持つ。PanelSurfaceSettingsView参照)。
+    @State private var colorPicking: ColorPicking?
 
     var body: some View {
         // 詳細ペイン(SettingsViewのNavigationSplitViewの右側)の中で、一覧と子ページを
@@ -156,14 +142,7 @@ private struct AppearanceSettingsContent: View {
             }
         }
         // シートは行ではなく画面の土台側に付ける(理由はSettingsColorRowのコメント参照)。
-        .sheet(item: $colorTarget) { target in
-            CustomColorPickerSheet(
-                titleKey: target == .titleBar ? "Title Bar Color" : "Custom Background Color",
-                initialColor: currentColor(for: target),
-                onCommit: { commit($0, for: target) },
-                onCancel: { revert(target) }
-            )
-        }
+        .sheet(item: $colorPicking) { CustomColorPickerSheet($0) }
     }
 
     /// 行き先が入っていればその面の子ページを開き、行き先を空に戻す。
@@ -182,7 +161,7 @@ private struct AppearanceSettingsContent: View {
     /// シークレットウインドウに固有の外観を適用かどうかと、この画面でどちらを編集するか(2026-09-22、ユーザー要望)。
     /// いちばん上に置くのは、この選択が下の全部(子ページを含む)の意味を決めるため。
     private var privateWindowSection: some View {
-        Section {
+        Section("Windows") {
             SettingsToggle(
                 "Use a Separate Appearance for Private Windows",
                 isOn: $preferences.privateWindowsUseOwnAppearance,
@@ -196,8 +175,6 @@ private struct AppearanceSettingsContent: View {
                     help: "Every setting on this page and on the panel pages below applies to the windows chosen here. Settings, other auxiliary windows and the menu bar always use the normal windows’ appearance."
                 )
             }
-        } header: {
-            Text("Windows")
         }
     }
 
@@ -207,13 +184,12 @@ private struct AppearanceSettingsContent: View {
     ///
     /// この画面のいちばん上に置いてあるのは、ここだけが**アプリのすべての面**に効く設定で、
     /// 以下(ビューア・面ごとのページ)がその上に重なる関係にあるため。
-    /// リセットの担当もこの画面(AppPreferences.keys(for:)の.appearance参照。
-    /// **画面の置き場所とkeys(for:)は必ず揃えること**)。
+    /// リセットの担当もこの画面(AppearanceSettings が持つ)。
     ///
     /// ビューアの背景色(下の「ビューア」)はこの設定とは独立していて、ライト/ダークで
     /// 勝手に変わることはない ―― 好きな色で絵を見るための設定なので、そちらが正しい。
     private var appSection: some View {
-        Section {
+        Section("App") {
             SettingsPicker(
                 "Appearance Mode",
                 selection: $appearance.appAppearance,
@@ -224,25 +200,21 @@ private struct AppearanceSettingsContent: View {
             // (文字の色は外観モードに従い、色そのものは指定できない)。
             SettingsColorRow(
                 "Title Bar Color",
-                color: appearance.titleBarColor?.color ?? Color(nsColor: .windowBackgroundColor),
+                color: $appearance.titleBarColor, shown: appearance.titleBarColor?.color ?? Color(nsColor: .windowBackgroundColor),
                 help: "Colors the title bar of Home and book windows. The title text follows the appearance mode, so pick a color it stays readable on. Until you pick a color, the standard title bar is used.",
-                // 色を決めてあるときだけ、標準のタイトルバーへ戻す道を出す(札の地の色と同じ)。
-                reset: appearance.titleBarColor == nil ? nil : { appearance.titleBarColor = nil }
-            ) {
-                colorTarget = .titleBar
-            }
-        } header: {
-            Text("App")
+                sheetTitle: "Title Bar Color", picking: $colorPicking
+            )
         }
     }
 
     // MARK: - ビューア
 
     private var viewerSection: some View {
-        Section {
-            SettingsPicker("Background Color", selection: backgroundColorSelection)
-        } header: {
-            Text("Viewer")
+        Section("Viewer") {
+            SettingsPicker("Background Color", selection: $colorPicking.customizing(
+                $appearance.backgroundColorOption, custom: .custom,
+                titleKey: "Custom Background Color", color: $appearance.customBackgroundColor
+            ))
         }
     }
 
@@ -252,73 +224,12 @@ private struct AppearanceSettingsContent: View {
     /// すりガラスと色の濃さ)を添えてあるのは、**子ページへ進まなくても6面を見比べられる**
     /// ようにするため(ポップアップで切り替える案ではなく2階層を選んだ理由がこれ)。
     private var panelsSection: some View {
-        Section {
+        Section("Panels") {
             ForEach(PanelSurface.allCases) { surface in
                 PanelSurfaceRow(surface: surface, style: appearance.surfaceStyle(for: surface)) {
                     navigator.openedAppearanceSurface = surface
                 }
             }
-        } header: {
-            Text("Panels")
-        }
-    }
-
-    // MARK: - プリセット付きポップアップ
-
-    /// 「背景色」ポップアップ用のBinding。値を保存するだけでなく、「カスタム」が選ばれたら
-    /// その場で色の指定ダイアログを開く。
-    ///
-    /// `.onChange`ではなくBindingの`set`側で開いているのは、**既に「カスタム」が選ばれている
-    /// 状態でもう一度「カスタム」を選び直したとき**にも開けるようにするため。`.onChange`は
-    /// 値が変わったときにしか呼ばれないので、その場合に何も起きず、一度別のプリセットへ
-    /// 逃げてから戻る以外に色を編集し直す方法が無くなってしまう。
-    private var backgroundColorSelection: Binding<BackgroundColorOption> {
-        Binding(
-            get: { appearance.backgroundColorOption },
-            set: { newValue in
-                let previous = appearance.backgroundColorOption
-                appearance.backgroundColorOption = newValue
-                guard newValue == .custom else { return }
-                backgroundOptionBeforeCustomizing = previous
-                colorTarget = .background
-            }
-        )
-    }
-
-    // MARK: - ダイアログの読み書き
-
-    private func currentColor(for target: ColorTarget) -> RGBColorValue {
-        switch target {
-        case .background: appearance.customBackgroundColor
-        // 未指定のまま開いたときは中間のグレーから始める(札の地の色と同じ。PanelSurfaceSettingsView.currentColor参照)。
-        case .titleBar: appearance.titleBarColor ?? RGBColorValue(red: 128, green: 128, blue: 128)
-        }
-    }
-
-    private func commit(_ color: RGBColorValue, for target: ColorTarget) {
-        switch target {
-        case .titleBar:
-            appearance.titleBarColor = color
-        case .background:
-            // 背景色そのものは「カスタム」を選んだ時点で既に切り替わっている
-            // (backgroundColorSelection参照)ので、ここでは色だけを保存する。
-            appearance.customBackgroundColor = color
-        }
-    }
-
-    /// キャンセルされたときの後始末。プリセットのポップアップから「カスタム」を選んで
-    /// 開いた場合だけ、その選択自体を開く前の値へ戻す(「キャンセルしたのに色の種類だけ
-    /// 変わってしまった」を防ぐため)。直前も「カスタム」だったなら、色だけが元のまま残る。
-    private func revert(_ target: ColorTarget) {
-        switch target {
-        // プリセットが無く、ダイアログを開くこと自体が設定を変えないので、戻すものが無い。
-        case .titleBar:
-            break
-        case .background:
-            if let previous = backgroundOptionBeforeCustomizing {
-                appearance.backgroundColorOption = previous
-            }
-            backgroundOptionBeforeCustomizing = nil
         }
     }
 }
@@ -398,35 +309,19 @@ private struct PanelSurfaceRow: View {
     let surface: PanelSurface
     let style: PanelSurfaceStyle
     let open: () -> Void
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                Text(surface.titleKey)
-                Spacer(minLength: 12)
-                Text("Frosted Glass \(percentText(style.materialOpacity)) · Color \(percentText(style.tintOpacity))")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(style.resolvedTint)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            // 白や透明の見本が行の地に溶けないよう、常に薄い枠線を敷く
-                            // (SettingsColorRowと同じ)。
-                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                    )
-                    .frame(width: 36, height: 16)
-                    // 見本は数値の言い換えなので読み上げない(数値のテキストが読まれる)。
-                    .accessibilityHidden(true)
-                // 「押すと進む」印。システム設定の一覧の行と同じ。
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
+        SettingsDisclosureRow(action: open) {
+            Text(surface.title(language: locale))
+            Spacer(minLength: 12)
+            Text("Frosted Glass \(percentText(style.materialOpacity)) · Color \(percentText(style.tintOpacity))")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            ColorSwatch(color: style.resolvedTint, width: 36, height: 16)
+                // 見本は数値の言い換えなので読み上げない(数値のテキストが読まれる)。
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
     }
 
     private func percentText(_ value: Double) -> String {

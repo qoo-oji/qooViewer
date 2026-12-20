@@ -36,7 +36,7 @@ struct CollectionSidebar: View {
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
-    /// 選択中のボタン・行の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
+    /// 選択中のグループのボタンに重ねる歯車の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
     @Environment(\.appearsActive) private var appearsActive
     /// 削除を取り消せるようにする積み場所(DataUndoStack。行の右クリックの「削除…」)。
     @Environment(\.dataUndoStack) private var dataUndo
@@ -138,47 +138,18 @@ struct CollectionSidebar: View {
                     .dimsInInactiveWindow(unless: dropTargetCollectionID != nil || isCreationDropTargeted)
             }
         }
-        // 名前を変えるシートは、相手を引ける間だけ出す(CollectionGridView と同じ。監査 H-3)。
-        .sheet(
-            isPresented: Binding(
-                get: { renamingCollection != nil },
-                set: { if !$0 { renamingCollectionID = nil } }
-            )
-        ) {
-            if let collection = renamingCollection {
-                CollectionNameSheet(
-                    kind: .renameCollection,
-                    initialName: collection.name,
-                    isDuplicate: { name in
-                        collectionStore.hasCollectionNamed(name, in: library, excluding: collection)
-                    },
-                    onCommit: { name, _ in collectionStore.rename(collection, to: name) }
-                )
-            }
-        }
-        .onChange(of: renamingCollectionID != nil && renamingCollection == nil) { _, isStale in
-            if isStale { renamingCollectionID = nil }
-        }
+        .collectionRenameSheet(renamingID: $renamingCollectionID, in: library, collectionStore: collectionStore)
         // 行の右クリックの「削除…」の確認(文言は中央の札の「削除…」と同じ。CollectionGridView)。
-        .alert(
-            "Delete the collection “\(deletingCollection?.name ?? "")”?",
-            isPresented: Binding(
-                get: { deletingCollection != nil },
-                set: { if !$0 { deletingCollectionID = nil } }
-            )
+        .confirmationAlert(
+            Text("Delete the collection “\(deletingCollection?.name ?? "")”?"),
+            isPresented: Binding(get: { deletingCollection != nil }, set: { if !$0 { deletingCollectionID = nil } }),
+            message: Text("Book files aren’t deleted.")
         ) {
-            Button("Cancel", role: .cancel) { deletingCollectionID = nil }
-            Button("Delete", role: .destructive) {
-                // 確認を出している間に別のウインドウが消している・移していることがあるので、引き直す。
-                if let target = deletingCollection {
-                    // 中を開いているコレクションなら、先に一覧へ戻す(消した行を中央の画面が描き直しで読まないように)。
-                    if state.openedCollectionID == target.id { state.openedCollectionID = nil }
-                    DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
-                }
-                deletingCollectionID = nil
-            }
-        } message: {
-            Text("Book files aren’t deleted.")
+            // 確認を出している間に別のウインドウが消している・移していることがあるので、引き直す。
+            guard let target = deletingCollection else { return }
+            // 中を開いているコレクションなら、先に一覧へ戻す(消した行を中央の画面が描き直しで読まないように)。
+            if state.openedCollectionID == target.id { state.openedCollectionID = nil }
+            DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
         }
         .onChange(of: deletingCollectionID != nil && deletingCollection == nil) { _, isStale in
             if isStale { deletingCollectionID = nil }
@@ -209,11 +180,10 @@ struct CollectionSidebar: View {
         // 行の無い所(見出し・一覧の余白・「すべてのコレクション」)へ落とした本・フォルダから、新しいコレクションを作る
         // (名前を訊く。ばらの本はまとめて 1 つ、棚のフォルダはフォルダごとに 1 つ ―― WelcomeDropHandling.createCollections)。
         // 行の上は行の受け口が先に受ける(そのコレクションへ足す)。2026-12-05 までは、編集モードの間に中央へ落とした。
-        .modifier(CollectionTileDropTarget(
+        .fileURLDropTarget(
             isEnabled: allowsEditing,
             isTargeted: $isCreationDropTargeted,
-            refusesDrop: { false },
-            receive: { [weak appState, weak state, collectionStore, preferences] urls, isFromHome in
+            receiveURLs: { [weak appState, weak state, collectionStore, preferences] urls, isFromHome in
                 guard let state else { return }
                 WelcomeDropHandling.createCollections(
                     fromDropped: urls, allowsEditing: true, state: state,
@@ -221,7 +191,7 @@ struct CollectionSidebar: View {
                     notify: { appState?.postViewerNotice($0) }, isFromHome: isFromHome, waitHost: appState
                 )
             }
-        ))
+        )
         // 落とし先の印(行の上に居る間は、行の枠だけを出す)。
         .overlay {
             if isCreationDropTargeted, dropTargetCollectionID == nil {
@@ -232,13 +202,6 @@ struct CollectionSidebar: View {
                     .allowsHitTesting(false)
             }
         }
-    }
-
-    private var renamingCollection: CollectionRow? {
-        guard let collection = renamingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.libraryID == library.id
-        else { return nil }
-        return collection
     }
 
     // MARK: - コレクショングループ
@@ -330,7 +293,6 @@ struct CollectionSidebar: View {
         // コレクションの中に居る間も、選んでいるグループの色は変えない(2026-12-05、利用者の判断)。レビューで一度、中に居る間は
         // 灰色の選択に落とした(現在地はコレクションの行、という読み)が、選んでいる事実は変わらないのに色が変わるほうが
         // 違和感があった。
-        let isEmphasized = appearsActive
         let name = group.displayName(language: locale)
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Button {
@@ -347,9 +309,7 @@ struct CollectionSidebar: View {
                 // 右は、中に重ねる歯車のぶんを空ける(groupRow)。
                 .padding(.trailing, Self.rowHeight)
                 .frame(height: Self.rowHeight)
-                .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: isEmphasized) : Color.primary.opacity(0.07)))
-                .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: isEmphasized) : Color.primary)
+                .selectionFill(isSelected, idle: Color.primary.opacity(0.07))
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -392,28 +352,16 @@ struct CollectionSidebar: View {
 
     /// グループを増やす「＋」。節の見出しの右端に置く(スマートライブラリの「新規スマートコレクション」と同じ形)。
     private var newGroupButton: some View {
-        Button {
-            state.request(.createLibrary)
-        } label: {
-            Image(systemName: "plus").panelIconButtonLabel()
-        }
-        .buttonStyle(.borderless)
-        .disabled(!allowsEditing)
-        .help("New Collection Group")
-        .accessibilityLabel(Text("New Collection Group"))
+        PanelIconButton(systemName: "plus", isDisabled: !allowsEditing, help: "New Collection Group") { state.request(.createLibrary) }
+            .accessibilityLabel(Text("New Collection Group"))
     }
 
     /// コレクションを作る「＋」(「コレクション」の見出しの右端)。名前だけ先に決め、本はこの後の「本を追加」パネルで入れる
     /// (1 冊も入らなければコレクションの行は作られない ―― AddBooksPanel の型コメント)。2026-12-05 までは中央の操作列にあった。
     private var newCollectionButton: some View {
-        Button {
+        PanelIconButton(systemName: "plus", isDisabled: !allowsEditing, help: "New Collection") {
             state.pendingCreations.append(.init(defaultName: "", books: [], fromShelf: false, fromDrop: false))
-        } label: {
-            Image(systemName: "plus").panelIconButtonLabel()
         }
-        .buttonStyle(.borderless)
-        .disabled(!allowsEditing)
-        .help("New Collection")
         .accessibilityLabel(Text("New Collection"))
     }
 
@@ -593,7 +541,7 @@ struct CollectionSidebar: View {
         // ファイルも。編集モードは無い: 落とした場所が左ペインの行なら「足す」、中央なら「開く」)。中央から運んだ本は足すだけで、
         // 元のコレクションからは外さない(ミュージックのプレイリストと同じ)。
         // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(WelcomeDropHandling.add)。
-        .modifier(CollectionTileDropTarget(
+        .fileURLDropTarget(
             isEnabled: allowsEditing,
             isTargeted: Binding(
                 get: { dropTargetCollectionID == collection.id },
@@ -605,8 +553,7 @@ struct CollectionSidebar: View {
                     }
                 }
             ),
-            refusesDrop: { false },
-            receive: { [weak appState, collectionStore, unobservedStores, preferences] urls, isFromHome in
+            receiveURLs: { [weak appState, collectionStore, unobservedStores, preferences] urls, isFromHome in
                 let coverExtractor = UnobservedStores.required(unobservedStores.coverExtractor)
                 // 中央から運んできた本(どれも登録済み)は、登録のブックマークを引き継いで足す(ファイルには触らない)。
                 // **ホームから始まったドラッグのときだけ**(10 回目のコードレビュー): Finder から落としたファイルは、パスが
@@ -622,7 +569,7 @@ struct CollectionSidebar: View {
                     notify: { appState?.postViewerNotice($0) }, waitHost: appState
                 )
             }
-        ))
+        )
         // **中央の札と同じメニュー**(2026-12-05 のレビュー。ファイルブラウザの「ツリーの行は、右ペインのそのフォルダと同じメニュー」と
         // 同じ決まり ―― CollectionGridView.tile)。相手はこの行の 1 つだけ(左の一覧は選択を持たない)。書き込む項目は消さずに
         // 淡色(シークレットウインドウ)。
@@ -637,12 +584,8 @@ struct CollectionSidebar: View {
             // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
             .disabled(!allowsEditing || collection.isSynced)
             Divider()
-            if allowsEditing {
-                moveMenu(for: collection)
-            } else if collectionStore.libraries.count > 1 {
-                // `.contextMenu` の中の `Menu` には `.disabled` が効かないので、押せない `Button` で描く
-                // (FileBrowserDisabledSubmenu の型コメント)。
-                FileBrowserDisabledSubmenu(title: String(localized: "Move to Collection Group", language: locale))
+            CollectionMoveMenu(targets: [collection], library: library, allowsEditing: allowsEditing) {
+                state.collectionsMovedAway($0)
             }
             Divider()
             Button("Rename…") { renamingCollectionID = collection.id }
@@ -657,7 +600,7 @@ struct CollectionSidebar: View {
     /// 「いま一覧に居る」ことが左ペインから読めず、戻る手段も「選んでいるグループをもう一度押す」という見えない操作だけだった
     /// (そちらも残してある)。右の数はコレクションの数。
     private func allCollectionsRow(count: Int) -> some View {
-        let title = String(localized: "All Collections", language: locale)
+        let title = locale.text("All Collections")
         return listRowButton(title: title, count: count, isSelected: openedCollectionID == nil) {
             takeListFocus()
             // 出てきたコレクションを中央の一覧で選んだ状態にする(見出しの ‹ と同じ。WelcomeLibraryState.leaveCollection)。
@@ -672,8 +615,7 @@ struct CollectionSidebar: View {
     private func listRowButton(
         title: String, count: Int, isSelected: Bool, needsAttention: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return Button(action: action) {
+        Button(action: action) {
             HStack(spacing: 6) {
                 Text(verbatim: title)
                     .lineLimit(1)
@@ -683,49 +625,21 @@ struct CollectionSidebar: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
-                        .help(String(localized: "This synced collection needs your attention.", language: locale))
+                        .help(locale.text("This synced collection needs your attention."))
                 }
                 Text(verbatim: "\(count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(isSelected ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
             }
             .panelOutlinedContent(isEnabled: !isSelected)
             .padding(.horizontal, Self.rowInset)
             .frame(height: Self.rowHeight)
-            .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
-            .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-            .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+            .selectionFill(isSelected)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // グループのボタンと左右の端を揃える(2026-12-05、利用者の指摘。幅・角の丸み・中の文字の位置も同じ)。
         .padding(.horizontal, Self.groupPadding)
-    }
-
-    /// 別のコレクショングループへ移す(中央の札の右クリックと同じ。CollectionGridView.moveMenu)。グループが 1 つなら項目ごと
-    /// 出さない。移す先に同じ名前のコレクションがあるグループは選べないようにし、理由を名前に添える(CollectionStore.canMove)。
-    @ViewBuilder
-    private func moveMenu(for collection: CollectionRow) -> some View {
-        let others = collectionStore.libraries.filter { $0.id != library.id }
-        if !others.isEmpty {
-            Menu("Move to Collection Group") {
-                ForEach(others, id: \.id) { target in
-                    let canMove = collectionStore.canMove(collection, to: target)
-                    Button {
-                        guard collectionStore.move([collection], to: target) else { return }
-                        // 移したものは今見えていないので選択から外し、開いていたなら一覧へ戻る(WelcomeLibraryState.collectionsMovedAway)。
-                        state.collectionsMovedAway([collection.id])
-                    } label: {
-                        if canMove {
-                            Text(target.displayName(language: locale))
-                        } else {
-                            Text("\(target.displayName(language: locale)) (name already used)")
-                        }
-                    }
-                    .disabled(!canMove)
-                }
-            }
-        }
     }
 
     /// 削除の確認の相手。このグループにあるものだけ(確認の間に別のウインドウが消した・移したら nil ―― 確認を下ろす)。
@@ -806,24 +720,15 @@ struct CollectionGroupDialogs: View {
                 sheet = nil
                 deletingID = nil
             }
-            .alert(
-                "Delete the collection group “\(deletingID.flatMap { collectionStore.library(withID: $0)?.displayName(language: locale) } ?? "")”?",
-                isPresented: Binding(
-                    get: { deletingID != nil && state.isLibraryFeatureEnabled },
-                    set: { if !$0 { deletingID = nil } }
-                )
+            .confirmationAlert(
+                Text("Delete the collection group “\(deletingID.flatMap { collectionStore.library(withID: $0)?.displayName(language: locale) } ?? "")”?"),
+                isPresented: Binding(get: { deletingID != nil && state.isLibraryFeatureEnabled }, set: { if !$0 { deletingID = nil } }),
+                message: Text("Its collections are deleted too. Book files aren’t deleted.")
             ) {
-                Button("Cancel", role: .cancel) { deletingID = nil }
-                Button("Delete", role: .destructive) {
-                    // 押した時点でも確かめる(X-3。アラートが下りる前の一瞬に OFF になった場合)。
-                    if state.isLibraryFeatureEnabled,
-                       let group = deletingID.flatMap({ collectionStore.library(withID: $0) }) {
-                        DataUndoStack.deleteLibrary(group, in: collectionStore, recordingOn: dataUndo)
-                    }
-                    deletingID = nil
+                // 押した時点でも確かめる(X-3。アラートが下りる前の一瞬に OFF になった場合)。
+                if state.isLibraryFeatureEnabled, let group = deletingID.flatMap({ collectionStore.library(withID: $0) }) {
+                    DataUndoStack.deleteLibrary(group, in: collectionStore, recordingOn: dataUndo)
                 }
-            } message: {
-                Text("Its collections are deleted too. Book files aren’t deleted.")
             }
             // メニューバーの「ホーム」メニュー・左ペインのボタンと右クリックから(WelcomeLibraryState.menuRequest)。
             .onChange(of: state.menuRequest) { _, _ in

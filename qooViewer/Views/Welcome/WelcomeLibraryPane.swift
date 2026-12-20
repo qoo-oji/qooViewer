@@ -80,12 +80,7 @@ struct WelcomeLibraryPane: View {
         // 「本を追加」パネル。WelcomeView側には既に名前入力のシートが付いているため、
         // **別のビューに**付ける(SwiftUIでは同じビューに複数の`.sheet`を付けると
         // 後から付けたほうだけが効く)。
-        .sheet(
-            isPresented: Binding(
-                get: { state.addingBooks != nil },
-                set: { if !$0 { state.addingBooks = nil } }
-            )
-        ) {
+        .sheet(isPresented: $state.addingBooks.isPresent) {
             if let target = state.addingBooks {
                 AddBooksPanel(
                     target: Binding(
@@ -143,11 +138,11 @@ struct LibraryPaneControls: View {
                 .frame(width: 110)
                 .panelControlWell()
                 .help(sizeHelp)
-            WelcomeSortMenu(option: $sort, fields: sortFields)
+            PanelSortMenu(keys: sortFields, key: $sort.field, isAscending: $sort.isAscending) { key, _ in Text(key.titleKey) }
             // 本を足す「＋」は、この画面だけのボタンとして並べ替えの右へ(3 つの画面の操作列の並び ―― スライダー・表示・並べ替え・
             // その画面だけのボタン・インスペクタ。CLAUDE.md)。それまでは列の左端にあり、画面を替えるとスライダーの位置がずれた。
             if collection != nil {
-                SidePanelNavButton(
+                PanelIconButton(
                     systemName: "plus", isDisabled: !allowsEditing || !canAdd, help: addHelp
                 ) {
                     onAdd()
@@ -157,7 +152,7 @@ struct LibraryPaneControls: View {
             // 同じ位置に歯車があり、コレクショングループの設定を出していた ―― そちらは左ペインのグループのボタンの右へ移した。
             // CollectionSidebar)。書き込みなので、シークレットウインドウでだけ塞ぐ。
             if let collection {
-                SidePanelNavButton(
+                PanelIconButton(
                     systemName: "gearshape", isDisabled: !allowsEditing, help: "Collection Settings"
                 ) {
                     isShowingSettings = true
@@ -169,63 +164,5 @@ struct LibraryPaneControls: View {
             // いちばん右はインスペクタ(右ペイン)の出し入れ(どの画面でも操作列の右端)。
             HomeInspectorToggleButton(state: home)
         }
-    }
-}
-
-/// 並べ替えメニュー。基準と向きを区切り線で分けた2つのPickerにするのは、サイドパネルの
-/// 並べ替え(SidePanelSortMenu)と同じ理由 ―― チェックマークの位置と字下げをSwiftUIに任せる。
-private struct WelcomeSortMenu: View {
-    @Binding var option: ItemSortOption
-    let fields: [ItemSortOption.Field]
-
-    var body: some View {
-        Menu {
-            Picker(selection: fieldBinding) {
-                ForEach(fields) { field in
-                    Text(field.titleKey).tag(field)
-                }
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-
-            Divider()
-
-            Picker(selection: ascendingBinding) {
-                Text("Ascending").tag(true)
-                Text("Descending").tag(false)
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .panelIconButtonLabel()
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // 以下2つはSidePanelSortMenuで実測済みの決まり事。同じ見た目のボタンなので同じ扱いにする。
-        // - fixedSize: Menuは既定で横に伸びようとするため、ラベルの寸法へ固定する
-        //   (frame(width:)では、AppKitが描くベゼル自体は伸びたままで隣との間隔がずれる)。
-        // - panelOutlinedContent: ラベル側に掛けた輪郭は`.borderlessButton`のMenuでは効かない
-        //   (AppKitがラベルを描き直す際にSwiftUIの効果が落ちる)。Menu自体へ掛け直さないと、
-        //   面を文字色で塗ったときにこのボタンだけ跡形もなく消える。
-        .fixedSize()
-        .panelOutlinedContent()
-        .help("Sort By")
-    }
-
-    private var fieldBinding: Binding<ItemSortOption.Field> {
-        Binding(
-            get: { option.field },
-            set: { option = ItemSortOption(field: $0, ascending: option.isAscending) }
-        )
-    }
-
-    private var ascendingBinding: Binding<Bool> {
-        Binding(
-            get: { option.isAscending },
-            set: { option = ItemSortOption(field: option.field, ascending: $0) }
-        )
     }
 }

@@ -279,11 +279,8 @@ struct AppPreferencesTests {
 
     /// 各画面が「初期設定に戻す」で戻すべき設定(プロパティ名)。
     ///
-    /// `AppPreferences` の `keys(for:)` / `apply(_:for:)` とは**別に**、テスト側から
-    /// 「その画面で何が戻るべきか」を宣言する。片方にしか書かれていない設定は、
-    /// 保存先を見ているだけでは見つからない ―― `apply` にあって `keys(for:)` に無い設定は、
-    /// 消し忘れたキーの古い値を `apply` が読み直して戻してしまい、画面も保存先も
-    /// 「戻っていない」で一致するため(ユーザー報告:「文字の影」だけリセットされない)。
+    /// 宣言(`@Setting`)に書いた画面とは**別に**、テスト側から「その画面で何が戻るべきか」を宣言する
+    /// (ユーザー報告:「文字の影」だけリセットされない)。
     private static let paneSettings: [SettingsPane: Set<String>] = [
         .general: [
             "displayLanguage", "launchOpensLastBook", "launchFullScreen", "launchInPrivateMode",
@@ -341,7 +338,7 @@ struct AppPreferencesTests {
 
     /// どの画面の「初期設定に戻す」でも戻さない設定。
     private static let unmanagedSettings: Set<String> = [
-        // 意図的な対象外 ―― 下げると保存済みのデータがその場で消えるため(keys(for:) のコメント)。
+        // 意図的な対象外 ―― 下げると保存済みのデータがその場で消えるため(resetToDefaults のコメント)。
         "maxTrackedBooksCount", "recentFilesLimit",
         // 環境設定の画面には並んでいない(「表示」メニューやパネル自身・ブラウザの列で変える値)。
         "hideToolbar", "hideProgressBar", "hideSidePanel", "sidePanelWidth", "sidePanelMode",
@@ -395,8 +392,7 @@ struct AppPreferencesTests {
             "\(pane) の担当でないのに戻ってしまった設定: \(collateral.joined(separator: ", "))"
         )
 
-        // 画面の値と保存先も一致していること(`keys(for:)` にあって `apply(_:for:)` に無い設定は、
-        // 保存先だけ既定値に戻り、画面の値は動かないというずれとして現れる)。
+        // 画面の値と保存先も一致していること。
         let stored = settingsSnapshot(of: suite.makePreferences())
         let mismatched = after.keys.filter { after[$0] != stored[$0] }.sorted()
         #expect(
@@ -453,7 +449,6 @@ struct AppPreferencesTests {
         let reopened = suite.makePreferences()
         for surface in PanelSurface.allCases {
             // ユーザー報告: 「文字の影」(contentShadowLevel)だけリセットされなかった。
-            // 面ごとの設定を足したら AppearanceSettings.allKeys にも足すこと。
             #expect(reopened.appearance.surfaceStyle(for: surface) == style)
         }
 

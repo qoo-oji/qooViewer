@@ -134,4 +134,36 @@ nonisolated enum PageAreaLayout {
             height: scalingMode == .fitToScreen ? max(scaledHeight, viewport.height) : scaledHeight
         )
     }
+    /// スクロールできる中身の座標系で、画像そのものが置かれる左上の位置。
+    /// 画像が中身より小さい方向では中央に置かれるため、そのぶん原点がずれる(`scrollContentSize`)。
+    private static func contentOrigin(contentSize: CGSize, scale: CGFloat, scrollContentSize: CGSize) -> CGPoint {
+        CGPoint(
+            x: (scrollContentSize.width - contentSize.width * scale) / 2,
+            y: (scrollContentSize.height - contentSize.height * scale) / 2
+        )
+    }
+
+    /// 表示領域の中の点(左上が原点)を、倍率 1 のときの画像上の点へ。
+    static func contentPoint(
+        atViewportPoint viewportPoint: CGPoint, scrollPosition: CGPoint, contentSize: CGSize, scale: CGFloat,
+        scrollContentSize: CGSize
+    ) -> CGPoint {
+        let origin = contentOrigin(contentSize: contentSize, scale: scale, scrollContentSize: scrollContentSize)
+        return CGPoint(
+            x: (scrollPosition.x + viewportPoint.x - origin.x) / scale,
+            y: (scrollPosition.y + viewportPoint.y - origin.y) / scale
+        )
+    }
+
+    /// 画像上の点(倍率 1)を、表示領域のこの位置に見せるスクロール位置。可動範囲へは収めない(ScrollViewBounds.scroll(to:) が行う)。
+    static func scrollTarget(
+        showing contentPoint: CGPoint, atViewportPoint viewportPoint: CGPoint, contentSize: CGSize, scale: CGFloat,
+        scrollContentSize: CGSize
+    ) -> CGPoint {
+        let origin = contentOrigin(contentSize: contentSize, scale: scale, scrollContentSize: scrollContentSize)
+        return CGPoint(
+            x: origin.x + contentPoint.x * scale - viewportPoint.x,
+            y: origin.y + contentPoint.y * scale - viewportPoint.y
+        )
+    }
 }

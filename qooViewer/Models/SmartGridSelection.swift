@@ -27,6 +27,26 @@ nonisolated struct GridSelection<ID: Hashable & Sendable>: Equatable, Sendable {
 
     func contains(_ id: ID) -> Bool { ids.contains(id) }
 
+    /// 帯がまとめて選び直す口(矢印キーの位置は、選びに残っていれば保つ)。
+    var members: Set<ID> {
+        get { ids }
+        set { set(newValue, cursor: cursor) }
+    }
+
+    /// 右クリックした `clicked` の相手。**選んである項目を右クリックしたなら、選んだぶん全部。選択の外を右クリックしたなら、
+    /// その1つだけ**(選択は変えない)。こうしておくと、Delete で消せるものと右クリックで消せるものが食い違わない ―― 以前は右クリックの
+    /// 「削除」だけが常に1つきりで、3つ選んだ状態から右クリックしても1つしか消えなかった。
+    func contextTargets<Item: Identifiable>(clicked: Item, among shown: @autoclosure () -> [Item]) -> [Item] where Item.ID == ID {
+        guard ids.count > 1, ids.contains(clicked.id) else { return [clicked] }
+        return shown().filter { ids.contains($0.id) }
+    }
+
+    /// 項目 `id` が右クリックの相手か(枠を描く)。右クリックした項目(`highlighted`)が選択の中なら、選んだ項目の全部。
+    func isContextTarget(_ id: ID, highlighted: ID?) -> Bool {
+        guard let highlighted else { return false }
+        return highlighted == id || ids.count > 1 && ids.contains(id) && ids.contains(highlighted)
+    }
+
     /// それだけを選ぶ(起点と位置もそこへ)。
     mutating func select(_ id: ID) {
         ids = [id]

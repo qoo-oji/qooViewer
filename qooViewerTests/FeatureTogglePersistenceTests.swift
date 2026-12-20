@@ -7,8 +7,8 @@ import Testing
 /// 変わらないこと(2026-09-25、利用者の指示)。読書位置の記録は機能の ON/OFF に関わらず残す約束(CLAUDE.md のライブラリ機能の
 /// ON/OFF の段落 ―― 保存データを正しく保つ仕事は止めない)。
 ///
-/// 本を開く本来の入口(`AppState.open`)から開き、その本のビューアで左右を切り替えてブックマークを付け、閉じてから
-/// もう一度 `AppState.open` で開き直す。フォルダの本・書庫の本・ネットワーク上とみなした書庫の本(読み込み層を通る経路)で見る。
+/// 本を開く本来の入口(`BookOpening.open`)から開き、その本のビューアで左右を切り替えてブックマークを付け、閉じてから
+/// もう一度 `BookOpening.open` で開き直す。フォルダの本・書庫の本・ネットワーク上とみなした書庫の本(読み込み層を通る経路)で見る。
 @MainActor
 struct FeatureTogglePersistenceTests {
     nonisolated enum Kind: String, CaseIterable, Sendable {
@@ -71,12 +71,12 @@ struct FeatureTogglePersistenceTests {
             return state
         }
         func openViewer(_ state: AppState) async throws -> ViewerViewModel {
-            state.open(request: BookOpenRequest(url))
-            await state.openTask?.value
+            state.opening.open(request: BookOpenRequest(url))
+            await state.opening.openTask?.value
             let book = try #require(state.currentBook, "\(flags) \(kind): 開けなかった")
             let viewer = ViewerViewModel(
                 book: book, records: library.records, preferences: preferences,
-                layoutStore: library.layouts, metadataStore: library.metadata,
+                layoutStore: library.layouts, metadataStore: library.metadata, bookmarkStore: library.bookmarks,
                 skipsPersistence: false, usesDiskCaches: false
             )
             await viewer.settle()

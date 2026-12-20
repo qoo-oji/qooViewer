@@ -11,7 +11,7 @@ import os
 /// しかも本を開くたびに指紋の stat が 1 回(`ViewerViewModel.init`)、EPUB/PDF を初めて開くときはレイアウトの取り込みで
 /// さらに 3 回、最初の見開きを読む前にメインで走っていた。
 ///
-/// いまは本を読み終えた直後(`AppState.open` の反映の前、レイアウトの編集ウインドウ・カバーを選ぶ画面・保存データの取り込みの
+/// いまは本を読み終えた直後(`BookOpening.open` の反映の前、レイアウトの編集ウインドウ・カバーを選ぶ画面・保存データの取り込みの
 /// 読み込みの後)に `FileSystem` の上で 1 度だけ求め、書き込み側はこの値だけを使う(`MangaBook.recordBookmarkData` ほか)。
 ///
 /// **振る舞いの変わる所**: 識別子・指紋・ブックマークは**開いた時点の値**になる。以前は指紋(ビューアの初期化)だけが開いた直後の
@@ -80,12 +80,6 @@ nonisolated struct BookRowAnchors: Sendable {
     /// 載っているのを見たボリューム(`VolumeTable.volumeIdentifier`。`ItemRecord.mountVolume`)。同期フォルダ・自動リネームの対象フォルダの
     /// 「記録したボリュームがその位置に繋がっているか」だけが使う。nil は「渡さない」(記録の値を変えない)。
     var mountVolume: String?
-
-    init(fileNodeIdentifier: FileNodeIdentifier? = nil, bookmarkData: Data? = nil, mountVolume: String? = nil) {
-        self.fileNodeIdentifier = fileNodeIdentifier
-        self.bookmarkData = bookmarkData
-        self.mountVolume = mountVolume
-    }
 
     /// 求める本体(記録の手がかりを作る共通の手順)。**ブロッキングする**ので `FileSystem` の上で呼ぶ。ブックマークを作れなければ
     /// 識別子だけ(`bookmarkData` が nil)。

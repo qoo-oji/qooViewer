@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import SwiftUI
 
@@ -9,8 +10,6 @@ enum AppAppearance: String, CaseIterable, Identifiable, Codable, Hashable {
     case system
     case light
     case dark
-
-    var id: String { rawValue }
 
     var titleKey: LocalizedStringKey {
         switch self {
@@ -56,7 +55,7 @@ final class AppAppearanceApplier {
 
     /// 最後に適用した設定。「コントラストを上げる」が切り替わったときの再適用に使う。
     private var current: AppAppearance = .system
-    private var contrastObserver: NSObjectProtocol?
+    private var contrastObserver: AnyCancellable?
 
     private init() {}
 
@@ -77,11 +76,7 @@ final class AppAppearanceApplier {
     /// (アプリの生存期間中に1回だけ張り、以後は外さない ―― この型はsharedしか無い)。
     private func installContrastObserverIfNeeded() {
         guard contrastObserver == nil, current != .system else { return }
-        contrastObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        contrastObserver = NSWorkspace.shared.notificationCenter.onMain(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] _ in
             // queue: .mainで届くが、クロージャ自体はメインアクター隔離ではないため、
             // AppKitに触る処理はTask { @MainActor in ... }へ渡す。弱参照は外側で1回だけ
             // 強参照に変換してから内側のTaskへ渡す(AppDelegate.applicationDidFinishLaunchingの

@@ -24,9 +24,9 @@ import Foundation
 /// ネットワーク越しならない、とする。ネットワークホームのようにネットワーク越しでもゴミ箱が働く場所は、
 /// 問い合わせが通る(既に `.Trashes` がある)ので拾える。
 ///
-/// - Note: ボリュームへの問い合わせなので `FileSystem` の上から呼ぶ。
+/// - Note: ボリュームへの問い合わせなので、`FileSystem.run` で渡される窓を受け取る(メインの上から呼ぶとコンパイラが止める)。
 nonisolated enum TrashAvailability {
-    static func hasTrash(for url: URL, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
+    static func hasTrash(for url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> Bool {
         // create: false ―― 確かめたいだけで、利用者のボリュームに .Trashes を作らない。
         if (try? FileManager.default.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: url, create: false)) != nil {
             return true
@@ -37,13 +37,15 @@ nonisolated enum TrashAvailability {
 
     /// 1 つでもゴミ箱の無い場所にあれば false(混在で一部だけゴミ箱へ行くのは結果が読めないので、
     /// 全部まとめて「すぐに削除されます」の確認へ倒す)。マウントポイントごとに 1 回だけ尋ねる。
-    static func hasTrash(forAll urls: [URL], using hasTrash: (URL) -> Bool = { hasTrash(for: $0) }) -> Bool {
+    static func hasTrash(
+        forAll urls: [URL], access: borrowing FileAccess, using hasTrash: (URL, borrowing FileAccess) -> Bool
+    ) -> Bool {
         let mounts = FileSystem.volumes()
         var checked: Set<String> = []
         for url in urls {
             let key = mounts.volume(containing: url)?.rootPath ?? "/"
             guard checked.insert(key).inserted else { continue }
-            if !hasTrash(url) { return false }
+            if !hasTrash(url, access) { return false }
         }
         return true
     }

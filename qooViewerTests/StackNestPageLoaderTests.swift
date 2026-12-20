@@ -39,12 +39,13 @@ struct StackNestPageLoaderTests {
     }
 
     @Test("応答の止まったページが 2 つあっても、ほかのページの表示はデコードの枠を待たない")
-    func stalledPagesDoNotHoldDecodeSlots() async throws {
+    // 期限を計るので、メインの外で走る(並んで走るテストがメインを期限より長く塞ぐと、届いた答えをメインで受け取れずに落ちた)。
+    nonisolated func stalledPagesDoNotHoldDecodeSlots() async throws {
         let fixture = try StackNestTestBook(pageCount: 3)
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
         let loader = PageLoader(book: book, usesThumbnailDiskCache: false)
-        // 枠は最大 2(PageLoader.maxConcurrentDecodes)。0 番と 1 番の応答を止める(部品の見立ての門はページごと)。
+        // 枠は最大 2(PageLoader.decodeSlots)。0 番と 1 番の応答を止める(部品の見立ての門はページごと)。
         let gates = [fixture.holdPage(0), fixture.holdPage(1)]
         defer { gates.forEach { $0.open() } }
         let stalled = [Task { await loader.pageImage(at: 0) }, Task { await loader.pageImage(at: 1) }]
@@ -281,7 +282,8 @@ struct StackNestPageLoaderTests {
     }
 
     @Test("背景の取り寄せが止まって門を埋めていても、表示のページは表示の列で取り寄せる")
-    func displayIsNotStuckBehindBackgroundFetches() async throws {
+    // 期限を計るので、メインの外で走る(並んで走るテストがメインを期限より長く塞ぐと、届いた答えをメインで受け取れずに落ちた)。
+    nonisolated func displayIsNotStuckBehindBackgroundFetches() async throws {
         let fixture = try StackNestTestBook(pageCount: 8)
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
@@ -289,8 +291,9 @@ struct StackNestPageLoaderTests {
         let gates = (0..<6).map { fixture.holdPage($0) }
         defer { gates.forEach { $0.open() } }
         let thumbnails = (0..<6).map { index in Task { await loader.thumbnail(at: index) } }
-        let reference = try #require(book.stackNestReference)
-        let shared = try StackNestSessions.shared.book(for: reference, at: book.sourceURL)
+        let stored = await book.stackNestReference
+        let reference = try #require(stored)
+        let shared = try StackNestSessions.shared.book(for: reference, at: await book.sourceURL)
         #expect(await Self.waitUntil { shared.gate.inUseCount(.background) == StackNestRequestGate.backgroundLimit })
         var waited = false
         let display = Task { await loader.pageImage(at: 7).flatMap { PageColorReader.number(in: $0) } }

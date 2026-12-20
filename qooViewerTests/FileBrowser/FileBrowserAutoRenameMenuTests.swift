@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -77,7 +78,7 @@ struct FileBrowserAutoRenameMenuTests {
 
         func toggles() -> [(String, Bool)] {
             (FileBrowserMenuCommand.autoRename.dynamicChildren(in: context, actions: fixture.actions, locale: english) ?? [])
-                .compactMap { if case .toggle(let title, let isOn, _, _) = $0 { return (title, isOn) } else { return nil } }
+                .compactMap { if case .toggle(let title, let state, _, _) = $0 { return (title, state == .on) } else { return nil } }
         }
         let nodes = FileBrowserMenuCommand.autoRename.dynamicChildren(in: context, actions: fixture.actions, locale: english) ?? []
         let itemTitles = nodes.compactMap { if case .item(let title, _, _, _) = $0 { return title } else { return nil } }
@@ -121,7 +122,7 @@ struct FileBrowserAutoRenameMenuTests {
 
         let nodes = FileBrowserMenuCommand.autoRename.dynamicChildren(in: context, actions: fixture.actions, locale: english) ?? []
         let toggles = nodes.compactMap { node -> (Bool, Bool)? in
-            if case .toggle(_, let isOn, let isEnabled, _) = node { return (isOn, isEnabled) } else { return nil }
+            if case .toggle(_, let state, let isEnabled, _) = node { return (state == .on, isEnabled) } else { return nil }
         }
         // 入っている規則は外せる、入っていない規則には入れられない。
         #expect(toggles.map(\.0) == [true, false])

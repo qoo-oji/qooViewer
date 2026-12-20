@@ -48,7 +48,7 @@ struct SourceLayoutHint: Equatable {
 ///    経路へ流すと、iノードが一致してしまった**既存のレイアウト/ブックマークのbookIDが、
 ///    その場限りのIDへ恒久的に書き換えられる**(LayoutStoreはPageLayoutOverride.compositeKeyまで
 ///    書き換えるため復旧不能)。「画像Aを単体で開いてブックマーク → 後でA+Bをドロップ」だけで
-///    再現する。またBookReadingStateが際限なく増え、LibraryDataPrunerが**実在する本の読書位置を
+///    再現する。またBookReadingStateが際限なく増え、ReadingStates.pruneが**実在する本の読書位置を
 ///    消す**。
 /// 2. **1枚のときは実在パスをidに使えるが、それでも記録しない**(ユーザー要望)。画像を直接開く
 ///    のは「ちょっと見る」操作であり、枚数によって記録される/されないが変わるほうが分かりにくい。
@@ -150,7 +150,7 @@ struct MangaBook: Identifiable, Hashable {
     /// この本を閉じた後にアプリ側の記録が一切残ってはいけないかどうか。
     /// シークレットウインドウ(AppState.isPrivateWindow)と並ぶ、もう一方の「書かない」条件。
     /// 実際のガードは、この値とisPrivateWindowをORした
-    /// ViewerViewModel.skipsPersistence / AppState.open内のローカル変数が担う。
+    /// ViewerViewModel.skipsPersistence / BookOpening.open内のローカル変数が担う。
     var isTransient: Bool { origin == .imageFiles }
 
     /// 入れ子の書庫を一時フォルダへ書き出したものを開いた本か(サイドパネルの中身ブラウザの「新しい本として開く」。
@@ -159,14 +159,14 @@ struct MangaBook: Identifiable, Hashable {
     /// 判定は窓口(`FileSystem.isTemporaryItem`。本が出来上がる前の開く要求の URL にも同じものを使う)。
     var isTemporaryCopy: Bool { FileSystem.isTemporaryItem(sourceURL) }
 
-    /// シークレットフォルダ(`SecretFolderStore`)の中の本か。**開いた時点の値**で、`AppState.open` が読み込んだ直後に入れる
+    /// シークレットフォルダ(`SecretFolderStore`)の中の本か。**開いた時点の値**で、`BookOpening.open` が読み込んだ直後に入れる
     /// (表示している間に一覧が変わっても揺れない ―― 次に開いたときから効く。利用者の決定 2026-10-03)。
     /// 真の本は保存データに何も残さず(`leavesNoRecord`)、表示している間はその窓をシークレットウインドウの見た目にする
     /// (`AppState.showsAsPrivate`)。
     var isInSecretFolder: Bool = false
 
     /// 本の実体について、保存データの行を作る・照らし合わせるときに要る事実(識別子・指紋・ブックマーク)。読み込んだ側が
-    /// メインの外で求めて入れる(`BookSourceFacts`。`AppState.open`・レイアウトの編集ウインドウ・保存データの取り込み)。
+    /// メインの外で求めて入れる(`BookSourceFacts`。`BookOpening.open`・レイアウトの編集ウインドウ・保存データの取り込み)。
     /// nil の本(テストが直接組んだ本)では、書き込み側がその場で求める。`==` / `hash` には入らない(下)。
     var sourceFacts: BookSourceFacts? = nil
 
@@ -230,13 +230,13 @@ extension MangaBook {
     /// **アプリ内の表示言語設定(AppPreferences.displayLanguage)ではなくOSのロケール**が
     /// 使われてしまうため(同じ制約がBookLoaderError.errorDescriptionのコメントに記録されている)。
     /// 表示層は`preferences.effectiveLocale`を持っているので、そこから渡してもらう
-    /// (翻訳の選択まで表示言語に従わせるには`String(localized:language:)`が要る。同initのコメント参照)。
+    /// (翻訳の選択まで表示言語に従わせるには`Locale.text(_:)`が要る。`Locale.text`のコメント参照)。
     ///
     /// 複数形の変化を持つ文字列にしていないのは、この分岐へ来る時点でページ数が必ず2以上のため。
     /// String Catalog側で単数形の亜種を用意する必要が無い。
     func displayName(locale: Locale) -> String {
         guard origin == .imageFiles, pages.count > 1 else { return title }
-        return String(localized: "\(title) (\(pages.count) images)", language: locale)
+        return locale.text("\(title) (\(pages.count) images)")
     }
 }
 

@@ -18,7 +18,7 @@ struct AccessPermissionsSettingsView: View {
 
     var body: some View {
         SettingsPaneContainer {
-            Section {
+            Section("Granted Folders") {
                 // 並べるのは保存してある許可のすべて(2026-10-04 の監査 ST-3)。以前は解決できて開いたフォルダ(`entries`)だけで、
                 // 外したボリューム・確認中・解決できなかった許可は見えず、取り消せなかった。開いていない許可は状態を添える。
                 // 描くときにファイルには触らない(名前は作ったときに求めてある。ST-16)。
@@ -68,8 +68,6 @@ struct AccessPermissionsSettingsView: View {
                 // 消さずに残したのは、パネルを開く前にこれを読めないと意味がないため
                 // (NSOpenPanelのmessageは開いた後にしか見えない)。
                 .help("qooViewer can only reach files you opened yourself. Granting a folder lets “Previous Book” and “Next Book” find the other files next to a book you opened directly. Access is remembered after you quit.")
-            } header: {
-                Text("Granted Folders")
             }
         }
     }
@@ -86,22 +84,14 @@ struct AccessPermissionsSettingsView: View {
 
     private func addFolder() {
         let locale = preferences.effectiveLocale
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.prompt = String(localized: "Grant Access", language: locale)
-        panel.message = String(
-            localized: "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder).",
-            language: locale
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            // ここでstartAccessingSecurityScopedResource()を呼ぶ必要は無い(対になるstopが無く、
-            // 呼ぶたびにカーネルリソースを漏らしていた)。アクセスの開閉はFolderAccessStoreが
-            // 一手に管理する(FolderAccessStore.accessedURLsByPathのコメント参照)。
-            Task { await folderAccess.add(url: url) }
+        Task {
+            _ = await folderAccess.requestAccess(
+                toFolder: nil,
+                message: locale.text(
+                    "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder)."
+                ),
+                locale: locale
+            )
         }
     }
 }

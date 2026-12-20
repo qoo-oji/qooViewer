@@ -235,7 +235,7 @@ struct ShelfCoverImportTests {
         #expect(viewModel.importableCount == 0)
 
         // 「すべて選択」でも、曖昧な行は勝手に選ばない。
-        viewModel.setAllSelected(true)
+        viewModel.isEveryMatchedRowSelected = true
         #expect(viewModel.rows.first?.selectedBookID == nil)
 
         // 利用者が選べば取り込める。
@@ -429,7 +429,7 @@ struct ShelfCoverImportTests {
         defer { withExtendedLifetime(suite) {} }
 
         let viewModel = ShelfCoverExportViewModel(layoutStore: library.layouts, preferences: suite.makePreferences())
-        viewModel.setSelected(false, bookID: "/books/第2巻.cbz")
+        viewModel.selectedBookIDs.remove("/books/第2巻.cbz")
         await viewModel.export(to: temporary.file("covers.zip"))
         #expect(viewModel.didSucceed)
         // 以前は書き出しの後に全部へ戻っていた。

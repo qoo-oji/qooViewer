@@ -75,7 +75,7 @@ struct ExportSource {
 /// 書き出しの入力を組み立てる。3 つの Exporter は受け取る材料がほぼ同じなので、テストごとに
 /// 違うところ(並び順・除外・書誌)だけを引数にして、残りは既定値で埋める。
 ///
-/// 既定値は画面から使ったときと同じ ―― 並べ替え無し・除外無し・書誌無し・右開き。
+/// 既定値は画面から使ったときと同じ ―― 並べ替え無し・除外無し・書誌無し・右開き(読み方向は画面からは常に確定した値が渡る)。
 /// `ExportSource` と同じ理由で、こちらも既定分離のまま。
 enum ExportInputs {
     static func cbz(
@@ -87,8 +87,8 @@ enum ExportInputs {
         coverOverride: ExportCoverOverride? = nil,
         title: String? = nil, author: String? = nil,
         series: String? = nil, seriesIndex: String? = nil, language: String? = nil
-    ) -> CbzExportInput {
-        CbzExportInput(
+    ) -> BookExportInput {
+        BookExportInput(
             book: source.book, pageOrderOverride: pageOrderOverride, pageOverrides: pageOverrides,
             readingDirection: readingDirection, bookmarks: bookmarks, coverOverride: coverOverride,
             titleOverride: title, author: author, series: series, seriesIndex: seriesIndex,
@@ -100,16 +100,16 @@ enum ExportInputs {
         _ source: ExportSource,
         pageOrderOverride: [String]? = nil,
         pageOverrides: [String: PageLayoutState] = [:],
-        readingDirection: ReadingDirection? = nil,
+        readingDirection: ReadingDirection = .rightToLeft,
         forcedDisplayMode: DisplayMode? = nil,
         bookmarks: [ExportBookmark] = [],
         coverOverride: ExportCoverOverride? = nil,
         title: String? = nil, author: String? = nil,
         series: String? = nil, seriesIndex: String? = nil, language: String? = "ja"
-    ) -> EpubExportInput {
-        EpubExportInput(
+    ) -> BookExportInput {
+        BookExportInput(
             book: source.book, pageOrderOverride: pageOrderOverride, pageOverrides: pageOverrides,
-            readingDirectionOverride: readingDirection, forcedDisplayMode: forcedDisplayMode,
+            readingDirection: readingDirection, forcedDisplayMode: forcedDisplayMode,
             bookmarks: bookmarks, coverOverride: coverOverride, titleOverride: title, author: author,
             series: series, seriesIndex: seriesIndex, language: language
         )
@@ -124,23 +124,23 @@ enum ExportInputs {
         series: String? = nil, seriesIndex: String? = nil,
         readingDirection: ReadingDirection = .rightToLeft,
         forcedDisplayMode: DisplayMode? = nil
-    ) -> PDFExportInput {
-        PDFExportInput(
+    ) -> BookExportInput {
+        BookExportInput(
             book: source.book, pageOrderOverride: pageOrderOverride, pageOverrides: pageOverrides,
+            readingDirection: readingDirection, forcedDisplayMode: forcedDisplayMode,
             bookmarks: bookmarks, titleOverride: title, author: author, series: series,
-            seriesIndex: seriesIndex, readingDirection: readingDirection,
-            forcedDisplayMode: forcedDisplayMode
+            seriesIndex: seriesIndex
         )
     }
 
     /// 既定のオプション(画面の既定値と同じ)。
-    static let cbzOptions = CbzExportOptions(
+    static let cbzOptions = BookExportOptions(
         renumberImagesSequentially: true, includeExcludedPages: false, writesVolumeElement: false
     )
-    static let epubOptions = EpubExportOptions(
+    static let epubOptions = BookExportOptions(
         renumberImagesSequentially: true, includeExcludedPages: false
     )
-    static let pdfOptions = PDFExportOptions(includeExcludedPages: false)
+    static let pdfOptions = BookExportOptions(includeExcludedPages: false)
 }
 
 /// 書き出した実物を、**外部の検品ツールに渡すために**テストの添付ファイルとして残す。

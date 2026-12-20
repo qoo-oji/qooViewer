@@ -125,9 +125,9 @@ struct SecretFolderTests {
         defer { destination.close() }
         destination.secretFolders.add(URL(fileURLWithPath: "/架空/手元", isDirectory: true))
         // 環境設定のカテゴリを読まないなら足さない。
-        await destination.apply(file, policies: LibraryImportExportService.ImportPolicies())
+        await destination.apply(file, policies: [:])
         #expect(destination.secretFolders.folders == ["/架空/手元"])
-        let summary = await destination.apply(file, policies: LibraryImportExportService.ImportPolicies(settings: .overwrite))
+        let summary = await destination.apply(file, policies: [.settings: .overwrite])
         #expect(summary.importedSecretFolderCount == 1)
         #expect(destination.secretFolders.folders == ["/架空/手元", "/架空/秘密"])
     }
@@ -335,7 +335,7 @@ extension SecretFolderTests {
             editor.setReadingDirectionOverride(.leftToRight)
             editor.clearPageLayout(pageKey: book.pages[1].sortKey)
             harness.library.bookmarks.addBookmark(
-                bookID: book.id, pageIndex: 1, pageKey: book.pages[1].sortKey, name: "足した", recording: editor.recording
+                bookID: book.id, pageIndex: 1, pageKey: book.pages[1].sortKey, name: "足した", anchors: nil, recording: editor.recording
             )
         }
         #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.readingDirectionOverride == nil)
@@ -567,7 +567,8 @@ extension SecretFolderTests {
         smartFolders.addFolder(shelf.url)
         let catalog = SmartLibraryCatalog(
             metadataStore: harness.library.metadata, store: smartFolders, rulesStore: harness.library.metadataRules,
-            records: harness.library.records, catalogDocument: .testFile(caches.file("catalog.json")), secretFolderChanges: store.changes
+            records: harness.library.records, catalogDocument: .testFile(caches.file("catalog.json")), secretFolderChanges: store.changes,
+            volumeChanges: Empty().eraseToAnyPublisher()
         )
         catalog.activate()
         defer { catalog.deactivate() }
@@ -589,7 +590,7 @@ extension SecretFolderTests {
         let secret = matcher(shelf.url)
         Recording.$secretFoldersForTesting.withValue(secret) { store.add(paths: [shelf.url.path]) }
         #expect(await eventuallyHere { appStateChanges > 0 && editorChanges > 0 })
-        #expect(await eventuallyHere { !catalog.isLoading && catalog.books.isEmpty })
+        #expect(await eventuallyHere { catalog.books.isEmpty })
         Recording.$secretFoldersForTesting.withValue(secret) {
             #expect(!editor.canEdit)
             #expect(appState.recording(forBookID: book.path) == .discarded)

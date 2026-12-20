@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// 保存パネル・フォルダ選択・確認のアラートを、**ウインドウに付くシート**として出す(2026-09-27、
 /// docs/plans/macos-conventions-audit-2026-09-26.md の 10)。
@@ -383,5 +384,52 @@ final class ScriptedSheetResponder {
     func reply(to presentation: Presentation) -> Reply {
         presentations.append(presentation)
         return replies.isEmpty ? .cancel : replies.removeFirst()
+    }
+}
+
+extension NSAlert {
+    enum Choice {
+        case plain(String)
+        /// 取り返しのつかない側。赤く、**既定のボタンにしない**(Return で進まない)。
+        case destructive(String)
+        /// Esc で選べる側(「キャンセル」以外の文言には AppKit が付けない)。
+        case escape(String)
+    }
+
+    /// 題・本文(無ければ "")・ボタン(右から)を並べたアラート。ボタンは必ず渡す ―― 足さないと AppKit が OS の言語の「OK」を付ける
+    /// (表示言語の設定に従わない)。文と並びの作法は docs/09「ダイアログとシートの作法」。
+    convenience init(_ title: String, _ message: String, style: Style = .warning, _ choices: Choice...) {
+        self.init()
+        alertStyle = style
+        messageText = title
+        informativeText = message
+        for choice in choices {
+            switch choice {
+            case .plain(let title):
+                addButton(withTitle: title)
+            case .destructive(let title):
+                let button = addButton(withTitle: title)
+                button.hasDestructiveAction = true
+                button.keyEquivalent = ""
+            case .escape(let title):
+                addButton(withTitle: title).keyEquivalent = "\u{1b}"
+            }
+        }
+    }
+}
+
+extension View {
+    /// 取り返しのつかない操作の確認(「キャンセル」と赤いボタン)。閉じた後に `isPresented` へ false が書かれるので、`action` の中では
+    /// 相手の値をまだ読める(片付けは `isPresented` の側で)。
+    func confirmationAlert(
+        _ title: Text, isPresented: Binding<Bool>, confirm: LocalizedStringKey = "Delete", message: Text,
+        action: @escaping () -> Void
+    ) -> some View {
+        alert(title, isPresented: isPresented) {
+            Button("Cancel", role: .cancel) {}
+            Button(confirm, role: .destructive, action: action)
+        } message: {
+            message
+        }
     }
 }

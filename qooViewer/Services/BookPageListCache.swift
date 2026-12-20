@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 
 /// 1冊分の「ページ一覧」(並び順・ファイル名)を、アプリのキャッシュディレクトリへ
 /// 永続化しておくための保管庫。
@@ -19,7 +18,7 @@ import CryptoKit
 ///
 /// actorそのものは(このプロジェクトの既定のMainActor隔離とは無関係に)固有の隔離を持つため、
 /// `nonisolated`の指定は不要かつ書けない(ThumbnailDiskCacheと同じ)。
-actor BookPageListCache {
+actor BookPageListCache: DiskCache {
     static let shared = BookPageListCache()
 
     /// 1冊分のキャッシュ。
@@ -190,24 +189,17 @@ actor BookPageListCache {
     /// 50MBで1400〜2000冊分に相当する。リソースモニタと環境設定「キャッシュ」が分母として表示する。
     nonisolated static let maxTotalBytes: Int = 50 * 1024 * 1024
 
-    /// 置き場(~/Library/Caches/<bundle id>/BookPageLists。文書の窓口、段 10)。作成に失敗した場合はnilになり、
-    /// このキャッシュは「常にミスする」だけの無害な存在になる。
-    ///
-    /// `nonisolated let`にしてあるのは、読み書きの本体(JSONの変換とファイルI/O)をこのactorの
-    /// **外**(FileSystem の上)で実行するため。actor上で実行すると、1冊分の書き込みや容量点検のあいだ、他の本の
-    /// ページ一覧の読み出しがすべて待たされる。読み出しは「ブックマーク・レイアウトの編集」
-    /// ウインドウで本を選び直したときの表示速度に直結するため、待たせたくない
-    /// (ThumbnailDiskCacheのfolderと同じ理由・同じ形)。
-    private nonisolated let folder: DocumentFolder?
-    /// 起動後に容量の刈り込みを行ったか。実際にactorの隔離が要るのはこれと下の帳簿だけなので、ここだけをactor上に残す。
-    private var hasTrimmed = false
-    /// 前回の点検から書き足した量。上限の 1 割を超えたらもう一度点検する(2026-10-25 のリークの点検。以前は起動後の最初の
-    /// 書き込みで 1 回だけで、長く起動したままだと上限の 50MB を超えて溜まり、次の起動まで刈られなかった ――
-    /// ThumbnailDiskCache は書いた量ごとに点検している)。
-    private var bytesWrittenSinceTrim = 0
+    /// 置き場(~/Library/Caches/<bundle id>/BookPageLists)。読み出しは「ブックマーク・レイアウトの編集」ウインドウで本を選び直したときの
+    /// 表示速度に直結するため、待たせたくない(読み書きを actor の外で行う ―― `DiskCache`)。
+    nonisolated let folder: DocumentFolder?
+    nonisolated static let isFlat = true
+    /// 刈り込みの帳簿(DiskCacheBudget。いつも有効で、上限は固定)。
+    /// 2026-10-25 のリークの点検までは起動後の最初の書き込みで 1 回だけ点検していて、長く起動したままだと上限の 50MB を超えて溜まった。
+    var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: BookPageListCache.maxTotalBytes), configured: true)
 
     private init() {
-        folder = Self.makeDefaultFolder()
+        // 作るのは起動ごとに 1 度(書き込みは親のフォルダを作らない。リソースモニタのページ一覧の行も、書く前から「—」ではなく 0 になる)。
+        folder = Self.creating(.pageLists)
     }
 
     /// 置き場を指定して作る。**テストのための口**で、通常は`shared`だけを使う ――
@@ -216,21 +208,9 @@ actor BookPageListCache {
         self.folder = folder
     }
 
-    /// 置き場のフォルダは、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン
-    /// (`AppStores.Dependencies.live` が最初に `BookDiskCaches.shared` に触る所)で作っていた(計画
-    /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。作るのは今と同じく起動ごとに 1 度(書き込みは親のフォルダを
-    /// 作らない。リソースモニタのページ一覧の行も、書く前から「—」ではなく 0 になる)。
-    private static func makeDefaultFolder() -> DocumentFolder? {
-        guard let folder = DocumentFolder.pageLists else { return nil }
-        FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
-        return folder
-    }
-
-    /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う。
-    /// 置き場の中の名前を求めるだけの純粋な計算(ディスクには触れない)。
+    /// bookIDはファイルのパスなので、そのままではファイル名にできない。ハッシュ化して使う(直下に置く)。
     private nonisolated static func entryName(forBookID bookID: String) -> String {
-        let digest = SHA256.hash(data: Data(bookID.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined() + ".json"
+        DiskCacheBudget.entryName(hashing: bookID, extension: "json", sharded: false)
     }
 
     /// 書き込み。**親のフォルダは作らない**(外から消されたら作り直さない ―― 以前の書き方のまま。表 4「書き込みの前のフォルダ作り」)。
@@ -274,13 +254,8 @@ actor BookPageListCache {
         let name = Self.entryName(forBookID: bookID)
         // 読み比べ・符号化・書き込みは FileSystem の上で(段 10)。
         let written = await FileSystem.run(urgency: .soon) { access in Self.store(entry, as: name, in: folder, recording: recording, access: access) }
-
-        // 起動後の最初の書き込みと、その後は一定量書き足すたびに容量を点検する(ThumbnailDiskCacheと同じ考え方)。
         // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
-        // 判定はhasTrimmedと帳簿の読み書きを伴うのでactor上で行い、実際の走査はその外で行う(走査中に他のページ一覧の
-        // 読み出しを待たせないため)。直下だけを見る。
-        guard await claimTrim(afterWriting: written) else { return }
-        await FileSystem.run(urgency: .soon) { access in folder.trim(toFit: Self.maxTotalBytes, recursive: false, using: access) }
+        await trimIfNeeded(afterWriting: written)
     }
 
     /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
@@ -394,40 +369,11 @@ actor BookPageListCache {
         }
     }
 
-    /// 起動後まだ容量点検を行っていないか、前回から上限の 1 割を書き足していれば、行う権利を1つだけ取得する。
-    private func claimTrim(afterWriting bytes: Int) -> Bool {
-        bytesWrittenSinceTrim += bytes
-        guard !hasTrimmed || bytesWrittenSinceTrim >= Self.maxTotalBytes / 10 else { return false }
-        hasTrimmed = true
-        bytesWrittenSinceTrim = 0
-        return true
-    }
-
-    /// いまディスク上で占めている合計バイト数(環境設定「キャッシュ」の表示用。直下だけ)。
-    /// `nonisolated`: ディレクトリの走査をactorの上で行わないため(folderのコメント参照)。走査は FileSystem の上(段 10)。
-    @concurrent nonisolated func totalBytes() async -> Int {
-        guard let folder else { return 0 }
-        return await FileSystem.run(urgency: .soon) { access in folder.totalBytes(recursive: false, using: access) }
-    }
-
     /// 1 冊ぶんを捨てる(本ごとの保存データの削除。中身は本のパスとページ名なので、保存データを消したのに残すと消え残りになる。
     /// 2026-09-22 の監査)。
     @concurrent nonisolated func remove(forBookIDs bookIDs: [String]) async {
         guard let folder else { return }
         let names = bookIDs.map(Self.entryName(forBookID:))
         await FileSystem.run(urgency: .soon) { access in for name in names { folder.remove(name, using: access) } }
-    }
-
-    /// キャッシュを丸ごと捨てる(環境設定「リセット」タブの一括削除、および「キャッシュ」タブの
-    /// 「ページ一覧のキャッシュを今すぐ削除」から呼ばれる)。消した後に空の置き場を作り直す(書き込みは親のフォルダを
-    /// 作らないため。リソースモニタのページ一覧の行も「—」ではなく 0 になる)。削除は FileSystem の上(段 10)。
-    func removeAll() async {
-        guard let folder else { return }
-        await FileSystem.run(urgency: .soon) { access in
-            folder.removeAll(using: access)
-            try? folder.create(using: access)
-        }
-        hasTrimmed = false
-        bytesWrittenSinceTrim = 0
     }
 }

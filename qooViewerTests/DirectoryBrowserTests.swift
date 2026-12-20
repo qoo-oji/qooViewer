@@ -17,7 +17,8 @@ struct DirectoryBrowserSortTests {
     ) -> DirectoryBrowser.Entry {
         DirectoryBrowser.Entry(
             url: URL(fileURLWithPath: "\(parent)/\(name)"), isDirectory: isDirectory,
-            displayName: name, fileSize: isDirectory ? nil : size, typeDescription: kind,
+            displayName: name, searchKey: LibrarySearchQuery.normalized(name),
+            fileSize: isDirectory ? nil : size, typeDescription: kind,
             creationDate: created, modificationDate: modified,
             containsImageFile: false, containsSubdirectory: false
         )
@@ -185,7 +186,7 @@ struct DirectoryBrowserListingTests {
     @Test("表示名はボリューム名などを考えた Finder と同じ名前")
     func displayNameFallsBackToTheLastComponent() throws {
         let workspace = try makeWorkspace()
-        #expect(DirectoryBrowser.displayName(for: workspace.file("root/chapter")) == "chapter")
+        #expect(FileBrowserListing.displayName(of: workspace.file("root/chapter")) == "chapter")
     }
 }
 

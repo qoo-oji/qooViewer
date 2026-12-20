@@ -313,7 +313,7 @@ struct StackNestPageFailureTests {
         #expect(first.stackNestBook?.permanentFailure == StackNestViewerError(.libraryLocked))
 
         // 案内のとおり解錠して StackNest から開き直す: StackNest は同じパスへ新しい鍵で参照ファイルを書き直し、本を
-        // 表示しているウインドウ(既定の「今のウインドウで開く」)がその本を読み込み直す(AppState.open → currentBook)。
+        // 表示しているウインドウ(既定の「今のウインドウで開く」)がその本を読み込み直す(BookOpening.open → currentBook)。
         for index in 0..<8 {
             fixture.server.respond(
                 .page(index),
