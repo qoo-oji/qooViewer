@@ -845,7 +845,6 @@ final class CollectionStore: ObservableObject {
         reload()
     }
 
-
     /// ライブラリを削除する(配下のコレクション・本はカスケードで消える)。
     ///
     /// **ライブラリが1つしか無いときは何もしない。** 帯が空になると、コレクションの作り先が
@@ -991,7 +990,6 @@ final class CollectionStore: ObservableObject {
     }
 
     // MARK: - 本
-
 
     /// 登録しようとしている本1冊ぶんの材料。SwiftDataのモデルを作る前に、URLから取れる情報を
     /// まとめておくためのもの(ドロップ・ファイル選択・JSON取り込みの3つの入り口が同じ形で渡す)。
@@ -1306,36 +1304,6 @@ final class CollectionStore: ObservableObject {
 
     // MARK: - 自動登録フォルダ
 
-    /// 自動登録フォルダとして書くパス(2026-12-06、利用者の決定)。**実体のパス**: 記号リンクを(途中の段も)解き、名前の書き方
-    /// (大小文字・Unicode の正規化)をディスクのものに揃えたもの。作れるのは `canonical(_:)` だけなので、自動登録フォルダを書く
-    /// 入り口(設定の欄・コレクションの作成・本を追加のパネル・保存データの読み込み)はすべて、ここを通ってから `setAutoFolder` へ来る。
-    ///
-    /// 実体のパスで持つのは、走査役が足す本のパス・本のブックマークが解ける先(どちらも実体のパスとディスクの綴り)と、同期の確認
-    /// (本がフォルダの直下か)・ボリュームの記録(フォルダの記録の `mountVolume`)を同じ綴りで比べるため。リンクの名前や打った綴りのまま持つと、
-    /// 比べるたびにリンクを解き、大小文字を畳む必要があった(以前の作り)。
-    ///
-    /// **ネットワークのボリュームの段には触らない**(リンクを辿る途中で着いたら、そこまで解いたパスにして、そこから先は打ったまま ――
-    /// 共有のボリュームを指すリンクの下は共有のボリュームのパスになり、本のブックマークが解ける先と揃う。応答しない共有で止まる ――
-    /// CLAUDE.md、`FinderTagStore` と同じ辿り方)。綴りを直すのもローカルの上だけ。辿れないリンク(ループ・読めない)は、打ったままにする。
-    nonisolated struct AutoFolder: Sendable, Equatable {
-        let url: URL
-
-        private init(url: URL) { self.url = url }
-
-        /// 実体のパスにする(**ブロッキングする**ので `FileSystem` の上で)。求め方は窓口 B(`ItemFacts.realPath`。2026-12-17 ―― 以前は
-        /// ここが窓口 B の部品とネットワークの段で止まる決まりを自分で組んでいた)。
-        static func canonicalBlocking(
-            _ url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
-        ) -> AutoFolder {
-            AutoFolder(url: ItemFacts.realPath(url, mounts: mounts, access: access))
-        }
-
-        /// 実体のパスにする(`FileSystem` の上で確かめる)。
-        static func canonical(_ url: URL) async -> AutoFolder {
-            await FileSystem.run { access in canonicalBlocking(url, access: access) }
-        }
-    }
-
     /// 自動登録フォルダを設定する(nilで解除。ユーザー要望 2026-09-09)。パスは実体のパス(`AutoFolder`)。
     ///
     /// **解除しても、それまでに入った本はそのまま残す。** 自動で入ったか手で入れたかを
@@ -1415,48 +1383,6 @@ final class CollectionStore: ObservableObject {
         guard changed else { return }
         syncAttentionCache = nil
         locationByItemID = next
-    }
-
-    /// 同期しているコレクションへ手で本を足そうとしたときの知らせ(`CollectionRow.isSynced`)。
-    nonisolated static func syncedAddRefusal(collectionName: String, locale: Locale) -> String {
-        String(
-            format: String(
-                localized: "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in that folder instead.",
-                language: locale),
-            collectionName)
-    }
-
-    /// 同期しているコレクションから手で本を外そうとしたときの知らせ。
-    nonisolated static func syncedRemoveRefusal(collectionName: String, locale: Locale) -> String {
-        String(
-            format: String(
-                localized: "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of that folder instead.",
-                language: locale),
-            collectionName)
-    }
-
-    /// 本のパスが同期フォルダの直下か(文字列だけで見る。ファイルには触らない)。同期フォルダは実体のパス(`AutoFolder`)で持つので、
-    /// 本のパス(ブックマークが解けた先)とそのまま比べられる。揃えるのは 2 つだけ: Unicode の正規化(ネットワークの共有の上の
-    /// フォルダは打ったままの綴りで持つ ―― `AutoFolder`)と、頭の `/private` の有無(どちらも共通部品の `PlaceKey`)。
-    ///
-    /// 何冊もの本を同じフォルダと比べる(14 回目のコードレビュー): フォルダの鍵は 1 回だけ作り、本の親の
-    /// 判定は親の文字列ごとに覚える(同じフォルダの本は親が同じ)。1 冊ごとにフォルダのパスを整え直すと、1 万冊の同期
-    /// コレクションで走査のたび・設定の欄の 1 打鍵ごとに、メインアクターの上で万単位の正規化が走った。
-    nonisolated struct DirectChildMatcher {
-        private let folderKey: PlaceKey
-        private var verdicts: [String: Bool] = [:]
-
-        init(folderPath: String) {
-            folderKey = PlaceKey(path: folderPath)
-        }
-
-        mutating func contains(_ bookID: String) -> Bool {
-            let parent = (bookID as NSString).deletingLastPathComponent
-            if let known = verdicts[parent] { return known }
-            let verdict = PlaceKey(path: parent) == folderKey
-            verdicts[parent] = verdict
-            return verdict
-        }
     }
 
     /// 自動登録フォルダが設定されているコレクション(走査役が使う)。
@@ -1754,52 +1680,6 @@ final class CollectionStore: ObservableObject {
     var syncFolderBookmark: (String) -> Data? = { _ in nil }
     /// 同期フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
     var syncFolderIsAccessible: (String) -> Bool = { _ in true }
-
-    /// 同期フォルダの様子を決める材料(メインアクターで写し取って `FileSystem` へ渡す)。
-    nonisolated struct SyncFolderProbe: Sendable {
-        let path: String
-        /// 記録したボリュームの同定(フォルダの記録の `mountVolume`)。
-        let recordedVolume: String?
-        let isAccessible: Bool
-        let bookmark: Data?
-    }
-
-    /// 同期フォルダの様子(docs/14「同期」の状況の表)。
-    nonisolated enum SyncFolderStatus: Sendable, Equatable {
-        /// そのパスにフォルダが在る(表の 3)。フォルダの外の本・見つからない本を尋ねる。
-        case present
-        /// 削除された(表の 5・6: ボリュームは繋がっていて、パスに無く、ブックマークが「そのファイルは無い」か、ゴミ箱の中を指す ――
-        /// 利用者にとって、ゴミ箱に入れた = 削除した。要求 Q43)。コレクションを削除するか尋ねる。
-        case missing
-        /// それ以外: ボリュームが繋がっていない(1)・許可が無い(2)・動いた(4。既存の付け替えを待つ)・
-        /// 見分けられない(ボリュームの記録・ブックマークが無い)。何もしない。
-        case unknown
-    }
-
-    /// 同期フォルダの様子を、状況の表の順に決める(**ブロッキングする**ので `FileSystem` の上で)。順番(ボリュームの接続を同定まで → 許可 →
-    /// そのパスに在るか → ブックマーク)は窓口 C(`ItemStatus.judgeFolder`。自動リネームの対象フォルダ・自動登録フォルダの欄と同じ口)が
-    /// 持ち、ここは答えを状況の表へ写すだけ(2026-12-17。以前はここが自分で順番と `fileExists` を持っていた)。動いた・ゴミ箱の中・削除
-    /// されたは、同期フォルダのブックマークで見分ける(ブックマークはフォルダそのものを指すので、フォルダ自身の改名も、上のフォルダの改名も、
-    /// 同じく「動いた」)。
-    nonisolated static func syncFolderStatus(
-        _ probe: SyncFolderProbe, volumes: ItemStatus.Volumes, access: borrowing FileAccess
-    ) -> SyncFolderStatus {
-        let status = ItemStatus.judgeFolder(
-            atPath: probe.path, recordedVolume: probe.recordedVolume, hasAccess: probe.isAccessible, bookmark: probe.bookmark,
-            followsLink: true, volumes: volumes, access: access
-        )
-        // 3. そのパスに在る(動いた先に在る ―― ブックマークの答え ―― は 4 で、何もしない)。比べるのは窓口 A の鍵。
-        if case .present(let found) = status, PlaceKey(found) == PlaceKey(path: probe.path) { return .present }
-        // ボリュームを記録していない・ブックマークが無いと、在るとき以外は見分けられない。
-        guard probe.recordedVolume != nil, probe.bookmark != nil else { return .unknown }
-        // 5・6. 削除された: ゴミ箱の中か、窓口 C が「無い」と言い切ったときだけ(docs/14 の表の 5・6)。ブックマークが解けて先がスコープの中で無いと分かったもの
-        // ―― 消えたフォルダ ―― は「無い」。解けた先が許可の外で見えなかったもの(動いた先に在るのかもしれない)は窓口が「無い」と言わない
-        // (2026-12-13 の見直し)。1・2・4 はどれも何もしない。
-        switch status {
-        case .inTrash, .absent: return .missing
-        case .present, .volumeNotConnected, .notResponding, .noPermission, .undetermined: return .unknown
-        }
-    }
 
     /// 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く。
     /// 記録がもう値を持てば変えない(確かめる前に読んだ値が nil だったものだけが来る)。
@@ -2103,82 +1983,6 @@ final class CollectionStore: ObservableObject {
     // (ボリュームが繋がっていなければ作れない)。ウインドウを閉じるなどで最後まで消されなかったものは、次の起動の
     // `sweepOrphanedCovers` が消す。焼いた札の絵(`CollectionTileImageStore`)は作り直せるので、今までどおりその場で捨てる。
 
-    /// コレクション(とライブラリ)の削除の控え。
-    struct CollectionDeletionRecord {
-        /// ライブラリごと消したときだけ入る。
-        let library: LibrarySnapshot?
-        let collections: [CollectionSnapshot]
-        /// 消す前に外した「常に先頭/末尾」の指定(`clearPins(referencing:)`)。
-        let clearedPins: [ClearedPin]
-        /// 消す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
-        var locations: [UUID: BookLocation] = [:]
-
-        var itemIDs: [UUID] { collections.flatMap { $0.items.map(\.id) } }
-        var collectionIDs: [UUID] { collections.map(\.id) }
-    }
-
-    struct ClearedPin {
-        let libraryID: UUID
-        let collectionID: UUID
-        let isFirst: Bool
-    }
-
-    /// ライブラリの控え(行の値。段 5 で列ごとの写しから替えた ―― 列を足したときの写し忘れが無い)。
-    struct LibrarySnapshot {
-        let row: LibraryRow
-
-        init(_ library: LibraryRow) {
-            row = library
-        }
-
-        var id: UUID { row.id }
-        var name: String { row.name }
-        var sortOrder: Int { row.sortOrder }
-        var usesDefaultName: Bool { row.usesDefaultName }
-    }
-
-    struct CollectionSnapshot {
-        /// 消した時点の行。同期フォルダのボリュームはフォルダの記録にあり、ここには写さない(記録はコレクションを消しても起動時の片付けまで残る)。
-        let row: CollectionRow
-        /// 戻せなかったときの一覧に出す、消した時点のコレクショングループの名前(DataUndoShortfall.place)。
-        let libraryName: String
-        let items: [ItemSnapshot]
-
-        init(_ collection: CollectionRow, libraryName: String, items: [CollectionItemRow]) {
-            self.row = collection
-            self.libraryName = libraryName
-            self.items = items.map { ItemSnapshot($0, collectionName: collection.name) }
-        }
-
-        var id: UUID { row.id }
-        var name: String { row.name }
-        var libraryID: UUID? { row.libraryID }
-    }
-
-    struct ItemSnapshot {
-        /// 外した時点の行。
-        let row: CollectionItemRow
-        /// 戻せなかったときの一覧に出す、外した時点のコレクションの名前(DataUndoShortfall.place)。
-        let collectionName: String
-
-        // 手がかり(ブックマーク・識別子)は写さない: 記録(窓口 C)は行を消しても起動の後の `keep` まで残り、移動にも付いていく。
-        init(_ item: CollectionItemRow, collectionName: String) {
-            row = item
-            self.collectionName = collectionName
-        }
-
-        var id: UUID { row.id }
-        var bookID: String { row.bookID }
-        var title: String { row.title }
-        var collectionID: UUID? { row.collectionID }
-
-        /// 戻せなかったときの一覧の 1 行。
-        func shortfall(_ reason: DataUndoShortfall.Reason) -> DataUndoShortfall {
-            DataUndoShortfall(
-                id: id, title: title, path: bookID, place: collectionName, collectionID: collectionID, reason: reason)
-        }
-    }
-
     /// コレクションの控え(中の本と、消す時点のグループの名前ごと)。
     private func snapshot(of collection: CollectionRow) -> CollectionSnapshot {
         CollectionSnapshot(
@@ -2188,20 +1992,6 @@ final class CollectionStore: ObservableObject {
     /// 本の控え(外す時点のコレクションの名前ごと)。
     private func snapshot(of item: CollectionItemRow) -> ItemSnapshot {
         ItemSnapshot(item, collectionName: item.collectionID.flatMap(collection(withID:))?.name ?? "")
-    }
-
-    /// コレクションからの削除の控え。
-    struct ItemRemovalRecord {
-        let items: [ItemSnapshot]
-        /// 削除で書き換えた `BookCollection.updatedAt` の元の値(「更新日」の並びを戻すため)。
-        let previousUpdatedAt: [UUID: Date]
-        /// 外す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
-        var locations: [UUID: BookLocation] = [:]
-        /// 同期しているコレクションの本も戻す・外し直すか(同期の「コレクションから外す」 ―― 利用者が尋ねられて外した本。ふだんの
-        /// 「コレクションから削除」は同期しているコレクションに効かないので、取り消しも同期しているコレクションへは戻さない)。
-        var includesSynced = false
-
-        var itemIDs: [UUID] { items.map(\.id) }
     }
 
     /// 消す・外す前の「どうなっているか」の控え(取り消しで戻したときに書き戻す)。

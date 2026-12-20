@@ -8,6 +8,11 @@ import AppKit
 /// ページ一覧パネルのホイールスクロール量(ユーザー要望)でも同じものが必要になったため、
 /// ファイルへ切り出して共有している。**中身は切り出し前から変えていない。**
 
+/// スクロール送りが参照する、裏のNSScrollViewの入れ物。
+///
+/// @Stateに値を直接持たせると、スクロールのたびにbodyが再構築されてしまう
+/// (実際、当初の実装ではそれが原因でホイールの縦スクロールが効かなくなっていた)。
+/// bodyからは読まない参照型に入れることで、更新しても再描画を起こさない。
 final class ScrollGeometryBox {
     /// SwiftUIのScrollViewを実際に描画しているNSScrollView(ScrollViewAccessor参照)。
     weak var scrollView: NSScrollView?
