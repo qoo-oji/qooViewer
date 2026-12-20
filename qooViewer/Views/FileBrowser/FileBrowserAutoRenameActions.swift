@@ -43,12 +43,12 @@ extension FileBrowserActions {
         }
         if !nodes.isEmpty { nodes.append(.separator) }
         nodes.append(.item(
-            title: String(localized: "New Rule for This Folder…", language: locale), image: nil,
+            title: locale.text("New Rule for This Folder…"), image: nil,
             isEnabled: isEnabled && store.canAddRule,
             action: { [weak self] in self?.createAutoRenameRule(for: folder) }
         ))
         nodes.append(.item(
-            title: String(localized: "Auto Rename Settings…", language: locale), image: nil, isEnabled: true,
+            title: locale.text("Auto Rename Settings…"), image: nil, isEnabled: true,
             action: { [weak self] in self?.openAutoRenameSettings(selecting: nil) }
         ))
         return nodes

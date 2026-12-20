@@ -307,10 +307,7 @@ struct LibraryImportWindow: View {
         let policies = outcome.policies
         if categories.hasMetadata, policies.metadata != .ignore {
             Text(
-                String(
-                    format: String(localized: "Metadata: %d book(s) imported.", language: preferences.effectiveLocale),
-                    summary.metadataImportedBooks
-                )
+                preferences.effectiveLocale.text("Metadata: %d book(s) imported.", summary.metadataImportedBooks)
             )
             .font(.caption)
         }
@@ -319,9 +316,10 @@ struct LibraryImportWindow: View {
                 .font(.caption)
         }
         if !summary.metadataRuleErrors.isEmpty {
-            Text(String(format: String(localized: "The metadata rules in the file could not be read, so they were not imported: %@",
-                                       language: preferences.effectiveLocale),
-                        summary.metadataRuleErrors.joined(separator: " / ")))
+            Text(preferences.effectiveLocale.text(
+                "The metadata rules in the file could not be read, so they were not imported: %@",
+                summary.metadataRuleErrors.joined(separator: " / ")
+            ))
                 .font(.caption)
                 .foregroundStyle(.orange)
         }
@@ -335,9 +333,8 @@ struct LibraryImportWindow: View {
         // StackNest の本は保存データを残さないので、どのカテゴリでも読み込まない(LibraryImportExportService.removingStackNestBooks)。
         if summary.stackNestSkippedBooks > 0 {
             Text(
-                String(
-                    format: String(localized: "%d book(s) from StackNest were skipped because StackNest books leave no saved data.", language: preferences.effectiveLocale),
-                    summary.stackNestSkippedBooks
+                preferences.effectiveLocale.text(
+                    "%d book(s) from StackNest were skipped because StackNest books leave no saved data.", summary.stackNestSkippedBooks
                 )
             )
             .font(.caption)
@@ -346,8 +343,8 @@ struct LibraryImportWindow: View {
         // シークレットフォルダの本は、コレクションのほかは読み込まない(LibraryImportExportService.ImportSummary.secretFolderSkippedBookIDs)。
         if !summary.secretFolderSkippedBookIDs.isEmpty {
             Text(
-                String(
-                    format: String(localized: "%d book(s) in secret folders were skipped for bookmarks, layouts, metadata and reading positions because books in secret folders leave no saved data.", language: preferences.effectiveLocale),
+                preferences.effectiveLocale.text(
+                    "%d book(s) in secret folders were skipped for bookmarks, layouts, metadata and reading positions because books in secret folders leave no saved data.",
                     summary.secretFolderSkippedBookIDs.count
                 )
             )
@@ -356,18 +353,18 @@ struct LibraryImportWindow: View {
         }
         if categories.hasCollections, policies.collections != .ignore {
             Text(
-                String(
-                    format: String(localized: "Collections: %d collection group(s), %d collection(s), %d book(s) imported.", language: preferences.effectiveLocale),
-                    summary.collectionsImportedLibraries, summary.collectionsImportedCollections,
+                preferences.effectiveLocale.text(
+                    "Collections: %d collection group(s), %d collection(s), %d book(s) imported.",
+                    summary.collectionsImportedLibraries,
+                    summary.collectionsImportedCollections,
                     summary.collectionsImportedBooks
                 )
             )
             .font(.caption)
             if !summary.collectionsSkippedBookIDs.isEmpty {
                 Text(
-                    String(
-                        format: String(localized: "%d book(s) were skipped because their files couldn't be found.", language: preferences.effectiveLocale),
-                        summary.collectionsSkippedBookIDs.count
+                    preferences.effectiveLocale.text(
+                        "%d book(s) were skipped because their files couldn't be found.", summary.collectionsSkippedBookIDs.count
                     )
                 )
                 .font(.caption)
@@ -376,17 +373,17 @@ struct LibraryImportWindow: View {
         }
         if categories.hasBookmarks, policies.bookmarks != .ignore {
             Text(
-                String(
-                    format: String(localized: "Bookmarks: %d bookmark(s) across %d book(s) imported.", language: preferences.effectiveLocale),
-                    summary.bookmarksImportedEntries, summary.bookmarksImportedBooks
+                preferences.effectiveLocale.text(
+                    "Bookmarks: %d bookmark(s) across %d book(s) imported.",
+                    summary.bookmarksImportedEntries,
+                    summary.bookmarksImportedBooks
                 )
             )
             .font(.caption)
             if !summary.bookmarksSkippedBookIDs.isEmpty {
                 Text(
-                    String(
-                        format: String(localized: "%d book(s) were skipped because their files couldn't be found.", language: preferences.effectiveLocale),
-                        summary.bookmarksSkippedBookIDs.count
+                    preferences.effectiveLocale.text(
+                        "%d book(s) were skipped because their files couldn't be found.", summary.bookmarksSkippedBookIDs.count
                     )
                 )
                 .font(.caption)
@@ -395,17 +392,13 @@ struct LibraryImportWindow: View {
         }
         if categories.hasLayouts, policies.layouts != .ignore {
             Text(
-                String(
-                    format: String(localized: "Page Layout Settings: %d book(s) imported.", language: preferences.effectiveLocale),
-                    summary.layoutsImportedBooks
-                )
+                preferences.effectiveLocale.text("Page Layout Settings: %d book(s) imported.", summary.layoutsImportedBooks)
             )
             .font(.caption)
             if !summary.layoutsSkippedBookIDs.isEmpty {
                 Text(
-                    String(
-                        format: String(localized: "%d book(s) were skipped because their files couldn't be found.", language: preferences.effectiveLocale),
-                        summary.layoutsSkippedBookIDs.count
+                    preferences.effectiveLocale.text(
+                        "%d book(s) were skipped because their files couldn't be found.", summary.layoutsSkippedBookIDs.count
                     )
                 )
                 .font(.caption)
@@ -426,20 +419,23 @@ struct LibraryImportWindow: View {
         let policies = outcome.policies
         let locale = preferences.effectiveLocale
         if categories.hasReadingStates, policies.readingStates != .ignore {
-            Text(String(format: String(localized: "Reading Positions: %d book(s) imported.", language: locale),
-                        summary.readingStatesImportedBooks))
+            Text(locale.text("Reading Positions: %d book(s) imported.", summary.readingStatesImportedBooks))
                 .font(.caption)
         }
         if categories.hasSmartLibrary, policies.smartLibrary != .ignore {
-            Text(String(format: String(localized: "Smart Library: %d smart collection(s), %d target folder(s) imported.",
-                                       language: locale),
-                        summary.smartLibraryImportedShelves, summary.smartLibraryImportedFolders))
+            Text(locale.text(
+                "Smart Library: %d smart collection(s), %d target folder(s) imported.",
+                summary.smartLibraryImportedShelves,
+                summary.smartLibraryImportedFolders
+            ))
                 .font(.caption)
         }
         if categories.hasFileBrowser, policies.fileBrowser != .ignore {
-            Text(String(format: String(localized: "File Browser: %d favorite location(s), %d auto rename rule(s) imported.",
-                                       language: locale),
-                        summary.fileBrowserImportedLocations, summary.fileBrowserImportedAutoRenameRules))
+            Text(locale.text(
+                "File Browser: %d favorite location(s), %d auto rename rule(s) imported.",
+                summary.fileBrowserImportedLocations,
+                summary.fileBrowserImportedAutoRenameRules
+            ))
                 .font(.caption)
             // 対象フォルダの確認の印は持ち込まない(AutoRenameStore.importBackup)。黙って何も
             // 起きないと「壊れている」と見えるので、そのことを書いておく。
@@ -450,12 +446,10 @@ struct LibraryImportWindow: View {
             }
         }
         if categories.hasSettings, policies.settings != .ignore {
-            Text(String(format: String(localized: "Settings: %d setting(s) imported.", language: locale),
-                        summary.importedSettingsCount))
+            Text(locale.text("Settings: %d setting(s) imported.", summary.importedSettingsCount))
                 .font(.caption)
             if summary.importedSecretFolderCount > 0 {
-                Text(String(format: String(localized: "Secret Folders: %d folder(s) added.", language: locale),
-                            summary.importedSecretFolderCount))
+                Text(locale.text("Secret Folders: %d folder(s) added.", summary.importedSecretFolderCount))
                     .font(.caption)
             }
             // メニューバーと表示言語は起動し直すまで切り替わらない(AppLanguage の型コメント)。
@@ -469,7 +463,7 @@ struct LibraryImportWindow: View {
         let locale = preferences.effectiveLocale
         let panel = ChoosingPanel.open(
             .files([.json]),
-            message: String(localized: "Choose a JSON file exported from qooViewer.", language: locale),
+            message: locale.text("Choose a JSON file exported from qooViewer."),
             startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
         )
         WindowSheet.beginChoosing(panel) { urls in
@@ -501,10 +495,7 @@ struct LibraryImportWindow: View {
                 case .failure(let error):
                     // 読めなかったら前のファイルも手放す(2026-10-04 の監査 TW-9)。以前は前のファイルを持ったままで、エラーの下で
                     // 「保存データを読み込む」が押せ、押すと前のファイルが読み込まれた。
-                    loadErrorMessage = String(
-                        format: String(localized: "This file couldn't be read: %@", language: locale),
-                        error.localizedDescription
-                    )
+                    loadErrorMessage = locale.text("This file couldn't be read: %@", error.localizedDescription)
                 }
             }
         }

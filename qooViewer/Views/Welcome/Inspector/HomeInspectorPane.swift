@@ -130,11 +130,11 @@ struct HomeInspectorPane: View {
     private func content(for subject: HomeInspectorSubject, width: CGFloat) -> some View {
         switch subject {
         case .none:
-            HomeInspectorMessage(systemImage: nil, text: String(localized: "No Selection", language: locale))
+            HomeInspectorMessage(systemImage: nil, text: locale.text("No Selection"))
         case .multiple(let count):
             HomeInspectorMessage(
                 systemImage: "square.on.square",
-                text: String(format: String(localized: "%lld items", language: locale), count)
+                text: locale.text("%lld items", count)
             )
         case .fileBrowserEntry(let entry, let effective, let currentFolder):
             HomeInspectorScroll {
@@ -161,7 +161,7 @@ struct HomeInspectorPane: View {
                         .frame(height: 110)
                     HomeInspectorTitle(
                         name: name,
-                        subtitle: String(format: String(localized: "%lld books", language: locale), bookCount)
+                        subtitle: locale.text("%lld books", bookCount)
                     )
                 }
             }
@@ -178,7 +178,7 @@ struct HomeInspectorPane: View {
                 }
                 .id(id)
             } else {
-                HomeInspectorMessage(systemImage: nil, text: String(localized: "No Selection", language: locale))
+                HomeInspectorMessage(systemImage: nil, text: locale.text("No Selection"))
             }
         case .collection(let id):
             if let collection = collectionStore.collection(withID: id),
@@ -188,7 +188,7 @@ struct HomeInspectorPane: View {
                 }
                 .id(id)
             } else {
-                HomeInspectorMessage(systemImage: nil, text: String(localized: "No Selection", language: locale))
+                HomeInspectorMessage(systemImage: nil, text: locale.text("No Selection"))
             }
         }
     }
@@ -406,7 +406,7 @@ private struct HomeInspectorCollectionView: View {
             .allowsHitTesting(false)
             HomeInspectorTitle(
                 name: collection.name,
-                subtitle: String(format: String(localized: "%lld books", language: locale), collectionStore.itemCount(in: collection))
+                subtitle: locale.text("%lld books", collectionStore.itemCount(in: collection))
             )
             HomeInspectorInfoSection(rows: rows)
                 .frame(maxWidth: .infinity, alignment: .leading)

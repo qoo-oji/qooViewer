@@ -143,8 +143,8 @@ nonisolated enum ExternalOpenPreparation {
     ) -> NewWindowOpen {
         if let request = prepare(urls, order: order, access: access).request { return .open(request) }
         let message = urls.count == 1
-            ? String(format: String(localized: "“%@” can’t be opened as a book.", language: locale), urls[0].lastPathComponent)
-            : String(localized: "None of the items can be opened as a book.", language: locale)
+            ? locale.text("“%@” can’t be opened as a book.", urls[0].lastPathComponent)
+            : locale.text("None of the items can be opened as a book.")
         return .refuse(message: message)
     }
 

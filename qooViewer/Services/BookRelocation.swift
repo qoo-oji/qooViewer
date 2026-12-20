@@ -190,16 +190,16 @@ nonisolated struct BookRelocationNotice: Sendable {
     /// 2 つが同じ先へ移ったら、古い bookID の名前順で先のほう(`BookRelocationPlan.moves` と同じ)。
     func rekeyed<Value>(_ dictionary: [String: Value]) -> [String: Value] {
         var result: [String: Value] = [:]
-        var moved: [(old: String, new: String, value: Value)] = []
+        var moved: [(old: String, new: String)] = []
         for (bookID, value) in dictionary {
             if let new = newBookID(for: bookID) {
-                moved.append((bookID, new, value))
+                moved.append((bookID, new))
             } else {
                 result[bookID] = value
             }
         }
         for entry in moved.sorted(by: { $0.old < $1.old }) where result[entry.new] == nil {
-            result[entry.new] = entry.value
+            result[entry.new] = dictionary[entry.old]
         }
         return result
     }

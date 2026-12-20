@@ -219,8 +219,8 @@ private struct ShelfCoverExportContentView: View {
     private func exportButtonTapped() {
         let panel = ChoosingPanel.save(
             [.zip],
-            name: String(localized: "qooViewer Collection Covers.zip", language: locale),
-            message: String(localized: "Choose where to save the exported zip file.", language: locale),
+            name: locale.text("qooViewer Collection Covers.zip"),
+            message: locale.text("Choose where to save the exported zip file."),
             startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
         )
         WindowSheet.beginChoosing(panel) { urls in

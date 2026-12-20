@@ -123,7 +123,7 @@ EPUB / PDF の構造解決、書き出しのラウンドトリップ、そして
 | `BookLocationTests` | 本が「いまどうなっているか」の判定 ―― 実体がある / **ボリュームは健在で消えている**(掃除の対象) / **ボリュームが未接続**(対象外) / ブックマークが使えず記録したパスにも無い(対象外。パスに在れば「ある」)、UUID を持たない古い行の見当のつけ方 |
 | `LibraryJSONSchemaTests` | 保存データの書き出し / 読み込みの往復と、版 2 のファイル |
 | `InputMappingTests` | `RemappableKey` / `MouseTrigger` の安定した識別子と判定 |
-| `AppLanguageTests` | `String(localized:language:)` が**翻訳の選択まで**切り替えること |
+| `AppLanguageTests` | `Locale.text(_:)` が**翻訳の選択まで**切り替えること |
 
 書き出しのラウンドトリップ(段階 3、2026-09-06 追加):
 
@@ -774,14 +774,13 @@ Sparkle を組み込む前の版(1.82 まで)にはアップデーターが無�
 - 表示言語(`AppPreferences.displayLanguage`)は **OS のロケールと独立**に選べる。SwiftUI の
   `Text` は各ウインドウの**内容ビュー**に付けた `.environment(\.locale, ...)` で切り替わる
   (Scene に付けても中身に届かない)。
-- コードで組み立てる文字列は必ず `String(localized:language:)`(`Models/AppLanguage.swift` の
+- コードで組み立てる文字列は必ず `locale.text("key", 引数…)`(`Models/AppLanguage.swift` の
   拡張)を使う。Foundation の `String(localized:locale:)` は**翻訳の選択には関わらず**書式にしか
-  効かない(この取り違えが監査で見つかり、全箇所を置き換えた経緯がある)。ラベルを `language:` に
-  してあるのは、同じ間違いを二度としないため。
+  効かない(この取り違えが監査で見つかり、全箇所を置き換えた経緯がある)。
 - ロケールの取り方は3通り: View の中は `@Environment(\.locale)`、ViewModel は
   `preferences.effectiveLocale`、nonisolated なサービス層や環境設定を作る前のコードは
   `AppLanguage.currentLocale`(UserDefaults を直接読む)。
-- ウインドウのタイトルは `Window(String(localized:..., language:), id:)` のように **String で渡す**。
+- ウインドウのタイトルは `Window(locale.text("…"), id:)` のように **String で渡す**。
   `Window("key", id:)` だと OS の言語で解決されてしまう。
 - メニューバーと OS のダイアログは実行中に切り替えられない。選んだ言語をアプリ自身の
   `AppleLanguages` に書いて、**次回起動から**揃える(`AppLanguage.applyAppleLanguagesOverride`)。

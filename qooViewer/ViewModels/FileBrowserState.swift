@@ -456,7 +456,7 @@ final class FileBrowserState: ObservableObject {
         didSet {
             guard folderAccess !== oldValue else { return }
             folderAccessObservation = folderAccess?.accessChanged.sink { [weak self] in
-                MainActor.assumeIsolated { self?.handleFolderAccessChange() }
+                self?.handleFolderAccessChange()
             }
         }
     }
@@ -689,13 +689,11 @@ final class FileBrowserState: ObservableObject {
         })
         observeSystem()
         changeObservation = self.changeCenter.changes.sink { [weak self] change in
-            MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
+            self?.handleFileSystemChange(change)
         }
         cutObservation = self.cutClipboard.$paths.sink { [weak self] paths in
-            MainActor.assumeIsolated {
-                guard let self, self.cutPaths != paths else { return }
-                self.cutPaths = paths
-            }
+            guard let self, self.cutPaths != paths else { return }
+            self.cutPaths = paths
         }
         operations.state = self
         // 取り消しの題が変わったら、メニューバーの値(ContentViewのMenuCheckmarkState)を作り直してもらう。
@@ -1590,7 +1588,7 @@ final class FileBrowserState: ObservableObject {
         .dropFirst()
         .filter { $0 }
         .sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.requests.nameEditingCancelSerial += 1 }
+            self?.requests.nameEditingCancelSerial += 1
         }
         preferenceObservation = Publishers.Merge3(
             preferences.$fileBrowserFoldersFirst.dropFirst().removeDuplicates().map { _ in () },

@@ -89,9 +89,8 @@ struct AccessPermissionsSettingsView: View {
         Task {
             _ = await folderAccess.requestAccess(
                 toFolder: nil,
-                message: String(
-                    localized: "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder).",
-                    language: locale
+                message: locale.text(
+                    "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder)."
                 ),
                 locale: locale
             )

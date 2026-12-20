@@ -161,7 +161,7 @@ final class SmartLibraryCatalog: ObservableObject {
         // 付けた後も残った)。画面が出ていなくても捨てる。
         // 知らせはメインで届く(窓口が揃える。2026-09-23 の 3 回目の監査の低 ―― 以前は購読ごとにメインへ移していた)。
         FileSystem.volumeChanges()
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.handleVolumeChange() } }
+            .sink { [weak self] _ in self?.handleVolumeChange() }
             .store(in: &volumeSubscriptions)
     }
 

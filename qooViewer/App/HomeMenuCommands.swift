@@ -491,15 +491,15 @@ struct FileBrowserFileMenuItems: View {
     private var renameTitle: String {
         let count = selection?.renameCount ?? 0
         return count > 1
-            ? String(format: String(localized: "Rename %lld Items…", language: locale), count)
-            : String(localized: "Rename", language: locale)
+            ? locale.text("Rename %lld Items…", count)
+            : locale.text("Rename")
     }
 
     private var extractToFolderTitle: String {
         if let name = selection?.extractFolderName {
-            return String(format: String(localized: "Extract to “%@”", language: locale), name)
+            return locale.text("Extract to “%@”", name)
         }
-        return String(localized: "Extract Each to Its Own Folder", language: locale)
+        return locale.text("Extract Each to Its Own Folder")
     }
 
     /// - Parameter allowed: 入口(`FileBrowserActions` の各操作の冒頭の guard)と**同じ判定**。断られるなら鳴らして何もしない

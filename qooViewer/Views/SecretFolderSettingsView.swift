@@ -261,10 +261,8 @@ struct SecretFolderSettingsView: View {
     private func addFolders() {
         let panel = ChoosingPanel.open(
             .folders, allowsMultiple: true, canCreateFolders: false,
-            prompt: String(localized: "Add", language: locale),
-            message: String(
-                localized: "Choose folders whose books should leave no history, saved data or metadata.", language: locale
-            )
+            prompt: locale.text("Add"),
+            message: locale.text("Choose folders whose books should leave no history, saved data or metadata.")
         )
         // 読む権限は要らない(パスで比べるだけ)ので、FolderAccessStore には足さない。
         WindowSheet.beginChoosing(panel) { urls in

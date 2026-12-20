@@ -178,14 +178,9 @@ final class BookOpening: ObservableObject {
         ChoosingPanel.open(
             .filesAndFolders,
             allowsMultiple: true,
-            prompt: String(localized: "Open", language: locale),
-            message: String(
-                // 画像は複数選択して1冊にまとめられる(BookOpenRequest.init(openingCandidates:)参照)。
-                localized: "Choose a book to open. Selecting several images opens them as one book.",
-                // `locale:` は書式だけを替え、訳文は OS の言語のものになる(CLAUDE.md「Localization」)。表示言語で引くのは `language:`
-                // (2026-10-11 の規約監査で直した)。
-                language: locale
-            )
+            prompt: locale.text("Open"),
+            // 画像は複数選択して1冊にまとめられる(BookOpenRequest.init(openingCandidates:)参照)。
+            message: locale.text("Choose a book to open. Selecting several images opens them as one book.")
         )
     }
 
@@ -255,9 +250,7 @@ final class BookOpening: ObservableObject {
                 let verdict = await FileSystem.run { access in DroppedBooks.single(url, order: order, access: access) }
                 guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
                 guard verdict == .open else {
-                    self.appState?.postViewerNotice(String(
-                        format: String(localized: "“%@” can’t be opened as a book.", language: locale), url.lastPathComponent
-                    ))
+                    self.appState?.postViewerNotice(locale.text("“%@” can’t be opened as a book.", url.lastPathComponent))
                     return
                 }
                 self.open(request: request, intent: intent)
@@ -266,7 +259,7 @@ final class BookOpening: ObservableObject {
             let found = await FileSystem.run { access in DroppedBooks.multiple(candidates, order: order, access: access) }
             guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
             guard let first = found.books.first else {
-                self.appState?.postViewerNotice(String(localized: "None of the items can be opened as a book.", language: locale))
+                self.appState?.postViewerNotice(locale.text("None of the items can be opened as a book."))
                 return
             }
             let sequence = found.books.count > 1
@@ -281,8 +274,8 @@ final class BookOpening: ObservableObject {
     /// 複数を開いたときに、本でないので並びに入れなかった数の知らせ。
     static func skippedNotice(_ count: Int, locale: Locale) -> String {
         count == 1
-            ? String(localized: "1 item wasn’t opened because it isn’t a book.", language: locale)
-            : String(format: String(localized: "%lld items weren’t opened because they aren’t books.", language: locale), count)
+            ? locale.text("1 item wasn’t opened because it isn’t a book.")
+            : locale.text("%lld items weren’t opened because they aren’t books.", count)
     }
 
     /// ドラッグ&ドロップやFinderからの「開く」、次の本/前の本への移動、Fileメニューからの選択など、
@@ -392,10 +385,7 @@ final class BookOpening: ObservableObject {
         // セキュリティスコープを実際に開き始める**前**に上限で頭を押さえる
         // (BookOpenRequest.exceedsImageSelectionLimitのコメント参照)。
         guard !request.exceedsImageSelectionLimit else {
-            appState?.errorMessage = String(
-                format: String(localized: "You can open up to %lld images at once.", language: locale),
-                BookOpenRequest.maxImageSelectionCount
-            )
+            appState?.errorMessage = locale.text("You can open up to %lld images at once.", BookOpenRequest.maxImageSelectionCount)
             return
         }
         openTask?.cancel()
@@ -799,7 +789,7 @@ final class BookOpening: ObservableObject {
                 MenuBarMenuGate.shared.run(gateKey) { [weak self] in
                     guard let self, self.openToken == token else { return }
                     let failure = (error as? LocalizedError)?.errorDescription
-                        ?? String(localized: "The book could not be opened.", language: locale)
+                        ?? locale.text("The book could not be opened.")
                     // 開けなかったのが直前の本なら、「直前の本へ戻る」はもう働かない(LastBookAvailability.failedToOpen の
                     // コメント。ボタンから開き直したときに限らない ―― 履歴などから同じ本を開こうとして失敗しても同じ)。
                     // 無いせいなのかは、続けて確かめる。
@@ -813,9 +803,7 @@ final class BookOpening: ObservableObject {
                     if self.appState?.currentBook != nil {
                         self.pendingInitialPage = nil
                         self.restoreState(beforeOpen)
-                        self.appState?.postViewerNotice(String(
-                            format: String(localized: "“%1$@” couldn’t be opened. %2$@", language: locale), attemptedName, failure
-                        ))
+                        self.appState?.postViewerNotice(locale.text("“%1$@” couldn’t be opened. %2$@", attemptedName, failure))
                         return
                     }
                     self.appState?.currentBook = nil
@@ -990,19 +978,17 @@ final class BookOpening: ObservableObject {
             case .notListed:
                 // 開いた後に本が動いた・消えた(または、この並びに入らない形の本)。ビープだけでは理由が分からない(コードレビュー)。
                 guard claims else { return }
-                self.appState?.postViewerNotice(String(format: String(
-                    localized: "“%@” is no longer in its folder, so the next or previous book can’t be found.", language: locale
-                ), currentURL.lastPathComponent))
+                self.appState?.postViewerNotice(locale.text(
+                    "“%@” is no longer in its folder, so the next or previous book can’t be found.", currentURL.lastPathComponent
+                ))
             case .unreadable:
                 guard claims else { return }
-                self.appState?.postViewerNotice(String(format: String(
-                    localized: "The folder “%@” can’t be read, so the next or previous book can’t be found.", language: locale
-                ), folderName))
+                self.appState?.postViewerNotice(locale.text(
+                    "The folder “%@” can’t be read, so the next or previous book can’t be found.", folderName
+                ))
             case nil:
                 guard claims else { return }
-                self.appState?.postViewerNotice(String(format: String(
-                    localized: "The location of “%@” isn’t responding.", language: locale
-                ), folderName))
+                self.appState?.postViewerNotice(locale.text("The location of “%@” isn’t responding.", folderName))
             }
         }
     }
@@ -1129,9 +1115,7 @@ final class BookOpening: ObservableObject {
                 // 期限切れ(応答しないボリューム・眠っていたディスク)。上の「先へ進まずに止める」。以前はビープだけで、待たせた理由が
                 // 分からなかった(R2-2)。
                 guard claimsOpenIntent else { return }
-                self.appState?.postViewerNotice(String(
-                    localized: "The location of the next book didn’t respond. Try again later.", language: locale
-                ))
+                self.appState?.postViewerNotice(locale.text("The location of the next book didn’t respond. Try again later."))
             case .end:
                 // 残りに開ける本が無かった(見つからない本ばかり)。
                 if claimsOpenIntent { UserFeedback.beep() }

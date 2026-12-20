@@ -39,27 +39,20 @@ final class Records {
     /// その本の行を全部(本ごとに 1 行の表は 0〜1 行、ページごとに 1 行の表はページごとに 1 行)。順は読み込み・作った順。
     func rows<R: RecordRow>(_ type: R.Type, bookID: String) -> [(id: RecordID, row: R)] {
         let table = table(type)
-        guard let ids = table.idsByBook[bookID], !ids.isEmpty else { return [] }
-        return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
-            .compactMap { id in table.row(id, as: type).map { (id, $0) } }
+        return table.rows(table.idsByBook[bookID], as: type)
     }
 
     /// 親の行(`parent` = 親の id)の子を全部。順は読み込み・作った順(並び順の欄で並べるのは呼ぶ側)。
     func rows<R: ChildRow>(_ type: R.Type, parent: UUID) -> [(id: RecordID, row: R)] {
         let table = table(type)
-        guard let ids = table.idsByParent[parent], !ids.isEmpty else { return [] }
-        return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
-            .compactMap { id in table.row(id, as: type).map { (id, $0) } }
+        return table.rows(table.idsByParent[parent], as: type)
     }
 
     /// 欄 `field` の値が `value` の行。順は読み込み・作った順。欄ごとの索引は最初に引いたときに作り、足す・直す・消すで保つ(段 6 ――
     /// 同定の記録を鍵と iノードで引く。以前はモデルの `#Index` と `#Predicate` の取得で、1 冊ごとに表全体をなめないためのもの)。
     func rows<R: StoredRow, V: Hashable>(_ type: R.Type, where field: KeyPath<R, V>, equals value: V) -> [(id: RecordID, row: R)] {
         let table = table(type)
-        let ids = table.ids(where: field, equals: value)
-        guard !ids.isEmpty else { return [] }
-        return ids.sorted { (table.order[$0] ?? 0) < (table.order[$1] ?? 0) }
-            .compactMap { id in table.row(id, as: type).map { (id, $0) } }
+        return table.rows(table.ids(where: field, equals: value), as: type)
     }
 
     /// 本の 4 つの表のモデルが持つ、2026-12-13 から読み書きしない旧列(ブックマーク・識別子)。同定の記録の移行
@@ -72,8 +65,7 @@ final class Records {
 
     /// 全部の行。順は読み込んだ順に、後から作った行が続く。
     func all<R: StoredRow>(_ type: R.Type) -> [(id: RecordID, row: R)] {
-        let table = table(type)
-        return table.order.sorted { $0.value < $1.value }.compactMap { id, _ in table.row(id, as: type).map { (id, $0) } }
+        table(type).all(as: type)
     }
 
     /// `all` と同じ行。表を読めなかった回は nil(読めなかった回を「行が 0」と区別しなければならない所だけが使う ―― 起動の表紙の元画像の
@@ -86,13 +78,12 @@ final class Records {
     /// 表を読めたか(読めなかった回は、まだ読めない表として次に使うときに読み直す)。読めなかった回を「行が 0」と取り違えると元を消す所
     /// (移行が元を消す・記録の札を外す)が、行を見ずに確かめる(2026-12-17 のレビュー)。
     func isReadable(_ type: any StoredRow.Type) -> Bool {
-        func loaded<R: StoredRow>(_ type: R.Type) -> Bool { table(type).isLoaded }
-        return loaded(type)
+        table(type).isLoaded
     }
 
     /// id の行。消えていれば nil。
     func row<R: StoredRow>(_ type: R.Type, id: RecordID) -> R? {
-        table(type).row(id, as: type)
+        table(type).rows[id] as? R
     }
 
     // MARK: 書く
@@ -135,32 +126,31 @@ final class Records {
     }
 
     private func add<R: StoredRow>(_ rows: [R], recording: Recording) -> [RecordID] {
-        let table = table(R.self)
-        guard recording == .kept, table.isLoaded else { return rows.map { _ in RecordID(value: UUID()) } }
+        recording == .kept ? add(rows, to: table(R.self)) : rows.map { _ in RecordID(value: UUID()) }
+    }
+
+    private func add(_ rows: [any StoredRow], to table: Table) -> [RecordID] {
         // 親の表を読めなかった回は、子も足さない(実行者が親のモデルを引けず、親につながらない子の行が保存される ―― 2026-12-17 のレビュー)。
-        if let childType = R.self as? any ChildRow.Type, !loadParents(of: childType) {
-            return rows.map { _ in RecordID(value: UUID()) }
-        }
-        var ids: [RecordID] = []
-        var added: [(id: RecordID, row: R)] = []
-        var changed = false
-        for row in rows {
-            if let keyed = row as? any RecordRow, let id = existingID(sameKeyAs: keyed, in: table) {
-                apply(R.self, id: id) { $0 = row }
-                ids.append(id)
-                changed = true
-                continue
+        guard table.isLoaded, loadParents(of: table) else { return rows.map { _ in RecordID(value: UUID()) } }
+        let keepsOneRowPerKey = (table.rowType as? any RecordRow.Type).map { !$0.holdsManyRowsPerBook } ?? false
+        var added: [(id: RecordID, row: any StoredRow)] = []
+        let ids = rows.map { row in
+            if keepsOneRowPerKey, let id = table.id(sameKeyAs: row) {
+                replace([(id, row)], in: table)
+                // 値が同じで書かなくても、保存は以前どおり送る。
+                saveAtEndOfTurn()
+                return id
             }
             let (id, isNew) = table.add(row: row)
-            ids.append(id)
             // 同じ id の行が写しに在って足さなかった行は、実行者へも送らない(送ると同じ id のモデルが 2 つ保存され、次の起動で
             // どちらが残るかが読む順で決まる ―― 2026-12-17 のレビュー)。
-            guard isNew else { continue }
-            added.append((id, row))
-            changed = true
+            if isNew { added.append((id, row)) }
+            return id
         }
-        if !added.isEmpty { executor.insert(added) }
-        if changed { saveAtEndOfTurn() }
+        if !added.isEmpty {
+            executor.insert(table.rowType, added)
+            saveAtEndOfTurn()
+        }
         return ids
     }
 
@@ -168,23 +158,22 @@ final class Records {
     /// 親を持つ表で親の id が変わったら、親の行をつなぎ替える。`.discarded` なら何もしない。
     func update<R: StoredRow>(_ type: R.Type, id: RecordID, recording: Recording, _ change: (inout R) -> Void) {
         guard recording == .kept else { return }
-        apply(type, id: id, change)
+        let table = table(type)
+        guard var row = table.rows[id] as? R else { return }
+        change(&row)
+        replace([(id, row)], in: table)
     }
 
-    private func apply<R: StoredRow>(_ type: R.Type, id: RecordID, _ change: (inout R) -> Void) {
-        let table = table(type)
-        guard let old = table.row(id, as: type) else { return }
-        var new = old
-        change(&new)
-        guard new != old else { return }
-        if let childType = type as? any ChildRow.Type, !loadParents(of: childType),
-           (old as? any ChildRow)?.parentID != (new as? any ChildRow)?.parentID {
+    /// 行を並びで受け取るのは、具体的な型の行を 1 つ渡すと、最適化がこの関数を行の型ごとに複製するため(2026-12-20 の実測で 50KB)。
+    private func replace(_ rows: [(id: RecordID, row: any StoredRow)], in table: Table) {
+        for (id, new) in rows {
+            guard let old = table.rows[id], !new.isSame(as: old) else { continue }
             // 親の表を読めなかった回は、親を付け替えない(実行者が新しい親のモデルを引けず、写しと保存が食い違う ―― `add` と同じ決まり)。
-            return
+            guard loadParents(of: table) || old.parentKey == new.parentKey else { continue }
+            table.replace(id: id, old: old, new: new)
+            executor.update(table.rowType, id: id, old: old, new: new)
+            saveAtEndOfTurn()
         }
-        table.replace(id: id, old: old, new: new)
-        executor.update(type, id: id, old: old, new: new)
-        saveAtEndOfTurn()
     }
 
     /// 行を消す。
@@ -194,10 +183,10 @@ final class Records {
         for table in Array(tables.values) {
             let mine = ids.filter { table.rows[$0] != nil }
             guard !mine.isEmpty else { continue }
-            if let childType = table.rowType as? any ChildRow.Type { loadParents(of: childType) }
+            loadParents(of: table)
             let removed = table.remove(ids: mine)
             guard !removed.isEmpty else { continue }
-            sendDelete(table.rowType, removed, unlinks: true)
+            executor.delete(table.rowType, rows: removed)
             deleted = true
             dropChildren(of: Set(removed.map(\.id.value)), parentType: table.rowType)
         }
@@ -214,11 +203,10 @@ final class Records {
     /// その本たちの行を、指定した表からすべて消す。
     func eraseBooks(_ bookIDs: Set<String>, in kinds: [any RecordRow.Type]) {
         guard !bookIDs.isEmpty else { return }
-        var ids: [RecordID] = []
-        for kind in kinds {
-            ids += idsOfBooks(bookIDs, in: kind)
-        }
-        delete(ids)
+        delete(kinds.flatMap { kind in
+            let table = table(kind)
+            return bookIDs.flatMap { table.idsByBook[$0] ?? [] }
+        })
     }
 
     /// 本の鍵を `moves`(古い → 新しい)のとおり付け替える。動かす組は付け替えの後の姿で決め(`BookRelocationPlan.moves`。
@@ -245,27 +233,19 @@ final class Records {
         // 行のある本は、組に出てくる本の中だけを見る(組を決める所はそれしか問わない。表の全部の本の集合を作らない ―― 段 7。開いたときの
         // 付け替えはコレクションの本 1 万件で 1 冊ごとに全部をなめていた)。
         var present: Set<String> = []
-        for bookID in Set(moves.keys).union(moves.values) where kinds.contains(where: { hasRows(at: bookID, in: $0) }) {
+        for bookID in Set(moves.keys).union(moves.values) where kinds.contains(where: { table($0).idsByBook[bookID] != nil }) {
             present.insert(bookID)
         }
         var yielded: [RecordID] = []
         for (old, new) in moves where moves[new] == nil && present.contains(new) {
-            var destination: [RecordID] = []
-            var destinationYields = true
-            var sourceHoldsLastingRow = false
-            for kind in kinds {
-                let found = yieldingRows(at: new, in: kind)
-                destination += found.ids
-                destinationYields = destinationYields && found.allYield
-                sourceHoldsLastingRow = sourceHoldsLastingRow || holdsLastingRow(at: old, in: kind)
-            }
-            guard destinationYields, sourceHoldsLastingRow, !destination.isEmpty else { continue }
-            yielded += destination
+            guard kinds.contains(where: { table($0).holdsLastingRow(at: old) }),
+                  !kinds.contains(where: { table($0).holdsLastingRow(at: new) }) else { continue }
+            yielded += kinds.flatMap { table($0).idsByBook[new] ?? [] }
             present.remove(new)
         }
         for table in tables.values {
             let removed = table.remove(ids: yielded)
-            if !removed.isEmpty { sendDelete(table.rowType, removed, unlinks: false) }
+            if !removed.isEmpty { executor.delete(table.rowType, rows: removed, unlinks: false) }
         }
         let mergesSources = kinds.allSatisfy { $0.holdsManyRowsPerBook }
         let actual = mergesSources
@@ -317,7 +297,7 @@ final class Records {
 
     // MARK: 中
 
-    private func table<R: StoredRow>(_ type: R.Type) -> Table {
+    private func table(_ type: any StoredRow.Type) -> Table {
         if let table = tables[ObjectIdentifier(type)] { return table }
         let table = Table(rowType: type, isLoaded: false)
         // 読むのは実行者で、メインは読み終えるまで待つ(段 8。窓を隠してメインを止めない形は採らなかった ―― 計画の表 7)。
@@ -332,18 +312,11 @@ final class Records {
     }
 
     /// 親を持つ表に書く前に、親の表を読んでおく(実行者が親のモデルを id で引けるように。以前は親子をつなぐ所が親の表を読んでいた)。
-    /// 読めたか。
+    /// 読めたか(親を持たない表は真)。
     @discardableResult
-    private func loadParents<C: ChildRow>(of type: C.Type) -> Bool {
-        table(C.Parent.self).isLoaded
-    }
-
-    /// 写しから外した行を消すよう、実行者へ送る(行の型で総称の口へ渡す)。
-    private func sendDelete(_ type: any StoredRow.Type, _ removed: [(id: RecordID, row: any StoredRow)], unlinks: Bool) {
-        func send<R: StoredRow>(_ type: R.Type) {
-            executor.delete(type, rows: removed.compactMap { id, row in (row as? R).map { (id, $0) } }, unlinks: unlinks)
-        }
-        send(type)
+    private func loadParents(of child: Table) -> Bool {
+        guard let childType = child.rowType as? any ChildRow.Type else { return true }
+        return table(childType.parentRowType).isLoaded
     }
 
     /// 消した親(`parentType` の行の id)の子と孫を、読み込んだ写しから外す(モデルは削除の連鎖で消える)。
@@ -357,19 +330,6 @@ final class Records {
             guard !removed.isEmpty else { continue }
             executor.forget(table.rowType, ids: removed.map(\.id))
             dropChildren(of: Set(removed.map(\.id.value)), parentType: table.rowType)
-        }
-    }
-
-    /// 本ごと・ページごとに 1 行の表で、`row` と同じ鍵の行の id。
-    private func existingID<R: RecordRow>(sameKeyAs row: R, in table: Table) -> RecordID? {
-        let ids = table.idsByBook[row.bookID] ?? []
-        switch R.rowsPerBook {
-        case .many:
-            return nil
-        case .one:
-            return ids.first
-        case .onePerPage(let pageKey):
-            return ids.first { table.row($0, as: R.self)?[keyPath: pageKey] == row[keyPath: pageKey] }
         }
     }
 
@@ -388,44 +348,18 @@ final class Records {
         return actual
     }
 
-    private func idsOfBooks<R: RecordRow>(_ bookIDs: Set<String>, in type: R.Type) -> [RecordID] {
-        let table = table(type)
-        return bookIDs.flatMap { table.idsByBook[$0] ?? [] }
-    }
-
-    private func hasRows<R: RecordRow>(at bookID: String, in type: R.Type) -> Bool {
-        !(table(type).idsByBook[bookID] ?? []).isEmpty
-    }
-
-    /// その本のこの表の行と、それがすべて譲ってよい行か。
-    private func yieldingRows<R: RecordRow>(at bookID: String, in type: R.Type) -> (ids: [RecordID], allYield: Bool) {
-        let table = table(type)
-        let ids = table.idsByBook[bookID] ?? []
-        return (ids, ids.allSatisfy { table.row($0, as: type)?.yieldsToRelocatedRow ?? true })
-    }
-
-    /// その本のこの表に、譲らない行があるか。
-    private func holdsLastingRow<R: RecordRow>(at bookID: String, in type: R.Type) -> Bool {
-        rows(type, bookID: bookID).contains { !$0.row.yieldsToRelocatedRow }
-    }
-
     /// 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。
-    private func rekey<R: RecordRow>(_ actual: [String: String], in type: R.Type) -> Bool {
+    private func rekey(_ actual: [String: String], in type: any RecordRow.Type) -> Bool {
         let table = table(type)
-        var changed = false
         // 動かす本の行だけ(本の索引から。表の全行を回らない ―― 段 7)。書き換えで索引が変わるので、先に id を写す。
         let ids = actual.keys.flatMap { table.idsByBook[$0] ?? [] }
         for id in ids {
-            guard let old = table.rows[id] as? R, let newBookID = actual[old.bookID] else { continue }
-            var new = old
-            new.relocatePageKeys { PageKeyRelocation.relocated($0, fromBookID: old.bookID, toBookID: newBookID) }
-            new.relocateTitle(fromBookID: old.bookID, toBookID: newBookID)
-            new.bookID = newBookID
+            guard let old = table.rows[id] as? any RecordRow, let newBookID = actual[old.bookID] else { continue }
+            let new = old.relocated(to: newBookID)
             table.replace(id: id, old: old, new: new)
             executor.update(type, id: id, old: old, new: new)
-            changed = true
         }
-        return changed
+        return !ids.isEmpty
     }
 
     /// 書いたメインの処理の 1 回が終わったところで保存を送るよう、メインのキューへ 1 回だけ予約する(型コメントの「保存」)。
@@ -434,7 +368,7 @@ final class Records {
         saveIsQueued = true
         // 窓口を強く握る(手放された窓口の書き込みも保存する ―― テストは窓口を作っては捨てる)。
         DispatchQueue.main.async { [self] in
-            MainActor.assumeIsolated { sendQueuedSave() }
+            sendQueuedSave()
         }
     }
 
@@ -473,8 +407,34 @@ private final class Table {
         self.isLoaded = isLoaded
     }
 
-    func row<R: StoredRow>(_ id: RecordID, as type: R.Type) -> R? {
-        rows[id] as? R
+    /// `ids` の行を、読み込み・作った順で。
+    func rows<R: StoredRow>(_ ids: [RecordID]?, as type: R.Type) -> [(id: RecordID, row: R)] {
+        guard let ids, !ids.isEmpty else { return [] }
+        return inOrder(ids).compactMap { id in (rows[id] as? R).map { (id, $0) } }
+    }
+
+    func all<R: StoredRow>(as type: R.Type) -> [(id: RecordID, row: R)] {
+        allInOrder().compactMap { id, _ in (rows[id] as? R).map { (id, $0) } }
+    }
+
+    // 並べるのは型を消した側で(総称の口の中で並べると、表の数だけ並べ替えの複製ができる)。
+    private func inOrder(_ ids: [RecordID]) -> [RecordID] {
+        ids.count < 2 ? ids : ids.sorted { (order[$0] ?? 0) < (order[$1] ?? 0) }
+    }
+
+    private func allInOrder() -> [(key: RecordID, value: Int)] {
+        order.sorted { $0.value < $1.value }
+    }
+
+    /// 本ごと・ページごとに 1 行の表で、`row` と同じ鍵の行の id。
+    func id(sameKeyAs row: any StoredRow) -> RecordID? {
+        guard let row = row as? any RecordRow else { return nil }
+        return idsByBook[row.bookID]?.first { id in rows[id].map(row.sharesPage) ?? false }
+    }
+
+    /// その本に、譲らない行(`RecordRow.yieldsToRelocatedRow` が偽)があるか。
+    func holdsLastingRow(at bookID: String) -> Bool {
+        (idsByBook[bookID] ?? []).contains { (rows[$0] as? any RecordRow)?.yieldsToRelocatedRow == false }
     }
 
     /// 欄 `field` の値が `value` の id。索引が無ければ今の行から作る。
@@ -494,11 +454,11 @@ private final class Table {
     /// 同じ id の行が既にあれば先のものを残す(`isNew` が偽)。
     @discardableResult
     func add(row: any StoredRow, id given: RecordID? = nil) -> (id: RecordID, isNew: Bool) {
-        let id = given ?? (row as? any IdentifiedRow).map { RecordID(value: $0.id) } ?? RecordID(value: UUID())
+        let id = given ?? RecordID(value: row.ownID ?? UUID())
         guard rows[id] == nil else { return (id, false) }
         rows[id] = row
-        if let book = Self.bookKey(row) { idsByBook[book, default: []].append(id) }
-        if let parent = Self.parentKey(row) { idsByParent[parent, default: []].append(id) }
+        if let book = row.bookKey { idsByBook[book, default: []].append(id) }
+        if let parent = row.parentKey { idsByParent[parent, default: []].append(id) }
         for index in fieldIndexes.values { index.ids[index.value(row), default: []].append(id) }
         order[id] = nextOrder
         nextOrder += 1
@@ -507,12 +467,12 @@ private final class Table {
 
     func replace(id: RecordID, old: any StoredRow, new: any StoredRow) {
         rows[id] = new
-        let (oldBook, newBook) = (Self.bookKey(old), Self.bookKey(new))
+        let (oldBook, newBook) = (old.bookKey, new.bookKey)
         if oldBook != newBook {
             if let oldBook { Self.drop(id, from: &idsByBook, key: oldBook) }
             if let newBook { idsByBook[newBook, default: []].append(id) }
         }
-        let (oldParent, newParent) = (Self.parentKey(old), Self.parentKey(new))
+        let (oldParent, newParent) = (old.parentKey, new.parentKey)
         if oldParent != newParent {
             if let oldParent { Self.drop(id, from: &idsByParent, key: oldParent) }
             if let newParent { idsByParent[newParent, default: []].append(id) }
@@ -535,8 +495,8 @@ private final class Table {
         var fieldValues: [ObjectIdentifier: (index: FieldIndex, values: Set<AnyHashable>)] = [:]
         for id in ids {
             guard let row = rows.removeValue(forKey: id) else { continue }
-            if let book = Self.bookKey(row) { books.insert(book) }
-            if let parent = Self.parentKey(row) { parents.insert(parent) }
+            if let book = row.bookKey { books.insert(book) }
+            if let parent = row.parentKey { parents.insert(parent) }
             for index in fieldIndexes.values {
                 fieldValues[ObjectIdentifier(index), default: (index, [])].values.insert(index.value(row))
             }
@@ -550,14 +510,6 @@ private final class Table {
             for value in values { Self.drop(gone, from: &index.ids, key: value) }
         }
         return removed
-    }
-
-    private static func bookKey(_ row: any StoredRow) -> String? {
-        (row as? any RecordRow)?.bookID
-    }
-
-    private static func parentKey(_ row: any StoredRow) -> UUID? {
-        (row as? any ChildRow)?.parentID
     }
 
     private static func drop<Key: Hashable>(_ id: RecordID, from index: inout [Key: [RecordID]], key: Key) {

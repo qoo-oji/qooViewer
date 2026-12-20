@@ -81,16 +81,17 @@ struct AutoRenameConfirmationSheet: View {
             .frame(minHeight: 260)
             HStack {
                 if let items {
-                    Text(String(
-                        format: String(localized: "%1$lld items will be renamed · %2$lld left as they are", language: locale),
-                        items.filter { $0.newName != nil }.count, items.filter { $0.newName == nil }.count
+                    Text(locale.text(
+                        "%1$lld items will be renamed · %2$lld left as they are",
+                        items.filter { $0.newName != nil }.count,
+                        items.filter { $0.newName == nil }.count
                     ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
                 let width = pairedButtonWidth([
-                    String(localized: "Not Now", language: locale), String(localized: "Rename", language: locale),
+                    locale.text("Not Now"), locale.text("Rename"),
                 ])
                 Button {
                     dismiss()
@@ -184,7 +185,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
             HStack {
                 Spacer()
                 let width = pairedButtonWidth([
-                    String(localized: "Cancel", language: locale), String(localized: "Update", language: locale),
+                    locale.text("Cancel"), locale.text("Update"),
                 ])
                 Button {
                     dismiss()
@@ -230,15 +231,15 @@ struct AutoRenameMoveSuggestionsSheet: View {
                 .truncationMode(.head)
                 .help(Text(verbatim: suggestion.foundPath ?? ""))
         case .inTrash:
-            reason(String(localized: "In the Trash", language: locale))
+            reason(locale.text("In the Trash"))
         case .outsideFavorites:
-            reason(String(localized: "Not in Favorite Locations", language: locale))
+            reason(locale.text("Not in Favorite Locations"))
         case .networkVolume:
-            reason(String(localized: "On a network volume", language: locale))
+            reason(locale.text("On a network volume"))
         case .noAccess:
-            reason(String(localized: "No access", language: locale))
+            reason(locale.text("No access"))
         case .notFound:
-            reason(String(localized: "Couldn’t be found", language: locale))
+            reason(locale.text("Couldn’t be found"))
         }
     }
 
@@ -297,7 +298,7 @@ struct AutoRenameActivityLogSheet: View {
                     .foregroundStyle(.orange)
             }
             HStack {
-                Text(String(format: String(localized: "%lld entries", language: locale), log.entries.count))
+                Text(locale.text("%lld entries", log.entries.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -329,22 +330,22 @@ struct AutoRenameActivityLogSheet: View {
                 .lineLimit(1)
                 .help(Text(verbatim: newName))
         case .skipped(let result, let reason):
-            Label(String(format: String(localized: "Left as it is: %@", language: locale), reason), systemImage: "minus.circle")
+            Label(locale.text("Left as it is: %@", reason), systemImage: "minus.circle")
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .help(Text(verbatim: "\(result)\n\(reason)"))
         case .failed(let newName, let message):
-            Label(String(format: String(localized: "Couldn’t rename to “%1$@”: %2$@", language: locale), newName, message),
+            Label(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message),
                   systemImage: "xmark.octagon")
                 .foregroundStyle(.red)
                 .lineLimit(1)
                 // 新しい名前も省略されうるので、文の全体を出す(2026-10-12 ―― 以前は理由だけだった)。
-                .help(Text(verbatim: String(format: String(localized: "Couldn’t rename to “%1$@”: %2$@", language: locale), newName, message)))
+                .help(Text(verbatim: locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message)))
         case .restored(let fromName):
-            Label(String(format: String(localized: "Restored from “%@”", language: locale), fromName), systemImage: "arrow.uturn.backward")
+            Label(locale.text("Restored from “%@”", fromName), systemImage: "arrow.uturn.backward")
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .help(Text(verbatim: String(format: String(localized: "Restored from “%@”", language: locale), fromName)))
+                .help(Text(verbatim: locale.text("Restored from “%@”", fromName)))
         }
     }
 }

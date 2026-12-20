@@ -449,7 +449,7 @@ actor FileItems {
         for item in items {
             let failure: String? = await FileSystem.run { access in
                 guard Self.itemExists(at: item, access: access) else {
-                    return String(localized: "The item could not be found.", language: AppLanguage.currentLocale)
+                    return AppLanguage.currentLocale.text("The item could not be found.")
                 }
                 // **ボリュームそのもの・ボリュームがマウントされているフォルダは消さない**(2026-09-23 の 3 回目の監査の高 1)。
                 // `removeItem` はマウントの境界を越えて中へ降りるので、マウントポイントを渡すとボリュームの中身を全部消してから
@@ -503,17 +503,17 @@ actor FileItems {
             guard let trashURL = receipt.trashURL else {
                 outcome.failures.append(FailedItem(
                     url: receipt.originalURL,
-                    reason: String(localized: "The item’s location in the Trash is unknown.", language: AppLanguage.currentLocale)
+                    reason: AppLanguage.currentLocale.text("The item’s location in the Trash is unknown.")
                 ))
                 continue
             }
             let failure: String? = await FileSystem.run { access in
                 // 送ったそのものがまだゴミ箱にあるか(TrashReceipt.identity)。
                 guard FileIdentity.matches(trashURL, receipt.identity, access: access) else {
-                    return String(localized: "The item is no longer in the Trash.", language: AppLanguage.currentLocale)
+                    return AppLanguage.currentLocale.text("The item is no longer in the Trash.")
                 }
                 guard Self.itemExists(at: receipt.originalURL.deletingLastPathComponent(), access: access) else {
-                    return String(localized: "The original folder no longer exists.", language: AppLanguage.currentLocale)
+                    return AppLanguage.currentLocale.text("The original folder no longer exists.")
                 }
                 // ロックしたまま送った項目(trash の unlockingLocked)は、ゴミ箱の中でもロックされていて rename できない。
                 // 外して戻し、戻した先で掛け直す。戻せなければゴミ箱の中で掛け直す。

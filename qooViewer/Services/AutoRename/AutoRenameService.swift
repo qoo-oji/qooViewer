@@ -160,7 +160,7 @@ final class AutoRenameService: ObservableObject {
         preferences.$fileBrowserReadOnly.dropFirst().removeDuplicates()
             .sink { [weak self] _ in
                 // didSet の前に届くので、1 ランループ後に読み直す。
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.readOnlyDidChange() } }
+                DispatchQueue.main.async { self?.readOnlyDidChange() }
             }
             .store(in: &subscriptions)
         folderAccessChanges?
@@ -169,7 +169,7 @@ final class AutoRenameService: ObservableObject {
         // 知らせはメインで届く(窓口が揃える。2026-10-25 のハング・クラッシュの監査 A3-4 ―― NSWorkspace の知らせに頼って
         // assumeIsolated すると、別のスレッドから届いた回に落ちる)。
         FileSystem.volumeChanges()
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.refreshAvailabilitySoon() } }
+            .sink { [weak self] _ in self?.refreshAvailabilitySoon() }
             .store(in: &subscriptions)
         isPausedForReadOnly = preferences.fileBrowserReadOnly
         refreshAvailability(thenScanEverything: true)
@@ -332,7 +332,7 @@ final class AutoRenameService: ObservableObject {
         for entry in log.entries where entryIDs.contains(entry.id) {
             guard case .renamed(let newName) = entry.outcome else { continue }
             guard !preferences.fileBrowserReadOnly else {
-                return String(localized: "Original names can’t be restored while the file browser is in read-only mode.", language: currentLocale)
+                return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
             }
             // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
             let current = URL(filePath: entry.folderPath + "/" + newName)
@@ -350,23 +350,21 @@ final class AutoRenameService: ObservableObject {
             // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
             let matches = await FileSystem.run { access in FileIdentity.matches(current, identity, access: access) }
             guard matches else {
-                firstProblem = firstProblem ?? String(
-                    format: String(localized: "“%@” couldn’t be restored because it was moved, renamed or replaced.", language: currentLocale),
-                    newName
+                firstProblem = firstProblem ?? currentLocale.text(
+                    "“%@” couldn’t be restored because it was moved, renamed or replaced.", newName
                 )
                 continue
             }
             // 待つ間に読み取り専用へ切り替わったら、残りは戻さない(上の確かめと同じ答え)。
             guard !preferences.fileBrowserReadOnly else {
-                return String(localized: "Original names can’t be restored while the file browser is in read-only mode.", language: currentLocale)
+                return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
             }
             if FileItems.overlaps(
                 URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
                 anyOf: inUsePaths().map { PlaceKey.spelling(of: $0) }
             ) {
-                firstProblem = firstProblem ?? String(
-                    format: String(localized: "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again.", language: currentLocale),
-                    newName
+                firstProblem = firstProblem ?? currentLocale.text(
+                    "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again.", newName
                 )
                 continue
             }

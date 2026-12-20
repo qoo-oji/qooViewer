@@ -406,7 +406,7 @@ struct FileCommandsTests {
         try FileManager.default.removeItem(at: file)
         let missing = try #require(await reason())
         #expect(replaced != missing)
-        #expect(missing == String(localized: "The item could not be found.", language: AppLanguage.currentLocale))
+        #expect(missing == AppLanguage.currentLocale.text("The item could not be found."))
     }
 
     @Test("名前の変更とゴミ箱は取り消せる")
@@ -520,7 +520,7 @@ struct FileCommandsTests {
             Issue.record("試し直せる扱いになった")
             return
         }
-        #expect(stack.undoTitle == String(localized: "New Folder (operation name)", language: AppLanguage.currentLocale), "下の操作が一番上に出る")
+        #expect(stack.undoTitle == AppLanguage.currentLocale.text("New Folder (operation name)"), "下の操作が一番上に出る")
         #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent("a.txt").path), "黙って完全に削除しない")
     }
 
@@ -570,10 +570,10 @@ struct FileCommandsTests {
         #expect(command.outcome.receipts.map(\.source) == [a, b])
         // 題は残りの件数で名乗る(実機検証: 「4000 項目の移動を取り消す」のままだった)。
         let locale = AppLanguage.currentLocale
-        #expect(command.displayName == String(format: String(localized: "Move of %lld Items", language: locale), 2))
+        #expect(command.displayName == locale.text("Move of %lld Items", 2))
 
         #expect(try await command.undo() == .complete)
-        #expect(command.displayName == String(format: String(localized: "Move of %lld Items", language: locale), 3), "戻し終えたら、やり直す全部の件数へ戻る")
+        #expect(command.displayName == locale.text("Move of %lld Items", 3), "戻し終えたら、やり直す全部の件数へ戻る")
         #expect(FileManager.default.fileExists(atPath: a.path) && FileManager.default.fileExists(atPath: b.path))
     }
 

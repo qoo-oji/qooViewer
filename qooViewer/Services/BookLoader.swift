@@ -878,13 +878,11 @@ enum BookLoaderError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notFound:
-            return String(localized: "The file or folder could not be found.", language: AppLanguage.currentLocale)
+            return AppLanguage.currentLocale.text("The file or folder could not be found.")
         case .noPages:
-            return String(localized: "No supported images were found.", language: AppLanguage.currentLocale)
+            return AppLanguage.currentLocale.text("No supported images were found.")
         case .epubNotPictureBook:
-            return String(
-                localized: "This EPUB can’t be opened because it isn’t an image-based (fixed-layout) book.", language: AppLanguage.currentLocale
-            )
+            return AppLanguage.currentLocale.text("This EPUB can’t be opened because it isn’t an image-based (fixed-layout) book.")
         }
     }
 }

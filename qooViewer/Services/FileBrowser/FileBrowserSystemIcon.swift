@@ -163,7 +163,7 @@ final class FileBrowserListSystemIcons {
 
     private init() {
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.refused.removeAll() }
+            self?.refused.removeAll()
         }
     }
 

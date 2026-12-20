@@ -79,7 +79,7 @@ final class LaunchCoordinator: ObservableObject {
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.objectWillChange.send() }
+                self?.objectWillChange.send()
             }
     }
 

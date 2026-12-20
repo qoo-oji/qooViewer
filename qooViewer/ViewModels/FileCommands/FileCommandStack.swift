@@ -156,7 +156,7 @@ final class FileCommandStack: ObservableObject {
     /// キャンセルすると `NSUserCancelledError` が返る(qooLibrary 実測)ので、それも含める。
     /// `FileCommandResult.from` が手を付けなかった項目に付ける理由。
     nonisolated static var notProcessedReason: String {
-        String(localized: "Not processed.", language: AppLanguage.currentLocale)
+        AppLanguage.currentLocale.text("Not processed.")
     }
 
     nonisolated static func isCancellation(_ error: any Error) -> Bool {

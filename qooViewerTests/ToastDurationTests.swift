@@ -26,7 +26,7 @@ struct ToastDurationTests {
     func noRecordNoticesFit() {
         for key in ["Books in secret folders leave no history or saved data.", "Books from StackNest leave no history or saved data."] {
             for language in ["en", "ja"] {
-                let message = String(localized: String.LocalizationValue(key), language: Locale(identifier: language))
+                let message = (Locale(identifier: language)).text(String.LocalizationValue(key))
                 #expect(ToastDuration.duration(for: message) < ToastDuration.maximum, "\(language): \(message)")
             }
         }

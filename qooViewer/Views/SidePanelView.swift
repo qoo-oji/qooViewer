@@ -566,7 +566,7 @@ struct SidePanelView: View {
 
             Text(hidesFolder
                 ? "StackNest"
-                : folderState.currentDirectoryName ?? String(localized: "Computer", language: preferences.effectiveLocale))
+                : folderState.currentDirectoryName ?? preferences.effectiveLocale.text("Computer"))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .panelOutlinedContent()

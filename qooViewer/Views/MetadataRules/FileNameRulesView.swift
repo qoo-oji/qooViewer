@@ -54,7 +54,7 @@ struct FileNameRulesView: View {
         }
         // 窓の題は表示言語で引いた文字列で渡す(`LocalizedStringKey` だと OS の言語で引かれ、`Window` の題を上書きした。
         // CLAUDE.md「Localization」。2026-10-11 の規約監査)。文言も `Window` の題と揃える。
-        .navigationTitle(String(localized: "File Name Parsing", language: locale))
+        .navigationTitle(locale.text("File Name Parsing"))
         .confirmationDialog("Reset every rule set to the default?", isPresented: $confirmsReset) {
             Button("Reset to the default", role: .destructive) { editing.reset(.fileNames) }
         } message: {

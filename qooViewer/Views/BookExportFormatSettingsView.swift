@@ -151,8 +151,8 @@ struct BookExportFormatSettingsView: View {
         let locale = preferences.effectiveLocale
         let panel = ChoosingPanel.open(
             .folders,
-            prompt: String(localized: "Choose", language: locale),
-            message: String(localized: "Choose the folder to always export to.", language: locale),
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose the folder to always export to."),
             // 固定の保存先そのものの中からは開かない(LastUsedFolderMemory.folderPanelStartDirectory(current:))。
             startingAt: format.fixedFolder.folderPanelStartDirectory() ?? format.lastUsedFolder.folderPanelStartDirectory()
         )

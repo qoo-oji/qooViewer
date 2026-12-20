@@ -242,8 +242,8 @@ struct ResetDataSettingsView: View {
     private var cleanUpButtonWidth: CGFloat {
         MetadataButtonWidthEstimator.equalWidth(
             for: [
-                String(localized: "Delete Saved Data…", language: locale),
-                String(localized: "Delete History…", language: locale)
+                locale.text("Delete Saved Data…"),
+                locale.text("Delete History…")
             ],
             minWidth: 0,
             chrome: Self.labelIconChrome

@@ -48,7 +48,7 @@ final class TextEditingMenuState: ObservableObject {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 // 編集の終わり・キーの入れ替わりの通知の時点では、ファーストレスポンダがまだ移っていない。
                 DispatchQueue.main.async { [weak self] in
-                    MainActor.assumeIsolated { self?.refresh() }
+                    self?.refresh()
                 }
             })
         }

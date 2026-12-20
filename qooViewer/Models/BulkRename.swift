@@ -272,7 +272,7 @@ nonisolated enum BulkRename {
         formatter.locale = locale
         formatter.calendar = Calendar(identifier: .gregorian)
         // 翻訳者へ: 一括リネームの「名前と日付」で名前に入る日時の書式(Unicode の日付パターン)。`/` と `:` は使わない。
-        formatter.dateFormat = String(localized: "yyyy-MM-dd 'at' h.mm.ss a", language: locale)
+        formatter.dateFormat = locale.text("yyyy-MM-dd 'at' h.mm.ss a")
         return formatter.string(from: date)
     }
 
@@ -311,7 +311,7 @@ nonisolated struct BulkRenameSettings: Codable, Equatable, Sendable {
 
     /// Finder の既定のカスタムフォーマット(末尾に空白。Finder の nib の文言表と同じ)。
     static func defaultCustomFormat(locale: Locale) -> String {
-        String(localized: "File ", language: locale)
+        locale.text("File ")
     }
 
     func mode(locale: Locale) -> BulkRename.Mode {
@@ -339,15 +339,9 @@ extension BulkRename.Problem {
     nonisolated func message(for name: String, locale: Locale = AppLanguage.currentLocale) -> String {
         switch self {
         case let .invalid(failure):
-            return String(
-                format: String(localized: "“%1$@” can’t be renamed: %2$@", language: locale),
-                name, failure.localizedDescription
-            )
+            return locale.text("“%1$@” can’t be renamed: %2$@", name, failure.localizedDescription)
         case .leadingDot:
-            return String(
-                format: String(localized: "“%@” can’t be renamed: names that begin with a dot “.” are reserved for the system.", language: locale),
-                name
-            )
+            return locale.text("“%@” can’t be renamed: names that begin with a dot “.” are reserved for the system.", name)
         }
     }
 }

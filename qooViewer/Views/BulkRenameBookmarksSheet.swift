@@ -27,7 +27,7 @@ enum LastBookmarkTreatment: String, CaseIterable, Identifiable {
         }
     }
 
-    /// String(localized:language:)で使う、実際にリネームする際の固定名。
+    /// Locale.text(_:)で使う、実際にリネームする際の固定名。
     /// .normalの場合は固定名を持たない(連番リネームの対象に含める)。
     var fixedNameKey: String.LocalizationValue? {
         switch self {
@@ -412,9 +412,9 @@ struct BulkRenameBookmarksSheet: View {
     private var renameOptions: BulkBookmarkRenaming.Options {
         BulkBookmarkRenaming.Options(
             assignsFixedCover: assignFixedCover,
-            coverName: String(localized: "Cover Bookmark Name", language: preferences.effectiveLocale),
+            coverName: preferences.effectiveLocale.text("Cover Bookmark Name"),
             lastBookmarkFixedName: lastBookmarkTreatment.fixedNameKey.map {
-                String(localized: $0, language: preferences.effectiveLocale)
+                preferences.effectiveLocale.text($0)
             },
             startNumber: startNumber,
             prefix: prefix,

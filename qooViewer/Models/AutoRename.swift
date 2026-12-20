@@ -70,22 +70,19 @@ nonisolated struct AutoRenameRule: Codable, Identifiable, Equatable, Sendable {
     func displayName(locale: Locale) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
-        guard hasEffect else { return String(localized: "Untitled Rule", language: locale) }
+        guard hasEffect else { return locale.text("Untitled Rule") }
         switch operation {
         case .replaceText:
             switch replaceScope {
             case .name:
-                return String(format: String(localized: "“%1$@” → “%2$@”", language: locale), find, replaceWith)
+                return locale.text("“%1$@” → “%2$@”", find, replaceWith)
             case .fileExtension:
-                return String(
-                    format: String(localized: "“%1$@” → “%2$@”", language: locale),
-                    "." + AutoRename.bareExtension(find), "." + AutoRename.bareExtension(replaceWith)
-                )
+                return locale.text("“%1$@” → “%2$@”", "." + AutoRename.bareExtension(find), "." + AutoRename.bareExtension(replaceWith))
             }
         case .addText:
             switch addPlacement {
-            case .beforeName: return String(format: String(localized: "“%@” + Name", language: locale), addedText)
-            case .afterName: return String(format: String(localized: "Name + “%@”", language: locale), addedText)
+            case .beforeName: return locale.text("“%@” + Name", addedText)
+            case .afterName: return locale.text("Name + “%@”", addedText)
             }
         }
     }

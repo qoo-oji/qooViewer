@@ -122,7 +122,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
             MainActor.assumeIsolated { self?.scheduleScan() }
         }
         volumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleScan() }
+            self?.scheduleScan()
         }
     }
 

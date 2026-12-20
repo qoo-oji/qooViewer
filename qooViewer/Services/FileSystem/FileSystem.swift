@@ -57,19 +57,10 @@ nonisolated enum FileSystem {
         cancellation: Cancellation? = nil, urgency: Urgency = .userIsWaiting, touching reach: Reach = .anyVolume,
         _ body: @escaping @Sendable (borrowing FileAccess) throws -> T
     ) async throws -> T {
-        let scope = Cancellation(parent: cancellation)
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                enqueue(urgency: urgency, reach: reach) {
-                    let access = FileAccess(Grant())
-                    continuation.resume(with: Result { try Cancellation.withScope(scope) { try body(access) } })
-                }
-            }
-        } onCancel: {
-            // 既に取り消された状態で入った場合もここが呼ばれる(Swift の保証)ので、
-            // body が走り出す前に旗が立つ経路も塞がっている。
-            scope.request()
+        let result = await perform(cancellation: cancellation, urgency: urgency, touching: reach) { access in
+            Result { try body(access) }
         }
+        return try (result as! Result<T, any Error>).get()
     }
 
     /// 失敗しない処理向け。
@@ -80,15 +71,25 @@ nonisolated enum FileSystem {
         cancellation: Cancellation? = nil, urgency: Urgency = .userIsWaiting, touching reach: Reach = .anyVolume,
         _ body: @escaping @Sendable (borrowing FileAccess) -> T
     ) async -> T {
+        await perform(cancellation: cancellation, urgency: urgency, touching: reach) { body($0) } as! T
+    }
+
+    /// `run` の本体。結果の型を消して受け渡す ―― `run` の中に書くと、待ちと取り消しの同じ機械語が結果の型の数だけできた
+    /// (`withDeadline` と合わせて 90KB。2026-12-20 の実測)。
+    private static func perform(
+        cancellation: Cancellation?, urgency: Urgency, touching reach: Reach,
+        _ body: @escaping @Sendable (borrowing FileAccess) -> any Sendable
+    ) async -> any Sendable {
         let scope = Cancellation(parent: cancellation)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 enqueue(urgency: urgency, reach: reach) {
-                    let access = FileAccess(Grant())
-                    continuation.resume(returning: Cancellation.withScope(scope) { body(access) })
+                    continuation.resume(returning: Cancellation.withScope(scope) { body(FileAccess(Grant())) })
                 }
             }
         } onCancel: {
+            // 既に取り消された状態で入った場合もここが呼ばれる(Swift の保証)ので、
+            // body が走り出す前に旗が立つ経路も塞がっている。
             scope.request()
         }
     }
@@ -169,7 +170,14 @@ nonisolated enum FileSystem {
         _ limit: Duration,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        let box = SingleResume<T>()
+        try await race(limit, operation) as! T
+    }
+
+    /// `withDeadline` の本体(結果の型を消す理由は `perform` と同じ)。
+    private static func race(
+        _ limit: Duration, _ operation: @escaping @Sendable () async throws -> any Sendable
+    ) async throws -> any Sendable {
+        let box = SingleResume()
         let relay = TaskCancellationRelay()
         let timer = DispatchSource.makeTimerSource(queue: timerQueue)
         return try await withTaskCancellationHandler {
@@ -226,11 +234,11 @@ nonisolated enum FileSystem {
     private static let timerQueue = DispatchQueue(label: "jp.qooViewer.fileIO.deadline", qos: .userInitiated)
 
     /// 1 度だけ再開できる継続。二重再開は CheckedContinuation がクラッシュとして検出するので鍵で絞る。
-    private final class SingleResume<T: Sendable>: @unchecked Sendable {
+    private final class SingleResume: @unchecked Sendable {
         private let lock = NSLock()
-        private var continuation: CheckedContinuation<T, Error>?
+        private var continuation: CheckedContinuation<any Sendable, any Error>?
 
-        func arm(_ continuation: CheckedContinuation<T, Error>) {
+        func arm(_ continuation: CheckedContinuation<any Sendable, any Error>) {
             lock.lock()
             defer { lock.unlock() }
             self.continuation = continuation
@@ -238,7 +246,7 @@ nonisolated enum FileSystem {
 
         /// - Returns: この呼び出しが実際に応答したか(先着だったか)。
         @discardableResult
-        func resume(_ result: Result<T, Error>) -> Bool {
+        func resume(_ result: Result<any Sendable, any Error>) -> Bool {
             lock.lock()
             let pending = continuation
             continuation = nil

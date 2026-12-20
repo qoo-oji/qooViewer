@@ -206,11 +206,11 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.revision &+= 1 }
+                self?.revision &+= 1
             }
         // 断られたリンクの記憶はボリュームの着脱で捨てる(`refusedAliasKeys`)。
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.forgetRefusedAliasTargets() }
+            self?.forgetRefusedAliasTargets()
         }
         if layoutStore != nil {
             layoutObserver = NotificationCenter.default.addObserver(
@@ -256,7 +256,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         preferencesSubscription = preferences.$fileBrowserVideoThumbnailsEnabled
             .removeDuplicates()
             .sink { [weak self] isEnabled in
-                MainActor.assumeIsolated { self?.includesVideo = isEnabled }
+                self?.includesVideo = isEnabled
             }
     }
 

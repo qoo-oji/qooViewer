@@ -102,7 +102,7 @@ struct SmartLibraryListView: NSViewRepresentable {
 
         for column in Column.allCases {
             let tableColumn = NSTableColumn(identifier: column.identifier)
-            tableColumn.title = String(localized: String.LocalizationValue(column.titleKey), language: locale)
+            tableColumn.title = locale.text(String.LocalizationValue(column.titleKey))
             tableColumn.width = column.defaultWidth
             tableColumn.minWidth = column.minWidth
             tableColumn.isHidden = column.isHiddenByDefault
@@ -312,7 +312,7 @@ struct SmartLibraryListView: NSViewRepresentable {
                 locale = parent.locale
                 for column in Column.allCases {
                     outline.tableColumn(withIdentifier: column.identifier)?.title =
-                        String(localized: String.LocalizationValue(column.titleKey), language: parent.locale)
+                        parent.locale.text(String.LocalizationValue(column.titleKey))
                 }
                 needsReload = true
             }
@@ -488,7 +488,7 @@ struct SmartLibraryListView: NSViewRepresentable {
                     let series = Set(books.compactMap { SmartGrouping.series.key(of: $0) })
                     if series.count == 1 { return series.first ?? "" }
                     if series.count > 1 {
-                        return String(format: String(localized: "%lld series", language: locale ?? .current), series.count)
+                        return (locale ?? .current).text("%lld series", series.count)
                     }
                     return ""
                 default: return ""
@@ -508,9 +508,9 @@ struct SmartLibraryListView: NSViewRepresentable {
             case .genre: return metadata.genre
             case .source: return metadata.source
             case .event: return metadata.event
-            case .kind: return String(localized: String.LocalizationValue(book.kind.titleKey), language: locale)
+            case .kind: return locale.text(String.LocalizationValue(book.kind.titleKey))
             case .progress: return book.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
-            case .readState: return String(localized: String.LocalizationValue(book.readState.titleKey), language: locale)
+            case .readState: return locale.text(String.LocalizationValue(book.readState.titleKey))
             case .dateAdded: return book.dateAdded.map(listDate) ?? ""
             case .lastRead: return book.lastRead.map(listDate) ?? ""
             case .dateModified: return book.modificationDate.map(listDate) ?? ""

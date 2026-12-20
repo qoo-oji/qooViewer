@@ -12,8 +12,8 @@ struct StackNestStringsTests {
 
     @Test("StackNest の本は書き出せない、の文言に日本語の訳がある")
     func exportRefusalIsTranslated() {
-        let key = String(localized: "A StackNest book can’t be exported.", language: english)
+        let key = english.text("A StackNest book can’t be exported.")
         #expect(key == "A StackNest book can’t be exported.")
-        #expect(String(localized: "A StackNest book can’t be exported.", language: japanese) == "StackNest の本は書き出せません。")
+        #expect(japanese.text("A StackNest book can’t be exported.") == "StackNest の本は書き出せません。")
     }
 }

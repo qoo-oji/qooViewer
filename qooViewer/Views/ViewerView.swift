@@ -3733,10 +3733,7 @@ struct ViewerView: View {
         // 呼び出し直後の時点でviewModel.bookmarksは既に新しいブックマークを含んでいる。
         if let added = viewModel.bookmarks.first(where: { $0.pageIndex == index }) {
             showToast(
-                String(
-                    format: String(localized: "Added “%@” to Bookmarks", language: preferences.effectiveLocale),
-                    added.name
-                )
+                preferences.effectiveLocale.text("Added “%@” to Bookmarks", added.name)
             )
         }
     }
@@ -3773,15 +3770,9 @@ struct ViewerView: View {
     /// 常に「起点ページ→相方ページ」の順で名前が並ぶ)
     private func bookmarkRemovalToastMessage(for names: [String]) -> String {
         if names.count >= 2 {
-            return String(
-                format: String(localized: "Removed “%@” and “%@” from Bookmarks", language: preferences.effectiveLocale),
-                names[0], names[1]
-            )
+            return preferences.effectiveLocale.text("Removed “%@” and “%@” from Bookmarks", names[0], names[1])
         }
-        return String(
-            format: String(localized: "Removed “%@” from Bookmarks", language: preferences.effectiveLocale),
-            names.first ?? ""
-        )
+        return preferences.effectiveLocale.text("Removed “%@” from Bookmarks", names.first ?? "")
     }
 
     /// ページ一覧の矢印キー。グリッドの並び(左上から右へ)どおりに動かし、そのページを表示する(`GridKeyboardNavigation`)。
@@ -3816,17 +3807,17 @@ struct ViewerView: View {
 
     static func nothingIsRecordedNotice(isPrivateWindow: Bool, book: MangaBook, locale: Locale) -> String {
         if isPrivateWindow {
-            return String(localized: "Nothing is saved in a private window.", language: locale)
+            return locale.text("Nothing is saved in a private window.")
         }
         // 開いた後でシークレットフォルダへ入った本も(書く瞬間の判定 ―― 要求 Q38)。
         if book.isInSecretFolder || Recording.of(bookID: book.id, leavesNoRecord: false) == .discarded {
-            return String(localized: "Nothing is saved for books in secret folders.", language: locale)
+            return locale.text("Nothing is saved for books in secret folders.")
         }
         // StackNest の本(MangaBook.leavesNoRecord。2026-10-18、利用者の決定)。
         if book.isStackNestReference {
-            return String(localized: "Nothing is saved for books from StackNest.", language: locale)
+            return locale.text("Nothing is saved for books from StackNest.")
         }
-        return String(localized: "Nothing is saved for this book.", language: locale)
+        return locale.text("Nothing is saved for this book.")
     }
 
     private func showToast(_ message: String) {
@@ -3885,7 +3876,7 @@ struct ViewerView: View {
                 // 渡された値の Locale で引く(preferences.effectiveLocale はまだ前の値)。
                 displayLanguageChanges: preferences.$displayLanguage.dropFirst().removeDuplicates().eraseToAnyPublisher(),
                 onDisplayLanguageChange: { [weak window] language in
-                    window?.title = String(localized: "Actual Size", language: language.locale)
+                    window?.title = language.locale.text("Actual Size")
                 }
             )
         )
@@ -3894,9 +3885,9 @@ struct ViewerView: View {
         // 静的解析からは「LocalizedStringKeyとして使われていない」ため参照を検出できず、
         // 「References to this key could not be found in source code.」という警告が出続けて
         // いた(実際には日本語表示時にも常に英語のまま表示されてしまう不具合でもあった)。
-        // String(localized:language:)を明示的に使うことで、カタログから正しく参照が見つかる
+        // Locale.text(_:)を明示的に使うことで、カタログから正しく参照が見つかる
         // ようになり、表示言語設定(preferences.effectiveLocale)にも従うようになる。
-        window.title = String(localized: "Actual Size", language: preferences.effectiveLocale)
+        window.title = preferences.effectiveLocale.text("Actual Size")
         // 本のウインドウのライト/ダークを継ぐ(シークレットウインドウが自分の外観を使っているとき。WindowAppearance参照)。
         window.appearance = hostWindowAppearance
         window.center()

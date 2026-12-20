@@ -129,7 +129,7 @@ final class RecentFilesStore: ObservableObject {
             }
         }
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleRefresh() }
+            self?.scheduleRefresh()
         }
         // 本が移った(窓口が行を付け替えた後の知らせ)。一覧のパスを今の行から作り直す。
         relocationObserver = NotificationCenter.default.addObserver(

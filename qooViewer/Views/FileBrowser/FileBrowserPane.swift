@@ -100,7 +100,7 @@ struct FileBrowserPane: View {
                 Divider()
                 FileBrowserPathBar(
                     folder: state.currentFolder,
-                    computerTitle: String(localized: "Computer", language: locale),
+                    computerTitle: locale.text("Computer"),
                     actions: actions,
                     onNavigate: { [weak state] folder in state?.navigate(to: folder) }
                 )

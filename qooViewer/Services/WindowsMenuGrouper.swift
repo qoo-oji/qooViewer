@@ -90,11 +90,9 @@ final class WindowsMenuGrouper {
         guard !isScheduled else { return }
         isScheduled = true
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isScheduled = false
-                self.regroupIfNeeded()
-            }
+            guard let self else { return }
+            self.isScheduled = false
+            self.regroupIfNeeded()
         }
     }
 

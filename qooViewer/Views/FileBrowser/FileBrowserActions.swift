@@ -470,7 +470,7 @@ final class FileBrowserActions {
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
         Task {
             guard await folderAccess.requestAccess(
-                toFolder: folder, message: String(localized: "Grant access to this folder.", language: locale),
+                toFolder: folder, message: locale.text("Grant access to this folder."),
                 locale: locale
             ) else { return }
             state.reload()
@@ -484,8 +484,8 @@ final class FileBrowserActions {
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
         let panel = ChoosingPanel.open(
             .folders,
-            prompt: String(localized: "Add", language: locale),
-            message: String(localized: "Choose a folder to add to Favorite Locations.", language: locale),
+            prompt: locale.text("Add"),
+            message: locale.text("Choose a folder to add to Favorite Locations."),
             startingAt: favoriteLocationPanelStartDirectory()
         )
         // 操作されたウインドウのシート(2026-09-27。WindowSheet)。その間にファイルブラウザ機能が切られていたら足さない。
@@ -1027,24 +1027,22 @@ enum FileBrowserMenuCommand {
     func title(in context: FileBrowserMenuContext, locale: Locale, actions: FileBrowserActions? = nil) -> String {
         // 一覧にそのまま載っているフォルダなら「外す」(項目の数は変わらない)。
         if self == .secretFolder, actions?.isListedSecretFolder(context.entries) == true {
-            return String(localized: "Remove from Secret Folders", language: locale)
+            return locale.text("Remove from Secret Folders")
         }
         if self == .eject, let entry = FileBrowserActions.ejectTarget(context.entries) {
-            return String(format: String(localized: "Eject “%@”", language: locale), entry.displayName)
+            return locale.text("Eject “%@”", entry.displayName)
         }
         if self == .rename, context.entries.count > 1 {
-            return String(format: String(localized: "Rename %lld Items…", language: locale), context.entries.count)
+            return locale.text("Rename %lld Items…", context.entries.count)
         }
         // 「〈名前〉に展開」は作るフォルダの名前を出す(Finder の「アーカイブユーティリティ」は名前を見せずに作るので、何ができるか分からない)。
         if self == .extractToFolder {
             if context.entries.count == 1, let entry = context.entries.first {
-                return String(
-                    format: String(localized: "Extract to “%@”", language: locale), ArchiveExtractor.folderName(for: entry.url)
-                )
+                return locale.text("Extract to “%@”", ArchiveExtractor.folderName(for: entry.url))
             }
-            return String(localized: "Extract Each to Its Own Folder", language: locale)
+            return locale.text("Extract Each to Its Own Folder")
         }
-        return String(localized: title, language: locale)
+        return locale.text(title)
     }
 
     /// サブメニューの中身(サブメニューを持たない項目は nil)。
@@ -1228,20 +1226,20 @@ final class FileBrowserMenuBuilder: NSObject {
         menu.addItem(.separator())
         let view = NSMenu()
         for mode in FileBrowserViewMode.allCases {
-            let item = NSMenuItem(title: String(localized: mode.menuTitle, language: locale),
+            let item = NSMenuItem(title: locale.text(mode.menuTitle),
                                   action: #selector(chooseViewMode(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = mode.rawValue
             item.state = state.viewMode == mode ? .on : .off
             view.addItem(item)
         }
-        let viewItem = NSMenuItem(title: String(localized: "View", language: locale), action: nil, keyEquivalent: "")
+        let viewItem = NSMenuItem(title: locale.text("View"), action: nil, keyEquivalent: "")
         viewItem.submenu = view
         menu.addItem(viewItem)
 
         let sort = NSMenu()
         for key in FolderBrowserSortKey.allCases {
-            let item = NSMenuItem(title: String(localized: key.titleValue, language: locale),
+            let item = NSMenuItem(title: locale.text(key.titleValue),
                                   action: #selector(chooseSortKey(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = key.rawValue
@@ -1250,14 +1248,14 @@ final class FileBrowserMenuBuilder: NSObject {
         }
         sort.addItem(.separator())
         for direction in FolderBrowserSortDirection.allCases {
-            let item = NSMenuItem(title: String(localized: direction.titleValue, language: locale),
+            let item = NSMenuItem(title: locale.text(direction.titleValue),
                                   action: #selector(chooseSortDirection(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = direction.rawValue
             item.state = state.sortDirection == direction ? .on : .off
             sort.addItem(item)
         }
-        let sortItem = NSMenuItem(title: String(localized: "Sort By", language: locale), action: nil, keyEquivalent: "")
+        let sortItem = NSMenuItem(title: locale.text("Sort By"), action: nil, keyEquivalent: "")
         sortItem.submenu = sort
         menu.addItem(sortItem)
     }

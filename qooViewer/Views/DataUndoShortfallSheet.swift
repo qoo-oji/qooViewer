@@ -19,13 +19,13 @@ struct DataUndoShortfallSheet: View {
     private func reasonText(_ reason: DataUndoShortfall.Reason) -> String {
         switch reason {
         case .collectionGone:
-            String(localized: "The collection no longer exists", language: locale)
+            locale.text("The collection no longer exists")
         case .collectionSynced:
             report.isRedo
-                ? String(localized: "The collection is synced with a folder, so it can’t be removed by hand", language: locale)
-                : String(localized: "The collection is synced with a folder, so it can’t be added by hand", language: locale)
+                ? locale.text("The collection is synced with a folder, so it can’t be removed by hand")
+                : locale.text("The collection is synced with a folder, so it can’t be added by hand")
         case .groupGone:
-            String(localized: "The collection group no longer exists", language: locale)
+            locale.text("The collection group no longer exists")
         }
     }
 
@@ -54,7 +54,7 @@ struct DataUndoShortfallSheet: View {
                 Button {
                     dismiss()
                 } label: {
-                    Text(String(localized: "OK", language: locale)).frame(minWidth: 60)
+                    Text(locale.text("OK")).frame(minWidth: 60)
                 }
                 .keyboardShortcut(.defaultAction)
             }

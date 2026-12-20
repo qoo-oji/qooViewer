@@ -39,7 +39,7 @@ same `NSFileNoSuchFileError` as a deleted file, so never read "missing" from a f
 in-app display language setting (`AppPreferences.displayLanguage`) is independent of the OS locale. SwiftUI
 `Text` follows it via `.environment(\.locale, ...)`, applied to the *content view* of every window (a
 scene-level `.environment` does not reach the window content). Strings built in code must use
-`String(localized:language:)` (Models/AppLanguage.swift) with `preferences.effectiveLocale`,
+`Locale.text(_:)` (Models/AppLanguage.swift) with `preferences.effectiveLocale`,
 `@Environment(\.locale)`, or `AppLanguage.currentLocale` (for nonisolated services / pre-preferences code)
 — Foundation's `String(localized:locale:)` only affects formatting and always picks the OS-language
 translation. **Exception: menu-bar strings built in code use `AppLanguage.menuBarLocale`** (the launch language, like every

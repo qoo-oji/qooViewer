@@ -180,45 +180,43 @@ nonisolated extension ItemSortOption {
         _ items: [T], keys: (T) -> ItemSortKeys,
         bookTitle: ((T) -> String)? = nil, fileDates: ((T) -> BookFileDates?)? = nil
     ) -> [T] {
+        let wantsTitles = field == .title, wantsDates = field == .dateCreated || field == .dateModified
+        return order(
+            keys: items.map(keys), titles: wantsTitles ? bookTitle.map { items.map($0) } : nil,
+            dates: wantsDates ? fileDates.map { items.map($0) } : nil
+        ).map { items[$0] }
+    }
+
+    /// 並べた順の番号。項目の型を受け取らない(受け取ると、並べる項目の型と基準の組の数だけ並べ替えの複製ができる ――
+    /// 2026-12-20 の実測で 28KB)。
+    private func order(keys: [ItemSortKeys], titles: [String]?, dates: [BookFileDates?]?) -> [Int] {
         let ascending = isAscending
         let wanted: ComparisonResult = ascending ? .orderedAscending : .orderedDescending
-        func byName(_ l: ItemSortKeys, _ r: ItemSortKeys, _ order: ComparisonResult) -> Bool? {
-            let compared = l.name.localizedStandardCompare(r.name)
-            return compared == .orderedSame ? nil : compared == order
+        func byName(_ l: Int, _ r: Int, _ order: ComparisonResult) -> Bool {
+            let compared = keys[l].name.localizedStandardCompare(keys[r].name)
+            return compared == .orderedSame ? keys[l].id < keys[r].id : compared == order
         }
-        func lastResort(_ l: ItemSortKeys, _ r: ItemSortKeys) -> Bool { l.id < r.id }
-        func byDate(_ l: Date?, _ r: Date?, _ lk: ItemSortKeys, _ rk: ItemSortKeys) -> Bool {
-            switch (l, r) {
-            case let (left?, right?) where left != right: return ascending ? left < right : left > right
-            case (.some, nil): return true
-            case (nil, .some): return false
-            default: return byName(lk, rk, .orderedAscending) ?? lastResort(lk, rk)
-            }
-        }
+        let values: [Date?]
         switch field {
-        case .title where bookTitle != nil:
-            let keyed = items.map { (item: $0, keys: keys($0), title: bookTitle!($0)) }
-            return keyed.sorted { l, r in
-                let compared = l.title.localizedStandardCompare(r.title)
-                guard compared == .orderedSame else { return compared == wanted }
-                return byName(l.keys, r.keys, wanted) ?? lastResort(l.keys, r.keys)
-            }.map(\.item)
-        case .dateCreated where fileDates != nil, .dateModified where fileDates != nil:
-            let created = field == .dateCreated
-            let keyed = items.map { item in
-                let dates = fileDates!(item)
-                return (item: item, keys: keys(item), date: created ? dates?.created : dates?.modified)
+        case .title where titles != nil:
+            let titles = titles!
+            return keys.indices.sorted { l, r in
+                let compared = titles[l].localizedStandardCompare(titles[r])
+                return compared == .orderedSame ? byName(l, r, wanted) : compared == wanted
             }
-            return keyed.sorted { l, r in byDate(l.date, r.date, l.keys, r.keys) }.map(\.item)
-        case .name, .title, .dateCreated, .dateModified:
-            let keyed = items.map { (item: $0, keys: keys($0)) }
-            return keyed.sorted { l, r in byName(l.keys, r.keys, wanted) ?? lastResort(l.keys, r.keys) }.map(\.item)
-        case .dateAdded, .dateUpdated:
-            let added = field == .dateAdded
-            let keyed = items.map { (item: $0, keys: keys($0)) }
-            return keyed.sorted { l, r in
-                added ? byDate(l.keys.added, r.keys.added, l.keys, r.keys) : byDate(l.keys.updated, r.keys.updated, l.keys, r.keys)
-            }.map(\.item)
+        case .dateCreated where dates != nil: values = dates!.map { $0?.created }
+        case .dateModified where dates != nil: values = dates!.map { $0?.modified }
+        case .dateAdded: values = keys.map(\.added)
+        case .dateUpdated: values = keys.map(\.updated)
+        case .name, .title, .dateCreated, .dateModified: return keys.indices.sorted { byName($0, $1, wanted) }
+        }
+        return keys.indices.sorted { l, r in
+            switch (values[l], values[r]) {
+            case let (left?, right?) where left != right: ascending ? left < right : left > right
+            case (.some, nil): true
+            case (nil, .some): false
+            default: byName(l, r, .orderedAscending)
+            }
         }
     }
 }

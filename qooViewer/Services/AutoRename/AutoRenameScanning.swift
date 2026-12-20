@@ -298,19 +298,16 @@ extension AutoRename.SkipReason {
     nonisolated func message(locale: Locale) -> String {
         switch self {
         case .wouldKeepChanging:
-            return String(localized: "Applying the rules again would change the name again, so it was left as it is.", language: locale)
+            return locale.text("Applying the rules again would change the name again, so it was left as it is.")
         case .invalidName(_, let problem):
             switch problem {
             case .leadingDot:
-                return String(localized: "The new name would begin with a dot “.”.", language: locale)
+                return locale.text("The new name would begin with a dot “.”.")
             case .invalid(let failure):
                 return failure.localizedDescription
             }
         case .avoidedNameWouldKeepChanging:
-            return String(
-                localized: "An item with the new name already exists, and the rules would change the numbered name again.",
-                language: locale
-            )
+            return locale.text("An item with the new name already exists, and the rules would change the numbered name again.")
         }
     }
 

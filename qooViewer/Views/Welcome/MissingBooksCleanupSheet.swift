@@ -62,7 +62,7 @@ struct MissingBooksCleanupSheet: View {
     var body: some View {
         // 幅はボタンではなくラベルに与える(CollectionNameSheetの同じコメント参照)。
         let labelWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Cancel", language: locale), String(localized: "Remove", language: locale)],
+            for: [locale.text("Cancel"), locale.text("Remove")],
             minWidth: 60,
             chrome: 0
         )
@@ -187,8 +187,8 @@ struct CollectionBookListRow: View {
     /// 見つからない本・同期の確認の一覧の 1 冊(同期の一覧だけ理由が付く)。
     init(book: CollectionStore.MissingBookSweep.Book, locale: Locale) {
         let reason = switch book.reason {
-        case .outsideFolder?: String(localized: "Not in the synced folder", language: locale)
-        case .missing?: String(localized: "Can’t be found", language: locale)
+        case .outsideFolder?: locale.text("Not in the synced folder")
+        case .missing?: locale.text("Can’t be found")
         case nil: ""
         }
         self.init(title: book.title, path: book.path, details: [book.collectionName, reason])

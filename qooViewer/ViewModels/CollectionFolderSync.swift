@@ -34,20 +34,14 @@ extension CollectionStore {
 
     /// 同期しているコレクションへ手で本を足そうとしたときの知らせ(`CollectionRow.isSynced`)。
     nonisolated static func syncedAddRefusal(collectionName: String, locale: Locale) -> String {
-        String(
-            format: String(
-                localized: "“%@” is synced with a folder, so books can’t be added to it by hand. Put them in that folder instead.",
-                language: locale),
-            collectionName)
+        locale.text("“%@” is synced with a folder, so books can’t be added to it by hand. Put them in that folder instead.", collectionName)
     }
 
     /// 同期しているコレクションから手で本を外そうとしたときの知らせ。
     nonisolated static func syncedRemoveRefusal(collectionName: String, locale: Locale) -> String {
-        String(
-            format: String(
-                localized: "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of that folder instead.",
-                language: locale),
-            collectionName)
+        locale.text(
+            "“%@” is synced with a folder, so books can’t be removed from it by hand. Move them out of that folder instead.", collectionName
+        )
     }
 
     /// 本のパスが同期フォルダの直下か(文字列だけで見る。ファイルには触らない)。同期フォルダは実体のパス(`AutoFolder`)で持つので、

@@ -217,8 +217,8 @@ struct LibraryExportWindow: View {
         let locale = preferences.effectiveLocale
         let panel = ChoosingPanel.save(
             [.json],
-            name: String(localized: "qooViewer Library.json", language: locale),
-            message: String(localized: "Choose where to save the exported JSON file.", language: locale),
+            name: locale.text("qooViewer Library.json"),
+            message: locale.text("Choose where to save the exported JSON file."),
             startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
         )
         WindowSheet.beginChoosing(panel) { urls in
@@ -248,14 +248,11 @@ struct LibraryExportWindow: View {
                 do {
                     try await LibraryImportExportService.write(file, to: url, placingWith: .shared)
                     didSucceed = true
-                    resultMessage = String(localized: "Export complete.", language: locale)
+                    resultMessage = locale.text("Export complete.")
                     skippedFilePaths = result.allSkippedFilePaths
                 } catch {
                     didSucceed = false
-                    resultMessage = String(
-                        format: String(localized: "Export failed: %@", language: locale),
-                        error.localizedDescription
-                    )
+                    resultMessage = locale.text("Export failed: %@", error.localizedDescription)
                 }
                 isExporting = false
             }

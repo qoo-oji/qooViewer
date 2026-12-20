@@ -23,11 +23,9 @@ nonisolated enum ImageExporter {
         var errorDescription: String? {
             switch self {
             case .combineFailed:
-                return String(localized: "Couldn't create the combined image.", language: AppLanguage.currentLocale)
+                return AppLanguage.currentLocale.text("Couldn't create the combined image.")
             case .writeFailed(let underlying):
-                return String(
-                    format: String(localized: "Couldn't save the image: %@", language: AppLanguage.currentLocale), underlying.localizedDescription
-                )
+                return AppLanguage.currentLocale.text("Couldn't save the image: %@", underlying.localizedDescription)
             }
         }
     }

@@ -180,18 +180,14 @@ final class CoverOverrideController: ObservableObject {
         // 無ければ全部。
         layoutChangeSubscription = NotificationCenter.default.publisher(for: .layoutDataDidChange)
             .sink { [weak self] notification in
-                MainActor.assumeIsolated {
-                    guard let change = SavedDataChange(notification) else { return }
-                    self?.invalidateCoverNames(forBookIDs: change.bookIDs)
-                }
+                guard let change = SavedDataChange(notification) else { return }
+                self?.invalidateCoverNames(forBookIDs: change.bookIDs)
             }
         relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
             .sink { [weak self] notification in
-                MainActor.assumeIsolated {
-                    guard let self, let notice = BookRelocationNotice(notification) else { return }
-                    self.inFlightWriteTargets = self.inFlightWriteTargets.mapValues { notice.current($0) }
-                    self.pendingCropAnchors = notice.rekeyed(self.pendingCropAnchors)
-                }
+                guard let self, let notice = BookRelocationNotice(notification) else { return }
+                self.inFlightWriteTargets = self.inFlightWriteTargets.mapValues { notice.current($0) }
+                self.pendingCropAnchors = notice.rekeyed(self.pendingCropAnchors)
             }
     }
 
@@ -206,7 +202,7 @@ final class CoverOverrideController: ObservableObject {
 
     /// カバー列の表示文字列。まだ解決できていない間は読み込み中であることが分かる文字列を返す。
     func coverDisplayName(forBookID bookID: String) -> String {
-        resolvedCoverNames[bookID] ?? String(localized: "Loading…", language: preferences.effectiveLocale)
+        resolvedCoverNames[bookID] ?? preferences.effectiveLocale.text("Loading…")
     }
 
     /// この本のカバー表示名を最新化する。呼び出し元(カバー列のセル)の.taskから、行の表示中に
@@ -234,7 +230,7 @@ final class CoverOverrideController: ObservableObject {
             // しれない(それがそもそも分離した理由。BookLayoutSettingsの型コメント参照)。
             if settings.shelfCoverImageFileName != nil {
                 storeCoverName(
-                    String(localized: "Selected Image", language: preferences.effectiveLocale),
+                    preferences.effectiveLocale.text("Selected Image"),
                     forBookID: bookID, generation: generation
                 )
                 return
@@ -511,8 +507,8 @@ final class CoverOverrideController: ObservableObject {
     func chooseCoverFile(forBookID bookID: String, locale: Locale, onChosen: (() -> Void)? = nil) {
         let panel = ChoosingPanel.open(
             .files([.image]),
-            prompt: String(localized: "Choose", language: locale),
-            message: String(localized: "Choose an image to use as the cover.", language: locale)
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose an image to use as the cover.")
         )
         WindowSheet.beginChoosing(panel) { [weak self] urls in
             guard let self, let url = urls?.first else { return }
@@ -555,9 +551,7 @@ final class CoverOverrideController: ObservableObject {
                 try await layoutStore.setShelfCoverImage(
                     forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
                 )
-                resolvedCoverNames[target] = String(
-                    localized: "Selected Image", language: preferences.effectiveLocale
-                )
+                resolvedCoverNames[target] = preferences.effectiveLocale.text("Selected Image")
             }
         } catch {
             reportCoverFileFailure(fileURL, error: error)
@@ -573,12 +567,10 @@ final class CoverOverrideController: ObservableObject {
         let locale = preferences.effectiveLocale
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(
-            format: String(localized: "“%@” couldn’t be used as the cover.", language: locale), fileURL.lastPathComponent
-        )
+        alert.messageText = locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent)
         alert.informativeText = error.localizedDescription
         // ボタンを足さないと AppKit が OS の言語の「OK」を付ける(表示言語の設定に従わない)。
-        alert.addButton(withTitle: String(localized: "OK", language: locale))
+        alert.addButton(withTitle: locale.text("OK"))
         WindowSheet.begin(alert) { _ in }
     }
 

@@ -479,7 +479,7 @@ final class BookmarkStore: ObservableObject {
 
     /// 名前を変えようとしたブックマークがもう無かったときの知らせ(`rename(bookmarkID:to:)` が false)。
     static func renamedBookmarkGoneMessage(locale: Locale) -> String {
-        String(localized: "The bookmark was deleted before the new name was saved.", language: locale)
+        locale.text("The bookmark was deleted before the new name was saved.")
     }
 
     /// 値で受けても、書くのは id から引き直した今の行(rename(bookmarkID:to:) と同じ)。

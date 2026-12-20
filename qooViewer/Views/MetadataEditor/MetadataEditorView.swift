@@ -383,13 +383,11 @@ final class MetadataEditorModel {
         })
         // 窓を開いた後のファイルの変化(MD-3): アプリの中の変化は関わる本だけ、ボリュームの着脱は全冊を確かめ直す。
         fileSystemChangeSubscription = fileSystemChanges.changes.sink { [weak self] change in
-            MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
+            self?.handleFileSystemChange(change)
         }
         volumeObservation = FileSystem.volumeChanges().sink { [weak self, weak workspace] _ in
-            MainActor.assumeIsolated {
-                guard let self, let workspace, workspace === self.workspace else { return }
-                self.checkExistence(of: workspace)
-            }
+            guard let self, let workspace, workspace === self.workspace else { return }
+            self.checkExistence(of: workspace)
         }
         let observer = NotificationCenter.default.addObserver(
             forName: .bookMetadataDidChange, object: metadataStore, queue: .main
@@ -1211,7 +1209,7 @@ struct MetadataEditorSheetView: View {
 
     var body: some View {
         let buttonWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Cancel", language: locale), String(localized: "Apply", language: locale)],
+            for: [locale.text("Cancel"), locale.text("Apply")],
             minWidth: 60, chrome: 0
         )
         VStack(alignment: .leading, spacing: 14) {

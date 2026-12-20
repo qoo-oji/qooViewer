@@ -163,9 +163,7 @@ final class MenuBarMenuGate {
         isFlushScheduled = true
         // 型のコメント「なぜ閉じた直後ではなく1回ランループを跨ぐのか」参照。
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                self?.flush()
-            }
+            self?.flush()
         }
     }
 

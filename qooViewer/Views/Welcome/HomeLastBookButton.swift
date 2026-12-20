@@ -79,15 +79,14 @@ struct HomeLastBookButton: View {
 
     /// ツールチップ。戻る先が分かるよう題名を添える(無ければボタンの名前だけ)。戻れないときは、その理由を言う。
     private func helpText(for last: AppState.LastOpenedBook?, availability: AppState.LastBookAvailability) -> String {
-        guard let last else { return String(localized: "Return to Last Book", language: locale) }
+        guard let last else { return locale.text("Return to Last Book") }
         if last.comesFromStackNest {
-            return String(
-                format: String(localized: "“%@” came from StackNest. Open it again from StackNest.", language: locale), last.title)
+            return locale.text("“%@” came from StackNest. Open it again from StackNest.", last.title)
         }
         let format = switch availability {
-        case .available: String(localized: "Return to “%@”", language: locale)
-        case .missing: String(localized: "“%@” can’t be found", language: locale)
-        case .failedToOpen: String(localized: "“%@” couldn’t be opened", language: locale)
+        case .available: locale.text("Return to “%@”")
+        case .missing: locale.text("“%@” can’t be found")
+        case .failedToOpen: locale.text("“%@” couldn’t be opened")
         }
         return String(format: format, last.title)
     }

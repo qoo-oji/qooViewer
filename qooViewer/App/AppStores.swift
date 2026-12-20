@@ -329,7 +329,7 @@ final class AppStores: ObservableObject {
             // 見つけた所はどれも同じ 1 本の知らせ(FoundMoves)へ渡す。
             collectionStore.foundMoves = foundMoves
             fileSystemChangeSubscription = changeCenter.changes.sink { [weak self] change in
-                MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
+                self?.handleFileSystemChange(change)
             }
         }
         // 規則の設定ファイルを読み終えてから行う起動の仕事(規則・下書き・corpus.json はメインの外で読む ―― 2026-12-17 までは
@@ -408,7 +408,7 @@ final class AppStores: ObservableObject {
                 forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() } })
             folderSettingVolumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() }
+                self?.scheduleFolderSettingFollow()
             }
             folderSettingObservers.append(center.addObserver(
                 forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
@@ -426,7 +426,7 @@ final class AppStores: ObservableObject {
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] isEnabled in
-                MainActor.assumeIsolated { self?.applyFileBrowserFeature(isEnabled) }
+                self?.applyFileBrowserFeature(isEnabled)
             }
         // 「スマートライブラリを有効にする」(2026-09-22)。OFF で止まるものと止まらないものは SmartLibraryCatalog の型コメント
         // 「OFF にしたとき」。画面・「ホーム」メニューの項目・メタデータの編集ウインドウの対象フォルダは、それぞれが設定を読む。
@@ -434,19 +434,17 @@ final class AppStores: ObservableObject {
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] isEnabled in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.smartLibraryCatalog.setFeatureEnabled(isEnabled)
-                    // `$` の購読は値が書き換わる前に届くので、切り替わった側の値は引数で渡す(AppStores の他の購読と同じ)。
-                    self.releaseThumbnailMemoryIfUnused(fileBrowserEnabled: self.preferences.fileBrowserFeatureEnabled,
-                                                        smartLibraryEnabled: isEnabled)
-                }
+                guard let self else { return }
+                self.smartLibraryCatalog.setFeatureEnabled(isEnabled)
+                // `$` の購読は値が書き換わる前に届くので、切り替わった側の値は引数で渡す(AppStores の他の購読と同じ)。
+                self.releaseThumbnailMemoryIfUnused(fileBrowserEnabled: self.preferences.fileBrowserFeatureEnabled,
+                                                    smartLibraryEnabled: isEnabled)
             }
         libraryFeatureSubscription = preferences.$libraryFeatureEnabled
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] isEnabled in
-                MainActor.assumeIsolated { self?.applyLibraryFeature(isEnabled) }
+                self?.applyLibraryFeature(isEnabled)
             }
     }
 
@@ -696,17 +694,15 @@ final class AppStores: ObservableObject {
         collectionStore.$revision
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
             .sink { [weak self] _ in
-                MainActor.assumeIsolated {
-                    // `revision` は表紙を 1 枚抽出するたびにも進む。本の顔ぶれが変わっていなければ写し直さない(全冊の Set と
-                    // シークレットフォルダの照合・並べ替え。2026-10-05 の効率の監査 C13)。
-                    guard let self, self.collectionStore.itemMembershipRevision != self.lastRecordedCollectionRevision else { return }
-                    self.recordCollectionBooks()
-                }
+                // `revision` は表紙を 1 枚抽出するたびにも進む。本の顔ぶれが変わっていなければ写し直さない(全冊の Set と
+                // シークレットフォルダの照合・並べ替え。2026-10-05 の効率の監査 C13)。
+                guard let self, self.collectionStore.itemMembershipRevision != self.lastRecordedCollectionRevision else { return }
+                self.recordCollectionBooks()
             }
             .store(in: &metadataCorpusSubscriptions)
         smartLibraryStore.$folders
             .sink { [weak self] folders in
-                MainActor.assumeIsolated { self?.metadataCorpusStore.keepSmartLibraryRoots(folders.map(\.path)) }
+                self?.metadataCorpusStore.keepSmartLibraryRoots(folders.map(\.path))
             }
             .store(in: &metadataCorpusSubscriptions)
         // シークレットフォルダの本は記録に残さない(corpus.json は本のパスを持つ。SecretFolderStore の型コメント)。
@@ -717,11 +713,9 @@ final class AppStores: ObservableObject {
         secretFolderStore.$folders
             .dropFirst()
             .sink { [weak self] folders in
-                MainActor.assumeIsolated {
-                    let secret = SecretFolderStore.Matcher(folders)
-                    self?.metadataCorpusStore.removeBooks(where: { secret.contains(path: $0) })
-                    self?.recordCollectionBooks(excluding: secret)
-                }
+                let secret = SecretFolderStore.Matcher(folders)
+                self?.metadataCorpusStore.removeBooks(where: { secret.contains(path: $0) })
+                self?.recordCollectionBooks(excluding: secret)
             }
             .store(in: &metadataCorpusSubscriptions)
         let secretFolders = secretFolderStore.matcher
@@ -879,9 +873,7 @@ final class MenuBarMenuRefresher: ObservableObject {
                 .sink { [weak self] _ in
                     // 全ストアが@MainActorなので発火は常にメインスレッド
                     // (違反していればここで即座に落ちて気付ける)。
-                    MainActor.assumeIsolated {
-                        self?.scheduleBump()
-                    }
+                    self?.scheduleBump()
                 }
                 .store(in: &subscriptions)
         }
@@ -894,12 +886,10 @@ final class MenuBarMenuRefresher: ObservableObject {
         // これでbodyの再評価は必ず変更後の値を読み、かつ同じターン内の複数ストアの発火が
         // 1回の再評価にまとまる。
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isBumpScheduled = false
-                MenuBarMenuGate.shared.run("MenuBarMenuRefresher.revision") { [weak self] in
-                    self?.revision &+= 1
-                }
+            guard let self else { return }
+            self.isBumpScheduled = false
+            MenuBarMenuGate.shared.run("MenuBarMenuRefresher.revision") { [weak self] in
+                self?.revision &+= 1
             }
         }
     }

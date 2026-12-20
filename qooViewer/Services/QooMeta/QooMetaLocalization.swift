@@ -6,7 +6,7 @@ import SwiftUI
 //
 // qooMeta の画面は、鍵(英語)を変数で持つ所で `"…".ui` と `Text(key:)` を使う。qooMeta では `Bundle.main` のクラスを
 // 差し替えて言語を選んでいたが、qooViewer は表示言語を `AppLanguage`(環境設定)で選び、その言語の `.lproj` から
-// 引く(`String(localized:language:)` と同じ道。Models/AppLanguage.swift)。訳は Localizable.xcstrings に
+// 引く(`Locale.text(_:)` と同じ道。Models/AppLanguage.swift)。訳は Localizable.xcstrings に
 // qooMeta の訳を合流させてある。
 
 extension String {

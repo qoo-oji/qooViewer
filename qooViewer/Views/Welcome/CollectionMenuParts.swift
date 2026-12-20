@@ -26,7 +26,7 @@ struct CollectionMoveMenu: View {
         let others = collectionStore.libraries.filter { $0.id != library.id }
         if !allowsEditing {
             if !others.isEmpty {
-                FileBrowserDisabledSubmenu(title: String(localized: "Move to Collection Group", language: locale))
+                FileBrowserDisabledSubmenu(title: locale.text("Move to Collection Group"))
             }
         } else if !others.isEmpty {
             Menu("Move to Collection Group") {

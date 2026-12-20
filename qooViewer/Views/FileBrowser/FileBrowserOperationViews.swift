@@ -33,15 +33,15 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = urls.count == 1
-            ? String(format: String(localized: "Are you sure you want to delete “%@”?", language: locale), urls[0].lastPathComponent)
-            : String(format: String(localized: "Are you sure you want to delete the %lld selected items?", language: locale), urls.count)
+            ? locale.text("Are you sure you want to delete “%@”?", urls[0].lastPathComponent)
+            : locale.text("Are you sure you want to delete the %lld selected items?", urls.count)
         alert.informativeText = urls.count == 1
-            ? String(localized: "This item will be deleted immediately. You can’t undo this action.", language: locale)
-            : String(format: String(localized: "%lld items will be deleted immediately. You can’t undo this action.", language: locale), urls.count)
-        let delete = alert.addButton(withTitle: String(localized: "Delete", language: locale))
+            ? locale.text("This item will be deleted immediately. You can’t undo this action.")
+            : locale.text("%lld items will be deleted immediately. You can’t undo this action.", urls.count)
+        let delete = alert.addButton(withTitle: locale.text("Delete"))
         delete.hasDestructiveAction = true
         delete.keyEquivalent = ""
-        let cancel = alert.addButton(withTitle: String(localized: "Cancel", language: locale))
+        let cancel = alert.addButton(withTitle: locale.text("Cancel"))
         cancel.keyEquivalent = "\u{1b}"
         return WindowSheet.runAsFinderDialog(alert) == .alertFirstButtonReturn
     }
@@ -58,29 +58,29 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         switch action {
         case .trash:
             message = single
-                ? String(format: String(localized: "Item “%@” is locked. Do you want to move it to the Trash anyway?", language: locale), name)
-                : String(format: String(localized: "%lld items are locked. Do you want to move them to the Trash anyway?", language: locale), urls.count)
+                ? locale.text("Item “%@” is locked. Do you want to move it to the Trash anyway?", name)
+                : locale.text("%lld items are locked. Do you want to move them to the Trash anyway?", urls.count)
         case .deleteImmediately:
             message = single
-                ? String(format: String(localized: "“%@” is locked. Do you want to delete it anyway?", language: locale), name)
-                : String(format: String(localized: "%lld items are locked. Do you want to delete them anyway?", language: locale), urls.count)
+                ? locale.text("“%@” is locked. Do you want to delete it anyway?", name)
+                : locale.text("%lld items are locked. Do you want to delete them anyway?", urls.count)
         case .move:
             message = single
-                ? String(format: String(localized: "“%@” is locked. Do you want to move it anyway?", language: locale), name)
-                : String(format: String(localized: "%lld items are locked. Do you want to move them anyway?", language: locale), urls.count)
+                ? locale.text("“%@” is locked. Do you want to move it anyway?", name)
+                : locale.text("%lld items are locked. Do you want to move them anyway?", urls.count)
         case .rename:
             // 複数は一括リネーム(段階 5)。
             message = single
-                ? String(format: String(localized: "“%@” is locked. Do you want to rename it anyway?", language: locale), name)
-                : String(format: String(localized: "%lld items are locked. Do you want to rename them anyway?", language: locale), urls.count)
+                ? locale.text("“%@” is locked. Do you want to rename it anyway?", name)
+                : locale.text("%lld items are locked. Do you want to rename them anyway?", urls.count)
         case .replace:
-            message = String(format: String(localized: "“%@” is locked. Do you want to replace it anyway?", language: locale), name)
+            message = locale.text("“%@” is locked. Do you want to replace it anyway?", name)
         }
         let offersSkip = urls.count < totalCount
         var buttons: [String] = []
-        if offersSkip { buttons.append(String(localized: "Skip Locked Items", language: locale)) }
-        buttons.append(String(localized: "Stop", language: locale))
-        buttons.append(String(localized: "Continue", language: locale))
+        if offersSkip { buttons.append(locale.text("Skip Locked Items")) }
+        buttons.append(locale.text("Stop"))
+        buttons.append(locale.text("Continue"))
         let stopIndex = buttons.count - 2
         // ゴミ箱へ入れる確認は Finder と同じくゴミ箱のアイコン、ほかは項目のアイコン。
         let icon = action == .trash ? Self.trashIcon : await Self.icon(for: urls.first)
@@ -99,18 +99,15 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// 行の形だけ揃える。並びは左から「コピー / 中止 / 移動」(右端がその操作を進める答え ―― Finder の行の並び)。
     func confirmIrreversibleMove(of urls: [URL], totalCount: Int) async -> IrreversibleMoveDecision {
         let message = totalCount == 1
-            ? String(format: String(localized: "Moving “%@” can’t be undone.", language: locale), urls[0].lastPathComponent)
-            : String(format: String(localized: "Moving these %lld items can’t be undone.", language: locale), totalCount)
+            ? locale.text("Moving “%@” can’t be undone.", urls[0].lastPathComponent)
+            : locale.text("Moving these %lld items can’t be undone.", totalCount)
         let information = urls.count == totalCount
-            ? String(localized: "The original folder can’t be written to. If you copy instead, the originals stay where they are.", language: locale)
-            : String(
-                format: String(localized: "%lld of them can’t be put back. If you choose Copy, only those are copied.", language: locale),
-                urls.count
-            )
+            ? locale.text("The original folder can’t be written to. If you copy instead, the originals stay where they are.")
+            : locale.text("%lld of them can’t be put back. If you choose Copy, only those are copied.", urls.count)
         let answer = await prompts.ask(FileOperationPrompt(
             icon: await Self.icon(for: urls.first), message: Self.joined(message, information),
-            buttons: [String(localized: "Copy", language: locale), String(localized: "Stop", language: locale), String(localized: "Move", language: locale)],
-            checkboxTitle: nil, answerWhenOwnerCloses: 1, windowTitle: String(localized: "Move", language: locale)
+            buttons: [locale.text("Copy"), locale.text("Stop"), locale.text("Move")],
+            checkboxTitle: nil, answerWhenOwnerCloses: 1, windowTitle: locale.text("Move")
         ), owner: appState?.hostWindow)
         switch answer.button {
         case 2: return .move
@@ -132,44 +129,44 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let age = conflict.isSingleItem ? facts.age : .same
         let name = conflict.destination.lastPathComponent
         let message: String
-        let stop = String(localized: "Stop", language: locale)
-        let replace = String(localized: "Replace", language: locale)
+        let stop = locale.text("Stop")
+        let replace = locale.text("Replace")
         var buttons: [String]
         var policies: [ConflictPolicy?]
         if facts.isFolderPair, !conflict.isMove {
             switch age {
             case .same:
-                message = String(format: String(localized: "A folder named “%@” already exists in this location. Do you want to merge or replace it with the one you’re copying?", language: locale), name)
+                message = locale.text("A folder named “%@” already exists in this location. Do you want to merge or replace it with the one you’re copying?", name)
                     + "\n\n" + mergeDescription(facts.keptByMerge)
             case .destinationNewer:
-                message = String(format: String(localized: "A newer folder named “%@” already exists in this location. Do you want to merge or replace it with the older one you’re copying?", language: locale), name)
+                message = locale.text("A newer folder named “%@” already exists in this location. Do you want to merge or replace it with the older one you’re copying?", name)
                     + "\n\n" + mergeDescription(facts.keptByMerge)
             case .destinationOlder:
-                message = String(format: String(localized: "An older folder named “%@” already exists in this location. Do you want to merge or replace it with the newer one you’re copying?", language: locale), name)
+                message = locale.text("An older folder named “%@” already exists in this location. Do you want to merge or replace it with the newer one you’re copying?", name)
                     + "\n\n" + mergeDescription(facts.keptByMerge)
             }
-            buttons = [stop, replace, String(localized: "Merge Folders", language: locale)]
+            buttons = [stop, replace, locale.text("Merge Folders")]
             policies = [nil, .replace, .merge]
         } else {
             switch (age, conflict.isMove) {
             case (.same, false):
-                message = String(format: String(localized: "An item named “%@” already exists in this location. Do you want to replace it with the one you’re copying?", language: locale), name)
+                message = locale.text("An item named “%@” already exists in this location. Do you want to replace it with the one you’re copying?", name)
             case (.destinationNewer, false):
-                message = String(format: String(localized: "A newer item named “%@” already exists in this location. Do you want to replace it with the older one you’re copying?", language: locale), name)
+                message = locale.text("A newer item named “%@” already exists in this location. Do you want to replace it with the older one you’re copying?", name)
             case (.destinationOlder, false):
-                message = String(format: String(localized: "An older item named “%@” already exists in this location. Do you want to replace it with the newer one you’re copying?", language: locale), name)
+                message = locale.text("An older item named “%@” already exists in this location. Do you want to replace it with the newer one you’re copying?", name)
             case (.same, true):
-                message = String(format: String(localized: "An item named “%@” already exists in this location. Do you want to replace it with the one you’re moving?", language: locale), name)
+                message = locale.text("An item named “%@” already exists in this location. Do you want to replace it with the one you’re moving?", name)
             case (.destinationNewer, true):
-                message = String(format: String(localized: "A newer item named “%@” already exists in this location. Do you want to replace it with the older one you’re moving?", language: locale), name)
+                message = locale.text("A newer item named “%@” already exists in this location. Do you want to replace it with the older one you’re moving?", name)
             case (.destinationOlder, true):
-                message = String(format: String(localized: "An older item named “%@” already exists in this location. Do you want to replace it with the newer one you’re moving?", language: locale), name)
+                message = locale.text("An older item named “%@” already exists in this location. Do you want to replace it with the newer one you’re moving?", name)
             }
             if facts.isFolderPair {
                 buttons = [stop, replace]
                 policies = [nil, .replace]
             } else {
-                buttons = [String(localized: "Keep Both", language: locale), stop, replace]
+                buttons = [locale.text("Keep Both"), stop, replace]
                 policies = [.keepBoth, nil, .replace]
             }
         }
@@ -177,9 +174,9 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let answer = await prompts.ask(FileOperationPrompt(
             icon: Self.icon(for: conflict.source, isDirectory: facts.sourceIsDirectory, isPackage: facts.sourceIsPackage),
             message: message, buttons: buttons,
-            checkboxTitle: conflict.hasMoreItems ? String(localized: "Apply to All", language: locale) : nil,
+            checkboxTitle: conflict.hasMoreItems ? locale.text("Apply to All") : nil,
             answerWhenOwnerCloses: stopIndex,
-            windowTitle: conflict.isMove ? String(localized: "Move", language: locale) : String(localized: "Copy", language: locale)
+            windowTitle: conflict.isMove ? locale.text("Move") : locale.text("Copy")
         ), owner: appState?.hostWindow)
         guard answer.button < policies.count, let policy = policies[answer.button] else {
             // 中止: 残りを止める。この項目はスキップとして返す(エンジンは次の区切りで止まる)。
@@ -193,13 +190,13 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     private func mergeDescription(_ kept: ConflictFacts.KeptItems) -> String {
         switch kept.count {
         case 0:
-            return String(localized: "Merge will combine the two folders, preserving all the newer items.", language: locale)
+            return locale.text("Merge will combine the two folders, preserving all the newer items.")
         case 1:
-            return String(format: String(localized: "Merge will combine the two folders, preserving all the newer items such as “%@”.", language: locale), kept.firstName)
+            return locale.text("Merge will combine the two folders, preserving all the newer items such as “%@”.", kept.firstName)
         case 2:
-            return String(format: String(localized: "Merge will combine the two folders, preserving all the newer items such as “%1$@” and %2$lld other item.", language: locale), kept.firstName, 1)
+            return locale.text("Merge will combine the two folders, preserving all the newer items such as “%1$@” and %2$lld other item.", kept.firstName, 1)
         default:
-            return String(format: String(localized: "Merge will combine the two folders, preserving all the newer items such as “%1$@” and %2$lld other items.", language: locale), kept.firstName, kept.count - 1)
+            return locale.text("Merge will combine the two folders, preserving all the newer items such as “%1$@” and %2$lld other items.", kept.firstName, kept.count - 1)
         }
     }
 
@@ -207,12 +204,11 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     func confirmSkippingLongNames(_ urls: [URL]) async -> Bool {
         let answer = await prompts.ask(FileOperationPrompt(
             icon: await Self.icon(for: urls.first),
-            message: String(
-                localized: "You can’t copy some of these items because their names are too long for the destination volume. Do you want to skip these items and continue copying the other items?",
-                language: locale
+            message: locale.text(
+                "You can’t copy some of these items because their names are too long for the destination volume. Do you want to skip these items and continue copying the other items?"
             ),
-            buttons: [String(localized: "Stop", language: locale), String(localized: "Skip", language: locale)],
-            checkboxTitle: nil, answerWhenOwnerCloses: 0, windowTitle: String(localized: "Copy", language: locale)
+            buttons: [locale.text("Stop"), locale.text("Skip")],
+            checkboxTitle: nil, answerWhenOwnerCloses: 0, windowTitle: locale.text("Copy")
         ), owner: appState?.hostWindow)
         return answer.button == 1
     }
@@ -225,18 +221,17 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let alert = NSAlert()
         alert.alertStyle = .warning
         guard allowsUse else {
-            alert.messageText = String(
-                localized: "You can’t use a name that begins with a dot “.”, because these names are reserved for the system. Please choose another name.",
-                language: locale
+            alert.messageText = locale.text(
+                "You can’t use a name that begins with a dot “.”, because these names are reserved for the system. Please choose another name."
             )
-            alert.addButton(withTitle: String(localized: "OK", language: locale))
+            alert.addButton(withTitle: locale.text("OK"))
             _ = WindowSheet.runAsFinderDialog(alert)
             return false
         }
-        alert.messageText = String(localized: "Are you sure you want to use a name that begins with a dot “.”?", language: locale)
-        alert.informativeText = String(localized: "The system treats items with these names as invisible files.", language: locale)
-        alert.addButton(withTitle: String(localized: "Use Dot", language: locale))
-        let cancel = alert.addButton(withTitle: String(localized: "Cancel", language: locale))
+        alert.messageText = locale.text("Are you sure you want to use a name that begins with a dot “.”?")
+        alert.informativeText = locale.text("The system treats items with these names as invisible files.")
+        alert.addButton(withTitle: locale.text("Use Dot"))
+        let cancel = alert.addButton(withTitle: locale.text("Cancel"))
         cancel.keyEquivalent = "\u{1b}"
         return WindowSheet.runAsFinderDialog(alert) == .alertFirstButtonReturn
     }
@@ -248,13 +243,13 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = newExtension.isEmpty
-            ? String(format: String(localized: "Are you sure you want to remove the extension “%@”?", language: locale), old)
-            : String(format: String(localized: "Are you sure you want to change the extension from “%1$@” to “%2$@”?", language: locale), old, "." + newExtension)
-        alert.informativeText = String(localized: "If you make this change, your document may open in a different application.", language: locale)
-        alert.addButton(withTitle: String(format: String(localized: "Keep %@", language: locale), old))
+            ? locale.text("Are you sure you want to remove the extension “%@”?", old)
+            : locale.text("Are you sure you want to change the extension from “%1$@” to “%2$@”?", old, "." + newExtension)
+        alert.informativeText = locale.text("If you make this change, your document may open in a different application.")
+        alert.addButton(withTitle: locale.text("Keep %@", old))
         alert.addButton(withTitle: newExtension.isEmpty
-            ? String(localized: "Remove", language: locale)
-            : String(format: String(localized: "Use %@", language: locale), "." + newExtension))
+            ? locale.text("Remove")
+            : locale.text("Use %@", "." + newExtension))
         return WindowSheet.runAsFinderDialog(alert) == .alertFirstButtonReturn ? .keep : .use
     }
 
@@ -265,12 +260,13 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         alert.alertStyle = .warning
         let pathExtension = (name as NSString).pathExtension
         alert.messageText = pathExtension.isEmpty
-            ? String(format: String(localized: "The name “%@” is already taken. Please choose a different name.", language: locale), name)
-            : String(
-                format: String(localized: "The name “%1$@” with extension “%2$@” is already taken. Please choose a different name.", language: locale),
-                (name as NSString).deletingPathExtension, "." + pathExtension
+            ? locale.text("The name “%@” is already taken. Please choose a different name.", name)
+            : locale.text(
+                "The name “%1$@” with extension “%2$@” is already taken. Please choose a different name.",
+                (name as NSString).deletingPathExtension,
+                "." + pathExtension
             )
-        alert.addButton(withTitle: String(localized: "OK", language: locale))
+        alert.addButton(withTitle: locale.text("OK"))
         _ = WindowSheet.runAsFinderDialog(alert)
     }
 
@@ -285,14 +281,14 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let panel = ChoosingPanel.open(.folders, canCreateFolders: true, startingAt: folder)
         switch purpose {
         case .compress:
-            panel.prompt = String(localized: "Compress", language: locale)
+            panel.prompt = locale.text("Compress")
             // 何項目でも書庫は 1 つ(以前は複数のとき「%lld 項目を圧縮したファイル」で、書庫がいくつもできるように読めた)。
-            panel.message = String(localized: "Choose where to save the compressed file.", language: locale)
+            panel.message = locale.text("Choose where to save the compressed file.")
         case let .extract(count):
-            panel.prompt = String(localized: "Extract", language: locale)
+            panel.prompt = locale.text("Extract")
             panel.message = count == 1
-                ? String(localized: "Choose where to extract the archive.", language: locale)
-                : String(format: String(localized: "Choose where to extract the %lld archives.", language: locale), count)
+                ? locale.text("Choose where to extract the archive.")
+                : locale.text("Choose where to extract the %lld archives.", count)
         }
         return await WindowSheet.chooseURLs(panel, for: appState?.hostWindow)?.first
     }
@@ -305,20 +301,20 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
             alert.alertStyle = .warning
             alert.messageText = problem.title
             alert.informativeText = problem.message
-            alert.addButton(withTitle: String(localized: "OK", language: locale))
+            alert.addButton(withTitle: locale.text("OK"))
             Task { @MainActor in _ = WindowSheet.runAsFinderDialog(alert) }
         case .alert:
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = problem.title
             alert.informativeText = problem.message
-            alert.addButton(withTitle: String(localized: "OK", language: locale))
+            alert.addButton(withTitle: locale.text("OK"))
             Task { _ = await run(alert) }
         case let .row(item):
             let owner = appState?.hostWindow
             let text = Self.joined(problem.title, problem.message)
-            let title = String(localized: "File Operations", language: locale)
-            let ok = String(localized: "OK", language: locale)
+            let title = locale.text("File Operations")
+            let ok = locale.text("OK")
             Task { [prompts] in
                 let icon = await Self.icon(for: item)
                 prompts.report(FileOperationPrompt(
@@ -334,11 +330,11 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
 
     private func windowTitle(for action: LockedItemAction) -> String {
         switch action {
-        case .trash: String(localized: "Move to Trash", language: locale)
-        case .deleteImmediately: String(localized: "Delete", language: locale)
-        case .move: String(localized: "Move", language: locale)
-        case .rename: String(localized: "Rename", language: locale)
-        case .replace: String(localized: "Replace", language: locale)
+        case .trash: locale.text("Move to Trash")
+        case .deleteImmediately: locale.text("Delete")
+        case .move: locale.text("Move")
+        case .rename: locale.text("Rename")
+        case .replace: locale.text("Replace")
         }
     }
 
@@ -467,10 +463,7 @@ struct FileBrowserProgressBar: View {
                                 .help(activity.title)
                             // 後ろに並んでいる操作(2026-10-06 の応答性の点検 R6-1)。
                             if operations.queuedOperationCount > 0 {
-                                Text(String(
-                                    format: String(localized: "%lld more waiting", language: locale),
-                                    operations.queuedOperationCount
-                                ))
+                                Text(locale.text("%lld more waiting", operations.queuedOperationCount))
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -516,10 +509,7 @@ struct FileBrowserProgressBar: View {
         let progress = activity.progress
         var parts: [String] = []
         if progress.totalItems > 0 {
-            parts.append(String(
-                format: String(localized: "%1$lld of %2$lld", language: locale),
-                min(progress.completedItems + 1, progress.totalItems), progress.totalItems
-            ))
+            parts.append(locale.text("%1$lld of %2$lld", min(progress.completedItems + 1, progress.totalItems), progress.totalItems))
         }
         if progress.totalBytes > 0 {
             parts.append("\(progress.completedBytes.byteCountText(locale: locale)) / \(progress.totalBytes.byteCountText(locale: locale))")
@@ -533,7 +523,7 @@ struct FileBrowserProgressBar: View {
             calendar.locale = locale
             formatter.calendar = calendar
             if let text = formatter.string(from: max(1, remaining)) {
-                parts.append(String(format: String(localized: "About %@ remaining", language: locale), text))
+                parts.append(locale.text("About %@ remaining", text))
             }
         }
         return parts.joined(separator: " — ")

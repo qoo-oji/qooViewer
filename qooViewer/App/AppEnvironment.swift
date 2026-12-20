@@ -5,10 +5,22 @@ import SwiftUI
 /// 渡しても、画面が `@EnvironmentObject` で読まない限り購読は起きない(描き直しは増えない)。足し忘れて開いた瞬間に落ちる
 /// (`@EnvironmentObject` が見つからない)事故も無くなる。共有ストアを増やしたら、ここへ足す。
 extension View {
-    /// 表示言語は Scene 側の `.environment(\.locale, ...)`(メニューバーの commands 用)とは別に、ウインドウの中身にも直接付ける。
-    /// Scene に付けただけでは中身の `Text` には届かない(監査で発覚)。
     func appEnvironment(_ stores: AppStores, locale: Locale) -> some View {
-        environment(\.locale, locale)
+        modifier(AppEnvironment(stores: stores, locale: locale))
+    }
+}
+
+/// 修飾子の型にしてあるのは、注入の連なりが呼ぶウインドウごとに複製されないようにするため(`View` の拡張に直に書くと、渡す画面の
+/// 型の数だけ同じコードができた ―― 2026-12-20 の実測で 16 個・50KB)。
+private struct AppEnvironment: ViewModifier {
+    let stores: AppStores
+    let locale: Locale
+
+    func body(content: Content) -> some View {
+        content
+            // 表示言語は Scene 側の `.environment(\.locale, ...)`(メニューバーの commands 用)とは別に、ウインドウの中身にも直接付ける。
+            // Scene に付けただけでは中身の `Text` には届かない(監査で発覚)。
+            .environment(\.locale, locale)
             .environmentObject(stores.preferences)
             .environmentObject(stores.preferences.appearance)
             .environmentObject(stores.keyBindingStore)

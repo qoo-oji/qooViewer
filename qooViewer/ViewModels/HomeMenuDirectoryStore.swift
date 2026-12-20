@@ -36,10 +36,10 @@ final class HomeMenuDirectoryStore: ObservableObject {
         // `revision` はライブラリ・コレクション・本のどれかを書くたびに進む(CollectionStore.notifyChanged)。
         // `libraries` は読み直し(reload)で差し替わる。どちらも「変わる前」に飛ぶので、1 ランループ待ってから読む。
         collectionStore.$revision
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRefresh() } }
+            .sink { [weak self] _ in self?.scheduleRefresh() }
             .store(in: &subscriptions)
         collectionStore.$libraries
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRefresh() } }
+            .sink { [weak self] _ in self?.scheduleRefresh() }
             .store(in: &subscriptions)
     }
 
@@ -63,23 +63,21 @@ final class HomeMenuDirectoryStore: ObservableObject {
         guard !isRefreshScheduled else { return }
         isRefreshScheduled = true
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isRefreshScheduled = false
-                guard self.isLibraryFeatureEnabled, let collectionStore = self.collectionStore else { return }
-                // **並べ替える前に、並びと名前を決める材料が変わったかを見る**(2026-09-15 の 4 回目の監査)。`revision` は表紙の抽出
-                // 1 枚ごとにも進むので、以前はそのたびに全ライブラリのコレクションを `localizedStandardCompare` で並べ替えていた。
-                let fingerprint = Fingerprint(collectionStore)
-                guard fingerprint != self.lastFingerprint else { return }
-                self.lastFingerprint = fingerprint
-                self.rebuildCount += 1
-                let next = Self.makeDirectory(from: collectionStore)
-                // 今の値と同じでも保留へ渡す(メニューを開いている間に「変わる → 戻る」が起きたとき、保留した古い値が後で当たらないように。
-                // 同じ鍵の保留は後のものが勝ち、当てる側でも同じなら何もしない)。
-                MenuBarMenuGate.shared.run("HomeMenuDirectoryStore.directory") { [weak self] in
-                    guard let self, self.directory != next else { return }
-                    self.directory = next
-                }
+            guard let self else { return }
+            self.isRefreshScheduled = false
+            guard self.isLibraryFeatureEnabled, let collectionStore = self.collectionStore else { return }
+            // **並べ替える前に、並びと名前を決める材料が変わったかを見る**(2026-09-15 の 4 回目の監査)。`revision` は表紙の抽出
+            // 1 枚ごとにも進むので、以前はそのたびに全ライブラリのコレクションを `localizedStandardCompare` で並べ替えていた。
+            let fingerprint = Fingerprint(collectionStore)
+            guard fingerprint != self.lastFingerprint else { return }
+            self.lastFingerprint = fingerprint
+            self.rebuildCount += 1
+            let next = Self.makeDirectory(from: collectionStore)
+            // 今の値と同じでも保留へ渡す(メニューを開いている間に「変わる → 戻る」が起きたとき、保留した古い値が後で当たらないように。
+            // 同じ鍵の保留は後のものが勝ち、当てる側でも同じなら何もしない)。
+            MenuBarMenuGate.shared.run("HomeMenuDirectoryStore.directory") { [weak self] in
+                guard let self, self.directory != next else { return }
+                self.directory = next
             }
         }
     }

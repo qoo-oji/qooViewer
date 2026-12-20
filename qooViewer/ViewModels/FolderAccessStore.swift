@@ -133,7 +133,7 @@ final class FolderAccessStore: ObservableObject {
         // ボリュームを付けた・外したら解決し直す(2026-09-22 の監査。以前は起動時・追加・削除のときしか解決せず、外付けを挿さずに
         // 起動すると、挿した後も次の起動まで「許可が無い」扱いで、自動登録・自動リネーム・スマートライブラリ・隣の本が黙って止まった)。
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadInBackground() }
+            self?.reloadInBackground()
         }
     }
 
@@ -462,7 +462,7 @@ final class FolderAccessStore: ObservableObject {
         }
         let panel = ChoosingPanel.open(
             .folders, canCreateFolders: false,
-            prompt: String(localized: "Grant Access", language: locale), message: message, startingAt: folder
+            prompt: locale.text("Grant Access"), message: message, startingAt: folder
         )
         guard let granted = await WindowSheet.chooseURLs(panel, for: window)?.first else { return false }
         _ = await add(url: granted)

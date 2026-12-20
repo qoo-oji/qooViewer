@@ -246,7 +246,7 @@ private struct ShelfCoverImportContentView: View {
     private func chooseFile() {
         let panel = ChoosingPanel.open(
             .files([.zip]),
-            message: String(localized: "Choose a zip file of collection covers to import.", language: locale),
+            message: locale.text("Choose a zip file of collection covers to import."),
             startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
         )
         WindowSheet.beginChoosing(panel) { urls in
@@ -297,7 +297,7 @@ private struct ShelfCoverImportBookCell: View {
             } label: {
                 // 表示言語で引く(同じメニューの中の `Button("Don't Import")` は表示言語。2026-10-04 の監査 M-7 まで `language:` が無く、
                 // 起動時の言語のまま残った)。
-                Text(row.selectedBookID ?? String(localized: "Don't Import", language: locale))
+                Text(row.selectedBookID ?? locale.text("Don't Import"))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(row.selectedBookID == nil ? Color.secondary : Color.primary)

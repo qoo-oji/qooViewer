@@ -84,7 +84,7 @@ struct ExportProgressSheet: View {
                 .help(viewModel.currentBookDisplayName ?? "")
                 .frame(width: 320)
             Text(
-                String(format: String(localized: "%d of %d", language: locale), viewModel.completedCount, viewModel.totalCount)
+                locale.text("%d of %d", viewModel.completedCount, viewModel.totalCount)
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -112,23 +112,22 @@ struct ExportProgressSheet: View {
 
     private func askOverwrite(_ displayName: String) async {
         let fileName = displayName + "." + fileExtension
-        let skip = String(localized: "Skip", language: locale)
-        let stop = String(localized: "Stop", language: locale)
-        let replace = String(localized: "Replace", language: locale)
+        let skip = locale.text("Skip")
+        let stop = locale.text("Stop")
+        let replace = locale.text("Replace")
         let hasMore = viewModel.totalCount - viewModel.completedCount > 1
         let icon = UTType(filenameExtension: fileExtension).map { NSWorkspace.shared.icon(for: $0) } ?? NSWorkspace.shared.icon(for: .data)
         // 持ち主は書き出しのシートを出しているウインドウ(シートそのものではない ―― シートは書き終えると閉じる)。
         let owner = NSApp.keyWindow.map { $0.sheetParent ?? $0 }
         let answer = await FileOperationPromptCenter.shared.ask(FileOperationPrompt(
             icon: icon,
-            message: String(
-                format: String(localized: "An item named “%@” already exists in this location. Do you want to replace it with the one you’re exporting?", language: locale),
-                fileName
+            message: locale.text(
+                "An item named “%@” already exists in this location. Do you want to replace it with the one you’re exporting?", fileName
             ),
             buttons: [skip, stop, replace],
-            checkboxTitle: hasMore ? String(localized: "Apply to All", language: locale) : nil,
+            checkboxTitle: hasMore ? locale.text("Apply to All") : nil,
             answerWhenOwnerCloses: 1,
-            windowTitle: String(localized: "Export", language: locale)
+            windowTitle: locale.text("Export")
         ), owner: owner)
         guard viewModel.pendingOverwriteBookDisplayName == displayName else { return }
         switch answer.button {
@@ -151,10 +150,7 @@ struct ExportResultSheet: View {
             Text(viewModel.wasCancelled ? LocalizedStringKey("Export Cancelled") : LocalizedStringKey("Export Complete"))
                 .font(.headline)
             Text(
-                String(
-                    format: String(localized: "%d of %d book(s) exported successfully.", language: locale),
-                    viewModel.successCount, viewModel.totalCount
-                )
+                locale.text("%d of %d book(s) exported successfully.", viewModel.successCount, viewModel.totalCount)
             )
             if !viewModel.failures.isEmpty {
                 Text("Failed:")

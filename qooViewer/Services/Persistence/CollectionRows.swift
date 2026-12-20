@@ -47,7 +47,7 @@ nonisolated struct LibraryRow: Hashable, Identifiable {
 
     /// 既定のライブラリの見出し。
     static func defaultName(language: Locale) -> String {
-        String(localized: "Collection Group", language: language)
+        language.text("Collection Group")
     }
 
     /// 表示言語ごとの既定名すべて。

@@ -208,7 +208,7 @@ extension CollectionMenuLibrary {
         func collectionItems(_ library: CollectionMenuLibrary) -> [FileBrowserMenuNode] {
             guard !library.collections.isEmpty else {
                 return [.item(
-                    title: String(localized: "No Collections", language: locale), image: nil, isEnabled: false, action: {}
+                    title: locale.text("No Collections"), image: nil, isEnabled: false, action: {}
                 )]
             }
             return library.collections.map { collection in

@@ -17,7 +17,7 @@ final class BookmarkDeletionUndo: DataUndoStep {
     init(store: BookmarkStore, snapshots: [BookmarkRow]) {
         self.store = store
         self.snapshots = snapshots
-        title = String(localized: "Bookmark Deletion", language: AppLanguage.menuBarLocale)
+        title = AppLanguage.menuBarLocale.text("Bookmark Deletion")
         relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
             .sink { [weak self] notification in
                 guard let notice = BookRelocationNotice(notification) else { return }
@@ -59,7 +59,7 @@ final class HistoryRemovalUndo: DataUndoStep {
     init(store: RecentFilesStore, record: RecentFilesStore.RemovalRecord) {
         self.store = store
         self.record = record
-        title = String(localized: "History Deletion", language: AppLanguage.menuBarLocale)
+        title = AppLanguage.menuBarLocale.text("History Deletion")
     }
 
     func undo() -> DataUndoOutcome {
@@ -89,10 +89,7 @@ final class CollectionDeletionUndo: DataUndoStep {
     init(store: CollectionStore, record: CollectionStore.CollectionDeletionRecord) {
         self.store = store
         self.record = record
-        title = String(
-            localized: record.library == nil ? "Collection Deletion" : "Collection Group Deletion",
-            language: AppLanguage.menuBarLocale
-        )
+        title = AppLanguage.menuBarLocale.text(record.library == nil ? "Collection Deletion" : "Collection Group Deletion")
     }
 
     func undo() -> DataUndoOutcome {
@@ -125,7 +122,7 @@ final class CollectionItemRemovalUndo: DataUndoStep {
     init(store: CollectionStore, record: CollectionStore.ItemRemovalRecord) {
         self.store = store
         self.record = record
-        title = String(localized: "Removal from Collection", language: AppLanguage.menuBarLocale)
+        title = AppLanguage.menuBarLocale.text("Removal from Collection")
     }
 
     func undo() -> DataUndoOutcome {

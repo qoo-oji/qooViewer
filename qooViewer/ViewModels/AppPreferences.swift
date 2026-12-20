@@ -318,13 +318,13 @@ final class AppPreferences: ObservableObject {
     var defaultPrivateWindowTitlePrefix: String {
         // カタログのキーは "(Private) %@"(ウインドウのタイトルの組み立てにずっと使ってきたもの)。訳語の側で語順が
         // 変わっていても崩れないよう、本題を空にした形から前置きだけを取り出す。
-        String(localized: "(Private) \("")", language: effectiveLocale).trimmingCharacters(in: .whitespaces)
+        effectiveLocale.text("(Private) \("")").trimmingCharacters(in: .whitespaces)
     }
 
     /// シークレットウインドウのタイトル。`base` は本の名前やフォルダ名など、ノーマルウインドウならそのまま出すもの。
     func privateWindowTitle(for base: String) -> String {
         guard let privateWindowTitlePrefix else {
-            return String(localized: "(Private) \(base)", language: effectiveLocale)
+            return effectiveLocale.text("(Private) \(base)")
         }
         let prefix = privateWindowTitlePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
         return prefix.isEmpty ? base : "\(prefix) \(base)"
@@ -1296,8 +1296,8 @@ final class AppPreferences: ObservableObject {
 
     /// displayLanguage を実際の Locale に変換したもの。
     /// SwiftUIのView階層外(AppState・ViewerViewModelなど)で動的な文字列を組み立てるときに、
-    /// `String(localized:language:)`(AppLanguage.swift)へ渡す。Foundationの
-    /// `String(localized:locale:)`に渡しても翻訳は切り替わらないので注意(同initのコメント参照)。
+    /// `Locale.text(_:)`(AppLanguage.swift)を呼ぶ。Foundationの
+    /// `String(localized:locale:)`に渡しても翻訳は切り替わらないので注意(`Locale.text`のコメント参照)。
     /// View階層内では `.environment(\.locale:)` 経由で自動的に反映されるため、通常はこちらを使う必要はない。
     var effectiveLocale: Locale {
         displayLanguage.locale

@@ -258,24 +258,33 @@ extension ArchiveOperationError: LocalizedError {
         let locale = AppLanguage.currentLocale
         switch self {
         case let .encrypted(archive):
-            return String(format: String(localized: "“%@” is protected with a password. qooViewer can’t extract encrypted archives.", language: locale),
-                          archive.lastPathComponent)
+            return locale.text("“%@” is protected with a password. qooViewer can’t extract encrypted archives.", archive.lastPathComponent)
         case let .multiVolume(archive):
-            return String(format: String(localized: "“%@” is split into several files. qooViewer can’t extract split archives.", language: locale),
-                          archive.lastPathComponent)
+            return locale.text("“%@” is split into several files. qooViewer can’t extract split archives.", archive.lastPathComponent)
         case let .unreadable(archive):
-            return String(format: String(localized: "“%@” couldn’t be read. It may be damaged, encrypted, or compressed with a method qooViewer doesn’t support.", language: locale),
-                          archive.lastPathComponent)
+            return locale.text(
+                "“%@” couldn’t be read. It may be damaged, encrypted, or compressed with a method qooViewer doesn’t support.",
+                archive.lastPathComponent
+            )
         case let .tooManyEntries(archive, count, limit):
             // 数は桁区切りで(「100001個」では読みにくかった ―― 2026-10-24 の実機確認)。
-            return String(format: String(localized: "“%1$@” contains %2$@ files, more than qooViewer extracts at once (%3$@).", language: locale),
-                          archive.lastPathComponent, count.formatted(.number.locale(locale)), limit.formatted(.number.locale(locale)))
+            return locale.text(
+                "“%1$@” contains %2$@ files, more than qooViewer extracts at once (%3$@).",
+                archive.lastPathComponent,
+                count.formatted(.number.locale(locale)),
+                limit.formatted(.number.locale(locale))
+            )
         case let .tooLarge(archive, limit):
-            return String(format: String(localized: "“%1$@” would expand to more than %2$@, so it wasn’t extracted.", language: locale),
-                          archive.lastPathComponent, Int64(clamping: limit).byteCountText(locale: locale))
+            return locale.text(
+                "“%1$@” would expand to more than %2$@, so it wasn’t extracted.",
+                archive.lastPathComponent,
+                Int64(clamping: limit).byteCountText(locale: locale)
+            )
         case let .suspiciousCompressionRatio(archive):
-            return String(format: String(localized: "“%@” expands to far more than its size, which is typical of a damaged or malicious archive, so it wasn’t extracted.", language: locale),
-                          archive.lastPathComponent)
+            return locale.text(
+                "“%@” expands to far more than its size, which is typical of a damaged or malicious archive, so it wasn’t extracted.",
+                archive.lastPathComponent
+            )
         }
     }
 }

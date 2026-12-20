@@ -334,14 +334,12 @@ final class MetadataWorkspace {
         let input = workspace.rowsInput()
         workspace.isBuildingInitialRows = true
         workspace.subscription = generator.updates.sink { [weak workspace] update in
-            MainActor.assumeIsolated {
-                guard let workspace else { return }
-                if workspace.isBuildingInitialRows {
-                    workspace.missedUpdateWhileBuilding = true
-                    return
-                }
-                workspace.generatorDidUpdate(update)
+            guard let workspace else { return }
+            if workspace.isBuildingInitialRows {
+                workspace.missedUpdateWhileBuilding = true
+                return
             }
+            workspace.generatorDidUpdate(update)
         }
         let built = await Task.detached(priority: .userInitiated) { Self.buildRows(input) }.value
         workspace.isBuildingInitialRows = false
@@ -468,7 +466,7 @@ final class MetadataWorkspace {
     }
 
     /// 提案は変わらず、行の形(ロック・直した欄)や実体の有無だけが変わった本の行を作り直す。
-    private func refreshRegistration(_ ids: some Sequence<String>) {
+    private func refreshRegistration(_ ids: [String]) {
         var changed: [Int] = []
         for id in ids {
             guard let position = positionByID[id] else { continue }
@@ -513,7 +511,7 @@ final class MetadataWorkspace {
 
     /// 行の形を DB へ書き、メタデータ生成に読み直してもらう。値は、ロックを掛けた本(`lockValues`)なら見えている値、
     /// ほかは DB の今の値のまま(ロックしていない本の値はメタデータ生成が書く)。
-    private func commit(_ ids: some Sequence<String>, lockValues: [String: BookMetadataValues] = [:]) {
+    private func commit(_ ids: [String], lockValues: [String: BookMetadataValues] = [:]) {
         var mounts: VolumeTable?
         let sorted = Set(ids).sorted()
         // 手がかりはメインの外で作って後から入れる(`BookMetadataStore.fillLocators`。2026-09-23 の 3 回目の監査の低: 「すべて選択」
@@ -769,7 +767,7 @@ final class MetadataWorkspace {
             numbers[id] = (name, (number < 0 ? "-" : "") + String(repeating: "0", count: max(0, width - digits.count)) + digits)
             number += step
         }
-        edit("Number the volumes again".ui, numbers.keys) { input in
+        edit("Number the volumes again".ui, Set(numbers.keys)) { input in
             guard let (name, volume) = numbers[input.id] else { return }
             input.confirmation = .series(name: name, volume: volume, fields: Self.fieldsForNewVolume(input.confirmation))
         }
@@ -1072,13 +1070,13 @@ final class MetadataWorkspace {
             for id in targets { if let row = row(id) { values[id] = row.values } }
             for id in targets { states[id] = BookMetadataRowState(isLocked: true, ruleSet: states[id]?.ruleSet) }
             forgetUndo(for: targets)
-            refreshRegistration(targets)
-            commit(values.keys, lockValues: values)
+            refreshRegistration(Array(targets))
+            commit(Array(values.keys), lockValues: values)
             return
         }
         for id in targets { states[id] = BookMetadataRowState(isLocked: true, ruleSet: states[id]?.ruleSet) }
         forgetUndo(for: targets)
-        refreshRegistration(targets)
+        refreshRegistration(Array(targets))
         // 待っている間に、メタデータ生成の回(行の形を DB から読み直す)や外の変更の知らせ(`applyExternalChanges`)が、まだ DB に
         // 鍵の無い行の形で `states` を上書きする。以前は読みが届いた後に `isLocked(id)` で確かめ直していたので、書き換え中のセルを
         // 確定させた直後に鍵を押すと(2026-10-04 の監査 MD-7 の直しで、確定が鍵の直前に入るようになった)、上書きで鍵が外れ、
@@ -1100,8 +1098,8 @@ final class MetadataWorkspace {
                 if let row = self.row(id) { values[id] = row.values }
             }
             self.working -= 1
-            self.refreshRegistration(values.keys)
-            self.commit(values.keys, lockValues: values)
+            self.refreshRegistration(Array(values.keys))
+            self.commit(Array(values.keys), lockValues: values)
         }
     }
 
@@ -1123,8 +1121,8 @@ final class MetadataWorkspace {
             full[id] = confirmation
         }
         forgetUndo(for: targets)
-        refreshRegistration(targets)
-        commit(full.keys)
+        refreshRegistration(Array(targets))
+        commit(Array(full.keys))
 
         let previous = tail
         working += 1
@@ -1168,7 +1166,7 @@ final class MetadataWorkspace {
         let changed = next.symmetricDifference(missing)
         guard !changed.isEmpty else { return }
         missing = next
-        refreshRegistration(changed)
+        refreshRegistration(Array(changed))
     }
 
     /// 本のメタデータを削除して一覧から外す(右クリックの「メタデータを削除…」。利用者の指示 2026-09-22: 削除したら
@@ -1407,7 +1405,7 @@ final class MetadataWorkspace {
 
     /// 本ごとの直した欄を書き換える操作を、取り消せる 1 歩として行う。**ロックした本は変えない**。書き換えたらその場で DB へ書く。
     /// `presetChange` は、その本のルールセットの選び直し(nil を返せば選択を外す)。
-    private func edit(_ name: String, _ ids: some Sequence<String>,
+    private func edit(_ name: String, _ ids: Set<String>,
                       presetChange: ((String) -> String?)? = nil, _ change: (inout Draft) -> Void) {
         var previous: [String: BookMetadataRowState] = [:]
         var changed: [String] = []

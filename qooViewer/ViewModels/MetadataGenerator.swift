@@ -124,11 +124,9 @@ final class MetadataGenerator {
             })
         }
         FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
-            MainActor.assumeIsolated {
-                // 付けたボリュームの本は、無かったのではなく見えなかっただけかもしれない。
-                self?.absent = []
-                self?.schedule()
-            }
+            // 付けたボリュームの本は、無かったのではなく見えなかっただけかもしれない。
+            self?.absent = []
+            self?.schedule()
         }.store(in: &subscriptions)
         corpusStore.changes.sink { [weak self] in self?.schedule() }.store(in: &subscriptions)
         schedule(delay: initialDelay)

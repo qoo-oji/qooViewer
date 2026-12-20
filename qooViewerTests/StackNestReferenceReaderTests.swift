@@ -187,7 +187,8 @@ struct StackNestReferenceReaderTests {
     }
 
     @Test("取り消しは FileSystem の旗として部品の読み出しへ届く(応答の止まったページを待っていても、取り消すと数秒以内に CancellationError)")
-    func cancellationReachesThePageRead() async throws {
+    // 期限を計るので、メインの外で走る(並んで走るテストがメインを期限より長く塞ぐと、届いた答えをメインで受け取れずに落ちた)。
+    nonisolated func cancellationReachesThePageRead() async throws {
         let fixture = try StackNestTestBook(pageCount: 3)
         defer { fixture.close() }
         let reader = try StackNestReferenceReader(referenceFileURL: fixture.referenceURL)

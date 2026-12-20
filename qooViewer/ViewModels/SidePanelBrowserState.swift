@@ -236,14 +236,14 @@ final class SidePanelBrowserState: ObservableObject {
             reload()
         }
         changeObservation = (changeCenter ?? .defaultForState()).changes.sink { [weak self] change in
-            MainActor.assumeIsolated { self?.handleFileSystemChange(change) }
+            self?.handleFileSystemChange(change)
         }
         guard observesSystem else { return }
         systemObservations = [
             NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.reloadWhenVisible() } },
+                .sink { [weak self] _ in self?.reloadWhenVisible() },
             FileSystem.volumeChanges()
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.reloadWhenVisible() } },
+                .sink { [weak self] _ in self?.reloadWhenVisible() },
         ]
     }
 
@@ -621,7 +621,7 @@ final class SidePanelBrowserState: ObservableObject {
         Task { [weak self] in
             guard let folderAccess = self?.folderAccess,
                   await folderAccess.requestAccess(
-                      toFolder: directory, message: String(localized: "Grant access to this folder.", language: locale),
+                      toFolder: directory, message: locale.text("Grant access to this folder."),
                       locale: locale
                   )
             else { return }

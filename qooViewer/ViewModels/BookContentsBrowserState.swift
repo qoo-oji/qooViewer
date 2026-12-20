@@ -962,7 +962,7 @@ final class BookContentsBrowserState: ObservableObject {
 
     private func localizedErrorMessage(for error: Error, fallback: String.LocalizationValue) -> String {
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        return (error as? LocalizedError)?.errorDescription ?? String(localized: fallback, language: locale)
+        return (error as? LocalizedError)?.errorDescription ?? locale.text(fallback)
     }
 }
 

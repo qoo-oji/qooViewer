@@ -119,8 +119,8 @@ struct CollectionNameSheet: View {
         // ベゼルもその幅+左右のインセットで揃う。余白(chrome)を0にしているのはそのため。
         let labelWidth = MetadataButtonWidthEstimator.equalWidth(
             for: [
-                String(localized: "Cancel", language: locale),
-                String(localized: kind.confirmLiteral, language: locale),
+                locale.text("Cancel"),
+                locale.text(kind.confirmLiteral),
             ],
             minWidth: 60,
             chrome: 0

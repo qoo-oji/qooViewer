@@ -139,19 +139,16 @@ enum BookExportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noEligiblePages:
-            return String(localized: "This book has no pages to export (all pages may be excluded).", language: AppLanguage.currentLocale)
+            return AppLanguage.currentLocale.text("This book has no pages to export (all pages may be excluded).")
         case .pageImageUnavailable(let pageName):
-            return String(
-                format: String(localized: "Couldn't read the image for page “%@”, so this book can't be exported.", language: AppLanguage.currentLocale),
-                pageName
-            )
+            return AppLanguage.currentLocale.text("Couldn't read the image for page “%@”, so this book can't be exported.", pageName)
         case .creationFailed:
-            return String(localized: "Couldn't create the PDF file.", language: AppLanguage.currentLocale)
+            return AppLanguage.currentLocale.text("Couldn't create the PDF file.")
         case .writeFailed(let format, let underlying):
             let template = switch format {
-            case .cbz: String(localized: "Couldn't write the CBZ file: %@", language: AppLanguage.currentLocale)
-            case .epub: String(localized: "Couldn't write the EPUB file: %@", language: AppLanguage.currentLocale)
-            case .pdf: String(localized: "Couldn't write the PDF file: %@", language: AppLanguage.currentLocale)
+            case .cbz: AppLanguage.currentLocale.text("Couldn't write the CBZ file: %@")
+            case .epub: AppLanguage.currentLocale.text("Couldn't write the EPUB file: %@")
+            case .pdf: AppLanguage.currentLocale.text("Couldn't write the PDF file: %@")
             }
             return String(format: template, underlying.localizedDescription)
         }

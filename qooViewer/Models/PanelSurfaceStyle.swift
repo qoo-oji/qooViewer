@@ -75,7 +75,7 @@ enum PanelSurface: String, CaseIterable, Identifiable, Hashable {
 
     /// 面の名前を、環境設定「表示言語」(View の `@Environment(\.locale)`)で引いたもの。
     func title(language locale: Locale) -> String {
-        String(localized: titleValue, language: locale)
+        locale.text(titleValue)
     }
 
     /// この面の既定値。**すべて「これまでの見た目と1ピクセルも変わらない」値**にしてある

@@ -311,7 +311,7 @@ suite の一覧は [02](02-project-and-build.md#テストターゲットqooviewe
 `PageLayoutState ↔ PageSpreadPosition` / `PagePixelCache` / `BookPageListCache.Entry` の旧版 JSON /
 `ThumbnailDiskCache.trimThreshold` / `TemporaryFileStore.isStaleEntry` / `ImageDecoder` /
 `ContrastCorrector` / `DirectoryBrowser.sortedEntries` / `SiblingFinder` / `FileNodeIdentifier` /
-`QooLibraryExportFile` の往復と版 2 / `RemappableKey`・`MouseTrigger` / `String(localized:language:)`。
+`QooLibraryExportFile` の往復と版 2 / `RemappableKey`・`MouseTrigger` / `Locale.text(_:)`。
 
 計画から変えたところ:
 - **旧版の JSON はフィクスチャにしなかった**(`Fixtures/json/` を作っていない)。読めるテキストなので、

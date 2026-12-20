@@ -112,9 +112,7 @@ final class FileBrowserVideoThumbnailWarmer {
                 preferences.$fileBrowserFeatureEnabled
             )
             .sink { [weak self] items, videoEnabled, cacheEnabled, featureEnabled in
-                MainActor.assumeIsolated {
-                    self?.update(roots: items.map(\.url), isEnabled: videoEnabled && cacheEnabled && featureEnabled)
-                }
+                self?.update(roots: items.map(\.url), isEnabled: videoEnabled && cacheEnabled && featureEnabled)
             }
     }
 

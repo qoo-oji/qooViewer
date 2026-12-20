@@ -626,7 +626,7 @@ struct CollectionSidebar: View {
     /// 「いま一覧に居る」ことが左ペインから読めず、戻る手段も「選んでいるグループをもう一度押す」という見えない操作だけだった
     /// (そちらも残してある)。右の数はコレクションの数。
     private func allCollectionsRow(count: Int) -> some View {
-        let title = String(localized: "All Collections", language: locale)
+        let title = locale.text("All Collections")
         return listRowButton(title: title, count: count, isSelected: openedCollectionID == nil) {
             takeListFocus()
             // 出てきたコレクションを中央の一覧で選んだ状態にする(見出しの ‹ と同じ。WelcomeLibraryState.leaveCollection)。
@@ -652,7 +652,7 @@ struct CollectionSidebar: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
-                        .help(String(localized: "This synced collection needs your attention.", language: locale))
+                        .help(locale.text("This synced collection needs your attention."))
                 }
                 Text(verbatim: "\(count)")
                     .font(.caption.monospacedDigit())

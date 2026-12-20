@@ -53,7 +53,7 @@ final class ViewerExport: ObservableObject {
             do {
                 try await writeImage(request, pages: pages, from: viewModel, preferences: preferences, window: window)
             } catch is UnreadableImage {
-                imageErrorMessage = String(localized: "Couldn't read the image to export.", language: preferences.effectiveLocale)
+                imageErrorMessage = preferences.effectiveLocale.text("Couldn't read the image to export.")
             } catch {
                 imageErrorMessage = error.localizedDescription
             }
@@ -103,7 +103,7 @@ final class ViewerExport: ObservableObject {
 
         let panel = ChoosingPanel.save(
             [ImageExporter.contentType(forExtension: fileExtension)], name: fileName,
-            message: String(localized: "Choose where to save the exported image.", language: preferences.effectiveLocale)
+            message: preferences.effectiveLocale.text("Choose where to save the exported image.")
         )
         guard let url = await WindowSheet.chooseURLs(panel, for: window.window)?.first else { return }
 

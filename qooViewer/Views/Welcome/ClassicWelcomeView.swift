@@ -42,7 +42,7 @@ struct ClassicWelcomeView: View {
         // (アプリ内の表示言語)で1回だけ解決してから両方に使う。
         let columns = [
             recentEntries.isEmpty ? nil : WelcomeQuickOpenColumn(
-                title: String(localized: "Recent Files", language: locale),
+                title: locale.text("Recent Files"),
                 items: recentEntries.map { entry in
                     // bookIDはキャッシュ済みのパス。ここでブックマークを解決しては
                     // いけない(RecentFilesStoreの型コメント参照)。解決するのは

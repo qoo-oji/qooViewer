@@ -40,7 +40,7 @@ final class FileBrowserTreeServers {
             directory.$servers.combineLatest(directory.$isLocalNetworkDenied)
                 .removeDuplicates { $0 == $1 }
                 .sink { [weak self] names, denied in
-                    MainActor.assumeIsolated { self?.onServersChange(names, denied) }
+                    self?.onServersChange(names, denied)
                 },
             directory.$connectingServers.removeDuplicates().dropFirst().sink { [weak self] _ in
                 // 回転表示は次のランループで(publish は値が入る前に届く)。
@@ -65,13 +65,12 @@ final class FileBrowserTreeServers {
     /// 戻して qooViewer へ戻れば、探し直して並ぶ(`NetworkServerDirectory.refreshOnActivation`)。
     func explainLocalNetworkAccess(in window: NSWindow?) {
         let alert = NSAlert()
-        alert.messageText = String(localized: "qooViewer can’t look for devices on your local network.", language: locale)
-        alert.informativeText = String(
-            localized: "To allow it, open System Settings, choose Privacy & Security, then Local Network, and turn on qooViewer.",
-            language: locale
+        alert.messageText = locale.text("qooViewer can’t look for devices on your local network.")
+        alert.informativeText = locale.text(
+            "To allow it, open System Settings, choose Privacy & Security, then Local Network, and turn on qooViewer."
         )
-        alert.addButton(withTitle: String(localized: "Open System Settings", language: locale))
-        alert.addButton(withTitle: String(localized: "Cancel", language: locale))
+        alert.addButton(withTitle: locale.text("Open System Settings"))
+        alert.addButton(withTitle: locale.text("Cancel"))
         Task {
             guard await WindowSheet.run(alert, for: window) == .alertFirstButtonReturn,
                   let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")
@@ -105,7 +104,7 @@ final class FileBrowserTreeServers {
             case .failed(let status) where status == NetworkVolumeConnectorPolicy.refusedStatus:
                 // サービスが送らずに断った(一覧に無い名前など)。macOS は何も出していないので、ここで知らせる。
                 self.showProblem(
-                    title: String(format: String(localized: "Couldn’t connect to “%@”.", language: self.locale), server),
+                    title: self.locale.text("Couldn’t connect to “%@”.", server),
                     message: Self.message(forNetFSStatus: status)
                 )
             case .failed:
@@ -115,8 +114,8 @@ final class FileBrowserTreeServers {
                 break
             case .unavailable:
                 self.showProblem(
-                    title: String(format: String(localized: "Couldn’t connect to “%@”.", language: self.locale), server),
-                    message: String(localized: "The network connection service isn’t available.", language: self.locale)
+                    title: self.locale.text("Couldn’t connect to “%@”.", server),
+                    message: self.locale.text("The network connection service isn’t available.")
                 )
             }
         }

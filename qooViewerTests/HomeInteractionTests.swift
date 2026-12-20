@@ -195,12 +195,12 @@ struct HomeInteractionTests {
             Issue.record("空のフォルダ 1 つで窓を作ろうとした")
             return
         }
-        #expect(single == String(format: String(localized: "“%@” can’t be opened as a book.", language: locale), "empty"))
+        #expect(single == locale.text("“%@” can’t be opened as a book.", "empty"))
         guard case .refuse(let several) = ExternalOpenPreparation.prepareForNewWindow([empty, note], order: .byName, locale: locale) else {
             Issue.record("本でないものだけで窓を作ろうとした")
             return
         }
-        #expect(several == String(localized: "None of the items can be opened as a book.", language: locale))
+        #expect(several == locale.text("None of the items can be opened as a book."))
         guard case .open(let request) = ExternalOpenPreparation.prepareForNewWindow([empty, book], order: .byName, locale: locale) else {
             Issue.record("本を開かなかった")
             return

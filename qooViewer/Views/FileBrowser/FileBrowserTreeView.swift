@@ -412,7 +412,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 MainActor.assumeIsolated { self?.reloadRemoteExpandedRows() }
             }
             volumeObservation = FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.reloadVolumes() }
+                self?.reloadVolumes()
             }
         }
 
@@ -1238,11 +1238,11 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 let cell = (outlineView.makeView(withIdentifier: identifier, owner: nil) as? GroupCellView)
                     ?? GroupCellView(identifier: identifier)
                 cell.configure(
-                    title: String(localized: group.title, language: locale),
+                    title: locale.text(group.title),
                     outlineWidth: outlineWidth,
                     showsAddButton: group == .favorites,
                     isAddEnabled: allowsEditingFavorites,
-                    addHelp: String(localized: "Add Folder to Favorite Locations…", language: locale),
+                    addHelp: locale.text("Add Folder to Favorite Locations…"),
                     target: self, action: #selector(addFavorite(_:))
                 )
                 return cell
@@ -1260,7 +1260,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             case .networkNotice:
                 cell.icon?.image = FileBrowserIconProvider.networkNoticeIcon
                 cell.configure(
-                    text: String(localized: "Local network access isn’t allowed", language: locale),
+                    text: locale.text("Local network access isn’t allowed"),
                     color: .secondaryLabelColor, outlineWidth: outlineWidth
                 )
             default:
@@ -1270,7 +1270,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             if node.kind == .volume, let path = node.url?.standardizedFileURL.path, unmountableMountPoints.contains(path) {
                 cell.setAccessory(
                     symbol: "eject",
-                    help: String(format: String(localized: "Unmount “%@”", language: locale), node.name),
+                    help: locale.text("Unmount “%@”", node.name),
                     outlineWidth: outlineWidth, target: self, action: #selector(unmountVolume(_:))
                 )
                 cell.accessoryButton?.isEnabled = !unmountingMountPoints.contains(path)
@@ -1570,7 +1570,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 menu.removeAllItems()
                 menu.autoenablesItems = false
                 let item = NSMenuItem(
-                    title: String(localized: "Connect", language: locale), action: #selector(connectFromMenu(_:)), keyEquivalent: ""
+                    title: locale.text("Connect"), action: #selector(connectFromMenu(_:)), keyEquivalent: ""
                 )
                 item.target = self
                 item.representedObject = server
@@ -1591,7 +1591,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             if case .favorite(let id) = node.kind {
                 menu.addItem(.separator())
                 let item = NSMenuItem(
-                    title: String(localized: "Remove from Favorite Locations", language: locale),
+                    title: locale.text("Remove from Favorite Locations"),
                     action: #selector(removeFavorite(_:)), keyEquivalent: ""
                 )
                 item.target = self

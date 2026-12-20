@@ -150,7 +150,7 @@ struct CollectionAutoFolderRow: View {
     /// ここではドロップ中の枠を自分で太らせたい、という事情も重なる。
     private var pathField: some View {
         TextField(
-            String(localized: "None (no auto-add)", language: locale), text: $pathText
+            locale.text("None (no auto-add)"), text: $pathText
         )
         .textFieldStyle(.plain)
         .lineLimit(1)
@@ -182,8 +182,8 @@ struct CollectionAutoFolderRow: View {
     private func choose() {
         let panel = ChoosingPanel.open(
             .folders,
-            prompt: String(localized: "Choose", language: locale),
-            message: String(localized: "Choose a folder whose new books are added to this collection.", language: locale),
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose a folder whose new books are added to this collection."),
             startingAt: panelStartDirectory()
         )
         WindowSheet.beginChoosing(panel) { urls in
@@ -233,7 +233,7 @@ struct CollectionAutoFolderRow: View {
     private func grantAccess(to folder: URL) {
         Task {
             _ = await folderAccess.requestAccess(
-                toFolder: folder, message: String(localized: "Grant access to this folder.", language: locale),
+                toFolder: folder, message: locale.text("Grant access to this folder."),
                 locale: locale
             )
         }

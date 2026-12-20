@@ -103,17 +103,26 @@ final class FileBrowserOperations: ObservableObject {
         openBookCheck: [URL] = [], _ ask: (any FileBrowserOperationPresenting) async -> Answer
     ) async -> Answer? {
         guard let presenter, !isReadOnly else { return nil }
+        let hiddenPreparing = hidePreparing()
+        let answer = await ask(presenter)
+        return acceptsAnswer(restoring: hiddenPreparing, openBookCheck: openBookCheck) ? answer : nil
+    }
+
+    // `asking` の前後。答えの型が要らない所を分けてある(中に書くと、答えの型の数だけ複製される)。
+
+    private func hidePreparing() -> FileBrowserActivity? {
         // 尋ねている間は前段の帯(「準備しています…」)を下げる ―― 確認の後ろで「準備しています」が出続けないように。答えを
         // もらったら出し直す(`enqueue` の title)。
         let hiddenPreparing = pendingActivity.flatMap { $0.id == preparingActivityID ? $0 : nil }
         if let hiddenPreparing { endActivity(hiddenPreparing.id) }
-        let answer = await ask(presenter)
+        return hiddenPreparing
+    }
+
+    private func acceptsAnswer(restoring hiddenPreparing: FileBrowserActivity?, openBookCheck: [URL]) -> Bool {
         if let hiddenPreparing, pendingActivity == nil {
             _ = beginActivity(title: hiddenPreparing.title, cancellation: nil, id: hiddenPreparing.id)
         }
-        if isReadOnly { return nil }
-        if !openBookCheck.isEmpty, refusesBecauseOpenInViewer(openBookCheck) { return nil }
-        return answer
+        return !isReadOnly && (openBookCheck.isEmpty || !refusesBecauseOpenInViewer(openBookCheck))
     }
 
     /// **ロックされた項目があれば先に尋ねる**(2026-09-14。以前は OS が断って「権限がありません」と出るだけだった)。続ける項目と、
@@ -150,8 +159,8 @@ final class FileBrowserOperations: ObservableObject {
         guard let conflict = Self.openBookConflict(among: urls, openBookPaths: openBookPaths()) else { return false }
         let locale = AppLanguage.currentLocale
         presenter?.showProblem(FileBrowserProblem(
-            title: String(format: String(localized: "“%@” is open in qooViewer.", language: locale), conflict.lastPathComponent),
-            message: String(localized: "Close the book, then try again.", language: locale)
+            title: locale.text("“%@” is open in qooViewer.", conflict.lastPathComponent),
+            message: locale.text("Close the book, then try again.")
         ))
         return true
     }
@@ -217,7 +226,7 @@ final class FileBrowserOperations: ObservableObject {
         let cancellation = Cancellation()
         let locale = AppLanguage.currentLocale
         let title = String(
-            format: isRedo ? String(localized: "Redoing %@…", language: locale) : String(localized: "Undoing %@…", language: locale),
+            format: isRedo ? locale.text("Redoing %@…") : locale.text("Undoing %@…"),
             command.displayName
         )
         let token = beginActivity(title: title, cancellation: cancellation)
@@ -444,7 +453,7 @@ final class FileBrowserOperations: ObservableObject {
             if let volume = mountPoints.first {
                 self.presenter?.showProblem(FileBrowserProblem(
                     title: FileOperationError.volumeCannotBeDeleted(volume).localizedDescription,
-                    message: String(localized: "To remove it, eject it in the Finder.", language: AppLanguage.currentLocale)
+                    message: AppLanguage.currentLocale.text("To remove it, eject it in the Finder.")
                 ))
                 return
             }
@@ -484,11 +493,11 @@ final class FileBrowserOperations: ObservableObject {
             let locale = AppLanguage.currentLocale
             let title = canTrash
                 ? (urls.count == 1
-                    ? String(format: String(localized: "Moving “%@” to the Trash…", language: locale), urls[0].lastPathComponent)
-                    : String(format: String(localized: "Moving %lld items to the Trash…", language: locale), urls.count))
+                    ? locale.text("Moving “%@” to the Trash…", urls[0].lastPathComponent)
+                    : locale.text("Moving %lld items to the Trash…", urls.count))
                 : (urls.count == 1
-                    ? String(format: String(localized: "Deleting “%@”…", language: locale), urls[0].lastPathComponent)
-                    : String(format: String(localized: "Deleting %lld items…", language: locale), urls.count))
+                    ? locale.text("Deleting “%@”…", urls[0].lastPathComponent)
+                    : locale.text("Deleting %lld items…", urls.count))
             await self.run(command, title: title, cancellation: nil, affected: urls.map { $0.deletingLastPathComponent() }) { _ in [] }
         }
     }
@@ -499,7 +508,7 @@ final class FileBrowserOperations: ObservableObject {
     @discardableResult
     func newFolder(in folder: URL) -> Task<Void, Never> {
         guard !isReadOnly else { return Task {} }
-        return enqueue(title: String(localized: "Creating a New Folder…", language: AppLanguage.currentLocale)) { [weak self] in
+        return enqueue(title: AppLanguage.currentLocale.text("Creating a New Folder…")) { [weak self] in
             guard let self else { return }
             let existing = await Self.names(in: folder) ?? []
             let name = FileNameValidation.untitledFolderName(existing: existing)
@@ -519,7 +528,7 @@ final class FileBrowserOperations: ObservableObject {
     func makeAliases(_ entries: [FileBrowserEntry]) -> Task<Void, Never> {
         guard !isReadOnly else { return Task {} }
         let items = entries.filter { !$0.isVolume }.map(\.url)
-        return enqueue(title: String(localized: "Making Aliases…", language: AppLanguage.currentLocale)) { [weak self] in
+        return enqueue(title: AppLanguage.currentLocale.text("Making Aliases…")) { [weak self] in
             guard let self, !items.isEmpty else { return }
             let command = MakeAliasesCommand(items: items, fileOps: self.fileOps)
             let affected = Array(Set(items.map { $0.deletingLastPathComponent() }))
@@ -532,9 +541,7 @@ final class FileBrowserOperations: ObservableObject {
     func rename(_ entry: FileBrowserEntry, to newName: String) -> Task<Void, Never> {
         guard !isReadOnly else { return Task {} }
         let url = entry.url
-        let renamingTitle = String(
-            format: String(localized: "Renaming “%@”…", language: AppLanguage.currentLocale), url.lastPathComponent
-        )
+        let renamingTitle = AppLanguage.currentLocale.text("Renaming “%@”…", url.lastPathComponent)
         return enqueue(title: renamingTitle) { [weak self] in
             guard let self else { return }
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -643,7 +650,7 @@ final class FileBrowserOperations: ObservableObject {
             if let problem = BulkRename.firstProblem(in: plan), let reason = problem.problem {
                 // シートが押させないはずだが、決め直した結果で出たときの受け皿。何も変えない(Finder と同じ)。
                 self.presenter?.showProblem(FileBrowserProblem(
-                    title: String(localized: "The items couldn’t be renamed.", language: locale),
+                    title: locale.text("The items couldn’t be renamed."),
                     message: reason.message(for: problem.originalName, locale: locale)
                 ))
                 return
@@ -662,7 +669,7 @@ final class FileBrowserOperations: ObservableObject {
             let command = BulkRenameFileCommand(
                 renames: renames, unlockingLocked: confirmed.unlocks, progress: sink, cancellation: cancellation, fileOps: self.fileOps
             )
-            let title = String(format: String(localized: "Renaming %lld items…", language: locale), renames.count)
+            let title = locale.text("Renaming %lld items…", renames.count)
             await self.run(command, title: title, cancellation: cancellation, affected: [folder]) { _ in
                 command.receipts.map(\.renamed)
             }
@@ -703,8 +710,8 @@ final class FileBrowserOperations: ObservableObject {
             )
             let locale = AppLanguage.currentLocale
             let title = urls.count == 1
-                ? String(format: String(localized: "Compressing “%@”…", language: locale), first.lastPathComponent)
-                : String(format: String(localized: "Compressing %lld items…", language: locale), urls.count)
+                ? locale.text("Compressing “%@”…", first.lastPathComponent)
+                : locale.text("Compressing %lld items…", urls.count)
             await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
                 command.receipt.map { [$0.destination] } ?? []
             }
@@ -741,8 +748,8 @@ final class FileBrowserOperations: ObservableObject {
             )
             let locale = AppLanguage.currentLocale
             let title = archives.count == 1
-                ? String(format: String(localized: "Extracting “%@”…", language: locale), first.lastPathComponent)
-                : String(format: String(localized: "Extracting %lld archives…", language: locale), archives.count)
+                ? locale.text("Extracting “%@”…", first.lastPathComponent)
+                : locale.text("Extracting %lld archives…", archives.count)
             await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
                 command.receipts.map(\.destination)
             }
@@ -794,7 +801,7 @@ final class FileBrowserOperations: ObservableObject {
     @discardableResult
     private func enqueue(title: String? = nil, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let previous = queueTail
-        let preparingTitle = title ?? String(localized: "Preparing…", language: AppLanguage.currentLocale)
+        let preparingTitle = title ?? AppLanguage.currentLocale.text("Preparing…")
         // **並んでいる間も自分と状態を持っておく**(2026-09-15 の 3 回目の監査)。仕事の閉包は `[weak self]` で、状態は弱く持つので、以前は
         // 走っている操作の途中でウインドウを閉じると、後ろに並んでいた操作(ペースト・取り消し)が確認も報告も無く捨てられていた
         // (`detachFromWindow` の「並んでいる操作は止めない」と食い違う)。持つのは並んだ仕事が終わるまでだけ。
@@ -1042,9 +1049,9 @@ final class FileBrowserOperations: ObservableObject {
     /// 取り消しの題(「%lld 項目の移動」など)。
     static func transferName(count: Int, kind: TransferKind, locale: Locale = AppLanguage.currentLocale) -> String {
         let format = switch kind {
-        case .move: String(localized: "Move of %lld Items", language: locale)
-        case .copy: String(localized: "Copy of %lld Items", language: locale)
-        case .moveAndCopy: String(localized: "Move and Copy of %lld Items", language: locale)
+        case .move: locale.text("Move of %lld Items")
+        case .copy: locale.text("Copy of %lld Items")
+        case .moveAndCopy: locale.text("Move and Copy of %lld Items")
         }
         return String(format: format, count)
     }
@@ -1052,9 +1059,9 @@ final class FileBrowserOperations: ObservableObject {
     /// 進捗の帯の題。
     static func activityTitle(count: Int, kind: TransferKind, locale: Locale = AppLanguage.currentLocale) -> String {
         let format = switch kind {
-        case .move: String(localized: "Moving %lld items…", language: locale)
-        case .copy: String(localized: "Copying %lld items…", language: locale)
-        case .moveAndCopy: String(localized: "Moving and copying %lld items…", language: locale)
+        case .move: locale.text("Moving %lld items…")
+        case .copy: locale.text("Copying %lld items…")
+        case .moveAndCopy: locale.text("Moving and copying %lld items…")
         }
         return String(format: format, count)
     }
@@ -1148,10 +1155,8 @@ struct FileBrowserProblem: Equatable {
     static func partialFailure(operationName: String, failures: [FailedItem]) -> FileBrowserProblem {
         let locale = AppLanguage.currentLocale
         return FileBrowserProblem(
-            title: String(
-                // 操作の名前は入れない(「エイリアスを作成で処理できなかった…」のように文が崩れた ―― 2026-10-24。どの項目か・なぜかは一覧が言う)。
-                localized: "Some items couldn’t be processed.", language: locale
-            ),
+            // 操作の名前は入れない(「エイリアスを作成で処理できなかった…」のように文が崩れた ―― 2026-10-24。どの項目か・なぜかは一覧が言う)。
+            title: locale.text("Some items couldn’t be processed."),
             message: listing(failures, locale: locale),
             presentation: .row(item: failures.count == 1 ? failures[0].url : nil)
         )
@@ -1166,7 +1171,7 @@ struct FileBrowserProblem: Equatable {
         switch error as? FileOperationError {
         case .insufficientFreeSpace? where item != nil:
             return FileBrowserProblem(
-                title: String(format: String(localized: "The item “%@” can’t be copied because there isn’t enough free space.", language: locale), item!.lastPathComponent),
+                title: locale.text("The item “%@” can’t be copied because there isn’t enough free space.", item!.lastPathComponent),
                 message: "", presentation: .row(item: item)
             )
         case .destinationInsideSource?:
@@ -1179,7 +1184,7 @@ struct FileBrowserProblem: Equatable {
             let description = error.localizedDescription
             return FileBrowserProblem(
                 title: description.isEmpty
-                    ? String(format: String(localized: "%@ couldn’t be completed.", language: locale), operationName.quotedForDialog(locale: locale))
+                    ? locale.text("%@ couldn’t be completed.", operationName.quotedForDialog(locale: locale))
                     : description,
                 message: "", presentation: .row(item: item)
             )
@@ -1208,8 +1213,8 @@ struct FileBrowserProblem: Equatable {
             return FileBrowserProblem(
                 title: String(
                     format: isRedo
-                        ? String(localized: "%@ could only be partly redone.", language: locale)
-                        : String(localized: "%@ could only be partly undone.", language: locale),
+                        ? locale.text("%@ could only be partly redone.")
+                        : locale.text("%@ could only be partly undone."),
                     // 操作の名前はメニュー(「取り消す」の項目)と同じ「」括りなので、行の題では “…” にする(docs/09 の括りの決まり。
                     // 2026-10-24 の実機確認で「「動かす.zip」の移動は…」と出ていた)。
                     name.quotedForDialog(locale: locale)
@@ -1220,15 +1225,13 @@ struct FileBrowserProblem: Equatable {
         case let .failed(name, reason, canRetry):
             var message = reason
             if canRetry {
-                message += "\n\n" + String(
-                    localized: "It’s still in the Undo history, so you can try again after fixing the problem.", language: locale
-                )
+                message += "\n\n" + locale.text("It’s still in the Undo history, so you can try again after fixing the problem.")
             }
             return FileBrowserProblem(
                 title: String(
                     format: isRedo
-                        ? String(localized: "%@ couldn’t be redone.", language: locale)
-                        : String(localized: "%@ couldn’t be undone.", language: locale),
+                        ? locale.text("%@ couldn’t be redone.")
+                        : locale.text("%@ couldn’t be undone."),
                     name.quotedForDialog(locale: locale)
                 ),
                 message: message,
@@ -1248,10 +1251,7 @@ struct FileBrowserProblem: Equatable {
             return "\(name): \(item.reason)"
         }
         if failures.count > listedFailureLimit {
-            lines.append(String(
-                format: String(localized: "…and %lld more.", language: locale),
-                failures.count - listedFailureLimit
-            ))
+            lines.append(locale.text("…and %lld more.", failures.count - listedFailureLimit))
         }
         return lines.joined(separator: "\n")
     }

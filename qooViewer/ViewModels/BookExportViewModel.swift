@@ -1033,11 +1033,11 @@ class BookExportViewModel: ObservableObject {
         let row = followingRelocations(target, since: noticesApplied)
         // StackNest の参照ファイルの本は、どの経路から来ても書き出さない(鍵付きの全ページ取得になる)。
         guard !isStackNestReferenceFile(row.bookID) else {
-            throw SimpleError(message: String(localized: "A StackNest book can’t be exported.", language: preferences.effectiveLocale))
+            throw SimpleError(message: preferences.effectiveLocale.text("A StackNest book can’t be exported."))
         }
         let noticesBeforeLoading = relocationsDuringExport.count
         guard let sourceURL = await resolveSourceURL(forBookID: row.bookID) else {
-            throw SimpleError(message: String(localized: "The original file/folder couldn't be found.", language: preferences.effectiveLocale))
+            throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
         }
         let scope = FileSystem.beginAccess(sourceURL)
         defer { scope.end() }

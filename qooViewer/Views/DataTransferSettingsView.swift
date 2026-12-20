@@ -81,10 +81,10 @@ struct DataTransferSettingsView: View {
     private var buttonWidth: CGFloat {
         MetadataButtonWidthEstimator.equalWidth(
             for: [
-                String(localized: "Import Saved Data…", language: locale),
-                String(localized: "Export Saved Data…", language: locale),
-                String(localized: "Import Collection Covers…", language: locale),
-                String(localized: "Export Collection Covers…", language: locale),
+                locale.text("Import Saved Data…"),
+                locale.text("Export Saved Data…"),
+                locale.text("Import Collection Covers…"),
+                locale.text("Export Collection Covers…"),
             ],
             minWidth: 0,
             chrome: Self.labelIconChrome

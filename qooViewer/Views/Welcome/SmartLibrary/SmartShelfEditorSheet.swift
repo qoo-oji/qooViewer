@@ -30,7 +30,7 @@ struct SmartShelfEditorSheet: View {
 
     var body: some View {
         let buttonWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Cancel", language: locale), String(localized: "Save", language: locale)],
+            for: [locale.text("Cancel"), locale.text("Save")],
             minWidth: 60, chrome: 0
         )
         VStack(alignment: .leading, spacing: 14) {

@@ -111,9 +111,12 @@ extension LibraryImportExportService {
         await FileSystem.run(urgency: .soon) { access in
             let volumes = ItemStatus.Volumes.current()
             return hints.map { hint in
+                var item: CollectionStore.PendingItem?
                 firstLocated(hint, volumes: volumes, access: access) { url, access in
-                    CollectionStore.makePendingItem(for: url, access: access)
+                    item = CollectionStore.makePendingItem(for: url, access: access)
+                    return item != nil
                 }
+                return item
             }
         }
     }

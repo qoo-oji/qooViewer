@@ -37,7 +37,7 @@ nonisolated enum ZipCompressor {
     static func archiveBaseName(for items: [URL]) -> String {
         if items.count == 1, let item = items.first { return item.lastPathComponent }
         let parent = items.first?.deletingLastPathComponent().lastPathComponent ?? ""
-        return parent.isEmpty || parent == "/" ? String(localized: "Archive", language: AppLanguage.currentLocale) : parent
+        return parent.isEmpty || parent == "/" ? AppLanguage.currentLocale.text("Archive") : parent
     }
 
     /// 入れるものを並べる。**読めないフォルダ・調べられない項目は、どの深さでも失敗させる**(黙って欠けた zip を作らない)。

@@ -898,10 +898,7 @@ final class AppState: ObservableObject {
         guard let pageURL = currentPageFileURL else { return }
         let folderURL = pageURL.deletingLastPathComponent()
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let accessMessage = String(
-            localized: "Grant access to this folder.",
-            language: locale
-        )
+        let accessMessage = locale.text("Grant access to this folder.")
         let bookID = currentBook?.id
         // 許可のパネル(シート)を待つ間に別の本を頼んだら、開かない(開く意図。2026-10-04 のレビューの R6-1)。
         let intent = opening.beginOpenIntent()
@@ -966,10 +963,7 @@ final class AppState: ObservableObject {
         // 「同じフォルダのファイルを開く」に一覧が出ておりこのメソッド自体が呼ばれないはずだが、
         // 念のため一覧を取り直しておく(保険)。
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let accessMessage = String(
-            localized: "Grant access to this folder.",
-            language: locale
-        )
+        let accessMessage = locale.text("Grant access to this folder.")
         Task { @MainActor [weak self] in
             guard let self, await ensureAccess(toFolder: parent, message: accessMessage) else { return }
             reloadSiblingBooks()
@@ -1009,7 +1003,7 @@ final class AppState: ObservableObject {
 
     /// その文。サイドパネルのフォルダブラウザが一覧の代わりに出す文と同じ(SidePanelView.folderSection)。
     nonisolated static func noBrowsableLocationNotice(locale: Locale) -> String {
-        String(localized: "A book from StackNest has no folder that qooViewer can open.", language: locale)
+        locale.text("A book from StackNest has no folder that qooViewer can open.")
     }
 
     /// 開いている本を「コレクションに登録」できるか(メニューバー・ビューアの右クリック)。ライブラリ機能が ON で、記録を残す

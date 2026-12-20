@@ -43,8 +43,8 @@ final class MoveFilesCommand: FileCommand {
         let locale = AppLanguage.currentLocale
         let named = remainingToUndo ?? items
         return named.count == 1
-            ? String(format: String(localized: "Move of “%@”", language: locale), named[0].lastPathComponent)
-            : String(format: String(localized: "Move of %lld Items", language: locale), named.count)
+            ? locale.text("Move of “%@”", named[0].lastPathComponent)
+            : locale.text("Move of %lld Items", named.count)
     }
 
     /// ペースト・D&D の完了音(Finder もペーストで鳴らす)。
@@ -118,8 +118,8 @@ final class CopyFilesCommand: FileCommand {
     var displayName: String {
         let locale = AppLanguage.currentLocale
         return items.count == 1
-            ? String(format: String(localized: "Copy of “%@”", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Copy of %lld Items", language: locale), items.count)
+            ? locale.text("Copy of “%@”", items[0].lastPathComponent)
+            : locale.text("Copy of %lld Items", items.count)
     }
 
     let isUndoable = true
@@ -169,8 +169,8 @@ final class CompressFilesCommand: FileCommand {
     var displayName: String {
         let locale = AppLanguage.currentLocale
         return items.count == 1
-            ? String(format: String(localized: "Compression of “%@”", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Compression of %lld Items", language: locale), items.count)
+            ? locale.text("Compression of “%@”", items[0].lastPathComponent)
+            : locale.text("Compression of %lld Items", items.count)
     }
 
     let isUndoable = true
@@ -228,8 +228,8 @@ final class ExtractArchivesCommand: FileCommand {
     var displayName: String {
         let locale = AppLanguage.currentLocale
         return archives.count == 1
-            ? String(format: String(localized: "Extraction of “%@”", language: locale), archives[0].lastPathComponent)
-            : String(format: String(localized: "Extraction of %lld Archives", language: locale), archives.count)
+            ? locale.text("Extraction of “%@”", archives[0].lastPathComponent)
+            : locale.text("Extraction of %lld Archives", archives.count)
     }
 
     let isUndoable = true
@@ -311,15 +311,15 @@ enum TransferUndo {
     }
 
     static var nothingToRestore: String {
-        String(localized: "There’s nothing to undo.", language: AppLanguage.currentLocale)
+        AppLanguage.currentLocale.text("There’s nothing to undo.")
     }
 
     /// `url` が操作したそのもの(`identity`)なら nil、別のものに変わっていた・無くなっていたならその理由。取り消しが手を付ける前に確かめる。
     nonisolated static func changedReason(for url: URL, since identity: FileIdentity?, access: borrowing FileAccess) -> String? {
         if FileIdentity.matches(url, identity, access: access) { return nil }
         return access.exists(url, followingLinks: false)
-            ? String(localized: "The item at this location was replaced after the operation, so it was left as it is.", language: AppLanguage.currentLocale)
-            : String(localized: "The item could not be found.", language: AppLanguage.currentLocale)
+            ? AppLanguage.currentLocale.text("The item at this location was replaced after the operation, so it was left as it is.")
+            : AppLanguage.currentLocale.text("The item could not be found.")
     }
 
     /// `undo` の結果と、片付いた(戻した・試し直しても戻らない)受領書の添字(`receipts` の中の位置)。
@@ -391,9 +391,8 @@ enum TransferUndo {
             if restoredAt.lastPathComponent != receipt.source.lastPathComponent {
                 failures.append(FailedItem(
                     url: receipt.source,
-                    reason: String(
-                        format: String(localized: "An item with the same name was already there, so it was put back as “%@”.", language: locale),
-                        restoredAt.lastPathComponent
+                    reason: locale.text(
+                        "An item with the same name was already there, so it was put back as “%@”.", restoredAt.lastPathComponent
                     )
                 ))
             } else if problem == nil {
@@ -531,7 +530,7 @@ final class RenameFileCommand: FileCommand {
     }
 
     var displayName: String {
-        String(format: String(localized: "Rename of “%@”", language: AppLanguage.currentLocale), item.lastPathComponent)
+        AppLanguage.currentLocale.text("Rename of “%@”", item.lastPathComponent)
     }
 
     let isUndoable = true
@@ -589,8 +588,8 @@ final class BulkRenameFileCommand: FileCommand {
     var displayName: String {
         let locale = AppLanguage.currentLocale
         return renames.count == 1
-            ? String(format: String(localized: "Rename of “%@”", language: locale), renames[0].item.lastPathComponent)
-            : String(format: String(localized: "Rename of %lld Items", language: locale), renames.count)
+            ? locale.text("Rename of “%@”", renames[0].item.lastPathComponent)
+            : locale.text("Rename of %lld Items", renames.count)
     }
 
     let isUndoable = true
@@ -604,7 +603,7 @@ final class BulkRenameFileCommand: FileCommand {
             report.currentItemName = rename.item.lastPathComponent
             progress?.report(report)
             if cancellation.isRequested {
-                let notProcessed = String(localized: "Not processed.", language: AppLanguage.currentLocale)
+                let notProcessed = AppLanguage.currentLocale.text("Not processed.")
                 failures += renames[index...].map { FailedItem(url: $0.item, reason: notProcessed) }
                 return .partial(succeeded: receipts.count, failures: failures, wasCancelled: true)
             }
@@ -673,8 +672,8 @@ final class TrashFilesCommand: FileCommand {
     var displayName: String {
         let locale = AppLanguage.currentLocale
         return items.count == 1
-            ? String(format: String(localized: "Move of “%@” to the Trash", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Move of %lld Items to the Trash", language: locale), items.count)
+            ? locale.text("Move of “%@” to the Trash", items[0].lastPathComponent)
+            : locale.text("Move of %lld Items to the Trash", items.count)
     }
 
     let isUndoable = true
@@ -726,8 +725,8 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
     var displayName: String {
         let locale = AppLanguage.currentLocale
         return items.count == 1
-            ? String(format: String(localized: "Deletion of “%@”", language: locale), items[0].lastPathComponent)
-            : String(format: String(localized: "Deletion of %lld Items", language: locale), items.count)
+            ? locale.text("Deletion of “%@”", items[0].lastPathComponent)
+            : locale.text("Deletion of %lld Items", items.count)
     }
 
     let isUndoable = false
@@ -741,7 +740,7 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
     }
 
     func undo() async throws -> FileUndoResult {
-        .impossible(reason: String(localized: "Items deleted immediately can’t be restored.", language: AppLanguage.currentLocale))
+        .impossible(reason: AppLanguage.currentLocale.text("Items deleted immediately can’t be restored."))
     }
 }
 
@@ -763,7 +762,7 @@ final class MakeAliasesCommand: FileCommand {
     var displayName: String {
         // 「取り消す」の後ろ・報告の文に入る名前なので名詞の形(日本語で「エイリアスを作成を取り消す」にならないように。
         // メニュー項目の「エイリアスを作成」とは別のキー ―― 2026-10-24)。
-        String(localized: "Make Alias (operation name)", language: AppLanguage.currentLocale)
+        AppLanguage.currentLocale.text("Make Alias (operation name)")
     }
 
     let isUndoable = true
@@ -801,7 +800,7 @@ final class CreateFolderCommand: FileCommand {
 
     var displayName: String {
         // 名詞の形(「新規フォルダの作成を取り消す」。メニュー項目の「新規フォルダ」とは別のキー ―― 2026-10-24)。
-        String(localized: "New Folder (operation name)", language: AppLanguage.currentLocale)
+        AppLanguage.currentLocale.text("New Folder (operation name)")
     }
 
     let isUndoable = true
@@ -833,9 +832,7 @@ final class CreateFolderCommand: FileCommand {
         case .failure(let error): return .impossible(reason: error.localizedDescription, canRetry: true)
         }
         guard isEmpty else {
-            return .impossible(reason: String(
-                localized: "The folder isn’t empty, so it was left in place.", language: AppLanguage.currentLocale
-            ))
+            return .impossible(reason: AppLanguage.currentLocale.text("The folder isn’t empty, so it was left in place."))
         }
         do {
             _ = try await fileOps.moveToTrash([url])

@@ -42,7 +42,7 @@ nonisolated enum WindowTitle {
         case .browser:
             return folderName
         case .smart:
-            return smartLibraryName ?? String(localized: "Smart Library", language: AppLanguage.currentLocale)
+            return smartLibraryName ?? AppLanguage.currentLocale.text("Smart Library")
         case .shelf:
             let name = collectionName ?? libraryName
             guard let name, !name.isEmpty else { return appName }

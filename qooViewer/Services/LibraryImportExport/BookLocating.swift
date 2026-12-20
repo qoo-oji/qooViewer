@@ -42,29 +42,31 @@ extension LibraryImportExportService {
     ///
     /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
     nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool, access: borrowing FileAccess) -> LocatedBook? {
+        var found: LocatedBook?
         firstLocated(hints, volumes: .current(), access: access) { url, access in
-            LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
+            found = LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
+            return true
         }
+        return found
     }
 
-    /// 手がかりを順に試し、見つけた場所から `make` が作れた最初のもの(作れなければ次の手がかりへ)。`make` はスコープを開いている間に呼ぶ。
+    /// 手がかりを順に試し、見つけた場所を `use` が使えた所で止まる(false なら次の手がかりへ)。`use` はスコープを開いている間に呼ぶ。
     /// `locate` と `makePendingItems` が使う(2026-12-19 まで、同じ順番を 2 か所に書いていた)。
-    nonisolated static func firstLocated<T>(
+    nonisolated static func firstLocated(
         _ hints: BookLocatorHints, volumes: ItemStatus.Volumes, access: borrowing FileAccess,
-        make: (URL, borrowing FileAccess) -> T?
-    ) -> T? {
+        use: (URL, borrowing FileAccess) -> Bool
+    ) {
         for data in hints.bookmarks {
             // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中の本も追う(保存データの JSON はバックアップ ―― `trackedURL`)。
             guard let url = ItemStatus.judge(
                 .init(recordedPath: nil, bookmark: data), volumes: volumes, access: access).trackedURL else { continue }
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            if let made = make(url, access) { return made }
+            if use(url, access) { return }
         }
-        guard hints.fallsBackToRecordedPath else { return nil }
+        guard hints.fallsBackToRecordedPath else { return }
         let recorded = access.fileURL(path: hints.bookID)
-        guard access.exists(recorded, followingLinks: true) else { return nil }
-        return make(recorded, access)
+        if access.exists(recorded, followingLinks: true) { _ = use(recorded, access) }
     }
 
     /// 何冊ぶんもまとめて、1 回の `FileSystem` で探す(並びは `hints` のまま)。

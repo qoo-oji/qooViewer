@@ -573,7 +573,7 @@ struct ExportWindowContent<Options: View>: View {
     private func chooseDestinationAndExport(locale: Locale) {
         let panel = ChoosingPanel.open(
             .folders,
-            prompt: String(localized: "Choose", language: locale),
+            prompt: locale.text("Choose"),
             message: configuration.destinationPanelMessage(locale),
             startingAt: configuration.lastUsedFolder.folderPanelStartDirectory()
         )
@@ -596,9 +596,8 @@ struct ExportWindowContent<Options: View>: View {
             // 元の本を走査し、その間ウインドウが固まった)。確かめている間に閉じられたら書き出さない(exportAfterCheckingDiskSpace。
             // 2026-10-04 のレビューの R8a-2)。
             if await viewModel.exportAfterCheckingDiskSpace(destinationFolder: destination) == .insufficientSpace {
-                insufficientSpaceMessage = String(
-                    localized: "The destination volume doesn't have enough free space (at least 1.2× the total size of the selected books is required). Choose a different destination, or select fewer books.",
-                    language: locale
+                insufficientSpaceMessage = locale.text(
+                    "The destination volume doesn't have enough free space (at least 1.2× the total size of the selected books is required). Choose a different destination, or select fewer books."
                 )
             }
         }

@@ -16,7 +16,7 @@ struct StackNestUIRulesTests {
         let suite = PreferencesSuite(label: "stacknest-title")
         let preferences = suite.makePreferences()
         let book = try await FixtureBook.load(fixture.referenceURL)
-        let stackNest = String(localized: "(StackNest) \("Base")", language: preferences.effectiveLocale)
+        let stackNest = preferences.effectiveLocale.text("(StackNest) \("Base")")
         #expect(ContentView.bookWindowTitle(base: "Base", book: book, isPrivateWindow: false, preferences: preferences) == stackNest)
         #expect(stackNest.hasSuffix("Base") && stackNest.contains("StackNest"))
         // シークレットの印が外側(先頭)、StackNest の印がその内側。
@@ -55,9 +55,9 @@ struct StackNestUIRulesTests {
         let book = try await FixtureBook.load(fixture.referenceURL)
         let locale = Locale(identifier: "en")
         #expect(ViewerView.nothingIsRecordedNotice(isPrivateWindow: false, book: book, locale: locale)
-            == String(localized: "Nothing is saved for books from StackNest.", language: locale))
+            == locale.text("Nothing is saved for books from StackNest."))
         #expect(ViewerView.nothingIsRecordedNotice(isPrivateWindow: true, book: book, locale: locale)
-            == String(localized: "Nothing is saved in a private window.", language: locale))
+            == locale.text("Nothing is saved in a private window."))
     }
 
     @Test("置き場所の無い本か: 本の受け渡しの間は、画面に出ている本(MenuCheckmarkState.shownBook)で答える")

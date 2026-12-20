@@ -1189,7 +1189,7 @@ struct FileBrowserOperationsTests {
     func newFolderRequestsRename() async throws {
         let fixture = try Fixture("fbops-newfolder")
         await fixture.showRoot()
-        let untitled = String(localized: "untitled folder", language: AppLanguage.currentLocale)
+        let untitled = AppLanguage.currentLocale.text("untitled folder")
 
         fixture.state.operations.newFolder(in: fixture.root)
         await fixture.finish()
@@ -1359,7 +1359,7 @@ struct FileBrowserOperationsTests {
         #expect(fixture.state.selection == Set(["F00001", "F00002.txt", "F00003.txt"].map {
             FileBrowserState.id(for: fixture.root.appendingPathComponent($0))
         }))
-        #expect(fixture.state.commandStack.undoTitle == String(format: String(localized: "Rename of %lld Items", language: AppLanguage.currentLocale), 3))
+        #expect(fixture.state.commandStack.undoTitle == AppLanguage.currentLocale.text("Rename of %lld Items", 3))
         #expect(fixture.state.bulkRenameSettings == Self.counterAnswer("F"))
 
         fixture.state.operations.undo()
@@ -1800,13 +1800,13 @@ struct FileBrowserOperationsTests {
     @Test("操作の名前を入れる題はかぎ括弧で囲まない(名前の側が「…」の展開 のように括弧を持つので、重なって「「…」の展開」になった)")
     func operationNameTitlesDoNotNestQuotes() {
         let ja = Locale(identifier: "ja")
-        let name = String(format: String(localized: "Extraction of “%@”", language: ja), "slip.zip")
+        let name = ja.text("Extraction of “%@”", "slip.zip")
         let titles: [String.LocalizationValue] = [
             "%@ couldn’t be completed.", "%@ was stopped, but some items couldn’t be put back.",
             "%@ could only be partly undone.", "%@ could only be partly redone.", "%@ couldn’t be undone.", "%@ couldn’t be redone.",
         ]
         for title in titles {
-            let text = String(format: String(localized: title, language: ja), name)
+            let text = ja.text(title, name)
             #expect(text.hasPrefix("「slip.zip」の展開"), "\(text)")
             #expect(!text.contains("「「"), "\(text)")
         }

@@ -146,17 +146,11 @@ final class ShelfCoverExportViewModel: ObservableObject {
         switch outcome {
         case .success(let result):
             didSucceed = result.skipped.isEmpty
-            resultMessage = String(
-                format: String(localized: "Exported %lld collection covers.", language: locale),
-                Int64(result.written)
-            )
+            resultMessage = locale.text("Exported %lld collection covers.", Int64(result.written))
             skippedBookIDs = result.skipped
         case .failure(let error):
             didSucceed = false
-            resultMessage = String(
-                format: String(localized: "Export failed: %@", language: locale),
-                error.localizedDescription
-            )
+            resultMessage = locale.text("Export failed: %@", error.localizedDescription)
         }
         // 書き出している間に変わった表紙(消した・設定した)を一覧へ映す(`reload` のコメント)。結果の文言とチェックは残す。
         reload(keepingSelection: true)

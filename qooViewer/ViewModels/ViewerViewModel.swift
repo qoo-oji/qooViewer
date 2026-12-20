@@ -2410,7 +2410,7 @@ final class ViewerViewModel: ObservableObject {
         // ブックマークの名前(SwiftDataに永続化される実データ)は、後から表示言語を切り替えても
         // 変わらない「作成時点の言語」で作られる。作成時点の表示言語設定(preferences.effectiveLocale)を
         // 使ってその場で解決することで、システム言語とは独立したアプリ内表示言語にも対応する。
-        let pagePrefix = String(localized: "Page", language: preferences.effectiveLocale)
+        let pagePrefix = preferences.effectiveLocale.text("Page")
         // 記録しない本(書く瞬間の判定 ―― 要求 Q38)・同じページに既にある場合はストアが足さない。足したら、一覧はストアの知らせで
         // 読み直し済み。手がかり(居場所のブックマークと識別子)は開いたときにメインの外で作ってある(`MangaBook.sourceFacts`)。
         return bookmarkStore.addBookmark(

@@ -289,8 +289,8 @@ enum ExportDestinationPanel {
     ) async -> URL? {
         let panel = ChoosingPanel.open(
             .folders,
-            prompt: String(localized: "Choose", language: locale),
-            message: String(localized: "Choose a destination folder for the exported book.", language: locale),
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose a destination folder for the exported book."),
             startingAt: format.lastUsedFolder.folderPanelStartDirectory(current: startingAt)
         )
         guard let folder = await WindowSheet.chooseURLs(panel, for: window)?.first else { return nil }

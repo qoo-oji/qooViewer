@@ -226,12 +226,11 @@ struct QooViewerApp: App {
             if FileSystem.onCurrentThread({ RecordStoreFiles.storeFolderCannotBeWritten(storeURL: modelConfiguration.url, access: $0) }) {
                 let alert = NSAlert()
                 alert.alertStyle = .critical
-                alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
-                alert.informativeText = String(
-                    localized: "There isn’t enough free space, or qooViewer can’t write to the folder that holds its saved data.",
-                    language: AppLanguage.currentLocale
+                alert.messageText = AppLanguage.currentLocale.text("Your saved data can’t be opened.")
+                alert.informativeText = AppLanguage.currentLocale.text(
+                    "There isn’t enough free space, or qooViewer can’t write to the folder that holds its saved data."
                 )
-                alert.addButton(withTitle: String(localized: "Quit", language: AppLanguage.currentLocale))
+                alert.addButton(withTitle: AppLanguage.currentLocale.text("Quit"))
                 alert.runModal()
                 exit(1)
             }
@@ -239,18 +238,17 @@ struct QooViewerApp: App {
             let alert = NSAlert()
             alert.alertStyle = .critical
             // 文は短く(ダイアログの作法 ―― docs/09。2026-10-24 に 197 字から縮めた)。何が起きるかだけを書く。
-            alert.messageText = String(localized: "Your saved data can’t be opened.", language: AppLanguage.currentLocale)
-            alert.informativeText = String(
-                localized: "It may not work with this version of qooViewer. If you continue, all of your saved data is deleted.",
-                language: AppLanguage.currentLocale
+            alert.messageText = AppLanguage.currentLocale.text("Your saved data can’t be opened.")
+            alert.informativeText = AppLanguage.currentLocale.text(
+                "It may not work with this version of qooViewer. If you continue, all of your saved data is deleted."
             )
             // 取り返しのつかない操作の作法(docs/09「ダイアログとシートの作法」): 右に赤い「削除して続行」、**既定のボタンは無い**
             // (2026-09-26 に Return 1 回で保存データが消えないよう既定を「削除せずに終了」へ移し、2026-10-24 に Finder の「すぐに削除」と
             // 同じく既定なしへ揃えた)。左の「削除せずに終了」は Esc。
-            let deleteButton = alert.addButton(withTitle: String(localized: "Delete and Continue", language: AppLanguage.currentLocale))
+            let deleteButton = alert.addButton(withTitle: AppLanguage.currentLocale.text("Delete and Continue"))
             deleteButton.hasDestructiveAction = true
             deleteButton.keyEquivalent = ""
-            let quitButton = alert.addButton(withTitle: String(localized: "Quit Without Deleting", language: AppLanguage.currentLocale))
+            let quitButton = alert.addButton(withTitle: AppLanguage.currentLocale.text("Quit Without Deleting"))
             quitButton.keyEquivalent = "\u{1b}"
             let response = alert.runModal()
             guard response == .alertFirstButtonReturn else {
@@ -268,11 +266,9 @@ struct QooViewerApp: App {
             } catch {
                 let failureAlert = NSAlert()
                 failureAlert.alertStyle = .critical
-                failureAlert.messageText = String(localized: "qooViewer couldn’t start.", language: AppLanguage.currentLocale)
-                failureAlert.informativeText = String(
-                    localized: "It couldn’t start even after deleting the saved data.", language: AppLanguage.currentLocale
-                )
-                failureAlert.addButton(withTitle: String(localized: "OK", language: AppLanguage.currentLocale))
+                failureAlert.messageText = AppLanguage.currentLocale.text("qooViewer couldn’t start.")
+                failureAlert.informativeText = AppLanguage.currentLocale.text("It couldn’t start even after deleting the saved data.")
+                failureAlert.addButton(withTitle: AppLanguage.currentLocale.text("OK"))
                 failureAlert.runModal()
                 // 理由は伝えたので、クラッシュとしてではなく終わる(以前は fatalError で、起動のたびにクラッシュの報告が出た)。
                 NSLog("qooViewer: Failed to create ModelContainer even after resetting the store: \(error)")
@@ -308,15 +304,13 @@ struct QooViewerApp: App {
         let locale = AppLanguage.currentLocale
         let alert = NSAlert()
         alert.alertStyle = .critical
-        alert.messageText = String(localized: "Your saved data was used by a newer qooViewer.", language: locale)
-        alert.informativeText = String(
-            localized: "If you open it with this version, data only the newer version uses is deleted.", language: locale
-        )
+        alert.messageText = locale.text("Your saved data was used by a newer qooViewer.")
+        alert.informativeText = locale.text("If you open it with this version, data only the newer version uses is deleted.")
         // 取り返しのつかない操作の作法: 右に赤い「それでも開く」(既定なし)、左の「終了」が Esc(docs/09)。
-        let openButton = alert.addButton(withTitle: String(localized: "Open Anyway", language: locale))
+        let openButton = alert.addButton(withTitle: locale.text("Open Anyway"))
         openButton.hasDestructiveAction = true
         openButton.keyEquivalent = ""
-        let quitButton = alert.addButton(withTitle: String(localized: "Quit", language: locale))
+        let quitButton = alert.addButton(withTitle: locale.text("Quit"))
         quitButton.keyEquivalent = "\u{1b}"
         guard alert.runModal() == .alertFirstButtonReturn else { exit(0) }
     }
@@ -553,7 +547,7 @@ struct QooViewerApp: App {
     /// ON の間も「ウインドウ」メニューには並べない。OFF にした時点で開いていたウインドウは、自分で閉じる(AutoRenameSettingsWindow)。
     /// 開いている間だけメニュー下端のウインドウの一覧に載せる指定も、あちらにある(`.commandsRemoved()` は一覧からも外してしまう)。
     private func autoRenameSettingsScene(locale: Locale) -> some Scene {
-        Window(String(localized: "Auto Rename Settings", language: locale), id: AutoRenameSettingsWindow.windowID) {
+        Window(locale.text("Auto Rename Settings"), id: AutoRenameSettingsWindow.windowID) {
             AutoRenameSettingsWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -818,7 +812,7 @@ struct QooViewerApp: App {
 
         // 補助ウインドウのタイトルは、`Window("キー", id:)`だとSwiftUIがOSの言語で解決してしまい
         // 環境設定「表示言語」に従わない(Scene側の`.environment(\.locale, ...)`も効かない)ため、
-        // 表示言語で引いたStringを渡す(String(localized:language:)のコメント参照)。以下の
+        // 表示言語で引いたStringを渡す(Locale.text(_:)のコメント参照)。以下の
         // Windowすべて同じ。
 
         // ■ 以下の Window の並び = 「ウインドウ」メニューの並び(2026-09-27、利用者の指摘)
@@ -843,7 +837,7 @@ struct QooViewerApp: App {
         // フィルタ(4.5節)の橋渡しに使う(BookmarkListView.swift参照)。preferencesは、右ペインの
         // ページ一覧読み込み(BookLayoutEditorViewModel)が横長画像ヒューリスティックの閾値
         // (preferences.singlePageAspectRatioThreshold)を参照するために必要。
-        Window(String(localized: "Edit Bookmarks & Layout", language: locale), id: "editBookmarks") {
+        Window(locale.text("Edit Bookmarks & Layout"), id: "editBookmarks") {
             BookmarkEditorWindow()
                 .ownsDataUndoStack()
                 .appEnvironment(stores, locale: locale)
@@ -862,7 +856,7 @@ struct QooViewerApp: App {
         // 一覧には「このアプリが知っている本」をすべて並べるため、bookmarkStore/
         // layoutStore/metadataStoreに加えて、読書履歴(読書位置の行)を読むための
         // 行の窓口も必要になる(他のシーンと同じく`\.records`で渡す)。
-        Window(String(localized: "Edit Metadata", language: locale), id: "editMetadata") {
+        Window(locale.text("Edit Metadata"), id: "editMetadata") {
             MetadataEditorWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -876,7 +870,7 @@ struct QooViewerApp: App {
 
         // qooMeta の規則の窓(2026-09-21、ファイル名の解析を qooMeta へ置き換えたときに移植)。**当たる処理の段ごとに窓を分ける**
         // (qooMeta と同じ)。メタデータの編集ウインドウのツールバーと、一覧の右クリックから開く。
-        Window(String(localized: "File Name Parsing", language: locale), id: FileNameRulesView.windowID) {
+        Window(locale.text("File Name Parsing"), id: FileNameRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { FileNameRulesView(settings: metadataRulesStore) }
                 .appEnvironment(stores, locale: locale)
         }
@@ -885,7 +879,7 @@ struct QooViewerApp: App {
         // 3 ペインが最初から収まる幅(ルールセットの一覧 + 組の一覧 + 型 1 行が切れない幅)。
         .defaultSize(width: 1240, height: 820)
 
-        Window(String(localized: "Series and Volume Extraction", language: locale), id: SeriesRulesView.windowID) {
+        Window(locale.text("Series and Volume Extraction"), id: SeriesRulesView.windowID) {
             MetadataRulesLoaded(store: metadataRulesStore) { SeriesRulesView(settings: metadataRulesStore) }
                 .appEnvironment(stores, locale: locale)
         }
@@ -894,7 +888,7 @@ struct QooViewerApp: App {
         .defaultSize(width: 1080, height: 760)
 
         // 7節: EPUB出力専用ウインドウ。
-        Window(String(localized: "Export as EPUB", language: locale), id: "epubExport") {
+        Window(locale.text("Export as EPUB"), id: "epubExport") {
             EpubExportWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -906,7 +900,7 @@ struct QooViewerApp: App {
         .windowToolbarStyle(.unified)
 
         // PDF出力専用ウインドウ。EPUB出力ウインドウと同じ構成。
-        Window(String(localized: "Export as PDF", language: locale), id: "pdfExport") {
+        Window(locale.text("Export as PDF"), id: "pdfExport") {
             PDFExportWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -918,7 +912,7 @@ struct QooViewerApp: App {
         .windowToolbarStyle(.unified)
 
         // CBZ出力専用ウインドウ。EPUB/PDF出力ウインドウと同じ構成。
-        Window(String(localized: "Export as CBZ", language: locale), id: "cbzExport") {
+        Window(locale.text("Export as CBZ"), id: "cbzExport") {
             CbzExportWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -932,7 +926,7 @@ struct QooViewerApp: App {
         // 6節: JSONエクスポート/インポート用の独立ウインドウ。「ブックマーク・レイアウトの編集」と
         // 同じく、bookmarkStore/layoutStoreなどは行の窓口を共有する、
         // アプリ全体で1つだけのインスタンスをそのまま渡す。
-        Window(String(localized: "Export Saved Data", language: locale), id: "libraryExport") {
+        Window(locale.text("Export Saved Data"), id: "libraryExport") {
             LibraryExportWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -940,7 +934,7 @@ struct QooViewerApp: App {
         .handlesExternalEvents(matching: [])
         .windowResizability(.contentSize)
 
-        Window(String(localized: "Import Saved Data", language: locale), id: "libraryImport") {
+        Window(locale.text("Import Saved Data"), id: "libraryImport") {
             LibraryImportWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -951,7 +945,7 @@ struct QooViewerApp: App {
         // コレクション表紙をzipにまとめて書き出す(ユーザー要望 2026-09-11)。保存データの
         // 書き出しとは別のウインドウにしてある(ShelfCoverExportWindowの型コメント参照)。
         Window(
-            String(localized: "Export Collection Covers", language: locale), id: "shelfCoverExport"
+            locale.text("Export Collection Covers"), id: "shelfCoverExport"
         ) {
             ShelfCoverExportWindow()
                 .appEnvironment(stores, locale: locale)
@@ -964,7 +958,7 @@ struct QooViewerApp: App {
         // コレクション表紙をzipから読み込む(ユーザー要望 2026-09-11)。名前で本と結び付ける
         // ので、母体になるストアを一式渡す(KnownBooks参照)。
         Window(
-            String(localized: "Import Collection Covers", language: locale), id: "shelfCoverImport"
+            locale.text("Import Collection Covers"), id: "shelfCoverImport"
         ) {
             ShelfCoverImportWindow()
                 .appEnvironment(stores, locale: locale)
@@ -976,7 +970,7 @@ struct QooViewerApp: App {
         // 「本ごとの保存データの削除」ウインドウ(独立ウインドウ)。環境設定「リセット」タブの
         // ボタンからのみ開く(ユーザー要望: 環境設定からのみ呼び出せるものでよい)。
         // 実在判定にfolderAccess(許可済みフォルダ)を、読書履歴の削除に行の窓口を使う。
-        Window(String(localized: "Delete Saved Data", language: locale), id: "libraryCleanup") {
+        Window(locale.text("Delete Saved Data"), id: "libraryCleanup") {
             LibraryCleanupWindow()
                 .appEnvironment(stores, locale: locale)
         }
@@ -993,7 +987,7 @@ struct QooViewerApp: App {
         // 似た機能なのに名前も見た目もバラバラだった)。同じく環境設定「リセット」タブの
         // ボタンからのみ開く。
         // 履歴はSwiftDataではなくUserDefaultsに入っているため、必要なのはrecentFilesだけ。
-        Window(String(localized: "Delete History", language: locale), id: "historyCleanup") {
+        Window(locale.text("Delete History"), id: "historyCleanup") {
             HistoryCleanupWindow()
                 .ownsDataUndoStack()
                 .appEnvironment(stores, locale: locale)
@@ -1049,8 +1043,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // (どちらが記録の残るウインドウなのかが名前だけで分かるようにするため。
         //  Fileメニュー側の「新規ノーマルウインドウ」のコメント参照)。
         let items: [(title: String, isPrivate: Bool)] = [
-            (String(localized: "New Normal Window", language: locale), false),
-            (String(localized: "New Private Window", language: locale), true),
+            (locale.text("New Normal Window"), false),
+            (locale.text("New Private Window"), true),
         ]
         for entry in items {
             let item = NSMenuItem(
@@ -1327,9 +1321,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.isLaunchingToOpenDocuments = false
                 self.revealLaunchWindow()
                 let message = candidates.count == 1
-                    ? String(format: String(localized: "“%@” can’t be opened as a book.", language: locale),
-                             candidates[0].lastPathComponent)
-                    : String(localized: "None of the items can be opened as a book.", language: locale)
+                    ? locale.text("“%@” can’t be opened as a book.", candidates[0].lastPathComponent)
+                    : locale.text("None of the items can be opened as a book.")
                 self.noticeTarget?.postViewerNotice(message)
                 return
             }
@@ -1714,13 +1707,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Quit while work is in progress?", language: locale)
-        alert.informativeText = String(localized: "Copying or exporting stops partway.", language: locale)
+        alert.messageText = locale.text("Quit while work is in progress?")
+        alert.informativeText = locale.text("Copying or exporting stops partway.")
         // 途中で止める操作の作法: 右に赤い「終了」(既定なし)、左の「キャンセル」が Esc(docs/09)。
-        let quitButton = alert.addButton(withTitle: String(localized: "Quit", language: locale))
+        let quitButton = alert.addButton(withTitle: locale.text("Quit"))
         quitButton.hasDestructiveAction = true
         quitButton.keyEquivalent = ""
-        let cancelButton = alert.addButton(withTitle: String(localized: "Cancel", language: locale))
+        let cancelButton = alert.addButton(withTitle: locale.text("Cancel"))
         cancelButton.keyEquivalent = "\u{1b}"
         isAskingToQuit = true
         defer { isAskingToQuit = false }
@@ -2043,9 +2036,9 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "Close this window and all of its tabs?", language: locale)
-        alert.addButton(withTitle: String(localized: "Close Window", language: locale))
-        alert.addButton(withTitle: String(localized: "Cancel", language: locale))
+        alert.messageText = locale.text("Close this window and all of its tabs?")
+        alert.addButton(withTitle: locale.text("Close Window"))
+        alert.addButton(withTitle: locale.text("Cancel"))
         WindowSheet.begin(alert, for: window) { response in
             if response == .alertFirstButtonReturn { close() }
         }

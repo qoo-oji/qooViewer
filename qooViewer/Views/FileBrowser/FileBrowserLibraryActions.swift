@@ -128,27 +128,20 @@ extension FileBrowserActions {
         }
         let addedCount = addedTitles.count
         if addedCount == 0 {
-            return String(
-                format: String(localized: "Already in the collection “%@”", language: locale), collectionName
-            )
+            return locale.text("Already in the collection “%@”", collectionName)
         }
         if addedCount < requestedCount {
-            return String(
-                format: String(localized: "Added %1$lld of %2$lld books to the collection “%3$@” (the rest were already in it)",
-                               language: locale),
-                addedCount, requestedCount, collectionName
+            return locale.text(
+                "Added %1$lld of %2$lld books to the collection “%3$@” (the rest were already in it)",
+                addedCount,
+                requestedCount,
+                collectionName
             )
         }
         if addedCount == 1 {
-            return String(
-                format: String(localized: "Added “%1$@” to the collection “%2$@”", language: locale),
-                addedTitles[0], collectionName
-            )
+            return locale.text("Added “%1$@” to the collection “%2$@”", addedTitles[0], collectionName)
         }
-        return String(
-            format: String(localized: "Added %1$lld books to the collection “%2$@”", language: locale),
-            addedCount, collectionName
-        )
+        return locale.text("Added %1$lld books to the collection “%2$@”", addedCount, collectionName)
     }
 
     // MARK: - スマートライブラリの対象に追加(2026-09-23、利用者の指示)
@@ -219,10 +212,9 @@ extension FileBrowserActions {
         names: [String], secretRefused: [URL] = [], locale: Locale
     ) -> FileBrowserProblem {
         let title = names.count == 1
-            ? String(format: String(localized: "“%@” is a book, so it can’t be a target folder.", language: locale), names[0])
-            : String(localized: "The selected folders are books, so they can’t be target folders.", language: locale)
-        var message = String(localized: "Add the folder that holds the books.",
-                             language: locale)
+            ? locale.text("“%@” is a book, so it can’t be a target folder.", names[0])
+            : locale.text("The selected folders are books, so they can’t be target folders.")
+        var message = locale.text("Add the folder that holds the books.")
         if !secretRefused.isEmpty {
             message += "\n\n" + SmartLibraryTargetAdding.secretRefusedMessage(secretRefused, locale: locale)
         }
@@ -308,10 +300,7 @@ extension FileBrowserActions {
             if let firstFailure {
                 // Finder の文(項目を名指しする。2026-10-24)。
                 self.state?.operations.presenter?.showProblem(FileBrowserProblem(
-                    title: String(
-                        format: String(localized: "You can’t change the item “%@” to always open in the selected application.", language: locale),
-                        firstFailure.name
-                    ),
+                    title: locale.text("You can’t change the item “%@” to always open in the selected application.", firstFailure.name),
                     message: firstFailure.reason,
                     presentation: .finderDialog
                 ))
@@ -418,10 +407,10 @@ extension FileBrowserActions {
 
     static func noBooksProblem(names: [String], forCollection: Bool, locale: Locale) -> FileBrowserProblem {
         let title = names.count == 1
-            ? String(format: String(localized: "“%@” isn’t a book.", language: locale), names[0])
-            : String(localized: "The selected items aren’t books.", language: locale)
+            ? locale.text("“%@” isn’t a book.", names[0])
+            : locale.text("The selected items aren’t books.")
         // 説明は 1 文だけ(ダイアログの作法 ―― docs/09)。
-        let message = String(localized: "Archives, PDF and EPUB files, and folders of images can be books.", language: locale)
+        let message = locale.text("Archives, PDF and EPUB files, and folders of images can be books.")
         return FileBrowserProblem(title: title, message: message)
     }
 
@@ -510,7 +499,7 @@ extension FileBrowserMenuCommand {
         case .exportBook:
             return BookExportFormat.allCases.map { format in
                 .item(
-                    title: String(localized: format.menuTitleResource, language: locale), image: nil, isEnabled: true,
+                    title: locale.text(format.menuTitleResource), image: nil, isEnabled: true,
                     action: { [weak actions] in actions?.exportBook(entries, format: format) }
                 )
             }

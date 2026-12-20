@@ -82,7 +82,7 @@ final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
     // MARK: - 組み立て
 
     private func text(_ key: String.LocalizationValue) -> String {
-        String(localized: key, language: locale)
+        locale.text(key)
     }
 
     private func buildViews() {

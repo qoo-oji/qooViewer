@@ -97,7 +97,7 @@ nonisolated enum FileCommandResult: Sendable, Equatable {
     /// (「29 件成功・1 件失敗」だけだと残り 70 件の行方が分からない)。
     static func from(_ outcome: TransferOutcome) -> FileCommandResult {
         guard !outcome.isCompleteSuccess || !outcome.skipped.isEmpty else { return .success }
-        let notProcessed = String(localized: "Not processed.", language: AppLanguage.currentLocale)
+        let notProcessed = AppLanguage.currentLocale.text("Not processed.")
         return .partial(
             succeeded: outcome.receipts.count,
             failures: outcome.failures + outcome.unprocessed.map { FailedItem(url: $0, reason: notProcessed) },
@@ -191,7 +191,7 @@ final class CompositeFileCommand: FileCommand {
                 // FileCommandStack が積まず、済んだ移動を ⌘Z で戻せず、報告にも出なかった(投げた子は 1 件も動かしていない ――
                 // 移動・コピーは 1 件も動かなかったときだけ投げる)。
                 guard executed.contains(where: \.hasEffect) else { throw error }
-                let notProcessed = String(localized: "Not processed.", language: AppLanguage.currentLocale)
+                let notProcessed = AppLanguage.currentLocale.text("Not processed.")
                 failures.append(FailedItem(name: child.displayName, reason: error.localizedDescription))
                 failures += children[(index + 1)...].map { FailedItem(name: $0.displayName, reason: notProcessed) }
                 return .partial(succeeded: succeeded, failures: failures, wasCancelled: false)
@@ -271,7 +271,7 @@ final class CompositeFileCommand: FileCommand {
                 if done.hasEffect {
                     failures.append(FailedItem(
                         name: done.command.displayName,
-                        reason: String(localized: "This part can’t be undone, so it was left as it is.", language: locale)
+                        reason: locale.text("This part can’t be undone, so it was left as it is.")
                     ))
                 }
                 continue
@@ -308,9 +308,6 @@ nonisolated struct CompositeRollbackError: Error, Equatable, LocalizedError {
     let failures: [FailedItem]
 
     var errorDescription: String? {
-        String(
-            format: String(localized: "%@ was stopped, but some items couldn’t be put back.", language: AppLanguage.currentLocale),
-            operationName
-        )
+        AppLanguage.currentLocale.text("%@ was stopped, but some items couldn’t be put back.", operationName)
     }
 }

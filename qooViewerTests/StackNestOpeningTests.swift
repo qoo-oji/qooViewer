@@ -117,8 +117,8 @@ struct StackNestOpeningTests {
         }
         // 待ち切れなかった失敗は qooViewer の「応答しません」(部品は同じ .cannotConnect を返す ―― 2026-10-24 の実機確認)。
         let notResponding = StackNestOpenError(error: StackNestViewerError(.cannotConnect), notResponding: true)
-        #expect(notResponding.errorDescription == String(
-            localized: "StackNest isn’t responding. Open the book from StackNest again.", language: AppLanguage.currentLocale
+        #expect(notResponding.errorDescription == AppLanguage.currentLocale.text(
+            "StackNest isn’t responding. Open the book from StackNest again."
         ))
         #expect(notResponding.errorDescription != StackNestOpenError(error: StackNestViewerError(.cannotConnect)).errorDescription)
     }

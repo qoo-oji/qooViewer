@@ -99,7 +99,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     /// `LocalizedStringKey` ではなく `String.LocalizationValue` で持ち、`title(language:)` で
     /// 表示言語の文字列にして使う。ウインドウのタイトルは `.navigationTitle(Text(key))` だと
     /// OS の言語で解決されてしまい、環境設定「表示言語」に従わなかった(ユーザー報告。
-    /// `String(localized:language:)` のコメント参照)。サイドバーの行も同じ文字列を使う。
+    /// `Locale.text(_:)` のコメント参照)。サイドバーの行も同じ文字列を使う。
     var titleValue: String.LocalizationValue {
         switch self {
         case .general: "General"
@@ -124,7 +124,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
 
     /// 画面の名前を、環境設定「表示言語」(View の `@Environment(\.locale)`)で引いたもの。
     func title(language locale: Locale) -> String {
-        String(localized: titleValue, language: locale)
+        locale.text(titleValue)
     }
 
     /// アイコンタイルに描くSF Symbol。

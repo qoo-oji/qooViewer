@@ -229,7 +229,7 @@ struct ContentView: View {
         base: String, book: MangaBook?, isPrivateWindow: Bool, preferences: AppPreferences
     ) -> String {
         let titled = book?.isStackNestReference == true
-            ? String(localized: "(StackNest) \(base)", language: preferences.effectiveLocale)
+            ? preferences.effectiveLocale.text("(StackNest) \(base)")
             : base
         guard isPrivateWindow || book?.isInSecretFolder == true else { return titled }
         return preferences.privateWindowTitle(for: titled)
@@ -252,7 +252,7 @@ struct ContentView: View {
             mode: welcomeLibrary.mode,
             folderName: WindowTitle.locationName(
                 fileBrowser.location,
-                computerTitle: String(localized: "Computer", language: preferences.effectiveLocale)
+                computerTitle: preferences.effectiveLocale.text("Computer")
             ),
             // 既定のライブラリは DB の文字列でなく表示言語の名前(チップ・ホームメニューと同じ `displayName(language:)`。
             // 2026-10-04 の監査 M-5 = H-10 ―― `name` を直に読んでいて、既定名を作ったときの言語のまま題に出ていた)。
@@ -972,7 +972,7 @@ struct ContentView: View {
             Button("OK") { [weak appState] in appState?.errorMessage = nil }
         } message: {
             let message = appState.errorMessage ?? ""
-            Text(message == String(localized: "The book could not be opened.", language: preferences.effectiveLocale) ? "" : message)
+            Text(message == preferences.effectiveLocale.text("The book could not be opened.") ? "" : message)
         }
     }
 
@@ -1371,13 +1371,9 @@ struct ContentView: View {
             post: { [appState, preferences] reason in
                 switch reason {
                 case .secretFolder:
-                    appState.postViewerNotice(String(
-                        localized: "Books in secret folders leave no history or saved data.",
-                        language: preferences.effectiveLocale))
+                    appState.postViewerNotice(preferences.effectiveLocale.text("Books in secret folders leave no history or saved data."))
                 case .stackNest:
-                    appState.postViewerNotice(String(
-                        localized: "Books from StackNest leave no history or saved data.",
-                        language: preferences.effectiveLocale))
+                    appState.postViewerNotice(preferences.effectiveLocale.text("Books from StackNest leave no history or saved data."))
                 }
             }))
     }
@@ -1970,10 +1966,10 @@ extension ContentView {
             Self.isPresentingSecretFolderMigrationNotice = true
             defer { Self.isPresentingSecretFolderMigrationNotice = false }
             let alert = NSAlert()
-            alert.messageText = String(localized: "Excluded folders are now secret folders.", language: locale)
-            alert.informativeText = String(localized: "Books in them leave no history or saved data.", language: locale)
-            alert.addButton(withTitle: String(localized: "OK", language: locale))
-            alert.addButton(withTitle: String(localized: "Open Settings…", language: locale))
+            alert.messageText = locale.text("Excluded folders are now secret folders.")
+            alert.informativeText = locale.text("Books in them leave no history or saved data.")
+            alert.addButton(withTitle: locale.text("OK"))
+            alert.addButton(withTitle: locale.text("Open Settings…"))
             let response = await WindowSheet.run(alert, for: window)
             guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
             secretFolderStore.markMigrationNoticeShown()

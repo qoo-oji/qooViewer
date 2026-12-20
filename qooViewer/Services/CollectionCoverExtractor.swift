@@ -247,7 +247,7 @@ final class CollectionCoverExtractor: ObservableObject {
         existenceCancellable = collectionStore.$locationByItemID
             .dropFirst()
             .sink { [weak self] locations in
-                MainActor.assumeIsolated { self?.refill(locations: locations) }
+                self?.refill(locations: locations)
             }
 
         // ライブラリ機能がOFFなら、下ごしらえは最初にONになるまで先送り(isLibraryFeatureEnabledのコメント)。
@@ -446,12 +446,10 @@ final class CollectionCoverExtractor: ObservableObject {
         // 予約の後に止められた(cancelAll・releaseResources は runGeneration を進める)なら積み直さない。
         let generation = runGeneration
         DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isRefillScheduled = false
-                guard self.runGeneration == generation else { return }
-                self.refill()
-            }
+            guard let self else { return }
+            self.isRefillScheduled = false
+            guard self.runGeneration == generation else { return }
+            self.refill()
         }
     }
 

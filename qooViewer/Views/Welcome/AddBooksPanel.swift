@@ -111,7 +111,7 @@ struct AddBooksPanel: View {
                 Button { dismiss() } label: {
                     Text("Done").frame(
                         width: MetadataButtonWidthEstimator.equalWidth(
-                            for: [String(localized: "Done", language: locale)],
+                            for: [locale.text("Done")],
                             minWidth: 60, chrome: 0
                         )
                     )
@@ -196,8 +196,8 @@ struct AddBooksPanel: View {
     private func chooseWithPanel() {
         let panel = ChoosingPanel.open(
             .filesAndFolders, allowsMultiple: true,
-            prompt: String(localized: "Add", language: locale),
-            message: String(localized: "Choose books to add to this collection.", language: locale)
+            prompt: locale.text("Add"),
+            message: locale.text("Choose books to add to this collection.")
         )
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にライブラリ機能が切られていたら足さない。
         WindowSheet.beginChoosing(panel) { urls in
@@ -302,11 +302,9 @@ struct AddBooksPanel: View {
         if skipped > 0 { parts.append(WelcomeDropHandling.skippedMessage(skipped, locale: locale)) }
         let duplicates = pending.count - added.count
         if duplicates == 1 {
-            parts.append(String(localized: "1 book was already in the collection.", language: locale))
+            parts.append(locale.text("1 book was already in the collection."))
         } else if duplicates > 1 {
-            parts.append(String(
-                format: String(localized: "%lld books were already in the collection.", language: locale), duplicates
-            ))
+            parts.append(locale.text("%lld books were already in the collection.", duplicates))
         }
         notice = parts.isEmpty ? nil : parts.joined(separator: " ")
         return into

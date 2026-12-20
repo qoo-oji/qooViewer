@@ -28,7 +28,7 @@ nonisolated struct StackNestOpenError: LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         if notResponding {
-            return String(localized: "StackNest isn’t responding. Open the book from StackNest again.", language: AppLanguage.currentLocale)
+            return AppLanguage.currentLocale.text("StackNest isn’t responding. Open the book from StackNest again.")
         }
         return StackNestText.message(for: error, locale: AppLanguage.currentLocale)
     }

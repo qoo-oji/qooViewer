@@ -77,7 +77,7 @@ struct RecordExecutorTests {
             }
         }
         #expect(await blocking.wait())
-        executor.insert([(id: RecordID(value: UUID()), row: ReadingStateRow(bookID: "/books/a", lastPageIndex: 3))])
+        executor.insert(ReadingStateRow.self, [(id: RecordID(value: UUID()), row: ReadingStateRow(bookID: "/books/a", lastPageIndex: 3))])
         executor.save()   // 窓口が書いた回の終わりに送るもの
         // ここまでメインが返ってきた(実行者は塞がったまま)。
         #expect(saves.count == 0)

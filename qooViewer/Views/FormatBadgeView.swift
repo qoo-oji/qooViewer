@@ -55,7 +55,7 @@ struct FormatBadgeView: View {
     static func estimatedWidth(bookID: String, locale: Locale) -> CGFloat {
         let pathExtension = BookFileName.bookExtension(forBookID: bookID)
         let label = pathExtension.isEmpty
-            ? String(localized: "Folder", language: locale)
+            ? locale.text("Folder")
             : pathExtension.uppercased()
         let font = NSFont.systemFont(
             ofSize: NSFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold

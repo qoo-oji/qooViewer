@@ -74,7 +74,7 @@ struct FileBrowserListView: NSViewRepresentable {
 
         for column in Column.allCases {
             let tableColumn = NSTableColumn(identifier: column.identifier)
-            tableColumn.title = String(localized: column.title, language: locale)
+            tableColumn.title = locale.text(column.title)
             tableColumn.width = column.defaultWidth
             tableColumn.minWidth = column.minWidth
             tableColumn.sortDescriptorPrototype = NSSortDescriptor(key: column.sortKey.rawValue, ascending: true)
@@ -302,7 +302,7 @@ struct FileBrowserListView: NSViewRepresentable {
                 locale = view.locale
                 for column in Column.allCases {
                     table.tableColumn(withIdentifier: column.identifier)?.title =
-                        String(localized: column.title, language: locale)
+                        locale.text(column.title)
                 }
                 needsReload = true
             }
@@ -797,7 +797,7 @@ struct FileBrowserListView: NSViewRepresentable {
             for tableColumn in table.tableColumns {
                 guard let column = Column(rawValue: tableColumn.identifier.rawValue) else { continue }
                 let item = NSMenuItem(
-                    title: String(localized: column.title, language: locale),
+                    title: locale.text(column.title),
                     action: #selector(toggleColumn(_:)), keyEquivalent: ""
                 )
                 item.target = self

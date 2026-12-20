@@ -42,11 +42,11 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     /// 知らせの文(トースト・アラートの本文)。名前は “…” で括る(トーストへは `show` が「」へ直す)。
     func message(name: String, locale: Locale) -> String {
         let format = switch self {
-        case .volumeNotConnected: String(localized: "The volume for “%@” can’t be found.", language: locale)
-        case .inTrash: String(localized: "“%@” can’t be opened because it’s in the Trash.", language: locale)
-        case .missing: String(localized: "“%@” can’t be found.", language: locale)
-        case .unreadable: String(localized: "“%@” can’t be opened because its location can’t be read.", language: locale)
-        case .timedOut: String(localized: "The location of “%@” isn’t responding.", language: locale)
+        case .volumeNotConnected: locale.text("The volume for “%@” can’t be found.")
+        case .inTrash: locale.text("“%@” can’t be opened because it’s in the Trash.")
+        case .missing: locale.text("“%@” can’t be found.")
+        case .unreadable: locale.text("“%@” can’t be opened because its location can’t be read.")
+        case .timedOut: locale.text("The location of “%@” isn’t responding.")
         }
         return String(format: format, name)
     }
@@ -56,8 +56,7 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     /// 「“…”は、オリジナルの項目が見つからなかったため開けません。」をそのまま使う。
     func dialogTitle(name: String, locale: Locale) -> String {
         guard self == .missing else { return message(name: name, locale: locale) }
-        return String(format: String(
-            localized: "“%@” can’t be opened because the original item can’t be found.", language: locale), name)
+        return locale.text("“%@” can’t be opened because the original item can’t be found.", name)
     }
 
     /// 開けなかった・開くのを断った知らせ。文はダイアログの決まり(名前は “…”)で作って渡す。トーストへ出すときは「」の括りへ直す
@@ -72,9 +71,9 @@ nonisolated enum BookOpenFailure: Error, Equatable {
         }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = String(localized: "The book couldn’t be opened.", language: locale)
+        alert.messageText = locale.text("The book couldn’t be opened.")
         alert.informativeText = message
-        alert.addButton(withTitle: String(localized: "OK", language: locale))
+        alert.addButton(withTitle: locale.text("OK"))
         _ = await WindowSheet.run(alert)
     }
 }

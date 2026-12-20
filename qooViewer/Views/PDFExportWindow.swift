@@ -29,7 +29,7 @@ struct PDFExportWindow: View {
         progressTitle: "Exporting PDF Files…",
         fileExtension: "pdf",
         destinationPanelMessage: { locale in
-            String(localized: "Choose a destination folder for the exported PDF files.", language: locale)
+            locale.text("Choose a destination folder for the exported PDF files.")
         },
         lastUsedFolder: .pdfExport,
         minimumWindowWidth: 700

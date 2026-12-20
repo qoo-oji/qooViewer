@@ -119,13 +119,13 @@ struct CollectionDetailView: View {
         alert.alertStyle = .warning
         // Finder のエイリアスの元が見つからないときのアラートと同じく、題 1 文で本の名前と理由を言い、本文は付けない(docs/09)。
         alert.messageText = missing.reason.dialogTitle(name: missing.title, locale: locale)
-        alert.addButton(withTitle: String(localized: "OK", language: locale))
+        alert.addButton(withTitle: locale.text("OK"))
         // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
         // (当時のお気に入りが見つからないときのアラートと同じ判断)。
         // フォルダと同期しているコレクションでも出さない(手では外せない。見つからない本は同期の確認の一覧で尋ねる)。
         let canRemove = allowsEditing && !collection.isSynced
         if canRemove {
-            let remove = alert.addButton(withTitle: String(localized: "Remove from Collection", language: locale))
+            let remove = alert.addButton(withTitle: locale.text("Remove from Collection"))
             remove.hasDestructiveAction = true
         }
         let response = WindowSheet.runAsFinderDialog(alert)
@@ -707,7 +707,7 @@ struct CollectionDetailView: View {
     /// 効かないので、押せない `Button` で描く(FileBrowserDisabledSubmenu の型コメント)。
     @ViewBuilder
     private func openWithMenu(for item: CollectionItemRow, isEnabled: Bool) -> some View {
-        let title = String(localized: "Open With", language: locale)
+        let title = locale.text("Open With")
         if isEnabled {
             let path = item.bookID
             let name = (path as NSString).lastPathComponent
@@ -884,8 +884,8 @@ struct CollectionDetailView: View {
     private var syncAttention: some View {
         if collectionStore.needsSyncAttention(collection) {
             SyncAttentionBar(
-                message: String(localized: "Some books or folders don’t match the synced folder.", language: locale),
-                actionTitle: String(localized: "Review…", language: locale),
+                message: locale.text("Some books or folders don’t match the synced folder."),
+                actionTitle: locale.text("Review…"),
                 isEnabled: allowsEditing
             ) {
                 syncSweep = collectionStore.syncReviewSweep(first: collection.id)

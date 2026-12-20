@@ -685,7 +685,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
             layoutStore.noteEditedPage(focusPageKey, ofBookID: bookID)
         }
         if didClearAny {
-            reorderWarningMessage = String(localized: "Pages were reordered. Some layout settings need to be redone.", language: preferences.effectiveLocale)
+            reorderWarningMessage = preferences.effectiveLocale.text("Pages were reordered. Some layout settings need to be redone.")
         }
     }
 

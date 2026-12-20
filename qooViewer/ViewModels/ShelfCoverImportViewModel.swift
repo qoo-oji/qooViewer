@@ -162,10 +162,7 @@ final class ShelfCoverImportViewModel: ObservableObject {
             rows = []
             ignoredEntryNames = []
             didSucceed = false
-            resultMessage = String(
-                format: String(localized: "Couldn't read the zip file: %@", language: preferences.effectiveLocale),
-                error.localizedDescription
-            )
+            resultMessage = preferences.effectiveLocale.text("Couldn't read the zip file: %@", error.localizedDescription)
         case .success(let read):
             let known = matchableBooks().books
             let index = KnownBooks.index(of: known)
@@ -287,35 +284,21 @@ final class ShelfCoverImportViewModel: ObservableObject {
                 }
             }
         }
-        var message = String(
-            format: String(localized: "Imported %lld collection covers.", language: locale),
-            Int64(imported)
-        )
+        var message = locale.text("Imported %lld collection covers.", Int64(imported))
         if reencoded > 0 {
-            message += " " + String(
-                format: String(
-                    localized: "%lld were larger than the limit and were reduced.", language: locale
-                ), Int64(reencoded)
-            )
+            message += " " + locale.text("%lld were larger than the limit and were reduced.", Int64(reencoded))
         }
         if failed > 0 {
-            message += " " + String(
-                format: String(localized: "%lld couldn't be imported.", language: locale), Int64(failed)
-            )
+            message += " " + locale.text("%lld couldn't be imported.", Int64(failed))
         }
         if stale > 0 {
-            message += " " + String(
-                format: String(
-                    localized: "%lld weren't imported because their books have moved since the zip was loaded. Choose the zip again to match them anew.",
-                    language: locale
-                ), Int64(stale)
+            message += " " + locale.text(
+                "%lld weren't imported because their books have moved since the zip was loaded. Choose the zip again to match them anew.",
+                Int64(stale)
             )
         }
         if secret > 0 {
-            message += " " + String(
-                format: String(localized: "%lld weren't imported because their books are in secret folders.", language: locale),
-                Int64(secret)
-            )
+            message += " " + locale.text("%lld weren't imported because their books are in secret folders.", Int64(secret))
         }
         didSucceed = failed == 0 && stale == 0 && secret == 0
         resultMessage = message
@@ -345,35 +328,35 @@ final class ShelfCoverImportViewModel: ObservableObject {
             return Self.reasonText(reason, locale: locale)
         }
         if row.candidates.isEmpty {
-            return String(localized: "No matching book", language: locale)
+            return locale.text("No matching book")
         }
         if row.candidates.count > 1, row.selectedBookID == nil {
-            return String(localized: "Several books match", language: locale)
+            return locale.text("Several books match")
         }
         if case .reencode(let reason) = row.verdict {
             return Self.reasonText(reason, locale: locale)
         }
         return row.isFromManifest
-            ? String(localized: "Matched by the zip's own list", language: locale)
-            : String(localized: "Matched by file name", language: locale)
+            ? locale.text("Matched by the zip's own list")
+            : locale.text("Matched by file name")
     }
 
     static func reasonText(_ reason: ImageIntegrityCheck.Reason, locale: Locale) -> String {
         switch reason {
         case .unreadable:
-            return String(localized: "Not a readable image", language: locale)
+            return locale.text("Not a readable image")
         case .unsupportedFormat:
-            return String(localized: "Unsupported image format", language: locale)
+            return locale.text("Unsupported image format")
         case .multipleFrames:
-            return String(localized: "Contains more than one frame", language: locale)
+            return locale.text("Contains more than one frame")
         case .dimensionMismatch:
-            return String(localized: "The image's size doesn't match its header", language: locale)
+            return locale.text("The image's size doesn't match its header")
         case .trailingData:
-            return String(localized: "Extra data follows the image", language: locale)
+            return locale.text("Extra data follows the image")
         case .tooLarge:
-            return String(localized: "Larger than the limit — will be reduced", language: locale)
+            return locale.text("Larger than the limit — will be reduced")
         case .formatNotVerifiable:
-            return String(localized: "Will be converted to JPEG", language: locale)
+            return locale.text("Will be converted to JPEG")
         }
     }
 }

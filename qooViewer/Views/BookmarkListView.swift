@@ -816,7 +816,7 @@ struct BookmarkEditorView: View {
                 // 右ペインのページ一覧は選択がネイティブではないため、あちらには自前の
                 // 実装が残っている。pageListContentのコメント参照)。
                 // ウインドウのタイトルは表示言語で引いたStringを渡す(QooViewerAppのWindow群のコメント参照)。
-                .navigationTitle(String(localized: "Bookmarks & Layout", language: preferences.effectiveLocale))
+                .navigationTitle(preferences.effectiveLocale.text("Bookmarks & Layout"))
                 .navigationSplitViewColumnWidth(min: 220, ideal: sidebarWidth, max: 560)
                 .onAppear {
                     installDoubleClickMonitor()
@@ -1230,7 +1230,7 @@ private struct BookmarkRenameSheet: View {
     var body: some View {
         // 2 つのボタンは同じ幅(ラベルに幅を与える。CollectionNameSheet と同じ作り)。
         let labelWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Cancel", language: locale), String(localized: "Save", language: locale)],
+            for: [locale.text("Cancel"), locale.text("Save")],
             minWidth: 60,
             chrome: 0
         )
@@ -2232,7 +2232,7 @@ private struct BookmarkDetailPane: View {
     ///   実効順の番号を持っているため、並びが入れ替わる本では別のページの鍵が焼き付いてしまう。
     private func addBookmark(atPageIndex pageIndex: Int?, pageKey: String) {
         guard let pageIndex else { return }
-        let pagePrefix = String(localized: "Page", language: preferences.effectiveLocale)
+        let pagePrefix = preferences.effectiveLocale.text("Page")
         // ユーザー要望: ここで新規作成するブックマークにもファイルノード識別子(iノード番号)を
         // 記録したい。この本を今開いているとは限らないため、ViewerViewModel.addBookmarkのように
         // 既に読み込み済みのbook.sourceURLを使うことはできず、都度解決する
@@ -2424,7 +2424,7 @@ private struct PageLayoutStateMenuButton: View {
         menu.autoenablesItems = false
 
         let noLayoutItem = NSMenuItem(
-            title: String(localized: "No Layout", language: locale),
+            title: locale.text("No Layout"),
             action: #selector(PageLayoutMenuHandler.selectState(_:)),
             keyEquivalent: ""
         )

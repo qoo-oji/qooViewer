@@ -31,7 +31,7 @@ struct EpubExportWindow: View {
         progressTitle: "Exporting EPUB Files…",
         fileExtension: "epub",
         destinationPanelMessage: { locale in
-            String(localized: "Choose a destination folder for the exported EPUB files.", language: locale)
+            locale.text("Choose a destination folder for the exported EPUB files.")
         },
         lastUsedFolder: .epubExport,
         minimumWindowWidth: 820

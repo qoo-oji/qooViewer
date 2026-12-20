@@ -159,7 +159,7 @@ struct SmartLibrarySidebar: View {
                 .help("New Smart Collection…")
             }
             SmartSidebarRow(
-                systemImage: "books.vertical", title: String(localized: "All Books", language: locale),
+                systemImage: "books.vertical", title: locale.text("All Books"),
                 count: state.shelfCounts[nil], isSelected: state.selectedShelfID == nil
             ) {
                 state.selectedShelfID = nil
@@ -175,7 +175,7 @@ struct SmartLibrarySidebar: View {
                     Button("Edit Conditions…") { editing = SmartShelfEditorTarget(shelf: shelf, isNew: false) }
                         .disabled(!allowsEditing)
                     Button("Duplicate") {
-                        store.duplicate(id: shelf.id, copySuffix: String(localized: " copy", language: locale))
+                        store.duplicate(id: shelf.id, copySuffix: locale.text(" copy"))
                     }
                     .disabled(!allowsEditing)
                     Divider()
@@ -306,8 +306,8 @@ struct SmartLibrarySidebar: View {
     private func addFolder() {
         let panel = ChoosingPanel.open(
             .folders, allowsMultiple: true,
-            prompt: String(localized: "Add", language: locale),
-            message: String(localized: "Choose folders to show in the smart library.", language: locale)
+            prompt: locale.text("Add"),
+            message: locale.text("Choose folders to show in the smart library.")
         )
         // このウインドウのシート(2026-09-27。WindowSheet)。その間にスマートライブラリ機能が切られていたら足さない(上のドロップと同じ)。
         let locale = locale
@@ -462,10 +462,10 @@ private struct SmartSidebarRow: View {
 /// 値の見出し(「(空)」と、形式の欄の値は訳す)。
 private func smartFacetLabel(_ value: SmartFacetValue, field: SmartFacetField, locale: Locale) -> String {
     switch value {
-    case .empty: return String(localized: "(empty)", language: locale)
+    case .empty: return locale.text("(empty)")
     case .value(let v):
         if field == .kind, let kind = SmartBookKind(rawValue: v) {
-            return String(localized: String.LocalizationValue(kind.titleKey), language: locale)
+            return locale.text(String.LocalizationValue(kind.titleKey))
         }
         return v
     }
@@ -654,7 +654,7 @@ private struct SmartFacetPanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 // 標準の検索欄(虫眼鏡と消去ボタン。2026-10-24、利用者の決定: 部品を標準に寄せる)。
-                SmartFacetSearchField(text: $query, placeholder: String(localized: "Search", language: locale))
+                SmartFacetSearchField(text: $query, placeholder: locale.text("Search"))
                 Button("Clear Selection") { state.clearFacet(field) }
                     .disabled(selected.isEmpty)
             }
@@ -987,8 +987,8 @@ private struct SmartKindPicker: View {
 
     private var currentTitle: String {
         let chosen = SmartBookKind.allCases.filter(selection.contains)
-        guard !chosen.isEmpty else { return String(localized: "Any", language: locale) }
-        return chosen.map { String(localized: String.LocalizationValue($0.titleKey), language: locale) }
+        guard !chosen.isEmpty else { return locale.text("Any") }
+        return chosen.map { locale.text(String.LocalizationValue($0.titleKey)) }
             .joined(separator: ", ")
     }
 }
@@ -1001,12 +1001,12 @@ private struct SmartFilterPicker<Value: Hashable>: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let titles = options.map { String(localized: String.LocalizationValue($0.1), language: locale) }
+        let titles = options.map { locale.text(String.LocalizationValue($0.1)) }
         // 並び: 「指定なし」(0)・区切り線(1)・選択肢(2…)。
         let selectedIndex = selection.flatMap { value in options.firstIndex { $0.0 == value } }.map { $0 + 2 } ?? 0
         SmartFilterRow(titleKey: titleKey) {
             SmartFilterPopUpButton(
-                items: [String(localized: "Any", language: locale), nil] + titles,
+                items: [locale.text("Any"), nil] + titles,
                 selectedIndex: selectedIndex,
                 onSelect: { [options] index in
                     selection = index >= 2 && options.indices.contains(index - 2) ? options[index - 2].0 : nil
@@ -1133,7 +1133,7 @@ struct SmartLibraryContent: View {
             alert.alertStyle = .warning
             // 外しているだけの本を「消えた」と読ませない(BookOpenFailure)。
             alert.messageText = missing.reason.dialogTitle(name: (missing.path as NSString).lastPathComponent, locale: locale)
-            alert.addButton(withTitle: String(localized: "OK", language: locale))
+            alert.addButton(withTitle: locale.text("OK"))
             _ = WindowSheet.runAsFinderDialog(alert)
             missingBook = nil
         }
@@ -1165,15 +1165,14 @@ struct SmartLibraryContent: View {
                     // Esc はここ(キー等価)では受けない(2026-10-04 の監査 SL-5)。キー等価は焦点のある欄の keyDown より先に
                     // 処理されるので、インスペクタの題名欄で Esc を押すと束から出た(実測)。グリッドの `handleKey` とリストの
                     // keyDown が、一覧に焦点があるときだけ受ける(ライブラリのグリッド ―― HomeGridInteraction ―― と同じ)。
-                    .help(String(format: String(localized: "Back to %@", language: locale),
-                                 state.selectedShelf?.name ?? String(localized: "All Books", language: locale)))
+                    .help(locale.text("Back to %@", state.selectedShelf?.name ?? locale.text("All Books")))
                     Text(verbatim: series)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .help(series)
                 } else {
-                    let shelfName = state.selectedShelf?.name ?? String(localized: "All Books", language: locale)
+                    let shelfName = state.selectedShelf?.name ?? locale.text("All Books")
                     Text(verbatim: shelfName)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
@@ -1233,19 +1232,19 @@ struct SmartLibraryContent: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .panelOutlinedContent()
-        .help(String(localized: String.LocalizationValue(state.grouping.titleKey), language: locale))
+        .help(locale.text(String.LocalizationValue(state.grouping.titleKey)))
     }
 
     private var countText: String {
         if state.openedGroup != nil {
-            return String(format: String(localized: "%lld books", language: locale), state.gridItems.count)
+            return locale.text("%lld books", state.gridItems.count)
         }
         let visible = state.visibleBooks.count
         let total = state.shelfBookCount
         if visible == total {
-            return String(format: String(localized: "%lld books", language: locale), total)
+            return locale.text("%lld books", total)
         }
-        return String(format: String(localized: "%1$lld of %2$lld books", language: locale), visible, total)
+        return locale.text("%1$lld of %2$lld books", visible, total)
     }
 
     private var sortMenu: some View {
@@ -1718,7 +1717,7 @@ struct SmartLibraryContent: View {
     /// 「このアプリケーションで開く」(2026-09-23。コレクションの中の本と同じ中身。候補は名前だけで引く)。
     @ViewBuilder
     private func openWithMenu(for book: SmartBook, isEnabled: Bool) -> some View {
-        let title = String(localized: "Open With", language: locale)
+        let title = locale.text("Open With")
         if isEnabled {
             Menu(title) { FileBrowserMenuNodeItems(nodes: openWithNodes(for: book)) }
         } else {
@@ -1765,7 +1764,7 @@ struct SmartLibraryContent: View {
 
     /// リスト表示の右クリック(AppKit のメニュー。中身はグリッドの `contextMenu` / 束の右クリックと同じ)。
     private func listMenu(clicked: SmartGridItem, targets: [SmartGridItem]) -> [SmartLibraryListView.MenuItem] {
-        func title(_ key: String.LocalizationValue) -> String { String(localized: key, language: locale) }
+        func title(_ key: String.LocalizationValue) -> String { locale.text(key) }
         typealias Item = SmartLibraryListView.MenuItem
         if case .group(let grouping, let name, let books) = clicked {
             var items = [Item(title: title(grouping == .author ? "Show Books by This Author" : "Show Books in Series"),
@@ -1867,8 +1866,8 @@ struct SmartLibraryContent: View {
             enabledCollectionMenuItems(for: books)
         } else {
             // `.contextMenu` の中の `Menu` には `.disabled` が効かない(FileBrowserDisabledSubmenu の型コメント)。
-            FileBrowserDisabledSubmenu(title: String(localized: "Create Collection", language: locale))
-            FileBrowserDisabledSubmenu(title: String(localized: "Add to Collection", language: locale))
+            FileBrowserDisabledSubmenu(title: locale.text("Create Collection"))
+            FileBrowserDisabledSubmenu(title: locale.text("Add to Collection"))
         }
     }
 

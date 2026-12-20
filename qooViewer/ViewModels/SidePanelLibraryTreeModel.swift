@@ -74,18 +74,18 @@ final class SidePanelLibraryTreeModel: ObservableObject {
         subscriptions.removeAll()
         if let store {
             // どれも「変わる前」に飛ぶ(@Published)ので、1 ランループ待ってから読む。
-            store.$revision.sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRebuild() } }
+            store.$revision.sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
-            store.$libraries.sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRebuild() } }
+            store.$libraries.sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
-            store.$locationByItemID.sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRebuild() } }
+            store.$locationByItemID.sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
-            store.$fileDatesByItemID.sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRebuild() } }
+            store.$fileDatesByItemID.sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
             // メタデータが変わるとタイトル(名前・「タイトル」順)が変わる。BookTitleResolver は publish しないので知らせで起きる
             // (どのストアの知らせかは問わない ―― 作り直して前と同じなら publish しないので、余分に起きても見た目は変わらない)。
             NotificationCenter.default.publisher(for: .bookMetadataDidChange)
-                .sink { [weak self] _ in MainActor.assumeIsolated { self?.scheduleRebuild() } }
+                .sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
         }
         rebuild()

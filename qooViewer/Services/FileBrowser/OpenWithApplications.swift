@@ -186,7 +186,7 @@ final class OpenWithApplications {
     ) -> [FileBrowserMenuNode] {
         var nodes: [FileBrowserMenuNode] = applications.map { application in
             let title = application.isDefault
-                ? String(format: String(localized: "%@ (default)", language: locale), application.name)
+                ? locale.text("%@ (default)", application.name)
                 : application.name
             let url = application.url
             return .item(title: title, image: icon(for: application), isEnabled: true, action: { open(url) })
@@ -196,7 +196,7 @@ final class OpenWithApplications {
         }
         if !nodes.isEmpty { nodes.append(.separator) }
         nodes.append(.item(
-            title: String(localized: "Other…", language: locale), image: nil, isEnabled: true, action: { chooseOther() }
+            title: locale.text("Other…"), image: nil, isEnabled: true, action: { chooseOther() }
         ))
         return nodes
     }
@@ -207,12 +207,12 @@ final class OpenWithApplications {
     static func chooseApplication(locale: Locale, itemNames: [String] = [], then: @escaping (URL) -> Void) {
         let panel = ChoosingPanel.open(
             .files([.applicationBundle]),
-            prompt: String(localized: "Open", language: locale),
+            prompt: locale.text("Open"),
             startingAt: URL(fileURLWithPath: "/Applications", isDirectory: true)
         )
         panel.message = itemNames.count == 1
-            ? String(format: String(localized: "Choose an application to open the document “%@”.", language: locale), itemNames[0])
-            : String(format: String(localized: "Choose an application to open the %lld items.", language: locale), max(itemNames.count, 1))
+            ? locale.text("Choose an application to open the document “%@”.", itemNames[0])
+            : locale.text("Choose an application to open the %lld items.", max(itemNames.count, 1))
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
             then(url)
@@ -222,10 +222,7 @@ final class OpenWithApplications {
     /// 失敗を知らせる題(「“%@”で開けませんでした」)。名前はメインの外で読んで覚えたもの、無ければファイル名から(アプリの中を
     /// メインで読まない。`applications(for:isDirectory:isPackage:)` と同じ扱い)。
     static func failureTitle(application: URL, locale: Locale) -> String {
-        String(
-            format: String(localized: "The items couldn’t be opened with “%@”.", language: locale),
-            shared.details[application.path]?.name ?? nameFromFileName(application)
-        )
+        locale.text("The items couldn’t be opened with “%@”.", shared.details[application.path]?.name ?? nameFromFileName(application))
     }
 
     /// 並べ方の本体(テストのための口)。

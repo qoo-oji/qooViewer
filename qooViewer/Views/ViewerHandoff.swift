@@ -71,7 +71,7 @@ final class ViewerHandoff: ObservableObject {
         readinessSubscription = model.$currentImages
             .first { !$0.isEmpty }
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.showPending(bookID: bookID) }
+                self?.showPending(bookID: bookID)
             }
         timeoutGeneration &+= 1
         let generation = timeoutGeneration

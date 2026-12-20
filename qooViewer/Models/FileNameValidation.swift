@@ -98,7 +98,7 @@ nonisolated enum FileNameValidation {
     ///   `… 1` や `… 2 2` のような既存の名前の数字は解釈しない。`FileNameValidationTests` に固定してある。
     static func untitledFolderName(existing: Set<String>, locale: Locale = AppLanguage.currentLocale) -> String {
         nextAvailableName(
-            for: String(localized: "untitled folder", language: locale),
+            for: locale.text("untitled folder"),
             isDirectory: true,
             existing: existing
         )
@@ -127,16 +127,13 @@ extension FileNameValidation.Failure: LocalizedError {
         let locale = AppLanguage.currentLocale
         switch self {
         case .empty:
-            return String(localized: "Enter a name.", language: locale)
+            return locale.text("Enter a name.")
         case let .forbiddenCharacter(character):
-            return String(format: String(localized: "A name can’t contain “%@”.", language: locale), character)
+            return locale.text("A name can’t contain “%@”.", character)
         case .reservedDotName:
-            return String(localized: "The names “.” and “..” are reserved by the system.", language: locale)
+            return locale.text("The names “.” and “..” are reserved by the system.")
         case let .tooLong(units):
-            return String(
-                format: String(localized: "The name is too long (%1$lld characters; the limit is %2$lld).", language: locale),
-                units, FileNameValidation.maxNameUnits
-            )
+            return locale.text("The name is too long (%1$lld characters; the limit is %2$lld).", units, FileNameValidation.maxNameUnits)
         }
     }
 }

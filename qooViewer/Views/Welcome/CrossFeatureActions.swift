@@ -114,7 +114,7 @@ struct AddToCollectionMenu: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let title = String(localized: "Add to Collection", language: locale)
+        let title = locale.text("Add to Collection")
         if isEnabled, !books.isEmpty {
             let adding = adding
             let books = books
@@ -157,12 +157,13 @@ enum SmartLibraryTargetAdding {
     /// シークレットフォルダなので足さなかったときの知らせの文。
     static func secretRefusedMessage(_ refused: [URL], locale: Locale) -> String {
         refused.count == 1
-            ? String(format: String(localized: "“%@” is in a secret folder, so it wasn’t added to the smart library.", language: locale),
-                     // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― メインで、応答しない共有の上の
+            ? locale.text(
+                "“%@” is in a secret folder, so it wasn’t added to the smart library.",
+                // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― メインで、応答しない共有の上の
                      // シークレットフォルダなら止まる。2026-10-05 の監査 A1-5。フォルダの名前なので拡張子を隠す違いも無い)。
-                     refused[0].lastPathComponent)
-            : String(format: String(localized: "%lld folders are in secret folders, so they weren’t added to the smart library.",
-                                    language: locale), refused.count)
+                     refused[0].lastPathComponent
+            )
+            : locale.text("%lld folders are in secret folders, so they weren’t added to the smart library.", refused.count)
     }
 
     /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileSystem` の上で調べる
@@ -196,12 +197,13 @@ enum SmartLibraryTargetAdding {
     /// 足したときの知らせの文。
     static func addedMessage(_ added: [URL], locale: Locale) -> String {
         added.count == 1
-            ? String(format: String(localized: "Added “%@” to the smart library’s target folders", language: locale),
-                     // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― 上の `secretRefusedMessage` と同じ理由。
+            ? locale.text(
+                "Added “%@” to the smart library’s target folders",
+                // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― 上の `secretRefusedMessage` と同じ理由。
                      // 2026-10-11 の規約監査)。違いは、「書類」「ピクチャ」など Finder の訳した名前ではなくフォルダの実名を出すこと。
-                     added[0].lastPathComponent)
-            : String(format: String(localized: "Added %lld folders to the smart library’s target folders", language: locale),
-                     added.count)
+                     added[0].lastPathComponent
+            )
+            : locale.text("Added %lld folders to the smart library’s target folders", added.count)
     }
 }
 
@@ -226,7 +228,7 @@ enum HomeBookOpenWith {
                 alert.messageText = OpenWithApplications.failureTitle(application: application, locale: locale)
                 alert.informativeText = error.localizedDescription
                 // ボタンを足さないと AppKit が OS の言語の「OK」を付ける(表示言語の設定に従わない)。
-                alert.addButton(withTitle: String(localized: "OK", language: locale))
+                alert.addButton(withTitle: locale.text("OK"))
                 WindowSheet.begin(alert, for: NSApp.keyWindow ?? NSApp.mainWindow) { _ in }
             }
         }
@@ -252,7 +254,7 @@ struct BookExportMenu: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let title = String(localized: "Export Book", language: locale)
+        let title = locale.text("Export Book")
         if isEnabled {
             Menu(title) {
                 ForEach(BookExportFormat.allCases) { format in
@@ -271,7 +273,7 @@ extension BookExportFormat {
     static func menuNodes(locale: Locale, start: @escaping @MainActor (BookExportFormat) -> Void) -> [FileBrowserMenuNode] {
         allCases.map { format in
             .item(
-                title: String(localized: format.menuTitleResource, language: locale), image: nil, isEnabled: true,
+                title: locale.text(format.menuTitleResource), image: nil, isEnabled: true,
                 action: { start(format) }
             )
         }

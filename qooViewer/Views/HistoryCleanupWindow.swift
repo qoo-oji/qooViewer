@@ -231,7 +231,7 @@ struct HistoryCleanupWindow: View {
     /// 行の削除ボタンの列幅。
     private var actionColumnWidth: CGFloat {
         MetadataButtonWidthEstimator.equalWidth(
-            for: [String(localized: "Delete", language: locale)],
+            for: [locale.text("Delete")],
             minWidth: 40,
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
             chrome: MetadataButtonWidthEstimator.smallChrome

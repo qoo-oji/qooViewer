@@ -194,7 +194,7 @@ struct HomeInspectorFileInfoSection: View {
         guard !facts.isMissing else {
             return [HomeInspectorInfoRow(label: "Location", value: HomeInspectorFormat.location(of: facts.url),
                                          help: facts.url.path),
-                    HomeInspectorInfoRow(label: "Status", value: String(localized: "Not Found", language: locale))]
+                    HomeInspectorInfoRow(label: "Status", value: locale.text("Not Found"))]
         }
         // 場所をいちばん上に(2026-09-30、利用者の指示)。続けて種類・サイズ・日付。
         var rows: [HomeInspectorInfoRow] = [
@@ -211,10 +211,10 @@ struct HomeInspectorFileInfoSection: View {
         if let size = facts.size { return size.byteCountText(locale: locale) }
         guard facts.isFolder else { return nil }
         switch folderSize {
-        case .measuring?: return String(localized: "Calculating…", language: locale)
+        case .measuring?: return locale.text("Calculating…")
         case .measured(let bytes, let isPartial)?:
             let text = bytes.byteCountText(locale: locale)
-            return isPartial ? String(format: String(localized: "More than %@", language: locale), text) : text
+            return isPartial ? locale.text("More than %@", text) : text
         case .unavailable?, nil: return "--"
         }
     }

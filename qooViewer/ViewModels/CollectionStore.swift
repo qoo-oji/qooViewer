@@ -108,7 +108,7 @@ final class CollectionStore: ObservableObject {
             MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
         }
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
+            self?.scheduleExistenceRefresh()
         }
     }
 
@@ -1071,7 +1071,7 @@ final class CollectionStore: ObservableObject {
 
     /// シークレットフォルダの本を入れなかったことの知らせ(入り口が結果の文に添える)。
     nonisolated static func secretBooksNotAddedMessage(count: Int, locale: Locale) -> String {
-        String(format: String(localized: "%lld books in secret folders were not added.", language: locale), count)
+        locale.text("%lld books in secret folders were not added.", count)
     }
 
     /// コレクションへ本をまとめて追加する。**同じコレクションに同じ本は入らない**

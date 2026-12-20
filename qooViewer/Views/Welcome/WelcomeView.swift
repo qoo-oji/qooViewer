@@ -541,22 +541,19 @@ enum WelcomeDropHandling {
 
     /// 落としたものに本が 1 つも無かった(ばらの画像・中間フォルダ・空のフォルダ・対応しないファイル)。
     static func noBooksMessage(locale: Locale) -> String {
-        String(
-            localized: "Nothing was added. Archives, PDF and EPUB files, and folders of images can be used as books.",
-            language: locale
-        )
+        locale.text("Nothing was added. Archives, PDF and EPUB files, and folders of images can be used as books.")
     }
 
     /// 足す先のコレクションがもう無い(別のウインドウで消された。監査 H-9)。
     static func collectionGoneMessage(locale: Locale) -> String {
-        String(localized: "Nothing was added because the collection no longer exists.", language: locale)
+        locale.text("Nothing was added because the collection no longer exists.")
     }
 
     /// 本でないので登録しなかった数。
     static func skippedMessage(_ count: Int, locale: Locale) -> String {
         count == 1
-            ? String(localized: "1 item wasn’t added because it isn’t a book.", language: locale)
-            : String(format: String(localized: "%lld items weren’t added because they aren’t books.", language: locale), count)
+            ? locale.text("1 item wasn’t added because it isn’t a book.")
+            : locale.text("%lld items weren’t added because they aren’t books.", count)
     }
 
     /// 一覧へのドロップ。ばらの本はまとめて1つのコレクションに、棚(本が並んだフォルダ)は

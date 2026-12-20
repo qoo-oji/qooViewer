@@ -104,14 +104,12 @@ final class FileBrowserQuickLook: NSObject {
         // `@Published` は値が入る前に知らせるので、読み直しは次の回へ回す。
         selectionObserver = actions?.state?.$selection.dropFirst().sink { [weak self, weak panel] _ in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, let panel, panel.dataSource === self else { return }
-                    let current = self.selectedURLs()
-                    guard current != self.items.map(\.previewItemURL), current != self.resolvingSelection, !current.isEmpty
-                    else { return }
-                    self.showSelection(in: panel)
-                    panel.reloadData()
-                }
+                guard let self, let panel, panel.dataSource === self else { return }
+                let current = self.selectedURLs()
+                guard current != self.items.map(\.previewItemURL), current != self.resolvingSelection, !current.isEmpty
+                else { return }
+                self.showSelection(in: panel)
+                panel.reloadData()
             }
         }
     }
