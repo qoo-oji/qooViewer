@@ -92,15 +92,11 @@ final class EdgeReveal: ObservableObject {
             self?.cursorMoved(event)
             return event
         }
-        menuObservers.add(NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.menuTrackingChanged(true) }
+        menuObservers.add(NotificationCenter.default.onMain(NSMenu.didBeginTrackingNotification) { [weak self] _ in
+            self?.menuTrackingChanged(true)
         })
-        menuObservers.add(NotificationCenter.default.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.menuTrackingChanged(false) }
+        menuObservers.add(NotificationCenter.default.onMain(NSMenu.didEndTrackingNotification) { [weak self] _ in
+            self?.menuTrackingChanged(false)
         })
     }
 

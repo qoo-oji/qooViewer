@@ -877,7 +877,7 @@ final class LayoutStore: ObservableObject {
     /// 以前はViewerViewModel/BookLayoutEditorViewModel側で`for (key, state) in planned`と
     /// ループし、setPageLayoutState(state:)をページ数ぶん個別に呼んでいた。この場合、対象の
     /// ページ数だけsave()・reloadLayoutBookIDs()・NotificationCenter通知が連続して発生する。
-    /// 通知のたびに他ウインドウ(今開いているビューア)のlayoutDataChangeObserverが読み直しの
+    /// 通知のたびに他ウインドウ(今開いているビューア)の購読が読み直しの
     /// 非同期タスクを新たに起動するため、多数の通知が短時間に連続すると、それらの再読み込み
     /// タスクが完了する順序が保証されず、古い(途中経過の)状態を反映したタスクが後から完了して
     /// 新しい状態を上書きしてしまう競合が起こりうる(ユーザー報告: 「本全体」等を選ぶと、

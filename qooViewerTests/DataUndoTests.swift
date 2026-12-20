@@ -339,8 +339,8 @@ struct DataUndoTests {
         let stack = DataUndoStack()
         // 見つからない本の一覧と同じ形: 本を外し、空になったコレクションを削除して 1 回の取り消しに積む。
         var steps: [any DataUndoStep] = []
-        steps.append(CollectionItemRemovalUndo(store: store, record: try #require(store.removeRecording(removedItems))))
-        steps.append(CollectionDeletionUndo(store: store, record: try #require(store.deleteRecording([doomed]))))
+        steps.append(CollectionRemovalUndo(store: store, record: try #require(store.removeRecording(removedItems))))
+        steps.append(CollectionRemovalUndo(store: store, record: try #require(store.deleteRecording([doomed]))))
         stack.push(CompositeDataUndo(steps: steps))
         // その後で、削除したコレクションのグループも消す(取り消しの積み場所の外で)。
         store.delete(other)

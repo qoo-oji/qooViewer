@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import AppKit
 
@@ -47,10 +48,10 @@ struct ScrollViewAccessor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     /// documentViewのフレーム変化を購読する係。Viewは値型で作り直されるため、購読の
-    /// 登録・解除を持てるのはCoordinatorだけ(deinitで確実に解除する)。
+    /// 登録・解除を持てるのはCoordinatorだけ。
     final class Coordinator {
         var parent: ScrollViewAccessor
-        private var observation: NSObjectProtocol?
+        private var observation: AnyCancellable?
         private weak var observedDocumentView: NSView?
 
         init(_ parent: ScrollViewAccessor) { self.parent = parent }
@@ -62,23 +63,15 @@ struct ScrollViewAccessor: NSViewRepresentable {
             stopObserving()
             observedDocumentView = documentView
             documentView.postsFrameChangedNotifications = true
-            observation = NotificationCenter.default.addObserver(
-                forName: NSView.frameDidChangeNotification, object: documentView, queue: .main
-            ) { [weak self] _ in
-                // queue: .main で登録しているため必ずメインスレッドで呼ばれる。
-                MainActor.assumeIsolated {
-                    self?.parent.onDocumentFrameChange()
-                }
+            observation = NotificationCenter.default.onMain(NSView.frameDidChangeNotification, object: documentView) { [weak self] _ in
+                self?.parent.onDocumentFrameChange()
             }
         }
 
         func stopObserving() {
-            if let observation { NotificationCenter.default.removeObserver(observation) }
             observation = nil
             observedDocumentView = nil
         }
-
-        deinit { stopObserving() }
     }
 
     func makeNSView(context: Context) -> NSView {

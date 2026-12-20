@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// **アプリ自身が**移した・名前を変えた本の保存データを、新しいパスへ付け替える段取り(2026-09-19 の監査の H1。
@@ -226,20 +227,14 @@ nonisolated struct BookRelocationNotice: Sendable {
 @MainActor
 final class BookIDFollower {
     private(set) var current: String
-    private var observer: NSObjectProtocol?
+    private var observer: AnyCancellable?
 
     init(_ bookID: String) {
         current = bookID
-        observer = NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: .main) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let self, let notice = BookRelocationNotice(note) else { return }
-                self.current = notice.current(self.current)
-            }
+        observer = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] note in
+            guard let self, let notice = BookRelocationNotice(note) else { return }
+            self.current = notice.current(self.current)
         }
-    }
-
-    deinit {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 }
 

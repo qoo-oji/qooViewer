@@ -1037,7 +1037,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 「ファイル」メニューかどうかは、タイトル(ローカライズで変わる)ではなく、このアプリが
     /// 必ず置いている項目の有無で判定する。**下の定数はファイルメニューの実際の項目と必ず一致させること**
     /// (2026-09-27 に日本語を「CBZとして書き出す…」へ改めた。監査 19)。
-    private var fileMenuTrackingObserver: NSObjectProtocol?
+    private var fileMenuTrackingObserver: AnyCancellable?
     private static let fileMenuOwnItemTitles: Set<String> = ["Export as CBZ…", "CBZとして書き出す…"]
 
     @MainActor
@@ -1083,11 +1083,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // コードの中で参照している」という警告(Swift 6言語モードではエラーになる)が出る。
         // 外側のクロージャに入った直後にguard let selfで弱参照を1回だけ強参照(let、値が
         // 変わらないことが保証される)に変換し、その強参照だけを内側のTaskへ渡すようにする。
-        fileMenuTrackingObserver = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        fileMenuTrackingObserver = NotificationCenter.default.onMain(NSMenu.didBeginTrackingNotification) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
                 self.collapseFileMenuSeparators()
@@ -1395,20 +1391,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let tokens = NotificationObserverTokens()
         launchWindowObserverTokens = tokens
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
-            tokens.add(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                MainActor.assumeIsolated {
-                    // 起動時の警告(復旧の知らせなど)のアラート・パネルは主ウインドウではない。それを透明にすると、見えないモーダルの
-                    // アラートでアプリが止まって見えた(2026-10-25 のハング・クラッシュの監査 A4-2)。主ウインドウになりうる窓だけを見る。
-                    guard let self, let window = notification.object as? NSWindow,
-                          BookWindowOpener.isContentWindowCandidate(window) else { return }
-                    tokens.removeAll()
-                    self.launchWindowObserverTokens = nil
-                    guard self.isLaunchingToOpenDocuments else { return }
-                    window.alphaValue = 0
-                    self.hiddenLaunchWindow = window
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                        MainActor.assumeIsolated { self?.revealLaunchWindow() }
-                    }
+            tokens.add(NotificationCenter.default.onMain(name) { [weak self] notification in
+                // 起動時の警告(復旧の知らせなど)のアラート・パネルは主ウインドウではない。それを透明にすると、見えないモーダルの
+                // アラートでアプリが止まって見えた(2026-10-25 のハング・クラッシュの監査 A4-2)。主ウインドウになりうる窓だけを見る。
+                guard let self, let window = notification.object as? NSWindow,
+                      BookWindowOpener.isContentWindowCandidate(window) else { return }
+                tokens.removeAll()
+                self.launchWindowObserverTokens = nil
+                guard self.isLaunchingToOpenDocuments else { return }
+                window.alphaValue = 0
+                self.hiddenLaunchWindow = window
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                    MainActor.assumeIsolated { self?.revealLaunchWindow() }
                 }
             })
         }

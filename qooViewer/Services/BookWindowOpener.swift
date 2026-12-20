@@ -497,15 +497,12 @@ enum BookWindowOpener {
         // 読み書きされるため、ローカルのvarではなくPrimaryWindowFrameKeeper
         // (参照型)へまとめて持たせる(理由はそちらの型コメント参照)。
         let keeper = PrimaryWindowFrameKeeper(desiredFrame: newWindow.frame)
-        let saveFrame: @Sendable (Notification) -> Void = { notification in
-            // queue: .mainで登録するため実行時には必ずMainActor上にいる。
-            MainActor.assumeIsolated {
-                guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
-                keeper.desiredFrame = window.frame
-                SavedSettings.app.set(
-                    NSStringFromRect(window.frame), forKey: "qooViewer.mainWindowFrame"
-                )
-            }
+        let saveFrame: @MainActor (Notification) -> Void = { notification in
+            guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
+            keeper.desiredFrame = window.frame
+            SavedSettings.app.set(
+                NSStringFromRect(window.frame), forKey: "qooViewer.mainWindowFrame"
+            )
         }
         // バグ修正(ユーザー報告): 以下の購読とタスクは、以前はどちらも後始末を
         // 一切していなかった。
@@ -524,13 +521,7 @@ enum BookWindowOpener {
         //     タスクが打ち消してしまっていた。
         // ウインドウが閉じる(NSWindow.willCloseNotification)タイミングで、
         // 自分自身を含めて確実に後始末する。
-        keeper.tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: newWindow, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                keeper.tearDown()
-            }
-        })
+        keeper.tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: newWindow) { _ in keeper.tearDown() })
         // バグ修正(ユーザー報告): すぐに登録すると、上のsetFrameによる復元がまだ
         // 完全には収まっておらず、SwiftUI側がこの直後にもう一度自動でフレームを
         // 調整し直すことがあり(このタイミングでもなお微妙にズレることが実機で
@@ -543,12 +534,8 @@ enum BookWindowOpener {
             // 既に済んでしまっている。ここで登録すると解除される機会が二度と
             // 訪れないため、何もせずに終える。
             guard !keeper.isWindowClosed else { return }
-            keeper.tokens.add(NotificationCenter.default.addObserver(
-                forName: NSWindow.didMoveNotification, object: newWindow, queue: .main, using: saveFrame
-            ))
-            keeper.tokens.add(NotificationCenter.default.addObserver(
-                forName: NSWindow.didResizeNotification, object: newWindow, queue: .main, using: saveFrame
-            ))
+            keeper.tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification, object: newWindow, saveFrame))
+            keeper.tokens.add(NotificationCenter.default.onMain(NSWindow.didResizeNotification, object: newWindow, saveFrame))
         }
         // 本を切り替えるたびに、切り替わった時点のdesiredFrame(=直前まで表示されて
         // いた本での、ユーザーが最後に調整した値)を目標として、その後しばらくの間
@@ -741,13 +728,11 @@ enum BookWindowOpener {
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         let tokens = NotificationObserverTokens()
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
-            tokens.add(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { notification in
-                MainActor.assumeIsolated {
-                    guard let window = notification.object as? NSWindow,
-                          !existing.contains(ObjectIdentifier(window)), isContentWindowCandidate(window) else { return }
-                    tokens.removeAll()
-                    applyPlacement(frame: frame, hides: hides, to: window)
-                }
+            tokens.add(NotificationCenter.default.onMain(name) { notification in
+                guard let window = notification.object as? NSWindow,
+                      !existing.contains(ObjectIdentifier(window)), isContentWindowCandidate(window) else { return }
+                tokens.removeAll()
+                applyPlacement(frame: frame, hides: hides, to: window)
             })
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {

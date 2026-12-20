@@ -112,9 +112,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
     /// 追加・変更の操作を使えるか(淡色と「シークレットフォルダの本のため、保存しません。」の判定)。削除の操作はこれを見ない。
     var canEdit: Bool { recording == .kept }
-    private var secretFoldersObserver: NSObjectProtocol?
-    /// シークレットフォルダの一覧の変わった知らせを聞く先(`AppState.init(secretFolderChanges:)` と同じ)。
-    private let secretFolderChanges: NotificationCenter
+    private var secretFoldersObserver: AnyCancellable?
 
     /// load()で開いたセキュリティスコープ(窓口の `AccessScope`)。
     ///
@@ -161,7 +159,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private var lastShownReadingDirection: ReadingDirection? {
         didSet { if lastShownReadingDirection != oldValue { objectWillChange.send() } }
     }
-    private var lastShownDisplayObserver: NSObjectProtocol?
+    private var lastShownDisplayObserver: AnyCancellable?
 
     /// この本のレイアウトデータが、このViewModel自身の書き込みメソッドを経由せずに変更された
     /// 場合(例: BookmarkListView.swift「レイアウトを全削除」ボタンがlayoutStore.
@@ -174,7 +172,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 一斉に正しい状態へ更新される)という不具合(ユーザー報告)があった。ViewerViewModelの
     /// layoutDataChangeObserverと同じ考え方で、この本(bookID)宛ての変更通知を購読し、
     /// 気づいたら都度refreshEffectiveIndices()で読み直す。
-    private var layoutDataChangeObserver: NSObjectProtocol?
+    private var layoutDataChangeObserver: AnyCancellable?
 
     /// ページ一覧・サムネイルのディスクキャッシュの置き場所(BookDiskCaches。テストは一時フォルダのものを渡す)。
     private let diskCaches: BookDiskCaches
@@ -184,7 +182,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         diskCaches: BookDiskCaches = .shared, secretFolderChanges: NotificationCenter = .default
     ) {
         self.bookID = bookID
-        self.secretFolderChanges = secretFolderChanges
         self.diskCaches = diskCaches
         self.layoutStore = layoutStore
         self.preferences = preferences
@@ -193,31 +190,15 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
         let ownBookID = bookID
         // シークレットフォルダの一覧が変わったら、編集の可否を決め直して描き直させる(canEdit は書く瞬間の一覧を読む)。
-        secretFoldersObserver = secretFolderChanges.addObserver(
-            forName: SecretFolderStore.didChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.objectWillChange.send() }
+        secretFoldersObserver = secretFolderChanges.onMain(SecretFolderStore.didChange) { [weak self] _ in self?.objectWillChange.send() }
+        layoutDataChangeObserver = NotificationCenter.default.onMain(.layoutDataDidChange) { [weak self] notification in
+            guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
+            self?.reloadLastShownReadingDirection()
+            self?.refreshEffectiveIndices()
         }
-        layoutDataChangeObserver = NotificationCenter.default.addObserver(
-            forName: .layoutDataDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ
-            // 自体の型はMainActorに分離されていないため、コンパイラは静的にそれを保証できない
-            // (ViewerViewModel.layoutDataChangeObserverの
-            // 同種のコメント参照)。
-            MainActor.assumeIsolated {
-                guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
-                self?.reloadLastShownReadingDirection()
-                self?.refreshEffectiveIndices()
-            }
-        }
-        lastShownDisplayObserver = NotificationCenter.default.addObserver(
-            forName: .lastShownDisplaySettingsDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
-                self?.reloadLastShownReadingDirection()
-            }
+        lastShownDisplayObserver = NotificationCenter.default.onMain(.lastShownDisplaySettingsDidChange) { [weak self] notification in
+            guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
+            self?.reloadLastShownReadingDirection()
         }
         #if DEBUG
         DebugLiveInstances.didCreate("BookLayoutEditorViewModel")
@@ -228,15 +209,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         #if DEBUG
         DebugLiveInstances.didRelease("BookLayoutEditorViewModel")
         #endif
-        if let layoutDataChangeObserver {
-            NotificationCenter.default.removeObserver(layoutDataChangeObserver)
-        }
-        if let lastShownDisplayObserver {
-            NotificationCenter.default.removeObserver(lastShownDisplayObserver)
-        }
-        if let secretFoldersObserver {
-            secretFolderChanges.removeObserver(secretFoldersObserver)
-        }
         // load()で開いたセキュリティスコープ付きアクセスを閉じる(securityScopeのコメント参照)。
         // pageLoaderが既に開いているファイルハンドルはこの呼び出しでは無効にならないため、
         // 読み込み中のサムネイル取得が残っていても影響しない(どのみち結果はもう表示されない)。

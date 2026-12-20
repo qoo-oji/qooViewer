@@ -130,8 +130,7 @@ final class AppState: ObservableObject {
     private var openingChanges: AnyCancellable?
 
     /// シークレットフォルダの一覧の変化の購読(init のコメント)。
-    private var secretFoldersObserver: NSObjectProtocol?
-    private let secretFolderChanges: NotificationCenter
+    private var secretFoldersObserver: AnyCancellable?
 
     /// - Parameter hiddenChrome: 「隠す」3つの初期値。**最初のフレームから正しい姿で描く**
     ///   ために、ウインドウを組み立てる時点で渡す(AppPreferences.HiddenChromeのコメント参照)。
@@ -143,7 +142,6 @@ final class AppState: ObservableObject {
         isPrivateWindow: Bool = false, usesPageListCache: Bool = true,
         hiddenChrome: AppPreferences.HiddenChrome = .init(), secretFolderChanges: NotificationCenter = .default
     ) {
-        self.secretFolderChanges = secretFolderChanges
         self.isPrivateWindow = isPrivateWindow
         opening = BookOpening(isPrivateWindow: isPrivateWindow, usesPageListCache: usesPageListCache)
         // initの中の代入はdidSetを通らないので、preferencesへの書き戻しは起きない
@@ -165,11 +163,7 @@ final class AppState: ObservableObject {
         // 表示中の本の書き込みの可否(`recording(forBookID:)`・ビューアの `recording`)は書く瞬間のシークレットフォルダの一覧で決まる
         // (要求 Q38・決定 A)。一覧が変わったら購読している画面(ビューア・サイドパネル・メニューバーの写し)に淡色を決め直させる。
         // 知らせはストアの知らせ先(`SecretFolderStore.changes`)で聞く(テストの作ったストアの知らせは、そのストアの先にだけ出る)。
-        secretFoldersObserver = secretFolderChanges.addObserver(
-            forName: SecretFolderStore.didChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.objectWillChange.send() }
-        }
+        secretFoldersObserver = secretFolderChanges.onMain(SecretFolderStore.didChange) { [weak self] _ in self?.objectWillChange.send() }
         #if DEBUG
         DebugLiveInstances.didCreate("AppState")
         #endif
@@ -179,7 +173,6 @@ final class AppState: ObservableObject {
         #if DEBUG
         DebugLiveInstances.didRelease("AppState")
         #endif
-        if let secretFoldersObserver { secretFolderChanges.removeObserver(secretFoldersObserver) }
     }
 
     @Published var currentBook: MangaBook?

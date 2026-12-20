@@ -73,7 +73,7 @@ final class CollectionStore: ObservableObject {
     // 全件の写しと、bookID・id で引く索引は窓口が持つ(段 5。以前はここで全件フェッチを控え、bookID の索引(2026-09-13 の監査 ――
     // 本 1 冊ぶんを引くたびに全件を線形に舐めていた)と id の索引(2026-09-25 の監査)を作り、insert/delete のたびに捨てていた)。
 
-    private var activationObserver: NSObjectProtocol?
+    private var activationObserver: AnyCancellable?
     private var volumeObservation: AnyCancellable?
     private var isRefreshingExistence = false
     private var needsAnotherExistenceRefresh = false
@@ -102,29 +102,18 @@ final class CollectionStore: ObservableObject {
         // 実体の存在確認は重いので、描画のたびではなく「古くなっている可能性が生まれたとき」に
         // だけ非同期で行う。
         scheduleExistenceRefresh()
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleExistenceRefresh() }
+        activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            self?.scheduleExistenceRefresh()
         }
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
             self?.scheduleExistenceRefresh()
         }
     }
 
-    deinit {
-        if let activationObserver {
-            NotificationCenter.default.removeObserver(activationObserver)
-        }
-    }
-
     /// このストアが張った購読を外す。**テストのための口**(アプリのストアはアプリと同じ寿命。
     /// deinitでは間に合わない ―― 解放がメインスレッド以外で始まると通知の処理と重なり、テストホストごと落ちる。2026-09-06 に実測)。
     func releaseResources() {
-        if let activationObserver {
-            NotificationCenter.default.removeObserver(activationObserver)
-            self.activationObserver = nil
-        }
+        activationObserver = nil
         volumeObservation = nil
         // 走っている実体の確認は捨て、以後は予約も受けない(確認の後ろの仕事が、閉じた後のストアを読みに行かないように。テストで、
         // 閉じた後に終わった確認がコンテナの無い文脈を読んで落ちた)。

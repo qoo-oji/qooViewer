@@ -83,7 +83,6 @@ final class MetadataGenerator {
     private var isQueued = false
     private var scheduled: Task<Void, Never>?
     private var subscriptions: Set<AnyCancellable> = []
-    private var observers: [NSObjectProtocol] = []
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, corpusStore: MetadataCorpusStore,
          secretFolders: SecretFolderStore? = nil,
@@ -99,28 +98,19 @@ final class MetadataGenerator {
 
     /// 契機を受け始め、最初の回を頼む。
     func start(initialDelay: Duration = .zero) {
-        guard subscriptions.isEmpty, observers.isEmpty else { return }
+        guard subscriptions.isEmpty else { return }
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: .bookMetadataDidChange, object: metadataStore, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, !self.isWriting else { return }
-                self.schedule()
-            }
+        subscriptions.insert(center.onMain(.bookMetadataDidChange, object: metadataStore) { [weak self] _ in
+            guard let self, !self.isWriting else { return }
+            self.schedule()
         })
         // 付け替えたロックしていない行(新しいファイル名で読み直す)。
-        observers.append(center.addObserver(forName: .bookMetadataUnlockedRowsRelocated, object: metadataStore,
-                                            queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.schedule() }
-        })
-        observers.append(center.addObserver(forName: MetadataRulesStore.rulesDidChange, object: rulesStore,
-                                            queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.schedule() }
-        })
+        subscriptions.insert(center.onMain(.bookMetadataUnlockedRowsRelocated, object: metadataStore) { [weak self] _ in self?.schedule() })
+        subscriptions.insert(center.onMain(MetadataRulesStore.rulesDidChange, object: rulesStore) { [weak self] _ in self?.schedule() })
         if let secretFolders {
             // 知らせはストアの知らせ先で聞く(`SecretFolderStore.changes`)。
-            observers.append(secretFolders.changes.addObserver(forName: SecretFolderStore.didChange, object: secretFolders,
-                                                queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.schedule() }
+            subscriptions.insert(secretFolders.changes.onMain(SecretFolderStore.didChange, object: secretFolders) { [weak self] _ in
+                self?.schedule()
             })
         }
         FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
@@ -133,11 +123,6 @@ final class MetadataGenerator {
     }
 
     func stop() {
-        for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
-            secretFolders?.changes.removeObserver(observer)
-        }
-        observers = []
         subscriptions = []
         scheduled?.cancel()
         scheduled = nil

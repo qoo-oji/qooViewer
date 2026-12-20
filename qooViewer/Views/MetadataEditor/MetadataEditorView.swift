@@ -122,7 +122,7 @@ final class MetadataEditorModel {
     private let stores: Stores
     /// コレクションの表紙の指定(改善要望5 §5.4。一覧の「コレクションの表紙」の列)。
     let coverController: CoverOverrideController
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var observers: [AnyCancellable] = []
     /// 走っている実在の確かめ(通し番号 → 仕事)。全冊の確かめと `close` は、**全部**を取り消す(2026-10-04 のレビューの R4-4 ――
     /// 以前は最後の 1 つだけを持ち、一部の確かめが全冊の確かめを待つ間にそれと入れ替わったので、後の全冊の確かめ・閉じたときの
     /// 取り消しが前の全冊の確かめに届かず、閉じた後も付け替えまで進み、新しい確かめより後に終わると古い灰色で上書きした)。
@@ -367,56 +367,49 @@ final class MetadataEditorModel {
     private func observeStoreChanges(of workspace: MetadataWorkspace) {
         // 本の付け替え(MD-2): 一覧の行・選択などを新しい bookID へ移す。付け替えで行が消えたために頼んでいた作り直しは取りやめる
         // (`goneAwaitingRelocation`。ストアの知らせはこの知らせより先に届く)。
-        observers.append(NotificationCenter.default.addObserver(forName: .booksDidRelocate, object: nil, queue: .main) {
-            [weak self, weak workspace] notification in
+        observers.append(NotificationCenter.default.onMain(.booksDidRelocate) { [weak self, weak workspace] notification in
             guard let notice = BookRelocationNotice(notification) else { return }
-            MainActor.assumeIsolated {
-                guard let self, let workspace else { return }
-                workspace.followRelocation(notice)
-                if !self.goneAwaitingRelocation.isEmpty,
-                   self.goneAwaitingRelocation.isSubset(of: workspace.relocatingBookIDs) {
-                    self.goneAwaitingRelocation = []
-                    self.reopenTask?.cancel()
-                    self.reopenTask = nil
-                }
+            guard let self, let workspace else { return }
+            workspace.followRelocation(notice)
+            if !self.goneAwaitingRelocation.isEmpty,
+               self.goneAwaitingRelocation.isSubset(of: workspace.relocatingBookIDs) {
+                self.goneAwaitingRelocation = []
+                self.reopenTask?.cancel()
+                self.reopenTask = nil
             }
         })
         // 窓を開いた後のファイルの変化(MD-3): アプリの中の変化は関わる本だけ、ボリュームの着脱は全冊を確かめ直す。
-        fileSystemChangeSubscription = fileSystemChanges.changes.sink { [weak self] change in
+        observers.append(fileSystemChanges.changes.sink { [weak self] change in
             self?.handleFileSystemChange(change)
-        }
-        volumeObservation = FileSystem.volumeChanges().sink { [weak self, weak workspace] _ in
+        })
+        observers.append(FileSystem.volumeChanges().sink { [weak self, weak workspace] _ in
             guard let self, let workspace, workspace === self.workspace else { return }
             self.checkExistence(of: workspace)
-        }
-        let observer = NotificationCenter.default.addObserver(
-            forName: .bookMetadataDidChange, object: metadataStore, queue: .main
-        ) { [weak self, weak workspace] notification in
-            MainActor.assumeIsolated {
-                guard let self, let workspace, !workspace.isWritingBack else { return }
-                let changedBookID = SavedDataChange(notification)?.onlyBookID
-                let ids: [String]
-                if let bookID = changedBookID {
-                    ids = workspace.contains(bookID) ? [bookID] : []
-                } else {
-                    ids = workspace.bookIDs
-                }
-                var changes: [String: BookMetadataRecord?] = [:]
-                for id in ids { changes[id] = .some(self.metadataStore.record(forBookID: id)) }
-                // 知らせが「全部」(bookID 無し)で、行が消えた本があれば一覧を作り直す(2026-09-22 の監査): 移動・名前の変更の
-                // 付け替えでは、古いパスの行が消えて新しいパスに移る。一覧から外すだけだと、新しいパスの本が出ないまま残った。
-                let gone = Set(changes.filter {
-                    $0.value == nil && workspace.row($0.key) != nil && self.metadataStore.deletedThisSession.contains($0.key) == false
-                }.keys)
-                if changedBookID == nil, !gone.isEmpty {
-                    // 付け替えなら、続いて届く付け替えの知らせで行が移る(作り直さない。MD-2)。届かなければ作り直す。
-                    if gone.isSubset(of: workspace.relocatingBookIDs) { return }
-                    self.goneAwaitingRelocation.formUnion(gone)
-                    self.scheduleReopen()
-                    return
-                }
-                workspace.applyExternalChanges(changes)
+        })
+        let observer = NotificationCenter.default.onMain(.bookMetadataDidChange, object: metadataStore) { [weak self, weak workspace] notification in
+            guard let self, let workspace, !workspace.isWritingBack else { return }
+            let changedBookID = SavedDataChange(notification)?.onlyBookID
+            let ids: [String]
+            if let bookID = changedBookID {
+                ids = workspace.contains(bookID) ? [bookID] : []
+            } else {
+                ids = workspace.bookIDs
             }
+            var changes: [String: BookMetadataRecord?] = [:]
+            for id in ids { changes[id] = .some(self.metadataStore.record(forBookID: id)) }
+            // 知らせが「全部」(bookID 無し)で、行が消えた本があれば一覧を作り直す(2026-09-22 の監査): 移動・名前の変更の
+            // 付け替えでは、古いパスの行が消えて新しいパスに移る。一覧から外すだけだと、新しいパスの本が出ないまま残った。
+            let gone = Set(changes.filter {
+                $0.value == nil && workspace.row($0.key) != nil && self.metadataStore.deletedThisSession.contains($0.key) == false
+            }.keys)
+            if changedBookID == nil, !gone.isEmpty {
+                // 付け替えなら、続いて届く付け替えの知らせで行が移る(作り直さない。MD-2)。届かなければ作り直す。
+                if gone.isSubset(of: workspace.relocatingBookIDs) { return }
+                self.goneAwaitingRelocation.formUnion(gone)
+                self.scheduleReopen()
+                return
+            }
+            workspace.applyExternalChanges(changes)
         }
         observers.append(observer)
     }
@@ -424,8 +417,6 @@ final class MetadataEditorModel {
     @ObservationIgnored private var reopenTask: Task<Void, Never>?
     /// 行が消えたので作り直しを頼んだ本のうち、付け替えの知らせを待っているもの(付け替えなら作り直さない。MD-2)。
     @ObservationIgnored private var goneAwaitingRelocation: Set<String> = []
-    @ObservationIgnored private var fileSystemChangeSubscription: AnyCancellable?
-    @ObservationIgnored private var volumeObservation: AnyCancellable?
 
     /// 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせで取りやめることがある(取り消されたら作り直さない)。
     private func scheduleReopen() {
@@ -448,10 +439,7 @@ final class MetadataEditorModel {
 
     func close() {
         openGeneration += 1
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        observers.removeAll()
-        volumeObservation = nil
-        fileSystemChangeSubscription = nil
+        observers = []
         goneAwaitingRelocation = []
         cancelExistenceChecks()
         if MetadataEditorUndoRouter.shared.workspace === workspace { MetadataEditorUndoRouter.shared.workspace = nil }

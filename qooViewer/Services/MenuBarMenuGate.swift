@@ -67,35 +67,21 @@ final class MenuBarMenuGate {
 
     private init() {
         let center = NotificationCenter.default
-        tokens.add(center.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                // ウインドウ内のPicker/Menuのドロップダウンやコンテキストメニューでは何もしない
-                // (それらはSwiftUIの`Commands`とは無関係で、保留する理由が無い)。
-                // 詳細はMenuBarTracking.isMainMenu(_:)のコメント参照。
-                guard MenuBarTracking.isMainMenu(notification) else { return }
-                self?.beginTracking()
-            }
+        tokens.add(center.onMain(NSMenu.didBeginTrackingNotification) { [weak self] notification in
+            // ウインドウ内のPicker/Menuのドロップダウンやコンテキストメニューでは何もしない
+            // (それらはSwiftUIの`Commands`とは無関係で、保留する理由が無い)。
+            // 詳細はMenuBarTracking.isMainMenu(_:)のコメント参照。
+            guard MenuBarTracking.isMainMenu(notification) else { return }
+            self?.beginTracking()
         })
-        tokens.add(center.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                guard MenuBarTracking.isMainMenu(notification) else { return }
-                self?.endTracking()
-            }
+        tokens.add(center.onMain(NSMenu.didEndTrackingNotification) { [weak self] notification in
+            guard MenuBarTracking.isMainMenu(notification) else { return }
+            self?.endTracking()
         })
         // 保険: 何らかの理由でdidBeginとdidEndの数が釣り合わなくなっても、保留した更新が
         // 永久に適用されないままにならないようにする。アプリが非アクティブになる時点で
         // メニューは必ず閉じているため、ここで数え直してよい。
-        tokens.add(center.addObserver(
-            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.resetTracking()
-            }
-        })
+        tokens.add(center.onMain(NSApplication.didResignActiveNotification) { [weak self] _ in self?.resetTracking() })
     }
 
     /// メニューバーのメニューが開いているか。

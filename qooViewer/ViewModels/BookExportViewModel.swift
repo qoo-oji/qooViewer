@@ -274,7 +274,7 @@ class BookExportViewModel: ObservableObject {
     /// BookmarkStore/LayoutStore/ViewerViewModelと同じく、bookmarksDidChange /
     /// layoutDataDidChange / bookMetadataDidChange通知を受けてreload()し直すことで、この
     /// ウインドウを開いたままでも常に最新の対象一覧を表示できるようにする。
-    private var changeObservers: [NSObjectProtocol] = []
+    private var changeObservers: [AnyCancellable] = []
 
     /// - Parameter loadsEligibleRows: 書き出しウインドウの対象一覧(レイアウト・ブックマーク・
     ///   メタデータのいずれかを持つ本の一覧)を組み立てるかどうか。
@@ -301,28 +301,16 @@ class BookExportViewModel: ObservableObject {
         guard loadsEligibleRows else { return }
         reload()
 
-        // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ自体の
-        // 型はMainActorに分離されていないため、コンパイラは静的にそれを保証できない
-        // (BookmarkStore.init/ViewerViewModel.initの同種のコメント参照)。
         for name in [
             Notification.Name.bookmarksDidChange, .layoutDataDidChange, .bookMetadataDidChange,
         ] {
-            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
-                [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.reloadWhenPresented()
-                }
-            }
+            let observer = NotificationCenter.default.onMain(name) { [weak self] _ in self?.reloadWhenPresented() }
             changeObservers.append(observer)
         }
         // 本の付け替え(アプリの中の移動・改名・自動リネームと、アプリの外での移動を見つけたもの。BookRelocationNotice)。
-        let relocationObserver = NotificationCenter.default.addObserver(
-            forName: .booksDidRelocate, object: nil, queue: .main
-        ) { [weak self] notification in
+        let relocationObserver = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] notification in
             guard let notice = BookRelocationNotice(notification) else { return }
-            MainActor.assumeIsolated {
-                self?.followRelocation(notice)
-            }
+            self?.followRelocation(notice)
         }
         changeObservers.append(relocationObserver)
     }
@@ -375,9 +363,6 @@ class BookExportViewModel: ObservableObject {
     }
 
     deinit {
-        for observer in changeObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         // カバー画像のために開いたセキュリティスコープ付きアクセスは、coverControllerが
         // 自分のdeinitで閉じる(CoverOverrideController.securityScopedURLsのコメント参照)。
     }

@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import UniformTypeIdentifiers
 
@@ -42,22 +43,18 @@ final class OpenWithApplications {
     private var details: [String: Candidate] = [:]
     /// メインの外で名前を読んでいる最中のアプリ。
     private var detailsLoading: Set<String> = []
-    private var activationObserver: NSObjectProtocol?
+    private var activationObserver: AnyCancellable?
 
     /// 1 つはアプリ全体の `shared`。テストは自分のものを作る(共有の控えに触らない)。
     init() {
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
             // アイコンも読み直す(2026-10-25 のリークの点検。アプリを入れ替えたら絵も変わるのに、起動の間ずっと最初の絵を持っていた)。
             // 読み直しが済むまでは前の絵を出す(読むのはメインの外なので、忘れるだけだと前面へ来るたびに汎用の絵へ戻る)。
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.cache.removeAll()
-                self.details.removeAll()
-                self.staleIcons = self.iconCache
-                self.iconCache.removeAll()
-            }
+            guard let self else { return }
+            self.cache.removeAll()
+            self.details.removeAll()
+            self.staleIcons = self.iconCache
+            self.iconCache.removeAll()
         }
     }
 

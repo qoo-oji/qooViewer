@@ -334,38 +334,9 @@ final class ViewerViewModel: ObservableObject {
     /// メニュー自身(ViewerView.contextMenuContent)はpageImageInfo(atIndex:)でこの
     /// キャッシュを読むだけにする。
     private var pageImageInfoCache: [String: PageImageInfo] = [:]
-    /// 「ブックマーク・レイアウトの編集」ウインドウ(LayoutStore、この本を今開いていなくても
-    /// 操作できる独立ウインドウ)側でこの本のレイアウト設定が変更されたときに、pageLayoutStates/
-    /// bookLayoutSettingsを読み直すための監視トークン。bookmarksChangeObserverと同じ考え方
-    /// (詳細はBookLayoutSettings.swiftのNotification.Name.layoutDataDidChangeのコメント参照)。
-    /// ページの並び替え・除外(book.pagesの構造そのもの)も、reloadLayoutData内でrawPagesから
-    /// 都度再構築することで、この本を開き直さずに反映する(詳細はreloadLayoutDataのコメント参照)。
-    private var layoutDataChangeObserver: NSObjectProtocol?
-    /// 「ブックマークの編集」ウインドウ(BookmarkStore、この本を今開いていなくても操作できる
-    /// 独立ウインドウ)側でこの本のブックマークが変更されたときに、自分のbookmarks配列を
-    /// 読み直すための監視トークン。詳細はBookmark.swiftのNotification.Name.bookmarksDidChange
-    /// のコメント参照。
-    private var bookmarksChangeObserver: NSObjectProtocol?
-    /// 環境設定「画像の表示」の「単ページ扱いの閾値(横÷縦)」(preferences.singlePageAspectRatioThreshold)が本を
-    /// 開いたまま変更されたときに、wideImageCache(古いしきい値で判定した結果)を破棄するための
-    /// 購読。破棄しないと、しきい値変更前に判定・キャッシュ済みのページについて、
-    /// backwardStepSize/forwardStepSizeが古い判定結果を使い続けてしまう
-    /// (wideImageCacheのコメント参照)。
-    private var singlePageAspectRatioThresholdObserver: AnyCancellable?
-    /// 環境設定「メモリに残しておくページ画像」(preferences.pageImageCacheLimitMB)を
-    /// PageLoaderへ流すための購読(singlePageAspectRatioThresholdObserverと同じ考え方)。
-    private var pageImageCacheLimitObserver: AnyCancellable?
-    /// 環境設定「入れ子書庫をメモリに置く上限」(preferences.nestedArchiveMemoryLimitMB)を
-    /// PageLoaderへ流すための購読(pageImageCacheLimitObserverと同じ考え方)。
-    private var nestedArchiveMemoryLimitObserver: AnyCancellable?
-    /// 環境設定「表示言語」が変わったときにツールバーの表示名(displayTitle)を作り直す購読。
-    /// 影響するのは、ローカライズを含む名前を持つ本(複数枚の画像をまとめた本の
-    /// 「(N images)」)だけ(MangaBook.displayName(locale:)参照)。
-    private var displayLanguageObserver: AnyCancellable?
-    /// 「メタデータの編集」ウインドウ側でこの本のメタデータが変更されたときに、ツールバーの
-    /// 表示名(displayTitle)を作り直すための監視トークン。bookmarksChangeObserver/
-    /// layoutDataChangeObserverと同じ考え方(Notification.Name.bookMetadataDidChange参照)。
-    private var metadataChangeObserver: NSObjectProtocol?
+    /// 保存データ(レイアウト・ブックマーク・メタデータ)と環境設定の変化の購読(init の末尾)。どれも、この本を表示したまま別の
+    /// ウインドウで変えられたときに追従するためのもの。
+    private var changeSubscriptions: [AnyCancellable] = []
 
     /// 非同期の読み込みが完了したとき、それが「一番新しいリクエストか」を判定するための世代番号。
     /// 素早くページ送りされたときに、古い読み込みが後から完了して表示を巻き戻すのを防ぐ。
@@ -411,7 +382,7 @@ final class ViewerViewModel: ObservableObject {
     /// `settle()`とreleaseResources()が手を届かせるためだけに持つ。
     ///
     /// 経緯(CI、2026-09-18): 以前はこの2か所のTaskを誰も持っておらず、`settle()`から見えなかった。
-    /// layoutDataChangeObserverは送信元を問わず購読しているため、並行して走る別のテストの
+    /// layoutDataDidChangeの購読は送信元を問わず購読しているため、並行して走る別のテストの
     /// LayoutStoreがbookID無しの通知を投げると、開いた直後のこのビューアでもデバウンス →
     /// reloadLayoutData → 描き直しのTaskが走る。その読み込みが最初の表示(startupTasks)より後に
     /// 世代(loadGeneration)を進めると、最初の表示は結果を捨て、`settle()`は「世代がもう進まない」
@@ -431,7 +402,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// 経緯: 1回のレイアウト操作(setPageLayout等)は、LayoutStoreの書き込みによる通知と、
     /// 「ユーザーが直接操作したページ」を伝えるLayoutStore.noteEditedPageの通知を続けて発生させる。
-    /// layoutDataChangeObserverはobject: nilで購読している(他ウインドウからの変更も拾う必要が
+    /// layoutDataDidChangeの購読はobject: nilで購読している(他ウインドウからの変更も拾う必要が
     /// あるため、送信元で絞り込めない)ので、自分自身が起こした変更ぶんの通知もすべて受け取り、
     /// そのたびにreloadLayoutData(ページ一覧の再構築 + loadCurrentSpreadによる画像デコード・
     /// 先読み)を丸ごとやり直していた。reloadLayoutDataは差分ではなく常に最新状態を読み直す
@@ -983,60 +954,39 @@ final class ViewerViewModel: ObservableObject {
         // 気づけない。bookIDが一致する変更だけを拾って読み直す(BookmarkStoreのコメント参照)。
         // このビューア自身の追加・目次の取り込みもストアが書くので、一覧はこの知らせで読み直す。
         let ownBookID = bookID
-        bookmarksChangeObserver = NotificationCenter.default.addObserver(
-            forName: .bookmarksDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            // queue: .mainを指定しているため実行時には必ずMainActor(メインスレッド)上で
-            // 呼ばれるが、NotificationCenterのクロージャ自体の型はMainActorに分離されて
-            // いないため、コンパイラは静的にそれを保証できない。Task { @MainActor in ... }で
-            // 包み直すと、今度はSwift 6の厳格な並行性チェックで「非同期に実行されるコードで
-            // selfをキャプチャしている」という別の警告/エラーになるため、代わりにMainActor.assumeIsolatedで「実行時には
-            // 既にMainActor上にいる」ことを伝える(queue: .mainにより保証されている前提の
-            // 表明であり、Task化のような余分な非同期ホップも発生させない)。
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                guard let change = SavedDataChange(notification) else { return }
-                // 番号を振り直した・鍵を補っただけの知らせは読まない(段 2。値の行になって、振り直しも知らせを
-                // 出すようになった ―― 編集ウインドウの一覧のため)。ビューアの番号は自分の並びと鍵から毎回求めるので、読み直す
-                // 要が無く、並びの違う 2 つのビューア(ページ順の設定を変えた後に開いた本など)が知らせ合うと振り直しを
-                // 書き合って止まらない。
-                guard !change.renumberedOnly, change.concerns(ownBookID) else { return }
-                self.reloadBookmarks()
-            }
-        }
+        changeSubscriptions.append(NotificationCenter.default.onMain(.bookmarksDidChange) { [weak self] notification in
+            guard let self else { return }
+            guard let change = SavedDataChange(notification) else { return }
+            // 番号を振り直した・鍵を補っただけの知らせは読まない(段 2。値の行になって、振り直しも知らせを
+            // 出すようになった ―― 編集ウインドウの一覧のため)。ビューアの番号は自分の並びと鍵から毎回求めるので、読み直す
+            // 要が無く、並びの違う 2 つのビューア(ページ順の設定を変えた後に開いた本など)が知らせ合うと振り直しを
+            // 書き合って止まらない。
+            guard !change.renumberedOnly, change.concerns(ownBookID) else { return }
+            self.reloadBookmarks()
+        })
 
         // 「ブックマーク・レイアウトの編集」ウインドウ側でこの本のレイアウト設定が変更されても
-        // 気づけないため、bookmarksChangeObserverと同じ考え方でbookIDが一致する変更だけを拾う。
+        // 気づけないため、上と同じ考え方でbookIDが一致する変更だけを拾う。
         // ページの並び替え・除外を含め、reloadLayoutDataがその場でbook.pagesへ反映する
         // (詳細はreloadLayoutDataのコメント参照)。focusPageKeyが含まれていれば
         // (LayoutStore.noteEditedPage ―― ユーザーが直接操作したページ)、更新後の表示にそのページを含めるようreloadLayoutDataへ
         // そのまま渡す(ユーザー要望)。
-        layoutDataChangeObserver = NotificationCenter.default.addObserver(
-            forName: .layoutDataDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            // 上のbookmarksChangeObserverと同じ理由でMainActor.assumeIsolatedを使う。
-            MainActor.assumeIsolated {
-                guard let change = SavedDataChange(notification), change.concerns(ownBookID) else { return }
-                // 通知経由の読み直しは、直接呼び出し(setPageLayout等が自分で呼ぶぶん)と違って
-                // 1回の操作につき複数回まとめて届くため、まとめてから1回だけ実行する
-                // (layoutReloadDebounceTaskのコメント参照)。
-                self?.scheduleLayoutDataReload(focusPageKey: change.focusPageKey)
-            }
-        }
+        changeSubscriptions.append(NotificationCenter.default.onMain(.layoutDataDidChange) { [weak self] notification in
+            guard let change = SavedDataChange(notification), change.concerns(ownBookID) else { return }
+            // 通知経由の読み直しは、直接呼び出し(setPageLayout等が自分で呼ぶぶん)と違って
+            // 1回の操作につき複数回まとめて届くため、まとめてから1回だけ実行する
+            // (layoutReloadDebounceTaskのコメント参照)。
+            self?.scheduleLayoutDataReload(focusPageKey: change.focusPageKey)
+        })
 
         // ツールバーのファイル名表示(displayTitle)は登録済みメタデータを反映するため、
         // 「メタデータの編集」ウインドウ側でこの本のメタデータが登録・変更・解除されたら
         // 作り直す(上の2つの監視と同じ考え方。本を特定しない通知は
         // 本を問わず常に対象とする)。
-        metadataChangeObserver = NotificationCenter.default.addObserver(
-            forName: .bookMetadataDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            // 上のbookmarksChangeObserverと同じ理由でMainActor.assumeIsolatedを使う。
-            MainActor.assumeIsolated {
-                guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
-                self?.refreshDisplayTitle()
-            }
-        }
+        changeSubscriptions.append(NotificationCenter.default.onMain(.bookMetadataDidChange) { [weak self] notification in
+            guard SavedDataChange(notification)?.concerns(ownBookID) == true else { return }
+            self?.refreshDisplayTitle()
+        })
 
         // 環境設定ウインドウは本のウインドウとは独立して開けるため、この本を表示したまま
         // しきい値を変更されることがある。dropFirst()で初期値の即時発火は無視し、
@@ -1053,7 +1003,7 @@ final class ViewerViewModel: ObservableObject {
         // 値を読まずキャッシュを捨てるだけで、組み直し(reloadAsync)は非同期のTaskへ積むので、
         // 実際に判定し直す時点では新しい値になっている。値を読む必要がある購読(下の2つ)は、
         // sinkが受け取った新しい値のほうを使うこと。
-        singlePageAspectRatioThresholdObserver = preferences.$singlePageAspectRatioThreshold
+        preferences.$singlePageAspectRatioThreshold
             .dropFirst()
             .sink { [weak self] _ in
                 self?.wideImageCache.removeAll()
@@ -1061,6 +1011,7 @@ final class ViewerViewModel: ObservableObject {
                 // 適用しない(reloadLayoutDataの同じ扱いのコメント参照)。
                 self?.reloadAsync(ignorePreviousDisplayedRange: true)
             }
+            .store(in: &changeSubscriptions)
 
         // 環境設定「メモリに残しておくページ画像」も同様に、本を表示したまま変えられる。
         // 値をそのままPageLoaderへ流す(上限を下げたぶんはその場で追い出される)。
@@ -1069,34 +1020,37 @@ final class ViewerViewModel: ObservableObject {
         // pageImageCacheLimitBytes`を読んでいたが、上記のとおりwillSetの時点では1つ前の値で、
         // 設定と実体が常に1段ずれていた(監査で指摘。AppPreferences.pageImageCacheLimitBytes
         // (forMB:)のコメント参照)。
-        pageImageCacheLimitObserver = preferences.$pageImageCacheLimitMB
+        preferences.$pageImageCacheLimitMB
             .dropFirst()
             .sink { [weak self] megabytes in
                 guard let self else { return }
                 let bytes = AppPreferences.pageImageCacheLimitBytes(forMB: megabytes)
                 Task { await self.pageLoader.setImageCacheLimit(bytes: bytes) }
             }
+            .store(in: &changeSubscriptions)
 
         // 環境設定「入れ子書庫をメモリに置く上限」も同じ扱い。下げたぶんはNestedArchiveResolverが
         // その場で追い出す(一時ファイルもそのタイミングで消える)。換算の注意も上と同じ。
-        nestedArchiveMemoryLimitObserver = preferences.$nestedArchiveMemoryLimitMB
+        preferences.$nestedArchiveMemoryLimitMB
             .dropFirst()
             .sink { [weak self] megabytes in
                 guard let self else { return }
                 let bytes = AppPreferences.nestedArchiveMemoryLimitBytes(forMB: megabytes)
                 Task { await self.pageLoader.setNestedArchiveMemoryLimit(bytes: bytes) }
             }
+            .store(in: &changeSubscriptions)
 
         // 環境設定「表示言語」。ツールバーの表示名はローカライズした文字列を@Publishedの
         // 保存値として持つ(displayTitleのコメント参照)ため、言語が変わったら作り直す。
         // 同じウインドウのタイトルバー(ContentView.windowTitle)はbodyで都度解決していて
         // 追従するのに、ツールバーだけ古い言語のまま残っていた(監査で指摘)。
         // willSetの時点で作り直すと古い言語で解決してしまうので、1ホップ遅らせる。
-        displayLanguageObserver = preferences.$displayLanguage
+        preferences.$displayLanguage
             .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in self?.refreshDisplayTitle() }
             }
+            .store(in: &changeSubscriptions)
 
         // 拡大(ピンチ・拡大鏡)の高解像度画像を、リソースモニタの「メモリ」のこの本の行へ足す(MemoryUsageRegistry)。
         // ページの絵(currentImages)はページ画像のキャッシュと同じバッファなので数えない。こちらは表示用とは別にデコードした
@@ -1247,17 +1201,7 @@ final class ViewerViewModel: ObservableObject {
 
     /// 保存データ・環境設定の知らせの購読をすべて外す(releaseResources から。後始末の後は何にも反応しない)。
     private func stopObservingChanges() {
-        let center = NotificationCenter.default
-        for observer in [bookmarksChangeObserver, layoutDataChangeObserver, metadataChangeObserver] {
-            if let observer { center.removeObserver(observer) }
-        }
-        bookmarksChangeObserver = nil
-        layoutDataChangeObserver = nil
-        metadataChangeObserver = nil
-        singlePageAspectRatioThresholdObserver = nil
-        pageImageCacheLimitObserver = nil
-        nestedArchiveMemoryLimitObserver = nil
-        displayLanguageObserver = nil
+        changeSubscriptions = []
     }
 
     deinit {
@@ -1267,15 +1211,6 @@ final class ViewerViewModel: ObservableObject {
         // releaseResources()が走っていれば、そこで既に減らしてある。
         if !hasReleasedResources {
             Self.unregisterOpenBook(openBookRegistryID)
-        }
-        if let bookmarksChangeObserver {
-            NotificationCenter.default.removeObserver(bookmarksChangeObserver)
-        }
-        if let layoutDataChangeObserver {
-            NotificationCenter.default.removeObserver(layoutDataChangeObserver)
-        }
-        if let metadataChangeObserver {
-            NotificationCenter.default.removeObserver(metadataChangeObserver)
         }
     }
 
@@ -2406,7 +2341,7 @@ final class ViewerViewModel: ObservableObject {
     // 編集」ウインドウがすべての本を横断する構成になり、BookmarkStore.delete(_:)/
     // rename(_:to:)がSwiftDataを直接操作するようになったため(本を開いているかどうかに関わらず
     // 操作できる必要があるため)、これらは不要になり削除した。この本を今開いている間の反映は
-    // 上のbookmarksChangeObserverが担う。
+    // `.bookmarksDidChange` の購読が担う。
 
     /// ブックマークへ飛ぶ(メニューバーの「ブックマーク一覧」)。**この本のブックマークでなければ何もせず false**(呼ぶ側が鳴らす)
     /// (2026-10-04 の監査 M-1)。メニューの一覧はフォーカス中のウインドウから読むので、本を替えた直後に古い一覧が残ると、以前は
@@ -3545,7 +3480,7 @@ final class ViewerViewModel: ObservableObject {
         }
     }
 
-    /// この本のBookLayoutSettings/PageLayoutOverrideを読み直す。layoutDataChangeObserver
+    /// この本のBookLayoutSettings/PageLayoutOverrideを読み直す。`.layoutDataDidChange` の購読
     /// (他ウインドウでの変更)、resolveLayoutReplacement(差し替え確認の解決)、setPageLayout/
     /// clearPageLayout/autoLayoutFromCurrentView(3.2節・3.1節の個別ページ操作)のすべてから呼ぶ。
     ///
@@ -3563,7 +3498,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// - Parameter focusPageKey: コンテキストメニュー・Layoutメニュー(このウインドウ自身での
     ///   操作)、または「ブックマーク・レイアウトの編集」ウインドウ(他ウインドウでの操作。
-    ///   layoutDataChangeObserverがSavedDataChange.focusPageKeyを渡す)で
+    ///   `.layoutDataDidChange` の購読がSavedDataChange.focusPageKeyを渡す)で
     ///   ユーザーが直接操作したページのsortKey。指定があれば、以前どのページを表示していたかに
     ///   関わらず、更新後の表示にこのページを含めるよう表示位置を移動する(ユーザー要望:
     ///   「更新後のビューア画面は、直接操作されたページを表示に含める」)。そのページ自身が
@@ -3808,7 +3743,7 @@ final class ViewerViewModel: ObservableObject {
             // エントリの完全な展開を伴う(ZipArchiveReader.data(at:)参照)ため、本全体を対象にする
             // 自動レイアウト計算(3.1節)では、ページ数ぶんの解凍がまるごと無駄に走っていた。
             // どちらも同じしきい値(preferences.singlePageAspectRatioThreshold)による判定で、
-            // しきい値が変わればsinglePageAspectRatioThresholdObserverがキャッシュを破棄するため、
+            // しきい値が変わればその購読(init)がキャッシュを破棄するため、
             // キャッシュを信用して問題ない。
             if let cached = wideImageCache[page.sortKey] {
                 result[page.sortKey] = cached

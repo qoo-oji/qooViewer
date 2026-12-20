@@ -261,13 +261,12 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 
 約束事:
 
-- 購読は `queue: .main` で登録し、クロージャの中は `MainActor.assumeIsolated { }` で包む。
-  `Task { @MainActor in }` にすると Swift 6 の並行性チェックで別の警告になるうえ、余分な
-  非同期ホップが増える。
+- 購読は `NotificationCenter.onMain(_:object:_:)`(`Services/NotificationObserverTokens.swift`)で登録する。メインで届き、
+  戻り値(`AnyCancellable`)を手放せば解ける。`Task { @MainActor in }` で受けると余分な非同期ホップが増える。
 - 書いた側は、通知とは別に自分で読み直さない(ビューアの一覧も、自分の追加をストアの通知で読み直す)。
 - 本を開く途中(ビューアの init)から書く口は、一覧の組み直しと通知をメインの次の番で行う(`BookmarkStore.postChangeNextTurn`)。
-- `deinit` で `removeObserver` する。`deinit` の中で `MainActor.assumeIsolated` は使わない
-  (メインスレッド以外で解放された瞬間にトラップする。`SidePanelContextMenuHighlight` のコメント)。
+- `deinit` の中で `MainActor.assumeIsolated` は使わない(メインスレッド以外で解放された瞬間にトラップする)。購読は手放せば
+  解けるので、`deinit` に後始末を書く必要は無い。
 
 ## 並行処理の規約
 

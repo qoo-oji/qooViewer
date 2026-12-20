@@ -69,14 +69,8 @@ final class RecentFilesStore: ObservableObject {
         ))
     }
 
-    /// 環境設定で保持件数が変更されたときに、その場で切り詰めるための監視トークン。
-    private var limitChangeObserver: NSObjectProtocol?
-    /// アプリがアクティブになったときに再検証するための監視トークン。
-    private var activationObserver: NSObjectProtocol?
-    /// ボリュームのマウント/アンマウントで再検証するための監視トークン(NSWorkspaceの通知)。
-    private var volumeObservation: AnyCancellable?
-    /// 付け替え(`BookRecordRelocator` が窓口で行を付け替えた後の知らせ)で一覧を作り直すための監視トークン。
-    private var relocationObserver: NSObjectProtocol?
+    /// 保持件数の設定・アプリの前面化・ボリュームの着脱・本の付け替えの購読(init)。
+    private var subscriptions: [AnyCancellable] = []
     /// 非同期の再検証(scheduleRefresh)が実行中かどうか。前回が終わらないうちに何本も
     /// 走らせないよう間引く。
     private var isRefreshing = false
@@ -104,58 +98,24 @@ final class RecentFilesStore: ObservableObject {
 
         // 保持件数を減らしたときに、次に本を開くまで古い履歴が残り続けないよう、その場で
         // 切り詰める。これはキャッシュを切るだけなのでファイルアクセスは発生しない。
-        // queue: .mainにより実行時には必ずMainActor上で呼ばれるが、クロージャ自体の型は
-        // 静的にMainActor隔離だと分からないため、MainActor.assumeIsolatedで明示する
-        // (ViewerViewModel.swiftの同種のコメント参照。Task {
-        // @MainActor in ... }で包むとselfのキャプチャに関する別の警告/エラーになる)。
-        limitChangeObserver = NotificationCenter.default.addObserver(
-            forName: .recentFilesLimitDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.applyLimit()
-            }
-        }
+        subscriptions.append(NotificationCenter.default.onMain(.recentFilesLimitDidChange) { [weak self] _ in self?.applyLimit() })
 
         // 再検証のきっかけ。以前はメニューを開くたびに行っていたが、それがメニュー描画を
         // 止める原因だった(型のコメント参照)。代わりに、一覧が古くなっている可能性が
         // 生まれたタイミングだけを拾う。
         //   ・アプリがアクティブになったとき: 裏でFinderから削除・移動・リネームされた場合
         //   ・ボリュームのマウント/アンマウント: 外付け・ネットワークドライブの抜き差し
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.scheduleRefresh()
-            }
-        }
-        volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
+        subscriptions.append(NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
             self?.scheduleRefresh()
-        }
+        })
+        subscriptions.append(FileSystem.volumeChanges().sink { [weak self] _ in
+            self?.scheduleRefresh()
+        })
         // 本が移った(窓口が行を付け替えた後の知らせ)。一覧のパスを今の行から作り直す。
-        relocationObserver = NotificationCenter.default.addObserver(
-            forName: .booksDidRelocate, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.publish(self.stored())
-            }
-        }
-    }
-
-    /// 予防: このストアはアプリ全体で1つ(QooViewerAppの@StateObject)で、実際にはアプリ終了まで
-    /// 解放されないため現状これが呼ばれることは無い。ただし購読を登録したまま解除しない形を
-    /// 残しておくと、将来ライフサイクルが変わったときに(NotificationCenterがクロージャを
-    /// 強参照し続けるため)そのままリークになる。BookmarkStore.deinitと同じ形で対にしておく。
-    deinit {
-        if let limitChangeObserver {
-            NotificationCenter.default.removeObserver(limitChangeObserver)
-        }
-        if let activationObserver {
-            NotificationCenter.default.removeObserver(activationObserver)
-        }
-        if let relocationObserver {
-            NotificationCenter.default.removeObserver(relocationObserver)
-        }
+        subscriptions.append(NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] _ in
+            guard let self else { return }
+            self.publish(self.stored())
+        })
     }
 
     // MARK: - 記録・取り出し

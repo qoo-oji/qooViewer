@@ -1181,36 +1181,18 @@ struct ContentView: View {
         // そちらの型コメント参照(自分自身を解除する購読を素直に書くと、Swift 6の並行性
         // チェックが「mutated after capture by sendable closure」として警告するため)。
         let tokens = NotificationObserverTokens()
-        let save: @Sendable (Notification) -> Void = { notification in
-            // queue: .mainで登録するため実行時には必ずMainActor上にいる
-            // (NSWindow.frame・Self.mainWindowFrameDefaultsKeyはどちらもMainActor隔離)。
-            MainActor.assumeIsolated {
-                guard let window = notification.object as? NSWindow else { return }
-                // ライブリサイズの間は書かず、終わったとき(didEndLiveResize)に 1 回だけ書く(2026-10-05 の効率の監査 C10。以前は
-                // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
-                // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
-                if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
-                SavedSettings.app.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
-            }
+        let save: @MainActor (Notification) -> Void = { notification in
+            guard let window = notification.object as? NSWindow else { return }
+            // ライブリサイズの間は書かず、終わったとき(didEndLiveResize)に 1 回だけ書く(2026-10-05 の効率の監査 C10。以前は
+            // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
+            // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
+            if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
+            SavedSettings.app.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
         }
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didMoveNotification, object: window, queue: .main, using: save
-        ))
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didResizeNotification, object: window, queue: .main, using: save
-        ))
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main, using: save
-        ))
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            // queue: .mainのため実行時には必ずMainActor上だが、クロージャの型は静的には
-            // MainActor隔離だと分からない(プロジェクト内の同種の箇所と同じ対処)。
-            MainActor.assumeIsolated {
-                tokens.removeAll()
-            }
-        })
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification, object: window, save))
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didResizeNotification, object: window, save))
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didEndLiveResizeNotification, object: window, save))
+        tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in tokens.removeAll() })
     }
 
     /// このウインドウがキーウインドウになるたびに、今表示している本(なければ「本を
@@ -1236,53 +1218,42 @@ struct ContentView: View {
     private func observeWindowBecameKey(_ window: NSWindow) {
         // トークンの持ち方についてはNotificationObserverTokensの型コメント参照。
         let tokens = NotificationObserverTokens()
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-        ) { _ in
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification, object: window) { _ in
             updateLastActiveBookRecordIfKeyWindow()
         })
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ
-            // 自体の型は静的にMainActor隔離だと分からないため、MainActor隔離のappState.
-            // hostWindow / launchCoordinator.primaryAppStateをそのまま読み書きすると警告になる
-            // (BookmarkStore.init/ViewerViewModel.initなど、プロジェクト内の同種の箇所と同じ
-            // 理由・同じ対処)。
-            MainActor.assumeIsolated {
-                if appState.hostWindow === window {
-                    appState.hostWindow = nil
-                }
-                // 閉じた後に WindowAccessor がこのウインドウで呼ばれても受け取らない(アプリが隠れているときの判定に使う)。
-                appState.closedHostWindow = window
-                if launchCoordinator.primaryAppState === appState {
-                    launchCoordinator.primaryAppState = nil
-                }
-                launchCoordinator.bookWindowWillClose(appState)
-                // NSEventのモニタとメニュー追跡の購読も、ここで確実に外す(監査で指摘)。
-                // 通常は.onDisappearが外すが、ウインドウごと閉じられたときに.onDisappearが
-                // 呼ばれないことがある(ViewerView.setUpWindowObservers末尾のコメント参照)。
-                // 外し損ねるとモニタのクロージャがこのContentViewのコピー(=appState)を
-                // 掴んだまま残り、閉じたウインドウぶんのモニタが積み上がる。二重に外しても
-                // 害は無い(それぞれnilを見て何もしない)。
-                appState.edgeReveal.stop()
-                // ファイルブラウザのFSEventsの監視と購読も(FileBrowserState.releaseResources)。
-                fileBrowser.releaseResources()
-                // ホームから出した「本の書き出し」も止める(同名確認の待ちを解く。2026-10-04 の監査 TW-6)。
-                appState.cancelHomeBookExports()
-                // 本の中身ブラウザが握っている入れ子の書庫(ファイルハンドル・一時ファイル・メモリ)も(2026-09-25 の監査)。
-                // 普段は本が閉じたときの onChange が手放すが、ウインドウごと閉じたときにそれが走る保証は無い。
-                bookContentsBrowserTask?.cancel()
-                bookContentsBrowser?.releaseResources()
-                // スマートライブラリの本集めに付けた印も外す(onDisappear が来ないと、画面が無いのに集め直し続ける)。
-                smartLibrary.releaseCatalogActivation()
-                // 最初の見開きを待っている本があれば、そのビューモデルの資源も手放す(ViewerHandoff)。
-                viewerHandoff.discardPending()
-                // 削除の取り消しはこのウインドウと一緒に消えるので、積んだものの後始末(削除したままのコレクションの表紙のファイル)を
-                // ここで済ませる(2026-10-25 の点検。以前は次の起動の掃除まで残した ―― DataUndoStack の型コメント)。
-                appState.dataUndo.removeAll()
-                tokens.removeAll()
+        tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in
+            if appState.hostWindow === window {
+                appState.hostWindow = nil
             }
+            // 閉じた後に WindowAccessor がこのウインドウで呼ばれても受け取らない(アプリが隠れているときの判定に使う)。
+            appState.closedHostWindow = window
+            if launchCoordinator.primaryAppState === appState {
+                launchCoordinator.primaryAppState = nil
+            }
+            launchCoordinator.bookWindowWillClose(appState)
+            // NSEventのモニタとメニュー追跡の購読も、ここで確実に外す(監査で指摘)。
+            // 通常は.onDisappearが外すが、ウインドウごと閉じられたときに.onDisappearが
+            // 呼ばれないことがある(ViewerView.setUpWindowObservers末尾のコメント参照)。
+            // 外し損ねるとモニタのクロージャがこのContentViewのコピー(=appState)を
+            // 掴んだまま残り、閉じたウインドウぶんのモニタが積み上がる。二重に外しても
+            // 害は無い(それぞれnilを見て何もしない)。
+            appState.edgeReveal.stop()
+            // ファイルブラウザのFSEventsの監視と購読も(FileBrowserState.releaseResources)。
+            fileBrowser.releaseResources()
+            // ホームから出した「本の書き出し」も止める(同名確認の待ちを解く。2026-10-04 の監査 TW-6)。
+            appState.cancelHomeBookExports()
+            // 本の中身ブラウザが握っている入れ子の書庫(ファイルハンドル・一時ファイル・メモリ)も(2026-09-25 の監査)。
+            // 普段は本が閉じたときの onChange が手放すが、ウインドウごと閉じたときにそれが走る保証は無い。
+            bookContentsBrowserTask?.cancel()
+            bookContentsBrowser?.releaseResources()
+            // スマートライブラリの本集めに付けた印も外す(onDisappear が来ないと、画面が無いのに集め直し続ける)。
+            smartLibrary.releaseCatalogActivation()
+            // 最初の見開きを待っている本があれば、そのビューモデルの資源も手放す(ViewerHandoff)。
+            viewerHandoff.discardPending()
+            // 削除の取り消しはこのウインドウと一緒に消えるので、積んだものの後始末(削除したままのコレクションの表紙のファイル)を
+            // ここで済ませる(2026-10-25 の点検。以前は次の起動の掃除まで残した ―― DataUndoStack の型コメント)。
+            appState.dataUndo.removeAll()
+            tokens.removeAll()
         })
     }
 

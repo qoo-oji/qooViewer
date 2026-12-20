@@ -73,7 +73,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         let collectionID: UUID
         let folderPath: String
     }
-    private var activationObserver: NSObjectProtocol?
+    private var activationObserver: AnyCancellable?
     private var volumeObservation: AnyCancellable?
 
     /// 監視役。**`init`の中では作れない** ―― あそこの`self`はまだ確定しておらず、並行に走る
@@ -116,19 +116,11 @@ final class CollectionAutoFolderScanner: ObservableObject {
         // 取りこぼしの回収。CollectionStore が実体の存在確認をやり直すのと同じ契機
         // (あちらの init と同じ形)。画面側の契機(ウェルカム画面が出た・コレクションを開いた)は
         // scheduleScan() を直に呼ぶ。
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.scheduleScan() }
+        activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            self?.scheduleScan()
         }
         volumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
             self?.scheduleScan()
-        }
-    }
-
-    deinit {
-        if let activationObserver {
-            NotificationCenter.default.removeObserver(activationObserver)
         }
     }
 
@@ -141,10 +133,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         recheckTask = nil
         watcher?.tearDown()
         watcher = nil
-        if let activationObserver {
-            NotificationCenter.default.removeObserver(activationObserver)
-            self.activationObserver = nil
-        }
+        activationObserver = nil
         volumeObservation = nil
     }
 

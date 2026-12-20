@@ -99,7 +99,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private let coverStore: CollectionCoverStore?
     private weak var layoutStore: LayoutStore?
     private var collectionSubscription: AnyCancellable?
-    private var layoutObserver: NSObjectProtocol?
+    private var layoutObserver: AnyCancellable?
 
     /// コレクション表紙の指定の控え(本の id → 絵にしたときの指定)。`.layoutDataDidChange` で比べ、変わっていたら頼み直させる
     /// (レイアウトの通知はページの見開き指定など表紙と無関係な変更でも飛ぶ)。上限を超えたら丸ごと忘れる。
@@ -210,17 +210,11 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             self?.forgetRefusedAliasTargets()
         }
         if layoutStore != nil {
-            layoutObserver = NotificationCenter.default.addObserver(
-                forName: .layoutDataDidChange, object: nil, queue: .main
-            ) { [weak self] notification in
+            layoutObserver = NotificationCenter.default.onMain(.layoutDataDidChange) { [weak self] notification in
                 let bookID = SavedDataChange(notification)?.onlyBookID
-                MainActor.assumeIsolated { self?.handleLayoutChange(bookID: bookID) }
+                self?.handleLayoutChange(bookID: bookID)
             }
         }
-    }
-
-    deinit {
-        if let layoutObserver { NotificationCenter.default.removeObserver(layoutObserver) }
     }
 
     /// 絵にしたことのある本の表紙の指定が変わったら頼み直させる(`shelfSignatures`)。

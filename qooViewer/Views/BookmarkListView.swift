@@ -119,14 +119,10 @@ private final class WindowCloseWatch {
         guard let window, self.window !== window else { return }
         self.window = window
         tokens.removeAll()
-        tokens.add(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { [weak self] _ in
-            // queue: .mainのため実行時には必ずMainActor上(プロジェクト内の同種の箇所と同じ対処)。
-            MainActor.assumeIsolated {
-                onClose()
-                self?.stop()
-            }
+        tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in
+            // self を掴むのは、持ち主のビューが先に消えてもこの保険を働かせるため(stop で手放す)。
+            onClose()
+            self.stop()
         })
     }
 

@@ -364,7 +364,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             openRows: { [weak self] mounts in self?.expandedLocalRows(mounts: mounts) ?? ([], []) },
             onChange: { [weak self] ids, subtrees in self?.reloadExpandedRows(in: ids, subtrees: subtrees) }
         )
-        private var activationObserver: NSObjectProtocol?
+        private var activationObserver: AnyCancellable?
 
         private let volumesGroup = Node(kind: .group(.volumes), url: nil, name: "", children: [])
         private let homeGroup: Node = {
@@ -405,10 +405,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
             hasStarted = true
             if showsNetwork { servers.start() }
             watch.start()
-            activationObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reloadRemoteExpandedRows() }
+            activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+                self?.reloadRemoteExpandedRows()
             }
             volumeObservation = FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in
                 self?.reloadVolumes()
@@ -425,7 +423,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
             hasStarted = false
             servers.stop()
             volumeObservation = nil
-            if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
             activationObserver = nil
             watch.stop()
         }

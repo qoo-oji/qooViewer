@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import Quartz
 import SwiftUI
@@ -893,19 +894,18 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
     /// 選択をアクセント色で描くか(`SelectionEmphasis`)。**キーウインドウで、この一覧(か、その中の名前の欄)が操作先のとき**だけ。
     /// リスト・ツリーの行の `NSTableRowView.isEmphasized` と同じ条件 ―― `NSCollectionView` にはこれに当たる仕組みが無いので自分で持つ。
     private(set) var isSelectionEmphasized = false
-    private var keyObservers: [NSObjectProtocol] = []
+    private var keyObservers: [AnyCancellable] = []
     /// 作り直されても焦点を引き継ぐ(`FileBrowserPaneFocusKeeper`)。
     var focusKeeper: FileBrowserPaneFocusKeeper?
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         focusKeeper?.viewWillMove(self, toWindow: newWindow)
         super.viewWillMove(toWindow: newWindow)
-        keyObservers.forEach(NotificationCenter.default.removeObserver)
-        keyObservers.removeAll()
+        keyObservers = []
         guard let newWindow else { return }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            keyObservers.append(NotificationCenter.default.addObserver(forName: name, object: newWindow, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshSelectionEmphasis() }
+            keyObservers.append(NotificationCenter.default.onMain(name, object: newWindow) { [weak self] _ in
+                self?.refreshSelectionEmphasis()
             })
         }
     }

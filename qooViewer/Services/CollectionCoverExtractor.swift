@@ -173,7 +173,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// OFF の間に変わった本の表(`CoverRedoRow`)を持つ行の窓口(コレクションと同じ窓口)。
     private var rows: Records { collectionStore.records.records }
 
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [AnyCancellable] = []
     /// `.collectionsDidChange` による積み直しを次のメインの周回へ予約済みか。同じ周回に届いた知らせは 1 回の積み直しにまとめる
     /// (2026-10-25 のハング・クラッシュの監査 #12: 一括の削除・取り込みは 1 冊・1 コレクションごとに知らせ、そのたびに
     /// 全登録を走査する積み直しが走って、冊数 × 登録数の仕事がメインで続いた)。
@@ -203,15 +203,8 @@ final class CollectionCoverExtractor: ObservableObject {
         let pageLists = diskCaches.pageLists
         self.cachedPageList = cachedPageList ?? { await pageLists.pageList(forBookID: $0)?.pages }
 
-        // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、クロージャ自体の
-        // 型はMainActorに分離されていないため、コンパイラは静的にそれを保証できない
-        // (ViewerViewModel の同種のコメント参照)。
-        let layoutObserver = NotificationCenter.default.addObserver(
-            forName: .layoutDataDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
-            MainActor.assumeIsolated {
-                self?.handleLayoutChange(bookID: SavedDataChange(notification)?.onlyBookID)
-            }
+        let layoutObserver = NotificationCenter.default.onMain(.layoutDataDidChange) { [weak self] notification in
+            self?.handleLayoutChange(bookID: SavedDataChange(notification)?.onlyBookID)
         }
         // 本が増えた/やり直しの印が付いた、を取りこぼさないための保険。まだ抽出していない本を
         // 拾うだけなので、自分の書き込みで呼ばれても何も起きない(収束する)。
@@ -219,24 +212,16 @@ final class CollectionCoverExtractor: ObservableObject {
         // 抽出の結果を書いただけの知らせ(`SavedDataChange.isCoverResult`)では組み直さない(2026-09-25 の監査)。
         // 結果は新しい「抽出待ち」を生まないのに、組み直しは全登録を走査する(`seedSignatures` と `itemsAwaitingCover`)ので、
         // 1 冊終わるたびに走らせると、登録の多い棚の作り直しでメインを冊数の 2 乗ぶん使っていた。
-        let collectionsObserver = NotificationCenter.default.addObserver(
-            forName: .collectionsDidChange, object: nil, queue: .main
-        ) { [weak self] notification in
+        let collectionsObserver = NotificationCenter.default.onMain(.collectionsDidChange) { [weak self] notification in
             let isCoverResult = SavedDataChange(notification)?.isCoverResult == true
-            MainActor.assumeIsolated {
-                guard !isCoverResult else { return }
-                self?.scheduleRefill()
-            }
+            guard !isCoverResult else { return }
+            self?.scheduleRefill()
         }
         // 一時的な理由で見送ったitemを、戻ってきた時点で積み直す(deferredItemIDsのコメント参照)。
-        let activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isLibraryFeatureEnabled, !self.deferredItemIDs.isEmpty else { return }
-                self.deferredItemIDs.removeAll()
-                self.refill()
-            }
+        let activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            guard let self, self.isLibraryFeatureEnabled, !self.deferredItemIDs.isEmpty else { return }
+            self.deferredItemIDs.removeAll()
+            self.refill()
         }
         observers = [layoutObserver, collectionsObserver, activationObserver]
         // `@Published`の投影はwillSetで飛ぶ(ストアの値はまだ差し替わっていない)ので、
@@ -374,19 +359,10 @@ final class CollectionCoverExtractor: ObservableObject {
         rows.insert(CoverRedoRow(bookID: bookID), recording: Recording.of(bookID: bookID, leavesNoRecord: false))
     }
 
-    deinit {
-        for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
-        }
-    }
-
     /// 購読を外して待ち行列を空にする。**テストのための口**(CollectionStore.releaseResourcesと
     /// 同じ理由)。
     func releaseResources() {
         cancelAll()
-        for observer in observers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         observers = []
         existenceCancellable = nil
     }

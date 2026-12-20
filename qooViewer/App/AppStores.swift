@@ -115,8 +115,7 @@ final class AppStores: ObservableObject {
     private var outsideMoveAttempted: Set<String> = []
     /// フォルダの設定の、アプリの外での移動に付いていくための控え(FolderSettingBookmarks)。テストの中では持たない。
     private var folderSettingBookmarks: FolderSettingBookmarks?
-    private var folderSettingObservers: [NSObjectProtocol] = []
-    private var folderSettingVolumeObservation: AnyCancellable?
+    private var folderSettingObservers: [AnyCancellable] = []
     /// テキストの欄を編集しているか(編集メニューの「取り消す」「やり直す」の淡色。TextEditingMenuState の型コメント)。
     let textEditingMenuState = TextEditingMenuState()
     /// 自動アップデート(Sparkle。2026-10-10、AppUpdater の型コメント)。アプリのメニューの「アップデートを確認…」が
@@ -404,19 +403,13 @@ final class AppStores: ObservableObject {
                 grantedFolders?.isPathCovered(URL(filePath: path, directoryHint: .isDirectory)) ?? false
             }
             let center = NotificationCenter.default
-            folderSettingObservers.append(center.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.scheduleFolderSettingFollow() } })
-            folderSettingVolumeObservation = FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
+            folderSettingObservers.append(center.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
                 self?.scheduleFolderSettingFollow()
-            }
-            folderSettingObservers.append(center.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, let bookmarks = self.folderSettingBookmarks else { return }
-                    Task { await bookmarks.sync() }
-                }
+            })
+            folderSettingObservers.append(FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in self?.scheduleFolderSettingFollow() })
+            folderSettingObservers.append(center.onMain(NSApplication.didResignActiveNotification) { [weak self] _ in
+                guard let self, let bookmarks = self.folderSettingBookmarks else { return }
+                Task { await bookmarks.sync() }
             })
         }
         // 起動時の掃除(CollectionCoverExtractorのinitの移行の**後**であること。sweepLibraryOrphansIfNeeded のコメント)。
@@ -799,11 +792,7 @@ final class AppStores: ObservableObject {
         metadataCorpusSubscriptions = []
         folderSettingFollowTask?.cancel()
         folderSettingFollowTask = nil
-        for observer in folderSettingObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         folderSettingObservers = []
-        folderSettingVolumeObservation = nil
         collectionStore.foundMoves = nil
         metadataGenerator.stop()
         autoRenameService.stop()

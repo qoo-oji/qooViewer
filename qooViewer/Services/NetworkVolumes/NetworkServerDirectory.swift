@@ -39,15 +39,13 @@ final class NetworkServerDirectory: ObservableObject {
     private var clients: Set<UUID> = []
     /// 探し始めた回の番号(やめた後に届いた前の回の知らせを捨てる)。
     private var browsingGeneration = 0
-    private var activationObserver: NSObjectProtocol?
+    private var activationObserver: AnyCancellable?
 
     init(transport: (any NetworkVolumeConnectorTransport)?) {
         self.transport = transport
         guard transport != nil else { return }
-        activationObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshOnActivation() }
+        activationObserver = NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            self?.refreshOnActivation()
         }
     }
 

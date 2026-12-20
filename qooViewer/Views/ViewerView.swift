@@ -56,8 +56,8 @@ struct ViewerView: View {
     @State private var pendingZoomAnchor: PendingZoomAnchor?
     /// ピンチ操作中に一時的に表示する拡大率(%)。nilなら非表示。
     @State private var zoomIndicatorPercent: Int?
-    /// 拡大率の表示を消すタイマー(`CursorAutoHideTimer` と同じ形。ピンチのイベントごとに Task を作り直さない)。
-    @State private var zoomIndicatorTimer = CursorAutoHideTimer()
+    /// 拡大率の表示を消すタイマー(`IdleTimer`。ピンチのイベントごとに Task を作り直さない)。
+    @State private var zoomIndicatorTimer = IdleTimer()
     /// 次にページを表示し始めるとき、読み終わり側の隅から始めるかどうか。
     /// scrollAndMovePreviousで前のページへ戻ったときだけtrueになる
     /// (cooViewerのsetStartFromEnd:YES相当)。
@@ -80,8 +80,8 @@ struct ViewerView: View {
     /// ホイール・スワイプ・2本指のトラックパッドの連続発火の間引き(直前に送った時刻・ジェスチャーの積算。ViewerWheelInput)。
     @State private var wheelInput = ViewerWheelInput()
     @State private var isCursorHidden = false
-    /// カーソルの自動非表示のタイマー(`CursorAutoHideTimer`)。
-    @State private var cursorAutoHide = CursorAutoHideTimer()
+    /// カーソルの自動非表示のタイマー(`IdleTimer`)。
+    @State private var cursorAutoHide = IdleTimer()
     /// メニューバーのメニュー(このアプリのもの)が現在開いているかどうか。開いている間は
     /// カーソルが動かなくても自動的には隠さない(NSMenu.didBeginTracking/didEndTracking参照)。
     @State private var isMenuTracking = false
@@ -152,7 +152,7 @@ struct ViewerView: View {
     @State private var progressBarHeight: CGFloat = 60
     /// NSWindow.didEnterFullScreenNotification / didExitFullScreenNotification /
     /// didResignKeyNotification のオブザーバートークン。onDisappearで確実に解除するために保持する。
-    @State private var windowObservers: [NSObjectProtocol] = []
+    @State private var windowObservers: [AnyCancellable] = []
     /// Fileメニューの「閉じる」(Cmd+W)を「本を閉じる」動作に変更するためのウインドウデリゲート。
     /// NSWindow.delegateは弱参照のため、強参照をどこかで保持しておかないと解放されてしまう。
     /// **所有者はウインドウ自身**(BookClosingWindowDelegate.retain(by:)。本を閉じたあとも
@@ -663,20 +663,6 @@ struct ViewerView: View {
         showThumbnailGrid = false
     }
 
-    /// installThumbnailGridDismissMonitorIfNeededで取り付けたモニタを外す。
-    /// showThumbnailGridがfalseになるたびに呼ばれる(handleOnDisappearからも、ウインドウごと
-    /// 閉じられた場合の保険として呼ぶ)。
-    private func removeThumbnailGridDismissMonitor() {
-        thumbnailGridDismissMonitor.remove()
-    }
-
-    /// ページ一覧パネルが取り付けたホイール/ピンチのモニタを外す
-    /// (thumbnailGridEventMonitorのコメント参照)。パネル自身の`.onDisappear`からも
-    /// 同じ処理が走るが、EventMonitor は外した後の remove を何もしないので二重解除にはならない。
-    private func removeThumbnailGridEventMonitor() {
-        thumbnailGridEventMonitor.remove()
-    }
-
     /// .onDisappear{}の中身をprivateメソッドへ切り出したもの(handleOnAppearのコメント参照)。
     /// 処理内容自体は以前と同じ(各種モニタ・タスクの後始末、appStateへの後始末)。
     private func handleOnDisappear() {
@@ -698,16 +684,9 @@ struct ViewerView: View {
         // clearAppStateBridgesIfStillOwnerと違いトークンで持ち主を判定しないのは、
         // このviewModelがこのViewerView専用だからで、上のonPageBoundaryRequest等と同じ理由。
         viewModel.releaseResources()
-        cursorAutoHide.cancel()
+        stopCursorAutoHide()
         toast.dismiss()
         zoomIndicatorTimer.cancel()
-        if isCursorHidden {
-            NSCursor.unhide()
-            isCursorHidden = false
-        }
-        for observer in windowObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         windowObservers = []
         tabGroupObserver.detach()
     }
@@ -720,8 +699,9 @@ struct ViewerView: View {
     private func removeEventMonitors() {
         scrollMonitor.remove()
         contextClickMonitor.remove()
-        removeThumbnailGridDismissMonitor()
-        removeThumbnailGridEventMonitor()
+        thumbnailGridDismissMonitor.remove()
+        // パネル自身の`.onDisappear`からも外す(EventMonitor は外した後の remove を何もしない)。
+        thumbnailGridEventMonitor.remove()
     }
 
     /// handleOnAppearでappStateへ登録した橋渡し(メニューバー・サイドパネル・編集ウインドウ
@@ -1155,7 +1135,7 @@ struct ViewerView: View {
             if newValue {
                 installThumbnailGridDismissMonitorIfNeeded()
             } else {
-                removeThumbnailGridDismissMonitor()
+                thumbnailGridDismissMonitor.remove()
             }
         }
     }
@@ -2501,7 +2481,7 @@ struct ViewerView: View {
 
     /// 拡大率を画面に出しておく時間。ピンチ操作中は連続で更新されるため、指を止めてから
     /// この時間が経つと消える。
-    private static let zoomIndicatorDuration: Duration = .milliseconds(900)
+    private static let zoomIndicatorDuration: TimeInterval = 0.9
 
     /// ピンチ拡大の前後で「カーソルの下にあった画像上の点」を動かさないための予約。
     ///
@@ -2719,26 +2699,10 @@ struct ViewerView: View {
     /// ピンチ操作中は指を動かすたびに呼ばれるため、表示中の再表示は時間を延長するだけになる。
     ///
     /// ピンチのイベント(毎秒 60〜120 回)ごとに Task を作り直して `@State` に書かない(2026-10-05 の効率の監査 C15。カーソルの
-    /// 自動非表示と同じ形 ―― `CursorAutoHideTimer`)。最後に呼ばれた時刻だけを書き、待っている Task が 1 つあれば、それが目を
-    /// 覚ましたときに時刻を見て待ち直す。拡大率が同じなら書かない。
+    /// 自動非表示と同じ `IdleTimer`)。拡大率が同じなら書かない。
     private func showZoomIndicator(percent: Int) {
         if zoomIndicatorPercent != percent { zoomIndicatorPercent = percent }
-        let timer = zoomIndicatorTimer
-        timer.lastActivity = ProcessInfo.processInfo.systemUptime
-        guard timer.task == nil else { return }
-        let duration = Double(Self.zoomIndicatorDuration.components.seconds)
-            + Double(Self.zoomIndicatorDuration.components.attoseconds) / 1e18
-        timer.task = Task { @MainActor in
-            while true {
-                let remaining = timer.lastActivity + duration - ProcessInfo.processInfo.systemUptime
-                guard remaining > 0 else { break }
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-            }
-            guard !Task.isCancelled else { return }
-            timer.task = nil
-            zoomIndicatorPercent = nil
-        }
+        zoomIndicatorTimer.noteActivity(idleFor: Self.zoomIndicatorDuration) { zoomIndicatorPercent = nil }
     }
 
     /// 今の表示モードで、この向き・修飾キーのホイール操作に割り当てられている操作。
@@ -2913,42 +2877,36 @@ struct ViewerView: View {
     }
 
     private func registerMouseActivity() {
-        if isCursorHidden {
-            NSCursor.unhide()
-            isCursorHidden = false
-        }
-        let timer = cursorAutoHide
-        timer.lastActivity = ProcessInfo.processInfo.systemUptime
+        showCursor()
         guard preferences.autoHideCursor else {
-            timer.cancel()
+            cursorAutoHide.cancel()
             return
         }
-        // 待っているタイマーがあれば、それが最後に動いた時刻から数え直す(CursorAutoHideTimer のコメント)。
-        guard timer.task == nil else { return }
-        let delaySeconds = max(preferences.cursorAutoHideDelay, 0.1)
-        timer.task = Task {
-            // 最後に動いてから delaySeconds 経つまで待つ(待っている間に動いたら、その時刻から数え直す)。
-            while true {
-                let remaining = timer.lastActivity + delaySeconds - ProcessInfo.processInfo.systemUptime
-                guard remaining > 0 else { break }
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-            }
-            guard !Task.isCancelled else { return }
-            timer.task = nil
-            await MainActor.run {
-                // 念のための保険: このウインドウが今アクティブでなければ隠さない。
-                // 通常はウインドウが非アクティブになった時点でdidResignKeyNotification
-                // (setUpWindowObservers参照)によりこのタスク自体がキャンセルされるはずだが、
-                // タイミングによっては間に合わない可能性があるため、発火時にも再確認する。
-                guard hostWindow?.isKeyWindow == true else { return }
-                // メニューバーのメニューを開いている間、またはカーソルがメニューバー上に
-                // ある間は、マウスを動かさなくても隠さない。
-                guard !isMenuTracking, !isCursorOverMenuBar() else { return }
-                NSCursor.hide()
-                isCursorHidden = true
-            }
+        cursorAutoHide.noteActivity(idleFor: max(preferences.cursorAutoHideDelay, 0.1)) {
+            // 念のための保険: このウインドウが今アクティブでなければ隠さない。
+            // 通常はウインドウが非アクティブになった時点でdidResignKeyNotification
+            // (setUpWindowObservers参照)によりこのタスク自体がキャンセルされるはずだが、
+            // タイミングによっては間に合わない可能性があるため、発火時にも再確認する。
+            guard hostWindow?.isKeyWindow == true else { return }
+            // メニューバーのメニューを開いている間、またはカーソルがメニューバー上に
+            // ある間は、マウスを動かさなくても隠さない。
+            guard !isMenuTracking, !isCursorOverMenuBar() else { return }
+            NSCursor.hide()
+            isCursorHidden = true
         }
+    }
+
+    /// 隠していたカーソルを出す。
+    private func showCursor() {
+        guard isCursorHidden else { return }
+        NSCursor.unhide()
+        isCursorHidden = false
+    }
+
+    /// カーソルを隠す予約を取りやめ、隠していたら出す。
+    private func stopCursorAutoHide() {
+        cursorAutoHide.cancel()
+        showCursor()
     }
 
     /// 現在のマウスカーソルの位置(スクリーン座標)が、メニューバーの帯の中にあるかどうか。
@@ -2968,11 +2926,11 @@ struct ViewerView: View {
     /// 監視し、あわせてマウス移動イベントを受け取れるようにする。WindowAccessor経由で
     /// ウインドウを取得できた時点(1回だけ)で呼ばれる。
     private func setUpWindowObservers(for window: NSWindow?) {
-        for observer in windowObservers {
-            NotificationCenter.default.removeObserver(observer)
-        }
         windowObservers = []
         guard let window else { return }
+        let center = NotificationCenter.default
+        // まとめてから 1 回だけ@Stateへ渡す(手放した購読はその場で解けるので、途中の値に頼らない)。
+        var observers: [AnyCancellable] = []
 
         // 既定では、ウインドウはマウスのドラッグを伴わない単純な移動(.mouseMoved)の
         // イベントを受け取らない設定になっている。これが無効なままだと、カーソル自動非表示
@@ -2996,47 +2954,28 @@ struct ViewerView: View {
         // (2026-09-27)ので、ここでは参照先だけ今の本のものへ差し替える(BookClosingWindowDelegate.install)。
         bookClosingDelegate = BookClosingWindowDelegate.install(on: window, appState: appState, preferences: preferences)
 
-        let enter = NotificationCenter.default.addObserver(
-            forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
-        ) { _ in
+        observers.append(center.onMain(NSWindow.didEnterFullScreenNotification, object: window) { _ in
             isFullScreen = true
             // 本を開いたときと同じ(カーソルが帯に無ければ隠したまま。EdgeReveal.settleのコメント)。
-            MainActor.assumeIsolated { appState.edgeReveal.settle(.chrome) }
-        }
-        let exit = NotificationCenter.default.addObserver(
-            forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main
-        ) { _ in
+            appState.edgeReveal.settle(.chrome)
+        })
+        observers.append(center.onMain(NSWindow.didExitFullScreenNotification, object: window) { _ in
             isFullScreen = false
-            MainActor.assumeIsolated { appState.edgeReveal.settle(.chrome) }
-        }
+            appState.edgeReveal.settle(.chrome)
+        })
         // NSCursor.hide()/unhide()はウインドウ単位ではなくアプリ全体に効く。そのため、
         // このウインドウがアクティブでなくなった(環境設定ウインドウや他のqooViewer
         // ウインドウに切り替わった)ときは、予約済みの「しばらくしたら隠す」タイマーを
         // 直ちにキャンセルし、隠れていたら再表示しておく。これがないと、バックグラウンドに
         // 回ったこのウインドウのタイマーが後から発火し、今操作している別のウインドウの
         // カーソルまで隠してしまう不具合が起きる。
-        let resignKey = NotificationCenter.default.addObserver(
-            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
-        ) { _ in
-            // queue: .main で届く(このクロージャ自体は非隔離なので、MainActor の箱を触るのに要る)。
-            MainActor.assumeIsolated { cursorAutoHide.cancel() }
-            if isCursorHidden {
-                NSCursor.unhide()
-                isCursorHidden = false
-            }
-        }
+        observers.append(center.onMain(NSWindow.didResignKeyNotification, object: window) { _ in stopCursorAutoHide() })
         // メニューバーのメニュー(このアプリのもの)が開いている間は、マウスを動かさなくても
         // カーソルを隠さないようにする。object: nilなので、このアプリ内のどのメニュー
         // (メニューバーだけでなく右クリックメニュー等も含む)が開いても反応する。
-        let menuBegin = NotificationCenter.default.addObserver(
-            forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main
-        ) { _ in
+        observers.append(center.onMain(NSMenu.didBeginTrackingNotification) { _ in
             isMenuTracking = true
-            MainActor.assumeIsolated { cursorAutoHide.cancel() }
-            if isCursorHidden {
-                NSCursor.unhide()
-                isCursorHidden = false
-            }
+            stopCursorAutoHide()
             // ここには以前、「メニューが開いたらページ一覧(サムネイルグリッド)を閉じる」
             // 予約(pendingThumbnailGridDismissAfterMenu)を置いていた。メニューバーを
             // クリックしても閉じたい、という当時の要望に対して、メニューを開くクリックだけは
@@ -3047,32 +2986,20 @@ struct ViewerView: View {
             // サムネイルの右クリックにコンテキストメニューを付けた以上、
             // 「メニューが開いたら閉じる」を残すとパネル自身のメニューを出した瞬間に
             // パネルが消えてしまう。そのため予約ごと削除してある。
-        }
-        let menuEnd = NotificationCenter.default.addObserver(
-            forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main
-        ) { _ in
+        })
+        observers.append(center.onMain(NSMenu.didEndTrackingNotification) { _ in
             isMenuTracking = false
             registerMouseActivity()
-        }
+        })
         // 「ブックマークの編集」ウインドウの「現在の本を追加」用
         // (上のlaunchCoordinator.setActiveBookAppState(appState)の初回呼び出しと同じ理由。
         // このウインドウが後から再びキーウインドウになるたびに更新し直す)。
-        // バグ修正(ビルド時のエラー): NotificationCenter.addObserverのクロージャ自体は
-        // (queue: .mainで実行時には必ずメインスレッドだとしても)コンパイラの目には
-        // メインアクターに隔離されたコンテキストとして見えないため、メインアクター隔離の
-        // launchCoordinator.setActiveBookAppState(_:)をここで直接呼ぶとエラーになる
-        // (Swift 6言語モード)。Task { @MainActor in ... }で明示的にメインアクターへ
-        // 渡してから呼ぶ。
-        let becomeKey = NotificationCenter.default.addObserver(
-            forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main
-        ) { _ in
-            Task { @MainActor in
-                launchCoordinator.setActiveBookAppState(appState)
-            }
-        }
-        windowObservers = [enter, exit, resignKey, menuBegin, menuEnd, becomeKey]
+        observers.append(center.onMain(NSWindow.didBecomeKeyNotification, object: window) { _ in
+            // 知らせの中では書かず、1 拍おいて記録する。
+            Task { launchCoordinator.setActiveBookAppState(appState) }
+        })
 
-        // バグ修正(ユーザー報告): 上のenter/exit/resignKey/becomeKeyはobject: windowで
+        // バグ修正(ユーザー報告): 上のウインドウの知らせはobject: windowで
         // 登録しており、この購読はhandleOnDisappear()でも解除されるが、そちらはSwiftUIの
         // .onDisappearで駆動されるため、実際にこのウインドウが閉じる(NSWindowが破棄される)
         // タイミングより後になることがある(SwiftUIの状態変化→再描画は非同期で、
@@ -3090,15 +3017,8 @@ struct ViewerView: View {
         // この購読自身もwindowObserversへ加えてから登録を終える。こうしておけば、下の
         // クロージャがwindowObserversを丸ごと解除する時点で自分自身も含まれるため、
         // 「自分のトークンを覚えておいて後で解除する」ためのローカル変数が要らなくなる
-        // (ローカルのvarをエスケープするクロージャがキャプチャして読むと、Swift 6の
-        // 並行性チェックが「mutated after capture by sendable closure」として警告する。
-        // 詳細はNotificationObserverTokensの型コメント参照)。
-        let closeToken = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: window, queue: .main
-        ) { _ in
-            for observer in windowObservers {
-                NotificationCenter.default.removeObserver(observer)
-            }
+        // (NotificationObserverTokensの型コメント参照)。
+        observers.append(center.onMain(NSWindow.willCloseNotification, object: window) { _ in
             windowObservers = []
             // 予防: appState/viewModelへ登録した橋渡しクロージャの解除も、ここで行っておく。
             // これらのクロージャはViewerView(struct)のコピーごとappState・viewModelを
@@ -3107,28 +3027,21 @@ struct ViewerView: View {
             // 解除するが、そちらは上の購読と同じ理由で、実際にウインドウが閉じるより後に
             // なることがある。ここで先に解除しておいても、後から走る.onDisappear側は
             // 同じ処理を繰り返すだけで副作用は無い。
-            //
-            // queue: .mainを指定しているため実行時には必ずMainActor上で呼ばれるが、
-            // クロージャ自体の型は静的にMainActor隔離だと分からないため、MainActor隔離の
-            // viewModelのプロパティへの代入をそのまま書くと警告になる(Swift 6言語モードでは
-            // エラー)。プロジェクト内の他の箇所(BookmarkStore.init/ViewerViewModel.initなど)と
-            // 同じくMainActor.assumeIsolatedで「実行時には既にMainActor上にいる」ことを伝える。
-            MainActor.assumeIsolated {
-                // ボタン・メニューの閉包の届く先を空にする(ViewerActionRelayの型コメント参照)。
-                // onDisappearはウインドウが閉じた後に来ることがあるので、ここでも。
-                actionRelay.target = nil
-                removeEventMonitors()
-                tabGroupObserver.detach()
-                clearAppStateBridgesIfStillOwner()
-                viewModel.onPageBoundaryRequest = nil
-                // handleOnDisappearと同じ理由で、資源の解放もここから先に行っておく
-                // (releaseResourcesは二度呼んでも何もしない)。
-                viewModel.releaseResources()
-                // 進行中の「本の書き出し」も止める(ViewerExport.cancelBookExportのコメント参照)。
-                export.cancelBookExport()
-            }
-        }
-        windowObservers.append(closeToken)
+
+            // ボタン・メニューの閉包の届く先を空にする(ViewerActionRelayの型コメント参照)。
+            // onDisappearはウインドウが閉じた後に来ることがあるので、ここでも。
+            actionRelay.target = nil
+            removeEventMonitors()
+            tabGroupObserver.detach()
+            clearAppStateBridgesIfStillOwner()
+            viewModel.onPageBoundaryRequest = nil
+            // handleOnDisappearと同じ理由で、資源の解放もここから先に行っておく
+            // (releaseResourcesは二度呼んでも何もしない)。
+            viewModel.releaseResources()
+            // 進行中の「本の書き出し」も止める(ViewerExport.cancelBookExportのコメント参照)。
+            export.cancelBookExport()
+        })
+        windowObservers = observers
     }
 
     /// ツールバーとプログレスバーを、カーソルがこの位置にあるときに出すか(EdgeReveal.Rule。`location` はウインドウ座標)。
@@ -3348,7 +3261,7 @@ struct ViewerView: View {
     /// なかったため)。削除はすべての本を横断するBookmarkStore.delete(_:)を直接呼ぶ
     /// (ViewerViewModelは削除処理自体を持たない。理由はViewerViewModel.addBookmark(atIndex:)直後の
     /// コメント参照)。削除後はNotification.Name.bookmarksDidChange経由でviewModel.bookmarksが
-    /// 自動的に読み直される(ViewerViewModelのbookmarksChangeObserver参照)。
+    /// 自動的に読み直される(ViewerViewModel.changeSubscriptions)。
     ///
     /// 【重要】削除は必ずbookmarkStore.bookmarks(forBookID:)で取得し直したBookmarkに対して
     /// bookmarkStore.delete(_:)を呼ぶ形にする(viewModel.bookmarksの要素をそのまま渡す実装には
@@ -3677,17 +3590,34 @@ struct WindowAccessor: NSViewRepresentable {
     }
 }
 
-/// カーソルの自動非表示のタイマー(ViewerView.registerMouseActivity)。
+/// 最後の操作から決まった時間が経ったら 1 回だけ呼ぶタイマー(カーソルの自動非表示・拡大率の表示)。
 ///
-/// **マウスが動くたびに Task を作り直さない**(2026-09-25 の監査)。以前は `mouseMoved` のたび(毎秒 60〜120 回)に
+/// **操作のたびに Task を作り直さない**(2026-09-25 の監査)。以前は `mouseMoved` のたび(毎秒 60〜120 回)に
 /// 前の Task を取り消して新しい Task を作り、`@State` に書いていた(Task は Equatable でないので、書くたびにビューの
-/// 再評価も呼びうる)。今は最後に動いた時刻(`lastActivity`)だけを書き、待っている Task が 1 つあれば、それが
-/// 目を覚ましたときに時刻を見て待ち直す。参照型の箱なので、`@State` の値そのものは変わらない。
+/// 再評価も呼びうる)。今は最後の時刻だけを書き、待っている Task が 1 つあれば、それが目を覚ましたときに時刻を見て
+/// 待ち直す。参照型の箱なので、`@State` の値そのものは変わらない。
 @MainActor
-private final class CursorAutoHideTimer {
-    var task: Task<Void, Never>?
-    /// 最後にマウスが動いた時刻(`ProcessInfo.systemUptime`)。
-    var lastActivity: TimeInterval = 0
+private final class IdleTimer {
+    private var task: Task<Void, Never>?
+    /// 最後の操作の時刻(`ProcessInfo.systemUptime`)。
+    private var lastActivity: TimeInterval = 0
+
+    /// 操作があった。`seconds` 秒何も無ければ `onIdle` を呼ぶ(待っている間は、その回の `seconds` と `onIdle` のまま)。
+    func noteActivity(idleFor seconds: TimeInterval, _ onIdle: @escaping () -> Void) {
+        lastActivity = ProcessInfo.processInfo.systemUptime
+        guard task == nil else { return }
+        task = Task {
+            while true {
+                let remaining = lastActivity + seconds - ProcessInfo.processInfo.systemUptime
+                guard remaining > 0 else { break }
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+            }
+            guard !Task.isCancelled else { return }
+            task = nil
+            onIdle()
+        }
+    }
 
     func cancel() {
         task?.cancel()

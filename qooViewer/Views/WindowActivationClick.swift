@@ -1,3 +1,4 @@
+import Combine
 import AppKit
 import SwiftUI
 
@@ -60,19 +61,17 @@ final class WindowActivationClickFilter {
     private var appActivatedAt: TimeInterval = 0
     private var appDeactivatedAt: TimeInterval = 0
     private let monitor = EventMonitor()
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [AnyCancellable] = []
 
     /// 起動の最初に呼ぶ(`AppDelegate.applicationWillFinishLaunching`)。二重には付けない。
     func install() {
         guard !monitor.isInstalled else { return }
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
-            [weak self] _ in
-            MainActor.assumeIsolated { self?.appActivatedAt = ProcessInfo.processInfo.systemUptime }
+        observers.append(center.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+            self?.appActivatedAt = ProcessInfo.processInfo.systemUptime
         })
-        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) {
-            [weak self] _ in
-            MainActor.assumeIsolated { self?.appDeactivatedAt = ProcessInfo.processInfo.systemUptime }
+        observers.append(center.onMain(NSApplication.didResignActiveNotification) { [weak self] _ in
+            self?.appDeactivatedAt = ProcessInfo.processInfo.systemUptime
         })
         monitor.install(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
             guard let self else { return event }

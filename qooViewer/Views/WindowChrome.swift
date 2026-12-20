@@ -90,10 +90,10 @@ final class SystemAppearanceObserver: ObservableObject {
         (SavedSettings.app.value(forKey: "AppleInterfaceStyle") as String?) == "Dark"
     }
 
+    private var themeObserver: AnyCancellable?
+
     private init() {
-        DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main
-        ) { [weak self] _ in
+        themeObserver = DistributedNotificationCenter.default().onMain(Notification.Name("AppleInterfaceThemeChangedNotification")) { [weak self] _ in
             // 弱参照は外側で1回だけ強参照にしてから Task へ渡す(AppAppearanceApplier の購読と同じ書き方)。
             guard let self else { return }
             Task { @MainActor in self.revision += 1 }

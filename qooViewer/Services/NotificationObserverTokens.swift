@@ -1,4 +1,22 @@
+import Combine
 import Foundation
+
+extension NotificationCenter {
+    /// メインスレッドで受ける購読。**アプリの知らせはこの口で聞く**(`addObserver(forName:…)` を直に書かない)。
+    ///
+    /// 戻り値を持っている間だけ届く(手放せば解ける。`deinit` で外す手間は要らない ―― 解除はスレッドセーフなので、持ち主がメイン以外で
+    /// 解放されてもよい)。`queue: .main` の購読はメインで走るが、クロージャの型からは分からないので、ここで
+    /// `MainActor.assumeIsolated` を通して伝える。`Task { @MainActor in }` で包まないのは、余分な 1 拍を挟まないため。
+    func onMain(
+        _ name: Notification.Name, object: Any? = nil, _ body: @escaping @MainActor (Notification) -> Void
+    ) -> AnyCancellable {
+        let token = addObserver(forName: name, object: object, queue: .main) { notification in
+            nonisolated(unsafe) let notification = notification
+            MainActor.assumeIsolated { body(notification) }
+        }
+        return AnyCancellable { self.removeObserver(token) }
+    }
+}
 
 /// NotificationCenterの購読トークンをまとめて持ち、まとめて解除するための小さな箱。
 ///
@@ -29,22 +47,15 @@ import Foundation
 /// ■ なぜ@MainActorなのか
 /// 登録も解除もすべてメインスレッド(`queue: .main`)で行われる。@MainActorにしておくと
 /// このクラス自体が暗黙にSendableになるため、`@Sendable`なクロージャから安全にキャプチャできる。
-/// クロージャの中身は静的にはMainActor隔離だと分からないので、アクセスは
-/// `MainActor.assumeIsolated`越しに行う(プロジェクト内の同種の箇所と同じ対処)。
 @MainActor
 final class NotificationObserverTokens {
-    private var tokens: [NSObjectProtocol] = []
+    private var tokens: [AnyCancellable] = []
 
     init() {}
 
-    /// 購読トークンを預ける。`addObserver`の戻り値をそのまま渡す。
-    func add(_ token: NSObjectProtocol) {
+    /// 購読トークンを預ける。`onMain`の戻り値をそのまま渡す。
+    func add(_ token: AnyCancellable) {
         tokens.append(token)
-    }
-
-    /// 複数のトークンをまとめて預ける。
-    func add(contentsOf newTokens: [NSObjectProtocol]) {
-        tokens.append(contentsOf: newTokens)
     }
 
     /// 預かっているトークンをすべて解除して空にする。
@@ -54,8 +65,6 @@ final class NotificationObserverTokens {
     func removeAll() {
         let pending = tokens
         tokens = []
-        for token in pending {
-            NotificationCenter.default.removeObserver(token)
-        }
+        pending.forEach { $0.cancel() }
     }
 }
