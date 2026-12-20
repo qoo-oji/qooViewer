@@ -970,12 +970,7 @@ private struct SmartKindPicker: View {
                         .buttonStyle(.link)
                         Divider()
                         ForEach(SmartBookKind.allCases, id: \.self) { kind in
-                            Toggle(LocalizedStringKey(kind.titleKey), isOn: Binding(
-                                get: { selection.contains(kind) },
-                                set: { isOn in
-                                    if isOn { selection.insert(kind) } else { selection.remove(kind) }
-                                }
-                            ))
+                            Toggle(LocalizedStringKey(kind.titleKey), isOn: $selection[contains: kind])
                             .toggleStyle(.checkbox)
                         }
                     }
@@ -1047,7 +1042,7 @@ struct SmartLibraryContent: View {
     @FocusState private var isSearchFocused: Bool
     /// グリッドがキーの行き先か(矢印キー・Return を受ける。選択の枠の色もこれで決まる ―― `SelectionEmphasisBorder`)。
     @FocusState private var isGridFocused: Bool
-    /// 余白から帯を引いてまとめて選ぶ(MarqueeSelection。`@State` で持つだけで購読しない理由は CollectionGridView の同じ宣言)。
+    /// 余白から帯を引いてまとめて選ぶ(MarqueeSelection。`@State` で持つだけで購読しない理由は HomeShelfGrid の同じ宣言)。
     @State private var marquee = MarqueeSelection()
     /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
@@ -1307,7 +1302,7 @@ struct SmartLibraryContent: View {
         return layoutStore.bookLayoutSettings(forBookID: book.id)?.coverCropAnchor ?? preferences.smartLibraryCoverCropAnchor
     }
 
-    /// 帳簿の下限セル数(CollectionGridView.minimumCellCount と同じ見積もり。表紙 + 下の 2 行)。
+    /// 帳簿の下限セル数(HomeShelfGrid と同じ見積もり。表紙 + 下の 2 行)。
     private var minimumCellCount: Int {
         LazyCellImageBudget.minimumCellCount(
             visibleSize: gridSize, cellWidth: state.coverSize,
@@ -1322,7 +1317,7 @@ struct SmartLibraryContent: View {
     }
 
     /// グリッドの作り直しの鍵。帳簿の世代に加えて、並ぶものが総入れ替えになる場面(棚の切り替え・束を開く/戻る)でも
-    /// 作り直す ―― Lazy コンテナは ForEach の中身が入れ替わっても前のセルを手放さない(CollectionGridView の gridID と同じ)。
+    /// 作り直す ―― Lazy コンテナは ForEach の中身が入れ替わっても前のセルを手放さない(HomeShelfGrid の gridID と同じ)。
     private var gridID: String {
         "\(cellImageBudget.epoch)|\(state.selectedShelfID?.uuidString ?? "")|\(state.openedGroup ?? "")"
     }
@@ -1535,7 +1530,7 @@ struct SmartLibraryContent: View {
             // 列の数はこの寸法から割り出す。寸法より先に届いた「見せて」は、寸法が決まってからやり直す。
             if let pendingRevealID { reveal(pendingRevealID, placement: pendingRevealPlacement) }
         }
-        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(`.id` の外に付ける ―― CollectionGridView の同じ箇所)。
+        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(`.id` の外に付ける ―― HomeShelfGrid の同じ箇所)。
         .onChange(of: gridID) { marquee.forgetFrames() }
     }
 
@@ -1558,10 +1553,7 @@ struct SmartLibraryContent: View {
     private func isContextTarget(_ item: SmartGridItem) -> Bool {
         // 束は選択に入っていても、右クリックした本の組には枠を描かない(束は 1 つずつの相手)。
         guard case .book = item else { return contextHighlight.highlightedRowID == item.id }
-        return ContextMenuTargets.isTarget(
-            item.id, highlighted: contextHighlight.highlightedRowID, selectionCount: state.selection.ids.count,
-            isSelected: { state.selection.contains($0) }
-        )
+        return state.selection.isContextTarget(item.id, highlighted: contextHighlight.highlightedRowID)
     }
 
     /// 枠を開く: 本は開き、束はその中へ。
@@ -1584,49 +1576,23 @@ struct SmartLibraryContent: View {
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        let modifiers = press.modifiers
-        guard modifiers.isDisjoint(with: [.option, .control]) else { return .ignored }
-        let command = modifiers.contains(.command)
-        let extending = modifiers.contains(.shift)
+        guard let command = HomeGridInteraction.keyCommand(
+            key: press.key, characters: press.characters, modifiers: press.modifiers
+        ) else { return .ignored }
         let columns = columnCount
         var target: String?
-        switch press.key {
-        case .return, KeyEquivalent("\u{03}"):
-            // Return とテンキーの Enter。
-            guard !command else { return .ignored }
+        switch command {
+        case .open:
             openSelection()
-            return .handled
-        case .upArrow where command:
-            guard state.openedGroup != nil else { return .ignored }
-            state.openedGroup = nil
-            return .handled
-        case .escape where !command:
+        case .leave:
             // 束から出る(焦点がグリッドにあるときだけ。見出しの戻るボタンのコメント、監査 SL-5)。
             guard state.openedGroup != nil else { return .ignored }
             state.openedGroup = nil
-            return .handled
-        case .downArrow where command:
-            openSelection()
-            return .handled
-        case _ where command:
-            return .ignored
-        case .upArrow: target = state.moveSelection(.up, extending: extending, columns: columns)
-        case .downArrow: target = state.moveSelection(.down, extending: extending, columns: columns)
-        case .leftArrow: target = state.moveSelection(.left, extending: extending, columns: columns)
-        case .rightArrow: target = state.moveSelection(.right, extending: extending, columns: columns)
-        case .home: target = state.jumpSelection(.first, extending: extending)
-        case .end: target = state.jumpSelection(.last, extending: extending)
-        case .pageUp: target = state.jumpSelection(.pageUp(pageStep(columns: columns)), extending: extending)
-        case .pageDown: target = state.jumpSelection(.pageDown(pageStep(columns: columns)), extending: extending)
-        default:
-            // 文字のキーは type-select(`SmartLibraryViewState.typeSelect`)。制御文字・矢印などの機能キー(U+F700〜)は受けない。
-            let characters = press.characters
-            guard !characters.isEmpty,
-                  characters.unicodeScalars.allSatisfy({ scalar in
-                      !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
-                          && scalar.value != 0x7F
-                  })
-            else { return .ignored }
+        case .move(let direction, let extending):
+            target = state.moveSelection(direction, extending: extending, columns: columns)
+        case .jump(let kind, let extending):
+            target = state.jumpSelection(kind.gridJump(step: pageStep(columns: columns)), extending: extending)
+        case .typeSelect(let characters):
             target = state.typeSelect(characters)
         }
         if let target { reveal(target) }

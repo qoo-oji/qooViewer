@@ -71,7 +71,7 @@ final class MarqueeSelection: ObservableObject {
     private var base: Set<ID> = []
     /// いま画面に出ているものだけを相手にするための絞り(型コメント「足す」参照)。
     /// **見えていないものを選ばない**という決まりを、ここで最後に担保する
-    /// (WelcomeLibraryState.selectedCollectionIDsのコメント)。
+    /// (WelcomeLibraryState.collectionSelectionのコメント)。
     private var shown: Set<ID> = []
     /// ⌘を押しながら引き始めたか(選んだぶんを外す)。
     private var isSubtracting = false
@@ -98,7 +98,7 @@ final class MarqueeSelection: ObservableObject {
         frames.removeAll()
     }
 
-    /// 控えているセルの矩形のどれか 1 つ(セルの高さを知るため。本棚の 2 画面はどのセルも同じ高さ ―― HomeGridReveal)。
+    /// 控えているセルの矩形のどれか 1 つ(セルの高さを知るため。本棚の 2 画面はどのセルも同じ高さ ―― HomeShelfGrid)。
     var anyFrame: CGRect? { frames.values.first }
 
     // MARK: - 帯

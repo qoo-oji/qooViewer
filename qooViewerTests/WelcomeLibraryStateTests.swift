@@ -32,14 +32,14 @@ struct WelcomeLibraryStateTests {
 
         state.toggleCollectionSelection(first)
         state.toggleCollectionSelection(second)
-        #expect(state.selectedCollectionIDs == [first, second])
+        #expect(state.collectionSelection.ids == [first, second])
         state.toggleCollectionSelection(first)
-        #expect(state.selectedCollectionIDs == [second])
+        #expect(state.collectionSelection.ids == [second])
 
         state.toggleItemSelection(first)
-        #expect(state.selectedItemIDs == [first])
+        #expect(state.itemSelection.ids == [first])
         state.toggleItemSelection(first)
-        #expect(state.selectedItemIDs.isEmpty)
+        #expect(state.itemSelection.ids.isEmpty)
     }
 
     @Test("本を開いたときの後始末(endEditing)は、選択を残す(戻ってきたら同じ画面)")
@@ -50,7 +50,7 @@ struct WelcomeLibraryStateTests {
         state.toggleCollectionSelection(collection)
 
         state.endEditing()
-        #expect(state.selectedCollectionIDs == [collection])
+        #expect(state.collectionSelection.ids == [collection])
     }
 
     @Test("コレクションから一覧へ戻ると、出てきたコレクションが選ばれている")
@@ -63,8 +63,8 @@ struct WelcomeLibraryStateTests {
 
         state.leaveCollection()
         #expect(state.openedCollectionID == nil)
-        #expect(state.selectedCollectionIDs == [opened])
-        #expect(state.selectedItemIDs.isEmpty)
+        #expect(state.collectionSelection.ids == [opened])
+        #expect(state.itemSelection.ids.isEmpty)
         #expect(state.collectionSelection.cursor == opened)
     }
 
@@ -78,7 +78,7 @@ struct WelcomeLibraryStateTests {
         state.toggleCollectionSelection(UUID())
 
         state.mode = .browser
-        #expect(state.selectedCollectionIDs.isEmpty)
+        #expect(state.collectionSelection.ids.isEmpty)
     }
 
     @Test("コレクションの中へ入る/出ると、選択を捨てる")
@@ -88,16 +88,16 @@ struct WelcomeLibraryStateTests {
         state.toggleCollectionSelection(UUID())
 
         state.openedCollectionID = UUID()
-        #expect(state.selectedCollectionIDs.isEmpty)
+        #expect(state.collectionSelection.ids.isEmpty)
 
         state.toggleItemSelection(UUID())
         state.openedCollectionID = nil
-        #expect(state.selectedItemIDs.isEmpty)
+        #expect(state.itemSelection.ids.isEmpty)
 
         // 場所が変わらない代入では何も起きない(@Published の再代入で選択を落とさない)。
         state.toggleItemSelection(UUID())
         state.openedCollectionID = nil
-        #expect(state.selectedItemIDs.count == 1)
+        #expect(state.itemSelection.ids.count == 1)
     }
 
     @Test("コレクショングループを移ると選択を捨てる")
@@ -108,13 +108,13 @@ struct WelcomeLibraryStateTests {
         state.toggleCollectionSelection(UUID())
 
         state.selectedLibraryID = UUID()
-        #expect(state.selectedCollectionIDs.isEmpty)
+        #expect(state.collectionSelection.ids.isEmpty)
 
         // 同じグループを選び直しただけなら何も起きない。
         let current = state.selectedLibraryID
         state.toggleCollectionSelection(UUID())
         state.selectedLibraryID = current
-        #expect(state.selectedCollectionIDs.count == 1)
+        #expect(state.collectionSelection.ids.count == 1)
     }
 
     // MARK: - 表示中の並びと操作の相手(2026-10-04、状態と画面の監査 H-1)
@@ -125,12 +125,12 @@ struct WelcomeLibraryStateTests {
         defer { withExtendedLifetime(suite) {} }
         let (a, b, c) = (UUID(), UUID(), UUID())
         state.showCollections([a, b, c])
-        state.selectedCollectionIDs = [a, c]
+        state.collectionSelection.members = [a, c]
         #expect(state.targetCollectionIDs == [a, c])
 
         // c が見えなくなった(検索から外れた・別のウインドウが別のライブラリへ移した)。ゴミ箱とメニューの相手から外れる。
         state.showCollections([b, a])
-        #expect(state.selectedCollectionIDs == [a])
+        #expect(state.collectionSelection.ids == [a])
         #expect(state.targetCollectionIDs == [a])
 
         // 戻ってきても、外した選択は戻らない(見えていない間に消す相手にならない)。
@@ -144,9 +144,9 @@ struct WelcomeLibraryStateTests {
         defer { withExtendedLifetime(suite) {} }
         let (a, b) = (UUID(), UUID())
         state.showItems([a, b])
-        state.selectedItemIDs = [a, b]
+        state.itemSelection.members = [a, b]
         state.showItems([b])
-        #expect(state.selectedItemIDs == [b])
+        #expect(state.itemSelection.ids == [b])
         #expect(state.targetItemIDs == [b])
     }
 
@@ -158,11 +158,11 @@ struct WelcomeLibraryStateTests {
         state.showCollections([opened, other])
         state.openCollection(opened, keepingSearch: true)
         state.leaveCollection()
-        #expect(state.selectedCollectionIDs == [opened])
+        #expect(state.collectionSelection.ids == [opened])
 
         // 中で外した本が検索に当たっていて、戻った一覧にはもう出ない。一覧が出た時点で外れる。
         state.showCollections([other])
-        #expect(state.selectedCollectionIDs.isEmpty)
+        #expect(state.collectionSelection.ids.isEmpty)
         #expect(state.targetCollectionIDs.isEmpty)
     }
 
@@ -178,7 +178,7 @@ struct WelcomeLibraryStateTests {
 
         state.showLibrary(current, currentLibraryID: current)
         #expect(state.openedCollectionID == nil)
-        #expect(state.selectedCollectionIDs == [opened])
+        #expect(state.collectionSelection.ids == [opened])
 
         // 別のライブラリへは移る(開いていたコレクションからは出る)。
         state.openCollection(opened, keepingSearch: true)
@@ -198,10 +198,10 @@ struct WelcomeLibraryStateTests {
 
         // 選択の外のタイル(third)を右クリックして移した。
         state.collectionsMovedAway([third])
-        #expect(state.selectedCollectionIDs == [first, second])
+        #expect(state.collectionSelection.ids == [first, second])
 
         state.collectionsMovedAway([first])
-        #expect(state.selectedCollectionIDs == [second])
+        #expect(state.collectionSelection.ids == [second])
 
         // 開いていたコレクションを移したら一覧へ戻る。
         state.openCollection(second, keepingSearch: true)

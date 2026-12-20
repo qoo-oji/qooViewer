@@ -55,14 +55,6 @@ struct CollectionDetailView: View {
     let library: LibraryRow
     let allowsEditing: Bool
 
-    private static let spacing: CGFloat = 16
-    /// グリッドの外周の余白。
-    private static let gridPadding: CGFloat = 24
-    private static let coverByteBudget = 96 * 1024 * 1024
-
-    var cellImageBudget = LazyCellImageBudget.ViewState(byteBudget: coverByteBudget, memoryUsageRole: .collectionItemCells)
-    /// グリッドの見えている大きさ。帳簿の下限セル数(minimumCellCount)を見積もるためだけに持つ。
-    @State private var gridSize: CGSize = .zero
     @State private var isRenaming = false
     /// 開こうとしたが実体が見つからなかった本。
     ///
@@ -72,7 +64,7 @@ struct CollectionDetailView: View {
     /// 削除するときはidから引き直し、無ければ黙って何もしない。
     @State private var missingBook: MissingBook?
 
-    /// `.layoutDataDidChange` が届くたびに増やすだけの数。**この値自体は読まない。**
+    /// `.layoutDataDidChange` が届くたびに増やすだけの数。`body` で読んで、描き直しの契機にだけ使う。
     ///
     /// カバーの切り出し位置は本ごとの上書き(BookLayoutSettings)から読んでいるが、LayoutStoreは
     /// その変更で`objectWillChange`を出さない ―― レイアウトの読み取りは頻繁なので、published を
@@ -82,13 +74,8 @@ struct CollectionDetailView: View {
     /// (ユーザー指摘 2026-09-09)。
     @State private var layoutRevision = 0
 
-    /// 余白から帯を引いてまとめて選ぶための入れ物(MarqueeSelection参照。`@State`で持つだけで
-    /// 購読しない理由はCollectionGridViewの同じ宣言のコメント)。
-    @State private var marquee = MarqueeSelection()
     /// 検索欄の焦点(メニューバーの「検索」⌘Fで入れる)。
     @FocusState private var isSearchFocused: Bool
-    /// グリッドがキーの行き先か(「編集」▸「コピー」⌘C を受ける。2026-09-23)。カバーを押す・選び直すと入る。
-    @FocusState private var isGridFocused: Bool
     /// このコレクションそのものの削除の確認を出しているか(メニューバーの「ホーム」▸「コレクションを削除…」。
     /// 一覧の右クリックと違い、中にいるときは開いているコレクションが相手)。
     @State private var isDeletingCollection = false
@@ -96,10 +83,6 @@ struct CollectionDetailView: View {
     @State private var isShowingSettings = false
     /// 出している「本の書き出し」のシート(2026-09-23)。
     @State private var exportRequest: BookExportRequest?
-    /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
-    @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
-    /// 頭文字で選ぶ(type-select)の入力の控え。
-    @State private var typeSelect = TypeSelect()
 
     /// 「本が見つかりません」の対象(missingBookのコメント参照)。
     ///
@@ -167,6 +150,8 @@ struct CollectionDetailView: View {
     var body: some View {
         // 規則が変わったら描き直す(未登録の本のタイトルは規則で決まる。上の rulesStore のコメント)。
         let _ = rulesStore.rules.contentHash
+        // 表紙の切り出し位置も同じ(layoutRevision のコメント)。
+        let _ = layoutRevision
         VStack(spacing: 0) {
             header
             syncAttention
@@ -414,123 +399,42 @@ struct CollectionDetailView: View {
         state.clearSelection()
     }
 
-    /// 帳簿の下限セル数: 画面内に収まりうるカバーの数(列数 × 見えている行数 + 先読み分)の3倍
-    /// (CollectionGridView.minimumCellCountと同じ理由・同じ見積もり方。以前は定数24だった)。
-    private var minimumCellCount: Int {
-        LazyCellImageBudget.minimumCellCount(
-            visibleSize: gridSize,
-            cellWidth: state.coverSize,
-            cellHeight: state.coverSize / library.coverAspectRatio.value + captionHeight,
-            spacing: Self.spacing, padding: Self.gridPadding
-        )
-    }
-
     /// カバーの下の文字のぶんの高さ(出さない設定なら0)。1行ぶんの概算 + VStackの間隔で、
-    /// 見えている行数の見積もり(上のminimumCellCount)にだけ使う
+    /// 見えている行数の見積もり(HomeShelfGrid.itemHeight)にだけ使う
     /// (ThumbnailGridViewがキャプションのぶんを見込むのとまったく同じ式)。
     private var captionHeight: CGFloat {
         guard appearance.collectionCoverCaptionStyle != .none else { return 0 }
         return (appearance.collectionCoverCaptionFontSize * 1.3).rounded(.up) + 4
     }
 
-    /// グリッドの作り直しの鍵(下の`.id`とマーキーの控えの捨て方の両方が使う)。
-    private var gridID: String {
-        "\(collection.id.uuidString)-\(cellImageBudget.epoch)"
-    }
-
     private var grid: some View {
-        // 列はスライダーの値ちょうどの幅で並べる(CollectionGridView.gridと同じ理由・同じ作り。
-        // WelcomeGridColumns参照)。
-        GeometryReader { proxy in
-            let columns = WelcomeGridColumns(
-                availableWidth: proxy.size.width, itemWidth: state.coverSize,
-                spacing: Self.spacing, padding: Self.gridPadding
-            )
-            ScrollView {
-                LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: Self.spacing) {
-                    ForEach(items, id: \.id) { item in
-                        cell(for: item)
-                            // 帯の当たり判定に使う矩形を知らせる(MarqueeSelection参照)。
-                            .marqueeCell(item.id, in: marquee)
-                    }
+        HomeShelfGrid(
+            state: state, rows: items, selection: $state.itemSelection,
+            itemWidth: state.coverSize,
+            itemHeight: state.coverSize / library.coverAspectRatio.value + captionHeight,
+            spacing: 16,
+            cellImageBudget: .init(byteBudget: 96 * 1024 * 1024, memoryUsageRole: .collectionItemCells),
+            scrollKey: WelcomeLibraryState.scrollKey(collection: collection.id),
+            // 頭文字はカバーの下に出している文字(出していなければファイル名)で見る。
+            name: { caption(for: $0) ?? $0.title },
+            resize: { [weak state] in state?.resizeCovers(byMagnification: $0) },
+            open: open,
+            // Delete は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
+            // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
+            delete: {
+                if allowsEditing {
+                    removeItems(items.map(\.id).filter(state.itemSelection.contains))
+                } else {
+                    UserFeedback.beep()
                 }
-                // 列数ぶんに絞って中央へ(CollectionGridView.gridの同じ箇所のコメント参照)。
-                .frame(width: columns.contentWidth)
-                .frame(maxWidth: .infinity)
-                .padding(Self.gridPadding)
-                // 余白(カバーの隙間・外周・最後の行より下)から帯を引いてまとめて選べる。カバーの上で押し始めたドラッグは
-                // カバーのもの(本の運び出し)。いつでも・選び直し・余白のクリックで外す(CollectionGridView の同じ箇所のコメント)。
-                .marqueeSelectable(
-                    marquee,
-                    isEnabled: true,
-                    minimumHeight: gridSize.height,
-                    selection: $state.selectedItemIDs,
-                    shownIDs: { Set(items.map(\.id)) },
-                    mode: .replacing,
-                    onBackgroundClick: {
-                        state.selectedItemIDs = []
-                        isGridFocused = true
-                    }
-                )
-                // コレクションが変わったときも作り直して、前のコレクションのカバーを手放す
-                // (CollectionGridViewの同じ`.id`のコメント参照)。
-                .id(gridID)
-            }
-            // 本を開いて戻ってきたときは、離れたときの位置から(2026-09-27。HomeScrollMemory)。
-            .homeScrollRestoration(state.scrollMemory, key: WelcomeLibraryState.scrollKey(collection: collection.id))
-        }
-        // ピンチでカバーの大きさを変える(ユーザー要望 2026-09-13。welcomeGridPinch参照)。
-        .welcomeGridPinch(scrollBox: marquee.scrollBox) { [weak state] magnification in
-            state?.resizeCovers(byMagnification: magnification)
-        }
-        // 物理マウスホイール1ノッチで「設定したグリッドの行数」ぶん動かす(ユーザー要望 2026-09-23。
-        // HomeWheelScroll)。1行ぶん = カバーの高さ + 下の文字 + 行間(高さの式は minimumCellCount と同じ)。
-        .homeGridWheelScroll(
-            scrollBox: marquee.scrollBox,
-            distancePerNotch: (state.coverSize / library.coverAspectRatio.value + captionHeight + Self.spacing)
-                * CGFloat(appearance.homeGridWheelScrollRows)
+            },
+            leave: { state.leaveCollection() },
+            cell: cell
         )
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            gridSize = size
-        }
         // 「編集」▸「コピー」(⌘C。2026-09-23、利用者の指示)。選んでいる本をコピーする(2026-09-27 からは編集モードに関係なく)。
-        // 焦点の枠は描かない(選択の枠がある。スマートライブラリのグリッドと同じ)。キーは動かない外枠で受ける
-        // (CollectionGridView の同じ箇所のコメント)。
-        .focusable()
-        .focusEffectDisabled()
-        .focused($isGridFocused)
-        .onKeyPress(phases: [.down, .repeat]) { press in
-            handleKey(press)
-        }
         .onCommand(#selector(NSText.copy(_:))) {
             copySelectedItems()
         }
-        // 「編集」▸「すべてを選択」(⌘A)。いま出ているぶんだけ。
-        .onCommand(#selector(NSResponder.selectAll(_:))) {
-            state.itemSelection.selectAll(order: items.map(\.id))
-        }
-        // 選び直したら(帯でまとめて選ぶ・「すべてを選択」のボタンも)、そのまま ⌘C が効くようにグリッドへ焦点を移す。
-        // 右クリックの「メタデータの編集…」で選び直したときは移さない(インスペクタの題の欄が焦点を取る。2026-09-30)。
-        .onChange(of: state.selectedItemIDs) { _, selection in
-            // 左の一覧にキーの行き先が在る間は取らない(左の矢印キーで移ってきたとき)。ただし**帯を引いて選んでいる最中**
-            // (マウスのボタンを押したまま選択が変わった)なら取る ―― 左の行を押して入った後に帯で選ぶと、Delete・矢印・⌘A が
-            // 左の一覧へ行ったままだった(15 回目のコードレビュー)。
-            let isMarqueeing = NSEvent.pressedMouseButtons & 1 != 0
-            if !selection.isEmpty, !state.isInspectorTakingFocus(), !state.isCollectionSidebarFocused || isMarqueeing {
-                isGridFocused = true
-            }
-        }
-        // 画面に出たらキーの行き先にする(コレクションへ入った・一覧へ戻った直後から矢印キー・Return・⌘↑ が効くように。
-        // Finder がウインドウの一覧に焦点を置くのと同じ)。
-        // 左の一覧を矢印キーで動かして入ってきたときは取らない(WelcomeLibraryState.isCollectionSidebarFocused)。
-        .onAppear { if !state.isCollectionSidebarFocused { isGridFocused = true } }
-        // 左の一覧で Tab を押した(焦点をこちらへ)。
-        .onChange(of: state.collectionContentFocusSerial) { _, _ in isGridFocused = true }
-        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(コレクションの
-        // 切り替え・グリッドの作り直し)。`.id`より外に付ける理由はCollectionGridView参照。
-        .onChange(of: gridID) { marquee.forgetFrames() }
         // 右クリックの「本の書き出し」(2026-09-23)。ほかのシートとは別の階層に付ける ―― 同じビューに2つの.sheetを重ねると、
         // 片方しか出ないことがある(SwiftUIの既知の癖)。
         .background {
@@ -562,8 +466,7 @@ struct CollectionDetailView: View {
         }
     }
 
-    private func cell(for item: CollectionItemRow) -> some View {
-        let isSelected = state.selectedItemIDs.contains(item.id)
+    private func cell(for item: CollectionItemRow, in context: HomeShelfCellContext) -> some View {
         let shape = RoundedRectangle(
             cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: state.coverSize),
             style: .continuous
@@ -579,21 +482,19 @@ struct CollectionDetailView: View {
                 exists: collectionStore.cachedFileExists(for: item),
                 isExtracting: coverExtractor.inFlightItemIDs.contains(item.id),
                 coverRevision: collectionStore.coverRevision(for: item),
-                onImageRetained: { image in
-                    cellImageBudget.note(retaining: image, minimumCellCount: minimumCellCount)
-                }
+                onImageRetained: { context.onImageRetained($0, 1) }
             )
             // 選択中の枠と印(CollectionTileと同じ形・同じ理由。輪郭の扱いは
             // SelectionEmphasisBorder の型コメント参照)。**カバーにだけ掛ける** ――
             // 下の文字まで枠で囲むと、選んだ範囲がカバー1枚に見えなくなる。
             .overlay {
-                SelectionEmphasisBorder(shape: shape, isFocused: isGridFocused)
-                    .opacity(isSelected ? 1 : 0)
+                SelectionEmphasisBorder(shape: shape, isFocused: context.isFocused)
+                    .opacity(context.isSelected ? 1 : 0)
             }
-            .panelOutlinedAccent(in: shape, isEnabled: isSelected)
+            .panelOutlinedAccent(in: shape, isEnabled: context.isSelected)
             // 右クリックの相手の枠(常に置いたまま色だけ変える ―― HomeContextMenuTargetBorder)。
             .overlay {
-                HomeContextMenuTargetBorder(shape: shape, isTarget: isContextTarget(item))
+                HomeContextMenuTargetBorder(shape: shape, isTarget: context.isContextTarget)
             }
 
             // カバーの下の文字(設定が「表示しない」なら行ごと出さない)。すりガラス面に
@@ -609,8 +510,8 @@ struct CollectionDetailView: View {
         .contentShape(Rectangle())
         .help(help(for: item))
         // クリックで選び、ダブルクリックで開く(HomeGridInteraction。編集モードでも同じ)。
-        .onTapGesture { clicked(item) }
-        .contextMenuHover(id: item.id.uuidString, in: contextHighlight)
+        .onTapGesture(perform: context.onClick)
+        .contextMenuHover(id: item.id.uuidString, in: context.contextHighlight)
         // Finder などへ運ぶと本がコピーされる(2026-09-23、利用者の指示。HomeBookTransfer.swift の冒頭)。
         .homeBookDragSource { beginDrag(from: item) }
         .contextMenu {
@@ -771,7 +672,7 @@ struct CollectionDetailView: View {
 
     /// 「編集」▸「コピー」(⌘C)。選んでいる本(いま出ているぶん)。選んでいなければ鳴らす。
     private func copySelectedItems() {
-        let targets = items.filter { state.selectedItemIDs.contains($0.id) }
+        let targets = items.filter { state.itemSelection.contains($0.id) }
         guard !targets.isEmpty else {
             UserFeedback.beep()
             return
@@ -852,15 +753,10 @@ struct CollectionDetailView: View {
         collectionStore.titleResolver.title(forBookID: item.bookID)
     }
 
-    /// この右クリックが相手にする本(Finderと同じ規則。CollectionGridView.contextTargetsと同じ)。
-    ///
-    /// **選んである本を右クリックしたなら、選んだぶん全部。選択の外を右クリックしたなら、
-    /// その1冊だけ**(選択は変えない)。これでゴミ箱と右クリックの「コレクションから削除」が
-    /// 同じものを相手にする ―― 以前は右クリックだけが常に1冊きりだった。
     /// `contextTargets(for:)` がちょうど 1 冊か。選んだ本を 2 冊見つけたところで止める(全冊を絞らない)。
     private func isSingleContextTarget(_ item: CollectionItemRow) -> Bool {
-        let selected = state.selectedItemIDs
-        guard selected.count > 1, selected.contains(item.id) else { return true }
+        let selected = state.itemSelection
+        guard selected.ids.count > 1, selected.contains(item.id) else { return true }
         var found = 0
         for other in items where selected.contains(other.id) {
             found += 1
@@ -870,11 +766,7 @@ struct CollectionDetailView: View {
     }
 
     private func contextTargets(for item: CollectionItemRow) -> [CollectionItemRow] {
-        let selection = state.selectedItemIDs
-        return ContextMenuTargets.targets(
-            clicked: item, selectionCount: selection.count, isSelected: { selection.contains($0.id) },
-            selected: { items.filter { selection.contains($0.id) } }
-        )
+        state.itemSelection.contextTargets(clicked: item, among: items)
     }
 
     /// フォルダと同期しているコレクションで、利用者に決めてもらうことがあるときの帯(docs/14「同期」の尋ね方 ―― 判定が誤りうるものは
@@ -917,57 +809,6 @@ struct CollectionDetailView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - クリックとキー(2026-09-27、ホームの操作の統一。HomeGridInteraction)
-
-    private var columnCount: Int {
-        WelcomeGridColumns(
-            availableWidth: gridSize.width, itemWidth: state.coverSize, spacing: Self.spacing, padding: Self.gridPadding
-        ).count
-    }
-
-    /// カバーのクリック。ふつうは選び、ダブルクリックで開く(環境設定「クリック 1 回で開く」なら 1 回で開く)。
-    private func clicked(_ item: CollectionItemRow) {
-        isGridFocused = true
-        HomeGridKeys.click(
-            item.id, selection: &state.itemSelection, order: items.map(\.id),
-            opensWithSingleClick: preferences.homeOpensWithSingleClick, open: { open(item) }
-        )
-    }
-
-    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        let shown = items
-        return HomeGridKeys.handle(
-            press,
-            selection: &state.itemSelection,
-            order: shown.map(\.id),
-            // 頭文字はカバーの下に出している文字(出していなければファイル名)で見る。
-            names: { shown.map { caption(for: $0) ?? $0.title } },
-            typeSelect: &typeSelect,
-            layout: .init(columns: columnCount, marquee: marquee, padding: Self.gridPadding, spacing: Self.spacing),
-            focusSidebar: { state.requestCollectionSidebarFocus() },
-            // Delete は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
-            // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
-            delete: {
-                if allowsEditing {
-                    removeItems(shown.map(\.id).filter(state.selectedItemIDs.contains))
-                } else {
-                    UserFeedback.beep()
-                }
-            },
-            open: { id in if let item = shown.first(where: { $0.id == id }) { open(item) } },
-            leave: { state.leaveCollection() }
-        )
-    }
-
-    /// この本が右クリックの相手か(枠を描く)。右クリックした本が選択の中なら選んだ本の全部(contextTargets と同じ規則)。
-    private func isContextTarget(_ item: CollectionItemRow) -> Bool {
-        let selection = state.selectedItemIDs
-        return ContextMenuTargets.isTarget(
-            item.id.uuidString, highlighted: contextHighlight.highlightedRowID, selectionCount: selection.count,
-            isSelected: { id in selection.contains(where: { $0.uuidString == id }) }
-        )
     }
 
     private func open(_ item: CollectionItemRow) {

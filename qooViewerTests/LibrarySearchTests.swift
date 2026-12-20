@@ -129,7 +129,7 @@ struct LibrarySearchTests {
         }
         state.showItems(shown().map(\.id))
         let firstItem = try #require(shown().first { $0.bookID == first.path })
-        state.selectedItemIDs = [firstItem.id]
+        state.itemSelection.members = [firstItem.id]
 
         // 欄に焦点が入り、題を直した(検索に当たらなくなった)。
         state.keepWhileEditing(first.path)
@@ -185,11 +185,11 @@ struct LibrarySearchTests {
         let state = WelcomeLibraryState(defaults: suite.defaults)
         state.toggleCollectionSelection(UUID())
         state.searchText = "a"
-        #expect(state.selectedCollectionIDs.isEmpty)
+        #expect(state.collectionSelection.ids.isEmpty)
         // 同じ文字列の代入では捨てない。
         state.toggleCollectionSelection(UUID())
         state.searchText = "a"
-        #expect(state.selectedCollectionIDs.count == 1)
+        #expect(state.collectionSelection.ids.count == 1)
     }
 
     // MARK: - 並び順「作成日」「変更日」

@@ -515,9 +515,7 @@ final class SmartLibraryViewState: ObservableObject {
     /// 右クリックした枠を相手にする操作の対象。**右クリックした枠が選択に入っていれば選択の全部、入っていなければ
     /// その枠だけ**(Finder と同じ。コレクションの中のカバーの `contextTargets` とも同じ)。
     func contextTargets(for item: SmartGridItem) -> [SmartGridItem] {
-        ContextMenuTargets.targets(
-            clicked: item, selectionCount: selection.ids.count, isSelected: { selection.contains($0.id) }, selected: { selectedItems }
-        )
+        selection.contextTargets(clicked: item, among: gridItems)
     }
 
     func resizeCovers(byMagnification magnification: CGFloat) {
