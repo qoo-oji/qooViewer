@@ -51,21 +51,19 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
     /// 自前の id を持つ表(`IdentifiedRow`)は行の id を窓口の id にし、同じ id の行が 2 つあれば先のものを残す。
     func load(_ type: any StoredRow.Type) -> [(id: RecordID, row: any StoredRow)]? {
         queue.sync {
-            let fetched: [(model: any PersistentModel, row: any StoredRow)]
+            var map: [RecordID: any PersistentModel] = [:]
+            var rows: [(id: RecordID, row: any StoredRow)] = []
             do {
                 if faults.failsFetch(String(describing: type)) { throw InjectedFault() }
-                fetched = try type.fetch(in: context)
+                try type.fetch(in: context) { model, row in
+                    let id = RecordID(value: row.ownID ?? UUID())
+                    guard map[id] == nil else { return }
+                    map[id] = model
+                    rows.append((id, row))
+                }
             } catch {
                 Self.logger.fault("fetch failed for \(String(describing: type), privacy: .public): \(error.localizedDescription, privacy: .public)")
                 return nil
-            }
-            var map: [RecordID: any PersistentModel] = [:]
-            var rows: [(id: RecordID, row: any StoredRow)] = []
-            for (model, row) in fetched {
-                let id = RecordID(value: row.ownID ?? UUID())
-                guard map[id] == nil else { continue }
-                map[id] = model
-                rows.append((id, row))
             }
             models[ObjectIdentifier(type)] = map
             return rows

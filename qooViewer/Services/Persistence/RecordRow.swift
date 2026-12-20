@@ -28,8 +28,8 @@ nonisolated protocol StoredRow: Equatable, Sendable {
     // 窓口だけが使う、行の型を消した口。窓口と実行者の本体は `any StoredRow` だけを扱い、型の要る仕事をここへ頼む ―― 本体を総称にすると、
     // 表の数だけ同じ機械語ができた(2026-12-20 の実測で 248KB)。既定の実装(下の拡張)を使い、準拠する型は書かない。
 
-    /// 表の全部の行を、モデルと組で読む。
-    static func fetch(in context: ModelContext) throws -> [(model: any PersistentModel, row: any StoredRow)]
+    /// 表の全部の行を、モデルと組で読む(組の配列は作らない ―― 起動のときに何万行も読む)。
+    static func fetch(in context: ModelContext, _ body: (_ model: any PersistentModel, _ row: any StoredRow) -> Void) throws
     /// 欄を書き終えた新しいモデル(`makeModel` + 全部の欄)。
     func makeWrittenModel() -> any PersistentModel
     func write(toErased model: any PersistentModel, changedFrom old: any StoredRow)
@@ -41,8 +41,8 @@ nonisolated protocol StoredRow: Equatable, Sendable {
 }
 
 nonisolated extension StoredRow {
-    static func fetch(in context: ModelContext) throws -> [(model: any PersistentModel, row: any StoredRow)] {
-        try context.fetch(FetchDescriptor<Model>()).map { ($0, Self(model: $0)) }
+    static func fetch(in context: ModelContext, _ body: (_ model: any PersistentModel, _ row: any StoredRow) -> Void) throws {
+        for model in try context.fetch(FetchDescriptor<Model>()) { body(model, Self(model: model)) }
     }
 
     func makeWrittenModel() -> any PersistentModel {
