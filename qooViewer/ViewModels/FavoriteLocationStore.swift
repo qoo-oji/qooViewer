@@ -34,11 +34,7 @@ final class FavoriteLocationStore: ObservableObject {
 
     init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let decoded = defaults.decoded([Item].self, forKey: Self.defaultsKey, keepsUnreadable: true) {
-            items = decoded
-        } else {
-            items = []
-        }
+        items = defaults.decoded([Item].self, forKey: Self.defaultsKey, keepsUnreadable: true) ?? []
     }
 
     /// 登録する。同じパスが既にあれば何もしない。

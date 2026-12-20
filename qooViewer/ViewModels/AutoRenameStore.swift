@@ -39,11 +39,7 @@ final class AutoRenameStore: ObservableObject {
     init(defaults: SavedSettings = .app, records: ItemRecords) {
         self.defaults = defaults
         self.records = records
-        if let decoded = defaults.decoded([AutoRenameRule].self, forKey: Self.defaultsKey, keepsUnreadable: true) {
-            rules = decoded
-        } else {
-            rules = []
-        }
+        rules = defaults.decoded([AutoRenameRule].self, forKey: Self.defaultsKey, keepsUnreadable: true) ?? []
         excludedPaths = (defaults.value(forKey: Self.excludedPathsKey) as [String]?) ?? []
         adoptLegacyVolumes()
     }
@@ -59,10 +55,7 @@ final class AutoRenameStore: ObservableObject {
             entries[target.path] = BookRowAnchors(mountVolume: target.volumeUUID)
         }
         records.register(entries, owner: .autoRenameTarget, recording: .kept)
-        for ruleIndex in rules.indices {
-            for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].volumeUUID = nil }
-        }
-        save()
+        changeTargets(.forgetVolume)
     }
 
     /// 以前の JSON の対象ごとのブックマーク(**セキュリティスコープの無い**もの)を記録へ移す(起動の後に 1 回。AppStores.prepareItemRecords)。
@@ -98,10 +91,7 @@ final class AutoRenameStore: ObservableObject {
         var entries: [String: BookRowAnchors?] = [:]
         for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
         records.register(entries, owner: .autoRenameTarget, recording: .kept)
-        for ruleIndex in rules.indices {
-            for targetIndex in rules[ruleIndex].targets.indices { rules[ruleIndex].targets[targetIndex].bookmark = nil }
-        }
-        save()
+        changeTargets(.forgetBookmark)
     }
 
     /// いまの対象フォルダのパス(記録の片付け `ItemRecords.keep` に渡す)。
@@ -320,36 +310,44 @@ final class AutoRenameStore: ObservableObject {
     /// 見つからなかった対象を自動で OFF にする(§6.2)。ON のものだけ。同じパスの対象は規則をまたいでそろって OFF になる
     /// (呼び出し側がパスで集めて渡す)。
     func markMissing(targetIDs: Set<UUID>) {
-        var changed = false
-        for ruleIndex in rules.indices {
-            for targetIndex in rules[ruleIndex].targets.indices where targetIDs.contains(rules[ruleIndex].targets[targetIndex].id) {
-                guard rules[ruleIndex].targets[targetIndex].state != .disabledMissing else { continue }
-                rules[ruleIndex].targets[targetIndex].stateBeforeMissing = rules[ruleIndex].targets[targetIndex].state
-                rules[ruleIndex].targets[targetIndex].state = .disabledMissing
-                rules[ruleIndex].targets[targetIndex].confirmedSignature = nil
-                changed = true
+        changeTargets(.markMissing, targetIDs)
+    }
+
+    /// 対象の書き換え(閉包で渡すと、呼び出しごとに `changeTargets` の本体が複製される)。
+    private enum TargetChange {
+        case forgetVolume, forgetBookmark, markMissing, confirm, suppressMoveSuggestion
+    }
+
+    /// 対象(`ids` が nil なら全部)を書き換え、変わったときだけ 1 回保存する。
+    private func changeTargets(_ change: TargetChange, _ ids: Set<UUID>? = nil) {
+        var updated = rules
+        for (ruleIndex, rule) in rules.enumerated() {
+            for (targetIndex, old) in rule.targets.enumerated() where ids?.contains(old.id) ?? true {
+                var target = old
+                switch change {
+                case .forgetVolume: target.volumeUUID = nil
+                case .forgetBookmark: target.bookmark = nil
+                case .markMissing where target.state != .disabledMissing:
+                    target.stateBeforeMissing = target.state
+                    target.state = .disabledMissing
+                    target.confirmedSignature = nil
+                case .markMissing: break
+                case .confirm:
+                    target.awaitsReviewAfterImport = nil
+                    target.confirmedSignature = target.signature(for: rule)
+                case .suppressMoveSuggestion: target.suppressesMoveSuggestion = true
+                }
+                updated[ruleIndex].targets[targetIndex] = target
             }
         }
-        if changed { save() }
+        guard updated != rules else { return }
+        rules = updated
+        save()
     }
 
     /// 今ある項目に掛けることを確認した(§8 の 2)。いまの中身で印を付ける。
     func confirm(targetIDs: Set<UUID>) {
-        var changed = false
-        for ruleIndex in rules.indices {
-            let rule = rules[ruleIndex]
-            for targetIndex in rule.targets.indices where targetIDs.contains(rule.targets[targetIndex].id) {
-                if rules[ruleIndex].targets[targetIndex].awaitsReviewAfterImport != nil {
-                    rules[ruleIndex].targets[targetIndex].awaitsReviewAfterImport = nil
-                    changed = true
-                }
-                let signature = rule.targets[targetIndex].signature(for: rule)
-                guard rules[ruleIndex].targets[targetIndex].confirmedSignature != signature else { continue }
-                rules[ruleIndex].targets[targetIndex].confirmedSignature = signature
-                changed = true
-            }
-        }
-        if changed { save() }
+        changeTargets(.confirm, targetIDs)
     }
 
     /// 移動の提案で「更新」した(§6.3)。パスを新しい場所で書き直し(ボリューム・ブックマークは新しいパスの記録へ)、見つからなくなる
@@ -385,15 +383,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// 「この提案を表示しない」。
     func suppressMoveSuggestion(targetIDs: Set<UUID>) {
-        var changed = false
-        for ruleIndex in rules.indices {
-            for targetIndex in rules[ruleIndex].targets.indices where targetIDs.contains(rules[ruleIndex].targets[targetIndex].id) {
-                guard !rules[ruleIndex].targets[targetIndex].suppressesMoveSuggestion else { continue }
-                rules[ruleIndex].targets[targetIndex].suppressesMoveSuggestion = true
-                changed = true
-            }
-        }
-        if changed { save() }
+        changeTargets(.suppressMoveSuggestion, targetIDs)
     }
 
     /// そのパスを対象に持つか(右クリックのチェック)。
@@ -442,11 +432,7 @@ final class AutoRenameActivityLog: ObservableObject {
 
     init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        if let decoded = defaults.decoded([Entry].self, forKey: Self.defaultsKey) {
-            entries = decoded
-        } else {
-            entries = []
-        }
+        entries = defaults.decoded([Entry].self, forKey: Self.defaultsKey) ?? []
     }
 
     /// まとめて足す(フォルダ 1 つぶんの結果ごと。1 件ずつ書くと 1000 件の名前の変更で 1000 回保存する)。

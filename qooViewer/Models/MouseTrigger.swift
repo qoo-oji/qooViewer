@@ -77,8 +77,6 @@ struct MouseTrigger: Hashable, Identifiable {
         case rightHalf
         case anywhere
 
-        var idFragment: String { rawValue }
-
         var titleKey: LocalizedStringKey {
             switch self {
             case .leftHalf: return "Left Half of Screen"
@@ -95,8 +93,6 @@ struct MouseTrigger: Hashable, Identifiable {
         case right
         case up
         case down
-
-        var idFragment: String { rawValue }
 
         var titleKey: LocalizedStringKey {
             switch self {
@@ -142,8 +138,6 @@ struct MouseTrigger: Hashable, Identifiable {
         case up
         case down
 
-        var idFragment: String { rawValue }
-
         /// 割り当てのチップに出すため、短い名前にしている
         /// (設定画面の説明文では「ホイールを上へ回す」のような長い言い方を使ってよい)。
         var titleKey: LocalizedStringKey {
@@ -161,21 +155,19 @@ struct MouseTrigger: Hashable, Identifiable {
         static let shift = Modifiers(rawValue: 1 << 0)
         static let option = Modifiers(rawValue: 1 << 1)
 
-        /// idに埋め込む断片。順序を固定しておかないと同じ組み合わせが別のidになってしまう。
-        var idFragment: String {
-            var parts: [String] = []
-            if contains(.shift) { parts.append("shift") }
-            if contains(.option) { parts.append("option") }
-            return parts.isEmpty ? "none" : parts.joined(separator: "+")
+        /// 組み合わせに含まれるキーの名前(空ならnil)。順序を固定しておかないと、同じ組み合わせが別のidになってしまう。
+        private func names(joinedBy separator: String) -> String? {
+            var names: [String] = []
+            if contains(.shift) { names.append("shift") }
+            if contains(.option) { names.append("option") }
+            return names.isEmpty ? nil : names.joined(separator: separator)
         }
 
+        /// idに埋め込む断片。
+        var idFragment: String { names(joinedBy: "+") ?? "none" }
+
         /// 表示用。キー名そのものなので翻訳しない(RemappableKeyの "shift + ←" と同じ扱い)。
-        var displayName: String? {
-            var parts: [String] = []
-            if contains(.shift) { parts.append("shift") }
-            if contains(.option) { parts.append("option") }
-            return parts.isEmpty ? nil : parts.joined(separator: " + ")
-        }
+        var displayName: String? { names(joinedBy: " + ") }
 
         /// NSEventの修飾キーの状態から、割り当ての照合に使うModifiersを求める。
         ///
@@ -207,10 +199,10 @@ struct MouseTrigger: Hashable, Identifiable {
         /// idの、修飾キーより前の部分。
         var idPrefix: String {
             switch self {
-            case .click(let button, let zone): return "click:\(button.idFragment):\(zone.idFragment)"
+            case .click(let button, let zone): return "click:\(button.idFragment):\(zone.rawValue)"
             case .drag(let button, let direction):
-                return "drag:\(button.idFragment):\(direction.idFragment)"
-            case .wheel(let direction): return "wheel:\(direction.idFragment)"
+                return "drag:\(button.idFragment):\(direction.rawValue)"
+            case .wheel(let direction): return "wheel:\(direction.rawValue)"
             }
         }
 

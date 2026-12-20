@@ -787,6 +787,20 @@ struct SettingsColorRow: View {
         self.action = action
     }
 
+    /// 「未指定 = 既定」を持つ色の行。未指定のまま開いたときは`startingColor`から始める(既定の見た目に近い色。真っ黒から
+    /// 始めると、少し変えたいだけの人が毎回遠回りになる)。
+    init(
+        _ title: LocalizedStringKey, color: Binding<RGBColorValue?>, shown: Color,
+        startingColor: RGBColorValue = RGBColorValue(red: 128, green: 128, blue: 128),
+        help: LocalizedStringKey, sheetTitle: LocalizedStringKey, picking: Binding<ColorPicking?>
+    ) {
+        self.init(title, color: shown, help: help, reset: color.wrappedValue == nil ? nil : { color.wrappedValue = nil }) {
+            picking.wrappedValue = ColorPicking(titleKey: sheetTitle, initialColor: color.wrappedValue ?? startingColor) {
+                color.wrappedValue = $0
+            }
+        }
+    }
+
     var body: some View {
         SettingRow(title, help: help) {
             HStack(spacing: 8) {

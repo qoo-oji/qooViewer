@@ -105,8 +105,6 @@ struct SidePanelView: View {
     /// 制御口の操作の中身(DebugScrollProbes.registerAction)。この一覧と一緒に消える。
     @State private var debugActions = DebugActionHolder()
     #endif
-    /// 寸法を測る前に頼まれた「目印の行を見せる」が、中央寄せ(パネルが出たとき)だったか。
-    @State private var folderPendingRevealCentered = false
     @GestureState private var dragOffset: CGFloat = 0
     @GestureState private var widthDragOffset: CGFloat = 0
 
@@ -222,18 +220,10 @@ struct SidePanelView: View {
     @ViewBuilder
     private var browserModeBody: some View {
         if let bookContentsState {
-            GeometryReader { geometry in
-                let fraction = effectiveTopFraction(totalHeight: geometry.size.height, fraction: topSectionFraction)
-                VStack(spacing: 0) {
-                    folderSection
-                        .frame(height: max(80, geometry.size.height * fraction - 4))
-                        .clipped()
-                    dragHandle(totalHeight: geometry.size.height, fraction: $topSectionFraction)
-                    BookContentsSectionView(state: bookContentsState, onOpen: open, dismiss: dismiss)
-                        .frame(maxHeight: .infinity)
-                        .clipped()
-                }
-            }
+            splitSections(
+                $topSectionFraction, top: folderSection,
+                bottom: BookContentsSectionView(state: bookContentsState, onOpen: open, dismiss: dismiss)
+            )
         } else {
             folderSection
         }
@@ -245,38 +235,26 @@ struct SidePanelView: View {
     /// (ユーザー要望。SidePanelLibraryTreeSection)。以前の上段はお気に入りのツリーで(2026-10-24 に機能ごと削除)、
     /// そのあった場所をブックマークが引き継ぎ、空いた下半分にライブラリ・コレクション・本のツリーが入る。
     /// 2026-09-13 までは、ブックマーク一覧が全高を使う1列構成だった。
+    @ViewBuilder
     private var bookmarksModeBody: some View {
-        GeometryReader { geometry in
-            let fraction = effectiveTopFraction(
-                totalHeight: geometry.size.height, fraction: bookmarksTopSectionFraction
-            )
-            VStack(spacing: 0) {
-                // 環境設定「ライブラリを有効にする」がOFFの間は、ライブラリのツリーを出さず、ブックマーク一覧が全高を使う
-                // (2026-09-13 までの1列構成と同じ形)。
-                if !preferences.libraryFeatureEnabled {
-                    bookmarksSection
-                        .frame(maxHeight: .infinity)
-                        .clipped()
-                } else {
-                    bookmarksSection
-                        .frame(height: max(80, geometry.size.height * fraction - 4))
-                        .clipped()
-                    dragHandle(totalHeight: geometry.size.height, fraction: $bookmarksTopSectionFraction)
-                    SidePanelLibraryTreeSection(
-                        expandedLibraryIDs: $expandedLibraryIDs,
-                        expandedCollectionIDs: $expandedCollectionIDs,
-                        collectionSort: librarySort,
-                        itemSort: libraryItemSort,
-                        onOpen: { request, intent in
-                            dismiss()
-                            appState.opening.open(request: request, intent: intent)
-                        },
-                        onOpenInNewWindow: openInNewWindow
-                    )
-                    .frame(maxHeight: .infinity)
-                    .clipped()
-                }
-            }
+        // 環境設定「ライブラリを有効にする」がOFFの間は、ライブラリのツリーを出さず、ブックマーク一覧が全高を使う
+        // (2026-09-13 までの1列構成と同じ形)。
+        if preferences.libraryFeatureEnabled {
+            splitSections($bookmarksTopSectionFraction, top: bookmarksSection, bottom: SidePanelLibraryTreeSection(
+                expandedLibraryIDs: $expandedLibraryIDs,
+                expandedCollectionIDs: $expandedCollectionIDs,
+                collectionSort: librarySort,
+                itemSort: libraryItemSort,
+                onOpen: { request, intent in
+                    dismiss()
+                    appState.opening.open(request: request, intent: intent)
+                },
+                onOpenInNewWindow: openInNewWindow
+            ))
+        } else {
+            bookmarksSection
+                .frame(maxHeight: .infinity)
+                .clipped()
         }
     }
 
@@ -374,16 +352,27 @@ struct SidePanelView: View {
         }
     }
 
-    /// 上下分割の、ドラッグ中も含めた実際の分割比。fractionはモードごとに別の@State
+    /// 上下に分けた2段と、間の分割ハンドル。fractionはモードごとに別の@State
     /// (topSectionFraction/bookmarksTopSectionFraction)を渡す。ドラッグ中の追従に使う
     /// dragOffsetは共用でよい(分割ハンドルは同時に1つしか表示されないため)。
-    private func effectiveTopFraction(totalHeight: CGFloat, fraction: CGFloat) -> CGFloat {
-        guard totalHeight > 0 else { return fraction }
-        return Self.clampFraction(fraction + dragOffset / totalHeight)
+    private func splitSections(_ fraction: Binding<CGFloat>, top: some View, bottom: some View) -> some View {
+        GeometryReader { geometry in
+            let height = geometry.size.height
+            VStack(spacing: 0) {
+                top
+                    .frame(height: max(80, height * Self.moved(fraction.wrappedValue, by: dragOffset, in: height) - 4))
+                    .clipped()
+                dragHandle(totalHeight: height, fraction: fraction)
+                bottom
+                    .frame(maxHeight: .infinity)
+                    .clipped()
+            }
+        }
     }
 
-    private static func clampFraction(_ value: CGFloat) -> CGFloat {
-        min(max(value, 0.15), 0.85)
+    /// 分割比をドラッグの移動量だけ動かしたもの。
+    private static func moved(_ fraction: CGFloat, by offset: CGFloat, in totalHeight: CGFloat) -> CGFloat {
+        totalHeight > 0 ? min(max(fraction + offset / totalHeight, 0.15), 0.85) : fraction
     }
 
     private func dragHandle(totalHeight: CGFloat, fraction: Binding<CGFloat>) -> some View {
@@ -403,10 +392,7 @@ struct SidePanelView: View {
                     state = value.translation.height
                 }
                 .onEnded { value in
-                    guard totalHeight > 0 else { return }
-                    fraction.wrappedValue = Self.clampFraction(
-                        fraction.wrappedValue + value.translation.height / totalHeight
-                    )
+                    fraction.wrappedValue = Self.moved(fraction.wrappedValue, by: value.translation.height, in: totalHeight)
                 }
         )
     }
@@ -612,7 +598,7 @@ struct SidePanelView: View {
     private func scrollToHighlightedFolder(animated: Bool = true, centered: Bool = false) {
         let entries = filteredFolderEntries
         let placement = folderState.highlightPlacement
-        let centers = centered || folderPendingRevealCentered || placement == .centerIfHidden
+        let centers = centered || folderScrollTracker.pendingRevealMode == .centerIfHidden || placement == .centerIfHidden
         let row = folderState.highlightedURL.flatMap { highlighted in
             // 絞り込みで一覧から外れている行へはスクロールできない。
             entries.firstIndex(where: { $0.url.path == highlighted.path })
@@ -620,20 +606,14 @@ struct SidePanelView: View {
         if folderState.hasPendingArrival {
             // 新しい一覧を測れるまで待つ(測れていなければ保留の旗が立ち、次の実測でここへ戻る)。
             guard let wanted = folderState.takeArrivalOffsetIfMeasured(using: folderScrollTracker, rowCount: entries.count) else { return }
-            // 出たときの中央寄せの持ち越しは、この置き方が引き継いだ(残すと、次の本の切り替えが 1 度だけ中央へ寄る)。
-            folderPendingRevealCentered = false
             folderScrollTracker.settle(
                 $folderScrollPosition, at: wanted, revealing: row.map { $0...$0 }, rowCount: entries.count, mode: placement)
             return
         }
         guard let row else { return }
-        let target = folderScrollTracker.offsetToReveal(
-            rows: row...row, rowCount: entries.count,
-            mode: placement == .keepCentered ? .keepCentered : centers ? .centerIfHidden : .minimal
-        )
-        // 測る前なら、次の実測で同じ見せ方でやり直す。
-        folderPendingRevealCentered = folderScrollTracker.hasPendingReveal && centers
-        folderScrollTracker.scroll($folderScrollPosition, to: target, animated: animated)
+        folderScrollTracker.reveal(
+            row...row, rowCount: entries.count, in: $folderScrollPosition, animated: animated,
+            mode: placement == .keepCentered ? .keepCentered : centers ? .centerIfHidden : .minimal)
     }
 
     /// 絞り込み検索欄(folderFilterText)を適用した一覧。空欄のときは全件そのまま
@@ -670,28 +650,18 @@ struct SidePanelView: View {
         }
         .panelOutlinedAccent(in: Rectangle(), isEnabled: isHighlighted)
 
-        return Group {
-            if entry.isDirectory {
-                if preferences.sidePanelUsesDoubleClick {
-                    // シングルクリックが使えないため、「移動する」「画像フォルダとして開く」の
-                    // 2つの意味をダブルクリック1つに割り当てる必要がある。直下に画像ファイルが
-                    // あれば開く、無ければ移動する、で判定する(ユーザー要望)。
-                    label.onTapGesture(count: 2) { handleFolderDoubleClick(entry) }
-                } else {
-                    // ダブルクリックは「開く・移動をダブルクリックにする」ON のときと同じ判定(直下に画像があれば開く、無ければ移動)。
-                    // 以前は判定なしで開きへ回し、本の無いフォルダでは読み込みに失敗して読んでいた本が閉じ、本を奥に含む中間フォルダでは
-                    // 奥の最初の本が開いた(2026-10-04 の監査 SP-2)。
-                    //
-                    // **クリック回数の違う `.onTapGesture` を重ねない**(2026-10-06 の応答性の点検 R8-1)。SP-2 の直しで count: 2 と
-                    // count: 1 を重ねたら、シングルクリックがシステムのダブルクリック間隔(既定 約 0.5 秒)だけ遅れた ―― 同じ不具合を
-                    // お気に入りの編集ウインドウ(削除済み)・BookmarkListView で利用者の報告から直している。クリックはその場で処理し、ダブルクリックの
-                    // 2 回目は読み捨てる(`handleSingleClick`)。1 回目で中へ移った後の 2 回目が、新しい一覧の別の行を開かないように。
-                    label.onTapGesture { handleSingleClick(rowID: entry.id) { handleFolderClick(entry) } }
-                }
-            } else if preferences.sidePanelUsesDoubleClick {
-                label.onTapGesture(count: 2) { openFromList(entry.url) }
+        // **クリック回数の違う `.onTapGesture` を重ねない**(2026-10-06 の応答性の点検 R8-1)。SP-2 の直しで count: 2 と
+        // count: 1 を重ねたら、シングルクリックがシステムのダブルクリック間隔(既定 約 0.5 秒)だけ遅れた ―― 同じ不具合を
+        // お気に入りの編集ウインドウ(削除済み)・BookmarkListView で利用者の報告から直している。クリックはその場で処理し、ダブルクリックの
+        // 2 回目は読み捨てる(`handleSingleClick`)。1 回目で中へ移った後の 2 回目が、新しい一覧の別の行を開かないように。
+        let usesDoubleClick = preferences.sidePanelUsesDoubleClick
+        return label.onTapGesture(count: usesDoubleClick ? 2 : 1) {
+            if !usesDoubleClick {
+                handleSingleClick(rowID: entry.id) { entry.isDirectory ? handleFolderClick(entry) : openFromList(entry.url) }
+            } else if entry.isDirectory {
+                handleFolderDoubleClick(entry)
             } else {
-                label.onTapGesture { handleSingleClick(rowID: entry.id) { openFromList(entry.url) } }
+                openFromList(entry.url)
             }
         }
         .sidePanelContextHighlight(rowID: "folder:\(entry.id)")
@@ -910,6 +880,9 @@ struct SidePanelView: View {
         action()
     }
 
+    /// フォルダ行のダブルクリック。シングルクリックが使えないため、「移動する」「画像フォルダとして開く」の
+    /// 2つの意味をダブルクリック1つに割り当てる必要がある。直下に画像ファイルが
+    /// あれば開く、無ければ移動する、で判定する(ユーザー要望)。
     private func handleFolderDoubleClick(_ entry: DirectoryBrowser.Entry) {
         // 一覧の読み込み時に確定させた値を読むだけ(以前はここでその都度ディスクを見ていた)。
         // 右クリックメニューの出し分けと同じ値を使うので、「メニューには『開く』が出るのに
@@ -1358,9 +1331,6 @@ struct PanelModeIconButton: View {
     var height: CGFloat = 30
     let action: () -> Void
 
-    /// 選択中のモードの地の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
-    @Environment(\.appearsActive) private var appearsActive
-
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
@@ -1373,18 +1343,7 @@ struct PanelModeIconButton: View {
                 .panelOutlinedContent(isEnabled: !isSelected)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.primary.opacity(0.07))
-                )
-                // 重ね色をアクセントカラーに近い色にすると、選択中の地がパネルへ溶けて
-                // どれが選ばれているか分からなくなる。縁取って区別を残す
-                // (panelOutlinedAccentのコメント参照)。
-                .panelOutlinedAccent(
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous),
-                    isEnabled: isSelected
-                )
-                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+                .selectionFill(isSelected, idle: Color.primary.opacity(0.07))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -1867,6 +1826,9 @@ extension View {
         var offsetY: CGFloat
         var visibleRect: CGRect
         var contentHeight: CGFloat
+
+        /// スクロールの届く範囲に収めた位置。
+        func clamped(_ y: CGFloat) -> CGFloat { min(max(0, y), max(0, contentHeight - visibleRect.height)) }
     }
 
     /// 一覧の上下の余白と行間(一覧ごとに違うため、生成時に受け取る)。
@@ -1882,6 +1844,14 @@ extension View {
     /// metricsを観測したときの行数。行数が変われば1行の高さの計算も変わるため、
     /// 古い高さのまま計算しないよう突き合わせる。
     private var rowCount = 0
+
+    /// `rowCount` 行の一覧を測った寸法と、1 行ぶんの送り(行の高さ+行間。余白は上下に1つずつ、行間は行数-1個ある)。
+    /// まだ観測していない/控えが古ければ nil。
+    private func measured(_ rowCount: Int) -> (metrics: Metrics, pitch: CGFloat)? {
+        guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else { return nil }
+        return (metrics, (metrics.contentHeight - verticalPadding * 2 + rowSpacing) / CGFloat(rowCount))
+    }
+
     /// 寸法をまだ観測できていない時点で来た「この行を見せる」指示を覚えておく旗。
     private(set) var hasPendingReveal = false
 
@@ -1893,8 +1863,7 @@ extension View {
 
     /// 制御口へ返す寸法: 位置・見える高さ・行数・縦に見えきっている行の範囲と、`highlightedRows` の行の縦位置(0 = 上端、1 = 下端)。
     func debugGeometry(highlightedRows: [Int]) -> [String: Any] {
-        guard let metrics, metrics.contentHeight > 0, rowCount > 0 else { return ["ready": false] }
-        let pitch = (metrics.contentHeight - verticalPadding * 2 + rowSpacing) / CGFloat(rowCount)
+        guard let (metrics, pitch) = measured(rowCount) else { return ["ready": false] }
         let rowHeight = pitch - rowSpacing
         let visible = metrics.visibleRect
         func top(_ row: Int) -> CGFloat { verticalPadding + pitch * CGFloat(row) }
@@ -1979,13 +1948,11 @@ extension View {
     func offsetToReveal(
         rows: ClosedRange<Int>, rowCount: Int, mode: RevealMode = .minimal, fromOffset base: CGFloat? = nil
     ) -> CGFloat? {
-        guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else {
+        guard let (metrics, pitch) = measured(rowCount) else {
             hasPendingReveal = true
             return nil
         }
         hasPendingReveal = false
-        // 行の高さ+行間。余白は上下に1つずつ、行間は行数-1個ある。
-        let pitch = (metrics.contentHeight - verticalPadding * 2 + rowSpacing) / CGFloat(rowCount)
         guard pitch > rowSpacing else { return nil }
         let rowHeight = pitch - rowSpacing
         let top = verticalPadding + pitch * CGFloat(rows.lowerBound)
@@ -1993,25 +1960,19 @@ extension View {
         let offset = base ?? metrics.offsetY
         let visible = metrics.visibleRect.offsetBy(dx: 0, dy: offset - metrics.offsetY)
 
+        // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
+        if mode != .keepCentered, top >= visible.minY, bottom <= visible.maxY { return nil }
         let target: CGFloat
-        if mode == .keepCentered {
-            let maxOffset = max(0, metrics.contentHeight - visible.height)
+        if mode != .minimal {
             // 目印の行の範囲(見開きの 2 行)が見える高さに収まらないときは、読み順で先の行を上端に(最小限の計算と同じ扱い。
             // 真ん中を中央に置くと、離れた 2 行がどちらも外れる ―― 2026-11-29 のレビュー)。
-            let wanted = bottom - top > visible.height ? top : (top + bottom) / 2 - visible.height / 2
-            target = min(max(0, wanted), maxOffset)
-        } else if top >= visible.minY, bottom <= visible.maxY {
-            return nil // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
-        } else if mode == .centerIfHidden {
-            let maxOffset = max(0, metrics.contentHeight - visible.height)
-            target = min(max(0, (top + bottom) / 2 - visible.height / 2), maxOffset)
-        } else if top < visible.minY {
-            // 上へはみ出している。はみ出した分だけ戻す。
-            target = max(0, offset + top - visible.minY)
+            let isTooTall = mode == .keepCentered && bottom - top > visible.height
+            target = metrics.clamped(isTooTall ? top : (top + bottom) / 2 - visible.height / 2)
         } else {
-            // 下へはみ出している。はみ出した分だけ進める(2行が画面に収まらないほど狭い
+            // 上へはみ出していれば、はみ出した分だけ戻す。下なら、はみ出した分だけ進める(2行が画面に収まらないほど狭い
             // ときは、読み順で先にくる行の方を優先して見せる)。
-            target = max(0, offset + min(bottom - visible.maxY, top - visible.minY))
+            let overflow = top - visible.minY
+            target = max(0, offset + (overflow < 0 ? overflow : min(bottom - visible.maxY, overflow)))
         }
         guard abs(target - offset) > 0.5 else { return nil }
         return target
@@ -2040,7 +2001,7 @@ extension View {
             return nil
         }
         hasPendingReveal = false
-        return min(max(0, y), max(0, metrics.contentHeight - metrics.visibleRect.height))
+        return metrics.clamped(y)
     }
 
     /// 今の位置(ふつうに動かした後の実測)。動かした直後で実測がまだなら、`noteScrolled` で控えた行き先。
@@ -2051,7 +2012,7 @@ extension View {
     /// 強調の変化が古い実測(位置 0)から最小限に測り直し、行を一覧の下端へ戻していた)。
     func noteScrolled(to y: CGFloat, now: Date = Date()) {
         guard var metrics else { return }
-        let target = min(max(0, y), max(0, metrics.contentHeight - metrics.visibleRect.height))
+        let target = metrics.clamped(y)
         // 続けて頼まれたときは、最初に動き始めた位置から行き先までを「こちらの動き」とする。
         if programmaticTarget == nil { programmaticFrom = metrics.offsetY }
         programmaticTarget = target
@@ -2095,21 +2056,20 @@ extension View {
         _ position: Binding<ScrollPosition>, at wanted: CGFloat, revealing rows: ClosedRange<Int>?, rowCount: Int, mode: RevealMode
     ) {
         let target = rows.flatMap { offsetToReveal(rows: $0, rowCount: rowCount, mode: mode, fromOffset: wanted) } ?? wanted
+        // 測る前に頼まれた見せ方の持ち越しは、この置き方が引き継いだ(残すと、次の本の切り替えが 1 度だけ中央へ寄る)。
+        pendingRevealMode = nil
         if abs(target - (currentOffsetY ?? -1)) > 0.5 { scroll(position, to: target) }
     }
 
     /// `PanelListScrollReporting`: 今 `rowCount` 行の一覧を測っているなら、その位置(場所を離れるときに履歴へ添える)。
     func scrollOffset(showingRowCount rowCount: Int) -> CGFloat? {
-        guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else { return nil }
-        return metrics.offsetY
+        measured(rowCount)?.metrics.offsetY
     }
 
     /// 1 画面に収まる行の数(PageUp / PageDown で動く行数。スマートライブラリのグリッド、2026-09-22)。寸法をまだ
     /// 観測していない/控えが古ければ nil。
     func rowsPerPage(rowCount: Int) -> Int? {
-        guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else { return nil }
-        let pitch = (metrics.contentHeight - verticalPadding * 2 + rowSpacing) / CGFloat(rowCount)
-        guard pitch > 0 else { return nil }
+        guard let (metrics, pitch) = measured(rowCount), pitch > 0 else { return nil }
         return max(1, Int(((metrics.visibleRect.height + rowSpacing) / pitch).rounded(.down)))
     }
 }

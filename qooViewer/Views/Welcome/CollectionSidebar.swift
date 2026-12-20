@@ -36,7 +36,7 @@ struct CollectionSidebar: View {
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
-    /// 選択中のボタン・行の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
+    /// 選択中のグループのボタンに重ねる歯車の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
     @Environment(\.appearsActive) private var appearsActive
     /// 削除を取り消せるようにする積み場所(DataUndoStack。行の右クリックの「削除…」)。
     @Environment(\.dataUndoStack) private var dataUndo
@@ -293,7 +293,6 @@ struct CollectionSidebar: View {
         // コレクションの中に居る間も、選んでいるグループの色は変えない(2026-12-05、利用者の判断)。レビューで一度、中に居る間は
         // 灰色の選択に落とした(現在地はコレクションの行、という読み)が、選んでいる事実は変わらないのに色が変わるほうが
         // 違和感があった。
-        let isEmphasized = appearsActive
         let name = group.displayName(language: locale)
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Button {
@@ -310,9 +309,7 @@ struct CollectionSidebar: View {
                 // 右は、中に重ねる歯車のぶんを空ける(groupRow)。
                 .padding(.trailing, Self.rowHeight)
                 .frame(height: Self.rowHeight)
-                .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: isEmphasized) : Color.primary.opacity(0.07)))
-                .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: isEmphasized) : Color.primary)
+                .selectionFill(isSelected, idle: Color.primary.opacity(0.07))
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -618,8 +615,7 @@ struct CollectionSidebar: View {
     private func listRowButton(
         title: String, count: Int, isSelected: Bool, needsAttention: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return Button(action: action) {
+        Button(action: action) {
             HStack(spacing: 6) {
                 Text(verbatim: title)
                     .lineLimit(1)
@@ -633,14 +629,12 @@ struct CollectionSidebar: View {
                 }
                 Text(verbatim: "\(count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(isSelected ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
             }
             .panelOutlinedContent(isEnabled: !isSelected)
             .padding(.horizontal, Self.rowInset)
             .frame(height: Self.rowHeight)
-            .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
-            .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-            .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+            .selectionFill(isSelected)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

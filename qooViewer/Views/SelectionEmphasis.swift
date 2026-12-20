@@ -86,7 +86,28 @@ private struct SelectionEmphasisForeground: ViewModifier {
     }
 }
 
+private struct SelectionFill: ViewModifier {
+    let isSelected: Bool
+    let cornerRadius: CGFloat
+    let idle: Color
+    @Environment(\.appearsActive) private var appearsActive
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : idle))
+            .panelOutlinedAccent(in: shape, isEnabled: isSelected)
+            .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+    }
+}
+
 extension View {
+    /// すりガラスの面に置くボタン・行の、選択中の地(角丸)と文字の色。選択中の地はアクセントカラーに近い面へ溶けるので、縁取って
+    /// 区別を残す(panelOutlinedAccentのコメント参照)。選んでいないときの地は`idle`。
+    func selectionFill(_ isSelected: Bool, cornerRadius: CGFloat = 6, idle: Color = .clear) -> some View {
+        modifier(SelectionFill(isSelected: isSelected, cornerRadius: cornerRadius, idle: idle))
+    }
+
     /// 「いまここ」の文字・アイコンの色。`isOn`なら強調色(ウインドウが後ろなら灰色)、そうでなければ`otherwise`。
     func selectionEmphasisForeground(_ isOn: Bool, otherwise: Color) -> some View {
         modifier(SelectionEmphasisForeground(isOn: isOn, otherwise: otherwise))

@@ -79,22 +79,8 @@ private struct AppearanceSettingsContent: View {
     /// 環境設定「表示言語」。子ページのタイトルを引くのに使う(SettingsView参照)。
     @Environment(\.locale) private var locale
 
-
-    /// 色の指定ダイアログの編集対象。この画面が持つのはタイトルバーの色とビューアの背景色だけ
-    /// (面ごとの色は子ページが持つ。PanelSurfaceSettingsView参照)。
-    /// `.sheet(isPresented:)`ではなく`.sheet(item:)`にしてあるのは、子ページと形を揃えるため。
-    private enum ColorTarget: Identifiable, Hashable {
-        /// ビューアの背景色(「カスタム」を選んだとき)。
-        case background
-        /// 本のウインドウのタイトルバーの色(AppPreferences.titleBarColor)。
-        case titleBar
-
-        var id: Self { self }
-    }
-
-    @State private var colorTarget: ColorTarget?
-    /// 「カスタム」を選んでダイアログを開いた直前の選択。キャンセルされたら戻す(revert参照)。
-    @State private var backgroundOptionBeforeCustomizing: BackgroundColorOption?
+    /// 開いている色の指定ダイアログ(面ごとの色は子ページが持つ。PanelSurfaceSettingsView参照)。
+    @State private var colorPicking: ColorPicking?
 
     var body: some View {
         // 詳細ペイン(SettingsViewのNavigationSplitViewの右側)の中で、一覧と子ページを
@@ -156,14 +142,7 @@ private struct AppearanceSettingsContent: View {
             }
         }
         // シートは行ではなく画面の土台側に付ける(理由はSettingsColorRowのコメント参照)。
-        .sheet(item: $colorTarget) { target in
-            CustomColorPickerSheet(
-                titleKey: target == .titleBar ? "Title Bar Color" : "Custom Background Color",
-                initialColor: currentColor(for: target),
-                onCommit: { commit($0, for: target) },
-                onCancel: { revert(target) }
-            )
-        }
+        .sheet(item: $colorPicking) { CustomColorPickerSheet($0) }
     }
 
     /// 行き先が入っていればその面の子ページを開き、行き先を空に戻す。
@@ -221,13 +200,10 @@ private struct AppearanceSettingsContent: View {
             // (文字の色は外観モードに従い、色そのものは指定できない)。
             SettingsColorRow(
                 "Title Bar Color",
-                color: appearance.titleBarColor?.color ?? Color(nsColor: .windowBackgroundColor),
+                color: $appearance.titleBarColor, shown: appearance.titleBarColor?.color ?? Color(nsColor: .windowBackgroundColor),
                 help: "Colors the title bar of Home and book windows. The title text follows the appearance mode, so pick a color it stays readable on. Until you pick a color, the standard title bar is used.",
-                // 色を決めてあるときだけ、標準のタイトルバーへ戻す道を出す(札の地の色と同じ)。
-                reset: appearance.titleBarColor == nil ? nil : { appearance.titleBarColor = nil }
-            ) {
-                colorTarget = .titleBar
-            }
+                sheetTitle: "Title Bar Color", picking: $colorPicking
+            )
         }
     }
 
@@ -235,7 +211,10 @@ private struct AppearanceSettingsContent: View {
 
     private var viewerSection: some View {
         Section("Viewer") {
-            SettingsPicker("Background Color", selection: backgroundColorSelection)
+            SettingsPicker("Background Color", selection: $colorPicking.customizing(
+                $appearance.backgroundColorOption, custom: .custom,
+                titleKey: "Custom Background Color", color: $appearance.customBackgroundColor
+            ))
         }
     }
 
@@ -251,65 +230,6 @@ private struct AppearanceSettingsContent: View {
                     navigator.openedAppearanceSurface = surface
                 }
             }
-        }
-    }
-
-    // MARK: - プリセット付きポップアップ
-
-    /// 「背景色」ポップアップ用のBinding。値を保存するだけでなく、「カスタム」が選ばれたら
-    /// その場で色の指定ダイアログを開く。
-    ///
-    /// `.onChange`ではなくBindingの`set`側で開いているのは、**既に「カスタム」が選ばれている
-    /// 状態でもう一度「カスタム」を選び直したとき**にも開けるようにするため。`.onChange`は
-    /// 値が変わったときにしか呼ばれないので、その場合に何も起きず、一度別のプリセットへ
-    /// 逃げてから戻る以外に色を編集し直す方法が無くなってしまう。
-    private var backgroundColorSelection: Binding<BackgroundColorOption> {
-        Binding(
-            get: { appearance.backgroundColorOption },
-            set: { newValue in
-                let previous = appearance.backgroundColorOption
-                appearance.backgroundColorOption = newValue
-                guard newValue == .custom else { return }
-                backgroundOptionBeforeCustomizing = previous
-                colorTarget = .background
-            }
-        )
-    }
-
-    // MARK: - ダイアログの読み書き
-
-    private func currentColor(for target: ColorTarget) -> RGBColorValue {
-        switch target {
-        case .background: appearance.customBackgroundColor
-        // 未指定のまま開いたときは中間のグレーから始める(札の地の色と同じ。PanelSurfaceSettingsView.currentColor参照)。
-        case .titleBar: appearance.titleBarColor ?? RGBColorValue(red: 128, green: 128, blue: 128)
-        }
-    }
-
-    private func commit(_ color: RGBColorValue, for target: ColorTarget) {
-        switch target {
-        case .titleBar:
-            appearance.titleBarColor = color
-        case .background:
-            // 背景色そのものは「カスタム」を選んだ時点で既に切り替わっている
-            // (backgroundColorSelection参照)ので、ここでは色だけを保存する。
-            appearance.customBackgroundColor = color
-        }
-    }
-
-    /// キャンセルされたときの後始末。プリセットのポップアップから「カスタム」を選んで
-    /// 開いた場合だけ、その選択自体を開く前の値へ戻す(「キャンセルしたのに色の種類だけ
-    /// 変わってしまった」を防ぐため)。直前も「カスタム」だったなら、色だけが元のまま残る。
-    private func revert(_ target: ColorTarget) {
-        switch target {
-        // プリセットが無く、ダイアログを開くこと自体が設定を変えないので、戻すものが無い。
-        case .titleBar:
-            break
-        case .background:
-            if let previous = backgroundOptionBeforeCustomizing {
-                appearance.backgroundColorOption = previous
-            }
-            backgroundOptionBeforeCustomizing = nil
         }
     }
 }

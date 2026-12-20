@@ -395,10 +395,8 @@ private struct SmartSidebarRow: View {
     let count: Int?
     let isSelected: Bool
     let action: () -> Void
-    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         HStack(spacing: 6) {
             Image(systemName: systemImage)
                 .frame(width: 16)
@@ -411,16 +409,14 @@ private struct SmartSidebarRow: View {
             if let count {
                 Text(verbatim: "\(count)")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(isSelected ? AnyShapeStyle(SelectionEmphasis.foreground(isActive: appearsActive)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .panelOutlinedContent(isEnabled: !isSelected)
-        .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
-        .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
-        .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-        .contentShape(shape)
+        .selectionFill(isSelected, cornerRadius: 5)
+        .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .onTapGesture(perform: action)
     }
 }

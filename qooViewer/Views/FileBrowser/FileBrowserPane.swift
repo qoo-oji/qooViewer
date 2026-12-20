@@ -372,20 +372,15 @@ struct PanelViewModeButton: View {
     let helpKey: LocalizedStringKey
     let isSelected: Bool
     let action: () -> Void
-    /// 選択中の地の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
-    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PanelIconButtonLabel.cornerRadius, style: .continuous)
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .medium))
                 // 選ばれていないときは地がほぼ無いので輪郭を掛ける。選択中は不透明な地(アクセント色 / 後ろでは灰色)。
                 .panelOutlinedContent(isEnabled: !isSelected)
                 .frame(width: PanelIconButtonLabel.width, height: PanelIconButtonLabel.height)
-                .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : Color.clear))
-                .panelOutlinedAccent(in: shape, isEnabled: isSelected)
-                .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
+                .selectionFill(isSelected, cornerRadius: PanelIconButtonLabel.cornerRadius)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
