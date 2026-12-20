@@ -180,21 +180,14 @@ struct OpenBookExportSheet: View {
                 BookExportFormatOptions(viewModel: viewModel)
             }
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    onFinish(false)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button("Export") {
-                    // 始めた印はボタンの動作の中で同期に立てる(2026-10-04 の監査 TW-15)。以前は Task の中の`run`で立てていたので、
-                    // メインキューの消化をはさまずに 2 回押されると、書き出しが 2 本走りえた。
-                    guard let destination, !didStart else { return }
-                    didStart = true
-                    Task { await run(destination) }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(didStart)
+            SheetButtons(confirm: "Export", isDisabled: didStart) {
+                onFinish(false)
+            } onConfirm: {
+                // 始めた印はボタンの動作の中で同期に立てる(2026-10-04 の監査 TW-15)。以前は Task の中の`run`で立てていたので、
+                // メインキューの消化をはさまずに 2 回押されると、書き出しが 2 本走りえた。
+                guard let destination, !didStart else { return }
+                didStart = true
+                Task { await run(destination) }
             }
         }
         .padding(20)

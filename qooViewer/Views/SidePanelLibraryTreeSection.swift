@@ -41,7 +41,6 @@ struct SidePanelLibraryTreeSection: View {
     /// 確かめを待つ間に別の本が頼まれたかを見る(開く意図 `BookOpening.Intent`。2026-10-04 の監査 SP-10・レビューの R6-1)。
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
-    @Environment(\.revealInFileBrowser) private var revealInFileBrowser
 
     @Binding var expandedLibraryIDs: Set<UUID>
     @Binding var expandedCollectionIDs: Set<UUID>
@@ -126,13 +125,7 @@ struct SidePanelLibraryTreeSection: View {
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: Self.chevronWidth)
-            Image(systemName: icon)
-                .frame(width: 16)
-                .foregroundStyle(.secondary)
-            Text(title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
+            SidePanelRowTitle(icon: icon, title: title)
             Text("\(count)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -155,13 +148,7 @@ struct SidePanelLibraryTreeSection: View {
         return HStack(spacing: 6) {
             // 開閉の三角ぶんの幅を空けて、同じ深さの行と名前の開始位置を揃える。
             Color.clear.frame(width: Self.chevronWidth, height: 1)
-            Image(systemName: Self.iconName(forBookID: bookID))
-                .frame(width: 16)
-                .selectionEmphasisForeground(isCurrent, otherwise: .secondary)
-            Text(row.title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
+            SidePanelRowTitle(icon: Self.iconName(forBookID: bookID), title: row.title, isCurrent: isCurrent)
         }
         .panelOutlinedContent()
         // 実体が見つからない本は、ウェルカム画面のカバーと同じく淡く描く(開こうとすると鳴るだけ)。
@@ -185,20 +172,9 @@ struct SidePanelLibraryTreeSection: View {
                 }
             )
             Divider()
-            Button("Show in Finder") {
+            RevealMenuItems { reveal in
                 guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
-                withResolvedURL(item) { url in FinderReveal.reveal(url) }
-            }
-            // 環境設定「ファイルブラウザを有効にする」がOFFの間は出さない(RevealInFileBrowserAction.isFeatureEnabled)。
-            if revealInFileBrowser.isFeatureEnabled {
-                Button("Show in File Browser") {
-                    guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
-                    withResolvedURL(item) { url in
-                        // 確かめを待つ間に機能が OFF になっていたら何もしない(await の後は確かめ直す)。
-                        guard revealInFileBrowser.isFeatureEnabled else { return }
-                        revealInFileBrowser(url)
-                    }
-                }
+                withResolvedURL(item) { reveal($0, nil) }
             }
         }
     }

@@ -771,19 +771,14 @@ struct ExportCoverPickerContent: View {
 
             Divider()
 
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Choose") {
-                    if let loadedBook, let selectedPageKey,
-                       let page = loadedBook.pages.first(where: { $0.sortKey == selectedPageKey }) {
-                        controller.setCover(forBookID: bookID, book: loadedBook, page: page)
-                    }
-                    dismiss()
+            SheetButtons(confirm: "Choose", isDisabled: selectedPageKey == nil) {
+                dismiss()
+            } onConfirm: {
+                if let loadedBook, let selectedPageKey,
+                   let page = loadedBook.pages.first(where: { $0.sortKey == selectedPageKey }) {
+                    controller.setCover(forBookID: bookID, book: loadedBook, page: page)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selectedPageKey == nil)
+                dismiss()
             }
             .padding(8)
         }

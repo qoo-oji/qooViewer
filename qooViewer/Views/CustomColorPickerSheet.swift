@@ -230,20 +230,14 @@ struct CustomColorPickerSheet: View {
             }
             .disabled(workingColor == initialColor)
 
-            Spacer()
-
-            Button("Cancel", role: .cancel) {
+            // 確定のボタンは何をするかの動詞(2026-09-27、監査 docs/plans/macos-conventions-audit-2026-09-26.md の 14。以前は「OK」)。
+            SheetButtons(confirm: "Choose") {
                 onCancel()
                 dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-
-            // 確定のボタンは何をするかの動詞(2026-09-27、監査 docs/plans/macos-conventions-audit-2026-09-26.md の 14。以前は「OK」)。
-            Button("Choose") {
+            } onConfirm: {
                 onCommit(workingColor)
                 dismiss()
             }
-            .keyboardShortcut(.defaultAction)
         }
         .padding(16)
     }

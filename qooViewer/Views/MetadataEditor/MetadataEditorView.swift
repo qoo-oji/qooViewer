@@ -1164,28 +1164,16 @@ struct MetadataEditorSheetView: View {
     let applySeries: (String, Set<String>) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
     @State private var text = ""
     @State private var start = 1
     @State private var width = 2
 
     var body: some View {
-        let buttonWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [locale.text("Cancel"), locale.text("Apply")],
-            minWidth: 60, chrome: 0
-        )
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: title).font(.headline)
             content
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Button(role: .cancel) { dismiss() } label: { Text("Cancel").frame(width: buttonWidth) }
-                    .keyboardShortcut(.cancelAction)
-                // 確定のボタンは何をするかの動詞(2026-09-27、監査の 14。以前は「OK」)。
-                Button { apply(); dismiss() } label: { Text("Apply").frame(width: buttonWidth) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canApply)
-            }
+            // 確定のボタンは何をするかの動詞(2026-09-27、監査の 14。以前は「OK」)。
+            SheetButtons(confirm: "Apply", isDisabled: !canApply, onCancel: { dismiss() }, onConfirm: { apply(); dismiss() })
         }
         .padding(20)
         .frame(width: 420)

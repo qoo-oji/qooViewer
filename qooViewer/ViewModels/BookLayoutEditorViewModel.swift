@@ -450,7 +450,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// これはrows(pageOrderOverrideとして永続化される「真の」並び順)とは別のインデックス
     /// 空間のため、そのままrowsへ適用すると誤った位置に並べ替えてしまう
     /// (以前はこれを避けるため、除外ページが1件でもある間はドラッグ自体を丸ごと無効化して
-    /// いたが、上下ボタン(movePageUp/movePageDown)はpageKeyでrows自体を直接操作するため
+    /// いたが、上下ボタン(movePage(at:by:))はpageKeyでrows自体を直接操作するため
     /// 除外ページがあっても問題なく動作しており、ドラッグだけ使えないのは不自然だという
     /// ユーザー報告を受けて、この関数側でインデックス空間の変換を行うように修正した)。
     ///
@@ -499,29 +499,21 @@ final class BookLayoutEditorViewModel: ObservableObject {
         applyNewOrder(reordered, focusPageKey: focusPageKey)
     }
 
-    /// 上へ/下へ(選んだ行を 1 つ動かす)。**読めるページの並びで 1 つ**動かす(除外ページは、ドラッグと同じく直前の読めるページに
-    /// 付いたまま動く ―― `movePages`)。
-    ///
-    /// 以前は真の並び(`rows`。除外ページを含む)で隣と入れ替えていたので、隣が除外ページだと表示は何も変わらないのに並びと
-    /// 見開きの指定だけが書き換わり、除外ページを選んで押すと、読めるページの隣り合いは変わっていないのに見開き左右が外れた
-    /// (2026-10-04、監査 BE-8)。除外ページ(読書順の番号を持たない行)は動かさない(画面の上へ/下へも淡色 ―― BookmarkListView)。
-    func movePageUp(at index: Int) {
-        moveReadablePage(at: index, by: -1)
-    }
-
-    func movePageDown(at index: Int) {
-        moveReadablePage(at: index, by: 1)
-    }
-
     /// 上へ(`offset` が -1)/下へ(+1)で、このページを動かせるか: 読めるページで、読めるページの並びの端でないとき(2026-10-04 の
-    /// レビュー R2-5。以前は端の行でも押せて、黙って何もしなかった)。`moveReadablePage` と同じ判定。
+    /// レビュー R2-5。以前は端の行でも押せて、黙って何もしなかった)。`movePage` と同じ判定。
     func canMovePage(withKey pageKey: String, by offset: Int) -> Bool {
         let readable = rows.filter { $0.effectiveReadingIndex != nil }.map(\.pageKey)
         guard let position = readable.firstIndex(of: pageKey) else { return false }
         return readable.indices.contains(position + offset)
     }
 
-    private func moveReadablePage(at index: Int, by offset: Int) {
+    /// 上へ(`offset` が -1)/下へ(+1)。選んだ行を 1 つ動かす。**読めるページの並びで 1 つ**動かす(除外ページは、ドラッグと同じく直前の読めるページに
+    /// 付いたまま動く ―― `movePages`)。
+    ///
+    /// 以前は真の並び(`rows`。除外ページを含む)で隣と入れ替えていたので、隣が除外ページだと表示は何も変わらないのに並びと
+    /// 見開きの指定だけが書き換わり、除外ページを選んで押すと、読めるページの隣り合いは変わっていないのに見開き左右が外れた
+    /// (2026-10-04、監査 BE-8)。除外ページ(読書順の番号を持たない行)は動かさない(画面の上へ/下へも淡色 ―― BookmarkListView)。
+    func movePage(at index: Int, by offset: Int) {
         // 押せるか(淡色)と同じ判定で断る(除外ページ・端の行)。
         guard rows.indices.contains(index), canMovePage(withKey: rows[index].pageKey, by: offset) else { return }
         let readable = rows.filter { $0.effectiveReadingIndex != nil }.map(\.pageKey)

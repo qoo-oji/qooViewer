@@ -12,17 +12,9 @@ struct HistoryEntryLabel: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(
-                systemName: entry.isDirectory
-                    ? "folder"
-                    : sidePanelFileIconName(fileName: entry.displayURL.lastPathComponent)
-            )
-            .frame(width: 16)
-            .selectionEmphasisForeground(isCurrent, otherwise: .secondary)
-            Text(entry.displayName)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
+            SidePanelRowTitle(
+                icon: entry.isDirectory ? "folder" : sidePanelFileIconName(fileName: entry.displayURL.lastPathComponent),
+                title: entry.displayName, isCurrent: isCurrent)
             if showsFormatBadge { FormatBadgeView(bookID: entry.path) }
         }
     }

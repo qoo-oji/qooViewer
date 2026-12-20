@@ -133,20 +133,11 @@ struct BulkRenameBookmarksSheet: View {
     /// ボタンとして置く必要がある。並び(キャンセル→既定ボタン)とショートカットの割り当ては、
     /// このアプリの他のダイアログと揃えてある。
     private var bottomBar: some View {
-        HStack {
-            Spacer()
-
-            Button("Cancel") {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-
-            Button("Apply") {
-                applyRenaming(bookID: currentBookID, bookmarks: sortedBookmarks)
-                dismiss()
-            }
-            .keyboardShortcut(.defaultAction)
-            .disabled(sortedBookmarks.isEmpty && !assignFixedCover)
+        SheetButtons(confirm: "Apply", isDisabled: sortedBookmarks.isEmpty && !assignFixedCover) {
+            dismiss()
+        } onConfirm: {
+            applyRenaming(bookID: currentBookID, bookmarks: sortedBookmarks)
+            dismiss()
         }
         .padding()
     }

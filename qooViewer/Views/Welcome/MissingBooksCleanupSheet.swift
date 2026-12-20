@@ -60,13 +60,7 @@ struct MissingBooksCleanupSheet: View {
     }
 
     var body: some View {
-        // 幅はボタンではなくラベルに与える(CollectionNameSheetの同じコメント参照)。
-        let labelWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [locale.text("Cancel"), locale.text("Remove")],
-            minWidth: 60,
-            chrome: 0
-        )
-        return VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             // 題は問い 1 文、説明は 1 文だけ(ダイアログの作法 ―― docs/09。設定の場所や仕組みの説明は書かない)。
             // 削除の候補のコレクション(同期フォルダが見つからない)が並ぶときは、そのことを題で言う(「外す」で消えるのが本だけ
             // ではないので)。
@@ -96,23 +90,15 @@ struct MissingBooksCleanupSheet: View {
                 }
             }
 
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Button(role: .cancel) {
-                    onCancel()
-                    dismiss()
-                } label: {
-                    Text("Cancel").frame(width: labelWidth)
-                }
-                .keyboardShortcut(.cancelAction)
-                // 削除なので、Returnの既定ボタンにはしない(うっかり確定させない。⌘Z で戻せるが、決めるのは押した人)。
-                Button(role: .destructive) {
-                    onRemove(checkedBooks, checkedCollections)
-                    dismiss()
-                } label: {
-                    Text("Remove").frame(width: labelWidth)
-                }
-                .disabled(checkedBooks.isEmpty && checkedCollections.isEmpty)
+            // 削除なので、Returnの既定ボタンにはしない(うっかり確定させない。⌘Z で戻せるが、決めるのは押した人)。
+            SheetButtons(
+                confirm: "Remove", isDestructive: true, isDisabled: checkedBooks.isEmpty && checkedCollections.isEmpty
+            ) {
+                onCancel()
+                dismiss()
+            } onConfirm: {
+                onRemove(checkedBooks, checkedCollections)
+                dismiss()
             }
         }
         .padding(20)

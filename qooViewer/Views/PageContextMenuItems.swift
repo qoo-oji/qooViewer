@@ -38,9 +38,6 @@ struct PageContextMenuItems: View {
     /// だけを対象にする(見開きの相方ページには触れない)。
     var onToggleBookmark: (() -> Void)?
 
-    /// 「ファイルブラウザで開く」(改善要望7 段階 8)。示す相手は「Finder で開く」と同じ(書庫の中の画像なら書庫)。
-    @Environment(\.revealInFileBrowser) private var revealInFileBrowser
-
     var body: some View {
         // ページそのものへの操作なので、ファイル側の操作(Finder・書き出し)より前に置き、
         // 区切り線で分ける。
@@ -51,16 +48,8 @@ struct PageContextMenuItems: View {
             .disabled(!allowsBookmarking)
             Divider()
         }
-        Button("Show in Finder") {
-            FinderReveal.reveal(PageFileAccess.revealTargetURL(for: page, bookSourceURL: bookSourceURL))
-        }
-        .disabled(!allowsRevealing)
-        // 環境設定「ファイルブラウザを有効にする」がOFFの間は出さない(RevealInFileBrowserAction.isFeatureEnabled)。
-        if revealInFileBrowser.isFeatureEnabled {
-            Button("Show in File Browser") {
-                revealInFileBrowser(PageFileAccess.revealTargetURL(for: page, bookSourceURL: bookSourceURL))
-            }
-            .disabled(!allowsRevealing)
+        RevealMenuItems(isEnabled: allowsRevealing) { reveal in
+            reveal(PageFileAccess.revealTargetURL(for: page, bookSourceURL: bookSourceURL), nil)
         }
         // 書庫やPDFの中の画像は、Finderで示せるのが入れ物のファイルだけなので、
         // 代わりに1枚を取り出す導線を置く(逆に、フォルダの本の画像はFinderで実物を
@@ -69,6 +58,26 @@ struct PageContextMenuItems: View {
             Button("Export Image…") {
                 onExport()
             }
+        }
+    }
+}
+
+/// 「Finderで表示」と「ファイルブラウザで表示」(改善要望7 段階 8)の項目の組。示す相手はどちらも同じ。
+///
+/// 環境設定「ファイルブラウザを有効にする」が OFF の間は後者を出さない。場所を確かめる間に OFF になったときは、示す側
+/// (`AppState.showInFileBrowser`)が何もしない。
+struct RevealMenuItems: View {
+    var isEnabled = true
+    /// 示す相手を求めて `reveal` を呼ぶ。フォルダかどうかが分かっていれば添える(FinderReveal.reveal(_:isDirectory:) のコメント)。
+    let locate: (_ reveal: @escaping @MainActor (URL, _ isDirectory: Bool?) -> Void) -> Void
+    @Environment(\.revealInFileBrowser) private var revealInFileBrowser
+
+    var body: some View {
+        Button("Show in Finder") { locate { FinderReveal.reveal($0, isDirectory: $1) } }
+            .disabled(!isEnabled)
+        if revealInFileBrowser.isFeatureEnabled {
+            Button("Show in File Browser") { locate { [revealInFileBrowser] in revealInFileBrowser($0, isDirectory: $1) } }
+                .disabled(!isEnabled)
         }
     }
 }

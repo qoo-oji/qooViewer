@@ -19,7 +19,6 @@ struct SmartShelfEditorSheet: View {
     let onSave: (SmartShelf) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
     @State private var name = ""
     @State private var match: SmartShelfConditions.Match = .all
     @State private var rules: [SmartShelfRule] = []
@@ -29,10 +28,6 @@ struct SmartShelfEditorSheet: View {
     }
 
     var body: some View {
-        let buttonWidth = MetadataButtonWidthEstimator.equalWidth(
-            for: [locale.text("Cancel"), locale.text("Save")],
-            minWidth: 60, chrome: 0
-        )
         VStack(alignment: .leading, spacing: 14) {
             Text(target.isNew ? "New Smart Collection" : "Edit Smart Collection")
                 .font(.headline)
@@ -64,23 +59,14 @@ struct SmartShelfEditorSheet: View {
             Button("Add Condition", systemImage: "plus") {
                 rules.append(SmartShelfRule(field: .genre))
             }
-            HStack(spacing: 12) {
-                Spacer(minLength: 0)
-                Button(role: .cancel) { dismiss() } label: {
-                    Text("Cancel").frame(width: buttonWidth)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button {
-                    var shelf = target.shelf
-                    shelf.name = name.trimmingCharacters(in: .whitespaces)
-                    shelf.conditions = SmartShelfConditions(match: match, rules: rules.filter(\.isUsable))
-                    onSave(shelf)
-                    dismiss()
-                } label: {
-                    Text("Save").frame(width: buttonWidth)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canSave)
+            SheetButtons(confirm: "Save", isDisabled: !canSave) {
+                dismiss()
+            } onConfirm: {
+                var shelf = target.shelf
+                shelf.name = name.trimmingCharacters(in: .whitespaces)
+                shelf.conditions = SmartShelfConditions(match: match, rules: rules.filter(\.isUsable))
+                onSave(shelf)
+                dismiss()
             }
         }
         .padding(20)

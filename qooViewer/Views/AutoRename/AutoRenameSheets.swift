@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// 組のボタン(キャンセル / 実行)の幅をそろえる(ユーザー指摘の繰り返し。MetadataButtonWidthEstimator.equalWidth)。
-private func pairedButtonWidth(_ labels: [String]) -> CGFloat {
-    MetadataButtonWidthEstimator.equalWidth(for: labels, minWidth: 80, chrome: 0)
-}
-
 /// 今ある項目に掛ける前の確認(docs/plans/auto-rename-study.md §8 の 2)。変わる名前と、変えずに見送る項目を並べる。
 struct AutoRenameConfirmationSheet: View {
     @EnvironmentObject private var service: AutoRenameService
@@ -88,17 +83,9 @@ struct AutoRenameConfirmationSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
-                Spacer()
-                let width = pairedButtonWidth([
-                    locale.text("Not Now"), locale.text("Rename"),
-                ])
-                Button {
+                SheetButtons(cancel: "Not Now", confirm: "Rename", isDisabled: items == nil, minWidth: 80) {
                     dismiss()
-                } label: {
-                    Text("Not Now").frame(minWidth: width)
-                }
-                .keyboardShortcut(.cancelAction)
-                Button {
+                } onConfirm: {
                     guard let preview else { return }
                     // 見せた一覧と同じ規則のときだけ確認する(AutoRenameService.confirm(_:))。違えば作り直して見せ直す。
                     if service.confirm(preview) {
@@ -108,11 +95,7 @@ struct AutoRenameConfirmationSheet: View {
                         didRebuildPreview = true
                         previewRevision += 1
                     }
-                } label: {
-                    Text("Rename").frame(minWidth: width)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(items == nil)
             }
         }
         .padding(20)
@@ -181,30 +164,19 @@ struct AutoRenameMoveSuggestionsSheet: View {
                 .disabled(ids.isEmpty)
             }
             .frame(minHeight: 220)
-            HStack {
-                Spacer()
-                let width = pairedButtonWidth([
-                    locale.text("Cancel"), locale.text("Update"),
-                ])
-                Button {
+            // 押して何かが起きるときだけ押せる(TW-17。以前は `chosen` が空かだけを見ていて、残ったチェックが「更新できる」で
+            // なくなった行だけだと、押せるのに何もしなかった)。
+            SheetButtons(
+                confirm: "Update",
+                isDisabled: !service.moveSuggestions.contains { chosen.contains($0.id) && $0.status == .updatable }, minWidth: 80
+            ) {
+                dismiss()
+            } onConfirm: {
+                let selected = service.moveSuggestions.filter { chosen.contains($0.id) && $0.status == .updatable }
+                Task {
+                    await service.applyMoveSuggestions(selected)
                     dismiss()
-                } label: {
-                    Text("Cancel").frame(minWidth: width)
                 }
-                .keyboardShortcut(.cancelAction)
-                Button {
-                    let selected = service.moveSuggestions.filter { chosen.contains($0.id) && $0.status == .updatable }
-                    Task {
-                        await service.applyMoveSuggestions(selected)
-                        dismiss()
-                    }
-                } label: {
-                    Text("Update").frame(minWidth: width)
-                }
-                .keyboardShortcut(.defaultAction)
-                // 押して何かが起きるときだけ押せる(TW-17。以前は `chosen` が空かだけを見ていて、残ったチェックが「更新できる」で
-                // なくなった行だけだと、押せるのに何もしなかった)。
-                .disabled(!service.moveSuggestions.contains { chosen.contains($0.id) && $0.status == .updatable })
             }
         }
         .padding(20)

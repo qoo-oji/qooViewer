@@ -143,7 +143,7 @@ struct BookLayoutEditorTests {
         let editor = makeEditor(harness, book)
 
         // 3ページ目と4ページ目を入れ替える。
-        editor.movePageDown(at: 2)
+        editor.movePage(at: 2, by: 1)
 
         #expect(editor.rows.map(\.pageKey) == [keys[0], keys[1], keys[3], keys[2]])
         // p1(見開き左)の次は p2 のまま → 残る。
@@ -168,7 +168,7 @@ struct BookLayoutEditorTests {
         )
         let editor = makeEditor(harness, book)
 
-        editor.movePageDown(at: 2)
+        editor.movePage(at: 2, by: 1)
 
         // ユーザー報告: 画像は入れ替わったのにブックマークが元のページ順に居座っていた。
         #expect(harness.bookmarks(for: book).first?.pageIndex == 3)
@@ -183,7 +183,7 @@ struct BookLayoutEditorTests {
         let keys = book.pages.map(\.sortKey)
         let editor = makeEditor(harness, book)
 
-        editor.movePageDown(at: 0)
+        editor.movePage(at: 0, by: 1)
         #expect(editor.rows.map(\.pageKey) == [keys[1], keys[0], keys[2], keys[3]])
         #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id)?.pageOrderOverride != nil)
 
@@ -300,7 +300,7 @@ struct BookLayoutEditorTests {
         #expect(editor.rows.map(\.pageKey) == keys)
 
         // ここで下へ 1 つ動かしても、消したはずの逆順は復活しない。
-        editor.movePageDown(at: 0)
+        editor.movePage(at: 0, by: 1)
         #expect(layouts.bookLayoutSettings(forBookID: book.id)?.pageOrderOverride == [keys[1], keys[0], keys[2], keys[3]])
     }
 
@@ -318,14 +318,14 @@ struct BookLayoutEditorTests {
         let editor = makeEditor(harness, book)
 
         // 除外ページ X を上へ: 何もしない(以前は真の並びで A と入れ替え、読む順は同じなのに A の見開き左を外した)。
-        editor.movePageUp(at: 1)
+        editor.movePage(at: 1, by: -1)
         #expect(editor.rows.map(\.pageKey) == keys)
         #expect(layouts.pageOverride(forBookID: book.id, pageKey: keys[0])?.state == .spreadLeft)
         #expect(editor.reorderWarningMessage == nil)
 
         // B を上へ: 読めるページの並びで A の前へ。X は A に付いたまま。A の読む次は B → C に変わったので見開き左は外れる
         // (以前は除外ページを含む並びで比べ、A の次は X のままに見えて外さなかった)。
-        editor.movePageUp(at: 2)
+        editor.movePage(at: 2, by: -1)
         #expect(editor.rows.map(\.pageKey) == [keys[2], keys[0], keys[1], keys[3]])
         #expect(layouts.pageOverride(forBookID: book.id, pageKey: keys[0])?.state == nil)
     }
@@ -350,8 +350,8 @@ struct BookLayoutEditorTests {
         #expect(!editor.canMovePage(withKey: "no-such-page", by: 1))
 
         // 押せないと言った操作は、押しても並びを変えない。
-        editor.movePageDown(at: 2)
-        editor.movePageUp(at: 0)
+        editor.movePage(at: 2, by: 1)
+        editor.movePage(at: 0, by: -1)
         #expect(editor.rows.map(\.pageKey) == keys)
         #expect(layouts.bookLayoutSettings(forBookID: book.id)?.pageOrderOverride == nil)
     }

@@ -524,20 +524,8 @@ struct CollectionDetailView: View {
             // ブックマークで、`isDirectory`を控えてはいない(履歴と違う点)。解決したURLを
             // そのまま渡せば`FinderReveal`の既定の経路が種別を判定できる
             // (FinderReveal.reveal(_:isDirectory:)のコメント参照)。
-            Button("Show in Finder") {
-                withExistingURL(of: item) { FinderReveal.reveal($0) }
-            }
-            .disabled(!isSingle)
-            // 環境設定「ファイルブラウザを有効にする」がOFFの間は出さない(RevealInFileBrowserAction.isFeatureEnabled)。
-            if revealInFileBrowser.isFeatureEnabled {
-                Button("Show in File Browser") {
-                    withExistingURL(of: item) { url in
-                        // 待つ間に「ファイルブラウザを有効にする」が OFF になっていたら何もしない(CLAUDE.md: await の後で確かめ直す)。
-                        guard preferences.fileBrowserFeatureEnabled else { return }
-                        revealInFileBrowser(url)
-                    }
-                }
-                .disabled(!isSingle)
+            RevealMenuItems(isEnabled: isSingle) { reveal in
+                withExistingURL(of: item) { reveal($0, nil) }
             }
 
             // 「メタデータの編集」は**編集モードを条件にしない**(ユーザー指摘 2026-09-09)。

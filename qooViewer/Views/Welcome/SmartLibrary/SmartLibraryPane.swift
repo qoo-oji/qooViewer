@@ -206,7 +206,7 @@ struct SmartLibrarySidebar: View {
                 .contentShape(Rectangle())
                 // 右クリックで Finder / ファイルブラウザでフォルダを見に行く(2026-09-23、利用者の指示。外すのは右の −)。
                 .contextMenu {
-                    Button("Show in Finder") { showFolderInFinder(folder.url) }
+                    Button("Show in Finder") { FinderReveal.reveal(folder.url) }
                     if revealInFileBrowser.isFeatureEnabled {
                         Button("Show in File Browser") { revealInFileBrowser(folder.url, isDirectory: true) }
                     }
@@ -241,18 +241,6 @@ struct SmartLibrarySidebar: View {
             refusesDrop: { [weak appState] in appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false },
             receiveURLs: { urls, _ in addDroppedFolders(urls) }
         )
-    }
-
-    /// 対象フォルダを Finder で開く。在るかの確かめは FileSystem の上で(ネットワークのボリュームで main を止めない)。
-    private func showFolderInFinder(_ url: URL) {
-        let path = url.path
-        Task { @MainActor in
-            if await FileSystem.run({ access in access.exists(URL(filePath: path), followingLinks: true) }) {
-                FinderReveal.reveal(url)
-            } else {
-                UserFeedback.beep()
-            }
-        }
     }
 
     /// 対象フォルダの欄へ落とされたフォルダを足す(2026-09-23、利用者の指示。ファイルブラウザの右クリックの「スマートライブラリの
