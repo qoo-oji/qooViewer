@@ -8,7 +8,7 @@ paths:
 <!-- CLAUDE.md の 133〜152 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
 
 **StackNest books** (`.stacknestbook` reference files, PR #1 + the 2026-10-18 review; docs/10「StackNest の本と通信」): pages come from
-StackNest's book API on 127.0.0.1 through **StackNestViewerKit** (`exactVersion` 0.2.0 — a one-author package running inside the app;
+StackNest's book API on 127.0.0.1 through **StackNestViewerKit** (`exactVersion` 0.3.0 — a one-author package running inside the app;
 move it only after reading the new version). **The app process never opens a socket**: the kit's sessions get `StackNestConnectorURLProtocol`
 (`StackNestSessions.productionConfiguration`), which hands each request to the embedded XPC service `StackNestConnector.xpc` — the only
 part with `network.client` (sandbox + client only, ATS `NSAllowsLocalNetworking` only) — and both sides accept only the fixed request
