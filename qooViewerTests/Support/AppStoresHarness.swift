@@ -60,14 +60,12 @@ final class AppStoresHarness {
         stores = AppStores(dependencies: dependencies)
     }
 
-    /// 知らせを箱へ入れ、まとめる間隔(`FileSystemChangeCenter.coalescingInterval`)の後に受け手へ届くのを待つ。
+    /// 知らせを箱へ入れ、その場で配る。戻った時点で、受け手(AppStores.handleFileSystemChange)は走り終えている。
+    /// まとめる間隔(`FileSystemChangeCenter.coalescingInterval`)を待つ形だと、全体のテストでメインが混んだときに届く前に待ちの期限が
+    /// 切れ、付け替え前の値を確かめて落ちた(2026-12-20)。
     func report(_ change: FileSystemChange) async {
-        let delivered = OneShotSignal()
-        let subscription = changeCenter.changes.sink { _ in delivered.fire() }
         changeCenter.report(change)
-        _ = await delivered.wait()
-        subscription.cancel()
-        // 受け手(AppStores.handleFileSystemChange)は同じ知らせの購読者で、こちらより先に繋いである。届いた時点で走り終えている。
+        changeCenter.flush()
     }
 
     /// 購読と裏の仕事を畳む。借りた suite は**ここでは返さない**(ストアはまだ suite を持っていて、畳んだ後に残った書き込み ――

@@ -28,6 +28,10 @@ final class Setting<Value>: AnySetting {
         super.init(keys: keys, pane: pane)
     }
 
+    /// 中身は要らない。書かないと Xcode 26 の Swift(6.2・6.3)が Release の最適化中に落ちる ―― 既定のアクタがメインの総称クラスの deinit で
+    /// 起きるコンパイラの不具合(swiftlang/swift #87462・#88173。Xcode 27 で直っている)。`nonisolated` な総称クラスには要らない。
+    @_optimize(none) deinit {}
+
     var wrappedValue: Value {
         get { value }
         set {
@@ -120,6 +124,9 @@ class AnySetting {
         self.keys = keys
         self.pane = pane
     }
+
+    /// `Setting` の `deinit` と揃える(書かないとこちらだけメインアクタに縛られ、上書きできない)。
+    deinit {}
 
     /// 型ごとの、`Mirror` の並びの中の設定の位置(ウインドウごとに作り直す型で、設定でないプロパティまで毎回取り出さないため)。
     private static var positions: [ObjectIdentifier: [Int]] = [:]
