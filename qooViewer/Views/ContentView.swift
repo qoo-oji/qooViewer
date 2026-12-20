@@ -805,8 +805,8 @@ struct ContentView: View {
             // 起動時のウインドウ・⌘N・「新規ウインドウで開く」が別々の WindowGroup でも、「すべてのウインドウを結合」とタブのドラッグで
             // まとめられるように。
             window?.tabbingIdentifier = BookWindowGroup.tabbingIdentifier(isPrivate: isPrivateWindow)
-            // 「新規ウインドウ/タブ」で開いたウインドウなら、開く側が控えた位置・大きさを当て直す(最初の位置・大きさは
-            // `.defaultWindowPlacement` で渡してある。BookWindowOpener.expectNewWindow。以前は既定の大きさで一瞬出てから飛んでいた)。
+            // 「新規ウインドウ/タブ」で開いたウインドウなら、開く側が控えた位置・大きさを当て直す(画面に出たその場でも
+            // 当てている。BookWindowOpener.expectNewWindow。以前は既定の大きさで一瞬出てから飛んでいた)。
             if let window {
                 BookWindowOpener.applyPendingPlacement(to: window)
                 // 赤い閉じるボタン・Cmd+W の閉じ方を、本を開く前から揃える(BookClosingWindowDelegate.install のコメント。

@@ -567,7 +567,8 @@ extension SecretFolderTests {
         smartFolders.addFolder(shelf.url)
         let catalog = SmartLibraryCatalog(
             metadataStore: harness.library.metadata, store: smartFolders, rulesStore: harness.library.metadataRules,
-            records: harness.library.records, catalogDocument: .testFile(caches.file("catalog.json")), secretFolderChanges: store.changes
+            records: harness.library.records, catalogDocument: .testFile(caches.file("catalog.json")), secretFolderChanges: store.changes,
+            volumeChanges: Empty().eraseToAnyPublisher()
         )
         catalog.activate()
         defer { catalog.deactivate() }
@@ -589,23 +590,7 @@ extension SecretFolderTests {
         let secret = matcher(shelf.url)
         Recording.$secretFoldersForTesting.withValue(secret) { store.add(paths: [shelf.url.path]) }
         #expect(await eventuallyHere { appStateChanges > 0 && editorChanges > 0 })
-        // ボリュームの着脱の知らせはプロセスで 1 つなので、並んで走るテストが出すと、この一覧を受け継がない集め直しに置き換わる
-        // (2026-12-20、全体のテストで 1 度落ちた)。本が残って落ち着いたら、外して足し直して頼み直す。
-        var finished = 0
-        let loading = catalog.$isLoading.dropFirst().filter { !$0 }.sink { _ in finished += 1 }
-        for attempt in 0..<5 {
-            let before = finished
-            if attempt > 0 {
-                Recording.$secretFoldersForTesting.withValue(secret) {
-                    store.remove(shelf.url.path)
-                    store.add(paths: [shelf.url.path])
-                }
-            }
-            #expect(await eventuallyHere { finished > before })
-            if catalog.books.isEmpty { break }
-        }
-        #expect(catalog.books.isEmpty)
-        loading.cancel()
+        #expect(await eventuallyHere { catalog.books.isEmpty })
         Recording.$secretFoldersForTesting.withValue(secret) {
             #expect(!editor.canEdit)
             #expect(appState.recording(forBookID: book.path) == .discarded)

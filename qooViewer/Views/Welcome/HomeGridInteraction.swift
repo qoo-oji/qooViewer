@@ -72,6 +72,11 @@ nonisolated enum HomeGridInteraction {
         }
     }
 
+    /// ⌫・⌦。**⌫ は U+007F で届く**(2026-12-20 実測)。`KeyEquivalent.delete` は U+0008 なので一致せず、それまで ⌫ は効いていなかった。
+    static func isDelete(_ key: KeyEquivalent) -> Bool {
+        key == KeyEquivalent("\u{7F}") || key == .deleteForward
+    }
+
     /// キーの意味。⌥・⌃ の付いたキー、⌘ の付いたほかのキーは受けない(メニューへ渡す)。
     static func keyCommand(key: KeyEquivalent, characters: String, modifiers: EventModifiers) -> KeyCommand? {
         guard modifiers.isDisjoint(with: [.option, .control]) else { return nil }

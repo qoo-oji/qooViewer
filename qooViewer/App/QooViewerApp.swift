@@ -539,11 +539,6 @@ struct QooViewerApp: App {
         WindowGroup(id: id, for: WindowContentRequest.self) { requestBinding in
             contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: isPrivate, windowValue: requestBinding)
         }
-        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
-        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
-        .defaultWindowPlacement { _, _ in
-            BookWindowOpener.pendingWindowPlacement()
-        }
         .windowResizability(.automatic)
         .defaultSize(width: 900, height: 640)
         // SwiftUIに外部イベント(Finder/Dockからの「開く」、URL)を契機としたウインドウの自動生成を
@@ -704,11 +699,6 @@ struct QooViewerApp: App {
             contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: false, windowValue: requestBinding)
         }
         .windowResizability(.contentSize)
-        // 「新規ウインドウ/タブ」の行き先を、ウインドウを作る時点で渡す(BookWindowOpener.pendingWindowPlacement。以前は既定の
-        // 大きさで一瞬出てから飛んでいた)。控えが無ければ WindowGroup の既定のまま。
-        .defaultWindowPlacement { _, _ in
-            BookWindowOpener.pendingWindowPlacement()
-        }
         // バグ修正(ユーザー報告): "main" WindowGroupと同じ理由で、こちらの状態復元も
         // 無効化する。当初は"main"だけに適用していたが、AppDelegate.application(_:open:)が
         // 再利用できるmainウインドウが無いときに、この"book" WindowGroupを主ウインドウの
@@ -1131,7 +1121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // SwiftUI が開く "main" のウインドウの既定の位置・大きさ(`.defaultSize`/`.defaultPosition`)は起動時に 1 度だけ読んだ値なので、
         // この起動の間にウインドウを動かしていると、その古い位置に出てから ContentView の復元で今の保存値へ飛んでいた
         // (2026-09-27、表示の切り替えの監査の 16)。新しいウインドウと同じく、画面に出たその場で今の保存値を当てる
-        // (BookWindowOpener.expectNewWindow。"main" に`.defaultWindowPlacement`は無いが、キーウインドウの知らせの場で当てる)。
+        // (BookWindowOpener.expectNewWindow。キーウインドウの知らせの場で当てる)。
         BookWindowOpener.expectNewWindow(frame: BookWindowOpener.savedMainWindowFrame, hidesUntilTabbed: false)
         return true
     }

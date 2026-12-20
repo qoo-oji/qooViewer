@@ -211,7 +211,7 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
             state.requestCollectionSidebarFocus()
             return .handled
         }
-        if press.key == .delete || press.key == .deleteForward, plain {
+        if HomeGridInteraction.isDelete(press.key), plain {
             delete()
             return .handled
         }

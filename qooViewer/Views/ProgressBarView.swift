@@ -207,6 +207,7 @@ struct ProgressBarView: View {
     /// 独立したプロパティに切り出している。
     private var progressBar: some View {
         GeometryReader { geo in
+            let trackPointer = pointerTracker(width: geo.size.width)
             ZStack(alignment: isRightToLeft ? .trailing : .leading) {
                 // バーは外観に関わらず白で描いている。明るい面(重ね色を白にした場合など)の
                 // 上では白地に白で消えてしまうため、輪郭を掛ける。**色は黒を明示する** ――
@@ -228,51 +229,20 @@ struct ProgressBarView: View {
                 Color.white.opacity(0.001)
                     .contentShape(Rectangle())
                     .frame(height: hitAreaHeight)
-                    .onContinuousHover(coordinateSpace: .local) { phase in
+                    .onContinuousHover(coordinateSpace: .local) { [hoverIndex = $hoverIndex, hoverXPosition = $hoverXPosition] phase in
                         switch phase {
                         case .active(let location):
-                            let index = pageIndex(atX: location.x, width: geo.size.width)
-                            let slot = highlightSlot(atX: location.x, width: geo.size.width)
-                            // 実際に表示へ影響する(=ページ番号またはスロット位置が変わる)
-                            // ときだけ@Stateを書き換える。マウスが1px動くたびに無条件で状態を
-                            // 更新すると、見た目に影響がなくても毎回このView全体
-                            // (GeometryReaderを含む)の再描画を引き起こしてしまい、これが
-                            // 積み重なるとメインスレッドを圧迫してハングしたように見えることが
-                            // 分かっている(過去の不具合の原因)。同じ理由で、カーソルの
-                            // x座標そのものは@Stateに保持しない。
-                            if hoverIndex != index || hoverSlot != slot {
-                                hoverIndex = index
-                                hoverSlot = slot
-                            }
-                            // サムネイルプレビューがOFFのときだけ、カーソルのx座標をそのまま
-                            // 保持してバッジをカーソルに追従させる。この表示にはサムネイルの
-                            // デコードもフィルムストリップの再描画コストも伴わないため、上記の
-                            // 「1pxごとには更新しない」制約を適用する必要がない
-                            // (詳細はhoverXPositionのコメント参照)。
-                            if !appearance.showProgressBarThumbnailPreview {
-                                hoverXPosition = location.x
-                            }
+                            trackPointer(location.x, false)
                         case .ended:
-                            if hoverIndex != nil {
-                                hoverIndex = nil
+                            if hoverIndex.wrappedValue != nil {
+                                hoverIndex.wrappedValue = nil
                             }
-                            hoverXPosition = nil
+                            hoverXPosition.wrappedValue = nil
                         }
                     }
                     .gesture(
                         SpatialTapGesture(coordinateSpace: .local)
-                            .onEnded { value in
-                                let index = pageIndex(atX: value.location.x, width: geo.size.width)
-                                let slot = highlightSlot(atX: value.location.x, width: geo.size.width)
-                                viewModel.jump(toPageIndex: index)
-                                if hoverIndex != index || hoverSlot != slot {
-                                    hoverIndex = index
-                                    hoverSlot = slot
-                                }
-                                if !appearance.showProgressBarThumbnailPreview {
-                                    hoverXPosition = value.location.x
-                                }
-                            }
+                            .onEnded { trackPointer($0.location.x, true) }
                     )
 
                 if let hoverIndex {
@@ -292,6 +262,39 @@ struct ProgressBarView: View {
             }
         }
         .frame(height: hitAreaHeight)
+    }
+
+    /// カーソルのx座標をホバーの表示へ映す閉包。2 つ目の引数が true(クリック)なら、その下のページへ移る。
+    ///
+    /// **ホバーとタップの閉包に self を捕まえさせない**(viewModel は弱く掴む)。SwiftUI のフォーカスの代理
+    /// (`FocusBridge.keyViewProxyCache`)が、取り除いた ViewerView の応答者をこの閉包ごと持ち続けるので、self を捕まえていた
+    /// 2026-12-20 までは、本を閉じた後も `ViewerViewModel` と `PageLoader` が窓ごとに 1 つ残っていた。
+    private func pointerTracker(width: CGFloat) -> (CGFloat, Bool) -> Void {
+        { [weak viewModel, hoverIndex = $hoverIndex, hoverSlot = $hoverSlot, hoverXPosition = $hoverXPosition,
+           visibleCount = filmstripVisibleCount, showsThumbnails = appearance.showProgressBarThumbnailPreview] x, jumps in
+            guard let viewModel else { return }
+            let index = FilmstripLayout.pageIndex(
+                atX: x, width: width, pageCount: viewModel.pageCount, isRightToLeft: viewModel.readingDirection == .rightToLeft
+            )
+            if jumps { viewModel.jump(toPageIndex: index) }
+            // カーソルの画面上のx座標に応じて、ホバー中のページをフィルムストリップの何番目に表示するか
+            // (読む方向に関わらず、画面上の実際の左右位置とスロット番号がそのまま対応する)。
+            let slot = FilmstripLayout.highlightSlot(atX: x, width: width, visibleCount: visibleCount)
+            // 実際に表示へ影響する(=ページ番号またはスロット位置が変わる)ときだけ@Stateを書き換える。マウスが1px動く
+            // たびに無条件で状態を更新すると、見た目に影響がなくても毎回このView全体(GeometryReaderを含む)の再描画を
+            // 引き起こしてしまい、これが積み重なるとメインスレッドを圧迫してハングしたように見えることが分かっている
+            // (過去の不具合の原因)。同じ理由で、カーソルのx座標そのものは@Stateに保持しない。
+            if hoverIndex.wrappedValue != index || hoverSlot.wrappedValue != slot {
+                hoverIndex.wrappedValue = index
+                hoverSlot.wrappedValue = slot
+            }
+            // サムネイルプレビューがOFFのときだけ、カーソルのx座標をそのまま保持してバッジをカーソルに追従させる。
+            // この表示にはサムネイルのデコードもフィルムストリップの再描画コストも伴わないため、上記の「1pxごとには
+            // 更新しない」制約を適用する必要がない(詳細はhoverXPositionのコメント参照)。
+            if !showsThumbnails {
+                hoverXPosition.wrappedValue = x
+            }
+        }
     }
 
     /// フィルムストリップの1セル分の幅。ウインドウの横幅いっぱいに filmstripVisibleCount 枚が
@@ -662,19 +665,5 @@ struct ProgressBarView: View {
         guard viewModel.pageCount > 0 else { return 0 }
         let fraction = CGFloat(viewModel.currentIndex + 1) / CGFloat(viewModel.pageCount)
         return totalWidth * min(max(fraction, 0), 1)
-    }
-
-    private func pageIndex(atX x: CGFloat, width: CGFloat) -> Int {
-        FilmstripLayout.pageIndex(
-            atX: x, width: width, pageCount: viewModel.pageCount, isRightToLeft: isRightToLeft
-        )
-    }
-
-    /// カーソルの画面上のx座標(左端0〜右端1に正規化)に応じて、ホバー中のページを
-    /// フィルムストリップのスロットのうち何番目(0が左端、filmstripVisibleCount-1が右端)に
-    /// 表示するかを決める。読む方向(RTL/LTR)に関わらず、画面上の実際の左右位置と
-    /// スロット番号がそのまま対応するよう、rawFraction(反転前)をそのまま使う。
-    private func highlightSlot(atX x: CGFloat, width: CGFloat) -> Int {
-        FilmstripLayout.highlightSlot(atX: x, width: width, visibleCount: filmstripVisibleCount)
     }
 }

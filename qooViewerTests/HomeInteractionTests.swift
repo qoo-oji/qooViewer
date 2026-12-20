@@ -53,6 +53,13 @@ struct HomeInteractionTests {
         #expect(I.keyCommand(key: .return, characters: "\r", modifiers: .command) == nil)
     }
 
+    @Test("⌫(U+007F で届く)と ⌦ を削除のキーと読み、頭文字とは読まない", arguments: ["\u{7F}", "\u{F728}"] as [Character])
+    func deleteKeys(character: Character) {
+        let key = KeyEquivalent(character)
+        #expect(HomeGridInteraction.isDelete(key))
+        #expect(HomeGridInteraction.keyCommand(key: key, characters: String(character), modifiers: []) == nil)
+    }
+
     // MARK: - 頭文字
 
     @Test("頭文字: 1 文字は今の位置の次から一巡、2 文字以上は先頭から。間が空いたら打ち直し。大小・全角半角は区別しない")

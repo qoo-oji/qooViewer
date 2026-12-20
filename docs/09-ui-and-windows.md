@@ -70,6 +70,9 @@ ViewerView(本1冊)
   (`ViewerActionRelay`。中身は onAppear で入れ、onDisappear とウインドウを閉じるときに空にする)。
   `NSViewRepresentable` に閉包を渡すなら `dismantleNSView` で切る、`NSTrackingArea(owner: self)` は
   ウインドウから外れたら外す、Binding の閉包は `AppState` を weak で捕まえる、も同じ理由。
+  **ジェスチャーとホバーの閉包も同じ**(2026-12-20): SwiftUI のフォーカスの代理(`FocusBridge.keyViewProxyCache`)が、取り除いた
+  ViewerView の応答者を閉包ごと持ち続け、プログレスバーのタップの閉包から `ViewerViewModel` と `PageLoader` が窓ごとに 1 つ残っていた
+  (`ProgressBarView.pointerTracker` で、値と弱い参照だけを捕まえる形にした)。
   2026-09-27 の監査で、まだ直接捕まえていた所を直した: 右クリックメニューのルーペ・フルスクリーンの Toggle、ページ一覧の右クリックへ
   渡す `onExportPage` / `onToggleBookmark`、レイアウトの確認・再開の問い合わせ・画像の書き出しの失敗のアラートと確認ダイアログ
   (`applyLayoutAlerts`。@State の値は body を作るたびに読んだ値を渡し、ビューモデルは weak で読む)、パネルの右クリックの「調整…」
@@ -123,9 +126,12 @@ ViewerView(本1冊)
 - **新しいウインドウは、画面に出る前に行き先を当てる**(2026-09-27、利用者の指摘「一瞬小さいウインドウが出る」)。以前は
   `openWindow` のあと `newlyOpenedWindow` で見つけてから `place` で位置・大きさを決めていて、それまでの約 70ms、WindowGroup の既定の
   大きさ(900×640)で画面の中ほどに出ていた(CGWindowList を 4ms おきに読んで実測)。今は開く側が `BookWindowOpener.expectNewWindow`
-  で行き先を控え、"book"/"normal"/"private" の `.defaultWindowPlacement`(macOS 15)がそれを最初の位置・大きさとして SwiftUI に渡す。
-  **`WindowPlacement` の位置・大きさは中身の領域(タイトルバーを除く)で、座標は主画面の左上が原点の下向き**(実測。フレームの
-  大きさを渡すとタイトルバーのぶん高くなった)。WindowAccessor は同じ値を当て直すだけ(`applyPendingPlacement`)。タブで開く
+  で行き先を控え、画面に出る前の `didMove` の知らせと、SwiftUI が前に出したときのキーウインドウの知らせ(どちらも同期。アプリが裏にいると後者は
+  出た後になる)の場で当てる。**`.defaultWindowPlacement` は使わない**
+  (2026-12-20 に外した): 付けた WindowGroup のウインドウは、フルスクリーンから戻るたびに高さがタイトルバーのぶん(32pt)伸びた。
+  AppKit が元の枠へ戻した直後に、SwiftUI がフレームの高さを中身の高さとして当て直す。外しても画面に出るときの枠の動きは変わらない
+  (どちらも実測)。
+  WindowAccessor は同じ値を当て直すだけ(`applyPendingPlacement`)。タブで開く
   ウインドウは、SwiftUI が前に出したときのキーウインドウの知らせ(同期)で透明にし、タブへ入れる**直前**に戻す ―― WindowAccessor で
   透明にしても、その前の約 20ms、ずれた位置に 1 枚のウインドウとして見えていた。タブへ入れた**後**に戻していた間は、
   `addTabbedWindow` が元のタブを外してから新しいタブが見えるまでの約 10〜27ms、このアプリのウインドウがどこにも無いフレームが

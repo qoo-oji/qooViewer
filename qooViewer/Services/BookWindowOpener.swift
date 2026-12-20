@@ -423,7 +423,7 @@ enum BookWindowOpener {
         let frameOverride = asTab ? nil : frameOverride
         expectNewWindow(
             frame: frameOverride ?? sourceWindow.map { placedFrame(basedOn: $0, asTab: asTab) },
-            basedOn: sourceWindow, hidesUntilTabbed: asTab
+            hidesUntilTabbed: asTab
         )
         let existingWindowIDs = Set(NSApp.windows.map(ObjectIdentifier.init))
         // 窓を作ると頼んだ時点の開く意図の番号を控える(作られた窓が最初の要求を開くときに引き取る。BookOpening.Intent、
@@ -684,21 +684,25 @@ enum BookWindowOpener {
     /// 位置・大きさは`newlyOpenedWindow`で新しいウインドウを見つけてから`place`で決めていたが、見つかるのは画面に出た後で、
     /// それまでの約 70ms は WindowGroup の既定の大きさ(900×640)で画面の中ほどに出て、開くアニメーションのあと元のウインドウの
     /// 大きさへ飛んでいた(CGWindowList を 4ms おきに読んで実測)。タブで開くときは、タブへ入る前の 1 枚のウインドウとしても見えていた。
-    /// そこで開く前に行き先を控え、SwiftUI がウインドウを作るときに`.defaultWindowPlacement`(`pendingWindowPlacement`)で最初の
-    /// 位置・大きさとして渡し、画面に出たその場(`prepareNextNewWindowOnceShown`)でも当て直す。ContentView の WindowAccessor
+    /// そこで開く前に行き先を控え、画面に出たその場(`prepareNextNewWindowOnceShown`)で当てる。ContentView の WindowAccessor
     /// (画面に出てから約 20ms 後)は`applyPendingPlacement`で同じ値を当て直し、`place`も後からもう一度同じ値を当てる
     /// (どこかで当て損ねても、以前と同じ結果に落ちる)。
     ///
+    /// ■ `.defaultWindowPlacement`は使わない(2026-12-20)
+    /// 行き先を SwiftUI にも渡していた間、そのウインドウはフルスクリーンから戻るたびに高さがタイトルバーのぶん(32pt)伸びた ――
+    /// この指定の付いた WindowGroup のウインドウだけ、AppKit が元の枠へ戻した直後に SwiftUI
+    /// (`AppKitWindowController.hostingViewDidChange…LayoutComputer`)がフレームの高さを中身の高さとして当て直す
+    /// (`.fullSizeContentView`を外しているためと見られる)。外しても、画面に出るときの枠の動きは同じ(CGWindowList を 2ms おきに実測)。
+    ///
     /// - Parameter frame: nil なら位置・大きさは SwiftUI に任せる(隠すだけ)。
     /// - Parameter hidesUntilTabbed: タブで開くとき。タブへ入れるまで透明にしておく(`revealIfHiddenUntilTabbed`で戻す)。
-    static func expectNewWindow(frame: NSRect?, basedOn source: NSWindow? = nil, hidesUntilTabbed: Bool) {
+    static func expectNewWindow(frame: NSRect?, hidesUntilTabbed: Bool) {
         guard frame != nil || hidesUntilTabbed else {
             pendingPlacement = nil
             return
         }
         pendingPlacement = PendingPlacement(
             frame: frame,
-            styleMask: source?.styleMask ?? [.titled, .closable, .miniaturizable, .resizable],
             hidesUntilTabbed: hidesUntilTabbed,
             deadline: Date().addingTimeInterval(1)
         )
@@ -711,8 +715,12 @@ enum BookWindowOpener {
     /// 少しずらして重なって見えていた(CGWindowList で実測)。SwiftUI がウインドウを前へ出すとキーウインドウの知らせが同期で届くので、
     /// その場で当てれば最初の描画に間に合う。相手は「控えた時点で無かったウインドウ」だけ。1 秒で見張りをやめる。
     ///
+    /// アプリが裏にいるとき(Dock の右クリックからの「新規ウインドウ」など)は、キーウインドウの知らせが画面に出てから約 190ms 後に
+    /// 届くので間に合わない。SwiftUI が既定の位置へ置いた知らせ(`didMove`)はどちらでも画面に出る前に届くので、そこでも当てる
+    /// (2026-12-20。それまで裏では、枠が 32pt 跳び、タブで開く前の 1 枚のウインドウも見えていた。実測)。
+    ///
     /// ■ 位置・大きさもここで当てる(2026-09-27、表示の切り替えの監査)
-    /// 本を指定して開くウインドウ(`openWindow(id:value:)`)は、`.defaultWindowPlacement`で渡した位置・大きさより**タイトルバーの
+    /// 本を指定して開くウインドウ(`openWindow(id:value:)`)は、当時`.defaultWindowPlacement`で渡していた位置・大きさより**タイトルバーの
     /// 高さ(32pt)だけ上端が下がって短く**作られ、約 20ms 後に WindowAccessor が当て直した瞬間に 32pt 跳んでいた(開くアニメーションの
     /// 途中で跳ぶ。値を渡さない ⌘N では起きない。CGWindowList で実測)。作られたばかりのウインドウにはまだ`.fullSizeContentView`が
     /// 付いていて、中身の領域として渡した矩形がフレームとして使われたと見られる(値の有無で扱いが違う理由は分からない)。
@@ -720,6 +728,12 @@ enum BookWindowOpener {
     private static func prepareNextNewWindowOnceShown(frame: NSRect?, hides: Bool) {
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
         let tokens = NotificationObserverTokens()
+        // 出る前の窓は canBecomeMain が false なので、`isContentWindowCandidate`では選べない。
+        tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification) { notification in
+            guard let window = notification.object as? NSWindow, !window.isVisible,
+                  !existing.contains(ObjectIdentifier(window)), !(window is NSPanel), window.styleMask.contains(.titled) else { return }
+            applyPlacement(frame: frame, hides: hides, to: window)
+        })
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
             tokens.add(NotificationCenter.default.onMain(name) { notification in
                 guard let window = notification.object as? NSWindow,
@@ -735,8 +749,6 @@ enum BookWindowOpener {
 
     struct PendingPlacement {
         let frame: NSRect?
-        /// 大きさの基準にしたウインドウのスタイル(フレームから中身の領域を出すため)。
-        let styleMask: NSWindow.StyleMask
         let hidesUntilTabbed: Bool
         /// `newlyOpenedWindow`が探すのをやめるまで(約 0.5 秒)より少し長く。過ぎたら、あとから現れた別のウインドウに当てない。
         let deadline: Date
@@ -749,29 +761,6 @@ enum BookWindowOpener {
         defer { pendingPlacement = nil }
         guard let pendingPlacement, pendingPlacement.deadline > Date() else { return nil }
         return pendingPlacement
-    }
-
-    /// 本のウインドウの WindowGroup("book"/"normal"/"private")の`.defaultWindowPlacement`から、SwiftUI がウインドウを作るときに呼ばれる。
-    /// 控えてある行き先があれば、それをウインドウの最初の位置・大きさにする(控えは消さない ―― 透明にする指定と、当て損ねたときの
-    /// やり直しは WindowAccessor の`applyPendingPlacement`が受け取る)。無ければ WindowGroup の既定のまま。
-    ///
-    /// `.defaultWindowPlacement`の閉包はメインアクタの外として型付けされているので、控えを読むところだけを
-    /// `MainActor.assumeIsolated`に入れ、そこから返すのは Sendable な`CGRect`にする。macOS 26 の SDK では`WindowPlacement`の
-    /// Sendable 適合が使えない(unavailable)ので、`WindowPlacement`そのものを assumeIsolated から返すと Swift 6 ではエラー
-    /// (2026-09-27、CI の Xcode 26.6。Xcode 27 では通っていた)。
-    nonisolated static func pendingWindowPlacement() -> WindowPlacement {
-        guard let content = MainActor.assumeIsolated({ pendingContentRect() }) else { return WindowPlacement() }
-        return WindowPlacement(content.origin, size: content.size)
-    }
-
-    /// 控えてある行き先の中身の領域を、`WindowPlacement`の座標で。
-    private static func pendingContentRect() -> CGRect? {
-        guard let pendingPlacement, pendingPlacement.deadline > Date(), let frame = pendingPlacement.frame else { return nil }
-        // WindowPlacement の位置と大きさは**中身の領域**(タイトルバーを除く)のもので、座標は左上が原点で下向き(主画面の左上が 0)。
-        // AppKit のフレームは左下が原点で上向きで、タイトルバーを含む。
-        let content = NSWindow.contentRect(forFrameRect: frame, styleMask: pendingPlacement.styleMask)
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? content.maxY
-        return CGRect(origin: CGPoint(x: content.minX, y: primaryHeight - content.maxY), size: content.size)
     }
 
     /// 新しく決まったウインドウに、控えてある行き先を当てる(ContentView の WindowAccessor から、ウインドウが決まった最初の 1 回)。
