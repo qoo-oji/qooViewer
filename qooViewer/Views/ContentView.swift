@@ -44,7 +44,7 @@ struct ContentView: View {
     /// ファイルブラウザで開くため(改善要望7 段階3。WindowContentRequestのコメント参照)。
     var initialRequest: WindowContentRequest?
     /// このウインドウの WindowGroup の値(book / private / normal。"main" は nil)。**表示中の本に合わせて書き換える**
-    /// (`WindowValueSync`)。`openWindow(id:value:)` は同じ値のウインドウがあれば新しく作らずにそれを前へ出すので、値が作ったときの
+    /// (`applyShownBookObservers`)。`openWindow(id:value:)` は同じ値のウインドウがあれば新しく作らずにそれを前へ出すので、値が作ったときの
     /// 本のままだと、別の本へ移ったウインドウが「その本の窓」として前に出るだけで、本は開かない(2026-10-03、実機で判明:
     /// シークレットフォルダの本を「入れ替え」で開いた後に、入れ替えられた本を新しいシークレットウインドウで開けなかった。
     /// 次の本・前の本で移った窓でも同じことが起きていた)。
@@ -52,7 +52,7 @@ struct ContentView: View {
     /// 本を開くために作った窓か(作ったときの値。`initialRequest` は windowValue を揃えるたびに変わるので、こちらで覚える)。
     @State private var wasCreatedForBook: Bool
 
-    /// WindowGroup の値を揃えるための、いまの状態(WindowValueSync)。
+    /// WindowGroup の値を揃えるための、いまの状態(applyShownBookObservers)。
     private var windowValueState: WindowValueState {
         if appState.currentBook != nil, let request = appState.lastOpenedBook?.request { return .shown(request) }
         return appState.opening.loadingProgress != nil ? .loading : .home
@@ -611,8 +611,31 @@ struct ContentView: View {
     /// modifier を足すときは、足した側の関数がまた長くならないようにする。
     private var windowBody: some View {
         applyWindowLifecycle(to: applyWindowObservers(to: applyWindowEnvironment(to:
-            applyPreferenceChangeHandlers(to: applySidePanelVisibilityHandler(to: applyFileDropTarget(to: windowContent)))
+            applyPreferenceChangeHandlers(to: applySidePanelVisibilityHandler(to:
+                applyBookmarkRenameDialog(to: applyFileDropTarget(to: windowContent))
+            ))
         )))
+    }
+
+    /// サイドパネルの行を右クリックして行う、ブックマークのリネームのダイアログ(ユーザー要望)。SidePanelView ではなくここに付けるのは、
+    /// パネルを隠す設定のときパネル自体はホバーで出入りするため(`renamingBookmark` のコメント)。ブックマークの削除は確認せずその場で
+    /// 消える(SidePanelView 側のコメント参照)。
+    private func applyBookmarkRenameDialog<Content: View>(to content: Content) -> some View {
+        content.alert("Rename Bookmark", isPresented: $renamingBookmark.isPresent) {
+            TextField("Name", text: $sidePanelRenameText)
+            // 名前を入れる面の確定ボタンはどこも「名前を変更」(ダイアログの作法 ―― docs/09)。
+            Button("Rename") {
+                // 保存の時点で id から引き直す。アラートを出している間に別のウインドウで消されていれば、書かずに知らせる
+                // (2026-10-04 の監査 BE-10 = SP-14。BookmarkStore.rename(bookmarkID:to:))。
+                if let bookmark = renamingBookmark, !bookmarkStore.rename(
+                    bookmarkID: bookmark.id, to: sidePanelRenameText, recording: appState.recording(forBookID: bookmark.bookID)
+                ) {
+                    appState.postViewerNotice(BookmarkStore.renamedBookmarkGoneMessage(locale: preferences.effectiveLocale))
+                }
+                renamingBookmark = nil
+            }
+            Button("Cancel", role: .cancel) { renamingBookmark = nil }
+        }
     }
 
     /// 環境・フォーカスの値・メニューバーへの写し・題(windowBody の分割の 1 つ目)。
@@ -651,9 +674,6 @@ struct ContentView: View {
         .onChange(of: homeMenuState, initial: true) { _, state in
             appState.updateMenu { $0.home = state }
         }
-        // ビューアに出ている本をメニューの写しへ(MenuCheckmarkState.shownBook。監査 M-6)。閉包の無い modifier にしてあるのは、この本体の
-        // 式の型の推論を重くしないため(bookOrHome のコメント。CI の Xcode 26.6 が止まったことがある)。
-        .modifier(MenuShownBookSync(book: MenuShownBook(viewerHandoff.shown?.book), appState: appState))
         .frame(minWidth: 900, minHeight: 640)
         // ウインドウ/タブのタイトルバーおよびタブバーに表示される文字列。本を開いている間は
         // その本のタイトル(ファイル/フォルダ名)を表示し、どのタブが何の本を開いているか
@@ -789,22 +809,16 @@ struct ContentView: View {
             // `.defaultWindowPlacement` で渡してある。BookWindowOpener.expectNewWindow。以前は既定の大きさで一瞬出てから飛んでいた)。
             if let window {
                 BookWindowOpener.applyPendingPlacement(to: window)
-            }
-            // 赤い閉じるボタン・Cmd+W の閉じ方を、本を開く前から揃える(BookClosingWindowDelegate.install のコメント。
-            // 以前は本を一度も開いていないタブだけ、赤いボタンが確認なしにタブ 1 枚を閉じていた)。
-            if let window {
+                // 赤い閉じるボタン・Cmd+W の閉じ方を、本を開く前から揃える(BookClosingWindowDelegate.install のコメント。
+                // 以前は本を一度も開いていないタブだけ、赤いボタンが確認なしにタブ 1 枚を閉じていた)。
                 BookClosingWindowDelegate.install(on: window, appState: appState, preferences: preferences)
-            }
-            // 環境設定「外観」の「タイトルバーの色」(WindowTitleBarColor参照)。ウインドウが決まった時点で一度塗り、
-            // 以後の変更は windowChrome(window:) が塗り直す(ライト/ダークはそちらが SwiftUI に渡す)。
-            if let window {
+                // 環境設定「外観」の「タイトルバーの色」(WindowTitleBarColor参照)。ウインドウが決まった時点で一度塗り、
+                // 以後の変更は windowChrome(window:) が塗り直す(ライト/ダークはそちらが SwiftUI に渡す)。
                 WindowTitleBarColor.apply(effectiveAppearance.titleBarColor, to: window)
-            }
-            // このウインドウがキーウインドウになるたびに、「前回終了時にアクティブだった
-            // 画面/タブの本を復元する」機能のために、今表示している本のURLを記録しておく
-            // (すべてのウインドウ/タブが対象。「main」「book」どちらのウインドウグループでも
-            // 同様に動作してよいため、下のフレーム記憶と違って主ウインドウ限定にはしない)。
-            if let window {
+                // このウインドウがキーウインドウになるたびに、「前回終了時にアクティブだった
+                // 画面/タブの本を復元する」機能のために、今表示している本のURLを記録しておく
+                // (すべてのウインドウ/タブが対象。「main」「book」どちらのウインドウグループでも
+                // 同様に動作してよいため、下のフレーム記憶と違って主ウインドウ限定にはしない)。
                 observeWindowBecameKey(window)
             }
             // ウインドウのサイズ・位置を次回起動時に記憶する。AppKit標準の
@@ -923,14 +937,6 @@ struct ContentView: View {
                 performLaunchActionsIfNeeded()
             }
         }
-        // サイドパネルの行の右クリックから開く、リネーム・削除のダイアログ一式
-        // (ユーザー要望)。中身は下のSidePanelEditingDialogsを参照。
-        .sidePanelEditingDialogs(
-            renamingBookmark: $renamingBookmark,
-            renameText: $sidePanelRenameText,
-            onNotice: { message in appState.postViewerNotice(message) },
-            recordingFor: { bookID in appState.recording(forBookID: bookID) }
-        )
         // 起動時の「見つからなくなった本をコレクションから外しますか」(既定OFFの設定)。
         // 主ウインドウでしか出ない ―― 数えるのも尋ねるのも起動時の1回だけ
         // (performLaunchActionsIfNeededがLaunchCoordinatorの旗で1度に絞っている)。
@@ -1143,23 +1149,13 @@ struct ContentView: View {
         }
     }
 
-    /// 主ウインドウのサイズ・位置を記憶するためのUserDefaultsキー。値は
-    /// NSStringFromRectで文字列化した生のフレーム座標をそのまま保存する。
-    /// この文字列リテラルは、BookWindowOpener(savedMainWindowFrame。actsAsPrimaryWindow:trueの
-    /// 分岐)でも直接指定されている(ContentViewのインスタンスメソッドをAppDelegate側から
-    /// 呼べないため)。変更する場合はそちらも合わせて変更すること。
-    private static let mainWindowFrameDefaultsKey = "qooViewer.mainWindowFrame"
-
     /// 前回終了時に保存しておいたウインドウのフレーム(位置・サイズ)があれば、そのまま
     /// 適用する。AppKit標準のNSWindow.setFrameUsingNameも試したが、内部で「画面の
     /// 表示可能領域を基準に位置を自動調整する」処理が働くらしく、Dockに隙間なく
     /// 寄せて終了しても次回起動時にDockから離れて復元されてしまう不具合があったため、
     /// ここでは生のCGRectをそのまま渡す、より単純で予測可能な方式にしている。
     private func restoreMainWindowFrameIfNeeded(_ window: NSWindow) {
-        guard let saved = (SavedSettings.app.value(forKey: Self.mainWindowFrameDefaultsKey) as String?) else { return }
-        let rect = NSRectFromString(saved)
-        guard rect.width > 0, rect.height > 0 else { return }
-        window.setFrame(rect, display: true)
+        if let frame = BookWindowOpener.savedMainWindowFrame { window.setFrame(frame, display: true) }
     }
 
     /// ウインドウの移動・リサイズのたびに、そのときのフレームをUserDefaultsへ保存する。
@@ -1187,7 +1183,7 @@ struct ContentView: View {
             // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
             // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
             if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
-            SavedSettings.app.set(NSStringFromRect(window.frame), forKey: Self.mainWindowFrameDefaultsKey)
+            BookWindowOpener.savedMainWindowFrame = window.frame
         }
         tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification, object: window, save))
         tokens.add(NotificationCenter.default.onMain(NSWindow.didResizeNotification, object: window, save))
@@ -1263,7 +1259,7 @@ struct ContentView: View {
     /// CI の Xcode 26.6 のコンパイラが「式の型を妥当な時間で決められない」で止まった(手元の Xcode 27 では通っていた)。
     /// 足した 3 つ(ViewerHandoff への受け渡しと awaitsInitialBook を下ろす所)も、ここに付ける。
     private var bookOrHome: some View {
-        Group {
+        applyShownBookObservers(to: Group {
             if let shown = viewerHandoff.shown {
                 // .id(book.id) を付けることで、次の本/前の本に切り替えたときに
                 // ViewerViewModel(StateObject)が確実に作り直され、ページ位置などが
@@ -1311,37 +1307,59 @@ struct ContentView: View {
         .onChange(of: appState.currentBook.map(ViewerHandoff.viewIdentity(of:)), initial: true) { _, _ in
             viewerHandoff.update(to: appState.currentBook, makeModel: makeViewerModel)
         }
+        )
+    }
+
+    /// 出ている本・開く頼みの変化を、ほかの窓・メニュー・ウインドウの値へ伝える(bookOrHome の式を短くするため分けてある)。
+    private func applyShownBookObservers<Content: View>(to content: Content) -> some View {
+        content
         // シークレットフォルダの本をシークレットウインドウへ回す頼み(BookOpening.privateRedirect)。
-        .modifier(SecretFolderPrivateRedirect(
-            redirect: appState.opening.privateRedirect,
-            perform: { [weak appState, launchCoordinator, openWindow, wasCreatedForBook] redirect in
-                // 通り抜けの移動(サイドパネルのフォルダブラウザ。履歴に残さない要求)は、焦点を移さず同じタブで入れ替える
-                // (2026-10-04 の監査 O-4・決定 4。BookWindowOpener.openSecretBookPrivatelyQuietly)。
-                BookWindowOpener.openSecretBookPrivately(
-                    redirect.request, source: appState, launchCoordinator: launchCoordinator, openWindow: openWindow,
-                    initialEdge: redirect.initialEdge, startsSlideshow: redirect.startsSlideshow,
-                    quietly: !redirect.request.recordsInHistory)
-                // この本を開くためだけに作られた窓で、まだ一度も本を出していないなら閉じる。ノーマルの窓を作る所は作る前に回すので、
-                // ここへ来るのは棚を読み替えた先がシークレットフォルダの本だったときぐらい(BookOpening.open)。判定は AppState の
-                // いまの値で見る(読み込みをやめた知らせ・awaitsInitialBook の書き換えとの順序に頼らない。コードレビューの指摘)。
-                // **窓を作った要求から回したときだけ**(closesUnusedWindow。2026-10-04 の監査: 最初の本が開けずにホームへ戻った窓から
-                // 後で開いた本を回したときに、使っていた窓が閉じた)。
-                guard redirect.closesUnusedWindow, wasCreatedForBook, let appState, appState.currentBook == nil,
-                      appState.lastOpenedBook == nil, let window = appState.hostWindow else { return }
-                window.alphaValue = 0
-                window.close()
-            }))
-        .modifier(WindowValueSync(windowValue: windowValue, state: windowValueState))
-        .modifier(NoRecordNotice(
-            reason: NoRecordReason(shown: viewerHandoff.shown?.book), isPrivateWindow: isPrivateWindow,
-            post: { [appState, preferences] reason in
-                switch reason {
-                case .secretFolder:
-                    appState.postViewerNotice(preferences.effectiveLocale.text("Books in secret folders leave no history or saved data."))
-                case .stackNest:
-                    appState.postViewerNotice(preferences.effectiveLocale.text("Books from StackNest leave no history or saved data."))
-                }
-            }))
+        .onChange(of: appState.opening.privateRedirect) { [weak appState, launchCoordinator, openWindow, wasCreatedForBook] _, redirect in
+            guard let redirect else { return }
+            // 通り抜けの移動(サイドパネルのフォルダブラウザ。履歴に残さない要求)は、焦点を移さず同じタブで入れ替える
+            // (2026-10-04 の監査 O-4・決定 4。BookWindowOpener.openSecretBookPrivatelyQuietly)。
+            BookWindowOpener.openSecretBookPrivately(
+                redirect.request, source: appState, launchCoordinator: launchCoordinator, openWindow: openWindow,
+                initialEdge: redirect.initialEdge, startsSlideshow: redirect.startsSlideshow,
+                quietly: !redirect.request.recordsInHistory)
+            // この本を開くためだけに作られた窓で、まだ一度も本を出していないなら閉じる。ノーマルの窓を作る所は作る前に回すので、
+            // ここへ来るのは棚を読み替えた先がシークレットフォルダの本だったときぐらい(BookOpening.open)。判定は AppState の
+            // いまの値で見る(読み込みをやめた知らせ・awaitsInitialBook の書き換えとの順序に頼らない。コードレビューの指摘)。
+            // **窓を作った要求から回したときだけ**(closesUnusedWindow。2026-10-04 の監査: 最初の本が開けずにホームへ戻った窓から
+            // 後で開いた本を回したときに、使っていた窓が閉じた)。
+            guard redirect.closesUnusedWindow, wasCreatedForBook, let appState, appState.currentBook == nil,
+                  appState.lastOpenedBook == nil, let window = appState.hostWindow else { return }
+            window.alphaValue = 0
+            window.close()
+        }
+        // ウインドウの WindowGroup の値を、表示中の本の要求に揃える(`windowValue` のコメント)。本を閉じてホームに戻ったら・最初の本の
+        // 読み込みが本を出さずに終わったら(開けなかった・やめた)nil。揃えるのは変わったときだけ(最初の値は、そのウインドウを作った
+        // 要求そのもの)。読み込み中は触らない。
+        .onChange(of: windowValueState) { _, state in
+            guard let windowValue else { return }
+            let value: WindowContentRequest?
+            switch state {
+            case .loading: return
+            case .shown(let request): value = .book(request)
+            case .home: value = nil
+            }
+            if windowValue.wrappedValue != value { windowValue.wrappedValue = value }
+        }
+        // シークレットフォルダの本・StackNest の本がビューアに出たら知らせる(ノーマルの窓で、シークレットの見た目へ切り替わったとき。
+        // SecretFolderStore・MangaBook.leavesNoRecord)。そうでない本から替わったとき(理由が替わったときも)だけで、シークレットフォルダの
+        // 中で次の本へ進んだときのように同じ理由の本が続くあいだは繰り返さない。
+        .onChange(of: NoRecordReason(shown: viewerHandoff.shown?.book)) { _, reason in
+            guard let reason, !isPrivateWindow else { return }
+            let locale = preferences.effectiveLocale
+            switch reason {
+            case .secretFolder: appState.postViewerNotice(locale.text("Books in secret folders leave no history or saved data."))
+            case .stackNest: appState.postViewerNotice(locale.text("Books from StackNest leave no history or saved data."))
+            }
+        }
+        // ビューアに出ている本をメニューの写しへ(MenuCheckmarkState.shownBook。監査 M-6)。
+        .onChange(of: MenuShownBook(viewerHandoff.shown?.book), initial: true) { _, book in
+            appState.updateMenu { $0.shownBook = book }
+        }
     }
 
     /// ViewerHandoff が先に作る、本のビューモデル(以前は ViewerView の init が作っていた。引数はそのとき渡していたもの)。
@@ -1693,63 +1711,6 @@ struct ContentView: View {
 }
 
 
-/// サイドパネルの行を右クリックして行う、ブックマークのリネームのダイアログ(ユーザー要望)。
-///
-/// ■ なぜContentViewのbodyに直接書かないのか
-/// 以前はお気に入りのリネーム・削除と合わせて5つの`.alert`をbodyへ重ね、Swiftの型チェックが時間内に終わらなくなった
-/// (`the compiler is unable to type-check this expression in reasonable time`)。SwiftUIのbodyは修飾子を重ねるたびに型が
-/// 入れ子になって膨らむため、まとまった一式はこうしてModifierへ切り出し、body側の式を短く保つ。
-///
-/// ■ なぜSidePanelViewではなくContentView側にあるのか
-/// パネルを隠す設定のときパネル自体はホバーで出入りするが、このビューは常にある。
-/// また、ダイアログが出ている間だけホバーによる自動非表示を止める必要があり、その判断は
-/// ホバーの監視を持つContentViewにしか書けない(ContentView.isSidePanelEditingDialogPresented
-/// のコメント参照)。ブックマークの削除は確認せずその場で消える(SidePanelView側のコメント参照)。
-private struct SidePanelEditingDialogs: ViewModifier {
-    @EnvironmentObject private var preferences: AppPreferences
-    @EnvironmentObject private var bookmarkStore: BookmarkStore
-    @Binding var renamingBookmark: BookmarkRow?
-    @Binding var renameText: String
-    /// 名前を変えようとしたブックマークがもう無かったときの知らせ(AppState.postViewerNotice。BE-10)。
-    var onNotice: (String) -> Void
-    /// 書き込みを記録するか(AppState.recording(forBookID:))。
-    var recordingFor: (String) -> Recording
-
-    func body(content: Content) -> some View {
-        content
-        .alert(
-            "Rename Bookmark",
-            isPresented: $renamingBookmark.isPresent
-        ) {
-            TextField("Name", text: $renameText)
-            // 名前を入れる面の確定ボタンはどこも「名前を変更」(ダイアログの作法 ―― docs/09)。
-            Button("Rename") {
-                // 保存の時点で id から引き直す。アラートを出している間に別のウインドウで消されていれば、書かずに知らせる
-                // (2026-10-04 の監査 BE-10 = SP-14。BookmarkStore.rename(bookmarkID:to:))。
-                if let bookmark = renamingBookmark, !bookmarkStore.rename(
-                    bookmarkID: bookmark.id, to: renameText, recording: recordingFor(bookmark.bookID)
-                ) {
-                    onNotice(BookmarkStore.renamedBookmarkGoneMessage(locale: preferences.effectiveLocale))
-                }
-                renamingBookmark = nil
-            }
-            Button("Cancel", role: .cancel) { renamingBookmark = nil }
-        }
-    }
-}
-
-/// ビューアに出ている本の値を AppState の写しへ渡す(`MenuCheckmarkState.shownBook`。監査 M-6)。
-private struct MenuShownBookSync: ViewModifier {
-    let book: MenuShownBook
-    let appState: AppState
-
-    func body(content: Content) -> some View {
-        content.onChange(of: book, initial: true) { _, book in
-            appState.updateMenu { $0.shownBook = book }
-        }
-    }
-}
-
 /// `ContentView.fileBrowserMenuSelection` の覚え書き。鍵が同じなら前の値を返す(本体の評価の中で使うので publish しない)。
 @MainActor
 private final class FileBrowserMenuSelectionMemo {
@@ -1782,21 +1743,6 @@ private final class FileBrowserMenuSelectionMemo {
     }
 }
 
-private extension View {
-    func sidePanelEditingDialogs(
-        renamingBookmark: Binding<BookmarkRow?>,
-        renameText: Binding<String>,
-        onNotice: @escaping (String) -> Void,
-        recordingFor: @escaping (String) -> Recording
-    ) -> some View {
-        modifier(SidePanelEditingDialogs(
-            renamingBookmark: renamingBookmark,
-            renameText: renameText,
-            onNotice: onNotice,
-            recordingFor: recordingFor
-        ))
-    }
-}
 
 
 extension ContentView {
@@ -1832,24 +1778,7 @@ extension ContentView {
     }
 }
 
-/// シークレットフォルダの本・StackNest の本がビューアに出たら知らせる(ノーマルの窓で、シークレットの見た目へ切り替わったとき。
-/// SecretFolderStore・MangaBook.leavesNoRecord)。シークレットフォルダの中で次の本へ進んだときは出さない。
-/// ContentView.bookOrHome の式を短くするため切り出してある(そこのコメント: CI の Xcode 26.6 が型を決めきれずに止まる)。
-private struct NoRecordNotice: ViewModifier {
-    let reason: NoRecordReason?
-    let isPrivateWindow: Bool
-    let post: (NoRecordReason) -> Void
-
-    func body(content: Content) -> some View {
-        // そうでない本から替わったとき(理由が替わったときも)だけ知らせる。同じ理由の本が続くあいだは繰り返さない。
-        content.onChange(of: reason) { previous, reason in
-            guard let reason, reason != previous, !isPrivateWindow else { return }
-            post(reason)
-        }
-    }
-}
-
-/// 出ている本が記録を残さない理由のうち、ノーマルの窓で知らせるもの(NoRecordNotice)。StackNest の本はシークレットフォルダの中に
+/// 出ている本が記録を残さない理由のうち、ノーマルの窓で知らせるもの。StackNest の本はシークレットフォルダの中に
 /// あっても StackNest の本として知らせる(参照ファイルの場所は本の置き場所ではない)。
 enum NoRecordReason: Equatable {
     case secretFolder, stackNest
@@ -1866,42 +1795,10 @@ enum NoRecordReason: Equatable {
     }
 }
 
-/// シークレットフォルダの本をシークレットウインドウで開く頼みを受ける(BookOpening.privateRedirect。ContentView.bookOrHome の式を
-/// 短くするため切り出してある ―― NoRecordNotice と同じ理由)。
-private struct SecretFolderPrivateRedirect: ViewModifier {
-    let redirect: BookOpening.PrivateRedirect?
-    let perform: (BookOpening.PrivateRedirect) -> Void
-
-    func body(content: Content) -> some View {
-        content.onChange(of: redirect) { _, redirect in
-            if let redirect { perform(redirect) }
-        }
-    }
-}
-
-/// ウインドウの WindowGroup の値を、表示中の本の要求に揃える(ContentView.windowValue のコメント)。本を閉じてホームに戻ったら・
-/// 最初の本の読み込みが本を出さずに終わったら(開けなかった・やめた)nil。揃えるのは変わったときだけ(最初の値は、そのウインドウを
-/// 作った要求そのもの)。読み込み中は触らない。
-enum WindowValueState: Equatable {
+/// ウインドウの値を何に揃えるか(ContentView.applyShownBookObservers)。
+private enum WindowValueState: Equatable {
     case loading
     case shown(BookOpenRequest)
     case home
 }
 
-private struct WindowValueSync: ViewModifier {
-    let windowValue: Binding<WindowContentRequest?>?
-    let state: WindowValueState
-
-    func body(content: Content) -> some View {
-        content.onChange(of: state) { _, state in
-            guard let windowValue else { return }
-            let value: WindowContentRequest?
-            switch state {
-            case .loading: return
-            case .shown(let request): value = .book(request)
-            case .home: value = nil
-            }
-            if windowValue.wrappedValue != value { windowValue.wrappedValue = value }
-        }
-    }
-}

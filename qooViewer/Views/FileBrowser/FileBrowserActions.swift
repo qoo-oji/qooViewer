@@ -152,33 +152,19 @@ final class FileBrowserActions {
     ///   渡されたらそれを引き継ぎ、新しく進めない(2026-10-04 のレビューの RC-1 ―― 以前はここで新しい意図を取ったので、リンクを
     ///   解く間に後から頼まれた本に勝ち、画像フォルダがその本を置き換える・確かめを待っているその本を捨てさせていた)。
     ///
-    /// 本として開く側でも、**ボリューム・マウントポイントは調べずに中へ移動する**(2026-10-24。根に画像があってもボリューム全体を 1 冊に
-    /// しない)。判定は直下に画像があるか(規則 1)だけ ―― 章ごとに画像フォルダを分けた本(規則 2)を本にすると、画像入りのフォルダを
-    /// 1 つ持つだけの棚のフォルダやボリュームが本になる(ツリーの Return と同じ決まり。`openTreeRow`)。
+    /// 本とみなすフォルダの決まりは `openTreeRow`(ツリーの Return と同じ)。
     private func openFolder(
         _ entry: FileBrowserEntry, fromMenu: Bool, inheritedIntent: BookOpening.Intent? = nil
     ) -> Task<Void, Never>? {
         guard let state else { return nil }
-        let action = preferences?.fileBrowserImageFolderOpenAction ?? .openFolder
-        guard !fromMenu, action.opensAsBook, !Self.isVolumeOrMountPoint(entry) else {
+        guard !fromMenu else {
             state.navigate(to: entry.url)
             return nil
         }
         let startFolder = state.currentFolder
-        // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2)。「開く」の
-        // 操作なので、待ち始めるここで開く意図を進める(後から頼んだ方が勝つ。BookOpening.Intent)。リンクの先なら、リンクを
-        // 解き始めたときの意図を引き継ぐ(RC-1)。
-        let intent = inheritedIntent ?? appState?.opening.beginOpenIntent()
-        return Task { [weak self] in
-            let isBook = await Self.isImageFolder(entry.url)
-            guard let self, let state = self.state else { return }
-            if isBook {
-                guard let appState = self.appState, let intent, appState.opening.isStillWanted(intent) else { return }
-                appState.opening.open(url: entry.url, intent: intent)
-            } else if state.currentFolder == startFolder {
-                // 調べている間に別のフォルダへ移っていたら、後から引き戻さない。
-                state.navigate(to: entry.url)
-            }
+        return openTreeRow(entry, inheritedIntent: inheritedIntent) { [weak state] in
+            // 調べている間に別のフォルダへ移っていたら、後から引き戻さない。
+            if let state, state.currentFolder == startFolder { state.navigate(to: entry.url) }
         }
     }
 
@@ -606,17 +592,20 @@ final class FileBrowserActions {
     /// 持つだけの棚のフォルダ(よく使う項目の根など)が Return で本として開き、展開できなかった(使い捨てボリュームでの実機検証、
     /// 2026-09-30。利用者の指示で規則 1 だけにした)。
     @discardableResult
-    func openTreeRow(_ entry: FileBrowserEntry, otherwise: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+    func openTreeRow(
+        _ entry: FileBrowserEntry, inheritedIntent: BookOpening.Intent? = nil, otherwise: @escaping @MainActor () -> Void
+    ) -> Task<Void, Never>? {
         guard state != nil else { return nil }
         let action = preferences?.fileBrowserImageFolderOpenAction ?? .openFolder
-        // ボリューム(根の行)・マウントポイントは本にしない(`openFolder` と同じ。2026-10-24)。
+        // ボリューム(根の行)・マウントポイントは調べない(2026-10-24。根に画像があってもボリューム全体を 1 冊にしない)。
         guard action.opensAsBook, !Self.isVolumeOrMountPoint(entry) else {
             otherwise()
             return nil
         }
-        // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2。Return は「開く」の
-        // 操作なので、待ち始めるここで開く意図を進める。BookOpening.Intent)。
-        let intent = appState?.opening.beginOpenIntent()
+        // 調べる間にこの窓で別の本が頼まれたら、調べ終えたフォルダで置き換えない(2026-10-04 のレビューの R6-2)。「開く」の
+        // 操作なので、待ち始めるここで開く意図を進める(後から頼んだ方が勝つ。BookOpening.Intent)。リンクの先なら、リンクを
+        // 解き始めたときの意図を引き継ぐ(RC-1)。
+        let intent = inheritedIntent ?? appState?.opening.beginOpenIntent()
         return Task { [weak self] in
             let isBook = await Self.isImageFolder(entry.url)
             guard let self, self.state != nil else { return }
@@ -683,27 +672,37 @@ protocol FileBrowserEditResponding: AnyObject {
 extension FileBrowserActions: FileBrowserEditResponding {
     func canPerform(_ command: FileBrowserEditCommand) -> Bool {
         guard let state else { return false }
+        return canPerform(command, on: state.selectedEntries, in: state.currentFolder)
+    }
+
+    func perform(_ command: FileBrowserEditCommand) {
+        guard let state else { return }
+        carryOut(command, on: state.selectedEntries, in: state.currentFolder)
+    }
+
+    private func canPerform(_ command: FileBrowserEditCommand, on entries: [FileBrowserEntry], in folder: URL?) -> Bool {
+        guard let state else { return false }
         switch command {
-        case .copy: return canModify(state.selectedEntries)
-        case .copyPathname: return canCopyPathnames(state.selectedEntries)
-        case .cut, .moveToTrash, .deleteImmediately: return canChange(state.selectedEntries)
-        case .paste, .moveItemHere: return canPaste(into: state.currentFolder)
+        case .copy: return canModify(entries)
+        case .copyPathname: return canCopyPathnames(entries)
+        case .cut, .moveToTrash, .deleteImmediately: return canChange(entries)
+        case .paste, .moveItemHere: return canPaste(into: folder)
         case .goBack: return state.canGoBack
         case .goForward: return state.canGoForward
         case .goUp: return state.canGoUp
         }
     }
 
-    func perform(_ command: FileBrowserEditCommand) {
-        guard let state, canPerform(command) else { return }
+    private func carryOut(_ command: FileBrowserEditCommand, on entries: [FileBrowserEntry], in folder: URL?) {
+        guard let state, canPerform(command, on: entries, in: folder) else { return }
         switch command {
-        case .copy: copy(state.selectedEntries)
-        case .copyPathname: copyPathnames(state.selectedEntries)
-        case .cut: cut(state.selectedEntries)
-        case .paste: paste(into: state.currentFolder)
-        case .moveItemHere: paste(into: state.currentFolder, forceMove: true)
-        case .moveToTrash: moveToTrash(state.selectedEntries)
-        case .deleteImmediately: deleteImmediately(state.selectedEntries)
+        case .copy: copy(entries)
+        case .copyPathname: copyPathnames(entries)
+        case .cut: cut(entries)
+        case .paste: paste(into: folder)
+        case .moveItemHere: paste(into: folder, forceMove: true)
+        case .moveToTrash: moveToTrash(entries)
+        case .deleteImmediately: deleteImmediately(entries)
         case .goBack: state.goBack()
         case .goForward: state.goForward()
         case .goUp: state.goUp()
@@ -728,26 +727,18 @@ struct FileBrowserTreeEditTarget {
 ///   (2026-10-04 の監査 FBA-7)。
 extension FileBrowserActions {
     func canPerformInTree(_ command: FileBrowserEditCommand, on target: FileBrowserTreeEditTarget?) -> Bool {
-        guard state != nil, let target else { return false }
+        guard let target else { return false }
         switch command {
-        case .copy: return canModify([target.entry])
-        case .cut, .moveToTrash, .deleteImmediately: return !target.isRoot && canChange([target.entry])
-        case .paste, .moveItemHere: return canPaste(into: target.entry.url)
-        default: return false
+        case .copy, .paste, .moveItemHere: break
+        case .cut, .moveToTrash, .deleteImmediately: if target.isRoot { return false }
+        case .copyPathname, .goBack, .goForward, .goUp: return false
         }
+        return canPerform(command, on: [target.entry], in: target.entry.url)
     }
 
     func performInTree(_ command: FileBrowserEditCommand, on target: FileBrowserTreeEditTarget?) {
         guard let target, canPerformInTree(command, on: target) else { return }
-        switch command {
-        case .copy: copy([target.entry])
-        case .cut: cut([target.entry])
-        case .paste: paste(into: target.entry.url)
-        case .moveItemHere: paste(into: target.entry.url, forceMove: true)
-        case .moveToTrash: moveToTrash([target.entry])
-        case .deleteImmediately: deleteImmediately([target.entry])
-        default: break
-        }
+        carryOut(command, on: [target.entry], in: target.entry.url)
     }
 
     /// ツリーの行を右ペインへ出せるか(`performOnTreeRowInList` の前提)。根の行(`isTreeRoot`)と、親フォルダの無い行は出せない ――
@@ -1133,6 +1124,10 @@ enum FileBrowserMenuCommand {
     @MainActor
     func perform(in context: FileBrowserMenuContext, actions: FileBrowserActions) {
         let entries = context.entries
+        if context.kind == .tree, let entry = entries.first, self == .editMetadata || self == .rename || self == .quickLook {
+            actions.performOnTreeRowInList(self, entry)
+            return
+        }
         switch self {
         case .open: actions.openFromMenu(entries)
         case .openInNewTab: entries.first.map { actions.open($0, in: .newTab) }
@@ -1143,12 +1138,7 @@ enum FileBrowserMenuCommand {
         case .openAsBookInNewNormalWindow: entries.first.map { actions.openAsBook($0, in: .newNormalWindow) }
         case .openAsBookInNewPrivateWindow: entries.first.map { actions.openAsBook($0, in: .newPrivateWindow) }
         case .createCollection: actions.createCollection(from: entries)
-        case .editMetadata:
-            if context.kind == .tree, let entry = entries.first {
-                actions.performOnTreeRowInList(self, entry)
-            } else {
-                actions.editMetadata(entries)
-            }
+        case .editMetadata: actions.editMetadata(entries)
         // サブメニューを持つ項目(中身は submenu / dynamicChildren)。
         case .addToCollection, .openWith, .alwaysOpenWith, .compress, .extract, .exportBook, .autoRename: break
         case .compressHere: actions.compress(entries, choosingDestination: false)
@@ -1156,12 +1146,7 @@ enum FileBrowserMenuCommand {
         case .extractHere: actions.extract(entries, placement: .contents, choosingDestination: false)
         case .extractToFolder: actions.extract(entries, placement: .ownFolder, choosingDestination: false)
         case .extractTo: actions.extract(entries, placement: .contents, choosingDestination: true)
-        case .rename:
-            if context.kind == .tree, let entry = entries.first {
-                actions.performOnTreeRowInList(self, entry)
-            } else {
-                actions.beginRename(entries)
-            }
+        case .rename: actions.beginRename(entries)
         case .copy: actions.copy(entries)
         case .copyPathname: actions.copyPathnames(entries)
         case .cut: actions.cut(entries)
@@ -1174,12 +1159,7 @@ enum FileBrowserMenuCommand {
         case .secretFolder: actions.toggleSecretFolder(entries)
         case .showInFinder: actions.showInFinder(entries)
         case .getInfo: actions.showInfo(entries)
-        case .quickLook:
-            if context.kind == .tree, let entry = entries.first {
-                actions.performOnTreeRowInList(self, entry)
-            } else {
-                actions.quickLook(entries)
-            }
+        case .quickLook: actions.quickLook(entries)
         case .makeAlias: actions.makeAliases(entries)
         case .eject: FileBrowserActions.ejectTarget(entries).map { actions.ejectVolume($0) }
         }

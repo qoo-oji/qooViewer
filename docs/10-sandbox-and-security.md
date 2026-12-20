@@ -477,7 +477,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   保存データの読み込みも、どのカテゴリでも参照ファイルの本を外し(`LibraryImportExportService.removingStackNestBooks`。StackNest へも
   問い合わせない)、外した冊数を結果に出します。表示している間は外観をシークレットの
   揃いにし、タイトルを「(StackNest) 題名」(シークレットウインドウでは「(シークレット) (StackNest) 題名」)にし、出たときに一度だけ
-  知らせます(`ContentView.showsAsPrivate`・`NoRecordNotice`。シークレットウインドウでは知らせない)。ブックマークとレイアウトを
+  知らせます(`ContentView.showsAsPrivate`・`NoRecordReason`。シークレットウインドウでは知らせない)。ブックマークとレイアウトを
   StackNest の本で使えるようにするか(同じ本だと確かめる手がかり ―― manifest の `etag` など ―― を何にするか)は、別に決めます。今は
   記録を残さない本として淡色です。
 - **開く位置**: いつも参照ファイルの `startPage` から開き、再開の確認は出しません(`ViewerViewModel.stackNestStartPageID`)。

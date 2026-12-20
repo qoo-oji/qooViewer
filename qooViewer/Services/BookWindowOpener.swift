@@ -171,12 +171,17 @@ enum BookWindowOpener {
         return launchCoordinator.frontmostContentAppState()
     }
 
-    /// いま記憶してある主ウインドウのフレーム(起動時に 1 度だけ読む`savedMainWindowFrame`と違い、読むたびに最新)。
-    /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
+    /// 記憶してある主ウインドウのフレーム(読むたびに最新。まだ無ければ nil)。生のフレーム座標を NSStringFromRect の文字列で持つ
+    /// (AppKit の setFrameAutosaveName を使わない理由は `ContentView.restoreMainWindowFrameIfNeeded`)。
     static var savedMainWindowFrame: NSRect? {
-        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?) else { return nil }
-        let rect = NSRectFromString(saved)
-        return rect.width > 0 && rect.height > 0 ? rect : nil
+        get {
+            guard let saved = SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String? else { return nil }
+            let rect = NSRectFromString(saved)
+            return rect.width > 0 && rect.height > 0 ? rect : nil
+        }
+        set {
+            if let newValue { SavedSettings.app.set(NSStringFromRect(newValue), forKey: "qooViewer.mainWindowFrame") }
+        }
     }
 
     /// 新しいウインドウを作る前の 2 手(2026-12-18 に写しをまとめた。
@@ -504,9 +509,7 @@ enum BookWindowOpener {
         let saveFrame: @MainActor (Notification) -> Void = { notification in
             guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
             keeper.desiredFrame = window.frame
-            SavedSettings.app.set(
-                NSStringFromRect(window.frame), forKey: "qooViewer.mainWindowFrame"
-            )
+            savedMainWindowFrame = window.frame
         }
         // バグ修正(ユーザー報告): 以下の購読とタスクは、以前はどちらも後始末を
         // 一切していなかった。
@@ -567,9 +570,7 @@ enum BookWindowOpener {
                 // ではなくなったウインドウのフレームで上書きされることがあった。
                 guard !Task.isCancelled,
                       launchCoordinator.primaryAppState === matchedAppState else { continue }
-                SavedSettings.app.set(
-                    NSStringFromRect(keeper.desiredFrame), forKey: "qooViewer.mainWindowFrame"
-                )
+                savedMainWindowFrame = keeper.desiredFrame
             }
         }
     }

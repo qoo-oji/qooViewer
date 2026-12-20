@@ -78,7 +78,7 @@ struct QooViewerApp: App {
     /// これを渡すのは"main"だけ。「新しいウインドウで開く」("normal"/"private")は、
     /// 主ウインドウの大きさとは関係なく開く既定のまま(900x640)にしてある。
     private static let defaultMainWindowSize: CGSize =
-        savedMainWindowFrame?.size ?? CGSize(width: 900, height: 640)
+        BookWindowOpener.savedMainWindowFrame?.size ?? CGSize(width: 900, height: 640)
 
     /// 起動時にmainウインドウを開く位置。前回終了時のフレームの原点を、`.defaultPosition`が
     /// 受け取る`UnitPoint`へ翻訳したもの。分からなければ中央(SwiftUIの既定と同じ)。
@@ -100,7 +100,7 @@ struct QooViewerApp: App {
     /// ディスプレイが今は無い)は中央のまま。`.defaultPosition`が基準にするのは主画面なので、
     /// 別の画面を基準に計算しても合わせようがない。
     private static let defaultMainWindowPosition: UnitPoint = {
-        guard let frame = savedMainWindowFrame, let screen = NSScreen.main else { return .center }
+        guard let frame = BookWindowOpener.savedMainWindowFrame, let screen = NSScreen.main else { return .center }
         let visible = screen.visibleFrame
         guard visible.intersects(frame) else { return .center }
         let slackX = visible.width - frame.width
@@ -109,16 +109,6 @@ struct QooViewerApp: App {
         let x = slackX > 0 ? (frame.minX - visible.minX) / slackX : 0.5
         let y = slackY > 0 ? 1 - (frame.minY - visible.minY) / slackY : 0.5
         return UnitPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
-    }()
-
-    /// 前回終了時のmainウインドウのフレーム(無ければnil)。
-    /// キー文字列はContentView.mainWindowFrameDefaultsKeyと同じもの(そちらのコメント参照)。
-    private static let savedMainWindowFrame: CGRect? = {
-        guard let saved = (SavedSettings.app.value(forKey: "qooViewer.mainWindowFrame") as String?)
-        else { return nil }
-        let rect = NSRectFromString(saved)
-        guard rect.width > 0, rect.height > 0 else { return nil }
-        return rect
     }()
 
     /// ブックマーク・読書履歴(BookReadingState)・ページレイアウト設定・
@@ -1161,14 +1151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // まとめ直したものを同じウインドウで開き直す(環境設定「Finder から開いたとき」で新しいタブ・ウインドウにしない ――
         // 利用者にとっては 1 回の操作なので)。
         let now = Date()
-        let merging = externalOpenGroup.map { now.timeIntervalSince($0.startedAt) < Self.externalOpenMergeWindow } ?? false
-        let group = ExternalOpenGroup(
-            urls: (merging ? externalOpenGroup?.urls ?? [] : []) + urls,
-            startedAt: merging ? externalOpenGroup?.startedAt ?? now : now,
-            openedIn: merging ? externalOpenGroup?.openedIn : nil,
-            openedInNewWindowBookURL: merging ? externalOpenGroup?.openedInNewWindowBookURL : nil,
-            routedPrivatelyPaths: merging ? externalOpenGroup?.routedPrivatelyPaths ?? [] : []
-        )
+        var group = externalOpenGroup ?? ExternalOpenGroup(startedAt: now)
+        if now.timeIntervalSince(group.startedAt) >= Self.externalOpenMergeWindow { group = ExternalOpenGroup(startedAt: now) }
+        group.urls += urls
         externalOpenGroup = group
         externalOpenTask?.cancel()
         let order = preferences?.siblingBookOrder ?? .byName
@@ -1222,41 +1207,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 request = secretSplit.other
                 takesFreshIntent = true
             }
-            // 残りを開く。シークレットの本を回したときは、回した側の「開く」が今ある窓の意図を進める(BookOpening.open の noteOpenRequest。
-            // 回すのは privateRedirect の手前)ので、残りの意図は**回し終えた後に**取る ―― 回すのも残りもメニューの番人
-            // (MenuBarMenuGate)を通して、届いた順に走らせる。
-            let openRest: (@escaping @MainActor (BookOpening.Intent) -> Void) -> Void = { body in
-                guard takesFreshIntent else { return body(intent) }
-                MenuBarMenuGate.shared.run("AppDelegate.open-rest-\(UUID().uuidString)") {
-                    body(BookOpening.beginOpenIntentForAnyWindow())
-                }
-            }
             // 先の回をもう開いたウインドウがあれば、そこで開き直す(上のコメント)。
-            if let target = self.externalOpenGroup?.openedIn, target.hostWindow != nil {
-                let rest = request
-                openRest { target.opening.open(request: rest, intent: $0) }
-                if prepared.skipped > 0 { target.postViewerNotice(BookOpening.skippedNotice(prepared.skipped, locale: locale)) }
-                return
-            }
+            var target = self.externalOpenGroup?.openedIn
+            if target?.hostWindow == nil { target = nil }
             // 先の回が新しいタブ・ウインドウで開いた(環境設定「Finder から開いたとき」)なら、そのウインドウは開いた時点では
             // 手元に無い(SwiftUI が後から作る)。その本を読み込んだウインドウを少し待って探し、そこで開き直す(2026-09-27 の監査。
             // 以前はもう 1 枚タブ・ウインドウを開いて先の本が 2 つになるか、先の本と同じ本なら後の回の本が並びから落ちていた)。
-            if let firstBookURL = self.externalOpenGroup?.openedInNewWindowBookURL {
-                let isPrivate = AppPreferences.isPrivateModeDefault
-                for _ in 0..<30 {
-                    if let target = self.launchCoordinator?.openAppState(forBookAt: firstBookURL, isPrivate: isPrivate),
-                       target.hostWindow != nil {
-                        let rest = request
-                        openRest { target.opening.open(request: rest, intent: $0) }
-                        if prepared.skipped > 0 { target.postViewerNotice(BookOpening.skippedNotice(prepared.skipped, locale: locale)) }
-                        return
+            if target == nil, let firstBookURL = self.externalOpenGroup?.openedInNewWindowBookURL {
+                target = await self.waitForWindow(showing: firstBookURL, isPrivate: AppPreferences.isPrivateModeDefault)
+                guard !Task.isCancelled else { return }
+            }
+            if let target {
+                if takesFreshIntent {
+                    // 残りを開く。シークレットの本を回したときは、回した側の「開く」が今ある窓の意図を進める(BookOpening.open の
+                    // noteOpenRequest。回すのは privateRedirect の手前)ので、残りの意図は**回し終えた後に**取る ―― 回すのも残りも
+                    // メニューの番人(MenuBarMenuGate)を通して、届いた順に走らせる。
+                    let rest = request
+                    MenuBarMenuGate.shared.run("AppDelegate.open-rest-\(UUID().uuidString)") {
+                        target.opening.open(request: rest, intent: BookOpening.beginOpenIntentForAnyWindow())
                     }
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled else { return }
+                } else {
+                    target.opening.open(request: request, intent: intent)
                 }
+                if prepared.skipped > 0 { target.postViewerNotice(BookOpening.skippedNotice(prepared.skipped, locale: locale)) }
+                return
             }
             self.runExternalOpen(request, skipped: prepared.skipped, locale: locale, intent: takesFreshIntent ? nil : intent)
         }
+    }
+
+    /// その本を読み込んだウインドウ。SwiftUI が後から作るので、長くて 3 秒待って探す(取り消されたら・出てこなければ nil)。
+    private func waitForWindow(showing book: URL, isPrivate: Bool) async -> AppState? {
+        for _ in 0..<30 {
+            if let found = launchCoordinator?.openAppState(forBookAt: book, isPrivate: isPrivate), found.hostWindow != nil { return found }
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return nil }
+        }
+        return nil
     }
 
     /// `application(_:open:)` で 1 つにまとめる間隔(秒)。最初の回からこの間に届いた回をまとめる(上のコメントの実測: 起動済みで約 320ms)。
@@ -1264,8 +1251,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// まとめている最中の外部からの「開く」。
     private struct ExternalOpenGroup {
-        var urls: [URL]
-        var startedAt: Date
+        var urls: [URL] = []
+        let startedAt: Date
         /// 先の回を開いたウインドウ(まとめ直したものはここで開き直す)。
         weak var openedIn: AppState?
         /// 先の回を新しいタブ・ウインドウで開いたときの、その本(`openedIn` は取れない。まとめ直したものは、この本を読み込んだ
@@ -1316,18 +1303,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let request = BookOpenRequest(url)
         let isPrivate = AppPreferences.isPrivateModeDefault
         Task { @MainActor [weak self] in
-            var parent: AppState?
-            for _ in 0..<30 {
-                guard let self else { return }
-                if let opened = self.launchCoordinator?.openAppState(forBookAt: previousURL, isPrivate: isPrivate), opened.hostWindow != nil {
-                    parent = opened
-                    break
-                }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            let fallback = self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)
+            let found = await self?.waitForWindow(showing: previousURL, isPrivate: isPrivate)
+            let parent = found ?? self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)
             MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") { [weak self] in
-                self?.openInNewWindowOrTab?(request, .newTab, parent ?? fallback, false)
+                self?.openInNewWindowOrTab?(request, .newTab, parent, false)
             }
         }
     }

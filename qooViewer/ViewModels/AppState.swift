@@ -238,7 +238,7 @@ final class AppState: ObservableObject {
         guard canReopenLastBook, let last = lastOpenedBook else { return }
         // 利用者が名指しした「開く」なので、履歴にも残す(2026-10-04 のレビューの R7-7)。控えの要求はサイドパネルのフォルダ
         // ブラウザの通り抜けで開いた本だと「履歴に残さない」のままで、シークレットウインドウへ回す本だと通り抜けの静かな回し方
-        // (焦点を移さない。ContentView の SecretFolderPrivateRedirect)になり、押したのに裏で開いていた。
+        // (焦点を移さない。ContentView.applyShownBookObservers)になり、押したのに裏で開いていた。
         var request = last.request
         request.recordsInHistory = true
         opening.open(request: request)

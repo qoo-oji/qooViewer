@@ -630,15 +630,13 @@ private struct SmartFacetPanel: View {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     if !pinned.isEmpty {
                         Section {
-                            ForEach(pinned) { row in rowView(row, isSelected: selected.contains(row.value), isPinned: true) }
+                            ForEach(pinned) { row in rowView(row, isSelected: selected.contains(row.value)) }
                         } header: {
                             sectionHeader("Pinned")
                         }
                     }
                     Section {
-                        ForEach(others) { row in
-                            rowView(row, isSelected: selected.contains(row.value), isPinned: row.isPinned)
-                        }
+                        ForEach(others) { row in rowView(row, isSelected: selected.contains(row.value)) }
                     } header: {
                         if !pinned.isEmpty { sectionHeader("All") }
                     }
@@ -693,9 +691,9 @@ private struct SmartFacetPanel: View {
             .background(.bar)
     }
 
-    private func rowView(_ row: Row, isSelected: Bool, isPinned: Bool) -> some View {
+    private func rowView(_ row: Row, isSelected: Bool) -> some View {
         SmartFacetPanelRow(
-            title: row.title, count: row.count, isSelected: isSelected, isPinned: isPinned,
+            title: row.title, count: row.count, isSelected: isSelected, isPinned: row.isPinned,
             allowsPinning: allowsPinning,
             onToggle: { state.toggleFacet(row.value, in: field) },
             onPin: { [allowsPinning] in
@@ -1026,13 +1024,13 @@ struct SmartLibraryContent: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var scrollTracker = PanelListScrollTracker(verticalPadding: Self.gridPadding, rowSpacing: Self.spacing)
     /// 寸法を実測する前に頼まれた「見せる」相手(実測が届いたらやり直す)。
-    @State private var pendingRevealID: String?
-    /// `pendingRevealID` の見せ方(束から出た: 戻す位置と、見えていなければ中央へ。`SmartLibraryViewState.RevealRequest`)。
-    @State private var pendingRevealPlacement: RevealPlacement?
+    @State private var pendingReveal: Reveal?
 
-    private struct RevealPlacement: Equatable {
+    /// 見せる相手と見せ方(束から出た: 戻す位置と、見えていなければ中央へ。`SmartLibraryViewState.RevealRequest`)。
+    private struct Reveal: Equatable {
+        let id: String
         var restoringY: CGFloat?
-        var centered: Bool
+        var centered = false
     }
     /// 本を開いて戻ってきたとき・リストから切り替えたときに、離れたときの位置へ戻す段取り(HomeScrollMemory)。
     @State private var scrollRestorer = HomeScrollRestorer()
@@ -1371,8 +1369,8 @@ struct SmartLibraryContent: View {
                     scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
                 }
                 #endif
-                if scrollTracker.update(newValue, rowCount: rowCount(columns: columns.count)), let pendingRevealID {
-                    reveal(pendingRevealID, placement: pendingRevealPlacement)
+                if scrollTracker.update(newValue, rowCount: rowCount(columns: columns.count)), let pendingReveal {
+                    reveal(pendingReveal)
                 }
             }
             // 位置を控え、戻す途中なら届く高さになったところで戻す(HomeScrollRestorer)。
@@ -1416,7 +1414,7 @@ struct SmartLibraryContent: View {
         }
         .onChange(of: state.revealRequest) { _, request in
             // 束から出た(このときだけ届く)。束へ入る前の位置へ戻し、出てきた束が見えていなければ中央へ。
-            if let request { reveal(request.id, placement: RevealPlacement(restoringY: request.restoringY, centered: true)) }
+            if let request { reveal(Reveal(id: request.id, restoringY: request.restoringY, centered: true)) }
         }
         // 本を開いて戻ってきたとき(状態はウインドウが持つので、選んでいた本も開いていた束も残っている)・リストから切り替えたときは、
         // **離れたときの位置から**(2026-09-27。HomeScrollMemory)。控えが無ければ(初めて見る場面)、選んでいる枠が見える所から
@@ -1425,20 +1423,18 @@ struct SmartLibraryContent: View {
             let saved = state.scrollMemory.take(for: state.scrollKey(for: .grid)).map(\.y).flatMap { $0 > 0.5 ? $0 : nil }
             scrollRestorer.begin(saved) { y in scrollPosition.scrollTo(y: y) }
             if saved != nil {
-                pendingRevealID = nil
-                pendingRevealPlacement = nil
+                pendingReveal = nil
                 return
             }
             // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は最小限で、選んでいた本が端に来た)。
             if let id = state.selection.cursor.flatMap({ state.selection.contains($0) ? $0 : nil })
                 ?? state.gridItems.first(where: { state.selection.contains($0.id) })?.id {
-                reveal(id, placement: RevealPlacement(restoringY: nil, centered: true))
+                reveal(Reveal(id: id, centered: true))
             }
         }
         // 絞り込み・検索・並べ替え・棚・束ね方を変えたら先頭から(`SmartLibraryViewState.scrollResetSerial`)。
         .onChange(of: state.scrollResetSerial) { _, _ in
-            pendingRevealID = nil
-            pendingRevealPlacement = nil
+            pendingReveal = nil
             scrollRestorer.begin(nil) { _ in }
             scrollPosition.scrollTo(edge: .top)
         }
@@ -1447,7 +1443,7 @@ struct SmartLibraryContent: View {
         } action: { size in
             gridSize = size
             // 列の数はこの寸法から割り出す。寸法より先に届いた「見せて」は、寸法が決まってからやり直す。
-            if let pendingRevealID { reveal(pendingRevealID, placement: pendingRevealPlacement) }
+            if let pendingReveal { reveal(pendingReveal) }
         }
         // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(`.id` の外に付ける ―― HomeShelfGrid の同じ箇所)。
         .onChange(of: gridID) { marquee.forgetFrames() }
@@ -1514,7 +1510,7 @@ struct SmartLibraryContent: View {
         case .typeSelect(let characters):
             target = state.typeSelect(characters)
         }
-        if let target { reveal(target) }
+        if let target { reveal(Reveal(id: target)) }
         return .handled
     }
 
@@ -1526,39 +1522,29 @@ struct SmartLibraryContent: View {
     /// 枠を見える位置へ(見えていれば動かさない。はみ出していればそのぶんだけ。アニメーションはしない ―― 矢印キーを
     /// 押し続けたときに追いつかない)。寸法をまだ実測していなければ、届いたときにやり直す。
     ///
-    /// - Parameter placement: 束から出たとき(`SmartLibraryViewState.RevealRequest`)。`restoringY` があれば先にその位置へ置いたとして
+    /// 束から出たとき(`SmartLibraryViewState.RevealRequest`)は、`restoringY` があれば先にその位置へ置いたとして
     ///   測り、見えていなければ中央へ寄せる(1 回の scrollTo で。2026-11-29 ―― 以前は束の中の位置のまま最小限に動かしたので、
-    ///   出てきた束がグリッドの一番下に来ていた)。nil なら最小限(矢印キーなど)。
-    private func reveal(_ id: String, placement: RevealPlacement? = nil) {
-        guard let index = state.gridItems.firstIndex(where: { $0.id == id }) else {
-            pendingRevealID = nil
-            pendingRevealPlacement = nil
+    ///   出てきた束がグリッドの一番下に来ていた)。`centered` でなければ最小限(矢印キーなど)。
+    private func reveal(_ request: Reveal) {
+        guard let index = state.gridItems.firstIndex(where: { $0.id == request.id }) else {
+            pendingReveal = nil
             return
         }
         let columns = columnCount
         let row = index / columns
         let rows = rowCount(columns: columns)
         var target: CGFloat?
-        if let restoringY = placement?.restoringY {
+        if let restoringY = request.restoringY {
             // 寸法が今の並びのものになるまで待つ(保留の旗が立ち、次の実測でやり直す)。
             if let base = scrollTracker.scrollOffsetIfReady(restoringY, rowCount: rows) {
                 target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: .centerIfHidden, fromOffset: base) ?? base
             }
         } else {
-            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: placement?.centered == true ? .centerIfHidden : .minimal)
+            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: request.centered ? .centerIfHidden : .minimal)
         }
         scrollTracker.scroll($scrollPosition, to: target)
-        let pending = scrollTracker.hasPendingReveal ? id : nil
-        if pendingRevealID != pending { pendingRevealID = pending }
-        let pendingPlacement = pending == nil ? nil : placement
-        if pendingRevealPlacement != pendingPlacement { pendingRevealPlacement = pendingPlacement }
-    }
-
-    private func openWith(_ book: SmartBook, application: URL) {
-        let locale = locale
-        withResolvedURL(for: book, purpose: .opening) { url in
-            HomeBookOpenWith.open(url, withApplicationAt: application, scoped: false, locale: locale)
-        }
+        let pending = scrollTracker.hasPendingReveal ? request : nil
+        if pendingReveal != pending { pendingReveal = pending }
     }
 
     /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
@@ -1605,7 +1591,11 @@ struct SmartLibraryContent: View {
             .item(title: title("Open in New Normal Window"), isEnabled: isSingle) { openIn(book, .newNormalWindow) },
             .item(title: title("Open in New Private Window"), isEnabled: isSingle) { openIn(book, .newPrivateWindow) },
             .item(title: title("Open in New Tab"), isEnabled: isSingle) { openIn(book, .newTab) },
-            HomeBookOpenWith.menuNode(forBookAt: book.id, isEnabled: isSingle, locale: locale) { openWith(book, application: $0) },
+            HomeBookOpenWith.menuNode(forBookAt: book.id, isEnabled: isSingle, locale: locale) { application in
+                withResolvedURL(for: book, purpose: .opening) { url in
+                    HomeBookOpenWith.open(url, withApplicationAt: application, scoped: false, locale: locale)
+                }
+            },
         ]
         if showsCollections {
             nodes.append(.separator)
@@ -1666,19 +1656,15 @@ struct SmartLibraryContent: View {
         allowsEditing && home.isLibraryFeatureEnabled
     }
 
-    private func collectionMenuLibraries() -> [CollectionMenuLibrary] {
-        CollectionMenuLibrary.libraries(
-            in: collectionStore, sort: home.collectionSort, locale: locale, cache: &collectionMenuCache.cache
-        )
-    }
-
     /// 「コレクションを作成」「コレクションに登録」(グリッドの右クリック)。ライブラリが複数なら作る先はサブメニューで選ぶ
     /// (ファイルブラウザと同じ形。FileBrowserMenuCommand.dynamicChildren)。
     private func collectionMenuNodes(for books: [SmartBook]) -> [MenuNode] {
         let title = locale.text("Create Collection")
         let addTitle = locale.text("Add to Collection")
         guard allowsCollections else { return [.item(title: title, isEnabled: false) {}, .submenu(title: addTitle, isEnabled: false, children: [])] }
-        let libraries = collectionMenuLibraries()
+        let libraries = CollectionMenuLibrary.libraries(
+            in: collectionStore, sort: home.collectionSort, locale: locale, cache: &collectionMenuCache.cache
+        )
         let creation = CollectionMenuLibrary.createMenuNodes(for: libraries) { createCollection(from: books, libraryID: $0) }
         return [
             creation.map { .submenu(title: title, children: $0) } ?? .item(title: title) { createCollection(from: books, libraryID: nil) },
@@ -1702,12 +1688,9 @@ struct SmartLibraryContent: View {
     /// 「コレクションに登録」▸ コレクション。同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
     private func addToCollection(_ books: [SmartBook], collectionID: UUID) {
         guard allowsCollections else { return }
-        withResolvedURLs(for: books) { [collectionAdding] urls in collectionAdding.add(urls, to: collectionID, report: showToast) }
+        withResolvedURLs(for: books) { [collectionAdding] urls in collectionAdding.add(urls, to: collectionID, report: { toast.show($0) }) }
     }
 
-    private func showToast(_ message: String) {
-        toast.show(message)
-    }
 
     /// 右クリックの「コピー」・⌘C。本の実体をペーストボードへ(Finder へ貼るとコピーになる。HomeBookTransfer.swift の冒頭)。
     /// 束は運ばない(ファイルとしての実体が無い)。本が無ければ鳴らす。
@@ -2008,8 +1991,8 @@ private struct SmartGroupCell: View {
             if counts[first] == nil { order.append(first) }
             counts[first, default: 0] += 1
         }
-        return order.max { (counts[$0] ?? 0) < (counts[$1] ?? 0) || ((counts[$0] ?? 0) == (counts[$1] ?? 0)
-            && (order.firstIndex(of: $0) ?? 0) > (order.firstIndex(of: $1) ?? 0)) }
+        let most = counts.values.max()
+        return order.first { counts[$0] == most }
     }
 
     /// 後ろの紙のずらし幅。

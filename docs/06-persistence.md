@@ -744,7 +744,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
     残さない要求のままだと、シークレットウインドウへ回すときに通り抜けの静かな回し方になり、押したのに裏で開いた)。
   - 設定は static(`AppPreferences.opensSecretFolderBooksPrivately` / `currentSecretFolderPrivatePlacement`)で読む。窓を作る所が
     インスタンスを持たないため。テストの中では常に OFF。
-- **WindowGroup の値は表示中の本に揃える**(`ContentView.windowValue` / `WindowValueSync`。同日、実機で判明): `openWindow(id:value:)` は
+- **WindowGroup の値は表示中の本に揃える**(`ContentView.windowValue` / `ContentView.applyShownBookObservers`。同日、実機で判明): `openWindow(id:value:)` は
   同じ値の窓があれば新しく作らずにそれを前へ出すだけなので、値が作ったときの本のままだと、別の本へ移った窓が「その本の窓」として前に
   出て、本は開かなかった(「入れ替え」の後に入れ替えられた本を新しいシークレットウインドウで開けなかった。次の本へ移った窓でも同じ)。
   本を閉じてホームに戻ったら・最初の本が出ずに読み込みが終わったら値は nil(読み込み中は触らない)。

@@ -369,15 +369,7 @@ final class BookOpening: ObservableObject {
         // 自分自身は対象にしない。同じ本をこのウインドウでもう一度開くのは「開き直し」で
         // あって二重に開くことではないため、従来どおり読み込み直す。
         if reusesExistingWindow, !request.bundlesMultipleImages,
-           let url = request.primaryURL,
-           let existingAppState = appState?.launchCoordinator?.openAppState(forBookAt: url, isPrivate: isPrivateWindow),
-           existingAppState !== appState,
-           let existingWindow = existingAppState.hostWindow {
-            // StackNest の参照ファイルを StackNest が書き直していたら(新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み
-            // 直す。こちらで開くと同じ本が 2 つのウインドウで開くので、落として開かない(reloadIfStackNestReferenceChanged)。
-            existingAppState.reloadIfStackNestReferenceChanged(request)
-            existingWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+           let url = request.primaryURL, showWindowAlreadyOpen(bookAt: url, reloadingFor: request) {
             return
         }
 
@@ -494,11 +486,7 @@ final class BookOpening: ObservableObject {
                     // 上の判定は読み替える前のパス ―― 棚のフォルダ ―― で見るので、同じ本が 2 つのウインドウで開き、
                     // 読書位置を取り合った)。開いていれば、そのウインドウを前へ出して読み込みをやめる。
                     if reusesExistingWindow, PlaceKey(target) != PlaceKey(url),
-                       let self, !Task.isCancelled, self.openToken == token,
-                       let existingAppState = self.appState?.launchCoordinator?.openAppState(forBookAt: target, isPrivate: isPrivate),
-                       existingAppState !== appState, let existingWindow = existingAppState.hostWindow {
-                        existingWindow.makeKeyAndOrderFront(nil)
-                        NSApp.activate(ignoringOtherApps: true)
+                       let self, !Task.isCancelled, self.openToken == token, self.showWindowAlreadyOpen(bookAt: target) {
                         self.restoreState(beforeOpen)
                         return
                     }
@@ -588,21 +576,27 @@ final class BookOpening: ObservableObject {
                 // (識別子・ブックマーク)メインで問い合わせていた。指紋は記録しない本でも読書位置の照合に使うので、識別子と
                 // ブックマークだけを記録する本に限る。
                 let sourceURL = loaded.sourceURL
-                let recordsBook = !ViewerViewModel.recordingRule(
+                // この本についてDBへ一切書かないかどうか。シークレットウインドウに加えて、
+                // **その場限りの本**(直接渡された画像から作った本)も同じ扱いにする。
+                // 複数枚をまとめた本のbookIDは実在パスではないため、下のreconcileBookIDIfMovedを
+                // 通すと、iノードが一致した既存のレイアウト/ブックマークのbookIDが
+                // その場限りのIDへ恒久的に書き換わり、復旧不能になる
+                // (詳細はMangaBook.BookOriginのコメント参照)。
+                let skipsPersistence = ViewerViewModel.recordingRule(
                     bookLeavesNoRecord: loaded.leavesNoRecord, isPrivateWindow: isPrivate
                 ).skipsPersistence
                 let facts = await FileSystem.run { access in
-                    var facts = BookSourceFacts.probe(sourceURL, makesBookmark: recordsBook, access: access)
-                    if !recordsBook { facts.fileNodeIdentifier = nil }
+                    var facts = BookSourceFacts.probe(sourceURL, makesBookmark: !skipsPersistence, access: access)
+                    if skipsPersistence { facts.fileNodeIdentifier = nil }
                     return facts
                 }
                 loaded.sourceFacts = facts
                 let book = loaded
-                let probedIdentifier = recordsBook ? facts.fileNodeIdentifier : nil
+                let identifier = facts.fileNodeIdentifier
                 guard !Task.isCancelled, let self else { return }
                 // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
                 // 識別子の写しと比べていた)。
-                let movedCandidates: [String] = if let identifier = probedIdentifier, let itemRecords = self.appState?.metadataStore?.records {
+                let movedCandidates: [String] = if let identifier, let itemRecords = self.appState?.metadataStore?.records {
                     await itemRecords.keys(sharing: identifier)
                 } else {
                     []
@@ -627,15 +621,6 @@ final class BookOpening: ObservableObject {
                 MenuBarMenuGate.shared.run(gateKey) { [weak self] in
                     guard let self, self.openToken == token else { return }
                     self.loadingProgress = nil
-                    // この本についてDBへ一切書かないかどうか。シークレットウインドウに加えて、
-                    // **その場限りの本**(直接渡された画像から作った本)も同じ扱いにする。
-                    // 複数枚をまとめた本のbookIDは実在パスではないため、下のreconcileBookIDIfMovedを
-                    // 通すと、iノードが一致した既存のレイアウト/ブックマークのbookIDが
-                    // その場限りのIDへ恒久的に書き換わり、復旧不能になる
-                    // (詳細はMangaBook.BookOriginのコメント参照)。
-                    let skipsPersistence = ViewerViewModel.recordingRule(
-                        bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: self.isPrivateWindow
-                    ).skipsPersistence
                     // ユーザー要望: レイアウト・ブックマークが、同一ボリューム内での
                     // ファイルの移動・リネームを引き継げるようにしたい。この本を開くたびに、現在の
                     // bookID(パス)でまだ見つからない登録済みデータがあれば、ファイルノード識別子
@@ -648,7 +633,6 @@ final class BookOpening: ObservableObject {
                     // 行の無いストアごとと補完とで最大 7 回、ボリュームへ問い合わせていた ―― 未接続・遅いボリュームでは秒単位で
                     // 止まりうる)。記録の残らない本では使わないので求めない。
                     // 上(反映の前)でメインの外で求めた値(2026-09-27)。ここではボリュームへ問い合わせない。
-                    let identifier = skipsPersistence ? nil : probedIdentifier
                     // **ゴミ箱の中の本では、付け替え・ページの鍵の修理・識別子の補完をしない**(2026-10-04 の監査 O-11)。ブックマークも iノードも
                     // ゴミ箱へ送った本に付いていくので、Finder・ドロップ・編集ウインドウからゴミ箱の中の本を開くと、5 つのストアと読書位置が
                     // ゴミ箱の中のパスへ移っていた ―― 元へ戻しても次に開くまで付いてこず、ゴミ箱を空にすると取り残された。外での移動の追従
@@ -656,16 +640,17 @@ final class BookOpening: ObservableObject {
                     // 開くこと自体は止めない(利用者がゴミ箱の中を名指しした)。読書位置・履歴などの記録は、ほかの本と同じくそのパスで残る。
                     let isInTrash = ItemStatus.isInTrash(book.sourceURL)
                     if !skipsPersistence, !isInTrash {
-                        var movedFrom: [String?] = []
-                        movedFrom.append(self.appState?.layoutStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
-                        movedFrom.append(self.appState?.bookmarkStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
-                        movedFrom.append(self.appState?.metadataStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
-                        // **ライブラリ機能がOFFの間もコレクションの行を追従させる**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2。
-                        // 「止めないもの」の側 ―― AppStores.applyLibraryFeature)。いったんは「登録した本の全件フェッチを伴うので触らない。
-                        // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
-                        // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
-                        // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
-                        movedFrom.append(self.appState?.collectionStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates))
+                        let movedFrom = [
+                            self.appState?.layoutStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
+                            self.appState?.bookmarkStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
+                            self.appState?.metadataStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
+                            // **ライブラリ機能がOFFの間もコレクションの行を追従させる**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2。
+                            // 「止めないもの」の側 ―― AppStores.applyLibraryFeature)。いったんは「登録した本の全件フェッチを伴うので触らない。
+                            // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
+                            // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
+                            // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
+                            self.appState?.collectionStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
+                        ]
                         // 上の 4 つのどれかが元のパスを見つけたら、その元のパスで**4 つと読書位置をまとめて**付け替える(2026-09-22)。
                         // 識別子で探せるのは識別子を持つ行だけで、読書位置は識別子を持たず、メタデータの編集ウインドウ・スマートライブラリ
                         // が作った行も持たないことがある ―― 1 つずつだと、そういう行が古いパスに取り残された(読書位置が無いと 1 ページ目
@@ -674,7 +659,7 @@ final class BookOpening: ObservableObject {
                         if let oldBookID = movedFrom.compactMap({ $0 }).first {
                             let plan = BookRelocationPlan(bookIDs: [oldBookID: book.id], locators: [:])
                             // 知らせの URL の向き。上でメインの外で求めた本の事実(2026-09-27)。
-                            let isDirectory = book.sourceFacts?.isDirectory == true
+                            let hint: URL.DirectoryHint = book.sourceFacts?.isDirectory == true ? .isDirectory : .notDirectory
                             // 4 つのストア・読書位置・記録(窓口 C)をまとめて(アプリの中の移動と同じ手順。記録は次の保存に任せる ―― 以前から)。
                             BookRecordRelocator.relocate(
                                 plan, bookmarkStore: self.appState?.bookmarkStore, layoutStore: self.appState?.layoutStore,
@@ -682,8 +667,7 @@ final class BookOpening: ObservableObject {
                             )
                             let found = FileSystemChange.foundOutsideTheApp([
                                 // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
-                                .init(from: URL(filePath: oldBookID, directoryHint: isDirectory ? .isDirectory : .notDirectory),
-                                      to: URL(filePath: book.id, directoryHint: isDirectory ? .isDirectory : .notDirectory)),
+                                .init(from: URL(filePath: oldBookID, directoryHint: hint), to: URL(filePath: book.id, directoryHint: hint)),
                             ])
                             // メタデータ生成が古いパスを「確かめ済み」のまま持たないように(MetadataGenerator.relocate)。
                             MetadataGenerator.appWide?.relocate(using: found)
@@ -809,9 +793,7 @@ final class BookOpening: ObservableObject {
                     self.appState?.currentBook = nil
                     self.loadRestorePoint = nil
                     self.appState?.clearSiblingBooks()
-                    self.pendingInitialPage = nil
-                    self.pendingInitialEdge = nil
-                    self.pendingStartsSlideshow = false
+                    self.clearPendingInitialPage()
                     // 開けなかった一時コピーは、直前の本でなければもう要らない。
                     self.openingTemporaryCopies = []
                     self.releaseUnusedTemporaryCopies()
@@ -819,6 +801,18 @@ final class BookOpening: ObservableObject {
                 }
             }
         }
+    }
+
+    /// その本を同じ性質の別のウインドウが開いていれば、そちらを前へ出す(出したら true)。
+    private func showWindowAlreadyOpen(bookAt url: URL, reloadingFor request: BookOpenRequest? = nil) -> Bool {
+        guard let existing = appState?.launchCoordinator?.openAppState(forBookAt: url, isPrivate: isPrivateWindow),
+              existing !== appState, let window = existing.hostWindow else { return false }
+        // StackNest の参照ファイルを StackNest が書き直していたら(新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み
+        // 直す。こちらで開くと同じ本が 2 つのウインドウで開くので、落として開かない(reloadIfStackNestReferenceChanged)。
+        if let request { existing.reloadIfStackNestReferenceChanged(request) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return true
     }
 
     /// 読み込み中のオーバーレイの「中止」から呼ぶ。
@@ -1156,10 +1150,10 @@ final class BookOpening: ObservableObject {
 
     /// 待ってから開く入口が、待ち始めるときに呼ぶ(この窓で先に頼まれていた入口の結果を捨てさせる)。
     func beginOpenIntent() -> Intent {
-        Self.openIntentClock += 1
-        latestOpenIntentSerial = Self.openIntentClock
+        let intent = Self.beginOpenIntentForAnyWindow()
+        latestOpenIntentSerial = intent.serial
         dropSupersededOpenWaits()
-        return Intent(serial: latestOpenIntentSerial, openCount: nil)
+        return intent
     }
 
     /// 開く先の窓が待った後でないと決まらない入口の意図(どの窓の意図も進めない)。
@@ -1171,22 +1165,16 @@ final class BookOpening: ObservableObject {
     /// 窓を作る所(`BookWindowOpener.presentNewWindow`)が、本の要求で `openWindow` を呼ぶ直前に
     /// 呼ぶ(RC-2)。
     static func noteWindowCreatingRequest(_ request: BookOpenRequest) {
-        openIntentClock += 1
         let now = ContinuousClock.now
         windowCreatingIntentSerials = windowCreatingIntentSerials.filter { now - $0.value.notedAt < windowCreatingIntentLifetime }
-        windowCreatingIntentSerials[request] = (openIntentClock, now)
+        windowCreatingIntentSerials[request] = (beginOpenIntentForAnyWindow().serial, now)
     }
 
     /// 窓を作った要求を開く(`open(request:isInitialRequest: true)`)。頼んだ時点の番号を引き取る。控えが無ければ(窓を作る所を
     /// 通らずに作られた窓)今の時計で新しく振る ―― 少なくとも、窓が出る前に取られた意図は通さない側へ倒す。開いた回数は数えない。
     private func noteInitialRequest(_ request: BookOpenRequest) {
-        let serial: UInt64
-        if let noted = Self.windowCreatingIntentSerials.removeValue(forKey: request) {
-            serial = noted.serial
-        } else {
-            Self.openIntentClock += 1
-            serial = Self.openIntentClock
-        }
+        let noted = Self.windowCreatingIntentSerials.removeValue(forKey: request)
+        let serial = noted?.serial ?? Self.beginOpenIntentForAnyWindow().serial
         latestOpenIntentSerial = max(latestOpenIntentSerial, serial)
     }
 
@@ -1331,12 +1319,7 @@ final class BookOpening: ObservableObject {
     /// `open(request:)` を受けた・中止した。待っていた入口の結果を開くとき(`intent` あり)は、その意図の番号を引き継ぐ ――
     /// 新しい番号にすると、後から頼まれて別の窓の意図として待っている入口(編集ウインドウ・Finder)まで捨ててしまう。
     private func noteOpenRequest(fulfilling intent: Intent?) {
-        if let intent {
-            latestOpenIntentSerial = max(latestOpenIntentSerial, intent.serial)
-        } else {
-            Self.openIntentClock += 1
-            latestOpenIntentSerial = Self.openIntentClock
-        }
+        latestOpenIntentSerial = max(latestOpenIntentSerial, (intent ?? Self.beginOpenIntentForAnyWindow()).serial)
         openRequestCount += 1
         dropSupersededOpenWaits()
     }
