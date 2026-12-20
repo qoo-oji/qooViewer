@@ -345,7 +345,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 子を読むときに隠しフォルダも出すか(FileBrowserState.showsHiddenFiles を写したもの。変わったら開いている行を読み直す)。
         private var includesHidden = false
         private var isApplyingSelection = false
-        private let menuBuilder = FileBrowserMenuBuilder()
         private var volumeObservation: AnyCancellable?
         private var volumeLoadGeneration = 0
         /// ボリュームの一覧を 1 度読み終えたか(それまではボリュームの配下へ開けない)。
@@ -1582,7 +1581,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 menu.removeAllItems()
                 return
             }
-            menuBuilder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(
                     kind: .tree, entries: [entry], folder: node.url, isTreeRoot: node.kind != .folder
                 ),

@@ -129,18 +129,6 @@ struct MetadataBookTable: NSViewRepresentable {
         }
     }
 
-    /// 右クリックのメニューの項目(画面の側が組む)。`children` があればサブメニュー。
-    struct MenuItem {
-        var title: String
-        var isEnabled = true
-        var state: NSControl.StateValue = .off
-        var children: [MenuItem]?
-        var action: (() -> Void)?
-        var isSeparator = false
-
-        static var separator: MenuItem { MenuItem(title: "", isSeparator: true) }
-    }
-
     /// 本の全体と、そのうち一覧に出す本の位置(並べ替え・絞り込み済み)。**行の写しは受け取らない**
     /// (全冊ぶんの行をもう 1 組作らないため。`MetadataWorkspace.visiblePositions`)。
     var books: [MetadataBookRow]
@@ -168,7 +156,7 @@ struct MetadataBookTable: NSViewRepresentable {
     /// 段を足した(足した位置・書いた文字)。空の文字では呼ばない。
     var insert: (Column, Int, String, MetadataBookRow) -> Void
     /// 右クリックのメニュー(右クリックした本、または選んだ本すべてについて)。
-    var contextMenu: (Set<MetadataBookRow.ID>) -> [MenuItem]
+    var contextMenu: (Set<MetadataBookRow.ID>) -> [MenuNode]
     /// 鍵の列を押した(その本のロックを切り替える)。
     var toggleLock: (MetadataBookRow.ID) -> Void
     /// 表紙の列のセルの中身(SwiftUI)。
@@ -235,7 +223,6 @@ struct MetadataBookTable: NSViewRepresentable {
         // 行の右クリック。中身は開くときに作る。
         let rowMenu = NSMenu()
         rowMenu.delegate = coordinator
-        rowMenu.autoenablesItems = false
         table.menu = rowMenu
         coordinator.table = table
         coordinator.refreshVisibleColumns()
@@ -939,11 +926,13 @@ struct MetadataBookTable: NSViewRepresentable {
             // 列を出す・隠す(見出しの上で右クリック)。ファイル名と鍵の列は隠せない。
             for tableColumn in table.tableColumns {
                 guard let column = Column(tableColumn.identifier), column.isHideable else { continue }
-                let item = NSMenuItem(title: column.titleKey.ui, action: #selector(toggleColumn(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = tableColumn
-                item.state = tableColumn.isHidden ? .off : .on
-                menu.addItem(item)
+                menu.add([.toggle(title: column.titleKey.ui, state: tableColumn.isHidden ? .off : .on) { [weak self] in
+                    guard let self else { return }
+                    tableColumn.isHidden.toggle()
+                    refreshVisibleColumns()
+                    // 隠した列の段で伸びていた行は縮み、出した列の段で伸びる。
+                    noteHeights(IndexSet(integersIn: 0..<rowCount))
+                }])
             }
         }
 
@@ -965,50 +954,15 @@ struct MetadataBookTable: NSViewRepresentable {
                column.lineColumn != nil {
                 let book = book(table.clickedRow)
                 let bookID = book.id
-                let item = MenuItem(title: "Add a Line to “%@”".ui(column.titleKey.ui),
-                                    isEnabled: ids.count == 1 && parent.canEdit(column, book, 1)) { [weak self] in
-                    self?.startInsertion(after: nil, of: bookID, column: column)
-                }
-                menu.addItem(makeItem(item))
-                menu.addItem(.separator())
+                menu.add([
+                    .item(title: "Add a Line to “%@”".ui(column.titleKey.ui),
+                          isEnabled: ids.count == 1 && parent.canEdit(column, book, 1)) { [weak self] in
+                        self?.startInsertion(after: nil, of: bookID, column: column)
+                    },
+                    .separator,
+                ])
             }
-            for item in parent.contextMenu(ids) { menu.addItem(makeItem(item)) }
-        }
-
-        private func makeItem(_ item: MenuItem) -> NSMenuItem {
-            if item.isSeparator { return .separator() }
-            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-            menuItem.isEnabled = item.isEnabled
-            menuItem.state = item.state
-            if let children = item.children {
-                let submenu = NSMenu()
-                submenu.autoenablesItems = false
-                for child in children { submenu.addItem(makeItem(child)) }
-                menuItem.submenu = submenu
-            } else if let action = item.action {
-                menuItem.target = self
-                menuItem.action = #selector(runMenuItem(_:))
-                menuItem.representedObject = ActionBox(action)
-            }
-            return menuItem
-        }
-
-        /// メニューの項目に持たせる閉包(**名前を `perform(_:)` にしない** ―― NSObject の `performSelector:` に化ける。CLAUDE.md)。
-        private final class ActionBox: NSObject {
-            let run: () -> Void
-            init(_ run: @escaping () -> Void) { self.run = run }
-        }
-
-        @objc func runMenuItem(_ sender: NSMenuItem) {
-            (sender.representedObject as? ActionBox)?.run()
-        }
-
-        @objc func toggleColumn(_ sender: NSMenuItem) {
-            guard let tableColumn = sender.representedObject as? NSTableColumn else { return }
-            tableColumn.isHidden.toggle()
-            refreshVisibleColumns()
-            // 隠した列の段で伸びていた行は縮み、出した列の段で伸びる。
-            noteHeights(IndexSet(integersIn: 0..<rowCount))
+            menu.add(parent.contextMenu(ids))
         }
     }
 }

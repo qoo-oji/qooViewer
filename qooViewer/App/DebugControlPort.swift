@@ -419,7 +419,7 @@ final class DebugControlPort {
             // 右クリックメニューを、AppKit の一覧が組むのと同じ部品(FileBrowserMenuBuilder)で組んで中身を返す(⌥ で入れ替わる項目も)。
             let (context, actions) = try await fileBrowserMenuContext(arguments)
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(menu, for: context, actions: actions, locale: stores.preferences.effectiveLocale)
+            FileBrowserMenuBuilder.rebuild(menu, for: context, actions: actions, locale: stores.preferences.effectiveLocale)
             return menu.items.map { item -> [String: Any] in
                 var entry: [String: Any] = ["title": item.title, "isEnabled": item.isEnabled, "isSeparator": item.isSeparatorItem]
                 if item.isAlternate { entry["isAlternate"] = true }

@@ -250,11 +250,10 @@ struct FileBrowserIntegrationTests {
         let folder = try fixture.imageFolder("Pictures")
         let book = try fixture.archive("book.cbz")
         let english = Locale(identifier: "en")
-        let builder = FileBrowserMenuBuilder()
 
         func alternates(_ kind: FileBrowserMenuKind, _ entries: [FileBrowserEntry]) -> [String: NSMenuItem] {
             let menu = NSMenu()
-            builder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: kind, entries: entries, folder: nil),
                 actions: fixture.actions, locale: english
             )
@@ -944,7 +943,7 @@ struct FileBrowserIntegrationTests {
         #expect(titles(.createCollection) == ["Collection Group", "Second"])
         #expect(titles(.addToCollection) == ["Collection Group", "Second"])
         let menu = NSMenu()
-        FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+        FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
         let createItem = try #require(menu.items.first { $0.title == "Create Collection" })
         #expect(createItem.submenu?.items.map(\.title) == ["Collection Group", "Second"])
     }
@@ -958,8 +957,7 @@ struct FileBrowserIntegrationTests {
         let book = try fixture.archive("book.cbz")
         let context = FileBrowserMenuContext(kind: .file, entries: [fixture.entry(book)], folder: nil)
         let menu = NSMenu()
-        let builder = FileBrowserMenuBuilder()
-        builder.rebuild(menu, for: context, actions: fixture.actions, locale: Locale(identifier: "en"))
+        FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: Locale(identifier: "en"))
 
         let exportItem = try #require(menu.items.first { $0.title == "Export Book" })
         let formats = try #require(exportItem.submenu?.items)
@@ -1013,7 +1011,7 @@ struct FileBrowserIntegrationTests {
         }
         func titles(_ context: FileBrowserMenuContext) -> [String] {
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+            FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
             return menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
         }
         let disk = volume("Disk", unmountable: true)
@@ -1100,10 +1098,9 @@ struct FileBrowserIntegrationTests {
         #expect(!FileBrowserMenuCommand.groups(for: .background).joined().contains(.quickLook))
 
         // 項目の target は弱い参照なので、組む側を生かしておく。
-        let builder = FileBrowserMenuBuilder()
         let menu = NSMenu()
         func item(_ entries: [FileBrowserEntry]) throws -> NSMenuItem {
-            builder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: .file, entries: entries, folder: nil),
                 actions: fixture.actions, locale: english
             )
@@ -1164,12 +1161,11 @@ struct FileBrowserIntegrationTests {
         defer { fixture.close() }
         let book = try fixture.archive("book.cbz")
         let english = Locale(identifier: "en")
-        let builder = FileBrowserMenuBuilder()
 
         func alternates(_ kind: FileBrowserMenuKind) -> [String: String] {
             let menu = NSMenu()
             let entries = kind == .background ? [] : [fixture.entry(book)]
-            builder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: kind, entries: entries, folder: nil),
                 actions: fixture.actions, locale: english
             )
@@ -1194,7 +1190,7 @@ struct FileBrowserIntegrationTests {
 
         // 入れ替わる側もサブメニューを持ち、末尾は「その他…」。
         let menu = NSMenu()
-        builder.rebuild(
+        FileBrowserMenuBuilder.rebuild(
             menu, for: FileBrowserMenuContext(kind: .file, entries: [fixture.entry(book)], folder: nil),
             actions: fixture.actions, locale: english
         )
@@ -1211,7 +1207,7 @@ struct FileBrowserIntegrationTests {
         let english = Locale(identifier: "en")
         func titles() -> [String] {
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+            FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
             return menu.items.map(\.title)
         }
         #expect(titles().contains("Create Collection") && titles().contains("Add to Collection"))
@@ -1220,7 +1216,7 @@ struct FileBrowserIntegrationTests {
         #expect(!titles().contains("Create Collection") && !titles().contains("Add to Collection"))
         // 区切り線が 2 本続かない(空になった群を残さない)。
         let menu = NSMenu()
-        FileBrowserMenuBuilder().rebuild(menu, for: context, actions: fixture.actions, locale: english)
+        FileBrowserMenuBuilder.rebuild(menu, for: context, actions: fixture.actions, locale: english)
         for (index, item) in menu.items.enumerated() where item.isSeparatorItem {
             #expect(index > 0 && !menu.items[index - 1].isSeparatorItem)
         }
@@ -1247,7 +1243,7 @@ struct FileBrowserIntegrationTests {
         }
         func titles(_ kind: FileBrowserMenuKind, _ entries: [FileBrowserEntry]) -> [String] {
             let menu = NSMenu()
-            FileBrowserMenuBuilder().rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: kind, entries: entries, folder: nil), actions: fixture.actions,
                 locale: english
             )
@@ -1272,7 +1268,7 @@ struct FileBrowserIntegrationTests {
         #expect(fixture.actions.addToSmartLibrary([folder]) == nil)
         // 区切り線が 2 本続かない(空になった群を残さない)。
         let menu = NSMenu()
-        FileBrowserMenuBuilder().rebuild(
+        FileBrowserMenuBuilder.rebuild(
             menu, for: FileBrowserMenuContext(kind: .folder, entries: [folder], folder: nil), actions: fixture.actions,
             locale: english
         )

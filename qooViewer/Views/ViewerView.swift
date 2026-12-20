@@ -2030,7 +2030,7 @@ struct ViewerView: View {
         // ViewFrameReporterのコメント参照。
         // DBへ書かない本(シークレットウインドウ、またはその場限りの本)ではレイアウトを
         // 保存できないので、サブメニューごと無効にする。**`.contextMenu` の中の `Menu` に `.disabled` は効かない**
-        // (親が押せる見た目のまま残る。CLAUDE.md)ので、押せない Button で描く(FileBrowserDisabledSubmenu と同じ。2026-09-19)。
+        // (親が押せる見た目のまま残る。CLAUDE.md)ので、押せない Button で描く(DisabledSubmenu と同じ。2026-09-19)。
         if viewModel.recording == .discarded {
             Button("Layout") {}
                 .disabled(true)
@@ -2131,24 +2131,14 @@ struct ViewerView: View {
         // 使えない操作」を示す共通の作法(AppState.isPrivateWindowのコメント参照)。
         // シークレットウインドウの普通の本は書き出せる ―― 書き出し自体は保存データを書かないため(カバーの選択は淡色、
         // ページ一覧のディスクキャッシュも読み書きしない。BookExportViewModel.usesPageListCache)。
-        // `.contextMenu` の中の `Menu` に `.disabled` は効かないので、押せない Button で描く(上の「レイアウト」と同じ)。
         // StackNest の参照ファイルの本も書き出さない(MangaBook.canBeExported)。
-        if export.bookExport != nil || !viewModel.book.canBeExported {
-            Button("Export Book") {}
-                .disabled(true)
-        } else {
-            Menu("Export Book") {
-                ForEach(BookExportFormat.allCases) { format in
-                    Button(format.menuTitleKey) {
-                        relay.send { view in
-                            view.export.startBookExport(
-                                format: format, of: view.viewModel, preferences: view.preferences,
-                                bookmarkStore: view.bookmarkStore, layoutStore: view.layoutStore,
-                                metadataStore: view.metadataStore, window: view.hostWindow
-                            )
-                        }
-                    }
-                }
+        BookExportMenu(isEnabled: export.bookExport == nil && viewModel.book.canBeExported) { format in
+            relay.send { view in
+                view.export.startBookExport(
+                    format: format, of: view.viewModel, preferences: view.preferences,
+                    bookmarkStore: view.bookmarkStore, layoutStore: view.layoutStore,
+                    metadataStore: view.metadataStore, window: view.hostWindow
+                )
             }
         }
 

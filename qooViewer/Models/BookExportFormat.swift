@@ -41,7 +41,7 @@ enum BookExportFormat: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 末尾に「…」を付けていない。「…」は「押すと必ず何か尋ねられる」ことを表す記号だが、
     /// この項目は環境設定で固定の保存先を決めてあれば**何も尋ねずにその場で書き出す**
     /// (ユーザー要望の中心。新しい本を開く→書き出す、を操作なしで繰り返せるようにするため)。
-    var menuTitleKey: LocalizedStringKey {
+    var menuTitle: String.LocalizationValue {
         switch self {
         // ウインドウ名の"Export as EPUB"(「EPUBの書き出し」)とは**別のキー**にしてある。
         // あちらは一覧から選んでまとめて書き出すウインドウの名前、こちらはいま開いている本に

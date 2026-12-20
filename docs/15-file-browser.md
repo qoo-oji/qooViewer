@@ -1129,12 +1129,12 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 - **フォルダは淡色にせず、選んだときに調べる**(一覧の読み込みで子フォルダの中を見ない方針。右クリックの「開く」と同じ)。
   メタデータ・書き出しは `ShelfFolderResolver` が画像フォルダ(`.book`)と答えたときだけ進み、そうでなければ「「…」は本ではありません。」を出す。
   コレクションも、本が 1 冊も無ければ同じ報告。
-- 中身が場面で変わるサブメニュー(このアプリケーションで開く・コレクションに登録・本の書き出し)は `FileBrowserMenuNode` の木にして、
-  AppKit(`FileBrowserMenuBuilder`)と SwiftUI(`FileBrowserMenuNodeItems`)が同じものを描く。閉包は `FileBrowserActions` を weak で持つ。
-  AppKit の項目は閉包を `MenuNodeBox`(target。項目の `representedObject` で生かす)に入れる。**その action を `perform(_:)` と名付けない** ――
+- 中身が場面で変わるサブメニュー(このアプリケーションで開く・コレクションに登録・本の書き出し)は `MenuNode` の木にして、
+  AppKit(`FileBrowserMenuBuilder`)と SwiftUI(`MenuNodeItems`)が同じものを描く。閉包は `FileBrowserActions` を weak で持つ。
+  AppKit の項目は閉包を `MenuNodeBox`(`Views/MenuNode.swift`。target。項目の `representedObject` で生かす)に入れる。**その action を `perform(_:)` と名付けない** ――
   NSObject の `performSelector:` と名前がぶつかって `#selector` がそちらを指し、押しても何も起きなかった(実機で発見。テストはメニューを通らず通っていた。
   いまは `FileBrowserIntegrationTests` がメニューを組んで action が NSObject のメソッドでないことを確かめる)。
-- **`FileBrowserMenuNode.item` の画像(このアプリケーションで開くのアプリアイコン)は表示を指定してある**(2026-09-18)。macOS 27 SDK で
+- **`MenuNode.item` の画像(このアプリケーションで開くのアプリアイコン)は表示を指定してある**(2026-09-18)。macOS 27 SDK で
   リンクすると、AppKit・SwiftUI どちらのメニューでも項目の画像は既定で隠れ、普通の画像(アプリアイコン)まで消えていた(実機で確認)。
   Finder は 27 でもアイコンを出すので、AppKit は `NSMenuItem.showsImageOnMacOS27()`(`preferredImageVisibility = .visible`。
   26 SDK には無い API なので `#if compiler(>=6.4)` で包む)、SwiftUI は `.labelStyle(.titleAndIcon)` で揃えた。SF Symbols の項目は OS の既定に任せる。
@@ -1530,7 +1530,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 
 - **SwiftUI の `.contextMenu` の中の `Menu` には `.disabled` が効かない**(macOS 26.6、最小の再現アプリで実測。`Menu` / `Group` / `Section` への
   `.disabled`、`\.isEnabled`、`menuStyle`、`primaryAction` のどれでも親項目は押せる見た目のまま、中の項目だけ淡色)。アイコン表示の右クリックで
-  「圧縮」「展開」が押せるように見えた。淡色のサブメニューは押せない `Button` で描く(`FileBrowserDisabledSubmenu`。矢印は出ないが項目の数は同じ)。
+  「圧縮」「展開」が押せるように見えた。淡色のサブメニューは押せない `Button` で描く(`DisabledSubmenu`。矢印は出ないが項目の数は同じ)。
   AppKit のメニュー(リスト・ツリー)は `autoenablesItems = false` + `isEnabled` で正しく淡色になる。
 - **名前の欄が当たり先になる状態**: アイコン表示の右クリックでサブメニューを開いて Esc で閉じたあと、リストの `hitTest` が
   `validateProposedFirstResponder` を尋ねずに名前の欄を返すようになった(ログで実測。ウインドウはキーのまま)。右クリックが表に届かずメニューが開かない、

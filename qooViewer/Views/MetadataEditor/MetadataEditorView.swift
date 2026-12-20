@@ -992,8 +992,7 @@ struct MetadataBookTableView: View {
     // MARK: 右クリック
 
     /// 右クリックのメニュー。1 冊だけでも複数でも同じ並び(その場で意味の無い項目は淡色)。
-    private func contextMenu(_ ids: Set<String>) -> [MetadataBookTable.MenuItem] {
-        typealias Item = MetadataBookTable.MenuItem
+    private func contextMenu(_ ids: Set<String>) -> [MenuNode] {
         let books = ids.compactMap { workspace.row($0) }
         let editable = Set(books.filter { !$0.isLocked }.map(\.id))
         let lockedIDs = Set(books.filter(\.isLocked).map(\.id))
@@ -1002,63 +1001,63 @@ struct MetadataBookTableView: View {
         // 一覧の順(連番はこの順に振る)。
         let orderedEditable = workspace.rows.map(\.id).filter { editable.contains($0) }
 
-        var items: [Item] = []
+        var items: [MenuNode] = []
         // ロック
         if !lockedIDs.isEmpty && lockedIDs.count == ids.count {
-            items.append(Item(title: "Unlock".ui) { workspace.setLocked(ids, false) })
+            items.append(.item(title: "Unlock".ui) { workspace.setLocked(ids, false) })
         } else {
-            items.append(Item(title: "Lock".ui) { workspace.setLocked(ids, true) })
+            items.append(.item(title: "Lock".ui) { workspace.setLocked(ids, true) })
             if !lockedIDs.isEmpty {
-                items.append(Item(title: "Unlock".ui) { workspace.setLocked(lockedIDs, false) })
+                items.append(.item(title: "Unlock".ui) { workspace.setLocked(lockedIDs, false) })
             }
         }
         items.append(.separator)
         // シリーズと巻
-        items.append(Item(title: "Make Into One Series…".ui, isEnabled: hasEditable) { sheet = .series(editable) })
-        items.append(Item(title: "Number the Volumes…".ui, isEnabled: orderedEditable.count > 1) {
+        items.append(.item(title: "Make Into One Series…".ui, isEnabled: hasEditable) { sheet = .series(editable) })
+        items.append(.item(title: "Number the Volumes…".ui, isEnabled: orderedEditable.count > 1) {
             sheet = .numbering(orderedEditable)
         })
-        items.append(Item(title: "Remove From Series".ui, isEnabled: hasEditable) { workspace.removeFromSeries(editable) })
-        items.append(Item(title: "Clear Volume Number".ui, isEnabled: hasEditable) { workspace.clearVolumes(editable) })
-        items.append(Item(title: "Revert Series to Proposal".ui, isEnabled: hasEditable) {
+        items.append(.item(title: "Remove From Series".ui, isEnabled: hasEditable) { workspace.removeFromSeries(editable) })
+        items.append(.item(title: "Clear Volume Number".ui, isEnabled: hasEditable) { workspace.clearVolumes(editable) })
+        items.append(.item(title: "Revert Series to Proposal".ui, isEnabled: hasEditable) {
             workspace.revertSeries(editable)
         })
         items.append(.separator)
         // 欄。シリーズと巻も並べる(2026-09-22、利用者の指摘: まとめて変える所にシリーズが無い)。中身は一覧の欄を
         // 直接直したときと同じ(`commit`): シリーズは確定した名前、空ならシリーズから外す。巻はシリーズ名のある本だけ。
         let fields: [QMBookMetadata.Field] = [.title, .authors, .series, .volume, .genre, .event, .source, .info]
-        items.append(Item(title: "Change a Field".ui, isEnabled: hasEditable, children: fields.map { field in
-            Item(title: field.labelKey.ui + "…") { sheet = .field(field, editable) }
+        items.append(.submenu(title: "Change a Field".ui, isEnabled: hasEditable, children: fields.map { field in
+            .item(title: field.labelKey.ui + "…") { sheet = .field(field, editable) }
         }))
         items.append(.separator)
         // 読み直す
         // 名前はツールバーのボタンと揃える(利用者の指示 2026-09-21)。
-        items.append(Item(title: "Regenerate Metadata".ui, isEnabled: hasEditable) {
+        items.append(.item(title: "Regenerate Metadata".ui, isEnabled: hasEditable) {
             tableAlert = .regenerate(editable)
         })
         // ファイル名の解析ルール: 使うルールセットを切り替えるだけ(読み直しは「メタデータを再生成」。利用者の指示 2026-09-21)。
         let overridden = Set(ids.filter { workspace.hasPresetOverride($0) })
-        var ruleSetItems: [Item] = [
-            Item(title: "Automatic".ui,
-                 state: overridden.isEmpty ? .on : (overridden.count == ids.count ? .off : .mixed)) {
+        var ruleSetItems: [MenuNode] = [
+            .toggle(title: "Automatic".ui,
+                    state: overridden.isEmpty ? .on : (overridden.count == ids.count ? .off : .mixed)) {
                 workspace.setRuleSet(editable, to: nil)
             },
             .separator,
         ]
         ruleSetItems += workspace.rules.presetCatalog.entries.map { entry in
             let chosen = Set(overridden.filter { workspace.presetName(for: $0) == entry.id })
-            return Item(title: entry.preset.displayName,
-                        state: chosen.isEmpty ? .off : (chosen.count == ids.count ? .on : .mixed)) {
+            return .toggle(title: entry.preset.displayName,
+                           state: chosen.isEmpty ? .off : (chosen.count == ids.count ? .on : .mixed)) {
                 workspace.setRuleSet(editable, to: entry.id)
             }
         }
-        items.append(Item(title: "File Name Parsing Rules".ui, isEnabled: hasEditable, children: ruleSetItems))
+        items.append(.submenu(title: "File Name Parsing Rules".ui, isEnabled: hasEditable, children: ruleSetItems))
         items.append(.separator)
         // どの本でも削除できる: 一覧から消え、DB の登録と下書きも消える(利用者の指示 2026-09-22。以前は「登録か下書きが
         // ある本だけ」で、提案のままの本では淡色だった ―― 削除したいのに押せず、押せない理由も見えなかった)。
         // 「このフォルダを対象外にする」は、一覧に並ぶのは本なのにフォルダを指す項目で分かりにくい、と外した(同日)。
         // 対象外のフォルダは、ツールバーの対象外のフォルダのシートで足す。
-        items.append(Item(title: "Delete Metadata…".ui) {
+        items.append(.item(title: "Delete Metadata…".ui) {
             tableAlert = .delete(ids)
         })
         items.append(.separator)
@@ -1066,21 +1065,22 @@ struct MetadataBookTableView: View {
         // 「コレクションに登録」は見つかる本だけを入れる。相手の機能が OFF なら出さない。
         let found = books.filter { !$0.isMissing }
         let single = books.count == 1 ? found.first : nil
-        items.append(Item(title: "Open".ui, isEnabled: single != nil) { if let single { openBook(single) } })
+        items.append(.item(title: "Open".ui, isEnabled: single != nil) { if let single { openBook(single) } })
         if preferences.fileBrowserFeatureEnabled {
-            items.append(Item(title: "Show in File Browser".ui, isEnabled: single != nil) {
+            items.append(.item(title: "Show in File Browser".ui, isEnabled: single != nil) {
                 if let single { showInFileBrowser(single) }
             })
         }
         if preferences.libraryFeatureEnabled {
             let libraries = CollectionMenuLibrary.libraries(from: directory.directory, locale: preferences.effectiveLocale)
-            items.append(Item(title: "Add to Collection".ui, isEnabled: !found.isEmpty,
-                              children: collectionItems(libraries) { addToCollection(found, collectionID: $0) }))
+            items.append(.submenu(title: "Add to Collection".ui, isEnabled: !found.isEmpty, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: preferences.effectiveLocale) {
+                addToCollection(found, collectionID: $0)
+            }))
         }
         items.append(.separator)
         // どこにある本かを辿れるように(2026-09-22、利用者の要望)。見つからない本は、残っているいちばん近いフォルダを開く。
-        items.append(Item(title: "Show in Finder".ui) { showInFinder(books) })
-        items.append(Item(title: "Copy File Name".ui) {
+        items.append(.item(title: "Show in Finder".ui) { showInFinder(books) })
+        items.append(.item(title: "Copy File Name".ui) {
             let names = ids.sorted().map { URL(fileURLWithPath: $0, isDirectory: false).lastPathComponent }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
@@ -1135,25 +1135,6 @@ extension MetadataBookTableView {
             let urls = zip(ids, located).map { id, url in url ?? URL(filePath: id) }
             adding.add(urls, to: collectionID) { [self] message in showToast(message) }
         }
-    }
-
-    /// 「コレクションに登録」のサブメニュー(ライブラリが 1 つなら 1 段。CollectionMenuLibrary.addMenuNodes と同じ形)。
-    fileprivate func collectionItems(
-        _ libraries: [CollectionMenuLibrary], add: @escaping (UUID) -> Void
-    ) -> [MetadataBookTable.MenuItem] {
-        typealias Item = MetadataBookTable.MenuItem
-        func items(_ library: CollectionMenuLibrary) -> [Item] {
-            guard !library.collections.isEmpty else { return [Item(title: "No Collections".ui, isEnabled: false)] }
-            // フォルダと同期しているコレクションは淡色(手では足せない。ほかの「コレクションに登録」と同じ ――
-            // CollectionMenuLibrary.syncedCollectionIDs)。
-            return library.collections.map { collection in
-                Item(title: collection.name, isEnabled: !library.syncedCollectionIDs.contains(collection.id)) {
-                    add(collection.id)
-                }
-            }
-        }
-        if libraries.count == 1, let only = libraries.first { return items(only) }
-        return libraries.map { Item(title: $0.name, children: items($0)) }
     }
 
     /// 「Finder で表示」。実在する本は Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らない)、

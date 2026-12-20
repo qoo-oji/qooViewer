@@ -114,23 +114,19 @@ struct AddToCollectionMenu: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let title = locale.text("Add to Collection")
-        if isEnabled, !books.isEmpty {
-            let adding = adding
-            let books = books
-            let decidedNotSecret: Set<String> = booksAreDecidedNotSecret ? Set(books.map(\.path)) : []
-            let report: @MainActor @Sendable (String) -> Void = report
-            Menu(title) {
-                FileBrowserMenuNodeItems(nodes: CollectionMenuLibrary.addMenuNodes(
-                    for: CollectionMenuLibrary.libraries(from: directory.directory, locale: locale), locale: locale
-                ) { collectionID in
-                    adding.add(books, to: collectionID, decidedNotSecret: decidedNotSecret, report: report)
-                })
-            }
-        } else {
-            // `.contextMenu` の中の `Menu` には `.disabled` が効かない(FileBrowserDisabledSubmenu の型コメント)。
-            FileBrowserDisabledSubmenu(title: title)
-        }
+        let isEnabled = isEnabled && !books.isEmpty
+        let adding = adding
+        let books = books
+        let decidedNotSecret: Set<String> = booksAreDecidedNotSecret ? Set(books.map(\.path)) : []
+        let report: @MainActor @Sendable (String) -> Void = report
+        MenuNodeItems(nodes: [.submenu(
+            title: locale.text("Add to Collection"), isEnabled: isEnabled,
+            children: isEnabled ? CollectionMenuLibrary.addMenuNodes(
+                for: CollectionMenuLibrary.libraries(from: directory.directory, locale: locale), locale: locale
+            ) { collectionID in
+                adding.add(books, to: collectionID, decidedNotSecret: decidedNotSecret, report: report)
+            } : []
+        )])
     }
 }
 
@@ -234,14 +230,25 @@ enum HomeBookOpenWith {
         }
     }
 
-    /// 本のパスの名前だけで候補を引く(ディスクに触らない。本は書庫・PDF・EPUB のファイルか、画像のフォルダ)。
-    static func applications(forBookAt path: String) -> [OpenWithApplications.Application] {
+    /// 「このアプリケーションで開く」のサブメニュー(2026-09-14、ユーザー要望。ファイルブラウザの右クリックと同じ中身)。選んだアプリの
+    /// 場所を `open` へ渡す。複数選んでいる間は淡色にする(`isEnabled`。ほかの 1 冊向けの項目と同じ)。
+    ///
+    /// **候補は本のパスの名前だけで引く**(SwiftUI の `.contextMenu` の中身はセルの本体評価の一部として組まれるので、ここでディスクに
+    /// 触らない。BookOpenContextMenuItems の型コメント)。本は書庫・PDF・EPUB のファイルか、画像のフォルダのどちらか。
+    static func menuNode(
+        forBookAt path: String, isEnabled: Bool, locale: Locale, open: @escaping @MainActor (URL) -> Void
+    ) -> MenuNode {
+        guard isEnabled else { return .submenu(title: locale.text("Open With"), isEnabled: false, children: []) }
         let name = (path as NSString).lastPathComponent
         let isFile = isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
         // `URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する(2026-10-11 の規約監査)。向きは名前で決めたものを渡す。
-        return OpenWithApplications.shared.applications(
+        let applications = OpenWithApplications.shared.applications(
             for: URL(filePath: path, directoryHint: isFile ? .notDirectory : .isDirectory), isDirectory: !isFile, isPackage: false
         )
+        return .submenu(title: locale.text("Open With"), children: OpenWithApplications.shared.menuNodes(
+            for: applications, locale: locale, open: open,
+            chooseOther: { OpenWithApplications.chooseApplication(locale: locale, itemNames: [name], then: open) }
+        ))
     }
 }
 
@@ -249,33 +256,21 @@ enum HomeBookOpenWith {
 
 /// 「本の書き出し」のサブメニュー(SwiftUI の右クリック用。ファイルブラウザ・ビューアの右クリックと同じ 3 形式)。
 struct BookExportMenu: View {
-    var isEnabled = true
-    let start: @MainActor (BookExportFormat) -> Void
+    let isEnabled: Bool
+    let start: @MainActor @Sendable (BookExportFormat) -> Void
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let title = locale.text("Export Book")
-        if isEnabled {
-            Menu(title) {
-                ForEach(BookExportFormat.allCases) { format in
-                    Button(format.menuTitleKey) { start(format) }
-                }
-            }
-        } else {
-            FileBrowserDisabledSubmenu(title: title)
-        }
+        MenuNodeItems(nodes: [.submenu(
+            title: locale.text("Export Book"), isEnabled: isEnabled, children: BookExportFormat.menuNodes(locale: locale, start: start)
+        )])
     }
 }
 
 extension BookExportFormat {
-    /// 「本の書き出し」のサブメニューの中身(AppKit の右クリック用)。
+    /// 「本の書き出し」のサブメニューの中身。
     @MainActor
-    static func menuNodes(locale: Locale, start: @escaping @MainActor (BookExportFormat) -> Void) -> [FileBrowserMenuNode] {
-        allCases.map { format in
-            .item(
-                title: locale.text(format.menuTitleResource), image: nil, isEnabled: true,
-                action: { start(format) }
-            )
-        }
+    static func menuNodes(locale: Locale, start: @escaping @MainActor @Sendable (BookExportFormat) -> Void) -> [MenuNode] {
+        allCases.map { format in .item(title: locale.text(format.menuTitle)) { start(format) } }
     }
 }

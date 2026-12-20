@@ -536,7 +536,9 @@ struct CollectionDetailView: View {
                 }
             )
             .disabled(!isSingle)
-            openWithMenu(for: item, isEnabled: isSingle)
+            MenuNodeItems(nodes: [HomeBookOpenWith.menuNode(forBookAt: item.bookID, isEnabled: isSingle, locale: locale) { [id = item.id] in
+                openItem(id, withApplicationAt: $0)
+            }])
             Divider()
             // 「コピー」(2026-09-23、利用者の指示)。選んだ本をまとめてコピーできる(Finder へ貼るとコピーになる)。
             // 編集モードを条件にしない(棚をいじる操作ではない)。シークレットウインドウでも使える(何も記録しない)。
@@ -598,41 +600,6 @@ struct CollectionDetailView: View {
     }
 
     // MARK: - このアプリケーションで開く
-
-    /// 「このアプリケーションで開く」(2026-09-14、ユーザー要望。ファイルブラウザの右クリックと同じ中身)。
-    ///
-    /// **候補は名前だけで引く**(`.contextMenu` の中身はセルの本体評価の一部として組まれるので、ここでディスクに触らない。
-    /// BookOpenContextMenuItems の型コメント)。本は書庫・PDF・EPUB のファイルか、画像のフォルダのどちらかなので、
-    /// 記録してあるパスの拡張子で見分ける。ブックマークの解決は選ばれてから。
-    /// 複数選んでいる間は押せない(ほかの 1 冊向けの項目と同じ)。`.contextMenu` の中の `Menu` には `.disabled` が
-    /// 効かないので、押せない `Button` で描く(FileBrowserDisabledSubmenu の型コメント)。
-    @ViewBuilder
-    private func openWithMenu(for item: CollectionItemRow, isEnabled: Bool) -> some View {
-        let title = locale.text("Open With")
-        if isEnabled {
-            let path = item.bookID
-            let name = (path as NSString).lastPathComponent
-            let isFile = isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
-            // `URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する(2026-10-11 の規約監査)。向きは名前で決めたものを渡す。
-            let applications = OpenWithApplications.shared.applications(
-                for: URL(filePath: path, directoryHint: isFile ? .notDirectory : .isDirectory), isDirectory: !isFile, isPackage: false
-            )
-            let itemID = item.id
-            Menu(title) {
-                FileBrowserMenuNodeItems(nodes: OpenWithApplications.shared.menuNodes(
-                    for: applications, locale: locale,
-                    open: { application in openItem(itemID, withApplicationAt: application) },
-                    chooseOther: {
-                        OpenWithApplications.chooseApplication(locale: locale, itemNames: [name]) { application in
-                            openItem(itemID, withApplicationAt: application)
-                        }
-                    }
-                ))
-            }
-        } else {
-            FileBrowserDisabledSubmenu(title: title)
-        }
-    }
 
     /// 選んだアプリで本を開く。コレクションが持つのはセキュリティスコープ付きのブックマークなので、スコープを開けたまま
     /// 渡し、アプリが受け取り終えてから閉じる(開けていないと、サンドボックスが相手のアプリへ読み取りの許可を渡せない)。

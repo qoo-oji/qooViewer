@@ -100,7 +100,7 @@ struct OpenBookExportSheet: View {
     private var configurationView: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(format.menuTitleKey)
+                Text(preferences.effectiveLocale.text(format.menuTitle))
                     .font(.headline)
                 Text(displayName)
                     .font(.subheadline)

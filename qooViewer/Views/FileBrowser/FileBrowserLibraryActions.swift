@@ -453,16 +453,6 @@ extension FileBrowserEntry {
     }
 }
 
-/// 右クリックメニューのうち、中身が場面で変わるサブメニューの項目(段階 8)。リスト・ツリー(AppKit)と
-/// アイコン表示(SwiftUI)が同じものを描く。**閉包は FileBrowserActions を weak で持つ**(FileBrowserActions の型コメント)。
-enum FileBrowserMenuNode {
-    case item(title: String, image: NSImage?, isEnabled: Bool, action: @MainActor () -> Void)
-    /// チェックの付く項目(自動リネームの規則。2026-09-15)。押すと `action`(値の反転は受け取る側が決める)。
-    case toggle(title: String, isOn: Bool, isEnabled: Bool, action: @MainActor () -> Void)
-    case submenu(title: String, isEnabled: Bool, children: [FileBrowserMenuNode])
-    case separator
-}
-
 extension FileBrowserMenuCommand {
     /// 中身が場面で変わるサブメニュー(コレクションを作成〈ライブラリが複数のとき〉・このアプリケーションで開く・
     /// 常にこのアプリケーションで開く・コレクションに登録・本の書き出し)。
@@ -470,7 +460,7 @@ extension FileBrowserMenuCommand {
     @MainActor
     func dynamicChildren(
         in context: FileBrowserMenuContext, actions: FileBrowserActions, locale: Locale
-    ) -> [FileBrowserMenuNode]? {
+    ) -> [MenuNode]? {
         let entries = context.entries
         switch self {
         case .openWith:
@@ -497,25 +487,9 @@ extension FileBrowserMenuCommand {
         case .autoRename:
             return actions.autoRenameMenuNodes(for: entries, locale: locale)
         case .exportBook:
-            return BookExportFormat.allCases.map { format in
-                .item(
-                    title: locale.text(format.menuTitleResource), image: nil, isEnabled: true,
-                    action: { [weak actions] in actions?.exportBook(entries, format: format) }
-                )
-            }
+            return BookExportFormat.menuNodes(locale: locale) { [weak actions] format in actions?.exportBook(entries, format: format) }
         default:
             return nil
-        }
-    }
-}
-
-extension BookExportFormat {
-    /// `menuTitleKey` の文字列版(AppKit のメニュー項目用。同じキー)。
-    var menuTitleResource: String.LocalizationValue {
-        switch self {
-        case .epub: "Export This Book as EPUB"
-        case .pdf: "Export This Book as PDF"
-        case .cbz: "Export This Book as CBZ"
         }
     }
 }

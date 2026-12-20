@@ -283,7 +283,6 @@ struct FileBrowserIconView: NSViewRepresentable {
         /// 効率の監査 B10。以前は `updateNSView` のたび ―― 状態のどの値が変わっても ―― 全行をなめて選択を組み立てていた。1 万件の
         /// フォルダでクリック 1 回に 2 回)。表を読み直したときは必ず写す。
         private var appliedSelectionRevision: Int?
-        private let menuBuilder = FileBrowserMenuBuilder()
         /// 名前を編集している項目とそのセル。
         /// 編集中の項目(始めた時点の姿)と、そのセル。
         private var editing: (entry: FileBrowserEntry, cell: FileBrowserIconCellView)?
@@ -835,7 +834,7 @@ struct FileBrowserIconView: NSViewRepresentable {
             guard let collection else { return }
             let folder = displayedFolder
             guard let clicked = collection.clickedIndexPath?.item, entries.indices.contains(clicked) else {
-                menuBuilder.rebuild(
+                FileBrowserMenuBuilder.rebuild(
                     menu, for: FileBrowserMenuContext(kind: .background, entries: [], folder: folder),
                     actions: actions, locale: locale
                 )
@@ -845,7 +844,7 @@ struct FileBrowserIconView: NSViewRepresentable {
             let targets = selected.contains(clicked)
                 ? selected.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
                 : [entries[clicked]]
-            menuBuilder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: .of(entries[clicked]), entries: targets, folder: folder),
                 actions: actions, locale: locale
             )

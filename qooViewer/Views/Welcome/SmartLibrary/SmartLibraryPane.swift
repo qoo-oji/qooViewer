@@ -1358,7 +1358,7 @@ struct SmartLibraryContent: View {
                                 .marqueeCell(item.id, in: marquee)
                                 // Finder などへ運ぶと本がコピーされる(2026-09-23。HomeBookTransfer.swift の冒頭)。
                                 .homeBookDragSource { beginDrag(from: item) }
-                                .contextMenu { contextMenu(for: item) }
+                                .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: state.contextTargets(for: item))) }
                         case .group(let grouping, let name, let books):
                             SmartGroupCell(grouping: grouping, name: name, books: books, width: state.coverSize,
                                            coverShape: preferences.smartLibraryCoverShape,
@@ -1370,14 +1370,7 @@ struct SmartLibraryContent: View {
                                 .onTapGesture { clicked(item) }
                                 .contextMenuHover(id: item.id, in: contextHighlight)
                                 .marqueeCell(item.id, in: marquee)
-                                .contextMenu {
-                                    Button(grouping == .author ? "Show Books by This Author" : "Show Books in Series") {
-                                        state.openedGroup = name
-                                    }
-                                    if grouping == .series, let first = books.first {
-                                        Button("Open First Volume") { open(first) }
-                                    }
-                                }
+                                .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: [item])) }
                         }
                     }
                 }
@@ -1605,72 +1598,6 @@ struct SmartLibraryContent: View {
         if pendingRevealPlacement != pendingPlacement { pendingRevealPlacement = pendingPlacement }
     }
 
-    /// 本の右クリック。**右クリックした本が選択に入っていれば選んだ本の全部が相手**(`SmartLibraryViewState.contextTargets`)。
-    /// 1 冊を相手にする操作(開く・ファイルブラウザで表示・メタデータの編集)は、複数が相手のあいだ淡色にする
-    /// (コレクションの中のカバーと同じ。押せてしまうと、どの 1 冊に効くのか画面から読めない)。
-    /// 「情報を見る」はファイルブラウザの右クリックと同じ Finder の情報ウインドウ(2026-09-22、利用者の指示)。
-    /// リスト表示の右クリック(`listMenu`)も同じ項目・同じ動き。
-    @ViewBuilder
-    private func contextMenu(for item: SmartGridItem) -> some View {
-        let items = state.contextTargets(for: item)
-        let targets = Self.books(in: items)
-        // 「1 つだけ」は束も数えて決める(2026-10-04、監査 SL-11。以前は本だけを数え、本と束をまとめて選ぶと、インスペクタは
-        // 「2 項目」なのに「開く」「メタデータの編集…」が 1 冊に効いた)。
-        let isSingle = items.count == 1 && targets.count == 1
-        if let book = targets.first {
-            BookOpenContextMenuItems(
-                onOpen: { open(book) },
-                onOpenIn: { openIn(book, $0) }
-            )
-            .disabled(!isSingle)
-            openWithMenu(for: book, isEnabled: isSingle)
-            if showsCollections {
-                Divider()
-                collectionMenuItems(for: targets)
-            }
-            Divider()
-            Button("Copy") { copy(targets) }
-            Divider()
-            Button("Show in Finder") { showInFinder(targets) }
-            if revealInFileBrowser.isFeatureEnabled {
-                Button("Show in File Browser") { showInFileBrowser(book) }
-                    .disabled(!isSingle)
-            }
-            Button("Get Info") { getInfo(targets) }
-            Divider()
-            // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
-            Button("Edit Metadata…") { editMetadata(book) }
-                .disabled(!allowsEditing || !isSingle)
-            // 「本の書き出し」(2026-09-23。ファイルブラウザの右クリックと同じ。書き出し自体は保存データを書かないので、シークレット
-            // ウインドウでも使える ―― カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
-            BookExportMenu(isEnabled: isSingle && exportRequest == nil) { format in startExport(book, format: format) }
-        }
-    }
-
-    /// 「このアプリケーションで開く」(2026-09-23。コレクションの中の本と同じ中身。候補は名前だけで引く)。
-    @ViewBuilder
-    private func openWithMenu(for book: SmartBook, isEnabled: Bool) -> some View {
-        let title = locale.text("Open With")
-        if isEnabled {
-            Menu(title) { FileBrowserMenuNodeItems(nodes: openWithNodes(for: book)) }
-        } else {
-            FileBrowserDisabledSubmenu(title: title)
-        }
-    }
-
-    private func openWithNodes(for book: SmartBook) -> [FileBrowserMenuNode] {
-        let locale = locale
-        return OpenWithApplications.shared.menuNodes(
-            for: HomeBookOpenWith.applications(forBookAt: book.id), locale: locale,
-            open: { application in openWith(book, application: application) },
-            chooseOther: {
-                OpenWithApplications.chooseApplication(locale: locale, itemNames: [(book.id as NSString).lastPathComponent]) { application in
-                    openWith(book, application: application)
-                }
-            }
-        )
-    }
-
     private func openWith(_ book: SmartBook, application: URL) {
         let locale = locale
         withResolvedURL(for: book, purpose: .opening) { url in
@@ -1695,63 +1622,61 @@ struct SmartLibraryContent: View {
         }
     }
 
-    /// リスト表示の右クリック(AppKit のメニュー。中身はグリッドの `contextMenu` / 束の右クリックと同じ)。
-    private func listMenu(clicked: SmartGridItem, targets: [SmartGridItem]) -> [SmartLibraryListView.MenuItem] {
+    /// 右クリックのメニュー。グリッド(SwiftUI)とリスト(AppKit)が同じ並びを描く。束なら、その束だけが相手。
+    ///
+    /// 本は、**右クリックした本が選択に入っていれば選んだ本の全部が相手**(`targets`。`SmartLibraryViewState.contextTargets`)。
+    /// 1 冊を相手にする操作(開く・ファイルブラウザで表示・メタデータの編集)は、複数が相手のあいだ淡色にする
+    /// (コレクションの中のカバーと同じ。押せてしまうと、どの 1 冊に効くのか画面から読めない)。
+    /// 「情報を見る」はファイルブラウザの右クリックと同じ Finder の情報ウインドウ(2026-09-22、利用者の指示)。
+    private func contextMenu(clicked: SmartGridItem, targets: [SmartGridItem]) -> [MenuNode] {
+        let locale = locale
         func title(_ key: String.LocalizationValue) -> String { locale.text(key) }
-        typealias Item = SmartLibraryListView.MenuItem
         if case .group(let grouping, let name, let books) = clicked {
-            var items = [Item(title: title(grouping == .author ? "Show Books by This Author" : "Show Books in Series"),
-                              action: { state.openedGroup = name })]
-            if grouping == .series, let first = books.first {
-                items.append(Item(title: title("Open First Volume"), action: { open(first) }))
-            }
-            return items
+            var nodes: [MenuNode] = [
+                .item(title: title(grouping == .author ? "Show Books by This Author" : "Show Books in Series")) { state.openedGroup = name },
+            ]
+            if grouping == .series, let first = books.first { nodes.append(.item(title: title("Open First Volume")) { open(first) }) }
+            return nodes
         }
         let books = Self.books(in: targets)
         guard let book = books.first else { return [] }
-        // 束も数える(contextMenu(for:) と同じ。監査 SL-11)。
+        // 「1 つだけ」は束も数えて決める(2026-10-04、監査 SL-11。以前は本だけを数え、本と束をまとめて選ぶと、インスペクタは
+        // 「2 項目」なのに「開く」「メタデータの編集…」が 1 冊に効いた)。
         let isSingle = targets.count == 1 && books.count == 1
-        var items: [Item] = [
-            Item(title: title("Open"), isEnabled: isSingle, action: { open(book) }),
+        var nodes: [MenuNode] = [
+            .item(title: title("Open"), isEnabled: isSingle) { open(book) },
             .separator,
-            Item(title: title("Open in New Normal Window"), isEnabled: isSingle, action: { openIn(book, .newNormalWindow) }),
-            Item(title: title("Open in New Private Window"), isEnabled: isSingle, action: { openIn(book, .newPrivateWindow) }),
-            Item(title: title("Open in New Tab"), isEnabled: isSingle, action: { openIn(book, .newTab) }),
-            Item(title: title("Open With"), isEnabled: isSingle, submenu: isSingle ? openWithNodes(for: book) : []),
+            .item(title: title("Open in New Normal Window"), isEnabled: isSingle) { openIn(book, .newNormalWindow) },
+            .item(title: title("Open in New Private Window"), isEnabled: isSingle) { openIn(book, .newPrivateWindow) },
+            .item(title: title("Open in New Tab"), isEnabled: isSingle) { openIn(book, .newTab) },
+            HomeBookOpenWith.menuNode(forBookAt: book.id, isEnabled: isSingle, locale: locale) { openWith(book, application: $0) },
         ]
         if showsCollections {
-            let libraries = collectionMenuLibraries()
-            let isEnabled = allowsCollections
-            items.append(.separator)
-            if let nodes = CollectionMenuLibrary.createMenuNodes(for: libraries, create: { createCollection(from: books, libraryID: $0) }) {
-                items.append(Item(title: title("Create Collection"), isEnabled: isEnabled, submenu: nodes))
-            } else {
-                items.append(Item(
-                    title: title("Create Collection"), isEnabled: isEnabled, action: { createCollection(from: books, libraryID: nil) }
-                ))
-            }
-            items.append(Item(
-                title: title("Add to Collection"), isEnabled: isEnabled,
-                submenu: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) { addToCollection(books, collectionID: $0) }
-            ))
+            nodes.append(.separator)
+            nodes += collectionMenuNodes(for: books)
         }
-        items += [
+        nodes += [
             .separator,
-            Item(title: title("Copy"), action: { copy(books) }),
+            .item(title: title("Copy")) { copy(books) },
             .separator,
-            Item(title: title("Show in Finder"), action: { showInFinder(books) }),
+            .item(title: title("Show in Finder")) { showInFinder(books) },
         ]
         if revealInFileBrowser.isFeatureEnabled {
-            items.append(Item(title: title("Show in File Browser"), isEnabled: isSingle, action: { showInFileBrowser(book) }))
+            nodes.append(.item(title: title("Show in File Browser"), isEnabled: isSingle) { showInFileBrowser(book) })
         }
-        items.append(Item(title: title("Get Info"), action: { getInfo(books) }))
-        items.append(.separator)
-        items.append(Item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle, action: { editMetadata(book) }))
-        items.append(Item(
-            title: title("Export Book"), isEnabled: isSingle && exportRequest == nil,
-            submenu: BookExportFormat.menuNodes(locale: locale) { format in startExport(book, format: format) }
-        ))
-        return items
+        nodes += [
+            .item(title: title("Get Info")) { getInfo(books) },
+            .separator,
+            // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
+            .item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle) { editMetadata(book) },
+            // 「本の書き出し」(2026-09-23。ファイルブラウザの右クリックと同じ。書き出し自体は保存データを書かないので、シークレット
+            // ウインドウでも使える ―― カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
+            .submenu(
+                title: title("Export Book"), isEnabled: isSingle && exportRequest == nil,
+                children: BookExportFormat.menuNodes(locale: locale) { startExport(book, format: $0) }
+            ),
+        ]
+        return nodes
     }
 
     /// メニューバーから、選んでいる本を Finder / ファイルブラウザで表示する。在るかの確かめは右クリックと同じ(withResolvedURL)。
@@ -1793,30 +1718,18 @@ struct SmartLibraryContent: View {
 
     /// 「コレクションを作成」「コレクションに登録」(グリッドの右クリック)。ライブラリが複数なら作る先はサブメニューで選ぶ
     /// (ファイルブラウザと同じ形。FileBrowserMenuCommand.dynamicChildren)。
-    @ViewBuilder
-    private func collectionMenuItems(for books: [SmartBook]) -> some View {
-        if allowsCollections {
-            enabledCollectionMenuItems(for: books)
-        } else {
-            // `.contextMenu` の中の `Menu` には `.disabled` が効かない(FileBrowserDisabledSubmenu の型コメント)。
-            FileBrowserDisabledSubmenu(title: locale.text("Create Collection"))
-            FileBrowserDisabledSubmenu(title: locale.text("Add to Collection"))
-        }
-    }
-
-    @ViewBuilder
-    private func enabledCollectionMenuItems(for books: [SmartBook]) -> some View {
+    private func collectionMenuNodes(for books: [SmartBook]) -> [MenuNode] {
+        let title = locale.text("Create Collection")
+        let addTitle = locale.text("Add to Collection")
+        guard allowsCollections else { return [.item(title: title, isEnabled: false) {}, .submenu(title: addTitle, isEnabled: false, children: [])] }
         let libraries = collectionMenuLibraries()
-        if let nodes = CollectionMenuLibrary.createMenuNodes(for: libraries, create: { createCollection(from: books, libraryID: $0) }) {
-            Menu("Create Collection") { FileBrowserMenuNodeItems(nodes: nodes) }
-        } else {
-            Button("Create Collection") { createCollection(from: books, libraryID: nil) }
-        }
-        Menu("Add to Collection") {
-            FileBrowserMenuNodeItems(nodes: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) {
+        let creation = CollectionMenuLibrary.createMenuNodes(for: libraries) { createCollection(from: books, libraryID: $0) }
+        return [
+            creation.map { .submenu(title: title, children: $0) } ?? .item(title: title) { createCollection(from: books, libraryID: nil) },
+            .submenu(title: addTitle, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) {
                 addToCollection(books, collectionID: $0)
-            })
-        }
+            }),
+        ]
     }
 
     /// 「コレクションを作成」。名前を訊くシート(ホームが持つ。WelcomeView.creationSheet)を積む。ここに並ぶのは 1 冊ずつの本なので、
@@ -1949,7 +1862,7 @@ struct SmartLibraryContent: View {
                 state.openedGroup = nil
                 return true
             },
-            menu: { clicked, targets in listMenu(clicked: clicked, targets: targets) },
+            menu: contextMenu(clicked:targets:),
             onCopy: { items in copy(items) },
             onDragBegan: { [weak appState] urls in HomeBookDragTracker.begin(urls, from: appState) }
         )

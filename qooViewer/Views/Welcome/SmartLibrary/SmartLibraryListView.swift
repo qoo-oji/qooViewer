@@ -30,18 +30,6 @@ import SwiftUI
 /// ■ リーク
 /// 閉包・delegate・メニューは `dismantleNSView` で切る(CLAUDE.md「NSViewRepresentable の callbacks」)。
 struct SmartLibraryListView: NSViewRepresentable {
-    /// 右クリックのメニューの項目(画面が組む)。
-    struct MenuItem {
-        var title: String
-        var isEnabled = true
-        var action: (() -> Void)?
-        var isSeparator = false
-        /// サブメニュー(「コレクションを作成」〈ライブラリが複数のとき〉・「コレクションに登録」)。あれば `action` は使わない。
-        var submenu: [FileBrowserMenuNode]?
-
-        static var separator: MenuItem { MenuItem(title: "", isSeparator: true) }
-    }
-
     let items: [SmartGridItem]
     let selection: SmartGridSelection
     let sortKey: SmartSortKey
@@ -68,7 +56,7 @@ struct SmartLibraryListView: NSViewRepresentable {
     /// ⌘↑(束から出る)。出られなければ false。
     var onLeaveGroup: () -> Bool
     /// 右クリックした行と、相手にする行(選択に入っていれば選択の全部)。
-    var menu: (_ clicked: SmartGridItem, _ targets: [SmartGridItem]) -> [MenuItem]
+    var menu: (_ clicked: SmartGridItem, _ targets: [SmartGridItem]) -> [MenuNode]
     /// ⌘C(選んでいる行。束の行も含む ―― 何を運ぶかは画面が決める)。
     var onCopy: ([SmartGridItem]) -> Void
     /// 行のドラッグが始まった(運ぶ本の URL)。同じウインドウの「本を開く」受け口が断るための記録を付ける(HomeBookDragTracker。
@@ -131,7 +119,6 @@ struct SmartLibraryListView: NSViewRepresentable {
 
         let rowMenu = NSMenu()
         rowMenu.delegate = coordinator
-        rowMenu.autoenablesItems = false
         outline.menu = rowMenu
         let headerMenu = NSMenu()
         headerMenu.delegate = coordinator
@@ -620,11 +607,11 @@ struct SmartLibraryListView: NSViewRepresentable {
                 // 列を出す・隠す(題の列は隠せない)。
                 for tableColumn in outline.tableColumns {
                     guard let column = Column(rawValue: tableColumn.identifier.rawValue), column.isHideable else { continue }
-                    let item = NSMenuItem(title: tableColumn.title, action: #selector(toggleColumn(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = tableColumn
-                    item.state = tableColumn.isHidden ? .off : .on
-                    menu.addItem(item)
+                    menu.add([.toggle(title: tableColumn.title, state: tableColumn.isHidden ? .off : .on) { [weak self] in
+                        tableColumn.isHidden.toggle()
+                        // 列を出し入れしたら題の列で幅を吸収する(ファイルブラウザのリストと同じ)。
+                        self?.columnFitter.fit()
+                    }])
                 }
                 return
             }
@@ -633,41 +620,9 @@ struct SmartLibraryListView: NSViewRepresentable {
             let targets: [SmartGridItem] = outline.selectedRowIndexes.contains(clicked)
                 ? outline.selectedRowIndexes.compactMap { node(atRow: $0)?.item }
                 : [clickedNode.item]
-            for item in parent.menu(clickedNode.item, targets) { menu.addItem(makeItem(item)) }
+            menu.add(parent.menu(clickedNode.item, targets))
         }
 
-        private func makeItem(_ item: MenuItem) -> NSMenuItem {
-            if item.isSeparator { return .separator() }
-            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-            menuItem.isEnabled = item.isEnabled
-            if let submenu = item.submenu {
-                menuItem.submenu = FileBrowserMenuBuilder.menu(from: submenu)
-                return menuItem
-            }
-            if let action = item.action {
-                menuItem.target = self
-                menuItem.action = #selector(runMenuItem(_:))
-                menuItem.representedObject = ActionBox(action)
-            }
-            return menuItem
-        }
-
-        /// メニューの項目に持たせる閉包(**名前を `perform(_:)` にしない** ―― NSObject の `performSelector:` に化ける。CLAUDE.md)。
-        private final class ActionBox: NSObject {
-            let run: () -> Void
-            init(_ run: @escaping () -> Void) { self.run = run }
-        }
-
-        @objc func runMenuItem(_ sender: NSMenuItem) {
-            (sender.representedObject as? ActionBox)?.run()
-        }
-
-        @objc func toggleColumn(_ sender: NSMenuItem) {
-            guard let tableColumn = sender.representedObject as? NSTableColumn else { return }
-            tableColumn.isHidden.toggle()
-            // 列を出し入れしたら題の列で幅を吸収する(ファイルブラウザのリストと同じ)。
-            columnFitter.fit()
-        }
     }
 }
 

@@ -55,7 +55,7 @@ enum HomeMenuKeyRouting {
 /// メニューバーのサブメニュー。**淡色のときは押せない `Button` で描く**(2026-10-04 の監査 X-1)。
 ///
 /// メニューバーの `Menu` に `.disabled` を付けても、中の項目が淡色になるだけで親の項目は押せる見た目のまま残る(2026-10-03・10-04 の実機。
-/// `.contextMenu` の中と同じ ―― FileBrowserDisabledSubmenu)。淡色のときに中身を作らない項目(「コレクションに登録」「このアプリケーションで
+/// `.contextMenu` の中と同じ ―― DisabledSubmenu)。淡色のときに中身を作らない項目(「コレクションに登録」「このアプリケーションで
 /// 開く」)では、押せる見た目の親を開くと空のサブメニューが出た。中の項目に `.disabled` を足しても親の見た目は変わらないので、親ごと
 /// 描き分ける。押せない `Button` には矢印が出ないが、項目の数は変わらない(MenuBarMenuGate)。
 ///
@@ -63,13 +63,13 @@ enum HomeMenuKeyRouting {
 /// 閉包の暗黙の強い捕まえと食い違う(Swift 6.4 の #ImplicitStrongCapture)うえ、閉じたウインドウを次の作り直しまで抱える。
 struct MenuBarSubmenu<Content: View>: View {
     private let label: Text
-    private let disabledLabel: FileBrowserDisabledSubmenu
+    private let disabledLabel: DisabledSubmenu
     let isEnabled: Bool
     private let content: Content
 
     init(_ titleKey: LocalizedStringKey, isEnabled: Bool, @ViewBuilder content: () -> Content) {
         label = Text(titleKey)
-        disabledLabel = FileBrowserDisabledSubmenu(titleKey)
+        disabledLabel = DisabledSubmenu(titleKey)
         self.isEnabled = isEnabled
         self.content = content()
     }
@@ -277,7 +277,7 @@ struct HomeMenuItems: View {
         // 淡色のときは中身を作らないので、`Menu` のままだと押せる見た目の親から空のサブメニューが出た(監査 X-1)。
         MenuBarSubmenu("Add to Collection", isEnabled: selection?.canUseAsBooks == true) {
             if let actions = appState?.fileBrowserActions, let selection, selection.canUseAsBooks {
-                FileBrowserMenuNodeItems(nodes: FileBrowserMenuCommand.addToCollection.dynamicChildren(
+                MenuNodeItems(nodes: FileBrowserMenuCommand.addToCollection.dynamicChildren(
                     in: FileBrowserMenuContext(
                         kind: .file, entries: actions.state?.selectedEntries ?? [], folder: actions.state?.currentFolder
                     ),
@@ -382,7 +382,7 @@ struct FileBrowserFileMenuItems: View {
         MenuBarSubmenu("Open With", isEnabled: selection?.canOpenWith == true) {
             if let actions = appState?.fileBrowserActions, let selection, selection.canOpenWith {
                 let entries = actions.state?.selectedEntries ?? []
-                FileBrowserMenuNodeItems(nodes: OpenWithApplications.shared.menuNodes(
+                MenuNodeItems(nodes: OpenWithApplications.shared.menuNodes(
                     for: actions.openWithApplications(for: entries), locale: locale,
                     open: { [weak actions] application in actions?.open(entries, withApplicationAt: application) },
                     chooseOther: { [weak actions] in actions?.chooseApplicationAndOpen(entries) }

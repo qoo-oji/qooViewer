@@ -1188,18 +1188,11 @@ enum FileBrowserMenuCommand {
 
 /// AppKitの一覧(リスト・ツリー)の右クリックメニューを組む。項目は`FileBrowserMenuCommand`に委ねる。
 @MainActor
-final class FileBrowserMenuBuilder: NSObject {
-    private var context = FileBrowserMenuContext(kind: .background, entries: [], folder: nil)
-    private weak var actions: FileBrowserActions?
-
+enum FileBrowserMenuBuilder {
     /// `menu`の中身を`context`向けに作り直す。空きスペースには「表示」「表示順序」のサブメニューも付ける。
-    func rebuild(_ menu: NSMenu, for context: FileBrowserMenuContext, actions: FileBrowserActions?, locale: Locale) {
+    static func rebuild(_ menu: NSMenu, for context: FileBrowserMenuContext, actions: FileBrowserActions?, locale: Locale) {
         menu.removeAllItems()
-        // 既定の autoenablesItems = true は、対象がアクションに応答するだけで項目を有効にし、`isEnabled` を
-        // 無視する(段階3から、淡色にしたはずの項目がすべて押せる状態だった。段階4の実機検証 2026-09-13)。
-        menu.autoenablesItems = false
-        self.context = context
-        self.actions = actions
+        menu.autoenablesItems = false // 理由は NSMenu.add(_:)
         guard let actions else { return }
         for group in FileBrowserMenuCommand.groups(
             for: context.kind, includesLibrary: actions.isLibraryFeatureEnabled,
@@ -1207,249 +1200,59 @@ final class FileBrowserMenuBuilder: NSObject {
         ) {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             for command in group {
-                menu.addItem(fullMenuItem(for: command, locale: locale, actions: actions))
+                menu.addItem(item(for: command, in: context, locale: locale, actions: actions))
                 // ⌥ を押している間だけ入れ替わる項目(Finder と同じ)。AppKit の決まり: 元の項目の**すぐ後ろ**に置き、
                 // キーは同じ(どちらも無し)で修飾キーだけ違える。メニューを開いたまま ⌥ を押す・離すと、その場で入れ替わる。
                 if let alternate = command.optionAlternate(for: context.entries, actions: actions) {
-                    let item = fullMenuItem(for: alternate, locale: locale, actions: actions)
+                    let item = self.item(for: alternate, in: context, locale: locale, actions: actions)
                     item.isAlternate = true
                     item.keyEquivalentModifierMask = [.option]
                     menu.addItem(item)
                 }
                 // アンマウントできるボリュームなら「ゴミ箱に入れる」(と ⌥ の「すぐに削除…」)の後ろに「“名前”を取り出す」。
                 if command == .moveToTrash, FileBrowserActions.ejectTarget(context.entries) != nil {
-                    menu.addItem(fullMenuItem(for: .eject, locale: locale, actions: actions))
+                    menu.addItem(item(for: .eject, in: context, locale: locale, actions: actions))
                 }
             }
         }
         guard context.kind == .background, let state = actions.state else { return }
         menu.addItem(.separator())
-        let view = NSMenu()
-        for mode in FileBrowserViewMode.allCases {
-            let item = NSMenuItem(title: locale.text(mode.menuTitle),
-                                  action: #selector(chooseViewMode(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = mode.rawValue
-            item.state = state.viewMode == mode ? .on : .off
-            view.addItem(item)
-        }
-        let viewItem = NSMenuItem(title: locale.text("View"), action: nil, keyEquivalent: "")
-        viewItem.submenu = view
-        menu.addItem(viewItem)
-
-        let sort = NSMenu()
-        for key in FolderBrowserSortKey.allCases {
-            let item = NSMenuItem(title: locale.text(key.titleValue),
-                                  action: #selector(chooseSortKey(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = key.rawValue
-            item.state = state.sortKey == key ? .on : .off
-            sort.addItem(item)
-        }
-        sort.addItem(.separator())
-        for direction in FolderBrowserSortDirection.allCases {
-            let item = NSMenuItem(title: locale.text(direction.titleValue),
-                                  action: #selector(chooseSortDirection(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = direction.rawValue
-            item.state = state.sortDirection == direction ? .on : .off
-            sort.addItem(item)
-        }
-        let sortItem = NSMenuItem(title: locale.text("Sort By"), action: nil, keyEquivalent: "")
-        sortItem.submenu = sort
-        menu.addItem(sortItem)
+        menu.add([
+            .submenu(title: locale.text("View"), children: FileBrowserViewMode.allCases.map { mode in
+                .toggle(title: locale.text(mode.menuTitle), state: state.viewMode == mode ? .on : .off) { [weak state] in
+                    state?.viewMode = mode
+                }
+            }),
+            .submenu(title: locale.text("Sort By"), children: FolderBrowserSortKey.allCases.map { key in
+                .toggle(title: locale.text(key.titleValue), state: state.sortKey == key ? .on : .off) { [weak state] in
+                    state?.sortKey = key
+                }
+            } + [.separator] + FolderBrowserSortDirection.allCases.map { direction in
+                .toggle(title: locale.text(direction.titleValue), state: state.sortDirection == direction ? .on : .off) {
+                    [weak state] in state?.sortDirection = direction
+                }
+            }),
+        ])
     }
 
     /// 1 項目ぶん(サブメニューを持つものは中身ごと)。
-    private func fullMenuItem(for command: FileBrowserMenuCommand, locale: Locale, actions: FileBrowserActions) -> NSMenuItem {
-        let item = menuItem(for: command, locale: locale, actions: actions)
+    private static func item(
+        for command: FileBrowserMenuCommand, in context: FileBrowserMenuContext, locale: Locale, actions: FileBrowserActions
+    ) -> NSMenuItem {
+        let item = NSMenuItem(
+            title: command.title(in: context, locale: locale, actions: actions), isEnabled: command.isEnabled(in: context, actions: actions)
+        ) { [weak actions] in
+            if let actions { command.perform(in: context, actions: actions) }
+        }
         if let nodes = command.dynamicChildren(in: context, actions: actions, locale: locale) {
-            item.action = nil
-            item.submenu = Self.menu(from: nodes)
+            item.submenu = NSMenu(nodes: nodes)
         } else if let children = command.submenu {
-            item.action = nil
             let submenu = NSMenu()
             submenu.autoenablesItems = false
-            for child in children {
-                submenu.addItem(menuItem(for: child, locale: locale, actions: actions))
-            }
+            submenu.items = children.map { Self.item(for: $0, in: context, locale: locale, actions: actions) }
             item.submenu = submenu
         }
         return item
     }
-
-    private func menuItem(for command: FileBrowserMenuCommand, locale: Locale, actions: FileBrowserActions) -> NSMenuItem {
-        let item = NSMenuItem(
-            title: command.title(in: context, locale: locale, actions: actions),
-            action: #selector(performCommand(_:)), keyEquivalent: ""
-        )
-        item.target = self
-        item.representedObject = CommandBox(command)
-        item.isEnabled = command.isEnabled(in: context, actions: actions)
-        return item
-    }
-
-    /// 場面で変わるサブメニュー(FileBrowserMenuNode)を NSMenu に。スマートライブラリのリストの右クリックも使う。
-    static func menu(from nodes: [FileBrowserMenuNode]) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for node in nodes {
-            switch node {
-            case .separator:
-                menu.addItem(.separator())
-            case .item(let title, let image, let isEnabled, let action):
-                let item = NSMenuItem(title: title, action: #selector(MenuNodeBox.invokeAction(_:)), keyEquivalent: "")
-                let box = MenuNodeBox(action)
-                item.target = box
-                // target は weak なので、箱は項目の representedObject に持たせて生かす。
-                item.representedObject = box
-                item.image = image
-                item.showsImageOnMacOS27()
-                item.isEnabled = isEnabled
-                menu.addItem(item)
-            case .toggle(let title, let isOn, let isEnabled, let action):
-                let item = NSMenuItem(title: title, action: #selector(MenuNodeBox.invokeAction(_:)), keyEquivalent: "")
-                let box = MenuNodeBox(action)
-                item.target = box
-                item.representedObject = box
-                item.state = isOn ? .on : .off
-                item.isEnabled = isEnabled
-                menu.addItem(item)
-            case .submenu(let title, let isEnabled, let children):
-                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                item.submenu = Self.menu(from: children)
-                item.isEnabled = isEnabled
-                menu.addItem(item)
-            }
-        }
-        return menu
-    }
-
-    /// 場面で変わる項目の閉包を NSMenuItem の target にするための箱。
-    ///
-    /// **action を `perform(_:)` と名付けない**(段階 8 の実機検証 2026-09-14)。NSObject の `perform(_:)`(`performSelector:`)と
-    /// 名前がぶつかり、`#selector` がそちらを指して、項目を押しても何も起きなかった(テストはメニューを通らないので通っていた)。
-    private final class MenuNodeBox: NSObject {
-        let action: @MainActor () -> Void
-        init(_ action: @escaping @MainActor () -> Void) { self.action = action }
-        @objc func invokeAction(_ sender: NSMenuItem) { action() }
-    }
-
-    @objc private func performCommand(_ sender: NSMenuItem) {
-        guard let box = sender.representedObject as? CommandBox, let actions else { return }
-        box.command.perform(in: context, actions: actions)
-    }
-
-    @objc private func chooseViewMode(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let mode = FileBrowserViewMode(rawValue: raw) else { return }
-        actions?.state?.viewMode = mode
-    }
-
-    @objc private func chooseSortKey(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let key = FolderBrowserSortKey(rawValue: raw) else { return }
-        actions?.state?.sortKey = key
-    }
-
-    @objc private func chooseSortDirection(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let direction = FolderBrowserSortDirection(rawValue: raw) else { return }
-        actions?.state?.sortDirection = direction
-    }
-
-    /// 項目の`representedObject`に列挙型を載せるための箱。
-    private final class CommandBox: NSObject {
-        let command: FileBrowserMenuCommand
-        init(_ command: FileBrowserMenuCommand) { self.command = command }
-    }
 }
 
-/// 場面で変わるサブメニューの中身(SwiftUI 版)。
-struct FileBrowserMenuNodeItems: View {
-    let nodes: [FileBrowserMenuNode]
-
-    var body: some View {
-        ForEach(Array(nodes.enumerated()), id: \.offset) { _, node in
-            switch node {
-            case .separator:
-                Divider()
-            case .item(let title, let image, let isEnabled, let action):
-                Button {
-                    action()
-                } label: {
-                    if let image {
-                        // macOS 27 SDK ではメニューの画像が既定で隠れる(NSMenuItem.showsImageOnMacOS27 のコメント)。
-                        // SwiftUI 側は`.titleAndIcon`で表示を指定する(macOS 27 のリリースノートが示す方法)。
-                        Label { Text(verbatim: title) } icon: { Image(nsImage: image) }
-                            .labelStyle(.titleAndIcon)
-                    } else {
-                        Text(verbatim: title)
-                    }
-                }
-                .disabled(!isEnabled)
-            case .toggle(let title, let isOn, let isEnabled, let action):
-                // Toggle の `set` は渡される値を使わない(HomeMenuItems の型コメント)。
-                Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
-                    Text(verbatim: title)
-                }
-                .disabled(!isEnabled)
-            case .submenu(let title, let isEnabled, let children):
-                if isEnabled {
-                    Menu {
-                        FileBrowserMenuNodeItems(nodes: children)
-                    } label: {
-                        Text(verbatim: title)
-                    }
-                } else {
-                    FileBrowserDisabledSubmenu(title: title)
-                }
-            }
-        }
-    }
-}
-
-/// 淡色のサブメニューの代わり。**SwiftUI の `.contextMenu` の中の `Menu` には `.disabled` が効かない**(2026-09-14、macOS 26.6 で実測。
-/// `.disabled` を `Menu` / `Group` / `Section` に付ける・`\.isEnabled` を入れる・`menuStyle` を変える・`primaryAction` 付き、のどれも親項目は
-/// 押せる見た目のままで、中の項目だけが淡色になった)。押せない `Button` は矢印が出ないが、項目の数は変わらない。
-/// ファイルブラウザのアイコン表示は 2026-09-15 に AppKit のメニューへ移ったので、使うのはコレクションの中の右クリック。
-///
-/// **メニューバーの `Menu` も同じ**(2026-10-03 と 2026-10-04 の実機: 親は押せる見た目のまま、中の項目は淡色)。メニューバーでは
-/// `MenuBarSubmenu` がこれで描き分ける(監査 X-1。淡色のときに中身を空にしていた「コレクションに登録」「このアプリケーションで開く」は、
-/// 押せる見た目の親を開くと空のサブメニューが出た)。
-struct FileBrowserDisabledSubmenu: View {
-    private let label: Text
-
-    init(title: String) {
-        label = Text(verbatim: title)
-    }
-
-    /// 題が LocalizedStringKey のとき(メニューバー。`Text` の引き方は `Menu("…")` と同じ)。
-    init(_ titleKey: LocalizedStringKey) {
-        label = Text(titleKey)
-    }
-
-    var body: some View {
-        Button {} label: { label }
-            .disabled(true)
-    }
-}
-
-extension NSMenuItem {
-    /// 画像を必ず表示させる。`FileBrowserMenuNode.item`の画像(「このアプリケーションで開く」のアプリアイコン)用。
-    ///
-    /// ■ macOS 27 SDK でリンクするとメニューの画像が既定で隠れる(2026-09-18、実機で確認)
-    /// macOS 27 から、メニューバーと右クリックメニューの項目の画像は AppKit が表示するかどうかを決め、
-    /// 既定では隠す。SF Symbols は 26 SDK 以降でリンクしたアプリから、アプリアイコンのような普通の画像も
-    /// **27 SDK でリンクしたアプリから**隠れる(macOS 27 リリースノート 170477566 / 179374305)。
-    /// Finder の「このアプリケーションで開く」は 27 でもアイコン付きなので、それに揃えて表示を指定する。
-    /// SF Symbols の項目(ほかのメニュー)は OS の新しい既定に任せ、ここは通さない。
-    ///
-    /// `preferredImageVisibility`は macOS 27 SDK にしかないので、`#if compiler`で 26 SDK(CI の Xcode 26.6)の
-    /// ビルドから外す。26 SDK でリンクしたビルドは普通の画像が隠れないので、外れても見た目は変わらない。
-    func showsImageOnMacOS27() {
-        #if compiler(>=6.4)
-        if #available(macOS 27.0, *) {
-            preferredImageVisibility = .visible
-        }
-        #endif
-    }
-}

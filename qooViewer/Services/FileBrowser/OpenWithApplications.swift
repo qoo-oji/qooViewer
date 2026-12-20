@@ -179,12 +179,12 @@ final class OpenWithApplications {
     // MARK: - メニューと開く処理(ファイルブラウザとコレクションの右クリックで共有)
 
     /// 「このアプリケーションで開く」のサブメニューの中身。既定のアプリ・区切り・残り・区切り・「その他…」。
-    /// **閉包は呼び出し側が weak で包んだものを渡す**(FileBrowserMenuNode の型コメント)。
+    /// **閉包は呼び出し側が weak で包んだものを渡す**(MenuNode の型コメント)。
     func menuNodes(
         for applications: [Application], locale: Locale,
         open: @escaping @MainActor (URL) -> Void, chooseOther: @escaping @MainActor () -> Void
-    ) -> [FileBrowserMenuNode] {
-        var nodes: [FileBrowserMenuNode] = applications.map { application in
+    ) -> [MenuNode] {
+        var nodes: [MenuNode] = applications.map { application in
             let title = application.isDefault
                 ? locale.text("%@ (default)", application.name)
                 : application.name
@@ -196,7 +196,7 @@ final class OpenWithApplications {
         }
         if !nodes.isEmpty { nodes.append(.separator) }
         nodes.append(.item(
-            title: locale.text("Other…"), image: nil, isEnabled: true, action: { chooseOther() }
+            title: locale.text("Other…"), action: { chooseOther() }
         ))
         return nodes
     }

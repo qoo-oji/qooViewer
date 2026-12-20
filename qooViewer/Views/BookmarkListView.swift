@@ -2361,36 +2361,12 @@ private struct PageLayoutStateMenuButton: View {
     }
 
     private func showMenu() {
-        // NSMenuItem.targetは強参照ではないため、メニューが出ている間ハンドラを生かしておく
-        // 必要がある。popUp(positioning:at:in:)はメニューが閉じるまで戻らない(モーダル)ので、
-        // このローカル変数の寿命でちょうど足りる。
-        let handler = PageLayoutMenuHandler(onChange: onChange)
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-
-        let noLayoutItem = NSMenuItem(
-            title: locale.text("No Layout"),
-            action: #selector(PageLayoutMenuHandler.selectState(_:)),
-            keyEquivalent: ""
-        )
-        noLayoutItem.target = handler
-        // representedObjectがnil = 「レイアウトなし」(PageLayoutStateにはこの状態を表す
-        // ケースが無い。PageLayoutState.swiftのコメント参照)。
-        noLayoutItem.representedObject = nil
-        noLayoutItem.state = currentState == nil ? .on : .off
-        menu.addItem(noLayoutItem)
-
-        for state in PageLayoutState.allCases {
-            let item = NSMenuItem(
-                title: state.title(locale: locale),
-                action: #selector(PageLayoutMenuHandler.selectState(_:)),
-                keyEquivalent: ""
-            )
-            item.target = handler
-            item.representedObject = state.rawValue
-            item.state = state == currentState ? .on : .off
-            menu.addItem(item)
-        }
+        // nil = 「レイアウトなし」(PageLayoutStateにはこの状態を表すケースが無い。PageLayoutState.swiftのコメント参照)。
+        let menu = NSMenu(nodes: ([nil] + PageLayoutState.allCases).map { state in
+            .toggle(title: state?.title(locale: locale) ?? locale.text("No Layout"), state: state == currentState ? .on : .off) {
+                onChange(state)
+            }
+        })
 
         // 表示位置はクリックしたイベントの位置から決める。
         //
@@ -2410,22 +2386,6 @@ private struct PageLayoutStateMenuButton: View {
             // (in: nilのときatはスクリーン座標)。
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         }
-    }
-}
-
-/// NSMenuItemのaction(セレクタ)を、SwiftUI側のクロージャへ橋渡しするだけの受け皿。
-/// NSMenuItemはブロックを直接受け取れないため、target/action用のNSObjectが必要になる。
-@MainActor
-private final class PageLayoutMenuHandler: NSObject {
-    private let onChange: (PageLayoutState?) -> Void
-
-    init(onChange: @escaping (PageLayoutState?) -> Void) {
-        self.onChange = onChange
-    }
-
-    @objc func selectState(_ sender: NSMenuItem) {
-        let rawValue = sender.representedObject as? String
-        onChange(rawValue.flatMap(PageLayoutState.init(rawValue:)))
     }
 }
 

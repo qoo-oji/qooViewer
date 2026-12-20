@@ -11,7 +11,7 @@ import SwiftUI
 /// 行き先ごと選べない** ―― 選んだうちのどれが動いてどれが残ったのかが読めない状態を作らないため(CollectionStore.move(_:to:))。
 ///
 /// 編集できないとき(シークレットウインドウなど)は淡色の項目にする。`.contextMenu` の中の `Menu` には `.disabled` が効かない
-/// ので、押せない `Button` で描く(FileBrowserDisabledSubmenu の型コメント)。
+/// ので、押せない `Button` で描く(DisabledSubmenu の型コメント)。
 struct CollectionMoveMenu: View {
     let targets: [CollectionRow]
     let library: LibraryRow
@@ -26,7 +26,7 @@ struct CollectionMoveMenu: View {
         let others = collectionStore.libraries.filter { $0.id != library.id }
         if !allowsEditing {
             if !others.isEmpty {
-                FileBrowserDisabledSubmenu(title: locale.text("Move to Collection Group"))
+                DisabledSubmenu(title: locale.text("Move to Collection Group"))
             }
         } else if !others.isEmpty {
             Menu("Move to Collection Group") {

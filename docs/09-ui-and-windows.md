@@ -689,7 +689,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   決める(以前は `currentBook` で分け、ホーム → 本の受け渡しの間は、ホームの選択で押せた項目がまだ出ていない本を相手にした)。
 - **淡色のサブメニューは `MenuBarSubmenu` で描く**(押せない `Button` に描き分ける)。メニューバーの `Menu` に `.disabled` を付けても中の項目が
   淡色になるだけで親は押せる見た目のまま残り、淡色のときに中身を作らない項目は空のサブメニューを出した(監査 X-1。`.contextMenu` の中と同じ ――
-  `FileBrowserDisabledSubmenu`)。
+  `DisabledSubmenu`)。
 - **古い有効表示のまま押されたら、入口と同じ判定で確かめ直して鳴らす**(ファイルブラウザの項目は `FileBrowserFileMenuItems.perform`。監査 FBA-5)。
 - **メニューバーの文言をコードで組むときは起動時の言語**(`AppLanguage.menuBarLocale`。監査 M-7 ―― [02](02-project-and-build.md)「ローカライズ」)。
 

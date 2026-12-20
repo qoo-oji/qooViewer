@@ -251,7 +251,6 @@ struct FileBrowserListView: NSViewRepresentable {
         /// フォルダでクリック 1 回に 2 回)。表を読み直したときは必ず写す。
         private var appliedSelectionRevision: Int?
         private var isApplyingSort = false
-        private let menuBuilder = FileBrowserMenuBuilder()
         /// 名前のクリックから編集を始める予約(型コメント「名前の変更」)。
         let nameClickRename = FileBrowserNameClickRename()
         /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.requests.nameEditingCancelSerial`)。
@@ -771,7 +770,7 @@ struct FileBrowserListView: NSViewRepresentable {
             let clicked = table.clickedRow
             let folder = displayedFolder
             guard clicked >= 0, entries.indices.contains(clicked) else {
-                menuBuilder.rebuild(
+                FileBrowserMenuBuilder.rebuild(
                     menu, for: FileBrowserMenuContext(kind: .background, entries: [], folder: folder),
                     actions: actions, locale: locale
                 )
@@ -783,7 +782,7 @@ struct FileBrowserListView: NSViewRepresentable {
             } else {
                 targets = [entries[clicked]]
             }
-            menuBuilder.rebuild(
+            FileBrowserMenuBuilder.rebuild(
                 menu, for: FileBrowserMenuContext(kind: .of(entries[clicked]), entries: targets, folder: folder),
                 actions: actions, locale: locale
             )
@@ -793,31 +792,17 @@ struct FileBrowserListView: NSViewRepresentable {
         private func rebuildHeaderMenu(_ menu: NSMenu) {
             guard let table else { return }
             menu.removeAllItems()
-            menu.autoenablesItems = false
             for tableColumn in table.tableColumns {
-                guard let column = Column(rawValue: tableColumn.identifier.rawValue) else { continue }
-                let item = NSMenuItem(
-                    title: locale.text(column.title),
-                    action: #selector(toggleColumn(_:)), keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = column.rawValue
-                item.state = tableColumn.isHidden ? .off : .on
-                item.isEnabled = column.isHideable
-                menu.addItem(item)
+                let raw = tableColumn.identifier.rawValue
+                guard let column = Column(rawValue: raw) else { continue }
+                menu.add([.toggle(
+                    title: locale.text(column.title), state: tableColumn.isHidden ? .off : .on, isEnabled: column.isHideable
+                ) { [weak self] in
+                    guard let self, let state else { return }
+                    state.hiddenListColumns.formSymmetricDifference([raw])
+                    applyHiddenColumns(from: state)
+                }])
             }
-        }
-
-        @objc private func toggleColumn(_ sender: NSMenuItem) {
-            guard let state, let raw = sender.representedObject as? String,
-                  let column = Column(rawValue: raw), column.isHideable
-            else { return }
-            if state.hiddenListColumns.contains(raw) {
-                state.hiddenListColumns.remove(raw)
-            } else {
-                state.hiddenListColumns.insert(raw)
-            }
-            applyHiddenColumns(from: state)
         }
     }
 }

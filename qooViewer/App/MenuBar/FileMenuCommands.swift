@@ -204,7 +204,7 @@ struct FileMenuCommands: MenuBarCommands {
                 // 判定は値の写し(MenuCheckmarkState)からも引く ―― `focusedAppState` は参照なので、同じ窓で本が替わっても
                 // メニューが組み直されないことがある(2026-10-03、ノーマルの本からシークレットフォルダの本へ移ったときに実機で)。
                 // 淡色は押せない Button で描く: メニューバーの `Menu` にも `.disabled` は効かず、親項目は押せる見た目のまま
-                // だった(同日、実機の AX で確認。`.contextMenu` の中と同じ ―― FileBrowserDisabledSubmenu)。
+                // だった(同日、実機の AX で確認。`.contextMenu` の中と同じ ―― DisabledSubmenu)。
                 // ライブラリの既定の名前などはメニューバーの言語(起動時の言語)で組む。淡色の題も同じ ―― 以前は表示言語で引いて
                 // いたので、実行中に表示言語を替えると、この項目だけが新しい言語になった(2026-10-04 の監査 M-7、実測)。
                 MenuBarSubmenu(
@@ -212,7 +212,7 @@ struct FileMenuCommands: MenuBarCommands {
                     isEnabled: focusedAppState?.canAddCurrentBookToCollection == true
                         && menuCheckmarkState.map({ $0.shownBook.hasBook && !$0.isPrivateWindow && !$0.shownBook.leavesNoRecord }) == true
                 ) {
-                    FileBrowserMenuNodeItems(nodes: CollectionMenuLibrary.addMenuNodes(
+                    MenuNodeItems(nodes: CollectionMenuLibrary.addMenuNodes(
                         for: CollectionMenuLibrary.libraries(
                             from: stores.homeMenuDirectory.directory, locale: AppLanguage.menuBarLocale
                         ),
