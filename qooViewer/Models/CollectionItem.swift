@@ -98,7 +98,7 @@ nonisolated final class CollectionItem {
 
 // Identifiableへの明示的な適合は付けていない(SwiftUI側では`ForEach(..., id: \.id)`のように明示的にidを指定して使う)。
 
-extension CollectionItem: HoldsLegacyAnchors {
+extension CollectionItem: nonisolated HoldsFileNode, HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
         LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: addedAt)

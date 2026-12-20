@@ -204,7 +204,7 @@ extension Notification.Name {
     static let layoutDataDidChange = Notification.Name("qooViewer.layoutDataDidChange")
 }
 
-extension BookLayoutSettings: HoldsLegacyAnchors {
+extension BookLayoutSettings: nonisolated HoldsFileNode, HoldsLegacyAnchors {
     /// 旧列の値(移行の元だけ ―― `Records.legacyAnchors(of:)`)。
     var legacyAnchor: LegacyAnchor {
         LegacyAnchor(bookID: bookID, bookmarkData: bookmarkData, identifier: fileNodeIdentifier, date: updatedAt)

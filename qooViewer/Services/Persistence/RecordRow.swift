@@ -191,6 +191,8 @@ nonisolated struct LegacyAnchor: Sendable {
 }
 
 /// 旧列を持つモデル(ブックマーク・本の設定・メタデータ・コレクションの本)。窓口の中(`Records.legacyAnchors(of:)`)だけが読む。
+/// モデルは `nonisolated HoldsFileNode` も並べて書く。書かないと Xcode 26 の Swift がその準拠をメインアクタ限定とみなし、`PersistentModel` の
+/// 約束に合わないとして拒む(2026-12-20、CI だけが落ちた。Xcode 27 は書かなくても通す)。
 nonisolated protocol HoldsLegacyAnchors: PersistentModel, HoldsFileNode {
     var legacyAnchor: LegacyAnchor { get }
 }
