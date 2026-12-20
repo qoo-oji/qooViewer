@@ -4,11 +4,11 @@ import SwiftUI
 /// 各ボタン)の見た目を1か所にまとめたもの(ユーザー要望: ツールバー・プログレスバーの
 /// ボタンをサイドパネルのボタンと同じデザインに揃える)。
 ///
-/// 元々はサイドパネルのSidePanelNavButtonだけがこの見た目(枠なし・15ptのアイコン・
+/// 元々はサイドパネルのボタンだけがこの見た目(枠なし・15ptのアイコン・
 /// 32x28のタップ領域)で、ツールバーとプログレスバーはmacOS既定の枠付きボタン
 /// (bezel付きのプッシュボタン)のままだった。3か所それぞれで同じ数値を書くと片方だけ
-/// 直して食い違うため、装飾をこのViewModifierに集約し、呼び出し側は
-/// `.panelIconButtonLabel()` + `.buttonStyle(.borderless)` の組み合わせだけを使う。
+/// 直して食い違うため、装飾をこのViewModifierに、ボタンとしての形を下の `PanelIconButton` に集約した。
+/// メニューなどボタン以外のラベルは `.panelIconButtonLabel()` + `.buttonStyle(.borderless)` を使う。
 ///
 /// `.buttonStyle`自体をここで指定しないのは、ボタンのラベルにしか適用できない装飾
 /// (frame/background)とボタン全体のスタイルを1つのAPIにまとめると、無効時
@@ -17,7 +17,9 @@ import SwiftUI
 /// 押下中・無効時の見た目まで完全に同じになる。
 struct PanelIconButtonLabel: ViewModifier {
     /// 「登録済み」状態を前景色・背景色の反転で示すかどうか(ツールバーのブックマーク
-    /// トグル専用。詳細はViewerView.toggleToolbarIconのコメント参照)。
+    /// トグル専用)。塗りつぶし版のシンボルと合わせ、他のボタンとはっきり見分けが付くように
+    /// する(ユーザー要望の「白黒反転」)。ライト/ダークのどちらでも正しく反転するよう、固定の
+    /// 黒白ではなくシステムの前景色・コントロール背景色を使う。
     var isHighlighted: Bool = false
 
     /// サイドパネルのボタンの寸法。既定のボタンサイズは小さく操作しづらいため、
@@ -56,5 +58,25 @@ extension View {
     /// `.buttonStyle(.borderless)`と組みで使う(詳細はPanelIconButtonLabel参照)。
     func panelIconButtonLabel(isHighlighted: Bool = false) -> some View {
         modifier(PanelIconButtonLabel(isHighlighted: isHighlighted))
+    }
+}
+
+/// アイコンだけのボタン(サイドパネル・ツールバー・プログレスバー・ホームの操作列)。クリック・タップしやすいよう、標準的な
+/// ツールバーボタンと同程度(28pt四方以上)のタップ領域を取る。
+struct PanelIconButton: View {
+    let systemName: String
+    var isHighlighted = false
+    var isDisabled = false
+    let help: LocalizedStringKey
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .panelIconButtonLabel(isHighlighted: isHighlighted)
+        }
+        .buttonStyle(.borderless)
+        .disabled(isDisabled)
+        .help(help)
     }
 }

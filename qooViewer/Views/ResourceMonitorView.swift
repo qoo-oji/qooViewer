@@ -1149,7 +1149,7 @@ private struct StorageSection: View, Equatable {
                 if let storage {
                     NoteText(Text("\(storage.scannedAt, format: .dateTime.hour().minute().second())"))
                 }
-                SidePanelNavButton(systemName: "arrow.clockwise", isDisabled: isScanning, help: "Rescan Now") {
+                PanelIconButton(systemName: "arrow.clockwise", isDisabled: isScanning, help: "Rescan Now") {
                     onRescan()
                 }
             }

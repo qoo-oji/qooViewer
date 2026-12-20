@@ -1556,28 +1556,19 @@ struct ViewerView: View {
         return viewModel.bookmarks.contains { $0.pageIndex == partnerPageIndex }
     }
 
-    /// 追加/削除トグルボタン用のツールバーアイコン。「未登録(追加できる状態)」のときは
-    /// 他のツールバーボタンと同じ見た目(背景なし、通常の前景色のアウトライン版シンボル)、
-    /// 「登録済み(削除できる状態)」のときは塗りつぶし版のシンボルに切り替えつつ、前景色・
-    /// 背景色を反転させる(背景を前景色で塗りつぶし、アイコン自体は背景色にする)ことで、
-    /// 他のボタンと視覚的にはっきり見分けが付くようにする(ユーザー要望の「白黒反転」)。
-    /// Color.primary/背景色はライト/ダークモードのどちらでも正しく反転して見えるよう、
-    /// 固定の黒白ではなくシステムの前景色・コントロール背景色を使っている。
-    /// 反転表示の大きさ・角丸は、他のツールバーボタンと同じPanelIconButtonLabel
-    /// (サイドパネルのボタンと共通)に合わせてある。
-    @ViewBuilder
-    private func toggleToolbarIcon(outlineSystemName: String, filledSystemName: String, isRegistered: Bool) -> some View {
-        Image(systemName: isRegistered ? filledSystemName : outlineSystemName)
-            .panelIconButtonLabel(isHighlighted: isRegistered)
+    /// ボタン・メニューの項目の閉包。`actionRelay` だけを捕まえる(ViewerActionRelay の型コメント。ViewerView を捕まえない)。
+    /// **本体を組むときに呼ぶこと** ―― 渡す閉包の中で呼ぶと、その閉包が ViewerView を捕まえる(そこでは `[relay = actionRelay]`)。
+    private func relayed(_ action: @escaping (ViewerView) -> Void) -> () -> Void {
+        let relay = actionRelay
+        return { relay.send(action) }
+    }
+
+    /// 割り当てられる操作(キー・メニューバーと同じ経路 `perform(_:)`)を行う閉包。
+    private func performing(_ action: ViewerAction) -> () -> Void {
+        relayed { $0.perform(action) }
     }
 
     private var toolbar: some View {
-        // ボタンの閉包はrelayだけを捕まえる(ViewerActionRelayの型コメント参照)。
-        let relay = actionRelay
-        return toolbarContent(relay: relay)
-    }
-
-    private func toolbarContent(relay: ViewerActionRelay) -> some View {
         // ボタンはサイドパネルのボタンと同じ見た目(枠なし・15ptのアイコン・32x28のタップ領域。
         // panelIconButtonLabel参照)に揃えてある(ユーザー要望)。ボタン自身が広めの余白を
         // 持つようになったぶん、以前(グループ内4pt/グループ間12pt)のままでは間延びして
@@ -1587,16 +1578,7 @@ struct ViewerView: View {
             // ブラウザの「ホーム」ボタンと同じ位置付けなので、ページ送りの矢印群より
             // さらに左の先頭に置く。矢印のグループと地続きに見えないよう、直後に
             // 8ptの隙間を足してグループ間(spacing 8)と合わせた16ptだけ離す。
-            Button {
-                relay.send { view in
-                    view.returnToWelcome()
-                }
-            } label: {
-                Image(systemName: "books.vertical")
-                    .panelIconButtonLabel()
-            }
-            .buttonStyle(.borderless)
-            .help("Return to Home")
+            PanelIconButton(systemName: "books.vertical", help: "Return to Home", action: relayed { $0.returnToWelcome() })
 
             Spacer()
                 .frame(width: 8)
@@ -1606,27 +1588,13 @@ struct ViewerView: View {
 
             // 次の画像/前の画像(見開き時は2枚、単ページ時は1枚移動。読み方向によって左右の意味が入れ替わる)
             HStack(spacing: 0) {
-                Button {
-                    relay.send { view in
-                        view.viewModel.advance(forward: view.viewModel.readingDirection == .rightToLeft)
-                    }
-                } label: {
-                    Image(systemName: "chevron.left.2")
-                        .panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help(viewModel.readingDirection == .rightToLeft ? "Next Image" : "Previous Image")
+                PanelIconButton(
+                    systemName: "chevron.left.2", help: viewModel.readingDirection == .rightToLeft ? "Next Image" : "Previous Image",
+                    action: relayed { $0.viewModel.advance(forward: $0.viewModel.readingDirection == .rightToLeft) })
 
-                Button {
-                    relay.send { view in
-                        view.viewModel.advance(forward: view.viewModel.readingDirection == .leftToRight)
-                    }
-                } label: {
-                    Image(systemName: "chevron.right.2")
-                        .panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help(viewModel.readingDirection == .leftToRight ? "Next Image" : "Previous Image")
+                PanelIconButton(
+                    systemName: "chevron.right.2", help: viewModel.readingDirection == .leftToRight ? "Next Image" : "Previous Image",
+                    action: relayed { $0.viewModel.advance(forward: $0.viewModel.readingDirection == .leftToRight) })
             }
 
             // 1枚だけ次の画像/前の画像(見開きのページの組み合わせがずれたときの調整用)。
@@ -1634,57 +1602,27 @@ struct ViewerView: View {
             // この調整でその組み合わせを崩してしまわないよう無効化する
             // (詳細はViewerViewModel.isPageShiftLocked参照)。
             HStack(spacing: 0) {
-                Button {
-                    relay.send { view in
-                        view.viewModel.shiftByOnePage(forward: view.viewModel.readingDirection == .rightToLeft)
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help(viewModel.readingDirection == .rightToLeft ? "Next Image by One" : "Previous Image by One")
+                PanelIconButton(
+                    systemName: "chevron.left", help: viewModel.readingDirection == .rightToLeft ? "Next Image by One" : "Previous Image by One",
+                    action: relayed { $0.viewModel.shiftByOnePage(forward: $0.viewModel.readingDirection == .rightToLeft) })
 
-                Button {
-                    relay.send { view in
-                        view.viewModel.shiftByOnePage(forward: view.viewModel.readingDirection == .leftToRight)
-                    }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help(viewModel.readingDirection == .leftToRight ? "Next Image by One" : "Previous Image by One")
+                PanelIconButton(
+                    systemName: "chevron.right", help: viewModel.readingDirection == .leftToRight ? "Next Image by One" : "Previous Image by One",
+                    action: relayed { $0.viewModel.shiftByOnePage(forward: $0.viewModel.readingDirection == .leftToRight) })
             }
             .disabled(viewModel.isPageShiftLocked)
 
             // 前の本へ/次の本へ(同じフォルダ内の、同じ種類[アーカイブ/PDFファイルまたはフォルダ]の
             // 本の間を移動する。読み方向に関係なく、上が前、下が次。詳細はSiblingFinder参照)
             HStack(spacing: 0) {
-                Button {
-                    relay.send { view in
-                        view.appState.opening.openSibling(before: view.viewModel.book.sourceURL)
-                    }
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help("Previous Book")
                 // 置き場所の無い本(StackNest の本)には前後の本が無い(MangaBook.hasBrowsableLocation)。
-                .disabled(!viewModel.book.hasBrowsableLocation)
+                PanelIconButton(
+                    systemName: "chevron.up", isDisabled: !viewModel.book.hasBrowsableLocation, help: "Previous Book",
+                    action: relayed { $0.appState.opening.openSibling(before: $0.viewModel.book.sourceURL) })
 
-                Button {
-                    relay.send { view in
-                        view.appState.opening.openSibling(after: view.viewModel.book.sourceURL)
-                    }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help("Next Book")
-                .disabled(!viewModel.book.hasBrowsableLocation)
+                PanelIconButton(
+                    systemName: "chevron.down", isDisabled: !viewModel.book.hasBrowsableLocation, help: "Next Book",
+                    action: relayed { $0.appState.opening.openSibling(after: $0.viewModel.book.sourceURL) })
             }
 
             Spacer()
@@ -1740,63 +1678,30 @@ struct ViewerView: View {
             // 「自動でやる」を表す語彙は写真の自動補正と同じ杖(wand)なので、それに揃えている。
             // 見開きを想起させる長方形系のシンボル(rectangle.split/rectangle.3.group等)は、
             // バッジを足しても元の誤読が残るため採らなかった。
-            Button {
-                relay.send { view in
-                    view.isShowingAutoLayoutConfirmation = true
-                }
-            } label: {
-                Image(systemName: "wand.and.sparkles")
-                    .panelIconButtonLabel()
-            }
-            .buttonStyle(.borderless)
             // 保存しない本(シークレットウインドウ・その場限りの本)では淡色(メニューバー・右クリックと同じ条件)。以前はここだけ
             // 押せて、確認を出したうえで「実行」しても何も起きなかった(2026-09-19 の総点検)。
-            .disabled(viewModel.recording == .discarded)
-            .help("Auto-Layout Based on Current View")
+            PanelIconButton(
+                systemName: "wand.and.sparkles", isDisabled: viewModel.recording == .discarded, help: "Auto-Layout Based on Current View",
+                action: relayed { $0.isShowingAutoLayoutConfirmation = true })
 
             // 「現在のブックマーク一覧を表示」のボタンは廃止した。一覧の
             // 表示自体はメニューバー・キーボードショートカット(showBookmarkList)からは引き続き行える。
             // 追加・削除は、別々の2つのボタンではなく、登録状態に応じて見た目・動作が切り替わる
             // 1つのトグルボタンにまとめている(ユーザー要望)。登録済みのときは背景色と前景色を
-            // 反転させる(toggleToolbarIcon参照)ことで、他のツールバーボタンと視覚的にも
-            // はっきり見分けが付くようにする。
-            Button {
-                relay.send { view in
-                    view.perform(.toggleBookmark)
-                }
-            } label: {
-                toggleToolbarIcon(
-                    outlineSystemName: "bookmark",
-                    filledSystemName: "bookmark.fill",
-                    isRegistered: isCurrentPageBookmarked
-                )
-            }
-            .buttonStyle(.borderless)
+            // 反転させる(PanelIconButton.isHighlighted。塗りつぶし版の記号も使う)ことで、他のツールバーボタンと視覚的にも
+            // はっきり見分けが付くようにする(ユーザー要望の「白黒反転」)。
             // 自動レイアウトと同じ(`perform(.toggleBookmark)` が保存しない本では何もしない)。
-            .disabled(viewModel.recording == .discarded)
-            .help(isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks")
+            PanelIconButton(
+                systemName: isCurrentPageBookmarked ? "bookmark.fill" : "bookmark", isHighlighted: isCurrentPageBookmarked,
+                isDisabled: viewModel.recording == .discarded,
+                help: isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks",
+                action: performing(.toggleBookmark))
 
-            Button {
-                relay.send { view in
-                    view.perform(.showThumbnailGrid)
-                }
-            } label: {
-                Image(systemName: "square.grid.2x2")
-                    .panelIconButtonLabel()
-            }
-            .buttonStyle(.borderless)
-            .help("Show Page Grid")
+            PanelIconButton(systemName: "square.grid.2x2", help: "Show Page Grid", action: performing(.showThumbnailGrid))
 
-            Button {
-                relay.send { view in
-                    view.viewModel.toggleSlideshow()
-                }
-            } label: {
-                Image(systemName: viewModel.isSlideshowActive ? "pause.fill" : "play.fill")
-                    .panelIconButtonLabel()
-            }
-            .buttonStyle(.borderless)
-            .help("Start/Stop Slideshow")
+            PanelIconButton(
+                systemName: viewModel.isSlideshowActive ? "pause.fill" : "play.fill", help: "Start/Stop Slideshow",
+                action: relayed { $0.viewModel.toggleSlideshow() })
         }
         .padding(10)
     }
@@ -1812,64 +1717,30 @@ struct ViewerView: View {
     @ViewBuilder
     private var contextMenuContent: some View {
         let isRightToLeft = viewModel.readingDirection == .rightToLeft
-        // 項目の閉包はrelayだけを捕まえる(ViewerActionRelayの型コメント参照)。
-        let relay = actionRelay
 
         Menu("Page Navigation") {
-            Button("Move to Next") {
-                relay.send { view in
-                    view.perform(isRightToLeft ? .spatialLeft : .spatialRight)
-                }
-            }
-            Button("Move to Previous") {
-                relay.send { view in
-                    view.perform(isRightToLeft ? .spatialRight : .spatialLeft)
-                }
-            }
+            Button("Move to Next", action: performing(isRightToLeft ? .spatialLeft : .spatialRight))
+            Button("Move to Previous", action: performing(isRightToLeft ? .spatialRight : .spatialLeft))
 
             Divider()
 
-            Button("Shift One Page to Next") {
-                relay.send { view in
-                    view.perform(isRightToLeft ? .shiftOnePageLeft : .shiftOnePageRight)
-                }
-            }
-            .disabled(viewModel.isPageShiftLocked)
-            Button("Shift One Page to Previous") {
-                relay.send { view in
-                    view.perform(isRightToLeft ? .shiftOnePageRight : .shiftOnePageLeft)
-                }
-            }
-            .disabled(viewModel.isPageShiftLocked)
+            Button("Shift One Page to Next", action: performing(isRightToLeft ? .shiftOnePageLeft : .shiftOnePageRight))
+                .disabled(viewModel.isPageShiftLocked)
+            Button("Shift One Page to Previous", action: performing(isRightToLeft ? .shiftOnePageRight : .shiftOnePageLeft))
+                .disabled(viewModel.isPageShiftLocked)
 
             Divider()
 
-            Button("Move to First") {
-                relay.send { view in
-                    view.perform(.firstPage)
-                }
-            }
-            Button("Move to Last") {
-                relay.send { view in
-                    view.perform(.lastPage)
-                }
-            }
+            Button("Move to First", action: performing(.firstPage))
+            Button("Move to Last", action: performing(.lastPage))
         }
 
         // 置き場所の無い本(StackNest の本)には前後の本が無い(MangaBook.hasBrowsableLocation)。`.contextMenu` の中の `Menu` には
         // `.disabled` が効かない(親が押せる見た目のまま残る)ので、「レイアウト」と同じく押せない Button で描く。
         if viewModel.book.hasBrowsableLocation {
             Menu("Book Navigation") {
-                Button("Go to Previous Book") {
-                    relay.send { view in
-                        view.perform(.previousBook)
-                    }
-                }
-                Button("Go to Next Book") {
-                    relay.send { view in
-                        view.perform(.nextBook)
-                    }
-                }
+                Button("Go to Previous Book", action: performing(.previousBook))
+                Button("Go to Next Book", action: performing(.nextBook))
             }
         } else {
             Button("Book Navigation") {}
@@ -1878,21 +1749,9 @@ struct ViewerView: View {
 
         Divider()
 
-        Toggle(
-            "Spread",
-            isOn: Binding(
-                get: { [weak viewModel] in viewModel?.displayMode == .spread },
-                set: { _ in relay.send { $0.perform(.toggleDisplayMode) } }
-            )
-        )
+        menuToggle("Spread", .toggleDisplayMode) { $0.displayMode == .spread }
 
-        Toggle(
-            "Right-to-Left",
-            isOn: Binding(
-                get: { [weak viewModel] in viewModel?.readingDirection == .rightToLeft },
-                set: { _ in relay.send { $0.perform(.toggleReadingDirection) } }
-            )
-        )
+        menuToggle("Right-to-Left", .toggleReadingDirection) { $0.readingDirection == .rightToLeft }
 
         Divider()
 
@@ -1901,11 +1760,7 @@ struct ViewerView: View {
         // ショートカットとまったく同じ経路(perform(.showThumbnailGrid))を通るため、開いた
         // パネルの閉じ方(外側クリック/同じ操作の再実行)も他の経路と揃う。
         // 置き場所は、ブックマークグループのすぐ上に独立した1グループとして(ユーザーの指示)。
-        Button("Show Page Grid") {
-            relay.send { view in
-                view.perform(.showThumbnailGrid)
-            }
-        }
+        Button("Show Page Grid", action: performing(.showThumbnailGrid))
 
         Divider()
 
@@ -1920,24 +1775,16 @@ struct ViewerView: View {
         // 明示したラベルで、そのページ単体を追加/削除する(toggleBookmark(atIndex:)参照)。
         // 単一ページ表示中(見開きのペアがEPUB仕様上の空白ページの場合も含む)は、対象が
         // 1ページしかないため従来通りの汎用トグルのままにする(bug報告の明示的な要望)。
-        if let partnerPageIndex {
-            let leftPageIndex = isRightToLeft ? partnerPageIndex : viewModel.currentIndex
-            let rightPageIndex = isRightToLeft ? viewModel.currentIndex : partnerPageIndex
-            let clickedPageIndex = isLastContextClickOnLeftHalf ? leftPageIndex : rightPageIndex
+        let clickedPageIndex = infoContextPageIndex
+        if partnerPageIndex != nil {
             let isClickedPageBookmarked = viewModel.bookmarks.contains { $0.pageIndex == clickedPageIndex }
             Button(
-                bookmarkContextMenuTitle(isLeft: isLastContextClickOnLeftHalf, isBookmarked: isClickedPageBookmarked)
-            ) {
-                relay.send { $0.toggleBookmark(atIndex: clickedPageIndex) }
-            }
+                bookmarkContextMenuTitle(isLeft: isLastContextClickOnLeftHalf, isBookmarked: isClickedPageBookmarked),
+                action: relayed { $0.toggleBookmark(atIndex: clickedPageIndex) })
             .disabled(viewModel.recording == .discarded)
         } else {
-            Button(isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks") {
-                relay.send { view in
-                    view.perform(.toggleBookmark)
-                }
-            }
-            .disabled(viewModel.recording == .discarded)
+            Button(isCurrentPageBookmarked ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks", action: performing(.toggleBookmark))
+                .disabled(viewModel.recording == .discarded)
         }
         // メニューバー側のBookmark Listサブメニュー(EditMenuCommands.swift)と同じ内容。
         Menu("Bookmark List") {
@@ -1945,11 +1792,7 @@ struct ViewerView: View {
                 Text("(No Bookmarks)")
             } else {
                 ForEach(appState.currentBookmarks, id: \.id) { bookmark in
-                    Button("\(bookmark.name) (\(bookmark.pageIndex + 1))") {
-                        relay.send { view in
-                            view.appState.viewer?.jumpToBookmark(bookmark)
-                        }
-                    }
+                    Button("\(bookmark.name) (\(bookmark.pageIndex + 1))", action: relayed { $0.appState.viewer?.jumpToBookmark(bookmark) })
                 }
             }
         }
@@ -1976,25 +1819,11 @@ struct ViewerView: View {
                 .disabled(true)
         } else {
             Menu("Layout") {
-                Button("Auto-Layout Based on Current View") {
-                    relay.send { view in
-                        view.isShowingAutoLayoutConfirmation = true
-                    }
-                }
+                Button("Auto-Layout Based on Current View", action: relayed { $0.isShowingAutoLayoutConfirmation = true })
 
                 Divider()
 
-                if let partnerPageIndex {
-                    // 読み方向によって、画面上の左右とcurrentIndex/partnerPageIndexの前後関係が
-                    // 入れ替わる(orderedCurrentImagesと同じ考え方。isRightToLeftはこの
-                    // contextMenuContent冒頭で既に定義済みのものを再利用する)。
-                    let leftPageIndex = isRightToLeft ? partnerPageIndex : viewModel.currentIndex
-                    let rightPageIndex = isRightToLeft ? viewModel.currentIndex : partnerPageIndex
-
-                    layoutStateMenuItems(forPageIndex: isLastContextClickOnLeftHalf ? leftPageIndex : rightPageIndex)
-                } else {
-                    layoutStateMenuItems(forPageIndex: viewModel.currentIndex)
-                }
+                layoutStateMenuItems(forPageIndex: clickedPageIndex)
             }
         }
 
@@ -2005,15 +1834,7 @@ struct ViewerView: View {
             Button("Rotate Image") {}
                 .disabled(true)
         } else {
-        Menu("Rotate Image") {
-            if let partnerPageIndex {
-                let leftPageIndex = isRightToLeft ? partnerPageIndex : viewModel.currentIndex
-                let rightPageIndex = isRightToLeft ? viewModel.currentIndex : partnerPageIndex
-                rotationMenuItems(forPageIndex: isLastContextClickOnLeftHalf ? leftPageIndex : rightPageIndex)
-            } else {
-                rotationMenuItems(forPageIndex: viewModel.currentIndex)
-            }
-        }
+            Menu("Rotate Image") { rotationMenuItems(forPageIndex: clickedPageIndex) }
         }
 
         Divider()
@@ -2024,33 +1845,14 @@ struct ViewerView: View {
         // 「左のページをエクスポート」「右のページをエクスポート」のどちらか一方のみを出し分けた
         // うえで、「見開きを結合してエクスポート」を両方の場合に共通で並べる(要望どおり)。
         Menu("Export Image") {
-            if let partnerPageIndex {
-                let leftPageIndex = isRightToLeft ? partnerPageIndex : viewModel.currentIndex
-                let rightPageIndex = isRightToLeft ? viewModel.currentIndex : partnerPageIndex
-                if isLastContextClickOnLeftHalf {
-                    Button("Export Left Page…") {
-                        relay.send { view in
-                            view.exportImage(.singlePage(index: leftPageIndex))
-                        }
-                    }
-                } else {
-                    Button("Export Right Page…") {
-                        relay.send { view in
-                            view.exportImage(.singlePage(index: rightPageIndex))
-                        }
-                    }
-                }
-                Button("Combine Spread and Export…") {
-                    relay.send { view in
-                        view.exportImage(.mergedSpread(leftIndex: leftPageIndex, rightIndex: rightPageIndex))
-                    }
-                }
+            if partnerPageIndex != nil {
+                let (leftPageIndex, rightPageIndex) = (spreadLeftPageIndex, spreadRightPageIndex)
+                Button(
+                    isLastContextClickOnLeftHalf ? "Export Left Page…" : "Export Right Page…",
+                    action: relayed { $0.exportImage(.singlePage(index: clickedPageIndex)) })
+                Button("Combine Spread and Export…", action: relayed { $0.exportImage(.mergedSpread(leftIndex: leftPageIndex, rightIndex: rightPageIndex)) })
             } else {
-                Button("Export This Page…") {
-                    relay.send { view in
-                        view.exportImage(.singlePage(index: view.viewModel.currentIndex))
-                    }
-                }
+                Button("Export This Page…", action: relayed { $0.exportImage(.singlePage(index: $0.viewModel.currentIndex)) })
             }
         }
 
@@ -2072,12 +1874,12 @@ struct ViewerView: View {
         // シークレットウインドウの普通の本は書き出せる ―― 書き出し自体は保存データを書かないため(カバーの選択は淡色、
         // ページ一覧のディスクキャッシュも読み書きしない。BookExportViewModel.usesPageListCache)。
         // StackNest の参照ファイルの本も書き出さない(MangaBook.canBeExported)。
-        BookExportMenu(isEnabled: export.bookExport == nil && viewModel.book.canBeExported) { format in
-            relay.send { view in
-                view.export.startBookExport(
-                    format: format, of: view.viewModel, preferences: view.preferences,
-                    bookmarkStore: view.bookmarkStore, layoutStore: view.layoutStore,
-                    metadataStore: view.metadataStore, window: view.hostWindow
+        BookExportMenu(isEnabled: export.bookExport == nil && viewModel.book.canBeExported) { [relay = actionRelay] format in
+            relay.send {
+                $0.export.startBookExport(
+                    format: format, of: $0.viewModel, preferences: $0.preferences,
+                    bookmarkStore: $0.bookmarkStore, layoutStore: $0.layoutStore,
+                    metadataStore: $0.metadataStore, window: $0.hostWindow
                 )
             }
         }
@@ -2091,34 +1893,24 @@ struct ViewerView: View {
         // パネル(PageInfoPanelView、mainZStack参照)に置き換えた。NSMenu項目はプレーンな
         // 文字列1本ずつしか持てず列揃えができないための変更。SwiftUIの.popoverはウインドウの
         // 外にはみ出す吹き出しとして表示され意図と異なる(ユーザー報告)ため使っていない。
-        Button("Get Info") {
-            relay.send { view in
-                view.pageInfoPanelPageKey = view.viewModel.pageKey(at: view.infoContextPageIndex)
-                view.isShowingPageInfoPanel = true
-            }
-        }
+        Button("Get Info", action: relayed {
+            $0.pageInfoPanelPageKey = $0.viewModel.pageKey(at: $0.infoContextPageIndex)
+            $0.isShowingPageInfoPanel = true
+        })
 
         Divider()
 
         // ユーザー要望: 現在の本(ファイルまたはフォルダ)をFinderで開く。
         // ファイルメニュー(FileMenuCommands.swift)と同じ実装(AppState.revealCurrentBookInFinder)を
         // 共有する。
-        Button("Show in Finder") {
-            relay.send { view in
-                view.appState.revealCurrentBookInFinder()
-            }
-        }
-        // 置き場所の無い本(StackNest の本)は示さない(MangaBook.hasBrowsableLocation)。
-        .disabled(!viewModel.book.hasBrowsableLocation)
+        Button("Show in Finder", action: relayed { $0.appState.revealCurrentBookInFinder() })
+            // 置き場所の無い本(StackNest の本)は示さない(MangaBook.hasBrowsableLocation)。
+            .disabled(!viewModel.book.hasBrowsableLocation)
         // 「ファイルブラウザで開く」(改善要望7 段階 8)。行き先は環境設定「ファイルブラウザ」(FileBrowserReveal)。
         // 環境設定「ファイルブラウザを有効にする」がOFFの間は出さない。
         if preferences.fileBrowserFeatureEnabled {
-            Button("Show in File Browser") {
-                relay.send { view in
-                    view.appState.revealCurrentBookInFileBrowser(openWindow: view.openWindow)
-                }
-            }
-            .disabled(!viewModel.book.hasBrowsableLocation)
+            Button("Show in File Browser", action: relayed { $0.appState.revealCurrentBookInFileBrowser(openWindow: $0.openWindow) })
+                .disabled(!viewModel.book.hasBrowsableLocation)
         }
         // 「コレクションに登録」(2026-09-23、利用者の指示)。読んでいる本をそのままコレクションへ。ライブラリ機能が OFF なら出さない。
         // シークレットウインドウ・その場限りの本(画像を直接開いた本・一時的な写し)は淡色(保存データへの書き込み。項目ごと消すのは
@@ -2136,29 +1928,18 @@ struct ViewerView: View {
 
         Divider()
 
-        Toggle(
-            "Slideshow",
-            isOn: Binding(
-                get: { [weak viewModel] in viewModel?.isSlideshowActive ?? false },
-                set: { _ in relay.send { $0.perform(.toggleSlideshow) } }
-            )
-        )
+        menuToggle("Slideshow", .toggleSlideshow) { $0.isSlideshowActive }
 
-        Toggle(
-            "Loupe",
-            isOn: Binding(
-                get: { [weak viewModel] in viewModel?.isLoupeActive ?? false },
-                set: { _ in relay.send { $0.perform(.toggleLoupe) } }
-            )
-        )
+        menuToggle("Loupe", .toggleLoupe) { $0.isLoupeActive }
 
         // 右クリックメニューは開くたびに作り直すので、今の値を渡せばよい(@State を閉包で読むと ViewerView を捕まえる)。
         let fullScreen = isFullScreen
+        let toggleFullScreen = relayed { $0.hostWindow?.toggleFullScreen(nil) }
         Toggle(
             "Full Screen",
             isOn: Binding(
                 get: { fullScreen },
-                set: { _ in relay.send { $0.hostWindow?.toggleFullScreen(nil) } }
+                set: { _ in toggleFullScreen() }
             )
         )
 
@@ -2174,22 +1955,18 @@ struct ViewerView: View {
         // 動作の「タブを閉じる」「ウインドウを閉じる」として並べた。環境設定「最後のページで」「書き出したあとの
         // 動作」も同じ3つ。「タブを閉じる」はタブが1枚だけなら「ウインドウを閉じる」と同じことになるので淡色
         // (消さない ―― 使えない項目は淡色で見せるのがこのアプリの決まり)。
-        Button("Return to Home") {
-            relay.send { view in
-                view.perform(.returnToWelcome)
-            }
-        }
-        Button("Close Tab") {
-            relay.send { view in
-                view.perform(.closeTab)
-            }
-        }
-        .disabled(!tabGroupObserver.hasMultipleTabs)
-        Button("Close Window") {
-            relay.send { view in
-                view.perform(.closeWindow)
-            }
-        }
+        Button("Return to Home", action: performing(.returnToWelcome))
+        Button("Close Tab", action: performing(.closeTab))
+            .disabled(!tabGroupObserver.hasMultipleTabs)
+        Button("Close Window", action: performing(.closeWindow))
+    }
+
+    /// 右クリックメニューのチェックの付く項目。状態は viewModel から、押したときは割り当てられる操作と同じ経路で。
+    private func menuToggle(
+        _ title: LocalizedStringKey, _ action: ViewerAction, isOn: @escaping (ViewerViewModel) -> Bool
+    ) -> some View {
+        let toggle = performing(action)
+        return Toggle(title, isOn: Binding(get: { [weak viewModel] in viewModel.map(isOn) ?? false }, set: { _ in toggle() }))
     }
 
     /// レイアウトサブメニュー(コンテキストメニュー・メニューバー共通の構成)の、1ページ分の
@@ -2197,35 +1974,19 @@ struct ViewerView: View {
     /// レイアウト上書きが設定されている場合のみ表示する。
     @ViewBuilder
     private func layoutStateMenuItems(forPageIndex pageIndex: Int) -> some View {
-        let relay = actionRelay
-        Button("Set as Single Page") {
-            relay.send { view in
-                view.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: .single, in: view.viewModel)
-            }
+        let set = { (state: PageLayoutState) in
+            relayed { $0.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: state, in: $0.viewModel) }
         }
-        Button("Set as Spread Right Page") {
-            relay.send { view in
-                view.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: .spreadRight, in: view.viewModel)
-            }
-        }
-        Button("Set as Spread Left Page") {
-            relay.send { view in
-                view.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: .spreadLeft, in: view.viewModel)
-            }
-        }
-        Button("Set as Excluded (Hidden)") {
-            relay.send { view in
-                view.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: .excluded, in: view.viewModel)
-            }
-        }
+        Button("Set as Single Page", action: set(.single))
+        Button("Set as Spread Right Page", action: set(.spreadRight))
+        Button("Set as Spread Left Page", action: set(.spreadLeft))
+        Button("Set as Excluded (Hidden)", action: set(.excluded))
         if viewModel.hasPageLayoutOverride(atIndex: pageIndex) {
             Divider()
-            Button("Delete Layout Info") {
-                relay.send { view in
-                    view.viewModel.clearPageLayout(atIndex: pageIndex)
-                    view.syncMenuCheckmarkState()
-                }
-            }
+            Button("Delete Layout Info", action: relayed {
+                $0.viewModel.clearPageLayout(atIndex: pageIndex)
+                $0.syncMenuCheckmarkState()
+            })
         }
     }
 

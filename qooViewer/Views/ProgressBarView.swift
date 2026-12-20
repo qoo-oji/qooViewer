@@ -178,29 +178,19 @@ struct ProgressBarView: View {
             // 考え方)。
             // ボタンの閉包は viewModel を弱く掴む(.borderless の Button は AppKit のボタンに閉包を渡し、閉じた後も残ることがある ――
             // ViewerActionRelay の型コメント。2026-10-25 のリークの点検)。向きも閉包の中で viewModel から読む(self を掴まない)。
-            Button { [weak viewModel] in
+            PanelIconButton(systemName: "arrow.left.to.line", help: isRightToLeft ? "Move to Last" : "Move to First") { [weak viewModel] in
                 guard let viewModel else { return }
                 viewModel.jump(toPageIndex: viewModel.readingDirection == .rightToLeft ? viewModel.pageCount - 1 : 0)
-            } label: {
-                Image(systemName: "arrow.left.to.line")
-                    .panelIconButtonLabel()
             }
-            .buttonStyle(.borderless)
-            .help(isRightToLeft ? "Move to Last" : "Move to First")
 
             progressBar
 
             // バーの右側のボタン。左側とは逆に、「右から左へ」がONのときは先頭へ、
             // OFFのときは末尾へ移動する。
-            Button { [weak viewModel] in
+            PanelIconButton(systemName: "arrow.right.to.line", help: isRightToLeft ? "Move to First" : "Move to Last") { [weak viewModel] in
                 guard let viewModel else { return }
                 viewModel.jump(toPageIndex: viewModel.readingDirection == .rightToLeft ? 0 : viewModel.pageCount - 1)
-            } label: {
-                Image(systemName: "arrow.right.to.line")
-                    .panelIconButtonLabel()
             }
-            .buttonStyle(.borderless)
-            .help(isRightToLeft ? "Move to First" : "Move to Last")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 10)

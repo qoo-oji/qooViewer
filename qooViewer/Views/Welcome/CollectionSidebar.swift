@@ -365,28 +365,16 @@ struct CollectionSidebar: View {
 
     /// グループを増やす「＋」。節の見出しの右端に置く(スマートライブラリの「新規スマートコレクション」と同じ形)。
     private var newGroupButton: some View {
-        Button {
-            state.request(.createLibrary)
-        } label: {
-            Image(systemName: "plus").panelIconButtonLabel()
-        }
-        .buttonStyle(.borderless)
-        .disabled(!allowsEditing)
-        .help("New Collection Group")
-        .accessibilityLabel(Text("New Collection Group"))
+        PanelIconButton(systemName: "plus", isDisabled: !allowsEditing, help: "New Collection Group") { state.request(.createLibrary) }
+            .accessibilityLabel(Text("New Collection Group"))
     }
 
     /// コレクションを作る「＋」(「コレクション」の見出しの右端)。名前だけ先に決め、本はこの後の「本を追加」パネルで入れる
     /// (1 冊も入らなければコレクションの行は作られない ―― AddBooksPanel の型コメント)。2026-12-05 までは中央の操作列にあった。
     private var newCollectionButton: some View {
-        Button {
+        PanelIconButton(systemName: "plus", isDisabled: !allowsEditing, help: "New Collection") {
             state.pendingCreations.append(.init(defaultName: "", books: [], fromShelf: false, fromDrop: false))
-        } label: {
-            Image(systemName: "plus").panelIconButtonLabel()
         }
-        .buttonStyle(.borderless)
-        .disabled(!allowsEditing)
-        .help("New Collection")
         .accessibilityLabel(Text("New Collection"))
     }
 

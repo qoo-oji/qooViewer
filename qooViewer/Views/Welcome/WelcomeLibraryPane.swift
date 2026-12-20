@@ -142,7 +142,7 @@ struct LibraryPaneControls: View {
             // 本を足す「＋」は、この画面だけのボタンとして並べ替えの右へ(3 つの画面の操作列の並び ―― スライダー・表示・並べ替え・
             // その画面だけのボタン・インスペクタ。CLAUDE.md)。それまでは列の左端にあり、画面を替えるとスライダーの位置がずれた。
             if collection != nil {
-                SidePanelNavButton(
+                PanelIconButton(
                     systemName: "plus", isDisabled: !allowsEditing || !canAdd, help: addHelp
                 ) {
                     onAdd()
@@ -152,7 +152,7 @@ struct LibraryPaneControls: View {
             // 同じ位置に歯車があり、コレクショングループの設定を出していた ―― そちらは左ペインのグループのボタンの右へ移した。
             // CollectionSidebar)。書き込みなので、シークレットウインドウでだけ塞ぐ。
             if let collection {
-                SidePanelNavButton(
+                PanelIconButton(
                     systemName: "gearshape", isDisabled: !allowsEditing, help: "Collection Settings"
                 ) {
                     isShowingSettings = true

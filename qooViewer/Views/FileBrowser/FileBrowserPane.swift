@@ -192,13 +192,13 @@ struct FileBrowserPane: View {
     private var header: some View {
         WelcomePaneHeaderLayout {
             HStack(spacing: 2) {
-                SidePanelNavButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
+                PanelIconButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
                     state.goBack()
                 }
-                SidePanelNavButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
+                PanelIconButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
                     state.goForward()
                 }
-                SidePanelNavButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
+                PanelIconButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
                     state.goUp()
                 }
             }

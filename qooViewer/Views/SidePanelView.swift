@@ -424,13 +424,13 @@ struct SidePanelView: View {
         let hidesFolder = !appState.shownBookHasLocation
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
-                SidePanelNavButton(systemName: "chevron.left", isDisabled: hidesFolder || !folderState.canGoBack, help: "Back") {
+                PanelIconButton(systemName: "chevron.left", isDisabled: hidesFolder || !folderState.canGoBack, help: "Back") {
                     moveAndShowImages { folderState.goBack() }
                 }
-                SidePanelNavButton(systemName: "chevron.right", isDisabled: hidesFolder || !folderState.canGoForward, help: "Forward") {
+                PanelIconButton(systemName: "chevron.right", isDisabled: hidesFolder || !folderState.canGoForward, help: "Forward") {
                     moveAndShowImages { folderState.goForward() }
                 }
-                SidePanelNavButton(systemName: "arrow.up", isDisabled: hidesFolder || !folderState.canGoUp, help: "Enclosing Folder") {
+                PanelIconButton(systemName: "arrow.up", isDisabled: hidesFolder || !folderState.canGoUp, help: "Enclosing Folder") {
                     moveAndShowImages { folderState.goUp() }
                 }
                 Spacer(minLength: 0)
@@ -445,7 +445,7 @@ struct SidePanelView: View {
                     direction: $preferences.folderBrowserSortDirection
                 )
                 .disabled(hidesFolder)
-                SidePanelNavButton(
+                PanelIconButton(
                     systemName: "arrow.up.forward.square",
                     isDisabled: hidesFolder || folderState.currentDirectory == nil,
                     help: "Show in Finder"
@@ -996,13 +996,13 @@ private struct BookContentsSectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                SidePanelNavButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
+                PanelIconButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
                     state.goBack()
                 }
-                SidePanelNavButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
+                PanelIconButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
                     state.goForward()
                 }
-                SidePanelNavButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
+                PanelIconButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
                     state.goUp()
                 }
                 Spacer(minLength: 0)
@@ -1331,7 +1331,7 @@ private struct BookContentsSectionView: View {
 
 /// パネル最上部の表示モード切替スイッチ(ユーザー要望)。ポップアップメニューやセグメント
 /// コントロールではなく、モードの数だけボタンを横に並べて「ワンクリックで直接そのモードへ
-/// 切り替わる」形にしている。ボタンはクリックしやすいよう、SidePanelNavButton(28pt高)より
+/// 切り替わる」形にしている。ボタンはクリックしやすいよう、PanelIconButton(28pt高)より
 /// さらに一回り大きい30pt高+パネル幅を等分した幅を取る。
 ///
 /// 表示はアイコンのみで、モード名はカーソルを合わせたときのツールチップで示す(ユーザー要望)。
@@ -1468,14 +1468,14 @@ private struct SidePanelBookmarksSectionView: View {
                 // 足す相手に既にあるときも淡色(2026-10-04 の監査 SP-5。以前は押せて、`addBookmark()` の重複の guard で黙って戻った)。
                 // 足す相手は「見開きでブックマークを追加するとき」で決まる(canAddBookmark。レビュー R5-1)―― 編集メニューの文言
                 // (起点か相方のどちらかにあれば「削除」。MenuCheckmarkState.isCurrentSpreadBookmarked)とは別の判定。
-                SidePanelNavButton(
+                PanelIconButton(
                     systemName: "plus",
                     isDisabled: appState.currentBook == nil || !allowsEditing || !canAddBookmark,
                     help: "Add This Page to Bookmarks"
                 ) {
                     appState.viewer?.addBookmarkAction?()
                 }
-                SidePanelNavButton(systemName: "pencil", isDisabled: !allowsEditing, help: "Edit Bookmarks…", action: onEdit)
+                PanelIconButton(systemName: "pencil", isDisabled: !allowsEditing, help: "Edit Bookmarks…", action: onEdit)
                 Spacer(minLength: 0)
             }
             .padding(10)
@@ -1587,7 +1587,7 @@ private struct SidePanelHistorySectionView: View {
             // (ブラウザモードの戻る/進む、ブックマークモードの＋/鉛筆)と同じ位置・同じ
             // 見た目に揃えてある。履歴が無いときはグレーアウトする。
             HStack(spacing: 6) {
-                SidePanelNavButton(
+                PanelIconButton(
                     systemName: "trash",
                     isDisabled: recentFiles.entries.isEmpty,
                     help: "Clear History"
@@ -2445,27 +2445,6 @@ private extension AppState {
     }
 }
 
-/// 上段・下段で共通の、戻る/進む/1階層上への移動ボタン。ユーザー要望: 既定のボタンサイズは
-/// 小さく操作しづらいため、アイコンサイズ・タップ領域とも一回り大きくしている。
-/// 具体的な装飾は、同じ見た目を使うツールバー・プログレスバーのボタンと共通化するため
-/// PanelIconButtonLabelに切り出してある。
-struct SidePanelNavButton: View {
-    let systemName: String
-    let isDisabled: Bool
-    let help: LocalizedStringKey
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .panelIconButtonLabel()
-        }
-        .buttonStyle(.borderless)
-        .disabled(isDisabled)
-        .help(help)
-    }
-}
-
 /// パネルとホームの操作列の並べ替えメニュー。他のボタンとまったく同じ見た目のアイコンボタンで、押すと基準と向き
 /// (昇順/降順)をチェックマーク付きで選べる。Finderの「並べ替え」と同じく、基準と向きは区切り線で分けた別のグループに
 /// している。サイドパネルのフォルダブラウザ・ファイルブラウザ・コレクション・スマートライブラリが同じものを使う。
@@ -2510,7 +2489,7 @@ extension PanelSortMenu<FolderBrowserSortKey> {
 }
 
 extension View {
-    /// `SidePanelNavButton` と並ぶアイコンボタンの形をしたMenu(ラベルは同じ`.panelIconButtonLabel()`)。
+    /// `PanelIconButton` と並ぶアイコンボタンの形をしたMenu(ラベルは同じ`.panelIconButtonLabel()`)。
     /// Buttonではなく Menu なので、枠と下向き矢印は`.menuStyle`と`.menuIndicator`で消す。
     func panelIconMenu() -> some View {
         menuStyle(.borderlessButton)

@@ -148,15 +148,10 @@ struct SmartLibrarySidebar: View {
     private var shelvesSection: some View {
         VStack(alignment: .leading, spacing: 2) {
             SmartSidebarHeader(titleKey: "Smart Collections") {
-                Button {
+                PanelIconButton(systemName: "plus", isDisabled: !allowsEditing, help: "New Smart Collection…") {
                     editing = SmartShelfEditorTarget(shelf: SmartShelf(
                         name: "", conditions: SmartShelfConditions(rules: [SmartShelfRule(field: .genre)])), isNew: true)
-                } label: {
-                    Image(systemName: "plus").panelIconButtonLabel()
                 }
-                .buttonStyle(.borderless)
-                .disabled(!allowsEditing)
-                .help("New Smart Collection…")
             }
             SmartSidebarRow(
                 systemImage: "books.vertical", title: locale.text("All Books"),
@@ -192,13 +187,7 @@ struct SmartLibrarySidebar: View {
     private var foldersSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             SmartSidebarHeader(titleKey: "Target Folders") {
-                Button {
-                    catalog.reload()
-                } label: {
-                    Image(systemName: "arrow.clockwise").panelIconButtonLabel()
-                }
-                .buttonStyle(.borderless)
-                .help("Look for Books Again")
+                PanelIconButton(systemName: "arrow.clockwise", help: "Look for Books Again") { catalog.reload() }
             }
             ForEach(store.folders) { folder in
                 HStack(spacing: 6) {
