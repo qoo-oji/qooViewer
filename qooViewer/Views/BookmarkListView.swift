@@ -45,9 +45,7 @@ private func withoutAnimation<Value>(_ binding: Binding<Value>) -> Binding<Value
     Binding(
         get: { binding.wrappedValue },
         set: { newValue in
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
+            withTransaction(\.disablesAnimations, true) {
                 binding.wrappedValue = newValue
             }
         }
@@ -903,9 +901,7 @@ struct BookmarkEditorView: View {
                     // (withoutAnimationと同じ理由で、行が動く様子を見せる必要は無いため
                     // アニメーションは付けない)。
                     guard let newValue else { return }
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
+                    withTransaction(\.disablesAnimations, true) {
                         proxy.scrollTo(newValue, anchor: .center)
                     }
                 }

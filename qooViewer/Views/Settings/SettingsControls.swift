@@ -806,15 +806,7 @@ struct SettingsColorRow: View {
             HStack(spacing: 8) {
                 Button(action: action) {
                     HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(color)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    // 白や白に近い色が行の地に溶けないよう、常に薄い枠線を敷く
-                                    // (CustomColorPickerSheetのパレットのマスと同じ理由)。
-                                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                            )
-                            .frame(width: 36, height: 16)
+                        ColorSwatch(color: color, width: 36, height: 16)
                         Text("Change…")
                     }
                 }
@@ -877,5 +869,21 @@ struct SettingsPaneContainer<Content: View>: View {
         }
         .formStyle(.grouped)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// 色の見本(色の行・すりガラス面の一覧・色を選ぶシート)。
+struct ColorSwatch: View {
+    let color: Color
+    var cornerRadius: CGFloat = 4
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape.fill(color)
+            // 白・白に近い色・透明が背景に溶けないよう、常に薄い枠線を敷く。
+            .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+            .frame(width: width, height: height)
     }
 }

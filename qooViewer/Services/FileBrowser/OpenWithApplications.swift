@@ -202,6 +202,13 @@ final class OpenWithApplications {
     /// サンドボックスから開けないことがある(型コメント)。パネルは右クリックされたウインドウのシート(2026-09-27。WindowSheet)。
     /// - Parameter itemNames: 開く項目の名前(パネルの文に入れる。Finder の「書類“…”を開くアプリケーションを選択します。」と同じ文)。
     static func chooseApplication(locale: Locale, itemNames: [String] = [], then: @escaping (URL) -> Void) {
+        WindowSheet.beginChoosing(choosingPanel(locale: locale, itemNames: itemNames)) { urls in
+            guard let url = urls?.first else { return }
+            then(url)
+        }
+    }
+
+    private static func choosingPanel(locale: Locale, itemNames: [String]) -> NSOpenPanel {
         let panel = ChoosingPanel.open(
             .files([.applicationBundle]),
             prompt: locale.text("Open"),
@@ -210,10 +217,7 @@ final class OpenWithApplications {
         panel.message = itemNames.count == 1
             ? locale.text("Choose an application to open the document “%@”.", itemNames[0])
             : locale.text("Choose an application to open the %lld items.", max(itemNames.count, 1))
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            then(url)
-        }
+        return panel
     }
 
     /// 失敗を知らせる題(「“%@”で開けませんでした」)。名前はメインの外で読んで覚えたもの、無ければファイル名から(アプリの中を

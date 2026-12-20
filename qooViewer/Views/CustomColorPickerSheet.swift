@@ -149,13 +149,7 @@ struct CustomColorPickerSheet: View {
         return Button {
             workingColor = entry
         } label: {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(entry.color)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        // 白や白に近いマスが背景に溶けないよう、全マスに薄い枠線を敷く。
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                )
+            ColorSwatch(color: entry.color, width: Self.swatchSize, height: Self.swatchSize)
                 .overlay {
                     if isSelected {
                         // チェックマークの色は下地の明るさで反転させる(暗いマスの上の黒い
@@ -165,7 +159,6 @@ struct CustomColorPickerSheet: View {
                             .foregroundStyle(entry.isLight ? Color.black : Color.white)
                     }
                 }
-                .frame(width: Self.swatchSize, height: Self.swatchSize)
         }
         .buttonStyle(.plain)
         .help(entry.hexString)
@@ -234,13 +227,7 @@ struct CustomColorPickerSheet: View {
 
     private var preview: some View {
         VStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(workingColor.color)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                )
-                .frame(width: 84, height: 84)
+            ColorSwatch(color: workingColor.color, cornerRadius: 8, width: 84, height: 84)
                 .accessibilityLabel(Text("Preview"))
                 .accessibilityValue(Text(workingColor.hexString))
 

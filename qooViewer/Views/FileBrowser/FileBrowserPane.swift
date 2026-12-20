@@ -282,9 +282,9 @@ struct FileBrowserPane: View {
                 } else if state.entries.isEmpty {
                     Group {
                         if !state.filterText.isEmpty {
-                            WelcomeNoMatchesMessage(textKey: "No items match your search.")
+                            WelcomeMessage(textKey: "No items match your search.")
                         } else {
-                            FileBrowserMessage(systemImage: "folder", textKey: "This folder is empty.")
+                            WelcomeMessage(systemImage: "folder", textKey: "This folder is empty.")
                         }
                     }
                     .allowsHitTesting(false)
@@ -298,7 +298,7 @@ struct FileBrowserPane: View {
         switch error {
         case .needsAccess:
             VStack(spacing: 12) {
-                FileBrowserMessage(
+                WelcomeMessage(
                     systemImage: "lock",
                     textKey: "You don’t have permission to see the contents of this folder."
                 )
@@ -311,9 +311,9 @@ struct FileBrowserPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .notFound, .volumeUnavailable:
-            FileBrowserMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
+            WelcomeMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
         case .other(let message):
-            FileBrowserMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
+            WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
         }
     }
 
@@ -326,26 +326,6 @@ struct FileBrowserPane: View {
             coordinateSpace: Self.coordinateSpace, liveWidth: $liveTreeWidth,
             onCommit: { [home] width in home.leftPaneWidth = width }
         )
-    }
-}
-
-/// 案内(空のフォルダ・読めないフォルダ)。すりガラス面に直に置く文字なので輪郭を掛ける。
-struct FileBrowserMessage: View {
-    let systemImage: String
-    let textKey: LocalizedStringKey
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 40))
-                .foregroundStyle(.secondary)
-            Text(textKey)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .panelOutlinedContent()
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

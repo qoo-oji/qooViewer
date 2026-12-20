@@ -154,7 +154,7 @@ struct CollectionDetailView: View {
             syncAttention
             if items.isEmpty {
                 if searchQuery != nil, collectionStore.itemCount(in: collection) > 0 {
-                    WelcomeNoMatchesMessage(textKey: "No books match the search.")
+                    WelcomeMessage(textKey: "No books match the search.")
                 } else {
                     emptyMessage
                 }

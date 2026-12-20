@@ -318,15 +318,7 @@ private struct PanelSurfaceRow: View {
             Text("Frosted Glass \(percentText(style.materialOpacity)) · Color \(percentText(style.tintOpacity))")
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(style.resolvedTint)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        // 白や透明の見本が行の地に溶けないよう、常に薄い枠線を敷く
-                        // (SettingsColorRowと同じ)。
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                )
-                .frame(width: 36, height: 16)
+            ColorSwatch(color: style.resolvedTint, width: 36, height: 16)
                 // 見本は数値の言い換えなので読み上げない(数値のテキストが読まれる)。
                 .accessibilityHidden(true)
         }

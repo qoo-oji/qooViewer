@@ -92,7 +92,7 @@ struct CollectionGridView: View {
 
             if collections.isEmpty {
                 if searchQuery != nil, !collectionStore.collections(in: library).isEmpty {
-                    WelcomeNoMatchesMessage(textKey: "No collections match the search.")
+                    WelcomeMessage(textKey: "No collections match the search.")
                 } else {
                     emptyMessage
                 }
