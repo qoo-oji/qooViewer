@@ -116,8 +116,7 @@ struct FileBrowserIconView: NSViewRepresentable {
     static func dismantleNSView(_ scroll: HomeWheelScrollView, coordinator: Coordinator) {
         // 捨てる直前に一覧を取り込み直さない(取り込むと、捨てるビューが絵を頼み直す)。
         coordinator.finishEditing(commit: true, syncsAfterward: false)
-        coordinator.saveScrollOrigin(of: scroll)
-        coordinator.stopReportingScroll()
+        coordinator.saveScrollOriginAndStopReporting(of: scroll)
         coordinator.nameClickRename.cancel()
         if let collection = coordinator.collection {
             // クイックルックのパネルがこの一覧から中身を受け取っていれば閉じ、パネルのキーが外れた一覧へ届かないようにする
@@ -260,11 +259,8 @@ struct FileBrowserIconView: NSViewRepresentable {
         var thumbnails: FileBrowserThumbnailProvider?
         var onWholeViewDropTargetChange: ((Bool) -> Void)?
 
-        private var entries: [FileBrowserEntry] = []
-        private var revision = -1
-        private var appliedCutPaths: Set<String> = []
-        /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.requests.nameEditingCancelSerial`)。
-        private var appliedNameEditingCancelSerial = 0
+        private var entries: [FileBrowserEntry] { requests.entries }
+        private var displayedFolder: URL? { requests.displayedFolder }
         /// 状態からの依頼(スクロール・焦点・クイックルック)の取り込み(リスト表示と共通)。
         let requests = FileBrowserPaneRequests()
         private var iconSize: CGFloat = 0
@@ -279,14 +275,8 @@ struct FileBrowserIconView: NSViewRepresentable {
         /// 効率の監査 B10。以前は `updateNSView` のたび ―― 状態のどの値が変わっても ―― 全行をなめて選択を組み立てていた。1 万件の
         /// フォルダでクリック 1 回に 2 回)。表を読み直したときは必ず写す。
         private var appliedSelectionRevision: Int?
-        /// 名前を編集している項目とそのセル。
         /// 編集中の項目(始めた時点の姿)と、そのセル。
         private var editing: (entry: FileBrowserEntry, cell: FileBrowserIconCellView)?
-        /// いま画面に出している一覧のフォルダ(最後に一覧を取り込んだ時点の `state.currentFolder`)。**余白へのドロップ・背景のメニューはこれを使う**
-        /// (2026-09-15 の 3 回目の監査。名前の編集中は取り込みを止めるので、`state.currentFolder` は画面と違うフォルダを指しうる)。
-        private var displayedFolder: URL?
-        /// 名前の編集中に取り込みを待たせた(終わったら取り込む)。
-        private var needsSyncAfterEditing = false
         /// 名前のクリックから編集を始める予約(型コメント「名前の変更」)。
         let nameClickRename = FileBrowserNameClickRename()
         /// ドロップの受け口として強調しているフォルダのセル。
@@ -296,16 +286,6 @@ struct FileBrowserIconView: NSViewRepresentable {
                 guard isWholeViewDropTarget != oldValue else { return }
                 onWholeViewDropTargetChange?(isWholeViewDropTarget)
             }
-        }
-
-        /// 状態へ位置を答えるのをやめる(リスト表示と同じ)。
-        func stopReportingScroll() {
-            if state?.listScrollReporter === self { state?.listScrollReporter = nil }
-        }
-
-        /// 捨てる一覧のスクロール位置を状態へ控える(リスト表示と同じ)。
-        func saveScrollOrigin(of scroll: HomeWheelScrollView) {
-            state?.saveScrollOrigin(scroll.scrollOriginForSaving, for: .icons, folder: displayedFolder)
         }
 
         func update(from view: FileBrowserIconView) {
@@ -337,57 +317,19 @@ struct FileBrowserIconView: NSViewRepresentable {
                 thumbnailRevision = view.thumbnailRevision
                 needsThumbnailRefresh = true
             }
-            // 読み取り専用モードを ON にした(ファイルブラウザ機能を OFF にした)。編集中なら打った名前を捨てて終える
-            // (リストの update と同じ。2026-09-23、利用者の決定)。状態を変えるので SwiftUI の更新の外で。
-            if view.state.requests.nameEditingCancelSerial != appliedNameEditingCancelSerial {
-                appliedNameEditingCancelSerial = view.state.requests.nameEditingCancelSerial
-                if let cell = editing?.cell {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.editing?.cell === cell else { return }
-                        self.finishEditing(commit: false)
-                    }
-                }
-            }
-            // **名前の編集中は一覧を取り込まない**(型コメント)。
-            if let editing {
-                let folderChanged = view.state.currentFolder != displayedFolder
-                if needsReconfigure || folderChanged || view.state.entriesRevision != revision || view.state.cutPaths != appliedCutPaths {
-                    needsSyncAfterEditing = true
-                }
-                // 編集中に表示するフォルダが変わった(⌘[・戻るボタンは編集欄に焦点があっても効く)なら、打った名前で確定して取り込む
-                // (2026-09-15 の 3 回目の監査。画面を古いフォルダのままにしない)。確定は状態を変えるので、SwiftUI の更新の外で。
-                if folderChanged {
-                    let cell = editing.cell
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.editing?.cell === cell else { return }
-                        self.finishEditing(commit: true)
-                    }
-                } else if view.state.entriesRevision != revision,
-                          FileBrowserNameEditing.editedItemVanished(id: editing.entry.id, displayedFolder: displayedFolder, state: view.state) {
-                    // 編集中の項目が、同じフォルダのまま一覧から消えた(リストの update と同じ)。打った名前は捨てて取り込む。
-                    let cell = editing.cell
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.editing?.cell === cell else { return }
-                        self.finishEditing(commit: false)
-                    }
-                }
-                return
-            }
+            if holdsSyncWhileEditing(view.state, needsRedraw: needsReconfigure) { return }
             syncWithState(view.state, reconfiguringVisibleItems: needsReconfigure, refreshingThumbnails: needsThumbnailRefresh)
         }
 
         private func syncWithState(_ state: FileBrowserState, reconfiguringVisibleItems: Bool, refreshingThumbnails: Bool = false) {
             guard let collection else { return }
             var needsReload = false
-            if FileBrowserPaneRequests.adoptListing(
-                from: state, entries: &entries, revision: &revision, displayedFolder: &displayedFolder,
-                scrollView: collection.enclosingScrollView as? HomeWheelScrollView
-            ) {
+            if requests.adoptListing(from: state, scrollView: paneScrollView) {
                 mountTable = FileSystem.volumes()
                 needsReload = true
             }
-            if state.cutPaths != appliedCutPaths {
-                appliedCutPaths = state.cutPaths
+            if state.cutPaths != requests.cutPaths {
+                requests.cutPaths = state.cutPaths
                 if !needsReload { reconfigureVisibleItems() }
             }
             if needsReload {
@@ -405,9 +347,9 @@ struct FileBrowserIconView: NSViewRepresentable {
             }
             // 戻る/進むで着いた位置・見せる項目(リスト表示と共通。FileBrowserPaneRequests.applyScroll)。
             requests.applyScroll(from: state, to: self)
-            if let index = requests.takeRenameRequest(from: state, in: entries) {
+            if let index = requests.takeRenameRequest(from: state) {
                 scrollToItem(index)
-                beginEditing(index: index)
+                beginNameEditing(at: index)
             }
         }
 
@@ -423,9 +365,8 @@ struct FileBrowserIconView: NSViewRepresentable {
 
         // MARK: FileBrowserPaneDisplay
 
+        static let paneMode = FileBrowserViewMode.icons
         var paneListView: NSView? { collection }
-        var paneScrollView: HomeWheelScrollView? { collection?.enclosingScrollView as? HomeWheelScrollView }
-        var paneEntries: [FileBrowserEntry] { entries }
 
         func paneFrame(ofEntryAt index: Int, layingOut: Bool) -> NSRect? {
             guard let collection else { return nil }
@@ -494,7 +435,7 @@ struct FileBrowserIconView: NSViewRepresentable {
             item.requestThumbnail(
                 entry: entry, kind: kind, iconSize: iconSize,
                 sourceKey: kind.map { thumbnails.sourceKey(for: entry, kind: $0) } ?? "",
-                provider: thumbnails, savesToDisk: !state.isPrivate, currentFolder: displayedFolder, listingRevision: revision
+                provider: thumbnails, savesToDisk: !state.isPrivate, currentFolder: displayedFolder, listingRevision: requests.revision
             )
         }
 
@@ -685,49 +626,14 @@ struct FileBrowserIconView: NSViewRepresentable {
             return item.cell.isNameHit(item.cell.convert(point, from: collection))
         }
 
-        /// 選ばれている 1 件の名前をクリックした(型コメント)。ダブルクリックの間隔を待ち、その間に次の操作が無く、まだその 1 件だけを
-        /// 選んでいれば編集を始める。
-        func nameClicked(at index: Int) {
-            guard entries.indices.contains(index) else { return }
-            let id = entries[index].id
-            nameClickRename.schedule { [weak self] in
-                guard let self, self.collection?.window?.isKeyWindow == true, self.editing == nil, self.state?.selection == [id],
-                      let current = self.entries.firstIndex(where: { $0.id == id })
-                else { return }
-                self.beginEditing(index: current)
-            }
-        }
-
         // MARK: 名前の変更
 
-        private func beginEditing(index: Int) {
-            nameClickRename.cancel()
-            guard let entry = entryAllowedToEdit(index: index) else { return }
-            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditCheck)。
-            nameEditCheck.begin(entry, recheck: { [weak self] id in
-                guard let self, let index = self.entries.firstIndex(where: { $0.id == id }),
-                      self.entryAllowedToEdit(index: index) != nil
-                else { return nil }
-                return index
-            }, start: { [weak self] index in self?.startEditing(index: index) })
-        }
-
-        /// 編集を始める前の、ディスクにまだあるかの確かめ(テストが待つ・差し替える)。
+        var nameEditing: (id: String?, view: NSView)? { editing.map { ($0.entry.id, $0.cell) } }
         let nameEditCheck = FileBrowserNameEditCheck()
 
-        /// 名前の編集を始めてよい項目(ディスクのほかの条件)。
-        private func entryAllowedToEdit(index: Int) -> FileBrowserEntry? {
-            guard let actions, let state, entries.indices.contains(index), editing == nil else { return nil }
-            let entry = entries[index]
-            // 読み取り専用モード・ビューアで開いている本・今の一覧に無い項目では、依頼からも名前のクリックからも始めない
-            // (FileBrowserNameEditing。開いている本は、打ち終えてから断られていた ―― 2026-09-19 の総点検)。
-            guard FileBrowserNameEditing.canBegin(
-                entry, displayedFolder: displayedFolder, state: state, allowsFileChanges: actions.canChange([entry])
-            ) else { return nil }
-            return entry
-        }
+        func endNameEditing(commit: Bool) { finishEditing(commit: commit) }
 
-        private func startEditing(index: Int) {
+        func startNameEditing(at index: Int) {
             guard let collection, let state else { return }
             let entry = entries[index]
             let indexPath = IndexPath(item: index, section: 0)
@@ -738,9 +644,9 @@ struct FileBrowserIconView: NSViewRepresentable {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, let current = self.entries.firstIndex(where: { $0.id == id }),
                           self.collection?.item(at: IndexPath(item: current, section: 0)) != nil,
-                          self.entryAllowedToEdit(index: current) != nil
+                          self.entryAllowedToEdit(at: current) != nil
                     else { return }
-                    self.startEditing(index: current)
+                    self.startNameEditing(at: current)
                 }
                 return
             }
@@ -795,8 +701,8 @@ struct FileBrowserIconView: NSViewRepresentable {
             if commit, let state, name != entry.url.lastPathComponent {
                 state.operations.rename(entry, to: name)
             }
-            if syncsAfterward, needsSyncAfterEditing, let state {
-                needsSyncAfterEditing = false
+            if syncsAfterward, requests.needsSyncAfterEditing, let state {
+                requests.needsSyncAfterEditing = false
                 syncWithState(state, reconfiguringVisibleItems: true)
             }
         }
@@ -1536,17 +1442,5 @@ final class FileBrowserIconCellView: NSView {
             hints: [.interpolation: NSImageInterpolation.high.rawValue]
         )
         NSGraphicsContext.restoreGraphicsState()
-    }
-}
-
-extension FileBrowserIconView.Coordinator: FileBrowserListScrollReporting {
-    /// 今の格子の姿(戻る/進むの履歴に添える位置。リスト表示と同じ)。
-    var listScrollSnapshot: FileBrowserState.ListScrollSnapshot? {
-        guard let collection, collection.window != nil,
-              let scroll = collection.enclosingScrollView as? HomeWheelScrollView else { return nil }
-        return FileBrowserState.ListScrollSnapshot(
-            folder: displayedFolder, entriesRevision: revision, mode: .icons, origin: scroll.scrollOriginForSaving,
-            width: scroll.contentView.bounds.width
-        )
     }
 }

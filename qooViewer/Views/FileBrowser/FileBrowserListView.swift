@@ -18,7 +18,7 @@ import SwiftUI
 /// **選ばれている1行の名前の文字をもう一度クリックすると、ダブルクリックの間隔を待って編集が始まる**(Finder と同じ。
 /// 複数選択中・修飾キー付き・ドラッグしたときは始めない)。以前は`NSTableView`の標準(編集できる欄のクリック)に任せていたが、
 /// AppKit の内側の遅延実行がアプリの状態を見ずに編集を始め、ドラッグで移動したファイルの名前の編集が始まった
-/// (`FileBrowserNameEditing` の型コメント)。いまは**名前の欄はふだん編集できない欄**で、`beginEditingName` が始める直前にだけ
+/// (`FileBrowserNameEditing` の型コメント)。いまは**名前の欄はふだん編集できない欄**で、`startNameEditing` が始める直前にだけ
 /// 編集できる欄にする。クリックからの予約は`FileBrowserNameClickRename`、始めてよいかは`FileBrowserNameEditing.canBegin`。
 /// 編集中に一覧が読み直されると編集が消えるので、編集が終わるまで`reloadData`を待たせる。待たせている間に編集中の項目が
 /// 消えたら(移動・削除)、編集を取りやめて取り込む。
@@ -78,7 +78,7 @@ struct FileBrowserListView: NSViewRepresentable {
         table.onReturn = { [weak coordinator] in coordinator?.openSelection() }
         table.onTabKey = { [weak coordinator] in coordinator?.state?.requestFocus(.tree) }
         table.onInteraction = { [weak coordinator] in coordinator?.nameClickRename.cancel() }
-        table.onNameClick = { [weak coordinator] row in coordinator?.nameClicked(row: row) }
+        table.onNameClick = { [weak coordinator] row in coordinator?.nameClicked(at: row) }
         table.editResponder = actions
         table.onWholeTableDropTargetChange = onWholeListDropTargetChange
         configureFileBrowserDragSource(table)
@@ -120,8 +120,7 @@ struct FileBrowserListView: NSViewRepresentable {
         // 以前は確定も取りやめもせずに表と状態を手放したので、後から来る `controlTextDidEndEditing` が何もできず、⌘1 で表示を
         // 切り替える・ホームが畳まれると打った名前が黙って捨てられた(実測)。下で表と状態を切る前に行う。
         coordinator.commitEditingForDismantle()
-        coordinator.saveScrollOrigin(of: scroll)
-        coordinator.stopReportingScroll()
+        coordinator.saveScrollOriginAndStopReporting(of: scroll)
         if let table = coordinator.table {
             table.disconnect()
             table.onReturn = nil
@@ -198,16 +197,10 @@ struct FileBrowserListView: NSViewRepresentable {
         weak var headerMenu: NSMenu?
         var state: FileBrowserState?
         var actions: FileBrowserActions?
-        private var entries: [FileBrowserEntry] = []
-        private var revision = -1
+        private var entries: [FileBrowserEntry] { requests.entries }
+        private var displayedFolder: URL? { requests.displayedFolder }
         private var outlineWidth: CGFloat = 0
         private var locale = Locale.current
-        private var appliedCutPaths: Set<String> = []
-        /// 名前の編集中に表の描き直しを待たせた(編集が終わったら取り込んで描き直す)。
-        private var needsReloadAfterEditing = false
-        /// いま表に出している一覧のフォルダ(最後に一覧を取り込んだ時点の `state.currentFolder`)。**表全体へのドロップ・背景のメニューはこれを使う**
-        /// (2026-09-15 の 3 回目の監査。名前の編集中は取り込みを止めるので、`state.currentFolder` は画面と違うフォルダを指しうる)。
-        private var displayedFolder: URL?
         /// Esc で編集を取りやめた(確定の通知を名前の変更として扱わない)。
         private var isCancellingEdit = false
         /// 編集の後始末の最中(`finishEditing` が欄を表示名へ戻してから焦点を表へ返すので、そこで届く 2 度目の
@@ -222,26 +215,13 @@ struct FileBrowserListView: NSViewRepresentable {
         private var isApplyingSort = false
         /// 名前のクリックから編集を始める予約(型コメント「名前の変更」)。
         let nameClickRename = FileBrowserNameClickRename()
-        /// 取り込んだ「名前の編集を取りやめて」の通し番号(`FileBrowserState.requests.nameEditingCancelSerial`)。
-        private var appliedNameEditingCancelSerial = 0
         /// 状態からの依頼(スクロール・焦点・クイックルック)の取り込み(アイコン表示と共通)。
         let requests = FileBrowserPaneRequests()
 
-        /// 状態へ位置を答えるのをやめる(`dismantleNSView`。後から作られた別の一覧が答えているなら、そちらはそのまま)。
-        func stopReportingScroll() {
-            if state?.listScrollReporter === self { state?.listScrollReporter = nil }
-        }
-
-        /// 捨てる一覧のスクロール位置を状態へ控える(FileBrowserState.savedScrollOrigins)。表に出しているフォルダのものとして控える。
-        func saveScrollOrigin(of scroll: HomeWheelScrollView) {
-            state?.saveScrollOrigin(scroll.scrollOriginForSaving, for: .list, folder: displayedFolder)
-        }
-
         // MARK: FileBrowserPaneDisplay
 
+        static let paneMode = FileBrowserViewMode.list
         var paneListView: NSView? { table }
-        var paneScrollView: HomeWheelScrollView? { table?.enclosingScrollView as? HomeWheelScrollView }
-        var paneEntries: [FileBrowserEntry] { entries }
 
         func paneFrame(ofEntryAt index: Int, layingOut: Bool) -> NSRect? {
             table?.rect(ofRow: index)
@@ -280,47 +260,7 @@ struct FileBrowserListView: NSViewRepresentable {
             }
             applySortDescriptors(from: view.state)
             applyHiddenColumns(from: view.state)
-            // 読み取り専用モードを ON にした(ファイルブラウザ機能を OFF にした)。編集中なら打った名前を捨てて終える
-            // (確定しても入口が断るだけなので、欄を残さない。2026-09-23、利用者の決定)。状態を変えるので SwiftUI の更新の外で。
-            if view.state.requests.nameEditingCancelSerial != appliedNameEditingCancelSerial {
-                appliedNameEditingCancelSerial = view.state.requests.nameEditingCancelSerial
-                if let field = editingNameField {
-                    DispatchQueue.main.async { [weak self, weak field] in
-                        guard let self, let field, self.editingNameField === field else { return }
-                        self.cancelEditing(field)
-                    }
-                }
-            }
-            // **名前の編集中は一覧を取り込まない**(2026-09-14 の監査の 5)。以前は描き直しだけを待たせて `entries` は
-            // 差し替えていたので、編集中に一覧が読み直される(FSEvents・アプリの再アクティブ化・ボリュームの着脱・他の
-            // ウインドウの操作)と、確定の `table.row(for:)`(表に出ている古い行番号)で新しい `entries` を引き、**別の
-            // ファイルの名前を変えた**。選択・スクロールの反映も同じ添字ずれを起こすので、まとめて `finishEditing` まで待たせる。
-            if isEditingName {
-                let folderChanged = view.state.currentFolder != displayedFolder
-                if needsReload || folderChanged || view.state.entriesRevision != revision || view.state.cutPaths != appliedCutPaths {
-                    needsReloadAfterEditing = true
-                }
-                // 編集中に表示するフォルダが変わった(⌘[・戻るボタン)なら、表へ焦点を戻して確定させる(`controlTextDidEndEditing` が打った名前で
-                // 変え、待たせていた取り込みをする。2026-09-15 の 3 回目の監査)。状態を変えるので SwiftUI の更新の外で。
-                // **始めた時点で編集していた欄のときだけ**(4 回目の監査。この更新は編集中に何度も来るので、先に積んだ分で確定した後に
-                // 新しい編集が始まっていると、残りの分がその編集まで確定させた)。
-                if folderChanged, let field = editingNameField {
-                    DispatchQueue.main.async { [weak self, weak field] in
-                        guard let self, let table = self.table, let field, self.editingNameField === field else { return }
-                        table.window?.makeFirstResponder(table)
-                    }
-                } else if view.state.entriesRevision != revision, let field = editingNameField,
-                          case let row = table.row(for: field), entries.indices.contains(row),
-                          FileBrowserNameEditing.editedItemVanished(id: entries[row].id, displayedFolder: displayedFolder, state: view.state) {
-                    // 編集中の項目が、同じフォルダのまま一覧から消えた(ドラッグで移した・Finder で消した・他のウインドウで名前を変えた)。
-                    // 打った名前では変えられないので取りやめ、待たせていた一覧を取り込む(`FileBrowserNameEditing` の型コメント)。
-                    DispatchQueue.main.async { [weak self, weak field] in
-                        guard let self, let field, self.editingNameField === field else { return }
-                        self.cancelEditing(field)
-                    }
-                }
-                return
-            }
+            if holdsSyncWhileEditing(view.state, needsRedraw: needsReload) { return }
             syncWithState(view.state, forcingReload: needsReload)
         }
 
@@ -328,14 +268,11 @@ struct FileBrowserListView: NSViewRepresentable {
         private func syncWithState(_ state: FileBrowserState, forcingReload: Bool) {
             guard let table else { return }
             var needsReload = forcingReload
-            if state.cutPaths != appliedCutPaths {
-                appliedCutPaths = state.cutPaths
+            if state.cutPaths != requests.cutPaths {
+                requests.cutPaths = state.cutPaths
                 needsReload = true
             }
-            if FileBrowserPaneRequests.adoptListing(
-                from: state, entries: &entries, revision: &revision, displayedFolder: &displayedFolder,
-                scrollView: table.enclosingScrollView as? HomeWheelScrollView
-            ) {
+            if requests.adoptListing(from: state, scrollView: paneScrollView) {
                 needsReload = true
             }
             if needsReload {
@@ -348,8 +285,8 @@ struct FileBrowserListView: NSViewRepresentable {
             }
             // 戻る/進むで着いた位置・見せる項目(アイコン表示と共通。FileBrowserPaneRequests.applyScroll)。
             requests.applyScroll(from: state, to: self)
-            if let row = requests.takeRenameRequest(from: state, in: entries) {
-                beginEditingName(row: row)
+            if let row = requests.takeRenameRequest(from: state) {
+                beginNameEditing(at: row)
             }
         }
 
@@ -368,36 +305,15 @@ struct FileBrowserListView: NSViewRepresentable {
             return field
         }
 
-        /// 名前の編集を始める(依頼・名前のクリックの両方がここを通る)。**名前の欄を編集できる欄にするのはここだけ**
-        /// (ふだんは編集できない欄なので、AppKit が自分の判断で編集を始めることはない。型コメント)。
-        private func beginEditingName(row: Int) {
-            nameClickRename.cancel()
-            guard let entry = entryAllowedToEdit(row: row) else { return }
-            // ディスクにまだあるかをメインの外で確かめ、答えの後にもう一度同じ判定を通してから始める(FileBrowserNameEditCheck)。
-            nameEditCheck.begin(entry, recheck: { [weak self] id in
-                guard let self, let row = self.entries.firstIndex(where: { $0.id == id }),
-                      self.entryAllowedToEdit(row: row) != nil
-                else { return nil }
-                return row
-            }, start: { [weak self] row in self?.startEditingName(row: row) })
+        var nameEditing: (id: String?, view: NSView)? {
+            guard let table, let field = editingNameField else { return nil }
+            let row = table.row(for: field)
+            return (entries.indices.contains(row) ? entries[row].id : nil, field)
         }
 
-        /// 編集を始める前の、ディスクにまだあるかの確かめ(テストが待つ・差し替える)。
         let nameEditCheck = FileBrowserNameEditCheck()
 
-        /// 名前の編集を始めてよい行の項目(ディスクのほかの条件)。
-        private func entryAllowedToEdit(row: Int) -> FileBrowserEntry? {
-            guard let state, !isEditingName, entries.indices.contains(row) else { return nil }
-            let entry = entries[row]
-            guard FileBrowserNameEditing.canBegin(
-                entry, displayedFolder: displayedFolder, state: state,
-                // 読み取り専用モードとビューアで開いている本(打ち終えてから断られていた。2026-09-19 の総点検)。
-                allowsFileChanges: actions?.canChange([entry]) ?? false
-            ) else { return nil }
-            return entry
-        }
-
-        private func startEditingName(row: Int) {
+        func startNameEditing(at row: Int) {
             guard let table, let state else { return }
             let entry = entries[row]
             let column = table.column(withIdentifier: Column.name.identifier)
@@ -413,17 +329,10 @@ struct FileBrowserListView: NSViewRepresentable {
             if editingNameField !== cell.nameField { cell.nameField.editingName = nil }
         }
 
-        /// 選ばれている 1 行の名前をクリックした(`FileBrowserTableView.mouseDown`)。ダブルクリックの間隔を待ち、その間に次の操作が無く、
-        /// まだその 1 行だけを選んでいれば編集を始める。
-        func nameClicked(row: Int) {
-            guard entries.indices.contains(row) else { return }
-            let id = entries[row].id
-            nameClickRename.schedule { [weak self] in
-                guard let self, let table = self.table, table.window?.isKeyWindow == true, !self.isEditingName,
-                      self.state?.selection == [id], let current = self.entries.firstIndex(where: { $0.id == id })
-                else { return }
-                self.beginEditingName(row: current)
-            }
+        /// 確定は表へ焦点を戻して(`controlTextDidEndEditing` が打った名前で変え、待たせていた取り込みをする)。
+        func endNameEditing(commit: Bool) {
+            guard let table, let field = editingNameField else { return }
+            if commit { table.window?.makeFirstResponder(table) } else { cancelEditing(field) }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -451,7 +360,7 @@ struct FileBrowserListView: NSViewRepresentable {
             field.abortEditing()
             isCancellingEdit = false
             field.editingName = nil
-            needsReloadAfterEditing = false
+            requests.needsSyncAfterEditing = false
         }
 
         /// 打った名前を捨てて編集を終える(Esc・編集中の項目が一覧から消えた)。
@@ -485,11 +394,11 @@ struct FileBrowserListView: NSViewRepresentable {
             defer { isFinishingEdit = false }
             let row = table.row(for: field)
             if entries.indices.contains(row) { field.stringValue = entries[row].displayName }
-            // ふだんの「編集できない欄」へ戻す(beginEditingName のコメント)。
+            // ふだんの「編集できない欄」へ戻す(beginNameEditing のコメント)。
             (field as? FileBrowserNameField)?.editingName = nil
             table.window?.makeFirstResponder(table)
-            if needsReloadAfterEditing {
-                needsReloadAfterEditing = false
+            if requests.needsSyncAfterEditing {
+                requests.needsSyncAfterEditing = false
                 // 待たせていた一覧・選択・スクロールをまとめて取り込む(update のコメント)。
                 if let state { syncWithState(state, forcingReload: true) }
             }
@@ -550,7 +459,7 @@ struct FileBrowserListView: NSViewRepresentable {
             case .name:
                 cell.icon?.image = icon(for: entry)
                 cell.configure(text: entry.displayName, outlineWidth: outlineWidth)
-                // ふだんは編集できない欄(型コメント「名前の変更」。編集できる欄にするのは beginEditingName だけ)。
+                // ふだんは編集できない欄(型コメント「名前の変更」。編集できる欄にするのは startNameEditing だけ)。
                 cell.nameField.editingName = nil
                 cell.label.delegate = self
             case .modified:
@@ -880,16 +789,5 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         paneKeys.validate(menuItem.action, hasItems: numberOfRows > 0)
-    }
-}
-
-extension FileBrowserListView.Coordinator: FileBrowserListScrollReporting {
-    /// 今の表の姿(戻る/進むの履歴に添える位置。FileBrowserState.listScrollReporter)。
-    var listScrollSnapshot: FileBrowserState.ListScrollSnapshot? {
-        guard let table, table.window != nil, let scroll = table.enclosingScrollView as? HomeWheelScrollView else { return nil }
-        return FileBrowserState.ListScrollSnapshot(
-            folder: displayedFolder, entriesRevision: revision, mode: .list, origin: scroll.scrollOriginForSaving,
-            width: scroll.contentView.bounds.width
-        )
     }
 }

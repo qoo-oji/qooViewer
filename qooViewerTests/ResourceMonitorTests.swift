@@ -96,10 +96,10 @@ struct ResourceAnomalyDetectorTests {
         liveNetworkCopyCount: Int = 0
     ) -> ResourceAnomalyDetector.Input {
         .init(
-            bookSnapshot: book, memory: memory, storage: storage, isDiskCacheEnabled: isDiskCacheEnabled,
-            diskCacheLimitBytes: diskCacheLimitBytes, isFileBrowserCacheEnabled: isFileBrowserCacheEnabled,
-            fileBrowserCacheLimitBytes: fileBrowserCacheLimitBytes, bookReaderCount: bookReaderCount,
-            liveNetworkCopyCount: liveNetworkCopyCount
+            bookSnapshot: book, memory: memory, storage: storage,
+            diskCache: .init(isEnabled: isDiskCacheEnabled, maxTotalBytes: diskCacheLimitBytes),
+            fileBrowserCache: .init(isEnabled: isFileBrowserCacheEnabled, maxTotalBytes: fileBrowserCacheLimitBytes),
+            bookReaderCount: bookReaderCount, liveNetworkCopyCount: liveNetworkCopyCount
         )
     }
 
