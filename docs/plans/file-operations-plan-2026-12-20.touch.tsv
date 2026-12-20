@@ -1,0 +1,104 @@
+(プロパティ)	s:9qooViewer03QooB3AppV21fileBrowserThumbnails33_6356E950E2262B3A7E076DB556CFDE3CLLAA04FileF17ThumbnailProviderCvp	call:FileBrowserThumbnailProvider.(型)
+(プロパティ)	s:9qooViewer15FileBrowserPaneV10thumbnails33_89A6703A8D54E4CC911394B214514862LLAA0cD17ThumbnailProviderCvp	call:FileBrowserThumbnailProvider.(型)
+(プロパティ)	s:9qooViewer18SmartBookThumbnail33_5D78472E0EF2B92AD42A64517C9DEAD4LLV10thumbnailsAA011FileBrowserE8ProviderCvp	call:FileBrowserThumbnailProvider.(型)
+(プロパティ)	s:9qooViewer19FileBrowserIconViewV10thumbnailsAA0cD17ThumbnailProviderCvp	call:FileBrowserThumbnailProvider.(型)
+(プロパティ)	s:9qooViewer19FileBrowserIconViewV11CoordinatorC10thumbnailsAA0cD17ThumbnailProviderCSgvp	call:FileBrowserThumbnailProvider.(型)
+(プロパティ)	s:9qooViewer20FileBrowserCoverAreaV10thumbnails33_DDD0E600851F81E636220C066A1D50A4LLAA0cD17ThumbnailProviderCvp	call:FileBrowserThumbnailProvider.(型)
+(プロパティ)	s:9qooViewer24HomeInspectorItemPreviewV10thumbnails33_0F411E68DE62194D435F9FA3B4A37B96LLAA28FileBrowserThumbnailProviderCvp	call:FileBrowserThumbnailProvider.(型)
+(プロパティ)	s:9qooViewer9AppStoresC21fileBrowserThumbnailsAA04FileF17ThumbnailProviderCvp	call:FileBrowserThumbnailProvider.(型)
+qooViewer/App/AppStores.swift	applyLibraryFeature(_:)	call:FileBrowserThumbnailProvider.setLibraryFeatureEnabled(_:)
+qooViewer/App/AppStores.swift	init(dependencies:)	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.connect(preferences:), call:FileBrowserThumbnailProvider.init(diskCache:collectionStore:coverStore:layoutStore:videoLoader:memoryLimitBytes:protectedPrefixes:categoryPrefixes:), call:FileBrowserThumbnailProvider.memoryUsage(), call:FileBrowserThumbnailProvider.setLibraryFeatureEnabled(_:)
+qooViewer/App/AppStores.swift	releaseThumbnailMemoryIfUnused(fileBrowserEnabled:smartLibraryEnabled:)	call:FileBrowserThumbnailProvider.releaseMemory()
+qooViewer/Services/Archives/ZipCompressor.swift	verifyWrittenArchive(at:expectedEntryCount:reportingAs:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:)
+qooViewer/Services/FileBrowser/FileBrowserListing.swift	nearestExistingAncestor(of:mountTable:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.nearestExistingFolder(atOrAbove:access:)
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	FileBrowserThumbnailProvider.aliasResolutionKey(for:currentFolder:)	path:URL.path
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	FileBrowserThumbnailProvider.kind(for:currentFolder:mountTable:includesVideo:protectedPrefixes:categoryPrefixes:)	path:URL.lastPathComponent
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	FileBrowserThumbnailProvider.pixels(baseKey:source:itemURL:pixelSize:savesToDisk:knownKey:currentFolder:)	path:URL.path
+qooViewer/Services/FileBrowserThumbnails/FileBrowserVideoThumbnailWarmer.swift	sweep(roots:dependencies:)	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.videoThumbnailJPEG(of:loader:)
+qooViewer/Services/FileBrowserThumbnails/VideoThumbnailer.swift	QuickLookVideoThumbnailLoader.prepare(for:maxPixelSize:)	path:URL.lastPathComponent
+qooViewer/Services/FileBrowserThumbnails/VideoThumbnailer.swift	VideoThumbnailer.isVideoFile(_:)	path:NSString.pathExtension
+qooViewer/Services/FileBrowserThumbnails/VideoThumbnailer.swift	makeThumbnail(for:maxPixelSize:)	call:VideoThumbnailAspect.(型), call:VideoThumbnailAspect.corrected(_:displaySize:)
+qooViewer/Services/FileBrowserThumbnails/VideoThumbnailer.swift	prepare(for:maxPixelSize:)	call:VideoThumbnailAspect.(型), call:VideoThumbnailAspect.requestSize(displaySize:maxPixelSize:)
+qooViewer/Services/FileItems/FileItems+Archives.swift	compress(_:into:baseName:fileExtension:progress:cancellation:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.checkWritable(_:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:)
+qooViewer/Services/FileItems/FileItems+Archives.swift	extract(_:into:placement:limits:progress:cancellation:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.checkWritable(_:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:)
+qooViewer/Services/FileItems/FileItems.swift	FileItems.carry(_:to:expectedIdentity:using:tracker:environment:access:)	path:URL.deletingLastPathComponent()
+qooViewer/Services/FileItems/FileItems.swift	FileItems.checkConflict(_:_:decision:isMove:placed:protectedPaths:environment:access:)	path:URL.appendingPathComponent(_:), path:URL.appendingPathComponent(_:isDirectory:), path:URL.deletingLastPathComponent(), path:URL.lastPathComponent, path:URL.standardizedFileURL
+qooViewer/Services/FileItems/FileItems.swift	FileItems.comparisonForms(of:resolvedParents:access:)	path:URL.appendingPathComponent(_:), path:URL.deletingLastPathComponent(), path:URL.init(filePath:directoryHint:relativeTo:), path:URL.init(fileURLWithPath:isDirectory:), path:URL.isDirectory, path:URL.lastPathComponent, path:URL.path, path:URL.path(percentEncoded:)
+qooViewer/Services/FileItems/FileItems.swift	FileItems.containsMountPoint(_:mounts:access:)	path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.createFolder(at:)	path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/Services/FileItems/FileItems.swift	FileItems.firstUnremovableFolder(under:access:)	path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.isProtectedLocation(_:)	path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.isSameEntry(_:_:access:)	path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.isSameItemOrInside(_:_:access:)	path:URL.init(fileURLWithPath:isDirectory:), path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.makeAlias(of:naming:access:)	path:URL.appendingPathComponent(_:), path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/Services/FileItems/FileItems.swift	FileItems.merge(_:into:protectedPaths:using:tracker:environment:access:)	path:URL.appendingPathComponent(_:)
+qooViewer/Services/FileItems/FileItems.swift	FileItems.overlaps(_:anyOf:)	path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.place(_:at:)	path:URL.pathExtension
+qooViewer/Services/FileItems/FileItems.swift	FileItems.preflight(items:destination:sink:isMove:allowsCloning:access:)	path:URL.lastPathComponent, path:URL.path, path:URL.standardizedFileURL
+qooViewer/Services/FileItems/FileItems.swift	FileItems.protectedLocationKeys	path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.removalRefusal(for:access:)	path:URL.deletingLastPathComponent()
+qooViewer/Services/FileItems/FileItems.swift	FileItems.removeTransferredSource(_:copiedTo:changeCheck:access:)	path:URL.init(filePath:directoryHint:relativeTo:), path:URL.notDirectory, path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	FileItems.rename(_:to:unlockingLocked:keepsNameExactly:)	path:URL.appendingPathComponent(_:), path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/Services/FileItems/FileItems.swift	FileItems.replacedItemOverlaps(_:anyOf:access:)	path:URL.init(fileURLWithPath:isDirectory:)
+qooViewer/Services/FileItems/FileItems.swift	FileItems.restoreFromTrash(_:)	path:URL.deletingLastPathComponent()
+qooViewer/Services/FileItems/FileItems.swift	FileItems.restoreReplacedItem(_:journal:access:)	path:URL.deletingLastPathComponent()
+qooViewer/Services/FileItems/FileItems.swift	FileItems.transfer(_:to:options:isMove:perform:)	path:URL.appendingPathComponent(_:), path:URL.lastPathComponent
+qooViewer/Services/FileItems/FileItems.swift	FileItems.withLocksLifted(from:to:allowed:access:_:)	path:URL.deletingLastPathComponent(), path:URL.path
+qooViewer/Services/FileItems/FileItems.swift	canTrash(_:)	call:TrashAvailability.(型), call:TrashAvailability.hasTrash(forAll:using:)
+qooViewer/Services/FileItems/FileItems.swift	checkPathFits(destination:relativePath:item:limit:staged:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.resultingPathBytes(destination:relativePath:)
+qooViewer/Services/FileItems/FileItems.swift	createFolder(at:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	makeAlias(of:naming:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	moveToTrash(_:unlockingLocked:)	call:TrashAvailability.(型), call:TrashAvailability.hasTrash(forAll:using:)
+qooViewer/Services/FileItems/FileItems.swift	preflight(items:destination:sink:isMove:allowsCloning:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.checkNameFits(_:at:mounts:), call:FileOperationPreflight.checkNotInsideSource(_:destination:access:), call:FileOperationPreflight.checkWritable(_:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:), call:FileOperationPreflight.maxPathBytes(at:access:), call:FileOperationPreflight.maximumFileSize(at:access:)
+qooViewer/Services/FileItems/FileItems.swift	removalRefusal(for:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	rename(_:to:unlockingLocked:keepsNameExactly:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkNameFits(_:at:mounts:), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	transfer(_:to:options:isMove:perform:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.itemsWithNamesTooLong(_:destination:mounts:)
+qooViewer/Services/FileItems/FileOperationPreflight.swift	walk(_:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.nameBytesAtDestination(_:)
+qooViewer/Services/FileOperations/TrashAvailability.swift	live	call:TrashAvailability.(型), call:TrashAvailability.hasTrash(for:mounts:)
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.bulkRename(_:)	path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.canPutBack(_:access:)	path:URL.deletingLastPathComponent()
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.compress(_:items:choosingDestination:)	path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.confirmedRenameName(for:typed:)	path:NSString.pathExtension, path:URL.appendingPathComponent(_:), path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.didChangeFileSystem(affected:selecting:inUnknownScope:)	path:URL.deletingLastPathComponent()
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.extract(_:archives:placement:choosingDestination:)	path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.makeAliases(_:)	path:URL.deletingLastPathComponent()
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.newFolder(in:)	path:URL.appendingPathComponent(_:isDirectory:)
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.openBookConflict(among:openBookPaths:)	path:URL.path
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.pathnames(of:)	path:URL.path(percentEncoded:)
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.refusesBecauseOpenInViewer(_:)	path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.remove(_:immediately:)	path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.rename(_:to:)	path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.transfer(moving:copying:to:releasingCut:)	path:URL.deletingLastPathComponent()
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserOperations.transferOptions(policy:cancellation:)	path:URL.deletingLastPathComponent()
+qooViewer/ViewModels/FileBrowserOperations.swift	FileBrowserProblem.failure(_:operationName:items:)	path:URL.lastPathComponent
+qooViewer/ViewModels/FileBrowserState.swift	reload()	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	BulkRenameFileCommand.execute()	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	BulkRenameFileCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	BulkRenameFileCommand.undo()	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	CompressFilesCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	CopyFilesCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	DeleteFilesImmediatelyCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	ExtractArchivesCommand.execute()	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	ExtractArchivesCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	MoveFilesCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	RenameFileCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	RenameFileCommand.undo()	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	TransferUndo.undo(_:fileOps:cancellation:progress:putBack:)	path:URL.deletingLastPathComponent(), path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	TrashFilesCommand.getter:displayName	path:URL.lastPathComponent
+qooViewer/ViewModels/FileCommands/FileCommands.swift	TrashFilesCommand.undo()	path:URL.deletingLastPathComponent()
+qooViewer/ViewModels/FileCommands/FileCommands.swift	undo()	call:TransferUndo.(型), call:TransferUndo.canRetryTrashing(after:), call:TransferUndo.changedReason(for:access:), call:TransferUndo.getter:nothingToRestore, call:TransferUndo.partitionByIdentity(_:access:), call:TransferUndo.trashCreated(_:fileOps:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	undo(in:)	call:TransferUndo.(型), call:TransferUndo.undo(_:fileOps:cancellation:progress:putBack:)
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	configure(_:at:)	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.kind(for:currentFolder:mountTable:includesVideo:protectedPrefixes:categoryPrefixes:)
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	requestThumbnail(entry:kind:iconSize:sourceKey:provider:savesToDisk:currentFolder:listingRevision:)	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.aliasTargetKind(for:), call:FileBrowserThumbnailProvider.cachedThumbnail(for:kind:pixelSize:), call:FileBrowserThumbnailProvider.pixelTier(forDisplaySize:scale:), call:FileBrowserThumbnailProvider.thumbnail(for:kind:pixelSize:savesToDisk:knownKey:currentFolder:)
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	requestThumbnail(for:at:)	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.kind(for:currentFolder:mountTable:includesVideo:protectedPrefixes:categoryPrefixes:)
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	requestThumbnail(for:entry:kind:isPrivate:)	call:FileBrowserThumbnailProvider.sourceKey(for:kind:)
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	icon(for:)	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.kind(for:currentFolder:mountTable:includesVideo:protectedPrefixes:categoryPrefixes:)
+qooViewer/Views/FileBrowser/FileBrowserPane.swift	getter:content	call:FileBrowserThumbnailProvider.(型)
+qooViewer/Views/Welcome/BookCoverEditAreas.swift	getter:loadKey	call:FileBrowserThumbnailProvider.sourceKey(for:kind:)
+qooViewer/Views/Welcome/BookCoverEditAreas.swift	load()	call:FileBrowserThumbnailProvider.thumbnail(for:kind:pixelSize:savesToDisk:knownKey:currentFolder:)
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	getter:loadKey	call:FileBrowserThumbnailProvider.sourceKey(for:kind:)
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	load()	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.pixelTier(forDisplaySize:scale:), call:FileBrowserThumbnailProvider.thumbnail(for:kind:pixelSize:savesToDisk:knownKey:currentFolder:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	getter:contentKey	call:FileBrowserThumbnailProvider.sourceKey(for:kind:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	getter:displayedImage	call:FileBrowserThumbnailProvider.cachedThumbnail(for:kind:pixelSize:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	getter:pixelSize	call:FileBrowserThumbnailProvider.(型), call:FileBrowserThumbnailProvider.pixelTier(forDisplaySize:scale:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	load(pixelSize:contentKey:)	call:FileBrowserThumbnailProvider.thumbnail(for:kind:pixelSize:savesToDisk:knownKey:currentFolder:)

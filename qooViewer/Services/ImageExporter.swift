@@ -136,7 +136,9 @@ nonisolated enum ImageExporter {
     ///     高さが低い方に合わせて、もう一方をアスペクト比を保ったまま縮小する
     ///     (どちらか一方だけを歪めて引き伸ばすと画質・見た目を損なうため、縮小のみで揃える)。
     ///   - 幅は、高さ調整後の左右それぞれの幅の合計。
-    static func combine(leftImage: CGImage, rightImage: CGImage, outputExtension: String) throws -> Data {
+    ///
+    /// 原寸の 2 枚を描いて符号化する(PNG なら数百 ms)ので、メインの外で走る(2026-10-05 の効率の監査 A4)。
+    @concurrent nonisolated static func combine(leftImage: CGImage, rightImage: CGImage, outputExtension: String) async throws -> Data {
         guard let combinedImage = combinedCGImage(leftImage: leftImage, rightImage: rightImage) else {
             throw ExportError.combineFailed
         }

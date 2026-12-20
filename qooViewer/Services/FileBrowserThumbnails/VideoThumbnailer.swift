@@ -118,15 +118,8 @@ nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
             if waiter.resume(with: nil) { QLThumbnailGenerator.shared.cancel(box.request) }
         }
         guard let thumbnail else { return nil }
-        let made = ImageBox(image: thumbnail)
-        let displaySize = preparation.displaySize
-        // 縮め直しは画素を描くので、呼び出し側のアクターの外で。
-        return await FileSystem.run { _ in ImageBox(image: VideoThumbnailAspect.corrected(made.image, displaySize: displaySize)) }.image
-    }
-
-    /// CGImage を借りたスレッドへ渡す箱(作ったあとは誰も書き換えない)。
-    private struct ImageBox: @unchecked Sendable {
-        let image: CGImage
+        // 縮め直しは画素を描く。この関数は `@concurrent` なので、呼び出し側のアクターの外で走る。
+        return VideoThumbnailAspect.corrected(thumbnail, displaySize: preparation.displaySize)
     }
 
     /// 完了・期限・取り消しのうち、最初に来たものだけで戻す箱。

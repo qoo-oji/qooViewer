@@ -370,6 +370,45 @@ struct FileCommandsTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
     }
 
+    @Test("置き換えて写したコピーの取り消しは、送れた項目の元だけを戻し、別の項目に変わったものは残す")
+    func copyUndoRestoresOnlyWhatItCouldSend() async throws {
+        let files = [try write("new a", to: "replace-src/a.txt"), try write("new b", to: "replace-src/b.txt")]
+        let oldA = try write("old a", to: "replace-dst/a.txt")
+        let oldB = try write("old b", to: "replace-dst/b.txt")
+        let command = CopyFilesCommand(
+            items: files, destination: oldA.deletingLastPathComponent(), options: .init(conflictPolicy: .replace), fileOps: fileOps
+        )
+        _ = try await command.execute()
+        try FileManager.default.removeItem(at: oldB)
+        try Data("stranger".utf8).write(to: oldB)
+        guard case .partial(let succeeded, let failures) = try await command.undo() else {
+            Issue.record("一部だけ済んだ取り消しにならなかった")
+            return
+        }
+        #expect(succeeded == 1)
+        #expect(failures.map(\.url) == [oldB])
+        #expect(try String(contentsOf: oldA, encoding: .utf8) == "old a")
+        #expect(try String(contentsOf: oldB, encoding: .utf8) == "stranger")
+    }
+
+    @Test("操作したそのものかの確かめ: そのものなら理由なし、別の項目・無い項目はそれぞれの理由")
+    func changedReasonTellsReplacedFromMissing() async throws {
+        let file = try write("x", to: "reason/a.txt")
+        let identity = await FileSystem.run { access in FileIdentity.of(file, access: access) }
+        func reason() async -> String? {
+            await FileSystem.run { access in TransferUndo.changedReason(for: file, since: identity, access: access) }
+        }
+        #expect(await reason() == nil)
+        // 別の項目(元を残したまま作って置き換えるので、ノードの番号は必ず違う)。
+        let stranger = try write("stranger", to: "reason/b.txt")
+        #expect(rename(stranger.path, file.path) == 0)
+        let replaced = try #require(await reason())
+        try FileManager.default.removeItem(at: file)
+        let missing = try #require(await reason())
+        #expect(replaced != missing)
+        #expect(missing == String(localized: "The item could not be found.", language: AppLanguage.currentLocale))
+    }
+
     @Test("名前の変更とゴミ箱は取り消せる")
     func renameAndTrashUndo() async throws {
         let file = try write("x", to: "misc/a.txt")
@@ -469,7 +508,7 @@ struct FileCommandsTests {
     @Test("ゴミ箱の無い場所への操作の取り消しは、試し直せる扱いにしない(履歴の一番上に居座らない)")
     func undoWhereThereIsNoTrashIsNotRetryable() async throws {
         // 2 回目の監査 13: 以前は trashUnavailable でも canRetry のまま履歴に残り、その下の操作へ ⌘Z が届かなかった。
-        let noTrash = FileItems(environment: .pseudoTrash(at: try temporary.directory("NoTrash"), hasTrash: { _ in false }))
+        let noTrash = FileItems(environment: .pseudoTrash(at: try temporary.directory("NoTrash"), hasTrash: { _, _ in false }))
         let file = try write("x", to: "no-trash-undo/a.txt")
         let destination = try temporary.directory("no-trash-undo/dst")
         let stack = FileCommandStack()
@@ -664,6 +703,20 @@ struct FileCommandsTests {
     /// 取り消しの下に積む、ゴミ箱を使う別の操作(新規フォルダ)。
     private func olderFolder(url: URL, fileOps: FileItems) -> CreateFolderCommand {
         CreateFolderCommand(url: url, fileOps: fileOps)
+    }
+
+    @Test("新規フォルダの取り消しは、同じ名前の空の別のフォルダに触らない")
+    func createFolderUndoLeavesAnotherFolder() async throws {
+        let folder = temporary.file("replaced-new")
+        let command = CreateFolderCommand(url: folder, fileOps: fileOps)
+        _ = try await command.execute()
+        try FileManager.default.moveItem(at: folder, to: temporary.file("replaced-new-moved"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        guard case .impossible(_, false) = try await command.undo() else {
+            Issue.record("別のフォルダに変わったのに取り消そうとした")
+            return
+        }
+        #expect(FileManager.default.fileExists(atPath: folder.path))
     }
 
     @Test("新規フォルダの取り消しは、空のときだけゴミ箱へ送る")

@@ -718,34 +718,16 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             // 本が PDF を含むかはここでは分からないので、表紙のページを指定したすべての本で 1 度作り直す)。
             let rotation = snapshot.pageRotations[pageKey].map(String.init) ?? "-"
             key?.variant = "shelfPage:\(pageKey)|rot\(rotation)|pdf\(ThumbnailDiskCache.pdfRenderingGeneration)"
-            if let key, let data = await diskCache.data(for: key) {
-                if let pixels = await Self.decode(data, maxPixelSize: pixelSize) { return pixels }
+            return await cachedOnDisk(job, key: key, isDataless: isDataless) {
+                guard let image = await CoverImageResolver.coverImage(
+                    bookAt: url, snapshot: snapshot, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize,
+                    // 読んだ本のページ一覧もディスクに残るので、シークレットウインドウだけの頼みでは書かない。
+                    cachesPageList: job.recording == .kept,
+                    // 表紙のページが追い出されていたら落としてこない。見分けが付かないので「作れなかった」として覚える(落としてきた後は次の起動で出る)。
+                    skipsNotDownloadedPages: true
+                ) else { return .failed }
+                return await FileSystem.run { _ in Self.encoded(image, maxPixelSize: pixelSize) }
             }
-            guard !isDataless else { return nil }
-            generatedCount += 1
-            guard let image = await CoverImageResolver.coverImage(
-                bookAt: url, snapshot: snapshot, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize,
-                // 読んだ本のページ一覧もディスクに残るので、シークレットウインドウだけの頼みでは書かない。
-                cachesPageList: job.recording == .kept,
-                // 表紙のページが追い出されていたら落としてこない。見分けが付かないので「作れなかった」として覚える(落としてきた後は次の起動で出る)。
-                skipsNotDownloadedPages: true
-            ) else {
-                remember(failure: baseKey)
-                return nil
-            }
-            let box = ImageBox(image: image)
-            let made = await FileSystem.run { (_: borrowing FileAccess) -> (Data, PagePixelBuffer)? in
-                guard let jpeg = Self.jpegData(from: box.image),
-                      let pixels = ImageDecoder.decodePixels(jpeg, maxPixelSize: pixelSize)
-                else { return nil }
-                return (jpeg, pixels)
-            }
-            guard let made else {
-                remember(failure: baseKey)
-                return nil
-            }
-            if let key { await diskCache.store(made.0, for: key, recording: job.recording) }
-            return made.1
 
         case .item(let url, .application):
             // アプリのアイコン(FileBrowserSystemIcon)。LaunchServices がアイコンを覚えているので速く、
@@ -765,20 +747,12 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             let (key, isDataless) = await FileSystem.run { access in
                 (FileBrowserThumbnailKey.ofVideo(url, mountTable: mountTable, access: access), access.isDataless(url))
             }
-            if let key, let data = await diskCache.data(for: key) {
-                if let pixels = await Self.decode(data, maxPixelSize: pixelSize) { return pixels }
+            return await cachedOnDisk(job, key: key, isDataless: isDataless) {
+                guard let jpeg = await Self.videoThumbnailJPEG(of: url, loader: videoLoader),
+                      let pixels = await Self.decode(jpeg, maxPixelSize: pixelSize)
+                else { return .failed }
+                return .made(jpeg: jpeg, pixels: pixels)
             }
-            // 追い出されたファイルは作らない(型コメント)。「作れなかった」とも覚えない。
-            guard !isDataless else { return nil }
-            generatedCount += 1
-            guard let jpeg = await Self.videoThumbnailJPEG(of: url, loader: videoLoader),
-                  let pixels = await Self.decode(jpeg, maxPixelSize: pixelSize)
-            else {
-                remember(failure: baseKey)
-                return nil
-            }
-            if let key { await diskCache.store(jpeg, for: key, recording: job.recording) }
-            return pixels
 
         case .item(let url, let kind):
             let key: FileBrowserThumbnailKey?
@@ -788,38 +762,49 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                 let mountTable = FileSystem.volumes()
                 key = await FileSystem.run { access in FileBrowserThumbnailKey.of(url, mountTable: mountTable, access: access) }
             }
-            if let key, let data = await diskCache.data(for: key) {
-                if let pixels = await Self.decode(data, maxPixelSize: pixelSize) { return pixels }
-            }
-            generatedCount += 1
-            let made = await FileSystem.run { (access: borrowing FileAccess) -> MadeThumbnail in
-                switch BookThumbnailer.make(of: url, kind: kind, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize, access: access) {
-                case .image(let image):
-                    guard let jpeg = Self.jpegData(from: image),
-                          let pixels = ImageDecoder.decodePixels(jpeg, maxPixelSize: pixelSize)
-                    else { return .failed }
-                    return .made(jpeg: jpeg, pixels: pixels)
-                case .unavailable:
-                    return .failed
-                case .notDownloaded:
-                    return .notDownloaded
+            // 追い出されたファイルかは、作る手順(BookThumbnailer)が中で見る。
+            return await cachedOnDisk(job, key: key, isDataless: false) {
+                await FileSystem.run { (access: borrowing FileAccess) -> MadeThumbnail in
+                    switch BookThumbnailer.make(of: url, kind: kind, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize, access: access) {
+                    case .image(let image): Self.encoded(image, maxPixelSize: pixelSize)
+                    case .unavailable: .failed
+                    case .notDownloaded: .notDownloaded
+                    }
                 }
-            }
-            switch made {
-            case let .made(jpeg, pixels):
-                if let key { await diskCache.store(jpeg, for: key, recording: job.recording) }
-                return pixels
-            case .failed:
-                remember(failure: baseKey)
-                return nil
-            case .notDownloaded:
-                // 追い出されたファイル(型コメント「動画」と同じ)。「作れなかった」とは覚えない。
-                return nil
             }
         }
     }
 
-    /// 本・画像・フォルダの絵を作った結果(FileSystem の上から持ち帰る)。
+    /// ディスクの控えにあれば使い、無ければ `make` で作って控える。作れなければ覚える。
+    ///
+    /// 追い出されたファイル(`isDataless`・`.notDownloaded`)は作らず、「作れなかった」とも覚えない(型コメント「動画」)。
+    private func cachedOnDisk(
+        _ job: Job, key: FileBrowserThumbnailKey?, isDataless: Bool, make: () async -> MadeThumbnail
+    ) async -> PagePixelBuffer? {
+        if let key, let data = await diskCache.data(for: key),
+           let pixels = await Self.decode(data, maxPixelSize: job.pixelSize) { return pixels }
+        guard !isDataless else { return nil }
+        generatedCount += 1
+        switch await make() {
+        case let .made(jpeg, pixels):
+            if let key { await diskCache.store(jpeg, for: key, recording: job.recording) }
+            return pixels
+        case .failed:
+            remember(failure: job.baseKey)
+            return nil
+        case .notDownloaded:
+            return nil
+        }
+    }
+
+    /// JPEG にし、頼まれた大きさの画素に復号する。**重いので `FileSystem.run` の中から呼ぶ**(この型はメインアクターの上)。
+    private nonisolated static func encoded(_ image: CGImage, maxPixelSize: CGFloat) -> MadeThumbnail {
+        guard let jpeg = jpegData(from: image), let pixels = ImageDecoder.decodePixels(jpeg, maxPixelSize: maxPixelSize)
+        else { return .failed }
+        return .made(jpeg: jpeg, pixels: pixels)
+    }
+
+    /// 絵を作った結果(`cachedOnDisk`)。
     private nonisolated enum MadeThumbnail: Sendable {
         case made(jpeg: Data, pixels: PagePixelBuffer)
         case failed
@@ -831,13 +816,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         guard let image = await loader.makeThumbnail(
             for: url, maxPixelSize: Int(FileBrowserThumbnailDiskCache.maxPixelSize)
         ) else { return nil }
-        let box = ImageBox(image: image)
-        return await FileSystem.run { _ in jpegData(from: box.image) }
-    }
-
-    /// CGImage を借りたスレッドへ渡す箱(作ったあとは誰も書き換えない)。
-    private struct ImageBox: @unchecked Sendable {
-        let image: CGImage
+        return jpegData(from: image)
     }
 
     @concurrent private nonisolated static func decode(_ data: Data, maxPixelSize: CGFloat) async -> PagePixelBuffer? {

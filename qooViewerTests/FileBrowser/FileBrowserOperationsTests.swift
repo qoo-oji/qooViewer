@@ -30,6 +30,9 @@ struct FileBrowserOperationsTests {
         /// 「すぐに削除されます」の確認が出ている間に起こすこと(別のウインドウで本を開くなど)。
         var whileDeletionPromptIsUp: (() -> Void)?
 
+        /// ロックされた項目の確認が出ている間に起こすこと。
+        var whileLockedPromptIsUp: (() -> Void)?
+
         func confirmImmediateDeletion(of urls: [URL], reason: ImmediateDeletionReason) async -> Bool {
             deletionPrompts.append(urls)
             deletionReasons.append(reason)
@@ -39,6 +42,7 @@ struct FileBrowserOperationsTests {
 
         func confirmLockedItems(_ urls: [URL], totalCount: Int, action: LockedItemAction) async -> LockedItemsDecision {
             lockedPrompts.append((urls, totalCount, action))
+            whileLockedPromptIsUp?()
             return lockedAnswer
         }
 
@@ -138,7 +142,7 @@ struct FileBrowserOperationsTests {
             trash = try temporary.directory("PseudoTrash")
             try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
             let operations = state.operations
-            operations.fileOps = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in hasTrash }))
+            operations.fileOps = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in hasTrash }))
             operations.pasteboard = pasteboard
             operations.presenter = presenter
         }
@@ -645,6 +649,23 @@ struct FileBrowserOperationsTests {
         #expect(fixture.exists(file))
         #expect(fixture.names(in: fixture.other) == ["b.txt"])
         FileItems.setLocked(file, false)
+    }
+
+    @Test("移動する項目が全部ロックされていてスキップしても、一緒に落とした写す項目は運ぶ")
+    func droppingOnlyLockedMovesStillCopiesTheRest() async throws {
+        let fixture = try Fixture("fbops-drop-skiplocked")
+        let file = fixture.root.appendingPathComponent("a.txt")
+        let copied = fixture.sub.appendingPathComponent("b.txt")
+        try Data("b".utf8).write(to: copied)
+        FileItems.setLocked(file, true)
+        defer { FileItems.setLocked(file, false) }
+        fixture.presenter.lockedAnswer = .skipLocked
+        fixture.state.operations.drop(FileDropPlan(moves: [file], copies: [copied]), into: fixture.other)
+        await fixture.finish()
+        #expect(fixture.presenter.lockedPrompts.map(\.totalCount) == [2])
+        #expect(fixture.exists(file))
+        #expect(fixture.exists(copied))
+        #expect(fixture.names(in: fixture.other) == ["b.txt"])
     }
 
     @Test("名前の変更は Finder と同じ 3 つの確認を出す: ドットで始まる名前・拡張子の変更・同じ名前(断れば変えずに編集へ戻す)")
@@ -1418,6 +1439,30 @@ struct FileBrowserOperationsTests {
         #expect(fixture.presenter.lockedPrompts.map(\.action) == [.rename])
         // 番号は全部で決めたまま(a.txt が 1 番、b.txt が 2 番)。
         #expect(fixture.names(in: fixture.root) == ["F00002.txt", "a.txt", "sub"])
+    }
+
+    @Test("一括リネームのロックの確認の間に、選んだ項目のどれかが開かれたら断る(名前が変わらない項目でも)")
+    func bulkRenameIsRefusedWhenAnyChosenItemOpensDuringTheLockPrompt() async throws {
+        let fixture = try Fixture("fbops-bulk-open")
+        let unchanged = fixture.root.appendingPathComponent("F00001.txt")
+        try Data("1".utf8).write(to: unchanged)
+        let locked = fixture.root.appendingPathComponent("z.txt")
+        try Data("z".utf8).write(to: locked)
+        await fixture.showRoot()
+        FileItems.setLocked(locked, true)
+        defer { FileItems.setLocked(locked, false) }
+        fixture.presenter.bulkRenameAnswer = Self.counterAnswer("F")
+        fixture.presenter.lockedAnswer = .proceed
+        fixture.presenter.whileLockedPromptIsUp = { [operations = fixture.state.operations] in
+            operations.openBookPaths = { [unchanged.path] }
+        }
+        // 番号は表示の並び(名前の順)で付く。`F00001.txt` は 1 番で今の名前のまま、`z.txt` だけが変わる。
+        fixture.state.operations.bulkRename([unchanged, locked].map(fixture.entry))
+        await fixture.finish()
+        #expect(fixture.presenter.lockedPrompts.map(\.urls) == [[locked]])
+        #expect(fixture.presenter.lockedPrompts.map(\.totalCount) == [1], "名前が変わらない項目は数えない")
+        #expect(fixture.names(in: fixture.root) == ["F00001.txt", "a.txt", "sub", "z.txt"])
+        #expect(fixture.presenter.problems.count == 1)
     }
 
     @Test("同じ名前への変更は何もせず、積まない")

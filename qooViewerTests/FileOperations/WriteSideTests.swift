@@ -303,7 +303,7 @@ struct WriteSideTests {
         let trash = try temporary.directory("PseudoTrash")
         let file = temporary.file("a.txt")
         try Data("a".utf8).write(to: file)
-        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in false }))
+        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in false }))
         await #expect(throws: FileOperationError.trashUnavailable(file)) { _ = try await noTrash.moveToTrash([file]) }
 
         let items = FileItems(environment: .pseudoTrash(at: trash))
@@ -329,7 +329,7 @@ struct WriteSideTests {
         let trash = try temporary.directory("PseudoTrash")
         let file = temporary.file("a.txt")
         try Data("a".utf8).write(to: file)
-        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _ in false }))
+        let noTrash = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in false }))
         #expect(await !noTrash.canTrash([file]))
         await #expect(throws: FileOperationError.trashUnavailable(file)) { _ = try await noTrash.moveToTrash([file]) }
         let items = FileItems(environment: .pseudoTrash(at: trash))

@@ -137,38 +137,7 @@ final class CopyFilesCommand: FileCommand {
     }
 
     func undo() async throws -> FileUndoResult {
-        guard !outcome.receipts.isEmpty else { return .impossible(reason: TransferUndo.nothingToRestore) }
-        // **作ったそのものだけを**ゴミ箱へ(FileIdentity の型コメント。同じ名前の別の項目に変わっていたら触らない)。
-        let receipts = outcome.receipts
-        let (ours, changed) = await FileSystem.run { access in TransferUndo.partitionByIdentity(receipts, access: access) }
-        // 理由を決める確かめ(lstat)も FileSystem の上で(ほかの `changedReason` の呼び出しと同じ。2026-10-11 の規約監査)。
-        let changedFailures = await FileSystem.run { access in
-            changed.map { FailedItem(url: $0.destination, reason: TransferUndo.changedReason(for: $0.destination, access: access)) }
-        }
-        guard !ours.isEmpty else { return .impossible(reason: changedFailures[0].reason) }
-        // コピーの取り消しは受領書をまとめて 1 回でゴミ箱へ(ゴミ箱の無い場所では取り消せない ――
-        // 黙って完全削除しない)。ロックされた元をコピーするとロックも写るので、**自分が作ったものに限って**
-        // 尋ねずにロックを外して送る(ゴミ箱の中でロックは掛け直される)。
-        let trashed: TrashOutcome
-        do {
-            trashed = try await fileOps.moveToTrash(ours.map(\.destination), unlockingLocked: true)
-        } catch {
-            // 何も送れていない。作ったものは残っているので、原因が片付けば試し直せる(別の項目に変わったものが無ければ)。
-            return .impossible(reason: error.localizedDescription, canRetry: changed.isEmpty && TransferUndo.canRetryTrashing(after: error))
-        }
-        var failures = changedFailures + trashed.failures
-        // 「置き換える」で退避した元の項目があれば、空いた場所へ戻す(送れた項目の分だけ)。
-        let sent = Set(trashed.receipts.map(\.originalURL))
-        let replaced = ours.filter { sent.contains($0.destination) }.compactMap { receipt in
-            receipt.replacedItemInTrash.map {
-                TrashReceipt(originalURL: receipt.destination, trashURL: $0, identity: receipt.replacedItemIdentity)
-            }
-        }
-        failures += await fileOps.restoreFromTrash(replaced).failures
-        if failures.isEmpty { return .complete }
-        return trashed.receipts.isEmpty
-            ? .impossible(reason: failures[0].reason, canRetry: changed.isEmpty)
-            : .partial(succeeded: trashed.receipts.count, failures: failures)
+        await TransferUndo.trashCreated(outcome.receipts, fileOps: fileOps)
     }
 }
 
@@ -296,28 +265,40 @@ final class ExtractArchivesCommand: FileCommand {
 /// 移動・コピーの取り消しの共通部分。`undo` のまとめ運びを直接確かめられるよう internal(テスト)。
 @MainActor
 enum TransferUndo {
-    /// 操作で**作った**項目をゴミ箱へ送る(圧縮・展開の取り消し)。作ったそのものでなくなった項目には触らない。
-    /// 何も送れず、作ったものがまだそのまま残っているなら試し直せる。
+    /// 操作で**作った**項目をゴミ箱へ送る(コピー・圧縮・展開・エイリアスの取り消し)。**作ったそのものだけ**で、同じ名前の別の項目に
+    /// 変わっていたら触らない(FileIdentity の型コメント)。受領書をまとめて 1 回で送る。ゴミ箱の無い場所では取り消せない ―― 黙って
+    /// 完全削除しない。何も送れず、作ったものがまだそのまま残っているなら試し直せる。
     static func trashCreated(_ receipts: [TransferReceipt], fileOps: FileItems) async -> FileUndoResult {
         guard !receipts.isEmpty else { return .impossible(reason: nothingToRestore) }
-        let (ours, changed) = await FileSystem.run { access in partitionByIdentity(receipts, access: access) }
-        // 理由を決める確かめ(lstat)も FileSystem の上で(2026-10-11 の規約監査)。
-        let changedFailures = await FileSystem.run { access in
-            changed.map { FailedItem(url: $0.destination, reason: changedReason(for: $0.destination, access: access)) }
+        let reasons = await FileSystem.run { access in
+            receipts.map { changedReason(for: $0.destination, since: $0.identity, access: access) }
         }
-        guard !ours.isEmpty else { return .impossible(reason: changedFailures[0].reason) }
+        let ours = zip(receipts, reasons).filter { $0.1 == nil }.map(\.0)
+        var failures = zip(receipts, reasons).compactMap { receipt, reason in
+            reason.map { FailedItem(url: receipt.destination, reason: $0) }
+        }
+        guard !ours.isEmpty else { return .impossible(reason: failures[0].reason) }
+        let isUnchanged = failures.isEmpty
         let trashed: TrashOutcome
         do {
-            // 展開したものの中にロックされた項目は作らない(書庫のフラグは写さない)が、作った後で利用者がロックしたなら、
-            // 自分が作ったものなので尋ねずに外して送る(コピーの取り消しと同じ)。
+            // ロックされた元をコピーするとロックも写り、展開したものは作った後で利用者がロックしうる。どちらも**自分が作ったもの**なので、
+            // 尋ねずにロックを外して送る(ゴミ箱の中でロックは掛け直される)。
             trashed = try await fileOps.moveToTrash(ours.map(\.destination), unlockingLocked: true)
         } catch {
-            return .impossible(reason: error.localizedDescription, canRetry: changed.isEmpty && canRetryTrashing(after: error))
+            return .impossible(reason: error.localizedDescription, canRetry: isUnchanged && canRetryTrashing(after: error))
         }
-        let failures = changedFailures + trashed.failures
+        failures += trashed.failures
+        // 「置き換える」で退避した元の項目があれば、空いた場所へ戻す(送れた項目の分だけ。置き換えるのはコピーだけ)。
+        let sent = Set(trashed.receipts.map(\.originalURL))
+        let replaced = ours.filter { sent.contains($0.destination) }.compactMap { receipt in
+            receipt.replacedItemInTrash.map {
+                TrashReceipt(originalURL: receipt.destination, trashURL: $0, identity: receipt.replacedItemIdentity)
+            }
+        }
+        failures += await fileOps.restoreFromTrash(replaced).failures
         if failures.isEmpty { return .complete }
         return trashed.receipts.isEmpty
-            ? .impossible(reason: failures[0].reason, canRetry: changed.isEmpty)
+            ? .impossible(reason: failures[0].reason, canRetry: isUnchanged)
             : .partial(succeeded: trashed.receipts.count, failures: failures)
     }
 
@@ -333,25 +314,12 @@ enum TransferUndo {
         String(localized: "There’s nothing to undo.", language: AppLanguage.currentLocale)
     }
 
-    /// 操作のあとで、同じ場所の項目が別のものに変わっていた・無くなっていた。
-    nonisolated static func changedReason(for url: URL, access: borrowing FileAccess) -> String {
-        access.exists(url, followingLinks: false)
+    /// `url` が操作したそのもの(`identity`)なら nil、別のものに変わっていた・無くなっていたならその理由。取り消しが手を付ける前に確かめる。
+    nonisolated static func changedReason(for url: URL, since identity: FileIdentity?, access: borrowing FileAccess) -> String? {
+        if FileIdentity.matches(url, identity, access: access) { return nil }
+        return access.exists(url, followingLinks: false)
             ? String(localized: "The item at this location was replaced after the operation, so it was left as it is.", language: AppLanguage.currentLocale)
             : String(localized: "The item could not be found.", language: AppLanguage.currentLocale)
-    }
-
-    /// 受領書を「置いたそのものがまだある」と「変わった・無い」に分ける。ブロッキングするので FileSystem の上で呼ぶ。
-    nonisolated static func partitionByIdentity(_ receipts: [TransferReceipt], access: borrowing FileAccess) -> (ours: [TransferReceipt], changed: [TransferReceipt]) {
-        var ours: [TransferReceipt] = []
-        var changed: [TransferReceipt] = []
-        for receipt in receipts {
-            if FileIdentity.matches(receipt.destination, receipt.identity, access: access) {
-                ours.append(receipt)
-            } else {
-                changed.append(receipt)
-            }
-        }
-        return (ours, changed)
     }
 
     /// `undo` の結果と、片付いた(戻した・試し直しても戻らない)受領書の添字(`receipts` の中の位置)。
@@ -386,18 +354,18 @@ enum TransferUndo {
         var resolved: Set<Int> = []
 
         // **運んだそのものだけを戻す**(FileIdentity の型コメント)。
-        let identities = await FileSystem.run { access in receipts.map { FileIdentity.matches($0.destination, $0.identity, access: access) } }
+        let reasons = await FileSystem.run { access in
+            receipts.map { changedReason(for: $0.destination, since: $0.identity, access: access) }
+        }
         var ours: [Int] = []
         // 後に動かしたものから戻す(同じ名前の項目を続けて運んだとき、前のものの場所を先に空けない)。
         for index in receipts.indices.reversed() {
-            if identities[index] {
-                ours.append(index)
-            } else {
-                let destination = receipts[index].destination
-                let reason = await FileSystem.run { access in changedReason(for: destination, access: access) }
-                failures.append(FailedItem(url: destination, reason: reason))
+            if let reason = reasons[index] {
+                failures.append(FailedItem(url: receipts[index].destination, reason: reason))
                 hasPermanentFailure = true
                 resolved.insert(index)
+            } else {
+                ours.append(index)
             }
         }
         // 戻す先(元のフォルダ)ごとの組。組の並びは、その組の最後に運んだ項目の順。
@@ -576,9 +544,10 @@ final class RenameFileCommand: FileCommand {
     func undo() async throws -> FileUndoResult {
         guard let receipt else { return .impossible(reason: TransferUndo.nothingToRestore) }
         // 名前を変えたそのものか(FileIdentity の型コメント)。
-        let isOurs = await FileSystem.run { access in FileIdentity.matches(receipt.renamed, receipt.identity, access: access) }
-        guard isOurs else {
-            return .impossible(reason: await FileSystem.run { access in TransferUndo.changedReason(for: receipt.renamed, access: access) })
+        if let reason = await FileSystem.run({ access in
+            TransferUndo.changedReason(for: receipt.renamed, since: receipt.identity, access: access)
+        }) {
+            return .impossible(reason: reason)
         }
         do {
             _ = try await fileOps.rename(receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true)
@@ -663,11 +632,10 @@ final class BulkRenameFileCommand: FileCommand {
         var failures: [FailedItem] = []
         var hasPermanentFailure = false
         for receipt in receipts.reversed() {
-            let isOurs = await FileSystem.run { access in FileIdentity.matches(receipt.renamed, receipt.identity, access: access) }
-            guard isOurs else {
-                failures.append(FailedItem(
-                    url: receipt.renamed, reason: await FileSystem.run { access in TransferUndo.changedReason(for: receipt.renamed, access: access) }
-                ))
+            if let reason = await FileSystem.run({ access in
+                TransferUndo.changedReason(for: receipt.renamed, since: receipt.identity, access: access)
+            }) {
+                failures.append(FailedItem(url: receipt.renamed, reason: reason))
                 hasPermanentFailure = true
                 continue
             }
@@ -849,9 +817,8 @@ final class CreateFolderCommand: FileCommand {
         let target = url
         let identity = identity
         // 作ったそのフォルダか(同じ名前の別のフォルダを、空だからといってゴミ箱へ送らない)。
-        let isOurs = await FileSystem.run { access in FileIdentity.matches(target, identity, access: access) }
-        guard isOurs else {
-            return .impossible(reason: await FileSystem.run { access in TransferUndo.changedReason(for: target, access: access) })
+        if let reason = await FileSystem.run({ access in TransferUndo.changedReason(for: target, since: identity, access: access) }) {
+            return .impossible(reason: reason)
         }
         // **メインアクターで一覧を読まない**(応答しない共有で ⌘Z がメインスレッドを止める)。
         // 読めなければ空とみなさない(2026-09-14 の 2 回目の監査。以前は読めないフォルダを空として、中身ごとゴミ箱へ送りえた)。

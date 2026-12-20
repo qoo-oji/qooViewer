@@ -500,6 +500,33 @@ struct FileBrowserThumbnailTests {
         #expect(try await corners(makeProvider()) == .uprightRotatedClockwise(90))
     }
 
+    @Test("表紙に指定したページの絵はディスクに控え、別の提供役は作り直さない")
+    func shelfPageIsReadBackFromDisk() async throws {
+        let library = try InMemoryLibrary(label: "thumb-shelf-disk")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("thumb-shelf-disk")
+        let shelf = try temporary.directory("shelf")
+        let book = try temporary.directory("shelf/book")
+        for index in 1...2 {
+            try PageImageFactory.png(number: UInt8(index)).write(to: book.appendingPathComponent(String(format: "%03d.png", index)))
+        }
+        let bookEntry = try entry(book, in: shelf)
+        let loaded = try await FixtureBook.load(bookEntry.url)
+        let second = try #require(loaded.pages.count == 2 ? loaded.pages[1] : nil)
+        library.layouts.setShelfCoverPageKey(
+            forBookID: bookEntry.id, anchors: .probe(bookEntry.url), pageKey: second.sortKey, displayName: "002.png"
+        )
+        let cache = FileBrowserThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.file("cache")))
+        for expectedGenerations in [1, 0] {
+            let provider = FileBrowserThumbnailProvider(
+                diskCache: cache, layoutStore: library.layouts, protectedPrefixes: [], categoryPrefixes: []
+            )
+            let buffer = try #require(await provider.thumbnail(for: bookEntry, kind: .folder, pixelSize: 128, currentFolder: shelf))
+            #expect(abs((PageColorReader.number(in: try #require(buffer.makeImage())) ?? 0) - 2) <= 2)
+            #expect(provider.generatedCount == expectedGenerations)
+        }
+    }
+
     // MARK: - 先頭の絵の選び方
 
     @Test("台帳の本: 1 ページ目が書庫の直下のエントリなら、絵に選ぶエントリはそれと同じ", arguments: Fixtures.bookPaths)

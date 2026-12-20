@@ -116,6 +116,27 @@ final class FileBrowserOperations: ObservableObject {
         return answer
     }
 
+    /// **ロックされた項目があれば先に尋ねる**(2026-09-14。以前は OS が断って「権限がありません」と出るだけだった)。続ける項目と、
+    /// ロックを外すかを返す(「ロックされた項目をスキップ」なら外した残り。1 つも残らなければ空で、どうするかは呼ぶ側)。nil は中止。
+    ///
+    /// - Parameter isBlocked: その操作の邪魔になるロックか。操作ごとに違う(呼ぶ側のコメント)。
+    private func confirmingLocks(
+        on urls: [URL], action: LockedItemAction, totalCount: Int, openBookCheck: [URL],
+        isBlocked: @escaping @Sendable (URL, borrowing FileAccess) -> Bool
+    ) async -> (urls: [URL], unlocks: Bool)? {
+        let locked = await FileSystem.run { access in urls.filter { isBlocked($0, access) } }
+        guard !locked.isEmpty else { return (urls, false) }
+        switch await asking(openBookCheck: openBookCheck, { await $0.confirmLockedItems(locked, totalCount: totalCount, action: action) }) ?? .stop {
+        case .proceed:
+            return (urls, true)
+        case .skipLocked:
+            let lockedSet = Set(locked)
+            return (urls.filter { !lockedSet.contains($0) }, false)
+        case .stop:
+            return nil
+        }
+    }
+
     // MARK: - 開いている本
 
     /// **ビューアで開いている本は、名前の変更・移動・ゴミ箱を断る**(2026-09-19 の監査の H4、ユーザー決定)。自動リネームが開いている本を
@@ -311,26 +332,16 @@ final class FileBrowserOperations: ObservableObject {
             guard !self.refusesBecauseOpenInViewer(movers), !self.refusesProtectedLocation(movers) else { return }
             let duplicates = copies.filter(isInDestination)
             var copiers = copies.filter { !isInDestination($0) }
-            // **ロックされた項目の移動は先に尋ねる**(2026-09-14。以前は OS が断って「権限がありません」と出るだけだった)。
-            // 「続ける」ならロックを外して運び、運んだ先で掛け直す。「ロックされた項目をスキップ」なら外す。
+            // 「続ける」ならロックを外して運び、運んだ先で掛け直す。
             var unlocksMovers = false
             if !movers.isEmpty {
-                let candidates = movers
-                let locked = await FileSystem.run { access in
-                    let mounts = FileSystem.volumes()
-                    return candidates.filter { FileItems.movingIsBlockedByLock($0, to: folder, mounts: mounts, access: access) }
-                }
-                if !locked.isEmpty {
-                    switch await self.asking(openBookCheck: movers, { await $0.confirmLockedItems(locked, totalCount: movers.count + copies.count, action: .move) }) ?? .stop {
-                    case .proceed:
-                        unlocksMovers = true
-                    case .skipLocked:
-                        let lockedSet = Set(locked)
-                        movers.removeAll { lockedSet.contains($0) }
-                    case .stop:
-                        return
-                    }
-                }
+                let mounts = FileSystem.volumes()
+                guard let confirmed = await self.confirmingLocks(
+                    on: movers, action: .move, totalCount: movers.count + copies.count, openBookCheck: movers,
+                    isBlocked: { FileItems.movingIsBlockedByLock($0, to: folder, mounts: mounts, access: $1) }
+                ) else { return }
+                movers = confirmed.urls
+                unlocksMovers = confirmed.unlocks
             }
             // **取り消しで戻せない移動は、先に尋ねる**(2026-09-14、ユーザー決定)。Finder などでコピーした許可の無い場所の
             // 項目は、項目自身の許可で移動できてしまうが、元のフォルダへは書けないので ⌘Z が「アクセス権がありません」で
@@ -440,13 +451,12 @@ final class FileBrowserOperations: ObservableObject {
             // macOS が要るフォルダ(ホームとその標準のフォルダなど)は、確認を出す前に断る(2026-10-04 の監査 FBA-11。画面は淡色 ――
             // `FileBrowserActions.canChange`。エンジンも断る)。
             guard !self.refusesProtectedLocation(remaining) else { return }
-            var urls = remaining
             let canTrash = immediately ? false : await self.fileOps.canTrash(selected)
             if !canTrash {
                 // **完全に削除するなら、親を変える許可の無い項目は確認を出す前に断る**(2026-10-04 の監査 FBA-11、実測: 書き込めない親の
                 // 中のフォルダは、中身を全部消した後で「削除できませんでした」になり、フォルダだけが空で残った)。エンジンも消す前に断るが、
                 // 確認で「削除」を押させてから断るより先に知らせる。ゴミ箱へ送るほうは見ない(改名なので、許可が無ければ何も動かない)。
-                let deleting = urls
+                let deleting = remaining
                 let refusal = await FileSystem.run { (access: borrowing FileAccess) -> FileOperationError? in
                     // 最初に断る 1 件で止める(`lazy` の閉包は逃げるので取っ手を捕まえられない ―― 素の繰り返しで書く)。
                     for item in deleting {
@@ -459,31 +469,18 @@ final class FileBrowserOperations: ObservableObject {
                     return
                 }
                 let reason: ImmediateDeletionReason = immediately ? .requested : .noTrash
-                guard await self.asking(openBookCheck: urls, { await $0.confirmImmediateDeletion(of: urls, reason: reason) }) == true else { return }
+                guard await self.asking(openBookCheck: deleting, { await $0.confirmImmediateDeletion(of: deleting, reason: reason) }) == true else { return }
             }
             // ロックされた項目は確認してから(Finder と同じ「続ける / 中止」)。ゴミ箱へ送るなら項目自身のロックだけが
             // 邪魔をする(中にロックされた項目があるフォルダは送れる。実測)が、完全に削除するなら中の項目も見る。
-            let candidates = urls
-            let locked = await FileSystem.run { access in
-                candidates.filter { canTrash ? FileItems.isLocked($0, access: access) : FileItems.containsLockedItem($0, access: access) }
-            }
-            var unlocking = false
-            if !locked.isEmpty {
-                let action: LockedItemAction = canTrash ? .trash : .deleteImmediately
-                switch await self.asking(openBookCheck: urls, { await $0.confirmLockedItems(locked, totalCount: urls.count, action: action) }) ?? .stop {
-                case .proceed:
-                    unlocking = true
-                case .skipLocked:
-                    let lockedSet = Set(locked)
-                    urls.removeAll { lockedSet.contains($0) }
-                    guard !urls.isEmpty else { return }
-                case .stop:
-                    return
-                }
-            }
+            guard let confirmed = await self.confirmingLocks(
+                on: remaining, action: canTrash ? .trash : .deleteImmediately, totalCount: remaining.count, openBookCheck: remaining,
+                isBlocked: { canTrash ? FileItems.isLocked($0, access: $1) : FileItems.containsLockedItem($0, access: $1) }
+            ), !confirmed.urls.isEmpty else { return }
+            let urls = confirmed.urls
             let command: any FileCommand = canTrash
-                ? TrashFilesCommand(items: urls, unlockingLocked: unlocking, fileOps: self.fileOps)
-                : DeleteFilesImmediatelyCommand(items: urls, unlockingLocked: unlocking, fileOps: self.fileOps)
+                ? TrashFilesCommand(items: urls, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
+                : DeleteFilesImmediatelyCommand(items: urls, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
             let locale = AppLanguage.currentLocale
             let title = canTrash
                 ? (urls.count == 1
@@ -546,12 +543,10 @@ final class FileBrowserOperations: ObservableObject {
             // 編集へ戻す(Finder も戻す)。
             guard let newName = await self.confirmedRenameName(for: entry, typed: newName) else { return }
             // ロックされた項目は尋ねてから(移動と同じ。2026-09-14)。
-            var unlocking = false
-            if await FileSystem.run({ access in FileItems.isLocked(url, access: access) }) {
-                guard await self.asking(openBookCheck: [url], { await $0.confirmLockedItems([url], totalCount: 1, action: .rename) }) == .proceed else { return }
-                unlocking = true
-            }
-            let command = RenameFileCommand(item: url, newName: newName, unlockingLocked: unlocking, fileOps: self.fileOps)
+            guard let confirmed = await self.confirmingLocks(
+                on: [url], action: .rename, totalCount: 1, openBookCheck: [url], isBlocked: { FileItems.isLocked($0, access: $1) }
+            ), !confirmed.urls.isEmpty else { return }
+            let command = RenameFileCommand(item: url, newName: newName, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
             await self.run(command, title: nil, cancellation: nil, affected: [url.deletingLastPathComponent()]) { [weak self] _ in
                 // **名前を変えた項目がまだ選ばれているときだけ**選び直す(2026-09-14)。アイコン表示で編集中に余白をクリックすると、
                 // 焦点が外れて確定する間に余白のクリックが選択を外すが、確定した名前の変更が済んでから選び直していたので、
@@ -653,28 +648,19 @@ final class FileBrowserOperations: ObservableObject {
                 ))
                 return
             }
-            var renames = zip(targets, plan).filter { $0.1.isChanged }.map { (item: $0.0, newName: $0.1.newName) }
-            guard !renames.isEmpty else { return }
+            let changes = zip(targets, plan).filter { $0.1.isChanged }.map { (item: $0.0, newName: $0.1.newName) }
+            guard !changes.isEmpty else { return }
             // ロックされた項目は尋ねてから(1 件の名前の変更と同じ)。
-            let candidates = renames.map(\.item)
-            let locked = await FileSystem.run { access in candidates.filter { FileItems.isLocked($0, access: access) } }
-            var unlocking = false
-            if !locked.isEmpty {
-                switch await self.asking(openBookCheck: targets, { await $0.confirmLockedItems(locked, totalCount: renames.count, action: .rename) }) ?? .stop {
-                case .proceed:
-                    unlocking = true
-                case .skipLocked:
-                    let lockedSet = Set(locked)
-                    renames.removeAll { lockedSet.contains($0.item) }
-                    guard !renames.isEmpty else { return }
-                case .stop:
-                    return
-                }
-            }
+            guard let confirmed = await self.confirmingLocks(
+                on: changes.map(\.item), action: .rename, totalCount: changes.count, openBookCheck: targets,
+                isBlocked: { FileItems.isLocked($0, access: $1) }
+            ), !confirmed.urls.isEmpty else { return }
+            let remaining = Set(confirmed.urls)
+            let renames = changes.filter { remaining.contains($0.item) }
             let cancellation = Cancellation()
             let sink = progressSink()
             let command = BulkRenameFileCommand(
-                renames: renames, unlockingLocked: unlocking, progress: sink, cancellation: cancellation, fileOps: self.fileOps
+                renames: renames, unlockingLocked: confirmed.unlocks, progress: sink, cancellation: cancellation, fileOps: self.fileOps
             )
             let title = String(format: String(localized: "Renaming %lld items…", language: locale), renames.count)
             await self.run(command, title: title, cancellation: cancellation, affected: [folder]) { _ in

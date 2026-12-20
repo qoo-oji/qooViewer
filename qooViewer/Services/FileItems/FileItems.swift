@@ -98,7 +98,7 @@ actor FileItems {
     /// 2 つの差し替え口に分かれていた ―― テストでゴミ箱を無しにすると、確認の文と実際の動きが同じ答えになる)。
     func canTrash(_ items: [URL]) async -> Bool {
         let environment = environment
-        return await FileSystem.run { _ in TrashAvailability.hasTrash(forAll: items, using: environment.hasTrash) }
+        return await FileSystem.run { access in TrashAvailability.hasTrash(forAll: items, access: access, using: environment.hasTrash) }
     }
 
     // MARK: - 新規フォルダ
@@ -360,8 +360,7 @@ actor FileItems {
     func moveToTrash(_ items: [URL], unlockingLocked: Bool = false) async throws -> TrashOutcome {
         guard let first = items.first else { return TrashOutcome() }
         let environment = environment
-        let hasTrash = await FileSystem.run { _ in TrashAvailability.hasTrash(forAll: items, using: environment.hasTrash) }
-        guard hasTrash else { throw FileOperationError.trashUnavailable(first) }
+        guard await canTrash(items) else { throw FileOperationError.trashUnavailable(first) }
 
         var outcome = TrashOutcome()
         // macOS が要るフォルダ(ホームとその標準のフォルダなど)は送らない(2026-10-04 の監査 FBA-11。画面は淡色にし、入口 ――
@@ -565,8 +564,7 @@ actor FileItems {
         var remaining = items
         var skippedForLongNames: [URL] = []
         if let resolver = options.longNameResolver {
-            let candidates = items
-            let tooLong = await FileSystem.run { _ in FileOperationPreflight.itemsWithNamesTooLong(candidates, destination: folder, mounts: FileSystem.volumes()) }
+            let tooLong = FileOperationPreflight.itemsWithNamesTooLong(items, destination: folder, mounts: FileSystem.volumes())
             if !tooLong.isEmpty {
                 guard await resolver(tooLong) else {
                     options.cancellation.request()
@@ -942,7 +940,7 @@ actor FileItems {
             // ゴミ箱の無い場所では退避をすぐに消すので、中のロックも**退避する前に**見る(2026-09-14。以前は退避を消す
             // 途中でロックされた子に当たって止まり、記録が残って次の起動で警告された ―― 計画 §4.11)。
             // 利用者が確認で「続ける」と答えていれば(unlockingLocked)、項目自身のロックを外して退避する。
-            let deletesImmediately = !environment.hasTrash(target.deletingLastPathComponent())
+            let deletesImmediately = !environment.hasTrash(target.deletingLastPathComponent(), access)
             var unlockedReplaced = false
             if replacingIsBlockedByLock(target, deletesImmediately: deletesImmediately, access: access) {
                 guard decision.unlockingLocked else { throw FileOperationError.itemLocked(target) }
@@ -1022,7 +1020,7 @@ actor FileItems {
         if let backup = resolved.backupOfReplaced {
             // 退避は**消さずにゴミ箱へ**(「置き換える」の直後の Undo で、置き換えられた元を手で戻せる)。
             // ゴミ箱へ送れない場所(SMB)では消すしかない ―― そこで「置き換える」を選ぶ前の確認は段階 4 の UI の仕事。
-            let hasTrash = environment.hasTrash(backup.deletingLastPathComponent())
+            let hasTrash = environment.hasTrash(backup.deletingLastPathComponent(), access)
             if hasTrash {
                 replacedInTrash = environment.trashItemSynchronously(backup, access)
             }

@@ -988,11 +988,7 @@ struct ViewerView: View {
                     return
                 }
                 do {
-                    // 原寸の 2 枚を描いて符号化する(PNG なら数百 ms)のと書き込みは、メインの外で(2026-10-05 の効率の監査 A4)。
-                    // 符号化は以前と同じ FileSystem の上で、置くのは窓口(`ImageExporter.writeCombinedImage`)。
-                    let data = try await FileSystem.run { _ in
-                        try ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: ext)
-                    }
+                    let data = try await ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: ext)
                     try await ImageExporter.writeCombinedImage(data: data, to: url, placingWith: .shared)
                 } catch {
                     imageExportErrorMessage = error.localizedDescription
