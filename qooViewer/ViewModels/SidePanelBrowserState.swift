@@ -138,17 +138,10 @@ final class SidePanelBrowserState: ObservableObject {
     /// 移動の後、読み終えた一覧をどの位置から見せるか(先頭、または戻る/進む・上へで離れたときの位置)。画面(SidePanelView)が
     /// 新しい一覧を測れたときに `takeArrivalOffset` で 1 度だけ使う。publish しない(一覧の差し替えの知らせに乗って届く)。
     private var arrival: HistoryScroll?
-    /// `highlightedURL` の見せ方(2026-11-29)。
-    enum HighlightPlacement {
-        /// 見えていなければ最小限(入ったとき ―― 目印は無い)。
-        case minimal
-        /// 見えていなければ縦の中央へ(上へ・戻る・進む。以前はいつも最小限で、下のほうの行は一覧の一番下に来ていた ―― 実測)。
-        case centerIfHidden
-        /// いつも縦の中央に保つ(本を開いた・替えた ―― 本の送りもページ送りと同じく、今の本の行を中央に。利用者の指示)。
-        case keepCentered
-    }
-
-    private(set) var highlightPlacement: HighlightPlacement = .minimal
+    /// `highlightedURL` の見せ方(2026-11-29): 入ったときは最小限(目印は無い)、上へ・戻る・進むは見えていなければ中央へ(以前は
+    /// いつも最小限で、下のほうの行は一覧の一番下に来ていた ―― 実測)、本を開いた・替えたときは中央に保つ(本の送りもページ送りと
+    /// 同じく、今の本の行を中央に。利用者の指示)。
+    private(set) var highlightPlacement: PanelListScrollTracker.RevealMode = .minimal
     /// 上段の行から開こうとしている本(`noteBookOpenedFromList`)。その本へ切り替わったら、本の行は中央に保たず「見えていなければ中央へ」。
     private var bookOpenedFromList: URL?
 
@@ -174,7 +167,7 @@ final class SidePanelBrowserState: ObservableObject {
     }
 
     /// 移った先を、読み終えたらどこから見せるか(`arrival`)。`restoring` が無ければ先頭から。
-    private func arrive(restoring scroll: HistoryScroll?, placement: HighlightPlacement) {
+    private func arrive(restoring scroll: HistoryScroll?, placement: PanelListScrollTracker.RevealMode) {
         arrival = scroll ?? HistoryScroll(offsetY: 0, sort: nil)
         highlightPlacement = placement
     }
@@ -342,7 +335,7 @@ final class SidePanelBrowserState: ObservableObject {
         } == true
         // 上段の行から開いた本は、押した行なので動かさない(見えていなければ中央へ)。それ以外(ビューアの本の送り・履歴などから)は
         // 本の行を中央に保つ。
-        let bookPlacement: HighlightPlacement = openedFromList ? .centerIfHidden : .keepCentered
+        let bookPlacement: PanelListScrollTracker.RevealMode = openedFromList ? .centerIfHidden : .keepCentered
         let directoryChanged = anchor.directory != currentDirectory
         if directoryChanged {
             history.visit(leaving: currentHistoryEntry())

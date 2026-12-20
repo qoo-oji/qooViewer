@@ -549,7 +549,7 @@ struct SidePanelView: View {
                 // 「Finderで表示」より**左**に置くこと(ユーザー要望)。並べ替えはこの一覧の
                 // 中で完結する操作で、「Finderで表示」はアプリの外へ出る操作なので、
                 // 影響範囲の小さいものから順に左から並ぶ形になる。
-                FolderSortMenu(
+                PanelSortMenu(
                     key: $preferences.folderBrowserSortKey,
                     direction: $preferences.folderBrowserSortDirection
                 )
@@ -648,13 +648,7 @@ struct SidePanelView: View {
                     }
                     .scrollPosition($folderScrollPosition)
                     // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker参照)。
-                    .onScrollGeometryChange(for: PanelListScrollTracker.Metrics.self) { geometry in
-                        PanelListScrollTracker.Metrics(
-                            offsetY: geometry.contentOffset.y,
-                            visibleRect: geometry.visibleRect,
-                            contentHeight: geometry.contentSize.height
-                        )
-                    } action: { _, newValue in
+                    .onPanelListScroll { newValue in
                         let needsReveal = folderScrollTracker.update(newValue, rowCount: entries.count)
                         // 利用者が一覧を動かしたら、本を開いた・替えたときの「中央に保つ」はやめる(残すと、後の読み直し・並べ替えのたびに
                         // 手で送った一覧を本の行へ引き戻す ―― 2026-11-29 のレビュー。置き終えた時点でやめる形は、本を替えた直後に一覧が
@@ -746,7 +740,6 @@ struct SidePanelView: View {
     private func scrollToHighlightedFolder(animated: Bool = true, centered: Bool = false) {
         let entries = filteredFolderEntries
         let placement = folderState.highlightPlacement
-        let keeps = placement == .keepCentered
         let centers = centered || folderPendingRevealCentered || placement == .centerIfHidden
         let row = folderState.highlightedURL.flatMap { highlighted in
             // 絞り込みで一覧から外れている行へはスクロールできない。
@@ -757,32 +750,18 @@ struct SidePanelView: View {
             guard let wanted = folderState.takeArrivalOffsetIfMeasured(using: folderScrollTracker, rowCount: entries.count) else { return }
             // 出たときの中央寄せの持ち越しは、この置き方が引き継いだ(残すと、次の本の切り替えが 1 度だけ中央へ寄る)。
             folderPendingRevealCentered = false
-            var target = wanted
-            if let row, let reveal = folderScrollTracker.offsetToReveal(
-                rows: row...row, rowCount: entries.count, centered: placement != .minimal, keepsCentered: keeps,
-                fromOffset: wanted
-            ) {
-                target = reveal
-            }
-            if abs(target - (folderScrollTracker.currentOffsetY ?? -1)) > 0.5 {
-                folderScrollPosition.scrollTo(y: target)
-                folderScrollTracker.noteScrolled(to: target)
-            }
+            folderScrollTracker.settle(
+                $folderScrollPosition, at: wanted, revealing: row.map { $0...$0 }, rowCount: entries.count, mode: placement)
             return
         }
         guard let row else { return }
         let target = folderScrollTracker.offsetToReveal(
-            rows: row...row, rowCount: entries.count, centered: centers, keepsCentered: keeps
+            rows: row...row, rowCount: entries.count,
+            mode: placement == .keepCentered ? .keepCentered : centers ? .centerIfHidden : .minimal
         )
         // 測る前なら、次の実測で同じ見せ方でやり直す。
         folderPendingRevealCentered = folderScrollTracker.hasPendingReveal && centers
-        guard let target else { return }
-        if animated {
-            withAnimation { folderScrollPosition.scrollTo(y: target) }
-        } else {
-            folderScrollPosition.scrollTo(y: target)
-        }
-        folderScrollTracker.noteScrolled(to: target)
+        folderScrollTracker.scroll($folderScrollPosition, to: target, animated: animated)
     }
 
     /// 絞り込み検索欄(folderFilterText)を適用した一覧。空欄のときは全件そのまま
@@ -1240,13 +1219,7 @@ private struct BookContentsSectionView: View {
                     }
                     .scrollPosition($scrollPosition)
                     // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker参照)。
-                    .onScrollGeometryChange(for: PanelListScrollTracker.Metrics.self) { geometry in
-                        PanelListScrollTracker.Metrics(
-                            offsetY: geometry.contentOffset.y,
-                            visibleRect: geometry.visibleRect,
-                            contentHeight: geometry.contentSize.height
-                        )
-                    } action: { _, newValue in
+                    .onPanelListScroll { newValue in
                         if scrollTracker.update(newValue, rowCount: entries.count) {
                             scrollToHighlighted(animated: false, mode: pendingRevealMode)
                         }
@@ -1332,33 +1305,20 @@ private struct BookContentsSectionView: View {
         // 絞り込みで一覧から外れている行へはスクロールできない(folderSectionと同じ理由)。
         let first = entries.firstIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
         let last = entries.lastIndex(where: { state.highlightedMatchKeys.contains($0.matchKey) })
+        let rows = first.flatMap { first in last.map { first...$0 } }
         if state.hasPendingArrival {
             guard let wanted = state.takeArrivalOffsetIfMeasured(using: scrollTracker, rowCount: entries.count) else { return }
             // 戻る・進む・踏み込むは「戻した位置で見えていなければ中央へ」、ページ送りで別の階層へ移ったときは中央に保つ。
-            var target = wanted
-            if let first, let last, let reveal = scrollTracker.offsetToReveal(
-                rows: first...last, rowCount: entries.count, centered: true,
-                keepsCentered: state.arrivalKeepsCentered, fromOffset: wanted
-            ) {
-                target = reveal
-            }
-            if abs(target - (scrollTracker.currentOffsetY ?? -1)) > 0.5 {
-                scrollPosition.scrollTo(y: target)
-                scrollTracker.noteScrolled(to: target)
-            }
+            scrollTracker.settle(
+                $scrollPosition, at: wanted, revealing: rows, rowCount: entries.count,
+                mode: state.arrivalKeepsCentered ? .keepCentered : .centerIfHidden)
             return
         }
-        guard let first, let last else { return }
+        guard let rows else { return }
         let mode = requested ?? (clickRevealUntil.map { Date() < $0 } == true ? .centerIfHidden : .keepCentered)
-        let target = scrollTracker.offsetToReveal(rows: first...last, rowCount: entries.count, mode: mode)
+        let target = scrollTracker.offsetToReveal(rows: rows, rowCount: entries.count, mode: mode)
         pendingRevealMode = scrollTracker.hasPendingReveal ? mode : nil
-        guard let target else { return }
-        if animated {
-            withAnimation { scrollPosition.scrollTo(y: target) }
-        } else {
-            scrollPosition.scrollTo(y: target)
-        }
-        scrollTracker.noteScrolled(to: target)
+        scrollTracker.scroll($scrollPosition, to: target, animated: animated)
     }
 
     private func row(for entry: BookInternalBrowsing.Entry) -> some View {
@@ -2086,13 +2046,7 @@ private struct SidePanelPagesSectionView: View {
                 .scrollPosition($scrollPosition)
                 // 一覧の寸法とスクロール量を実測して控える。現在ページの行が本当に見えて
                 // いるのかを、推測ではなくこの値から判断する(revealCurrentPageIfNeeded)。
-                .onScrollGeometryChange(for: PanelListScrollTracker.Metrics.self) { geometry in
-                    PanelListScrollTracker.Metrics(
-                        offsetY: geometry.contentOffset.y,
-                        visibleRect: geometry.visibleRect,
-                        contentHeight: geometry.contentSize.height
-                    )
-                } action: { _, newValue in
+                .onPanelListScroll { newValue in
                     // 寸法が分かる前に来ていた指示(本を開いた直後など)は、ここで実行する。
                     if scrollTracker.update(newValue, rowCount: pages.count) {
                         revealCurrentPageIfNeeded(animated: false, mode: pendingRevealMode)
@@ -2185,13 +2139,17 @@ private struct SidePanelPagesSectionView: View {
         let target = scrollTracker.offsetToReveal(rows: currentPageIndex...lastRow, rowCount: pages.count, mode: mode)
         // 測る前なら、次の実測で同じ見せ方でやり直す。
         pendingRevealMode = scrollTracker.hasPendingReveal ? mode : nil
-        guard let target else { return }
-        if animated {
-            withAnimation { scrollPosition.scrollTo(y: target) }
-        } else {
-            scrollPosition.scrollTo(y: target)
-        }
-        scrollTracker.noteScrolled(to: target)
+        scrollTracker.scroll($scrollPosition, to: target, animated: animated)
+    }
+}
+
+extension View {
+    /// 一覧の寸法とスクロール量を実測して届ける(`PanelListScrollTracker.update` に渡す)。
+    func onPanelListScroll(_ action: @escaping (PanelListScrollTracker.Metrics) -> Void) -> some View {
+        onScrollGeometryChange(for: PanelListScrollTracker.Metrics.self) { geometry in
+            PanelListScrollTracker.Metrics(
+                offsetY: geometry.contentOffset.y, visibleRect: geometry.visibleRect, contentHeight: geometry.contentSize.height)
+        } action: { _, metrics in action(metrics) }
     }
 }
 
@@ -2331,18 +2289,10 @@ private struct SidePanelPagesSectionView: View {
     /// 既に見えていて動かす必要が無ければnil。寸法をまだ観測していない/控えが古い場合も、
     /// 保留の旗を立ててnilを返す(次に実測値が届いた時点でやり直される)。
     ///
-    /// - Parameter centered: 見えていなければ、最小限ではなく**縦の中央**へ寄せる(端では届く所まで)。移動の後に元いたフォルダ・束を
-    ///   見せるとき(上へ・戻る)。最小限だと、下のほうにあった行が一覧の一番下に来ていた(2026-11-29、利用者の報告 ―― ファイル
-    ///   ブラウザの `FileBrowserRequests.ScrollPlacement.centeredIfHidden` と同じ決まり)。
     /// - Parameter base: 今の位置の代わりに、この位置にいるとして測る(これから戻す位置。`scrollOffsetIfReady` で求めた値)。
     ///   動かす必要が無ければ nil(呼び出し側は `base` へ動かす)。
-    /// - Parameter keepsCentered: 見えていても**いつも縦の中央へ**(届く所まで)。ページ送りで今のページを中央に保つ(2026-11-29、
-    ///   利用者の指示「ハイライトが一覧の中央にきてからスクロールする」―― 先頭のうちは中央まで寄せられないので動かず、中央に来てから
-    ///   一覧が動き、末尾では届く所で止まる。以前「ページ送りのたびに中央へ寄せ直して目障り」と言われたのは、`proxy.scrollTo(anchor:
-    ///   .center)` が最初のページ送りから動いていたため(このコメントの上の経緯)で、届く所に収める計算ではそうならない)。
     func offsetToReveal(
-        rows: ClosedRange<Int>, rowCount: Int, centered: Bool = false, keepsCentered: Bool = false,
-        fromOffset base: CGFloat? = nil
+        rows: ClosedRange<Int>, rowCount: Int, mode: RevealMode = .minimal, fromOffset base: CGFloat? = nil
     ) -> CGFloat? {
         guard let metrics, metrics.contentHeight > 0, rowCount > 0, self.rowCount == rowCount else {
             hasPendingReveal = true
@@ -2359,7 +2309,7 @@ private struct SidePanelPagesSectionView: View {
         let visible = metrics.visibleRect.offsetBy(dx: 0, dy: offset - metrics.offsetY)
 
         let target: CGFloat
-        if keepsCentered {
+        if mode == .keepCentered {
             let maxOffset = max(0, metrics.contentHeight - visible.height)
             // 目印の行の範囲(見開きの 2 行)が見える高さに収まらないときは、読み順で先の行を上端に(最小限の計算と同じ扱い。
             // 真ん中を中央に置くと、離れた 2 行がどちらも外れる ―― 2026-11-29 のレビュー)。
@@ -2367,7 +2317,7 @@ private struct SidePanelPagesSectionView: View {
             target = min(max(0, wanted), maxOffset)
         } else if top >= visible.minY, bottom <= visible.maxY {
             return nil // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
-        } else if centered {
+        } else if mode == .centerIfHidden {
             let maxOffset = max(0, metrics.contentHeight - visible.height)
             target = min(max(0, (top + bottom) / 2 - visible.height / 2), maxOffset)
         } else if top < visible.minY {
@@ -2382,18 +2332,19 @@ private struct SidePanelPagesSectionView: View {
         return target
     }
 
-    /// 目印の行の見せ方(`offsetToReveal(rows:rowCount:mode:)`)。
+    /// 目印の行の見せ方。
     enum RevealMode: Equatable {
         /// 見えていなければ最小限。
         case minimal
-        /// 見えていなければ縦の中央へ。
+        /// 見えていなければ、最小限ではなく**縦の中央**へ寄せる(端では届く所まで)。移動の後に元いたフォルダ・束を見せるとき
+        /// (上へ・戻る)。最小限だと、下のほうにあった行が一覧の一番下に来ていた(2026-11-29、利用者の報告 ―― ファイル
+        /// ブラウザの `FileBrowserRequests.ScrollPlacement.centeredIfHidden` と同じ決まり)。
         case centerIfHidden
-        /// いつも縦の中央に保つ(届く所まで)。
+        /// 見えていても**いつも縦の中央へ**(届く所まで)。ページ送り・本の送りで今の行を中央に保つ(2026-11-29、利用者の指示
+        /// 「ハイライトが一覧の中央にきてからスクロールする」―― 先頭のうちは中央まで寄せられないので動かず、中央に来てから一覧が動き、
+        /// 末尾では届く所で止まる。以前「ページ送りのたびに中央へ寄せ直して目障り」と言われたのは、`proxy.scrollTo(anchor:
+        /// .center)` が最初のページ送りから動いていたため(型のコメントの経緯)で、届く所に収める計算ではそうならない)。
         case keepCentered
-    }
-
-    func offsetToReveal(rows: ClosedRange<Int>, rowCount: Int, mode: RevealMode) -> CGFloat? {
-        offsetToReveal(rows: rows, rowCount: rowCount, centered: mode != .minimal, keepsCentered: mode == .keepCentered)
     }
 
     /// 一覧を `y` へ戻すときの、届く範囲に収めた位置(移動で着いた一覧を、離れたときの位置・先頭へ。2026-11-29)。今の行数の寸法を
@@ -2423,6 +2374,25 @@ private struct SidePanelPagesSectionView: View {
         metrics.visibleRect = metrics.visibleRect.offsetBy(dx: 0, dy: target - metrics.offsetY)
         metrics.offsetY = target
         self.metrics = metrics
+    }
+
+    /// 一覧を `target`(`offsetToReveal` の答え。nil なら動かさない)へ動かし、控えも進める(`noteScrolled`)。
+    func scroll(_ position: Binding<ScrollPosition>, to target: CGFloat?, animated: Bool = false) {
+        guard let target else { return }
+        if animated {
+            withAnimation { position.wrappedValue.scrollTo(y: target) }
+        } else {
+            position.wrappedValue.scrollTo(y: target)
+        }
+        noteScrolled(to: target)
+    }
+
+    /// 移動で着いた一覧を `wanted`(`scrollOffsetIfReady` の答え)へ置く。そこで `rows` が見えないなら `mode` の見せ方で寄せる。
+    func settle(
+        _ position: Binding<ScrollPosition>, at wanted: CGFloat, revealing rows: ClosedRange<Int>?, rowCount: Int, mode: RevealMode
+    ) {
+        let target = rows.flatMap { offsetToReveal(rows: $0, rowCount: rowCount, mode: mode, fromOffset: wanted) } ?? wanted
+        if abs(target - (currentOffsetY ?? -1)) > 0.5 { scroll(position, to: target) }
     }
 
     /// `PanelListScrollReporting`: 今 `rowCount` 行の一覧を測っているなら、その位置(場所を離れるときに履歴へ添える)。
@@ -2686,61 +2656,64 @@ struct SidePanelNavButton: View {
     }
 }
 
-/// 上段(フォルダブラウザ)の並べ替えメニュー(ユーザー要望)。「Finderで表示」ボタンの隣に
-/// 並ぶ、他のボタンとまったく同じ見た目のアイコンボタンで、押すと基準(名前/サイズ/種類/
-/// 作成日/変更日)と向き(昇順/降順)をチェックマーク付きで選べる。Finderの「並べ替え」と
-/// 同じく、基準と向きは区切り線で分けた別のグループにしている。
+/// パネルとホームの操作列の並べ替えメニュー。他のボタンとまったく同じ見た目のアイコンボタンで、押すと基準と向き
+/// (昇順/降順)をチェックマーク付きで選べる。Finderの「並べ替え」と同じく、基準と向きは区切り線で分けた別のグループに
+/// している。サイドパネルのフォルダブラウザ・ファイルブラウザ・コレクション・スマートライブラリが同じものを使う。
 ///
 /// 各グループをPicker(.inline)にしているのは、選択中の項目のチェックマークをSwiftUIに任せる
 /// ため。Buttonを並べる形だと、macOSのメニューでのチェックマークの位置・字下げを自前で
 /// 再現することになる。
-///
-/// SidePanelNavButtonと違いButtonではなくMenuのため、`.buttonStyle(.borderless)`ではなく
-/// `.menuStyle(.borderlessButton)`と`.menuIndicator(.hidden)`で枠と下向き矢印を消し、
-/// ラベル側は同じ`.panelIconButtonLabel()`を使って寸法・角丸を他のボタンと揃えている。
-/// 並べ替えメニュー(基準と向き)。サイドパネルのフォルダブラウザとファイルブラウザが同じものを使う(2026-12-18 にまとめた。
-/// 以前は FileBrowserSortMenu という同じ中身の写しがあった。docs/plans/duplicate-implementations-audit-2026-12-18.md の B13)。
-struct FolderSortMenu: View {
-    @Binding var key: FolderBrowserSortKey
-    @Binding var direction: FolderBrowserSortDirection
+struct PanelSortMenu<Key: Hashable>: View {
+    let keys: [Key]
+    @Binding var key: Key
+    @Binding var isAscending: Bool
+    let title: (Key, Locale) -> Text
+    @Environment(\.locale) private var locale
 
     var body: some View {
         Menu {
             Picker(selection: $key) {
-                ForEach(FolderBrowserSortKey.allCases) { key in
-                    Text(key.titleKey).tag(key)
-                }
-            } label: {
-                EmptyView()
-            }
+                ForEach(keys, id: \.self) { title($0, locale).tag($0) }
+            } label: { EmptyView() }
             .pickerStyle(.inline)
-
             Divider()
-
-            Picker(selection: $direction) {
-                ForEach(FolderBrowserSortDirection.allCases) { direction in
-                    Text(direction.titleKey).tag(direction)
-                }
-            } label: {
-                EmptyView()
-            }
+            Picker(selection: $isAscending) {
+                Text("Ascending").tag(true)
+                Text("Descending").tag(false)
+            } label: { EmptyView() }
             .pickerStyle(.inline)
         } label: {
             Image(systemName: "arrow.up.arrow.down")
                 .panelIconButtonLabel()
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // Menuは既定で横に伸びようとするため、ラベル(panelIconButtonLabel)の寸法へ固定する。
-        // これがないと、隣の「Finderで表示」ボタンとの間隔が広がって見える。
-        .fixedSize()
-        // 文字の影(環境設定「外観」)を、**ラベルの中ではなくMenu自体へ**掛ける。
-        // panelIconButtonLabelがラベル側で掛ける輪郭は、`.borderlessButton`のMenuでは
-        // 効かない ―― AppKitがラベルを描き直す際にSwiftUIの効果が落ちるらしく、白い面の上で
-        // このボタンだけ跡形もなく消えることを実測で確認した(他のボタンは輪郭が出ていた)。
-        // Menu全体へ掛ければ、描画済みの内容に対して効くため輪郭が出る。
-        .panelOutlinedContent()
+        .panelIconMenu()
         .help("Sort By")
+    }
+}
+
+extension PanelSortMenu<FolderBrowserSortKey> {
+    init(key: Binding<FolderBrowserSortKey>, direction: Binding<FolderBrowserSortDirection>) {
+        self.init(keys: FolderBrowserSortKey.allCases, key: key, isAscending: direction.isAscending) { key, locale in
+            Text(locale.text(key.titleValue))
+        }
+    }
+}
+
+extension View {
+    /// `SidePanelNavButton` と並ぶアイコンボタンの形をしたMenu(ラベルは同じ`.panelIconButtonLabel()`)。
+    /// Buttonではなく Menu なので、枠と下向き矢印は`.menuStyle`と`.menuIndicator`で消す。
+    func panelIconMenu() -> some View {
+        menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            // Menuは既定で横に伸びようとするため、ラベル(panelIconButtonLabel)の寸法へ固定する
+            // (frame(width:)では、AppKitが描くベゼル自体は伸びたままで隣との間隔がずれる)。
+            .fixedSize()
+            // 文字の影(環境設定「外観」)を、**ラベルの中ではなくMenu自体へ**掛ける。
+            // panelIconButtonLabelがラベル側で掛ける輪郭は、`.borderlessButton`のMenuでは
+            // 効かない ―― AppKitがラベルを描き直す際にSwiftUIの効果が落ちるらしく、白い面の上で
+            // このボタンだけ跡形もなく消えることを実測で確認した(他のボタンは輪郭が出ていた)。
+            // Menu全体へ掛ければ、描画済みの内容に対して効くため輪郭が出る。
+            .panelOutlinedContent()
     }
 }
 

@@ -575,14 +575,14 @@ struct HomeViewMenuItems: View {
         MenuBarSubmenu("Sort By", isEnabled: home.isShown && home.mode != .smart) {
             if isBrowser {
                 ForEach(FolderBrowserSortKey.allCases) { [weak appState] key in
-                    Toggle(key.titleKey, isOn: Binding(
+                    Toggle(AppLanguage.menuBarLocale.text(key.titleValue), isOn: Binding(
                         get: { [home] in home.browserSortKey == key },
                         set: { [weak appState] _ in appState?.fileBrowser?.sortKey = key }
                     ))
                 }
                 Divider()
                 ForEach(FolderBrowserSortDirection.allCases) { [weak appState] direction in
-                    Toggle(direction.titleKey, isOn: Binding(
+                    Toggle(AppLanguage.menuBarLocale.text(direction.titleValue), isOn: Binding(
                         get: { [home] in home.browserSortDirection == direction },
                         set: { [weak appState] _ in appState?.fileBrowser?.sortDirection = direction }
                     ))

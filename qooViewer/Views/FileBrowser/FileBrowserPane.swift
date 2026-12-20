@@ -222,7 +222,7 @@ struct FileBrowserPane: View {
                 ForEach(FileBrowserViewMode.allCases, id: \.self) { mode in
                     FileBrowserViewModeButton(mode: mode, selection: $state.viewMode)
                 }
-                FolderSortMenu(key: $state.sortKey, direction: $state.sortDirection)
+                PanelSortMenu(key: $state.sortKey, direction: $state.sortDirection)
                 // いちばん右はインスペクタ(右ペイン)の出し入れ(2026-12-05 から、どの画面でも操作列の右端。それまでは帯の右端)。
                 HomeInspectorToggleButton(state: home)
             }

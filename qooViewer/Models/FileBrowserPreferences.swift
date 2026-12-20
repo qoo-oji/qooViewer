@@ -172,7 +172,7 @@ enum FileBrowserRevealDestination: String, CaseIterable, Identifiable, Hashable 
 }
 
 extension FileBrowserRevealDestination: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .newTab: "New Tab"
         case .newNormalWindow: "New Normal Window"
@@ -182,7 +182,7 @@ extension FileBrowserRevealDestination: SettingsOption {
 }
 
 extension FileBrowserCompressionFormat: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .zip: "ZIP (.zip)"
         case .cbz: "Comic Book ZIP (.cbz)"
@@ -191,7 +191,7 @@ extension FileBrowserCompressionFormat: SettingsOption {
 }
 
 extension FileBrowserExternalDropAction: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .openInViewer: "Open in Viewer"
         case .copyOrMove: "Copy or Move"
@@ -200,7 +200,7 @@ extension FileBrowserExternalDropAction: SettingsOption {
 }
 
 extension FileBrowserImageFolderOpenAction: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .openFolder: "Open Folder"
         case .openInViewer: "Open in Viewer"
@@ -209,7 +209,7 @@ extension FileBrowserImageFolderOpenAction: SettingsOption {
 }
 
 extension FileBrowserImageFileOpenAction: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .onlyThatImage: "Only That Image"
         case .wholeFolder: "Whole Folder as a Book"
@@ -218,7 +218,7 @@ extension FileBrowserImageFileOpenAction: SettingsOption {
 }
 
 extension FileBrowserStartupLocation: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .home: "Home Folder"
         case .favorite: "Favorite Location"

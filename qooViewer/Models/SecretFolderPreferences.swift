@@ -14,7 +14,7 @@ enum SecretFolderPrivatePlacement: String, CaseIterable, Identifiable, Hashable,
 
     var id: String { rawValue }
 
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .tabInPrivateWindow: "As a Tab in a Private Window"
         case .replaceInPrivateWindow: "In Place of the Book in a Private Window"

@@ -397,11 +397,12 @@ private struct PanelSurfaceRow: View {
     let surface: PanelSurface
     let style: PanelSurfaceStyle
     let open: () -> Void
+    @Environment(\.locale) private var locale
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                Text(surface.titleKey)
+                Text(surface.title(language: locale))
                 Spacer(minLength: 12)
                 Text("Frosted Glass \(percentText(style.materialOpacity)) · Color \(percentText(style.tintOpacity))")
                     .foregroundStyle(.secondary)

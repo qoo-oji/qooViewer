@@ -53,7 +53,7 @@ enum SmartLibraryCoverShape: String, CaseIterable, Identifiable, Hashable {
 extension CoverCropAnchor: @MainActor SettingsOption {
     var id: String { rawValue }
 
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .start: "Top / Left"
         case .center: "Center"
@@ -67,7 +67,7 @@ extension CoverCropAnchor: @MainActor SettingsOption {
 extension CoverFit: @MainActor SettingsOption {
     var id: String { rawValue }
 
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .crop: "Crop to Fill"
         case .pad: "Add Margins"
@@ -77,7 +77,7 @@ extension CoverFit: @MainActor SettingsOption {
 }
 
 extension SmartLibraryCoverShape: SettingsOption {
-    var shortTitleKey: LocalizedStringKey {
+    var titleKey: LocalizedStringKey {
         switch self {
         case .matchImage: "Match the Image"
         // ライブラリの「カバーの形」と同じ文言(LibrarySettingsPopover)。

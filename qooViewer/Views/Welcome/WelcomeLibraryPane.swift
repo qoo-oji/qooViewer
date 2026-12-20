@@ -138,7 +138,7 @@ struct LibraryPaneControls: View {
                 .frame(width: 110)
                 .panelControlWell()
                 .help(sizeHelp)
-            WelcomeSortMenu(option: $sort, fields: sortFields)
+            PanelSortMenu(keys: sortFields, key: $sort.field, isAscending: $sort.isAscending) { key, _ in Text(key.titleKey) }
             // 本を足す「＋」は、この画面だけのボタンとして並べ替えの右へ(3 つの画面の操作列の並び ―― スライダー・表示・並べ替え・
             // その画面だけのボタン・インスペクタ。CLAUDE.md)。それまでは列の左端にあり、画面を替えるとスライダーの位置がずれた。
             if collection != nil {
@@ -164,49 +164,5 @@ struct LibraryPaneControls: View {
             // いちばん右はインスペクタ(右ペイン)の出し入れ(どの画面でも操作列の右端)。
             HomeInspectorToggleButton(state: home)
         }
-    }
-}
-
-/// 並べ替えメニュー。基準と向きを区切り線で分けた2つのPickerにするのは、サイドパネルの
-/// 並べ替え(FolderSortMenu)と同じ理由 ―― チェックマークの位置と字下げをSwiftUIに任せる。
-private struct WelcomeSortMenu: View {
-    @Binding var option: ItemSortOption
-    let fields: [ItemSortOption.Field]
-
-    var body: some View {
-        Menu {
-            Picker(selection: $option.field) {
-                ForEach(fields) { field in
-                    Text(field.titleKey).tag(field)
-                }
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-
-            Divider()
-
-            Picker(selection: $option.isAscending) {
-                Text("Ascending").tag(true)
-                Text("Descending").tag(false)
-            } label: {
-                EmptyView()
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .panelIconButtonLabel()
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // 以下2つはFolderSortMenuで実測済みの決まり事。同じ見た目のボタンなので同じ扱いにする。
-        // - fixedSize: Menuは既定で横に伸びようとするため、ラベルの寸法へ固定する
-        //   (frame(width:)では、AppKitが描くベゼル自体は伸びたままで隣との間隔がずれる)。
-        // - panelOutlinedContent: ラベル側に掛けた輪郭は`.borderlessButton`のMenuでは効かない
-        //   (AppKitがラベルを描き直す際にSwiftUIの効果が落ちる)。Menu自体へ掛け直さないと、
-        //   面を文字色で塗ったときにこのボタンだけ跡形もなく消える。
-        .fixedSize()
-        .panelOutlinedContent()
-        .help("Sort By")
     }
 }

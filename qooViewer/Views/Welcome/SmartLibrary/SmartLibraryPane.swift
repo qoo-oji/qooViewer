@@ -343,10 +343,7 @@ struct SmartLibrarySidebar: View {
                 } label: {
                     Image(systemName: "plus").panelIconButtonLabel()
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .panelOutlinedContent()
+                .panelIconMenu()
                 .disabled(addable.isEmpty)
                 .help("Add Browser Button")
             }
@@ -1210,7 +1207,7 @@ struct SmartLibraryContent: View {
     }
 
     /// 束ねない / シリーズで束ねる / 著者で束ねる。束ねている間はアイコンが塗りつぶしになる。
-    /// 形は並べ替えのメニューと同じ(WelcomeSortMenu の決まり事: fixedSize と、Menu 自体への輪郭)。
+    /// 形は並べ替えのメニューと同じ(panelIconMenu)。
     private var groupingMenu: some View {
         Menu {
             Picker(selection: $state.grouping) {
@@ -1223,10 +1220,7 @@ struct SmartLibraryContent: View {
             Image(systemName: state.grouping == .none ? "square.stack" : "square.stack.fill")
                 .panelIconButtonLabel()
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .panelOutlinedContent()
+        .panelIconMenu()
         .help(locale.text(String.LocalizationValue(state.grouping.titleKey)))
     }
 
@@ -1243,32 +1237,14 @@ struct SmartLibraryContent: View {
     }
 
     private var sortMenu: some View {
-        Menu {
-            Picker(selection: Binding(get: { state.sortKey }, set: { key in
+        PanelSortMenu(
+            keys: SmartSortKey.allCases,
+            key: Binding(get: { state.sortKey }, set: { key in
                 state.sortKey = key
                 state.sortAscending = key.defaultAscending
-            })) {
-                ForEach(SmartSortKey.allCases, id: \.self) { key in
-                    Text(LocalizedStringKey(key.titleKey)).tag(key)
-                }
-            } label: { EmptyView() }
-            .pickerStyle(.inline)
-            Divider()
-            Picker(selection: $state.sortAscending) {
-                Text("Ascending").tag(true)
-                Text("Descending").tag(false)
-            } label: { EmptyView() }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .panelIconButtonLabel()
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // WelcomeSortMenu と同じ決まり事(fixedSize と、Menu 自体への輪郭)。
-        .fixedSize()
-        .panelOutlinedContent()
-        .help("Sort By")
+            }),
+            isAscending: $state.sortAscending
+        ) { key, _ in Text(LocalizedStringKey(key.titleKey)) }
     }
 
     private var emptyMessage: some View {
@@ -1438,13 +1414,7 @@ struct SmartLibraryContent: View {
             }
             .scrollPosition($scrollPosition)
             // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker)。
-            .onScrollGeometryChange(for: PanelListScrollTracker.Metrics.self) { geometry in
-                PanelListScrollTracker.Metrics(
-                    offsetY: geometry.contentOffset.y,
-                    visibleRect: geometry.visibleRect,
-                    contentHeight: geometry.contentSize.height
-                )
-            } action: { _, newValue in
+            .onPanelListScroll { newValue in
                 #if DEBUG
                 scrollTracker.columns = columns.count
                 state.debugGridScrollTracker = scrollTracker
@@ -1623,15 +1593,12 @@ struct SmartLibraryContent: View {
         if let restoringY = placement?.restoringY {
             // 寸法が今の並びのものになるまで待つ(保留の旗が立ち、次の実測でやり直す)。
             if let base = scrollTracker.scrollOffsetIfReady(restoringY, rowCount: rows) {
-                target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, centered: true, fromOffset: base) ?? base
+                target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: .centerIfHidden, fromOffset: base) ?? base
             }
         } else {
-            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, centered: placement?.centered ?? false)
+            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: placement?.centered == true ? .centerIfHidden : .minimal)
         }
-        if let target {
-            scrollPosition.scrollTo(y: target)
-            scrollTracker.noteScrolled(to: target)
-        }
+        scrollTracker.scroll($scrollPosition, to: target)
         let pending = scrollTracker.hasPendingReveal ? id : nil
         if pendingRevealID != pending { pendingRevealID = pending }
         let pendingPlacement = pending == nil ? nil : placement

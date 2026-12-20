@@ -32,7 +32,7 @@ nonisolated enum FolderBrowserSortKey: String, CaseIterable, Identifiable, Codab
     /// (PageInfoPanelView)と同じ文言をそのまま流用する。日付の2つだけは、Finderの
     /// 並べ替えメニューに合わせて"Date Created"/"Date Modified"という別のキーにしてある
     /// (日本語はどちらも「作成日」「変更日」で同じ)。
-    /// AppKitのメニュー項目用(`Locale.text(_:)`で引く)。`titleKey`と同じ文字列。
+    /// `Locale.text(_:)`で引く(SwiftUI と AppKit のメニューの両方が使う)。
     var titleValue: String.LocalizationValue {
         switch self {
         case .name: "Name"
@@ -40,16 +40,6 @@ nonisolated enum FolderBrowserSortKey: String, CaseIterable, Identifiable, Codab
         case .kind: "Kind"
         case .creationDate: "Date Created"
         case .modificationDate: "Date Modified"
-        }
-    }
-
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .name: return "Name"
-        case .size: return "Size"
-        case .kind: return "Kind"
-        case .creationDate: return "Date Created"
-        case .modificationDate: return "Date Modified"
         }
     }
 }
@@ -62,18 +52,15 @@ nonisolated enum FolderBrowserSortDirection: String, CaseIterable, Identifiable,
 
     var id: String { rawValue }
 
-    /// AppKitのメニュー項目用。`titleKey`と同じ文字列。
+    var isAscending: Bool {
+        get { self == .ascending }
+        set { self = newValue ? .ascending : .descending }
+    }
+
     var titleValue: String.LocalizationValue {
         switch self {
         case .ascending: "Ascending"
         case .descending: "Descending"
-        }
-    }
-
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .ascending: return "Ascending"
-        case .descending: return "Descending"
         }
     }
 }

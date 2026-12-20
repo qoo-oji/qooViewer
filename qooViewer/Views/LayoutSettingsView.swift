@@ -186,7 +186,7 @@ private struct BookExportFormatRow: View {
     private var summary: some View {
         switch destination {
         case .askEachTime:
-            Text(BookExportDestinationMode.askEachTime.shortTitleKey)
+            Text(BookExportDestinationMode.askEachTime.titleKey)
         case .fixedFolder:
             // 書き出しウインドウと同じ見せ方(フォルダのアイコン+パス。長ければ真ん中を省略)。
             ExportDestinationLabel(path: fixedFolderPath)
