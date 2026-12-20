@@ -142,7 +142,7 @@ struct PageInfoPanelView: View {
 /// 「情報を見る」のパネルの中身。相手は**開いた時点のページの鍵**で固定する(2026-10-04 の監査 V-11)。以前は表示中の見開きと
 /// 右クリックの位置(`ViewerView.infoContextPageIndex`)から描くたびに引き直していたので、パネルを出したままページが送れると
 /// (キーのモニタはパネルを見ていなかった)、黙って別のページの情報に変わった。今はパネルの間はページ送りも止める
-/// (`ViewerView.makeScrollMonitor`)。情報がまだ無ければ取得を待って描き直す ―― キャッシュは @Published でないので、
+/// (`ViewerView.installScrollMonitor`)。情報がまだ無ければ取得を待って描き直す ―― キャッシュは @Published でないので、
 /// 以前は「読み込み中…」のまま残った。
 struct PageInfoPanelContent: View {
     let viewModel: ViewerViewModel

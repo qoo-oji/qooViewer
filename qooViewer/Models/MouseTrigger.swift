@@ -276,7 +276,6 @@ struct MouseTrigger: Hashable, Identifiable {
     }()
 
     /// 選択可能なトリガーすべて(60件)。groupsと同じ並び順。
-    /// 「この操作に割り当てられているトリガー」を求めるときの走査順にも使う
-    /// (KeyBindingStore.triggers(for:in:))。
+    /// 「この操作に割り当てられているトリガー」を求めるときの走査順にも使う(MouseBindingRow)。
     static let selectable: [MouseTrigger] = groups.flatMap(\.triggers)
 }

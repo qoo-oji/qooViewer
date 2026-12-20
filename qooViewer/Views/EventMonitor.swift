@@ -36,7 +36,7 @@ final class EventMonitor {
     }
 
     /// 出来事がこのスクロールビューの上で起きたか(同じウインドウで、上に重なっているものではなくこのビューにヒットテストが当たる。
-    /// 矩形の内外ではなくヒットテストで見るのは、上に重なっているものを横取りしないため ―― ThumbnailGridView.makeGridEventMonitor)。
+    /// 矩形の内外ではなくヒットテストで見るのは、上に重なっているものを横取りしないため ―― ThumbnailGridView.installGridEventMonitor)。
     static func isEvent(_ event: NSEvent, over scrollView: NSScrollView?) -> Bool {
         // hitTest(_:)は「そのビューのsuperviewの座標系」で点を受け取る。contentViewのsuperviewはウインドウのフレームビューなので、
         // event.locationInWindowをそのまま渡せる。

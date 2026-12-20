@@ -14,7 +14,7 @@ final class KeyBindingStore: ObservableObject {
     /// MouseTrigger.id -> ViewerAction(同上)
     ///
     /// キーボード側とまったく同じ形(識別子の文字列 -> 操作)にしてあるため、保存も読み込みも
-    /// 同じ persistBindings/loadBindings を使い回せる。以前はInputTriggerという4択の
+    /// 同じ persist/loadBindings を使い回せる。以前はInputTriggerという4択の
     /// 列挙型をキーにしていたため、マウス専用の保存・読み込み処理を別に持っていた。
     @Published var mouseBindings = KeyBindingStore.defaultMouseBindings
 

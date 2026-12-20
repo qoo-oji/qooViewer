@@ -391,6 +391,8 @@ struct LibraryFeatureToggleTests {
             layoutStore: library.layouts, cachesPageList: false, defaults: suite.defaults
         )
         defer { extractor.releaseResources() }
+        // 通知はアプリ全体に飛ぶ。ほかのテストの本で控えの上限を超えると、行が消えて「全冊を作り直す」の印に替わる。
+        extractor.isRecordedCollectionBook = { [first, second, failed].map(\.bookID).contains($0) }
         extractor.refill()
         await extractor.waitUntilIdle()
         #expect(library.collections.current(first)?.coverState == .ready)

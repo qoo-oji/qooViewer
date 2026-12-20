@@ -88,6 +88,24 @@ struct EpubExportTests {
         #expect(try exported.pageNumbers() == [3, 2, 1])
     }
 
+    /// xhtml の名前は画像の名前から拡張子を外したものなので、画像の名前だけで重なりを見ると 2 つのページの xhtml が同じ名前になる。
+    @Test("名前が同じで形式だけ違うページも、cover という名前のページと専用の表紙も、別々のファイルになる")
+    func namesDifferingOnlyByFormatStayApart() async throws {
+        let source = try await ExportSource.folder(named: ["001.jpg", "001.png", "cover.png"], label: "epub-same-stem")
+        let exported = try await export(
+            source,
+            ExportInputs.epub(
+                source, coverOverride: .externalFile(data: PageImageFactory.png(number: 99), fileExtension: "png")
+            ),
+            options: BookExportOptions(renumberImagesSequentially: false, includeExcludedPages: false),
+            name: "same-stem"
+        )
+        #expect(try exported.pageNumbers().sorted() == [1, 2, 3])
+        let opf = try exported.text(at: "OEBPS/package.opf")
+        #expect(opf.contains("href=\"Images/cover-2.png\" media-type=\"image/png\" properties=\"cover-image\""))
+        #expect(opf.contains("<reference type=\"cover\" title=\"Cover\" href=\"Text/cover-2.xhtml\"/>"))
+    }
+
     @Test("書き出せるページが 1 枚も無ければ noEligiblePages(ファイルは作らない)")
     func noEligiblePages() async throws {
         let source = try await ExportSource.folder(pages: 2, label: "epub-empty")

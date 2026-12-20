@@ -52,25 +52,28 @@ nonisolated enum EpubExporter {
             // 除外設定により選んだページが実際のspineに含まれていない場合でも、カバーとしては
             // 使えるようにする(ユーザー要望を汲んだ挙動)。専用ファイルとして別途埋め込む。
             if let image = await source.coverImage(forPageKey: pageKey),
-               let cover = standaloneCoverFile(data: image.data, sourceExtension: image.fileExtension) { return cover }
+               let cover = standaloneCoverFile(data: image.data, sourceExtension: image.fileExtension, besides: prepared) { return cover }
         case .externalFile(let data, let ext):
             // 変換に失敗した(壊れている・デコードできない)場合は、カバー指定だけを諦めて
             // 既定のカバー(先頭ページ)へ落とす。本の書き出し自体は続けられる。
-            if let cover = standaloneCoverFile(data: data, sourceExtension: ext) { return cover }
+            if let cover = standaloneCoverFile(data: data, sourceExtension: ext, besides: prepared) { return cover }
         case nil: break
         }
         return .page(0)
     }
 
     /// 本に含まれない専用ファイルとして埋め込むカバー画像。EPUBへそのまま入れられない形式は
-    /// ページ画像と同じくPNGへ変換する(passthroughImageExtensions参照)。
+    /// ページ画像と同じくPNGへ変換する(passthroughImageExtensions参照)。名前は cover で、同じ名前のページがあれば番号を付ける。
     private static func standaloneCoverFile(
-        data: Data, sourceExtension ext: String
+        data: Data, sourceExtension ext: String, besides pages: [PreparedPage]
     ) -> ResolvedCover? {
         let exportExtension = epubImageFileExtension(forSource: ext)
         guard let exportData = epubImageData(data, sourceExtension: ext) else { return nil }
+        var used = Set(pages.map { $0.xhtmlFileName.lowercased() })
+        let xhtmlFileName = PageFileName.unique(base: "cover", extension: "xhtml", numbering: .hyphen, used: &used)
         return .file(
-            name: "cover.\(exportExtension)", data: exportData, mediaType: ImageFileFormat.mediaType(forExtension: exportExtension)
+            name: (xhtmlFileName as NSString).deletingPathExtension + "." + exportExtension, data: exportData,
+            mediaType: ImageFileFormat.mediaType(forExtension: exportExtension)
         )
     }
 
@@ -88,15 +91,15 @@ nonisolated enum EpubExporter {
         for page in source.orderedPages {
             // EPUBへそのまま入れられない形式は、ここでPNGに決めておく(実際の変換は下の
             // 書き込みループ。passthroughImageExtensions参照)。
-            let imageFileName = names.next(
-                base: PageFileName.originalBaseName(for: page),
-                extension: epubImageFileExtension(forSource: try await source.imageFileExtension(of: page))
-            )
+            let ext = epubImageFileExtension(forSource: try await source.imageFileExtension(of: page))
+            // 重ならないように決めるのは xhtml の名前で、画像はそれに揃える。画像の名前で決めると、形式だけ違う同名のページ
+            // (001.jpg と 001.png)の xhtml がどちらも 001.xhtml になり、片方のページが失われる。
+            let xhtmlFileName = names.next(base: PageFileName.originalBaseName(for: page), extension: "xhtml")
             prepared.append(
                 PreparedPage(
                     originalPageKey: page.sortKey,
-                    imageFileName: imageFileName,
-                    xhtmlFileName: xhtmlFileName(forImage: imageFileName),
+                    imageFileName: (xhtmlFileName as NSString).deletingPathExtension + "." + ext,
+                    xhtmlFileName: xhtmlFileName,
                     spreadPosition: input.pageOverrides[page.sortKey]?.asEpubEquivalentSpreadPosition
                 )
             )

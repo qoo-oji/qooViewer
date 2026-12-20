@@ -342,7 +342,7 @@ final class AppState: ObservableObject {
     /// どうか。常時表示中(hideSidePanel == false)はパネルが専用の領域を占めているだけで
     /// 本の上には重ならないため、この値はfalseになる。ViewerViewはtrueの間だけ、背後の本の
     /// ページ送り(スクロール/スワイプ/キーボード/コンテキストクリック)を無視する
-    /// (showThumbnailGridと同じ扱い。ViewerView.makeScrollMonitor/makeContextClickMonitor参照)。
+    /// (showThumbnailGridと同じ扱い。ViewerView.installScrollMonitor/installContextClickMonitor参照)。
     var isSidePanelFloatingOverlay: Bool { hideSidePanel && edgeReveal.isShown(.sidePanel) }
 
     /// ホバーで浮かせているサイドパネルの、スクリーン座標系での現在のフレーム
@@ -363,7 +363,7 @@ final class AppState: ObservableObject {
     /// 表示していない間は`.zero`(ContentViewが表示中だけ報告し、消えるときに戻す)。
     ///
     /// ビューアのスクロール/スワイプによるページ送りから、**パネルの上での操作**を除くために
-    /// 使う(ViewerView.makeScrollMonitor参照。ユーザー報告: 一覧の上でホイールを回すと、
+    /// 使う(ViewerView.installScrollMonitor参照。ユーザー報告: 一覧の上でホイールを回すと、
     /// 一覧のスクロールと同時にページ送りまで起きてしまう)。浮かせているパネル
     /// (sidePanelScreenFrame)の側は、isSidePanelFloatingOverlayによる全体のガードで既に
     /// 除かれているため、ここで見るのは常時表示のときだけでよい。

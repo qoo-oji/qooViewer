@@ -22,15 +22,15 @@ nonisolated enum BookFileName {
     /// 監査)。名前が本・画像の拡張子で終わるフォルダ(「x.cbz」という名前のフォルダ)だけは拡張子が外れる。
     ///
     /// 表紙の名前の照合(`KnownBooks.matchKey` など)も使うので、**正規化はしない**(qooMeta へ渡す形は `MetadataRulesStore.parsingName`)。
-    /// 名前から見てフォルダの本か(本・画像の拡張子で終わらない)。ファイルへ触れずに種別を決めるとき(メタデータの編集の「Finder で表示」 ――
-    /// 持っている URL はスコープが無く、確かめられない)。画像 1 枚の本はファイル。
-    static func looksLikeFolderBook(_ bookID: String) -> Bool {
-        displayName(forBookID: bookID) == (bookID as NSString).lastPathComponent
-    }
-
     static func displayName(forBookID bookID: String) -> String {
         let fileName = (bookID as NSString).lastPathComponent
         guard isArchiveFile(fileName) || isPDFFile(fileName) || isEpubFile(fileName) || isImageFile(fileName) else { return fileName }
         return (fileName as NSString).deletingPathExtension
+    }
+
+    /// 名前から見てフォルダの本か(本・画像の拡張子で終わらない)。ファイルへ触れずに種別を決めるとき(メタデータの編集の「Finder で表示」 ――
+    /// 持っている URL はスコープが無く、確かめられない)。画像 1 枚の本はファイル。
+    static func looksLikeFolderBook(_ bookID: String) -> Bool {
+        displayName(forBookID: bookID) == (bookID as NSString).lastPathComponent
     }
 }

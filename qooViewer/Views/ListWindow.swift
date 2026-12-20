@@ -135,7 +135,7 @@ struct ListFilterPicker<Filter: SettingsOption>: View where Filter.AllCases: Ran
 }
 
 /// ツールバーの「すべて選択」。ツールバーにチェックボックスは載らないため、すべて選ばれている間だけ色が付くトグルボタンにする。
-/// 対象は今一覧に出ている行だけ(`Set.setSelected`)。
+/// 対象は今一覧に出ている行だけ。
 ///
 /// アイコンはユーザー選択。Finderの「すべてを選択」(角丸の枠＋中身)と同じ系統の図形にしたいが、Finderのものは
 /// `character.textbox`で中身が表示言語で変わる文字(日本語では「あ」)なので、一覧の項目を全部選ぶ意味に合うものにしてある。

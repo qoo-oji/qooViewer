@@ -2190,7 +2190,7 @@ private struct SidePanelPageCell: View {
 /// 【注意】この入力欄を追加したことで、パネルにキーボードフォーカスを持つ要素が初めて存在する
 /// ようになった。ViewerViewのNSEventローカルモニタは、同じウインドウ宛ての.keyDownを
 /// ページ送り等のショートカットとして横取りするため、入力欄の編集中はそれを行わないよう
-/// ViewerView側にガードを入れてある(makeScrollMonitorの.keyDownケース参照)。
+/// ViewerView側にガードを入れてある(installScrollMonitorの.keyDownケース参照)。
 ///
 /// フォーカスの外し方(欄の外のクリック・Return・Esc)は、他のウインドウの検索欄と共通の
 /// `releasesFocusOnOutsideClick()`に任せる(FocusReleasingField.swift参照。ユーザー要望)。

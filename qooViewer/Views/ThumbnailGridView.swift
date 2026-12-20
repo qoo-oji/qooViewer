@@ -106,7 +106,7 @@ struct ThumbnailGridView: View {
     }
 
     /// 上と同じ計算を、Viewのインスタンスを介さずに行う版。ホイールのスクロール量を決める
-    /// NSEventモニタから使う(makeWheelMonitorのコメント参照。あのクロージャは`self`を
+    /// NSEventモニタから使う(installGridEventMonitorのコメント参照。あのクロージャは`self`を
     /// 捕まえてはいけない)。
     private static func cellSize(from appearance: AppearanceSettings) -> CGFloat {
         let range = AppearanceSettings.thumbnailGridCellSizeRange
@@ -276,7 +276,7 @@ struct ThumbnailGridView: View {
                     .frame(maxWidth: .infinity)
                     .padding(Self.contentPadding)
                     // ホイール1ノッチあたりのスクロール量を環境設定に従わせるために、裏の
-                    // NSScrollViewを控えておく(makeWheelMonitor参照)。
+                    // NSScrollViewを控えておく(installGridEventMonitor参照)。
                     // **ScrollViewの内側**(スクロールされる中身)に置くこと。外側に付けると、
                     // 祖先をたどってもNSScrollViewには行き当たらない(ViewerViewの
                     // 同じアクセサの取り付け位置と同じ理由。実際にここで一度間違えて、
@@ -456,7 +456,7 @@ struct ThumbnailGridView: View {
     /// **物理マウスホイールのノッチ**によるものか。
     ///
     /// 判定は**このアプリの他の箇所と同じ`phase`/`momentumPhase`で行う**
-    /// (ViewerView.makeScrollMonitorの`isTrackpadOriginated`と同じ式)。指でなぞる操作だけが
+    /// (ViewerView.installScrollMonitorの`isTrackpadOriginated`と同じ式)。指でなぞる操作だけが
     /// phaseを伴い、ホイールのノッチは解像度に関わらず常に空になる。
     ///
     /// バグ修正(ユーザー報告): ここは当初`!event.hasPreciseScrollingDeltas`だった。そのため
@@ -494,7 +494,7 @@ struct ThumbnailGridView: View {
     /// 矩形の内外だけで判定すると、**上に重なっているものを無視してしまう** ―― サイドパネルを
     /// 自動表示(ホバーで手前に浮かせる)しているとき、パネルはページ一覧の上に重なるので、
     /// その一覧をスクロールしようとしたホイールをこちらが横取りしてしまい、サイドパネルが
-    /// 一切スクロールできなくなる(ViewerView.makeScrollMonitorがisSidePanelFloatingOverlayを
+    /// 一切スクロールできなくなる(ViewerView.installScrollMonitorがisSidePanelFloatingOverlayを
     /// 見ているのと同じ問題)。ヒットテストなら、重なりの有無を問わず常に正しく判定できる。
     /// パネル上部の見出し・サムネイルサイズのスライダーの上でも、同じ理由で素通しする。
     ///
@@ -503,7 +503,7 @@ struct ThumbnailGridView: View {
     /// 設定した量の何倍も動いてしまう。ピンチ側も同じ理由でnilを返す。
     ///
     /// なお、ViewerView側のスクロールモニタはページ一覧の表示中は素通し(return event)
-    /// なので、こちらと競合しない(ViewerView.makeScrollMonitor参照)。ピンチによる**画像の**
+    /// なので、こちらと競合しない(ViewerView.installScrollMonitor参照)。ピンチによる**画像の**
     /// 拡大(ViewerView.handleMagnify)も、そのガードの内側にあるので走らない ――
     /// ページ一覧を開いている間、ピンチの意味はサムネイルの大きさへ切り替わる。
     ///
