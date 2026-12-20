@@ -32,9 +32,8 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     func confirmImmediateDeletion(of urls: [URL], reason: ImmediateDeletionReason) async -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = urls.count == 1
-            ? locale.text("Are you sure you want to delete “%@”?", urls[0].lastPathComponent)
-            : locale.text("Are you sure you want to delete the %lld selected items?", urls.count)
+        alert.messageText = locale.text(
+                urls, one: "Are you sure you want to delete “%@”?", many: "Are you sure you want to delete the %lld selected items?")
         alert.informativeText = urls.count == 1
             ? locale.text("This item will be deleted immediately. You can’t undo this action.")
             : locale.text("%lld items will be deleted immediately. You can’t undo this action.", urls.count)

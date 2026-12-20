@@ -18,21 +18,17 @@ protocol FileCommand: AnyObject {
     /// 済んだときに鳴らす音(nil は無音)。**鳴らすのは FileCommandStack の 1 箇所だけ**
     /// (Finder と同じ構造。経路が増えても鳴らし忘れ・二重再生が起きない ―― qooLibrary)。
     var completionSound: SystemSoundEffect? { get }
-    func execute() async throws -> FileCommandResult
-    func undo() async throws -> FileUndoResult
+    /// 実行・やり直し。やり直しは undo が完全に元へ戻したことが前提(部分的な取り消しは FileCommandStack が redo へ積まない)。
+    /// - Parameter context: やり直しのときの進捗の帯と中止ボタン(nil は最初の実行 ―― 作ったときに受け取ったものを使う)。**実行時の
+    ///   中止の旗を使い回さない**(中止した操作をやり直すと、立ったままの旗で何もせずに終わっていた)。
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult
+    /// 取り消し。進捗の帯と中止ボタンは一瞬で終わらないもの(移動)だけが使う(2026-09-14 の 2 回目の監査 12。以前の取り消し・やり直しは
+    /// 帯も中止も無く、別ボリュームへの移動の取り消しは全量を黙って写し直した)。
+    func undo(in context: FileCommandContext) async throws -> FileUndoResult
     /// 操作が相手にする項目(失敗の報告の文とアイコンに使う。コピー・移動だけが持つ)。**要件として宣言する** ―― 拡張だけの既定値だと、
     /// `any FileCommand` から読んだときに型ごとの値ではなく既定の `[]` が返った(2026-10-24 の実機確認で、空き不足の文が Finder の文に
     /// ならなかった)。
     var primaryItems: [URL] { get }
-    /// 既定は `execute()` のやり直し(undo が完全に元へ戻したことが前提 ―― 部分的な取り消しは
-    /// FileCommandStack が redo へ積まない)。
-    func redo() async throws -> FileCommandResult
-    /// 進捗の帯と中止ボタンを付けた取り消し(2026-09-14 の 2 回目の監査 12。以前の取り消し・やり直しは帯も中止も無く、
-    /// 別ボリュームへの移動の取り消しは全量を黙って写し直した)。既定は `undo()`(一瞬で終わる操作)。
-    func undo(in context: FileCommandContext) async throws -> FileUndoResult
-    /// 同じくやり直し。**実行時の中止の旗を使い回さない**(中止した操作をやり直すと、立ったままの旗で何もせずに終わっていた)。
-    /// 既定は `redo()`。
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult
 }
 
 /// 取り消し・やり直しのときに、そのとき出している進捗の帯へ繋ぐもの。
@@ -62,17 +58,7 @@ nonisolated struct FileCommandContext: Sendable {
 }
 
 extension FileCommand {
-    func redo() async throws -> FileCommandResult {
-        try await execute()
-    }
-
-    func undo(in context: FileCommandContext) async throws -> FileUndoResult {
-        try await undo()
-    }
-
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        try await redo()
-    }
+    var isUndoable: Bool { true }
 
     /// 既定は無音(名前の変更・新規フォルダは一瞬で終わり、結果がすぐ画面で分かる)。
     var completionSound: SystemSoundEffect? { nil }
@@ -163,22 +149,14 @@ final class CompositeFileCommand: FileCommand {
 
     var primaryItems: [URL] { children.flatMap(\.primaryItems) }
 
-    func execute() async throws -> FileCommandResult {
-        try await runChildren { try await $0.execute() }
-    }
-
-    func redo(in context: FileCommandContext) async throws -> FileCommandResult {
-        try await runChildren { try await $0.redo(in: context) }
-    }
-
-    private func runChildren(_ perform: (any FileCommand) async throws -> FileCommandResult) async throws -> FileCommandResult {
+    func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         executed = []
         var succeeded = 0
         var failures: [FailedItem] = []
         for (index, child) in children.enumerated() {
             let result: FileCommandResult
             do {
-                result = try await perform(child)
+                result = try await child.execute(in: context)
             } catch {
                 // **中止のときだけ、実行済みの子を巻き戻す**(「〈名前〉に展開」を止めたのに空のフォルダだけが
                 // 残り、しかも投げたので Undo にも積まれず片付ける手立てが無かった。qooLibrary 実機検証)。
@@ -217,10 +195,6 @@ final class CompositeFileCommand: FileCommand {
     /// 状態が割れているので、もう一度全体を取り消すと戻った子を二重に戻そうとする)。
     /// 取り消すのは**実行した子のうち効果のあったもの**だけ(途中で失敗して返したとき、動かなかった子の「戻すものがありません」を
     /// 失敗として並べない)。
-    func undo() async throws -> FileUndoResult {
-        try await undo(in: FileCommandContext())
-    }
-
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         var succeeded = 0
         var failures: [FailedItem] = []
@@ -280,7 +254,7 @@ final class CompositeFileCommand: FileCommand {
             // 段階 6 の展開)。ただし戻すものが無いのは当然なので、その子の「戻せなかった」は数えない。
             let result: FileUndoResult
             do {
-                result = try await done.command.undo()
+                result = try await done.command.undo(in: FileCommandContext())
             } catch {
                 if done.hasEffect { failures.append(FailedItem(name: done.command.displayName, reason: error.localizedDescription)) }
                 continue
@@ -294,7 +268,7 @@ final class CompositeFileCommand: FileCommand {
             case let .impossible(reason, _):
                 failures.append(FailedItem(name: done.command.displayName, reason: reason))
             case let .stopped(_, childFailures):
-                // 巻き戻しは中止の旗を持たない(`undo()`)ので来ないが、来たら戻しきれていない。
+                // 巻き戻しは中止の旗を渡さないので来ないが、来たら戻しきれていない。
                 failures += childFailures
             }
         }

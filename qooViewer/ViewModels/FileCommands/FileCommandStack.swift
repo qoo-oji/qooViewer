@@ -56,7 +56,7 @@ final class FileCommandStack: ObservableObject {
     func run(_ command: any FileCommand) async throws -> FileCommandResult {
         let result: FileCommandResult
         do {
-            result = try await command.execute()
+            result = try await command.execute(in: nil)
         } catch let error as CompositeRollbackError {
             // 中止したが済んだ子を戻しきれなかった ―― ファイルは変わっているので、古いやり直し先は捨てる(2026-09-15 の 3 回目の監査)。
             redoStack.removeAll()
@@ -123,7 +123,7 @@ final class FileCommandStack: ObservableObject {
         if let expected, nextRedo !== expected { return .nothingToDo }
         guard let command = redoStack.popLast() else { return .nothingToDo }
         do {
-            let result = try await command.redo(in: context)
+            let result = try await command.execute(in: context)
             await playCompletionSound(for: command, result: result)
             // **効果があったときだけ取り消しの履歴へ**(2026-09-15 の 3 回目の監査。以前は中止で 0 件でも積み、⌘Z が「取り消すものが
             // ありません」になった)。何も起きずに中止したなら、もう一度やり直せるようやり直しの履歴へ戻す。

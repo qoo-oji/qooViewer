@@ -25,12 +25,12 @@ struct FileCommandSoundTests {
 
         init(sound: SystemSoundEffect?) { completionSound = sound }
 
-        func execute() async throws -> FileCommandResult {
+        func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
             if let error { throw error }
             return result
         }
 
-        func undo() async throws -> FileUndoResult { .complete }
+        func undo(in context: FileCommandContext) async throws -> FileUndoResult { .complete }
     }
 
     @Test(arguments: SystemSoundEffect.allCases)

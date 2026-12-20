@@ -5,6 +5,12 @@ import Testing
 
 /// 取り消し・やり直しの積み場所(ViewModels/FileCommands/FileCommandStack.swift)の規則。
 /// ファイルに触らない偽のコマンドで確かめる。
+extension FileCommand {
+    /// 最初の実行と、帯を出さない取り消し(FileCommandStack の呼び方と同じ)。
+    func execute() async throws -> FileCommandResult { try await execute(in: nil) }
+    func undo() async throws -> FileUndoResult { try await undo(in: FileCommandContext()) }
+}
+
 @MainActor
 struct FileCommandStackTests {
     /// 実行・取り消しの結果を決めておける偽のコマンド。
@@ -21,13 +27,13 @@ struct FileCommandStackTests {
             displayName = name
         }
 
-        func execute() async throws -> FileCommandResult {
+        func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
             executions += 1
             if let executeError { throw executeError }
             return executeResult
         }
 
-        func undo() async throws -> FileUndoResult {
+        func undo(in context: FileCommandContext) async throws -> FileUndoResult {
             undos += 1
             return undoResult
         }
@@ -486,7 +492,7 @@ struct FileCommandsTests {
             if progress.completedItems == 1 { cancellation.request() }
         }
         let command = BulkRenameFileCommand(
-            renames: [(first, "x.txt"), (second, "y.txt")], progress: sink, cancellation: cancellation, fileOps: fileOps
+            renames: [(first, "x.txt"), (second, "y.txt")], context: FileCommandContext(progress: sink, cancellation: cancellation), fileOps: fileOps
         )
         guard case .partial(1, _, true) = try await command.execute() else {
             Issue.record("中止で止まらなかった")
@@ -546,7 +552,7 @@ struct FileCommandsTests {
         #expect(FileManager.default.fileExists(atPath: file.path))
         // 実行時の操作が後から中止された(帯の中止ボタン)ことにする。やり直しはこのときの旗を使う。
         original.request()
-        #expect(try await command.redo(in: FileCommandContext()) == .success)
+        #expect(try await command.execute(in: FileCommandContext()) == .success)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 

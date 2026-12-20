@@ -492,12 +492,8 @@ final class FileBrowserOperations: ObservableObject {
                 : DeleteFilesImmediatelyCommand(items: urls, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
             let locale = AppLanguage.currentLocale
             let title = canTrash
-                ? (urls.count == 1
-                    ? locale.text("Moving “%@” to the Trash…", urls[0].lastPathComponent)
-                    : locale.text("Moving %lld items to the Trash…", urls.count))
-                : (urls.count == 1
-                    ? locale.text("Deleting “%@”…", urls[0].lastPathComponent)
-                    : locale.text("Deleting %lld items…", urls.count))
+                ? locale.text(urls, one: "Moving “%@” to the Trash…", many: "Moving %lld items to the Trash…")
+                : locale.text(urls, one: "Deleting “%@”…", many: "Deleting %lld items…")
             await self.run(command, title: title, cancellation: nil, affected: urls.map { $0.deletingLastPathComponent() }) { _ in [] }
         }
     }
@@ -667,7 +663,7 @@ final class FileBrowserOperations: ObservableObject {
             let cancellation = Cancellation()
             let sink = progressSink()
             let command = BulkRenameFileCommand(
-                renames: renames, unlockingLocked: confirmed.unlocks, progress: sink, cancellation: cancellation, fileOps: self.fileOps
+                renames: renames, unlockingLocked: confirmed.unlocks, context: FileCommandContext(progress: sink, cancellation: cancellation), fileOps: self.fileOps
             )
             let title = locale.text("Renaming %lld items…", renames.count)
             await self.run(command, title: title, cancellation: cancellation, affected: [folder]) { _ in
@@ -692,7 +688,7 @@ final class FileBrowserOperations: ObservableObject {
         let urls = items ?? selected
         let fileExtension = state?.preferences?.fileBrowserCompressionFormat.fileExtension ?? "zip"
         return enqueue { [weak self] in
-            guard let self, let first = urls.first, let anchor = selected.first else { return }
+            guard let self, !urls.isEmpty, let anchor = selected.first else { return }
             let parent = anchor.deletingLastPathComponent()
             let parentID = FileBrowserState.id(for: parent)
             guard selected.allSatisfy({ FileBrowserState.id(for: $0.deletingLastPathComponent()) == parentID }) else { return }
@@ -706,12 +702,9 @@ final class FileBrowserOperations: ObservableObject {
             // 名前: 1 つなら入れるものの名前(エイリアスなら先の実体の名前)、複数なら選んだ項目のフォルダの名前。
             let command = CompressFilesCommand(
                 items: urls, destination: destination, baseName: ZipCompressor.archiveBaseName(for: urls.count == 1 ? urls : selected),
-                fileExtension: fileExtension, progress: self.progressSink(), cancellation: cancellation, fileOps: self.fileOps
+                fileExtension: fileExtension, context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
-            let locale = AppLanguage.currentLocale
-            let title = urls.count == 1
-                ? locale.text("Compressing “%@”…", first.lastPathComponent)
-                : locale.text("Compressing %lld items…", urls.count)
+            let title = AppLanguage.currentLocale.text(urls, one: "Compressing “%@”…", many: "Compressing %lld items…")
             await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
                 command.receipt.map { [$0.destination] } ?? []
             }
@@ -732,7 +725,7 @@ final class FileBrowserOperations: ObservableObject {
         let anchor = entries.first?.url
         let limits = extractionLimits
         return enqueue { [weak self] in
-            guard let self, let first = archives.first, let anchor else { return }
+            guard let self, !archives.isEmpty, let anchor else { return }
             var destination = anchor.deletingLastPathComponent()
             if choosingDestination {
                 let startingFolder = destination
@@ -744,12 +737,9 @@ final class FileBrowserOperations: ObservableObject {
             let cancellation = Cancellation()
             let command = ExtractArchivesCommand(
                 archives: archives, destination: destination, placement: placement, limits: limits,
-                progress: self.progressSink(), cancellation: cancellation, fileOps: self.fileOps
+                context: FileCommandContext(progress: self.progressSink(), cancellation: cancellation), fileOps: self.fileOps
             )
-            let locale = AppLanguage.currentLocale
-            let title = archives.count == 1
-                ? locale.text("Extracting “%@”…", first.lastPathComponent)
-                : locale.text("Extracting %lld archives…", archives.count)
+            let title = AppLanguage.currentLocale.text(archives, one: "Extracting “%@”…", many: "Extracting %lld archives…")
             await self.run(command, title: title, cancellation: cancellation, affected: [destination]) { _ in
                 command.receipts.map(\.destination)
             }
