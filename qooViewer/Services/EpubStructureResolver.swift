@@ -157,9 +157,7 @@ nonisolated enum EpubStructureResolver {
             throw EpubStructureError.containerNotReadable
         }
         let delegate = ContainerDocumentParserDelegate()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse(), let opfPath = delegate.opfPath, !opfPath.isEmpty else {
+        guard delegate.parse(data), let opfPath = delegate.opfPath, !opfPath.isEmpty else {
             throw EpubStructureError.containerNotReadable
         }
         return opfPath
@@ -169,9 +167,7 @@ nonisolated enum EpubStructureResolver {
 
     private static func parsePackageDocument(data: Data) throws -> PackageDocumentParserDelegate {
         let delegate = PackageDocumentParserDelegate()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        guard parser.parse(), !delegate.spineItemRefs.isEmpty else {
+        guard delegate.parse(data), !delegate.spineItemRefs.isEmpty else {
             throw EpubStructureError.packageDocumentNotReadable
         }
         return delegate
@@ -229,9 +225,7 @@ nonisolated enum EpubStructureResolver {
     /// する(ZipArchiveReaderの文字コード自動判定と同じく、実用上のロバストさを優先する方針)。
     private static func firstImageReference(in data: Data) -> String? {
         let delegate = FirstImageReferenceParserDelegate()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        if parser.parse(), let href = delegate.imageHref {
+        if delegate.parse(data), let href = delegate.imageHref {
             return href
         }
         return firstImageReferenceUsingRegex(in: data)
@@ -478,9 +472,7 @@ nonisolated enum EpubStructureResolver {
         guard let navData = try? markupData(reader: reader, at: navPath) else { return nil }
 
         let delegate = NavTOCParserDelegate()
-        let parser = XMLParser(data: navData)
-        parser.delegate = delegate
-        guard parser.parse(), !delegate.entries.isEmpty else { return [] }
+        guard delegate.parse(navData), !delegate.entries.isEmpty else { return [] }
 
         var hrefToPageIndex: [String: Int] = [:]
         for (index, page) in structure.pages.enumerated() {
@@ -574,28 +566,40 @@ nonisolated enum EpubStructureResolver {
     }
 }
 
+/// XMLParser の要素の始まりを、名前空間の接頭辞を外した名前で受ける。
+private nonisolated class XMLElementReader: NSObject, XMLParserDelegate {
+    func parse(_ data: Data) -> Bool {
+        let parser = XMLParser(data: data)
+        parser.delegate = self
+        return parser.parse()
+    }
+
+    func start(_ name: String, _ attributeDict: [String: String]) {}
+
+    func parser(
+        _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?,
+        attributes attributeDict: [String: String] = [:]
+    ) {
+        start(localName(of: elementName), attributeDict)
+    }
+}
+
 /// META-INF/container.xmlから、package document(OPF)のパスを取り出すためのXMLパーサ委譲先。
 /// nonisolated: 上のEpubStructureResolver(nonisolated enum)から、メインスレッド外で
 /// インスタンス化・アクセスされるため、こちらもXcode既定のMainActor自動分離の対象外にしておく
 /// 必要がある(ZipArchiveReader.swiftのString.Encoding拡張と同じ理由・同じ対処)。
-private nonisolated final class ContainerDocumentParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class ContainerDocumentParserDelegate: XMLElementReader {
     private(set) var opfPath: String?
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        guard opfPath == nil, localName(of: elementName) == "rootfile" else { return }
+    override func start(_ name: String, _ attributeDict: [String: String]) {
+        guard opfPath == nil, name == "rootfile" else { return }
         opfPath = attributeDict["full-path"]
     }
 }
 
 /// package document(OPF)から、manifest・spine・一部のmetadataを取り出すためのXMLパーサ委譲先。
 /// nonisolated: ContainerDocumentParserDelegateと同じ理由。
-private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class PackageDocumentParserDelegate: XMLElementReader {
     struct ManifestItem {
         let href: String
         let mediaType: String
@@ -653,14 +657,8 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
     /// 出る場面は限られるが、判定の根拠を「たまたま先に現れるから」に頼らないようにしておく。
     private var isInsideMetadata = false
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        switch localName(of: elementName) {
+    override func start(_ name: String, _ attributeDict: [String: String]) {
+        switch name {
         case "item":
             if let id = attributeDict["id"], let href = attributeDict["href"] {
                 let properties = Set(
@@ -747,18 +745,12 @@ private nonisolated final class PackageDocumentParserDelegate: NSObject, XMLPars
 /// XHTML/HTMLの中身から、最初の<img>または<image>(SVG)の参照先を1つだけ取り出すための
 /// XMLパーサ委譲先。見つかった時点で以降の要素は無視してよいが、XMLParserを途中で止めるAPIは
 /// 無いため、単純にimageHrefが既に設定済みなら何もしないという形で「最初の1つだけ」を保証する。
-private nonisolated final class FirstImageReferenceParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class FirstImageReferenceParserDelegate: XMLElementReader {
     private(set) var imageHref: String?
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
+    override func start(_ name: String, _ attributeDict: [String: String]) {
         guard imageHref == nil else { return }
-        switch localName(of: elementName) {
+        switch name {
         case "img":
             imageHref = attributeDict["src"]
         case "image":
@@ -773,21 +765,14 @@ private nonisolated final class FirstImageReferenceParserDelegate: NSObject, XML
 /// 順番に取り出すためのXMLパーサ委譲先。ネストしたnav要素は通常のEPUBには現れない前提で、
 /// 単純なフラグの真偽で「今toc navの中にいるか」を管理する(FirstImageReferenceParserDelegateと
 /// 同じく実用上のロバストさを優先する方針)。
-private nonisolated final class NavTOCParserDelegate: NSObject, XMLParserDelegate {
+private nonisolated final class NavTOCParserDelegate: XMLElementReader {
     private(set) var entries: [(href: String, title: String)] = []
     private var isInsideTOCNav = false
     private var currentHref: String?
     private var currentTitle = ""
     private var isCapturingLinkText = false
 
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        let name = localName(of: elementName)
+    override func start(_ name: String, _ attributeDict: [String: String]) {
         if name == "nav" {
             if attributeDict["epub:type"] == "toc" || attributeDict["type"] == "toc" {
                 isInsideTOCNav = true

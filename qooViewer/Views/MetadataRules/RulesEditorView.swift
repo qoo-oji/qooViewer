@@ -201,6 +201,11 @@ final class RulesEditing {
         errors = settings.update(body)
     }
 
+    /// 規則の入切。
+    func isEnabled(_ rule: RuleCatalog.Entry) -> Binding<Bool> {
+        Binding(get: { rule.isEnabled }, set: { on in self.change { $0.setEnabled(on, rule: rule.id) } })
+    }
+
     func reset(_ half: RuleChanges.Half) {
         errors = settings.resetRules(half)
     }
@@ -372,7 +377,7 @@ private struct GoalPane: View {
             case .parameter(let ruleID, let name):
                 catalog.entries.first { $0.id == ruleID }?.parameters.first { $0.name == name }?.isModified ?? false
             case .list(let id):
-                catalog.lists.first { $0.id == id }.map { !$0.added.isEmpty || !$0.removed.isEmpty } ?? false
+                catalog.lists.first { $0.id == id }?.isModified ?? false
             }
         }
     }
@@ -395,12 +400,7 @@ private struct GoalPane: View {
         switch control {
         case .policy(let id):
             if let policy = catalog.policies.first(where: { $0.id == id }) {
-                if id == "compilations", let rule = catalog.entries.first(where: { $0.id == "compilation" }),
-                   let single = rule.parameters.first(where: { $0.name == CompilationPlacementRow.single }) {
-                    CompilationPlacementRow(editing: editing, policy: policy, rule: rule, single: single)
-                } else {
-                    PolicyRow(editing: editing, policy: policy)
-                }
+                PolicyRow(editing: editing, catalog: catalog, policy: policy)
             }
         case .ruleToggle(let id):
             if let rule = catalog.entries.first(where: { $0.id == id }) { GoalRuleToggle(editing: editing, rule: rule) }
@@ -424,12 +424,8 @@ private struct GoalRuleToggle: View {
         let label = RuleLabels.rule(rule.id)
         HStack(alignment: .top) {
             ModifiedDot(isModified: rule.isModified)
-            Toggle(isOn: Binding(get: { rule.isEnabled },
-                                 set: { on in editing.change { $0.setEnabled(on, rule: rule.id) } })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: RuleLabels.title(ofRule: rule.id))
-                    if !label.help.isEmpty { Text(key: label.help).font(.caption).foregroundStyle(.secondary) }
-                }
+            Toggle(isOn: editing.isEnabled(rule)) {
+                TitleWithHelp(title: Text(verbatim: RuleLabels.title(ofRule: rule.id)), help: label.help)
             }
             .disabled(!rule.canDisable)
             .help(rule.canDisable ? "" : "Whether it acts is settled by a policy".ui)
@@ -446,7 +442,7 @@ private struct GoalList: View {
         let label = RuleLabels.list(list.id)
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                ModifiedDot(isModified: !list.added.isEmpty || !list.removed.isEmpty)
+                ModifiedDot(isModified: list.isModified)
                 Text(key: label.title).font(.headline)
                 Spacer()
                 Text(verbatim: "\(list.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
@@ -504,6 +500,23 @@ struct StatusBar: View {
     }
 }
 
+private extension RuleCatalog.ListEntry {
+    var isModified: Bool { !added.isEmpty || !removed.isEmpty }
+}
+
+/// 設定の名前と、その下の小さな説明。
+private struct TitleWithHelp: View {
+    var title: Text
+    var help: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            title
+            if !help.isEmpty { Text(key: help).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+}
+
 /// 変えた所に付ける印。
 struct ModifiedDot: View {
     var isModified: Bool
@@ -544,12 +557,7 @@ private struct PoliciesPane: View {
                 Section {
                     let rule = catalog.entries.first { $0.id == "compilation" }
                     ForEach(catalog.policies.filter { group.ids.contains($0.id) }) { policy in
-                        // 総集編の置き場所は、敷居(1 冊でもシリーズにするか)と 1 つにまとめて出す。
-                        if policy.id == "compilations", let rule, let single = rule.parameters.first(where: { $0.name == CompilationPlacementRow.single }) {
-                            CompilationPlacementRow(editing: editing, policy: policy, rule: rule, single: single)
-                        } else {
-                            PolicyRow(editing: editing, policy: policy)
-                        }
+                        PolicyRow(editing: editing, catalog: catalog, policy: policy)
                     }
                     if group.ids.contains("compilations"), let rule {
                         // 総集編の設定は、方針(置き場所・巻数)と規則(足す数)に分かれている。画面では 1 か所に見せる。
@@ -564,7 +572,7 @@ private struct PoliciesPane: View {
             }
             let others = catalog.policies.filter { !known.contains($0.id) }
             if !others.isEmpty {
-                Section("Other") { ForEach(others) { PolicyRow(editing: editing, policy: $0) } }
+                Section("Other") { ForEach(others) { PolicyRow(editing: editing, catalog: catalog, policy: $0) } }
             }
         }
         .formStyle(.grouped)
@@ -615,36 +623,26 @@ private struct CompilationPlacementRow: View {
         }
     }
 
-    private var current: Choice {
-        switch policy.current {
+    private func choice(_ placement: String, single: JSONValue) -> Choice {
+        switch placement {
         case "inMainSeries": .inMainSeries
         case "notInSeries": .notInSeries
-        default: single.current.boolValue ?? true ? .ownSeriesFromOne : .ownSeriesFromTwo
-        }
-    }
-
-    private var isDefault: Choice {
-        switch policy.defaultChoice {
-        case "inMainSeries": .inMainSeries
-        case "notInSeries": .notInSeries
-        default: single.defaultValue.boolValue ?? true ? .ownSeriesFromOne : .ownSeriesFromTwo
+        default: single.boolValue ?? true ? .ownSeriesFromOne : .ownSeriesFromTwo
         }
     }
 
     var body: some View {
         let label = RuleLabels.policies["compilations"] ?? RuleLabels.Item(title: "compilations")
+        let defaultChoice = choice(policy.defaultChoice, single: single.defaultValue)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 ModifiedDot(isModified: policy.isModified || single.isModified)
-                Picker(selection: Binding(get: { current }, set: { choose($0) })) {
+                Picker(selection: Binding(get: { choice(policy.current, single: single.current) }, set: { choose($0) })) {
                     ForEach(Choice.allCases) { choice in
-                        Text(verbatim: choice == isDefault ? "%@ (default)".ui(choice.title.ui) : choice.title.ui).tag(choice)
+                        Text(verbatim: choice == defaultChoice ? "%@ (default)".ui(choice.title.ui) : choice.title.ui).tag(choice)
                     }
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(key: label.title)
-                        if !label.help.isEmpty { Text(key: label.help).font(.caption).foregroundStyle(.secondary) }
-                    }
+                    TitleWithHelp(title: Text(key: label.title), help: label.help)
                 }
             }
             Text("A book put in the main series falls back to “X Compilation” when no main series was found — with one compilation enough to make it.")
@@ -665,9 +663,20 @@ private struct CompilationPlacementRow: View {
 
 private struct PolicyRow: View {
     var editing: RulesEditing
+    var catalog: RuleCatalog
     var policy: RuleCatalog.Policy
 
     var body: some View {
+        // 総集編の置き場所は、敷居(1 冊でもシリーズにするか)と 1 つにまとめて出す。
+        if policy.id == "compilations", let rule = catalog.entries.first(where: { $0.id == "compilation" }),
+           let single = rule.parameters.first(where: { $0.name == CompilationPlacementRow.single }) {
+            CompilationPlacementRow(editing: editing, policy: policy, rule: rule, single: single)
+        } else {
+            picker
+        }
+    }
+
+    @ViewBuilder private var picker: some View {
         let label = RuleLabels.policies[policy.id] ?? RuleLabels.Item(title: policy.id)
         HStack {
             ModifiedDot(isModified: policy.isModified)
@@ -681,10 +690,7 @@ private struct PolicyRow: View {
                     }()).tag(choice)
                 }
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(key: label.title)
-                    if !label.help.isEmpty { Text(key: label.help).font(.caption).foregroundStyle(.secondary) }
-                }
+                TitleWithHelp(title: Text(key: label.title), help: label.help)
             }
         }
     }
@@ -702,25 +708,10 @@ private struct ParameterRow: View {
     var body: some View {
         let title = LocalizedStringKey(RuleLabels.parameter(parameter.name))
         switch parameter.kind {
-        case .bool:
+        case .bool, .int, .choice:
             HStack {
                 ModifiedDot(isModified: parameter.isModified)
-                Toggle(title, isOn: Binding(get: { parameter.current.boolValue ?? false },
-                                            set: { value in set(.bool(value)) }))
-            }
-        case .int(let range):
-            HStack {
-                ModifiedDot(isModified: parameter.isModified)
-                IntField(title: title, value: parameter.current.intValue ?? range.lowerBound, range: range) { set(.number(Double($0))) }
-            }
-        case .choice(let choices):
-            HStack {
-                ModifiedDot(isModified: parameter.isModified)
-                Picker(title, selection: Binding(get: { parameter.current.stringValue ?? "" }, set: { set(.string($0)) })) {
-                    ForEach(choices, id: \.self) { Text(key: parameter.name == "treat" ? RuleLabels.treatment($0).title : $0).tag($0) }
-                }
-                // 同梱の規則の扱いは変えない(変えると、規則の名前と中身が食い違う)。足した規則だけ選べる。
-                .disabled(parameter.name == "treat" && !entry.isUserAdded)
+                field(title)
             }
         case .list, .patterns:
             VStack(alignment: .leading, spacing: 6) {
@@ -738,6 +729,23 @@ private struct ParameterRow: View {
                                       placeholder: parameter.kind == .patterns ? "Regular expression (ICU)".ui : "Word".ui) { set(.array($0.map(JSONValue.string))) }
                 }
             }
+        }
+    }
+
+    /// 1 行に収まる値の欄。
+    @ViewBuilder private func field(_ title: LocalizedStringKey) -> some View {
+        switch parameter.kind {
+        case .bool:
+            Toggle(title, isOn: Binding(get: { parameter.current.boolValue ?? false }, set: { set(.bool($0)) }))
+        case .int(let range):
+            IntField(title: title, value: parameter.current.intValue ?? range.lowerBound, range: range) { set(.number(Double($0))) }
+        case .choice(let choices):
+            Picker(title, selection: Binding(get: { parameter.current.stringValue ?? "" }, set: { set(.string($0)) })) {
+                ForEach(choices, id: \.self) { Text(key: parameter.name == "treat" ? RuleLabels.treatment($0).title : $0).tag($0) }
+            }
+            // 同梱の規則の扱いは変えない(変えると、規則の名前と中身が食い違う)。足した規則だけ選べる。
+            .disabled(parameter.name == "treat" && !entry.isUserAdded)
+        case .list, .patterns: EmptyView()
         }
     }
 
@@ -803,44 +811,55 @@ private struct MarkersPane: View {
 
     var body: some View {
         let rules = catalog.entries.filter { $0.stage == "markers" }
-        HSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                OrderExplanation(text: "Words in a title are looked for **from the top rule down**. A word an upper rule has taken is invisible to the rules below. An exception is written as a rule that leaves the word out of the extraction, placed **above** the rule you want to hold back.")
-                OrderedRuleList(rules: rules, selection: $selection, subtitle: { RuleLabels.treatment($0.parameter("treat")?.current.stringValue ?? "").title },
-                                toggle: { id, on in editing.change { $0.setEnabled(on, rule: id) } },
-                                move: { ids in editing.change { $0.setMarkerOrder(ids) } })
-                Divider()
-                HStack {
-                    Button { showsAdd = true } label: { Label("Add a rule", systemImage: "plus") }
-                        .popover(isPresented: $showsAdd, arrowEdge: .bottom) {
-                            AddMarkerView(existing: Set(rules.map(\.id))) { name, treat in
-                                showsAdd = false
-                                // 足した規則は先頭に入る(例外は上に置くものだから)。いまの順番の変更があっても先頭にする。
-                                editing.change {
-                                    $0.addMarker(id: name, treat: treat)
-                                    $0.setMarkerOrder([name] + rules.map(\.id))
-                                }
-                                if editing.errors.isEmpty { selection = name }
+        RulePaneSplit {
+            OrderExplanation(text: "Words in a title are looked for **from the top rule down**. A word an upper rule has taken is invisible to the rules below. An exception is written as a rule that leaves the word out of the extraction, placed **above** the rule you want to hold back.")
+            OrderedRuleList(rules: rules, selection: $selection, subtitle: { RuleLabels.treatment($0.parameter("treat")?.current.stringValue ?? "").title }, editing: editing,
+                            move: { ids in editing.change { $0.setMarkerOrder(ids) } })
+            Divider()
+            HStack {
+                Button { showsAdd = true } label: { Label("Add a rule", systemImage: "plus") }
+                    .popover(isPresented: $showsAdd, arrowEdge: .bottom) {
+                        AddMarkerView(existing: Set(rules.map(\.id))) { name, treat in
+                            showsAdd = false
+                            // 足した規則は先頭に入る(例外は上に置くものだから)。いまの順番の変更があっても先頭にする。
+                            editing.change {
+                                $0.addMarker(id: name, treat: treat)
+                                $0.setMarkerOrder([name] + rules.map(\.id))
                             }
+                            if editing.errors.isEmpty { selection = name }
                         }
-                    Spacer()
-                    Button("Reset the order") { editing.change { $0.setMarkerOrder(nil) } }
-                        .disabled(!editing.settings.rules.changedPaths.contains("markers.$order"))
-                }
-                .padding(8)
+                    }
+                Spacer()
+                Button("Reset the order") { editing.change { $0.setMarkerOrder(nil) } }
+                    .disabled(!editing.settings.rules.changedPaths.contains("markers.$order"))
             }
-            .frame(minWidth: 300, idealWidth: 340)
-            Group {
-                if let rule = rules.first(where: { $0.id == selection }) {
-                    MarkerDetail(editing: editing, catalog: catalog, rule: rule) { selection = nil }
-                } else {
-                    ContentUnavailableView("Select a rule", systemImage: "list.number",
-                                           description: Text("You can look at the words and the regular expressions, and add or remove them."))
-                }
+            .padding(8)
+        } detail: {
+            if let rule = rules.first(where: { $0.id == selection }) {
+                RuleDetail(editing: editing, catalog: catalog, rule: rule) { selection = nil }
+            } else {
+                ContentUnavailableView("Select a rule", systemImage: "list.number",
+                                       description: Text("You can look at the words and the regular expressions, and add or remove them."))
             }
-            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { if selection == nil { selection = rules.first?.id } }
+    }
+}
+
+/// 左に一覧、右に選んだものの中身。
+private struct RulePaneSplit<List: View, Detail: View>: View {
+    var minWidth: CGFloat = 300
+    var idealWidth: CGFloat = 340
+    @ViewBuilder var list: List
+    @ViewBuilder var detail: Detail
+
+    var body: some View {
+        HSplitView {
+            VStack(alignment: .leading, spacing: 0) { list }
+                .frame(minWidth: minWidth, idealWidth: idealWidth)
+            Group { detail }
+                .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 }
 
@@ -858,7 +877,7 @@ private struct OrderedRuleList: View {
     var rules: [RuleCatalog.Entry]
     @Binding var selection: String?
     var subtitle: (RuleCatalog.Entry) -> String
-    var toggle: (String, Bool) -> Void
+    var editing: RulesEditing
     var move: ([String]) -> Void
 
     var body: some View {
@@ -866,7 +885,7 @@ private struct OrderedRuleList: View {
             ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
                 HStack(spacing: 8) {
                     Text(verbatim: "\(index + 1)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
-                    Toggle("", isOn: Binding(get: { rule.isEnabled }, set: { toggle(rule.id, $0) })).labelsHidden()
+                    Toggle("", isOn: editing.isEnabled(rule)).labelsHidden()
                         .toggleStyle(.checkbox).help("Let this rule act")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: RuleLabels.title(ofRule: rule.id)).foregroundStyle(rule.isEnabled ? .primary : .secondary)
@@ -933,11 +952,44 @@ private struct AddMarkerView: View {
     }
 }
 
-private struct MarkerDetail: View {
+// MARK: - 巻の読み手(順番あり)
+
+private struct ReadersPane: View {
+    var editing: RulesEditing
+    var catalog: RuleCatalog
+    @State private var selection: String?
+
+    var body: some View {
+        let readers = catalog.entries.filter { $0.stage == "volume.readers" }
+        RulePaneSplit {
+            OrderExplanation(text: "The part left after the series name is tried **from the top down**, and the first way of reading that can make sense of it settles the volume. Turning one off is how you stop it reading something it should not.")
+            OrderedRuleList(rules: readers, selection: $selection, subtitle: { _ in "" }, editing: editing,
+                            move: { ids in editing.change { $0.setReaderOrder(ids) } })
+            Divider()
+            HStack {
+                Spacer()
+                Button("Reset the order") { editing.change { $0.resetReaderOrder() } }
+                    .disabled(!editing.settings.rules.changedPaths.contains("volume.readers.$order"))
+            }
+            .padding(8)
+        } detail: {
+            if let reader = readers.first(where: { $0.id == selection }) {
+                RuleDetail(editing: editing, catalog: catalog, rule: reader)
+            } else {
+                ContentUnavailableView("Select a way to read the volume", systemImage: "textformat.123")
+            }
+        }
+        .onAppear { if selection == nil { selection = readers.first?.id } }
+    }
+}
+
+/// 規則 1 つの中身(パラメータ)。
+private struct RuleDetail: View {
     var editing: RulesEditing
     var catalog: RuleCatalog
     var rule: RuleCatalog.Entry
-    var deleted: () -> Void
+    /// 足した規則(標題の中の語の規則だけにある)を消した後に呼ぶ。
+    var deleted: () -> Void = {}
 
     var body: some View {
         let label = RuleLabels.rule(rule.id)
@@ -961,71 +1013,7 @@ private struct MarkerDetail: View {
                 if let treat = rule.parameter("treat") {
                     ParameterRow(editing: editing, entry: rule, parameter: treat)
                     Text(key: RuleLabels.treatment(treat.current.stringValue ?? "").help).font(.caption).foregroundStyle(.secondary)
-                }
-                Divider()
-                ForEach(rule.parameters.filter { $0.name != "treat" }, id: \.name) {
-                    ParameterRow(editing: editing, entry: rule, parameter: $0, catalog: catalog)
-                }
-            }
-            .padding(16)
-        }
-    }
-}
-
-// MARK: - 巻の読み手(順番あり)
-
-private struct ReadersPane: View {
-    var editing: RulesEditing
-    var catalog: RuleCatalog
-    @State private var selection: String?
-
-    var body: some View {
-        let readers = catalog.entries.filter { $0.stage == "volume.readers" }
-        HSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                OrderExplanation(text: "The part left after the series name is tried **from the top down**, and the first way of reading that can make sense of it settles the volume. Turning one off is how you stop it reading something it should not.")
-                OrderedRuleList(rules: readers, selection: $selection, subtitle: { _ in "" },
-                                toggle: { id, on in editing.change { $0.setEnabled(on, rule: id) } },
-                                move: { ids in editing.change { $0.setReaderOrder(ids) } })
-                Divider()
-                HStack {
-                    Spacer()
-                    Button("Reset the order") { editing.change { $0.resetReaderOrder() } }
-                        .disabled(!editing.settings.rules.changedPaths.contains("volume.readers.$order"))
-                }
-                .padding(8)
-            }
-            .frame(minWidth: 300, idealWidth: 340)
-            Group {
-                if let reader = readers.first(where: { $0.id == selection }) {
-                    RuleDetail(editing: editing, catalog: catalog, rule: reader)
-                } else {
-                    ContentUnavailableView("Select a way to read the volume", systemImage: "textformat.123")
-                }
-            }
-            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .onAppear { if selection == nil { selection = readers.first?.id } }
-    }
-}
-
-/// 規則 1 つの中身(パラメータ)。
-private struct RuleDetail: View {
-    var editing: RulesEditing
-    var catalog: RuleCatalog
-    var rule: RuleCatalog.Entry
-
-    var body: some View {
-        let label = RuleLabels.rule(rule.id)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: RuleLabels.title(ofRule: rule.id)).font(.title3.bold())
-                        if !label.help.isEmpty { Text(key: label.help).font(.callout).foregroundStyle(.secondary) }
-                    }
-                    Spacer()
-                    Button("Reset to the default") { editing.change { $0.reset(rule: rule.id) } }.disabled(!rule.isModified)
+                    Divider()
                 }
                 // 同じ設定を 2 か所に出さない。総集編の値は「分類の設定」で決めるので、ここでは行き先だけ示す
                 // (どちらが本物か分からない、という指摘。2026-09-20)。
@@ -1035,7 +1023,9 @@ private struct RuleDetail: View {
                 } else if rule.parameters.isEmpty {
                     Text("This rule has no values to change; you can only let it act or hold it back.").foregroundStyle(.secondary)
                 } else {
-                    ForEach(rule.parameters, id: \.name) { ParameterRow(editing: editing, entry: rule, parameter: $0, catalog: catalog) }
+                    ForEach(rule.parameters.filter { $0.name != "treat" }, id: \.name) {
+                        ParameterRow(editing: editing, entry: rule, parameter: $0, catalog: catalog)
+                    }
                 }
             }
             .padding(16)
@@ -1068,47 +1058,41 @@ fileprivate struct StepsPane: View {
     ]
 
     var body: some View {
-        HSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                OrderExplanation(text: "The way from a title to a series name and a volume, in three steps. Each step takes what the one before it produced; they cannot be reordered.")
-                List(selection: $selection) {
-                    ForEach(Self.stages, id: \.id) { stage in
-                        let rules = catalog.entries.filter { $0.stage == stage.id }
-                        if !rules.isEmpty {
-                            Section {
-                                ForEach(rules) { rule in
-                                    HStack(spacing: 8) {
-                                        if rule.canDisable {
-                                            Toggle("", isOn: Binding(get: { rule.isEnabled },
-                                                                     set: { on in editing.change { $0.setEnabled(on, rule: rule.id) } }))
-                                                .labelsHidden().toggleStyle(.checkbox)
-                                        } else {
-                                            Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).frame(width: 16)
-                                                .help("Whether it acts is settled by a policy")
-                                        }
-                                        Text(verbatim: RuleLabels.title(ofRule: rule.id)).foregroundStyle(rule.isEnabled ? .primary : .secondary)
-                                        Spacer()
-                                        ModifiedDot(isModified: rule.isModified)
+        RulePaneSplit(minWidth: 320, idealWidth: 360) {
+            OrderExplanation(text: "The way from a title to a series name and a volume, in three steps. Each step takes what the one before it produced; they cannot be reordered.")
+            List(selection: $selection) {
+                ForEach(Self.stages, id: \.id) { stage in
+                    let rules = catalog.entries.filter { $0.stage == stage.id }
+                    if !rules.isEmpty {
+                        Section {
+                            ForEach(rules) { rule in
+                                HStack(spacing: 8) {
+                                    if rule.canDisable {
+                                        Toggle("", isOn: editing.isEnabled(rule))
+                                            .labelsHidden().toggleStyle(.checkbox)
+                                    } else {
+                                        Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).frame(width: 16)
+                                            .help("Whether it acts is settled by a policy")
                                     }
-                                    .tag(rule.id)
+                                    Text(verbatim: RuleLabels.title(ofRule: rule.id)).foregroundStyle(rule.isEnabled ? .primary : .secondary)
+                                    Spacer()
+                                    ModifiedDot(isModified: rule.isModified)
                                 }
-                            } header: {
-                                StageHeader(stage: stage)
+                                .tag(rule.id)
                             }
+                        } header: {
+                            StageHeader(stage: stage)
                         }
                     }
                 }
             }
-            .frame(minWidth: 320, idealWidth: 360)
-            Group {
-                let stageIDs = Set(Self.stages.map(\.id))
-                if let rule = catalog.entries.first(where: { $0.id == selection && stageIDs.contains($0.stage) }) {
-                    RuleDetail(editing: editing, catalog: catalog, rule: rule)
-                } else {
-                    ContentUnavailableView("Select a rule", systemImage: "arrow.triangle.branch")
-                }
+        } detail: {
+            let stageIDs = Set(Self.stages.map(\.id))
+            if let rule = catalog.entries.first(where: { $0.id == selection && stageIDs.contains($0.stage) }) {
+                RuleDetail(editing: editing, catalog: catalog, rule: rule)
+            } else {
+                ContentUnavailableView("Select a rule", systemImage: "arrow.triangle.branch")
             }
-            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -1149,39 +1133,34 @@ private struct ListsPane: View {
         let known = RuleLabels.listOrder.compactMap { id in catalog.lists.first { $0.id == id } }
         let extra = catalog.lists.filter { !RuleLabels.listOrder.contains($0.id) }
         let lists = known + extra
-        HSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                OrderExplanation(text: "The rules do not hold their words themselves; they point at a list here. One list can serve several rules, and what you add to it acts everywhere it is used.")
-                List(selection: $selection) {
-                    // 何のための語かでまとめる。平らに 21 個並べると、目当ての一覧を探すのに全部を読むことになる。
-                    ForEach(RuleLabels.listGroups, id: \.title) { group in
-                        let rows = group.ids.compactMap { id in lists.first { $0.id == id } }
-                        if !rows.isEmpty {
-                            Section(LocalizedStringKey(group.title)) { ForEach(rows) { ListRow(list: $0) } }
-                        }
-                    }
-                    if !extra.isEmpty {
-                        Section("Lists you added") { ForEach(extra) { ListRow(list: $0) } }
+        RulePaneSplit(minWidth: 280, idealWidth: 320) {
+            OrderExplanation(text: "The rules do not hold their words themselves; they point at a list here. One list can serve several rules, and what you add to it acts everywhere it is used.")
+            List(selection: $selection) {
+                // 何のための語かでまとめる。平らに 21 個並べると、目当ての一覧を探すのに全部を読むことになる。
+                ForEach(RuleLabels.listGroups, id: \.title) { group in
+                    let rows = group.ids.compactMap { id in lists.first { $0.id == id } }
+                    if !rows.isEmpty {
+                        Section(LocalizedStringKey(group.title)) { ForEach(rows) { ListRow(list: $0) } }
                     }
                 }
-            }
-            .frame(minWidth: 280, idealWidth: 320)
-            Group {
-                if let list = lists.first(where: { $0.id == selection }) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(key: RuleLabels.list(list.id).title).font(.title3.bold())
-                            let help = RuleLabels.list(list.id).help
-                            if !help.isEmpty { Text(key: help).font(.callout).foregroundStyle(.secondary) }
-                            RuleListEditor(editing: editing, list: list)
-                        }
-                        .padding(16)
-                    }
-                } else {
-                    ContentUnavailableView("Select a list", systemImage: "text.word.spacing")
+                if !extra.isEmpty {
+                    Section("Lists you added") { ForEach(extra) { ListRow(list: $0) } }
                 }
             }
-            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+        } detail: {
+            if let list = lists.first(where: { $0.id == selection }) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(key: RuleLabels.list(list.id).title).font(.title3.bold())
+                        let help = RuleLabels.list(list.id).help
+                        if !help.isEmpty { Text(key: help).font(.callout).foregroundStyle(.secondary) }
+                        RuleListEditor(editing: editing, list: list)
+                    }
+                    .padding(16)
+                }
+            } else {
+                ContentUnavailableView("Select a list", systemImage: "text.word.spacing")
+            }
         }
         .onAppear { if selection == nil { selection = lists.first?.id } }
     }
@@ -1220,7 +1199,7 @@ private struct RuleListEditor: View {
                 Button("Add", action: add).disabled(newItem.isEmpty || (isPairs && newValue.isEmpty))
                 Spacer()
                 Button("Reset this list") { editing.change { $0.resetList(list.id) } }
-                    .disabled(list.added.isEmpty && list.removed.isEmpty)
+                    .disabled(!list.isModified)
             }
             if !list.removed.isEmpty {
                 Text("Bundled words you removed. Click one to put it back").font(.caption).foregroundStyle(.secondary)
@@ -1343,7 +1322,7 @@ private struct ListRow: View {
             }
             Spacer()
             Text(verbatim: "\(list.items.count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-            ModifiedDot(isModified: !list.added.isEmpty || !list.removed.isEmpty)
+            ModifiedDot(isModified: list.isModified)
         }
         .tag(list.id)
     }

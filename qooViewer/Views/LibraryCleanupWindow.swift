@@ -81,26 +81,7 @@ private struct LibraryCleanupContentView: View {
 
             ListWindowSelectedCount(count: viewModel.selectedBookIDs.count)
         } tools: {
-            // 絞り込み。ツールバーの上ではLabel項目のPickerは既定だとアイコンだけに畳まれて
-            // 選択中の文字が消えるため、.labelStyle(.titleAndIcon)を明示する
-            // (BookmarkListViewの「Filter Books」と同じ書き方・同じ理由)。
-            Picker(selection: $viewModel.filter) {
-                ForEach(LibraryCleanupViewModel.Filter.allCases) { filter in
-                    Label {
-                        Text(filter.titleKey)
-                    } icon: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                    }
-                    .tag(filter)
-                }
-            } label: {
-                Text("Filter Books")
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .labelStyle(.titleAndIcon)
-            .fixedSize()
-            .help("Filter Books")
+            ListFilterPicker(titleKey: "Filter Books", selection: $viewModel.filter)
 
             SelectAllToggle(isOn: $viewModel.isEveryShownRowSelected)
                 .disabled(viewModel.rows.isEmpty)

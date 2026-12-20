@@ -62,13 +62,6 @@ final class LibraryCleanupViewModel: ObservableObject {
         case missingOnly
 
         var id: String { rawValue }
-
-        var titleKey: LocalizedStringKey {
-            switch self {
-            case .all: return "All Books"
-            case .missingOnly: return "Missing Files Only"
-            }
-        }
     }
 
     @Published private(set) var rows: [Row] = []
@@ -340,4 +333,8 @@ final class LibraryCleanupViewModel: ObservableObject {
         }
         reload()
     }
+}
+
+extension LibraryCleanupViewModel.Filter: SettingsOption {
+    var titleKey: LocalizedStringKey { self == .all ? "All Books" : "Missing Files Only" }
 }

@@ -33,119 +33,71 @@ nonisolated enum EpubExporter {
 
     /// カバー画像の解決結果(ユーザー要望: EPUB出力時のカバー画像を選択・変更できるように
     /// したい)。
-    private struct ResolvedCover {
-        /// カバーが、書き出し済みのprepared配列内の既存ページと同じ画像を指す場合、その
+    private enum ResolvedCover {
+        /// カバーが、書き出し済みのprepared配列内の既存ページと同じ画像を指す場合の
         /// インデックス。この場合は新たにファイルを追加せず、既存の画像manifest項目に
         /// properties="cover-image"を付け足すだけで済む。
-        let existingPageIndex: Int?
+        case page(Int)
         /// 既存ページの画像を使い回せない(専用ファイル、または除外設定によりspineに
         /// 含まれない既存ページをカバーに選んだ)場合に、別途zipへ追加する画像ファイルの情報。
-        let standaloneFile: (fileName: String, data: Data, mediaType: String)?
+        case file(name: String, data: Data, mediaType: String)
     }
 
-    /// input.coverOverrideに従って、実際にカバーとして使う画像を決定する。nilの場合は
-    /// 呼び出し元がカバー指定を諦める(book.pagesが空でpreparedも空、という通常起こりえない
-    /// ケースのみ)。
-    private static func resolveCover(
-        input: BookExportInput, prepared: [PreparedPage], originalIndexByKey: [String: Int], pageLoader: PageLoader
-    ) async -> ResolvedCover? {
+    /// input.coverOverrideに従って、実際にカバーとして使う画像を決定する。選ばれていない・用意できないときは、
+    /// 実質的な先頭ページ。
+    private static func resolveCover(input: BookExportInput, prepared: [PreparedPage], source: BookExportSource) async -> ResolvedCover {
         switch input.coverOverride {
         case .existingPage(let pageKey):
-            if let index = prepared.firstIndex(where: { $0.originalPageKey == pageKey }) {
-                return ResolvedCover(existingPageIndex: index, standaloneFile: nil)
-            }
+            if let index = prepared.firstIndex(where: { $0.originalPageKey == pageKey }) { return .page(index) }
             // 除外設定により選んだページが実際のspineに含まれていない場合でも、カバーとしては
             // 使えるようにする(ユーザー要望を汲んだ挙動)。専用ファイルとして別途埋め込む。
-            if let originalIndex = originalIndexByKey[pageKey], input.book.pages.indices.contains(originalIndex),
-               let exportable = try? await pageLoader.exportableImage(at: originalIndex),
-               let cover = standaloneCoverFile(data: exportable.data, sourceExtension: exportable.fileExtension) {
-                return ResolvedCover(existingPageIndex: nil, standaloneFile: cover)
-            }
-            return defaultCover(prepared: prepared)
+            if let image = await source.coverImage(forPageKey: pageKey),
+               let cover = standaloneCoverFile(data: image.data, sourceExtension: image.fileExtension) { return cover }
         case .externalFile(let data, let ext):
             // 変換に失敗した(壊れている・デコードできない)場合は、カバー指定だけを諦めて
             // 既定のカバー(先頭ページ)へ落とす。本の書き出し自体は続けられる。
-            if let cover = standaloneCoverFile(data: data, sourceExtension: ext) {
-                return ResolvedCover(existingPageIndex: nil, standaloneFile: cover)
-            }
-            return defaultCover(prepared: prepared)
-        case nil:
-            return defaultCover(prepared: prepared)
+            if let cover = standaloneCoverFile(data: data, sourceExtension: ext) { return cover }
+        case nil: break
         }
+        return .page(0)
     }
 
     /// 本に含まれない専用ファイルとして埋め込むカバー画像。EPUBへそのまま入れられない形式は
     /// ページ画像と同じくPNGへ変換する(passthroughImageExtensions参照)。
     private static func standaloneCoverFile(
         data: Data, sourceExtension ext: String
-    ) -> (fileName: String, data: Data, mediaType: String)? {
+    ) -> ResolvedCover? {
         let exportExtension = epubImageFileExtension(forSource: ext)
         guard let exportData = epubImageData(data, sourceExtension: ext) else { return nil }
-        return ("cover.\(exportExtension)", exportData, ImageFileFormat.mediaType(forExtension: exportExtension))
+        return .file(
+            name: "cover.\(exportExtension)", data: exportData, mediaType: ImageFileFormat.mediaType(forExtension: exportExtension)
+        )
     }
 
-    /// 既定のカバー(書き出し後の実質的な先頭ページ)。
-    private static func defaultCover(prepared: [PreparedPage]) -> ResolvedCover? {
-        guard prepared.indices.contains(0) else { return nil }
-        return ResolvedCover(existingPageIndex: 0, standaloneFile: nil)
-    }
+    // MARK: - 書き出し
 
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
     @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
-        let source = try BookExportSource(
-            book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
-            includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
-        )
-        let orderedPages = source.orderedPages
-        let originalIndexByKey = source.originalIndexByKey
-        let pageLoader = source.pageLoader
+        let source = try BookExportSource(input, options: options)
 
-        // 出力ファイル名の決定(7.2節)。連番の桁数は出力するページ数の桁数に応じて可変にする
-        // (例: 100ページなら3桁で"000"〜)。
-        //
-        // 元がPDFの本(ユーザー要望により対象に追加)は、ページに「元のファイル名」という単位が
-        // 無いため、連番リネームの設定に関わらず常にページ順の6桁連番にする(ユーザー指定)。
-        let isPDFSource = orderedPages.first.map { if case .pdf = $0.source { true } else { false } } ?? false
-        let digitWidth = max(String(orderedPages.count).count, 1)
-        var usedFileNames: Set<String> = []
+        // 出力ファイル名の決定(7.2節)。
+        var names = ExportImageNames(pages: source.orderedPages, imageCount: source.orderedPages.count, options: options)
         var prepared: [PreparedPage] = []
-        for (sequenceIndex, page) in orderedPages.enumerated() {
-            // 拡張子は、PDFの場合だけ実際に埋め込まれている画像の形式(JPEG→jpg /
-            // 可逆形式→png)から決まるため、PageLoaderに問い合わせる。対応していない形式や
-            // 読み出せないページが含まれていればここでエラーになり、書き出し先を作る前に
-            // 中断できる(下の書き込みループで初めて気付くと、途中まで書いたEPUBが残る)。
-            guard let originalIndex = originalIndexByKey[page.sortKey] else {
-                throw BookExportError.pageImageUnavailable(
-                    pageName: page.location(inBookAt: input.book.sourceURL).fullPath
-                )
-            }
+        for page in source.orderedPages {
             // EPUBへそのまま入れられない形式は、ここでPNGに決めておく(実際の変換は下の
             // 書き込みループ。passthroughImageExtensions参照)。
-            let ext = epubImageFileExtension(
-                forSource: try await pageLoader.exportableImageFileExtension(at: originalIndex)
+            let imageFileName = names.next(
+                base: PageFileName.originalBaseName(for: page),
+                extension: epubImageFileExtension(forSource: try await source.imageFileExtension(of: page))
             )
-            let imageFileName: String
-            if isPDFSource {
-                imageFileName = String(format: "%06d.%@", sequenceIndex + 1, ext)
-                usedFileNames.insert(imageFileName)
-            } else if options.renumberImagesSequentially {
-                imageFileName = String(format: "%0\(digitWidth)d.%@", sequenceIndex, ext)
-                usedFileNames.insert(imageFileName)
-            } else {
-                imageFileName = PageFileName.unique(
-                    base: PageFileName.originalBaseName(for: page), extension: ext, numbering: .hyphen, used: &usedFileNames
-                )
-            }
-            let xhtmlFileName = (imageFileName as NSString).deletingPathExtension + ".xhtml"
-            let state = input.pageOverrides[page.sortKey]
             prepared.append(
                 PreparedPage(
                     originalPageKey: page.sortKey,
                     imageFileName: imageFileName,
-                    xhtmlFileName: xhtmlFileName,
-                    spreadPosition: state?.asEpubEquivalentSpreadPosition
+                    xhtmlFileName: xhtmlFileName(forImage: imageFileName),
+                    spreadPosition: input.pageOverrides[page.sortKey]?.asEpubEquivalentSpreadPosition
                 )
             )
         }
@@ -164,16 +116,9 @@ nonisolated enum EpubExporter {
         // book.titleは元のファイル/フォルダ名なので、ファイル名と同じ理由でNFCへ揃える
         // (nfcNormalizedForExportのコメント参照)。
         let bookTitle = ExportText.title(override: input.titleOverride, book: input.book)
-        let authors = ExportText.authors(input.author, additional: input.additionalAuthors)
-        // dc:languageはEPUB3の必須要素のため、値が渡ってこなかった場合も省略はせず"en"にする
-        // (BookExportInput.languageのコメント参照)。
-        let language = ExportText.trimmed(input.language) ?? "en"
-        let identifier = "urn:uuid:\(UUID().uuidString)"
 
         // カバー画像の決定(ユーザー要望: EPUB出力時のカバー画像を選択・変更できるようにしたい)。
-        let resolvedCover = await resolveCover(
-            input: input, prepared: prepared, originalIndexByKey: originalIndexByKey, pageLoader: pageLoader
-        )
+        let cover = await resolveCover(input: input, prepared: prepared, source: source)
 
         // Apple Books互換性(ユーザー要望): カバー画像をproperties="cover-image"だけで
         // マークしていたが、それに加えてEPUB2互換の<guide><reference type="cover">を
@@ -181,33 +126,19 @@ nonisolated enum EpubExporter {
         // 多いことが知られている。既存ページをカバーに使う場合はそのページ自身のxhtmlを
         // 指せば済むが、本に含まれない専用ファイルをカバーにした場合(standaloneFile)は
         // 参照先のXHTMLページが無いため、ここで専用の"cover.xhtml"を追加で書き出す。
-        var coverGuideHref: String?
-        var standaloneCoverXHTMLFileName: String?
-        if let resolvedCover {
-            if let existingIndex = resolvedCover.existingPageIndex, prepared.indices.contains(existingIndex) {
-                coverGuideHref = href(textDirectory, prepared[existingIndex].xhtmlFileName)
-            } else if let standalone = resolvedCover.standaloneFile {
-                let xhtmlFileName = (standalone.fileName as NSString).deletingPathExtension + ".xhtml"
-                standaloneCoverXHTMLFileName = xhtmlFileName
-                coverGuideHref = href(textDirectory, xhtmlFileName)
-            }
+        let coverXHTMLFileName = switch cover {
+        case .page(let index): prepared[index].xhtmlFileName
+        case .file(let name, _, _): xhtmlFileName(forImage: name)
         }
 
-        let containerXML = makeContainerDocument()
-        let series = ExportText.cleaned(input.series)
-        let seriesIndex = ExportText.cleaned(input.seriesIndex)
-
-        let firstPageHref = prepared.first.map { href(textDirectory, $0.xhtmlFileName) }
-        let navXML = makeNavDocument(title: bookTitle, tocEntries: tocEntries, fallbackHref: firstPageHref)
-
-        do {
-            // zip の作成と書き込みは FileSystem の上で(書庫の共通部品の ZipWriter。1 エントリずつ。2026-10-11 の規約監査)。
-            let archive = try await FileSystem.run { try ZipWriter.create(at: destination, access: $0) }
-
+        try await ZipWriter.export(.epub, to: destination) { archive in
             // mimetypeファイルはEPUB仕様上、zip内の最初のエントリかつ無圧縮(格納)である必要がある。
-            try await addEntry(to: archive, path: "mimetype", data: Data("application/epub+zip".utf8), compressed: false)
-            try await addEntry(to: archive, path: "META-INF/container.xml", data: Data(containerXML.utf8), compressed: true)
-            try await addEntry(to: archive, path: "OEBPS/nav.xhtml", data: Data(navXML.utf8), compressed: true)
+            try await archive.add("mimetype", Data("application/epub+zip".utf8), compressed: false)
+            try await archive.add("META-INF/container.xml", Data(makeContainerDocument().utf8))
+            let navXML = makeNavDocument(
+                title: bookTitle, tocEntries: tocEntries, fallbackHref: href(textDirectory, prepared[0].xhtmlFileName)
+            )
+            try await archive.add("OEBPS/nav.xhtml", Data(navXML.utf8))
 
             // 画像の生データ(デコードなし、画質を落とさない)は、以前は全ページぶんを先に
             // imageDataByFileName辞書へ集めてからまとめて書き込んでいたが、ページ数が多い本では
@@ -222,93 +153,53 @@ nonisolated enum EpubExporter {
             // 読み直すのは、ページ数の多い本では無駄が大きい)。zip内のエントリ順は
             // mimetypeが先頭であることだけが仕様上の要件で、package.opfの位置は自由。
             var pageResolutions: [PixelSize] = []
-            for (page, item) in zip(orderedPages, prepared) {
+            for (page, item) in zip(source.orderedPages, prepared) {
                 // 書き出しの「キャンセル」はページごとに見る(2026-10-04 の監査 TW-4。書きかけは呼び出し側が一時ファイルごと捨てる)。
                 try Task.checkCancellation()
                 // 画像が読めないページがあれば、そこで書き出しを中断する。飛ばして進むと
                 // 実体の無いファイルを参照するmanifestを持った不正なEPUBが出来上がる
                 // (BookExportError.pageImageUnavailableのコメント参照)。
-                guard let originalIndex = originalIndexByKey[page.sortKey],
-                      let exportable = try await pageLoader.exportableImage(at: originalIndex)
-                else {
-                    throw BookExportError.pageImageUnavailable(
-                        pageName: page.location(inBookAt: input.book.sourceURL).fullPath
-                    )
-                }
+                let exportable = try await source.image(of: page)
                 guard let imageData = epubImageData(exportable.data, sourceExtension: exportable.fileExtension)
-                else {
-                    throw BookExportError.pageImageUnavailable(
-                        pageName: page.location(inBookAt: input.book.sourceURL).fullPath
-                    )
-                }
+                else { throw source.unavailable(page) }
                 let pixelSize = ImageDecoder.pixelSize(of: imageData)
                 if let pixelSize {
                     pageResolutions.append(PixelSize(width: pixelSize.width, height: pixelSize.height))
                 }
                 let pageXHTML = makePageDocument(title: bookTitle, imageFileName: item.imageFileName, pixelSize: pixelSize)
-                try await addEntry(
-                    to: archive, path: "OEBPS/\(textDirectory)/\(item.xhtmlFileName)",
-                    data: Data(pageXHTML.utf8), compressed: true
-                )
-                try await addEntry(
-                    to: archive, path: "OEBPS/\(imagesDirectory)/\(item.imageFileName)",
-                    data: imageData, compressed: true
-                )
+                try await archive.add("OEBPS/\(textDirectory)/\(item.xhtmlFileName)", Data(pageXHTML.utf8))
+                try await archive.add("OEBPS/\(imagesDirectory)/\(item.imageFileName)", imageData)
             }
 
             // カバー専用ファイル(本に含まれない専用ファイル、または除外設定によりspineに
             // 含まれない既存ページをカバーに選んだ場合)は、通常のページとは別にここで書き出す。
             // spineには追加しない(通常の読書対象ではなく、カバーとしてのみ扱う)。
-            if let standalone = resolvedCover?.standaloneFile {
-                try await addEntry(
-                    to: archive, path: "OEBPS/\(imagesDirectory)/\(standalone.fileName)",
-                    data: standalone.data, compressed: true
+            if case .file(let name, let data, _) = cover {
+                try await archive.add("OEBPS/\(imagesDirectory)/\(name)", data)
+                // <guide>のカバー参照先として使う専用XHTML(上のcoverXHTMLFileName参照)。
+                // 固定レイアウトのページはviewportで実寸を宣言する必要があるため、
+                // 通常のページと同じくカバー画像のピクセルサイズを渡す。
+                let coverXHTML = makePageDocument(
+                    title: bookTitle, imageFileName: name, pixelSize: ImageDecoder.pixelSize(of: data)
                 )
-                // <guide>のカバー参照先として使う専用XHTML(上のcoverGuideHref算出箇所参照)。
-                if let standaloneCoverXHTMLFileName {
-                    // 固定レイアウトのページはviewportで実寸を宣言する必要があるため、
-                    // 通常のページと同じくカバー画像のピクセルサイズを渡す。
-                    let coverXHTML = makePageDocument(
-                        title: bookTitle, imageFileName: standalone.fileName,
-                        pixelSize: ImageDecoder.pixelSize(of: standalone.data)
-                    )
-                    try await addEntry(
-                        to: archive, path: "OEBPS/\(textDirectory)/\(standaloneCoverXHTMLFileName)",
-                        data: Data(coverXHTML.utf8), compressed: true
-                    )
-                }
+                try await archive.add("OEBPS/\(textDirectory)/\(coverXHTMLFileName)", Data(coverXHTML.utf8))
             }
 
             // package.opfは、上のページ書き出しループで集めたピクセルサイズが要るため最後に書く
             // (ループ冒頭のコメント参照)。
             let opfXML = makePackageDocument(
-                title: bookTitle, author: authors.first, additionalAuthors: Array(authors.dropFirst()),
-                subject: ExportText.cleaned(input.genre),
-                language: language,
-                series: series, seriesIndex: seriesIndex,
-                identifier: identifier, pages: prepared,
-                readingDirection: input.readingDirection, forcedDisplayMode: input.forcedDisplayMode,
-                cover: resolvedCover, coverGuideHref: coverGuideHref,
+                input, title: bookTitle, pages: prepared, cover: cover, coverHref: href(textDirectory, coverXHTMLFileName),
                 originalResolution: representativeResolution(of: pageResolutions)
             )
-            try await addEntry(to: archive, path: "OEBPS/package.opf", data: Data(opfXML.utf8), compressed: true)
-            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
-            await FileSystem.run { archive.close(access: $0) }
-        } catch let error as BookExportError {
-            throw error
-        } catch {
-            throw BookExportError.writeFailed(.epub, underlying: error)
+            try await archive.add("OEBPS/package.opf", Data(opfXML.utf8))
         }
     }
 
-    // MARK: - zip への書き込み
-
-    /// 1 エントリを FileSystem の上で書く(ZipWriter.addEntry)。
-    private static func addEntry(to archive: ZipWriter, path: String, data: Data, compressed: Bool) async throws {
-        try await FileSystem.run { try archive.addEntry(path: path, data: data, compressed: compressed, access: $0) }
-    }
-
     // MARK: - ファイル名の決定(7.2節)
+
+    private static func xhtmlFileName(forImage name: String) -> String {
+        (name as NSString).deletingPathExtension + ".xhtml"
+    }
 
     // MARK: - 画像形式の調整
 
@@ -341,25 +232,6 @@ nonisolated enum EpubExporter {
     }
 
     // MARK: - qooViewer側 → EPUB側の語彙変換(7.4節の対応表)
-
-    private static func epubPageProgressionDirection(_ direction: ReadingDirection?) -> String? {
-        switch direction {
-        case .rightToLeft: return "rtl"
-        case .leftToRight: return "ltr"
-        case nil: return nil
-        }
-    }
-
-    /// Kindle独自メタデータprimary-writing-mode(ページ送り方向)への変換。
-    /// 縦書き(vertical-rl)は扱わない — 本アプリが書き出すのは画像だけのコミックEPUBで、
-    /// Kindleが見るのはページ送りの向きだけのため、右開き=horizontal-rlで足りる。
-    private static func kindlePrimaryWritingMode(_ direction: ReadingDirection?) -> String? {
-        switch direction {
-        case .rightToLeft: return "horizontal-rl"
-        case .leftToRight: return "horizontal-lr"
-        case nil: return nil
-        }
-    }
 
     private static func epubRenditionSpread(_ mode: DisplayMode?) -> String? {
         switch mode {
@@ -439,11 +311,8 @@ nonisolated enum EpubExporter {
     }
 
     private static func makePackageDocument(
-        title: String, author: String?, additionalAuthors: [String] = [], subject: String? = nil,
-        language: String, series: String?, seriesIndex: String?,
-        identifier: String, pages: [PreparedPage],
-        readingDirection: ReadingDirection?, forcedDisplayMode: DisplayMode?, cover: ResolvedCover?,
-        coverGuideHref: String?, originalResolution: PixelSize?
+        _ input: BookExportInput, title: String, pages: [PreparedPage], cover: ResolvedCover, coverHref: String,
+        originalResolution: PixelSize?
     ) -> String {
         let modifiedFormatter = DateFormatter()
         modifiedFormatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
@@ -451,14 +320,17 @@ nonisolated enum EpubExporter {
         modifiedFormatter.locale = Locale(identifier: "en_US_POSIX")
         let modified = modifiedFormatter.string(from: Date())
 
+        // dc:languageはEPUB3の必須要素のため、値が渡ってこなかった場合も省略はせず"en"にする
+        // (BookExportInput.languageのコメント参照)。
+        let language = ExportText.trimmed(input.language) ?? "en"
         var metadataLines = [
-            "    <dc:identifier id=\"book-id\">\(identifier.escapedForXML())</dc:identifier>",
+            "    <dc:identifier id=\"book-id\">urn:uuid:\(UUID().uuidString)</dc:identifier>",
             "    <dc:title>\(title.escapedForXML())</dc:title>",
             "    <dc:language>\(language.escapedForXML())</dc:language>",
             "    <meta property=\"dcterms:modified\">\(modified)</meta>",
             "    <meta property=\"rendition:layout\">pre-paginated</meta>"
         ]
-        if let spread = epubRenditionSpread(forcedDisplayMode) {
+        if let spread = epubRenditionSpread(input.forcedDisplayMode) {
             metadataLines.append("    <meta property=\"rendition:spread\">\(spread)</meta>")
         }
 
@@ -475,41 +347,35 @@ nonisolated enum EpubExporter {
         // - original-resolution: 基準ページの「幅x高さ」(representativeResolution参照)。
         // - book-type=comic: コミックとして扱わせる(ページ送り・表示の最適化)。
         // - primary-writing-mode: ページ送り方向。右開き(rtl)ならhorizontal-rl。
+        //   縦書き(vertical-rl)は扱わない — 本アプリが書き出すのは画像だけのコミックEPUBで、
+        //   Kindleが見るのはページ送りの向きだけのため、これで足りる。
         // - zero-gutter / zero-margin: ページ画像を余白なしで全画面に敷く(生成CSSと同じ意図)。
         // - orientation-lock=none: 端末の向きを固定しない(横向きでの見開き表示を妨げない)。
+        let isRightToLeft = input.readingDirection == .rightToLeft
         if let originalResolution {
-            metadataLines.append("    <meta name=\"fixed-layout\" content=\"true\"/>")
-            metadataLines.append(
-                "    <meta name=\"original-resolution\" content=\""
-                    + "\(originalResolution.width)x\(originalResolution.height)\"/>"
-            )
-            metadataLines.append("    <meta name=\"book-type\" content=\"comic\"/>")
-            if let writingMode = kindlePrimaryWritingMode(readingDirection) {
-                metadataLines.append("    <meta name=\"primary-writing-mode\" content=\"\(writingMode)\"/>")
-            }
-            metadataLines.append("    <meta name=\"zero-gutter\" content=\"true\"/>")
-            metadataLines.append("    <meta name=\"zero-margin\" content=\"true\"/>")
-            metadataLines.append("    <meta name=\"orientation-lock\" content=\"none\"/>")
+            metadataLines += [
+                "    <meta name=\"fixed-layout\" content=\"true\"/>",
+                "    <meta name=\"original-resolution\" content=\"\(originalResolution.width)x\(originalResolution.height)\"/>",
+                "    <meta name=\"book-type\" content=\"comic\"/>",
+                "    <meta name=\"primary-writing-mode\" content=\"\(isRightToLeft ? "horizontal-rl" : "horizontal-lr")\"/>",
+                "    <meta name=\"zero-gutter\" content=\"true\"/>",
+                "    <meta name=\"zero-margin\" content=\"true\"/>",
+                "    <meta name=\"orientation-lock\" content=\"none\"/>",
+            ]
         }
 
         // Apple Books互換性(ユーザー要望): タイトルに加えて著者名も設定できるようにしたい。
         // id="creator"を付けたうえでrole(aut=著者)を明示しておく(EPUB3の推奨形式)。
-        if let author {
-            metadataLines.append("    <dc:creator id=\"creator\">\(author.escapedForXML())</dc:creator>")
-            metadataLines.append(
-                "    <meta refines=\"#creator\" property=\"role\" scheme=\"marc:relators\">aut</meta>"
-            )
-            // 2 人目以降の著者(qooMeta の欄)。1 人ずつ dc:creator にする(EPUB3 の書き方)。
-            for (offset, extra) in additionalAuthors.enumerated() {
-                let id = "creator\(offset + 2)"
-                metadataLines.append("    <dc:creator id=\"\(id)\">\(extra.escapedForXML())</dc:creator>")
-                metadataLines.append(
-                    "    <meta refines=\"#\(id)\" property=\"role\" scheme=\"marc:relators\">aut</meta>"
-                )
-            }
+        // 2 人目以降の著者(qooMeta の欄)も、1 人ずつ dc:creator にする(EPUB3 の書き方)。
+        for (index, author) in ExportText.authors(input.author, additional: input.additionalAuthors).enumerated() {
+            let id = index == 0 ? "creator" : "creator\(index + 1)"
+            metadataLines += [
+                "    <dc:creator id=\"\(id)\">\(author.escapedForXML())</dc:creator>",
+                "    <meta refines=\"#\(id)\" property=\"role\" scheme=\"marc:relators\">aut</meta>",
+            ]
         }
         // ジャンル(qooMeta の欄)。
-        if let subject {
+        if let subject = ExportText.cleaned(input.genre) {
             metadataLines.append("    <dc:subject>\(subject.escapedForXML())</dc:subject>")
         }
 
@@ -520,30 +386,23 @@ nonisolated enum EpubExporter {
         //    refinesでそれに結び付ける(EpubStructureResolver.resolveMetadataIfReadableが読む形と同じ)。
         // 2. Calibre独自の拡張メタデータ。EPUB2形式のname/content属性で書く。
         //    Calibreをはじめ、この形式にしか対応していない読み手が多いため併記する。
-        if let series {
-            metadataLines.append(
-                "    <meta property=\"belongs-to-collection\" id=\"series\">\(series.escapedForXML())</meta>"
-            )
-            metadataLines.append(
-                "    <meta refines=\"#series\" property=\"collection-type\">series</meta>"
-            )
-            if let seriesIndex {
-                metadataLines.append(
-                    "    <meta refines=\"#series\" property=\"group-position\">\(seriesIndex.escapedForXML())</meta>"
-                )
-            }
-            metadataLines.append("    <meta name=\"calibre:series\" content=\"\(series.escapedForXML())\"/>")
-            if let seriesIndex {
-                metadataLines.append(
-                    "    <meta name=\"calibre:series_index\" content=\"\(seriesIndex.escapedForXML())\"/>"
-                )
-            }
+        if let series = ExportText.cleaned(input.series)?.escapedForXML() {
+            let seriesIndex = ExportText.cleaned(input.seriesIndex)?.escapedForXML()
+            metadataLines += [
+                "    <meta property=\"belongs-to-collection\" id=\"series\">\(series)</meta>",
+                "    <meta refines=\"#series\" property=\"collection-type\">series</meta>",
+                seriesIndex.map { "    <meta refines=\"#series\" property=\"group-position\">\($0)</meta>" },
+                "    <meta name=\"calibre:series\" content=\"\(series)\"/>",
+                seriesIndex.map { "    <meta name=\"calibre:series_index\" content=\"\($0)\"/>" },
+            ].compactMap { $0 }
         }
 
         var manifestLines = [
             "    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
         ]
         var spineLines: [String] = []
+        var coverItemID = "cover-image"
+        if case .page(let index) = cover { coverItemID = "img\(index)" }
         for (index, page) in pages.enumerated() {
             let itemID = "page\(index)"
             let imageID = "img\(index)"
@@ -552,8 +411,7 @@ nonisolated enum EpubExporter {
             // 選ばれている場合(既定の先頭ページ、または明示的に選んだ既存ページ)は、新たに
             // ファイルを追加せず、その画像のmanifest項目にproperties="cover-image"を
             // 付け足すだけにする。
-            let isCoverImage = cover?.existingPageIndex == index
-            let imageProperties = isCoverImage ? " properties=\"cover-image\"" : ""
+            let imageProperties = coverItemID == imageID ? " properties=\"cover-image\"" : ""
             manifestLines.append(
                 "    <item id=\"\(itemID)\" href=\"\(href(textDirectory, page.xhtmlFileName))\" "
                     + "media-type=\"application/xhtml+xml\"/>"
@@ -562,58 +420,29 @@ nonisolated enum EpubExporter {
                 "    <item id=\"\(imageID)\" href=\"\(href(imagesDirectory, page.imageFileName))\" "
                     + "media-type=\"\(ImageFileFormat.mediaType(forExtension: ext))\"\(imageProperties)/>"
             )
-            if let property = epubSpreadProperty(page.spreadPosition) {
-                spineLines.append("    <itemref idref=\"\(itemID)\" properties=\"\(property)\"/>")
-            } else {
-                spineLines.append("    <itemref idref=\"\(itemID)\"/>")
-            }
+            let property = epubSpreadProperty(page.spreadPosition).map { " properties=\"\($0)\"" } ?? ""
+            spineLines.append("    <itemref idref=\"\(itemID)\"\(property)/>")
         }
 
         // カバー専用ファイル(本に含まれない専用ファイル、または除外設定によりspineに
         // 含まれない既存ページをカバーに選んだ場合)を、通常のページとは別のmanifest項目として
         // 追加する。spineには加えない(通常の読書対象ではなくカバーとしてのみ扱う)。
-        var coverItemID: String?
-        if let cover {
-            if let existingIndex = cover.existingPageIndex {
-                coverItemID = "img\(existingIndex)"
-            } else if let standalone = cover.standaloneFile {
-                let id = "cover-image"
-                manifestLines.append(
-                    "    <item id=\"\(id)\" href=\"\(href(imagesDirectory, standalone.fileName))\" "
-                        + "media-type=\"\(standalone.mediaType)\" properties=\"cover-image\"/>"
-                )
-                coverItemID = id
-                // coverGuideHrefが指す専用cover.xhtml(export側で生成済み)もmanifestへ追加する。
-                // spineには含めない(通常の読書対象ではなくカバーとしてのみ扱うため)。
-                if let coverGuideHref {
-                    manifestLines.append(
-                        "    <item id=\"cover-page\" href=\"\(coverGuideHref)\" media-type=\"application/xhtml+xml\"/>"
-                    )
-                }
-            }
+        // 専用cover.xhtml(export側で生成済み)も同じく追加する。
+        if case .file(let name, _, let mediaType) = cover {
+            manifestLines += [
+                "    <item id=\"\(coverItemID)\" href=\"\(href(imagesDirectory, name))\" "
+                    + "media-type=\"\(mediaType)\" properties=\"cover-image\"/>",
+                "    <item id=\"cover-page\" href=\"\(coverHref)\" media-type=\"application/xhtml+xml\"/>",
+            ]
         }
         // EPUB2互換のカバー指定(<meta name="cover">)。EPUB3のproperties="cover-image"だけでは
         // 認識しないリーダー向けの互換措置として両方書いておく。
-        if let coverItemID {
-            metadataLines.append("    <meta name=\"cover\" content=\"\(coverItemID)\"/>")
-        }
-
-        let spineAttribute = epubPageProgressionDirection(readingDirection)
-            .map { " page-progression-direction=\"\($0)\"" } ?? ""
+        metadataLines.append("    <meta name=\"cover\" content=\"\(coverItemID)\"/>")
 
         // Apple Books互換性(ユーザー要望: カバー画像を認識しない): EPUB3のproperties=
         // "cover-image"だけでなく、EPUB2互換の<guide><reference type="cover">も併記しておく。
         // 一部のリーダー/カタログ表示(ライブラリのサムネイル生成)は、こちらの古い形式を
         // 優先または併用して参照することが知られているため、両対応にしておくのが安全。
-        let guideBlock = coverGuideHref.map { href in
-            """
-
-              <guide>
-                <reference type="cover" title="Cover" href="\(href.escapedForXML())"/>
-              </guide>
-            """
-        } ?? ""
-
         return """
         <?xml version="1.0" encoding="UTF-8"?>
         <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
@@ -623,9 +452,12 @@ nonisolated enum EpubExporter {
           <manifest>
         \(manifestLines.joined(separator: "\n"))
           </manifest>
-          <spine\(spineAttribute)>
+          <spine page-progression-direction="\(isRightToLeft ? "rtl" : "ltr")">
         \(spineLines.joined(separator: "\n"))
-          </spine>\(guideBlock)
+          </spine>
+          <guide>
+            <reference type="cover" title="Cover" href="\(coverHref.escapedForXML())"/>
+          </guide>
         </package>
         """
     }

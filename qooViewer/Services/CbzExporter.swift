@@ -33,8 +33,7 @@ nonisolated enum CbzExporter {
         let layoutState: PageLayoutState?
 
         enum ImageSource {
-            /// input.book.pagesのインデックス(PageLoaderは元の並びのままbookを保持している)。
-            case page(originalIndex: Int)
+            case page(PageRef)
             /// 本に含まれない専用カバーファイルの、既に読み込み済みのバイト列。
             case rawData(Data)
         }
@@ -44,30 +43,17 @@ nonisolated enum CbzExporter {
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
     @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
-        let source = try BookExportSource(
-            book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
-            includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
-        )
-        let orderedPages = source.orderedPages
-        let originalIndexByKey = source.originalIndexByKey
-        let pageLoader = source.pageLoader
-
-        let planned = try await planEntries(
-            input: input, options: options, orderedPages: orderedPages,
-            originalIndexByKey: originalIndexByKey, pageLoader: pageLoader
-        )
+        let source = try BookExportSource(input, options: options)
+        let planned = try await planEntries(input: input, options: options, source: source)
 
         // 元ファイルが既にComicInfo.xmlを持っているなら、それを土台にする(型コメント参照)。
         // 持っていない・読めない場合は空のComicInfoから始める。
         //
-        // 書庫の場合は、上で作ったpageLoaderが既に開いているReaderをそのまま使う
+        // 書庫の場合は、上で作ったsource.pageLoaderが既に開いているReaderをそのまま使う
         // (同じ書庫を開き直さずに済ませるため。詳細はPageLoader.sourceComicInfo参照)。
-        var comicInfo = await pageLoader.sourceComicInfo(bookSourceURL: input.book.sourceURL) ?? ComicInfo()
+        var comicInfo = await source.pageLoader.sourceComicInfo(bookSourceURL: input.book.sourceURL) ?? ComicInfo()
 
-        do {
-            // zip の作成と書き込みは FileSystem の上で(書庫の共通部品の ZipWriter。1 エントリずつ。2026-10-11 の規約監査)。
-            let archive = try await FileSystem.run { try ZipWriter.create(at: destination, access: $0) }
-
+        try await ZipWriter.export(.cbz, to: destination) { archive in
             // ComicInfoの`Page@Image`は「アーカイブ内の画像を名前順に並べたときの位置」を
             // 指す(0始まり)。書き込んだ順ではない。
             //
@@ -100,25 +86,16 @@ nonisolated enum CbzExporter {
             for (outputIndex, entry) in planned.enumerated() {
                 // 書き出しの「キャンセル」はページごとに見る(2026-10-04 の監査 TW-4。書きかけは呼び出し側が一時ファイルごと捨てる)。
                 try Task.checkCancellation()
-                let sourceData: Data
-                switch entry.source {
-                case .rawData(let data):
-                    sourceData = data
-                case .page(let originalIndex):
-                    guard let exportable = try await pageLoader.exportableImage(at: originalIndex) else {
-                        throw BookExportError.pageImageUnavailable(
-                            pageName: input.book.pages[originalIndex]
-                                .location(inBookAt: input.book.sourceURL).fullPath
-                        )
-                    }
-                    sourceData = exportable.data
+                let sourceData = switch entry.source {
+                case .rawData(let data): data
+                case .page(let page): try await source.image(of: page).data
                 }
                 // 向きの指定(EXIF)を持つ画像は、回した画素で同じ形式に書き直す(読むアプリが指定に従わなくても、qooViewer で
                 // 見たとおりの向きになるように。OrientationBaking のコメント)。形式は変わらないのでファイル名もそのまま。
                 // ComicInfo の寸法(下)も書き直した画像から取る。
                 let imageData = OrientationBaking.bakedForExport(sourceData) ?? sourceData
 
-                try await addEntry(to: archive, path: entry.fileName, data: imageData, compressed: shouldCompress(entry.fileName))
+                try await archive.add(entry.fileName, imageData, compressed: ZipWriter.compresses(entry.fileName))
 
                 var page = ComicInfoPage(image: imageIndexByPlannedIndex[outputIndex])
                 if entry.isFrontCover {
@@ -159,17 +136,8 @@ nonisolated enum CbzExporter {
             // compactMapで落ちる要素は無い。
             applyMetadata(to: &comicInfo, input: input, options: options, pages: comicInfoPages.compactMap { $0 })
             if !comicInfo.isEmpty {
-                try await addEntry(
-                    to: archive, path: ComicInfoXML.fileName,
-                    data: Data(ComicInfoXML.makeDocument(comicInfo).utf8), compressed: true
-                )
+                try await archive.add(ComicInfoXML.fileName, Data(ComicInfoXML.makeDocument(comicInfo).utf8))
             }
-            // 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
-            await FileSystem.run { archive.close(access: $0) }
-        } catch let error as BookExportError {
-            throw error
-        } catch {
-            throw BookExportError.writeFailed(.cbz, underlying: error)
         }
     }
 
@@ -177,21 +145,14 @@ nonisolated enum CbzExporter {
 
     /// カバー(必要なら)＋本文ページを、実際にzipへ書く順序で並べ、ファイル名まで確定させる。
     private static func planEntries(
-        input: BookExportInput, options: BookExportOptions, orderedPages: [PageRef],
-        originalIndexByKey: [String: Int], pageLoader: PageLoader
+        input: BookExportInput, options: BookExportOptions, source: BookExportSource
     ) async throws -> [PlannedEntry] {
-        // 元がPDFの本は、ページに「元のファイル名」という単位が無いため、連番リネームの
-        // 設定に関わらず常にページ順の6桁連番にする(EpubExporterと同じ扱い)。
-        let isPDFSource = orderedPages.first.map { if case .pdf = $0.source { true } else { false } } ?? false
-
+        let orderedPages = source.orderedPages
         // 本文ページとは別に先頭へ差し込むカバー(本に含まれない専用ファイル、または除外設定に
         // より本文に含まれない既存ページを選んだ場合)。CBZではzipに入れた画像がそのまま
         // 1ページになるため、EPUBのように「読書対象ではないカバー」を持つことはできず、
         // ページ数が1増える形になる。
-        let standaloneCover = await resolveStandaloneCover(
-            input: input, orderedPages: orderedPages, originalIndexByKey: originalIndexByKey,
-            pageLoader: pageLoader
-        )
+        let standaloneCover = await resolveStandaloneCover(input: input, source: source)
 
         // 本文ページのうち、どれをカバー(Type="FrontCover")として印を付けるか。
         // 専用カバーを差し込む場合は、そちらが唯一のカバーになる。
@@ -205,58 +166,31 @@ nonisolated enum CbzExporter {
             return orderedPages.first?.sortKey
         }()
 
-        let totalCount = orderedPages.count + (standaloneCover == nil ? 0 : 1)
-        let digitWidth = max(String(totalCount).count, 1)
-        var usedFileNames: Set<String> = []
+        var names = ExportImageNames(
+            pages: orderedPages, imageCount: orderedPages.count + (standaloneCover == nil ? 0 : 1), options: options
+        )
         var planned: [PlannedEntry] = []
-
-        /// 出力順に応じたファイル名を決める。連番リネームがOFFのときだけ元の名前を活かす。
-        func fileName(sequenceIndex: Int, baseName: String, extension ext: String) -> String {
-            if isPDFSource {
-                return String(format: "%06d.%@", sequenceIndex + 1, ext)
-            }
-            if options.renumberImagesSequentially {
-                return String(format: "%0\(digitWidth)d.%@", sequenceIndex, ext)
-            }
-            return PageFileName.unique(base: baseName, extension: ext, numbering: .hyphen, used: &usedFileNames)
-        }
 
         if let standaloneCover {
             // 連番リネームがOFFのときは、カバーが確実に先頭へ並ぶ名前を保証できない
             // (元の名前を活かす以上、既存ページの名前との大小関係は本ごとに変わる)。
             // 記号"!"はASCIIで数字・英字より小さく、実用上ほぼ確実に先頭へ来るため
             // これを使う。順序を確実にしたい場合は連番リネーム(既定ON)を使ってもらう。
-            let name = options.renumberImagesSequentially || isPDFSource
-                ? fileName(sequenceIndex: 0, baseName: "cover", extension: standaloneCover.fileExtension)
-                : "!cover.\(standaloneCover.fileExtension)"
-            usedFileNames.insert(name)
             planned.append(
                 PlannedEntry(
-                    pageKey: nil, source: .rawData(standaloneCover.data), fileName: name,
-                    isFrontCover: true, layoutState: nil
+                    pageKey: nil, source: .rawData(standaloneCover.data),
+                    fileName: names.next(base: "!cover", extension: standaloneCover.fileExtension), isFrontCover: true, layoutState: nil
                 )
             )
         }
 
         for page in orderedPages {
-            // 拡張子は、PDFの場合だけ実際に埋め込まれている画像の形式から決まるため
-            // PageLoaderに問い合わせる。読み出せないページがあればここでエラーになり、
-            // 書き出し先を作る前に中断できる(EpubExporterと同じ理由)。
-            guard let originalIndex = originalIndexByKey[page.sortKey] else {
-                throw BookExportError.pageImageUnavailable(
-                    pageName: page.location(inBookAt: input.book.sourceURL).fullPath
-                )
-            }
-            let ext = try await pageLoader.exportableImageFileExtension(at: originalIndex)
-            let name = fileName(
-                sequenceIndex: planned.count, baseName: PageFileName.originalBaseName(for: page), extension: ext
+            let name = names.next(
+                base: PageFileName.originalBaseName(for: page), extension: try await source.imageFileExtension(of: page)
             )
-            if options.renumberImagesSequentially || isPDFSource {
-                usedFileNames.insert(name)
-            }
             planned.append(
                 PlannedEntry(
-                    pageKey: page.sortKey, source: .page(originalIndex: originalIndex), fileName: name,
+                    pageKey: page.sortKey, source: .page(page), fileName: name,
                     isFrontCover: page.sortKey == coverPageKey,
                     layoutState: input.pageOverrides[page.sortKey]
                 )
@@ -267,21 +201,19 @@ nonisolated enum CbzExporter {
 
     /// 本文ページとは別に先頭へ差し込む必要があるカバー画像。差し込む必要が無ければnil。
     private static func resolveStandaloneCover(
-        input: BookExportInput, orderedPages: [PageRef], originalIndexByKey: [String: Int], pageLoader: PageLoader
+        input: BookExportInput, source: BookExportSource
     ) async -> (data: Data, fileExtension: String)? {
         switch input.coverOverride {
         case .externalFile(let data, let ext):
             return (data, PageFileName.normalizedExtension(ext))
         case .existingPage(let pageKey):
             // 本文に含まれているページなら、差し込まずにそのページへ印を付けるだけでよい。
-            guard !orderedPages.contains(where: { $0.sortKey == pageKey }) else { return nil }
+            guard !source.orderedPages.contains(where: { $0.sortKey == pageKey }) else { return nil }
             // 除外設定により本文から外れているページをカバーに選んだ場合(ユーザー要望を
             // 汲んだ挙動)。画像を取り出して先頭へ差し込む。取り出せなければカバー指定だけを
             // 諦め、本の書き出し自体は続ける。
-            guard let originalIndex = originalIndexByKey[pageKey],
-                  let exportable = try? await pageLoader.exportableImage(at: originalIndex)
-            else { return nil }
-            return (exportable.data, PageFileName.normalizedExtension(exportable.fileExtension))
+            return await source.coverImage(forPageKey: pageKey)
+                .map { ($0.data, PageFileName.normalizedExtension($0.fileExtension)) }
         case nil:
             return nil
         }
@@ -357,15 +289,4 @@ nonisolated enum CbzExporter {
 
 
     // MARK: - zip への書き込み
-
-    /// 既に圧縮済みの画像形式は格納(無圧縮)、それ以外(BMP/TIFFなど)とComicInfo.xmlは
-    /// deflateする(型コメント参照。一覧は書庫の部品の `ZipWriter.storedExtensions`)。
-    private static func shouldCompress(_ fileName: String) -> Bool {
-        ZipWriter.compresses(fileName)
-    }
-
-    /// 1 エントリを FileSystem の上で書く(格納のチャンクと日時の扱いは ZipWriter.addEntry のコメント)。
-    private static func addEntry(to archive: ZipWriter, path: String, data: Data, compressed: Bool) async throws {
-        try await FileSystem.run { try archive.addEntry(path: path, data: data, compressed: compressed, access: $0) }
-    }
 }

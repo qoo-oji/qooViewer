@@ -84,23 +84,14 @@ struct ModeInputSettingsView: View {
             }
 
             Section {
-                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(assignableActions) { action in
-                        KeyBindingRow(action: action, store: store, mode: editingMode)
-                    }
-                }
+                BindingGrid(assignableActions) { KeyBindingRow(action: $0, store: store, mode: editingMode) }
             } header: {
                 Text("Keyboard")
             }
 
             Section {
-                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(assignableActions) { action in
-                        MouseBindingRow(
-                            action: action, store: store, mode: editingMode,
-                            includesWheel: false, includesDrag: false
-                        )
-                    }
+                BindingGrid(assignableActions) {
+                    MouseBindingRow(action: $0, store: store, mode: editingMode, includesWheel: false, includesDrag: false)
                 }
             } header: {
                 Text("Mouse")

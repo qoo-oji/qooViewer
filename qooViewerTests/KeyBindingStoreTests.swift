@@ -50,14 +50,15 @@ struct KeyBindingStoreTests {
 
         let suite = PreferencesSuite()
         let store = makeStore(suite)
-        #expect(store.keys(for: .returnToWelcome, in: .fitToScreen).isEmpty)
-        #expect(store.triggers(for: .returnToWelcome, in: .fitToScreen).isEmpty)
+        #expect(RemappableKey.selectable.filter { store.assignedAction(for: $0, in: .fitToScreen) == .returnToWelcome }.isEmpty)
+        #expect(MouseTrigger.selectable.filter { store.assignedAction(for: $0, in: .fitToScreen) == .returnToWelcome }.isEmpty)
 
         // 保存済みデータがあるとfillingMissingDefaultsが走るが、既定に無い操作は
         // 補いようがないので、以前から使っているユーザーの手元にも現れない。
         let stored: [String: ViewerAction] = [RemappableKey.character("j").id: .moveNext]
         suite.defaults.set(try JSONEncoder().encode(stored), forKey: "qooViewer.keyBindings.v1")
-        #expect(makeStore(suite).keys(for: .returnToWelcome, in: .fitToScreen).isEmpty)
+        let restored = makeStore(suite)
+        #expect(RemappableKey.selectable.filter { restored.assignedAction(for: $0, in: .fitToScreen) == .returnToWelcome }.isEmpty)
     }
 
     @Test("表示モード別の上書きには、既定値の補完を適用しない")
@@ -124,23 +125,23 @@ struct KeyBindingStoreTests {
     @Test("キーの解決は、表示モード別の上書きが基本の割り当てより優先される")
     func theModeOverrideWinsOverTheBaseBinding() {
         let store = makeStore(PreferencesSuite())
-        store.addKeyBinding(.firstPage, for: .character("z"), in: .fitWidth)
+        store.assign(.firstPage, to: RemappableKey.character("z"), in: .fitWidth)
 
-        #expect(store.resolvedAction(for: .character("z"), in: .fitToScreen) == .moveNext)
-        #expect(store.resolvedAction(for: .character("z"), in: .fitWidth) == .firstPage)
+        #expect(store.resolvedAction(for: RemappableKey.character("z"), in: .fitToScreen) == .moveNext)
+        #expect(store.resolvedAction(for: RemappableKey.character("z"), in: .fitWidth) == .firstPage)
         // 上書きの無いキーは、そのモードでも基本へフォールバックする。
-        #expect(store.resolvedAction(for: .character("x"), in: .fitWidth) == .movePrevious)
+        #expect(store.resolvedAction(for: RemappableKey.character("x"), in: .fitWidth) == .movePrevious)
     }
 
     @Test("クリックの解決は、位置の指定が「全体」より優先される")
     func aZonedClickWinsOverAnywhere() {
         let store = makeStore(PreferencesSuite())
-        store.addMouseBinding(
-            .toggleLoupe, for: MouseTrigger(input: .click(.middle, .anywhere), modifiers: []),
+        store.assign(
+            .toggleLoupe, to: MouseTrigger(input: .click(.middle, .anywhere), modifiers: []),
             in: .fitToScreen
         )
-        store.addMouseBinding(
-            .firstPage, for: MouseTrigger(input: .click(.middle, .leftHalf), modifiers: []),
+        store.assign(
+            .firstPage, to: MouseTrigger(input: .click(.middle, .leftHalf), modifiers: []),
             in: .fitToScreen
         )
 
@@ -153,8 +154,8 @@ struct KeyBindingStoreTests {
                 button: .middle, zone: .rightHalf, modifiers: [], in: .fitToScreen) == .toggleLoupe
         )
         // 位置と表示モードの両方が効く(位置 > 全体、モード別 > 基本)。
-        store.addMouseBinding(
-            .lastPage, for: MouseTrigger(input: .click(.middle, .leftHalf), modifiers: []),
+        store.assign(
+            .lastPage, to: MouseTrigger(input: .click(.middle, .leftHalf), modifiers: []),
             in: .noScale
         )
         #expect(
@@ -173,10 +174,10 @@ struct KeyBindingStoreTests {
     func bindingsSurviveReopening() {
         let suite = PreferencesSuite()
         let store = makeStore(suite)
-        store.addKeyBinding(.toggleLoupe, for: .character("j"), in: .fitToScreen)
-        store.removeKeyBinding(for: .character("x"), in: .fitToScreen)
-        store.addMouseBinding(
-            .firstPage, for: MouseTrigger(input: .click(.middle, .rightHalf), modifiers: []),
+        store.assign(.toggleLoupe, to: RemappableKey.character("j"), in: .fitToScreen)
+        store.assign(nil, to: RemappableKey.character("x"), in: .fitToScreen)
+        store.assign(
+            .firstPage, to: MouseTrigger(input: .click(.middle, .rightHalf), modifiers: []),
             in: .fitWidth
         )
         store.setWheelBehavior(.turnPage, in: .noScale)
@@ -196,20 +197,20 @@ struct KeyBindingStoreTests {
     @Test("1つのキーに割り当てられる操作は1つ(付け替えると元の操作から外れる)")
     func aKeyCarriesOnlyOneAction() {
         let store = makeStore(PreferencesSuite())
-        store.addKeyBinding(.toggleLoupe, for: .character("z"), in: .fitToScreen)
+        store.assign(.toggleLoupe, to: RemappableKey.character("z"), in: .fitToScreen)
 
         #expect(store.keyBindings[RemappableKey.character("z").id] == .toggleLoupe)
         // moveNext には既定でもう1つ(space)が残っている。
-        #expect(store.keys(for: .moveNext, in: .fitToScreen).contains(.space))
-        #expect(store.keys(for: .moveNext, in: .fitToScreen).contains(.character("z")) == false)
+        #expect(RemappableKey.selectable.filter { store.assignedAction(for: $0, in: .fitToScreen) == .moveNext }.contains(.space))
+        #expect(RemappableKey.selectable.filter { store.assignedAction(for: $0, in: .fitToScreen) == .moveNext }.contains(.character("z")) == false)
     }
 
     @Test("モードごとの初期化は、そのモードの上書きだけを戻す")
     func resettingOneModeLeavesTheOthersAlone() {
         let suite = PreferencesSuite()
         let store = makeStore(suite)
-        store.addKeyBinding(.toggleLoupe, for: .character("j"), in: .fitWidth)
-        store.addKeyBinding(.toggleLoupe, for: .character("j"), in: .noScale)
+        store.assign(.toggleLoupe, to: RemappableKey.character("j"), in: .fitWidth)
+        store.assign(.toggleLoupe, to: RemappableKey.character("j"), in: .noScale)
 
         store.resetToDefaults(in: .fitWidth)
 
@@ -228,7 +229,7 @@ struct KeyBindingStoreTests {
         let before = watched.map { String(describing: (SavedSettings.app.value(forKey: $0) as Data?)) }
 
         let store = makeStore(PreferencesSuite())
-        store.addKeyBinding(.toggleLoupe, for: .character("j"), in: .fitToScreen)
+        store.assign(.toggleLoupe, to: RemappableKey.character("j"), in: .fitToScreen)
         store.setScrollStep(99, in: .fitWidth)
 
         #expect(watched.map { String(describing: (SavedSettings.app.value(forKey: $0) as Data?)) } == before)

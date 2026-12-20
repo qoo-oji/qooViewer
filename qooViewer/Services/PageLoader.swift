@@ -31,6 +31,20 @@ struct PageImageInfo {
     let hasAlphaChannel: Bool?
 }
 
+extension PageImageInfo {
+    /// 画像ファイル(フォルダの中・書庫の中)のページ。
+    nonisolated init(
+        fileName: String, header: ImageDecoder.HeaderInfo, fileSizeBytes: Int64?, location: String, createdDate: Date?, modifiedDate: Date?
+    ) {
+        self.init(
+            fileName: fileName, formatDescription: ImageFileFormat.name(forFileName: fileName),
+            pixelWidth: header.pixelWidth, pixelHeight: header.pixelHeight, colorModel: header.colorModel,
+            fileSizeBytes: fileSizeBytes, location: location, createdDate: createdDate, modifiedDate: modifiedDate,
+            colorProfileName: header.colorProfileName, hasAlphaChannel: header.hasAlpha
+        )
+    }
+}
+
 /// 1冊分のページ画像の読み込みを担当するactor。
 ///
 /// - アーカイブの読み込み(ArchiveReading)はスレッドセーフではないため、
@@ -512,12 +526,12 @@ actor PageLoader {
         let rotation: Int
         switch page.source {
         case .pdf(let container, let pageIndex):
-            guard let document = pdfDocument(for: container), let pdfPage = document.page(at: pageIndex + 1),
+            guard let pdfPage = pdfPage(in: container, at: pageIndex),
                   let geometry = PDFPageGeometry(page: pdfPage)
             else { return 0 }
             rotation = geometry.rotation
         case .file(let url):
-            if let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] {
+            if let cached = notedHeader(for: page.source) {
                 rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
             } else {
                 // ヘッダーだけを読む(ImageDecoder.headerInfo(ofFileAt:))。読むのは `FileSystem` の上で(pageSize(at:)と同じ)。
@@ -525,7 +539,7 @@ actor PageLoader {
                 rotation = PageRotation.rotation(forOrientation: header?.orientation ?? 1)
             }
         case .archive(let locator, let entryPath):
-            if let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] {
+            if let cached = notedHeader(for: page.source) {
                 rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
             } else if remoteReader(for: page.source) != nil {
                 // 網越しのページ(StackNest)は取り寄せ直さない(2026-11-23 のレビュー: 以前は表示の列でページ全体をもう 1 回取り寄せ、
@@ -535,7 +549,7 @@ actor PageLoader {
                 if let imageTask = inFlightTasks[inFlightKey], !imageTask.isCancelled {
                     _ = await awaitRemote(imageTask, key: inFlightKey)
                 }
-                guard let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] else { return 0 }
+                guard let cached = notedHeader(for: page.source) else { return 0 }
                 rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
             } else {
                 // 先頭だけを伸長して向きを読む(pageSize(at:)と同じ。向きの指定は JPEG の先頭の EXIF にある)。
@@ -582,52 +596,52 @@ actor PageLoader {
     /// ボリューム上にあっても、2回目以降はローカルディスクから即座に返せる
     /// (詳細はThumbnailDiskCacheの型コメント参照)。
     func thumbnail(at index: Int) async -> CGImage? {
-        guard !isReleased else { return nil }
-        guard book.pages.indices.contains(index) else { return nil }
-        let page = book.pages[index]
-        // 向きの記録があるページは、向きを含めた鍵で(rotationOverrides のコメント)。
-        let pageCacheID = cacheID(for: page)
-        let key = pageCacheID
+        guard !isReleased, book.pages.indices.contains(index) else { return nil }
+        let maxPixelSize = ImageDecoder.progressBarThumbnailMaxPixelSize
+        let pageCacheID = cacheID(for: book.pages[index])
+        return await thumbnail(
+            pageCacheID: pageCacheID, maxPixelSize: maxPixelSize, cache: thumbnailCache, key: pageCacheID, usesDiskCache: true
+        ) { await pixels(at: index, cache: thumbnailCache, maxPixelSize: maxPixelSize) }
+    }
 
-        if let cached = thumbnailCache.object(forKey: key) {
+    /// サムネイルの探し方(進捗バー用・ページ一覧用に共通): メモリ → 表示用のページ画像の縮小 → ディスク → 元ファイルのデコード。
+    /// - Parameter pageCacheID: 向きの記録があるページは、向きを含めた鍵(rotationOverrides のコメント)。
+    private func thumbnail(
+        pageCacheID: String, maxPixelSize: CGFloat, cache: PagePixelCache, key: String, usesDiskCache: Bool,
+        decode: () async -> PagePixelBuffer?
+    ) async -> CGImage? {
+        if let cached = cache.object(forKey: key) {
             return cached.makeImage()
         }
-        if let derived = await thumbnailDerivedFromPageImage(
-            pageID: pageCacheID, maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize
-        ) {
+        if let derived = await thumbnailDerivedFromPageImage(pageID: pageCacheID, maxPixelSize: maxPixelSize) {
             // 待っている間に手放された(本を閉じた)なら、キャッシュへ戻さない(2026-10-25 のリークの点検。`pixels(at:)` と同じ。
             // 以前はここと下のディスクからの 3 か所だけ見ておらず、古い世代の PageLoader が残る間、閉じた本の絵を持ち続けた)。
-            if !isReleased { thumbnailCache.store(derived, forKey: key) }
+            if !isReleased { cache.store(derived, forKey: key) }
             return derived.makeImage()
         }
 
-        // ディスクキャッシュが OFF(環境設定の既定)なら、読みにも書きにも行かない(2026-09-25 の監査。以前は OFF でも 1 枚ごとに
-        // 読みの問い合わせと、書き込み用の Task・CGImage を作ってから向こうで捨てられていた)。
+        // ディスクキャッシュが OFF(環境設定の既定)・シークレットウインドウなら、読みにも書きにも行かない(2026-09-25 の監査。以前は
+        // OFF でも 1 枚ごとに読みの問い合わせと、書き込み用の Task・CGImage を作ってから向こうで捨てられていた)。
         let recording = diskCacheRecording
-        guard recording == .kept, await diskCaches.thumbnails.isEnabled else {
-            return await pixels(
-                at: index, cache: thumbnailCache, maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize
-            )?.makeImage()
+        let disk = diskCaches.thumbnails
+        guard usesDiskCache, recording == .kept, await disk.isEnabled else {
+            guard let decoded = await decode(), !isReleased else { return nil }
+            cache.store(decoded, forKey: key)
+            return decoded.makeImage()
         }
-
-        let diskKey = await thumbnailDiskKey(maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize)
-        if let fromDisk = await diskCaches.thumbnails.thumbnail(bookKey: diskKey, pageID: pageCacheID),
+        let diskKey = await thumbnailDiskKey(maxPixelSize: maxPixelSize)
+        if let fromDisk = await disk.thumbnail(bookKey: diskKey, pageID: pageCacheID),
            let buffer = await Self.renderBuffer(from: fromDisk) {
-            if !isReleased { thumbnailCache.store(buffer, forKey: key) }
+            if !isReleased { cache.store(buffer, forKey: key) }
             return buffer.makeImage()
         }
-
-        let decoded = await pixels(
-            at: index, cache: thumbnailCache, maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize
-        )
-        guard let decoded else { return nil }
+        guard let decoded = await decode(), !isReleased else { return nil }
+        cache.store(decoded, forKey: key)
         // 書き込みは待たない(次に同じページを要求されるまでに終わっていればよく、
         // 失敗しても次回またデコードするだけ)。
-        let pageID = pageCacheID
-        let thumbnailCache = diskCaches.thumbnails
         Task.detached(priority: .background) {
             guard let image = decoded.makeImage() else { return }
-            await thumbnailCache.store(image, bookKey: diskKey, pageID: pageID, recording: recording)
+            await disk.store(image, bookKey: diskKey, pageID: pageCacheID, recording: recording)
         }
         return decoded.makeImage()
     }
@@ -655,54 +669,17 @@ actor PageLoader {
     func gridThumbnail(
         at index: Int, maxPixelSize: CGFloat, usesDiskCache: Bool = true, asksAsDisplay: Bool = false
     ) async -> CGImage? {
-        guard !isReleased else { return nil }
-        guard book.pages.indices.contains(index) else { return nil }
+        guard !isReleased, book.pages.indices.contains(index) else { return nil }
         let page = book.pages[index]
-        // 向きの記録があるページは、向きを含めた鍵で(rotationOverrides のコメント)。
         let pageCacheID = cacheID(for: page)
-        let rotation = rotationOverride(for: page)
-        let key = "\(pageCacheID)|\(Int(maxPixelSize))"
-
-        if let cached = gridThumbnailCache.object(forKey: key) {
-            return cached.makeImage()
+        return await thumbnail(
+            pageCacheID: pageCacheID, maxPixelSize: maxPixelSize, cache: gridThumbnailCache,
+            key: "\(pageCacheID)|\(Int(maxPixelSize))", usesDiskCache: usesDiskCache
+        ) {
+            await decodedPixels(
+                for: page.source, maxPixelSize: maxPixelSize, asksAsDisplay: asksAsDisplay, rotation: rotationOverride(for: page)
+            )
         }
-        if let derived = await thumbnailDerivedFromPageImage(pageID: pageCacheID, maxPixelSize: maxPixelSize) {
-            if !isReleased { gridThumbnailCache.store(derived, forKey: key) }
-            return derived.makeImage()
-        }
-        // ディスクキャッシュが OFF(環境設定の既定)なら読みにも書きにも行かない(thumbnail(at:)と同じ)。
-        let recording = diskCacheRecording
-        var usesDisk = recording == .kept && usesDiskCache
-        if usesDisk { usesDisk = await diskCaches.thumbnails.isEnabled }
-
-        // シークレットウインドウ(usesThumbnailDiskCache == false)ではディスクを読み書きしない。
-        if usesDisk {
-            let diskKey = await thumbnailDiskKey(maxPixelSize: maxPixelSize)
-            if let fromDisk = await diskCaches.thumbnails.thumbnail(bookKey: diskKey, pageID: pageCacheID),
-               let buffer = await Self.renderBuffer(from: fromDisk) {
-                if !isReleased { gridThumbnailCache.store(buffer, forKey: key) }
-                return buffer.makeImage()
-            }
-        }
-
-        guard let decoded = await decodedPixels(
-            for: page.source, maxPixelSize: maxPixelSize, asksAsDisplay: asksAsDisplay, rotation: rotation
-        ),
-              !isReleased else {
-            return nil
-        }
-        gridThumbnailCache.store(decoded, forKey: key)
-        if usesDisk {
-            let diskKey = await thumbnailDiskKey(maxPixelSize: maxPixelSize)
-            let pageID = pageCacheID
-            let thumbnailCache = diskCaches.thumbnails
-            // 書き込みは待たない(thumbnail(at:)と同じ考え方)。
-            Task.detached(priority: .background) {
-                guard let image = decoded.makeImage() else { return }
-                await thumbnailCache.store(image, bookKey: diskKey, pageID: pageID, recording: recording)
-            }
-        }
-        return decoded.makeImage()
     }
 
     /// 表示用のページ画像(imageCache)が既にあるページなら、それを縮小してサムネイルを作る。
@@ -796,8 +773,7 @@ actor PageLoader {
             }.value
             return (baked ?? raw, sourceExtension)
         }
-        guard let document = pdfDocument(for: container),
-              let pdfPage = document.page(at: pdfPageIndex + 1)
+        guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else { return nil }
         // PDF の参照に触れる前半だけを actor の上で行い、復号・回転・符号化は actor の外で(CLAUDE.md の actor の境界。
         // PDFImageExtractor.extractParts のコメント)。
@@ -839,8 +815,7 @@ actor PageLoader {
             if rotationOverride(for: page) != nil, !OrientationBaking.canWrite(fileExtension: ext) { return "png" }
             return ext
         }
-        guard let document = pdfDocument(for: container),
-              let pdfPage = document.page(at: pdfPageIndex + 1)
+        guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else {
             throw PDFImageExtractor.ExtractionError.imageDataUnavailable(pageNumber: pdfPageIndex + 1)
         }
@@ -875,11 +850,7 @@ actor PageLoader {
         let page = book.pages[index]
         if let cached = pageSizes[page.id] { return cached }
         // 表示のために既に読んだページなら、そのときのヘッダー情報から答える(headerInfoCache参照)。
-        if let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] {
-            let size = (width: cached.header.pixelWidth, height: cached.header.pixelHeight)
-            notePageSize(size, for: page)
-            return size
-        }
+        if let size = notedHeaderSize(of: page) { return size }
         // 網越しの本(StackNest)の寸法は、待っている人が全員取り消したら取り寄せも取り消す(awaitRemote)。
         let sizeWaitKey = "size#\(page.id)"
         let waitsRemotely = isRemoteSource(page.source)
@@ -893,17 +864,13 @@ actor PageLoader {
         if waitsRemotely, !Task.isCancelled,
            let imageTask = inFlightTasks[Self.inFlightKey(cache: imageCache, pageCacheID: cacheID(for: page))], !imageTask.isCancelled {
             _ = await imageTask.value
-            if let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] {
-                let size = (width: cached.header.pixelWidth, height: cached.header.pixelHeight)
-                notePageSize(size, for: page)
-                return size
-            }
+            if let size = notedHeaderSize(of: page) { return size }
         }
 
         // PDFはページ寸法がCGPDFPageから直接取れる(ファイルの読み込み・解析を伴わない)ため、
         // actorの外へ逃がす意味が無い。ここで完結させる。
         if case .pdf(let container, let pageIndex) = page.source {
-            guard let document = pdfDocument(for: container), let pdfPage = document.page(at: pageIndex + 1) else {
+            guard let pdfPage = pdfPage(in: container, at: pageIndex) else {
                 return nil
             }
             // 見たときの(`/Rotate` を反映し、CropBox で切った)寸法。描くもの(renderPDFPixels)と同じ PDFPageGeometry から
@@ -991,6 +958,18 @@ actor PageLoader {
             notePageSize(size, for: page)
         }
         return size
+    }
+
+    /// 控えてあるヘッダーから答える寸法。
+    private func notedHeaderSize(of page: PageRef) -> (width: Int, height: Int)? {
+        guard let header = notedHeader(for: page.source)?.header else { return nil }
+        let size = (width: header.pixelWidth, height: header.pixelHeight)
+        notePageSize(size, for: page)
+        return size
+    }
+
+    private func notedHeader(for source: PageSource) -> (header: ImageDecoder.HeaderInfo, byteCount: Int)? {
+        Self.headerCacheKey(for: source).flatMap { headerInfoCache[$0] }
     }
 
     private func notePageSize(_ size: PageSizeTable.Size, for page: PageRef) {
@@ -1301,7 +1280,7 @@ actor PageLoader {
             // カラープロファイル・アルファチャンネル・ファイルサイズはページ単位では
             // 意味を持たない(nilのまま)。場所・作成日・変更日はPDFファイル自体のもの
             // (書庫の中のPDFなら、その書庫ファイルのもの)。
-            guard let document = pdfDocument(for: container), let pdfPage = document.page(at: pageIndex + 1) else {
+            guard let pdfPage = pdfPage(in: container, at: pageIndex) else {
                 return nil
             }
             // 寸法は見たときのもの(pageSize(at:)と同じ。PDFPageGeometry)。
@@ -1311,7 +1290,7 @@ actor PageLoader {
             // 日付の問い合わせは `FileSystem` の上で(2026-10-25 のハング・クラッシュの監査 A2-4。PDF はネットワーク上にありうる。
             // 以前は actor の上 = 協調スレッドプールで問い合わせていた。書庫の reader を使わないので、actor の外へ出してよい)。
             let revealURL = container.revealURL
-            let dates = await FileSystem.run { access in Self.fileSystemDates(for: revealURL, access: access) }
+            let dates = await FileSystem.run { try? $0.info(revealURL, followingLinks: false, [.dates]).get() }
             return PageImageInfo(
                 fileName: page.displayName,
                 formatDescription: "PDF",
@@ -1320,8 +1299,8 @@ actor PageLoader {
                 colorModel: nil,
                 fileSizeBytes: nil,
                 location: container.displayPath,
-                createdDate: dates.created,
-                modifiedDate: dates.modified,
+                createdDate: dates?.created,
+                modifiedDate: dates?.modified,
                 colorProfileName: nil,
                 hasAlphaChannel: nil
             )
@@ -1332,7 +1311,7 @@ actor PageLoader {
             let header: ImageDecoder.HeaderInfo
             let cachedByteCount: Int?
             // ヘッダーと属性を読むのは `FileSystem` の上で(rawData(for:)と同じ。2026-10-11 の規約監査)。
-            let cached = Self.headerCacheKey(for: page.source).flatMap { headerInfoCache[$0] }
+            let cached = notedHeader(for: page.source)
             let read = await FileSystem.run { (access: borrowing FileAccess) -> (header: ImageDecoder.HeaderInfo?, fileSize: Int?, created: Date?, modified: Date?) in
                 let values = try? access.info(url, followingLinks: false, [.fileSize, .dates]).get()
                 return (cached == nil ? ImageDecoder.headerInfo(ofFileAt: url) : nil,
@@ -1345,26 +1324,16 @@ actor PageLoader {
                 (header, cachedByteCount) = (parsed, nil)
             }
             let fileSize = cachedByteCount.map(Int64.init) ?? read.fileSize.map(Int64.init)
-            let dates = (created: read.created, modified: read.modified)
             return PageImageInfo(
-                fileName: page.displayName,
-                formatDescription: ImageFileFormat.name(forFileName: page.displayName),
-                pixelWidth: header.pixelWidth,
-                pixelHeight: header.pixelHeight,
-                colorModel: header.colorModel,
-                fileSizeBytes: fileSize,
-                location: url.deletingLastPathComponent().path,
-                createdDate: dates.created,
-                modifiedDate: dates.modified,
-                colorProfileName: header.colorProfileName,
-                hasAlphaChannel: header.hasAlpha
+                fileName: page.displayName, header: header, fileSizeBytes: fileSize,
+                location: url.deletingLastPathComponent().path, createdDate: read.created, modifiedDate: read.modified
             )
         case .archive(let locator, let entryPath):
             // 表示のために読んだバイト列から取っておいたヘッダー情報があればそれを使い、
             // 書庫からは読み直さない(headerInfoCache参照)。
             let header: ImageDecoder.HeaderInfo
             let byteCount: Int
-            if let key = Self.headerCacheKey(for: page.source), let cached = headerInfoCache[key] {
+            if let cached = notedHeader(for: page.source) {
                 (header, byteCount) = (cached.header, cached.byteCount)
             } else {
                 guard let data = await rawData(for: page.source),
@@ -1391,26 +1360,10 @@ actor PageLoader {
             // ない(MangaBook.hasBrowsableLocation)。製品名なので訳さない。
             if isRemote { location = "StackNest" }
             return PageImageInfo(
-                fileName: fileName,
-                formatDescription: ImageFileFormat.name(forFileName: fileName),
-                pixelWidth: header.pixelWidth,
-                pixelHeight: header.pixelHeight,
-                colorModel: header.colorModel,
-                fileSizeBytes: Int64(byteCount),
-                location: location,
-                createdDate: dates.created,
-                modifiedDate: dates.modified,
-                colorProfileName: header.colorProfileName,
-                hasAlphaChannel: header.hasAlpha
+                fileName: fileName, header: header, fileSizeBytes: Int64(byteCount),
+                location: location, createdDate: dates.created, modifiedDate: dates.modified
             )
         }
-    }
-
-    /// url自体(フォルダ内の画像ファイル、またはPDFファイル)の、ファイルシステム上の
-    /// 作成日時・更新日時。取得できない場合はnil(pageImageInfo(at:)向け)。
-    private nonisolated static func fileSystemDates(for url: URL, access: borrowing FileAccess) -> (created: Date?, modified: Date?) {
-        let values = try? access.info(url, followingLinks: false, [.dates]).get()
-        return (values?.created, values?.modified)
     }
 
     /// 画像のエクスポート機能(要望)向け: 「見開きを結合してエクスポート」で、2枚の画像を
@@ -1441,7 +1394,7 @@ actor PageLoader {
         let source = book.pages[index].source
         let rotation = rotationOverride(for: book.pages[index])
         if case .pdf(let container, let pageIndex) = source {
-            guard let document = pdfDocument(for: container), let pdfPage = document.page(at: pageIndex + 1),
+            guard let pdfPage = pdfPage(in: container, at: pageIndex),
                   PDFImageExtractor.largestEmbeddedImagePixelSize(of: pdfPage) != nil,
                   let fullScale = pdfRenderScale(for: pdfPage, maxPixelSize: ImageDecoder.exportMaxPixelSize),
                   let displayScale = pdfRenderScale(for: pdfPage, maxPixelSize: ImageDecoder.pageMaxPixelSize),
@@ -1489,7 +1442,7 @@ actor PageLoader {
     private func highResolutionMatchesPageImage(at index: Int) async -> Bool {
         let page = book.pages[index]
         if case .pdf(let container, let pageIndex) = page.source {
-            guard let document = pdfDocument(for: container), let pdfPage = document.page(at: pageIndex + 1) else {
+            guard let pdfPage = pdfPage(in: container, at: pageIndex) else {
                 return false
             }
             return pdfRenderScale(for: pdfPage, maxPixelSize: ImageDecoder.highResolutionMaxPixelSize)
@@ -1757,11 +1710,7 @@ actor PageLoader {
             await acquireThumbnailDecodeSlot()
         }
         defer {
-            if isFullSize {
-                releaseDecodeSlot()
-            } else {
-                releaseThumbnailDecodeSlot()
-            }
+            if isFullSize { decodeSlots.release() } else { thumbnailDecodeSlots.release() }
         }
         guard !Task.isCancelled else { return nil }
 
@@ -1776,21 +1725,10 @@ actor PageLoader {
                     container: container, pageIndex: pageIndex, maxPixelSize: maxPixelSize, rotation: rotation
                 )
             case .file, .archive:
-                let fetched: Data?
-                if let prefetched { fetched = prefetched } else { fetched = await rawData(for: source) }
-                guard let data = fetched else { return nil }
-                guard !Task.isCancelled else { return nil }
                 // decodedImage(for:maxPixelSize:)と同じく、デコードはactorの外で行う。
-                // 書庫内エントリはヘッダー情報も同じバイト列から取っておく(headerInfoCache参照)。
-                let wantsHeader = Self.headerCacheKey(for: source).map { headerInfoCache[$0] == nil } ?? false
-                let orientation = rotation.map(PageRotation.orientation(for:))
-                let decodeTask = Task.detached(priority: .userInitiated) { () -> (PagePixelBuffer?, ImageDecoder.HeaderInfo?) in
-                    (ImageDecoder.decodePixels(data, maxPixelSize: maxPixelSize, orientationOverride: orientation),
-                     wantsHeader ? ImageDecoder.headerInfo(of: data) : nil)
+                return await decoded(source, prefetched: prefetched, rotation: rotation) {
+                    ImageDecoder.decodePixels($0, maxPixelSize: maxPixelSize, orientationOverride: $1)
                 }
-                let (pixels, header) = await decodeTask.value
-                if let header { noteHeaderInfo(header, byteCount: data.count, for: source) }
-                return pixels
             }
         }
         guard let decoded = await decodedImage(
@@ -1861,7 +1799,7 @@ actor PageLoader {
 
     /// テスト用: `occupyDecodeSlotsForTesting` で塞いだ枠を返す。
     func releaseOccupiedDecodeSlotsForTesting(_ count: Int) {
-        for _ in 0..<count { releaseDecodeSlot() }
+        for _ in 0..<count { decodeSlots.release() }
     }
 
     /// テスト用: デコードの空き待ちの数(表示要求の列・先読みの列)。
@@ -1872,10 +1810,6 @@ actor PageLoader {
     /// テスト用: まだ表示要求が合流していない読み込み(先読みだけが握っているもの)の数。表示要求が先読みの読み込みへ
     /// 合流すると、その鍵が外れて数が減る(合流した瞬間をテストが見るため)。
     var cancellableInFlightCountForTesting: Int { cancellableInFlightKeys.count }
-
-    private func releaseDecodeSlot() {
-        decodeSlots.release()
-    }
 
     // MARK: - サムネイルデコードの同時実行数
 
@@ -1903,10 +1837,6 @@ actor PageLoader {
         await withCheckedContinuation { thumbnailDecodeSlots.enqueue($0) }
     }
 
-    private func releaseThumbnailDecodeSlot() {
-        thumbnailDecodeSlots.release()
-    }
-
     /// CGImage → PagePixelBufferの描き写しをバックグラウンドタスクで行う。
     /// `nonisolated static`: actorの状態に触らないことを型で示す(actorの外で走らせるため)。
     private nonisolated static func renderBuffer(from image: CGImage) async -> PagePixelBuffer? {
@@ -1914,6 +1844,25 @@ actor PageLoader {
             PagePixelBuffer(rendering: image)
         }
         return await task.value
+    }
+
+    /// 画像ファイル・書庫の中の画像 1 枚のバイト列を(渡されていなければ)読み、`decode` に渡す。
+    ///
+    /// デコードはactorの外(バックグラウンドタスク)で行い、他のページのリクエストをここで足止めしないようにする。
+    /// 書庫内エントリはヘッダー情報も同じバイト列から取っておく(headerInfoCache参照)。
+    private func decoded<Image: Sendable>(
+        _ source: PageSource, prefetched: Data?, rotation: Int?, decode: @escaping @Sendable (Data, Int?) -> Image?
+    ) async -> Image? {
+        let fetched: Data?
+        if let prefetched { fetched = prefetched } else { fetched = await rawData(for: source) }
+        guard let data = fetched, !Task.isCancelled else { return nil }
+        let wantsHeader = Self.headerCacheKey(for: source).map { headerInfoCache[$0] == nil } ?? false
+        let orientation = rotation.map(PageRotation.orientation(for:))
+        let (image, header) = await Task.detached(priority: .userInitiated) { () -> (Image?, ImageDecoder.HeaderInfo?) in
+            (decode(data, orientation), wantsHeader ? ImageDecoder.headerInfo(of: data) : nil)
+        }.value
+        if let header { noteHeaderInfo(header, byteCount: data.count, for: source) }
+        return image
     }
 
     /// ページ1枚分の実際の取得+デコード(またはPDFの場合は描画)を行う。このメソッド自体は
@@ -1938,24 +1887,9 @@ actor PageLoader {
             guard !Task.isCancelled else { return nil }
             decoded = renderPDFPage(container: container, pageIndex: pageIndex, maxPixelSize: maxPixelSize, rotation: rotation)
         case .file, .archive:
-            let fetched: Data?
-            if let prefetched { fetched = prefetched } else { fetched = await rawData(for: source) }
-            guard let data = fetched else { return nil }
-            guard !Task.isCancelled else { return nil }
-            // デコードはactorの外(バックグラウンドタスク)で行い、
-            // 他のページのリクエストをここで足止めしないようにする。
-            // (Task.detachedのトレーリングクロージャに対する戻り値の型推論がXcodeのバージョンによって
-            //  不安定なことがあるため、クロージャの戻り値の型を明示し、Taskの生成とvalueの待ち受けを
-            //  分けて書くことで確実に型が決まるようにしている)
-            let wantsHeader = Self.headerCacheKey(for: source).map { headerInfoCache[$0] == nil } ?? false
-            let orientation = rotation.map(PageRotation.orientation(for:))
-            let decodeTask = Task.detached(priority: .userInitiated) { () -> (CGImage?, ImageDecoder.HeaderInfo?) in
-                (ImageDecoder.decode(data, maxPixelSize: maxPixelSize, orientationOverride: orientation),
-                 wantsHeader ? ImageDecoder.headerInfo(of: data) : nil)
+            decoded = await self.decoded(source, prefetched: prefetched, rotation: rotation) {
+                ImageDecoder.decode($0, maxPixelSize: maxPixelSize, orientationOverride: $1)
             }
-            let (image, header) = await decodeTask.value
-            if let header { noteHeaderInfo(header, byteCount: data.count, for: source) }
-            decoded = image
         }
 
         guard let decoded else { return nil }
@@ -2116,6 +2050,11 @@ actor PageLoader {
         }
     }
 
+    /// CGPDFDocumentのページ番号は1始まり(pageIndexは0始まり)。
+    private func pdfPage(in container: PDFContainer, at pageIndex: Int) -> CGPDFPage? {
+        pdfDocument(for: container)?.page(at: pageIndex + 1)
+    }
+
     /// PDFの指定ページ(0始まり)を、長辺がmaxPixelSizeに収まる解像度でCGImageとして描画する。
     /// 透過を持つPDFページ(白紙部分が透明になっている場合など)でも、他の画像ページと同様に
     /// 不透明な画像として扱えるよう、白背景の上に描画する。
@@ -2131,9 +2070,7 @@ actor PageLoader {
     private func renderPDFPixels(
         container: PDFContainer, pageIndex: Int, maxPixelSize: CGFloat, rotation: Int? = nil
     ) -> PagePixelBuffer? {
-        guard let document = pdfDocument(for: container) else { return nil }
-        // CGPDFDocumentのページ番号は1始まり(pageIndexは0始まり)。
-        guard let page = document.page(at: pageIndex + 1) else { return nil }
+        guard let page = pdfPage(in: container, at: pageIndex) else { return nil }
 
         // 向き(`/Rotate`)と範囲(CropBox)は Finder(PDFKit)で見たとおりに(PDFPageGeometry のコメント。2026-11-23 まで
         // MediaBox をそのまま描いていて、`/Rotate 180` のページが天地逆に出ていた)。

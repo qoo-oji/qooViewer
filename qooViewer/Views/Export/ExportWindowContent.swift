@@ -623,6 +623,30 @@ private struct CoverHoverPreview: View {
     }
 }
 
+/// 読み込んだ絵(鍵が違う間は回る印、読めなければその旨)。枠いっぱいに、切らずに収める。
+private struct LoadedPreviewImage: View {
+    let loaded: (key: String, image: CGImage?)?
+    let key: String
+
+    var body: some View {
+        if let loaded, loaded.key == key {
+            if let image = loaded.image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                Text("No Preview")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            ProgressView()
+                .controlSize(.small)
+        }
+    }
+}
+
 /// いまのカバーの絵(読み込み中は回る印、読めなければその旨)。枠いっぱいに、切らずに収める。
 ///
 /// 読み直すのは本・カバーの指定(`controller.revision`)・解像度のどれかが変わったときだけ。鍵を`@State`に持つのは、
@@ -638,23 +662,7 @@ private struct CoverPreviewImage: View {
 
     var body: some View {
         let key = key
-        Group {
-            if let loaded, loaded.key == key {
-                if let image = loaded.image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    Text("No Preview")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
+        LoadedPreviewImage(loaded: loaded, key: key)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: key) {
             let image = await controller.coverPreviewImage(forBookID: bookID, maxPixelSize: pixelSize)
@@ -884,21 +892,7 @@ private struct CoverPickerPreviewPane: View {
         VStack(spacing: 6) {
             Group {
                 if let selected {
-                    if let pageImage, pageImage.key == selected.page.sortKey {
-                        if let image = pageImage.image {
-                            Image(decorative: image, scale: 1)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                        } else {
-                            Text("No Preview")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
+                    LoadedPreviewImage(loaded: pageImage, key: selected.page.sortKey)
                 } else {
                     CoverPreviewImage(bookID: bookID, controller: controller, pixelSize: Self.pixelSize)
                 }

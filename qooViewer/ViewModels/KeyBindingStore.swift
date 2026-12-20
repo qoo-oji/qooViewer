@@ -251,13 +251,8 @@ final class KeyBindingStore: ObservableObject {
     /// 表示モードを踏まえて、実際に実行すべき操作を解決する。
     /// 基本モード以外では、まずそのモードの上書きを引き、無ければ基本の割り当てへ
     /// フォールバックする(cooViewerのgetKeyAction:mod:mode:と同じ2段構え)。
-    func resolvedAction(for key: RemappableKey, in mode: ScalingMode) -> ViewerAction? {
-        assignedAction(for: key, in: mode) ?? keyBindings[key.id]
-    }
-
-    /// resolvedAction(for:in:)のマウス版。
-    func resolvedAction(for trigger: MouseTrigger, in mode: ScalingMode) -> ViewerAction? {
-        assignedAction(for: trigger, in: mode) ?? mouseBindings[trigger.id]
+    func resolvedAction(for input: some RemappableInput, in mode: ScalingMode) -> ViewerAction? {
+        assignedAction(for: input, in: mode) ?? self[keyPath: input.bindings][input.id]
     }
 
     /// クリックに対して、実際に実行すべき操作を解決する。
@@ -322,7 +317,7 @@ final class KeyBindingStore: ObservableObject {
     func setWheelBehavior(_ behavior: WheelScrollBehavior, in mode: ScalingMode) {
         guard modeWheelBehaviors[mode] != behavior else { return }
         modeWheelBehaviors[mode] = behavior
-        persistWheelBehaviors()
+        persist(modeWheelBehaviors, forKey: modeWheelDefaultsKey)
     }
 
     /// そのモードでの「上/下/左/右へスクロール」1回あたりの移動量(ポイント)。
@@ -340,86 +335,27 @@ final class KeyBindingStore: ObservableObject {
         modeScrollSteps[mode] = step
         // スライダーのドラッグ中は 1 目盛りごとに呼ばれるので、変わった 1 つだけを書く(2026-09-25 の監査。以前は割り当て 6 つの
         // JSON を目盛りごとに全部書き直していた)。
-        persistScrollSteps()
+        persist(modeScrollSteps, forKey: modeScrollStepDefaultsKey)
     }
 
     // MARK: - 設定画面からの参照・編集(フォールバックなし、モード単位)
 
     /// そのモードに**直接**割り当てられている操作(フォールバックしない)。
-    /// 設定画面の表示と、キー重複チェックに使う。
-    func assignedAction(for key: RemappableKey, in mode: ScalingMode) -> ViewerAction? {
-        mode == Self.baseMode ? keyBindings[key.id] : modeKeyBindings[mode]?[key.id]
+    /// 設定画面の表示と、足すときに断る理由になる「そのモードで既に割り当てられている別の操作」の確認に使う。
+    func assignedAction(for input: some RemappableInput, in mode: ScalingMode) -> ViewerAction? {
+        mode == Self.baseMode ? self[keyPath: input.bindings][input.id] : self[keyPath: input.modeBindings][mode]?[input.id]
     }
 
-    /// assignedAction(for:in:)のマウス版。
-    func assignedAction(for trigger: MouseTrigger, in mode: ScalingMode) -> ViewerAction? {
-        mode == Self.baseMode ? mouseBindings[trigger.id] : modeMouseBindings[mode]?[trigger.id]
-    }
-
-    /// 設定画面でキーを足すとき、断る理由になる「そのモードで既に割り当てられている別の操作」。
-    ///
-    /// 以前は、機能を隠しているために設定画面に行の無い操作(お気に入りの既定の ⌥A / ⌥B)を数えなかった(2026-10-04 の監査
-    /// BE-14 = ST-11 ―― 見えない操作を理由に断られ、行が無いので外す手段も無かった)。お気に入りを 2026-10-24 に削除して、
-    /// 隠れた操作は無くなった。保存されていたお気に入りの割り当ては、読むときに知らない操作名として落ちる(resolveActions)。
-    func conflictingAction(for key: RemappableKey, in mode: ScalingMode) -> ViewerAction? {
-        assignedAction(for: key, in: mode)
-    }
-
-    /// conflictingAction(for:in:)のマウス版。
-    func conflictingAction(for trigger: MouseTrigger, in mode: ScalingMode) -> ViewerAction? {
-        assignedAction(for: trigger, in: mode)
-    }
-
-    /// action にそのモードで現在割り当てられているキーの一覧を返す(複数割り当て対応)。
-    /// 表示順が毎回ばらつかないよう、RemappableKey.selectable の並び順に合わせて返す。
-    func keys(for action: ViewerAction, in mode: ScalingMode) -> [RemappableKey] {
-        RemappableKey.selectable.filter { assignedAction(for: $0, in: mode) == action }
-    }
-
-    /// keys(for:in:)のマウス版。表示順が毎回ばらつかないよう、MouseTrigger.selectable の
-    /// 並び順(ボタン→位置→修飾キー、最後にホイール)に合わせて返す。
-    func triggers(for action: ViewerAction, in mode: ScalingMode) -> [MouseTrigger] {
-        MouseTrigger.selectable.filter { assignedAction(for: $0, in: mode) == action }
-    }
-
-    /// action にキーを1つ追加で割り当てる。既にこの操作に割り当て済みのキーを指定した場合は
-    /// 何もしない。別の操作に割り当て済みのキーかどうかの確認は呼び出し側(設定画面)が
-    /// assignedAction(for:in:)で行い、重複する場合はそもそもここへ来ない。
+    /// キー・トリガー 1 つの割り当てを書いて保存する(nil なら外す)。別の操作に割り当て済みかどうかの確認は
+    /// 呼び出し側(設定画面)が assignedAction(for:in:)で行い、重複する場合はそもそもここへ来ない。
     ///
     /// モードが違えば同じキーを別の操作に割り当ててよい(それがモード別設定の目的そのもの)。
-    func addKeyBinding(_ action: ViewerAction, for key: RemappableKey, in mode: ScalingMode) {
-        guard assignedAction(for: key, in: mode) != action else { return }
-        assign(action, to: key.id, in: mode, base: \.keyBindings, modes: \.modeKeyBindings)
-    }
-
-    /// 指定したキー1つの割り当てだけを、そのモードから外す。
-    func removeKeyBinding(for key: RemappableKey, in mode: ScalingMode) {
-        assign(nil, to: key.id, in: mode, base: \.keyBindings, modes: \.modeKeyBindings)
-    }
-
-    /// addKeyBinding(_:for:in:)のマウス版。競合の確認は呼び出し側(設定画面)が行う。
-    func addMouseBinding(_ action: ViewerAction, for trigger: MouseTrigger, in mode: ScalingMode) {
-        guard assignedAction(for: trigger, in: mode) != action else { return }
-        assign(action, to: trigger.id, in: mode, base: \.mouseBindings, modes: \.modeMouseBindings)
-    }
-
-    /// 指定したトリガー1つの割り当てだけを、そのモードから外す。
-    func removeMouseBinding(for trigger: MouseTrigger, in mode: ScalingMode) {
-        assign(nil, to: trigger.id, in: mode, base: \.mouseBindings, modes: \.modeMouseBindings)
-    }
-
-    /// キー・マウスの割り当て 1 つを書いて保存する(nil なら外す)。
-    private func assign(
-        _ action: ViewerAction?, to id: String, in mode: ScalingMode,
-        base: ReferenceWritableKeyPath<KeyBindingStore, [String: ViewerAction]>,
-        modes: ReferenceWritableKeyPath<KeyBindingStore, [ScalingMode: [String: ViewerAction]]>
-    ) {
+    func assign(_ action: ViewerAction?, to input: some RemappableInput, in mode: ScalingMode) {
+        guard assignedAction(for: input, in: mode) != action else { return }
         if mode == Self.baseMode {
-            self[keyPath: base][id] = action
-        } else if let action {
-            self[keyPath: modes][mode, default: [:]][id] = action
+            self[keyPath: input.bindings][input.id] = action
         } else {
-            self[keyPath: modes][mode]?[id] = nil
+            self[keyPath: input.modeBindings][mode, default: [:]][input.id] = action
         }
         persist()
     }
@@ -440,36 +376,23 @@ final class KeyBindingStore: ObservableObject {
     }
 
     private func persist() {
-        persistBindings(keyBindings, forKey: keyDefaultsKey)
-        persistBindings(mouseBindings, forKey: mouseDefaultsKey)
-        // モード別はScalingModeのrawValueをキーにした入れ子の辞書として1つにまとめて保存する。
-        persistModeBindings(modeKeyBindings, forKey: modeKeyDefaultsKey)
-        persistModeBindings(modeMouseBindings, forKey: modeMouseDefaultsKey)
-        persistWheelBehaviors()
-        persistScrollSteps()
+        defaults.encode(keyBindings, forKey: keyDefaultsKey)
+        defaults.encode(mouseBindings, forKey: mouseDefaultsKey)
+        persist(modeKeyBindings, forKey: modeKeyDefaultsKey)
+        persist(modeMouseBindings, forKey: modeMouseDefaultsKey)
+        persist(modeWheelBehaviors, forKey: modeWheelDefaultsKey)
+        persist(modeScrollSteps, forKey: modeScrollStepDefaultsKey)
     }
 
-    private func persistWheelBehaviors() {
-        let wheels = Dictionary(uniqueKeysWithValues: modeWheelBehaviors.map { ($0.key.rawValue, $0.value) })
-        defaults.encode(wheels, forKey: modeWheelDefaultsKey)
+    /// モード別の値は、ScalingModeのrawValueをキーにした辞書として1つにまとめて保存する。
+    private func persist(_ values: [ScalingMode: some Encodable], forKey key: String) {
+        defaults.encode(Dictionary(uniqueKeysWithValues: values.map { ($0.key.rawValue, $0.value) }), forKey: key)
     }
 
-    private func persistScrollSteps() {
-        let steps = Dictionary(uniqueKeysWithValues: modeScrollSteps.map { ($0.key.rawValue, $0.value) })
-        defaults.encode(steps, forKey: modeScrollStepDefaultsKey)
-    }
-
-    /// キーボードもマウスも「識別子の文字列 -> 操作」という同じ形なので、保存も1つで足りる
-    /// (RemappableKey.id / MouseTrigger.id)。
-    private func persistBindings(_ bindings: [String: ViewerAction], forKey key: String) {
-        defaults.encode(bindings, forKey: key)
-    }
-
-    private func persistModeBindings(
-        _ bindings: [ScalingMode: [String: ViewerAction]], forKey key: String
-    ) {
-        let dict = Dictionary(uniqueKeysWithValues: bindings.map { ($0.key.rawValue, $0.value) })
-        defaults.encode(dict, forKey: key)
+    private func loadModeValues<Value: Decodable>(_ type: Value.Type, forKey key: String) -> [ScalingMode: Value]? {
+        defaults.decoded([String: Value].self, forKey: key).map { decoded in
+            Dictionary(uniqueKeysWithValues: decoded.compactMap { raw, value in ScalingMode(rawValue: raw).map { ($0, value) } })
+        }
     }
 
     private func load() {
@@ -497,15 +420,8 @@ final class KeyBindingStore: ObservableObject {
         } else if let legacy = loadModeBindings(forKey: legacyModeMouseDefaultsKey) {
             modeMouseBindings = legacy.mapValues(Self.migratedLegacyMouseBindings)
         }
-        loadModeWheelBehaviors()
-        if let decoded = defaults.decoded([String: Double].self, forKey: modeScrollStepDefaultsKey)
-        {
-            modeScrollSteps = Dictionary(
-                uniqueKeysWithValues: decoded.compactMap { raw, value in
-                    ScalingMode(rawValue: raw).map { ($0, value) }
-                }
-            )
-        }
+        if let decoded = loadModeValues(WheelScrollBehavior.self, forKey: modeWheelDefaultsKey) { modeWheelBehaviors = decoded }
+        if let decoded = loadModeValues(Double.self, forKey: modeScrollStepDefaultsKey) { modeScrollSteps = decoded }
     }
 
     /// 「トリガー -> 操作」形式だった頃のInputTrigger(4択)のrawValueと、対応する
@@ -570,16 +486,6 @@ final class KeyBindingStore: ObservableObject {
         return result
     }
 
-    private func loadModeWheelBehaviors() {
-        guard let decoded = defaults.decoded([String: WheelScrollBehavior].self, forKey: modeWheelDefaultsKey)
-        else { return }
-        modeWheelBehaviors = Dictionary(
-            uniqueKeysWithValues: decoded.compactMap { raw, value in
-                ScalingMode(rawValue: raw).map { ($0, value) }
-            }
-        )
-    }
-
     /// 保存済みの割り当てを読む。
     ///
     /// **値を1件ずつ解決する**のが要点。辞書ごと `[String: ViewerAction]` にデコードすると、
@@ -588,9 +494,7 @@ final class KeyBindingStore: ObservableObject {
     /// 「削除」が別々だった頃)に保存された `addBookmark` が残っているデータがあった。
     /// ここでは知らない名前をその1件だけ捨て、残りは活かす。
     private func loadBindings(forKey key: String) -> [String: ViewerAction]? {
-        guard let decoded = defaults.decoded([String: String].self, forKey: key)
-        else { return nil }
-        return Self.resolveActions(decoded)
+        defaults.decoded([String: String].self, forKey: key).map(Self.resolveActions)
     }
 
     /// 過去のバージョンで使っていた操作名と、今の操作の対応。どちらも「追加」と「削除」を
@@ -614,13 +518,23 @@ final class KeyBindingStore: ObservableObject {
     }
 
     private func loadModeBindings(forKey key: String) -> [ScalingMode: [String: ViewerAction]]? {
-        guard let decoded = defaults.decoded([String: [String: String]].self, forKey: key)
-        else { return nil }
-        return Dictionary(
-            uniqueKeysWithValues: decoded.compactMap { raw, bindings in
-                ScalingMode(rawValue: raw).map { ($0, Self.resolveActions(bindings)) }
-            }
-        )
+        loadModeValues([String: String].self, forKey: key)?.mapValues(Self.resolveActions)
     }
+}
 
+/// 操作を割り当てられる入力(キーとマウスのトリガー)。割り当ては `KeyBindingStore` のそれぞれの表に「id -> 操作」で持つ。
+@MainActor
+protocol RemappableInput: Identifiable where ID == String {
+    var bindings: ReferenceWritableKeyPath<KeyBindingStore, [String: ViewerAction]> { get }
+    var modeBindings: ReferenceWritableKeyPath<KeyBindingStore, [ScalingMode: [String: ViewerAction]]> { get }
+}
+
+extension RemappableKey: RemappableInput {
+    var bindings: ReferenceWritableKeyPath<KeyBindingStore, [String: ViewerAction]> { \.keyBindings }
+    var modeBindings: ReferenceWritableKeyPath<KeyBindingStore, [ScalingMode: [String: ViewerAction]]> { \.modeKeyBindings }
+}
+
+extension MouseTrigger: RemappableInput {
+    var bindings: ReferenceWritableKeyPath<KeyBindingStore, [String: ViewerAction]> { \.mouseBindings }
+    var modeBindings: ReferenceWritableKeyPath<KeyBindingStore, [ScalingMode: [String: ViewerAction]]> { \.modeMouseBindings }
 }

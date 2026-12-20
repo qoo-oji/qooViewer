@@ -107,6 +107,33 @@ struct ListWindowResult: View {
     }
 }
 
+/// ツールバーの絞り込みのポップアップ。見出しは出さず、絞り込みのマークを選択中の値の先頭に付ける(ユーザー要望。見出しと値で
+/// 横に長くなっていたぶんを詰める)。各項目をLabelにすると、閉じているときのボタンにもマーク付きで表示される。ラベル自体は
+/// labelsHiddenで残してあるためVoiceOverでは読み上げられ、マウスにはツールチップで補う。
+///
+/// ツールバーの上では、Label項目のPickerは既定だとアイコンだけに畳まれて選択中の文字が消える(実測)。
+/// .labelStyle(.titleAndIcon)を明示して「マーク＋選択中の値」にする。
+struct ListFilterPicker<Filter: SettingsOption>: View where Filter.AllCases: RandomAccessCollection {
+    let titleKey: LocalizedStringKey
+    @Binding var selection: Filter
+
+    var body: some View {
+        Picker(selection: $selection) {
+            ForEach(Filter.allCases) { filter in
+                Label(filter.titleKey, systemImage: "line.3.horizontal.decrease.circle")
+                    .tag(filter)
+            }
+        } label: {
+            Text(titleKey)
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .labelStyle(.titleAndIcon)
+        .fixedSize()
+        .help(titleKey)
+    }
+}
+
 /// ツールバーの「すべて選択」。ツールバーにチェックボックスは載らないため、すべて選ばれている間だけ色が付くトグルボタンにする。
 /// 対象は今一覧に出ている行だけ(`Set.setSelected`)。
 ///

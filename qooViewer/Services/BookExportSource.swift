@@ -96,27 +96,102 @@ extension BookExportOptions {
 /// 本の書き出し(CBZ・EPUB・PDF)が共通に使う、書き出すページの用意・書誌の整え方・失敗の知らせ(2026-12-18。
 /// docs/plans/duplicate-implementations-audit-2026-12-18.md の B1)。3 つの書き出しが同じ前半をそれぞれ写していたものをまとめた。
 nonisolated struct BookExportSource {
-    /// 書き出す順のページ(除外を落とし、並べ替えを反映したもの)。
+    private let book: MangaBook
+    /// 書き出す順のページ(除外を落とし、並べ替えを反映したもの)。1 枚以上ある。
     let orderedPages: [PageRef]
     /// pageKey → 元の book.pages の位置(PageLoader は元の並びのまま本を持っているため)。
     let originalIndexByKey: [String: Int]
     let pageLoader: PageLoader
 
     /// - Throws: 書き出せるページが 1 枚も無ければ `BookExportError.noEligiblePages`。
-    init(
-        book: MangaBook, pageOrderOverride: [String]?, pageOverrides: [String: PageLayoutState],
-        includeExcludedPages: Bool, pageRotations: [String: Int]
-    ) throws {
-        let excludedKeys: Set<String> = includeExcludedPages
+    init(_ input: BookExportInput, options: BookExportOptions) throws {
+        book = input.book
+        let excludedKeys: Set<String> = options.includeExcludedPages
             ? []
-            : Set(pageOverrides.filter { $0.value == .excluded }.map(\.key))
-        orderedPages = EffectivePageOrder.orderedPages(for: book, pageOrderOverride: pageOrderOverride, excludedKeys: excludedKeys)
+            : Set(input.pageOverrides.filter { $0.value == .excluded }.map(\.key))
+        orderedPages = EffectivePageOrder.orderedPages(
+            for: book, pageOrderOverride: input.pageOrderOverride, excludedKeys: excludedKeys
+        )
         guard !orderedPages.isEmpty else { throw BookExportError.noEligiblePages }
         var indexByKey: [String: Int] = [:]
         for (index, page) in book.pages.enumerated() { indexByKey[page.sortKey] = index }
         originalIndexByKey = indexByKey
         // リソースモニタには本の名前を出さない(書き出しはシークレットウインドウの本でも走る)。
-        pageLoader = PageLoader(book: book, memoryUsageRole: .exporting, rotationOverrides: pageRotations)
+        pageLoader = PageLoader(book: book, memoryUsageRole: .exporting, rotationOverrides: input.pageRotations)
+    }
+
+    func unavailable(_ page: PageRef) -> BookExportError {
+        .pageImageUnavailable(pageName: page.location(inBookAt: book.sourceURL).fullPath)
+    }
+
+    /// 書き出す画像の拡張子。PDF の場合だけ実際に埋め込まれている画像の形式(JPEG→jpg / 可逆形式→png)から決まるため、PageLoader に
+    /// 問い合わせる。対応していない形式や読み出せないページがあればここでエラーになり、書き出し先を作る前に中断できる
+    /// (書き込みのループで初めて気付くと、途中まで書いたファイルが残る)。
+    func imageFileExtension(of page: PageRef) async throws -> String {
+        guard let index = originalIndexByKey[page.sortKey] else { throw unavailable(page) }
+        return try await pageLoader.exportableImageFileExtension(at: index)
+    }
+
+    func image(of page: PageRef) async throws -> (data: Data, fileExtension: String) {
+        guard let index = originalIndexByKey[page.sortKey], let image = try await pageLoader.exportableImage(at: index)
+        else { throw unavailable(page) }
+        return image
+    }
+
+    /// カバーに選んだが書き出すページに無い(除外した)ページの画像。取り出せなければ nil(カバーの指定だけを諦める)。
+    func coverImage(forPageKey pageKey: String) async -> (data: Data, fileExtension: String)? {
+        guard let index = originalIndexByKey[pageKey] else { return nil }
+        return try? await pageLoader.exportableImage(at: index)
+    }
+}
+
+/// 書き出す画像のファイル名を、出力順に 1 つずつ決める。連番リネームが OFF のときだけ元の名前を活かす。
+///
+/// 元が PDF の本は、ページに「元のファイル名」という単位が無いため、連番リネームの設定に関わらず常にページ順の6桁連番にする
+/// (ユーザー指定)。ほかの本の連番の桁数は、出力するページ数の桁数に応じて可変(例: 100ページなら3桁で"000"〜)。
+nonisolated struct ExportImageNames {
+    private let isPDFSource: Bool
+    private let renumbers: Bool
+    private let digitWidth: Int
+    private var count = 0
+    private var used: Set<String> = []
+
+    init(pages: [PageRef], imageCount: Int, options: BookExportOptions) {
+        isPDFSource = pages.first.map { if case .pdf = $0.source { true } else { false } } ?? false
+        renumbers = options.renumberImagesSequentially
+        digitWidth = String(imageCount).count
+    }
+
+    mutating func next(base: String, extension ext: String) -> String {
+        defer { count += 1 }
+        if isPDFSource { return String(format: "%06d.%@", count + 1, ext) }
+        if renumbers { return String(format: "%0\(digitWidth)d.%@", count, ext) }
+        return PageFileName.unique(base: base, extension: ext, numbering: .hyphen, used: &used)
+    }
+}
+
+extension ZipWriter {
+    /// 1 エントリを FileSystem の上で書く(`addEntry`)。
+    nonisolated func add(_ path: String, _ data: Data, compressed: Bool = true) async throws {
+        try await FileSystem.run { try self.addEntry(path: path, data: data, compressed: compressed, access: $0) }
+    }
+
+    /// 書き出しの zip を作って `body` で中身を書き、閉じる。
+    ///
+    /// zip の作成と書き込みは FileSystem の上で(書庫の共通部品の ZipWriter。1 エントリずつ。2026-10-11 の規約監査)。
+    /// 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
+    nonisolated static func export(
+        _ format: BookExportError.Format, to destination: WriteTarget, body: (ZipWriter) async throws -> Void
+    ) async throws {
+        do {
+            let archive = try await FileSystem.run { try ZipWriter.create(at: destination, access: $0) }
+            try await body(archive)
+            await FileSystem.run { archive.close(access: $0) }
+        } catch let error as BookExportError {
+            throw error
+        } catch {
+            throw BookExportError.writeFailed(format, underlying: error)
+        }
     }
 }
 

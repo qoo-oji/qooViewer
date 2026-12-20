@@ -22,12 +22,7 @@ nonisolated enum PDFExporter {
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
     @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
-        let source = try BookExportSource(
-            book: input.book, pageOrderOverride: input.pageOrderOverride, pageOverrides: input.pageOverrides,
-            includeExcludedPages: options.includeExcludedPages, pageRotations: input.pageRotations
-        )
-        let orderedPages = source.orderedPages
-        let originalIndexByKey = source.originalIndexByKey
+        let source = try BookExportSource(input, options: options)
         let pageLoader = source.pageLoader
 
         // book.titleは元のファイル/フォルダ名。PDFにファイル名は入らないが、書誌メタデータは
@@ -96,10 +91,10 @@ nonisolated enum PDFExporter {
         var pageNumberByOriginalKey: [String: Int] = [:]
         var pageNumber = 0
         var context: CGContext?
-        for page in orderedPages {
+        for page in source.orderedPages {
             // 書き出しの「キャンセル」はページごとに見る(2026-10-04 の監査 TW-4。書きかけは呼び出し側が一時ファイルごと捨てる)。
             try Task.checkCancellation()
-            guard let originalIndex = originalIndexByKey[page.sortKey] else { continue }
+            guard let originalIndex = source.originalIndexByKey[page.sortKey] else { continue }
 
             // 描画に必要な材料(元PDFのページ、または画像)を先に用意する。用意できない
             // ページは飛ばす(この時点ではまだ書き出し先に触れない)。

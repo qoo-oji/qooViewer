@@ -83,11 +83,7 @@ struct KeyBindingSettingsView: View {
             // 「操作名を上、割り当てキーを下」に積んでいくと項目数分だけ縦に伸びて見づらいため、
             // Gridで「操作名は左列、割り当てキーは右列」の2カラムに揃えて表示する。
             Section {
-                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    ForEach(assignableActions) { action in
-                        KeyBindingRow(action: action, store: store, mode: editingMode)
-                    }
-                }
+                BindingGrid(assignableActions) { KeyBindingRow(action: $0, store: store, mode: editingMode) }
             } header: {
                 Text("Keyboard")
             }
@@ -123,28 +119,74 @@ struct KeyBindingRow: View {
         RemappableKey.selectable.filter { store.assignedAction(for: $0, in: mode) != action }
     }
 
-    /// 追加しようとしたキーが既に別の操作に割り当てられていた場合に、警告アラートへ
-    /// 渡すための情報。どのキーが、どの操作に割り当て済みかをアラートの文面で示すために
-    /// 両方保持しておく。
-    private struct ConflictingKeyAssignment: Identifiable {
-        var id: String { key.id }
-        let key: RemappableKey
-        let existingAction: ViewerAction
-    }
-
-    @State private var conflictingKey: ConflictingKeyAssignment?
+    /// 追加しようとしたが、既に別の操作に割り当てられていたキー。
+    @State private var conflictingKey: RemappableKey?
 
     /// 選んだキーを実際にこの操作へ割り当てる前に、既に別の操作へ割り当て済みでないか
     /// 確認する。割り当て済みの場合は追加を行わず(拒否)、どの操作に割り当てられているかを
     /// 示す警告アラートを表示するだけにする。同じ操作への割り当てなら(通常この一覧には
-    /// 出てこないが念のため)そのままstore.addKeyBindingへ委ねる。
+    /// 出てこないが)上と同じ扱いになる。
     private func addKeyBindingIfAvailable(_ key: RemappableKey) {
-        if let existingAction = store.conflictingAction(for: key, in: mode), existingAction != action {
-            conflictingKey = ConflictingKeyAssignment(key: key, existingAction: existingAction)
-            return
-        }
-        store.addKeyBinding(action, for: key, in: mode)
+        guard store.assignedAction(for: key, in: mode) == nil else { return conflictingKey = key }
+        store.assign(action, to: key, in: mode)
     }
+
+    var body: some View {
+        BindingRow(
+            action: action, inputs: RemappableKey.selectable.filter { store.assignedAction(for: $0, in: mode) == action },
+            removeHelp: "Remove This Key", addHelp: "Add a Key",
+            label: { Text($0.displayName) }, remove: { store.assign(nil, to: $0, in: mode) }
+        ) {
+            ForEach(availableKeysToAdd) { key in
+                Button(key.displayName) { addKeyBindingIfAvailable(key) }
+            }
+        }
+        // 選んだキーが既に別の操作へ割り当て済みだった場合の警告。どのキーがどの操作に
+        // 割り当てられているかを文面に含めることで、ユーザーが次にどう対処すべきか
+        // (先にその操作側で外すか、別のキーを選ぶか)判断できるようにする。
+        .alert(item: $conflictingKey) { key in
+            .alreadyAssigned("Shortcut Already In Use", Text(key.displayName), to: store.assignedAction(for: key, in: mode))
+        }
+    }
+}
+
+extension Alert {
+    /// 足そうとしたキー・トリガーが、別の操作に割り当て済みだった。
+    static func alreadyAssigned(_ title: LocalizedStringKey, _ input: Text, to action: ViewerAction?) -> Alert {
+        Alert(
+            title: Text(title),
+            message: Text("“") + input + Text("” is already assigned to “") + Text((action ?? .none).titleKey) + Text("”."),
+            dismissButton: .default(Text("OK"))
+        )
+    }
+}
+
+/// 「操作名は左列、割り当ては右列」の2カラムに揃えた操作の一覧。
+struct BindingGrid<Row: View>: View {
+    private let actions: [ViewerAction]
+    private let row: (ViewerAction) -> Row
+
+    init(_ actions: [ViewerAction], @ViewBuilder row: @escaping (ViewerAction) -> Row) {
+        (self.actions, self.row) = (actions, row)
+    }
+
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
+            ForEach(actions, content: row)
+        }
+    }
+}
+
+/// 操作 1 つの行。割り当て済みのキー・トリガーを、外すボタンの付いたチップで並べ、最後に足すメニューを置く。
+struct BindingRow<Input: RemappableInput, AddMenu: View>: View {
+    let action: ViewerAction
+    /// いま割り当てられているもの(表示順が毎回ばらつかないよう、`selectable` の並び順)。
+    let inputs: [Input]
+    let removeHelp: LocalizedStringKey
+    let addHelp: LocalizedStringKey
+    let label: (Input) -> Text
+    let remove: (Input) -> Void
+    @ViewBuilder let addMenu: AddMenu
 
     var body: some View {
         GridRow(alignment: .top) {
@@ -152,22 +194,20 @@ struct KeyBindingRow: View {
                 .frame(minWidth: 160, alignment: .leading)
                 .padding(.top, 2)
 
-            // 複数のキーが割り当てられている場合、横に並べると行の高さがバラバラになって
-            // かえって見づらいため、1キー1行で縦に並べる(追加用Pickerは一番下)。
+            // 複数割り当てられている場合、横に並べると行の高さがバラバラになって
+            // かえって見づらいため、1つ1行で縦に並べる(追加用のボタンは一番下)。
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(store.keys(for: action, in: mode)) { key in
+                ForEach(inputs) { input in
                     HStack(spacing: 3) {
-                        Text(key.displayName)
+                        label(input)
                             .font(.callout)
-                        Button {
-                            store.removeKeyBinding(for: key, in: mode)
-                        } label: {
+                        Button { remove(input) } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .help("Remove This Key")
+                        .help(removeHelp)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -176,35 +216,15 @@ struct KeyBindingRow: View {
 
                 // 「(キーを追加)」というテキストのPickerだと、割り当て済みのキー(チップ)と
                 // 並んだときに文字だけ浮いて見えるため、他のキー同様コンパクトな+ボタンにしている。
-                // 押すとメニューで選択可能なキーの一覧が開き、選ぶとその場でaddKeyBindingが呼ばれる
+                // 押すとメニューで選択可能なものの一覧が開き、選ぶとその場で割り当てる
                 // (Pickerと違い「現在の選択」を保持し続ける必要がないので、Menu+Buttonの組み合わせで
                 // 十分表現できる)。
-                Menu {
-                    ForEach(availableKeysToAdd) { key in
-                        Button(key.displayName) {
-                            addKeyBindingIfAvailable(key)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "plus.circle")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Add a Key")
+                Menu { addMenu } label: { Image(systemName: "plus.circle") }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help(addHelp)
             }
             .gridColumnAlignment(.leading)
-        }
-        // 選んだキーが既に別の操作へ割り当て済みだった場合の警告。どのキーがどの操作に
-        // 割り当てられているかを文面に含めることで、ユーザーが次にどう対処すべきか
-        // (先にその操作側で外すか、別のキーを選ぶか)判断できるようにする。
-        .alert(item: $conflictingKey) { conflict in
-            Alert(
-                title: Text("Shortcut Already In Use"),
-                message: Text("“") + Text(conflict.key.displayName)
-                    + Text("” is already assigned to “") + Text(conflict.existingAction.titleKey)
-                    + Text("”."),
-                dismissButton: .default(Text("OK"))
-            )
         }
     }
 }

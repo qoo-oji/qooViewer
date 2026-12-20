@@ -300,26 +300,7 @@ struct CollectionGridView: View {
     private var emptyMessage: some View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
-            if appState.isPrivateWindow {
-                // シークレットウインドウであることと、その意味(何も記録されない)を、本を開く前に
-                // 明示する。タイトルバーの「(シークレット)」だけでは見落とされるため。
-                VStack(spacing: 6) {
-                    Label("Private Window", systemImage: "eyeglasses")
-                        .font(.headline)
-                    Text("Books opened in this window leave no trace: no history, reading position, bookmarks, layouts, metadata, or thumbnail cache is saved.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                // 文字だけの塊なので、面の「文字の影」設定に乗せる(すりガラス面の決まりごと)。
-                .panelOutlinedContent()
-                .padding(.bottom, 8)
-            }
-            Image(systemName: "books.vertical")
-                .font(.system(size: 56))
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
+            EmptyHomeHeader(isPrivateWindow: appState.isPrivateWindow)
             Text("No collections to show")
                 .foregroundStyle(.secondary)
                 .panelOutlinedContent()

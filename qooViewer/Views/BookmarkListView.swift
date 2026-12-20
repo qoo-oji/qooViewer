@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// 左ペイン(4.1節)の絞り込みドロップダウン。
-enum EditorBookFilter: String, CaseIterable, Identifiable {
+enum EditorBookFilter: String, SettingsOption {
     case all
     case hasBookmarks
     case hasLayout
@@ -19,7 +19,7 @@ enum EditorBookFilter: String, CaseIterable, Identifiable {
 }
 
 /// 右ペイン(4.2節)の絞り込みドロップダウン。
-enum EditorPageFilter: String, CaseIterable, Identifiable {
+enum EditorPageFilter: String, SettingsOption {
     case all
     case hasBookmarks
 
@@ -679,33 +679,7 @@ struct BookmarkEditorView: View {
                 // 「Filter Books」「Filter Pages」と別々にして取り違えを防ぐ。
                 .toolbar {
                     ToolbarItemGroup(placement: .principal) {
-                        // ユーザー要望: 「絞り込み」という見出しは出さず、絞り込みの
-                        // マークを選択中の値の先頭に付ける(見出しと値で横に長くなって
-                        // いたぶんを詰める)。各項目をLabelにすると、閉じているときの
-                        // ボタンにもマーク付きで表示される。ラベル自体はlabelsHiddenで
-                        // 残してあるためVoiceOverでは読み上げられ、マウスには
-                        // ツールチップで補う。
-                        //
-                        // ツールバーの上では、Label項目のPickerは既定だとアイコンだけに
-                        // 畳まれて選択中の文字が消える(実測)。.labelStyle(.titleAndIcon)を
-                        // 明示して、ペイン内に置いていたときと同じ「マーク＋選択中の値」に戻す。
-                        Picker(selection: withoutAnimation($bookFilter)) {
-                            ForEach(EditorBookFilter.allCases) { filter in
-                                Label {
-                                    Text(filter.titleKey)
-                                } icon: {
-                                    Image(systemName: "line.3.horizontal.decrease.circle")
-                                }
-                                .tag(filter)
-                            }
-                        } label: {
-                            Text("Filter Books")
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .labelStyle(.titleAndIcon)
-                        .fixedSize()
-                        .help("Filter Books")
+                        ListFilterPicker(titleKey: "Filter Books", selection: withoutAnimation($bookFilter))
 
                         // 並べ替え(ユーザー要望: 「名前(A→Z)」「名前(Z→A)」…と6項目を
                         // 並べる形ではなく、基準3種類と昇順/降順の2つを別々に選ばせる形に
@@ -2109,28 +2083,8 @@ private struct BookmarkDetailPane: View {
             // 終わるまでは操作させない(viewModel.isBookReadyのコメント参照)。シークレットフォルダの本も(`canEdit`)。
             .disabled(!viewModel.isBookReady || !viewModel.canEdit)
 
-            // 左ペインの絞り込みと同じ見せ方(見出しは出さず、マークを選択中の値の
-            // 先頭に付ける)に揃える。ツールバーの上ではLabel項目のPickerがアイコンだけに
-            // 畳まれるため、左ペイン側と同じく.labelStyle(.titleAndIcon)を明示する。
-            // ツールチップは「ページを絞り込む」と、左ペイン側(本を絞り込む)と別の文言にして
-            // 取り違えを防ぐ。
-            Picker(selection: withoutAnimation($pageFilter)) {
-                ForEach(EditorPageFilter.allCases) { filter in
-                    Label {
-                        Text(filter.titleKey)
-                    } icon: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                    }
-                    .tag(filter)
-                }
-            } label: {
-                Text("Filter Pages")
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .labelStyle(.titleAndIcon)
-            .fixedSize()
-            .help("Filter Pages")
+            // ツールチップは「ページを絞り込む」と、左ペイン側(本を絞り込む)と別の文言にして取り違えを防ぐ。
+            ListFilterPicker(titleKey: "Filter Pages", selection: withoutAnimation($pageFilter))
         }
     }
 

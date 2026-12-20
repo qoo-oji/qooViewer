@@ -71,27 +71,7 @@ struct ClassicWelcomeView: View {
         ].compactMap { $0 }
 
         VStack(spacing: 16) {
-            if appState.isPrivateWindow {
-                // シークレットウインドウであることと、その意味(何も記録されない)を、本を開く前に
-                // 明示する。タイトルバーの「(シークレット)」だけでは見落とされるため。
-                VStack(spacing: 6) {
-                    Label("Private Window", systemImage: "eyeglasses")
-                        .font(.headline)
-                    Text("Books opened in this window leave no trace: no history, reading position, bookmarks, layouts, metadata, or thumbnail cache is saved.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                // 文字だけの塊なので、面の「文字の影」設定に乗せる(すりガラス面の決まりごと。
-                // CLAUDE.mdとpanelOutlinedContentのコメント参照。以下の文字・アイコンも同じ)。
-                .panelOutlinedContent()
-                .padding(.bottom, 8)
-            }
-            Image(systemName: "books.vertical")
-                .font(.system(size: 56))
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
+            EmptyHomeHeader(isPrivateWindow: appState.isPrivateWindow)
             Text("Open a manga folder, or a\nzip/cbz, rar/cbr, 7z/cb7, PDF, or EPUB file")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -311,5 +291,34 @@ private struct WelcomeQuickOpenList: View {
         } else {
             button
         }
+    }
+}
+
+/// 何も並んでいないホームの上の部分: シークレットウインドウの断り書きと、本の絵。
+struct EmptyHomeHeader: View {
+    let isPrivateWindow: Bool
+
+    var body: some View {
+        if isPrivateWindow {
+            // シークレットウインドウであることと、その意味(何も記録されない)を、本を開く前に
+            // 明示する。タイトルバーの「(シークレット)」だけでは見落とされるため。
+            VStack(spacing: 6) {
+                Label("Private Window", systemImage: "eyeglasses")
+                    .font(.headline)
+                Text("Books opened in this window leave no trace: no history, reading position, bookmarks, layouts, metadata, or thumbnail cache is saved.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+            // 文字だけの塊なので、面の「文字の影」設定に乗せる(すりガラス面の決まりごと。
+            // CLAUDE.mdとpanelOutlinedContentのコメント参照。以下の文字・アイコンも同じ)。
+            .panelOutlinedContent()
+            .padding(.bottom, 8)
+        }
+        Image(systemName: "books.vertical")
+            .font(.system(size: 56))
+            .foregroundStyle(.secondary)
+            .panelOutlinedContent()
     }
 }
