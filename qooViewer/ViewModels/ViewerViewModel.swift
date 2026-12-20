@@ -193,8 +193,6 @@ final class ViewerViewModel: ObservableObject {
         case backward
         /// 最後のページで「次のページへ」の操作をした
         case forward
-
-        var id: String { rawValue }
     }
 
     /// この本にレイアウトデータ(BookLayoutSettings/PageLayoutOverride)が記録されていて、

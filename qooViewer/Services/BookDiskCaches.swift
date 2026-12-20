@@ -18,12 +18,9 @@ nonisolated struct BookDiskCaches: Sendable {
 
     /// アプリ本体が使う既定の組(利用者のキャッシュディレクトリ)。
     static let shared = BookDiskCaches(pageLists: .shared, thumbnails: .shared)
+}
 
-    init(pageLists: BookPageListCache, thumbnails: ThumbnailDiskCache) {
-        self.pageLists = pageLists
-        self.thumbnails = thumbnails
-    }
-
+nonisolated extension BookDiskCaches {
     /// `folder` の下に 2 つのキャッシュを作る(テストの口)。サムネイルのキャッシュは既定で無効なので、
     /// 使う側が `configure(isEnabled: true, …)` を押し込むこと(`ThumbnailDiskCache.Configuration` 参照)。
     init(folder: DocumentFolder, access: borrowing FileAccess) {

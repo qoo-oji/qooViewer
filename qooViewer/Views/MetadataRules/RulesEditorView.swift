@@ -37,8 +37,6 @@ struct SeriesRulesView: View {
 
     enum Pane: String, CaseIterable, Identifiable {
         case policies, markers, readers, steps, lists, json
-        var id: String { rawValue }
-
         var title: String {
             switch self {
             case .policies: "How books are grouped and numbered"
@@ -338,10 +336,8 @@ private struct GoalPane: View {
             Section {
                 Text(key: goal.help).font(.callout).foregroundStyle(.secondary)
             }
-            Section {
+            Section("Try these first") {
                 ForEach(Array(goal.controls.enumerated()), id: \.offset) { _, control in row(control) }
-            } header: {
-                Text("Try these first")
             }
             if !goal.more.isEmpty {
                 Section(isExpanded: $showsMore) {
@@ -594,8 +590,6 @@ private struct CompilationPlacementRow: View {
     /// 画面に出す 1 つの選択。置き場所と敷居の組。
     private enum Choice: String, CaseIterable, Identifiable {
         case ownSeriesFromTwo, ownSeriesFromOne, inMainSeries, notInSeries
-        var id: String { rawValue }
-
         var placement: String {
             switch self {
             case .ownSeriesFromTwo, .ownSeriesFromOne: "ownSeries"
@@ -817,7 +811,7 @@ private struct MarkersPane: View {
                             move: { ids in editing.change { $0.setMarkerOrder(ids) } })
             Divider()
             HStack {
-                Button { showsAdd = true } label: { Label("Add a rule", systemImage: "plus") }
+                Button("Add a rule", systemImage: "plus") { showsAdd = true }
                     .popover(isPresented: $showsAdd, arrowEdge: .bottom) {
                         AddMarkerView(existing: Set(rules.map(\.id))) { name, treat in
                             showsAdd = false

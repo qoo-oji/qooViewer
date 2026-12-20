@@ -82,10 +82,8 @@ struct KeyBindingSettingsView: View {
         SettingsPaneContainer {
             // 「操作名を上、割り当てキーを下」に積んでいくと項目数分だけ縦に伸びて見づらいため、
             // Gridで「操作名は左列、割り当てキーは右列」の2カラムに揃えて表示する。
-            Section {
+            Section("Keyboard") {
                 BindingGrid(assignableActions) { KeyBindingRow(action: $0, store: store, mode: editingMode) }
-            } header: {
-                Text("Keyboard")
             }
 
             SettingsResetSection(

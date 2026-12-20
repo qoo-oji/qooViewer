@@ -253,9 +253,9 @@ final class BookMetadataStore: ObservableObject {
         /// 登録する値。nil なら登録を外す。
         let values: BookMetadataValues?
         /// 分かる場合は本の場所の手がかり(upsert(...)のanchorsと同じ意味。メインの外で作ったもの)。
-        let anchors: BookRowAnchors?
+        var anchors: BookRowAnchors?
         /// 欄の版(BookMetadataRow.fieldsVersion)。以前の保存データの JSON から読んだ行は 0。
-        let fieldsVersion: Int
+        var fieldsVersion = BookMetadataRow.currentFieldsVersion
         /// ロックと直した欄。nil なら今の行のまま(新しい行は、`onlyIfUnlocked` でなければロックして作る ―― 保存データの
         /// 読み込みのように、利用者が登録した値を入れる経路)。
         var state: BookMetadataRowState?
@@ -264,18 +264,6 @@ final class BookMetadataStore: ObservableObject {
         var onlyIfUnlocked = false
         /// 記録するか(窓口の書く口へ渡す。本ごとに決める ―― `Recording.of`)。`values` が nil(登録を外す)の件は見ない。
         let recording: Recording
-
-        init(bookID: String, values: BookMetadataValues?, anchors: BookRowAnchors? = nil,
-             fieldsVersion: Int = BookMetadataRow.currentFieldsVersion, state: BookMetadataRowState? = nil,
-             onlyIfUnlocked: Bool = false, recording: Recording) {
-            self.recording = recording
-            self.bookID = bookID
-            self.values = values
-            self.anchors = anchors
-            self.fieldsVersion = fieldsVersion
-            self.state = state
-            self.onlyIfUnlocked = onlyIfUnlocked
-        }
     }
 
     /// 1件ぶんの登録内容を反映する。**save()も通知も行わない**(呼び出し側がまとめて行う)。

@@ -17,8 +17,6 @@ enum SidePanelMode: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 検出した異常)。履歴モードと同じく1列で全高を使う(ResourceMonitorView参照。ホームではインスペクタに出る)。
     case resources
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .browser: return "Browser"

@@ -86,10 +86,8 @@ private struct ShelfCoverImportContentView: View {
             }
             ListWindowResult(message: viewModel.resultMessage, didSucceed: viewModel.didSucceed)
         } tools: {
-            Button {
+            Button("Choose File…", systemImage: "doc.badge.plus") {
                 chooseFile()
-            } label: {
-                Label("Choose File…", systemImage: "doc.badge.plus")
             }
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.isLoading || viewModel.isApplying)
@@ -102,10 +100,8 @@ private struct ShelfCoverImportContentView: View {
                 ProgressView().controlSize(.small)
             }
 
-            Button {
+            Button("Import Collection Covers", systemImage: "square.and.arrow.down") {
                 Task { await viewModel.apply() }
-            } label: {
-                Label("Import Collection Covers", systemImage: "square.and.arrow.down")
             }
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.importableCount == 0 || viewModel.isApplying)

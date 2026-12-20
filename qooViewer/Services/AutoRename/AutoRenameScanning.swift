@@ -73,12 +73,6 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
     /// 実行ログから元の名前に戻した項目(AutoRenameStore.excludedPaths)。名前を変えない。
     var excludedPaths: Set<String> = []
 
-    init(rules: [Rule], targets: [Target], excludedPaths: Set<String> = []) {
-        self.rules = rules
-        self.targets = targets
-        self.excludedPaths = excludedPaths
-    }
-
     var isEmpty: Bool { targets.isEmpty }
 
     /// `folder` の直下の項目に掛ける規則(一覧の並び)。

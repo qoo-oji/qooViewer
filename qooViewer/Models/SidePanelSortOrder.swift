@@ -11,6 +11,4 @@ enum SidePanelSortOrder: String, CaseIterable, Identifiable, Codable, Hashable {
     case foldersFirst
     /// フォルダ・ファイルを区別せず、すべて名前順に混ぜて並べる。
     case mixedByName
-
-    var id: String { rawValue }
 }

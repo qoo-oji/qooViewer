@@ -11,7 +11,7 @@ struct ReadingSettingsView: View {
             // 並び(2026-09-27、環境設定の点検で利用者と決めた): より根本的なものほど上、同じくらいなら触る頻度の高いものから。
             // ページ送り(閲覧の土台)→ スクロール → ポインタ(読んでいる間ずっと効く)→ スライドショー → 見開き表示中のブックマーク →
             // サムネイルプレビュー(個別の機能にだけ効く 3 つ。間隔は本ごとに変えることがあるので先に)。
-            Section {
+            Section("Page Turning") {
                 // 説明文はラベルの言い換えだったので落とした。
                 // 「前のページへ」「次のページへ」は物語的な向きで、右開きの本で画面右の
                 // ページへ進む操作なども含む(FirstPageBehavior/LastPageBehavior参照)。
@@ -26,21 +26,17 @@ struct ReadingSettingsView: View {
                     "Trackpad Flicks Turn Pages",
                     isOn: $preferences.treatTrackpadFlickAsWheel
                 )
-            } header: {
-                Text("Page Turning")
             }
 
-            Section {
+            Section("Scrolling") {
                 SettingsToggle(
                     "Invert Two-Finger Scrolling",
                     isOn: $preferences.invertTwoFingerScrolling,
                     help: "Reverses the direction the image moves — both vertically and horizontally — when you scroll with two fingers on a trackpad. The mouse wheel is not affected, and neither are the actions assigned to wheel or flick directions."
                 )
-            } header: {
-                Text("Scrolling")
             }
 
-            Section {
+            Section("Pointer") {
                 // 「自動的に」が何を指すのか(=動かしていないあいだ)をラベルへ入れて、
                 // 言い換えでしかなかった説明文を無くした。
                 SettingsToggle(
@@ -56,11 +52,9 @@ struct ReadingSettingsView: View {
                     String(format: "%.1f s", value)
                 }
                 .disabled(!preferences.autoHideCursor)
-            } header: {
-                Text("Pointer")
             }
 
-            Section {
+            Section("Slideshow") {
                 // ユーザー要望: 特に10秒未満のときに0.1秒単位で詰めたい。
                 // 0.1秒刻みだとスライダーの1ステップが1pt未満になり、ドラッグでは狙った値に
                 // 止められないため、ステッパーを添えてある(SettingsSlider.showsStepper参照)。
@@ -81,8 +75,6 @@ struct ReadingSettingsView: View {
                 ) { value in
                     String(format: "%.1f s", value)
                 }
-            } header: {
-                Text("Slideshow")
             }
 
             // ユーザー報告: 見開き表示中にツールバー/メニューバー/キーボードショートカットから
@@ -90,14 +82,12 @@ struct ReadingSettingsView: View {
             // なる(見開き右、左開きなら見開き左)。この既定側固定と、追加のたびに左右どちらかを
             // 尋ねるダイアログ表示のどちらかを選べるようにした(SpreadBookmarkTargetBehavior参照)。
             // 「本を開く」から移した(2026-09-27、環境設定の点検。本を開くときではなく読んでいる間の設定)。
-            Section {
+            Section("Bookmarks in Spread View") {
                 SettingsPicker(
                     "Target Page",
                     selection: $preferences.spreadBookmarkTargetBehavior,
                     help: "Right-clicking a page always bookmarks the page you clicked, regardless of this setting."
                 )
-            } header: {
-                Text("Bookmarks in Spread View")
             }
 
             // プログレスバーのフィルムストリップの設定(ON/OFFも含めて)は、環境設定「外観」の
@@ -119,7 +109,7 @@ struct ReadingSettingsView: View {
             // ここに置く(ページ一覧・サイドパネルのページモード・ブックマーク/レイアウトの編集・
             // 書き出しウインドウ)。ページ一覧にしか効かないものは「外観」画面の
             // 「ページ一覧」セクションにある(すぐ上のコメント参照)。
-            Section {
+            Section("Thumbnail Preview") {
                 SettingsSlider(
                     "Delay Before Showing",
                     value: $preferences.thumbnailHoverPreviewDelay,
@@ -140,8 +130,6 @@ struct ReadingSettingsView: View {
                 ) { value in
                     "\(Int(value)) pt"
                 }
-            } header: {
-                Text("Thumbnail Preview")
             }
 
             SettingsResetSection(

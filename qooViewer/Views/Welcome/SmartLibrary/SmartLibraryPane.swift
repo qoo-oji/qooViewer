@@ -212,10 +212,8 @@ struct SmartLibrarySidebar: View {
                     }
                 }
             }
-            Button {
+            Button("Add Folder…", systemImage: "plus") {
                 addFolder()
-            } label: {
-                Label("Add Folder…", systemImage: "plus")
             }
             .buttonStyle(.link)
             .disabled(!allowsEditing)

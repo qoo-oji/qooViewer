@@ -288,8 +288,6 @@ struct PresetDraft {
 private enum EditorGroup: String, CaseIterable, Identifiable {
     case formats, separators, defaults, plain, auto
 
-    var id: String { rawValue }
-
     /// 中央ペインに出す短い名前。
     var title: String {
         switch self {
@@ -436,7 +434,7 @@ private struct PresetGroupEditor: View {
             }
         }
         .padding(.top, 4)
-        Button { draft.rows.append(.init(format: .init(text: "[@author] @title"))) } label: { Label("Add a format", systemImage: "plus") }
+        Button("Add a format", systemImage: "plus") { draft.rows.append(.init(format: .init(text: "[@author] @title"))) }
     }
 
     @ViewBuilder private var plain: some View {

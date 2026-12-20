@@ -7,8 +7,6 @@ enum EditorBookFilter: String, SettingsOption {
     case hasBookmarks
     case hasLayout
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .all: return "All"
@@ -22,8 +20,6 @@ enum EditorBookFilter: String, SettingsOption {
 enum EditorPageFilter: String, SettingsOption {
     case all
     case hasBookmarks
-
-    var id: String { rawValue }
 
     var titleKey: LocalizedStringKey {
         switch self {
@@ -2120,21 +2116,7 @@ private struct BookmarkDetailPane: View {
         let records = layoutStore.records
         let targetBookID = bookID
         Task {
-            // 手がかりは項目ごとの記録(窓口 C)。
-            let anchors = await records.anchors(for: targetBookID)
-            let bookmarkData = anchors?.bookmarkData
-            let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
-            // FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-            let fileNodeIdentifier = await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
-                guard let url = ItemStatus.judge(
-                    .init(recordedPath: targetBookID, bookmark: bookmarkData, volumeUUID: volumeUUID), volumes: .current(),
-                    access: access).trackedURL else {
-                    return nil
-                }
-                let scope = FileSystem.beginAccess(url)
-                defer { scope.end() }
-                return FileNodeIdentifier.current(for: url, access: access)
-            }
+            let fileNodeIdentifier = await StoredBookLocator.fileNodeIdentifier(forBookID: targetBookID, records: records)
             // 書く瞬間の判定(要求 Q38。この画面の本の判定 ―― 本のパスと解決した場所 ―― は `viewModel.recording`)。
             bookmarkStore.addBookmark(
                 bookID: targetBookID, pageIndex: pageIndex, pageKey: pageKey,
@@ -2458,18 +2440,7 @@ private struct PageRowView: View {
                 .offset(x: columnDividerCorrections[0] ?? 0)
 
             // サムネイル列。
-            ZStack {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.secondary.opacity(0.12))
-                if let thumbnail {
-                    Image(decorative: thumbnail, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
+            PageThumbnailImage(image: thumbnail, base: .secondary.opacity(0.12))
             .frame(width: columnWidths.thumbnail, height: columnWidths.thumbnailHeight)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             .help(row.location.fullPath)

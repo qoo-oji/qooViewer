@@ -82,33 +82,7 @@ actor ThumbnailDiskCache {
         let contrastCorrectionEnabled: Bool
         let maxPixelSize: CGFloat
         /// PDF のページを含む本か。含む本だけ、指紋に PDF の描き方の世代(`pdfRenderingGeneration`)が入る。
-        let containsPDFPages: Bool
-
-        /// 本体の更新日時・サイズを実際に読み取ってキーを組み立てる。ファイル1つに対する
-        /// 属性の問い合わせ1回だけなので、本を開く時点で1度呼ぶぶんには軽い。
-        init(
-            sourceURL: URL, bookID: String, contrastCorrectionEnabled: Bool, maxPixelSize: CGFloat,
-            containsPDFPages: Bool = false, access: borrowing FileAccess
-        ) {
-            let values = try? access.info(sourceURL, followingLinks: false, [.dates, .fileSize]).get()
-            self.init(bookID: bookID, modificationDate: values?.modified,
-                      fileSize: values?.fileSize.map(Int64.init),
-                      contrastCorrectionEnabled: contrastCorrectionEnabled, maxPixelSize: maxPixelSize,
-                      containsPDFPages: containsPDFPages)
-        }
-
-        /// 本体の更新日時・サイズを呼び出し側が求めてある版(PageLoader は `FileSystem` の上で 1 度だけ問い合わせる。2026-10-11 の規約監査)。
-        init(
-            bookID: String, modificationDate: Date?, fileSize: Int64?, contrastCorrectionEnabled: Bool, maxPixelSize: CGFloat,
-            containsPDFPages: Bool = false
-        ) {
-            self.bookID = bookID
-            self.modificationDate = modificationDate
-            self.fileSize = fileSize
-            self.contrastCorrectionEnabled = contrastCorrectionEnabled
-            self.maxPixelSize = maxPixelSize
-            self.containsPDFPages = containsPDFPages
-        }
+        var containsPDFPages = false
 
         var fingerprint: String {
             let date = modificationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? "-"
@@ -244,5 +218,20 @@ actor ThumbnailDiskCache {
 
     private func claimTrim(afterWriting bytes: Int) -> Int? {
         budget.claimTrim(afterWriting: bytes)
+    }
+}
+
+nonisolated extension ThumbnailDiskCache.BookKey {
+    /// 本体の更新日時・サイズを実際に読み取ってキーを組み立てる。ファイル1つに対する
+    /// 属性の問い合わせ1回だけなので、本を開く時点で1度呼ぶぶんには軽い。
+    init(
+        sourceURL: URL, bookID: String, contrastCorrectionEnabled: Bool, maxPixelSize: CGFloat,
+        containsPDFPages: Bool = false, access: borrowing FileAccess
+    ) {
+        let values = try? access.info(sourceURL, followingLinks: false, [.dates, .fileSize]).get()
+        self.init(bookID: bookID, modificationDate: values?.modified,
+                  fileSize: values?.fileSize.map(Int64.init),
+                  contrastCorrectionEnabled: contrastCorrectionEnabled, maxPixelSize: maxPixelSize,
+                  containsPDFPages: containsPDFPages)
     }
 }

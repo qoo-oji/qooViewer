@@ -863,71 +863,45 @@ final class BookOpening: ObservableObject {
         appState?.preferences?.siblingBookOrder ?? .byName
     }
 
-    /// 同じフォルダ内の次の本へシームレスに移動する
-    /// - Parameter landsOnFirstPage: 環境設定「最後のページで」が「次の本の最初のページへ」の
-    ///   場合にtrue。その本の読書位置の記憶や「開始ページ」の設定より優先して先頭へ着地させる。
+    /// 同じフォルダ内の次(`forward`)/前の本へシームレスに移動する
+    /// - Parameter landsOnEdge: 環境設定「最後のページで」が「次の本の最初のページへ」・「最初のページで」が「前の本の最後の
+    ///   ページへ」の場合にtrue。その本の読書位置の記憶や「開始ページ」の設定より優先して、次の本なら先頭、前の本なら末尾へ着地させる。
     /// - Parameter startsSlideshow: 開いた本でスライドショーを続けるか(`pendingStartsSlideshow`参照)。次の本が無ければ
     ///   何も開かないので、スライドショーは止まったままになる。
-    /// - Parameter claimsOpenIntent: 利用者がその場で頼んだ「次の本へ」か(開く意図を進める。Intent)。スライドショーが
+    /// - Parameter claimsOpenIntent: 利用者がその場で頼んだ一歩か(開く意図を進める。Intent)。スライドショーが
     ///   末尾に達した・書き出しの後の動作で進むときは false ―― 控えるだけにして、待っている入口(利用者が頼んだ本)を捨てさせない
     ///   (2026-10-04 のレビューの R6-1)。スライドショーを続けるとき(`startsSlideshow`)は常に false。
     func openSibling(
-        after currentURL: URL, landsOnFirstPage: Bool = false, startsSlideshow: Bool = false, claimsOpenIntent: Bool = true
+        of currentURL: URL, forward: Bool, landsOnEdge: Bool = false, startsSlideshow: Bool = false, claimsOpenIntent: Bool = true
     ) {
         let claims = claimsOpenIntent && !startsSlideshow
-        // 置き場所の無い本(StackNest の本)には「次の本」が無い(MangaBook.hasBrowsableLocation)。利用者が頼んだ一歩なら理由を
+        // 置き場所の無い本(StackNest の本)には次の本も前の本も無い(MangaBook.hasBrowsableLocation)。利用者が頼んだ一歩なら理由を
         // 知らせ、スライドショーの末尾・書き出しの後の動作なら黙る(兄弟が見つからなかったときと同じ使い分け ―― stepToSibling)。
         if appState?.lacksBrowsableLocation(currentURL) == true {
             if claims { appState?.noteNoBrowsableLocation() }
             return
         }
+        let initialEdge: InitialPageEdge? = landsOnEdge ? (forward ? .first : .last) : nil
         // シークレットウインドウへ回した本を越えたことにする(passedOverBook のコメント。同じ向きのときだけ)。
-        let passed = passedOverBook?.forward == true ? passedOverBook : nil
+        let passed = passedOverBook?.forward == forward ? passedOverBook : nil
         if let bookSequence {
             openInSequence(
-                passed?.sequence ?? bookSequence, forward: true, initialEdge: landsOnFirstPage ? .first : nil,
+                passed?.sequence ?? bookSequence, forward: forward, initialEdge: initialEdge,
                 startsSlideshow: startsSlideshow, origin: bookSequence, claimsOpenIntent: claims
             )
             return
         }
-        let currentURL = passed?.url ?? currentURL
-        stepToSibling(from: currentURL, forward: true, claims: claims) { [weak self] next, intent in
+        stepToSibling(from: passed?.url ?? currentURL, forward: forward, claims: claims) { [weak self] found, intent in
             // ページ送りの延長なので、別のウインドウへ譲らない
             // (open(request:reusesExistingWindow:)のコメント参照)。
             self?.open(
-                request: BookOpenRequest(next), reusesExistingWindow: false,
-                initialEdge: landsOnFirstPage ? .first : nil, startsSlideshow: startsSlideshow,
-                step: BookStep(forward: true), intent: intent
+                request: BookOpenRequest(found), reusesExistingWindow: false,
+                initialEdge: initialEdge, startsSlideshow: startsSlideshow, step: BookStep(forward: forward), intent: intent
             )
         }
     }
 
-    /// 同じフォルダ内の前の本へシームレスに移動する
-    /// - Parameter landsOnLastPage: 環境設定「最初のページで」が「前の本の最後のページへ」の
-    ///   場合にtrue(openSibling(after:landsOnFirstPage:)の逆向き)。
-    func openSibling(before currentURL: URL, landsOnLastPage: Bool = false) {
-        // 「次の本へ」と同じ(置き場所の無い本には前の本も無い)。前へは利用者が頼んだときしか進まないので、いつも知らせる。
-        if appState?.lacksBrowsableLocation(currentURL) == true {
-            appState?.noteNoBrowsableLocation()
-            return
-        }
-        let passed = passedOverBook?.forward == false ? passedOverBook : nil
-        if let bookSequence {
-            openInSequence(passed?.sequence ?? bookSequence, forward: false, initialEdge: landsOnLastPage ? .last : nil,
-                           origin: bookSequence)
-            return
-        }
-        let currentURL = passed?.url ?? currentURL
-        stepToSibling(from: currentURL, forward: false, claims: true) { [weak self] previous, intent in
-            // 次の本への移動と同じ理由で、別のウインドウへ譲らない。
-            self?.open(
-                request: BookOpenRequest(previous), reusesExistingWindow: false,
-                initialEdge: landsOnLastPage ? .last : nil, step: BookStep(forward: false), intent: intent
-            )
-        }
-    }
-
-    /// 同じフォルダの次/前の本を探す(`openSibling(after:)` / `openSibling(before:)`)。
+    /// 同じフォルダの次/前の本を探す(`openSibling`)。
     ///
     /// ■ 探す間は札を出し、期限を付け、見つからなければ言う(2026-10-06 の応答性の点検 R2-1)
     /// 探すのは親フォルダの一覧で、子フォルダごとに中まで読む(本かどうかの判定)。画像フォルダの本が並ぶ NAS の棚では数秒〜数十秒
@@ -1155,7 +1129,7 @@ final class BookOpening: ObservableObject {
     ///   直前に呼ぶ)、作られた窓が最初の要求を開くときにそれを引き取る(`noteInitialRequest`)。それより前に取られた窓をまたぐ
     ///   意図は、その窓では通らない(レビューの RC-2)。
     /// - 自分では何も頼んでいない入口(サイドパネルのフォルダブラウザの通り抜けで画像を映す、起動時に前回の本を開き直す、
-    ///   スライドショーの末尾・書き出しの後の動作で次の本へ進む ―― `openSibling(after:claimsOpenIntent: false)`)は
+    ///   スライドショーの末尾・書き出しの後の動作で次の本へ進む ―― `openSibling(claimsOpenIntent: false)`)は
     ///   `openIntentWithoutClaiming()` で今の意図を控えるだけにする ―― 先に頼まれた本を捨てさせない。控えた後にこの窓で何か
     ///   頼まれた・開いたら(開いた回数も控えに入る)、自分の結果を捨てる。
     struct Intent: Equatable, Sendable {

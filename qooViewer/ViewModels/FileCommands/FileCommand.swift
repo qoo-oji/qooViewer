@@ -34,18 +34,9 @@ protocol FileCommand: AnyObject {
 /// 取り消し・やり直しのときに、そのとき出している進捗の帯へ繋ぐもの。
 nonisolated struct FileCommandContext: Sendable {
     var progress: ProgressSink?
-    var cancellation: Cancellation
+    var cancellation = Cancellation()
     /// やり直しの衝突を尋ねる口(nil なら実行時のものを使う)。
     var conflictResolver: (@MainActor @Sendable (FileConflict) async -> ConflictDecision)?
-
-    init(
-        progress: ProgressSink? = nil, cancellation: Cancellation = Cancellation(),
-        conflictResolver: (@MainActor @Sendable (FileConflict) async -> ConflictDecision)? = nil
-    ) {
-        self.progress = progress
-        self.cancellation = cancellation
-        self.conflictResolver = conflictResolver
-    }
 
     /// 実行時の Options の進捗・中止・尋ねる口をこのときのものへ差し替える。
     func applied(to options: TransferOptions) -> TransferOptions {

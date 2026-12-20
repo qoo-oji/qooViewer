@@ -782,7 +782,8 @@ actor FileItems {
         var mergeInto: URL?
     }
 
-    private nonisolated enum ConflictCheck: Sendable {
+    /// `indirect` は、大きな中身を写すコードを減らすため(値の意味は変わらない。`FileOperationError` と同じ)。
+    private nonisolated indirect enum ConflictCheck: Sendable {
         case decided(ResolvedDestination)
         case skip
         case needsUserDecision

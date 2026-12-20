@@ -36,8 +36,6 @@ nonisolated enum PageLayoutState: String, CaseIterable, Identifiable, Codable, H
     /// EPUBには対応する概念が無い、qooViewer独自の状態。
     case excluded
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .single: return "Single Page"

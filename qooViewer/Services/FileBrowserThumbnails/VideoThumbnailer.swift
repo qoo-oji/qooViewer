@@ -186,14 +186,6 @@ nonisolated struct CompositeVideoThumbnailLoader: VideoThumbnailLoading {
     /// private にしないのは、既定の並びをテストで確かめるため。
     let loaders: [any VideoThumbnailLoading]
 
-    init(loaders: [any VideoThumbnailLoading]) {
-        self.loaders = loaders
-    }
-
-    init() {
-        self.init(loaders: [QuickLookVideoThumbnailLoader(), RetaggedHEVCThumbnailLoader()])
-    }
-
     @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
         for loader in loaders {
             // 取り消されていたら次を試さない(画面の外へ出たセルの頼みが、代わりの経路のぶんだけ余計に走らないように)。
@@ -201,5 +193,11 @@ nonisolated struct CompositeVideoThumbnailLoader: VideoThumbnailLoading {
             if let image = await loader.makeThumbnail(for: url, maxPixelSize: maxPixelSize) { return image }
         }
         return nil
+    }
+}
+
+nonisolated extension CompositeVideoThumbnailLoader {
+    init() {
+        self.init(loaders: [QuickLookVideoThumbnailLoader(), RetaggedHEVCThumbnailLoader()])
     }
 }

@@ -12,6 +12,4 @@ enum ReopenBehavior: String, CaseIterable, Identifiable, Codable, Hashable {
     case fromStartIfFinishedLastTime
     /// そのつど「前回表示したページから再開しますか?」と尋ねる
     case ask
-
-    var id: String { rawValue }
 }

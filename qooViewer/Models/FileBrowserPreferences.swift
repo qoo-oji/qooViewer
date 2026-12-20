@@ -49,8 +49,6 @@ enum FileBrowserStartupLocation: String, CaseIterable, Identifiable, Hashable {
     case favorite
     /// 最後に表示したフォルダ。まだ無ければホーム。
     case lastFolder
-
-    var id: String { rawValue }
 }
 
 /// 他のアプリ(Finder など)からファイルブラウザへ項目をドロップしたときにすること
@@ -65,8 +63,6 @@ enum FileBrowserExternalDropAction: String, CaseIterable, Identifiable, Hashable
     case openInViewer
     /// 落とした場所へコピー・移動する(Finder と同じ規則。FileDropPlan)。
     case copyOrMove
-
-    var id: String { rawValue }
 }
 
 /// ファイルブラウザの右ペイン(リスト・アイコン)で、画像フォルダ(**直下に画像があるフォルダ**。規則 1 ――
@@ -87,8 +83,6 @@ enum FileBrowserImageFolderOpenAction: String, CaseIterable, Identifiable, Hasha
     /// 本としてビューアで開く。
     case openInViewer
 
-    var id: String { rawValue }
-
     /// 画像フォルダを本として開くか(ダブルクリック / Return)。
     var opensAsBook: Bool { self == .openInViewer }
 }
@@ -105,8 +99,6 @@ enum FileBrowserImageFileOpenAction: String, CaseIterable, Identifiable, Hashabl
     case onlyThatImage
     /// その画像が入っているフォルダを、その画像のページから本として開く(メニューの「このフォルダの画像をすべて開く」と同じ本)。
     case wholeFolder
-
-    var id: String { rawValue }
 }
 
 /// ファイルブラウザで画像ファイルを 1 つ開いたときに、実際に開くもの(`FileBrowserImageFileOpenAction`)。
@@ -145,7 +137,6 @@ enum FileBrowserCompressionFormat: String, CaseIterable, Identifiable, Hashable 
     case zip
     case cbz
 
-    var id: String { rawValue }
     var fileExtension: String { rawValue }
 }
 
@@ -158,8 +149,6 @@ enum FileBrowserRevealDestination: String, CaseIterable, Identifiable, Hashable 
     case newTab
     case newNormalWindow
     case newPrivateWindow
-
-    var id: String { rawValue }
 
     /// 新しいタブ/ウインドウの開き方(BookWindowOpener の行き先)。
     var bookOpenDestination: BookOpenDestination {

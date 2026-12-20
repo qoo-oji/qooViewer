@@ -80,10 +80,8 @@ struct HistoryCleanupWindow: View {
             SelectAllToggle(isOn: $selectedPaths[containsEvery: shownEntries.map(\.id)])
                 .disabled(shownEntries.isEmpty)
 
-            Button(role: .destructive) {
+            Button("Delete Selected…", systemImage: "trash", role: .destructive) {
                 pendingDeletion = PendingListDeletion(name: nil, ids: Array(selectedPaths))
-            } label: {
-                Label("Delete Selected…", systemImage: "trash")
             }
             .labelStyle(.titleAndIcon)
             .help("Delete Selected…")

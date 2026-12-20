@@ -566,7 +566,7 @@ nonisolated enum EpubStructureResolver {
     }
 }
 
-/// XMLParser の要素の始まりを、名前空間の接頭辞を外した名前で受ける。
+/// XMLParser の要素の始まりと終わりを、名前空間の接頭辞を外した名前で受ける。`text` が nil でない間は、要素の中の文字をそこへ集める。
 private nonisolated class XMLElementReader: NSObject, XMLParserDelegate {
     func parse(_ data: Data) -> Bool {
         let parser = XMLParser(data: data)
@@ -574,13 +574,26 @@ private nonisolated class XMLElementReader: NSObject, XMLParserDelegate {
         return parser.parse()
     }
 
+    var text: String?
+
     func start(_ name: String, _ attributeDict: [String: String]) {}
+
+    /// - Parameter text: ここまでに集めた文字(前後の空白を除いたもの)。集めていなければ nil。
+    func end(_ name: String, text: String?) {}
 
     func parser(
         _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?,
         attributes attributeDict: [String: String] = [:]
     ) {
         start(localName(of: elementName), attributeDict)
+    }
+
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        text?.append(string)
+    }
+
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        end(localName(of: elementName), text: text?.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }
 
@@ -646,8 +659,9 @@ private nonisolated final class PackageDocumentParserDelegate: XMLElementReader 
         case dcTitle
         case dcCreator
     }
-    private var currentCapture: TextCapture?
-    private var currentMetaText = ""
+    private var currentCapture: TextCapture? {
+        didSet { text = currentCapture == nil ? nil : "" }
+    }
 
     /// いま`<metadata>`の中にいるかどうか。
     ///
@@ -658,12 +672,10 @@ private nonisolated final class PackageDocumentParserDelegate: XMLElementReader 
     private var isInsideMetadata = false
 
     override func start(_ name: String, _ attributeDict: [String: String]) {
+        var properties: Set<String> { Set((attributeDict["properties"] ?? "").split(separator: " ").map(String.init)) }
         switch name {
         case "item":
             if let id = attributeDict["id"], let href = attributeDict["href"] {
-                let properties = Set(
-                    (attributeDict["properties"] ?? "").split(separator: " ").map(String.init)
-                )
                 manifestItems[id] = ManifestItem(
                     href: href, mediaType: attributeDict["media-type"] ?? "", properties: properties
                 )
@@ -674,15 +686,9 @@ private nonisolated final class PackageDocumentParserDelegate: XMLElementReader 
             pageProgressionDirection = attributeDict["page-progression-direction"]
         case "itemref":
             if let idref = attributeDict["idref"] {
-                let properties = Set(
-                    (attributeDict["properties"] ?? "")
-                        .split(separator: " ")
-                        .map(String.init)
-                )
                 spineItemRefs.append(SpineItemRef(idref: idref, properties: properties))
             }
         case "meta":
-            currentMetaText = ""
             if let property = attributeDict["property"] {
                 // EPUB3形式。値は要素のテキストとして書かれるため、終了タグまで蓄積する。
                 let refines = attributeDict["refines"].map { $0.hasPrefix("#") ? String($0.dropFirst()) : $0 }
@@ -699,46 +705,32 @@ private nonisolated final class PackageDocumentParserDelegate: XMLElementReader 
         case "title":
             // dc:title。複数ある(主題名と副題など)場合は最初の1件だけを使う。
             currentCapture = (isInsideMetadata && dcTitle == nil) ? .dcTitle : nil
-            currentMetaText = ""
         case "creator":
             // dc:creator。同じく最初の1件だけを使う(共著は先頭の著者を代表として扱う)。
             currentCapture = (isInsideMetadata && dcCreator == nil) ? .dcCreator : nil
-            currentMetaText = ""
         default:
             break
         }
     }
 
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard currentCapture != nil else { return }
-        currentMetaText += string
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?
-    ) {
-        if localName(of: elementName) == "metadata" { isInsideMetadata = false }
-        guard let currentCapture else { return }
-        let text = currentMetaText.trimmingCharacters(in: .whitespacesAndNewlines)
+    override func end(_ name: String, text: String?) {
+        if name == "metadata" { isInsideMetadata = false }
+        guard let currentCapture, let text else { return }
         switch currentCapture {
         case .meta(let property, let id, let refines):
-            guard localName(of: elementName) == "meta" else { return }
+            guard name == "meta" else { return }
             if property == "rendition:spread" {
                 renditionSpread = text
             }
             propertyMetas.append(PropertyMeta(property: property, id: id, refines: refines, text: text))
         case .dcTitle:
-            guard localName(of: elementName) == "title" else { return }
+            guard name == "title" else { return }
             if !text.isEmpty { dcTitle = text }
         case .dcCreator:
-            guard localName(of: elementName) == "creator" else { return }
+            guard name == "creator" else { return }
             if !text.isEmpty { dcCreator = text }
         }
         self.currentCapture = nil
-        currentMetaText = ""
     }
 }
 
@@ -769,8 +761,6 @@ private nonisolated final class NavTOCParserDelegate: XMLElementReader {
     private(set) var entries: [(href: String, title: String)] = []
     private var isInsideTOCNav = false
     private var currentHref: String?
-    private var currentTitle = ""
-    private var isCapturingLinkText = false
 
     override func start(_ name: String, _ attributeDict: [String: String]) {
         if name == "nav" {
@@ -781,30 +771,13 @@ private nonisolated final class NavTOCParserDelegate: XMLElementReader {
         }
         guard isInsideTOCNav, name == "a", let href = attributeDict["href"] else { return }
         currentHref = href
-        currentTitle = ""
-        isCapturingLinkText = true
+        text = ""
     }
 
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard isCapturingLinkText else { return }
-        currentTitle += string
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?
-    ) {
-        let name = localName(of: elementName)
-        if name == "a", isCapturingLinkText {
-            isCapturingLinkText = false
-            if let href = currentHref {
-                let trimmedTitle = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmedTitle.isEmpty {
-                    entries.append((href: href, title: trimmedTitle))
-                }
-            }
+    override func end(_ name: String, text: String?) {
+        if name == "a", let text {
+            self.text = nil
+            if let href = currentHref, !text.isEmpty { entries.append((href: href, title: text)) }
             currentHref = nil
         } else if name == "nav" {
             isInsideTOCNav = false

@@ -68,12 +68,6 @@ nonisolated struct ItemInfoChange: Sendable {
     var finderTagNames: [String]?
     /// Finder の「ロック」(`uchg`)。**項目そのものへ**(lchflags ―― リンクの先のロックを外してしまわない。段 6、利用者の項目の操作)。
     var locked: Bool?
-
-    init(modified: Date? = nil, finderTagNames: [String]? = nil, locked: Bool? = nil) {
-        self.modified = modified
-        self.finderTagNames = finderTagNames
-        self.locked = locked
-    }
 }
 
 nonisolated extension FileAccess {

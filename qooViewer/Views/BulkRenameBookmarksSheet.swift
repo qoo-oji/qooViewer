@@ -16,8 +16,6 @@ enum LastBookmarkTreatment: String, CaseIterable, Identifiable {
     case colophon
     case bonus
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .normal: return "Normal Bookmark"
@@ -453,21 +451,8 @@ struct BulkRenameBookmarksSheet: View {
         let records = layoutStore.records
         let follower = BookIDFollower(bookID)
         Task {
-            // 手がかりは項目ごとの記録(窓口 C)。
-            let anchors = await records.anchors(for: bookID)
-            let bookmarkData = anchors?.bookmarkData
-            let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
             let lookup = try? await FileSystem.withDeadline(StoredBookLocator.limit) {
-                await FileSystem.run { (access: borrowing FileAccess) -> FileNodeIdentifier? in
-                    guard let url = ItemStatus.judge(
-                        .init(recordedPath: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), volumes: .current(),
-                        access: access).trackedURL else {
-                        return nil
-                    }
-                    let scope = FileSystem.beginAccess(url)
-                    defer { scope.end() }
-                    return FileNodeIdentifier.current(for: url, access: access)
-                }
+                await StoredBookLocator.fileNodeIdentifier(forBookID: bookID, records: records)
             }
             let target = follower.current
             // 移っていたら、古い場所で求めた識別子は使わない(別のボリュームへ写して消した本では消えたファイルのもの)。

@@ -12,8 +12,6 @@ enum LayoutPropagationScope: String, CaseIterable, Identifiable {
     /// このページより後のページ全体を更新する。
     case afterThisPage
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .thisPageOnly: return "This Page Only"

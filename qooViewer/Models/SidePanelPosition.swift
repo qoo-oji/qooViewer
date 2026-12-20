@@ -12,8 +12,6 @@ enum SidePanelPosition: String, CaseIterable, Identifiable, Codable, Hashable {
     case left
     case right
 
-    var id: String { rawValue }
-
     /// パネル本体を寄せる側。ホバー表示中のZStackオーバーレイの`alignment`に使う。
     var alignment: Alignment {
         switch self {

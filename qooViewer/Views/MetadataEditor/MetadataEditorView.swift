@@ -615,9 +615,7 @@ enum MetadataEditorToolbarItems {
             .help("Select All / Deselect All")
         }
         ToolbarItem {
-            Button { requestRegenerate() } label: {
-                Label("Regenerate Metadata", systemImage: "arrow.triangle.2.circlepath")
-            }
+            Button("Regenerate Metadata", systemImage: "arrow.triangle.2.circlepath") { requestRegenerate() }
             .labelStyle(.titleAndIcon)
             .disabled(workspace?.regenerationTargets.isEmpty ?? true)
             .help("Parses and extracts the selected unlocked books again from their file names, throwing away the values you edited")
@@ -634,18 +632,14 @@ enum MetadataEditorToolbarItems {
             .help("Locks the metadata of the selected books, or unlocks it")
         }
         ToolbarItem {
-            Button { openParsingSettings() } label: {
-                Label("Parsing Settings", systemImage: "doc.text.magnifyingglass")
-            }
+            Button("Parsing Settings", systemImage: "doc.text.magnifyingglass") { openParsingSettings() }
             .labelStyle(.titleAndIcon)
             // 選んでいる本のルールセットを選んで開くので、中身ができるまでは押せない。
             .disabled(workspace == nil)
             .help("Look at and correct the rule sets that read file names: the formats, the author separators and the words that choose a rule set")
         }
         ToolbarItem {
-            Button { openExtractionSettings() } label: {
-                Label("Extraction Settings", systemImage: "list.bullet.indent")
-            }
+            Button("Extraction Settings", systemImage: "list.bullet.indent") { openExtractionSettings() }
             .labelStyle(.titleAndIcon)
             .disabled(workspace == nil)
             .help("Look at and correct the rules that derive the series and volume: policies, word rules and word lists")
@@ -713,11 +707,11 @@ struct MetadataLineMoveButtons: View {
     var body: some View {
         let line = workspace.lineSelection
         ControlGroup {
-            Button { workspace.moveLine(up: true) } label: { Label("Move Up", systemImage: "chevron.up") }
+            Button("Move Up", systemImage: "chevron.up") { workspace.moveLine(up: true) }
                 .keyboardShortcut(.upArrow, modifiers: [.option, .command])
                 .disabled(line.map { !workspace.canMoveLine($0, up: true) } ?? true)
                 .help("Moves the selected line up within its book (Option-Command-Up Arrow)")
-            Button { workspace.moveLine(up: false) } label: { Label("Move Down", systemImage: "chevron.down") }
+            Button("Move Down", systemImage: "chevron.down") { workspace.moveLine(up: false) }
                 .keyboardShortcut(.downArrow, modifiers: [.option, .command])
                 .disabled(line.map { !workspace.canMoveLine($0, up: false) } ?? true)
                 .help("Moves the selected line down within its book (Option-Command-Down Arrow)")

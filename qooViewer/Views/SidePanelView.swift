@@ -2197,17 +2197,7 @@ private struct SidePanelPageCell: View {
                 .lineLimit(1)
                 .frame(width: pageNumberWidth, alignment: .trailing)
 
-            ZStack {
-                RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.15))
-                if let image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .padding(2)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-            }
+            PageThumbnailImage(image: image, margin: 2)
             .frame(width: Self.thumbnailHeight * 0.75, height: Self.thumbnailHeight)
             .overlay {
                 if isCurrent {

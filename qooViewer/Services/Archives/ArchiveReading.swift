@@ -34,15 +34,7 @@ nonisolated struct ArchiveEntryDescriptor: Sendable, Equatable {
     let uncompressedSize: UInt64
     let modified: Date?
     /// 暗号化されている(rar だけが見分けられる)。
-    let isEncrypted: Bool
-
-    init(path: String, kind: Kind, uncompressedSize: UInt64, modified: Date?, isEncrypted: Bool = false) {
-        self.path = path
-        self.kind = kind
-        self.uncompressedSize = uncompressedSize
-        self.modified = modified
-        self.isEncrypted = isEncrypted
-    }
+    var isEncrypted = false
 }
 
 /// zip / 7z / rar など、圧縮ファイルの中身を読み出すための共通インターフェース。

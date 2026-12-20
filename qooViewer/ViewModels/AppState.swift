@@ -770,7 +770,7 @@ final class AppState: ObservableObject {
             setSiblingBooks([])
             return
         }
-        // openSibling(after:)と同じ理由で、並び順はTaskの外で取り出しておく。
+        // openSiblingと同じ理由で、並び順はTaskの外で取り出しておく。
         let order = opening.siblingBookOrder
         siblingRefreshTask = Task { [weak self] in
             let all = await SiblingFinder.siblingBookURLsAsync(of: currentURL, order: order)

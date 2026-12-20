@@ -76,14 +76,14 @@ struct GoMenuCommands: MenuBarCommands {
         // 画面に出ていない次の本から進もうとした)。
         Button("Go to Previous Book") {
             if let url = focusedAppState?.menu.shownBook.sourceURL {
-                focusedAppState?.opening.openSibling(before: url)
+                focusedAppState?.opening.openSibling(of: url, forward: false)
             }
         }
         .disabled(!hasAdjacentBooks)
 
         Button("Go to Next Book") {
             if let url = focusedAppState?.menu.shownBook.sourceURL {
-                focusedAppState?.opening.openSibling(after: url)
+                focusedAppState?.opening.openSibling(of: url, forward: true)
             }
         }
         .disabled(!hasAdjacentBooks)

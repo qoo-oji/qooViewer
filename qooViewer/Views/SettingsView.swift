@@ -179,10 +179,8 @@ struct SettingsView: View {
     /// 全画面で共通の場所(ここ)に1つだけ置く。戻る先の状態と、どの画面が子ページを持つかは
     /// `SettingsNavigator`にある(AppearanceSettingsView / LayoutSettingsView参照)。
     private var backButton: some View {
-        Button {
+        Button("Back", systemImage: "chevron.left") {
             navigator.closeSubpage(in: selectedPane)
-        } label: {
-            Label("Back", systemImage: "chevron.left")
         }
         .help(Text("Back"))
         // Finder/Safariの「戻る」と同じキー。

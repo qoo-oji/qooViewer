@@ -206,8 +206,6 @@ enum LibraryImportExportService {
         /// このカテゴリは取り込まない。
         case ignore
 
-        var id: String { rawValue }
-
         var titleKey: LocalizedStringKey {
             switch self {
             case .overwrite: return "Overwrite"

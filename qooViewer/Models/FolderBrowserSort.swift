@@ -26,8 +26,6 @@ nonisolated enum FolderBrowserSortKey: String, CaseIterable, Identifiable, Codab
     case creationDate
     case modificationDate
 
-    var id: String { rawValue }
-
     /// 並べ替えメニューに出す項目名。「名前」「サイズ」「種類」はページの「情報を見る」
     /// (PageInfoPanelView)と同じ文言をそのまま流用する。日付の2つだけは、Finderの
     /// 並べ替えメニューに合わせて"Date Created"/"Date Modified"という別のキーにしてある
@@ -49,8 +47,6 @@ nonisolated enum FolderBrowserSortKey: String, CaseIterable, Identifiable, Codab
 nonisolated enum FolderBrowserSortDirection: String, CaseIterable, Identifiable, Codable, Hashable {
     case ascending
     case descending
-
-    var id: String { rawValue }
 
     var isAscending: Bool {
         get { self == .ascending }

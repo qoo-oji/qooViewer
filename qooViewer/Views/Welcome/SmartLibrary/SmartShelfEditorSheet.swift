@@ -61,10 +61,8 @@ struct SmartShelfEditorSheet: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
-            Button {
+            Button("Add Condition", systemImage: "plus") {
                 rules.append(SmartShelfRule(field: .genre))
-            } label: {
-                Label("Add Condition", systemImage: "plus")
             }
             HStack(spacing: 12) {
                 Spacer(minLength: 0)

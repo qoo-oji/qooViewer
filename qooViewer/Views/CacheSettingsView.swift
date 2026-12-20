@@ -45,7 +45,7 @@ struct CacheSettingsView: View {
         SettingsPaneContainer {
             // 読書中のページ画像をメモリに残しておく量。本のウインドウ/タブ1つごとに
             // この上限を持つ(PageLoader.imageCache)。
-            Section {
+            Section("Memory") {
                 SettingsSlider(
                     "Page Images Kept in Memory",
                     value: $preferences.pageImageCacheLimitMB,
@@ -67,14 +67,12 @@ struct CacheSettingsView: View {
                 ) { value in
                     "\(Int(value)) MB"
                 }
-            } header: {
-                Text("Memory")
             }
 
             // 先読み。どちらも「速くするためにメモリを前もって使う」設定で、上の上限の中に
             // 収まる量を決めるものなので、同じ画面に並べる(ユーザー要望: メモリの使用量に
             // 直結する設定はここに集める)。移す前は「画像の表示」と「外観」にそれぞれあった。
-            Section {
+            Section("Preloading") {
                 SettingsSlider(
                     "Pages to Preload on Each Side",
                     value: $preferences.prefetchPageCount,
@@ -90,11 +88,9 @@ struct CacheSettingsView: View {
                     normal: preferences.appearance, privateSet: preferences.privateAppearance,
                     privateUsesOwnSet: preferences.privateWindowsUseOwnAppearance
                 )
-            } header: {
-                Text("Preloading")
             }
 
-            Section {
+            Section("Page Thumbnails") {
                 SettingsToggle(
                     "Cache Page Thumbnails on Disk",
                     isOn: $preferences.thumbnailDiskCacheEnabled,
@@ -113,13 +109,11 @@ struct CacheSettingsView: View {
                 // 触れるままにしておくと「設定したのに何も起きない」に見えるため、灰色にする
                 // (「一般」の“前回の本を開く”をシークレット起動中に無効化するのと同じ扱い)。
                 .disabled(!preferences.thumbnailDiskCacheEnabled)
-            } header: {
-                Text("Page Thumbnails")
             }
 
             // ファイルブラウザのアイコン表示の絵(改善要望7 段階 7a)。ページサムネイルと違って既定はON
             // (FileBrowserThumbnailDiskCacheの型コメント。ユーザーの判断 2026-09-14)。
-            Section {
+            Section("File Browser Thumbnails") {
                 SettingsToggle(
                     "Cache File Browser Thumbnails on Disk",
                     isOn: $preferences.fileBrowserThumbnailCacheEnabled,
@@ -135,11 +129,9 @@ struct CacheSettingsView: View {
                     "\(Int(value)) MB"
                 }
                 .disabled(!preferences.fileBrowserThumbnailCacheEnabled)
-            } header: {
-                Text("File Browser Thumbnails")
             }
 
-            Section {
+            Section("Disk Usage") {
                 // この画面を作った理由そのものが「気づかないうちに数百MB」だったので、
                 // 現在の使用量は設定項目より前に置きたいくらい重要な情報。実際の数字を出す。
                 // ディスクを使うキャッシュは2つ(サムネイル、ページ一覧)で、どちらも同じ形の1行
@@ -190,8 +182,6 @@ struct CacheSettingsView: View {
                         .disabled(isDeletingFileBrowserThumbnails || (fileBrowserThumbnailBytes ?? 0) == 0)
                     }
                 }
-            } header: {
-                Text("Disk Usage")
             }
 
             SettingsResetSection(

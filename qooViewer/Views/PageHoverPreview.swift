@@ -164,3 +164,27 @@ private struct PageHoverPreview: ViewModifier {
         }
     }
 }
+
+/// ページの小さな絵。下地は、読み込み中と枠に比率の合わないページ(横長の見開きなど)のときにだけ見える。
+/// 大きさと角の切り抜きは呼び出し側が付ける。
+struct PageThumbnailImage: View {
+    let image: CGImage?
+    var cornerRadius: CGFloat = 4
+    var base = Color.black.opacity(0.15)
+    /// 絵のまわりに残す下地の幅。一覧のセルでは 0(帯を残さない)。
+    var margin: CGFloat = 0
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius).fill(base)
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .padding(margin)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+    }
+}

@@ -34,12 +34,7 @@ nonisolated struct ArchiveLocator: Hashable, Sendable {
     /// ディスク上に実在する書庫ファイル。ここを起点に`nestedPath`を辿る。
     let rootURL: URL
     /// `rootURL`の中を潜っていくエントリパスの並び。空なら`rootURL`自身。
-    let nestedPath: [String]
-
-    init(rootURL: URL, nestedPath: [String] = []) {
-        self.rootURL = rootURL
-        self.nestedPath = nestedPath
-    }
+    var nestedPath: [String] = []
 
     /// 入れ子になった書庫か(= 開くのに親からの取り出しが要るか)。
     var isNested: Bool { !nestedPath.isEmpty }

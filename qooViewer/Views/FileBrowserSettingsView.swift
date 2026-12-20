@@ -49,40 +49,34 @@ struct FileBrowserSettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section {
+            Section("Drag and Drop") {
                 SettingsPicker(
                     "When Items Are Dropped from Other Apps",
                     selection: $preferences.fileBrowserExternalDropAction,
                     help: "Open in Viewer opens the dropped items as a book, as when you drop them anywhere else in the window. Copy or Move puts them in the folder you drop them on, like the Finder: items on the same volume are moved and items from another volume are copied. Hold Option to always copy or Command to always move. Dragging within qooViewer always copies or moves."
                 )
-            } header: {
-                Text("Drag and Drop")
             }
 
             // 2026-09-14、ユーザー要望。右クリックの「開く」はこの設定に関係なく常にフォルダを開き、⌥ で「本として開く」
             // (2026-10-24 から。それまではこの反対をした。FileBrowserImageFolderOpenAction)。
-            Section {
+            Section("Opening Image Folders") {
                 SettingsPicker(
                     "Double-Click or Return",
                     selection: $preferences.fileBrowserImageFolderOpenAction,
                     help: "What happens when you double-click a folder with images directly inside, or select it and press Return. Open in the right-click menu always opens the folder; hold Option to change it to Open as Book. Other folders and volumes always open as folders. Return in the tree on the left follows this setting too."
                 )
-            } header: {
-                Text("Opening Image Folders")
             }
 
             // 2026-10-24、ユーザー決定(FileBrowserImageFileOpenAction)。
-            Section {
+            Section("Opening Image Files") {
                 SettingsPicker(
                     "What to Open",
                     selection: $preferences.fileBrowserImageFileOpenAction,
                     help: "What opens when you open one image file in the file browser, by double-clicking, pressing Return, or choosing Open or an Open in New item from the right-click menu. Whole Folder as a Book opens the folder the image is in as a book, starting at that image; like opening the folder itself, it includes images in its subfolders and pages of archives in it. Selecting several images and opening them always makes one book of just those images. Images directly on a volume, directly in your home folder or its standard folders such as Desktop, Downloads and Pictures, or in a folder qooViewer has no access to open on their own, as do hidden images."
                 )
-            } header: {
-                Text("Opening Image Files")
             }
 
-            Section {
+            Section("When the File Browser Opens") {
                 SettingsPicker(
                     "Folder to Show First",
                     selection: $preferences.fileBrowserStartupLocation,
@@ -91,31 +85,25 @@ struct FileBrowserSettingsView: View {
                 if preferences.fileBrowserStartupLocation == .favorite {
                     favoritePicker
                 }
-            } header: {
-                Text("When the File Browser Opens")
             }
 
-            Section {
+            Section("Sorting") {
                 SettingsToggle(
                     "Keep Folders on Top",
                     isOn: $preferences.fileBrowserFoldersFirst,
                     help: "Folders are listed before files whichever column you sort by."
                 )
-            } header: {
-                Text("Sorting")
             }
 
-            Section {
+            Section("Icon View") {
                 SettingsToggle(
                     "Make Thumbnails for Videos",
                     isOn: $preferences.fileBrowserVideoThumbnailsEnabled,
                     help: "Shows a frame from each video in icon view, made by Quick Look. While qooViewer is open, thumbnails for the videos in your favorite locations and their subfolders are also made in the background, so they appear right away. Some formats, such as MKV, need a Quick Look extension from another app."
                 )
-            } header: {
-                Text("Icon View")
             }
 
-            Section {
+            Section("Tree") {
                 SettingsToggle(
                     "Expand the Tree to the Current Folder",
                     isOn: $preferences.fileBrowserExpandsTreeToCurrentFolder,
@@ -132,28 +120,22 @@ struct FileBrowserSettingsView: View {
                     isOn: $preferences.fileBrowserShowsNetwork,
                     help: "Adds “Network” below Volumes in the tree on the left, listing the file servers found on your local network. Click one to connect: macOS asks for a password if needed and lets you choose the volumes to mount. The first time, macOS asks whether qooViewer may find devices on your local network. If you didn’t allow it, turn on qooViewer in System Settings > Privacy & Security > Local Network."
                 )
-            } header: {
-                Text("Tree")
             }
 
-            Section {
+            Section("Compression") {
                 SettingsPicker(
                     "Format of Compressed Files",
                     selection: $preferences.fileBrowserCompressionFormat,
                     help: "The file extension given to archives made with Compress. Both are ordinary ZIP archives; .cbz is recognized as a comic book by qooViewer and other comic readers."
                 )
-            } header: {
-                Text("Compression")
             }
 
-            Section {
+            Section("Show in File Browser") {
                 SettingsPicker(
                     "While a Book Is Open",
                     selection: $preferences.fileBrowserRevealDestination,
                     help: "Where Show in File Browser opens the file browser when the window is showing a book. In a window that isn't showing a book, the file browser opens in that window."
                 )
-            } header: {
-                Text("Show in File Browser")
             }
 
             SettingsResetSection(

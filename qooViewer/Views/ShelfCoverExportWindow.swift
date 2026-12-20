@@ -80,10 +80,8 @@ private struct ShelfCoverExportContentView: View {
                 ProgressView().controlSize(.small)
             }
 
-            Button {
+            Button("Export Collection Covers…", systemImage: "square.and.arrow.up") {
                 exportButtonTapped()
-            } label: {
-                Label("Export Collection Covers…", systemImage: "square.and.arrow.up")
             }
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.selectedBookIDs.isEmpty || viewModel.isExporting)

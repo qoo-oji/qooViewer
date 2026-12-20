@@ -1105,13 +1105,6 @@ struct FileBrowserActivity: Equatable, Identifiable {
     /// バイトが動き始めた時刻(残り時間の見積りはここからの平均速度。計測 1 秒未満なら出さない)。
     var bytesStartedAt: Date?
 
-    init(id: UUID, title: String, progress: FileOperationProgress, isCancellable: Bool) {
-        self.id = id
-        self.title = title
-        self.progress = progress
-        self.isCancellable = isCancellable
-    }
-
     /// 残り秒数。総量が分からない・動き始めて 1 秒未満・まだ速度が出ていないなら nil。
     func estimatedSecondsRemaining(now: Date = Date()) -> TimeInterval? {
         guard let started = bytesStartedAt, progress.totalBytes > 0, progress.completedBytes > 0 else { return nil }

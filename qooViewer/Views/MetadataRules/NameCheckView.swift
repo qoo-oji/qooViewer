@@ -212,8 +212,6 @@ struct NameCheckPane: View {
 
     enum Filter: String, CaseIterable, Identifiable {
         case problems, changed, all
-        var id: String { rawValue }
-
         var title: String {
             switch self {
             case .problems: "Not read in full"

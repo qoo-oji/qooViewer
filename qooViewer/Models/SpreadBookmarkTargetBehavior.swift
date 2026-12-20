@@ -17,8 +17,6 @@ enum SpreadBookmarkTargetBehavior: String, CaseIterable, Identifiable, Codable, 
     /// 実行するたびに、見開きの左右どちらのページを対象にするかダイアログで尋ねる
     case askEachTime
 
-    var id: String { rawValue }
-
     /// クリック位置の無い「今のページを追加」が足しうるページ(`ViewerView.addCurrentPageBookmark` の分岐そのもの)。
     /// 相方を表示中で「毎回尋ねる」なら起点と相方の 2 つ(どちらに足すかを尋ねる)、それ以外は起点のページだけ。
     ///

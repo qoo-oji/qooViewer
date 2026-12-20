@@ -15,8 +15,6 @@ enum ThumbnailCaptionStyle: String, CaseIterable, Identifiable, Codable, Hashabl
     /// 何も書かない。サムネイルだけが縦横に詰まって並ぶ。
     case none
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .pageNumber: return "Page Number"
@@ -48,8 +46,6 @@ enum FilmstripCaptionStyle: String, CaseIterable, Identifiable, Codable, Hashabl
     case fileName
     /// 何も書かない(カーソル位置のページ番号を除く。上のコメント参照)。
     case none
-
-    var id: String { rawValue }
 
     var titleKey: LocalizedStringKey {
         switch self {
@@ -101,8 +97,6 @@ enum CollectionCoverCaptionStyle: String, CaseIterable, Identifiable, Codable, H
     /// (「メタデータの編集」が候補として出すものと同じ。CollectionDetailView.caption(for:)参照)。
     case title
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .none: return "Nothing"
@@ -129,8 +123,6 @@ enum PageBorderColorOption: String, CaseIterable, Identifiable, Codable, Hashabl
     case white
     case black
     case custom
-
-    var id: String { rawValue }
 
     var titleKey: LocalizedStringKey {
         switch self {

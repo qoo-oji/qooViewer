@@ -24,8 +24,6 @@ enum WheelScrollBehavior: String, CaseIterable, Identifiable, Codable, Hashable 
     /// (cooViewerの「ページめくり」)。スクロールはドラッグやスクロールバーで行う。
     case turnPage
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .scrollOnly: return "Scroll Only"

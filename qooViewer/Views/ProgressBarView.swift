@@ -492,21 +492,9 @@ struct ProgressBarView: View {
                 nameLabel(folderPath, opacity: isDimmed ? 0.5 : 0.7, width: cellWidth)
             }
 
-            ZStack {
-                // 読み込み中と、枠に比率の合わないページ(横長の見開きなど)のときにだけ
-                // 見える下地。枠が実測の縦横比(effectiveCellAspect)に合っているので、
-                // 通常のページでは画像が枠いっぱいに収まり、この下地は見えなくなる。
-                // 画像に余白(padding)を付けていないのも、そのぶんの帯を残さないため
-                // (ページ一覧のセルと同じ作り。ThumbnailGridViewのbody参照)。
-                RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.75))
-                if let cgImage = shownThumbnail(at: index) {
-                    Image(decorative: cgImage, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-            }
+            // 枠が実測の縦横比(effectiveCellAspect)に合っているので、通常のページでは画像が枠いっぱいに収まり、下地は見えない。
+            // 画像に余白を付けていないのも、そのぶんの帯を残さないため(ページ一覧のセルと同じ作り。ThumbnailGridViewのbody参照)。
+            PageThumbnailImage(image: shownThumbnail(at: index), cornerRadius: 5, base: .black.opacity(0.75))
             // ハイライトされていないセルの画像だけを少し暗くすることで、カーソル直下の
             // セルが相対的に明るく目立つようにする(画像そのものの再デコードは発生しない)。
             // 暗くされたページの中身を読み取りたい場合のために、環境設定でOFFにできる。

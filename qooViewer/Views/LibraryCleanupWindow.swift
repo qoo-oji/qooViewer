@@ -86,10 +86,8 @@ private struct LibraryCleanupContentView: View {
             SelectAllToggle(isOn: $viewModel.isEveryShownRowSelected)
                 .disabled(viewModel.rows.isEmpty)
 
-            Button(role: .destructive) {
+            Button("Delete Selected…", systemImage: "trash", role: .destructive) {
                 pendingDeletion = PendingListDeletion(name: nil, ids: Array(viewModel.selectedBookIDs))
-            } label: {
-                Label("Delete Selected…", systemImage: "trash")
             }
             .labelStyle(.titleAndIcon)
             .help("Delete Selected…")

@@ -109,17 +109,7 @@ struct PageInfoPanelView: View {
 
     @ViewBuilder
     private var thumbnailView: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.15))
-            if let thumbnail {
-                Image(decorative: thumbnail, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .padding(2)
-            } else {
-                ProgressView().controlSize(.small)
-            }
-        }
+        PageThumbnailImage(image: thumbnail, cornerRadius: 6, margin: 2)
         .frame(width: 120, height: 120)
     }
 

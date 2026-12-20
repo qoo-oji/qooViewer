@@ -37,8 +37,6 @@ nonisolated enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Ha
     case dateModifiedAscending
     case dateModifiedDescending
 
-    var id: String { rawValue }
-
     /// 並べ替えの基準そのもの(昇順・降順を含まない3種類)。
     ///
     /// 6つのcaseは「基準3種類 × 昇順/降順」の組み合わせでしかないため、その2つの軸を別々の
@@ -56,8 +54,6 @@ nonisolated enum ItemSortOption: String, CaseIterable, Identifiable, Codable, Ha
         case dateCreated
         /// 本のファイル/フォルダの変更日(Finderの「変更日」)。本を並べる画面だけに出す。
         case dateModified
-
-        var id: String { rawValue }
 
         /// タイトルを持たないもの(ブックマーク・コレクションそのもの)を並べる
         /// メニューに出す基準。`allCases`をそのまま渡すと「タイトル」まで並んでしまう。

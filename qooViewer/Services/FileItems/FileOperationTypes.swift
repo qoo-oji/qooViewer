@@ -36,14 +36,6 @@ nonisolated struct FileConflict: Sendable, Equatable {
     /// 1 項目だけを運ぶ操作か。Finder は 1 項目のときだけ「新しい項目が…」「古い項目が…」と書き分け、複数のときは
     /// どれも「という項目がすでに…」と書く(2026-10-24 に実測)。
     var isSingleItem = true
-
-    init(source: URL, destination: URL, isMove: Bool = false, hasMoreItems: Bool = false, isSingleItem: Bool = true) {
-        self.source = source
-        self.destination = destination
-        self.isMove = isMove
-        self.hasMoreItems = hasMoreItems
-        self.isSingleItem = isSingleItem
-    }
 }
 
 /// 衝突への答え。`applyToRemaining` なら同じ操作の残りの衝突にも同じ答えを使う(もう尋ねない)。
@@ -96,21 +88,21 @@ nonisolated struct ProgressSink: Sendable {
 }
 
 nonisolated struct TransferOptions: Sendable {
-    var conflictPolicy: ConflictPolicy
+    var conflictPolicy: ConflictPolicy = .ask
     /// `.ask` のときに衝突 1 件ごとに呼ばれる。メインアクターで尋ねる(シート・アラート)。
     var conflictResolver: (@MainActor @Sendable (FileConflict) async -> ConflictDecision)?
     var progress: ProgressSink?
     /// 中止ボタンの旗。立てると次の区切り(項目の境目・copyfile の callback)で止まり、
     /// そこまでに運び終えた分の受領書を返す。
-    var cancellation: Cancellation
+    var cancellation = Cancellation()
     /// 移動で、ロックされた項目(同じボリュームなら項目自身、別のボリュームなら中の項目も)のロックを外して運び、
     /// 運んだ先で掛け直す(利用者が確認で「続ける」と答えた、または取り消しで自分が運んだものを戻す)。
     /// false ならロックされた項目は「ロックされています」で断る。コピーには関係しない(ロックごと写る)。
-    var unlockingLocked: Bool
+    var unlockingLocked = false
     /// 運ぶ直前に、項目がこの実体のままかを確かめる(`FileIdentity`。キーは渡した項目の URL)。違えば運ばずに
     /// `itemReplacedSinceOperation` の失敗にする。取り消しが「自分が運んだそのもの」だけを戻すため(2026-09-15 の 4 回目の監査。
     /// 取り消しは元のフォルダごとにまとめて運ぶので、始める前の 1 回の確認では、長い取り消しの間に置き換わった項目を運んでいた)。
-    var expectedIdentities: [URL: FileIdentity]
+    var expectedIdentities: [URL: FileIdentity] = [:]
     /// 「置き換える」で退避してはいけない場所(ビューアで開いている本のパス。`MangaBook.pathsInUse`)。宛先にある同じ名前の項目が
     /// このどれかそのもの・その祖先・その中なら、**置き換えずにその項目だけを飛ばし、失敗として返す**(残りは続ける)。
     ///
@@ -126,26 +118,6 @@ nonisolated struct TransferOptions: Sendable {
     /// 残りを運び(`TransferOutcome.skipped`)、false なら何も運ばずに中止として返す。nil なら尋ねずに、事前検査が
     /// `nameTooLongForDestination` で断る(以前どおり)。フォルダの**中の**項目の名前は尋ねずに断る(中だけを飛ばしては写せない)。
     var longNameResolver: (@MainActor @Sendable ([URL]) async -> Bool)?
-
-    init(
-        conflictPolicy: ConflictPolicy = .ask,
-        conflictResolver: (@MainActor @Sendable (FileConflict) async -> ConflictDecision)? = nil,
-        progress: ProgressSink? = nil,
-        cancellation: Cancellation = Cancellation(),
-        unlockingLocked: Bool = false,
-        expectedIdentities: [URL: FileIdentity] = [:],
-        protectedFromReplacing: (@MainActor @Sendable () -> [String])? = nil,
-        longNameResolver: (@MainActor @Sendable ([URL]) async -> Bool)? = nil
-    ) {
-        self.conflictPolicy = conflictPolicy
-        self.conflictResolver = conflictResolver
-        self.progress = progress
-        self.cancellation = cancellation
-        self.unlockingLocked = unlockingLocked
-        self.expectedIdentities = expectedIdentities
-        self.protectedFromReplacing = protectedFromReplacing
-        self.longNameResolver = longNameResolver
-    }
 }
 
 // MARK: - 結果
@@ -199,17 +171,6 @@ nonisolated struct TransferReceipt: Sendable, Equatable {
     /// `.replace` で既存の項目を置き換えたか(ゴミ箱へ送れず消した場合も true)。保存データの付け替え役が、置き換えられた本の
     /// 保存データを新しい項目に残さないために使う(`FileSystemChange.replaced`)。
     var didReplace = false
-
-    init(
-        source: URL, destination: URL, replacedItemInTrash: URL?, identity: FileIdentity? = nil,
-        replacedItemIdentity: FileIdentity? = nil
-    ) {
-        self.source = source
-        self.destination = destination
-        self.replacedItemInTrash = replacedItemInTrash
-        self.identity = identity
-        self.replacedItemIdentity = replacedItemIdentity
-    }
 }
 
 /// 失敗した 1 件と、その理由(表示言語の文)。
@@ -254,12 +215,6 @@ nonisolated struct RenameReceipt: Sendable, Equatable {
     let renamed: URL
     /// 名前を変えた直後の実体(TransferReceipt.identity と同じ役目)。
     var identity: FileIdentity?
-
-    init(original: URL, renamed: URL, identity: FileIdentity? = nil) {
-        self.original = original
-        self.renamed = renamed
-        self.identity = identity
-    }
 }
 
 nonisolated struct TrashReceipt: Sendable, Equatable {
@@ -270,12 +225,6 @@ nonisolated struct TrashReceipt: Sendable, Equatable {
     /// 送った直後のゴミ箱の中の実体。**戻すのはこれと一致するときだけ**(2026-09-14 の 2 回目の監査。ゴミ箱を空にした後で同じ名前の
     /// 項目を捨てると、以前は ⌘Z がその別の項目を元の場所へ戻した)。nil なら場所だけで判断する(以前の動作)。
     var identity: FileIdentity?
-
-    init(originalURL: URL, trashURL: URL?, identity: FileIdentity? = nil) {
-        self.originalURL = originalURL
-        self.trashURL = trashURL
-        self.identity = identity
-    }
 }
 
 nonisolated struct TrashOutcome: Sendable, Equatable {
@@ -297,7 +246,8 @@ nonisolated struct RestoreOutcome: Sendable, Equatable {
 // MARK: - エラー
 
 /// ファイル操作の失敗。**書き始める前に分かるものは書き始める前に投げる**(1 バイトも書かない)。
-nonisolated enum FileOperationError: Error, Sendable, Equatable {
+/// `indirect` は、URL を並べた大きな値を写すコードが、受け渡しのたびに作られるのを避けるため。
+nonisolated indirect enum FileOperationError: Error, Sendable, Equatable {
     /// `.ask` なのに `conflictResolver` が無い、または答えが `.ask` だった。
     case conflictResolutionRequired(destination: URL)
     /// その名前の項目が既にある(新規フォルダ・名前の変更)。

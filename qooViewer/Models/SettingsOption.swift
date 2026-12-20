@@ -28,3 +28,8 @@ protocol SettingsOption: CaseIterable, Identifiable, Hashable {
 extension SettingsOption {
     var shortTitleKey: LocalizedStringKey { titleKey }
 }
+
+/// 文字列の生の値を持つ選択肢の `id`(`Identifiable` を名乗るだけでよい)。
+nonisolated extension RawRepresentable where Self: Identifiable, RawValue == String {
+    var id: String { rawValue }
+}

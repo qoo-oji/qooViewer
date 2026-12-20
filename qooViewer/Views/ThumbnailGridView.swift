@@ -666,19 +666,9 @@ private struct ThumbnailCell: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            ZStack {
-                // 読み込み中・比率の合わないページ(横長の見開き等)のときにだけ見える下地。
-                // 枠が実際のページ比率(effectiveCellAspect)に合っているので、通常ページでは
-                // 画像が枠いっぱいに収まり、この下地は見えなくなる(左右のプレースホルダが消える)。
-                RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.15))
-                if let image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                } else {
-                    ProgressView().controlSize(.small)
-                }
-            }
+            // 枠が実際のページ比率(effectiveCellAspect)に合っているので、通常ページでは画像が枠いっぱいに収まり、
+            // 下地は見えなくなる(左右のプレースホルダが消える)。
+            PageThumbnailImage(image: image)
             .frame(width: cellWidth, height: cellHeight)
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(

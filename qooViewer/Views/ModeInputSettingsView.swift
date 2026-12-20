@@ -67,7 +67,7 @@ struct ModeInputSettingsView: View {
 
     var body: some View {
         SettingsPaneContainer {
-            Section {
+            Section("Display Mode") {
                 SettingsPickerRow(
                     "Display Mode to Configure",
                     selection: $editingMode,
@@ -79,14 +79,10 @@ struct ModeInputSettingsView: View {
                         Text(mode.titleKey).tag(mode)
                     }
                 }
-            } header: {
-                Text("Display Mode")
             }
 
-            Section {
+            Section("Keyboard") {
                 BindingGrid(assignableActions) { KeyBindingRow(action: $0, store: store, mode: editingMode) }
-            } header: {
-                Text("Keyboard")
             }
 
             Section {
@@ -102,7 +98,7 @@ struct ModeInputSettingsView: View {
             // この画面の設定はすべて表示モードごとに独立させている。cooViewerのCanScrollModeは
             // アプリ全体で1つの設定だが、それをそのまま持ち込むとこの画面に「モード別のもの」と
             // 「共通のもの」が混在し、どれがどちらか分からなくなる(ユーザーからの指摘)。
-            Section {
+            Section("Mouse Wheel") {
                 SettingsPickerRow(
                     "When Scrolling Is Possible",
                     selection: bindingForWheelBehavior,
@@ -114,11 +110,9 @@ struct ModeInputSettingsView: View {
                         Text(behavior.titleKey).tag(behavior)
                     }
                 }
-            } header: {
-                Text("Mouse Wheel")
             }
 
-            Section {
+            Section("Scrolling") {
                 SettingsSlider(
                     "Distance per Scroll Step",
                     value: bindingForScrollStep,
@@ -127,8 +121,6 @@ struct ModeInputSettingsView: View {
                 ) { value in
                     "\(Int(value)) pt"
                 }
-            } header: {
-                Text("Scrolling")
             }
 
             SettingsResetSection(

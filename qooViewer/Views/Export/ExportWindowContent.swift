@@ -714,11 +714,9 @@ struct ExportCoverPickerContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
+            Button("Reset to Default (First Page)", systemImage: "arrow.counterclockwise") {
                 controller.resetCover(forBookID: bookID)
                 dismiss()
-            } label: {
-                Label("Reset to Default (First Page)", systemImage: "arrow.counterclockwise")
             }
             .buttonStyle(.plain)
             .padding(8)
@@ -744,10 +742,8 @@ struct ExportCoverPickerContent: View {
 
             Divider()
 
-            Button {
+            Button("Choose File…", systemImage: "doc.badge.plus") {
                 chooseExternalFile()
-            } label: {
-                Label("Choose File…", systemImage: "doc.badge.plus")
             }
             .buttonStyle(.plain)
             .padding(8)
@@ -995,18 +991,7 @@ private struct ExportCoverPickerPageRow: View {
 
     @ViewBuilder
     private var thumbnailView: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.secondary.opacity(0.12))
-            if let image = thumbnail ?? thumbnails.images[page.id] {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
-            }
-        }
+        PageThumbnailImage(image: thumbnail ?? thumbnails.images[page.id], base: .secondary.opacity(0.12))
         .frame(width: 32, height: 44)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .pageHoverPreview($preview, location: location) { pixelSize in

@@ -60,8 +60,6 @@ final class LibraryCleanupViewModel: ObservableObject {
     enum Filter: String, CaseIterable, Identifiable {
         case all
         case missingOnly
-
-        var id: String { rawValue }
     }
 
     @Published private(set) var rows: [Row] = []

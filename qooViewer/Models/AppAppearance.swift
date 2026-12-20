@@ -11,8 +11,6 @@ enum AppAppearance: String, CaseIterable, Identifiable, Codable, Hashable {
     case light
     case dark
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .system: return "Follow System"

@@ -60,12 +60,6 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         var bookmark: Data?
         /// 記録したボリュームの UUID(持たなければ、記録したパスの `/Volumes/<名前>` で見当をつける)。
         var volumeUUID: String?
-
-        init(recordedPath: String?, bookmark: Data? = nil, volumeUUID: String? = nil) {
-            self.recordedPath = recordedPath
-            self.bookmark = bookmark
-            self.volumeUUID = volumeUUID
-        }
     }
 
     /// 何件かを続けて判定するときに 1 回だけ数えるもの(マウントの一覧と、ローカルのボリュームの UUID)。
@@ -125,13 +119,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         let errnoAt: @Sendable (_ path: String, _ followsLink: Bool) -> Int32
         /// 在るものがフォルダか(`judgeFolder` だけが使う。`followsLink` が false ならリンクそのものを見る ―― フォルダへのリンクはフォルダでない)。
         /// nil なら窓口の `info` で見る。
-        let isDirectoryAt: (@Sendable (_ path: String, _ followsLink: Bool) -> Bool)?
-
-        init(errnoAt: @escaping @Sendable (_ path: String, _ followsLink: Bool) -> Int32,
-             isDirectoryAt: (@Sendable (_ path: String, _ followsLink: Bool) -> Bool)? = nil) {
-            self.errnoAt = errnoAt
-            self.isDirectoryAt = isDirectoryAt
-        }
+        var isDirectoryAt: (@Sendable (_ path: String, _ followsLink: Bool) -> Bool)?
     }
 
     /// 判定の本体。**ブロッキングする**(ブックマークの解決とファイルへの問い合わせ)ので `FileSystem` の上で呼ぶ。

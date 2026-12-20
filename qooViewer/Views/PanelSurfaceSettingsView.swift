@@ -103,7 +103,7 @@ struct PanelSurfaceSettingsView: View {
 
     private var backgroundSection: some View {
         let style = appearance.surfaceStyleBinding(for: surface)
-        return Section {
+        return Section("Background") {
             SettingsSlider(
                 "Frosted Glass",
                 value: style.materialOpacity,
@@ -167,8 +167,6 @@ struct PanelSurfaceSettingsView: View {
                     String(format: "%.1f s", value)
                 }
             }
-        } header: {
-            Text("Background")
         }
     }
 
@@ -209,7 +207,7 @@ struct PanelSurfaceSettingsView: View {
     // MARK: - ページ一覧のサムネイル
 
     private var thumbnailGridSection: some View {
-        Section {
+        Section("Thumbnails") {
             SettingsSlider(
                 "Thumbnail Size",
                 value: $appearance.thumbnailGridCellSize,
@@ -295,8 +293,6 @@ struct PanelSurfaceSettingsView: View {
                 // (ドラッグ中に小数点が出たり消えたりして行が揺れるのを防ぐ)。
                 String(format: "%.1f", value)
             }
-        } header: {
-            Text("Thumbnails")
         }
     }
 
@@ -330,7 +326,7 @@ struct PanelSurfaceSettingsView: View {
     /// 2つに分けてあるのは、リストは行が22ptと低く、アイコン/グリッドは1行が画面を占めるほど
     /// 高いため ―― 片方に合う行数がもう片方では極端になる(ユーザーの指示)。
     private var homeScrollingSection: some View {
-        Section {
+        Section("Scrolling") {
             SettingsSlider(
                 "Rows per Wheel Notch in Lists",
                 value: $appearance.homeListWheelScrollRows,
@@ -351,14 +347,12 @@ struct PanelSurfaceSettingsView: View {
             ) { value in
                 String(format: "%.1f", value)
             }
-        } header: {
-            Text("Scrolling")
         }
     }
 
     /// スマートライブラリの表紙の下の文字の大きさ、束の後ろの紙の色、束の冊数バッジの大きさ(2026-09-22、利用者の要望)。
     private var smartLibrarySection: some View {
-        Section {
+        Section("Smart Library") {
             SettingsSlider(
                 "Caption Size",
                 value: $appearance.smartLibraryCaptionFontSize,
@@ -390,8 +384,6 @@ struct PanelSurfaceSettingsView: View {
             }
             // 束の冊数バッジ(ライブラリの札のものと同じ 3 段。2026-09-22、利用者の要望)。
             SettingsPicker("Book Count Badge Size", selection: $appearance.smartLibraryBadgeSize)
-        } header: {
-            Text("Smart Library")
         }
     }
 
@@ -460,7 +452,7 @@ struct PanelSurfaceSettingsView: View {
     /// 出すもの(ファイル名からの推測)がそのまま出る。どちらも取れないときはファイル名へ落ちる
     /// (CollectionDetailView.caption(for:)参照)。
     private var collectionSection: some View {
-        Section {
+        Section("Collections") {
             SettingsPicker(
                 "Caption Under Each Cover", selection: $appearance.collectionCoverCaptionStyle
             )
@@ -475,8 +467,6 @@ struct PanelSurfaceSettingsView: View {
             // 文字を出さない設定のときは、大きさを決めても何も起きない
             // (ページ一覧の「文字の大きさ」と同じ扱い)。
             .disabled(appearance.collectionCoverCaptionStyle == .none)
-        } header: {
-            Text("Collections")
         }
     }
 

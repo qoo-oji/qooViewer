@@ -62,10 +62,8 @@ struct AutoRenameSettingsWindow: View {
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
+                Button("Activity Log", systemImage: "list.bullet.rectangle") {
                     sheet = .activityLog
-                } label: {
-                    Label("Activity Log", systemImage: "list.bullet.rectangle")
                 }
                 .help(Text("Activity Log"))
             }
@@ -356,14 +354,12 @@ private struct AutoRenameRuleEditor: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Rule") {
                 TextField("Name", text: binding(\.name), prompt: Text(verbatim: AutoRenameRule(
                     operation: rule.operation, find: rule.find, replaceWith: rule.replaceWith, replaceScope: rule.replaceScope,
                     addedText: rule.addedText, addPlacement: rule.addPlacement
                 ).displayName(locale: locale)))
                 Toggle("On", isOn: binding(\.isEnabled))
-            } header: {
-                Text("Rule")
             }
 
             Section {
@@ -416,10 +412,8 @@ private struct AutoRenameRuleEditor: View {
                     AutoRenameTargetRow(ruleID: ruleID, target: target)
                 }
                 HStack {
-                    Button {
+                    Button("Add Folder…", systemImage: "plus") {
                         chooseFolder()
-                    } label: {
-                        Label("Add Folder…", systemImage: "plus")
                     }
                     .disabled(rule.targets.count >= AutoRename.maxTargetsPerRule)
                     Spacer()

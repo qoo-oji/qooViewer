@@ -172,21 +172,6 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
     /// `moreValues` の鍵になる欄(qooMeta の `Field` の rawValue。著者は `authors` の並びそのもの)。
     static let moreValueKeys = ["source", "info"]
 
-    init(title: String = "", authors: [String] = [], genre: String = "", event: String = "", source: String = "",
-         info: String = "", series: String = "", volume: String = "", volumeSort: Double? = nil,
-         moreValues: [String: [String]] = [:]) {
-        self.title = title
-        self.authors = authors
-        self.genre = genre
-        self.event = event
-        self.source = source
-        self.info = info
-        self.series = series
-        self.volume = volume
-        self.volumeSort = volumeSort
-        self.moreValues = moreValues
-    }
-
     /// 先頭の著者(1 人だけを書く所 ―― 表示・PDF の Author の既定・古い保存データ)。
     var author: String { authors.first ?? "" }
 
@@ -241,20 +226,6 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
         case title, authors, genre, event, source, info, series, volume, volumeSort, moreValues
     }
 
-    init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "",
-                  authors: try c.decodeIfPresent([String].self, forKey: .authors) ?? [],
-                  genre: try c.decodeIfPresent(String.self, forKey: .genre) ?? "",
-                  event: try c.decodeIfPresent(String.self, forKey: .event) ?? "",
-                  source: try c.decodeIfPresent(String.self, forKey: .source) ?? "",
-                  info: try c.decodeIfPresent(String.self, forKey: .info) ?? "",
-                  series: try c.decodeIfPresent(String.self, forKey: .series) ?? "",
-                  volume: try c.decodeIfPresent(String.self, forKey: .volume) ?? "",
-                  volumeSort: try c.decodeIfPresent(Double.self, forKey: .volumeSort),
-                  moreValues: try c.decodeIfPresent([String: [String]].self, forKey: .moreValues) ?? [:])
-    }
-
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(title, forKey: .title)
@@ -267,6 +238,22 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
         try c.encode(volume, forKey: .volume)
         try c.encodeIfPresent(volumeSort, forKey: .volumeSort)
         if !moreValues.isEmpty { try c.encode(moreValues, forKey: .moreValues) }
+    }
+}
+
+nonisolated extension BookMetadataValues {
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(title: try c.decodeIfPresent(String.self, forKey: .title) ?? "",
+                  authors: try c.decodeIfPresent([String].self, forKey: .authors) ?? [],
+                  genre: try c.decodeIfPresent(String.self, forKey: .genre) ?? "",
+                  event: try c.decodeIfPresent(String.self, forKey: .event) ?? "",
+                  source: try c.decodeIfPresent(String.self, forKey: .source) ?? "",
+                  info: try c.decodeIfPresent(String.self, forKey: .info) ?? "",
+                  series: try c.decodeIfPresent(String.self, forKey: .series) ?? "",
+                  volume: try c.decodeIfPresent(String.self, forKey: .volume) ?? "",
+                  volumeSort: try c.decodeIfPresent(Double.self, forKey: .volumeSort),
+                  moreValues: try c.decodeIfPresent([String: [String]].self, forKey: .moreValues) ?? [:])
     }
 }
 

@@ -282,14 +282,8 @@ struct ViewerView: View {
                 guard let appState, let viewModel else { return }
                 switch request {
                 case .openSiblingBook(let forward, let landsOnEdge, let continuesSlideshow):
-                    if forward {
-                        appState.opening.openSibling(
-                            after: viewModel.book.sourceURL, landsOnFirstPage: landsOnEdge,
-                            startsSlideshow: continuesSlideshow
-                        )
-                    } else {
-                        appState.opening.openSibling(before: viewModel.book.sourceURL, landsOnLastPage: landsOnEdge)
-                    }
+                    appState.opening.openSibling(of: viewModel.book.sourceURL, forward: forward, landsOnEdge: landsOnEdge,
+                                                 startsSlideshow: continuesSlideshow)
                 case .closeTab:
                     // 「タブを閉じる」はViewerAction.closeTabと同じ経路(タブが1枚ならウインドウごと)。
                     // 実体はperform(_:)にあり、ホストウインドウ(@State)を実行時に読む必要があるため、
@@ -786,9 +780,9 @@ struct ViewerView: View {
         // claimsOpenIntent。2026-10-04 のレビューの R6-1)。「毎回確認」のシートで選んだ「次の本へ」は利用者がその場で頼んだ
         // ものなので意図を進める(レビューの RC-5 ―― 以前はシートからも控えるだけで、先に頼まれて待っている入口に負けた)。
         case .nextBookFirstPage:
-            appState.opening.openSibling(after: viewModel.book.sourceURL, landsOnFirstPage: true, claimsOpenIntent: chosenByUser)
+            appState.opening.openSibling(of: viewModel.book.sourceURL, forward: true, landsOnEdge: true, claimsOpenIntent: chosenByUser)
         case .nextBook:
-            appState.opening.openSibling(after: viewModel.book.sourceURL, claimsOpenIntent: chosenByUser)
+            appState.opening.openSibling(of: viewModel.book.sourceURL, forward: true, claimsOpenIntent: chosenByUser)
         case .returnToWelcome:
             returnToWelcome()
         case .closeTab:
@@ -1591,11 +1585,11 @@ struct ViewerView: View {
                 // 置き場所の無い本(StackNest の本)には前後の本が無い(MangaBook.hasBrowsableLocation)。
                 PanelIconButton(
                     systemName: "chevron.up", isDisabled: !viewModel.book.hasBrowsableLocation, help: "Previous Book",
-                    action: relayed { $0.appState.opening.openSibling(before: $0.viewModel.book.sourceURL) })
+                    action: relayed { $0.appState.opening.openSibling(of: $0.viewModel.book.sourceURL, forward: false) })
 
                 PanelIconButton(
                     systemName: "chevron.down", isDisabled: !viewModel.book.hasBrowsableLocation, help: "Next Book",
-                    action: relayed { $0.appState.opening.openSibling(after: $0.viewModel.book.sourceURL) })
+                    action: relayed { $0.appState.opening.openSibling(of: $0.viewModel.book.sourceURL, forward: true) })
             }
 
             Spacer()
@@ -2248,27 +2242,18 @@ struct ViewerView: View {
                     // 明示的にmaxWidth/maxHeightを.infinityにして、左右それぞれが利用可能な
                     // 領域いっぱいに広がるようにする(指定しないと、意図しない小さな
                     // ヒットテスト領域になってしまう)。
-                    ClickZoneArea(
-                        onClick: { button, modifiers in
-                            perform(clickAction(button: button, zone: .leftHalf, modifiers: modifiers))
-                        },
-                        onGesture: { button, direction, modifiers in
-                            perform(dragAction(button: button, direction: direction, modifiers: modifiers))
-                        },
-                        isDragScrollEnabled: isPageAreaScrollable
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    ClickZoneArea(
-                        onClick: { button, modifiers in
-                            perform(clickAction(button: button, zone: .rightHalf, modifiers: modifiers))
-                        },
-                        onGesture: { button, direction, modifiers in
-                            perform(dragAction(button: button, direction: direction, modifiers: modifiers))
-                        },
-                        isDragScrollEnabled: isPageAreaScrollable
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    ForEach([MouseTrigger.Zone.leftHalf, .rightHalf], id: \.self) { zone in
+                        ClickZoneArea(
+                            onClick: { button, modifiers in
+                                perform(clickAction(button: button, zone: zone, modifiers: modifiers))
+                            },
+                            onGesture: { button, direction, modifiers in
+                                perform(dragAction(button: button, direction: direction, modifiers: modifiers))
+                            },
+                            isDragScrollEnabled: isPageAreaScrollable
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
                 // isClickZoneArmed: ウェルカム画面からのダブルクリックの2回目のクリックを
                 // 読み捨てるため、本を開いた直後の一定時間はヒットテスト自体を無効にする
@@ -3165,9 +3150,9 @@ struct ViewerView: View {
             guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
             isShowingAutoLayoutConfirmation = true
         case .previousBook:
-            appState.opening.openSibling(before: viewModel.book.sourceURL)
+            appState.opening.openSibling(of: viewModel.book.sourceURL, forward: false)
         case .nextBook:
-            appState.opening.openSibling(after: viewModel.book.sourceURL)
+            appState.opening.openSibling(of: viewModel.book.sourceURL, forward: true)
         case .returnToWelcome:
             returnToWelcome()
         case .toggleBookmark:

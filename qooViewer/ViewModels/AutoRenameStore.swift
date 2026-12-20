@@ -421,8 +421,8 @@ final class AutoRenameActivityLog: ObservableObject {
             case restored(fromName: String)
         }
 
-        var id: UUID
-        var date: Date
+        var id = UUID()
+        var date = Date()
         /// 項目があったフォルダ。
         var folderPath: String
         var originalName: String
@@ -431,19 +431,6 @@ final class AutoRenameActivityLog: ObservableObject {
         var ruleNames: [String]
         /// 名前を変えた直後の実体(元に戻すとき、同じパスの別の項目に触らないため)。
         var identity: FileIdentity?
-
-        init(
-            id: UUID = UUID(), date: Date = Date(), folderPath: String, originalName: String, outcome: Outcome,
-            ruleNames: [String], identity: FileIdentity? = nil
-        ) {
-            self.id = id
-            self.date = date
-            self.folderPath = folderPath
-            self.originalName = originalName
-            self.outcome = outcome
-            self.ruleNames = ruleNames
-            self.identity = identity
-        }
     }
 
     static let defaultsKey = "qooViewer.fileBrowser.autoRename.activityLog"

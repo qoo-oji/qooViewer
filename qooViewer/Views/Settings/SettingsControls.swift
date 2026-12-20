@@ -729,13 +729,8 @@ struct SettingsSlider: View {
 struct SettingsResetSection: View {
     /// 何が戻るのか(および何が戻らないのか)の説明。ラベルは全画面共通なので、
     /// 画面ごとの違いはここだけで表す。
-    private let help: LocalizedStringKey
-    private let action: () -> Void
-
-    init(help: LocalizedStringKey, action: @escaping () -> Void) {
-        self.help = help
-        self.action = action
-    }
+    let help: LocalizedStringKey
+    let action: () -> Void
 
     var body: some View {
         Section {
@@ -822,6 +817,28 @@ struct SettingsColorRow: View {
     }
 }
 
+// MARK: - 押すと進む行
+
+/// 押すと詳しい設定を開く行。右端に「押すと進む」印を置く(システム設定の一覧の行と同じ)。
+struct SettingsDisclosureRow<Content: View>: View {
+    let action: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                content
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - 画面の土台
 
 /// 環境設定の各画面(サイドバーで選ぶ1項目分)の外枠。
@@ -836,11 +853,7 @@ struct SettingsColorRow: View {
 /// 8画面のどれも中身を書き換えずに済んでいる。
 /// (型名は当時 `SettingsTabContainer` だったが、もうタブではないので改名した。)
 struct SettingsPaneContainer<Content: View>: View {
-    private let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
+    @ViewBuilder let content: Content
 
     var body: some View {
         Form {

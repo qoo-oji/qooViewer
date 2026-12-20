@@ -28,27 +28,14 @@ nonisolated enum BulkBookmarkRenaming {
     /// 画面で選んだ設定。表示言語で解決済みの文字列を受け取る(翻訳の解決は画面側の仕事)。
     struct Options {
         /// 先頭ページのブックマークに固定の名前(「表紙」)を割り当てるか。
-        var assignsFixedCover: Bool
+        var assignsFixedCover = false
         /// 表紙に付ける名前(解決済み)。
-        var coverName: String
+        var coverName = ""
         /// 最後のブックマークに付ける固定の名前(解決済み)。nil なら連番の対象に含める。
         var lastBookmarkFixedName: String?
-        var startNumber: Int
-        var prefix: String
-        var suffix: String
-
-        init(
-            assignsFixedCover: Bool = false, coverName: String = "",
-            lastBookmarkFixedName: String? = nil, startNumber: Int = 1,
-            prefix: String = "", suffix: String = ""
-        ) {
-            self.assignsFixedCover = assignsFixedCover
-            self.coverName = coverName
-            self.lastBookmarkFixedName = lastBookmarkFixedName
-            self.startNumber = startNumber
-            self.prefix = prefix
-            self.suffix = suffix
-        }
+        var startNumber = 1
+        var prefix = ""
+        var suffix = ""
     }
 
     /// 「旧名 → 新名」1 件ぶん。

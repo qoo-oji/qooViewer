@@ -10,6 +10,4 @@ enum FinderOpenBehavior: String, CaseIterable, Identifiable, Codable, Hashable {
     case newTab
     /// 新しいウインドウで新しい本を開く
     case newWindow
-
-    var id: String { rawValue }
 }

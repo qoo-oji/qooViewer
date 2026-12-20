@@ -34,6 +34,17 @@ nonisolated enum StoredBookLocator {
         }
     }
 
+    /// いまある本のファイルノード識別子。見つからなければ nil(新しく作るブックマークに添える)。応答しない共有では戻らないことがある。
+    static func fileNodeIdentifier(forBookID bookID: String, records: ItemRecords) async -> FileNodeIdentifier? {
+        let materials = await materials(forBookIDs: [bookID], records: records)
+        return await FileSystem.run { access in
+            guard let url = ItemStatus.judge(materials[0], volumes: .current(), access: access).trackedURL else { return nil }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            return FileNodeIdentifier.current(for: url, access: access)
+        }
+    }
+
     /// 1 冊ごとの答え。期限までに返ってこなければ nil。
     ///
     /// - Parameter purpose: 利用者が開く操作なら `.userOpen`(繋がっていない共有へ繋ぎに行く)。見つからなかったときの理由は裏の解決

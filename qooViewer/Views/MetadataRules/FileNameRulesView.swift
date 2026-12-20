@@ -22,8 +22,6 @@ struct FileNameRulesView: View {
 
     enum Pane: String, CaseIterable, Identifiable {
         case presets, json
-        var id: String { rawValue }
-
         var title: String { self == .presets ? "Rule sets" : "Your changes (JSON)" }
         var symbol: String { self == .presets ? "textformat.abc" : "curlybraces" }
     }

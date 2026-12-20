@@ -7,8 +7,6 @@ enum AppLanguage: String, CaseIterable, Identifiable, Codable, Hashable {
     case japanese
     case english
 
-    var id: String { rawValue }
-
     var titleKey: LocalizedStringKey {
         switch self {
         case .system: return "Follow System"

@@ -39,6 +39,9 @@ enum BookWindowOpener {
     ///   「シークレットモードで起動」に従う。カスケード配置は行わず、前回終了時のフレームで開く(カスケードで上書きすると復元した位置が
     ///   失われる。実機で確認済みのバグ、ユーザー報告)。シークレットウインドウへ回すときも同じ位置に出す ―― 起動時に透明のまま閉じる
     ///   主ウインドウが出るはずだった所で、ずらすと意味も無くずれたように見える(2026-10-03、利用者の指摘)。
+    // 展開させない: ここと `openSecretBookPrivately` は互いを呼ぶので、Release の最適化が入れ子に展開し、通り抜けの 1 つの関数が
+    // 37 KB になっていた(2026-12-20 の実測)。
+    @inline(never)
     static func open(
         _ request: BookOpenRequest,
         to destination: BookOpenDestination,
@@ -250,6 +253,7 @@ enum BookWindowOpener {
     ///   (BookOpening.PrivateRedirect のコメント)。
     /// - Parameter quietly: 通り抜けの移動(サイドパネルのフォルダブラウザで画像のフォルダへ入った。`recordsInHistory == false`)から
     ///   回すとき true。`openSecretBookPrivatelyQuietly` のコメント。
+    @inline(never)
     static func openSecretBookPrivately(
         _ request: BookOpenRequest, source: AppState?, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction,
         newWindowFrame: NSRect? = nil, initialEdge: InitialPageEdge? = nil, startsSlideshow: Bool = false,

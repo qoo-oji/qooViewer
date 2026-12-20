@@ -28,7 +28,7 @@ struct OpeningSettingsView: View {
             // 読み方向(2026-09-25)は以前は初回起動時にシステムの言語から一度だけ決めた値を画面に出さずに使っていて
             // (AppPreferences.defaultReadingDirectionSetting参照)、見開き/単ページ(2026-09-26)は見開き固定だった。
             // 表示モードは「画像の表示」から移した(3つを1か所で決められるように。AppPreferences.defaultScalingMode)。
-            Section {
+            Section("Opening a New Book") {
                 SettingsPicker(
                     "Reading Direction",
                     selection: $preferences.defaultReadingDirectionSetting,
@@ -44,19 +44,15 @@ struct OpeningSettingsView: View {
                     selection: $preferences.defaultScalingMode,
                     help: "Used the first time a book is opened. Changing it later affects only that book."
                 )
-            } header: {
-                Text("Opening a New Book")
             }
 
             // 以前開いた本を再度開いたときに、どのページから表示するか。
-            Section {
+            Section("Reopening a Book") {
                 SettingsPicker("Start Page", selection: $preferences.reopenBehavior)
-            } header: {
-                Text("Reopening a Book")
             }
 
             // Finderからの起動と履歴からの起動は同じ問い・同じ選択肢なので1つにまとめる(以前はお気に入りからの起動も)。
-            Section {
+            Section("Opening Another Book") {
                 SettingsPicker(
                     "From Finder",
                     selection: $preferences.finderOpenBehavior,
@@ -68,8 +64,6 @@ struct OpeningSettingsView: View {
                     selection: $preferences.historyOpenBehavior,
                     help: "Applies to the File menu's Open Recent and the side panel's History mode, and only when qooViewer already has a book open. From Home, a book always opens in the current window."
                 )
-            } header: {
-                Text("Opening Another Book")
             }
 
             // 「見開き表示でのブックマーク」は「閲覧中の動作」へ移した(2026-09-27、環境設定の点検。本を開くときではなく

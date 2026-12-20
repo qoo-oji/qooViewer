@@ -182,7 +182,7 @@ private struct AppearanceSettingsContent: View {
     /// シークレットウインドウに固有の外観を適用かどうかと、この画面でどちらを編集するか(2026-09-22、ユーザー要望)。
     /// いちばん上に置くのは、この選択が下の全部(子ページを含む)の意味を決めるため。
     private var privateWindowSection: some View {
-        Section {
+        Section("Windows") {
             SettingsToggle(
                 "Use a Separate Appearance for Private Windows",
                 isOn: $preferences.privateWindowsUseOwnAppearance,
@@ -196,8 +196,6 @@ private struct AppearanceSettingsContent: View {
                     help: "Every setting on this page and on the panel pages below applies to the windows chosen here. Settings, other auxiliary windows and the menu bar always use the normal windows’ appearance."
                 )
             }
-        } header: {
-            Text("Windows")
         }
     }
 
@@ -212,7 +210,7 @@ private struct AppearanceSettingsContent: View {
     /// ビューアの背景色(下の「ビューア」)はこの設定とは独立していて、ライト/ダークで
     /// 勝手に変わることはない ―― 好きな色で絵を見るための設定なので、そちらが正しい。
     private var appSection: some View {
-        Section {
+        Section("App") {
             SettingsPicker(
                 "Appearance Mode",
                 selection: $appearance.appAppearance,
@@ -230,18 +228,14 @@ private struct AppearanceSettingsContent: View {
             ) {
                 colorTarget = .titleBar
             }
-        } header: {
-            Text("App")
         }
     }
 
     // MARK: - ビューア
 
     private var viewerSection: some View {
-        Section {
+        Section("Viewer") {
             SettingsPicker("Background Color", selection: backgroundColorSelection)
-        } header: {
-            Text("Viewer")
         }
     }
 
@@ -251,14 +245,12 @@ private struct AppearanceSettingsContent: View {
     /// すりガラスと色の濃さ)を添えてあるのは、**子ページへ進まなくても6面を見比べられる**
     /// ようにするため(ポップアップで切り替える案ではなく2階層を選んだ理由がこれ)。
     private var panelsSection: some View {
-        Section {
+        Section("Panels") {
             ForEach(PanelSurface.allCases) { surface in
                 PanelSurfaceRow(surface: surface, style: appearance.surfaceStyle(for: surface)) {
                     navigator.openedAppearanceSurface = surface
                 }
             }
-        } header: {
-            Text("Panels")
         }
     }
 
@@ -400,33 +392,24 @@ private struct PanelSurfaceRow: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        Button(action: open) {
-            HStack(spacing: 10) {
-                Text(surface.title(language: locale))
-                Spacer(minLength: 12)
-                Text("Frosted Glass \(percentText(style.materialOpacity)) · Color \(percentText(style.tintOpacity))")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(style.resolvedTint)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            // 白や透明の見本が行の地に溶けないよう、常に薄い枠線を敷く
-                            // (SettingsColorRowと同じ)。
-                            .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-                    )
-                    .frame(width: 36, height: 16)
-                    // 見本は数値の言い換えなので読み上げない(数値のテキストが読まれる)。
-                    .accessibilityHidden(true)
-                // 「押すと進む」印。システム設定の一覧の行と同じ。
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
+        SettingsDisclosureRow(action: open) {
+            Text(surface.title(language: locale))
+            Spacer(minLength: 12)
+            Text("Frosted Glass \(percentText(style.materialOpacity)) · Color \(percentText(style.tintOpacity))")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(style.resolvedTint)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        // 白や透明の見本が行の地に溶けないよう、常に薄い枠線を敷く
+                        // (SettingsColorRowと同じ)。
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
+                )
+                .frame(width: 36, height: 16)
+                // 見本は数値の言い換えなので読み上げない(数値のテキストが読まれる)。
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
     }
 
     private func percentText(_ value: Double) -> String {

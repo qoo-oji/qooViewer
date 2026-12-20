@@ -142,10 +142,8 @@ struct ResetDataSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
 
-                Button(role: .destructive) {
+                Button("Delete All Data…", systemImage: "trash", role: .destructive) {
                     isShowingConfirmation = true
-                } label: {
-                    Label("Delete All Data…", systemImage: "trash")
                 }
             } header: {
                 // 「危険な操作」という文字だけでは、他の画面のSectionヘッダと同じ重さで流し読み

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// インスペクタに出す本 1 冊の出どころ。
-enum HomeInspectorBook {
+/// `indirect` は、大きな中身を写すコードを減らすため(値の意味は変わらない。`FileOperationError` と同じ)。
+indirect enum HomeInspectorBook {
     /// ファイルブラウザの項目。`entry` は本として扱う項目(リンクなら先)、`displayed` は一覧で選んだ項目そのもの(名前と情報)。
     case fileBrowser(entry: FileBrowserEntry, displayed: FileBrowserEntry, currentFolder: URL?)
     case smart(SmartBook)

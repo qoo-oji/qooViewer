@@ -195,7 +195,8 @@ struct HomeInspectorPane: View {
 }
 
 /// インスペクタが見せるもの(`HomeInspectorPane` の型コメント「何を見せるか」)。
-enum HomeInspectorSubject: Equatable {
+/// `indirect` は、大きな中身を写すコードを減らすため(値の意味は変わらない。`FileOperationError` と同じ)。
+indirect enum HomeInspectorSubject: Equatable {
     case none
     case multiple(Int)
     /// ファイルブラウザの項目。`effective` は記号リンク・エイリアスの先(本かどうか・メタデータはこちらで見る。
@@ -265,17 +266,13 @@ private struct HomeInspectorFileBrowserItem: View {
 
     var body: some View {
         Group {
-            switch isBook {
-            case true?:
+            if isBook == true {
                 HomeInspectorBookView(
                     book: .fileBrowser(entry: effective, displayed: entry, currentFolder: currentFolder),
                     width: width, allowsEditing: allowsEditing, home: home
                 )
-            case false?:
-                HomeInspectorPlainItemView(entry: entry, effective: effective, currentFolder: currentFolder, width: width,
-                                           allowsEditing: allowsEditing)
-            case nil:
-                // 調べている間も、本でないものと同じ形で出しておく(絵・名前・情報は同じ。本と分かったら表紙とメタデータに替わる)。
+            } else {
+                // 調べている間(nil)も、本でないものと同じ形で出しておく(絵・名前・情報は同じ。本と分かったら表紙とメタデータに替わる)。
                 HomeInspectorPlainItemView(entry: entry, effective: effective, currentFolder: currentFolder, width: width,
                                            allowsEditing: allowsEditing)
             }

@@ -18,7 +18,7 @@ struct AccessPermissionsSettingsView: View {
 
     var body: some View {
         SettingsPaneContainer {
-            Section {
+            Section("Granted Folders") {
                 // 並べるのは保存してある許可のすべて(2026-10-04 の監査 ST-3)。以前は解決できて開いたフォルダ(`entries`)だけで、
                 // 外したボリューム・確認中・解決できなかった許可は見えず、取り消せなかった。開いていない許可は状態を添える。
                 // 描くときにファイルには触らない(名前は作ったときに求めてある。ST-16)。
@@ -68,8 +68,6 @@ struct AccessPermissionsSettingsView: View {
                 // 消さずに残したのは、パネルを開く前にこれを読めないと意味がないため
                 // (NSOpenPanelのmessageは開いた後にしか見えない)。
                 .help("qooViewer can only reach files you opened yourself. Granting a folder lets “Previous Book” and “Next Book” find the other files next to a book you opened directly. Access is remembered after you quit.")
-            } header: {
-                Text("Granted Folders")
             }
         }
     }

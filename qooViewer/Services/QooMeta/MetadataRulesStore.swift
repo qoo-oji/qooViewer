@@ -393,41 +393,18 @@ final class MetadataRulesStore {
 
     // MARK: - 保存
 
-    nonisolated private struct Stored: Codable, Sendable {
+    nonisolated fileprivate struct Stored: Codable, Sendable {
         var rulesDiff: String = ""
         var stamps: [MetadataStamp] = []
         /// 以前の対象外のフォルダ(読むだけ。`legacyExcludedFolders`)。
         var excludedFolders: [String] = []
-
-        init(rulesDiff: String, stamps: [MetadataStamp], excludedFolders: [String]) {
-            self.rulesDiff = rulesDiff
-            self.stamps = stamps
-            self.excludedFolders = excludedFolders
-        }
-
-        /// **鍵が無くても、知らない値があっても、読める所だけを読む**(qooMeta の `AppSettings.Stored` と同じ)。
-        init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            var skipped = false
-            func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
-                guard c.contains(key) else { return fallback }
-                if let value = try? c.decode(T.self, forKey: key) { return value }
-                skipped = true
-                return fallback
-            }
-            rulesDiff = read(.rulesDiff, "")
-            let readStamps = read(.stamps, [Lossy<MetadataStamp>]())
-            stamps = readStamps.compactMap(\.value)
-            excludedFolders = read(.excludedFolders, [String]())
-            skippedSomething = skipped || stamps.count != readStamps.count
-        }
 
         var skippedSomething = false
 
         enum CodingKeys: String, CodingKey { case rulesDiff, stamps, excludedFolders }
     }
 
-    nonisolated private struct Lossy<Value: Decodable>: Decodable {
+    nonisolated fileprivate struct Lossy<Value: Decodable>: Decodable {
         var value: Value?
         init(from decoder: any Decoder) throws { value = try? Value(from: decoder) }
     }
@@ -571,12 +548,6 @@ nonisolated struct MetadataStamp: Codable, Hashable, Identifiable {
     /// 欄 → 値(並びの欄は値の並び)。
     var values: [QMBookMetadata.Field: [String]]
 
-    init(id: UUID = UUID(), name: String, values: [QMBookMetadata.Field: [String]]) {
-        self.id = id
-        self.name = name
-        self.values = values
-    }
-
     /// 押したときに何が変わるかの短い説明。
     var summary: String {
         QMBookMetadata.Field.allCases.compactMap { field in
@@ -588,6 +559,15 @@ nonisolated struct MetadataStamp: Codable, Hashable, Identifiable {
     // 欄は文字列の鍵にする(Swift の既定の書き方だと鍵と値が交互に並ぶ配列になり、手で直せない)。
     enum CodingKeys: String, CodingKey { case id, name, values }
 
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(Dictionary(uniqueKeysWithValues: values.map { ($0.key.rawValue, $0.value) }), forKey: .values)
+    }
+}
+
+nonisolated extension MetadataStamp {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -597,13 +577,6 @@ nonisolated struct MetadataStamp: Codable, Hashable, Identifiable {
             guard let field = QMBookMetadata.Field(rawValue: pair.key) else { return }
             result[field] = pair.value
         }
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(name, forKey: .name)
-        try c.encode(Dictionary(uniqueKeysWithValues: values.map { ($0.key.rawValue, $0.value) }), forKey: .values)
     }
 }
 
@@ -679,5 +652,24 @@ nonisolated extension Confirmation {
             changed = true
         }
         return changed ? withFields(fields) : self
+    }
+}
+
+nonisolated extension MetadataRulesStore.Stored {
+    /// **鍵が無くても、知らない値があっても、読める所だけを読む**(qooMeta の `AppSettings.Stored` と同じ)。
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        var skipped = false
+        func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            guard c.contains(key) else { return fallback }
+            if let value = try? c.decode(T.self, forKey: key) { return value }
+            skipped = true
+            return fallback
+        }
+        rulesDiff = read(.rulesDiff, "")
+        let readStamps = read(.stamps, [MetadataRulesStore.Lossy<MetadataStamp>]())
+        stamps = readStamps.compactMap(\.value)
+        excludedFolders = read(.excludedFolders, [String]())
+        skippedSomething = skipped || stamps.count != readStamps.count
     }
 }

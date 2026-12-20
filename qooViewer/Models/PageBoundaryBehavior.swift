@@ -38,8 +38,6 @@ enum FirstPageBehavior: String, CaseIterable, Identifiable, Codable, Hashable, P
     /// そのつどシートで尋ねる
     case ask
 
-    var id: String { rawValue }
-
     static var promptChoices: [FirstPageBehavior] { allCases.filter { $0 != .ask } }
     static var doNothing: FirstPageBehavior { .none }
     var opensAdjacentBook: Bool { self == .previousBook || self == .previousBookLastPage }
@@ -85,8 +83,6 @@ enum LastPageBehavior: String, CaseIterable, Identifiable, Codable, Hashable, Pa
     case none
     /// そのつどシートで尋ねる
     case ask
-
-    var id: String { rawValue }
 
     static var promptChoices: [LastPageBehavior] { allCases.filter { $0 != .ask } }
     static var doNothing: LastPageBehavior { .none }

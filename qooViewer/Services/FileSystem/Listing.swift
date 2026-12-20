@@ -25,18 +25,6 @@ nonisolated struct ListOptions: Sendable {
     /// ―― ツリーの三角の確かめ(フォルダだけ)・フォルダの表紙(ファイルだけ)が、項目ごとに問い合わせないために使う(今の `readdir` の 2 か所)。
     var kinds: Set<ItemKind>?
     var childFailure: ChildFailure = .skip
-
-    init(
-        descends: Bool = false, includesHidden: Bool = false, descendsIntoPackages: Bool = false,
-        includesSystemCompanions: Bool = false, kinds: Set<ItemKind>? = nil, childFailure: ChildFailure = .skip
-    ) {
-        self.descends = descends
-        self.includesHidden = includesHidden
-        self.descendsIntoPackages = descendsIntoPackages
-        self.includesSystemCompanions = includesSystemCompanions
-        self.kinds = kinds
-        self.childFailure = childFailure
-    }
 }
 
 /// 一覧の 1 項目。`info` は頼んだ欄だけ(`ItemFields`。項目そのもの ―― リンクは辿らない)。`.kind` は一覧が読んだ種類で、

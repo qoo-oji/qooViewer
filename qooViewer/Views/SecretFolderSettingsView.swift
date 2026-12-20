@@ -38,7 +38,7 @@ struct SecretFolderSettingsView: View {
 
     var body: some View {
         SettingsPaneContainer {
-            Section {
+            Section("Secret Folders") {
                 if secretFolders.folders.isEmpty {
                     Text("No secret folders yet.")
                         .font(.subheadline)
@@ -50,12 +50,10 @@ struct SecretFolderSettingsView: View {
                 }
                 Button("Add Folder…") { addFolders() }
                     .help("Books in a secret folder and its subfolders leave no history, saved data or metadata, wherever they are opened from. While such a book is shown, its window looks like a private window.")
-            } header: {
-                Text("Secret Folders")
             }
 
             // 開き方(2026-10-03、利用者の要望)。既定 OFF ―― OFF なら、ノーマルの窓がその本を表示している間だけシークレットの見た目になる。
-            Section {
+            Section("Opening") {
                 SettingsToggle(
                     "Always Open in a Private Window",
                     isOn: $preferences.secretFolderBooksOpenPrivately,
@@ -67,11 +65,9 @@ struct SecretFolderSettingsView: View {
                     help: "Where to open the book. As a Tab and In Place of the Book use the frontmost private window (In Place of the Book closes the book it shows); without one, a new private window opens."
                 )
                 .disabled(!preferences.secretFolderBooksOpenPrivately)
-            } header: {
-                Text("Opening")
             }
 
-            Section {
+            Section("While a Book in a Secret Folder Is Shown") {
                 LabeledContent("Appearance") {
                     HStack(spacing: 8) {
                         Text(preferences.privateWindowsUseOwnAppearance
@@ -85,8 +81,6 @@ struct SecretFolderSettingsView: View {
                     }
                 }
                 .help("While a book in a secret folder is shown, its window uses the appearance of private windows. Unless private windows have their own appearance (Settings ▸ Appearance), only the private window mark in the title tells them apart.")
-            } header: {
-                Text("While a Book in a Secret Folder Is Shown")
             }
 
             SettingsResetSection(

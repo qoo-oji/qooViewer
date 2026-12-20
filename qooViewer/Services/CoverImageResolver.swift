@@ -185,20 +185,6 @@ nonisolated enum CoverImageResolver {
         var usesLegacyOrder = false
         /// ページごとの画像の向き(PageRotationOverride。pageKey → 回転、2026-11-23)。表紙の絵もビューアで見たとおりの向きにする。
         var pageRotations: [String: Int] = [:]
-
-        init(
-            coverPageKey: String? = nil,
-            chosenImage: ChosenImage? = nil,
-            pageOrderOverride: [String]? = nil,
-            excludedKeys: Set<String> = [],
-            pageRotations: [String: Int] = [:]
-        ) {
-            self.pageRotations = pageRotations
-            self.coverPageKey = coverPageKey
-            self.chosenImage = chosenImage
-            self.pageOrderOverride = pageOrderOverride
-            self.excludedKeys = excludedKeys
-        }
     }
 
     /// この本のコレクション表紙を、最大`maxPixelSize`で復号する。失敗した場合はnil。

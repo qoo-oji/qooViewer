@@ -414,7 +414,7 @@ private final class Table {
     }
 
     func all<R: StoredRow>(as type: R.Type) -> [(id: RecordID, row: R)] {
-        allInOrder().compactMap { id, _ in (rows[id] as? R).map { (id, $0) } }
+        allInOrder().compactMap { id in (rows[id] as? R).map { (id, $0) } }
     }
 
     // 並べるのは型を消した側で(総称の口の中で並べると、表の数だけ並べ替えの複製ができる)。
@@ -422,8 +422,11 @@ private final class Table {
         ids.count < 2 ? ids : ids.sorted { (order[$0] ?? 0) < (order[$1] ?? 0) }
     }
 
-    private func allInOrder() -> [(key: RecordID, value: Int)] {
-        order.sorted { $0.value < $1.value }
+    /// `order` は足した順の通し番号なので、並べ替えずに番号の席へ置く。
+    private func allInOrder() -> [RecordID] {
+        var seats = [RecordID?](repeating: nil, count: nextOrder)
+        for (id, place) in order { seats[place] = id }
+        return seats.compactMap(\.self)
     }
 
     /// 本ごと・ページごとに 1 行の表で、`row` と同じ鍵の行の id。

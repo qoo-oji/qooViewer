@@ -17,8 +17,6 @@ enum BookExportFormat: String, CaseIterable, Identifiable, Codable, Hashable {
     case pdf
     case cbz
 
-    var id: String { rawValue }
-
     /// 出力ファイルの拡張子。
     var fileExtension: String { rawValue }
 

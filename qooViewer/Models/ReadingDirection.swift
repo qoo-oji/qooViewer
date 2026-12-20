@@ -6,8 +6,6 @@ import Foundation
 enum ReadingDirection: String, CaseIterable, Identifiable {
     case rightToLeft = "Right-to-Left"
     case leftToRight = "Left-to-Right"
-
-    var id: String { rawValue }
 }
 
 /// 環境設定「本を開く」の「読み方向の既定」。初めて開く本(と、本ごとの読み方向を持たない本の書き出し・
@@ -23,8 +21,6 @@ enum DefaultReadingDirection: String, CaseIterable, Identifiable {
     case followLanguage
     case rightToLeft
     case leftToRight
-
-    var id: String { rawValue }
 
     /// この設定が、表示言語 `locale` のときに実際に使う読み方向。
     func resolved(for locale: Locale) -> ReadingDirection {

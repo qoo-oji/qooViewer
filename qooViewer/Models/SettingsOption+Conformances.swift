@@ -63,7 +63,6 @@ extension AppLanguage: SettingsOption {}
 extension AppAppearance: SettingsOption {}
 
 extension AppearanceProfile: SettingsOption {
-    var id: String { rawValue }
     var titleKey: LocalizedStringKey {
         switch self {
         case .normal: return "Normal Windows"

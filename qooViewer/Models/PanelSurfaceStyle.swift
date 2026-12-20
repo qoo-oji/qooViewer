@@ -44,8 +44,6 @@ enum PanelSurface: String, CaseIterable, Identifiable, Hashable {
     /// (「まとめて設定したい」という要望の趣旨にも沿う)。
     case overlays
 
-    var id: String { rawValue }
-
     /// 名前。環境設定「外観」の行と、面ごとの子ページのタイトルに使う(PanelSurfaceSettingsView参照)。
     /// `.navigationTitle(Text(key))`だとOSの言語で解決されて環境設定「表示言語」に従わないため、
     /// `SettingsPane.titleValue`と同じく`String.LocalizationValue`で持って`title(language:)`で引く。

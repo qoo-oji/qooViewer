@@ -157,8 +157,6 @@ enum ViewerAction: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 何も割り当てない
     case none
 
-    var id: String { rawValue }
-
     /// jumpToPercentileNN系のアクションであれば、その割合(0〜90)を返す。それ以外はnil。
     /// ViewerViewModel側でのページ番号計算(全ページ数 * percentile / 100)や、
     /// titleKeyの組み立てに使う。
