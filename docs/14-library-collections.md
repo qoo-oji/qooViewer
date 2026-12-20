@@ -1373,7 +1373,7 @@ ON へ戻せば棚は元のまま見える。実行時に切り替わる(以前�
 
 | 止まる | どこで |
 |---|---|
-| 登録した本の実体の存在確認(起動・アクティブ化・ボリュームの着脱・アプリ自身のファイル操作のたびの、全冊のブックマーク解決と stat) | `CollectionStore.scheduleExistenceRefresh` の入り口。OFF にした時点で走っている確認も途中でやめ、途中までの結果は捨てる(`abandonExistenceRefresh`) |
+| 登録した本の実体の存在確認(起動・アクティブ化・ボリュームの着脱・アプリ自身のファイル操作のたびの、全冊のブックマーク解決と stat) | `CollectionStore.scheduleExistenceRefresh` の入り口。OFF にした時点で走っている確認も途中でやめ、途中までの結果は捨てる(公開しない) |
 | 表紙の抽出と、その起動時の下ごしらえ(移行・全冊の控え取り) | `CollectionCoverExtractor`(`enqueue` / `refill` / `prepareIfNeeded`)。OFF にした時点で走っている抽出もやめる ―― その本は **`.pending` のまま**残し、ON へ戻ったときの `refill()` が拾う(下の「実行中に止める」) |
 | 自動登録フォルダの走査と FSEvents の監視(同期で外す仕事も) | `CollectionAutoFolderScanner.scheduleScan` の入り口。OFF にした時点で監視を下ろす |
 | 起動時の掃除(行の無い表紙・元画像・札の絵) | `AppStores.sweepLibraryOrphansIfNeeded`(最初に ON になるまで先送り) |
@@ -1712,7 +1712,7 @@ StackNest では画面の上にある絞り込み(フィルタのポップオー
   指定はコレクションの画面にも効くので、右クリックの項目は淡色にしない)。余白を付ける間も同じく淡色。
   LayoutStore はこの変更で publish しないので、グリッドは `.layoutDataDidChange` を数えて描き直す。
   切るのは描くときで(`CoverImageResolver.cropped` ―― コレクションのカバーと同じ関数)、表紙のキャッシュは切らない(形・位置を変えても
-  作り直さない。はみ出すぶんを見込んで 1.5 倍の大きさで引く)。どの形でもセルの高さは揃う(`coverShape.heightRatio`。行の位置の割り出しと
+  作り直さない。はみ出すぶんを見込んで 1.5 倍の大きさで引く)。どの形でもセルの高さは揃う(`SmartLibraryCoverShape.heightRatio`。行の位置の割り出しと
   ホイールの 1 ノッチの量が頼っている)。束は紙のずらし幅を引いた箱にその比の枠を収めて描く。機能そのものの ON/OFF は、コレクション・ファイルブラウザと
   見比べられるように「一般」に残してある。OFF の間もこの画面の設定は変えられる。
 - **JSON**(`formatVersion` 4、→ [08](08-export-and-import.md#保存データの-json-書き出し読み込み)):

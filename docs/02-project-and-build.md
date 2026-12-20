@@ -130,7 +130,7 @@ EPUB / PDF の構造解決、書き出しのラウンドトリップ、そして
 | suite | 見るもの |
 | --- | --- |
 | `CbzExportTests` | 連番リネームが並べ替え・除外を焼き付けること、ComicInfo.xml(書誌・`Page@Image` が名前順であること・カバー・DoublePage・しおり)、元ファイルの ComicInfo の引き継ぎ、NFC 正規化 |
-| `EpubExportTests` | spine が並べ替えを運ぶこと、mimetype が先頭・無圧縮であること、読み方向 / 見開き(本全体・ページごと)、目次、書誌、素通ししない形式の PNG 変換 |
+| `EpubExportTests` | spine が並べ替えを運ぶこと、mimetype が先頭・無圧縮であること、読み方向 / 見開き(本全体・ページごと)、目次、書誌、素通ししない形式の PNG 変換、形式だけ違う同名のページ・`cover` という名前のページと専用のカバーが別々のファイルになること |
 | `PDFExportTests` | ページの並び、Catalog へ増分更新で書いた読み方向 / 見開き、Calibre 互換の XMP、アウトライン、**追記済みの PDF への 2 回目の追記を断ること**(ファイルに手を付けない) |
 
 いずれも「書き出す → 読み込み側(`FixtureBook.load` / `EpubStructureResolver` / `CGPDFDocument`)で

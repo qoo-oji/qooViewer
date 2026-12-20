@@ -154,6 +154,9 @@
   (並べ替え用の数、無ければ表示用を数に読めたときだけ。整数なら整数表記)。
 - ファイル名は NFC 正規化(`BookExportShared.nfcNormalizedForExport`)。フォルダの本の NFD 名が
   そのまま zip に入ると読めないリーダーがあるため。
+- ページの名前は **xhtml の名前で重ならないように決め、画像の名前はそれに揃える**(`001-2.xhtml` と `001-2.png`)。2026-12-20 までは
+  画像の名前で決めていたので、形式だけ違う同名のページ(`001.jpg` と `001.png`)の xhtml が同じ名前になり、片方が失われた。ページでない
+  カバーのファイルは `cover` で、同じ名前のページがあれば番号を付ける。
 - JPEG/PNG/GIF 以外(WebP など)は PNG へ変換する(EPUB のコア画像形式に合わせる)。
 - `dc:language` は表示言語のコード。
 - 検証は epubcheck と Kindle Previewer 3 の CLI(→ [12](12-verification-and-debugging.md))。
@@ -377,7 +380,7 @@
 ### シークレットフォルダ(formatVersion 7)
 
 2026-10-03 に足した `QooLibraryExportFile.secretFolders`(パスの配列。`SecretFolderStore`)。設定は環境設定の画面にあるので、
-新しいカテゴリを作らず**「環境設定」のカテゴリと一緒に**書き出し・取り込む(`ExportSelection.includeSettings` / `ImportPolicies.settings`)。
+新しいカテゴリを作らず**「環境設定」のカテゴリと一緒に**書き出し・取り込む(`LibraryImportExportService.Category.settings`)。
 `qooViewer.pref.*` に置かない(「初期設定に戻す」で消えないように)ので、`SettingsBackup` の接頭辞では拾えず、別の欄にしてある。
 
 - **取り込みは足すだけ**: 「置き換え」でも手元のシークレットフォルダを外さない(外すと、そのフォルダの本の記録が黙って始まる。

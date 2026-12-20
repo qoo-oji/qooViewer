@@ -1333,7 +1333,7 @@ final class CollectionStore: ObservableObject {
 
     /// ライブラリ機能のON/OFF(`isLibraryFeatureEnabled`のコメント)。ONへ戻ったら、止めていた存在確認をその場で1回走らせる。
     /// OFFにしたら、走っている存在確認も途中でやめる(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の §4 ―― 以前は残りの全冊ぶんの
-    /// ブックマーク解決と stat を最後までやった)。途中までの結果は捨てる(`abandonExistenceRefresh`)。
+    /// ブックマーク解決と stat を最後までやった)。途中までの結果は公開しない。
     func setLibraryFeatureEnabled(_ isEnabled: Bool) {
         guard isEnabled != isLibraryFeatureEnabled else { return }
         isLibraryFeatureEnabled = isEnabled

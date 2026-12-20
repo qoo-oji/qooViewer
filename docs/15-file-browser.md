@@ -393,7 +393,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
   (`startupLocation`。パスは必ず `/` で始まる)。設定のキー(`qooViewer.pref.fileBrowser.showsRecents`)は読まなくなっただけで、消さない。
   場所は `FileBrowserLocation`(コンピュータ・フォルダ)で持つ。
 - 表示中のフォルダは `FolderChangeWatcher`(FSEvents)で見張り、**見えている間だけ**。アプリのアクティブ化とボリュームの着脱でも読み直す。
-  読み直すのは**フォルダ自身か直下の項目が変わったときだけ**(`FileBrowserState.changedPaths(_:touchFolderSpelledAs:)`。FSEvents はリンクを
+  読み直すのは**フォルダ自身か直下の項目が変わったときだけ**(`FileBrowserState.eventsRequireReload(_:ofFolderSpelledAs:)`。FSEvents はリンクを
   解いたパスで知らせるので `/private/var` の書き方も持つ)。FSEvents は階層全体のイベントを返すので、以前はホームフォルダを表示している間
   `~/Library` の下の書き込みで 0.3 秒ごとに読み直し、前の列挙を取り消すため、列挙の遅いフォルダの配下で書き込みが続くと一覧が出なかった
   (2026-09-14 の監査)。読み込み中に届いた変更は取り消さずに、読み終えてから 1 回だけ読み直す。ネットワーク上のフォルダは見張らない
@@ -1387,7 +1387,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   - リストの再クリックでの編集は `NSTableView` の標準に任せていた。編集を始めるのは AppKit の内側の遅延実行(`-[NSTableRowData _delayMakeFirstResponder:]`、
     実機のスタックで確認)で、アプリの状態を見ない。押し直しがダブルクリック扱いになるとこの予約は取り消されず、操作の途中で編集が始まった
     (使い捨てボリュームに合成イベントで再現。報告の操作そのものは 9 通り試して再現できていない)。→ **名前の欄はふだん編集できない欄**にし
-    (`editingName` を入れるのは `beginEditingName` だけ。AppKit の予約が走っても焦点を受けない)、クリックの判定は `FileBrowserTableView.mouseDown`、
+    (編集できる欄にするのは `startNameEditing` だけ。AppKit の予約が走っても焦点を受けない)、クリックの判定は `FileBrowserTableView.mouseDown`、
     待つのは `FileBrowserNameClickRename`。予約は**アプリのどこかでの押し下げ・キー**(イベントモニタ)・ドラッグの開始・編集の開始で取りやめ、
     待ち終わってもボタンが押されたまま・ウインドウがキーでない・その 1 件だけを選んでいないなら始めない。以前のアイコン表示は一覧の中の押し下げだけを
     数えていたので、ツリーで押した操作を見落としえた。`FileBrowserTableView.hitTest` は編集中でない名前の欄を当たり先にしない(判定を単純にした)。
@@ -1632,7 +1632,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
 ## 圧縮・展開(段階 6、2026-09-14)
 
 右クリックの「圧縮」「展開」のサブメニュー。コードは `Services/Archives/{ZipCompressor, ArchiveExtractor, ArchiveExtractionPlan}.swift`(書庫の共通部品)と
-`Services/FileItems/FileItems+Archives.swift`、コマンドは `CompressFilesCommand` / `ExtractArchivesCommand`(FileCommands.swift)、窓口は
+`Services/FileItems/FileItems+Archives.swift`、コマンドは `CreateItemsCommand`(FileCommands.swift。コピー・エイリアスと共通)、窓口は
 `FileBrowserOperations.compress` / `extract`。
 
 | 項目 | すること |
@@ -1686,7 +1686,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
 
 右クリック(一覧のファイル・フォルダ、2026-10-04 からツリーの行も。空きスペースには出さない)とファイルメニューの ⌃⌘A。選んだ項目のそれぞれの**隣に**
 Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じく名前の編集は始めない)。取り消しは作ったエイリアスをゴミ箱へ
-(`MakeAliasesCommand`。圧縮の取り消しと同じく、作ったそのものでなくなった項目には触らない)。淡色の条件は `canMakeAlias`: 圧縮と同じく
+(`CreateItemsCommand`。圧縮の取り消しと同じく、作ったそのものでなくなった項目には触らない)。淡色の条件は `canMakeAlias`: 圧縮と同じく
 同じフォルダの項目だけ・ボリュームそのものは除く・読み取り専用モードと読めていない表示中のフォルダでは淡色。**元の項目は変えないので、
 ビューアで開いている本でも作れる。**
 
@@ -1770,7 +1770,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
 - **頼み直すのは出どころが変わったセルだけ**(2026-09-25 の監査)。提供役の `revision` は「どれかの表紙が変わった」という全体の合図なので、
   それだけで見えている全セル(全ウインドウ)が頼み直し・CGImage を作り直し・描き直していた(表紙の抽出中は 1 冊ごと)。今はセルが
   `sourceKey(for:kind:)`(どこから持ってくるか ―― 表紙の JPEG・指定した画像・ページ・ディスクキャッシュの鍵 ―― と、メモリを捨てた世代)を
-  鍵に持ち、`revision` が進んだときは見えているセルの鍵だけ比べる(`FileBrowserIconView.refreshVisibleThumbnails`)。スマートライブラリの
+  鍵に持ち、`revision` が進んだときは見えているセルの鍵だけ比べる(`FileBrowserIconView` の `syncWithState(refreshingThumbnails:)`)。スマートライブラリの
   表紙のセルも同じ鍵を使う。ファイルブラウザとスマートライブラリの両方を OFF にすると、提供役のメモリ(最大 96MB)を手放す。
 
 ### アプリケーションのアイコン(2026-09-14、ユーザー要望)

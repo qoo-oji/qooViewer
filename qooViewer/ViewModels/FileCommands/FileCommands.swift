@@ -3,7 +3,7 @@ import Foundation
 // ファイルブラウザの個々の操作(改善要望7 段階 2、2026-09-13。qooLibrary の FileCommands.swift を写したもの)。
 // どの操作も、取り消しは**実行時に受け取った受領書だけ**を頼りに組み立てる(実行後に画面や名前から推測しない)。
 //
-// 圧縮・展開(段階 6)は CompressFilesCommand / ExtractArchivesCommand。
+// コピー・圧縮・展開・エイリアスは CreateItemsCommand。
 
 extension FileItems {
     /// ファイルブラウザのコマンドと自動リネームが既定で使うインスタンス。状態を持たないので 1 つで足りる。
