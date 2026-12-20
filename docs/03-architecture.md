@@ -87,7 +87,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
   「シークレットモードで起動」のときの最初のウインドウの扱い。
 - `hostWindow`(weak)、`currentBook`、`currentPageIndex`、`currentPartnerPageIndex`、
   `currentBookPages`(実効順のページ一覧。サイドパネルが追従するために公開)。
-- **橋渡しクロージャ**: `performViewerAction`、`jumpToBookmark`、`jumpToPageIndex`、
+- **橋渡しクロージャ**: `AppState.viewer`(`ViewerBridge`。ビューアが 1 つにまとめて登録し、外すときは nil)の `performViewerAction`、`jumpToBookmark`、`jumpToPageIndex`、
   `addBookmarkAction`、`toggleBookmarkAtIndex`、
   `fetchResourceSnapshot`、`loadPageThumbnail`、`exportPageImage`、
   `performLayoutStateChange` など。`ViewerView` が `onAppear` で登録し `onDisappear` で外す。

@@ -295,103 +295,30 @@ struct ViewerView: View {
                     // 実体はperform(_:)にあり、ホストウインドウ(@State)を実行時に読む必要があるため、
                     // ここで直接呼ばずappStateに登録済みの橋渡しを経由する ―― このクロージャが
                     // ViewerView自身を強くキャプチャしてしまうのを避けるため(上のコメント参照)。
-                    appState.performViewerAction?(.closeTab)
+                    appState.viewer?.performViewerAction(.closeTab)
                 case .closeWindow:
                     // 「ウインドウを閉じる」はViewerAction.closeWindowと同じ経路(タブもすべて。複数タブの確認は
                     // 環境設定に従う)。橋渡し経由にする理由は上の「タブを閉じる」と同じ。
-                    appState.performViewerAction?(.closeWindow)
+                    appState.viewer?.performViewerAction(.closeWindow)
                 case .returnToWelcome:
                     // 「ホームへ戻る」も、上の2つと同じく橋渡し経由で
                     // perform(_:)へ渡す ―― 実体(returnToWelcome())をここで直接呼ぶと、
                     // このクロージャがViewerView自身のコピーをキャプチャして循環参照が戻って
                     // しまうため(上のコメント参照)。
-                    appState.performViewerAction?(.returnToWelcome)
+                    appState.viewer?.performViewerAction(.returnToWelcome)
                 }
             }
         }
-        appState.performViewerAction = { action in
-            perform(action)
-        }
-        // 表示メニューの「拡大」「縮小」「拡大を解除」(AppState.performViewerZoomのコメント参照)。
-        appState.performViewerZoom = { step in
-            performZoomStep(step)
-        }
-        // メニューバーの「ブックマーク」メニュー下部に、現在の本のブックマーク一覧を
-        // 表示するための橋渡し(詳細はAppState.swiftのコメント参照)。
-        appState.jumpToBookmark = { bookmark in
-            // 別の本のブックマーク(メニューの一覧が古いまま残った)なら飛ばずに鳴らす(ViewerViewModel.jump(to:)。監査 M-1)。
-            if !viewModel.jump(to: bookmark) { UserFeedback.beep() }
-        }
-        // サイドパネルのリソースモニタへ、この本のキャッシュの状態を渡す橋渡し
-        // (AppState.fetchResourceSnapshotのコメント参照)。onPageBoundaryRequestと同じ理由で
-        // weakにする(ViewerViewのコピーごとviewModelを強くキャプチャしない)。
-        appState.fetchResourceSnapshot = { [weak viewModel = self.viewModel] in
-            await viewModel?.resourceSnapshot()
-        }
-        // 「ブックマーク・レイアウトの編集」ウインドウ(4節)の右ペインで、ブックマークの
-        // 無いページのサムネイルをダブルクリックした場合の橋渡し(AppState.swiftの
-        // jumpToPageIndexのコメント参照)。
-        appState.jumpToPageIndex = { pageIndex in
-            viewModel.jump(toPageIndex: pageIndex)
-        }
-        // 「ブックマークの編集」ウインドウ(独立ウインドウ)の「Add This Page」ボタンから、
-        // 現在のページを追加するための橋渡し(jumpToBookmarkと同じ理由。削除・リネームは
-        // BookmarkStoreが直接SwiftDataを操作するため、ここでは扱わない。
-        // AppState.swiftのコメント参照)。
-        // ツールバー・メニュー・キーと同じ追加(見開きでは「見開きでブックマークを追加するとき」に従い、トーストで知らせる)。
-        // 以前は viewModel.addBookmark() 直通で、「毎回尋ねる」でも起点のページへ黙って足していた(2026-10-04 の監査 V-16。
-        // docs/07「クリック位置の無い経路は SpreadBookmarkTargetBehavior に従う」)。
-        appState.addBookmarkAction = {
-            addCurrentPageBookmark()
-        }
-        // ページ一覧パネル・サイドパネルのサムネイル右クリックから、そのページ1枚を対象に
-        // ブックマークを追加/削除するための橋渡し(AppState.toggleBookmarkAtIndex参照)。
-        appState.toggleBookmarkAtIndex = { index in
-            toggleBookmark(atIndex: index)
-        }
+        appState.viewer = makeBridge()
         // 隠す設定のツールバー/プログレスバーを、端に近づけたときに出すための規則(EdgeReveal)。ウインドウが決まった後の
         // setUpWindowObservers でも合わせるが、どちらが先に来ても効くように、ここでも合わせておく。
         appState.edgeReveal.setRule({ location, _ in chromeAnswer(at: location) }, for: .chrome)
         appState.edgeReveal.settle(.chrome)
-        // サイドパネル(ページモード)のサムネイル取得の橋渡し
-        // (AppState.loadPageThumbnailのコメント参照)。ページ一覧グリッド
-        // (ThumbnailGridView)と同じ、進捗バー用の軽量サムネイルキャッシュを共有する。
-        // ホバー時の拡大プレビュー用の画像(pageImageLoader)も同時に登録する
-        // (AppState.loadPageImageのコメント参照)。
-        appState.updateLoadPageThumbnail({ index in
-            await viewModel.loadThumbnail(at: index)
-        }, pageImageLoader: { index in
-            await viewModel.loadPreviewImage(at: index)
-        })
+        registerPageThumbnails()
         appState.updateCurrentBookmarks(viewModel.bookmarks)
         appState.updateCurrentPageIndex(viewModel.currentIndex)
         appState.updateCurrentBookPages(viewModel.book.pages)
-        appState.updateCurrentVisiblePageSortKeys(currentVisiblePageSortKeys)
-        appState.updateCurrentPartnerPageIndex(partnerPageIndex)
-        // メニューバーの「表示モード切替」サブメニューから、特定のモードへ直接切り替える
-        // ための橋渡し。
-        appState.setScalingMode = { mode in
-            viewModel.setScalingMode(mode)
-        }
-        // メニューバー「Edit」のレイアウトのグループ(8.2節)からの操作の橋渡し。詳細は
-        // AppState.swiftのperformLayoutStateChange/performLayoutClear/performAutoLayoutのコメント参照。
-        appState.performLayoutStateChange = { target, state in
-            let pageIndex = target == .partner ? (partnerPageIndex ?? viewModel.currentIndex) : viewModel.currentIndex
-            pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: state, in: viewModel)
-        }
-        appState.performLayoutClear = { target in
-            let pageIndex = target == .partner ? (partnerPageIndex ?? viewModel.currentIndex) : viewModel.currentIndex
-            viewModel.clearPageLayout(atIndex: pageIndex)
-            syncMenuCheckmarkState()
-        }
-        appState.performAutoLayout = {
-            isShowingAutoLayoutConfirmation = true
-        }
-        // メニューバー「編集」の「画像を回転」(2026-11-23)。対象の決め方はレイアウトと同じ(相方が無ければ現在のページ)。
-        appState.performPageRotation = { target, command in
-            let pageIndex = target == .partner ? (partnerPageIndex ?? viewModel.currentIndex) : viewModel.currentIndex
-            rotatePage(atIndex: pageIndex, command)
-        }
+        syncShownSpread()
         // スライドショーが前の本の最後のページに達して、この本へ来た場合は続きを流す(BookOpening.pendingStartsSlideshow。
         // 下の clearPendingInitialPage で一緒に捨てるので、その前に読む)。
         if appState.opening.pendingStartsSlideshow {
@@ -402,42 +329,77 @@ struct ViewerView: View {
         // (BookOpening.pendingInitialPage参照)。
         appState.opening.clearPendingInitialPage()
 
-        // DBへ書かない本(シークレットウインドウ、またはその場限りの本)では、書き込みを伴う
-        // 橋渡し(ブックマークの追加・レイアウト変更)は登録しない。メニュー側は
-        // MenuCheckmarkStateのisPrivateWindow/shownBook.leavesNoRecordで
-        // グレーアウトしているが、「ブックマーク・レイアウトの編集」ウインドウのように
-        // activeBookAppState経由でこれらを呼ぶ経路もあるため、クロージャ自体を空けておく。
-        if viewModel.skipsPersistence {
-            appState.addBookmarkAction = nil
-            appState.toggleBookmarkAtIndex = nil
-            appState.performLayoutStateChange = nil
-            appState.performLayoutClear = nil
-            appState.performAutoLayout = nil
-        }
-        // 画像のエクスポート機能(要望)。メニューバーの「画像のエクスポート」サブメニューからの
-        // 橋渡し(ImageExportKindのコメント参照)。
-        appState.performImageExport = { kind in
-            switch kind {
-            case .currentPage:
-                exportImage(.singlePage(index: viewModel.currentIndex))
-            case .leftPage:
-                exportImage(.singlePage(index: spreadLeftPageIndex))
-            case .rightPage:
-                exportImage(.singlePage(index: spreadRightPageIndex))
-            case .mergedSpread:
-                exportImage(.mergedSpread(leftIndex: spreadLeftPageIndex, rightIndex: spreadRightPageIndex))
-            }
-        }
-        // サイドパネル・ページ一覧の右クリックからの「画像をエクスポート」(ユーザー要望)。
-        // 対象がページ番号で一意に決まる経路(AppState.exportPageImageのコメント参照)。
-        appState.exportPageImage = { index in
-            exportImage(.singlePage(index: index))
-        }
         // メニューバーの「スライドショー」「見開き」「右から左へ」「表示モード切替」の
         // 左に表示するチェックマーク、およびEPUBによるグレーアウト状態の、現在値の初期反映。
         syncMenuCheckmarkState()
         installScrollMonitor()
         installContextClickMonitor()
+    }
+
+    /// メニューバー・サイドパネル・編集ウインドウからの操作の橋渡し(各項目の意味は ViewerBridge)。
+    private func makeBridge() -> ViewerBridge {
+        // 対象の決め方(レイアウト・画像の回転で共通): 相方が無ければ現在のページ。
+        let pageIndex = { (target: LayoutMenuTarget) in
+            target == .partner ? (partnerPageIndex ?? viewModel.currentIndex) : viewModel.currentIndex
+        }
+        // DBへ書かない本(シークレットウインドウ、またはその場限りの本)では、書き込みを伴う
+        // 橋渡し(ブックマークの追加・レイアウト変更)は登録しない。メニュー側は
+        // MenuCheckmarkStateのisPrivateWindow/shownBook.leavesNoRecordで
+        // グレーアウトしているが、「ブックマーク・レイアウトの編集」ウインドウのように
+        // activeBookAppState経由でこれらを呼ぶ経路もあるため、クロージャ自体を空けておく。
+        let saves = !viewModel.skipsPersistence
+        return ViewerBridge(
+            performViewerAction: perform,
+            performViewerZoom: performZoomStep,
+            jumpToBookmark: { bookmark in
+                // 別の本のブックマーク(メニューの一覧が古いまま残った)なら飛ばずに鳴らす(ViewerViewModel.jump(to:)。監査 M-1)。
+                if !viewModel.jump(to: bookmark) { UserFeedback.beep() }
+            },
+            // onPageBoundaryRequestと同じ理由でweakにする(ViewerViewのコピーごとviewModelを強くキャプチャしない)。
+            fetchResourceSnapshot: { [weak viewModel = self.viewModel] in await viewModel?.resourceSnapshot() },
+            jumpToPageIndex: { viewModel.jump(toPageIndex: $0) },
+            // ツールバー・メニュー・キーと同じ追加(見開きでは「見開きでブックマークを追加するとき」に従い、トーストで知らせる)。
+            // 以前は viewModel.addBookmark() 直通で、「毎回尋ねる」でも起点のページへ黙って足していた(2026-10-04 の監査 V-16。
+            // docs/07「クリック位置の無い経路は SpreadBookmarkTargetBehavior に従う」)。
+            addBookmarkAction: saves ? { addCurrentPageBookmark() } : nil,
+            toggleBookmarkAtIndex: saves ? { toggleBookmark(atIndex: $0) } : nil,
+            setScalingMode: { viewModel.setScalingMode($0) },
+            performLayoutStateChange: saves ? { target, state in
+                pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex(target), state: state, in: viewModel)
+            } : nil,
+            performLayoutClear: saves ? { target in
+                viewModel.clearPageLayout(atIndex: pageIndex(target))
+                syncMenuCheckmarkState()
+            } : nil,
+            performAutoLayout: saves ? { isShowingAutoLayoutConfirmation = true } : nil,
+            performPageRotation: { target, command in rotatePage(atIndex: pageIndex(target), command) },
+            performImageExport: { kind in
+                switch kind {
+                case .currentPage: exportImage(.singlePage(index: viewModel.currentIndex))
+                case .leftPage: exportImage(.singlePage(index: spreadLeftPageIndex))
+                case .rightPage: exportImage(.singlePage(index: spreadRightPageIndex))
+                case .mergedSpread:
+                    exportImage(.mergedSpread(leftIndex: spreadLeftPageIndex, rightIndex: spreadRightPageIndex))
+                }
+            },
+            exportPageImage: { exportImage(.singlePage(index: $0)) }
+        )
+    }
+
+    /// サイドパネル(ページモード)のサムネイルと、ホバー時の拡大プレビューの取得の橋渡し(AppState.loadPageThumbnail)。ページ一覧
+    /// グリッド(ThumbnailGridView)と同じ、進捗バー用の軽量サムネイルキャッシュを共有する。
+    private func registerPageThumbnails() {
+        appState.updateLoadPageThumbnail({ [weak viewModel = self.viewModel] index in
+            await viewModel?.loadThumbnail(at: index)
+        }, pageImageLoader: { [weak viewModel = self.viewModel] index in
+            await viewModel?.loadPreviewImage(at: index)
+        })
+    }
+
+    /// 今画面に出ているページを、サイドパネル(強調・追従)へ反映する。
+    private func syncShownSpread() {
+        appState.updateCurrentVisiblePageSortKeys(currentVisiblePageSortKeys)
+        appState.updateCurrentPartnerPageIndex(partnerPageIndex)
     }
 
     /// スクロール/スワイプ/マウス移動/キー入力を監視するローカルモニタを作る
@@ -780,13 +742,7 @@ struct ViewerView: View {
     /// タイミングより後になることがある(同ファイルのsetUpWindowObservers末尾のコメント参照)。
     private func clearAppStateBridgesIfStillOwner() {
         guard appState.activeViewerToken == viewerToken else { return }
-        appState.performViewerAction = nil
-        appState.performViewerZoom = nil
-        appState.jumpToBookmark = nil
-        appState.fetchResourceSnapshot = nil
-        appState.jumpToPageIndex = nil
-        appState.addBookmarkAction = nil
-        appState.toggleBookmarkAtIndex = nil
+        appState.viewer = nil
         appState.edgeReveal.setRule(nil, for: .chrome)
         appState.updateLoadPageThumbnail(nil)
         appState.updateCurrentBookmarks([])
@@ -794,13 +750,6 @@ struct ViewerView: View {
         appState.updateCurrentBookPages([])
         appState.updateCurrentVisiblePageSortKeys([])
         appState.updateCurrentPartnerPageIndex(nil)
-        appState.setScalingMode = nil
-        appState.performLayoutStateChange = nil
-        appState.performLayoutClear = nil
-        appState.performPageRotation = nil
-        appState.performAutoLayout = nil
-        appState.performImageExport = nil
-        appState.exportPageImage = nil
         appState.updateMenu { $0.viewer = ViewerMenuState() }
     }
 
@@ -1240,8 +1189,7 @@ struct ViewerView: View {
         // レイアウトの保存データを読み直したら(自動レイアウト・ほかの窓や編集ウインドウでの変更)、メニューバーの「1 ページずらし」の
         // 淡色・「レイアウト情報を削除」と、サイドパネルの強調(見開きの相方)を作り直す(ViewerViewModel.layoutDataRevision。監査 V-7)。
         .onChange(of: viewModel.layoutDataRevision) { _, _ in
-            appState.updateCurrentVisiblePageSortKeys(currentVisiblePageSortKeys)
-            appState.updateCurrentPartnerPageIndex(partnerPageIndex)
+            syncShownSpread()
             syncMenuCheckmarkState()
         }
         // 中身の差し替えの確認が出る・済むと、「画像を回転」を押せるかが変わる(ViewerViewModel.canRotatePages)。
@@ -1254,13 +1202,7 @@ struct ViewerView: View {
         }
         // 画像の向きを変えたら、サイドパネル(ページモード)のサムネイルを読み直させる(2026-11-23)。サイドパネルの行は
         // 世代番号と番号だけを見るので、取得の口を登録し直して世代を進める(AppState.updateLoadPageThumbnail)。
-        .onChange(of: viewModel.pageRotationRevision) { [weak viewModel] _, _ in
-            appState.updateLoadPageThumbnail({ index in
-                await viewModel?.loadThumbnail(at: index)
-            }, pageImageLoader: { index in
-                await viewModel?.loadPreviewImage(at: index)
-            })
-        }
+        .onChange(of: viewModel.pageRotationRevision) { _, _ in registerPageThumbnails() }
     }
 
     /// ページ送り・表示枚数・拡大縮小モード・拡大の上限の変化(applyLifecycleHandlers の分割の 3 つ目)。
@@ -1272,8 +1214,7 @@ struct ViewerView: View {
         // ブックマーク済みかどうか」の判定にも使うため、appState.currentPageIndexも合わせて更新する。
         .onChange(of: viewModel.currentIndex) { _, newValue in
             appState.updateCurrentPageIndex(newValue)
-            appState.updateCurrentVisiblePageSortKeys(currentVisiblePageSortKeys)
-            appState.updateCurrentPartnerPageIndex(partnerPageIndex)
+            syncShownSpread()
             syncMenuCheckmarkState()
             // 新しいページは必ず読み始め側の隅から表示する(beginPageEntryScroll参照)。
             beginPageEntryScroll()
@@ -1288,8 +1229,7 @@ struct ViewerView: View {
         // ままになってしまっていた(ユーザー報告: 起動して履歴から本を開いた直後、実際には
         // 見開き表示なのにLayoutメニューが単一ページ用の項目のままになる)。
         .onChange(of: viewModel.currentImages.count) { _, _ in
-            appState.updateCurrentVisiblePageSortKeys(currentVisiblePageSortKeys)
-            appState.updateCurrentPartnerPageIndex(partnerPageIndex)
+            syncShownSpread()
             syncMenuCheckmarkState()
         }
         // 表示モードを切り替えた直後も、そのモードでの読み始め位置に合わせ直す
@@ -2007,7 +1947,7 @@ struct ViewerView: View {
                 ForEach(appState.currentBookmarks, id: \.id) { bookmark in
                     Button("\(bookmark.name) (\(bookmark.pageIndex + 1))") {
                         relay.send { view in
-                            view.appState.jumpToBookmark?(bookmark)
+                            view.appState.viewer?.jumpToBookmark(bookmark)
                         }
                     }
                 }

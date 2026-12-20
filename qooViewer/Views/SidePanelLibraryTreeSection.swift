@@ -48,8 +48,6 @@ struct SidePanelLibraryTreeSection: View {
     /// ウェルカム画面の並び順(コレクション・本)。
     let collectionSort: ItemSortOption
     let itemSort: ItemSortOption
-    /// 今開いている本(MangaBook.id = パス)。その本の行を強調する。
-    let currentBookPath: String?
     /// 本を開く。要求にはそのコレクションの本の並び(`BookSequence`)が載る ―― 「次の本へ」「前の本へ」がコレクションの
     /// 並びをたどる(2026-09-22、利用者の指示)。
     /// 待ち始めたときの開く意図を添える(項目のブックマークの解決を待ってから開く。BookOpening.Intent、2026-10-04 のレビューの R6-1)。
@@ -72,15 +70,7 @@ struct SidePanelLibraryTreeSection: View {
     var body: some View {
         VStack(spacing: 0) {
             // 他の段(ブックマーク)と同じ位置・同じ書式の見出し。
-            Text("Collections")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .panelOutlinedContent()
-                .padding(.horizontal, 8)
-                .padding(.top, 10)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            SidePanelHeading(title: Text("Collections"), top: 10)
 
             Divider()
 
@@ -149,11 +139,7 @@ struct SidePanelLibraryTreeSection: View {
                 .monospacedDigit()
         }
         .panelOutlinedContent()
-        .padding(.leading, Self.leadingInset(depth: depth))
-        .padding(.trailing, 8)
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .help(title)
+        .sidePanelRow(leading: Self.leadingInset(depth: depth), help: title)
         .onTapGesture {
             if isExpanded {
                 expanded.wrappedValue.remove(id)
@@ -164,7 +150,7 @@ struct SidePanelLibraryTreeSection: View {
     }
 
     private func bookRow(_ row: Row, bookID: String, exists: Bool) -> some View {
-        let isCurrent = bookID == currentBookPath
+        let isCurrent = bookID == appState.currentBook?.id
         let itemID = row.objectID
         return HStack(spacing: 6) {
             // 開閉の三角ぶんの幅を空けて、同じ深さの行と名前の開始位置を揃える。
@@ -178,16 +164,13 @@ struct SidePanelLibraryTreeSection: View {
             Spacer(minLength: 0)
         }
         .panelOutlinedContent()
-        .padding(.leading, Self.leadingInset(depth: row.depth))
-        .padding(.trailing, 8)
-        .padding(.vertical, 4)
         // 実体が見つからない本は、ウェルカム画面のカバーと同じく淡く描く(開こうとすると鳴るだけ)。
         .opacity(exists ? 1 : 0.45)
-        .contentShape(Rectangle())
-        .background { if isCurrent { SelectionEmphasisHighlight(shape: Rectangle()) } }
-        .panelOutlinedAccent(in: Rectangle(), isEnabled: isCurrent)
-        // パス。行に出しているのがメタデータの題(パスに入っていない名前)なら、省略されたその全体も先頭に添える(2026-10-12)。
-        .help(bookID.contains(row.title) ? bookID : row.title + "\n" + bookID)
+        .sidePanelRow(
+            leading: Self.leadingInset(depth: row.depth), isCurrent: isCurrent,
+            // パス。行に出しているのがメタデータの題(パスに入っていない名前)なら、省略されたその全体も先頭に添える(2026-10-12)。
+            help: bookID.contains(row.title) ? bookID : row.title + "\n" + bookID
+        )
         .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { open(itemID) }
         .sidePanelContextHighlight(rowID: "libraryTreeBook:\(itemID.uuidString)")
         .contextMenu {

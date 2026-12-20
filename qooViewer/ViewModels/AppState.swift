@@ -117,6 +117,14 @@ final class AppState: ObservableObject {
         return Recording.of(bookID: bookID, leavesNoRecord: rule.skipsPersistence)
     }
 
+    /// 見えている本(無ければこのウインドウ)に書けるか。シークレットウインドウ・その場限りの本・シークレットフォルダの本では書けない。
+    var allowsSavingShownBook: Bool {
+        currentBook.map { recording(forBookID: $0.id) == .kept } ?? !isPrivateWindow
+    }
+
+    /// 開いている本に、qooViewer から辿れる置き場所があるか(StackNest の本には無い。MangaBook.hasBrowsableLocation)。
+    var shownBookHasLocation: Bool { currentBook?.hasBrowsableLocation ?? true }
+
     /// このウインドウで「本を開く」こと(読み込み・次の本/前の本・開く意図・待ちの札。2026-12-20 に分けた)。
     let opening: BookOpening
     private var openingChanges: AnyCancellable?
@@ -301,16 +309,8 @@ final class AppState: ObservableObject {
     /// 数千件の URL を比べることになるので、保留の後(`setSiblingBooks` の閉包の中)で進めた番号だけを入れる。
     @Published private(set) var siblingBooks: [URL] = []
 
-    /// 現在表示中のビューワー(ViewerView)へ、メニューバーからの操作を橋渡しするためのクロージャ。
-    /// ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
-    /// (見開き切替・ブックマーク・スライドショーなど、ツールバーにある操作をメニューバーからも
-    /// 呼べるようにするためのもの。フルスクリーン時などメニューバー経由で操作したい場合に使う)
-    var performViewerAction: ((ViewerAction) -> Void)?
-
-    /// 表示メニューの「拡大」「縮小」「拡大を解除」(⌘+ / ⌘- / ⌘0。2026-09-27、監査 31)を、表示中のビューアのピンチ拡大へ
-    /// 橋渡しする。performViewerActionと同じ、ViewerViewが表示されている間だけ登録する仕組み。ViewerAction に足さないのは、
-    /// あちらはキー・マウスの割り当て画面に並ぶ一覧でもあり、メニューのキーと同じ操作を割り当て先に増やす理由が無いため。
-    var performViewerZoom: ((ViewerZoomStep) -> Void)?
+    /// 表示中のビューアへの操作の橋渡し。本を開いていなければnil。
+    var viewer: ViewerBridge?
 
     /// このウインドウの削除の取り消し(ブックマーク・履歴・コレクション。DataUndoStack の型コメント)。ホームとビューアで共有し、
     /// 画面へは ContentView が環境値 `\.dataUndoStack` で配る。
@@ -339,23 +339,6 @@ final class AppState: ObservableObject {
     /// ブックマーク済みかどうか」を判定できる(`menu.isCurrentSpreadBookmarked` を決める
     /// ときに使う。currentBookmarksと同じ、ViewerViewが表示されている間だけ最新値を書き込む仕組み)。
     @Published private(set) var currentPageIndex = 0
-    /// メニューバーの「ブックマーク」メニューの一覧から、特定のブックマークへジャンプするための
-    /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
-    var jumpToBookmark: ((BookmarkRow) -> Void)?
-
-    /// サイドパネルのリソースモニタが、このウインドウで開いている本のメモリキャッシュと
-    /// 先読みの状態(ResourceMonitorSnapshot)を1秒ごとに取りに来るための橋渡し。
-    /// performViewerActionと同じ、ViewerViewが表示されている間だけ登録する仕組み。
-    /// 本を開いていなければnilで、モニタはその節を出さない(戻り値のnilは、橋渡しの
-    /// 先のViewerViewModelが既に解放されていた場合)。
-    var fetchResourceSnapshot: (() async -> ResourceMonitorSnapshot?)?
-
-    /// 「ブックマーク・レイアウトの編集」ウインドウ(4節)の右ペインで、ブックマークが付いて
-    /// いないページのサムネイルをダブルクリックした場合に、そのページ番号へ直接ジャンプする
-    /// ための橋渡し。jumpToBookmarkと同じ仕組み(ViewerViewが表示されている間だけ自分自身を
-    /// 登録し、閉じるときにnilへ戻す)だが、対象がBookmarkではなくページ番号(0始まり、
-    /// ViewerViewModel.currentIndexと同じ空間)である点が異なる。
-    var jumpToPageIndex: ((Int) -> Void)?
 
     /// 端に近づけて出すもの(隠す設定のツールバー・プログレスバー・サイドパネル)の出し入れ。変化は自分の変化として届ける
     /// (init の `edgeRevealChanges`)ので、`AppState` を購読していれば足りる。
@@ -442,32 +425,6 @@ final class AppState: ObservableObject {
         // 相方が替わると「この見開きにブックマークがあるか」も変わる(isCurrentSpreadBookmarked。監査 V-3)。
         refreshIsCurrentPageBookmarked()
     }
-
-    /// サイドパネル(ブックマークモード)の「+」ボタンから、今読んでいるページをこの本のブックマークとして
-    /// 追加するための橋渡し。ツールバー・メニュー・キーと同じ追加(見開きでは SpreadBookmarkTargetBehavior に従う。
-    /// 2026-10-04 の監査 V-16)。以前は「ブックマークの編集」ウインドウの空の画面の「Add This Page」ボタンも
-    /// 使っていた(BE-9 で外した)。
-    /// jumpToBookmarkと同じく、ViewerViewが表示されている間だけ自分自身を登録し、
-    /// 閉じるときにnilへ戻す。
-    ///
-    /// 以前はここに削除・リネーム用の同様のクロージャ(removeBookmarkAction/
-    /// renameBookmarkAction)もあったが、ブックマークの編集がすべての本を横断する構成になり、
-    /// 「今開いている本かどうかに関わらず削除・リネームできる」必要が生じたため、
-    /// BookmarkStore.delete(_:)/rename(_:to:)がSwiftDataを直接操作する形に変更し、
-    /// これらは廃止した(削除・リネームされた内容は、Notification.Name.bookmarksDidChange経由で
-    /// このAppStateが指すViewerViewModelにも反映される。詳細はBookmark.swift参照)。
-    var addBookmarkAction: (() -> Void)?
-
-    /// **指定したページ**のブックマークを追加/削除する(ユーザー要望。ページ一覧パネル・
-    /// サイドパネルのページモード/本の中身ブラウザの、サムネイル右クリックから呼ぶ)。
-    ///
-    /// 上のaddBookmarkActionが「今表示しているページ」を対象にするのに対し、こちらは
-    /// 右クリックしたセル/行のページが対象。実装(トーストの表示、見開きの相方ページには
-    /// 触れないこと)はViewerView.toggleBookmark(atIndex:)が持つ。
-    ///
-    /// addBookmarkActionと同じく、シークレットウインドウとその場限りの本ではnilのままにする
-    /// (UI側でもグレーアウトするが、経路が増えても漏れないよう二重に止める)。
-    var toggleBookmarkAtIndex: ((Int) -> Void)?
 
     /// サイドパネル(ページモード)が、ページのサムネイルを取得するための橋渡し。
     /// サムネイルの実体はViewerViewModelが持つPageLoader(本ごとのactor。NSCacheつき)から
@@ -583,49 +540,6 @@ final class AppState: ObservableObject {
             }
         }
     }
-
-    /// メニューバーの「表示モード切替」サブメニューから、特定のモードへ直接切り替えるための
-    /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
-    var setScalingMode: ((ScalingMode) -> Void)?
-
-    /// メニューバー「Edit」のレイアウトのグループ(設計コンセプト8.2節)、および将来同じ経路を
-    /// 使うコンテキストメニューから、現在表示中のビューワーへレイアウト操作を橋渡しするための
-    /// クロージャ群。performViewerActionと同じ、ViewerViewが表示されている間だけ自分自身を
-    /// 登録し、閉じるときにnilへ戻す仕組み。
-    ///
-    /// レイアウトの状態変更(単一/見開き右/見開き左/除外に設定する)は、値を書き込むだけでなく
-    /// 3.3節の伝播範囲選択ダイアログを表示する必要があり、そのダイアログの@Stateはビュー階層
-    /// (ViewerView)側にしか置けない。そのため、performViewerActionのように直接ViewModelの
-    /// メソッドを呼ぶのではなく、いったんViewerView自身が登録したこのクロージャを経由して
-    /// 「対象ページ・新しい状態」を伝え、ViewerView側でダイアログ表示までを行う。
-    var performLayoutStateChange: ((LayoutMenuTarget, PageLayoutState) -> Void)?
-    /// レイアウト情報を削除する(3.2節「レイアウト情報を削除する」)。伝播範囲ダイアログは
-    /// 挟まないため、直接ViewModelへ反映してよい。
-    var performLayoutClear: ((LayoutMenuTarget) -> Void)?
-    /// 現在の表示を基準に自動でレイアウトする(3.1節)。
-    var performAutoLayout: (() -> Void)?
-    /// 「画像を回転」(メニューバー。2026-11-23)。記録を残さない本でもメモリの上で回せるので、レイアウトと違って
-    /// シークレットウインドウでも外さない(ViewerViewModel.rotatePage)。
-    var performPageRotation: ((LayoutMenuTarget, PageRotationCommand) -> Void)?
-
-    /// 画像のエクスポート機能(要望)。メニューバーの「画像のエクスポート」サブメニューから、
-    /// 実際の画像取得・保存先パネル表示・書き込みを行うViewerView側の処理を橋渡しするための
-    /// クロージャ。performViewerActionと同じ、ViewerViewが表示されている間だけ自分自身を登録し、
-    /// 閉じるときにnilへ戻す仕組み(ImageExportKindのコメント参照)。
-    var performImageExport: ((ImageExportKind) -> Void)?
-
-    /// ページ番号を直接指定して1ページ分を書き出す橋渡し(ユーザー要望: サイドパネルや
-    /// ページ一覧の右クリックからも「画像をエクスポート」を使えるようにしたい)。
-    ///
-    /// `performImageExport`との違いは、対象の決め方だけである。あちらはメニューバーから
-    /// 呼ばれるためクリック位置の情報が無く、「今のページ/見開きの左/右」という
-    /// 相対的な指定(ImageExportKind)しかできない。こちらは右クリックされた行そのものが
-    /// 対象なので、ページ番号で一意に指定できる。実際の処理(保存先パネル・書き込み)は
-    /// どちらも同じViewerView.exportImageへ行き着く。
-    ///
-    /// サイドパネルはViewerViewの外(ContentView)にあってViewerViewModelを直接参照
-    /// できないため、loadPageThumbnail等と同じくこの橋渡しが必要になる。
-    var exportPageImage: ((Int) -> Void)?
 
     /// メニューバーが読む値(`MenuCheckmarkState`)。書くのは `updateMenu` だけ。
     @Published private(set) var menu = MenuCheckmarkState()
@@ -1240,4 +1154,96 @@ extension FocusedValues {
         get { self[MenuCheckmarkStateFocusedValueKey.self] }
         set { self[MenuCheckmarkStateFocusedValueKey.self] = newValue }
     }
+}
+
+/// 表示中のビューアへの、メニューバー・サイドパネル・編集ウインドウからの操作の橋渡し。ViewerViewが現れたときに 1 つにまとめて
+/// 登録し(`AppState.viewer`)、消えるときに外す。nil の項目は、DBへ書かない本(シークレットウインドウ・その場限りの本)では使えない操作。
+struct ViewerBridge {
+    /// 現在表示中のビューワー(ViewerView)へ、メニューバーからの操作を橋渡しするためのクロージャ。
+    /// ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
+    /// (見開き切替・ブックマーク・スライドショーなど、ツールバーにある操作をメニューバーからも
+    /// 呼べるようにするためのもの。フルスクリーン時などメニューバー経由で操作したい場合に使う)
+    var performViewerAction: (ViewerAction) -> Void
+    /// 表示メニューの「拡大」「縮小」「拡大を解除」(⌘+ / ⌘- / ⌘0。2026-09-27、監査 31)を、表示中のビューアのピンチ拡大へ
+    /// 橋渡しする。performViewerActionと同じ、ViewerViewが表示されている間だけ登録する仕組み。ViewerAction に足さないのは、
+    /// あちらはキー・マウスの割り当て画面に並ぶ一覧でもあり、メニューのキーと同じ操作を割り当て先に増やす理由が無いため。
+    var performViewerZoom: (ViewerZoomStep) -> Void
+    /// メニューバーの「ブックマーク」メニューの一覧から、特定のブックマークへジャンプするための
+    /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
+    var jumpToBookmark: (BookmarkRow) -> Void
+    /// サイドパネルのリソースモニタが、このウインドウで開いている本のメモリキャッシュと
+    /// 先読みの状態(ResourceMonitorSnapshot)を1秒ごとに取りに来るための橋渡し。
+    /// performViewerActionと同じ、ViewerViewが表示されている間だけ登録する仕組み。
+    /// 本を開いていなければnilで、モニタはその節を出さない(戻り値のnilは、橋渡しの
+    /// 先のViewerViewModelが既に解放されていた場合)。
+    var fetchResourceSnapshot: () async -> ResourceMonitorSnapshot?
+    /// 「ブックマーク・レイアウトの編集」ウインドウ(4節)の右ペインで、ブックマークが付いて
+    /// いないページのサムネイルをダブルクリックした場合に、そのページ番号へ直接ジャンプする
+    /// ための橋渡し。jumpToBookmarkと同じ仕組み(ViewerViewが表示されている間だけ自分自身を
+    /// 登録し、閉じるときにnilへ戻す)だが、対象がBookmarkではなくページ番号(0始まり、
+    /// ViewerViewModel.currentIndexと同じ空間)である点が異なる。
+    var jumpToPageIndex: (Int) -> Void
+    /// サイドパネル(ブックマークモード)の「+」ボタンから、今読んでいるページをこの本のブックマークとして
+    /// 追加するための橋渡し。ツールバー・メニュー・キーと同じ追加(見開きでは SpreadBookmarkTargetBehavior に従う。
+    /// 2026-10-04 の監査 V-16)。以前は「ブックマークの編集」ウインドウの空の画面の「Add This Page」ボタンも
+    /// 使っていた(BE-9 で外した)。
+    /// jumpToBookmarkと同じく、ViewerViewが表示されている間だけ自分自身を登録し、
+    /// 閉じるときにnilへ戻す。
+    ///
+    /// 以前はここに削除・リネーム用の同様のクロージャ(removeBookmarkAction/
+    /// renameBookmarkAction)もあったが、ブックマークの編集がすべての本を横断する構成になり、
+    /// 「今開いている本かどうかに関わらず削除・リネームできる」必要が生じたため、
+    /// BookmarkStore.delete(_:)/rename(_:to:)がSwiftDataを直接操作する形に変更し、
+    /// これらは廃止した(削除・リネームされた内容は、Notification.Name.bookmarksDidChange経由で
+    /// このAppStateが指すViewerViewModelにも反映される。詳細はBookmark.swift参照)。
+    var addBookmarkAction: (() -> Void)?
+    /// **指定したページ**のブックマークを追加/削除する(ユーザー要望。ページ一覧パネル・
+    /// サイドパネルのページモード/本の中身ブラウザの、サムネイル右クリックから呼ぶ)。
+    ///
+    /// 上のaddBookmarkActionが「今表示しているページ」を対象にするのに対し、こちらは
+    /// 右クリックしたセル/行のページが対象。実装(トーストの表示、見開きの相方ページには
+    /// 触れないこと)はViewerView.toggleBookmark(atIndex:)が持つ。
+    ///
+    /// addBookmarkActionと同じく、シークレットウインドウとその場限りの本ではnilのままにする
+    /// (UI側でもグレーアウトするが、経路が増えても漏れないよう二重に止める)。
+    var toggleBookmarkAtIndex: ((Int) -> Void)?
+    /// メニューバーの「表示モード切替」サブメニューから、特定のモードへ直接切り替えるための
+    /// 橋渡し。ViewerViewが表示されている間だけ自分自身を登録し、閉じるときにnilへ戻す。
+    var setScalingMode: (ScalingMode) -> Void
+    /// メニューバー「Edit」のレイアウトのグループ(設計コンセプト8.2節)、および将来同じ経路を
+    /// 使うコンテキストメニューから、現在表示中のビューワーへレイアウト操作を橋渡しするための
+    /// クロージャ群。performViewerActionと同じ、ViewerViewが表示されている間だけ自分自身を
+    /// 登録し、閉じるときにnilへ戻す仕組み。
+    ///
+    /// レイアウトの状態変更(単一/見開き右/見開き左/除外に設定する)は、値を書き込むだけでなく
+    /// 3.3節の伝播範囲選択ダイアログを表示する必要があり、そのダイアログの@Stateはビュー階層
+    /// (ViewerView)側にしか置けない。そのため、performViewerActionのように直接ViewModelの
+    /// メソッドを呼ぶのではなく、いったんViewerView自身が登録したこのクロージャを経由して
+    /// 「対象ページ・新しい状態」を伝え、ViewerView側でダイアログ表示までを行う。
+    var performLayoutStateChange: ((LayoutMenuTarget, PageLayoutState) -> Void)?
+    /// レイアウト情報を削除する(3.2節「レイアウト情報を削除する」)。伝播範囲ダイアログは
+    /// 挟まないため、直接ViewModelへ反映してよい。
+    var performLayoutClear: ((LayoutMenuTarget) -> Void)?
+    /// 現在の表示を基準に自動でレイアウトする(3.1節)。
+    var performAutoLayout: (() -> Void)?
+    /// 「画像を回転」(メニューバー。2026-11-23)。記録を残さない本でもメモリの上で回せるので、レイアウトと違って
+    /// シークレットウインドウでも外さない(ViewerViewModel.rotatePage)。
+    var performPageRotation: (LayoutMenuTarget, PageRotationCommand) -> Void
+    /// 画像のエクスポート機能(要望)。メニューバーの「画像のエクスポート」サブメニューから、
+    /// 実際の画像取得・保存先パネル表示・書き込みを行うViewerView側の処理を橋渡しするための
+    /// クロージャ。performViewerActionと同じ、ViewerViewが表示されている間だけ自分自身を登録し、
+    /// 閉じるときにnilへ戻す仕組み(ImageExportKindのコメント参照)。
+    var performImageExport: (ImageExportKind) -> Void
+    /// ページ番号を直接指定して1ページ分を書き出す橋渡し(ユーザー要望: サイドパネルや
+    /// ページ一覧の右クリックからも「画像をエクスポート」を使えるようにしたい)。
+    ///
+    /// `performImageExport`との違いは、対象の決め方だけである。あちらはメニューバーから
+    /// 呼ばれるためクリック位置の情報が無く、「今のページ/見開きの左/右」という
+    /// 相対的な指定(ImageExportKind)しかできない。こちらは右クリックされた行そのものが
+    /// 対象なので、ページ番号で一意に指定できる。実際の処理(保存先パネル・書き込み)は
+    /// どちらも同じViewerView.exportImageへ行き着く。
+    ///
+    /// サイドパネルはViewerViewの外(ContentView)にあってViewerViewModelを直接参照
+    /// できないため、loadPageThumbnail等と同じくこの橋渡しが必要になる。
+    var exportPageImage: (Int) -> Void
 }

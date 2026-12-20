@@ -80,7 +80,7 @@ struct ViewMenuCommands: MenuBarCommands {
                 Divider()
 
                 Button("Show Page Grid") {
-                    focusedAppState?.performViewerAction?(.showThumbnailGrid)
+                    focusedAppState?.viewer?.performViewerAction(.showThumbnailGrid)
                 }
                 .disabled(!hasBook)
 
@@ -94,7 +94,7 @@ struct ViewMenuCommands: MenuBarCommands {
                     "Slideshow",
                     isOn: Binding(
                         get: { menuCheckmarkState?.viewer.isSlideshowActive ?? false },
-                        set: { _ in focusedAppState?.performViewerAction?(.toggleSlideshow) }
+                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleSlideshow) }
                     )
                 )
                 .disabled(!hasBook)
@@ -105,7 +105,7 @@ struct ViewMenuCommands: MenuBarCommands {
                     "Loupe",
                     isOn: Binding(
                         get: { menuCheckmarkState?.viewer.isLoupeActive ?? false },
-                        set: { _ in focusedAppState?.performViewerAction?(.toggleLoupe) }
+                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleLoupe) }
                     )
                 )
                 .disabled(!hasBook)
@@ -121,7 +121,7 @@ struct ViewMenuCommands: MenuBarCommands {
                     "Spread",
                     isOn: Binding(
                         get: { menuCheckmarkState?.viewer.isSpreadMode ?? false },
-                        set: { _ in focusedAppState?.performViewerAction?(.toggleDisplayMode) }
+                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleDisplayMode) }
                     )
                 )
                 .disabled(!hasBook)
@@ -134,7 +134,7 @@ struct ViewMenuCommands: MenuBarCommands {
                     "Right-to-Left",
                     isOn: Binding(
                         get: { menuCheckmarkState?.viewer.isRightToLeft ?? false },
-                        set: { _ in focusedAppState?.performViewerAction?(.toggleReadingDirection) }
+                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleReadingDirection) }
                     )
                 )
                 .disabled(!hasBook)
@@ -147,7 +147,7 @@ struct ViewMenuCommands: MenuBarCommands {
                     "Contrast Correction",
                     isOn: Binding(
                         get: { menuCheckmarkState?.viewer.isContrastCorrectionEnabled ?? false },
-                        set: { _ in focusedAppState?.performViewerAction?(.toggleContrastCorrection) }
+                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleContrastCorrection) }
                     )
                 )
                 .disabled(!hasBook)
@@ -164,7 +164,7 @@ struct ViewMenuCommands: MenuBarCommands {
                                 get: { menuCheckmarkState?.viewer.scalingMode == mode },
                                 set: { isOn in
                                     guard isOn else { return }
-                                    focusedAppState?.setScalingMode?(mode)
+                                    focusedAppState?.viewer?.setScalingMode(mode)
                                 }
                             )
                         )
@@ -180,13 +180,13 @@ struct ViewMenuCommands: MenuBarCommands {
                 let isPinchZoomed = menuCheckmarkState?.viewer.isPinchZoomed ?? false
                 // 上限(環境設定の最大倍率)に達したら淡色(2026-10-04 の監査 V-19。以前は押せて何も起きなかった)。
                 let isPinchZoomedToMax = menuCheckmarkState?.viewer.isPinchZoomedToMax ?? false
-                Button("Zoom In") { [weak focusedAppState] in focusedAppState?.performViewerZoom?(.zoomIn) }
+                Button("Zoom In") { [weak focusedAppState] in focusedAppState?.viewer?.performViewerZoom(.zoomIn) }
                     .keyboardShortcut("+", modifiers: .command)
                     .disabled(!hasBook || isLoupeActive || isPinchZoomedToMax)
-                Button("Zoom Out") { [weak focusedAppState] in focusedAppState?.performViewerZoom?(.zoomOut) }
+                Button("Zoom Out") { [weak focusedAppState] in focusedAppState?.viewer?.performViewerZoom(.zoomOut) }
                     .keyboardShortcut("-", modifiers: .command)
                     .disabled(!hasBook || isLoupeActive || !isPinchZoomed)
-                Button("Reset Zoom") { [weak focusedAppState] in focusedAppState?.performViewerZoom?(.reset) }
+                Button("Reset Zoom") { [weak focusedAppState] in focusedAppState?.viewer?.performViewerZoom(.reset) }
                     .keyboardShortcut("0", modifiers: .command)
                     .disabled(!hasBook || isLoupeActive || !isPinchZoomed)
 

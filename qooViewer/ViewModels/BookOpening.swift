@@ -295,7 +295,7 @@ final class BookOpening: ObservableObject {
     ///     ・次の本 / 前の本への移動(openSibling)。読んでいる最中に、たまたま次の本を
     ///       別のウインドウでも開いていたというだけで、このウインドウが進まず別の
     ///       ウインドウが前面に出てきては、ページ送りの延長という操作の性質が壊れる。
-    ///     ・フォルダブラウザを移動した先の画像の表示(ContentView.onBrowseToFolder)。
+    ///     ・フォルダブラウザを移動した先の画像の表示(SidePanelView.moveAndShowImages)。
     ///       こちらも「移動した結果そこが映る」だけの操作で、開く指示ではない。
     ///     ・「このフォルダの画像をすべて開く」(openAllImagesInCurrentFolder)。今見ている
     ///       ページに着地させるためのpendingInitialPageをこのAppStateに積んでから開くので、

@@ -310,17 +310,17 @@ struct FileMenuCommands: MenuBarCommands {
             MenuBarSubmenu("Export Image", isEnabled: menuCheckmarkState?.shownBook.hasBook == true) {
                 if menuCheckmarkState?.viewer.isSpreadMode == true, menuCheckmarkState?.viewer.hasPartnerPageDisplayed == true {
                     Button("Export Right Page…") {
-                        focusedAppState?.performImageExport?(.rightPage)
+                        focusedAppState?.viewer?.performImageExport(.rightPage)
                     }
                     Button("Export Left Page…") {
-                        focusedAppState?.performImageExport?(.leftPage)
+                        focusedAppState?.viewer?.performImageExport(.leftPage)
                     }
                     Button("Combine Spread and Export…") {
-                        focusedAppState?.performImageExport?(.mergedSpread)
+                        focusedAppState?.viewer?.performImageExport(.mergedSpread)
                     }
                 } else {
                     Button("Export This Page…") {
-                        focusedAppState?.performImageExport?(.currentPage)
+                        focusedAppState?.viewer?.performImageExport(.currentPage)
                     }
                 }
             }

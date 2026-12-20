@@ -1,7 +1,7 @@
 import Foundation
 
 /// 画像のエクスポート機能(要望)。ファイルメニューの「画像のエクスポート」サブメニューから、
-/// AppState.performImageExport経由でViewerViewへ橋渡しするための、この操作が指す対象。
+/// ViewerBridge.performImageExport経由でViewerViewへ橋渡しするための、この操作が指す対象。
 ///
 /// メニューバー(App/MenuBar/)はクリック位置の情報を持たない(FocusedValue経由でしか
 /// ViewerViewとやり取りできない)ため、単一ページ表示中は.currentPageのみを使い、見開き表示中は

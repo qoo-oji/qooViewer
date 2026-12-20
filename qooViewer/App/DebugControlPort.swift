@@ -179,12 +179,12 @@ final class DebugControlPort {
                 throw Failure("unknown viewer action: \(arguments["action"] ?? "nil")")
             }
             // `windowNumber` があればその窓(シークレットの窓の本を動かすため。2026-11-29)。
-            guard let performer = try appState(arguments).performViewerAction else { throw Failure("no viewer is shown") }
+            guard let performer = try appState(arguments).viewer?.performViewerAction else { throw Failure("no viewer is shown") }
             performer(action)
             return [:] as [String: Any]
         case "jumpToPage":
             guard let index = arguments["index"] as? Int else { throw Failure("missing index") }
-            guard let jump = try appState(arguments).jumpToPageIndex else { throw Failure("no viewer is shown") }
+            guard let jump = try appState(arguments).viewer?.jumpToPageIndex else { throw Failure("no viewer is shown") }
             jump(index)
             return [:] as [String: Any]
         case "selectHomeMode":

@@ -13,7 +13,7 @@ the menu bar via `FocusedValue` (see the `qooViewerAppStateReference`/`qooViewer
 AppState.swift). **The menu bar holds window objects only weakly** (2026-10-25, measured with `leaks --traceTree`): the focused value is a
 `FocusedAppStateReference` box, not the AppState, because menu closures capture the whole App struct and kept a closed window's AppState
 until the next focus change; menu helper views keep per-window objects (`AppState`, `FileBrowserState`) in `weak var` and capture them
-`[weak …]` — never a strong `let`, an `if let` local, or a `[x]` capture list in a menu closure. The active `ViewerView` registers closures on `AppState` (`performViewerAction`,
+`[weak …]` — never a strong `let`, an `if let` local, or a `[x]` capture list in a menu closure. The active `ViewerView` registers its closures on `AppState.viewer` as one `ViewerBridge` (`performViewerAction`,
 `jumpToBookmark`, `performLayoutStateChange`, etc.) on appear and clears them on disappear, using a
 disposable UUID token (`activeViewerToken`) to resolve ordering races when switching books in the same
 window. Menu checkmark/enabled state is pushed into `AppState` as plain `Equatable` value fields (not read

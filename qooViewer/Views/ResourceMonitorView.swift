@@ -52,7 +52,7 @@ struct ResourceMonitorView: View {
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var sampler: ProcessResourceSampler
 
-    /// このウインドウで開いている本のキャッシュの状態を取る橋渡し(AppState.fetchResourceSnapshot)。
+    /// このウインドウで開いている本のキャッシュの状態を取る橋渡し(ViewerBridge.fetchResourceSnapshot)。
     /// 本を開いていなければ、呼んだ結果がnilになる。ホームのインスペクタは nil を渡す(この本の節は出ない)。
     var fetchBookSnapshot: (() async -> ResourceMonitorSnapshot?)?
 

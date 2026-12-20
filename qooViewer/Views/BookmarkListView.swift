@@ -2177,9 +2177,9 @@ private struct BookmarkDetailPane: View {
         guard let pageIndex else { return }
 
         // ページ番号を直接指定してジャンプする手段がperformViewerAction(ViewerActionは
-        // 相対移動のみ)経由には無いため、AppState.jumpToPageIndexという専用の橋渡しを使う
+        // 相対移動のみ)経由には無いため、ViewerBridge.jumpToPageIndexという専用の橋渡しを使う
         // (jumpToBookmarkと同じ仕組み。詳細はAppState.swiftのコメント参照)。
-        if EditorBookOpening.frontIfOpen(bookID: bookID, launchCoordinator: launchCoordinator, before: { $0.jumpToPageIndex?(pageIndex) }) {
+        if EditorBookOpening.frontIfOpen(bookID: bookID, launchCoordinator: launchCoordinator, before: { $0.viewer?.jumpToPageIndex(pageIndex) }) {
             closeEditorWindow()
             return
         }
@@ -2238,7 +2238,7 @@ private struct BookmarkDetailPane: View {
 
         @MainActor
         func accepts(_ appState: AppState) -> Bool {
-            guard appState.currentBook?.id == bookID, appState.jumpToPageIndex != nil else { return false }
+            guard appState.currentBook?.id == bookID, appState.viewer != nil else { return false }
             let id = ObjectIdentifier(appState)
             if appState === target || !shownBefore.contains(id) || id == fronted { return true }
             return routesToPrivate && appState.isPrivateWindow
@@ -2251,7 +2251,7 @@ private struct BookmarkDetailPane: View {
         for _ in 0..<200 {
             guard !Task.isCancelled else { return }
             if let appState = launchCoordinator.allOpenAppStates.first(where: candidates.accepts) {
-                appState.jumpToPageIndex?(pageIndex)
+                appState.viewer?.jumpToPageIndex(pageIndex)
                 appState.hostWindow?.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
                 closeEditorWindow()

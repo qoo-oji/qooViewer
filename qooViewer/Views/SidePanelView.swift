@@ -39,6 +39,11 @@ struct SidePanelView: View {
     @EnvironmentObject private var recentFiles: RecentFilesStore
     /// 右クリックの「ファイルブラウザで開く」(改善要望7 段階 8。RevealInFileBrowserActionの型コメント)。
     @Environment(\.revealInFileBrowser) private var revealInFileBrowser
+    /// 開いている本(ページ・ブックマーク・今のページ)と、本への操作の橋渡し。各節も同じものを直接読む(ContentView がこの値の変化で
+    /// 描き直すので、ここで観察しても描き直しは増えない)。
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.unobservedStores) private var unobservedStores
+    @Environment(\.openWindow) private var openWindow
     /// フォルダブラウザの右クリックの「スマートライブラリの対象に追加」(2026-09-23)。
     @EnvironmentObject private var smartLibraryStore: SmartLibraryStore
     @EnvironmentObject private var folderAccess: FolderAccessStore
@@ -48,18 +53,10 @@ struct SidePanelView: View {
     @Environment(\.windowNotice) private var windowNotice
     @ObservedObject var folderState: SidePanelBrowserState
     var bookContentsState: BookContentsBrowserState?
-    /// パネル最上部のスイッチで切り替える表示モード。実体はAppPreferences.sidePanelMode
-    /// (アプリ全体で1つ、次回起動時にも引き継ぐ)。
-    @Binding var mode: SidePanelMode
     /// パネルの幅。ContentViewが@Stateとして保持し、Bindingで渡す(ドッキング表示・
     /// ホバーオーバーレイ表示のどちらでも同じ幅を共有するため)。ビューア側の端にある
     /// ドラッグハンドルでユーザーが調整できる。
     @Binding var width: CGFloat
-    /// パネルをウインドウのどちら側に表示しているか(環境設定。AppPreferences.sidePanelPosition)。
-    /// パネル自体の配置はContentViewが行うため、ここで使うのは「パネルのどちらの端が
-    /// ビューア側を向いているか」に依存する部分だけ ― 幅調整ハンドル・ドラッグ中の目印の位置と
-    /// ドラッグ方向、およびページモードの拡大プレビューを出す向き。
-    var position: SidePanelPosition
     /// 常時表示(HStackへの組み込み)かどうか。背景のすりガラスのぼかし方を使い分ける
     /// ためだけに使う ―― 常時表示で、かつ環境設定「外観」の「ウインドウの背後を透かす」
     /// (AppPreferences.sidePanelDockedGlass。既定OFF)がONなら、ウインドウの背後を透かす
@@ -67,120 +64,21 @@ struct SidePanelView: View {
     /// ウインドウ内をぼかす`.withinWindow`
     /// (使い分けの理由はSidebarVisualEffectViewのコメント参照)。
     var isDocked: Bool
-    /// 下段のダブルクリックで、クリックした画像が本の何ページ目かを特定するための一覧
-    /// (AppState.currentBookPages。並び替え/除外の変更を追従できるよう、本を開いた時点の
-    /// スナップショットではなく最新値をContentViewから渡してもらう)。
-    var bookPages: [PageRef]
-    /// リソースモードが、このウインドウで開いている本のメモリキャッシュの状態を取るための
-    /// 橋渡し(AppState.fetchResourceSnapshot)。本を開いていなければnil。
-    var fetchResourceSnapshot: (() async -> ResourceMonitorSnapshot?)?
-    /// 今開いている本そのものの場所。右クリックの「Finderで開く」で、書庫の中のページを
-    /// 右クリックしたときに書庫自体を指すために使う(PageFileAccess参照)。
-    var bookSourceURL: URL?
-    /// 右クリックの「画像をエクスポート」(ユーザー要望)。書き出しの実装はViewerViewが
-    /// 持っているため、ページ番号を渡すクロージャとして受け取る(AppState.exportPageImage参照)。
-    var onExportPage: ((Int) -> Void)?
-    /// 一覧のファイル/フォルダを本として開く(上段のファイル・フォルダ行、下段の
-    /// 「新しい本として開く」フォールバックの両方から呼ばれる)。呼び出し側でパネルを
-    /// 閉じてからBookOpening.open(request:)を行う。
-    var onOpen: (URL) -> Void
-    /// 「履歴」モードの行をクリックして開く。`onOpen` と違い、環境設定「本を開く」の「履歴から」に従って新しいタブ/ウインドウに
-    /// 開くことがある(2026-09-28。`BookWindowOpener.openFollowing`)。パネルを閉じるかどうかは呼び出し側が結果で決める。
-    /// 待ってから開く(ブックマークの解決を待った)ので、待ち始めたときの開く意図を添える(nil = 新しい窓・タブで開くので照合しない。
-    /// BookOpening.Intent、2026-10-04 のレビューの R6-1)。
-    var onOpenFromHistory: (URL, BookOpening.Intent?) -> Void
-    /// フォルダブラウザの移動でたどり着いたフォルダの画像を表示する(moveAndShowImages)。
-    /// `onOpen`と違い**履歴に残さない** ―― 目的の本を探して通り抜けただけのフォルダで履歴が
-    /// 埋まらないようにするため(BookOpenRequest.recordsInHistory参照)。
-    /// 画像があるかを確かめてから呼ぶので、確かめ始めたときの控え(`BookOpening.openIntentWithoutClaiming`)を添える(レビューの R8a-1)。
-    var onBrowseToFolder: (URL, BookOpening.Intent) -> Void
-    /// 開く意図(BookOpening.Intent)を取る相手(このウインドウの AppState)。**観察はしない** ―― 本のたびに変わる値をこのビューの
-    /// 描き直しの契機にしないため、`@EnvironmentObject` ではなく弱い参照で持つ。
-    weak var openIntentOwner: AppState?
-    /// 下段で、既に本のページ一覧に含まれている画像をダブルクリックしたときのジャンプ。
-    var onJumpToPage: (Int) -> Void
-    /// 下段で踏み込んだ階層の画像を表示する(BookContentsBrowserState.steppedInPageRequest)。`onJumpToPage` と違い、
-    /// パネルを自動で隠す設定でも**パネルは閉じない** ―― 利用者は一覧を辿っている途中で、行を選んだわけではない。
-    var onShowSteppedInPage: (Int) -> Void
-    /// ページの右クリック →「このページをブックマークに追加/削除」(ユーザー要望)。
-    /// ページモードと本の中身ブラウザの両方から呼ばれ、中身はページ一覧パネルと共通
-    /// (PageContextMenuItems参照)。実装はViewerViewが持つため橋渡しのクロージャで受け取る。
-    var onToggleBookmarkAtPage: (Int) -> Void
-    /// 行の右クリックから、その本を新しいウインドウ/タブで開く(BookOpenContextMenuItems)。
-    /// フォルダブラウザ(上段)と履歴モードの行から呼ばれる。
-    ///
-    /// `onOpen`と違い、パネルを閉じる処理は行わない ―― 開く先が別のウインドウ/タブなので、
-    /// このウインドウのパネルは出したままのほうが「一覧から次々に開く」という使い方に合う
-    /// (ユーザー要望の趣旨)。
-    var onOpenInNewWindow: (URL, BookOpenDestination) -> Void
-    /// ライブラリのツリーから本を開く(`onOpen` / `onOpenInNewWindow` の要求版。要求にコレクションの本の並び
-    /// ―― `BookSequence` ―― が載る。2026-09-22)。パネルを閉じるかどうかは `onOpen` / `onOpenInNewWindow` と同じ。
-    /// 開く意図を添える(ツリーは項目のブックマークの解決を待ってから開く。R6-1)。
-    var onOpenRequest: (BookOpenRequest, BookOpening.Intent?) -> Void
-    var onOpenRequestInNewWindow: (BookOpenRequest, BookOpenDestination) -> Void
-
-    // MARK: - ブックマークモード用
-
-    /// 今開いている本のブックマーク一覧(AppState.currentBookmarks。ページ番号順)。
-    /// 本を開いていないときは空。
-    var bookmarks: [BookmarkRow]
-    /// 今表示しているページ番号(0始まり)。一覧内で該当するブックマークをハイライトするために使う。
-    var currentPageIndex: Int
-    /// 見開きで2ページとも表示しているときの相方ページ(AppState.currentPartnerPageIndex)。
-    /// ページモードで、画面に出ている2ページの両方をハイライトするために使う。
-    var partnerPageIndex: Int?
-    /// 本を開いているかどうか。「ブックマークを追加」ボタンは、本を
-    /// 開いていない間は対象が無いため無効化する。
-    var hasBook: Bool
-    /// 今開いている本のパス(MangaBook.id)。履歴モードで、今読んでいる本の行を
-    /// ハイライトするために使う。
-    var currentBookPath: String?
-    /// ページモードのサムネイル取得(AppState.loadPageThumbnail)と、その世代番号。
-    /// 本を開いていないときはloadPageThumbnailがnilになる。
-    var loadPageThumbnail: ((Int) async -> CGImage?)?
-    /// このパネルを載せているウインドウがシークレットウインドウかどうか(AppState.isPrivateWindow)。
-    /// trueなら履歴モードは一覧を出さない(ユーザー要望: シークレットウインドウでは通常ウインドウで
-    /// 作られた履歴も見せない)。
-    ///
-    /// **＋/鉛筆ボタンの無効化はこちらではなくallowsLibraryEditingが担う。** 以前はこの1つの値が
-    /// 「履歴を隠す」と「編集ボタンを無効にする」の両方を兼ねていたが、その場限りの本
-    /// (MangaBook.isTransient)の導入で条件が食い違うようになったため分けた。ここへ単純にORして
-    /// しまうと、**通常ウインドウでその場限りの本を開いた瞬間にサイドパネルの履歴が消える**。
-    var isPrivateWindow: Bool = false
-    /// ブックマークの＋(追加)・鉛筆(編集)ボタンを使えるかどうか。
-    /// falseになるのは、シークレットウインドウか、その場限りの本を開いているとき
-    /// (どちらもDBへ書けないため。ViewerViewModel.skipsPersistenceと同じ条件)。
-    /// 一覧からのジャンプは読み取りなので、falseでも通常どおり使える。
-    var allowsLibraryEditing: Bool = true
-    /// 開いている本に、qooViewer から辿れる置き場所が無いか(StackNest の本。MangaBook.hasBrowsableLocation)。真の間、
-    /// フォルダブラウザは一覧の代わりに理由を出し(前の本のフォルダを残さない ―― 2026-10-18、利用者の決定)、ページの右クリックの
-    /// 「Finder で表示」「ファイルブラウザで表示」は淡色にする。
-    var bookLacksBrowsableLocation: Bool = false
-    /// ページモードのサムネイルをホバーしたときの拡大プレビュー用のフル解像度画像取得
-    /// (AppState.loadPageImage)。loadPageThumbnailと同時に登録・解除される。
-    var loadPageImage: ((Int) async -> CGImage?)?
-    var pageThumbnailGeneration: Int
-    /// 本だけ閉じて、同じウインドウにウェルカム画面を出す(モード切替の左のボタン)。
-    /// nil = 本を開いていない = ボタンを無効にする。実体はViewerViewのreturnToWelcome()で、
-    /// 呼び出し側はAppState.performViewerAction越しに渡す(ContentView.sidePanelView参照)。
-    var onReturnToWelcome: (() -> Void)?
-    /// 今表示しているページをブックマークへ追加する。
-    var onAddBookmark: () -> Void
+    /// ホバーで出したパネルを隠す。常時表示なら何もしない。行から本を開く・ページへ移るときに呼ぶ(一覧を辿っている途中の操作と、
+    /// 別のウインドウ/タブに開く操作では呼ばない ―― 「一覧から次々に開く」使い方に合わせて出したままにする。ユーザー要望)。
+    var dismiss: () -> Void
     /// 「ブックマーク・レイアウトの編集」ウインドウを開く。
     var onEditBookmarks: () -> Void
-    /// ブックマーク一覧の項目をクリックして、そのページへジャンプする。
-    var onJumpToBookmark: (BookmarkRow) -> Void
-    /// ブックマークの名前を変更する / 削除する(行の右クリックから。ユーザー要望)。
+    /// ブックマークの名前を変更する(行の右クリックから。ユーザー要望)。
     ///
     /// 入力欄をここではなくContentViewに持たせているのは、パネルを隠す設定で使っている場合、ダイアログが出ている間だけ
     /// ホバーによる自動非表示を止める必要があるため(メニューを開いている間に止めるのと同じ理屈。ContentView.isMenuTrackingの
     /// コメント参照)。その判断はホバーの監視を持っているContentView側にしか書けない。
     var onRenameBookmark: (BookmarkRow) -> Void
-    var onDeleteBookmark: (BookmarkRow) -> Void
     /// ブックマークモード下段のライブラリのツリーの並び順(同じウインドウのウェルカム画面の
     /// 並び順。SidePanelLibraryTreeSectionの型コメント)。
-    var librarySort: ItemSortOption = .nameAscending
-    var libraryItemSort: ItemSortOption = .nameAscending
+    var librarySort: ItemSortOption
+    var libraryItemSort: ItemSortOption
 
     @State private var topSectionFraction: CGFloat = 0.5
     /// ブックマークモードの上下分割比。ブラウザモードのtopSectionFraction(フォルダブラウザと
@@ -290,44 +188,34 @@ struct SidePanelView: View {
     @ViewBuilder
     private var panelSections: some View {
         VStack(spacing: 0) {
-            SidePanelModeSwitcher(mode: $mode, onReturnToWelcome: onReturnToWelcome)
+            SidePanelModeSwitcher(mode: $preferences.sidePanelMode)
             Divider()
-            switch mode {
+            switch preferences.sidePanelMode {
             case .browser:
                 browserModeBody
             case .bookmarks:
                 bookmarksModeBody
             case .history:
-                if isPrivateWindow {
+                // シークレットウインドウでは通常ウインドウで作られた履歴も見せない(ユーザー要望)。その場限りの本では、＋/鉛筆は無効でも
+                // 履歴は見せる(AppState.allowsSavingShownBook とは別の条件)。
+                if appState.isPrivateWindow {
                     SidePanelEmptyMessage(textKey: "History is not shown in a private window.")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     SidePanelHistorySectionView(
-                        recentFiles: recentFiles,
-                        currentBookPath: currentBookPath,
-                        onOpen: onOpenFromHistory,
-                        onOpenInNewWindow: onOpenInNewWindow
+                        recentFiles: recentFiles, onOpen: openFromHistory,
+                        onOpenInNewWindow: { openInNewWindow(BookOpenRequest($0), $1) }
                     )
                 }
             case .pages:
-                SidePanelPagesSectionView(
-                    pages: bookPages,
-                    bookSourceURL: bookSourceURL,
-                    currentPageIndex: currentPageIndex,
-                    partnerPageIndex: partnerPageIndex,
-                    bookmarkedPageIndices: bookmarkedPageIndices,
-                    allowsBookmarking: allowsLibraryEditing,
-                    allowsRevealing: !bookLacksBrowsableLocation,
-                    thumbnailGeneration: pageThumbnailGeneration,
-                    loadThumbnail: loadPageThumbnail,
-                    loadPageImage: loadPageImage,
-                    previewArrowEdge: position.innerEdge,
-                    onJumpToPage: onJumpToPage,
-                    onExportPage: onExportPage,
-                    onToggleBookmark: onToggleBookmarkAtPage
-                )
+                SidePanelPagesSectionView(dismiss: dismiss)
             case .resources:
-                ResourceMonitorView(fetchBookSnapshot: fetchResourceSnapshot)
+                // 呼ばれた時点で appState を引き直す(バグ修正)。リソースモニタは1秒ごとのループを長寿命の`.task`で回しており、
+                // `appState.viewer?.fetchResourceSnapshot`をそのまま渡すと、同じウインドウで本を切り替えても走り続けているループは
+                // 前の本のクロージャを呼び続け、モニタが前の本の値のまま固まった。
+                // AppState は弱く掴む(2026-10-25 のリークの点検): 1 秒ごとのループ(ResourceMonitorView.tickLoop)は `.task` の取り消し
+                // だけで止まるので、ウインドウを閉じてもその取り消しが来なければ、強く掴んだ閉包が閉じた窓の AppState を毎秒動かし続ける。
+                ResourceMonitorView(fetchBookSnapshot: { [weak appState] in await appState?.viewer?.fetchResourceSnapshot() })
             }
         }
     }
@@ -343,22 +231,9 @@ struct SidePanelView: View {
                         .frame(height: max(80, geometry.size.height * fraction - 4))
                         .clipped()
                     dragHandle(totalHeight: geometry.size.height, fraction: $topSectionFraction)
-                    BookContentsSectionView(
-                        state: bookContentsState,
-                        bookPages: bookPages,
-                        bookSourceURL: bookSourceURL,
-                        bookmarkedPageIndices: bookmarkedPageIndices,
-                        allowsBookmarking: allowsLibraryEditing,
-                        allowsRevealing: !bookLacksBrowsableLocation,
-                        openIntentOwner: openIntentOwner,
-                        onOpen: onOpen,
-                        onJumpToPage: onJumpToPage,
-                        onShowSteppedInPage: onShowSteppedInPage,
-                        onExportPage: onExportPage,
-                        onToggleBookmark: onToggleBookmarkAtPage
-                    )
-                    .frame(maxHeight: .infinity)
-                    .clipped()
+                    BookContentsSectionView(state: bookContentsState, onOpen: open, dismiss: dismiss)
+                        .frame(maxHeight: .infinity)
+                        .clipped()
                 }
             }
         } else {
@@ -378,9 +253,9 @@ struct SidePanelView: View {
                 totalHeight: geometry.size.height, fraction: bookmarksTopSectionFraction
             )
             VStack(spacing: 0) {
+                // 環境設定「ライブラリを有効にする」がOFFの間は、ライブラリのツリーを出さず、ブックマーク一覧が全高を使う
+                // (2026-09-13 までの1列構成と同じ形)。
                 if !preferences.libraryFeatureEnabled {
-                    // 環境設定「ライブラリを有効にする」がOFFの間は、ライブラリのツリーを出さず、ブックマーク一覧が全高を使う
-                    // (2026-09-13 までの1列構成と同じ形)。
                     bookmarksSection
                         .frame(maxHeight: .infinity)
                         .clipped()
@@ -394,9 +269,11 @@ struct SidePanelView: View {
                         expandedCollectionIDs: $expandedCollectionIDs,
                         collectionSort: librarySort,
                         itemSort: libraryItemSort,
-                        currentBookPath: currentBookPath,
-                        onOpen: onOpenRequest,
-                        onOpenInNewWindow: onOpenRequestInNewWindow
+                        onOpen: { request, intent in
+                            dismiss()
+                            appState.opening.open(request: request, intent: intent)
+                        },
+                        onOpenInNewWindow: openInNewWindow
                     )
                     .frame(maxHeight: .infinity)
                     .clipped()
@@ -407,17 +284,31 @@ struct SidePanelView: View {
 
     /// ブックマークモードのブックマーク一覧(上段)。
     private var bookmarksSection: some View {
-        SidePanelBookmarksSectionView(
-            bookmarks: bookmarks,
-            currentPageIndex: currentPageIndex,
-            partnerPageIndex: partnerPageIndex,
-            hasBook: hasBook,
-            allowsEditing: allowsLibraryEditing,
-            onAdd: onAddBookmark,
-            onEdit: onEditBookmarks,
-            onJump: onJumpToBookmark,
-            onRename: onRenameBookmark,
-            onDelete: onDeleteBookmark
+        SidePanelBookmarksSectionView(dismiss: dismiss, onEdit: onEditBookmarks, onRename: onRenameBookmark)
+    }
+
+    // MARK: - 本を開く
+
+    private func open(_ url: URL) {
+        dismiss()
+        appState.opening.open(url: url)
+    }
+
+    /// 「履歴」モードの行のクリック。環境設定「本を開く」の「履歴から」に従って新しいタブ/ウインドウに開いたときは、パネルを残す。
+    private func openFromHistory(_ url: URL, _ intent: BookOpening.Intent?) {
+        let request = BookOpenRequest(url)
+        let openedHere = BookWindowOpener.openFollowing(
+            preferences.historyOpenBehavior, request, in: appState, intent: intent
+        ) { openInNewWindow(request, $0) }
+        if openedHere { dismiss() }
+    }
+
+    /// 行の右クリックからの「新規ノーマル/シークレットウインドウ・新規タブで開く」(ユーザー要望)。開き方の判断も手順も BookWindowOpener が
+    /// 持つ。派生元(from:)はこのウインドウ ―― 新しいタブの追加先と、「新規タブで開く」がシークレットを引き継ぐかどうかがここで決まる。
+    private func openInNewWindow(_ request: BookOpenRequest, _ destination: BookOpenDestination) {
+        BookWindowOpener.open(
+            request, to: destination, from: appState,
+            launchCoordinator: UnobservedStores.required(unobservedStores.launchCoordinator), openWindow: openWindow
         )
     }
 
@@ -443,7 +334,7 @@ struct SidePanelView: View {
             .frame(width: 6)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
-            .offset(x: position == .left ? width - 3 : -3)
+            .offset(x: preferences.sidePanelPosition == .left ? width - 3 : -3)
             // push/popの対応はhoverCursorが取る(HoverCursor.swift参照)。
             .hoverCursor(.resizeLeftRight)
             .gesture(
@@ -463,7 +354,7 @@ struct SidePanelView: View {
     /// パネルの右端にあるため右へ動かすと広がるが、右配置ではハンドルが左端にあるため
     /// 左へ動かすと広がる(符号が反転する)。
     private func widthDelta(forDragTranslationWidth translation: CGFloat) -> CGFloat {
-        position == .left ? translation : -translation
+        preferences.sidePanelPosition == .left ? translation : -translation
     }
 
     /// ドラッグ中、現在の確定予定位置を示す見た目だけの縦線。widthDragHitAreaとは別の
@@ -479,7 +370,7 @@ struct SidePanelView: View {
                 .fill(Color.secondary.opacity(0.5))
                 .frame(width: 2)
                 .frame(maxHeight: .infinity)
-                .offset(x: position == .left ? effectiveWidth - 1 : -1)
+                .offset(x: preferences.sidePanelPosition == .left ? effectiveWidth - 1 : -1)
                 .allowsHitTesting(false)
                 .transaction { $0.animation = nil }
         }
@@ -525,12 +416,12 @@ struct SidePanelView: View {
     // MARK: - 上段(フォルダブラウザ)
 
     /// 上段。置き場所の無い本(StackNest の本)を開いている間は、見た目はいつもどおりのまま、一覧の場所に理由を出し、
-    /// 移動・並べ替え・Finder で表示・絞り込みを淡色にする(`bookLacksBrowsableLocation`。「開いている本が置かれているフォルダを
+    /// 移動・並べ替え・Finder で表示・絞り込みを淡色にする(`AppState.shownBookHasLocation`。「開いている本が置かれているフォルダを
     /// 表示する」という前提が崩れるので、前の本のフォルダを残さない ―― 2026-10-18、利用者の指示「デザインは通常どおりで、フォルダの
     /// 中身を出す場所に文言を出して非表示の状態に」)。フォルダ名の欄は「StackNest」(「情報を見る」の場所と同じ)。フォルダブラウザの
     /// 読み込みも止まっている(ContentView.isSidePanelFolderBrowserOnScreen)。
     private var folderSection: some View {
-        let hidesFolder = bookLacksBrowsableLocation
+        let hidesFolder = !appState.shownBookHasLocation
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 SidePanelNavButton(systemName: "chevron.left", isDisabled: hidesFolder || !folderState.canGoBack, help: "Back") {
@@ -564,18 +455,10 @@ struct SidePanelView: View {
             }
             .padding(10)
 
-            Text(hidesFolder
+            SidePanelHeading(title: Text(hidesFolder
                 ? "StackNest"
-                : folderState.currentDirectoryName ?? preferences.effectiveLocale.text("Computer"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 6)
+                : folderState.currentDirectoryName ?? preferences.effectiveLocale.text("Computer")))
                 .help(hidesFolder ? "" : folderState.currentDirectory?.path ?? "")
-                .frame(maxWidth: .infinity, alignment: .leading)
 
             SidePanelSearchField(text: $folderFilterText)
                 .disabled(hidesFolder)
@@ -601,14 +484,7 @@ struct SidePanelView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let message = folderState.listingErrorMessage {
                 // 権限以外の理由で読めなかった(2026-10-04 の監査 SP-8)。許可しても直らないので「アクセスを許可…」は出さない。
-                VStack {
-                    Text(message)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .panelOutlinedContent()
-                        .padding()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                SidePanelEmptyMessage(text: Text(message), font: nil)
             } else {
                 let entries = filteredFolderEntries
                 if entries.isEmpty && !folderState.entries.isEmpty {
@@ -706,7 +582,7 @@ struct SidePanelView: View {
             folderScrollTracker.debugScrollTo = { [position = $folderScrollPosition] y in position.wrappedValue.scrollTo(y: y) }
             // 上段の行から本を開くのと同じ処理(openFromList)。この一覧自身(`self`)は捕まえない ―― 中身を持つ `debugActions` を
             // 一覧が持っているので、捕まえると互いに放さなくなる。
-            let open = onOpen
+            let open = open
             // 状態はウインドウ(ContentView)が持つので強く持ってよい(中身は一覧の `debugActions` が持ち、一覧と一緒に消える)。
             let browser = folderState
             DebugScrollProbes.registerAction("sidePanelFolder.openFromList", in: debugActions) { value in
@@ -766,14 +642,6 @@ struct SidePanelView: View {
 
     /// 絞り込み検索欄(folderFilterText)を適用した一覧。空欄のときは全件そのまま
     /// (フォルダ・ファイルの区別はせず、表示名をホームの検索と同じ規則 ―― LibrarySearchQuery ―― で絞る)。
-    /// ブックマークが付いているページ番号の集合。ページモードの行のしおりアイコンと、
-    /// 右クリックメニューの文言(追加/削除)の両方が使う。
-    ///
-    /// **2つの区画へ同じ集合を渡すため、ここで一度だけ組む。** `.contextMenu`の中身は行の
-    /// 本体評価の一部として組み立てられる(SidePanelContextMenuHighlightの型コメント参照)ので、
-    /// 行ごとにbookmarksを走査させないこと。
-    private var bookmarkedPageIndices: Set<Int> { Set(bookmarks.map(\.pageIndex)) }
-
     private var filteredFolderEntries: [DirectoryBrowser.Entry] {
         guard let query = LibrarySearchQuery(folderFilterText) else { return folderState.entries }
         return folderState.entries.filter { query.matches(normalized: $0.searchKey) }
@@ -792,22 +660,23 @@ struct SidePanelView: View {
         // より細い選択色の 1pt。
         let isCurrentBookRow = entry.url.path == folderState.currentBookRowURL?.path
         let isHighlighted = !isCurrentBookRow && entry.url.path == folderState.highlightedURL?.path
-        let label = rowLabel(
-            icon: iconName(fileName: entry.isDirectory ? nil : entry.url.lastPathComponent, isDirectory: entry.isDirectory),
-            name: entry.displayName
-        )
-        .background { if isCurrentBookRow { SelectionEmphasisHighlight(shape: Rectangle()) } }
+        let label = HStack(spacing: 8) {
+            Image(systemName: entry.isDirectory ? "folder" : sidePanelFileIconName(fileName: entry.url.lastPathComponent))
+                .frame(width: 16)
+                .foregroundStyle(.secondary)
+            Text(entry.displayName)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .panelOutlinedContent()
+        .sidePanelRow(isCurrent: isCurrentBookRow, help: entry.displayName)
         .overlay {
             if isHighlighted {
                 SelectionEmphasisReader { tint in Rectangle().strokeBorder(tint, lineWidth: 1) }
             }
         }
-        // 選択行のハイライトも、重ね色がアクセントカラーに近いと消える(同上)。枠の側も同じ。
-        .panelOutlinedAccent(in: Rectangle(), isEnabled: isCurrentBookRow || isHighlighted)
-        // 名前は中間を省略して 1 行に収めるので、指したときに全体を出す(ブックマーク・履歴の行と同じ。
-        // 2026-10-12 まではこの行と本の中身の行だけ出しておらず、長い名前の全体を見る手段が無かった)。
-        // SwiftUI には省略されたときだけ出す AppKit の「展開ツールチップ」が無いので、常に出す。
-        .help(entry.displayName)
+        .panelOutlinedAccent(in: Rectangle(), isEnabled: isHighlighted)
 
         return Group {
             if entry.isDirectory {
@@ -849,7 +718,7 @@ struct SidePanelView: View {
             if !entry.isDirectory || entry.containsImageFile {
                 BookOpenContextMenuItems(
                     onOpen: { openFromList(entry.url) },
-                    onOpenIn: { onOpenInNewWindow(entry.url, $0) }
+                    onOpenIn: { openInNewWindow(BookOpenRequest(entry.url), $0) }
                 )
                 Divider()
             }
@@ -879,7 +748,7 @@ struct SidePanelView: View {
             Divider()
             // シークレットフォルダの本はコレクションに入れない(SecretFolderStore。CollectionStore.makePendingItems が断る)。
             AddToCollectionMenu(
-                books: [entry.url], isEnabled: !isPrivateWindow && !secretFolderStore.contains(path: entry.url.path),
+                books: [entry.url], isEnabled: !appState.isPrivateWindow && !secretFolderStore.contains(path: entry.url.path),
                 report: { [windowNotice] in windowNotice($0) }
             )
         } else if !isBook, preferences.smartLibraryFeatureEnabled {
@@ -888,7 +757,7 @@ struct SidePanelView: View {
             // 章ごとの画像フォルダに分けた本(規則 2)も淡色(監査 SP-3・決定 14。本のフォルダは対象にしない ―― 押すと断っていた)。
             // 規則 2 は一覧を読んだ後で分かる(SidePanelBrowserState.chapterBookFolderPaths)。
             Button("Add to Smart Library Targets") { addToSmartLibrary(entry) }
-                .disabled(isPrivateWindow || smartLibraryStore.containsFolder(entry.url)
+                .disabled(appState.isPrivateWindow || smartLibraryStore.containsFolder(entry.url)
                           || secretFolderStore.contains(path: entry.url.path)
                           || folderState.chapterBookFolderPaths.contains(entry.url.path))
         }
@@ -906,20 +775,21 @@ struct SidePanelView: View {
             Button("Remove from Secret Folders") { [secretFolderStore] in
                 secretFolderStore.remove(entry.url.path(percentEncoded: false))
             }
-            .disabled(isPrivateWindow)
+            .disabled(appState.isPrivateWindow)
         } else {
             Button("Add to Secret Folders") { [secretFolderStore] in secretFolderStore.add(entry.url) }
-                .disabled(isPrivateWindow || secretFolderStore.contains(path: entry.url.path))
+                .disabled(appState.isPrivateWindow || secretFolderStore.contains(path: entry.url.path))
         }
     }
 
     /// 「スマートライブラリの対象に追加」。章ごとのフォルダに分けた本(直下に画像が無い本)もここへ来るので、足す前に本かを調べる
     /// (SmartLibraryTargetAdding。ファイルブラウザの右クリックと同じ規則)。
     private func addToSmartLibrary(_ entry: DirectoryBrowser.Entry) {
+        let isPrivateWindow = appState.isPrivateWindow
         guard !isPrivateWindow else { return }
         let locale = preferences.effectiveLocale
         let name = entry.displayName
-        Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice, isPrivateWindow] in
+        Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice] in
             guard let result = await SmartLibraryTargetAdding.add(
                 [entry.url], store: smartLibraryStore, folderAccess: folderAccess,
                 isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
@@ -944,8 +814,7 @@ struct SidePanelView: View {
     /// セキュリティスコープ付きブックマークから解決したURLは、同じ場所でも素のURLと
     /// `==`で一致しないことがある。
     private func isCurrentBookFolder(_ directory: URL) -> Bool {
-        guard let bookSourceURL else { return false }
-        return bookSourceURL.path == directory.path
+        appState.currentBook?.sourceURL.path == directory.path
     }
 
     /// フォルダブラウザの中で場所を移し、**移った先に画像があればそれを表示する**。
@@ -980,26 +849,28 @@ struct SidePanelView: View {
 
     private func moveAndShowImages(_ move: () -> Void) {
         move()
-        guard let directory = folderState.currentDirectory, !isCurrentBookFolder(directory),
-              let intent = openIntentOwner?.opening.openIntentWithoutClaiming() else { return }
-        let folderState = folderState
-        let onBrowseToFolder = onBrowseToFolder
-        let owner = openIntentOwner
+        guard let directory = folderState.currentDirectory, !isCurrentBookFolder(directory) else { return }
+        let intent = appState.opening.openIntentWithoutClaiming()
+        let dismiss = dismiss
         // 待つのは期限まで、窓の状態は弱く持つ(2026-10-05 の監査 A7-4。以前は応答しない hard の NFS で確かめが戻らないと、閉じた窓の
         // 状態と AppState を放さず、戻る・進む・上へのたびに 1 本ずつ積もった)。期限を過ぎたら画像が無いのと同じく何も開かない。
-        Task { @MainActor [weak owner, weak folderState] in
+        Task { @MainActor [weak appState, weak folderState] in
             let hasImages = (try? await FileSystem.withDeadline(Self.imageCheckDeadline) {
                 await FileSystem.run { access in DirectoryBrowser.directlyContainsImageFile(directory, access: access) }
             }) ?? false
             guard hasImages, let folderState, folderState.currentDirectory?.path == directory.path,
-                  owner?.opening.isStillWanted(intent) == true
+                  let appState, appState.opening.isStillWanted(intent)
             else { return }
             folderState.skipNextAnchorOnce(for: directory)
-            onBrowseToFolder(directory, intent)
+            dismiss()
+            // 履歴に残さない ―― 目的の本を探して通り抜けただけのフォルダで履歴が埋まらないように。「開く」指示ではなく移動の結果
+            // そこが映るだけなので、同じ本を開いている別のウインドウへも譲らない(BookOpening.open(request:reusesExistingWindow:))。
+            // 確かめ始めたときの控えで照合する(待つ間にこの窓で何か頼まれていたら開かない。2026-10-04 のレビューの R8a-1)。
+            appState.opening.open(url: directory, recordsInHistory: false, reusesExistingWindow: false, intent: intent)
             // 読み込みを始めなかった(`open` の照合に落ちた・シークレットウインドウへ回した)なら、この窓の本は替わらないので、
             // 見送りの印をここで下ろす(読み込みが始まったなら、終わったときに ContentView が下ろす。2026-10-04 のレビューの RC-4)。
-            if let owner, owner.opening.loadingProgress == nil {
-                folderState.handleOpenEnded(currentBook: owner.currentBook)
+            if appState.opening.loadingProgress == nil {
+                folderState.handleOpenEnded(currentBook: appState.currentBook)
             }
         }
     }
@@ -1071,29 +942,7 @@ struct SidePanelView: View {
     /// 「中央に保つ」の例外。2026-11-29 のレビュー)。
     private func openFromList(_ url: URL) {
         folderState.noteBookOpenedFromList(url)
-        onOpen(url)
-    }
-
-    private func rowLabel(icon: String, name: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .frame(width: 16)
-                .foregroundStyle(.secondary)
-                .panelOutlinedContent()
-            Text(name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .panelOutlinedContent()
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-    }
-
-    private func iconName(fileName: String?, isDirectory: Bool) -> String {
-        if isDirectory { return "folder" }
-        return sidePanelFileIconName(fileName: fileName)
+        open(url)
     }
 }
 
@@ -1113,21 +962,11 @@ private struct BookContentsSectionView: View {
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.revealInFileBrowser) private var revealInFileBrowser
     @ObservedObject var state: BookContentsBrowserState
-    var bookPages: [PageRef]
-    var bookSourceURL: URL?
-    /// 右クリックメニューの文言(追加/削除)の判定用(SidePanelView.bookmarkedPageIndices参照)。
-    var bookmarkedPageIndices: Set<Int>
-    /// falseならブックマークの項目をグレーアウトする(SidePanelView.allowsLibraryEditing参照)。
-    var allowsBookmarking: Bool
-    /// falseなら「Finder で表示」「ファイルブラウザで表示」をグレーアウトする(SidePanelView.bookLacksBrowsableLocation参照)。
-    var allowsRevealing: Bool
-    /// 入れ子の書庫を書き出してから開くときの、開く意図の相手(SidePanelView.openIntentOwner と同じ。観察しない)。
-    weak var openIntentOwner: AppState?
+    @EnvironmentObject private var appState: AppState
     var onOpen: (URL) -> Void
-    var onJumpToPage: (Int) -> Void
-    var onShowSteppedInPage: (Int) -> Void
-    var onExportPage: ((Int) -> Void)?
-    var onToggleBookmark: (Int) -> Void
+    var dismiss: () -> Void
+    private var bookPages: [PageRef] { appState.currentBookPages }
+    private var bookSourceURL: URL? { appState.currentBook?.sourceURL }
 
     /// 上段と同じ絞り込み検索欄の入力内容(SidePanelView.folderFilterText参照)。
     /// 本の中の階層を移動したら空に戻す。
@@ -1174,16 +1013,7 @@ private struct BookContentsSectionView: View {
             // ボタンの下にフォルダ/書庫のファイル名を表示する。ルート階層(本自身)にいる
             // ときはstate.currentLocationNameがnilになり、この行自体を出さない。
             if let locationName = state.currentLocationName {
-                Text(locationName)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .panelOutlinedContent()
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 6)
-                    .help(locationName)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                SidePanelHeading(title: Text(locationName)).help(locationName)
             }
 
             SidePanelSearchField(text: $filterText)
@@ -1194,23 +1024,17 @@ private struct BookContentsSectionView: View {
             Divider()
 
             if let errorMessage = state.navigationErrorMessage {
-                VStack {
-                    Text(errorMessage)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .panelOutlinedContent()
-                        .padding()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                SidePanelEmptyMessage(text: Text(errorMessage), font: nil)
             } else {
                 let entries = filteredEntries
+                let bookmarkedPages = appState.bookmarkedPageIndices
                 if entries.isEmpty && !state.entries.isEmpty {
                     SidePanelEmptyMessage(textKey: "(No Matches)")
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(entries) { entry in
-                                row(for: entry)
+                                row(for: entry, bookmarkedPages: bookmarkedPages)
                             }
                         }
                         #if DEBUG
@@ -1266,7 +1090,7 @@ private struct BookContentsSectionView: View {
             #if DEBUG
             scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
             // 画像の行のクリックと同じ処理(handleImageClick のページへ飛ぶ場合)。この一覧自身(`self`)は捕まえない(上段と同じ理由)。
-            let jump = onJumpToPage
+            let jump = jumpToPage
             let pages = bookPages
             let clickUntil = $clickRevealUntil
             let contents = state
@@ -1284,7 +1108,8 @@ private struct BookContentsSectionView: View {
         // 引く(頼みは鍵で来る。除外・並べ替えで番号はずれうる)。
         .onChange(of: state.steppedInPageRequest) { _, request in
             guard let request, let index = state.pageIndex(ofMatchKey: request.matchKey, in: bookPages) else { return }
-            onShowSteppedInPage(index)
+            // 利用者は一覧を辿っている途中で、行を選んだわけではないので、パネルは閉じない。
+            appState.viewer?.jumpToPageIndex(index)
         }
     }
 
@@ -1321,7 +1146,7 @@ private struct BookContentsSectionView: View {
         scrollTracker.scroll($scrollPosition, to: target, animated: animated)
     }
 
-    private func row(for entry: BookInternalBrowsing.Entry) -> some View {
+    private func row(for entry: BookInternalBrowsing.Entry, bookmarkedPages: Set<Int>) -> some View {
         let isHighlighted = state.highlightedMatchKeys.contains(entry.matchKey)
         // 除外したページの行は文字を淡く描く(押しても行き先が無い ―― 鳴らすだけ。2026-10-04 の監査 SP-4)。輪郭(下の panelOutlinedContent)は
         // 文字の色によらず掛かるので、パネルの色と同じでも消えない。
@@ -1339,14 +1164,7 @@ private struct BookContentsSectionView: View {
         // アイコンと文字だけのHStackなので、まとめて輪郭を掛けてよい
         // (**背景を敷く前に**掛けること。後ろに回すとハイライトの地まで縁取られる)。
         .panelOutlinedContent()
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .background { if isHighlighted { SelectionEmphasisHighlight(shape: Rectangle()) } }
-        // 選択行のハイライトも、重ね色がアクセントカラーに近いと消える(同上)。
-        .panelOutlinedAccent(in: Rectangle(), isEnabled: isHighlighted)
-        // 省略された名前の全体(上段のフォルダの行と同じ。SidePanelView.folderRow)。
-        .help(entry.displayName)
+        .sidePanelRow(isCurrent: isHighlighted, help: entry.displayName)
 
         // 下段のコンテナ・画像はどちらも1つの意味しか持たない(上段のフォルダのような
         // 「移動する」「開く」の使い分けが無い)ため、設定に応じてクリック回数を
@@ -1363,7 +1181,7 @@ private struct BookContentsSectionView: View {
         }
         .sidePanelContextHighlight(rowID: "contents:\(entry.id)")
         .contextMenu {
-            contextMenuItems(for: entry)
+            contextMenuItems(for: entry, bookmarkedPages: bookmarkedPages)
         }
     }
 
@@ -1378,29 +1196,21 @@ private struct BookContentsSectionView: View {
     /// (PageContextMenuItems)へ委ねる。こうすると「書庫内の画像には画像をエクスポートも
     /// 出す」という判断がページ一覧・ページモードとひとりでに揃う。
     @ViewBuilder
-    private func contextMenuItems(for entry: BookInternalBrowsing.Entry) -> some View {
+    private func contextMenuItems(for entry: BookInternalBrowsing.Entry, bookmarkedPages: Set<Int>) -> some View {
         if entry.isImage, let index = state.pageIndex(ofMatchKey: entry.matchKey, in: bookPages) {
-            PageContextMenuItems(
-                page: bookPages[index],
-                bookSourceURL: bookSourceURL,
-                onExport: onExportPage.map { export in { export(index) } },
-                isBookmarked: bookmarkedPageIndices.contains(index),
-                allowsBookmarking: allowsBookmarking,
-                allowsRevealing: allowsRevealing,
-                onToggleBookmark: { onToggleBookmark(index) }
-            )
+            appState.pageContextMenu(at: index, isBookmarked: bookmarkedPages.contains(index))
         } else if hasRevealTarget(entry) {
             Button("Show in Finder") {
                 withRevealTarget(for: entry) { FinderReveal.reveal($0) }
             }
-            .disabled(!allowsRevealing)
+            .disabled(!appState.shownBookHasLocation)
             // 環境設定「ファイルブラウザを有効にする」がOFFの間は出さない(RevealInFileBrowserAction.isFeatureEnabled)。
             if revealInFileBrowser.isFeatureEnabled {
                 Button("Show in File Browser") {
                     let reveal = revealInFileBrowser
                     withRevealTarget(for: entry) { reveal($0) }
                 }
-                .disabled(!allowsRevealing)
+                .disabled(!appState.shownBookHasLocation)
             }
         }
     }
@@ -1477,6 +1287,11 @@ private struct BookContentsSectionView: View {
         }
     }
 
+    private func jumpToPage(_ index: Int) {
+        appState.viewer?.jumpToPageIndex(index)
+        dismiss()
+    }
+
     private func handleImageClick(_ entry: BookInternalBrowsing.Entry) {
         // 入れ子の書庫は裏で書き出してから開く(BookContentsBrowserState.resolveImageClick)。待つ間に別の本が頼まれていたら開かない
         // (後から頼んだ方が勝つ。BookOpening.Intent)。意図は書き出しを始めたと分かってから取る(ページへ飛ぶだけのクリックで、
@@ -1484,8 +1299,8 @@ private struct BookContentsSectionView: View {
         let pendingIntent = PendingOpenIntent()
         let state = state
         let onOpen = onOpen
-        let result = state.resolveImageClick(on: entry, bookPages: bookPages) { [weak owner = openIntentOwner] url in
-            guard let intent = pendingIntent.intent, owner?.opening.isStillWanted(intent) == true else { return }
+        let result = state.resolveImageClick(on: entry, bookPages: bookPages) { [weak appState] url in
+            guard let intent = pendingIntent.intent, appState?.opening.isStillWanted(intent) == true else { return }
             // 一時コピーの寿命は開く側(AppState)へ移す(下の .openAsNewBook と同じ)。
             state.handOffTemporaryFile(url)
             onOpen(url)
@@ -1495,9 +1310,9 @@ private struct BookContentsSectionView: View {
             // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(ページモードと同じ。2026-11-29 のレビュー)。強調の
             // 変化はビューアを回って後から届くので、少しの間だけ効かせる。
             clickRevealUntil = Date().addingTimeInterval(0.5)
-            onJumpToPage(index)
+            jumpToPage(index)
         case .materializingNewBook:
-            pendingIntent.intent = openIntentOwner?.opening.beginOpenIntent()
+            pendingIntent.intent = appState.opening.beginOpenIntent()
         case .openAsNewBook(let url):
             // 入れ子の書庫を書き出した一時コピーなら、寿命は開く側(AppState)へ移す。この状態は本が替わった直後に解放されるので、
             // 持ったままだと開いたばかりの本のファイルを消す(2026-10-04 の監査 SP-4、実測: ページが真っ黒になった)。
@@ -1525,8 +1340,7 @@ private struct BookContentsSectionView: View {
 /// 並んでいる方が分かりやすいとの判断による。
 private struct SidePanelModeSwitcher: View {
     @Binding var mode: SidePanelMode
-    /// ウェルカム画面へ戻るボタン(左端)。nilなら無効(本を開いていない)。
-    let onReturnToWelcome: (() -> Void)?
+    @EnvironmentObject private var appState: AppState
 
     private static let spacing: CGFloat = 6
     private static let buttonHeight: CGFloat = 30
@@ -1537,8 +1351,11 @@ private struct SidePanelModeSwitcher: View {
             // 並びの流れは揃えつつ、**幅はモードボタンの等分に加えず高さと同じ30pt固定**に
             // する ―― モードの選択肢ではないので、押しても選択状態にはならない。
             // 区切りのDividerを挟んで「ここから右がモードの切り替え」と読めるようにする。
+            //
+            // appState.opening.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への書き戻しを閉じる
+            // (closeReadingSync)必要があり、それを持っているのがViewerViewだけのため(ViewerView.returnToWelcome()参照)。
             Button {
-                onReturnToWelcome?()
+                appState.viewer?.performViewerAction(.returnToWelcome)
             } label: {
                 Image(systemName: "books.vertical")
                     .font(.system(size: 15, weight: .medium))
@@ -1553,7 +1370,7 @@ private struct SidePanelModeSwitcher: View {
                     .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(onReturnToWelcome == nil)
+            .disabled(appState.currentBook == nil)
             .help("Return to Home")
 
             Divider()
@@ -1628,32 +1445,24 @@ struct PanelModeIconButton: View {
 /// 今表示中のページに対応する行をハイライトする。
 private struct SidePanelBookmarksSectionView: View {
     @EnvironmentObject private var preferences: AppPreferences
-    var bookmarks: [BookmarkRow]
-    var currentPageIndex: Int
-    /// 見開きで2ページとも表示しているときの相方ページ(AppState.currentPartnerPageIndex)。
-    /// 相方のページに付いているブックマークも「今表示中」として印を付ける(ユーザー報告:
-    /// 2枚表示しているのに印が1枚にしか付かないのは違和感がある)。
-    var partnerPageIndex: Int?
-    var hasBook: Bool
-    /// falseなら追加・編集ボタンを無効にする(SidePanelView.allowsLibraryEditing参照)。
-    var allowsEditing: Bool
-    var onAdd: () -> Void
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.unobservedStores) private var unobservedStores
+    var dismiss: () -> Void
     var onEdit: () -> Void
-    var onJump: (BookmarkRow) -> Void
-    /// 行の右クリックからのリネーム・削除(SidePanelView.onRenameBookmark / onDeleteBookmark)。
     var onRename: (BookmarkRow) -> Void
-    var onDelete: (BookmarkRow) -> Void
+    private var bookmarks: [BookmarkRow] { appState.currentBookmarks }
 
     /// 「+」で足せるページが残っているか。押したときの動き(`ViewerView.addCurrentPageBookmark`)と同じ式
     /// (`SpreadBookmarkTargetBehavior.canAddBookmark`)―― 「毎回尋ねる」で相方を表示中なら両ページとも登録済みのときだけ淡色、
     /// それ以外は起点のページにあれば淡色(2026-10-04 のレビュー R5-1。以前は常に起点のページだけを見た)。
     private var canAddBookmark: Bool {
         preferences.spreadBookmarkTargetBehavior.canAddBookmark(
-            start: currentPageIndex, partner: partnerPageIndex, bookmarkedPages: Set(bookmarks.map(\.pageIndex))
+            start: appState.currentPageIndex, partner: appState.currentPartnerPageIndex, bookmarkedPages: appState.bookmarkedPageIndices
         )
     }
 
     var body: some View {
+        let allowsEditing = appState.allowsSavingShownBook
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 // 足す相手に既にあるときも淡色(2026-10-04 の監査 SP-5。以前は押せて、`addBookmark()` の重複の guard で黙って戻った)。
@@ -1661,26 +1470,17 @@ private struct SidePanelBookmarksSectionView: View {
                 // (起点か相方のどちらかにあれば「削除」。MenuCheckmarkState.isCurrentSpreadBookmarked)とは別の判定。
                 SidePanelNavButton(
                     systemName: "plus",
-                    isDisabled: !hasBook || !allowsEditing || !canAddBookmark,
+                    isDisabled: appState.currentBook == nil || !allowsEditing || !canAddBookmark,
                     help: "Add This Page to Bookmarks"
                 ) {
-                    onAdd()
+                    appState.viewer?.addBookmarkAction?()
                 }
-                SidePanelNavButton(systemName: "pencil", isDisabled: !allowsEditing, help: "Edit Bookmarks…") {
-                    onEdit()
-                }
+                SidePanelNavButton(systemName: "pencil", isDisabled: !allowsEditing, help: "Edit Bookmarks…", action: onEdit)
                 Spacer(minLength: 0)
             }
             .padding(10)
 
-            Text("Bookmarks")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .panelOutlinedContent()
-                .padding(.horizontal, 8)
-                .padding(.bottom, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            SidePanelHeading(title: Text("Bookmarks"))
 
             Divider()
 
@@ -1690,7 +1490,7 @@ private struct SidePanelBookmarksSectionView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(bookmarks, id: \.id) { bookmark in
-                            row(for: bookmark)
+                            row(for: bookmark, allowsEditing: allowsEditing)
                         }
                     }
                 }
@@ -1700,9 +1500,10 @@ private struct SidePanelBookmarksSectionView: View {
         }
     }
 
-    private func row(for bookmark: BookmarkRow) -> some View {
-        let isCurrent = bookmark.pageIndex == currentPageIndex
-            || bookmark.pageIndex == partnerPageIndex
+    private func row(for bookmark: BookmarkRow, allowsEditing: Bool) -> some View {
+        // 見開きで2ページとも表示しているときは、相方のページに付いているブックマークも「今表示中」として印を付ける(ユーザー報告:
+        // 2枚表示しているのに印が1枚にしか付かないのは違和感がある)。
+        let isCurrent = bookmark.pageIndex == appState.currentPageIndex || bookmark.pageIndex == appState.currentPartnerPageIndex
         return HStack(spacing: 8) {
             Image(systemName: isCurrent ? "bookmark.fill" : "bookmark")
                 .frame(width: 16)
@@ -1718,16 +1519,9 @@ private struct SidePanelBookmarksSectionView: View {
                 .monospacedDigit()
         }
         .panelOutlinedContent()
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .background { if isCurrent { SelectionEmphasisHighlight(shape: Rectangle()) } }
-        // 今のページの行の強調も、重ね色がアクセントカラーに近いと面に溶ける(フォルダ行と同じ。2026-10-04 の監査 SP-11 ――
-        // 面をアクセント色 100% にした実測で、フォルダ行には縁が出てこの行には出ず、どれが今か分からなかった)。
-        .panelOutlinedAccent(in: Rectangle(), isEnabled: isCurrent)
-        .help(bookmark.name)
+        .sidePanelRow(isCurrent: isCurrent, help: bookmark.name)
         // ページへのジャンプも「開く」に準じる操作のため、環境設定に従う。
-        .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { onJump(bookmark) }
+        .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { jump(to: bookmark) }
         // ユーザー要望: 無理のない範囲でコンテキストメニューを足す。
         // このモードの一覧は「今開いている本」のブックマークなので、行ごとに別の本を
         // Finderで示す、という状況は生じない。
@@ -1738,15 +1532,23 @@ private struct SidePanelBookmarksSectionView: View {
         // 場所から消したときに見え方が変わらないよう揃えてある(取り消しは ⌘Z。DataUndoStack)。
         .sidePanelContextHighlight(rowID: "bookmark:\(bookmark.id)")
         .contextMenu {
-            Button("Go to This Page") { onJump(bookmark) }
+            Button("Go to This Page") { jump(to: bookmark) }
             Button("Edit Bookmarks…") { onEdit() }
                 .disabled(!allowsEditing)
             Divider()
             Button("Rename…") { onRename(bookmark) }
                 .disabled(!allowsEditing)
-            Button("Delete Bookmark", role: .destructive) { onDelete(bookmark) }
-                .disabled(!allowsEditing)
+            Button("Delete Bookmark", role: .destructive) {
+                DataUndoStack.deleteBookmarks(
+                    [bookmark], in: UnobservedStores.required(unobservedStores.bookmarkStore), recordingOn: appState.dataUndo)
+            }
+            .disabled(!allowsEditing)
         }
+    }
+
+    private func jump(to bookmark: BookmarkRow) {
+        appState.viewer?.jumpToBookmark(bookmark)
+        dismiss()
     }
 }
 
@@ -1766,10 +1568,9 @@ private struct SidePanelHistorySectionView: View {
     /// 開く前の確かめを待つ間に、この窓で別の本が頼まれたかを見る(開く意図 `BookOpening.Intent`。`open(_:)`)。
     @EnvironmentObject private var appState: AppState
     @ObservedObject var recentFiles: RecentFilesStore
-    var currentBookPath: String?
-    /// 行の「開く」(SidePanelView.onOpenFromHistory)。待ち始めたときの開く意図を添える(この窓の本を置き換えないなら nil)。
+    /// 行の「開く」(SidePanelView.openFromHistory)。待ち始めたときの開く意図を添える(この窓の本を置き換えないなら nil)。
     var onOpen: (URL, BookOpening.Intent?) -> Void
-    /// 行の右クリックから、新しいウインドウ/タブで開く(SidePanelView.onOpenInNewWindow)。
+    /// 行の右クリックから、新しいウインドウ/タブで開く(SidePanelView.openInNewWindow)。
     var onOpenInNewWindow: (URL, BookOpenDestination) -> Void
 
     @State private var filterText = ""
@@ -1801,20 +1602,7 @@ private struct SidePanelHistorySectionView: View {
 
             // 他のモードのセクションと同じ位置・同じ書式の見出し。件数を添えて、環境設定で
             // 増やした保存件数がどこまで溜まっているか分かるようにする。
-            HStack(spacing: 6) {
-                Text("History")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Text("\(recentFiles.entries.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            .panelOutlinedContent()
-            .padding(.horizontal, 8)
-            .padding(.bottom, 6)
+            SidePanelHeading(title: Text("History"), count: "\(recentFiles.entries.count)")
 
             SidePanelSearchField(text: $filterText)
                 .padding(.horizontal, 8)
@@ -1858,17 +1646,11 @@ private struct SidePanelHistorySectionView: View {
         // ことがある)。
         // entry.path/isDirectoryはキャッシュ済みの情報で、参照してもファイルアクセスは
         // 発生しない(RecentFilesStoreの型コメント参照)。
-        let isCurrent = entry.path == currentBookPath
+        let isCurrent = entry.path == appState.currentBook?.id
         return HistoryEntryLabel(entry: entry, isCurrent: isCurrent)
         .panelOutlinedContent()
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .background { if isCurrent { SelectionEmphasisHighlight(shape: Rectangle()) } }
-        // 今の本の行の強調も、重ね色がアクセントカラーに近いと面に溶ける(フォルダ行と同じ。監査 SP-11)。
-        .panelOutlinedAccent(in: Rectangle(), isEnabled: isCurrent)
         // パスまで見せることで、同名の本が複数ある場合に見分けられるようにする。
-        .help(entry.path)
+        .sidePanelRow(isCurrent: isCurrent, help: entry.path)
         // 開く直前に初めてブックマークを解決する(消えた本は履歴から取り除かれ、開けない理由は知らせる ―― open(_:))。
         .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) {
             open(entry)
@@ -1906,33 +1688,14 @@ private struct SidePanelHistorySectionView: View {
 /// サムネイルの取得はAppState経由の橋渡し(loadThumbnail)で行う。実体はThumbnailGridViewと
 /// 同じPageLoaderの軽量サムネイルキャッシュのため、両方を使ってもデコードが二重になることは無い。
 private struct SidePanelPagesSectionView: View {
-    var pages: [PageRef]
-    /// 本そのものの場所(右クリックの「Finderで開く」用。PageContextMenuItems参照)。
-    var bookSourceURL: URL?
-    var currentPageIndex: Int
-    /// 見開きで2ページとも表示しているときの相方ページ(currentPageIndex + 1)。単ページ表示や、
-    /// 見開きでも実際には1枚しか出ていない場合はnil(AppState.currentPartnerPageIndex参照)。
-    /// 画面に出ている2ページは、どちらの行も同じようにハイライトする(ユーザー報告: 見開きで
-    /// 2枚表示しているのに一覧のハイライトが1行だけなのは違和感がある)。
-    var partnerPageIndex: Int?
-    /// ブックマークが付いているページ番号(0始まり)。一覧の行にしおりアイコンで示すほか、
-    /// 右クリックメニューの文言(追加/削除)の判定にも使う。
-    var bookmarkedPageIndices: Set<Int>
-    /// falseならブックマークの項目をグレーアウトする(SidePanelView.allowsLibraryEditing参照)。
-    var allowsBookmarking: Bool
-    /// falseなら「Finder で表示」「ファイルブラウザで表示」をグレーアウトする(SidePanelView.bookLacksBrowsableLocation参照)。
-    var allowsRevealing: Bool
-    var thumbnailGeneration: Int
-    var loadThumbnail: ((Int) async -> CGImage?)?
-    /// ホバー時の拡大プレビュー用(フル解像度)。
-    var loadPageImage: ((Int) async -> CGImage?)?
-    /// 拡大プレビューをパネルのどちら側へ出すか(SidePanelPageCell.previewArrowEdge参照)。
-    var previewArrowEdge: Edge
-    var onJumpToPage: (Int) -> Void
-    /// 右クリックの「画像をエクスポート」(SidePanelView.onExportPage参照)。
-    var onExportPage: ((Int) -> Void)?
-    /// 右クリックの「このページをブックマークに追加/削除」(SidePanelView.onToggleBookmarkAtPage参照)。
-    var onToggleBookmark: (Int) -> Void
+    @EnvironmentObject private var preferences: AppPreferences
+    @EnvironmentObject private var appState: AppState
+    var dismiss: () -> Void
+    private var pages: [PageRef] { appState.currentBookPages }
+    private var currentPageIndex: Int { appState.currentPageIndex }
+    /// 画面に出ている2ページは、どちらの行も同じようにハイライトする(ユーザー報告: 見開きで2枚表示しているのに一覧の
+    /// ハイライトが1行だけなのは違和感がある)。
+    private var partnerPageIndex: Int? { appState.currentPartnerPageIndex }
 
     /// 各行が@Stateに保持したサムネイル・プレビューの合計量の帳簿。LazyVStackは画面外へ
     /// 出た行の保持物を解放しないため、この一覧を長い本で流したり読み進めたり(自動スクロールで
@@ -1969,50 +1732,35 @@ private struct SidePanelPagesSectionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text("Pages")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if !pages.isEmpty {
-                    // 「現在ページ / 総ページ数」。プログレスバーを隠しているときでも、
-                    // 今どのあたりを読んでいるか分かるようにする。
-                    Text("\(currentPageIndex + 1) / \(pages.count)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-            .panelOutlinedContent()
-            .padding(.horizontal, 8)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            // 「現在ページ / 総ページ数」を添える。プログレスバーを隠しているときでも、今どのあたりを読んでいるか分かるようにする。
+            SidePanelHeading(
+                title: Text("Pages"), count: pages.isEmpty ? nil : "\(currentPageIndex + 1) / \(pages.count)", top: 10, bottom: 8)
 
             Divider()
 
-            if pages.isEmpty || loadThumbnail == nil {
+            if pages.isEmpty || appState.loadPageThumbnail == nil {
                 SidePanelEmptyMessage(textKey: "(No Book Open)")
             } else {
+                let bookmarkedPages = appState.bookmarkedPageIndices
                 ScrollView {
                     LazyVStack(spacing: Self.rowSpacing) {
                         ForEach(pages.indices, id: \.self) { index in
                             SidePanelPageCell(
                                 index: index,
-                                location: pages[index].location(inBookAt: bookSourceURL),
+                                location: pages[index].location(inBookAt: appState.currentBook?.sourceURL),
                                 pageNumberWidth: pageNumberWidth,
                                 isCurrent: index == currentPageIndex || index == partnerPageIndex,
-                                isBookmarked: bookmarkedPageIndices.contains(index),
-                                thumbnailGeneration: thumbnailGeneration,
-                                loadThumbnail: loadThumbnail,
-                                loadPageImage: loadPageImage,
-                                previewArrowEdge: previewArrowEdge,
+                                isBookmarked: bookmarkedPages.contains(index),
+                                thumbnailGeneration: appState.pageThumbnailGeneration,
+                                loadThumbnail: appState.loadPageThumbnail,
+                                loadPageImage: appState.loadPageImage,
+                                previewArrowEdge: preferences.sidePanelPosition.innerEdge,
                                 onTap: {
                                     // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(見えていれば中央へ寄せない。
                                     // 2026-11-29 のレビュー: 中央に保つと、押した行が滑っていき、続けて押す・拡大プレビューを
                                     // 出すと別の行に当たった)。見開きの相方の変化も続けて届くので、少しの間だけ効かせる。
                                     clickRevealUntil = Date().addingTimeInterval(0.5)
-                                    onJumpToPage(index)
+                                    jumpToPage(index)
                                 },
                                 onRetainedImage: { image in
                                     cellImageBudget.note(
@@ -2026,15 +1774,7 @@ private struct SidePanelPagesSectionView: View {
                             // 右クリックの内容はページ一覧パネル・本の中身ブラウザと
                             // 完全に同じ(ユーザー要望。PageContextMenuItems参照)。
                             .contextMenu {
-                                PageContextMenuItems(
-                                    page: pages[index],
-                                    bookSourceURL: bookSourceURL,
-                                    onExport: onExportPage.map { export in { export(index) } },
-                                    isBookmarked: bookmarkedPageIndices.contains(index),
-                                    allowsBookmarking: allowsBookmarking,
-                                    allowsRevealing: allowsRevealing,
-                                    onToggleBookmark: { onToggleBookmark(index) }
-                                )
+                                appState.pageContextMenu(at: index, isBookmarked: bookmarkedPages.contains(index))
                             }
                         }
                     }
@@ -2089,9 +1829,14 @@ private struct SidePanelPagesSectionView: View {
                 // (画面外の行は解放されない。LazyCellImageBudgetの型コメント参照)。
                 // 【注意】作り直してもスクロール量(pt)は前の本のまま残る(macOS 26で実測)。
                 // 先頭へ戻すのはあくまで上のrevealCurrentPageIfNeededの役目。
-                .id(thumbnailGeneration)
+                .id(appState.pageThumbnailGeneration)
             }
         }
+    }
+
+    private func jumpToPage(_ index: Int) {
+        appState.viewer?.jumpToPageIndex(index)
+        dismiss()
     }
 
     #if DEBUG
@@ -2100,7 +1845,7 @@ private struct SidePanelPagesSectionView: View {
         let rows = [currentPageIndex]
         DebugScrollProbes.register("sidePanelPages") { [weak scrollTracker] in scrollTracker?.debugGeometry(highlightedRows: rows) }
         // 行のクリックと同じ処理(onTap)。
-        let jump = onJumpToPage
+        let jump = jumpToPage
         let clickUntil = $clickRevealUntil
         scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
         DebugScrollProbes.registerAction("sidePanelPages.scrollTo", in: debugActions) { [weak scrollTracker] value in
@@ -2622,16 +2367,81 @@ private struct SidePanelSearchField: View {
 
 /// 一覧が空のときにセクション本体いっぱいに表示する案内文(ブックマーク・ライブラリのツリーなどで共用)。
 struct SidePanelEmptyMessage: View {
-    let textKey: LocalizedStringKey
+    let text: Text
+    var font: Font? = .callout
 
     var body: some View {
-        Text(textKey)
-            .font(.callout)
+        text
+            .font(font)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .panelOutlinedContent()
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension SidePanelEmptyMessage {
+    init(textKey: LocalizedStringKey) { self.init(text: Text(textKey)) }
+}
+
+/// 各節の操作列の下に出す見出し(今いるフォルダの名前・「ブックマーク」など)と、右端に添える数。
+struct SidePanelHeading: View {
+    let title: Text
+    var count: String?
+    var top: CGFloat = 0
+    var bottom: CGFloat = 6
+
+    var body: some View {
+        HStack(spacing: 6) {
+            title
+                .font(.callout)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let count {
+                Text(count).font(.caption).monospacedDigit()
+            }
+        }
+        .foregroundStyle(.secondary)
+        .panelOutlinedContent()
+        .padding(.horizontal, 8)
+        .padding(.top, top)
+        .padding(.bottom, bottom)
+    }
+}
+
+extension View {
+    /// サイドパネルの一覧の 1 行の余白・押せる範囲・「今表示中」の強調・ツールチップ。文字とアイコンの輪郭(`panelOutlinedContent`)は、
+    /// 背景を敷く前 ―― この前に掛けること(後ろに回すとハイライトの地まで縁取られる)。
+    ///
+    /// 強調の重ね色はアクセントカラーに近い面に溶けるので、縁を付ける(2026-10-04 の監査 SP-11)。名前は中間を省略して 1 行に収めるので、
+    /// 指したときに全体を出す(SwiftUI には省略されたときだけ出す AppKit の「展開ツールチップ」が無いので、常に出す)。
+    func sidePanelRow(leading: CGFloat = 8, isCurrent: Bool = false, help: String) -> some View {
+        padding(.leading, leading)
+            .padding(.trailing, 8)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+            .background { if isCurrent { SelectionEmphasisHighlight(shape: Rectangle()) } }
+            .panelOutlinedAccent(in: Rectangle(), isEnabled: isCurrent)
+            .help(help)
+    }
+}
+
+private extension AppState {
+    /// ブックマークが付いているページ番号の集合。**一覧の本体で一度だけ組み、行へ渡す** ―― `.contextMenu`の中身は行の本体評価の
+    /// 一部として組み立てられる(SidePanelContextMenuHighlightの型コメント参照)ので、行ごとにブックマークを走査させないこと。
+    var bookmarkedPageIndices: Set<Int> { Set(currentBookmarks.map(\.pageIndex)) }
+
+    /// ページの行の右クリック(ページモード・本の中身)。ブックマークの追加/削除ではパネルを閉じない ―― 続けて別のページにも
+    /// 付けられるようにするため。
+    func pageContextMenu(at index: Int, isBookmarked: Bool) -> PageContextMenuItems {
+        PageContextMenuItems(
+            page: currentBookPages[index], bookSourceURL: currentBook?.sourceURL,
+            onExport: { [weak self] in self?.viewer?.exportPageImage(index) },
+            isBookmarked: isBookmarked, allowsBookmarking: allowsSavingShownBook, allowsRevealing: shownBookHasLocation,
+            onToggleBookmark: { [weak self] in self?.viewer?.toggleBookmarkAtIndex?(index) }
+        )
     }
 }
 

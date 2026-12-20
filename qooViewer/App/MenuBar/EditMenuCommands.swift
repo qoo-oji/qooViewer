@@ -163,13 +163,13 @@ struct EditMenuCommands: MenuBarCommands {
                 menuCheckmarkState?.isCurrentSpreadBookmarked == true
                     ? "Remove This Page from Bookmarks" : "Add This Page to Bookmarks"
             ) {
-                focusedAppState?.performViewerAction?(.toggleBookmark)
+                focusedAppState?.viewer?.performViewerAction(.toggleBookmark)
             }
             .disabled(!hasBook || isPrivate)
 
             // performViewerAction(ViewerViewが表示されている
             // 間だけ登録されるクロージャ)には頼らず、直接openWindowで開く。以前は
-            // focusedAppState?.performViewerAction?(.showBookmarkList)経由だったが、
+            // focusedAppState?.viewer?.performViewerAction(.showBookmarkList)経由だったが、
             // 「ブックマークの編集」がすべての本を横断する構成になった今、この操作は
             // 特定の本が focusedAppState として存在すること自体に依存する理由が無い。
             // それどころか、.id(book.id)によってViewerViewが本の切り替えのたびに
@@ -192,7 +192,7 @@ struct EditMenuCommands: MenuBarCommands {
                         // 「同じフォルダのファイルを開く」と同じく AppState を弱く掴む(外側の閉包で)。
                         ForEach(focusedAppState.currentBookmarks, id: \.id) { [weak focusedAppState] bookmark in
                             Button("\(bookmark.name) (\(bookmark.pageIndex + 1))") {
-                                focusedAppState?.jumpToBookmark?(bookmark)
+                                focusedAppState?.viewer?.jumpToBookmark(bookmark)
                             }
                         }
                     } else {
@@ -207,11 +207,11 @@ struct EditMenuCommands: MenuBarCommands {
             // グループ2: ページレイアウト制御(設計コンセプト8.2節)。ここではこのビュー自身の
             // @StateObjectであるViewerViewModelへ直接アクセスできないため、「移動」「上の
             // ブックマーク」グループと同じFocusedValueブリッジ
-            // (focusedAppState.performLayoutStateChange/performLayoutClear/
+            // (focusedViewerBridge.performLayoutStateChange/performLayoutClear/
             // performAutoLayout)を経由する。項目の有効/無効・件数構成はmenuCheckmarkState
             // (値型。AppState.swiftのコメント参照)の現在値で判定する。
             Button("Auto-Layout Based on Current View") {
-                focusedAppState?.performAutoLayout?()
+                focusedAppState?.viewer?.performAutoLayout?()
             }
             .disabled(!hasBook || isPrivate)
 
@@ -349,21 +349,21 @@ struct EditMenuCommands: MenuBarCommands {
     @ViewBuilder
     private func layoutMenuItems(target: LayoutMenuTarget, hasOverride: Bool) -> some View {
         Button("Set as Single Page") {
-            focusedAppState?.performLayoutStateChange?(target, .single)
+            focusedAppState?.viewer?.performLayoutStateChange?(target, .single)
         }
         Button("Set as Spread Right Page") {
-            focusedAppState?.performLayoutStateChange?(target, .spreadRight)
+            focusedAppState?.viewer?.performLayoutStateChange?(target, .spreadRight)
         }
         Button("Set as Spread Left Page") {
-            focusedAppState?.performLayoutStateChange?(target, .spreadLeft)
+            focusedAppState?.viewer?.performLayoutStateChange?(target, .spreadLeft)
         }
         Button("Set as Excluded (Hidden)") {
-            focusedAppState?.performLayoutStateChange?(target, .excluded)
+            focusedAppState?.viewer?.performLayoutStateChange?(target, .excluded)
         }
         if hasOverride {
             Divider()
             Button("Delete Layout Info") {
-                focusedAppState?.performLayoutClear?(target)
+                focusedAppState?.viewer?.performLayoutClear?(target)
             }
         }
     }
@@ -371,7 +371,7 @@ struct EditMenuCommands: MenuBarCommands {
     /// 「画像を回転」の 1 ページ分の項目(PageRotationMenuItems。右クリックメニューと同じ)。
     private func rotationMenuItems(target: LayoutMenuTarget, hasOverride: Bool) -> some View {
         PageRotationMenuItems(hasOverride: hasOverride) { command in
-            focusedAppState?.performPageRotation?(target, command)
+            focusedAppState?.viewer?.performPageRotation(target, command)
         }
     }
 }

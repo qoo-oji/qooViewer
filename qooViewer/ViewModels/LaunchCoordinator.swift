@@ -104,7 +104,7 @@ final class LaunchCoordinator: ObservableObject {
     var activeRecordableBookAppState: AppState? {
         // 記録するかは書き込みの可否と同じ判定(`AppState.recording(forBookID:)` ―― 要求 Q38)。
         guard let appState = activeBookAppState,
-              appState.currentBook.map({ appState.recording(forBookID: $0.id) == .kept }) ?? !appState.isPrivateWindow
+              appState.allowsSavingShownBook
         else { return nil }
         return appState
     }

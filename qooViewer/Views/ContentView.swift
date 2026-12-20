@@ -1548,125 +1548,15 @@ struct ContentView: View {
         SidePanelView(
             folderState: sidePanelBrowser,
             bookContentsState: bookContentsBrowser,
-            mode: $preferences.sidePanelMode,
             width: $sidePanelWidth,
-            position: preferences.sidePanelPosition,
             // 背景のすりガラスのぼかし方の使い分け(SidePanelView.isDockedのコメント参照)。
             isDocked: isDocked,
-            bookPages: appState.currentBookPages,
-            // バグ修正: 以前は`appState.fetchResourceSnapshot`をそのまま渡していた。受け取る
-            // リソースモニタは1秒ごとのループを長寿命の`.task`で回しており、Viewはstructなので
-            // そのループは「Taskが始まった時点のView(=そのときのクロージャ)」を掴み続ける。
-            // 同じウインドウで本を切り替えるとappState側のクロージャは新しい本のものに
-            // 差し替わるが、走り続けているループは古いクロージャを呼び続けるため、モニタが
-            // 前の本の値のまま固まる(サイドパネルのモードを切り替えて節を作り直すと直る、
-            // という形で再現を確認した)。呼ばれた時点でappStateを引き直すワンクッションを
-            // 挟むことで、ループが古いコピーを持っていても常に「今表示している本」を指す。
-            // AppState は弱く掴む(2026-10-25 のリークの点検): 1 秒ごとのループ(ResourceMonitorView.tickLoop)は `.task` の取り消しだけで
-            // 止まるので、ウインドウを閉じてもその取り消しが来なければ、強く掴んだ閉包が閉じた窓の AppState を毎秒動かし続ける。
-            fetchResourceSnapshot: { [weak appState] in await appState?.fetchResourceSnapshot?() },
-            // 右クリックの「Finderで開く」「画像をエクスポート」用(ユーザー要望)。
-            // どちらもViewerViewが持つ実装への橋渡し(AppState.exportPageImage参照)。
-            bookSourceURL: appState.currentBook?.sourceURL,
-            onExportPage: { index in appState.exportPageImage?(index) },
-            onOpen: { url in
-                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
-                appState.opening.open(url: url)
-            },
-            // 履歴モードの行のクリック。環境設定「履歴から」で新しいタブ/ウインドウに開いたときはパネルを残す
-            // (onOpenInNewWindow と同じ理由。BookWindowOpener.openFollowing の戻り値)。
-            onOpenFromHistory: { url, intent in
-                let openedHere = BookWindowOpener.openFollowing(
-                    preferences.historyOpenBehavior, BookOpenRequest(url), in: appState, intent: intent
-                ) { destination in
-                    BookWindowOpener.open(
-                        BookOpenRequest(url), to: destination, from: appState,
-                        launchCoordinator: launchCoordinator, openWindow: openWindow)
-                }
-                if openedHere, dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
-            },
-            onBrowseToFolder: { url, intent in
-                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
-                // 履歴には残さない(SidePanelView.onBrowseToFolderのコメント参照)。
-                // 「開く」指示ではなく移動の結果そこが映るだけなので、同じ本を開いている
-                // 別のウインドウへも譲らない(BookOpening.open(request:reusesExistingWindow:)参照)。
-                // 確かめ始めたときの控えで照合する(待つ間にこの窓で何か頼まれていたら開かない。2026-10-04 のレビューの R8a-1)。
-                appState.opening.open(url: url, recordsInHistory: false, reusesExistingWindow: false, intent: intent)
-            },
-            openIntentOwner: appState,
-            onJumpToPage: { index in
-                appState.jumpToPageIndex?(index)
-                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
-            },
-            // 一覧を辿っている途中なので、パネルは閉じない(SidePanelView.onShowSteppedInPage)。
-            onShowSteppedInPage: { index in appState.jumpToPageIndex?(index) },
-            // ページの右クリックからのブックマークの追加/削除(ユーザー要望)。実装は
-            // ViewerViewが持つため橋渡し越しに呼ぶ(AppState.toggleBookmarkAtIndex参照)。
-            // パネルは閉じない ―― 続けて別のページにも付けられるようにするため。
-            onToggleBookmarkAtPage: { index in appState.toggleBookmarkAtIndex?(index) },
-            // 行の右クリックからの「新規ノーマル/シークレットウインドウ・新規タブで開く」
-            // (ユーザー要望)。開き方の判断も実際の手順もBookWindowOpenerが1箇所で持つ。
-            // 派生元(from:)はこのウインドウのAppState ―― 新しいタブの追加先と、
-            // 「新規タブで開く」がシークレットを引き継ぐかどうかがここで決まる。
-            //
-            // パネルは閉じない(SidePanelView.onOpenInNewWindowのコメント参照)。
-            onOpenInNewWindow: { url, destination in
-                BookWindowOpener.open(
-                    BookOpenRequest(url),
-                    to: destination,
-                    from: appState,
-                    launchCoordinator: launchCoordinator,
-                    openWindow: openWindow
-                )
-            },
-            // ライブラリのツリーから(要求にコレクションの本の並びが載る。SidePanelView.onOpenRequest)。
-            onOpenRequest: { request, intent in
-                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
-                appState.opening.open(request: request, intent: intent)
-            },
-            onOpenRequestInNewWindow: { request, destination in
-                BookWindowOpener.open(
-                    request, to: destination, from: appState,
-                    launchCoordinator: launchCoordinator, openWindow: openWindow
-                )
-            },
-            bookmarks: appState.currentBookmarks,
-            currentPageIndex: appState.currentPageIndex,
-            partnerPageIndex: appState.currentPartnerPageIndex,
-            hasBook: appState.currentBook != nil,
-            currentBookPath: appState.currentBook?.id,
-            loadPageThumbnail: appState.loadPageThumbnail,
-            isPrivateWindow: isPrivateWindow,
-            // ＋/鉛筆(ブックマークの追加/編集)は、履歴の非表示とは別条件。
-            // その場限りの本でも無効にする必要があるが、履歴そのものは通常どおり見せる
-            // (SidePanelViewのallowsLibraryEditingのコメント参照)。
-            // 書く瞬間の判定(要求 Q38。シークレットフォルダの一覧が変わると AppState が描き直させる)。
-            allowsLibraryEditing: appState.currentBook.map { appState.recording(forBookID: $0.id) == .kept } ?? !isPrivateWindow,
-            bookLacksBrowsableLocation: appState.currentBook?.hasBrowsableLocation == false,
-            loadPageImage: appState.loadPageImage,
-            pageThumbnailGeneration: appState.pageThumbnailGeneration,
-            // モード切替の左の「ウェルカム画面へ戻る」(改善要望5)。本を開いていなければnil
-            // = ボタンは押せない(既にウェルカム画面なので戻る先が無い)。
-            //
-            // appState.opening.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への
-            // 書き戻しを閉じる(closeReadingSync)必要があり、それを持っているのが
-            // ViewerViewだけのため(ViewerView.returnToWelcome()参照)。
-            onReturnToWelcome: appState.currentBook == nil
-                ? nil : { appState.performViewerAction?(.returnToWelcome) },
-            onAddBookmark: { appState.addBookmarkAction?() },
-            onEditBookmarks: { showBookmarkEditorWindow() },
-            onJumpToBookmark: { bookmark in
-                appState.jumpToBookmark?(bookmark)
-                if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) }
-            },
+            dismiss: { if dismissesOnAction { appState.edgeReveal.hide(.sidePanel) } },
+            onEditBookmarks: showBookmarkEditorWindow,
             onRenameBookmark: { bookmark in
                 sidePanelRenameText = ""
                 renamingBookmark = bookmark
                 DispatchQueue.main.async { sidePanelRenameText = bookmark.name }
-            },
-            // ブックマークだけは確認を挟まずその場で消す(SidePanelView側のコメント参照)。
-            onDeleteBookmark: { [weak appState] bookmark in
-                DataUndoStack.deleteBookmarks([bookmark], in: bookmarkStore, recordingOn: appState?.dataUndo)
             },
             // ブックマークモード下段のライブラリのツリーは、このウインドウのウェルカム画面と
             // 同じ並び順で並べる(SidePanelLibraryTreeSectionの型コメント)。
