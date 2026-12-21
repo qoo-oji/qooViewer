@@ -170,6 +170,8 @@ struct SmartLibraryTagsTests {
         catalog.reload()
         #expect(await eventuallyHere { catalog.books.count == 2 && catalog.books.contains { $0.tags == ["C"] } })
         catalog.deactivate()
+        // 一覧の保存を待ってから一時フォルダを手放す(2026-12-21。待たないと、保存が消した後のフォルダを作り直して catalog.json が残った)。
+        await catalog.waitForPendingSaves()
     }
 
     @Test("タグの読みの取り消しは 1 冊ごとに見る(応答しない共有で読み続けない)")
@@ -251,6 +253,8 @@ struct SmartLibraryTagsTests {
         await secondRefresh.value
         #expect(!catalog.isRefreshingTags)
         catalog.deactivate()
+        // 一覧の保存を待ってから一時フォルダを手放す(2026-12-21。待たないと、保存が消した後のフォルダを作り直して catalog.json が残った)。
+        await catalog.waitForPendingSaves()
     }
 
     @Test("探す前に押されたら探し直しになる。機能を切ると結果を捨てる")
@@ -276,5 +280,7 @@ struct SmartLibraryTagsTests {
         #expect(catalog.refreshTags() == nil)
         #expect(!catalog.isRefreshingTags)
         #expect(catalog.books.isEmpty)
+        // 一覧の保存を待ってから一時フォルダを手放す(2026-12-21。待たないと、保存が消した後のフォルダを作り直して catalog.json が残った)。
+        await catalog.waitForPendingSaves()
     }
 }
