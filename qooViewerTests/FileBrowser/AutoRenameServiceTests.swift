@@ -30,7 +30,10 @@ struct AutoRenameServiceTests {
             records = try TestItemRecords.make()
             store = AutoRenameStore(defaults: suite.defaults, records: records)
             log = AutoRenameActivityLog(defaults: suite.defaults)
-            var box: Harness?
+            // 弱く持つ(2026-12-21)。強く持つと Harness → service → 閉包 → Harness の循環になり、Harness が解放されず
+            // 一時フォルダ(TemporaryDirectory の deinit で消える)がテストのたびに残った ―― Debug のコンテナの tmp に 2 万件。
+            // deinit の service.stop() も走らず、FSEvents の見張りがテストの実行の終わりまで残っていた。
+            weak var box: Harness?
             service = AutoRenameService(
                 store: store, log: log, favorites: favorites, preferences: preferences,
                 hasAccess: { _ in box?.access ?? true },

@@ -30,7 +30,6 @@ struct StorageUsageScannerTests {
         let fileBrowserThumbnails: URL
         let smartLibrary: URL
         let metadataRules: URL
-        let metadataCorpus: URL
         let preferences: URL
         let databaseStore: URL
 
@@ -50,7 +49,6 @@ struct StorageUsageScannerTests {
             fileBrowserThumbnails = root.appendingPathComponent("Library/Caches/FileBrowserThumbnails", isDirectory: true)
             smartLibrary = root.appendingPathComponent("Library/Application Support/SmartLibrary", isDirectory: true)
             metadataRules = root.appendingPathComponent("Library/Application Support/qooMeta", isDirectory: true)
-            metadataCorpus = root.appendingPathComponent("Library/Application Support/MetadataCorpus", isDirectory: true)
             preferences = root.appendingPathComponent("Library/Preferences", isDirectory: true)
             databaseStore = root.appendingPathComponent("Library/Application Support/default.store")
         }
@@ -62,7 +60,7 @@ struct StorageUsageScannerTests {
                 pageListCacheDirectory: pageListCache, collectionCoverDirectory: collectionCovers,
                 collectionCoverSourceDirectory: collectionCoverSources, collectionTileDirectory: collectionTiles,
                 fileBrowserThumbnailCacheDirectory: fileBrowserThumbnails, smartLibraryCatalogDirectory: smartLibrary,
-                metadataRulesDirectory: metadataRules, metadataCorpusDirectory: metadataCorpus,
+                metadataRulesDirectory: metadataRules,
                 preferencesDirectory: preferences, databaseStoreURL: databaseStore
             )
         }
@@ -102,6 +100,7 @@ struct StorageUsageScannerTests {
         try container.write("Library/Caches/FileBrowserThumbnails/v/a.jpg", bytes: 10 * block)
         try container.write("Library/Application Support/SmartLibrary/catalog.json", bytes: 11 * block)
         try container.write("Library/Application Support/qooMeta/settings.json", bytes: 12 * block)
+        // 移し替える前の版が残したメタデータの対象の本の記録。2026-12-16(DB 段 11)から記録は DB にあり、内訳には出さない(その他)。
         try container.write("Library/Application Support/MetadataCorpus/corpus.json", bytes: 13 * block)
         try container.write("Library/Preferences/app.plist", bytes: 14 * block)
         try container.write("Library/Application Support/default.store", bytes: 15 * block)
@@ -133,11 +132,10 @@ struct StorageUsageScannerTests {
         #expect(usage.fileBrowserThumbnailCacheBytes == 10 * block)
         #expect(usage.smartLibraryCatalogBytes == 11 * block)
         #expect(usage.metadataRulesBytes == 12 * block)
-        #expect(usage.metadataCorpusBytes == 13 * block)
         #expect(usage.preferencesBytes == 14 * block)
         #expect(usage.databaseBytes == 48 * block)          // 15 + wal 16 + shm 17
         #expect(usage.containerBytes == (1...18).reduce(0, +) * block)
-        #expect(usage.otherBytes == 18 * block)
+        #expect(usage.otherBytes == (13 + 18) * block)   // 以前の corpus.json + どの内訳にも属さないもの
     }
 
     @Test("生きている起動のセッションフォルダは残骸ではない")

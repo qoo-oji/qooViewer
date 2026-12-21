@@ -268,7 +268,6 @@ struct DocumentsTests {
         #expect(locations.fileBrowserThumbnailCacheDirectory == DocumentFolder.browserThumbnails?.url)
         #expect(locations.smartLibraryCatalogDirectory == DocumentFolder.smartLibrary?.url)
         #expect(locations.metadataRulesDirectory == DocumentFolder.metadataRules.url)
-        #expect(locations.metadataCorpusDirectory == DocumentFolder.metadataCorpus?.url)
     }
 }
 
