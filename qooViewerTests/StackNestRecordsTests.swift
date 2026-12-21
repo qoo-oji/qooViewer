@@ -164,7 +164,7 @@ struct StackNestRecordsTests {
         missing.releaseResources()
     }
 
-    @Test("保存データの JSON: 渡された本と見つからないファイルの本の行を名前ごと書き出し、消して読み込むと戻る。名前の無い古い JSON も読める")
+    @Test("保存データの JSON: 渡された本と見つからないファイルの本の行(ブックマーク・レイアウト・読書位置)を名前ごと書き出し、消して読み込むと戻る。名前の無い古い JSON も読める")
     func savedDataCarriesUnreadableBooks() async throws {
         let library = try InMemoryLibrary(label: "stacknest-json")
         defer { library.close() }
@@ -175,8 +175,11 @@ struct StackNestRecordsTests {
                 forBookID: bookID, anchors: BookRowAnchors(name: PlaceKey.pointsToFile(bookID) ? nil : "Handed Title"),
                 recording: .kept)
             setDirection(library.layouts, bookID: bookID, anchors: nil)
+            #expect(ReadingStates(records: library.records).restore(
+                ReadingStateRow(bookID: bookID, lastPageIndex: 1, lastPageKey: "p1.jpg"), overwrites: true, recording: .kept))
         }
-        let (file, result) = await library.buildExportFile([.bookmarks, .layouts])
+        let (file, result) = await library.buildExportFile([.bookmarks, .layouts, .readingStates])
+        #expect(Set(file.readingStates?.map(\.bookID) ?? []) == [Self.key, missing])
         let bookmarks = try #require(file.bookmarks)
         #expect(Set(bookmarks.map(\.bookID)) == [Self.key, missing])
         #expect(bookmarks.first { $0.bookID == Self.key }?.name == "Handed Title")
@@ -192,7 +195,9 @@ struct StackNestRecordsTests {
         let summary = await restored.apply(decoded, policies: .all(.merge))
         #expect(summary.bookmarksImportedBooks == 2)
         #expect(summary.layoutsImportedBooks == 2)
+        #expect(summary.readingStatesImportedBooks == 2)
         for bookID in [Self.key, missing] {
+            #expect(ReadingStates(records: restored.records).entry(forBookID: bookID)?.row.lastPageKey == "p1.jpg")
             #expect(restored.bookmarkRows(forBookID: bookID).map(\.pageKey) == ["p1.jpg"])
             #expect(restored.layouts.bookLayoutSettings(forBookID: bookID)?.readingDirectionOverride == .leftToRight)
         }

@@ -25,8 +25,8 @@ rotations and reading state through `Recording` and the identity records like an
 (`ItemRecords.names(for:)`), and `KnownBooks` and the sweepers only see file keys. Features never branch on StackNest: they ask the book's
 properties by reason (`canBeReopened`, `hasRecordKey`, `fetchesPagesOnDemand`, `leavesPageImagesOffDisk`, `pageNamesShowFormat`,
 `handedOverBy`, `startPageID`, `hasBrowsableLocation`) — only the loader, the reader dispatch in `PageLoader`, the viewer's write-back session
-and those properties name StackNest. History, last book, Return to Last Book, collections, metadata and book export stay off (`canBeReopened` /
-`canBeExported`). Page names come from the manifest (`requestsPageNames`; the connector policy allows only `manifest?pageNames=1`), mapped back
+and those properties name StackNest. History, last book, Return to Last Book, collections and book export stay off (`canBeReopened` /
+`canBeExported`); metadata is not registered for keys that do not point to a file (`ViewerViewModel.registersMetadata`). Page names come from the manifest (`requestsPageNames`; the connector policy allows only `manifest?pageNames=1`), mapped back
 to numbers by `StackNestSessions.Book.pageNumber(ofEntry:)`; the names travel with the book (`MangaBook.stackNestPageNames`) and reach the
 session through `StackNestSessions.book(opening:reference:)`, because the session that read the manifest can be released before the viewer starts. **A book without an identity (older StackNest) records nothing**
 (`hasRecordKey` false → `leavesNoRecord`, same treatment as secret-folder books): it looks like a private window. Every StackNest book always

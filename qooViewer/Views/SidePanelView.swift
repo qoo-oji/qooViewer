@@ -402,10 +402,12 @@ struct SidePanelView: View {
     /// 上段。置き場所の無い本(StackNest の本)を開いている間は、見た目はいつもどおりのまま、一覧の場所に理由を出し、
     /// 移動・並べ替え・Finder で表示・絞り込みを淡色にする(`AppState.shownBookHasLocation`。「開いている本が置かれているフォルダを
     /// 表示する」という前提が崩れるので、前の本のフォルダを残さない ―― 2026-10-18、利用者の指示「デザインは通常どおりで、フォルダの
-    /// 中身を出す場所に文言を出して非表示の状態に」)。フォルダ名の欄は「StackNest」(「情報を見る」の場所と同じ)。フォルダブラウザの
-    /// 読み込みも止まっている(ContentView.isSidePanelFolderBrowserOnScreen)。
+    /// 中身を出す場所に文言を出して非表示の状態に」)。フォルダ名の欄は本を渡したアプリの名前(「情報を見る」の場所と
+    /// 同じ)。フォルダブラウザの読み込みも止まっている(ContentView.isSidePanelFolderBrowserOnScreen)。
     private var folderSection: some View {
         let hidesFolder = !appState.shownBookHasLocation
+        // 置き場所の無い本は、見出しと理由の文に本を渡したアプリの名前を出す(MangaBook.handedOverBy)。
+        let handedOverBy = hidesFolder ? appState.currentBook?.handedOverBy : nil
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 PanelIconButton(systemName: "chevron.left", isDisabled: hidesFolder || !folderState.canGoBack, help: "Back") {
@@ -439,9 +441,8 @@ struct SidePanelView: View {
             }
             .padding(10)
 
-            SidePanelHeading(title: Text(hidesFolder
-                ? "StackNest"
-                : folderState.currentDirectoryName ?? preferences.effectiveLocale.text("Computer")))
+            SidePanelHeading(title: Text(verbatim: handedOverBy
+                ?? folderState.currentDirectoryName ?? preferences.effectiveLocale.text("Computer")))
                 .help(hidesFolder ? "" : folderState.currentDirectory?.path ?? "")
 
             SidePanelSearchField(text: $folderFilterText)
@@ -453,7 +454,8 @@ struct SidePanelView: View {
             Divider()
 
             if hidesFolder {
-                SidePanelEmptyMessage(textKey: "A book from StackNest has no folder that qooViewer can open.")
+                SidePanelEmptyMessage(text: Text(verbatim: AppState.noBrowsableLocationNotice(
+                    from: handedOverBy ?? "", locale: preferences.effectiveLocale)))
             } else if folderState.needsFolderAccessGrant {
                 VStack(spacing: 8) {
                     Text("This folder isn't accessible yet.")

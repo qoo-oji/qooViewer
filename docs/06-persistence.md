@@ -756,7 +756,8 @@ StackNest が本の同一性(manifest の `bookIdentity`)を付けた本は、�
 同定の記録は「渡したアプリから開く」と答え(`ItemStatus.opensFromItsApp`)、一覧に出す名前を記録の列 `ItemRecord.name`(世代 12)に持つ。
 差し替えの確かめは出さず、知っている本の母体(`KnownBooks`)にも入らない。保存データの JSON はブックマーク・レイアウトとも、本を読み込め
 なくても記録の鍵のまま運ぶ(読書状態と同じ形。名前の欄 `name` はファイルを指さない鍵の本だけ)。開き直す口が無いので、履歴・前回の本・
-直前の本・コレクション・メタデータの登録は使わない(`MangaBook.canBeReopened`)。
+直前の本・コレクションは使わない(`MangaBook.canBeReopened`)。メタデータにも登録しない(鍵がファイルを指さない本 ――
+`ViewerViewModel.registersMetadata` の `PlaceKey.pointsToFile`。依頼者の決定 2026-12-21「メタデータは今回非対応」)。
 
 同一性の付かない本(StackNest 0.17 以前)は今どおり**シークレットフォルダの本と同じく記録を残さない**(2026-10-18 の利用者の決定。
 `MangaBook.hasRecordKey` → `leavesNoRecord`): 参照ファイルは開くたびに同じパスへ書き直され、前回と同じ本かを確かめられないため。窓の性質は

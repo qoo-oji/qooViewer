@@ -4679,18 +4679,18 @@
         }
       }
     },
-    "A book from StackNest has no folder that qooViewer can open." : {
+    "A book from %@ has no folder that qooViewer can open." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A book from StackNest has no folder that qooViewer can open."
+            "value" : "A book from %@ has no folder that qooViewer can open."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "StackNest の本には、qooViewer で開けるフォルダがありません。"
+            "value" : "%@ の本には、qooViewer で開けるフォルダがありません。"
           }
         }
       }

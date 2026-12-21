@@ -24,6 +24,16 @@ final class ViewerHarness {
     /// StackNest の本の書き戻しの役を載せる登録簿(プロセスで 1 つの `StackNestProgressRegistry.shared` に試験の役を残さない)。
     /// 終了のときの送り切りの試験は、これの `flushAllBlocking` を呼ぶ。
     let stackNestProgressRegistry = StackNestProgressRegistry()
+    /// このハーネスが作るビューアの書き戻しのまとめ待ち(既定は部品の既定)。閉じた・送り切ったことで送ったかを確かめる試験は
+    /// `neverBatches` にする(まとめ待ちが試験の間に来ないので、届いたことがそのまま「待たずに送った」ことになる ―― 要求 Q48)。
+    var stackNestProgressTiming = StackNestProgressReporter.Timing()
+    /// 試験の間には来ないまとめ待ち(1 時間。試験の見張り `TestPatience.condition` より十分に長い)。
+    static let neverBatches: StackNestProgressReporter.Timing = {
+        var timing = StackNestProgressReporter.Timing()
+        timing.debounce = .seconds(3600)
+        timing.maxWait = .seconds(3600)
+        return timing
+    }()
     /// 作業フォルダの中のディスクキャッシュ(BookDiskCaches)。`open(_:usesDiskCaches: true)` と `loadBookCachingPageList` が使う。
     private(set) lazy var diskCaches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
 
@@ -107,7 +117,7 @@ final class ViewerHarness {
             book: book, records: library.records, preferences: preferences,
             layoutStore: library.layouts, metadataStore: library.metadata, bookmarkStore: library.bookmarks,
             skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
-            stackNestProgressRegistry: stackNestProgressRegistry,
+            stackNestProgressRegistry: stackNestProgressRegistry, stackNestProgressTiming: stackNestProgressTiming,
             // 実物のアプリと共有するディスクキャッシュ(サムネイル・ページ寸法)には触れない。
             // DB(メモリ内のコンテナ)へは書く ―― この組み合わせを表すための引数。キャッシュを使うときも作業フォルダのもの。
             usesDiskCaches: usesDiskCaches, diskCaches: diskCaches,

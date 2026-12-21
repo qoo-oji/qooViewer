@@ -25,14 +25,16 @@
 | 3 | 毎回 StackNest の読み方向で開き、切り替えはその本を閉じるまで | 初めて開いたときに StackNest の読み方向を取り込み、以後は qooViewer で切り替えた向き・見開きを覚える(EPUB・PDF と同じ) | 画面・保存データ | 2 回目以降に開いたとき | MANUAL.md 195、docs/10-sandbox-and-security.md 473 |
 | 4 | ページの名前は StackNest のページ番号から作った名前(`000041.jpg`)で、ページの鍵・本の中身ブラウザ・「情報を見る」のページ名もそれ | StackNest がページの名前を返す本(書庫・フォルダの本)は、本の中の名前がページの鍵・本の中身ブラウザ(平坦な 1 階層のまま)・「情報を見る」のページ名になる。StackNest でページを足し引きしても、ブックマーク・ページごとのレイアウトは同じページを指す。ページの並びは今どおり StackNest の順 | 画面・保存データ | ビューア・本の中身ブラウザ | docs/10-sandbox-and-security.md 459〜470 |
 | 5 | ― | 「中身が差し替わった可能性」の確かめは StackNest の本には出ない(同一性が同じ本だと保証する。差し替えの確かめは、同じパスに別のファイルが置かれうるファイルの本のもの) | 無し | 無し | docs/06-persistence.md「差し替え検知」 |
-| 6 | ― | 「ブックマーク・レイアウトの編集」の一覧とサイドパネルのブックマークに、記録のある StackNest の本が名前(最後に StackNest から開いたときの題名)で並ぶ。形式のバッジは出さない。開く操作・右のページ一覧は「“題名” は、渡したアプリから開いてください。」(その本をどこかの窓で開いていれば、ファイルの本と同じくその窓を前へ出す)。行の削除はできる | 画面 | ブックマーク・レイアウトの編集ウインドウ・サイドパネルのブックマーク | docs/10-sandbox-and-security.md 482 |
-| 7 | 編集ウインドウの右のページ一覧は、本を読めなかった理由に関わらず「この本のファイルまたはフォルダが見つかりません。移動または削除された可能性があります。」 | ファイルの本は変わらない。渡したアプリから開く本だけ、開くときと同じ「“題名” は、渡したアプリから開いてください。」 | 画面 | ブックマーク・レイアウトの編集ウインドウ | docs/07(編集ウインドウ) |
+| 6 | ― | 「ブックマーク・レイアウトの編集」の一覧とサイドパネルのブックマークに、記録のある StackNest の本が名前(最後に StackNest から開いたときの題名)で並ぶ。形式のバッジは出さない。開く操作・右のページ一覧は「“題名”は渡したアプリから開いてください。」(その本をどこかの窓で開いていれば、ファイルの本と同じくその窓を前へ出す)。行の削除はできる | 画面 | ブックマーク・レイアウトの編集ウインドウ・サイドパネルのブックマーク | docs/10-sandbox-and-security.md 482 |
+| 7 | 編集ウインドウの右のページ一覧は、本を読めなかった理由に関わらず「この本のファイルまたはフォルダが見つかりません。移動または削除された可能性があります。」 | ファイルの本は変わらない。渡したアプリから開く本だけ、開くときと同じ「“題名”は渡したアプリから開いてください。」 | 画面 | ブックマーク・レイアウトの編集ウインドウ | docs/07(編集ウインドウ) |
 | 8 | 保存データの JSON: ブックマークは、書き出し・読み込みの時点で本を読み込めない(見つからない・ボリュームが繋がっていない)と外す。レイアウトは書き出しは運び(見つからない本は「見つからなかったファイル」に並べる)、読み込みは外す。読書状態はどちらも記録の鍵のまま運ぶ | ブックマーク・レイアウトも読書状態と同じく、本を読み込めなくても記録の鍵のまま運ぶ(ファイルの本でも、外したディスクの中の本が控えに入る)。StackNest の本の記録も控えに入り、ブックマーク・レイアウトの本の項目は、鍵がファイルを指さない本だけ名前も運び、読み込めば戻る(ファイルの本の名前は今どおり鍵のパスから作るので書かない・読まない。読書状態は同定の記録に札を持たないので名前を運ばない)。本を読み込めたときは今どおり(今の場所・今のページ順へ合わせる)。書き出しの「見つからなかったファイル」に並ぶのは、鍵がファイルを指す本で見つからなかったものと、鍵の無い古いブックマーク(1.36 以前)を落とした本。読み込みの「見つからなかったので飛ばした」の行は出なくなる。JSON のブックマーク・レイアウトの本の項目に名前の欄が増える(ファイルの本の項目には出ない。古い版は知らない欄を読み飛ばし、欄の無い古い JSON は今どおり読める) | 保存データ(JSON)・画面 | 保存データの書き出し・読み込みのウインドウ | docs/08-export-and-import.md、.claude/rules/stacknest-books.md 29 |
 | 9 | ― | 保存データの掃除(見つからない本)・外での移動の追従・本でないフォルダの掃除・メタデータの登録と生成・表紙の取り込みの照合・シークレットフォルダの設定の数え・本の書き出しの一覧は、ファイルを指さない鍵の本を扱わない。StackNest の本の行を消すのは編集ウインドウから | 保存データ・画面 | 掃除のウインドウ・起動時の掃除・メタデータの編集・表紙の取り込み・本の書き出し | docs/06-persistence.md 754 |
 | 10 | 履歴・起動時に開く前回の本・直前の本へ戻る・コレクションへの登録・メタデータの登録・本の書き出し・自動レイアウトは、StackNest の本では使えない | 同一性の付く本は、自動レイアウト(環境設定の「レイアウトの無い本を開いたとき」・「現在の表示を基準に自動でレイアウト」)が使える(最初に全ページを 1 回取り寄せ、結果は保存される)。履歴・前回の本・直前の本・コレクション・メタデータの登録・本の書き出しは変わらない | 画面・保存データ | ビューアのレイアウト | MANUAL.md 197〜199、docs/10-sandbox-and-security.md 459 |
 | 11 | 同一性の付かない本(StackNest 0.17 以前) | 変わらない(何も残さない・シークレットの見た目・知らせの文も同じ) | 無し | 無し | MANUAL.md 197 |
 | 12 | 参照ファイルのパスの行(どの版も書いていない)を、外での移動の追従・メタデータ生成・書き出しウインドウ(一覧 2 か所と書き出し)・保存データの書き出しの本の読み込み・本でないフォルダの掃除・保存データの読み込みがそれぞれ除いていた | その守りを外す。見える振る舞いは変わらない(書き出しウインドウの「StackNest の本は書き出せません。」・読み込みの「StackNest の本 N 冊は…」の文は出る道が無くなるので外す) | 無し | 無し | .claude/rules/stacknest-books.md 29 |
 | 13 | コードの量 | 計画の時点の見込み: アプリのコードは 30〜80 行増える(名前の列と引く口・窓口の答え・ページの名前の対応・性質を理由ごとに分けた分が、名指しと守りを外す分を上回る)。型は増やさない(列挙の場合が 2 つ・記録の列が 1 つ・JSON の欄が 2 つ・接続の決まりの場合が 1 つ・`LastOpenedBook` の欄が 1 つ増える)。関数(計算する性質を含む)は差し引き 6 増える(足す 9: `pointsToFile`・名前を引く口・名前 → 番号・性質 6 つ。外す 3: `isStackNestReference`・`stackNestStartPageID`・`removingStackNestBooks`)。実装の後に --count で数え直して報告する | 無し | 無し | 無し |
+| 14 | StackNest の書き戻しのテスト(閉じたら待たずに送る・終了で送り切る・送るものが無ければ待たない・飛んでいる送信の終わりを待つ)は、経過時間の上限(2 秒・1 秒・250 ミリ秒〜3 秒)で見分けていた。並行の全体テストで落ちた回に上限を 3 秒へ緩めていた(a81cc481) | まとめ待ちを試験の間に来ない時間にし(`ViewerHarness.neverBatches` → `ViewerViewModel(stackNestProgressTiming:)`)、届いたか・送り切りが受け取った役の数で見分ける(要求 Q48。応答を流すのは時間ではなく送り切りの直前の合図)。応答を止めて塞がりを見るテストの期限は見張りの `TestPatience.condition`。部品の切断の見張り `waitLimit` は止めうる最長(門の 60 秒 + `TestPatience.condition`) | 無し(テストだけ。アプリは部品の既定の時間のまま) | 無し | docs/02「テストの待ち方」 |
+| 15 | StackNestViewerKit 0.2 系 | 0.3.0(版の確かめの期待値) | 無し | 無し | .claude/rules/stacknest-books.md 2 |
 
 ## 表 3 窓口の形
 
@@ -55,7 +57,7 @@
 | F 機能の側の StackNest の名指し | 本が StackNest の本かを各所が見る(約 40 か所。理由は 7 種類) | 読み込みで決めて MangaBook に保存する値・MangaBook の計算する性質(元は 1 か所) | 0・0 | MangaBook の計算する性質(元は 1 か所) | 無し |
 | G 開き直すための記録(履歴・前回の本・直前の本・コレクション) | 記録を残さない本なので書かない | 本を開く所で 1 回見て書く所へ渡す・書く所がそれぞれ `canBeReopened` を見る | 0・0 | 書く所がそれぞれ `canBeReopened` を見る | 無し |
 | H ページの名前 | StackNest のページ番号から作った名前(鍵・表示・取り寄せの番号の元が同じ) | 名前を鍵だけに使う(取り寄せの名前と表示は番号のまま)・名前を書庫のエントリのパスと同じ役に使う(鍵と表示に名前、取り寄せは名前から番号を引く) | 1・1 | 名前を書庫のエントリのパスと同じ役に使う(鍵と表示に名前、取り寄せは名前から番号を引く) | 4 |
-| I 差し替えの確かめ | ファイルの事実(日時・大きさ)とページ数で比べる | 事実の無い本を見分ける分岐を置く・事実の無い本の指紋を今の nil の扱いに任せる | 0・0 | 事実の無い本の指紋を今の nil の扱いに任せる | 無し |
+| I 差し替えの確かめ | ファイルの事実(日時・大きさ)とページ数で比べる | 事実の無い本を見分ける分岐を置く・鍵がファイルを指さない本は事実を見る前に今の nil の扱いへ(事実の無い本の Debug の知らせ `noteMissingFacts` を、事実を持たないのが正しい本で出さない) | 0・0 | 鍵がファイルを指さない本は事実を見る前に今の nil の扱いへ(事実の無い本の Debug の知らせ `noteMissingFacts` を、事実を持たないのが正しい本で出さない) | 無し |
 | J ファイルの本だけを扱う所(掃除・移動の追従・メタデータの登録と生成・表紙の照合・本の書き出し) | 記録の鍵すべて(本の書き出しは参照ファイルの名前で除く。メタデータは StackNest の本を名指しで除く) | 「知っている本」(KnownBooks)の 1 か所で絞りほかはそこを通す・それぞれが `PlaceKey.pointsToFile` で絞る | 0・0 | それぞれが `PlaceKey.pointsToFile` で絞る | 無し |
 | K 保存データの JSON の、本を読み込めない行 | ブックマークは書き出し・読み込みとも外す。レイアウトは書き出しは運び読み込みは外す。読書状態はどちらも記録の鍵のまま運ぶ | 3 つの控えが共通の 1 つの関数を通す・ブックマークとレイアウトの控えがそれぞれ読書状態と同じ形を書く | 1・1 | ブックマークとレイアウトの控えがそれぞれ読書状態と同じ形を書く | 8 |
 | L 参照ファイルのパスの行への守り | 8 か所の機能と読み込みの入口がそれぞれ除く | 守りを `PlaceKey.pointsToFile` に置き換える・守りを外す | 0・0 | 守りを外す | 無し |
@@ -70,7 +72,7 @@
 | qooViewer/Services/BookRelocation.swift | relocated(_:fromBookID:toBookID:) | `PlaceKey.pointsToFile` を使う |
 | qooViewer/Services/BookRelocation.swift | repairs(forStaleKeys:bookID:currentPageKeys:) | `PlaceKey.pointsToFile` を使う |
 | qooViewer/Services/Identity/ItemStatus.swift | judge(_:volumes:purpose:files:access:) | 表 3。答え `.opensFromItsApp` を足す(`usableURL`・`trackedURL` は nil) |
-| qooViewer/ViewModels/BookOpenFailure.swift | init?(_:) | 場合 `.opensFromItsApp` を足す。掃除の理由にしない・文は「“%@” は、渡したアプリから開いてください。」 |
+| qooViewer/ViewModels/BookOpenFailure.swift | init?(_:) | 場合 `.opensFromItsApp` を足す。掃除の理由にしない・文は「“%@”は渡したアプリから開いてください。」 |
 | qooViewer/ViewModels/BookSavedDataEraser.swift | (ItemStatus の switch、98〜109 行) | 新しい答えは 98 行の組(ファイルに触れずに `.unknown`)へ入れる。102 行の組は相対パスに触れるので入れない |
 | qooViewer/Services/BookLocationResolver.swift | (ItemStatus の switch) | 新しい答えを読めないと同じに |
 | qooViewer/Services/AutoRename/AutoRenameScanning.swift | (ItemStatus の switch) | 新しい答え(フォルダには来ない)を読めないと同じに |
@@ -118,11 +120,16 @@
 | qooViewer/ViewModels/AppState.swift | isPrivateWindow | 宣言のコメント(StackNest の本は leavesNoRecord)を、記録の鍵を持たない本の話に直す |
 | qooViewer/ViewModels/AppState.swift | canReopenLastBook | LastOpenedBook の `comesFromStackNest` を `canReopen`(開き直せるか)と名前の文の材料 `handedOverBy` に分ける |
 | qooViewer/ViewModels/AppState.swift | refreshLastBookAvailability() | 同上 |
+| qooViewer/ViewModels/AppState.swift | noteNoBrowsableLocation() | 文の名前は `handedOverBy`(Q46。名指しを外す) |
+| qooViewer/ViewModels/AppState.swift | noBrowsableLocationNotice(from:locale:) | 既存の文を、渡したアプリの名前を差し込む文に(見える文は同じ) |
+| qooViewer/ViewModels/AppState.swift | handedOverBy | MenuShownBook の欄(上の init(_:) の行と同じ写し。画面の本で断るときの名前) |
+| qooViewer/Views/SidePanelView.swift | folderSection | 見出しと理由の文を `handedOverBy` から(Q46。名指しを外す) |
+| qooViewer/Services/CollectionAutoFolderScanner.swift | settle() | テストの口。期限(folderScanLimit)を過ぎて走る列挙も待ってから走査し直す(無し: 待ち合わせの口はこれだけ) |
 | qooViewer/App/MenuBar/FileMenuCommands.swift | body | ShownBook の `hasBrowsableLocation` |
 | qooViewer/App/MenuBar/GoMenuCommands.swift | viewerMoveMenuItems | 同上 |
 | qooViewer/ViewModels/ViewerExport.swift | writeImage(…) | `pageNamesShowFormat` |
 | qooViewer/ViewModels/BookContentsBrowserState.swift | rootWithoutFiles(of:) | `fetchesPagesOnDemand` |
-| qooViewer/ViewModels/ViewerViewModel.swift | init | 開く位置は `startPageID`。StackNest のセッション(書き戻し)は残す |
+| qooViewer/ViewModels/ViewerViewModel.swift | init | 開く位置は `startPageID`。StackNest のセッション(書き戻し)は残す。書き戻しのまとめ待ちの時間を受ける(既定は部品の既定。テストの口 ―― 表 2 の 14) |
 | qooViewer/ViewModels/ViewerViewModel.swift | releaseResources() | 控えの名前を変える |
 | qooViewer/ViewModels/ViewerViewModel.swift | cancelStackNestPageInfoTasks() | 名前から StackNest を外す |
 | qooViewer/ViewModels/ViewerViewModel.swift | flipTransitFrameSource() | `fetchesPagesOnDemand` |
@@ -177,7 +184,7 @@
 | qooViewer/Services/Identity/ItemStatus.swift | usableURL | 新しい答えは nil(既存の場合の並び) |
 | qooViewer/Services/Identity/ItemStatus.swift | trackedURL | 同上 |
 | qooViewer/ViewModels/BookOpenFailure.swift | (ファイルの先頭) | 場合 `.opensFromItsApp`(上の init?(_:) の行と同じ) |
-| qooViewer/ViewModels/BookOpenFailure.swift | message | 文「“%@” は、渡したアプリから開いてください。」(既存の message) |
+| qooViewer/ViewModels/BookOpenFailure.swift | message | 文「“%@”は渡したアプリから開いてください。」(既存の message) |
 | qooViewer/ViewModels/BookOpenFailure.swift | removesEntry | 掃除の理由にしない(既存の removesEntry) |
 | qooViewer/Models/MangaBook.swift | canBeReopened | 上の MangaBook の行(性質を理由ごとに。表 4 の F) |
 | qooViewer/Models/MangaBook.swift | fetchesPagesOnDemand | 同上 |
@@ -229,25 +236,33 @@
 | qooViewerTests/StackNestStringsTests.swift | 外す文のテスト | テスト |
 | qooViewerTests/ToastDurationTests.swift | 知らせの文のキー | テスト |
 | qooViewerTests/StackNestReferenceReaderTests.swift | `isHandoffFile`・ページの名前 | テスト |
+| qooViewerTests/Support/ViewerHarness.swift | stackNestProgressTiming | テスト |
+| qooViewerTests/StackNestReadingSyncTests.swift | closingSendsThePendingPage() | テスト |
+| qooViewerTests/StackNestPageLoaderTests.swift | (見張りの期限) | テスト |
+| qooViewerTests/StackNestViewerDeclarationTests.swift | linksTheKit() | テスト |
 | qooViewerTests/StackNestRecordsTests.swift | 名前(書く・写しを引く)・名前の列を保存して閉じて開き直す(DisposableStore)・パスでない鍵の答え | テスト(ItemRecordsTests・StorePersistenceTests・ItemStatusTests に分けず、StackNest の記録のテストにまとめた) |
 
 ## 表 6 確かめ
 
 | 対象(表 2 の番号・表 3 の口・表 4 の組) | テスト | CI か実機(実機なら理由と声かけ) |
 |---|---|---|
-| 表 2 の 1 | identifiedBookKeepsRecords(同一性の付く本の記録が、閉じて開き直した後も、改題した後も、中継の参照ファイルでも同じ鍵で付いてくる) | CI |
+| 表 2 の 1 | identifiedBookKeepsRecords(同一性の付く本の記録が、閉じて開き直した後も、改題した後も、新しい鍵の参照ファイルでも同じ鍵で付いてくる。中継かどうかで道は分かれない ―― BookLoader) | CI |
 | 表 2 の 2 | noRecordReason(StackNestUIRulesTests。同一性の付く本は `NoRecordReason` が出ない。`showsAsPrivate` は同じ `hasRecordKey`。タイトルの印は windowTitle が見る) | CI。見た目は実機(使い捨てのライブラリと StackNest の Debug で。声かけはロック解除のときだけ) |
 | 表 2 の 3 | directionIsImportedOnce(初回は StackNest の向き、切り替えた向きが次に残る) | CI |
 | 表 2 の 4 | pageKeysFollowPageNames(ページの名前を返す本の鍵・表示が名前になり、並びは StackNest の順、ページを足した後もブックマークが同じページを指す。取り寄せ・書き戻し・失敗の知らせが正しい番号を使う。名前の無い本・崩れた一覧は番号) | CI |
 | 表 2 の 5 | identifiedBookKeepsRecords(同一性の付く本の指紋は nil ―― `ContentFingerprint.current`。ファイルの本の確かめは既存の ReadingStateReplacementTests のまま) | CI |
 | 表 2 の 6 | editorListsIdentifiedBookByName(一覧の名前が記録の名前・バッジ無し・開く/選ぶと「渡したアプリから開いてください」・開いていればその窓が前へ・削除できる) | CI。一覧の見た目は実機 |
 | 表 2 の 7 | editorPaneShowsHandedOverReason(渡したアプリから開く本は開くときと同じ文、ファイルの本は今の文) | CI |
-| 表 2 の 8 | savedDataCarriesUnreadableBooks(LibraryImportTests の missingBooksAreReportedAndSkipped は missingBooksAreImportedUnderTheirKeys に書き換え。StackNest の本と見つからないファイルの本の記録が名前ごと書き出して消して読み込むと戻る。読み込めるファイルの本は今の答えのまま。名前の無い古い JSON も読める。「見つからなかったファイル」に StackNest の本が並ばない) | CI |
+| 表 2 の 8 | savedDataCarriesUnreadableBooks(LibraryImportTests の missingBooksAreReportedAndSkipped は missingBooksAreImportedUnderTheirKeys に書き換え。StackNest の本と見つからないファイルの本の記録(ブックマーク・レイアウト・読書位置)が名前ごと書き出して消して読み込むと戻る。読み込めるファイルの本は今の答えのまま。名前の無い古い JSON も読める。「見つからなかったファイル」に StackNest の本が並ばない) | CI |
 | 表 2 の 9 | knownBooksAreFileBooks(知っている本・掃除・表紙の照合・本の書き出しの母体にファイルを指さない鍵が入らない) | CI |
 | 表 2 の 10 | reopenTracesStayOffAndAutoLayoutRuns(履歴・前回の本・直前の本・コレクション・メタデータの登録・本の書き出しが同一性の付く本でも動かない)(自動レイアウトが記録の鍵で書かれ、本全体の下調べは走らない ―― 同じテストにまとめた) | CI |
 | 表 2 の 11 | leavesNoRecordButWritesBack(既存の StackNestOpeningTests の記録を残さないテスト。開く位置の startPageID・直前の本の existingWindowReloadsARewrittenReference は口の移し替え) | CI |
 | 表 2 の 12 | knownBooksAreFileBooks(外したテスト: StackNestOpeningTests の metadataGeneratorSkipsReferenceBooks・exportExcludesReferenceBooks・sweepersSkipReferenceBooks・importSkipsReferenceBooks、StackNestStringsTests の exportRefusalIsTranslated。参照ファイルのパスの行を直に入れて確かめていたもの) | CI |
 | 表 2 の 13 | make-plan.py --count | CI でない(手元。報告に載せる) |
+| 表 2 の 14 | closingSendsThePendingPage(まとめ待ちが来ない時間で、閉じたら届く。届かなければ見張りで落ちる ―― 閉じたときの送信を外すと落ちることを確かめた) | CI |
+| 表 2 の 14 | flushesWithoutTheMainQueue(まとめ待ちが来ない時間で、送り切りが戻った時点で届いている。送るものが無ければ 0) | CI |
+| 表 2 の 14 | quitFlushCoversJustClosedBooks(閉じた直後の役が登録簿に残り、送り切りが飛んでいる送信を受け取る ―― 1。応答は送り切りの直前の合図の後に流す) | CI |
+| 表 2 の 15 | linksTheKit(版の定数が 0.3 系) | CI |
 | pointsToFile | pointsToFileOnlyForAbsolutePaths(絶対パスだけ真) | CI |
 | judge | judgeAnswersOpensFromItsAppForNonFileKeys(ファイルに触れずに答える。フォルダの許可が `/` でも) | CI |
 | names | namesComeFromRecordsForNonFileKeys(ファイルを指す鍵は今の名前、指さない鍵は記録の名前。記録が無ければ鍵の文字列) | CI |

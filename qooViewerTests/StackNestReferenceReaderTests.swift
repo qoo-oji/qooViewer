@@ -202,7 +202,7 @@ struct StackNestReferenceReaderTests {
         var cancelled = false
         do {
             // 応答は止めたまま。取り消しが読み出しに届いていれば、ここで CancellationError になる。
-            _ = try await FileSystem.withDeadline(.seconds(2)) { try await read.value }
+            _ = try await FileSystem.withDeadline(TestPatience.condition) { try await read.value }
         } catch is CancellationError {
             cancelled = true
         } catch {

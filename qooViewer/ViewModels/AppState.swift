@@ -912,13 +912,17 @@ final class AppState: ObservableObject {
     }
 
     /// 置き場所の無い本なので断ったことを知らせる(キー・境界の動作・開いたままの古いメニューのように、淡色を通らずに届いた入口)。
+    /// 文の名前は断った本を渡したアプリ(`lacksBrowsableLocation` と同じく `currentBook` か画面の本。置き場所を持たないのは渡された
+    /// 本だけなので、名前を持つ方が断った本)。
     func noteNoBrowsableLocation() {
-        postViewerNotice(Self.noBrowsableLocationNotice(locale: preferences?.effectiveLocale ?? AppLanguage.currentLocale))
+        let app = currentBook?.handedOverBy ?? menu.shownBook.handedOverBy ?? ""
+        postViewerNotice(Self.noBrowsableLocationNotice(from: app, locale: preferences?.effectiveLocale ?? AppLanguage.currentLocale))
     }
 
-    /// その文。サイドパネルのフォルダブラウザが一覧の代わりに出す文と同じ(SidePanelView.folderSection)。
-    nonisolated static func noBrowsableLocationNotice(locale: Locale) -> String {
-        locale.text("A book from StackNest has no folder that qooViewer can open.")
+    /// その文(`app` は本を渡したアプリの名前 ―― `MangaBook.handedOverBy`)。サイドパネルのフォルダブラウザが一覧の代わりに出す文と
+    /// 同じ(SidePanelView.folderSection)。
+    nonisolated static func noBrowsableLocationNotice(from app: String, locale: Locale) -> String {
+        locale.text("A book from %@ has no folder that qooViewer can open.", app)
     }
 
     /// 開いている本を「コレクションに登録」できるか(メニューバー・ビューアの右クリック)。ライブラリ機能が ON で、記録を残す
@@ -1093,6 +1097,8 @@ struct MenuShownBook: Equatable {
     /// 同じフォルダのファイルを開く・Finder / ファイルブラウザで表示・フォルダへのアクセスの許可を淡色にする。本が無ければ true(淡色は
     /// `hasBook` が決める)。
     var hasBrowsableLocation = true
+    /// 本を渡したアプリの名前(`MangaBook.handedOverBy`。置き場所の無い本を断る知らせの文 ―― `AppState.noteNoBrowsableLocation`)。
+    var handedOverBy: String?
 
     init() {}
 
@@ -1104,6 +1110,7 @@ struct MenuShownBook: Equatable {
         leavesNoRecord = book.map { Recording.of(bookID: $0.id, leavesNoRecord: $0.leavesNoRecord) == .discarded } ?? false
         sourceURL = book?.sourceURL
         hasBrowsableLocation = book?.hasBrowsableLocation ?? true
+        handedOverBy = book?.handedOverBy
     }
 }
 
