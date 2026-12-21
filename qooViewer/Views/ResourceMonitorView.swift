@@ -1112,15 +1112,16 @@ private struct StorageSection: View, Equatable {
             return [
                 Row(title: "Metadata rules", bytes: storage.metadataRulesBytes,
                     help: "Your changes to the rules that derive metadata from file names, and copies of a rules file that could not be read."),
-                Row(title: "Metadata book list", bytes: storage.metadataCorpusBytes,
-                    help: "The books that collections and the smart library have seen, recorded so that metadata can be derived from their file names even while those features are turned off."),
+                // メタデータの対象の本の記録は 2026-12-16(DB 段 11)から DB の表にあり、「保存データ」のデータベースに入る
+                // (以前の行は、移し替えの後に残る空のフォルダを数えて常に 0 だった。2026-12-21 の見直し)。
             ]
         case .savedData:
             return [
+                // 履歴・メタデータの対象の本の記録・本とフォルダの居場所の記録も DB(2026-12-13・12-16。以前は履歴が下の設定ファイルにあった)。
                 Row(title: "Database", bytes: storage.databaseBytes,
-                    help: "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log)."),
-                Row(title: "Settings and History", bytes: storage.preferencesBytes,
-                    help: "Settings, history, folder permissions, secret folders and the state of windows (the app’s preferences files)."),
+                    help: "Bookmarks, reading positions, page layouts, metadata, collection groups and collections, history, the books metadata is derived from, and where the books and folders that have saved data are (the SwiftData store and its write-ahead log)."),
+                Row(title: "Settings", bytes: storage.preferencesBytes,
+                    help: "Settings, folder permissions, secret folders and the state of windows (the app’s preferences files)."),
             ]
         case .temporary:
             var rows = [

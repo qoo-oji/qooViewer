@@ -278,18 +278,18 @@
         }
       }
     },
-    "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log)." : {
+    "Bookmarks, reading positions, page layouts, metadata, collection groups and collections, history, the books metadata is derived from, and where the books and folders that have saved data are (the SwiftData store and its write-ahead log)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bookmarks, reading positions, page layouts, metadata, collection groups and collections (the SwiftData store and its write-ahead log)."
+            "value" : "Bookmarks, reading positions, page layouts, metadata, collection groups and collections, history, the books metadata is derived from, and where the books and folders that have saved data are (the SwiftData store and its write-ahead log)."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ブックマーク・読書位置・ページのレイアウト・メタデータ・コレクショングループとコレクションです(SwiftData のストアと先行書き込みログ)。"
+            "value" : "ブックマーク・読書位置・ページのレイアウト・メタデータ・コレクショングループとコレクション・履歴・メタデータの対象の本の記録と、保存データのある本やフォルダの場所の記録です(SwiftData のストアと先行書き込みログ)。"
           }
         }
       }
@@ -905,22 +905,6 @@
         }
       }
     },
-    "Metadata book list" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Metadata book list"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "メタデータの対象の本の記録"
-          }
-        }
-      }
-    },
     "Metadata rules" : {
       "localizations" : {
         "en" : {
@@ -1418,34 +1402,18 @@
         }
       }
     },
-    "Settings and History" : {
+    "Settings, folder permissions, secret folders and the state of windows (the app’s preferences files)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Settings and History"
+            "value" : "Settings, folder permissions, secret folders and the state of windows (the app’s preferences files)."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定と履歴"
-          }
-        }
-      }
-    },
-    "Settings, history, folder permissions, secret folders and the state of windows (the app’s preferences files)." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Settings, history, folder permissions, secret folders and the state of windows (the app’s preferences files)."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "環境設定・履歴・フォルダのアクセス許可・シークレットフォルダ・ウインドウの状態です(アプリの設定ファイル)。"
+            "value" : "環境設定・フォルダのアクセス許可・シークレットフォルダ・ウインドウの状態です(アプリの設定ファイル)。"
           }
         }
       }
@@ -1718,22 +1686,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "このウインドウに表示している本です。"
-          }
-        }
-      }
-    },
-    "The books that collections and the smart library have seen, recorded so that metadata can be derived from their file names even while those features are turned off." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The books that collections and the smart library have seen, recorded so that metadata can be derived from their file names even while those features are turned off."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "コレクションとスマートライブラリが見た本の記録です。それらの機能をオフにしている間も、ファイル名からメタデータを推測できるようにしてあります。"
           }
         }
       }

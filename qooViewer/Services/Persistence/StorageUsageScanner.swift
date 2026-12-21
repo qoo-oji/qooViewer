@@ -86,15 +86,16 @@ nonisolated struct StorageUsage: Equatable, Sendable {
     // MARK: メタデータ
 
     /// qooMeta の規則(Application Support/qooMeta。MetadataRulesStore)。
+    /// メタデータの対象として機能が記録した本の一覧は、2026-12-16(DB 段 11)から DB の表(`CorpusBookRow`)にあり、下の DB に入る。
+    /// 以前の置き場(Application Support/MetadataCorpus)は移し替えの後に空のフォルダが残るだけなので、内訳に出さない(2026-12-21 の
+    /// リソースモニタの見直し ―― 出していた間は、常に 0 の行になっていた)。
     var metadataRulesBytes: Int?
-    /// メタデータの対象として機能が記録した本の一覧(Application Support/MetadataCorpus。MetadataCorpusStore)。
-    var metadataCorpusBytes: Int?
 
     // MARK: 保存データ
 
-    /// SwiftDataのストア(`default.store` + `-wal` + `-shm`)。
+    /// SwiftDataのストア(`default.store` + `-wal` + `-shm`)。2026-12-16(DB 段 11)から履歴・メタデータの対象の本も入る。
     var databaseBytes: Int?
-    /// UserDefaults(Library/Preferences。環境設定・履歴・フォルダの許可・ウインドウの状態など)。
+    /// UserDefaults(Library/Preferences。環境設定・フォルダの許可・シークレットフォルダ・ウインドウの状態など。履歴は段 11 から DB)。
     var preferencesBytes: Int?
 
     var scannedAt: Date
@@ -108,7 +109,7 @@ nonisolated struct StorageUsage: Equatable, Sendable {
     var namedBytes: Int {
         let parts: [Int?] = [
             thumbnailCacheBytes, pageListCacheBytes, collectionCoverBytes, collectionCoverSourceBytes, collectionTileBytes,
-            fileBrowserThumbnailCacheBytes, smartLibraryCatalogBytes, metadataRulesBytes, metadataCorpusBytes,
+            fileBrowserThumbnailCacheBytes, smartLibraryCatalogBytes, metadataRulesBytes,
             databaseBytes, preferencesBytes,
         ]
         return sessionTemporaryBytes + staleTemporaryBytes + parts.reduce(0) { $0 + ($1 ?? 0) }
@@ -149,7 +150,6 @@ nonisolated enum StorageUsageScanner {
         var fileBrowserThumbnailCacheDirectory: URL? = nil
         var smartLibraryCatalogDirectory: URL? = nil
         var metadataRulesDirectory: URL? = nil
-        var metadataCorpusDirectory: URL? = nil
         var preferencesDirectory: URL? = nil
         var databaseStoreURL: URL
     }
@@ -171,7 +171,6 @@ nonisolated enum StorageUsageScanner {
             fileBrowserThumbnailCacheDirectory: DocumentFolder.browserThumbnails?.url,
             smartLibraryCatalogDirectory: DocumentFolder.smartLibrary?.url,
             metadataRulesDirectory: DocumentFolder.metadataRules.url,
-            metadataCorpusDirectory: DocumentFolder.metadataCorpus?.url,
             preferencesDirectory: containerRoot.appendingPathComponent("Library/Preferences", isDirectory: true),
             databaseStoreURL: QooViewerApp.modelConfiguration.url
         )
@@ -210,7 +209,7 @@ nonisolated enum StorageUsageScanner {
         }
         enum Name: CaseIterable {
             case thumbnails, pageLists, covers, coverSources, tiles, fileBrowserThumbnails,
-                 smartLibrary, metadataRules, metadataCorpus, preferences
+                 smartLibrary, metadataRules, preferences
         }
         func directory(_ name: Name) -> URL? {
             switch name {
@@ -222,7 +221,6 @@ nonisolated enum StorageUsageScanner {
             case .fileBrowserThumbnails: locations.fileBrowserThumbnailCacheDirectory
             case .smartLibrary: locations.smartLibraryCatalogDirectory
             case .metadataRules: locations.metadataRulesDirectory
-            case .metadataCorpus: locations.metadataCorpusDirectory
             case .preferences: locations.preferencesDirectory
             }
         }
@@ -283,7 +281,6 @@ nonisolated enum StorageUsageScanner {
             fileBrowserThumbnailCacheBytes: bytes(.fileBrowserThumbnails),
             smartLibraryCatalogBytes: bytes(.smartLibrary),
             metadataRulesBytes: bytes(.metadataRules),
-            metadataCorpusBytes: bytes(.metadataCorpus),
             databaseBytes: databaseSize(storeURL: locations.databaseStoreURL, access),
             preferencesBytes: bytes(.preferences),
             scannedAt: Date()
