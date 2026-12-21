@@ -67,7 +67,7 @@ scheme's parallelization width) plus the launch and control-port smoke tests. `c
 checks**, 2026-12-17, user decision). **Run `scripts/ci/check-all.sh` before committing**; it is the same script CI runs. The CI signing is ad-hoc and for verification only —
 release zips are still built and signed locally. Details in `docs/02-project-and-build.md`.
 
-Dependencies are Swift Package Manager (resolved automatically by Xcode/xcodebuild): ZIPFoundation (0.9.20),
+Dependencies are Swift Package Manager (resolved automatically by Xcode/xcodebuild): ZIPFoundation (0.9.21),
 and two forks maintained by the app's author, each pinned by branch **and** revision in `Package.resolved`:
 `qoo-oji/SevenZip.swift` (`streaming-extract`) and `qoo-oji/Unrar.swift` (`memory-archive`). To move a fork
 forward, push the fork, hand-edit the `revision` in `Package.resolved`, then run
