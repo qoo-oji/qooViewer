@@ -887,7 +887,7 @@
 			repositoryURL = "https://github.com/weichsel/ZIPFoundation";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 0.9.20;
+				minimumVersion = 0.9.21;
 			};
 		};
 		0AD11FF13014A5C900C0C526 /* XCRemoteSwiftPackageReference "SevenZip" */ = {

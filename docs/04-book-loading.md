@@ -221,6 +221,9 @@ protocol ArchiveReading {
     2^63 以上を書いた書庫で `off_t(…)` / `Int64(…)` が trap した。答えは ZIPFoundation と一致させてあり(`NetworkVolumeReadingTests`)、
     違いは型コメントの 2 つ(途中のローカルヘッダーだけが壊れた書庫はページが増えて読めないページになる・末尾に 64KB を超える
     ゴミが付いた zip は開けない)。`ZipArchiveReader`(ZIPFoundation)は突き合わせの基準としてテストからだけ使う。
+  - ZIPFoundation 0.9.21(2026-12-21 に更新)に合わせて、ZIP64 の拡張欄の値は「32 ビットの欄が 0xFFFFFFFF のとき」使い、ZIP64 の終わりの
+    レコードは「展開に要る版」を見ずに読む(上流の #378)。0.9.20 までの「値が 0 でなければ使う」では、先頭のエントリ(位置 0)を ZIP64 の欄で
+    書いた書庫の一覧が止まっていた。それまで開けていた書庫の答えは変わらない(変わるのは 0xFFFFFFFF をそのまま使って読めなかった項目だけ)。
   - rar の取り出しはフォークの `extract(_:) -> Data` を使わない(申告の大きさで先に確保するので、大きさ「不明」の項目 ―― `rar a -si`
     ―― で落ちた)。`dataPrefix` も持つ(以前は全体読み)。申告が Int64 を超える項目は読まずに断る(フォークの `Progress` が trap する)。
 - `imageExtensions`(Info.plist と一致させる)、`archiveExtensions`、`isExcludedArchiveEntry`。

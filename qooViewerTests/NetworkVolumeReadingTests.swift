@@ -43,7 +43,7 @@ struct NetworkVolumeReadingTests {
         try expectSameAnswers(zipFoundationMade)
 
         // ZIP64 の欄(0xFFFFFFFF + 拡張欄)を持つ小さな書庫。ZIPFoundation は 4GB を超えないと ZIP64 で書かないので手で組む。
-        // 先頭のエントリだけは通常の欄にする(先頭の位置 0 は拡張欄では「無い」と読まれる ―― 次のケース)。
+        // 先頭のエントリだけは通常の欄にする(先頭の位置 0 を拡張欄で書いた形は次のケース)。
         var zip64 = RawZipWriter()
         zip64.add("000.jpg", Data(repeating: 7, count: 5))
         zip64.add("001.jpg", payload, zip64: true)
@@ -53,14 +53,25 @@ struct NetworkVolumeReadingTests {
         try expectSameAnswers(zip64URL)
         #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: zip64URL))).listFilePaths().sorted()
                 == ["000.jpg", "001.jpg", "002.jpg"])
-        // 先頭のエントリを ZIP64 の欄で書くと、拡張欄の位置 0 は使われず 0xFFFFFFFF を読みに行って一覧が止まる(ZIPFoundation)。
-        // こちらも読まずに同じところで止まる。
+        // 先頭のエントリを ZIP64 の欄で書いても、拡張欄の位置 0 を使って読める(ZIPFoundation 0.9.21 から。0.9.20 までは
+        // 0xFFFFFFFF を読みに行って一覧が止まり、こちらもそれに合わせていた)。
         var zip64First = RawZipWriter()
         zip64First.add("001.jpg", payload, zip64: true)
         zip64First.add("002.jpg", Data(repeating: 9, count: 10), zip64: true)
         let zip64FirstURL = folder.file("zip64-first.cbz")
         try zip64First.write(to: zip64FirstURL, zip64EndRecord: true)
         try expectSameAnswers(zip64FirstURL)
+        #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: zip64FirstURL))).listFilePaths().sorted()
+                == ["001.jpg", "002.jpg"])
+        // ZIP64 の終わりのレコードの「展開に要る版」が 4.5 未満でも ZIP64 として読む(ZIPFoundation 0.9.21 から)。
+        var lowVersionBytes = try Data(contentsOf: zip64FirstURL)
+        let record = try #require(lowVersionBytes.range(of: Data([0x50, 0x4B, 0x06, 0x06])))  // 中身にこの並びは無い
+        lowVersionBytes[record.lowerBound + 14] = 20
+        let lowVersionURL = folder.file("zip64-low-version.cbz")
+        try lowVersionBytes.write(to: lowVersionURL)
+        try expectSameAnswers(lowVersionURL)
+        #expect(try CentralDirectoryZipReader(file: ReadableFile(source: LocalFileSource(url: lowVersionURL))).listFilePaths().sorted()
+                == ["001.jpg", "002.jpg"])
 
         // 書庫のコメント付き、先頭にゴミ付き(自己展開形式の形。オフセットがずれるので両方とも読めない ―― それも一致)。
         var commented = RawZipWriter()

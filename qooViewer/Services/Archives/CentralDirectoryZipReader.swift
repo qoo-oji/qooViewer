@@ -23,7 +23,8 @@ import ZIPFoundation
 ///   Unicode Path 拡張欄を持つエントリはそちらを使う(下の「違い」の 3 つ目)
 /// - 種類の判定(`Entry.type` と同じ: 作成 OS が unix/osx なら外部属性の S_IFMT、msdos なら属性ビット、ほかは末尾の "/")
 /// - EOCD の探し方(末尾 22 バイト目から 1 バイトずつ前へ、最初に見つかった署名。範囲は下の「違い」の 2 つ目)
-/// - ZIP64 の拾い方(locator は EOCD の直前 20 バイト、record はさらにその直前 56 バイトと決め打ち。拡張欄の値は 0 でなければ使う)
+/// - ZIP64 の拾い方(locator は EOCD の直前 20 バイト、record はさらにその直前 56 バイトと決め打ち。拡張欄の値は 32 ビットの欄が
+///   0xFFFFFFFF のときに使う ―― ZIPFoundation 0.9.21 から。0.9.20 までの「0 でなければ使う」は位置 0・大きさ 0 を落とした)
 /// - 暗号化されたエントリで一覧が**止まる**こと(ZIPFoundation の Entry の init が nil を返し、反復が終わる)
 /// - 補正後に同じパスになるエントリは先のものを採ること
 /// - 格納は非圧縮サイズ、deflate は圧縮サイズぶん(どちらも中央ディレクトリの値)を読み、圧縮方式はローカルヘッダーのもの
@@ -162,7 +163,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         var cdOffset = UInt64(eocd.le32(16))
 
         // ZIP64: ZIPFoundation と同じく、locator は EOCD の直前 20 バイト、record はさらにその直前 56 バイトと決め打ちで読む
-        // (locator が指す位置は見ない)。record の「展開に要る版」が 4.5 未満なら ZIP64 として扱わない。
+        // (locator が指す位置は見ない)。record の「展開に要る版」は見ない(ZIPFoundation 0.9.21 から。4.5 未満で書く作り手がある)。
         if eocdOffset > 20 {
             let locatorOffset = eocdOffset - 20
             if locatorOffset > 56 {
@@ -170,7 +171,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
                 let locator = try bytes(locatorOffset, 20)
                 let record = try bytes(recordOffset, 56)
                 if locator.count == 20, locator.le32(0) == 0x0706_4b50,
-                   record.count == 56, record.le32(0) == 0x0606_4b50, record.le16(14) >= 45 {
+                   record.count == 56, record.le32(0) == 0x0606_4b50 {
                     totalEntries = record.le64(32)
                     cdSize = record.le64(40)
                     cdOffset = record.le64(48)
@@ -202,18 +203,22 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             var compressedSize = UInt64(cd.le32(cursor + 20))
             var uncompressedSize = UInt64(cd.le32(cursor + 24))
             var localOffset = UInt64(cd.le32(cursor + 42))
+            let uncompressedInZIP64 = uncompressedSize == 0xFFFF_FFFF, compressedInZIP64 = compressedSize == 0xFFFF_FFFF
+            let offsetInZIP64 = localOffset == 0xFFFF_FFFF
             if let zip64 = Self.zip64Values(
                 extra: extra,
-                uncompressed: uncompressedSize == 0xFFFF_FFFF, compressed: compressedSize == 0xFFFF_FFFF,
-                offset: localOffset == 0xFFFF_FFFF, disk: cd.le16(cursor + 34) == 0xFFFF
+                uncompressed: uncompressedInZIP64, compressed: compressedInZIP64,
+                offset: offsetInZIP64, disk: cd.le16(cursor + 34) == 0xFFFF
             ) {
-                if zip64.uncompressed > 0 { uncompressedSize = zip64.uncompressed }
-                if zip64.compressed > 0 { compressedSize = zip64.compressed }
-                if zip64.offset > 0 { localOffset = zip64.offset }
+                // 0xFFFFFFFF だった欄だけ拡張欄の値に替える(0 でも。ZIPFoundation 0.9.21、上流の #378)。
+                if uncompressedInZIP64 { uncompressedSize = zip64.uncompressed }
+                if compressedInZIP64 { compressedSize = zip64.compressed }
+                if offsetInZIP64 { localOffset = zip64.offset }
             }
             // ZIPFoundation はここでローカルヘッダーを読み、読めなければ一覧を打ち切る。こちらは読まないが、**読まなくても
             // 分かる失敗**(ファイルの終わりより後ろ)だけは同じく打ち切る。ZIP64 の拡張欄の位置が 0(=先頭のエントリ)だと
-            // ZIPFoundation は 32 ビットの 0xFFFFFFFF の方を使うので、小さな書庫ではここに当たる(テストで見つけた、2026-09-24)。
+            // ZIPFoundation 0.9.20 までは 32 ビットの 0xFFFFFFFF の方を使い、小さな書庫ではここに当たった(テストで見つけた、2026-09-24。
+            // 0.9.21 で直り、こちらも合わせた、2026-12-21)。
             // 位置は ZIP64 の拡張欄から任意の 64 ビット値で来うるので、`localOffset + 30` とは書かない(あふれて trap した。2026-09-27 の監査)。
             guard fileSize >= 30, localOffset <= fileSize - 30 else { break }
             let versionMadeBy = cd.le16(cursor + 4)

@@ -125,6 +125,7 @@ c:@CM@AppKit@@objc(cs)NSCursor(cm)resizeUpDownCursor	UI	draw	?|NSCursor|resizeUp
 s:So20NSDataReadingOptionsV12mappedIfSafeABvgZ	FS	read	?|NSDataReadingOptions|mappedIfSafe	なし
 s:So20NSDataWritingOptionsV6atomicABvgZ	FS	read	?|NSDataWritingOptions|atomic	なし
 s:So20NSDataWritingOptionsV18withoutOverwritingABvgZ	FS	read	?|NSDataWritingOptions|withoutOverwriting	なし
+s:So19NSDataSearchOptionsV9backwardsABvgZ	NONE	none	?|NSDataSearchOptions|backwards	なし
 s:So26NSDebugDescriptionErrorKeySSvg	NONE	none	?|NSDebugDescriptionErrorKey|NSDebugDescriptionErrorKey	なし
 s:So29NSDirectoryEnumerationOptionsV16skipsHiddenFilesABvgZ	FS	list	?|NSDirectoryEnumerationOptions|skipsHiddenFiles	なし
 s:So29NSDirectoryEnumerationOptionsV23skipsPackageDescendantsABvgZ	FS	list	?|NSDirectoryEnumerationOptions|skipsPackageDescendants	なし
