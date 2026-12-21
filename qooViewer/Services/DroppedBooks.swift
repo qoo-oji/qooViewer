@@ -60,8 +60,8 @@ nonisolated enum DroppedBooks {
         guard let kind else { return [] }
         guard kind == .folder else {
             let name = url.lastPathComponent
-            // StackNest の本の参照ファイルも本として開く(書庫の拡張子の一覧には入れていない。isStackNestReferenceFile)。
-            return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isStackNestReferenceFile(name) ? [url] : []
+            // StackNest の本の参照ファイルも本として開く(書庫の拡張子の一覧には入れていない。isHandoffFile)。
+            return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isHandoffFile(name) ? [url] : []
         }
         // 画像が直下にあれば(開くフォルダの本はほとんどこれ)、名前だけの列挙で最初の画像を見つけた時点で答える。以前はどの
         // フォルダも、属性付きの一覧を「読めるか」「立ち位置」「奥の本」のために 2〜3 回作っていて、棚を落とすと何も出ないまま

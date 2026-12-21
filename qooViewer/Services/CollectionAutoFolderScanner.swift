@@ -238,7 +238,9 @@ final class CollectionAutoFolderScanner: ObservableObject {
 
     /// 走っている走査と、見送ったファイルの見直し(recheckDelay後の再走査)がすべて終わるまで
     /// 待つ(**テストのための口**。時間ではなく仕事の終わりで待つ。ViewerViewModel.settleと
-    /// 同じ考え方)。見直しが次の走査を予約するので、両方が空になるまで繰り返す。
+    /// 同じ考え方)。見直しが次の走査を予約するので、両方が空になるまで繰り返す。期限(folderScanLimit)を過ぎて走り続けている
+    /// フォルダの列挙も待ち、その結果を走査し直して拾う(アプリでは次の契機の走査が拾う。2026-12-21: 並行の全体テストで列挙が
+    /// 30 秒を越え、拾われないまま返っていた)。
     func settle() async {
         while true {
             if let task = scanTask {
@@ -249,6 +251,12 @@ final class CollectionAutoFolderScanner: ObservableObject {
             if let task = recheckTask {
                 await task.value
                 continue
+            }
+            if !runningFolderScans.isEmpty {
+                for task in Array(runningFolderScans.values) { _ = await task.value }
+                scheduleScan()
+                // 走査を始めなかった(機能が OFF・解放した後)なら、拾う走査は無い。
+                if scanTask != nil { continue }
             }
             return
         }

@@ -66,8 +66,9 @@ final class AppState: ObservableObject {
     /// (ContentView.showsAsPrivate)。
     ///
     /// ■ StackNest の本も同じ扱いになる(2026-10-18、利用者の決定「シークレットフォルダの本と同じ扱い」)
-    /// StackNest の参照ファイルの本(MangaBook.isStackNestReference)も`leavesNoRecord`に入る。参照ファイルは開くたびに同じパスへ
-    /// 書き直され、前回と同じ本かを qooViewer から確かめられないので、上のどれも残さない。シークレットフォルダの本と違うのは:
+    /// 記録の鍵を持たない StackNest の本(同一性の付かない古い StackNest。MangaBook.hasRecordKey)も`leavesNoRecord`に入る。参照ファイルは
+    /// 開くたびに同じパスへ書き直され、前回と同じ本かを qooViewer から確かめられないので、上のどれも残さない。同一性の付く本は
+    /// 2026-12-21 から記録を残し、この見た目にならない。シークレットフォルダの本と違うのは:
     /// - タイトルは「(StackNest) 題名」(シークレットウインドウでは「(シークレット) (StackNest) 題名」)。外観はシークレットの揃い
     /// - 読書位置を StackNest へ返すのは続ける(保存データではない。シークレットウインドウでは返さない ――
     ///   ViewerViewModel.init(writesBackToStackNest:))
@@ -199,10 +200,13 @@ final class AppState: ObservableObject {
         let sourceURL: URL
         /// 表示していた題名(ボタンのツールチップ用)。
         let title: String
-        /// StackNest から受け取った本か(2026-10-18、利用者の決定「案 2」: 「直前の本へ戻る」は淡色)。参照ファイルは StackNest が
-        /// 渡すときにしか書き直されず、qooViewer から開き直すと古い開始ページ・期限切れの鍵で開くことになる。開き直すのは
-        /// StackNest から。ファイルブラウザに選ばせもしない(参照ファイルは本の置き場所ではない。MangaBook.hasBrowsableLocation)。
-        var comesFromStackNest = false
+        /// qooViewer から開き直せる本か(`MangaBook.canBeReopened`。2026-10-18、利用者の決定「案 2」: StackNest から受け取った本への
+        /// 「直前の本へ戻る」は淡色)。参照ファイルは StackNest が渡すときにしか書き直されず、qooViewer から開き直すと古い開始ページ・
+        /// 期限切れの鍵で開くことになる。開き直すのは渡したアプリから。ファイルブラウザに選ばせもしない(参照ファイルは本の置き場所では
+        /// ない。MangaBook.hasBrowsableLocation)。
+        var canBeReopened = true
+        /// 本を渡したアプリの名前(`MangaBook.handedOverBy`。押せない理由の文)。
+        var handedOverBy: String?
     }
 
     /// 直前の本(`lastOpenedBook`)へ**いま戻れるか**(2026-09-29、利用者の指摘「戻る先の本が移動したり削除されたりして
@@ -227,9 +231,9 @@ final class AppState: ObservableObject {
 
     /// 「直前の本へ戻る」を押せるか。ボタンの淡色と `reopenLastBook` が同じものを見る(押せる見た目なのに何も起きない、
     /// を作らない)。
-    /// StackNest から受け取った本へは戻らない(`LastOpenedBook.comesFromStackNest`)。
+    /// 開き直せない本(渡された本)へは戻らない(`LastOpenedBook.canBeReopened`)。
     var canReopenLastBook: Bool {
-        guard let lastOpenedBook, !lastOpenedBook.comesFromStackNest else { return false }
+        guard let lastOpenedBook, lastOpenedBook.canBeReopened else { return false }
         return lastBookAvailability == .available
     }
 
@@ -259,8 +263,8 @@ final class AppState: ObservableObject {
     /// 確かめは `FileSystem` の上で、期限つき(応答しないボリュームでメインもプールも止めない)。確かめるのは**ボタンが開く
     /// もの**(`request.urls`。棚ならフォルダ、画像をまとめた 1 冊ならその画像)で、実際に開いた本(`sourceURL`)ではない。
     func refreshLastBookAvailability() {
-        // StackNest から受け取った本は、在っても戻らないので確かめない(`LastOpenedBook.comesFromStackNest`)。
-        guard let last = lastOpenedBook, !last.comesFromStackNest else { return }
+        // 開き直せない本(渡された本)は、在っても戻らないので確かめない(`LastOpenedBook.canBeReopened`)。
+        guard let last = lastOpenedBook, last.canBeReopened else { return }
         guard lastBookProbeTask == nil else {
             lastBookProbeIsStale = true
             return
@@ -866,7 +870,7 @@ final class AppState: ObservableObject {
         guard let currentURL = currentBook?.sourceURL else { return }
         // StackNest の参照ファイルの本の親フォルダは StackNest の Application Support の中(本の部屋)。許可を求めない
         // (2026-10-18 のレビュー: 許可すると、その中の参照ファイルをファイルブラウザから改名・ゴミ箱へ移せるようになった)。
-        // メニューは同じ条件で淡色(MenuCheckmarkState.shownBook.isStackNestReference。MangaBook.hasBrowsableLocation)。
+        // メニューは同じ条件で淡色(MenuCheckmarkState.shownBook.hasBrowsableLocation。MangaBook.hasBrowsableLocation)。
         guard !lacksBrowsableLocation() else { return noteNoBrowsableLocation() }
         let parent = currentURL.deletingLastPathComponent()
 
@@ -904,25 +908,29 @@ final class AppState: ObservableObject {
     /// 決める。
     func lacksBrowsableLocation(_ url: URL? = nil) -> Bool {
         if let book = currentBook, url == nil || book.sourceURL == url, !book.hasBrowsableLocation { return true }
-        return menu.shownBook.isStackNestReference && (url == nil || menu.shownBook.sourceURL == url)
+        return !menu.shownBook.hasBrowsableLocation && (url == nil || menu.shownBook.sourceURL == url)
     }
 
     /// 置き場所の無い本なので断ったことを知らせる(キー・境界の動作・開いたままの古いメニューのように、淡色を通らずに届いた入口)。
+    /// 文の名前は断った本を渡したアプリ(`lacksBrowsableLocation` と同じく `currentBook` か画面の本。置き場所を持たないのは渡された
+    /// 本だけなので、名前を持つ方が断った本)。
     func noteNoBrowsableLocation() {
-        postViewerNotice(Self.noBrowsableLocationNotice(locale: preferences?.effectiveLocale ?? AppLanguage.currentLocale))
+        let app = currentBook?.handedOverBy ?? menu.shownBook.handedOverBy ?? ""
+        postViewerNotice(Self.noBrowsableLocationNotice(from: app, locale: preferences?.effectiveLocale ?? AppLanguage.currentLocale))
     }
 
-    /// その文。サイドパネルのフォルダブラウザが一覧の代わりに出す文と同じ(SidePanelView.folderSection)。
-    nonisolated static func noBrowsableLocationNotice(locale: Locale) -> String {
-        locale.text("A book from StackNest has no folder that qooViewer can open.")
+    /// その文(`app` は本を渡したアプリの名前 ―― `MangaBook.handedOverBy`)。サイドパネルのフォルダブラウザが一覧の代わりに出す文と
+    /// 同じ(SidePanelView.folderSection)。
+    nonisolated static func noBrowsableLocationNotice(from app: String, locale: Locale) -> String {
+        locale.text("A book from %@ has no folder that qooViewer can open.", app)
     }
 
     /// 開いている本を「コレクションに登録」できるか(メニューバー・ビューアの右クリック)。ライブラリ機能が ON で、記録を残す
     /// ウインドウで、その場限りの本(画像を直接開いた本)でないとき。
     var canAddCurrentBookToCollection: Bool {
         guard let book = currentBook else { return false }
-        // StackNest の参照ファイルの本も記録を残さない本なので登録しない(leavesNoRecord)。
-        return (preferences?.libraryFeatureEnabled ?? false) && recording(forBookID: book.id) == .kept
+        // 開き直せない本(渡された本 ―― コレクションから開けない。MangaBook.canBeReopened)は登録しない。
+        return (preferences?.libraryFeatureEnabled ?? false) && book.canBeReopened && recording(forBookID: book.id) == .kept
     }
 
     /// 開いている本をコレクションへ登録し、結果をビューアのトーストに出す(2026-09-23、利用者の指示)。
@@ -1085,9 +1093,12 @@ struct MenuShownBook: Equatable {
     /// 本の場所。メニューバーの「Finder で表示」「ファイルブラウザで表示」の相手(2026-10-04 のレビュー R5-3 ―― 淡色をこの写しで
     /// 決めるのに、押したときは `currentBook` を見ていたので、受け渡しの間は画面に出ていない新しい本を示した)。
     var sourceURL: URL?
-    /// StackNest の参照ファイルの本か。置き場所の無い本として前の本・次の本・同じフォルダのファイルを開く・Finder / ファイルブラウザで表示・
-    /// フォルダへのアクセスの許可を淡色にする(MangaBook.hasBrowsableLocation)。
-    var isStackNestReference = false
+    /// 置き場所(親フォルダ)を持つ本か(MangaBook.hasBrowsableLocation)。持たない本(StackNest から渡された本)では前の本・次の本・
+    /// 同じフォルダのファイルを開く・Finder / ファイルブラウザで表示・フォルダへのアクセスの許可を淡色にする。本が無ければ true(淡色は
+    /// `hasBook` が決める)。
+    var hasBrowsableLocation = true
+    /// 本を渡したアプリの名前(`MangaBook.handedOverBy`。置き場所の無い本を断る知らせの文 ―― `AppState.noteNoBrowsableLocation`)。
+    var handedOverBy: String?
 
     init() {}
 
@@ -1098,7 +1109,8 @@ struct MenuShownBook: Equatable {
         // フォルダの一覧を購読しているので、一覧が変わると作り直される)。
         leavesNoRecord = book.map { Recording.of(bookID: $0.id, leavesNoRecord: $0.leavesNoRecord) == .discarded } ?? false
         sourceURL = book?.sourceURL
-        isStackNestReference = book?.isStackNestReference ?? false
+        hasBrowsableLocation = book?.hasBrowsableLocation ?? true
+        handedOverBy = book?.handedOverBy
     }
 }
 

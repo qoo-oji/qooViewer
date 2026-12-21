@@ -128,10 +128,10 @@ struct StackNestOpeningTests {
         let fixture = try StackNestTestBook(pageCount: 6, startPage: 9)
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
-        #expect(ViewerViewModel.stackNestStartPageID(for: book) == "\(fixture.referenceURL.path)#000005.jpg")
+        #expect(book.startPageID == "\(fixture.referenceURL.path)#000005.jpg")
         var plain = book
         plain.stackNestReference = nil
-        #expect(ViewerViewModel.stackNestStartPageID(for: plain) == nil)
+        #expect(plain.startPageID == nil)
     }
 
     @Test("StackNest の本は、いつも StackNest が渡したページ(startPage)から開き、再開の確認は出さない(qooViewer に読書位置を残さない)")
@@ -265,12 +265,16 @@ struct StackNestOpeningTests {
         #expect(BookLoader.layoutHint(forStackNestDirection: nil) == nil)
     }
 
-    @Test("参照ファイルの本では「コレクションに登録」「本の書き出し」を出さず、メタデータにも登録しない")
+    @Test("渡された本では、記録を残す本(同一性の付く本)でも「コレクションに登録」「本の書き出し」を出さず、メタデータにも登録しない")
     func libraryActionsAreDisabled() async throws {
         let fixture = try StackNestTestBook()
         defer { fixture.close() }
+        // 対照に使う、同一性の付かない本(ID が参照ファイルのパス)。
+        let unidentified = try await FixtureBook.load(fixture.referenceURL)
+        fixture.server.setBookIdentity("identity-actions")
         let book = try await FixtureBook.load(fixture.referenceURL)
-        #expect(book.isStackNestReference)
+        #expect(book.fetchesPagesOnDemand)
+        #expect(!book.leavesNoRecord)
         #expect(!book.canBeExported)
         #expect(!ViewerViewModel.registersMetadata(for: book, skipsPersistence: false))
         let suite = PreferencesSuite(label: "stacknest-actions")
@@ -283,8 +287,8 @@ struct StackNestOpeningTests {
         withExtendedLifetime(preferences) {
             state.currentBook = book
             #expect(!state.canAddCurrentBookToCollection)
-            // 対照: 参照ファイルでない同じ本は、登録できる・書き出せる・メタデータに登録する。
-            var plain = book
+            // 対照: 参照ファイルでない同じ本(ファイルを指す ID)は、登録できる・書き出せる・メタデータに登録する。
+            var plain = unidentified
             plain.stackNestReference = nil
             state.currentBook = plain
             #expect(state.canAddCurrentBookToCollection)
@@ -309,40 +313,6 @@ struct StackNestOpeningTests {
         #expect(!requested.isEmpty)
         // 表示したページの近傍(先読み 2 枚・横長の判定の半径 2)だけ。
         #expect(requested.allSatisfy { $0 < 10 }, "\(requested.sorted())")
-    }
-
-    @Test("メタデータ生成の母体に、参照ファイルの本は入らない(知っている本・開いた本・既存の行のどこから来ても)")
-    func metadataGeneratorSkipsReferenceBooks() async throws {
-        let library = try InMemoryLibrary(label: "stacknest-metadata")
-        defer { library.close() }
-        let reference = "/架空の置き場/Sample Book.stacknestbook"
-        let plain = "/架空の書庫/[架空工房] 月の庭 1.zip"
-        let generator = library.makeMetadataGenerator(books: [reference, plain], knownBooks: [reference, plain])
-        await generator.update()
-        #expect(library.metadata.registeredBookIDs == [plain])
-        #expect(generator.listedBookIDs == [plain])
-    }
-
-    @Test("書き出しウインドウの一覧に参照ファイルの本は載らず、書き出しも失敗にする")
-    func exportExcludesReferenceBooks() async throws {
-        let fixture = try StackNestTestBook(pageCount: 3)
-        defer { fixture.close() }
-        let harness = try ViewerHarness()
-        defer { harness.close() }
-        let viewModel = ExportListViewModel(
-            format: .cbz, bookmarkStore: harness.library.bookmarks, layoutStore: harness.library.layouts,
-            metadataStore: harness.library.metadata, preferences: harness.preferences, loadsEligibleRows: false
-        )
-        let plain = harness.temporary.file("plain.cbz").path
-        viewModel.applyEligibleBookIDs(
-            [fixture.referenceURL.path, plain], generation: viewModel.reloadGeneration
-        )
-        #expect(viewModel.rows.map(\.bookID) == [plain])
-        let book = try await FixtureBook.load(fixture.referenceURL)
-        let message = await viewModel.exportOpenBook(book, displayState: nil, to: harness.temporary.url)
-        #expect(message != nil)
-        #expect(viewModel.writtenCount == 0)
-        #expect(fixture.pageRequestIndices.isEmpty)
     }
 
     @Test("参照ファイルの本の振り分け(実ファイルかの確認)は、メインアクターの上で行わない")
@@ -439,10 +409,11 @@ struct StackNestOpeningTests {
         #expect(opened.stackNestReference?.token == StackNestTestBook.token)
         // 「直前の本へ戻る」は淡色(開き直すのは StackNest から)。置き場所の無い本なので、前後の本へは進まず理由を知らせ、
         // 同じフォルダの本も探さない。
-        #expect(state.lastOpenedBook?.comesFromStackNest == true)
+        #expect(state.lastOpenedBook?.canBeReopened == false)
+        #expect(state.lastOpenedBook?.handedOverBy == "StackNest")
         #expect(!state.canReopenLastBook)
         // 前へ・次へのどちらも、それぞれ理由を知らせる(片方が黙って何もしない形を見逃さないよう、1 回ずつ確かめる)。
-        let expectedNotice = AppState.noBrowsableLocationNotice(locale: preferences.effectiveLocale)
+        let expectedNotice = AppState.noBrowsableLocationNotice(from: "StackNest", locale: preferences.effectiveLocale)
         state.opening.openSibling(of: fixture.referenceURL, forward: true)
         let afterNotice = try #require(state.viewerNotice)
         #expect(afterNotice.message == expectedNotice)
@@ -585,37 +556,6 @@ struct StackNestOpeningTests {
         withExtendedLifetime((preferences, recentFiles)) {}
     }
 
-    @Test("保存データの取り込みは、参照ファイルの本の行を作らず、StackNest にも問い合わせない(記録を残さない本)")
-    func importSkipsReferenceBooks() async throws {
-        let fixture = try StackNestTestBook(pageCount: 5)
-        defer { fixture.close() }
-        let library = try InMemoryLibrary(label: "stacknest-import")
-        defer { library.close() }
-        let path = fixture.referenceURL.path
-        var file = QooLibraryExportFile(
-            bookmarks: [ExportedBookmarkEntry(bookID: path, bookmarks: [ExportedBookmark(page: "000001.jpg", name: "x")])]
-        )
-        // 読書位置とメタデータも(本を読み込まずに行を書くカテゴリ)。
-        file.readingStates = [ExportedBookReadingState(
-            bookID: path, inodeNumber: nil, volumeDeviceNumber: nil, volumeUUID: nil, lastPageIndex: 2, lastPageKey: "000002.jpg",
-            displayMode: DisplayMode.spread.rawValue, readingDirection: ReadingDirection.rightToLeft.rawValue,
-            scalingMode: ScalingMode.fitWidth.rawValue, updatedAt: Date(), recordedPageCount: 5,
-            recordedSourceModificationDate: nil, recordedSourceFileSize: nil, isAtLastPage: false
-        )]
-        file.metadata = [ExportedBookMetadataEntry(
-            bookID: path, author: "著者", title: "題名", series: "シリーズ", seriesIndex: "1"
-        )]
-        let summary = await library.apply(file, policies: .all(.merge))
-        // 見つからなかった本としては数えず、StackNest の本として 1 冊数える。
-        #expect(summary.bookmarksSkippedBookIDs.isEmpty)
-        #expect(summary.stackNestSkippedBooks == 1)
-        #expect(library.bookmarkRows(forBookID: path).isEmpty)
-        let states = library.records.all(ReadingStateRow.self).map(\.row)
-        #expect(!states.contains { $0.bookID == path })
-        #expect(library.metadata.metadata(forBookID: path) == nil)
-        #expect(fixture.requests.isEmpty)
-    }
-
     @Test("サイドパネルの本の中身ブラウザは、StackNest の本のページを平坦な 1 階層で並べ、押すとそのページへ(StackNest へは問い合わせない)")
     func bookContentsListsThePages() async throws {
         let fixture = try StackNestTestBook(pageCount: 4, startPage: 0)
@@ -645,19 +585,6 @@ struct StackNestOpeningTests {
         try FixtureFolder.make(at: folder, pages: [.init("001.png", number: 1)])
         #expect(CollectionStore.makePendingItem(for: folder) != nil)
     }
-
-    @Test("起動時の掃除は参照ファイルの本を見ない(フォルダでありうる本の候補に入れない)")
-    func sweepersSkipReferenceBooks() {
-        let reference = "/架空の置き場/Sample Book.stacknestbook"
-        let folder = "/架空の棚/月の庭"
-        #expect(NonBookFolderSweeper.candidates(in: [reference, folder]) == [folder])
-    }
-}
-
-/// 書き出しの 1 冊が実際に書かれたかを数える(書き込みは差し替え)。
-private final class ExportListViewModel: BookExportViewModel {
-    private(set) var writtenCount = 0
-    override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws { writtenCount += 1 }
 }
 
 /// 覗き窓が呼ばれたスレッドの記録。

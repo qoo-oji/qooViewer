@@ -41,7 +41,7 @@ nonisolated enum AutoRenameTargetProbe {
         case .present: break
         case .absent: return .missing
         case .volumeNotConnected: return .volumeNotConnected
-        case .inTrash, .notResponding, .noPermission, .undetermined: return .noAccess
+        case .inTrash, .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .noAccess
         }
         // 読めて書けて入れるか(以前の access(2) の R_OK | W_OK | X_OK。窓口の info の accessibility も access(2)、リンクを辿る)。
         guard let info = try? access.info(URL(filePath: input.path, directoryHint: .isDirectory), followingLinks: true, [.accessibility]).get(),

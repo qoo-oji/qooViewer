@@ -34,7 +34,9 @@ enum KnownBooks {
         // (BookReadingStateはReadingStates.pruneによって上限件数まで自動的に間引かれる。
         // 環境設定「一般」の「データを保持する本の数」参照)。
         bookIDs.formUnion(sources.records.all(ReadingStateRow.self).map(\.row.bookID))
-        return bookIDs
+        // ファイルの本だけ(鍵がファイルを指さない本 ―― StackNest から渡された本 ―― は、掃除・移動の追従・表紙の照合・書き出しの
+        // 相手にならない。行を消すのはブックマーク・レイアウトの編集ウインドウから。2026-12-21)。
+        return bookIDs.filter(PlaceKey.pointsToFile)
     }
 
     /// 機能に属さない保存データを持つ本(レイアウト・カバーの指定・ブックマーク・読書位置)。メタデータの行と
@@ -47,7 +49,7 @@ enum KnownBooks {
         bookIDs.formUnion(layoutStore.shelfCoverBookIDs())
         bookIDs.formUnion(bookmarkStore.groups.map(\.bookID))
         bookIDs.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
-        return bookIDs
+        return bookIDs.filter(PlaceKey.pointsToFile)  // ファイルの本だけ(`collect` と同じ)
     }
 
     /// 照合用の鍵 → その名前を持つ本(複数ありうる)。

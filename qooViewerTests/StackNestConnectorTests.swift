@@ -29,6 +29,9 @@ struct StackNestConnectorPolicyTests {
             "http://127.0.0.1:51234/api/v1/libraries/lib-1/books/12/cover?maxw=300",
             "http://[::1]:51234/api/v1/relay/Abc_-123.x~/manifest",
             "http://127.0.0.1/api/v1/relay/R1/pages/3",
+            // ページの名前を頼む manifest(部品の requestsPageNames。2026-12-21)。
+            "http://127.0.0.1:51234/api/v1/libraries/lib-1/books/12/manifest?pageNames=1",
+            "http://[::1]:51234/api/v1/relay/R1/manifest?pageNames=1",
         ]
     )
     func acceptsBookEndpoints(url: String) {
@@ -71,6 +74,10 @@ struct StackNestConnectorPolicyTests {
             ("http://127.0.0.1:51234/api/v1/libraries/lib/books/1/pages/-1", .path),
             ("http://127.0.0.1:51234/api/v1/libraries/lib/books/1/pages/1?maxw=1&x=2", .query),
             ("http://127.0.0.1:51234/api/v1/libraries/lib/books/1/manifest?maxw=10", .query),
+            ("http://127.0.0.1:51234/api/v1/libraries/lib/books/1/manifest?pageNames=0", .query),
+            ("http://127.0.0.1:51234/api/v1/libraries/lib/books/1/manifest?pageNames=1&x=2", .query),
+            ("http://127.0.0.1:51234/api/v1/libraries/lib/books/1/pages/1?pageNames=1", .query),
+            ("http://127.0.0.1:51234/api/v1/libraries/lib/books/1/cover?pageNames=1", .query),
         ]
     )
     func refusesOtherTargets(url: String, expected: StackNestConnectorPolicy.Refusal) {

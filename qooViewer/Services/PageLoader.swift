@@ -130,7 +130,7 @@ actor PageLoader {
     /// SevenZipArchiveReaderの型コメント参照)。ヘッダーの解析は一瞬なので、バイト列が手元に
     /// あるうちに取っておく。
     private var headerInfoCache: [String: (header: ImageDecoder.HeaderInfo, byteCount: Int)] = [:]
-    /// StackNest の参照ファイルの本の reader(`stackNestReader(for:at:)`)。
+    /// StackNest の参照ファイルの本の reader(`stackNestReader(for:)`)。
     private var cachedStackNestReader: StackNestReferenceReader?
 
     /// 本全体の下調べ(scanPage)が進行中か。beginWholeBookScan/endWholeBookScanで切り替える。
@@ -277,7 +277,7 @@ actor PageLoader {
         // StackNest の参照ファイルの本はサムネイルをディスクに残さない(2026-10-18 のレビュー): 鍵を掛けられる StackNest の
         // ライブラリや中継したリモートの本のページの縮小画像が、StackNest の施錠や鍵の期限と関係なく qooViewer の Caches に
         // 残り続ける。中身の目印(更新日時・大きさ)も無く、同じパスに別の本が来ると前の本の絵が出うる。メモリの上のキャッシュは使う。
-        self.usesThumbnailDiskCache = usesThumbnailDiskCache && book.stackNestReference == nil
+        self.usesThumbnailDiskCache = usesThumbnailDiskCache && !book.leavesPageImagesOffDisk
         self.diskCaches = diskCaches
         self.stagesWholeFile = stagesWholeFile
         // ネットワークボリューム上の本を、開いたら残りを裏で手元へ取り寄せるか(読み進めるうちにいずれ全部要る。
@@ -1352,9 +1352,9 @@ actor PageLoader {
             if isRemote, let sniffed = header.sniffedFileExtension {
                 fileName = ((fileName as NSString).deletingPathExtension as NSString).appendingPathExtension(sniffed) ?? fileName
             }
-            // 場所は「StackNest」(2026-10-18、利用者の決定)。参照ファイルのパスは StackNest の受け渡し用のファイルで、本の置き場所では
-            // ない(MangaBook.hasBrowsableLocation)。製品名なので訳さない。
-            if isRemote { location = "StackNest" }
+            // 場所は本を渡したアプリの名前(「StackNest」。2026-10-18、利用者の決定)。参照ファイルのパスは受け渡し用のファイルで、
+            // 本の置き場所ではない(MangaBook.hasBrowsableLocation)。製品名なので訳さない。
+            if let app = book.handedOverBy { location = app }
             return PageImageInfo(
                 fileName: fileName, header: header, fileSizeBytes: Int64(byteCount),
                 location: location, createdDate: dates.created, modifiedDate: dates.modified
@@ -1974,7 +1974,7 @@ actor PageLoader {
     /// 引き、LRU から追い出された入れ子の書庫をここで展開し直しえた)。
     /// 網越しのページか(`remoteReader(for:)` と同じ判定。reader は作らない)。
     private func isRemoteSource(_ source: PageSource) -> Bool {
-        guard book.stackNestReference != nil, case .archive(let locator, _) = source else { return false }
+        guard book.fetchesPagesOnDemand, case .archive(let locator, _) = source else { return false }
         return locator.nestedPath.isEmpty
     }
 
@@ -2004,7 +2004,7 @@ actor PageLoader {
     private func remoteReader(for source: PageSource) -> (any RemoteArchiveReading)? {
         guard let reference = book.stackNestReference, case .archive(let locator, _) = source, locator.nestedPath.isEmpty
         else { return nil }
-        return stackNestReader(for: reference, at: locator.rootURL)
+        return stackNestReader(for: reference)
     }
 
     /// 1 ページぶんの元のバイト列。
@@ -2137,7 +2137,7 @@ actor PageLoader {
     /// 従来どおり「そのページは読めなかった」として扱えばよい。
     private func reader(for locator: ArchiveLocator) -> ArchiveReading? {
         if let reference = book.stackNestReference, locator.nestedPath.isEmpty {
-            return stackNestReader(for: reference, at: locator.rootURL)
+            return stackNestReader(for: reference)
         }
         return try? resolver.reader(for: locator)
     }
@@ -2146,12 +2146,12 @@ actor PageLoader {
     /// 通すと `makeArchiveReader(for:)` が参照ファイルをこの actor の上で読み直す(応答しないボリュームの上では協調スレッドを
     /// 塞ぐ。FileSystem の型コメント)。開いた後で StackNest が書き直したファイルを読むと、ビューア(ViewerViewModel.stackNestBook)と
     /// 別のセッションになり、ページの読み出しで記録した恒久的な失敗がビューアに見えなかった。
-    private func stackNestReader(for reference: StackNestBookReference, at url: URL) -> StackNestReferenceReader? {
+    private func stackNestReader(for reference: StackNestBookReference) -> StackNestReferenceReader? {
         if let cachedStackNestReader { return cachedStackNestReader }
         // 手放した後は作り直さない(2026-10-18 のレビュー: 手放した後に届いた寸法・情報・書き出しの要求が reader を作り直し、
         // 手放したはずのセッションを PageLoader がまた握っていた)。
         guard !isReleased else { return nil }
-        let reader = try? StackNestReferenceReader(reference: reference, at: url)
+        let reader = try? StackNestReferenceReader(opening: book, reference: reference)
         cachedStackNestReader = reader
         return reader
     }

@@ -131,9 +131,47 @@ struct MangaBook: Identifiable, Hashable {
     /// **鍵を含むのでメモリの中だけに置く** ―― MangaBook は保存されない(DB・ページ一覧のキャッシュ・保存データの書き出しは
     /// この値を読まない)。並びを組み直す所(ViewerViewModel.prepareBook)は必ず引き継ぐこと。
     var stackNestReference: StackNestBookReference? = nil
+    /// StackNest が返したページの名前(StackNest の番号順。名前を返さない本は nil で、ページは番号の名前)。名前から番号を引く表の元
+    /// (`StackNestSessions.book(opening:reference:)`)。セッションは参照ファイルごとに弱く共有され、開くときに manifest を読んだ
+    /// セッションはビューア・編集ウインドウが作る前に手放されうるので、名前は本が運ぶ(2026-12-21。セッションだけに覚えさせて
+    /// いた版では、ビューアのページの取り寄せ・書き戻しが番号を引けなかった)。並びを組み直す所(prepareBook)は必ず引き継ぐ。
+    var stackNestPageNames: [String]? = nil
 
-    /// StackNest の参照ファイルの本か。
-    var isStackNestReference: Bool { stackNestReference != nil }
+    // ■ 渡された本の性質(2026-12-21)。機能は StackNest を名指しせず、分岐の元の理由ごとの性質を見る(要求 Q46)。性質は理由ごとに
+    // 分け、まとめない(将来どれか 1 つの理由だけが変わったときに食い違わないように ―― 開き直しを頼めるようになったら `canBeReopened`
+    // だけが変わる。要求 Q47)。今はどれも StackNest から渡された本(`stackNestReference`)かで決まる。
+
+    /// 記録の鍵を持つか(保存データを残せるか)。ファイルの本は鍵がパス。渡された本は、渡したアプリが本の同一性を付けたときだけ
+    /// 鍵(`stacknest:<同一性>`)を持つ(BookLoader。同一性の付かない古い StackNest の本は持たない)。
+    var hasRecordKey: Bool { stackNestReference == nil || !PlaceKey.pointsToFile(id) }
+
+    /// qooViewer から開き直せるか(履歴・前回の本・直前の本・コレクション)。渡された本は渡すたびに参照ファイルが作り直され鍵が
+    /// 切れるので、書いても開き直しに役立たない(AppState の LastOpenedBook のコメント)。
+    var canBeReopened: Bool { stackNestReference == nil }
+
+    /// ページを 1 枚ずつ通信で取り寄せるか(下調べ・先読み・通過コマ・本の中身ブラウザ・失敗したページの要求を、1 ページごとの往復に
+    /// 合わせる ―― ViewerViewModel・BookContentsBrowserState のコメント)。
+    nonisolated var fetchesPagesOnDemand: Bool { stackNestReference != nil }
+
+    /// ページの絵をディスク(サムネイルのキャッシュ)に残さないか。渡したアプリのライブラリは施錠でき、施錠した本の絵を qooViewer の
+    /// キャッシュに残さない(PageLoader の init のコメント)。
+    nonisolated var leavesPageImagesOffDisk: Bool { stackNestReference != nil }
+
+    /// ページの名前(拡張子)が画像の形式を表すか(ページ画像の書き出し ―― ViewerExport)。渡された本のページの名前は番号の仮の名前か、
+    /// 渡したアプリが返した本の中の名前で、返ってくるバイト列が元のファイルのままかは確かめていないので、形式は中身から決める。
+    var pageNamesShowFormat: Bool { stackNestReference == nil }
+
+    /// 本を渡したアプリの名前(タイトルの印・知らせの文・「情報を見る」の場所)。ファイルの本は nil。
+    nonisolated var handedOverBy: String? { stackNestReference == nil ? nil : "StackNest" }
+
+    /// 渡したアプリが指定した開く位置(参照ファイルの startPage)の `PageRef.id`(形式の文書「What we ask of viewers」)。ファイルの本は nil。
+    /// 番号は渡したアプリのページ番号で、**読み込んだままの本**(除外・並べ替えの前。並びは渡したアプリの順 ―― BookLoader)の位置で
+    /// 数える。範囲外なら最後のページ。そのページを利用者が除外していると、並びを組み直した本に ID が無いのでビューアの init は通常の
+    /// 判定へ落ちる(環境設定が「尋ねる」なら再開の確認が出る。まれなので受け入れる)。
+    var startPageID: String? {
+        guard let reference = stackNestReference, !pages.isEmpty else { return nil }
+        return pages[StackNestBookReference.clampedStartPage(reference.startPage, pageCount: pages.count)].id
+    }
 
     /// qooViewer から辿れる「本の置き場所」(親フォルダ)があるか。StackNest の本には無い(2026-10-18、利用者の決定「本が置かれて
     /// いるフォルダという大前提が崩れる。前の表示を残さず、理由を示して隠す」): 参照ファイルは StackNest が本を渡すために自分の
@@ -141,12 +179,12 @@ struct MangaBook: Identifiable, Hashable {
     /// 本の実体は StackNest の書庫の中か、別の Mac にある)。前の本・次の本、同じフォルダのファイルを開く、Finder・ファイル
     /// ブラウザで表示、フォルダへのアクセスの許可は、この本では淡色にし、キーなどで届いたら理由を知らせる
     /// (`AppState.noteNoBrowsableLocation`)。サイドパネルのフォルダブラウザは一覧の代わりに理由を出す。
-    var hasBrowsableLocation: Bool { !isStackNestReference }
+    var hasBrowsableLocation: Bool { stackNestReference == nil }
 
     /// 「本の書き出し」ができる本か(ビューアの右クリック)。画像を直接開いたその場限りの本は、sourceURL が 1 枚目の画像でしか
-    /// ないので書き出せない(ViewerView の注記)。StackNest の参照ファイルの本は、書き出しが全ページを
-    /// StackNest から取り直し、鍵の付いた要求を書き出しの待ち行列から出すことになるので書き出さない。
-    var canBeExported: Bool { !isTransient && !isStackNestReference }
+    /// ないので書き出せない(ViewerView の注記)。ページを 1 枚ずつ取り寄せる本(StackNest から渡された本)は、書き出しが全ページを
+    /// 取り直し、鍵の付いた要求を書き出しの待ち行列から出すことになるので書き出さない。
+    var canBeExported: Bool { !isTransient && !fetchesPagesOnDemand }
     /// この本を閉じた後にアプリ側の記録が一切残ってはいけないかどうか。
     /// シークレットウインドウ(AppState.isPrivateWindow)と並ぶ、もう一方の「書かない」条件。
     /// 実際のガードは、この値とisPrivateWindowをORした
@@ -171,16 +209,17 @@ struct MangaBook: Identifiable, Hashable {
     var sourceFacts: BookSourceFacts? = nil
 
     /// 保存データに何も残さない本(その場限りの本と、一時フォルダに書き出した入れ子の書庫と、シークレットフォルダの中の本と、
-    /// StackNest の参照ファイルの本)。
+    /// 記録の鍵を持たない渡された本 ―― 同一性の付かない StackNest の本)。
     /// シークレットウインドウとORして使う(`isTransient` は「画像を直接開いた本」の意味でメニューの可否にも使うので、そちらは広げない)。
     /// シークレットウインドウと違い、窓そのものの性質(履歴の表示・サイドパネル・ほかの本への操作)は変えない ―― 止めるのは
     /// **この本への書き込みだけ**(シークレットフォルダについての利用者の決定 2026-10-03)。
     ///
     /// StackNest の本(2026-10-18、利用者の決定「シークレットフォルダの本と同じ扱い」): 参照ファイルは開くたびに同じパスへ書き直され、
-    /// 中身が前回と同じ本かを qooViewer から確かめる手段が無い(本の場所も中身の指紋も届かない)。そのため履歴・読書位置・
-    /// ブックマーク・レイアウト・メタデータのどれも残さず、読む位置は StackNest が渡す開始ページに任せる。読書位置を StackNest へ
-    /// 書き戻すのは保存データではないので続ける(シークレットウインドウでは止める ―― `ViewerViewModel.init(writesBackToStackNest:)`)。
-    var leavesNoRecord: Bool { isTransient || isTemporaryCopy || isInSecretFolder || isStackNestReference }
+    /// 中身が前回と同じ本かを qooViewer から確かめる手段が無かった。2026-12-21 から、StackNest が manifest に本の同一性を付ける本は
+    /// それを記録の鍵にして残す(`hasRecordKey`。履歴・前回の本などは `canBeReopened` が別に止める)。同一性の付かない本は今までどおり
+    /// 何も残さず、読む位置は StackNest が渡す開始ページに任せる。読書位置を StackNest へ書き戻すのは保存データではないので続ける
+    /// (シークレットウインドウでは止める ―― `ViewerViewModel.init(writesBackToStackNest:)`)。
+    var leavesNoRecord: Bool { isTransient || isTemporaryCopy || isInSecretFolder || !hasRecordKey }
 
     /// `sourceURL`がこの本そのものを指しているかどうか。
     ///

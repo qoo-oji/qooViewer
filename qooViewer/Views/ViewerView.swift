@@ -1883,9 +1883,9 @@ struct ViewerView: View {
         // 閉包は本の URL と AppState(weak)だけを持つ(ViewerView を捕まえない。ViewerActionRelay の件)。
         if preferences.libraryFeatureEnabled {
             // シークレットフォルダかどうかは書く瞬間の一覧で決める(2026-12-16、要求 Q38・決定 A。それまでは開いた時点の値 ―― 監査 X-8・
-            // 決定 10)。StackNest の参照ファイルの本も記録を残さない本なので淡色(`recording`。AppState.canAddCurrentBookToCollection と同じ条件)。
+            // 決定 10)。渡したアプリから開き直す本(StackNest から渡された本)はコレクションの本として開き直せないので淡色(AppState.canAddCurrentBookToCollection と同じ条件)。
             AddToCollectionMenu(
-                books: [viewModel.book.sourceURL], isEnabled: viewModel.recording == .kept,
+                books: [viewModel.book.sourceURL], isEnabled: viewModel.recording == .kept && viewModel.book.canBeReopened,
                 booksAreDecidedNotSecret: true,
                 report: { [weak appState] message in appState?.postViewerNotice(message) }
             )
@@ -3388,9 +3388,9 @@ struct ViewerView: View {
         if book.isInSecretFolder || Recording.of(bookID: book.id, leavesNoRecord: false) == .discarded {
             return locale.text("Nothing is saved for books in secret folders.")
         }
-        // StackNest の本(MangaBook.leavesNoRecord。2026-10-18、利用者の決定)。
-        if book.isStackNestReference {
-            return locale.text("Nothing is saved for books from StackNest.")
+        // 記録の鍵を持たない渡された本(同一性の付かない StackNest の本。MangaBook.hasRecordKey。2026-10-18、利用者の決定)。
+        if !book.hasRecordKey, let app = book.handedOverBy {
+            return locale.text("Nothing is saved for books from %@.", app)
         }
         return locale.text("Nothing is saved for this book.")
     }

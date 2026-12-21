@@ -19,6 +19,11 @@ struct FormatBadgeView: View {
     }
 
     var body: some View {
+        // ファイルを指さない鍵の本(StackNest から渡された本)は形式を名前から読めないので出さない(2026-12-21)。
+        if PlaceKey.pointsToFile(bookID) { badge }
+    }
+
+    private var badge: some View {
         Group {
             if pathExtension.isEmpty {
                 Text("Folder")

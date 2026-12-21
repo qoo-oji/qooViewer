@@ -221,16 +221,15 @@ struct ContentView: View {
     }
 
     /// タイトルの飾り(`windowTitle`。試験が直に呼ぶ)。
-    /// - StackNest の本は「(StackNest) 題名」(2026-10-18、利用者の決定。窓はシークレットウインドウの見た目になるが、StackNest へ
-    ///   読書位置を返すのは続けるので「シークレット」とは書かない)。シークレットウインドウでは「(シークレット) (StackNest) 題名」。
+    /// - 渡された本は「(StackNest) 題名」(渡したアプリの名前 ―― `MangaBook.handedOverBy`。2026-10-18、利用者の決定。記録の鍵を持たない
+    ///   本の窓はシークレットウインドウの見た目になるが、StackNest へ読書位置を返すのは続けるので「シークレット」とは書かない)。
+    ///   シークレットウインドウでは「(シークレット) (StackNest) 題名」。
     /// - シークレットフォルダの本を開いている間も、シークレットウインドウと同じ表記(SecretFolderStore。窓はシークレットウインドウの
     ///   見た目になる)。
     static func bookWindowTitle(
         base: String, book: MangaBook?, isPrivateWindow: Bool, preferences: AppPreferences
     ) -> String {
-        let titled = book?.isStackNestReference == true
-            ? preferences.effectiveLocale.text("(StackNest) \(base)")
-            : base
+        let titled = book?.handedOverBy.map { preferences.effectiveLocale.text("(%@) %@", $0, base) } ?? base
         guard isPrivateWindow || book?.isInSecretFolder == true else { return titled }
         return preferences.privateWindowTitle(for: titled)
     }
@@ -585,10 +584,11 @@ struct ContentView: View {
     /// (SecretFolderStore。2026-10-03、利用者の決定: 外観もすべてシークレット用にしないと切り替わったのか分からない)。
     /// `currentBook` ではなく出ている本で見る ―― 次の本の最初の見開きが揃うまでは前の本を出しておくので(ViewerHandoff)、
     /// `currentBook` で替えると前の本が一瞬新しい外観で見える。ホームへ戻れば元の見た目。
-    /// StackNest の本も同じ(2026-10-18、利用者の決定「動作を制限する以上、表示は切り替えるべき」。記録を残さない本で、
-    /// シークレットフォルダの本と同じ扱い ―― MangaBook.leavesNoRecord)。
+    /// 記録の鍵を持たない渡された本(同一性の付かない StackNest の本)も同じ(2026-10-18、利用者の決定「動作を制限する以上、表示は
+    /// 切り替えるべき」。記録を残さない本で、シークレットフォルダの本と同じ扱い ―― MangaBook.hasRecordKey)。同一性の付く本は記録を
+    /// 残すので普通の見た目(2026-12-21)。
     private var showsAsPrivate: Bool {
-        isPrivateWindow || viewerHandoff.shown.map { $0.book.isInSecretFolder || $0.book.isStackNestReference } == true
+        isPrivateWindow || viewerHandoff.shown.map { $0.book.isInSecretFolder || !$0.book.hasRecordKey } == true
     }
 
     var body: some View {
@@ -1353,7 +1353,7 @@ struct ContentView: View {
             let locale = preferences.effectiveLocale
             switch reason {
             case .secretFolder: appState.postViewerNotice(locale.text("Books in secret folders leave no history or saved data."))
-            case .stackNest: appState.postViewerNotice(locale.text("Books from StackNest leave no history or saved data."))
+            case .handedOver(let app): appState.postViewerNotice(locale.text("Books from %@ leave no history or saved data.", app))
             }
         }
         // ビューアに出ている本をメニューの写しへ(MenuCheckmarkState.shownBook。監査 M-6)。
@@ -1365,7 +1365,7 @@ struct ContentView: View {
     /// ViewerHandoff が先に作る、本のビューモデル(以前は ViewerView の init が作っていた。引数はそのとき渡していたもの)。
     private func makeViewerModel(for book: MangaBook) -> ViewerViewModel {
         // シークレットウインドウか、記録を残さない本(直接渡された画像から組み立てた本・シークレットフォルダの本・
-        // StackNest の本など。MangaBook.leavesNoRecord)なら、DBへは一切書かない。StackNest の本の読書位置を StackNest へ
+        // 同一性の付かない StackNest の本など。MangaBook.leavesNoRecord)なら、DBへは一切書かない。StackNest の本の読書位置を StackNest へ
         // 返すのは、シークレットウインドウでなければ。
         // 詳細はViewerViewModel.skipsPersistence / recordingRule / MangaBook.BookOrigin参照。
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)
@@ -1404,6 +1404,8 @@ struct ContentView: View {
         guard isConfirmedLegitimateWindow,
               let hostWindow = appState.hostWindow, NSApp.keyWindow === hostWindow else { return }
         if let book = appState.currentBook {
+            // 開き直せない本(渡された本 ―― 参照ファイルは渡すたびに作り直される。MangaBook.canBeReopened)も記録しない(クリアもしない)。
+            guard book.canBeReopened else { return }
             // シークレットウインドウ・その場限りの本(直接渡された画像から作った本 ―― 記録すると次回起動時にその画像が勝手に
             // 開く)・シークレットフォルダの本は「最後に開いていた本」として記録しない(クリアもしない。通常ウインドウの記録に
             // 干渉させないため)。決めるのは AppState.recording(forBookID:)(2026-12-16、要求 Q38。以前はここに 2 つの guard)。
@@ -1777,15 +1779,17 @@ extension ContentView {
     }
 }
 
-/// 出ている本が記録を残さない理由のうち、ノーマルの窓で知らせるもの。StackNest の本はシークレットフォルダの中に
-/// あっても StackNest の本として知らせる(参照ファイルの場所は本の置き場所ではない)。
+/// 出ている本が記録を残さない理由のうち、ノーマルの窓で知らせるもの。記録の鍵を持たない渡された本(同一性の付かない StackNest の本)は
+/// シークレットフォルダの中にあっても渡された本として知らせる(参照ファイルの場所は本の置き場所ではない)。
 enum NoRecordReason: Equatable {
-    case secretFolder, stackNest
+    case secretFolder
+    /// 記録の鍵を持たない渡された本(値は渡したアプリの名前 ―― `MangaBook.handedOverBy`)。
+    case handedOver(String)
 
     init?(shown book: MangaBook?) {
         guard let book else { return nil }
-        if book.isStackNestReference {
-            self = .stackNest
+        if !book.hasRecordKey, let app = book.handedOverBy {
+            self = .handedOver(app)
         } else if book.isInSecretFolder {
             self = .secretFolder
         } else {

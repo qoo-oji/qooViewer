@@ -69,6 +69,8 @@ nonisolated enum StoreSchemaGuard {
     /// - 11: 同期フォルダのボリュームの以前の列 `BookCollection.autoFolderVolume` を外した時点(2026-12-17。値はフォルダの記録の
     ///   `ItemRecord.mountVolume`。同期フォルダは未リリースで互換を持たない ―― docs/06 の決まり 5 の例外)。
     ///   **リリースするまでは、この行の指紋を書き換えてよい**
+    /// - 12: 記録の `ItemRecord.name`(パスでない鍵の項目の、一覧に出す名前。StackNest から渡された本)を足した時点(2026-12-21)。
+    ///   **リリースするまでは、この行の指紋を書き換えてよい**
     static let generations: [Int: String] = [
         1: "82a1fb6d0d07bdc10cc4f297ac78096f48f6d101c0d8ec685ede6c0e803429d2",
         2: "507a48b2e004d8fbb926c846af2267835092ae6233def7f4da1da8917b7f3ad8",
@@ -81,6 +83,7 @@ nonisolated enum StoreSchemaGuard {
         9: "0980122a54bf393a370d57ff676df48e3f68bec55437e5dd70169c25ac4449e8",
         10: "fab1c3fe04f0d5ae3894057658384085f1ead38204061c502c3f4dc2b50beb35",
         11: "6281c7f8c8d21607607c181c4a3698e66db1061e9472c47b0d1ca1edea9a0673",
+        12: "cb0819c89093e4f4a7663a344ae18a969fed33fcb811c346d75ad4901ef4cb7d",
     ]
 
     /// 削除したエンティティの名前(2026-10-24)。古いストアにはまだあるので、「いまのモデルが知らないエンティティ = 新しいアプリの

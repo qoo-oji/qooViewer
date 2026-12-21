@@ -34,6 +34,9 @@ nonisolated final class ItemRecord {
     /// の判定(同期フォルダ・自動リネームの対象フォルダ)だけに使う。鍵をボリュームの外へ付け替えると消える(`ItemRecords.rekey`)。
     /// 以前は `BookCollection.autoFolderVolume` と `AutoRenameTarget.volumeUUID` が機能ごとに写しを持っていた(2026-12-13 に統合)。
     var mountVolume: String?
+    /// 鍵が名前を持たない項目(パスでない鍵 ―― StackNest から渡された本の `stacknest:<同一性>`)の、一覧に出す名前(2026-12-21)。
+    /// 本を開いて行を書くときに本の題名から書く(`BookRowAnchors.name`)。ファイルを指す鍵の項目は nil(名前はパスから作る)。
+    var name: String?
     /// この記録を使っている機能の札(`ItemRecords.Owner` の rawValue を `,` で挟んだもの。例 `,layout,collection,`)。
     /// どの札にも残っていない記録は `ItemRecords.keep` が消す。
     var owners: String

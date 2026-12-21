@@ -67,17 +67,17 @@ final class ViewerExport: ObservableObject {
         // 形式(拡張子)は保存パネルを出す**前に**決める。PDFのページは中の画像の形式を読むまでjpg/pngが決まらず、決め打ちにすると
         // 中身と名前が食い違う(ViewerViewModel.exportableImageFileExtension(at:))。画像の本体はまだ読まないので待ちはごく短い。
         //
-        // StackNest の本だけは、ページの名前が仮のもの(`000041.jpg`)で形式は中身からでないと決まらないので、パネルの前にページを
+        // ページの名前が形式を表さない本(StackNest の本 ―― `MangaBook.pageNamesShowFormat`)だけは、形式は中身からでないと決まらないので、パネルの前にページを
         // 取り寄せ、1 ページの書き出しはそのバイト列をそのまま書く(2026-10-18 のレビュー: 以前は形式のためとパネルの後の 2 回取り、
         // 見開きは名前の jpg のまま PNG のページも JPEG で書き出していた)。
-        let isStackNestBook = viewModel.book.isStackNestReference
-        isPreparingImage = isStackNestBook
+        let formatFromContent = !viewModel.book.pageNamesShowFormat
+        isPreparingImage = formatFromContent
         let fileName: String
         let fileExtension: String
         var fetched: Data?
         switch request {
         case .singlePage(let index):
-            if isStackNestBook {
+            if formatFromContent {
                 guard let image = try await viewModel.exportableImage(at: index) else { throw UnreadableImage() }
                 fetched = image.data
                 fileExtension = image.fileExtension
@@ -90,7 +90,7 @@ final class ViewerExport: ObservableObject {
             // 「前・後」(ファイル名の決定・形式が異なる場合の優先側)は画面上の左右ではなく、
             // 常に読み順(ページ番号が若い方)を基準にする(ImageExporterのコメント参照)。
             let leading = min(left, right), trailing = max(left, right)
-            if isStackNestBook {
+            if formatFromContent {
                 guard let source = try? await viewModel.exportableImageFileExtension(at: leading) else { throw UnreadableImage() }
                 fileExtension = ImageExporter.mergedFileExtension(leadingSourceExtension: source)
             } else {

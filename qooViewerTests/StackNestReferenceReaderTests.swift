@@ -127,10 +127,10 @@ struct StackNestReferenceReaderTests {
 
     @Test("拡張子の判定は大文字小文字を区別しない")
     func recognizesTheExtension() {
-        #expect(isStackNestReferenceFile("Book.stacknestbook"))
-        #expect(isStackNestReferenceFile("/a/b/Book.STACKNESTBOOK"))
-        #expect(!isStackNestReferenceFile("Book.json"))
-        #expect(!isStackNestReferenceFile("stacknestbook"))
+        #expect(isHandoffFile("Book.stacknestbook"))
+        #expect(isHandoffFile("/a/b/Book.STACKNESTBOOK"))
+        #expect(!isHandoffFile("Book.json"))
+        #expect(!isHandoffFile("stacknestbook"))
     }
 
     @Test("makeArchiveReader(for:) は参照ファイルに StackNestReferenceReader を返す(作るだけでは通信しない)")
@@ -202,7 +202,7 @@ struct StackNestReferenceReaderTests {
         var cancelled = false
         do {
             // 応答は止めたまま。取り消しが読み出しに届いていれば、ここで CancellationError になる。
-            _ = try await FileSystem.withDeadline(.seconds(2)) { try await read.value }
+            _ = try await FileSystem.withDeadline(TestPatience.condition) { try await read.value }
         } catch is CancellationError {
             cancelled = true
         } catch {

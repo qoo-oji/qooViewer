@@ -100,7 +100,7 @@ struct FileMenuCommands: MenuBarCommands {
             // (MenuBarSubmenu ―― `Menu` に `.disabled` は効かない。以前は本が無くても開けて、淡色の 1 項目だけが出た)。
             MenuBarSubmenu(
                 "Open File in Same Folder",
-                isEnabled: menuCheckmarkState?.shownBook.hasBook == true && menuCheckmarkState?.shownBook.isStackNestReference != true
+                isEnabled: menuCheckmarkState?.shownBook.hasBook == true && menuCheckmarkState?.shownBook.hasBrowsableLocation != false
             ) {
                 Group {
                     if let focusedAppState, !focusedAppState.siblingBooks.isEmpty {
@@ -172,7 +172,7 @@ struct FileMenuCommands: MenuBarCommands {
             }
             // 置き場所の無い本(StackNest の本)を読んでいる間は淡色(MangaBook.hasBrowsableLocation)。
             .disabled(
-                menuCheckmarkState?.shownBook.isStackNestReference == true
+                menuCheckmarkState?.shownBook.hasBrowsableLocation == false
                     || (menuCheckmarkState?.shownBook.hasBook != true
                         && menuCheckmarkState?.fileBrowser.selection?.canShowInFinder != true
                         && menuCheckmarkState?.home.hasSingleBookTarget != true)
@@ -193,7 +193,7 @@ struct FileMenuCommands: MenuBarCommands {
                     }
                 }
                 .disabled(
-                    menuCheckmarkState?.shownBook.isStackNestReference == true
+                    menuCheckmarkState?.shownBook.hasBrowsableLocation == false
                         || (menuCheckmarkState?.shownBook.hasBook != true && menuCheckmarkState?.home.hasSingleBookTarget != true)
                 )
             }

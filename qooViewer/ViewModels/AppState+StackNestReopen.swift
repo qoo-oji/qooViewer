@@ -39,7 +39,7 @@ extension AppState {
     @discardableResult
     func reloadIfStackNestReferenceChanged(_ request: BookOpenRequest) -> Task<Void, Never>? {
         guard !request.bundlesMultipleImages, let url = request.primaryURL,
-              isStackNestReferenceFile(url.lastPathComponent), currentBook != nil
+              isHandoffFile(url.lastPathComponent), currentBook != nil
         else { return nil }
         let noted = opening.openIntentWithoutClaiming()
         // 呼び出し側はウインドウを見つけてから呼ぶ(hostWindow がある)。読んでいる間にそのウインドウが閉じられたら(弱い参照が

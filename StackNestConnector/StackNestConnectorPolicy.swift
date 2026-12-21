@@ -7,7 +7,7 @@ import Foundation
 ///
 /// | 要求 | メソッド |
 /// |---|---|
-/// | `…/manifest` | GET |
+/// | `…/manifest`(`?pageNames=1` だけ付けてよい ―― 部品の `requestsPageNames`。2026-12-21) | GET |
 /// | `…/pages/<番号>`(`?maxw=<幅>` だけ付けてよい) | GET |
 /// | `…/cover`(同上) | GET |
 /// | `…/progress`(JSON の本文。64 KiB まで) | POST |
@@ -53,7 +53,7 @@ nonisolated enum StackNestConnectorPolicy {
             return .failure(.path)
         }
         if let query = components.percentEncodedQuery {
-            guard endpoint.acceptsWidth, isWidthQuery(query) else { return .failure(.query) }
+            guard endpoint.query.accepts(query) else { return .failure(.query) }
         }
         let method = request.method.uppercased()
         guard method == endpoint.method else { return .failure(.method) }
@@ -93,7 +93,24 @@ nonisolated enum StackNestConnectorPolicy {
     /// 本の基点の下の要求の種類。
     struct Endpoint: Equatable {
         let method: String
-        let acceptsWidth: Bool
+        let query: Query
+    }
+
+    /// 要求の種類ごとに許す問い合わせ(`?` の後)。無い要求はいつも通す。
+    enum Query: Equatable {
+        case none
+        /// `maxw=<幅>` だけ(ページ・表紙)。
+        case width
+        /// `pageNames=1` だけ(manifest。部品の `Configuration.requestsPageNames`、2026-12-21)。
+        case pageNames
+
+        func accepts(_ query: String) -> Bool {
+            switch self {
+            case .none: false
+            case .width: query.hasPrefix("maxw=") && StackNestConnectorPolicy.isDecimal(String(query.dropFirst(5)))
+            case .pageNames: query == "pageNames=1"
+            }
+        }
     }
 
     /// `/api/v1/libraries/<書庫>/books/<番号>/<要求>` か `/api/v1/relay/<ID>/<要求>` なら、その要求の種類。
@@ -117,10 +134,10 @@ nonisolated enum StackNestConnectorPolicy {
             return nil
         }
         switch rest.count {
-        case 1 where rest[0] == "manifest": return Endpoint(method: "GET", acceptsWidth: false)
-        case 1 where rest[0] == "cover": return Endpoint(method: "GET", acceptsWidth: true)
-        case 1 where rest[0] == "progress": return Endpoint(method: "POST", acceptsWidth: false)
-        case 2 where rest[0] == "pages" && isDecimal(rest[1]): return Endpoint(method: "GET", acceptsWidth: true)
+        case 1 where rest[0] == "manifest": return Endpoint(method: "GET", query: .pageNames)
+        case 1 where rest[0] == "cover": return Endpoint(method: "GET", query: .width)
+        case 1 where rest[0] == "progress": return Endpoint(method: "POST", query: .none)
+        case 2 where rest[0] == "pages" && isDecimal(rest[1]): return Endpoint(method: "GET", query: .width)
         default: return nil
         }
     }
@@ -132,12 +149,6 @@ nonisolated enum StackNestConnectorPolicy {
 
     private static func isDecimal(_ text: String) -> Bool {
         !text.isEmpty && text.count <= 9 && text.unicodeScalars.allSatisfy { ("0"..."9").contains($0) }
-    }
-
-    /// `maxw=<幅>` だけ。
-    private static func isWidthQuery(_ query: String) -> Bool {
-        guard query.hasPrefix("maxw=") else { return false }
-        return isDecimal(String(query.dropFirst(5)))
     }
 
     /// 印字できる ASCII だけ(改行でヘッダを分けさせない)。

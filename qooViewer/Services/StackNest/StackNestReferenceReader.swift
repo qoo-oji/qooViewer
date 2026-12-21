@@ -1,7 +1,8 @@
 import Foundation
 import StackNestViewerKit
 
-/// StackNest の本の参照ファイル(`.stacknestbook`)の拡張子か(大文字小文字は区別しない。判定は StackNestViewerKit)。
+/// ほかのアプリが本を渡すファイル(今は StackNest の本の参照ファイル `.stacknestbook`)の拡張子か(大文字小文字は区別しない。
+/// 判定は StackNestViewerKit)。渡された本の記録は渡したアプリが付ける同一性の鍵で残し、このファイルのパスでは残さない(2026-12-21)。
 ///
 /// **書庫の拡張子の一覧(`archiveExtensions`)には入れない。** あの一覧は、フォルダの本の走査・書庫の中の入れ子の書庫の判定・
 /// サイドパネルの本の中身・Info.plist の書類の型の検査(scripts/ci/check-extensions.sh)が共通に見る「中にページが詰まった
@@ -10,9 +11,9 @@ import StackNestViewerKit
 ///
 /// 名前だけで決め、ファイルシステムには問い合わせない(`isDirectory` を渡さない `URL(fileURLWithPath:)` はフォルダかどうかを
 /// 確かめに行く)。本のパスの一覧をまとめて振り分ける呼び出し側があり、応答しないボリュームの上のパスで待たせないため。
-/// この名前のフォルダ(まず無い)は BookLoader ではフォルダの本として開くが、名前だけで判断する守り(書き出し・コレクション・
-/// メタデータ)からは参照ファイルの本と同じく外れる(docs/10)。
-nonisolated func isStackNestReferenceFile(_ path: String) -> Bool {
+/// この名前のフォルダ(まず無い)は BookLoader ではフォルダの本として開くが、名前だけで判断する守り(コレクション)からは
+/// 参照ファイルの本と同じく外れる(docs/10)。
+nonisolated func isHandoffFile(_ path: String) -> Bool {
     StackNestBookReference.isReferenceFile(URL(fileURLWithPath: path, isDirectory: false))
 }
 
@@ -52,7 +53,8 @@ nonisolated enum RemotePageReadPriority: Sendable {
 /// ページの短期キャッシュは部品が持つ)。
 ///
 /// ■ 一覧と名前
-/// `listFilePaths()` は manifest のページ数から仮の名前(`000041.jpg`。`StackNestPageNaming`)を作る。書庫のエントリのパスの役を
+/// `listFilePaths()` は manifest のページの名前(StackNest が返す本の中の名前。2026-12-21)、返さない本ではページ数から仮の名前
+/// (`000041.jpg`。`StackNestPageNaming`)を返す。名前から StackNest の番号を引くのは `StackNestSessions.Book.pageNumber(ofEntry:)`。書庫のエントリのパスの役を
 /// そのまま担わせるので、PageLoader・書き出しの判定は書庫の本と同じ道を通る。作るのは `makeArchiveReader(for:)` の先頭
 /// (書庫の分類には入れない)と、開いた本が持つ参照から作る `PageLoader.stackNestReader(for:at:)` の 2 か所。
 ///
@@ -79,6 +81,11 @@ nonisolated final class StackNestReferenceReader: RemoteArchiveReading {
         book = try StackNestSessions.shared.book(for: reference, at: referenceFileURL)
     }
 
+    /// 開いた本から(ページの名前は本が運んだもの ―― `StackNestSessions.book(opening:reference:)`)。
+    init(opening opened: MangaBook, reference: StackNestBookReference) throws {
+        book = try StackNestSessions.shared.book(opening: opened, reference: reference)
+    }
+
     /// 開いている参照ファイルの中身。
     var reference: StackNestBookReference { book.reference }
 
@@ -90,7 +97,9 @@ nonisolated final class StackNestReferenceReader: RemoteArchiveReading {
     /// manifest(ページ数と読み方向の正。同期。FileSystem の上で呼ぶ)。`refresh` が真なら覚えた manifest を使わずに StackNest へ
     /// 問い合わせる(本を開くとき。StackNest は manifest の要求で「読み込まれた」と知る)。
     func manifest(refresh: Bool = false) throws -> StackNestBookManifest {
-        try recordingFailure { try blocking.manifest(refresh: refresh) }
+        let manifest = try recordingFailure { try blocking.manifest(refresh: refresh) }
+        book.notePageNames(manifest.pageNames)
+        return manifest
     }
 
     // MARK: - 網越しの読み出し(async)
@@ -105,7 +114,7 @@ nonisolated final class StackNestReferenceReader: RemoteArchiveReading {
 
     /// 門の許可を呼び出し側が持っているときの `pageData(at:priority:)`(PageLoader は背景の列の許可をデコードが終わるまで持つ)。
     func pageDataHoldingPermit(at path: String, priority: RemotePageReadPriority) async throws -> Data {
-        guard let index = StackNestPageNaming.pageIndex(fromEntryName: path) else { throw ArchiveReaderError.entryNotFound }
+        guard let index = book.pageNumber(ofEntry: path) else { throw ArchiveReaderError.entryNotFound }
         if let failure = book.permanentFailure { throw failure }
         do {
             let page = try await book.session.page(index, priority: priority.kitPriority)
@@ -121,12 +130,13 @@ nonisolated final class StackNestReferenceReader: RemoteArchiveReading {
     // MARK: - ArchiveReading(同期。FileSystem の上でだけ呼ぶ)
 
     func listFilePaths() throws -> [String] {
-        StackNestPageNaming.entryNames(pageCount: try manifest().pageCount)
+        let manifest = try manifest()
+        return manifest.pageNames ?? StackNestPageNaming.entryNames(pageCount: manifest.pageCount)
     }
 
     func data(at path: String) throws -> Data {
-        // 仮の名前でないもの(ComicInfo.xml を探しに来た等)は、問い合わせずに「無い」。
-        guard let index = StackNestPageNaming.pageIndex(fromEntryName: path) else { throw ArchiveReaderError.entryNotFound }
+        // ページの名前でないもの(ComicInfo.xml を探しに来た等)は、問い合わせずに「無い」。
+        guard let index = book.pageNumber(ofEntry: path) else { throw ArchiveReaderError.entryNotFound }
         do {
             let data = try recordingFailure(page: index) { try blocking.page(index).data }
             book.noteReceivedPage(index)

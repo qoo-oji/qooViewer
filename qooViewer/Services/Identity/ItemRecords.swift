@@ -65,6 +65,7 @@ struct ItemRecords {
     ///
     /// - ブックマークは渡されたら置き換える(開いた時点の新しいもの。以前は行ごとに作った時点のものが残っていた)。
     /// - 載っているボリューム(`mountVolume`)も渡されたら置き換える(その項目がそこに在るのを見た時点の値)。
+    /// - 名前(一覧に出す名前)は、ファイルを指さない鍵の記録にだけ書く(2026-12-21)。
     /// - 識別子は、記録が識別子を持たないか、ボリューム UUID を持たないときだけ書く(`FileNodeIdentifier.needsBackfill` ―― 以前の
     ///   2026-12-13 まで各ストアにあった `backfillFileNodeIdentifier` と同じ決まり。同じパスで入れ替わったファイルの識別子で、元のファイルの識別子を
     ///   上書きしない)。`replacesIdentifier` は、行を作り直す所(付け替え先の手がかりが分かっている所)が置き換えるときに使う。
@@ -97,6 +98,11 @@ struct ItemRecords {
             }
             if let volume = anchors?.mountVolume, row.mountVolume != volume {
                 row.mountVolume = volume
+                rowChanged = true
+            }
+            // 名前はファイルを指さない鍵の記録だけ(ファイルの本の名前は鍵のパスから作る ―― `names(for:)`。手で書いた JSON の欄も入れない)。
+            if let name = anchors?.name, !PlaceKey.pointsToFile(key), row.name != name {
+                row.name = name
                 rowChanged = true
             }
             if let identifier = anchors?.fileNodeIdentifier,
@@ -255,7 +261,22 @@ struct ItemRecords {
         for key in keys {
             guard let row = rows[PlaceKey(path: key).value]?.row else { continue }
             result[key] = BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData,
-                                         mountVolume: row.mountVolume)
+                                         mountVolume: row.mountVolume, name: row.name)
+        }
+        return result
+    }
+
+    /// 一覧に出す本の名前(鍵 → 名前。2026-12-21)。ファイルを指す鍵は今どおりパスから(`BookFileName.displayName`)、指さない鍵
+    /// (StackNest から渡された本)は記録の名前(記録が無ければ鍵の文字列)。**同期の読み**: 呼ぶ所(編集ウインドウの行・ブックマークの
+    /// 本の一覧の組み立て・一括の名前変更)は今ある同期の流れ。記録を引くのはファイルを指さない鍵だけで、ほとんどの回は 0 件。
+    func names(for keys: [String]) -> [String: String] {
+        let nonFileKeys = keys.filter { !PlaceKey.pointsToFile($0) }
+        let rows = nonFileKeys.isEmpty ? [:] : records(forKeys: nonFileKeys)
+        var result: [String: String] = [:]
+        for key in keys {
+            result[key] = PlaceKey.pointsToFile(key)
+                ? BookFileName.displayName(forBookID: key)
+                : rows[PlaceKey(path: key).value]?.row.name ?? key
         }
         return result
     }

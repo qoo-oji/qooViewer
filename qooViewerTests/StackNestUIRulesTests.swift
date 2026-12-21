@@ -16,7 +16,7 @@ struct StackNestUIRulesTests {
         let suite = PreferencesSuite(label: "stacknest-title")
         let preferences = suite.makePreferences()
         let book = try await FixtureBook.load(fixture.referenceURL)
-        let stackNest = preferences.effectiveLocale.text("(StackNest) \("Base")")
+        let stackNest = preferences.effectiveLocale.text("(%@) %@", "StackNest", "Base")
         #expect(ContentView.bookWindowTitle(base: "Base", book: book, isPrivateWindow: false, preferences: preferences) == stackNest)
         #expect(stackNest.hasSuffix("Base") && stackNest.contains("StackNest"))
         // シークレットの印が外側(先頭)、StackNest の印がその内側。
@@ -29,15 +29,20 @@ struct StackNestUIRulesTests {
         withExtendedLifetime(preferences) {}
     }
 
-    @Test("出たときの知らせの理由: StackNest の本はシークレットフォルダの中にあっても StackNest として、ふつうの本・本が無いときは知らせない")
+    @Test("出たときの知らせの理由: 同一性の付かない StackNest の本は渡したアプリの名前で、同一性の付く本・ふつうの本・本が無いときは知らせない")
     func noRecordReason() async throws {
         let fixture = try StackNestTestBook(pageCount: 3)
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
-        #expect(NoRecordReason(shown: book) == .stackNest)
+        #expect(NoRecordReason(shown: book) == .handedOver("StackNest"))
         var secretStackNest = book
         secretStackNest.isInSecretFolder = true
-        #expect(NoRecordReason(shown: secretStackNest) == .stackNest)
+        #expect(NoRecordReason(shown: secretStackNest) == .handedOver("StackNest"))
+        // 同一性の付く本は記録を残す本なので、知らせない(2026-12-21)。
+        fixture.server.setBookIdentity("identity-1")
+        let identified = try await FixtureBook.load(fixture.referenceURL)
+        #expect(identified.id == "stacknest:identity-1")
+        #expect(NoRecordReason(shown: identified) == nil)
         var secret = book
         secret.stackNestReference = nil
         secret.isInSecretFolder = true
@@ -55,7 +60,7 @@ struct StackNestUIRulesTests {
         let book = try await FixtureBook.load(fixture.referenceURL)
         let locale = Locale(identifier: "en")
         #expect(ViewerView.nothingIsRecordedNotice(isPrivateWindow: false, book: book, locale: locale)
-            == locale.text("Nothing is saved for books from StackNest."))
+            == locale.text("Nothing is saved for books from %@.", "StackNest"))
         #expect(ViewerView.nothingIsRecordedNotice(isPrivateWindow: true, book: book, locale: locale)
             == locale.text("Nothing is saved in a private window."))
     }
@@ -90,6 +95,8 @@ struct StackNestUIRulesTests {
         defer { fixture.close() }
         let harness = try ViewerHarness()
         defer { harness.close() }
+        // まとめ待ちは試験の間に来ない時間にする(閉じるまでの間にまとめ待ちが先に送らない ―― 要求 Q48)。
+        harness.stackNestProgressTiming = ViewerHarness.neverBatches
         let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
         viewer.jump(toPageIndex: 4)
         await viewer.settle()
@@ -99,13 +106,19 @@ struct StackNestUIRulesTests {
         let held = fixture.server.gate(.progress)
         viewer.releaseResources()
         #expect(await FileSystem.run { _ in held.waitForArrival() })
-        // 応答は少し後に流す(送り切りはメインで待つので、流すのはメインの外から)。
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { held.open() }
-        let started = ContinuousClock.now
+        // 応答はメインの外から流す(送り切りはメインで待つ)。流すのは送り切りを呼ぶ直前の合図の後(時間では決めない ―― 要求 Q48。
+        // 以前は 0.3 秒後に流し、待った時間が 250 ミリ秒以上 3 秒未満かで見ていた。負荷で送り切りより先に流れると、送信が終わって
+        // 役が空になり 0 が返って誤って落ちえた)。合図から送り切りが役の仕事を受け取るまではメインアクターの上の続きの処理で、送信の
+        // 終わりを役へ反映する処理(メインアクター)は間に入れない。だから流すのが早くても、送り切りは必ず「飛んでいる送信」を受け取る。
+        // 1 は、閉じた直後の役が登録簿に残り、送り切りがその送信を受け取って待ったこと(待ち方そのもの ―― 終わりまで待つ ―― は部品の
+        // 試験が押さえる)。
+        let flushing = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            flushing.wait()
+            held.open()
+        }
+        flushing.signal()
         #expect(harness.stackNestProgressRegistry.flushAllBlocking(timeout: TestPatience.condition) == 1)
-        let waited = ContinuousClock.now - started
-        // 飛んでいた送信の終わり(応答を流した 0.3 秒後)まで待った。
-        #expect(waited >= .milliseconds(250) && waited < .seconds(3))
         #expect(fixture.progressPages == [4])
     }
 }

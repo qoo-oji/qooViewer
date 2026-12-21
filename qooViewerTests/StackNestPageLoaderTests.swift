@@ -25,7 +25,7 @@ struct StackNestPageLoaderTests {
         // 時間切れでも、止めた読み出しを流して片付けてから(フィクスチャを閉じた後で通信が走らないよう)結果を見る。
         var actorBlocked = false
         do {
-            try await FileSystem.withDeadline(.seconds(2)) {
+            try await FileSystem.withDeadline(TestPatience.condition) {
                 await loader.setImageCacheLimit(bytes: 64 * 1024 * 1024)
             }
         } catch {
@@ -49,14 +49,15 @@ struct StackNestPageLoaderTests {
         let gates = [fixture.holdPage(0), fixture.holdPage(1)]
         defer { gates.forEach { $0.open() } }
         let stalled = [Task { await loader.pageImage(at: 0) }, Task { await loader.pageImage(at: 1) }]
-        // 止めた要求が届くのを待つ(枠を取ってから取りに行く作りでは、枠が 1 の機で 2 件目は届かないので、届かなくても進む)。
-        _ = await FileSystem.run { _ in gates[0].waitForArrival(timeout: 2) }
-        _ = await FileSystem.run { _ in gates[1].waitForArrival(timeout: 2) }
+        // 止めた要求が届くのを待つ(枠を取ってから取りに行く作りでは、枠が 1 の機で 2 件目は届かないので、届かなくても見張り
+        // (TestPatience.condition)の後に進み、下の 2 番の待ちで落ちる)。
+        _ = await FileSystem.run { _ in gates[0].waitForArrival(timeout: TestPatience.conditionInterval) }
+        _ = await FileSystem.run { _ in gates[1].waitForArrival(timeout: TestPatience.conditionInterval) }
         // 2 番は止めていない。枠を握ったまま網越しに待つ作りなら、2 つの枠が 0 番・1 番に握られていてここで時間切れになる。
         let third = Task { await loader.pageImage(at: 2).flatMap { PageColorReader.number(in: $0) } }
         var waitedForSlot = false
         do {
-            _ = try await FileSystem.withDeadline(.seconds(3)) { await third.value }
+            _ = try await FileSystem.withDeadline(TestPatience.condition) { await third.value }
         } catch {
             waitedForSlot = true
         }
@@ -298,7 +299,7 @@ struct StackNestPageLoaderTests {
         var waited = false
         let display = Task { await loader.pageImage(at: 7).flatMap { PageColorReader.number(in: $0) } }
         do {
-            _ = try await FileSystem.withDeadline(.seconds(3)) { await display.value }
+            _ = try await FileSystem.withDeadline(TestPatience.condition) { await display.value }
         } catch {
             waited = true
         }

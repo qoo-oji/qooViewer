@@ -862,8 +862,10 @@ final class LayoutStore: ObservableObject {
     /// readingDirection/forcedDisplayMode/pageOrderは、呼び出し側(LibraryImportExportService)が
     /// 「マージ時は既存の本全体設定が空の場合のみ適用する」等の判断を済ませた上でnilを渡すことを
     /// 想定する(3つすべてnilかつpageChangesも空の場合は何もしない)。
+    /// `book` は読み込めたときだけ(読み込めない本 ―― 見つからない本・ファイルでない本 ―― は `bookID` の行へ書き、指紋は記録しない。
+    /// 手がかりは `anchors` から。2026-12-21)。
     func applyImportedLayout(
-        for book: MangaBook,
+        forBookID bookID: String, book: MangaBook?, anchors: BookRowAnchors? = nil,
         readingDirection: ReadingDirection?,
         forcedDisplayMode: DisplayMode?,
         pageOrder: [String]?,
@@ -877,11 +879,12 @@ final class LayoutStore: ObservableObject {
         else {
             return
         }
-        let bookID = book.id
         // 本全体設定・ページ単位設定のどちらか一方でも書き込む対象がある以上、必ず指紋アンカー
         // (BookLayoutSettings行)の存在を保証しておく(既存のsetXxxOverride系・
         // setPageLayoutState(States)系と同じ考え方)。
-        updateSettings(for: book, recording: recording) { settings in
+        let id = book.map { existingOrNewSettings(for: $0, recording: recording) }
+            ?? existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording)
+        rows.update(BookLayoutRow.self, id: id, recording: recording) { settings in
             if let readingDirection {
                 settings.readingDirectionOverride = readingDirection
             }

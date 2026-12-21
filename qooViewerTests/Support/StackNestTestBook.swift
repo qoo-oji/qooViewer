@@ -35,7 +35,14 @@ nonisolated final class StackNestTestBook: @unchecked Sendable {
         server = StackNestViewerKitTesting.StackNestStubServer(pageCount: pageCount, direction: direction)
         servedPageCount = 0
         referenceURL = temporary.file("Sample Book.stacknestbook")
-        StackNestSessions.shared.useConfigurationForTesting(server.configuration(), under: temporary.url)
+        // 要求の待ちの上限(部品の切断の見張り。既定 25 秒)は、試験が応答を止めうる最長より長くする: 見立ての門(holdPage)は開け忘れても
+        // 60 秒で流れ(部品の StubGate)、試験はそれまでに自分の見張り(TestPatience.condition)で諦める。その和にすれば、部品の
+        // 見張りが試験より先に切れることは無い。既定のままだと、並行の全体テストでメインが混み、止めてから開けるまでに 25 秒を越えた
+        // 要求が時間切れになり、開けた後もページが出なかった(2026-12-21。StackNestPageTurnTests。上限を 2 秒にして止めたまま 3 秒
+        // 待つと、同じ形で落ちるのを確かめた)。
+        var configuration = server.configuration()
+        configuration.waitLimit = .seconds(60) + TestPatience.condition
+        StackNestSessions.shared.useConfigurationForTesting(configuration, under: temporary.url)
         setPageCount(pageCount)
         try writeReference(pageCount: pageCount, startPage: startPage, expiresAt: expiresAt, title: title)
     }

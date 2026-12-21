@@ -749,12 +749,20 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   出て、本は開かなかった(「入れ替え」の後に入れ替えられた本を新しいシークレットウインドウで開けなかった。次の本へ移った窓でも同じ)。
   本を閉じてホームに戻ったら・最初の本が出ずに読み込みが終わったら値は nil(読み込み中は触らない)。
 
-### StackNest の本(2026-10-18)
+### StackNest の本(2026-10-18、2026-12-21)
 
-StackNest の参照ファイルの本(`.stacknestbook`)も**シークレットフォルダの本と同じく記録を残さない**(利用者の決定。`MangaBook.leavesNoRecord`)。
-参照ファイルは開くたびに同じパスへ書き直され、前回と同じ本かを qooViewer から確かめられないため。窓の性質は元のまま、外観はシークレットの
-揃い、タイトルは「(StackNest) 題名」。読書位置を StackNest へ返すのは保存データではないので普通の窓では続ける
-(`ViewerViewModel.recordingRule`)。保存データの読み込みは、どのカテゴリでも参照ファイルの本を外す(`removingStackNestBooks`)。詳細と、置き場所の無い本としての淡色の一覧は
+StackNest が本の同一性(manifest の `bookIdentity`)を付けた本は、記録の鍵を `stacknest:<同一性>` にして、ブックマーク・レイアウト・回転・
+読書状態をファイルの本と同じ窓口で残す(2026-12-21。Q46「正規の窓口そのものを拡張する」)。鍵はファイルを指さない(`PlaceKey.pointsToFile`):
+同定の記録は「渡したアプリから開く」と答え(`ItemStatus.opensFromItsApp`)、一覧に出す名前を記録の列 `ItemRecord.name`(世代 12)に持つ。
+差し替えの確かめは出さず、知っている本の母体(`KnownBooks`)にも入らない。保存データの JSON はブックマーク・レイアウトとも、本を読み込め
+なくても記録の鍵のまま運ぶ(読書状態と同じ形。名前の欄 `name` はファイルを指さない鍵の本だけ)。開き直す口が無いので、履歴・前回の本・
+直前の本・コレクションは使わない(`MangaBook.canBeReopened`)。メタデータにも登録しない(鍵がファイルを指さない本 ――
+`ViewerViewModel.registersMetadata` の `PlaceKey.pointsToFile`。依頼者の決定 2026-12-21「メタデータは今回非対応」)。
+
+同一性の付かない本(StackNest 0.17 以前)は今どおり**シークレットフォルダの本と同じく記録を残さない**(2026-10-18 の利用者の決定。
+`MangaBook.hasRecordKey` → `leavesNoRecord`): 参照ファイルは開くたびに同じパスへ書き直され、前回と同じ本かを確かめられないため。窓の性質は
+元のまま、外観はシークレットの揃い。タイトルはどちらも「(StackNest) 題名」。読書位置を StackNest へ返すのは保存データではないので普通の窓
+では続ける(`ViewerViewModel.recordingRule`)。詳細と、置き場所の無い本としての淡色の一覧は
 [10「StackNest の本と通信」](10-sandbox-and-security.md#stacknest-の本と通信)。
 
 ## 削除とリセット

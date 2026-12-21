@@ -2268,18 +2268,18 @@
         }
       }
     },
-    "A StackNest book can’t be exported." : {
+    "Open “%@” from the app that handed it over." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A StackNest book can’t be exported."
+            "value" : "Open “%@” from the app that handed it over."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "StackNest の本は書き出せません。"
+            "value" : "“%@”は渡したアプリから開いてください。"
           }
         }
       }
@@ -2481,18 +2481,18 @@
         }
       }
     },
-    "“%@” came from StackNest. Open it again from StackNest." : {
+    "“%@” came from %@. Open it again from %@." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@” came from StackNest. Open it again from StackNest."
+            "value" : "“%1$@” came from %2$@. Open it again from %3$@."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「%@」は StackNest から受け取った本です。StackNest から開き直してください。"
+            "value" : "「%1$@」は %2$@ から受け取った本です。%3$@ から開き直してください。"
           }
         }
       }
@@ -3651,22 +3651,6 @@
         }
       }
     },
-    "%d book(s) from StackNest were skipped because StackNest books leave no saved data." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%d book(s) from StackNest were skipped because StackNest books leave no saved data."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "StackNest の本 %d 冊は、保存データを残さないため読み込みませんでした。"
-          }
-        }
-      }
-    },
     "%d book(s) were skipped because their files couldn't be found." : {
       "localizations" : {
         "en" : {
@@ -4381,18 +4365,18 @@
         }
       }
     },
-    "(StackNest) %@" : {
+    "(%@) %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "(StackNest) %@"
+            "value" : "(%1$@) %2$@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "(StackNest) %@"
+            "value" : "(%1$@) %2$@"
           }
         }
       }
@@ -4695,18 +4679,18 @@
         }
       }
     },
-    "A book from StackNest has no folder that qooViewer can open." : {
+    "A book from %@ has no folder that qooViewer can open." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A book from StackNest has no folder that qooViewer can open."
+            "value" : "A book from %@ has no folder that qooViewer can open."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "StackNest の本には、qooViewer で開けるフォルダがありません。"
+            "value" : "%@ の本には、qooViewer で開けるフォルダがありません。"
           }
         }
       }
@@ -7823,18 +7807,18 @@
         }
       }
     },
-    "Books from StackNest leave no history or saved data." : {
+    "Books from %@ leave no history or saved data." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Books from StackNest leave no history or saved data."
+            "value" : "Books from %@ leave no history or saved data."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "StackNest の本は、履歴と保存データを残しません。"
+            "value" : "%@ の本は、履歴と保存データを残しません。"
           }
         }
       }
@@ -21512,18 +21496,18 @@
         }
       }
     },
-    "Nothing is saved for books from StackNest." : {
+    "Nothing is saved for books from %@." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nothing is saved for books from StackNest."
+            "value" : "Nothing is saved for books from %@."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "StackNest の本については何も保存しません。"
+            "value" : "%@ の本については何も保存しません。"
           }
         }
       }

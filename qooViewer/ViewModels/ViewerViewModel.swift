@@ -298,7 +298,7 @@ final class ViewerViewModel: ObservableObject {
 
     /// pageKey → 利用者が記録した画像の向き(元の画素から見た時計回りの回転)。ここに無いページはファイルの向きに従う。
     /// 記録を残す本では保存データ(LayoutStore.pageRotations)そのもの。記録を残さない本(シークレットウインドウ・シークレット
-    /// フォルダ・StackNest ―― skipsPersistence)では、保存データに `inMemoryRotations` を重ねたもの(ユーザー要望: シークレットでない
+    /// フォルダ・同一性の付かない StackNest の本 ―― skipsPersistence)では、保存データに `inMemoryRotations` を重ねたもの(ユーザー要望: シークレットでない
     /// 場合だけ記憶する ―― 記録を残さない本でも回せるが、閉じれば忘れる)。差し替えの疑いがあり未解決の間は空(pageLayoutStates と同じ)。
     private(set) var pageRotations: [String: Int] = [:]
     /// 記録を残さない本でメモリの上だけ変えた向き(値が nil = 「元の向きに戻す」でファイルの向きにした)。
@@ -435,17 +435,20 @@ final class ViewerViewModel: ObservableObject {
     /// - Parameter diskCaches: そのディスクキャッシュの置き場所(BookDiskCaches)。テストは一時フォルダのものを渡し、
     ///   `usesDiskCaches: true` と組にしてキャッシュの経路を通す。
     /// - Parameter writesBackToStackNest: StackNest の参照ファイルの本で、読み進めたページを StackNest へ書き戻すか。
-    ///   呼び出し側(ContentView)が `!isPrivateWindow` を渡す。`skipsPersistence` とは別の引数なのは、StackNest の本は
-    ///   どの窓でも qooViewer に記録を残さない(`skipsPersistence` が真になる。MangaBook.leavesNoRecord)が、StackNest へ
+    ///   呼び出し側(ContentView)が `!isPrivateWindow` を渡す。`skipsPersistence` とは別の引数なのは、同一性の付かない StackNest の
+    ///   本は qooViewer に記録を残さない(`skipsPersistence` が真になる。MangaBook.leavesNoRecord)が、StackNest へ
     ///   位置を返すのは普通の窓では続けるため(2026-10-18、利用者の決定)。既定は書き戻さない(試験・ほかの呼び出し側が
     ///   黙って StackNest へ書かないように)。
     /// - Parameter stackNestProgressRegistry: 書き戻しの役を載せる部品の登録簿。終了のときに送り切るのは
     ///   `StackNestProgressRegistry.shared`(AppDelegate)なので、アプリは既定(nil = `shared`)のまま。試験は自分の登録簿を渡す(ViewerHarness。
     ///   プロセスで 1 つの登録簿に試験の役を残さない ―― 部品 0.2.0 で渡せるようになった)。
+    /// - Parameter stackNestProgressTiming: 書き戻しのまとめ待ちの時間。アプリは部品の既定(3 秒・最長 10 秒)のまま。試験は「試験の間には
+    ///   来ない」時間を渡し、閉じた・送り切ったことで送ったかを時間ではなく届いたかで確かめる(要求 Q48)。
     init(
         book incomingBook: MangaBook, records: Records, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, bookmarkStore: BookmarkStore,
         skipsPersistence: Bool = false, writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
+        stackNestProgressTiming: StackNestProgressReporter.Timing = .init(),
         usesDiskCaches: Bool? = nil, diskCaches: BookDiskCaches = .shared,
         initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
     ) {
@@ -631,10 +634,10 @@ final class ViewerViewModel: ObservableObject {
         // StackNest の参照ファイルの本は、StackNest で読んでいたページ(参照ファイルの startPage)から開く(形式の文書「What we ask
         // of viewers」)。initialPageID と同じく再開の確認は出さない。呼び出し側の指定(「同じフォルダの画像をすべて開く」)・隣の本の
         // 端(initialEdge)があればそちらが先。
-        // この本は qooViewer に読書位置を残さない(MangaBook.leavesNoRecord)ので、開く位置は常に StackNest が渡した位置になる
-        // (2026-10-18、利用者の決定。以前は qooViewer の読書位置の記録と参照ファイルの更新日時を比べて、新しい方から開いていた)。
+        // 開く位置は常に StackNest が渡した位置(2026-10-18、利用者の決定。以前は qooViewer の読書位置の記録と参照ファイルの更新日時を
+        // 比べて、新しい方から開いていた)。記録を残す本(同一性の付く本。2026-12-21)でも同じ。
         let initialPageID = initialPageID
-            ?? (initialEdge == nil ? Self.stackNestStartPageID(for: incomingBook) : nil)
+            ?? (initialEdge == nil ? incomingBook.startPageID : nil)
 
         var state: ReadingStateRow
         /// 前からの行の id(下の `ReadingStates.open`)。
@@ -836,15 +839,17 @@ final class ViewerViewModel: ObservableObject {
 
         // StackNest の参照ファイルの本: この本のセッションを持ち、読み進めたページを StackNest へ書き戻す役を用意する。
         // シークレットウインドウでは書き戻さない(writesBackToStackNest が偽。何も記録しない窓で、読んだ位置を StackNest へ書くのも
-        // 記録に当たる)。StackNest の本はどの窓でも skipsPersistence なので、そちらでは決めない。開いたページ
+        // 記録に当たる)。qooViewer の保存データ(skipsPersistence)とは別に決める(同一性の付かない本は記録を残さないが、書き戻しは
+        // 今どおり)。開いたページ
         // (startPage)は送らない(StackNest が知っている位置)。送信は部品の async の道で、スレッドを塞がない。
         // セッションは BookLoader が宛先を確かめた参照から作るので、ここで失敗するのは宛先の制限に掛かったときだけ(その本は
         // 開く時点で失敗している)。
         if let reference = incomingBook.stackNestReference {
-            stackNestBook = try? StackNestSessions.shared.book(for: reference, at: incomingBook.sourceURL)
+            stackNestBook = try? StackNestSessions.shared.book(opening: incomingBook, reference: reference)
             if let session = stackNestBook?.session, writesBackToStackNest {
                 stackNestProgress = StackNestProgressReporter(
-                    session: session, startPage: reference.startPage, registry: stackNestProgressRegistry ?? .shared
+                    session: session, startPage: reference.startPage, timing: stackNestProgressTiming,
+                    registry: stackNestProgressRegistry ?? .shared
                 ) { [weak self] failure in
                     // 書き戻しだけが見た恒久的な失敗(キャッシュにあるページを読んでいる間に施錠が変わった など)も本に記録する。
                     // 記録しないと、ページの要求がもう 1 度失敗して記録するまで問い合わせが続く(Book.record は恒久的な失敗の
@@ -1171,7 +1176,7 @@ final class ViewerViewModel: ObservableObject {
         stackNestBook = nil
         stackNestPrimeTask?.cancel()
         stackNestPrimeTask = nil
-        cancelStackNestPageInfoTasks()
+        cancelOnDemandPageInfoTasks()
         Task { [pageLoader] in await pageLoader.releaseAllResources() }
     }
 
@@ -1605,7 +1610,7 @@ final class ViewerViewModel: ObservableObject {
     /// この本の通過コマの絵の取り方。ネットワークボリュームかどうかはマウント表だけで決める(共有そのものには触らない。
     /// 読み込み層の隠し設定とは関わらせない)。
     private func flipTransitFrameSource() -> TransitFrameSource {
-        if book.isStackNestReference { return .cachedOnly }
+        if book.fetchesPagesOnDemand { return .cachedOnly }
         return FileSystem.volumes().traits(of: book.sourceURL).mayStall ? .decodesBriefly : .decodes
     }
 
@@ -2608,9 +2613,9 @@ final class ViewerViewModel: ObservableObject {
 
     private func persistState() {
         // StackNest へ書き戻すページ。番号は今の並び(除外・並べ替えの後)の位置ではなく、ページの名前が持つ StackNest の
-        // ページ番号(StackNestPageNaming)。読書位置の行を消した後(readingStateID が nil)でも StackNest の位置は進めてよいので、
+        // ページ番号(ページの名前から引く ―― StackNestSessions.Book.pageNumber(ofEntry:))。読書位置の行を消した後(readingStateID が nil)でも StackNest の位置は進めてよいので、
         // その判定より前に置く。
-        if let stackNestProgress, let page = pageKey(at: currentIndex).flatMap(StackNestPageNaming.pageIndex(fromEntryName:)) {
+        if let stackNestProgress, let page = pageKey(at: currentIndex).flatMap({ stackNestBook?.pageNumber(ofEntry: $0) }) {
             stackNestProgress.note(page: page)
         }
         // DB へ書かない本・消した行へは何も書かない(readingStateIDのコメント参照)。手放した後の書き込みも窓口が保存する
@@ -2685,13 +2690,13 @@ final class ViewerViewModel: ObservableObject {
         // すぐに「前のページへ戻る」を行うケースに備える。
         primeWideImageCache(around: targetIndex, radius: max(Int(preferences.prefetchPageCount), 2))
         // 前の表示が始めた「情報を見る」の先回り取得も止める(StackNest の本だけが控える。cachePageImageInfo)。
-        cancelStackNestPageInfoTasks()
+        cancelOnDemandPageInfoTasks()
 
         // StackNest の本は、表示するページを頼む**前に**先読みを始める(2026-10-19 の実測: 1 ページの往復に 300 ms かかる StackNest で、
         // 先読みの外へ飛ぶと 660 ms かかった ―― 見開きの 2 枚目を 1 枚目が届いてから頼むので、往復 2 回ぶん待っていた)。先読みは
         // 表示中のページの直後から並べるので、相方のページも 1 枚目と並行して取り寄せ始め、下の 2 枚目の表示要求はそこへ合流する
         // (PageLoader.pixels の合流と、門の表示の列への格上げ)。手元の本では取り出しが速いので、これまでどおり表示の後に始める。
-        if book.isStackNestReference, prefetch {
+        if book.fetchesPagesOnDemand, prefetch {
             await pageLoader.prefetch(
                 around: targetIndex, radius: max(Int(preferences.prefetchPageCount), 0),
                 displayedPageCount: displayMode == .spread ? 2 : 1
@@ -2703,7 +2708,7 @@ final class ViewerViewModel: ObservableObject {
         // 組まないと分かったら(1 枚目が横長など)取り消す。先読みの範囲に入っていれば、取り寄せは先読みとして続く。
         let partnerIndex = targetIndex + 1
         let partnerTask: Task<CGImage?, Never>? =
-            book.isStackNestReference && displayMode == .spread && book.pages.indices.contains(partnerIndex)
+            book.fetchesPagesOnDemand && displayMode == .spread && book.pages.indices.contains(partnerIndex)
             ? Task { [pageLoader] in await pageLoader.pageImage(at: partnerIndex) } : nil
         defer { partnerTask?.cancel() }
 
@@ -2759,7 +2764,7 @@ final class ViewerViewModel: ObservableObject {
         // StackNest へもう一度頼むことになる。CI で一度、StackNest が直る前に出したこの要求(500)に、直った後の同じページの表示が
         // 相乗りして読めなかった(StackNestPageFailureTests。primeWideImageCache の止め方も同じ件。表示できたページの分は控えて次の
         // 表示で取り消す ―― cachePageImageInfo)。「情報を見る」のパネルは開いたときに取りに行く(pageImageInfo(forPageKey:))。
-        if !(book.isStackNestReference && images.isEmpty) {
+        if !(book.fetchesPagesOnDemand && images.isEmpty) {
             cachePageImageInfo(at: targetIndex)
         }
         if images.count > 1 {
@@ -2845,18 +2850,18 @@ final class ViewerViewModel: ObservableObject {
         // 控え(PageLoader.headerInfoCache)が無ければ StackNest へもう一度頼むので、控えずにいると、StackNest が直る前に出したこの
         // 要求(500)に、直った後の同じページの表示が相乗りして読めない(primeWideImageCache の止め方と同じ件)。取り消しは Task の
         // 取り消しで部品の要求まで届く(pageImageInfo → rawData → pageData は同じ Task の中)。
-        if book.isStackNestReference {
-            stackNestPageInfoTasks.append(task)
+        if book.fetchesPagesOnDemand {
+            onDemandPageInfoTasks.append(task)
         }
     }
 
     /// StackNest の本で、直前の表示が始めた「情報を見る」の先回り取得(`cachePageImageInfo`)。
-    private var stackNestPageInfoTasks: [Task<Void, Never>] = []
+    private var onDemandPageInfoTasks: [Task<Void, Never>] = []
 
-    /// `stackNestPageInfoTasks` を取り消して空にする。
-    private func cancelStackNestPageInfoTasks() {
-        for task in stackNestPageInfoTasks { task.cancel() }
-        stackNestPageInfoTasks = []
+    /// `onDemandPageInfoTasks` を取り消して空にする。
+    private func cancelOnDemandPageInfoTasks() {
+        for task in onDemandPageInfoTasks { task.cancel() }
+        onDemandPageInfoTasks = []
     }
 
     /// index付近(前後radius枚)のうち、まだwideImageCacheに判定結果が無いページについて、
@@ -2887,7 +2892,7 @@ final class ViewerViewModel: ObservableObject {
         // 調べるページが無くても止める(2026-11-23): 以前は置き換えるときにだけ止めていたので、調べ終えた近傍へ戻ると、離れた
         // 場所の下調べが走り続けた。CI で一度、StackNest が直る前に出したその下調べの要求(500)に、直った後の同じページの表示が
         // 相乗り(部品は同じページの飛んでいる要求をまとめる)して読めなかった(StackNestPageFailureTests)。
-        if book.isStackNestReference {
+        if book.fetchesPagesOnDemand {
             stackNestPrimeTask?.cancel()
             stackNestPrimeTask = nil
         }
@@ -2898,7 +2903,7 @@ final class ViewerViewModel: ObservableObject {
         let missingIndices = (lower...upper).filter { cachedIsWideImage(at: $0) == nil }
         guard !missingIndices.isEmpty else { return }
 
-        let isRemote = book.isStackNestReference
+        let isRemote = book.fetchesPagesOnDemand
         let task = Task { [weak self] in
             guard let self else { return }
             for pageIndex in missingIndices {
@@ -2915,7 +2920,7 @@ final class ViewerViewModel: ObservableObject {
         // StackNest の本では、前のページで始めた下調べを止める(2026-10-18 のレビュー): 寸法は 1 枚ずつ取り寄せるほかなく、
         // ページを速く送ると、送るたびに始まる直列の下調べが積み重なって、もう見ていないページを何分も取り寄せ続けた。
         // ほかの本は今までどおり(手元の読み取りは速く、積み重なっても待たない)。
-        if book.isStackNestReference {
+        if book.fetchesPagesOnDemand {
             stackNestPrimeTask = task
         }
     }
@@ -2938,7 +2943,7 @@ final class ViewerViewModel: ObservableObject {
     /// ページの一時的な失敗)。ページを送るたびに呼ばれる。恒久的な失敗は、直前に知らせたのと同じ種類なら showStackNestFailure が
     /// 出さない。一時的な失敗は読めなかったページのたびに出す(直ったかどうかは、次に読めるかで分かる)。
     private func showStackNestPageFailureIfNeeded(at index: Int) {
-        let page = pageKey(at: index).flatMap(StackNestPageNaming.pageIndex(fromEntryName:))
+        let page = pageKey(at: index).flatMap { stackNestBook?.pageNumber(ofEntry: $0) }
         guard let failure = stackNestBook?.pageFailureToShow(page: page) else { return }
         showStackNestFailure(failure)
     }
@@ -2952,30 +2957,20 @@ final class ViewerViewModel: ObservableObject {
         (isPrivateWindow || bookLeavesNoRecord, !isPrivateWindow)
     }
 
-    /// 参照ファイルの本で、開くページ(参照ファイルの startPage)の `PageRef.id`。番号は除外・並べ替えの前の本で数える
-    /// (startPage は StackNest のページ番号)。範囲外なら最後のページ。参照ファイルの本でなければ nil。
-    /// そのページを利用者が除外していると、並びを組み直した本に ID が無いので init は通常の判定へ落ちる(環境設定が「尋ねる」
-    /// なら再開の確認が出る。まれなので受け入れる)。
-    static func stackNestStartPageID(for book: MangaBook) -> String? {
-        guard let reference = book.stackNestReference, !book.pages.isEmpty else { return nil }
-        let name = StackNestPageNaming.entryName(
-            forPage: StackNestBookReference.clampedStartPage(reference.startPage, pageCount: book.pages.count)
-        )
-        return book.pages.first { $0.sortKey == name }?.id
-    }
-
-    /// 開いた本の全体を走査してよいか(横長の判定の下調べ)。参照ファイルの本はしない: 1 ページごとに
-    /// StackNest への往復(ページ全体の取得)になり、開くたびにページ数ぶんの要求が走る。横長の判定は表示したページの近傍
-    /// (primeWideImageCache)だけで行う(レイアウトの自動計算は、記録を残さない本なのでそもそも走らない ―― skipsPersistence)。
+    /// 開いた本の全体を走査してよいか(横長の判定の下調べ)。ページを 1 枚ずつ取り寄せる本(StackNest の本)はしない: 1 ページごとに
+    /// 往復(ページ全体の取得)になり、開くたびにページ数ぶんの要求が走る。横長の判定は表示したページの近傍
+    /// (primeWideImageCache)だけで行う。レイアウトの自動計算はほかの本と同じく走る(記録を残す本だけ。結果は保存され、保存データの
+    /// ある本では走らないので、取り寄せは最初の 1 回 ―― 2026-12-21)。
     static func scansWholeBook(_ book: MangaBook) -> Bool {
-        book.stackNestReference == nil
+        !book.fetchesPagesOnDemand
     }
 
     /// 開いた本をメタデータ(メタデータ生成の母体)に登録するか。シークレットウインドウの本は登録しない(従来どおり)。
-    /// StackNest の参照ファイルの本も登録しない: 行が StackNest の Application Support の中のパスを指し、
-    /// 参照ファイルが消えると「見つからない」本として残る。書誌は StackNest の側で持つ。
+    /// 鍵がファイルを指さない本(StackNest から渡された本)も登録しない(2026-12-21、利用者の決定「メタデータは今回非対応」):
+    /// 登録したメタデータを使う機能(コレクションの題名・スマートライブラリ・書き出しへの埋め込み)にこの本は入らず、メタデータの
+    /// 編集ウインドウ・起動時の読みだけの行の掃除・生成はファイルの本を前提にしている。書誌は StackNest の側で持つ。
     static func registersMetadata(for book: MangaBook, skipsPersistence: Bool) -> Bool {
-        !skipsPersistence && !book.isStackNestReference
+        !skipsPersistence && PlaceKey.pointsToFile(book.id)
     }
 
     /// 本全体の下調べが、最初の先読みの終わりを待つ上限(秒)。
@@ -3318,6 +3313,7 @@ final class ViewerViewModel: ObservableObject {
             origin: rawBook.origin,
             // これも引き継ぎ必須。落とすと、ページは読めても書き戻し・ディスクキャッシュの除外・下調べの省略が効かなくなる。
             stackNestReference: rawBook.stackNestReference,
+            stackNestPageNames: rawBook.stackNestPageNames,
             // これも引き継ぎ必須(落とすと、シークレットフォルダの本が並べ替えの後から記録の残る本に変わる)。
             isInSecretFolder: rawBook.isInSecretFolder,
             // これも引き継ぎ必須(落とすと、レイアウト・ブックマークの行を作るたびにメインで元ファイルへ問い合わせる ――

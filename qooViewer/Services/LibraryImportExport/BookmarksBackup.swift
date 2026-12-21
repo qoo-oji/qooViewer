@@ -18,14 +18,26 @@ extension LibraryImportExportService {
                 .sorted { $0.pageIndex < $1.pageIndex }
                 .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
             guard !bookmarks.isEmpty else { continue }
-            // この本の識別子は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
-            var fileNodeIdentifier = stores.bookmarks.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]?.fileNodeIdentifier
+            // この本の識別子と名前は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
+            let anchors = stores.bookmarks.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]
+            var fileNodeIdentifier = anchors?.fileNodeIdentifier
             guard let book = await loadBook(
                 bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
                 stores: stores,
                 cachesPageList: cachesPageList, makesBookmark: false
             ) else {
-                skipped.append(group.bookID)
+                // 本を読み込めない(見つからない・ボリュームが繋がっていない・ファイルでない本)ときも、鍵を持つ行は記録の鍵のまま運ぶ
+                // (読書状態と同じ形。2026-12-21 ―― 以前は外していた)。鍵の無い古い行(1.36 以前)は本が無いと鍵へ直せないので落とし、
+                // その本を「見つからなかったファイル」に並べる。
+                if bookmarks.contains(where: { $0.pageKey == nil }) { skipped.append(group.bookID) }
+                let entries = bookmarks.compactMap { bookmark in
+                    bookmark.pageKey.map { ExportedBookmark(page: $0, name: bookmark.name) }
+                }
+                guard !entries.isEmpty else { continue }
+                result.append(ExportedBookmarkEntry(
+                    bookID: group.bookID, inodeNumber: fileNodeIdentifier?.inodeNumber,
+                    volumeDeviceNumber: fileNodeIdentifier?.volumeDeviceNumber, volumeUUID: fileNodeIdentifier?.volumeUUID,
+                    name: anchors?.name, bookmarks: entries))
                 continue
             }
             // ユーザー要望(後方互換性): この本のブックマークに1件も識別子が無かった場合でも、
@@ -65,6 +77,7 @@ extension LibraryImportExportService {
                     inodeNumber: fileNodeIdentifier?.inodeNumber,
                     volumeDeviceNumber: fileNodeIdentifier?.volumeDeviceNumber,
                     volumeUUID: fileNodeIdentifier?.volumeUUID,
+                    name: anchors?.name,
                     bookmarks: entries
                 )
             )
@@ -84,7 +97,23 @@ extension LibraryImportExportService {
                 stores: stores,
                 cachesPageList: cachesPageList, makesBookmark: false
             ) else {
-                summary.bookmarksSkippedBookIDs.append(entry.bookID)
+                // 本を読み込めないときは、JSON の鍵のまま足す(読書状態と同じ形。2026-12-21 ―― 以前は飛ばしていた)。番号はファイルの中の
+                // 並びで、本を開いたときに鍵から振り直される(BookmarkStore.resolveKeys)。名前は鍵がファイルを指さない本だけが持つ。
+                let recording = Recording.of(bookID: entry.bookID, leavesNoRecord: false)
+                guard recording == .kept else {
+                    summary.secretFolderSkippedBookIDs.insert(entry.bookID)
+                    continue
+                }
+                if policy == .overwrite { stores.bookmarks.deleteAllBookmarks(forBookID: entry.bookID) }
+                let rows = entry.bookmarks.enumerated().map { index, bookmark in
+                    BookmarkRow(bookID: entry.bookID, pageIndex: index, pageKey: bookmark.page, name: bookmark.name)
+                }
+                let addedCount = stores.bookmarks.addBookmarks(
+                    rows, forBookID: entry.bookID, anchors: BookRowAnchors(name: entry.name), recording: recording)
+                if addedCount > 0 {
+                    summary.bookmarksImportedBooks += 1
+                    summary.bookmarksImportedEntries += addedCount
+                }
                 continue
             }
             // ファイルノード識別子による解決の結果、実際のbookID(book.id)がJSON上のbookIDと

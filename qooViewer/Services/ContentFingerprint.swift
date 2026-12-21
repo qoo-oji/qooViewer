@@ -41,6 +41,9 @@ enum ContentFingerprint {
     /// 照合は差し替えなし(指紋の仕組みを入れる前の行と同じ扱い。日時の無い指紋を記録すると、次に事実を持って開いたときに「日時が
     /// 違う」と誤って差し替えと判定する)。
     static func current(for book: MangaBook) -> Snapshot? {
+        // ファイルでない本(StackNest から渡された本)は置き場所の事実を持たない。同じ本であることは同一性の鍵が保証するので比べない
+        // (指紋の無い本の今の扱い ―― 2026-12-21)。
+        guard PlaceKey.pointsToFile(book.id) else { return nil }
         guard let facts = book.sourceFacts else {
             BookSourceFacts.noteMissingFacts(book, "ContentFingerprint.current")
             return nil

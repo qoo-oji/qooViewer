@@ -481,9 +481,9 @@ class BookExportViewModel: ObservableObject {
         // 全部数えるとスマートライブラリの全冊が並び、メタデータの知らせのたびに全冊のブックマークを解決し直した)。
         bookIDs.formUnion(metadataStore.registeredBookIDs.filter { metadataStore.metadata(forBookID: $0).map { !$0.isParsedOnly } ?? false })
 
-        // StackNest の参照ファイルの本は書き出さない: 全ページを鍵付きで取り直すことになる。StackNest の本は記録を残さない
-        // (MangaBook.leavesNoRecord)ので行は作られないが、以前のビルドや手で作った保存データに行が残っていても、一覧に並べない。
-        bookIDs = bookIDs.filter { !isStackNestReferenceFile($0) }
+        // ファイルの本だけ(鍵がファイルを指さない本 ―― StackNest から渡された本 ―― は書き出さない: 全ページを鍵付きで取り直すことに
+        // なる。MangaBook.canBeExported)。
+        bookIDs = bookIDs.filter(PlaceKey.pointsToFile)
 
         let records = metadataStore.records
         reloadGeneration &+= 1
@@ -533,8 +533,6 @@ class BookExportViewModel: ObservableObject {
     /// reload()の絞り込み結果を反映して、一覧を組み立てる。
     func applyEligibleBookIDs(_ eligibleIDs: Set<String>, generation: Int) {
         isReloading = false
-        // 二重の守り(reload() で落とした上で、ここでも一覧に載せない)。
-        let eligibleIDs = eligibleIDs.filter { !isStackNestReferenceFile($0) }
         defer {
             // 絞り込み中に来ていたreload()の要求があれば、ここでやり直す。
             if needsAnotherReload {
@@ -993,10 +991,6 @@ class BookExportViewModel: ObservableObject {
         // Task へ移る間に届いた付け替えを当ててから引く(以前はここで数え始めたので、それらを当てずに古い bookID で引き、「見つからない」
         // と数えた。A5-2)。
         let row = followingRelocations(target, since: noticesApplied)
-        // StackNest の参照ファイルの本は、どの経路から来ても書き出さない(鍵付きの全ページ取得になる)。
-        guard !isStackNestReferenceFile(row.bookID) else {
-            throw SimpleError(message: preferences.effectiveLocale.text("A StackNest book can’t be exported."))
-        }
         let noticesBeforeLoading = relocationsDuringExport.count
         guard let sourceURL = await resolveSourceURL(forBookID: row.bookID) else {
             throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))

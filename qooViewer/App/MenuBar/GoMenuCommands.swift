@@ -70,7 +70,7 @@ struct GoMenuCommands: MenuBarCommands {
         Divider()
 
         // 置き場所の無い本(StackNest の本)には前後の本が無い(MangaBook.hasBrowsableLocation)。
-        let hasAdjacentBooks = hasBook && menuCheckmarkState?.shownBook.isStackNestReference != true
+        let hasAdjacentBooks = hasBook && menuCheckmarkState?.shownBook.hasBrowsableLocation != false
 
         // 相手は淡色と同じ「画面に出ている本」(MenuCheckmarkState.shownBook。レビュー R5-3 と同じ決まり ―― 以前は currentBook で、本の受け渡しの間は
         // 画面に出ていない次の本から進もうとした)。

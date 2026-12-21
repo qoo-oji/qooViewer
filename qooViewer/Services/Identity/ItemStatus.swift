@@ -9,7 +9,7 @@ import os
 /// 開く前の確かめ・同期フォルダ・自動リネームの対象フォルダ ……)。手がかり(ブックマーク・記録したパス・ボリューム)から
 /// 場所を割り出す手順はここ 1 か所にし、各機能は答えを自分の扱い(淡色・掃除・尋ねる・開く)へ写すだけにする。
 ///
-/// ■ 7 通り
+/// ■ 8 通り(2026-12-21 に、ファイルを指さない鍵の答え `opensFromItsApp` を足した)
 /// 「無い」と言うのは OS が**その名前のものは無い**と答えたとき(`ENOENT` / `ENOTDIR`)と、ブックマークがそう答えたときだけ。
 /// 許可が無い(`EPERM` / `EACCES`)・応答しない(それ以外の失敗)・場所を確定できない(ブックマークが使えない)は別の答えにして、
 /// 「無い」に読み替えるかは機能が決める(今の扱いのまま。読めなかったことを「無い」にすると、消してはいけない行が消える)。
@@ -29,9 +29,13 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// 場所を確定できない: ブックマークが使えない、または指す先が無い。記録したパスに何かあればそれ(`somethingAtRecordedPath`)
     /// ―― ブックマークが指していた項目かは分からない(同じパスに別のファイルが置かれたのかもしれない)。
     case undetermined(somethingAtRecordedPath: URL?)
+    /// ファイルでない項目(記録の鍵がパスでない ―― StackNest から渡された本の `stacknest:<同一性>`)。ファイルに触れずに答える。
+    /// 置き場所が無いので、qooViewer からは開けず、渡したアプリから開いてもらう(2026-12-21)。将来そのアプリへ開き直しを頼めるように
+    /// なったら、この答えの写し方(`BookOpenFailure`)を変える。
+    case opensFromItsApp
 
     // 答えの読み方は 2 つ(2026-12-19。以前は 15 か所が、ゴミ箱の中・場所を確定できない本をそれぞれに写していた)。どちらでもない扱い
-    // (保存データを動かす・消す、理由を言い分ける)だけが 7 通りを自分で写す。
+    // (保存データを動かす・消す、理由を言い分ける)だけが 8 通りを自分で写す。
 
     /// **利用者が使う**項目の場所(開く・一覧・書き出す・表紙・情報の表示・履歴の掃除)。ゴミ箱の中は使えない ―― 利用者にとって、ゴミ箱に
     /// 入れた = 削除した(要求 Q43)。ブックマークが使えなくても、記録したパスに在れば(ゴミ箱の外なら)それ。
@@ -39,7 +43,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         switch self {
         case .present(let url): url
         case .undetermined(let url?): Self.isInTrash(url) ? nil : url
-        case .undetermined(nil), .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission: nil
+        case .undetermined(nil), .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .opensFromItsApp: nil
         }
     }
 
@@ -48,7 +52,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     var trackedURL: URL? {
         switch self {
         case .present(let url), .inTrash(let url), .undetermined(let url?): url
-        case .undetermined(nil), .absent, .volumeNotConnected, .notResponding, .noPermission: nil
+        case .undetermined(nil), .absent, .volumeNotConnected, .notResponding, .noPermission, .opensFromItsApp: nil
         }
     }
 
@@ -138,6 +142,8 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         _ material: Material, volumes: Volumes, purpose: BookmarkPurpose = .background, files: FileProbe? = nil,
         access: borrowing FileAccess
     ) -> ItemStatus {
+        // 記録の鍵がパスでない項目はファイルに触れない(作業フォルダの下の偽のパスを見ない)。
+        if let recordedPath = material.recordedPath, !PlaceKey.pointsToFile(recordedPath) { return .opensFromItsApp }
         /// ブックマークが「その項目はもう無い」と言った(解いた先がスコープの中で無い、またはブックマーク自体がそう答えた)。
         var bookmarkSaysGone = false
         /// ブックマークは場所を指したが、そこが許可の外で見えなかった(その場所に在るかもしれない)。

@@ -924,7 +924,7 @@ final class CollectionStore: ObservableObject {
         // ここで): 参照ファイルは StackNest が開くたびに書き直し期限が切れると消すファイルで、行が消えるパスを指し、表紙を作る
         // 待ち行列が鍵の付いた要求を StackNest へ出し続ける。名前だけでなく実ファイルかも見る(同じ名前のフォルダは、BookLoader と
         // 同じくフォルダの本)。
-        if !isDirectory, isStackNestReferenceFile(url.lastPathComponent) { return nil }
+        if !isDirectory, isHandoffFile(url.lastPathComponent) { return nil }
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ入れない ―― 以前どおり)。
         guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access), let bookmarkData = anchors.bookmarkData else { return nil }
         let title = BookFileName.displayName(forBookID: url.path)

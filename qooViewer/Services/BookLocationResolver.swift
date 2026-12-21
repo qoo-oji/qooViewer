@@ -73,7 +73,7 @@ nonisolated enum BookLocationResolver {
         switch status {
         case .inTrash, .absent: return .missing
         case .volumeNotConnected: return .volumeUnavailable
-        case .present, .noPermission, .notResponding, .undetermined: return .unreachable
+        case .present, .noPermission, .notResponding, .undetermined, .opensFromItsApp: return .unreachable
         }
     }
 }

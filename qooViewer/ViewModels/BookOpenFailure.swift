@@ -1,6 +1,6 @@
 import AppKit
 
-/// 本を開けなかった理由(2026-12-20。履歴・コレクション・スマートライブラリ・編集ウインドウが同じ 5 つで言う。以前は画面ごとに
+/// 本を開けなかった理由(2026-12-20。履歴・コレクション・スマートライブラリ・編集ウインドウが同じ理由で言う。2026-12-21 に「渡したアプリから開く」を足して 6 つ。以前は画面ごとに
 /// 型と写し方が違い、外しているだけのボリュームの本を「見つかりません」と言う画面があった)。
 ///
 /// 元になるのは開く前の確かめの答え(`StoredBookLocator.check`)。
@@ -15,6 +15,8 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     case unreadable
     /// 応答しない(期限までに確かめが返ってこなかったときも)。無いとは言い切れない。
     case timedOut
+    /// ファイルでない本(StackNest から渡された本)。qooViewer からは開けず、渡したアプリから開いてもらう(`ItemStatus.opensFromItsApp`)。
+    case opensFromItsApp
 
     /// 確かめの答えから。開けるなら nil。`status` が nil なのは期限切れ。
     init?(_ status: ItemStatus?) {
@@ -26,6 +28,7 @@ nonisolated enum BookOpenFailure: Error, Equatable {
         case .volumeNotConnected: self = .volumeNotConnected
         case .notResponding: self = .timedOut
         case .present, .noPermission, .undetermined: self = .unreadable
+        case .opensFromItsApp: self = .opensFromItsApp
         }
     }
 
@@ -35,7 +38,7 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     var removesEntry: Bool {
         switch self {
         case .inTrash, .missing, .unreadable: true
-        case .volumeNotConnected, .timedOut: false
+        case .volumeNotConnected, .timedOut, .opensFromItsApp: false
         }
     }
 
@@ -47,6 +50,7 @@ nonisolated enum BookOpenFailure: Error, Equatable {
         case .missing: locale.text("“%@” can’t be found.")
         case .unreadable: locale.text("“%@” can’t be opened because its location can’t be read.")
         case .timedOut: locale.text("The location of “%@” isn’t responding.")
+        case .opensFromItsApp: locale.text("Open “%@” from the app that handed it over.")
         }
         return String(format: format, name)
     }
