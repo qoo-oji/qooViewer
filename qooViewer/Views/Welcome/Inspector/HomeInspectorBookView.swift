@@ -339,7 +339,7 @@ struct HomeInspectorBookView: View {
         switch ItemStatus.judgePath(url, mounts: mounts, access: access) {
         case .present: break
         case .inTrash, .absent, .volumeNotConnected: return .absent
-        case .notResponding, .noPermission, .undetermined: return .unknown
+        case .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .unknown
         }
         var kindCache: [String: String] = [:]
         return .present(FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access))

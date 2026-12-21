@@ -449,15 +449,24 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   - StackNest は、リモートのライブラリの本を取り次ぐときに、ページを内蔵ビューアと共有するディスクのキャッシュに入れ、開いたページの近くを
     自分でも先読みします(StackNest の `ViewerRelayCache`)。キャッシュを使うのは幅を指定しない(または内蔵の 1600 px の)要求だけなので、
     **qooViewer は `?maxw=` を付けない** ―― サムネイルを小さく頼むと、毎回リモートへ取りに行く。
-- 寸法の下調べで取ったバイト列のヘッダーは控え(`headerInfoCache`)、「情報を見る」の形式と名前は中身から決めます(ページの名前
-  `000041.jpg` は仮のもの)。寸法の下調べは、同じページの絵をもう取り寄せていればそれを待って、届いた中身のヘッダーで答えます
+- **ページの名前**(2026-12-21): manifest に名前を頼み(部品 0.3.0 の `Configuration.requestsPageNames` → `manifest?pageNames=1`。
+  接続の決まり `StackNestConnectorPolicy` は manifest にだけこの問い合わせを許す)、返ってきた本(書庫・フォルダの本)は本の中の名前
+  (`フォルダ/001.jpg`)をページの鍵・本の中身ブラウザ・「情報を見る」の名前にします。並びは StackNest の番号の順のまま
+  (`pageOrderSource: .document`)。名前 → 番号は開くときの manifest の名前から引きます(`StackNestSessions.Book.pageNumber(ofEntry:)`)。名前は本が運び
+  (`MangaBook.stackNestPageNames`)、ビューア・PageLoader がセッションを得るとき(`StackNestSessions.book(opening:reference:)`)に覚えさせます
+  ―― セッションは参照ファイルごとに弱く共有されるので、開くときに manifest を読んだセッションは、ビューアが作る前に手放されうる
+  (セッションだけに覚えさせていた実装の途中の版では、ビューアの取り寄せ・書き戻しが番号を引けなかった)。
+  名前を返さない本(PDF・EPUB・古い StackNest)と数の合わない一覧(部品が丸ごと nil にする)は番号の名前(`000041.jpg`)のままです。
+  StackNest でページを足し引きしても、名前の鍵のブックマーク・レイアウトは同じページを指します。
+- 寸法の下調べで取ったバイト列のヘッダーは控え(`headerInfoCache`)、「情報を見る」の形式と拡張子は中身から決めます(番号の名前は
+  仮のもの、本の中の名前もバイト列が元のファイルのままかは確かめていない ―― `MangaBook.pageNamesShowFormat`)。寸法の下調べは、同じページの絵をもう取り寄せていればそれを待って、届いた中身のヘッダーで答えます
   (先読みと同じページを別々に取りに行き、背景の枠を取り合っていた)。
 - 部品のページのキャッシュ(直近 8 ページ・64 MiB)は、受け取ったページから同じ決まりで見積もってリソースモニタに出します
   (`StackNestSessions.Book.memoryUsageItems`。量は部品 0.2.0 の `cachedPageBytes` と、受け取りの途中の本文 `bufferedResponseBytes`。
   0.1.0 は量を外へ出さなかったので、受け取ったページから部品のキャッシュの決まりをなぞって見積もっていた)。ビューアの後始末(`releaseResources`)はセッションと書き戻しの役を
   手放し(最初の案は手放さず、旧世代のビューモデルが 64 MiB と URLSession を抱えた)、PageLoader は手放した後に reader を作り直しません。
-- 開いたときの本全体の下調べはしません(横長の判定は表示したページの近傍だけ)。レイアウトの計算は、記録を残さない本なので
-  そもそも走りません(下の「記録を残さない」)。
+- 開いたときの本全体の下調べはしません(横長の判定は表示したページの近傍だけ。`MangaBook.fetchesPagesOnDemand`)。自動レイアウトは
+  共通の流れのまま走り(記録を残す本だけ)、最初の 1 回は全ページの寸法を取り寄せます。結果は保存され、保存データのある本では走りません。
 
 ### 鍵・記録・ほかの機能との関係
 
@@ -470,19 +479,27 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   取ります**(2026-10-25。v1.85 のリリースの CI で、同じ鍵のまま開く位置だけを書き直す試験が、閉じたビューアのセッションが残っていると
   古い開始ページから開いた)。StackNest は渡すたびに新しい鍵を出すので(`ExternalViewerHandoff` の `openLocal` / `openRemote` が書く直前に
   `ViewerTokenStore.issue` ―― 本家 main `1b616bc` で確認)、本番では鍵が変わってセッションも作り直されます。
-- **記録を残さない**(2026-10-18、利用者の決定「シークレットフォルダの本と同じ扱い」。`MangaBook.leavesNoRecord`): 参照ファイルは
-  開くたびに同じパスへ新しい鍵で書き直され、中身が前回と同じ本かを qooViewer から確かめる手段がありません(本の置き場所も中身の
-  指紋も届かない)。そのまま読書位置・ブックマーク・レイアウトを残すと、別の本や増減したページに古い記録が当たりえます。そのため
-  どの窓でも、履歴・読書位置・ブックマーク・レイアウト・メタデータ・「前回の本」のどれも書きません(`ViewerViewModel.skipsPersistence`)。
-  保存データの読み込みも、どのカテゴリでも参照ファイルの本を外し(`LibraryImportExportService.removingStackNestBooks`。StackNest へも
-  問い合わせない)、外した冊数を結果に出します。表示している間は外観をシークレットの
-  揃いにし、タイトルを「(StackNest) 題名」(シークレットウインドウでは「(シークレット) (StackNest) 題名」)にし、出たときに一度だけ
-  知らせます(`ContentView.showsAsPrivate`・`NoRecordReason`。シークレットウインドウでは知らせない)。ブックマークとレイアウトを
-  StackNest の本で使えるようにするか(同じ本だと確かめる手がかり ―― manifest の `etag` など ―― を何にするか)は、別に決めます。今は
-  記録を残さない本として淡色です。
-- **開く位置**: いつも参照ファイルの `startPage` から開き、再開の確認は出しません(`ViewerViewModel.stackNestStartPageID`)。
-  読み方向は manifest の向きで、切り替えはその場だけです。最初の案は qooViewer の読書位置を残し、履歴から開き直すと古い
-  `startPage` で開いて巻き戻していました(その後の修正で更新日時を比べたが、記録を残さないことにしたので要らなくなった)。
+- **記録は同一性の鍵で**(2026-12-21。部品 0.3.0 の manifest の `bookIdentity` ―― StackNest がライブラリ・本の番号・取り込みの印から作る、
+  改題・移動・再起動・中継を通して変わらない値): 同一性の付く本は記録の鍵を `stacknest:<同一性>` にし(`BookLoader.stackNestReferenceBook`)、
+  ブックマーク・レイアウト・回転・読書状態を、ファイルの本と同じ窓口(`Recording`・同定の記録 `ItemRecords`)で残します。鍵はファイルを
+  指さないので(`PlaceKey.pointsToFile`)、同定の記録の答えは「渡したアプリから開く」(`ItemStatus.opensFromItsApp`。ファイルには触れない)、
+  一覧に出す名前は最後に開いたときの題名を記録に持ちます(`ItemRecord.name`、`ItemRecords.names(for:)`)。差し替えの確かめ(`ContentFingerprint`)は
+  ファイルの事実を持たないので出しません(同一性が同じ本を保証する)。知っている本の母体(掃除・移動の追従・表紙の照合・書き出し)は
+  ファイルを指す鍵だけです(`KnownBooks`)。保存データの JSON は、ブックマーク・レイアウトとも本を読み込めなくても記録の鍵のまま運び、
+  ファイルを指さない鍵の本だけ名前の欄(`name`)を持ちます。
+- **同一性の付かない本は記録を残さない**(2026-10-18、利用者の決定「シークレットフォルダの本と同じ扱い」。`MangaBook.hasRecordKey` →
+  `leavesNoRecord`): StackNest 0.17 以前は同一性を返さず、参照ファイルは開くたびに同じパスへ書き直されるので、前回と同じ本かを確かめられ
+  ません。どの窓でも何も書かず(`ViewerViewModel.skipsPersistence`)、表示している間は外観をシークレットの揃いにし、出たときに一度だけ
+  知らせます(`ContentView.showsAsPrivate`・`NoRecordReason.handedOver`。シークレットウインドウでは知らせない)。
+- **開き直す記録は残さない**(`MangaBook.canBeReopened`): qooViewer から StackNest の本を開き直す口は無いので、同一性の付く本でも履歴・
+  起動時の「前回の本」・ホームの「直前の本へ戻る」・コレクションへの登録は使いません。メタデータにも登録しません(登録したメタデータを使う
+  機能 ―― コレクションの題名・スマートライブラリ・書き出しへの埋め込み ―― に StackNest の本は入らない。依頼者の決定 2026-12-21)。
+  タイトルは「(StackNest) 題名」(シークレットウインドウでは「(シークレット) (StackNest) 題名」)。
+- **編集ウインドウ**: 記録のある StackNest の本は、ブックマーク・レイアウトの編集の一覧に記録の名前で並び(形式のバッジは出さない)、開く操作と
+  右のページ一覧は「“題名” は、渡したアプリから開いてください。」(`BookOpenFailure.opensFromItsApp`)。行は削除できます。
+- **開く位置**: いつも参照ファイルの `startPage` から開き、再開の確認は出しません(`MangaBook.startPageID`。記録を残す本でも同じ)。
+  読み方向は、初めて開いたときに manifest の向きを取り込み、以後は qooViewer で切り替えた向きを覚えます(記録を残す本。EPUB・PDF と同じ)。
+  最初の案は qooViewer の読書位置を残し、履歴から開き直すと古い `startPage` で開いて巻き戻していました。
 - **本の置き場所が無い**(`MangaBook.hasBrowsableLocation`): 参照ファイルのフォルダは StackNest の受け渡し用の場所で、本の置き場所
   ではありません(並ぶのはほかの本の参照ファイル)。前の本・次の本、「同じフォルダのファイルを開く」、Finder・ファイルブラウザで
   表示(ページの右クリックも)、「このフォルダへのアクセスを許可」、ホームの「直前の本へ戻る」(開き直すのは StackNest から)は淡色で、
@@ -511,12 +528,13 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   その後しばらくはアプリ側の送り切り(`StackNestQuitFlush`)で避け、部品へ PR を出して 0.2.0 に入ったものに替えました(2026-10-19)。
   ビューアの書き戻しの役は、作るときに登録簿を渡します(`ViewerViewModel(stackNestProgressRegistry:)`。アプリは `shared`、試験は
   `ViewerHarness` が自分の登録簿を渡し、プロセスで 1 つの登録簿に試験の役を残さない)。
-- **書き戻し**: StackNest の本はどの窓でも記録を残しませんが、StackNest へ位置を返すのは保存データではないので続けます。シークレット
+- **書き戻し**: StackNest へ位置を返すのは保存データではないので、記録を残さない本でも続けます。シークレット
   ウインドウでは送りません(`ViewerViewModel.recordingRule` → `writesBackToStackNest`)。
-- **ほかの機能の外**: コレクション(`CollectionStore.makePendingItem` が実ファイルの参照ファイルを断る)・本の書き出し・
-  メタデータ(`MetadataGenerator` の母体)・サムネイルのディスクキャッシュ(鍵を掛けられるライブラリの絵を、施錠や期限と関係なく
-  残さない)には入れません。起動時の掃除(`ExternalMoveSweeper`・`NonBookFolderSweeper`)は参照ファイルの本を見ません。
-- **シークレットフォルダ**: 参照ファイルの場所からは StackNest の本の実際の置き場が分からないので、効きません(StackNest の本はもともと記録を残さない)。
+- **ほかの機能の外**: コレクション(`CollectionStore.makePendingItem` が実ファイルの参照ファイルを断る ―― `isHandoffFile`)・本の書き出し
+  (`MangaBook.canBeExported`。全ページを鍵付きで取り直すことになる)・サムネイルのディスクキャッシュ(`leavesPageImagesOffDisk`。鍵を掛けられる
+  ライブラリの絵を、施錠や期限と関係なく残さない)には入れません。参照ファイルのパスの行への個別の守り(移動の追従・メタデータ生成・書き出しの
+  一覧・本でないフォルダの掃除・保存データの読み込み)は 2026-12-21 に外しました(どの版もその行を書かない)。
+- **シークレットフォルダ**: StackNest の本はパスを持たないので関わりません(参照ファイルの場所は受け渡し用の場所)。
 - **名乗り**: `X-StackNest-Viewer: <バンドル ID>/<版>; format=<参照ファイルの版>; kit=<部品の版>`(部品の `StackNestViewerIdentification`)。
 - **対応の宣言**: `Info.plist` の `StackNestViewerSupport.referenceFormatVersions`(今は `[1]`)。StackNest はこの鍵をファイルとして読みます。
   部品が読める版の中だけを宣言します(`StackNestViewerDeclarationTests`)。

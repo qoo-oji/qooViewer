@@ -80,6 +80,9 @@ nonisolated struct BookRowAnchors: Sendable {
     /// 載っているのを見たボリューム(`VolumeTable.volumeIdentifier`。`ItemRecord.mountVolume`)。同期フォルダ・自動リネームの対象フォルダの
     /// 「記録したボリュームがその位置に繋がっているか」だけが使う。nil は「渡さない」(記録の値を変えない)。
     var mountVolume: String?
+    /// 鍵が名前を持たない項目(パスでない鍵 ―― StackNest から渡された本)の、一覧に出す名前(`ItemRecord.name`)。本の題名から
+    /// (`MangaBook.recordAnchors`)。nil は「渡さない」(記録の値を変えない)。
+    var name: String?
 
     /// 求める本体(記録の手がかりを作る共通の手順)。**ブロッキングする**ので `FileSystem` の上で呼ぶ。ブックマークを作れなければ
     /// 識別子だけ(`bookmarkData` が nil)。
@@ -129,8 +132,10 @@ extension MangaBook {
         return nil
     }
 
-    /// 行を作るときの手がかり(同上)。
+    /// 行を作るときの手がかり(同上)。ファイルでない本(鍵がパスでない ―― StackNest から渡された本)は、置き場所の事実を持たないのが
+    /// 正しいので事実を求めず(`noteMissingFacts` も鳴らさない)、一覧に出す名前だけを渡す(題名。2026-12-21)。
     var recordAnchors: BookRowAnchors {
-        BookRowAnchors(fileNodeIdentifier: recordFileNodeIdentifier, bookmarkData: recordBookmarkData)
+        guard PlaceKey.pointsToFile(id) else { return BookRowAnchors(name: title) }
+        return BookRowAnchors(fileNodeIdentifier: recordFileNodeIdentifier, bookmarkData: recordBookmarkData)
     }
 }

@@ -18,12 +18,23 @@ waits for any more is cancelled, and a page turn through a StackNest book shows 
 landing spread first (both pages at display priority) — measured against a 300 ms-per-page fake StackNest, docs/10「ページ送りの待ち」; never
 add `?maxw=` to page requests (StackNest's relay serves remote pages from its own disk cache only for the default width, so a smaller
 thumbnail width goes to the remote library every time);
-`check-release-app.sh` checks the service's entitlements and ATS. **A StackNest book records nothing**
-(`MangaBook.leavesNoRecord`, same treatment as secret-folder books — the reference is rewritten on every open and qooViewer cannot tell
-it is the same book): it always opens at the reference's `startPage`, looks like a private window, is titled "(StackNest) …", and still
-writes the position back to StackNest except in private windows (`ViewerViewModel.recordingRule` → `writesBackToStackNest`). It has no
+`check-release-app.sh` checks the service's entitlements and ATS. **Records go through the regular windows, keyed by StackNest's book identity**
+(2026-12-21, Q46/Q47): a book whose manifest carries `bookIdentity` gets the record key `stacknest:<identity>` and keeps bookmarks, layouts,
+rotations and reading state through `Recording` and the identity records like any file book; the key does not point to a file
+(`PlaceKey.pointsToFile`), so `ItemStatus.judge` answers `.opensFromItsApp` without touching files, the list name lives in `ItemRecord.name`
+(`ItemRecords.names(for:)`), and `KnownBooks` and the sweepers only see file keys. Features never branch on StackNest: they ask the book's
+properties by reason (`canBeReopened`, `hasRecordKey`, `fetchesPagesOnDemand`, `leavesPageImagesOffDisk`, `pageNamesShowFormat`,
+`handedOverBy`, `startPageID`, `hasBrowsableLocation`) — only the loader, the reader dispatch in `PageLoader`, the viewer's write-back session
+and those properties name StackNest. History, last book, Return to Last Book, collections, metadata and book export stay off (`canBeReopened` /
+`canBeExported`). Page names come from the manifest (`requestsPageNames`; the connector policy allows only `manifest?pageNames=1`), mapped back
+to numbers by `StackNestSessions.Book.pageNumber(ofEntry:)`; the names travel with the book (`MangaBook.stackNestPageNames`) and reach the
+session through `StackNestSessions.book(opening:reference:)`, because the session that read the manifest can be released before the viewer starts. **A book without an identity (older StackNest) records nothing**
+(`hasRecordKey` false → `leavesNoRecord`, same treatment as secret-folder books): it looks like a private window. Every StackNest book always
+opens at the reference's `startPage`, is titled "(StackNest) …", and still writes the position back to StackNest except in private windows
+(`ViewerViewModel.recordingRule` → `writesBackToStackNest`). It has no
 folder (`MangaBook.hasBrowsableLocation` = false): previous/next book, same-folder files, Show in Finder/File Browser, folder access and
 "Return to Last Book" are dimmed, and the side panel's folder browser keeps its layout but shows the reason in its list area — new
 folder-based UI must check it. StackNest hands over a multi-selection one `NSWorkspace.open` per book and checks 15 s later that each token
 was used, so reference files are never merged into a "next book" sequence: each opens at once, the 2nd and later as tabs
-(`AppDelegate.openStackNestReferences`). Saved-data import drops StackNest books in every category (`removingStackNestBooks`).
+(`AppDelegate.openStackNestReferences`). The saved-data JSON carries bookmark and layout rows of books it cannot load under their
+record key (with `name` for non-file keys only).

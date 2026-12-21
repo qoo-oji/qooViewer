@@ -155,7 +155,7 @@ struct BulkRenameBookmarksSheet: View {
     @ViewBuilder
     private func content(for bookID: String) -> some View {
         let bookmarks = bookmarkStore.bookmarks(forBookID: bookID).sorted { $0.pageIndex < $1.pageIndex }
-        let displayName = BookFileName.displayName(forBookID: bookID)
+        let displayName = bookmarkStore.itemRecords.names(for: [bookID])[bookID] ?? bookID  // 同定の記録の窓口から(2026-12-21)
 
         Form {
             Section {

@@ -42,6 +42,8 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
         private var failure: StackNestViewerError?
         /// ページごとの一時的な失敗(そのページを次に受け取るまで)。
         private var transientFailures: [Int: StackNestViewerError] = [:]
+        /// ページの名前 → StackNest の番号(manifest が名前を返した本だけ。`notePageNames`)。
+        private var pageNumbers: [String: Int]?
         /// 部品のページのキャッシュの上限(リソースモニタの「上限」)。
         private let pageCacheBytes: Int
         /// 部品のページのキャッシュの大きさを届け出ている持ち主(PageLoader の `memoryOwnerID`)。2 つの PageLoader が同じ
@@ -84,6 +86,20 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
         /// ページ(StackNest の番号)が読めなかったときに知らせる理由: 恒久的な失敗があればそれ、無ければそのページの一時的な失敗。
         func pageFailureToShow(page: Int?) -> StackNestViewerError? {
             lock.withLock { failure ?? page.flatMap { transientFailures[$0] } }
+        }
+
+        /// manifest が返したページの名前(`StackNestBookManifest.pageNames`)を覚える(reader が manifest を読んだとき)。nil なら番号の名前
+        /// (`StackNestPageNaming`)。
+        func notePageNames(_ names: [String]?) {
+            let numbers = names.map { Dictionary($0.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first }) }
+            lock.withLock { pageNumbers = numbers }
+        }
+
+        /// ページの名前(`PageRef` のエントリのパス・ページの鍵)から StackNest のページ番号を引く(取り寄せ・読書位置の書き戻し・
+        /// ページの失敗の知らせ)。名前を返さない本は番号の名前から。名前は渡したアプリから来た信頼できない文字列なので、引くだけに使う。
+        func pageNumber(ofEntry name: String) -> Int? {
+            if let numbers = lock.withLock({ pageNumbers }) { return numbers[name] }
+            return StackNestPageNaming.pageIndex(fromEntryName: name)
         }
 
         /// 部品のセッションから受け取ったページ。届いたので、そのページの一時的な失敗は忘れる。
@@ -131,12 +147,23 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
         try book(for: StackNestBookReference.loadThroughFileSystem(url), at: url)
     }
 
+    /// 開いた本(BookLoader が manifest から組んだ本)のセッション。ページの名前は本が運んだものを覚えさせる(`MangaBook.stackNestPageNames`。
+    /// 開くときに manifest を読んだセッションが手放された後でも、名前から番号を引ける)。ビューアと PageLoader が使う。
+    func book(opening opened: MangaBook, reference: StackNestBookReference) throws -> Book {
+        let book = try book(for: reference, at: opened.sourceURL)
+        book.notePageNames(opened.stackNestPageNames)
+        return book
+    }
+
     /// 読んだ参照ファイルの中身から(ファイルは読まない)。接続先と鍵が今のセッションと同じなら使い回し、違えば作り直す。
     /// つないでよい宛先(既定は 127.0.0.1 と ::1)でなければ、要求を出さずに `.hostNotAllowed`。
     func book(for reference: StackNestBookReference, at url: URL) throws -> Book {
         let key = PlaceKey.trimmingTrailingSlashes(url.path)
         return try lock.withLock {
-            let (configuration, testFolder) = configurationLocked(forPath: key)
+            var (configuration, testFolder) = configurationLocked(forPath: key)
+            // ページの名前(書庫の中のパス・フォルダの本のファイル名)を manifest に頼む(部品 0.3.0。2026-12-21)。名前を返さない古い
+            // StackNest・PDF などでは nil で、ページは番号の名前のまま(`Book.notePageNames`)。
+            configuration.requestsPageNames = true
             guard configuration.allowedHosts.allows(reference.bookURL) else {
                 throw StackNestViewerError(.hostNotAllowed)
             }

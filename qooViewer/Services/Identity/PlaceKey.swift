@@ -91,10 +91,15 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
 
     // MARK: - 綴り
 
+    /// 記録の鍵がファイル・フォルダ(絶対パス)を指すか。ファイルに触れない。指さない鍵は、ファイルでない本(StackNest から渡された本の
+    /// `stacknest:<同一性>`)と、本の中で閉じたページの鍵。ファイルの本だけを扱う所(掃除・移動の追従・メタデータ・表紙の照合・書き出し)は
+    /// これで絞る(2026-12-21。以前は `PageKeyRelocation` と `spelling` がそれぞれ `hasPrefix("/")` を書いていた)。
+    static func pointsToFile(_ key: String) -> Bool { key.hasPrefix("/") }
+
     /// 鍵と同じ同値(E1・E2・E3・E5)を当てた綴り。**NFC にはしない**(受け取った文字の形のまま)ので、記録してファイルに触れるのに
     /// 使ってよい。相対パス(`/` で始まらない)は末尾のスラッシュだけを外す。
     static func spelling(of path: String) -> String {
-        guard path.hasPrefix("/") else { return trimmingTrailingSlashes(path) }
+        guard pointsToFile(path) else { return trimmingTrailingSlashes(path) }
         var components: [Substring] = []
         for component in path.split(separator: "/", omittingEmptySubsequences: true) {
             switch component {

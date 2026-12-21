@@ -1128,7 +1128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) {
         // StackNest の参照ファイルは、ほかのものとまとめず 1 冊ずつ開く(openStackNestReferences のコメント)。
-        let references = urls.filter { isStackNestReferenceFile($0.lastPathComponent) && !$0.hasDirectoryPath }
+        let references = urls.filter { isHandoffFile($0.lastPathComponent) && !$0.hasDirectoryPath }
         if !references.isEmpty { openStackNestReferences(references) }
         let urls = urls.filter { !references.contains($0) }
         guard !urls.isEmpty else { return }

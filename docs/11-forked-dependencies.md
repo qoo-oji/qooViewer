@@ -343,7 +343,8 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
 確かめる → `build-credits.py` → テスト)。部品の不具合と改善の案は、作者へ PR で送りました(2026-10-18。shelfsmith/StackNestViewerKit
 #1〜#10。すべて 0.2.0 に入った。2026-10-19 の任意の拡張 #11〜#13 と修正 #15・#16 は 0.3.0 に入り、本を渡し直す要求の #14 は未マージ)。
 0.3.0 は足すだけの版(manifest の `bookIdentity`・`pageNames` と `requestsPageNames`、参照ファイルの `handoff`、書き戻しと先読みの修正)で、
-qooViewer の側はまだどれも使っていない(参照ファイルの比べ方は自前の `StackNestReferenceIdentity` なので、`==` が組を比べるようになった影響は無い)。
+2026-12-21 から qooViewer は `bookIdentity`(記録の鍵 `stacknest:<同一性>`)と `pageNames`・`requestsPageNames`(ページの鍵と表示)を使う
+(docs/10「StackNest の本と通信」)。`handoff` はまだ使っていない(参照ファイルの比べ方は自前の `StackNestReferenceIdentity` なので、`==` が組を比べるようになった影響は無い)。
 0.2.0 で qooViewer の側が変えたこと:
 - 終了のときの送り切りを、部品の `StackNestProgressRegistry.flushAllBlocking` に替えた(アプリ側の `StackNestQuitFlush` を消した。→ [10](10-sandbox-and-security.md))。
 - 書き戻しの役を作るときに登録簿を渡す(試験の役をプロセスで 1 つの `shared` に載せない)。

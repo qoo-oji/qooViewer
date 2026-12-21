@@ -28,17 +28,18 @@ struct BookmarkBookGroup: Identifiable, Equatable {
     /// 以前は計算プロパティとして参照のたびに生成していたが、この値は左ペインの並べ替え
     /// (sortedGroups)の比較関数の中から読まれるため、1回のソートでO(N log N)回ぶんの
     /// URL構築+パス操作が発生していた(sampleによる実測で判明)。行を作る時点で1回だけ
-    /// 計算して保持する。
+    /// 計算して保持する。名前は組み立てる側が同定の記録の窓口からまとめて引いて渡す(`ItemRecords.names(for:)`。ファイルでない本 ――
+    /// StackNest から渡された本 ―― はパスを持たないので記録の名前。2026-12-21)。
     let displayName: String
 
     var id: String { bookID }
 
-    init(bookID: String, count: Int, earliestCreatedAt: Date, latestUpdatedAt: Date) {
+    init(bookID: String, count: Int, earliestCreatedAt: Date, latestUpdatedAt: Date, displayName: String) {
         self.bookID = bookID
         self.count = count
         self.earliestCreatedAt = earliestCreatedAt
         self.latestUpdatedAt = latestUpdatedAt
-        self.displayName = BookFileName.displayName(forBookID: bookID)
+        self.displayName = displayName
     }
 }
 
@@ -188,7 +189,9 @@ final class BookmarkStore: ObservableObject {
 
     /// 左ペインの一覧(groups)を、窓口の行から組み直す。このストア自身の書き込みメソッドが書いた後に呼ぶ。
     private func rebuildGroups(publishOnlyWhenChanged: Bool = false) {
-        let unsorted = entriesByBookID().compactMap { bookID, entries -> BookmarkBookGroup? in
+        let entriesByBookID = entriesByBookID()
+        let names = itemRecords.names(for: Array(entriesByBookID.keys))
+        let unsorted = entriesByBookID.compactMap { bookID, entries -> BookmarkBookGroup? in
             let visible = entries.map(\.row)
             guard !visible.isEmpty else { return nil }
             // 「追加日時」はこの本に最初にブックマークを付けた日時(=最小のcreatedAt)、
@@ -200,7 +203,8 @@ final class BookmarkStore: ObservableObject {
                 bookID: bookID,
                 count: visible.count,
                 earliestCreatedAt: visible.map(\.createdAt).min() ?? Date(),
-                latestUpdatedAt: visible.map(\.updatedAt).max() ?? Date()
+                latestUpdatedAt: visible.map(\.updatedAt).max() ?? Date(),
+                displayName: names[bookID] ?? bookID
             )
         }
         let newGroups = Self.sortedGroups(unsorted, by: bookSortOption)

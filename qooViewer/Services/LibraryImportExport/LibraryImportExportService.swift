@@ -218,38 +218,10 @@ enum LibraryImportExportService {
     /// 種類ごとの方針。書いていない種類は既定(`Category.defaultPolicy`)。
     typealias ImportPolicies = [Category: ImportPolicy]
 
-    /// 取り込むファイルから、StackNest の本(参照ファイルのパスの本)をすべてのカテゴリで外す(`apply` のコメント)。外した本の bookID も返す。
-    static func removingStackNestBooks(from file: QooLibraryExportFile) -> (QooLibraryExportFile, Set<String>) {
-        var file = file
-        var removed = Set<String>()
-        func keeps(_ bookID: String) -> Bool {
-            guard isStackNestReferenceFile(bookID) else { return true }
-            removed.insert(bookID)
-            return false
-        }
-        file.bookmarks = file.bookmarks?.filter { keeps($0.bookID) }
-        file.layouts = file.layouts?.filter { keeps($0.bookID) }
-        file.metadata = file.metadata?.filter { keeps($0.bookID) }
-        file.readingStates = file.readingStates?.filter { keeps($0.bookID) }
-        if var libraries = file.libraries {
-            for libraryIndex in libraries.indices {
-                for collectionIndex in libraries[libraryIndex].collections.indices {
-                    libraries[libraryIndex].collections[collectionIndex].books.removeAll { !keeps($0.bookID) }
-                }
-            }
-            file.libraries = libraries
-        }
-        return (file, removed)
-    }
-
     struct ImportSummary {
-        /// StackNest の本なので読み込まなかった本の数(`removingStackNestBooks`)。
-        var stackNestSkippedBooks = 0
         var bookmarksImportedBooks = 0
         var bookmarksImportedEntries = 0
-        var bookmarksSkippedBookIDs: [String] = []
         var layoutsImportedBooks = 0
-        var layoutsSkippedBookIDs: [String] = []
         var metadataImportedBooks = 0
         var didImportMetadataRules = false
         /// 規則を読めずに取り込まなかったときの理由(なければ空)。
@@ -289,11 +261,6 @@ enum LibraryImportExportService {
         func policy(_ category: Category) -> ImportPolicy { policies[category] ?? category.defaultPolicy }
         // 規則は設定ファイルを読み終えてから置き換える(読み終えた中身で上書きされない。MetadataRulesStore.isLoaded)。
         await stores.metadataRules.waitUntilLoaded()
-        // StackNest の本(参照ファイル)には保存データを残さない(MangaBook.leavesNoRecord)。取り込むファイルにあっても、どのカテゴリでも
-        // 読み込まない(本を読み込むカテゴリは StackNest へ問い合わせることにもなる)。飛ばした冊数は結果に出す(見つからなかった本とは
-        // 分けて数える)。
-        let (file, stackNestBookIDs) = Self.removingStackNestBooks(from: file)
-        summary.stackNestSkippedBooks = stackNestBookIDs.count
         // シークレットフォルダは足すだけ(上書きでも外さない。QooLibraryExportFile.secretFolders のコメント)。ほかのカテゴリより先に
         // 足す(2026-12-16、要求 Q38): ファイルのシークレットフォルダの中の本の保存データは、下のカテゴリが書く前に飛ばす。
         if let secretFolders = file.secretFolders, policy(.settings) != .ignore,

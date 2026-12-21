@@ -243,7 +243,7 @@ final class BookContentsBrowserState: ObservableObject {
         // 1 枚ずつ取り寄せるので、書庫として開いて一覧を取らない(開けば manifest の問い合わせが増え、同期の読み手で待つことになる)。
         // 本のページ(名前は StackNest の番号)をそのまま平坦な 1 階層として見せる。行の鍵はページの sortKey(押すとそのページへ)。
         // ファイルに触らないので、メインで作ってよい。
-        if book.isStackNestReference {
+        if book.fetchesPagesOnDemand {
             return (.documentPages(fileName: book.title, pages: book.pages.map {
                 BookDocumentPage(displayName: $0.displayName, matchKey: $0.sortKey)
             }), nil)

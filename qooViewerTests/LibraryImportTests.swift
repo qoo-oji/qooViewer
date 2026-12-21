@@ -183,8 +183,8 @@ struct LibraryImportTests {
         #expect(library.bookmarkRows(forBookID: source.book.id).map(\.pageKey) == [source.key(1)])
     }
 
-    @Test("ファイルが見つからない本のブックマークは飛ばし、残りは取り込む")
-    func missingBooksAreReportedAndSkipped() async throws {
+    @Test("ファイルが見つからない本のブックマークも、JSON の鍵のまま取り込む(読書状態と同じ。2026-12-21 ―― 以前は飛ばした)")
+    func missingBooksAreImportedUnderTheirKeys() async throws {
         let source = try await ExportSource.zip(pages: 3, label: "import-bm-missing")
         let library = try InMemoryLibrary()
         defer { library.close() }
@@ -201,9 +201,9 @@ struct LibraryImportTests {
             policies: .all(.merge)
         )
 
-        #expect(summary.bookmarksSkippedBookIDs == ["/nowhere/missing.cbz"])
-        #expect(summary.bookmarksImportedBooks == 1)
+        #expect(summary.bookmarksImportedBooks == 2)
         #expect(library.bookmarkRows(forBookID: source.book.id).count == 1)
+        #expect(library.bookmarkRows(forBookID: "/nowhere/missing.cbz").map(\.pageKey) == ["001.png"])
     }
 
     @Test("merge は同じページの既存ブックマークを残し、overwrite は入れ替える")

@@ -147,7 +147,7 @@ private enum EditorBookOpening {
         let status = await StoredBookLocator.check([material], purpose: .userOpen)?.first
         guard !Task.isCancelled else { return nil }
         if let reason = BookOpenFailure(status) {
-            failure.wrappedValue = EditorBookOpenFailure(reason: reason, name: BookFileName.displayName(forBookID: bookID))
+            failure.wrappedValue = EditorBookOpenFailure(reason: reason, name: records.names(for: [bookID])[bookID] ?? bookID)
         }
         return status?.usableURL
     }
@@ -342,19 +342,11 @@ private struct EditorBookRow: Identifiable {
     /// 表示用の本の名前(BookmarkBookGroup.displayNameと同じ生成規則)。
     /// あちらと同じ理由で、参照のたびに生成する計算プロパティではなく、行を作る時点で1回だけ
     /// 計算して保持する(この値はfilteredSortedRowsの絞り込み・並べ替えの比較関数から読まれる
-    /// ため、計算プロパティのままだと1回のソートでO(N log N)回ぶんのURL構築が発生していた)。
+    /// ため、計算プロパティのままだと1回のソートでO(N log N)回ぶんのURL構築が発生していた)。名前は組み立てる側が同定の記録の窓口から
+    /// まとめて引いて渡す(`ItemRecords.names(for:)`。2026-12-21)。
     let displayName: String
 
     var id: String { bookID }
-
-    init(bookID: String, bookmarkCount: Int, hasLayoutData: Bool, earliestDate: Date, latestDate: Date) {
-        self.bookID = bookID
-        self.bookmarkCount = bookmarkCount
-        self.hasLayoutData = hasLayoutData
-        self.earliestDate = earliestDate
-        self.latestDate = latestDate
-        self.displayName = BookFileName.displayName(forBookID: bookID)
-    }
 }
 
 /// 一括リネームのシートの対象。`.sheet(item:)`はIdentifiableを要求するため、bookIDを包む。
@@ -500,17 +492,21 @@ struct BookmarkEditorView: View {
                 bookmarkCount: group.count,
                 hasLayoutData: layoutStore.layoutBookIDs.contains(group.bookID),
                 earliestDate: group.earliestCreatedAt,
-                latestDate: group.latestUpdatedAt
+                latestDate: group.latestUpdatedAt,
+                displayName: group.displayName
             )
         }
-        for bookID in layoutStore.layoutBookIDs where byID[bookID] == nil {
+        let layoutOnlyBookIDs = layoutStore.layoutBookIDs.filter { byID[$0] == nil }
+        let names = layoutStore.records.names(for: Array(layoutOnlyBookIDs))
+        for bookID in layoutOnlyBookIDs {
             let updatedAt = layoutStore.bookLayoutSettings(forBookID: bookID)?.updatedAt ?? Date()
             byID[bookID] = EditorBookRow(
                 bookID: bookID,
                 bookmarkCount: 0,
                 hasLayoutData: true,
                 earliestDate: updatedAt,
-                latestDate: updatedAt
+                latestDate: updatedAt,
+                displayName: names[bookID] ?? bookID
             )
         }
         if let activeBook = launchCoordinator.activeRecordableBookAppState?.currentBook, byID[activeBook.id] == nil {
@@ -520,7 +516,9 @@ struct BookmarkEditorView: View {
                 bookmarkCount: 0,
                 hasLayoutData: false,
                 earliestDate: now,
-                latestDate: now
+                latestDate: now,
+                // 読み込んだ本の題名(ファイルの本はパスから作った名前で `names(for:)` と同じ。渡された本は記録がまだ無くても渡された題名)。
+                displayName: activeBook.title
             )
         }
         return Array(byID.values)
@@ -1503,7 +1501,8 @@ private struct BookmarkDetailPane: View {
                 ContentUnavailableView(
                     "Could Not Open Book",
                     systemImage: "exclamationmark.triangle",
-                    description: Text("The file or folder for this book could not be found. It may have been moved or deleted.")
+                    description: viewModel.handedOverMessage.map { Text(verbatim: $0) }
+                        ?? Text("The file or folder for this book could not be found. It may have been moved or deleted.")
                 )
             case .loaded:
                 pageListContent

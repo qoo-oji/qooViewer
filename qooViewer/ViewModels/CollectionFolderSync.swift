@@ -110,7 +110,7 @@ extension CollectionStore {
         // (2026-12-13 の見直し)。1・2・4 はどれも何もしない。
         switch status {
         case .inTrash, .absent: return .missing
-        case .present, .volumeNotConnected, .notResponding, .noPermission, .undetermined: return .unknown
+        case .present, .volumeNotConnected, .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .unknown
         }
     }
 }

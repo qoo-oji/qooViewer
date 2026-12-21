@@ -181,12 +181,6 @@ struct LibraryImportWindow: View {
         func addSkipped(_ bookIDs: [String]) {
             if !bookIDs.isEmpty { add(locale.text("%d book(s) were skipped because their files couldn't be found.", bookIDs.count), .orange) }
         }
-        // StackNest の本は保存データを残さないので、どのカテゴリでも読み込まない(LibraryImportExportService.removingStackNestBooks)。
-        if summary.stackNestSkippedBooks > 0 {
-            add(locale.text(
-                "%d book(s) from StackNest were skipped because StackNest books leave no saved data.", summary.stackNestSkippedBooks
-            ), .orange)
-        }
         // シークレットフォルダの本は、コレクションのほかは読み込まない(LibraryImportExportService.ImportSummary.secretFolderSkippedBookIDs)。
         if !summary.secretFolderSkippedBookIDs.isEmpty {
             add(locale.text(
@@ -205,11 +199,9 @@ struct LibraryImportWindow: View {
             add(locale.text(
                 "Bookmarks: %d bookmark(s) across %d book(s) imported.", summary.bookmarksImportedEntries, summary.bookmarksImportedBooks
             ))
-            addSkipped(summary.bookmarksSkippedBookIDs)
         }
         if outcome.imported.contains(.layouts) {
             add(locale.text("Page Layout Settings: %d book(s) imported.", summary.layoutsImportedBooks))
-            addSkipped(summary.layoutsSkippedBookIDs)
         }
         if outcome.imported.contains(.metadata) {
             add(locale.text("Metadata: %d book(s) imported.", summary.metadataImportedBooks))

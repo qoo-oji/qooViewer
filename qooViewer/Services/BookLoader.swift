@@ -41,7 +41,7 @@ nonisolated enum BookLoader {
         // 実ファイルだけ(同じ名前のフォルダは、従来どおりフォルダの本)。無いパスは参照ファイルとして進み、読み込みが notFound を返す。
         // 実ファイルかどうかの確かめ(stat)は FileSystem の上で行う: この関数は呼び出し側の actor(MainActor のことがある)で走るので、
         // 応答しないボリュームの上の参照ファイルで stat が長く待つと、メインが塞がる。
-        if isStackNestReferenceFile(url.lastPathComponent), !url.hasDirectoryPath,
+        if isHandoffFile(url.lastPathComponent), !url.hasDirectoryPath,
            await FileSystem.run({ access in isNotExistingDirectory(url, access: access) })
         {
             return try await loadStackNestReference(at: url)
@@ -157,9 +157,7 @@ nonisolated enum BookLoader {
             // manifest がページ数と読み方向の正(参照ファイルの値は開いた時点のもの)。開くたびに問い合わせる: 覚えた manifest を
             // 使うと要求が出ず、StackNest が「読み込まれた」と知る合図にならない。
             let manifest = try reader.manifest(refresh: true)
-            return try stackNestReferenceBook(
-                reference: reference, pageCount: manifest.pageCount,
-                direction: manifest.direction ?? reference.direction, at: url)
+            return try stackNestReferenceBook(reference: reference, manifest: manifest, at: url)
         } catch let error as StackNestViewerError {
             // アラートは errorDescription を出す。部品のエラーのままだと qooViewer の表示言語にならない(StackNestOpenError)。
             // つながらないときはすぐ(拒否)に返り、応答しないときは部品の待ちの上限まで待ってから同じ `.cannotConnect` で返る。
@@ -176,26 +174,35 @@ nonisolated enum BookLoader {
     static let stackNestNotRespondingAfter: Duration = .seconds(15)
 
     private static func stackNestReferenceBook(
-        reference: StackNestBookReference, pageCount: Int, direction: StackNestReadingDirection?, at url: URL
+        reference: StackNestBookReference, manifest: StackNestBookManifest, at url: URL
     ) throws -> MangaBook {
-        let names = StackNestPageNaming.entryNames(pageCount: pageCount)
+        // ページの名前は StackNest が返した本の中の名前(書庫の中のパス・フォルダの本のファイル名。2026-12-21)、返さない本(PDF・画像の
+        // EPUB・古い StackNest、崩れた一覧)は番号の仮の名前。名前は信頼できない文字列で、ページの鍵と表示だけに使い、ファイルの
+        // パスにしない(部品の約束)。StackNest の番号は名前から引く(StackNestSessions.Book.pageNumber(ofEntry:))。
+        let names = manifest.pageNames ?? StackNestPageNaming.entryNames(pageCount: manifest.pageCount)
         guard !names.isEmpty else { throw BookLoaderError.noPages }
         let locator = ArchiveLocator(rootURL: url)
         // id・sortKey の組み立ては書庫の本(collectPages の最上位)と同じ式。sortKey はブックマーク・レイアウト・読書位置の鍵。
-        // 名前は StackNest の番号順に並んで生まれるので並べ替えない。
         let pages = names.map { name in
             PageRef(id: "\(url.path)#\(name)", sortKey: name, source: .archive(locator: locator, entryPath: name))
         }
         let title = reference.title
         return MangaBook(
-            id: url.path,
+            // 記録の鍵: StackNest が本の同一性を付けたら `stacknest:<同一性>`(改題・移動・再起動・中継を通して同じ。値の形は部品が
+            // 確かめている ―― 英数字と `-._~:` だけで `/` を含まないので、ファイルを指す鍵と重ならない)。付かない本(古い StackNest)は
+            // 参照ファイルのパスのまま、記録を残さない(MangaBook.hasRecordKey)。
+            id: manifest.bookIdentity.map { "stacknest:\($0)" } ?? url.path,
             title: title.isEmpty ? url.deletingPathExtension().lastPathComponent : title,
             sourceURL: url,
             pages: pages,
-            // StackNest の読み方向。記録を残さない本なので DB へは取り込まず(skipsPersistence)、開くたびにこの向きで始める
-            // (ViewerViewModel の unimportedSourceHint。切り替えはその場だけ)。
-            sourceLayoutHint: layoutHint(forStackNestDirection: direction),
-            stackNestReference: reference
+            // 並びは StackNest の番号順のまま(名前順に並べ直さない。本の中の名前になると、名前順は StackNest の順とずれうる)。
+            pageOrderSource: .document,
+            // StackNest の読み方向。初めて開いたときに取り込み、以後は qooViewer で切り替えた向きを覚える(記録を残す本。EPUB・PDF と
+            // 同じ ―― ViewerViewModel の importSourceLayoutIfNeeded)。記録を残さない本は DB へは取り込まず、開くたびにこの向きで始める
+            // (ViewerViewModel の unimportedSourceHint)。
+            sourceLayoutHint: layoutHint(forStackNestDirection: manifest.direction ?? reference.direction),
+            stackNestReference: reference,
+            stackNestPageNames: manifest.pageNames
         )
     }
 

@@ -57,6 +57,9 @@ final class BookLayoutEditorViewModel: ObservableObject {
     private let bookmarkStore: BookmarkStore
 
     @Published private(set) var loadState: LoadState = .loading
+    /// 開けなかった理由が「渡したアプリから開く」(`BookOpenFailure.opensFromItsApp`)なら、その案内の文(右ペイン。ほかの理由は今の
+    /// 「見つからない」の文のまま。2026-12-21)。`loadState` を `.failed` にする前に入れる(知らせはそちらの 1 回)。
+    private(set) var handedOverMessage: String?
     @Published private(set) var rows: [Row] = []
     /// この本の現在のページ単位レイアウト設定(pageKey→state)のスナップショット。
     ///
@@ -260,9 +263,14 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // サンドボックスの外で読めず「見つかりません」になった。左ペインのダブルクリックでは開けるのに)。裏の読み込みなので
         // 繋がっていないボリュームへは繋ぎに行かない(.background)。
         let material = await StoredBookLocator.material(forBookID: bookID, records: layoutStore.records)
-        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else {
+        let status = await StoredBookLocator.check([material], purpose: .background)?.first
+        guard let url = status?.usableURL else {
             // キャッシュから描けていても、本体が見つからないことに変わりはないので
             // 素直にエラー表示へ倒す(サムネイルもジャンプも機能しないため)。
+            handedOverMessage = BookOpenFailure(status) == .opensFromItsApp
+                ? BookOpenFailure.opensFromItsApp.message(
+                    name: layoutStore.records.names(for: [bookID])[bookID] ?? bookID, locale: preferences.effectiveLocale)
+                : nil
             loadState = .failed
             return
         }

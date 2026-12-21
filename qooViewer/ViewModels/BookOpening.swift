@@ -585,14 +585,16 @@ final class BookOpening: ObservableObject {
                 let skipsPersistence = ViewerViewModel.recordingRule(
                     bookLeavesNoRecord: loaded.leavesNoRecord, isPrivateWindow: isPrivate
                 ).skipsPersistence
-                let facts = await FileSystem.run { access in
+                // 置き場所の無い本(渡された本 ―― 参照ファイルは本の置き場所ではない。MangaBook.hasBrowsableLocation)は事実を求めない
+                // (記録の鍵は同一性で、識別子・ブックマーク・指紋は使わない ―― MangaBook.recordAnchors・ContentFingerprint.current)。
+                let facts: BookSourceFacts? = loaded.hasBrowsableLocation ? await FileSystem.run { access in
                     var facts = BookSourceFacts.probe(sourceURL, makesBookmark: !skipsPersistence, access: access)
                     if skipsPersistence { facts.fileNodeIdentifier = nil }
                     return facts
-                }
+                } : nil
                 loaded.sourceFacts = facts
                 let book = loaded
-                let identifier = facts.fileNodeIdentifier
+                let identifier = facts?.fileNodeIdentifier
                 guard !Task.isCancelled, let self else { return }
                 // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
                 // 識別子の写しと比べていた)。
@@ -735,7 +737,7 @@ final class BookOpening: ObservableObject {
                     // ホームへ戻ったあとに戻れるよう、開けた本を控える(lastOpenedBook のコメント。シークレットウインドウでも)。
                     self.appState?.lastOpenedBook = AppState.LastOpenedBook(
                         request: shownRequest, sourceURL: book.sourceURL, title: book.title,
-                        comesFromStackNest: book.isStackNestReference)
+                        canBeReopened: book.canBeReopened, handedOverBy: book.handedOverBy)
                     self.appState?.lastBookAvailability = .available
                     // 読み込みが済んだ。前の本が一時コピーだったなら、表示中でも直前の本でもなくなったので消える。
                     self.openingTemporaryCopies = []
@@ -753,7 +755,8 @@ final class BookOpening: ObservableObject {
                     //
                     // ブックマークの作成(ボリュームへの問い合わせ)はメインの外で行い、書き込みは頼んだ順に行う
                     // (RecentFilesStore.recordInBackground。2026-09-27、表示の切り替えの監査の 11)。
-                    if request.recordsInHistory, request.primaryURL != nil {
+                    // 開き直せない本(渡された本。MangaBook.canBeReopened)も積まない。
+                    if request.recordsInHistory, request.primaryURL != nil, book.canBeReopened {
                         self.appState?.recentFiles?.recordInBackground(
                             url: book.sourceURL, recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
                         )

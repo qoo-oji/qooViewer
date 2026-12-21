@@ -100,7 +100,7 @@ nonisolated struct BookRelocationPlan: Sendable {
 nonisolated enum PageKeyRelocation {
     /// `old` の本の鍵を `new` の本の鍵にする。付け替えが要らない鍵(本の中で閉じた鍵・その本の配下でない鍵)は nil。
     static func relocated(_ pageKey: String, fromBookID old: String, toBookID new: String) -> String? {
-        guard old != new, old.hasPrefix("/"), pageKey.hasPrefix(old + "/") else { return nil }
+        guard old != new, PlaceKey.pointsToFile(old), pageKey.hasPrefix(old + "/") else { return nil }
         return new + pageKey.dropFirst(old.count)
     }
 
@@ -114,7 +114,7 @@ nonisolated enum PageKeyRelocation {
     ///   - currentPageKeys: いま開いた本のページの鍵(`PageRef.sortKey`)。
     /// - Returns: 直す鍵 → 新しい鍵。
     static func repairs(forStaleKeys keys: [String], bookID: String, currentPageKeys: [String]) -> [String: String] {
-        guard bookID.hasPrefix("/") else { return [:] }
+        guard PlaceKey.pointsToFile(bookID) else { return [:] }
         let prefix = bookID + "/"
         let current = Set(currentPageKeys)
         let relatives = Set(currentPageKeys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(bookID.count)) })

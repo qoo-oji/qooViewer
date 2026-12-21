@@ -306,6 +306,9 @@ struct ExportedBookmarkEntry: ExportedBookEntry {
     /// ExportedLibrary.coverAspectRatioと同じ扱い)。取り込み側は、UUIDが無ければ従来どおり
     /// デバイス番号で照合する。
     var volumeUUID: String?
+    /// 一覧に出す本の名前。鍵がファイルを指さない本(StackNest から渡された本の `stacknest:<同一性>`)だけが持つ(ファイルの本の名前は
+    /// bookID のパスから作るので書かない)。Optional なので、これを足す前の JSON も読め、古い版は読み飛ばす(2026-12-21)。
+    var name: String?
     var bookmarks: [ExportedBookmark]
 }
 
@@ -341,6 +344,8 @@ struct ExportedBookLayoutEntry: ExportedBookEntry {
     /// ExportedLibrary.coverAspectRatioと同じ扱い)。取り込み側は、UUIDが無ければ従来どおり
     /// デバイス番号で照合する。
     var volumeUUID: String?
+    /// 一覧に出す本の名前(`ExportedBookmarkEntry.name` と同じ)。
+    var name: String?
     var layout: ExportedBookLayout
 }
 

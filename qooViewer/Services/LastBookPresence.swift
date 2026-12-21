@@ -39,7 +39,7 @@ nonisolated enum LastBookPresence: Sendable, Equatable {
         switch ItemStatus.judgePath(url, mounts: mounts, scoped: true, access: access) {
         case .present: return .present
         case .inTrash, .absent, .volumeNotConnected: return .absent
-        case .notResponding, .noPermission, .undetermined: return .unknown
+        case .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .unknown
         }
     }
 }

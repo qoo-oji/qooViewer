@@ -10,8 +10,8 @@ import SwiftUI
 /// 控えは開けた時点の写しなので、その後に本が移っても消えても残る。戻れるかどうかは `AppState.lastBookAvailability` が
 /// 持ち、淡色にするのは「開き直そうとして失敗した」と「開いたときの場所に無い」の 2 つ。後者は押す前に分かるよう、
 /// **このボタンが画面に出ている間だけ**確かめ直しを頼む(`recheckTriggers`)。本が元の場所へ戻れば、また押せる。
-/// ツールチップは、押せない理由を題名つきで言う。StackNest から受け取った本も淡色(`AppState.LastOpenedBook.comesFromStackNest`。
-/// 開き直すのは StackNest から)。
+/// ツールチップは、押せない理由を題名つきで言う。StackNest から受け取った本も淡色(`AppState.LastOpenedBook.canBeReopened`。
+/// 開き直すのは渡したアプリから)。
 ///
 /// ■ 置き場所(2026-12-05 にトップバーを無くしてから)
 /// - ファイルブラウザ・スマートライブラリ・コレクションのどれかが ON のホーム → 左ペインの最上部のボタン列のいちばん左
@@ -80,8 +80,8 @@ struct HomeLastBookButton: View {
     /// ツールチップ。戻る先が分かるよう題名を添える(無ければボタンの名前だけ)。戻れないときは、その理由を言う。
     private func helpText(for last: AppState.LastOpenedBook?, availability: AppState.LastBookAvailability) -> String {
         guard let last else { return locale.text("Return to Last Book") }
-        if last.comesFromStackNest {
-            return locale.text("“%@” came from StackNest. Open it again from StackNest.", last.title)
+        if !last.canBeReopened, let app = last.handedOverBy {
+            return locale.text("“%@” came from %@. Open it again from %@.", last.title, app, app)
         }
         let format = switch availability {
         case .available: locale.text("Return to “%@”")

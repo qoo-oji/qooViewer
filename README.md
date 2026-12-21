@@ -55,7 +55,7 @@ macOS 15 (Sequoia) 以降
   - この場合はアプリ側の記録(読書位置・レイアウト・ブックマーク・メタデータ・履歴)を一切残さない
 - StackNest から渡された本(`.stacknestbook`)を開く
   - ページは StackNest から1枚ずつ読み込み、StackNest で最後に読んでいたページから開く。読み進めたページは StackNest へ戻す
-  - qooViewer には履歴と保存データ(読書位置・レイアウト・ブックマーク・メタデータ)を残さない
+  - 読書位置・レイアウト・ブックマークは StackNest が付ける本の同一性で残す(名前の変更・移動にも付いていく)。履歴・コレクション・メタデータ・本の書き出しには使わない
   - StackNest との通信はアプリに入れた補助プロセスだけが行い、接続先はこの Mac の StackNest だけ。アプリ本体はネットワークへ接続しない
 - zip/cbz 内ファイル名の文字コード自動判定(古い日本語zipの文字化け対策)
 
@@ -270,7 +270,7 @@ macOS 15 (Sequoia) 以降
 - [ZIPFoundation](https://github.com/weichsel/ZIPFoundation)(MIT License)
 - [Sparkle](https://github.com/sparkle-project/Sparkle)(MIT License)―― アップデートの機能
 - [qooMeta](https://github.com/qoo-oji/qooMeta)(MIT License)―― ファイル名からメタデータを読み取るライブラリ(作者自身のもの)。規則の本体と同梱のプリセットを、そのまま取り込んで使っています
-- [StackNestViewerKit](https://github.com/shelfsmith/StackNestViewerKit)(MIT License)―― StackNest から渡された本の参照ファイルの読み取り、ページの取り寄せ、読書位置の書き戻し。版は 0.2.0 に固定しています
+- [StackNestViewerKit](https://github.com/shelfsmith/StackNestViewerKit)(MIT License)―― StackNest から渡された本の参照ファイルの読み取り、ページの取り寄せ、読書位置の書き戻し。版は 0.3.0 に固定しています
 - [SevenZip.swift](https://github.com/mtgto/SevenZip.swift)(MIT License)―― [qoo-oji/SevenZip.swift](https://github.com/qoo-oji/SevenZip.swift) の `streaming-extract` ブランチ(フォーク)を使用。ソリッド書庫を必要なところまでだけ展開するストリーミング読み出し(辞書の範囲での戻り読み、ファイル単位の CRC 検証を含む)と、メモリ上の書庫を開く機能を追加してあります
 - [Unrar.swift](https://github.com/mtgto/Unrar.swift)(内部でRARLAB提供のunrarライブラリを使用)―― [qoo-oji/Unrar.swift](https://github.com/qoo-oji/Unrar.swift) の `memory-archive` ブランチ(フォーク)を使用。メモリ上の書庫を開く機能を追加してあります
 

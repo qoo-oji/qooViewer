@@ -16,7 +16,7 @@ struct StackNestUIRulesTests {
         let suite = PreferencesSuite(label: "stacknest-title")
         let preferences = suite.makePreferences()
         let book = try await FixtureBook.load(fixture.referenceURL)
-        let stackNest = preferences.effectiveLocale.text("(StackNest) \("Base")")
+        let stackNest = preferences.effectiveLocale.text("(%@) %@", "StackNest", "Base")
         #expect(ContentView.bookWindowTitle(base: "Base", book: book, isPrivateWindow: false, preferences: preferences) == stackNest)
         #expect(stackNest.hasSuffix("Base") && stackNest.contains("StackNest"))
         // シークレットの印が外側(先頭)、StackNest の印がその内側。
@@ -29,15 +29,20 @@ struct StackNestUIRulesTests {
         withExtendedLifetime(preferences) {}
     }
 
-    @Test("出たときの知らせの理由: StackNest の本はシークレットフォルダの中にあっても StackNest として、ふつうの本・本が無いときは知らせない")
+    @Test("出たときの知らせの理由: 同一性の付かない StackNest の本は渡したアプリの名前で、同一性の付く本・ふつうの本・本が無いときは知らせない")
     func noRecordReason() async throws {
         let fixture = try StackNestTestBook(pageCount: 3)
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
-        #expect(NoRecordReason(shown: book) == .stackNest)
+        #expect(NoRecordReason(shown: book) == .handedOver("StackNest"))
         var secretStackNest = book
         secretStackNest.isInSecretFolder = true
-        #expect(NoRecordReason(shown: secretStackNest) == .stackNest)
+        #expect(NoRecordReason(shown: secretStackNest) == .handedOver("StackNest"))
+        // 同一性の付く本は記録を残す本なので、知らせない(2026-12-21)。
+        fixture.server.setBookIdentity("identity-1")
+        let identified = try await FixtureBook.load(fixture.referenceURL)
+        #expect(identified.id == "stacknest:identity-1")
+        #expect(NoRecordReason(shown: identified) == nil)
         var secret = book
         secret.stackNestReference = nil
         secret.isInSecretFolder = true
@@ -55,7 +60,7 @@ struct StackNestUIRulesTests {
         let book = try await FixtureBook.load(fixture.referenceURL)
         let locale = Locale(identifier: "en")
         #expect(ViewerView.nothingIsRecordedNotice(isPrivateWindow: false, book: book, locale: locale)
-            == locale.text("Nothing is saved for books from StackNest."))
+            == locale.text("Nothing is saved for books from %@.", "StackNest"))
         #expect(ViewerView.nothingIsRecordedNotice(isPrivateWindow: true, book: book, locale: locale)
             == locale.text("Nothing is saved in a private window."))
     }

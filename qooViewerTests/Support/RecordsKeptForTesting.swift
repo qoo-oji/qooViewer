@@ -230,7 +230,7 @@ extension LayoutStore {
         for book: MangaBook, readingDirection: ReadingDirection?, forcedDisplayMode: DisplayMode?, pageOrder: [String]?,
         pageChanges: [String: PageLayoutState], rotationChanges: [String: Int] = [:]
     ) {
-        applyImportedLayout(for: book, readingDirection: readingDirection, forcedDisplayMode: forcedDisplayMode,
+        applyImportedLayout(forBookID: book.id, book: book, readingDirection: readingDirection, forcedDisplayMode: forcedDisplayMode,
                             pageOrder: pageOrder, pageChanges: pageChanges, rotationChanges: rotationChanges, recording: .kept)
     }
 

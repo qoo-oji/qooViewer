@@ -294,7 +294,7 @@ nonisolated func makeArchiveReader(for url: URL, stagesWholeFile: Bool = false) 
     // reader を作るこの入口だけで分ける ―― 分類に入れると、書庫の中の参照ファイルが入れ子の書庫として開かれ(中の鍵で知らない
     // 宛先へ要求を出す)、ファイルブラウザの「展開」にも出てしまう。ページは StackNest の API から読むので、ネットワーク
     // ボリュームの読み込み層(`FileSystem.openForReading`)も通さない(参照ファイルそのものは数百バイトで、読むのは作るときの 1 回だけ)。
-    if isStackNestReferenceFile(url.lastPathComponent) {
+    if isHandoffFile(url.lastPathComponent) {
         return try StackNestReferenceReader(referenceFileURL: url)
     }
     guard let kind = archiveKind(forFileName: url.lastPathComponent) else {

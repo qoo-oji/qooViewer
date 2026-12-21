@@ -127,10 +127,10 @@ struct StackNestReferenceReaderTests {
 
     @Test("拡張子の判定は大文字小文字を区別しない")
     func recognizesTheExtension() {
-        #expect(isStackNestReferenceFile("Book.stacknestbook"))
-        #expect(isStackNestReferenceFile("/a/b/Book.STACKNESTBOOK"))
-        #expect(!isStackNestReferenceFile("Book.json"))
-        #expect(!isStackNestReferenceFile("stacknestbook"))
+        #expect(isHandoffFile("Book.stacknestbook"))
+        #expect(isHandoffFile("/a/b/Book.STACKNESTBOOK"))
+        #expect(!isHandoffFile("Book.json"))
+        #expect(!isHandoffFile("stacknestbook"))
     }
 
     @Test("makeArchiveReader(for:) は参照ファイルに StackNestReferenceReader を返す(作るだけでは通信しない)")

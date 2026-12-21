@@ -95,7 +95,8 @@ nonisolated struct BookExistenceProbe: Sendable {
         case .absent where hasBookmark:
             // ブックマークが無いと言った(指す先が無い・ブックマーク自体がそう答えた)。
             return (.missing, nil)
-        case .volumeNotConnected, .notResponding:
+        case .volumeNotConnected, .notResponding, .opensFromItsApp:
+            // ファイルでない本(渡したアプリから開く本)もファイルに触れずに「分からない」(消さない)。
             // 記録したボリュームが繋がっていない・応答しない: 記録したパスには触らない(2026-12-13 のレビューの M3。以前はここでも
             // 記録したパスを読み、繋がっていないボリュームの本はその下で「分からない」へ落ちていた ―― 答えは同じで、触らないだけ)。
             return (.unknown, nil)
@@ -129,7 +130,7 @@ nonisolated struct BookExistenceProbe: Sendable {
         case .present(let url):
             guard Self.isSamePlace(recorded: bookID, resolved: url, access: access) else { return false }
             return Self.withinScope(of: url) { Self.isNonBookFolder(at: url.path, access: access) }
-        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined:
+        case .inTrash, .absent, .volumeNotConnected, .notResponding, .noPermission, .undetermined, .opensFromItsApp:
             // `.undetermined(url)`(ブックマークが使えない・指す先が無いのに、記録したパスに何かある)も false(2026-12-13 のレビューの L1)。
             // ブックマークがどこを指していたかは答えに無く、別の場所へ解けた本(`main` はそこで false)と見分けられない ―― 保存データ一式を
             // 消す根拠なので、確かめられない側へ倒す(FIX-18)。

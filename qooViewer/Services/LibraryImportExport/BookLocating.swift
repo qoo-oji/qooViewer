@@ -64,7 +64,8 @@ extension LibraryImportExportService {
             defer { scope.end() }
             if use(url, access) { return }
         }
-        guard hints.fallsBackToRecordedPath else { return }
+        // 記録したパスへ戻るのは鍵がファイルを指す本だけ(StackNest から渡された本の鍵を作業フォルダの下の偽のパスとして見ない)。
+        guard hints.fallsBackToRecordedPath, PlaceKey.pointsToFile(hints.bookID) else { return }
         let recorded = access.fileURL(path: hints.bookID)
         if access.exists(recorded, followingLinks: true) { _ = use(recorded, access) }
     }
@@ -121,9 +122,6 @@ extension LibraryImportExportService {
         stores: Stores,
         cachesPageList: Bool, makesBookmark: Bool
     ) async -> MangaBook? {
-        // StackNest の参照ファイルの本は、保存データの書き出しでも読み込みでも本を読み込まない(読み込みは StackNest へ問い合わせる。
-        // 読み込みでは `apply` が先に外している ―― removingStackNestBooks)。
-        guard !isStackNestReferenceFile(bookID) else { return nil }
         let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: stores.layouts.records)
         guard let url = await FileSystem.run(urgency: .soon, { access in locate(hints, identifies: false, access: access)?.url }) else { return nil }
         let scope = FileSystem.beginAccess(url)
