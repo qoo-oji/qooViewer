@@ -322,7 +322,6 @@ private struct AutoRenameBanner<Message: View, Action: View>: View {
 private struct AutoRenameRuleEditor: View {
     @EnvironmentObject private var store: AutoRenameStore
     @EnvironmentObject private var service: AutoRenameService
-    @EnvironmentObject private var folderAccess: FolderAccessStore
     @EnvironmentObject private var favorites: FavoriteLocationStore
     @Environment(\.locale) private var locale
     let ruleID: UUID

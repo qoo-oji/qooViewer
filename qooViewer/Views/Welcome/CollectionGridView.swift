@@ -25,7 +25,6 @@ struct CollectionGridView: View {
     @EnvironmentObject private var appState: AppState
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
-    @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
     let library: LibraryRow
     let allowsEditing: Bool

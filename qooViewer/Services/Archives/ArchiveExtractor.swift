@@ -132,7 +132,6 @@ nonisolated enum ArchiveExtractor {
     ///
     /// ファイルは作業フォルダの `create`(`O_CREAT | O_EXCL | O_NOFOLLOW`)で作る(型コメント)。
     private final class OpenEntry {
-        let item: ArchiveExtractionPlan.Item
         private let file: WritableFile
 
         init(item: ArchiveExtractionPlan.Item, in work: WorkFolder, access: borrowing FileAccess) throws {
@@ -141,7 +140,6 @@ nonisolated enum ArchiveExtractor {
             } catch {
                 throw ArchiveExtractor.posixFailure(error, item: (try? work.location(item.relativePath)) ?? work.url)
             }
-            self.item = item
         }
 
         func write(_ chunk: Data) throws {

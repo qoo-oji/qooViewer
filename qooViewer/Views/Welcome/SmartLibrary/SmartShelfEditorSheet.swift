@@ -84,7 +84,6 @@ private struct SmartRuleRow: View {
     @Binding var rule: SmartShelfRule
     let canRemove: Bool
     let onRemove: () -> Void
-    @Environment(\.locale) private var locale
 
     var body: some View {
         HStack(spacing: 6) {

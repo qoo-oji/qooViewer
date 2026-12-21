@@ -653,12 +653,10 @@ struct FileBrowserIconView: NSViewRepresentable {
             editing = (entry, item.cell)
             state.selection = [entry.id]
             applySelection(from: state)
-            collection.editingField = item.cell.nameField
             item.cell.nameField.retryText = state.takeRenameRetryText(for: entry.id)
             // 始められなかった(ウインドウが無い・焦点を移せない)なら、編集中の印を残さない(残ると一覧の取り込みが止まったままになる)。
             guard item.cell.beginEditing(name: entry.url.lastPathComponent, selectsWholeName: entry.isNavigableFolder, delegate: self) else {
                 editing = nil
-                collection.editingField = nil
                 item.cell.endEditing()
                 return
             }
@@ -692,7 +690,6 @@ struct FileBrowserIconView: NSViewRepresentable {
             editing = nil
             let name = current.cell.nameField.currentEditor()?.string ?? current.cell.nameField.stringValue
             current.cell.endEditing()
-            collection?.editingField = nil
             if let collection, collection.window?.firstResponder !== collection {
                 collection.window?.makeFirstResponder(collection)
             }
@@ -749,8 +746,6 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
         get { paneKeys.editResponder }
         set { paneKeys.editResponder = newValue }
     }
-    /// 名前を編集している欄。
-    weak var editingField: NSTextField?
     /// 右クリックしたセル(`menu(for:)` で控え、メニューを組むときに読む)。
     private(set) var clickedIndexPath: IndexPath?
     /// いまのクリックからドラッグが始まった(名前のクリックとみなさない)。
