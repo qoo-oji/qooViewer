@@ -245,7 +245,7 @@ nonisolated struct UpdaterConfiguration: Equatable, Sendable {
         }
 
         // 必ず YES でなければならないもの(Info.plist のコメント)。
-        for required in ["SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed",
+        for required in ["SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed", "SURequireFeedBundleIdentifier",
                          "SUEnableInstallerLauncherService", "SUEnableDownloaderService"]
             where bool(info[required]) != true {
             return .failure(.insecureSetting(required))

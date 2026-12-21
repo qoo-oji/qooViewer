@@ -21,6 +21,7 @@ struct UpdaterConfigurationTests {
             "SUPublicEDKey": sampleKey,
             "SUVerifyUpdateBeforeExtraction": true,
             "SURequireSignedFeed": true,
+            "SURequireFeedBundleIdentifier": true,
             "SUSignedFeedFailureExpirationInterval": 0,
             "SUEnableInstallerLauncherService": true,
             "SUEnableDownloaderService": true,
@@ -102,7 +103,7 @@ struct UpdaterConfigurationTests {
 
     @Test(
         "署名の確かめとサンドボックスに要る設定は、無くても NO でも起動しない",
-        arguments: ["SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed",
+        arguments: ["SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed", "SURequireFeedBundleIdentifier",
                     "SUEnableInstallerLauncherService", "SUEnableDownloaderService"]
     )
     func requiredSettingsMustBeOn(key: String) {

@@ -167,7 +167,7 @@
 	<!--
 	  自動アップデート(Sparkle 2)。理由と運用は docs/10「自動アップデート」、リリースの手順は docs/02「リリース」。
 	  ここの値はセキュリティの前提なので、変えるときは AppUpdater.swift の UpdaterConfiguration・
-	  scripts/ci/check-release-app.sh・UpdaterConfigurationTests も一緒に見直すこと(どれも同じ約束を確かめている)。
+	  scripts/release/check-release-app.sh・UpdaterConfigurationTests も一緒に見直すこと(どれも同じ約束を確かめている)。
 
 	  - QOOUpdaterEnabled: Release だけ YES(ビルド設定 QOO_UPDATER_ENABLED)。Debug はバンドルIDも保存データも
 	    別のアプリなので、配布版の更新で置き換わってはいけない。アプリ側はこれが YES でなければ Sparkle を起動しない。
@@ -182,6 +182,9 @@
 	    鍵を差し替える」逃げ道も使えず、EdDSA の鍵だけが信頼の根になる(鍵をなくすと更新を配れない)。
 	  - SURequireSignedFeed / SUSignedFeedFailureExpirationInterval = 0: appcast(版・リリースノート)にも署名を求め、
 	    署名が合わない状態が続いても期限切れで受け入れる逃げ道を作らない(上と同じく鍵の差し替えはしない前提)。
+	  - SURequireFeedBundleIdentifier: appcast の <sparkle:bundleIdentifier> がこのアプリのバンドル ID でなければ更新しない
+	    (Sparkle 2.11、利用者の判断 2026-12-21)。同じ鍵で署名した別の製品の appcast への差し替えを防ぐ。2.11 の generate_appcast が
+	    自動で書き、make-appcast.sh が確かめる。古い版のアプリはこの要素を無視する。
 	  - SUEnableInstallerLauncherService / SUEnableDownloaderService: サンドボックスのアプリのための XPC サービス。
 	    Downloader を使うことで、アプリ本体に通信の entitlement を足さずに済む(Configurations/qooViewer.entitlements)。
 	  - SUEnableSystemProfiling = NO / SUEnableJavaScript = NO: 既定と同じだが明示する。更新の確認で Mac の情報を
@@ -201,6 +204,8 @@
 	<true/>
 	<key>SUSignedFeedFailureExpirationInterval</key>
 	<integer>0</integer>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUEnableDownloaderService</key>

@@ -749,6 +749,7 @@ Info.plist の中のコメントに書いてある要点:
    - アプリの公開鍵とキーチェーンの鍵(アカウント `qooProject`)が一致する(違う鍵で署名した更新は、利用者のアプリが受け付けない)
    - CHANGELOG の `## [X.YY]` をリリースノートとして埋め込み、`generate_appcast` が書庫と appcast の両方に署名する
    - 出来た appcast の署名と書庫の署名を、**配る .app の公開鍵で** CryptoKit で確かめ直す(`verify-update-signatures.swift`)
+   - appcast の `<sparkle:bundleIdentifier>` が配る .app のバンドル ID と一致する(アプリは `SURequireFeedBundleIdentifier` で、合わない appcast を受け付けない。Sparkle 2.11)
 
    初回はキーチェーンへのアクセスを尋ねるダイアログが出る(`generate_appcast` / `generate_keys` / `sign_update` ごと)。「常に許可」なら次からは出ない
    (DerivedData を消すと道具の場所が変わり、また尋ねられる)。

@@ -8,7 +8,7 @@ qooViewer は6つの Swift パッケージに依存します(下の表の 5 つ�
 | ZIPFoundation | `weichsel/ZIPFoundation` | バージョン 0.9.21 | zip / cbz / EPUB(zip コンテナ)の読み取り、CBZ / EPUB・コレクション表紙の書き出し、ファイルブラウザの圧縮。使うのは書庫の共通部品 `Services/Archives/` の中だけ(`ZipWriter`・`ZipCompressor`・読み手。2026-12-18、`check-api-bans.py` の Q42) |
 | SevenZip.swift | **`qoo-oji/SevenZip.swift`** ブランチ `streaming-extract` | revision `f7a59c1` | 7z / cb7 の読み取り |
 | Unrar.swift | **`qoo-oji/Unrar.swift`** ブランチ `memory-archive` | revision `1f375d3` | rar / cbr の読み取り |
-| Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.10.1(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |
+| Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.11.0(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |
 | StackNestViewerKit | `shelfsmith/StackNestViewerKit`(フォークではない) | **正確な版** 0.3.0(`exactVersion`) | StackNest の本の参照ファイル(`.stacknestbook`)の読み取り・通信・読書位置の書き戻し(下の「StackNestViewerKit」) |
 
 フォークの作業ツリーは、開発機ではリポジトリの隣(`../SevenZip.swift`、`../Unrar.swift`)にあり、
@@ -324,6 +324,21 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
   Sparkle の配布物の ad-hoc 署名のまま。Sparkle の文書どおり `--deep` で署名し直さない)。
 - 2.10.0 で最小の macOS が 12.0 になった(このアプリは 15.0 なので影響なし)。
 - 2.10.1(2026-11-01 に更新)のリリースノートにセキュリティの修正は無く、2.10.0...2.10.1 の差分でも署名の確かめ方・`LICENSE` は変わっていない。利用者に関わるのは、NFC の文字を含むパスに置いたアプリで終了を待たずに更新が入る不具合の修正(sparkle-project/Sparkle#2943)。**古い版からの更新を実際に通す確認は、この版を載せた最初のリリースで行う**(リリース前は通せない)。
+- 2.11.0(2026-12-21 に更新)は**セキュリティの修正を含む**(https://github.com/sparkle-project/Sparkle/discussions/2956)。
+  - サンドボックスの外へ出られる穴(GHSA-rw5q-p75w-q253): サンドボックスの中で既にコードを動かされたとき、インストーラに
+    自分の用意した鍵のバンドルを入れさせ、隔離属性なしで起動できた。このアプリの形(サンドボックス+インストーラ起動サービス、
+    `SUVerifyUpdateBeforeExtraction`・`SURequireSignedFeed`)がそのまま対象。2.11 でサンドボックスのアプリは自分自身しか更新できなくなった(#2966)。
+  - 更新の対象を探すのにバンドルのファイル名を使わなくなった(#2953)、リリースノートの HTML からのリンクを開かせない(#2973)。
+  - `generate_appcast` が appcast の `<channel>` に `<sparkle:bundleIdentifier>` を書く(#2954。署名したフィードで、同じ鍵で
+    署名した別の製品の appcast への差し替えを防ぐ。確かめるのは Info.plist の `SURequireFeedBundleIdentifier` を入れたアプリだけ ――
+    このアプリは入れた。利用者の判断 2026-12-21。→ [10](10-sandbox-and-security.md#自動アップデートsparkle2026-10-10))。
+    2.11 の道具と使い捨ての鍵で作った appcast を `verify-update-signatures.swift` と `make-appcast.sh` の中身の検査に通し、
+    フィード・書庫の署名とも確かめられること、書き換えた appcast を拒むことを確かめた(2026-12-21)。
+  - 新しい任意のキー `SUAllowsKeyRotationBeforeExtraction`(#2965)は、このアプリでは意味がない(`SURequireSignedFeed` と
+    `SUSignedFeedFailureExpirationInterval = 0` の組では、展開前の鍵の入れ替えはもともと許されない)。`SUAllowsPackageUpdates`(#2975)は既定 YES。
+  - `LICENSE` は変わっていない。最小の macOS は 12.0 のまま。
+  - Release(`generic/platform=macOS`)で組んだ .app は `check-release-app.sh` を通った(2026-12-21)。更新の対象の探し方が変わった(#2953・#2966)ので、
+    **古い版からの更新を実際に通す確認は、この版を載せた最初のリリースで行う**(リリース前は通せない)。
 
 上げる手順: project.pbxproj の `XCRemoteSwiftPackageReference "Sparkle"` の `version` を書き換え → `xcodebuild -resolvePackageDependencies -packageAuthorizationProvider netrc`
 (書庫を github.com から取るときに SwiftPM がキーチェーンの `github.com` を読みに行き、git の資格情報の項目だと許可のダイアログが出る。公開ファイルなので認証は要らない。2026-11-01)

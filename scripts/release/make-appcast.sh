@@ -12,7 +12,7 @@
 #      (別の鍵で署名すると、今の利用者のアプリはこの更新を受け付けない)
 #   3. CHANGELOG.md の `## [X.YY]` をリリースノートとして埋め込み、generate_appcast で appcast を作る
 #      (書庫の EdDSA 署名と、appcast そのものの署名。アプリが SURequireSignedFeed を求めるので後者も付く)
-#   4. 出来た appcast の署名・版・ダウンロード先を確かめる
+#   4. 出来た appcast の署名・版・ダウンロード先・バンドル ID(sparkle:bundleIdentifier)を確かめる
 #
 # 環境変数:
 #   SPARKLE_BIN          Sparkle の道具(generate_appcast / generate_keys / sign_update)のフォルダ。
@@ -125,11 +125,15 @@ appcast="$work/archives/appcast.xml"
 # 利用者のアプリが実際に使う鍵(配る .app の SUPublicEDKey)で、Sparkle とは別の実装で確かめ直す。
 xcrun swift "$repo/scripts/release/verify-update-signatures.swift" "$appcast" "$work/archives/qooViewer.zip" "$app_key" \
     || die "appcast か書庫の署名が、アプリの公開鍵で確かめられない"
-python3 -I - "$appcast" "$version" "$repo_url/releases/download/$tag/qooViewer.zip" <<'PY' || die "appcast の中身が期待と違う"
+app_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
+python3 -I - "$appcast" "$version" "$repo_url/releases/download/$tag/qooViewer.zip" "$app_id" <<'PY' || die "appcast の中身が期待と違う"
 import sys
 import xml.etree.ElementTree as ET
-path, version, url = sys.argv[1:]
+path, version, url, app_id = sys.argv[1:]
 ns = {"sparkle": "http://www.andymatuschak.org/xml-namespaces/sparkle"}
+# アプリは SURequireFeedBundleIdentifier で、この要素がバンドル ID と一致しない appcast を受け付けない(Sparkle 2.11)。
+feed_id = ET.parse(path).getroot().findtext("./channel/sparkle:bundleIdentifier", namespaces=ns)
+assert feed_id == app_id, f"sparkle:bundleIdentifier が {feed_id!r}(期待: {app_id})"
 items = ET.parse(path).getroot().findall("./channel/item")
 assert len(items) == 1, f"item が {len(items)} 個"
 item = items[0]

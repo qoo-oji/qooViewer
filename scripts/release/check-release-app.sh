@@ -29,6 +29,7 @@ expect_value() {
 expect_value QOOUpdaterEnabled YES
 expect_value SUVerifyUpdateBeforeExtraction true
 expect_value SURequireSignedFeed true
+expect_value SURequireFeedBundleIdentifier true
 expect_value SUSignedFeedFailureExpirationInterval 0
 expect_value SUEnableInstallerLauncherService true
 expect_value SUEnableDownloaderService true
