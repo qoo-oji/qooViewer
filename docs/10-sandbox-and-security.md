@@ -244,6 +244,7 @@ Ed25519 の秘密鍵で署名されているかだけで決まります。**
 |---|---|---|
 | 書庫の署名を**展開する前に** | `SUVerifyUpdateBeforeExtraction = YES` | 改ざんされた書庫を展開の処理に通さない(2.9 系で展開時のシンボリックリンクの脆弱性が続いた) |
 | appcast(版・リリースノート)の署名 | `SURequireSignedFeed = YES` | 配信元を乗っ取られても、偽の版番号やリリースノート(偽のリンク)を見せられない |
+| appcast がこのアプリのものか | `SURequireFeedBundleIdentifier = YES`(Sparkle 2.11、2026-12-21) | appcast の `<sparkle:bundleIdentifier>` がこのアプリのバンドル ID でなければ更新しない。同じ鍵で署名した別の製品の appcast への差し替えを防ぐ(要素は 2.11 の `generate_appcast` が書き、`make-appcast.sh` が確かめる) |
 | 署名の合わない appcast を受け入れない | `SUSignedFeedFailureExpirationInterval = 0` | 既定の 20 日では、署名の合わない状態が続くと期限切れで受け入れる(鍵の差し替え用)。差し替えはしない前提なので閉じる |
 | 配信元 | `SUFeedURL` を HTTPS に固定 + デリゲートが Info.plist の値を返す + 起動時に defaults の `SUFeedURL` を消す | Sparkle は defaults の `SUFeedURL` を Info.plist より優先する(古い API の名残)ので、`defaults write` で向け先を変えられないようにする |
 | 公開鍵 | `SUPublicEDKey`(Info.plist にだけある。Sparkle は defaults からは読まない) | |
