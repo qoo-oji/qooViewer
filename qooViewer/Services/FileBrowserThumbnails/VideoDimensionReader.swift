@@ -128,16 +128,9 @@ nonisolated enum VideoThumbnailAspect {
         let actual = CGFloat(image.width) / CGFloat(image.height)
         let expected = target.width / target.height
         guard abs(actual - expected) / expected > tolerance else { return image }
-        let width = max(1, Int(target.width.rounded()))
-        let height = max(1, Int(target.height.rounded()))
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return image }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage() ?? image
+        return ImageDecoder.flattened(
+            image, width: max(1, Int(target.width.rounded())), height: max(1, Int(target.height.rounded()))
+        ) ?? image
     }
 
     /// 長辺を `longSide` にした、表示の比の大きさ。縦横が分からない・短い辺が下限を割るなら nil。

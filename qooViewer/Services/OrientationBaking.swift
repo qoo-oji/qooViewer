@@ -126,7 +126,7 @@ nonisolated enum OrientationBaking {
     private static let writableTypes: Set<String> = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
 
     /// 書き直しは画素を全部展開するので、読み込み全体と同じ画素数の上限を掛ける(ImageDecoder.maxSourcePixelCount)。
-    private static func hasAcceptablePixelCount(_ source: CGImageSource) -> Bool {
+    static func hasAcceptablePixelCount(_ source: CGImageSource) -> Bool {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,

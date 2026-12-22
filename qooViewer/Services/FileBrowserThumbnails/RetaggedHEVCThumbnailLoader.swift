@@ -203,14 +203,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
         let scale = Double(maxPixelSize) / Double(longest)
         let width = max(1, Int((Double(image.width) * scale).rounded()))
         let height = max(1, Int((Double(image.height) * scale).rounded()))
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue
-        ) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()
+        return ImageDecoder.flattened(image, width: width, height: height)
     }
 
     // MARK: - Sendable でない型の受け渡し

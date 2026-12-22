@@ -49,7 +49,7 @@ nonisolated enum PDFExporter {
         // ページ自体を書き出せなかった場合はここに追加しないため、そのページを指すブックマークは
         // 後段で自動的に読み飛ばされる。
         //
-        // 画像はpageLoader.fullResolutionImage(ImageDecoder.decode経由)ではなく、
+        // 画像はpageLoader.image(ImageDecoder.decode経由)ではなく、
         // rawImageData(生のバイト列)からCGImageSourceCreateImageAtIndexで直接作る。
         // ImageDecoder.decodeはCGImageSourceCreateThumbnailAtIndexを使っており、
         // (ページ表示用に)常に新規のビットマップとして再デコードする作りのため、元がJPEGの場合

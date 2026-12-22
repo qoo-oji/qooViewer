@@ -53,6 +53,50 @@ struct PagePixelBufferTests {
         #expect(space == image.colorSpace)
     }
 
+    @Test("表示用のカラーは画面の色空間へ合わせる。広色域のページを広色域でない画面へは合わせず、白黒も変えない")
+    func aDisplayedColorPageTakesTheColorSpaceOfTheScreen() throws {
+        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        func space(_ source: CGColorSpace?, grayscale: Bool = false, on display: CGColorSpace?) throws -> CGColorSpace? {
+            try #require(PagePixelBuffer(width: 8, height: 4, grayscale: grayscale, colorSpace: source, display: display) { _ in })
+                .makeImage()?.colorSpace
+        }
+        #expect(try space(sRGB, on: p3) == p3)
+        #expect(try space(p3, on: sRGB) == p3)
+        #expect(try space(sRGB, on: nil) == sRGB)
+        let gray = grayImage(width: 8, height: 4).colorSpace
+        #expect(try space(gray, grayscale: true, on: p3) == gray)
+    }
+
+    @Test("画面の色空間への変換は、CoreGraphics が描いて変換した画素と同じ(行末の詰め物・透明を含む)")
+    func matchingTheScreenGivesThePixelsCoreGraphicsDraws() throws {
+        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        func paint(_ context: CGContext) {
+            for x in 0..<33 {
+                for y in 0..<20 {
+                    context.setFillColor(CGColor(
+                        srgbRed: CGFloat(x) / 32, green: CGFloat(y) / 19, blue: CGFloat((x * 7 + y * 3) % 33) / 32,
+                        alpha: y < 10 ? 1 : 0.5))
+                    context.fill(CGRect(x: x, y: y, width: 1, height: 1))
+                }
+            }
+        }
+        let plain = try #require(
+            PagePixelBuffer(width: 33, height: 20, grayscale: false, colorSpace: sRGB, display: nil, draw: paint)?.makeImage())
+        let matched = try #require(
+            PagePixelBuffer(width: 33, height: 20, grayscale: false, colorSpace: sRGB, display: p3, draw: paint)?.makeImage())
+        let drawn = try #require(PagePixelBuffer(width: 33, height: 20, grayscale: false, colorSpace: p3, display: nil) {
+            $0.interpolationQuality = .none
+            $0.draw(plain, in: CGRect(x: 0, y: 0, width: 33, height: 20))
+        }?.makeImage())
+        let (got, want) = (try #require(matched.dataProvider?.data as Data?), try #require(drawn.dataProvider?.data as Data?))
+        let row = matched.bytesPerRow
+        let worst = (0..<20).flatMap { y in (0..<33 * 4).map { abs(Int(got[y * row + $0]) - Int(want[y * row + $0])) } }.max()
+        #expect(try #require(worst) <= 1)
+        #expect(got != plain.dataProvider?.data as Data?)
+    }
+
     @Test("グレースケールの保存先は元の色空間のまま")
     func aGrayImageKeepsItsColorSpace() throws {
         let image = grayImage(width: 8, height: 4)

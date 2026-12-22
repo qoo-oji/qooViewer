@@ -183,7 +183,7 @@
 | `CollectionCoverSourceStore`(struct) | `.../CollectionCoverSources/<uuid>.jpg`。利用者が指定した画像の**複製**(長辺 1536px、JPEG 0.85)。**作り直しの元**で本単位 |
 | `CoverImageResolver`(nonisolated) | 「この本の表紙はどの画像か」を決める唯一の場所(上書き > 実効1ページ目)と、枠へ収める切り方 `cropped(_:to:anchor:)` |
 | `CollectionCoverExtractor`(MainActor) | アプリ全体で1本の待ち行列。**同時1件**、上から順に埋まる。本を丸ごと開いて先頭ページを復号するので、並列にするとビューアの邪魔になる。**利用者が表紙を選び直した本(本を名指ししたレイアウトの知らせ)は列の先頭へ**(`enqueue(_:atFront:)`。既に並んでいれば先頭へ移し、抽出中だった本の作り直しも先頭へ積む。2026-10-06 の応答性の点検 R6-5 ―― 以前は今の表紙を下地へ戻したまま末尾に並び、大量の登録・読み込みの直後は数分〜数十分待った)。bookID の無い知らせ(読み込み・全削除・付け替え)の本は末尾へ |
-| `CollectionCoverThumbnail` / `CollectionTile` | 描く側。`CGImageSourceCreateThumbnail` で描く大きさだけ読み、`LazyCellImageBudget` で画面外セルの分を数える(`LazyVGrid` は画面外セルを解放しない)。復号した絵はアプリで 1 つのメモリ LRU(`CollectionCoverStore.memoryCache`、800 枚・64MB。鍵は item・差し替えの回数・大きさ)から引く ―― 以前は戻るたび・作り直すたび・ウインドウごとに全セルが JPEG を読み直した(2026-09-25)。書く・消すと捨てる。コレクション機能を OFF にすると手放す |
+| `CollectionCoverThumbnail` / `CollectionTile` | 描く側。描く大きさだけ、画面の色に合わせて読み(`ImageDecoder.decodePixels`。docs/05)、`LazyCellImageBudget` で画面外セルの分を数える(`LazyVGrid` は画面外セルを解放しない)。復号した絵はアプリで 1 つのメモリ LRU(`CollectionCoverStore.memoryCache`、800 枚・64MB。鍵は item・差し替えの回数・大きさ)から引く ―― 以前は戻るたび・作り直すたび・ウインドウごとに全セルが JPEG を読み直した(2026-09-25)。書く・消すと捨てる。コレクション機能を OFF にすると手放す |
 | `CollectionTileImageStore`(actor) / `CollectionTileImageCache` | 焼いた札の絵(下記)。`~/Library/Caches/<bundle id>/CollectionTiles/<BookCollection.id>-<署名>.jpg` と、その復号済みメモリ LRU |
 
 **表紙の元画像(`CollectionCoverSources`)は、参照が無くてもすぐには消さない**(2026-09-13)。表紙を差し替えた・既定へ戻したときは、

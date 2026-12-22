@@ -1,5 +1,6 @@
-import Foundation
+import Accelerate
 import CoreGraphics
+import Foundation
 
 /// デコード済みのページ画像を、`CGImage`ではなく**生のピクセルのバイト列**として保持するための箱。
 /// PageLoaderのメモリキャッシュ(NSCache)に入るのはこの型で、表示のたびに
@@ -28,8 +29,8 @@ import CoreGraphics
 ///
 /// ■ ピクセル形式
 /// CoreAnimationがそのまま使える形式に揃える。
-///   - カラー: 8bit×4、BGRA(`premultipliedFirst` + `byteOrder32Little`)。色空間は元画像の
-///     ものをそのまま引き継ぐ(RGB系なら。sRGBへ変換すると広色域の画像で色が変わる)
+///   - カラー: 8bit×4、BGRA(`premultipliedFirst` + `byteOrder32Little`)。色空間は出す画面のもの
+///     (matchScreen)。**保存・書き出し・計算に使う絵は画面に合わせない**(ImageDecoder.decode の `CGImage`。PDF のページは `display: nil`)
 ///   - グレースケール: 8bit×1。ImageIOは白黒JPEGを1バイト/画素で返してくるので、
 ///     4バイトに広げずそのまま保持する(白黒の本では1/4で済む)。以前のキャッシュの
 ///     コスト計算は一律`幅×高さ×4`だったため、白黒の本ではキャッシュの1/4しか使えていなかった
@@ -86,13 +87,15 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
     /// - Parameters:
     ///   - grayscale: trueなら8bitグレー1チャンネル、falseならBGRA 8bit×4。
     ///   - colorSpace: 描画先の色空間。nil、または受け付けられない種類なら
-    ///     グレーはデバイスグレー、カラーはsRGBにする。
+    ///     グレーはデバイスグレー、カラーはsRGBにする。描き終えたカラーは画面の色空間へ変換する(matchScreen)。
+    ///   - display: 画面の色空間。画面に出さない絵はnilを渡す。
     ///   - draw: 描画先のCGContext(原点が左下の、CoreGraphics標準の座標系)。
     init?(
         width: Int,
         height: Int,
         grayscale: Bool,
         colorSpace requestedColorSpace: CGColorSpace? = nil,
+        display: CGColorSpace? = ScreenColorSpace.current,
         draw: (CGContext) -> Void
     ) {
         guard width > 0, height > 0 else { return nil }
@@ -132,7 +135,14 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
             usedColorSpace = candidate
             break
         }
-        guard let colorSpace = usedColorSpace else { return nil }
+        guard var colorSpace = usedColorSpace else { return nil }
+        if !grayscale, let display {
+            var buffer = vImage_Buffer(
+                data: UnsafeMutableRawPointer(mutating: pixels.bytes),
+                height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: bytesPerRow
+            )
+            if Self.matchScreen(&buffer, bitmapInfo: bitmapInfo, from: colorSpace, to: display) { colorSpace = display }
+        }
 
         self.width = width
         self.height = height
@@ -231,5 +241,31 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
             return colorSpace
         }
         return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    }
+
+    /// 描き終えたカラーの画素を、同じ領域の上で画面の色空間へ変換する。変換したら true。
+    ///
+    /// ■ カラーを画面の色空間へ変換しておく理由(2026-12-22 の実測)
+    /// 画面と違う色空間の画像を出すと、CoreAnimationが表示のたびに1ページ分の複製を作って変換する。その最中に先読みの
+    /// デコードが重なると、CoreGraphicsの共通のキャッシュ(32枠)に変換用の複製が残り、本を閉じても戻らなかった
+    /// (1枚17MBのページで最大27枚)。画面に合わせておけばどちらも作られず、画面に届く画素の値は同じ。
+    /// 広色域のページは、画面が広色域でなければ変換しない(広色域の画面へウインドウを移したとき、色が狭いまま残る)。
+    ///
+    /// ■ 画面の色空間のコンテキストへ直接描かない理由
+    /// CoreGraphicsの描画に変換させると1スレッドで、8000pxのページに110ms掛かる(ここなら写しを含めて26ms、結果の画素は
+    /// 同じ)。描き先の色空間で変わる半透明の重なり(PDF・アイコンのバッジ)も、描き終えてから変換すれば変わらない。
+    private static func matchScreen(
+        _ buffer: inout vImage_Buffer, bitmapInfo: CGBitmapInfo, from source: CGColorSpace, to display: CGColorSpace
+    ) -> Bool {
+        guard display != source, display.model == .rgb, display.isWideGamutRGB || !source.isWideGamutRGB,
+              let sourceFormat = vImage_CGImageFormat(
+                  bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: source, bitmapInfo: bitmapInfo),
+              let displayFormat = vImage_CGImageFormat(
+                  bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: display, bitmapInfo: bitmapInfo),
+              let converter = try? vImageConverter.make(sourceFormat: sourceFormat, destinationFormat: displayFormat),
+              // 同じ領域で動けない組(画面やページのプロファイル次第)は変換せず、元の色のまま CoreAnimation に任せる。
+              vImageConverter_MustOperateOutOfPlace(converter, &buffer, &buffer, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+        else { return false }
+        return vImageConvert_AnyToAny(converter, &buffer, &buffer, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError
     }
 }

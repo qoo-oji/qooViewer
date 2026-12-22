@@ -975,6 +975,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // タブがあるときに AppKit が足す「ウインドウを閉じる」⇧⌘W を、複数タブの確認を通す閉じ方へつなぐ
             // (TabbedWindowCloseMenuRouter の型コメント)。
             _ = TabbedWindowCloseMenuRouter.shared
+            ScreenColorSpace.follow()
         }
     }
 

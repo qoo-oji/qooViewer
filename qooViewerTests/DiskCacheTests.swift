@@ -38,7 +38,7 @@ struct DiskCacheTests {
         await cache.store(try decodedImage(number: 7), bookKey: key, pageID: "p1")
 
         #expect(await cache.hasThumbnail(bookKey: key, pageID: "p1"))
-        let image = try #require(await cache.thumbnail(bookKey: key, pageID: "p1"))
+        let image = try #require(await cache.thumbnail(bookKey: key, pageID: "p1")?.makeImage())
         // 中身まで確かめる(ページ画像の R = ページ番号)。
         #expect(PageColorReader.number(in: image) == 7)
     }
