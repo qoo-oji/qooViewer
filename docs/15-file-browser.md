@@ -1898,8 +1898,8 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
   提供役がこの値を `includesVideo` として写して配る ―― アイコン表示に `AppPreferences` を観測させると、どの設定が変わってもグリッド全体の
   body が作り直されるため。
 - **作り方**(`CompositeVideoThumbnailLoader`、上から順に、できたところで止まる):
-  1. `QuickLookVideoThumbnailLoader`: `QLThumbnailGenerator`(`.thumbnail`、長辺 512)。**8 秒で `cancel(request)`**(呼ばないと完了が来ず
-     グループから抜けられない)、先にできたら眠っているタイムアウト側を起こす(起こさないと成功 1 本ごとに枠を 8 秒ふさぐ)。
+  1. `QuickLookVideoThumbnailLoader`: `QLThumbnailGenerator`(`.thumbnail`、長辺 512)。頼む手順はホームのインスペクタと共通の `QuickLookThumbnail.generate`:
+     完了・8 秒の期限(`FileSystem.withDeadline`)・取り消しのうち最初の 1 つで戻り、残った頼みは `cancel` する。
      先頭 16 バイトで実体を見て(`MediaContainerSniffer`)、**拡張子と食い違うときだけ** `Request.contentType` にシステムの具体的な型を渡す
      (`.mp4` を名乗る mkv、`.mkv` を名乗る mp4。`UTType(filenameExtension:)` は未知の拡張子にも `dyn.` の型を返すので `.movie` 準拠で弾く)。
      要求の大きさは**表示の縦横比**に合わせる(下の「縦横比」)。

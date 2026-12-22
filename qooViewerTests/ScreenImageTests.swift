@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import QuickLookThumbnailing
 import Testing
 import UniformTypeIdentifiers
 
@@ -204,5 +205,73 @@ struct ScreenImageTests {
     @Test("テストの中では画面の色空間は決まっていない(結果が画面に左右されない)")
     func screenColorSpaceIsUnsetInTests() {
         #expect(ScreenColorSpace.current == nil)
+    }
+
+    @Test("サムネイルの解像度は 120px 刻みで、240〜720px")
+    func thumbnailPixelSizeIsBucketed() {
+        for (height, expected) in [(80, 240), (120, 240), (121, 360), (200, 480), (320, 720), (900, 720)] as [(CGFloat, CGFloat)] {
+            #expect(PageThumbnailImage.pixelSize(forCellHeight: height, scale: 2) == expected)
+        }
+    }
+
+    // MARK: - QuickLook
+
+    @Test("先に取り消した QuickLook の頼みは nil で戻る(期限は FileSystem.withDeadline のテスト)")
+    func aCancelledQuickLookRequestIsNotSent() async throws {
+        let temporary = try TemporaryDirectory("screen-quicklook")
+        let url = temporary.file("a.png")
+        try PageImageFactory.png(number: 1).write(to: url)
+        let request = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await QuickLookThumbnail.generate(for: url, size: CGSize(width: 64, height: 64), types: .thumbnail) == nil
+        }
+        #expect(await request.value)
+    }
+
+    // MARK: - 表紙を持つ手順
+
+    @Test("表紙は、新しい絵が届くまで前の絵を出し続ける")
+    func heldCoverKeepsTheImageUntilTheNextArrives() async throws {
+        let small = try Self.image(100, 150), large = try Self.image(200, 300), other = try Self.image(100, 150)
+        let held = HeldCover()
+
+        // 最初のフレーム: 1 度だけ覗き、読み込みはその絵をそのまま持つ。
+        var peeks = 0
+        for _ in 0..<2 { #expect(held.shown("a", tier: 256) { peeks += 1; return small } === small) }
+        #expect(peeks == 1)
+        var retained: [CGImage] = []
+        #expect(await held.load("a", tier: 256, onRetained: { retained.append($0) }) { Issue.record("読み直した"); return nil })
+        #expect(held.image === small)
+        #expect(retained.count == 1)
+
+        // 段が上がれば読み、下がっても読まない。
+        var shownWhileReading: CGImage?
+        #expect(await held.load("a", tier: 512) { shownWhileReading = held.image; return large })
+        #expect(shownWhileReading === small)
+        #expect(await held.load("a", tier: 256) { Issue.record("読み直した"); return nil })
+        #expect(held.image === large)
+
+        // 同じ切り方なら同じ物。
+        let cropped = held.cropped(large, to: 1, anchor: .center)
+        #expect(held.cropped(large, to: 1, anchor: .center) === cropped)
+        #expect(held.cropped(large, to: 0.5, anchor: .center) !== cropped)
+
+        // 取り消しでは何も変わらない。読めなかったら false で、前の絵のまま。
+        let cancelled = Task { @MainActor in
+            await held.load("b", tier: 256) {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return other
+            }
+        }
+        #expect(await cancelled.value)
+        #expect(held.image === large)
+        #expect(await held.load("b", tier: 256) { nil } == false)
+        #expect(held.image === large)
+
+        // 鍵が変われば読む。捨てた後は前の絵が出ない。
+        #expect(await held.load("b", tier: 256) { other })
+        #expect(held.image === other)
+        held.discard()
+        #expect(held.shown("b", tier: 256) { nil } == nil)
     }
 }

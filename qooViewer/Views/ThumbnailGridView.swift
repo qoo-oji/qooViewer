@@ -51,16 +51,6 @@ struct ThumbnailGridView: View {
 
     private static let contentPadding: CGFloat = 16
 
-    /// このセル高さ(pt)のサムネイルを、ぼやけずに描くのに要するデコード解像度(px)。
-    /// セルの高さ×画面倍率を、120px刻みのバケットへ量子化する(スライダーを少し動かすたびに
-    /// 別解像度で再デコード・キャッシュが断片化するのを防ぐ)。下限240px(進捗バーと同等)、
-    /// 上限720px(最大セル320pt×2倍=640pxを1段上へ丸めた値)。
-    private static func gridThumbnailPixelSize(forCellHeight height: CGFloat) -> CGFloat {
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
-        let bucketed = (height * scale / 120).rounded(.up) * 120
-        return min(max(bucketed, 240), 720)
-    }
-
     /// ホイールでのスクロール量を自前で決めるために掴んでおく、裏のNSScrollView
     /// (ScrollViewAccessor参照)。参照型の入れ物にしてあるのは、NSEventモニタの
     /// クロージャから常に最新の値を読む必要があるため(ViewerViewの同名の入れ物と同じ)。
@@ -138,7 +128,7 @@ struct ThumbnailGridView: View {
             let panelHeight = max(geometry.size.height - vMargin * 2, 120)
             let cellHeight = cellSize
             let cellWidth = cellHeight * effectiveCellAspect
-            let gridPixelSize = Self.gridThumbnailPixelSize(forCellHeight: cellHeight)
+            let gridPixelSize = PageThumbnailImage.pixelSize(forCellHeight: cellHeight)
             let hSpacing = horizontalSpacing
             let count = columnCount(forPanelWidth: panelWidth)
             // alignment: .top を明示する。GridItemの既定(.center)のままだと、キャプションが

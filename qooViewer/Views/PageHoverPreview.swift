@@ -172,6 +172,14 @@ struct PageThumbnailImage: View {
     /// 絵のまわりに残す下地の幅。一覧のセルでは 0(帯を残さない)。
     var margin: CGFloat = 0
 
+    /// このセル高さ(pt)のサムネイルを、ぼやけずに描くのに要するデコード解像度(px)。ページ一覧と進捗バーで共通。
+    /// セルの高さ×画面倍率を、120px刻みのバケットへ量子化する(大きさを少し変えるたびに
+    /// 別解像度で再デコード・キャッシュが断片化するのを防ぐ)。下限240px(小さいサムネイルと同等)、
+    /// 上限720px(ページ一覧の最大セル320pt×2倍=640pxを1段上へ丸めた値)。
+    static func pixelSize(forCellHeight height: CGFloat, scale: CGFloat = NSScreen.main?.backingScaleFactor ?? 2) -> CGFloat {
+        min(max((height * scale / 120).rounded(.up) * 120, 240), 720)
+    }
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius).fill(base)

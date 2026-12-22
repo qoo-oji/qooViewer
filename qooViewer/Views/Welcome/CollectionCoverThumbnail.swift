@@ -66,54 +66,19 @@ struct CollectionCoverThumbnail: View {
 
     @EnvironmentObject private var appearance: AppearanceSettings
 
-    @State private var image: CGImage?
-    /// いま持っている絵を、どの復号サイズの段(decodeTier)で読んだか。
-    @State private var loadedTier = 0
-    /// その絵のcontentKey。比・位置・絵が変わったら大きさに関わらず読み直す。
-    @State private var loadedContentKey = ""
-    /// `.task` が届く前に、メモリキャッシュから同期で引いた絵(`FirstFrameImage`)。
-    @State private var firstFrame = FirstFrameImage()
-
-    /// 作り直した直後のセルが最初のフレームから描く絵の控え(2026-09-27、表示の切り替えの監査)。
-    ///
-    /// ホームは本を開いている間は捨てられ、戻るとこのセルは `image == nil` から作り直される。以前は非同期の `.task`
-    /// (`@concurrent` の `cachedImage`)しか絵を持ってこなかったので、**絵がメモリに残っていても**最初の数フレームは下地だけが
-    /// 見え、戻るたびに表紙が一斉に「空 → 絵」と点滅していた。body でメモリキャッシュだけを同期で覗けば(ディスクには触れない。
-    /// `CollectionCoverStore.memoryCachedImage`)、最初のフレームから絵が出る(棚の札の `CollectionTile.sheetImage` と同じ手)。
-    /// 引いた結果(外れも)は鍵ごとに 1 度だけ ―― 切り出した `CGImage` は呼ぶたびに別物になり、body のたびに切ると SwiftUI が
-    /// 絵の差し替えとみなして描き直す。`@State` の値ではなく参照型に持つのは、body の中で書き換えるため(描き直しは起こさない)。
-    private final class FirstFrameImage {
-        var key = ""
-        /// 切る前の画像(帳簿へ渡す。`loadImage` のコメント)と、描く画像。
-        var source: CGImage?
-        var drawn: CGImage?
-    }
+    @State private var held = HeldCover()
 
     /// この表紙に実際に使う合わせ方(`.crop` か `.pad`)。比は抽出したときに控えてある(CollectionItem.coverAspect)。
     private var effectiveFit: CoverFit {
         fit.resolved(imageAspect: CGFloat(item.coverAspect), frameAspect: aspectRatio.value)
     }
 
-    /// 描く絵。`.task` が届く前はメモリキャッシュから同期で引いたもの(`FirstFrameImage`)。
+    /// 描く絵。`.task` が届く前はメモリキャッシュから同期で引いたもの(HeldCover)。余白なら切らない。
     private var displayedImage: CGImage? {
-        if let image { return image }
-        guard item.coverState == .ready else { return nil }
-        let tier = decodeTier
-        let key = "\(contentKey)|\(tier)"
-        if firstFrame.key != key {
-            let hit = coverStore.memoryCachedImage(
-                for: item.id, revision: coverRevision, maxPixelSize: Self.decodePixelSize(forTier: tier)
-            )
-            firstFrame.key = key
-            firstFrame.source = hit
-            firstFrame.drawn = hit.map(drawnImage(from:))
-        }
-        return firstFrame.drawn
-    }
-
-    /// 読んだ画像から、描く画像を作る(余白なら切らない。切るのは`CGImage.cropping(to:)`なので画素は写さない)。
-    private func drawnImage(from loaded: CGImage) -> CGImage {
-        effectiveFit == .pad ? loaded : CoverImageResolver.cropped(loaded, to: aspectRatio.value, anchor: anchor)
+        guard item.coverState == .ready, let image = held.shown(contentKey, tier: decodePixelSize, peek: {
+            coverStore.memoryCachedImage(for: item.id, revision: coverRevision, maxPixelSize: decodePixelSize)
+        }) else { return nil }
+        return effectiveFit == .pad ? image : held.cropped(image, to: aspectRatio.value, anchor: anchor)
     }
 
     var body: some View {
@@ -168,12 +133,10 @@ struct CollectionCoverThumbnail: View {
         .opacity(exists ? 1 : 0.35)
         // 読み直しの契機。抽出のやり直し(カバーの変更)はcoverStatusをいったん.pendingへ
         // 戻してから.readyにするので状態を鍵に含め、状態を変えずに絵だけ差し替わったときの
-        // ためにcoverRevisionも含める。比と位置と合わせ方は**切り直し**が要るので含める(歯車で比を
-        // 変えた瞬間に、抽出を待たずに一覧が変わるのはこのため)。復号サイズの段は、スライダー・
-        // ピンチで大きくしたときに粗いまま引き伸ばさないため(decodeTierのコメント参照)。
-        .task(
-            id: "\(item.id.uuidString)-\(item.coverState.rawValue)-\(coverRevision)-\(aspectRatio.rawValue)-\(anchor.rawValue)-\(effectiveFit.rawValue)-\(decodeTier)"
-        ) {
+        // ためにcoverRevisionも含める。比と位置と合わせ方は、持っている絵を描くときに切り直すので
+        // 含めない。復号サイズの段は、スライダー・ピンチで大きくしたときに粗いまま引き伸ばさないため
+        // (decodePixelSizeのコメント参照)。
+        .task(id: "\(contentKey)-\(item.coverState.rawValue)-\(decodePixelSize)") {
             await loadImage()
         }
     }
@@ -183,53 +146,18 @@ struct CollectionCoverThumbnail: View {
     }
 
     private func loadImage() async {
-        guard item.coverState == .ready else {
-            if image != nil { image = nil }
-            loadedTier = 0
-            return
-        }
-        // **表示中の絵は、新しい絵が届くまで手放さない**(ユーザー報告 2026-09-13「スライダーで
-        // 大きさを変えると表紙が一瞬消えて点滅して見える」)。ここでnilへ戻すと、読み直しの
-        // 間だけ下地が見える。
-        //
-        // 大きさだけが変わった(比・位置・絵は同じ)ときは、**小さくする方向では読み直さない。**
-        // 持っている絵を縮めて描けば足りるうえ、読み直した画像は帳簿(LazyCellImageBudget)に
-        // 積まれていくので、ドラッグのたびに往復するとグリッドの作り直しを呼び込み、
-        // 結局そこで絵が消える。
-        let tier = decodeTier
-        let key = contentKey
-        if image != nil, loadedContentKey == key, tier <= loadedTier { return }
-        // 最初のフレームのためにメモリから同期で引いた絵があれば、それをそのまま持つ(`FirstFrameImage`。読み直すと同じ絵の
-        // 別の `CGImage` が届き、描き直しが 1 回増えるだけ)。
-        if image == nil, firstFrame.key == "\(key)|\(tier)", let source = firstFrame.source, let drawn = firstFrame.drawn {
-            onImageRetained?(source)
-            image = drawn
-            loadedTier = tier
-            loadedContentKey = key
-            return
-        }
+        guard item.coverState == .ready else { return held.discard() }
+        let pixelSize = decodePixelSize
         // アプリで 1 つのメモリキャッシュを通す(CollectionCoverStore.memoryCache のコメント)。戻ってきた・作り直した一覧は
         // ディスクを読まずに埋まる。
-        let loaded = await coverStore.cachedImage(
-            for: item.id, revision: coverRevision, maxPixelSize: Self.decodePixelSize(forTier: tier)
-        )
-        guard !Task.isCancelled else { return }
-        guard let loaded else {
-            image = nil
-            return
+        let isLoaded = await held.load(contentKey, tier: pixelSize, onRetained: { onImageRetained?($0) }) {
+            await coverStore.cachedImage(for: item.id, revision: coverRevision, maxPixelSize: pixelSize)
         }
-        // 帳簿へは**切る前**の画像を渡す。CGImage.cropping(to:)が返すのは元画像を参照する
-        // 部分画像で、実際に確保されている画素は切る前のぶんだから(LazyCellImageBudget)。
-        onImageRetained?(loaded)
-        image = drawnImage(from: loaded)
-        loadedTier = tier
-        loadedContentKey = key
+        if !isLoaded { held.discard() }
     }
 
-    /// 大きさ以外で絵が変わる要素(読み直しの鍵から復号サイズの段を除いたもの)。
-    private var contentKey: String {
-        "\(item.id.uuidString)-\(coverRevision)-\(aspectRatio.rawValue)-\(anchor.rawValue)-\(effectiveFit.rawValue)"
-    }
+    /// 大きさ以外で読む絵が変わる要素。
+    private var contentKey: String { "\(item.id.uuidString)-\(coverRevision)" }
 
     /// 復号する画素数の上限。Retinaぶんを見込んで実寸の2倍を要求する。切って捨てるぶんの
     /// 見込みは`CoverImageResolver.decodePixelSize`が持つ(焼いた札の合成と同じ見積もりを
@@ -246,13 +174,9 @@ struct CollectionCoverThumbnail: View {
     /// スライダー・ピンチで大きさを連続的に変えると必要な画素数も連続的に変わるが、1pxごとに
     /// 読み直すとドラッグ中ずっと復号が走る。保存してあるカバーは長辺768pxまで
     /// (CollectionCoverStore.maxPixelSize)なので、256px刻みなら全域でも数段で済む。
-    private var decodeTier: Int {
-        max(1, Int((decodeMaxPixelSize / Self.decodeTierStep).rounded(.up)))
+    private var decodePixelSize: CGFloat {
+        max(1, (decodeMaxPixelSize / Self.decodeTierStep).rounded(.up)) * Self.decodeTierStep
     }
 
     private static let decodeTierStep: CGFloat = 256
-
-    private static func decodePixelSize(forTier tier: Int) -> CGFloat {
-        CGFloat(tier) * decodeTierStep
-    }
 }

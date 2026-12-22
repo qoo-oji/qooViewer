@@ -2049,51 +2049,10 @@ private struct SmartBookThumbnail: View {
 
     @EnvironmentObject private var thumbnails: FileBrowserThumbnailProvider
     @Environment(\.displayScale) private var displayScale
-    @State private var image: CGImage?
+    @State private var held = HeldCover()
     @State private var didFail = false
-    /// いま持っている絵を、どの段(`pixelTier`)で引いたか。
-    @State private var loadedTier: CGFloat = 0
-    /// その絵の出どころの鍵(`contentKey`)。出どころが変わったら大きさに関わらず引き直す。
-    @State private var loadedContentKey = ""
-    /// 切った絵の控え(`CropCache`)。
-    @State private var cropCache = CropCache()
-    /// `.task` が届く前に、提供役のメモリから同期で引いた絵(`FirstFrameImage`)。
-    @State private var firstFrame = FirstFrameImage()
     /// 絵が届かないまま少し経ったか(スピナーを出す。`load` のコメント)。
     @State private var isSpinnerDue = false
-
-    /// 作り直した直後のセルが最初のフレームから描く絵の控え(2026-09-27、表示の切り替えの監査)。
-    ///
-    /// ホームは本を開いている間は捨てられ、戻るとこのセルは `image == nil` から作り直される。以前は非同期の頼み
-    /// (`FileBrowserThumbnailProvider.thumbnail`)しか絵を持ってこなかったので、**絵が提供役のメモリに残っていても**最初の
-    /// 数フレームはスピナーが見え、戻るたびに表紙が一斉に「スピナー → 絵」と点滅していた。body で提供役のメモリだけを
-    /// 同期で覗けば(`cachedThumbnail`。ディスク・ネットワークには触れない)、最初のフレームから絵が出る。引いた結果(外れも)は
-    /// 鍵ごとに 1 度だけ(`makeImage()` は呼ぶたびに別の `CGImage` を返すので、body のたびに作ると描き直しを招く。`CropCache` と
-    /// 同じ理由)。参照型に持つのは body の中で書き換えるため。
-    private final class FirstFrameImage {
-        var key = ""
-        var image: CGImage?
-    }
-
-    /// 切った絵を、元の絵と切り方が同じ間は同じオブジェクトで返す(2026-09-25 の監査)。`CGImage.cropping(to:)` は呼ぶたびに
-    /// 別のオブジェクトを返すので、body で毎回切ると、選択・矢印キー・一覧の publish のたびに SwiftUI が絵を差し替わったものと
-    /// みなして描き直していた(ライブラリの札の `CollectionTile.SliceCache` と同じ理由)。
-    private final class CropCache {
-        private var source: CGImage?
-        private var aspect: CGFloat = 0
-        private var anchor: CoverCropAnchor = .center
-        private var cropped: CGImage?
-
-        func cropped(_ image: CGImage, to aspect: CGFloat, anchor: CoverCropAnchor) -> CGImage {
-            if let cached = cropped, source === image, self.aspect == aspect, self.anchor == anchor { return cached }
-            let made = CoverImageResolver.cropped(image, to: aspect, anchor: anchor)
-            source = image
-            self.aspect = aspect
-            self.anchor = anchor
-            cropped = made
-            return made
-        }
-    }
 
     private var entry: FileBrowserEntry { book.fileBrowserEntry }
 
@@ -2113,7 +2072,7 @@ private struct SmartBookThumbnail: View {
                     ?? Self.fittedSize(of: image, in: box)
                 // 切るのは表示のたび(ライブラリのカバーと同じ。CoverImageResolver.cropped のコメント)。CGImage の切り出しは
                 // 画素を写さないので軽い。切った後の端数は下の .fill と枠で吸収する。
-                let drawn = cropAspect.map { cropCache.cropped(image, to: $0, anchor: style.cropAnchor) } ?? image
+                let drawn = cropAspect.map { held.cropped(image, to: $0, anchor: style.cropAnchor) } ?? image
                 ZStack {
                     // 余白を付けるときは枠を余白の色で塗る(ライブラリの CollectionCoverThumbnail と同じ見た目)。
                     if let padding { padding.color }
@@ -2158,17 +2117,11 @@ private struct SmartBookThumbnail: View {
         }
     }
 
-    /// 描く絵。`.task` が届く前は提供役のメモリから同期で引いたもの(`FirstFrameImage`)。
+    /// 描く絵。`.task` が届く前は提供役のメモリから同期で引いたもの(HeldCover)。
     private var displayedImage: CGImage? {
-        if let image { return image }
-        guard let kind = thumbnailKind else { return nil }
-        let size = pixelSize
-        let key = "\(contentKey)|\(Int(size))"
-        if firstFrame.key != key {
-            firstFrame.key = key
-            firstFrame.image = thumbnails.cachedThumbnail(for: entry, kind: kind, pixelSize: size)?.makeImage()
+        held.shown(contentKey, tier: pixelSize) {
+            thumbnailKind.flatMap { thumbnails.cachedThumbnail(for: entry, kind: $0, pixelSize: pixelSize) }?.makeImage()
         }
-        return firstFrame.image
     }
 
     /// 絵の種類(作れない項目は nil)。
@@ -2251,24 +2204,11 @@ private struct SmartBookThumbnail: View {
             didFail = true
             return
         }
-        // 出どころが同じで、持っている絵が今の段以上なら引き直さない(縮めて描けば足りる。CollectionCoverThumbnail と同じ ――
-        // 引き直した絵は帳簿に積まれていくので、往復のたびにグリッドの作り直しを呼び込む)。
-        if image != nil, loadedContentKey == contentKey, pixelSize <= loadedTier { return }
-        // 最初のフレームのためにメモリから同期で引いた絵があれば、それをそのまま持つ(`FirstFrameImage`。頼み直すと同じ絵の
-        // 別の `CGImage` が届き、描き直しが 1 回増えるだけ)。
-        if image == nil, firstFrame.key == "\(contentKey)|\(Int(pixelSize))", let early = firstFrame.image {
-            didFail = false
-            image = early
-            loadedTier = pixelSize
-            loadedContentKey = contentKey
-            style.onImageRetained(early)
-            return
-        }
         // スピナーは、絵が少し待っても届かないときだけ出す(2026-09-27、表示の切り替えの監査)。ディスクキャッシュから引ける
         // 絵は数ミリ秒で届くので、すぐ出すと戻るたびにスピナーが一瞬ずつ瞬いていた。
         // 時限は `DispatchQueue.main.asyncAfter`(CLAUDE.md「待ちを見せる」の決まり。2026-10-11 の規約監査 ―― 以前の `Task.sleep` は
         // 協調スレッドプールが塞がっていると発火せず、絵が届かないままスピナーも出なかった)。
-        let spinnerTimer: SpinnerTimer? = image == nil && !isSpinnerDue ? SpinnerTimer() : nil
+        let spinnerTimer: SpinnerTimer? = held.image == nil && !isSpinnerDue ? SpinnerTimer() : nil
         if let spinnerTimer {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 guard !spinnerTimer.isCancelled else { return }
@@ -2277,18 +2217,12 @@ private struct SmartBookThumbnail: View {
         }
         defer { spinnerTimer?.isCancelled = true }
         // 探したときに記録した鍵で引く(ネットワークの本でもファイルを読みに行かずに、保存してある表紙が出る)。
-        let buffer = await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: style.savesToDisk,
-                                                knownKey: book.thumbnailKey)
-        guard !Task.isCancelled else { return }
-        guard let made = buffer?.makeImage() else {
-            didFail = image == nil
-            return
+        let isLoaded = await held.load(contentKey, tier: pixelSize, onRetained: style.onImageRetained) {
+            await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: style.savesToDisk,
+                                       knownKey: book.thumbnailKey)?.makeImage()
         }
-        didFail = false
-        image = made
-        loadedTier = pixelSize
-        loadedContentKey = contentKey
-        style.onImageRetained(made)
+        guard !Task.isCancelled else { return }  // 印は、代わりに始まった読み込みのもの
+        didFail = !isLoaded && held.image == nil
     }
 }
 

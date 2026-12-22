@@ -371,11 +371,13 @@ struct HomeInspectorItemPreview: View {
             }
         }
         if !entry.isDirectory || entry.isPackage, !entry.isLink {
-            let made = await HomeInspectorQuickLook.image(for: entry.url, pixelSize: pixelSize * 2)
+            let side = pixelSize * 2
+            let made = await QuickLookThumbnail.generate(for: entry.url, size: CGSize(width: side, height: side), types: .all)
+            let pixels = await Self.pixels(of: made?.image)
             guard !Task.isCancelled else { return }
-            if let made {
+            if let made, let pixels {
                 isIcon = made.isIcon
-                image = made.image
+                image = pixels.makeImage()
                 return
             }
         }
@@ -389,69 +391,15 @@ struct HomeInspectorItemPreview: View {
         image = made
     }
 
+    /// 画面に出す形に写す(メインの外で)。
+    @concurrent private nonisolated static func pixels(of image: CGImage?) async -> PagePixelBuffer? {
+        image.flatMap(PagePixelBuffer.init(rendering:))
+    }
+
     /// フォルダの中(画像の入ったフォルダの絵)・フォルダ自身のアイコン(カスタムアイコンはフォルダの中のファイル)を読んでよいか。
     /// ネットワーク越しは種類のアイコンのまま(応答しない共有で待たない)、保護下の場所は見ているフォルダと同じ場所のときだけ。
     private var mayReadUnentered: Bool {
         DirectoryProbe.mayReadUnentered(entry.url, from: currentFolder, mountTable: FileSystem.volumes())
-    }
-}
-
-/// QuickLook の絵(Finder のプレビューと同じ出どころ)。期限付きで、返ってこなければ nil。
-nonisolated enum HomeInspectorQuickLook {
-    struct Made: Sendable {
-        let image: CGImage
-        /// 中身の絵ではなくアイコンだった。
-        let isIcon: Bool
-    }
-
-    static let timeoutSeconds: Double = 8
-
-    /// `QLThumbnailGenerator.Request` は Sendable ではない。期限の側からは `cancel(_:)` に渡すだけ(VideoThumbnailer と同じ)。
-    private struct RequestBox: @unchecked Sendable {
-        let request: QLThumbnailGenerator.Request
-    }
-
-    /// 最初の 1 回だけ戻す箱(完了・期限・取り消しのどれが先でも 1 度だけ)。
-    private final class Once: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<Made?, Never>?
-
-        func install(_ continuation: CheckedContinuation<Made?, Never>) {
-            lock.withLock { self.continuation = continuation }
-        }
-
-        func resume(_ value: Made?) {
-            let taken = lock.withLock { () -> CheckedContinuation<Made?, Never>? in
-                defer { continuation = nil }
-                return continuation
-            }
-            taken?.resume(returning: value)
-        }
-    }
-
-    @concurrent static func image(for url: URL, pixelSize: CGFloat) async -> Made? {
-        let target = FileSystem.frameworkURL(for: url)
-        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
-        let request = QLThumbnailGenerator.Request(
-            fileAt: target.url, size: CGSize(width: pixelSize, height: pixelSize), scale: 1, representationTypes: .all
-        )
-        let box = RequestBox(request: request)
-        let once = Once()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Made?, Never>) in
-                once.install(continuation)
-                QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) { thumbnail, _ in
-                    once.resume(thumbnail.map { Made(image: $0.cgImage, isIcon: $0.type == .icon) })
-                }
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds) {
-                    QLThumbnailGenerator.shared.cancel(box.request)
-                    once.resume(nil)
-                }
-            }
-        } onCancel: {
-            QLThumbnailGenerator.shared.cancel(box.request)
-            once.resume(nil)
-        }
     }
 }
 
