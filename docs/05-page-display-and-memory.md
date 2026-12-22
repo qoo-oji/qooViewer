@@ -49,6 +49,26 @@ EXIF/TIFF の向きの指定は、デコード(`decodePixels`・サムネイル)
 
 そこで、キャッシュが持つのは **mmap 裏打ちの `NSData`(BGRA 8bit、またはグレー 8bit)**にし、
 表示のたびに `CGDataProvider` で包んだ使い捨ての `CGImage` を作ります(`makeImage()`)。
+**画面に出すカラーの絵は、すべてこの形で、画面の色空間に合わせて作ります**(`PagePixelBuffer.matchScreen`。
+2026-12-22。ページ・拡大用・原寸大・サムネイル・表紙・札・QuickLook の絵)。合わせるのは `PagePixelBuffer` を作る所だけで、
+呼ぶ側は画面を渡しません(元の色空間のまま描き終えてから、同じ領域の上で変換します。描画に変換させると 1 スレッドで、
+8000px のページに 110ms 掛かるのが、写しを含めて 26ms になります。画素の値は同じ)。どの画面かは `ScreenColorSpace.current` が答えます(手前のウインドウがある画面。画面・手前のウインドウが
+変わるたびに読み直す)。
+
+**保存・書き出し・計算に使う絵は、画面に合わせません**(`ImageDecoder.decode` の `CGImage`。元の色のまま。PDF のページは
+`display: nil` で描く)。コレクションの表紙を画面の色で保存しないためです(`PageLoader.image(at:maxPixelSize:)`、
+`CoverImageResolver.coverImage`)。
+
+画面と色空間が違うと、CoreAnimation が表示のたびに 1 枚分の複製を作って変換し、その最中に先読みのデコードが重なると、
+CoreGraphics の共通のキャッシュに変換用の複製が残って本を閉じても戻りませんでした(1 枚 17MB のページで最大 27 枚)。変換を
+デコードの側へ移すと、どちらも作られません。画面に届く画素の値は同じです。読んで画面へ出すまでの実測(Debug ビルド、変える前 → 後):
+8000px の拡大用 2 枚は 385 → 297ms(うちメインが止まる時間 98 → 1ms、出している間のメモリ 2420 → 349MB)、PDF の拡大用 2 枚は
+679 → 592ms、2536px のページ 20 枚は 213 → 204ms。出さずに終わる先読みのページにも変換が掛かるので、CPU 時間は 1 枚あたり約 5ms 増えます。
+描き終えてから変換するので、PDF やアイコンのバッジの半透明の重なりの結果も変わりません。グレー 8bit で持つ絵と、広色域でない
+画面に出す広色域の絵は元の色空間のままです。HDR の絵(PQ・HLG)も、vImage が変換できないので元のままです。別の画面に出た絵は CoreAnimation が変換します(sRGB より色の狭い画面に合わせた絵は、
+作り直すまで狭いまま。ディスクに控えたサムネイルも同じ)。拡大用・原寸大は同じ作り方(`madePixels`)ですが、復号の枠(同時 2 件)には
+並びません ―― 大きな 1 枚が枠を占める間、ページめくりが待つためです。
+
 CGImage が生きている限りバッファも生きるので、`ViewerViewModel.releaseResources` は
 `currentImages` / `highResolutionSourceImages` / `loupeCombinedSourceImage` を明示的に空にします。
 `LazyCellImageBudget`(下記)が要るのも同じ理由です。

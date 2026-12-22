@@ -626,10 +626,9 @@ actor PageLoader {
             return decoded.makeImage()
         }
         let diskKey = await thumbnailDiskKey(maxPixelSize: maxPixelSize)
-        if let fromDisk = await disk.thumbnail(bookKey: diskKey, pageID: pageCacheID),
-           let buffer = await Self.renderBuffer(from: fromDisk) {
-            if !isReleased { cache.store(buffer, forKey: key) }
-            return buffer.makeImage()
+        if let fromDisk = await disk.thumbnail(bookKey: diskKey, pageID: pageCacheID) {
+            if !isReleased { cache.store(fromDisk, forKey: key) }
+            return fromDisk.makeImage()
         }
         guard let decoded = await decode(), !isReleased else { return nil }
         cache.store(decoded, forKey: key)
@@ -1362,19 +1361,13 @@ actor PageLoader {
         }
     }
 
-    /// 画像のエクスポート機能(要望)向け: 「見開きを結合してエクスポート」で、2枚の画像を
-    /// 実際に合成するために使う、ダウンサンプリングしない(ImageDecoder.exportMaxPixelSize相当の
-    /// 上限のみ持つ)フルサイズのCGImage。pageImage/thumbnailと異なりimageCache/thumbnailCacheには
-    /// 保存しない(rawImageDataと同じ理由: エクスポート中に一度読めば十分で、通常の表示キャッシュを
-    /// 圧迫したくないため)。decodedImage(for:maxPixelSize:)をそのまま再利用することで、
-    /// フォルダ・アーカイブ内画像・PDFのどのソースでも同じ経路(PDFはrenderPDFPageへの描画)で
-    /// 扱える。
-    func fullResolutionImage(at index: Int) async -> CGImage? {
+    /// **保存・書き出しに使う**、元の色のままの絵(「見開きを結合してエクスポート」・本の表紙)。画面の色に合わせない
+    /// (PagePixelBuffer の型コメント)。覚えない(一度読めば十分で、表示のキャッシュを圧迫したくない)。フォルダ・書庫の画像・PDF の
+    /// どれも decodedImage(for:maxPixelSize:) で同じ経路を通る。
+    func image(at index: Int, maxPixelSize: CGFloat) async -> CGImage? {
         guard book.pages.indices.contains(index) else { return nil }
         let page = book.pages[index]
-        return await decodedImage(
-            for: page.source, maxPixelSize: ImageDecoder.exportMaxPixelSize, rotation: rotationOverride(for: page)
-        )
+        return await decodedImage(for: page.source, maxPixelSize: maxPixelSize, rotation: rotationOverride(for: page))
     }
 
     /// 「原寸大」のウインドウ(ViewerView.showActualSizeWindow)向け: 表示用(4096px 上限)より大きい元の寸法で読み直した画像。
@@ -1382,7 +1375,7 @@ actor PageLoader {
     ///
     /// - 画像ファイル: ヘッダーの寸法(pageSize(at:))が表示用の上限を超えるときだけ、書き出しと同じ上限(exportMaxPixelSize)で読む。
     /// - PDF: **埋め込み画像の解像度**までだけ(スキャンの PDF の「原寸」はそれ)。埋め込み画像の無いページ(ベクター・文字だけ)は nil。
-    ///   2026-10-05 の監査 A3-2: 以前は fullResolutionImage で読み直していたので、PDF の表示用は長辺がちょうど 4096 になって毎回読み直しの
+    ///   2026-10-05 の監査 A3-2: 以前は書き出し用の画像で読み直していたので、PDF の表示用は長辺がちょうど 4096 になって毎回読み直しの
     ///   条件を満たし、埋め込み画像の無いページでは倍率が抑えられず(pdfRenderScale)、A4 で 14142×20000(約 1.1 GB)を
     ///   クリックのたび・ウインドウ 1 枚ごとに作っていた ―― 拡大鏡の 8000 でもメモリ逼迫で落ちたと記録のある大きさの倍以上。
     func actualSizeImage(at index: Int) async -> CGImage? {
@@ -1396,17 +1389,17 @@ actor PageLoader {
                   let displayScale = pdfRenderScale(for: pdfPage, maxPixelSize: ImageDecoder.pageMaxPixelSize),
                   fullScale > displayScale
             else { return nil }
-            return await decodedImage(for: source, maxPixelSize: ImageDecoder.exportMaxPixelSize, rotation: rotation)
+            return await madePixels(for: source, maxPixelSize: ImageDecoder.exportMaxPixelSize, rotation: rotation)?.makeImage()
         }
         guard let size = await pageSize(at: index),
               CGFloat(max(size.width, size.height)) > ImageDecoder.pageMaxPixelSize
         else { return nil }
-        return await decodedImage(for: source, maxPixelSize: ImageDecoder.exportMaxPixelSize, rotation: rotation)
+        return await madePixels(for: source, maxPixelSize: ImageDecoder.exportMaxPixelSize, rotation: rotation)?.makeImage()
     }
 
     /// 拡大して見るとき(拡大鏡=ルーペ、およびピンチイン・ピンチアウトによる拡大)向け:
     /// 通常の表示用(pageImage、4096px上限)より高解像度の
-    /// ImageDecoder.highResolutionMaxPixelSize(8000px)を上限にデコードする。fullResolutionImage
+    /// ImageDecoder.highResolutionMaxPixelSize(8000px)を上限にデコードする。image(at:maxPixelSize:)
     /// 同様imageCache/thumbnailCacheには保存しない(呼び出し側のViewerViewModelが、現在表示中の
     /// 見開き分だけを単発キャッシュとして保持する設計のため)。
     ///
@@ -1430,7 +1423,7 @@ actor PageLoader {
         if await highResolutionMatchesPageImage(at: index) {
             return await pageImage(at: index)
         }
-        return await decodedImage(for: source, maxPixelSize: ImageDecoder.highResolutionMaxPixelSize, rotation: rotation)
+        return await madePixels(for: source, maxPixelSize: ImageDecoder.highResolutionMaxPixelSize, rotation: rotation)?.makeImage()
     }
 
     /// highResolutionImage(at:)の結果がpageImage(at:)と同じ寸法になるか(同メソッドのコメント参照)。
@@ -1659,9 +1652,7 @@ actor PageLoader {
         return decoded
     }
 
-    /// decodedImage(for:maxPixelSize:)の結果を、キャッシュに入れる形(PagePixelBuffer)へ
-    /// 描き写して返す。描き写しはデコードと同じくactorの外で行う(メモリコピー相当とはいえ
-    /// 36MBで十数msあり、actorを掴んだままだと他のページの要求を待たせるため)。
+    /// 順番を待ってから、画面に出す絵を作る(madePixels)。待つのは、網越しのページの取り寄せの門と、デコードの枠。
     /// - Parameter waiterKey: この読み込みのinFlightKey。先読みとして空き待ちに並んでいる間に
     ///   表示要求が合流したとき、その待ちを表示要求の列へ移すための突き合わせに使う
     ///   (promoteDecodeWaiter参照)。合流の仕組みが無い経路(拡大サムネイル)はnil。
@@ -1710,6 +1701,15 @@ actor PageLoader {
         }
         guard !Task.isCancelled else { return nil }
 
+        return await madePixels(for: source, maxPixelSize: maxPixelSize, prefetched: prefetched, rotation: rotation)
+    }
+
+    /// 画面に出す絵を作る(覚えない)。順番待ち(取り寄せの門・デコードの枠)はしない: 拡大用・原寸大はここを直に使う ――
+    /// 枠に並ばせると、大きな 1 枚のデコードが枠を占める間、ページめくりが待つ(decodeSlotsのコメント参照)。
+    /// - Parameter prefetched: decodedImage(for:maxPixelSize:) の同名の引数。
+    private func madePixels(
+        for source: PageSource, maxPixelSize: CGFloat, prefetched: Data? = nil, rotation: Int?
+    ) async -> PagePixelBuffer? {
         // コントラスト補正が要る場合だけは、補正がCGImageを相手にするため従来どおり
         // CGImage経由(decodedImage)にする。それ以外はCGImageを経由せずバッファへ直接描く:
         // PDFはページ描画を、画像ファイルはデコード結果を、そのままバッファへ落とす
@@ -1824,8 +1824,8 @@ actor PageLoader {
     /// ■ 速度は落とさない
     /// デコードはCPU負荷なので、コア数を超えて同時に走らせても速くはならない。コア数
     /// (上限8・下限2)で頭打ちにすれば、体感の読み込み時間は変わらずに一時メモリだけが
-    /// 「この数 × 元画像1枚」で止まる。ディスクキャッシュから戻る経路(renderBuffer)は
-    /// デコードを伴わないのでこの枠を通らない。
+    /// 「この数 × 元画像1枚」で止まる。ディスクキャッシュから戻る経路は
+    /// 小さなPNGを読むだけなので、この枠を通らない。
     private var thumbnailDecodeSlots = ConcurrencySlots(limit: max(2, min(8, ProcessInfo.processInfo.activeProcessorCount)))
 
     private func acquireThumbnailDecodeSlot() async {
@@ -1833,7 +1833,8 @@ actor PageLoader {
         await withCheckedContinuation { thumbnailDecodeSlots.enqueue($0) }
     }
 
-    /// CGImage → PagePixelBufferの描き写しをバックグラウンドタスクで行う。
+    /// CGImage → PagePixelBufferの描き写しをバックグラウンドタスクで行う(メモリコピー相当とはいえ
+    /// 36MBで十数msあり、actorを掴んだままだと他のページの要求を待たせるため)。
     /// `nonisolated static`: actorの状態に触らないことを型で示す(actorの外で走らせるため)。
     private nonisolated static func renderBuffer(from image: CGImage) async -> PagePixelBuffer? {
         let task = Task.detached(priority: .userInitiated) { () -> PagePixelBuffer? in
@@ -2053,18 +2054,21 @@ actor PageLoader {
 
     /// PDFの指定ページ(0始まり)を、長辺がmaxPixelSizeに収まる解像度でCGImageとして描画する。
     /// 透過を持つPDFページ(白紙部分が透明になっている場合など)でも、他の画像ページと同様に
-    /// 不透明な画像として扱えるよう、白背景の上に描画する。
+    /// 不透明な画像として扱えるよう、白背景の上に描画する。保存や補正に使う絵なので、画面の色には合わせない。
     private func renderPDFPage(
         container: PDFContainer, pageIndex: Int, maxPixelSize: CGFloat, rotation: Int? = nil
     ) -> CGImage? {
-        renderPDFPixels(container: container, pageIndex: pageIndex, maxPixelSize: maxPixelSize, rotation: rotation)?.makeImage()
+        renderPDFPixels(
+            container: container, pageIndex: pageIndex, maxPixelSize: maxPixelSize, rotation: rotation, display: nil
+        )?.makeImage()
     }
 
     /// renderPDFPageの本体。描画先はPagePixelBufferが確保したmmap領域で、CGImageを経由しない
     /// (PagePixelBuffer.init(width:height:grayscale:colorSpace:draw:)のコメント参照)。
     /// - Parameter rotation: ページの `/Rotate` の代わりに使う回転(利用者の記録。PDFPageGeometry.overridingRotation)。
     private func renderPDFPixels(
-        container: PDFContainer, pageIndex: Int, maxPixelSize: CGFloat, rotation: Int? = nil
+        container: PDFContainer, pageIndex: Int, maxPixelSize: CGFloat, rotation: Int? = nil,
+        display: CGColorSpace? = ScreenColorSpace.current
     ) -> PagePixelBuffer? {
         guard let page = pdfPage(in: container, at: pageIndex) else { return nil }
 
@@ -2077,7 +2081,7 @@ actor PageLoader {
 
         return PagePixelBuffer(
             width: pixelWidth, height: pixelHeight, grayscale: false,
-            colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB), display: display
         ) { context in
             geometry.draw(page, in: context, scale: scale)
         }

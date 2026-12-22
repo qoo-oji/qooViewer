@@ -189,7 +189,7 @@ struct FileBrowserCoverArea: View {
     @EnvironmentObject private var thumbnails: FileBrowserThumbnailProvider
     /// 余白を付けるときの余白の色(スマートライブラリの版。環境設定「外観」→「ホーム」→「スマートライブラリ」)。
     @EnvironmentObject private var appearance: AppearanceSettings
-    @State private var image: CGImage?
+    @State private var held = HeldCover()
     /// 絵を作れなかった(読めない本・画像の無い本)。読み込み中の印を出し続けないため。
     @State private var didFail = false
     @State private var isPickingPage = false
@@ -222,7 +222,7 @@ struct FileBrowserCoverArea: View {
         let ratioFrame = Self.shrunk(CGSize(width: width, height: width * frameHeightRatio), toMaxHeight: maxHeight)
         guard let maxHeight, cropAspect == nil else { return ratioFrame }
         // 切らずに出す表紙: 絵が来たら絵の比で幅 × 上限の箱に収める(来るまでは 2:3 の場所取り)。
-        guard let image, image.width > 0, image.height > 0 else { return ratioFrame }
+        guard let image = held.image, image.width > 0, image.height > 0 else { return ratioFrame }
         let aspect = Self.aspect(of: image)
         let fittedWidth = min(width, maxHeight * aspect)
         return CGSize(width: fittedWidth, height: fittedWidth / aspect)
@@ -238,12 +238,12 @@ struct FileBrowserCoverArea: View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         let frameSize = frameSize
         ZStack {
-            if let image {
+            if let image = held.image {
                 if let cropAspect, let smartLibraryCrop,
                    smartLibraryCrop.fit.resolved(imageAspect: Self.aspect(of: image), frameAspect: cropAspect) == .crop {
                     // 本ごとの指定 ?? 環境設定の所を残して切る(スマートライブラリのグリッドと同じ。SmartLibraryContent.cropAnchor)。
                     let anchor = controller.cropAnchor(forBookID: bookID) ?? smartLibraryCrop.defaultAnchor
-                    Image(decorative: CoverImageResolver.cropped(image, to: cropAspect, anchor: anchor), scale: 1)
+                    Image(decorative: held.cropped(image, to: cropAspect, anchor: anchor), scale: 1)
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fill)
@@ -327,16 +327,13 @@ struct FileBrowserCoverArea: View {
             didFail = true
             return
         }
-        let buffer = await thumbnails.thumbnail(
-            for: entry, kind: kind, pixelSize: 512, savesToDisk: savesToDisk, knownKey: knownKey
-        )
-        guard !Task.isCancelled else { return }
-        guard let made = buffer?.makeImage() else {
-            didFail = image == nil
-            return
+        let isLoaded = await held.load(loadKey, tier: 512) {
+            await thumbnails.thumbnail(
+                for: entry, kind: kind, pixelSize: 512, savesToDisk: savesToDisk, knownKey: knownKey
+            )?.makeImage()
         }
-        didFail = false
-        image = made
+        guard !Task.isCancelled else { return }  // 印は、代わりに始まった読み込みのもの
+        didFail = !isLoaded && held.image == nil
     }
 
     private func chooseExternalFile() {

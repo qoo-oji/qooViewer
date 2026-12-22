@@ -357,8 +357,8 @@ final class CoverOverrideController: ObservableObject {
             await CoverImageResolver.coverImage(
                 bookAt: bookURL, snapshot: snapshot, maxPixelSize: maxPixelSize,
                 cachesPageList: cachesPageList, caches: caches
-            )
-        }
+            ).flatMap(PagePixelBuffer.init(rendering:))
+        }?.makeImage()
     }
 
     // MARK: - 本の読み込み

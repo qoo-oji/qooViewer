@@ -49,12 +49,6 @@ nonisolated enum VideoThumbnailer {
 /// ■ `hev1` の HEVC
 /// AVFoundation が入口で断るので、どの型を宣言しても作れない。`RetaggedHEVCThumbnailLoader` が引き取る。
 nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
-    private let timeoutSeconds: Double
-
-    init(timeoutSeconds: Double = VideoThumbnailer.timeoutSeconds) {
-        self.timeoutSeconds = timeoutSeconds
-    }
-
     private struct Preparation: Sendable {
         let size: CGSize
         let contentType: UTType?
@@ -73,108 +67,14 @@ nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
         )
     }
 
-    /// `QLThumbnailGenerator.Request` は Sendable ではない。タイムアウト側からは `cancel(_:)` に渡す識別子としてだけ使う。
-    private struct RequestBox: @unchecked Sendable {
-        let request: QLThumbnailGenerator.Request
-    }
-
     @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
         let preparation = await Self.prepare(for: url, maxPixelSize: maxPixelSize)
         if Task.isCancelled { return nil }
-        let target = FileSystem.frameworkURL(for: url)
-        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
-        let request = QLThumbnailGenerator.Request(
-            fileAt: target.url, size: preparation.size, scale: 1, representationTypes: .thumbnail
-        )
-        // `contentType` は null_resettable。拡張子任せのままにするときは代入自体をしない。
-        if let contentType = preparation.contentType {
-            request.contentType = contentType
-        }
-        let box = RequestBox(request: request)
-        let waiter = FirstResult()
-        let timeoutSeconds = timeoutSeconds
-
-        // **期限が来たら、QuickLook の完了を待たずに戻る**(2026-09-14 の 2 回目の監査)。以前はタスクグループで、期限の後に `cancel(_:)` を
-        // 呼んでから子の終わりを待っていたので、QuickLook が取り消しに応えない(完了ハンドラを呼ばない)と、そこから抜けられず提供役の枠が
-        // 塞がったままになった。いまは完了・期限・呼び出し元の取り消しのうち最初の 1 つで戻り、残りは捨てる。
-        // 成功したら期限の側を止める(眠ったままでも枠は塞がないが、8 秒ぶんの Task を残さない ―― qooLibrary の監査の件)。
-        let thumbnail = await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<CGImage?, Never>) in
-                waiter.install(continuation)
-                // 取り消しが先に来て戻し終えていたら、要求を出さない(2026-09-15 の 3 回目の監査。以前は出した要求を誰も取り消さなかった)。
-                guard !waiter.hasFinished else { return }
-                QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) { thumbnail, _ in
-                    waiter.resume(with: thumbnail?.cgImage)
-                }
-                // 確かめてから出すまでの間に取り消しが来ていたら(その取り消しは出す前の要求へ向いていた)、出した要求をここで取り消す。
-                if waiter.hasFinished { QLThumbnailGenerator.shared.cancel(box.request) }
-                waiter.setTimer(Task {
-                    try? await Task.sleep(for: .seconds(timeoutSeconds))
-                    guard !Task.isCancelled, waiter.resume(with: nil) else { return }
-                    QLThumbnailGenerator.shared.cancel(box.request)
-                })
-            }
-        } onCancel: {
-            if waiter.resume(with: nil) { QLThumbnailGenerator.shared.cancel(box.request) }
-        }
-        guard let thumbnail else { return nil }
+        guard let thumbnail = await QuickLookThumbnail.generate(
+            for: url, size: preparation.size, types: .thumbnail, contentType: preparation.contentType
+        )?.image else { return nil }
         // 縮め直しは画素を描く。この関数は `@concurrent` なので、呼び出し側のアクターの外で走る。
         return VideoThumbnailAspect.corrected(thumbnail, displaySize: preparation.displaySize)
-    }
-
-    /// 完了・期限・取り消しのうち、最初に来たものだけで戻す箱。
-    private final class FirstResult: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<CGImage?, Never>?
-        private var pending: CGImage??
-        private var timer: Task<Void, Never>?
-        private var isFinished = false
-
-        func install(_ continuation: CheckedContinuation<CGImage?, Never>) {
-            lock.lock()
-            if let pending {
-                lock.unlock()
-                continuation.resume(returning: pending)
-                return
-            }
-            self.continuation = continuation
-            lock.unlock()
-        }
-
-        /// もう戻したか。
-        var hasFinished: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return isFinished
-        }
-
-        func setTimer(_ task: Task<Void, Never>) {
-            lock.lock()
-            let finished = isFinished
-            if !finished { timer = task }
-            lock.unlock()
-            if finished { task.cancel() }
-        }
-
-        /// 最初の 1 回だけ戻す。戻したら true。
-        @discardableResult
-        func resume(with image: CGImage?) -> Bool {
-            lock.lock()
-            guard !isFinished else {
-                lock.unlock()
-                return false
-            }
-            isFinished = true
-            let continuation = self.continuation
-            self.continuation = nil
-            if continuation == nil { pending = .some(image) }
-            let timer = self.timer
-            self.timer = nil
-            lock.unlock()
-            continuation?.resume(returning: image)
-            timer?.cancel()
-            return true
-        }
     }
 }
 

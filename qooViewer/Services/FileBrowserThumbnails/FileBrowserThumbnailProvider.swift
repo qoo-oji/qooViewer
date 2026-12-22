@@ -819,18 +819,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         failedKeys.insert(baseKey)
     }
 
-    /// JPEG にする。**白地に描いてから**書く(JPEG は透明を持てず、透明な PNG の地が黒になる)。
+    /// JPEG にする。**白地に描いてから**書く(ImageDecoder.flattened)。
     nonisolated static func jpegData(from image: CGImage) -> Data? {
-        guard let context = CGContext(
-            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ) else { return nil }
-        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        context.fill(rect)
-        context.draw(image, in: rect)
-        guard let flattened = context.makeImage() else { return nil }
+        guard let flattened = ImageDecoder.flattened(image, width: image.width, height: image.height) else { return nil }
         return ImageDecoder.encodedData(
             flattened, type: UTType.jpeg.identifier, lossyQuality: FileBrowserThumbnailDiskCache.jpegQuality
         )

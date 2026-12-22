@@ -19,7 +19,7 @@ qooViewer/
 ├── NetworkVolumeConnector/       LAN の SMB サーバを探し、そのマウントを NetFS に頼むだけの XPC サービス(App Sandbox + 外への接続。→ 10)。
 │                                 Wire のファイルはアプリにも入る
 ├── qooViewerTests/               単体テスト(Swift Testing、下記)。Fixtures/ に本のフィクスチャと台帳、Support/ にビルダー
-├── Configurations/Shared.xcconfig  署名の Team ID を外出しするための設定(下記)。CI 用の警告設定もここ
+├── Configurations/Shared.xcconfig  署名の Team ID を外出しするための設定(下記)。CI 用の警告設定と、配布物の大きさの設定もここ
 ├── Configurations/qooViewer.entitlements  Release だけが使う entitlement(Sparkle の XPC サービス用。下記)
 ├── .github/workflows/            CI(build.yml / check.yml、下記)。dependabot.yml も
 ├── scripts/ci/                   約束事の検査スクリプト(check-all.sh がまとめて走らせる。CI と手元で共用)
@@ -202,7 +202,8 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | `LaunchCoordinatorTests` | 開いているウインドウの登録簿 ―― 同じ本を開いているウインドウを**性質(通常 / シークレット)の一致**で探すこと、複数枚の画像をまとめた本を対象外にすること、編集ウインドウへ渡す「今読んでいる本」からシークレットウインドウと記録を残さない本を除くこと |
 | `StorageUsageScannerTests` | コンテナの容量の内訳 ―― 機能ごとのフォルダへの振り分け、「無い」と「空」の区別、シンボリックリンクを数えないこと、他セッションの残骸の判定、入れ子の書庫とネットワークボリュームの写しの区別、スパースファイルは確保された量で数えること、DB(本体 + WAL/SHM)、その他の算出 |
 | `ImageExporterTests` | 画像の書き出し ―― 既定のファイル名と形式(元の拡張子・PDF は jpg・NFC 正規化)、見開きの結合(低い方の高さに合わせて縮小、歪めない)、**ImageIO が書けない形式(webp)を PNG へ倒すこと**(名前・保存パネルの形式・中身が揃うこと。ページとして開ける 10 形式すべてで結合できること) |
-| `PagePixelBufferTests` | ページ画像の入れ物 ―― カラー 4 バイト / 白黒 1 バイトと 16 バイト境界の行、画素の往復、`CGImage` を何枚作ってもバイト列は 1 つ、縮小(切り捨て・最低 1 画素・白黒のまま) |
+| `PagePixelBufferTests` | ページ画像の入れ物 ―― カラー 4 バイト / 白黒 1 バイトと 16 バイト境界の行、画素の往復、`CGImage` を何枚作ってもバイト列は 1 つ、縮小(切り捨て・最低 1 画素・白黒のまま)、画面の色空間への変換(合わせる・合わせない場合、CoreGraphics が描いた画素との一致) |
+| `ScreenImageTests` | 画面に出す絵と保存する絵の作り分け(表紙は元の色のまま)、拡大用・原寸大が復号の枠を待たないこと、表紙を持つ手順(`HeldCover`)、QuickLook の頼みの取り消し |
 | `ContentFingerprintTests` | 中身の差し替え検知の指紋 ―― 3 点のいずれかが違えば疑う、記録が無い / 古いときは疑わない、フォルダの本にはファイルサイズが無く更新日時も比べないこと |
 | `RGBColorValueTests` / `BookExportRowFilterTests` / `LayoutPropagationScopeTests` | 色の保存形式(`#RRGGBB` の往復・壊れた値・HSB・明るさ判定)、書き出し一覧の絞り込み(保存データは AND、形式は単一選択)、伝播範囲の選択肢(先頭 / 末尾で前後を出さない)。`WelcomeQuickOpenWidthTests`(旧ウェルカム画面の列幅)は、画面を本棚(当時の名前でライブラリ / コレクション)へ作り直した 2026-09-09 に対象ごと消えた |
 
@@ -685,6 +686,23 @@ Models にも `nonisolated enum` / `nonisolated struct` が多いのはそのた
 
 配布物は公証(notarization)していません。初回起動時の Gatekeeper の扱いは README の冒頭に
 書いてあります。
+
+### 配布物の大きさ(Configurations/Shared.xcconfig)
+
+Release だけに 3 つ掛けています(2026-12-22)。Debug に掛けないのは、テストバンドルがテストホスト(Debug のアプリ)の
+シンボルを借りてリンクするためです。
+
+| 設定 | 効果 |
+|---|---|
+| `DEAD_CODE_STRIPPING = YES` | どこからも呼ばれないコードをリンク時に落とす |
+| `LD_EXPORT_SYMBOLS = NO` | 外へ見せるシンボルの表を作らない(プラグインを読み込まない実行ファイルなので要らない) |
+| `STRINGS_FILE_OUTPUT_ENCODING = binary` | 翻訳の表を UTF-16 のテキストではなくバイナリ plist で入れる(約 1/2。読み込みも約 1.5 倍速い) |
+
+最適化は `-O` のままです。`-Osize` は本体の実行コードを 17% 減らしますが、1 万行のメモリ内の処理(保存データの書き込み・
+付け替え・番号の振り直し)が 10〜23% 遅くなりました(計時テスト 3 回ずつの中央値。画像のデコード・一覧・書庫の読み取りはほぼ同じ)。
+
+大きさを比べるときは `CLANG_COVERAGE_MAPPING=NO CLANG_ENABLE_CODE_COVERAGE=NO` を付けて組みます。ただの `build` は
+スキームのカバレッジの計測が入り、配布物(Archive)より大きくなります。
 
 ### Info.plist(書類の型)
 

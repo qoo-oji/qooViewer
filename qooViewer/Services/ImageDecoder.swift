@@ -63,15 +63,15 @@ nonisolated enum ImageDecoder {
     /// JPEG なら ImageIO が縮小に要る部分だけを読む。画素数の上限は `decode(_:maxPixelSize:)` と同じ。
     /// 読むのは窓口の読み手(`fileSource(at:)`)。
     static func decode(fileAt url: URL, maxPixelSize: CGFloat, maxFullDecodePixelCount: Int? = nil) -> CGImage? {
-        guard let source = fileSource(at: url) else { return nil }
-        guard hasAcceptablePixelCount(source, maxFullDecodePixelCount: maxFullDecodePixelCount) else { return nil }
-        return decodeThumbnail(from: source, maxPixelSize: maxPixelSize)
+        fileSource(at: url).flatMap {
+            decode(source: $0, maxPixelSize: maxPixelSize, maxFullDecodePixelCount: maxFullDecodePixelCount)
+        }
     }
 
-    /// 開いてある画像の源を縮小して読む(アプリの入れ物の絵: コレクションの表紙・タイル。2026-12-18 にまとめた ―― それまで両者は素の
+    /// 開いてある画像の源を縮小して読む(札に焼くコレクションの表紙など。2026-12-18 にまとめた ―― それまでは素の
     /// ImageIO で、画素数の上限を見ず、ImageIO のキャッシュに載せていた)。画素数の上限・キャッシュの扱い・向きは `decode(_:maxPixelSize:)` と同じ。
-    static func decode(source: CGImageSource, maxPixelSize: CGFloat) -> CGImage? {
-        guard hasAcceptablePixelCount(source) else { return nil }
+    static func decode(source: CGImageSource, maxPixelSize: CGFloat, maxFullDecodePixelCount: Int? = nil) -> CGImage? {
+        guard hasAcceptablePixelCount(source, maxFullDecodePixelCount: maxFullDecodePixelCount) else { return nil }
         return decodeThumbnail(from: source, maxPixelSize: max(1, maxPixelSize.rounded()))
     }
 
@@ -118,8 +118,14 @@ nonisolated enum ImageDecoder {
     /// ピクセル一致することを確認済み。
     /// - Parameter orientationOverride: ファイルの向きの指定の**代わりに**使う向き(1〜8。decode(_:maxPixelSize:) の同名の引数)。
     static func decodePixels(_ data: Data, maxPixelSize: CGFloat, orientationOverride: Int? = nil) -> PagePixelBuffer? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        CGImageSourceCreateWithData(data as CFData, sourceOptions)
+            .flatMap { decodePixels(source: $0, maxPixelSize: maxPixelSize, orientationOverride: orientationOverride) }
+    }
+
+    /// 上の、開いてある画像の源から読む版(アプリの入れ物の絵: 表紙・札・ページのサムネイル)。
+    static func decodePixels(source: CGImageSource, maxPixelSize: CGFloat, orientationOverride: Int? = nil) -> PagePixelBuffer? {
         guard hasAcceptablePixelCount(source) else { return nil }
+        let maxPixelSize = max(1, maxPixelSize.rounded())
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
         let image: CGImage
         if let properties,
@@ -152,6 +158,21 @@ nonisolated enum ImageDecoder {
             drawing.prepare(context)
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         }
+    }
+
+    /// 白地の sRGB へ、決めた大きさで描き直す(保存する JPEG の元。JPEG は透明を持てず、そのままだと透明な PNG の地が黒になる)。
+    static func flattened(_ image: CGImage, width: Int, height: Int) -> CGImage? {
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.interpolationQuality = .high
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(rect)
+        context.draw(image, in: rect)
+        return context.makeImage()
     }
 
     /// EXIF/TIFFの向き(kCGImagePropertyOrientation、1〜8)を、CoreGraphicsの座標系(原点が左下)

@@ -76,8 +76,6 @@ private struct AppearanceSettingsContent: View {
     /// `@ObservedObject`にしてあるのは、この画面が既に開いている状態で別の面の「調整…」を
     /// 選ばれたときにも`onChange`で拾うため、また子ページの開閉に追従するため。
     @ObservedObject private var navigator = SettingsNavigator.shared
-    /// 環境設定「表示言語」。子ページのタイトルを引くのに使う(SettingsView参照)。
-    @Environment(\.locale) private var locale
 
     /// 開いている色の指定ダイアログ(面ごとの色は子ページが持つ。PanelSurfaceSettingsView参照)。
     @State private var colorPicking: ColorPicking?

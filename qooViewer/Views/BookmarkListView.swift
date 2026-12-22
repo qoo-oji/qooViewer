@@ -2262,12 +2262,9 @@ private struct PageRowView: View {
     var onRetainedImage: (CGImage) -> Void = { _ in }
 
     @State private var thumbnail: CGImage?
-    /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。
+    /// 拡大プレビュー用のフル解像度画像(PagePreviewImage)。環境設定のON/OFFはページ一覧専用で、ここには
+    /// 効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか分からなくなるため。ユーザー指示)。
     @State private var preview = PagePreviewImage()
-    /// 遅延は環境設定(AppPreferences.thumbnailHoverPreviewDelay)。ON/OFFの設定はページ一覧
-    /// 専用で、ここには効かせない(サイズ調整の無いサムネイルでは、拡大が無いと何のページか
-    /// 分からなくなるため。ユーザー指示)。
-    @EnvironmentObject private var preferences: AppPreferences
     /// ブックマーク名のシングル/ダブルクリック識別(自前実装)用、直近のクリック時刻。
     /// selectableContent内のブックマーク列のコメント参照。
     @State private var lastBookmarkNameTapDate: Date?

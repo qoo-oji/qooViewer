@@ -532,12 +532,7 @@ nonisolated enum PDFImageExtractor {
         let exifOrientation = OrientationBaking.orientation(of: source)
         guard rotation != 0 || exifOrientation != 1 else { return nil }
         if rotation == 0, let reset = OrientationBaking.losslesslyResettingOrientation(data) { return reset }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
-        // 回すために画素を全部展開するので、読み込み全体と同じ画素数の上限を掛ける(ImageDecoder.maxSourcePixelCount)。
-        guard let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, width <= Int(maxImageDimension), height <= Int(maxImageDimension),
-              width * height <= ImageDecoder.maxSourcePixelCount,
+        guard OrientationBaking.hasAcceptablePixelCount(source),
               // CGImageSourceCreateImageAtIndex は EXIF の向きを**反映しない**(= PDF の描画と同じく、貼られた画素のまま)。
               // 回すのは `/Rotate` のぶんだけ(EXIF の向きは PDF の見え方に入らない)。
               let image = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions),

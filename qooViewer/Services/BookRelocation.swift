@@ -150,7 +150,7 @@ nonisolated enum PageKeyRelocation {
 ///   メタデータのストアは bookID の無い知らせを出す。画面は 5 つの知らせを継ぎ合わせることになる。
 /// 付け替えは必ず `BookRecordRelocator.apply`(アプリの中の操作も外の移動も)か、本を開いたときの付け替え(AppState)を通るので、
 /// **その 2 か所が、ストアと読書位置を書き換え終えた直後に 1 回出す**。中身は付け替えに使った `FileSystemChange`(起きた順、
-/// または同じ時点の写し)そのもので、受け手は自分の握っている bookID を `newBookID(for:)` で引き直す ―― どのストアにも行の無い本
+/// または同じ時点の写し)の付け替えの索引で、受け手は自分の握っている bookID を `newBookID(for:)` で引き直す ―― どのストアにも行の無い本
 /// (インスペクタで初めてメタデータを打っている本)にも答えられる。
 ///
 /// ■ 受け手の決まり
@@ -162,13 +162,10 @@ nonisolated struct BookRelocationNotice: Sendable {
     /// `.booksDidRelocate` の userInfo の鍵。値はこの型。
     static let userInfoKey = "notice"
 
-    /// 付け替えに使った変更(`relocations` だけを見る)。
-    let change: FileSystemChange
-    /// `change` の付け替えの索引(受け手は握っている bookID の数だけ引くので、1 回ごとに組を全部なめない。2026-10-05 の効率の監査 A3)。
+    /// 付け替えに使った変更の、付け替えの索引(受け手は握っている bookID の数だけ引くので、1 回ごとに組を全部なめない。2026-10-05 の効率の監査 A3)。
     private let relocator: FileSystemChange.Relocator
 
     init(change: FileSystemChange) {
-        self.change = change
         relocator = change.relocator()
     }
 

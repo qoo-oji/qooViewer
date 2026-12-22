@@ -34,5 +34,7 @@ stores a big view only hands on or uses inside actions come from `\.unobservedSt
 ContentView drives the menu's open-book dimming; removing it was a regression caught in review; docs/09「その他の小さな約束」). Lazy image
 lists hold `LazyCellImageBudget.ViewState` (only the epoch is `@State`). Memos patched per written row (`BookMetadataStore.advanceRevision(changing:)`)
 must be told every ID a write touched, old IDs of a rekeyed row included. A rar book's whole-book scan reads each root rar once in archive
-order (`PageLoader.startRarScanIfNeeded`); per-entry rar extraction is quadratic on solid archives. Zoom/Actual Size images stay plain
-ImageIO `CGImage`s: routing them through `PagePixelBuffer` measured no difference on macOS 27 and was reverted.
+order (`PageLoader.startRarScanIfNeeded`); per-entry rar extraction is quadratic on solid archives. Every image shown on
+screen is a `PagePixelBuffer`, which matches the screen's color space by itself (`ScreenColorSpace`; callers never pass a screen); images that
+are saved, exported or computed on stay `ImageDecoder.decode`'s `CGImage` (2026-12-22, docs/05; it replaced "Zoom/Actual Size stay plain
+`CGImage`s", measured before colors were matched).

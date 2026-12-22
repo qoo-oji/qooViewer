@@ -68,7 +68,7 @@ actor CollectionCoverStore {
 
     // MARK: - 読み書き
 
-    /// 抽出済みのカバーを読む。無ければnil。
+    /// 抽出済みのカバーを読む(札へ焼くための、元の色のままの絵。画面に出すのは `cachedImage`)。無ければnil。
     ///
     /// `nonisolated`: ファイルの読み出しと復号をactorの上で行わない(folderのコメント参照)。読み出しと復号は FileSystem の上(段 10)。
     /// グリッドのセルごとに呼ばれるため、1枚の復号で他のセルの読み出しを待たせたくない。
@@ -84,26 +84,23 @@ actor CollectionCoverStore {
     ///   中の1セルは実寸で50〜100pt程度しかない。等倍で復号すると1枚あたり1.5MB前後のビットマップ
     ///   になり、6枚×タイル数ぶんが画面に載る ―― LazyVGridは画面外のセルの保持物を手放さない
     ///   (LazyCellImageBudget参照)ため、表示に必要な大きさで復号することが効いてくる。
-    @concurrent nonisolated func image(for itemID: UUID, maxPixelSize: CGFloat? = nil) async -> CGImage? {
+    @concurrent nonisolated func image(for itemID: UUID, maxPixelSize: CGFloat = ImageDecoder.pageMaxPixelSize) async -> CGImage? {
         let document = document(for: itemID)
         return await FileSystem.run { (_: borrowing FileAccess) -> DecodedImage? in
-            guard let source = document.imageSource() else { return nil }
-            let image: CGImage?
-            if let maxPixelSize {
-                image = ImageDecoder.decode(source: source, maxPixelSize: maxPixelSize)
-            } else {
-                image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-            }
-            return image.map(DecodedImage.init)
+            document.imageSource().flatMap { ImageDecoder.decode(source: $0, maxPixelSize: maxPixelSize) }.map(DecodedImage.init)
         }?.image
     }
 
-    /// `image(for:maxPixelSize:)` の、メモリキャッシュ(`memoryCache`)を通す版。コレクションの中の一覧のセルが使う。
+    /// 画面に出す絵(画面の色に合わせ、メモリキャッシュ `memoryCache` を通す)。コレクションの中の一覧のセルが使う。
     /// - Parameter revision: 絵の差し替え回数(CollectionStore.coverRevision(for:))。
     @concurrent nonisolated func cachedImage(for itemID: UUID, revision: Int, maxPixelSize: CGFloat) async -> CGImage? {
         let key = Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize)
         if let cached = memoryCache.object(forKey: key) { return cached }
-        guard let image = await image(for: itemID, maxPixelSize: maxPixelSize) else { return nil }
+        let document = document(for: itemID)
+        let pixels = await FileSystem.run { (_: borrowing FileAccess) -> PagePixelBuffer? in
+            document.imageSource().flatMap { ImageDecoder.decodePixels(source: $0, maxPixelSize: maxPixelSize) }
+        }
+        guard let image = pixels?.makeImage() else { return nil }
         memoryCache.store(image, forKey: key)
         return image
     }

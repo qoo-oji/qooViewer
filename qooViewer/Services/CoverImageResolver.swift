@@ -257,14 +257,13 @@ nonisolated enum CoverImageResolver {
             if await FileSystem.run(urgency: .soon, { access in access.isDataless(pageFile) }) { return nil }
         }
 
-        // 3. 復号。カバーは1000px弱の小さな画像なので、grid用の経路をそのまま借りる。
-        //    ディスクキャッシュ(ThumbnailDiskCache)は使わない ―― カバーはこの後
-        //    CollectionCoverStoreへJPEGで永続化するので、同じ絵を2か所に置く意味が無い。
+        // 3. 復号。この絵は保存する(コレクションの表紙・ファイルブラウザの控え)ので、画面の色に合わせるサムネイルの経路ではなく、
+        //    元の色のままの `image` で読む(2026-12-22)。画面に直に出す呼び出し側は、自分で `PagePixelBuffer` に写す。
         let loader = PageLoader(
             book: book, usesThumbnailDiskCache: false, memoryUsageRole: .coverExtraction,
             rotationOverrides: snapshot.pageRotations
         )
-        let image = await loader.gridThumbnail(at: index, maxPixelSize: maxPixelSize, usesDiskCache: false)
+        let image = await loader.image(at: index, maxPixelSize: maxPixelSize)
         await loader.releaseAllResources()
         return image
     }

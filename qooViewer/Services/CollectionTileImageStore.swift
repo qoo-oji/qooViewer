@@ -269,12 +269,9 @@ actor CollectionTileImageStore {
 
     /// 読み出しと復号は FileSystem の決まった実行先の上で(`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
     private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
-        await FileSystem.run(touching: .appContainerOnly) { (_: borrowing FileAccess) -> DecodedImage? in
-            guard let source = folder.imageSource(name),
-                  let image = ImageDecoder.decode(source: source, maxPixelSize: CGFloat(maxPixelSize))
-            else { return nil }
-            return DecodedImage(image: image)
-        }?.image
+        await FileSystem.run(touching: .appContainerOnly) { (_: borrowing FileAccess) -> PagePixelBuffer? in
+            folder.imageSource(name).flatMap { ImageDecoder.decodePixels(source: $0, maxPixelSize: CGFloat(maxPixelSize)) }
+        }?.makeImage()
     }
 
     // MARK: - 合成

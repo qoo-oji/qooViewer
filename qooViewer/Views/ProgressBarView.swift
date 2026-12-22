@@ -323,20 +323,6 @@ struct ProgressBarView: View {
         return max(minCellSpacing, leftover)
     }
 
-    /// このセルの高さ(pt)を、ぼやけずに描くのに要するデコード解像度(px)。
-    /// ページ一覧とまったく同じ考え方・同じ刻み(ThumbnailGridView.gridThumbnailPixelSize参照。
-    /// 120px刻みのバケットへ量子化して、幅が少し変わるたびに再デコードが起きるのを防ぐ)。
-    ///
-    /// 以前は本数によらず240px固定(ImageDecoder.progressBarThumbnailMaxPixelSize)だったが、
-    /// 枚数を減らして1枚を大きくできるようにした以上、その大きさで見るとぼやける。
-    /// 大きさに追随させるため、ページ一覧と同じ可変解像度のサムネイル
-    /// (ViewerViewModel.loadGridThumbnail)へ切り替えてある。
-    private func thumbnailPixelSize(forCellHeight height: CGFloat) -> CGFloat {
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
-        let bucketed = (height * scale / 120).rounded(.up) * 120
-        return min(max(bucketed, 240), 720)
-    }
-
     /// フィルムストリップ全体の高さ(ファイル名ラベル・ページ番号ラベル分を含む)。
     /// 全セル同じ大きさなので、拡大セル分の計算は不要。この値を使ってコンテナに明示的な
     /// frameを与えるため、セルの黒背景がバー本体に重なって隠してしまう(以前の不具合の
@@ -366,7 +352,7 @@ struct ProgressBarView: View {
         let range = visibleRange(centeredOn: centerIndex, slot: slot)
         let indices = isRightToLeft ? Array(range).reversed() : Array(range)
         let width = cellWidth(for: totalWidth)
-        let pixelSize = thumbnailPixelSize(forCellHeight: cellHeight(forCellWidth: width))
+        let pixelSize = PageThumbnailImage.pixelSize(forCellHeight: cellHeight(forCellWidth: width))
 
         HStack(alignment: .bottom, spacing: cellSpacing(for: totalWidth)) {
             ForEach(indices, id: \.self) { index in
@@ -633,7 +619,7 @@ struct ProgressBarView: View {
                 func addNext() {
                     guard let index = pending.popFirst() else { return }
                     group.addTask {
-                        // セルの大きさに合わせた解像度で読む(thumbnailPixelSize(forCellHeight:)参照)。
+                        // セルの大きさに合わせた解像度で読む(PageThumbnailImage.pixelSize参照)。
                         // デコード済みのものはPageLoader側のキャッシュから即座に返るので、
                         // 同じ解像度で見ている限り読み直しは起きない。
                         (index, await viewModel.loadGridThumbnail(at: index, maxPixelSize: pixelSize))

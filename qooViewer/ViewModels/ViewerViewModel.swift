@@ -1905,7 +1905,7 @@ final class ViewerViewModel: ObservableObject {
     /// 「見開きを結合してエクスポート」で、2枚の画像を合成するために使う、ダウンサンプリング
     /// しないフルサイズの画像。
     func fullResolutionImage(at index: Int) async -> CGImage? {
-        await pageLoader.fullResolutionImage(at: index)
+        await pageLoader.image(at: index, maxPixelSize: ImageDecoder.exportMaxPixelSize)
     }
 
     /// 「原寸大」のウインドウに出す、表示用より大きい元の寸法の画像(PageLoader.actualSizeImage)。表示用と同じなら nil。

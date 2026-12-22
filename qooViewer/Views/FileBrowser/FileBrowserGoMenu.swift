@@ -116,7 +116,6 @@ nonisolated enum FileBrowserStandardLocation: CaseIterable {
 struct FileBrowserGoToFolderSheet: View {
     @ObservedObject var state: FileBrowserState
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
     @State private var path = ""
     @State private var errorKey: LocalizedStringKey?
     @State private var isChecking = false

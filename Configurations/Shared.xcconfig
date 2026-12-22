@@ -33,3 +33,17 @@
 // ここで間接参照にしておけば依存パッケージには影響しません。
 SWIFT_TREAT_WARNINGS_AS_ERRORS = $(QOO_CI_WARNINGS_AS_ERRORS)
 GCC_TREAT_WARNINGS_AS_ERRORS = $(QOO_CI_WARNINGS_AS_ERRORS)
+
+// ── 配布物(Release)の大きさ ────────────────────────────────────────────────
+// Debug には掛けない。テストバンドルはテストホスト(Debug のアプリ)のシンボルを借りてリンクするので、
+// 輸出を消すとテストが組めなくなる。
+//
+// どこからも呼ばれないコードをリンク時に落とす。
+DEAD_CODE_STRIPPING[config=Release] = YES
+// アプリも XPC サービスもプラグインを読み込まない実行ファイルなので、外へ見せるシンボルの表は要らない。
+LD_EXPORT_SYMBOLS[config=Release] = NO
+// 翻訳の表を UTF-16 のテキストではなくバイナリ plist で入れる(小さく、読み込みも速い)。
+STRINGS_FILE_OUTPUT_ENCODING[config=Release] = binary
+//
+// 最適化は -O のまま。-Osize は本体の実行コードを 17% 減らすが、1 万行のメモリ内の処理(保存データの書き込み・
+// 付け替え・番号の振り直し)が 10〜23% 遅くなった(2026-12-22 に実測)。
