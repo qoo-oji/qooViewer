@@ -273,5 +273,12 @@ struct ScreenImageTests {
         #expect(held.image === other)
         held.discard()
         #expect(held.shown("b", tier: 256) { nil } == nil)
+
+        // 読み込みに渡した後は、最初に引いた絵を持ち続けない。
+        let adopted = HeldCover()
+        #expect(adopted.shown("c", tier: 256) { small } === small)
+        #expect(await adopted.load("c", tier: 256) { nil })
+        adopted.discard()
+        #expect(adopted.shown("c", tier: 256) { nil } == nil)
     }
 }

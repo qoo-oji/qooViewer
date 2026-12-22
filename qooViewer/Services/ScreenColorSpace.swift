@@ -4,8 +4,8 @@ import Synchronization
 
 /// 画面に出す絵を合わせる色空間 = 手前のウインドウがある画面のもの(`PagePixelBuffer.matchScreen`)。
 ///
-/// 絵を頼む側に画面を渡させない: 以前は本のページだけがビューアから引数で受け取り、渡していない経路(拡大用・サムネイル・表紙)では
-/// 画面に出すたびに CoreAnimation が複製を作って変換していた(2026-12-22)。別の画面に出た絵は、これまでどおり CoreAnimation が変換する。
+/// 絵を頼む側に画面を渡させない: 引数にすると、渡し忘れた経路の絵だけが、画面に出すたびに CoreAnimation に複製を作られて変換される
+/// (2026-12-22 までは、カラーの絵がすべてそうだった)。別の画面に出た絵は、これまでどおり CoreAnimation が変換する。
 nonisolated enum ScreenColorSpace {
     private static let stored = Mutex<CGColorSpace?>(nil)
     @MainActor private static var observers: [AnyCancellable] = []

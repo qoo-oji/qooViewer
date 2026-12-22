@@ -1652,9 +1652,7 @@ actor PageLoader {
         return decoded
     }
 
-    /// decodedImage(for:maxPixelSize:)の結果を、キャッシュに入れる形(PagePixelBuffer)へ
-    /// 描き写して返す。描き写しはデコードと同じくactorの外で行う(メモリコピー相当とはいえ
-    /// 36MBで十数msあり、actorを掴んだままだと他のページの要求を待たせるため)。
+    /// 順番を待ってから、画面に出す絵を作る(madePixels)。待つのは、網越しのページの取り寄せの門と、デコードの枠。
     /// - Parameter waiterKey: この読み込みのinFlightKey。先読みとして空き待ちに並んでいる間に
     ///   表示要求が合流したとき、その待ちを表示要求の列へ移すための突き合わせに使う
     ///   (promoteDecodeWaiter参照)。合流の仕組みが無い経路(拡大サムネイル)はnil。
@@ -1835,7 +1833,8 @@ actor PageLoader {
         await withCheckedContinuation { thumbnailDecodeSlots.enqueue($0) }
     }
 
-    /// CGImage → PagePixelBufferの描き写しをバックグラウンドタスクで行う。
+    /// CGImage → PagePixelBufferの描き写しをバックグラウンドタスクで行う(メモリコピー相当とはいえ
+    /// 36MBで十数msあり、actorを掴んだままだと他のページの要求を待たせるため)。
     /// `nonisolated static`: actorの状態に触らないことを型で示す(actorの外で走らせるため)。
     private nonisolated static func renderBuffer(from image: CGImage) async -> PagePixelBuffer? {
         let task = Task.detached(priority: .userInitiated) { () -> PagePixelBuffer? in

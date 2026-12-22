@@ -48,6 +48,7 @@ final class HeldCover {
         guard let made else { return false }
         onRetained(made)
         image = made
+        early.image = nil  // もう描かない(大きい絵に読み直した後も、小さい絵を持ち続けない)
         loaded = (key, tier)
         return true
     }
