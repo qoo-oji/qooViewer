@@ -627,6 +627,7 @@ struct BookmarkEditorView: View {
             // ForEachの各行やdetail:側で使い回す(繰り返し呼び直すとO(行数)倍の計算になるため)。
             let rows = filteredSortedRows
             let selectedID = effectiveSelectedBookID(in: rows)
+            let maxBookmarkCount = rows.map(\.bookmarkCount).max() ?? 0
             NavigationSplitView {
                 // バグ修正(ユーザー報告: 左ペインのクリックが、たまに・ランダムに反応しない):
                 // 以前この一覧は、Listのネイティブな選択を使わず、各行に付けた自前の
@@ -712,21 +713,24 @@ struct BookmarkEditorView: View {
                                 }
                             }
                             Spacer()
-                            if row.bookmarkCount > 0 {
-                                HStack(spacing: 2) {
-                                    Image(systemName: "bookmark.fill")
-                                        .font(.caption2)
-                                    Text("\(row.bookmarkCount)")
-                                        .font(.caption)
-                                }
-                                .foregroundStyle(.secondary)
-                            }
-                            if row.hasLayoutData {
-                                Image(systemName: "rectangle.split.2x1")
+                            // 右端の印は行をまたいで縦に揃える: 数字は一覧でいちばん大きい件数の幅を取って右揃えにし、印の無い行も
+                            // 場所を空けておく(以前は数字の桁とレイアウトの印の有無で、ブックマークの印が左右にずれていた)。
+                            HStack(spacing: 2) {
+                                Image(systemName: "bookmark.fill")
                                     .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .toolTip("Has page layout settings")
+                                Text("\(maxBookmarkCount)")
+                                    .hidden()
+                                    .overlay(alignment: .trailing) { Text("\(row.bookmarkCount)") }
+                                    .font(.caption.monospacedDigit())
                             }
+                            .fixedSize()
+                            .foregroundStyle(.secondary)
+                            .opacity(row.bookmarkCount > 0 ? 1 : 0)
+                            .accessibilityHidden(row.bookmarkCount == 0)
+                            ExportIndicatorIcon(
+                                systemName: "rectangle.split.2x1", isOn: row.hasLayoutData, help: "Has page layout settings"
+                            )
+                            .font(.caption2)
                         }
                         .contentShape(Rectangle())
                         // List(selection:)にこの行を識別させる。選択・ハイライト・カーソルキーでの
