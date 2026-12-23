@@ -725,14 +725,14 @@ struct BookmarkEditorView: View {
                                 Image(systemName: "rectangle.split.2x1")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
-                                    .help("Has page layout settings")
+                                    .toolTip("Has page layout settings")
                             }
                         }
                         .contentShape(Rectangle())
                         // List(selection:)にこの行を識別させる。選択・ハイライト・カーソルキーでの
                         // 移動はすべてListがネイティブに面倒を見る(上のList(selection:)のコメント参照)。
                         .tag(row.bookID)
-                        .help(row.displayName)
+                        .toolTip(row.displayName)
                         // 4.4節: 左ペインの本を右クリックしたメニュー(その本を選択した状態で
                         // 実行したのと同じ扱い。現在の選択状態を変えずに、右クリックしたbookIDへ
                         // 直接作用させる)。
@@ -825,7 +825,7 @@ struct BookmarkEditorView: View {
                         }
                         .labelStyle(.iconOnly)
                         .fixedSize()
-                        .help("Sort By")
+                        .toolTip("Sort By")
                     }
                 }
                 // 検索欄だけは左ペインの中に残す(Finderやメモのサイドバーと同じく、
@@ -2041,7 +2041,7 @@ private struct BookmarkDetailPane: View {
             // ユーザー要望: アイコンだけでなく「一括操作…」の文字も出す(ツールバーの上では
             // 既定でアイコンだけに畳まれるため、.titleAndIconを明示する)。
             .labelStyle(.titleAndIcon)
-            .help("Bulk Operations…")
+            .toolTip("Bulk Operations…")
 
             // ユーザー報告: 上書き未設定のとき「Default」とだけ表示され、実際にこの本が
             // どちら向きで開かれるのか分からなかった。「既定」という選択肢自体を無くし、
@@ -2060,7 +2060,7 @@ private struct BookmarkDetailPane: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .fixedSize()
-            .help("Reading Direction")
+            .toolTip("Reading Direction")
             // 読み方向の上書きの保存にはMangaBookが必要なため、本体の読み込みが
             // 終わるまでは操作させない(viewModel.isBookReadyのコメント参照)。シークレットフォルダの本も(`canEdit`)。
             .disabled(!viewModel.isBookReady || !viewModel.canEdit)
@@ -2082,10 +2082,10 @@ private struct BookmarkDetailPane: View {
         return viewModel.canMovePage(withKey: selectedPageKey, by: offset)
     }
 
-    private func moveButton(_ systemImage: String, by offset: Int, help: LocalizedStringKey) -> some View {
+    private func moveButton(_ systemImage: String, by offset: Int, help: String.LocalizationValue) -> some View {
         Button { moveSelectedPage(by: offset) } label: { Image(systemName: systemImage) }
             .disabled(!canMoveSelectedPage(by: offset))
-            .help(help)
+            .toolTip(help)
     }
 
     private func moveSelectedPage(by offset: Int) {
@@ -2317,7 +2317,7 @@ private struct PageRowView: View {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(.secondary)
                 .opacity(isMoveEnabled ? 1 : 0.3)
-                .help(isMoveEnabled ? "Drag to Reorder" : "")
+                .toolTip(isMoveEnabled ? "Drag to Reorder" : "")
 
             // ドラッグハンドル列と、そこから先の列群(selectableContent)の間の区切り線
             // (ユーザー要望: 各列に区切り線を表示してほしい)。ヘッダー行(columnHeaderRow)側の
@@ -2367,7 +2367,7 @@ private struct PageRowView: View {
             PageThumbnailImage(image: thumbnail, base: .secondary.opacity(0.12))
             .frame(width: columnWidths.thumbnail, height: columnWidths.thumbnailHeight)
             .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .help(row.location.fullPath)
+            .toolTip(row.location.fullPath)
             // ユーザー報告(ラグの原因調査): 以前はここに専用の.onTapGesture(count: 2){ onJump() }を
             // 付けていたが、行全体(selectableContent末尾の.simultaneousGesture)が同じクリックを
             // 既に検知してonJump()を呼ぶため、実質的に不要な重複だった。この位置にクリック回数2の
@@ -2479,7 +2479,7 @@ private struct PageRowView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .help("Delete Bookmark")
+                    .toolTip("Delete Bookmark")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if row.effectiveReadingIndex != nil {
@@ -2490,7 +2490,7 @@ private struct PageRowView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help("Add Bookmark")
+                .toolTip("Add Bookmark")
                 // 本体の読み込みが終わるまでは追加できない。
                 //
                 // 追加するブックマークのページ番号はこの行のeffectiveReadingIndex、つまり

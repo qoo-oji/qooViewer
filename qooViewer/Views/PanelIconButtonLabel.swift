@@ -67,7 +67,7 @@ struct PanelIconButton: View {
     let systemName: String
     var isHighlighted = false
     var isDisabled = false
-    let help: LocalizedStringKey
+    let help: String.LocalizationValue
     let action: () -> Void
 
     var body: some View {
@@ -77,6 +77,6 @@ struct PanelIconButton: View {
         }
         .buttonStyle(.borderless)
         .disabled(isDisabled)
-        .help(help)
+        .toolTip(help)
     }
 }

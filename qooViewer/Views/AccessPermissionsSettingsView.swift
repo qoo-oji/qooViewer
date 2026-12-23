@@ -37,7 +37,7 @@ struct AccessPermissionsSettingsView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
-                                    .help(grant.path)
+                                    .toolTip(grant.path)
                                 if let status = statusText(grant.status) {
                                     Text(status)
                                         .font(.subheadline)
@@ -52,7 +52,7 @@ struct AccessPermissionsSettingsView: View {
                                 Image(systemName: "minus.circle")
                             }
                             .buttonStyle(.plain)
-                            .help("Revoke Access to This Folder")
+                            .toolTip("Revoke Access to This Folder")
                             .accessibilityLabel(Text("Revoke Access to This Folder"))
                         }
                         .padding(.vertical, 2)
@@ -67,7 +67,7 @@ struct AccessPermissionsSettingsView: View {
                 // 画面に出さない方針になったため移した(ユーザーの指示)。
                 // 消さずに残したのは、パネルを開く前にこれを読めないと意味がないため
                 // (NSOpenPanelのmessageは開いた後にしか見えない)。
-                .help("qooViewer can only reach files you opened yourself. Granting a folder lets “Previous Book” and “Next Book” find the other files next to a book you opened directly. Access is remembered after you quit.")
+                .toolTip("qooViewer can only reach files you opened yourself. Granting a folder lets “Previous Book” and “Next Book” find the other files next to a book you opened directly. Access is remembered after you quit.")
             }
         }
     }

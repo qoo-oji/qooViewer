@@ -13,7 +13,7 @@ import SwiftUI
 /// カバーの下に何を書くかは**アプリ全体の設定**(環境設定「外観」→「ウェルカム画面」。
 /// `AppPreferences.collectionCoverCaptionStyle`)。既定は**何も書かない** ―― カバーがそのまま
 /// 見出しになるうえ、名前を添えると1冊あたりの高さが増えて一覧性が落ちるため。書かない設定でも
-/// どの本かはツールチップ(`.help`)で確かめられる。
+/// どの本かはツールチップ(`.toolTip`)で確かめられる。
 ///
 /// ■ 実体が見つからない本
 /// 一覧を描くたびにディスクを触ることはせず、CollectionStoreが非同期に更新している
@@ -346,7 +346,7 @@ struct CollectionDetailView: View {
         // 外へ広げても効かない)。SwiftUI側で判定させるため、押している間だけ淡くする自前の
         // スタイルにする。
         .buttonStyle(PressDimmingButtonStyle())
-        .help("Back to Collections")
+        .toolTip("Back to Collections")
     }
 
     /// 戻るボタンの当たり判定を外へ広げる量(一覧側の見出しの余白 横16・縦8 と同じ)。
@@ -481,7 +481,7 @@ struct CollectionDetailView: View {
             }
         }
         .contentShape(Rectangle())
-        .help(help(for: item))
+        .toolTip(help(for: item))
         // クリックで選び、ダブルクリックで開く(HomeGridInteraction。編集モードでも同じ)。
         .onTapGesture(perform: context.onClick)
         .contextMenuHover(id: item.id.uuidString, in: context.contextHighlight)
@@ -768,7 +768,7 @@ private struct SyncAttentionBar: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     // フォルダの名前が切れうる(CLAUDE.md「切れうる名前はホバーで全文」)。
-                    .help(message)
+                    .toolTip(message)
             }
             .font(.callout)
             .panelOutlinedContent()

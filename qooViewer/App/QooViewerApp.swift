@@ -937,7 +937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// ツールバー・プログレスバーなど、`.help()`で付けたツールチップが表示されるまでの
+    /// ツールバー・プログレスバーなど、`.toolTip(_:)`で付けたツールチップが表示されるまでの
     /// 待ち時間を短くする。SwiftUI/AppKitにはこの待ち時間を直接指定する公開APIがないため、
     /// AppKitのツールチップ機構が参照する非公開のUserDefaultsキー(NSInitialToolTipDelay。
     /// 単位はミリ秒。既定はおよそ1000〜1500ms)にごく短い値を登録することで実現する。

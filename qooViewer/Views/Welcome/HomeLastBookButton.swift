@@ -64,7 +64,7 @@ struct HomeLastBookButton: View {
         .buttonStyle(.plain)
         .disabled(!canReopen)
         .opacity(canReopen ? 1 : 0.4)
-        .help(helpText(for: last, availability: appState.lastBookAvailability))
+        .toolTip(helpText(for: last, availability: appState.lastBookAvailability))
         .accessibilityLabel(Text("Return to Last Book"))
         // ホームは本を開いている間は畳まれているので、本を閉じて戻るたびにここを通る(読んでいる間に消えた本)。
         .onAppear { appState.refreshLastBookAvailability() }

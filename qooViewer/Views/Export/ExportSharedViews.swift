@@ -75,7 +75,7 @@ struct ExportProgressSheet: View {
                 .secondaryNote()
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help(viewModel.currentBookDisplayName ?? "")
+                .toolTip(viewModel.currentBookDisplayName ?? "")
                 .frame(width: 320)
             Text(
                 locale.text("%d of %d", viewModel.completedCount, viewModel.totalCount)
@@ -192,14 +192,14 @@ struct BookExportFormatOptions: View {
                 // CBZには読み順を表すメタデータが無く、ファイル名の並び順だけが順序を決めるため、
                 // OFFにするとページの並べ替え・除外が他アプリで再現されないことがある
                 // (この補足はCBZにしか当てはまらないので、EPUBの同じ項目には付けない)。
-                .help("CBZ files have no page-order metadata, so readers sort by file name. Turn this off only if you want to keep the original file names.")
+                .toolTip("CBZ files have no page-order metadata, so readers sort by file name. Turn this off only if you want to keep the original file names.")
         } else if format.supportsImageRenumbering {
             Toggle("Renumber Image Files Sequentially", isOn: $viewModel.options.renumberImagesSequentially)
         }
         Toggle("Include Excluded Pages", isOn: $viewModel.options.includeExcludedPages)
         if format.supportsComicInfoVolumeElement {
             Toggle("Also Write the Volume Number to ComicInfo\u{2019}s Volume Element", isOn: $viewModel.options.writesVolumeElement)
-                .help("Kavita reads Volume as the volume number, but Komga appends it to the series name, which can split a series into one series per volume.")
+                .toolTip("Kavita reads Volume as the volume number, but Komga appends it to the series name, which can split a series into one series per volume.")
         }
     }
 }
@@ -233,7 +233,7 @@ struct ExportDestinationLabel: View {
                     .truncationMode(.middle)
             }
             // 省略されて読めない場合のために、全体を吹き出しでも出す。
-            .help(path)
+            .toolTip(path)
         } else {
             Text("Not Set")
                 .foregroundStyle(.secondary)

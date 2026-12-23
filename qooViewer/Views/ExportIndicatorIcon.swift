@@ -31,7 +31,7 @@ import SwiftUI
 struct ExportIndicatorIcon: View {
     let systemName: String
     let isOn: Bool
-    let help: LocalizedStringKey
+    let help: String.LocalizationValue
 
     /// アイコン1つ分のスロット幅と、スロット同士の間隔。呼び出し側(各出力ウインドウ)が
     /// インジケータ領域全体の幅を算出するのにも使う。
@@ -50,7 +50,7 @@ struct ExportIndicatorIcon: View {
             .opacity(isOn ? 1 : 0)
             .frame(width: Self.slotWidth)
         if isOn {
-            icon.help(help)
+            icon.toolTip(help)
         } else {
             // 透明なスロットは、VoiceOver等の読み上げ対象からも外しておく。
             icon.accessibilityHidden(true)

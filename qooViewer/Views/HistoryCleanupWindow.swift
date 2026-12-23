@@ -84,7 +84,7 @@ struct HistoryCleanupWindow: View {
                 pendingDeletion = PendingListDeletion(name: nil, ids: Array(selectedPaths))
             }
             .labelStyle(.titleAndIcon)
-            .help("Delete Selected…")
+            .toolTip("Delete Selected…")
             .disabled(selectedPaths.isEmpty)
         }
         .autoSizesColumns(rowCount: recentFiles.entries.count, isDone: $didAutoSizeColumns) {
@@ -147,7 +147,7 @@ struct HistoryCleanupWindow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
-                        .help(entry.path)
+                        .toolTip(entry.path)
                     FormatBadgeView(bookID: entry.path)
                 }
             }

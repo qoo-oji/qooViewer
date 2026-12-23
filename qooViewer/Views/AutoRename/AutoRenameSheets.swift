@@ -41,29 +41,29 @@ struct AutoRenameConfirmationSheet: View {
                             Text(verbatim: item.folder)
                                 .lineLimit(1)
                                 .truncationMode(.head)
-                                .help(Text(verbatim: item.folder))
+                                .toolTip(item.folder)
                         }
                         // 名前・規則は列の幅で省略されるので、指したときに全体を出す(2026-10-12)。
                         TableColumn("Current Name") { item in
                             Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
-                                .help(Text(verbatim: item.name))
+                                .toolTip(item.name)
                         }
                         TableColumn("New Name") { item in
                             if let newName = item.newName {
                                 Text(verbatim: newName).lineLimit(1).truncationMode(.middle)
-                                    .help(Text(verbatim: newName))
+                                    .toolTip(newName)
                             } else if let message = item.skipMessage {
                                 Label(message, systemImage: "exclamationmark.triangle")
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
-                                    .help(Text(verbatim: message))
+                                    .toolTip(message)
                             }
                         }
                         TableColumn("Rules") { item in
                             Text(verbatim: item.ruleNames.joined(separator: ", "))
                                 .lineLimit(1)
                                 .foregroundStyle(.secondary)
-                                .help(Text(verbatim: item.ruleNames.joined(separator: ", ")))
+                                .toolTip(item.ruleNames.joined(separator: ", "))
                         }
                     }
                 } else {
@@ -141,7 +141,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
                     Text(verbatim: suggestion.originalPath)
                         .lineLimit(1)
                         .truncationMode(.head)
-                        .help(Text(verbatim: suggestion.originalPath))
+                        .toolTip(suggestion.originalPath)
                 }
                 TableColumn("Found At") { suggestion in
                     foundText(suggestion)
@@ -150,7 +150,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
                     Text(verbatim: suggestion.ruleNames.joined(separator: ", "))
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
-                        .help(Text(verbatim: suggestion.ruleNames.joined(separator: ", ")))
+                        .toolTip(suggestion.ruleNames.joined(separator: ", "))
                 }
             }
             .contextMenu(forSelectionType: String.self) { ids in
@@ -197,7 +197,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
             Text(verbatim: suggestion.foundPath ?? "")
                 .lineLimit(1)
                 .truncationMode(.head)
-                .help(Text(verbatim: suggestion.foundPath ?? ""))
+                .toolTip(suggestion.foundPath ?? "")
         case .inTrash:
             reason(locale.text("In the Trash"))
         case .outsideFavorites:
@@ -243,11 +243,11 @@ struct AutoRenameActivityLogSheet: View {
                     Text(verbatim: entry.folderPath)
                         .lineLimit(1)
                         .truncationMode(.head)
-                        .help(Text(verbatim: entry.folderPath))
+                        .toolTip(entry.folderPath)
                 }
                 TableColumn("Name") { entry in
                     Text(verbatim: entry.originalName).lineLimit(1).truncationMode(.middle)
-                        .help(Text(verbatim: entry.originalName))
+                        .toolTip(entry.originalName)
                 }
                 TableColumn("Result") { entry in
                     resultText(entry)
@@ -256,7 +256,7 @@ struct AutoRenameActivityLogSheet: View {
                     Text(verbatim: entry.ruleNames.joined(separator: ", "))
                         .lineLimit(1)
                         .foregroundStyle(.secondary)
-                        .help(Text(verbatim: entry.ruleNames.joined(separator: ", ")))
+                        .toolTip(entry.ruleNames.joined(separator: ", "))
                 }
             }
             .frame(minHeight: 300)
@@ -273,7 +273,7 @@ struct AutoRenameActivityLogSheet: View {
                     Task { restoreProblem = await service.restore(entryIDs: selection) }
                 }
                 .disabled(preferences.fileBrowserReadOnly || !log.entries.contains { selection.contains($0.id) && $0.isRestorable })
-                .help(Text("Puts the selected renamed items back to their original names. The rules won’t rename them again."))
+                .toolTip("Puts the selected renamed items back to their original names. The rules won’t rename them again.")
                 Button("Delete Log…") { confirmsClear = true }
                     .disabled(log.entries.isEmpty)
                 Button("Done") { dismiss() }
@@ -295,24 +295,24 @@ struct AutoRenameActivityLogSheet: View {
         case .renamed(let newName):
             Label { Text(verbatim: newName) } icon: { Image(systemName: "arrow.right") }
                 .lineLimit(1)
-                .help(Text(verbatim: newName))
+                .toolTip(newName)
         case .skipped(let result, let reason):
             Label(locale.text("Left as it is: %@", reason), systemImage: "minus.circle")
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .help(Text(verbatim: "\(result)\n\(reason)"))
+                .toolTip(result + "\n" + reason)
         case .failed(let newName, let message):
             Label(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message),
                   systemImage: "xmark.octagon")
                 .foregroundStyle(.red)
                 .lineLimit(1)
                 // 新しい名前も省略されうるので、文の全体を出す(2026-10-12 ―― 以前は理由だけだった)。
-                .help(Text(verbatim: locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message)))
+                .toolTip(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message))
         case .restored(let fromName):
             Label(locale.text("Restored from “%@”", fromName), systemImage: "arrow.uturn.backward")
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .help(Text(verbatim: locale.text("Restored from “%@”", fromName)))
+                .toolTip(locale.text("Restored from “%@”", fromName))
         }
     }
 }

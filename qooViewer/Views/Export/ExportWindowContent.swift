@@ -228,7 +228,7 @@ private struct ExportWindowContent: View {
                     FormatBadgeView(bookID: row.bookID)
                 }
                 // 列の幅で中間が省略されるので、指したときにパスごと出す(2026-10-12)。
-                .help(row.bookID)
+                .toolTip(row.bookID)
             }
             .width(min: ExportColumnWidths.fileNameMin, ideal: columnWidths.fileName)
             .customizationID("fileName")
@@ -242,7 +242,7 @@ private struct ExportWindowContent: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1)
                     // 列より長い値は端が切れて見えるので、指したときに全体を出す(2026-10-12)。
-                    .help(title.wrappedValue)
+                    .toolTip(title.wrappedValue)
             }
             .width(min: ExportColumnWidths.titleMin, ideal: columnWidths.title)
             .customizationID("title")
@@ -253,7 +253,7 @@ private struct ExportWindowContent: View {
                 TextField("", text: author)
                     .textFieldStyle(.plain)
                     .lineLimit(1)
-                    .help(author.wrappedValue)
+                    .toolTip(author.wrappedValue)
             }
             .width(min: ExportColumnWidths.authorMin, ideal: columnWidths.author)
             .customizationID("author")
@@ -329,7 +329,7 @@ private struct ExportWindowContent: View {
                 )
             }
             .labelStyle(.titleAndIcon)
-            .help("Filter Options…")
+            .toolTip("Filter Options…")
             .disabled(viewModel.isBusy)
             // arrowEdgeが.bottomである理由は、下の「書き出しオプション…」のコメント参照。
             .popover(isPresented: $isFilterPopoverPresented, arrowEdge: .bottom) {
@@ -513,6 +513,7 @@ private struct ExportWindowContent: View {
 /// **同じカバー画像の選び方**を使うため。あちらは一覧の行を持たないので、`Row`ではなく
 /// bookIDだけを受け取る形にしてある(このセルが行から使っていたのも元々bookIDだけだった)。
 struct ExportCoverCell: View {
+    @Environment(\.locale) private var locale
     let bookID: String
     @ObservedObject var controller: CoverOverrideController
     /// カバーの切り出し位置(始端/中央/終端)をpopoverの下段に出すかどうか。
@@ -523,6 +524,8 @@ struct ExportCoverCell: View {
     /// 位置の選択を押せるようにするか。比が枠とぴったり合っているカバーには効かない指定なので、
     /// それが分かっている呼び出し元(メタデータ編集シート)はfalseにして選ばせない。
     var isCropAnchorEnabled = true
+    /// カバーを選ばせるか。シークレットウインドウの書き出しシートでは false(指定が DB に残る)。
+    var allowsCoverSelection = true
 
     @State private var isCoverPickerPresented = false
     /// カバーの名前にカーソルを乗せている間に出す、いまのカバーの吹き出し(2026-09-23、ユーザー要望)。
@@ -548,13 +551,15 @@ struct ExportCoverCell: View {
         }
         .buttonStyle(.plain)
         // シークレットフォルダの本は変えさせない(CoverOverrideController.allowsCoverChanges)。
-        .disabled(!controller.allowsCoverChanges(forBookID: bookID))
+        .disabled(!allowsCoverSelection || !controller.allowsCoverChanges(forBookID: bookID))
         // 先頭に名前の全体(列の幅で中間が省略される。2026-10-12 ―― 以前は操作の説明だけだった)。
-        .help(Text(verbatim: controller.coverDisplayName(forBookID: bookID) + "\n")
-            + (!controller.allowsCoverChanges(forBookID: bookID)
-            ? Text("The cover of a book in a secret folder can't be changed, because it would have to be saved.")
+        .toolTip(controller.coverDisplayName(forBookID: bookID) + "\n"
+            + locale.text(!allowsCoverSelection
+            ? "The cover can't be changed in a private window, because it would have to be saved."
+            : !controller.allowsCoverChanges(forBookID: bookID)
+            ? "The cover of a book in a secret folder can't be changed, because it would have to be saved."
             : controller.target == .coverImage
-            ? Text("Change Cover Image") : Text("Change Collection Cover")))
+            ? "Change Cover Image" : "Change Collection Cover"))
         .onHover { hovering in
             hover.update(hovering: hovering && !isCoverPickerPresented,
                          delayNanoseconds: preferences.thumbnailHoverPreviewDelayNanoseconds,
@@ -615,7 +620,7 @@ private struct CoverHoverPreview: View {
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.center)
-                .help(controller.coverDisplayName(forBookID: bookID))
+                .toolTip(controller.coverDisplayName(forBookID: bookID))
                 .frame(maxWidth: side)
         }
         .padding(12)
@@ -896,7 +901,7 @@ private struct CoverPickerPreviewPane: View {
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .multilineTextAlignment(.center)
-                .help(caption)
+                .toolTip(caption)
         }
         .task(id: "\(selected?.page.sortKey ?? "")|\(pageLoader == nil)") {
             guard let selected, let pageLoader else { return }
@@ -952,7 +957,7 @@ private struct ExportCoverPickerPageRow: View {
                         .selectionEmphasisForeground(true, otherwise: .primary)
                 }
             }
-            .help(location.fullPath)
+            .toolTip(location.fullPath)
             .padding(.vertical, 2)
             .padding(.horizontal, 4)
             .background(

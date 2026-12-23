@@ -58,7 +58,7 @@ struct CollectionSettingsPopover: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(collection?.name ?? "")
+                    .toolTip(collection?.name ?? "")
                     .frame(maxWidth: 300, alignment: .leading)
             }
 
@@ -73,7 +73,7 @@ struct CollectionSettingsPopover: View {
                 // 何が起きるかはツールチップで(この面には説明文を置かない)。フォルダが未設定の間は押せない。
                 Toggle("Sync with This Folder", isOn: $draftSyncs)
                     .disabled(draftFolder == nil)
-                    .help("Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand.")
+                    .toolTip("Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand.")
                     .padding(.top, 4)
             }
         }

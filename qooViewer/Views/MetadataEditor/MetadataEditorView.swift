@@ -598,13 +598,13 @@ enum MetadataEditorToolbarItems {
             // ほかのボタンと同じく文字も出す(絵だけでは何のボタンか分からない)。
             .labelStyle(.titleAndIcon)
             .disabled((workspace?.visibleCount ?? 0) == 0)
-            .help("Select All / Deselect All")
+            .toolTip("Select All / Deselect All")
         }
         ToolbarItem {
             Button("Regenerate Metadata", systemImage: "arrow.triangle.2.circlepath") { requestRegenerate() }
             .labelStyle(.titleAndIcon)
             .disabled(workspace?.regenerationTargets.isEmpty ?? true)
-            .help("Parses and extracts the selected unlocked books again from their file names, throwing away the values you edited")
+            .toolTip("Parses and extracts the selected unlocked books again from their file names, throwing away the values you edited")
         }
         ToolbarItem {
             // 選んだ本のロック。全部ロック済みなら外す、そうでなければ掛ける(右クリックと同じ)。
@@ -615,20 +615,20 @@ enum MetadataEditorToolbarItems {
             }
             .labelStyle(.titleAndIcon)
             .disabled(selected.isEmpty)
-            .help("Locks the metadata of the selected books, or unlocks it")
+            .toolTip("Locks the metadata of the selected books, or unlocks it")
         }
         ToolbarItem {
             Button("Parsing Settings", systemImage: "doc.text.magnifyingglass") { openParsingSettings() }
             .labelStyle(.titleAndIcon)
             // 選んでいる本のルールセットを選んで開くので、中身ができるまでは押せない。
             .disabled(workspace == nil)
-            .help("Look at and correct the rule sets that read file names: the formats, the author separators and the words that choose a rule set")
+            .toolTip("Look at and correct the rule sets that read file names: the formats, the author separators and the words that choose a rule set")
         }
         ToolbarItem {
             Button("Extraction Settings", systemImage: "list.bullet.indent") { openExtractionSettings() }
             .labelStyle(.titleAndIcon)
             .disabled(workspace == nil)
-            .help("Look at and correct the rules that derive the series and volume: policies, word rules and word lists")
+            .toolTip("Look at and correct the rules that derive the series and volume: policies, word rules and word lists")
         }
     }
 }
@@ -673,7 +673,7 @@ struct MetadataFilterBar: View {
                 }
                 .buttonStyle(.link)
                 .foregroundStyle(.orange)
-                .help("Shows only the books whose file names matched no file name format of their rule set. Right-click them to parse them again with another rule set")
+                .toolTip("Shows only the books whose file names matched no file name format of their rule set. Right-click them to parse them again with another rule set")
             }
         }
         .padding(.horizontal, 12)
@@ -692,11 +692,11 @@ struct MetadataLineMoveButtons: View {
             Button("Move Up", systemImage: "chevron.up") { workspace.moveLine(up: true) }
                 .keyboardShortcut(.upArrow, modifiers: [.option, .command])
                 .disabled(line.map { !workspace.canMoveLine($0, up: true) } ?? true)
-                .help("Moves the selected line up within its book (Option-Command-Up Arrow)")
+                .toolTip("Moves the selected line up within its book (Option-Command-Up Arrow)")
             Button("Move Down", systemImage: "chevron.down") { workspace.moveLine(up: false) }
                 .keyboardShortcut(.downArrow, modifiers: [.option, .command])
                 .disabled(line.map { !workspace.canMoveLine($0, up: false) } ?? true)
-                .help("Moves the selected line down within its book (Option-Command-Down Arrow)")
+                .toolTip("Moves the selected line down within its book (Option-Command-Down Arrow)")
         }
         .labelStyle(.iconOnly)
         .fixedSize()

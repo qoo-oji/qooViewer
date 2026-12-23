@@ -910,6 +910,9 @@ struct ViewerView: View {
                 }
                 .opacity(showToolbarOverlay ? 1 : 0)
                 .allowsHitTesting(showToolbarOverlay)
+                // 1pt だけ滑らせて出す。止まったカーソルの下に現れたボタンの `onHover` は、当たり判定が付くだけでは動かすまで呼ばれず、
+                // ツールチップが出なかった(2026-12-23 の実測。位置が変わると判定し直される ―― 0.01pt では足りなかった)。
+                .offset(y: showToolbarOverlay ? 0 : -1)
                 .animation(.easeInOut(duration: 0.15), value: showToolbarOverlay)
             }
 
@@ -927,6 +930,7 @@ struct ViewerView: View {
                 }
                 .opacity(showProgressBarOverlay ? 1 : 0)
                 .allowsHitTesting(showProgressBarOverlay)
+                .offset(y: showProgressBarOverlay ? 0 : 1)  // ツールバー側と同じ
                 .animation(.easeInOut(duration: 0.15), value: showProgressBarOverlay)
             }
 
@@ -1612,7 +1616,7 @@ struct ViewerView: View {
                     .font(.headline)
                     .lineLimit(1)
                     // 狭いウインドウでは削られるので、指したときに全体を出す(2026-10-12)。
-                    .help(viewModel.displayTitle)
+                    .toolTip(viewModel.displayTitle)
 
                 if viewModel.pageCount > 0 {
                     Text("(\(viewModel.currentIndex + 1) / \(viewModel.pageCount))")

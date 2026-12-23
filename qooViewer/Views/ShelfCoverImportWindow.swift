@@ -129,7 +129,7 @@ private struct ShelfCoverImportContentView: View {
                 Text(row.entryName)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(row.entryName)
+                    .toolTip(row.entryName)
             }
             .width(min: Self.entryColumnMin, ideal: entryColumnWidth)
             .customizationID("entry")
@@ -224,7 +224,7 @@ private struct ShelfCoverImportBookCell: View {
             }
             .menuStyle(.borderlessButton)
             .disabled(viewModel.isApplying)
-            .help(row.selectedBookID ?? "")
+            .toolTip(row.selectedBookID ?? "")
         }
     }
 }

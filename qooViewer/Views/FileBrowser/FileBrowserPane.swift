@@ -216,7 +216,7 @@ struct FileBrowserPane: View {
                     Slider(value: $state.iconSize, in: FileBrowserState.iconSizeRange)
                         .frame(width: 110)
                         .panelControlWell()
-                        .help("Icon Size")
+                        .toolTip("Icon Size")
                 }
                 // 表示切替はアイコン → リスト(Finder・スマートライブラリと同じ。FileBrowserViewModeのコメント)。
                 ForEach(FileBrowserViewMode.allCases, id: \.self) { mode in
@@ -349,7 +349,7 @@ private struct FileBrowserViewModeButton: View {
 /// 選択中の見た目は本棚の編集トグル(WelcomeEditToggle)と同じ。
 struct PanelViewModeButton: View {
     let systemImage: String
-    let helpKey: LocalizedStringKey
+    let helpKey: String.LocalizationValue
     let isSelected: Bool
     let action: () -> Void
 
@@ -364,7 +364,7 @@ struct PanelViewModeButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(helpKey)
+        .toolTip(helpKey)
     }
 }
 

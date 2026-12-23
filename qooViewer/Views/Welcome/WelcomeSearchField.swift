@@ -40,7 +40,7 @@ struct WelcomeSearchField: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("Clear")
+                .toolTip("Clear")
             }
         }
         .padding(.horizontal, 8)

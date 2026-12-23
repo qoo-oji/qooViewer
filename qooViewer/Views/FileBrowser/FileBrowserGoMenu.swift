@@ -144,7 +144,7 @@ struct FileBrowserGoToFolderSheet: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Clear")
+                    .toolTip("Clear")
                     .accessibilityLabel(Text("Clear"))
                 }
             }
@@ -178,7 +178,7 @@ struct FileBrowserGoToFolderSheet: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .help(folder.path)
+                                .toolTip(folder.path)
                             }
                         }
                         .padding(.vertical, 4)

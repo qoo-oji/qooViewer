@@ -114,7 +114,8 @@ struct ListWindowResult: View {
 /// ツールバーの上では、Label項目のPickerは既定だとアイコンだけに畳まれて選択中の文字が消える(実測)。
 /// .labelStyle(.titleAndIcon)を明示して「マーク＋選択中の値」にする。
 struct ListFilterPicker<Filter: SettingsOption>: View where Filter.AllCases: RandomAccessCollection {
-    let titleKey: LocalizedStringKey
+    @Environment(\.locale) private var locale
+    let titleKey: String.LocalizationValue
     @Binding var selection: Filter
 
     var body: some View {
@@ -124,13 +125,13 @@ struct ListFilterPicker<Filter: SettingsOption>: View where Filter.AllCases: Ran
                     .tag(filter)
             }
         } label: {
-            Text(titleKey)
+            Text(verbatim: locale.text(titleKey))
         }
         .labelsHidden()
         .pickerStyle(.menu)
         .labelStyle(.titleAndIcon)
         .fixedSize()
-        .help(titleKey)
+        .toolTip(titleKey)
     }
 }
 
@@ -148,7 +149,7 @@ struct SelectAllToggle: View {
         }
         .toggleStyle(.button)
         .labelStyle(.titleAndIcon)
-        .help("Select All / Deselect All")
+        .toolTip("Select All / Deselect All")
     }
 }
 

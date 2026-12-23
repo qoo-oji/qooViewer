@@ -187,7 +187,7 @@ struct CacheSettingsView: View {
 
     /// 「項目名 / 使用量 + 削除ボタン」の1行。
     private func usageRow(
-        _ title: LocalizedStringKey, help: LocalizedStringKey, usage: Binding<DiskUsage>, removeAll: @escaping () async -> Void
+        _ title: LocalizedStringKey, help: String.LocalizationValue, usage: Binding<DiskUsage>, removeAll: @escaping () async -> Void
     ) -> some View {
         SettingRow(title, help: help) {
             HStack(spacing: 8) {

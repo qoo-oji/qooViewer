@@ -443,7 +443,7 @@ struct SidePanelView: View {
 
             SidePanelHeading(title: Text(verbatim: handedOverBy
                 ?? folderState.currentDirectoryName ?? preferences.effectiveLocale.text("Computer")))
-                .help(hidesFolder ? "" : folderState.currentDirectory?.path ?? "")
+                .toolTip(hidesFolder ? "" : folderState.currentDirectory?.path ?? "")
 
             SidePanelSearchField(text: $folderFilterText)
                 .disabled(hidesFolder)
@@ -966,7 +966,7 @@ private struct BookContentsSectionView: View {
             // ボタンの下にフォルダ/書庫のファイル名を表示する。ルート階層(本自身)にいる
             // ときはstate.currentLocationNameがnilになり、この行自体を出さない。
             if let locationName = state.currentLocationName {
-                SidePanelHeading(title: Text(locationName)).help(locationName)
+                SidePanelHeading(title: Text(locationName)).toolTip(locationName)
             }
 
             SidePanelSearchField(text: $filterText)
@@ -1303,7 +1303,7 @@ private struct SidePanelModeSwitcher: View {
             }
             .buttonStyle(.plain)
             .disabled(appState.currentBook == nil)
-            .help("Return to Home")
+            .toolTip("Return to Home")
 
             Divider()
                 .frame(height: Self.buttonHeight)
@@ -1327,9 +1327,10 @@ private struct SidePanelModeSwitcher: View {
 /// 2026-10-11、利用者の指示: 同じ機能なのに見た目・表記が違うと混乱する ―― インスペクタのリソースはサイドパネルのリソースと
 /// 同じアイコン・同じ形にする)。名前はツールチップで出す。
 struct PanelModeIconButton: View {
+    @Environment(\.locale) private var locale
     let systemImage: String
     let isSelected: Bool
-    let help: LocalizedStringKey
+    let help: String.LocalizationValue
     var height: CGFloat = 30
     let action: () -> Void
 
@@ -1349,8 +1350,8 @@ struct PanelModeIconButton: View {
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(Text(help))
+        .toolTip(help)
+        .accessibilityLabel(Text(verbatim: locale.text(help)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -2145,7 +2146,7 @@ private struct SidePanelPageCell: View {
             // この2行はサムネイル(画像)と同じHStackに入っているため、まとめて掛けられない。
             // 文字とブックマーク印にだけ個別に掛ける。
             .panelOutlinedContent()
-            .help(location.fullPath)
+            .toolTip(location.fullPath)
             if isBookmarked {
                 Image(systemName: "bookmark.fill")
                     .font(.caption)
@@ -2217,7 +2218,7 @@ private struct SidePanelSearchField: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help("Clear")
+                .toolTip("Clear")
             }
         }
         .padding(.horizontal, 6)
@@ -2288,7 +2289,7 @@ extension View {
             .contentShape(Rectangle())
             .background { if isCurrent { SelectionEmphasisHighlight(shape: Rectangle()) } }
             .panelOutlinedAccent(in: Rectangle(), isEnabled: isCurrent)
-            .help(help)
+            .toolTip(help)
     }
 }
 
@@ -2359,7 +2360,7 @@ struct PanelSortMenu<Key: Hashable>: View {
                 .panelIconButtonLabel()
         }
         .panelIconMenu()
-        .help("Sort By")
+        .toolTip("Sort By")
     }
 }
 

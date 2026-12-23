@@ -65,7 +65,7 @@ struct LibraryExportWindow: View {
                                 .secondaryNote()
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                                .help(path)
+                                .toolTip(path)
                         }
                     }
                 }

@@ -117,7 +117,7 @@ private struct ShelfCoverExportContentView: View {
                 Text(row.fileName)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(row.fileName)
+                    .toolTip(row.fileName)
             }
             .width(min: Self.fileNameColumnMin, ideal: fileNameColumnWidth)
             .customizationID("fileName")
@@ -128,7 +128,7 @@ private struct ShelfCoverExportContentView: View {
                     Text(row.bookID)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(row.bookID)
+                        .toolTip(row.bookID)
                     FormatBadgeView(bookID: row.bookID)
                 }
             }

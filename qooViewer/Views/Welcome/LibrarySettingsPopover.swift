@@ -54,7 +54,7 @@ struct LibrarySettingsPopover: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(current.displayName(language: locale))
+                    .toolTip(current.displayName(language: locale))
                     .frame(maxWidth: 240, alignment: .leading)
             }
 

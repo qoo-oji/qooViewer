@@ -81,7 +81,7 @@ struct AddBooksPanel: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(collection?.name ?? target.name)
+                    .toolTip(collection?.name ?? target.name)
                 // 冊数は名前のすぐ隣に置く ―― 下に裸の数字だけを置いても何の数か読めない
                 // (サイドパネルの各見出しと、コレクションの中の見出しと同じ並べ方)。
                 Text("\(collectionCount)")
@@ -187,7 +187,7 @@ struct AddBooksPanel: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 3)
-        .help(item.bookID)
+        .toolTip(item.bookID)
     }
 
     // MARK: - 追加

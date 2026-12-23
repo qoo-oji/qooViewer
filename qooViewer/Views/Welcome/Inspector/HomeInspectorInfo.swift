@@ -21,7 +21,7 @@ struct HomeInspectorTitle: View {
                 .lineLimit(4)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
-                .help(name)
+                .toolTip(name)
             if let subtitle, !subtitle.isEmpty {
                 Text(verbatim: subtitle)
                     .secondaryNote()
@@ -66,7 +66,7 @@ struct HomeInspectorInfoSection: View {
                                 .truncationMode(.middle)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .help(row.help ?? row.value)
+                                .toolTip(row.help ?? row.value)
                         }
                     }
                 }

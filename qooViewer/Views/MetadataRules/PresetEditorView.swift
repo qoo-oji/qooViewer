@@ -115,7 +115,7 @@ struct FormatsPane: View {
             if entry.isBuiltIn {
                 Button("Reset…") { confirmsReset = true }
                     .disabled(!entry.isModified)
-                    .help("Puts the bundled contents back")
+                    .toolTip("Puts the bundled contents back")
                     .confirmationDialog("Reset “%@” to the bundled contents?".ui(entry.preset.displayName), isPresented: $confirmsReset) {
                         Button("Reset it", role: .destructive) {
                             editing.change { $0.removePreset(entry.id) }
@@ -649,11 +649,11 @@ private struct FormatRowView: View {
             Text(verbatim: "\(index + 1)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 22, alignment: .trailing)
             TextField("Format", text: $row.format.text).font(.body.monospaced()).textFieldStyle(.roundedBorder)
             if let problem {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).help(problem)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).toolTip(problem)
             }
             Button { showsOptions = true } label: { Image(systemName: hasOptions ? "slider.horizontal.3" : "ellipsis.circle") }
                 .buttonStyle(.borderless).foregroundStyle(hasOptions ? Color.accentColor : .secondary)
-                .help("Separators and default fields for this format alone")
+                .toolTip("Separators and default fields for this format alone")
                 .popover(isPresented: $showsOptions, arrowEdge: .trailing) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Acts only on books read with this format").font(.headline)
@@ -670,9 +670,9 @@ private struct FormatRowView: View {
                     }
                     .padding(14).frame(width: 420)
                 }
-            Button { move(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless).disabled(index == 0).help("Raise its priority")
-            Button { move(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.borderless).disabled(index == count - 1).help("Lower its priority")
-            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.borderless).foregroundStyle(.secondary).help("Delete this format")
+            Button { move(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless).disabled(index == 0).toolTip("Raise its priority")
+            Button { move(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.borderless).disabled(index == count - 1).toolTip("Lower its priority")
+            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.borderless).foregroundStyle(.secondary).toolTip("Delete this format")
         }
     }
 }
