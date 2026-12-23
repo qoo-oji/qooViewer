@@ -65,7 +65,7 @@ struct AutoRenameSettingsWindow: View {
                 Button("Activity Log", systemImage: "list.bullet.rectangle") {
                     sheet = .activityLog
                 }
-                .help(Text("Activity Log"))
+                .toolTip("Activity Log")
             }
         }
         .frame(minWidth: 900, minHeight: 520)
@@ -157,7 +157,7 @@ struct AutoRenameSettingsWindow: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!store.canAddRule)
-                .help(Text("Add Rule"))
+                .toolTip("Add Rule")
                 Button {
                     guard let selected = selection else { return }
                     let index = store.rules.firstIndex { $0.id == selected } ?? 0
@@ -169,7 +169,7 @@ struct AutoRenameSettingsWindow: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(selection == nil)
-                .help(Text("Delete Rule"))
+                .toolTip("Delete Rule")
                 Spacer()
                 Text("Applied from top to bottom")
                     .secondaryNote()
@@ -279,12 +279,12 @@ private struct AutoRenameRuleRow: View {
                 .truncationMode(.middle)
                 .foregroundStyle(rule.isEnabled ? .primary : .secondary)
                 // 省略された名前の全体(2026-10-12)。
-                .help(rule.displayName(locale: locale))
+                .toolTip(rule.displayName(locale: locale))
             Spacer(minLength: 0)
             if hasProblem {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.yellow)
-                    .help(Text("Some target folders can’t be used."))
+                    .toolTip("Some target folders can’t be used.")
             }
         }
     }
@@ -551,7 +551,7 @@ private struct AutoRenameTargetRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(isDimmed ? .secondary : .primary)
-                    .help(Text(verbatim: target.path))
+                    .toolTip(target.path)
                 if let problem {
                     Label(problem.message, systemImage: "exclamationmark.triangle")
                         .font(.caption)
@@ -581,7 +581,7 @@ private struct AutoRenameTargetRow: View {
                 Image(systemName: "minus.circle")
             }
             .buttonStyle(.borderless)
-            .help(Text("Remove"))
+            .toolTip("Remove")
         }
     }
 

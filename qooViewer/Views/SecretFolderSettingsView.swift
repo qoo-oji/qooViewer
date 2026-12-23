@@ -49,7 +49,7 @@ struct SecretFolderSettingsView: View {
                     }
                 }
                 Button("Add Folder…") { addFolders() }
-                    .help("Books in a secret folder and its subfolders leave no history, saved data or metadata, wherever they are opened from. While such a book is shown, its window looks like a private window.")
+                    .toolTip("Books in a secret folder and its subfolders leave no history, saved data or metadata, wherever they are opened from. While such a book is shown, its window looks like a private window.")
             }
 
             // 開き方(2026-10-03、利用者の要望)。既定 OFF ―― OFF なら、ノーマルの窓がその本を表示している間だけシークレットの見た目になる。
@@ -80,7 +80,7 @@ struct SecretFolderSettingsView: View {
                         }
                     }
                 }
-                .help("While a book in a secret folder is shown, its window uses the appearance of private windows. Unless private windows have their own appearance (Settings ▸ Appearance), only the private window mark in the title tells them apart.")
+                .toolTip("While a book in a secret folder is shown, its window uses the appearance of private windows. Unless private windows have their own appearance (Settings ▸ Appearance), only the private window mark in the title tells them apart.")
             }
 
             SettingsResetSection(
@@ -154,7 +154,7 @@ struct SecretFolderSettingsView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(path)
+                    .toolTip(path)
                 if found.saved > 0 || found.history > 0 {
                     Text(verbatim: "Saved data remains for %1$lld books, and the history has %2$lld books.".ui(found.saved, found.history))
                         .font(.subheadline)
@@ -172,7 +172,7 @@ struct SecretFolderSettingsView: View {
             }
             .buttonStyle(.plain)
             .disabled(found.saved == 0 && found.history == 0)
-            .help("Delete the Saved Data and History of the Books in This Folder…")
+            .toolTip("Delete the Saved Data and History of the Books in This Folder…")
             .accessibilityLabel(Text("Delete the Saved Data and History of the Books in This Folder…"))
 
             Button {
@@ -181,7 +181,7 @@ struct SecretFolderSettingsView: View {
                 Image(systemName: "minus.circle")
             }
             .buttonStyle(.plain)
-            .help("Remove from Secret Folders")
+            .toolTip("Remove from Secret Folders")
             .accessibilityLabel(Text("Remove from Secret Folders"))
         }
         .padding(.vertical, 2)

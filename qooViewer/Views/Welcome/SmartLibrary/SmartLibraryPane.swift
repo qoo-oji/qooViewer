@@ -190,7 +190,7 @@ struct SmartLibrarySidebar: View {
                     Text(verbatim: folder.url.lastPathComponent)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(folder.path)
+                        .toolTip(folder.path)
                     Spacer(minLength: 0)
                     Button {
                         store.removeFolder(id: folder.id)
@@ -199,7 +199,7 @@ struct SmartLibrarySidebar: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(!allowsEditing)
-                    .help("Remove This Folder")
+                    .toolTip("Remove This Folder")
                 }
                 .font(.callout)
                 .panelOutlinedContent()
@@ -314,7 +314,7 @@ struct SmartLibrarySidebar: View {
                 }
                 .panelIconMenu()
                 .disabled(addable.isEmpty)
-                .help("Add Browser Button")
+                .toolTip("Add Browser Button")
             }
             ForEach(state.facetFields, id: \.self) { field in
                 SmartFacetButton(state: state, field: field, allowsPinning: allowsEditing)
@@ -404,7 +404,7 @@ private struct SmartSidebarRow: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 // 省略された名前の全体(2026-10-12)。
-                .help(title)
+                .toolTip(title)
             Spacer(minLength: 4)
             if let count {
                 Text(verbatim: "\(count)")
@@ -550,7 +550,7 @@ private struct SmartTagRefreshButton: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .help("Read the Finder tags of the books in the target folders again")
+        .toolTip("Read the Finder tags of the books in the target folders again")
     }
 }
 
@@ -570,7 +570,7 @@ private struct SmartSelectedValueChip: View {
                     .font(.system(size: 8, weight: .bold))
             }
             .buttonStyle(.borderless)
-            .help("Remove")
+            .toolTip("Remove")
         }
         .font(.caption)
         .panelOutlinedContent()
@@ -579,7 +579,7 @@ private struct SmartSelectedValueChip: View {
         .padding(.vertical, 3)
         .background(shape.fill(Color.accentColor.opacity(0.18)))
         .panelOutlinedFrame(in: shape)
-        .help(title)
+        .toolTip(title)
     }
 }
 
@@ -736,7 +736,7 @@ private struct SmartFacetPanelRow: View {
                     Color.clear.contentShape(Rectangle()).onTapGesture {}
                 }
             }
-            .help(isPinned ? "Unpin" : "Pin")
+            .toolTip(isPinned ? "Unpin" : "Pin")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 3)
@@ -745,7 +745,7 @@ private struct SmartFacetPanelRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggle)
         .onHover { isHovering = $0 }
-        .help(title)
+        .toolTip(title)
     }
 }
 
@@ -1117,19 +1117,19 @@ struct SmartLibraryContent: View {
                     // Esc はここ(キー等価)では受けない(2026-10-04 の監査 SL-5)。キー等価は焦点のある欄の keyDown より先に
                     // 処理されるので、インスペクタの題名欄で Esc を押すと束から出た(実測)。グリッドの `handleKey` とリストの
                     // keyDown が、一覧に焦点があるときだけ受ける(ライブラリのグリッド ―― HomeGridInteraction ―― と同じ)。
-                    .help(locale.text("Back to %@", state.selectedShelf?.name ?? locale.text("All Books")))
+                    .toolTip(locale.text("Back to %@", state.selectedShelf?.name ?? locale.text("All Books")))
                     Text(verbatim: series)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .help(series)
+                        .toolTip(series)
                 } else {
                     let shelfName = state.selectedShelf?.name ?? locale.text("All Books")
                     Text(verbatim: shelfName)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .help(shelfName)
+                        .toolTip(shelfName)
                 }
                 Text(verbatim: countText)
                     .font(.callout.monospacedDigit())
@@ -1150,7 +1150,7 @@ struct SmartLibraryContent: View {
                     Slider(value: $state.coverSize, in: SmartLibraryViewState.coverSizeRange)
                         .frame(width: 110)
                         .panelControlWell()
-                        .help("Cover Size")
+                        .toolTip("Cover Size")
                 }
                 // 並びはファイルブラウザと同じ: 表示切替(アイコン → リスト)のすぐ右に並べ替え、そのあとに束ねる
                 // (2026-09-27、利用者の指摘。それまでは束ねるが表示切替と並べ替えの間に挟まっていた)。
@@ -1181,7 +1181,7 @@ struct SmartLibraryContent: View {
                 .panelIconButtonLabel()
         }
         .panelIconMenu()
-        .help(locale.text(String.LocalizationValue(state.grouping.titleKey)))
+        .toolTip(String.LocalizationValue(state.grouping.titleKey))
     }
 
     private var countText: String {
@@ -1909,7 +1909,7 @@ private struct SmartBookCell: View {
             }
         }
         .contentShape(Rectangle())
-        .help(helpText)
+        .toolTip(helpText)
     }
 
     /// 指したときの説明。下の 2 行はどちらも 1 行で省略するので、出している題・著者の全体も入れる(2026-10-12 ―― 以前は
@@ -2020,7 +2020,7 @@ private struct SmartGroupCell: View {
         }
         .contentShape(Rectangle())
         // 下の 2 行はどちらも 1 行で省略するので、添え書き(シリーズの主な著者)の全体も入れる(2026-10-12)。
-        .help(subtitle.map { name + "\n" + $0 } ?? name)
+        .toolTip(subtitle.map { name + "\n" + $0 } ?? name)
     }
 }
 

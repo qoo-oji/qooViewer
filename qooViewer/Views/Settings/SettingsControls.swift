@@ -75,15 +75,10 @@ import AppKit
 /// ⓘにカーソルを合わせると吹き出しが、クリックするとポップオーバーが出る。
 ///
 /// ■ なぜⓘを**ボタン**にしてあるのか(重要。素の記号に戻さないこと)
-/// 最初は「押せない、印だけの記号」にして、`.help()` を項目名とⓘを含む `HStack` 全体に
-/// 付けていた。そのほうが小さな的を狙わせずに済むからである。
-/// ところが実機で確認したところ、**`.help()` は素のコンテナ(`HStack`)に付けても
-/// 吹き出しが出なかった**。同じビルドの中で `Button` に付けた `.help()` は正しく出るので、
-/// `.help()` が効くかどうかはAppKit側のビューを伴うかどうかに依存している。
-/// 補足の置き場所がここしか無い以上、「たぶん出る」では困るため、
-/// 確実に吹き出しを持てる `Button` にした。
+/// 最初は「押せない、印だけの記号」にして、当時の `.help()` を項目名とⓘを含む `HStack` 全体に付けていたが、
+/// 実機で吹き出しが出なかったのでボタンにした(今のツールチップは `.toolTip`。`ToolTip.swift`)。
 ///
-/// ボタンにしたことで、押したときの動作も与えられる。押すと同じ文がポップオーバーで開く。
+/// ボタンなら、押したときの動作も与えられる。押すと同じ文がポップオーバーで開く。
 /// ホバーで読めるものをクリックでも読めるようにするのは重複ではなく、
 /// 「カーソルを止めて1〜2秒待つ」という操作を知らない/できない人への経路になる
 /// (トラックパッドの操作中や、拡大表示を使っている場合など)。
@@ -93,7 +88,7 @@ import AppKit
 /// ⓘが並んでいるかどうか自体が「補足のある行はどれか」の一覧になるほうが役に立つ。
 struct SettingsRowLabel: View {
     let title: LocalizedStringKey
-    let help: LocalizedStringKey?
+    let help: String.LocalizationValue?
     /// 項目名を1行に保つか。横並びの行(`SettingRow`)では1行を保ち、
     /// 幅が足りなければ呼び出し側の `ViewThatFits` が段替えする。
     /// トグルのように右のコントロールが固定幅の行では、折り返しを許す。
@@ -115,6 +110,7 @@ struct SettingsRowLabel: View {
     /// 打ち消さない(SwiftUI の決まり)ので、ⓘにだけ `isEnabled` の環境を戻し、見た目は行に合わせて自分で薄くする。
     /// 実機ではまだ確かめていない(吹き出しとポップオーバーが淡色の行で出ること)。
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.locale) private var locale
 
     @State private var isShowingHelp = false
 
@@ -139,7 +135,7 @@ struct SettingsRowLabel: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(Text(help))
+                .toolTip(help)
                 .accessibilityLabel(Text("More Information"))
                 // 行が無効でも押せるように(上の `isEnabled` のコメント)。薄さは無効なボタンの見た目に合わせる。
                 .opacity(isEnabled ? 1 : 0.5)
@@ -155,7 +151,7 @@ struct SettingsRowLabel: View {
                     // 測ることになり、提案が無い段階で測られると高さが定まらない。
                     // 幅を固定すれば折り返し位置が決まり高さが一意になるので、どのOSでも
                     // 同じ大きさに落ち着く。短い補足でも幅320ptの箱になるが、それは許容する。
-                    Text(help)
+                    Text(verbatim: locale.text(help))
                         .font(.subheadline)
                         .multilineTextAlignment(.leading)
                         .lineLimit(nil)
@@ -176,7 +172,7 @@ struct SettingsRowLabel: View {
 /// 「上ラベル / 下コントロール」へ切り替わる。どちらの場合もラベルは1行を保つ。
 struct SettingRow<Control: View>: View {
     private let title: LocalizedStringKey
-    private let help: LocalizedStringKey?
+    private let help: String.LocalizationValue?
     private let control: Control
 
     /// - Parameters:
@@ -184,7 +180,7 @@ struct SettingRow<Control: View>: View {
     ///   - help: 項目名に入れると長すぎる補足。ホバーの吹き出しで出る。
     init(
         _ title: LocalizedStringKey,
-        help: LocalizedStringKey? = nil,
+        help: String.LocalizationValue? = nil,
         @ViewBuilder control: () -> Control
     ) {
         self.title = title
@@ -369,7 +365,7 @@ private struct PopUpWidth: ViewModifier {
 /// ここは**素直にAppKitでNSMenuを組む**べきところで、SwiftUIのTextの並べ方で粘る場所ではない。
 struct SettingsPicker<Value: SettingsOption>: View {
     private let title: LocalizedStringKey
-    private let help: LocalizedStringKey?
+    private let help: String.LocalizationValue?
     @Binding private var selection: Value
     /// いちばん長い選択肢の幅(`widthProbe`が測る)。選ぶたびにボタンの幅が動かないように使う。
     @State private var widestTitleWidth: CGFloat?
@@ -384,7 +380,7 @@ struct SettingsPicker<Value: SettingsOption>: View {
     init(
         _ title: LocalizedStringKey,
         selection: Binding<Value>,
-        help: LocalizedStringKey? = nil,
+        help: String.LocalizationValue? = nil,
         isOptionShown: @escaping (Value) -> Bool = { _ in true }
     ) {
         self.title = title
@@ -494,7 +490,7 @@ struct SettingsPicker<Value: SettingsOption>: View {
 struct SettingsPickerRow<Selection: Hashable, Options: View>: View {
     private let title: LocalizedStringKey
     private let currentTitle: LocalizedStringKey
-    private let help: LocalizedStringKey?
+    private let help: String.LocalizationValue?
     private let controlWidth: CGFloat?
     @Binding private var selection: Selection
     private let options: Options
@@ -503,7 +499,7 @@ struct SettingsPickerRow<Selection: Hashable, Options: View>: View {
         _ title: LocalizedStringKey,
         selection: Binding<Selection>,
         currentTitle: LocalizedStringKey,
-        help: LocalizedStringKey? = nil,
+        help: String.LocalizationValue? = nil,
         controlWidth: CGFloat? = nil,
         @ViewBuilder options: () -> Options
     ) {
@@ -546,10 +542,10 @@ struct SettingsPickerRow<Selection: Hashable, Options: View>: View {
 /// (ファイル冒頭の方針を参照)。長くなれば折り返して縦に伸びるだけで、レイアウトは崩れない。
 struct SettingsToggle: View {
     private let title: LocalizedStringKey
-    private let help: LocalizedStringKey?
+    private let help: String.LocalizationValue?
     @Binding private var isOn: Bool
 
-    init(_ title: LocalizedStringKey, isOn: Binding<Bool>, help: LocalizedStringKey? = nil) {
+    init(_ title: LocalizedStringKey, isOn: Binding<Bool>, help: String.LocalizationValue? = nil) {
         self.title = title
         self._isOn = isOn
         self.help = help
@@ -581,7 +577,7 @@ struct SettingsToggle: View {
 /// ドラッグ中に桁数で行がガタつかないようにしている。
 struct SettingsSlider: View {
     private let title: LocalizedStringKey
-    private let help: LocalizedStringKey?
+    private let help: String.LocalizationValue?
     @Binding private var value: Double
     private let range: ClosedRange<Double>
     private let step: Double
@@ -619,7 +615,7 @@ struct SettingsSlider: View {
         value: Binding<Double>,
         in range: ClosedRange<Double>,
         step: Double,
-        help: LocalizedStringKey? = nil,
+        help: String.LocalizationValue? = nil,
         showsStepper: Bool = false,
         sliderStep: Double? = nil,
         commitsOnRelease: Bool = false,
@@ -731,13 +727,13 @@ struct SettingsSlider: View {
 struct SettingsResetSection: View {
     /// 何が戻るのか(および何が戻らないのか)の説明。ラベルは全画面共通なので、
     /// 画面ごとの違いはここだけで表す。
-    let help: LocalizedStringKey
+    let help: String.LocalizationValue
     let action: () -> Void
 
     var body: some View {
         Section {
             Button("Reset to Defaults", role: .destructive, action: action)
-                .help(Text(help))
+                .toolTip(help)
         }
     }
 }
@@ -768,7 +764,7 @@ struct SettingsResetSection: View {
 /// ボタンが並ばないようにする。
 struct SettingsColorRow: View {
     private let title: LocalizedStringKey
-    private let help: LocalizedStringKey?
+    private let help: String.LocalizationValue?
     private let color: Color
     private let reset: (() -> Void)?
     private let action: () -> Void
@@ -776,7 +772,7 @@ struct SettingsColorRow: View {
     init(
         _ title: LocalizedStringKey,
         color: Color,
-        help: LocalizedStringKey? = nil,
+        help: String.LocalizationValue? = nil,
         reset: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) {
@@ -792,7 +788,7 @@ struct SettingsColorRow: View {
     init(
         _ title: LocalizedStringKey, color: Binding<RGBColorValue?>, shown: Color,
         startingColor: RGBColorValue = RGBColorValue(red: 128, green: 128, blue: 128),
-        help: LocalizedStringKey, sheetTitle: LocalizedStringKey, picking: Binding<ColorPicking?>
+        help: String.LocalizationValue, sheetTitle: LocalizedStringKey, picking: Binding<ColorPicking?>
     ) {
         self.init(title, color: shown, help: help, reset: color.wrappedValue == nil ? nil : { color.wrappedValue = nil }) {
             picking.wrappedValue = ColorPicking(titleKey: sheetTitle, initialColor: color.wrappedValue ?? startingColor) {
@@ -817,7 +813,7 @@ struct SettingsColorRow: View {
                     Button(action: reset) {
                         Image(systemName: "arrow.counterclockwise")
                     }
-                    .help("Reset")
+                    .toolTip("Reset")
                     .accessibilityLabel(Text("Reset"))
                 }
             }

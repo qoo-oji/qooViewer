@@ -270,7 +270,7 @@ private struct PrivateWindowTitlePrefixRow: View {
                 } label: {
                     Image(systemName: "face.smiling")
                 }
-                .help("Emoji & Symbols")
+                .toolTip("Emoji & Symbols")
                 .accessibilityLabel(Text("Emoji & Symbols"))
                 // 矢印は出し入れせず、未指定の間は見えなくするだけにする(場所は取っておく)。出し入れすると行の幅が変わり、
                 // SettingRow が「左ラベル / 右コントロール」と「上ラベル / 下コントロール」を切り替えて欄が作り直される ――
@@ -281,7 +281,7 @@ private struct PrivateWindowTitlePrefixRow: View {
                 } label: {
                     Image(systemName: "arrow.counterclockwise")
                 }
-                .help("Reset")
+                .toolTip("Reset")
                 .accessibilityLabel(Text("Reset"))
                 .opacity(isCustomized ? 1 : 0)
                 .disabled(!isCustomized)

@@ -153,7 +153,7 @@ private struct PageHoverPreview: ViewModifier {
             .multilineTextAlignment(.center)
             .frame(maxWidth: sideLength)
             // 2 行に収まらない名前の全体(2026-10-12)。
-            .help(location.fullPath)
+            .toolTip(location.fullPath)
         }
         .padding(12)
         .task {

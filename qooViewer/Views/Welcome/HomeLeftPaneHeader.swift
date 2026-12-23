@@ -27,6 +27,7 @@ import SwiftUI
 /// `.panelOutlinedAccent(in:)`(`PanelModeIconButton` が持つ)。
 struct HomeLeftPaneHeader: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
 
     /// 「履歴から開く」のポップオーバー。
@@ -95,7 +96,7 @@ struct HomeLeftPaneHeader: View {
 
     /// 切り替えではないボタン(正方形。選択状態にならない)。見た目はサイドパネルの「ホームへ戻る」と同じ。
     private func iconButton(
-        systemImage: String, help: LocalizedStringKey, action: @escaping () -> Void
+        systemImage: String, help: String.LocalizationValue, action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         return Button(action: action) {
@@ -107,9 +108,9 @@ struct HomeLeftPaneHeader: View {
                 .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .toolTip(help)
         // 輪郭が絵を重ねて描くので、読み上げの名前は明示する(付けないと「ボタン」としか読まれなかった。2026-09-22 の実機検証)。
-        .accessibilityLabel(Text(help))
+        .accessibilityLabel(Text(verbatim: locale.text(help)))
     }
 }
 

@@ -45,12 +45,6 @@ struct OpenBookExportSheet: View {
 
     @EnvironmentObject private var preferences: AppPreferences
 
-    /// カバーを選ばせるか。シークレットフォルダの本も選ばせない(カバーの指定は DB に残る)。淡色の判定は書く口と同じ
-    /// `Recording` で見る(2026-12-16、要求 Q38。ホームの呼び出し元はウインドウの値しか渡さないので、本ごとの判定はここで足す)。
-    private var canSelectCover: Bool {
-        allowsCoverSelection && Recording.of(bookID: book.id, leavesNoRecord: false) == .kept
-    }
-
     /// いまの書き出し先。「変更…」で選び直すとここが差し替わる。
     @State private var destination: Destination?
     /// 書き出しを始めたかどうか。何も尋ねない設定のときは`.task`で即座に始めるため、
@@ -107,7 +101,7 @@ struct OpenBookExportSheet: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(displayName)
+                    .toolTip(displayName)
             }
 
             Divider()
@@ -141,13 +135,13 @@ struct OpenBookExportSheet: View {
                     TextField("", text: viewModel.titleBinding(forBookID: book.id))
                         .textFieldStyle(.roundedBorder)
                         // 欄より長い値は端が切れて見えるので、指したときに全体を出す(2026-10-12)。
-                        .help(viewModel.titleBinding(forBookID: book.id).wrappedValue)
+                        .toolTip(viewModel.titleBinding(forBookID: book.id).wrappedValue)
                 }
                 GridRow {
                     Text("Author")
                     TextField("", text: viewModel.authorBinding(forBookID: book.id))
                         .textFieldStyle(.roundedBorder)
-                        .help(viewModel.authorBinding(forBookID: book.id).wrappedValue)
+                        .toolTip(viewModel.authorBinding(forBookID: book.id).wrappedValue)
                 }
 
                 // カバー画像。PDFはカバーという概念を持たないので出さない
@@ -157,17 +151,12 @@ struct OpenBookExportSheet: View {
                         Text("Cover")
                         // 選び方は書き出しウインドウのカバー列とまったく同じ部品
                         // (ExportCoverCell)。既定は本の実質的な先頭ページ。
-                        ExportCoverCell(bookID: book.id, controller: viewModel.coverController)
-                            // カバーの指定はDBへ書き込む(LayoutStore)。DBへ書かない本
-                            // ―― シークレットウインドウ ―― では、ここから記録を作って
-                            // しまわないよう操作させない(項目は消さずグレーアウトするのが
-                            // このアプリの作法。AppState.isPrivateWindowのコメント参照)。
-                            .disabled(!canSelectCover)
-                            .help(canSelectCover
-                                  ? "Change Cover Image"
-                                  : allowsCoverSelection
-                                  ? "The cover of a book in a secret folder can't be changed, because it would have to be saved."
-                                  : "The cover can't be changed in a private window, because it would have to be saved.")
+                        // カバーの指定はDBへ書き込む(LayoutStore)。DBへ書かない本
+                        // ―― シークレットウインドウ ―― では、ここから記録を作って
+                        // しまわないよう操作させない(項目は消さずグレーアウトするのが
+                        // このアプリの作法。AppState.isPrivateWindowのコメント参照)。
+                        ExportCoverCell(
+                            bookID: book.id, controller: viewModel.coverController, allowsCoverSelection: allowsCoverSelection)
                     }
                 }
             }

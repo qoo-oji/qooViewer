@@ -90,7 +90,7 @@ private struct LibraryCleanupContentView: View {
                 pendingDeletion = PendingListDeletion(name: nil, ids: Array(viewModel.selectedBookIDs))
             }
             .labelStyle(.titleAndIcon)
-            .help("Delete Selected…")
+            .toolTip("Delete Selected…")
             .disabled(viewModel.selectedBookIDs.isEmpty)
         }
         .autoSizesColumns(rowCount: viewModel.totalRowCount, isDone: $didAutoSizeColumns) {
@@ -149,7 +149,7 @@ private struct LibraryCleanupContentView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
-                        .help(row.path)
+                        .toolTip(row.path)
                     FormatBadgeView(bookID: row.bookID)
                 }
             }
@@ -223,23 +223,23 @@ private struct LibraryCleanupContentView: View {
             Label("Found", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .labelStyle(.titleAndIcon)
-                .help("The original file or folder still exists.")
+                .toolTip("The original file or folder still exists.")
         case .missing:
             Label("Missing", systemImage: "xmark.circle.fill")
                 .foregroundStyle(.orange)
                 .labelStyle(.titleAndIcon)
-                .help("The original file or folder could not be found.")
+                .toolTip("The original file or folder could not be found.")
         case .checking:
             // 非同期スキャンの結果待ち(LibraryCleanupViewModel.FileExistence.checking参照)。
             Label("Checking…", systemImage: "clock")
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
-                .help("qooViewer is still checking whether the original file or folder exists.")
+                .toolTip("qooViewer is still checking whether the original file or folder exists.")
         case .unknown:
             Label("Unknown", systemImage: "questionmark.circle")
                 .foregroundStyle(.secondary)
                 .labelStyle(.titleAndIcon)
-                .help(
+                .toolTip(
                     "qooViewer doesn't have permission to check this location, so it can't tell whether the file still exists. Granting access to the folder in Settings › Access, or connecting the volume, will let it check."
                 )
         }
@@ -257,10 +257,10 @@ private struct LibraryCleanupContentView: View {
         }
     }
 
-    private func indicator(_ systemName: String, isOn: Bool, help: LocalizedStringKey) -> some View {
+    private func indicator(_ systemName: String, isOn: Bool, help: String.LocalizationValue) -> some View {
         Image(systemName: systemName)
             .font(.caption)
             .foregroundStyle(isOn ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.secondary.opacity(0.25)))
-            .help(help)
+            .toolTip(help)
     }
 }

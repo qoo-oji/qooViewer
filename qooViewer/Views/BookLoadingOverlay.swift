@@ -97,7 +97,7 @@ struct BookLoadingOverlay: View {
                         .secondaryNote()
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(name)
+                        .toolTip(name)
                 }
             }
             Button("Cancel", role: .cancel) { onCancel() }

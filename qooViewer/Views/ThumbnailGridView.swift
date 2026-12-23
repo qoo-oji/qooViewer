@@ -194,7 +194,7 @@ struct ThumbnailGridView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .help("Show Preview")
+                    .toolTip("Show Preview")
                     .panelControlWell()
                 }
                 .padding()
@@ -698,7 +698,7 @@ private struct ThumbnailCell: View {
                 // セルの幅に収まりきらず省略された相対パスも、ここで全体を確かめられるように
                 // する(ページ番号表示のときは、キャプションからは分からないファイル名と
                 // 居場所がツールチップだけで分かることになる)。
-                .help(location.fullPath)
+                .toolTip(location.fullPath)
             }
         }
         // セルの大きさ(pixelSize)が変わったら、その解像度で読み直す(スライダーで拡大したときに

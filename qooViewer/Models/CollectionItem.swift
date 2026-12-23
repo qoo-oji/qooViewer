@@ -36,7 +36,7 @@ nonisolated final class CollectionItem {
     /// **2026-12-13 から読み書きしない**(居場所の手がかりは項目ごとに 1 つの記録 `ItemRecords` へ移した。ここは記録の表が空の
     /// ときの移行の元 ―― `ItemRecords.migrateIfNeeded` が窓口の `Records.legacyAnchors(of:)` を通して ―― としてだけ読む。スキーマを変えないために列は残す)。
     var bookmarkData: Data
-    /// この本のファイル/フォルダ名(書庫・PDF・EPUB・画像の拡張子だけを落とす。`BookFileName.displayName`)。ツールチップ(`.help`)、
+    /// この本のファイル/フォルダ名(書庫・PDF・EPUB・画像の拡張子だけを落とす。`BookFileName.displayName`)。ツールチップ(`.toolTip`)、
     /// 「本が見つかりません」のアラート、カバー下のキャプション(設定が「ファイル名」のとき)で使う。
     ///
     /// 登録時の名前で固定ではなく、**iノードで同一ファイルと確定したリネームには追従する**

@@ -274,7 +274,7 @@ struct CollectionSidebar: View {
         }
         .buttonStyle(.plain)
         .disabled(!allowsEditing)
-        .help("Collection Group Settings")
+        .toolTip("Collection Group Settings")
         .accessibilityLabel(Text("Collection Group Settings"))
         .popover(
             isPresented: Binding(
@@ -314,7 +314,7 @@ struct CollectionSidebar: View {
         }
         .buttonStyle(.plain)
         // 収まらない名前は中略して出し、全体はツールチップで読める。
-        .help(name)
+        .toolTip(name)
         .accessibilityLabel(Text(verbatim: name))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .opacity(draggingLibraryID == group.id ? 0.35 : 1)
@@ -525,7 +525,7 @@ struct CollectionSidebar: View {
             open(collection)
         }
         // 途中で切れる名前は、重ねると全文が読める(CLAUDE.md「切れうる名前はホバーで全文」)。
-        .help(collection.name)
+        .toolTip(collection.name)
         .accessibilityLabel(Text(verbatim: collection.name))
         .accessibilityAddTraits(isOpened ? .isSelected : [])
         // 右クリックの相手・ファイルを落とす先の枠(どちらも「これが相手」の印。落とし先の強調はアクセント色のまま)。
@@ -606,7 +606,7 @@ struct CollectionSidebar: View {
             // 出てきたコレクションを中央の一覧で選んだ状態にする(見出しの ‹ と同じ。WelcomeLibraryState.leaveCollection)。
             state.leaveCollection()
         }
-        .help(title)
+        .toolTip(title)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityAddTraits(openedCollectionID == nil ? .isSelected : [])
     }
@@ -625,7 +625,7 @@ struct CollectionSidebar: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
-                        .help(locale.text("This synced collection needs your attention."))
+                        .toolTip("This synced collection needs your attention.")
                 }
                 Text(verbatim: "\(count)")
                     .font(.caption.monospacedDigit())

@@ -212,7 +212,7 @@ struct BulkRenameBookmarksSheet: View {
                     }
                     .buttonStyle(.plain)
                     .background(Self.segmentRaisedBackground)
-                    .help("Set the prefix string")
+                    .toolTip("Set the prefix string")
                     .popover(isPresented: $isEditingPrefix) {
                         prefixSuffixEditorPopover(title: "Text Before Number", text: $prefix)
                     }
@@ -228,7 +228,7 @@ struct BulkRenameBookmarksSheet: View {
                         .frame(width: Self.startNumberFieldWidth)
                         .frame(height: Self.segmentHeight)
                         .background(Self.segmentSunkenBackground)
-                        .help("Enter the starting number")
+                        .toolTip("Enter the starting number")
 
                     Divider().frame(height: Self.segmentHeight)
 
@@ -241,7 +241,7 @@ struct BulkRenameBookmarksSheet: View {
                     }
                     .buttonStyle(.plain)
                     .background(Self.segmentRaisedBackground)
-                    .help("Set the suffix string")
+                    .toolTip("Set the suffix string")
                     .popover(isPresented: $isEditingSuffix) {
                         prefixSuffixEditorPopover(title: "Text After Number", text: $suffix)
                     }
@@ -272,14 +272,14 @@ struct BulkRenameBookmarksSheet: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
-                                .help(item.originalName)
+                                .toolTip(item.originalName)
                                 .frame(width: originalColumnWidth, alignment: .leading)
                             Image(systemName: "arrow.right")
                                 .foregroundStyle(.secondary)
                                 .font(.caption2)
                             Text(item.newName)
                                 .lineLimit(1)
-                                .help(item.newName)
+                                .toolTip(item.newName)
                         }
                         .font(.caption)
                     }

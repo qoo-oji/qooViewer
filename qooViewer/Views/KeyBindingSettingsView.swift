@@ -180,8 +180,8 @@ struct BindingRow<Input: RemappableInput, AddMenu: View>: View {
     let action: ViewerAction
     /// いま割り当てられているもの(表示順が毎回ばらつかないよう、`selectable` の並び順)。
     let inputs: [Input]
-    let removeHelp: LocalizedStringKey
-    let addHelp: LocalizedStringKey
+    let removeHelp: String.LocalizationValue
+    let addHelp: String.LocalizationValue
     let label: (Input) -> Text
     let remove: (Input) -> Void
     @ViewBuilder let addMenu: AddMenu
@@ -205,7 +205,7 @@ struct BindingRow<Input: RemappableInput, AddMenu: View>: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .help(removeHelp)
+                        .toolTip(removeHelp)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -220,7 +220,7 @@ struct BindingRow<Input: RemappableInput, AddMenu: View>: View {
                 Menu { addMenu } label: { Image(systemName: "plus.circle") }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    .help(addHelp)
+                    .toolTip(addHelp)
             }
             .gridColumnAlignment(.leading)
         }

@@ -161,7 +161,7 @@ struct CustomColorPickerSheet: View {
                 }
         }
         .buttonStyle(.plain)
-        .help(entry.hexString)
+        .toolTip(entry.hexString)
         .accessibilityLabel(Text(entry.hexString))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }

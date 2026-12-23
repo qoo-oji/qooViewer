@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CLAUDE.md の決まりのうち、grep で判定できる禁止の書き方を検査する(2026-12-13)。規則の番号(COD-…)は、2026-12-15 に削除した旧い規約
-(docs/conventions/coding.md)の番号をそのまま使う。各規則の中身は下の BANS の説明の列。
+(docs/conventions/coding.md)の番号をそのまま使う(後から足した規則は要求の番号 Q…。COD-266 だけは 2026-12-23 に空き番号へ足した)。各規則の中身は下の BANS の説明の列。
 
 点検者に読ませて判定していた規則を機械の検査へ移した(docs/plans/conventions-decisions-2026-12-09.md §8)。
 今ある出現は許可の一覧(scripts/ci/api-bans-allow.txt: `規則 パス 数`)に載せ、**増えたものだけ**を止める。減ったら一覧を縮めさせる。
@@ -38,6 +38,7 @@ BANS = [
     ("COD-198", "qooViewer/*.swift", [], r"\.beginSheet\(", "beginSheet を直に呼ぶ"),
     ("COD-262", "qooViewer/Views/*.swift", [], r"(?:\bColor)?\.accentColor\b", "Color.accentColor を直に使う(選択の強調は SelectionEmphasis)"),
     ("COD-265", "qooViewer/Views/*.swift", [], r"NSCursor[^\n]*\.push\(\)", "NSCursor の push を直に書く"),
+    ("COD-266", "qooViewer/*.swift", [], r"(?<!parent)\.help\(", ".help(出なくなることがある。.toolTip を使う ―― Views/ToolTip.swift)"),
     ("COD-278", "qooViewer/*.swift", [], r"\btagNames\b", "URL.tagNames"),
     ("COD-279", "qooViewer/*.swift", [], r"\bremovexattr\(", "removexattr"),
     ("COD-283", "qooViewerTests/*.swift", [], r"UserDefaults\.standard|\bSavedSettings\.app\b|\b(?:BookPageListCache|ThumbnailDiskCache|FileBrowserThumbnailDiskCache)\.shared\b|modelContainer\.mainContext",

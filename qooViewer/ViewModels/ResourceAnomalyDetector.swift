@@ -67,7 +67,7 @@ enum ResourceAnomaly: Hashable, Identifiable {
         }
     }
 
-    var detail: LocalizedStringKey {
+    var detail: String.LocalizationValue {
         switch self {
         case .memoryOverLimit(let kind):
             switch kind {

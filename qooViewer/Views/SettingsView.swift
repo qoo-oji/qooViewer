@@ -182,7 +182,7 @@ struct SettingsView: View {
         Button("Back", systemImage: "chevron.left") {
             navigator.closeSubpage(in: selectedPane)
         }
-        .help(Text("Back"))
+        .toolTip("Back")
         // Finder/Safariの「戻る」と同じキー。
         .keyboardShortcut("[", modifiers: .command)
         .disabled(!navigator.hasOpenedSubpage(in: selectedPane))

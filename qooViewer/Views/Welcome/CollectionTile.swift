@@ -145,7 +145,7 @@ struct CollectionTile: View {
         // 絵と名前の間の隙間も札のうち(押し損じで余白のクリック = 選択の解除にならないように)。
         .contentShape(Rectangle())
         .onTapGesture(perform: onClick)
-        .help(collection.name)
+        .toolTip(collection.name)
     }
 
     private var artwork: some View {

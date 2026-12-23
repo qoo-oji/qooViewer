@@ -109,7 +109,7 @@ private struct SmartRuleRow: View {
             .buttonStyle(.borderless)
             .opacity(canRemove ? 1 : 0)
             .disabled(!canRemove)
-            .help("Remove This Condition")
+            .toolTip("Remove This Condition")
         }
     }
 

@@ -403,7 +403,7 @@ struct HomeInspectorTagsSection: View {
                 .font(.callout)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help(tag.name)
+                .toolTip(tag.name)
             // 変更できない間も消さず淡色(シークレットウインドウの約束。切り替わってもチップの幅が変わらない)。
             Button {
                 apply(.remove(name: tag.name))
@@ -414,7 +414,7 @@ struct HomeInspectorTagsSection: View {
             }
             .buttonStyle(.plain)
             .disabled(refusal != nil)
-            .help(removeTitle(tag.name))
+            .toolTip(removeTitle(tag.name))
             .accessibilityLabel(removeTitle(tag.name))
         }
         .padding(.horizontal, 7)
@@ -468,7 +468,7 @@ struct HomeInspectorTagsSection: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Add Standard Tag")
+        .toolTip("Add Standard Tag")
     }
 
     /// - Parameter target: 確定する相手(nil なら画面が見せている相手。焦点が外れるのと選び直しが同じ更新で届いても、`self.target` はもう次の項目なので使わない)。

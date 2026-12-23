@@ -103,7 +103,7 @@ struct LibraryPaneControls: View {
     /// 「＋」= いま開いているコレクションへ本を足す。**コレクションの中でだけ出す**(`collection` があるとき)。コレクションを
     /// 作る「＋」は左ペインの見出しにある(2026-12-05、利用者の指摘: グループの「＋」が左ペインなのに、コレクションの「＋」が
     /// 中央にあるのは不統一。左ペインの「＋」は入れ物を作り、ここの「＋」は開いているものへ中身を足す)。
-    var addHelp: LocalizedStringKey = "Add Books…"
+    var addHelp: String.LocalizationValue = "Add Books…"
     var onAdd: () -> Void = {}
     /// 「＋」を押せるか。フォルダと同期しているコレクションの中では false(手では足せない。CollectionRow.isSynced)。
     var canAdd = true
@@ -115,7 +115,7 @@ struct LibraryPaneControls: View {
     let sortFields: [ItemSortOption.Field]
     @Binding var size: CGFloat
     let sizeRange: ClosedRange<CGFloat>
-    let sizeHelp: LocalizedStringKey
+    let sizeHelp: String.LocalizationValue
     /// いま中を開いているコレクション。開いていれば**そのコレクションの設定**の歯車を出す。nil(一覧)なら歯車は出さない
     /// (コレクショングループの設定は左ペインのグループのボタンの右。2026-12-05)。
     var collection: CollectionRow?
@@ -137,7 +137,7 @@ struct LibraryPaneControls: View {
             Slider(value: $size, in: sizeRange)
                 .frame(width: 110)
                 .panelControlWell()
-                .help(sizeHelp)
+                .toolTip(sizeHelp)
             PanelSortMenu(keys: sortFields, key: $sort.field, isAscending: $sort.isAscending) { key, _ in Text(key.titleKey) }
             // 本を足す「＋」は、この画面だけのボタンとして並べ替えの右へ(3 つの画面の操作列の並び ―― スライダー・表示・並べ替え・
             // その画面だけのボタン・インスペクタ。CLAUDE.md)。それまでは列の左端にあり、画面を替えるとスライダーの位置がずれた。

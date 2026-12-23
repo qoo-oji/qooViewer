@@ -169,7 +169,7 @@ struct CollectionAutoFolderRow: View {
                     lineWidth: isDropTargeted ? 2 : 1
                 )
         )
-        .help(folder?.path ?? "")
+        .toolTip(folder?.path ?? "")
     }
 
     /// 欄の文字列を`folder`へ入れるときに通る正規化(前後の空白を落とし、URLを一度通す)。

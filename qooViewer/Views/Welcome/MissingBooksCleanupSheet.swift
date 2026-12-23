@@ -131,7 +131,7 @@ struct MissingBooksCleanupSheet: View {
                                     .secondaryNote()
                                     .truncationMode(.middle)
                                     .lineLimit(1)
-                                    .help(gone.folderPath)
+                                    .toolTip(gone.folderPath)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -179,7 +179,7 @@ struct CollectionBookListRow: View {
                     .secondaryNote()
                     .truncationMode(.middle)
                     .lineLimit(1)
-                    .help(path)
+                    .toolTip(path)
             }
             if !details.isEmpty {
                 Text(verbatim: details.joined(separator: " ・ "))

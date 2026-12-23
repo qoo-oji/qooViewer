@@ -424,7 +424,7 @@ private struct GoalRuleToggle: View {
                 TitleWithHelp(title: Text(verbatim: RuleLabels.title(ofRule: rule.id)), help: label.help)
             }
             .disabled(!rule.canDisable)
-            .help(rule.canDisable ? "" : "Whether it acts is settled by a policy".ui)
+            .toolTip(rule.canDisable ? "" : "Whether it acts is settled by a policy".ui)
         }
     }
 }
@@ -518,7 +518,7 @@ struct ModifiedDot: View {
     var isModified: Bool
     var body: some View {
         Circle().fill(isModified ? Color.accentColor : .clear).frame(width: 7, height: 7)
-            .help(isModified ? "Changed from the default" : "")
+            .toolTip(isModified ? "Changed from the default" : "")
     }
 }
 
@@ -880,7 +880,7 @@ private struct OrderedRuleList: View {
                 HStack(spacing: 8) {
                     Text(verbatim: "\(index + 1)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
                     Toggle("", isOn: editing.isEnabled(rule)).labelsHidden()
-                        .toggleStyle(.checkbox).help("Let this rule act")
+                        .toggleStyle(.checkbox).toolTip("Let this rule act")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: RuleLabels.title(ofRule: rule.id)).foregroundStyle(rule.isEnabled ? .primary : .secondary)
                         let sub = subtitle(rule)
@@ -891,9 +891,9 @@ private struct OrderedRuleList: View {
                     ModifiedDot(isModified: rule.isModified && !rule.isUserAdded)
                     // ドラッグのほかに、ボタンでも動かせる(キーボードと読み上げのため)。
                     Button { shift(index, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .buttonStyle(.borderless).disabled(index == 0).help("Raise its priority")
+                        .buttonStyle(.borderless).disabled(index == 0).toolTip("Raise its priority")
                     Button { shift(index, by: 1) } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.borderless).disabled(index == rules.count - 1).help("Lower its priority")
+                        .buttonStyle(.borderless).disabled(index == rules.count - 1).toolTip("Lower its priority")
                 }
                 .tag(rule.id)
             }
@@ -1066,7 +1066,7 @@ fileprivate struct StepsPane: View {
                                             .labelsHidden().toggleStyle(.checkbox)
                                     } else {
                                         Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).frame(width: 16)
-                                            .help("Whether it acts is settled by a policy")
+                                            .toolTip("Whether it acts is settled by a policy")
                                     }
                                     Text(verbatim: RuleLabels.title(ofRule: rule.id)).foregroundStyle(rule.isEnabled ? .primary : .secondary)
                                     Spacer()
@@ -1296,11 +1296,11 @@ struct Chip: View {
         HStack(spacing: 4) {
             Text(text).textSelection(.enabled)
             Button(action: remove) { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(.borderless).foregroundStyle(.secondary).help("Remove")
+                .buttonStyle(.borderless).foregroundStyle(.secondary).toolTip("Remove")
         }
         .padding(.leading, 9).padding(.trailing, 5).padding(.vertical, 3)
         .background(isAdded ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.quaternary), in: .capsule)
-        .help(isAdded ? "Added word" : "")
+        .toolTip(isAdded ? "Added word" : "")
     }
 }
 

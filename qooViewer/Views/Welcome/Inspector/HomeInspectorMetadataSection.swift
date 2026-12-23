@@ -226,7 +226,7 @@ struct HomeInspectorMetadataSection: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(!isLocked && !canLock)
-                .help(isLocked ? "Locked: the fields can’t be changed. Unlock to edit them.".ui
+                .toolTip(isLocked ? "Locked: the fields can’t be changed. Unlock to edit them.".ui
                       : canLock ? "Lock the values in the fields.".ui
                       : "There is nothing to lock".ui)
                 .accessibilityLabel(Text(isLocked ? "Unlock" : "Lock"))
@@ -234,7 +234,7 @@ struct HomeInspectorMetadataSection: View {
                 Image(systemName: "lock.fill")
                     .foregroundStyle(.secondary)
                     .panelOutlinedContent()
-                    .help("Locked".ui)
+                    .toolTip("Locked".ui)
             }
         }
     }
@@ -295,7 +295,7 @@ struct HomeInspectorMetadataSection: View {
                 .panelOutlinedContent()
         }
         .buttonStyle(.borderless)
-        .help(help)
+        .toolTip(help)
     }
 
     private func addButton(help: String, action: @escaping () -> Void) -> some View {
@@ -335,7 +335,7 @@ struct HomeInspectorMetadataSection: View {
                     .focused($focusedField, equals: .line(key, index))
                     .accessibilityLabel(Text(key.label))
                     // 欄より長い値は端が切れて見えるので、指したときに全体を出す(2026-10-12)。
-                    .help(lineBinding(key, index).wrappedValue)
+                    .toolTip(lineBinding(key, index).wrappedValue)
             }
         }
     }
@@ -353,7 +353,7 @@ struct HomeInspectorMetadataSection: View {
                 .accessibilityLabel(Text(label))
                 .disabled(!isEnabled)
                 // 説明の無い欄は値そのもの(欄より長い値は端が切れて見える。2026-10-12)。
-                .help(help.isEmpty ? text.wrappedValue : help)
+                .toolTip(help.isEmpty ? text.wrappedValue : help)
         }
     }
 

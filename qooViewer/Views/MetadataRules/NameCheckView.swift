@@ -339,7 +339,7 @@ struct NameCheckPane: View {
                 Button { exclude(pending) } label: {
                     Label("Exclude %lld brackets".ui(pending.count), systemImage: "eye.slash")
                 }
-                .help("Adds every bracket left over in these names to the excluded text, so each one stays in the title".ui)
+                .toolTip("Adds every bracket left over in these names to the excluded text, so each one stays in the title".ui)
             }
             Picker("", selection: $filter) {
                 ForEach(Filter.allCases) { Text(key: $0.title).tag($0) }
@@ -400,11 +400,11 @@ private struct NameCheckRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: row.now.outcome.symbol).foregroundStyle(row.now.outcome.color)
-                .help(row.now.outcome.title.ui)
+                .toolTip(row.now.outcome.title.ui)
             VStack(alignment: .leading, spacing: 2) {
                 // 2 行に収まらない名前の全体(2026-10-12)。
                 Text(marked).font(.body.monospaced()).textSelection(.enabled).lineLimit(2)
-                    .help(String(marked.characters))
+                    .toolTip(String(marked.characters))
                 Text(reason).secondaryNote().lineLimit(2)
             }
             Spacer(minLength: 0)
@@ -413,16 +413,16 @@ private struct NameCheckRow: View {
             if !brackets.isEmpty {
                 Button { exclude(brackets) } label: { Image(systemName: "eye.slash") }
                     .buttonStyle(.borderless)
-                    .help("Adds the marked bracket to the excluded text, so it stays in the title".ui)
+                    .toolTip("Adds the marked bracket to the excluded text, so it stays in the title".ui)
             }
             switch row.change {
             case .same: EmptyView()
             case .better:
                 Label("Better", systemImage: "arrow.up.circle.fill").labelStyle(.iconOnly)
-                    .foregroundStyle(.green).help("This name reads better than with the saved rule set".ui)
+                    .foregroundStyle(.green).toolTip("This name reads better than with the saved rule set".ui)
             case .worse:
                 Label("Worse", systemImage: "arrow.down.circle.fill").labelStyle(.iconOnly)
-                    .foregroundStyle(.red).help("This name reads worse than with the saved rule set".ui)
+                    .foregroundStyle(.red).toolTip("This name reads worse than with the saved rule set".ui)
             }
         }
         .padding(.vertical, 3)

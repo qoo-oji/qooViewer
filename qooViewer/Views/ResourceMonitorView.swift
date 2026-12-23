@@ -275,7 +275,7 @@ private struct RecordingBar: View {
                     )
             }
             .buttonStyle(.borderless)
-            .help(sampler.isRecording ? "Stop Recording" : "Start Recording")
+            .toolTip(sampler.isRecording ? "Stop Recording" : "Start Recording")
 
             Group {
                 if sampler.isRecording, let startedAt = sampler.recordingStartedAt {
@@ -325,7 +325,7 @@ private struct GraphsSection: View, Equatable {
                     NoteText(Text(showsLongRange ? "1 hour" : "2 min"))
                 }
                 .buttonStyle(.plain)
-                .help("Switch the graphs between the last 2 minutes and the last hour")
+                .toolTip("Switch the graphs between the last 2 minutes and the last hour")
             }
             cpuGraph
             memoryGraph
@@ -382,7 +382,7 @@ private struct GraphsSection: View, Equatable {
                 ],
                 maxValue: ResourceGraphScale.niceCeiling(peak, fallback: 1024 * 1024)
             )
-            .help("Physical disk reads (orange) and writes (purple). Reads served from the system’s file cache are not counted, matching Activity Monitor’s Disk tab.")
+            .toolTip("Physical disk reads (orange) and writes (purple). Reads served from the system’s file cache are not counted, matching Activity Monitor’s Disk tab.")
             if let latest {
                 DetailRow("Read since launch", locale.fileSizeText(latest.diskBytesRead))
                 DetailRow("Written since launch", locale.fileSizeText(latest.diskBytesWritten))
@@ -465,10 +465,10 @@ private struct MemorySection: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionTitle("Memory Breakdown")
-                .help("Memory the app deliberately keeps, grouped by the feature that uses it. Each limit applies to each book or cache separately.")
+                .toolTip("Memory the app deliberately keeps, grouped by the feature that uses it. Each limit applies to each book or cache separately.")
             ForEach(breakdown.groups) { group in
                 FoldableGroup(
-                    title: group.feature.titleKey, help: Text(group.feature.helpKey), value: locale.memoryText(group.totalBytes), spacing: 8,
+                    title: group.feature.titleKey, help: locale.text(group.feature.helpKey), value: locale.memoryText(group.totalBytes), spacing: 8,
                     key: ResourceMonitorFolding.memoryKey(group.feature), collapsed: collapsed, onToggle: onToggle
                 ) {
                     if group.owners.isEmpty {
@@ -495,8 +495,7 @@ private struct MemorySection: View, Equatable {
             }
         } else if owner.items.count == 1, let item = owner.items.first {
             // 項目が 1 つだけの持ち主(一覧のセル・原寸大)は、持ち主の名前の 1 行。
-            MemoryItemRow(item: item, title: owner.role.titleText, locale: locale)
-                .help(owner.role.helpText)
+            MemoryItemRow(item: item, title: owner.role.titleText, help: owner.role.helpText(locale: locale), locale: locale)
         } else {
             OwnerBlock(owner: owner, locale: locale)
         }
@@ -517,7 +516,7 @@ private struct UnattributedMemoryRow: View, Equatable {
     var body: some View {
         let value = footprint.flatMap { breakdown.unattributedBytes(footprint: $0) }
         DetailRow("Not broken down", value.map(locale.memoryText) ?? "—")
-            .help("Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Shown as — when the system has compressed the items above below their nominal size.")
+            .toolTip("Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Shown as — when the system has compressed the items above below their nominal size.")
     }
 }
 
@@ -530,7 +529,7 @@ private struct ThisBookBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             DetailRow("This Book", locale.memoryText(owner.totalBytes))
-                .help("The book shown in this window.")
+                .toolTip("The book shown in this window.")
             VStack(alignment: .leading, spacing: 8) {
                 UsageBarRow(kind: .pageImages, usage: snapshot.pageImages, locale: locale)
                 preloadRow
@@ -538,14 +537,14 @@ private struct ThisBookBlock: View {
                 // メモリ量なので、マスで表しても読めないため)。単位も付けない。行名で何の数かは分かるうえ、上下の行が
                 // 「MB / MB · 枚数」「n/n」と単位の無い数字なので、ここだけ「ページ」が付くと桁が揃わず読みにくい(ユーザー指摘)。
                 DetailRow("Earlier pages", max(snapshot.residentBefore - snapshot.prefetchRadius, 0).formatted(.number.locale(locale)))
-                    .help("Pages you have already read that are still in memory beyond the preload range, counted back from the current page without a gap. They stay until the “Page images kept in memory” limit is reached, so anything from zero to dozens is normal.")
+                    .toolTip("Pages you have already read that are still in memory beyond the preload range, counted back from the current page without a gap. They stay until the “Page images kept in memory” limit is reached, so anything from zero to dozens is normal.")
                 UsageBarRow(kind: .thumbnails, usage: snapshot.thumbnails, locale: locale)
                 UsageBarRow(kind: .gridThumbnails, usage: snapshot.gridThumbnails, locale: locale)
                 // 入れ子の書庫が無い本(ほとんどの本)では、常に0の行が並ぶだけなので出さない。
                 if snapshot.nestedArchives.count > 0 || snapshot.nestedArchiveTemporaryBytes > 0 {
                     UsageBarRow(
                         kind: .nestedArchives, usage: snapshot.nestedArchives, locale: locale,
-                        help: "Archives found inside this book that are open right now, against the “Nested archives kept in memory” setting. Every format is read directly from memory; an archive larger than the setting is written to a temporary file instead, which appears under On Disk ▸ Temporary files."
+                        help: locale.text("Archives found inside this book that are open right now, against the “Nested archives kept in memory” setting. Every format is read directly from memory; an archive larger than the setting is written to a temporary file instead, which appears under On Disk ▸ Temporary files.")
                     )
                 }
                 // 7zのライブラリが次のページを続きから読むために持ち続けているデコーダ(LZMA辞書+
@@ -555,12 +554,12 @@ private struct ThisBookBlock: View {
                 // (SevenZipArchiveReader参照)。下調べ専用の reader のぶんも入る(PageLoader.cacheStatistics)。7zを含まない本では出さない。
                 if snapshot.sevenZipDecoderBytes > 0 {
                     DetailRow("7z decoder memory", locale.memoryText(snapshot.sevenZipDecoderBytes))
-                        .help(MemoryUsageKind.sevenZipDecoder.helpKey)
+                        .toolTip(MemoryUsageKind.sevenZipDecoder.helpKey)
                 }
                 // 拡大(ピンチ・拡大鏡)の高解像度画像。使っていなければ出さない。
                 if let zoom = owner.items.first(where: { $0.kind == .zoomImages }), zoom.usedBytes > 0 {
                     DetailRow("Zoom images", locale.memoryText(zoom.usedBytes))
-                        .help(MemoryUsageKind.zoomImages.helpKey)
+                        .toolTip(MemoryUsageKind.zoomImages.helpKey)
                 }
             }
             .padding(.leading, groupContentIndent)
@@ -629,7 +628,7 @@ private struct ThisBookBlock: View {
                 }
             }
         }
-        .help("One cell per page across the “Pages to preload on each side” range, laid out in reading order around the pages on screen (two cells in two-page spreads). Every cell filled means preloading is keeping up; a gap means that page is not in memory yet.")
+        .toolTip("One cell per page across the “Pages to preload on each side” range, laid out in reading order around the pages on screen (two cells in two-page spreads). Every cell filled means preloading is keeping up; a gap means that page is not in memory yet.")
     }
 
     /// 表示中のページのうち、ファイル順で最後のもの(単ページなら現在ページ自身)。
@@ -705,7 +704,7 @@ private struct OwnerBlock: View {
                         .truncationMode(.middle)
                 }
             }
-            .help(owner.role.helpText)
+            .toolTip(owner.role.helpText(locale: locale))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(owner.items.filter { Self.alwaysShownKinds.contains($0.kind) || $0.usedBytes > 0 }, id: \.kind) { item in
                     MemoryItemRow(item: item, locale: locale)
@@ -722,20 +721,22 @@ private struct OwnerBlock: View {
 /// 内訳の項目 1 つ。上限のあるものは「使用量 / 上限 · 件数」と使用率のバー、無いものは使用量だけ。見積もりには「≈」を付ける。
 private struct MemoryItemRow: View {
     var item: MemoryUsageItem
+    /// 項目の名前・説明の代わりに出すもの。
     var title: Text?
+    var help: String?
     var locale: Locale
 
     var body: some View {
         if let limit = item.limitBytes {
             UsageBarRow(
                 kind: item.kind, title: title,
-                usage: .init(usedBytes: item.usedBytes, limitBytes: limit, count: item.count ?? 0), locale: locale
+                usage: .init(usedBytes: item.usedBytes, limitBytes: limit, count: item.count ?? 0), locale: locale, help: help
             )
         } else {
             DetailRow(
                 title ?? Text(item.kind.titleKey), (item.kind.countsTowardTotal ? "" : "≈ ") + locale.memoryText(item.usedBytes)
             )
-            .help(item.kind.helpKey)
+            .toolTip(help ?? locale.text(item.kind.helpKey))
         }
     }
 }
@@ -747,7 +748,7 @@ private struct UsageBarRow: View {
     var title: Text?
     var usage: ResourceMonitorSnapshot.CacheUsage
     var locale: Locale
-    var help: LocalizedStringKey?
+    var help: String?
 
     var body: some View {
         let title = title ?? Text(kind.titleKey)
@@ -791,7 +792,7 @@ private struct UsageBarRow: View {
             }
             .frame(height: 6)
         }
-        .help(help ?? kind.helpKey)
+        .toolTip(help ?? locale.text(kind.helpKey))
     }
 
     private var valueText: some View {
@@ -816,7 +817,7 @@ private struct UsageBarRow: View {
 /// 折り畳めるまとまり: 見出し(三角・名前・右寄せの合計。行全体が押せる)と、開いている間だけ出す中身。
 private struct FoldableGroup<Content: View>: View {
     var title: LocalizedStringKey
-    var help = Text(verbatim: "")
+    var help = ""
     var value: String
     var spacing: CGFloat
     var key: String
@@ -845,7 +846,7 @@ private struct FoldableGroup<Content: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityValue(isExpanded ? Text("Expanded") : Text("Collapsed"))
-        .help(help)
+        .toolTip(help)
         if isExpanded {
             VStack(alignment: .leading, spacing: spacing) { content }
                 .padding(.leading, groupContentIndent)
@@ -867,7 +868,7 @@ extension MemoryUsageFeature {
         }
     }
 
-    var helpKey: LocalizedStringKey {
+    var helpKey: String.LocalizationValue {
         switch self {
         case .viewer:
             return "Books open in viewer windows and tabs, the side panel, and Actual Size windows."
@@ -920,13 +921,13 @@ extension MemoryUsageRole {
     }
 
     /// 持ち主の行の説明。本の名前を出す行は、名前の全体を先頭に添える(狭いパネルでは名前が省略される。2026-10-12)。
-    var helpText: Text {
+    func helpText(locale: Locale) -> String {
         let name: String? = if case .viewerBook(let title) = self { title } else { bookTitle }
-        guard let name, !name.isEmpty else { return Text(helpKey) }
-        return Text(verbatim: name + "\n") + Text(helpKey)
+        guard let name, !name.isEmpty else { return locale.text(helpKey) }
+        return name + "\n" + locale.text(helpKey)
     }
 
-    var helpKey: LocalizedStringKey {
+    var helpKey: String.LocalizationValue {
         switch self {
         case .viewerBook:
             return "A book open in another window or tab."
@@ -972,7 +973,7 @@ extension MemoryUsageKind {
         }
     }
 
-    var helpKey: LocalizedStringKey {
+    var helpKey: String.LocalizationValue {
         switch self {
         case .pageImages:
             return "Decoded page images kept in memory, against the “Page images kept in memory” setting."
@@ -1030,7 +1031,7 @@ private struct StorageSection: View, Equatable {
         var bytes: Int?
         /// 大きさの後ろに添える上限(無いものは nil)。
         var limit: Text?
-        var help: LocalizedStringKey
+        var help: String.LocalizationValue
     }
 
     /// 上限。環境設定で OFF にしてあるキャッシュは「(OFF)」。
@@ -1061,10 +1062,10 @@ private struct StorageSection: View, Equatable {
                     }
                 }
                 DetailRow("Other", optionalSizeText(storage.otherBytes))
-                    .help("Everything else in the app’s container, such as saved window state, logs and downloaded updates.")
+                    .toolTip("Everything else in the app’s container, such as saved window state, logs and downloaded updates.")
                 Divider()
                 DetailRow("Container total", optionalSizeText(storage.containerBytes))
-                    .help("Everything the app stores on disk, in ~/Library/Containers.")
+                    .toolTip("Everything the app stores on disk, in ~/Library/Containers.")
             } else {
                 NoteText(Text(isScanning ? "Scanning…" : "—"))
             }
@@ -1152,7 +1153,7 @@ private struct StorageSection: View, Equatable {
                 .panelOutlinedContent()
         }
         .lineLimit(1)
-        .help(row.help)
+        .toolTip(row.help)
     }
 
     /// まとまりの合計。どの行も測れなかったら nil(「—」)。
@@ -1205,7 +1206,7 @@ private struct AnomaliesSection: View, Equatable {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .panelOutlinedContent()
-                    .help(anomaly.detail)
+                    .toolTip(anomaly.detail)
                 }
             }
         }
