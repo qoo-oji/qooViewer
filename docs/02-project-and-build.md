@@ -548,14 +548,14 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 
 | ワークフロー | ランナー | 内容 |
 |---|---|---|
-| `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`FileSystem.onCurrentThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
-| `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
+| `.github/workflows/build.yml` | `xcode-27`(macOS 27。**arm64 のみ**)+ Xcode 27.2(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`FileSystem.onCurrentThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
+| `.github/workflows/build.yml`(`macos26` ジョブ) | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug を組み(警告はエラーにしない)、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は主のジョブが見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
 | `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
 
 決めごと:
 
-- **警告はエラー**。CI は `QOO_CI_WARNINGS_AS_ERRORS=YES` を `xcodebuild` に渡し、`Shared.xcconfig` が
+- **警告はエラー**(主のジョブだけ)。CI は `QOO_CI_WARNINGS_AS_ERRORS=YES` を `xcodebuild` に渡し、`Shared.xcconfig` が
   それを `SWIFT_TREAT_WARNINGS_AS_ERRORS` / `GCC_TREAT_WARNINGS_AS_ERRORS` に流します。間接参照に
   しているのは、`SWIFT_TREAT_WARNINGS_AS_ERRORS=YES` を直接渡すと SwiftPM の依存パッケージ(Xcode が
   `-suppress-warnings` を付ける)にも効いて `Conflicting options` で落ちるためです。手元では変数が
@@ -563,16 +563,17 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 - **署名は検証用**。Debug は `CODE_SIGNING_ALLOWED=NO`、Release は ad-hoc(`CODE_SIGN_IDENTITY=-`)。
   配布用の zip は今まで通り手元で Apple Development 証明書(Personal Team)で作ります。署名の主体を
   バージョン間で変えないためで、CI の zip は配布しません。
-- **Xcode の版はワークフローで明示**。ランナーの既定 Xcode は四半期ごとに上がるので、手元の Xcode を
-  上げたら `build.yml` の `DEVELOPER_DIR` も一緒に上げます(ランナーに入っている版は
-  actions/runner-images の `macos-26-arm64-Readme.md` で確認)。
-- **macOS 27 は専用のジョブで見る**(2026-09-16)。`macos-27` というランナーは存在せず、
-  `macos-26` イメージに Xcode 27 も入っていません(`xcode-select` では選べない)。macOS 27 を試せるのは
-  `xcode-27` イメージだけで、これは macOS 27 + Xcode 27 単独・arm64 のみです。公開プレビューとして始まり、2026-10-15 に正式版になりました
-  (`DEVELOPER_DIR` は `/Applications/Xcode.app`)。このジョブを足したのは、macOS 27 で環境設定の
-  ポップアップが現在の値を出さなくなり、**Xcode 27(macOS 27 SDK)で組み直すと直った**ためです
-  (→ [09](09-ui-and-windows.md#環境設定settingsview))。手元の macOS が 26 のうちは 27 の実機確認が
-  他人任せになるので、「27 SDK で組めて・テストが通って・起動する」ことだけは push のたびに見ておきます。
+- **主のジョブは、配布するアプリと同じ Xcode 27 で組む**(2026-12-24)。それまでは Debug / Release を macOS 26 + Xcode 26.6 で組み、
+  macOS 27 は Debug だけの別のジョブだったので、配布に使う Xcode 27 での Release を CI で一度も組んでいませんでした。組む Xcode で
+  動きは変わります(macOS 26 SDK で組むと、macOS 27 で環境設定のポップアップが現在の値を出さなくなる
+  → [09](09-ui-and-windows.md#環境設定settingsview))。`macos-27` というランナーは存在せず、macOS 27 を試せるのは `xcode-27`
+  イメージだけです(macOS 27 + Xcode 27 単独・arm64 のみ。公開プレビューとして始まり、2026-10-15 に正式版になりました)。
+- **ほかの対応 OS のジョブは、Debug のテスト・起動・制御口の確かめだけ**。Release は 1 か所で組めば足ります。警告はエラーに
+  しません ―― 配布に使わない古い Xcode だけの警告で落とさないためです。
+- **Xcode の版はワークフローで明示**。ランナーの既定 Xcode は上がっていくので、手元の Xcode を上げたら `build.yml` の
+  `DEVELOPER_DIR` も一緒に上げます(入っている版は actions/runner-images の `xcode-27-arm64-Readme.md` で確認)。2026-12-24 の時点では
+  手元が 27.3、CI は 27.2 です(イメージの 27.3 は RC で、取り除く予定がある。
+  [runner-images #15551](https://github.com/actions/runner-images/pull/15551))。
 - **macOS 15 は専用のジョブで見る**(2026-12-16)。README で macOS 15 以降を支えると書いているのに「macOS 15(Sequoia)で使えない」
   という声が届き、手元の macOS は 27 なので確かめを CI に置いた。配布中の zip を arm64 と Intel で起動するジョブ `macos15-release` も
   同じ日に置いたが、2026-12-17 に依頼者の判断で外した。
