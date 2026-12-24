@@ -4,7 +4,7 @@ import Testing
 @testable import qooViewer
 
 /// 設定の窓口 `SavedSettings`(Services/Persistence/SavedSettings.swift。DB 操作の共通部品化の段 9 ――
-/// docs/plans/db-stage9-settings-plan-2026-12-16.md の表 6)。保存先はどれもテストの使い捨ての領域(`PreferencesSuite`)。
+/// .claude/plans/db-stage9-settings-plan-2026-12-16.md の表 6)。保存先はどれもテストの使い捨ての領域(`PreferencesSuite`)。
 @MainActor
 struct SavedSettingsTests {
     @Test("アプリの保存先とテストの領域を見分け、テストの領域に書いた値はアプリの保存先から見えない")

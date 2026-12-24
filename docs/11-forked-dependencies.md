@@ -50,7 +50,7 @@ qooViewer はメモリ使用量を実測で詰めていく方針なので(→ [0
 | `a3d93ae` Fix Entry.modified and publish the restart counter | 本家由来の日時の不具合(下記)と、`folderStreamRestartCount` の public 化 |
 | `dd39320` Release the Archive when its last reference goes | 本家由来の参照循環(下記)。`Archive` が一度も解放されていなかった |
 | `35800eb` Merge upstream v0.4.0 | 上の4件が upstream に入ったので取り込み。参照循環の直し方は upstream の案(`Entry.archive` 削除)に寄せ、フォーク側の回避策は捨てた(下記) |
-| `f93e3eb` Add reading an archive through a caller-supplied positional reader | `Archive(reader:)` / `Archive.PositionalReader`。`7zMemInStream.c` に「呼び出し側の関数から読む」`ISeekInStream`(`CCallbackInStream`)を足した。ネットワークボリューム上の 7z を qooViewer の読み込み層(`StagedFileSource`)経由で読むため(2026-09-24。[plans/network-volume-study.md](plans/network-volume-study.md))。短い読みを返してよい(LZMA SDK が繰り返す)。`Archive` が reader を保持する |
+| `f93e3eb` Add reading an archive through a caller-supplied positional reader | `Archive(reader:)` / `Archive.PositionalReader`。`7zMemInStream.c` に「呼び出し側の関数から読む」`ISeekInStream`(`CCallbackInStream`)を足した。ネットワークボリューム上の 7z を qooViewer の読み込み層(`StagedFileSource`)経由で読むため(2026-09-24。[.claude/plans/network-volume-study.md](../.claude/plans/network-volume-study.md))。短い読みを返してよい(LZMA SDK が繰り返す)。`Archive` が reader を保持する |
 | `0b4c1b9` Add a limit on whole-block decoding in the BCJ2 fallback | `Archive.maxWholeBlockBytes`。フォールバック(`extract`)の前にブロックの宣言の伸長後の大きさ(`SzAr_GetFolderUnpackSize`)と比べ、超えたら何も確保せずに `LZMAError.blockTooLarge` を投げる。既定は nil(従来どおり)。qooViewer はファイルブラウザの一覧の絵(BookThumbnailer)だけが 64MB を付ける(2026-09-14 の 2 回目の監査 20) |
 | `4db7571` Merge upstream v0.4.1 | upstream の LZMA SDK v26.03 への更新の取り込み(2026-10-01)。先に fork の `main` を `upstream/main` へ早送りし、その `main` を `streaming-extract` へ merge した。`7zFolderStream.c` が使う SDK の入口のシグネチャは変わっていない |
 | `f7a59c1` Merge upstream v0.5.0 | upstream の LZMA SDK v26.04 / v26.05 と、`Package.swift` の `unsafeFlags(["-mcrc"])`(iOS のみ)の削除の取り込み(2026-11-01)。手順は上と同じ。SDK の差分は `CpuArch.h` のマクロ追加と `XzDec.c` のあふれ対策などで、`7zFolderStream.c` が使う入口には触れていない |
@@ -245,7 +245,7 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
 - メモリモードと同じ形で、`File` に `CbRead` / `CbCtx` と `OpenCallback()` を足した(位置と大きさはメモリモードの `MemPos` / `MemSize` を
   共用し、`DirectRead` だけが関数を呼ぶ)。DLL に `RAROpenArchiveCallback`、Swift に `Archive.Source.reader(PositionalReader)`。
 - ネットワークボリューム上の rar を qooViewer の読み込み層(`StagedFileSource`)経由で読むため
-  ([plans/network-volume-study.md](plans/network-volume-study.md))。unrar はヘッダーを「7 バイト+残り」の 2 回の素の `read()` で読み、
+  ([.claude/plans/network-volume-study.md](../.claude/plans/network-volume-study.md))。unrar はヘッダーを「7 バイト+残り」の 2 回の素の `read()` で読み、
   操作のたびに書庫を開き直すので、SMB では 1 回ごとに往復を待っていた。
 - unrar の `File::Read` は**短い読みを「データの終わり」と受け取る**(ディスクのファイルは終わりでしか短く返さないため)。Swift 側の
   橋渡しが、バッファが埋まるまで(または 0 / -1 まで)読み手を繰り返し呼ぶ。
@@ -436,7 +436,7 @@ Xcode はその revision を使います。フォークを更新したら:
    実行して DerivedData のチェックアウトを更新する(Xcode の File › Packages › Update to Latest
    Package Versions でもよいが、ZIPFoundation まで上がるので注意)。
 4. `python3 -I scripts/dev/build-credits.py` で「qooViewer について」のライセンス表記(`Credits.rtf`)を作り直す
-   (版の表記が変わるので、作り直さないと `scripts/ci/check-credits.sh` が落ちる。→ 下の「ライセンス表記」)。
+   (版の表記が変わるので、作り直さないと `scripts/ci/check-credits.sh` が落ちる。→ 上の「ライセンス表記」)。
 5. ビルドして動かす。
 
 **ローカルのフォークをパスで参照する形にはしていません。** clone した人が同じものをビルド

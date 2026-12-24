@@ -7,7 +7,7 @@ paths:
 <!-- CLAUDE.md の 456〜485 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
 
 **Auto rename** (2026-09-15; `Models/AutoRename.swift`, `AutoRenameStore`, `Services/AutoRename/`, `Views/AutoRename/`; design and measurements in
-`docs/plans/auto-rename-study.md`) renames items under Favorite Locations by rules while the app runs, outside `FileBrowserOperations`: it is not
+`.claude/plans/auto-rename-study.md`) renames items under Favorite Locations by rules while the app runs, outside `FileBrowserOperations`: it is not
 started under tests, pauses in read-only mode, never touches a target until its current contents are confirmed, waits for writes to settle
 (Finder's `brok`/`MACS` marker; whole-tree snapshots for folders — renaming a folder mid-copy breaks Finder's copy), applies name rules to the
 name without its registered extensions, and turns off only targets whose folder is gone on a volume with the same UUID. The context menu's links to existing features (create/add
@@ -35,4 +35,4 @@ returned picture of another aspect is resampled (2026-09-29); a change in how vi
 (tree triangles, thumbnails, the video warmer) must skip TCC-protected locations by path string alone
 (`DirectoryProbe.protectedPrefixes`) and network volumes by `VolumeTable` (`FileSystem.volumes()`) — checking by touching them is itself what
 raises the TCC dialog or blocks for 30 s (docs/15 「サンドボックスと TCC の約束」). Design in `docs/15-file-browser.md`,
-remaining stages and the handoff in `docs/plans/file-browser-plan.md`.
+remaining stages and the handoff in `.claude/plans/file-browser-plan.md`.

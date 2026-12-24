@@ -24,7 +24,7 @@ writing/dragging. A drop back onto the source window is refused (`HomeBookDragTr
 `bookFileDropTarget(refusesDrop:)` at drop time — the URLs load asynchronously, after the source has ended). Items in one
 feature that operate another (collections from the smart library/file browser, "Add to Smart Library Targets", "Show in File
 Browser", Add to Collection from the viewer/side panel/menu bar/Edit Metadata window) disappear when the target feature is off
-and re-check the flag after every await (docs/plans/feature-toggle-audit.md, 2026-09-23 table; shared parts in
+and re-check the flag after every await (.claude/plans/feature-toggle-audit.md, 2026-09-23 table; shared parts in
 `Views/Welcome/CrossFeatureActions.swift`). Outside Home, collection names come from `HomeMenuDirectoryStore` and adding goes
 through the `\.collectionAdding` environment value — never observe `CollectionStore` from the viewer or side panel (the side panel's
 library tree draws from its own value copy, `SidePanelLibraryTreeModel`, which publishes only when the visible rows change; 2026-10-04).

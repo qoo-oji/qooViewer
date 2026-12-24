@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 extension View {
-    /// 補助ウインドウ(`Window` シーン)が**出た・閉じた**を知らせる(2026-10-04 の監査 docs/plans/ui-state-consistency-audit-2026-10-04.md §1-3)。
+    /// 補助ウインドウ(`Window` シーン)が**出た・閉じた**を知らせる(2026-10-04 の監査 .claude/plans/ui-state-consistency-audit-2026-10-04.md §1-3)。
     ///
     /// `Window` シーンは単一インスタンスで、**閉じてもビューの `@State` と、そこに入れた ViewModel をアプリを終えるまで保つ**
     /// (AutoRenameSettingsWindow の `panelStartDirectory` の実機の記録。Settings シーンでも同じ: FB21393010)。init も `@State` の

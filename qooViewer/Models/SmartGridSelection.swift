@@ -14,7 +14,7 @@ import Foundation
 /// 画面の都合(列数・1 画面の件数・スクロール)は持たない純粋な値にしてあるのは、端の扱いをテストで固定するため。
 ///
 /// 2026-09-27 に識別子の型を引数にした(`GridSelection`)。本棚のコレクションの一覧とコレクションの中も同じ規則で選ぶ
-/// (ホームの操作の統一。docs/plans/home-interaction-design.md)。スマートライブラリは文字列の識別子のまま(`SmartGridSelection`)。
+/// (ホームの操作の統一。.claude/plans/home-interaction-design.md)。スマートライブラリは文字列の識別子のまま(`SmartGridSelection`)。
 nonisolated struct GridSelection<ID: Hashable & Sendable>: Equatable, Sendable {
     typealias Click = GridSelectionClick
     typealias Jump = GridSelectionJump

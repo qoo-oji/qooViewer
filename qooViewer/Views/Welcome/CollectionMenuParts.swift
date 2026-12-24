@@ -1,7 +1,7 @@
 import SwiftUI
 
 // コレクションの右クリックの「コレクショングループへ移動」と「名前を変更…」のシート(2026-12-18。
-// docs/plans/duplicate-implementations-audit-2026-12-18.md の B11)。中央の札・左ペインの行・コレクションの中の画面が
+// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B11)。中央の札・左ペインの行・コレクションの中の画面が
 // 同じものをそれぞれ書いていたのをまとめた。
 
 /// 別のコレクショングループへ移す。グループが 1 つなら項目ごと出さない。

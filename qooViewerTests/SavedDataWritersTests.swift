@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import qooViewer
 
-/// 保存データの書く口と知らせ(docs/plans/saved-data-writers-plan-2026-12-20.md の表 6)。ブックマークの行を書くのは `BookmarkStore` だけで、
+/// 保存データの書く口と知らせ(.claude/plans/saved-data-writers-plan-2026-12-20.md の表 6)。ブックマークの行を書くのは `BookmarkStore` だけで、
 /// 「同じページには 2 つ付けない」の決まりはどの入口でも同じ(`BookmarkedPages`)。
 @MainActor
 struct SavedDataWritersTests {

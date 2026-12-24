@@ -3,7 +3,7 @@ import Foundation
 import QooMetaKit
 @testable import qooViewer
 
-// テストだけの、「記録する」(`.kept`)を既定にした窓口の書く口(2026-12-16、要求 Q38。計画 docs/plans/write-permission-plan-2026-12-16.md
+// テストだけの、「記録する」(`.kept`)を既定にした窓口の書く口(2026-12-16、要求 Q38。計画 .claude/plans/write-permission-plan-2026-12-16.md
 // の表 1 の 6)。アプリのコードは書く口ごとに `Recording` を必ず渡す ―― テストは行・記録・文書を用意するために書くだけなので、既存の
 // テストの呼び出しを書き換えずにここで `.kept` を渡す。`.discarded` を確かめるテスト(RecordingTests)は引数のある口を直に呼ぶ。
 

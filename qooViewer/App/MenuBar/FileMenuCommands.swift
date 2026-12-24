@@ -22,7 +22,7 @@ struct FileMenuCommands: MenuBarCommands {
             Divider()
 
             // グループ2: 新しいウインドウ/タブ
-            // 「新規タブで開く…」はここに無い(2026-09-27、利用者の指示。監査 docs/plans/macos-conventions-audit-2026-09-26.md の 6)。
+            // 「新規タブで開く…」はここに無い(2026-09-27、利用者の指示。監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 6)。
             // 代わりに Safari・Finder と同じ「新規タブ」⌘T を下に置く ―― 空のタブ(ホーム)を足し、本はそこで開く。
             Button("Open in New Window…") {
                 context.openPickedURLInNewWindow()

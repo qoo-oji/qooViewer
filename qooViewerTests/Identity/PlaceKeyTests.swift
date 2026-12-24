@@ -3,7 +3,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 場所の鍵(同定・追従の窓口 A。docs/plans/identity-minimal-design-2026-12-13.md §4)。ファイルに触れない問いなので、実在しない
+/// 場所の鍵(同定・追従の窓口 A。.claude/plans/identity-minimal-design-2026-12-13.md §4)。ファイルに触れない問いなので、実在しない
 /// パスで確かめる(実在するかどうかで答えが変わらないことも、ここで見ている)。
 struct PlaceKeyTests {
     private func same(_ a: String, _ b: String) -> Bool { PlaceKey(path: a) == PlaceKey(path: b) }

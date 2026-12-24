@@ -3,7 +3,7 @@ import SwiftData
 import Testing
 @testable import qooViewer
 
-/// 段 11 の前後の計測(計画 docs/plans/db-stage11-book-lists-plan-2026-12-16.md の表 1 の 8)。
+/// 段 11 の前後の計測(計画 .claude/plans/db-stage11-book-lists-plan-2026-12-16.md の表 1 の 8)。
 /// 前の数は 80e851be の上で同じテストを流して取る(母体の記録の作り方の 2 つの関数 `makeCorpus`・`prepareLaunchCorpus` だけが違う)。
 /// 結果はテストの添付と標準出力の `S11TIMING` の行。時間は合否にしない(テストは時間で落とさない決まり)。
 @MainActor

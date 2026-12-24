@@ -5,7 +5,7 @@ import SwiftUI
 /// 段階3で並べるのは**いま効くものだけ**(起動時のフォルダ・フォルダを上に。段階4bで「外からドロップしたとき」、
 /// 2026-09-14 に「現在のフォルダまでツリーを自動で展開」と「サブフォルダを右と同じ順に並べる」、段階 6 で「圧縮ファイルの形式」、段階 7b で
 /// 「動画のサムネイルを生成」、段階 8 で「ファイルブラウザで開く」の行き先、段階 8.5 で「読み取り専用」、2026-09-14 に「画像フォルダを開くとき」)。計画
-/// (docs/plans/file-browser-plan.md §3.6)に挙げた残りの行 ――
+/// (.claude/plans/file-browser-plan.md §3.6)に挙げた残りの行 ――
 /// サムネイルのキャッシュ ―― は環境設定「キャッシュ」に置いた。押しても何も変わらない設定を先に並べると、効かない理由が画面から読めない。
 struct FileBrowserSettingsView: View {
     @EnvironmentObject private var preferences: AppPreferences

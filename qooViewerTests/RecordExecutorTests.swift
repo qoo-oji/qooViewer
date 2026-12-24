@@ -4,7 +4,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 行の窓口の実行者(`RecordExecutor`。2026-12-16、DB 操作の共通部品化の段 8 ―― 計画 docs/plans/db-stage8-executor-plan-2026-12-16.md
+/// 行の窓口の実行者(`RecordExecutor`。2026-12-16、DB 操作の共通部品化の段 8 ―― 計画 .claude/plans/db-stage8-executor-plan-2026-12-16.md
 /// の表 6)。保存がメインの外で走ること、保存の時期(書いた回の終わり)、待つ口、書いた順、表の手放し。
 ///
 /// 開き直しを通すものはディスク上の使い捨てのストア(`DisposableStore`)で確かめる(写しではなくストアに残ったか)。

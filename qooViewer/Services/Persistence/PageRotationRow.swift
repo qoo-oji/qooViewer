@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// ページごとに利用者が決めた画像の向き(`PageRotationOverride` の値の型。2026-12-14、DB 操作の共通部品化の段 3 ――
-/// docs/plans/db-commonization-plan-2026-12-14.md)。列の意味はモデルのコメントのとおり。
+/// .claude/plans/db-commonization-plan-2026-12-14.md)。列の意味はモデルのコメントのとおり。
 ///
 /// 本とページの組で 1 行(`rowsPerBook` = ページごとに 1 行)。同じ組の行は窓口の `insert` が 1 つに保つ。
 nonisolated struct PageRotationRow: Equatable {

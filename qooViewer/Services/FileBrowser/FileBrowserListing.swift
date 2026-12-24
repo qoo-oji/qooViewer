@@ -174,7 +174,7 @@ nonisolated enum FileBrowserListing {
     }
 
     /// 項目の表示名(2026-12-18 にまとめた。ファイルブラウザ・サイドパネルのフォルダ一覧・現在地の見出し・フォルダの許可の一覧が
-    /// それぞれ同じ決め方を書いていた。docs/plans/duplicate-implementations-audit-2026-12-18.md の B13)。Finder の表示名
+    /// それぞれ同じ決め方を書いていた。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B13)。Finder の表示名
     /// (`localizedName`)が読めていればそれ、無ければ綴りの最後の成分(ボリュームのルートは "/" や空になるので、そのときはパス)。
     static func displayName(localizedName: String?, of url: URL) -> String {
         if let localizedName, !localizedName.isEmpty { return localizedName }

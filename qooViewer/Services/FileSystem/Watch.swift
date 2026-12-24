@@ -4,7 +4,7 @@ import os
 
 /// 指定したフォルダの中身が変わったことを知らせる(FSEvents の薄い包み)。ファイルシステムの窓口の見張りの口
 /// (`FileSystem.makeFolderWatch(onEvents:)`。2026-12-17 の段 4 で `FolderChangeWatcher` から移した ―― 計画
-/// docs/plans/fs-commonization-plan-2026-12-17.md の表 3 の watch。機能は FSEvents の型を持たない: 起点は `WatchPosition`)。
+/// .claude/plans/fs-commonization-plan-2026-12-17.md の表 3 の watch。機能は FSEvents の型を持たない: 起点は `WatchPosition`)。
 ///
 /// 自動登録フォルダ(CollectionAutoFolderScanner)のためだけに作った。**必要になるまで
 /// 入れていなかった** ―― 当初は「見にきたときに走査すれば見え方は同じ」と考えて契機を人の操作
@@ -389,7 +389,7 @@ nonisolated struct FolderEvent: Sendable, Equatable {
     /// (`UserDropped` / `KernelDropped`)。この下は全部変わったものとして扱う。
     let mustScanSubdirectories: Bool
     /// フォルダが作られた・名前が変わった(移ってきた)。同じボリュームの中でフォルダごと移ってきたときは中身のイベントが来ない
-    /// (docs/plans/auto-rename-study.md §9.1)ので、受けた側が配下を読む目印。フラグは積み重なって届くので、消えた側でも立ちうる。
+    /// (.claude/plans/auto-rename-study.md §9.1)ので、受けた側が配下を読む目印。フラグは積み重なって届くので、消えた側でも立ちうる。
     var isDirectoryCreatedOrRenamed: Bool = false
     /// 項目が作られた・消えた・名前が変わった(中身の書き換えだけではない)。入っているフォルダの変更日が変わる種類の変化
     /// (ファイルブラウザの右ペインが、直下のフォルダの行の日付と並びを直すために見る。2026-09-19 の監査の L1)。

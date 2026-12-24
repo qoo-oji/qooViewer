@@ -1,7 +1,7 @@
 import Foundation
 
 /// アプリの置き場に持つディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵・ページ一覧)の、設定と刈り込みの帳簿
-/// (2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の B5)。3 つのキャッシュが同じ規則をそれぞれ写して
+/// (2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B5)。3 つのキャッシュが同じ規則をそれぞれ写して
 /// いたものをまとめた。キャッシュ(actor)はこれを 1 つ持ち、何をするか(消す・刈り込む)はここが決め、ファイルに触るのは
 /// キャッシュが FileSystem の上で行う(読み書きを actor の上で行わないため ―― ThumbnailDiskCache.folder のコメント)。
 ///
@@ -118,7 +118,7 @@ nonisolated extension DiskCache {
     static var isFlat: Bool { false }
 
     /// 置き場のフォルダを、ここで頼んでメインの外で作る(待たない)。2026-12-17 までは起動の途中のメイン(`AppStores.Dependencies.live` が
-    /// 最初に `BookDiskCaches.shared` に触る所)で作っていた(docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。
+    /// 最初に `BookDiskCaches.shared` に触る所)で作っていた(.claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。
     static func creating(_ folder: DocumentFolder?) -> DocumentFolder? {
         guard let folder else { return nil }
         FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }

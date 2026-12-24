@@ -3,7 +3,7 @@
 
 構成は TABLES だけが決める。表と箇条書きだけで、文章を書かない。
 **必要最小限の決まり**: どの列も「読む者」(コード・テスト・依頼者の判断・依頼者が残せと言った記録)を持ち、読む者の無い列は置かない。
-要求(docs/requirements.md)は計画へ写さない ―― 要求は計画の列か、結果の確かめ(テスト・計測・--count・自分の点検)で満たす。
+要求(.claude/requirements.md)は計画へ写さない ―― 要求は計画の列か、結果の確かめ(テスト・計測・--count・自分の点検)で満たす。
 列を足したくなったら、まず読む者を書く。書けなければ足さない。
 
   make-plan.py --title T --ledger <build-ledger の出力>/ledger --types A,B [--callees S] [--compiler-sites F] --touch plan.touch.tsv > plan.md
@@ -24,7 +24,7 @@
 手順(毎回この順。2026-12-15 の DB 段 6 で通した順を書き残した)
   1. 台帳: `scripts/ledger/local.sh <dir>` で手元のビルドから `<dir>/out/ledger` を作る(CI では作らない ―― docs/16「作り方」)。
   2. 雛形: --types に変える @Model の型(設定の層なら NSUserDefaults・AppStorage)、--callees に窓口・ストアなど呼ばれる側の型を渡す。
-     コンテナのファイルの層は --fs-files にファイルを `,` で並べる(そのファイルの中のファイル操作を、型を問わず一覧へ入れる)。出力は docs/plans/<名前>-<日付>.md と .touch.tsv。
+     コンテナのファイルの層は --fs-files にファイルを `,` で並べる(そのファイルの中のファイル操作を、型を問わず一覧へ入れる)。出力は .claude/plans/<名前>-<日付>.md と .touch.tsv。
   3. 表を埋める。表 2 の「仕様の行」は docs・MANUAL の行番号まで書く。
   4. --check → 照合役(.claude/agents/spec-conformance-reviewer.md)→ 指摘を振り分けて直す。振り分けの表は <計画>.review.md に置く
      (計画のファイルに 7 つの表と最後の「## 引き継ぎ」のほかの節を足すと --check が落ちる)。

@@ -3,7 +3,7 @@ import Testing
 
 @testable import qooViewer
 
-/// アプリの中の変更の知らせを場所の鍵で照合する(同定の共通部品の段 A-2、docs/plans/identity-complete-plan-2026-12-13.md)。
+/// アプリの中の変更の知らせを場所の鍵で照合する(同定の共通部品の段 A-2、.claude/plans/identity-complete-plan-2026-12-13.md)。
 /// 比べるのは鍵、返す綴りは元の綴り。
 struct FileSystemChangeSpellingTests {
     private func moved(_ from: String, _ to: String) -> FileSystemChange {

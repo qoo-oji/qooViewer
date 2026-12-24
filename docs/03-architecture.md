@@ -8,7 +8,7 @@ QooViewerApp (@main)
  ├─ Scenes
  │   ├─ WindowGroup "main" / "book" / "private" / "normal" …… 本を表示するウインドウ(ContentView)
  │   ├─ Settings ……………………………………………… 環境設定(SettingsView)
- │   └─ Window × 10 ………………………………………… 補助ウインドウ(単一インスタンス)
+ │   └─ Window × 14 ………………………………………… 補助ウインドウ(単一インスタンス)
  └─ .commands ……………………………………………… メニューバー(FocusedValue 経由でウインドウと結ぶ)
 
 ContentView(ウインドウ/タブごと)
@@ -49,7 +49,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `CollectionCoverSourceStore` | ディスク(Application Support) | コレクション表紙のうち、利用者が指定した画像の複製 |
 | `CollectionTileImageStore` | ディスク(Caches)+メモリ | 焼いた札の絵(タイル1枚 = JPEG 1枚)と、その復号済み LRU(actor) |
 | `CollectionCoverExtractor` | メモリ | カバー抽出の待ち行列(アプリ全体で1本、同時1件) |
-| `CollectionAutoFolderScanner` | メモリ(同期の観測の記録だけ UserDefaults) | 自動登録フォルダの走査と FSEvents の監視(`FolderChangeWatcher`)。同期を選んだコレクション(2026-12-05)では、フォルダから無くなった本を外し、フォルダが無くなればコレクションを削除する(→ [14](14-library-collections.md)) |
+| `CollectionAutoFolderScanner` | メモリ | 自動登録フォルダの走査と FSEvents の監視(`FileSystem.makeFolderWatch` の `FolderWatch`)。同期を選んだコレクション(2026-12-05)では、フォルダから無くなった本・無くなったフォルダを自動では外さず、確認の一覧(`CollectionStore.syncReviewSweep`)で尋ねる(→ [14](14-library-collections.md)) |
 | `BookmarkStore` | SwiftData | すべての本を横断したブックマーク(「ブックマーク・レイアウトの編集」用) |
 | `LayoutStore` | SwiftData | すべての本のレイアウト設定 |
 | `BookMetadataStore` | SwiftData | 書誌メタデータ |
@@ -70,8 +70,8 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `FileItems.shared`(`Services/FileItems/`) | なし(状態を持たない actor) | ファイルブラウザのコピー・移動・名前の変更・ゴミ箱・完全削除(改善要望7 段階 2。画面からは段階 4 の `FileBrowserOperations` が呼ぶ。ペースト・ドラッグ&ドロップも同じ窓口)。取り消し・やり直しの `FileCommandStack` は**ウインドウごと**(`FileBrowserState` が持つ) |
 | `FavoriteLocationStore` | UserDefaults | ファイルブラウザの「よく使う項目」(パスだけ。改善要望7 段階 3)。メニューバーに出ないので `allObjectWillChangePublishers` には足さない(→ [15](15-file-browser.md)) |
 
-**SwiftData のストアは全部が同じ1つの `ModelContext`(`modelContainer.mainContext`)を共有します。**
-分けた設計は過去に「一方のコンテキストの更新がもう一方に反映されず静かに失敗する」不具合を
+**SwiftData のストアは全部が同じ1つの行の窓口 `Records` を共有します。** `ModelContext` は窓口の実行者
+(`RecordExecutor`、専用の直列キュー)だけが 1 つ持ち、ストアと画面は値の行だけを扱います。コンテキストをストアごとに分けた設計は過去に「一方のコンテキストの更新がもう一方に反映されず静かに失敗する」不具合を
 起こしました(→ [06](06-persistence.md))。
 
 ## ウインドウごとのもの: AppState
@@ -123,7 +123,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 
 **ビューモデルはビューより先に作る**(`ViewerHandoff`、2026-09-27、表示の切り替えの監査)。`AppState.currentBook` が別の本に
 なると、`ContentView` がその本の `ViewerViewModel` を先に作って最初の見開きを読ませ、揃うまで(長くて 300ms)前の中身
-(前の本のビューア・ホーム)を出したままにし、揃ったらそのビューモデルを `ViewerView(preparedModel:)` に渡す。以前は新しい
+(前の本のビューア・ホーム)を出したままにし、揃ったらそのビューモデルを `ViewerView(viewModel:…)` に渡す。以前は新しい
 `ViewerView` が空の `currentImages` から始まり、本を替えるたびにページ領域が 1〜3 フレーム地だけになっていた。ビューモデルは
 ビューの大きさを知らなくても最初の見開きを読めるので、先に作ってよい。使われなかったもの(待つ間にさらに別の本・ホームへ
 替わった)は `releaseResources()` で手放す。同じ本(同じ id)に替わったときは、今までどおり同じビューモデルのまま。
@@ -144,14 +144,14 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `WindowGroup(for: WindowContentRequest.self)` | `book` | 常に通常ウインドウ。本を指定して開く。`.windowResizability(.contentSize)` |
 | `WindowGroup(for: WindowContentRequest.self)` | `private` | 常にシークレットウインドウ |
 | `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(値なし、ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ。`.automatic` |
+| `Settings` | ― | 環境設定 |
+| `Window` | `editBookmarks` / `editMetadata` / `filename-rules` / `series-rules` / `epubExport` / `pdfExport` / `cbzExport` / `libraryExport` / `libraryImport` / `shelfCoverExport` / `shelfCoverImport` / `libraryCleanup` / `historyCleanup` / `autoRenameSettings` | 単一インスタンスの補助ウインドウ。メニューに出さないもの(自動リネームの設定など)は `.commandsRemoved()` で「ウインドウ」メニューの自動の項目を落としてある(`Window` は宣言するだけでそこに並ぶ。`SceneBuilder` は `if #available` 以外の条件分岐を受け付けないので、フラグでシーンごと囲むことはできない) |
 
-提示値は `WindowContentRequest`(`.book(BookOpenRequest)` / `.browse(folder:selecting:nonce:)`)。2026-09-13 までは
+本のウインドウの提示値は `WindowContentRequest`(`.book(BookOpenRequest)` / `.browse(folder:selecting:nonce:)`)。2026-09-13 までは
 `BookOpenRequest` で、フォルダを新しいタブ/ウインドウのファイルブラウザで開けなかった(改善要望7 段階 3)。
 `browse` だけが開くたびに変わる `nonce` を持つ(同じフォルダを 2 枚で見るため。→ [15](15-file-browser.md))。
-| `Settings` | ― | 環境設定 |
-| `Window` | `editBookmarks` / `editMetadata` / `epubExport` / `pdfExport` / `cbzExport` / `libraryExport` / `libraryImport` / `libraryCleanup` / `historyCleanup` | 単一インスタンスの補助ウインドウ。メニューに出さないもの(自動リネームの設定など)は `.commandsRemoved()` で「ウインドウ」メニューの自動の項目を落としてある(`Window` は宣言するだけでそこに並ぶ。`SceneBuilder` は `if #available` 以外の条件分岐を受け付けないので、フラグでシーンごと囲むことはできない) |
 
-すべての本のウインドウは `.restorationBehavior(.disabled)` です。macOS の標準の状態復元が、
+本のウインドウも補助ウインドウも `.restorationBehavior(.disabled)` です。macOS の標準の状態復元が、
 ウインドウ0枚からの再アクティブ化で古い `NSWindow` を再利用し、「Finder から開くと一瞬出て消える/
 真っ白」という不具合を起こしていたためです(検索で見つかった既知の問題)。
 
@@ -175,7 +175,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 `Window` は `for:` による値のパラメータ化ができないため、「どの本を対象に開くか」は
 `LaunchCoordinator.pendingEditorInitialFocus` のような共有オブジェクト経由で渡します。
 
-**補助ウインドウは開き直したら読み直す**(2026-10-04 の監査 `docs/plans/ui-state-consistency-audit-2026-10-04.md` §1-3)。
+**補助ウインドウは開き直したら読み直す**(2026-10-04 の監査 `.claude/plans/ui-state-consistency-audit-2026-10-04.md` §1-3)。
 `Window` シーンは閉じても中身のビューの `@State` と、そこに入れた ViewModel をアプリ終了まで保ちます(init も `@State` の初期値も
 二度と走らない)。何もしなければ、開き直した窓は前回閉じたときの一覧・判定・読み込んだファイル・結果をそのまま見せます ――
 古い「見つかりません」を信じて実在する本の保存データを消させる、新しい表紙の欠けたバックアップを「書き出しました」と作る、
@@ -191,7 +191,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 - **閉じたら**、一時的な状態 ―― 読み込んだファイル・方針・結果・初回のパネルの番人・選択・取り消しの積み場所・View の `@State` に
   持つ確認の相手(保存データの削除の `pendingDeletion`。レビュー R1-5) ―― を捨てる。
   読み込み・書き出しの途中で閉じたとき(処理は続く)は、その処理が使い終わるまで消さず、次に出たときに捨てる。
-- 開いている間の変化は、変更通知を購読して読み直す(`BookExportViewModel` / `MetadataEditorViewModel`)。ただし**閉じている間は
+- 開いている間の変化は、変更通知を購読して読み直す(`BookExportViewModel` / メタデータの編集の `MetadataEditorView`)。ただし**閉じている間は
   読み直さない**: 印だけ付け、次に出たときに 1 回読む(`BookExportViewModel.setPresented`、2026-09-25 の監査。以前は一度開くと、
   閉じた後も知らせのたびに対象全冊のブックマークを解決して実在を確かめていた)。
 
@@ -252,12 +252,13 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 
 | 通知名 | 投げる側 | 中身 | 購読側 |
 |---|---|---|---|
-| `bookmarksDidChange` | `BookmarkStore` | 本。番号を振り直しただけなら `renumberedOnly` | `ViewerViewModel`(`renumberedOnly` は読み飛ばす)、書き出し・メタデータ編集の VM |
-| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM |
-| `bookMetadataDidChange` | `BookMetadataStore` | 本 | `ViewerViewModel`(ツールバーの表示名)、各 VM |
+| `bookmarksDidChange` | `BookmarkStore` | 本。番号を振り直しただけなら `renumberedOnly` | `ViewerViewModel`(`renumberedOnly` は読み飛ばす)、書き出し VM、環境設定「シークレットフォルダ」の件数 |
+| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM、`CoverOverrideController`、`CollectionCoverExtractor`、`FileBrowserThumbnailProvider`、ホームの各ビュー、「シークレットフォルダ」の件数 |
+| `bookMetadataDidChange` | `BookMetadataStore` | 本 | `ViewerViewModel`(ツールバーの表示名)、書き出し VM、メタデータの編集、`MetadataGenerator`、`SidePanelLibraryTreeModel`、「シークレットフォルダ」の件数 |
 | `lastShownDisplaySettingsDidChange` | `ReadingStates`(読み方向・見開きが変わったときだけ) | 本 | 編集 VM |
 | `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の変更 | ― | `RecentFilesStore` |
-| `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ本(複数の本にまたがる一括削除では無し)。表紙の結果だけなら `isCoverResult` | ホームの各ビュー、`CollectionCoverExtractor`、書き出し・メタデータ編集・掃除の VM |
+| `collectionsDidChange` | `CollectionStore`(`notifyChanged`) | 本に関わる変更のときだけ本(複数の本にまたがる一括削除では無し)。表紙の結果だけなら `isCoverResult` | `CollectionCoverExtractor`、「シークレットフォルダ」の件数 |
+| `booksDidRelocate` | `BookRelocationNotice.post`(本を開いたとき・`BookRecordRelocator`) | 付け替えの新旧(`BookRelocationNotice`) | bookID を握っている画面・VM(書き出し VM、編集 VM、メタデータの編集 など) |
 
 約束事:
 

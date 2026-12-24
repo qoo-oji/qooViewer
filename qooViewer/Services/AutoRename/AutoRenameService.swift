@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import Foundation
 
-/// 自動リネームの実行役(2026-09-15、ユーザー要望。設計と決定事項は docs/plans/auto-rename-study.md)。アプリ全体で 1 つ(AppStores)。
+/// 自動リネームの実行役(2026-09-15、ユーザー要望。設計と決定事項は .claude/plans/auto-rename-study.md)。アプリ全体で 1 つ(AppStores)。
 ///
 /// ■ 何を契機に動くか(§7)
 /// 起動時の走査、規則・対象の変更、FSEvents(対象の配下すべてに届く。フォルダごと移ってきたときは中身のイベントが来ないので配下を読む。
@@ -175,7 +175,7 @@ final class AutoRenameService: ObservableObject {
 
     /// 止める(テスト・終了と、環境設定「ファイルブラウザを有効にする」を OFF にしたとき ―― AppStores.applyFileBrowserFeature)。
     ///
-    /// **実行中に止めて、また `start` で動かせること**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の F1・F2。それまではテストと終了時に
+    /// **実行中に止めて、また `start` で動かせること**(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の F1・F2。それまではテストと終了時に
     /// しか呼ばれず、どれも表に出なかった)。そのための約束が 3 つ:
     /// - Task の変数は取り消すだけでなく **nil に戻す**。取り消された Task は自分の後始末(`self.runScheduled = nil` など)を通らずに抜けるので、
     ///   残すと `scheduleRun` の `guard runScheduled == nil` が弾き続け、ON へ戻しても二度と走査しなかった。

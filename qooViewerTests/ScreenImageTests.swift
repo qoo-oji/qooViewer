@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 @testable import qooViewer
 
 /// 画面に出す絵(`PagePixelBuffer`)と、保存・書き出しに使う絵(元の色のままの `CGImage`)の作り分け
-/// (docs/plans/screen-images-plan-2026-12-22.md)。
+/// (.claude/plans/screen-images-plan-2026-12-22.md)。
 ///
 /// テストでは画面の色空間は決まっていない(`ScreenColorSpace.follow` を呼ばない)ので、どちらの経路を通ったかは画素の形式で見分ける:
 /// `PagePixelBuffer` は不透明な絵も透明つき(`premultipliedFirst`)で持ち、ImageIO が返す不透明な絵はそうならない。

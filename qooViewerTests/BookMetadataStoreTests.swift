@@ -5,7 +5,7 @@ import Testing
 @testable import qooViewer
 
 /// メタデータのストアの付け替えの更新日(2026-12-15、段 R ―― 以前と同じ: 開いたときの付け替えは今にし、アプリの中の移動は進めない。
-/// 計画 docs/plans/db-commonization-plan-2026-12-14.md「段 R の中身」)。
+/// 計画 .claude/plans/db-commonization-plan-2026-12-14.md「段 R の中身」)。
 @MainActor
 struct BookMetadataStoreTests {
     private static let olderDate = Date(timeIntervalSince1970: 1_700_000_000)

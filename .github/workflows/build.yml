@@ -49,11 +49,13 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+      - ".claude/**"
       - "LICENSE"
   pull_request:
     paths-ignore:
       - "**.md"
       - "docs/**"
+      - ".claude/**"
       - "LICENSE"
   workflow_dispatch:
 
@@ -180,6 +182,8 @@ jobs:
             -skip-testing:qooViewerTests/ReadSideTimingTests \
             -skip-testing:qooViewerTests/WriteSideTimingTests \
             -skip-testing:qooViewerTests/ItemChangesTimingTests \
+            -skip-testing:qooViewerTests/BookListsTimingTests \
+            -skip-testing:qooViewerTests/SavedDataWritersTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
             | xcbeautify --renderer github-actions
@@ -209,6 +213,8 @@ jobs:
             -only-testing:qooViewerTests/ReadSideTimingTests \
             -only-testing:qooViewerTests/WriteSideTimingTests \
             -only-testing:qooViewerTests/ItemChangesTimingTests \
+            -only-testing:qooViewerTests/BookListsTimingTests \
+            -only-testing:qooViewerTests/SavedDataWritersTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions
@@ -422,6 +428,8 @@ jobs:
             -skip-testing:qooViewerTests/ReadSideTimingTests \
             -skip-testing:qooViewerTests/WriteSideTimingTests \
             -skip-testing:qooViewerTests/ItemChangesTimingTests \
+            -skip-testing:qooViewerTests/BookListsTimingTests \
+            -skip-testing:qooViewerTests/SavedDataWritersTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
             | xcbeautify --renderer github-actions
@@ -450,6 +458,8 @@ jobs:
             -only-testing:qooViewerTests/ReadSideTimingTests \
             -only-testing:qooViewerTests/WriteSideTimingTests \
             -only-testing:qooViewerTests/ItemChangesTimingTests \
+            -only-testing:qooViewerTests/BookListsTimingTests \
+            -only-testing:qooViewerTests/SavedDataWritersTimingTests \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions

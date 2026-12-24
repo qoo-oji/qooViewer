@@ -140,7 +140,7 @@ final class AppStores: ObservableObject {
     private(set) var launchPreparation: Task<Void, Never>?
     /// 作ったときの選択(AppStores.Dependencies)。起動の後で切り替わる仕事(機能の ON/OFF)も、これに従う。
     private let dependencies: Dependencies
-    /// 保存データの行の窓口(2026-12-14 の段 1。docs/plans/db-commonization-plan-2026-12-14.md)。アプリに 1 つで、
+    /// 保存データの行の窓口(2026-12-14 の段 1。.claude/plans/db-commonization-plan-2026-12-14.md)。アプリに 1 つで、
     /// ウインドウ・タブはこれを共有する(中のコンテキストは窓口の実行者だけが持つ ―― 段 8)。
     let records: Records
 
@@ -332,7 +332,7 @@ final class AppStores: ObservableObject {
             }
         }
         // 規則の設定ファイルを読み終えてから行う起動の仕事(規則・下書き・corpus.json はメインの外で読む ―― 2026-12-17 までは
-        // 組み立ての中でメインで同期に読んでいた。計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。順は以前の
+        // 組み立ての中でメインで同期に読んでいた。計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。順は以前の
         // 組み立ての中と同じ: 以前の対象外のフォルダの引き継ぎ → corpus.json の移し替え → 下書きの移し替え → 名前の読みだけの行の片付け
         // (母体の記録を読む)→ メタデータ生成(母体を読み書きする)。
         launchPreparation = Task { [weak self] in
@@ -464,7 +464,7 @@ final class AppStores: ObservableObject {
     ///   `CollectionStore.allRegisteredBookIDs` / `anyBookmarkData(forBookID:)` ―― 「メタデータの編集」「本の書き出し」「保存データの
     ///   削除」「コレクション表紙の読み込み」)。コレクションにしか無い本も編集・書き出しの対象で、権限もそこにしか無いことがある
     /// これらは登録した本の全件フェッチを伴う(1回引けばキャッシュに残る)。**止めるのは「ライブラリのためだけの仕事」で、
-    /// 「`CollectionItem`に触るもの全部」ではない**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D1)。
+    /// 「`CollectionItem`に触るもの全部」ではない**(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の D1)。
     ///
     /// ■ データは消さない
     /// ONへ戻せば棚は元のまま。止めていた仕事はその場で動き出す(存在確認 → 表紙の待ち行列の組み直し → 自動登録フォルダの走査)。

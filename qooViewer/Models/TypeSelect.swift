@@ -1,7 +1,7 @@
 import Foundation
 
 /// 頭文字で選ぶ(type-select)の入力の控えと規則。ホームのグリッド・ファイルブラウザ・スマートライブラリが同じ規則をそれぞれ写していた
-/// ものをまとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の B9)。
+/// ものをまとめた(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B9)。
 ///
 /// - 前の入力から `resetInterval` 過ぎたら打ち直し(溜めた文字を捨てる)。
 /// - 1 文字(同じ文字の連打を含む)は今の位置の次から一巡、2 文字以上は先頭から。

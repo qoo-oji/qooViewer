@@ -6,7 +6,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 保存データの行の窓口(`Records`。2026-12-14、DB 操作の共通部品化の段 1 ―― docs/plans/db-commonization-plan-2026-12-14.md
+/// 保存データの行の窓口(`Records`。2026-12-14、DB 操作の共通部品化の段 1 ―― .claude/plans/db-commonization-plan-2026-12-14.md
 /// 「確かめる項目(段 1)」)。窓口の公開の口はどれもここから呼ぶ。
 ///
 /// 開き直しを通すものはディスク上の使い捨てのストア(`DisposableStore`)で、窓口とコンテナを `do { }` の中で使い切ってから開き直す

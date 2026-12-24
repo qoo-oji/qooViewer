@@ -121,7 +121,7 @@ extension View {
 // MARK: - ホームのグリッド(2026-09-27)
 
 /// ホームのグリッド(本棚のコレクションの一覧・コレクションの中・スマートライブラリ)の、右クリックの相手の枠
-/// (ホームの操作の統一。監査 #29、docs/plans/home-interaction-design.md)。
+/// (ホームの操作の統一。監査 #29、.claude/plans/home-interaction-design.md)。
 ///
 /// 仕組みはサイドパネルと同じ `SidePanelContextMenuHighlight`(ホバーとメニューの開閉の突き合わせ)。グリッドが自分で 1 つ持ち
 /// (`@StateObject`)、セルは `contextMenuHover(id:in:)` でホバーを知らせるだけ。**枠はセルが描く** ―― 選んであるものを右クリック

@@ -44,10 +44,10 @@ and the "books this app knows" lookups behind Edit Metadata / Export / cleanup) 
 is only work that keeps saved data correct or a user action from failing. Work already running when a flag goes off re-checks it after
 every await before writing or prompting (`CollectionAutoFolderScanner.finishScan`, the launch "remove missing books" offer), and per-window
 copies a feature holds are released when it goes off (`SmartLibraryViewState.releaseBooks`) — 2026-10-25 audit of dependent work, with
-on-device checks, in docs/plans/feature-toggle-audit.md. **Anything that can now be stopped at run time**
+on-device checks, in .claude/plans/feature-toggle-audit.md. **Anything that can now be stopped at run time**
 (`AutoRenameService.stop()`, `CollectionCoverExtractor.cancelAll()`) must let itself be restarted: the stopped side checks
 cancellation *and a generation number* after every await, `stop` nils the Task variables it cancels, and every entry point
-callable from outside checks "am I stopped" (2026-09-21 audit, `docs/plans/feature-toggle-audit.md`). Data is never deleted; books whose layout changed
+callable from outside checks "am I stopped" (2026-09-21 audit, `.claude/plans/feature-toggle-audit.md`). Data is never deleted; books whose layout changed
 while off are remembered in the row window (`CoverRedoRow`, stage 11) and get their covers redone when it is turned back on (docs/14
 「ライブラリ機能の ON/OFF」). **The file browser has the same kind of switch** ("Enable File Browser",
 `AppPreferences.fileBrowserFeatureEnabled`): its items leave Home, the menu bar and every context menu — including all
@@ -62,7 +62,7 @@ enabled feature; with the file browser off, an Open Book… button joins the las
 History button was folded into the history button on 2026-09-28). The mode buttons and Home-menu toggles go through `selectMode` (pressing the current mode's
 button keeps it — until 2026-09-23 it went to another enabled mode, which the user found wrong; the Collections button returns to
 the group and collection that were shown when the screen was left). `.classic` is never a user choice; a mode forced by a flag change is not saved, one
-the user picks is (even while some feature is off). The 8 combinations are tabled in docs/plans/feature-toggle-audit.md and
+the user picks is (even while some feature is off). The 8 combinations are tabled in .claude/plans/feature-toggle-audit.md and
 run by `LibraryFeatureToggleTests.everyCombinationOfTheThreeFlags`. New file
 browser entry points must check the flag (docs/15「ファイルブラウザ機能の ON/OFF」) — including `Window` scenes, which add
 themselves to the Window menu unless `.commandsRemoved()` (the Auto Rename Settings window also closes itself when the

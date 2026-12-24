@@ -6,7 +6,7 @@ import Testing
 @testable import qooViewer
 
 /// 本ごとの 3 つの一覧(履歴・ライブラリ機能が OFF の間に表紙の指定が変わった本・メタデータ生成の母体の記録)を行の窓口の表へ
-/// 移した段 11(2026-12-16、docs/plans/db-stage11-book-lists-plan-2026-12-16.md)。移し替え・開き直し・付け替え・計画の表 2 の 3〜6。
+/// 移した段 11(2026-12-16、.claude/plans/db-stage11-book-lists-plan-2026-12-16.md)。移し替え・開き直し・付け替え・計画の表 2 の 3〜6。
 /// 履歴の移し替えは `RecentFilesAndAccessTests.historyMovesIntoRowsOnce`。
 @MainActor
 struct BookListRowsTests {

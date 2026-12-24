@@ -4,7 +4,7 @@ import CoreGraphics
 /// ディスク上の PDF を開く。**ボリュームを問わず窓口の読み手(`ReadableFile`)を通して読む**(2026-12-17。以前はネットワーク上だけ
 /// 読み込み層を通し、手元は `CGPDFDocument(url)` に場所を渡していた)。
 ///
-/// `CGPDFDocument(url)` はファイルを mmap して読む(ローカルで実測。docs/plans/network-volume-study.md §1.2)。ネットワーク上の
+/// `CGPDFDocument(url)` はファイルを mmap して読む(ローカルで実測。.claude/plans/network-volume-study.md §1.2)。ネットワーク上の
 /// ファイルを mmap すると、読むところごとにページフォルト 1 回ぶんの往復を待ち、接続が切れるとバスエラーで落ちうる
 /// (Apple の「Mapping Files Into Memory」)。読み手の上に `CGDataProvider` の直接読み出しを置いて開く ―― PDF は末尾の相互参照表
 /// からあちこちを読むので、ネットワーク上では書庫と同じく「一度取り寄せたところは手元から」が効く。手元の PDF を読み手で読む差は

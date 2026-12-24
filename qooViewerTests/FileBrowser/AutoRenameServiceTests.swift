@@ -5,7 +5,7 @@ import Testing
 @testable import qooViewer
 
 /// 自動リネームの実行役(Services/AutoRename/)。一時フォルダ(コンテナの中)に合成名の項目を置き、本物の FSEvents と名前の変更で確かめる。
-/// 設計は docs/plans/auto-rename-study.md。
+/// 設計は .claude/plans/auto-rename-study.md。
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(2)))
 struct AutoRenameServiceTests {
@@ -714,7 +714,7 @@ struct AutoRenameServiceTests {
         #expect(harness.store.rule(withID: rule.id)?.targets.first?.state == .enabled)
     }
 
-    // MARK: - 止める・また動かす(環境設定「ファイルブラウザを有効にする」。2026-09-21 の監査 docs/plans/feature-toggle-audit.md の F1・F2)
+    // MARK: - 止める・また動かす(環境設定「ファイルブラウザを有効にする」。2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の F1・F2)
 
     @Test("止まっている間は、外から状態の読み直しやイベントが届いても何もしない。公開している値も空にする")
     func doesNothingWhileStopped() async throws {

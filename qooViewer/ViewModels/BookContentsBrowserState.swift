@@ -256,7 +256,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 書庫の本では最上位を作るのに書庫の一覧が要る。ZIPFoundation の一覧はエントリごとにローカルヘッダーを読むので、
     /// ネットワークボリューム上の本では「エントリ数 × 往復」になり、メインスレッドで取ると数秒 UI が固まった
     /// (2026-09-24 の実測: 1 往復 5ms の模擬で 200 ページの cbz が 2.7 秒。ビューアの初期化もその間待たされ、最初のページが
-    /// 遅れた。docs/plans/network-volume-study.md §2.1)。一覧までを裏で済ませ、状態オブジェクトはメインで組み立てる。
+    /// 遅れた。.claude/plans/network-volume-study.md §2.1)。一覧までを裏で済ませ、状態オブジェクトはメインで組み立てる。
     /// 階層を 1 段ずつ辿る以後の操作は、型コメントのとおりメインのまま(最上位の一覧に比べて軽い)。
     static func make(book: MangaBook) async -> BookContentsBrowserState? {
         if let root = rootWithoutFiles(of: book) { return BookContentsBrowserState(book: book, root: root) }

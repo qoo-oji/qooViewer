@@ -39,11 +39,11 @@
 | 入れ子書庫の一時ファイル | コンテナの `tmp/<pid>/` | `TemporaryFileStore` | 本を閉じる/起動時の掃除で消える |
 
 すべての本ごとのデータの鍵は **bookID = パス文字列**です。パスが変わっても追従できるように、
-各モデルは inode 番号とデバイス番号(`FileNodeIdentifier`)も持ちます(下記)。
+項目ごとの記録(`ItemRecord`)が inode 番号とボリュームの識別(`FileNodeIdentifier`)とブックマークを持ちます(下記)。
 
 ## 行の窓口(`Records`、2026-12-14)
 
-保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は docs/plans/db-commonization-plan-2026-12-14.md)。
+保存データの行を読み書きする共通の口(`Services/Persistence/`。計画は .claude/plans/db-commonization-plan-2026-12-14.md)。
 段 1 で読書位置(`BookReadingState`)、段 2 でブックマーク(`Bookmark`)、段 3 でレイアウトの 3 つの表(`BookLayoutSettings`・
 `PageLayoutOverride`・`PageRotationOverride`)、段 4 で書誌メタデータ(`BookMetadata`)、段 5 でコレクションの 3 つの表(`BookLibrary`・
 `BookCollection`・`CollectionItem`)、段 6 で同定の記録(`ItemRecord`。読み書きするのは `ItemRecords` だけ)を移し、段 11 で本ごとの 3 つの一覧
@@ -69,7 +69,7 @@
   「読めない」と「行が無い」を分けたい所(孤児の表紙・札の掃除・移行)は `allIfReadable` / `isReadable` で確かめる(読めなければ何も消さない)。
   元を消す移行(`BookListMigration`・下書きの移行・同定の記録の移行)は、表か旧列を読めなかった回と、移した行を保存できなかった回は元を残し、
   次の起動でやり直す。記録の片付け(`ItemRecords.keep`)は、札の鍵を持つ表(`Owner.keyTables`)か記録の表を読めなかった回は何もしない
-  (2026-12-17 のレビュー、計画 docs/plans/review-fixes-2026-12-17.md。以前は読めなかった表を「行が 0」として元を消し、札を外していた)。
+  (2026-12-17 のレビュー、計画 .claude/plans/review-fixes-2026-12-17.md。以前は読めなかった表を「行が 0」として元を消し、札を外していた)。
 - 保存に失敗した回は、変更を文脈に残したまま false を返し、次の保存がもう一度書く(写しは書いた値のまま)。読めない回と保存の失敗は
   テストで起こせる: `Records(container:faults:)` に `RecordFaults`(表の名前ごとの取得の失敗・保存の失敗)を渡す(テストは
   `InMemoryLibrary(faults:)`。`RecordsFaultTests`、2026-12-17)。アプリは `.none` で、判定の閉包を呼ぶだけ。
@@ -83,7 +83,7 @@
   書く口は、書いたメインの処理の 1 回が終わったところで保存を 1 回、実行者へ送る(メインのキューへの予約。同じ処理の中で 1 万行書いても
   保存は 1 回)。機能は保存を呼ばない ―― 以前は `deferred` の書き込みと呼ぶ側の `flush()`・各ストアの `save()`・`ItemRecords.save()`・
   ビューアの読書位置の 0.4 秒の予約・実行者の 15 秒後の保存に分かれ、書いたら保存されるかを呼び出し元までたどらないと言えなかった
-  (2026-12-16、依頼者の判断。計画 docs/plans/db-stage8-executor-plan-2026-12-16.md の表 7)。保存を送るだけで待たない。`await` を
+  (2026-12-16、依頼者の判断。計画 .claude/plans/db-stage8-executor-plan-2026-12-16.md の表 7)。保存を送るだけで待たない。`await` を
   またぐ処理は、`await` の前と後で保存が分かれる。ページ送りは 1 回ごとに保存する(デバウンスはメインで保存していた頃に画像の更新を
   遅らせないためのもので、保存はもうメインの外 ―― 1,000 回のページ送りでメインが書き込みの口に使う時間 0.0037 秒 → 0.0032 秒)。
 - 保存を待つのは、保存できたかを使う所(元を消す移行は失敗なら元を残す・表紙の分離の移行の済み印)と、終了
@@ -132,7 +132,7 @@
 
 コンテナの中に永続化するファイル ―― 丸ごとの文書(規則・下書き・コーパス・スマートライブラリの一覧・置き換えの記録)、キャッシュ
 (ページと絵のサムネイル・ページ一覧・タイル)、画像(コレクション表紙・その元画像)―― は `Services/Persistence/Documents.swift` の
-文書の窓口を通して読み書きする(DB 段 10。計画 `docs/plans/db-stage10-documents-plan-2026-12-16.md`)。
+文書の窓口を通して読み書きする(DB 段 10。計画 `.claude/plans/db-stage10-documents-plan-2026-12-16.md`)。
 
 - 機能が持つのは置き場(`DocumentFolder` の `static`)と名前・`DocumentRef` だけで、コンテナの URL も `FileManager` も持たない。
   置き場の場所(Application Support・Caches・`<bundle id>` の段・求められなかったときの倒し方)は窓口が種類ごとに決め、以前と同じ。
@@ -166,8 +166,7 @@
 3. **`#Predicate` で絞り込まない。** `#Predicate<BookReadingState> { $0.bookID == bookID }` の
    ような絞り込みが、レイアウト変更直後などに**0件を誤って返す**ことが実機で確認された
    (キャプチャしたローカル変数名がモデルのプロパティ名と同名なのが関係している可能性が高い)。
-   全件フェッチして Swift 側で filter し、各ストアが辞書のキャッシュを持って insert/delete のたびに差分を反映する
-   (行の窓口へ移した表 ―― 上の「行の窓口」―― では、写しは窓口が持つ)。
+   全件を読んで Swift 側で引く(写しは行の窓口が持つ ―― 上の「行の窓口」)。
 4. **後から属性を追加するときは、宣言時のデフォルト値を必ず付ける**(`var updatedAt: Date = Date()`)。
    無いと、その属性が無かった頃のデータを開く際に「Validation error missing attribute values
    on mandatory destination attribute」で起動できなくなる(当時のお気に入りの `updatedAt` で実際に踏んだ)。
@@ -179,8 +178,7 @@
    互換を持たない ―― 依頼者 2026-12-16)。
 6. `@Model` の型(`BookLibrary` / `CollectionItem` など)に `Identifiable` を付けない(付けると MainActor 自動分離の
    影響で `PersistentModel` に適合しないというビルドエラー)。`ForEach(..., id: \.id)` で使う。
-7. `save()` の失敗を `try?` で握りつぶす箇所が多いが、ストアは `lastSaveErrorMessage` に残して
-   `NSLog` する(Console.app で追える)。行の窓口へ移した表の保存の失敗は、窓口が統合ログ(カテゴリ `Records`)に残す。
+7. 保存の失敗は、行の窓口が統合ログ(カテゴリ `Records`)に残す(Console.app で追える)。
 8. **ストアが開けないときの復旧**: `modelContainer` の生成に失敗すると、起動時に「保存データを
    削除して作り直すか」を尋ねる `NSAlert` を出す。削除は `pendingStoreResetDefaultsKey` を立てて
    **終了時/次回起動時に**、SwiftData の実ファイル(sqlite + -wal/-shm)を `FileManager` で消す
@@ -189,15 +187,14 @@
    消えた id への書き込みは何もしないので、ほかの所が行を消しても書き手へ知らせなくてよい(2026-12-14。以前の読書位置は
    `ViewerViewModel` が行を握ったまま書くので、消す側が `bookReadingStatesDidDelete` を投げて書かせなかった)。
    `ReadingStates.prune` は今開いている本(`ViewerViewModel.openBookIDs`)を消さないまま(消すとそのウインドウはもう書けない)。
-   窓口へまだ移していない表は、これまでどおり消した行を握らないこと。
 10. 保存はまとめて行う。窓口が書いた回の終わりに 1 回(段 8。以前はページ送りのたびの保存を 400ms デバウンスし、本を閉じるときに
     確定させていた)。一括登録(`upsertAll`、`setPageLayoutStates`、`clearPageLayoutStates`)は 1 回の処理の中で書き、通知を1回にする
     (JSON 読み込みが1行ごとに SQLite へ書いて非常に遅かった)。
 11. **モデルを変えたら、スキーマの世代を1つ足す**(`StoreSchemaGuard.generations`)。足し忘れは
-    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 11(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
+    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 12(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
     `autoFolderVolume`。8: 2026-12-13、項目ごとの記録 `ItemRecord`。9: 2026-12-13、記録の `mountVolume` と
     `BookLayoutSettings.externalCoverPath`。10: 2026-12-16、本ごとの 3 つの一覧の表。11: 2026-12-17、`autoFolderVolume` を外した。
-    7〜11 はまだリリースしていないので指紋を書き換えてよい ―― 6 までの行はリリース済みで、もう書き換えない)。
+    12: 2026-12-21、`ItemRecord.name`。どの世代も 1.91 までにリリース済みなので、指紋はもう書き換えない ―― 次にモデルを変えたら 13 を足す)。
 12. **足した列は、ディスク上の使い捨てストアで「書く → 閉じる → 開き直す」を通す**
     (`StorePersistenceTests` / `DisposableStore`)。メモリ内のストア(`InMemoryLibrary`)は
     開き直しも移行も通らない。
@@ -298,16 +295,16 @@ bookID(パス)が同じでも中身が別物になっていることがありま
 
 ## 移動・リネームへの追従
 
-4つのモデル(`Bookmark` / `BookLayoutSettings` / `BookMetadata` /
-`CollectionItem`)は作成時の `FileNodeIdentifier` を持ち、本を開くたびに各ストアの
-`reconcileBookIDIfMoved(book:)` が「現在のパスに行が無く、同じファイルの行がある」なら bookID を
+本ごとの行(`Bookmark` / `BookLayoutSettings` / `BookMetadata` /
+`CollectionItem`)の手がかりは項目ごとの記録(`ItemRecord` の `FileNodeIdentifier`)にあり、本を開くたびに各ストアの
+`reconcileBookIDIfMoved(book:candidates:)` が「現在のパスに行が無く、同じファイルの記録の行がある」なら bookID を
 書き換えます(同一ボリューム内の移動・リネームだけ。ボリュームをまたぐ移動は諦める)。
 JSON 読み込みの重複判定も同じ識別子を使います。開いたときの付け替えは、レイアウト(本の設定の行)とメタデータの行の更新日を今にします
 (「ブックマーク・レイアウトの編集」の一覧の日付が開いた時刻になる)。アプリ自身が移した本の付け替え(下)は更新日を進めません。
 
 **アプリ自身が移した・名前を変えた本は、開くのを待たずに付け替える**(2026-09-19。`BookRecordRelocator` / `BookRelocationPlan`)。
 ファイルブラウザの操作・取り消し・自動リネームは `FileItems` を通り、新旧のパスが `FileSystemChange.relocations` で届くので、
-5 つのストアの行と読書位置(`BookReadingState`)の `bookID` を新しいパスへ書き換える。フォルダごと動かした中の本もまとめて、
+4 つのストアの行と読書位置(`BookReadingState`)の `bookID` を新しいパスへ書き換える。フォルダごと動かした中の本もまとめて、
 **別ボリュームへの移動でも**(inode とブックマークは新しい場所で取り直す ―― それまでは追えず、棚で「見つからない」本になって次の起動の
 掃除の候補に挙がった)。移った先のパスにすでに行があるストアでは付け替えない(上の追従と同じ規則)。
 ただし**「置き換える」で移した・写した行き先**(`FileSystemChange.replaced`)は、そこにあった本の保存データを新しい本に
@@ -426,8 +423,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 通知は**どの本のものかを付ける**(2026-09-25 の監査)。本を問わない通知は開いている全冊のビューアに全件のフェッチと組み直しをさせる
 (付け替えは移動・リネームのたびに起きる)ので、`LayoutStore` / `BookmarkStore` の付け替え(`applyBookRelocation`)は付け替えた本の ID を
 `SavedDataChange.bookIDs` に入れ、ビューアは `concerns(_:)` で自分の本(新旧どちらか)の
-ものだけ受ける。本を開くときの Bookmark の全件フェッチ・ファイルの識別子(`FileNodeIdentifier`)は 1 回ずつにして、5 つのストアの
-`reconcileBookIDIfMoved(book:knownIdentifier:)` へ同じ値を渡す(以前は全件フェッチが 2〜3 回、識別子が最大 7 回)。差し替えと判断して
+ものだけ受ける。本を開くときのファイルの識別子(`FileNodeIdentifier`)は 1 回だけ求め、4 つのストアの
+`reconcileBookIDIfMoved(book:candidates:)` へ同じ候補を渡す(以前は全件フェッチが 2〜3 回、識別子が最大 7 回)。差し替えと判断して
 ブックマークを消したときも `.bookmarksDidChange` を出す(以前は出さず、編集ウインドウの一覧が消えた行を持ち続けた)。
 `BookMetadataStore.allRecords()` は `revision` が同じ間は控えを返す。1 冊ずつの書き込み(`notifyChanged`)・まとめての書き込みは、
 控えが今の `revision` のものなら**書いた本の項目だけを差し替えて**次の `revision` の控えにする(`advanceRevision(changing:)`、
@@ -453,8 +450,9 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 - **利用者が作ったデータの JSON が読めないとき**(I13): スマートライブラリ・よく使う項目・自動リネームの規則は、読めなかった元の値を
   `<鍵>.unreadable-<日時>` へ写してから空で始める(同じ中身の写しが既にあれば足さない。知らせは無い)。写しは全削除で消え、
   `qooViewer.pref.*` の外なので書き出しには入らない。それ以外の JSON(履歴・キー割り当て・ログなど)は今まで通り黙って既定で始める。
-- **窓口の外に残すもの**: `NSTableView` の列の自動保存、`@AppStorage`(環境設定の画面の選んだ区画 ―― `SettingsNavigator` が同じ鍵へ
-  書いて切り替える ―― と、リソースモニタの畳んだ組)、Sparkle の `clearFeedURLFromUserDefaults`、Finder の別名の読み
+- **画面が設定の値を束縛で持つときは `SavedSettingBinding`**(窓口の中の束縛。2026-12-18 ―― 以前は画面が `@AppStorage` を直に使っていた)。
+  環境設定の画面の選んだ区画と、リソースモニタの畳んだ組が使う。
+- **窓口の外に残すもの**: `NSTableView` の列の自動保存、Sparkle の `clearFeedURLFromUserDefaults`、Finder の別名の読み
   (`CFPreferencesCopyValue`)、起動時の `register(defaults:)`(ツールチップの待ち時間)。テストが保存の生の姿を確かめる所は
   UserDefaults の領域(`PreferencesSuite.storedDomain`、`AppleLanguages`)か `SavedSettings.store` を直に読む。新しい設定の読み書きは窓口を通し、ここへ足さない。
 
@@ -618,7 +616,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   押せるのに何も起きなかった。淡色にできないキー・マウスの割り当て(ブックマーク・自動レイアウト)は、断ったときに理由
   (シークレットウインドウ / シークレットフォルダの本 / この本)をトーストで出す(`ViewerView.noteNothingIsRecorded`。2026-10-04 の監査 X-10)。
 - **その場限りの本**(`MangaBook.isTransient`)は通常ウインドウでも同じものを書かない
-  (`skipsPersistence = isPrivateWindow || book.isTransient`)。sourceURL が先頭1枚の画像で
+  (`skipsPersistence` は `isPrivateWindow || book.leavesNoRecord` で決まる ―― `ViewerViewModel.recordingRule`)。sourceURL が先頭1枚の画像で
   しかなく、本の識別子として使えないため。
 - **フォルダのアクセス権だけは例外**(本の記録ではなく権限そのものなので、どちらでも保存してよい)。
 - シークレットウインドウ固有: 履歴の**表示**も隠す、タイトルの「(シークレット)」表記。
@@ -638,7 +636,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   (`SmartLibraryCatalog.persistingCount`。読むのは許す。一覧は 2026-11-03 まで書いていた)。**ホームのモード(`qooViewer.welcome.mode`)は
   表示の設定なのでシークレットウインドウでも保存する**(インスペクタの表示などと同じ。利用者の判断 2026-11-03)ので、そこでスマートライブラリを選ぶと次の起動で
   通常の窓がスマートライブラリで開き、その窓が記録する ―― シークレットウインドウが書いたわけではない。
-- **書く口が「記録するか」を受ける**(2026-12-16、要求 Q38。計画 [plans/write-permission-plan-2026-12-16.md](plans/write-permission-plan-2026-12-16.md))。
+- **書く口が「記録するか」を受ける**(2026-12-16、要求 Q38。計画 [.claude/plans/write-permission-plan-2026-12-16.md](../.claude/plans/write-permission-plan-2026-12-16.md))。
   窓口の書く口(`Records.insert`・`update`、`ItemRecords.register`・`backfill`、`DocumentFolder.write`・`saveLatest`)は `Recording`
   (`.kept` / `.discarded`)を必須の引数で受け、`.discarded` なら何も書かない(書かなかった `insert` は写しに無い id を返し、続く `update` は
   何もしない)。消す・付け替える・移し替えの口は引数を持たない。値を決めるのは機能で、本の痕跡(読書位置・ブックマーク・レイアウト・メタデータ・
@@ -652,7 +650,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 ### シークレットフォルダ(2026-10-03)
 
 利用者の要望で、メタデータの編集ウインドウの「除外フォルダ設定」(メタデータの登録だけを止めていた)を作り直した。調査・決定事項の
-全体は [plans/secret-folder-plan.md](plans/secret-folder-plan.md)。
+全体は [.claude/plans/secret-folder-plan.md](../.claude/plans/secret-folder-plan.md)。
 
 - **指定したフォルダの中(サブフォルダを含む)の本は、どの窓で開いても保存データに何も残さない。** 判定は窓ではなく本の場所で、
   開いた時点の値を本に持たせる(`MangaBook.isInSecretFolder`。`BookOpening.open` が読み込んだ直後に入れる)。**書き込みは書く瞬間の一覧で
@@ -725,7 +723,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
     先の回が取り消されて 1 つの回にまとまると、並びの先頭がシークレットの本なら並びごと回され、ふつうの本はシークレットウインドウの
     「次の本へ」の先にしか無かった)。残りの開く意図は**回し終えた後に**取る(回した側の `BookOpening.open` が今ある窓の意図を進めるので、
     頼まれた時点の意図では照合に落ちる)。詳しくは [04](04-book-loading.md) の「Dock・Finder からの「開く」」。
-  - **次の本・前の本で回した本は「越えた」ことにする**(2026-10-04 の監査 O-10・決定 3。`AppState.passedOverBook`)。ノーマルの窓は
+  - **次の本・前の本で回した本は「越えた」ことにする**(2026-10-04 の監査 O-10・決定 3。`BookOpening.passedOverBook`)。ノーマルの窓は
     今の本のままなので、以前は次にまた同じ本を探し当てて回し続け、その先へ進めなかった。同じ向きの次の一歩は回した本(一覧の並びなら
     その位置)から探し、逆向きは今の本から。この窓で次の読み込みを始めたら・本を閉じたら捨てる。
   - **サイドパネルのフォルダブラウザの通り抜けの移動**(画像のフォルダへ入るだけで本が映る。履歴に残さない要求)も回すが、**焦点を
@@ -771,6 +769,6 @@ StackNest が本の同一性(manifest の `bookIdentity`)を付けた本は、�
 |---|---|---|
 | 本ごとの保存データの削除 | 環境設定「リセット」→「保存データの削除」ウインドウ | 選んだ本の読書位置・ブックマーク・レイアウト・メタデータ・コレクションの登録(コレクション表紙も)。実在判定は3値(exists/missing/unknown)で、アクセス権が無くて確認できない本を「消えた」と誤解させない |
 | 履歴の削除 | 同「履歴の削除」ウインドウ | 選んだ履歴。ブックマークは解決しない |
-| ブックマークの全削除など | 各編集ウインドウ | 「レイアウトをすべて削除」は**狭義のレイアウト**(読み方向・見開き強制・ページ順・ページ単位の設定)だけ。コレクション表紙・切り出し位置・書き出し用のカバー・コントラスト補正は残す(`LayoutStore.discardPageLayout`。2026-10-04 の監査 BE-2 まで行ごと消していた。編集ウインドウの 2 つの確認と書き出し後の片付けは `BookDataDeletion` を通る ―― テストが呼び出し側の消し方を確かめる、レビュー R1-4) |
+| ブックマークの全削除など | 各編集ウインドウ | 「レイアウトを全削除…」は**狭義のレイアウト**(読み方向・見開き強制・ページ順・ページ単位の設定)だけ。コレクション表紙・切り出し位置・書き出し用のカバー・コントラスト補正は残す(`LayoutStore.discardPageLayout`。2026-10-04 の監査 BE-2 まで行ごと消していた。編集ウインドウの 2 つの確認と書き出し後の片付けは `BookDataDeletion` を通る ―― テストが呼び出し側の消し方を確かめる、レビュー R1-4) |
 | すべてのデータを削除 | 環境設定「リセット」 | **フォルダのアクセス権を除く、このアプリがディスクに保存したすべて**(ストアの実ファイル・キャッシュ・コレクション表紙の2つの保管庫・ファイルブラウザの「置き換える」の退避の記録・UserDefaults)。予約(`pendingFullResetDefaultsKey`)して**終了時**に実行し、次回起動時にも再確認する(開いたまま消すと didSet やウインドウ位置の保存が書き戻す)。起動時の再確認は**どのストアよりも先**(`AppStores.init` の先頭。以前は環境設定などが読み終えた後の `modelContainer` の中だけで、書き戻されて環境設定が残っていた)、対象も予約時と同じ範囲(表紙の元画像・札のキャッシュを含む)。実行前の確認と、実行後の終了は必須 |
-| 書き出し後の後始末 | 環境設定「レイアウト」形式ごとの「保存データ/履歴: 削除」 | 書き出した本のぶんだけ。保存データはブックマーク・狭義のレイアウト・メタデータ・読書位置で、コレクションの登録・コレクション表紙・切り出し位置は残す(2026-10-04 の決定 7) |
+| 書き出し後の後始末 | 環境設定「レイアウト」形式ごとの「表示している本を書き出したとき」の保存データ・履歴の「削除」 | 書き出した本のぶんだけ。保存データはブックマーク・狭義のレイアウト・メタデータ・読書位置で、コレクションの登録・コレクション表紙・切り出し位置は残す(2026-10-04 の決定 7) |

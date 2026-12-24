@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import qooViewer
 
-/// 段 6 の速さの確かめ方の数(計画 docs/plans/db-stage6-identity-records-plan-2026-12-15.md の表 6)。前の数は段 6 の前の作業ツリーで
+/// 段 6 の速さの確かめ方の数(計画 .claude/plans/db-stage6-identity-records-plan-2026-12-15.md の表 6)。前の数は段 6 の前の作業ツリーで
 /// 同じテストを流して取る(`ItemRecords` の口は段 6 で変わらないので、同じテストがそのまま通る)。
 /// 結果はテストの添付と、手元で読むための標準出力の `S6TIMING` の行。時間は合否にしない(テストは時間を待たない・時間で落とさない決まり)。
 @MainActor

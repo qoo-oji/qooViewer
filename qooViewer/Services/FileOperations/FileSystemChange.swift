@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// **アプリ自身が**ファイルシステムを変えた、という知らせ 1 回ぶん(2026-09-19 の監査。docs/plans/fs-ui-consistency-audit.md)。
+/// **アプリ自身が**ファイルシステムを変えた、という知らせ 1 回ぶん(2026-09-19 の監査。.claude/plans/fs-ui-consistency-audit.md)。
 ///
 /// ■ なぜ要るか
 /// ファイルブラウザができるまで、ファイルを動かすのは必ずアプリの外(Finder)だったので、棚・履歴・サイドパネルは
@@ -84,7 +84,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     /// パスで覚えたフォルダの一覧(よく使う項目・スマートライブラリのフォルダ・シークレットフォルダ)を付け替えた一覧。
     /// 移った先がすでに一覧にあれば、重なったほうを外す(先にあるものを残す)。1 つも移っていなければ nil。
     /// 3 つのストアが「FavoriteLocationStore.relocate と同じ規則」で写していたものをここへまとめた(2026-12-18、
-    /// docs/plans/duplicate-implementations-audit-2026-12-18.md の B6)。
+    /// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B6)。
     func relocating<Item>(_ items: [Item], path: (Item) -> String, rebuild: (Item, String) -> Item) -> [Item]? {
         guard !relocations.isEmpty else { return nil }
         var relocated: [Item] = []
@@ -102,7 +102,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
 
     /// `path`(またはその祖先)が移っていたら、移った先のパス。移っていなければ nil。
     ///
-    /// **比べるのは場所の鍵(`PlaceKey`)、返す綴りは元の綴り**(同定の共通部品の段 A-2、docs/plans/identity-complete-plan-2026-12-13.md)。
+    /// **比べるのは場所の鍵(`PlaceKey`)、返す綴りは元の綴り**(同定の共通部品の段 A-2、.claude/plans/identity-complete-plan-2026-12-13.md)。
     /// `/private/var/…` と `/var/…`、データ側の頭の付いた綴りで届いた知らせも同じ場所に当たる。返すパスは、移った先(`to`)の綴りに、
     /// `path` の元より下の成分を元の綴りのまま付けたもの(`PlaceKey.respell`)。
     func relocatedPath(for path: String) -> String? {

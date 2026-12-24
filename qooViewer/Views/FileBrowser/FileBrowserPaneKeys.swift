@@ -2,7 +2,7 @@ import AppKit
 import Quartz
 
 /// ファイルブラウザの右の一覧(リスト表示の表・アイコン表示の格子)の、キーと編集メニューとクイックルックの共通部分(2026-12-18。
-/// docs/plans/duplicate-implementations-audit-2026-12-18.md の B12)。2 つのビューが同じ `keyDown` の頭・`validateMenuItem`・
+/// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B12)。2 つのビューが同じ `keyDown` の頭・`validateMenuItem`・
 /// クイックルックのパネルの受け渡しを写していたのを、ここ 1 つにした。ビューは `@objc`・`override` の入口だけを持ち、ここへ渡す。
 @MainActor
 final class FileBrowserPaneKeys {

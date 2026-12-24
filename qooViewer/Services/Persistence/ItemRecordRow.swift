@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// 項目ごとの居場所の手がかりの記録(`ItemRecord` の値の型。2026-12-15、DB 操作の共通部品化の段 6 ―― docs/plans/db-stage6-identity-records-plan-2026-12-15.md)。
+/// 項目ごとの居場所の手がかりの記録(`ItemRecord` の値の型。2026-12-15、DB 操作の共通部品化の段 6 ―― .claude/plans/db-stage6-identity-records-plan-2026-12-15.md)。
 /// 欄の意味はモデルのコメントのとおり。読み書きするのは同定の窓口 `ItemRecords` だけで、機能はこの型を見ない(`BookRowAnchors` と鍵の文字列だけ)。
 ///
 /// 本の鍵(`RecordRow`)も自前の id も持たない。鍵(`key`)の重なりは `ItemRecords` が 1 か所で防ぎ、鍵と iノードは窓口の欄の索引

@@ -265,7 +265,7 @@ enum ExportDestinationPanel {
     ///   - window: パネルを付けるウインドウ(nil ならキーウインドウ。WindowSheet)。
     /// - Returns: 選ばれたフォルダ。キャンセルされたらnil。
     ///
-    /// パネルはウインドウのシート(2026-09-27。監査 docs/plans/macos-conventions-audit-2026-09-26.md の 10)なので async。
+    /// パネルはウインドウのシート(2026-09-27。監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 10)なので async。
     static func present(
         for format: BookExportFormat, startingAt: URL?, locale: Locale, window: NSWindow? = nil
     ) async -> URL? {

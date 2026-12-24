@@ -35,8 +35,8 @@ paths:
   `close()` on a window with a sheet never calls the sheet's completion handler (measured), so `WindowSheet` ends its sheet with Cancel from
   `willClose` of every window under it (`CloseWatch`) — several close paths (single-tab red button, Close Window over background tabs, the
   slideshow's Close Tab) call `close()` without checking for sheets.
-  Departures from macOS conventions found so far and whether each is deliberate: `docs/plans/macos-conventions-audit-2026-09-26.md`.
-- **A wait the user can feel shows something** (2026-10-06 responsiveness audit, `docs/plans/responsiveness-audit-2026-10-06.md`):
+  Departures from macOS conventions found so far and whether each is deliberate: `.claude/plans/macos-conventions-audit-2026-09-26.md`.
+- **A wait the user can feel shows something** (2026-10-06 responsiveness audit, `.claude/plans/responsiveness-audit-2026-10-06.md`):
   anything that awaits before opening a book (probes, sibling search, drop pre-scan, collection/history/smart-library/editor-window checks, "Open in
   New Window…", launch reopen) shows the window's `BookLoadingOverlay` through `BookOpening.waitToOpen(in:_:intent:isEnabled:_:)` (2026-12-20; the one
   flow: card, check, then drop the answer if cancelled, superseded or the feature went off — pass the `Intent` only when it replaces this
@@ -95,7 +95,7 @@ matcher before entering (video thumbnail warmer, scanner registration, `makePend
   **before** creating a window (`BookWindowOpener.openSecretBookPrivatelyIfNeeded`), in-window opens post
   `BookOpening.privateRedirect` for `ContentView` — new entry points that open books must go through these. Each book window's
   WindowGroup value is kept equal to the shown book (`ContentView.windowValue`): `openWindow(id:value:)` fronts any window with
-  an equal value instead of creating one. docs/06「シークレットフォルダ」, docs/plans/secret-folder-plan.md.
+  an equal value instead of creating one. docs/06「シークレットフォルダ」, .claude/plans/secret-folder-plan.md.
 - **Tooltips use `.toolTip(_:)` (`Views/ToolTip.swift`), never `.help`** (2026-12-23; check-api-bans COD-266): `.help` can stop appearing
   for the whole window (AppKit bug). Literals and `String.LocalizationValue` are translated, `String` values are shown as is; pass
   tooltip text between views as `String.LocalizationValue`, not `LocalizedStringKey`.

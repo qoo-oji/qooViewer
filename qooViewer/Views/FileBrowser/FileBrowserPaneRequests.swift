@@ -1,7 +1,7 @@
 import AppKit
 
 /// ファイルブラウザの右の一覧(リスト表示・アイコン表示)が、状態(`FileBrowserState`)から受け取る依頼の取り込み(2026-12-18。
-/// docs/plans/duplicate-implementations-audit-2026-12-18.md の B12)。2 つの表示がスクロール位置の戻し・焦点・クイックルック・
+/// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B12)。2 つの表示がスクロール位置の戻し・焦点・クイックルック・
 /// 「この項目を見せて」を「リスト表示と同じ」と書いて写していたのを、ここ 1 つにした。表示ごとに違うのは、項目の矩形の求め方と
 /// 端まで見せる動かし方だけ(`FileBrowserPaneDisplay`)。名前の編集の始め方・待たせ方も同じものを使う(下の extension)。
 @MainActor

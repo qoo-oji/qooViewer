@@ -6,7 +6,7 @@ import Testing
 @testable import qooViewer
 
 /// メタデータ生成(`MetadataGenerator`)と、その母体の記録(`MetadataCorpusStore`)。2026-09-22、
-/// docs/plans/metadata-generator-plan.md。ファイル名からメタデータを作って DB へ書くのはメタデータ生成だけで、機能は本の一覧を
+/// .claude/plans/metadata-generator-plan.md。ファイル名からメタデータを作って DB へ書くのはメタデータ生成だけで、機能は本の一覧を
 /// 記録するだけ・画面は読むだけ、を確かめる。
 ///
 /// 本の名前はすべて架空(docs/02「個人情報の流出防止」)。

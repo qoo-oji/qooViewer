@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// 保存パネル・フォルダ選択・確認のアラートを、**ウインドウに付くシート**として出す(2026-09-27、
-/// docs/plans/macos-conventions-audit-2026-09-26.md の 10)。
+/// .claude/plans/macos-conventions-audit-2026-09-26.md の 10)。
 ///
 /// 以前は約 40 か所が`runModal()`で、パネルが出ている間はアプリ全体が止まっていた(別のウインドウで本を読み進めることも
 /// できない)。macOS の標準では、あるウインドウでの操作から出る確認・保存先の選択はそのウインドウのシートで、ほかの

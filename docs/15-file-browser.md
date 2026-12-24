@@ -2,8 +2,8 @@
 
 改善要望7(2026-09-13〜)。ホームの左ペインの最上部のボタン(2026-12-05 までは画面いちばん上の帯の左端のボタン)で、
 本棚([14](14-library-collections.md))・スマートライブラリと**Finder の代わりに使えるファイルブラウザ**を切り替えます。検討の経緯と決定事項は
-[plans/file-browser-study.md](plans/file-browser-study.md)、段階ごとの計画と引き継ぎは
-[plans/file-browser-plan.md](plans/file-browser-plan.md) にあります。この章は**いま入っているもの**の説明です。
+[.claude/plans/file-browser-study.md](../.claude/plans/file-browser-study.md)、段階ごとの計画と引き継ぎは
+[.claude/plans/file-browser-plan.md](../.claude/plans/file-browser-plan.md) にあります。この章は**いま入っているもの**の説明です。
 
 > **呼び名と形の変更(2026-12-05、利用者の決定)**: UI の「ライブラリ」は、機能としては「コレクション」、個々のものは
 > 「コレクショングループ」に改めた(コードの型名・設定キーはそのまま。「スマートライブラリ」は変えていない。→ [14](14-library-collections.md))。
@@ -217,7 +217,8 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 
 「よく使う項目」と**自動リネームの規則**は保存データの書き出しに入る(利用者の運用: JSON とコレクション表紙の組を
 バックアップとして持つ → [08](08-export-and-import.md#2026-09-23-に足した-4-カテゴリ))。どちらもパスだけを書き、
-取り込み側は実在するフォルダにだけ登録する(読む権限は `FolderAccessStore` が別に持つ)。
+取り込み側は、繋がっているローカルのボリュームに無いフォルダだけを落とす(`BackupFolderPaths.shouldImport`。ネットワークと
+未接続のボリュームの上のものは確かめずに入れる。読む権限は `FolderAccessStore` が別に持つ)。
 
 規則の対象からは `bookmark`・`volumeUUID`・**`confirmedSignature`** を落とす。**確認の印を別の端末から持ち込んでは
 いけない** ―― 持ち込むと、取り込んだ直後から中身を見ずに名前を変え始める(§8 の 2)。印が無ければ利用者が確認し直すまで
@@ -232,7 +233,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 
 ### ホームの形は 2 つの設定の組で決まる(`WelcomeLibraryState.constrained`)
 
-スマートライブラリが OFF のときの 4 通り(スマートライブラリを含めた 8 通りは [plans/feature-toggle-audit.md](plans/feature-toggle-audit.md)。
+スマートライブラリが OFF のときの 4 通り(スマートライブラリを含めた 8 通りは [.claude/plans/feature-toggle-audit.md](../.claude/plans/feature-toggle-audit.md)。
 どの組でも、ON の機能の切り替えボタンだけが左ペインの最上部に並ぶ):
 
 | コレクション | ファイルブラウザ | ホーム | `mode` |
@@ -324,7 +325,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
 (アクティブ化・キーウインドウ・ボリューム・`FileSystemChangeCenter`・カット)は OFF でも残るが、そのたびの仕事はカットの検証とペーストボードの
 `changeCount` の比較だけ。サムネイルのディスクキャッシュの起動時 1 回の刈り込みは設定に関わらず走る(キャッシュは消さない約束なので、上限も守る)。
 
-**抜け漏れの監査(2026-09-21、修正済み)**: 調べた範囲・指摘・直した内容は [plans/feature-toggle-audit.md](plans/feature-toggle-audit.md)(§7 が修正の記録)。
+**抜け漏れの監査(2026-09-21、修正済み)**: 調べた範囲・指摘・直した内容は [.claude/plans/feature-toggle-audit.md](../.claude/plans/feature-toggle-audit.md)(§7 が修正の記録)。
 
 ## 効果音(2026-09-13、ユーザー要望。qooLibrary と同じ)
 
@@ -351,7 +352,8 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
 
 - **`FileSystem.run` の上で `FileManager.enumerator(… [.skipsSubdirectoryDescendants, .skipsHiddenFiles, .skipsPackageDescendants])`**
   (「隠しファイルを表示」の間は `.skipsHiddenFiles` を外す。下の「隠しファイル」)。
-  `DirectoryBrowser.listingAsync`(`Task.detached`)は流用しない ―― 応答しない共有で協調プールが塞がる(→ [03](03-architecture.md#並行処理の規約))。
+  作った当時は `DirectoryBrowser.listingAsync` が `Task.detached` だったので流用しなかった ―― 応答しない共有で協調プールが塞がる
+  (2026-09-27 にあちらも `FileSystem.run` へ移した。→ [03](03-architecture.md#並行処理の規約))。
   列挙の入口の失敗はエラーハンドラで拾って投げ直し、空のときだけ実在と読み取り権限を確かめる(読めないフォルダを空と取り違えない)。
 - **全ファイルを出す**(サイドパネルは本だけ)。**子フォルダの中を見ない**(三角も件数も出さない)。
   1 フォルダを開くたびに子の数だけ列挙が増えるうえ、`~/Library` の保護領域に降りた瞬間に TCC のダイアログが出るため。
@@ -392,7 +394,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
   ウインドウのタイトルの「最近の項目」。**「最後に表示したフォルダ」に `<recents>` と書かれていた場合はホームフォルダへ読み替える**
   (`startupLocation`。パスは必ず `/` で始まる)。設定のキー(`qooViewer.pref.fileBrowser.showsRecents`)は読まなくなっただけで、消さない。
   場所は `FileBrowserLocation`(コンピュータ・フォルダ)で持つ。
-- 表示中のフォルダは `FolderChangeWatcher`(FSEvents)で見張り、**見えている間だけ**。アプリのアクティブ化とボリュームの着脱でも読み直す。
+- 表示中のフォルダは `FolderWatch`(FSEvents。`FileSystem.makeFolderWatch(onEvents:)` で作る。以前の名前は `FolderChangeWatcher`)で見張り、**見えている間だけ**。アプリのアクティブ化とボリュームの着脱でも読み直す。
   読み直すのは**フォルダ自身か直下の項目が変わったときだけ**(`FileBrowserState.eventsRequireReload(_:ofFolderSpelledAs:)`。FSEvents はリンクを
   解いたパスで知らせるので `/private/var` の書き方も持つ)。FSEvents は階層全体のイベントを返すので、以前はホームフォルダを表示している間
   `~/Library` の下の書き込みで 0.3 秒ごとに読み直し、前の列挙を取り消すため、列挙の遅いフォルダの配下で書き込みが続くと一覧が出なかった
@@ -405,7 +407,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
 
 ## アプリ自身の変更の知らせ(`FileSystemChange`、2026-09-19)
 
-監査([plans/fs-ui-consistency-audit.md](plans/fs-ui-consistency-audit.md))で見つけた食い違いの大半は、**アプリ自身がアクティブなまま
+監査([.claude/plans/fs-ui-consistency-audit.md](../.claude/plans/fs-ui-consistency-audit.md))で見つけた食い違いの大半は、**アプリ自身がアクティブなまま
 ファイルを動かすようになったのに、それをアプリのほかの部分へ知らせる口が無い**ことから出ていた(棚・履歴・サイドパネルの契機は
 「アクティブ化」だけ、別のウインドウの一覧は FSEvents 頼みでネットワーク上では届かない、祖先の名前の変更は FSEvents でも分からない)。
 
@@ -422,7 +424,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
   - `AppStores.handleFileSystemChange`: 保存データの付け替え(→ [06](06-persistence.md#移動リネームへの追従))が済んでから、棚・履歴の実体確認。
 - アプリの**外**での変更は今までどおり FSEvents とアクティブ化。右ペインの見張りは 2026-09-19 に 3 つ直した: 直下のフォルダの中で項目が
   増減したら読み直す(そのフォルダの変更日と変更日順の並びが古いままだった。書き換えだけでは読み直さない)、イベントがあふれた知らせは
-  表示中のフォルダの上でも下でも読み直す、初めて張るストリームは一覧を読み始める前のイベント ID から(`FolderChangeWatcher.watch(_:startingAt:)`)。
+  表示中のフォルダの上でも下でも読み直す、初めて張るストリームは一覧を読み始める前のイベント ID から(`FolderWatch.watch(_:startingAt:)`)。
 
 ## クイックルック(2026-09-27、監査 27)
 
@@ -448,7 +450,7 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
 
 **記号リンク・エイリアスは先を見せる**(2026-09-29)。`QLPreviewPanel` にリンクの URL をそのまま渡すと、Finder と違ってリンクの
 ファイル自体(「エイリアス、14 バイト」)が出た(実測)。Finder は先をプレビューし、題を「名前 (エイリアス)」にする。そこでまず選択の
-項目そのもので見せ、記号リンク・エイリアスがあれば先をアイコンと同じ規則(`FileBrowserSystemIcon.aliasTarget`: ネットワーク越し・
+項目そのもので見せ、記号リンク・エイリアスがあれば先をアイコンと同じ規則(`FileBrowserLinkResolver`: ネットワーク越し・
 繋がっていないボリューム・保護下は断る)で **FileSystem の上で**解き、解けたものを `FileBrowserQuickLook.Item`(先の URL と
 「名前 (種類の説明)」の題)に差し替えて `reloadData`(`previewItems(for:currentFolder:mountTable:)`。解いている間に選択が変われば捨てる)。
 断られた先はリンク自身のまま(Finder と違ってリンクのファイルが出る)。`FileBrowserQuickLookTests`。
@@ -675,8 +677,8 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
   どのフォルダが変わったか分からない**ので `isUnknownScope` で全体を見直す(以前は何も知らせず、取り消しで戻ったフォルダがツリーに
   出てこなかった)。閉じている行の調べ直しは**まとめて 1 本の `FileSystem` で順に**行う(1 行ずつ投げると、取り消しのたびに閉じた行の数だけ
   スレッドが同時に立った。2026-09-14 の監査)。
-- **Finder など外での変更**(2026-09-14): 開いている行のうちいちばん上のものを FSEvents で見張り(`FolderChangeWatcher(onChangedPaths:)`。
-  ファイル単位のイベントのパスを受け取る版)、**変わった項目の親の行とその項目の行だけ**を上と同じ手当てで読み直す。見張る顔ぶれは
+- **Finder など外での変更**(2026-09-14): 開いている行のうちいちばん上のものを FSEvents で見張り(`FolderWatch`。
+  ファイル単位のイベントのパスを受け取る)、**変わった項目の親の行とその項目の行だけ**を上と同じ手当てで読み直す。見張る顔ぶれは
   開閉・ボリュームの着脱・よく使う項目の変更・子の読み直しのたびに次のランループでまとめて入れ替える。`/` を見張ると FSEvents が
   `/System/Volumes/Data` を頭に付けて知らせることがあるので外して揃える。FSEvents はネットワークの共有では当てにならないので、
   アプリがアクティブになったときに**共有の上の開いている行だけ**を読み直す。使い捨てボリュームで、シェルからのフォルダの作成・削除・
@@ -685,12 +687,12 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
   描き直される」)。原因は 2 段。(1) 開閉のたびに見張る顔ぶれを入れ替えるので FSEvents のストリームを張り直すが、起点を渡して張った
   ストリームにはまず履歴が再生され、`FullHistory` は起点を含むかたまりの変更を**起点より前のものまで**再生し、最後に見張っている根の
   パスを持つ番兵(`HistoryDone`)が届く(FSEvents.h に明記。実測: フォルダ 2 つで 4 件 + 番兵、ホームと `/` で約 4,000 件)。それが
-  そのまま「外での変更」として届き、開いている行が読み直されていた。番兵と、番兵より前に届く起点以前の変更は `FolderChangeWatcher` が
+  そのまま「外での変更」として届き、開いている行が読み直されていた。番兵と、番兵より前に届く起点以前の変更は `FolderWatch` が
   捨てる(`FolderChangeStreamProgress`。自動登録フォルダ・自動リネーム・右ペインの見張りにも効く)。変更が続いている最中の入れ替えで
   まだ渡されていない変更を落とさないよう、直前 1 秒のうちにコールバックが呼ばれていたストリームだけは、受け取った最後の ID を次の起点に
   する。(2) 行の読み直しは、子の顔ぶれ・並び・三角・淡さのどれも変わっていなければ `reloadItem` を呼ばない(`ShownChild`)――
   FSEvents はファイル単位なので、開いているフォルダの直下でファイルが書き換わるだけでも読み直しは頼まれ、`reloadItem(_:reloadChildren:)` は
-  配下の行を全部作り直す。`FolderChangeWatcherTests` が入れ替えで何も再生されないことを見張る。ユーザーの手元で直ったことを確認。
+  配下の行を全部作り直す。`WatchTests` が入れ替えで何も再生されないことを見張る。ユーザーの手元で直ったことを確認。
 - **グループの見出し(ボリューム・ホームフォルダ・よく使う項目)には開閉の印を出さない**(`shouldShowOutlineCellForItem`、2026-09-14、ユーザー報告)。
   `.sourceList` のグループ行はカーソルを乗せると右端に開閉の印(下向きの矢印)を出してセルを縮めるので、よく使う項目の「＋」に合わせると
   矢印が出て「＋」が左へずれた。グループは常に開いておく(`expandItem(group)`)ので、たたむ手段は無くした。ユーザーの手元で直ったことを確認。
@@ -1030,7 +1032,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   ファイルに触らないので読み取り専用でもボリュームでも使える。ファイルの参照は載せないのでペーストは淡色になり、カットの覚えも捨てる。
   一覧のキーは Finder と同じ ⌥⌘C(`FileBrowserEditCommand.copyPathname`)。メニューバーには置いていない。
 - **すぐに削除…**(`FileBrowserOperations.deleteImmediately`): ゴミ箱があっても使わずに完全に削除する。取り消せないので
-  **必ず確認する**(Finder と同じ文面「この項目はすぐに削除されます。この操作は取り消せません。」、既定のボタンは「キャンセル」。
+  **必ず確認する**(Finder と同じ文面「この項目はすぐに削除されます。この操作は取り消せません。」、既定のボタンは無く、Esc が「キャンセル」。
   `confirmImmediateDeletion(of:reason: .requested)`)。その先はゴミ箱の無い場所での ⌘⌫ と同じ道(中にロックされた項目があれば
   確認・`DeleteFilesImmediatelyCommand`・取り消しには積まない)。淡色の条件は「ゴミ箱に入れる」と同じ `canChange`(読み取り専用・
   ビューアで開いている本は断る)。一覧のキーは Finder と同じ ⌥⌘⌫(`FileBrowserEditCommand.deleteImmediately`)。メニューバーの
@@ -1207,7 +1209,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   ペーストを外部由来の URL で無効にする案(計画 §4)は要らなくなった。
 - **取り消せない移動は先に尋ねる**(2026-09-14、ユーザー決定): 移動(⌥⌘V・カットのペースト・D&D)の前に、各項目の元のフォルダへ
   `access(W_OK)` で書けるかを見る(サンドボックスの判定も返し、実測で許可の有無と一致した。`FileBrowserOperations.canPutBack`)。
-  書けない項目があれば「〜の移動は取り消せません」と「移動(既定)/ コピー / 中止」で尋ねる。「移動」は取り消しに積まない
+  書けない項目があれば「〜の移動は取り消せません」と「コピー / 中止 / 移動」で尋ねる(既定のボタンは無い)。「移動」は取り消しに積まない
   (`MoveFilesCommand(isUndoable: false)`。混ざった 1 回の操作ごと積まない ―― ⌘Z は前の操作を戻す)、「コピー」は**戻せない項目だけ**をコピーに
   変え、戻せる項目は移動のまま 1 回で取り消せる。読み取り専用のボリュームと、**POSIX の権限で書けない元のフォルダは尋ねない**
   (どちらも移動そのものが断られる。`posixModeAllowsWrite` がモードビットで見て、POSIX では書けるのに `access` が断る = サンドボックスのときだけ尋ねる)。
@@ -1245,9 +1247,9 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   - 取り消しの題・新規フォルダ・「移動」メニューの中身(ファイルブラウザ用 ↔ 通常で項目の数が変わる)は、`ContentView` が
     `FileBrowserMenuSnapshot` にまとめて `AppState.updateMenu` へ渡し、**`MenuBarMenuGate` で保留してから** `MenuCheckmarkState` へ出す
     (以前は直に詰めていたので、メニューを開いている間に操作が終わる・モードが変わると、macOS 26 のメニューの再構築のクラッシュ条件に当たりえた)。
-- 衝突の確認は「両方を残す(既定のボタン)/ 置き換える / スキップ / 中止」(+「すべてに適用」)。Finder の既定は「置き換える」だが、
-  Return 1 回で既存の項目がゴミ箱へ行かないよう「両方を残す」を既定のままにした。宛先にゴミ箱が無ければ「置き換えると元の項目はすぐに
-  削除されます」と書き足し、「置き換える」を破壊的なボタンにする。
+- 衝突の確認は「両方とも残す / 中止 / 置き換える」(+「すべてに適用」。フォルダ同士は「操作の問い合わせ」の表)。既定のボタンは無い。
+  2026-10-24 に Finder の形へ揃えるまでは「両方を残す(既定のボタン)/ 置き換える / スキップ / 中止」で、宛先にゴミ箱が無ければ
+  「置き換えると元の項目はすぐに削除されます」と書き足していた。
 - **置き換え**(段階 4b、2026-09-14): 既存の項目を同じフォルダの `.qooViewer-replace-<UUID>/<元の名前>` へ退避してから書き、書き終えたら
   退避をゴミ箱へ(直後の ⌘Z で元の項目も戻る)、失敗・中止なら元へ戻す。**退避を作る前に `ReplaceBackupJournal` へ記録し**
   (Application Support/FileOperations/replace-backups.json。空になればファイルごと消す)、片付けたら消す。途中でアプリが落ちると記録が残り、
@@ -1331,7 +1333,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   知らされなかった)。
 - **ロックされた項目**(Finder の「ロック」= `uchg`): `NSWorkspace.recycle` も `trashItem` も項目自身がロックされていると「アクセス権が
   ありません」で断る(中にロックされた項目があるだけのフォルダは送れる。2026-09-14 実測)。そこでゴミ箱へ送る前に、ロックされた項目があれば
-  「“名前”はロックされています。ゴミ箱に入れてもよろしいですか?」(続ける / 中止。既定は中止)と尋ね、続けるならロックを外して送り、
+  「“名前”はロックされています。ゴミ箱に入れてもよろしいですか?」(中止 / 続ける。既定のボタンは無い)と尋ね、続けるならロックを外して送り、
   **ゴミ箱の中でロックを掛け直す**(戻すと元の場所でもロックされている)。ゴミ箱の無い場所の完全削除は中の項目まで見て尋ね、
   外してから消し、消せなければ外したロックを戻す。一部だけがロックされているときは「ロックされた項目をスキップ」も出す(残りだけを送る)。
   コピーの取り消しは自分が作ったものなので尋ねずに外して送る(ロックはコピーにも写る)。
@@ -1339,7 +1341,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   項目自身のロック(rename)、別のボリュームなら中の項目のロックも(コピーしてから元を消すため。`movingIsBlockedByLock`)。続けるなら邪魔をするロックだけを
   外して運び、**運んだ先の同じ場所で掛け直す**(失敗・中止なら元の場所で)。自分が運んだもの・名前を変えたものの取り消しは尋ねずに外して戻す。
   Finder の動作は検索しても情報が割れていて、突き合わせていない。
-- ゴミ箱: `TrashAvailability` で見て、無い場所が混ざれば「すぐに削除されます」の確認(既定のボタンはキャンセル)→ 完全削除(積まない)。
+- ゴミ箱: `TrashAvailability` で見て、無い場所が混ざれば「すぐに削除されます」の確認(既定のボタンは無い)→ 完全削除(積まない)。
 - 新規フォルダ: ファイルメニュー(⇧⌘N。Finder と同じ。「新規シークレットウインドウ」は ⌥⌘N へ移した)・右クリック。
   「名称未設定フォルダ」(ぶつかれば 2 から数えて最初に空いた番号。この機の Finder と 6 通りで突き合わせて同じ、2026-09-14)で作り、表示中のフォルダなら選んで名前の編集を始める(`requests.rename`)。
 - 名前の変更(リスト): 名前の欄は `FileBrowserNameField`。**選ばれた 1 行の名前の文字をもう一度クリックしてダブルクリックの間隔だけ待つ**
@@ -1571,7 +1573,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
 ## 自動リネーム(2026-09-15、ユーザー要望)
 
 よく使う項目(またはその配下)のフォルダの中の項目の名前を、アプリの起動中に規則で自動で変える。検討の経緯・決定事項・実測は
-[plans/auto-rename-study.md](plans/auto-rename-study.md)。コードは `Models/AutoRename.swift`(規則と名前の決め方・書き終わりの判定。純粋関数)、
+[.claude/plans/auto-rename-study.md](../.claude/plans/auto-rename-study.md)。コードは `Models/AutoRename.swift`(規則と名前の決め方・書き終わりの判定。純粋関数)、
 `ViewModels/AutoRenameStore.swift`(規則・除外・実行ログ)、`Services/AutoRename/`(対象の状態・走査・実行役)、`Views/AutoRename/`(設定ウインドウとシート)、
 `Views/FileBrowser/FileBrowserAutoRenameActions.swift`(右クリック)。
 
@@ -1592,9 +1594,9 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
 - 書き終わりを待つ見直しは 10 回までは 1 秒、その後は倍々に最大 60 秒(`unsettledRecheckDelay`。中断したコピーの印が残った項目で、配下の写しを
   取り直す見直しが 1 秒ごとに止まらなかった。同じ監査の A3-2)。見直しの予約はフォルダごとに 1 つで、**早い方の頼みが勝つ**
   (`scheduleRecheck`。長い待ちの予約が、同じフォルダの新しい項目の 1 秒後の見直しを締め出さないように)。
-- 配下を辿る走査(`AutoRenameScanning.visit`)とフォルダの結合(`FileItems.merge`)は再帰しない(明示の積み上げ。辿る順は
+- 配下を辿る走査(`AutoRenameScanner.visit`)とフォルダの結合(`FileItems.merge`)は再帰しない(明示の積み上げ。辿る順は
   再帰のときと同じ。深い木で FileSystem のスレッドのスタックを使い切らないように。同じ監査の A3-3)。
-- 契機: 起動時の走査、規則の変更(変わった対象だけ)、FSEvents(`FolderChangeWatcher(onEvents:)`。フォルダが作られた・移ってきたら配下を読む ―― 同じボリュームの中の移動は
+- 契機: 起動時の走査、規則の変更(変わった対象だけ)、FSEvents(`FolderWatch`。フォルダが作られた・移ってきたら配下を読む ―― 同じボリュームの中の移動は
   中身のイベントが来ない。`MustScanSubDirs` なら配下を全部読む)、ボリュームのマウント、よく使う項目・フォルダの許可・読み取り専用モードの変更、見送った項目の見直し。
   自分が変えた名前のイベントは 5 秒読み飛ばす。**テストの中で走る実物のアプリでは動かさない**(`AppStores` が `start()` を呼ばない)。
 - **見つからない対象**: ボリュームの UUID が登録時と一致しているのにフォルダが無いときだけ、1 秒置いて確かめ直してから**その対象だけを OFF**(`disabledMissing`)にする。
@@ -1748,7 +1750,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
   ファイル(本・画像)はいま読めているフォルダの直下なので、場所を問わず作る。
 - **実体が手元に無いファイルは作らない**(2026-09-14 の監査。以前は動画だけが見ていた): 項目そのもの・フォルダの中の先頭の画像が `SF_DATALESS` なら
   作らず、「作れなかった」とも覚えない(`BookThumbnailer.Outcome.notDownloaded`)。さらに読み取り全体を
-  `DatalessFiles.withoutDownloading`(`setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, …_OFF)`、終われば元の方針へ戻す)で包むので、
+  窓口の `FileAccess.withoutDownloading`(`setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, …_OFF)`、終われば元の方針へ戻す)で包むので、
   確かめた後に追い出された・EPUB の中から辿った、などの取りこぼしも読み取りの失敗になるだけでダウンロードは起きない。
   **本物の追い出されたファイルでは確かめていない**(テストで作れない。方針がサンドボックスの中で掛かり、戻ることだけをテストで見ている)。
 - **PDF の箱**は `CGRect.hasUsablePDFPageSize`(有限・正・1 辺 1,000 万 pt 未満)を通ったものだけ使う(巨大な箱で `Int(_:)` がトラップした。本の表示の `PageLoader` も同じ)。
@@ -1806,12 +1808,12 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
   一覧の `revision`。変わっていなければ提供役がメモリの絵を返すだけ。レビュー 2026-09-29)。セルのメモリの近道(`cachedThumbnail`)は
   リンクでは「描くだけ」で、頼みは続ける(2026-10-04 の監査 FBU-3 ―― 近道で return して解き直しに届かず、消えた・入れ替わった先の
   絵が残った)。`releaseMemory` で忘れる。
-- 先がさらにエイリアスのファイルなら追う(`aliasTarget` が `maxAliasHops` = 8 段まで。輪は諦める)。記号リンクの鎖は `followSymbolicLinks`。
+- 先がさらにエイリアスのファイルなら追う(`FileBrowserLinkResolver` が `maxAliasHops` = 8 段まで。輪は諦める)。記号リンクの鎖は `followSymbolicLinks`。
 - **矢印のバッジはセルが重ねる**(`FileBrowserIconCellView`。絵に焼き込むと先と共有できない)。絵の描き方は `thumbnailKind` = 先の種類
   (`aliasTargetKind`): 本・画像ならページの影、画像フォルダなら**フォルダのアイコン**の上(リンク自身の種類のアイコンは白紙なので使わない)、
   アプリ・その他は影無し。読み終わるまで・断られたときは種類のアイコン(バッジ込み、下記)。
 
-- **先の決め方**(`FileBrowserSystemIcon.aliasTarget`。FileSystem の上)。2026-09-29 の実測: `NSWorkspace.icon(forFile:)` に記号リンクのパスを渡すと
+- **先の決め方**(`FileBrowserLinkResolver`。FileSystem の上)。2026-09-29 の実測: `NSWorkspace.icon(forFile:)` に記号リンクのパスを渡すと
   先のアイコン+バッジになるが、Finder が作ったエイリアスは先がフォルダ・アプリのときしか解かれず、先がファイルなら白紙+バッジのまま
   (エイリアス自身の名前で種類を引く)。そこでどちらも先のパスを**自分で、先に触らずに**決める ―― 記号リンクは `readlink` の値を字面で
   絶対パスにする(`symbolicLinkTarget`。`standardizingPath` は `..` を実体で解こうとして先に触る)、エイリアスはブックマークデータに
@@ -2027,10 +2029,10 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | インスペクタのタグは、ファイルブラウザの項目なら保護下の場所を読まない(行そのもの・リンクの先・途中の段のリンクも、パスの文字列で確かめてから lstat する。ネットワーク越しは読むが、アプリ全体で 1 度に 1 本) | `HomeInspectorTagsModel`(`DirectoryProbe.isOffLimitsUnentered`・`FileBrowserLinkResolver.followSymbolicLinks`・`HomeInspectorRemoteTagReads`。docs/14「インスペクタ」の「タグ」) |
 | 1 冊の本になるフォルダかどうか(メタデータの編集・書き出し・コレクション・インスペクタ。ダブルクリックで開くのは 2026-10-24 から直下の名前だけ ―― 「移動の規則」)は、直下と子フォルダの直下の名前だけを見て、保護下の子フォルダは同じ保護下の場所の中から見ているときだけ読む。`DirectoryBrowser` の一覧(コレクションの作成・本棚へのドロップ・サイドパネル)も同じ規則で子フォルダの中を読む。比べるパスは `/System/Volumes/Data` の頭を外して揃える(2 回目の監査 15・23。以前は `ShelfFolderResolver.role` がホームで「書類」などの中まで読んだ) | `ShelfFolderResolver.isSingleBookFolder` / `DirectoryProbe.mayReadChild` |
 | アイコンは種類だけで引く。`NSWorkspace.icon(forFile:)` と `NSPathControl.url` を使わない。例外はアプリと記号リンク・エイリアスの先で、FileSystem の上で、読んでよい場所だけ(→「アプリケーションのアイコン」「記号リンクとエイリアスのアイコン」) | `FileBrowserIconProvider` / `FileBrowserPathBar`(→「AppKit とすりガラス面」)/ `FileBrowserSystemIcon` |
-| 追い出されたファイル(`SF_DATALESS`)は絵を作らず、読み取りはスレッド単位で実体化を切る | `DatalessFiles.withoutDownloading`(→「サムネイル」) |
+| 追い出されたファイル(`SF_DATALESS`)は絵を作らず、読み取りはスレッド単位で実体化を切る | `FileAccess.withoutDownloading`(→「サムネイル」) |
 | 「このアプリケーションで開く」の候補はファイルに触らず種類(`UTType`)で引く | `OpenWithApplications` |
 | FSEvents は許可なしで届くが、ネットワーク上の場所は見張らない | `FileBrowserState` / `FileBrowserTreeView`(→「一覧の読み込み」「ツリーの三角」) |
-| 塞がる読み込みを積まない: 一覧は同じフォルダを読んでいる最中の読み直しを重ねず読み終えてから 1 回、ツリーの行も同じ、FSEvents のパスは URL を作らず文字列で親を求める(stat しない)、ネットワークの項目の絵は別の枠(2 件)、見張るものが無くなったら FSEvents の続きの位置を忘れる(2 回目の監査 17〜19) | `FileBrowserState.reload`(`inFlightFolderID`)/ `FileBrowserTreeView.loadChildren`(`isLoadingChildren`)/ `FileBrowserThumbnailProvider.maxConcurrentRemoteJobs` / `FolderChangeWatcher.forgetLastEventID` |
+| 塞がる読み込みを積まない: 一覧は同じフォルダを読んでいる最中の読み直しを重ねず読み終えてから 1 回、ツリーの行も同じ、FSEvents のパスは URL を作らず文字列で親を求める(stat しない)、ネットワークの項目の絵は別の枠(2 件)、見張るものが無くなったら FSEvents の続きの位置を忘れる(2 回目の監査 17〜19) | `FileBrowserState.reload`(`inFlightFolderID`)/ `FileBrowserTreeView.loadChildren`(`isLoadingChildren`)/ `FileBrowserThumbnailProvider.maxConcurrentRemoteJobs` / `FolderWatch.watch(_:startingAt:)`(空を渡すと忘れる) |
 
 書く操作に関わるサンドボックスの事実(どれも 2026-09-14 に実測。詳細は「書く操作」「ドラッグ&ドロップ」):
 
@@ -2074,7 +2076,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | 読み取り専用・起動時のフォルダ・フォルダを上に・現在のフォルダまでツリーを展開・ツリーのサブフォルダを右と同じ順に並べる・動画のサムネイルを生成・他のアプリからドロップしたとき・圧縮ファイルの形式・「ファイルブラウザで表示」の行き先・画像フォルダを開くとき・画像ファイルを開くとき | `qooViewer.pref.fileBrowser.*` | 環境設定「ファイルブラウザ」(`SettingsPane.fileBrowser`) |
 | 絵のディスクキャッシュの ON/OFF・上限 | `qooViewer.pref.fileBrowserThumbnailCacheEnabled` / `…LimitMB` | 環境設定「キャッシュ」(ページサムネイルの設定と並べる。ユーザーの判断 2026-09-14) |
 | 絵のディスクキャッシュ | `Caches/<bundle id>/FileBrowserThumbnails/` | 「サムネイル」。「すべてのデータを削除」で消える |
-| 自動リネームの規則・除外・実行ログ | `qooViewer.fileBrowser.autoRename.rules` / `.excludedPaths` / `.activityLog`(JSON / 配列) | 「自動リネーム」。「すべてのデータを削除」で消え(ドメインごと)、「初期設定に戻す」の対象ではない。保存データの書き出しには含めない。実行ログは 500 件まで |
+| 自動リネームの規則・除外・実行ログ | `qooViewer.fileBrowser.autoRename.rules` / `.excludedPaths` / `.activityLog`(JSON / 配列) | 「自動リネーム」。「すべてのデータを削除」で消え(ドメインごと)、「初期設定に戻す」の対象ではない。保存データの書き出しには規則だけを含める(2026-09-23 から。確認の印とブックマークは除く)。除外と実行ログは含めない。実行ログは 500 件まで |
 | 「置き換える」の退避の記録 | コンテナの `Application Support/FileOperations/replace-backups.json` | `ReplaceBackupJournal`。空になればファイルごと消す。読めなかった記録は隣に `replace-backups.unreadable-<日時>.json` の写しを残す(2026-12-16)。**「すべてのデータを削除」で消える**(2026-09-14、ユーザー判断。それまでは対象から漏れていた)。消すのは終了時(と次の起動の最初)で、
 予約した時点では消さない(終了までに走る置き換えが記録を要る)。途中で落ちて隠しフォルダに残っていた元の項目は、記録が消えると戻されず知らされもしない。テスト中はプロセスごとの一時フォルダ |
 
@@ -2155,7 +2157,6 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 - ウインドウを閉じたときにシートで答えを待っていた確認(衝突・ロック)の続きがどうなるかは実測していない(2 回目の監査の「低」)。
 - 一覧の id はパスの `String` なので、正規化(NFC / NFD)だけが違う同じ名前の 2 項目(NFS など、正規化を区別するファイルシステム)は 1 つに見える。
 - 「置き換える」の退避の記録はパスだけで持つ。退避を置いたフォルダの名前を変える・同じ名前の別のディスクを繋ぐと、記録を捨てるか戻せない。
-- 取り消し・やり直しの進捗の帯は、移動の取り消しでは 1 件ずつ数え直す(受領書ごとに運ぶため)。
 
 絵とアプリの候補:
 - 書庫の中の書庫にしかページが無い本、サブフォルダにだけ画像を持つフォルダの本は絵が出ない(本を丸ごと開かないため)。

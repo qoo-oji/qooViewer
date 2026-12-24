@@ -51,7 +51,7 @@ the folder, a share path typed in another case, a folder recreated at the old pa
 volume identifier for the same share (stays "not connected", as auto rename does), hung shares (the existing checks wait there too). No automatic removals, no grace periods, no notices;
 misjudgments of the existing resolvers only add or omit a row in the list. The sync choice is exported (`autoFolderSyncs` in the JSON) and
 imported only into newly created collections. **Clicks,
-selection and keys are the same on every Home grid** (2026-09-27, `docs/plans/home-interaction-design.md`): click selects,
+selection and keys are the same on every Home grid** (2026-09-27, `.claude/plans/home-interaction-design.md`): click selects,
 double-click/Return/⌘↓ opens, ⌘↑/Esc leaves a collection or group, ⌘/⇧ click, marquee, arrows, type-select
 (`GridSelection`, `HomeGridInteraction`; the setting `homeOpensWithSingleClick` makes a plain click open on the shelf and the
 smart library's grid, never in the file browser or the smart library's list, which share the file browser's parts). **There is no
@@ -118,7 +118,7 @@ each state gets a private center/clipboard and `AppStores` does not subscribe. O
 "restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
 (`ItemStatus.isInTrash`; everything the user uses — opening, lists, export, covers, info — reads `ItemStatus.usableURL` (Trash excluded); only code that identifies the same book for saved data — identifiers, saved-data export/import — reads `trackedURL` (Trash followed); never map the 7 answers by hand for these two, and `BookOpening.open` never
-relocates saved data to a path in the Trash). Audit and rationale: `docs/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
+relocates saved data to a path in the Trash). Audit and rationale: `.claude/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
 Tab / ⇧Tab moves keyboard focus between the tree and the list/icon view through `FileBrowserState.requestFocus`
 (the AppKit lists never reached each other through the key view loop; a Tab from the right pane reveals the current folder's row through
 the same `reveal` as "expand to current folder"), and Return in the tree toggles the selected row — an image folder (rule 1 only,

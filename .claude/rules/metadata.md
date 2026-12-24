@@ -19,7 +19,7 @@ page 3. The Edit menu's "Edit Metadata…" **always opens that window** (2026-09
 selects the book and opens the Home inspector with the title field focused — the one-book sheet was removed 2026-09-30): the book selected on Home travels through `MetadataEditorReveal.shared` (value + token, taken once) to
 `MetadataWorkspace.reveal`, which selects the row, clears the filters that hide it and asks the table to scroll to it —
 a book with no row is left alone. In the window, **every parsed book is registered** (2026-09-22; the user found "shown but not saved" meaningless). **Only
-`MetadataGenerator` (one app-wide) derives values from file names and writes them** (2026-09-22, docs/plans/metadata-generator-plan.md —
+`MetadataGenerator` (one app-wide) derives values from file names and writes them** (2026-09-22, .claude/plans/metadata-generator-plan.md —
 five writers with different anchor sets had disagreed and reverted edits): one `ProposalIndex` over the corpus = known books
 (reading states, bookmarks, layouts, favorites) + metadata rows + the book lists features *record* in `MetadataCorpusStore`
 (collection books, smart-library target-folder books — kept while a feature is off, so metadata never depends on a feature

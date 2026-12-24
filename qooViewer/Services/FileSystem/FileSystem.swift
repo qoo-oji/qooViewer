@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// **ファイルシステムの窓口**(計画 docs/plans/fs-commonization-plan-2026-12-17.md)。アプリのファイルシステムへの操作は、すべて
+/// **ファイルシステムの窓口**(計画 .claude/plans/fs-commonization-plan-2026-12-17.md)。アプリのファイルシステムへの操作は、すべて
 /// ここ(`Services/FileSystem/`)の口を通る。実行の場(`run`・`submit`・`withDeadline`)は以前の `FileIO`(改善要望7 段階 2、
 /// 2026-09-13。qooLibrary の `FileIO` を写したもの)を移したもの。
 ///

@@ -77,7 +77,7 @@ extension BookWindowGroup {
 }
 
 extension BookWindowGroup {
-    /// 本を表示するウインドウの`NSWindow.tabbingIdentifier`(2026-09-27、監査 docs/plans/macos-conventions-audit-2026-09-26.md の 7)。
+    /// 本を表示するウインドウの`NSWindow.tabbingIdentifier`(2026-09-27、監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 7)。
     ///
     /// SwiftUIは WindowGroup ごとに別の`tabbingIdentifier`を振る。上の 4 つの WindowGroup は大きさの扱いの都合で分けてあるだけで
     /// 中身は同じウインドウなのに、「ウインドウ ▸ すべてのウインドウを結合」もタブのドラッグも、同じ識別子のウインドウどうしでしか

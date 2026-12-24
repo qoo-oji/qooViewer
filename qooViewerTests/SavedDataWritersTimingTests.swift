@@ -3,7 +3,7 @@ import Testing
 @testable import qooViewer
 
 /// ブックマークのまとめての追加・取り消しの書き戻し・番号の振り直しでメインが使う時間
-/// (docs/plans/saved-data-writers-plan-2026-12-20.md の表 6)。書く口をストアへ集める前後を、同じテストで比べる。
+/// (.claude/plans/saved-data-writers-plan-2026-12-20.md の表 6)。書く口をストアへ集める前後を、同じテストで比べる。
 /// 時間は合否にしない(RecordExecutorTimingTests と同じ決まり)。
 @MainActor
 @Suite(.serialized)

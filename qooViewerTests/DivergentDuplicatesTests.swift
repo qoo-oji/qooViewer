@@ -5,7 +5,7 @@ import Testing
 import ZIPFoundation
 @testable import qooViewer
 
-/// 食い違いのあった重複を 1 つにまとめた部品(計画 docs/plans/divergent-duplicates-2026-12-18.md の表 6)。
+/// 食い違いのあった重複を 1 つにまとめた部品(計画 .claude/plans/divergent-duplicates-2026-12-18.md の表 6)。
 /// どの部品も、まとめる前に一方だけにあった直しを全員が受けることを確かめる。
 @MainActor
 struct DivergentDuplicatesTests {

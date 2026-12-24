@@ -2,7 +2,7 @@
 """CLAUDE.md の決まりのうち、grep で判定できる禁止の書き方を検査する(2026-12-13)。規則の番号(COD-…)は、2026-12-15 に削除した旧い規約
 (docs/conventions/coding.md)の番号をそのまま使う(後から足した規則は要求の番号 Q…。COD-266 だけは 2026-12-23 に空き番号へ足した)。各規則の中身は下の BANS の説明の列。
 
-点検者に読ませて判定していた規則を機械の検査へ移した(docs/plans/conventions-decisions-2026-12-09.md §8)。
+点検者に読ませて判定していた規則を機械の検査へ移した(.claude/plans/conventions-decisions-2026-12-09.md §8)。
 今ある出現は許可の一覧(scripts/ci/api-bans-allow.txt: `規則 パス 数`)に載せ、**増えたものだけ**を止める。減ったら一覧を縮めさせる。
 その行だけ許すときは、行に `qoo-allow: COD-<番号>` と理由を書く(String Catalog の文言は、その項目の comment に書く)。
 既知の限界: 行の頭が `//` の行だけをコメントとして外す。複数行に分かれた呼び出しは見ない。
@@ -48,7 +48,7 @@ BANS = [
     ("Q41", "qooViewer/*.swift", ["qooViewer/Services/FileSystem/*"], r"\bFileSystem\.onCurrentThread\s*[({]",
      "メインで同期にファイルへ触る(ストアを開く所だけ。docs/06「文書の窓口」)"),
     ("Q42", "qooViewer/*.swift", ["qooViewer/Services/Archives/*"], r"^\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|typealias|func|var|let)\s+)?(?:ZIPFoundation|Unrar|SevenZip)\b",
-     "書庫の共通部品(Services/Archives)の外で書庫のパッケージを使う(2026-12-18、docs/plans/zip-writer-plan-2026-12-18.md)"),
+     "書庫の共通部品(Services/Archives)の外で書庫のパッケージを使う(2026-12-18、.claude/plans/zip-writer-plan-2026-12-18.md)"),
 ]
 # 日本語の UI 文言(String Catalog)の禁止語(COD-301・COD-303)
 XCSTRINGS = "qooViewer/Resources/Localizable.xcstrings"

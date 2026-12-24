@@ -2,7 +2,7 @@ import Foundation
 import os
 
 /// 同定・追従の共通部品の窓口 C の答え: 記録した項目(本・フォルダ)が**いまどうなっているか**
-/// (docs/plans/identity-complete-plan-2026-12-13.md の C-2)。
+/// (.claude/plans/identity-complete-plan-2026-12-13.md の C-2)。
 ///
 /// 以前は機能ごとに判定を持っていた(コレクションの `BookLocationResolver.resolve`・履歴の `probeForOpening` / `revalidate`・
 /// 最後の本の `LastActiveBookStore.resolve` / `LastBookPresence`・`StoredBookLocator`・書き出しの一覧・スマートライブラリの

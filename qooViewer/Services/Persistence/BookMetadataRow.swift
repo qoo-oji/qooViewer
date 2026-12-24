@@ -2,7 +2,7 @@ import Foundation
 import QooMetaKit
 import SwiftData
 
-/// 本ごとの書誌メタデータ(`BookMetadata` の値の型。2026-12-14、DB 操作の共通部品化の段 4 ―― docs/plans/db-commonization-plan-2026-12-14.md)。
+/// 本ごとの書誌メタデータ(`BookMetadata` の値の型。2026-12-14、DB 操作の共通部品化の段 4 ―― .claude/plans/db-commonization-plan-2026-12-14.md)。
 /// 列の意味はモデルのコメントのとおり。計算した欄(著者の並び・値の形・巻数の数と書き出し・qooMeta との受け渡しの形・ロックと直した欄)と
 /// 静的な関数は、モデルと BookMetadataRecord.swift の拡張からここへ移した(名前は同じ)。
 ///

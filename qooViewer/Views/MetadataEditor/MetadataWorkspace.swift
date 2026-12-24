@@ -155,9 +155,9 @@ nonisolated enum MetadataValueKey: Hashable, Comparable {
 
 /// 「メタデータの編集」ウインドウの中身: メタデータ生成が並べている本の一覧と、それへの修正。
 ///
-/// qooMeta のアプリの 3 ページ目(確認・編集)の `MetadataWorkspace` を移したもの(docs/plans/qoometa-smart-library-plan.md)。
+/// qooMeta のアプリの 3 ページ目(確認・編集)の `MetadataWorkspace` を移したもの(.claude/plans/qoometa-smart-library-plan.md)。
 ///
-/// ■ メタデータ生成の上で(2026-09-22、docs/plans/metadata-generator-plan.md)
+/// ■ メタデータ生成の上で(2026-09-22、.claude/plans/metadata-generator-plan.md)
 /// 値を作って DB へ書くのは `MetadataGenerator` だけ。この窓が持つのは**行の形**(ロック・直した欄・ルールセット ――
 /// `BookMetadataRowState`)で、直したら**その場で** DB へ書き、メタデータ生成に読み直してもらう(`update()`)。
 /// 提案(値・型に合ったか・推定した巻・シリーズの組)はメタデータ生成の索引から受け取る(`updates`)。
@@ -308,7 +308,7 @@ final class MetadataWorkspace {
         let workspace = MetadataWorkspace(generator: generator, store: store)
         // 行を組む重い部分(名前順の順位・数千冊ぶんの行・並べ替え)は画面の外で行う(表示の切り替えの監査の 17、2026-09-27)。
         // 以前はここで reloadAll をメインで呼んでいて、窓を開いた直後にメインが止まり、読み込み中の表示(ProgressView)まで
-        // 固まっていた(docs/plans/qoometa-smart-library-plan.md の実測: 2,500 冊で 0.7〜1.2 秒)。材料はメインで集め、
+        // 固まっていた(.claude/plans/qoometa-smart-library-plan.md の実測: 2,500 冊で 0.7〜1.2 秒)。材料はメインで集め、
         // 組んだ結果をメインで入れる ―― 中身は reloadAll と同じ関数(buildRows)で作るので、結果は以前と変わらない。
         //
         // 組んでいる間にメタデータ生成の回が届いた・DB の行が変わった(revision が進んだ)ときは、組んだものを捨てて、

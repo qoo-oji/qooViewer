@@ -16,7 +16,7 @@ import Foundation
 /// **この型の static メンバは「ブロッキング側」、素のメソッドは「段取り側」**と読める。
 ///
 /// ■ 決めごとの出典
-/// 実測の根拠はすべて qooLibrary(docs/plans/file-browser-study.md §4.2 の表)。個々の理由は各所のコメント。
+/// 実測の根拠はすべて qooLibrary(.claude/plans/file-browser-study.md §4.2 の表)。個々の理由は各所のコメント。
 actor FileItems {
     private let environment: FileOperationEnvironment
     /// false で必ず実コピーにする。**テストのための逃げ道**(進捗・中止・元の検証は、クローンできない

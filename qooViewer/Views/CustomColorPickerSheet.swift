@@ -250,7 +250,7 @@ struct CustomColorPickerSheet: View {
             }
             .disabled(workingColor == picking.initialColor)
 
-            // 確定のボタンは何をするかの動詞(2026-09-27、監査 docs/plans/macos-conventions-audit-2026-09-26.md の 14。以前は「OK」)。
+            // 確定のボタンは何をするかの動詞(2026-09-27、監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 14。以前は「OK」)。
             SheetButtons(confirm: "Choose") {
                 picking.onCancel()
                 dismiss()

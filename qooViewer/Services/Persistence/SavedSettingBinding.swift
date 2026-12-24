@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 画面が設定の値を束縛として持つ口(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の C1)。
+/// 画面が設定の値を束縛として持つ口(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の C1)。
 ///
 /// 以前は画面が `@AppStorage` で UserDefaults を直に読み書きし、`SettingsNavigator` が同じ鍵へ `UserDefaults.standard` で書いていた
 /// (設定の窓口 `SavedSettings` と別の手段で、同じ読み書きを実装していた)。段 9 では「窓口に変化の知らせの口が無い」として外に

@@ -331,7 +331,7 @@ struct QooViewerApp: App {
     /// 終了の時の片付け: この起動が作った一時ファイル(`TemporaryFileStore` のセッションのフォルダ)と、予約した全削除のファイル。
     ///
     /// ファイルに触るのはメインの外(`FileSystem.submit`)で、メインはその終わりを上限付きで待つだけ(要求 Q41。2026-12-17 まではメインで
-    /// 同期に消していた ―― 計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 7)。終了の手続きは同期なので、Task ではなく
+    /// 同期に消していた ―― 計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 7)。終了の手続きは同期なので、Task ではなく
     /// 実行先の終わりを待つ(Task.detached へ逃がすと、終了のほうが先に進んで走らないことがある)。上限を過ぎたら全削除の予約を
     /// 取り下げずに終わる ―― 次の起動のストアを開く前にもう一度消す(`performPendingStoreResetIfNeeded`。消すのは同じ置き場なので、
     /// 2 度目は残りを消すだけ)。
@@ -489,7 +489,7 @@ struct QooViewerApp: App {
             .appEnvironment(stores, locale: currentLocale)
     }
 
-    /// 「自動リネームの設定」ウインドウ(2026-09-15、ユーザー要望。docs/plans/auto-rename-study.md)。
+    /// 「自動リネームの設定」ウインドウ(2026-09-15、ユーザー要望。.claude/plans/auto-rename-study.md)。
     /// 開く場所: ファイルブラウザの右クリック・環境設定「ファイルブラウザ」・ホームメニュー。
     ///
     /// **`Window`シーンは、宣言するだけで「ウインドウ」メニューに項目が並ぶ。** `.commandsRemoved()` は、そのシーンが足す既定の
@@ -497,7 +497,7 @@ struct QooViewerApp: App {
     /// フラグでSceneの宣言ごと囲むことはできない: SwiftUIの`SceneBuilder`が受け付ける条件分岐は`if #available`だけで、
     /// 普通の`if`を書くと型チェックが通らない(実測: "failed to produce diagnostic for expression"))。
     /// 環境設定「ファイルブラウザを有効にする」が OFF の間、上の 3 つの入り口はどれも消える・淡色になるが、この自動の項目だけは設定を
-    /// 見ないので、そこから開けてしまう(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の F1)。`SceneBuilder` は条件分岐できないので、
+    /// 見ないので、そこから開けてしまう(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の F1)。`SceneBuilder` は条件分岐できないので、
     /// ON の間も「ウインドウ」メニューには並べない。OFF にした時点で開いていたウインドウは、自分で閉じる(AutoRenameSettingsWindow)。
     /// 開いている間だけメニュー下端のウインドウの一覧に載せる指定も、あちらにある(`.commandsRemoved()` は一覧からも外してしまう)。
     private func autoRenameSettingsScene(locale: Locale) -> some Scene {
@@ -1062,7 +1062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// - 本のウインドウ: 0 枚から再オープンしたときに AppKit が古い NSWindow を再利用し、一瞬出て消える・真っ白になる不具合の回避
     ///   (docs/13「ウインドウの状態復元」)。開いていたウインドウ・タブが戻らないのは macOS の標準と違うが、回避策を外して不具合が
     ///   戻るほうが怖く、漫画ビューアで作業の状態へ戻る意義は薄い(2026-09-27、利用者の判断。監査
-    ///   docs/plans/macos-conventions-audit-2026-09-26.md の 13)。前回読んでいた本は、環境設定「前回読んでいた本を開き直す」が ON ならアプリ自身が開き直す
+    ///   .claude/plans/macos-conventions-audit-2026-09-26.md の 13)。前回読んでいた本は、環境設定「前回読んでいた本を開き直す」が ON ならアプリ自身が開き直す
     ///   (ContentView の observeWindowBecameKey)。
     /// - 道具のウインドウ: 揃える(同じ日、利用者の指示)。以前は「ウインドウを残して終了」(⌥⌘Q、またはシステム設定で
     ///   「アプリケーションを終了するときにウインドウを閉じる」を OFF)の次の起動で、**道具のウインドウだけが戻り、本のウインドウが
@@ -1636,7 +1636,7 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
     /// 今のものへ差し替える。
     ///
     /// **付けるのはウインドウができた時点**(ContentView の WindowAccessor。2026-09-27、監査
-    /// docs/plans/macos-conventions-audit-2026-09-26.md の 12)。以前は本を開いたとき(ViewerView.setUpWindowObservers)だけ付けていたので、
+    /// .claude/plans/macos-conventions-audit-2026-09-26.md の 12)。以前は本を開いたとき(ViewerView.setUpWindowObservers)だけ付けていたので、
     /// 本を一度も開いていないタブ(ホームだけのタブ・⌘T で足したタブ)が前面だと、赤い閉じるボタンが AppKit の既定の閉じ方になり、
     /// 確認なしにそのタブ 1 枚だけを閉じていた ―― 同じウインドウでも、前面のタブが本を開いたことがあるかで結果が変わった。
     /// ViewerView も本を開くたびに呼ぶ(参照先の差し替え。付いていなければここで付く)。
@@ -1861,7 +1861,7 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
     /// 確認する」がONの場合に限り、本当に閉じてよいか確認するダイアログを表示し、「ウインドウを閉じる」なら
     /// `close`を呼ぶ。設定がOFF、またはタブが1つ以下のときは確認なしで`close`を呼ぶ。
     ///
-    /// 確認はこのウインドウのシート(2026-09-27。Safari と同じ。監査 docs/plans/macos-conventions-audit-2026-09-26.md の 10)。
+    /// 確認はこのウインドウのシート(2026-09-27。Safari と同じ。監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 10)。
     /// 以前は`runModal()`のアプリモーダルで、答えるまでほかのウインドウも止まっていた。シートが既に出ていれば
     /// (確認の最中に赤いボタン・⇧⌘W をもう一度)何もしない ―― 2 つ目を重ねると、1 つ目に答えた後にもう一度尋ねることになる。
     ///

@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// 保存データの行の窓口(`Records`)が返す・受け取る行の id(2026-12-14、DB 操作の共通部品化の段 1 ―― docs/plans/db-commonization-plan-2026-12-14.md)。
+/// 保存データの行の窓口(`Records`)が返す・受け取る行の id(2026-12-14、DB 操作の共通部品化の段 1 ―― .claude/plans/db-commonization-plan-2026-12-14.md)。
 ///
 /// 中身は窓口が行ごとに振る番号で、SwiftData の `PersistentIdentifier` ではない。SwiftData の識別子は挿入した直後は仮のもので、
 /// 保存すると別の値に替わる(提案 §11 の検索の結果)ので、それを鍵にすると「作った行を後で直す」が保存をまたいで引けなくなる。
@@ -92,7 +92,7 @@ nonisolated protocol RecordRow: StoredRow {
     func relocated(to newBookID: String) -> any StoredRow
 }
 
-/// 同定の記録の札を持つ表(2026-12-16、段 8。docs/plans/db-stage8-window-pairs-plan-2026-12-16.md)。行を作る口(`Records.insert(_:anchors:)`)が
+/// 同定の記録の札を持つ表(2026-12-16、段 8。.claude/plans/db-stage8-window-pairs-plan-2026-12-16.md)。行を作る口(`Records.insert(_:anchors:)`)が
 /// 手がかりを受け取り、窓口がその本の記録にこの札を付ける ―― 行を作る所が別に登録を呼ぶ形だと、取り消しの戻しのように呼び忘れる所が
 /// 出た。札を持たない表は `UnownedRow` で、手がかりを受け取らない `insert` はそちらだけが選べる(どちらかを必ず宣言する)。
 nonisolated protocol OwnedRow: RecordRow {

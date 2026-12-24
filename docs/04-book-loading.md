@@ -92,7 +92,7 @@
    応答しない共有で協調スレッドプールを塞いだ)。中止は FileSystem が中の `Cancellation` へ橋渡しし、走査は区切りごとに
    `BookLoader.checkLoadCancellation()` で見る(借りたスレッドでは `Task.isCancelled` が常に false)。
 
-**開く前の確かめも同じ札で覆う**(2026-10-06 の応答性の点検 R2。[plans/responsiveness-audit-2026-10-06.md](plans/responsiveness-audit-2026-10-06.md))。
+**開く前の確かめも同じ札で覆う**(2026-10-06 の応答性の点検 R2。[.claude/plans/responsiveness-audit-2026-10-06.md](../.claude/plans/responsiveness-audit-2026-10-06.md))。
 `loadingProgress` が立つ前の待ち ―― 次の本/前の本の探索(`stepToSibling`・`openInSequence`)、ドロップ・「開く…」の下調べ(`open(urls:)`)、
 履歴(`RecentFilesStore.resolveForOpening`)・コレクション・サイドパネルのライブラリ・スマートライブラリの確かめ、「新規ウインドウで開く…」の
 下調べ(`BookWindowOpener.openPrepared`)、起動時の前回の本の確かめ ――
@@ -164,7 +164,7 @@
 できます(`ViewerViewModel.prepareBook` のコメント)。
 
 書庫の展開サイズには上限があります(コミット `f2a635f`。細工されたファイルでのクラッシュ防止。
-`ArchiveReading.extract(to:maxByteCount:)` / `dataPrefix`)。
+`ArchiveReading.data(at:limit:)` / `dataPrefix`)。
 
 ## ページの識別子
 
@@ -188,7 +188,7 @@
 
 | プロパティ | 意味 |
 |---|---|
-| `id` | bookID。**パス文字列そのもの**(`sourceURL.path`)。DB のすべての本ごとのデータの鍵 |
+| `id` | bookID。**パス文字列そのもの**(`sourceURL.path`)。DB のすべての本ごとのデータの鍵。StackNest から渡された本だけは、参照が持つ本の同一性の鍵 |
 | `title` / `displayName(locale:)` | 表示名。画像群の本だけ「(N images)」を添える |
 | `sourceURL` | 実体。画像群の本では先頭1枚の画像 |
 | `pages` | `var`。除外・並べ替えの反映で差し替える |
@@ -196,6 +196,8 @@
 | `sourceLayoutHint` | EPUB/PDF が持つ読み方向・見開き強制(`SourceLayoutHint`)。ComicInfo からも作る |
 | `origin` | `.fileSystem` / `.imageFiles` |
 | `isTransient` | 画像群の本。DB へ書かない |
+| `leavesNoRecord` | 記録を残さない本か(画像群の本・一時コピー・シークレットフォルダの本・同一性の鍵の無い StackNest の本) |
+| `stackNestReference` | StackNest から渡された本の参照(ふつうの本は nil) |
 | `isIdentifiedBySourceURL` | 「同じ本を開いているウインドウ」の判定に使えるか(画像群の本は不可) |
 
 ## 書庫の読み取り(ArchiveReading)
@@ -205,10 +207,12 @@ protocol ArchiveReading {
     func listFilePaths() throws -> [String]
     func data(at path: String) throws -> Data
     func dataPrefix(at path: String, maxByteCount: Int) throws -> Data
-    func entryDates() -> [String: Date]            // 「情報を見る」用
-    func entryUncompressedSize(at:) -> Int?
-    func extract(to url: URL, path: String, maxByteCount: Int) throws
+    func data(at path: String, limit: Int64) throws -> Data   // 展開の上限つき
+    func entryDates(at path: String) -> (created: Date?, modified: Date?)   // 「情報を見る」用
+    func entryUncompressedSize(at path: String) -> Int64?
     var residentDecompressionBufferBytes: Int { get }
+    func entriesInArchiveOrder() throws -> [ArchiveEntryDescriptor]   // 書庫の中の順(全件を順に読むとき)
+    func readEntry(at path: String, _ body: (Data) throws -> Void) throws
 }
 ```
 
@@ -244,13 +248,13 @@ protocol ArchiveReading {
 
 ネットワーク越しのボリューム(マウントの `MNT_LOCAL` が立っていない。`NetworkVolumeReading`)にある書庫と PDF は、
 `makeArchiveReader(kind:url:)` / `openPDFDocument(at:)` が**読み込み層 `StagedFileSource` を通して**読みます。ローカル・外付けの
-ディスクは従来どおり各ライブラリが直接開きます。検討・実測・経緯は [plans/network-volume-study.md](plans/network-volume-study.md)。
+ディスクは従来どおり各ライブラリが直接開きます。検討・実測・経緯は [.claude/plans/network-volume-study.md](../.claude/plans/network-volume-study.md)。
 
 - **なぜ**: ネットワーク越しの読みは 1 回ごとに往復を待つ。ZIPFoundation の一覧はエントリごとにローカルヘッダーを読み、unrar は
   ファイルごとのヘッダーを 2 回の素の `read()` で読むので、200 ページの本で数百〜数千回の往復になっていた(1 往復 5ms の模擬で、
   cbz の最初の見開きまで 10.5 秒)。リースを出す実物の NAS では、1.71 でも**アイコン表示でサムネイルを作った後の本だけ**は速く開いた
   (サムネイル作りが一覧を読み、それが Mac 側のキャッシュに残る)。Finder やリスト表示から開く本には下読みが無く、1.71 で約 2 秒、
-  読み込み層で 0.4〜0.65 秒([plans/network-volume-study.md](plans/network-volume-study.md) §10.5)。
+  読み込み層で 0.4〜0.65 秒([.claude/plans/network-volume-study.md](../.claude/plans/network-volume-study.md) §10.5)。
 - **読み込み層**: ファイルを 64KB のブロックに分けて手元の一時ファイル(`TemporaryFileStore` のセッションのディレクトリ)へ写す。
   足りない部分は連続する並びごとに 1 回の大きな読みで取り寄せ、順読みには読んだ量に応じて先読みし(上限 4MB)、本をめくる画面
   (ビューア・ブックマークとレイアウトの編集)で開いた本は、手が空いたら残りを裏で順に取り寄せる(`PageLoader(stagesWholeFile: true)`)。
@@ -341,7 +345,7 @@ Unicode 名を持たない古い RAR4 は文字化けします。unrar ライブ
   「読み込み層が知らないネットワークボリュームの写しが残っている」を異常として出す(`ResourceAnomaly.staleTemporaryFiles` /
   `orphanTemporaryFiles` / `orphanNetworkCopies`)。ネットワークボリュームの写し(`StagedFileSource` の `.staged`)も同じ
   ディレクトリに置く。
-- `TemporaryArchiveFile` の `deinit` が削除を持つ(最後の持ち主が手放した瞬間に消える)。
+- 一時ファイルは `TemporaryFile`(窓口が作る一時の項目)の `deinit` が削除を持つ(最後の持ち主が手放した瞬間に消える)。
 
 環境設定「入れ子書庫をメモリに置く上限」(既定 256MB、0 で常に一時ファイル)がこれらの予算の
 唯一の入口です。上限を2つ3つ並べても意味が伝わらないので、一時ファイルの上限もここから
@@ -350,7 +354,7 @@ Unicode 名を持たない古い RAR4 は文字化けします。unrar ライブ
 ## 構造キャッシュ(BookPageListCache)
 
 `BookLoader.load` の結果(ページの `sortKey` / `displayName` / `folderPath`、および下調べで分かった
-ページの寸法)を、bookID をキーにディスクへ保存します(`schemaVersion` 3、指紋は mtime+size)。
+ページの寸法)を、bookID をキーにディスクへ保存します(`schemaVersion` 5、指紋は mtime+size)。
 
 使い道:
 
@@ -491,7 +495,7 @@ cooViewer のスライドショーは手でページを送るのと同じ処理�
   試し、着いた位置を `bookSequence` にする(`sequence.moved(to:)`)。飛ばした先がシークレットフォルダの本なら、そこでシークレット
   ウインドウへ回す(着いた位置の並びを渡す)。開けた本は「直前の本」とウインドウの値にも、元の要求(開けなかった EPUB)ではなく
   実際に開いた本で残る。期限切れは鳴らして止める。**飛ばした先の本のセキュリティスコープは、候補を替えるたびに開き直す**
-  (`AppState.adoptCandidateScope`。2026-10-04 のレビューの R7-1)。一覧の並びの本はコレクションの項目のブックマークから解いた URL で、
+  (`BookOpening.adoptCandidateScope`。2026-10-04 のレビューの R7-1)。一覧の並びの本はコレクションの項目のブックマークから解いた URL で、
   確かめ終えるとスコープを閉じて返ってくる ―― 以前は要求の URL(飛ばした EPUB)のぶんしか開かず、ブックマークが唯一の許可の本だと
   読めなかった。開けたら飛ばした本のぶんは閉じる(棚の読み替えは棚のフォルダのスコープで読むので残す)。閉じるのは**着いた本の
   スコープを開けたときだけ**(2026-10-05 の監査 A2-2。次の本の先が棚で、その中の本を棚のフォルダのスコープで読んでいるときに閉じて、
@@ -499,7 +503,7 @@ cooViewer のスライドショーは手でページを送るのと同じ処理�
 - **今の本を置き換える読み込みが失敗したら、どの入口でも今の本を残して知らせる**(壊れた書庫・端まで EPUB だった、など)。
   セキュリティスコープ・一覧の並び・着地の指定を表示中の本のぶんへ戻し(`restoreState`)、「“名前”を開けませんでした。理由」をビューアの
   トーストに出す。以前は今の本を閉じてホームとエラーにしていた(「直前の本へ戻る」で戻ってもまた同じ本で閉じ、先へ進めなかった)。
-  戻す先の控えは `AppState.loadRestorePoint`: **読み込みの途中で次の読み込みを始めたら、前の読み込みが取った控えを引き継ぐ**
+  戻す先の控えは `BookOpening.loadRestorePoint`: **読み込みの途中で次の読み込みを始めたら、前の読み込みが取った控えを引き継ぐ**
   (2026-10-05 の監査 A2-1)。今のスコープ・並びは途中だった本のもので、表示中の本のものではない ―― 以前はそれを控えたので、読み込み中に
   「次の本」をもう一度押して次の本も開けなかったとき、表示中の本のスコープが閉じたまま(まだ読んでいないページが読めない)になった。
   読み込み中の「中止」(`cancelOpen`)も、本を表示している窓では同じ控えへ戻す。

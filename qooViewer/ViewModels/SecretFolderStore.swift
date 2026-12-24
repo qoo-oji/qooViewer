@@ -2,7 +2,7 @@ import Combine
 import Foundation
 import Synchronization
 
-/// シークレットフォルダ(2026-10-03、利用者の要望。docs/plans/secret-folder-plan.md)。
+/// シークレットフォルダ(2026-10-03、利用者の要望。.claude/plans/secret-folder-plan.md)。
 ///
 /// **この中(サブフォルダを含む)の本は、どの窓で開いても保存データに何も残さない**。表示している間、その窓はシークレット
 /// ウインドウの見た目(外観一式・タイトルの「(シークレット)」)になり、外の本へ移れば元に戻る。書かないものは

@@ -3,7 +3,7 @@ import SwiftData
 import Testing
 @testable import qooViewer
 
-/// 段 5 の「速さの確かめ方」の数(前の数は HEAD 38446019 の作業ツリーで同じテストを流して取った ―― 計画 docs/plans/db-commonization-plan-2026-12-14.md「段 5 の中身」)。
+/// 段 5 の「速さの確かめ方」の数(前の数は HEAD 38446019 の作業ツリーで同じテストを流して取った ―― 計画 .claude/plans/db-commonization-plan-2026-12-14.md「段 5 の中身」)。
 /// 結果はテストの添付(計画「速さの確かめ方」。CI では xcresult に残る)と、手元で読むための標準出力の `S5TIMING` の行。
 /// 同じ 3 つの測り方を、段 5 の実装の中で後の数として取り直す。時間は合否にしない(テストは時間を待たない・時間で落とさない決まり。消す時間は同じ形でも 2〜30 秒に散る)。
 @MainActor

@@ -653,7 +653,7 @@ final class AppPreferences: ObservableObject {
     /// OFFにすると、ホームからファイルブラウザが消え(帯の切り替えボタンも)、メニュー・右クリックのファイルブラウザの項目
     /// (「ファイルブラウザで開く」を含む)が消え、**ファイルブラウザのためだけの仕事が止まる**(自動リネーム・よく使う項目の中の
     /// 動画のサムネイルの先回り)。ホームの形はスマートライブラリを含む3つの設定の組で決まる(8通りの表は
-    /// docs/plans/feature-toggle-audit.md、決める場所は `WelcomeLibraryState.constrained`)。スマートライブラリOFFのときは:
+    /// .claude/plans/feature-toggle-audit.md、決める場所は `WelcomeLibraryState.constrained`)。スマートライブラリOFFのときは:
     /// - ライブラリON・ファイルブラウザON: 帯(切り替え + ライブラリ)と、本棚かファイルブラウザ
     /// - ライブラリON・ファイルブラウザOFF: ファイルブラウザを足す前の形(帯はライブラリだけ、中身は本棚)
     /// - ライブラリOFF・ファイルブラウザON: ファイルブラウザだけ(帯なし)
@@ -765,7 +765,7 @@ final class AppPreferences: ObservableObject {
     }
 
     /// 形式ごとの設定 1 つの Binding(`ForEach(BookExportFormat.allCases)` の中から画面の部品へ直接渡す)。形式ごとの設定 5 つが
-    /// それぞれ写していた読み書きをまとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の E14)。
+    /// それぞれ写していた読み書きをまとめた(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の E14)。
     private func formatBinding<Value>(
         _ path: ReferenceWritableKeyPath<AppPreferences, [BookExportFormat: Value]>,
         _ format: BookExportFormat

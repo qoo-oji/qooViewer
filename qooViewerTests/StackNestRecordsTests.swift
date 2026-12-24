@@ -6,7 +6,7 @@ import Testing
 @testable import qooViewer
 
 /// ファイルでない本(StackNest から同一性付きで渡された本)の記録を、正規の窓口(同定の記録・Recording・ItemStatus)で扱う
-/// (2026-12-21。docs/plans/external-book-records-plan-2026-12-21.md の表 6)。同一性の付かない本は今どおり記録を残さない
+/// (2026-12-21。.claude/plans/external-book-records-plan-2026-12-21.md の表 6)。同一性の付かない本は今どおり記録を残さない
 /// (StackNestOpeningTests)。
 @MainActor
 struct StackNestRecordsTests {

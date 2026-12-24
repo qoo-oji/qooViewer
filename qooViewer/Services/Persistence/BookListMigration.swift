@@ -1,7 +1,7 @@
 import Foundation
 
 /// 本ごとの 3 つの一覧を、以前の置き場(UserDefaults の 2 つの鍵と corpus.json)から行の窓口の表へ移す(2026-12-16、DB 段 11。
-/// 計画 docs/plans/db-stage11-book-lists-plan-2026-12-16.md の表 1 の 4)。移し替えは窓口の中で閉じ、外に出るのはきっかけ 1 つ
+/// 計画 .claude/plans/db-stage11-book-lists-plan-2026-12-16.md の表 1 の 4)。移し替えは窓口の中で閉じ、外に出るのはきっかけ 1 つ
 /// (`AppStores` の組み立て。履歴と表紙の作り直しは 3 つのストアを作る前、`ItemRecords.migrateIfNeeded` の直後。corpus.json は
 /// 組み立ての後の起動の仕事の初めで、母体を読む・書く所 ―― 名前の読みだけの行の片付けとメタデータ生成 ―― より前)。
 ///
@@ -9,7 +9,7 @@ import Foundation
 /// 要る。古いアプリは新しい表を知らずに落とすので、元を残しても戻り道にならない)。ただし**表を読めなかった回と、移した行を保存できな
 /// かった回は元を残す**(次の起動でやり直す。読めなかった表は空と答え、足した行は書かれない ―― 元を消すと履歴がそのまま失われた。
 /// 2026-12-17 のレビュー)。保存は移した行があるときだけ待つ(下書きの移行と同じ)。corpus.json を読む・消すのはメインの外(2026-12-17 までは
-/// 組み立ての中でメインで同期に読んでいた ―― 計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。
+/// 組み立ての中でメインで同期に読んでいた ―― 計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。
 nonisolated enum BookListMigration {
     /// 以前の履歴の置き場(並び・パス・フォルダか。2026-12-13 より前はブックマークも)。
     static let historyKey = "recentBookEntries"

@@ -185,7 +185,7 @@ enum BookWindowOpener {
     }
 
     /// 新しいウインドウを作る前の 2 手(2026-12-18 に写しをまとめた。
-    /// docs/plans/duplicate-implementations-audit-2026-12-18.md の B16)。
+    /// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B16)。
     ///
     /// 1. すでにこの本を開いているウインドウ/タブがあれば、同じ本をもう1つ開く代わりにそれをアクティブにして true を返す
     ///    (タブなら makeKeyAndOrderFront でそのタブも選ばれる)。探す相手は「これから作ろうとしているウインドウと**同じ性質**のもの」

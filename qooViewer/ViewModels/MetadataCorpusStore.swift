@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// メタデータ生成(`MetadataGenerator`)の母体のうち、**機能が記録する本の一覧**(2026-09-22。docs/plans/metadata-generator-plan.md)。
+/// メタデータ生成(`MetadataGenerator`)の母体のうち、**機能が記録する本の一覧**(2026-09-22。.claude/plans/metadata-generator-plan.md)。
 ///
 /// メタデータは本の情報で、どの機能の持ち物でもない(利用者の指示 2026-09-22)。ライブラリとスマートライブラリは、それぞれが
 /// 知っている本の一覧(パスだけ)をここへ記録し、メタデータ生成はその記録を読む。**機能を OFF にしても記録は残り、メタデータの
@@ -166,7 +166,7 @@ final class MetadataCorpusStore {
         }
         records.delete(removing)
         // 母体はシークレットフォルダの本を記録の前に絞っている(呼ぶ側の recordCollectionBooks・集め直し)。まとめて書くので、本ごとの
-        // 判定は書く口の 1 つの値では表せない(計画 docs/plans/write-permission-plan-2026-12-16.md 表 4「母体」)。
+        // 判定は書く口の 1 つの値では表せない(計画 .claude/plans/write-permission-plan-2026-12-16.md 表 4「母体」)。
         records.insert(inserting, recording: .kept)
         invalidate()
         changes.send()

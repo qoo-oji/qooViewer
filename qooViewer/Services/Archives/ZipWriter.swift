@@ -1,7 +1,7 @@
 import Foundation
 import ZIPFoundation
 
-/// アプリが zip を書く唯一の書き手(書庫の共通部品。2026-12-18、計画 docs/plans/zip-writer-plan-2026-12-18.md)。本の書き出し(CBZ・EPUB)と
+/// アプリが zip を書く唯一の書き手(書庫の共通部品。2026-12-18、計画 .claude/plans/zip-writer-plan-2026-12-18.md)。本の書き出し(CBZ・EPUB)と
 /// コレクション表紙の書き出しが使う。それまでは書き出し用の `ExportArchiveWriter` と表紙の `ShelfCoverArchive` の中に同じ書き方が 2 つあった。
 /// ファイルブラウザの「圧縮」(`ZipCompressor`)はディスクのファイルを流し込む別の書き方で、これを使わない(計画の表 7)。
 ///

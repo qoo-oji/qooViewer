@@ -60,7 +60,7 @@ final class AppState: ObservableObject {
     /// シークレットフォルダの中の本(MangaBook.isInSecretFolder。開いた時点の値)も`leavesNoRecord`に入り、どの窓で
     /// 開いても上と同じものを書かない。本を開かずに書く所(ホームの絵のディスクキャッシュ・コレクションへの追加・
     /// スマートライブラリの一覧・メタデータ生成・表紙の抽出・動画の絵の先作り・書き出しや編集ウインドウのキャッシュ)は、
-    /// 窓ではなく場所で決めるので`SecretFolderStore.isSecretAppWide`で断る(docs/plans/secret-folder-plan.md §3.2)。
+    /// 窓ではなく場所で決めるので`SecretFolderStore.isSecretAppWide`で断る(.claude/plans/secret-folder-plan.md §3.2)。
     /// 窓の性質(履歴の表示・サイドパネル・ほかの本やフォルダへの操作)は**元のモードのまま**で、変わるのは
     /// 見た目だけ ―― ビューアに出ている間、外観一式とタイトルの「(シークレット)」がシークレットウインドウと同じになる
     /// (ContentView.showsAsPrivate)。
@@ -109,7 +109,7 @@ final class AppState: ObservableObject {
     }
 
     /// このウインドウから本の痕跡(読書位置・ブックマーク・レイアウト・メタデータ・履歴・最後に開いていた本・キャッシュ)を書くとき、
-    /// 窓口へ渡す値(2026-12-16、要求 Q38 ―― 計画 docs/plans/write-permission-plan-2026-12-16.md)。シークレットウインドウか、表示中の本が
+    /// 窓口へ渡す値(2026-12-16、要求 Q38 ―― 計画 .claude/plans/write-permission-plan-2026-12-16.md)。シークレットウインドウか、表示中の本が
     /// 記録を残さない本(`leavesNoRecord`。開いた時点の値)か、**書く瞬間に**その本がシークレットフォルダの中なら `.discarded`。
     /// 以前は書く所ごとに `isPrivateWindow || leavesNoRecord` を書いてストアを呼ばずに止め、シークレットフォルダは開いた時点の値だけを見ていた。
     func recording(forBookID bookID: String) -> Recording {

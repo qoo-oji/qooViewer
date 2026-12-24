@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// **アプリ自身が**移した・名前を変えた本の保存データを、新しいパスへ付け替える段取り(2026-09-19 の監査の H1。
-/// docs/plans/fs-ui-consistency-audit.md)。
+/// .claude/plans/fs-ui-consistency-audit.md)。
 ///
 /// ■ なぜ要るか
 /// 保存データ(ブックマーク・レイアウト・メタデータ・棚の本)は `bookID`(パス)で引き、外れたときは本を開いた時点で

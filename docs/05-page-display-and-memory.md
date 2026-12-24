@@ -12,7 +12,7 @@
   スレッドが塞がった。フォルダの本は actor が守る reader に触らないので、actor の上で読む理由が無い。書庫のエントリは従来どおり
   actor の上(`rawData(for:)` は async。待つ間に別の要求が入ってくるが、デコードの枠と in-flight の辞書はそのまま効く)。
 - 同じページへの同時要求は1つにまとめる(in-flight の辞書)。
-- 同時デコード数を絞る: フル画像 2、サムネイルは CPU コア数。表示の要求は先読みより先に
+- 同時デコード数を絞る: フル画像 2、サムネイルは CPU コア数(2〜8)。表示の要求は先読みより先に
   割り込む。
 - 結果は3つの `PagePixelCache` へ入れる(ページ画像/進捗バー用サムネイル 240px/グリッド用
   サムネイル)。ページ画像の上限は環境設定(既定 300MB、1冊あたり)、件数上限 64。
@@ -101,7 +101,7 @@ radius:displayedPageCount:direction:)` に「表示中の2ページの前後 rad
 
 本全体の横長判定の下調べ(`warmUpWideImageCacheForEntireBook`)は、**最初の見開きとその周りの先読みを読み終えてから**始めます
 (待つのは最大 10 秒。2026-09-25)。下調べも PageLoader の actor の上で書庫を読むので、同時に始めると表示と先読みがその後ろで待たされる
-―― ネットワークボリューム上の本で、最初の見開きが数秒遅れた([plans/network-volume-study.md](plans/network-volume-study.md))。近傍の判定は
+―― ネットワークボリューム上の本で、最初の見開きが数秒遅れた([.claude/plans/network-volume-study.md](../.claude/plans/network-volume-study.md))。近傍の判定は
 `primeWideImageCache` が最初の見開きと一緒に済ませます。
 
 **ページの絵を待っている間は見せる**(2026-10-06 の応答性の点検 R1-1・R1-14)。`currentIndex` は押した瞬間に新しいページになるが、絵は

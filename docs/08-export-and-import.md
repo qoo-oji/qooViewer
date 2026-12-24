@@ -25,7 +25,7 @@
    PDF は Author を「, 」でつなぎ Subject(XMP にも `dc:creator` の並びと `dc:subject`)、CBZ は Writer/Penciller を「, 」でつなぎ
    Genre、情報は Notes)。イベント・原作は書かない(合う欄が無い。CBZ の `Tags` は v2.1 草案で、v2.0 の XSD 検証を外すことに
    なるため見送り、2026-09-22)。
-   **巻数の数の欄は並べ替え用の数から作る**(2026-09-22、`BookMetadata.exportableVolumeSort`)。EPUB の `group-position`・PDF の
+   **巻数の数の欄は並べ替え用の数から作る**(2026-09-22、`BookMetadataRow.exportableVolumeSort`)。EPUB の `group-position`・PDF の
    `series_index` は「シリーズの中の位置」なので、qooMeta の巻数(並べ替え用)と意味が同じ。並べ替え用が無い行は表示用を数に
    読んだもの。以前は表示用だけを数に読んでいたので、「上」「総集編2」のように表記が数に読めない本の巻が消えていた。
    書き出したファイルを本として初めて開いたときの取り込みでは、ファイルの巻数を表示用と並べ替え用の両方に入れる
@@ -152,7 +152,7 @@
 - シリーズは calibre(`calibre:series` / `calibre:series_index`)と EPUB3(`belongs-to-collection`
   / `group-position`)の両方。`group-position` は数値必須なので `exportableVolumeSort`
   (並べ替え用の数、無ければ表示用を数に読めたときだけ。整数なら整数表記)。
-- ファイル名は NFC 正規化(`BookExportShared.nfcNormalizedForExport`)。フォルダの本の NFD 名が
+- ファイル名は NFC 正規化(`BookExportShared.swift` の `nfcNormalizedForExport(_:)`)。フォルダの本の NFD 名が
   そのまま zip に入ると読めないリーダーがあるため。
 - ページの名前は **xhtml の名前で重ならないように決め、画像の名前はそれに揃える**(`001-2.xhtml` と `001-2.png`)。2026-12-20 までは
   画像の名前で決めていたので、形式だけ違う同名のページ(`001.jpg` と `001.png`)の xhtml が同じ名前になり、片方が失われた。ページでない
@@ -209,7 +209,7 @@
 
 ## 保存データの JSON 書き出し・読み込み
 
-`LibraryImportExportService` と `LibraryJSONSchema`(`formatVersion` 7)。`Services/LibraryImportExport/` に、入口と、
+`LibraryImportExportService` と `LibraryJSONSchema.swift` の `QooLibraryExportFile`(`formatVersion` 7)。`Services/LibraryImportExport/` に、入口と、
 種類(ブックマーク・レイアウト・メタデータ・コレクション・読書位置)ごとの書き出しと読み込みを分けて置いてあります。qooViewer 専用の
 1ファイルで、コレクション(コレクショングループ → コレクション → 本。JSON のキーは `libraries` のまま ―― 2026-12-05 の改名は UI の文言だけ)・ブックマーク・レイアウト・メタデータ・
 メタデータの推測ルール・**読書位置・スマートライブラリ・ファイルブラウザ・環境設定**を
@@ -292,9 +292,9 @@
   列 ―― コレクション表紙・切り出し位置・書き出し用のカバー画像・コントラスト補正 ―― が同居している。
   消すと戻らず、コレクション表紙の元画像は参照を失って隔離の後に消えていた。いまは
   `discardPageLayout`(2026-10-04 に `discardImportableLayoutData` から改名)が読み方向・見開き・ページ順とページ単位の設定だけを消す
-  (書き出さない列を1つも使っていない行は従来どおり行ごと消す。判定は `BookLayoutSettings.holdsNonExportedData`
+  (書き出さない列を1つも使っていない行は従来どおり行ごと消す。判定は `BookLayoutRow.holdsNonExportedData`
   ―― **列を足したら、JSON に書くかどうかと一緒にここを見直す**)。利用者が「レイアウト」を消すほかの操作(編集ウインドウの
-  「レイアウトをすべて削除」、差し替え検知の「設定を破棄」、本の書き出し後の「保存データ」の削除)も同じ関数を通る
+  「レイアウトを全削除…」、差し替え検知の「設定を破棄」、本の書き出し後の「保存データ」の削除)も同じ関数を通る
   (2026-10-04 の監査 BE-2。行ごと消す `deleteLayoutRow` は「その本の保存データをすべて消す」`BookSavedDataEraser` だけ)。
 - **本の場所は、どのカテゴリでもまとめてメインの外で解決する**(コレクションは 2026-09-13、ほかのカテゴリは 2026-10-11 の規約監査。
   以前は書き出し・取り込みの全カテゴリで、1 冊ごとにメインでブックマークを解いて存在と識別子を確かめていた)。メインでは各ストアから
@@ -325,9 +325,9 @@
   覚えている識別子**を使い、無ければその場で実ファイルから取る(`exportLayouts` と同じ手順)。
   取り込みはメタデータと同じで**本を読み直さない**(ページ番号も鍵もそのまま写すだけ)ので、
   実ファイルが今そこに無い本の読書位置も入る。merge は読書位置をまだ持っていない本にだけ入れる。
-  `BookReadingState` はストアを持たず共有の `ModelContext` から直に読み書きするので、書き出し・読み込みのウインドウの
-  シーンには `.modelContext(QooViewerApp.modelContainer.mainContext)` が要る。**足した日には付いておらず**、
-  `@Environment(\.modelContext)` が SwiftUI の既定(実体の無いメモリ内のコンテキスト。取得は黙って 0 件、保存は成功)に
+  `BookReadingState` はストアを持たず行の窓口 `Records` から読み書きするので、書き出し・読み込みのウインドウにも
+  窓口(環境値 `\.records`。`AppEnvironment` が入れる)が要る。窓口になる前は共有の `ModelContext` を直に使っていて、**足した日には
+  シーンに `.modelContext(…)` が付いておらず**、`@Environment(\.modelContext)` が SwiftUI の既定(実体の無いメモリ内のコンテキスト。取得は黙って 0 件、保存は成功)に
   なっていたので、書き出しは常に空、読み込みは「取り込みました」と出して何も残さなかった(2026-09-23 の 3 回目の監査の高 2)。
   ウインドウは取り違えを `assert` で止める(テストはストアを直に渡すので、この取り違えは捕まえられない)。
 - **スマートライブラリ**(`ExportedSmartLibrary`): スマートコレクション(`SmartShelf` をそのまま。

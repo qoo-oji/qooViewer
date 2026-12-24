@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import qooViewer
 
-/// ファイルシステムの窓口の段 4(読む側: 一覧・項目の情報)の前後の計測(計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 1 の 10)。
+/// ファイルシステムの窓口の段 4(読む側: 一覧・項目の情報)の前後の計測(計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 1 の 10)。
 /// 前の数は段 4 の前のコミット(afb452d5)で同じテストを流して取る。呼ぶのは前後どちらにもある機能の口(後は
 /// qooViewerTests/Support/FileAccessOnTestThread.swift の写しが取っ手を渡す)。
 /// 結果はテストの添付と標準出力の `S4TIMING` の行。時間は合否にしない(テストは時間で落とさない決まり)。

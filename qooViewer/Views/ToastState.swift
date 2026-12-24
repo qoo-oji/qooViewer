@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 操作の結果を短い間だけ浮かべる知らせ(トースト)の状態。ビューア・ホーム・ファイルブラウザ・スマートライブラリ・メタデータの編集・
 /// サイドパネルが、同じ「出す・文の長さに応じた時間で消す・出している間に次が来たら差し替えて数え直す」をそれぞれ写していたものを
-/// まとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の B8)。見た目は `OverlayToast`、置き方は
+/// まとめた(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B8)。見た目は `OverlayToast`、置き方は
 /// `toastOverlay(_:)`。
 @MainActor @Observable
 final class ToastState {

@@ -2,7 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// ファイル・フォルダを選ばせるパネルの組み立て。開くパネル 17 か所・保存パネル 4 か所が、選べるもの・複数選択・ボタンの文言・
-/// 説明・始める場所をそれぞれ写していたものをまとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の E2)。
+/// 説明・始める場所をそれぞれ写していたものをまとめた(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の E2)。
 /// 出し方(`WindowSheet.beginChoosing` / `chooseURLs`)と選んだ後の扱いは呼ぶ側のまま。
 enum ChoosingPanel {
     /// 選ばせるもの。

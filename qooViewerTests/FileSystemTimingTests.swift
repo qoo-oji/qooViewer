@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import qooViewer
 
-/// ファイルシステムの窓口の段 1(実行の場)の前後の計測(計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 1 の 10)。
+/// ファイルシステムの窓口の段 1(実行の場)の前後の計測(計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 1 の 10)。
 /// 前の数は段 1 の前の作業ツリーで同じテストを流して取る(下の「前後で違う所」の関数だけが違う)。
 /// 結果はテストの添付と標準出力の `S1TIMING` の行。時間は合否にしない(テストは時間で落とさない決まり)。
 /// `TemporaryFileStore` のこのプロセスのセッションのフォルダを消すので、このスイートだけを流す(-only-testing)。

@@ -4,7 +4,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 書き込みを記録するか(`Recording`、2026-12-16、要求 Q38。計画 docs/plans/write-permission-plan-2026-12-16.md の表 6)。
+/// 書き込みを記録するか(`Recording`、2026-12-16、要求 Q38。計画 .claude/plans/write-permission-plan-2026-12-16.md の表 6)。
 ///
 /// シークレットフォルダの一覧はアプリの一覧(共有の状態)に触らず、`Recording.$secretFoldersForTesting` で渡す。
 @MainActor

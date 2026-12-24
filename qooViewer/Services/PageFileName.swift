@@ -1,6 +1,6 @@
 import Foundation
 
-/// 書き出すページのファイル名と、拡張子から分かる画像の形式(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の
+/// 書き出すページのファイル名と、拡張子から分かる画像の形式(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の
 /// B2・B3)。CBZ・EPUB・1 ページの書き出し・表紙の zip・ページの読み込みが、同じ組み立てをそれぞれ写していたものをまとめた。
 nonisolated enum PageFileName {
     /// ページの元の拡張子(小文字)。拡張子が無ければ jpg とみなす。PDF のページには元の形式が無いので jpg(見開きの結合などは

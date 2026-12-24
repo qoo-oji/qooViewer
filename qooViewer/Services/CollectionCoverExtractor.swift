@@ -600,7 +600,7 @@ final class CollectionCoverExtractor: ObservableObject {
         // 読み込みの最中に取り消された(`cancelAll()` ―― ライブラリ機能を OFF にした)なら、結果を見ずに`.pending`のまま置いて戻る。
         // 取り消しは`BookLoader.load`の中まで伝わって読み込みを投げさせるので、ここへは nil が返ってくる。確認が無かったころは
         // それを「本を開けなかった」と取り違えて`.failed`にし、表紙の指定を変えるまで灰色のままになった(2026-09-21 の監査
-        // docs/plans/feature-toggle-audit.md の L1)。読めていた場合も、OFF の間に JPEG を書いて`.ready`にはしない。
+        // .claude/plans/feature-toggle-audit.md の L1)。読めていた場合も、OFF の間に JPEG を書いて`.ready`にはしない。
         guard !Task.isCancelled, runGeneration == generation, isLibraryFeatureEnabled else { return }
 
         // 読み込んでいる間にコレクションから外された可能性があるので、書き戻す前に引き直す。
@@ -869,11 +869,11 @@ final class CollectionCoverExtractor: ObservableObject {
     /// キーが`qooViewer.pref.`で始まらないのはmigrateCoverStorageIfNeededと同じ理由
     /// (環境設定の「初期設定に戻す」で消えると、移行がもう一度走ってしまう)。
     ///
-    /// 絵を写すのはメインの外(2026-12-17 まではメインで同期に写していた ―― 計画 docs/plans/fs-commonization-plan-2026-12-17.md の
+    /// 絵を写すのはメインの外(2026-12-17 まではメインで同期に写していた ―― 計画 .claude/plans/fs-commonization-plan-2026-12-17.md の
     /// 表 2 の 6)。引き取る本ごとの候補(その本の登録の表紙)をメインで集め、写してから行を書き換える。
     ///
     /// 写している間にその本の表紙を指定されると、行の書き換えはその本を飛ばし、写した絵は保管庫に残る。範囲外(2026-12-18 のレビュー、
-    /// docs/plans/branch-review-triage-2026-12-18.md の A): 次の起動の `CollectionCoverSourceStore.sweepOrphans` が参照の無い写しを
+    /// .claude/plans/branch-review-triage-2026-12-18.md の A): 次の起動の `CollectionCoverSourceStore.sweepOrphans` が参照の無い写しを
     /// 隔離して 30 日後に消す。
     private func migrateShelfCoverSeparation() async {
         let key = Self.shelfCoverSeparationKey

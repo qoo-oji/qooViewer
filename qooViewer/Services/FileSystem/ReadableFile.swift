@@ -116,7 +116,7 @@ nonisolated extension FileAccess {
 
 /// ネットワークボリューム上の書庫を、読み込み層(`StagedFileSource`)を通して読むかどうかの判定。
 ///
-/// ■ 判定(docs/plans/network-volume-study.md §4.1)
+/// ■ 判定(.claude/plans/network-volume-study.md §4.1)
 /// - 書庫ファイルが**ネットワーク越しのボリューム**にある(マウントの `MNT_LOCAL` が立っていない。`VolumeTraits.mayStall`)。
 ///   SMB・AFP・NFS・WebDAV・macFUSE の既定などが当たる。ファイルシステムの型名の許可リストにはしない(FSKit のモジュールは
 ///   型名を自分で名乗る)。Apple の推奨も `MNT_LOCAL`(Q&A NW09)。マウント表は `getmntinfo` で読むので、ネットワークの
@@ -315,7 +315,7 @@ nonisolated func preadFully(fd: Int32, offset: UInt64, count: Int, size: UInt64)
 
 /// ネットワークボリューム上のファイルを、手元の一時ファイルへ写しながら読む「読み込み層」。
 ///
-/// ■ なぜ要るのか(docs/plans/network-volume-study.md)
+/// ■ なぜ要るのか(.claude/plans/network-volume-study.md)
 /// ネットワーク越しの読みは 1 回ごとに往復の待ちがかかる。書庫のライブラリは索引・ヘッダーを小さく飛び飛びに読み
 /// (ZIPFoundation の一覧はエントリごとにローカルヘッダーを、unrar はファイルごとのヘッダーを「7 バイト+残り」で)、
 /// 中身も 16〜256KB ずつ読むので、200 ページの本で数百〜数千回の往復になっていた。ここでは

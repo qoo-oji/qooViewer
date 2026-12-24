@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import qooViewer
 
-/// 段 10 の前後の計測(計画 docs/plans/db-stage10-documents-plan-2026-12-16.md の表 1 の 5・表 6「読み書きのスレッド」)。
+/// 段 10 の前後の計測(計画 .claude/plans/db-stage10-documents-plan-2026-12-16.md の表 1 の 5・表 6「読み書きのスレッド」)。
 /// 前の数は 7b5b306e の作業ツリーで同じテストを流して取る(置き場の作り方の 1 行 `makeThumbnailCache` だけが違う)。
 /// 結果はテストの添付と標準出力の `S10TIMING` の行。時間は合否にしない(テストは時間で落とさない決まり)。
 @MainActor

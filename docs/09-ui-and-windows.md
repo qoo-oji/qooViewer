@@ -25,7 +25,7 @@ ViewerView(本1冊)
  └─ シート・アラート: 伝播範囲、自動レイアウト確認、境界の毎回確認、書き出し
 ```
 
-`ViewerView.swift` は約 4000 行あります。`body` は型チェックが時間内に終わらない不具合を避ける
+`ViewerView.swift` は約 3600 行あります。`body` は型チェックが時間内に終わらない不具合を避ける
 ために、`windowContent` / `applyFileDropTarget` / `applyPreferenceChangeHandlers` /
 `handleOnAppear` / `handleOnDisappear` などへ切り出してあります。1つ `onChange` を足しただけで
 「reasonable time」の限界を超えた経緯があるので、モディファイアを足すときは切り出し先へ。
@@ -98,7 +98,7 @@ ViewerView(本1冊)
   `AppState.deinit` 任せで、その deinit は SwiftUI の `focusedValues` に掴まれて来ない
   (→ [13](13-history-and-known-limitations.md#既知の制限))ため、赤いボタンで閉じるたびに
   アクセスが開いたままになっていた。
-- **ファイルメニューの閉じる項目は AppKit のものを使う**(2026-09-27、監査 [macos-conventions-audit](plans/macos-conventions-audit-2026-09-26.md) の 8・9)。
+- **ファイルメニューの閉じる項目は AppKit のものを使う**(2026-09-27、監査 [macos-conventions-audit](../.claude/plans/macos-conventions-audit-2026-09-26.md) の 8・9)。
   AppKit は、キーウインドウにタブがあるとメニューを開くたび・キーを押すたびに、⌘W を「タブを閉じる」にして(⌥ は「その他のタブを
   閉じる」)、その上に「ウインドウを閉じる」⇧⌘W(`performCloseTabbedWindowGroup:`。⌥ は「すべてを閉じる」)を足す。タブが無ければ
   ⌘W だけで、名前は「閉じる」(一度タブを使ったあとは「ウインドウを閉じる」)。アプリ内でメニューの項目を書き出して実測した ――
@@ -135,7 +135,7 @@ ViewerView(本1冊)
   ウインドウは、SwiftUI が前に出したときのキーウインドウの知らせ(同期)で透明にし、タブへ入れる**直前**に戻す ―― WindowAccessor で
   透明にしても、その前の約 20ms、ずれた位置に 1 枚のウインドウとして見えていた。タブへ入れた**後**に戻していた間は、
   `addTabbedWindow` が元のタブを外してから新しいタブが見えるまでの約 10〜27ms、このアプリのウインドウがどこにも無いフレームが
-  出ていた(後ろのデスクトップが透ける。表示の切り替えの監査 [transition-glitch-audit](plans/transition-glitch-audit-2026-09-27.md))。
+  出ていた(後ろのデスクトップが透ける。表示の切り替えの監査 [transition-glitch-audit](../.claude/plans/transition-glitch-audit-2026-09-27.md))。
   **もうタブに入ったウインドウは透明にしない**(`BookWindowOpener.applyPlacement`、2026-10-25): タブへ入れる側は `NSApp.windows` に
   現れたウインドウを見つけるだけなので、SwiftUI が画面に出す・キーにする前に見つけてタブへ入れることがあり、その後のキーウインドウの
   知らせや WindowAccessor が透明にすると、元のタブはもう外れているのでウインドウ全体が消え、1.5 秒の保険で戻るまで出なかった
@@ -585,8 +585,8 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   意味は落とす場所で決まり(中央 = 開く、左ペイン = 登録)、削除は右クリック・Delete キー・ホームメニューからいつでもできる。
 - 本を開いていない間はサイドパネルを出さない(`ContentView.isSidePanelSuppressedForWelcome`)。
   以前は「ウェルカム画面でも表示する」で選べたが、ファイルブラウザと同時に見せないため設定ごと撤去した。
-  「View」→「Hide Side Panel」も本を開いていない間はグレーアウト。例外は**コレクション・ファイルブラウザ・スマートライブラリをすべて OFF にしている間**
-  (`WelcomeMode.classic`)で、v1.42 までと同じく本を開いていなくても出し、ホームの「View」メニューにも「Hide Side Panel」を置く
+  「表示」メニューの「サイドパネルを隠す」も本を開いていない間はグレーアウト。例外は**コレクション・ファイルブラウザ・スマートライブラリをすべて OFF にしている間**
+  (`WelcomeMode.classic`)で、v1.42 までと同じく本を開いていなくても出し、ホームの「表示」メニューにも「サイドパネルを隠す」を置く
   (2026-09-22、ユーザー要望。ファイルブラウザと二重にならず、その画面には本を探す口が「開く…」と最近開いた本しか無い)。
   モードが切り替わってホバー表示のパネルが浮いたまま残らないよう、`onChange(of: welcomeLibrary.mode)` で下ろす。
 - 旧 `WelcomeView.swift`(`WelcomeQuickOpen*` の列幅計算)は削除した。
@@ -703,7 +703,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
 
 - 画面の一覧は **`SettingsPane` が単一の情報源**(サイドバー・中身・タイトル・グループを
   `switch self` で網羅。`default:` を書かない)。8タブで `TabView` が限界になり、システム設定と
-  同じ2ペインへ移した。前回の画面を `@AppStorage` で覚える。
+  同じ2ペインへ移した。前回の画面は設定に覚える(`SavedSettingBinding`、鍵は `SettingsNavigator.selectedPaneDefaultsKey`)。
 - 行の作法(`SettingsControls.swift` 冒頭が正典): ラベルは項目名だけで意味が通る短い語句、
   補足は ⓘ のホバーの吹き出し(`help:`)へ、選択肢に説明を付けない(説明が要るなら選択肢名が悪い)。
   **淡色の行でも ⓘ は押せる**(淡色の理由の説明であることが多い。`.disabled(false)` は外側の `.disabled(true)` を打ち消さないので、
@@ -918,7 +918,7 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
 - **「開く…」⌘O は常に押せる**(2026-09-26)。本のウインドウが手前に無ければ(ウインドウが無い・環境設定などが手前)「新規ウインドウで
   開く…」と同じく新しいウインドウで開く。選んだものに本が無ければ窓を作らずに知らせる(2026-10-04 の監査 O-6。[04](04-book-loading.md))。
 - **保存パネル・フォルダの選択・確認のアラートは、そのウインドウのシート**(`WindowSheet`、2026-09-27。監査
-  [macos-conventions-audit](plans/macos-conventions-audit-2026-09-26.md) の 10)。以前は約 40 か所が `runModal()` で、パネルの間は
+  [macos-conventions-audit](../.claude/plans/macos-conventions-audit-2026-09-26.md) の 10)。以前は約 40 か所が `runModal()` で、パネルの間は
   アプリ全体が止まり、別のウインドウで本を読み進めることもできなかった。
   - 出す先は渡したウインドウ(`AppState.hostWindow` など)、省けばその時点のキーウインドウ(ボタン・右クリック・メニューバーの操作では
     操作されたウインドウ)。**既にシートが付いていれば、いちばん上のシートに重ねる**: `beginSheet` はシートの付いたウインドウへ出すと

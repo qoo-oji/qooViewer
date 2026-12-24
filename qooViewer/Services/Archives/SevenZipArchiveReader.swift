@@ -67,7 +67,7 @@ nonisolated final class SevenZipArchiveReader: ArchiveReading {
     ///
     /// フォークの `Archive(reader:)`(LZMA SDK の `ISeekInStream` を呼び出し側の関数へ)。ネットワーク上では、索引は末尾にまとまって
     /// いるので一覧は数往復で済むが、ソリッドブロックの伸長は順読みで、直接読むと伸長(CPU)と転送が交互になった(通読 15 秒、ローカル
-    /// 4.9 秒)。読み込み層は順読みに先回りして取り寄せるので、両者が重なる(5.5 秒。docs/plans/network-volume-study.md)。
+    /// 4.9 秒)。読み込み層は順読みに先回りして取り寄せるので、両者が重なる(5.5 秒。.claude/plans/network-volume-study.md)。
     convenience init(file: ReadableFile) throws {
         let reader = SevenZip.Archive.PositionalReader(size: file.size) { offset, buffer in
             file.read(at: offset, into: buffer)

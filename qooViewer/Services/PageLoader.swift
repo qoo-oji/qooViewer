@@ -1940,7 +1940,7 @@ actor PageLoader {
     /// `ComicInfoResolver.resolve(bookAt:)` と同じものを探すが、**本そのものが書庫なら、このPageLoaderが既に開いている
     /// 書庫の reader で読む**。以前は取り込みのたびに書庫を開き直していたため、1 冊を開くあいだに同じ書庫の一覧を
     /// もう 1 回取っていた(ブックマークの無い本では開くたびに。ZIPFoundation の一覧はエントリごとにローカルヘッダーを
-    /// 読むので、ネットワークボリューム上では「エントリ数 × 往復」になる。2026-09-24。docs/plans/network-volume-study.md)。
+    /// 読むので、ネットワークボリューム上では「エントリ数 × 往復」になる。2026-09-24。.claude/plans/network-volume-study.md)。
     ///
     /// 探すのは**本そのものの書庫の直下**(`resolve(bookAt:)` と同じ)。`sourceComicInfo(bookSourceURL:)` は先頭ページの
     /// 書庫を見るので、先頭ページが入れ子の書庫の中にある本では答えが違う ―― こちらを取り込みに使う。
