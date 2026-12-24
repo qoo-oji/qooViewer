@@ -873,18 +873,18 @@
         }
       }
     },
-    "Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Shown as — when the system has compressed the items above below their nominal size." : {
+    "Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Pictures shown on screen, which the system leaves out of the app’s memory figure, are included. Shown as — when memory was released while the items above were being counted." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Shown as — when the system has compressed the items above below their nominal size."
+            "value" : "Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Pictures shown on screen, which the system leaves out of the app’s memory figure, are included. Shown as — when memory was released while the items above were being counted."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "上のどの項目にも当たらない、使用中のメモリです。アプリ自身とシステムのフレームワーク、保存データ、画面に出ている絵とシステムがそれを描くために持つ写し、まだシステムへ返していないメモリなどが入ります。上の項目がシステムに圧縮されて帳簿の大きさより小さくなっているときは「—」になります。"
+            "value" : "上のどの項目にも当たらない、使用中のメモリです。アプリ自身とシステムのフレームワーク、保存データ、画面に出ている絵とシステムがそれを描くために持つ写し、まだシステムへ返していないメモリなどが入ります。システムがアプリの使用量に数えない、画面に出した絵も含めて計算しています。上の項目を数えている間にメモリが手放されたときは「—」になります。"
           }
         }
       }

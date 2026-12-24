@@ -86,13 +86,80 @@ struct MemoryUsageRegistryTests {
         #expect(breakdown.bookReaderCount == 1)
     }
 
-    @Test("内訳の無いメモリは、フットプリントから内訳の合計を引いた残り。負になるなら nil(圧縮で帳簿より小さい)")
+    @Test("内訳の無いメモリは、使用量から内訳の合計を引いた残り。負になるなら nil(数えている間に手放された)")
     func theUnattributedMemoryIsWhatIsLeft() {
         let owner = MemoryUsageOwner(id: UUID(), role: .exporting, items: [item(.pageImages, 300, limit: 1000)])
         let breakdown = MemoryUsageBreakdown(owners: [owner])
-        #expect(breakdown.unattributedBytes(footprint: 1000) == 700)
-        #expect(breakdown.unattributedBytes(footprint: 300) == 0)
-        #expect(breakdown.unattributedBytes(footprint: 299) == nil)
+        #expect(breakdown.unattributedBytes(memoryInUse: 1000) == 700)
+        #expect(breakdown.unattributedBytes(memoryInUse: 300) == 0)
+        #expect(breakdown.unattributedBytes(memoryInUse: 299) == nil)
+    }
+
+    @Test("画面表示の側と共有された領域(フットプリントから外れる)を見分ける")
+    func sharedPixelStorageIsRecognized() throws {
+        let length = 1 << 20
+        let raw = try #require(mmap(nil, length, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0))
+        defer { munmap(raw, length) }
+        memset(raw, 1, length)
+        let address = UInt(bitPattern: raw)
+        #expect(!PagePixelBuffer.isShared(at: address))
+
+        // CoreAnimation がするのと同じ、書くまで共有する写し(透明なテストの窓に出しても共有されないので、写しを直に作る)。
+        var copy: mach_vm_address_t = 0
+        var current: vm_prot_t = 0, maximum: vm_prot_t = 0
+        #expect(mach_vm_remap(
+            mach_task_self_, &copy, mach_vm_size_t(length), 0, VM_FLAGS_ANYWHERE, mach_task_self_,
+            mach_vm_address_t(address), 1, &current, &maximum, VM_INHERIT_NONE) == KERN_SUCCESS)
+        defer { mach_vm_deallocate(mach_task_self_, copy, mach_vm_size_t(length)) }
+        #expect(PagePixelBuffer.isShared(at: address))
+    }
+
+    @Test("解放済みの番地は、次の領域が共有されていても共有ではない")
+    func freedPixelStorageIsNotShared() throws {
+        // 1 つの領域の後ろ半分だけを共有し、前の半分を解放する。写しを先に作るのは、解放した番地に写しが置かれないように。
+        let half = 1 << 20
+        let raw = try #require(mmap(nil, half * 2, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0))
+        memset(raw, 1, half * 2)
+        let address = UInt(bitPattern: raw)
+        var copy: mach_vm_address_t = 0
+        var current: vm_prot_t = 0, maximum: vm_prot_t = 0
+        #expect(mach_vm_remap(
+            mach_task_self_, &copy, mach_vm_size_t(half), 0, VM_FLAGS_ANYWHERE, mach_task_self_,
+            mach_vm_address_t(address) + mach_vm_address_t(half), 1, &current, &maximum, VM_INHERIT_NONE) == KERN_SUCCESS)
+        munmap(raw, half)
+        defer {
+            munmap(raw + half, half)
+            mach_vm_deallocate(mach_task_self_, copy, mach_vm_size_t(half))
+        }
+        #expect(!PagePixelBuffer.isShared(at: address))
+        #expect(PagePixelBuffer.isShared(at: address + UInt(half)))
+    }
+
+    @Test("共有された絵はフットプリントの外に数え、サムネイルを作って読み直したら数えず、次に絵を作ればまた数える")
+    func rereadPixelStorageIsBackInTheFootprint() throws {
+        let buffer = try #require(PagePixelBuffer(width: 1024, height: 1024, grayscale: false, display: nil) { context in
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+        })
+        let pixels = try #require(Mirror(reflecting: buffer).children.first { $0.label == "pixels" }?.value as? NSData)
+        // この絵の領域だけを見る(全体の合計は、並んで走るテストやホストの窓の絵で動きうる)。
+        let address = UInt(bitPattern: pixels.bytes)
+        #expect(PagePixelBuffer.bytesOutsideFootprint(at: address) == 0)
+        var copy: mach_vm_address_t = 0
+        var current: vm_prot_t = 0, maximum: vm_prot_t = 0
+        #expect(mach_vm_remap(
+            mach_task_self_, &copy, mach_vm_size_t(pixels.length), 0, VM_FLAGS_ANYWHERE, mach_task_self_,
+            mach_vm_address_t(address), 1, &current, &maximum, VM_INHERIT_NONE) == KERN_SUCCESS)
+        defer { mach_vm_deallocate(mach_task_self_, copy, mach_vm_size_t(pixels.length)) }
+        #expect(PagePixelBuffer.bytesOutsideFootprint(at: address) == buffer.byteCount)
+        _ = buffer.downscaled(toFit: 100)
+        #expect(PagePixelBuffer.bytesOutsideFootprint(at: address) == 0)
+        let image = try #require(buffer.makeImage())
+        #expect(PagePixelBuffer.bytesOutsideFootprint(at: address) == buffer.byteCount)
+        // 見開きの結合(拡大鏡)も画素を読む。印を付けるのは拡大鏡の側。
+        #expect(ImageExporter.combinedCGImage(leftImage: image, rightImage: image) != nil)
+        PagePixelBuffer.didReadPixels(of: image)
+        #expect(PagePixelBuffer.bytesOutsideFootprint(at: address) == 0)
     }
 
     @Test("本を読む PageLoader の統計から 5 つの項目を作る(ディスクの上の入れ子の書庫は入れない)")

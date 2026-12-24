@@ -157,28 +157,22 @@ nonisolated enum ImageExporter {
         let totalWidth = leftWidth + rightWidth
         guard totalWidth > 0, targetHeight > 0 else { return nil }
 
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil,
-                width: totalWidth,
-                height: targetHeight,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              )
-        else { return nil }
+        // `PagePixelBuffer` で作る: `CGContext.makeImage()` の絵は、できた直後はフットプリントに数えられず、リソースモニタの内訳だけが
+        // 数えて引き算が合わなくなった(2026-12-24)。書き出しにも使うので、画面の色には合わせない。
+        let combined = PagePixelBuffer(
+            width: totalWidth, height: targetHeight, grayscale: false,
+            colorSpace: CGColorSpace(name: CGColorSpace.sRGB), display: nil
+        ) { context in
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: CGFloat(totalWidth), height: CGFloat(targetHeight)))
 
-        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: CGFloat(totalWidth), height: CGFloat(targetHeight)))
-
-        context.draw(leftImage, in: CGRect(x: 0, y: 0, width: CGFloat(leftWidth), height: CGFloat(targetHeight)))
-        context.draw(
-            rightImage,
-            in: CGRect(x: CGFloat(leftWidth), y: 0, width: CGFloat(rightWidth), height: CGFloat(targetHeight))
-        )
-
-        return context.makeImage()
+            context.draw(leftImage, in: CGRect(x: 0, y: 0, width: CGFloat(leftWidth), height: CGFloat(targetHeight)))
+            context.draw(
+                rightImage,
+                in: CGRect(x: CGFloat(leftWidth), y: 0, width: CGFloat(rightWidth), height: CGFloat(targetHeight))
+            )
+        }
+        return combined?.makeImage()
     }
 
     private static func encode(_ image: CGImage, extension ext: String) -> Data? {

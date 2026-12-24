@@ -61,6 +61,8 @@ struct ResourceMonitorView: View {
     @State private var bookSnapshot: ResourceMonitorSnapshot?
     /// メモリの内訳の全員(MemoryUsageRegistry.report())。
     @State private var memoryOwners: [MemoryUsageOwner] = []
+    /// `memoryOwners` を集めた直後の使用量(内訳と同じ時点のもの。`sampler.latest` は別の拍で動く)。
+    @State private var memoryInUse: Int?
     @State private var anomalies: [ResourceAnomaly] = []
     @State private var detector = ResourceAnomalyDetector()
     /// グラフの時間幅。falseなら直近2分(1秒刻み)、trueなら直近1時間(10秒平均)。
@@ -100,7 +102,7 @@ struct ResourceMonitorView: View {
                         )
                         .equatable()
                         UnattributedMemoryRow(
-                            footprint: sampler.latest?.physicalFootprint,
+                            memoryInUse: memoryInUse,
                             breakdown: breakdown,
                             locale: preferences.effectiveLocale
                         )
@@ -149,10 +151,13 @@ struct ResourceMonitorView: View {
     }
 
     private func refreshTick() async {
-        sampler.refreshLatest()
         let snapshot = await fetchBookSnapshot?()
         let owners = await MemoryUsageRegistry.forCurrentProcess?.report() ?? []
+        // 内訳との差を取るので、内訳を集めた直後に読む(計測中の現在値は、タイマーの拍の値のまま)。
+        sampler.refreshLatest()
+        let inUse = ProcessResourceReading.current()?.memoryInUse
         guard !Task.isCancelled else { return }
+        memoryInUse = inUse
         if snapshot != bookSnapshot { bookSnapshot = snapshot }
         if owners != memoryOwners { memoryOwners = owners }
         evaluateAnomalies()
@@ -347,18 +352,18 @@ private struct GraphsSection: View, Equatable {
     }
 
     private var memoryGraph: some View {
-        let values = samples.map { Double($0.physicalFootprint) }
-        let footprint = latest?.physicalFootprint ?? 0
-        let lifetimeMax = latest?.lifetimeMaxFootprint ?? 0
+        let values = samples.map { Double($0.memoryInUse) }
+        let memoryInUse = latest?.memoryInUse ?? 0
+        let peak = latest?.lifetimeMaxMemory ?? 0
         let scale = ResourceGraphScale.niceCeiling(
-            max(values.max() ?? 0, Double(footprint)) * 1.1,
+            max(values.max() ?? 0, Double(memoryInUse)) * 1.1,
             fallback: Double(512 * 1024 * 1024)
         )
         return graphBlock(
             title: "Memory",
             systemImage: "memorychip",
-            current: Text(verbatim: locale.memoryText(footprint)),
-            footer: Text("Peak since launch \(locale.memoryText(lifetimeMax))"),
+            current: Text(verbatim: locale.memoryText(memoryInUse)),
+            footer: Text("Peak since launch \(locale.memoryText(peak))"),
             series: [.init(id: "mem", color: .green, values: values)],
             maxValue: scale
         )
@@ -502,21 +507,21 @@ private struct MemorySection: View, Equatable {
     }
 }
 
-/// 「内訳の無いメモリ」の 1 行。フットプリントが毎秒動くので、内訳の節とは別の Equatable にして、毎秒描き直すのはここだけにする。
+/// 「内訳の無いメモリ」の 1 行。使用量が毎秒動くので、内訳の節とは別の Equatable にして、毎秒描き直すのはここだけにする。
 private struct UnattributedMemoryRow: View, Equatable {
-    var footprint: Int?
+    var memoryInUse: Int?
     var breakdown: MemoryUsageBreakdown
     var locale: Locale
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.footprint == rhs.footprint && lhs.breakdown.attributedBytes == rhs.breakdown.attributedBytes
+        lhs.memoryInUse == rhs.memoryInUse && lhs.breakdown.attributedBytes == rhs.breakdown.attributedBytes
             && lhs.locale == rhs.locale
     }
 
     var body: some View {
-        let value = footprint.flatMap { breakdown.unattributedBytes(footprint: $0) }
+        let value = memoryInUse.flatMap { breakdown.unattributedBytes(memoryInUse: $0) }
         DetailRow("Not broken down", value.map(locale.memoryText) ?? "—")
-            .toolTip("Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Shown as — when the system has compressed the items above below their nominal size.")
+            .toolTip("Memory in use that none of the items above account for: the app itself and the system frameworks, the saved data, the pictures on screen and the copies the system keeps to draw them, and memory not yet returned to the system. Pictures shown on screen, which the system leaves out of the app’s memory figure, are included. Shown as — when memory was released while the items above were being counted.")
     }
 }
 

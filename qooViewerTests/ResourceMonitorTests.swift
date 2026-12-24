@@ -450,7 +450,7 @@ struct ResourceHistoryTests {
                         read: Double = 0, write: Double = 0) -> ResourceSample {
         ResourceSample(
             timestamp: Date(timeIntervalSince1970: TimeInterval(second)), cpuPercent: cpu,
-            physicalFootprint: footprint, diskReadBytesPerSecond: read, diskWriteBytesPerSecond: write
+            memoryInUse: footprint, diskReadBytesPerSecond: read, diskWriteBytesPerSecond: write
         )
     }
 
@@ -495,7 +495,7 @@ struct ResourceHistoryTests {
         #expect(point.cpuPercent == 4.5)              // 0…9 の平均
         #expect(point.diskReadBytesPerSecond == 9)    // (0…9)*2 の平均
         #expect(point.diskWriteBytesPerSecond == 18)  // (0…9)*4 の平均
-        #expect(point.physicalFootprint == 900)       // 区間末の値(量なので平均しない)
+        #expect(point.memoryInUse == 900)       // 区間末の値(量なので平均しない)
         #expect(point.timestamp == Date(timeIntervalSince1970: 9))
     }
 
@@ -520,15 +520,15 @@ struct ResourceHistoryTests {
     @Test("2 つの読み値の差から作る 1 点は、区間の速度と区間末の絶対値")
     func aSampleIsTheDeltaBetweenTwoReadings() {
         let previous = ProcessResourceReading(
-            timestamp: Date(timeIntervalSince1970: 100), cpuTime: 10, physicalFootprint: 1000,
-            lifetimeMaxFootprint: 2000, diskBytesRead: 500, diskBytesWritten: 100)
+            timestamp: Date(timeIntervalSince1970: 100), cpuTime: 10, memoryInUse: 1000,
+            lifetimeMaxMemory: 2000, diskBytesRead: 500, diskBytesWritten: 100)
         let current = ProcessResourceReading(
-            timestamp: Date(timeIntervalSince1970: 102), cpuTime: 13, physicalFootprint: 1500,
-            lifetimeMaxFootprint: 2000, diskBytesRead: 2500, diskBytesWritten: 100)
+            timestamp: Date(timeIntervalSince1970: 102), cpuTime: 13, memoryInUse: 1500,
+            lifetimeMaxMemory: 2000, diskBytesRead: 2500, diskBytesWritten: 100)
         let sample = ResourceSample(from: previous, to: current)
         #expect(sample.timestamp == current.timestamp)
         #expect(sample.cpuPercent == 150)  // 2 秒で 3 秒ぶん = 1.5 コア
-        #expect(sample.physicalFootprint == 1500)
+        #expect(sample.memoryInUse == 1500)
         #expect(sample.diskReadBytesPerSecond == 1000)
         #expect(sample.diskWriteBytesPerSecond == 0)
     }
@@ -536,11 +536,11 @@ struct ResourceHistoryTests {
     @Test("累積値が巻き戻って見えても負の速度にはしない")
     func aNegativeDeltaIsClampedToZero() {
         let previous = ProcessResourceReading(
-            timestamp: Date(timeIntervalSince1970: 100), cpuTime: 10, physicalFootprint: 1000,
-            lifetimeMaxFootprint: 2000, diskBytesRead: 500, diskBytesWritten: 500)
+            timestamp: Date(timeIntervalSince1970: 100), cpuTime: 10, memoryInUse: 1000,
+            lifetimeMaxMemory: 2000, diskBytesRead: 500, diskBytesWritten: 500)
         let current = ProcessResourceReading(
-            timestamp: Date(timeIntervalSince1970: 101), cpuTime: 9, physicalFootprint: 900,
-            lifetimeMaxFootprint: 2000, diskBytesRead: 400, diskBytesWritten: 400)
+            timestamp: Date(timeIntervalSince1970: 101), cpuTime: 9, memoryInUse: 900,
+            lifetimeMaxMemory: 2000, diskBytesRead: 400, diskBytesWritten: 400)
         let sample = ResourceSample(from: previous, to: current)
         #expect(sample.cpuPercent == 0)
         #expect(sample.diskReadBytesPerSecond == 0)
@@ -550,8 +550,8 @@ struct ResourceHistoryTests {
     @Test("同じ時刻の 2 点でも 0 除算にならない")
     func twoReadingsAtTheSameInstantDoNotDivideByZero() {
         let reading = ProcessResourceReading(
-            timestamp: Date(timeIntervalSince1970: 100), cpuTime: 10, physicalFootprint: 1000,
-            lifetimeMaxFootprint: 2000, diskBytesRead: 500, diskBytesWritten: 500)
+            timestamp: Date(timeIntervalSince1970: 100), cpuTime: 10, memoryInUse: 1000,
+            lifetimeMaxMemory: 2000, diskBytesRead: 500, diskBytesWritten: 500)
         let sample = ResourceSample(from: reading, to: reading)
         #expect(sample.cpuPercent == 0)
         #expect(sample.diskReadBytesPerSecond == 0)

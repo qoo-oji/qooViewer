@@ -2555,6 +2555,8 @@ final class ViewerViewModel: ObservableObject {
         let screenLeft = isRightToLeft ? images[1] : images[0]
         let screenRight = isRightToLeft ? images[0] : images[1]
         loupeCombinedSourceImage = ImageExporter.combinedCGImage(leftImage: screenLeft, rightImage: screenRight)
+        PagePixelBuffer.didReadPixels(of: screenLeft)
+        PagePixelBuffer.didReadPixels(of: screenRight)
     }
 
     // MARK: - 境界処理(最初/最後のページでの挙動)

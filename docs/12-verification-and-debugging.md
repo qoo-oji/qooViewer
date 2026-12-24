@@ -215,11 +215,11 @@ Release と同じ権限の使い捨てのアプリを作る:
 
 ## メモリの測り方
 
-- 数字は `task_vm_info.phys_footprint`(`ProcessResourceSampler` と同じ)。`vmmap` で内訳。
+- 数字は `task_vm_info.phys_footprint`(画面と共有されたページ画像は含まない。リソースモニタの「メモリ」は、それを足した値)。`vmmap` で内訳。
 - 分かっていること: CGImage の表示は元の約3倍、malloc の大ブロックは解放しても footprint が
   戻らない(mmap は戻る)、ImageIO のサムネイルは purgeable。
 - リソースモニタ(サイドパネル、ホームではインスペクタの「リソース」)は、このアプリに組み込まれた計測器です。
-  「内訳の無いメモリ」(footprint − `MemoryUsageRegistry` に届け出たものの合計)が増えていないか、どの機能のまとまりが
+  「内訳の無いメモリ」(`ProcessResourceReading.memoryInUse` − `MemoryUsageRegistry` に届け出たものの合計)が増えていないか、どの機能のまとまりが
   膨らんでいるか、異常の欄が空か、を見ます。
 
 ## 閉じたウインドウが解放されるかの測り方
