@@ -4,7 +4,7 @@ import Foundation
 //
 // すべて値の計算で、ディスクにも DB にも触れない(テストから直接確かめられる)。本の一覧を集めるのは
 // `SmartLibraryCatalog`、保存するのは `SmartLibraryStore`、画面は Views/Welcome/SmartLibrary/。
-// 設計は docs/plans/qoometa-smart-library-plan.md §3。
+// 設計は .claude/plans/qoometa-smart-library-plan.md §3。
 
 // MARK: - 本
 

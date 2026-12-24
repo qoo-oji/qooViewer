@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import qooViewer
 
-/// ファイルシステムの窓口の段 6 の前後の計測(計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 1 の 10): 文書の窓口
+/// ファイルシステムの窓口の段 6 の前後の計測(計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 1 の 10): 文書の窓口
 /// (`DocumentFolder`)の読む側 ―― 読む・在るか・中身の一覧・合計の大きさ ―― を窓口の口(`FileAccess.read`・`exists`・`list`)へ移した分。
 /// 前の数は段 6 の前のコミット(4706ad0c)で同じテストを流して取る。呼ぶのは前後どちらにもある形の口(後は
 /// qooViewerTests/Support/FileAccessOnTestThread.swift の写しが取っ手を渡す)。結果はテストの添付と標準出力の `S6TIMING` の行。

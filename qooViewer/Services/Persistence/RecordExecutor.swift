@@ -2,7 +2,7 @@ import Foundation
 import OSLog
 import SwiftData
 
-/// 行の窓口(`Records`)の実行者(2026-12-16、DB 操作の共通部品化の段 8。計画 docs/plans/db-stage8-executor-plan-2026-12-16.md)。
+/// 行の窓口(`Records`)の実行者(2026-12-16、DB 操作の共通部品化の段 8。計画 .claude/plans/db-stage8-executor-plan-2026-12-16.md)。
 ///
 /// 保存データの `ModelContext` をアプリに 1 つだけ持ち、**専用の直列のキューの上でだけ**使う。モデルの読み込み・書き込み・保存は
 /// すべてここで行い、メインは窓口の値の写しだけを持つ(メインで保存を待たない ―― R4)。窓口は写しを直してから、書き込みをこのキューへ

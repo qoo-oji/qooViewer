@@ -6,8 +6,8 @@
 手元のビルドなので正本も手元の Xcode、CI に文書・台帳の検査を置かない)。表に無い項目は候補で埋め、判定の要る差だけで落ちます(下の「検査」)。調べる作業は、
 対象の一覧を grep で作らず、ここの表から引きます。
 
-置き場所は `scripts/ledger/`。経緯と測った数は `docs/plans/resource-ledger-investigation-2026-12-13.md`、
-`docs/plans/resource-ledger-plan-2026-12-13.md`。
+置き場所は `scripts/ledger/`。経緯と測った数は `.claude/plans/resource-ledger-investigation-2026-12-13.md`、
+`.claude/plans/resource-ledger-plan-2026-12-13.md`。
 
 ## 範囲
 
@@ -95,7 +95,7 @@ SDK。Sparkle はバイナリなので外から見た箱として扱います。
 
 2026-12-13 に足した 2 つの表。同定と追従の共通部品(`qooViewer/Services/Identity/`・`MountTable.swift`・`BookmarkResolution.swift`。2026-12-17 のファイルシステムの共通部品化で、後の 2 つと項目の情報・一覧・読み手の鍵はファイルシステムの窓口 `qooViewer/Services/FileSystem/` へ移り、窓口はこのフォルダ全体と `Identity/` になった ―― `scripts/ledger/identity.py` の `WINDOW`
 = 窓口)のレビューで見つかった抜け ―― 窓口を作ったのに機能が自分でパスを揃えたまま、記録へ書くのに付け替えが無い札 ―― を、
-次からは検査で落とすためのもの(解析は `docs/plans/identity-ledger-gap-analysis-2026-12-13.md`)。作り方は `scripts/ledger/identity.py`。
+次からは検査で落とすためのもの(解析は `.claude/plans/identity-ledger-gap-analysis-2026-12-13.md`)。作り方は `scripts/ledger/identity.py`。
 
 | 表 | 項目 | 判定の列 |
 |---|---|---|

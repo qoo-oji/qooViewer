@@ -498,7 +498,7 @@ final class CoverOverrideController: ObservableObject {
     }
 
     /// 表紙にする画像ファイルを選ばせて、選ばれたら表紙にする(ホームのインスペクタ・表紙の編集・書き出しの表紙の欄。2026-12-18 に
-    /// 3 つの写しをまとめた。docs/plans/duplicate-implementations-audit-2026-12-18.md の B26)。
+    /// 3 つの写しをまとめた。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B26)。
     /// - Parameter onChosen: 選ばれたとき(表紙にする前)に呼ぶ(書き出しの欄がシートを閉じる)。
     func chooseCoverFile(forBookID bookID: String, locale: Locale, onChosen: (() -> Void)? = nil) {
         let panel = ChoosingPanel.open(

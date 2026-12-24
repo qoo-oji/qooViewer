@@ -47,7 +47,7 @@ final class MetadataDraftStore {
     /// 行には直した欄とルールセットを入れる。**ロックした行は変えない**(以前から、登録した値が下書きより優先だった)。
     ///
     /// ファイルを読む・消すのはメインの外(2026-12-17 まではストアを作るときにメインで同期に読んでいた ―― 計画
-    /// docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。`rules` は読み終えた規則を渡す(`MetadataRulesStore.waitUntilLoaded`)。
+    /// .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。`rules` は読み終えた規則を渡す(`MetadataRulesStore.waitUntilLoaded`)。
     /// - Returns: 移した本の数。
     @discardableResult
     func migrate(into metadataStore: BookMetadataStore, records: Records, rules: CompiledRules) async -> Int {

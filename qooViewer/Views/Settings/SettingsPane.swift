@@ -73,7 +73,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     /// サンドボックス下でのフォルダアクセス許可の管理。
     case access
     /// シークレットフォルダ(2026-10-03。その中の本は履歴・保存データ・メタデータを残さない。SecretFolderStore)。
-    /// フォルダの一覧という形が「フォルダのアクセス権」と同じなので、その隣に置く(docs/plans/secret-folder-plan.md の決定 11)。
+    /// フォルダの一覧という形が「フォルダのアクセス権」と同じなので、その隣に置く(.claude/plans/secret-folder-plan.md の決定 11)。
     case secretFolders
     /// 保存データとコレクション表紙の読み込み・書き出し。
     ///

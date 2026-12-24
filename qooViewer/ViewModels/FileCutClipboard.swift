@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 
-/// ⌘X で覚えた項目(カットの記憶)。**アプリで 1 つ**(`shared`。2026-09-19 の監査の M2・L2。docs/plans/fs-ui-consistency-audit.md)。
+/// ⌘X で覚えた項目(カットの記憶)。**アプリで 1 つ**(`shared`。2026-09-19 の監査の M2・L2。.claude/plans/fs-ui-consistency-audit.md)。
 ///
 /// 以前は `FileBrowserState`(ウインドウごと)が持っていたので、ウインドウ A でカットして B でペーストすると、B の記憶は空で
 /// **移動のつもりがコピーになり**、A の一覧はカットの淡色のまま残った。ペーストボードはアプリで 1 つなので、記憶も 1 つにする。

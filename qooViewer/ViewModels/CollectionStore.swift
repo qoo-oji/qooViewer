@@ -1201,7 +1201,7 @@ final class CollectionStore: ObservableObject {
     }
 
     /// アプリの中での移動・名前の変更に、自動登録フォルダを付いていかせる(2026-09-22 の監査。以前は付け替える先が無く、
-    /// ファイルブラウザで自動登録フォルダの名前を変えると、自動登録が黙って止まった ―― docs/plans/fs-ui-consistency-audit.md の M4)。
+    /// ファイルブラウザで自動登録フォルダの名前を変えると、自動登録が黙って止まった ―― .claude/plans/fs-ui-consistency-audit.md の M4)。
     /// ライブラリ機能が OFF でも付け替える(設定を正しく保つ仕事。AppStores.applyLibraryFeature の決まり)。
     ///
     /// **覚えている本の場所(`locationByItemID` の `.found`)も、同じ知らせで同時に付け替える**(2026-12-06 のコードレビュー)。
@@ -1332,7 +1332,7 @@ final class CollectionStore: ObservableObject {
     }
 
     /// ライブラリ機能のON/OFF(`isLibraryFeatureEnabled`のコメント)。ONへ戻ったら、止めていた存在確認をその場で1回走らせる。
-    /// OFFにしたら、走っている存在確認も途中でやめる(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の §4 ―― 以前は残りの全冊ぶんの
+    /// OFFにしたら、走っている存在確認も途中でやめる(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の §4 ―― 以前は残りの全冊ぶんの
     /// ブックマーク解決と stat を最後までやった)。途中までの結果は公開しない。
     func setLibraryFeatureEnabled(_ isEnabled: Bool) {
         guard isEnabled != isLibraryFeatureEnabled else { return }

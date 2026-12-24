@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-// コレクションの 3 つの表の値の型(2026-12-15、DB 操作の共通部品化の段 5 ―― docs/plans/db-commonization-plan-2026-12-14.md の「段 5 の中身」)。
+// コレクションの 3 つの表の値の型(2026-12-15、DB 操作の共通部品化の段 5 ―― .claude/plans/db-commonization-plan-2026-12-14.md の「段 5 の中身」)。
 // 列の意味はモデル(BookLibrary・BookCollection・CollectionItem)のコメントのとおり。保存の都合の `…Raw` の列は列挙で持つ(提案 §6.9 の L1)。
 // どれも自前の id を持ち(`IdentifiedRow`)、窓口の行の id はその値になる。
 

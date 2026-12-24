@@ -3,7 +3,7 @@ import Synchronization
 
 // MARK: - 許可(ブックマークとセキュリティスコープ)
 //
-// ファイルシステムの窓口の「許可」の口(計画 docs/plans/fs-commonization-plan-2026-12-17.md の段 3)。以前の `BookmarkResolution`
+// ファイルシステムの窓口の「許可」の口(計画 .claude/plans/fs-commonization-plan-2026-12-17.md の段 3)。以前の `BookmarkResolution`
 // (ブックマークの解決の唯一の入口、2026-09-24)と `SecurityScopedHandoff`(別の窓へ渡す間だけスコープを開く)を吸収し、
 // ブックマークの作成・`ItemStatus` が持っていた「失敗の理由の見分け」・スコープの開閉もここへ集めた。
 //

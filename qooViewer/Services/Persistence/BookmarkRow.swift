@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// ブックマーク(`Bookmark` の値の型。2026-12-14、DB 操作の共通部品化の段 2 ―― docs/plans/db-commonization-plan-2026-12-14.md)。
+/// ブックマーク(`Bookmark` の値の型。2026-12-14、DB 操作の共通部品化の段 2 ―― .claude/plans/db-commonization-plan-2026-12-14.md)。
 /// 列の意味はモデルのコメントのとおり。
 ///
 /// `id` はブックマーク自身の id(モデルの `id`)で、窓口が行ごとに振る `RecordID` とは別のもの。画面・取り消しの控えはこの id で

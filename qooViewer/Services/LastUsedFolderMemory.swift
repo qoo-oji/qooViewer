@@ -5,7 +5,7 @@ import Foundation
 /// **記憶するのはパス**(パネルの最初の場所にしか使わない ―― パネルは別のプロセスで動くので権限は要らない)。権限の要る使い方をする
 /// 固定の保存先(`fixedExportFolder`)だけがセキュリティスコープ付きブックマークを持ち、その置き場所は項目の記録(窓口 C の
 /// `ItemRecords`、札 `.exportFolder`)(2026-12-13。以前はどの用途もブックマークを UserDefaults に書いていたが、読むのは固定の保存先
-/// だけだった ―― 同じフォルダの手がかりを機能ごとに持たない。docs/plans/identity-complete-plan-2026-12-13.md)。
+/// だけだった ―― 同じフォルダの手がかりを機能ごとに持たない。.claude/plans/identity-complete-plan-2026-12-13.md)。
 ///
 /// AppPreferencesは既存のUserDefaultsキー(単純なBool/Double/enum rawValueのみ)のパターンに
 /// 合わせているため、ブックマーク(Data)を保存するこの用途はあえて専用の仕組みとして分離して

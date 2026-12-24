@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// 項目(本のファイル・フォルダ、設定が指すフォルダ)1 つにつき 1 行の、居場所の手がかりの記録(同定・追従の共通部品の窓口 C。
-/// docs/plans/identity-complete-plan-2026-12-13.md)。
+/// .claude/plans/identity-complete-plan-2026-12-13.md)。
 ///
 /// **機能はこの型を見ない。** 読み書きは `ItemRecords` の口(値の型 `BookRowAnchors` と鍵の文字列)だけを通し、`ItemRecords` は行の窓口
 /// `Records` の値の型 `ItemRecordRow` を通す(2026-12-15、DB 段 6)。

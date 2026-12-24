@@ -7,10 +7,13 @@ qooViewer/
 ├── qooViewer.xcodeproj/          Xcode プロジェクト(共有スキーム付き。Package.resolved もここ)
 ├── qooViewer/
 │   ├── App/                      QooViewerApp(全シーン)、MenuBar/(メニューごとの中身)、AppStores
-│   ├── Models/                   値型・列挙・SwiftData モデル(約50ファイル)
-│   ├── Services/                 読み込み・デコード・書き出し・OS との橋渡し(nonisolated が多い)
-│   ├── ViewModels/               ObservableObject(ストア・画面ごとの状態)
-│   ├── Views/                    SwiftUI ビュー(Export/ と Settings/ のサブフォルダあり)
+│   ├── Models/                   値型・列挙・SwiftData モデル(約90ファイル)
+│   ├── Services/                 読み込み・デコード・書き出し・OS との橋渡し(nonisolated が多い)。共通の窓口はサブフォルダに分けてある:
+│   │                             FileSystem/(ファイル I/O)・Identity/(同定)・Persistence/(保存データ)・FileItems/(利用者の項目の操作)・
+│   │                             Archives/(書庫)。ほかに AutoRename・FileBrowser・FileBrowserThumbnails・FileOperations・
+│   │                             LibraryImportExport・NetworkVolumes・QooMeta・StackNest
+│   ├── ViewModels/               ストアと画面ごとの状態(FileCommands/ と DataUndo/ は取り消し・やり直し)
+│   ├── Views/                    SwiftUI ビュー(AutoRename・Export・FileBrowser・MetadataEditor・MetadataRules・Settings・Welcome のサブフォルダあり)
 │   ├── Resources/Localizable.xcstrings   文字列カタログ(英語ベース+日本語)
 │   ├── Resources/Credits.rtf     「qooViewer について」に出す依存ライブラリのライセンス文(scripts/dev/build-credits.py が作る。→ 11)
 │   └── Info.plist                書類の型・自動アップデートの設定(下記)
@@ -26,13 +29,16 @@ qooViewer/
 ├── scripts/fixtures/             テストのフィクスチャを作り直すスクリプト(手元だけ。下記)
 ├── scripts/test/                 テスト用の使い捨てボリュームの付け外し(スキームの Test の前後と CI から呼ぶ。下記)
 ├── scripts/release/              配る .app の検品・Sparkle の appcast の作成・公開後の確かめ(手元。下記「リリース」)
+├── scripts/dev/                  開発の道具(Debug の制御口・計画の表・ライセンス文・禁止語リスト・git hook の導入など)
+├── scripts/ledger/               資源アクセス台帳(手元だけ。→ 16)
+├── scripts/git-hooks/            個人情報の流出を止める git hook(下記「CI」)
 ├── docs/                         この仕様書
 ├── README.md / MANUAL.md / CHANGELOG.md / LICENSE(MIT) / CLAUDE.md
 ├── .gitattributes                pbxproj と xcstrings は `-text merge=binary`、MANUAL/CHANGELOG は linguist-documentation
 └── .gitignore                    Local.xcconfig、DerivedData など
 ```
 
-Swift のコードは約 6 万行(2026-09 時点)。「Standard MVVM」と呼んでいますが、実態は
+Swift のコードは、アプリ本体が約 15 万行、テストを含めると約 22 万行です(2026-12 時点)。「Standard MVVM」と呼んでいますが、実態は
 
 - **Models** = 永続化する型と、UI と Services の両方が使う語彙(列挙・値型)
 - **Services** = メインアクターに縛られない処理(ファイル・書庫・画像・書き出し)
@@ -44,7 +50,7 @@ Swift のコードは約 6 万行(2026-09 時点)。「Standard MVVM」と呼ん
 ## ビルド
 
 GUI アプリなので、確かめ方の中心は Xcode で `Cmd+R` して動かすことです
-(→ [12](12-verification-and-debugging.md))。単体テストは `qooViewerTests` に少しだけあります(下記)。
+(→ [12](12-verification-and-debugging.md))。UI を伴わない経路は `qooViewerTests` の単体テストで確かめます(下記)。
 
 **配布するビルドは Xcode 27(macOS 27 SDK)で作ります**(2026-09-16 に Xcode 26.6 から移行)。
 macOS 26 SDK で組んだアプリは macOS 27 で環境設定のポップアップが現在の値を出さなくなるためで、
@@ -76,7 +82,7 @@ EPUB / PDF の構造解決、書き出しのラウンドトリップ、そして
 ありません)を、下記のフィクスチャで通します。画面の自動操作(AX 経由)は再現性が低いので
 載せません(→ [12](12-verification-and-debugging.md))。
 
-いまある suite(2026-09-13 時点、1049 テスト・105 suite・約 15 秒):
+suite の数は 266、テストは約 2,770 です(2026-12-24 時点)。以下は主なものです:
 
 保存データ(ディスク上の使い捨てストア。2026-09-13 追加 → [06](06-persistence.md#古いアプリで新しいストアを開くと列が黙って消える2026-09-11-の事故と対策)):
 
@@ -117,12 +123,12 @@ EPUB / PDF の構造解決、書き出しのラウンドトリップ、そして
 | `SmartLibraryTests` | スマートライブラリの条件・絞り込み・ブラウザ・並べ替え・束ね方・保存・フォルダの探し方・qooMeta の差分の読み・保存した一覧・ON/OFF(2026-09-21/22)・開く前の確かめの理由 |
 | `SecretFolderTests` | シークレットフォルダの判定(中とサブフォルダ)・保存と付け替え・取り込みは足すだけ・保存データの JSON の往復・記録の残らない本になること(2026-10-03) |
 | `PagePixelCacheTests` | 厳密な LRU、`peek` が昇格しないこと、上限を瞬間的にも超えないこと |
-| `CacheHousekeepingTests` | 構造キャッシュの JSON(旧版含む)、刈り込みの境目、一時ファイルの残骸の判定 |
+| `BookPageListCacheEntryTests` / `ThumbnailDiskCacheTrimThresholdTests` / `TemporaryFileStoreStaleEntryTests`(`CacheHousekeepingTests.swift`) | 構造キャッシュの JSON(旧版含む)、刈り込みの境目、一時ファイルの残骸の判定 |
 | `ImageDecoderTests` / `ContrastCorrectorTests` | 対応形式・EXIF の回転・壊れた入力、カラー判定とオートレベル |
-| `DirectoryBrowserTests` | 一覧と並べ替え(全順序)、`SiblingFinder`、`FileNodeIdentifier`(**ボリューム UUID が主・デバイス番号が控え**、補完の対象) |
+| `DirectoryBrowserListingTests` / `DirectoryBrowserSortTests` / `SiblingFinderTests` / `FileNodeIdentifierTests`(`DirectoryBrowserTests.swift`) | 一覧と並べ替え(全順序)、`SiblingFinder`、`FileNodeIdentifier`(**ボリューム UUID が主・デバイス番号が控え**、補完の対象) |
 | `BookLocationTests` | 本が「いまどうなっているか」の判定 ―― 実体がある / **ボリュームは健在で消えている**(掃除の対象) / **ボリュームが未接続**(対象外) / ブックマークが使えず記録したパスにも無い(対象外。パスに在れば「ある」)、UUID を持たない古い行の見当のつけ方 |
 | `LibraryJSONSchemaTests` | 保存データの書き出し / 読み込みの往復と、版 2 のファイル |
-| `InputMappingTests` | `RemappableKey` / `MouseTrigger` の安定した識別子と判定 |
+| `RemappableKeyTests` / `MouseTriggerTests`(`InputMappingTests.swift`) | `RemappableKey` / `MouseTrigger` の安定した識別子と判定 |
 | `AppLanguageTests` | `Locale.text(_:)` が**翻訳の選択まで**切り替えること |
 
 書き出しのラウンドトリップ(段階 3、2026-09-06 追加):
@@ -159,8 +165,8 @@ ComicInfo v2.0 の XSD にかけます(下の「CI」)。**添付にしている
 deinit に任せられないのは、解放がメインスレッド以外で始まると通知の処理と重なるためです。
 
 ライブラリは `qooViewerTests/Support/InMemoryLibrary.swift` ―― `isStoredInMemoryOnly` の
-`ModelContainer` を**テストが自前で作り**、その `mainContext` の上にアプリと同じ 5 つのストアを
-載せたものです(アプリの `QooViewerApp.modelContainer.mainContext` には触れません)。スキーマは
+`ModelContainer` を**テストが自前で作り**、その容れ物の行の窓口(`Records`)の上にアプリと同じ 4 つのストアを
+載せたものです(アプリの `QooViewerApp.modelContainer` には触れません)。スキーマは
 アプリの `QooViewerApp.modelSchema` をそのまま使います(モデル型の一覧を書き写すと、アプリに
 モデルを足したときテストだけ古いスキーマで走り続けるため)。
 
@@ -196,7 +202,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | `PageLoaderTests` | ページ画像の読み出し役 ―― 番号どおりの画像・範囲外・メモリキャッシュの出入りと重複排除・同時要求のまとめ・上限を下げたときの即時追い出し・3 つのキャッシュの解放・サムネイル(寸法ごとの鍵)・ヘッダーだけで分かるページ寸法・書き出し用の生データ・先読みの範囲と後始末・ページ一覧の差し替え |
 | `ResourceAnomalyDetectorTests` / `ResourceMonitorSnapshotTests` / `ResourceHistoryTests` | リソースモニタ ―― 誤報を出さないための持続回数(3 回・走査 2 回、持ち主ごと・種類ごと)とその数え直し、ディスクキャッシュの境目(上限 + 刈り込みの余裕、間欠的に刈り込むものは 2 倍)、孤児の一時ファイル(入れ子の書庫・ネットワークボリュームの写し)、帯と「既読」の数え方、グラフの 2 段の履歴(容量・平均の取り方・巻き戻りの丸め) |
 | `MemoryUsageRegistryTests` | リソースモニタのメモリの内訳 ―― 届け出の順・項目を足すだけの届け出の合流・外れ方、機能ごとのまとまりと合計(見積もりは足さない)、「内訳の無いメモリ」、フットプリントから外れているページ画像の見分け(共有・解放済み・読み直し) |
-| `BookmarkKeyResolutionTests` | ブックマークが指すページの決め方 ―― `resolveKeys`(鍵の無い古い行は**従来順**から埋める・今の並びへの振り直し・消えたページ・記録しない本)、並べ替えへの追従(`updatePageIndices`)、一括改名(`renameBookmarks`) |
+| `BookmarkKeyResolutionTests` | ブックマークが指すページの決め方 ―― `resolveKeys`(鍵の無い古い行は**従来順**から埋める・今の並びへの振り直し・消えたページ・記録しない本)、並べ替えへの追従(ページの鍵から番号を引き直す)、一括改名(`renameBookmarks`) |
 | `LayoutStoreTests` | ページ順の焼き付け、差し替え検知(指紋の比較と `pageCountMatches`、「そのまま適用する」で基準を更新すること)、1 冊ぶんの削除(消すものが無ければ通知も出さないこと)、カバーにできないファイルを選んだときの失敗 |
 | `LibraryDataPrunerTests` | 読書履歴の刈り込み ―― 古い順に消すこと、開いている本を飛ばすこと、**ブックマーク・レイアウト・メタデータを道連れにしないこと** |
 | `LaunchCoordinatorTests` | 開いているウインドウの登録簿 ―― 同じ本を開いているウインドウを**性質(通常 / シークレット)の一致**で探すこと、複数枚の画像をまとめた本を対象外にすること、編集ウインドウへ渡す「今読んでいる本」からシークレットウインドウと記録を残さない本を除くこと |
@@ -216,8 +222,8 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | `CollectionCoverStoreTests` / `CoverImageResolverTests` | カバーの保管庫の往復と孤児の掃除、「どのページがカバーか」(上書き > 実効 1 ページ目)、枠へ収める切り方(左右 / 上下、残す位置) |
 | `CollectionTileImageStoreTests` | 焼いた札の絵 ―― セルの矩形が隙間も重なりも無く 1 枚を覆うこと、指紋が「絵が変わるものすべて」に追随すること、合成の往復(注文どおりの並びで入る・カバーが 1 枚でも欠けたら焼かない)、1 コレクションにつき新しい 2 枚だけ残す刈り込み、`invalidate` / 孤児の掃除、切って捨てるぶんを見込んだ復号サイズ |
 | `CollectionCoverExtractorTests` | 抽出の司会役 ―― 開ける本は ready、**実体が見つからない本は failed にせず pending のまま**、開けない本だけ failed、**存在確認で「無い」本は積まない / 結果が変わったら組み直す**(`settleExistenceRefresh` で待つ)、**ページの指定で作り直し、切り出し位置では作り直さない**、保存の世代の移行は一度だけ・save 1 回 |
-| `CollectionAutoFolderScanTests` | 自動登録フォルダ ―― 拾う範囲がドロップと一致すること(直下だけ)、書き込みが止まったかの判定の境界、**走査役を端から端まで**(書き終わった本から順に入る・二重に入らない・権限の無いフォルダは見送る。`settle()` で待つ)。**同期**(2026-12-05。走査 → 実体の確認 → 確認の一覧 `CollectionStore.syncReviewSweep`): フォルダから無くなった本が外れ、空になってもコレクションは残る / 中身を読めなくなっただけ・名前を変えただけの本は外さない / 既定の足すだけでは何も外れない / フォルダがそのパスに無い間は外さない / 同期しているコレクションへは手で足せない |
-| `FolderChangeWatcherTests` | FSEvents の包み ―― 見張っているフォルダに本を置くと知らせが届くこと(知らせそのもので待つ)、見張るフォルダを入れ替えても履歴と番兵が届かないこと |
+| `CollectionAutoFolderScanTests` | 自動登録フォルダ ―― 拾う範囲がドロップと一致すること(直下だけ)、書き込みが止まったかの判定の境界、**走査役を端から端まで**(書き終わった本から順に入る・二重に入らない・権限の無いフォルダは見送る。`settle()` で待つ)。**同期**(2026-12-05。走査 → 実体の確認 → 確認の一覧 `CollectionStore.syncReviewSweep`): フォルダから無くなった本は確認の一覧で選んだものだけが外れ、空になってもコレクションは残る / 中身を読めなくなっただけ・名前を変えただけの本は外さない / 既定の足すだけでは何も外れない / フォルダがそのパスに無い間は外さない / 同期しているコレクションへは手で足せない |
+| `WatchTests`(以前の `FolderChangeWatcherTests`) | FSEvents の包み ―― 見張っているフォルダに本を置くと知らせが届くこと(知らせそのもので待つ)、見張るフォルダを入れ替えても履歴と番兵が届かないこと |
 | `CollectionDropClassifierTests` / `WelcomeDropHandlingTests` | ドロップの振り分け(本 / 棚 / 対象外)と、コレクションの画面の左ペインでの扱い(2026-12-05。それまでは「編集モードの外では引き受けない」) ―― シークレットウインドウ・コレクションの機能が OFF の間は引き受けない、ばらの本は 1 つの作成待ちに、棚はフォルダ名で、自動登録フォルダの初期値は「全部が同じフォルダ」のときだけ、コレクションの行へは本を足す、待つ間に機能が OFF になった・ホームから離れたら作成を積まない、落とした先のコレクションが消えていたら作らずに知らせる(`onFinished` で待つ) |
 | `WelcomeLibraryStateTests` / `LazyCellImageBudgetTests` | 選択を画面をまたいで残さないこと(グループを移る・コレクションへ出入りすると捨て、本を開いたときの後始末 `endEditing` では残す。2026-12-05 までは編集モードの出入りも見ていた)、Lazy コンテナの帳簿の下限セル数(**画面内ぶんだけでは作り直さない** ―― 定数だった頃の回帰)と、焼いた札 1 枚を中身のカバーぶんのセル数として数えること |
 
@@ -357,7 +363,7 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   - 周回 ―― メインの順番で決まる待ち(時間では決まらない)
   - 時刻 ―― 更新日時の分解能などを跨ぐ(負荷で短くはならない)
   - 間隔・見立て ―― 刺激を間を空けて与える・作り物の中の動き
-  - FSEvents の遅れ ―― 順序で決める口が無いもの(`FolderChangeWatcherTests` の入れ替えの前提の 1 秒だけ)
+  - FSEvents の遅れ ―― 順序で決める口が無いもの(`WatchTests` の入れ替えの前提の 1 秒だけ)
   印の無い sleep の後で「起きたこと」を確かめる形は、負荷で落ちます。条件で待つ形にしてください。
 - **振る舞いを経過時間で見分けない**(「何秒以内に終わった」「何秒待ったら起きた」。2026-12-21、依頼者の要求 Q48 ―― 「実時間での
   足切りは、ハングアップや切断を検出するウォッチドッグとしてならわかるが、固定遅延で回避するのは最悪」)。落ちたときに上限を緩めて
@@ -371,9 +377,10 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   20 秒前後ふさがり、並んで走るほかのテストの期限が切れる(run 49731578492: 5 万行の読みの間に `FinderTagStoreTests` の 10 秒の期限が
   切れた)。行を作る所はメインの外で(`fillOffMain`)、量る所は `RecordsTimingTests`・`RecordExecutorTimingTests`・
   `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests`、ファイルシステムの窓口の計測は
-  `DocumentsTimingTests`・`FileSystemTimingTests`・`VolumeTimingTests`・`ReadSideTimingTests`・`WriteSideTimingTests`・`ItemChangesTimingTests`
+  `DocumentsTimingTests`・`FileSystemTimingTests`・`VolumeTimingTests`・`ReadSideTimingTests`・`WriteSideTimingTests`・`ItemChangesTimingTests`、
+  保存データの書き手の計測は `BookListsTimingTests`・`SavedDataWritersTimingTests`
   に置き、build.yml の Test はこれらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の
-  一覧に足す。**(`BookListsTimingTests` は 2026-12-18 の時点で一覧に入っていない。)
+  一覧に足す。**(`BookListsTimingTests` と `SavedDataWritersTimingTests` が漏れていたのを 2026-12-24 に足した。)
   手元の全体のテストでは今まで通りほかと一緒に走る。2026-12-18 には、そのせいと見られる期限切れが手元(M4)でも出た: 3 回の全体のテストのうち
   2 回で、無関係な `FinderTagStoreTests`(タグ読みの 60 秒の期限)・`StackNestReferenceReaderTests`(取り消し)が落ち、計測の組を外すと同じ変更で
   すべて通った(235 秒 → 49 秒)。仕組みは確かめていない。手元で全体を流して無関係な期限切れが出たら、CI と同じく計測の組を外して流し直す。
@@ -429,7 +436,7 @@ Release 版を起動しないでください(空の設定で動きます)。
 **テストは共有の保存先に触れません。** TEST_HOST は実物のアプリなので、手元では自分の履歴・
 キャッシュ・SwiftData と同じコンテナで走ります。本を開くときは `FixtureBook.load`
 (`BookLoader.load(cachesPageList: false)` を固定)を通し、`UserDefaults.standard`・
-`BookPageListCache.shared`・`ThumbnailDiskCache.shared`・`FileBrowserThumbnailDiskCache.shared`・`modelContainer.mainContext` は読みも
+`BookPageListCache.shared`・`ThumbnailDiskCache.shared`・`FileBrowserThumbnailDiskCache.shared`・アプリの `QooViewerApp.modelContainer` は読みも
 書きもしません(キャッシュの経路は上の `BookDiskCaches(directory:)` で作業フォルダのものを通します)(並び順の設定は 2026-09-13 に撤去したので、`EffectivePageOrder` は環境設定を読みません)。
 保存データの取り込みも同じで、`LibraryImportExportService.apply` /
 `buildExportFile` の `cachesPageList:`(取り込みは本を読み直すため)を `false` にし、
@@ -512,8 +519,8 @@ ComicInfo v2.0 の XSD(anansi-project/comicinfo、MIT)は CI の検品ツール(
 
 既知の限界もテストで固定してあります(落ちない・ページ数は合う、の形)。zip のファイル名の文字コード
 判定は Foundation の自動判定に頼るため、**EUC-JP は当たらず(単バイトの文字コードとして「読めて」
-しまう)、CP949 は Shift-JIS / GB18030 に倒れます**(2026-09-05 に発見。判定は `likelyLanguageKey`
-を渡さない限りロケール寄りで、Big5 は日本語ロケールでは当たる)。→ [13](13-history-and-known-limitations.md)
+しまう)、CP949 は Shift-JIS / GB18030 に倒れます**(2026-09-05 に発見。言語の手がかり
+(`likelyLanguageKey`)は渡していないので判定はロケール寄りで、Big5 は日本語ロケールでは当たる)。→ [13](13-history-and-known-limitations.md)
 
 `MARKETING_VERSION` はこのターゲットには置いていません。アプリ側の Debug / Release の2か所だけで
 持ち、`scripts/ci/check-version.sh` がその2つの一致を見ています。
@@ -637,7 +644,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 | `PRODUCT_BUNDLE_IDENTIFIER` | Release: com.qooProject.qooViewer / **Debug: com.qooProject.qooViewer.debug** | 変えると SwiftData のストア・UserDefaults・キャッシュの場所が変わる。Debug を分けた理由は下 |
 | `INFOPLIST_KEY_CFBundleDisplayName` | Debug だけ「qooViewer Debug」 | Dock・Finder で普段使いのアプリと見分ける |
 | `QOO_DOCUMENT_HANDLER_RANK` | Release: Default / Debug: Alternate | `Info.plist` の本の書類型の `LSHandlerRank`。Debug ビルドが Finder のダブルクリックの既定候補を奪わない |
-| `MARKETING_VERSION` | 1.41(2026-09-05 時点) | アプリのバージョン。Debug/Release 両方にある |
+| `MARKETING_VERSION` | 1.92(2026-12-24 時点) | アプリのバージョン。Debug/Release 両方にある |
 | `CURRENT_PROJECT_VERSION` | `$(MARKETING_VERSION)`(2026-10-10 から。以前は 1 固定) | `CFBundleVersion`。Sparkle はこれで新旧を比べるので、版と同じにした。版は小数点以下 2 桁で書き続ける(`1.9` と `1.10` は 1.9 < 1.10 と読まれる) |
 
 アプリ本体にネットワークの entitlement はありません。通信するのは自動アップデートの Sparkle の Downloader.xpc
@@ -827,7 +834,7 @@ Sparkle を組み込む前の版(1.82 まで)にはアップデーターが無�
   `git commit` とリリースタグ(`vX.YY`)も同様。**
 - CHANGELOG は Keep a Changelog 形式・日本語・**ユーザーから見える影響だけ**(実装の詳細は書かない)。
   `[Unreleased]` を先頭に置く。
-- コミットメッセージは英語で簡潔に、箇条書きをコードブロックに入れる。
+- コミットメッセージは英語で簡潔に。1 行目は要約、空行を 1 つ挟んで変更点の箇条書き。
 - `MARKETING_VERSION` と CHANGELOG の見出しは独立に管理されている(常に同期しているとは限らない)。
   タグは `vX.YY`、CHANGELOG の見出しは `[X.YY]`。
 - 既存のコメントを消さない。変更したら更新する。

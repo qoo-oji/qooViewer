@@ -21,7 +21,8 @@ cooViewer のどの設定・どの action 番号に相当するかが書いて�
 
 このほか、画像ファイルを直接渡すと(1枚でも、Finder で複数選択しても、最大 1000 枚まで)
 **その場限りの本**として開けます(`MangaBook.BookOrigin.imageFiles`)。書庫の中の書庫(入れ子)も
-どの深さでも辿れます。
+どの深さでも辿れます。StackNest から渡された本(参照ファイル `.stacknestbook`)は、ページを StackNest から 1 枚ずつ取り寄せて開きます
+(→ [04](04-book-loading.md)・[10](10-sandbox-and-security.md#stacknest-の本と通信))。
 
 本棚はホームにあります(コレクショングループ → コレクション → 本の2段。機能の名前は「コレクション」。2026-12-05 までの UI 名は
 「ライブラリ」。→ [14](14-library-collections.md))。
@@ -74,11 +75,12 @@ cooViewer のどの設定・どの action 番号に相当するかが書いて�
 ### 2. 「記録が残る経路」と「残らない経路」を厳密に分ける
 
 シークレットウインドウ(`AppState.isPrivateWindow`)と、その場限りの本(`MangaBook.isTransient`)
-では、読書位置・ブックマーク・レイアウト・メタデータの取り込み・履歴・ディスクのサムネイル
+と、シークレットフォルダの中の本(`SecretFolderStore`)では、読書位置・ブックマーク・レイアウト・メタデータの取り込み・履歴・ディスクのサムネイル
 キャッシュを**一切書きません**。「ファイルに入っている情報(EPUB の目次など)は読んでよいが、
 qooViewer 側の記録は残さない」という線引きです。ViewerViewModel の `skipsPersistence` が唯一の
-判定で、DB へ挿入しない独立したモデルインスタンスを使うことで「書いても残らない」二重の安全策を
-取っています(→ [06](06-persistence.md#シークレットウインドウとその場限りの本))。
+判定で、行を書く口(`Records`)は記録するかどうか(`Recording`)を必須の引数で受け取り、`.discarded` なら何も書かない、という
+二重の安全策を取っています。シークレットフォルダの中の本も同じ扱いで、これは書く瞬間に `Recording.of` が確かめます
+(→ [06](06-persistence.md#シークレットウインドウとその場限りの本))。
 
 同じ理由で、「すでに開いている本のウインドウを前面に出す」判定も**同じ性質のウインドウ同士**
 でしか行いません(`LaunchCoordinator.openAppState(forBookAt:isPrivate:)`)。
@@ -129,7 +131,7 @@ UI の文言には用語表があり(下記)、補助ウインドウ(メタデ�
 | ページ1枚/本1冊の右クリックメニューの中身 | `PageContextMenuItems` / `BookOpenContextMenuItems` |
 | 環境設定の画面一覧 | `SettingsPane` |
 | 書庫のファイル名の文字コード判定 | `EntryNameDecoder`(書庫単位) |
-| ファイルのドロップの受け口 | `BookFileDropTarget` |
+| ファイルのドロップの受け口 | `fileURLDropTarget` / `bookFileDropTarget`(`Views/BookFileDropTarget.swift`) |
 
 ### 8. プラットフォームの癖には「検索 → 実測 → 堅牢側」
 
@@ -164,8 +166,9 @@ UI の文言とコードの語彙で、同じものを別の語で呼ばない�
 | コレクション | 本を束ねた棚。ホームではカバーを敷き詰めた「札」 | `BookCollection` |
 | 本を追加 / コレクションから削除 | コレクションへ本を入れる / 外す(本の実体には触れない) | `CollectionStore.add` / `remove` |
 | 自動登録フォルダ | その直下に増えた本が自動でコレクションへ入るフォルダ(コレクションに1つ)。既定は足すだけ | `BookCollection.autoFolderPath` |
-| 同期(フォルダと同期する) | 自動登録フォルダを持つコレクションごとの選択(2026-12-05、既定 OFF)。ON にすると中身がフォルダの直下の本と一致し続ける ―― 無くなった本は外れ、フォルダが無くなればコレクションも削除され、手での追加・削除はできない。インスペクタでは「同期フォルダ」と出る | `BookCollection.autoFolderSyncs` / `isSynced` |
-| カバー | コレクションで本を表す画像(上書きが無ければ実効1ページ目)。「表紙」とは呼ばない | `CoverImageResolver` / `CollectionCoverStore` |
+| 同期(フォルダと同期する) | 自動登録フォルダを持つコレクションごとの選択(2026-12-05、既定 OFF)。ON にするとフォルダの直下に増えた本が入り、手での追加・削除はできない。フォルダから無くなった本を外すこと・フォルダが無くなったコレクションを削除することは、自動ではせず一覧で確認してから行う。インスペクタでは「同期フォルダ」と出る | `BookCollection.autoFolderSyncs` / `isSynced` |
+| コレクション表紙 | コレクションで本を表す画像(指定が無ければ実効1ページ目) | `CoverImageResolver` / `CollectionCoverStore` |
+| カバー画像 | 書き出すファイルに入れる画像。2026-09-11 にコレクション表紙と分けた | `CoverOverrideController` |
 | 履歴 | 最近開いたファイル | `RecentFilesStore` |
 | レイアウト | 読み方向の上書き・見開き強制・ページ順補正・ページ単位の状態 | `BookLayoutSettings` / `PageLayoutOverride` |
 | 画像の向き | ビューアの「画像を回転」で記録したページの向き(ファイルの EXIF・`/Rotate` を置き換える) | `PageRotationOverride` |
@@ -174,7 +177,7 @@ UI の文言とコードの語彙で、同じものを別の語で呼ばない�
 | 保存データ | 本ごとに DB へ保存したものの総称(読書位置・ブックマーク・レイアウト・メタデータ) | ― |
 | 書き出し / 読み込み | ファイルを作る / ファイルから取り込む(「エクスポート/インポート」とは呼ばない) | `*Exporter` / `LibraryImportExportService` |
 | 保存先 | 書き出したファイルを置くフォルダ | `LastUsedFolderMemory` |
-| 削除 | 取り消せない消去。「消去」「クリア」とは呼ばない | ― |
+| 削除 | 保存データや一覧の項目を消すこと。ブックマーク・履歴・コレクション(とその中の本)の削除は「取り消す」(⌘Z)で戻せる。戻せないものは確認の文で伝える | `DataUndoStack` |
 | 冊 | 本を数える単位 | ― |
 | シークレットウインドウ | 何も記録しないウインドウ | `AppState.isPrivateWindow` |
 | その場限りの本 | 画像ファイルから直接作った本。記録しない | `MangaBook.isTransient` |

@@ -1,4 +1,4 @@
-/// 戻る/進むの履歴(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の B13)。ファイルブラウザとサイドパネルの
+/// 戻る/進むの履歴(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B13)。ファイルブラウザとサイドパネルの
 /// フォルダブラウザが同じ 2 本の積み場所と積み方(移ると進む先を捨てる・深さの上限・戻ると今の場所を進む先へ)をそれぞれ書いていた
 /// のを、ここ 1 つにした。積む 1 件(場所・離れたときの位置・選んでいたもの)の中身は画面ごとに違うので型引数にする。
 nonisolated struct NavigationHistory<Entry> {

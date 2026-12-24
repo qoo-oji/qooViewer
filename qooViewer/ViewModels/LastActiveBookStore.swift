@@ -14,7 +14,7 @@ import Foundation
 /// そのURLへアクセスする権限がない。そのため、RecentFilesStoreと同じく
 /// 「セキュリティスコープ付きブックマーク」(bookmarkData)を持つ。**ブックマークは項目の記録(窓口 C の `ItemRecords`、札
 /// `.lastBook`)に置き、UserDefaults にはパスだけを書く**(2026-12-13。以前はブックマークだけを UserDefaults に持っていた ――
-/// 同じ本の手がかりを機能ごとに持たない。docs/plans/identity-complete-plan-2026-12-13.md)。
+/// 同じ本の手がかりを機能ごとに持たない。.claude/plans/identity-complete-plan-2026-12-13.md)。
 ///
 /// 関数が受け取る`defaults`は**テストのための口**で、既定はこれまでどおり`.standard`
 /// (LastUsedFolderMemory.init(defaults:)と同じ作法)。テストは実物のアプリと同じコンテナで

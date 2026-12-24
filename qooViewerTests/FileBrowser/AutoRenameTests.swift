@@ -4,7 +4,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 自動リネームの名前の決め方と書き終わりの判定(Models/AutoRename.swift)。設計は docs/plans/auto-rename-study.md。
+/// 自動リネームの名前の決め方と書き終わりの判定(Models/AutoRename.swift)。設計は .claude/plans/auto-rename-study.md。
 struct AutoRenameTests {
     /// 登録済みの拡張子は機械で変わるので固定の表(BulkRenameTests と同じ理由)。
     private nonisolated static let registered: Set<String> = ["txt", "jpg", "png", "zip", "cbz", "rar", "pdf", "epub"]

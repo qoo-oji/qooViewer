@@ -1,7 +1,7 @@
 import Foundation
 
 // ファイル操作エンジン(FileItems)の入出力の型(改善要望7 段階 2、2026-09-13)。
-// 型と決めごとは qooLibrary の実装を写し、qooViewer の計画(docs/plans/file-browser-plan.md §2)に
+// 型と決めごとは qooLibrary の実装を写し、qooViewer の計画(.claude/plans/file-browser-plan.md §2)に
 // 合わせて次を変えている:
 // - 一括の移動・コピーは失敗を例外で投げ切らず、**動いた分の受領書と失敗を 1 つの結果に入れて返す**
 //   (TransferOutcome)。1 件も動かなかったときだけ投げる。

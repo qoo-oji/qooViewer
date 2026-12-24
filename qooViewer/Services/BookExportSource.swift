@@ -2,7 +2,7 @@ import Foundation
 
 /// 1冊分の書き出し(CBZ・EPUB・PDF)に必要な材料。呼び出し側(BookExportViewModel)が、対象の本ごとに BookLoader で読み込んだ
 /// MangaBook と、LayoutStore/BookmarkStore から集めたデータをまとめて渡す。3 形式が同じ材料を別々の型(CbzExportInput・
-/// EpubExportInput・PDFExportInput)で写していたものをまとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の
+/// EpubExportInput・PDFExportInput)で写していたものをまとめた(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の
 /// E5)。形式が使わない項目は、その形式では読まない:
 /// - PDF はカバーの指定(`coverOverride`)・言語(`language`)・付記(`notes`)・並べ替え用の巻数(`volumeSort`)を読まない。PDF には EPUB の
 ///   properties="cover-image" のような「ページではない埋め込み画像」の仕組みが無く、1ページ目がカバーとして扱われる(Quick Look・
@@ -94,7 +94,7 @@ extension BookExportOptions {
 }
 
 /// 本の書き出し(CBZ・EPUB・PDF)が共通に使う、書き出すページの用意・書誌の整え方・失敗の知らせ(2026-12-18。
-/// docs/plans/duplicate-implementations-audit-2026-12-18.md の B1)。3 つの書き出しが同じ前半をそれぞれ写していたものをまとめた。
+/// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B1)。3 つの書き出しが同じ前半をそれぞれ写していたものをまとめた。
 nonisolated struct BookExportSource {
     private let book: MangaBook
     /// 書き出す順のページ(除外を落とし、並べ替えを反映したもの)。1 枚以上ある。

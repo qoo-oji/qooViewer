@@ -5,7 +5,7 @@ import ZIPFoundation
 
 @testable import qooViewer
 
-/// ネットワークボリューム上の書庫の読み方(docs/plans/network-volume-study.md)。
+/// ネットワークボリューム上の書庫の読み方(.claude/plans/network-volume-study.md)。
 ///
 /// - `CentralDirectoryZipReader` が `ZipArchiveReader`(ZIPFoundation)と**同じ答え**を返すこと(ページのキーが変わらない)。
 ///   コミット済みのフィクスチャの zip 全件と、ここで組み立てる境界ケース(ZIP64・暗号化・コメント・先頭のゴミ・データ記述子)。

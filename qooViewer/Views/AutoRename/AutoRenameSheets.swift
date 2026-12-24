@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 今ある項目に掛ける前の確認(docs/plans/auto-rename-study.md §8 の 2)。変わる名前と、変えずに見送る項目を並べる。
+/// 今ある項目に掛ける前の確認(.claude/plans/auto-rename-study.md §8 の 2)。変わる名前と、変えずに見送る項目を並べる。
 struct AutoRenameConfirmationSheet: View {
     @EnvironmentObject private var service: AutoRenameService
     @Environment(\.dismiss) private var dismiss

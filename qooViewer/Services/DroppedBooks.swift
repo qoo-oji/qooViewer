@@ -1,7 +1,7 @@
 import Foundation
 
 /// ウインドウへ落とされた・パネルで選ばれたものを「開く」ときの下調べ(2026-09-27、ホームの操作の統一。
-/// docs/plans/home-interaction-design.md §2.4)。
+/// .claude/plans/home-interaction-design.md §2.4)。
 ///
 /// 以前は `BookOpenRequest(openingCandidates:)` が先頭の 1 件だけを開き、残りを黙って捨てていた。また、開けないもの
 /// (空のフォルダ・対応しないファイル)もそのまま読み込みへ回し、エラーになって**表示中の本まで閉じていた**。ここで

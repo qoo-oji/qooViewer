@@ -6,7 +6,7 @@ import SwiftUI
 /// 「メタデータの編集」ウインドウ(編集メニューから開く独立ウインドウ)。
 ///
 /// 2026-09-21 に qooMeta のメインウインドウ 3 ページ目(確認・編集)を土台に作り直した
-/// (docs/plans/qoometa-smart-library-plan.md)。一覧は AppKit の NSTableView(`MetadataBookTable`)、上に絞り込みの帯。
+/// (.claude/plans/qoometa-smart-library-plan.md)。一覧は AppKit の NSTableView(`MetadataBookTable`)、上に絞り込みの帯。
 /// qooMeta の 2 ページ目(解析方法の選択)は持たず、ルールセットは本ごとに自動で選ぶ。代わりに、ファイル名フォーマットと
 /// 合致しなかった本の絞り込み(帯。合致しなかった本は一覧の上にまとめる)・右クリックからの読み直し・解析の設定を開くボタンを持つ。
 ///
@@ -305,7 +305,7 @@ final class MetadataEditorModel {
                 workspace.setMissing(missing.filter(workspace.contains), among: Set(bookIDs))
                 return
             }
-            // 登録済みの本のうち、アプリの外で名前を変えた本は付け替える(existingOrRegistered と同じ)。一覧の行は付け替えの知らせで
+            // 登録済みの本のうち、アプリの外で名前を変えた本は付け替える(`relocateMovedBooks`)。一覧の行は付け替えの知らせで
             // 新しいパスへ移る(2026-10-04 の監査 MD-2。以前はここで中身を作り直し、選択・絞り込み・打ちかけのセルが消えた)。
             let relocated = await self.relocateMovedBooks(located)
             guard !Task.isCancelled else { return }

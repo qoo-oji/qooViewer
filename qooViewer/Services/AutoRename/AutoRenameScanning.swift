@@ -1,6 +1,6 @@
 import Foundation
 
-/// 対象フォルダがいま使えるか(docs/plans/auto-rename-study.md §6)。**保存しない**(実行役が毎回見る)。
+/// 対象フォルダがいま使えるか(.claude/plans/auto-rename-study.md §6)。**保存しない**(実行役が毎回見る)。
 nonisolated enum AutoRenameTargetAvailability: Equatable, Sendable {
     case available
     /// よく使う項目から外された(§6.2 の決定: 状態は変えず止め、よく使う項目に戻されたら再開)。

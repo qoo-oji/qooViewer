@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// 本ごとの 3 つの一覧の行の値の型(2026-12-16、DB 段 11。docs/plans/db-stage11-book-lists-plan-2026-12-16.md)。
+/// 本ごとの 3 つの一覧の行の値の型(2026-12-16、DB 段 11。.claude/plans/db-stage11-book-lists-plan-2026-12-16.md)。
 /// どれも本ごとに 1 行で、付け替えは窓口の `rekeyBooks`(`BookRecordRelocator.apply` が表ごとに呼ぶ ―― 以前は 3 つのストアが自分で
 /// パスを付け替えていた)。
 

@@ -1,6 +1,6 @@
 /// actor が持つ「同時に走らせてよい数」の枠と、空き待ちの列(表示要求の列と、後回しにする列の 2 本)。ページのフルサイズの
 /// デコード・サムネイルのデコード・コレクションの札の合成がそれぞれ写していたものをまとめた(2026-12-18。
-/// docs/plans/duplicate-implementations-audit-2026-12-18.md の E3)。
+/// .claude/plans/duplicate-implementations-audit-2026-12-18.md の E3)。
 ///
 /// 使い方(actor の中で):
 /// ```

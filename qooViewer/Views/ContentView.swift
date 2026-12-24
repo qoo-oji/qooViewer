@@ -240,7 +240,7 @@ struct ContentView: View {
     private var welcomeTitle: String {
         _ = homeMenuDirectory.directory
         // ライブラリとコレクションの名前を使うのは本棚のときだけ。ほかのモード(ライブラリ機能が OFF の間はここに固定される)では
-        // 行を引かない(2026-09-21 の監査 docs/plans/feature-toggle-audit.md §4 ―― 以前はタイトルを評価するたびに引いて、結果は捨てていた)。
+        // 行を引かない(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md §4 ―― 以前はタイトルを評価するたびに引いて、結果は捨てていた)。
         let showsShelf = welcomeLibrary.mode == .shelf
         let library = showsShelf
             ? WelcomeDropHandling.resolvedLibrary(state: welcomeLibrary, collectionStore: collectionStore) : nil
@@ -1015,7 +1015,7 @@ struct ContentView: View {
         }
 
         // フルスクリーンにするのは**このウインドウ自身**(`appState.hostWindow`)。2026-09-27 までは 0.1 秒待ってから
-        // `NSApp.windows.first` を相手にしていた(監査 docs/plans/macos-conventions-audit-2026-09-26.md の 15): アプリの全ウインドウの
+        // `NSApp.windows.first` を相手にしていた(監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 15): アプリの全ウインドウの
         // 一覧の先頭は、起動時にウインドウが 2 枚以上あれば別の本のウインドウ、見えない内部のウインドウならフルスクリーンにならない。
         // 0.1 秒も見込みの数字だったので、自分のウインドウが決まって画面に出るまで待つ(長くて 3 秒。出なければ諦める)。
         // 起動したウインドウは、本を渡されての起動かが分かるまで透明にしてある(AppDelegate.hideLaunchWindowWhenShown)ので、

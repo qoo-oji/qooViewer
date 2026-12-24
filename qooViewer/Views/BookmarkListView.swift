@@ -127,7 +127,7 @@ private final class WindowCloseWatch {
 }
 
 /// 編集ウインドウ(左ペインの本・右ペインのページ)から本を開くときの、2 つのペインに共通の手順(2026-12-18。
-/// docs/plans/duplicate-implementations-audit-2026-12-18.md の E7。両ペインが同じ解決・同じ失敗の知らせ・同じアラートをそれぞれ
+/// .claude/plans/duplicate-implementations-audit-2026-12-18.md の E7。両ペインが同じ解決・同じ失敗の知らせ・同じアラートをそれぞれ
 /// 書いていたものをまとめた)。
 private struct EditorBookOpenFailure: Equatable {
     let reason: BookOpenFailure

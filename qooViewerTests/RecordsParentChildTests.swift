@@ -4,7 +4,7 @@ import Testing
 
 @testable import qooViewer
 
-/// 行の窓口の、段 5 で足した口と約束(2026-12-15 ―― docs/plans/db-commonization-plan-2026-12-14.md「段 5 の中身」の確かめる項目 1):
+/// 行の窓口の、段 5 で足した口と約束(2026-12-15 ―― .claude/plans/db-commonization-plan-2026-12-14.md「段 5 の中身」の確かめる項目 1):
 /// 親子(`ChildRow`・`rows(_:parent:)`)、まとめての `insert`、自前の id(`IdentifiedRow`)、写しの手放し(`release`)、コレクションの 3 つの行の型。
 ///
 /// どれもディスク上の使い捨てのストアで、窓口とコンテナを `do { }` の中で実行者の保存を待って使い切ってから開き直して確かめる(写しではなくストアに残ったか)。

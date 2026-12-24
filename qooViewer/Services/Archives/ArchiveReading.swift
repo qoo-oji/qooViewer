@@ -309,7 +309,7 @@ nonisolated func makeArchiveReader(for url: URL, stagesWholeFile: Bool = false) 
 ///
 /// **書庫はボリュームを問わず窓口の読み手(`FileSystem.openForReading`)で読む**(2026-12-17。それまで読み手を渡すのはネットワーク上の
 /// 書庫と zip だけで、手元の 7z・rar はパッケージに場所を渡していた)。ネットワーク上なら窓口が読み込み層(StagedFileSource。
-/// 2026-09-24、docs/plans/network-volume-study.md)を選ぶ。本の読み込み・ビューア・サイドパネル・ComicInfo・一覧の絵・表紙・展開は、
+/// 2026-09-24、.claude/plans/network-volume-study.md)を選ぶ。本の読み込み・ビューア・サイドパネル・ComicInfo・一覧の絵・表紙・展開は、
 /// どれもここ(か `makeArchiveReader(for:)`)で書庫を開くので、呼び出し側は読み方の違いを知らなくてよい。ページのキー
 /// (`PageRef.id`/`sortKey`)は変わらない(読み手は reader の中の話で、`ArchiveLocator` はファイルのパスのまま)。
 ///

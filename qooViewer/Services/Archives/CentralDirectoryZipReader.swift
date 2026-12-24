@@ -7,7 +7,7 @@ import ZIPFoundation
 /// (ZIPFoundation の経路は EOCD の無いファイルで全体を 1 バイトずつ遡り、細工された ZIP64 の値で trap した ――
 /// `makeArchiveReader(kind:url:stagesWholeFile:)` のコメント)。`ZipArchiveReader` は答えを突き合わせる基準として残してある。
 ///
-/// ■ なぜ ZipArchiveReader(ZIPFoundation)と別にあるのか(docs/plans/network-volume-study.md)
+/// ■ なぜ ZipArchiveReader(ZIPFoundation)と別にあるのか(.claude/plans/network-volume-study.md)
 /// ZIPFoundation 0.9.20 の一覧(`Archive.makeIterator`)は、エントリごとにローカルヘッダーへシークして読む(データ記述子付きの
 /// zip ならその位置へもう 1 回)。ファイル全体に散らばった小さな読みが「エントリ数 × 1〜2 回」で、ネットワーク越しでは 1 回ごとに
 /// 往復を待つ。1 往復 5ms の模擬で 200 ページの cbz の一覧が 2〜3 秒かかり、1 冊を開くあいだにそれを 3 回取っていた。

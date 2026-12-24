@@ -5,7 +5,7 @@ import os
 /// **厳密なLRU**メモリキャッシュ。PageLoaderの3つのメモリキャッシュ(ページ画像・進捗バー用サムネイル・拡大サムネイル)・
 /// ファイルブラウザの絵(`PagePixelCache` = `PagePixelBuffer` を持つもの)と、コレクションの焼いた札の絵・表紙
 /// (`CollectionTileImageCache` = `CGImage` を持つもの)はすべてこれで持つ。2026-12-18 までは CGImage 用に同じ作りの写しを
-/// 別のクラスとして持っていた(docs/plans/duplicate-implementations-audit-2026-12-18.md の B4)。
+/// 別のクラスとして持っていた(.claude/plans/duplicate-implementations-audit-2026-12-18.md の B4)。
 ///
 /// 札の絵のキャッシュが要る理由(ユーザー報告 2026-09-09:「スクロール時にカバー画像の読み込みがランダムに発生する」):
 /// ウェルカム画面のグリッドは、画面外セルの保持物を手放すために予算超過で`.id(epoch)`ごと作り直す(LazyCellImageBudget参照)。

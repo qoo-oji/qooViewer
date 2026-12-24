@@ -1,8 +1,8 @@
 import Foundation
 import SwiftData
 
-/// 保存データの行(SwiftData)の窓口(2026-12-14、DB 操作の共通部品化の段 1。計画は docs/plans/db-commonization-plan-2026-12-14.md、
-/// 形の考え方は docs/plans/db-commonization-proposal-2026-12-13.md §6)。
+/// 保存データの行(SwiftData)の窓口(2026-12-14、DB 操作の共通部品化の段 1。計画は .claude/plans/db-commonization-plan-2026-12-14.md、
+/// 形の考え方は .claude/plans/db-commonization-proposal-2026-12-13.md §6)。
 ///
 /// 機能は値の型(`RecordRow` の準拠。段 1 は `ReadingStateRow`、段 2 は `BookmarkRow`、段 3 はレイアウトの 3 つ、段 4 は `BookMetadataRow`)とこのクラスだけを使い、`ModelContext`・`FetchDescriptor`・`@Model`
 /// の行を持たない。アプリに 1 つ(`AppStores` が作って渡す。テストは `InMemoryLibrary` の容れ物に 1 つ)で、ウインドウ・タブはこれを共有する。

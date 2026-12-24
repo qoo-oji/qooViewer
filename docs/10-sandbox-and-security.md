@@ -5,8 +5,8 @@
 App Sandbox + Hardened Runtime、`ENABLE_USER_SELECTED_FILES = readwrite`。アプリ本体にネットワークの
 entitlement は無く、本体は通信しません。通信するのは自動アップデート(Sparkle)の Downloader.xpc(取りに行くのは GitHub の
 appcast と更新の書庫だけ。→ [自動アップデート](#自動アップデートsparkle2026-10-10))と、アプリに入れた XPC サービス
-`StackNestConnector.xpc`(この Mac の StackNest の本の API への決まった形の要求だけ。→ [StackNest の本と通信](#stacknest-の本と通信))
-だけです。entitlement はビルド設定から生成され、Release だけ `Configurations/qooViewer.entitlements`(Sparkle の XPC
+`StackNestConnector.xpc`(この Mac の StackNest の本の API への決まった形の要求だけ。→ [StackNest の本と通信](#stacknest-の本と通信))・
+`NetworkVolumeConnector.xpc`(LAN の SMB サーバを探し、macOS にマウントを頼むだけ)だけです。entitlement はビルド設定から生成され、Release だけ `Configurations/qooViewer.entitlements`(Sparkle の XPC
 サービスと話す mach の名前 2 つ)が加わります(→ [02](02-project-and-build.md))。
 
 サンドボックス下で触れるのは、
@@ -57,7 +57,7 @@ appcast と更新の書庫だけ。→ [自動アップデート](#自動アッ�
 「アクセスを許可」を出す)。別のブックマークを持たせると、同じフォルダの権限を2箇所が別々に開閉する
 ―― 過去に漏れを出したのと同じ形になります(→ [14](14-library-collections.md#自動登録フォルダ))。
 フォルダと同期しているコレクション(2026-12-05)も同じで、持つのはパスだけです。その結果、**アクセス許可が同期フォルダそのものだけに
-付いている場合**は、フォルダを消しても親フォルダの一覧を読めず「無い」と確かめられないので、コレクションは削除されずに残ります
+付いている場合**は、フォルダを消しても「無い」と言い切れないことがあり、そのときは確認の一覧に削除の候補として並びません
 (消せない側に倒す。docs/14「同期」)。
 
 FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り権限の無いパスのイベントも届きます
@@ -78,7 +78,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 `stop` を呼ばなければなりません。過去に `_ = url.startAccessingSecurityScopedResource()` と
 開きっぱなしにしてカーネルリソースを漏らしていた箇所が複数あり、次の形に直してあります。
 
-- `AppState.securityScopedBookURLs`: 今開いている本のぶん。次の本を開くときと閉じるときに stop。
+- `BookOpening.securityScopedBookURLs`: 今開いている本のぶん。次の本を開くときと閉じるときに stop。
 - `FolderAccessStore.accessedURLsByPath`: `reload()` のたびに差分だけ開閉。追加した直後の
   フォルダも同じ経路で開く(呼び出し側で開かない)。
   起動時とボリュームの取り付け・取り外しでは `reloadInBackground`(2026-09-27、表示の切り替えの監査の 11): 開いているものは
@@ -88,9 +88,9 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   解決が済むまでそのフォルダは「許可なし」(先に「ある」と答えると、スコープを開く前の `fileExists` の失敗を「消えた」と
   読む判定が保存データを消しうる)。待ちたい所は `waitForPendingResolutions`(期限で包む)。ローカルを同期のままにしたのは、
   起動直後の仕事(スマートライブラリの集め直し・ファイルブラウザの最初の一覧)が、解決の前に読んで空の結果を出さないため。
-- `BookLayoutEditorViewModel.securityScopedURL` / `BookExportViewModel.securityScopedURLs`:
-  ウインドウが生きている間はサムネイルのために開いたままにし、`deinit` で閉じる。
-  同じ本を何度読み込んでも開くのは1回だけ(Set)。
+- `BookLayoutEditorViewModel.securityScope` / `CoverOverrideController.pickerScopedURLByBookID`:
+  前者はその本を編集している間、後者はページを選ぶ吹き出しを出している間、サムネイルのために開いたままにして、終わったら閉じる
+  (`BookExportViewModel` は使う所ごとに開いて、その場で閉じる)。
 - `AccessScope.handOff`(以前の `SecurityScopedHandoff`): 履歴・コレクション・ブックマーク一覧から**別のウインドウ/タブ**へ
   URL を渡すとき、受け取った側の `BookOpening.open(url:)` が走るのは次以降のランループなので、
   渡す直前に開き、10 秒以内に受け取り側が引き取る(引き取ったら渡し側が閉じる)。

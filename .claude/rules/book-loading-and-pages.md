@@ -42,7 +42,7 @@ entry points. unrar (built as a DLL) treats a read failure as the end of the arc
 `StagedFileRegistry` shares one source per file and holds at most 4 unused ones for 30 s (each holds 2 fds). Hidden escape hatch
 `qooViewer.pref.networkVolumeStagedReading = false`; tests mark their own folder with `NetworkVolumeReading.treatAsRemoteForTesting`.
 unrar's error state is per thread in the fork (`ErrHandler` was process-wide: one thread's failure became another's result).
-Study, measurements and decisions: `docs/plans/network-volume-study.md`.
+Study, measurements and decisions: `.claude/plans/network-volume-study.md`.
 
 **Page image loading**: `PageLoader` (Services/PageLoader.swift) is an `actor` per opened book. It owns
 per-archive `ArchiveReading` readers and `CGPDFDocument`s, decodes images off-actor in background tasks,

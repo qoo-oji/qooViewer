@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import qooViewer
 
-/// 段 7 の前後の計測(計画 docs/plans/db-stage7-relocation-plan-2026-12-15.md の表 6「表 1 の 4」)。コレクションの本の付け替えを
+/// 段 7 の前後の計測(計画 .claude/plans/db-stage7-relocation-plan-2026-12-15.md の表 6「表 1 の 4」)。コレクションの本の付け替えを
 /// ストアの `updateItem`(前)から窓口の `rekeyBooks`(後)へ移すと、メインの仕事が変わるので同じテストで測る。
 /// 結果はテストの添付と、手元で読むための標準出力の `S7TIMING` の行。時間は合否にしない(段 5 の計測と同じ決まり)。
 @MainActor

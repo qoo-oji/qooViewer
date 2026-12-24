@@ -1,7 +1,7 @@
 import Foundation
 
 /// 同定・追従の共通部品の窓口 C: 項目ごとに 1 つの、居場所の手がかり(ブックマーク・ファイルノード識別子)の記録
-/// (docs/plans/identity-complete-plan-2026-12-13.md)。
+/// (.claude/plans/identity-complete-plan-2026-12-13.md)。
 ///
 /// ■ 機能から見えるもの
 /// 鍵(機能が今持っている鍵の文字列。本なら bookID)と値の型 `BookRowAnchors` と、下の口だけ。記録の型(`ItemRecord`・

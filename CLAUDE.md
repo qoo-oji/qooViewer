@@ -67,6 +67,10 @@ file is read or edited. When planning work before opening code, read the files f
 - `docs/` — maintainer-facing specification (Japanese): architecture, the reasoning behind design
   decisions, and the forked dependencies. Start at `docs/README.md`. Keep it in step with the code
   when a design decision changes; it is not covered by the "do not update" rule below.
+  **Only the specification goes here** (`docs/README.md` and the numbered chapters; `check-docs-links.sh` fails on anything else).
+- `.claude/plans/`, `.claude/requirements.md` — Claude's own working notes (plans, studies, audits, reviews) and the requirements its
+  plans are checked against. Moved out of `docs/` on 2026-12-24 (user decision: `docs/` is for the user to read). Records of their day:
+  a request to check or update the documentation does not cover them.
 - `scripts/ledger/` — **the resource-access ledger** (2026-12-13; `docs/16-resource-ledger.md`): which code touches which
   resource (files, settings, DB, network, shared state…) with what operation, built from the compiler's index. **Built and checked
   locally only** (2026-12-17, user decision: no documentation or ledger checks in CI; the released app is a local build, so the local
@@ -92,7 +96,7 @@ file is read or edited. When planning work before opening code, read the files f
   一般語として見逃す語は `private-terms-allow.txt` へ ―― 実在の固有名は絶対に足さない。実機検証は使い捨て
   ボリューム(`hdiutil`)に合成名の本を置いて行い、実蔵書を表示したウインドウのスクリーンショットは撮らない。
   既存の 1 件(ルートのフォルダ名、`8adb1d9` 以降の履歴)はユーザー判断で履歴に残してある。
-  詳細は `docs/02-project-and-build.md`「CI」と `docs/plans/file-browser-study.md` §1。
+  詳細は `docs/02-project-and-build.md`「CI」と `.claude/plans/file-browser-study.md` §1。
 
 - **No feature manages file or folder paths on its own** (2026-12-06, user decision). A path, its symlink-resolved form, a
   bookmark, an inode, a device number or a volume UUID, and deciding whether an item is there or what happened to it (moved,
@@ -117,7 +121,7 @@ file is read or edited. When planning work before opening code, read the files f
   Claude will check what comes back), and the result is checked before it is used; a failed hand-off is never re-sent in the same
   form. (The flow gate that enforced this, `~/.claude/hooks/qoo_flow.py`, was removed on 2026-12-15 by user decision.)
   **One exception (2026-12-15, user decision, following the official guidance on fresh reviewers)**: checking a plan or a diff
-  against the plan, `docs/requirements.md` and the rules goes to the read-only subagent `.claude/agents/spec-conformance-reviewer.md`
+  against the plan, `.claude/requirements.md` and the rules goes to the read-only subagent `.claude/agents/spec-conformance-reviewer.md`
   (tools Read/Grep/Glob only) before the result is reported. Claude still triages what it returns (accept, or reject with the reason).
 - **Never build something whose review cannot converge** (2026-12-07/08, user decision; PR #5's review went past ten rounds). The
   causes were the implementation, not the lack of a table: new behaviour invented inside a refactor, rare-case branches added per
@@ -131,7 +135,7 @@ file is read or edited. When planning work before opening code, read the files f
     order and the cell formats the checks require are in the script's top docstring — read it before starting a plan.** Tables and
     bullets only — no prose. **Every column names its reader** (code, a test, the user's decision, or a record the user asked for) in the
     script's `TABLES`; a column with no reader is not added — requirements are met by a column or by checking the result, never by more columns.
-  - The user's standing requirements live in `docs/requirements.md` (Q/P rows, each naming the column or result check that satisfies it);
+  - The user's standing requirements live in `.claude/requirements.md` (Q/P rows, each naming the column or result check that satisfies it);
     they are not copied into plans. A new requirement from the user gets a row there in the same reply; if nothing can hold it, change the
     script's tables first, and when the tables change, re-map every row of that file.
   - The touched-places list is generated into `<plan>.touch.tsv` from the resource ledger (built locally by `scripts/ledger/local.sh`) plus, for tests, compiler

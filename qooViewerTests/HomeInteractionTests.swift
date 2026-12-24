@@ -5,7 +5,7 @@ import Testing
 
 @testable import qooViewer
 
-/// ホームの操作の統一(2026-09-27。docs/plans/home-interaction-design.md)のうち、画面を出さずに確かめられるもの。
+/// ホームの操作の統一(2026-09-27。.claude/plans/home-interaction-design.md)のうち、画面を出さずに確かめられるもの。
 ///
 /// - クリック・キーの読み方(HomeGridInteraction)―― 本棚の 2 画面とスマートライブラリが同じ規則で読む
 /// - 頭文字で選ぶ(TypeSelect)

@@ -11,7 +11,7 @@ typealias QMBookMetadata = QooMetaKit.BookMetadata
 /// ファイル名からメタデータを作る規則(qooMeta)の設定と、それを組み立てたもの。アプリに 1 つ(`AppStores`)。
 ///
 /// 2026-09-21、ファイル名の解析を qooMeta へ置き換えたときに、`MetadataFormatStore`(3 種の正規表現の規則を
-/// UserDefaults に持っていた)と入れ替えた(docs/plans/qoometa-smart-library-plan.md)。
+/// UserDefaults に持っていた)と入れ替えた(.claude/plans/qoometa-smart-library-plan.md)。
 ///
 /// 持つもの・保存の仕方は qooMeta のアプリの設定(`AppSettings`)をそのまま移した:
 /// - 規則の差分(同梱の既定値に重ねる、rules-bundle の JSON)。**組み立てられなかった差分も文字のまま持ち続ける**
@@ -32,7 +32,7 @@ final class MetadataRulesStore {
     private(set) var stamps: [MetadataStamp] = []
     /// 以前の「メタデータの登録の対象外のフォルダ」(2026-09-21〜2026-10-03)。**読むだけ**で、起動時に 1 度だけ
     /// シークレットフォルダへ移して空にする(`SecretFolderStore.migrateLegacyExcludedFolders`)。2026-10-03 に、履歴・保存データ・
-    /// メタデータ全般を残さないシークレットフォルダとして作り直した(docs/plans/secret-folder-plan.md)。
+    /// メタデータ全般を残さないシークレットフォルダとして作り直した(.claude/plans/secret-folder-plan.md)。
     @ObservationIgnored private(set) var legacyExcludedFolders: [String] = []
 
     /// 規則の差分を組み立てた結果(誤りがあれば既定のまま使い、理由を持つ)。
@@ -51,7 +51,7 @@ final class MetadataRulesStore {
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら、規則を `appWideRules` にも写す。
     ///
     /// 設定ファイルはメインの外で読み、読み終えたら効かせる(`isLoaded`。2026-12-17 まではここでメインで同期に読んでいた ――
-    /// 計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。規則を変える画面は読み終えてから出し、起動の仕事で
+    /// 計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6)。規則を変える画面は読み終えてから出し、起動の仕事で
     /// 規則を使うものは `waitUntilLoaded` を待つ。
     init(document: DocumentRef = .metadataRules, legacyDefaults: SavedSettings? = .app, isAppWide: Bool = false) {
         self.document = document

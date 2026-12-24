@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// 本全体のレイアウトの設定(`BookLayoutSettings` の値の型。2026-12-14、DB 操作の共通部品化の段 3 ――
-/// docs/plans/db-commonization-plan-2026-12-14.md)。列の意味はモデルのコメントのとおり。計算した欄(読み方向・見開き・並び・
+/// .claude/plans/db-commonization-plan-2026-12-14.md)。列の意味はモデルのコメントのとおり。計算した欄(読み方向・見開き・並び・
 /// 切り出し位置と、行が何を持つかの判定)は、モデルからここへ移した(名前は同じ)。
 ///
 /// 本ごとに 1 行(`rowsPerBook` = 1 行)。ページの鍵は書き出し用のカバー・コレクション表紙と、並び(`pageOrderOverride`、JSON の配列)に持つ。

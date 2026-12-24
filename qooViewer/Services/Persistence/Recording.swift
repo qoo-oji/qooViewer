@@ -1,6 +1,6 @@
 import Foundation
 
-/// 書き込みを記録するか(2026-12-16、要求 Q38。計画は docs/plans/write-permission-plan-2026-12-16.md)。
+/// 書き込みを記録するか(2026-12-16、要求 Q38。計画は .claude/plans/write-permission-plan-2026-12-16.md)。
 ///
 /// 窓口の書く口(行の `Records.insert`・`update`、同定の記録の `ItemRecords.register`・`backfill`、文書の `DocumentFolder.write`・
 /// `saveLatest`)は、これを必須の引数で受け、`.discarded` なら何も書かない。窓口は「なぜ記録しないか」を知らない ―― 値を決めるのは

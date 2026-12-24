@@ -1,6 +1,6 @@
 import Foundation
 
-/// 設定の窓口(2026-12-16、DB 操作の共通部品化の段 9。計画は docs/plans/db-stage9-settings-plan-2026-12-16.md)。
+/// 設定の窓口(2026-12-16、DB 操作の共通部品化の段 9。計画は .claude/plans/db-stage9-settings-plan-2026-12-16.md)。
 ///
 /// 機能は鍵の文字列と値の型(`SettingValue` の準拠)だけを使い、保存先(今は UserDefaults)を持たない。保存先を替えても、変わるのは
 /// このフォルダ(Services/Persistence/)の中だけにするための口で、読み書きは今の UserDefaults の呼び出しをそのまま呼ぶ:

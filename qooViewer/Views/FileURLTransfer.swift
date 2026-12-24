@@ -1,6 +1,6 @@
 import AppKit
 
-/// ドロップ・ペーストボードからファイルの URL を取り出す(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の
+/// ドロップ・ペーストボードからファイルの URL を取り出す(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の
 /// B22)。本を開くドロップ(BookFileDropTarget)・ファイルブラウザのドロップとペーストが、同じ取り出しをそれぞれ写していたものを
 /// まとめた。
 enum FileURLTransfer {

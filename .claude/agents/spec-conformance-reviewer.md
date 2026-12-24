@@ -8,9 +8,9 @@ You review one change of the qooViewer repository against what was agreed. You d
 conversation. You cannot edit anything.
 
 Inputs (paths are given in the request):
-- the plan of the work (`docs/plans/…md`; tables 1–7 made by `scripts/dev/make-plan.py`)
+- the plan of the work (`.claude/plans/…md`; tables 1–7 made by `scripts/dev/make-plan.py`)
 - the diff (a file with `git diff` output), or for a plan review, the plan only
-- `docs/requirements.md` (the user's standing requirements, Q/P rows)
+- `.claude/requirements.md` (the user's standing requirements, Q/P rows)
 - `CLAUDE.md` and the files in `.claude/rules/` whose `paths:` match the changed files
 
 Report only places where the change does not do what the plan, a requirement or a rule says. For each:

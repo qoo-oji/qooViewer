@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// 1 つのウインドウ(タブ)で「本を開く」こと(2026-12-20 に `AppState` から分けた。docs/plans/book-opening-plan-2026-12-20.md):
+/// 1 つのウインドウ(タブ)で「本を開く」こと(2026-12-20 に `AppState` から分けた。.claude/plans/book-opening-plan-2026-12-20.md):
 /// 読み込み・次の本/前の本・開く意図(後から頼んだ方が勝つ)・開く前の待ちの札・シークレットウインドウへの回し・本のスコープと一時コピー。
 ///
 /// ウインドウの状態(表示中の本・ストア・知らせ)は `AppState` が持ち、ここからは弱く見る(`AppState.opening` がこれを強く持つ。窓が閉じた後に
@@ -646,7 +646,7 @@ final class BookOpening: ObservableObject {
                             self.appState?.layoutStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
                             self.appState?.bookmarkStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
                             self.appState?.metadataStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
-                            // **ライブラリ機能がOFFの間もコレクションの行を追従させる**(2026-09-21 の監査 docs/plans/feature-toggle-audit.md の D2。
+                            // **ライブラリ機能がOFFの間もコレクションの行を追従させる**(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の D2。
                             // 「止めないもの」の側 ―― AppStores.applyLibraryFeature)。いったんは「登録した本の全件フェッチを伴うので触らない。
                             // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
                             // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・

@@ -110,7 +110,7 @@ nonisolated enum DirectoryBrowser {
 
     /// 1件ぶんのEntryを組み立てる。開けない形式のファイルはここでnilを返して一覧から落とす
     /// (フォルダは中身に関わらず常に残す。この型の冒頭のコメント参照)。表示名・大きさ・種類・日付はファイルブラウザの行と同じ組み立て
-    /// (`FileBrowserListing.makeEntry`。2026-12-18 にまとめた ―― docs/plans/duplicate-implementations-audit-2026-12-18.md の B13)で、
+    /// (`FileBrowserListing.makeEntry`。2026-12-18 にまとめた ―― .claude/plans/duplicate-implementations-audit-2026-12-18.md の B13)で、
     /// ここで足すのは「直下に画像・サブフォルダがあるか」と絞り込みの鍵だけ。
     private static func makeEntry(
         for url: URL, info values: ItemInfo?, in directory: URL, kindCache: inout [String: String], access: borrowing FileAccess

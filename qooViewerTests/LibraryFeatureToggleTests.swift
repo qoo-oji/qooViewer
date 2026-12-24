@@ -258,7 +258,7 @@ struct LibraryFeatureToggleTests {
         #expect(extractor.extractionAttemptCount == 1)
     }
 
-    /// 2026-09-21 の監査(docs/plans/feature-toggle-audit.md の L1)。取り消しは本の読み込みの中まで伝わって nil を返させるので、
+    /// 2026-09-21 の監査(.claude/plans/feature-toggle-audit.md の L1)。取り消しは本の読み込みの中まで伝わって nil を返させるので、
     /// 以前はそれを「本を開けなかった」と取り違えて`.failed`にし、表紙の指定を変えるまで灰色のままになった。
     @Test("抽出の最中にOFFにした本は失敗にせず待ちのまま残し、ONへ戻すと表紙を作る")
     func extractionInterruptedByTurningOffStaysPending() async throws {

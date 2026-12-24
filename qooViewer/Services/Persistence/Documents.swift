@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import Synchronization
 
-// 文書の窓口(DB 段 10、2026-12-16。docs/06「文書の窓口」、計画 docs/plans/db-stage10-documents-plan-2026-12-16.md)。
+// 文書の窓口(DB 段 10、2026-12-16。docs/06「文書の窓口」、計画 .claude/plans/db-stage10-documents-plan-2026-12-16.md)。
 //
 // コンテナの中に永続化するファイル ―― 丸ごとの文書(規則・下書き・コーパス・スマートライブラリの一覧・置き換えの記録)、
 // キャッシュ(ページのサムネイル・ファイルブラウザのサムネイル・ページ一覧・コレクションのタイル)、画像(コレクションの表紙・
@@ -17,7 +17,7 @@ import Synchronization
 //   それは `FileSystem.onCurrentThread` で包む。包まずにメインで呼ぶと、Debug のアプリ(テストのホストの外)が止まる
 //   (2026-12-17。CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる)。
 //   以前メインで同期に行っていたほかの場面(規則・下書きの読み込み、一度きりの移行 2 つ、キャッシュの置き場の作成、終了の時の
-//   片付け)は、2026-12-17 にメインの外へ移した(計画 docs/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6・7)。
+//   片付け)は、2026-12-17 にメインの外へ移した(計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 6・7)。
 //   `saveLatest` だけは窓口が自分で実行の場へ出す。
 // - 書庫を読むための一時ファイル・ネットワークの写しなどの一時の作業ファイルは、永続化ではないのでここを通さない
 //   (依頼者 2026-12-16「つまり、dbではないんだよね」)。

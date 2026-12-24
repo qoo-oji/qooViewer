@@ -852,7 +852,7 @@ nonisolated enum BookLoader {
 
     /// ファイル・フォルダ 1 つの本を組む。id はパス、題は本の名前の規則(`BookFileName`)。フォルダ・書庫・PDF・EPUB・画像 1 枚・
     /// ページ一覧のキャッシュがそれぞれ同じ組み立てを写していたものをまとめた(2026-12-18。
-    /// docs/plans/duplicate-implementations-audit-2026-12-18.md の E12)。並べ替えは呼び出し側(名前順の本は `PageOrder.canonicallySorted`)。
+    /// .claude/plans/duplicate-implementations-audit-2026-12-18.md の E12)。並べ替えは呼び出し側(名前順の本は `PageOrder.canonicallySorted`)。
     private static func book(
         at url: URL,
         pages: [PageRef],

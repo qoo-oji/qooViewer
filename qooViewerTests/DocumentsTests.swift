@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import qooViewer
 
-/// 文書の窓口(Services/Persistence/Documents.swift。DB 段 10、計画 docs/plans/db-stage10-documents-plan-2026-12-16.md の表 6)。
+/// 文書の窓口(Services/Persistence/Documents.swift。DB 段 10、計画 .claude/plans/db-stage10-documents-plan-2026-12-16.md の表 6)。
 /// 置き場はテストごとの使い捨てのフォルダ(`DocumentFolder(testRoot:)`)。実物の置き場は場所を比べるだけで、触らない。
 struct DocumentsTests {
     private static func applicationSupport() throws -> URL {

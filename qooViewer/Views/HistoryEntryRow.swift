@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 履歴の 1 件の見た目(種類のアイコンと名前)。サイドパネルの「履歴」とホームの履歴の吹き出しが同じ行をそれぞれ書いていたのを
-/// まとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の B29)。`entry.path`/`isDirectory` は
+/// まとめた(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B29)。`entry.path`/`isDirectory` は
 /// 控えてある値で、参照してもファイルには触れない(RecentFilesStore の型コメント)。
 struct HistoryEntryLabel: View {
     let entry: RecentFilesStore.Entry

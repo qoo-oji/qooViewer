@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// カーソルを乗せてから環境設定の遅延(AppPreferences.thumbnailHoverPreviewDelay)の後にだけ吹き出しを出す(2026-12-18。
-/// docs/plans/duplicate-implementations-audit-2026-12-18.md の B7)。ページ一覧・サイドパネルのページ・「ブックマーク・
+/// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B7)。ページ一覧・サイドパネルのページ・「ブックマーク・
 /// レイアウトの編集」のページ行・カバーを選ぶ画面の行・書き出しのカバー列が、同じ「待つ Task を持ち、離れたら取り消して閉じる」
 /// をそれぞれ書いていたのをまとめた。
 ///

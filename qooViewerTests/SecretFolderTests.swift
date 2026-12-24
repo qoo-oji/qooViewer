@@ -4,7 +4,7 @@ import Testing
 
 @testable import qooViewer
 
-/// シークレットフォルダ(2026-10-03。SecretFolderStore、docs/plans/secret-folder-plan.md)。
+/// シークレットフォルダ(2026-10-03。SecretFolderStore、.claude/plans/secret-folder-plan.md)。
 ///
 /// アプリの一覧の写し(`SecretFolderStore.appWideMatcher`)は共有の状態なので触らない。ここで作るストアは
 /// どれも `isAppWide: false`(既定)で、写しへは書かない。
@@ -174,7 +174,7 @@ struct SecretFolderTests {
     }
 }
 
-// MARK: - 書く瞬間の判定(2026-12-16、要求 Q38。計画 docs/plans/write-permission-plan-2026-12-16.md の表 6)
+// MARK: - 書く瞬間の判定(2026-12-16、要求 Q38。計画 .claude/plans/write-permission-plan-2026-12-16.md の表 6)
 //
 // シークレットフォルダの一覧はアプリの一覧(共有の状態)に触らず、`Recording.$secretFoldersForTesting` で渡す。
 

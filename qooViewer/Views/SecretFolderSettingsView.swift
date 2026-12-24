@@ -11,7 +11,7 @@ import SwiftUI
 ///   OFF なら見た目は変わらないので、その旨と外観の画面への道を置く(利用者の決定 2026-10-03: 設定に従う)。
 ///
 /// 以前の「メタデータの登録の対象外のフォルダ」(メタデータの編集ウインドウのツールバーのシート)を作り直したもの。メタデータに
-/// 限らないので、メタデータの編集ウインドウから切り離してここへ置いた(docs/plans/secret-folder-plan.md の決定 11)。
+/// 限らないので、メタデータの編集ウインドウから切り離してここへ置いた(.claude/plans/secret-folder-plan.md の決定 11)。
 /// 説明文は画面に出さず、ボタンのホバーに置く(環境設定全体の方針。AccessPermissionsSettingsView のコメント)。
 struct SecretFolderSettingsView: View {
     @EnvironmentObject private var secretFolders: SecretFolderStore

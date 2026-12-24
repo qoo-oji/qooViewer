@@ -5,7 +5,7 @@ import Testing
 @testable import qooViewer
 
 /// 行の窓口(`Records`)の、読めなかった回と保存できなかった回の決まり(2026-12-17、計画
-/// docs/plans/test-ports-and-sync-folder-plan-2026-12-17.md の表 1 の 1)。失敗は `RecordFaults` で起こす ―― 本物の失敗と同じ道を通る。
+/// .claude/plans/test-ports-and-sync-folder-plan-2026-12-17.md の表 1 の 1)。失敗は `RecordFaults` で起こす ―― 本物の失敗と同じ道を通る。
 @MainActor
 struct RecordsFaultTests {
     /// 失敗させるかを途中で切り替える(閉包は実行者のキューの上で読む)。
@@ -59,7 +59,7 @@ struct RecordsFaultTests {
         #expect(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row.lastPageIndex == 5)
     }
 
-    // MARK: - 2026-12-17 のレビューの直し(計画 docs/plans/review-fixes-2026-12-17.md)
+    // MARK: - 2026-12-17 のレビューの直し(計画 .claude/plans/review-fixes-2026-12-17.md)
 
     @Test("終了の前の知らせを受けて書いた行も、保存を待ってから終わる(インスペクタの書きかけのメタデータ)")
     func writesMadeOnTheTerminationNoticeAreSaved() throws {

@@ -38,7 +38,7 @@ nonisolated final class RarArchiveReader: ArchiveReading {
     /// フォークの `Archive.Source.reader`(unrar の `RAROpenArchiveCallback`)で、unrar の読み取りを読み手へ回す。
     /// unrar はファイルごとのヘッダーを「7 バイト+残り」の 2 回の素の `read()` で読み、操作のたびに書庫を開き直すので、
     /// ネットワーク上で直接読むと Quick Open の無い書庫ではページを読むたびにヘッダーの数だけ往復した(1 往復 5ms の模擬で最初の
-    /// ページまで 7.7 秒。docs/plans/network-volume-study.md)。読み込み層を通せば、一度取り寄せたヘッダーは手元から読む。
+    /// ページまで 7.7 秒。.claude/plans/network-volume-study.md)。読み込み層を通せば、一度取り寄せたヘッダーは手元から読む。
     convenience init(file: ReadableFile) throws {
         let failures = ReadFailureLog()
         let reader = Unrar.Archive.PositionalReader(size: file.size) { offset, buffer in

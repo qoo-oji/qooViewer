@@ -1,6 +1,6 @@
 import Foundation
 
-/// 実体の事実 ―― ファイル・フォルダの同定・追従の共通部品の窓口 B(docs/plans/identity-complete-plan-2026-12-13.md)。
+/// 実体の事実 ―― ファイル・フォルダの同定・追従の共通部品の窓口 B(.claude/plans/identity-complete-plan-2026-12-13.md)。
 ///
 /// ファイルとボリュームに**触れて**分かる同定の素材を、ここ 1 か所で読む。
 /// - `read(_:followsLink:)`: 1 回の `lstat` / `stat` で、デバイス・ファイル番号・作成日時・変更日時・大きさ・種類。

@@ -10,7 +10,7 @@ import AppKit
 /// そのURLへアクセスする権限がない(ユーザーが選んだファイルという証跡が失われる)。
 /// そのため「セキュリティスコープ付きブックマーク」(bookmarkData)を持ち、開くときにブックマークからURLを解決してアクセス許可を得る。
 /// **ブックマークは項目ごとの記録(窓口 C の `ItemRecords`、札 `.history`)に置く**(2026-12-13。以前はこのストアが UserDefaults に
-/// 自分の写しを持っていた ―― 同じ本の手がかりを機能ごとに持たない。docs/plans/identity-complete-plan-2026-12-13.md)。
+/// 自分の写しを持っていた ―― 同じ本の手がかりを機能ごとに持たない。.claude/plans/identity-complete-plan-2026-12-13.md)。
 /// **行は行の窓口の表 `RecentBookRow`**(2026-12-16、DB 段 11。以前は UserDefaults の `recentBookEntries` に JSON で持ち、
 /// 本が移ったら自分でパスを付け替えていた ―― 今は `BookRecordRelocator.apply` が窓口の `rekeyBooks` で付け替え、付け替えの知らせ
 /// `BookRelocationNotice` で一覧を作り直す)。以前の置き場からの移し替えは `BookListMigration`。

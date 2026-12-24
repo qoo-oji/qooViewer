@@ -1,7 +1,7 @@
 import Foundation
 
 /// 同定・追従の共通部品の窓口 C の知らせ: **アプリの外で動いたのを見つけた項目**(古い場所 → 新しい場所)を渡す 1 本の口
-/// (docs/plans/identity-complete-plan-2026-12-13.md の C-3)。
+/// (.claude/plans/identity-complete-plan-2026-12-13.md の C-3)。
 ///
 /// 見つける所(コレクションの実在確認・起動後の掃き出し・フォルダの設定の控え・メタデータの編集ウインドウ)はどれもこれへ渡すだけで、
 /// 受け手は `AppStores` の 1 か所(`AppStores.receiveFoundMoves`)。そこで、フォルダの設定(シークレットフォルダ・スマートライブラリの

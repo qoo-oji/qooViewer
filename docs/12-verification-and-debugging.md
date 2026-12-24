@@ -16,8 +16,8 @@ golden は `PageRef.sortKey` の列で、DB の pageKey がここに乗ってい
   のようにタグ名を渡すと、`MARKETING_VERSION` と CHANGELOG の見出しも照合します)。CI の `check.yml`
   が走らせるのと同じスクリプトです(→ [02](02-project-and-build.md#ci))。
 - ビルドすると `Localizable.xcstrings` に差分が出ます。戻さずコミットします。
-- 統合ログは `/usr/bin/log`(zsh の `log` ビルトインに注意)。`NSLog` した保存失敗
-  (`lastSaveErrorMessage`)は Console.app で追えます。
+- 統合ログは `/usr/bin/log`(zsh の `log` ビルトインに注意)。保存データの保存の失敗は行の窓口が
+  カテゴリ `Records` で残すので、Console.app でも追えます。
 - 「ハング」に見えるものは、Xcode から起動していると例外で止まっているだけのことがあります
   (`_crashOnException:`)。`sample` で確かめる。
 
@@ -429,7 +429,7 @@ Release と同じ権限の使い捨てのアプリを作る:
 - そのウインドウが自分から共有の状態に触れないよう、`RuntimeEnvironment.isRunningTests` の間は止めてある
   (ホームは本棚で始める ―― 以前は Debug の設定がファイルブラウザだと実際のホームフォルダを読みに行っていた。音も鳴らさない)。
   アプリの起動時に何かを始める処理を足すときは、テスト中にも走ってよいかを決めること。
-- テストの最中に `CGWindowListCopyWindowInfo` を回し続けたら、時間を測る `FileIOTests` が 1 件落ちた(負荷で 22 秒)。
+- テストの最中に `CGWindowListCopyWindowInfo` を回し続けたら、時間を測る `FileIOTests`(今の `FileSystemRunTests`)が 1 件落ちた(負荷で 22 秒)。
   テスト中のウインドウを観察するときは、測るテストと並べない。
 
 ## テスト用の使い捨てボリューム

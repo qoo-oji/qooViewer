@@ -2,7 +2,7 @@ import Combine
 import Foundation
 import SwiftUI
 
-/// 自動リネームの規則(2026-09-15、ユーザー要望。docs/plans/auto-rename-study.md)。アプリ全体で 1 つ(AppStores)。
+/// 自動リネームの規則(2026-09-15、ユーザー要望。.claude/plans/auto-rename-study.md)。アプリ全体で 1 つ(AppStores)。
 ///
 /// ■ 持つのは規則だけ
 /// 対象フォルダが「いま使えるか」(よく使う項目の配下か・ボリュームが繋がっているか・権限・読み取り専用モード)は保存せず、

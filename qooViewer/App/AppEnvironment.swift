@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// ウインドウの中身へ渡す共有ストア一式と表示言語。本のウインドウ 4 種・環境設定・補助ウインドウ 14 個が、それぞれ要るものだけを
-/// 選んで写していた注入の連なりをまとめた(2026-12-18。docs/plans/duplicate-implementations-audit-2026-12-18.md の E6)。
+/// 選んで写していた注入の連なりをまとめた(2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の E6)。
 /// 渡しても、画面が `@EnvironmentObject` で読まない限り購読は起きない(描き直しは増えない)。足し忘れて開いた瞬間に落ちる
 /// (`@EnvironmentObject` が見つからない)事故も無くなる。共有ストアを増やしたら、ここへ足す。
 extension View {

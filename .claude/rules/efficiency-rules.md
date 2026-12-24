@@ -5,7 +5,7 @@ paths:
 
 <!-- CLAUDE.md の 283〜313 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
 
-**Efficiency audit (2026-09-25; `docs/plans/efficiency-audit-2026-09-25.md`)**: per-window work that mirrors something only runs
+**Efficiency audit (2026-09-25; `.claude/plans/efficiency-audit-2026-09-25.md`)**: per-window work that mirrors something only runs
 while it is on screen — the side panel's folder browser (`SidePanelBrowserState.setVisible`; in the app it reads even its first listing
 only once shown, `waitsUntilShown`) and book-contents browser
 (`ContentView.isBookContentsPaneOnScreen`) only mark themselves stale while hidden and catch up when shown, the export window's
@@ -28,7 +28,7 @@ new windows/sheets/undo snapshots that keep bookIDs must subscribe (docs/06「�
 notice, never on `FileSystemChangeCenter` (it arrives before the stores are rewritten; writes before the notice go to the old row, which the
 relocator carries — rows added while it plans included; review R4-1). "The file had nothing" facts (no ComicInfo/TOC/outline/metadata) are remembered in
 `BookPageListCache.Entry.sourceProbe` — never by setting `didImportSourceMetadata`, which would change `isParsedOnly`.
-**Second efficiency audit (2026-10-05; `docs/plans/efficiency-audit-2026-10-05.md`, incl. the device measurements and the code review)**:
+**Second efficiency audit (2026-10-05; `.claude/plans/efficiency-audit-2026-10-05.md`, incl. the device measurements and the code review)**:
 stores a big view only hands on or uses inside actions come from `\.unobservedStores` (`UnobservedStores.required(…)`), not
 `@EnvironmentObject` — but a store whose value the body, a helper it calls or a memo key reads stays subscribed (`LaunchCoordinator` in
 ContentView drives the menu's open-book dimming; removing it was a regression caught in review; docs/09「その他の小さな約束」). Lazy image
