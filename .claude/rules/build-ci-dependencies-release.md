@@ -53,13 +53,13 @@ outer closure keeps `x` alive wherever that outer closure is stored (a menu's `F
 adding the kit's product to the test target — that puts a second copy of the kit in the test bundle and the StackNest tests fail on
 mismatched `StackNestViewerError` types (docs/02「既知のビルド警告」).
 
-CI is GitHub Actions (`.github/workflows/`): `build.yml` builds Debug and Release on `macos-26` with warnings
+CI is GitHub Actions (`.github/workflows/`): `build.yml` builds Debug and Release on the `xcode-27` runner (macOS 27, arm64 only — there is no
+`macos-27` runner; same Xcode major as the released app, since 2026-12-24) with warnings
 treated as errors (passed as `QOO_CI_WARNINGS_AS_ERRORS=YES`, routed through `Configurations/Shared.xcconfig`
 so it reaches only the app target, not the SwiftPM dependencies), runs `qooViewerTests` in the Debug job
 and validates what its export tests wrote (EPUBCheck + the ComicInfo v2.0 XSD, via
-`scripts/ci/validate-exports.sh`) and drives the built Debug app through the control port (`scripts/ci/smoke-control-port.py`); a third job builds Debug, runs the tests and smoke-launches (and control-port-drives) the app on the
-`xcode-27` runner (macOS 27 + Xcode 27; arm64 only — there is no `macos-27` runner and `macos-26`
-carries no Xcode 27); a macOS 15 job (2026-12-16; the job that smoke-launched the latest *released* zip on `macos-15` and `macos-15-intel` was
+`scripts/ci/validate-exports.sh`) and drives the built Debug app through the control port (`scripts/ci/smoke-control-port.py`); a macOS 26 job builds Debug with Xcode 26.6 on
+`macos-26`, runs the tests and smoke-launches (and control-port-drives) the app; it and the macOS 15 job do not treat warnings as errors; a macOS 15 job (2026-12-16; the job that smoke-launched the latest *released* zip on `macos-15` and `macos-15-intel` was
 removed on 2026-12-17, user decision) builds Debug with Xcode 26.3 on `macos-15`, running the tests **one at a time** (`-parallel-testing-enabled NO` — that Xcode ignores the
 scheme's parallelization width) plus the launch and control-port smoke tests. `check.yml` runs
 `scripts/ci/check-all.sh` — repository consistency checks (Team ID leak, Info.plist ↔ `imageExtensions`,

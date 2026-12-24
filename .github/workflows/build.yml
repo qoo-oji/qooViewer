@@ -19,24 +19,24 @@
 # 署名は検証用。Debug は署名しない、Release は ad-hoc(-)。配布用の zip は今まで通り
 # 手元の Apple Development 署名で作る(CI の zip は配布しない)。
 #
-# Xcode は DEVELOPER_DIR で明示固定する。ランナーの既定 Xcode は四半期ごとに上がるので、
-# 手元の Xcode を上げたときにここも一緒に上げる(macos-26 に入っている版の一覧:
-# https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md)。
-#
-# 3 つめのジョブ(macos27)は macOS 27 + Xcode 27 のランナーで Debug を組み、テストと起動確認まで
-# 見る(2026-09-16 追加)。macOS 27 で「環境設定のポップアップが現在の値を出さない」不具合が出て、
-# Xcode 27(macOS 27 SDK)で組み直すと直ったため ―― 手元の macOS は 26 で、27 の実機確認は
-# 他人任せになる。CI に 1 本置いておけば、少なくとも「27 SDK で組めて・テストが通って・起動する」
-# ことは push のたびに分かる。
-# 注意: `macos-27` というランナーは存在しない。`xcode-27` イメージが macOS 27 + Xcode 27
-# 単独の構成で、**arm64 のみ**(macos-26 イメージに Xcode 27 は入っていないので xcode-select では選べない)。
-# 公開プレビューとして始まり、2026-10-15 に正式版になった(ラベルと構成は同じ)。
+# 主のジョブ(Debug / Release)は、配布するアプリと同じ Xcode 27 で組む(macOS 27。2026-12-24 に macOS 26 + Xcode 26.6 から移した ――
+# それまで Xcode 27 での Release は CI で一度も組んでいなかった)。macOS 26 SDK で組んだアプリは macOS 27 で環境設定の
+# ポップアップが現在の値を出さなくなるなど、組む Xcode で動きが変わる(docs/09)。
+# 注意: `macos-27` というランナーは存在しない。`xcode-27` イメージが macOS 27 + Xcode 27 単独の構成で、**arm64 のみ**
+# (公開プレビューとして始まり、2026-10-15 に正式版になった)。
+# Xcode は DEVELOPER_DIR で明示固定する(既定の版は上がっていく)。手元の Xcode を上げたら、イメージに入っている版の一覧を見てここも上げる:
 # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
+# いまは 27.2(手元は 27.3。イメージの 27.3 は RC で、取り除く予定がある ―― actions/runner-images#15551)。
+#
+# ほかの対応 OS は、Debug を組んでテスト・起動・制御口の確かめを通すジョブで見る。警告はエラーにしない ―― 配布に使わない
+# Xcode だけの警告で落とさない。Xcode はジョブの DEVELOPER_DIR で固定する。
+#
+# macOS 26 のジョブ: macos26(macOS 26 + Xcode 26.6)。イメージの Xcode と OS の版:
+# https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md
 #
 # macOS 15 のジョブ(2026-12-16 追加)。README で macOS 15 以降を支えると書いているのに、macOS 15(Sequoia)で
 # 使えないという声が届いた。手元の Mac は 27 なので、15 の確かめを CI に置く。
-#   ・macos15: macOS 15 + Xcode 26.3 で Debug を組み、テスト・起動・制御口の確かめを通す。警告はエラーにしない
-#     (警告ゼロは macos-26 のジョブが見ている。ここで見たいのは OS 15 での振る舞い)
+#   ・macos15: macOS 15 + Xcode 26.3 で Debug を組み、テスト・起動・制御口の確かめを通す
 #   配布中のリリースを macOS 15 の arm64 と Intel で起動するジョブ(macos15-release)も同じ日に置いたが、2026-12-17 に
 #   依頼者の判断で外した
 #   macos-15 イメージの Xcode と OS の版: https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md
@@ -66,7 +66,8 @@ permissions:
   contents: read
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  # 主のジョブ(macOS 27)の Xcode。ほかの OS のジョブは、ジョブの中で上書きする。
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   PROJECT: qooViewer.xcodeproj
   SCHEME: qooViewer
   PACKAGE_RESOLVED: qooViewer.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
@@ -81,9 +82,9 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.configuration }}
-    runs-on: macos-26
-    timeout-minutes: 30
+    name: ${{ matrix.configuration }} (macOS 27)
+    runs-on: xcode-27
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -103,13 +104,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Xcode
-        run: xcodebuild -version
+        run: |
+          xcodebuild -version
+          sw_vers
 
       - name: Cache Swift packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.SPM_DIR }}
-          key: spm-${{ runner.os }}-${{ hashFiles(env.PACKAGE_RESOLVED) }}
+          key: spm-xcode27-${{ hashFiles(env.PACKAGE_RESOLVED) }}
 
       - name: Resolve packages
         run: |
@@ -149,6 +152,14 @@ jobs:
         if: matrix.configuration == 'Debug'
         run: |
           set -o pipefail
+          # シミュレーターのディスクイメージを管理する simdiskimaged を止めてからボリュームを付ける(2026-12-16)。
+          # xcode-27 のイメージは watchOS / tvOS 27.0 のランタイムが二重に登録されていて、simdiskimaged が約 10 分ごとに
+          # 片付けようとし、外せないとディスクの番号(diskN)を推測で取り出す。その番号を使い捨てボリュームのイメージが
+          # 使っていると、テストの途中でそれが外れる(run 49571648292 の記録で「Ejecting disk15」= qooViewerTest-apfs を確認。
+          # actions/runner-images#14946)。このジョブは macOS アプリのテストでシミュレーターを使わない。
+          # イメージが直ったらこの 2 行と Detach 手順の確かめを外す。
+          sudo launchctl bootout system/com.apple.CoreSimulator.simdiskimaged || echo "simdiskimaged was not running"
+          sudo launchctl disable system/com.apple.CoreSimulator.simdiskimaged
           rm -f /tmp/qooViewerTestVolumes-status.log
           scripts/test/test-volumes.sh attach
           scripts/test/test-volumes.sh status
@@ -210,6 +221,9 @@ jobs:
           cat /tmp/qooViewerTestVolumes-status.log 2>/dev/null || echo "(no attach status log)"
           scripts/test/test-volumes.sh status
           scripts/test/test-volumes.sh detach
+          # Test 手順で止めた simdiskimaged が、テストの間に起動し直されていないか
+          echo "== simdiskimaged after the tests"
+          pgrep -lf simdiskimaged || echo "(not running)"
 
       # 書き出しのラウンドトリップのテスト(EpubExportTests / CbzExportTests)が、書き出した
       # 実物を添付ファイルとして結果バンドルへ残している。それを取り出して、EPUB は EPUBCheck、
@@ -337,17 +351,16 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # macOS 27 + Xcode 27(ファイル冒頭の注意書きを参照)。上のジョブと違い、
-  #   ・Xcode は 27 しか入っていないので DEVELOPER_DIR は /Applications/Xcode.app
-  #   ・Debug だけ(Release の universal / 署名の検品は macos-26 のジョブが見ている)
+  # macOS 26 + Xcode 26.6 で組んでテストする。上のジョブと違い、
+  #   ・Debug だけ(Release の universal / 署名の検品は上のジョブが見ている)
+  #   ・警告をエラーにしない
   #   ・書き出したファイルの検品(EPUBCheck)はしない。OS に依らない検査なので二重に回さない
-  # 見たいのは「27 SDK で警告ゼロで組めるか」「テストが通るか」「起動するか」の 3 点。
-  macos27:
-    name: macOS 27
-    runs-on: xcode-27
+  macos26:
+    name: Debug (macOS 26)
+    runs-on: macos-26
     timeout-minutes: 40
     env:
-      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -360,7 +373,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.SPM_DIR }}
-          key: spm-xcode27-${{ hashFiles(env.PACKAGE_RESOLVED) }}
+          key: spm-macos26-${{ hashFiles(env.PACKAGE_RESOLVED) }}
 
       - name: Resolve packages
         run: |
@@ -382,7 +395,6 @@ jobs:
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/Debug.xcresult" \
             DEVELOPMENT_TEAM= CODE_SIGNING_ALLOWED=NO \
-            QOO_CI_WARNINGS_AS_ERRORS=YES \
             build-for-testing \
             | tee "$RUNNER_TEMP/xcodebuild-Debug.log" \
             | xcbeautify --renderer github-actions
@@ -390,14 +402,6 @@ jobs:
       - name: Test
         run: |
           set -o pipefail
-          # シミュレーターのディスクイメージを管理する simdiskimaged を止めてからボリュームを付ける(2026-12-16)。
-          # xcode-27 のイメージは watchOS / tvOS 27.0 のランタイムが二重に登録されていて、simdiskimaged が約 10 分ごとに
-          # 片付けようとし、外せないとディスクの番号(diskN)を推測で取り出す。その番号を使い捨てボリュームのイメージが
-          # 使っていると、テストの途中でそれが外れる(run 49571648292 の記録で「Ejecting disk15」= qooViewerTest-apfs を確認。
-          # actions/runner-images#14946)。このジョブは macOS アプリのテストでシミュレーターを使わない。
-          # イメージが直ったらこの 2 行と Detach 手順の確かめを外す。
-          sudo launchctl bootout system/com.apple.CoreSimulator.simdiskimaged || echo "simdiskimaged was not running"
-          sudo launchctl disable system/com.apple.CoreSimulator.simdiskimaged
           rm -f /tmp/qooViewerTestVolumes-status.log
           scripts/test/test-volumes.sh attach
           scripts/test/test-volumes.sh status
@@ -458,9 +462,6 @@ jobs:
           cat /tmp/qooViewerTestVolumes-status.log 2>/dev/null || echo "(no attach status log)"
           scripts/test/test-volumes.sh status
           scripts/test/test-volumes.sh detach
-          # Test 手順で止めた simdiskimaged が、テストの間に起動し直されていないか
-          echo "== simdiskimaged after the tests"
-          pgrep -lf simdiskimaged || echo "(not running)"
 
       - name: Launch smoke test
         run: |
@@ -512,7 +513,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-log-macos27-${{ github.sha }}
+          name: build-log-macos26-${{ github.sha }}
           path: |
             ${{ runner.temp }}/xcodebuild-Debug.log
             ${{ runner.temp }}/Debug.xcresult
@@ -525,10 +526,10 @@ jobs:
           retention-days: 30
           if-no-files-found: ignore
 
-  # macOS 15 + Xcode 26.3 で組んでテストする(ファイル冒頭の「macOS 15 のジョブ」)。中身は macos27 のジョブと同じで、
-  # 警告をエラーにしないことだけが違う。
+  # macOS 15 + Xcode 26.3 で組んでテストする(ファイル冒頭の「macOS 15 のジョブ」)。中身は macos26 のジョブと同じで、
+  # テストを 1 本ずつ流すことだけが違う(Test 手順の説明)。
   macos15:
-    name: macOS 15
+    name: Debug (macOS 15)
     runs-on: macos-15
     timeout-minutes: 60
     env:
