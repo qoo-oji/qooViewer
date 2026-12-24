@@ -195,7 +195,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | --- | --- |
 | `PageLoaderTests` | ページ画像の読み出し役 ―― 番号どおりの画像・範囲外・メモリキャッシュの出入りと重複排除・同時要求のまとめ・上限を下げたときの即時追い出し・3 つのキャッシュの解放・サムネイル(寸法ごとの鍵)・ヘッダーだけで分かるページ寸法・書き出し用の生データ・先読みの範囲と後始末・ページ一覧の差し替え |
 | `ResourceAnomalyDetectorTests` / `ResourceMonitorSnapshotTests` / `ResourceHistoryTests` | リソースモニタ ―― 誤報を出さないための持続回数(3 回・走査 2 回、持ち主ごと・種類ごと)とその数え直し、ディスクキャッシュの境目(上限 + 刈り込みの余裕、間欠的に刈り込むものは 2 倍)、孤児の一時ファイル(入れ子の書庫・ネットワークボリュームの写し)、帯と「既読」の数え方、グラフの 2 段の履歴(容量・平均の取り方・巻き戻りの丸め) |
-| `MemoryUsageRegistryTests` | リソースモニタのメモリの内訳 ―― 届け出の順・項目を足すだけの届け出の合流・外れ方、機能ごとのまとまりと合計(見積もりは足さない)、「内訳の無いメモリ」 |
+| `MemoryUsageRegistryTests` | リソースモニタのメモリの内訳 ―― 届け出の順・項目を足すだけの届け出の合流・外れ方、機能ごとのまとまりと合計(見積もりは足さない)、「内訳の無いメモリ」、フットプリントから外れているページ画像の見分け(共有・解放済み・読み直し) |
 | `BookmarkKeyResolutionTests` | ブックマークが指すページの決め方 ―― `resolveKeys`(鍵の無い古い行は**従来順**から埋める・今の並びへの振り直し・消えたページ・記録しない本)、並べ替えへの追従(`updatePageIndices`)、一括改名(`renameBookmarks`) |
 | `LayoutStoreTests` | ページ順の焼き付け、差し替え検知(指紋の比較と `pageCountMatches`、「そのまま適用する」で基準を更新すること)、1 冊ぶんの削除(消すものが無ければ通知も出さないこと)、カバーにできないファイルを選んだときの失敗 |
 | `LibraryDataPrunerTests` | 読書履歴の刈り込み ―― 古い順に消すこと、開いている本を飛ばすこと、**ブックマーク・レイアウト・メタデータを道連れにしないこと** |
@@ -549,7 +549,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 | ワークフロー | ランナー | 内容 |
 |---|---|---|
 | `.github/workflows/build.yml` | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`FileSystem.onCurrentThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
-| `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**公開プレビュー・arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
+| `.github/workflows/build.yml`(`macos27` ジョブ) | `xcode-27`(macOS 27 + Xcode 27。**arm64 のみ**) | 2026-09-16 追加。Debug を警告ゼロで組み、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は `macos-26` 側が見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
 | `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
 
@@ -568,12 +568,11 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
   actions/runner-images の `macos-26-arm64-Readme.md` で確認)。
 - **macOS 27 は専用のジョブで見る**(2026-09-16)。`macos-27` というランナーは存在せず、
   `macos-26` イメージに Xcode 27 も入っていません(`xcode-select` では選べない)。macOS 27 を試せるのは
-  `xcode-27` イメージだけで、これは macOS 27 + Xcode 27(beta)単独・arm64 のみ・**公開プレビュー**です
+  `xcode-27` イメージだけで、これは macOS 27 + Xcode 27 単独・arm64 のみです。公開プレビューとして始まり、2026-10-15 に正式版になりました
   (`DEVELOPER_DIR` は `/Applications/Xcode.app`)。このジョブを足したのは、macOS 27 で環境設定の
   ポップアップが現在の値を出さなくなり、**Xcode 27(macOS 27 SDK)で組み直すと直った**ためです
   (→ [09](09-ui-and-windows.md#環境設定settingsview))。手元の macOS が 26 のうちは 27 の実機確認が
   他人任せになるので、「27 SDK で組めて・テストが通って・起動する」ことだけは push のたびに見ておきます。
-  プレビューのイメージなので、このジョブだけが落ちているときはまずランナー側の都合を疑ってください。
 - **macOS 15 は専用のジョブで見る**(2026-12-16)。README で macOS 15 以降を支えると書いているのに「macOS 15(Sequoia)で使えない」
   という声が届き、手元の macOS は 27 なので確かめを CI に置いた。配布中の zip を arm64 と Intel で起動するジョブ `macos15-release` も
   同じ日に置いたが、2026-12-17 に依頼者の判断で外した。

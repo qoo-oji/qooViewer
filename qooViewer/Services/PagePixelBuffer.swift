@@ -1,6 +1,7 @@
 import Accelerate
 import CoreGraphics
 import Foundation
+import Synchronization
 
 /// デコード済みのページ画像を、`CGImage`ではなく**生のピクセルのバイト列**として保持するための箱。
 /// PageLoaderのメモリキャッシュ(NSCache)に入るのはこの型で、表示のたびに
@@ -171,6 +172,7 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
         let targetWidth = max(1, Int((CGFloat(width) * scale).rounded(.down)))
         let targetHeight = max(1, Int((CGFloat(height) * scale).rounded(.down)))
         guard let source = makeImage() else { return nil }
+        defer { Self.didReadPixels(of: source) }
         return PagePixelBuffer(
             width: targetWidth, height: targetHeight, grayscale: bitsPerPixel == 8, colorSpace: colorSpace
         ) { context in
@@ -185,6 +187,7 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
     /// CoreAnimationがそれ用に作ったテクスチャも一緒に解放される(型コメント参照)。
     /// 同じバッファから何度作っても、バイト列は1つのまま共有される。
     func makeImage() -> CGImage? {
+        Self.liveStorage.withLock { $0[UInt(bitPattern: pixels.bytes)]?.isReread = false }
         guard let provider = CGDataProvider(data: pixels) else { return nil }
         return CGImage(
             width: width,
@@ -210,9 +213,57 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
               let raw = mmap(nil, byteCount, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0),
               raw != MAP_FAILED
         else { return nil }
+        liveStorage.withLock { $0[UInt(bitPattern: raw)] = LiveStorage(byteCount: byteCount) }
         return NSData(bytesNoCopy: raw, length: byteCount) { pointer, length in
+            _ = liveStorage.withLock { $0.removeValue(forKey: UInt(bitPattern: pointer)) }
             munmap(pointer, length)
         }
+    }
+
+    // MARK: - フットプリントに数えられていない量(リソースモニタ)
+
+    private struct LiveStorage {
+        var byteCount: Int
+        /// 画面表示の側と共有された後で、アプリが画素を読んだ(`didReadPixels`)。読んだ領域は、共有のままフットプリントに戻る。
+        var isReread = false
+    }
+
+    /// いまあるすべてのピクセル領域(鍵は先頭のアドレス)。
+    private static let liveStorage = Mutex<[UInt: LiveStorage]>([:])
+
+    /// `image` の画素を、アプリが読んだ。`makeImage` で作った絵だけを渡す(ほかの絵は、ここで画素の複製ができる)。まだ共有されていなければ、読んでも何も変わらない。
+    static func didReadPixels(of image: CGImage) {
+        guard let data = image.dataProvider?.data else { return }
+        let address = UInt(bitPattern: CFDataGetBytePtr(data))
+        guard isShared(at: address) else { return }
+        liveStorage.withLock { $0[address]?.isReread = true }
+    }
+
+    /// ピクセル領域のうち、メモリに残っているのにフットプリントに数えられていない量。
+    ///
+    /// 画面と同じ色空間の絵を出すと、CoreAnimation は複製を作らずに領域を画面表示の側と共有し、カーネルはその領域をこのプロセスの
+    /// フットプリントから外す(画面から外しても戻らない。2026-12-24 の実測、macOS 27.2: 16.8MB のページを 20 枚出すと 347 → 12MB)。
+    /// 見分けは領域の共有の種類。`VM_REGION_EXTENDED_INFO` の量・`mach_vm_page_range_query`・`mincore` には差が出ない。
+    /// サムネイル・見開きの結合のために読み直した領域は、共有のままフットプリントに戻るので数えない(`LiveStorage.isReread`)。
+    /// - Parameter address: 渡せば、その領域だけを数える(テスト用)。
+    static func bytesOutsideFootprint(at address: UInt? = nil) -> Int {
+        liveStorage.withLock { $0 }.filter { address == nil || $0.key == address }.reduce(0) { $0 + (!$1.value.isReread && isShared(at: $1.key) ? $1.value.byteCount : 0) }
+    }
+
+    /// `address` を含む領域が、ほかと共有されているか。解放済みなら false(カーネルは次の領域を答えるので、始まりを確かめる)。
+    static func isShared(at address: UInt) -> Bool {
+        var start = mach_vm_address_t(address)
+        var size: mach_vm_size_t = 0
+        var info = vm_region_top_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<vm_region_top_info_data_t>.size / MemoryLayout<integer_t>.size)
+        var object: mach_port_t = 0
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                mach_vm_region(mach_task_self_, &start, &size, VM_REGION_TOP_INFO, $0, &count, &object)
+            }
+        }
+        return status == KERN_SUCCESS && start <= mach_vm_address_t(address)
+            && [SM_COW, SM_SHARED, SM_TRUESHARED].contains(Int32(info.share_mode))
     }
 
     // MARK: - 形式の判定

@@ -13,7 +13,7 @@ import os
 /// ■ 形
 /// メモリを抱える持ち主(本を読む `PageLoader`、アプリで 1 つのキャッシュ、一覧の画面など)が、**自分の使用量を答える閉包**を
 /// ここへ届け出る(`MemoryUsageRegistration`)。モニタは 1 秒ごとに `report()` で全員に尋ね、機能(`MemoryUsageFeature`)ごとに
-/// まとめて見せる。プロセスのフットプリントから届け出の合計を引いた残りが「内訳の無いメモリ」。
+/// まとめて見せる。使用量(`ProcessResourceReading.memoryInUse`)から届け出の合計を引いた残りが「内訳の無いメモリ」。
 /// **新しくメモリを抱えるキャッシュを作ったら、ここへ届け出ること** ―― 届け出の無いものは「内訳の無いメモリ」に紛れる。
 ///
 /// **テストはこれに触れない**(アプリ全体で 1 つの状態のため。RunningWorkRegistry と同じ)。届け出る側は `forCurrentProcess` を使い、
@@ -337,10 +337,11 @@ nonisolated struct MemoryUsageBreakdown: Equatable, Sendable {
         bookReaderCount = owners.filter(\.readsBook).count
     }
 
-    /// フットプリントから内訳の合計を引いた残り。キャッシュの帳簿は圧縮前の大きさで数えるので、フットプリント(圧縮後)の
-    /// ほうが小さくなることがある ―― そのときは引き算に意味が無いので nil(「—」)。
-    func unattributedBytes(footprint: Int) -> Int? {
-        let rest = footprint - attributedBytes
+    /// 使用量(`ProcessResourceReading.memoryInUse`)から内訳の合計を引いた残り。内訳を集めている間に絵が手放されると、使用量の
+    /// ほうが小さくなることがある ―― そのときは引き算に意味が無いので nil(「—」)。圧縮では小さくならない(圧縮されたページも
+    /// 元の大きさで数えられる)。
+    func unattributedBytes(memoryInUse: Int) -> Int? {
+        let rest = memoryInUse - attributedBytes
         return rest >= 0 ? rest : nil
     }
 }

@@ -66,7 +66,9 @@ paths (relocation, discard/delete, JSON `rotations`); books that record nothing 
 **Resource monitor** (`ResourceMonitorView`: the side panel's Resources mode, and on Home the inspector's Info / Resources switch,
 2026-10-11) breaks memory and disk down by feature in foldable groups: **anything new that deliberately holds memory registers with
 `MemoryUsageRegistry`** (`MemoryUsageRegistration`; every `PageLoader` takes a `memoryUsageRole`, lazy lists pass one to
-`LazyCellImageBudget.ViewState`) or it lands in "Not broken down"; disk sizes — the monitor, the disk caches' trimming and Settings ▸ Cache
+`LazyCellImageBudget.ViewState`) or it lands in "Not broken down"; make registered images
+with `PagePixelBuffer` and call `didReadPixels` after the app reads a displayed one (2026-12-24: pages shared with the display leave the
+footprint, and a fresh `CGContext.makeImage()` is not in it either, so the subtraction went wrong); disk sizes — the monitor, the disk caches' trimming and Settings ▸ Cache
 alike — are allocated bytes (`DiskFootprint`; network-volume copies are sparse). docs/05「リソースモニタと異常検出」.
 
 **EPUB/PDF layout is a seed, not an authority**: when a book carries `MangaBook.sourceLayoutHint` (page
