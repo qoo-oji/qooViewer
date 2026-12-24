@@ -58,7 +58,7 @@ treated as errors (passed as `QOO_CI_WARNINGS_AS_ERRORS=YES`, routed through `Co
 so it reaches only the app target, not the SwiftPM dependencies), runs `qooViewerTests` in the Debug job
 and validates what its export tests wrote (EPUBCheck + the ComicInfo v2.0 XSD, via
 `scripts/ci/validate-exports.sh`) and drives the built Debug app through the control port (`scripts/ci/smoke-control-port.py`); a third job builds Debug, runs the tests and smoke-launches (and control-port-drives) the app on the
-`xcode-27` runner (macOS 27 + Xcode 27; public preview, arm64 only — there is no `macos-27` runner and `macos-26`
+`xcode-27` runner (macOS 27 + Xcode 27; arm64 only — there is no `macos-27` runner and `macos-26`
 carries no Xcode 27); a macOS 15 job (2026-12-16; the job that smoke-launched the latest *released* zip on `macos-15` and `macos-15-intel` was
 removed on 2026-12-17, user decision) builds Debug with Xcode 26.3 on `macos-15`, running the tests **one at a time** (`-parallel-testing-enabled NO` — that Xcode ignores the
 scheme's parallelization width) plus the launch and control-port smoke tests. `check.yml` runs

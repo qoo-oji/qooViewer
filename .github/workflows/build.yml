@@ -28,10 +28,9 @@
 # Xcode 27(macOS 27 SDK)で組み直すと直ったため ―― 手元の macOS は 26 で、27 の実機確認は
 # 他人任せになる。CI に 1 本置いておけば、少なくとも「27 SDK で組めて・テストが通って・起動する」
 # ことは push のたびに分かる。
-# 注意: `macos-27` というランナーは存在しない。`xcode-27` イメージが macOS 27 + Xcode 27(beta)
-# 単独の構成で、**公開プレビュー・arm64 のみ**(macos-26 イメージに Xcode 27 は入っていないので
-# xcode-select では選べない)。プレビューなので、このジョブだけが落ちているときは、まずランナー側の
-# 都合(イメージの入れ替え・Xcode の beta 更新)を疑う。
+# 注意: `macos-27` というランナーは存在しない。`xcode-27` イメージが macOS 27 + Xcode 27
+# 単独の構成で、**arm64 のみ**(macos-26 イメージに Xcode 27 は入っていないので xcode-select では選べない)。
+# 公開プレビューとして始まり、2026-10-15 に正式版になった(ラベルと構成は同じ)。
 # https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md
 #
 # macOS 15 のジョブ(2026-12-16 追加)。README で macOS 15 以降を支えると書いているのに、macOS 15(Sequoia)で
@@ -344,7 +343,7 @@ jobs:
   #   ・書き出したファイルの検品(EPUBCheck)はしない。OS に依らない検査なので二重に回さない
   # 見たいのは「27 SDK で警告ゼロで組めるか」「テストが通るか」「起動するか」の 3 点。
   macos27:
-    name: macOS 27 (preview)
+    name: macOS 27
     runs-on: xcode-27
     timeout-minutes: 40
     env:
