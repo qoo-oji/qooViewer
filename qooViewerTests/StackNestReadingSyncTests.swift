@@ -49,7 +49,9 @@ struct StackNestReadingSyncTests {
         #expect(progress.hasUnsentWork)
         viewer.releaseResources()
         // 閉じても送らない作りなら、まとめ待ちが来ないので届かず、見張り(TestPatience.condition)で落ちる。
-        #expect(await eventually { fixture.progressPages == [2] })
+        try #require(await eventually { fixture.progressPages == [2] })
+        // 届いたと記録されるのはサーバが受けた時で、役が送り終えるのは応答が戻った後。その間を待つ(2026-12-24、CI の macOS 26 で落ちた)。
+        await progress.waitUntilIdle()
         #expect(!progress.hasUnsentWork)
     }
 
