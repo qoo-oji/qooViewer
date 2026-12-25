@@ -6,8 +6,8 @@ qooViewer は6つの Swift パッケージに依存します(下の表の 5 つ�
 | パッケージ | 参照先 | 固定方法 | 用途 |
 |---|---|---|---|
 | ZIPFoundation | `weichsel/ZIPFoundation` | バージョン 0.9.21 | zip / cbz / EPUB(zip コンテナ)の読み取り、CBZ / EPUB・コレクション表紙の書き出し、ファイルブラウザの圧縮。使うのは書庫の共通部品 `Services/Archives/` の中だけ(`ZipWriter`・`ZipCompressor`・読み手。2026-12-18、`check-api-bans.py` の Q42) |
-| SevenZip.swift | **`qoo-oji/SevenZip.swift`** ブランチ `streaming-extract` | revision `f7a59c1` | 7z / cb7 の読み取り |
-| Unrar.swift | **`qoo-oji/Unrar.swift`** ブランチ `memory-archive` | revision `1f375d3` | rar / cbr の読み取り |
+| SevenZip.swift | **`qoo-oji/SevenZip.swift`** ブランチ `streaming-extract` | revision `a829617` | 7z / cb7 の読み取り |
+| Unrar.swift | **`qoo-oji/Unrar.swift`** ブランチ `memory-archive` | revision `c3fb525` | rar / cbr の読み取り |
 | Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.11.0(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |
 | StackNestViewerKit | `shelfsmith/StackNestViewerKit`(フォークではない) | **正確な版** 0.3.0(`exactVersion`) | StackNest の本の参照ファイル(`.stacknestbook`)の読み取り・通信・読書位置の書き戻し(下の「StackNestViewerKit」) |
 
@@ -54,6 +54,7 @@ qooViewer はメモリ使用量を実測で詰めていく方針なので(→ [0
 | `0b4c1b9` Add a limit on whole-block decoding in the BCJ2 fallback | `Archive.maxWholeBlockBytes`。フォールバック(`extract`)の前にブロックの宣言の伸長後の大きさ(`SzAr_GetFolderUnpackSize`)と比べ、超えたら何も確保せずに `LZMAError.blockTooLarge` を投げる。既定は nil(従来どおり)。qooViewer はファイルブラウザの一覧の絵(BookThumbnailer)だけが 64MB を付ける(2026-09-14 の 2 回目の監査 20) |
 | `4db7571` Merge upstream v0.4.1 | upstream の LZMA SDK v26.03 への更新の取り込み(2026-10-01)。先に fork の `main` を `upstream/main` へ早送りし、その `main` を `streaming-extract` へ merge した。`7zFolderStream.c` が使う SDK の入口のシグネチャは変わっていない |
 | `f7a59c1` Merge upstream v0.5.0 | upstream の LZMA SDK v26.04 / v26.05 と、`Package.swift` の `unsafeFlags(["-mcrc"])`(iOS のみ)の削除の取り込み(2026-11-01)。手順は上と同じ。SDK の差分は `CpuArch.h` のマクロ追加と `XzDec.c` のあふれ対策などで、`7zFolderStream.c` が使う入口には触れていない |
+| `a829617` Merge upstream main | upstream の GitHub Actions の変更(走らせる条件をパスで絞る、`swift-format-action` v1.1.1)の取り込み(2026-12-25)。ソースの変更は無い。手順は上と同じ |
 
 追加・変更したファイルの一覧と API の詳細は `docs/StreamingExtraction.md` にあります。要点:
 
@@ -208,6 +209,7 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
 | `485f7d3` Add reading an archive through a caller-supplied positional reader | `Archive.Source.reader(PositionalReader)` / `RAROpenArchiveCallback`(下の「呼び出し側の関数から読む」)。2026-09-24 |
 | `70fe20d` Keep unrar's error state per thread | `ErrHandler` を `thread_local` に(下の「複数のスレッドで同時に読む」)。2026-09-25 |
 | `1f375d3` Merge upstream main | upstream の GitHub Actions の固定(`actions.lock`、Dependabot)の取り込み(2026-11-01)。ソースの変更は無く、unrar は v7.23 のまま。先に fork の `main` を `upstream/main` へ早送りした |
+| `c3fb525` Merge upstream v0.6.0 | upstream の unrar v7.23 → v7.30 への更新と、`UnrarError.badPassword` / `largeDictionary`・`Archive.isSolid` の追加の取り込み(2026-12-25)。unrar の変更は、壊れた・細工された書庫への守り(見出しの大きさの検査、1 つの流れに違う圧縮方式が混じるソリッドの拒否、申告を超える書き出しの打ち切りなど)が中心で、フォークの改変(メモリ・読み手からの読み取り、スレッドごとの `ErrHandler`)はそのまま載っている。`isSolid` はメモリ・読み手から開いた書庫でも入る。同じ名前のテスト用の書庫が upstream に入ったので、フォークの `solid.rar` は `solid-sequential.rar` に改名した。qooViewer は足されたエラーと `isSolid` を使っていない |
 
 メモリ上の書庫(`2fb14dc`):
 

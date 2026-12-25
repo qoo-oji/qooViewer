@@ -16,7 +16,7 @@
       "location" : "https://github.com/qoo-oji/SevenZip.swift",
       "state" : {
         "branch" : "streaming-extract",
-        "revision" : "f7a59c142531cbeb2a930b1229c877b922e1ca1b"
+        "revision" : "a829617e46bc3aa9704be3b46938c5f44db08b33"
       }
     },
     {
@@ -43,7 +43,7 @@
       "location" : "https://github.com/qoo-oji/Unrar.swift",
       "state" : {
         "branch" : "memory-archive",
-        "revision" : "1f375d37c6cdf312ec46702a0f1033a707637db1"
+        "revision" : "c3fb525572460a770369db5604471baa2b20dcb0"
       }
     },
     {
