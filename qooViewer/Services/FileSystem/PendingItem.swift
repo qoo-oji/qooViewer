@@ -119,7 +119,7 @@ nonisolated final class PendingItem: @unchecked Sendable {
     /// 作ったものを片付ける。失敗しても投げない(呼び出し側は既に別の失敗・中止を伝えている)。
     ///
     /// 写ったロック(`uchg`)・削除を拒む ACL(macOS がホームの標準のフォルダに付けている)・0555 のフォルダは消すのを断るので、先に外す(自分が作ったものだからできる。2026-09-14 の監査で実測)。
-    /// フォルダは**空のときだけ** `rmdir` する ―― `._` だけが残った exFAT のフォルダへの `rmdir` はカーネルごと固まった(2026-09-15 の実測)。
+    /// フォルダは**空のときだけ**消す(`FileAccess.remove` の `.emptyFolderOnly`)。
     func discard(using access: borrowing FileAccess) {
         let items = made.withLock { items in
             defer { items = nil }
@@ -145,16 +145,13 @@ nonisolated final class PendingItem: @unchecked Sendable {
                 try? access.remove(place, .fileOnly)
                 continue
             }
-            var names = (try? FileSystem.entryNames(inFolderAt: item.path)) ?? [""]
-            // SMB は、書き込みの済んでいないファイルを消すと「.smbdelete…」へ改名し、少し後(実測で 0.1 秒)に消す。それまで待つ。
-            for _ in 0..<20 where names.contains(where: { $0.hasPrefix(".smbdelete") }) {
-                Thread.sleep(forTimeInterval: 0.1)
-                names = (try? FileSystem.entryNames(inFolderAt: item.path)) ?? [""]
-            }
+            let names = (try? FileSystem.entryNames(inFolderAt: item.path)) ?? []
             if names.allSatisfy({ $0.hasPrefix("._") }) {
                 for name in names { unlink(item.path + "/" + name) }
-                try? access.remove(place, .emptyFolderOnly)
-            } else {
+            }
+            do {
+                try access.remove(place, .emptyFolderOnly)
+            } catch {
                 Self.setDates(item.path, created: ItemTimestamp(Date()))
             }
         }

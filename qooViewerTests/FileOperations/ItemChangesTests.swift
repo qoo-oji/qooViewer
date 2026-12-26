@@ -134,7 +134,7 @@ struct ItemChangesTests {
         }
     }
 
-    @Test("消す試みは一過性の失敗(EPERM・EBUSY)だけ 3 回まで試し直し、ENOTEMPTY・EACCES は試し直さない")
+    @Test("消す試みは一過性の失敗だけ 3 回まで試し直す。中止した後の片付けでも試し直す")
     func removeRetriesTransientFailures() {
         func run(_ answers: [Int32]) -> (tries: Int, problem: ItemProblem?) {
             var tries = 0
@@ -154,6 +154,9 @@ struct ItemChangesTests {
         #expect(run([EPERM, EPERM, EPERM, EPERM]) == (4, .notPermitted))
         #expect(run([ENOTEMPTY]) == (1, .inUse))
         #expect(run([EACCES]) == (1, .notPermitted))
+        let cancellation = Cancellation()
+        cancellation.request()
+        #expect(Cancellation.withScope(cancellation) { run([EPERM, EBUSY]) } == (3, nil))
         #expect(FileSystem.isTransientRemovalFailure(POSIXError(.EPERM)))
         #expect(!FileSystem.isTransientRemovalFailure(POSIXError(.EACCES)))
     }

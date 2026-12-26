@@ -24,7 +24,7 @@ nonisolated enum RemoveScope: Sendable {
     case recursively
     /// ファイル・リンクだけ(unlink)。
     case fileOnly
-    /// 空のフォルダだけ(rmdir。空でなければ `.inUse` ―― ENOTEMPTY)。
+    /// 空のフォルダだけ(rmdir。空でなければ、呼ばずに `.inUse`)。
     case emptyFolderOnly
 }
 
@@ -49,11 +49,16 @@ nonisolated extension FileAccess {
         }
     }
 
-    /// 消す(表 3 の remove の範囲つき)。**一過性の失敗は吸収して試し直す**: SMB では中身のあるフォルダの削除が 5 回に 1 回 EPERM で
-    /// 失敗し、100ms 後には必ず通る(自分で消した子がサーバ側で片付くまでの隙間。qooLibrary 実測 6/6)。EBUSY も同じ。
-    /// **ENOTEMPTY・EACCES は試し直さない** ―― 外のアプリが中のファイルを開いたままのときに出て、待っても直らない。
+    /// 消す(表 3 の remove の範囲つき)。**一過性の失敗は吸収して試し直す**: SMB では、消したファイルをまだ誰かが開いていると、閉じられるまで
+    /// 名前が残り、親のフォルダは空にならない(Apple の smbfs のソース `smbfs_delete_openfile`。NFS の silly rename と同じ)。残る名前は
+    /// 「.smbdelete…」か、**書いている途中だったファイルなら元の名前のまま**(2026-12-27 に NAS で実測)なので、名前では見分けない。
+    /// いつ閉じられるかは相手次第なので、少しだけ試し、だめなら失敗を返す。
+    /// - `.emptyFolderOnly`: 空でなければ一過性とみなす。
+    /// - `.recursively`: `FileManager` は ENOTEMPTY を EPERM に置き換えて返す(Foundation のソース、手元で 60/60)ので、EPERM で見る。
+    ///   SMB では 5 回に 1 回そうなり、100ms 後には通った(qooLibrary 実測 6/6)。
+    /// - EBUSY も一過性。EACCES は試し直さない。
     /// `ItemProblem` は EPERM と EACCES、ENOTEMPTY と EBUSY を 1 つにするので、この区別は窓口の中だけで行う(段 6)。
-    /// 消えていた(途中で誰かが消した)なら成功。中止されたら試し直さない。
+    /// 消えていた(途中で誰かが消した)なら成功。
     func remove(_ url: URL, _ scope: RemoveScope) throws(ItemProblem) {
         try FileSystem.retryingTransientRemoval {
             switch scope {
@@ -66,6 +71,8 @@ nonisolated extension FileAccess {
                     return (ItemProblem(foundationError: error), FileSystem.isTransientRemovalFailure(error))
                 }
             case .fileOnly, .emptyFolderOnly:
+                // 残っていれば rmdir を呼ばない: `._` だけが残った exFAT のフォルダへの rmdir はカーネルごと固まった(2026-09-15 の実測)。
+                if scope == .emptyFolderOnly, (try? FileSystem.entryNames(inFolderAt: url.path))?.isEmpty == false { return (.inUse, true) }
                 if (scope == .fileOnly ? unlink(url.path) : rmdir(url.path)) == 0 { return nil }
                 let code = errno
                 if code == ENOENT { return nil }
@@ -189,18 +196,18 @@ nonisolated extension FileSystem {
         return Darwin.rename(source.path, target.path) == 0 ? 0 : errno
     }
 
-    /// 消す試みを、一過性の失敗なら 0.1 秒おきに 3 回まで試し直す(`remove(_:_:)` のコメント)。`attempt` は済んだら nil、
-    /// 失敗ならその答えと一過性か。**試し直しだけを切り離して確かめられるよう internal**(一過性の失敗は手元で起こせない)。
+    /// 消す試みを、一過性の失敗なら 0.1 秒おきに 3 回まで試し直す(`remove(_:_:)` のコメント)。中止した後の片付けでも
+    /// 要るので、中止は見ない。`attempt` は済んだら nil、失敗ならその答えと一過性か。**試し直しだけを切り離して確かめられるよう internal**(一過性の失敗は手元で起こせない)。
     static func retryingTransientRemoval(_ attempt: () -> (problem: ItemProblem, isTransient: Bool)?) throws(ItemProblem) {
         var retries = 0
         while let failure = attempt() {
             retries += 1
-            guard retries <= 3, failure.isTransient, !Cancellation.isRequestedInCurrentScope else { throw failure.problem }
+            guard retries <= 3, failure.isTransient else { throw failure.problem }
             Thread.sleep(forTimeInterval: 0.1)
         }
     }
 
-    /// 削除の失敗が一過性か(EPERM・EBUSY。`remove(_:_:)` のコメント)。
+    /// `FileManager` の削除の失敗が一過性か(EPERM・EBUSY。`remove(_:_:)` のコメント)。
     static func isTransientRemovalFailure(_ error: any Error) -> Bool {
         let nsError = error as NSError
         let underlying = nsError.domain == NSPOSIXErrorDomain ? nsError : nsError.userInfo[NSUnderlyingErrorKey] as? NSError

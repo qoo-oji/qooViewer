@@ -1172,14 +1172,14 @@ actor FileItems {
     /// 別ボリュームへ写し終えた元を消す。**フォルダは、写した先にもある項目だけを下から 1 つずつ消す**(2026-09-14 の 2 回目の監査 7)。
     ///
     /// 以前は `removeItem` で木ごと消していたので、写し終えてから消し終えるまでの間に元のフォルダへ作られた項目(ダウンロードの続き、
-    /// 他のアプリの書き出し)も消え、どこにも残らなかった。写した先に無い項目が残れば、その親の rmdir が ENOTEMPTY で断るので、元は残り
+    /// 他のアプリの書き出し)も消え、どこにも残らなかった。写した先に無い項目が残れば、その親は空でないので消えず、元は残り
     /// 「元を消せなかった」として伝わる(両方に残る側に倒れる)。種類が入れ替わった項目にも触らない。**リンクは辿らない**(lstat・unlink)。
     /// 最初の失敗で止める(`removeItem` と同じ。消した分は写した先にある)。
     ///
     /// **名前は `readdir` で取る**(2026-09-15 の 3 回目の監査)。`FileManager.contentsOfDirectory` は APFS の上でも `._*` を返さない(実測)ので、
     /// 以前は元の `._` ファイルが消す対象に入らず、`._` だけが残ったフォルダへ `rmdir` を呼んでいた(カーネルが孤立した AppleDouble を
     /// 片付ける経路。exFAT の使い捨てボリュームでその `rmdir` が戻らなくなり、Finder ごと固まった ―― 原因は未確定)。
-    /// **フォルダは中が空だと確かめてから `rmdir` する**(空でなければ呼ばずに ENOTEMPTY で止める)。`._` は同じフォルダの中で最後に消す
+    /// **フォルダは中が空だと確かめてから `rmdir` する**(`FileAccess.remove` の `.emptyFolderOnly`)。`._` は同じフォルダの中で最後に消す
     /// (本体を消すと対の `._` もカーネルが消すので、先に `._` だけを消して本体の拡張属性を失う形を作らない)。
     ///
     /// - Parameter changeCheck: **写した後に変わった元のファイル・リンクは消さずに止める**(3 回目の監査。`MoveVerification` は置く前に
@@ -1224,10 +1224,7 @@ actor FileItems {
                 pending.append(contentsOf: names.map { (relative.isEmpty ? $0 : relative + "/" + $0, false) })
                 continue
             }
-            if isDirectory {
-                // 空でなければ消さずに止める(ENOTEMPTY ―― 窓口の答えでは `.inUse`。文は同じ「使用中」)。
-                guard try directoryEntryNames(sourceURL, access: access).isEmpty else { throw ItemProblem.inUse }
-            } else {
+            if !isDirectory {
                 if sourceChanged(original, copied: copied, check: changeCheck)
                     || (changeCheck == .matchesContents && original.kind == .file
                         && MoveVerification.looksIdentical(source: sourceURL, destination: copyURL) != true) {
@@ -1235,6 +1232,7 @@ actor FileItems {
                 }
                 try unlock(sourceURL, original, access)
             }
+            // フォルダは、空でなければ消さずに `.inUse`(「使用中」)で止まる。
             try access.remove(sourceURL, isDirectory ? .emptyFolderOnly : .fileOnly)
             onErase()
         }

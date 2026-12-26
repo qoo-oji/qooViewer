@@ -681,20 +681,6 @@ struct PlacingTests {
         #expect(!FileItems.itemExists(at: url))
     }
 
-    @Test("SMB が少し後に消す「.smbdelete…」だけが中に残っているフォルダは、消えるのを待って片付ける(2026-12-27、NAS で実測)")
-    func discardingWaitsForPendingSMBDeletions() throws {
-        let url = temporary.file("Book")
-        try FileSystem.onCurrentThread { access in
-            let item = PendingItem(target: url)
-            try item.createFolder(using: access)
-            let pending = url.appendingPathComponent(".smbdeleteAAA1")
-            try Data().write(to: pending)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { unlink(pending.path) }
-            item.discard(using: access)
-        }
-        #expect(!FileItems.itemExists(at: url))
-    }
-
     @Test("中止・失敗のあとに書きかけが残らない(APFS・exFAT・FAT32): フォルダとファイルのコピー、置き換える保存", arguments: [
         DisposableVolume.Kind.apfs, .exfat, .fat32,
     ])
