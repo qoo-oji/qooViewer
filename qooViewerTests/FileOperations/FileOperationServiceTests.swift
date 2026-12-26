@@ -201,8 +201,8 @@ struct FileOperationServiceTests {
         try Data(count: 4 * 1024 * 1024).write(to: source)
         let destination = temporary.file("clone-dst.bin")
         var reported: Int64 = 0
-        let outcome = try FileCopyEngine.copy(from: source, to: destination) { reported += $0 }
-        #expect(outcome == .completed(bytes: 0))
+        let finished = try FileSystem.writing(at: destination) { item, _ in try FileCopyEngine.copy(from: source, to: item) { reported += $0 } }
+        #expect(finished)
         #expect(reported == 0)
         #expect(FileManager.default.contentsEqual(atPath: source.path, andPath: destination.path))
     }
@@ -213,7 +213,7 @@ struct FileOperationServiceTests {
         let destination = try write("healthy", to: "excl/dst.txt")
         // 段 6 から写す手順は窓口の答え(`ItemProblem`)で失敗を返す(表 3 の copy)。
         #expect(throws: ItemProblem.exists) {
-            _ = try FileCopyEngine.copy(from: source, to: destination, allowsCloning: false) { _ in }
+            _ = try FileCopyEngine.copy(from: source, to: PendingItem(target: destination), allowsCloning: false) { _ in }
         }
         #expect(try read(destination) == "healthy")
     }
@@ -314,60 +314,61 @@ struct FileOperationServiceTests {
         let replaced = try #require(receipt.replacedItemInTrash)
         #expect(replaced.lastPathComponent == "a.txt", "ゴミ箱には元の名前で入る")
         #expect(try read(replaced) == "old")
-        // 退避用の隠しフォルダは残らない。
+        // 書きかけは残らない。
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path) == ["a.txt"])
     }
 
-    @Test("置き換えるで、置き換えた元をゴミ箱へ送れなければ消さずに隠れた退避として残し、記録も残して失敗として伝える")
+    @Test("置き換えるで、元をゴミ箱へ送れなければ、消さずに置き換えない。元は元の名前のまま、書いたものは残さない")
     func replaceKeepsTheReplacedItemWhenTheTrashFails() async throws {
         let source = try write("new", to: "replace-trash-fails/src/a.txt")
-        _ = try write("old", to: "replace-trash-fails/dst/a.txt")
-        let destination = temporary.file("replace-trash-fails/dst")
+        let target = try write("old", to: "replace-trash-fails/dst/a.txt")
         var environment = FileOperationEnvironment.pseudoTrash(at: trash)
-        environment.trashItemSynchronously = { _, _ in nil }
+        environment.trashItemSynchronously = { _, _ in throw ItemProblem.ioError }
         let failingTrash = FileItems(environment: environment)
 
-        let outcome = try await failingTrash.transfer([source], to: destination, .copy, options: .init(conflictPolicy: .replace))
-
-        #expect(try read(destination.appendingPathComponent("a.txt")) == "new")
-        let receipt = try #require(outcome.receipts.first)
-        #expect(receipt.replacedItemInTrash == nil)
-        #expect(outcome.failures.compactMap(\.url) == [source], "書けたが片付けられなかったことを伝える")
-        // 元の項目は同じフォルダの隠しフォルダの中に、元の名前のまま残っている。
-        let holders = try FileManager.default.contentsOfDirectory(atPath: destination.path)
-            .filter { $0.hasPrefix(FileItems.replaceHolderPrefix) }
-        let holder = try #require(holders.first)
-        #expect(holders.count == 1)
-        #expect(try read(destination.appendingPathComponent(holder).appendingPathComponent("a.txt")) == "old")
-        #expect(outcome.failures.first?.reason.contains(holder) == true)
-        // 記録も残す(次の起動の復旧が知らせる)。
-        #expect(environment.replaceJournal.pendingBackupCount() == 1)
+        await #expect(throws: FileOperationError.replacedItemKept(target: target, reason: PosixFailure.reason(EIO))) {
+            _ = try await failingTrash.transfer(
+                [source], to: target.deletingLastPathComponent(), .copy, options: .init(conflictPolicy: .replace)
+            )
+        }
+        #expect(try read(target) == "old")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["a.txt"])
     }
 
-    @Test("書きかけの片付けは、写った保護(0555・0000 のフォルダ、ロック、追記のみ)を外して木ごと消す。リンクの先には触らない")
+    @Test("書きかけの片付けは、写った保護(0555・ロック・追記のみ)を外して木ごと消す。リンクの先には触らない")
     func partialWriteCleanupLiftsCopiedProtection() throws {
         // 2 回目の監査の実測: copyfile が写し終えたフォルダに権限を掛け、ロックも写すので、以前の片付け(素の removeItem)は
         // EACCES / EPERM で途中までしか消せず、宛先の名前のまま書きかけが残った。
-        let root = try temporary.directory("partial-protected/Book")
+        let source = try temporary.directory("partial-protected/Book")
         let readOnly = try temporary.directory("partial-protected/Book/ro")
-        let closed = try temporary.directory("partial-protected/Book/closed")
         let lockedFolder = try temporary.directory("partial-protected/Book/locked")
         let lockedFile = try write("x", to: "partial-protected/Book/ro/locked.jpg")
-        let appendOnly = try write("y", to: "partial-protected/Book/closed/log.txt")
+        let appendOnly = try write("y", to: "partial-protected/Book/log.txt")
         _ = try write("z", to: "partial-protected/Book/locked/z.jpg")
         let outside = try write("keep", to: "partial-protected/outside.txt")
-        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: outside)
+        try FileManager.default.createSymbolicLink(at: source.appendingPathComponent("link"), withDestinationURL: outside)
         #expect(FileItems.setLocked(outside, true))
-        defer { FileItems.setLocked(outside, false) }
         #expect(FileItems.setLocked(lockedFile, true))
         #expect(chflags(appendOnly.path, UInt32(UF_APPEND)) == 0)
         #expect(FileItems.setLocked(lockedFolder, true))
         #expect(chmod(readOnly.path, 0o555) == 0)
-        #expect(chmod(closed.path, 0o000) == 0)
+        defer {
+            for url in [outside, lockedFile, appendOnly, lockedFolder] { _ = lchflags(url.path, 0) }
+            chmod(readOnly.path, 0o755)
+        }
 
-        FileItems.removePartialWrite(at: root)
-
-        #expect(!FileItems.itemExists(at: root))
+        for allowsCloning in [true, false] {
+            let written = temporary.file("partial-protected/written-\(allowsCloning)")
+            try FileSystem.onCurrentThread { access in
+                let pending = PendingItem(target: written)
+                let copied = try FileCopyEngine.copy(from: source, to: pending, allowsCloning: allowsCloning) { _ in }
+                #expect(copied)
+                let isLocked = FileItems.isLocked(written.appendingPathComponent("ro/locked.jpg"), access: access)
+                #expect(isLocked, "ロックごと写っている(片付けの前提)")
+                pending.discard(using: access)
+            }
+            #expect(!FileItems.itemExists(at: written))
+        }
         #expect(FileItems.isLocked(outside), "リンクの先のロックは外さない")
         #expect(try read(outside) == "keep")
     }
@@ -511,58 +512,62 @@ struct FileOperationServiceTests {
             _ = try await copying.transfer([source], to: destination, .copy, options: options)
         }
         #expect(wrote.count == 1)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty, "一時名も残さない")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty, "書きかけを残さない")
     }
 
-    @Test("衝突を確かめてから写し終えるまでに宛先に同じ名前のフォルダが現れても、その中へ混ぜず、そのフォルダを消さない")
-    func folderAppearingAtTheDestinationDuringACopyIsNeverMergedOrRemoved() async throws {
+    @Test("衝突を確かめてから写し始めるまでに宛先に同じ名前のフォルダが現れても、その中へ混ぜず、そのフォルダを消さない")
+    func folderAppearingAtTheDestinationDuringACopyIsNeverMergedOrRemoved() throws {
         // 2 回目の監査 8(a): copyfile の EXCL は既存のフォルダの中へ合流して書くので、以前は他人のフォルダに写しが混ざり、
         // 後の片付けがそのフォルダごと消していた。
-        let copying = FileItems(environment: .pseudoTrash(at: trash), allowsCloning: false)
         let folder = try temporary.directory("race/src/Book")
-        try Data(count: 4 * 1024 * 1024).write(to: folder.appendingPathComponent("01.jpg"))
-        let destination = try temporary.directory("race/dst")
-        let theirs = destination.appendingPathComponent("Book")
-        let options = TransferOptions(conflictPolicy: .ask, progress: ProgressSink { progress in
-            guard progress.completedBytes > 0, !FileItems.itemExists(at: theirs) else { return }
-            try? FileManager.default.createDirectory(at: theirs, withIntermediateDirectories: false)
-            try? Data("theirs".utf8).write(to: theirs.appendingPathComponent("theirs.txt"))
-        })
-
-        await #expect(throws: FileOperationError.alreadyExists(theirs)) {
-            _ = try await copying.transfer([folder], to: destination, .copy, options: options)
+        _ = try write("mine", to: "race/src/Book/01.jpg")
+        let theirs = try temporary.directory("race/dst").appendingPathComponent("Book")
+        #expect(throws: FileOperationError.alreadyExists(theirs)) {
+            try FileSystem.onCurrentThread { access in
+                _ = try FileItems.beginPlacing(theirs, .new, access: access) { item in
+                    try FileManager.default.createDirectory(at: theirs, withIntermediateDirectories: false)
+                    try Data("theirs".utf8).write(to: theirs.appendingPathComponent("theirs.txt"))
+                    _ = try FileCopyEngine.copy(from: folder, to: item) { _ in }
+                }
+            }
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: theirs.path) == ["theirs.txt"])
-        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path) == ["Book"], "一時名も残さない")
     }
 
-    @Test("置き換えの途中で宛先の名前に他人の項目が現れたら、それを消さずに、置き換えられるはずだった元を隠れた退避として残す")
+    @Test("ロックされた項目は、許しが無ければ置き換えず「ロックされています」と伝え、何も残さない")
+    func replacingALockedItemIsRefused() async throws {
+        let source = try write("new", to: "locked-replace/src/a.txt")
+        let target = try write("old", to: "locked-replace/dst/a.txt")
+        #expect(FileItems.setLocked(target, true))
+        defer { FileItems.setLocked(target, false) }
+        await #expect(throws: FileOperationError.itemLocked(target)) {
+            _ = try await service.transfer([source], to: target.deletingLastPathComponent(), .copy, options: .init(conflictPolicy: .replace))
+        }
+        #expect(try read(target) == "old")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["a.txt"])
+    }
+
+    @Test("置き換えるものを書いている間に、元の項目が他人の別の項目へ変わったら、それを置き換えない。書いたものは残さない")
     func replaceNeverRemovesAnItemThatAppearedAtTheTarget() async throws {
         // 2 回目の監査 8(b): 以前は元を戻す前に宛先の名前にあるものを書きかけとみなして消していた。
-        let environment = FileOperationEnvironment.pseudoTrash(at: trash)
-        let copying = FileItems(environment: environment, allowsCloning: false)
+        let copying = FileItems(environment: .pseudoTrash(at: trash), allowsCloning: false)
         let source = temporary.file("race-replace/src/Book.cbz")
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(count: 4 * 1024 * 1024).write(to: source)
         let target = try write("old", to: "race-replace/dst/Book.cbz")
         let options = TransferOptions(conflictPolicy: .replace, progress: ProgressSink { progress in
-            guard progress.completedBytes > 0, !FileItems.itemExists(at: target) else { return }
-            try? Data("theirs".utf8).write(to: target)
+            // atomic の書き込みは別の実体に置き換える。
+            if progress.completedBytes > 0 { try? Data("theirs".utf8).write(to: target, options: .atomic) }
         })
 
-        await #expect(throws: FileOperationError.self) {
+        await #expect(throws: FileOperationError.alreadyExists(target)) {
             _ = try await copying.transfer([source], to: target.deletingLastPathComponent(), .copy, options: options)
         }
         #expect(try read(target) == "theirs")
-        let holders = try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)
-            .filter { $0.hasPrefix(FileItems.replaceHolderPrefix) }
-        let holder = try #require(holders.first)
-        #expect(try read(target.deletingLastPathComponent().appendingPathComponent("\(holder)/Book.cbz")) == "old")
-        #expect(environment.replaceJournal.pendingBackupCount() == 1, "記録も残して次の起動で知らせる")
-        try FileManager.default.removeItem(at: target.deletingLastPathComponent().appendingPathComponent(holder))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["Book.cbz"])
     }
 
-    @Test("ロック・追記のみのフラグが付いた項目そのものもコピーでき、写しにもフラグが残る(一時名から置く rename が断られない)")
+    @Test("ロック・追記のみのフラグが付いた項目そのものもコピーでき、写しにもフラグが残る")
     func copiesItemsWhoseOwnFlagsBlockRename() async throws {
         let lockedFile = try write("locked", to: "flags/src/locked.txt")
         let lockedFolder = try temporary.directory("flags/src/LockedFolder")
@@ -671,6 +676,23 @@ struct FileOperationServiceTests {
         #expect(FileItems.itemExists(at: single))
     }
 
+    @Test("写しが無い・欠けている・種類が違うなら、どの確かめ方でも元を消さずに止める")
+    func removingATransferredSourceNeedsTheCopy() throws {
+        for (index, check) in [FileItems.SourceChangeCheck.matchesContents, .changedSince(FileItems.currentRealTime()), .matchesCopy].enumerated() {
+            let file = try write("only", to: "lost\(index)/a.cbz")
+            let folder = try temporary.directory("lost\(index)/Series")
+            let gone = temporary.file("lost\(index)/gone")
+            let truncated = try write("on", to: "lost\(index)/truncated.cbz")
+            let reference = check == .matchesContents || check == .matchesCopy ? check : .changedSince(FileItems.currentRealTime())
+            for (source, copy) in [(file, gone), (file, truncated), (file, folder), (folder, gone), (folder, truncated)] {
+                #expect(throws: (any Error).self, "\(check) \(copy.lastPathComponent)") {
+                    try FileItems.removeTransferredSource(source, copiedTo: copy, changeCheck: reference)
+                }
+                #expect(FileItems.itemExists(at: source))
+            }
+        }
+    }
+
     @Test("FAT・exFAT の元は時刻でなく写しと比べる: 未来の更新日時でも消し、日時を保つ上書きは残す")
     func removingATransferredSourceFromFATComparesWithTheCopy() throws {
         // 4 回目の監査 1(実測: FAT・exFAT の ctime は更新日時そのもので、touch -t で過去にも未来にも動く)。
@@ -718,7 +740,7 @@ struct FileOperationServiceTests {
         #expect(FileItems.itemExists(at: single))
     }
 
-    @Test("元の変化の確かめ方はボリュームで決める: FAT・exFAT は写しと比べ、ほかのローカルは時刻、ネットワークは見ない")
+    @Test("元の変化の確かめ方はボリュームで決める: FAT・exFAT は写しと比べ、ほかのローカルは時刻、ネットワークは中身")
     func sourceChangeCheckFollowsTheFileSystem() {
         func entry(_ mountPoint: String, _ type: String, local: Bool = true) -> VolumeTable.Mount {
             VolumeTable.Mount(mountPoint: mountPoint, mountedFrom: "/dev/x", fileSystemType: type, isLocal: local, isHiddenFromBrowsing: false)
@@ -739,8 +761,8 @@ struct FileOperationServiceTests {
             Issue.record("APFS が時刻との比較にならなかった")
             return
         }
-        guard case .none = check("/Volumes/Share", "a.cbz") else {
-            Issue.record("ネットワークの元を確かめようとした")
+        guard case .matchesContents = check("/Volumes/Share", "a.cbz") else {
+            Issue.record("ネットワークの元が中身との比較にならなかった")
             return
         }
     }
@@ -924,18 +946,18 @@ struct FileOperationServiceTests {
 
     /// 2026-10-04 のレビュー R3-2。移動・名前の変更・ゴミ箱は断っていたのに、「置き換える」の相手だけは素通しだった。宛先は運ぶ元の綴りの
     /// まま届く(`movies` を写すと `~/movies`)ので、綴りの違いも畳んで当てる。**実際のホームには触らない**(判定はパスの文字列だけ ――
-    /// エンジンを本物のホームで走らせて確かめることはしない。直し損ねていたら `~/Movies` を退避してしまう)。
+    /// エンジンを本物のホームで走らせて確かめることはしない。直し損ねていたら `~/Movies` をゴミ箱へ送ってしまう)。
     @Test("「置き換える」は macOS が要るフォルダを相手にしない。大文字小文字・データ側の書き方の違う綴りで届いても当てる")
     func replacingAProtectedLocationIsRefused() {
         let home = FileBrowserListing.realHomeDirectory()
         let movies = URL(fileURLWithPath: home.path + "/movies", isDirectory: true)
-        #expect(FileItems.replaceRefusal(for: movies, protectedPaths: []) == .protectedLocation(movies))
+        #expect(FileItems.changeRefusal(for: movies, .replace) == .protectedLocation(movies))
         #expect(FileItems.isProtectedLocation(URL(fileURLWithPath: home.path.uppercased() + "/DOCUMENTS", isDirectory: true)))
         #expect(FileItems.isProtectedLocation(path: "/users"))
         #expect(FileItems.isProtectedLocation(path: "/System/Volumes/Data" + home.path + "/pictures/"))
         #expect(!FileItems.isProtectedLocation(path: home.path + "/movies/架空の棚"))
         let other = temporary.url.appendingPathComponent("movies")
-        #expect(FileItems.replaceRefusal(for: other, protectedPaths: []) == nil)
+        #expect(FileItems.changeRefusal(for: other, .replace) == nil)
     }
 
     /// 2026-10-04 のレビュー R3-1。照合の鍵は大文字小文字・NFC/NFD・データ側の書き方を畳む(文字列だけ)。実体での確かめは綴りが畳んで一致した
@@ -1034,23 +1056,23 @@ struct MoveVerificationTests {
         let before = MoveVerification.stamp(of: source)
 
         // 何も変わらない。
-        #expect(!MoveVerification.sourceWasModified(before: before, source: source, destination: destination, trustsModificationDate: true))
+        #expect(!MoveVerification.sourceWasModified(before: before, source: source, destination: destination, written: .init(), trustsModificationDate: true))
 
         // 日時だけ変わった(SMB が書き込み直後に差し替えるのと同じ形)。ネットワークの元なら中身で決めるので変わっていない。
         // ローカルの元なら日時の違いを信じる(窓の外だけが書き換わったのと見分けられないため。2 回目の監査 7)。
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: source.path)
-        #expect(!MoveVerification.sourceWasModified(before: before, source: source, destination: destination, trustsModificationDate: false))
-        #expect(MoveVerification.sourceWasModified(before: before, source: source, destination: destination, trustsModificationDate: true))
+        #expect(!MoveVerification.sourceWasModified(before: before, source: source, destination: destination, written: .init(), trustsModificationDate: false))
+        #expect(MoveVerification.sourceWasModified(before: before, source: source, destination: destination, written: .init(), trustsModificationDate: true))
 
         // 同じ大きさで中身が入れ替わった。
         var changed = content
         changed[100_000] ^= 0xFF
         try changed.write(to: source)
-        #expect(MoveVerification.sourceWasModified(before: before, source: source, destination: destination, trustsModificationDate: false))
+        #expect(MoveVerification.sourceWasModified(before: before, source: source, destination: destination, written: .init(), trustsModificationDate: false))
 
         // 書き足された。
         try (content + Data([1, 2, 3])).write(to: source)
-        #expect(MoveVerification.sourceWasModified(before: before, source: source, destination: destination, trustsModificationDate: false))
+        #expect(MoveVerification.sourceWasModified(before: before, source: source, destination: destination, written: .init(), trustsModificationDate: false))
     }
 }
 

@@ -19,7 +19,12 @@ struct AutoRenameServiceTests {
         let store: AutoRenameStore
         let log: AutoRenameActivityLog
         let service: AutoRenameService
-        var inUse: [String] = []
+        /// ビューアで開いている本の代わり。
+        let openBooks = OpenBookPaths()
+        var inUse: [String] {
+            get { openBooks.paths }
+            set { openBooks.paths = newValue }
+        }
         var access = true
 
         init(_ label: String) throws {
@@ -36,8 +41,8 @@ struct AutoRenameServiceTests {
             weak var box: Harness?
             service = AutoRenameService(
                 store: store, log: log, favorites: favorites, preferences: preferences,
+                fileOps: FileItems(environment: .pseudoTrash(at: temporary.file("PseudoTrash")).reading(openBooks)),
                 hasAccess: { _ in box?.access ?? true },
-                inUsePaths: { box?.inUse ?? [] },
                 locale: { Locale(identifier: "en") }
             )
             service.coalescingDelay = 0.05

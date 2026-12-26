@@ -42,7 +42,7 @@ nonisolated enum CbzExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: PendingItem) async throws -> Written {
         let source = try BookExportSource(input, options: options)
         let planned = try await planEntries(input: input, options: options, source: source)
 
@@ -53,7 +53,7 @@ nonisolated enum CbzExporter {
         // (同じ書庫を開き直さずに済ませるため。詳細はPageLoader.sourceComicInfo参照)。
         var comicInfo = await source.pageLoader.sourceComicInfo(bookSourceURL: input.book.sourceURL) ?? ComicInfo()
 
-        try await ZipWriter.export(.cbz, to: destination) { archive in
+        return try await ZipWriter.export(.cbz, to: destination) { archive in
             // ComicInfoの`Page@Image`は「アーカイブ内の画像を名前順に並べたときの位置」を
             // 指す(0始まり)。書き込んだ順ではない。
             //

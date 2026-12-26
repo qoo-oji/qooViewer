@@ -25,7 +25,7 @@ nonisolated enum ImageExporter {
             case .combineFailed:
                 return AppLanguage.currentLocale.text("Couldn't create the combined image.")
             case .writeFailed(let underlying):
-                return AppLanguage.currentLocale.text("Couldn't save the image: %@", underlying.localizedDescription)
+                return AppLanguage.currentLocale.text("Couldn't save the image: %@", PosixFailure.reason(underlying))
             }
         }
     }
@@ -185,8 +185,7 @@ nonisolated enum ImageExporter {
 
     // MARK: - 書き出し
 
-    /// 画像のデータ(1 ページの元のデータか、結合したもの)をそのまま `url` へ置く(窓口の一時の場所で書き上げてから置く ――
-    /// `FileItems.place(_:at:)`。計画 fs-commonization の表 2 の 14)。
+    /// 画像のデータ(1 ページの元のデータか、結合したもの)をそのまま `url` へ置く(`FileItems.place(_:at:)`。計画 fs-commonization の表 2 の 14)。
     /// - Parameter fileItems: 置く窓口(アプリは `.shared` ―― ファイルブラウザ・サイドパネルへ変更が届く。テストは自前のもの)。
     static func write(_ data: Data, to url: URL, placingWith fileItems: FileItems) async throws {
         do {

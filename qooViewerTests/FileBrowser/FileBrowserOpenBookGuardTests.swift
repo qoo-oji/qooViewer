@@ -3,7 +3,7 @@ import Testing
 
 @testable import qooViewer
 
-/// ビューアで開いている本は、ファイルブラウザから名前の変更・移動・ゴミ箱をさせない(FileBrowserOperations.refusesBecauseOpenInViewer。
+/// ビューアで開いている本は、ファイルブラウザから名前の変更・移動・ゴミ箱をさせない(FileBrowserOperations.refuses。
 /// 2026-09-19 の監査の H4)。
 @MainActor
 struct FileBrowserOpenBookGuardTests {
@@ -29,10 +29,8 @@ struct FileBrowserOpenBookGuardTests {
         state.navigate(to: fixture.root)
         await state.settle()
         let book = try #require(state.entries.first { $0.url.lastPathComponent == "a.txt" })
-        // 開いている本の一覧は箱に入れて差し替える(閉包が捕まえた変数を後から書き換えると、CI のコンパイラは
-        // 「sendable な閉包が捕まえた後の変更」として断る)。
-        let open = OpenPaths([book.url.path])
-        state.operations.openBookPaths = { open.paths }
+        let open = fixture.openBooks
+        open.paths = [book.url.path]
 
         await state.operations.rename(book, to: "b.txt").value
         await state.operations.moveToTrash([book]).value
@@ -55,11 +53,5 @@ struct FileBrowserOpenBookGuardTests {
         await state.operations.rename(book, to: "b.txt").value
         #expect(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("b.txt").path))
         #expect(presenter.problems.count == 4)
-    }
-
-    @MainActor
-    private final class OpenPaths {
-        var paths: [String]
-        init(_ paths: [String]) { self.paths = paths }
     }
 }

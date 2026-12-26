@@ -162,7 +162,7 @@ nonisolated enum FinderTagStore {
             do {
                 try access.setInfo(url, ItemInfoChange(finderTagNames: []))
             } catch {
-                throw WriteError.failed(posixCode(of: error))
+                throw WriteError.failed(ItemProblem(foundationError: error).representativeErrno)
             }
             return
         }
@@ -191,16 +191,6 @@ nonisolated enum FinderTagStore {
         }
         let updated = FinderTagColor.settingFinderInfo(info, to: color)
         if updated != info { try setAttribute(finderInfoAttribute, Data(updated), of: url, access: access) }
-    }
-
-    /// `NSURL` の失敗の理由(許可の外は `NSOSStatusErrorDomain` -5000 で返る。実測)。
-    private static func posixCode(of error: Error) -> Int32 {
-        let error = error as NSError
-        let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
-        if let posix = [error, underlying].compactMap({ $0 }).first(where: { $0.domain == NSPOSIXErrorDomain }) {
-            return Int32(posix.code)
-        }
-        return error.domain == NSOSStatusErrorDomain && error.code == -5000 ? EACCES : EIO
     }
 
     // MARK: - 拡張属性

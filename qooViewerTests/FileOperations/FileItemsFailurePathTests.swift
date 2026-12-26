@@ -18,32 +18,7 @@ struct FileItemsFailurePathTests {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
     }
 
-    @Test("展開の配置: 途中で置けない子があれば、置いた子を作業フォルダへ戻してから失敗する(半端な展開を出力先に残さない)")
-    func extractionPlacingRollsBackIntoTheWorkFolder() throws {
-        let folder = try temporary.directory("extract-rollback")
-        let work = try FileSystem.onCurrentThread { try $0.makeWorkFolder(in: folder, .extracting) }
-        try Data("one".utf8).write(to: work.url.appendingPathComponent("a.txt"))
-        // 書けないフォルダは別の親へ rename できない(`..` を書き換えられない、EACCES。2026-12-18 に実測)。
-        let locked = work.url.appendingPathComponent("b")
-        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: false)
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
-
-        #expect(throws: (any Error).self) {
-            try FileSystem.onCurrentThread { access in
-                _ = try FileItems.placeExtracted(
-                    work, of: folder.appendingPathComponent("book.zip"), into: folder, placement: .contents, access: access
-                )
-            }
-        }
-        // 出力先には作業フォルダだけが残る(呼ぶ側がそれごと消す)。先に置いた a.txt は作業フォルダの中へ戻っている。
-        #expect(names(in: folder) == [work.url.lastPathComponent])
-        let returned = names(in: work.url).filter { $0 != "b" }
-        #expect(returned.count == 1)
-        #expect(try String(contentsOf: work.url.appendingPathComponent(returned[0]), encoding: .utf8) == "one")
-    }
-
-    @Test("圧縮: 読めないファイルがあれば失敗し、作業フォルダも半端な書庫も残さない")
+    @Test("圧縮: 読めないファイルがあれば失敗し、半端な書庫を残さない")
     func compressionFailureLeavesNothing() async throws {
         let root = try temporary.directory("compress-failure")
         let book = try temporary.directory("compress-failure/Book")
@@ -60,7 +35,7 @@ struct FileItemsFailurePathTests {
         #expect(names(in: root) == ["Book"])
     }
 
-    @Test("エイリアス: 決めた名前が置く直前に塞がっていたら次の名前で置き直し、塞いだ項目にも一時ファイルにも触らない")
+    @Test("エイリアス: 決めた名前が置く直前に塞がっていたら次の名前で置き直し、塞いだ項目には触らない")
     func aliasRetriesWhenTheNameIsTaken() throws {
         let folder = try temporary.directory("alias-retry")
         let item = folder.appendingPathComponent("book.zip")
@@ -72,7 +47,7 @@ struct FileItemsFailurePathTests {
                 // 1 回目は問い合わせを無視して塞がった名前を返す(確かめてから置くまでの間に塞がった場合と同じ)。
                 asked += 1
                 return asked == 1 ? "taken" : "free"
-            }, access: access)
+            }, environment: .live, access: access).destination
         }
         #expect(placed.lastPathComponent == "free")
         #expect(asked == 2)

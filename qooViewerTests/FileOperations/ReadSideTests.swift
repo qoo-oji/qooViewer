@@ -64,24 +64,22 @@ struct ReadSideTests {
         }
     }
 
-    @Test("空き容量は 2 つの値(volumeAvailableCapacity と ForImportantUsage)の大きい方(計画の表 2 の 12)。書き出し・下調べ・ストアが同じ値を読む")
+    @Test("空き容量は 2 つの値(volumeAvailableCapacity と ForImportantUsage)の大きい方(計画の表 2 の 12)。下調べ・ストアが同じ値を読む")
     func availableCapacityIsTheLargerOfTheTwo() throws {
         let temporary = try TemporaryDirectory("read-side-capacity")
         let values = try temporary.url.resourceValues(forKeys: [
             .volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
         ])
         let expected = [values.volumeAvailableCapacity.map(Int64.init), values.volumeAvailableCapacityForImportantUsage].compactMap { $0 }.max()
-        let (details, preflight, export) = FileSystem.onCurrentThread { access in
+        let (details, preflight) = FileSystem.onCurrentThread { access in
             (access.availableCapacity(of: temporary.url),
-             FileOperationPreflight.availableCapacity(at: temporary.url, access: access),
-             BookExportViewModel.availableCapacity(at: temporary.url, access: access))
+             FileOperationPreflight.availableCapacity(at: temporary.url, access: access))
         }
         // 空きは測る間にも動くので、桁(1 MB)で比べる。
         func megabytes(_ value: Int64?) -> Int64? { value.map { $0 >> 20 } }
         #expect(expected != nil)
         #expect(megabytes(details) == megabytes(expected))
         #expect(megabytes(preflight) == megabytes(expected))
-        #expect(megabytes(export) == megabytes(expected))
     }
 
     @Test("ItemProblem: 機能が分けている errno を意味へ写し、残りは OS の説明を持つ other")

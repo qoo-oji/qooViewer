@@ -31,8 +31,8 @@ struct WriteSideTests {
         try Data("old".utf8).write(to: file)
         try FileSystem.onCurrentThread { access in
             try access.write(Data("new".utf8), to: .anyPlace(file))
-            let scratch = try access.temporaryFile(.untilNextLaunch, extension: "json")
-            try access.write(Data("scratch".utf8), to: .temporary(scratch))
+            let scratch = try access.temporaryFile(extension: "json")
+            try access.write(Data("scratch".utf8), to: .anyPlace(scratch.url))
             #expect(Self.text(scratch.url) == "scratch")
             scratch.discard(using: access)
             #expect(!FileManager.default.fileExists(atPath: scratch.url.path))
@@ -168,24 +168,17 @@ struct WriteSideTests {
 
     // MARK: - 一時の場所
 
-    @Test("temporaryFile: untilNextLaunch はこの起動の場所、forPlacing は書ける宛先の隣の隠し名。手放すと窓口が消す")
+    @Test("temporaryFile: この起動の場所に払い出し、手放すと窓口が消す")
     func temporaryFileKinds() async throws {
-        let temporary = try TemporaryDirectory("write-side-temporary")
-        let destination = temporary.file("covers.zip")
-        let (sessionURL, placingURL) = try FileSystem.onCurrentThread { access in
-            let session = try access.temporaryFile(.untilNextLaunch, extension: "cbz")
-            let placing = try access.temporaryFile(.forPlacing(at: destination), extension: "zip")
-            try access.write(Data("x".utf8), to: .temporary(session))
-            try access.write(Data("x".utf8), to: .temporary(placing))
-            return (session.url, placing.url)
+        let sessionURL = try FileSystem.onCurrentThread { access in
+            let session = try access.temporaryFile(extension: "cbz")
+            try access.write(Data("x".utf8), to: .anyPlace(session.url))
+            return session.url
         }
         #expect(FileSystem.isTemporaryItem(sessionURL))
         #expect(sessionURL.deletingLastPathComponent().path == TemporaryFileStore.sessionDirectory.path)
-        #expect(placingURL.deletingLastPathComponent().path == temporary.url.path)
-        #expect(placingURL.lastPathComponent.hasPrefix(TemporaryFileStore.placingPrefix))
         // 持ち主(閉包の中の値)はもう居ない。消すのは窓口の裏の仕事。
         #expect(await eventually { !FileManager.default.fileExists(atPath: sessionURL.path) })
-        #expect(await eventually { !FileManager.default.fileExists(atPath: placingURL.path) })
     }
 
     @Test("起動時の片付け: 生きていないプロセスの場所と前の版の書庫を消し、自分の場所とほかの項目は残す")
@@ -233,8 +226,7 @@ struct WriteSideTests {
         return lstat(url.path, &info) == 0 && info.st_flags & UInt32(UF_HIDDEN) != 0
     }
 
-    /// 一時名に付いた「隠し」の印は SMB のサーバーが付ける。手元のボリュームでは付かないので、書き上げた一時の項目へ自分で付けて真似る。
-    @Test("place: 一時名に付いた「隠し」の印を残さない(新しく置く・置き換える)。利用者が隠していた項目は隠したまま", arguments: [
+    @Test("place: 新しく置いたもの・置き換えたものは隠れない。利用者が隠していた項目を置き換えたら隠したまま", arguments: [
         (existing: false, hidden: false), (existing: true, hidden: false), (existing: true, hidden: true),
     ])
     func placeClearsHiddenFlag(existing: Bool, hidden: Bool) async throws {
@@ -242,13 +234,7 @@ struct WriteSideTests {
         let destination = temporary.file("book.cbz")
         if existing { try Data("old".utf8).write(to: destination) }
         if hidden { #expect(lchflags(destination.path, UInt32(UF_HIDDEN)) == 0) }
-        let finished = try await FileSystem.run { access in
-            let file = try access.temporaryFile(.forPlacing(at: destination), extension: "cbz")
-            try access.write(Data("x".utf8), to: .temporary(file))
-            return file
-        }
-        #expect(lchflags(finished.url.path, UInt32(UF_HIDDEN)) == 0)
-        try await FileItems().place(finished, at: destination)
+        try await FileItems().place(Data("x".utf8), at: destination)
         #expect(Self.isHidden(destination) == hidden)
         #expect(Self.text(destination) == "x")
     }
@@ -261,62 +247,24 @@ struct WriteSideTests {
             try Data("x".utf8).write(to: source)
             if hidden { #expect(lchflags(source.path, UInt32(UF_HIDDEN)) == 0) }
             let copied = temporary.file("copied-\(hidden)")
-            _ = try FileSystem.onCurrentThread { access in try access.copyItem(source, to: copied) { _ in } }
+            _ = try FileSystem.writing(at: copied) { item, _ in try FileCopyEngine.copy(from: source, to: item) { _ in } }
             #expect(Self.isHidden(copied) == hidden)
         }
     }
 
-    @Test("展開したフォルダ: 作業フォルダに付いた「隠し」の印を残さない")
-    func extractedFolderIsNotHidden() throws {
+    @Test("展開したフォルダ・中のファイルに「隠し」の印が付かない")
+    func extractedFolderIsNotHidden() async throws {
         let temporary = try TemporaryDirectory("write-side-extract-hidden")
-        let receipts = try FileSystem.onCurrentThread { access in
-            let work = try FileItems.makeWorkFolder(in: temporary.url, .extracting, access: access)
-            #expect(lchflags(work.url.path, UInt32(UF_HIDDEN)) == 0)
-            return try FileItems.placeExtracted(
-                work, of: temporary.file("book.zip"), into: temporary.url, placement: .ownFolder, access: access
-            )
-        }
-        #expect(receipts.map(\.destination.lastPathComponent) == ["book"])
-        #expect(receipts.allSatisfy { !Self.isHidden($0.destination) })
-    }
-
-    @Test("点で始まる名前の項目は、隠しで正しいので印を外さない")
-    func dotNamedItemStaysHidden() throws {
-        let temporary = try TemporaryDirectory("write-side-dot-hidden")
-        let file = temporary.file(".sample")
-        try Data("x".utf8).write(to: file)
-        #expect(lchflags(file.path, UInt32(UF_HIDDEN)) == 0)
-        FileSystem.onCurrentThread { access in access.clearHiddenFlagLeftByTemporaryName(at: file) }
-        #expect(Self.isHidden(file))
-    }
-
-    @Test("印を外す口は「隠し」だけを外し、ロックは残す")
-    func clearHiddenFlagKeepsLock() throws {
-        let temporary = try TemporaryDirectory("write-side-clear-hidden")
-        let file = temporary.file("a.txt")
-        try Data("x".utf8).write(to: file)
-        #expect(lchflags(file.path, UInt32(UF_HIDDEN | UF_IMMUTABLE)) == 0)
-        FileSystem.onCurrentThread { access in access.clearHiddenFlagLeftByTemporaryName(at: file) }
-        #expect(!Self.isHidden(file))
-        var info = stat()
-        #expect(lstat(file.path, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
-        lchflags(file.path, 0)
-    }
-
-    @Test("place: 本・表紙の書き出しが書き上げたファイルを置くと、置いた後に created を知らせる")
-    func placeAnnouncesChange() async throws {
-        let temporary = try TemporaryDirectory("write-side-place-notice")
-        let destination = temporary.file("book.cbz")
-        let log = ChangeLog()
-        let items = FileItems(changeObserver: log.observer)
-        let finished = try await FileSystem.run { access in
-            let file = try access.temporaryFile(.forPlacing(at: destination), extension: "cbz")
-            try access.write(Data("x".utf8), to: .temporary(file))
-            return file
-        }
-        try await items.place(finished, at: destination)
-        #expect(log.created == [destination])
-        #expect(Self.text(destination) == "x")
+        let archive = temporary.file("book.zip")
+        var builder = ZipFixtureBuilder()
+        builder.add("001.png", PageImageFactory.png(number: 1))
+        try builder.write(to: archive)
+        let outcome = try await FileItems().extract(
+            [archive], into: temporary.url, placement: .ownFolder, progress: nil, cancellation: Cancellation()
+        )
+        #expect(outcome.receipts.map(\.destination.lastPathComponent) == ["book"])
+        #expect(outcome.receipts.allSatisfy { !Self.isHidden($0.destination) })
+        #expect(!Self.isHidden(temporary.file("book/001.png")))
     }
 
     @Test("画像の保存・規則と保存データの書き出し(place(Data))は、書き上げて置き、created を知らせる")
@@ -464,11 +412,9 @@ struct WriteSideTests {
         chmod(readOnly.path, 0o555)
         defer { chmod(readOnly.path, 0o755) }
         let home = URL(filePath: "/Users", directoryHint: .isDirectory)
-        FileSystem.onCurrentThread { access in
-            #expect(FileItems.removalRefusal(for: file, access: access) == nil)
-            #expect(FileItems.removalRefusal(for: home, access: access) == .protectedLocation(home))
-            #expect(FileItems.removalRefusal(for: child, access: access) == .removalNotPermitted(item: child, folder: readOnly))
-        }
+        #expect(FileItems.changeRefusal(for: file, .delete) == nil)
+        #expect(FileItems.changeRefusal(for: home, .delete) == .protectedLocation(home))
+        #expect(FileItems.changeRefusal(for: child, .delete) == .removalNotPermitted(item: child, folder: readOnly))
         #expect(FileItems.isMergeableFolder(folder))
         #expect(!FileItems.isMergeableFolder(package))
         #expect(!FileItems.isMergeableFolder(link))

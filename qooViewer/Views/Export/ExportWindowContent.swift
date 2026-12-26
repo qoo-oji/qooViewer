@@ -64,7 +64,7 @@ private struct ExportWindowContent: View {
     /// このウインドウを閉じられるようにしたい。他のウインドウ(BulkRenameBookmarksWindow等)と
     /// 同じくEnvironmentのdismissアクションでウインドウを閉じる。
     @Environment(\.dismiss) private var dismiss
-    @State private var insufficientSpaceMessage: String?
+    @State private var refusalMessage: String?
     /// 固定の保存先のブックマークを解いている間(`startExportButtonTapped`)。ボタンを淡色にし、長引けば回転表示を出す。
     @State private var isResolvingDestination = false
     /// 形式ごとの出力オプションを出すポップオーバーの表示状態
@@ -173,12 +173,10 @@ private struct ExportWindowContent: View {
             viewModel.setPresented(presented)
         }
         .alert(
-            "Not Enough Free Space",
-            isPresented: $insufficientSpaceMessage.isPresent
+            refusalMessage ?? "",
+            isPresented: $refusalMessage.isPresent
         ) {
-            Button("OK", role: .cancel) { insufficientSpaceMessage = nil }
-        } message: {
-            Text(insufficientSpaceMessage ?? "")
+            Button("OK", role: .cancel) { refusalMessage = nil }
         }
         .sheet(isPresented: .constant(viewModel.isExporting)) {
             ExportProgressSheet(
@@ -494,13 +492,11 @@ private struct ExportWindowContent: View {
 
         Task {
             defer { scope?.end() }
-            // 空き容量の確かめはメインの外で(BookExportViewModel.hasSufficientDiskSpace。2026-10-04 の監査 TW-21 ―― 以前はメインで
+            // 空き容量の確かめはメインの外で(BookExportViewModel.exportRefusal。2026-10-04 の監査 TW-21 ―― 以前はメインで
             // 元の本を走査し、その間ウインドウが固まった)。確かめている間に閉じられたら書き出さない(exportAfterCheckingDiskSpace。
             // 2026-10-04 のレビューの R8a-2)。
-            if await viewModel.exportAfterCheckingDiskSpace(destinationFolder: destination) == .insufficientSpace {
-                insufficientSpaceMessage = locale.text(
-                    "The destination volume doesn't have enough free space (at least 1.2× the total size of the selected books is required). Choose a different destination, or select fewer books."
-                )
+            if case .refused(let error) = await viewModel.exportAfterCheckingDiskSpace(destinationFolder: destination) {
+                refusalMessage = error.localizedDescription
             }
         }
     }

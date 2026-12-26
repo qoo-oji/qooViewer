@@ -329,7 +329,7 @@ struct ZipCompressorTests {
         try await service.compress(
             items, into: folder, baseName: ZipCompressor.archiveBaseName(for: items), fileExtension: "zip",
             progress: nil, cancellation: cancellation
-        )?.destination
+        ).destination
     }
 
     @Test("フォルダはフォルダごと入り、隠しファイルと ._ は入らない。画像は無圧縮、テキストは deflate。展開すると元に戻る")
@@ -499,7 +499,7 @@ struct ZipCompressorTests {
             try Data(count: 1000).write(to: file)
             let sources = try ZipCompressor.collect([file])
             try Data(count: 1000 + delta).write(to: file)
-            let tracker = ProgressTracker(sink: nil, totalBytes: 1000, totalItems: 1)
+            let tracker = ProgressTracker(sink: nil, load: PlaceLoad(folder: temporary.url, bytes: 1000), totalItems: 1)
             #expect(throws: FileOperationError.self) {
                 _ = try ZipCompressor.compress(sources, into: root, baseName: "a.bin", fileExtension: "zip", tracker: tracker)
             }

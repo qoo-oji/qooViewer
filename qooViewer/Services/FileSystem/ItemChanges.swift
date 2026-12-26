@@ -13,8 +13,9 @@ nonisolated enum Replacing: Sendable {
     case never
     /// 宛先の名前を黙って上書きする素の rename(2)。大文字小文字・正規化だけの名前の変更(宛先がその項目自身のとき)だけが使う。
     case overwriting
-    /// 宛先の項目を差し替える(`replaceItemAt`。差し替えに失敗したら元を残す ―― 書き上げたファイルを置く `FileItems.place`)。
-    case replaceItem
+    /// 宛先の項目を差し替える(`replaceItemAt`。差し替えに失敗したら元を残す)。`keepingAttributes` なら、宛先にあった方の作成日・タグを
+    /// 引き継ぐ(書き出し・保存)。引き継がないのはコピー・移動(写した側のもののまま)。
+    case replaceItem(keepingAttributes: Bool)
 }
 
 /// 消す口の範囲(表 3 の remove の `RemoveScope`)。
@@ -29,7 +30,7 @@ nonisolated enum RemoveScope: Sendable {
 
 nonisolated extension FileAccess {
     /// 移す(表 3 の move)。`.never`・`.overwriting` の失敗は `ItemProblem`、`.replaceItem` の失敗は Foundation のエラーのまま
-    /// (書き出しの失敗の文を今と変えない ―― 置くのは書き出し・保存の結果で、ファイル操作の文(表 2 の 21)ではない)。
+    /// (利用者に見せる文へ揃えるのは `FileItems.failure`)。
     func move(_ source: URL, to target: URL, replacing: Replacing) throws {
         switch replacing {
         case .never:
@@ -37,8 +38,14 @@ nonisolated extension FileAccess {
             if code != 0 { throw ItemProblem(errno: code) }
         case .overwriting:
             guard Darwin.rename(source.path, target.path) == 0 else { throw ItemProblem(errno: errno) }
-        case .replaceItem:
-            _ = try FileManager.default.replaceItemAt(target, withItemAt: source)
+        case .replaceItem(let keepingAttributes):
+            var old = stat(), new = stat()
+            let wasHidden = keepingAttributes && lstat(target.path, &old) == 0 && old.st_flags & UInt32(UF_HIDDEN) != 0
+            _ = try FileManager.default.replaceItemAt(
+                target, withItemAt: source, options: keepingAttributes ? [] : .usingNewMetadataOnly
+            )
+            // `replaceItemAt` は、利用者が付けた隠しの印を引き継がない(実測)。
+            if wasHidden, lstat(target.path, &new) == 0 { lchflags(target.path, new.st_flags | UInt32(UF_HIDDEN)) }
         }
     }
 
@@ -67,38 +74,16 @@ nonisolated extension FileAccess {
         }
     }
 
-    /// 写す(表 3 の copy の利用者の項目の版。`FileCopyEngine.copy` の全体 ―― 一時名・クローンのやり直し・写した後の確かめ・
-    /// RENAME_EXCL・書きかけの後始末)。宛先があれば `.exists`、元が運ぶ間に変わったら `.changedWhileCopying`。
-    func copyItem(
-        _ source: URL, to destination: URL, allowsCloning: Bool = true, onBytesCopied: @escaping (Int64) -> Void
-    ) throws(ItemProblem) -> FileCopyEngine.Outcome {
-        // 利用者が隠した項目の写しは隠したまま(一時名の印では区別できないので、写す前の元で見る)。
-        let sourceIsHidden = (try? info(source, followingLinks: false, [.flags]).get())?.flags?.contains(.hidden) == true
-        let outcome = try FileCopyEngine.copy(from: source, to: destination, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied)
-        if outcome.hasCompleteCopy, !sourceIsHidden { clearHiddenFlagLeftByTemporaryName(at: destination) }
-        return outcome
-    }
-
-    /// 隠れた一時名(`.qooViewer-…`)から本来の名前へ置いた項目に残った「隠し」の印(UF_HIDDEN)を外す(2026-12-26、NAS へ写した動画
-    /// 64 本が Finder でも Windows でも見えなくなった不具合)。SMB のサーバーは点で始まる名前を隠しとして見せ、**サンドボックスのアプリが
-    /// 書いたものは、名前を変えてもその印が残る**(実機の NAS で実測。サンドボックスの外では残らない)。**置く前に外しても残る**ので、
-    /// 置いた後に外す。外せなくても、項目は置けているので失敗にしない。本来の名前も点で始まるなら、隠しで正しいので触らない。
-    func clearHiddenFlagLeftByTemporaryName(at url: URL) {
-        guard !url.lastPathComponent.hasPrefix(".") else { return }
-        var status = stat()
-        guard lstat(url.path, &status) == 0, status.st_flags & UInt32(UF_HIDDEN) != 0 else { return }
-        lchflags(url.path, status.st_flags & ~UInt32(UF_HIDDEN))
-    }
-
-    /// 1 つを今すぐゴミ箱へ送る(表 3 の trashNow。`FileManager.trashItem` ―― 「置き換える」で退避した元を送る)。送った先、送れなければ nil。
-    func trashNow(_ url: URL) -> URL? {
+    /// 1 つを今すぐゴミ箱へ送る(表 3 の trashNow。`FileManager.trashItem` ―― 「置き換える」で置き換えられる元を送る)。送った先を返す。
+    func trashNow(_ url: URL) throws -> URL {
         var resulting: NSURL?
-        guard (try? FileManager.default.trashItem(at: url, resultingItemURL: &resulting)) != nil else { return nil }
-        return resulting as URL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &resulting)
+        guard let resulting else { throw ItemProblem.ioError }
+        return resulting as URL
     }
 
     /// エイリアスのファイルを書く(`URL.writeBookmarkData`。中身は `bookmark(for:use: .aliasFileContents)`)。宛先にあるファイルを
-    /// 黙って置き換えるので、呼んだ側が一時の名前へ書いてから `move(_:to:replacing: .never)` で置く。
+    /// 黙って置き換えるので、呼んだ側が自分で作ったファイル(`PendingItem.createFile`)へ書く(同じ実体のまま中身が入る ―― 実測)。
     func writeAlias(_ data: Data, to url: URL) throws(ItemProblem) {
         do {
             try URL.writeBookmarkData(data, to: url)
@@ -109,15 +94,34 @@ nonisolated extension FileAccess {
 
     /// 書き終えたファイルをディスクへ落とす(表 3 の synchronize。リンクを辿らずに開いて fsync し、閉じる)。fsync を持たない
     /// ファイルシステム(EINVAL・ENOTSUP)は失敗にしない。書くのが ZIPFoundation(`frameworkURL`)なので、書き手 `WritableFile` の口は使えない
-    /// ―― 遅れて返る書き込みの失敗(ネットワークの共有)をここで拾う(今の `ZipCompressor.verifyWrittenArchive`)。
+    /// ―― 遅れて返る書き込みの失敗(ネットワークの共有)をここで拾う。
     func synchronize(_ url: URL) throws(ItemProblem) {
-        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW)
+        let descriptor = open(url.path, O_RDWR | O_NOFOLLOW)
         guard descriptor >= 0 else { throw ItemProblem(errno: errno) }
         defer { close(descriptor) }
-        if fsync(descriptor) != 0 {
-            let code = errno
-            if code != EINVAL, code != ENOTSUP { throw ItemProblem(errno: code) }
+        let code = FileSystem.synchronize(descriptor)
+        if code != 0 { throw ItemProblem(errno: code) }
+    }
+
+    /// `url` の載っている装置に、fsync 済みのものが全部ドライブの中まで落ちるのを待つ(元を消す前に。ファイルごとの fsync はそこまで
+    /// 保証しない)。1 回の `F_FULLFSYNC` が、同じ装置へ先に fsync したもの全部を落とす(fcntl(2)。Git の `core.fsyncMethod=batch` と同じ)。
+    /// 持たないファイルシステムは失敗にしない ―― SMB ではファイルごとの fsync がサーバーへ届いている。`sync_volume_np` はサンドボックスが
+    /// 断る(1 = EPERM が返る。実測)。
+    func synchronizeVolume(of url: URL) throws(ItemProblem) {
+        // **まず読み書きで開く**: SMB のサーバーは、書けない開き方のファイルへの頼みを EACCES で断る(MS-SMB2 3.3.5.11。2026-12-26 に NAS で
+        // 実測し、「置き換える」とファイルの移動が毎回失敗した)。書けない・読めない項目・リンクなら、読むだけ、置いてあるフォルダの順に。
+        var code: Int32 = 0
+        for (path, mode) in [(url.path, O_RDWR), (url.path, O_RDONLY), (url.deletingLastPathComponent().path, O_RDONLY)] {
+            let descriptor = open(path, mode | (path == url.path ? O_NOFOLLOW : 0) | O_CLOEXEC)
+            code = descriptor < 0 ? errno : 0
+            guard descriptor >= 0 else { continue }
+            defer { close(descriptor) }
+            guard fcntl(descriptor, F_FULLFSYNC) == -1 else { return }
+            code = errno
+            if [EINVAL, ENOTSUP, ENOTTY].contains(code) { return }
+            guard code == EACCES else { break }
         }
+        throw ItemProblem(errno: code)
     }
 }
 
@@ -138,6 +142,25 @@ nonisolated extension FileSystem {
     }
 
     // MARK: 窓口の中の手順(errno を見るのはここだけ)
+
+    /// 開いたファイルをディスクへ落とす。成功なら 0、失敗ならその errno(fsync を持たないファイルシステムは失敗にしない)。
+    static func synchronize(_ descriptor: Int32) -> Int32 {
+        guard fsync(descriptor) != 0, errno != EINVAL, errno != ENOTSUP else { return 0 }
+        return errno
+    }
+
+    /// ロック・追記のみの印を外して `body` を行い、`body` が返した場所(失敗なら元の場所)で掛け直す。**この印は改名・日時の変更を
+    /// EPERM で断る**。リンクは辿らない。
+    static func liftingProtection(of url: URL, _ body: () throws -> URL) rethrows -> URL {
+        let blocking = UInt32(UF_IMMUTABLE | UF_APPEND)
+        var info = stat()
+        let flags = lstat(url.path, &info) == 0 ? info.st_flags : 0
+        let lifted = flags & blocking != 0 && lchflags(url.path, flags & ~blocking) == 0
+        var place = url
+        defer { if lifted { lchflags(place.path, flags) } }
+        place = try body()
+        return place
+    }
 
     /// シンボリックリンク自体も「ある」と数える(lstat。fileExists はリンクを辿るので、リンク切れを「無い」と誤る)。
     static func itemExists(at url: URL) -> Bool {
@@ -183,44 +206,6 @@ nonisolated extension FileSystem {
         let underlying = nsError.domain == NSPOSIXErrorDomain ? nsError : nsError.userInfo[NSUnderlyingErrorKey] as? NSError
         guard let underlying, underlying.domain == NSPOSIXErrorDomain else { return false }
         return underlying.code == Int(EPERM) || underlying.code == Int(EBUSY)
-    }
-
-    /// 書きかけを片付ける。失敗しても投げない(呼び出し側は既に別の失敗・中止を伝えている)。
-    /// **自分が書いたものにだけ使う**(`FileCopyEngine` の失敗時の片付け)。
-    ///
-    /// **書きかけに写った保護を外してから消し直す**(2026-09-14 の 2 回目の監査で実測)。copyfile はフォルダを写し終えるたびに
-    /// そのフォルダの権限(0555 など)を掛け、ロック(`uchg`)も写すので、途中で止めた木は `removeItem` が EACCES / EPERM で
-    /// 途中までしか消せず、宛先の名前のまま中途半端な木が残っていた(受領書が無いので取り消しでも誰も片付けない。
-    /// 「置き換える」なら宛先を空けられず、元の項目が隠しフォルダに残ったままになった)。
-    /// 保護を外すのは自分が書いた木だからできること ―― 他人の項目には使わない。
-    static func removePartialWrite(at url: URL) {
-        onCurrentThread { access in
-            try? access.remove(url, .recursively)
-            guard itemExists(at: url) else { return }
-            liftWriteProtection(under: url)
-            try? access.remove(url, .recursively)
-        }
-    }
-
-    /// `root` と中の項目から、削除を断るもの(ロック・追記のみのフラグ、持ち主の書き込み・読み取り・実行権の無いフォルダ)を外す。
-    /// **リンクを辿らない**(lstat / lchflags、chmod はフォルダにだけ)。フォルダは外してから中を読む(0000 のフォルダも開ける)。
-    /// 再帰せずに自分のスタックで歩く(深い木でスレッドのスタックを使い切らない)。名前は `readdir` で(`._*` も拾う ―― FileManager は返さない)。
-    static func liftWriteProtection(under root: URL) {
-        let blockingFlags = UInt32(UF_IMMUTABLE | UF_APPEND)
-        var pending = [root.path]
-        while let path = pending.popLast() {
-            var info = stat()
-            guard lstat(path, &info) == 0 else { continue }
-            if info.st_flags & blockingFlags != 0 {
-                lchflags(path, info.st_flags & ~blockingFlags)
-            }
-            guard info.st_mode & S_IFMT == S_IFDIR else { continue }
-            if info.st_mode & S_IRWXU != S_IRWXU {
-                chmod(path, (info.st_mode & 0o7777) | S_IRWXU)
-            }
-            guard let children = try? entryNames(inFolderAt: path) else { continue }
-            pending.append(contentsOf: children.map { (path as NSString).appendingPathComponent($0) })
-        }
     }
 
     /// フォルダの中の名前を `readdir` で(`.` と `..` を除き、**`._*` も含めて**)。開けなければ errno で投げる。窓口の中の手順だけが使う

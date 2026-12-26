@@ -56,11 +56,12 @@ extension FileOperationError: LocalizedError {
         case let .fileTooLargeForDestination(item, _, _):
             // Finder の文(FAT32 へ 4GB を超えるファイルを写そうとしたとき。2026-10-24 に揃えた)。
             return locale.text("The item “%@” can’t be copied because it is too large for the volume’s format.", item.lastPathComponent)
-        case let .replaceBackupOrphaned(backup, target):
+        case let .replaceInterrupted(target, written, original):
             return locale.text(
-                "The original “%1$@” couldn’t be put back. It was kept as the hidden item “%2$@” in the same folder.",
+                "“%1$@” couldn’t be replaced. The original is in the Trash as “%2$@”, and the new item is in the same folder as “%3$@”.",
                 target.lastPathComponent,
-                backup.lastPathComponent
+                original.lastPathComponent,
+                written.lastPathComponent
             )
         case let .itemLocked(url):
             return locale.text("“%@” is locked.", url.lastPathComponent)
@@ -68,8 +69,8 @@ extension FileOperationError: LocalizedError {
             return locale.text("“%@” is a volume, so it can’t be moved.", url.lastPathComponent)
         case let .volumeCannotBeDeleted(url):
             return locale.text("“%@” can’t be deleted because it’s a volume.", url.lastPathComponent)
-        case let .replacingOpenBook(url):
-            return locale.text("“%@” is open in qooViewer, so it wasn’t replaced.", url.lastPathComponent)
+        case let .itemIsOpenBook(url):
+            return locale.text("“%@” is open in qooViewer.", url.lastPathComponent)
         case let .removalNotPermitted(_, folder):
             return String(
                 // Finder の文(親のフォルダを名指しする。2026-10-24)。
@@ -86,11 +87,9 @@ extension FileOperationError: LocalizedError {
             )
         case let .duplicateArchiveEntryName(name, _):
             return locale.text("Two of the selected items would be stored as “%@”, so they can’t be put into one archive.", name)
-        case let .replacedItemKept(backup, target):
+        case let .replacedItemKept(target, reason):
             return locale.text(
-                "“%1$@” was replaced, but the original couldn’t be moved to the Trash. It was kept as the hidden item “%2$@” in the same folder.",
-                target.lastPathComponent,
-                backup.lastPathComponent
+                "“%1$@” wasn’t replaced because the original couldn’t be moved to the Trash. %2$@", target.lastPathComponent, reason
             )
         case let .sourceRemainsAfterMove(item, reason):
             return locale.text(
@@ -137,10 +136,9 @@ nonisolated enum PosixFailure {
         }
     }
 
-    /// 窓口の答えならそれから、ほかの失敗はその説明(`FileItems.failureReason` と同じ)。
+    /// OS と窓口の失敗は上の短い文、ほかの失敗はその説明(`FileItems.failureReason` と同じ)。
     static func reason(_ error: any Error) -> String {
-        if let problem = error as? ItemProblem { return reason(problem) }
-        return error.localizedDescription
+        reason(ItemProblem(foundationError: error))
     }
 }
 

@@ -127,6 +127,8 @@ struct FileBrowserOperationsTests {
         let sub: URL
         let other: URL
         let trash: URL
+        /// ビューアで開いている本の代わり。
+        let openBooks = OpenBookPaths()
 
         init(_ label: String, hasTrash: Bool = true) throws {
             temporary = try TemporaryDirectory(label)
@@ -142,7 +144,7 @@ struct FileBrowserOperationsTests {
             trash = try temporary.directory("PseudoTrash")
             try Data("a".utf8).write(to: root.appendingPathComponent("a.txt"))
             let operations = state.operations
-            operations.fileOps = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in hasTrash }))
+            operations.fileOps = FileItems(environment: .pseudoTrash(at: trash, hasTrash: { _, _ in hasTrash }).reading(openBooks))
             operations.pasteboard = pasteboard
             operations.presenter = presenter
         }
@@ -478,7 +480,7 @@ struct FileBrowserOperationsTests {
         await fixture.finish()
         #expect(fixture.presenter.replacingDeletesImmediately == [false])
         #expect(try String(contentsOf: existing, encoding: .utf8) == "a")
-        #expect(fixture.names(in: fixture.other) == ["a.txt"], "退避用の隠しフォルダが残っている")
+        #expect(fixture.names(in: fixture.other) == ["a.txt"], "余計なものが残っている")
         #expect(fixture.names(in: fixture.trash) == ["a.txt"])
 
         fixture.state.operations.undo()
@@ -771,13 +773,13 @@ struct FileBrowserOperationsTests {
         await fixture.finish()
         #expect(fixture.presenter.lockedPrompts.map(\.action) == [.replace(deletesImmediately: true)])
         #expect(fixture.exists(inner))
-        #expect(fixture.names(in: fixture.other) == ["box"], "退避用の隠しフォルダが残っている")
+        #expect(fixture.names(in: fixture.other) == ["box"], "余計なものが残っている")
 
         fixture.presenter.lockedAnswer = .proceed
         fixture.state.operations.transfer([source], to: fixture.other, isMove: false)
         await fixture.finish()
         #expect(fixture.names(in: existing) == ["new.txt"])
-        #expect(fixture.names(in: fixture.other) == ["box"], "退避を消しきれずに残した")
+        #expect(fixture.names(in: fixture.other) == ["box"], "余計なものが残っている")
         #expect(fixture.presenter.problems.isEmpty)
     }
 
@@ -881,8 +883,8 @@ struct FileBrowserOperationsTests {
         let fixture = try Fixture("fbops-delete-now-opened")
         let file = fixture.root.appendingPathComponent("a.txt")
         fixture.presenter.confirmsDeletion = true
-        fixture.presenter.whileDeletionPromptIsUp = { [weak state = fixture.state, path = file.path] in
-            state?.operations.openBookPaths = { [path] }
+        fixture.presenter.whileDeletionPromptIsUp = { [openBooks = fixture.openBooks, path = file.path] in
+            openBooks.paths = [path]
         }
         fixture.state.operations.deleteImmediately([fixture.entry(file)])
         await fixture.finish()
@@ -947,11 +949,6 @@ struct FileBrowserOperationsTests {
 
     // MARK: - 衝突の「置き換える」と開いている本(2026-10-04 の監査 FBA-1・決定 17)
 
-    @MainActor
-    private final class OpenBookPaths {
-        var paths: [String] = []
-    }
-
     @Test("「置き換える」の相手が開いている本なら、その項目だけ置き換えずに報告し、残りは置き換える ―― 「すべてに適用」の 2 件目も")
     func replacingAnOpenBookIsSkippedAndReported() async throws {
         let fixture = try Fixture("fbops-replace-open")
@@ -962,9 +959,7 @@ struct FileBrowserOperationsTests {
         let existingB = fixture.other.appendingPathComponent("b.txt")
         try Data("old a".utf8).write(to: existingA)
         try Data("old b".utf8).write(to: existingB)
-        let open = OpenBookPaths()
-        open.paths = [existingB.path]
-        fixture.state.operations.openBookPaths = { open.paths }
+        fixture.openBooks.paths = [existingB.path]
         // 1 件目の確認で「すべてに適用」+「置き換える」。2 件目(開いている本)は確認を通らずに置き換えへ進む道。
         fixture.presenter.conflictAnswer = ConflictDecision(.replace, applyToRemaining: true)
 
@@ -974,10 +969,10 @@ struct FileBrowserOperationsTests {
         #expect(try String(contentsOf: existingA, encoding: .utf8) == "a")
         #expect(try String(contentsOf: existingB, encoding: .utf8) == "old b", "開いている本が置き換わった")
         #expect(fixture.names(in: fixture.trash) == ["a.txt"])
-        #expect(fixture.names(in: fixture.other) == ["a.txt", "b.txt"], "退避用の隠しフォルダが残っている")
+        #expect(fixture.names(in: fixture.other) == ["a.txt", "b.txt"], "余計なものが残っている")
         #expect(fixture.presenter.problems.count == 1)
         #expect(fixture.presenter.problems.first?.message.contains(
-            FileOperationError.replacingOpenBook(existingB).localizedDescription
+            FileOperationError.itemIsOpenBook(existingB).localizedDescription
         ) == true)
     }
 
@@ -987,8 +982,6 @@ struct FileBrowserOperationsTests {
         let file = fixture.root.appendingPathComponent("a.txt")
         let existing = fixture.other.appendingPathComponent("a.txt")
         try Data("other".utf8).write(to: existing)
-        let open = OpenBookPaths()
-        fixture.state.operations.openBookPaths = { open.paths }
         fixture.presenter.conflictAnswer = ConflictDecision(.replace)
         fixture.state.operations.transfer([file], to: fixture.other, isMove: false)
         await fixture.finish()
@@ -997,11 +990,54 @@ struct FileBrowserOperationsTests {
         await fixture.finish()
         #expect(try String(contentsOf: existing, encoding: .utf8) == "other")
 
-        open.paths = [existing.path]
+        fixture.openBooks.paths = [existing.path]
         fixture.state.operations.redo()
         await fixture.finish()
         #expect(try String(contentsOf: existing, encoding: .utf8) == "other", "やり直しが開いている本を置き換えた")
         #expect(fixture.presenter.problems.count == 1)
+    }
+
+    @Test("取り消し・やり直しも、動かす相手をビューアで開いている間は丸ごと断って履歴に残す。コピーの元を開いているだけなら断らない")
+    func undoWithAnOpenBookStaysInHistory() async throws {
+        let fixture = try Fixture("fbops-undo-open")
+        let a = fixture.root.appendingPathComponent("a.txt")
+        let b = fixture.root.appendingPathComponent("b.txt")
+        try Data("b".utf8).write(to: b)
+        let moved = fixture.other.appendingPathComponent("b.txt")
+        fixture.state.operations.transfer([a, b], to: fixture.other, isMove: true)
+        await fixture.finish()
+
+        fixture.openBooks.paths = [moved.path]
+        fixture.state.operations.undo()
+        await fixture.finish()
+        #expect(fixture.names(in: fixture.other) == ["a.txt", "b.txt"], "開いていない方だけを戻した")
+        #expect(fixture.presenter.problems.count == 1)
+        #expect(fixture.state.commandStack.canUndo)
+
+        fixture.openBooks.paths = []
+        fixture.state.operations.undo()
+        await fixture.finish()
+        #expect(fixture.names(in: fixture.other).isEmpty)
+
+        fixture.openBooks.paths = [a.path]
+        fixture.state.operations.redo()
+        await fixture.finish()
+        #expect(fixture.names(in: fixture.other).isEmpty)
+        #expect(fixture.presenter.problems.count == 2)
+        #expect(fixture.state.commandStack.canRedo)
+
+        // コピーした後に元の本を開いても、写しを片付ける取り消しと、もう一度写すやり直しは通る。
+        fixture.openBooks.paths = []
+        fixture.state.operations.transfer([a], to: fixture.other, isMove: false)
+        await fixture.finish()
+        fixture.openBooks.paths = [a.path]
+        fixture.state.operations.undo()
+        await fixture.finish()
+        #expect(fixture.names(in: fixture.other).isEmpty)
+        fixture.state.operations.redo()
+        await fixture.finish()
+        #expect(fixture.names(in: fixture.other) == ["a.txt"])
+        #expect(fixture.presenter.problems.count == 2)
     }
 
     // MARK: - 綴りだけ違う同じ項目(2026-10-04 のレビュー R3-1)
@@ -1023,13 +1059,13 @@ struct FileBrowserOperationsTests {
         try Data("new".utf8).write(to: source)
         let open = fixture.other.appendingPathComponent("Book.zip")
         try Data("open".utf8).write(to: open)
-        fixture.state.operations.openBookPaths = { [open.path] }
+        fixture.openBooks.paths = [open.path]
         fixture.presenter.conflictAnswer = ConflictDecision(.replace)
 
         fixture.state.operations.transfer([source], to: fixture.other, isMove: true)
         await fixture.finish()
         #expect(fixture.presenter.conflicts.count == 1)
-        #expect(fixture.names(in: fixture.other) == ["Book.zip"], "開いている本が置き換わった(または退避が残った)")
+        #expect(fixture.names(in: fixture.other) == ["Book.zip"], "開いている本が置き換わった(または余計なものが残った)")
         #expect(try String(contentsOf: open, encoding: .utf8) == "open")
         #expect(fixture.names(in: fixture.trash).isEmpty, "開いている本をゴミ箱へ送った")
         #expect(fixture.exists(source), "置き換えなかった項目を動かした")
@@ -1047,7 +1083,7 @@ struct FileBrowserOperationsTests {
         try Data("open".utf8).write(to: open)
         let source = fixture.root.appendingPathComponent(nfc)
         try Data("new".utf8).write(to: source)
-        fixture.state.operations.openBookPaths = { [open.path] }
+        fixture.openBooks.paths = [open.path]
         fixture.presenter.conflictAnswer = ConflictDecision(.replace)
 
         fixture.state.operations.transfer([source], to: fixture.other, isMove: false)
@@ -1068,7 +1104,7 @@ struct FileBrowserOperationsTests {
         try Data("open".utf8).write(to: open)
         let source = try fixture.temporary.directory("root/shelf")
         try Data("x".utf8).write(to: source.appendingPathComponent("x.txt"))
-        fixture.state.operations.openBookPaths = { [open.path] }
+        fixture.openBooks.paths = [open.path]
         fixture.presenter.conflictAnswer = ConflictDecision(.replace)
 
         fixture.state.operations.transfer([source], to: fixture.other, isMove: false)
@@ -1089,7 +1125,7 @@ struct FileBrowserOperationsTests {
         try Data("page".utf8).write(to: page)
         let source = fixture.root.appendingPathComponent("P1.JPG")
         try Data("new".utf8).write(to: source)
-        fixture.state.operations.openBookPaths = { [book.path] }
+        fixture.openBooks.paths = [book.path]
         fixture.presenter.conflictAnswer = ConflictDecision(.replace)
         // 「フォルダへ移動」で打ち込んだ綴りで開いたフォルダへのドロップ(宛先のフォルダの綴りもディスクと違う)。
         let typedBook = fixture.other.appendingPathComponent("BOOK", isDirectory: true)
@@ -1103,7 +1139,7 @@ struct FileBrowserOperationsTests {
         #expect(fixture.presenter.problems.count == 1)
     }
 
-    @Test("綴りだけ違う自分自身への移動は、尋ねずに何もしない(運ぶ元を退避しない)")
+    @Test("綴りだけ違う自分自身への移動は、尋ねずに何もしない(運ぶ元に触らない)")
     func movingAnItemOntoItselfSpelledInAnotherCaseDoesNothing() async throws {
         let fixture = try Fixture("fbops-move-self-case")
         try requireCaseInsensitiveVolume(fixture.root)
@@ -1114,7 +1150,7 @@ struct FileBrowserOperationsTests {
         fixture.state.operations.transfer([file], to: typedRoot, isMove: true)
         await fixture.finish()
         #expect(fixture.presenter.conflicts.isEmpty, "自分自身との衝突を尋ねた")
-        #expect(fixture.names(in: fixture.root) == ["a.txt", "sub"], "運ぶ元を退避した(または隠しフォルダが残った)")
+        #expect(fixture.names(in: fixture.root) == ["a.txt", "sub"], "運ぶ元を動かした(または余計なものが残った)")
         #expect(try String(contentsOf: file, encoding: .utf8) == "a")
         #expect(fixture.names(in: fixture.trash).isEmpty)
         #expect(fixture.presenter.problems.isEmpty)
@@ -1135,7 +1171,7 @@ struct FileBrowserOperationsTests {
             among: [fixture.root.appendingPathComponent("b.txt")], openBookPaths: [open.path]
         ) == nil)
 
-        fixture.state.operations.openBookPaths = { [open.path] }
+        fixture.openBooks.paths = [open.path]
         fixture.state.operations.moveToTrash([fixture.entry(typed)])
         await fixture.finish()
         #expect(fixture.exists(open), "開いている本をゴミ箱へ送った")
@@ -1275,8 +1311,7 @@ struct FileBrowserOperationsTests {
             let target = try URL(resolvingAliasFileAt: alias, options: [.withoutUI, .withoutMounting])
             #expect(target.standardizedFileURL.path == original.standardizedFileURL.path)
         }
-        // 書く途中の一時ファイルは残さない。
-        #expect(!fixture.names(in: fixture.root).contains { $0.hasPrefix(FileItems.aliasTemporaryFilePrefix) })
+        #expect(fixture.names(in: fixture.root).count == 4, "a.txt・sub とエイリアス 2 つのほかに何か残った")
 
         // 窓口から: 作ったものが選ばれ、取り消すと作ったものだけがゴミ箱へ(元はそのまま)。
         fixture.state.operations.makeAliases([fixture.entry(file)])
@@ -1453,8 +1488,8 @@ struct FileBrowserOperationsTests {
         defer { FileItems.setLocked(locked, false) }
         fixture.presenter.bulkRenameAnswer = Self.counterAnswer("F")
         fixture.presenter.lockedAnswer = .proceed
-        fixture.presenter.whileLockedPromptIsUp = { [operations = fixture.state.operations] in
-            operations.openBookPaths = { [unchanged.path] }
+        fixture.presenter.whileLockedPromptIsUp = { [openBooks = fixture.openBooks] in
+            openBooks.paths = [unchanged.path]
         }
         // 番号は表示の並び(名前の順)で付く。`F00001.txt` は 1 番で今の名前のまま、`z.txt` だけが変わる。
         fixture.state.operations.bulkRename([unchanged, locked].map(fixture.entry))

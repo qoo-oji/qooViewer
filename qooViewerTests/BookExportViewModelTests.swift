@@ -26,9 +26,9 @@ struct BookExportViewModelTests {
         /// `waitsForCancellation` の待ちに入ったか。
         private(set) var isWaitingInExport = false
 
-        override func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
+        override func export(_ prepared: PreparedBook, to destination: PendingItem) async throws -> Written {
             if waitsForCancellation {
-                try Data("partial".utf8).write(to: destination.url)
+                try Self.write("partial", to: destination)
                 isWaitingInExport = true
                 // 取り消されると Task.sleep が CancellationError を投げる(Exporter のページのループの checkCancellation と同じ)。
                 // 待ち: 見立て(作り物の中の動き)
@@ -41,7 +41,16 @@ struct BookExportViewModelTests {
             }
             if failsToWrite { throw SimpleError(message: "stub failure") }
             writtenTo.append(destination.url)
-            try Data("stub".utf8).write(to: destination.url)
+            try Self.write("stub", to: destination)
+            return .file
+        }
+
+        private static func write(_ text: String, to destination: PendingItem) throws {
+            try FileSystem.onCurrentThread { access in
+                let file = try destination.createFile(using: access)
+                try file.write(Data(text.utf8))
+                try file.close()
+            }
         }
     }
 
@@ -108,8 +117,22 @@ struct BookExportViewModelTests {
         #expect(total == 1_500)
 
         let viewModel = environment.makeViewModel()
-        #expect(await viewModel.hasSufficientDiskSpace(at: environment.temporary.url))
+        #expect(await viewModel.exportRefusal(for: [], to: environment.temporary.url) == nil)
         #expect(!viewModel.isBusy)
+    }
+
+    @Test("1 冊の書き出しも、書けないフォルダなら始める前にファイル操作と同じ文で断る")
+    func exportingTheOpenBookRefusesBeforeWriting() async throws {
+        let environment = try Environment()
+        defer { environment.close() }
+        let source = try await ExportSource.folder(pages: 1, label: "export-refused")
+        let output = try environment.temporary.directory("read-only")
+        chmod(output.path, 0o555)
+        defer { chmod(output.path, 0o755) }
+        let viewModel = environment.makeViewModel()
+        let failure = await viewModel.exportOpenBook(source.book, displayState: nil, to: output)
+        #expect(failure == FileOperationError.destinationNotWritable(output, errnoCode: EACCES).localizedDescription)
+        #expect(viewModel.successCount == 0 && !viewModel.isBusy)
     }
 
     @Test("空き容量を確かめている間にウインドウを閉じたら書き出さず、開き直しても書き出さない(2026-10-04 のレビューの R8a-2)")
@@ -120,7 +143,7 @@ struct BookExportViewModelTests {
         let destination = environment.temporary.url
 
         // 閉じずに待てば書き出しへ進む(対象の行が無いので書くものは無い)。
-        #expect(await viewModel.exportAfterCheckingDiskSpace(destinationFolder: destination) == .exported)
+        guard case .exported = await viewModel.exportAfterCheckingDiskSpace(destinationFolder: destination) else { Issue.record(); return }
 
         // 確かめている途中(メインの外で数えている間)に閉じる。確かめの結果はメインへ戻ってから読むので、淡色になったのを見て
         // 同じ周回の中で閉じれば、必ず「確かめている間」になる。
@@ -128,7 +151,7 @@ struct BookExportViewModelTests {
         // 待ち: 周回(メインの順番で決まる。時間では決まらない)
         while !viewModel.isBusy { await Task.yield() }
         viewModel.setPresented(false)
-        #expect(await closed.value == .abandoned)
+        guard case .abandoned = await closed.value else { Issue.record(); return }
 
         // 閉じて開き直した場合も同じ。
         let reopened = Task { await viewModel.exportAfterCheckingDiskSpace(destinationFolder: destination) }
@@ -137,7 +160,7 @@ struct BookExportViewModelTests {
         viewModel.setPresented(true)
         viewModel.setPresented(false)
         viewModel.setPresented(true)
-        #expect(await reopened.value == .abandoned)
+        guard case .abandoned = await reopened.value else { Issue.record(); return }
         #expect(!viewModel.isBusy)
     }
 
@@ -313,13 +336,11 @@ struct BookExportViewModelTests {
         try await viewModel.write(prepared, to: env.temporary.url)
 
         // バグ修正の要: Exporter は書き始めに出力先を消すので、直接書くと**元ファイルが消え**、
-        // そこから1枚ずつ読み出すページ画像も失われていた。必ず一時ファイルへ書いて置き換える。
+        // そこから1枚ずつ読み出すページ画像も失われていた。必ず隣の見える名前へ書いて置き換える。
         #expect(viewModel.sourceExistedDuringExport == [true])
-        #expect(viewModel.writtenTo.first?.lastPathComponent.hasPrefix(".qooViewer-export-") == true)
+        #expect(viewModel.writtenTo.first?.lastPathComponent == "book.cbz.part")
         #expect(try String(contentsOf: sourceURL, encoding: .utf8) == "stub")
-        // 一時ファイルは残らない。
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: env.temporary.url.path)
-        #expect(leftovers.contains { $0.hasPrefix(".qooViewer-export-") } == false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: env.temporary.url.path) == ["book.cbz"], "書きかけが残った")
     }
 
     @Test("書き出しに失敗したら、一時ファイルも出力先の中途半端なファイルも残さない")
@@ -340,8 +361,7 @@ struct BookExportViewModelTests {
 
         // 元(= 出力先)のファイルはそのまま。
         #expect(try String(contentsOf: destination, encoding: .utf8) == "original")
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: env.temporary.url.path)
-        #expect(leftovers.contains { $0.hasPrefix(".qooViewer-export-") } == false)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: env.temporary.url.path) == ["book.cbz"], "書きかけが残った")
     }
 
     @Test("同名ファイルの確認でスキップを選ぶと、出力先には手を付けない")
@@ -388,32 +408,6 @@ struct BookExportViewModelTests {
         #expect(!viewModel.isExporting)
         // 書きかけの一時ファイルも残らない。
         #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).isEmpty)
-    }
-
-    @Test("前に落ちた書き出しの一時ファイルは、次にそのフォルダへ書き出すときに片付ける。新しいもの・名前の形が違うものは残す(2026-10-05 の監査)")
-    func staleTemporaryFilesAreSweptFromTheDestination() async throws {
-        let env = try Environment()
-        defer { env.close() }
-        let folder = try env.temporary.directory("out")
-        let prefix = TemporaryFileStore.placingPrefix
-        let stale = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).cbz")
-        let fresh = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).epub")
-        // 画像・保存データの書き出し(`FileItems.place(_:at:)`)は宛先の拡張子で作るので、拡張子は問わない(2026-12-18 のレビュー)。
-        let staleImage = folder.appendingPathComponent("\(prefix)\(UUID().uuidString).png")
-        let lookalike = folder.appendingPathComponent("\(prefix)notes.cbz")
-        let userFile = folder.appendingPathComponent("book.cbz")
-        for url in [stale, staleImage, fresh, lookalike, userFile] { try Data("x".utf8).write(to: url) }
-        let old = Date().addingTimeInterval(-2 * TemporaryFileStore.placingLeftoverAge)
-        for url in [stale, staleImage, lookalike, userFile] {
-            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
-        }
-
-        await FileSystem.sweepPlacingLeftovers(in: folder)
-        #expect(!FileManager.default.fileExists(atPath: stale.path))
-        #expect(!FileManager.default.fileExists(atPath: staleImage.path))
-        #expect(FileManager.default.fileExists(atPath: fresh.path), "走っているかもしれない書き出しの一時ファイルを消した")
-        #expect(FileManager.default.fileExists(atPath: lookalike.path), "名前の形が違うファイルを消した")
-        #expect(FileManager.default.fileExists(atPath: userFile.path))
     }
 
     @Test("同じ ViewModel で書き出しが走っている間は、2 本目を始めない(1 本目の状態と待ちを壊さない。2026-10-05 の監査 A5-1)")

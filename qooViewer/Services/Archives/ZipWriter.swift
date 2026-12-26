@@ -19,12 +19,19 @@ nonisolated final class ZipWriter: @unchecked Sendable {
         self.archive = archive
     }
 
-    /// 出力先に新しい zip を作る。出力先はいつも窓口が払い出したばかりの一時の項目(`TemporaryKind.forPlacing`)なので、同名のファイルは
-    /// 無い(在れば ZIPFoundation の `.create` が失敗する)。書かせる枠組み(ZIPFoundation)へは、書き先の許可を握った URL で
-    /// (計画 fs-commonization の表 3 の frameworkURL の書く側)。
-    static func create(at target: WriteTarget, access: borrowing FileAccess) throws -> ZipWriter {
-        let url = FileSystem.frameworkURL(writingTo: target)
-        return ZipWriter(archive: try Archive(url: url.url, accessMode: .create))
+    /// 書いたエントリの数(置く前の確かめに使う ―― `Written.zip`)。
+    private(set) var entryCount = 0
+
+    /// `item` の場所に新しい zip を作る(在れば失敗)。
+    static func create(at item: PendingItem, access: borrowing FileAccess) throws -> ZipWriter {
+        ZipWriter(archive: try newArchive(at: item, access: access))
+    }
+
+    /// `item` の場所に作った空の `Archive`(「圧縮」と書き出しに共通)。ZIPFoundation の `.create` は、在るファイルを断って作る。
+    static func newArchive(at item: PendingItem, access: borrowing FileAccess) throws -> Archive {
+        let archive = try Archive(url: FileSystem.frameworkURL(writingTo: .pending(item)).url, accessMode: .create)
+        item.didCreate(item.url.path)
+        return archive
     }
 
     /// 無圧縮(格納)で入れる拡張子: 既に圧縮されている形式で、deflate しても数 % も縮まらず CPU 時間だけが積み上がる。
@@ -51,7 +58,7 @@ nonisolated final class ZipWriter: @unchecked Sendable {
     /// 1 エントリを書く。`compressed` が偽なら格納(無圧縮)。
     func addEntry(path: String, data: Data, compressed: Bool, access: borrowing FileAccess) throws {
         guard let archive else { throw CocoaError(.fileWriteUnknown) }
-        try archive.addEntry(
+        try Self.namingWriteFailure { try archive.addEntry(
             with: path,
             type: .file,
             uncompressedSize: Int64(data.count),
@@ -65,7 +72,13 @@ nonisolated final class ZipWriter: @unchecked Sendable {
             bufferSize: compressed ? defaultWriteChunkSize : 1 << 20
         ) { position, size in
             data.subdata(in: Int(position)..<(Int(position) + size))
-        }
+        } }
+        entryCount += 1
+    }
+
+    /// ZIPFoundation は、書けなかった理由(空きの不足など)を伝えない。`fwrite` が残した errno から補う。
+    static func namingWriteFailure(_ write: () throws -> Void) throws {
+        do { try write() } catch Data.DataError.unwritableFile { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 
     /// 書き終えた zip を閉じる。`Archive` の deinit が最後のバッファを吐き出して `fclose` するので、手放すのも取っ手の上で

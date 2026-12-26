@@ -89,34 +89,11 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
 
     static func classify(_ error: Error, folder: URL, mountTable: VolumeTable = FileSystem.volumes()) -> FileBrowserLoadError {
         if let loadError = error as? FileBrowserLoadError { return loadError }
-        if let problem = error as? ItemProblem {
-            switch problem {
-            case .notPermitted: return .needsAccess
-            case .notFound: return mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
-            default: return .other(problem.localizedDescription)
-            }
-        }
-        let nsError = error as NSError
-        if nsError.domain == NSCocoaErrorDomain {
-            switch nsError.code {
-            case NSFileReadNoPermissionError:
-                return .needsAccess
-            case NSFileReadNoSuchFileError, NSFileNoSuchFileError:
-                return mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
-            default:
-                break
-            }
-        }
-        let posix = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError).flatMap {
-            $0.domain == NSPOSIXErrorDomain ? Int32($0.code) : nil
-        } ?? (nsError.domain == NSPOSIXErrorDomain ? Int32(nsError.code) : nil)
-        switch posix {
-        case EPERM, EACCES:
-            return .needsAccess
-        case ENOENT, ENOTDIR:
-            return mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
-        default:
-            return .other(nsError.localizedDescription)
+        let problem = ItemProblem(foundationError: error)
+        return switch problem {
+        case .notPermitted: .needsAccess
+        case .notFound: mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
+        default: .other(problem.localizedDescription)
         }
     }
 }
@@ -135,17 +112,11 @@ nonisolated enum FileBrowserListing {
     /// 列挙の入口で失敗したことは例外ではなくエラーハンドラで知らされるので、ここで拾って投げ直す。
     /// - Parameter includesHidden: 隠しファイルも出す(表示メニュー「隠しファイルを表示」⇧⌘.。2026-09-27)。そのときも
     ///   `.DS_Store`だけは出さない ―― Finder も隠しファイルを表示しているときに出さない、Finder 自身の控えのファイル。
-    ///   **このアプリ自身の作業中のもの(`.qooViewer-` で始まる名前)も出さない**(2026-09-27 の監査): コピーの途中の写し・圧縮と
-    ///   展開の途中・書き出しの途中の一時ファイル、「置き換え」で退避した元の項目(`ReplaceBackupJournal` が起動時に戻す)。
-    ///   一覧に出すと、別のウインドウから動かす・消す・開くことができ、置き換えの取り消しや起動時の復旧が戻し先を失った。
+    ///   アプリが残したもの(1.94 までの隠しの作業フォルダなど)は、利用者が見つけて片付けられるように出す。
     /// 隠しファイルを表示していても出さない名前(`entries(in:includesHidden:)` のコメント)。
     static func isHiddenEvenWhenShowingHidden(_ name: String) -> Bool {
-        name == ".DS_Store" || name.hasPrefix(appWorkingItemPrefix)
+        name == ".DS_Store"
     }
-
-    /// このアプリの作業中の項目の名前の頭(FileCopyEngine.stagingPrefix・作業フォルダの `WorkPurpose.prefix`・
-    /// FileItems.replaceHolderPrefix・書き出しの一時ファイルに共通)。
-    static let appWorkingItemPrefix = ".qooViewer-"
 
     /// - Parameter foldersOnly: 中へ移動できるフォルダ(`isNavigableFolder`)の行だけを組み立てる(ツリーの子。ファイルの行は種類の
     ///   問い合わせまでして作ってから捨てていた ―― 2026-10-05 の効率の監査 B13)。返る行は、全部を組み立ててから `isNavigableFolder` で

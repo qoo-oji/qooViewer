@@ -30,7 +30,8 @@ MVVM: `App/`, `Models/`, `Services/`, `ViewModels/`, `Views/`, `Resources/`. Def
 the main actor is `nonisolated`. Blocking file I/O goes through `FileSystem.run` (`Services/FileSystem/`), never `Task.detached` and never on main.
 Saved-data rows go through the row window `Records` (`Services/Persistence/`); one shared `ModelContext`, owned by its executor off main.
 Files the app keeps in its container (whole documents, caches, images) go through the document window `DocumentFolder` (same folder), called inside `FileSystem.run`.
-Operations on the user's files and folders (copy, move, rename, trash, place, extract/compress) go through `actor FileItems` (`Services/FileItems/`);
+Operations on the user's files and folders (copy, move, rename, trash, place, extract/compress) go through `actor FileItems` (`Services/FileItems/`), and
+anything written into a user folder through its one placing procedure (`beginPlacing` / `finishPlacing`: real name, never a hidden temporary one);
 archive formats — reading, extracting, compressing and every zip write (`ZipWriter`) — live only in `Services/Archives/` (check-api-bans Q42).
 
 **Detailed rules live in `.claude/rules/`** (moved verbatim from this file on 2026-12-15, user decision, because the official

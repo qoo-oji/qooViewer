@@ -17,6 +17,7 @@ struct FileCommandSoundTests {
     }
 
     final class Scripted: FileCommand {
+        func itemsToChange(isRedo: Bool) -> [URL] { [] }
         let displayName = "scripted"
         var isUndoable = true
         var completionSound: SystemSoundEffect?

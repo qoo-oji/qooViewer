@@ -15,6 +15,7 @@ extension FileCommand {
 struct FileCommandStackTests {
     /// 実行・取り消しの結果を決めておける偽のコマンド。
     final class ScriptedCommand: FileCommand {
+        func itemsToChange(isRedo: Bool) -> [URL] { [] }
         let displayName: String
         var isUndoable = true
         var executeResult: FileCommandResult = .success

@@ -2770,22 +2770,6 @@
         }
       }
     },
-    "“%@” is open in qooViewer, so it wasn’t replaced." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@” is open in qooViewer, so it wasn’t replaced."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@”はqooViewerで開いているため、置き換えませんでした。"
-          }
-        }
-      }
-    },
     "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again." : {
       "localizations" : {
         "en" : {
@@ -2914,6 +2898,22 @@
         }
       }
     },
+    "“%1$@” couldn’t be replaced. The original is in the Trash as “%2$@”, and the new item is in the same folder as “%3$@”." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” couldn’t be replaced. The original is in the Trash as “%2$@”, and the new item is in the same folder as “%3$@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”を置き換えられませんでした。元の項目はゴミ箱に“%2$@”として、新しい項目は同じフォルダに“%3$@”としてあります。"
+          }
+        }
+      }
+    },
     "“%1$@” was copied to the destination, but the original couldn’t be removed, so both were kept. %2$@" : {
       "localizations" : {
         "en" : {
@@ -2930,18 +2930,18 @@
         }
       }
     },
-    "“%1$@” was replaced, but the original couldn’t be moved to the Trash. It was kept as the hidden item “%2$@” in the same folder." : {
+    "“%1$@” wasn’t replaced because the original couldn’t be moved to the Trash. %2$@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%1$@” was replaced, but the original couldn’t be moved to the Trash. It was kept as the hidden item “%2$@” in the same folder."
+            "value" : "“%1$@” wasn’t replaced because the original couldn’t be moved to the Trash. %2$@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%1$@”を置き換えましたが、元の項目をゴミ箱に入れられませんでした。同じフォルダの中に、隠し項目“%2$@”として残っています。"
+            "value" : "元の項目をゴミ箱に入れられなかったため、“%1$@”は置き換えませんでした。%2$@"
           }
         }
       }
@@ -21218,22 +21218,6 @@
         }
       }
     },
-    "Not Enough Free Space" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not Enough Free Space"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "空き容量が不足しています"
-          }
-        }
-      }
-    },
     "Not found" : {
       "localizations" : {
         "en" : {
@@ -29603,22 +29587,6 @@
         }
       }
     },
-    "The destination volume doesn't have enough free space (at least 1.2× the total size of the selected books is required). Choose a different destination, or select fewer books." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The destination volume doesn't have enough free space (at least 1.2× the total size of the selected books is required). Choose a different destination, or select fewer books."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保存先ボリュームの空き容量が不足しています(選択した本の合計サイズの1.2倍以上が必要です)。別の保存先を選ぶか、選択する本を減らしてください。"
-          }
-        }
-      }
-    },
     "The enlarged thumbnails kept in memory have stayed above their built-in limit for several seconds." : {
       "localizations" : {
         "en" : {
@@ -30227,22 +30195,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開いた本のページの並び順・ファイル名・画像の寸法です。次に開くときに書庫を走査し直さずに済ませるために残しています。\n合計%@を上限に、古いものから削除されます。\n削除しても、次にその本を開くときに走査し直すだけです。\nシークレットウインドウで開いた本については何も書きません。"
-          }
-        }
-      }
-    },
-    "The original “%1$@” couldn’t be put back. It was kept as the hidden item “%2$@” in the same folder." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The original “%1$@” couldn’t be put back. It was kept as the hidden item “%2$@” in the same folder."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "元の“%1$@”を戻せませんでした。同じフォルダの中に、隠し項目“%2$@”として残っています。"
           }
         }
       }

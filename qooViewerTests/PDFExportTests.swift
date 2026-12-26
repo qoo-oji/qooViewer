@@ -21,7 +21,7 @@ struct PDFExportTests {
         options: BookExportOptions? = nil, name: String = "book"
     ) async throws -> URL {
         let url = source.destination("\(name).pdf")
-        try await PDFExporter.export(input, options: options ?? ExportInputs.pdfOptions, to: .anyPlace(url))
+        try await PDFExporter.export(input, options: options ?? ExportInputs.pdfOptions, to: url)
         return url
     }
 
@@ -69,7 +69,7 @@ struct PDFExportTests {
         await #expect(throws: BookExportError.self) {
             try await PDFExporter.export(
                 ExportInputs.pdf(source, pageOverrides: overrides),
-                options: ExportInputs.pdfOptions, to: .anyPlace(destination)
+                options: ExportInputs.pdfOptions, to: destination
             )
         }
         // 「書き出しに失敗すると壊れたファイルだけが残る」不具合の再発防止(PDFExporter のコメント)。

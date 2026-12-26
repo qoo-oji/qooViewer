@@ -12,15 +12,14 @@ import Foundation
 nonisolated enum ConflictPolicy: Sendable, Equatable {
     /// `conflictResolver` に尋ねる。
     case ask
-    /// 既存を**同じフォルダへ退避してから**書き、成功したら退避をゴミ箱へ(直後の Undo で戻せる)。
-    /// 中断・失敗したら退避を元へ戻す。
+    /// 隣の「元の名前.part」に書き、書き終えたら既存をゴミ箱へ入れて(直後の Undo で戻せる)改名する。中断・失敗したら既存は元のまま。
     case replace
     /// `name 2.ext` の名前で置く(FileNameValidation.nextAvailableName)。
     case keepBoth
     case skip
     /// フォルダ同士の衝突で、運ぶフォルダの中身を既存のフォルダへまとめる(Finder の「結合」。2026-10-24)。
     /// **コピーのときだけ**(Finder も移動では出さない ―― 実測)。中身は 1 件ずつ、宛先に無ければ置き、両方にあるフォルダは
-    /// さらにまとめ、両方にあるファイル・型の違う項目は**新しい方を残す**(運ぶ側が新しければ `.replace` と同じく退避してから
+    /// さらにまとめ、両方にあるファイル・型の違う項目は**新しい方を残す**(運ぶ側が新しければ `.replace` と同じく
     /// 置き換え、古ければ飛ばす)。フォルダ同士でない衝突では尋ね直す(「すべてに適用」で覚えた答えがファイルに当たったとき)。
     case merge
 }
@@ -103,21 +102,43 @@ nonisolated struct TransferOptions: Sendable {
     /// `itemReplacedSinceOperation` の失敗にする。取り消しが「自分が運んだそのもの」だけを戻すため(2026-09-15 の 4 回目の監査。
     /// 取り消しは元のフォルダごとにまとめて運ぶので、始める前の 1 回の確認では、長い取り消しの間に置き換わった項目を運んでいた)。
     var expectedIdentities: [URL: FileIdentity] = [:]
-    /// 「置き換える」で退避してはいけない場所(ビューアで開いている本のパス。`MangaBook.pathsInUse`)。宛先にある同じ名前の項目が
-    /// このどれかそのもの・その祖先・その中なら、**置き換えずにその項目だけを飛ばし、失敗として返す**(残りは続ける)。
-    ///
-    /// 2026-10-04 の監査 FBA-1・決定 17(a)。以前は開いている本の照合が運ぶ元(`FileBrowserOperations.refusesBecauseOpenInViewer`)
-    /// だけで、宛先で置き換えられる側は見ていなかったので、開いている本が退避のうえゴミ箱(ゴミ箱の無い場所では完全削除)へ送られた。
-    /// 衝突の確認(`conflictResolver`)で照合するだけでは塞がらない ―― 「すべてに適用」で決まった 2 件目以降と、やり直し(実行時の
-    /// Options をそのまま使う)は確認を通らない。だからエンジンが**答えの後・退避の直前に**毎回問い合わせる(その間に別のウインドウで
-    /// 開かれた本も当たる)。nil なら照合しない(テスト・取り消しの `.keepBoth` は置き換えない)。照合は綴りの違い(大文字小文字・NFC/NFD)を
-    /// 畳み、実体で確かめる(`FileItems.replacedItemOverlaps`。2026-10-04 のレビュー R3-1)。
-    var protectedFromReplacing: (@MainActor @Sendable () -> [String])?
     /// 運ぶ項目そのものの名前が宛先の上限(SMB の 255 バイト ―― `FileOperationPreflight.nameByteLimit`)を超えていたときに尋ねる口
     /// (Finder の「コピーできない項目をスキップして、ほかの項目のコピーを続行しますか?」。2026-10-24)。true ならその項目を飛ばして
     /// 残りを運び(`TransferOutcome.skipped`)、false なら何も運ばずに中止として返す。nil なら尋ねずに、事前検査が
     /// `nameTooLongForDestination` で断る(以前どおり)。フォルダの**中の**項目の名前は尋ねずに断る(中だけを飛ばしては写せない)。
     var longNameResolver: (@MainActor @Sendable ([URL]) async -> Bool)?
+}
+
+// MARK: - 置き方
+
+/// 新しい項目の置き方(`FileItems.beginPlacing`・`finishPlacing`)。
+nonisolated enum Placing: Sendable {
+    /// 渡した名前で。既にあれば失敗。
+    case new
+    /// 空いている名前で(塞がっているかの問い合わせを受け取り、名前を返す。塞がれたら呼び直す)。
+    case numbered(@Sendable (_ isTaken: (String) -> Bool) -> String)
+    /// 既にある項目を置き換え、元はゴミ箱へ(ゴミ箱の無い場所ではすぐに消える)。`unlocking` ならロックも外す。
+    case replacing(unlocking: Bool)
+    /// 書き出し・保存: 前の中身を新しい中身に差し替える(ゴミ箱に入れず、作成日・タグは前のまま)。
+    case overwriting
+
+    /// `name`、塞がっていれば `name 2`…。
+    static func numbered(for name: String, isDirectory: Bool) -> Placing {
+        .numbered { FileNameValidation.nextAvailableName(for: name, isDirectory: isDirectory, isTaken: $0) }
+    }
+}
+
+/// 書いたものの種類(書けたかをどう確かめるか)。
+nonisolated enum Written: Sendable {
+    /// 確かめと日時まで、書き手が済ませた(写し・移動・展開)。
+    case wholeItem
+    case file
+    case zip(entryCount: Int)
+}
+
+/// 既にある項目をどう変えるか(`FileItems.changeRefusal`)。
+nonisolated enum ItemChange: Sendable {
+    case move, rename, trash, delete, replace, overwrite
 }
 
 // MARK: - 結果
@@ -171,6 +192,8 @@ nonisolated struct TransferReceipt: Sendable, Equatable {
     /// `.replace` で既存の項目を置き換えたか(ゴミ箱へ送れず消した場合も true)。保存データの付け替え役が、置き換えられた本の
     /// 保存データを新しい項目に残さないために使う(`FileSystemChange.replaced`)。
     var didReplace = false
+    /// 移動で、写した後に元を消せなかった(元の項目はそのまま残り、`destination` は写し)。
+    var sourceRemains = false
 }
 
 /// 失敗した 1 件と、その理由(表示言語の文)。
@@ -199,7 +222,7 @@ nonisolated struct FailedItem: Sendable, Equatable {
 nonisolated struct TransferOutcome: Sendable, Equatable {
     var receipts: [TransferReceipt] = []
     /// 止まった原因の項目(最初の失敗で止まるので多くて 1 件)と、**止めずに飛ばした項目**(置き換える相手がビューアで開いている本 ――
-    /// `TransferOptions.protectedFromReplacing`。2026-10-04 の監査 FBA-1)。
+    /// `FileItems.changeRefusal`。2026-10-04 の監査 FBA-1)。
     var failures: [FailedItem] = []
     /// 衝突で `.skip` を選んだ項目。
     var skipped: [URL] = []
@@ -282,23 +305,21 @@ nonisolated indirect enum FileOperationError: Error, Sendable, Equatable {
     case nameTooLongForDestination(name: String, lengthBytes: Int, limitBytes: Int)
     /// 1 ファイルが宛先の上限を超える(FAT32 は 4GB 弱)。
     case fileTooLargeForDestination(item: URL, size: Int64, limit: Int64)
-    /// 「置き換える」で退避した元の項目を戻せなかった。元の項目は `backup` の名前(先頭がドット)で残っている。
-    case replaceBackupOrphaned(backup: URL, target: URL)
+    /// 「置き換える」で元の項目をゴミ箱へ入れた後、新しい方を置けず、元も戻せなかった。どちらも完全な形で残っている。
+    case replaceInterrupted(target: URL, written: URL, original: URL)
     /// 項目がロックされている(Finder の「ロック」)。ゴミ箱へ送る・完全に削除する・置き換えるのどれもできない。
     case itemLocked(URL)
     /// 別ボリュームへの移動で、写し終えたが元を消せなかった。**写しは宛先に残してある**(元は途中まで消えているかもしれない)。
-    /// 投げずに `TransferOutcome.failures` の理由の文として使う(FileCopyEngine.Outcome.copiedButSourceRemains)。
+    /// 投げずに `TransferOutcome.failures` の理由の文として使う(`TransferReceipt.sourceRemains`)。
     case sourceRemainsAfterMove(item: URL, reason: String)
-    /// 「置き換える」で書き終えたが、置き換えられた元の項目をゴミ箱へ送れなかった。**消さずに `backup`(先頭がドットの隠しフォルダ)に
-    /// 残してある**。投げずに `TransferOutcome.failures` の理由の文として使う。
-    case replacedItemKept(backup: URL, target: URL)
+    /// 置き換えられる元の項目をゴミ箱へ送れなかったので、置き換えなかった。元の項目はそのまま。
+    case replacedItemKept(target: URL, reason: String)
     /// ボリュームそのもの(マウントポイント)を移動しようとした。
     case volumeCannotBeMoved(URL)
     /// ボリュームそのもの、またはボリュームがマウントされているフォルダを完全に削除しようとした(2026-09-23 の 3 回目の監査の高 1)。
     case volumeCannotBeDeleted(URL)
-    /// 「置き換える」の相手がビューアで開いている本(またはそれを含む・その中にある)なので、置き換えずに飛ばした
-    /// (`TransferOptions.protectedFromReplacing`。2026-10-04 の監査 FBA-1)。投げずに `TransferOutcome.failures` の理由の文として使う。
-    case replacingOpenBook(URL)
+    /// ビューアで開いている本(またはそれを含む・その中にある)なので、動かさなかった(`FileItems.changeRefusal`。2026-10-04 の監査 FBA-1)。
+    case itemIsOpenBook(URL)
     /// 親フォルダ(または中のフォルダ)を変える許可が無いので、**何も消さずに**断った(完全削除・ゴミ箱。2026-10-04 の監査 FBA-11:
     /// 以前は中身を消し進めてから、最後に親から外すところで失敗していた)。`folder` は許可の無いフォルダ。
     case removalNotPermitted(item: URL, folder: URL)
@@ -308,6 +329,11 @@ nonisolated indirect enum FileOperationError: Error, Sendable, Equatable {
     /// 圧縮で、同じ名前(大文字小文字を区別しない)の項目が 2 つ最上位に並んだ(エイリアスの先の実体と同じ名前の項目。
     /// `ZipCompressor.collect`、2026-09-29 の監査)。何も書いていない。
     case duplicateArchiveEntryName(name: String, item: URL)
+
+    /// 改名が、別のボリュームなので通らなかった。
+    var isAcrossVolumes: Bool {
+        if case .posixFailure(_, EXDEV) = self { true } else { false }
+    }
 }
 
 // 失敗の文言(Finder と同じ言い回しの説明・errno の短い文・守る場所の名前)は機能の側の

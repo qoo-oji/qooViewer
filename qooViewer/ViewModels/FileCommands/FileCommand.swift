@@ -31,6 +31,8 @@ protocol FileCommand: AnyObject {
     var primaryItems: [URL] { get }
     /// 済んだ後に一覧で選ぶ、操作が置いた項目。
     var placedItems: [URL] { get }
+    /// 取り消し・やり直しがこれから動かす・消す既存の項目(始める前に、開いている本などを断るため ―― `FileBrowserOperations`)。
+    func itemsToChange(isRedo: Bool) -> [URL]
 }
 
 /// 取り消し・やり直しのときに、そのとき出している進捗の帯へ繋ぐもの。
@@ -144,6 +146,7 @@ final class CompositeFileCommand: FileCommand {
 
     var primaryItems: [URL] { children.flatMap(\.primaryItems) }
     var placedItems: [URL] { children.flatMap(\.placedItems) }
+    func itemsToChange(isRedo: Bool) -> [URL] { children.flatMap { $0.itemsToChange(isRedo: isRedo) } }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         executed = []

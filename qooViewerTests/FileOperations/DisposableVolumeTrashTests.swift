@@ -10,8 +10,8 @@ import Testing
 /// 入らない。念のため、送る口は**ボリュームの外の項目を断り**、ゴミ箱の中の場所がボリュームの中であることも確かめ、送った項目は
 /// テストの終わりに消す。
 struct DisposableVolumeTrashTests {
-    /// 本物のゴミ箱の口(`FileOperationEnvironment.live`)を、`volume` の中の項目だけに限って使う。退避の記録はこのテストの一時フォルダ。
-    private static func realTrash(confinedTo volume: DisposableVolume, journalIn temporary: TemporaryDirectory) -> FileOperationEnvironment {
+    /// 本物のゴミ箱の口(`FileOperationEnvironment.live`)を、`volume` の中の項目だけに限って使う。
+    private static func realTrash(confinedTo volume: DisposableVolume) -> FileOperationEnvironment {
         let root = volume.mountPoint.standardizedFileURL.path + "/"
         let live = FileOperationEnvironment.live
         var environment = live
@@ -22,9 +22,10 @@ struct DisposableVolumeTrashTests {
             }
             return await live.recycle(urls)
         }
-        environment.trashItemSynchronously = { url, access in isUnder(url, root) ? live.trashItemSynchronously(url, access) : nil }
-        environment.replaceJournal = ReplaceBackupJournal(
-            document: DocumentRef(folder: DocumentFolder(testRoot: temporary.file("journal")), name: "replace-backups.json"))
+        environment.trashItemSynchronously = { url, access in
+            guard isUnder(url, root) else { throw CocoaError(.fileWriteNoPermission) }
+            return try live.trashItemSynchronously(url, access)
+        }
         return environment
     }
 
@@ -40,9 +41,8 @@ struct DisposableVolumeTrashTests {
 
     @Test("ゴミ箱へ送ると、ボリュームのゴミ箱に入り、戻すと元の場所へ帰る(NSWorkspace.recycle)")
     func trashAndRestoreThroughTheRealTrash() async throws {
-        let temporary = try TemporaryDirectory("real-trash")
         let volume = try #require(DisposableVolume.make(.apfs, "real-trash"))
-        let items = FileItems(environment: Self.realTrash(confinedTo: volume, journalIn: temporary))
+        let items = FileItems(environment: Self.realTrash(confinedTo: volume))
         // 名前は一意に: ボリュームとその `.Trashes` はほかのテストと共有で、同じ名前が並んで入ると Finder 式に改名される
         // (2026-12-18 の CI で、下の置き換えのテストと同時に「a.txt」を送って時刻付きの名前になった)。
         let file = volume.file("sent-\(UUID().uuidString).txt")
@@ -66,7 +66,7 @@ struct DisposableVolumeTrashTests {
     func theConfinedTrashRefusesItemsOutsideTheVolume() async throws {
         let temporary = try TemporaryDirectory("real-trash-outside")
         let volume = try #require(DisposableVolume.make(.apfs, "real-trash-outside"))
-        let items = FileItems(environment: Self.realTrash(confinedTo: volume, journalIn: temporary))
+        let items = FileItems(environment: Self.realTrash(confinedTo: volume))
         let outside = temporary.file("outside.txt")
         try Data("x".utf8).write(to: outside)
         await #expect(throws: (any Error).self) { _ = try await items.moveToTrash([outside]) }
@@ -74,11 +74,10 @@ struct DisposableVolumeTrashTests {
         withExtendedLifetime(volume) {}
     }
 
-    @Test("「置き換える」は、置き換えた元をボリュームのゴミ箱へ送る(FileManager.trashItem)。退避の隠しフォルダも記録も残らない")
+    @Test("「置き換える」は、置き換えた元をボリュームのゴミ箱へ送る(FileManager.trashItem)。書きかけも残らない")
     func replaceSendsTheReplacedItemToTheRealTrash() async throws {
-        let temporary = try TemporaryDirectory("real-trash-replace")
         let volume = try #require(DisposableVolume.make(.apfs, "real-trash-replace"))
-        let environment = Self.realTrash(confinedTo: volume, journalIn: temporary)
+        let environment = Self.realTrash(confinedTo: volume)
         let items = FileItems(environment: environment)
         // 名前は一意に(上のテストのコメントのとおり、ゴミ箱はほかのテストと共有)。
         let name = "replaced-\(UUID().uuidString).txt"
@@ -97,7 +96,6 @@ struct DisposableVolumeTrashTests {
         #expect(try String(contentsOf: replaced, encoding: .utf8) == "old")
         #expect(try String(contentsOf: destination.appendingPathComponent(name), encoding: .utf8) == "new")
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path) == [name])
-        #expect(environment.replaceJournal.pendingBackupCount() == 0)
         withExtendedLifetime(volume) {}
     }
 

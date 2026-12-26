@@ -28,7 +28,7 @@ extension FileBrowserActions {
         let name = entry.displayName
         let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
         // ビューアで開いている本がこのボリュームにある(ファイルブラウザの操作と同じ判定 ―― 本そのもの・祖先・中身)。
-        if FileBrowserOperations.openBookConflict(among: [url], openBookPaths: state.operations.openBookPaths()) != nil {
+        if FileBrowserOperations.openBookConflict(among: [url], openBookPaths: state.operations.openBookPaths) != nil {
             return showEjectProblem(
                 title: locale.text("“%@” can’t be unmounted while a book on it is open.", name),
                 message: locale.text("Close the book, then try again.")

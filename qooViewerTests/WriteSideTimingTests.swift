@@ -55,7 +55,9 @@ struct WriteSideTimingTests {
         // 手元(クローンしない実コピー + 写した後の確かめ)。
         let local = try Self.median(prepare: destinationFolder) { folder in
             for file in files {
-                _ = try FileCopyEngine.copy(from: file, to: folder.appending(path: file.lastPathComponent), allowsCloning: false) { _ in }
+                _ = try FileSystem.writing(at: folder.appending(path: file.lastPathComponent)) { item, _ in
+                    try FileCopyEngine.copy(from: file, to: item, allowsCloning: false) { _ in }
+                }
             }
         }
         Self.report("copy 200 x 256KB with verification, local: \(local)")
@@ -64,7 +66,9 @@ struct WriteSideTimingTests {
         defer { NetworkVolumeReading.endTreatingAsRemoteForTesting(temp.url) }
         let remote = try Self.median(prepare: destinationFolder) { folder in
             for file in files {
-                _ = try FileCopyEngine.copy(from: file, to: folder.appending(path: file.lastPathComponent), allowsCloning: false) { _ in }
+                _ = try FileSystem.writing(at: folder.appending(path: file.lastPathComponent)) { item, _ in
+                    try FileCopyEngine.copy(from: file, to: item, allowsCloning: false) { _ in }
+                }
             }
         }
         Self.report("copy 200 x 256KB with verification, treated as remote: \(remote)")

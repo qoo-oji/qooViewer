@@ -110,8 +110,8 @@ nonisolated extension FileAccess {
 /// カーネルが控えているマウント表を写すだけで、どこにも問い合わせない。**`MNT_WAIT` を渡してはならない**(各ファイルシステムに statfs を
 /// 要求する)。`getmntinfo` ではなく `_r_np` 版: 前者はプロセス共有の静的バッファを返すので、別スレッドが同時に呼ぶと互いの結果を壊す。
 ///
-/// 費用は 1 回 0.13〜0.5 ms(マウントの数による。qooLibrary の 97 件で 0.13 ms、2026-12-17 の 110 件の機で 0.47 ms)。同じ判定を何十回も
-/// 繰り返すときは 1 回だけ作って値を使い回す(値型にしてある)。
+/// 作るのは 1 回 0.13〜0.5 ms(マウントの数による。qooLibrary の 97 件で 0.13 ms、2026-12-17 の 110 件の機で 0.47 ms)。マウントの表が
+/// 前と同じなら、作らずに前の表を返す(`reading`)。
 nonisolated struct VolumeTable: Sendable, Equatable {
     /// マウントの表の 1 行(テストが作り物の表を組むのにも使う)。
     struct Mount: Sendable, Equatable {
@@ -163,8 +163,17 @@ nonisolated struct VolumeTable: Sendable, Equatable {
                 isHiddenFromBrowsing: raw.f_flags & UInt32(MNT_DONTBROWSE) != 0
             ))
         }
-        return VolumeTable(mounts: mounts, names: names ?? FileSystem.volumeNames.withLock { $0 })
+        let names = names ?? FileSystem.volumeNames.withLock { $0 }
+        return last.withLock { last in
+            if last.mounts != mounts || last.names != names {
+                last = (mounts, names, VolumeTable(mounts: mounts, names: names))
+            }
+            return last.table
+        }
     }
+
+    /// 前に作った表。マウントの表と表示名が同じなら使い回す(費用のほとんどは、マウント先ごとに場所の鍵を作る所。2026-12-26 の実測)。
+    private static let last = Mutex<(mounts: [Mount], names: [String: String], table: VolumeTable)>(([], [:], VolumeTable(mounts: [])))
 
     // MARK: - 問い合わせ
 

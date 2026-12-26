@@ -4,6 +4,45 @@ import Foundation
 // VolumeCapacity / NameLengthLimit / MoveVerification を 1 ファイルに写したもの)。
 // どれも FileSystem のスレッドの上で同期に呼ぶ。
 
+/// これから置くものの大きさと名前(`FileOperationPreflight.checkBeforePlacing`)。分からない値は nil(確かめない)。
+nonisolated struct PlaceLoad: Sendable {
+    let folder: URL
+    /// 書くバイト数。
+    var bytes: Int64?
+    /// いちばん深い相対パス。
+    var deepestPath: (path: String, item: URL)?
+    /// いちばん大きいファイル。
+    var largestFile: (size: Int64, item: URL)?
+    /// いちばん長い名前(`nameBytesAtDestination` で比べる)。
+    var longestName: (name: String, item: URL)?
+
+    init(folder: URL, bytes: Int64? = nil) {
+        self.folder = folder
+        self.bytes = bytes
+    }
+
+    /// `target` に置く 1 項目。`bytes` は縮む前の合計などの見積もりなので、1 ファイルの上限とは比べない。
+    init(_ target: URL, bytes: Int64? = nil) {
+        self.init(folder: target.deletingLastPathComponent(), bytes: bytes)
+        note(relativePath: target.lastPathComponent, item: target)
+    }
+
+    mutating func note(relativePath: String, item: URL) {
+        if relativePath.utf8.count > (deepestPath?.path.utf8.count ?? -1) { deepestPath = (relativePath, item) }
+        let name = relativePath.split(separator: "/").last.map(String.init) ?? relativePath
+        // 元のバイト数を超えて長くなることは無いので、短い名前は正規化せずに飛ばす。
+        guard let longest = longestName else { return longestName = (name, item) }
+        let longestBytes = FileOperationPreflight.nameBytesAtDestination(longest.name)
+        if name.utf8.count * 3 > longestBytes, FileOperationPreflight.nameBytesAtDestination(name) > longestBytes { longestName = (name, item) }
+    }
+
+    mutating func note(size: Int64, item: URL) {
+        let (sum, overflow) = (bytes ?? 0).addingReportingOverflow(size)
+        bytes = overflow ? .max : sum
+        if size > (largestFile?.size ?? -1) { largestFile = (size, item) }
+    }
+}
+
 /// 一括の移動・コピーの進み具合を数え、100ms に間引いて報告する。
 ///
 /// ■ 総量をいつ数えるか
@@ -26,44 +65,28 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
     private var lastReportedAt: ContinuousClock.Instant?
     private var sentFirstBytesOfItem = false
 
-    /// 実際に書くバイト数の見積もり。空き容量の事前検査に使う。数えなかった・数える途中で
-    /// 中止されたなら nil(= 検査しない)。
-    let requiredBytes: Int64?
-    /// 走査で見つけたいちばん深い相対パス(パス長の事前検査用)。
-    let deepestRelativePath: (path: String, item: URL)?
-    /// いちばん大きいファイル(宛先のファイルサイズ上限の検査用)。
-    let largestFile: (size: Int64, item: URL)?
-    /// いちばん長い名前(NFC に直した UTF-8 のバイト数 ―― `FileOperationPreflight.nameBytesAtDestination`。SMB の名前長の検査用)。
-    let longestName: (name: String, item: URL)?
+    /// 前段で数えたもの(事前の確かめ用)。数えなかった・途中で中止されたなら、名前だけ。
+    let load: PlaceLoad
 
     /// - Parameter mayClone: false ならクローンできる宛先でも数える(FileItems の `allowsCloning` ―― テスト用)。
     init(
         sink: ProgressSink?, items: [URL], destination: URL, writesNoBytes: Bool, mayClone: Bool = true, access: borrowing FileAccess
     ) {
         self.sink = sink
-        if writesNoBytes || (mayClone && Self.willBeCloned(items: items, destination: destination, access: access)) {
-            requiredBytes = nil
-            deepestRelativePath = nil
-            largestFile = nil
-            longestName = nil
-        } else {
-            let measured = Self.walk(items, access: access)
-            requiredBytes = measured.bytes > 0 ? measured.bytes : nil
-            deepestRelativePath = measured.deepest
-            largestFile = measured.largest
-            longestName = measured.longestName
+        var load = PlaceLoad(folder: destination)
+        for item in items { load.note(relativePath: item.lastPathComponent, item: item) }
+        if !writesNoBytes, !(mayClone && Self.willBeCloned(items: items, destination: destination, access: access)) {
+            load = Self.walk(items, load, access: access)
         }
-        progress = FileOperationProgress(totalBytes: requiredBytes ?? 0, totalItems: items.count)
+        self.load = load
+        progress = FileOperationProgress(totalBytes: load.bytes ?? 0, totalItems: items.count)
     }
 
-    /// 総量を呼び出し側が知っている操作(圧縮・展開。段階 6)。走査も事前検査の値も持たない。
-    init(sink: ProgressSink?, totalBytes: Int64, totalItems: Int) {
+    /// 総量を呼び出し側が知っている操作(圧縮・展開。段階 6)。
+    init(sink: ProgressSink?, load: PlaceLoad, totalItems: Int) {
         self.sink = sink
-        requiredBytes = nil
-        deepestRelativePath = nil
-        largestFile = nil
-        longestName = nil
-        progress = FileOperationProgress(totalBytes: totalBytes, totalItems: totalItems)
+        self.load = load
+        progress = FileOperationProgress(totalBytes: load.bytes ?? 0, totalItems: totalItems)
     }
 
     func begin() { mutate(force: true, beginsItem: true) { _ in } }
@@ -145,34 +168,17 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
         return items.allSatisfy { ItemFacts.volumeUUID(of: $0, access: access) == volume }
     }
 
-    /// 対象を 1 度だけ歩いて、合計バイト数・いちばん深い相対パス・いちばん大きいファイル・いちばん長い名前を拾う。
-    /// 中止されたら 0 を返す(待たせ続けるより不定の進捗のほうがよい)。
-    private static func walk(_ items: [URL], access: borrowing FileAccess) -> (
-        bytes: Int64, deepest: (path: String, item: URL)?, largest: (size: Int64, item: URL)?, longestName: (name: String, item: URL)?
-    ) {
-        var total: Int64 = 0
-        var deepest: (path: String, item: URL)?
-        var largest: (size: Int64, item: URL)?
-        var longestName: (name: String, item: URL)?
-        var longestNameBytes = -1
-        func note(relativePath: String, item: URL) {
-            if relativePath.utf8.count > (deepest?.path.utf8.count ?? -1) { deepest = (relativePath, item) }
-            let name = item.lastPathComponent
-            let bytes = FileOperationPreflight.nameBytesAtDestination(name)
-            if bytes > longestNameBytes { longestName = (name, item); longestNameBytes = bytes }
-        }
-        func note(size: Int64, item: URL) {
-            total += size
-            if size > (largest?.size ?? -1) { largest = (size, item) }
-        }
+    /// 対象を 1 度だけ歩いて、`names`(名前だけ)に合計バイト数・いちばん深い相対パス・いちばん大きいファイル・いちばん長い名前を足す。
+    /// 中止されたら `names` のまま返す(待たせ続けるより不定の進捗のほうがよい)。
+    static func walk(_ items: [URL], _ names: PlaceLoad, access: borrowing FileAccess) -> PlaceLoad {
+        var load = names
         for item in items {
-            if Cancellation.isRequestedInCurrentScope { return (0, nil, nil, nil) }
+            if Cancellation.isRequestedInCurrentScope { return names }
             let name = item.lastPathComponent
-            note(relativePath: name, item: item)
             let info = try? access.info(item, followingLinks: false, [.kind, .fileSize]).get()
             if info?.kind == .symbolicLink { continue } // リンクはリンクとして運ぶだけ
             guard info?.kind == .folder else {
-                note(size: Int64(info?.fileSize ?? 0), item: item)
+                load.note(size: Int64(info?.fileSize ?? 0), item: item)
                 continue
             }
             let rootPath = item.standardizedFileURL.path
@@ -188,20 +194,52 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
                 // 一覧は相対パスを公開しないので、起点のパスを前から削る。
                 let childPath = child.url.standardizedFileURL.path
                 if childPath.hasPrefix(rootPath + "/") {
-                    note(relativePath: name + "/" + childPath.dropFirst(rootPath.count + 1), item: child.url)
+                    load.note(relativePath: name + "/" + childPath.dropFirst(rootPath.count + 1), item: child.url)
                 }
-                if child.info.kind == .file { note(size: Int64(child.info.fileSize ?? 0), item: child.url) }
+                if child.info.kind == .file { load.note(size: Int64(child.info.fileSize ?? 0), item: child.url) }
                 return .continue
             }
-            if cancelled || Cancellation.isRequestedInCurrentScope { return (0, nil, nil, nil) }
+            if cancelled || Cancellation.isRequestedInCurrentScope { return names }
         }
-        return (total, deepest, largest, longestName)
+        if load.bytes == 0 { load.bytes = nil }
+        return load
     }
 }
 
 /// 事前検査の判定。**判断できないときは検査しない**(誤って断ると正当な操作ができなくなるのに対し、
 /// 通しても失敗は errno として理由付きで捕まる ―― 害の非対称。qooLibrary と同じ判断)。
 nonisolated enum FileOperationPreflight {
+    /// **1 バイトも書く前に、分かる失敗はここで全部断る。** 置く操作は、コピーも書き出しも新規フォルダも、全部ここを通る。
+    static func checkBeforePlacing(_ load: PlaceLoad, access: borrowing FileAccess) throws {
+        let folder = load.folder
+        guard FileItems.itemExists(at: folder, access: access) else { throw FileOperationError.itemMissing(folder) }
+        try checkWritable(folder, access: access)
+        try checkFits(load, access: access)
+    }
+
+    /// パスと名前の長さ・ファイルの大きさ・空き容量が、宛先に収まるか。
+    static func checkFits(_ load: PlaceLoad, access: borrowing FileAccess) throws {
+        let folder = load.folder
+        if let deepest = load.deepestPath {
+            let limit = maxPathBytes(at: folder, access: access)
+            let bytes = resultingPathBytes(destination: folder, relativePath: deepest.path)
+            guard bytes <= limit else { throw FileOperationError.pathTooLong(item: deepest.item, resultingBytes: bytes, limitBytes: limit) }
+        }
+        if let longest = load.longestName { try checkNameFits(longest.name, at: folder, mounts: FileSystem.volumes()) }
+        if let largest = load.largestFile, let limit = maximumFileSize(at: folder, access: access), largest.size > limit {
+            throw FileOperationError.fileTooLargeForDestination(item: largest.item, size: largest.size, limit: limit)
+        }
+        // 足りないと分かっているなら書かずに断る(4GB を空き 2.8GB へ運んで 2.91GB 書いてから失敗していた。qooLibrary)。
+        // 見せる「必要な量」は余裕を足した値(比べた値と同じ)。足さずに見せると「1.5 GB 必要ですが、空きは 1.5 GB です」と
+        // 足りているように読めた(2026-09-14、圧縮の実機検証)。
+        guard let bytes = load.bytes, let available = availableCapacity(at: folder, access: access) else { return }
+        let (sum, overflow) = bytes.addingReportingOverflow(freeSpaceMargin(at: folder, access: access))
+        let needed = overflow ? .max : sum
+        guard available >= needed else {
+            throw FileOperationError.insufficientFreeSpace(required: needed, available: available, destination: folder)
+        }
+    }
+
     /// パス全体の上限バイト数(終端の NUL を除く)。全形式で 1024(PATH_MAX)。exFAT/FAT は pathconf が
     /// -1 を返すので PATH_MAX へ落とす(実測で同値、qooLibrary)。
     static func maxPathBytes(at url: URL, access: borrowing FileAccess) -> Int {
@@ -212,8 +250,9 @@ nonisolated enum FileOperationPreflight {
         destination.path.utf8.count + 1 + relativePath.utf8.count
     }
 
-    /// 宛先の空き容量(窓口の `volumeDetails` ―― 2 つの値の大きい方。以前ここは ForImportantUsage が 0 より大きければそれを使っていた:
-    /// **小さなボリュームでは 0 を返す**(200MB の空のイメージで 0。qooLibrary 実測)。計画 fs-commonization の表 2 の 12)。
+    /// 宛先の空き容量(窓口の `volumeDetails` ―― 2 つの値の大きい方。`volumeAvailableCapacityForImportantUsage` は**小さなボリュームでは
+    /// 0 を返し**(200MB の空のイメージで 0。qooLibrary 実測)、大きなボリュームでも Finder の表示よりずっと小さいことがあった(ユーザー報告:
+    /// 空き 2.52TB の出力先に 101MB の本を書き出そうとして「空き容量不足」と誤警告)。計画 fs-commonization の表 2 の 12)。
     static func availableCapacity(at url: URL, access: borrowing FileAccess) -> Int64? {
         access.availableCapacity(of: nearestExistingFolder(atOrAbove: url, access: access))
     }

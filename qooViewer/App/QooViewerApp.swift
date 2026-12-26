@@ -385,10 +385,9 @@ struct QooViewerApp: App {
             for folder in full.folders {
                 folder.removeAll(using: access)
             }
-            // 「置き換える」の退避の記録(ReplaceBackupJournal)も消す(2026-09-14、ユーザー判断)。記録が消えると、途中で落ちて
-            // 隠しフォルダ(.qooViewer-replace-<UUID>/)に残った元の項目は次の起動で戻されず、知らされもしない。それでも
-            // 「このアプリが保存したすべて」に含める。予約時(ResetDataSettingsView.performReset)には消さない ――
-            // 終了までの間に走る置き換えが記録を必要とするため。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
+            // 「置き換える」の退避の記録(ReplaceBackupJournal)も消す(2026-09-14、ユーザー判断)。記録が消えると、1.94 までの版が途中で
+            // 落ちて隠しフォルダ(.qooViewer-replace-<UUID>/)に残した元の項目は次の起動で戻されず、知らされもしない。それでも
+            // 「このアプリが保存したすべて」に含める。AppStores.init でこれを済ませてから ReplaceBackupRecovery が走る。
             full.replaceBackups.folder.remove(full.replaceBackups.name, using: access)
         }
 
@@ -1033,7 +1032,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             self?.collapseFileMenuSeparators()
         }
-        // ファイルブラウザの「置き換える」の途中で落ちたときに残った退避を、元の場所へ戻して知らせる
+        // 1.94 までの版が「置き換える」の途中で落ちて残した退避を、元の場所へ戻して知らせる
         // (改善要望7 段階4b。ReplaceBackupRecovery)。フォルダのアクセス権は AppStores の生成時に開いている。
         ReplaceBackupRecovery.runAtLaunch()
         #if DEBUG

@@ -113,17 +113,6 @@ nonisolated enum TemporaryFileStore {
 
 // MARK: - 窓口の一時の場所(計画 fs-commonization の表 3「temporaryFile」。段 5)
 
-/// 一時の項目の寿命の意味(表 3 の `TemporaryKind`)。機能は意味だけを選び、置き場・名前・権限は窓口が決める。
-nonisolated enum TemporaryKind: Sendable, Equatable {
-    /// この起動のセッションのフォルダ(`TemporaryFileStore.sessionDirectory`)。持ち主が手放したら消え、終わり損ねても次の起動で片付く。
-    case untilNextLaunch
-    /// 書き上げてから `FileItems.place` で `destination` へ置く。置き場は許可の形で窓口が決める: 宛先のフォルダに書ければ宛先の隣の隠し名
-    /// (`placingPrefix`。以前の本の書き出しと同じ ―― 同じボリュームなので置くのは名前の付け替えだけ)、書けなければ(保存パネルで選んだ
-    /// ファイル 1 つの許可 ―― サンドボックスが隣に作るのを断る)宛先と同じボリュームの置き換え用のフォルダ(以前の表紙の書き出しと同じ
-    /// ―― ShelfCoverArchive の旧コメント)、それも取れなければこの起動のセッションのフォルダ。
-    case forPlacing(at: URL)
-}
-
 /// 窓口が作った一時の項目(ファイルかフォルダ)。**持ち主が誰もいなくなったら窓口が消す**(`FileSystem.submit` の上で。待たない)。
 /// 以前は持ち主ごとに消し方を書いていた(入れ子の書庫の `TemporaryArchiveFile.deinit`、本の中身ブラウザの `temporaryFileURLs`、
 /// ウインドウの `removeTemporaryCopies`、書き出しの後片付け)ものを、この型の寿命 1 つにまとめた。ウインドウどうしで分け合う一時の写しは、
@@ -132,75 +121,38 @@ nonisolated enum TemporaryKind: Sendable, Equatable {
 /// 消すのは参照が消えたとき(ARC)なので、アプリの終了で消し損ねたものは、次の起動の片付け(`FileSystem.prepareAtLaunch`)が拾う。
 nonisolated final class TemporaryFile: @unchecked Sendable {
     let url: URL
-    /// 置き換え用のフォルダのように、この項目のために窓口が作った入れ物(項目と一緒に消す)。
-    private let container: URL?
-    /// 置いた(`FileItems.place`)・捨てた(`discard`)後は、手放しても消さない(置いた先は利用者のもの)。
+    /// 捨てた(`discard`)後は、手放しても何もしない。
     private let finished = Mutex(false)
 
-    fileprivate init(url: URL, container: URL?) {
+    fileprivate init(url: URL) {
         self.url = url
-        self.container = container
     }
 
     deinit {
         guard !finished.withLock({ $0 }) else { return }
         let url = url
-        let container = container
-        FileSystem.submit(urgency: .soon) { _ in TemporaryFileStore.remove(url, container: container) }
+        FileSystem.submit(urgency: .soon) { _ in try? FileManager.default.removeItem(at: url) }
     }
 
     /// いま消す(取っ手の上で)。以後は手放しても何もしない。
     func discard(using access: borrowing FileAccess) {
-        guard finish() else { return }
-        TemporaryFileStore.remove(url, container: container)
-    }
-
-    /// 置き終えた(`FileItems.place` が呼ぶ)。項目はもう利用者の場所にあるので、入れ物だけを片付ける。
-    func didPlace() {
-        guard finish() else { return }
-        if let container { FileSystem.submit(urgency: .soon) { _ in TemporaryFileStore.remove(container, container: nil) } }
-    }
-
-    private func finish() -> Bool {
-        finished.withLock { done in
+        let isFirst = finished.withLock { done in
             defer { done = true }
             return !done
         }
+        if isFirst { try? FileManager.default.removeItem(at: url) }
     }
 }
 
 nonisolated extension FileAccess {
-    /// 一時の項目の場所を 1 つ払い出す(表 3 の temporaryFile)。項目そのものは作らない(書くのは機能 ―― 書庫の取り出し・書き出し)。
-    /// 置き場のフォルダはここで作る。作れなければ投げる。
+    /// この起動の一時の場所(`TemporaryFileStore.sessionDirectory`)に、項目の場所を 1 つ払い出す(表 3 の temporaryFile)。項目そのものは
+    /// 作らない(書くのは機能 ―― 書庫の取り出し)。持ち主が手放したら消え、終わり損ねても次の起動で片付く。
     /// - Parameter fileExtension: 付ける拡張子(空なら付けない)。
-    func temporaryFile(_ kind: TemporaryKind, extension fileExtension: String) throws -> TemporaryFile {
-        func named(_ prefix: String, in folder: URL) -> URL {
-            let url = folder.appendingPathComponent(prefix + UUID().uuidString, isDirectory: false)
-            return fileExtension.isEmpty ? url : url.appendingPathExtension(fileExtension)
-        }
-        switch kind {
-        case .untilNextLaunch:
-            try FileManager.default.createDirectory(at: TemporaryFileStore.sessionDirectory, withIntermediateDirectories: true)
-            return TemporaryFile(url: named("", in: TemporaryFileStore.sessionDirectory), container: nil)
-        case .forPlacing(let destination):
-            let folder = destination.deletingLastPathComponent()
-            let beside = named(TemporaryFileStore.placingPrefix, in: folder)
-            // 宛先の隣に作れるか(書く権限と、サンドボックスの許可の形)は、実際にその名前で作ってみて決める。作ったものはすぐ消して
-            // 名前だけを渡す ―― ZIPFoundation の `.create` は在る項目へは書かない(`.withoutOverwriting`)。
-            let descriptor = open(beside.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
-            if descriptor >= 0 {
-                close(descriptor)
-                unlink(beside.path)
-                return TemporaryFile(url: beside, container: nil)
-            }
-            if let replacement = try? FileManager.default.url(
-                for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true
-            ) {
-                return TemporaryFile(url: named(TemporaryFileStore.placingPrefix, in: replacement), container: replacement)
-            }
-            try FileManager.default.createDirectory(at: TemporaryFileStore.sessionDirectory, withIntermediateDirectories: true)
-            return TemporaryFile(url: named(TemporaryFileStore.placingPrefix, in: TemporaryFileStore.sessionDirectory), container: nil)
-        }
+    func temporaryFile(extension fileExtension: String) throws -> TemporaryFile {
+        let folder = TemporaryFileStore.sessionDirectory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(UUID().uuidString, isDirectory: false)
+        return TemporaryFile(url: fileExtension.isEmpty ? url : url.appendingPathExtension(fileExtension))
     }
 
     /// この起動の一時の場所を丸ごと消す(終了の時。`QooViewerApp.cleanUpAtTermination`)。`folder` はテストが自分の一時フォルダを渡す口。
@@ -216,50 +168,10 @@ nonisolated extension FileSystem {
         PlaceKey(url).isAtOrUnder(PlaceKey(TemporaryFileStore.sessionDirectory))
     }
 
-    /// `folder` に残った、前の回の置くための一時の項目(`TemporaryKind.forPlacing` が宛先の隣に作ったもの)を消す。書き出しの途中で
-    /// アプリが落ちると消す機会が無く、保存先に隠れたまま残る(数百 MB のこともある)。起動時にはそのフォルダへの許可が無いので、**次に
-    /// そのフォルダへ置くとき**に片付ける(以前の `BookExportViewModel.sweepStaleTemporaryFiles`。2026-10-05)。消すのは名前の形が合い
-    /// (`TemporaryFileStore.isPlacingLeftover`)、`staleAge` より古いものだけ ―― 走っているほかの書き出し(別のウインドウ)の一時ファイルを
-    /// 消さない。
-    static func sweepPlacingLeftovers(in folder: URL, now: Date = Date()) async {
-        await run(urgency: .soon) { access in
-            // 一時の項目は隠しファイル(名前がドットで始まる)。
-            guard let listed = try? access.list(folder, ListOptions(includesHidden: true), [.dates]) else { return }
-            for item in listed where TemporaryFileStore.isPlacingLeftover(item.name) {
-                guard let modified = item.info.modified,
-                      now.timeIntervalSince(modified) > TemporaryFileStore.placingLeftoverAge
-                else { continue }
-                try? FileManager.default.removeItem(at: item.url)
-            }
-        }
-    }
-}
-
-nonisolated extension TemporaryFileStore {
-    /// 宛先の隣に作る置くための一時の項目の名前の頭(以前の `BookExportViewModel.temporaryFilePrefix`。一覧で隠す頭
-    /// `FileBrowserListing.appWorkingItemPrefix` で始まる)。
-    static let placingPrefix = ".qooViewer-export-"
-    /// 置くための一時の項目の残りとみなすまでの時間(`FileSystem.sweepPlacingLeftovers`)。
-    static let placingLeftoverAge: TimeInterval = 24 * 60 * 60
-
-    /// 置くための一時の項目の名前か(頭と UUID が合うものだけ。利用者のファイルを消さない)。拡張子は問わない ―― `FileItems.place(_:at:)` の
-    /// 画像・保存データ・規則の書き出しは宛先の拡張子で作る(2026-12-18 のレビュー。以前は書き出しの 3 形式と表紙の zip だけを拾い、
-    /// それらの残りは片付ける時が無かった)。
-    static func isPlacingLeftover(_ name: String) -> Bool {
-        guard name.hasPrefix(placingPrefix) else { return false }
-        let rest = String(name.dropFirst(placingPrefix.count))
-        return UUID(uuidString: (rest as NSString).deletingPathExtension) != nil
-    }
-
-    /// 一時の項目(と、そのために作った入れ物)を消す。失敗しても投げない。
-    static func remove(_ url: URL, container: URL?) {
-        try? FileManager.default.removeItem(at: url)
-        if let container { try? FileManager.default.removeItem(at: container) }
-    }
 }
 
 nonisolated extension FileSystem {
-    /// この起動の一時の場所(`TemporaryKind.untilNextLaunch`)に、`fill` が渡すバイト列を順に書いたファイルを作る。書き終えたら返し、
+    /// この起動の一時の場所に、`fill` が渡すバイト列を順に書いたファイルを作る。書き終えたら返し、
     /// `fill` か書き込みが投げたら書きかけを消して投げる(持ち主が居なくなるので窓口が消す)。
     ///
     /// **読み手の例外の側**(表 1 の 6): 書庫の中の書庫を一時ファイルへ書き出すのは、本を読む所(ビューアの `PageLoader` の actor の上)で
@@ -277,7 +189,7 @@ nonisolated extension FileSystem {
         var url = folder.appendingPathComponent(UUID().uuidString, isDirectory: false)
         if !fileExtension.isEmpty { url.appendPathExtension(fileExtension) }
         // 書き出しより先に持ち主を作る(この後どこで失敗しても、書きかけは手放した時点で消える)。
-        let file = TemporaryFile(url: url, container: nil)
+        let file = TemporaryFile(url: url)
         let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw ItemProblem(errno: errno) }
         defer { close(descriptor) }

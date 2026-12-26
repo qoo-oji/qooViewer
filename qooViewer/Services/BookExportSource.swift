@@ -176,17 +176,18 @@ extension ZipWriter {
         try await FileSystem.run { try self.addEntry(path: path, data: data, compressed: compressed, access: $0) }
     }
 
-    /// 書き出しの zip を作って `body` で中身を書き、閉じる。
+    /// `item` に書き出しの zip を作って `body` で中身を書き、閉じる。
     ///
     /// zip の作成と書き込みは FileSystem の上で(書庫の共通部品の ZipWriter。1 エントリずつ。2026-10-11 の規約監査)。
     /// 閉じる(最後の吐き出しと fclose)のも FileSystem の上で(ZipWriter.close)。
     nonisolated static func export(
-        _ format: BookExportError.Format, to destination: WriteTarget, body: (ZipWriter) async throws -> Void
-    ) async throws {
+        _ format: BookExportError.Format, to item: PendingItem, body: (ZipWriter) async throws -> Void
+    ) async throws -> Written {
         do {
-            let archive = try await FileSystem.run { try ZipWriter.create(at: destination, access: $0) }
+            let archive = try await FileSystem.run { try ZipWriter.create(at: item, access: $0) }
             try await body(archive)
             await FileSystem.run { archive.close(access: $0) }
+            return .zip(entryCount: archive.entryCount)
         } catch let error as BookExportError {
             throw error
         } catch {
@@ -254,7 +255,7 @@ enum BookExportError: LocalizedError {
             case .epub: AppLanguage.currentLocale.text("Couldn't write the EPUB file: %@")
             case .pdf: AppLanguage.currentLocale.text("Couldn't write the PDF file: %@")
             }
-            return String(format: template, underlying.localizedDescription)
+            return String(format: template, PosixFailure.reason(underlying))
         }
     }
 }

@@ -93,15 +93,23 @@ become copy-only); tests inject a pseudo trash, a uniquely named pasteboard and 
 greyed out by the same predicate the action uses to refuse (`FileBrowserActions.canOpen` / `canChange` — which also
 excludes books open in a viewer — / `canWriteInto`), shared by the context menu, the menu bar (`FileBrowserMenuSelection`)
 and the lists' keys (`canPerform`); never enable something that then silently does nothing (docs/15「淡色の条件」, 2026-09-19). Holding Option while the
-context menu is open swaps Copy → Copy as Pathname, Open With → Always Open With and Move to Trash → Delete Immediately… (always confirmed; 2026-09-23 — also ⌥⌘⌫ in the File menu, an `.modifierKeyAlternate(.option)` of Move to Trash since 2026-09-27; it refuses mount points and folders containing one — `removeItem` descends into a mount and empties the volume — and open books are rechecked after every confirmation, `asking(openBookCheck:)`), as in Finder (2026-09-21;
+context menu is open swaps Copy → Copy as Pathname, Open With → Always Open With and Move to Trash → Delete Immediately… (always confirmed; 2026-09-23 — also ⌥⌘⌫ in the File menu, an `.modifierKeyAlternate(.option)` of Move to Trash since 2026-09-27; it refuses mount points and folders containing one — `removeItem` descends into a mount and empties the volume — and open books are rechecked after every confirmation, `asking(changing:)`), as in Finder (2026-09-21;
 `FileBrowserMenuCommand.optionAlternate`, built as AppKit alternate items right after their primary, never listed in
-`groups(for:)`; Always Open With writes a per-file xattr, so it is refused in read-only mode). "Replace" moves the existing item into a hidden
-`.qooViewer-replace-<UUID>/` folder only after recording it in `ReplaceBackupJournal`, and `ReplaceBackupRecovery` puts it back at launch
-(skipped under tests) — keep that record-before-backup order. Anything that deletes a tree item by item lists names with `readdir`
+`groups(for:)`; Always Open With writes a per-file xattr, so it is refused in read-only mode). **Everything the app puts in a user's folder goes
+through one procedure, `FileItems.beginPlacing` → `finishPlacing` with a `PendingItem`** (2026-12-26, user decision; `place(at:)` for exports and
+saves, `carry` for copy/move): written directly under its real name — never a hidden or made-up name, because after a crash the user is the one
+who has to recover, and SMB keeps the hidden flag of an item created under a dot name — deleting on failure only what it created itself,
+marked while unfinished by its creation date (`ItemTimestamp.unfinished`; auto rename, shelves, sync and the smart library skip marked items, a merge
+rewrites them), fsynced (zips re-read), checked beforehand by the one `FileOperationPreflight.checkBeforePlacing(PlaceLoad)`. "Replace" writes
+beside the original as a visible `<name>.part` and touches the original only when that is complete (Trash, then rename; put back if the rename
+fails; not replaced at all if it cannot be trashed). A move across volumes erases its sources last, after `settleBeforeErasing`. Do not add a
+second way to write, name, check or clean up — extend this one. `ReplaceBackupJournal` / `ReplaceBackupRecovery` only restore what versions up to 1.94
+left behind (skipped under tests); nothing writes new records. SMB, measured on a NAS: write with `F_NOCACHE` / `COPYFILE_NOCACHE` or modification dates
+turn into "now", and open read-write before `F_FULLFSYNC` (a read-only handle gets EACCES); disposable volumes do not show either (docs/12). Anything that deletes a tree item by item lists names with `readdir`
 (`FileItems.directoryEntryNames`, `Services/FileItems/`): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
 `rmdir` on an exFAT folder left with only `._` files hung the kernel (and Finder) during the 2026-09-15 audit — do not run such
 experiments on FAT/exFAT disk images from parallel agents. A recursive delete refuses *before* deleting anything it could not finish
-(`FileItems.removalRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then
+(`FileItems.changeRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then
 fails, measured 2026-10-04), and the home folder and its standard folders are refused by path (`isProtectedLocation`). On FAT/exFAT `st_ctime` is just the modification date (measured
 2026-09-15), so "has the source changed" checks there compare size and mtime with the copy (`FileItems.SourceChangeCheck`),
 never ctime against the clock. **The app mutates the file system while it stays active** (file browser operations, undo/redo,
@@ -113,9 +121,10 @@ auto rename), so "refresh on app activation" is not enough any more: every such 
 (`BookRecordRelocator` rekeys the four stores + `BookReadingState` by path, across volumes too, then existence refreshes). New code that
 moves/renames/deletes user files must go through `FileItems` (which touches files only through the FileSystem window's ports), and new UI that mirrors the file system must subscribe. Under tests
 each state gets a private center/clipboard and `AppStores` does not subscribe. Operations on a book open in any viewer are refused
-(`FileBrowserOperations.refusesBecauseOpenInViewer`; a conflict's "Replace" skips and reports an open book in the engine,
-`TransferOptions.protectedFromReplacing`, so "apply to all" and redo are covered — new transfer paths pass it; auto rename's
-"restore" checks `inUsePaths` too; matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
+by the one predicate `FileItems.changeRefusal(for:_:)` (`ItemChange`; also protected folders, volumes and folders containing a mount, and a parent
+that cannot be written for a permanent delete), read right before every change in the engine — undo, redo, restore from the Trash and auto rename included — and by
+`FileBrowserOperations.refuses` before a confirmation; the open books come from `FileOperationEnvironment.openBookPaths`. A conflict's "Replace" skips and
+reports the item, an undo/redo is refused as a whole and stays in the history (`FileCommand.itemsToChange`); matching folds case through `PlaceKey.Candidate` (`FileOperationService.comparisonKey` until 2026-12-13) — a replace target arrives in the
 source's spelling — and the engine confirms by `FileIdentity`, never raw path strings, 2026-10-04 review R3-1), and a book whose bookmark resolves into the Trash counts as missing
 (`ItemStatus.isInTrash`; everything the user uses — opening, lists, export, covers, info — reads `ItemStatus.usableURL` (Trash excluded); only code that identifies the same book for saved data — identifiers, saved-data export/import — reads `trackedURL` (Trash followed); never map the 7 answers by hand for these two, and `BookOpening.open` never
 relocates saved data to a path in the Trash). Audit and rationale: `.claude/plans/fs-ui-consistency-audit.md`, docs/15「アプリ自身の変更の知らせ」.
@@ -136,7 +145,7 @@ Bulk rename copies
 Finder's measured rules (`Models/BulkRename.swift`; registered extensions, collisions avoided rather than refused, so no two-pass rename) — change them only against the real Finder.
 So does **Make Alias** (2026-10-01; `Models/FinderAliasName.swift`, `CreateItemsCommand`): Finder's shown name + Finder's wording in the *OS* language
 (read from the global `AppleLanguages`, never the app's own, which the display-language setting rewrites), ` 2`… at the very end, 255 UTF-16 units;
-it writes a hidden temp file and places it with `exclusiveRename` because `URL.writeBookmarkData` overwrites. Quick Look from the context menu and ⌘Y
+it creates its own file first (`PendingItem.createFile`, next number if taken) because `URL.writeBookmarkData` overwrites. Quick Look from the context menu and ⌘Y
 is a `FileBrowserState.requestQuickLook` that the list/icon coordinator picks up — the panel's controller is the AppKit list view.
 **Context-menu and File-menu order** (2026-10-01, user decision): Finder-derived items first in Finder's group order, app-specific items
 (collections, metadata/export, smart library, auto rename) in groups at the end, never mixed in one group — not slavishly Finder's exact order,
