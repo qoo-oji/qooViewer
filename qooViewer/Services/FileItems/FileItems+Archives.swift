@@ -166,6 +166,8 @@ extension FileItems {
             work.setPermissions("", 0o755, using: access)
             let name = ArchiveExtractor.folderName(for: archive)
             let placed = try placeExclusively(work.url, into: folder, preferredName: name, isDirectory: true, access: access)
+            // 作業フォルダそのものが隠れた名前(`.qooViewer-extract-…`)だった。
+            access.clearHiddenFlagLeftByTemporaryName(at: placed)
             return [TransferReceipt(source: archive, destination: placed, replacedItemInTrash: nil, identity: FileIdentity.of(placed, access: access))]
         case .contents:
             // 隠し項目も、`._*` は除いて(今までの `contentsOfDirectory(atPath:)` と同じ顔ぶれ ―― 下で `._*` を別に見る)。

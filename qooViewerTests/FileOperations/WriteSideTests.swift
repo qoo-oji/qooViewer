@@ -228,6 +228,81 @@ struct WriteSideTests {
         #expect(Self.names(in: temporary.url) == ["export.json"])
     }
 
+    private static func isHidden(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && info.st_flags & UInt32(UF_HIDDEN) != 0
+    }
+
+    /// 一時名に付いた「隠し」の印は SMB のサーバーが付ける。手元のボリュームでは付かないので、書き上げた一時の項目へ自分で付けて真似る。
+    @Test("place: 一時名に付いた「隠し」の印を残さない(新しく置く・置き換える)。利用者が隠していた項目は隠したまま", arguments: [
+        (existing: false, hidden: false), (existing: true, hidden: false), (existing: true, hidden: true),
+    ])
+    func placeClearsHiddenFlag(existing: Bool, hidden: Bool) async throws {
+        let temporary = try TemporaryDirectory("write-side-place-hidden")
+        let destination = temporary.file("book.cbz")
+        if existing { try Data("old".utf8).write(to: destination) }
+        if hidden { #expect(lchflags(destination.path, UInt32(UF_HIDDEN)) == 0) }
+        let finished = try await FileSystem.run { access in
+            let file = try access.temporaryFile(.forPlacing(at: destination), extension: "cbz")
+            try access.write(Data("x".utf8), to: .temporary(file))
+            return file
+        }
+        #expect(lchflags(finished.url.path, UInt32(UF_HIDDEN)) == 0)
+        try await FileItems().place(finished, at: destination)
+        #expect(Self.isHidden(destination) == hidden)
+        #expect(Self.text(destination) == "x")
+    }
+
+    @Test("copy: 利用者が隠した項目の写しは隠したまま、隠していない項目の写しは隠れない")
+    func copyKeepsHiddenFlagOfSource() throws {
+        let temporary = try TemporaryDirectory("write-side-copy-hidden")
+        for hidden in [false, true] {
+            let source = temporary.file("source-\(hidden)")
+            try Data("x".utf8).write(to: source)
+            if hidden { #expect(lchflags(source.path, UInt32(UF_HIDDEN)) == 0) }
+            let copied = temporary.file("copied-\(hidden)")
+            _ = try FileSystem.onCurrentThread { access in try access.copyItem(source, to: copied) { _ in } }
+            #expect(Self.isHidden(copied) == hidden)
+        }
+    }
+
+    @Test("展開したフォルダ: 作業フォルダに付いた「隠し」の印を残さない")
+    func extractedFolderIsNotHidden() throws {
+        let temporary = try TemporaryDirectory("write-side-extract-hidden")
+        let receipts = try FileSystem.onCurrentThread { access in
+            let work = try FileItems.makeWorkFolder(in: temporary.url, .extracting, access: access)
+            #expect(lchflags(work.url.path, UInt32(UF_HIDDEN)) == 0)
+            return try FileItems.placeExtracted(
+                work, of: temporary.file("book.zip"), into: temporary.url, placement: .ownFolder, access: access
+            )
+        }
+        #expect(receipts.map(\.destination.lastPathComponent) == ["book"])
+        #expect(receipts.allSatisfy { !Self.isHidden($0.destination) })
+    }
+
+    @Test("点で始まる名前の項目は、隠しで正しいので印を外さない")
+    func dotNamedItemStaysHidden() throws {
+        let temporary = try TemporaryDirectory("write-side-dot-hidden")
+        let file = temporary.file(".sample")
+        try Data("x".utf8).write(to: file)
+        #expect(lchflags(file.path, UInt32(UF_HIDDEN)) == 0)
+        FileSystem.onCurrentThread { access in access.clearHiddenFlagLeftByTemporaryName(at: file) }
+        #expect(Self.isHidden(file))
+    }
+
+    @Test("印を外す口は「隠し」だけを外し、ロックは残す")
+    func clearHiddenFlagKeepsLock() throws {
+        let temporary = try TemporaryDirectory("write-side-clear-hidden")
+        let file = temporary.file("a.txt")
+        try Data("x".utf8).write(to: file)
+        #expect(lchflags(file.path, UInt32(UF_HIDDEN | UF_IMMUTABLE)) == 0)
+        FileSystem.onCurrentThread { access in access.clearHiddenFlagLeftByTemporaryName(at: file) }
+        #expect(!Self.isHidden(file))
+        var info = stat()
+        #expect(lstat(file.path, &info) == 0 && info.st_flags & UInt32(UF_IMMUTABLE) != 0)
+        lchflags(file.path, 0)
+    }
+
     @Test("place: 本・表紙の書き出しが書き上げたファイルを置くと、置いた後に created を知らせる")
     func placeAnnouncesChange() async throws {
         let temporary = try TemporaryDirectory("write-side-place-notice")
