@@ -101,7 +101,7 @@ nonisolated enum FileCopyEngine {
         /// 1 つのファイル(型コメント「ファイルは 1 つずつ自分で作る」)。失敗・中止なら false。
         func copyFile(from source: String, to destination: String) -> Bool {
             if allowsCloning {
-                if clonefile(source, destination, UInt32(CLONE_NOFOLLOW)) == 0 {
+                if clonefile(source, destination, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) == 0 {
                     written.add(name: source, size: pending.didCreate(destination, marking: false))
                     return true
                 }
@@ -169,6 +169,13 @@ nonisolated enum FileCopyEngine {
             context.failure = code
             return COPYFILE_QUIT
         }
+        // 自分で作ったフォルダには、copyfile が拡張属性(タグ・アイコンなど)と ACL を写さない(上の EEXIST で飛ばす)。中を写し終えてから、
+        // 権限とロックが写る前に写す(先に写すと、書き込みを拒む ACL が中を写すのを妨げる)。
+        if what == COPYFILE_RECURSE_DIR_CLEANUP, stage == COPYFILE_START,
+           copyfile(source, destination, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_ACL | COPYFILE_NOFOLLOW)) != 0 {
+            context.failure = errno
+            return COPYFILE_QUIT
+        }
         guard !isRoot, let source, let destination else { return COPYFILE_CONTINUE }
         let isStart = stage == COPYFILE_START
         var info = stat()
@@ -183,7 +190,7 @@ nonisolated enum FileCopyEngine {
                 context.failure = errno
                 return COPYFILE_QUIT
             }
-            context.pending.didCreate(String(cString: destination), marking: false)
+            context.pending.didCreate(String(cString: destination))
         } else if what == COPYFILE_RECURSE_DIR_CLEANUP, stage == COPYFILE_FINISH, lstat(source, &info) == 0 {
             context.pending.complete(at: URL(filePath: String(cString: destination), directoryHint: .isDirectory), like: info)
         } else if what == COPYFILE_RECURSE_FILE, isStart, lstat(source, &info) == 0, info.st_mode & S_IFMT == S_IFREG {

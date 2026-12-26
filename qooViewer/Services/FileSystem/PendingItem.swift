@@ -35,7 +35,7 @@ nonisolated final class PendingItem: @unchecked Sendable {
     var hasCreatedItems: Bool { made.withLock { $0?.isEmpty == false } }
 
     /// `path` に作った。大きさを返す。
-    /// - Parameter marking: 書きかけの印を付ける(中のフォルダと、一度で出来上がるクローン・リンクには付けない)。
+    /// - Parameter marking: 書きかけの印を付ける(一度で出来上がるクローン・リンクと、展開の中のフォルダには付けない)。
     @discardableResult
     func didCreate(_ path: String, marking: Bool = true) -> Int64 {
         var info = stat()
@@ -90,6 +90,12 @@ nonisolated final class PendingItem: @unchecked Sendable {
     func complete(at place: URL, like source: stat?, modified: Date? = nil) {
         var info = stat()
         guard lstat(place.path, &info) == 0 else { return }
+        // FAT・exFAT では、最初に中身を書いた時に番号が変わる。印を外す前に取り直す(`discard` が見分けられるように)。
+        if info.st_mode & S_IFMT != S_IFDIR {
+            made.withLock { items in
+                if let index = items?.lastIndex(where: { $0.path == place.path }) { items?[index].inode = UInt64(info.st_ino) }
+            }
+        }
         let now = Date()
         let date = modified ?? ItemTimestamp(info.st_mtimespec).date
         let created = source.map { ItemTimestamp($0.st_birthtimespec) } ?? ItemTimestamp(min(date, now))
@@ -112,17 +118,24 @@ nonisolated final class PendingItem: @unchecked Sendable {
 
     /// 作ったものを片付ける。失敗しても投げない(呼び出し側は既に別の失敗・中止を伝えている)。
     ///
-    /// 写ったロック(`uchg`)・0555 のフォルダは中を消すのを断るので、先に外す(自分が作ったものだからできる。2026-09-14 の監査で実測)。
+    /// 写ったロック(`uchg`)・削除を拒む ACL(macOS がホームの標準のフォルダに付けている)・0555 のフォルダは消すのを断るので、先に外す(自分が作ったものだからできる。2026-09-14 の監査で実測)。
     /// フォルダは**空のときだけ** `rmdir` する ―― `._` だけが残った exFAT のフォルダへの `rmdir` はカーネルごと固まった(2026-09-15 の実測)。
     func discard(using access: borrowing FileAccess) {
         let items = made.withLock { items in
             defer { items = nil }
             return items ?? []
         }
+        let noACL = acl_init(1)
+        defer { if let noACL { acl_free(UnsafeMutableRawPointer(noACL)) } }
         let ours = items.filter { item in
             var info = stat()
-            guard lstat(item.path, &info) == 0, UInt64(info.st_ino) == item.inode, info.st_dev == item.device else { return false }
+            // 番号が違っても、書きかけの印があれば自分のもの(FAT・exFAT の書いている途中のファイル。`complete`)。
+            guard lstat(item.path, &info) == 0, info.st_dev == item.device,
+                  UInt64(info.st_ino) == item.inode
+                    || ItemTimestamp(info.st_birthtimespec).marksUnfinished(at: URL(filePath: item.path, directoryHint: .notDirectory))
+            else { return false }
             if info.st_flags & UInt32(UF_IMMUTABLE | UF_APPEND) != 0 { lchflags(item.path, 0) }
+            if let noACL { acl_set_link_np(item.path, ACL_TYPE_EXTENDED, noACL) }
             if item.isFolder, info.st_mode & S_IRWXU != S_IRWXU { chmod(item.path, (info.st_mode & 0o7777) | S_IRWXU) }
             return true
         }
@@ -132,7 +145,12 @@ nonisolated final class PendingItem: @unchecked Sendable {
                 try? access.remove(place, .fileOnly)
                 continue
             }
-            let names = (try? FileSystem.entryNames(inFolderAt: item.path)) ?? [""]
+            var names = (try? FileSystem.entryNames(inFolderAt: item.path)) ?? [""]
+            // SMB は、書き込みの済んでいないファイルを消すと「.smbdelete…」へ改名し、少し後(実測で 0.1 秒)に消す。それまで待つ。
+            for _ in 0..<20 where names.contains(where: { $0.hasPrefix(".smbdelete") }) {
+                Thread.sleep(forTimeInterval: 0.1)
+                names = (try? FileSystem.entryNames(inFolderAt: item.path)) ?? [""]
+            }
             if names.allSatisfy({ $0.hasPrefix("._") }) {
                 for name in names { unlink(item.path + "/" + name) }
                 try? access.remove(place, .emptyFolderOnly)

@@ -6464,11 +6464,14 @@ s:So8attrlistV10commonattrs6UInt32Vvs	FS	write	?|attrlist|=commonattr	なし
 s:SC18ATTR_BIT_MAP_COUNTs5Int32Vvg	FS	write	__C_Synthesized|ATTR_BIT_MAP_COUNT|ATTR_BIT_MAP_COUNT	なし
 s:SC15ATTR_CMN_CRTIMEs5Int32Vvg	FS	write	__C_Synthesized|ATTR_CMN_CRTIME|ATTR_CMN_CRTIME	なし
 s:SC16ATTR_CMN_MODTIMEs5Int32Vvg	FS	write	__C_Synthesized|ATTR_CMN_MODTIME|ATTR_CMN_MODTIME	なし
+s:SC9CLONE_ACLs5Int32Vvg	FS	create	__C_Synthesized|CLONE_ACL|CLONE_ACL	なし
+s:So17ACL_TYPE_EXTENDEDSo10acl_type_tavg	FS	xattr	?|ACL_TYPE_EXTENDED|ACL_TYPE_EXTENDED	なし
 s:SC14CLONE_NOFOLLOWs5Int32Vvg	FS	create	__C_Synthesized|CLONE_NOFOLLOW|CLONE_NOFOLLOW	なし
 s:SC14FSOPT_NOFOLLOWs5Int32Vvg	FS	write	__C_Synthesized|FSOPT_NOFOLLOW|FSOPT_NOFOLLOW	なし
 s:SC11F_FULLFSYNCs5Int32Vvg	FS	write	__C_Synthesized|F_FULLFSYNC|F_FULLFSYNC	なし
 c:@macro@INT64_MAX	NONE	none	hdr:stdint.h|(macro)|INT64_MAX	なし
 c:@F@lchown	FS	write	hdr:unistd.h|(top)|lchown	なし
+c:@F@acl_set_link_np	FS	write	Darwin|(top)|acl_set_link_np(_:_:_:)	なし
 c:@F@setattrlist	FS	write	hdr:unistd.h|(top)|setattrlist(_:_:_:_:_:)	なし
 s:So26NSFileWriteOutOfSpaceErrorSivg	NONE	none	?|NSFileWriteOutOfSpaceError|NSFileWriteOutOfSpaceError	なし
 s:SC9F_NOCACHEs5Int32Vvg	FS	write	__C_Synthesized|F_NOCACHE|F_NOCACHE	なし

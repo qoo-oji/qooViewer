@@ -295,9 +295,10 @@ enum TransferUndo {
         var hasPermanentFailure = false
         var resolved: Set<Int> = []
 
-        // **運んだそのものだけを戻す**(FileIdentity の型コメント)。
+        // **運んだそのものだけを戻す**(FileIdentity の型コメント)。元の一部が消えている移動は、完全なのが写しだけなので触らない。
+        let incomplete = locale.text("Some of the original’s contents were already removed, so the copy was left where it is.")
         let reasons = await FileSystem.run { access in
-            receipts.map { changedReason(for: $0.destination, since: $0.identity, access: access) }
+            receipts.map { $0.sourceIsIncomplete ? incomplete : changedReason(for: $0.destination, since: $0.identity, access: access) }
         }
         var ours: [Int] = []
         // 後に動かしたものから戻す(同じ名前の項目を続けて運んだとき、前のものの場所を先に空けない)。

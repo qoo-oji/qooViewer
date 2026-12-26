@@ -602,7 +602,7 @@ actor FileItems {
                 do {
                     let carried = try Self.carry(trashURL, to: receipt.originalURL, .new, using: carrier, access: access)
                     guard let check = carried.sourceCheck else { return nil }
-                    return Self.eraseSources([(carried.receipt, check)], using: carrier, access: access)[0]
+                    return Self.eraseSources([(carried.receipt, check)], using: carrier, access: access)[0]?.reason
                 } catch {
                     return Self.failureReason(error)
                 }
@@ -753,7 +753,8 @@ actor FileItems {
             for (entry, problem) in zip(erasing, problems) {
                 guard let problem else { continue }
                 outcome.receipts[entry.receipt].sourceRemains = true
-                outcome.failures.append(FailedItem(url: outcome.receipts[entry.receipt].source, reason: problem))
+                outcome.receipts[entry.receipt].sourceIsIncomplete = problem.erasedSome
+                outcome.failures.append(FailedItem(url: outcome.receipts[entry.receipt].source, reason: problem.reason))
             }
         }
         // 最後の項目の衝突で「中止」を選ぶと、次の区切りが来ないまま終わる。そのままだと「スキップ」と同じ結果になり、
@@ -1000,27 +1001,29 @@ actor FileItems {
         return (try finishPlacing(copied, placing, from: item, written: .wholeItem, environment: environment, access: access), check)
     }
 
-    /// 別のボリュームへ写し終えた元を、1 つずつ消す。消さなかった・消せなかった項目の理由(消せたら nil)を同じ順で返す。写しには触らない ――
+    /// 別のボリュームへ写し終えた元を、1 つずつ消す。消さなかった・消せなかった項目の理由と、一部を消したか(全部消せたら nil)を同じ順で返す。写しには触らない ――
     /// 途中まで消えた元の、ただ 1 つの完全な写しかもしれない(2026-09-14 の監査で実測: 写した側を片付けて 6 ファイルを失った)。
     private nonisolated static func eraseSources(
         _ copies: [(receipt: TransferReceipt, check: SourceChangeCheck)], using carrier: Carrier, access: borrowing FileAccess
-    ) -> [String?] {
+    ) -> [(reason: String, erasedSome: Bool)?] {
         func reason(_ receipt: TransferReceipt, _ error: any Error) -> String {
             FileOperationError.sourceRemainsAfterMove(item: receipt.source, reason: failureReason(error)).localizedDescription
         }
         do {
             try settleBeforeErasing(inVolumeOf: copies[0].receipt.destination, environment: carrier.environment, access: access)
         } catch {
-            return copies.map { reason($0.receipt, error) }
+            return copies.map { (reason($0.receipt, error), false) }
         }
         return copies.map { copy in
+            var erasedSome = false
             do {
                 try removeTransferredSource(
-                    copy.receipt.source, copiedTo: copy.receipt.destination, changeCheck: copy.check, unlocking: carrier.unlocking, access: access
+                    copy.receipt.source, copiedTo: copy.receipt.destination, changeCheck: copy.check, unlocking: carrier.unlocking,
+                    onErase: { erasedSome = true }, access: access
                 )
                 return nil
             } catch {
-                return reason(copy.receipt, error)
+                return (reason(copy.receipt, error), erasedSome)
             }
         }
     }
@@ -1183,9 +1186,10 @@ actor FileItems {
     ///   1 回見るだけなので、その後の保存・ダウンロードの完了を消していた)。確かめ方はボリュームで変わる(`SourceChangeCheck`)。
     ///   フォルダは見ない(自分が中を消すと ctime が変わる)。同じ木の中のハードリンクの兄弟は、片方を消すと残りの ctime も変わるので
     ///   失敗として残る(残す側に倒れるだけ)。
+    /// - Parameter onErase: 1 つ消すたびに呼ぶ。
     nonisolated static func removeTransferredSource(
         _ source: URL, copiedTo copy: URL, changeCheck: SourceChangeCheck = .matchesContents, unlocking: Bool = false,
-        access: borrowing FileAccess
+        onErase: () -> Void = {}, access: borrowing FileAccess
     ) throws {
         let fields: ItemFields = [.kind, .size, .timestamps, .flags]
         // ロックは消す直前にその項目だけ外し、消せずに残ったら掛け直す(消えたものには何もしない)。
@@ -1232,6 +1236,7 @@ actor FileItems {
                 try unlock(sourceURL, original, access)
             }
             try access.remove(sourceURL, isDirectory ? .emptyFolderOnly : .fileOnly)
+            onErase()
         }
     }
 

@@ -609,6 +609,139 @@ struct PlacingTests {
         #expect(FileItems.changeRefusal(for: file, .delete) == .removalNotPermitted(item: file, folder: parent))
     }
 
+    @Test("途中で止まったコピーを結合で補うと、途中だった中のフォルダの日付と権限も元のものになる")
+    func mergingRestoresSubfoldersToo() async throws {
+        let source = temporary.file("src/Book")
+        try write("a", to: "src/Book/in/a.txt")
+        let date = Date(timeIntervalSince1970: 1_000_000_000)
+        try FileManager.default.setAttributes([.creationDate: date, .posixPermissions: 0o750], ofItemAtPath: source.path + "/in")
+        let copied = try temporary.directory("copied")
+        let wasMarked = Mutex(false)
+        _ = try await service.transfer([source], to: copied, .copy, options: options {
+            wasMarked.withLock { $0 = Self.isUnfinished(copied.appendingPathComponent("Book/in")) }
+        })
+        #expect(wasMarked.withLock { $0 }, "写している途中の、中のフォルダに書きかけの印が無い")
+
+        // 落ちた時の姿。
+        let inner = try temporary.directory("half/Book/in")
+        for folder in [inner, inner.deletingLastPathComponent()] {
+            chmod(folder.path, 0o700)
+            try Self.markUnfinished(folder)
+        }
+        let outcome = try await service.transfer([source], to: temporary.file("half"), .copy, options: options(.merge))
+        #expect(outcome.isCompleteSuccess)
+        #expect(Self.created(inner) == date)
+        #expect(try FileManager.default.attributesOfItem(atPath: inner.path)[.posixPermissions] as? Int == 0o750)
+    }
+
+    // MARK: - 属性と片付け(2026-12-27 のレビュー)
+
+    /// 拡張属性と、everyone(固定の GUID)への ACL を付ける。
+    private static func tag(_ url: URL, acl rule: String = "allow:read") throws {
+        #expect(setxattr(url.path, "com.example.tag", "abc", 3, 0, 0) == 0)
+        let acl = try #require(acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:\(rule)\n"))
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        #expect(acl_set_link_np(url.path, ACL_TYPE_EXTENDED, acl) == 0)
+    }
+
+    private static func hasTagAndACL(_ url: URL) -> [Bool] {
+        let acl = acl_get_link_np(url.path, ACL_TYPE_EXTENDED)
+        if let acl { acl_free(UnsafeMutableRawPointer(acl)) }
+        return [getxattr(url.path, "com.example.tag", nil, 0, 0, 0) == 3, acl != nil]
+    }
+
+    @Test("コピーすると、ファイルにもフォルダにも中のフォルダにも、拡張属性(タグなど)と ACL が写る。書き込みを拒む ACL・ロックがあっても写る", arguments: [true, false])
+    func copyKeepsExtendedAttributesAndACLs(clones: Bool) async throws {
+        try write("x", to: "src/Book/in/a.jpg")
+        try write("x", to: "src/single.jpg")
+        let names = ["Book", "Book/in", "Book/in/a.jpg", "single.jpg"]
+        for name in names { try Self.tag(temporary.file("src/\(name)"), acl: name == "Book/in" ? "deny:write" : "allow:read") }
+        let locked = ["src", "dst"].map { temporary.file("\($0)/Book/in").path }
+        lchflags(locked[0], UInt32(UF_IMMUTABLE))
+        defer { for path in locked { lchflags(path, 0) } }
+        let items = FileItems(environment: environment, allowsCloning: clones)
+        let outcome = try await items.transfer(
+            [temporary.file("src/Book"), temporary.file("src/single.jpg")], to: temporary.directory("dst"), .copy
+        )
+        #expect(outcome.isCompleteSuccess)
+        for name in names { #expect(Self.hasTagAndACL(temporary.file("dst/\(name)")) == [true, true], "\(name)") }
+    }
+
+    @Test("削除を拒む ACL の付いたフォルダ・ファイルも、作りかけなら片付ける")
+    func discardingRemovesItemsWithADenyingACL() throws {
+        let url = temporary.file("Book")
+        try FileSystem.onCurrentThread { access in
+            let item = PendingItem(target: url)
+            try item.createFolder(using: access)
+            try item.createFolder("in", using: access)
+            try item.createFile("in/a.txt", using: access).close()
+            for name in ["in/a.txt", "in"] { try Self.tag(url.appendingPathComponent(name), acl: "deny:delete") }
+            item.discard(using: access)
+        }
+        #expect(!FileItems.itemExists(at: url))
+    }
+
+    @Test("SMB が少し後に消す「.smbdelete…」だけが中に残っているフォルダは、消えるのを待って片付ける(2026-12-27、NAS で実測)")
+    func discardingWaitsForPendingSMBDeletions() throws {
+        let url = temporary.file("Book")
+        try FileSystem.onCurrentThread { access in
+            let item = PendingItem(target: url)
+            try item.createFolder(using: access)
+            let pending = url.appendingPathComponent(".smbdeleteAAA1")
+            try Data().write(to: pending)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { unlink(pending.path) }
+            item.discard(using: access)
+        }
+        #expect(!FileItems.itemExists(at: url))
+    }
+
+    @Test("中止・失敗のあとに書きかけが残らない(APFS・exFAT・FAT32): フォルダとファイルのコピー、置き換える保存", arguments: [
+        DisposableVolume.Kind.apfs, .exfat, .fat32,
+    ])
+    func nothingIsLeftBehindOnAnyVolumeKind(kind: DisposableVolume.Kind) async throws {
+        guard let volume = DisposableVolume.make(kind, "placing-cleanup") else { return }
+        func left() -> [String] {
+            ((FileManager.default.enumerator(atPath: volume.url.path)?.allObjects as? [String]) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+        }
+        for name in ["a", "b"] { try write("", to: "src/Book/\(name).bin", bytes: 4 << 20) }
+        for item in ["Book/a.bin", "Book"] {
+            let cancellation = Cancellation()
+            let outcome = try? await service.transfer(
+                [temporary.file("src/\(item)")], to: volume.url, .copy,
+                options: options(cancellation: cancellation) { cancellation.request() }
+            )
+            #expect(outcome?.wasCancelled ?? true)
+            #expect(left().isEmpty, "\(item)")
+        }
+        // 書き上がったファイルと書いている途中のファイルがあるフォルダ。
+        try FileSystem.onCurrentThread { access in
+            let item = PendingItem(target: volume.file("Half"))
+            try item.createFolder(using: access)
+            for name in ["done.bin", "half.bin"] {
+                let file = try item.createFile(name, using: access)
+                try file.write(Data(count: 100_000))
+                try file.closeSynchronized()
+            }
+            item.complete("done.bin")
+            item.discard(using: access)
+        }
+        #expect(left().isEmpty)
+        let target = volume.file("save.json")
+        try Data("old".utf8).write(to: target)
+        await #expect(throws: (any Error).self) {
+            try await service.place(at: target) { item in
+                try FileSystem.onCurrentThread { access in
+                    let file = try item.createFile(using: access)
+                    try file.write(Data(count: 100_000))
+                    try file.close()
+                }
+                throw POSIXError(.EIO)
+            }
+        }
+        #expect(left() == ["save.json"])
+        #expect(Self.text(target) == "old")
+    }
+
     // MARK: - 元を消す(表 2 の 16)
 
     @Test("別のボリュームへの移動は、写したものが落ちてから元を消す。待ちが失敗したら元が全部残り、付け替えも知らせない")
@@ -640,6 +773,39 @@ struct PlacingTests {
         #expect(Self.names(in: temporary.file("src")) == ["b.txt"])
         #expect(Self.text(sources[1]) == "changed")
         #expect(Self.names(in: moved) == ["a.txt", "b.txt", "c.txt"])
+    }
+
+    @Test("元の一部だけが消えた移動の取り消しは、ただ 1 つの完全な写しに触らず、理由を示す。元が全部残っていれば写しをゴミ箱へ")
+    func undoKeepsTheOnlyCompleteCopy() async throws {
+        guard let volume = DisposableVolume.make(.apfs, "placing-undo") else { return }
+        let names = ["a.jpg", "b.jpg", "c.jpg"]
+        for name in names { try write(name, to: "src/Book/\(name)") }
+        let source = temporary.file("src/Book")
+        let copy = volume.file("Book")
+        func move(whileSettling body: @escaping @Sendable () throws -> Void) async throws -> (receipts: [TransferReceipt], undone: FileUndoResult) {
+            var environment = environment
+            environment.settle = { _, _ in try body() }
+            let items = FileItems(environment: environment)
+            let receipts = try await items.transfer([source], to: volume.url, .move).receipts
+            return (receipts, try await TransferUndo.undo(receipts, fileOps: items) { _, _, _ in TransferOutcome() }.result)
+        }
+
+        let whole = try await move { throw ItemProblem.ioError }
+        #expect(whole.receipts.map(\.sourceIsIncomplete) == [false])
+        #expect(whole.undone == .complete)
+        #expect(Self.names(in: source) == names)
+        #expect(!FileItems.itemExists(at: copy))
+
+        let locked = source.appendingPathComponent("b.jpg").path
+        defer { lchflags(locked, 0) }
+        let partly = try await move { lchflags(locked, UInt32(UF_IMMUTABLE)) }
+        try #require(Self.names(in: source).count < names.count, "元が 1 つも消えていない")
+        #expect(partly.receipts.map(\.sourceIsIncomplete) == [true])
+        guard case .impossible(_, canRetry: false) = partly.undone else {
+            Issue.record("\(partly.undone)")
+            return
+        }
+        #expect(Self.names(in: copy) == names)
     }
 
     @Test("別のボリュームへの移動を途中で中止すると、写し終えた分だけが移り、残りは元のまま")

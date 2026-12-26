@@ -28241,6 +28241,22 @@
         }
       }
     },
+    "Some of the original’s contents were already removed, so the copy was left where it is." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of the original’s contents were already removed, so the copy was left where it is."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元の項目の一部がすでに削除されているため、コピーはそのまま残しました。"
+          }
+        }
+      }
+    },
     "Some rules would rename items that are already in their folders. They won’t rename anything until you check the changes." : {
       "localizations" : {
         "en" : {

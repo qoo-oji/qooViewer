@@ -192,8 +192,10 @@ nonisolated struct TransferReceipt: Sendable, Equatable {
     /// `.replace` で既存の項目を置き換えたか(ゴミ箱へ送れず消した場合も true)。保存データの付け替え役が、置き換えられた本の
     /// 保存データを新しい項目に残さないために使う(`FileSystemChange.replaced`)。
     var didReplace = false
-    /// 移動で、写した後に元を消せなかった(元の項目はそのまま残り、`destination` は写し)。
+    /// 移動で、写した後に元を消せなかった(元の項目は残り、`destination` は写し)。
     var sourceRemains = false
+    /// 残った元から、もう一部を消してあった(完全なのは `destination` だけ)。取り消しは写しに触らない。
+    var sourceIsIncomplete = false
 }
 
 /// 失敗した 1 件と、その理由(表示言語の文)。
