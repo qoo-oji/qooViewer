@@ -154,8 +154,9 @@ nonisolated enum ShelfFolderResolver {
     /// 一覧の 1 行が 1 冊の本か(ファイルは一覧に残っている時点で本。フォルダは規則 1・2)。棚に並ぶ本(`role`)と、次の本・前の本
     /// (`SiblingFinder`)が同じこれを使う(2026-09-22 の監査。以前はどちらも「直下に画像があるフォルダ」だけを本として、章ごとに
     /// 画像フォルダを分けた本(規則 2)をコレクションへの追加や次の本から黙って落としていた)。規則 2 は子フォルダの中を見るので、
-    /// 直下に画像の無いフォルダでだけ確かめる。
+    /// 直下に画像の無いフォルダでだけ確かめる。書いている途中・途中で止まった項目(`PendingItem`)は本にしない。
     static func isBookEntry(_ entry: DirectoryBrowser.Entry, access: borrowing FileAccess) -> Bool {
+        if let created = entry.creationDate, ItemTimestamp(created).marksUnfinished(at: entry.url) { return false }
         guard entry.isDirectory else { return true }
         if entry.containsImageFile { return true }
         return entry.containsSubdirectory && isSingleBookFolder(entry.url, access: access)

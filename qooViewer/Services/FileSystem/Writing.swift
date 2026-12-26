@@ -2,17 +2,16 @@ import Foundation
 
 // MARK: - 書く口(計画 fs-commonization の表 3 の write・WriteTarget)
 
-/// 書いてよい所(表 3 の `WriteTarget`)。**機能が書けるのは窓口の一時の場所の中だけ**で、利用者の場所に残すものは書き上げてから
-/// `FileItems.place` で置く(表 2 の 14)。任意の URL(`anyPlace`)へ書くのは窓口の中と保存データの窓口だけ(表 1 の 8)。
+/// 書いてよい所(表 3 の `WriteTarget`)。利用者の場所に残すものは `FileItems` が渡す書きかけの項目に書き、置くのも `FileItems`。任意の URL(`anyPlace`)へ書くのは窓口の中と保存データの窓口だけ(表 1 の 8)。
 nonisolated enum WriteTarget: Sendable {
-    /// 窓口が払い出した一時の項目(`FileAccess.temporaryFile`)。
-    case temporary(TemporaryFile)
+    /// 書いている途中の項目(`FileItems` が渡す)。
+    case pending(PendingItem)
     /// 任意の場所(窓口の中と保存データの窓口だけ)。
     case anyPlace(URL)
 
     var url: URL {
         switch self {
-        case .temporary(let file): file.url
+        case .pending(let item): item.url
         case .anyPlace(let url): url
         }
     }
@@ -30,15 +29,13 @@ nonisolated extension FileAccess {
 
 nonisolated extension FileAccess {
     /// フォルダを作る(表 3 の createFolder。既定は `createDirectory(withIntermediateDirectories: true)` と同じ ―― 在れば何もしない)。
-    /// `ownerOnly` は所有者だけが読み書きできるフォルダ(0o700 ―― 「置き換える」の退避の入れ物。書いている途中を他人に見せない。段 6)。
-    func createFolder(_ url: URL, intermediate: Bool = true, failsIfExists: Bool = false, ownerOnly: Bool = false) throws {
-        let attributes: [FileAttributeKey: Any]? = ownerOnly ? [.posixPermissions: 0o700] : nil
+    func createFolder(_ url: URL, intermediate: Bool = true, failsIfExists: Bool = false) throws {
         if intermediate, !failsIfExists {
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: attributes)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return
         }
         if intermediate { try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true) }
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: attributes)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
     }
 
     /// 移す(表 3 の move)。宛先が在れば置き換えずに失敗する(`moveItem`)。失敗は OS のエラーのまま。使うのは文書の窓口

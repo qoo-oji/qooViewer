@@ -26,6 +26,8 @@ struct FileBrowserIntegrationTests {
         let appState: AppState
         let actions = FileBrowserActions()
         let presenter = FileBrowserOperationsTests.ScriptedPresenter()
+        /// ビューアで開いている本の代わり。
+        let openBooks = OpenBookPaths()
 
         init(_ label: String, isPrivate: Bool = false) throws {
             temporary = try TemporaryDirectory(label)
@@ -39,6 +41,9 @@ struct FileBrowserIntegrationTests {
             state.preferences = preferences
             state.isPrivate = isPrivate
             state.operations.presenter = presenter
+            state.operations.fileOps = FileItems(
+                environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")).reading(openBooks)
+            )
             appState = AppState(isPrivateWindow: isPrivate, usesPageListCache: false)
             appState.preferences = preferences
             appState.fileBrowser = state
@@ -795,7 +800,7 @@ struct FileBrowserIntegrationTests {
         let book = fixture.entry(bookURL)
         let folder = fixture.entry(shelf)
         let other = fixture.entry(try fixture.archive("other.cbz", number: 2))
-        fixture.state.operations.openBookPaths = { [bookURL.path] }
+        fixture.openBooks.paths = [bookURL.path]
 
         func enabled(_ command: FileBrowserMenuCommand, _ entries: [FileBrowserEntry]) -> Bool {
             command.isEnabled(in: FileBrowserMenuContext(kind: .file, entries: entries, folder: nil), actions: fixture.actions)
@@ -1148,7 +1153,7 @@ struct FileBrowserIntegrationTests {
         #expect(enabled([book]))
         #expect(!enabled([book, elsewhere]))
         // 元の項目は変えないので、ビューアで開いている本でも作れる(名前の変更・ゴミ箱は淡色になる)。
-        fixture.state.operations.openBookPaths = { [book.url.path] }
+        fixture.openBooks.paths = [book.url.path]
         #expect(enabled([book]))
         #expect(!fixture.actions.canChange([book]))
         fixture.preferences.fileBrowserReadOnly = true

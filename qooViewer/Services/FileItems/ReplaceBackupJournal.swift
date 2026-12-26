@@ -1,22 +1,12 @@
 import Foundation
 
-/// **「置き換える」の途中でアプリが落ちても、置き換えられるはずだった元の項目を見失わない**
-/// (改善要望7 段階 4b、2026-09-14。qooLibrary の同名の型 [NV-92] を写したもの)。
+/// 1.94 までの版が「置き換える」の途中で落ちて残した元の項目を、起動時に元の場所へ戻す(2026-09-14)。
 ///
-/// ■ 何が起きるか
-/// `.replace` は健康なファイルを書き潰さないよう、**既存の項目を同じフォルダの
-/// `.qooViewer-replace-<UUID>/<元の名前>` へ退避してから書く**。書き終えたら退避をゴミ箱へ、失敗したら元へ戻す
-/// (FileItems.checkConflict / carry)。その間に落ちると元の項目は隠しフォルダの中に残り、
-/// Finder にもこのアプリにも見えない ―― 利用者から見れば**ファイルが消えた**。
-/// 別ボリュームへ大きなファイルを置き換えで書くなら、この窓は分単位で開いたままになる。
+/// 1.94 までは、既存の項目を同じフォルダの `.qooViewer-replace-<UUID>/<元の名前>` へ退避してから書き、退避の場所をここに記録していた。
+/// 今は書き終えるまで元の項目に触らない(`FileItems.exchange`)ので、**新しい記録は作らない**。古い記録が残っている間だけ働き、
+/// 無ければ 1 回の stat で終わる。
 ///
-/// ■ なぜ走査ではなく記録なのか
-/// 退避は利用者が選んだ書き込み先に作られるので、起動時に探すにはボリュームを走査するしかない。
-/// **作る前に「これから作る」と書き、片付けたら消す。** 起動時は記録だけを読めばよく、通常時は
-/// 記録のファイル自体が無いので 1 回の stat で終わる。
-///
-/// ■ 同期 API
-/// 呼ぶのは FileSystem.run の中を走るブロッキング側なので await できない。書き込みは `.replace` のときだけ。
+/// 同期 API(呼ぶのは FileSystem.run の中)。
 nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     /// 本番の記録。テスト中はプロセスごとの一時フォルダ(`DocumentRef.replaceBackups`)。
     static let shared = ReplaceBackupJournal()
@@ -41,6 +31,8 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    /// 退避用の隠しフォルダの名前の頭。
+    static let holderPrefix = ".qooViewer-replace-"
     /// 記録のファイル(文書の窓口。段 10)。
     let document: DocumentRef
 
@@ -48,29 +40,6 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     ///   記録を、そのボリュームの上から読むことはできない)。読み書きは呼ぶ側の FileSystem の上(ファイル操作のエンジンと復旧)。
     init(document: DocumentRef = .replaceBackups) {
         self.document = document
-    }
-
-
-    // MARK: - 記録
-
-    /// **退避を作る直前に呼ぶ。** 作った後に書くと、その間に落ちたら記録が無い。
-    func record(backup: URL, target: URL, access: borrowing FileAccess) {
-        let entry = Entry(backupPath: backup.path, targetPath: target.path)
-        mutate(access: access) { entries in
-            entries.removeAll { $0.backupPath == entry.backupPath }
-            entries.append(entry)
-        }
-    }
-
-    /// 退避を片付け終えたら呼ぶ(ゴミ箱へ送った / 元へ戻した / 消した / そもそも作れなかった)。
-    func forget(backup: URL, access: borrowing FileAccess) {
-        mutate(access: access) { entries in entries.removeAll { $0.backupPath == backup.path } }
-    }
-
-    /// いま記録されている件数。**検証のための口**(「退避を作る前に記録している」は、書いている最中に
-    /// 覗く以外に確かめようがない)。
-    func pendingBackupCount(access: borrowing FileAccess) -> Int {
-        load(access: access).count
     }
 
     // MARK: - 起動時の復旧
@@ -95,8 +64,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
             //
             // **「無い」と「今は見えない」を分ける**(2026-09-14 の監査で発見)。退避先のボリュームが外れたまま起動すると
             // lstat は ENOENT を返すので、以前はここで「片付いていた」として記録を捨てていた。繋ぎ直しても元の項目は
-            // `.qooViewer-replace-<UUID>/` に隠れたまま二度と知らされない(`restoreReplacedItem` が「次は繋がっているかも
-            // しれない」と残した記録を、起動時の復旧が打ち消していた)。サンドボックスの許可を取り消したときの
+            // `.qooViewer-replace-<UUID>/` に隠れたまま二度と知らされない。サンドボックスの許可を取り消したときの
             // EPERM / EACCES も同じく「見えない」側。
             switch Self.presence(of: backup, mounts: mounts, access: access) {
             case .present:
@@ -120,7 +88,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
                 continue
             }
             do {
-                try access.move(backup, to: target, replacing: .never)
+                try FileItems.moveIntoPlace(backup, to: target, unlocking: true, access: access)
                 Self.removeHolderIfEmpty(holder, access: access)
                 outcomes.append(.restored(target: target))
             } catch {
@@ -159,7 +127,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     /// 退避用の隠しフォルダ(`.qooViewer-replace-<UUID>`)が空なら消す。rmdir は中身があれば失敗するので、
     /// 利用者のファイルを巻き込むことはない。
     static func removeHolderIfEmpty(_ holder: URL, access: borrowing FileAccess) {
-        guard holder.lastPathComponent.hasPrefix(FileItems.replaceHolderPrefix) else { return }
+        guard holder.lastPathComponent.hasPrefix(Self.holderPrefix) else { return }
         try? access.remove(holder, .emptyFolderOnly)
     }
 

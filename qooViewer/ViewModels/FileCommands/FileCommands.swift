@@ -47,6 +47,8 @@ final class MoveFilesCommand: FileCommand {
     let completionSound: SystemSoundEffect? = .operationComplete
     var primaryItems: [URL] { items }
     var placedItems: [URL] { outcome.receipts.map(\.destination) }
+    func itemsToChange(isRedo: Bool) -> [URL] { isRedo ? items + replacedItems : placedItems }
+    private var replacedItems: [URL] { outcome.receipts.filter(\.didReplace).map(\.destination) }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         remainingToUndo = nil
@@ -97,6 +99,8 @@ final class CreateItemsCommand: FileCommand {
     let primaryItems: [URL]
     private(set) var receipts: [TransferReceipt] = []
     var placedItems: [URL] { receipts.map(\.destination) }
+    /// やり直しで変えるのは、置き換える相手だけ(写す元は変えない)。
+    func itemsToChange(isRedo: Bool) -> [URL] { isRedo ? receipts.filter(\.didReplace).map(\.destination) : placedItems }
 
     private init(
         name: @escaping (Locale) -> String, sound: SystemSoundEffect? = .operationComplete, primaryItems: [URL] = [], fileOps: FileItems,
@@ -136,10 +140,10 @@ final class CreateItemsCommand: FileCommand {
             name: { $0.text(items, one: "Compression of “%@”", many: "Compression of %lld Items") }, fileOps: fileOps
         ) { redoContext in
             let context = redoContext ?? context
-            guard let receipt = try await fileOps.compress(
+            let receipt = try await fileOps.compress(
                 items, into: destination, baseName: baseName, fileExtension: fileExtension,
                 progress: context.progress, cancellation: context.cancellation
-            ) else { throw CancellationError() }
+            )
             return ([receipt], .success)
         }
     }
@@ -222,7 +226,7 @@ enum TransferUndo {
             return .impossible(reason: error.localizedDescription, canRetry: isUnchanged && canRetryTrashing(after: error))
         }
         failures += trashed.failures
-        // 「置き換える」で退避した元の項目があれば、空いた場所へ戻す(送れた項目の分だけ。置き換えるのはコピーだけ)。
+        // 「置き換える」でゴミ箱へ入れた元の項目があれば、空いた場所へ戻す(送れた項目の分だけ。置き換えるのはコピーだけ)。
         let sent = Set(trashed.receipts.map(\.originalURL))
         let replaced = ours.filter { sent.contains($0.destination) }.compactMap { receipt in
             receipt.replacedItemInTrash.map {
@@ -291,9 +295,13 @@ enum TransferUndo {
         var hasPermanentFailure = false
         var resolved: Set<Int> = []
 
-        // **運んだそのものだけを戻す**(FileIdentity の型コメント)。
-        let reasons = await FileSystem.run { access in
-            receipts.map { changedReason(for: $0.destination, since: $0.identity, access: access) }
+        // **運んだそのものだけを戻す**(FileIdentity の型コメント)。元の一部が消えている移動は、完全なのが写しだけなので触らない。
+        let incomplete = locale.text("Some of the original’s contents were already removed, so the copy was left where it is.")
+        // 元が残った移動でも、その元がもう無ければ(利用者が後で消した)、写しは普通の移動と同じく元の場所へ戻す(ゴミ箱へ送ると、
+        // ただ 1 つの写しが元の場所から消える。2026-12-27 のレビュー)。
+        let (reasons, sourceRemains) = await FileSystem.run { access in
+            (receipts.map { $0.sourceIsIncomplete ? incomplete : changedReason(for: $0.destination, since: $0.identity, access: access) },
+             receipts.map { $0.sourceRemains && access.exists($0.source, followingLinks: false) })
         }
         var ours: [Int] = []
         // 後に動かしたものから戻す(同じ名前の項目を続けて運んだとき、前のものの場所を先に空けない)。
@@ -305,6 +313,21 @@ enum TransferUndo {
             } else {
                 ours.append(index)
             }
+        }
+        // 元を消せずに残っている移動は、置いた写しをゴミ箱へ(元の場所へ戻すと 2 つになる)。
+        let copies = ours.filter { sourceRemains[$0] }
+        if !copies.isEmpty {
+            ours.removeAll { sourceRemains[$0] }
+            switch await trashCreated(copies.map { receipts[$0] }, fileOps: fileOps) {
+            case .complete, .stopped: (moved, succeeded) = (copies.count, copies.count)
+            case let .partial(count, problems):
+                (moved, succeeded) = (count, count)
+                failures += problems
+            case let .impossible(reason, canRetry):
+                failures += copies.map { FailedItem(url: receipts[$0].destination, reason: reason) }
+                hasPermanentFailure = hasPermanentFailure || !canRetry
+            }
+            resolved.formUnion(copies)
         }
         // 戻す先(元のフォルダ)ごとの組。組の並びは、その組の最後に運んだ項目の順。
         // 組は辞書で引く(2026-09-15 の 4 回目の監査。以前は組の列を線形に探したので、多くのフォルダから集めた数万件の移動の取り消しが
@@ -472,6 +495,7 @@ final class RenameFileCommand: FileCommand {
     }
 
     var placedItems: [URL] { receipt.map { [$0.renamed] } ?? [] }
+    func itemsToChange(isRedo: Bool) -> [URL] { isRedo ? [item] : placedItems }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         receipt = try await fileOps.rename(item, to: newName, unlockingLocked: unlockingLocked)
@@ -509,6 +533,7 @@ final class BulkRenameFileCommand: FileCommand {
     private let fileOps: FileItems
     private(set) var receipts: [RenameReceipt] = []
     var placedItems: [URL] { receipts.map(\.renamed) }
+    func itemsToChange(isRedo: Bool) -> [URL] { isRedo ? renames.map(\.item) : placedItems }
 
     init(
         renames: [(item: URL, newName: String)], unlockingLocked: Bool = false,
@@ -597,6 +622,7 @@ final class TrashFilesCommand: FileCommand {
     }
 
     let completionSound: SystemSoundEffect? = .moveToTrash
+    func itemsToChange(isRedo: Bool) -> [URL] { isRedo ? items : outcome.receipts.compactMap(\.trashURL) }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         outcome = try await fileOps.moveToTrash(items, unlockingLocked: unlockingLocked)
@@ -647,6 +673,7 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
 
     let isUndoable = false
     let completionSound: SystemSoundEffect? = .permanentDelete
+    func itemsToChange(isRedo: Bool) -> [URL] { items }
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         outcome = await fileOps.deletePermanently(items, unlockingLocked: unlockingLocked)
@@ -665,6 +692,7 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
 final class CreateFolderCommand: FileCommand {
     let url: URL
     var placedItems: [URL] { [url] }
+    func itemsToChange(isRedo: Bool) -> [URL] { isRedo ? [] : [url] }
     private let fileOps: FileItems
     /// 作った直後のフォルダの実体(FileIdentity の型コメント)。
     private var identity: FileIdentity?

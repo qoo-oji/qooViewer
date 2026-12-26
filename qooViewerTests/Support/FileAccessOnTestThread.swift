@@ -238,12 +238,19 @@ nonisolated extension AutoRenameFileSystem {
 }
 
 nonisolated extension ZipCompressor {
-    /// 固めて置くまで(窓口の `FileItems.compressPlacing` ―― 作業フォルダに固め、確かめ、置く)。
+    /// 固めて置くまで(`FileItems.compress` の中と同じ、書いて置く 2 つの口を通す)。
     static func compress(
         _ sources: [Source], into folder: URL, baseName: String, fileExtension: String, tracker: ProgressTracker
-    ) throws -> URL? {
-        try FileSystem.onCurrentThread {
-            try FileItems.compressPlacing(sources, into: folder, baseName: baseName, fileExtension: fileExtension, tracker: tracker, access: $0)
+    ) throws -> URL {
+        try FileSystem.onCurrentThread { access in
+            let name = baseName + "." + fileExtension
+            let placing = Placing.numbered(for: name, isDirectory: false)
+            let zip = try FileItems.beginPlacing(folder.appendingPathComponent(name), placing, access: access) {
+                try compress(sources, into: $0, tracker: tracker, access: access)
+            }
+            return try FileItems.finishPlacing(
+                zip, placing, from: folder, written: .zip(entryCount: sources.count), environment: .live, access: access
+            ).destination
         }
     }
 }
@@ -267,7 +274,7 @@ nonisolated extension FileItems {
         FileSystem.onCurrentThread { lockedItems(atOrUnder: url, stopAtFirst: stopAtFirst, access: $0) }
     }
 
-    static func removeTransferredSource(_ source: URL, copiedTo copy: URL, changeCheck: SourceChangeCheck = .none) throws {
+    static func removeTransferredSource(_ source: URL, copiedTo copy: URL, changeCheck: SourceChangeCheck = .matchesContents) throws {
         try FileSystem.onCurrentThread { try removeTransferredSource(source, copiedTo: copy, changeCheck: changeCheck, access: $0) }
     }
 
@@ -283,10 +290,6 @@ nonisolated extension FileItems {
         FileSystem.onCurrentThread { isMergeableFolder(url, access: $0) }
     }
 
-    static func removePartialWrite(at url: URL) {
-        FileSystem.removePartialWrite(at: url)
-    }
-
     static func isTransientRemovalFailure(_ error: any Error) -> Bool {
         FileSystem.isTransientRemovalFailure(error)
     }
@@ -299,8 +302,8 @@ nonisolated extension FileItems {
         FileSystem.onCurrentThread { isOnSameVolume(item, folder, mounts: mounts, access: $0) }
     }
 
-    static func replaceRefusal(for target: URL, protectedPaths: [String]) -> FileOperationError? {
-        FileSystem.onCurrentThread { replaceRefusal(for: target, protectedPaths: protectedPaths, access: $0) }
+    static func changeRefusal(for item: URL, _ change: ItemChange) -> FileOperationError? {
+        FileSystem.onCurrentThread { changeRefusal(for: item, change, environment: .live, access: $0) }
     }
 
     static func replacedItemOverlaps(_ target: URL, anyOf paths: [String]) -> Bool {
@@ -653,16 +656,16 @@ nonisolated extension PDFCatalogAugmenter {
 }
 
 nonisolated extension ReplaceBackupJournal {
-    func record(backup: URL, target: URL) {
-        FileSystem.onCurrentThread { record(backup: backup, target: target, access: $0) }
+    /// 1.94 までの版が書いた記録(今の版は新しく書かない)。
+    func record(backup: URL, target: URL) throws {
+        let data = try JSONEncoder().encode(entries() + [Entry(backupPath: backup.path, targetPath: target.path)])
+        try FileSystem.onCurrentThread { try document.folder.write(data, as: document.name, recording: .kept, using: $0) }
     }
 
-    func forget(backup: URL) {
-        FileSystem.onCurrentThread { forget(backup: backup, access: $0) }
-    }
+    func pendingBackupCount() -> Int { entries().count }
 
-    func pendingBackupCount() -> Int {
-        FileSystem.onCurrentThread { pendingBackupCount(access: $0) }
+    private func entries() -> [Entry] {
+        FileSystem.onCurrentThread { document.read(using: $0) }.flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
     }
 }
 

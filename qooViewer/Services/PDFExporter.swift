@@ -21,7 +21,7 @@ nonisolated enum PDFExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: PendingItem) async throws -> Written {
         let source = try BookExportSource(input, options: options)
         let pageLoader = source.pageLoader
 
@@ -91,8 +91,9 @@ nonisolated enum PDFExporter {
         var pageNumberByOriginalKey: [String: Int] = [:]
         var pageNumber = 0
         var context: CGContext?
+        var output: PDFOutput?
         for page in source.orderedPages {
-            // 書き出しの「キャンセル」はページごとに見る(2026-10-04 の監査 TW-4。書きかけは呼び出し側が一時ファイルごと捨てる)。
+            // 書き出しの「キャンセル」はページごとに見る(2026-10-04 の監査 TW-4。書きかけは`FileItems.place`が捨てる)。
             try Task.checkCancellation()
             guard let originalIndex = source.originalIndexByKey[page.sortKey] else { continue }
 
@@ -150,16 +151,14 @@ nonisolated enum PDFExporter {
             if let context {
                 pdfContext = context
             } else {
-                // 書き出し先はいつも窓口が払い出したばかりの一時の項目(`BookExportViewModel.write` ―― `TemporaryKind.forPlacing`)なので、
-                // 消しておく既存のファイルは無い(段 5 までは在れば消していた)。ページを描く CGContext はその場で書くので、描画と一緒に
-                // このタスクの上に残る(docs/08「共通の流れ」)。
-                // 書かせる枠組み(CGPDFContext)へは、書き先の許可を握った URL で(表 3 の frameworkURL の書く側)。
-                let target = FileSystem.frameworkURL(writingTo: destination)
-                guard let created = CGContext(
-                    target.url as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary
-                ) else {
-                    throw BookExportError.creationFailed
-                }
+                // ページを描く CGContext はその場で書くので、描画と一緒にこのタスクの上に残る(docs/08「共通の流れ」)。
+                // **自分で書く**(2026-12-26): URL を渡して書かせると、書き込みの失敗(容量不足・共有の切断)がどこからも返らず、
+                // 途中で切れた PDF が成功として置かれる。
+                let file = try await FileSystem.run { try destination.createFile(using: $0) }
+                let sink = PDFOutput(file: file)
+                guard let consumer = sink.makeConsumer(), let created = CGContext(consumer: consumer, mediaBox: nil, auxiliaryInfo as CFDictionary)
+                else { throw BookExportError.creationFailed }
+                output = sink
                 context = created
                 pdfContext = created
             }
@@ -191,6 +190,11 @@ nonisolated enum PDFExporter {
             CGPDFContextSetOutline(context, outline)
         }
         context.closePDF()
+        do {
+            try await FileSystem.run { [output] _ in try output?.finish() }
+        } catch {
+            throw BookExportError.writeFailed(.pdf, underlying: error)
+        }
 
         // Document Catalogにしか置けない情報を、書き終わったファイルへ追記する。
         // CGPDFContextにはこれらを書き込む手段が無い(PDFCatalogAugmenterのコメント参照)。
@@ -211,7 +215,49 @@ nonisolated enum PDFExporter {
                 for: input.forcedDisplayMode, direction: input.readingDirection
             )
         )
-        try await FileSystem.run { access in try PDFCatalogAugmenter.apply(augmentation, to: destination, access: access) }
+        try await FileSystem.run { access in try PDFCatalogAugmenter.apply(augmentation, to: .pending(destination), access: access) }
+        return .file
+    }
+
+    /// CGPDFContext が書くバイト列の受け口。書けなかった理由を覚えておく(CoreGraphics は、書けなくても描き続けて何も言わない)。
+    /// 数バイトずつ来るので、溜めてから書く(そのまま書くと、60 ページの書き出しが 4 倍かかった ―― 2026-12-26 の実測)。
+    private final class PDFOutput: @unchecked Sendable {
+        private let file: WritableFile
+        private var buffer = Data()
+        private var failure: (any Error)?
+
+        init(file: WritableFile) {
+            self.file = file
+        }
+
+        private func flush() {
+            defer { buffer.removeAll(keepingCapacity: true) }
+            guard failure == nil else { return }
+            do { try file.write(buffer) } catch { failure = error }
+        }
+
+        /// 残りを書いて閉じる。途中で書けなかったなら、その理由を投げる。
+        func finish() throws {
+            flush()
+            if let failure { throw failure }
+            try file.close()
+        }
+
+        func makeConsumer() -> CGDataConsumer? {
+            var callbacks = CGDataConsumerCallbacks(
+                putBytes: { info, bytes, count in
+                    guard let info else { return 0 }
+                    let output = Unmanaged<PDFOutput>.fromOpaque(info).takeUnretainedValue()
+                    output.buffer.append(bytes.assumingMemoryBound(to: UInt8.self), count: count)
+                    if output.buffer.count >= 1 << 20 { output.flush() }
+                    return output.failure == nil ? count : 0
+                },
+                releaseConsumer: { info in
+                    if let info { Unmanaged<PDFOutput>.fromOpaque(info).release() }
+                }
+            )
+            return CGDataConsumer(info: Unmanaged.passRetained(self).toOpaque(), cbks: &callbacks)
+        }
     }
 
     /// ブックマーク一覧を、CGPDFContextSetOutlineが受け取る形式のCFDictionary木へ変換する

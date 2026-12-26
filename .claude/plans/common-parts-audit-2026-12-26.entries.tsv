@@ -1,0 +1,459 @@
+番号	入口	場所	外から呼ぶ関数の数	呼び出し側に残す義務
+1	bookmark(for:use:)	Services/FileSystem/Access.swift:62	4	残さない
+2	resolveBookmark(_:purpose:)	Services/FileSystem/Access.swift:71	4	残さない
+3	bookmarkRecordedPath(_:)	Services/FileSystem/Access.swift:129	1	残さない
+4	beginAccess(_:)	Services/FileSystem/Access.swift:135	38	K 始めと終わりの対
+5	beginAccess(_:)	Services/FileSystem/Access.swift:140	4	K 始めと終わりの対
+6	frameworkURL(for:)	Services/FileSystem/Access.swift:150	8	残さない
+7	getter:isOpen	Services/FileSystem/Access.swift:187	4	残さない
+8	getter:urls	Services/FileSystem/Access.swift:190	2	残さない
+9	end()	Services/FileSystem/Access.swift:193	44	K 始めと終わりの対
+10	handOff(releaseAfter:)	Services/FileSystem/Access.swift:213	5	残さない
+11	aliasRecordedPath(_:)	Services/FileSystem/Access.swift:231	1	残さない
+12	resolveAlias(_:purpose:)	Services/FileSystem/Access.swift:239	1	残さない
+13	withoutDownloading(_:)	Services/FileSystem/FileAccess.swift:19	1	残さない
+14	isDataless(_:)	Services/FileSystem/FileAccess.swift:38	5	残さない
+15	treeContainsDataless(_:)	Services/FileSystem/FileAccess.swift:44	1	残さない
+16	linkTarget(of:)	Services/FileSystem/FileAccess.swift:66	3	残さない
+17	extendedAttribute(_:of:followingLinks:)	Services/FileSystem/FileAccess.swift:78	3	残さない
+18	setExtendedAttribute(_:_:of:)	Services/FileSystem/FileAccess.swift:100	1	残さない
+19	getter:hasCompleteCopy	Services/FileSystem/FileCopyEngine.swift:41	1	残さない
+20	stagingNameBytes	Services/FileSystem/FileCopyEngine.swift:52	1	残さない
+21	run(cancellation:urgency:touching:_:)	Services/FileSystem/FileSystem.swift:56	28	D 応答しない相手への期限
+22	run(cancellation:urgency:touching:_:)	Services/FileSystem/FileSystem.swift:70	198	D 応答しない相手への期限
+23	submit(urgency:_:)	Services/FileSystem/FileSystem.swift:99	5	残さない
+24	onCurrentThread(_:)	Services/FileSystem/FileSystem.swift:105	3	残さない
+25	getter:isInsideOnCurrentThreadOnMain	Services/FileSystem/FileSystem.swift:113	1	残さない
+26	withDeadline(_:_:)	Services/FileSystem/FileSystem.swift:169	29	D 応答しない相手への期限
+27	init()	Services/FileSystem/FileSystem.swift:274	9	残さない
+28	request()	Services/FileSystem/FileSystem.swift:283	8	残さない
+29	getter:isRequested	Services/FileSystem/FileSystem.swift:289	6	残さない
+30	getter:isRequestedInCurrentScope	Services/FileSystem/FileSystem.swift:297	28	残さない
+31	fileURL(path:isFolder:)	Services/FileSystem/FileSystem.swift:326	5	残さない
+32	getter:fileIOSeconds	Services/FileSystem/FileSystem.swift:333	4	残さない
+33	move(_:to:replacing:)	Services/FileSystem/ItemChanges.swift:33	10	残さない
+34	remove(_:_:)	Services/FileSystem/ItemChanges.swift:50	9	残さない
+35	copyItem(_:to:allowsCloning:onBytesCopied:)	Services/FileSystem/ItemChanges.swift:72	1	残さない
+36	clearHiddenFlagLeftByTemporaryName(at:)	Services/FileSystem/ItemChanges.swift:86	3	A 一時の置き場所と片付け
+37	trashNow(_:)	Services/FileSystem/ItemChanges.swift:94	1	残さない
+38	writeAlias(_:to:)	Services/FileSystem/ItemChanges.swift:102	1	残さない
+39	synchronize(_:)	Services/FileSystem/ItemChanges.swift:113	1	B 書いたファイルの確かめ
+40	trash(_:)	Services/FileSystem/ItemChanges.swift:129	1	残さない
+41	pathLimit(at:)	Services/FileSystem/ItemChanges.swift:245	1	残さない
+42	init(errno:)	Services/FileSystem/ItemInfo.swift:30	1	O 失敗の文
+43	getter:representativeErrno	Services/FileSystem/ItemInfo.swift:63	4	残さない
+44	hidden	Services/FileSystem/ItemInfo.swift:97	2	残さない
+45	immutable	Services/FileSystem/ItemInfo.swift:99	2	残さない
+46	kind	Services/FileSystem/ItemInfo.swift:120	60	残さない
+47	size	Services/FileSystem/ItemInfo.swift:121	8	残さない
+48	node	Services/FileSystem/ItemInfo.swift:122	2	残さない
+49	flags	Services/FileSystem/ItemInfo.swift:123	4	残さない
+50	timestamps	Services/FileSystem/ItemInfo.swift:124	8	残さない
+51	permissions	Services/FileSystem/ItemInfo.swift:125	2	残さない
+52	package	Services/FileSystem/ItemInfo.swift:126	11	残さない
+53	alias	Services/FileSystem/ItemInfo.swift:127	3	残さない
+54	hidden	Services/FileSystem/ItemInfo.swift:128	1	残さない
+55	fileSize	Services/FileSystem/ItemInfo.swift:129	17	残さない
+56	totalSize	Services/FileSystem/ItemInfo.swift:130	4	残さない
+57	allocatedSize	Services/FileSystem/ItemInfo.swift:131	1	残さない
+58	dates	Services/FileSystem/ItemInfo.swift:132	14	残さない
+59	localizedName	Services/FileSystem/ItemInfo.swift:133	5	残さない
+60	nameOnDisk	Services/FileSystem/ItemInfo.swift:134	1	残さない
+61	typeDescription	Services/FileSystem/ItemInfo.swift:135	1	残さない
+62	accessibility	Services/FileSystem/ItemInfo.swift:136	7	残さない
+63	volume	Services/FileSystem/ItemInfo.swift:137	1	残さない
+64	info(_:followingLinks:_:)	Services/FileSystem/ItemInfo.swift:198	81	残さない
+65	fileURL(path:)	Services/FileSystem/ItemInfo.swift:263	13	残さない
+66	exists(_:followingLinks:)	Services/FileSystem/ItemInfo.swift:268	23	C 状態の読み分け
+67	init(_:)	Services/FileSystem/ItemInfo.swift:325	1	残さない
+68	getter:date	Services/FileSystem/ItemInfo.swift:332	3	残さない
+69	init(foundationError:)	Services/FileSystem/ItemInfo.swift:340	3	O 失敗の文
+70	childFailure	Services/FileSystem/Listing.swift:27	7	残さない
+71	getter:name	Services/FileSystem/Listing.swift:35	18	残さない
+72	list(_:_:_:)	Services/FileSystem/Listing.swift:49	14	C 状態の読み分け
+73	forEachItem(in:_:_:_:)	Services/FileSystem/Listing.swift:67	17	残さない
+74	stamp(_:)	Services/FileSystem/MoveVerification.swift:24	1	残さない
+75	init(data:)	Services/FileSystem/ReadableFile.swift:28	1	残さない
+76	read(at:into:)	Services/FileSystem/ReadableFile.swift:43	7	残さない
+77	openForReading(_:expectsToReadAll:followingLinks:readsOnce:)	Services/FileSystem/ReadableFile.swift:63	7	残さない
+78	read(_:range:mapped:)	Services/FileSystem/ReadableFile.swift:89	15	残さない
+79	isOnNetworkVolume(_:mounts:)	Services/FileSystem/ReadableFile.swift:146	2	残さない
+80	shared	Services/FileSystem/ReadableFile.swift:714	2	残さない
+81	getter:liveCount	Services/FileSystem/ReadableFile.swift:775	1	残さない
+82	releaseHolds(onVolume:)	Services/FileSystem/ReadableFile.swift:783	1	残さない
+83	sessionDirectory	Services/FileSystem/TemporaryFileStore.swift:39	3	残さない
+84	discard(using:)	Services/FileSystem/TemporaryFileStore.swift:153	4	A 一時の置き場所と片付け
+85	didPlace()	Services/FileSystem/TemporaryFileStore.swift:159	1	A 一時の置き場所と片付け
+86	temporaryFile(_:extension:)	Services/FileSystem/TemporaryFileStore.swift:176	3	A 一時の置き場所と片付け
+87	removeTemporaryItemsOfThisLaunch(_:)	Services/FileSystem/TemporaryFileStore.swift:207	1	残さない
+88	isTemporaryItem(_:)	Services/FileSystem/TemporaryFileStore.swift:215	3	残さない
+89	sweepPlacingLeftovers(in:now:)	Services/FileSystem/TemporaryFileStore.swift:224	1	A 一時の置き場所と片付け
+90	spillToTemporaryFile(extension:in:_:)	Services/FileSystem/TemporaryFileStore.swift:272	1	残さない
+91	temporaryUsage(root:session:)	Services/FileSystem/TemporaryFileStore.swift:336	1	残さない
+92	hasTrash(for:mounts:access:)	Services/FileSystem/TrashAvailability.swift:29	1	残さない
+93	hasTrash(forAll:access:using:)	Services/FileSystem/TrashAvailability.swift:40	1	残さない
+94	getter:root	Services/FileSystem/Volumes.swift:46	2	残さない
+95	volumeDetails(of:)	Services/FileSystem/Volumes.swift:69	7	残さない
+96	availableCapacity(of:)	Services/FileSystem/Volumes.swift:91	3	残さない
+97	getter:browsable	Services/FileSystem/Volumes.swift:172	3	残さない
+98	volume(containing:)	Services/FileSystem/Volumes.swift:179	6	残さない
+99	traits(of:)	Services/FileSystem/Volumes.swift:197	24	残さない
+100	traits(ofPath:)	Services/FileSystem/Volumes.swift:202	4	残さない
+101	areOnSameVolume(_:_:)	Services/FileSystem/Volumes.swift:207	5	残さない
+102	isMountPoint(_:)	Services/FileSystem/Volumes.swift:213	4	残さない
+103	containsMountPoint(atOrUnder:)	Services/FileSystem/Volumes.swift:218	1	残さない
+104	isOnDisconnectedVolume(_:)	Services/FileSystem/Volumes.swift:228	24	残さない
+105	volumeIdentifier(of:access:)	Services/FileSystem/Volumes.swift:242	4	残さない
+106	volumes()	Services/FileSystem/Volumes.swift:307	81	残さない
+107	volumeChanges(_:)	Services/FileSystem/Volumes.swift:312	15	N ボリュームの着脱の受け手
+108	prepareAtLaunch()	Services/FileSystem/Volumes.swift:318	1	残さない
+109	unmount(_:)	Services/FileSystem/Volumes.swift:328	1	残さない
+110	watch(_:startingAt:)	Services/FileSystem/Watch.swift:97	5	K 始めと終わりの対
+111	tearDown()	Services/FileSystem/Watch.swift:145	4	K 始めと終わりの対
+112	makeFolderWatch(onEvents:)	Services/FileSystem/Watch.swift:414	4	K 始めと終わりの対
+113	currentWatchPosition()	Services/FileSystem/Watch.swift:420	3	残さない
+114	watchForWrites(_:onWrite:)	Services/FileSystem/Watch.swift:428	1	残さない
+115	location(_:)	Services/FileSystem/WorkFolder.swift:19	4	残さない
+116	createFolder(_:intermediate:using:)	Services/FileSystem/WorkFolder.swift:30	2	残さない
+117	create(_:using:)	Services/FileSystem/WorkFolder.swift:45	1	残さない
+118	remove(_:using:)	Services/FileSystem/WorkFolder.swift:50	3	残さない
+119	frameworkURL(writing:using:)	Services/FileSystem/WorkFolder.swift:59	1	残さない
+120	setPermissions(_:_:using:)	Services/FileSystem/WorkFolder.swift:64	1	残さない
+121	entryNames(_:using:)	Services/FileSystem/WorkFolder.swift:70	2	残さない
+122	removeIfEmpty(using:)	Services/FileSystem/WorkFolder.swift:77	2	A 一時の置き場所と片付け
+123	write(_:to:atomically:using:)	Services/FileSystem/WorkFolder.swift:87	1	残さない
+124	makeWorkFolder(in:_:)	Services/FileSystem/WorkFolder.swift:110	1	A 一時の置き場所と片付け
+125	agreedFolder(at:)	Services/FileSystem/WorkFolder.swift:122	1	残さない
+126	frameworkURL(writingTo:)	Services/FileSystem/WorkFolder.swift:129	2	B 書いたファイルの確かめ
+127	write(_:)	Services/FileSystem/WorkFolder.swift:161	1	残さない
+128	write(_:at:)	Services/FileSystem/WorkFolder.swift:166	2	残さない
+129	read(at:count:)	Services/FileSystem/WorkFolder.swift:172	1	残さない
+130	length()	Services/FileSystem/WorkFolder.swift:178	1	残さない
+131	truncate(at:)	Services/FileSystem/WorkFolder.swift:183	1	残さない
+132	close()	Services/FileSystem/WorkFolder.swift:188	4	B 書いたファイルの確かめ
+133	openForWriting(_:_:)	Services/FileSystem/WorkFolder.swift:196	2	B 書いたファイルの確かめ
+134	getter:url	Services/FileSystem/Writing.swift:13	1	残さない
+135	write(_:to:atomically:)	Services/FileSystem/Writing.swift:24	2	残さない
+136	createFolder(_:intermediate:failsIfExists:ownerOnly:)	Services/FileSystem/Writing.swift:34	5	残さない
+137	move(_:to:)	Services/FileSystem/Writing.swift:46	4	残さない
+138	copy(_:to:)	Services/FileSystem/Writing.swift:51	1	残さない
+139	remove(_:)	Services/FileSystem/Writing.swift:56	5	残さない
+140	setInfo(_:_:)	Services/FileSystem/Writing.swift:76	5	残さない
+141	compress(_:into:baseName:fileExtension:progress:cancellation:)	Services/FileItems/FileItems+Archives.swift:9	1	残さない
+142	extract(_:into:placement:limits:progress:cancellation:)	Services/FileItems/FileItems+Archives.swift:41	1	残さない
+143	init(environment:allowsCloning:changeObserver:)	Services/FileItems/FileItems.swift:30	2	残さない
+144	place(_:at:)	Services/FileItems/FileItems.swift:57	2	B 書いたファイルの確かめ
+145	place(_:at:)	Services/FileItems/FileItems.swift:82	3	B 書いたファイルの確かめ
+146	canTrash(_:)	Services/FileItems/FileItems.swift:102	2	I ファイル操作の前の確かめ
+147	createFolder(at:)	Services/FileItems/FileItems.swift:112	1	I ファイル操作の前の確かめ
+148	makeAliases(of:naming:)	Services/FileItems/FileItems.swift:146	1	I ファイル操作の前の確かめ
+149	transfer(_:to:_:options:)	Services/FileItems/FileItems.swift:221	3	I ファイル操作の前の確かめ
+150	movingIsBlockedByLock(_:to:mounts:access:)	Services/FileItems/FileItems.swift:242	1	I ファイル操作の前の確かめ
+151	rename(_:to:unlockingLocked:keepsNameExactly:)	Services/FileItems/FileItems.swift:304	6	I ファイル操作の前の確かめ
+152	moveToTrash(_:unlockingLocked:)	Services/FileItems/FileItems.swift:358	3	I ファイル操作の前の確かめ
+153	deletePermanently(_:unlockingLocked:)	Services/FileItems/FileItems.swift:445	1	I ファイル操作の前の確かめ
+154	restoreFromTrash(_:)	Services/FileItems/FileItems.swift:497	3	I ファイル操作の前の確かめ
+155	replacingIsBlockedByLock(_:deletesImmediately:access:)	Services/FileItems/FileItems.swift:844	1	I ファイル操作の前の確かめ
+156	isMergeableFolder(_:access:)	Services/FileItems/FileItems.swift:1066	2	残さない
+157	isNewer(_:than:access:)	Services/FileItems/FileItems.swift:1196	1	残さない
+158	directoryEntryNames(_:access:)	Services/FileItems/FileItems.swift:1341	2	残さない
+159	failure(_:item:)	Services/FileItems/FileItems.swift:1412	1	O 失敗の文
+160	failure(_:item:)	Services/FileItems/FileItems.swift:1417	3	O 失敗の文
+161	removalRefusal(for:access:)	Services/FileItems/FileItems.swift:1435	1	I ファイル操作の前の確かめ
+162	isProtectedLocation(_:)	Services/FileItems/FileItems.swift:1480	3	I ファイル操作の前の確かめ
+163	isProtectedLocation(path:)	Services/FileItems/FileItems.swift:1485	1	I ファイル操作の前の確かめ
+164	isLocked(_:access:)	Services/FileItems/FileItems.swift:1499	3	I ファイル操作の前の確かめ
+165	containsLockedItem(_:access:)	Services/FileItems/FileItems.swift:1510	1	I ファイル操作の前の確かめ
+166	overlaps(_:anyOf:)	Services/FileItems/FileItems.swift:1538	1	I ファイル操作の前の確かめ
+167	overlaps(_:anyOf:)	Services/FileItems/FileItems.swift:1544	2	I ファイル操作の前の確かめ
+168	isSameEntry(_:_:access:)	Services/FileItems/FileItems.swift:1644	1	I ファイル操作の前の確かめ
+169	containsMountPoint(_:mounts:access:)	Services/FileItems/FileItems.swift:1653	1	I ファイル操作の前の確かめ
+170	containsMountPoint(path:mounts:)	Services/FileItems/FileItems.swift:1661	1	I ファイル操作の前の確かめ
+171	recoverAtLaunch(journal:)	Services/FileItems/FileItems.swift:1694	1	残さない
+172	startEntry(named:)	Services/FileItems/FileOperationPreflight.swift:73	2	残さない
+173	finishEntry()	Services/FileItems/FileOperationPreflight.swift:77	2	残さない
+174	addBytes(_:)	Services/FileItems/FileOperationPreflight.swift:86	2	残さない
+175	availableCapacity(at:access:)	Services/FileItems/FileOperationPreflight.swift:217	1	残さない
+176	freeSpaceMargin(at:access:)	Services/FileItems/FileOperationPreflight.swift:223	1	残さない
+177	checkWritable(_:access:)	Services/FileItems/FileOperationPreflight.swift:267	1	I ファイル操作の前の確かめ
+178	nearestExistingFolder(atOrAbove:access:)	Services/FileItems/FileOperationPreflight.swift:291	1	残さない
+179	init(_:applyToRemaining:unlockingLocked:)	Services/FileItems/FileOperationTypes.swift:50	3	残さない
+180	getter:fraction	Services/FileItems/FileOperationTypes.swift:69	1	残さない
+181	init(_:)	Services/FileItems/FileOperationTypes.swift:81	2	残さない
+182	report(_:)	Services/FileItems/FileOperationTypes.swift:85	2	残さない
+183	conflictPolicy	Services/FileItems/FileOperationTypes.swift:91	3	残さない
+184	cancellation	Services/FileItems/FileOperationTypes.swift:97	3	残さない
+185	of(_:access:)	Services/FileItems/FileOperationTypes.swift:144	1	残さない
+186	matches(_:_:access:)	Services/FileItems/FileOperationTypes.swift:154	2	残さない
+187	init(url:reason:)	Services/FileItems/FileOperationTypes.swift:184	5	残さない
+188	init(name:reason:)	Services/FileItems/FileOperationTypes.swift:190	4	残さない
+189	getter:isCompleteSuccess	Services/FileItems/FileOperationTypes.swift:210	1	残さない
+190	shared	Services/FileItems/ReplaceBackupJournal.swift:22	1	残さない
+191	reason(_:)	Services/FileOperations/FileOperationErrorText.swift:132	2	O 失敗の文
+192	reason(_:)	Services/FileOperations/FileOperationErrorText.swift:141	3	O 失敗の文
+193	foundOutsideTheApp(_:)	Services/FileOperations/FileSystemChange.swift:60	2	F 移動・変更の受け手の並び
+194	getter:affectedFolderPaths	Services/FileOperations/FileSystemChange.swift:76	2	残さない
+195	relocating(_:path:rebuild:)	Services/FileOperations/FileSystemChange.swift:88	3	残さない
+196	relocatedPath(for:)	Services/FileOperations/FileSystemChange.swift:108	9	F 移動・変更の受け手の並び
+197	relocator()	Services/FileOperations/FileSystemChange.swift:144	7	残さない
+198	relocatedPath(for:)	Services/FileOperations/FileSystemChange.swift:163	7	F 移動・変更の受け手の並び
+199	getter:displacedPathSet	Services/FileOperations/FileSystemChange.swift:199	6	F 移動・変更の受け手の並び
+200	mayAffect(_:displaced:)	Services/FileOperations/FileSystemChange.swift:206	6	F 移動・変更の受け手の並び
+201	getter:touchedPathSet	Services/FileOperations/FileSystemChange.swift:211	1	残さない
+202	touchesAny(of:)	Services/FileOperations/FileSystemChange.swift:229	2	残さない
+203	displaces(_:)	Services/FileOperations/FileSystemChange.swift:241	1	残さない
+204	requiresReload(ofFolderAt:)	Services/FileOperations/FileSystemChange.swift:247	2	残さない
+205	shared	Services/FileOperations/FileSystemChange.swift:268	3	残さない
+206	getter:changes	Services/FileOperations/FileSystemChange.swift:281	5	F 移動・変更の受け手の並び
+207	defaultForState()	Services/FileOperations/FileSystemChange.swift:284	3	残さない
+208	report(_:)	Services/FileOperations/FileSystemChange.swift:288	1	残さない
+209	flush()	Services/FileOperations/FileSystemChange.swift:303	1	残さない
+210	runAtLaunch(journal:)	Services/FileOperations/ReplaceBackupRecovery.swift:16	1	残さない
+211	shared	Services/FileOperations/SystemSoundPlayer.swift:57	1	残さない
+212	init(bookID:)	Services/Persistence/BookLayoutRow.swift:36	2	残さない
+213	getter:readingDirectionOverride	Services/Persistence/BookLayoutRow.swift:44	8	残さない
+214	setter:readingDirectionOverride	Services/Persistence/BookLayoutRow.swift:45	3	残さない
+215	getter:forcedDisplayMode	Services/Persistence/BookLayoutRow.swift:49	5	残さない
+216	setter:forcedDisplayMode	Services/Persistence/BookLayoutRow.swift:50	3	残さない
+217	getter:pageOrderOverride	Services/Persistence/BookLayoutRow.swift:55	21	残さない
+218	setter:pageOrderOverride	Services/Persistence/BookLayoutRow.swift:61	2	残さない
+219	getter:isBookLevelSettingEmpty	Services/Persistence/BookLayoutRow.swift:75	4	残さない
+220	getter:coverCropAnchor	Services/Persistence/BookLayoutRow.swift:82	6	残さない
+221	setter:coverCropAnchor	Services/Persistence/BookLayoutRow.swift:83	1	残さない
+222	getter:hasCoverOverride	Services/Persistence/BookLayoutRow.swift:87	2	残さない
+223	getter:hasShelfCoverOverride	Services/Persistence/BookLayoutRow.swift:92	4	残さない
+224	getter:holdsNonExportedData	Services/Persistence/BookLayoutRow.swift:103	1	残さない
+225	rewritePageOrder(_:)	Services/Persistence/BookLayoutRow.swift:110	1	残さない
+226	setCover(pageKey:pageDisplayName:file:)	Services/Persistence/BookLayoutRow.swift:210	3	残さない
+227	setShelfCover(pageKey:pageDisplayName:imageFileName:)	Services/Persistence/BookLayoutRow.swift:220	5	残さない
+228	record(_:)	Services/Persistence/BookLayoutRow.swift:228	2	残さない
+229	migrateIfNeeded(records:settings:)	Services/Persistence/BookListMigration.swift:36	1	残さない
+230	migrateCorpus(records:document:)	Services/Persistence/BookListMigration.swift:91	1	残さない
+231	getter:isEmpty	Services/Persistence/BookListRows.swift:73	1	残さない
+232	init(bookID:)	Services/Persistence/BookMetadataRow.swift:41	1	残さない
+233	getter:authors	Services/Persistence/BookMetadataRow.swift:62	1	残さない
+234	getter:values	Services/Persistence/BookMetadataRow.swift:75	8	残さない
+235	setter:values	Services/Persistence/BookMetadataRow.swift:81	2	残さない
+236	getter:exportableVolumeSort	Services/Persistence/BookMetadataRow.swift:136	1	残さない
+237	exportableVolumeText(_:)	Services/Persistence/BookMetadataRow.swift:142	1	残さない
+238	getter:record	Services/Persistence/BookMetadataRow.swift:153	3	残さない
+239	getter:edits	Services/Persistence/BookMetadataRow.swift:159	1	残さない
+240	getter:isParsedOnly	Services/Persistence/BookMetadataRow.swift:167	6	残さない
+241	getter:rowState	Services/Persistence/BookMetadataRow.swift:171	4	残さない
+242	apply(_:)	Services/Persistence/BookMetadataRow.swift:176	1	残さない
+243	init(bookID:pageIndex:pageKey:name:isEpubDerived:)	Services/Persistence/BookmarkRow.swift:23	3	残さない
+244	relocated(to:)	Services/Persistence/BookmarkRow.swift:37	1	残さない
+245	init(name:sortOrder:usesDefaultName:)	Services/Persistence/CollectionRows.swift:25	2	残さない
+246	displayName(language:)	Services/Persistence/CollectionRows.swift:44	11	残さない
+247	defaultName(language:)	Services/Persistence/CollectionRows.swift:49	3	残さない
+248	getter:allDefaultNames	Services/Persistence/CollectionRows.swift:54	2	残さない
+249	getter:occupiedNames	Services/Persistence/CollectionRows.swift:73	2	残さない
+250	getter:importMergeNames	Services/Persistence/CollectionRows.swift:81	1	残さない
+251	init(name:libraryID:)	Services/Persistence/CollectionRows.swift:137	1	残さない
+252	getter:isSynced	Services/Persistence/CollectionRows.swift:151	29	残さない
+253	getter:autoFolderURL	Services/Persistence/CollectionRows.swift:155	3	残さない
+254	init(bookID:title:collectionID:sortOrder:)	Services/Persistence/CollectionRows.swift:209	1	残さない
+255	init(testRoot:)	Services/Persistence/Documents.swift:36	2	残さない
+256	getter:metadataRules	Services/Persistence/Documents.swift:56	1	残さない
+257	getter:metadataCorpus	Services/Persistence/Documents.swift:62	1	残さない
+258	getter:smartLibrary	Services/Persistence/Documents.swift:68	1	残さない
+259	getter:smartLibraryLegacyCache	Services/Persistence/Documents.swift:73	1	残さない
+260	getter:collectionCovers	Services/Persistence/Documents.swift:87	2	残さない
+261	getter:collectionCoverSources	Services/Persistence/Documents.swift:90	2	残さない
+262	getter:collectionTiles	Services/Persistence/Documents.swift:93	2	残さない
+263	getter:pageThumbnails	Services/Persistence/Documents.swift:96	1	残さない
+264	getter:browserThumbnails	Services/Persistence/Documents.swift:99	1	残さない
+265	getter:pageLists	Services/Persistence/Documents.swift:102	1	残さない
+266	getter:resetTargets	Services/Persistence/Documents.swift:105	1	M 設定の控え・全消去の並び
+267	subfolder(_:)	Services/Persistence/Documents.swift:125	2	残さない
+268	read(_:mapped:using:)	Services/Persistence/Documents.swift:140	3	残さない
+269	write(_:as:recording:creatingFolders:using:)	Services/Persistence/Documents.swift:147	7	L 記録してよいか
+270	remove(_:using:)	Services/Persistence/Documents.swift:156	10	残さない
+271	removeAll(using:)	Services/Persistence/Documents.swift:162	6	残さない
+272	create(using:)	Services/Persistence/Documents.swift:168	3	残さない
+273	exists(_:using:)	Services/Persistence/Documents.swift:173	4	残さない
+274	entries(recursive:using:)	Services/Persistence/Documents.swift:179	3	残さない
+275	move(_:to:using:)	Services/Persistence/Documents.swift:198	1	残さない
+276	keepAside(_:using:)	Services/Persistence/Documents.swift:207	3	残さない
+277	setModified(_:to:using:)	Services/Persistence/Documents.swift:232	1	残さない
+278	touchIfStale(_:now:using:)	Services/Persistence/Documents.swift:239	3	残さない
+279	totalBytes(recursive:using:)	Services/Persistence/Documents.swift:252	1	残さない
+280	removeOrphans(withExtension:keeping:owner:using:)	Services/Persistence/Documents.swift:261	2	残さない
+281	trim(toFit:recursive:using:)	Services/Persistence/Documents.swift:272	3	残さない
+282	imageSource(_:)	Services/Persistence/Documents.swift:292	2	残さない
+283	saveLatest(_:recording:make:done:)	Services/Persistence/Documents.swift:325	2	L 記録してよいか
+284	getter:metadataRules	Services/Persistence/Documents.swift:387	1	残さない
+285	getter:metadataDrafts	Services/Persistence/Documents.swift:389	1	残さない
+286	getter:metadataCorpus	Services/Persistence/Documents.swift:391	1	残さない
+287	getter:smartLibraryCatalog	Services/Persistence/Documents.swift:393	1	残さない
+288	getter:replaceBackups	Services/Persistence/Documents.swift:397	2	残さない
+289	read(mapped:using:)	Services/Persistence/Documents.swift:399	10	残さない
+290	imageSource()	Services/Persistence/Documents.swift:400	2	残さない
+291	getter:fileExtension	Services/Persistence/Documents.swift:402	1	残さない
+292	init(key:spelling:)	Services/Persistence/ItemRecordRow.swift:22	2	残さない
+293	init(bookID:pageKey:state:)	Services/Persistence/PageLayoutRow.swift:16	2	残さない
+294	getter:state	Services/Persistence/PageLayoutRow.swift:25	6	残さない
+295	setter:state	Services/Persistence/PageLayoutRow.swift:26	1	残さない
+296	init(bookID:pageKey:rotation:)	Services/Persistence/PageRotationRow.swift:16	2	残さない
+297	init(bookID:lastPageIndex:lastPageKey:displayMode:readingDirection:scalingMode:)	Services/Persistence/ReadingStateRow.swift:22	2	残さない
+298	getter:displayMode	Services/Persistence/ReadingStateRow.swift:39	2	残さない
+299	setter:displayMode	Services/Persistence/ReadingStateRow.swift:40	1	残さない
+300	getter:readingDirection	Services/Persistence/ReadingStateRow.swift:44	2	残さない
+301	setter:readingDirection	Services/Persistence/ReadingStateRow.swift:45	1	残さない
+302	getter:scalingMode	Services/Persistence/ReadingStateRow.swift:49	1	残さない
+303	setter:scalingMode	Services/Persistence/ReadingStateRow.swift:50	1	残さない
+304	storeFolderCannotBeWritten(storeURL:access:)	Services/Persistence/RecordStoreFiles.swift:13	1	残さない
+305	deleteStoreFiles(at:using:)	Services/Persistence/RecordStoreFiles.swift:35	2	残さない
+306	removeOrphanedAuxiliaryStoreFiles(at:using:)	Services/Persistence/RecordStoreFiles.swift:46	1	残さない
+307	of(bookID:leavesNoRecord:)	Services/Persistence/Recording.swift:16	27	L 記録してよいか
+308	required(_:_:)	Services/Persistence/Records+Environment.swift:11	7	残さない
+309	init(container:faults:)	Services/Persistence/Records.swift:33	1	残さない
+310	rows(_:bookID:)	Services/Persistence/Records.swift:40	20	残さない
+311	rows(_:parent:)	Services/Persistence/Records.swift:46	2	残さない
+312	rows(_:where:equals:)	Services/Persistence/Records.swift:53	3	残さない
+313	legacyAnchors(of:)	Services/Persistence/Records.swift:62	1	残さない
+314	all(_:)	Services/Persistence/Records.swift:67	29	残さない
+315	allIfReadable(_:)	Services/Persistence/Records.swift:73	6	残さない
+316	isReadable(_:)	Services/Persistence/Records.swift:80	2	残さない
+317	row(_:id:)	Services/Persistence/Records.swift:85	12	残さない
+318	insert(_:recording:)	Services/Persistence/Records.swift:95	8	L 記録してよいか
+319	insert(_:recording:)	Services/Persistence/Records.swift:102	3	L 記録してよいか
+320	insert(_:anchors:recording:)	Services/Persistence/Records.swift:109	4	L 記録してよいか
+321	insert(_:anchors:recording:)	Services/Persistence/Records.swift:116	5	L 記録してよいか
+322	update(_:id:recording:_:)	Services/Persistence/Records.swift:159	42	E 待った後の確かめ直し
+323	delete(_:)	Services/Persistence/Records.swift:181	24	E 待った後の確かめ直し
+324	release(_:)	Services/Persistence/Records.swift:198	1	残さない
+325	eraseBooks(_:in:)	Services/Persistence/Records.swift:204	3	G 消す表の並び
+326	rekeyBooks(_:in:)	Services/Persistence/Records.swift:229	9	F 移動・変更の受け手の並び
+327	waitForWrites()	Services/Persistence/Records.swift:266	3	残さない
+328	afterSaving(_:)	Services/Persistence/Records.swift:274	1	残さない
+329	willFinishWritesNotification	Services/Persistence/Records.swift:283	1	残さない
+330	finishWritesBeforeTermination(center:)	Services/Persistence/Records.swift:287	1	残さない
+331	init(wrappedValue:_:settings:)	Services/Persistence/SavedSettingBinding.swift:22	1	残さない
+332	init(wrappedValue:_:settings:)	Services/Persistence/SavedSettingBinding.swift:28	1	残さない
+333	app	Services/Persistence/SavedSettings.swift:14	43	残さない
+334	getter:isApp	Services/Persistence/SavedSettings.swift:39	5	残さない
+335	value(forKey:)	Services/Persistence/SavedSettings.swift:42	51	残さない
+336	set(_:forKey:)	Services/Persistence/SavedSettings.swift:46	36	M 設定の控え・全消去の並び
+337	remove(forKey:)	Services/Persistence/SavedSettings.swift:50	15	M 設定の控え・全消去の並び
+338	decoded(_:forKey:keepsUnreadable:)	Services/Persistence/SavedSettings.swift:59	8	残さない
+339	encode(_:forKey:)	Services/Persistence/SavedSettings.swift:74	7	残さない
+340	removeAll(keeping:)	Services/Persistence/SavedSettings.swift:80	1	残さない
+341	export(from:)	Services/Persistence/SettingsBackup.swift:65	1	M 設定の控え・全消去の並び
+342	apply(_:to:)	Services/Persistence/SettingsBackup.swift:84	1	残さない
+343	shouldImport(_:mounts:access:)	Services/Persistence/SettingsBackup.swift:110	1	残さない
+344	importable(_:)	Services/Persistence/SettingsBackup.swift:117	1	残さない
+345	resourceKeys	Services/Persistence/StorageUsageScanner.swift:13	1	残さない
+346	bytes(_:)	Services/Persistence/StorageUsageScanner.swift:16	1	残さない
+347	getter:otherBytes	Services/Persistence/StorageUsageScanner.swift:119	1	残さない
+348	getter:appLocations	Services/Persistence/StorageUsageScanner.swift:160	1	残さない
+349	scan(_:using:)	Services/Persistence/StorageUsageScanner.swift:201	1	残さない
+350	verdict(storeHashes:currentHashes:recordedGeneration:currentGeneration:knownGenerations:retiredEntityNames:)	Services/Persistence/StoreSchemaGuard.swift:112	1	残さない
+351	currentHashes(for:)	Services/Persistence/StoreSchemaGuard.swift:148	1	残さない
+352	storeHashes(at:using:)	Services/Persistence/StoreSchemaGuard.swift:153	1	残さない
+353	recordedGeneration(in:)	Services/Persistence/StoreSchemaGuard.swift:162	1	残さない
+354	recordOpened(in:generation:)	Services/Persistence/StoreSchemaGuard.swift:169	1	残さない
+355	init(_:)	Services/Identity/FoundMoves.swift:24	1	残さない
+356	report(_:)	Services/Identity/FoundMoves.swift:29	2	F 移動・変更の受け手の並び
+357	read(_:followsLink:access:)	Services/Identity/ItemFacts.swift:36	3	残さない
+358	volumeUUID(of:access:)	Services/Identity/ItemFacts.swift:50	3	残さない
+359	mountVolume(of:access:)	Services/Identity/ItemFacts.swift:57	2	残さない
+360	isSameEntry(_:_:access:)	Services/Identity/ItemFacts.swift:62	2	残さない
+361	resolvingLinks(_:maxHops:access:mayRead:)	Services/Identity/ItemFacts.swift:86	8	残さない
+362	resolvingParentLinks(_:access:)	Services/Identity/ItemFacts.swift:118	3	残さない
+363	symbolicLinkTarget(_:linkAt:access:)	Services/Identity/ItemFacts.swift:123	1	残さない
+364	realPath(_:mounts:access:)	Services/Identity/ItemFacts.swift:150	1	残さない
+365	onDiskSpelling(_:access:)	Services/Identity/ItemFacts.swift:167	1	残さない
+366	register(_:anchors:owner:recording:replacesIdentifier:)	Services/Identity/ItemRecords.swift:74	9	E 待った後の確かめ直し
+367	register(_:owner:recording:replacesIdentifier:)	Services/Identity/ItemRecords.swift:83	9	E 待った後の確かめ直し
+368	backfill(_:identifier:recording:)	Services/Identity/ItemRecords.swift:136	5	H 手がかりが無ければ足す
+369	rekey(_:locators:mounts:)	Services/Identity/ItemRecords.swift:153	4	F 移動・変更の受け手の並び
+370	keep(_:owner:)	Services/Identity/ItemRecords.swift:221	1	H 手がかりが無ければ足す
+371	anchors(for:)	Services/Identity/ItemRecords.swift:240	4	H 手がかりが無ければ足す
+372	anchors(for:)	Services/Identity/ItemRecords.swift:245	5	H 手がかりが無ければ足す
+373	keys(sharing:)	Services/Identity/ItemRecords.swift:250	1	H 手がかりが無ければ足す
+374	anchorsNow(for:)	Services/Identity/ItemRecords.swift:258	26	H 手がかりが無ければ足す
+375	names(for:)	Services/Identity/ItemRecords.swift:272	5	残さない
+376	migrateIfNeeded(defaults:)	Services/Identity/ItemRecords.swift:306	1	残さない
+377	bookmarksNow(sharing:)	Services/Identity/ItemRecords.swift:375	1	H 手がかりが無ければ足す
+378	getter:usableURL	Services/Identity/ItemStatus.swift:42	24	C 状態の読み分け
+379	getter:trackedURL	Services/Identity/ItemStatus.swift:52	4	C 状態の読み分け
+380	init(mounts:)	Services/Identity/ItemStatus.swift:85	2	残さない
+381	current()	Services/Identity/ItemStatus.swift:91	26	残さない
+382	judge(_:volumes:purpose:files:access:)	Services/Identity/ItemStatus.swift:141	17	C 状態の読み分け
+383	judgePath(_:mounts:followsLink:scoped:files:access:)	Services/Identity/ItemStatus.swift:199	2	C 状態の読み分け
+384	judgeFolder(atPath:recordedVolume:hasAccess:bookmark:followsLink:volumes:files:access:)	Services/Identity/ItemStatus.swift:226	3	C 状態の読み分け
+385	isOnRecordedVolume(_:recordedVolumeUUIDs:mounts:seen:access:)	Services/Identity/ItemStatus.swift:323	1	C 状態の読み分け
+386	isInTrash(_:)	Services/Identity/ItemStatus.swift:339	1	C 状態の読み分け
+387	init(path:)	Services/Identity/PlaceKey.swift:26	38	Q パスの比べ方
+388	init(_:)	Services/Identity/PlaceKey.swift:30	49	Q パスの比べ方
+389	isAtOrUnder(_:)	Services/Identity/PlaceKey.swift:37	14	Q パスの比べ方
+390	isAtOrUnder(anyOf:)	Services/Identity/PlaceKey.swift:43	6	Q パスの比べ方
+391	getter:parent	Services/Identity/PlaceKey.swift:49	1	Q パスの比べ方
+392	getter:selfAndAncestors	Services/Identity/PlaceKey.swift:55	1	Q パスの比べ方
+393	init(_:)	Services/Identity/PlaceKey.swift:76	3	Q パスの比べ方
+394	init(path:)	Services/Identity/PlaceKey.swift:80	7	Q パスの比べ方
+395	isAtOrUnder(_:)	Services/Identity/PlaceKey.swift:82	1	Q パスの比べ方
+396	mayOverlap(_:)	Services/Identity/PlaceKey.swift:87	2	Q パスの比べ方
+397	pointsToFile(_:)	Services/Identity/PlaceKey.swift:97	12	Q パスの比べ方
+398	spelling(of:)	Services/Identity/PlaceKey.swift:101	21	Q パスの比べ方
+399	spelling(of:)	Services/Identity/PlaceKey.swift:123	11	Q パスの比べ方
+400	respell(_:from:to:)	Services/Identity/PlaceKey.swift:130	5	Q パスの比べ方
+401	trimmingTrailingSlashes(_:)	Services/Identity/PlaceKey.swift:148	33	Q パスの比べ方
+402	path(_:isAtOrUnder:)	Services/Identity/PlaceKey.swift:155	20	Q パスの比べ方
+403	path(_:isAtOrUnderAnyOf:)	Services/Identity/PlaceKey.swift:163	1	Q パスの比べ方
+404	volumeRoot(of:)	Services/Identity/PlaceKey.swift:174	5	Q パスの比べ方
+405	getter:message	Services/Archives/ArchiveExtractionPlan.swift:164	1	残さない
+406	standard	Services/Archives/ArchiveExtractionPlan.swift:192	2	残さない
+407	prepare(_:limits:access:)	Services/Archives/ArchiveExtractor.swift:39	1	残さない
+408	extract(_:into:limits:tracker:access:)	Services/Archives/ArchiveExtractor.swift:56	1	残さない
+409	folderName(for:)	Services/Archives/ArchiveExtractor.swift:208	3	残さない
+410	isImageFile(_:)	Services/Archives/ArchiveReading.swift:182	25	J 本の種類の判定
+411	isArchiveFile(_:)	Services/Archives/ArchiveReading.swift:186	27	J 本の種類の判定
+412	isAppleDoubleEntry(_:)	Services/Archives/ArchiveReading.swift:206	1	P 書庫のエントリの除外
+413	isHiddenArchiveEntry(_:)	Services/Archives/ArchiveReading.swift:220	1	P 書庫のエントリの除外
+414	isExcludedArchiveEntry(_:)	Services/Archives/ArchiveReading.swift:229	3	P 書庫のエントリの除外
+415	isPDFFile(_:)	Services/Archives/ArchiveReading.swift:236	32	J 本の種類の判定
+416	isEpubFile(_:)	Services/Archives/ArchiveReading.swift:245	32	J 本の種類の判定
+417	archiveKind(forFileName:)	Services/Archives/ArchiveReading.swift:274	6	J 本の種類の判定
+418	makeArchiveReader(for:stagesWholeFile:)	Services/Archives/ArchiveReading.swift:292	6	残さない
+419	makeArchiveReader(kind:url:stagesWholeFile:)	Services/Archives/ArchiveReading.swift:324	6	残さない
+420	standard(inMemoryBytes:)	Services/Archives/NestedArchiveResolver.swift:72	4	残さない
+421	init(limits:stagesWholeFile:)	Services/Archives/NestedArchiveResolver.swift:109	3	残さない
+422	reader(for:)	Services/Archives/NestedArchiveResolver.swift:121	1	残さない
+423	openTransient(_:parentReader:)	Services/Archives/NestedArchiveResolver.swift:145	2	残さない
+424	openRoot(_:)	Services/Archives/NestedArchiveResolver.swift:154	2	残さない
+425	openRootArchive(at:)	Services/Archives/NestedArchiveResolver.swift:163	2	残さない
+426	materializeToIndependentFile(_:)	Services/Archives/NestedArchiveResolver.swift:176	1	残さない
+427	purgeAll()	Services/Archives/NestedArchiveResolver.swift:208	4	K 始めと終わりの対
+428	setLimits(_:)	Services/Archives/NestedArchiveResolver.swift:214	1	残さない
+429	statistics()	Services/Archives/NestedArchiveResolver.swift:219	3	残さない
+430	setter:maxWholeBlockBytes	Services/Archives/SevenZipArchiveReader.swift:91	1	残さない
+431	archiveBaseName(for:)	Services/Archives/ZipCompressor.swift:37	1	残さない
+432	collect(_:access:)	Services/Archives/ZipCompressor.swift:55	1	残さない
+433	compress(_:into:reportingAs:tracker:access:)	Services/Archives/ZipCompressor.swift:133	1	残さない
+434	create(at:access:)	Services/Archives/ZipWriter.swift:25	2	B 書いたファイルの確かめ
+435	compresses(_:)	Services/Archives/ZipWriter.swift:42	1	残さない
+436	addEntry(path:data:compressed:access:)	Services/Archives/ZipWriter.swift:52	2	B 書いたファイルの確かめ
+437	close(access:)	Services/Archives/ZipWriter.swift:73	2	B 書いたファイルの確かめ
+438	init(transport:)	Services/NetworkVolumes/NetworkServerDirectory.swift:44	1	残さない
+439	getter:isBrowsing	Services/NetworkVolumes/NetworkServerDirectory.swift:52	1	残さない
+440	isConnecting(to:)	Services/NetworkVolumes/NetworkServerDirectory.swift:54	2	残さない
+441	activate(client:)	Services/NetworkVolumes/NetworkServerDirectory.swift:56	1	残さない
+442	deactivate(client:)	Services/NetworkVolumes/NetworkServerDirectory.swift:62	2	残さない
+443	connect(serverName:)	Services/NetworkVolumes/NetworkServerDirectory.swift:98	1	残さない
+444	fromMainBundle()	Services/NetworkVolumes/NetworkVolumeConnectorClient.swift:66	1	残さない
+445	mountPoints(ofServer:in:)	Services/NetworkVolumes/NetworkVolumeConnectorClient.swift:171	1	残さない
+446	unmountableMountPoints(of:mountTable:access:)	Services/NetworkVolumes/VolumeUnmounting.swift:16	1	残さない
+447	unmount(_:stagedFiles:)	Services/NetworkVolumes/VolumeUnmounting.swift:45	1	残さない
+448	getter:titleKey	Services/LibraryImportExport/LibraryImportExportService.swift:38	2	残さない
+449	getter:replacesAppSettings	Services/LibraryImportExport/LibraryImportExportService.swift:56	1	残さない
+450	getter:policyChoices	Services/LibraryImportExport/LibraryImportExportService.swift:58	1	残さない
+451	getter:defaultPolicy	Services/LibraryImportExport/LibraryImportExportService.swift:59	2	残さない
+452	isContained(in:)	Services/LibraryImportExport/LibraryImportExportService.swift:62	2	残さない
+453	getter:allSkippedFilePaths	Services/LibraryImportExport/LibraryImportExportService.swift:111	1	残さない
+454	buildExportFile(selection:stores:cachesPageList:)	Services/LibraryImportExport/LibraryImportExportService.swift:121	1	残さない
+455	write(_:to:placingWith:)	Services/LibraryImportExport/LibraryImportExportService.swift:182	1	残さない
+456	read(from:)	Services/LibraryImportExport/LibraryImportExportService.swift:191	1	残さない
+457	getter:titleKey	Services/LibraryImportExport/LibraryImportExportService.swift:209	1	残さない
+458	apply(_:policies:stores:cachesPageList:)	Services/LibraryImportExport/LibraryImportExportService.swift:254	1	残さない

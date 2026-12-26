@@ -117,7 +117,7 @@ struct ImageOrientationExportTests {
         let folder = try Self.folderBook(in: temporary, orientation: 6)
         let source = ExportSource(temp: temporary, book: try await FixtureBook.load(folder))
         let destination = source.destination("out.cbz")
-        try await CbzExporter.export(ExportInputs.cbz(source), options: ExportInputs.cbzOptions, to: .anyPlace(destination))
+        try await CbzExporter.export(ExportInputs.cbz(source), options: ExportInputs.cbzOptions, to: destination)
 
         let data = try await Self.firstPageRawData(of: destination)
         #expect(Self.type(of: data) == UTType.jpeg.identifier)
@@ -134,7 +134,7 @@ struct ImageOrientationExportTests {
         let folder = try Self.folderBook(in: temporary, orientation: 8)
         let source = ExportSource(temp: temporary, book: try await FixtureBook.load(folder))
         let destination = source.destination("out.epub")
-        try await EpubExporter.export(ExportInputs.epub(source), options: ExportInputs.epubOptions, to: .anyPlace(destination))
+        try await EpubExporter.export(ExportInputs.epub(source), options: ExportInputs.epubOptions, to: destination)
 
         let data = try await Self.firstPageRawData(of: destination)
         #expect(OrientationBaking.orientation(of: data) == 1)
@@ -148,7 +148,7 @@ struct ImageOrientationExportTests {
         let original = try Data(contentsOf: folder.appendingPathComponent("001.jpg"))
         let source = ExportSource(temp: temporary, book: try await FixtureBook.load(folder))
         let destination = source.destination("out.pdf")
-        try await PDFExporter.export(ExportInputs.pdf(source), options: ExportInputs.pdfOptions, to: .anyPlace(destination))
+        try await PDFExporter.export(ExportInputs.pdf(source), options: ExportInputs.pdfOptions, to: destination)
 
         let page = try #require(CGPDFDocument(destination as CFURL)?.page(at: 1))
         #expect(page.getBoxRect(.mediaBox).size == CGSize(width: Quadrants.height, height: Quadrants.width))

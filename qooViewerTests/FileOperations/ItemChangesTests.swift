@@ -26,9 +26,9 @@ struct ItemChangesTests {
         #expect(PosixFailure.reason(ItemProblem.other(message: "odd")) == "odd")
         // 操作の失敗へ写す: 項目の名前を添えた posixFailure、期限と運ぶ間の変化は今の専用の文。
         let item = URL(filePath: "/tmp/a.txt")
-        #expect(FileItems.failure(ItemProblem.exists, item: item) == .posixFailure(item: item, errnoCode: EEXIST))
-        #expect(FileItems.failure(ItemProblem.changedWhileCopying, item: item) == .sourceChangedDuringOperation(item))
-        #expect(FileItems.failure(ItemProblem.timedOut(seconds: 3), item: item) == .timedOut(seconds: 3))
+        #expect(FileItems.failure(ItemProblem.exists, item: item) as? FileOperationError == .posixFailure(item: item, errnoCode: EEXIST))
+        #expect(FileItems.failure(ItemProblem.changedWhileCopying, item: item) as? FileOperationError == .sourceChangedDuringOperation(item))
+        #expect(FileItems.failure(ItemProblem.timedOut(seconds: 3), item: item) as? FileOperationError == .timedOut(seconds: 3))
         #expect(ItemProblem(errno: EXDEV) == .crossesVolumes)
     }
 
@@ -98,7 +98,7 @@ struct ItemChangesTests {
             let renamed = temporary.file("A.txt")
             try access.move(source, to: renamed, replacing: .overwriting)
             #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.url.path).sorted() == ["A.txt", "b.txt"])
-            try access.move(renamed, to: other, replacing: .replaceItem)
+            try access.move(renamed, to: other, replacing: .replaceItem(keepingAttributes: true))
             #expect(Self.text(other) == "a")
         }
         guard let volume = DisposableVolume.make(.apfs, "item-changes-move") else { return }
@@ -134,7 +134,7 @@ struct ItemChangesTests {
         }
     }
 
-    @Test("消す試みは一過性の失敗(EPERM・EBUSY)だけ 3 回まで試し直し、ENOTEMPTY・EACCES は試し直さない")
+    @Test("消す試みは一過性の失敗だけ 3 回まで試し直す。中止した後の片付けでも試し直す")
     func removeRetriesTransientFailures() {
         func run(_ answers: [Int32]) -> (tries: Int, problem: ItemProblem?) {
             var tries = 0
@@ -154,6 +154,9 @@ struct ItemChangesTests {
         #expect(run([EPERM, EPERM, EPERM, EPERM]) == (4, .notPermitted))
         #expect(run([ENOTEMPTY]) == (1, .inUse))
         #expect(run([EACCES]) == (1, .notPermitted))
+        let cancellation = Cancellation()
+        cancellation.request()
+        #expect(Cancellation.withScope(cancellation) { run([EPERM, EBUSY]) } == (3, nil))
         #expect(FileSystem.isTransientRemovalFailure(POSIXError(.EPERM)))
         #expect(!FileSystem.isTransientRemovalFailure(POSIXError(.EACCES)))
     }
@@ -166,8 +169,9 @@ struct ItemChangesTests {
         let destination = temporary.file("b.bin")
         var wrote = false
         FileSystem.onCurrentThread { access in
+            let pending = PendingItem(target: destination)
             #expect(throws: ItemProblem.changedWhileCopying) {
-                _ = try access.copyItem(source, to: destination, allowsCloning: false) { _ in
+                _ = try FileCopyEngine.copy(from: source, to: pending, allowsCloning: false) { _ in
                     guard !wrote else { return }
                     wrote = true
                     let handle = try? FileHandle(forWritingTo: source)
@@ -176,6 +180,7 @@ struct ItemChangesTests {
                     try? handle?.close()
                 }
             }
+            pending.discard(using: access)
             let answer8 = access.exists(destination, followingLinks: false)
             #expect(!answer8)
         }
@@ -188,8 +193,8 @@ struct ItemChangesTests {
         let book = try temporary.directory("Book")
         try Data("qooViewer".utf8).write(to: book.appendingPathComponent("note.txt"))
         let sources = try ZipCompressor.collect([book])
-        let zip = try #require(try ZipCompressor.compress(sources, into: temporary.url, baseName: "Book", fileExtension: "zip",
-                                                           tracker: ProgressTracker(sink: nil, totalBytes: 9, totalItems: 1)))
+        let zip = try ZipCompressor.compress(sources, into: temporary.url, baseName: "Book", fileExtension: "zip",
+                                                           tracker: ProgressTracker(sink: nil, load: PlaceLoad(folder: temporary.url, bytes: 9), totalItems: 1))
         let link = temporary.file("link.zip")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: zip)
         try FileSystem.onCurrentThread { access in
@@ -206,8 +211,8 @@ struct ItemChangesTests {
         try Data("one".utf8).write(to: book.appendingPathComponent("01.txt"))
         try Data("two".utf8).write(to: book.appendingPathComponent("02.txt"))
         let sources = try ZipCompressor.collect([book])
-        let zip = try #require(try ZipCompressor.compress(sources, into: temporary.url, baseName: "Book", fileExtension: "zip",
-                                                           tracker: ProgressTracker(sink: nil, totalBytes: 6, totalItems: 2)))
+        let zip = try ZipCompressor.compress(sources, into: temporary.url, baseName: "Book", fileExtension: "zip",
+                                                           tracker: ProgressTracker(sink: nil, load: PlaceLoad(folder: temporary.url, bytes: 6), totalItems: 2))
         let entries = try makeArchiveReader(kind: .zip, url: zip).entriesInArchiveOrder()
         #expect(entries.map(\.path) == ["Book/", "Book/01.txt", "Book/02.txt"])
         let file = try FileSystem.openForReading(zip, followingLinks: false, readsOnce: true)

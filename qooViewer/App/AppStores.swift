@@ -244,15 +244,11 @@ final class AppStores: ObservableObject {
         autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(records: records))
         autoRenameLog = AutoRenameActivityLog(defaults: defaults)
         let folderAccessForAutoRename = folderAccess
-        let launchCoordinatorForAutoRename = launchCoordinator
         autoRenameService = AutoRenameService(
             store: autoRenameStore, log: autoRenameLog, favorites: favoriteLocations, preferences: preferences,
             // 名前を変えたことをアプリ全体へ知らせるインスタンス(FileSystemChange の型コメント)。
             fileOps: dependencies.fileOperations,
             hasAccess: { [weak folderAccessForAutoRename] url in folderAccessForAutoRename?.isPathCovered(url) ?? false },
-            inUsePaths: { [weak launchCoordinatorForAutoRename] in
-                launchCoordinatorForAutoRename?.allOpenAppStates.compactMap { $0.currentBook?.sourceURL.path } ?? []
-            },
             locale: { [weak preferences] in preferences?.effectiveLocale ?? AppLanguage.currentLocale }
         )
         // テストの中で走る実物のアプリでは動かさない(開発機の本物のよく使う項目の中の名前を変えてしまう)。
@@ -503,7 +499,7 @@ final class AppStores: ObservableObject {
     ///   ペインの onAppear、`FileBrowserThumbnailProvider` は頼まれたぶんだけ作る)。ここから伝えるものは無い
     ///
     /// ■ 止めないもの
-    /// - 置き換えの退避の復旧(`ReplaceBackupRecovery`。起動時)―― 前回の操作が途中で落ちていたら、利用者のファイルを元へ戻す
+    /// - 1.94 までの版が残した、置き換えの退避の復旧(`ReplaceBackupRecovery`。起動時)―― 操作が途中で落ちていたら、利用者のファイルを元へ戻す
     /// - アプリ自身がファイルを動かした知らせ(`FileSystemChangeCenter`)とよく使う項目の付け替え ―― サイドパネルのフォルダブラウザも使う
     /// - サムネイルのディスクキャッシュ・よく使う項目・規則などの保存したものは消さない
     private func applyFileBrowserFeature(_ isEnabled: Bool) {

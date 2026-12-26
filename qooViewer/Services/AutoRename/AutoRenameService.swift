@@ -75,8 +75,6 @@ final class AutoRenameService: ObservableObject {
     private let fileOps: FileItems
     /// そのフォルダに読み書きの許可があるか。本番は `FolderAccessStore.isPathCovered`。テストはコンテナの中を許可済みとして渡す。
     private let hasAccess: @MainActor (URL) -> Bool
-    /// ビューアで開いている本のパス。
-    private let inUsePaths: @MainActor () -> [String]
     private let locale: @MainActor () -> Locale
 
     private var subscriptions: [AnyCancellable] = []
@@ -132,7 +130,6 @@ final class AutoRenameService: ObservableObject {
         preferences: AppPreferences,
         fileOps: FileItems = FileItems(),
         hasAccess: @escaping @MainActor (URL) -> Bool,
-        inUsePaths: @escaping @MainActor () -> [String] = { [] },
         locale: @escaping @MainActor () -> Locale = { AppLanguage.currentLocale }
     ) {
         self.store = store
@@ -141,7 +138,6 @@ final class AutoRenameService: ObservableObject {
         self.preferences = preferences
         self.fileOps = fileOps
         self.hasAccess = hasAccess
-        self.inUsePaths = inUsePaths
         self.locale = locale
     }
 
@@ -335,7 +331,7 @@ final class AutoRenameService: ObservableObject {
             let current = URL(filePath: entry.folderPath + "/" + newName)
             let originalPath = entry.folderPath + "/" + entry.originalName
             // **ビューアで開いている本(それを含むフォルダ・その中の項目)は戻さない**(2026-10-04 の監査 TW-16)。自動の改名が開いている本を
-            // 飛ばす(`inUsePaths`)・ファイルブラウザの名前の変更が断る(`FileBrowserOperations.refusesBecauseOpenInViewer`)のと同じ決まりで、
+            // 飛ばす・ファイルブラウザの名前の変更が断る(`FileItems.changeRefusal`)のと同じ決まりで、
             // 以前はここだけ素通しだった ―― 開いたまま名前が変わり、フォルダの本ならページのパスが切れた。規則は開いている本との照合の
             // 共通のもの(`FileItems.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
             // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
@@ -358,7 +354,7 @@ final class AutoRenameService: ObservableObject {
             }
             if FileItems.overlaps(
                 URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
-                anyOf: inUsePaths().map { PlaceKey.spelling(of: $0) }
+                anyOf: fileOps.environment.openBookPaths().map { PlaceKey.spelling(of: $0) }
             ) {
                 firstProblem = firstProblem ?? currentLocale.text(
                     "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again.", newName
@@ -790,7 +786,7 @@ final class AutoRenameService: ObservableObject {
         pendingDeepFolders.removeAll()
         pendingShallowFolders.removeAll()
         let jobs = deep.map { ($0, true) } + shallow.sorted().map { ($0, false) }
-        let inUse = inUsePaths()
+        let inUse = fileOps.environment.openBookPaths()
         for (folder, recursive) in jobs {
             // 読み取り専用は設定の値も直に見る(`isPausedForReadOnly` は切り替えの 1 ランループ後に追いつく。2026-09-21 の監査の L4)。
             guard isCurrent(generation), !isPausedForReadOnly, !preferences.fileBrowserReadOnly else { return }

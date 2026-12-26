@@ -19,9 +19,8 @@ import Foundation
 /// (qooLibrary で、帯が出たままダイアログが出て「まだ動いている」ように見えた)。
 ///
 /// ■ 「置き換える」
-/// 置き換えの途中でアプリが落ちると、元の項目が隠しフォルダに退避されたまま残る(FileItemsの
-/// checkConflictのコメント)。退避は作る前に `ReplaceBackupJournal` へ記録し、次の起動で戻す
-/// (`ReplaceBackupRecovery`)。それが入るまで(2026-09-13〜14)衝突の確認は「両方残す / スキップ / 中止」だけだった。
+/// 元の項目は、新しいものを書き終えるまで元の名前のまま動かさない(`FileItems.finishPlacing`)。1.94 までの版が隠しフォルダに残した
+/// 元の項目は、次の起動で戻す(`ReplaceBackupRecovery`)。
 /// ゴミ箱の無い場所では置き換えた元をすぐに消すしかないので、確認の文でそう伝える(`replacingDeletesImmediately`)。
 ///
 /// ■ 読み取り専用モード(決定事項 Q12、段階 8.5)
@@ -49,8 +48,8 @@ final class FileBrowserOperations: ObservableObject {
     var canPutBack: @Sendable (URL, borrowing FileAccess) -> Bool = { FileBrowserOperations.canPutBack($0, access: $1) }
     /// 帯を出すまでの猶予(一瞬で終わる操作で帯がちらつかないように)。
     var activityRevealDelay: Duration = .milliseconds(400)
-    /// ビューアで開いている本のパス(`MangaBook.pathsInUse`。全ウインドウ・全タブのぶん)。ペインが繋ぐ。
-    var openBookPaths: @MainActor () -> [String] = { [] }
+    /// ビューアで開いている本のパス(画面の淡色の判定。断るのは `refuses` とエンジン ―― 同じ一覧を見る)。
+    var openBookPaths: [String] { fileOps.environment.openBookPaths() }
     /// 走っている・並んでいる操作を数える先(⌘Q の確認。`RunningWorkRegistry`)。テストでは既定が nil。
     var runningWork: RunningWorkRegistry? = .forCurrentProcess
 
@@ -67,7 +66,7 @@ final class FileBrowserOperations: ObservableObject {
 
     /// ウインドウを閉じるとき(FileBrowserState.releaseResources)。**走っている・並んでいる操作は止めずに**、確認は
     /// 「中止」で答え、報告だけは見せる相手へ差し替える(2026-09-14 の 2 回目の監査 12)。以前は `presenter` を nil にしていたので、
-    /// 閉じた後に終わった操作の失敗の報告(「元の項目を削除できなかった」「隠し項目として残した」を含む)が捨てられ、
+    /// 閉じた後に終わった操作の失敗の報告(「元の項目を削除できなかった」を含む)が捨てられ、
     /// 残りの衝突は黙ってスキップされた。
     func detachFromWindow() {
         guard let presenter, !(presenter is DetachedFileBrowserOperationPresenter) else { return }
@@ -96,16 +95,15 @@ final class FileBrowserOperations: ObservableObject {
     /// 最後までやるために通していた。確認はどれもファイルに触る前なので、断っても半端な状態は残らない)。
     /// コピー・移動の途中の衝突の確認(`resolveConflict`)はここを通さない ―― 半分だけ済んだ状態で止めない。
     ///
-    /// - Parameter openBookCheck: 変える項目。答えが返った時点で、どれかが**ビューアで開いている本**になっていたら断る
-    ///   (`refusesBecauseOpenInViewer`。問題として見せて nil)。確認のシートはそのウインドウだけを塞ぐので、出している間に別の
-    ///   ウインドウでその本を開けた ―― 2026-09-23 の 3 回目の監査の中 7。「すぐに削除…」では開いている本を完全に消していた。
+    /// - Parameter changing: 変える項目と変え方。答えが返った時点でもう一度 `refuses` で見る。確認のシートはそのウインドウだけを塞ぐので、
+    ///   出している間に別のウインドウでその本を開けた ―― 2026-09-23 の 3 回目の監査の中 7。「すぐに削除…」では開いている本を完全に消していた。
     private func asking<Answer>(
-        openBookCheck: [URL] = [], _ ask: (any FileBrowserOperationPresenting) async -> Answer
+        changing: (items: [URL], change: ItemChange)? = nil, _ ask: (any FileBrowserOperationPresenting) async -> Answer
     ) async -> Answer? {
         guard let presenter, !isReadOnly else { return nil }
         let hiddenPreparing = hidePreparing()
         let answer = await ask(presenter)
-        return acceptsAnswer(restoring: hiddenPreparing, openBookCheck: openBookCheck) ? answer : nil
+        return await acceptsAnswer(restoring: hiddenPreparing, changing: changing) ? answer : nil
     }
 
     // `asking` の前後。答えの型が要らない所を分けてある(中に書くと、答えの型の数だけ複製される)。
@@ -118,11 +116,12 @@ final class FileBrowserOperations: ObservableObject {
         return hiddenPreparing
     }
 
-    private func acceptsAnswer(restoring hiddenPreparing: FileBrowserActivity?, openBookCheck: [URL]) -> Bool {
+    private func acceptsAnswer(restoring hiddenPreparing: FileBrowserActivity?, changing: (items: [URL], change: ItemChange)?) async -> Bool {
         if let hiddenPreparing, pendingActivity == nil {
             _ = beginActivity(title: hiddenPreparing.title, cancellation: nil, id: hiddenPreparing.id)
         }
-        return !isReadOnly && (openBookCheck.isEmpty || !refusesBecauseOpenInViewer(openBookCheck))
+        if !isReadOnly, let changing, await refuses(changing.items, changing.change) { return false }
+        return !isReadOnly
     }
 
     /// **ロックされた項目があれば先に尋ねる**(2026-09-14。以前は OS が断って「権限がありません」と出るだけだった)。続ける項目と、
@@ -130,12 +129,12 @@ final class FileBrowserOperations: ObservableObject {
     ///
     /// - Parameter isBlocked: その操作の邪魔になるロックか。操作ごとに違う(呼ぶ側のコメント)。
     private func confirmingLocks(
-        on urls: [URL], action: LockedItemAction, totalCount: Int, openBookCheck: [URL],
+        on urls: [URL], action: LockedItemAction, totalCount: Int, changing: (items: [URL], change: ItemChange),
         isBlocked: @escaping @Sendable (URL, borrowing FileAccess) -> Bool
     ) async -> (urls: [URL], unlocks: Bool)? {
         let locked = await FileSystem.run { access in urls.filter { isBlocked($0, access) } }
         guard !locked.isEmpty else { return (urls, false) }
-        switch await asking(openBookCheck: openBookCheck, { await $0.confirmLockedItems(locked, totalCount: totalCount, action: action) }) ?? .stop {
+        switch await asking(changing: changing, { await $0.confirmLockedItems(locked, totalCount: totalCount, action: action) }) ?? .stop {
         case .proceed:
             return (urls, true)
         case .skipLocked:
@@ -149,35 +148,36 @@ final class FileBrowserOperations: ObservableObject {
     // MARK: - 開いている本
 
     /// **ビューアで開いている本は、名前の変更・移動・ゴミ箱を断る**(2026-09-19 の監査の H4、ユーザー決定)。自動リネームが開いている本を
-    /// 避けるのと同じ決まり(`AutoRenameService` の `inUsePaths`)。許すと、ウインドウの題と「次の本 / 前の本」が古い名前のまま迷子になり、
+    /// 避けるのと同じ決まり(`FileItems.changeRefusal`)。許すと、ウインドウの題と「次の本 / 前の本」が古い名前のまま迷子になり、
     /// フォルダの本はページを読めなくなる。断るのは項目が開いている本そのもの・その祖先(フォルダごと動かす)・その中身(フォルダの本の
-    /// 中の画像)のとき。コピー・圧縮・展開は元を変えないので断らない。取り消し・やり直しは確かめない(受領書を一律に覗く口が無い)。
-    /// **衝突の「置き換える」で宛先の側が開いている本だったときは、エンジンがその項目だけを飛ばして報告する**(2026-10-04 の監査 FBA-1・
-    /// 決定 17(a)。`TransferOptions.protectedFromReplacing` を `transferOptions` が繋ぐ。やり直しも同じ Options で走るので当たる)。
+    /// 中の画像)のとき。コピー・圧縮・展開は元を変えないので断らない。取り消し・やり直しも、これから変える項目(`FileCommand.itemsToChange`)が
+    /// 当たれば始める前に断り、履歴に残す(本を閉じればもう一度試せる)。
+    ///
+    /// **macOS が要るフォルダ(2026-10-04 の監査 FBA-11)と、消す・移すときのボリューム(2026-09-23 の 3 回目の監査の高 1)も同じ**。判定は
+    /// エンジンが変える直前に見るものそのもの(`FileItems.changeRefusal`)で、確認を出す前に知らせるためにここでも見る。画面は同じ
+    /// 決まりで淡色にする(`FileBrowserActions.canChange`)。
     /// - Returns: 断ったら true(問題として見せ終えている)。
-    private func refusesBecauseOpenInViewer(_ urls: [URL]) -> Bool {
-        guard let conflict = Self.openBookConflict(among: urls, openBookPaths: openBookPaths()) else { return false }
+    private func refuses(_ urls: [URL], _ change: ItemChange) async -> Bool {
+        let environment = fileOps.environment
+        let refusal = await FileSystem.run { (access: borrowing FileAccess) -> FileOperationError? in
+            // 最初に断る 1 件で止める(`lazy` の閉包は逃げるので取っ手を捕まえられない ―― 素の繰り返しで書く)。
+            for url in urls {
+                if let refusal = FileItems.changeRefusal(for: url, change, environment: environment, access: access) { return refusal }
+            }
+            return nil
+        }
+        guard let refusal else { return false }
         let locale = AppLanguage.currentLocale
-        presenter?.showProblem(FileBrowserProblem(
-            title: locale.text("“%@” is open in qooViewer.", conflict.lastPathComponent),
-            message: locale.text("Close the book, then try again.")
-        ))
+        let (message, presentation): (String, FileBrowserProblem.Presentation) = switch refusal {
+        case .itemIsOpenBook: (locale.text("Close the book, then try again."), .alert)
+        case .volumeCannotBeDeleted: (locale.text("To remove it, eject it in the Finder."), .alert)
+        default: ("", .finderDialog)
+        }
+        presenter?.showProblem(FileBrowserProblem(title: refusal.localizedDescription, message: message, presentation: presentation))
         return true
     }
 
-    /// **macOS が要るフォルダ(ホーム・その標準のフォルダ・/Users など)は、移動・名前の変更・ゴミ箱・削除を断る**(2026-10-04 の監査 FBA-11。
-    /// `FileItems.isProtectedLocation`)。ツリーでは根の行(ホーム)をもともと淡色にしていたが、`/` や `/Users` の許可で右ペインに
-    /// 出したホームフォルダの行は効いた。画面も同じ判定で淡色にする(`FileBrowserActions.canChange`)。パスの文字列だけで見る。
-    /// - Returns: 断ったら true(問題として見せ終えている)。
-    private func refusesProtectedLocation(_ urls: [URL]) -> Bool {
-        guard let protected = urls.first(where: FileItems.isProtectedLocation) else { return false }
-        presenter?.showProblem(FileBrowserProblem(
-            title: FileOperationError.protectedLocation(protected).localizedDescription, message: "", presentation: .finderDialog
-        ))
-        return true
-    }
-
-    /// `urls` のうち、開いている本に当たる最初の項目(`refusesBecauseOpenInViewer` のコメント)。
+    /// `urls` のうち、開いている本に当たる最初の項目(`refuses` のコメント)。
     /// 規則は `FileItems.overlaps`(綴りの違い ―― 大文字小文字・NFC/NFD・データ側の書き方 ―― を畳んで比べる。2026-10-04 の
     /// レビュー R3-1: 以前は綴りどおりだったので、「フォルダへ移動」で打ち込んだ綴りで開いた一覧から、開いている本の名前を変え・動かし・
     /// ゴミ箱へ送れた)。メインで呼ばれるのでファイルには触らない ―― 大文字小文字を区別するボリュームで綴りだけ違う別の項目も断るが、
@@ -213,7 +213,7 @@ final class FileBrowserOperations: ObservableObject {
     }
 
     private func runUndoOrRedo(_ command: any FileCommand, isRedo: Bool) async {
-        guard let stack = commandStack else { return }
+        guard let stack = commandStack, await !refuses(command.itemsToChange(isRedo: isRedo), .rename) else { return }
         let cancellation = Cancellation()
         let locale = AppLanguage.currentLocale
         let title = String(
@@ -327,7 +327,7 @@ final class FileBrowserOperations: ObservableObject {
             let isInDestination = { (url: URL) in FileBrowserState.id(for: url.deletingLastPathComponent()) == destinationPath }
             // 自分のフォルダへの移動は何もしない(エンジンの決まり)ので、同じフォルダの項目は外す。
             var movers = moves.filter { !isInDestination($0) }
-            guard !self.refusesBecauseOpenInViewer(movers), !self.refusesProtectedLocation(movers) else { return }
+            guard await !self.refuses(movers, .move) else { return }
             let duplicates = copies.filter(isInDestination)
             var copiers = copies.filter { !isInDestination($0) }
             // 「続ける」ならロックを外して運び、運んだ先で掛け直す。
@@ -335,7 +335,7 @@ final class FileBrowserOperations: ObservableObject {
             if !movers.isEmpty {
                 let mounts = FileSystem.volumes()
                 guard let confirmed = await self.confirmingLocks(
-                    on: movers, action: .move, totalCount: movers.count + copies.count, openBookCheck: movers,
+                    on: movers, action: .move, totalCount: movers.count + copies.count, changing: (movers, .move),
                     isBlocked: { FileItems.movingIsBlockedByLock($0, to: folder, mounts: mounts, access: $1) }
                 ) else { return }
                 movers = confirmed.urls
@@ -351,7 +351,7 @@ final class FileBrowserOperations: ObservableObject {
                 let candidates = movers
                 let stranded = await FileSystem.run { access in candidates.filter { !canPutBack($0, access) } }
                 if !stranded.isEmpty {
-                    switch await self.asking(openBookCheck: movers, { await $0.confirmIrreversibleMove(of: stranded, totalCount: movers.count + copies.count) }) ?? .stop {
+                    switch await self.asking(changing: (movers, .move), { await $0.confirmIrreversibleMove(of: stranded, totalCount: movers.count + copies.count) }) ?? .stop {
                     case .move:
                         movesAreUndoable = false
                     case .copy:
@@ -417,54 +417,26 @@ final class FileBrowserOperations: ObservableObject {
     private func remove(_ entries: [FileBrowserEntry], immediately: Bool) -> Task<Void, Never> {
         let selected = entries.filter { !$0.isVolume }.map(\.url)
         return enqueue { [weak self] in
-            guard let self, !selected.isEmpty, !self.refusesBecauseOpenInViewer(selected) else { return }
+            guard let self, !selected.isEmpty else { return }
             // **列の順番が来た時点でまだ在る項目だけ**を相手にする(2026-09-23 の実機確認)。「すぐに削除…」の確認を出している間も
             // メニューバーの項目は押せるので、同じ項目への 2 回目の依頼が列に並び、1 回目で消えた後に「もう無い項目を削除しますか」と
             // 尋ね、承諾すると「見つかりませんでした」になっていた。受け付けた時点で在ったものが消えているのは、先に並んだ操作か
             // 外で消されたか ―― どちらも尋ねる相手ではない。1 つも残らなければ黙って終える(消したいものはもう無い)。
             let remaining = await FileSystem.run { access in selected.filter { access.exists($0, followingLinks: false) } }
             guard !remaining.isEmpty else { return }
-            // ボリュームそのもの・ボリュームがマウントされているフォルダは、確認を出す前に断る(2026-09-23 の 3 回目の監査の高 1。
-            // 画面は淡色にしている ―― `FileBrowserActions.canChange`。消すエンジンも断る)。ゴミ箱の無い共有のマウントポイントを
-            // 「ゴミ箱に入れる」も、ここで止まる。
-            let mountPoints = await FileSystem.run { access in
-                let mounts = FileSystem.volumes()
-                return remaining.filter { FileItems.containsMountPoint($0, mounts: mounts, access: access) }
-            }
-            if let volume = mountPoints.first {
-                self.presenter?.showProblem(FileBrowserProblem(
-                    title: FileOperationError.volumeCannotBeDeleted(volume).localizedDescription,
-                    message: AppLanguage.currentLocale.text("To remove it, eject it in the Finder.")
-                ))
-                return
-            }
-            // macOS が要るフォルダ(ホームとその標準のフォルダなど)は、確認を出す前に断る(2026-10-04 の監査 FBA-11。画面は淡色 ――
-            // `FileBrowserActions.canChange`。エンジンも断る)。
-            guard !self.refusesProtectedLocation(remaining) else { return }
+            // **断るものは確認を出す前に断る**(`refuses`)。完全に削除するなら、親を変える許可の無い項目も(2026-10-04 の監査 FBA-11、実測:
+            // 書き込めない親の中のフォルダは、中身を全部消した後で「削除できませんでした」になり、フォルダだけが空で残った)。
             let canTrash = immediately ? false : await self.fileOps.canTrash(selected)
+            let changing: (items: [URL], change: ItemChange) = (remaining, canTrash ? .trash : .delete)
+            guard await !self.refuses(changing.items, changing.change) else { return }
             if !canTrash {
-                // **完全に削除するなら、親を変える許可の無い項目は確認を出す前に断る**(2026-10-04 の監査 FBA-11、実測: 書き込めない親の
-                // 中のフォルダは、中身を全部消した後で「削除できませんでした」になり、フォルダだけが空で残った)。エンジンも消す前に断るが、
-                // 確認で「削除」を押させてから断るより先に知らせる。ゴミ箱へ送るほうは見ない(改名なので、許可が無ければ何も動かない)。
-                let deleting = remaining
-                let refusal = await FileSystem.run { (access: borrowing FileAccess) -> FileOperationError? in
-                    // 最初に断る 1 件で止める(`lazy` の閉包は逃げるので取っ手を捕まえられない ―― 素の繰り返しで書く)。
-                    for item in deleting {
-                        if let refusal = FileItems.removalRefusal(for: item, access: access) { return refusal }
-                    }
-                    return nil
-                }
-                if let refusal {
-                    self.presenter?.showProblem(FileBrowserProblem(title: refusal.localizedDescription, message: "", presentation: .finderDialog))
-                    return
-                }
                 let reason: ImmediateDeletionReason = immediately ? .requested : .noTrash
-                guard await self.asking(openBookCheck: deleting, { await $0.confirmImmediateDeletion(of: deleting, reason: reason) }) == true else { return }
+                guard await self.asking(changing: changing, { await $0.confirmImmediateDeletion(of: remaining, reason: reason) }) == true else { return }
             }
             // ロックされた項目は確認してから(Finder と同じ「続ける / 中止」)。ゴミ箱へ送るなら項目自身のロックだけが
             // 邪魔をする(中にロックされた項目があるフォルダは送れる。実測)が、完全に削除するなら中の項目も見る。
             guard let confirmed = await self.confirmingLocks(
-                on: remaining, action: canTrash ? .trash : .deleteImmediately, totalCount: remaining.count, openBookCheck: remaining,
+                on: remaining, action: canTrash ? .trash : .deleteImmediately, totalCount: remaining.count, changing: changing,
                 isBlocked: { canTrash ? FileItems.isLocked($0, access: $1) : FileItems.containsLockedItem($0, access: $1) }
             ), !confirmed.urls.isEmpty else { return }
             let urls = confirmed.urls
@@ -519,13 +491,13 @@ final class FileBrowserOperations: ObservableObject {
         return enqueue(title: renamingTitle) { [weak self] in
             guard let self else { return }
             let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed != url.lastPathComponent, !self.refusesBecauseOpenInViewer([url]), !self.refusesProtectedLocation([url]) else { return }
+            guard trimmed != url.lastPathComponent, await !self.refuses([url], .rename) else { return }
             // Finder と同じ確認(2026-10-24、ユーザー決定): ドットで始まる名前・拡張子の変更・同じ名前。断ったら打った名前のまま
             // 編集へ戻す(Finder も戻す)。
             guard let newName = await self.confirmedRenameName(for: entry, typed: newName) else { return }
             // ロックされた項目は尋ねてから(移動と同じ。2026-09-14)。
             guard let confirmed = await self.confirmingLocks(
-                on: [url], action: .rename, totalCount: 1, openBookCheck: [url], isBlocked: { FileItems.isLocked($0, access: $1) }
+                on: [url], action: .rename, totalCount: 1, changing: ([url], .rename), isBlocked: { FileItems.isLocked($0, access: $1) }
             ), !confirmed.urls.isEmpty else { return }
             let command = RenameFileCommand(item: url, newName: newName, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
             await self.run(command, title: nil, cancellation: nil, affected: [url.deletingLastPathComponent()]) {
@@ -604,11 +576,11 @@ final class FileBrowserOperations: ObservableObject {
             .map(\.element.url)
         return enqueue { [weak self] in
             guard let self, let state = self.state else { return }
-            guard !self.refusesBecauseOpenInViewer(targets), !self.refusesProtectedLocation(targets) else { return }
+            guard await !self.refuses(targets, .rename) else { return }
             let names = targets.map(\.lastPathComponent)
             guard let folder = Self.commonFolder(of: targets), let existing = await Self.names(in: folder) else { return }
             let request = BulkRenameRequest(names: names, existingNames: existing, settings: state.bulkRenameSettings)
-            guard let settings = await self.asking(openBookCheck: targets, { await $0.requestBulkRename(request) }) ?? nil else { return }
+            guard let settings = await self.asking(changing: (targets, .rename), { await $0.requestBulkRename(request) }) ?? nil else { return }
             state.bulkRenameSettings = settings
             let locale = AppLanguage.currentLocale
             let mode = settings.mode(locale: locale)
@@ -628,7 +600,7 @@ final class FileBrowserOperations: ObservableObject {
             guard !changes.isEmpty else { return }
             // ロックされた項目は尋ねてから(1 件の名前の変更と同じ)。
             guard let confirmed = await self.confirmingLocks(
-                on: changes.map(\.item), action: .rename, totalCount: changes.count, openBookCheck: targets,
+                on: changes.map(\.item), action: .rename, totalCount: changes.count, changing: (targets, .rename),
                 isBlocked: { FileItems.isLocked($0, access: $1) }
             ), !confirmed.urls.isEmpty else { return }
             let remaining = Set(confirmed.urls)
@@ -881,8 +853,8 @@ final class FileBrowserOperations: ObservableObject {
                 let folder = conflict.destination.deletingLastPathComponent()
                 let deletesImmediately = await !self.fileOps.canTrash([folder])
                 var answer = await presenter.resolveConflict(conflict, replacingDeletesImmediately: deletesImmediately, cancellation: cancellation)
-                // 置き換えられる項目がロックされていたら、置き換える前に尋ねる(2026-09-14。以前はゴミ箱の無い場所で
-                // 中のロックに当たって退避を消しきれず、次の起動で警告が出た ―― 計画 §4.11)。
+                // 置き換えられる項目がロックされていたら、置き換える前に尋ねる(2026-09-14。ゴミ箱の無い場所では
+                // 中のロックも差し替えを止める)。
                 guard answer.policy == .replace else { return answer }
                 let target = conflict.destination
                 let blocked = await FileSystem.run { access in
@@ -901,9 +873,6 @@ final class FileBrowserOperations: ObservableObject {
             },
             progress: sink,
             cancellation: cancellation,
-            // 置き換えられる側がビューアで開いている本なら、その項目は置き換えずに飛ばす(2026-10-04 の監査 FBA-1)。閉包はペインが繋いだ
-            // ものをそのまま持つ ―― 弱参照の self 越しにすると、ウインドウを閉じた後に走り続ける操作・やり直しで守りが外れる。
-            protectedFromReplacing: openBookPaths,
             // 名前が宛先の上限を超える項目は、Finder と同じく「スキップして続ける / 中止」を尋ねる(2026-10-24)。尋ねる相手がいなければ中止。
             longNameResolver: { [weak self] urls in
                 guard let presenter = self?.presenter else { return false }

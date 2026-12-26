@@ -60,8 +60,8 @@ final class DebugControlPort {
         let onWrite: @MainActor () -> Void = { [weak self] in self?.scanInbox() }
         let watch = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> ItemWriteWatch? in
             do {
-                try folder.createFolder("inbox", intermediate: true, using: access)
-                try folder.createFolder("outbox", intermediate: true, using: access)
+                try folder.createFolder("inbox", using: access)
+                try folder.createFolder("outbox", using: access)
             } catch {
                 NSLog("DebugControlPort: could not create %@: %@", directory.path, String(describing: error))
                 return nil

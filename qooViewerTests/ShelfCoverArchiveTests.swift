@@ -236,7 +236,7 @@ struct ShelfCoverArchiveTests {
         #expect(result.written == 2)
         #expect(try contents(of: zipURL).keys.sorted() == ["qooViewer-covers.json", "第1巻.jpg", "第2巻.jpg"])
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: temporary.url.path)
-            .filter { $0.hasPrefix(TemporaryFileStore.placingPrefix) }
+            .filter { $0.hasPrefix(zipURL.lastPathComponent) && $0 != zipURL.lastPathComponent }
         #expect(leftovers.isEmpty)
     }
 }

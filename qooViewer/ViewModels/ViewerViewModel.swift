@@ -584,7 +584,7 @@ final class ViewerViewModel: ObservableObject {
         let bookID = preparedBook.id
         // 開いている本の一覧に載せる(openBookIDs参照。releaseResources/deinitで外す)。
         self.openBookRegistryID = bookID
-        Self.registerOpenBook(bookID)
+        Self.registerOpenBook(bookID, paths: preparedBook.pathsInUse)
 
         // bookID(パス)が同じでも、そのファイル/フォルダの中身が実際には別のものに
         // 差し替わっていることがある(同じ名前で別の本をダウンロードし直した、フォルダの
@@ -1217,21 +1217,20 @@ final class ViewerViewModel: ObservableObject {
     /// 見る(監査で指摘: 開いている本の行を消すと、そのViewerViewModelが削除済みの
     /// オブジェクトへ書き続ける)。initで足しreleaseResources()
     /// (無ければdeinit)で引く。`nonisolated`なロックなのはdeinitがactor隔離の外で走るため。
-    private nonisolated static let openBookIDRegistry = OSAllocatedUnfairLock(initialState: [String: Int]())
-    nonisolated static var openBookIDs: Set<String> { openBookIDRegistry.withLock { Set($0.keys) } }
+    /// `paths`は、開いている間に動かすと壊れるもの(`MangaBook.pathsInUse`。ファイル操作が変える直前に見る)。
+    private nonisolated static let openBookRegistry = OSAllocatedUnfairLock(initialState: [String: (count: Int, paths: [String])]())
+    nonisolated static var openBookIDs: Set<String> { openBookRegistry.withLock { Set($0.keys) } }
+    nonisolated static var openBookPaths: [String] { openBookRegistry.withLock { $0.values.flatMap(\.paths) } }
 
-    private nonisolated static func registerOpenBook(_ bookID: String) {
-        openBookIDRegistry.withLock { $0[bookID, default: 0] += 1 }
+    private nonisolated static func registerOpenBook(_ bookID: String, paths: [String]) {
+        openBookRegistry.withLock { $0[bookID] = (($0[bookID]?.count ?? 0) + 1, paths) }
     }
 
     private nonisolated static func unregisterOpenBook(_ bookID: String) {
-        openBookIDRegistry.withLock { registry in
-            guard let count = registry[bookID] else { return }
-            if count <= 1 {
-                registry[bookID] = nil
-            } else {
-                registry[bookID] = count - 1
-            }
+        openBookRegistry.withLock { registry in
+            guard let count = registry[bookID]?.count else { return }
+            registry[bookID]?.count = count - 1
+            if count <= 1 { registry[bookID] = nil }
         }
     }
 

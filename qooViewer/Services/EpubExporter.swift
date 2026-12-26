@@ -82,7 +82,7 @@ nonisolated enum EpubExporter {
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
-    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: WriteTarget) async throws {
+    @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: PendingItem) async throws -> Written {
         let source = try BookExportSource(input, options: options)
 
         // 出力ファイル名の決定(7.2節)。
@@ -134,7 +134,7 @@ nonisolated enum EpubExporter {
         case .file(let name, _, _): xhtmlFileName(forImage: name)
         }
 
-        try await ZipWriter.export(.epub, to: destination) { archive in
+        return try await ZipWriter.export(.epub, to: destination) { archive in
             // mimetypeファイルはEPUB仕様上、zip内の最初のエントリかつ無圧縮(格納)である必要がある。
             try await archive.add("mimetype", Data("application/epub+zip".utf8), compressed: false)
             try await archive.add("META-INF/container.xml", Data(makeContainerDocument().utf8))

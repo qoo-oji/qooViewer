@@ -1,0 +1,132 @@
+(プロパティ)	s:9qooViewer11OpenArchiveC13temporaryFile33_282BB18E9FFD099589806DD554B5D580LLAA09TemporaryF0CSgvp	call:TemporaryFile.(型)
+(プロパティ)	s:9qooViewer16DebugControlPortC6folder33_E79BDB60442785CF95707E09D8F39105LLAA10WorkFolderVvp	call:WorkFolder.(型)
+(プロパティ)	s:9qooViewer16MoveFilesCommandC7fileOps33_7C8533E13BB0D3FA8D90DB0FB31F03E6LLAA9FileItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer17AutoRenameServiceC7fileOps33_F68C41A8E76E3E5118378AAA0E4BBC77LLAA9FileItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer17RenameFileCommandC7fileOps33_7C8533E13BB0D3FA8D90DB0FB31F03E6LLAA0D5ItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer17TrashFilesCommandC7fileOps33_7C8533E13BB0D3FA8D90DB0FB31F03E6LLAA9FileItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer18CreateItemsCommandC7fileOps33_7C8533E13BB0D3FA8D90DB0FB31F03E6LLAA04FileD0Cvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer19CreateFolderCommandC7fileOps33_7C8533E13BB0D3FA8D90DB0FB31F03E6LLAA9FileItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer21BulkRenameFileCommandC7fileOps33_7C8533E13BB0D3FA8D90DB0FB31F03E6LLAA0E5ItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer21TemporaryCopyRegistryC7adopted33_C17FB27200EC5B138F0B551435307BB3LLSDySSAA0C4FileCGvp	call:TemporaryFile.(型)
+(プロパティ)	s:9qooViewer21TemporaryCopyRegistryC9handedOff33_C17FB27200EC5B138F0B551435307BB3LLSDySS10Foundation4UUIDV5token_AA0C4FileC4filetGvp	call:TemporaryFile.(型)
+(プロパティ)	s:9qooViewer24BookContentsBrowserStateC14temporaryFiles028_A80394B64C1D346446003E1B954M3A89LLSayAA13TemporaryFileCGvp	call:TemporaryFile.(型)
+(プロパティ)	s:9qooViewer29DeleteFilesImmediatelyCommandC7fileOps33_7C8533E13BB0D3FA8D90DB0FB31F03E6LLAA9FileItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer9AppStoresC12DependenciesV14fileOperationsAA9FileItemsCvp	call:FileItems.(型)
+(プロパティ)	s:9qooViewer9FileItemsC11environment33_E2946366AB8A96BEE7B6DEBF827D9BBFLLAA0C20OperationEnvironmentVvp	call:FileOperationEnvironment.(型)
+qooViewer/App/AppStoresDependencies.swift	live()	call:FileItems.(型), call:FileItems.shared
+qooViewer/App/DebugControlPort.swift	scanInbox()	call:WorkFolder.remove(_:using:)
+qooViewer/App/DebugControlPort.swift	start()	call:WorkFolder.createFolder(_:intermediate:using:), call:WorkFolder.entryNames(_:using:), call:WorkFolder.remove(_:using:)
+qooViewer/App/DebugControlPort.swift	write(_:to:)	call:WorkFolder.write(_:to:atomically:using:)
+qooViewer/App/QooViewerApp.swift	cleanUpAtTermination(defaults:storeURL:folders:replaceBackups:sessionDirectory:limit:)	call:TemporaryFileStore.(型), call:TemporaryFileStore.sessionDirectory
+qooViewer/Models/FileBrowserPreferences.swift	target(for:action:mounts:isFolderAccessible:)	call:FileItems.(型), call:FileItems.isProtectedLocation(_:)
+qooViewer/Services/Archives/ArchiveExtractor.swift	extract(_:into:limits:tracker:access:)	call:WorkFolder.(型), call:WorkFolder.location(_:)
+qooViewer/Services/Archives/ArchiveExtractor.swift	init(item:in:access:)	call:WorkFolder.(型), call:WorkFolder.create(_:using:), call:WorkFolder.location(_:)
+qooViewer/Services/Archives/ArchiveExtractor.swift	makeDirectories(_:in:made:access:)	call:WorkFolder.(型), call:WorkFolder.createFolder(_:intermediate:using:), call:WorkFolder.location(_:)
+qooViewer/Services/Archives/NestedArchiveResolver.swift	init(reader:byteCount:storage:temporaryFile:)	call:TemporaryFile.(型)
+qooViewer/Services/Archives/NestedArchiveResolver.swift	materializeToIndependentFile(_:)	call:TemporaryFile.(型)
+qooViewer/Services/Archives/NestedArchiveResolver.swift	spill(_:of:maxByteCount:in:)	call:TemporaryFile.(型), call:TemporaryFileStore.(型), call:TemporaryFileStore.sessionDirectory
+qooViewer/Services/Archives/ZipCompressor.swift	add(_:to:tracker:access:)	call:FileItems.(型), call:FileItems.failure(_:item:), call:MoveVerification.(型), call:MoveVerification.stamp(_:)
+qooViewer/Services/Archives/ZipCompressor.swift	collect(_:access:)	call:FileItems.(型), call:FileItems.failure(_:item:)
+qooViewer/Services/Archives/ZipCompressor.swift	compress(_:into:reportingAs:tracker:access:)	call:WorkFolder.(型), call:WorkFolder.frameworkURL(writing:using:)
+qooViewer/Services/Archives/ZipCompressor.swift	verifyWrittenArchive(at:expectedEntryCount:reportingAs:access:)	call:FileItems.(型), call:FileItems.failure(_:item:), call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:)
+qooViewer/Services/AutoRename/AutoRenameScanning.swift	decideItems(in:plan:inUseKeys:takesSnapshots:isRegistered:isProtected:result:access:)	call:FileItems.(型), call:FileItems.overlaps(_:anyOf:)
+qooViewer/Services/AutoRename/AutoRenameScanning.swift	examine(folder:recursive:plan:inUsePaths:takesSnapshots:isRegistered:isProtected:access:)	call:FileItems.(型), call:FileItems.isProtectedLocation(path:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	init(store:log:favorites:preferences:fileOps:hasAccess:inUsePaths:locale:)	call:FileItems.(型), call:FileItems.init(environment:allowsCloning:changeObserver:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	process(_:plan:generation:)	call:FileItems.rename(_:to:unlockingLocked:keepsNameExactly:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	restore(entryIDs:)	call:FileItems.(型), call:FileItems.overlaps(_:anyOf:), call:FileItems.rename(_:to:unlockingLocked:keepsNameExactly:)
+qooViewer/Services/FileBrowser/FileBrowserListing.swift	nearestExistingAncestor(of:mountTable:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.nearestExistingFolder(atOrAbove:access:)
+qooViewer/Services/FileItems/FileItems+Archives.swift	compress(_:into:baseName:fileExtension:progress:cancellation:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.checkWritable(_:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:)
+qooViewer/Services/FileItems/FileItems+Archives.swift	compressPlacing(_:into:baseName:fileExtension:tracker:access:)	call:WorkFolder.(型), call:WorkFolder.location(_:), call:WorkFolder.removeIfEmpty(using:)
+qooViewer/Services/FileItems/FileItems+Archives.swift	extract(_:into:placement:limits:progress:cancellation:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.checkWritable(_:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:), call:WorkFolder.(型)
+qooViewer/Services/FileItems/FileItems+Archives.swift	makeWorkFolder(in:_:access:)	call:WorkFolder.(型)
+qooViewer/Services/FileItems/FileItems+Archives.swift	placeExtracted(_:of:into:placement:access:)	call:WorkFolder.(型), call:WorkFolder.entryNames(_:using:), call:WorkFolder.remove(_:using:), call:WorkFolder.removeIfEmpty(using:), call:WorkFolder.setPermissions(_:_:using:)
+qooViewer/Services/FileItems/FileItems.swift	canTrash(_:)	call:FileOperationEnvironment.(型)
+qooViewer/Services/FileItems/FileItems.swift	carry(_:to:expectedIdentity:using:tracker:environment:access:)	call:FileCopyEngine.(型), call:FileCopyEngine.getter:hasCompleteCopy, call:FileOperationEnvironment.(型), call:FileOperationEnvironment.replaceJournal, call:ReplaceBackupJournal.forget(backup:access:)
+qooViewer/Services/FileItems/FileItems.swift	checkConflict(_:_:decision:isMove:placed:protectedPaths:environment:access:)	call:FileOperationEnvironment.(型), call:FileOperationEnvironment.replaceJournal, call:ReplaceBackupJournal.forget(backup:access:), call:ReplaceBackupJournal.record(backup:target:access:)
+qooViewer/Services/FileItems/FileItems.swift	checkPathFits(destination:relativePath:item:limit:staged:)	call:FileCopyEngine.(型), call:FileCopyEngine.stagingNameBytes, call:FileOperationPreflight.(型), call:FileOperationPreflight.resultingPathBytes(destination:relativePath:)
+qooViewer/Services/FileItems/FileItems.swift	copyItem(_:to:allowsCloning:onBytesCopied:access:)	call:FileCopyEngine.(型)
+qooViewer/Services/FileItems/FileItems.swift	createFolder(at:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	deletePermanently(_:unlockingLocked:)	call:PosixFailure.(型), call:PosixFailure.reason(_:)
+qooViewer/Services/FileItems/FileItems.swift	failureReason(_:)	call:PosixFailure.(型), call:PosixFailure.reason(_:)
+qooViewer/Services/FileItems/FileItems.swift	init(environment:allowsCloning:changeObserver:)	call:FileOperationEnvironment.(型), call:FileOperationEnvironment.live
+qooViewer/Services/FileItems/FileItems.swift	makeAlias(of:naming:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	merge(_:into:protectedPaths:using:tracker:environment:access:)	call:FileCopyEngine.(型), call:FileOperationEnvironment.(型)
+qooViewer/Services/FileItems/FileItems.swift	moveItem(from:to:allowsCloning:onBytesCopied:access:)	call:FileCopyEngine.(型)
+qooViewer/Services/FileItems/FileItems.swift	moveToTrash(_:unlockingLocked:)	call:FileOperationEnvironment.(型), call:PosixFailure.(型), call:PosixFailure.reason(_:)
+qooViewer/Services/FileItems/FileItems.swift	place(_:at:)	call:TemporaryFile.(型), call:TemporaryFile.didPlace(), call:TemporaryFile.discard(using:)
+qooViewer/Services/FileItems/FileItems.swift	preflight(items:destination:sink:isMove:allowsCloning:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.availableCapacity(at:access:), call:FileOperationPreflight.checkNameFits(_:at:mounts:), call:FileOperationPreflight.checkNotInsideSource(_:destination:access:), call:FileOperationPreflight.checkWritable(_:access:), call:FileOperationPreflight.freeSpaceMargin(at:access:), call:FileOperationPreflight.maxPathBytes(at:access:), call:FileOperationPreflight.maximumFileSize(at:access:)
+qooViewer/Services/FileItems/FileItems.swift	recoverAtLaunch(journal:)	call:ReplaceBackupJournal.(型), call:ReplaceBackupJournal.recoverAll(access:), call:ReplaceBackupJournal.shared
+qooViewer/Services/FileItems/FileItems.swift	removalRefusal(for:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	rename(_:to:unlockingLocked:keepsNameExactly:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkNameFits(_:at:mounts:), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/Services/FileItems/FileItems.swift	resolveDestination(_:_:decision:options:isMove:hasMoreItems:isSingleItem:placedByThisOperation:environment:)	call:FileOperationEnvironment.(型)
+qooViewer/Services/FileItems/FileItems.swift	restoreFromTrash(_:)	call:PosixFailure.(型), call:PosixFailure.reason(_:)
+qooViewer/Services/FileItems/FileItems.swift	restoreReplacedItem(_:journal:access:)	call:ReplaceBackupJournal.(型), call:ReplaceBackupJournal.forget(backup:access:)
+qooViewer/Services/FileItems/FileItems.swift	transfer(_:to:options:isMove:perform:)	call:FileCopyEngine.(型), call:FileOperationPreflight.(型), call:FileOperationPreflight.itemsWithNamesTooLong(_:destination:mounts:)
+qooViewer/Services/FileItems/FileItems.swift	withLocksLifted(from:to:allowed:access:_:)	call:FileCopyEngine.(型)
+qooViewer/Services/FileItems/FileOperationEnvironment.swift	pseudoTrash(at:hasTrash:replaceJournal:)	call:ReplaceBackupJournal.(型), call:ReplaceBackupJournal.init(document:)
+qooViewer/Services/FileItems/FileOperationPreflight.swift	walk(_:access:)	call:FileOperationPreflight.(型), call:FileOperationPreflight.nameBytesAtDestination(_:)
+qooViewer/Services/FileItems/ReplaceBackupJournal.swift	recoverAll(access:)	call:FileItems.(型), call:FileItems.itemExists(at:access:), call:PosixFailure.(型), call:PosixFailure.reason(_:)
+qooViewer/Services/FileItems/ReplaceBackupJournal.swift	removeHolderIfEmpty(_:access:)	call:FileItems.(型)
+qooViewer/Services/FileOperations/FileOperationTypes.swift	getter:errorDescription	call:PosixFailure.(型), call:PosixFailure.reason(_:)
+qooViewer/Services/FileOperations/ReplaceBackupRecovery.swift	notices(for:)	call:FileItems.(型), call:ReplaceBackupJournal.(型)
+qooViewer/Services/FileOperations/ReplaceBackupRecovery.swift	runAtLaunch(journal:)	call:FileItems.(型), call:FileItems.recoverAtLaunch(journal:), call:ReplaceBackupJournal.(型), call:ReplaceBackupJournal.shared
+qooViewer/Services/FileOperations/TrashAvailability.swift	replaceJournal	call:ReplaceBackupJournal.(型), call:ReplaceBackupJournal.shared
+qooViewer/Services/FileSystem/FileCopyEngine.swift	copy(from:to:allowsCloning:onBytesCopied:)	call:MoveVerification.(型), call:MoveVerification.sourceWasModified(before:source:destination:trustsModificationDate:), call:MoveVerification.stamp(of:)
+qooViewer/Services/FileSystem/ItemChanges.swift	copyItem(_:to:allowsCloning:onBytesCopied:)	call:FileCopyEngine.(型), call:FileCopyEngine.copy(from:to:allowsCloning:onBytesCopied:), call:FileCopyEngine.getter:hasCompleteCopy
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	deinit	call:TemporaryFileStore.(型), call:TemporaryFileStore.remove(_:container:)
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	didPlace()	call:TemporaryFileStore.(型), call:TemporaryFileStore.remove(_:container:)
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	discard(using:)	call:TemporaryFileStore.(型), call:TemporaryFileStore.remove(_:container:)
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	isTemporaryItem(_:)	call:TemporaryFileStore.(型), call:TemporaryFileStore.sessionDirectory
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	removeTemporaryItemsOfThisLaunch(_:)	call:TemporaryFileStore.(型), call:TemporaryFileStore.removeSessionDirectory(_:), call:TemporaryFileStore.sessionDirectory
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	spillToTemporaryFile(extension:in:_:)	call:TemporaryFile.(型), call:TemporaryFile.discard(using:), call:TemporaryFile.init(url:container:), call:TemporaryFileStore.(型), call:TemporaryFileStore.sessionDirectory
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	sweepPlacingLeftovers(in:now:)	call:TemporaryFileStore.(型), call:TemporaryFileStore.isPlacingLeftover(_:), call:TemporaryFileStore.placingLeftoverAge
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	temporaryFile(_:extension:)	call:TemporaryFile.(型), call:TemporaryFile.init(url:container:), call:TemporaryFileStore.(型), call:TemporaryFileStore.sessionDirectory
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	temporaryUsage(root:session:)	call:TemporaryFileStore.(型), call:TemporaryFileStore.isStaleEntry(_:isDirectory:), call:TemporaryFileStore.sessionDirectory
+qooViewer/Services/FileSystem/Volumes.swift	prepareAtLaunch()	call:TemporaryFileStore.(型), call:TemporaryFileStore.removeStaleSessionDirectories(in:)
+qooViewer/Services/FileSystem/WorkFolder.swift	agreedFolder(at:)	call:WorkFolder.(型), call:WorkFolder.init(url:)
+qooViewer/Services/FileSystem/WorkFolder.swift	makeWorkFolder(in:_:)	call:WorkFolder.(型), call:WorkFolder.init(url:)
+qooViewer/Services/FileSystem/Writing.swift	getter:url	call:TemporaryFile.(型)
+qooViewer/Services/ImageExporter.swift	write(_:to:placingWith:)	call:FileItems.(型), call:FileItems.place(_:at:)
+qooViewer/Services/LibraryImportExport/LibraryImportExportService.swift	write(_:to:placingWith:)	call:FileItems.(型), call:FileItems.place(_:at:)
+qooViewer/Services/NestedArchiveResolver.swift	materialize(entryPath:from:)	call:TemporaryFile.(型)
+qooViewer/Services/Persistence/StorageUsageScanner.swift	getter:appLocations	call:TemporaryFileStore.(型), call:TemporaryFileStore.sessionDirectory
+qooViewer/Services/ShelfCoverArchive.swift	write(entries:to:placingWith:)	call:FileItems.(型), call:FileItems.place(_:at:), call:TemporaryFile.discard(using:)
+qooViewer/Services/StagedFileSource.swift	init(url:blockSize:readAhead:backgroundChunk:cacheDirectory:)	call:TemporaryFileStore.(型), call:TemporaryFileStore.makeFileURL(extension:)
+qooViewer/Services/TemporaryCopyRegistry.swift	handOff(_:)	call:TemporaryFile.(型)
+qooViewer/ViewModels/BookContentsBrowserState.swift	finishMaterializing(_:)	call:TemporaryFile.(型)
+qooViewer/ViewModels/BookContentsBrowserState.swift	handOffTemporaryFile(_:)	call:TemporaryFile.(型)
+qooViewer/ViewModels/BookContentsBrowserState.swift	resolveImageClick(on:bookPages:whenMaterialized:)	call:TemporaryFile.(型)
+qooViewer/ViewModels/BookExportViewModel.swift	fileOperations	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/BookExportViewModel.swift	write(_:to:)	call:FileItems.place(_:at:), call:TemporaryFile.discard(using:)
+qooViewer/ViewModels/FileBrowserOperations.swift	bulkRename(_:)	call:FileItems.(型), call:FileItems.isLocked(_:access:)
+qooViewer/ViewModels/FileBrowserOperations.swift	confirmedRenameName(for:typed:)	call:FileItems.(型), call:FileItems.isSameEntry(_:_:access:)
+qooViewer/ViewModels/FileBrowserOperations.swift	fileOps	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/FileBrowserOperations.swift	openBookConflict(among:openBookPaths:)	call:FileItems.(型), call:FileItems.overlaps(_:anyOf:)
+qooViewer/ViewModels/FileBrowserOperations.swift	refusesProtectedLocation(_:)	call:FileItems.(型), call:FileItems.isProtectedLocation(_:)
+qooViewer/ViewModels/FileBrowserOperations.swift	remove(_:immediately:)	call:FileItems.(型), call:FileItems.canTrash(_:), call:FileItems.containsLockedItem(_:access:), call:FileItems.containsMountPoint(_:mounts:access:), call:FileItems.isLocked(_:access:), call:FileItems.removalRefusal(for:access:)
+qooViewer/ViewModels/FileBrowserOperations.swift	rename(_:to:)	call:FileItems.(型), call:FileItems.isLocked(_:access:)
+qooViewer/ViewModels/FileBrowserOperations.swift	transfer(moving:copying:to:releasingCut:)	call:FileItems.(型), call:FileItems.movingIsBlockedByLock(_:to:mounts:access:)
+qooViewer/ViewModels/FileBrowserOperations.swift	transferOptions(policy:cancellation:)	call:FileItems.(型), call:FileItems.canTrash(_:), call:FileItems.replacingIsBlockedByLock(_:deletesImmediately:access:)
+qooViewer/ViewModels/FileBrowserState.swift	reload()	call:FileOperationPreflight.(型), call:FileOperationPreflight.checkWritable(_:access:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	compress(_:into:baseName:fileExtension:context:fileOps:)	call:FileItems.(型), call:FileItems.compress(_:into:baseName:fileExtension:progress:cancellation:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	copy(_:to:options:fileOps:)	call:FileItems.(型), call:FileItems.shared, call:FileItems.transfer(_:to:_:options:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	execute(in:)	call:FileItems.(型), call:FileItems.createFolder(at:), call:FileItems.deletePermanently(_:unlockingLocked:), call:FileItems.moveToTrash(_:unlockingLocked:), call:FileItems.rename(_:to:unlockingLocked:keepsNameExactly:), call:FileItems.transfer(_:to:_:options:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	extract(_:into:placement:limits:context:fileOps:)	call:FileItems.(型), call:FileItems.extract(_:into:placement:limits:progress:cancellation:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	init(item:newName:unlockingLocked:fileOps:)	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/FileCommands/FileCommands.swift	init(items:destination:options:isUndoable:fileOps:)	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/FileCommands/FileCommands.swift	init(items:unlockingLocked:fileOps:)	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/FileCommands/FileCommands.swift	init(name:sound:primaryItems:fileOps:create:)	call:FileItems.(型)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	init(renames:unlockingLocked:context:fileOps:)	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/FileCommands/FileCommands.swift	init(url:fileOps:)	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/FileCommands/FileCommands.swift	makeAliases(_:localization:fileOps:)	call:FileItems.(型), call:FileItems.makeAliases(of:naming:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	trashCreated(_:fileOps:)	call:FileItems.(型), call:FileItems.moveToTrash(_:unlockingLocked:), call:FileItems.restoreFromTrash(_:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	undo(_:fileOps:cancellation:progress:putBack:)	call:FileItems.(型), call:FileItems.restoreFromTrash(_:)
+qooViewer/ViewModels/FileCommands/FileCommands.swift	undo(in:)	call:FileItems.(型), call:FileItems.directoryEntryNames(_:access:), call:FileItems.moveToTrash(_:unlockingLocked:), call:FileItems.rename(_:to:unlockingLocked:keepsNameExactly:), call:FileItems.restoreFromTrash(_:), call:FileItems.transfer(_:to:_:options:)
+qooViewer/ViewModels/ShelfCoverExportViewModel.swift	export(to:)	call:FileItems.(型), call:FileItems.shared
+qooViewer/ViewModels/ViewerExport.swift	writeImage(_:pages:from:preferences:window:)	call:FileItems.(型), call:FileItems.shared
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	canChange(_:)	call:FileItems.(型), call:FileItems.isProtectedLocation(_:)
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	containsMountPoint(_:)	call:FileItems.(型), call:FileItems.containsMountPoint(path:mounts:)
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	init(_:access:)	call:FileItems.(型), call:FileItems.isMergeableFolder(_:access:)
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	keptItems(merging:into:access:)	call:FileItems.(型), call:FileItems.directoryEntryNames(_:access:), call:FileItems.isMergeableFolder(_:access:), call:FileItems.isNewer(_:than:access:)
+qooViewer/Views/LibraryExportWindow.swift	exportButtonTapped()	call:FileItems.(型), call:FileItems.shared
+qooViewer/Views/MetadataRules/RulesEditorView.swift	exportFile()	call:FileItems.(型), call:FileItems.place(_:at:), call:FileItems.shared

@@ -191,7 +191,7 @@ nonisolated enum AutoRenameScanner {
             // 名前は付属の項目(`._*`)も含めてディスクにあるとおり(衝突の判定に使う)。
             let everything = ListOptions(includesHidden: true, includesSystemCompanions: true)
             guard visited < maxFoldersPerExamination, !Cancellation.isRequestedInCurrentScope,
-                  let listed = try? access.list(URL(filePath: folder, directoryHint: .isDirectory), everything, [.kind, .flags])
+                  let listed = try? access.list(URL(filePath: folder, directoryHint: .isDirectory), everything, [.kind, .flags, .timestamps])
             else { return nil }
             let names = listed.map(\.name)
             visited += 1
@@ -200,8 +200,8 @@ nonisolated enum AutoRenameScanner {
             var items: [(name: String, isDirectory: Bool)] = []
             for item in listed {
                 let name = item.name
-                // 隠し項目(ドットで始まる名前。qooViewer の作業用の `.qooViewer-*` もここで外れる)は扱わない。
-                guard !name.hasPrefix(".") else { continue }
+                // 隠し項目(ドットで始まる名前)と、アプリが書いている途中の項目(書き終わりは変更の知らせで届く ―― 見直しは予約しない)は扱わない。
+                guard !name.hasPrefix("."), !item.info.isUnfinished(at: item.url) else { continue }
                 let path = folder + "/" + name
                 // 読めなかった項目(フラグが無い)・記号リンク・UF_HIDDEN は扱わない。
                 guard let flags = item.info.flags, item.info.kind != .symbolicLink, !flags.contains(.hidden) else { continue }

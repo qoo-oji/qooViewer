@@ -60,30 +60,25 @@ nonisolated enum ShelfCoverArchive {
     /// zipを1つ作る。`destination`に既にファイルがあれば置き換える(保存パネルが上書きの確認を
     /// 済ませている)。
     ///
-    /// 途中で失敗したときに、書きかけのzipを保存先に残さない ―― 窓口の一時の場所(`TemporaryKind.forPlacing`: 保存先と同じフォルダの
-    /// 隠しファイル、だめなら同じボリュームの置き換え用フォルダ)へ作ってから `FileItems.place` で置く(計画 fs-commonization の表 2 の 14。
-    /// 以前はここで置き換え用フォルダを取り、自分で差し替えていた)。置くのは **消してから移さない**(監査で指摘 2026-09-13: 以前は既存の
-    /// ファイルを先に消していたので、その後の移動が失敗すると、置き換えるはずだった前のzip ―― 表紙の唯一の控えかもしれない ―― だけが
-    /// 消えていた。`place` は差し替えに失敗したら元のファイルを残す)。失敗したら結果を返す前に書きかけを消し終える。
+    /// 途中で失敗したときに書きかけのzipを保存先に残さず、前のzip ―― 表紙の唯一の控えかもしれない ―― も失わない(`FileItems.place`。
+    /// 監査で指摘 2026-09-13: 以前は既存のファイルを先に消していたので、その後の移動が失敗すると前のzipだけが消えていた)。
+    /// 表紙は格納(JPEG は圧縮済み)、manifest は deflate。
     /// - Parameter fileItems: 置く窓口(アプリは `.shared` ―― ファイルブラウザ・サイドパネルへ変更が届く。テストは自前のもの)。
     static func write(entries: [Entry], to destination: URL, placingWith fileItems: FileItems) async throws -> ExportResult {
-        let (result, temporary) = try await FileSystem.run { access in
-            let temporary = try access.temporaryFile(.forPlacing(at: destination), extension: "zip")
-            do {
-                return (try writeArchive(entries: entries, at: .temporary(temporary), access: access), temporary)
-            } catch {
-                temporary.discard(using: access)
-                throw error
-            }
+        var result = ExportResult(written: 0, skipped: [])
+        try await fileItems.place(at: destination) { item in
+            let (written, entryCount) = try await FileSystem.run { access in try writeArchive(entries: entries, at: item, access: access) }
+            result = written
+            return .zip(entryCount: entryCount)
         }
-        try await fileItems.place(temporary, at: destination)
         return result
     }
 
-    /// `target`(窓口が払い出したばかりの一時の項目)へzipを書いて閉じる(書庫の共通部品の `ZipWriter`)。取っ手の上で呼ぶ。閉じてから
-    /// 返るので、呼んだ側はそのまま置ける。表紙は格納(JPEG は圧縮済み)、manifest は deflate。
-    private static func writeArchive(entries: [Entry], at target: WriteTarget, access: borrowing FileAccess) throws -> ExportResult {
-        let archive = try ZipWriter.create(at: target, access: access)
+    /// `item` へzipを書いて閉じる(書庫の共通部品の `ZipWriter`)。取っ手の上で呼ぶ。
+    private static func writeArchive(
+        entries: [Entry], at item: PendingItem, access: borrowing FileAccess
+    ) throws -> (result: ExportResult, entryCount: Int) {
+        let archive = try ZipWriter.create(at: item, access: access)
         defer { archive.close(access: access) }
         var written: [Manifest.Item] = []
         var skipped: [String] = []
@@ -103,7 +98,7 @@ nonisolated enum ShelfCoverArchive {
         encoder.dateEncodingStrategy = .iso8601
         try archive.addEntry(path: manifestFileName, data: try encoder.encode(manifest), compressed: true, access: access)
 
-        return ExportResult(written: written.count, skipped: skipped)
+        return (ExportResult(written: written.count, skipped: skipped), archive.entryCount)
     }
 
     /// 本の名前から、zipの中で使うファイル名を決める。同じ名前が既にあれば` (2)`と足す。

@@ -231,10 +231,6 @@ struct OpenBookExportSheet: View {
         let scope = destination.isSecurityScoped ? FileSystem.beginAccess(folder) : nil
         defer { scope?.end() }
 
-        // 空き容量チェック(BookExportViewModel.hasSufficientDiskSpace)は行わない。あれは
-        // 一覧で選択した本の合計サイズを見るもので、一覧を通らないこの経路では常に0冊ぶん=
-        // 「足りている」としか答えられない。容量が足りなければ書き込みの失敗として現れ、
-        // 下のfailureMessageで伝わる(中途半端なファイルは残らない。exportOne参照)。
         let failure = await viewModel.exportOpenBook(book, displayState: displayState, to: folder)
         if let failure {
             failureMessage = failure

@@ -354,6 +354,8 @@ struct FileSystemChangeTests {
         let clipboard = FileCutClipboard()
         let pasteboard = NSPasteboard.withUniqueName()
         let service: FileItems
+        /// ビューアで開いている本の代わり。
+        let openBooks = OpenBookPaths()
         let root: URL
         let inner: URL
         let leaf: URL
@@ -370,7 +372,7 @@ struct FileSystemChangeTests {
             try Data("x".utf8).write(to: leaf.appendingPathComponent("x.txt"))
             let center = center
             service = FileItems(
-                environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")), changeObserver: { center.report($0) }
+                environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")).reading(openBooks), changeObserver: { center.report($0) }
             )
         }
 

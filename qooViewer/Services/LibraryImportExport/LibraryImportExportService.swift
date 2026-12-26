@@ -176,7 +176,7 @@ enum LibraryImportExportService {
     // MARK: - JSONの読み書き
 
     /// 符号化はここ(メイン。JSON の型の `Codable` はメインに分離されている)、書き込みは FileSystem の上で(保存先が応答しない共有でも
-    /// メインを止めない。2026-10-05 の効率の監査 A4)。窓口の一時の場所で書き上げてから置く(計画 fs-commonization の表 2 の 14 ――
+    /// メインを止めない。2026-10-05 の効率の監査 A4)。`FileItems.place` で置く(計画 fs-commonization の表 2 の 14 ――
     /// 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
     /// - Parameter fileItems: 置く窓口(アプリは `.shared`。テストは自前のもの)。
     static func write(_ file: QooLibraryExportFile, to url: URL, placingWith fileItems: FileItems) async throws {

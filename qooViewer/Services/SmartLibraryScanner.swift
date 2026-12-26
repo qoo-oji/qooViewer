@@ -125,6 +125,8 @@ nonisolated enum SmartLibraryScanner {
                 }
                 let url = item.url
                 let values = item.info
+                // 書いている途中・途中で止まった項目は本にしない(`PendingItem`)。
+                if values.isUnfinished(at: url) { return values.kind == .folder ? .skipDescendants : .continue }
                 let path = respell(PlaceKey.trimmingTrailingSlashes(url.path))
                 if values.kind == .folder, values.isPackage != true {
                     // 起点からの深さ(直下が 1 ―― 以前の列挙器の `level`)。登録した綴りに直したパスで数える(下の pathRespeller)。

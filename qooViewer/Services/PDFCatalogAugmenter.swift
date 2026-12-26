@@ -73,9 +73,9 @@ nonisolated enum PDFCatalogAugmenter {
     /// (追記しかしていないので、元の長さへ切り詰めれば元に戻る。ヘッダのバージョン表記だけは
     /// 上書きするため、元のバイトを控えておいて書き戻す)。中途半端なPDFを残さないための扱いで、
     /// PDFExporterが「書き出しに失敗すると壊れたファイルだけが残る」不具合を直したときと
-    /// 同じ考え方。呼び出し元(BookExportViewModel.exportOne)は一時ファイルへ書き出してから
+    /// 同じ考え方。呼び出し元(BookExportViewModel.exportOne)は書き終えてから
     /// 出力先を置き換えるため、ここで投げても利用者の既存ファイルは失われない。
-    /// - Parameter target: 書き出しの書きかけ(窓口の一時の場所。`FileAccess.openForWriting` の `.update` で開く)。
+    /// - Parameter target: 書き出しの書きかけ(`FileAccess.openForWriting` の `.update` で開く)。
     static func apply(_ augmentation: Augmentation, to target: WriteTarget, access: borrowing FileAccess) throws {
         guard !augmentation.isEmpty else { return }
         let url = target.url
@@ -102,8 +102,7 @@ nonisolated enum PDFCatalogAugmenter {
                 try handle.write(Data(Self.minimumVersionBytes), at: layout.headerVersionOffset)
             }
             // ここでsynchronize()(fsync)はしない。書き込んだ内容は閉じた時点でOSから見えており、
-            // 下の読み直しにはそれで足りる。1冊が数百MBになりうるPDFでディスクへの同期を待つと、
-            // 得るもの無く書き出しが目に見えて遅くなる。
+            // 下の読み直しにはそれで足りる。ディスクへ落ちるのを待つのは、置く前に1回だけ(FileItems.finishPlacing)。
         } catch let error as AugmentError {
             throw error
         } catch {

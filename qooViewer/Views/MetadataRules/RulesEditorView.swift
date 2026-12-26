@@ -1419,7 +1419,7 @@ struct DiffPane: View {
         let panel = ChoosingPanel.save([.json], name: "qooMeta rule changes.json".ui)
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
-            // 中身はここ(メイン)で作り、書き込みは窓口の一時の場所で書き上げてから置く(FileSystem の上で。計画 fs-commonization の表 2 の 14 ――
+            // 中身はここ(メイン)で作り、書き込みは`FileItems.place` で置く(FileSystem の上で。計画 fs-commonization の表 2 の 14 ――
             // 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
             let data = editing.settings.changes.data(half)
             Task { @MainActor in

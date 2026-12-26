@@ -188,6 +188,11 @@ nonisolated struct ItemInfo: Sendable, Equatable {
     var isTraversable: Bool?
 
     var isFolder: Bool { kind == .folder }
+
+    /// 書いている途中か、途中で止まった書きかけか(作成日の印。`PendingItem`)。欄は `timestamps` か `dates`。
+    func isUnfinished(at url: URL) -> Bool {
+        (createdStamp ?? created.map { ItemTimestamp($0) })?.marksUnfinished(at: url) ?? false
+    }
 }
 
 nonisolated extension FileAccess {
@@ -322,6 +327,17 @@ nonisolated extension FileAccess {
 }
 
 nonisolated extension ItemTimestamp {
+    /// 書いている途中の項目の作成日(macOS の「作業中」の日付 ―― Finder.h の `kMagicBusyCreationDate`、0x4F3AFDB0)。
+    static let unfinished = ItemTimestamp(seconds: -753_578_704, nanoseconds: 0)
+    /// FAT32・exFAT は 1980 年より前を持てない(FAT32 では 2082 年に化けた ―― 実測)ので、1980 年 1 月 1 日の決まった時刻。
+    static let unfinishedOnFAT = ItemTimestamp(seconds: 315_576_000, nanoseconds: 0)
+
+    /// `url` の項目の作成日がこれなら、書いている途中か(`PendingItem`)。
+    func marksUnfinished(at url: URL) -> Bool {
+        seconds == Self.unfinished.seconds
+            || seconds == Self.unfinishedOnFAT.seconds && !FileSystem.volumes().traits(of: url).tracksStatusChange
+    }
+
     init(_ time: timespec) {
         seconds = time.tv_sec
         nanoseconds = time.tv_nsec
@@ -339,12 +355,22 @@ nonisolated extension ItemProblem {
     /// Foundation の失敗(`resourceValues` など)の写し。中の POSIX の番号があればそれ、無ければ説明を持つ `other`。
     init(foundationError error: any Error) {
         let ns = error as NSError
-        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.domain == NSPOSIXErrorDomain {
+        if let problem = error as? ItemProblem {
+            self = problem
+        } else if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.domain == NSPOSIXErrorDomain {
             self.init(errno: Int32(underlying.code))
         } else if ns.domain == NSPOSIXErrorDomain {
             self.init(errno: Int32(ns.code))
         } else if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoSuchFileError || ns.code == NSFileNoSuchFileError {
             self = .notFound
+        } else if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteFileExistsError {
+            self = .exists
+        } else if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteOutOfSpaceError {
+            self = .noSpace
+        } else if (ns.domain == NSCocoaErrorDomain && [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(ns.code))
+            || (ns.domain == NSOSStatusErrorDomain && ns.code == -5000) {
+            // -5000(afpAccessDenied)は、許可の外の項目へのタグの書き込み(`NSURL` の `tagNames`。実測)。
+            self = .notPermitted
         } else {
             self = .other(message: ns.localizedDescription)
         }

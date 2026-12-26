@@ -269,7 +269,7 @@ final class FileBrowserActions {
     }
 
     /// 選んだ項目のファイルそのものを変えられるか(カット・ゴミ箱・名前の変更)。**ビューアで開いている本(と、それを含むフォルダ)は
-    /// 淡色** ―― `FileBrowserOperations` が断る(`refusesBecauseOpenInViewer`)ので、以前は名前を打ち終えてから断られた(2026-09-19 の総点検)。
+    /// 淡色** ―― `FileBrowserOperations` が断る(`refuses`)ので、以前は名前を打ち終えてから断られた(2026-09-19 の総点検)。
     ///
     /// **ボリュームそのもの・ボリュームがマウントされているフォルダも淡色**(2026-09-23 の 3 回目の監査の高 1)。「コンピュータ」の行でなく
     /// `/Volumes` をフォルダとして開いたときの行は `isVolume` が false で、以前は「すぐに削除…」がボリュームの中身を全部消した。判定は
@@ -306,7 +306,7 @@ final class FileBrowserActions {
     func isOpenInViewer(_ entries: [FileBrowserEntry]) -> Bool {
         guard let operations = state?.operations else { return false }
         return FileBrowserOperations.openBookConflict(
-            among: entries.map(\.url), openBookPaths: operations.openBookPaths()
+            among: entries.map(\.url), openBookPaths: operations.openBookPaths
         ) != nil
     }
 

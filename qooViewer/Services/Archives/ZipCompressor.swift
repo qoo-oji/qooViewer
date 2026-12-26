@@ -17,10 +17,7 @@ import ZIPFoundation
 /// - 圧縮方式はファイルごと: 既に圧縮されている形式(画像・書庫・PDF・EPUB・動画)は無圧縮(縮まらず CPU だけを使う ―― CbzExporter と同じ判断)、
 ///   それ以外は deflate。
 ///
-/// ■ 作業フォルダに書いてから置く
-/// `FileItems` が出力先と同じフォルダに作った作業フォルダ(`.qooViewer-compress-<UUID>/`、`WorkFolder`)の中に書き、書き終えたら
-/// `FileItems` が `name.zip`(塞がっていれば `name 2.zip`)へ `renamex_np(RENAME_EXCL)` で置く。中止・失敗で出来損ないを残さない
-/// (段 5 までは出力先の `.qooViewer-compress-<UUID>.zip` に書き、置くのもここで行っていた)。
+/// 書く場所は `FileItems.beginPlacing` が渡し(本来の名前)、最後まで書けたかは `finishPlacing` が確かめる(`verifyWrittenArchive`)。
 nonisolated enum ZipCompressor {
     /// 1 件を入れるときに見るもの。
     struct Source: Sendable, Equatable {
@@ -123,52 +120,32 @@ nonisolated enum ZipCompressor {
         name.hasPrefix(".") || name == "Icon\r"
     }
 
-
-    /// 作業フォルダ(`FileItems` が出力先の隣に作って渡す)の中の書庫の名前。
-    static let workArchiveName = "archive.zip"
-
-    /// `sources` を作業フォルダの `workArchiveName` に固め、最後まで書けたか確かめる。置くのは `FileItems`。中止なら false
-    /// (作業フォルダを片付けるのも `FileItems`)。
-    /// - Parameter reportedItem: 失敗の文に出す名前(置くつもりの名前。作業の項目の名前は利用者に意味が無い)。
+    /// `sources` を `zip` に固める。中止なら `CancellationError`。
     static func compress(
-        _ sources: [Source], into work: WorkFolder, reportingAs reportedItem: URL, tracker: ProgressTracker,
-        access: borrowing FileAccess
-    ) throws -> Bool {
-        let target = try work.frameworkURL(writing: workArchiveName, using: access)
-        do {
-            let archive = try Archive(url: target.url, accessMode: .create)
-            for source in sources {
-                if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
-                // 件数はファイルだけ数える(総数もファイルの数。FileItems.compress)。
-                if source.kind == .file { tracker.startEntry(named: source.url.lastPathComponent) }
-                try add(source, to: archive, tracker: tracker, access: access)
-                if source.kind == .file { tracker.finishEntry() }
-            }
-            // ここで `archive` の寿命が終わり、ZIPFoundation が閉じる(最後のセントラルディレクトリと EOCD はそこで書かれる)。
-        } catch is CancellationError {
-            return false
+        _ sources: [Source], into zip: PendingItem, tracker: ProgressTracker, access: borrowing FileAccess
+    ) throws {
+        let archive = try ZipWriter.newArchive(at: zip, access: access)
+        for source in sources {
+            if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
+            // 件数はファイルだけ数える(総数もファイルの数。FileItems.compress)。
+            if source.kind == .file { tracker.startEntry(named: source.url.lastPathComponent) }
+            try ZipWriter.namingWriteFailure { try add(source, to: archive, tracker: tracker, access: access) }
+            if source.kind == .file { tracker.finishEntry() }
         }
-        try verifyWrittenArchive(at: target.url, expectedEntryCount: sources.count, reportingAs: reportedItem, access: access)
-        return true
+        // ここで `archive` の寿命が終わり、ZIPFoundation が閉じる(最後のセントラルディレクトリと EOCD はそこで書かれる)。
     }
 
-    /// 書き終えた一時ファイルが**最後まで書けているか**を、置く前に確かめる(2026-09-14 の 2 回目の監査)。
+    /// 書き終えた zip が**最後まで書けているか**を、置く前に確かめる(2026-09-14 の 2 回目の監査)。
     ///
     /// ZIPFoundation 0.9.20 は `addEntry` の `defer { fflush }` と `deinit` の `fclose` の結果を捨てる。最後のエントリの
     /// セントラルディレクトリと EOCD は stdio のバッファに残っているので、そこでディスクが溢れても(ENOSPC)誰にも届かず、
     /// 末尾の欠けた zip が成功として `name.zip` になっていた(8MB の使い捨てボリュームで実測: 開き直すと
     /// `missingEndOfCentralDirectoryRecord`)。空き容量の事前検査は元の合計と余裕しか見ないので、管理情報の分で超えうる。
-    /// `fsync` で遅れて返る書き込みの失敗(ネットワークの共有)を拾い、読み取りで開き直してエントリの数を数える。
-    /// - Parameter reportedItem: 失敗の文に出す名前(一時ファイルの名前は利用者に意味が無い)。
+    /// 遅れて返る書き込みの失敗は呼ぶ側(`finishPlacing`)が `fsync` で拾い、ここは読み取りで開き直してエントリの数を数える。
+    /// - Parameter reportedItem: 失敗の文に出す名前(置き換えるときは、書いている間の名前が違う)。
     static func verifyWrittenArchive(
         at url: URL, expectedEntryCount: Int, reportingAs reportedItem: URL, access: borrowing FileAccess
     ) throws {
-        // fsync は窓口の `synchronize`(EINVAL / ENOTSUP ―― fsync を持たないファイルシステム ―― は失敗にしない)。
-        do {
-            try access.synchronize(url)
-        } catch {
-            throw FileItems.failure(error, item: reportedItem)
-        }
         // **末尾に EOCD があるかを先に確かめる**(2026-09-15 の 3 回目の監査)。ZIPFoundation は EOCD が無いとファイルの末尾から
         // 1 バイトずつ遡って探す(500MB で 19.8 秒、中止も効かない ―― 実測)。この検証が拾いたいのはまさに末尾の欠けた書庫なので、
         // EOCD が置けるはずの末尾の窓(22 バイト + コメント最大 65535 バイト)だけを読んで、無ければ開かずに失敗にする。

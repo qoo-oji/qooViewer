@@ -12,33 +12,33 @@ nonisolated struct FileOperationEnvironment: Sendable {
     /// ゴミ箱へ送る。元の URL → ゴミ箱の中の URL の対応表と、失敗(一部だけ送れた場合も)を返す。
     /// 完了ハンドラが来ないことがある API なので、呼び出し側が期限を付ける。
     var recycle: @Sendable ([URL]) async -> (mapping: [URL: URL], problem: ItemProblem?)
-    /// 「置き換える」で退避した元の項目をゴミ箱へ送る(同期。FileSystem の上で呼ばれる)。
-    /// 送った先を返す。送れなければ nil(呼び出し側は完全削除へ落とす)。
-    var trashItemSynchronously: @Sendable (URL, borrowing FileAccess) -> URL?
-    /// 「置き換える」の退避の記録(ReplaceBackupJournal)。テストは自分の一時フォルダの記録を使う。
-    var replaceJournal: ReplaceBackupJournal = .shared
+    /// 「置き換える」で置き換えられる元の項目をゴミ箱へ送り、送った先を返す(同期。FileSystem の上で呼ばれる)。
+    var trashItemSynchronously: @Sendable (URL, borrowing FileAccess) throws -> URL
+    /// ビューアで開いている本のパス(`MangaBook.pathsInUse`。全ウインドウ・全タブのぶん)。動かす直前に毎回尋ねる。
+    var openBookPaths: @Sendable () -> [String] = { [] }
+    /// 元を消す前に、ボリュームに書いたものが落ちるのを待つ(テストは失敗を差し込む)。
+    var settle: @Sendable (URL, borrowing FileAccess) throws -> Void = { try $1.synchronizeVolume(of: $0) }
 
     /// 本物。`FileManager.trashItem` ではなく `NSWorkspace.recycle` を使うのは、Finder の「戻す」と
     /// 互換にするため(qooLibrary と同じ)。
     static let live = FileOperationEnvironment(
         hasTrash: { TrashAvailability.hasTrash(for: $0, access: $1) },
         recycle: { urls in await FileSystem.trash(urls) },
-        trashItemSynchronously: { url, access in access.trashNow(url) }
+        trashItemSynchronously: { url, access in try access.trashNow(url) },
+        openBookPaths: { ViewerViewModel.openBookPaths }
     )
 
     /// テスト用: `trashFolder` をゴミ箱の代わりにする。`hasTrash` は `hasTrash` で決める。
-    /// 退避の記録は、指定が無ければゴミ箱の代わりのフォルダの隣に置く(本物の記録にもほかのテストの記録にも触れない)。
     static func pseudoTrash(
         at trashFolder: URL,
-        hasTrash: @escaping @Sendable (URL, borrowing FileAccess) -> Bool = { _, _ in true },
-        replaceJournal: ReplaceBackupJournal? = nil
+        hasTrash: @escaping @Sendable (URL, borrowing FileAccess) -> Bool = { _, _ in true }
     ) -> FileOperationEnvironment {
-        @Sendable func moveIntoTrash(_ url: URL, _ access: borrowing FileAccess) -> URL? {
+        @Sendable func moveIntoTrash(_ url: URL, _ access: borrowing FileAccess) throws -> URL {
             let name = FileNameValidation.nextAvailableName(for: url.lastPathComponent) { candidate in
                 access.exists(trashFolder.appendingPathComponent(candidate), followingLinks: false)
             }
             let destination = trashFolder.appendingPathComponent(name)
-            guard (try? access.move(url, to: destination)) != nil else { return nil }
+            try access.move(url, to: destination)
             return destination
         }
         return FileOperationEnvironment(
@@ -47,7 +47,7 @@ nonisolated struct FileOperationEnvironment: Sendable {
                 await FileSystem.run { access in
                     var mapping: [URL: URL] = [:]
                     for url in urls {
-                        guard let trashed = moveIntoTrash(url, access) else {
+                        guard let trashed = try? moveIntoTrash(url, access) else {
                             return (mapping, ItemProblem(foundationError: CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])))
                         }
                         mapping[url] = trashed
@@ -55,11 +55,7 @@ nonisolated struct FileOperationEnvironment: Sendable {
                     return (mapping, nil)
                 }
             },
-            trashItemSynchronously: { url, access in moveIntoTrash(url, access) },
-            replaceJournal: replaceJournal ?? ReplaceBackupJournal(
-                document: DocumentRef(folder: DocumentFolder(testRoot: trashFolder.deletingLastPathComponent()),
-                                      name: "replace-backups-\(UUID().uuidString).json")
-            )
+            trashItemSynchronously: { url, access in try moveIntoTrash(url, access) }
         )
     }
 }

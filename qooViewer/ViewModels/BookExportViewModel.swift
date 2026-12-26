@@ -215,7 +215,7 @@ class BookExportViewModel: ObservableObject {
     // MARK: - 実行中の状態
 
     @Published private(set) var isExporting = false
-    /// 「書き出す」の前の空き容量の確かめの最中(`hasSufficientDiskSpace`。メインの外で数えるので待ちが生じる。監査 TW-21)。
+    /// 「書き出す」の前の空き容量の確かめの最中(`exportRefusal`。メインの外で数えるので待ちが生じる。監査 TW-21)。
     @Published private(set) var isCheckingDiskSpace = false
     /// 書き出しの操作を淡色にするか(書き出し中か、その前の確かめの最中)。
     var isBusy: Bool { isExporting || isCheckingDiskSpace }
@@ -408,7 +408,7 @@ class BookExportViewModel: ObservableObject {
     var supportsCoverSelection: Bool { format != .pdf }
 
     /// 1冊ぶんの実際の書き出し(テストが差し替える)。集めた材料をBookExportInputへ詰め替えて、形式のExporterを呼ぶ。
-    func export(_ prepared: PreparedBook, to destination: WriteTarget) async throws {
+    func export(_ prepared: PreparedBook, to destination: PendingItem) async throws -> Written {
         let metadata = prepared.metadata
         let input = BookExportInput(
             book: prepared.book,
@@ -433,9 +433,9 @@ class BookExportViewModel: ObservableObject {
             pageRotations: prepared.pageRotations
         )
         switch format {
-        case .cbz: try await CbzExporter.export(input, options: options, to: destination)
-        case .epub: try await EpubExporter.export(input, options: options, to: destination)
-        case .pdf: try await PDFExporter.export(input, options: options, to: destination)
+        case .cbz: return try await CbzExporter.export(input, options: options, to: destination)
+        case .epub: return try await EpubExporter.export(input, options: options, to: destination)
+        case .pdf: return try await PDFExporter.export(input, options: options, to: destination)
         }
     }
 
@@ -663,20 +663,12 @@ class BookExportViewModel: ObservableObject {
 
     // MARK: - 空き容量チェック
 
-    /// 選択されている本の元ファイル/フォルダの合計サイズ。アーカイブ・PDFはfileSizeKey、
+    /// 書き出す本の元ファイル/フォルダの合計サイズ。アーカイブ・PDFはfileSizeKey、
     /// フォルダは中の画像ファイルサイズを再帰合計する。
     ///
     /// **メインでは走らせない**(2026-10-04 の監査 TW-21・決定 18)。以前はメインアクターで本の場所を解決し、フォルダを再帰で列挙して
     /// いたので、書き出す本が多い・フォルダの本が大きい・眠っている共有の本を含むと、「書き出す」を押した後に窓ごと固まった。
     /// 手がかり(ブックマーク)はメインで値へ写し取り(`ItemStatus.Material`)、解決と列挙は `FileSystem` の上で行う。
-    private func sourceSizeMaterials() async -> [(direct: URL?, material: ItemStatus.Material)] {
-        let bookIDs = rows.filter { selectedBookIDs.contains($0.bookID) }.map(\.bookID)
-        let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: layoutStore.records)
-        return zip(bookIDs, materials).map { bookID, material in
-            (directSourceURLs[bookID], material)
-        }
-    }
-
     /// **ブロッキングする**(FileSystem の上で)。見つからない本は 0 として数える(以前と同じ)。
     nonisolated static func totalSourceSize(
         of materials: [(direct: URL?, material: ItemStatus.Material)], access: borrowing FileAccess
@@ -689,80 +681,40 @@ class BookExportViewModel: ObservableObject {
             guard let url = direct ?? ItemStatus.judge(material, volumes: volumes, access: access).usableURL else { continue }
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            total += sourceSize(of: url, access: access)
+            let source = ItemFacts.resolvingLinks(url, access: access).reached
+            total += ProgressTracker.walk([source], PlaceLoad(folder: source), access: access).bytes ?? 0
         }
         return total
     }
 
-    nonisolated private static func sourceSize(of url: URL, access: borrowing FileAccess) -> Int64 {
-        guard let root = try? access.info(url, followingLinks: true, [.kind]).get() else { return 0 }
-        if root.kind == .folder {
-            var total: Int64 = 0
-            // 隠し項目を除いた全部(パッケージの中も)。中止されたらそこまでの合計。
-            try? access.forEachItem(
-                in: url, ListOptions(descends: true, descendsIntoPackages: true), [.kind, .fileSize]
-            ) { item in
-                if Cancellation.isRequestedInCurrentScope { return .stop }
-                if item.info.kind != .folder, let size = item.info.fileSize {
-                    total += Int64(size)
-                }
-                return .continue
-            }
-            return total
-        }
-        let file = try? access.info(url, followingLinks: false, [.fileSize]).get()
-        return Int64(file?.fileSize ?? 0)
-    }
-
-    /// 出力先ボリュームの空き容量。取得できなければnil(その場合、呼び出し側は容量チェック自体を
-    /// 諦めてそのまま続行する。取得失敗を「容量不足」と誤判定してユーザーの操作を止めないため)。
-    ///
-    /// 以前はvolumeAvailableCapacityForImportantUsageKeyのみを使っていたが、このキーは
-    /// 「読み込み結果」ではなく「あとで自動的に解放されうるパージ可能領域(キャッシュ・
-    /// ローカルTime Machineスナップショット等)を除いた、重要な用途向けの空き容量」という
-    /// 独自の見積もりであり、ボリュームによってはFinderの表示(実際の空き容量)よりずっと
-    /// 小さい値(場合によっては数十MB程度)を返すことが実機で確認された(ユーザー報告:
-    /// 101MBのファイル1つ、出力先の実際の空き容量は2.52TBあるにもかかわらず「空き容量不足」
-    /// と誤警告された)。Finderの「使用可能な容量」表示と一致する素直な合計値である
-    /// volumeAvailableCapacityKeyを優先して使い、それが取得できない場合にのみ
-    /// ForImportantUsage版へフォールバックする形に変更する。
-    ///
-    /// 2026-12-17(ファイルシステムの窓口の段 4、計画の表 2 の 12): 空き容量はどこも窓口の `volumeDetails` の値 ―― 2 つの値の
-    /// **大きい方** ―― に揃えた。上の誤警告(ForImportantUsage が小さすぎる)も、ファイル操作の下調べが見た「小さなボリュームでは
-    /// ForImportantUsage が 0」も、どちらも起きない。
-    ///
-    /// **ブロッキングする**(ボリュームへの問い合わせ。FileSystem の上で ―― 監査 TW-21)。
-    nonisolated static func availableCapacity(at folderURL: URL, access: borrowing FileAccess) -> Int64? {
-        access.availableCapacity(of: folderURL)
-    }
-
-    /// 合計を数えるのを待つ上限。過ぎたら確かめずに続ける(数え切れないことを「容量不足」と読み替えない ―― 上と同じ考え)。
+    /// 合計を数えるのを待つ上限。過ぎたら確かめずに続ける(数え切れないことを「容量不足」と読み替えない)。
     static let diskSpaceCheckLimit: Duration = .seconds(30)
 
-    /// 出力先の空き容量が合計サイズの1.2倍未満なら警告(false)。
+    /// 書き出しを始める前に断る理由(出力先に書けない・空き容量が合計サイズの1.2倍に足りない)。無ければ nil。ファイル操作と同じ確かめ・同じ文。
     /// どの形式も画像を再圧縮せずそのまま埋め込むため、元とおおむね近いサイズになる想定で、
     /// 同じ倍率をそのまま使う。数えるのは FileSystem の上で、期限つき(上のコメント)。
-    final func hasSufficientDiskSpace(at folderURL: URL) async -> Bool {
+    final func exportRefusal(for bookIDs: [String], to folderURL: URL) async -> (any Error)? {
         // 数えている間は書き出しと同じく操作を淡色にする(`isBusy`。「書き出す」を待つ間にもう一度押させない)。
         isCheckingDiskSpace = true
         defer { isCheckingDiskSpace = false }
-        let materials = await sourceSizeMaterials()
+        let found = await StoredBookLocator.materials(forBookIDs: bookIDs, records: layoutStore.records)
+        let materials = zip(bookIDs, found).map { (direct: directSourceURLs[$0], material: $1) }
         let check = try? await FileSystem.withDeadline(Self.diskSpaceCheckLimit) {
-            await FileSystem.run { (access: borrowing FileAccess) -> Bool in
-                guard let available = Self.availableCapacity(at: folderURL, access: access) else { return true }
+            await FileSystem.run { (access: borrowing FileAccess) -> Result<Void, any Error> in
                 let required = Double(Self.totalSourceSize(of: materials, access: access)) * 1.2
-                return Double(available) >= required
+                return Result { try FileOperationPreflight.checkBeforePlacing(PlaceLoad(folder: folderURL, bytes: Int64(required)), access: access) }
             }
         }
-        return check ?? true
+        if case .failure(let error) = check { return error }
+        return nil
     }
 
     /// `exportAfterCheckingDiskSpace` の結果。
-    enum DiskSpaceCheckedExport: Equatable {
+    enum DiskSpaceCheckedExport {
         /// 書き出した(書き出しを始めて終えた)。
         case exported
-        /// 空き容量が足りないので書き出さなかった(呼び出し側が知らせる)。
-        case insufficientSpace
+        /// 書けない・空き容量が足りないので書き出さなかった(呼び出し側が知らせる)。
+        case refused(any Error)
         /// 確かめている間にウインドウが閉じられた(開き直された)ので、何もしなかった。
         case abandoned
     }
@@ -775,9 +727,9 @@ class BookExportViewModel: ObservableObject {
     /// 淡色(`isBusy`。ExportWindowContentのチェックボックス列)なので、選択は押したときのまま。
     final func exportAfterCheckingDiskSpace(destinationFolder: URL) async -> DiskSpaceCheckedExport {
         let serial = presentationSerial
-        let hasSpace = await hasSufficientDiskSpace(at: destinationFolder)
+        let refusal = await exportRefusal(for: selectedTargets.map(\.bookID), to: destinationFolder)
         guard isPresented, presentationSerial == serial else { return .abandoned }
-        guard hasSpace else { return .insufficientSpace }
+        if let refusal { return .refused(refusal) }
         await startExport(destinationFolder: destinationFolder)
         return .exported
     }
@@ -855,8 +807,10 @@ class BookExportViewModel: ObservableObject {
         }
     }
 
+    private var selectedTargets: [Row] { rows.filter { selectedBookIDs.contains($0.bookID) } }
+
     final func startExport(destinationFolder: URL) async {
-        let targets = rows.filter { selectedBookIDs.contains($0.bookID) }
+        let targets = selectedTargets
         guard !targets.isEmpty else { return }
         guard await runExport(targets: targets, destinationFolder: destinationFolder) else { return }
         // 結果シート(「N冊中N冊を書き出しました」)を出す。1冊だけを書き出す経路
@@ -912,7 +866,7 @@ class BookExportViewModel: ObservableObject {
         let row = prepareOpenBook(book)
         // 走っている書き出しがあれば始めない(runExport のコメント)。失敗の知らせは出さない ―― 呼ぶ側は successCount(走っている
         // 書き出しのもの。1 冊ぶんは書き終えるまで 0)で「書き出したあとの動作」へ進まない。
-        guard await runExport(targets: [row], destinationFolder: destinationFolder) else { return nil }
+        guard await runExport(targets: [row], destinationFolder: destinationFolder, checksFirst: true) else { return nil }
         return failures.first?.message
     }
 
@@ -922,8 +876,9 @@ class BookExportViewModel: ObservableObject {
     /// - Returns: 始めたか。**同じ ViewModel で書き出しが走っている間は始めない**(鳴らして false。2026-10-05 の監査 A5-1)。2 本目は
     ///   状態を初めに戻し、同名の確認を待つ continuation(1 つしか持てない)を上書きして 1 本目を永久に待たせ、RunningWorkRegistry の
     ///   数も戻らなくなる(終了のたびに「作業の途中」と尋ねる)。ファイルブラウザのシートが、ホームが外れた後で出直したときに起きた。
+    /// - Parameter checksFirst: 始める前の確かめ(`exportRefusal`)もここでする(1 冊の書き出し。一覧の窓は、閉じられたかを見る都合で先に済ませる)。
     @discardableResult
-    private func runExport(targets: [Row], destinationFolder: URL) async -> Bool {
+    private func runExport(targets: [Row], destinationFolder: URL, checksFirst: Bool = false) async -> Bool {
         guard !isExporting else {
             UserFeedback.beep()
             return false
@@ -942,15 +897,10 @@ class BookExportViewModel: ObservableObject {
         didFinish = false
         relocationsDuringExport = []
         defer { relocationsDuringExport = [] }
-        // 前に落ちた書き出しの一時ファイルを片付ける(`FileSystem.sweepPlacingLeftovers` のコメント)。片付けは本筋ではないので
-        // 待つのは `temporarySweepLimit` まで(2026-10-25 の監査 #13: 以前はここで期限なく待ち、まだ本の書き出しが始まっていない
-        // ので「中止」も効かなかった)。片付けは止まった後も裏で走りうる。**出力先そのものが応答しなければ、この後の書き込みは
-        // やはり待つ**(Finder の書き込みと同じ。中止は本ごとの区切りで効く)。
-        _ = try? await FileSystem.withDeadline(Self.temporarySweepLimit) {
-            await FileSystem.sweepPlacingLeftovers(in: destinationFolder)
+        if checksFirst, let refusal = await exportRefusal(for: targets.map(\.bookID), to: destinationFolder) {
+            failures = targets.map { FailureReport(displayName: $0.displayName, message: refusal.localizedDescription) }
         }
-
-        for target in targets {
+        for target in targets where failures.isEmpty || !checksFirst {
             guard !isCancelled else { break }
             // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
             let row = followingRelocations(target)
@@ -1085,7 +1035,7 @@ class BookExportViewModel: ObservableObject {
     }
 
     /// 集めた材料を、`export(_:to:)` に書かせて出力先へ置く。
-    /// 同名ファイルの確認・一時ファイル・置き換えはここが持つ(`prepare` と分けてある理由は
+    /// 同名ファイルの確認はここが、置き換えと書きかけの片付けは`FileItems.place`が持つ(`prepare` と分けてある理由は
     /// そちらのコメント参照)。
     func write(_ prepared: PreparedBook, to destinationFolder: URL) async throws {
         let row = prepared.row
@@ -1100,39 +1050,17 @@ class BookExportViewModel: ObservableObject {
             guard decision == .overwrite else { throw ExportSkippedByUser() }
         }
 
-        // **出力先へ直接書かず、必ず一時ファイルへ書いてから最後に置き換える。**
+        // **元からある出力先のファイルは、書き終えるまで消さない**(`FileItems.place`)。
         //
         // バグ修正: 出力先フォルダに元の本と同じ場所を選ぶと(cbzを開いてcbzとして書き出す、
         // pdfをpdfとして書き出す、といった「その場で作り直す」使い方はごく自然に起こりうる)、
-        // 出力先のパスが元ファイルのパスとまったく同じになる。各Exporterは書き込みを始める前に
-        // 既存の出力先ファイルを削除するため、その時点で**元ファイルそのものが消える**。
+        // 出力先のパスが元ファイルのパスとまったく同じになる。以前は書き込みを始める前に
+        // 既存の出力先ファイルを削除していたため、その時点で**元ファイルそのものが消えた**。
         // ページ画像は書き込みループの中で元ファイルから1枚ずつ読み出す作りなので、
         // 削除された直後に読み出しが失敗し、元の本も出力も両方失われていた。
-        //
-        // 一時ファイルは窓口の一時の場所(`TemporaryKind.forPlacing` ―― 出力先のフォルダに書ければその中の隠しファイル)に作る。
-        // 別ボリュームをまたがないため最後の置き換えが単なるリネームで済み、書き出しの途中で失敗したり、ユーザーがキャンセル
-        // したりした場合も、出力先には中途半端なファイルが残らない(PDFExporterが「壊れたファイルだけが残る」不具合を直したときと
-        // 同じ考え方を、3つの形式すべてに効く1か所へ寄せたもの)。失敗・中止で置かなかった一時ファイルは、手放した時点で窓口が消す。
-        let fileExtension = format.fileExtension
-        let temporary = try await FileSystem.run { access in
-            try access.temporaryFile(.forPlacing(at: destinationFileURL), extension: fileExtension)
-        }
-        do {
-            try await export(prepared, to: .temporary(temporary))
-            // 書き終えた直後に取り消されていても、出力先へは置かない(取り消した本の後片付けへ進ませないのと揃える。TW-4)。
-            try Task.checkCancellation()
-            // 置くのは FileItems を通して(ファイルブラウザ・サイドパネルへ変更が届くように。2026-10-11 の規約監査)。
-            try await fileOperations.place(temporary, at: destinationFileURL)
-        } catch {
-            // 失敗・中止を伝える前に書きかけを消し終える(以前の `removeTemporaryFile` と同じ順。手放すのを待つと、結果が出た後も
-            // 出力先に隠しファイルが少しの間残る)。
-            await FileSystem.run { access in temporary.discard(using: access) }
-            throw error
-        }
+        // 失敗・中止なら書きかけを消し終えてから伝わる(取り消した本の後片付けへ進ませない。TW-4)。
+        try await fileOperations.place(at: destinationFileURL) { try await self.export(prepared, to: $0) }
     }
-
-    /// 一時ファイルの片付けを待つ上限(`runExport`)。
-    static let temporarySweepLimit: Duration = .seconds(10)
 
     private nonisolated static func fileExists(_ url: URL) async -> Bool {
         await FileSystem.run { access in access.exists(url, followingLinks: true) }

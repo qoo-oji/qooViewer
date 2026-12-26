@@ -252,7 +252,7 @@ struct PageRotationTests {
         var cbzInput = ExportInputs.cbz(source)
         cbzInput.pageRotations = [key: 180]
         let cbz = source.destination("out.cbz")
-        try await CbzExporter.export(cbzInput, options: ExportInputs.cbzOptions, to: .anyPlace(cbz))
+        try await CbzExporter.export(cbzInput, options: ExportInputs.cbzOptions, to: cbz)
         let cbzBook = try await FixtureBook.load(cbz)
         let cbzLoader = PageLoader(book: cbzBook, usesThumbnailDiskCache: false)
         defer { Task { await cbzLoader.releaseAllResources() } }
@@ -263,7 +263,7 @@ struct PageRotationTests {
         var pdfInput = ExportInputs.pdf(source)
         pdfInput.pageRotations = [key: 270]
         let pdf = source.destination("out.pdf")
-        try await PDFExporter.export(pdfInput, options: ExportInputs.pdfOptions, to: .anyPlace(pdf))
+        try await PDFExporter.export(pdfInput, options: ExportInputs.pdfOptions, to: pdf)
         let page = try #require(CGPDFDocument(pdf as CFURL)?.page(at: 1))
         #expect(page.getBoxRect(.mediaBox).size == CGSize(width: Quadrants.height, height: Quadrants.width))
         let pdfBook = try await FixtureBook.load(pdf)

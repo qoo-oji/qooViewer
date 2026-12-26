@@ -14,8 +14,8 @@ struct ZipWriterTests {
         let stored = Data((0..<5000).map { UInt8($0 % 251) })
         let text = Data(String(repeating: "qooViewer ", count: 300).utf8)
         let before = Date()
-        try FileSystem.onCurrentThread { access in
-            let writer = try ZipWriter.create(at: .anyPlace(url), access: access)
+        try FileSystem.writing(at: url) { item, access in
+            let writer = try ZipWriter.create(at: item, access: access)
             try writer.addEntry(path: "a/001.jpg", data: stored, compressed: false, access: access)
             try writer.addEntry(path: "note.txt", data: text, compressed: true, access: access)
             writer.close(access: access)
@@ -43,8 +43,8 @@ struct ZipWriterTests {
         let temporary = try TemporaryDirectory("zip-writer-chunks")
         let payload = Data((0..<(3 << 20) + 12345).map { UInt8(truncatingIfNeeded: $0 &* 31) })
         let ours = temporary.file("ours.zip")
-        try FileSystem.onCurrentThread { access in
-            let writer = try ZipWriter.create(at: .anyPlace(ours), access: access)
+        try FileSystem.writing(at: ours) { item, access in
+            let writer = try ZipWriter.create(at: item, access: access)
             try writer.addEntry(path: "page.jpg", data: payload, compressed: false, access: access)
             writer.close(access: access)
         }

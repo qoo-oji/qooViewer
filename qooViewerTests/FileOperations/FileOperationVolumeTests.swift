@@ -138,7 +138,7 @@ struct FileOperationVolumeTests {
         }
     }
 
-    @Test("ロックされたサブフォルダ(空でも)を含むフォルダも、同じボリュームにも別のボリュームにもロックごとコピーでき、置き換えでも元が隠れたまま残らない")
+    @Test("ロックされたサブフォルダ(空でも)を含むフォルダも、同じボリュームにも別のボリュームにもロックごとコピーでき、置き換えでも書きかけが残らない")
     func copiesTreesWithLockedSubfolders() async throws {
         guard let volume = DisposableVolume.make(.apfs, "locked-subfolder") else { return }
         // 2 回目の監査の実測: 以前は CLONE 付きの再帰コピーが EPERM で失敗し、ロックが写った消せない書きかけを宛先に残した。
@@ -174,9 +174,7 @@ struct FileOperationVolumeTests {
             #expect(FileItems.isLocked(copy.appendingPathComponent("locked")), "ロックごと写る")
             #expect(FileItems.isLocked(copy.appendingPathComponent("empty")))
         }
-        let hidden = try FileManager.default.contentsOfDirectory(atPath: volume.url.path)
-            .filter { $0.hasPrefix(FileItems.replaceHolderPrefix) }
-        #expect(hidden.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: volume.url.path) == ["LockedInside"], "書きかけが残った")
     }
 
     @Test("同じボリュームかは、別のボリュームを指すフォルダのリンクを解いてから決める(2 回目の監査)")
@@ -271,6 +269,52 @@ struct FileOperationVolumeTests {
         guard let volume = DisposableVolume.make(.fat32, "fat32-limit") else { return }
         let limit = try #require(FileOperationPreflight.maximumFileSize(at: volume.url))
         #expect(limit < 4 * 1024 * 1024 * 1024)
+    }
+
+    /// ここに置くのは、小さいボリュームを埋めるので、同じボリュームを使う上の 2 つと並べて走らせられないから。
+    @Test("書き出しの途中でディスクがいっぱいになったら、失敗にして前のファイルを残す(CBZ・EPUB・PDF・保存)")
+    @MainActor
+    func fullDiskNeverReplacesTheExistingFile() async throws {
+        guard let volume = DisposableVolume.make(.tiny, "placing-full") else { return }
+        let source = try await ExportSource.folder(pages: 3, label: "placing-full")
+        for name in ["cbz", "epub", "pdf", "json"] { try Data("old".utf8).write(to: volume.file("book." + name)) }
+        let filler = volume.file("filler")
+        #expect(FileManager.default.createFile(atPath: filler.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: filler)
+        // 大きい塊で埋めてから、小さい塊で残りを埋める。
+        for size in [1 << 20, 1 << 12] {
+            var block = Data(count: size)
+            block.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, $0.count) }
+            while (try? handle.write(contentsOf: block)) != nil { try? handle.synchronize() }
+        }
+        try? handle.close()
+        for name in ["cbz", "epub", "pdf", "json"] {
+            let destination = volume.file("book." + name)
+            await #expect("\(name)") {
+                try await service.place(at: destination) { item in
+                    switch name {
+                    case "cbz": return try await CbzExporter.export(ExportInputs.cbz(source), options: ExportInputs.cbzOptions, to: item)
+                    case "epub": return try await EpubExporter.export(ExportInputs.epub(source), options: ExportInputs.epubOptions, to: item)
+                    case "pdf": return try await PDFExporter.export(ExportInputs.pdf(source), options: ExportInputs.pdfOptions, to: item)
+                    default:
+                        try await FileSystem.run { access in
+                            let file = try item.createFile(using: access)
+                            try file.write(Data(count: 1 << 20))
+                            try file.close()
+                        }
+                        return .file
+                    }
+                }
+            } throws: { error in
+                // どの書き手の失敗も、コピーと同じ「空きが足りない」の文(ZIPFoundation は理由を伝えない ―― `ZipWriter.namingWriteFailure`)。
+                error.localizedDescription.contains(PosixFailure.reason(ENOSPC))
+            }
+            #expect((try? String(contentsOf: destination, encoding: .utf8)) == "old", "\(name)")
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: volume.url.path).sorted() == ["book.cbz", "book.epub", "book.json", "book.pdf", "filler"])
+        // APFS は消したあとの空きを遅れて返す。戻るまで待たないと、同じボリュームを使う次のテストが場所を作れない。
+        try FileManager.default.removeItem(at: filler)
+        #expect(await eventuallyHere { (try? Data(count: 4 << 20).write(to: volume.file("probe"))) != nil })
     }
 
     @Test("空きが足りないと分かっていれば 1 バイトも書かずに断る")

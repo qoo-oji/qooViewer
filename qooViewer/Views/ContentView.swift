@@ -496,7 +496,7 @@ struct ContentView: View {
             hasBookSheet: fileBrowser.bookSheet != nil,
             favoriteLocationPaths: actions.favoriteLocations?.items.map(\.path) ?? [],
             // 名前の変更・カット・ゴミ箱は、ビューアで開いている本では淡色(FileBrowserActions.canChange)。
-            openBookPaths: fileBrowser.operations.openBookPaths(),
+            openBookPaths: fileBrowser.operations.openBookPaths,
             // 「ここに項目を移動」の判定が読む(makeFileBrowserMenuSelection)。
             pasteboardHasFiles: fileBrowser.pasteboardHasFiles,
             hasLoadError: fileBrowser.loadError != nil,
