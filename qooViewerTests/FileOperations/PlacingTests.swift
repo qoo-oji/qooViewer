@@ -650,12 +650,13 @@ struct PlacingTests {
         return [getxattr(url.path, "com.example.tag", nil, 0, 0, 0) == 3, acl != nil]
     }
 
-    @Test("コピーすると、ファイルにもフォルダにも中のフォルダにも、拡張属性(タグなど)と ACL が写る。書き込みを拒む ACL・ロックがあっても写る", arguments: [true, false])
+    @Test("コピーすると、ファイルにもフォルダにも中のフォルダにも、拡張属性(タグなど)と ACL が写る。書き込み・属性の書き込みを拒む ACL・ロックがあっても写り、書きかけの印は残らない", arguments: [true, false])
     func copyKeepsExtendedAttributesAndACLs(clones: Bool) async throws {
         try write("x", to: "src/Book/in/a.jpg")
         try write("x", to: "src/single.jpg")
         let names = ["Book", "Book/in", "Book/in/a.jpg", "single.jpg"]
-        for name in names { try Self.tag(temporary.file("src/\(name)"), acl: name == "Book/in" ? "deny:write" : "allow:read") }
+        let rules = ["Book": "deny:writeattr", "Book/in": "deny:write", "single.jpg": "deny:writeattr"]
+        for name in names { try Self.tag(temporary.file("src/\(name)"), acl: rules[name] ?? "allow:read") }
         let locked = ["src", "dst"].map { temporary.file("\($0)/Book/in").path }
         lchflags(locked[0], UInt32(UF_IMMUTABLE))
         defer { for path in locked { lchflags(path, 0) } }
@@ -664,7 +665,10 @@ struct PlacingTests {
             [temporary.file("src/Book"), temporary.file("src/single.jpg")], to: temporary.directory("dst"), .copy
         )
         #expect(outcome.isCompleteSuccess)
-        for name in names { #expect(Self.hasTagAndACL(temporary.file("dst/\(name)")) == [true, true], "\(name)") }
+        for name in names {
+            #expect(Self.hasTagAndACL(temporary.file("dst/\(name)")) == [true, true], "\(name)")
+            #expect(Self.created(temporary.file("dst/\(name)")) == Self.created(temporary.file("src/\(name)")), "\(name)")
+        }
     }
 
     @Test("削除を拒む ACL の付いたフォルダ・ファイルも、作りかけなら片付ける")
@@ -761,24 +765,35 @@ struct PlacingTests {
         #expect(Self.names(in: moved) == ["a.txt", "b.txt", "c.txt"])
     }
 
-    @Test("元の一部だけが消えた移動の取り消しは、ただ 1 つの完全な写しに触らず、理由を示す。元が全部残っていれば写しをゴミ箱へ")
+    @Test("元の一部だけが消えた移動の取り消しは、ただ 1 つの完全な写しに触らず、理由を示す。元が全部残っていれば写しをゴミ箱へ。残った元を後で消してあれば、写しを元の場所へ戻す")
     func undoKeepsTheOnlyCompleteCopy() async throws {
         guard let volume = DisposableVolume.make(.apfs, "placing-undo") else { return }
         let names = ["a.jpg", "b.jpg", "c.jpg"]
         for name in names { try write(name, to: "src/Book/\(name)") }
         let source = temporary.file("src/Book")
         let copy = volume.file("Book")
-        func move(whileSettling body: @escaping @Sendable () throws -> Void) async throws -> (receipts: [TransferReceipt], undone: FileUndoResult) {
+        func move(
+            whileSettling body: @escaping @Sendable () throws -> Void, beforeUndo: () throws -> Void = {}
+        ) async throws -> (receipts: [TransferReceipt], undone: FileUndoResult) {
             var environment = environment
             environment.settle = { _, _ in try body() }
             let items = FileItems(environment: environment)
             let receipts = try await items.transfer([source], to: volume.url, .move).receipts
-            return (receipts, try await TransferUndo.undo(receipts, fileOps: items) { _, _, _ in TransferOutcome() }.result)
+            try beforeUndo()
+            return (receipts, try await TransferUndo.undo(receipts, fileOps: items) { sources, folder, _ in
+                try await service.transfer(sources, to: folder, .move)
+            }.result)
         }
 
         let whole = try await move { throw ItemProblem.ioError }
         #expect(whole.receipts.map(\.sourceIsIncomplete) == [false])
         #expect(whole.undone == .complete)
+        #expect(Self.names(in: source) == names)
+        #expect(!FileItems.itemExists(at: copy))
+
+        let removed = try await move(whileSettling: { throw ItemProblem.ioError }, beforeUndo: { try FileManager.default.removeItem(at: source) })
+        #expect(removed.receipts.map(\.sourceRemains) == [true])
+        #expect(removed.undone == .complete)
         #expect(Self.names(in: source) == names)
         #expect(!FileItems.itemExists(at: copy))
 

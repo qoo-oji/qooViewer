@@ -297,8 +297,11 @@ enum TransferUndo {
 
         // **運んだそのものだけを戻す**(FileIdentity の型コメント)。元の一部が消えている移動は、完全なのが写しだけなので触らない。
         let incomplete = locale.text("Some of the original’s contents were already removed, so the copy was left where it is.")
-        let reasons = await FileSystem.run { access in
-            receipts.map { $0.sourceIsIncomplete ? incomplete : changedReason(for: $0.destination, since: $0.identity, access: access) }
+        // 元が残った移動でも、その元がもう無ければ(利用者が後で消した)、写しは普通の移動と同じく元の場所へ戻す(ゴミ箱へ送ると、
+        // ただ 1 つの写しが元の場所から消える。2026-12-27 のレビュー)。
+        let (reasons, sourceRemains) = await FileSystem.run { access in
+            (receipts.map { $0.sourceIsIncomplete ? incomplete : changedReason(for: $0.destination, since: $0.identity, access: access) },
+             receipts.map { $0.sourceRemains && access.exists($0.source, followingLinks: false) })
         }
         var ours: [Int] = []
         // 後に動かしたものから戻す(同じ名前の項目を続けて運んだとき、前のものの場所を先に空けない)。
@@ -312,9 +315,9 @@ enum TransferUndo {
             }
         }
         // 元を消せずに残っている移動は、置いた写しをゴミ箱へ(元の場所へ戻すと 2 つになる)。
-        let copies = ours.filter { receipts[$0].sourceRemains }
+        let copies = ours.filter { sourceRemains[$0] }
         if !copies.isEmpty {
-            ours.removeAll { receipts[$0].sourceRemains }
+            ours.removeAll { sourceRemains[$0] }
             switch await trashCreated(copies.map { receipts[$0] }, fileOps: fileOps) {
             case .complete, .stopped: (moved, succeeded) = (copies.count, copies.count)
             case let .partial(count, problems):

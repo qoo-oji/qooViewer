@@ -102,9 +102,18 @@ nonisolated final class PendingItem: @unchecked Sendable {
         let stamp = source.map { ItemTimestamp($0.st_mtimespec) } ?? modified.map { ItemTimestamp($0) }
         // 作ったフォルダは、書き終えるまで他人に見せない権限になっている(`createFolder`)。
         if place == url, info.st_mode & S_IFMT == S_IFDIR { chmod(place.path, source.map { $0.st_mode & 0o7777 } ?? 0o755) }
-        // 写ったロック・追記のみの印は、日時の変更も断る。
+        // 写ったロック・追記のみの印は、日時の変更も断る。属性の書き込みを拒む ACL も断るので、その間だけ外す(印が残ると、写し終えた項目が
+        // 書きかけとして扱われる。2026-12-27 のレビュー)。
         _ = FileSystem.liftingProtection(of: place) {
-            Self.setDates(place.path, created: created, modified: stamp)
+            if !Self.setDates(place.path, created: created, modified: stamp), let acl = acl_get_link_np(place.path, ACL_TYPE_EXTENDED) {
+                defer { acl_free(UnsafeMutableRawPointer(acl)) }
+                if let none = acl_init(1) {
+                    acl_set_link_np(place.path, ACL_TYPE_EXTENDED, none)
+                    acl_free(UnsafeMutableRawPointer(none))
+                    Self.setDates(place.path, created: created, modified: stamp)
+                    acl_set_link_np(place.path, ACL_TYPE_EXTENDED, acl)
+                }
+            }
             return place
         }
     }
@@ -159,12 +168,13 @@ nonisolated final class PendingItem: @unchecked Sendable {
     }
 
     /// 作成日と更新日(リンクを辿らない)。持てないファイルシステムでは何もしない ―― 日時は「できれば」。
-    private static func setDates(_ path: String, created: ItemTimestamp, modified: ItemTimestamp? = nil) {
+    @discardableResult
+    private static func setDates(_ path: String, created: ItemTimestamp, modified: ItemTimestamp? = nil) -> Bool {
         var list = attrlist()
         list.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
         list.commonattr = attrgroup_t(ATTR_CMN_CRTIME) | (modified == nil ? 0 : attrgroup_t(ATTR_CMN_MODTIME))
         var values = [created, modified].compactMap { $0 }.map { timespec(tv_sec: $0.seconds, tv_nsec: $0.nanoseconds) }
-        setattrlist(path, &list, &values, values.count * MemoryLayout<timespec>.stride, UInt32(FSOPT_NOFOLLOW))
+        return setattrlist(path, &list, &values, values.count * MemoryLayout<timespec>.stride, UInt32(FSOPT_NOFOLLOW)) == 0
     }
 }
 
