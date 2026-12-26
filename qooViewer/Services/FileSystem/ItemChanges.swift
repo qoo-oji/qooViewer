@@ -72,7 +72,22 @@ nonisolated extension FileAccess {
     func copyItem(
         _ source: URL, to destination: URL, allowsCloning: Bool = true, onBytesCopied: @escaping (Int64) -> Void
     ) throws(ItemProblem) -> FileCopyEngine.Outcome {
-        try FileCopyEngine.copy(from: source, to: destination, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied)
+        // 利用者が隠した項目の写しは隠したまま(一時名の印では区別できないので、写す前の元で見る)。
+        let sourceIsHidden = (try? info(source, followingLinks: false, [.flags]).get())?.flags?.contains(.hidden) == true
+        let outcome = try FileCopyEngine.copy(from: source, to: destination, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied)
+        if outcome.hasCompleteCopy, !sourceIsHidden { clearHiddenFlagLeftByTemporaryName(at: destination) }
+        return outcome
+    }
+
+    /// 隠れた一時名(`.qooViewer-…`)から本来の名前へ置いた項目に残った「隠し」の印(UF_HIDDEN)を外す(2026-12-26、NAS へ写した動画
+    /// 64 本が Finder でも Windows でも見えなくなった不具合)。SMB のサーバーは点で始まる名前を隠しとして見せ、**サンドボックスのアプリが
+    /// 書いたものは、名前を変えてもその印が残る**(実機の NAS で実測。サンドボックスの外では残らない)。**置く前に外しても残る**ので、
+    /// 置いた後に外す。外せなくても、項目は置けているので失敗にしない。本来の名前も点で始まるなら、隠しで正しいので触らない。
+    func clearHiddenFlagLeftByTemporaryName(at url: URL) {
+        guard !url.lastPathComponent.hasPrefix(".") else { return }
+        var status = stat()
+        guard lstat(url.path, &status) == 0, status.st_flags & UInt32(UF_HIDDEN) != 0 else { return }
+        lchflags(url.path, status.st_flags & ~UInt32(UF_HIDDEN))
     }
 
     /// 1 つを今すぐゴミ箱へ送る(表 3 の trashNow。`FileManager.trashItem` ―― 「置き換える」で退避した元を送る)。送った先、送れなければ nil。

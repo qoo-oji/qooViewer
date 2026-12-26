@@ -57,6 +57,8 @@ actor FileItems {
     func place(_ finished: TemporaryFile, at destination: URL) async throws {
         let temporaryURL = finished.url
         try await FileSystem.run { access in
+            // 置き換える相手を利用者が隠していたら、隠したまま。
+            let wasHidden = (try? access.info(destination, followingLinks: false, [.flags]).get())?.flags?.contains(.hidden) == true
             do {
                 if access.exists(destination, followingLinks: true) {
                     try access.move(temporaryURL, to: destination, replacing: .replaceItem)
@@ -68,6 +70,7 @@ actor FileItems {
                 finished.discard(using: access)
                 throw error
             }
+            if !wasHidden { access.clearHiddenFlagLeftByTemporaryName(at: destination) }
         }
         finished.didPlace()
         changeObserver?(FileSystemChange(created: [destination]))
@@ -194,6 +197,7 @@ actor FileItems {
             let target = folder.appendingPathComponent(name)
             do {
                 try access.move(temporary, to: target, replacing: .never)
+                access.clearHiddenFlagLeftByTemporaryName(at: target)
                 return target
             } catch ItemProblem.exists {
                 tried.insert(name)
