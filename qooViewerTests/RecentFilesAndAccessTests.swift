@@ -129,6 +129,8 @@ struct RecentFilesAndAccessTests {
         let moved = temporary.file("moved.cbz")
         try Data().write(to: book)
         await store.recordInBackground(url: book).value
+        // 履歴の確かめ直しの最中に動かさない(理由は BookListRowsTests.bookListsFollowInAppMoves)。
+        #expect(await eventuallyHere { !store.isRefreshing })
         try FileManager.default.moveItem(at: book, to: moved)
         // アプリと同じ口: 付け替えの役が履歴の行と記録を同じ計画で動かし、知らせで一覧が作り直される(段 11)。
         await Self.relocator(records).apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
@@ -149,6 +151,8 @@ struct RecentFilesAndAccessTests {
         let moved = temporary.file("moved.cbz")
         try Data().write(to: book)
         await store.recordInBackground(url: book).value
+        // 履歴の確かめ直しの最中に動かさない(理由は BookListRowsTests.bookListsFollowInAppMoves)。
+        #expect(await eventuallyHere { !store.isRefreshing })
         try FileManager.default.moveItem(at: book, to: moved)
         await Self.relocator(records).apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
 

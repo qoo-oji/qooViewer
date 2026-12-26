@@ -72,8 +72,8 @@ final class RecentFilesStore: ObservableObject {
     /// 保持件数の設定・アプリの前面化・ボリュームの着脱・本の付け替えの購読(init)。
     private var subscriptions: [AnyCancellable] = []
     /// 非同期の再検証(scheduleRefresh)が実行中かどうか。前回が終わらないうちに何本も
-    /// 走らせないよう間引く。
-    private var isRefreshing = false
+    /// 走らせないよう間引く。読めるのはテストのため(確かめ直しの最中に項目を動かさないように待つ)。
+    private(set) var isRefreshing = false
     /// 再検証の実行中に、次の再検証の要求が来たかどうか。要求を捨てずに1回ぶんだけ覚えておき、
     /// 実行中のものが終わってから走らせる(scheduleRefresh/finishRefresh参照)。
     private var needsAnotherRefresh = false

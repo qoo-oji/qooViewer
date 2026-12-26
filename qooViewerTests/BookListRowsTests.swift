@@ -139,6 +139,9 @@ struct BookListRowsTests {
         defer { subscription.cancel() }
 
         // アプリの中の移動。
+        // 履歴の確かめ直しの最中に動かさない。並んで走るテストのボリュームの着脱などの知らせはこのストアにも届いて確かめ直しを始め、
+        // その最中に動いた本を「無い」と見て行を消すことがある(2026-12-26、CI の macOS 26 で落ちた)。
+        #expect(await eventuallyHere { !stores.recentFiles.isRefreshing })
         try FileManager.default.moveItem(at: book, to: moved)
         await harness.report(FileSystemChange(relocations: [.init(from: book, to: moved)]))
         await stores.lastFileSystemChangeHandling?.value
@@ -151,6 +154,7 @@ struct BookListRowsTests {
         #expect(anchors?.bookmarkData != nil)
 
         // アプリの外で見つけた移動(同じ時点の写し)。
+        #expect(await eventuallyHere { !stores.recentFiles.isRefreshing })
         try FileManager.default.moveItem(at: moved, to: outside)
         await stores.receiveFoundMoves([.init(from: moved, to: outside)]).done?.value
         #expect(bookIDs(RecentBookRow.self, in: records) == [outside.path])
