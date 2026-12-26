@@ -104,7 +104,7 @@ rewrites them), fsynced (zips re-read), checked beforehand by the one `FileOpera
 beside the original as a visible `<name>.part` and touches the original only when that is complete (Trash, then rename; put back if the rename
 fails; not replaced at all if it cannot be trashed). A move across volumes erases its sources last, after `settleBeforeErasing`. Do not add a
 second way to write, name, check or clean up — extend this one. `ReplaceBackupJournal` / `ReplaceBackupRecovery` only restore what versions up to 1.94
-left behind (skipped under tests); nothing writes new records. SMB, measured on a NAS: write with `F_NOCACHE` / `COPYFILE_NOCACHE` or modification dates
+left behind (skipped under tests); nothing writes new records. SMB, measured on a NAS: write with `F_NOCACHE` (not `COPYFILE_NOCACHE`: macOS 26.4+ only) or modification dates
 turn into "now", and open read-write before `F_FULLFSYNC` (a read-only handle gets EACCES); disposable volumes do not show either (docs/12). Anything that deletes a tree item by item lists names with `readdir`
 (`FileItems.directoryEntryNames`, `Services/FileItems/`): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
 `rmdir` on an exFAT folder left with only `._` files hung the kernel (and Finder) during the 2026-09-15 audit — do not run such

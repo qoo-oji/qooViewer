@@ -34,7 +34,7 @@ struct ViewerExportTests {
             // 右から左へ読む本: 左に 2 ページ目、右に 1 ページ目。
             export.exportImage(.mergedSpread(leftIndex: 1, rightIndex: 0), from: viewer, preferences: harness.preferences, window: WeakWindowBox())
         }
-        #expect(await eventuallyHere { FileManager.default.fileExists(atPath: output.path) || export.imageErrorMessage != nil })
+        #expect(await eventuallyHere { !export.isExportingImage })
         #expect(export.imageErrorMessage == nil)
         let written = try halves(of: output)
         #expect(isClose(written.left, to: 200) && isClose(written.right, to: 40))
@@ -66,7 +66,7 @@ struct ViewerExportTests {
         harness.library.layouts.setPageOrderOverride(for: viewer.book, Array(keys.reversed()))
         #expect(await eventuallyHere { viewer.book.pages.map(\.sortKey) == keys.reversed() })
         gate.open()
-        #expect(await eventuallyHere { FileManager.default.fileExists(atPath: output.path) || export.imageErrorMessage != nil })
+        #expect(await eventuallyHere { !export.isExportingImage })
         #expect(export.imageErrorMessage == nil)
         let written = try halves(of: output)
         #expect(isClose(written.left, to: 200) && isClose(written.right, to: 40))
@@ -92,7 +92,7 @@ struct ViewerExportTests {
         #expect(export.isPreparingImage)
         #expect(responder.presentations.isEmpty, "取り寄せている間は、まだ尋ねない")
         gate.open()
-        #expect(await eventuallyHere { FileManager.default.fileExists(atPath: output.path) || export.imageErrorMessage != nil })
+        #expect(await eventuallyHere { !export.isExportingImage })
         #expect(export.imageErrorMessage == nil && !export.isPreparingImage)
         #expect(try Data(contentsOf: output) == PageImageFactory.png(number: 9))
         #expect(fixture.pageRequestIndices.filter { $0 == 8 }.count == 1, "取り寄せは 1 回だけ")

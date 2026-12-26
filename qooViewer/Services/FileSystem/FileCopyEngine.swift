@@ -119,9 +119,11 @@ nonisolated enum FileCopyEngine {
             let state = copyfile_state_alloc()
             defer { copyfile_state_free(state) }
             observe(state)
-            // NOCACHE は `copyfile(パス)` が自分で付けているもの(Apple のソース)。`fcopyfile` では渡さないと付かず、SMB では、閉じた後に付けた
-            // 更新日が、遅れて届く書き込みで「今」に戻った(2026-12-26、NAS で実測)。
-            var code = fcopyfile(input, output, state, copyfile_flags_t(COPYFILE_ALL | COPYFILE_NOCACHE)) == 0 ? 0 : errno
+            // `copyfile(パス)` が自分でしていること(Apple のソース)。`fcopyfile` はしないので、SMB では、閉じた後に付けた更新日が、遅れて届く
+            // 書き込みで「今」に戻った(2026-12-26、NAS で実測)。`COPYFILE_NOCACHE` は使わない ―― macOS 26.4 からで、それより前には無い。
+            _ = fcntl(input, F_NOCACHE, 1)
+            _ = fcntl(output, F_NOCACHE, 1)
+            var code = fcopyfile(input, output, state, copyfile_flags_t(COPYFILE_ALL)) == 0 ? 0 : errno
             var size = stat()
             fstat(output, &size)
             if code == 0 { code = FileSystem.synchronize(output) }

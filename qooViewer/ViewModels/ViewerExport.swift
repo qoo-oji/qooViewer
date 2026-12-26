@@ -24,7 +24,7 @@ final class ViewerExport: ObservableObject {
     /// 環境設定「書き出したあとの動作」が「毎回確認」のときに、書き出しを終えた直後に出すシートの表示状態。
     @Published var isShowingCompletionPrompt = false
     /// 画像の書き出しの最中か(保存パネルが出る前の隙に、もう 1 つ始めないため)。
-    private var isExportingImage = false
+    private(set) var isExportingImage = false
 
     // MARK: - 画像の書き出し
 
