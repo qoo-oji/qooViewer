@@ -100,7 +100,7 @@ final class AutoRenameStore: ObservableObject {
         defaults.set(excludedPaths, forKey: Self.excludedPathsKey)
     }
 
-    /// アプリの中での移動・名前の変更に、除外したパスを付いていかせる(2026-09-22 の監査)。**名前がそのままのもの**だけ ――
+    /// 移動・名前の変更に、除外したパスを付いていかせる(2026-09-22 の監査)。**名前がそのままのもの**だけ ――
     /// 親のフォルダの名前を変えた・その項目を別のフォルダへ移した。以前は付いていかず、利用者が明示的に戻した項目が、親の名前を
     /// 変えただけでまた自動で改名された。項目自身の名前が変わったもの(利用者が名前を変えた)は、今までどおり自然に外れる。
     /// - Returns: 書き換えたか。
@@ -141,7 +141,7 @@ final class AutoRenameStore: ObservableObject {
                 let old = targets[targetIndex]
                 guard let moved = change.relocatedPath(for: old.path).map({ PlaceKey.spelling(of: $0) }), moved != old.path,
                       mounts.areOnSameVolume(URL(fileURLWithPath: old.path, isDirectory: false), URL(fileURLWithPath: moved, isDirectory: false)),
-                      !targets.contains(where: { $0.id != old.id && $0.path == moved }) else { continue }
+                      !targets.contains(where: { $0.id != old.id && PlaceKey(path: $0.path) == PlaceKey(path: moved) }) else { continue }
                 let wasConfirmed = old.confirmedSignature == old.signature(for: rule)
                 moves[old.path] = moved
                 targets[targetIndex].path = moved
@@ -256,7 +256,7 @@ final class AutoRenameStore: ObservableObject {
     func add(target: AutoRenameTarget, anchors: BookRowAnchors? = nil, toRule ruleID: UUID) -> Bool {
         guard let index = rules.firstIndex(where: { $0.id == ruleID }),
               rules[index].targets.count < AutoRename.maxTargetsPerRule,
-              !rules[index].targets.contains(where: { $0.path == target.path })
+              rules[index].target(at: target.path) == nil
         else { return false }
         rules[index].targets.append(target)
         records.register(target.path, anchors: anchors, owner: .autoRenameTarget, recording: .kept)  // 規則の対象フォルダ(本の痕跡ではない)
@@ -274,8 +274,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つ規則から、そのパスの対象を外す(右クリックのチェックを外したとき)。
     func removeTarget(path: String, fromRule ruleID: UUID) {
-        let path = PlaceKey.spelling(of: path)
-        guard let target = rule(withID: ruleID)?.targets.first(where: { $0.path == path }) else { return }
+        guard let target = rule(withID: ruleID)?.target(at: path) else { return }
         removeTarget(id: target.id, fromRule: ruleID)
     }
 
@@ -358,7 +357,7 @@ final class AutoRenameStore: ObservableObject {
             var removing: Set<UUID> = []
             for targetIndex in targets.indices where targetIDs.contains(targets[targetIndex].id) {
                 // 同じ規則に移動先のパスが既にあれば、重複させずに見つからない方を外す。
-                if targets.contains(where: { $0.id != targets[targetIndex].id && $0.path == normalized }) {
+                if targets.contains(where: { $0.id != targets[targetIndex].id && PlaceKey(path: $0.path) == PlaceKey(path: normalized) }) {
                     removing.insert(targets[targetIndex].id)
                     continue
                 }
@@ -384,8 +383,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つか(右クリックのチェック)。
     func ruleContains(path: String, ruleID: UUID) -> Bool {
-        let path = PlaceKey.spelling(of: path)
-        return rule(withID: ruleID)?.targets.contains { $0.path == path } ?? false
+        rule(withID: ruleID)?.target(at: path) != nil
     }
 
     private func save() {

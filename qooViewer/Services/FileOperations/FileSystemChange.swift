@@ -88,13 +88,13 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
     func relocating<Item>(_ items: [Item], path: (Item) -> String, rebuild: (Item, String) -> Item) -> [Item]? {
         guard !relocations.isEmpty else { return nil }
         var relocated: [Item] = []
-        var seen = Set<String>()
+        var seen = Set<PlaceKey>()
         var changed = false
         for item in items {
             let old = path(item)
             let new = relocatedPath(for: old).map(PlaceKey.trimmingTrailingSlashes) ?? old
             if new != old { changed = true }
-            guard seen.insert(new).inserted else { continue }
+            guard seen.insert(PlaceKey(path: new)).inserted else { continue }
             relocated.append(new == old ? item : rebuild(item, new))
         }
         return changed ? relocated : nil

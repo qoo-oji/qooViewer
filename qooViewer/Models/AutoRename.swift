@@ -46,6 +46,12 @@ nonisolated struct AutoRenameRule: Codable, Identifiable, Equatable, Sendable {
     var includesFolders = false
     var targets: [AutoRenameTarget] = []
 
+    /// その場所の対象(同じ場所かは `PlaceKey`)。
+    func target(at path: String) -> AutoRenameTarget? {
+        let key = PlaceKey(path: path)
+        return targets.first { PlaceKey(path: $0.path) == key }
+    }
+
     /// 一覧に出す名前。名前が空なら中身から(「“foo” → “bar”」「“.zip” → “.cbz”」「“[tag] ” + 名前」)、中身も空なら「名称未設定の規則」。
     func displayName(locale: Locale) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)

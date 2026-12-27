@@ -31,15 +31,6 @@ nonisolated struct BookmarkRow: Equatable, Identifiable {
         updatedAt = now
         self.isEpubDerived = isEpubDerived
     }
-
-    /// 本が付け替えられた後の値(bookID と、フォルダの本ならページの鍵も。`PageKeyRelocation`)。2026-10-04 の監査 BE-13:
-    /// 消した時点の値のまま書き戻すと、その間に改名・移動された本では古いパスに行ができた(取り消しの控え ―― DataUndoSteps)。
-    func relocated(to newBookID: String) -> BookmarkRow {
-        var moved = self
-        moved.pageKey = pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: newBookID) ?? $0 }
-        moved.bookID = newBookID
-        return moved
-    }
 }
 
 nonisolated extension BookmarkRow: OwnedRow {

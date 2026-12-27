@@ -104,6 +104,13 @@ struct LibraryExportWindow: View {
                 title: "Export Saved Data", isDisabled: selection.isEmpty, action: exportButtonTapped)
         }
         .frame(minWidth: 440, idealWidth: 440, maxWidth: 520)
+        // 前回の結果を捨てる(`Window` シーンは閉じても @State が残る)。開いたときにも捨てるのは、書き出しの途中で閉じた回の結果のため
+        // (読み込みの窓と同じ)。選んだ種類は残す。
+        .auxiliaryWindowPresence { _ in
+            guard !isExporting else { return }
+            resultMessage = nil
+            skippedFilePaths = []
+        }
     }
 
     private func exportButtonTapped() {

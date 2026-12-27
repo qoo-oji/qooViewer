@@ -124,24 +124,15 @@ struct SecretFolderSettingsView: View {
         }
     }
 
-    /// 確認の文。**開いている本は消さない**(deleteData)ので、消す冊数からは外し、外した冊数を添えて「閉じてから」と言う
+    /// 確認の文。**開いている本は消さない**(BookSavedDataEraser)ので、消す冊数からは外し、外した冊数を添えて「閉じてから」と言う
     /// (2026-10-04 の監査 ST-8。以前は開いている本も数えた冊数を出し、実際にはそれより少なく消して何も言わなかった)。
     private var deletionMessage: String {
         guard let deleting else { return "" }
-        let open = openSavedBookCount(in: deleting)
+        let open = ViewerViewModel.openBookIDs.intersection(savedBookIDsByFolder[deleting] ?? []).count
         let found = counts(in: deleting)
         let message = "The saved data of %1$lld books and %2$lld books in the history are deleted. The books themselves are not deleted. This can't be undone."
             .ui(found.saved - open, found.history)
-        guard open > 0 else { return message }
-        return message + "\n\n" + (open == 1
-            ? "1 book is open in a viewer, so its saved data is kept. Close it first to delete it.".ui
-            : "%lld books are open in a viewer, so their saved data is kept. Close them first to delete it.".ui(open))
-    }
-
-    /// 保存データのある本のうち、いまビューアで開いている冊数(deleteData が見送る本)。
-    private func openSavedBookCount(in folder: String) -> Int {
-        let openBookIDs = ViewerViewModel.openBookIDs
-        return (savedBookIDsByFolder[folder] ?? []).filter { openBookIDs.contains($0) }.count
+        return [message, BookSavedDataEraser.openBooksNote(count: open)].compactMap(\.self).joined(separator: "\n\n")
     }
 
     private func row(for path: String) -> some View {
@@ -234,12 +225,10 @@ struct SecretFolderSettingsView: View {
     /// フォルダの中の本の保存データ(「保存データの削除」ウインドウと同じ一式。BookSavedDataEraser)と履歴を消す。
     /// 開いている本は見送る(ビューアが行を握っている。ExternalMoveSweeper.excludingOpenBooks と同じ考え方)。
     private func deleteData(in folder: String) {
-        let openBookIDs = ViewerViewModel.openBookIDs
-        let bookIDs = (savedBookIDsByFolder[folder] ?? []).filter { !openBookIDs.contains($0) }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,
             layoutStore: layoutStore, metadataStore: metadataStore, records: Records.required(records)
-        ).deleteAllData(forBookIDs: bookIDs)
+        ).deleteAllData(forBookIDs: Array(savedBookIDsByFolder[folder] ?? []))
         recentFiles.remove(historyEntries(in: folder))
         recount()
     }

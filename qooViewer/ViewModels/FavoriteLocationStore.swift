@@ -17,35 +17,26 @@ import Foundation
 /// (CollectionStoreと同じ理由)。
 @MainActor
 final class FavoriteLocationStore: ObservableObject {
-    struct Item: Codable, Identifiable, Hashable, Sendable {
-        let id: UUID
-        /// 末尾の`/`を持たないパス。
-        let path: String
-
-        var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
-    }
-
     static let defaultsKey = "qooViewer.fileBrowser.favoriteLocations"
 
-    @Published private(set) var items: [Item]
+    @Published private(set) var items: [SavedFolder]
 
     /// 保存先。テストは専用の suite を渡す(AppPreferences.defaultsと同じ理由)。
     private let defaults: SavedSettings
 
     init(defaults: SavedSettings = .app) {
         self.defaults = defaults
-        items = defaults.decoded([Item].self, forKey: Self.defaultsKey, keepsUnreadable: true) ?? []
+        items = defaults.decoded([SavedFolder].self, forKey: Self.defaultsKey, keepsUnreadable: true) ?? []
     }
 
     /// 登録する。同じパスが既にあれば何もしない。
     /// - Returns: 登録された(または既にあった)項目。
     @discardableResult
-    func add(_ folder: URL) -> Item {
-        let path = Self.path(for: folder)
-        if let existing = items.first(where: { PlaceKey(path: $0.path) == PlaceKey(path: path) }) { return existing }
-        let item = Item(id: UUID(), path: path)
-        items.append(item)
-        save()
+    func add(_ folder: URL) -> SavedFolder {
+        // 変わらないのに知らせない(`items` を直に書き換えると、変わらなくても `@Published` が知らせる)。
+        var updated = items
+        let item = updated.add(folder.path(percentEncoded: false))
+        if updated != items { items = updated; save() }
         return item
     }
 
@@ -53,29 +44,16 @@ final class FavoriteLocationStore: ObservableObject {
     /// フォルダが無いものだけ**落とす(`BackupFolderPaths.shouldImport`。繋がっていないボリュームの上のものは確かめずに登録する ――
     /// 2026-09-23 の 3 回目の監査の中 5)。`replacingExisting` なら手元の一覧を捨ててから。
     /// - Returns: 登録した数。
-    ///
-    /// **上書きでも、手元にあった同じパスの項目は id をそのまま使う**(2026-10-04 の監査 ST-12)。以前は毎回 id を振り直したので、
-    /// 環境設定「起動時のフォルダ: よく使う項目」(項目の id を持つ)が、同じ Mac で上書きしただけでも外れた。
     @discardableResult
-    /// - Parameter importable: 取り込んでよいパス(`importPaths(for:)` の形で `BackupFolderPaths.importable` が先に確かめたもの)。
     func importBackup(paths: [String], replacingExisting: Bool, importable: Set<String>) -> Int {
-        let previousIDs = Dictionary(items.map { ($0.path, $0.id) }, uniquingKeysWith: { first, _ in first })
-        if replacingExisting { items = [] }
-        var added = 0
-        for path in paths {
-            let normalized = Self.importPath(for: path)
-            guard !items.contains(where: { $0.path == normalized }),
-                  importable.contains(normalized)
-            else { continue }
-            items.append(Item(id: previousIDs[normalized] ?? UUID(), path: normalized))
-            added += 1
-        }
-        save()
+        var updated = items
+        let added = updated.importBackup(paths: paths, replacing: replacingExisting, importable: importable)
+        if updated != items { items = updated; save() }
         return added
     }
 
     /// id の文字列(環境設定 `fileBrowserStartupFavoriteID`)の項目。
-    func item(idString: String) -> Item? {
+    func item(idString: String) -> SavedFolder? {
         items.first { $0.id.uuidString == idString }
     }
 
@@ -83,26 +61,14 @@ final class FavoriteLocationStore: ObservableObject {
     /// 書き出した側で選んでいた項目のパス(`ExportedFileBrowser.startupFavoritePath`)が一覧にあれば、その項目の id を入れる。
     /// これより前の JSON(パスを持たない)では何もしない(推測で別の項目を選ばない)。
     func reconcileStartupFavorite(preferences: AppPreferences, exportedPath: String?) {
-        guard item(idString: preferences.fileBrowserStartupFavoriteID) == nil, let exportedPath else { return }
-        let path = Self.path(for: URL(fileURLWithPath: exportedPath, isDirectory: true))
-        guard let match = items.first(where: { $0.path == path }) else { return }
+        guard item(idString: preferences.fileBrowserStartupFavoriteID) == nil, let exportedPath,
+              let match = items.folder(at: exportedPath) else { return }
         preferences.fileBrowserStartupFavoriteID = match.id.uuidString
     }
 
     /// そのフォルダが登録済みか(`add`と同じ規則でパスをそろえて比べる)。
     func contains(_ folder: URL) -> Bool {
-        let key = PlaceKey(folder)
-        return items.contains { PlaceKey(path: $0.path) == key }
-    }
-
-    /// 登録する綴り(窓口 A の `PlaceKey.spelling`。SecretFolderStore.add と同じ。2026-12-13 まで `standardizedFileURL` で自前に揃えていた)。
-    private static func path(for folder: URL) -> String {
-        PlaceKey.spelling(of: folder)
-    }
-
-    /// バックアップのパスを、一覧に置く形にする(取り込みが先に有無を確かめる形と同じ)。
-    nonisolated static func importPath(for path: String) -> String {
-        PlaceKey.spelling(of: URL(filePath: path, directoryHint: .isDirectory))
+        items.folder(at: folder.path(percentEncoded: false)) != nil
     }
 
     func remove(id: UUID) {
@@ -128,19 +94,19 @@ final class FavoriteLocationStore: ObservableObject {
         return true
     }
 
-    /// アプリ自身が名前を変えた・移したフォルダ(とその配下)の登録を、新しいパスへ付け替える(2026-09-19 の監査の M4。
+    /// 名前が変わった・移ったフォルダ(とその配下)の登録を、新しいパスへ付け替える(2026-09-19 の監査の M4。
     /// `FileSystemChange` の型コメント)。以前は行が古い名前のまま残り、押すと祖先へ退避した。移った先がすでに登録済みなら、
     /// 重なったほうを外す。ゴミ箱へ送ったフォルダの登録は残す(取り消しで戻る。行を押せば今までどおり祖先へ退避する)。
     /// - Returns: 付け替えたか。
     @discardableResult
     func relocate(using change: FileSystemChange) -> Bool {
-        guard let relocated = change.relocating(items, path: \.path, rebuild: { Item(id: $0.id, path: $1) }) else { return false }
+        guard let relocated = items.relocated(using: change) else { return false }
         items = relocated
         save()
         return true
     }
 
-    func item(withID id: UUID) -> Item? {
+    func item(withID id: UUID) -> SavedFolder? {
         items.first { $0.id == id }
     }
 

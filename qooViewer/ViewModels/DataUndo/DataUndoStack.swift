@@ -1,3 +1,4 @@
+import Combine
 import Observation
 import SwiftUI
 
@@ -69,8 +70,19 @@ final class DataUndoStack {
     @ObservationIgnored private var undoSteps: [Entry] = []
     @ObservationIgnored private var redoSteps: [Entry] = []
 
+    /// 積んでいる間に本が付け替えられたら、控えを新しい場所へ移すための知らせの購読(2026-10-04 の監査 BE-13)。以前は消した時点の値の
+    /// まま書き戻し、その間に改名した本では古いパスに行ができた。受けるのはここ 1 か所(2026-12-27。以前はブックマークの控えだけが
+    /// 自分で受けていた)。最初に積んだときに受け始める(`@State` の初期値として作っては捨てる分では受けない)。
+    @ObservationIgnored private var relocationSubscription: AnyCancellable?
+
     /// 削除を済ませた後に積む。新しい操作をしたらやり直し先は捨てる。
     func push(_ step: any DataUndoStep) {
+        if relocationSubscription == nil {
+            relocationSubscription = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] notification in
+                guard let self, let notice = BookRelocationNotice(notification) else { return }
+                for entry in undoSteps + redoSteps { entry.step.follow(notice) }
+            }
+        }
         for dropped in redoSteps { dropped.step.discard() }
         redoSteps.removeAll()
         undoSteps.append(Entry(step: step, isFromFileBrowserScreen: recordsOnFileBrowserScreen()))
@@ -177,6 +189,8 @@ protocol DataUndoStep: AnyObject {
     func undo() -> DataUndoOutcome
     /// もう一度消す(扱いは `undo()` と同じ)。
     func redo() -> DataUndoOutcome
+    /// 控えの本が付け替えられた。控えを新しい場所へ移す(`BookRelocationNotice.following`)。
+    func follow(_ notice: BookRelocationNotice)
     /// 積み場所から捨てられる(深さを超えた・やり直し先が捨てられた)。削除したままなら、後回しにしていた後片付け
     /// (コレクションの表紙のファイルを消す)をここで済ませる。
     func discard()

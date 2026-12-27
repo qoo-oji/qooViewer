@@ -3779,18 +3779,18 @@
         }
       }
     },
-    "%lld books were already in the collection." : {
+    "%lld folders are books, so they can’t be target folders." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld books were already in the collection."
+            "value" : "%lld folders are books, so they can’t be target folders."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld 冊はすでにコレクションに入っていました。"
+            "value" : "%lld個のフォルダは本なので、対象フォルダにはできません。"
           }
         }
       }
@@ -4362,22 +4362,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 冊はビューアで開いているため、保存データを残します。削除するには先に閉じてください。"
-          }
-        }
-      }
-    },
-    "1 book was already in the collection." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 book was already in the collection."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1 冊はすでにコレクションに入っていました。"
           }
         }
       }
@@ -30560,22 +30544,6 @@
         }
       }
     },
-    "The selected folders are books, so they can’t be target folders." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The selected folders are books, so they can’t be target folders."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選んだフォルダは本なので、対象フォルダにはできません。"
-          }
-        }
-      }
-    },
     "The selected items aren’t books." : {
       "localizations" : {
         "en" : {
@@ -35467,18 +35435,18 @@
         }
       }
     },
-    "Add the folder that holds the books." : {
+    "Already in the smart library’s target folders." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add the folder that holds the books."
+            "value" : "Already in the smart library’s target folders."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "本が入っているフォルダを追加してください。"
+            "value" : "すでにスマートライブラリの対象フォルダです。"
           }
         }
       }

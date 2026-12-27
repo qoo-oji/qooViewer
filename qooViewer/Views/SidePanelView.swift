@@ -739,19 +739,12 @@ struct SidePanelView: View {
         let isPrivateWindow = appState.isPrivateWindow
         guard !isPrivateWindow else { return }
         let locale = preferences.effectiveLocale
-        let name = entry.displayName
         Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice, weak appState] in
             guard let result = await SmartLibraryTargetAdding.add(
                 [entry.url], in: appState?.opening, store: smartLibraryStore, folderAccess: folderAccess,
                 isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
             ) else { return }
-            if let refusal = result.refusal(locale: locale) {
-                windowNotice(refusal)
-            } else if result.added.isEmpty {
-                windowNotice(FileBrowserActions.bookFolderCannotBeSmartTarget(names: [name], locale: locale).title)
-            } else {
-                windowNotice(SmartLibraryTargetAdding.addedMessage(result.added, locale: locale))
-            }
+            if let message = result.message(locale: locale) { windowNotice(message) } else { UserFeedback.beep() }
         }
     }
 

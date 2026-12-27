@@ -83,7 +83,7 @@ final class RecentFilesStore: ObservableObject {
     /// 渡す(`AppPreferences.defaults` と同じ理由)。
     private let defaults: SavedSettings
     /// ブックマークの置き場所(窓口 C)。
-    private let records: ItemRecords
+    let records: ItemRecords
     /// 行の置き場所(行の窓口。記録と同じ窓口)。
     private var rows: Records { records.records }
 
@@ -315,7 +315,7 @@ final class RecentFilesStore: ObservableObject {
     /// 取り消しのための控え。**消した行そのもの**を持つ(開いた時刻を持つので、戻すと元の位置へ並ぶ)。
     struct RemovalRecord {
         /// 消した行と、消す前の一覧での位置(戻すときにその位置へ入れる ―― 段 11 より前と同じ)。
-        fileprivate let removed: [(index: Int, row: RecentBookRow)]
+        var removed: [(index: Int, row: RecentBookRow)]
     }
 
     /// `remove(_:)` と同じく消し、消した行を返す(何も消えなければ nil)。

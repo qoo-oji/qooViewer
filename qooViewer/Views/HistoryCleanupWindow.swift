@@ -96,6 +96,13 @@ struct HistoryCleanupWindow: View {
         .onChange(of: recentFiles.entries) { _, entries in
             selectedPaths.formIntersection(entries.map(\.id))
         }
+        // 閉じたら、確認の相手・選択・検索を捨てる(`Window` シーンは閉じても @State が残る ―― LibraryCleanupWindow と同じ)。
+        .auxiliaryWindowPresence { isPresented in
+            guard !isPresented else { return }
+            pendingDeletion = nil
+            selectedPaths = []
+            searchText = ""
+        }
         .alert(item: $pendingDeletion) { deletion in
             Alert(
                 title: Text(

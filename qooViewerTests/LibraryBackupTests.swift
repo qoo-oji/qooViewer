@@ -144,6 +144,42 @@ struct LibraryBackupTests {
         #expect(importedTarget.confirmedSignature == nil)
     }
 
+    @Test("書き方の違う同じフォルダを読み込んでも、行は増えない(id もそのまま)")
+    func importingTheSameFolderInAnotherSpellingAddsNothing() async throws {
+        let library = try InMemoryLibrary(label: "backup-spelling")
+        defer { library.close() }
+        let listed = URL(fileURLWithPath: "/var/qoo-spelling/棚", isDirectory: true)
+        let other = "/private/var/qoo-spelling/棚/"
+        let importable: Set<String> = [PlaceKey.spelling(of: other)]
+        let favorite = library.favoriteLocations.add(listed)
+        let smart = library.smartLibrary.addFolder(listed)
+        for replacing in [false, true] {
+            let added = library.smartLibrary.importBackup(
+                shelves: [], folderPaths: [other, other], pins: [:], replacingExisting: replacing, importable: importable)
+            #expect(added.folders == (replacing ? 1 : 0))
+            library.favoriteLocations.importBackup(paths: [other], replacingExisting: replacing, importable: importable)
+            #expect(library.smartLibrary.folders == [smart])
+            #expect(library.favoriteLocations.items == [favorite])
+        }
+    }
+
+    @Test("読書位置の書き出しで調べた識別子は、記録のある本の記録へ残す")
+    func exportedReadingStatesFillInTheIdentifier() async throws {
+        let temporary = try TemporaryDirectory("backup-reading-identifier")
+        let library = try InMemoryLibrary(label: "backup-reading-identifier")
+        defer { library.close() }
+        let book = temporary.file("book.cbz")
+        try Data().write(to: book)
+        library.records.insert(ReadingStateRow(bookID: book.path, lastPageIndex: 1))
+        let records = library.layouts.records
+        records.register(book.path, anchors: BookRowAnchors.probe(book).withoutIdentifier, owner: .history, recording: .kept)
+        #expect(records.anchorsNow(for: [book.path])[book.path]?.fileNodeIdentifier == nil)
+
+        let (file, _) = await library.buildExportFile(.everything)
+        let exported = try #require(file.readingStates?.first?.fileNodeIdentifier)
+        #expect(records.anchorsNow(for: [book.path])[book.path]?.fileNodeIdentifier == exported)
+    }
+
     @Test("「起動時のフォルダ: よく使う項目」は、別の Mac へ・上書きで取り込んでも同じ項目を指す(2026-10-04 の監査 ST-12)")
     func theStartupFavoriteSurvivesAnImport() async throws {
         let temporary = try TemporaryDirectory("backup-startup-favorite")
@@ -320,4 +356,8 @@ struct LibraryBackupTests {
         #expect(library.smartLibrary.shelves.count == 1)
         #expect(library.preferences.slideshowInterval == before)
     }
+}
+
+private extension BookRowAnchors {
+    var withoutIdentifier: BookRowAnchors { BookRowAnchors(bookmarkData: bookmarkData) }
 }

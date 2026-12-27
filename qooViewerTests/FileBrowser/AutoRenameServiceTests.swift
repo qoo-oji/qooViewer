@@ -862,6 +862,19 @@ struct AutoRenameServiceTests {
         #expect(records.anchorsNow(for: [target.path])[target.path] == nil)
     }
 
+    @Test("以前の書き方(`/private/var/…`)で残っている対象も、同じ場所の対象として扱う")
+    func aTargetInAnotherSpellingIsTheSameTarget() throws {
+        let suite = PreferencesSuite(label: "auto-rename-spelling")
+        var rule = AutoRenameRule()
+        rule.targets = [AutoRenameTarget(path: "/private/var/qoo-spelling")]
+        suite.defaults.encode([rule], forKey: AutoRenameStore.defaultsKey)
+        let store = AutoRenameStore(defaults: suite.defaults, records: try TestItemRecords.make())
+        #expect(store.ruleContains(path: "/var/qoo-spelling", ruleID: rule.id))
+        #expect(!store.add(target: AutoRenameTarget(path: "/var/qoo-spelling"), toRule: rule.id))
+        store.removeTarget(path: "/var/qoo-spelling", fromRule: rule.id)
+        #expect(store.rules[0].targets.isEmpty)
+    }
+
     @Test("以前の規則の対象ごとのボリュームとブックマークは、記録(窓口 C)へ移り、規則の JSON からは消える(2026-12-13)")
     func legacyTargetAnchorsMoveIntoRecords() async throws {
         let suite = PreferencesSuite(label: "auto-rename-legacy")

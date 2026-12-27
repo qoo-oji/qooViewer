@@ -349,7 +349,7 @@ final class AppPreferences: ObservableObject {
     /// (FileBrowserState.activate)。
     @Setting("qooViewer.pref.fileBrowser.startupLocation", .fileBrowser)
     var fileBrowserStartupLocation: FileBrowserStartupLocation = .home
-    /// 上が`.favorite`のときに開く、よく使う項目の id(FavoriteLocationStore.Item.id の文字列)。
+    /// 上が`.favorite`のときに開く、よく使う項目の id(SavedFolder.id の文字列)。
     /// 空なら未選択(ホームへ読み替える)。**UUID? ではなく文字列で持つ** ―― 登録を消した項目の id が
     /// 残っていても、読む側が「無ければホーム」と読み替えるだけで済むので、型で守る意味が薄い。
     @Setting("qooViewer.pref.fileBrowser.startupFavoriteID", .fileBrowser) var fileBrowserStartupFavoriteID = ""

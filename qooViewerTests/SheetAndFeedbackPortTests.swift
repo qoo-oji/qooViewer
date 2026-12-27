@@ -104,6 +104,7 @@ struct SheetAndFeedbackPortTests {
         var title: String { "step" }
         func undo() -> DataUndoOutcome { .failed }
         func redo() -> DataUndoOutcome { .failed }
+        func follow(_ notice: BookRelocationNotice) {}
         func discard() {}
     }
 

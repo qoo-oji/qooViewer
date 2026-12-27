@@ -406,7 +406,7 @@ final class AutoRenameService: ObservableObject {
         guard eligibility == .available else { return .ineligible(eligibility) }
         let path = PlaceKey.spelling(of: url)
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
-        if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
+        if rule.target(at: path) != nil { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
         guard let anchors = await FileSystem.read(at: url, { access in Self.anchors(for: path, access: access) }) else {
             return .ineligible(.notResponding)

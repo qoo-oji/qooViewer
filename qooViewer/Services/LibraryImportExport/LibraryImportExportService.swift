@@ -329,7 +329,7 @@ enum LibraryImportExportService {
         }
         if let smart = file.smartLibrary, policy(.smartLibrary) != .ignore {
             // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
-            let importable = await BackupFolderPaths.importable(smart.folderPaths.map(PlaceKey.trimmingTrailingSlashes))
+            let importable = await BackupFolderPaths.importable(smart.folderPaths.map { PlaceKey.spelling(of: $0) })
             let added = stores.smartLibrary.importBackup(
                 shelves: smart.shelves, folderPaths: smart.folderPaths,
                 pins: decodePins(smart.pins), replacingExisting: policy(.smartLibrary) == .overwrite, importable: importable
@@ -342,7 +342,7 @@ enum LibraryImportExportService {
             let rules = browser.autoRenameRules.map(\.rule)
             // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
             let importable = await BackupFolderPaths.importable(
-                browser.favoriteLocationPaths.map(FavoriteLocationStore.importPath(for:))
+                browser.favoriteLocationPaths.map { PlaceKey.spelling(of: $0) }
                     + rules.flatMap { $0.targets.map(\.path) }
             )
             summary.fileBrowserImportedLocations += stores.favoriteLocations.importBackup(

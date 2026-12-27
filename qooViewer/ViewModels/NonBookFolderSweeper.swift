@@ -17,7 +17,7 @@ import SwiftData
 /// - ライブラリ機能が OFF でも走る(保存データを正しく保つ仕事。`AppStores.applyLibraryFeature` の型コメントの決まり)。
 @MainActor
 enum NonBookFolderSweeper {
-    /// 消した本の数。
+    /// 本ではないと確かめたフォルダの数(ビューアで開いているものは、数に入るが消さない ―― BookSavedDataEraser)。
     @discardableResult
     static func sweep(
         collectionStore: CollectionStore, bookmarkStore: BookmarkStore,

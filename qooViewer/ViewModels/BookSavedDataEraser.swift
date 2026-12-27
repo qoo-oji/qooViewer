@@ -223,6 +223,18 @@ struct BookSavedDataEraser {
     /// 消えることを確かめるテストは一時フォルダのもの(BookDiskCaches(directory:))を渡す。
     var pageListCache: BookPageListCache? = Self.defaultPageListCache
 
+    /// いまビューアで開いている本。**開いている本のデータは消さない**(消すと、閉じるまで読書位置を保存できない)。
+    /// 決めるのはここ 1 か所で、消す画面は残すことを `openBooksNote` で言う(2026-12-27。以前は画面ごとに除いたり除かなかったりした)。
+    var openBookIDs = ViewerViewModel.openBookIDs
+
+    /// 確認の文に添える「開いている本は残す」。1 冊も開いていなければ nil。
+    static func openBooksNote(count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1
+            ? "1 book is open in a viewer, so its saved data is kept. Close it first to delete it.".ui
+            : "%lld books are open in a viewer, so their saved data is kept. Close them first to delete it.".ui(count)
+    }
+
     static var defaultPageListCache: BookPageListCache? {
         RuntimeEnvironment.isRunningTests ? nil : .shared
     }
@@ -230,6 +242,7 @@ struct BookSavedDataEraser {
     /// - Returns: ページ一覧のキャッシュを消している裏の仕事(キャッシュを持たないときは nil)。呼び出し側は待たなくてよい。
     @discardableResult
     func deleteAllData(forBookIDs bookIDs: [String]) -> Task<Void, Never>? {
+        let bookIDs = bookIDs.filter { !openBookIDs.contains($0) }
         // コレクションの登録はまとめて外す(1 冊ずつだと 1 冊ごとに全登録を取り直した。CollectionStore.removeItems(forBookIDs:))。
         collectionStore.removeItems(forBookIDs: bookIDs)
         for bookID in bookIDs {

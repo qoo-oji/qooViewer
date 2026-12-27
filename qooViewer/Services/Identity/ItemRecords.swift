@@ -28,7 +28,7 @@ struct ItemRecords {
     /// 記録を使う機能の札。窓口は札の意味を知らない(`keep` で「この札の鍵はこれで全部」を受け取るだけ)。
     enum Owner: String, CaseIterable, Sendable {
         case layout, bookmark, metadata, collection
-        /// パスだけで覚えているフォルダの設定(シークレットフォルダ・スマートライブラリの対象フォルダ・自動登録フォルダ。
+        /// パスだけで覚えているフォルダの設定(シークレットフォルダ・スマートライブラリの対象フォルダ・よく使う項目・自動登録フォルダ。
         /// `FolderSettingBookmarks`)。
         case folderSetting
         /// 最近開いた本の履歴(`RecentFilesStore`)。

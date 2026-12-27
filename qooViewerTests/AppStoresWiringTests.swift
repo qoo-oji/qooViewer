@@ -79,8 +79,14 @@ struct AppStoresWiringTests {
         _ = stores.metadataStore.upsert(bookID: book.path, author: "A", title: "T", series: "", seriesIndex: "", anchors: .probe(book))
         stores.secretFolderStore.add(shelf)
         _ = stores.smartLibraryStore.addFolder(shelf)
-
+        stores.favoriteLocations.add(shelf)
         let renamed = harness.temporary.file("shelf-renamed")
+        stores.favoriteLocations.add(renamed)  // 移った先が登録済みなら 1 行にまとまる
+        stores.autoRenameStore.exclude(path: PlaceKey.spelling(of: shelf) + "/01.jpg")
+        let rule = try #require(stores.autoRenameStore.addRule())
+        #expect(stores.autoRenameStore.add(target: AutoRenameTarget(path: PlaceKey.spelling(of: shelf)), toRule: rule.id))
+        #expect(await stores.folderAccess.add(url: shelf))
+
         try FileManager.default.moveItem(at: shelf, to: renamed)
         let to = renamed.standardizedFileURL
         let outcome = stores.foundMoves.report([.init(from: shelf, to: to)])
@@ -90,8 +96,28 @@ struct AppStoresWiringTests {
         #expect(stores.metadataStore.metadata(forBookID: to.appendingPathComponent("book-a").path)?.author == "A")
         #expect(stores.secretFolderStore.folders.map(PlaceKey.trimmingTrailingSlashes) == [PlaceKey.trimmingTrailingSlashes(to.path)])
         #expect(stores.smartLibraryStore.folders.map(\.path) == [to.path])
+        // よく使う項目・除外・フォルダのアクセス権も同じ並び(relocateSettings)。自動リネームの対象は「移動の提案」で利用者が決める。
+        #expect(stores.favoriteLocations.contains(to) && stores.favoriteLocations.items.count == 1)
+        #expect(stores.autoRenameStore.excludedPaths == [PlaceKey.spelling(of: to) + "/01.jpg"])
+        #expect(stores.autoRenameStore.rules[0].targets.map(\.path) == [PlaceKey.spelling(of: shelf)])
+        #expect(await eventuallyHere { stores.folderAccess.isPathCovered(to) && !stores.folderAccess.isPathCovered(shelf) })
         // 同じ組をもう一度知らせても、本の付け替えは試さない(この起動の間に 1 度だけ)。
         #expect(stores.foundMoves.report([.init(from: shelf, to: to)]).accepted.isEmpty)
+    }
+
+    @Test("よく使う項目だけに登録したフォルダも、アプリの外で名前が変わったら控えから見つけて付いていく")
+    func aFavoriteFollowsAnOutsideRename() async throws {
+        let harness = try AppStoresHarness(label: "wiring-favorite-moved") { $0.runsLaunchSweeps = true }  // 控えはこのときだけ作る
+        defer { harness.close() }
+        let stores = harness.stores
+        let folder = try harness.temporary.directory("favorite").standardizedFileURL
+        let id = stores.favoriteLocations.add(folder).id
+        await stores.followFolderSettingsMovedOutsideTheApp()  // 控えを作る
+        let renamed = harness.temporary.file("favorite-renamed")
+        try FileManager.default.moveItem(at: folder, to: renamed)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        #expect(stores.favoriteLocations.items.map(\.id) == [id])
+        #expect(stores.favoriteLocations.contains(renamed))
     }
 
     @Test("知らせの箱を渡さなければ購読しない(テストホストとして起動したアプリの形)")

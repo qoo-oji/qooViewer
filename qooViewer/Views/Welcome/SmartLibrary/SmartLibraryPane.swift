@@ -239,13 +239,13 @@ struct SmartLibrarySidebar: View {
         .fileURLDropTarget(
             isEnabled: allowsEditing, isTargeted: $isFolderDropTargeted,
             refusesDrop: { [weak appState] in appState.map { HomeBookDragTracker.isDragging(from: $0) } ?? false },
-            receiveURLs: { urls, _ in addDroppedFolders(urls) }
+            receiveURLs: { urls, _ in addFolders(urls) }
         )
     }
 
-    /// 対象フォルダの欄へ落とされたフォルダを足す(2026-09-23、利用者の指示。ファイルブラウザの右クリックの「スマートライブラリの
-    /// 対象に追加」と同じ規則: 1 冊の本になるフォルダ・ファイルは足さない)。1 つも足せなければ鳴らす(足せたものは一覧に並ぶ)。
-    private func addDroppedFolders(_ urls: [URL]) {
+    /// 落とされた・パネルで選んだフォルダを対象に足す(足す決まりは `SmartLibraryTargetAdding.add`)。足せたものは一覧に並ぶので、
+    /// 知らせるのは足さなかったものだけ。
+    private func addFolders(_ urls: [URL]) {
         guard allowsEditing, !urls.isEmpty else { return }
         // AppState は弱く持つ(応答しない共有から落とされたフォルダの確かめが終わらなくても、閉じたウインドウを生かし続けない。
         // 2026-09-23 の 3 回目の監査の低)。
@@ -256,37 +256,24 @@ struct SmartLibrarySidebar: View {
                     (appState?.preferences?.smartLibraryFeatureEnabled ?? false) && !(appState?.isPrivateWindow ?? true)
                 }
             ) else { return }
-            if result.added.isEmpty { UserFeedback.beep() }
-            // シークレットフォルダ・応答しないフォルダは足さない。黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。
+            // 黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。言うことが無い(ファイルだけを落とした)なら鳴らす。
             if let refusal = result.refusal(locale: appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale) {
                 appState?.postViewerNotice(refusal)
+            } else if result.added.isEmpty {
+                UserFeedback.beep()
             }
         }
     }
 
-    /// 対象フォルダを足す。読む権限は FolderAccessStore に一本化(よく使う項目と同じ。SmartLibraryStore の型コメント)。
+    /// 「フォルダを追加…」。
     private func addFolder() {
         let panel = ChoosingPanel.open(
             .folders, allowsMultiple: true,
             prompt: locale.text("Add"),
             message: locale.text("Choose folders to show in the smart library.")
         )
-        // このウインドウのシート(2026-09-27。WindowSheet)。その間にスマートライブラリ機能が切られていたら足さない(上のドロップと同じ)。
-        let locale = locale
-        WindowSheet.beginChoosing(panel) { [weak appState] urls in
-            guard let urls, appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
-            // シークレットフォルダそのもの・その中は足さずに知らせる(2026-10-04 の監査 X-7。以前は足して、一冊も並ばなかった)。
-            let refused = urls.filter(SmartLibraryTargetAdding.isRefusedAsSecret)
-            Task { [weak appState] in
-                let accepted = urls.filter { !SmartLibraryTargetAdding.isRefusedAsSecret($0) }
-                for url in accepted { await folderAccess.add(url: url) }
-                // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
-                guard appState?.preferences?.smartLibraryFeatureEnabled ?? false else { return }
-                accepted.forEach { store.addFolder($0) }
-                // 知らせはホームの下(AppState.postViewerNotice)。
-                if !refused.isEmpty { appState?.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(refused, locale: locale)) }
-            }
-        }
+        // このウインドウのシート(2026-09-27。WindowSheet)。
+        WindowSheet.beginChoosing(panel) { urls in addFolders(urls ?? []) }
     }
 
     // MARK: ブラウザ

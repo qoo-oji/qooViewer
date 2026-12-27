@@ -548,6 +548,7 @@ final class AppStores: ObservableObject {
     private func folderSettingPaths() -> Set<String> {
         var paths = Set(secretFolderStore.folders.map(PlaceKey.trimmingTrailingSlashes))
         paths.formUnion(smartLibraryStore.folders.map(\.path))
+        paths.formUnion(favoriteLocations.items.map(\.path))
         paths.formUnion(collectionStore.autoFolderTargets().map { PlaceKey.trimmingTrailingSlashes($0.folder.path) })
         return paths
     }
@@ -564,7 +565,7 @@ final class AppStores: ObservableObject {
 
     /// アプリの外で動いたフォルダの設定を、アプリの中での移動と同じ付け替えに通す。その中の本の保存データも同じ組で付け替える
     /// (開いている本は見送る。receiveFoundMoves)。最後に控えを今の設定に合わせる。
-    private func followFolderSettingsMovedOutsideTheApp() async {
+    func followFolderSettingsMovedOutsideTheApp() async {
         guard let bookmarks = folderSettingBookmarks else { return }
         let moved = await bookmarks.movedFolders()
         await receiveFoundMoves(moved).done?.value
@@ -612,23 +613,33 @@ final class AppStores: ObservableObject {
         FoundMoves { [weak self] relocations in self?.receiveFoundMoves(relocations) ?? .init() }
     }
 
+    /// パスだけで覚えているものを、動いた先へ付け替える。アプリの中の移動(`handleFileSystemChange`)と外で見つけた移動
+    /// (`receiveFoundMoves`)の**どちらもここを通る**(2026-12-27。以前は並びが 2 本あり、外の移動ではよく使う項目・自動リネームの
+    /// 除外・フォルダのアクセス権が付いていかなかった)。フォルダを覚える設定を足したら、ここと `folderSettingPaths` へ足す。
+    private func relocateSettings(using change: FileSystemChange) {
+        // 控えは設定より先に(今の設定 ―― 古いパス ―― から引く。FolderSettingBookmarks.relocate)。
+        folderSettingBookmarks?.relocate(using: change)
+        favoriteLocations.relocate(using: change)
+        smartLibraryStore.relocate(using: change)
+        secretFolderStore.relocate(using: change)
+        autoRenameStore.relocateExcludedPaths(using: change)
+        folderAccess.handleFileSystemChange(change)
+        // 監視するフォルダは走査のときに張り直すので、付け替えたら走査を頼む。
+        if collectionStore.relocateAutoFolders(using: change) { collectionAutoFolderScanner.scheduleScan() }
+        // スマートライブラリの前の走査結果も捨てる(古いパスのまま組み直して、付け替えた本の古いパスへ行を書き直さないように。
+        // 2026-09-22 の監査)。
+        smartLibraryCatalog.handleFileSystemChange(change)
+    }
+
     /// アプリの外で名前を変えた・移した項目を、アプリの中での移動と同じ付け替えに通す。
-    /// - フォルダの設定(シークレットフォルダ・スマートライブラリの対象フォルダ・自動登録フォルダ・その控え)は、見つけたものをすべて
-    ///   付け替える(以前のフォルダの設定の追従と同じ。本のパスに当たる設定は無いので、本だけの知らせでは何も変わらない)。
+    /// - フォルダの設定(`relocateSettings`)は、見つけたものをすべて付け替える(以前のフォルダの設定の追従と同じ。本のパスに当たる設定は無いので、本だけの知らせでは何も変わらない)。
     /// - 本の保存データは、開いている本を見送り(試したことにもしない。閉じた後の実在確認で付け替える。ExternalMoveSweeper.excludingOpenBooks)、
     ///   同じ本はこの起動の間に 1 度だけ試す(新しいパスに行があって付け替わらないストアがあると、実在確認のたびに同じ付け替えを繰り返すため)。
     @discardableResult
     func receiveFoundMoves(_ relocations: [FileSystemChange.Relocation]) -> FoundMoves.Outcome {
         guard !relocations.isEmpty else { return .init() }
         let all = FileSystemChange.foundOutsideTheApp(relocations)
-        // 控えは設定より先に(今の設定 ―― 古いパス ―― から引く。FolderSettingBookmarks.relocate)。
-        folderSettingBookmarks?.relocate(using: all)
-        secretFolderStore.relocate(using: all)
-        smartLibraryStore.relocate(using: all)
-        // スマートライブラリの前の走査結果も捨てる(古いパスのまま組み直して、付け替えた本の古いパスへ行を書き直さないように。
-        // 2026-09-22 の監査)。
-        smartLibraryCatalog.handleFileSystemChange(all)
-        if collectionStore.relocateAutoFolders(using: all) { collectionAutoFolderScanner.scheduleScan() }
+        relocateSettings(using: all)
 
         let allowed = ExternalMoveSweeper.excludingOpenBooks(relocations, openBookIDs: ViewerViewModel.openBookIDs)
         let fresh = allowed.filter { outsideMoveAttempted.insert($0.from.path).inserted }
@@ -734,18 +745,10 @@ final class AppStores: ObservableObject {
         // ゴミ箱へ送った・消した本(移った先の無い本)はメタデータ生成の母体から外す(付け替えは `BookRecordRelocator.apply`。
         // 対象フォルダの印は残す ―― 以前の対象フォルダの鍵と同じ)。
         removeDisplacedBooksFromCorpus(change)
-        // 控えは設定より先に(今の設定 ―― 古いパス ―― から引く。FolderSettingBookmarks.relocate)。
-        folderSettingBookmarks?.relocate(using: change)
-        favoriteLocations.relocate(using: change)
-        LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
-        smartLibraryStore.relocate(using: change)
-        secretFolderStore.relocate(using: change)
-        autoRenameStore.relocateExcludedPaths(using: change)
-        folderAccess.handleFileSystemChange(change)
+        relocateSettings(using: change)
+        // 自動リネームの対象は、アプリの中で利用者が動かしたときだけ付いていく(外の移動は「移動の提案」で利用者が決める。docs/15)。
         autoRenameStore.relocateTargets(using: change)
-        // 監視するフォルダは走査のときに張り直すので、付け替えたら走査を頼む。
-        if collectionStore.relocateAutoFolders(using: change) { collectionAutoFolderScanner.scheduleScan() }
-        smartLibraryCatalog.handleFileSystemChange(change)
+        LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
         let relocation = bookRecordRelocator.apply(change)
         lastFileSystemChangeHandling = Task { @MainActor [weak self] in
             await relocation.value

@@ -44,6 +44,7 @@ extension LibraryImportExportService {
         for (pending, found) in zip(hints, located) {
             guard let identifier = found?.identifier else { continue }
             entries[pending.index].fileNodeIdentifier = identifier
+            stores.layouts.records.backfill(entries[pending.index].bookID, identifier: identifier, recording: .kept)  // 記録のある本を補うだけ
         }
         return entries.sorted { $0.bookID < $1.bookID }
     }

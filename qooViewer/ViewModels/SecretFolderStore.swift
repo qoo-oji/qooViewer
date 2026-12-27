@@ -115,9 +115,11 @@ final class SecretFolderStore: ObservableObject {
 
     /// そのフォルダが一覧にそのまま載っているか(右クリックの「追加」と「外す」の切り替え)。
     func isListed(_ url: URL) -> Bool {
-        let target = PlaceKey(url)
-        return folders.contains { PlaceKey(path: $0) == target }
+        saved.folder(at: url.path(percentEncoded: false)) != nil
     }
+
+    /// 一覧をフォルダの一覧の共通の形にしたもの(足す・調べる・読み込む・付け替えるはその口で行い、保存するのはパスだけ)。
+    private var saved: [SavedFolder] { folders.map { SavedFolder(path: $0) } }
 
     // MARK: - 変更
 
@@ -126,13 +128,7 @@ final class SecretFolderStore: ObservableObject {
     }
 
     func add(paths: [String]) {
-        var updated = folders
-        // 2026-12-13 まで呼ぶ側が `standardizedFileURL` で揃えて渡していた(`/private` を外すかが実在で変わり、データ側の頭を扱わなかった)。
-        for path in paths.map({ PlaceKey.spelling(of: $0) })
-        where !updated.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) {
-            updated.append(path)
-        }
-        if updated != folders { setFolders(updated) }
+        importBackup(paths: paths, replacingExisting: false)
     }
 
     func remove(_ path: String) {
@@ -143,8 +139,7 @@ final class SecretFolderStore: ObservableObject {
 
     /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(規則は FileSystemChange.relocating)。
     func relocate(using change: FileSystemChange) {
-        guard let relocated = change.relocating(folders, path: { $0 }, rebuild: { $1 }) else { return }
-        setFolders(relocated)
+        if let relocated = saved.relocated(using: change) { setFolders(relocated.map(\.path)) }
     }
 
     /// 保存データの JSON から読み込む。**無いフォルダも落とさない** ―― 繋がっていないボリュームの上かもしれず、残しておいても
@@ -152,14 +147,10 @@ final class SecretFolderStore: ObservableObject {
     /// - Returns: 新しく加えた数。
     @discardableResult
     func importBackup(paths: [String], replacingExisting: Bool) -> Int {
-        var updated = replacingExisting ? [] : folders
-        var added = 0
-        for path in paths.map({ PlaceKey.spelling(of: $0) })
-        where !path.isEmpty && !updated.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) {
-            updated.append(path)
-            if !folders.contains(where: { PlaceKey(path: $0) == PlaceKey(path: path) }) { added += 1 }
-        }
-        if updated != folders { setFolders(updated) }
+        var updated = saved
+        let added = updated.importBackup(paths: paths, replacing: replacingExisting, importable: nil)
+        let paths = updated.map(\.path)
+        if paths != folders { setFolders(paths) }
         return added
     }
 

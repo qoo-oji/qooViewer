@@ -1308,26 +1308,38 @@ struct FileBrowserIntegrationTests {
 
         await fixture.actions.addToSmartLibrary([imageFolder])?.value
         #expect(store.folders.isEmpty)
-        #expect(fixture.presenter.problems.count == 1)
+        let locale = fixture.preferences.effectiveLocale
+        let refused = SmartLibraryTargetAdding.Result(added: [], refusedBooks: [imageFolder.url])
+        #expect(refused.message(locale: locale)?.contains("pages") == true)
+        #expect(fixture.state.toast.message == refused.message(locale: locale))
 
         await fixture.actions.addToSmartLibrary([shelf, imageFolder])?.value
         #expect(store.folders.map(\.path) == [PlaceKey.trimmingTrailingSlashes(shelfURL.standardizedFileURL.path)])
-        #expect(fixture.presenter.problems.count == 1)
-        #expect(fixture.state.toast.message != nil)
+        #expect(fixture.presenter.problems.isEmpty)
+        // 足したことと、足さなかった理由の両方を言う。
+        #expect(fixture.state.toast.message
+            == SmartLibraryTargetAdding.Result(added: [shelfURL], refusedBooks: [imageFolder.url]).message(locale: locale))
         // 足したフォルダは登録済み ―― 画像フォルダは残っているので、2 つを選べばまだ押せる。
         #expect(!fixture.actions.canAddToSmartLibrary([shelf]))
+
+        let secretURL = try fixture.temporary.directory("secret-shelf")
+        await Recording.$secretFoldersForTesting.withValue(SecretFolderStore.Matcher([secretURL.path])) {
+            await fixture.actions.addToSmartLibrary([fixture.entry(secretURL), imageFolder])?.value
+        }
+        #expect(store.folders.count == 1)
+        #expect(fixture.state.toast.message == SmartLibraryTargetAdding.Result(
+            added: [], refusedBooks: [imageFolder.url], refusedSecret: [secretURL]).message(locale: locale))
     }
 
-    @Test("本のフォルダとシークレットフォルダを混ぜて断ったとき、題は本の名前だけ、シークレットの分は説明に添える(2026-10-04 のレビューの R6-5)")
+    @Test("本のフォルダとシークレットフォルダを混ぜて断ったとき、理由ごとに分けて言う(2026-10-04 のレビューの R6-5)")
     func smartTargetRefusalSeparatesBooksFromSecretFolders() {
         let locale = Locale(identifier: "en")
         let secret = URL(fileURLWithPath: "/架空/秘密", isDirectory: true)
-        let problem = FileBrowserActions.bookFolderCannotBeSmartTarget(names: ["pages"], alsoRefused: SmartLibraryTargetAdding.secretRefusedMessage([secret], locale: locale), locale: locale)
-        #expect(problem.title == FileBrowserActions.bookFolderCannotBeSmartTarget(names: ["pages"], locale: locale).title)
-        #expect(problem.message.hasSuffix(SmartLibraryTargetAdding.secretRefusedMessage([secret], locale: locale)))
-        // シークレットフォルダが無ければ、説明は今までのまま。
-        #expect(!FileBrowserActions.bookFolderCannotBeSmartTarget(names: ["pages"], locale: locale).message.contains("\n"))
-        // 配線(断った本だけの名前を渡す)は、アプリ全体のシークレットフォルダの一覧(共有の状態)に頼るのでテストしていない。
+        let books = [URL(fileURLWithPath: "/架空/pages", isDirectory: true)]
+        let result = SmartLibraryTargetAdding.Result(added: [], refusedBooks: books, refusedSecret: [secret])
+        #expect(result.message(locale: locale) == "“pages” is a book, so it can’t be a target folder.\n"
+            + "“秘密” is in a secret folder, so it wasn’t added to the smart library.")
+        #expect(SmartLibraryTargetAdding.Result(added: [], refusedBooks: []).message(locale: locale) == nil)
     }
 
     @Test("「パス名をコピー」はパスを文字列で載せる(複数なら 1 行に 1 つ)。読み取り専用でも使え、ペーストは淡色になる")

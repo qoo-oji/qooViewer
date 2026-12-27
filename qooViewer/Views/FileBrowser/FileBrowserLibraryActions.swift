@@ -139,7 +139,7 @@ extension FileBrowserActions {
 
     /// 選んだフォルダをスマートライブラリの対象フォルダに足す。1 冊の本になるフォルダ(画像フォルダ・章のフォルダ)は足さない ――
     /// 対象フォルダは「本が並んでいる場所」で、本そのものを足すとその本 1 冊だけの対象になる(ShelfFolderResolver.isSingleBookFolder)。
-    /// 全部が本だったら、そう伝える。足したら短く知らせる(ファイルブラウザからはスマートライブラリの画面が見えないので)。
+    /// 足したもの・足さなかったものは短く知らせる(ファイルブラウザからはスマートライブラリの画面が見えないので)。
     ///
     /// 読む権限は FolderAccessStore に一本化(スマートライブラリの「フォルダを追加…」と同じ。一覧に見えている時点で読めている)。
     ///
@@ -148,8 +148,6 @@ extension FileBrowserActions {
     func addToSmartLibrary(_ entries: [FileBrowserEntry]) -> Task<Void, Never>? {
         guard canAddToSmartLibrary(entries), let smartLibraryStore else { return nil }
         let urls = entries.map { effective($0).url }
-        // 断った本のフォルダを、一覧に出ている名前で言うため(下の `bookFolderCannotBeSmartTarget`)。
-        let nameByURL = Dictionary(entries.map { (effective($0).url, $0.displayName) }, uniquingKeysWith: { first, _ in first })
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
         return Task { [weak self, weak smartLibraryStore] in
             guard let smartLibraryStore, let result = await SmartLibraryTargetAdding.add(
@@ -160,37 +158,9 @@ extension FileBrowserActions {
                     return self.isSmartLibraryFeatureEnabled && self.allowsSaving
                 }
             ), let self else { return }
-            let refusal = result.refusal(locale: locale)
-            guard !result.added.isEmpty else {
-                if result.refusedBooks.isEmpty, let refusal {
-                    self.state?.showToast(refusal)
-                } else {
-                    // 「本なので足せない」と言うのは本だったフォルダだけ。シークレットフォルダも一緒に選んでいたら、それは別の理由
-                    // として添える(以前は選んだフォルダの名前を全部並べ、シークレットフォルダも「本」と書いた。2026-10-04 の
-                    // レビューの R6-5)。
-                    let names = result.refusedBooks.map { nameByURL[$0] ?? $0.lastPathComponent }
-                    self.state?.operations.presenter?.showProblem(Self.bookFolderCannotBeSmartTarget(
-                        names: names, alsoRefused: refusal, locale: locale
-                    ))
-                }
-                return
-            }
-            // 一緒に選んだシークレットフォルダ・応答しないフォルダは足していない。そう添える(X-7)。
-            self.state?.showToast([SmartLibraryTargetAdding.addedMessage(result.added, locale: locale), refusal]
-                .compactMap(\.self).joined(separator: "\n"))
+            // 足したものも足さなかったものも、理由ごとに短く知らせる。
+            if let message = result.message(locale: locale) { self.state?.showToast(message) } else { UserFeedback.beep() }
         }
-    }
-
-    /// - Parameter alsoRefused: 一緒に選んでいて、ほかの理由で足さなかったフォルダの知らせ。あれば説明に添える(R6-5)。
-    static func bookFolderCannotBeSmartTarget(
-        names: [String], alsoRefused: String? = nil, locale: Locale
-    ) -> FileBrowserProblem {
-        let title = names.count == 1
-            ? locale.text("“%@” is a book, so it can’t be a target folder.", names[0])
-            : locale.text("The selected folders are books, so they can’t be target folders.")
-        var message = locale.text("Add the folder that holds the books.")
-        if let alsoRefused { message += "\n\n" + alsoRefused }
-        return FileBrowserProblem(title: title, message: message)
     }
 
     // MARK: - このアプリケーションで開く

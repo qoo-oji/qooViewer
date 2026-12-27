@@ -89,7 +89,7 @@ nonisolated protocol RecordRow: StoredRow {
     /// 同じ本の行 `other` と、ページの鍵まで同じか(`.onePerPage` だけ。ほかの表はいつも真)。窓口が 1 つの鍵に 1 行を保つのに使う。
     func sharesPage(with other: any StoredRow) -> Bool
     /// 本の鍵・ページの鍵・題を、移った先のものにした行。
-    func relocated(to newBookID: String) -> any StoredRow
+    func relocated(to newBookID: String) -> Self
 }
 
 /// 同定の記録の札を持つ表(2026-12-16、段 8。.claude/plans/db-stage8-window-pairs-plan-2026-12-16.md)。行を作る口(`Records.insert(_:anchors:)`)が
@@ -150,7 +150,7 @@ nonisolated extension RecordRow {
         return (other as? Self)?[keyPath: pageKey] == self[keyPath: pageKey]
     }
 
-    func relocated(to newBookID: String) -> any StoredRow {
+    func relocated(to newBookID: String) -> Self {
         var new = self
         new.relocatePageKeys { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: newBookID) }
         new.relocateTitle(fromBookID: bookID, toBookID: newBookID)

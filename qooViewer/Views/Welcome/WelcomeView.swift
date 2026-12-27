@@ -439,11 +439,7 @@ enum WelcomeDropHandling {
             guard let result = await CollectionBookAdding.add(
                 books, to: collectionID, in: waitHost?.opening, notResponding: CollectionDropClassifier.notResponding(in: classified),
                 collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale
-            ) else {
-                // 待つ間に消えた。黙って捨てずに知らせる(監査 H-9)。
-                if collectionStore.collection(withID: collectionID) == nil { notify(collectionGoneMessage(locale: locale)) }
-                return
-            }
+            ) else { return }
             var message = result.message(locale: locale)
             let skipped = ignoredCount(in: classified)
             if skipped > 0, result.requestedCount > 0 { message += " " + skippedMessage(skipped, locale: locale) }
@@ -466,29 +462,15 @@ enum WelcomeDropHandling {
     ) -> Bool {
         let sources = urls.compactMap { collectionStore.items(forBookID: $0.path).first }
         guard !urls.isEmpty, sources.count == urls.count else { return false }
-        guard let collection = collectionStore.collection(withID: collectionID) else {
-            notify(collectionGoneMessage(locale: locale))
-            return true
-        }
-        // フォルダと同期しているコレクションへは、手では足さない(CollectionRow.isSynced)。
-        guard !collection.isSynced else {
-            notify(CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale))
-            return true
-        }
         // シークレットフォルダの本は入れない(登録した後でそのフォルダをシークレットフォルダにした本。ほかの入口の
         // makePendingItems と同じ ―― 9 回目のコードレビュー)。
-        let pending = collectionStore.pendingItems(reusing: sources)
-        let refusal = CollectionStore.PendingItems(secretCount: sources.count - pending.count).refusal(locale: locale)
-        guard !pending.isEmpty else {
-            if let refusal { notify(refusal) }
-            return true
+        let items = collectionStore.pendingItems(reusing: sources)
+        if let result = CollectionBookAdding.place(
+            .init(items: items, secretCount: sources.count - items.count), in: collectionID,
+            collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale
+        ) {
+            notify(result.message(locale: locale))
         }
-        let added = collectionStore.add(pending, to: collection)
-        coverExtractor.enqueue(added)
-        notify(CollectionBookAdding.Result(
-            addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name,
-            refusal: refusal
-        ).message(locale: locale))
         return true
     }
 

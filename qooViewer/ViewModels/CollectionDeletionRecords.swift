@@ -6,7 +6,7 @@ extension CollectionStore {
     struct CollectionDeletionRecord {
         /// ライブラリごと消したときだけ入る。
         let library: LibrarySnapshot?
-        let collections: [CollectionSnapshot]
+        var collections: [CollectionSnapshot]
         /// 消す前に外した「常に先頭/末尾」の指定(`clearPins(referencing:)`)。
         let clearedPins: [ClearedPin]
         /// 消す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
@@ -38,10 +38,10 @@ extension CollectionStore {
 
     struct CollectionSnapshot {
         /// 消した時点の行。同期フォルダのボリュームはフォルダの記録にあり、ここには写さない(記録はコレクションを消しても起動時の片付けまで残る)。
-        let row: CollectionRow
+        var row: CollectionRow
         /// 戻せなかったときの一覧に出す、消した時点のコレクショングループの名前(DataUndoShortfall.place)。
         let libraryName: String
-        let items: [ItemSnapshot]
+        var items: [ItemSnapshot]
 
         init(_ collection: CollectionRow, libraryName: String, items: [CollectionItemRow]) {
             self.row = collection
@@ -56,7 +56,7 @@ extension CollectionStore {
 
     struct ItemSnapshot {
         /// 外した時点の行。
-        let row: CollectionItemRow
+        fileprivate(set) var row: CollectionItemRow
         /// 戻せなかったときの一覧に出す、外した時点のコレクションの名前(DataUndoShortfall.place)。
         let collectionName: String
 
@@ -80,7 +80,7 @@ extension CollectionStore {
 
     /// コレクションからの削除の控え。
     struct ItemRemovalRecord {
-        let items: [ItemSnapshot]
+        var items: [ItemSnapshot]
         /// 削除で書き換えた `BookCollection.updatedAt` の元の値(「更新日」の並びを戻すため)。
         let previousUpdatedAt: [UUID: Date]
         /// 外す前の「どうなっているか」(`restoreLocations`。2026-10-04 の監査 H-8)。
@@ -90,5 +90,13 @@ extension CollectionStore {
         var includesSynced = false
 
         var itemIDs: [UUID] { items.map(\.id) }
+    }
+}
+
+extension [CollectionStore.ItemSnapshot] {
+    /// 動いた本を新しい場所へ。
+    @MainActor
+    mutating func follow(_ notice: BookRelocationNotice, in records: ItemRecords) {
+        for (index, row) in notice.following(map(\.row), in: records).enumerated() { self[index].row = row }
     }
 }

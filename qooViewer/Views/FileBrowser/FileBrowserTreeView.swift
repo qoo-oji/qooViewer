@@ -317,7 +317,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var outlineWidth: CGFloat = 0
         private var locale = Locale.current
         private var allowsEditingFavorites = false
-        private var appliedFavorites: [FavoriteLocationStore.Item] = []
+        private var appliedFavorites: [SavedFolder] = []
         private var appliedFolderID: String??
         private var appliedChange: FileBrowserRequests.TreeReload?
         /// 行に反映したカットの記憶(右ペインと同じく、カットしたフォルダの行を淡くする)。

@@ -140,6 +140,27 @@ struct LibraryCleanupTests {
         #expect(states.contains { $0.bookID == bookID } == false)
     }
 
+    @Test("ビューアで開いている本のデータは残し、確認の文で残すと言う")
+    func deletingKeepsBooksOpenInAViewer() throws {
+        let env = try Environment()
+        defer { env.close() }
+        for name in ["open", "closed"] {
+            try env.addToCollection(named: name)
+            env.library.bookmarks.addBookmark(bookID: env.id(name), pageIndex: 0, name: "b")
+            env.library.records.insert(ReadingStateRow(bookID: env.id(name)))
+        }
+        BookSavedDataEraser(
+            collectionStore: env.library.collections, bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
+            metadataStore: env.library.metadata, records: env.library.records, openBookIDs: [env.id("open")]
+        ).deleteAllData(forBookIDs: [env.id("open"), env.id("closed")])
+
+        #expect(env.library.collections.knownBookIDs == [env.id("open")])
+        #expect(env.library.bookmarks.knownBookIDs == [env.id("open")])
+        #expect(env.library.records.all(ReadingStateRow.self).map(\.row.bookID) == [env.id("open")])
+        #expect(BookSavedDataEraser.openBooksNote(count: 0) == nil)
+        #expect(BookSavedDataEraser.openBooksNote(count: 2)?.contains("2") == true)
+    }
+
     @Test("他の本のデータは巻き込まない")
     func deletingOneBookLeavesTheOthersAlone() throws {
         let env = try Environment()

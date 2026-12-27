@@ -263,34 +263,23 @@ struct AddBooksPanel: View {
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
         let made = await CollectionStore.makePendingItems(for: books)
         guard !Task.isCancelled else { return into }
-        // 入れなかったものを知らせる(本でない・応答しない・シークレットフォルダの本。下で「既に入っていた」を足す)。
-        var parts = [WelcomeDropHandling.refusal(for: classified, locale: locale), made.refusal(locale: locale)].compactMap(\.self)
-        defer { notice = parts.isEmpty ? nil : parts.joined(separator: " ") }
-        let pending = made.items
-        guard !pending.isEmpty else { return into }
+        // 入れなかったものを知らせる(本でない・応答しない・シークレットフォルダの本)。
+        let ignored = WelcomeDropHandling.refusal(for: classified, locale: locale)
+        var parts = [ignored, made.refusal(locale: locale)]
+        defer { notice = parts.compactMap(\.self).isEmpty ? nil : parts.compactMap(\.self).joined(separator: " ") }
+        guard !made.items.isEmpty else { return into }
 
         // 待つ間にこのパネル(同じ対象)が別の回でコレクションを作っていれば、それへ入れる。
         let isPanelTarget = target.id == into.id
         if isPanelTarget, into.collectionID == nil, let created = target.collectionID { into.collectionID = created }
-        let collection = into.collectionID.flatMap { collectionStore.collection(withID: $0) }
-        let added: [CollectionItemRow]
-        if let collection {
-            // フォルダと同期しているコレクションへは足さない(パネルを開いている間に同期フォルダを設定された場合。
-            // CollectionRow.isSynced)。
-            guard !collection.isSynced else {
-                parts = [CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale)]
-                return into
-            }
-            added = collectionStore.add(pending, to: collection)
-        } else if into.collectionID != nil {
-            // 入れ先のコレクションが(別のウインドウで)消えた。**新しく作らない**(監査 H-9。以前は nil を「まだ作っていない」と
-            // 区別せず、同じ名前で作り直していた ―― 後で ⌘Z で戻すと「C 2」が並んだ)。足さずに知らせる。
-            parts = [WelcomeDropHandling.collectionGoneMessage(locale: locale)]
-            return into
+        let result: CollectionBookAdding.Result
+        if let collectionID = into.collectionID {
+            guard let placed = CollectionBookAdding.place(
+                made, in: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale
+            ) else { return into }
+            result = placed
         } else if let library = collectionStore.library(withID: into.libraryID),
-                  let created = collectionStore.createCollection(
-                      name: into.name, in: library, items: pending
-                  ) {
+                  let created = collectionStore.createCollection(name: into.name, in: library, items: made.items) {
             into.collectionID = created.id
             if isPanelTarget { target.collectionID = created.id }
             // 名前を決めるときに選ばれていた自動登録フォルダを、行ができたこの時点で
@@ -298,18 +287,20 @@ struct AddBooksPanel: View {
             if let autoFolder = into.autoFolder {
                 collectionStore.setAutoFolder(autoFolder, for: created)
             }
-            added = collectionStore.items(in: created, sort: .dateAddedAscending)
+            let added = collectionStore.items(in: created, sort: .dateAddedAscending)
+            coverExtractor.enqueue(added)
+            result = CollectionBookAdding.Result(
+                addedTitles: added.map(\.title), requestedCount: made.items.count, collectionName: created.name,
+                refusal: made.refusal(locale: locale), addedItemIDs: added.map(\.id))
         } else {
-            added = []
+            return into
         }
-        // 入った順に積む。既に入っていた本はadd(_:to:)が弾いて返さないので、ここには来ない。
-        addedItemIDs.append(contentsOf: added.map(\.id))
-        coverExtractor.enqueue(added)
-        let duplicates = pending.count - added.count
-        if duplicates == 1 {
-            parts.append(locale.text("1 book was already in the collection."))
-        } else if duplicates > 1 {
-            parts.append(locale.text("%lld books were already in the collection.", duplicates))
+        // 入った順に積む。既に入っていた本はストアが弾いて返さないので、ここには来ない。
+        addedItemIDs.append(contentsOf: result.addedItemIDs)
+        if result.requestedCount == 0 {
+            parts = [result.message(locale: locale)]  // 足せないコレクション(同期している・消えた)
+        } else if result.addedTitles.count < result.requestedCount {
+            parts = [ignored, result.message(locale: locale)]  // 全部入ったなら言わない(このパネルの一覧に並ぶ)
         }
         return into
     }

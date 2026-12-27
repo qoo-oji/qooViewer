@@ -103,15 +103,22 @@ private struct LibraryCleanupContentView: View {
             if !isPresented { pendingDeletion = nil }
         }
         .alert(item: $pendingDeletion) { deletion in
-            Alert(
+            // 開いている本は残る(BookSavedDataEraser)。数から外して、残すことを言う。全部が開いていれば、それだけを言う。
+            let open = ViewerViewModel.openBookIDs.intersection(deletion.ids).count
+            let note = BookSavedDataEraser.openBooksNote(count: open)
+            if let note, open == deletion.ids.count {
+                return Alert(title: Text(verbatim: note), dismissButton: .default(Text("OK")))
+            }
+            return Alert(
                 title: Text(
                     deletion.name == nil
-                        ? "Delete saved data for \(deletion.ids.count) books?"
+                        ? "Delete saved data for \(deletion.ids.count - open) books?"
                         : "Delete saved data for “\(deletion.name ?? "")”?"
                 ),
                 // 説明は結果が予想と違う所だけ(ダイアログの作法 ―― docs/09。以前は消すものの一覧と「ファイル自体には触れません」
                 // 「この操作は取り消せません」の 3 文だった。2026-10-24 の実機確認)。
-                message: Text("The book file isn’t deleted. You can’t undo this action."),
+                message: Text(verbatim: [locale.text("The book file isn’t deleted. You can’t undo this action."), note]
+                    .compactMap(\.self).joined(separator: "\n\n")),
                 primaryButton: .destructive(Text("Delete")) {
                     viewModel.deleteAllData(forBookIDs: deletion.ids)
                 },

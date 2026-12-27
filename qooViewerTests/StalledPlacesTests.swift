@@ -323,6 +323,19 @@ struct StalledPlacesTests {
         #expect(result.refusedBooks.isEmpty)
         #expect(result.refusal(locale: Locale(identifier: "en"))
             == "The location of “stalled” isn’t responding.\n“gone” can’t be found.")
+
+        // 本のフォルダはそう言う。もう対象のフォルダは足さないが、読む許可は付け直す(許可の無い対象を選び直して読めるようにする道)。
+        let pages = try places.temporary.directory("pages")
+        try FixtureFolder.make(at: pages, pages: [.init("001.jpg", number: 1)])
+        let access = FolderAccessStore(defaults: suite.defaults)
+        let again = try #require(await SmartLibraryTargetAdding.add(
+            [shelf], in: nil, store: store, folderAccess: access, isFeatureEnabled: { true }))
+        #expect(again.added.isEmpty && store.folders.count == 1)
+        #expect(access.isPathCovered(shelf))
+        #expect(again.refusal(locale: Locale(identifier: "en")) == "Already in the smart library’s target folders.")
+        let book = try #require(await SmartLibraryTargetAdding.add(
+            [shelf, pages], in: nil, store: store, folderAccess: nil, isFeatureEnabled: { true }))
+        #expect(book.message(locale: Locale(identifier: "en")) == "“pages” is a book, so it can’t be a target folder.")
     }
 
     @Test("保存データの書き出し: 応答しない本があっても、すべての本を書いて終わる", arguments: [false, true])
