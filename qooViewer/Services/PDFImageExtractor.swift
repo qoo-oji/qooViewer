@@ -1,7 +1,5 @@
 import Foundation
 import CoreGraphics
-import ImageIO
-import UniformTypeIdentifiers
 
 /// PDFの1ページに埋め込まれている画像を、再エンコードせずに(または可逆に)取り出すための処理。
 ///
@@ -71,7 +69,7 @@ nonisolated enum PDFImageExtractor {
         return try format(of: stream, pageNumber: pageNumber)
     }
 
-    /// このページの画像を、書き出しにそのまま使えるバイト列として取り出す(`extractParts` → `finish`)。
+    /// このページの画像を、書き出しにそのまま使えるバイト列として取り出す(`extractParts` → `PageLoader.exportableImage(at:)`)。
     ///
     /// ■ 向きは PDF で見たとおりに焼き込む(2026-11-23、ユーザー判断「描画ソフトに依存しないように」)
     /// 書き出した画像は、**向きの指定(EXIF の Orientation)を持たず、画素そのものが PDF で見たときの向き**になるようにする。
@@ -87,7 +85,7 @@ nonisolated enum PDFImageExtractor {
     /// 読み解く必要がある(`/Rotate` だけを扱う、という判断。docs/08)。
     ///
     /// `extractParts` の結果: ページのストリームを読み、可逆形式なら CGImage を組むところまで(CGPDFPage に触れる部分)。
-    /// PageLoader は PDF の参照を actor に閉じ込めるので、ここだけを actor の上で呼び、重い後半(`finish` ―― 復号・回転・符号化)は
+    /// PageLoader は PDF の参照を actor に閉じ込めるので、ここだけを actor の上で呼び、重い後半(復号・回転・符号化)は
     /// actor の外で行う(2026-11-23 のレビュー: 以前は全部を actor の上で同期に行い、大きなページの書き出しの間、表示の要求が待った)。
     struct ExtractedParts: @unchecked Sendable {
         enum Payload {
@@ -126,31 +124,69 @@ nonisolated enum PDFImageExtractor {
             return ExtractedParts(payload: .jpeg(data), rotation: rotation, pageNumber: pageNumber)
         case .losslessRaw:
             // CoreGraphicsが可逆フィルタを復号済みのサンプル値を返している(.raw)。
-            // ここからCGImageを組み立て、PNGとしてエンコードし直す。
-            guard dataFormat == .raw,
-                  let cgImage = makeImage(from: data, streamDictionary: CGPDFStreamGetDictionary(stream))
-            else {
-                throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber)
-            }
-            return ExtractedParts(payload: .lossless(cgImage), rotation: rotation, pageNumber: pageNumber)
-        }
-    }
+            // ここからCGImageを組み立てる(PNGへの符号化は受け取った側)。
+            //
+            // 対応する色空間はDeviceGray/DeviceRGB/DeviceCMYK、CalGray/CalRGB(それぞれGray/RGB相当
+            // として扱う)、ICCBased(`/N`の成分数から相当する色空間を選ぶ)、Indexed(パレット)。
+            // `/ImageMask true`のステンシルマスクは1bitのグレースケールとして扱う。
+            //
+            // `/SMask`(別ストリームで持つアルファチャンネル)は反映しない。マンガのページ画像で
+            // アルファが使われることは実質的に無く、対応すると復号経路がもう1本必要になるため。
+            // 反映しない場合でも、書き出される画像は元の色そのままの不透明な画像になる。
+            guard dataFormat == .raw, let dictionary = CGPDFStreamGetDictionary(stream)
+            else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+            var width: CGPDFInteger = 0
+            var height: CGPDFInteger = 0
+            guard CGPDFDictionaryGetInteger(dictionary, "Width", &width),
+                  CGPDFDictionaryGetInteger(dictionary, "Height", &height),
+                  // 範囲検査(pixelCount(width:height:)参照)。ここで通した値は以下の掛け算で
+                  // 溢れない(監査で指摘)。
+                  pixelCount(width: width, height: height) != nil,
+                  ImageDecoder.hasAcceptablePixelCount(width: width, height: height)
+            else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
 
-    /// 取り出しの後半(`ExtractedParts` のコメント)。PDF の参照に触れないので、どのスレッドで呼んでもよい。
-    ///
-    /// **向きを揃えられなくても書き出しは止めない**(2026-11-23 のレビュー): 回した画素を作れない(ImageIO が復号・符号化できない)
-    /// ときは、JPEG は元のバイト列、可逆形式は回す前の画像で出す。以前は投げていて、向きの違う 1 ページのために本の書き出し全体が
-    /// 失敗した(`/Rotate` を見るようになる前は、向きが違うだけで書き出せていた)。
-    static func finish(_ parts: ExtractedParts) throws -> (data: Data, format: ImageFormat) {
-        switch parts.payload {
-        case .jpeg(let data):
-            return (jpegMatchingPageAppearance(data, rotation: parts.rotation) ?? data, .jpeg)
-        case .lossless(let image):
-            let oriented = rotatedClockwise(image, by: parts.rotation) ?? image
-            guard let png = ImageDecoder.pngData(from: oriented) else {
-                throw ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber)
+            var isImageMask: CGPDFBoolean = 0
+            CGPDFDictionaryGetBoolean(dictionary, "ImageMask", &isImageMask)
+
+            var bitsPerComponent: CGPDFInteger = 0
+            if !CGPDFDictionaryGetInteger(dictionary, "BitsPerComponent", &bitsPerComponent) {
+                // ImageMaskは仕様上必ず1bit。BitsPerComponent自体が省略されていることがある。
+                bitsPerComponent = isImageMask != 0 ? 1 : 8
             }
-            return (png, .losslessRaw)
+            // 仕様外の値(負・巨大)は不正なファイルとして扱う(掛け算の溢れよけでもある)。
+            guard validBitsPerComponent.contains(bitsPerComponent) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+
+            let colorSpace: CGColorSpace?
+            let componentCount: Int
+            if isImageMask != 0 {
+                colorSpace = CGColorSpaceCreateDeviceGray()
+                componentCount = 1
+            } else {
+                guard let resolved = resolveColorSpace(in: dictionary) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+                colorSpace = resolved.colorSpace
+                componentCount = resolved.componentCount
+            }
+            guard let colorSpace else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+
+            let bitsPerPixel = componentCount * Int(bitsPerComponent)
+            let bytesPerRow = (Int(width) * bitsPerPixel + 7) / 8
+            guard data.count >= bytesPerRow * Int(height) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+
+            guard let provider = CGDataProvider(data: data as CFData) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+            guard let image = CGImage(
+                width: Int(width),
+                height: Int(height),
+                bitsPerComponent: Int(bitsPerComponent),
+                bitsPerPixel: bitsPerPixel,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+            ) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+            return ExtractedParts(payload: .lossless(image), rotation: rotation, pageNumber: pageNumber)
         }
     }
 
@@ -359,71 +395,7 @@ nonisolated enum PDFImageExtractor {
         return names
     }
 
-    // MARK: - 復号済みサンプル値 → CGImage
-
-    /// 復号済みのサンプル値と画像ストリームの辞書から、CGImageを組み立てる。
-    ///
-    /// 対応する色空間はDeviceGray/DeviceRGB/DeviceCMYK、CalGray/CalRGB(それぞれGray/RGB相当
-    /// として扱う)、ICCBased(`/N`の成分数から相当する色空間を選ぶ)、Indexed(パレット)。
-    /// `/ImageMask true`のステンシルマスクは1bitのグレースケールとして扱う。
-    ///
-    /// `/SMask`(別ストリームで持つアルファチャンネル)は反映しない。マンガのページ画像で
-    /// アルファが使われることは実質的に無く、対応すると復号経路がもう1本必要になるため。
-    /// 反映しない場合でも、書き出される画像は元の色そのままの不透明な画像になる。
-    private static func makeImage(from data: Data, streamDictionary: CGPDFDictionaryRef?) -> CGImage? {
-        guard let dictionary = streamDictionary else { return nil }
-
-        var width: CGPDFInteger = 0
-        var height: CGPDFInteger = 0
-        guard CGPDFDictionaryGetInteger(dictionary, "Width", &width),
-              CGPDFDictionaryGetInteger(dictionary, "Height", &height),
-              // 範囲検査(pixelCount(width:height:)参照)。ここで通した値は以下の掛け算で
-              // 溢れない(監査で指摘)。
-              pixelCount(width: width, height: height) != nil
-        else { return nil }
-
-        var isImageMask: CGPDFBoolean = 0
-        CGPDFDictionaryGetBoolean(dictionary, "ImageMask", &isImageMask)
-
-        var bitsPerComponent: CGPDFInteger = 0
-        if !CGPDFDictionaryGetInteger(dictionary, "BitsPerComponent", &bitsPerComponent) {
-            // ImageMaskは仕様上必ず1bit。BitsPerComponent自体が省略されていることがある。
-            bitsPerComponent = isImageMask != 0 ? 1 : 8
-        }
-        // 仕様外の値(負・巨大)は不正なファイルとして扱う(掛け算の溢れよけでもある)。
-        guard validBitsPerComponent.contains(bitsPerComponent) else { return nil }
-
-        let colorSpace: CGColorSpace?
-        let componentCount: Int
-        if isImageMask != 0 {
-            colorSpace = CGColorSpaceCreateDeviceGray()
-            componentCount = 1
-        } else {
-            guard let resolved = resolveColorSpace(in: dictionary) else { return nil }
-            colorSpace = resolved.colorSpace
-            componentCount = resolved.componentCount
-        }
-        guard let colorSpace else { return nil }
-
-        let bitsPerPixel = componentCount * Int(bitsPerComponent)
-        let bytesPerRow = (Int(width) * bitsPerPixel + 7) / 8
-        guard data.count >= bytesPerRow * Int(height) else { return nil }
-
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
-        return CGImage(
-            width: Int(width),
-            height: Int(height),
-            bitsPerComponent: Int(bitsPerComponent),
-            bitsPerPixel: bitsPerPixel,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: false,
-            intent: .defaultIntent
-        )
-    }
+    // MARK: - 色空間
 
     /// `/ColorSpace`を解決する。名前(DeviceRGBなど)と配列(ICCBased・Indexedなど)の両方に対応する。
     private static func resolveColorSpace(
@@ -517,34 +489,4 @@ nonisolated enum PDFImageExtractor {
         guard let indexed else { return nil }
         return (indexed, 1)
     }
-
-    // MARK: - 向きを PDF の見え方へ揃える(`ExtractedParts` のコメント)
-
-    /// JPEG を PDF で見たとおりの向きの画素にして、向きの指定を付けずに出し直したもの。**作り直す必要が無い(`/Rotate` が無く、
-    /// EXIF の向きも無い・1)か、作り直せないなら nil**(呼ぶ側は元のバイト列をそのまま使う ―― `finish` のコメント)。
-    ///
-    /// `/Rotate` が無く EXIF の向きだけを持つ JPEG は、画素を回さない(PDF の描画は EXIF を見ない)ので、要るのは向きの指定を外すこと
-    /// だけ ―― 圧縮し直さずに外す(OrientationBaking.losslesslyResettingOrientation。2026-11-23 のレビュー: 以前は品質 0.95 で
-    /// 圧縮し直していた)。
-    static func jpegMatchingPageAppearance(_ data: Data, rotation: Int) -> Data? {
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
-        let exifOrientation = OrientationBaking.orientation(of: source)
-        guard rotation != 0 || exifOrientation != 1 else { return nil }
-        if rotation == 0, let reset = OrientationBaking.losslesslyResettingOrientation(data) { return reset }
-        guard OrientationBaking.hasAcceptablePixelCount(source),
-              // CGImageSourceCreateImageAtIndex は EXIF の向きを**反映しない**(= PDF の描画と同じく、貼られた画素のまま)。
-              // 回すのは `/Rotate` のぶんだけ(EXIF の向きは PDF の見え方に入らない)。
-              let image = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions),
-              let oriented = rotatedClockwise(image, by: rotation)
-        else { return nil }
-        return OrientationBaking.encoded(oriented, type: UTType.jpeg.identifier)
-    }
-
-    /// 画像を時計回りに `rotation` 度(0 / 90 / 180 / 270)回したもの。0 ならそのまま返す(OrientationBaking.drawn。
-    /// 時計回り 90° は向きの指定 6 と同じ変換)。
-    static func rotatedClockwise(_ image: CGImage, by rotation: Int) -> CGImage? {
-        OrientationBaking.drawn(image, orientation: OrientationBaking.orientation(forClockwiseRotation: rotation))
-    }
-
 }

@@ -246,12 +246,12 @@ class BookExportViewModel: ObservableObject {
 
     /// 本を読むときにページ一覧のディスクキャッシュ(`BookPageListCache`)を読み書きするか。**シークレットウインドウ・記録を
     /// 残さない本からの 1 冊書き出しでは false**(`AppState.isPrivateWindow` のコメント ―― ページ一覧キャッシュは読みもしない)。
-    /// 書き出し本体(`exportOne`)とカバー欄(`coverController`)の両方に効く。2026-09-23 の監査まではどちらも既定のまま読み書きしていた。
+    /// 書き出し本体(`runExport`)とカバー欄(`coverController`)の両方に効く。2026-09-23 の監査まではどちらも既定のまま読み書きしていた。
     /// 作った側がシートを出す前に決める(カバー欄の `.task` は出た瞬間に走る)。
     var usesPageListCache = true {
         didSet { coverController.usesPageListCache = usesPageListCache }
     }
-    /// そのキャッシュの置き場所(BookDiskCaches)。テストは一時フォルダのものを入れて、書き出し本体(`exportOne`)を
+    /// そのキャッシュの置き場所(BookDiskCaches)。テストは一時フォルダのものを入れて、書き出し本体(`runExport`)を
     /// 実物のキャッシュに触れずに通す。
     var diskCaches: BookDiskCaches = .shared {
         didSet { coverController.diskCaches = diskCaches }
@@ -583,7 +583,7 @@ class BookExportViewModel: ObservableObject {
     /// 改善要望5で、本を開いていない画面(「メタデータの編集」ウインドウのカバー列・
     /// ウェルカム画面のメタデータ編集シート)からも同じ選び方を使うことになったため、
     /// CoverOverrideControllerへ丸ごと移した。ここに残っているのは、その結果としてDBに
-    /// 書かれた上書きをExporterの語彙へ詰め替えるresolveCoverOverride(settings:)だけ。
+    /// 書かれた上書きをExporterの語彙へ詰め替えるところ(prepare)だけ。
     ///
     /// lazyなのは、URLの解決手段(resolveSourceURL(forBookID:))がこのViewModel自身の持ち物で、
     /// 格納プロパティの初期化中はまだselfを閉包へ渡せないため。
@@ -594,29 +594,6 @@ class BookExportViewModel: ObservableObject {
         target: .coverImage, layoutStore: layoutStore, preferences: preferences,
         resolveURL: { [weak self] bookID in await self?.resolveSourceURL(forBookID: bookID) }
     )
-
-
-    /// BookLayoutSettingsの上書き設定を、Exporterが受け取るExportCoverOverrideへ変換する
-    /// (未設定ならnil=既定の先頭ページ)。
-    ///
-    /// 外部の画像の解決と読み込みはメインの外で(2026-10-11 の規約監査。以前は書き出す本ごとに、利用者の画像を丸ごとメインで読んでいた)。
-    private func resolveCoverOverride(settings: BookLayoutRow?) async -> ExportCoverOverride? {
-        guard supportsCoverSelection, let settings else { return nil }
-        if let pageKey = settings.coverPageKey {
-            return .existingPage(pageKey: pageKey)
-        }
-        guard settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil,
-              let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
-        else { return nil }
-        let data = await FileSystem.run { access -> Data? in
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            return try? access.read(url)
-        }
-        guard let data else { return nil }
-        let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
-        return .externalFile(data: data, fileExtension: ext)
-    }
 
     // MARK: - 空き容量チェック
 
@@ -690,7 +667,7 @@ class BookExportViewModel: ObservableObject {
 
     // MARK: - bookIDからのURL解決
 
-    /// 書き出す本の場所(`exportOne` とカバー列)。開いている本の URL があればそれ ―― この本はどのストアにも1行も無いことがあり
+    /// 書き出す本の場所(`runExport` とカバー列)。開いている本の URL があればそれ ―― この本はどのストアにも1行も無いことがあり
     /// (レイアウトもブックマークもメタデータも付けずに読んでいる本)、保存データからは見つからない。ほかは保存データの手がかり
     /// (ブックマーク → レイアウト → メタデータ → コレクション、どれも無ければ記録したパス)を **FileSystem の上で期限つき**で解く(`StoredBookLocator`。2026-10-05 の監査の
     /// 範囲外の指摘 ―― 以前は `resolveURL(forBookID:)` で 1 冊ごとにメインでブックマークを解き、応答しない共有の上の本では書き出しの
@@ -856,14 +833,29 @@ class BookExportViewModel: ObservableObject {
             guard !isCancelled else { break }
             // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
             let row = followingRelocations(target)
-            // ここまでの付け替えは row へ当てた。1 冊ぶんの Task へ移る間に届くものは、exportOne が読んだ後で当てる(数えるのはここ ――
+            // ここまでの付け替えは row へ当てた。1 冊ぶんの Task へ移る間に届くものは、Task の初めに当てる(数えるのはここ ――
             // Task の中で数えると、移る間に届いた知らせを当てずに「当てた」ことにしてしまう。2026-10-05 の監査 A5-2)。
             let noticesApplied = relocationsDuringExport.count
             currentBookDisplayName = row.displayName
             // 1 冊ぶんを取り消せる Task で書く(`cancel()`がこれを取り消す。TW-4)。Task はこのアクタを受け継ぐので、
             // 中で触る状態は今までどおりメインの上。
             let work = Task {
-                try await self.exportOne(row: row, destinationFolder: destinationFolder, noticesApplied: noticesApplied)
+                // Task へ移る間に届いた付け替えを当ててから引く(以前はここで数え始めたので、それらを当てずに古い bookID で引き、「見つからない」
+                // と数えた。A5-2)。
+                let row = followingRelocations(row, since: noticesApplied)
+                let noticesBeforeLoading = relocationsDuringExport.count
+                guard let sourceURL = await resolveSourceURL(forBookID: row.bookID) else {
+                    throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
+                }
+                let scope = FileSystem.beginAccess(sourceURL)
+                defer { scope.end() }
+
+                // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
+                let book = try await BookLoader.load(
+                    from: sourceURL, cachesPageList: usesPageListCache,
+                    caches: diskCaches)
+                // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
+                try await write(prepare(row: followingRelocations(row, since: noticesBeforeLoading), book: book, displayState: openBookDisplayState), to: destinationFolder)
             }
             currentBookTask = work
             do {
@@ -887,46 +879,28 @@ class BookExportViewModel: ObservableObject {
         return true
     }
 
-    /// 1冊ぶんの材料をDB・ファイルから集め、出力先を確定して、export(_:to:)へ渡す。
-    /// - Parameter noticesApplied: `row` へ当て済みの付け替えの知らせの数(runExport が Task を作る前に数える)。
-    private func exportOne(row target: Row, destinationFolder: URL, noticesApplied: Int) async throws {
-        // Task へ移る間に届いた付け替えを当ててから引く(以前はここで数え始めたので、それらを当てずに古い bookID で引き、「見つからない」
-        // と数えた。A5-2)。
-        let row = followingRelocations(target, since: noticesApplied)
-        let noticesBeforeLoading = relocationsDuringExport.count
-        guard let sourceURL = await resolveSourceURL(forBookID: row.bookID) else {
-            throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
-        }
-        let scope = FileSystem.beginAccess(sourceURL)
-        defer { scope.end() }
-
-        // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
-        let book = try await BookLoader.load(
-            from: sourceURL, cachesPageList: usesPageListCache,
-            caches: diskCaches)
-        // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
-        try await write(await prepare(row: followingRelocations(row, since: noticesBeforeLoading), book: book, displayState: openBookDisplayState), to: destinationFolder)
-    }
-
     /// 読み込み済みの本から、1冊ぶんの材料をDB・環境設定・画面の状態から集める。
     ///
     /// 書き込みと分けてあるのは、**この集め方だけをテストから確かめられるようにする**ため
-    /// (読み方向の優先順位、鍵を持たない古いブックマークの解決)。`exportOne` は本を
+    /// (読み方向の優先順位、鍵を持たない古いブックマークの解決)。`runExport` は本を
     /// `BookLoader.load(from:)` で読むので、そこまで通すテストは `diskCaches` に一時フォルダのものを入れる。
     ///
     /// - Parameter displayState: 「いま開いている本を書き出す」経路でだけ渡る画面の状態
     ///   (`OpenBookDisplayState`)。3つの書き出しウインドウからは nil。
-    func prepare(row: Row, book: MangaBook, displayState: OpenBookDisplayState?) async -> PreparedBook {
+    func prepare(row: Row, book: MangaBook, displayState: OpenBookDisplayState?) async throws -> PreparedBook {
+        // フォルダの本のページの鍵は絶対パス。アプリの外で動かした本は、保存データの付け替えより先に今の場所から読めるので、保存した鍵を
+        // 今の本の鍵へ読み替える(保存データには書かない)。以前は除外・並べ替え・向き・カバー・ブックマークが黙って外れた(2026-12-27)。
+        let currentKey = { PageKeyRelocation.relocated($0, fromBookID: row.bookID, toBookID: book.id) ?? $0 }
         let settings = layoutStore.bookLayoutSettings(forBookID: row.bookID)
         var overrides: [String: PageLayoutState] = [:]
         for override in layoutStore.pageOverrides(forBookID: row.bookID) {
-            overrides[override.pageKey] = override.state
+            overrides[currentKey(override.pageKey)] = override.state
         }
 
         // settings?.pageOrderOverrideはJSON文字列をその都度デコードする計算プロパティのため、
         // この関数内で2回(EffectivePageOrder.pageKeys呼び出し用とPreparedBook用)使うぶんを
         // まとめて1回だけ読んでおく(結果は同一)。
-        let pageOrderOverride = settings?.pageOrderOverride
+        let pageOrderOverride = settings?.pageOrderOverride?.map(currentKey)
         let excludedKeys = options.includeExcludedPages
             ? []
             : Set(overrides.filter { $0.value == .excluded }.map(\.key))
@@ -942,7 +916,7 @@ class BookExportViewModel: ObservableObject {
             // 別のページを指す。そのため、この本を一度でも開けば鍵が埋まる設計にしてある
             // (ViewerViewModel.init)。ここは本を開かずに書き出す経路のための保険。
             if let key = bookmark.pageKey {
-                exportBookmarks.append(ExportBookmark(pageKey: key, name: bookmark.name))
+                exportBookmarks.append(ExportBookmark(pageKey: currentKey(key), name: bookmark.name))
                 continue
             }
             guard legacyOrderedKeys.indices.contains(bookmark.pageIndex) else { continue }
@@ -960,6 +934,25 @@ class BookExportViewModel: ObservableObject {
         // 順序はビューアで開いたときと同じ(ファイルの指定は初めて開いたときに上書きとして取り込まれ、以後は見ない)。
         let unimportedHint = settings?.didImportSourceLayout == true ? nil : book.sourceLayoutHint
         let lastShown = displayState == nil ? ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: row.bookID) : nil
+        // カバーの上書き設定を、Exporterの語彙(ExportCoverOverride)へ詰め替える(未設定ならnil=既定の先頭ページ)。
+        // 選んだ画像を読めなければ投げる(黙って先頭ページに替えない。2026-12-27)。外部の画像の解決と読み込みはメインの外で
+        // (2026-10-11 の規約監査。以前は書き出す本ごとに、利用者の画像を丸ごとメインで読んでいた)。
+        var coverOverride: ExportCoverOverride?
+        if supportsCoverSelection, let settings {
+            if let pageKey = settings.coverPageKey {
+                coverOverride = .existingPage(pageKey: currentKey(pageKey))
+            } else if settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil {
+                guard let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID),
+                      let data = await FileSystem.run({ access -> Data? in
+                          let scope = FileSystem.beginAccess(url)
+                          defer { scope.end() }
+                          return try? access.read(url)
+                      })
+                else { throw BookExportError.coverImageUnavailable }
+                coverOverride = .externalFile(data: data, fileExtension: url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased())
+            }
+        }
+
         var prepared = PreparedBook(
             row: row,
             book: book,
@@ -975,14 +968,14 @@ class BookExportViewModel: ObservableObject {
                 ?? lastShown?.readingDirection
                 ?? preferences.defaultReadingDirection,
             bookmarks: exportBookmarks,
-            coverOverride: await resolveCoverOverride(settings: settings),
+            coverOverride: coverOverride,
             title: titleOverrides[row.bookID],
             author: authorOverrides[row.bookID],
             metadata: metadataStore.metadata(forBookID: row.bookID)
         )
         // 書き出す画像の向きは、アプリが記録した向き(PageRotationOverride)に従う(2026-11-23。シークレットウインドウでメモリの上
         // だけ回した向きは記録に無いので入らない)。
-        prepared.pageRotations = layoutStore.pageRotations(forBookID: row.bookID)
+        for (pageKey, rotation) in layoutStore.pageRotations(forBookID: row.bookID) { prepared.pageRotations[currentKey(pageKey)] = rotation }
         return prepared
     }
 

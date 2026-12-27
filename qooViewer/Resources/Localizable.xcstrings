@@ -10423,6 +10423,22 @@
         }
       }
     },
+    "Couldn't read the cover image, so this book can't be exported. Check where the image is, or choose it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read the cover image, so this book can't be exported. Check where the image is, or choose it again."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カバー画像を読み込めなかったため、この本は書き出せません。画像のある場所を確かめるか、カバー画像を選び直してください。"
+          }
+        }
+      }
+    },
     "Couldn't read the image for page “%@”, so this book can't be exported." : {
       "localizations" : {
         "en" : {

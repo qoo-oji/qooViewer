@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// 開いた `CGPDFDocument` の使い回し。`PageLoader` の中だけで使う値(actor の外から同時に触られることはない)で、開き方は呼ぶ側が渡す。
+/// 開いた `CGPDFDocument` の使い回し。`PageLoader`(表示)と `PDFExporter`(PDF への書き出し)が、それぞれ自分の値として持つ(同時に触られることはない)。開き方は呼ぶ側が渡す。
 ///
 /// 書庫の中のPDFは、書庫からバイト列を取り出してCGDataProviderから作るのでCoreGraphicsが中身を丸ごと抱えたままになり、
 /// ディスク上のPDF(mmapで必要なところだけ読む)と違って常駐する。章ごとにPDFが並んだ本で溜め込まないよう、**メモリ上のPDFだけ**は

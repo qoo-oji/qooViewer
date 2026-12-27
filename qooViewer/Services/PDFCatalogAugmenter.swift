@@ -73,7 +73,7 @@ nonisolated enum PDFCatalogAugmenter {
     /// (追記しかしていないので、元の長さへ切り詰めれば元に戻る。ヘッダのバージョン表記だけは
     /// 上書きするため、元のバイトを控えておいて書き戻す)。中途半端なPDFを残さないための扱いで、
     /// PDFExporterが「書き出しに失敗すると壊れたファイルだけが残る」不具合を直したときと
-    /// 同じ考え方。呼び出し元(BookExportViewModel.exportOne)は書き終えてから
+    /// 同じ考え方。呼び出し元(BookExportViewModel.runExport)は書き終えてから
     /// 出力先を置き換えるため、ここで投げても利用者の既存ファイルは失われない。
     /// - Parameter target: 書き出しの書きかけ(`FileAccess.openForWriting` の `.update` で開く)。
     static func apply(_ augmentation: Augmentation, to target: WriteTarget, access: borrowing FileAccess) throws {

@@ -10,7 +10,7 @@ import Testing
 /// ここで見るのは**その前後** ―― 材料の集め方(`prepare`)と、出力先への置き方(`write`)。
 ///
 /// 書き込みはテスト用のサブクラスで差し替える。`prepare` と `write` を分けてあるのは、
-/// `exportOne` が `BookLoader.load(from:)` を通る(= 共有のページ一覧キャッシュに触れる)ため。
+/// `runExport` が `BookLoader.load(from:)` を通る(= 共有のページ一覧キャッシュに触れる)ため。
 @MainActor
 struct BookExportViewModelTests {
     /// 実際には書き出さず、材料と「書いた瞬間の様子」だけを控えるサブクラス。
@@ -202,14 +202,14 @@ struct BookExportViewModelTests {
 
         // 3つとも無いときは環境設定の既定。**必ず確定した値になる**(nil のままにすると、
         // Apple Books が既定の左開きで開いてしまう。PreparedBook.readingDirection 参照)。
-        #expect(await viewModel.prepare(row: row, book: book, displayState: nil).readingDirection
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: nil).readingDirection
             == .leftToRight)
         // 開いている本の表示は、環境設定より優先される。
-        #expect(await viewModel.prepare(row: row, book: book, displayState: openRightToLeft)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: openRightToLeft)
             .readingDirection == .rightToLeft)
         // 本ごとの上書きがあれば、それがいちばん強い。
         env.library.layouts.setReadingDirectionOverride(for: book, .leftToRight)
-        #expect(await viewModel.prepare(row: row, book: book, displayState: openRightToLeft)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: openRightToLeft)
             .readingDirection == .leftToRight)
     }
 
@@ -224,11 +224,11 @@ struct BookExportViewModelTests {
             readingDirection: .leftToRight, displayMode: .single
         )
 
-        #expect(await viewModel.prepare(row: row, book: book, displayState: nil).forcedDisplayMode == nil)
-        #expect(await viewModel.prepare(row: row, book: book, displayState: openSingle)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: nil).forcedDisplayMode == nil)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: openSingle)
             .forcedDisplayMode == .single)
         env.library.layouts.setForcedDisplayMode(for: book, .spread)
-        #expect(await viewModel.prepare(row: row, book: book, displayState: openSingle)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: openSingle)
             .forcedDisplayMode == .spread)
     }
 
@@ -243,12 +243,12 @@ struct BookExportViewModelTests {
         // ビューアの r キーでの切り替えは、上書きの無い本では BookReadingState にだけ残る(2026-09-26 まで無視されていた)。
         env.library.records.insert(ReadingStateRow(bookID: book.id, displayMode: .single, readingDirection: .leftToRight))
 
-        let prepared = await viewModel.prepare(row: row, book: book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: row, book: book, displayState: nil)
         #expect(prepared.readingDirection == .leftToRight)
         #expect(prepared.forcedDisplayMode == .single)
         // 本ごとの上書きのほうが強い。
         env.library.layouts.setReadingDirectionOverride(for: book, .rightToLeft)
-        #expect(await viewModel.prepare(row: row, book: book, displayState: nil).readingDirection == .rightToLeft)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: nil).readingDirection == .rightToLeft)
     }
 
     @Test("まだ取り込んでいないファイル自身の指定は、最後の表示状態・既定より先に使い、取り込み済みなら見ない")
@@ -261,7 +261,7 @@ struct BookExportViewModelTests {
         book.sourceLayoutHint = SourceLayoutHint(pageProgressionDirection: .rightToLeft, forcedDisplayMode: .single)
         let row = env.row(for: book)
 
-        let prepared = await viewModel.prepare(row: row, book: book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: row, book: book, displayState: nil)
         #expect(prepared.readingDirection == .rightToLeft)
         #expect(prepared.forcedDisplayMode == .single)
 
@@ -269,7 +269,7 @@ struct BookExportViewModelTests {
         env.library.layouts.importSourceLayoutIfNeeded(for: book)
         env.library.layouts.setReadingDirectionOverride(for: book, nil)
         env.library.layouts.setForcedDisplayMode(for: book, nil)
-        let afterImport = await viewModel.prepare(row: row, book: book, displayState: nil)
+        let afterImport = try await viewModel.prepare(row: row, book: book, displayState: nil)
         #expect(afterImport.readingDirection == .leftToRight)
         #expect(afterImport.forcedDisplayMode == nil)
     }
@@ -292,7 +292,7 @@ struct BookExportViewModelTests {
         // 範囲外の番号を持つ壊れた行は落とす。
         env.library.bookmarks.addBookmark(bookID: book.id, pageIndex: 99, name: "broken")
 
-        let prepared = await viewModel.prepare(row: row, book: book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: row, book: book, displayState: nil)
         #expect(prepared.bookmarks.map(\.name) == ["keyed", "legacy"])
         // 鍵を持つ行は、番号(0)ではなく鍵(p3)が権威。
         #expect(prepared.bookmarks.map(\.pageKey) == ["p3", "p2"])
@@ -309,11 +309,11 @@ struct BookExportViewModelTests {
         env.library.bookmarks.addBookmark(bookID: book.id, pageIndex: 1, name: "legacy")
 
         // 既定(除外ページを含めない)では、p1 が消えるので番号1は p3。
-        #expect(await viewModel.prepare(row: row, book: book, displayState: nil)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: nil)
             .bookmarks.map(\.pageKey) == ["p3"])
 
         viewModel.options.includeExcludedPages = true
-        #expect(await viewModel.prepare(row: row, book: book, displayState: nil)
+        #expect(try await viewModel.prepare(row: row, book: book, displayState: nil)
             .bookmarks.map(\.pageKey) == ["p2"])
     }
 
@@ -332,7 +332,7 @@ struct BookExportViewModelTests {
         // 同名ファイルの確認には先に答えておく(この経路では画面が無い)。
         viewModel.resolveOverwrite(.overwrite, applyToRemaining: true)
 
-        let prepared = await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
         try await viewModel.write(prepared, to: env.temporary.url)
 
         // バグ修正の要: Exporter は書き始めに出力先を消すので、直接書くと**元ファイルが消え**、
@@ -354,7 +354,7 @@ struct BookExportViewModelTests {
         viewModel.failsToWrite = true
         viewModel.resolveOverwrite(.overwrite, applyToRemaining: true)
 
-        let prepared = await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
         await #expect(throws: (any Error).self) {
             try await viewModel.write(prepared, to: env.temporary.url)
         }
@@ -374,7 +374,7 @@ struct BookExportViewModelTests {
         let book = env.book("book.cbz")
         viewModel.resolveOverwrite(.skip, applyToRemaining: true)
 
-        let prepared = await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
         await #expect(throws: BookExportViewModel.ExportSkippedByUser.self) {
             try await viewModel.write(prepared, to: env.temporary.url)
         }
@@ -463,7 +463,7 @@ struct BookExportViewModelTests {
         viewModel.prepareOpenBook(book)
         #expect(viewModel.titleOverrides[book.id] == "書き出し用の題")
         #expect(viewModel.authorOverrides[book.id] == "架空の三")
-        let prepared = await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
         #expect(prepared.title == "書き出し用の題")
         #expect(prepared.author == "架空の三")
     }
@@ -499,7 +499,7 @@ struct BookExportViewModelTests {
         #expect(viewModel.titleOverrides[moved] == "書き出し用の題")
         #expect(viewModel.titleOverrides[book.id] == nil)
         let movedRow = BookExportViewModel.Row(bookID: moved, hasLayout: false, hasBookmarks: false, hasMetadata: false)
-        #expect(await viewModel.prepare(row: movedRow, book: book, displayState: nil).title == "書き出し用の題")
+        #expect(try await viewModel.prepare(row: movedRow, book: book, displayState: nil).title == "書き出し用の題")
     }
 
     @Test("カバー名の控えは、ほかの画面でカバーを変えたら捨てて求め直す(TW-2)")
@@ -559,5 +559,33 @@ struct BookExportViewModelTests {
         #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) == nil)
         try FileManager.default.moveItem(at: trashed, to: cover)
         #expect(await env.library.layouts.resolvedExternalCoverURL(forBookID: book.id) != nil)
+    }
+
+    @Test("カバーに選んだ画像が無い・ゴミ箱の中なら、先頭のページに替えずに書き出しを止める。戻せば渡る")
+    func aMissingCoverImageStopsTheExport() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let book = env.book("book")
+        let cover = env.temporary.file("cover.png")
+        try PageImageFactory.png(number: 9).write(to: cover)
+        try await env.library.layouts.setExternalCover(forBookID: book.id, anchors: nil, fileURL: cover)
+        let viewModel = env.makeViewModel()
+        let row = env.row(for: book)
+        func prepared() async throws -> ExportCoverOverride? {
+            try await viewModel.prepare(row: row, book: book, displayState: nil).coverOverride
+        }
+
+        guard case .externalFile(let data, "png")? = try await prepared() else {
+            Issue.record("選んだ画像が渡っていない")
+            return
+        }
+        #expect(data == PageImageFactory.png(number: 9))
+        let trashed = try env.temporary.directory(".Trash").appendingPathComponent("cover.png")
+        try FileManager.default.moveItem(at: cover, to: trashed)
+        await #expect(throws: BookExportError.self) { _ = try await prepared() }
+        try FileManager.default.moveItem(at: trashed, to: cover)
+        #expect(try await prepared() != nil)
+        try FileManager.default.removeItem(at: cover)
+        await #expect(throws: BookExportError.self) { _ = try await prepared() }
     }
 }

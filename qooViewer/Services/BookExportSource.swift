@@ -138,10 +138,11 @@ nonisolated struct BookExportSource {
         return image
     }
 
-    /// カバーに選んだが書き出すページに無い(除外した)ページの画像。取り出せなければ nil(カバーの指定だけを諦める)。
-    func coverImage(forPageKey pageKey: String) async -> (data: Data, fileExtension: String)? {
-        guard let index = originalIndexByKey[pageKey] else { return nil }
-        return try? await pageLoader.exportableImage(at: index)
+    /// カバーに選んだが書き出すページに無い(除外した)ページの画像。読めない・本からもう無くなっているなら投げる
+    /// (選んだものと違うカバーで黙って書き出さない。2026-12-27)。
+    func coverImage(forPageKey pageKey: String) async throws -> (data: Data, fileExtension: String) {
+        guard let index = originalIndexByKey[pageKey] else { throw BookExportError.coverImageUnavailable }
+        return try await image(of: book.pages[index])
     }
 }
 
@@ -190,6 +191,8 @@ extension ZipWriter {
             return .zip(entryCount: archive.entryCount)
         } catch let error as BookExportError {
             throw error
+        } catch let error as PDFImageExtractor.ExtractionError {
+            throw error // 書き込みの失敗ではなく、ページの画像の失敗(文に「書き込めませんでした」を付けない)
         } catch {
             throw BookExportError.writeFailed(format, underlying: error)
         }
@@ -235,8 +238,10 @@ enum BookExportError: LocalizedError {
     /// 黙ってそのページを飛ばすことはしない。CBZ は ComicInfo.xml の`<Pages>`と PageCount が実際に書き込んだ枚数と一致している
     /// 必要があり、途中で欠けるとページ番号を根拠にしているブックマーク(Page@Bookmark)がすべて1つずつずれる。EPUB は package
     /// document(OPF)の manifest を全ページぶん先に組み立ててあるため、画像だけ書き込まずに進むと実体の無いファイルを参照する
-    /// 不正な EPUB になる(リーダーによってはファイル自体を開けなくなる)。
+    /// 不正な EPUB になる(リーダーによってはファイル自体を開けなくなる)。PDF も同じ(2026-12-27 まで黙って飛ばしていた)。
     case pageImageUnavailable(pageName: String)
+    /// カバーに選んだ画像を用意できなかった(ファイルが無い・ゴミ箱の中・ボリュームが繋がっていない・読めない、選んだページが本に無い)。
+    case coverImageUnavailable
     /// PDFコンテキスト自体の作成に失敗した(書き込み先に書き込めない等)。
     case creationFailed
     case writeFailed(Format, underlying: Error)
@@ -247,6 +252,8 @@ enum BookExportError: LocalizedError {
             return AppLanguage.currentLocale.text("This book has no pages to export (all pages may be excluded).")
         case .pageImageUnavailable(let pageName):
             return AppLanguage.currentLocale.text("Couldn't read the image for page “%@”, so this book can't be exported.", pageName)
+        case .coverImageUnavailable:
+            return AppLanguage.currentLocale.text("Couldn't read the cover image, so this book can't be exported. Check where the image is, or choose it again.")
         case .creationFailed:
             return AppLanguage.currentLocale.text("Couldn't create the PDF file.")
         case .writeFailed(let format, let underlying):

@@ -45,9 +45,7 @@ nonisolated enum PDFExporter {
         // CGPDFContextからは書けないため、下でPDFを閉じたあとに書き加える。
 
         // ブックマーク → アウトライン用に、元のpageKeyから実際に書き出したPDFページ番号
-        // (1始まり、kCGPDFOutlineDestinationの仕様に合わせる)を求める。画像の取得に失敗して
-        // ページ自体を書き出せなかった場合はここに追加しないため、そのページを指すブックマークは
-        // 後段で自動的に読み飛ばされる。
+        // (1始まり、kCGPDFOutlineDestinationの仕様に合わせる)を求める。
         //
         // 画像はpageLoader.image(ImageDecoder.decode経由)ではなく、
         // rawImageData(生のバイト列)からCGImageSourceCreateImageAtIndexで直接作る。
@@ -67,14 +65,8 @@ nonisolated enum PDFExporter {
         // 指定は圧縮し直さずに1へ戻す(OrientationBaking.losslesslyResettingOrientation ―― 指定に従う描き手があっても二重に
         // 回らないように)。2026-11-23 までは向きを捨てていて、ビューアで正しく見えるページが書き出したPDFでは回る前の向きだった。
         //
-        // バグ修正: 以前はこのループの前でPDFコンテキストを作り、ループを抜けた後で
-        // 「1ページも書き出せなかった」と分かった時点でnoEligiblePagesを投げていた。この経路は
-        // closePDF()を通らないうえ、その時点では既に上書き先の既存ファイルを削除し、空の
-        // PDFファイルを作った後だったため、書き出しに失敗すると「元のPDFは消え、壊れた
-        // ファイルだけが残る」状態になっていた。
-        // 「書き出せるページが1枚でもあるか」の判定をコンテキスト生成より前に行うため、
-        // 最初に描画できるページが見つかるまでコンテキストを作らない(=既存ファイルにも
-        // 触れない)構成にする。1枚も無ければ、そもそも何も作らずにthrowするだけで済む。
+        // **用意できないページが 1 つでもあれば書き出しを止める**(2026-12-27。CBZ・EPUB と同じ)。以前は黙って飛ばし、ページの欠けた
+        // PDF を成功にしていた。書きかけは `FileItems.place` が捨て、置き換える前のファイルは残る。
         // ユーザー要望により、元がPDFの本もPDF書き出しの対象になった。その場合は画像を
         // 取り出して描き直すのではなく、元のページをそのままコピーする(CGContext.drawPDFPage)。
         // ページの内容をベクター・テキストも含めて丸ごと写すため、埋め込まれている画像の形式を
@@ -85,113 +77,78 @@ nonisolated enum PDFExporter {
         // 見てそのつど開く必要がある。本そのものが1つのPDFなら、従来どおりここは1本しか作らない。
         // 書庫の中のPDFはバイト列をPageLoaderから受け取って開く(書庫のreaderはactorの外へ
         // 出さない、というこのアプリの約束に従う)。
-        // 値がnilの項目は「開けなかったPDF」。同じPDFのページごとに取り出しを繰り返さない。
-        var sourcePDFDocuments: [String: CGPDFDocument?] = [:]
+        // 開いたPDFは、表示と同じ本数だけ持つ(PDFDocumentCache。2026-12-27 まで全部を持ち続け、PDFの並んだ書庫で中身ぶん常駐した)。
+        var sourceDocuments = PDFDocumentCache()
+
+        // ページを描く CGContext はその場で書くので、描画と一緒にこのタスクの上に残る(docs/08「共通の流れ」)。
+        // **自分で書く**(2026-12-26): URL を渡して書かせると、書き込みの失敗(容量不足・共有の切断)がどこからも返らず、
+        // 途中で切れた PDF が成功として置かれる。
+        let output = PDFOutput(file: try await FileSystem.run { try destination.createFile(using: $0) })
+        guard let consumer = output.makeConsumer(), let context = CGContext(consumer: consumer, mediaBox: nil, auxiliaryInfo as CFDictionary)
+        else { throw BookExportError.creationFailed }
 
         var pageNumberByOriginalKey: [String: Int] = [:]
-        var pageNumber = 0
-        var context: CGContext?
-        var output: PDFOutput?
-        for page in source.orderedPages {
+        for (offset, page) in source.orderedPages.enumerated() {
             // 書き出しの「キャンセル」はページごとに見る(2026-10-04 の監査 TW-4。書きかけは`FileItems.place`が捨てる)。
             try Task.checkCancellation()
-            guard let originalIndex = source.originalIndexByKey[page.sortKey] else { continue }
+            guard let originalIndex = source.originalIndexByKey[page.sortKey] else { throw source.unavailable(page) }
+            pageNumberByOriginalKey[page.sortKey] = offset + 1
 
-            // 描画に必要な材料(元PDFのページ、または画像)を先に用意する。用意できない
-            // ページは飛ばす(この時点ではまだ書き出し先に触れない)。
-            var sourcePage: CGPDFPage?
-            var sourceGeometry: PDFPageGeometry?
-            var image: CGImage?
-            /// 画像のページの向きの指定(1〜8。上のコメント)。
-            var imageOrientation = 1
-            var mediaBox: CGRect
             if case .pdf(let container, let pdfPageIndex) = page.source {
-                let key = container.cacheKey
-                if sourcePDFDocuments[key] == nil {
-                    switch container {
-                    case .file(let url):
-                        // 窓口の読み手で読む(ネットワーク上なら読み込み層 ―― mmap しない。openPDFDocument のコメント。2026-09-27 の監査)。
-                        sourcePDFDocuments[key] = openPDFDocument(at: url)
-                    case .entry:
-                        sourcePDFDocuments[key] = await pageLoader.rawPDFFileData(at: originalIndex)
-                            .flatMap { CGDataProvider(data: $0 as CFData) }
-                            .flatMap { CGPDFDocument($0) }
+                var document = sourceDocuments.document(for: container) {
+                    // 窓口の読み手で読む(ネットワーク上なら読み込み層 ―― mmap しない。openPDFDocument のコメント。2026-09-27 の監査)。
+                    if case .file(let url) = container { openPDFDocument(at: url) } else { nil }
+                }
+                if document == nil, let data = await pageLoader.rawPDFFileData(at: originalIndex) {
+                    document = sourceDocuments.document(for: container) {
+                        CGDataProvider(data: data as CFData).flatMap { CGPDFDocument($0) }
                     }
                 }
-                guard let document = sourcePDFDocuments[key] ?? nil,
-                      let pdfPage = document.page(at: pdfPageIndex + 1)
-                else { continue }
                 // 書き出すページは、元のページを Finder(PDFKit)で見たとおりの向き・範囲にしたもの(PDFPageGeometry)。
                 // CGPDFContext はページに `/Rotate` を書けないので、回転は中身へ焼き込み、箱は見たときの寸法にする。
                 // 利用者がビューアで向きを記録したページは、`/Rotate` の代わりにその向きで(PageRotationOverride。2026-11-23)。
-                guard let geometry = PDFPageGeometry(page: pdfPage)?.overridingRotation(input.pageRotations[page.sortKey])
-                else { continue }
-                sourcePage = pdfPage
-                sourceGeometry = geometry
-                mediaBox = CGRect(origin: .zero, size: geometry.displayedSize)
-            } else {
-                guard let rawData = await pageLoader.rawImageData(at: originalIndex) else { continue }
-                // 向きは、利用者がビューアで記録した向き(PageRotationOverride)があればそれ、無ければファイルの指定(2026-11-23)。
-                // 埋め込む JPEG の指定は、どちらの場合も圧縮し直さずに 1 へ戻す(losslesslyResettingOrientation は指定の無い画像では nil)。
-                let fileOrientation = OrientationBaking.orientation(of: rawData)
-                let orientation = input.pageRotations[page.sortKey].map(PageRotation.orientation(for:)) ?? fileOrientation
-                let data = fileOrientation == 1
-                    ? rawData : (OrientationBaking.losslesslyResettingOrientation(rawData) ?? rawData)
-                guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
-                      let decoded = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
-                else { continue }
-                image = decoded
-                imageOrientation = orientation
-                let drawing = ImageDecoder.orientedDrawing(of: decoded, orientation: orientation)
-                mediaBox = CGRect(x: 0, y: 0, width: CGFloat(drawing.width), height: CGFloat(drawing.height))
-            }
-
-            // 最初に描画できるページが確定した、このタイミングで初めて書き出し先を作る。
-            let pdfContext: CGContext
-            if let context {
-                pdfContext = context
-            } else {
-                // ページを描く CGContext はその場で書くので、描画と一緒にこのタスクの上に残る(docs/08「共通の流れ」)。
-                // **自分で書く**(2026-12-26): URL を渡して書かせると、書き込みの失敗(容量不足・共有の切断)がどこからも返らず、
-                // 途中で切れた PDF が成功として置かれる。
-                let file = try await FileSystem.run { try destination.createFile(using: $0) }
-                let sink = PDFOutput(file: file)
-                guard let consumer = sink.makeConsumer(), let created = CGContext(consumer: consumer, mediaBox: nil, auxiliaryInfo as CFDictionary)
-                else { throw BookExportError.creationFailed }
-                output = sink
-                context = created
-                pdfContext = created
-            }
-
-            pageNumber += 1
-            pageNumberByOriginalKey[page.sortKey] = pageNumber
-
-            pdfContext.beginPage(mediaBox: &mediaBox)
-            if let sourcePage, let sourceGeometry {
+                guard let pdfPage = document?.page(at: pdfPageIndex + 1),
+                      let geometry = PDFPageGeometry(page: pdfPage)?.overridingRotation(input.pageRotations[page.sortKey])
+                else { throw source.unavailable(page) }
+                var mediaBox = CGRect(origin: .zero, size: geometry.displayedSize)
+                context.beginPage(mediaBox: &mediaBox)
                 // 回転(`/Rotate`)・枠の原点・CropBox での切り取りを掛けてから写す。ビューアの描画(PageLoader.renderPDFPixels)と
                 // 同じ PDFPageGeometry なので、画面で見たとおりのものが書き出される(2026-11-23 まではどちらも `/Rotate` を
                 // 見ておらず、`/Rotate 180` のページは出力した PDF でも天地逆だった)。
-                sourceGeometry.draw(sourcePage, in: pdfContext, scale: 1, onWhite: false)
-            } else if let image {
+                geometry.draw(pdfPage, in: context, scale: 1, onWhite: false)
+            } else {
+                guard let rawData = await pageLoader.rawImageData(at: originalIndex) else { throw source.unavailable(page) }
+                // 向きは、利用者がビューアで記録した向き(PageRotationOverride)があればそれ、無ければファイルの指定(2026-11-23)。
+                // 埋め込む JPEG の指定は、どちらの場合も圧縮し直さずに 1 へ戻す(losslesslyResettingOrientation は指定の無い画像では nil)。
+                var imageSource = CGImageSourceCreateWithData(rawData as CFData, nil)
+                let fileOrientation = imageSource.map { OrientationBaking.orientation(of: $0) } ?? 1
+                let orientation = input.pageRotations[page.sortKey].map(PageRotation.orientation(for:)) ?? fileOrientation
+                if fileOrientation != 1, let reset = OrientationBaking.losslesslyResettingOrientation(rawData) {
+                    imageSource = CGImageSourceCreateWithData(reset as CFData, nil)
+                }
+                // 素通しの JPEG でも、貼ると画素が全部展開される(2026-12-27 の実測)ので、読み込みと同じ画素数の上限を掛ける。
+                guard let imageSource,
+                      ImageDecoder.hasAcceptablePixelCount(imageSource),
+                      let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
+                else { throw source.unavailable(page) }
+                let drawing = ImageDecoder.orientedDrawing(of: image, orientation: orientation)
+                var mediaBox = CGRect(x: 0, y: 0, width: CGFloat(drawing.width), height: CGFloat(drawing.height))
+                context.beginPage(mediaBox: &mediaBox)
                 // 向きは座標変換で付ける(上のコメント)。等倍で描くのでパススルーは保たれる。
-                pdfContext.saveGState()
-                ImageDecoder.orientedDrawing(of: image, orientation: imageOrientation).prepare(pdfContext)
-                pdfContext.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-                pdfContext.restoreGState()
+                context.saveGState()
+                drawing.prepare(context)
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                context.restoreGState()
             }
-            pdfContext.endPage()
+            context.endPage()
         }
-        // contextがnilであることと「1ページも書き出せなかった」ことは同値(上のとおり、最初の
-        // 1ページを描画する直前にしか生成しないため)。この時点ではまだ何も作っていないので、
-        // 後始末の必要なくそのままthrowできる。
-        guard let context else { throw BookExportError.noEligiblePages }
 
         if let outline = makeOutline(bookmarks: input.bookmarks, pageNumberByOriginalKey: pageNumberByOriginalKey) {
             CGPDFContextSetOutline(context, outline)
         }
         context.closePDF()
         do {
-            try await FileSystem.run { [output] _ in try output?.finish() }
+            try await FileSystem.run { _ in try output.finish() }
         } catch {
             throw BookExportError.writeFailed(.pdf, underlying: error)
         }

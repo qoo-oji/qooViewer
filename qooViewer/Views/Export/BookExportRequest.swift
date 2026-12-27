@@ -15,7 +15,7 @@ struct BookExportRequest: Identifiable {
     let asksBeforeExporting: Bool
 
     /// 本を開かずに書き出すときの `book`。**ページは読まない**(`pages` は空): シートが使うのは id と場所だけで、書き出しは
-    /// `BookLoader.load` で読み直す(BookExportViewModel.exportOne)。先に読むと大きな書庫を 2 回読むことになる。
+    /// `BookLoader.load` で読み直す(BookExportViewModel.runExport)。先に読むと大きな書庫を 2 回読むことになる。
     /// - Parameters:
     ///   - url: 本の実体(コレクションの本ならブックマークから解決した URL ―― 書き出しがスコープを開けて読む)。
     ///   - bookID: 保存データの鍵(本のパス)。

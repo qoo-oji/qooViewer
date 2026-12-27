@@ -44,7 +44,57 @@ nonisolated enum CbzExporter {
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
     @concurrent static func export(_ input: BookExportInput, options: BookExportOptions, to destination: PendingItem) async throws -> Written {
         let source = try BookExportSource(input, options: options)
-        let planned = try await planEntries(input: input, options: options, source: source)
+
+        // 本文ページとは別に先頭へ差し込むカバー(本に含まれない専用ファイル、または除外設定に
+        // より本文に含まれない既存ページを選んだ場合)。CBZではzipに入れた画像がそのまま
+        // 1ページになるため、EPUBのように「読書対象ではないカバー」を持つことはできず、
+        // ページ数が1増える形になる。差し込んだときは、それが唯一のカバー(Type="FrontCover")になる。
+        let standaloneCover: (data: Data, fileExtension: String)?
+        // 差し込まないときに、カバーとして印を付ける本文ページ。
+        let coverPageKey: String?
+        switch input.coverOverride {
+        case .externalFile(let data, let ext):
+            (standaloneCover, coverPageKey) = ((data, PageFileName.normalizedExtension(ext)), nil)
+        case .existingPage(let pageKey) where source.orderedPages.contains(where: { $0.sortKey == pageKey }):
+            (standaloneCover, coverPageKey) = (nil, pageKey)
+        case .existingPage(let pageKey):
+            // 除外設定により本文から外れているページをカバーに選んだ場合(ユーザー要望を汲んだ挙動)。
+            let cover = try await source.coverImage(forPageKey: pageKey)
+            (standaloneCover, coverPageKey) = ((cover.data, PageFileName.normalizedExtension(cover.fileExtension)), nil)
+        case nil:
+            // 上書き指定が無い場合は、実質的な先頭ページをカバーにする。
+            (standaloneCover, coverPageKey) = (nil, source.orderedPages.first?.sortKey)
+        }
+
+        // カバー(必要なら)＋本文ページを、実際にzipへ書く順序で並べ、ファイル名まで確定させる。
+        var names = ExportImageNames(
+            pages: source.orderedPages, imageCount: source.orderedPages.count + (standaloneCover == nil ? 0 : 1), options: options
+        )
+        var planned: [PlannedEntry] = []
+        if let standaloneCover {
+            // 連番リネームがOFFのときは、カバーが確実に先頭へ並ぶ名前を保証できない
+            // (元の名前を活かす以上、既存ページの名前との大小関係は本ごとに変わる)。
+            // 記号"!"はASCIIで数字・英字より小さく、実用上ほぼ確実に先頭へ来るため
+            // これを使う。順序を確実にしたい場合は連番リネーム(既定ON)を使ってもらう。
+            planned.append(
+                PlannedEntry(
+                    pageKey: nil, source: .rawData(standaloneCover.data),
+                    fileName: names.next(base: "!cover", extension: standaloneCover.fileExtension), isFrontCover: true, layoutState: nil
+                )
+            )
+        }
+        for page in source.orderedPages {
+            let name = names.next(
+                base: PageFileName.originalBaseName(for: page), extension: try await source.imageFileExtension(of: page)
+            )
+            planned.append(
+                PlannedEntry(
+                    pageKey: page.sortKey, source: .page(page), fileName: name,
+                    isFrontCover: page.sortKey == coverPageKey,
+                    layoutState: input.pageOverrides[page.sortKey]
+                )
+            )
+        }
 
         // 元ファイルが既にComicInfo.xmlを持っているなら、それを土台にする(型コメント参照)。
         // 持っていない・読めない場合は空のComicInfoから始める。
@@ -93,7 +143,10 @@ nonisolated enum CbzExporter {
                 // 向きの指定(EXIF)を持つ画像は、回した画素で同じ形式に書き直す(読むアプリが指定に従わなくても、qooViewer で
                 // 見たとおりの向きになるように。OrientationBaking のコメント)。形式は変わらないのでファイル名もそのまま。
                 // ComicInfo の寸法(下)も書き直した画像から取る。
-                let imageData = OrientationBaking.bakedForExport(sourceData) ?? sourceData
+                guard let imageData = OrientationBaking.bakedForExport(sourceData) else {
+                    if case .page(let page) = entry.source { throw source.unavailable(page) }
+                    throw BookExportError.coverImageUnavailable
+                }
 
                 try await archive.add(entry.fileName, imageData, compressed: ZipWriter.compresses(entry.fileName))
 
@@ -119,7 +172,7 @@ nonisolated enum CbzExporter {
             // ブックマーク(元のpageKey)→ ComicInfo上のページ番号。
             var imageIndexByPageKey: [String: Int] = [:]
             for (outputIndex, entry) in planned.enumerated() {
-                // 合成カバーが本文ページと同じpageKeyを指すことは無い(planEntriesで
+                // 合成カバーが本文ページと同じpageKeyを指すことは無い(上で
                 // 実際の本文ページに含まれないページだけを合成カバーにしているため)。
                 if let pageKey = entry.pageKey, imageIndexByPageKey[pageKey] == nil {
                     imageIndexByPageKey[pageKey] = imageIndexByPlannedIndex[outputIndex]
@@ -138,84 +191,6 @@ nonisolated enum CbzExporter {
             if !comicInfo.isEmpty {
                 try await archive.add(ComicInfoXML.fileName, Data(ComicInfoXML.makeDocument(comicInfo).utf8))
             }
-        }
-    }
-
-    // MARK: - 書き出す順序とファイル名の決定
-
-    /// カバー(必要なら)＋本文ページを、実際にzipへ書く順序で並べ、ファイル名まで確定させる。
-    private static func planEntries(
-        input: BookExportInput, options: BookExportOptions, source: BookExportSource
-    ) async throws -> [PlannedEntry] {
-        let orderedPages = source.orderedPages
-        // 本文ページとは別に先頭へ差し込むカバー(本に含まれない専用ファイル、または除外設定に
-        // より本文に含まれない既存ページを選んだ場合)。CBZではzipに入れた画像がそのまま
-        // 1ページになるため、EPUBのように「読書対象ではないカバー」を持つことはできず、
-        // ページ数が1増える形になる。
-        let standaloneCover = await resolveStandaloneCover(input: input, source: source)
-
-        // 本文ページのうち、どれをカバー(Type="FrontCover")として印を付けるか。
-        // 専用カバーを差し込む場合は、そちらが唯一のカバーになる。
-        let coverPageKey: String? = {
-            guard standaloneCover == nil else { return nil }
-            if case .existingPage(let pageKey) = input.coverOverride,
-               orderedPages.contains(where: { $0.sortKey == pageKey }) {
-                return pageKey
-            }
-            // 上書き指定が無い(または解決できない)場合は、実質的な先頭ページをカバーにする。
-            return orderedPages.first?.sortKey
-        }()
-
-        var names = ExportImageNames(
-            pages: orderedPages, imageCount: orderedPages.count + (standaloneCover == nil ? 0 : 1), options: options
-        )
-        var planned: [PlannedEntry] = []
-
-        if let standaloneCover {
-            // 連番リネームがOFFのときは、カバーが確実に先頭へ並ぶ名前を保証できない
-            // (元の名前を活かす以上、既存ページの名前との大小関係は本ごとに変わる)。
-            // 記号"!"はASCIIで数字・英字より小さく、実用上ほぼ確実に先頭へ来るため
-            // これを使う。順序を確実にしたい場合は連番リネーム(既定ON)を使ってもらう。
-            planned.append(
-                PlannedEntry(
-                    pageKey: nil, source: .rawData(standaloneCover.data),
-                    fileName: names.next(base: "!cover", extension: standaloneCover.fileExtension), isFrontCover: true, layoutState: nil
-                )
-            )
-        }
-
-        for page in orderedPages {
-            let name = names.next(
-                base: PageFileName.originalBaseName(for: page), extension: try await source.imageFileExtension(of: page)
-            )
-            planned.append(
-                PlannedEntry(
-                    pageKey: page.sortKey, source: .page(page), fileName: name,
-                    isFrontCover: page.sortKey == coverPageKey,
-                    layoutState: input.pageOverrides[page.sortKey]
-                )
-            )
-        }
-        return planned
-    }
-
-    /// 本文ページとは別に先頭へ差し込む必要があるカバー画像。差し込む必要が無ければnil。
-    private static func resolveStandaloneCover(
-        input: BookExportInput, source: BookExportSource
-    ) async -> (data: Data, fileExtension: String)? {
-        switch input.coverOverride {
-        case .externalFile(let data, let ext):
-            return (data, PageFileName.normalizedExtension(ext))
-        case .existingPage(let pageKey):
-            // 本文に含まれているページなら、差し込まずにそのページへ印を付けるだけでよい。
-            guard !source.orderedPages.contains(where: { $0.sortKey == pageKey }) else { return nil }
-            // 除外設定により本文から外れているページをカバーに選んだ場合(ユーザー要望を
-            // 汲んだ挙動)。画像を取り出して先頭へ差し込む。取り出せなければカバー指定だけを
-            // 諦め、本の書き出し自体は続ける。
-            return await source.coverImage(forPageKey: pageKey)
-                .map { ($0.data, PageFileName.normalizedExtension($0.fileExtension)) }
-        case nil:
-            return nil
         }
     }
 

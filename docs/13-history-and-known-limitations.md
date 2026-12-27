@@ -581,7 +581,7 @@ suite の中身は [02](02-project-and-build.md#テストターゲットqooviewe
 
 **B2 でできたもの(2026-09-06、428 → 435 テスト)**
 `BookExportViewModel.exportOne` を `prepare(row:book:displayState:)`(材料集め)と
-`write(_:to:)`(一時ファイル → 置き換え)へ分けた。`exportOne` はこの 2 つを呼ぶだけ。
+`write(_:to:)`(一時ファイル → 置き換え)へ分けた。`exportOne` はこの 2 つを呼ぶだけ(2026-12-27 に `runExport` の中へ戻した)。
 テストは `BookExportViewModelTests`(書き込みはサブクラスの `export` で差し替える)。
 
 **B2 で分かったこと**

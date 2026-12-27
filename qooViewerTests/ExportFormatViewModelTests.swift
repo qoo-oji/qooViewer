@@ -12,7 +12,7 @@ import Testing
 /// テストは通ってしまう)。書き出しの中身そのものは段階 3 の `CbzExportTests` などの担当なので、
 /// ここでは「ViewModel の値が出力まで届くか」だけを見る。
 ///
-/// `exportOne` ではなく `prepare` + `write` を呼ぶのは、あちらが `BookLoader.load(from:)` を
+/// `runExport` ではなく `prepare` + `write` を呼ぶのは、あちらが `BookLoader.load(from:)` を
 /// 通る = 共有のページ一覧キャッシュに触れるため(`BookExportViewModelTests` と同じ)。
 @MainActor
 struct ExportFormatViewModelTests {
@@ -56,7 +56,7 @@ struct ExportFormatViewModelTests {
         /// 材料を集めて、その形式で 1 冊書き出す。返すのは書き出したファイル。
         func write(_ viewModel: BookExportViewModel, name: String = "out") async throws -> URL {
             let folder = try source.temp.directory("\(name)-\(UUID().uuidString)")
-            let prepared = await viewModel.prepare(row: row, book: book, displayState: nil)
+            let prepared = try await viewModel.prepare(row: row, book: book, displayState: nil)
             try await viewModel.write(prepared, to: folder)
             return folder.appendingPathComponent("\(row.displayName).\(viewModel.format.fileExtension)")
         }
@@ -285,7 +285,7 @@ struct ExportFormatViewModelTests {
 
         for viewModel in [environment.viewModel(for: .cbz) as BookExportViewModel, environment.viewModel(for: .epub)] {
             #expect(viewModel.supportsCoverSelection)
-            let prepared = await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
+            let prepared = try await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
             guard case .existingPage(let pageKey) = prepared.coverOverride else {
                 Issue.record("カバーの上書きが \(viewModel.format) に渡っていない")
                 continue
@@ -296,7 +296,7 @@ struct ExportFormatViewModelTests {
         // PDF は「ページではないカバー」の仕組みを持たないため、DB に指定があっても無視する。
         let pdf = environment.viewModel(for: .pdf)
         #expect(!pdf.supportsCoverSelection)
-        #expect(await pdf.prepare(row: environment.row, book: environment.book, displayState: nil).coverOverride == nil)
+        #expect(try await pdf.prepare(row: environment.row, book: environment.book, displayState: nil).coverOverride == nil)
     }
 
     /// カバーの選び方は `CoverOverrideController` へ切り出してあり(改善要望5 §5.2)、
@@ -321,7 +321,7 @@ struct ExportFormatViewModelTests {
                 == page.location(inBookAt: environment.book.sourceURL).fullPath
         )
 
-        let prepared = await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
         guard case .existingPage(let pageKey) = prepared.coverOverride else {
             Issue.record("カバーの上書きが書き出しへ渡っていない")
             return
@@ -336,9 +336,44 @@ struct ExportFormatViewModelTests {
         // 同じ結果になる `LayoutStore.clearCoverOverride` で確かめる。
         environment.library.layouts.clearCoverOverride(forBookID: environment.book.id)
         #expect(
-            await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
+            try await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
                 .coverOverride == nil
         )
+    }
+
+    /// フォルダの本のページの鍵は絶対パスなので、読み替えないと、どの設定も今のページと合わずに外れる。
+    @Test("アプリの外で動かしたフォルダの本も、保存した除外・並べ替え・向き・カバー・ブックマークどおりに書き出す", arguments: BookExportFormat.allCases)
+    func aFolderMovedOutsideTheAppKeepsItsPageSettings(format: BookExportFormat) async throws {
+        let environment = try await Environment.make(label: "moved-\(format.rawValue)")
+        defer { environment.close() }
+        let source = environment.source, layouts = environment.library.layouts
+        layouts.setPageLayoutState(for: source.book, pageKey: source.key(2), state: .excluded, recording: .kept)
+        layouts.setPageOrderOverride(for: source.book, source.keys([4, 3, 2, 1]), recording: .kept)
+        layouts.setPageRotation(for: source.book, pageKey: source.key(1), rotation: 90, recording: .kept)
+        layouts.setCoverPageKey(for: source.book, pageKey: source.key(3), displayName: "cover", recording: .kept)
+        environment.library.bookmarks.addBookmark(
+            bookID: source.book.id, pageIndex: 0, pageKey: source.key(4), name: "mark", anchors: nil, recording: .kept)
+        let newURL = source.book.sourceURL.deletingLastPathComponent().appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: source.book.sourceURL, to: newURL)
+        let moved = try await FixtureBook.load(newURL)
+        func newKey(_ number: Int) -> String { moved.id + source.key(number).dropFirst(source.book.id.count) }
+
+        let viewModel = environment.viewModel(for: format)
+        let prepared = try await viewModel.prepare(row: environment.row, book: moved, displayState: nil)
+        #expect(prepared.pageOverrides == [newKey(2): .excluded])
+        #expect(prepared.pageOrderOverride == [4, 3, 2, 1].map(newKey))
+        #expect(prepared.pageRotations == [newKey(1): 90])
+        #expect(prepared.bookmarks.map(\.pageKey) == [newKey(4)])
+        if case .existingPage(let pageKey)? = prepared.coverOverride {
+            #expect(pageKey == newKey(3))
+        } else {
+            #expect(!viewModel.supportsCoverSelection)
+        }
+        // 除外したページは入らない。
+        let folder = try source.temp.directory("out-\(format.rawValue)")
+        try await viewModel.write(prepared, to: folder)
+        let written = folder.appendingPathComponent("\(environment.row.displayName).\(format.fileExtension)")
+        #expect(try await FixtureBook.load(written).pages.count == 3)
     }
 
     // MARK: - 開いた直後のオプション

@@ -88,7 +88,7 @@ nonisolated enum ImageExporter {
     }
 
     /// ImageIOが書き出せる形式のUTIの一覧(起動中に変わらないので1度だけ引く)。
-    private static let writableTypeIdentifiers: Set<String> = {
+    static let writableTypeIdentifiers: Set<String> = {
         Set((CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? [])
     }()
 

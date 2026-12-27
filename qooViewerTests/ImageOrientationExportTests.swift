@@ -28,8 +28,31 @@ struct ImageOrientationExportTests {
 
     @Test("向きの指定が無い・1 の画像は書き直さない(元のバイト列のまま)")
     func uprightImagesAreLeftAlone() {
-        #expect(OrientationBaking.bakedForExport(Self.jpeg(orientation: nil)) == nil)
-        #expect(OrientationBaking.bakedForExport(Self.jpeg(orientation: 1)) == nil)
+        for data in [Self.jpeg(orientation: nil), Self.jpeg(orientation: 1), Data("broken".utf8)] {
+            #expect(OrientationBaking.bakedForExport(data) == data)
+        }
+        #expect(OrientationBaking.bakedForExport(Self.jpeg(orientation: 1), orientationOverride: 1) == Self.jpeg(orientation: 1))
+    }
+
+    @Test("向きは黙って捨てない: ImageIO が書けない形式は回した画素の PNG、読めない・大きすぎる画像は nil")
+    func orientationIsNeverDropped() throws {
+        let webP = try Data(contentsOf: Fixtures.url("images/image-solid.webp"))
+        for asPNG in [false, true] {
+            let baked = try #require(OrientationBaking.bakedForExport(webP, orientationOverride: 6, asPNG: asPNG))
+            #expect(Self.type(of: baked) == UTType.png.identifier)
+            let before = try #require(ImageDecoder.pixelSize(of: webP)), after = try #require(ImageDecoder.pixelSize(of: baked))
+            #expect(after.width == before.height && after.height == before.width)
+        }
+        #expect(OrientationBaking.bakedForExport(Data("broken".utf8), orientationOverride: 6) == nil)
+        #expect(OrientationBaking.bakedForExport(try PageImageFactory.jpegClaimingHugeSize(), orientationOverride: 6) == nil)
+    }
+
+    @Test("画素数の上限は寸法だけでも見る(20000×20000 まで)")
+    func pixelCountLimit() {
+        #expect(ImageDecoder.hasAcceptablePixelCount(width: 20000, height: 20000))
+        #expect(!ImageDecoder.hasAcceptablePixelCount(width: 20001, height: 20000))
+        #expect(!ImageDecoder.hasAcceptablePixelCount(width: .max, height: .max))
+        #expect(!ImageDecoder.hasAcceptablePixelCount(width: 0, height: 10))
     }
 
     @Test("PNG も同じ形式のまま書き直し、アルファも残す")
