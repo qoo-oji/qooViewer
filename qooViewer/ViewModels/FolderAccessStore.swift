@@ -411,12 +411,13 @@ final class FolderAccessStore: ObservableObject {
     ///   (以前それをやって対になる stop が漏れていた。`accessedURLsByPath` のコメント)。
     /// - Parameters:
     ///   - folder: 許可がほしいフォルダ(パネルの初めの場所)。nil なら覆うかを確かめず、選んだものを足すだけ(環境設定の「フォルダを追加…」)。
+    ///   - willShowPanel: 許可の確かめが済んでパネルを出す直前に呼ぶ(待っている印を消す)。
     ///   - window: パネルを出す窓(WindowSheet。nil ならキーウインドウ)。
     /// - Returns: `folder` が覆われたか(`folder` が nil なら何か選んだか)。パネルを取り消したら false。利用者が親フォルダなど
     ///   別の場所を選んでも、`folder` が配下に入れば true。
     func requestAccess(
         toFolder folder: URL?, message: String, locale: Locale, window: NSWindow? = nil,
-        in opening: @autoclosure () -> BookOpening? = nil
+        in opening: @autoclosure () -> BookOpening? = nil, willShowPanel: () -> Void = {}
     ) async -> Bool {
         if let folder {
             if isPathCovered(folder) { return true }
@@ -428,6 +429,7 @@ final class FolderAccessStore: ObservableObject {
             guard waited != nil, !Task.isCancelled else { return false }
             if isPathCovered(folder) { return true }
         }
+        willShowPanel()
         let panel = ChoosingPanel.open(
             .folders, canCreateFolders: false,
             prompt: locale.text("Grant Access"), message: message, startingAt: folder

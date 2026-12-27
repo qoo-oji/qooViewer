@@ -222,8 +222,7 @@ struct CollectionAutoFolderRow: View {
                 (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
             }
             guard let dropped = zip(urls, areFolders).first(where: { $1 == true })?.0 else {
-                if areFolders.contains(nil) { UserFeedback.beep() }  // 応答しない
-                return
+                return BookOpenFailure.alertNotResponding(zip(urls, areFolders).filter { $1 == nil }.map(\.0))
             }
             await folderAccess.add(url: dropped)
             folder = dropped

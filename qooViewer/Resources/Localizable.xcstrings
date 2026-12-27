@@ -3587,18 +3587,18 @@
         }
       }
     },
-    "%d book(s) were skipped because their locations aren’t responding." : {
+    "%d item(s) were skipped because their locations aren’t responding." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%d book(s) were skipped because their locations aren’t responding."
+            "value" : "%d item(s) were skipped because their locations aren’t responding."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%d冊はある場所が応答しないためスキップしました。"
+            "value" : "%d項目はある場所が応答しないためスキップしました。"
           }
         }
       }
@@ -9627,18 +9627,18 @@
         }
       }
     },
-    "Collections were not replaced because the locations of %d book(s) aren’t responding." : {
+    "Collections were not replaced because the locations of %d item(s) aren’t responding." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Collections were not replaced because the locations of %d book(s) aren’t responding."
+            "value" : "Collections were not replaced because the locations of %d item(s) aren’t responding."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%d冊のある場所が応答しないため、コレクションは置き換えませんでした。"
+            "value" : "%d項目のある場所が応答しないため、コレクションは置き換えませんでした。"
           }
         }
       }

@@ -1183,15 +1183,18 @@ private struct BookContentsSectionView: View {
                 return
             }
             let path = entry.matchKey
-            Task { @MainActor in
+            Task { @MainActor [weak appState] in
                 // 在るかと向きを FileSystem の上で一緒に求め、URL はパスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
                 switch await FinderReveal.isDirectory(at: URL(filePath: path)) {
                 case .success(let isDirectory):
                     body(URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory))
                 case .failure(.missing) where fallback != nil:
                     if let fallback { body(fallback) }
+                case .failure(.timedOut):
+                    appState?.postViewerNotice(BookOpenFailure.timedOut.toast(
+                        name: (path as NSString).lastPathComponent, locale: AppLanguage.currentLocale))
                 case .failure:
-                    // 示すものが無い(押したときには消えていた・応答しない)。黙らない(CLAUDE.md「断る・失敗する入口は知らせる」)。
+                    // 示すものが無い(押したときには消えていた)。黙らない(CLAUDE.md「断る・失敗する入口は知らせる」)。
                     UserFeedback.beep()
                 }
             }

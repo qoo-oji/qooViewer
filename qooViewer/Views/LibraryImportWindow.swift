@@ -190,7 +190,7 @@ struct LibraryImportWindow: View {
         }
         if summary.didKeepCollections {
             add(locale.text(
-                "Collections were not replaced because the locations of %d book(s) aren’t responding.",
+                "Collections were not replaced because the locations of %d item(s) aren’t responding.",
                 summary.collectionsNotRespondingPaths.count), .orange)
         } else if outcome.imported.contains(.collections) {
             add(locale.text(
@@ -200,7 +200,7 @@ struct LibraryImportWindow: View {
             addSkipped(summary.collectionsSkippedBookIDs)
             if !summary.collectionsNotRespondingPaths.isEmpty {
                 add(locale.text(
-                    "%d book(s) were skipped because their locations aren’t responding.",
+                    "%d item(s) were skipped because their locations aren’t responding.",
                     summary.collectionsNotRespondingPaths.count), .orange)
             }
         }

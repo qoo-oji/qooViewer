@@ -14,7 +14,7 @@ nonisolated struct StalledReadsTests {
         let local: URL
         let stall: StallTesting
 
-        init(isNetwork: Bool = true) throws {
+        init(isNetwork: Bool = true, failing failure: Int32? = nil) throws {
             temporary = try TemporaryDirectory()
             share = temporary.file("share")
             local = temporary.file("local")
@@ -23,7 +23,7 @@ nonisolated struct StalledReadsTests {
                 for index in 0..<20 { try Data().write(to: folder.appendingPathComponent("\(index).cbz")) }
             }
             if isNetwork { NetworkVolumeReading.treatAsRemoteForTesting(share) }
-            stall = StallTesting(holding: share)
+            stall = StallTesting(holding: share, fails: failure != nil, with: failure ?? ETIMEDOUT)
         }
 
         func paths(in folder: URL) -> [String] { (0..<20).map { folder.appendingPathComponent("\($0).cbz").path } }
@@ -86,6 +86,50 @@ nonisolated struct StalledReadsTests {
             stall.release()
             #expect(await eventually { await FileSystem.read(at: book, urgency: .soon) { Self.exists(book.path, $0) } == true })
         }
+    }
+
+    @Test("見切った後に戻ったとき: 答えが戻れば 1 回だけ知らせ、失敗で戻れば知らせない", arguments: [nil, ETIMEDOUT, EIO])
+    func onlyAnAnswerIsAnnouncedAsRecovery(failure: Int32?) async throws {
+        let places = try Places()
+        let paths = places.paths(in: places.share)
+        let stall = places.stall
+        await FileSystem.$stalling.withValue(stall) {
+            async let answers = FileSystem.each(paths, at: { $0 }, Self.exists)
+            #expect(await eventually { stall.waitingCount == 8 })
+            stall.passStallLimit()
+            #expect(await answers.allSatisfy { $0 == nil })
+            stall.release(with: failure)
+            // 8 本とも戻って控えが下りると、裏の頼みもまた読む。
+            #expect(await eventually {
+                let before = stall.askedCount
+                _ = await FileSystem.read(at: places.share, urgency: .soon) { Self.exists(paths[0], $0) }
+                return stall.askedCount > before
+            })
+        }
+        #expect(await eventually { stall.noticeCount == (failure == nil ? 1 : 0) })
+    }
+
+    @Test("共有が失敗を返したとき: 接続が切れた失敗なら残りを読まず、1 件の失敗なら残りも読む", arguments: [ETIMEDOUT, ENOTCONN, EIO])
+    func aBrokenConnectionSkipsTheRestOfItsShare(failure: Int32) async throws {
+        let places = try Places(failing: failure)
+        let paths = places.paths(in: places.share) + places.paths(in: places.local)
+        let stall = places.stall
+        let answers = await FileSystem.$stalling.withValue(stall) { await FileSystem.each(paths, at: { $0 }, Self.exists) }
+        #expect(answers.prefix(20).allSatisfy { $0 == nil })
+        #expect(answers.suffix(20).allSatisfy { $0 == true })
+        #expect(failure == EIO ? stall.askedCount == 20 : stall.askedCount <= 8)
+    }
+
+    @Test("この Mac にあるリンクの先の共有が切れていたら、「無い」ではなく nil。リンクでない項目は答える")
+    func aBrokenConnectionBehindALocalLinkIsNotAnAnswer() async throws {
+        let places = try Places(isNetwork: false, failing: ENOTCONN)
+        let failing = places.share.appendingPathComponent("0.cbz").path
+        let stall = places.stall
+        let answers = await FileSystem.$stalling.withValue(stall) {
+            await FileSystem.each([failing] + places.paths(in: places.local), at: { $0 }, Self.exists)
+        }
+        #expect(answers.first == .some(nil))
+        #expect(answers.dropFirst().allSatisfy { $0 == true })
     }
 
     @Test("遅くても 1 件ずつ進んでいる間は、合計がいくら長くても切らない")

@@ -106,9 +106,10 @@ struct GrantAccessButton: View {
     @EnvironmentObject private var folderAccess: FolderAccessStore
     @Environment(\.locale) private var locale
     @State private var request: Task<Void, Never>?
+    @State private var isShowingPanel = false
 
     var body: some View {
-        if let request {
+        if let request, !isShowingPanel {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Button("Cancel") {
@@ -120,8 +121,10 @@ struct GrantAccessButton: View {
         }
         Button(title) {
             guard let folder else { return }
+            isShowingPanel = false
             request = Task {
-                let isGranted = await folderAccess.requestAccess(toFolder: folder, message: message, locale: locale)
+                let isGranted = await folderAccess.requestAccess(
+                    toFolder: folder, message: message, locale: locale, willShowPanel: { isShowingPanel = true })
                 guard !Task.isCancelled else { return }
                 request = nil
                 if isGranted { onGranted() }

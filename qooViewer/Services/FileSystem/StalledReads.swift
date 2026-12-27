@@ -11,7 +11,8 @@ import Synchronization
 // - **「応答しない」と見切るのは、1 件も進まない時間が `stallLimit` を過ぎたとき**。遅くても進んでいる間は切らない(進んだ印は
 //   `FileAccess` の読み取りが返るたびに付く ―― `Cancellation.noteProgress`)。
 // - **答えが無い(nil)は「応答しなかった」で、「無い」ではない**。呼ぶ側は前に分かっていた状態を残す。共有が戻らない代わりに失敗を返した
-//   (`EIO`・`ETIMEDOUT` など。`ItemProblem.init(errno:)`)ときも nil。
+//   (`EIO`・`ETIMEDOUT` など。`ItemProblem.init(errno:)`)ときも nil。**接続が切れた失敗なら、止まったのと同じに扱う**(残りを 1 件ずつ
+//   失敗するまで待たない)。
 // - **止まった読み取りが残っている場所を、裏の仕事(`.soon`)は読み直さない**(止まったスレッドを積まない)。戻るか、ボリュームの付け外しで
 //   忘れる。利用者が押した操作は、直っているかもしれないので読む。
 
@@ -106,18 +107,26 @@ nonisolated extension FileSystem {
                 let turn = Turn()
                 let finished: Void? = try? await FileSystem.withDeadline {
                     await FileSystem.run(urgency: self.urgency) { access in
-                        let stalledShares = self.key.isNetwork ? [] : Set(self.state.withLock(\.stalled).compactMap { self.share(of: $0, access) })
+                        var stalledShares = self.stalledShares(access)
                         while !Cancellation.isRequestedInCurrentScope, let index = self.take(turn, stalledShares, access) {
                             _ = Cancellation.currentProgress?.takePlaceFailure()
                             self.testing?.wait(at: self.paths[index])
                             let answer = body(index, access)
-                            guard turn.finish() else {
-                                // 応答が戻った。待っていた画面が読み直す(テストの止めた場所の分は、ほかのテストの画面へ知らせない)。
-                                if self.testing == nil { VolumeNotices.shared.noteResponding() }
+                            let failure = Cancellation.currentProgress?.takePlaceFailure() ?? .none
+                            switch turn.finish(failed: failure != .none) {
+                            case .inTime: break
+                            case .late: return
+                            case .placeResponds:
+                                // 待っていた画面が読み直す(テストの止めた場所の分は、ほかのテストの画面へ知らせない)。
+                                if let testing = self.testing { testing.noteResponding() } else { VolumeNotices.shared.noteResponding() }
                                 return
                             }
-                            let failed = Cancellation.currentProgress?.takePlaceFailure() == true && self.key.isNetwork
-                            if !failed { self.state.withLock { $0.answers.append((index, answer)) } }
+                            if failure == .connection {
+                                self.state.withLock { $0.stalled.append(self.paths[index]) }
+                                stalledShares = self.stalledShares(access)
+                            } else if failure == .none || !self.key.isNetwork {
+                                self.state.withLock { $0.answers.append((index, answer)) }
+                            }
                             Cancellation.noteProgress()
                         }
                     }
@@ -145,6 +154,11 @@ nonisolated extension FileSystem {
             }
         }
 
+        /// この Mac のボリュームの項目のうち、止まったものがリンクしていた共有(場所そのものが共有なら、`take` が残りを読まない)。
+        private func stalledShares(_ access: borrowing FileAccess) -> Set<String> {
+            key.isNetwork ? [] : Set(state.withLock(\.stalled).compactMap { share(of: $0, access) })
+        }
+
         /// リンクを辿った先が共有なら、そのマウント先(共有には触らない)。
         private func share(of path: String, _ access: borrowing FileAccess) -> String? {
             let isLocal = { (url: URL) in !NetworkVolumeReading.isOnNetworkVolume(url, mounts: self.mounts) }
@@ -170,15 +184,21 @@ nonisolated extension FileSystem {
 
         func begin(_ index: Int) { state.withLock { $0.index = index } }
 
-        /// 1 件を読み終えた。見切られた後なら false。
-        func finish() -> Bool {
+        enum End { case inTime, late, placeResponds }
+
+        /// 1 件を読み終えた。見切られた後なら `.late`。そのうち、失敗ではない答えがその場所から初めて戻ったものだけが `.placeResponds`
+        /// (失敗で戻ったのを「戻った」と知らせると、画面が読み直してまた止まるのを繰り返す。同じ場所の残りの控えも下ろすので、知らせは 1 回)。
+        func finish(failed: Bool) -> End {
             let id = state.withLock { state in
                 state.index = nil
                 return state.stuck
             }
-            guard let id else { return true }
-            Self.stuck.withLock { $0[id] = nil }
-            return false
+            guard let id else { return .inTime }
+            return Self.stuck.withLock { stuck in
+                guard let place = stuck.removeValue(forKey: id), !failed else { return .late }
+                stuck = stuck.filter { $0.value != place }
+                return .placeResponds
+            }
         }
 
         /// 待つのをやめる。止まっていた 1 件(ちょうど読み終えていれば nil)。
@@ -202,7 +222,7 @@ nonisolated final class ReadProgress: Sendable {
     @TaskLocal static var current: ReadProgress?
 
     private let count = Atomic(0)
-    private let placeFailed = Atomic(false)
+    private let placeFailure = Atomic(PlaceFailure.none.rawValue)
     private let outer = ReadProgress.current
 
     func note() {
@@ -212,9 +232,12 @@ nonisolated final class ReadProgress: Sendable {
 
     var value: Int { count.load(ordering: .relaxed) }
 
+    /// 場所が返した失敗。`item` はその 1 件だけのこともあるもの(壊れたファイルの `EIO` など)、`connection` は接続が切れたもの。
+    enum PlaceFailure: Int { case none, item, connection }
+
     /// 場所が失敗を返した(`ItemProblem.init(errno:)`)。`FileSystem.each` が 1 件ごとに受け取って下ろす。
-    func notePlaceFailure() { placeFailed.store(true, ordering: .relaxed) }
-    func takePlaceFailure() -> Bool { placeFailed.exchange(false, ordering: .relaxed) }
+    func note(_ failure: PlaceFailure) { placeFailure.max(failure.rawValue, ordering: .relaxed) }
+    func takePlaceFailure() -> PlaceFailure { PlaceFailure(rawValue: placeFailure.exchange(0, ordering: .relaxed)) ?? .none }
 }
 
 /// 同じものの読み取りを重ねない(2026-12-27。以前は走っている旗と「もう一度」の旗を所ごとに持っていた)。
@@ -287,6 +310,8 @@ nonisolated protocol ReadStalling: Sendable {
     func root(of path: String) -> String?
     /// 1 件を読む直前に呼ぶ。止める場所なら戻らない。
     func wait(at path: String)
+    /// 見切った後に応答が戻った(`VolumeNotices.noteResponding` の代わり)。
+    func noteResponding()
     /// 期限の時計を預かる(`FileSystem.withDeadline`。時間では進めない)。
     func keep(_ tick: @escaping @Sendable () -> Void, of progress: ReadProgress)
 }

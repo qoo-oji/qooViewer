@@ -65,6 +65,14 @@ nonisolated enum BookOpenFailure: Error, Equatable {
             : locale.text("The locations of %lld items aren’t responding.", urls.count)
     }
 
+    /// 上の知らせを、トーストを出す窓が無い所(自動登録フォルダの欄・Finder で表示)からアラートで出す。
+    @MainActor
+    static func alertNotResponding(_ urls: [URL]) {
+        let locale = AppLanguage.currentLocale
+        guard let message = notRespondingMessage(urls, locale: locale) else { return }
+        WindowSheet.begin(NSAlert(message, "", .plain(locale.text("OK")))) { _ in }
+    }
+
     /// ホームの本(コレクション・スマートライブラリ)が開けないときのアラートの題(2026-10-24、Finder に揃えた)。Finder のエイリアスの元が
     /// 見つからないときと同じく、**題 1 文で本の名前と理由を言う**(本文は付けない ―― ダイアログの作法、docs/09)。元が無いときは Finder の
     /// 「“…”は、オリジナルの項目が見つからなかったため開けません。」をそのまま使う。

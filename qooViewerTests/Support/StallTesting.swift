@@ -5,20 +5,27 @@ import Foundation
 /// テストの「応答しない場所」と時計(`FileSystem.stalling`。`each` の入口で待たせる)。
 nonisolated final class StallTesting: ReadStalling, @unchecked Sendable {
     private let folder: PlaceKey
-    private let fails: Bool
+    private let failure: Int32?
     private let condition = NSCondition()
     private var isHeld = true
     private var clocks: [ObjectIdentifier: @Sendable () -> Void] = [:]
     private var held: Set<ObjectIdentifier> = []
     private var waiting = 0
+    private var asked = 0
+    private var releasedFailure: Int32?
+    private var notices = 0
     /// 止まっている読み取りの数。
     var waitingCount: Int { condition.withLock { waiting } }
+    /// この場所を読もうとした回数。
+    var askedCount: Int { condition.withLock { asked } }
+    /// 「応答が戻った」と知らせた回数。
+    var noticeCount: Int { condition.withLock { notices } }
 
     /// - Parameter folder: この下のパスを読もうとした `each` は、`release()` まで止まる。
-    /// - Parameter fails: 止まる代わりに、共有の失敗(`ETIMEDOUT`)がすぐ返る。
-    init(holding folder: URL, fails: Bool = false) {
+    /// - Parameter fails: 止まる代わりに、共有の失敗(`failure`)がすぐ返る。
+    init(holding folder: URL, fails: Bool = false, with failure: Int32 = ETIMEDOUT) {
         self.folder = PlaceKey(folder)
-        self.fails = fails
+        self.failure = fails ? failure : nil
     }
 
     /// 止める場所のパスか(並んで走るほかのテストの場所と混ざらないよう、場所の名前にもこれを使う)。
@@ -28,8 +35,9 @@ nonisolated final class StallTesting: ReadStalling, @unchecked Sendable {
 
     func wait(at path: String) {
         guard root(of: path) != nil else { return }
-        if fails {
-            _ = ItemProblem(errno: ETIMEDOUT)
+        condition.withLock { asked += 1 }
+        if let failure {
+            _ = ItemProblem(errno: failure)
             return
         }
         condition.withLock {
@@ -37,12 +45,16 @@ nonisolated final class StallTesting: ReadStalling, @unchecked Sendable {
             guard isHeld, let mine = Cancellation.currentProgress.map(ObjectIdentifier.init) else { return }
             held.insert(mine)
             while isHeld { condition.wait() }
+            if let releasedFailure { _ = ItemProblem(errno: releasedFailure) }
         }
     }
 
-    /// 止まっていた場所の応答が戻る。
-    func release() {
+    func noteResponding() { condition.withLock { notices += 1 } }
+
+    /// 止まっていた場所の応答が戻る(`failure` があれば、その失敗で戻る)。
+    func release(with failure: Int32? = nil) {
         condition.withLock {
+            releasedFailure = failure
             isHeld = false
             held = []
             condition.broadcast()

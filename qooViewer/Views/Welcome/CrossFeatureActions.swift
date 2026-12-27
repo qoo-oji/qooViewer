@@ -143,13 +143,15 @@ enum SmartLibraryTargetAdding {
         var refusedSecret: [URL] = []
         /// 場所が応答しなくて、確かめられなかったもの。
         var notResponding: [URL] = []
+        /// 無い・読めないので、足さなかったもの。
+        var unusable: [(URL, BookOpenFailure)] = []
 
         /// 足さなかったフォルダの知らせ(本だったものは入り口が言う)。無ければ nil。
         func refusal(locale: Locale) -> String? {
             let parts = [
                 refusedSecret.isEmpty ? nil : secretRefusedMessage(refusedSecret, locale: locale),
                 BookOpenFailure.notRespondingMessage(notResponding, locale: locale),
-            ].compactMap(\.self)
+            ].compactMap(\.self) + unusable.map { $1.message(name: $0.lastPathComponent, locale: locale) }
             return parts.isEmpty ? nil : parts.joined(separator: "\n")
         }
     }
@@ -184,20 +186,23 @@ enum SmartLibraryTargetAdding {
         let refusedSecret = unlisted.filter(isRefusedAsSecret)
         let candidates = unlisted.filter { !isRefusedAsSecret($0) }
         guard let isBook = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isFeatureEnabled, {
-            await FileSystem.each(candidates, at: \.path) { url, access -> Bool? in
-                guard (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder else { return nil }
-                return ShelfFolderResolver.isSingleBookFolder(url, access: access)
+            await FileSystem.each(candidates, at: \.path) { url, access in
+                access.info(url, followingLinks: true, [.kind]).map { info -> Bool? in
+                    info.kind == .folder ? ShelfFolderResolver.isSingleBookFolder(url, access: access) : nil
+                }
             }
         }) else { return nil }
         var added: [URL] = []
         var refused: [URL] = []
         var notResponding: [URL] = []
+        var unusable: [(URL, BookOpenFailure)] = []
         for (url, book) in zip(candidates, isBook) {
             switch book {
             case nil: notResponding.append(url)
-            case .some(nil): break
-            case .some(true?): refused.append(url)
-            case .some(false?):
+            case .failure(let problem): unusable.append((url, problem == .notFound ? .missing : .unreadable))
+            case .success(nil): break
+            case .success(true?): refused.append(url)
+            case .success(false?):
                 await folderAccess?.add(url: url)
                 added.append(url)
             }
@@ -205,7 +210,7 @@ enum SmartLibraryTargetAdding {
         // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
         guard isFeatureEnabled() else { return nil }
         added.forEach { store.addFolder($0) }
-        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret, notResponding: notResponding)
+        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret, notResponding: notResponding, unusable: unusable)
     }
 
     /// 足したときの知らせの文。

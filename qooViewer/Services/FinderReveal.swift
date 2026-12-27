@@ -39,12 +39,12 @@ nonisolated enum FinderReveal {
             return
         }
         Task { @MainActor in
-            // 見つからない・応答しないなら鳴らす(以前は黙って何もしなかった。2026-10-06 の応答性の点検 R3-4)。
-            guard case .success(let isDirectory) = await self.isDirectory(at: url) else {
-                UserFeedback.beep()
-                return
+            // 見つからないなら鳴らし、応答しないなら理由を言う(以前は黙って何もしなかった。2026-10-06 の応答性の点検 R3-4)。
+            switch await self.isDirectory(at: url) {
+            case .success(let isDirectory): performReveal(url, isDirectory: isDirectory)
+            case .failure(.timedOut): BookOpenFailure.alertNotResponding([url])
+            case .failure: UserFeedback.beep()
             }
-            performReveal(url, isDirectory: isDirectory)
         }
     }
 

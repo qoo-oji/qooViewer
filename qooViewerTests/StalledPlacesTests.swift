@@ -241,6 +241,23 @@ struct StalledPlacesTests {
         #expect(result.refusal == "The location of “a.cbz” isn’t responding.")
     }
 
+    @Test("スマートライブラリの対象: 消えたフォルダは「本」ではなく「見つかりません」、応答しないフォルダは「応答しません」と言う")
+    func addingSmartFoldersSaysWhyEachWasRefused() async throws {
+        let places = try Places("stalled-target")
+        let suite = PreferencesSuite(label: "stalled-target")
+        let store = SmartLibraryStore(defaults: suite.defaults)
+        let gone = places.temporary.file("gone")
+        let shelf = try places.temporary.directory("shelf")
+        let folders = [gone, places.stalled.deletingLastPathComponent(), shelf, places.plain]
+        let result = try #require(await places.run {
+            await SmartLibraryTargetAdding.add(folders, in: nil, store: store, folderAccess: nil, isFeatureEnabled: { true })
+        })
+        #expect(result.added == [shelf])
+        #expect(result.refusedBooks.isEmpty)
+        #expect(result.refusal(locale: Locale(identifier: "en"))
+            == "The location of “stalled” isn’t responding.\n“gone” can’t be found.")
+    }
+
     @Test("保存データの書き出し: 応答しない本があっても、すべての本を書いて終わる", arguments: [false, true])
     func backupFinishesPastAStalledBook(fails: Bool) async throws {
         let library = try InMemoryLibrary(label: "stalled-export")

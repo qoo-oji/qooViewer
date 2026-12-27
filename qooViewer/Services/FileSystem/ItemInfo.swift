@@ -29,8 +29,12 @@ nonisolated enum ItemProblem: Error, Sendable, Equatable {
     /// `ETIMEDOUT` は機能が分けていない(2026-12-17 に grep で 0 件)ので `other` ―― `timedOut` は窓口の期限(`withDeadline`)が使う。
     init(errno code: Int32) {
         // 応答しない共有は、戻らないだけでなく、こうした失敗を返すことがある。
-        if [EIO, ETIMEDOUT, ENOTCONN, ECONNRESET, ECONNABORTED, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENETUNREACH, ENXIO, ENODEV, ESTALE]
-            .contains(code) { Cancellation.currentProgress?.notePlaceFailure() }
+        switch code {
+        case ETIMEDOUT, ENOTCONN, ECONNRESET, ECONNABORTED, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENETUNREACH:
+            Cancellation.currentProgress?.note(.connection)
+        case EIO, ENXIO, ENODEV, ESTALE: Cancellation.currentProgress?.note(.item)
+        default: break
+        }
         switch code {
         case ENOENT, ENOTDIR: self = .notFound
         case EACCES, EPERM: self = .notPermitted
