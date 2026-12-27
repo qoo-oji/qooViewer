@@ -3,52 +3,6 @@ import SwiftData
 
 /// 保存データの読書位置とスマートライブラリ(書き出しと読み込み)。2026-09-23 に足した。
 extension LibraryImportExportService {
-    /// 読書位置をすべて書き出す。`BookReadingState` はファイルノード識別子を持たないので、
-    /// 同じ本のレイアウト設定が覚えているものを使い、無ければその場で実ファイルから取る
-    /// (`exportLayouts` と同じ手順)。識別子が取れなくても bookID(パス)で書き出す ――
-    /// メタデータと同じで、実ファイルが今そこに無くても書き出せることに意味がある。
-    static func exportReadingStates(stores: Stores) async -> [ExportedBookReadingState] {
-        // 全部の行を書き出す(以前の全件フェッチと同じ)。
-        let states = stores.records.all(ReadingStateRow.self).map(\.row)
-        // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
-        var entries: [ExportedBookReadingState] = []
-        var hints: [(index: Int, hint: BookLocatorHints)] = []
-        // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-        let anchors = stores.layouts.records.anchorsNow(for: states.map(\.bookID))
-        for state in states {
-            let identifier = anchors[state.bookID]?.fileNodeIdentifier
-            if identifier == nil {
-                hints.append((entries.count, bookLocatorHints(
-                    bookID: state.bookID, fileNodeIdentifier: nil, records: stores.layouts.records
-                )))
-            }
-            entries.append(ExportedBookReadingState(
-                bookID: state.bookID,
-                inodeNumber: identifier?.inodeNumber,
-                volumeDeviceNumber: identifier?.volumeDeviceNumber,
-                volumeUUID: identifier?.volumeUUID,
-                lastPageIndex: state.lastPageIndex,
-                lastPageKey: state.lastPageKey,
-                displayMode: state.displayModeRaw,
-                readingDirection: state.readingDirectionRaw,
-                scalingMode: state.scalingModeRaw,
-                updatedAt: state.updatedAt,
-                recordedPageCount: state.recordedPageCount,
-                recordedSourceModificationDate: state.recordedSourceModificationDate,
-                recordedSourceFileSize: state.recordedSourceFileSize,
-                isAtLastPage: state.isAtLastPage ? true : nil
-            ))
-        }
-        // 識別子の取れない本の場所探しと識別子の取得は、まとめて `FileSystem` の上で(`locateAll`)。
-        let located = await locateAll(hints.map(\.hint), identifies: true)
-        for (pending, found) in zip(hints, located) {
-            guard let identifier = found?.identifier else { continue }
-            entries[pending.index].fileNodeIdentifier = identifier
-            stores.layouts.records.backfill(entries[pending.index].bookID, identifier: identifier, recording: .kept)  // 記録のある本を補うだけ
-        }
-        return entries.sorted { $0.bookID < $1.bookID }
-    }
-
     /// 読書位置を取り込む。メタデータと同じく、本を読み直す必要が無い(ページ番号も鍵もそのまま
     /// 写すだけ)ので、実ファイルが今そこに無い本の読書位置もそのまま取り込める。
     ///

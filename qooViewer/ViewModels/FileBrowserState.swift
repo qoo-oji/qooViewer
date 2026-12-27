@@ -1308,8 +1308,7 @@ final class FileBrowserState: ObservableObject {
         case .home:
             return .folder(home)
         case .favorite:
-            guard let id = UUID(uuidString: preferences?.fileBrowserStartupFavoriteID ?? ""),
-                  let item = favoriteLocations?.item(withID: id)
+            guard let item = favoriteLocations?.item(idString: preferences?.fileBrowserStartupFavoriteID ?? "")
             else { return .folder(home) }
             return .folder(item.url)
         case .lastFolder:

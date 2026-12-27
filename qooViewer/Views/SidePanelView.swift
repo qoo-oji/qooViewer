@@ -707,10 +707,20 @@ struct SidePanelView: View {
             // シークレットフォルダそのもの・その中は淡色(2026-10-04 の監査 X-7。足しても一冊も並ばない)。
             // 章ごとの画像フォルダに分けた本(規則 2)も淡色(監査 SP-3・決定 14。本のフォルダは対象にしない ―― 押すと断っていた)。
             // 規則 2 は一覧を読んだ後で分かる(SidePanelBrowserState.chapterBookFolderPaths)。
-            Button("Add to Smart Library Targets") { addToSmartLibrary(entry) }
-                .disabled(appState.isPrivateWindow || smartLibraryStore.containsFolder(entry.url)
-                          || secretFolderStore.contains(path: entry.url.path)
-                          || folderState.chapterBookFolderPaths.contains(entry.url.path))
+            Button("Add to Smart Library Targets") { [weak appState] in
+                guard let isPrivateWindow = appState?.isPrivateWindow, !isPrivateWindow else { return }
+                let locale = preferences.effectiveLocale
+                Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice, weak appState] in
+                    guard let result = await SmartLibraryTargetAdding.add(
+                        [entry.url], in: appState?.opening, store: smartLibraryStore, folderAccess: folderAccess,
+                        isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
+                    ) else { return }
+                    if let message = result.message(locale: locale) { windowNotice(message) } else { UserFeedback.beep() }
+                }
+            }
+            .disabled(appState.isPrivateWindow || smartLibraryStore.containsFolder(entry.url)
+                      || secretFolderStore.contains(path: entry.url.path)
+                      || folderState.chapterBookFolderPaths.contains(entry.url.path))
         }
         if entry.isDirectory {
             Divider()
@@ -730,21 +740,6 @@ struct SidePanelView: View {
         } else {
             Button("Add to Secret Folders") { [secretFolderStore] in secretFolderStore.add(entry.url) }
                 .disabled(appState.isPrivateWindow || secretFolderStore.contains(path: entry.url.path))
-        }
-    }
-
-    /// 「スマートライブラリの対象に追加」。章ごとのフォルダに分けた本(直下に画像が無い本)もここへ来るので、足す前に本かを調べる
-    /// (SmartLibraryTargetAdding。ファイルブラウザの右クリックと同じ規則)。
-    private func addToSmartLibrary(_ entry: DirectoryBrowser.Entry) {
-        let isPrivateWindow = appState.isPrivateWindow
-        guard !isPrivateWindow else { return }
-        let locale = preferences.effectiveLocale
-        Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice, weak appState] in
-            guard let result = await SmartLibraryTargetAdding.add(
-                [entry.url], in: appState?.opening, store: smartLibraryStore, folderAccess: folderAccess,
-                isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
-            ) else { return }
-            if let message = result.message(locale: locale) { windowNotice(message) } else { UserFeedback.beep() }
         }
     }
 

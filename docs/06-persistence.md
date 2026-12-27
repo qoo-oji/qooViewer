@@ -29,7 +29,7 @@
 | メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | 移行のときだけ読む。読めなかったファイルは隣に `drafts.unreadable-<日時>.json` の写しを残し(同じ中身の写しがあれば足さない)、元のファイルも残す(2026-12-16、段 10 ―― 規則の settings.json と同じ形。以前は写しへ移して元を無くしていた) |
 | スマートライブラリ(対象フォルダ・スマートコレクション・ピン留め) | UserDefaults(JSON、`qooViewer.smartLibrary.store`) | `SmartLibraryStore` | 保存データの書き出しに入る(2026-09-23。対象フォルダはパスだけ)。読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
 | スマートライブラリの前回の一覧(写し。消えても集め直せる) | Application Support/SmartLibrary/catalog.json | `SmartLibraryCatalog` | ― |
-| メタデータ生成の母体の記録(コレクション・スマートライブラリの本のパス。写し) | SwiftData `CorpusBook`(行の窓口 `Records`、値は `CorpusBookRow`。本ごとに 1 行で、コレクションの本・スマートライブラリの本・探した対象フォルダの印を持つ。2026-12-16 の段 11 ―― 以前は Application Support/MetadataCorpus/corpus.json。起動の移し替えが表に無い本の行だけを足してファイルを消す ―― 2026-12-18 まで表が空のときだけ移していた) | `MetadataCorpusStore` | 「すべてのデータを削除」で消える(2026-09-23 の 3 回目の監査の中 11 まで残っていた)。付け替えは `BookRecordRelocator.apply`、ゴミ箱へ送った・消した本を外すのは `AppStores.handleFileSystemChange`、外した対象フォルダの本は読みから除き、行は起動の片付け(`dropSmartLibraryBooks`)で消す |
+| メタデータ生成の母体の記録(コレクション・スマートライブラリの本のパス。写し) | SwiftData `CorpusBook`(行の窓口 `Records`、値は `CorpusBookRow`。本ごとに 1 行で、コレクションの本・スマートライブラリの本・探した対象フォルダの印を持つ。2026-12-16 の段 11 ―― 以前は Application Support/MetadataCorpus/corpus.json。起動の移し替えが表に無い本の行だけを足してファイルを消す ―― 2026-12-18 まで表が空のときだけ移していた) | `MetadataCorpusStore` | 「すべてのデータを削除」で消える(2026-09-23 の 3 回目の監査の中 11 まで残っていた)。付け替えは `BookRecordRelocator.apply`、ゴミ箱へ送った・消した本を外すのは `AppStores.fileSystemChangeSubscription`、外した対象フォルダの本は読みから除き、行は起動の片付け(`dropSmartLibraryBooks`)で消す |
 | フォルダ選択パネルの前回位置・固定の保存先 | UserDefaults(パス)+ 固定の保存先のブックマークだけ項目の記録(札 `.exportFolder`) | `LastUsedFolderMemory` | パネルの前回位置はパスだけ(以前はブックマークも書いていたが、読む所が無かった。起動時に消す) |
 | 環境設定で最後に開いていた画面 | UserDefaults | `SettingsNavigator.selectedPaneDefaultsKey` | ― |
 | コレクションのタイル | `~/Library/Caches/<bundle id>/CollectionTiles/<collectionID>-<署名>.jpg` | `CollectionTileImageStore` | **カバーから作り直せるキャッシュ**。上限 128MB、超えたら古いものから。1コレクションにつき新しい2枚まで。起動時に孤児を掃除 |
@@ -361,7 +361,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   付いていく(2026-09-22、利用者の指示)。設定の保存形式は変えず、パス → ブックマークの控え(`FolderSettingBookmarks`。2026-12-13 から
   項目ごとの記録 `ItemRecords` の札 `.folderSetting` に置く ―― 以前は UserDefaults の辞書で、最初の起動で記録へ移して消す)を別に持ち、起動時・アプリに戻ったとき・ボリュームを付けたときに解決して、動いていればアプリの中での移動と同じ `relocate(using:)` に通す
   (その中の本の保存データも同じ組で付け替える)。付け替える相手の並びは `AppStores.relocateSettings(using:)` 1 つで、アプリの中の移動
-  (`handleFileSystemChange`)と外で見つけた移動(`receiveFoundMoves`)の両方が呼ぶ(2026-12-27。以前は 2 か所が別々に並べ、外の移動では
+  (`fileSystemChangeSubscription`)と外で見つけた移動(`receiveFoundMoves`)の両方が呼ぶ(2026-12-27。以前は 2 か所が別々に並べ、外の移動では
   よく使う項目・自動リネームの除外・フォルダのアクセス権の一覧が抜けていた)。**新しいフォルダの設定はこの並びに足す。** アプリの中の移動だけで
   付け替えるのは、自動リネームの対象(外の移動は「移動の提案」で尋ねる)と前回開いていた本。控えはアプリから離れるときと確かめた後に作る(ファイル選択のパネルで選んだ場所は
   その起動の間は読めるので、足した直後に Finder で名前を変えても間に合う)。以前の版で足した、読めない場所の設定は控えを作れず、パスだけのまま。

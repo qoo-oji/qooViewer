@@ -422,7 +422,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
     祖先の名前が変わった・移ったなら、退避せずに付いていく**。中身が変わっていたら読み直し、ツリーにも知らせる(ネットワーク上ではこれが唯一の知らせ)。
     自分の操作が走っている間は読み直さない(済んだ時点で `didChangeFileSystem` が読み直す)。
   - `SidePanelBrowserState`(→ [09](09-ui-and-windows.md))、`FileCutClipboard.forget`。
-  - `AppStores.handleFileSystemChange`: フォルダの設定(よく使う項目など。`relocateSettings`)と、保存データの付け替え(→ [06](06-persistence.md#移動リネームへの追従))が済んでから、棚・履歴の実体確認。
+  - `AppStores.fileSystemChangeSubscription`: フォルダの設定(よく使う項目など。`relocateSettings`)と、保存データの付け替え(→ [06](06-persistence.md#移動リネームへの追従))が済んでから、棚・履歴の実体確認。
 - アプリの**外**での変更は今までどおり FSEvents とアクティブ化。右ペインの見張りは 2026-09-19 に 3 つ直した: 直下のフォルダの中で項目が
   増減したら読み直す(そのフォルダの変更日と変更日順の並びが古いままだった。書き換えだけでは読み直さない)、イベントがあふれた知らせは
   表示中のフォルダの上でも下でも読み直す、初めて張るストリームは一覧を読み始める前のイベント ID から(`FolderWatch.watch(_:startingAt:)`)。
@@ -1008,7 +1008,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 フォルダ(一覧)とツリーの行には「よく使う項目に登録」(`addToFavoriteLocations`、2026-09-14、ユーザー要望)。選んだものが全部フォルダで、
 まだ登録していないものがあるときだけ押せる(全部登録済みなら淡色。シークレットウインドウでも淡色。読み取り専用モードでは押せる)。
 **登録するのはパスだけで、アクセス権は足さない**(一覧に見えている時点で読めている。読めなくなれば行は残って「アクセスを許可…」に落ちる)。
-登録済みかは `FavoriteLocationStore.contains`(`add` と同じ規則でパスをそろえる)。
+登録済みかは `FavoriteLocationStore.items.folder(at:)`(`add` と同じ規則でパスをそろえる)。
 その隣に「スマートライブラリの対象に追加」(`addToSmartLibrary`、2026-09-23、ユーザー要望)。フォルダだけで、まだ対象フォルダでない
 ものがあるときだけ押せる(`SmartLibraryStore.containsFolder`。シークレットウインドウでは淡色、読み取り専用モードでは押せる)。
 環境設定「スマートライブラリを有効にする」が OFF なら項目ごと出さず(`groups(for:includesSmartLibrary:)`)、入り口でも断る。

@@ -121,7 +121,7 @@ final class AppStores: ObservableObject {
     /// 自動アップデート(Sparkle。2026-10-10、AppUpdater の型コメント)。アプリのメニューの「アップデートを確認…」が
     /// `canCheckForUpdates` を読むので allObjectWillChangePublishers に並べる(publish するのは確認の始まりと終わりだけ)。
     let appUpdater: AppUpdater
-    /// アプリ自身がファイルを動かした知らせの購読(`handleFileSystemChange`)。
+    /// アプリ自身がファイルを動かした知らせの購読(受けた後の仕事は `init` の購読の中)。
     private var fileSystemChangeSubscription: AnyCancellable?
     /// フォルダの許可が裏の解決で開いた知らせの購読(`FolderAccessStore.accessGained`)。
     private var folderAccessGainedSubscription: AnyCancellable?
@@ -329,8 +329,36 @@ final class AppStores: ObservableObject {
             // コレクションの実在確認が、アプリの外で名前を変えた本を見つけたら付け替える(ExternalMoveSweeper の型コメント)。
             // 見つけた所はどれも同じ 1 本の知らせ(FoundMoves)へ渡す。
             collectionStore.foundMoves = foundMoves
+            // アプリ自身がファイルを動かした(ファイルブラウザの操作・取り消し・やり直し・自動リネーム。`FileSystemChange` の型コメント)。
+            // ウインドウごとの一覧(ファイルブラウザ・サイドパネル)は自分で受ける。ここはアプリで 1 つのもの:
+            // よく使う項目と保存データを新しいパスへ付け替え、それが済んでから棚・履歴の「実体があるか」を確かめ直す
+            // (以前の契機は起動・アクティブ化・ボリュームの着脱だけで、アプリの中で本を移しても消しても表示が変わらなかった)。
             fileSystemChangeSubscription = changeCenter.changes.sink { [weak self] change in
-                self?.handleFileSystemChange(change)
+                guard let self else { return }
+                // ゴミ箱へ送った・消した本(移った先の無い本)はメタデータ生成の母体から外す(付け替えは `BookRecordRelocator.apply`。
+                // 対象フォルダの印は残す ―― 以前の対象フォルダの鍵と同じ)。
+                removeDisplacedBooksFromCorpus(change)
+                relocateSettings(using: change)
+                // 自動リネームの対象は、アプリの中で利用者が動かしたときだけ付いていく(外の移動は「移動の提案」で利用者が決める。docs/15)。
+                autoRenameStore.relocateTargets(using: change)
+                LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
+                let relocation = bookRecordRelocator.apply(change)
+                lastFileSystemChangeHandling = Task { @MainActor [weak self] in
+                    await relocation.value
+                    guard let self else { return }
+                    // 確かめ直すのは、その一覧の本に関わる変更のときだけ(2026-09-25 の監査)。確かめ直しは全冊のブックマーク解決と stat
+                    // なので、以前はテキストファイル 1 つの名前を変えても・空のフォルダを 1 つ作っても、自動リネームが 1 件動いても、
+                    // 登録した全冊ぶん(共有の上の本ならネットワーク越しに)走っていた。本のパスは付け替えが済んだ後の値で比べる
+                    // (移した本は新しいパスで当たる)。関わらない変更で実体の有無が変わることは無い。
+                    // ライブラリ機能がOFFの間は`CollectionItem`を読まない(ストアの側でも何もしない。CollectionStore.isLibraryFeatureEnabled)。
+                    if self.preferences.libraryFeatureEnabled,
+                       change.touchesAny(of: self.collectionStore.normalizedRegisteredBookPaths()) {
+                        self.collectionStore.scheduleExistenceRefresh()
+                    }
+                    if change.touchesAny(of: Set(self.recentFiles.entries.map { PlaceKey.trimmingTrailingSlashes($0.path) })) {
+                        self.recentFiles.scheduleRefresh()
+                    }
+                }
             }
         }
         // 規則の設定ファイルを読み終えてから行う起動の仕事(規則・下書き・corpus.json はメインの外で読む ―― 2026-12-17 までは
@@ -613,7 +641,7 @@ final class AppStores: ObservableObject {
         FoundMoves { [weak self] relocations in self?.receiveFoundMoves(relocations) ?? .init() }
     }
 
-    /// パスだけで覚えているものを、動いた先へ付け替える。アプリの中の移動(`handleFileSystemChange`)と外で見つけた移動
+    /// パスだけで覚えているものを、動いた先へ付け替える。アプリの中の移動(`fileSystemChangeSubscription`)と外で見つけた移動
     /// (`receiveFoundMoves`)の**どちらもここを通る**(2026-12-27。以前は並びが 2 本あり、外の移動ではよく使う項目・自動リネームの
     /// 除外・フォルダのアクセス権が付いていかなかった)。フォルダを覚える設定を足したら、ここと `folderSettingPaths` へ足す。
     private func relocateSettings(using change: FileSystemChange) {
@@ -723,7 +751,7 @@ final class AppStores: ObservableObject {
             collectionStore.allRegisteredBookIDs().filter { !secret.contains(path: $0) })
     }
 
-    /// 消えた本(この知らせで移った元・消えた項目の下にあり、移った先の無い本)をメタデータ生成の母体から外す(`handleFileSystemChange`)。
+    /// 消えた本(この知らせで移った元・消えた項目の下にあり、移った先の無い本)をメタデータ生成の母体から外す(`fileSystemChangeSubscription`)。
     /// 以前の `MetadataCorpusStore.relocate` の「付け替わらなかった本は外す」と同じ決まり(付け替えそのものは窓口の `rekeyBooks`)。
     private func removeDisplacedBooksFromCorpus(_ change: FileSystemChange) {
         let displaced = change.displacedPathSet
@@ -736,37 +764,6 @@ final class AppStores: ObservableObject {
 
     /// 最後にコレクションの本を写し取ったときの本の顔ぶれの番号(`CollectionStore.itemMembershipRevision`)。
     private var lastRecordedCollectionRevision: UInt64?
-
-    /// アプリ自身がファイルを動かした(ファイルブラウザの操作・取り消し・やり直し・自動リネーム。`FileSystemChange` の型コメント)。
-    /// ウインドウごとの一覧(ファイルブラウザ・サイドパネル)は自分で受ける。ここはアプリで 1 つのもの:
-    /// よく使う項目と保存データを新しいパスへ付け替え、それが済んでから棚・履歴の「実体があるか」を確かめ直す
-    /// (以前の契機は起動・アクティブ化・ボリュームの着脱だけで、アプリの中で本を移しても消しても表示が変わらなかった)。
-    private func handleFileSystemChange(_ change: FileSystemChange) {
-        // ゴミ箱へ送った・消した本(移った先の無い本)はメタデータ生成の母体から外す(付け替えは `BookRecordRelocator.apply`。
-        // 対象フォルダの印は残す ―― 以前の対象フォルダの鍵と同じ)。
-        removeDisplacedBooksFromCorpus(change)
-        relocateSettings(using: change)
-        // 自動リネームの対象は、アプリの中で利用者が動かしたときだけ付いていく(外の移動は「移動の提案」で利用者が決める。docs/15)。
-        autoRenameStore.relocateTargets(using: change)
-        LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
-        let relocation = bookRecordRelocator.apply(change)
-        lastFileSystemChangeHandling = Task { @MainActor [weak self] in
-            await relocation.value
-            guard let self else { return }
-            // 確かめ直すのは、その一覧の本に関わる変更のときだけ(2026-09-25 の監査)。確かめ直しは全冊のブックマーク解決と stat
-            // なので、以前はテキストファイル 1 つの名前を変えても・空のフォルダを 1 つ作っても、自動リネームが 1 件動いても、
-            // 登録した全冊ぶん(共有の上の本ならネットワーク越しに)走っていた。本のパスは付け替えが済んだ後の値で比べる
-            // (移した本は新しいパスで当たる)。関わらない変更で実体の有無が変わることは無い。
-            // ライブラリ機能がOFFの間は`CollectionItem`を読まない(ストアの側でも何もしない。CollectionStore.isLibraryFeatureEnabled)。
-            if self.preferences.libraryFeatureEnabled,
-               change.touchesAny(of: self.collectionStore.normalizedRegisteredBookPaths()) {
-                self.collectionStore.scheduleExistenceRefresh()
-            }
-            if change.touchesAny(of: Set(self.recentFiles.entries.map { PlaceKey.trimmingTrailingSlashes($0.path) })) {
-                self.recentFiles.scheduleRefresh()
-            }
-        }
-    }
 
     /// 張った購読と裏の仕事をすべて畳む。**テストのための口**(アプリの AppStores は終了まで生きる)。InMemoryLibrary.close と
     /// 同じ理由で、deinit に任せず、コンテナを手放す前に呼ぶ(捨てられかけたストアが他のテストの知らせで目を覚まさないように)。

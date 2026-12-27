@@ -60,12 +60,12 @@
 |---|---|---|
 | qooViewer/App/AppStores.swift | relocateSettings | 表 3 |
 | qooViewer/App/AppStores.swift | followFolderSettingsMovedOutsideTheApp | テストから呼べるように見せる |
-| qooViewer/Models/SavedFolder.swift | (ファイルの先頭) | 表 3(新しいファイル。比べ方は `PlaceKey`、付け替えは `FileSystemChange.relocating`) |
+| qooViewer/Models/SavedFolder.swift | (ファイルの先頭) | 表 3(新しいファイル。比べ方は `PlaceKey`、付け替えは `relocated(using:)`) |
 | qooViewer/Models/SavedFolder.swift | url | `FavoriteLocationStore.Item.url` を移す |
 | qooViewer/Models/SavedFolder.swift | folder | 両店の `contains`・`containsFolder` から移す |
 | qooViewer/Models/SavedFolder.swift | add | 両店の `add`・`addFolder` から移す |
 | qooViewer/Models/SavedFolder.swift | importBackup | 両店の `importBackup` から移す |
-| qooViewer/Models/SavedFolder.swift | relocated | 両店の `relocate` から移す(`FileSystemChange.relocating`) |
+| qooViewer/Models/SavedFolder.swift | relocated | 両店の `relocate` と `FileSystemChange.relocating` から移す |
 | qooViewer/Models/SavedFolder.swift | id | 両店の型の欄 |
 | qooViewer/Models/SavedFolder.swift | path | 両店の型の欄 |
 | qooViewer/ViewModels/FavoriteLocationStore.swift | (ファイルの先頭) | `Item` を `SavedFolder` にする |
@@ -75,8 +75,8 @@
 | qooViewer/ViewModels/FavoriteLocationStore.swift | add | 表 3 |
 | qooViewer/ViewModels/FavoriteLocationStore.swift | importBackup | 表 3 |
 | qooViewer/ViewModels/FavoriteLocationStore.swift | item | 型だけ |
-| qooViewer/ViewModels/FavoriteLocationStore.swift | reconcileStartupFavorite | 比べ方を `folder(at:)` へ |
-| qooViewer/ViewModels/FavoriteLocationStore.swift | contains | 表 3 |
+| qooViewer/ViewModels/FavoriteLocationStore.swift | reconcileStartupFavorite | 消す(呼び出し元の `LibraryImportExportService.apply` へ戻す) |
+| qooViewer/ViewModels/FavoriteLocationStore.swift | contains | 消す(呼び出し元の `canAddToFavoriteLocations` へ戻す。テスト用は `FavoriteLocationStoreForTesting.swift`) |
 | qooViewer/ViewModels/FavoriteLocationStore.swift | path | 消す(`PlaceKey.spelling`) |
 | qooViewer/ViewModels/FavoriteLocationStore.swift | importPath | 消す(`PlaceKey.spelling`) |
 | qooViewer/ViewModels/FavoriteLocationStore.swift | relocate | 表 3 |
@@ -94,7 +94,7 @@
 | qooViewer/ViewModels/SecretFolderStore.swift | remove | `folder(at:)` を使う |
 | qooViewer/ViewModels/SecretFolderStore.swift | importBackup | `SavedFolder` の `importBackup` を使う |
 | qooViewer/ViewModels/SecretFolderStore.swift | relocate | `SavedFolder` の `relocated` を使う |
-| qooViewer/Services/FileOperations/FileSystemChange.swift | relocating | 重なりの判定を `PlaceKey` へ |
+| qooViewer/Services/FileOperations/FileSystemChange.swift | relocating | 消す(呼び出し元の `[SavedFolder].relocated` へ戻す) |
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | appliedFavorites | 型だけ |
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | init | 型だけ |
 | qooViewer/Models/AutoRename.swift | target | 表 3 |
@@ -108,7 +108,7 @@
 | qooViewer/ViewModels/BookSavedDataEraser.swift | openBooksNote | `SecretFolderSettingsView.deletionMessage` から移す |
 | qooViewer/Views/SecretFolderSettingsView.swift | deletionMessage | 文を共通の口へ |
 | qooViewer/Views/SecretFolderSettingsView.swift | openSavedBookCount | 消す |
-| qooViewer/Views/SecretFolderSettingsView.swift | deleteData | 絞り込みを消す |
+| qooViewer/Views/SecretFolderSettingsView.swift | deleteData | 消す(呼び出し元の `body` へ戻す) |
 | qooViewer/Views/LibraryCleanupWindow.swift | body | 確認の文(B3) |
 | qooViewer/Views/HistoryCleanupWindow.swift | body | `auxiliaryWindowPresence` を付ける |
 | qooViewer/Views/LibraryExportWindow.swift | body | `auxiliaryWindowPresence` を付ける |
@@ -119,10 +119,10 @@
 | qooViewer/Views/Welcome/CrossFeatureActions.swift | addedMessage | 消す(同じく `message` へ) |
 | qooViewer/Views/Welcome/CrossFeatureActions.swift | body | 欄の宣言だけ(次の型の欄) |
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | addDroppedFolders | 消す(ドロップとパネルが同じ関数を呼ぶ) |
-| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | addFolder | パネルを出すだけにする |
+| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | addFolder | 消す(呼び出し元のボタンへ戻す) |
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | addFolders | `addDroppedFolders` の中身。`SmartLibraryTargetAdding.add` を使う |
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | body | 呼ぶ名前だけ |
-| qooViewer/Views/SidePanelView.swift | addToSmartLibrary | `Result.message` を使う |
+| qooViewer/Views/SidePanelView.swift | addToSmartLibrary | 消す(呼び出し元の `linkedFeatureItems` へ戻す) |
 | qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift | addToSmartLibrary | `Result.message` を使う |
 | qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift | bookFolderCannotBeSmartTarget | 消す |
 | qooViewer/Views/Welcome/HomeBookTransfer.swift | (ファイルの先頭) | `Result` の欄 |
@@ -130,7 +130,7 @@
 | qooViewer/Views/Welcome/HomeBookTransfer.swift | add | 後半を `place` へ |
 | qooViewer/Views/Welcome/HomeBookTransfer.swift | place | 表 3 |
 | qooViewer/Views/Welcome/HomeBookTransfer.swift | cache | 欄の宣言だけ(次の型の欄) |
-| qooViewer/Views/Welcome/AddBooksPanel.swift | addBooks | `CollectionBookAdding.place` を使う |
+| qooViewer/Views/Welcome/AddBooksPanel.swift | addBooks | 消す(呼び出し元の `add` へ戻す) |
 | qooViewer/Views/Welcome/WelcomeView.swift | addDropped | 消えたコレクションの確かめと文の継ぎ足しを消す |
 | qooViewer/Views/Welcome/WelcomeView.swift | addKnownBooks | `CollectionBookAdding.place` を使う |
 | qooViewer/ViewModels/DataUndo/DataUndoStack.swift | relocationSubscription | `BookmarkDeletionUndo` から移す |
@@ -157,7 +157,7 @@
 | qooViewer/ViewModels/RecentFilesStore.swift | remove | 欄の宣言だけ(次の型の欄) |
 | qooViewer/Services/Persistence/RecordRow.swift | relocated | 返す型を行の型そのものにする(ブックマークだけが持っていた同じ関数を消せる) |
 | qooViewer/Services/Persistence/BookmarkRow.swift | relocated | 消す |
-| qooViewer/Services/LibraryImportExport/ReadingStatesBackup.swift | exportReadingStates | `ItemRecords.backfill` |
+| qooViewer/Services/LibraryImportExport/ReadingStatesBackup.swift | exportReadingStates | 消す(呼び出し元の `buildExportFile` へ戻す。`ItemRecords.backfill` はそのまま使う) |
 | qooViewer/Services/LibraryImportExport/LibraryImportExportService.swift | policy | 有無を確かめる綴りを `PlaceKey.spelling` へ(2 か所) |
 | qooViewer/ViewModels/AppPreferences.swift | (ファイルの先頭) | コメントの型の名前だけ |
 | qooViewer/ViewModels/FolderSettingBookmarks.swift | (ファイルの先頭) | コメントの列挙だけ |
@@ -173,6 +173,14 @@
 | qooViewerTests/FileBrowser/AutoRenameServiceTests.swift | 書き方の違う同じ対象の試験を足す | テスト |
 | qooViewerTests/StalledPlacesTests.swift | 断りの文 | テスト |
 | qooViewerTests/WelcomeDropHandlingTests.swift | 消えたコレクションの試験を右クリックの入口にも足す | テスト |
+| qooViewer/Services/LibraryJSONSchema.swift | (ファイルの先頭) | 無し(コメントの、消した関数の名前だけ) |
+| qooViewer/ViewModels/FolderAccessStore.swift | (ファイルの先頭) | 無し(コメントの、消した関数の名前だけ) |
+| qooViewer/ViewModels/MetadataCorpusStore.swift | (ファイルの先頭) | 無し(コメントの、消した関数の名前だけ) |
+| qooViewer/Views/SecretFolderSettingsView.swift | body | `deleteData` を呼び出し元へ戻す |
+| qooViewer/Views/Welcome/AddBooksPanel.swift | add | `addBooks`・`finishAdding` を呼び出し元へ戻す |
+| qooViewer/Views/Welcome/AddBooksPanel.swift | finishAdding | 消す(`add` へ戻す) |
+| qooViewerTests/Support/AppStoresHarness.swift | コメントの、消した関数の名前だけ | テスト |
+| qooViewerTests/Support/FavoriteLocationStoreForTesting.swift | `contains` を `FavoriteLocationStore` から移す | テスト |
 
 ## 表 6 確かめ
 

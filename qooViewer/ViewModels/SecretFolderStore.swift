@@ -137,7 +137,7 @@ final class SecretFolderStore: ObservableObject {
         setFolders(folders.filter { PlaceKey(path: $0) != target })
     }
 
-    /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(規則は FileSystemChange.relocating)。
+    /// アプリ自身・アプリの外で名前を変えた・移したフォルダの登録を付け替える(規則は `[SavedFolder].relocated(using:)`)。
     func relocate(using change: FileSystemChange) {
         if let relocated = saved.relocated(using: change) { setFolders(relocated.map(\.path)) }
     }

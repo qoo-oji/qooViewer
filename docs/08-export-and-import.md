@@ -363,7 +363,7 @@
   環境設定「起動時のフォルダ: よく使う項目」で選んでいる項目は、id ではなく**パス**でも書く(`startupFavoritePath`。省略できる欄。
   2026-10-04 の監査 ST-12)。設定が持つのは項目の id で、項目は取り込むたびに id を振っていたので、別の Mac へ・上書きで取り込むと選んだ項目が
   外れた。取り込みは、上書きでも手元にあった同じ場所の項目(`PlaceKey` で比べる。`[SavedFolder].importBackup`)の id を使い続け、最後に設定の id がどの項目でもなければこのパスの項目の id を
-  入れ直す(`FavoriteLocationStore.reconcileStartupFavorite`。これより前の JSON では何もしない)。
+  入れ直す(`LibraryImportExportService.apply`。これより前の JSON では何もしない)。
   規則の対象フォルダからは **`bookmark`・`volumeUUID`・`confirmedSignature` を落として書く**
   (`ExportedAutoRenameRule`)。**確認の印を別の端末から持ち込んではいけない** ―― 持ち込むと、
   取り込んだ直後から中身を見ずに名前を変え始めることになる(→ [15](15-file-browser.md#自動リネーム2026-09-15ユーザー要望) の §8 の 2)。

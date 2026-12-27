@@ -120,7 +120,14 @@ struct SecretFolderSettingsView: View {
             Text("Delete the saved data and history of the books in this folder?"), isPresented: $deleting.isPresent,
             message: Text(verbatim: deletionMessage)
         ) {
-            if let deleting { deleteData(in: deleting) }
+            guard let deleting else { return }
+            // 保存データは「保存データの削除」ウインドウと同じ一式。開いている本は消さない(どちらも BookSavedDataEraser)。
+            BookSavedDataEraser(
+                collectionStore: collectionStore, bookmarkStore: bookmarkStore,
+                layoutStore: layoutStore, metadataStore: metadataStore, records: Records.required(records)
+            ).deleteAllData(forBookIDs: savedBookIDsByFolder[deleting] ?? [])
+            recentFiles.remove(historyEntries(in: deleting))
+            recount()
         }
     }
 
@@ -220,17 +227,6 @@ struct SecretFolderSettingsView: View {
             result[folder] = known.filter { secret.contains(path: $0) }.sorted()
         }
         savedBookIDsByFolder = result
-    }
-
-    /// フォルダの中の本の保存データ(「保存データの削除」ウインドウと同じ一式。BookSavedDataEraser)と履歴を消す。
-    /// 開いている本は見送る(ビューアが行を握っている。ExternalMoveSweeper.excludingOpenBooks と同じ考え方)。
-    private func deleteData(in folder: String) {
-        BookSavedDataEraser(
-            collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, records: Records.required(records)
-        ).deleteAllData(forBookIDs: Array(savedBookIDsByFolder[folder] ?? []))
-        recentFiles.remove(historyEntries(in: folder))
-        recount()
     }
 
     private func addFolders() {

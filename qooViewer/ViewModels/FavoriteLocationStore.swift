@@ -57,20 +57,6 @@ final class FavoriteLocationStore: ObservableObject {
         items.first { $0.id.uuidString == idString }
     }
 
-    /// 取り込みの後で、環境設定「起動時のフォルダ: よく使う項目」の相手を合わせ直す(ST-12)。設定の id が今の一覧のどれでもなく、
-    /// 書き出した側で選んでいた項目のパス(`ExportedFileBrowser.startupFavoritePath`)が一覧にあれば、その項目の id を入れる。
-    /// これより前の JSON(パスを持たない)では何もしない(推測で別の項目を選ばない)。
-    func reconcileStartupFavorite(preferences: AppPreferences, exportedPath: String?) {
-        guard item(idString: preferences.fileBrowserStartupFavoriteID) == nil, let exportedPath,
-              let match = items.folder(at: exportedPath) else { return }
-        preferences.fileBrowserStartupFavoriteID = match.id.uuidString
-    }
-
-    /// そのフォルダが登録済みか(`add`と同じ規則でパスをそろえて比べる)。
-    func contains(_ folder: URL) -> Bool {
-        items.folder(at: folder.path(percentEncoded: false)) != nil
-    }
-
     func remove(id: UUID) {
         guard items.contains(where: { $0.id == id }) else { return }
         items.removeAll { $0.id == id }
@@ -104,10 +90,6 @@ final class FavoriteLocationStore: ObservableObject {
         items = relocated
         save()
         return true
-    }
-
-    func item(withID id: UUID) -> SavedFolder? {
-        items.first { $0.id == id }
     }
 
     private func save() {

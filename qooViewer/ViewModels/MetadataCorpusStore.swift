@@ -15,7 +15,7 @@ import Foundation
 /// 写しなので保存データの書き出しには入れない(読み込めば、機能が記録し直す)。**記録は行の窓口の表 `CorpusBookRow`**(2026-12-16、
 /// DB 段 11。以前は corpus.json に持ち、起動時にメインで読み、アプリ自身がファイルを動かしたら自分で付け替えていた ―― 今は
 /// `BookRecordRelocator.apply` が窓口の `rekeyBooks` で付け替え、付け替えの知らせ `BookRelocationNotice` で `changes` を送る。
-/// ゴミ箱へ送った・消した本を外すのは `AppStores.handleFileSystemChange` の `removeBooks(where:)`)。以前の置き場からの移し替えは
+/// ゴミ箱へ送った・消した本を外すのは `AppStores.fileSystemChangeSubscription` の `removeBooks(where:)`)。以前の置き場からの移し替えは
 /// `BookListMigration`。
 @MainActor
 final class MetadataCorpusStore {
@@ -115,7 +115,7 @@ final class MetadataCorpusStore {
     }
 
     /// 条件に合う本を記録から外す(シークレットフォルダの本 ―― AppStores.startMetadataGeneration。ゴミ箱へ送った・消した本 ――
-    /// AppStores.handleFileSystemChange)。対象フォルダの印は残す(以前の対象フォルダの鍵と同じ)。
+    /// AppStores.fileSystemChangeSubscription)。対象フォルダの印は残す(以前の対象フォルダの鍵と同じ)。
     func removeBooks(where isRemoved: (String) -> Bool) {
         var changes: [CorpusBookRow] = []
         for row in rowsByBook.values where (row.inCollection || row.inSmartLibrary) && isRemoved(row.bookID) {

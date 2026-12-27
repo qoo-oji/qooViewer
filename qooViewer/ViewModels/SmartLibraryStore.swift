@@ -171,7 +171,7 @@ final class SmartLibraryStore: ObservableObject {
         save()
     }
 
-    /// 名前が変わった・移ったフォルダの登録を新しいパスへ付け替える(規則は FileSystemChange.relocating)。
+    /// 名前が変わった・移ったフォルダの登録を新しいパスへ付け替える(規則は `[SavedFolder].relocated(using:)`)。
     @discardableResult
     func relocate(using change: FileSystemChange) -> Bool {
         guard let relocated = folders.relocated(using: change) else { return false }

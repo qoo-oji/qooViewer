@@ -213,7 +213,13 @@ struct SmartLibrarySidebar: View {
                 }
             }
             Button("Add Folder…", systemImage: "plus") {
-                addFolder()
+                let panel = ChoosingPanel.open(
+                    .folders, allowsMultiple: true,
+                    prompt: locale.text("Add"),
+                    message: locale.text("Choose folders to show in the smart library.")
+                )
+                // このウインドウのシート(2026-09-27。WindowSheet)。
+                WindowSheet.beginChoosing(panel) { urls in addFolders(urls ?? []) }
             }
             .buttonStyle(.link)
             .disabled(!allowsEditing)
@@ -263,17 +269,6 @@ struct SmartLibrarySidebar: View {
                 UserFeedback.beep()
             }
         }
-    }
-
-    /// 「フォルダを追加…」。
-    private func addFolder() {
-        let panel = ChoosingPanel.open(
-            .folders, allowsMultiple: true,
-            prompt: locale.text("Add"),
-            message: locale.text("Choose folders to show in the smart library.")
-        )
-        // このウインドウのシート(2026-09-27。WindowSheet)。
-        WindowSheet.beginChoosing(panel) { urls in addFolders(urls ?? []) }
     }
 
     // MARK: ブラウザ

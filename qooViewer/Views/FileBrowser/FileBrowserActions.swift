@@ -510,7 +510,7 @@ final class FileBrowserActions {
         guard allowsSaving, let favoriteLocations, !entries.isEmpty,
               entries.allSatisfy(\.isNavigableFolder)
         else { return false }
-        return entries.contains { !favoriteLocations.contains($0.url) }
+        return entries.contains { favoriteLocations.items.folder(at: $0.url.path(percentEncoded: false)) == nil }
     }
 
     /// 登録するのはパスだけ。**ここではアクセス権を足さない**: 一覧に見えている時点で読めているフォルダで、読めなくなれば

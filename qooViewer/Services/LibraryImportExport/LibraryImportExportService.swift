@@ -151,9 +151,49 @@ enum LibraryImportExportService {
             file.libraries = await exportCollections(stores: stores)
         }
         if selection.contains(.readingStates) {
-            file.readingStates = await exportReadingStates(
-                stores: stores
-            )
+            // 読書位置をすべて書き出す。`BookReadingState` はファイルノード識別子を持たないので、
+            // 同じ本のレイアウト設定が覚えているものを使い、無ければその場で実ファイルから取る
+            // (`exportLayouts` と同じ手順)。識別子が取れなくても bookID(パス)で書き出す ――
+            // メタデータと同じで、実ファイルが今そこに無くても書き出せることに意味がある。
+            // 全部の行を書き出す(以前の全件フェッチと同じ)。
+            let states = stores.records.all(ReadingStateRow.self).map(\.row)
+            // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
+            var entries: [ExportedBookReadingState] = []
+            var hints: [(index: Int, hint: BookLocatorHints)] = []
+            // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
+            let anchors = stores.layouts.records.anchorsNow(for: states.map(\.bookID))
+            for state in states {
+                let identifier = anchors[state.bookID]?.fileNodeIdentifier
+                if identifier == nil {
+                    hints.append((entries.count, bookLocatorHints(
+                        bookID: state.bookID, fileNodeIdentifier: nil, records: stores.layouts.records
+                    )))
+                }
+                entries.append(ExportedBookReadingState(
+                    bookID: state.bookID,
+                    inodeNumber: identifier?.inodeNumber,
+                    volumeDeviceNumber: identifier?.volumeDeviceNumber,
+                    volumeUUID: identifier?.volumeUUID,
+                    lastPageIndex: state.lastPageIndex,
+                    lastPageKey: state.lastPageKey,
+                    displayMode: state.displayModeRaw,
+                    readingDirection: state.readingDirectionRaw,
+                    scalingMode: state.scalingModeRaw,
+                    updatedAt: state.updatedAt,
+                    recordedPageCount: state.recordedPageCount,
+                    recordedSourceModificationDate: state.recordedSourceModificationDate,
+                    recordedSourceFileSize: state.recordedSourceFileSize,
+                    isAtLastPage: state.isAtLastPage ? true : nil
+                ))
+            }
+            // 識別子の取れない本の場所探しと識別子の取得は、まとめて `FileSystem` の上で(`locateAll`)。
+            let located = await locateAll(hints.map(\.hint), identifies: true)
+            for (pending, found) in zip(hints, located) {
+                guard let identifier = found?.identifier else { continue }
+                entries[pending.index].fileNodeIdentifier = identifier
+                stores.layouts.records.backfill(entries[pending.index].bookID, identifier: identifier, recording: .kept)  // 記録のある本を補うだけ
+            }
+            file.readingStates = entries.sorted { $0.bookID < $1.bookID }
         }
         if selection.contains(.smartLibrary) {
             file.smartLibrary = exportSmartLibrary(stores: stores)
@@ -371,9 +411,12 @@ enum LibraryImportExportService {
         // 「起動時のフォルダ: よく使う項目」の相手を、取り込んだ一覧の id に合わせ直す(2026-10-04 の監査 ST-12。設定の id は
         // 書き出した側の項目のもの)。よく使う項目か設定のどちらかを取り込んだときだけ。
         if (file.fileBrowser != nil && policy(.fileBrowser) != .ignore) || (file.settings != nil && policy(.settings) != .ignore) {
-            stores.favoriteLocations.reconcileStartupFavorite(
-                preferences: stores.preferences, exportedPath: file.fileBrowser?.startupFavoritePath
-            )
+            // 設定の id が今の一覧のどれでもなく、書き出した側で選んでいた項目のパスが一覧にあれば、その項目の id を入れる。
+            // パスを持たない以前の JSON では何もしない(推測で別の項目を選ばない)。
+            if stores.favoriteLocations.item(idString: stores.preferences.fileBrowserStartupFavoriteID) == nil,
+               let path = file.fileBrowser?.startupFavoritePath, let match = stores.favoriteLocations.items.folder(at: path) {
+                stores.preferences.fileBrowserStartupFavoriteID = match.id.uuidString
+            }
         }
         return summary
     }

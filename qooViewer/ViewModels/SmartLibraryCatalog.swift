@@ -302,7 +302,7 @@ final class SmartLibraryCatalog: ObservableObject {
         return task
     }
 
-    /// アプリ自身がファイルを動かした(AppStores.handleFileSystemChange から)。探している場所の中なら探し直す。
+    /// アプリ自身がファイルを動かした(AppStores.relocateSettings から)。探している場所の中なら探し直す。
     func handleFileSystemChange(_ change: FileSystemChange) {
         guard isFeatureEnabled, activeCount > 0 || scanned != nil else { return }
         let roots = scanRoots()

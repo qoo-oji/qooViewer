@@ -153,7 +153,7 @@ final class FolderAccessStore: ObservableObject {
 
     private var volumeObservation: AnyCancellable?
 
-    /// アプリの中で、許可したフォルダ(またはその親)の名前を変えた・移した(AppStores.handleFileSystemChange から)。
+    /// アプリの中で、許可したフォルダ(またはその親)の名前を変えた・移した(AppStores.relocateSettings から)。
     /// 一覧のパスが古いままだと `isPathCovered` が新しいパスを「許可なし」と答えるので、そのフォルダだけ閉じて解決し直す
     /// (ブックマークは移動を追う)。以前は全部のブックマークをメインで解決し直していた(2026-10-04 の監査 ST-16 ―― ローカルの
     /// ものはその場で、ネットワークの上のものは裏で。`reloadInBackground`)。

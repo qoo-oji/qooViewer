@@ -45,8 +45,18 @@ nonisolated extension [SavedFolder] {
         return count - before
     }
 
-    /// 動いたフォルダ(とその配下)を新しいパスへ付け替えた一覧(規則は `FileSystemChange.relocating`)。1 つも動いていなければ nil。
+    /// 動いたフォルダ(とその配下)を新しいパスへ付け替えた一覧。移った先がすでに一覧にあれば、重なったほうを外す(先にあるものを残す)。
+    /// 1 つも動いていなければ nil。
     func relocated(using change: FileSystemChange) -> [SavedFolder]? {
-        change.relocating(self, path: \.path, rebuild: { SavedFolder(id: $0.id, path: $1) })
+        guard !change.relocations.isEmpty else { return nil }
+        var seen = Set<PlaceKey>()
+        var changed = false
+        let relocated = compactMap { folder -> SavedFolder? in
+            let new = change.relocatedPath(for: folder.path).map(PlaceKey.trimmingTrailingSlashes) ?? folder.path
+            if new != folder.path { changed = true }
+            guard seen.insert(PlaceKey(path: new)).inserted else { return nil }
+            return SavedFolder(id: folder.id, path: new)
+        }
+        return changed ? relocated : nil
     }
 }

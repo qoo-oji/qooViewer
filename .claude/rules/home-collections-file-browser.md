@@ -117,7 +117,7 @@ auto rename), so "refresh on app activation" is not enough any more: every such 
 `changeObserver` (only `FileItems.shared` is wired, to `FileSystemChangeCenter.shared`; both file-browser commands and
 `AutoRenameService` use `.shared`), as a `FileSystemChange` carrying old → new paths. Consumers: every `FileBrowserState` and
 `SidePanelBrowserState` (rewrite path-held state, follow a renamed current folder, reload — the only signal on network volumes),
-`FileCutClipboard` (the cut memory is app-wide), and `AppStores.handleFileSystemChange` (folder settings via `relocateSettings`;
+`FileCutClipboard` (the cut memory is app-wide), and `AppStores.fileSystemChangeSubscription` (folder settings via `relocateSettings`;
 `BookRecordRelocator` rekeys the four stores + `BookReadingState` by path, across volumes too, then existence refreshes). New code that
 moves/renames/deletes user files must go through `FileItems` (which touches files only through the FileSystem window's ports), and new UI that mirrors the file system must subscribe. Under tests
 each state gets a private center/clipboard and `AppStores` does not subscribe. Operations on a book open in any viewer are refused

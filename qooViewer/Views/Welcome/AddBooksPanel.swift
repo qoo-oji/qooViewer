@@ -216,19 +216,6 @@ struct AddBooksPanel: View {
         }
     }
 
-    /// 1 回ぶんを足し終えたら、その間に積まれた分を続けて足す(H-7)。待つ間にライブラリ機能が切られていたら足さずに捨てる
-    /// (パネルを出したままでも、切った後に登録しない ―― 選ぶパネルの戻りと同じ確かめ)。
-    ///
-    /// 積まれた分は**今の回と同じ入れ先へ**足す(`into`。今の回で作ったコレクションの id も入っている ―― 2026-10-05 の監査 A6-F1。以前は
-    /// 続けて足すときに入れ先をバインディングから読み直したので、待つ間にパネルを閉じて別のコレクションで開き直すと、そちらへ入った)。
-    private func finishAdding(into: WelcomeLibraryState.AddBooksTarget) {
-        isAdding = false
-        let next = queuedURLs
-        queuedURLs = []
-        guard !next.isEmpty, preferences.libraryFeatureEnabled else { return }
-        add(next, into: into)
-    }
-
     /// 落とされた/選ばれたURLから本だけを拾って登録する。棚(本の並んだフォルダ)は中の本へ
     /// 展開する(CollectionDropClassifier.booksToAdd参照)。
     ///
@@ -247,61 +234,64 @@ struct AddBooksPanel: View {
         let locale = locale
         let dropTarget = given ?? target
         addingTask = Task {
-            let finalTarget = await addBooks(urls, into: dropTarget, order: order, locale: locale)
-            guard !Task.isCancelled else { return }
-            finishAdding(into: finalTarget)
-        }
-    }
-
-    /// `add(_:into:)` の本体。足し終えた後の入れ先(作ったコレクションの id を埋めたもの)を返す。
-    private func addBooks(
-        _ urls: [URL], into dropTarget: WelcomeLibraryState.AddBooksTarget, order: SiblingBookOrder, locale: Locale
-    ) async -> WelcomeLibraryState.AddBooksTarget {
-        var into = dropTarget
-        let classified = await CollectionDropClassifier.classify(urls, order: order)
-        let books = CollectionDropClassifier.booksToAdd(from: classified)
-        // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-        let made = await CollectionStore.makePendingItems(for: books)
-        guard !Task.isCancelled else { return into }
-        // 入れなかったものを知らせる(本でない・応答しない・シークレットフォルダの本)。
-        let ignored = WelcomeDropHandling.refusal(for: classified, locale: locale)
-        var parts = [ignored, made.refusal(locale: locale)]
-        defer { notice = parts.compactMap(\.self).isEmpty ? nil : parts.compactMap(\.self).joined(separator: " ") }
-        guard !made.items.isEmpty else { return into }
-
-        // 待つ間にこのパネル(同じ対象)が別の回でコレクションを作っていれば、それへ入れる。
-        let isPanelTarget = target.id == into.id
-        if isPanelTarget, into.collectionID == nil, let created = target.collectionID { into.collectionID = created }
-        let result: CollectionBookAdding.Result
-        if let collectionID = into.collectionID {
-            guard let placed = CollectionBookAdding.place(
-                made, in: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale
-            ) else { return into }
-            result = placed
-        } else if let library = collectionStore.library(withID: into.libraryID),
-                  let created = collectionStore.createCollection(name: into.name, in: library, items: made.items) {
-            into.collectionID = created.id
-            if isPanelTarget { target.collectionID = created.id }
-            // 名前を決めるときに選ばれていた自動登録フォルダを、行ができたこの時点で
-            // 書き込む(AddBooksTarget.autoFolderのコメント参照)。
-            if let autoFolder = into.autoFolder {
-                collectionStore.setAutoFolder(autoFolder, for: created)
+            var into = dropTarget
+            defer {
+                // 1 回ぶんを足し終えたら、その間に積まれた分を続けて足す(H-7)。待つ間にライブラリ機能が切られていたら足さずに捨てる
+                // (パネルを出したままでも、切った後に登録しない ―― 選ぶパネルの戻りと同じ確かめ)。
+                //
+                // 積まれた分は**今の回と同じ入れ先へ**足す(`into`。今の回で作ったコレクションの id も入っている ―― 2026-10-05 の監査 A6-F1。以前は
+                // 続けて足すときに入れ先をバインディングから読み直したので、待つ間にパネルを閉じて別のコレクションで開き直すと、そちらへ入った)。
+                if !Task.isCancelled {
+                    isAdding = false
+                    let next = queuedURLs
+                    queuedURLs = []
+                    if !next.isEmpty, preferences.libraryFeatureEnabled { add(next, into: into) }
+                }
             }
-            let added = collectionStore.items(in: created, sort: .dateAddedAscending)
-            coverExtractor.enqueue(added)
-            result = CollectionBookAdding.Result(
-                addedTitles: added.map(\.title), requestedCount: made.items.count, collectionName: created.name,
-                refusal: made.refusal(locale: locale), addedItemIDs: added.map(\.id))
-        } else {
-            return into
+            let classified = await CollectionDropClassifier.classify(urls, order: order)
+            let books = CollectionDropClassifier.booksToAdd(from: classified)
+            // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
+            let made = await CollectionStore.makePendingItems(for: books)
+            guard !Task.isCancelled else { return }
+            // 入れなかったものを知らせる(本でない・応答しない・シークレットフォルダの本)。
+            let ignored = WelcomeDropHandling.refusal(for: classified, locale: locale)
+            var parts = [ignored, made.refusal(locale: locale)]
+            defer { notice = parts.compactMap(\.self).isEmpty ? nil : parts.compactMap(\.self).joined(separator: " ") }
+            guard !made.items.isEmpty else { return }
+
+            // 待つ間にこのパネル(同じ対象)が別の回でコレクションを作っていれば、それへ入れる。
+            let isPanelTarget = target.id == into.id
+            if isPanelTarget, into.collectionID == nil, let created = target.collectionID { into.collectionID = created }
+            let result: CollectionBookAdding.Result
+            if let collectionID = into.collectionID {
+                guard let placed = CollectionBookAdding.place(
+                    made, in: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale
+                ) else { return }
+                result = placed
+            } else if let library = collectionStore.library(withID: into.libraryID),
+                      let created = collectionStore.createCollection(name: into.name, in: library, items: made.items) {
+                into.collectionID = created.id
+                if isPanelTarget { target.collectionID = created.id }
+                // 名前を決めるときに選ばれていた自動登録フォルダを、行ができたこの時点で
+                // 書き込む(AddBooksTarget.autoFolderのコメント参照)。
+                if let autoFolder = into.autoFolder {
+                    collectionStore.setAutoFolder(autoFolder, for: created)
+                }
+                let added = collectionStore.items(in: created, sort: .dateAddedAscending)
+                coverExtractor.enqueue(added)
+                result = CollectionBookAdding.Result(
+                    addedTitles: added.map(\.title), requestedCount: made.items.count, collectionName: created.name,
+                    refusal: made.refusal(locale: locale), addedItemIDs: added.map(\.id))
+            } else {
+                return
+            }
+            // 入った順に積む。既に入っていた本はストアが弾いて返さないので、ここには来ない。
+            addedItemIDs.append(contentsOf: result.addedItemIDs)
+            if result.requestedCount == 0 {
+                parts = [result.message(locale: locale)]  // 足せないコレクション(同期している・消えた)
+            } else if result.addedTitles.count < result.requestedCount {
+                parts = [ignored, result.message(locale: locale)]  // 全部入ったなら言わない(このパネルの一覧に並ぶ)
+            }
         }
-        // 入った順に積む。既に入っていた本はストアが弾いて返さないので、ここには来ない。
-        addedItemIDs.append(contentsOf: result.addedItemIDs)
-        if result.requestedCount == 0 {
-            parts = [result.message(locale: locale)]  // 足せないコレクション(同期している・消えた)
-        } else if result.addedTitles.count < result.requestedCount {
-            parts = [ignored, result.message(locale: locale)]  // 全部入ったなら言わない(このパネルの一覧に並ぶ)
-        }
-        return into
     }
 }
