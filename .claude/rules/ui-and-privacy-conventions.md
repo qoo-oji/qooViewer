@@ -62,7 +62,7 @@ paths:
 - **Deleting saved data the user made is undoable** (2026-09-27): bookmarks, history, collections/libraries and removal from a
   collection go through `DataUndoStack` (per book window, `\.dataUndoStack`; tool windows use `ownsDataUndoStack()`), which snapshots
   the values before deleting and re-creates identical rows on ⌘Z — restoring what it can and listing what it could not, with the reason,
-  in a sheet (`DataUndoOutcome.shortfalls` → `DataUndoShortfallSheet`; 2026-12-06). New user-facing deletions of saved data should do the same; files
+  in a sheet (`DataUndoOutcome.shortfalls` → `DataUndoShortfallSheet`; 2026-12-06), and follows books moved while it waits (`DataUndoStep.follow`; 2026-12-27). New user-facing deletions of saved data should do the same; files
   that cannot be rebuilt (collection covers) are removed only when the step leaves the stack (docs/09「その他の小さな約束」).
 - **Private windows record nothing; their write items are dimmed, never removed** (user decision 2026-09-23 — an item
   disappears only when the feature it uses is switched off). What a private window must not write is listed on

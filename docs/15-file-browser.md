@@ -421,8 +421,8 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
   - すべての `FileBrowserState`(`handleFileSystemChange`): 戻る/進む・選択・表示中のフォルダを新しいパスへ付け替え、**表示中のフォルダ自身か
     祖先の名前が変わった・移ったなら、退避せずに付いていく**。中身が変わっていたら読み直し、ツリーにも知らせる(ネットワーク上ではこれが唯一の知らせ)。
     自分の操作が走っている間は読み直さない(済んだ時点で `didChangeFileSystem` が読み直す)。
-  - `SidePanelBrowserState`(→ [09](09-ui-and-windows.md))、`FavoriteLocationStore.relocate`(よく使う項目のパス)、`FileCutClipboard.forget`。
-  - `AppStores.handleFileSystemChange`: 保存データの付け替え(→ [06](06-persistence.md#移動リネームへの追従))が済んでから、棚・履歴の実体確認。
+  - `SidePanelBrowserState`(→ [09](09-ui-and-windows.md))、`FileCutClipboard.forget`。
+  - `AppStores.handleFileSystemChange`: フォルダの設定(よく使う項目など。`relocateSettings`)と、保存データの付け替え(→ [06](06-persistence.md#移動リネームへの追従))が済んでから、棚・履歴の実体確認。
 - アプリの**外**での変更は今までどおり FSEvents とアクティブ化。右ペインの見張りは 2026-09-19 に 3 つ直した: 直下のフォルダの中で項目が
   増減したら読み直す(そのフォルダの変更日と変更日順の並びが古いままだった。書き換えだけでは読み直さない)、イベントがあふれた知らせは
   表示中のフォルダの上でも下でも読み直す、初めて張るストリームは一覧を読み始める前のイベント ID から(`FolderWatch.watch(_:startingAt:)`)。
@@ -1013,10 +1013,9 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 ものがあるときだけ押せる(`SmartLibraryStore.containsFolder`。シークレットウインドウでは淡色、読み取り専用モードでは押せる)。
 環境設定「スマートライブラリを有効にする」が OFF なら項目ごと出さず(`groups(for:includesSmartLibrary:)`)、入り口でも断る。
 **1 冊の本になるフォルダ(画像フォルダ・章のフォルダ)は足さない** ―― 一覧はフォルダの中を読まないので、押したときに `FileSystem` の上で
-`ShelfFolderResolver.isSingleBookFolder` に訊き、本だったものは除いて、全部が本なら「対象フォルダにはできません」と伝える。その文の題には
-本だったフォルダの名前だけを出し、一緒に選んだシークレットフォルダ(足さない)は理由を説明に添える(2026-10-04 のレビュー R6-5 ―― 以前は
-選んだ名前を全部並べ、シークレットフォルダも「本」と書いた)。
-足したらペインの下の知らせで伝える。読む権限はスマートライブラリの「フォルダを追加…」と同じく `FolderAccessStore.add` に一本化する。
+`ShelfFolderResolver.isSingleBookFolder` に訊き、本だったものは除く。足したことも、足さなかった理由(本・シークレットフォルダなど、理由ごとに 1 行)も、
+ペインの下の知らせで伝える(`SmartLibraryTargetAdding.Result.message`。2026-12-27 までは全部が本のときだけダイアログを出し、一部だけなら黙っていた)。
+読む権限はスマートライブラリの「フォルダを追加…」と同じく `FolderAccessStore.add` に一本化する。
 
 ### ⌥ で入れ替わる項目(2026-09-21、ユーザー要望。Finder と同じ)
 
@@ -2181,7 +2180,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
   (アプリ自身の変更は `FileSystemChange` で届く)。
 - 表示中のフォルダの祖先を**アプリの外で**名前変更・移動されても、アクティブ化まで気づかない(FSEvents に `WatchRoot` を付けていない)。
 - 「同じフォルダのファイルを開く」の一覧は本を開いた時点のもの。右クリックから出したメタデータ・書き出しのシートは出した時点のパスを持つ。
-- 無くなったよく使う項目の行には印が出ない(押すと祖先へ退避する)。履歴は別ボリュームへ移した本を追わない(ブックマークが追えない)。
+- 無くなったよく使う項目の行には印が出ない(押すと祖先へ退避する)。Finder での移動・改名には、控えのブックマークで追えるときだけ付いていく(docs/06)。履歴は別ボリュームへ移した本を追わない(ブックマークが追えない)。
 - ~~ツリーは開いた時点の子を覚えたまま~~(2026-09-14、FSEvents で見張るようにした。「ツリーの三角」)。
 
 書く操作:

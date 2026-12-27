@@ -56,7 +56,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `MetadataRulesStore` | Application Support/qooMeta/settings.json | ファイル名からメタデータを読む規則(qooMeta の同梱の規則との差分)。以前の除外フォルダは読むだけ(`SecretFolderStore` へ移す) |
 | `SecretFolderStore` | UserDefaults(`qooViewer.secretFolders`) | シークレットフォルダ(その中の本は保存データに何も残さない。→ [06](06-persistence.md#シークレットフォルダ2026-10-03)) |
 | `MetadataDraftStore` | Application Support/qooMeta/drafts.json | メタデータの編集ウインドウで直したがロックしていない値 |
-| `SmartLibraryStore` | UserDefaults(JSON) | スマートライブラリの対象フォルダ・スマートコレクション・ピン留め |
+| `SmartLibraryStore` | UserDefaults(JSON) | スマートライブラリの対象フォルダ(`SavedFolder` → [06](06-persistence.md#移動リネームへの追従))・スマートコレクション・ピン留め |
 | `KeyBindingStore` | UserDefaults(JSON) | キー・マウスの割り当て(基本+表示モード別) |
 | `LaunchCoordinator` | メモリ | 最初のウインドウ、開いている全 AppState の弱参照一覧、編集ウインドウへの値渡し |
 | `ProcessResourceSampler` | メモリ | リソースモニタの CPU/メモリ/ディスクの計測 |
@@ -68,7 +68,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `ReplaceBackupJournal.shared` / `ReplaceBackupRecovery` | ディスク(Application Support の JSON) | 1.94 までの版が残した「置き換える」の退避の記録と、起動時の 1 回の復旧(今の版は記録を作らない。段階 4b。`FolderAccessStore` が許可を開いた後に走る。テスト中は動かさない) |
 | `SettingsNavigator` / `AppAppearanceApplier` | メモリ | 環境設定の行き先、外観の適用 |
 | `FileItems.shared`(`Services/FileItems/`) | なし(状態を持たない actor) | ファイルブラウザのコピー・移動・名前の変更・ゴミ箱・完全削除と、書き出し・保存の「1 ファイルを置く」(置く手順は全部で 1 つ ―― [15](15-file-browser.md)。改善要望7 段階 2。画面からは段階 4 の `FileBrowserOperations` が呼ぶ。ペースト・ドラッグ&ドロップも同じ窓口)。取り消し・やり直しの `FileCommandStack` は**ウインドウごと**(`FileBrowserState` が持つ) |
-| `FavoriteLocationStore` | UserDefaults | ファイルブラウザの「よく使う項目」(パスだけ。改善要望7 段階 3)。メニューバーに出ないので `allObjectWillChangePublishers` には足さない(→ [15](15-file-browser.md)) |
+| `FavoriteLocationStore` | UserDefaults | ファイルブラウザの「よく使う項目」(パスだけ。改善要望7 段階 3。対象フォルダと同じ `SavedFolder`)。メニューバーに出ないので `allObjectWillChangePublishers` には足さない(→ [15](15-file-browser.md)) |
 
 **SwiftData のストアは全部が同じ1つの行の窓口 `Records` を共有します。** `ModelContext` は窓口の実行者
 (`RecordExecutor`、専用の直列キュー)だけが 1 つ持ち、ストアと画面は値の行だけを扱います。コンテキストをストアごとに分けた設計は過去に「一方のコンテキストの更新がもう一方に反映されず静かに失敗する」不具合を
@@ -198,7 +198,8 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 使っている窓: 書き出し 3 種(`BookExportViewModel.setPresented`。開いた直後の値は `resetOptionsToDefaults`、CBZ の Volume も)、
 保存データの削除(`LibraryCleanupViewModel.setPresented` ―― 実在の判定も捨てて判定し直す)、保存データの読み込み
 (`LibraryImportWindow.handlePresence`)、コレクション表紙の書き出し・読み込み(`ShelfCoverExportViewModel` /
-`ShelfCoverImportViewModel.setPresented`)、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
+`ShelfCoverImportViewModel.setPresented`)、履歴の削除(選択・検索・確認の相手)、保存データの書き出し(前回の結果。選んだ種類は残す)
+―― この 2 つは ViewModel を持たないので `.auxiliaryWindowPresence` の中で直に捨てる(2026-12-27) ――、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
 `DataUndoStack.removeAll()`)。**新しい補助ウインドウも同じ形にします。** 開くたびに中身を作り直すわけではない(列幅など、
 残っていて困らないものはそのまま)ので、何を捨てるかは窓ごとに `setPresented` のコメントに書きます。
 
