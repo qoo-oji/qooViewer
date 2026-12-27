@@ -763,8 +763,24 @@ actor PageLoader {
         let parts = try PDFImageExtractor.extractParts(
             from: pdfPage, pageNumber: pdfPageIndex + 1, rotationOverride: rotation
         )
-        let extracted = try await Task.detached(priority: .userInitiated) { try PDFImageExtractor.finish(parts) }.value
-        return (extracted.data, extracted.format.fileExtension)
+        // 向きを揃えられなければ投げる(2026-12-27): 違う向きのページを黙って出さない。2026-11-23 には、1 ページのために本全体を失敗させない
+        // よう回す前の画像を出すと決めていたが、回せないのは壊れて復号できない画像と上限を超える画像だけと実測で分かった。
+        return try await Task.detached(priority: .userInitiated) {
+            // 時計回りの回転と同じ変換の向きの指定(時計回り 90° は 6)。
+            let orientation = OrientationBaking.orientation(forClockwiseRotation: parts.rotation)
+            let data: Data?
+            let format: PDFImageExtractor.ImageFormat
+            switch parts.payload {
+            case .jpeg(let jpeg):
+                // `/Rotate` が無く EXIF の向きだけを持つ JPEG は、画素を回さない(PDF の描画は EXIF を見ない)ので、要るのは向きの指定を
+                // 外すことだけ ―― 圧縮し直さずに外れる(「回さない」= 1 を渡す)。
+                (data, format) = (OrientationBaking.bakedForExport(jpeg, orientationOverride: orientation), .jpeg)
+            case .lossless(let image):
+                (data, format) = (OrientationBaking.drawn(image, orientation: orientation).flatMap(ImageDecoder.pngData(from:)), .losslessRaw)
+            }
+            guard let data else { throw PDFImageExtractor.ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber) }
+            return (data, format.fileExtension)
+        }.value
     }
 
     /// exportableImage(at:)が返すであろう拡張子だけを、画像データを読まずに求める。

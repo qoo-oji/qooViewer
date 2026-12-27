@@ -69,6 +69,25 @@
 | qooViewer/ViewModels/BookExportViewModel.swift | resolveCoverOverride | 外部の画像を読めなければ `coverImageUnavailable` を投げる |
 | qooViewer/ViewModels/BookExportViewModel.swift | prepare | 表 3 |
 | qooViewer/ViewModels/BookExportViewModel.swift | exportOne | `prepare` の呼び方(try) |
+| qooViewer/Services/CbzExporter.swift | export | 呼び出し元が 1 つだけの `planEntries`・`resolveStandaloneCover` を中へ戻した(2026-12-27、依頼者の指示) |
+| qooViewer/Services/CbzExporter.swift | planEntries | 消す(同) |
+| qooViewer/Services/CbzExporter.swift | resolveStandaloneCover | 消す(同) |
+| qooViewer/Services/EpubExporter.swift | export | `resolveCover`・`standaloneCoverFile`・`xhtmlFileName(forImage:)` を中へ戻した(同) |
+| qooViewer/Services/EpubExporter.swift | resolveCover | 消す(同) |
+| qooViewer/Services/EpubExporter.swift | xhtmlFileName | 消す(同) |
+| qooViewer/Services/OrientationBaking.swift | encoded | 消す。`bakedForExport` の中へ戻した(同) |
+| qooViewer/Services/OrientationBaking.swift | canvas | 消す。`drawn` の中へ戻した(同) |
+| qooViewer/Services/OrientationBaking.swift | drawn | `canvas(for:)` を中へ戻した(同) |
+| qooViewer/Services/OrientationBaking.swift | orientation | `Data` を受けるものを消す。`PDFExporter.export` は開いた画像からそのまま読む(同) |
+| qooViewer/ViewModels/BookExportViewModel.swift | runExport | `exportOne` を中へ戻した(同) |
+| qooViewer/ViewModels/CoverOverrideController.swift | (ファイルの先頭) | コメントだけ(消した関数の名前) |
+| qooViewer/Services/PDFCatalogAugmenter.swift | (ファイルの先頭) | コメントだけ(同) |
+| qooViewer/Services/LibraryImportExport/BookmarksBackup.swift | (ファイルの先頭) | コメントだけ(同) |
+| qooViewer/Views/Welcome/CollectionDetailView.swift | (ファイルの先頭) | コメントだけ(同) |
+| qooViewer/Views/Export/BookExportRequest.swift | (ファイルの先頭) | コメントだけ(同) |
+| qooViewerTests/Support/ImageOrientation.swift | orientation | テスト(アプリから消した `orientation(of: Data)` の代わり) |
+| qooViewer/Services/PDFImageExtractor.swift | extractParts | 呼び出し元が 1 つだけの `makeImage` を中へ戻した(2026-12-27、依頼者の指示) |
+| qooViewer/Services/PageLoader.swift | exportableImage | 呼び出し元が 1 つだけの `PDFImageExtractor.finish` を中へ戻した(同) |
 | qooViewerTests/Support/ExportHarness.swift | fileURL を足す | テスト |
 | qooViewerTests/Support/PageImageFactory.swift | jpegClaimingHugeSize を足す(ScreenImageTests から移す) | テスト |
 | qooViewerTests/PDFExportTests.swift | 読めないページ・上限・書庫の中の PDF の試験を足す | テスト |

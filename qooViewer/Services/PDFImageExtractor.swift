@@ -69,7 +69,7 @@ nonisolated enum PDFImageExtractor {
         return try format(of: stream, pageNumber: pageNumber)
     }
 
-    /// このページの画像を、書き出しにそのまま使えるバイト列として取り出す(`extractParts` → `finish`)。
+    /// このページの画像を、書き出しにそのまま使えるバイト列として取り出す(`extractParts` → `PageLoader.exportableImage(at:)`)。
     ///
     /// ■ 向きは PDF で見たとおりに焼き込む(2026-11-23、ユーザー判断「描画ソフトに依存しないように」)
     /// 書き出した画像は、**向きの指定(EXIF の Orientation)を持たず、画素そのものが PDF で見たときの向き**になるようにする。
@@ -85,7 +85,7 @@ nonisolated enum PDFImageExtractor {
     /// 読み解く必要がある(`/Rotate` だけを扱う、という判断。docs/08)。
     ///
     /// `extractParts` の結果: ページのストリームを読み、可逆形式なら CGImage を組むところまで(CGPDFPage に触れる部分)。
-    /// PageLoader は PDF の参照を actor に閉じ込めるので、ここだけを actor の上で呼び、重い後半(`finish` ―― 復号・回転・符号化)は
+    /// PageLoader は PDF の参照を actor に閉じ込めるので、ここだけを actor の上で呼び、重い後半(復号・回転・符号化)は
     /// actor の外で行う(2026-11-23 のレビュー: 以前は全部を actor の上で同期に行い、大きなページの書き出しの間、表示の要求が待った)。
     struct ExtractedParts: @unchecked Sendable {
         enum Payload {
@@ -124,36 +124,70 @@ nonisolated enum PDFImageExtractor {
             return ExtractedParts(payload: .jpeg(data), rotation: rotation, pageNumber: pageNumber)
         case .losslessRaw:
             // CoreGraphicsが可逆フィルタを復号済みのサンプル値を返している(.raw)。
-            // ここからCGImageを組み立て、PNGとしてエンコードし直す。
-            guard dataFormat == .raw,
-                  let cgImage = makeImage(from: data, streamDictionary: CGPDFStreamGetDictionary(stream))
-            else {
-                throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber)
-            }
-            return ExtractedParts(payload: .lossless(cgImage), rotation: rotation, pageNumber: pageNumber)
-        }
-    }
+            // ここからCGImageを組み立てる(PNGへの符号化は受け取った側)。
+            //
+            // 対応する色空間はDeviceGray/DeviceRGB/DeviceCMYK、CalGray/CalRGB(それぞれGray/RGB相当
+            // として扱う)、ICCBased(`/N`の成分数から相当する色空間を選ぶ)、Indexed(パレット)。
+            // `/ImageMask true`のステンシルマスクは1bitのグレースケールとして扱う。
+            //
+            // `/SMask`(別ストリームで持つアルファチャンネル)は反映しない。マンガのページ画像で
+            // アルファが使われることは実質的に無く、対応すると復号経路がもう1本必要になるため。
+            // 反映しない場合でも、書き出される画像は元の色そのままの不透明な画像になる。
+            guard dataFormat == .raw, let dictionary = CGPDFStreamGetDictionary(stream)
+            else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+            var width: CGPDFInteger = 0
+            var height: CGPDFInteger = 0
+            guard CGPDFDictionaryGetInteger(dictionary, "Width", &width),
+                  CGPDFDictionaryGetInteger(dictionary, "Height", &height),
+                  // 範囲検査(pixelCount(width:height:)参照)。ここで通した値は以下の掛け算で
+                  // 溢れない(監査で指摘)。
+                  pixelCount(width: width, height: height) != nil,
+                  ImageDecoder.hasAcceptablePixelCount(width: width, height: height)
+            else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
 
-    /// 取り出しの後半(`ExtractedParts` のコメント)。PDF の参照に触れないので、どのスレッドで呼んでもよい。
-    ///
-    /// **向きを揃えられなければ投げる**(2026-12-27): 違う向きのページを黙って出さない。2026-11-23 には、1 ページのために本全体を失敗させない
-    /// よう回す前の画像を出すと決めていたが、回せないのは壊れて復号できない画像と上限を超える画像だけと実測で分かった。
-    ///
-    /// `/Rotate` が無く EXIF の向きだけを持つ JPEG は、画素を回さない(PDF の描画は EXIF を見ない)ので、要るのは向きの指定を外すこと
-    /// だけ ―― 圧縮し直さずに外れる(`bakedForExport` へ「回さない」= 1 を渡す)。
-    static func finish(_ parts: ExtractedParts) throws -> (data: Data, format: ImageFormat) {
-        // 時計回りの回転と同じ変換の向きの指定(時計回り 90° は 6)。
-        let orientation = OrientationBaking.orientation(forClockwiseRotation: parts.rotation)
-        let data: Data?
-        let format: ImageFormat
-        switch parts.payload {
-        case .jpeg(let jpeg):
-            (data, format) = (OrientationBaking.bakedForExport(jpeg, orientationOverride: orientation), .jpeg)
-        case .lossless(let image):
-            (data, format) = (OrientationBaking.drawn(image, orientation: orientation).flatMap(ImageDecoder.pngData(from:)), .losslessRaw)
+            var isImageMask: CGPDFBoolean = 0
+            CGPDFDictionaryGetBoolean(dictionary, "ImageMask", &isImageMask)
+
+            var bitsPerComponent: CGPDFInteger = 0
+            if !CGPDFDictionaryGetInteger(dictionary, "BitsPerComponent", &bitsPerComponent) {
+                // ImageMaskは仕様上必ず1bit。BitsPerComponent自体が省略されていることがある。
+                bitsPerComponent = isImageMask != 0 ? 1 : 8
+            }
+            // 仕様外の値(負・巨大)は不正なファイルとして扱う(掛け算の溢れよけでもある)。
+            guard validBitsPerComponent.contains(bitsPerComponent) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+
+            let colorSpace: CGColorSpace?
+            let componentCount: Int
+            if isImageMask != 0 {
+                colorSpace = CGColorSpaceCreateDeviceGray()
+                componentCount = 1
+            } else {
+                guard let resolved = resolveColorSpace(in: dictionary) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+                colorSpace = resolved.colorSpace
+                componentCount = resolved.componentCount
+            }
+            guard let colorSpace else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+
+            let bitsPerPixel = componentCount * Int(bitsPerComponent)
+            let bytesPerRow = (Int(width) * bitsPerPixel + 7) / 8
+            guard data.count >= bytesPerRow * Int(height) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+
+            guard let provider = CGDataProvider(data: data as CFData) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+            guard let image = CGImage(
+                width: Int(width),
+                height: Int(height),
+                bitsPerComponent: Int(bitsPerComponent),
+                bitsPerPixel: bitsPerPixel,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+            ) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+            return ExtractedParts(payload: .lossless(image), rotation: rotation, pageNumber: pageNumber)
         }
-        guard let data else { throw ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber) }
-        return (data, format)
     }
 
     // MARK: - 画像ストリームの特定
@@ -361,72 +395,7 @@ nonisolated enum PDFImageExtractor {
         return names
     }
 
-    // MARK: - 復号済みサンプル値 → CGImage
-
-    /// 復号済みのサンプル値と画像ストリームの辞書から、CGImageを組み立てる。
-    ///
-    /// 対応する色空間はDeviceGray/DeviceRGB/DeviceCMYK、CalGray/CalRGB(それぞれGray/RGB相当
-    /// として扱う)、ICCBased(`/N`の成分数から相当する色空間を選ぶ)、Indexed(パレット)。
-    /// `/ImageMask true`のステンシルマスクは1bitのグレースケールとして扱う。
-    ///
-    /// `/SMask`(別ストリームで持つアルファチャンネル)は反映しない。マンガのページ画像で
-    /// アルファが使われることは実質的に無く、対応すると復号経路がもう1本必要になるため。
-    /// 反映しない場合でも、書き出される画像は元の色そのままの不透明な画像になる。
-    private static func makeImage(from data: Data, streamDictionary: CGPDFDictionaryRef?) -> CGImage? {
-        guard let dictionary = streamDictionary else { return nil }
-
-        var width: CGPDFInteger = 0
-        var height: CGPDFInteger = 0
-        guard CGPDFDictionaryGetInteger(dictionary, "Width", &width),
-              CGPDFDictionaryGetInteger(dictionary, "Height", &height),
-              // 範囲検査(pixelCount(width:height:)参照)。ここで通した値は以下の掛け算で
-              // 溢れない(監査で指摘)。
-              pixelCount(width: width, height: height) != nil,
-              ImageDecoder.hasAcceptablePixelCount(width: width, height: height)
-        else { return nil }
-
-        var isImageMask: CGPDFBoolean = 0
-        CGPDFDictionaryGetBoolean(dictionary, "ImageMask", &isImageMask)
-
-        var bitsPerComponent: CGPDFInteger = 0
-        if !CGPDFDictionaryGetInteger(dictionary, "BitsPerComponent", &bitsPerComponent) {
-            // ImageMaskは仕様上必ず1bit。BitsPerComponent自体が省略されていることがある。
-            bitsPerComponent = isImageMask != 0 ? 1 : 8
-        }
-        // 仕様外の値(負・巨大)は不正なファイルとして扱う(掛け算の溢れよけでもある)。
-        guard validBitsPerComponent.contains(bitsPerComponent) else { return nil }
-
-        let colorSpace: CGColorSpace?
-        let componentCount: Int
-        if isImageMask != 0 {
-            colorSpace = CGColorSpaceCreateDeviceGray()
-            componentCount = 1
-        } else {
-            guard let resolved = resolveColorSpace(in: dictionary) else { return nil }
-            colorSpace = resolved.colorSpace
-            componentCount = resolved.componentCount
-        }
-        guard let colorSpace else { return nil }
-
-        let bitsPerPixel = componentCount * Int(bitsPerComponent)
-        let bytesPerRow = (Int(width) * bitsPerPixel + 7) / 8
-        guard data.count >= bytesPerRow * Int(height) else { return nil }
-
-        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
-        return CGImage(
-            width: Int(width),
-            height: Int(height),
-            bitsPerComponent: Int(bitsPerComponent),
-            bitsPerPixel: bitsPerPixel,
-            bytesPerRow: bytesPerRow,
-            space: colorSpace,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: false,
-            intent: .defaultIntent
-        )
-    }
+    // MARK: - 色空間
 
     /// `/ColorSpace`を解決する。名前(DeviceRGBなど)と配列(ICCBased・Indexedなど)の両方に対応する。
     private static func resolveColorSpace(

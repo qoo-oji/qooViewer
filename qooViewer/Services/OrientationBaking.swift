@@ -30,11 +30,6 @@ nonisolated enum OrientationBaking {
         return (1...8).contains(value) ? value : 1
     }
 
-    static func orientation(of data: Data) -> Int {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return 1 }
-        return orientation(of: source)
-    }
-
     /// PDF の `/Rotate`(時計回り、0/90/180/270)と同じ回し方の向きの指定(EXIF の 6 = 時計回り 90°)。
     static func orientation(forClockwiseRotation rotation: Int) -> Int {
         switch rotation {
@@ -66,7 +61,10 @@ nonisolated enum OrientationBaking {
         else { return nil }
         let type = CGImageSourceGetType(source) as String?
         let sameType = asPNG ? nil : type.flatMap { ImageExporter.writableTypeIdentifiers.contains($0) ? $0 : nil }
-        return encoded(oriented, type: sameType ?? UTType.png.identifier)
+        // 向きの指定を付けずに書く。描き先から作った CGImage はメタデータを持たないので、元の EXIF も写らない。
+        let outputType = sameType ?? UTType.png.identifier
+        let isLossy = UTType(outputType)?.conforms(to: .jpeg) == true || UTType(outputType)?.conforms(to: .heic) == true
+        return ImageDecoder.encodedData(oriented, type: outputType, lossyQuality: isLossy ? jpegQuality : nil)
     }
 
     /// JPEG の向きの指定を、**圧縮データに触れずに** 1 へ書き換えたもの(PDF の書き出し用。圧縮データ・画素とも元と同一なことを
@@ -95,24 +93,8 @@ nonisolated enum OrientationBaking {
     static func drawn(_ image: CGImage, orientation: Int) -> CGImage? {
         guard orientation != 1 else { return image }
         let drawing = ImageDecoder.orientedDrawing(of: image, orientation: orientation)
-        guard let context = canvas(for: image, width: drawing.width, height: drawing.height) else { return nil }
-        context.interpolationQuality = .none
-        drawing.prepare(context)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return context.makeImage()
-    }
-
-    /// 向きの指定を付けずに `type` の形式で書く。描き先から作った CGImage はメタデータを持たないので、元の EXIF も写らない。
-    static func encoded(_ image: CGImage, type: String) -> Data? {
-        let isLossy = UTType(type)?.conforms(to: .jpeg) == true || UTType(type)?.conforms(to: .heic) == true
-        return ImageDecoder.encodedData(image, type: type, lossyQuality: isLossy ? jpegQuality : nil)
-    }
-
-    // MARK: - 下回り
-
-    /// 描き先(CGBitmapContext が受け付ける組み合わせだけ)。描き先にできない色空間(ICC の中身による)なら sRGB の 8bit へ
-    /// (色の見え方は CoreGraphics が変換する)。
-    private static func canvas(for image: CGImage, width: Int, height: Int) -> CGContext? {
+        // 描き先(CGBitmapContext が受け付ける組み合わせだけ)。描き先にできない色空間(ICC の中身による)なら sRGB の 8bit へ
+        // (色の見え方は CoreGraphics が変換する)。
         let wide = image.bitsPerComponent == 16
         let hasAlpha = ![.none, .noneSkipLast, .noneSkipFirst].contains(image.alphaInfo)
         var space = image.colorSpace
@@ -133,12 +115,16 @@ nonisolated enum OrientationBaking {
             // アルファ付きのグレーも描き先にできないので RGB へ(値は同じ灰色)。
             format = (srgb, 8, hasAlpha ? alphaRGB : opaqueRGB)
         }
-        return CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: format.1, bytesPerRow: 0,
+        guard let context = CGContext(
+            data: nil, width: drawing.width, height: drawing.height, bitsPerComponent: format.1, bytesPerRow: 0,
             space: format.0, bitmapInfo: format.2
         ) ?? CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            data: nil, width: drawing.width, height: drawing.height, bitsPerComponent: 8, bytesPerRow: 0,
             space: srgb, bitmapInfo: hasAlpha ? alphaRGB : opaqueRGB
-        )
+        ) else { return nil }
+        context.interpolationQuality = .none
+        drawing.prepare(context)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 }

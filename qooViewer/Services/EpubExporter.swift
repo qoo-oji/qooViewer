@@ -43,40 +43,6 @@ nonisolated enum EpubExporter {
         case file(name: String, data: Data, mediaType: String)
     }
 
-    /// input.coverOverrideに従って、実際にカバーとして使う画像を決定する。選ばれていなければ、実質的な先頭ページ。
-    /// 選んだものを用意できなければ投げる(黙って先頭ページに替えない。2026-12-27)。
-    private static func resolveCover(input: BookExportInput, prepared: [PreparedPage], source: BookExportSource) async throws -> ResolvedCover {
-        switch input.coverOverride {
-        case .existingPage(let pageKey):
-            if let index = prepared.firstIndex(where: { $0.originalPageKey == pageKey }) { return .page(index) }
-            // 除外設定により選んだページが実際のspineに含まれていない場合でも、カバーとしては
-            // 使えるようにする(ユーザー要望を汲んだ挙動)。専用ファイルとして別途埋め込む。
-            let image = try await source.coverImage(forPageKey: pageKey)
-            return try standaloneCoverFile(data: image.data, sourceExtension: image.fileExtension, besides: prepared)
-        case .externalFile(let data, let ext):
-            return try standaloneCoverFile(data: data, sourceExtension: ext, besides: prepared)
-        case nil:
-            return .page(0)
-        }
-    }
-
-    /// 本に含まれない専用ファイルとして埋め込むカバー画像。EPUBへそのまま入れられない形式は
-    /// ページ画像と同じくPNGへ変換する(passthroughImageExtensions参照)。名前は cover で、同じ名前のページがあれば番号を付ける。
-    private static func standaloneCoverFile(
-        data: Data, sourceExtension ext: String, besides pages: [PreparedPage]
-    ) throws -> ResolvedCover {
-        let exportExtension = epubImageFileExtension(forSource: ext)
-        guard let exportData = epubImageData(data, sourceExtension: ext) else { throw BookExportError.coverImageUnavailable }
-        var used = Set(pages.map { $0.xhtmlFileName.lowercased() })
-        let xhtmlFileName = PageFileName.unique(base: "cover", extension: "xhtml", numbering: .hyphen, used: &used)
-        return .file(
-            name: (xhtmlFileName as NSString).deletingPathExtension + "." + exportExtension, data: exportData,
-            mediaType: ImageFileFormat.mediaType(forExtension: exportExtension)
-        )
-    }
-
-    // MARK: - 書き出し
-
     /// **`@concurrent`**(2026-10-05 の効率の監査 A4)。この型は `nonisolated` だが、Approachable Concurrency の下の `nonisolated async`
     /// は呼び出し側のアクタで走る(`BookPageListCache.pageList(forBookID:)` のコメント)。書き出しの VM(`@MainActor`)から呼ばれるので、
     /// 以前は画像の取り出し・圧縮・形式の変換・書き込みがすべてメインで走り、書き出しの間ほかのウインドウの操作が引っかかった。
@@ -118,18 +84,44 @@ nonisolated enum EpubExporter {
         // (nfcNormalizedForExportのコメント参照)。
         let bookTitle = ExportText.title(override: input.titleOverride, book: input.book)
 
-        // カバー画像の決定(ユーザー要望: EPUB出力時のカバー画像を選択・変更できるようにしたい)。
-        let cover = try await resolveCover(input: input, prepared: prepared, source: source)
-
+        // カバー画像の決定(ユーザー要望: EPUB出力時のカバー画像を選択・変更できるようにしたい)。選ばれていなければ、実質的な
+        // 先頭ページ。選んだものを用意できなければ投げる(黙って先頭ページに替えない。2026-12-27)。
+        var cover = ResolvedCover.page(0)
         // Apple Books互換性(ユーザー要望): カバー画像をproperties="cover-image"だけで
         // マークしていたが、それに加えてEPUB2互換の<guide><reference type="cover">を
         // (XHTMLページへのhrefとして)併記しておくと、カバーの認識がより安定するリーダーが
         // 多いことが知られている。既存ページをカバーに使う場合はそのページ自身のxhtmlを
-        // 指せば済むが、本に含まれない専用ファイルをカバーにした場合(standaloneFile)は
-        // 参照先のXHTMLページが無いため、ここで専用の"cover.xhtml"を追加で書き出す。
-        let coverXHTMLFileName = switch cover {
-        case .page(let index): prepared[index].xhtmlFileName
-        case .file(let name, _, _): xhtmlFileName(forImage: name)
+        // 指せば済むが、本に含まれない専用ファイルをカバーにした場合は
+        // 参照先のXHTMLページが無いため、下で専用のxhtmlを追加で書き出す。
+        var coverXHTMLFileName = prepared[0].xhtmlFileName
+        var standaloneCover: (data: Data, fileExtension: String)?
+        switch input.coverOverride {
+        case .existingPage(let pageKey):
+            if let index = prepared.firstIndex(where: { $0.originalPageKey == pageKey }) {
+                cover = .page(index)
+                coverXHTMLFileName = prepared[index].xhtmlFileName
+            } else {
+                // 除外設定により選んだページが実際のspineに含まれていない場合でも、カバーとしては
+                // 使えるようにする(ユーザー要望を汲んだ挙動)。専用ファイルとして別途埋め込む。
+                standaloneCover = try await source.coverImage(forPageKey: pageKey)
+            }
+        case .externalFile(let data, let ext):
+            standaloneCover = (data, ext)
+        case nil:
+            break
+        }
+        if let standaloneCover {
+            // EPUBへそのまま入れられない形式はページ画像と同じくPNGへ変換する(passthroughImageExtensions参照)。
+            // 名前は cover で、同じ名前のページがあれば番号を付ける。
+            let ext = epubImageFileExtension(forSource: standaloneCover.fileExtension)
+            guard let data = epubImageData(standaloneCover.data, sourceExtension: standaloneCover.fileExtension)
+            else { throw BookExportError.coverImageUnavailable }
+            var used = Set(prepared.map { $0.xhtmlFileName.lowercased() })
+            coverXHTMLFileName = PageFileName.unique(base: "cover", extension: "xhtml", numbering: .hyphen, used: &used)
+            cover = .file(
+                name: (coverXHTMLFileName as NSString).deletingPathExtension + "." + ext, data: data,
+                mediaType: ImageFileFormat.mediaType(forExtension: ext)
+            )
         }
 
         return try await ZipWriter.export(.epub, to: destination) { archive in
@@ -194,12 +186,6 @@ nonisolated enum EpubExporter {
             )
             try await archive.add("OEBPS/package.opf", Data(opfXML.utf8))
         }
-    }
-
-    // MARK: - ファイル名の決定(7.2節)
-
-    private static func xhtmlFileName(forImage name: String) -> String {
-        (name as NSString).deletingPathExtension + ".xhtml"
     }
 
     // MARK: - 画像形式の調整

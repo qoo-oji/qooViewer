@@ -10,7 +10,7 @@ import Testing
 /// ここで見るのは**その前後** ―― 材料の集め方(`prepare`)と、出力先への置き方(`write`)。
 ///
 /// 書き込みはテスト用のサブクラスで差し替える。`prepare` と `write` を分けてあるのは、
-/// `exportOne` が `BookLoader.load(from:)` を通る(= 共有のページ一覧キャッシュに触れる)ため。
+/// `runExport` が `BookLoader.load(from:)` を通る(= 共有のページ一覧キャッシュに触れる)ため。
 @MainActor
 struct BookExportViewModelTests {
     /// 実際には書き出さず、材料と「書いた瞬間の様子」だけを控えるサブクラス。

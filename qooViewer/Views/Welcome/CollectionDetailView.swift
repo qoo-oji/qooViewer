@@ -582,7 +582,7 @@ struct CollectionDetailView: View {
     }
 
     /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
-    /// 本はブックマークから解決した URL で渡す(書き出しがスコープを開けて読む。BookExportViewModel.exportOne)。
+    /// 本はブックマークから解決した URL で渡す(書き出しがスコープを開けて読む。BookExportViewModel.runExport)。
     private func startExport(_ itemID: UUID, format: BookExportFormat) {
         guard exportRequest == nil, let item = collectionStore.item(withID: itemID) else { return }
         let bookID = item.bookID

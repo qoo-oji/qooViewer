@@ -120,12 +120,14 @@ nonisolated enum PDFExporter {
                 guard let rawData = await pageLoader.rawImageData(at: originalIndex) else { throw source.unavailable(page) }
                 // 向きは、利用者がビューアで記録した向き(PageRotationOverride)があればそれ、無ければファイルの指定(2026-11-23)。
                 // 埋め込む JPEG の指定は、どちらの場合も圧縮し直さずに 1 へ戻す(losslesslyResettingOrientation は指定の無い画像では nil)。
-                let fileOrientation = OrientationBaking.orientation(of: rawData)
+                var imageSource = CGImageSourceCreateWithData(rawData as CFData, nil)
+                let fileOrientation = imageSource.map { OrientationBaking.orientation(of: $0) } ?? 1
                 let orientation = input.pageRotations[page.sortKey].map(PageRotation.orientation(for:)) ?? fileOrientation
-                let data = fileOrientation == 1
-                    ? rawData : (OrientationBaking.losslesslyResettingOrientation(rawData) ?? rawData)
+                if fileOrientation != 1, let reset = OrientationBaking.losslesslyResettingOrientation(rawData) {
+                    imageSource = CGImageSourceCreateWithData(reset as CFData, nil)
+                }
                 // 素通しの JPEG でも、貼ると画素が全部展開される(2026-12-27 の実測)ので、読み込みと同じ画素数の上限を掛ける。
-                guard let imageSource = CGImageSourceCreateWithData(data as CFData, nil),
+                guard let imageSource,
                       ImageDecoder.hasAcceptablePixelCount(imageSource),
                       let image = CGImageSourceCreateImageAtIndex(imageSource, 0, nil)
                 else { throw source.unavailable(page) }

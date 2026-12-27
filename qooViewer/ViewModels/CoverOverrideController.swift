@@ -20,7 +20,7 @@ import SwiftUI
 /// - 「メタデータの編集」ウインドウのカバー列(§5.4)
 /// - ウェルカム画面のメタデータ編集シート(§5.3)
 ///
-/// 書き出し側に残したのは`BookExportViewModel.resolveCoverOverride`(BookLayoutSettingsを
+/// 書き出し側に残したのは`BookExportViewModel.prepare`(BookLayoutSettingsを
 /// Exporterの語彙へ詰め替えるところ)だけ。読み書きの相手はどちらもLayoutStoreなので、
 /// この切り出しで「同じDBの行を2つの経路が別々に解釈する」形にはならない。
 ///

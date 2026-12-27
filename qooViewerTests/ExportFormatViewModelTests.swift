@@ -12,7 +12,7 @@ import Testing
 /// テストは通ってしまう)。書き出しの中身そのものは段階 3 の `CbzExportTests` などの担当なので、
 /// ここでは「ViewModel の値が出力まで届くか」だけを見る。
 ///
-/// `exportOne` ではなく `prepare` + `write` を呼ぶのは、あちらが `BookLoader.load(from:)` を
+/// `runExport` ではなく `prepare` + `write` を呼ぶのは、あちらが `BookLoader.load(from:)` を
 /// 通る = 共有のページ一覧キャッシュに触れるため(`BookExportViewModelTests` と同じ)。
 @MainActor
 struct ExportFormatViewModelTests {
