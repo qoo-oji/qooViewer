@@ -164,13 +164,13 @@ struct MangaBook: Identifiable, Hashable {
     /// 本を渡したアプリの名前(タイトルの印・知らせの文・「情報を見る」の場所)。ファイルの本は nil。
     nonisolated var handedOverBy: String? { stackNestReference == nil ? nil : "StackNest" }
 
-    /// 渡したアプリが指定した開く位置(参照ファイルの startPage)の `PageRef.id`(形式の文書「What we ask of viewers」)。ファイルの本は nil。
+    /// 渡したアプリが指定した開く位置(参照ファイルの startPage)のページの鍵(`PageRef.sortKey`。形式の文書「What we ask of viewers」)。ファイルの本は nil。
     /// 番号は渡したアプリのページ番号で、**読み込んだままの本**(除外・並べ替えの前。並びは渡したアプリの順 ―― BookLoader)の位置で
-    /// 数える。範囲外なら最後のページ。そのページを利用者が除外していると、並びを組み直した本に ID が無いのでビューアの init は通常の
+    /// 数える。範囲外なら最後のページ。そのページを利用者が除外していると、並びを組み直した本に鍵が無いのでビューアの init は通常の
     /// 判定へ落ちる(環境設定が「尋ねる」なら再開の確認が出る。まれなので受け入れる)。
-    var startPageID: String? {
+    var startPageKey: String? {
         guard let reference = stackNestReference, !pages.isEmpty else { return nil }
-        return pages[StackNestBookReference.clampedStartPage(reference.startPage, pageCount: pages.count)].id
+        return pages[StackNestBookReference.clampedStartPage(reference.startPage, pageCount: pages.count)].sortKey
     }
 
     /// qooViewer から辿れる「本の置き場所」(親フォルダ)があるか。StackNest の本には無い(2026-10-18、利用者の決定「本が置かれて

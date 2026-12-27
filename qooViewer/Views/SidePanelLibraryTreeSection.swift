@@ -101,7 +101,40 @@ struct SidePanelLibraryTreeSection: View {
                 icon: "rectangle.stack", title: row.title, count: count
             )
         case .book(let bookID, _, let exists):
-            bookRow(row, bookID: bookID, exists: exists)
+            let isCurrent = appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: bookID)
+            let itemID = row.objectID
+            HStack(spacing: 6) {
+                // 開閉の三角ぶんの幅を空けて、同じ深さの行と名前の開始位置を揃える。
+                Color.clear.frame(width: Self.chevronWidth, height: 1)
+                SidePanelRowTitle(icon: Self.iconName(forBookID: bookID), title: row.title, isCurrent: isCurrent)
+            }
+            .panelOutlinedContent()
+            // 実体が見つからない本は、ウェルカム画面のカバーと同じく淡く描く(開こうとすると鳴るだけ)。
+            .opacity(exists ? 1 : 0.45)
+            .sidePanelRow(
+                leading: Self.leadingInset(depth: row.depth), isCurrent: isCurrent,
+                // パス。行に出しているのがメタデータの題(パスに入っていない名前)なら、省略されたその全体も先頭に添える(2026-10-12)。
+                help: bookID.contains(row.title) ? bookID : row.title + "\n" + bookID
+            )
+            .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { open(itemID) }
+            .sidePanelContextHighlight(rowID: "libraryTreeBook:\(itemID.uuidString)")
+            .contextMenu {
+                // 履歴モードの行と同じ並び(ユーザー指定)。ブックマークの解決は選ばれた時点で行う
+                // (行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
+                BookOpenContextMenuItems(
+                    onOpen: { open(itemID) },
+                    onOpenIn: { destination in
+                        guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
+                        let makeRequest = requestMaker(opening: item)
+                        withResolvedURL(item, purpose: .opening) { url in onOpenInNewWindow(makeRequest(url), destination) }
+                    }
+                )
+                Divider()
+                RevealMenuItems { reveal in
+                    guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
+                    withResolvedURL(item) { reveal($0, nil) }
+                }
+            }
         case .empty:
             // 親の深さに合わせて字下げする(ライブラリの下なら1段、コレクションの下なら2段)。
             Text("(Empty)")
@@ -140,43 +173,6 @@ struct SidePanelLibraryTreeSection: View {
         }
     }
 
-    private func bookRow(_ row: Row, bookID: String, exists: Bool) -> some View {
-        let isCurrent = bookID == appState.currentBook?.id
-        let itemID = row.objectID
-        return HStack(spacing: 6) {
-            // 開閉の三角ぶんの幅を空けて、同じ深さの行と名前の開始位置を揃える。
-            Color.clear.frame(width: Self.chevronWidth, height: 1)
-            SidePanelRowTitle(icon: Self.iconName(forBookID: bookID), title: row.title, isCurrent: isCurrent)
-        }
-        .panelOutlinedContent()
-        // 実体が見つからない本は、ウェルカム画面のカバーと同じく淡く描く(開こうとすると鳴るだけ)。
-        .opacity(exists ? 1 : 0.45)
-        .sidePanelRow(
-            leading: Self.leadingInset(depth: row.depth), isCurrent: isCurrent,
-            // パス。行に出しているのがメタデータの題(パスに入っていない名前)なら、省略されたその全体も先頭に添える(2026-10-12)。
-            help: bookID.contains(row.title) ? bookID : row.title + "\n" + bookID
-        )
-        .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { open(itemID) }
-        .sidePanelContextHighlight(rowID: "libraryTreeBook:\(itemID.uuidString)")
-        .contextMenu {
-            // 履歴モードの行と同じ並び(ユーザー指定)。ブックマークの解決は選ばれた時点で行う
-            // (行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
-            BookOpenContextMenuItems(
-                onOpen: { open(itemID) },
-                onOpenIn: { destination in
-                    guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
-                    let makeRequest = requestMaker(opening: item)
-                    withResolvedURL(item, purpose: .opening) { url in onOpenInNewWindow(makeRequest(url), destination) }
-                }
-            )
-            Divider()
-            RevealMenuItems { reveal in
-                guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
-                withResolvedURL(item) { reveal($0, nil) }
-            }
-        }
-    }
-
     /// 行の本を開く。行は値の写しなので、押した時点の行(モデル)をストアから引き直す ―― 写しの後に外された本は鳴らすだけ。
     private func open(_ itemID: UUID) {
         guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
@@ -206,7 +202,9 @@ struct SidePanelLibraryTreeSection: View {
         perform body: @escaping @MainActor (URL) -> Void
     ) {
         guard let records = collectionStore?.records else { return UserFeedback.beep() }
-        BookOpening.locate(item, records: records, for: appState, preferences: preferences, purpose: purpose, intent: intent, perform: body)
+        BookOpening.locate(
+            [(item.bookID, item.title)], records: records, for: appState, purpose: purpose, intent: intent,
+            isEnabled: { [preferences] in preferences.libraryFeatureEnabled }, perform: { body($0[0]) })
     }
 
     /// 本の行のアイコン。コレクションに入るのは書庫・PDF・EPUB・フォルダだけなので、

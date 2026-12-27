@@ -121,7 +121,8 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 
 解決はすべて窓口の `FileAccess.resolveBookmark`(`BookmarkPurpose`。以前の `BookmarkResolution`)を通す。裏で自動に行う解決(在りかの確かめ・移動の検出・カバーの抽出・書き出し・
 取り込み・起動時の復元・パネルの最初の場所)は `.background` = `.withoutMounting` + `.withoutUI`、利用者が本を**開く**
-操作(コレクション・ブックマーク一覧から開く、Finder に表示…)だけ `.userOpen` で従来どおり繋ぎに行く。
+操作(コレクション・スマートライブラリ・履歴・ブックマーク一覧・メタデータの編集から開く、Finder に表示…)だけ `.userOpen` で繋ぎに行く
+(履歴・スマートライブラリ・メタデータの編集の「表示」「登録」は 2026-12-27 に揃えた)。
 引数の既定は `.background`(新しい呼び出しが既定のままでも、ダイアログを出す側には倒れない)。
 
 繋がっていないボリュームの上の本は、`.withoutMounting` で**約 10ms で `NSFileNoSuchFileError`(4)** ―― 実体が無いときと
@@ -162,6 +163,10 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 リネームと**ゴミ箱への移動は解決に成功します**(`bookmarkDataIsStale` が立つだけで、
 `fileExists` も true)。ゴミ箱を空にして初めて失敗します。
 
+解決してから在るかを見るまでの間に、同じボリュームの中で名前が変わった・移った項目は、解決した場所には「無い」と見えます。`ItemStatus.judge` は
+そのとき 1 度だけ解き直します(2026-12-27。約 3 ミリ秒ごとに名前を変え続ける試験で、誤って「無い」と答えたのは 46,290 回中 1,949 回から
+45,361 回中 136 回に減りました)。
+
 ### ボリュームが付いているかは、解決結果から判断しない
 
 未接続のボリュームを指すパスに触ると、ディスクイメージでは**自動で再マウントされました**
@@ -178,7 +183,8 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 
 `FinderReveal` / `PageFileAccess`。フォルダの本のページは実物を選択、書庫や PDF の中のページは
 入れ物のファイルを選択(代わりに「画像を書き出す」の導線を出す)。入れ子書庫のページは
-一時ファイルではなく本を指す。サイドパネルのフォルダブラウザは `NSWorkspace.shared.open`。
+一時ファイルではなく本を指す。開いている本は、Finder で動かされていても今の場所を探して示す(`AppState.locateCurrentBook`。2026-12-27)。
+サイドパネルのフォルダブラウザは `NSWorkspace.shared.open`。
 
 隣の「ファイルブラウザで表示」(`AppState.revealInFileBrowser`)は同じものを qooViewer のファイルブラウザで見せる。
 Finder と違って**読めるのは `FolderAccessStore` に許可のあるフォルダだけ**で、本を 1 冊開いた許可では隣が読めないので、
@@ -504,7 +510,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   タイトルは「(StackNest) 題名」(シークレットウインドウでは「(シークレット) (StackNest) 題名」)。
 - **編集ウインドウ**: 記録のある StackNest の本は、ブックマーク・レイアウトの編集の一覧に記録の名前で並び(形式のバッジは出さない)、開く操作と
   右のページ一覧は「“題名”は渡したアプリから開いてください。」(`BookOpenFailure.opensFromItsApp`)。行は削除できます。
-- **開く位置**: いつも参照ファイルの `startPage` から開き、再開の確認は出しません(`MangaBook.startPageID`。記録を残す本でも同じ)。
+- **開く位置**: いつも参照ファイルの `startPage` から開き、再開の確認は出しません(`MangaBook.startPageKey`。記録を残す本でも同じ)。
   読み方向は、初めて開いたときに manifest の向きを取り込み、以後は qooViewer で切り替えた向きを覚えます(記録を残す本。EPUB・PDF と同じ)。
   最初の案は qooViewer の読書位置を残し、履歴から開き直すと古い `startPage` で開いて巻き戻していました。
 - **本の置き場所が無い**(`MangaBook.hasBrowsableLocation`): 参照ファイルのフォルダは StackNest の受け渡し用の場所で、本の置き場所

@@ -74,7 +74,7 @@ struct BookOpeningCheckTests {
 
     // MARK: - 理由
 
-    @Test("どの答えも理由は 1 つ。履歴の行を残すのは、ボリュームが無い・応答しないのときだけ")
+    @Test("どの答えも理由は 1 つ。履歴の行を取り除くのは、無い・ゴミ箱の中のときだけ")
     func everyStatusHasOneReason() throws {
         let url = URL(filePath: "/books/a.cbz")
         #expect(BookOpenFailure(.present(url)) == nil)
@@ -87,7 +87,7 @@ struct BookOpeningCheckTests {
         #expect(BookOpenFailure(.undetermined(somethingAtRecordedPath: nil)) == .unreadable)
 
         let all: [BookOpenFailure] = [.volumeNotConnected, .inTrash, .missing, .unreadable, .timedOut]
-        #expect(all.filter { !$0.removesEntry } == [.volumeNotConnected, .timedOut])
+        #expect(all.filter(\.removesEntry) == [.inTrash, .missing])
         // 文は履歴の知らせと同じ。ダイアログの題だけが違うのは「無い」(Finder のエイリアスの文)。
         let english = Locale(identifier: "en")
         let messages = all.map { $0.message(name: "Sample", locale: english) }

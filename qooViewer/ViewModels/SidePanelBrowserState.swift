@@ -530,8 +530,8 @@ final class SidePanelBrowserState: ObservableObject {
                 // 「アクセスを許可…」を出すのは、読む権限が無いときだけ。それ以外の失敗は文を出す(SP-8。listingErrorMessage)。
                 var otherFailure: String?
                 if let directory {
-                    var failure = FileBrowserLoadError.classify(error, folder: directory)
-                    if failure == .notFound || failure == .volumeUnavailable {
+                    var failure = FileBrowserLoadError.classify(error)
+                    if failure == .notFound {
                         // ブロッキングする探索は FileSystem の上で(ファイルブラウザの同じ探索と同じ。2026-10-04 の監査 §2-4 ――
                         // 以前は Task.detached で、応答しない共有で協調スレッドを塞いだ)。
                         let ancestor = await FileSystem.read(at: directory) {
@@ -547,7 +547,7 @@ final class SidePanelBrowserState: ObservableObject {
                         failure = .notResponding
                     }
                     switch failure {
-                    case .notFound, .volumeUnavailable, .needsAccess:
+                    case .notFound, .needsAccess:
                         break
                     case .notResponding:
                         guard let self else { return }

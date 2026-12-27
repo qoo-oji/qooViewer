@@ -215,9 +215,7 @@ struct ResetDataSettingsView: View {
         guard !isWaitingToRetryQuit else { return }
         isWaitingToRetryQuit = true
         Task.after(quitDelayAfterReset) {
-            while RunningWorkRegistry.shared.hasRunningWork {
-                try? await Task.sleep(for: .seconds(1))
-            }
+            await RunningWorkRegistry.shared.waitUntilIdle()
             isWaitingToRetryQuit = false
             quitAfterReset()
         }

@@ -610,13 +610,6 @@ final class CollectionStore: ObservableObject {
         items(forBookID: bookID).count
     }
 
-    /// この本を指すセキュリティスコープ付きブックマークのうち最初に見つかったもの
-    /// (BookmarkStoreの同名メソッドと同じ用途)。
-    func anyBookmarkData(forBookID bookID: String) -> Data? {
-        guard !items(forBookID: bookID).isEmpty else { return nil }
-        return records.anchorsNow(for: [bookID])[bookID]?.bookmarkData
-    }
-
     /// 手がかり(窓口 C の記録)。
     var records: ItemRecords { ItemRecords(records: rows) }
 

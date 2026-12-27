@@ -129,8 +129,6 @@ struct RecentFilesAndAccessTests {
         let moved = temporary.file("moved.cbz")
         try Data().write(to: book)
         await store.recordInBackground(url: book).value
-        // 履歴の確かめ直しの最中に動かさない(理由は BookListRowsTests.bookListsFollowInAppMoves)。
-        #expect(await eventuallyHere { !store.isRefreshing })
         try FileManager.default.moveItem(at: book, to: moved)
         // アプリと同じ口: 付け替えの役が履歴の行と記録を同じ計画で動かし、知らせで一覧が作り直される(段 11)。
         await Self.relocator(records).apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
@@ -151,8 +149,6 @@ struct RecentFilesAndAccessTests {
         let moved = temporary.file("moved.cbz")
         try Data().write(to: book)
         await store.recordInBackground(url: book).value
-        // 履歴の確かめ直しの最中に動かさない(理由は BookListRowsTests.bookListsFollowInAppMoves)。
-        #expect(await eventuallyHere { !store.isRefreshing })
         try FileManager.default.moveItem(at: book, to: moved)
         await Self.relocator(records).apply(FileSystemChange(relocations: [.init(from: book, to: moved)])).value
 
@@ -195,10 +191,15 @@ struct RecentFilesAndAccessTests {
         let opened = try await store.resolveForOpening(entry).get()
         #expect(opened.standardizedFileURL.path == book.standardizedFileURL.path)
 
+        // 使えないブックマークの本は、記録したパスにも無くても行が残る(消したのかどうか分からない。2026-12-27)。終わりは、消えたと分かる本の
+        // 行が落ちたことで待つ。
+        let removed = temporary.file("removed.cbz")
+        try Data().write(to: removed)
+        await store.recordInBackground(url: removed).value
+        try FileManager.default.removeItem(at: removed)
         store.scheduleRefresh()
-        // 無い本の行が落ちたら確かめ直しは済んでいる。
-        _ = await eventuallyHere { !store.entries.contains(where: { $0.path == gone.path }) }
-        #expect(store.entries.map(\.path) == [book.path])
+        _ = await eventuallyHere { !store.entries.contains(where: { $0.path == removed.path }) }
+        #expect(store.entries.map(\.path) == [book.path, gone.path])
     }
 
     @Test("「すべて削除」で表の行が消える")

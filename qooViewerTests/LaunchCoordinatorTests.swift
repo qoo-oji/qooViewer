@@ -110,6 +110,19 @@ struct LaunchCoordinatorTests {
         #expect(env.coordinator.openAppState(forBookAt: url, isPrivate: false) === state)
     }
 
+    @Test("綴りだけが違うパス(濁点の持ち方・/private・末尾のスラッシュ)でも、開いているウインドウが見つかる")
+    func anOpenBookIsFoundWhateverTheSpelling() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let url = try env.makeFolder("ガ".precomposedStringWithCanonicalMapping)
+        let state = await env.openWindow(BookOpenRequest(url))
+        let spelled = PlaceKey.spelling(of: url)
+        for path in [spelled, spelled + "/", spelled.decomposedStringWithCanonicalMapping] + (spelled.hasPrefix("/var/") ? ["/private" + spelled] : []) {
+            #expect(env.coordinator.openAppState(forBookAt: URL(filePath: path), isPrivate: false) === state)
+            #expect(env.coordinator.openAppState(forBookID: path) === state)
+        }
+    }
+
     @Test("別の本を開いているウインドウは当たらない")
     func aDifferentBookDoesNotMatch() async throws {
         let env = try Environment()

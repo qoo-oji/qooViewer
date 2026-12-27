@@ -26,20 +26,19 @@ final class BookOpening: ObservableObject {
     /// 本を開いた直後に表示したいページ。「同じフォルダの画像をすべて開く」
     /// (openAllImagesInCurrentFolder)が、直前まで見ていた画像のページへ着地させるために使う。
     ///
-    /// ページ番号ではなく`PageRef.id`(=ファイルのパス)で指定する。フォルダを読み直すと
-    /// ページ数も並びも変わるため、番号では意味を持たないため。
+    /// ページ番号ではなくページの鍵(`PageRef.sortKey`。フォルダの本ではファイルのパス)で指定する。
+    /// フォルダを読み直すとページ数も並びも変わるため、番号では意味を持たないため。
     ///
-    /// **bookIDとの組にしてある。** pageIDだけだと「どの本向けの指定なのか」が失われ、
+    /// **bookIDとの組にしてある。** pageKeyだけだと「どの本向けの指定なのか」が失われ、
     /// 読み込みに失敗したときや、待っている間にユーザーが別の本を開いたときに、
     /// 関係のない本へ誤爆する。フォルダの本のidはフォルダのパスなので、開く前に確定できる。
     ///
     /// 消費するのはViewerView(生成時にViewerViewModelへ渡し、onAppearでclearする)。
-    /// ポーリングで待つ必要が無いので、既存のBookmarkListView.waitAndJump方式より確実。
     @Published private(set) var pendingInitialPage: PendingInitialPage?
 
     struct PendingInitialPage: Equatable {
         let bookID: String
-        let pageID: String
+        let pageKey: String
     }
 
     /// 次に開く本で、保存された読書位置や環境設定「開始ページ」より優先して着地させたい端。
@@ -380,7 +379,7 @@ final class BookOpening: ObservableObject {
         // 着地の付いた読み込みを中止すると(cancelOpen は消さない)残り、後で同じフォルダを履歴などから開いたときに読書位置ではなく
         // そのページへ着地した(2026-10-24 のコードレビュー)。別のウインドウを前面に出して終えたときは触れない(上の早期 return)。
         pendingInitialPage = request.initialPagePath.flatMap { pagePath in
-            request.primaryURL.map { PendingInitialPage(bookID: $0.path, pageID: pagePath) }
+            request.primaryURL.map { PendingInitialPage(bookID: $0.path, pageKey: pagePath) }
         }
         // 一覧の並びも、実際に読み込みを始めるここで置き換える(別のウインドウを前面に出して終えた場合は触れない)。
         bookSequence = request.sequence
@@ -525,7 +524,7 @@ final class BookOpening: ObservableObject {
                             candidate = next
                             skipped += 1
                             // 飛ばした先の本のセキュリティスコープを開く(2026-10-04 のレビューの R7-1)。一覧の並びの本は
-                            // コレクションの項目のブックマークから解いた URL で(`sequenceMaterial(for:)`)、確かめ終えたところでスコープを
+                            // コレクションの項目のブックマークから解いた URL で(`nextReachable`)、確かめ終えたところでスコープを
                             // 閉じて返ってくる。上で開いたのは要求の URL(飛ばした EPUB)のぶんだけなので、ブックマークが唯一の
                             // 許可の本だと読めなかった。
                             if let self { candidateScope = self.adoptCandidateScope(next, replacing: candidateScope, token: token) }
@@ -978,9 +977,12 @@ final class BookOpening: ObservableObject {
             let position = steps.remaining.removeFirst()
             let entry = steps.sequence.entries[position]
             if case .file(let path) = entry, mounts.isOnDisconnectedVolume(URL(fileURLWithPath: path, isDirectory: false)) { continue }
-            let probe = sequenceMaterial(for: entry)
+            // コレクションの本は、開いた後にアプリの中で移していれば項目の今のパスで。
+            var bookID = entry.path
+            if case .collectionItem(let id, _) = entry, let item = appState?.collectionStore?.item(withID: id) { bookID = item.bookID }
+            guard let records = appState?.records else { return .abandoned }
             // 裏の解決 ―― 飛ばす本の共有へ繋ぎに行かない。
-            let status = await StoredBookLocator.check([probe], purpose: .background)[0]
+            let status = await StoredBookLocator.status(forBookID: bookID, records: ItemRecords(records: records), purpose: .background)
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
             if status == .notResponding { return .timedOut(name: URL(filePath: entry.path).lastPathComponent) }
             if let url = status.usableURL { return .found(position: position, url: url) }
@@ -1003,8 +1005,7 @@ final class BookOpening: ObservableObject {
 
     /// 一覧の並び(`bookSequence`)の次/前の本を開く。**見つからない本は飛ばして**その先を試し、端まで無ければ何もしない
     /// (同じフォルダの本へは戻らない ―― 一覧で絞り込んだ範囲の外へ出ないため。利用者の指示 2026-09-22)。
-    /// 開く本の URL の決め方は一覧から開いたときと同じ(コレクションの本は項目のブックマークから、スマートライブラリの本は
-    /// パスから。`sequenceMaterial(for:)`)。
+    /// 開く本の URL の決め方は一覧から開いたときと同じ(記録のブックマークから、無ければパスから)。
     ///
     /// ■ 確かめはすべてメインの外で、1 冊ごとに期限つき(2026-09-22 の 2 回目の監査で指摘)
     /// 以前はコレクションの本をメインで解決・存在確認し(`CollectionStore.resolvedExistingURL`)、見つからない本を飛ばして
@@ -1254,30 +1255,47 @@ final class BookOpening: ObservableObject {
         return isEnabled() && isWanted() ? result : nil
     }
 
-    /// コレクションの本の場所を確かめて `perform` へ渡す(ホームのコレクションの中と、サイドパネルのツリーの共通の入口)。
+    /// 記録している本の場所を確かめて `perform` へ渡す(コレクション・スマートライブラリ・サイドパネルのツリー・開いている本を示すとき)。
+    /// 記録のブックマークで今の場所を探し、繋がっていない共有へは繋ぎに行く。記録の無い本は記録したパスで見る。
     ///
     /// **解決と在るかの確かめはメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前はメインのまま `.userOpen` で解決していて、
     /// 眠っている・応答しない NAS の本だと、SMB のタイムアウト(約 30 秒)まで何も出ないまま固まった(StoredBookLocator の型コメント)。
-    /// 待つ間の札と、待つ間にライブラリ機能が OFF になったときの取りやめは `waitToOpen`。行の値は呼ばれた時点で写し取る(待つ間に
+    /// 待つ間の札と、待つ間に機能が OFF になったときの取りやめは `waitToOpen`。行の値は呼ばれた時点で写し取って渡す(待つ間に
     /// 外されていることがある)。
     ///
-    /// 見つからなければ理由を窓の下に短く知らせる。`missing` があれば、期限切れのほかはそちらへ渡す。
+    /// 見つかった本だけを渡し、見つからない本があれば最初の 1 冊の理由を窓の下に短く知らせる(2026-12-27。以前はスマートライブラリが黙って
+    /// 落とした)。1 冊も無く `missing` があれば、期限切れのほかはその本の番号と理由をそちらへ渡す。
     static func locate(
-        _ item: CollectionItemRow, records: ItemRecords, for appState: AppState?, preferences: AppPreferences,
-        purpose: Wait.Purpose, intent: Intent?, missing: (@MainActor (BookOpenFailure) -> Void)? = nil,
-        perform: @escaping @MainActor (URL) -> Void
+        _ books: [(bookID: String, name: String)], records: ItemRecords, for appState: AppState?,
+        purpose: Wait.Purpose = .locating, intent: Intent? = nil, isEnabled: @escaping @MainActor () -> Bool = { true },
+        missing: (@MainActor (Int, BookOpenFailure) -> Void)? = nil, perform: @escaping @MainActor ([URL]) -> Void
     ) {
-        let (bookID, title) = (item.bookID, item.title)
         Task { @MainActor [weak appState] in
-            let answer = await waitToOpen(
-                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled }
-            ) {
-                await StoredBookLocator.status(forBookID: bookID, records: records, purpose: .userOpen)
+            let folderAccess = appState?.folderAccess
+            let answer = await waitToOpen(in: appState?.opening, purpose, intent: intent, isEnabled: isEnabled) {
+                let materials = await StoredBookLocator.materials(forBookIDs: books.map(\.bookID), records: records)
+                // ブックマークの無い本はフォルダの許可で見るので、起動直後はその裏の解決を待つ(O-5)。1 冊なら、その本を覆う許可だけ。
+                let unmarked = materials.filter { $0.bookmark == nil }.compactMap(\.recordedPath)
+                var grants: (@Sendable () async -> Void)?
+                if !unmarked.isEmpty {
+                    grants = {
+                        if unmarked.count == 1 {
+                            await folderAccess?.waitForPendingResolutions(covering: URL(filePath: unmarked[0]))
+                        } else {
+                            await folderAccess?.waitForPendingResolutions()
+                        }
+                    }
+                }
+                return await StoredBookLocator.check(materials, purpose: .userOpen, after: grants)
             }
             guard let answer else { return }
-            guard let failure = BookOpenFailure(answer) else { return answer.usableURL.map(perform) ?? () }
-            if let missing, failure != .timedOut { return missing(failure) }
-            appState?.postViewerNotice(failure.toast(name: title, locale: preferences.effectiveLocale))
+            let urls = answer.compactMap(\.usableURL)
+            if let index = answer.firstIndex(where: { $0.usableURL == nil }), let failure = BookOpenFailure(answer[index]) {
+                if urls.isEmpty, failure != .timedOut, let missing { return missing(index, failure) }
+                let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
+                appState?.postViewerNotice(failure.toast(name: books[index].name, locale: locale))
+            }
+            if !urls.isEmpty { perform(urls) }
         }
     }
 
@@ -1300,15 +1318,6 @@ final class BookOpening: ObservableObject {
     /// 開く前の下調べ(`open(urls:)`)・同じフォルダの次/前の本を探している最中の仕事。テストが終わりを待つ(2026-10-04 の監査 O-7)。
     /// 取り消しはしない ―― 待った後に開く意図(`isStillWanted`)と表示中の本で、まだ頼んだときのままかを確かめる。
     private(set) var openProbeTask: Task<Void, Never>?
-
-    /// 一覧の並びの 1 冊を確かめる材料。コレクションの本は項目のブックマークから(開く権限でもある ―― パスだけで在るかを確かめると、
-    /// 許可の無い場所の本はサンドボックスで「無い」になる)、スマートライブラリの本と項目が見つからなくなった本は記録したパスで。
-    private func sequenceMaterial(for entry: BookSequence.Entry) -> ItemStatus.Material {
-        if case .collectionItem(let id, _) = entry, let item = appState?.collectionStore?.item(withID: id) {
-            return .init(recordedPath: item.bookID, bookmark: appState?.collectionStore?.anyBookmarkData(forBookID: item.bookID))
-        }
-        return .init(recordedPath: entry.path, bookmark: nil)
-    }
 
     func closeBook() {
         // 開く意図は進めない(R6-1)。閉じるのはスライドショーの末尾・書き出しの後の動作のように、利用者がその場で頼んでいない

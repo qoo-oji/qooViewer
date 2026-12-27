@@ -153,19 +153,21 @@ private enum EditorBookOpening {
 
     /// 本を開いて、編集ウインドウを閉じる。出している窓があれば前へ出し、無ければ手前の窓で開く(それも無ければ新しい窓)。
     ///
-    /// - Parameter pageIndex: 開いた後に飛ぶページ。ページ番号を直接指定してジャンプする手段がperformViewerAction(ViewerActionは
-    ///   相対移動のみ)経由には無いため、ViewerBridge.jumpToPageIndexという専用の橋渡しを使う(jumpToBookmarkと同じ仕組み)。
+    /// - Parameter page: 開くページ(読む順の番号と、ページの鍵)。出している窓へは番号で飛び(ページ番号を直接指定する手段が
+    ///   performViewerAction には無いため、ViewerBridge.jumpToPageIndex という専用の橋渡し)、これから開く本には鍵を要求に載せる
+    ///   (`BookOpenRequest.initialPagePath`。2026-12-27 ―― 以前は開いた後に 5 秒だけ見張って飛び、間に合わなければ着地しなかった)。
     static func open(
-        bookID: String, atPageIndex pageIndex: Int? = nil, records: ItemRecords, pending: PendingBookOpens,
+        bookID: String, at page: (index: Int, key: String)? = nil, records: ItemRecords, pending: PendingBookOpens,
         failure: Binding<EditorBookOpenFailure?>, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction,
         closeEditor: @escaping () -> Void
     ) {
-        if let shown = launchCoordinator.openAppState(forBookID: bookID) {
-            if let pageIndex { shown.viewer?.jumpToPageIndex(pageIndex) }
+        func show(in shown: AppState) {
+            if let page { shown.viewer?.jumpToPageIndex(page.index) }
             shown.hostWindow?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            return closeEditor()
+            closeEditor()
         }
+        if let shown = launchCoordinator.openAppState(forBookID: bookID) { return show(in: shown) }
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
         // いたら開かない ―― 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R7-3)。
         let intent = BookOpening.beginOpenIntentForAnyWindow()
@@ -175,80 +177,27 @@ private enum EditorBookOpening {
             // 読んでいた本を置き換えた ―― 上の「もう開いている窓」はノーマルの窓しか探さないのに)。
             let target = launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
             if let target, !target.opening.isStillWanted(intent) { return }
-            // ジャンプ先の候補を、開く**前**に決める(R7-4。waitAndJump のコメント)。
-            let jump = pageIndex.map {
-                ($0, JumpCandidates(bookID: bookID, url: url, target: target, launchCoordinator: launchCoordinator))
-            }
+            // 動いていたフォルダの本は、ページの鍵(絶対パス)も今の場所のものに。
+            let request = BookOpenRequest(url, initialPagePath: page.map {
+                PageKeyRelocation.relocated($0.key, fromBookID: bookID, toBookID: url.path) ?? $0.key
+            })
+            // 今の場所・行き先の性質で、もう出している窓(動いた本・シークレットウインドウへ回る本)。開くと前へ出るだけなので、ここで飛ぶ。
+            let opensPrivately = target?.isPrivateWindow ?? AppPreferences.isPrivateModeDefault
+            if let shown = launchCoordinator.openAppState(
+                forBookAt: url,
+                isPrivate: opensPrivately || BookWindowOpener.shouldOpenSecretBookPrivately(request, opensPrivately: opensPrivately)
+            ) { return show(in: shown) }
             FileSystem.beginAccess(url).handOff()
             if let target {
-                target.opening.open(url: url, intent: intent)
-                if jump == nil { closeEditor() }
+                target.opening.open(request: request, intent: intent)
+                closeEditor()
             } else {
                 // 本を表示しているウインドウが1つも無いので、引き継ぐ相手がいない。環境設定に従う(BookWindowGroup参照)。
                 // 窓を作るのは BookWindowOpener を通す(監査 O-3。以前は openWindow を直に呼び、シークレットフォルダの本では
                 // ノーマルの窓が一瞬できてから閉じた ―― docs/06「窓を作る所は作る前に回す」)。
                 BookWindowOpener.open(
-                    BookOpenRequest(url), to: .newWindow, from: nil,
-                    launchCoordinator: launchCoordinator, openWindow: openWindow,
-                    onOpened: jump == nil ? closeEditor : nil
-                )
+                    request, to: .newWindow, from: nil, launchCoordinator: launchCoordinator, openWindow: openWindow, onOpened: closeEditor)
             }
-            if let (pageIndex, candidates) = jump {
-                await waitAndJump(
-                    toPageIndex: pageIndex, candidates: candidates, launchCoordinator: launchCoordinator, closeEditor: closeEditor)
-            }
-        }
-    }
-
-    /// ページのダブルクリックで開いた本の、ジャンプしてよい窓(2026-10-04 のレビューの R7-4)。
-    ///
-    /// 開いた先は性質を問わずに探す(監査 O-3: シークレットフォルダの本は開く先からシークレットウインドウへ回る)が、**開く前から
-    /// その本を出していた窓は候補にしない** ―― 以前は全窓から「その本を出している窓」を探したので、同じ本を別のシークレット
-    /// ウインドウで読んでいると、頼んだ窓で読み込みが始まった直後にそちらへ飛んで前へ出し、頼んだ窓はジャンプ無しで着地した。
-    /// 例外は、開く操作がその窓を前へ出すだけで終わる場合: 頼んだ窓と同じ性質で同じ本を出している窓(`BookOpening.open` の重複の
-    /// 判定)と、シークレットウインドウへ回る本のときのシークレットウインドウ(回した先の重複の判定で、出している窓が前に出る)。
-    private struct JumpCandidates {
-        let bookID: String
-        let target: AppState?
-        let shownBefore: Set<ObjectIdentifier>
-        /// 開く操作が前へ出すだけになる、出していた窓。
-        let fronted: ObjectIdentifier?
-        let routesToPrivate: Bool
-
-        @MainActor
-        init(bookID: String, url: URL, target: AppState?, launchCoordinator: LaunchCoordinator) {
-            self.bookID = bookID
-            self.target = target
-            shownBefore = Set(launchCoordinator.allOpenAppStates.filter { $0.currentBook?.id == bookID }.map(ObjectIdentifier.init))
-            let opensPrivately = target?.isPrivateWindow ?? AppPreferences.isPrivateModeDefault
-            fronted = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately).map(ObjectIdentifier.init)
-            routesToPrivate = BookWindowOpener.shouldOpenSecretBookPrivately(BookOpenRequest(url), opensPrivately: opensPrivately)
-        }
-
-        @MainActor
-        func accepts(_ appState: AppState) -> Bool {
-            guard appState.currentBook?.id == bookID, appState.viewer != nil else { return false }
-            let id = ObjectIdentifier(appState)
-            if appState === target || !shownBefore.contains(id) || id == fronted { return true }
-            return routesToPrivate && appState.isPrivateWindow
-        }
-    }
-
-    /// 本が開くのを待って、そのページへ飛ぶ。飛ぶ先は `candidates` が決める(R7-4)。5 秒待って開かなければ(読み込みの失敗は
-    /// その窓が知らせる)やめる。編集ウインドウを閉じた・置き換える「開く」をまた押したらやめる(呼ぶ側の PendingBookOpens の取り消し)。
-    private static func waitAndJump(
-        toPageIndex pageIndex: Int, candidates: JumpCandidates, launchCoordinator: LaunchCoordinator, closeEditor: () -> Void
-    ) async {
-        for _ in 0..<200 {
-            guard !Task.isCancelled else { return }
-            if let appState = launchCoordinator.allOpenAppStates.first(where: candidates.accepts) {
-                appState.viewer?.jumpToPageIndex(pageIndex)
-                appState.hostWindow?.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
-                closeEditor()
-                return
-            }
-            try? await Task.sleep(nanoseconds: 25_000_000)
         }
     }
 }
@@ -1587,7 +1536,7 @@ private struct BookmarkDetailPane: View {
         listAnchorBox.watchRowDoubleClicks(with: doubleClickMonitor) {
             if let selectedPageKey,
                let row = displayedRows.first(where: { $0.pageKey == selectedPageKey }) {
-                openBookAndJump(toPageIndex: row.effectiveReadingIndex)
+                openBook(at: row)
             }
         }
     }
@@ -1717,7 +1666,7 @@ private struct BookmarkDetailPane: View {
                     columnWidths: columnWidths,
                     columnDividerCorrections: columnDividerCorrections,
                     isMoveEnabled: pageFilter == .all,
-                    onJump: { openBookAndJump(toPageIndex: row.effectiveReadingIndex) },
+                    onJump: { openBook(at: row) },
                     onAddBookmark: { addBookmark(atPageIndex: row.effectiveReadingIndex, pageKey: row.pageKey) },
                     selectionClock: pageSelectionClock,
                     onRenameBookmark: { bookmark in
@@ -2141,10 +2090,10 @@ private struct BookmarkDetailPane: View {
     /// サムネイルのダブルクリックでそのページへジャンプする(4.2節)。
     /// 除外ページ(effectiveReadingIndexがnil)は
     /// 通常の読書フローに存在しないため、ジャンプ自体を行わない。
-    private func openBookAndJump(toPageIndex pageIndex: Int?) {
-        guard let pageIndex else { return }
+    private func openBook(at row: BookLayoutEditorViewModel.Row) {
+        guard let index = row.effectiveReadingIndex else { return }
         EditorBookOpening.open(
-            bookID: bookID, atPageIndex: pageIndex, records: layoutStore.records, pending: pendingOpen, failure: $openFailure,
+            bookID: bookID, at: (index, row.pageKey), records: layoutStore.records, pending: pendingOpen, failure: $openFailure,
             launchCoordinator: launchCoordinator, openWindow: openWindow, closeEditor: closeEditorWindow)
     }
 

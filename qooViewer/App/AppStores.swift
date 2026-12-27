@@ -315,6 +315,14 @@ final class AppStores: ObservableObject {
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             metadataStore: metadataStore, collectionStore: collectionStore, records: records
         )
+        // 別のボリュームへ移した本は、元を消してから付け替えが済むまで記録したパスにもブックマークの先にも無い。その間は履歴の行を消さない。
+        recentFiles.pendingMoves = { [bookRecordRelocator, work = RunningWorkRegistry.forCurrentProcess] in
+            guard work?.hasRunningWork == true || bookRecordRelocator.tail != nil else { return nil }
+            return Task {
+                await work?.waitUntilIdle()
+                await bookRecordRelocator.tail?.value
+            }
+        }
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。
         // Dependencies.live() が箱を nil にする)。テストが組み立てるときは、そのテストの箱を渡して配線を確かめる。
         if let changeCenter = dependencies.changeCenter {
@@ -455,7 +463,7 @@ final class AppStores: ObservableObject {
     ///   古いパスに残すと、その行から`bookID`で引く表紙の指定とメタデータが外れる(いったんは止めていた。2026-09-21 の監査の D2)
     /// - 保存データの書き出し・読み込み・削除(コレクションも対象のまま)
     /// - 「このアプリが知っている本」の一覧と、本の実体へ届くための最後の手がかり(`KnownBooks.collect`・
-    ///   `CollectionStore.allRegisteredBookIDs` / `anyBookmarkData(forBookID:)` ―― 「メタデータの編集」「本の書き出し」「保存データの
+    ///   `CollectionStore.allRegisteredBookIDs` ―― 「メタデータの編集」「本の書き出し」「保存データの
     ///   削除」「コレクション表紙の読み込み」)。コレクションにしか無い本も編集・書き出しの対象で、権限もそこにしか無いことがある
     /// これらは登録した本の全件フェッチを伴う(1回引けばキャッシュに残る)。**止めるのは「ライブラリのためだけの仕事」で、
     /// 「`CollectionItem`に触るもの全部」ではない**(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の D1)。

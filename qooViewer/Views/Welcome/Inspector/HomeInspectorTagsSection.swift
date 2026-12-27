@@ -10,7 +10,7 @@ extension Notification.Name {
 /// タグを読む相手。
 nonisolated struct HomeInspectorTagTarget: Hashable, Sendable {
     var url: URL
-    /// コレクションの本のブックマーク(許可したフォルダの外の本は、このスコープの中でしか読めない)。
+    /// コレクションとスマートライブラリの本のブックマーク(動いた先で読む。許可したフォルダの外の本は、このスコープの中でしか読めない)。
     var bookmark: Data?
     /// ファイルブラウザの項目なら、いま見ているフォルダ。利用者が入っていない場所として、TCC の保護下は読まない(docs/15「サンドボックスと TCC の約束」)。
     /// スマートライブラリの対象フォルダとコレクションの本は利用者が選んだ場所なので nil。

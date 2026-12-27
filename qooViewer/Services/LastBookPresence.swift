@@ -22,25 +22,16 @@ nonisolated enum LastBookPresence: Sendable, Equatable {
     static func probe(_ urls: [URL], mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> LastBookPresence {
         var sawUnknown = false
         for url in urls {
-            switch probe(url, mounts: mounts, access: access) {
-            case .present: return .present
-            case .unknown: sawUnknown = true
-            case .absent: break
-            }
+            // 判定は窓口 C(`ItemStatus.judgePath`)。繋がっていないボリュームは綴りだけで分かるので触らない(外れたあとも空のフォルダが
+            // 残ることがある)。開くとき(BookOpening.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る(開かずに見ると、
+            // 在る本がサンドボックスに隠されて見えない)。リンクはたどる: 記号リンクの本は、先が無ければ開けない。
+            let status = ItemStatus.judgePath(url, mounts: mounts, scoped: true, access: access)
+            if status.isGone { continue }
+            if status.usableURL != nil { return .present }
+            sawUnknown = true
         }
         if urls.isEmpty || sawUnknown { return .unknown }
         return .absent
-    }
-
-    private static func probe(_ url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> LastBookPresence {
-        // 判定は窓口 C(`ItemStatus.judgePath`)。繋がっていないボリュームは綴りだけで分かるので触らない(外れたあとも空のフォルダが
-        // 残ることがある)。開くとき(BookOpening.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る(開かずに見ると、
-        // 在る本がサンドボックスに隠されて見えない)。リンクはたどる: 記号リンクの本は、先が無ければ開けない。
-        switch ItemStatus.judgePath(url, mounts: mounts, scoped: true, access: access) {
-        case .present: return .present
-        case .inTrash, .absent, .volumeNotConnected: return .absent
-        case .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .unknown
-        }
     }
 }
 

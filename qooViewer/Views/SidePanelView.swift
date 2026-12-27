@@ -491,7 +491,70 @@ struct SidePanelView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(entries) { entry in
-                                folderRow(entry)
+                                // entry.urlはFileManagerが返した素のURL、highlightedURLは(最近使ったファイルなど
+                                // 経由の場合)セキュリティスコープ付きブックマークから解決したURLであることがあり、
+                                // パスの文字列は同じでも素のURL同士の==比較が一致しないことがある。下のscrollTo側は
+                                // 既にEntry.id(= url.path)を使っておりこの問題を回避できているため、ここも合わせて
+                                // パスで比較する(今の本の行は場所の鍵で ―― 濁点の持ち方などの綴りの違いを除く)。
+                                //
+                                // 強調は 2 種類(2026-10-04 の監査 SP-13・決定 12)。今の本の行(currentBookRowURL)は、どう移動してきても塗りの選択色。
+                                // 「上へ」で出てきたフォルダ(highlightedURL。今の本の行でないとき)は枠だけ ―― 以前は強調が 1 つだけで、戻る/進むで本の
+                                // フォルダへ戻ると今の本の行が強調されず、「上へ」で出たフォルダと見分けもつかなかった。枠は右クリックの枠(アクセント 2pt)
+                                // より細い選択色の 1pt。
+                                let isCurrentBookRow = folderState.currentBookRowURL.map(PlaceKey.init) == PlaceKey(entry.url)
+                                let isHighlighted = !isCurrentBookRow && entry.url.path == folderState.highlightedURL?.path
+                                let label = HStack(spacing: 8) {
+                                    SidePanelRowTitle(
+                                        icon: entry.isDirectory ? "folder" : sidePanelFileIconName(fileName: entry.url.lastPathComponent),
+                                        title: entry.displayName)
+                                }
+                                .panelOutlinedContent()
+                                .sidePanelRow(isCurrent: isCurrentBookRow, help: entry.displayName)
+                                .overlay {
+                                    if isHighlighted {
+                                        SelectionEmphasisReader { tint in Rectangle().strokeBorder(tint, lineWidth: 1) }
+                                    }
+                                }
+                                .panelOutlinedAccent(in: Rectangle(), isEnabled: isHighlighted)
+
+                                // **クリック回数の違う `.onTapGesture` を重ねない**(2026-10-06 の応答性の点検 R8-1)。SP-2 の直しで count: 2 と
+                                // count: 1 を重ねたら、シングルクリックがシステムのダブルクリック間隔(既定 約 0.5 秒)だけ遅れた ―― 同じ不具合を
+                                // お気に入りの編集ウインドウ(削除済み)・BookmarkListView で利用者の報告から直している。クリックはその場で処理し、ダブルクリックの
+                                // 2 回目は読み捨てる(`handleSingleClick`)。1 回目で中へ移った後の 2 回目が、新しい一覧の別の行を開かないように。
+                                let usesDoubleClick = preferences.sidePanelUsesDoubleClick
+                                label.onTapGesture(count: usesDoubleClick ? 2 : 1) {
+                                    if !usesDoubleClick {
+                                        handleSingleClick(rowID: entry.id) { entry.isDirectory ? handleFolderClick(entry) : openFromList(entry.url) }
+                                    } else if entry.isDirectory {
+                                        handleFolderDoubleClick(entry)
+                                    } else {
+                                        openFromList(entry.url)
+                                    }
+                                }
+                                .sidePanelContextHighlight(rowID: "folder:\(entry.id)")
+                                // 上段はディスク上に実在するファイル/フォルダだけを並べているので、
+                                // どの行も素直にFinderで示せる(ユーザー要望)。
+                                .contextMenu {
+                                    // 「開く」系はこの行が1冊の本を指しているときだけ出す。ファイルの行は
+                                    // 開ける形式だけに絞られている(DirectoryBrowser冒頭のコメント参照)ので常に本。
+                                    // フォルダの行は、直下に画像がある=それ自体が1冊の本になるものだけ ―― 奥の本へ
+                                    // たどり着くための中間フォルダには、開くべき本がそもそも無い。
+                                    //
+                                    // 判定にEntryが持っている確定値を使い、ここではディスクを触らない。
+                                    // `.contextMenu`の中身は右クリックの瞬間ではなく**行の本体評価の一部**として
+                                    // 組み立てられるため、ここでI/Oをすると絞り込みの1文字ごとに表示中の全フォルダぶん
+                                    // 走ることになる(DirectoryBrowser.Entry.containsImageFileのコメント参照)。
+                                    if !entry.isDirectory || entry.containsImageFile {
+                                        BookOpenContextMenuItems(
+                                            onOpen: { openFromList(entry.url) },
+                                            onOpenIn: { openInNewWindow(BookOpenRequest(entry.url), $0) }
+                                        )
+                                        Divider()
+                                    }
+                                    // 種類は一覧を読んだ時点で分かっている(渡さないとディスクで確かめる。2026-10-06 の応答性の点検 R3-4)。
+                                    RevealMenuItems { $0(entry.url, entry.isDirectory) }
+                                    linkedFeatureItems(for: entry)
+                                }
                             }
                         }
                         #if DEBUG
@@ -625,73 +688,6 @@ struct SidePanelView: View {
         return folderState.entries.filter { query.matches(normalized: $0.searchKey) }
     }
 
-    private func folderRow(_ entry: DirectoryBrowser.Entry) -> some View {
-        // entry.urlはFileManagerが返した素のURL、highlightedURLは(最近使ったファイルなど
-        // 経由の場合)セキュリティスコープ付きブックマークから解決したURLであることがあり、
-        // パスの文字列は同じでも素のURL同士の==比較が一致しないことがある。下のscrollTo側は
-        // 既にEntry.id(= url.path)を使っておりこの問題を回避できているため、ここも合わせて
-        // パス文字列で比較する。
-        //
-        // 強調は 2 種類(2026-10-04 の監査 SP-13・決定 12)。今の本の行(currentBookRowURL)は、どう移動してきても塗りの選択色。
-        // 「上へ」で出てきたフォルダ(highlightedURL。今の本の行でないとき)は枠だけ ―― 以前は強調が 1 つだけで、戻る/進むで本の
-        // フォルダへ戻ると今の本の行が強調されず、「上へ」で出たフォルダと見分けもつかなかった。枠は右クリックの枠(アクセント 2pt)
-        // より細い選択色の 1pt。
-        let isCurrentBookRow = entry.url.path == folderState.currentBookRowURL?.path
-        let isHighlighted = !isCurrentBookRow && entry.url.path == folderState.highlightedURL?.path
-        let label = HStack(spacing: 8) {
-            SidePanelRowTitle(
-                icon: entry.isDirectory ? "folder" : sidePanelFileIconName(fileName: entry.url.lastPathComponent),
-                title: entry.displayName)
-        }
-        .panelOutlinedContent()
-        .sidePanelRow(isCurrent: isCurrentBookRow, help: entry.displayName)
-        .overlay {
-            if isHighlighted {
-                SelectionEmphasisReader { tint in Rectangle().strokeBorder(tint, lineWidth: 1) }
-            }
-        }
-        .panelOutlinedAccent(in: Rectangle(), isEnabled: isHighlighted)
-
-        // **クリック回数の違う `.onTapGesture` を重ねない**(2026-10-06 の応答性の点検 R8-1)。SP-2 の直しで count: 2 と
-        // count: 1 を重ねたら、シングルクリックがシステムのダブルクリック間隔(既定 約 0.5 秒)だけ遅れた ―― 同じ不具合を
-        // お気に入りの編集ウインドウ(削除済み)・BookmarkListView で利用者の報告から直している。クリックはその場で処理し、ダブルクリックの
-        // 2 回目は読み捨てる(`handleSingleClick`)。1 回目で中へ移った後の 2 回目が、新しい一覧の別の行を開かないように。
-        let usesDoubleClick = preferences.sidePanelUsesDoubleClick
-        return label.onTapGesture(count: usesDoubleClick ? 2 : 1) {
-            if !usesDoubleClick {
-                handleSingleClick(rowID: entry.id) { entry.isDirectory ? handleFolderClick(entry) : openFromList(entry.url) }
-            } else if entry.isDirectory {
-                handleFolderDoubleClick(entry)
-            } else {
-                openFromList(entry.url)
-            }
-        }
-        .sidePanelContextHighlight(rowID: "folder:\(entry.id)")
-        // 上段はディスク上に実在するファイル/フォルダだけを並べているので、
-        // どの行も素直にFinderで示せる(ユーザー要望)。
-        .contextMenu {
-            // 「開く」系はこの行が1冊の本を指しているときだけ出す。ファイルの行は
-            // 開ける形式だけに絞られている(DirectoryBrowser冒頭のコメント参照)ので常に本。
-            // フォルダの行は、直下に画像がある=それ自体が1冊の本になるものだけ ―― 奥の本へ
-            // たどり着くための中間フォルダには、開くべき本がそもそも無い。
-            //
-            // 判定にEntryが持っている確定値を使い、ここではディスクを触らない。
-            // `.contextMenu`の中身は右クリックの瞬間ではなく**行の本体評価の一部**として
-            // 組み立てられるため、ここでI/Oをすると絞り込みの1文字ごとに表示中の全フォルダぶん
-            // 走ることになる(DirectoryBrowser.Entry.containsImageFileのコメント参照)。
-            if !entry.isDirectory || entry.containsImageFile {
-                BookOpenContextMenuItems(
-                    onOpen: { openFromList(entry.url) },
-                    onOpenIn: { openInNewWindow(BookOpenRequest(entry.url), $0) }
-                )
-                Divider()
-            }
-            // 種類は一覧を読んだ時点で分かっている(渡さないとディスクで確かめる。2026-10-06 の応答性の点検 R3-4)。
-            RevealMenuItems { $0(entry.url, entry.isDirectory) }
-            linkedFeatureItems(for: entry)
-        }
-    }
-
     /// ほかの機能へつなぐ項目(2026-09-23、利用者の指示)。本の行には「コレクションに登録」、本でないフォルダの行には
     /// 「スマートライブラリの対象に追加」。**相手の機能が OFF なら出さない**。どちらも保存データへの書き込みなので、シークレット
     /// ウインドウでは淡色(項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23。以前はシークレットウインドウでも
@@ -765,11 +761,11 @@ struct SidePanelView: View {
     /// 先頭ページの画像ファイルを指すので一致せず、「このフォルダの画像を開く」は出たままになる
     /// ―― 開き直せば別の(フォルダ全体の)本になるため、そちらは出したままでよい。
     ///
-    /// パス文字列で比べるのは、行のハイライト判定と同じ理由(folderRowのコメント参照)。
+    /// 場所の鍵で比べるのは、行のハイライト判定と同じ理由(フォルダブラウザの行のコメント参照)。
     /// セキュリティスコープ付きブックマークから解決したURLは、同じ場所でも素のURLと
     /// `==`で一致しないことがある。
     private func isCurrentBookFolder(_ directory: URL) -> Bool {
-        appState.currentBook?.sourceURL.path == directory.path
+        appState.currentBook.map { PlaceKey($0.sourceURL) } == PlaceKey(directory)
     }
 
     /// フォルダブラウザの中で場所を移し、**移った先に画像があればそれを表示する**。
@@ -1527,7 +1523,34 @@ private struct SidePanelHistorySectionView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(entries) { entry in
-                            row(for: entry)
+                            // 今開いている本(MangaBook.id = パス)と同じ行を強調する。ハイライト判定を
+                            // URL同士の==ではなく場所の鍵で行う理由は、フォルダブラウザの行と同じ
+                            // (セキュリティスコープ付きブックマーク由来のURLは、パスが同じでも==が一致しない
+                            // ことがある)。
+                            // entry.path/isDirectoryはキャッシュ済みの情報で、参照してもファイルアクセスは
+                            // 発生しない(RecentFilesStoreの型コメント参照)。
+                            let isCurrent = appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: entry.path)
+                            HistoryEntryLabel(entry: entry, isCurrent: isCurrent)
+                            .panelOutlinedContent()
+                            // パスまで見せることで、同名の本が複数ある場合に見分けられるようにする。
+                            .sidePanelRow(isCurrent: isCurrent, help: entry.path)
+                            // 開く直前に初めてブックマークを解決する(消えた本は履歴から取り除かれ、開けない理由は知らせる ―― open(_:))。
+                            .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) {
+                                open(entry)
+                            }
+                            .sidePanelContextHighlight(rowID: "history:\(entry.id)")
+                            .contextMenu {
+                                HistoryEntryMenuItems(
+                                    entry: entry,
+                                    onOpen: { open(entry) },
+                                    onOpenIn: { destination in
+                                        // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない。
+                                        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
+                                            onOpenInNewWindow(url, destination)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1544,37 +1567,6 @@ private struct SidePanelHistorySectionView: View {
             following: preferences.historyOpenBehavior, hasOpenBook: appState.currentBook != nil)
         recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: destination == nil) { url, intent in
             onOpen(url, intent)
-        }
-    }
-
-    private func row(for entry: RecentFilesStore.Entry) -> some View {
-        // 今開いている本(MangaBook.id = パス)と同じ行を強調する。ハイライト判定を
-        // URL同士の==ではなくパス文字列で行う理由は、SidePanelView.folderRowと同じ
-        // (セキュリティスコープ付きブックマーク由来のURLは、パスが同じでも==が一致しない
-        // ことがある)。
-        // entry.path/isDirectoryはキャッシュ済みの情報で、参照してもファイルアクセスは
-        // 発生しない(RecentFilesStoreの型コメント参照)。
-        let isCurrent = entry.path == appState.currentBook?.id
-        return HistoryEntryLabel(entry: entry, isCurrent: isCurrent)
-        .panelOutlinedContent()
-        // パスまで見せることで、同名の本が複数ある場合に見分けられるようにする。
-        .sidePanelRow(isCurrent: isCurrent, help: entry.path)
-        // 開く直前に初めてブックマークを解決する(消えた本は履歴から取り除かれ、開けない理由は知らせる ―― open(_:))。
-        .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) {
-            open(entry)
-        }
-        .sidePanelContextHighlight(rowID: "history:\(entry.id)")
-        .contextMenu {
-            HistoryEntryMenuItems(
-                entry: entry,
-                onOpen: { open(entry) },
-                onOpenIn: { destination in
-                    // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない。
-                    recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
-                        onOpenInNewWindow(url, destination)
-                    }
-                }
-            )
         }
     }
 }

@@ -938,7 +938,7 @@ final class FileBrowserState: ObservableObject {
                     isWritable = listed.1
                 } catch {
                     guard !Task.isCancelled else { return }
-                    outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
+                    outcome = .failure(FileBrowserLoadError.classify(error))
                 }
             } else {
                 outcome = .success(await FileSystem.run { access in
@@ -955,7 +955,7 @@ final class FileBrowserState: ObservableObject {
                     self.publishLoadedFolderListing(of: folder, includesHidden: includesHidden, readTicket: readTicket)
                 }
             case .failure(var error):
-                if let folder, error == .notFound || error == .volumeUnavailable {
+                if let folder, error == .notFound {
                     // 表示していたフォルダが消えた(移動・削除・ボリュームを外した)。空の一覧に
                     // 「見つかりません」を出して止まるより、残っている祖先へ移るほうが次の操作に進める。
                     let ancestor = await FileSystem.read(at: folder) { FileBrowserListing.nearestExistingAncestor(of: folder, access: $0) }

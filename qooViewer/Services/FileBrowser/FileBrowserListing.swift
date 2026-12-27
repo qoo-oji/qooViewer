@@ -82,19 +82,17 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
     case needsAccess
     /// フォルダが無い(消された・移された)。状態は祖先へ退避する。
     case notFound
-    /// 繋がっていないボリューム上のフォルダ。
-    case volumeUnavailable
     /// 応答しない。無いとは言い切れない。
     case notResponding
     /// それ以外。`localizedDescription`をそのまま見せる。
     case other(String)
 
-    static func classify(_ error: Error, folder: URL, mountTable: VolumeTable = FileSystem.volumes()) -> FileBrowserLoadError {
+    static func classify(_ error: Error) -> FileBrowserLoadError {
         if let loadError = error as? FileBrowserLoadError { return loadError }
         let problem = ItemProblem(foundationError: error)
         return switch problem {
         case .notPermitted: .needsAccess
-        case .notFound: mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
+        case .notFound: .notFound
         case .timedOut: .notResponding
         default: .other(problem.localizedDescription)
         }

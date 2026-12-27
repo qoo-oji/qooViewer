@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 ///
 /// ■ 引くのは種類ごとに 1 回
 /// アイコン表示の右クリックメニューは SwiftUI の `.contextMenu` で、中身は右クリックの瞬間ではなく**セルの本体評価の
-/// 一部として**組み立てられる(SidePanelView の folderRow のコメント)。そこで毎回 LaunchServices とアプリの
+/// 一部として**組み立てられる(SidePanelView のフォルダブラウザの行のコメント)。そこで毎回 LaunchServices とアプリの
 /// Info.plist を引くと、スクロールや選択のたびに見えているセルの数だけ走る。拡張子(とフォルダかどうか)ごとに覚え、
 /// アプリが入れ替わりうる契機(qooViewer が前面に戻ったとき)に捨てる。
 ///

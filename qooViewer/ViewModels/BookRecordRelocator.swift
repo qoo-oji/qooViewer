@@ -14,7 +14,9 @@ final class BookRecordRelocator {
     private weak var collectionStore: CollectionStore?
     /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。同定の記録も ―― 段 6)。
     private let records: Records
-    private var tail: Task<Void, Never>?
+    /// 済んでいない付け替えの最後のもの(無ければ nil)。履歴の確かめが、付け替えの済む前の行を消さないために見る(AppStores)。
+    private(set) var tail: Task<Void, Never>?
+    private var applyCount = 0
 
     init(
         bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
@@ -34,8 +36,11 @@ final class BookRecordRelocator {
         // メタデータ生成が覚えている本のパスも付け替える(MetadataGenerator.relocate。テストの中ではアプリの 1 つが無い)。
         MetadataGenerator.appWide?.relocate(using: change)
         let previous = tail
+        applyCount += 1
+        let number = applyCount
         // 付け替えが済むまで自分を持っておく(途中で手放されると、知らせを受けたのに付け替えが消える)。
         let task = Task { @MainActor [self] in
+            defer { if number == applyCount { tail = nil } }
             await previous?.value
             // 「置き換える」で置き換えられた本の保存データは、置いた本へ引き継がせない(2026-09-22 の監査)。残すと、置き換えた新しい本が
             // そのパスで古い本の読書位置・ブックマーク・メタデータを引き継ぎ、移してきた本の保存データは「移った先に行がある」で

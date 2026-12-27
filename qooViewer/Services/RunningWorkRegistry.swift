@@ -32,5 +32,16 @@ final class RunningWorkRegistry {
 
     func end(_ token: UUID) {
         running.remove(token)
+        guard !hasRunningWork else { return }
+        idleWaiters.forEach { $0.resume() }
+        idleWaiters = []
+    }
+
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// 走っている作業が無くなるまで待つ(断られた終了の頼み直し・履歴の行の確かめ直し)。
+    func waitUntilIdle() async {
+        guard hasRunningWork else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
     }
 }

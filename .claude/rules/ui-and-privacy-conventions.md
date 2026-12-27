@@ -54,7 +54,11 @@ paths:
 - **An entry point that refuses or fails says so** (2026-10-04 audit, group 1-6): at least a beep, normally a toast
   (`AppState.postViewerNotice`) or an alert with the reason; an enabled-looking item that silently returns is a bug (dim it with the
   action's own predicate instead). History entries are opened only through
-  `RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:then:)`, which names why (`BookOpenFailure`) the same way at every entrance.
+  `RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)`, which names why (`BookOpenFailure`) the same way at every entrance.
+  Every other book known from a record (collections, smart library, side-panel tree, the open book's "Show in …") is found through
+  `BookOpening.locate` (2026-12-27): it follows moves, connects unmounted shares, hands over the books found and names the first missing one —
+  never act on a recorded path directly. A history row is removed only when the book is known to be gone (`BookOpenFailure.removesEntry`), never
+  while counted work or a relocation is running (`RecentFilesStore.pendingMoves`).
 - **Deleting saved data the user made is undoable** (2026-09-27): bookmarks, history, collections/libraries and removal from a
   collection go through `DataUndoStack` (per book window, `\.dataUndoStack`; tool windows use `ownsDataUndoStack()`), which snapshots
   the values before deleting and re-creates identical rows on ⌘Z — restoring what it can and listing what it could not, with the reason,

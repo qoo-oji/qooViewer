@@ -75,10 +75,7 @@ extension AppState {
     /// - Parameter shownURL: 相手にする本の場所(メニューバーは画面に出ている本 ―― `MenuCheckmarkState.shownBook.sourceURL`。レビュー R5-3)。
     ///   nil なら `currentBook`。
     func revealCurrentBookInFileBrowser(openWindow: OpenWindowAction, shownURL: URL? = nil) {
-        guard let url = shownURL ?? currentBook?.sourceURL else { return }
-        // 置き場所の無い本(StackNest の本)は示さない(MangaBook.hasBrowsableLocation。項目は淡色)。
-        guard !lacksBrowsableLocation(url) else { return noteNoBrowsableLocation() }
-        revealInFileBrowser(url, openWindow: openWindow)
+        locateCurrentBook(shownURL) { [weak self] in self?.revealInFileBrowser($0, isDirectory: $1, openWindow: openWindow) }
     }
 
     /// フォルダかどうかが決まった後半(テストはここを直に呼ぶ。`OpenWindowAction` はテストで作れないので nil を許す)。
