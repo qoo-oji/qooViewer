@@ -271,7 +271,7 @@ struct FileBrowserCoverArea: View {
                 }
             } else {
                 shape.fill(Color.secondary.opacity(0.15))
-                if !didFail { ProgressView().controlSize(.small) }
+                if !didFail { DelayedProgressIndicator(controlSize: .small) }
             }
         }
         .frame(width: frameSize.width, height: frameSize.height)

@@ -455,7 +455,7 @@ final class FileBrowserActions {
         Task {
             guard await folderAccess.requestAccess(
                 toFolder: folder, message: locale.text("Grant access to this folder."),
-                locale: locale
+                locale: locale, in: appState?.opening
             ) else { return }
             state.reload()
         }
@@ -551,8 +551,11 @@ final class FileBrowserActions {
         // リンクの先を解く間にこの窓で別の本が頼まれたら、解けた先の本で置き換えない(R6-2 と同じ。BookOpening.Intent)。
         let intent = appState?.opening.beginOpenIntent()
         return Task { [weak self] in
-            let target = await FileSystem.run { access in FileBrowserLinkResolver.openingTargetInfo(of: link, access: access) }
-            guard let self else { return }
+            // 意図は渡さない: 先が本でないフォルダなら中へ移るだけで、後から頼まれた本と競わない(本を開くときは開く側が照合する)。
+            guard let answer = await BookOpening.waitToOpen(in: self?.appState?.opening, .opening, {
+                await FileSystem.read(at: link) { FileBrowserLinkResolver.openingTargetInfo(of: link, access: $0) }
+            }), let self else { return }
+            guard let target = answer else { return self.reportNotResponding(entry) }
             self.state?.noteLinkTarget(target, for: entry)
             guard let target, target.exists else {
                 NSWorkspace.shared.openWithoutWaiting(link)
@@ -605,8 +608,11 @@ final class FileBrowserActions {
         // 解き始めたときの意図を引き継ぐ(RC-1)。
         let intent = inheritedIntent ?? appState?.opening.beginOpenIntent()
         return Task { [weak self] in
-            let isBook = await Self.isImageFolder(entry.url)
-            guard let self, self.state != nil else { return }
+            // 直下に画像があるか(規則 1)だけを、名前の列挙で調べる(子フォルダの中は読まない)。
+            guard let answer = await BookOpening.waitToOpen(in: self?.appState?.opening, .opening, {
+                await FileSystem.read(at: entry.url) { DirectoryBrowser.directlyContainsImageFile(entry.url, access: $0) }
+            }), let self, self.state != nil else { return }
+            guard let isBook = answer else { return self.reportNotResponding(entry) }
             if isBook {
                 guard let appState = self.appState, let intent, appState.opening.isStillWanted(intent) else { return }
                 appState.opening.open(url: entry.url, intent: intent)
@@ -616,12 +622,10 @@ final class FileBrowserActions {
         }
     }
 
-    /// ダブルクリック / Return で本として開く画像フォルダか: **直下に画像があるか(規則 1)だけ**を、FileSystem の上で名前の列挙だけで
-    /// 調べる(子フォルダの中は読まない)。2026-10-24 までは `ShelfFolderResolver.isSingleBookFolder`(規則 1・2)で、章ごとに画像
-    /// フォルダを分けた本も本としたが、画像入りのフォルダを 1 つ持つだけの棚のフォルダ・ボリュームまで本として開いた(ツリーの Return は
-    /// 2026-09-30 に同じ理由で規則 1 だけにしていた。`openTreeRow`)。章のフォルダの本は「本として開く」(⌥)で開く。
-    private nonisolated static func isImageFolder(_ url: URL) async -> Bool {
-        await FileSystem.run { access in DirectoryBrowser.directlyContainsImageFile(url, access: access) }
+    /// 場所が応答しないので開けない。
+    func reportNotResponding(_ entry: FileBrowserEntry) {
+        state?.showToast(BookOpenFailure.timedOut.toast(
+            name: entry.displayName, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent))
     }
 }
 

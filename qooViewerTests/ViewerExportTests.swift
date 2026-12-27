@@ -89,7 +89,7 @@ struct ViewerExportTests {
             export.exportImage(.singlePage(index: 8), from: viewer, preferences: harness.preferences, window: WeakWindowBox())
         }
         #expect(await FileSystem.run { _ in gate.waitForArrival() })
-        #expect(export.isPreparingImage)
+        #expect(await eventuallyHere { export.isPreparingImage })
         #expect(responder.presentations.isEmpty, "取り寄せている間は、まだ尋ねない")
         gate.open()
         #expect(await eventuallyHere { !export.isExportingImage })
@@ -108,7 +108,7 @@ struct ViewerExportTests {
         let request = await SheetScripting.$responder.withValue(responder) {
             await BookExportRequest.make(
                 book: book, format: .cbz, preferences: harness.preferences, bookmarkStore: harness.library.bookmarks,
-                layoutStore: harness.library.layouts, metadataStore: harness.library.metadata, usesPageListCache: false)
+                layoutStore: harness.library.layouts, metadataStore: harness.library.metadata, usesPageListCache: false, in: nil)
         }
         #expect(request == nil)
         #expect(responder.presentations.map(\.kind) == [.openPanel])

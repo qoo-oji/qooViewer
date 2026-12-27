@@ -70,10 +70,9 @@ extension LibraryImportExportService {
         if access.exists(recorded, followingLinks: true) { _ = use(recorded, access) }
     }
 
-    /// 何冊ぶんもまとめて、1 回の `FileSystem` で探す(並びは `hints` のまま)。
-    static func locateAll(_ hints: [BookLocatorHints], identifies: Bool) async -> [LocatedBook?] {
-        guard !hints.isEmpty else { return [] }
-        return await FileSystem.run(urgency: .soon) { access in hints.map { locate($0, identifies: identifies, access: access) } }
+    /// 何冊ぶんもまとめて探す(並びは `hints` のまま)。見つからない・応答しない本は nil。
+    static func locateAll(_ hints: [BookLocatorHints], identifies: Bool, urgency: Urgency = .userIsWaiting) async -> [LocatedBook?] {
+        await FileSystem.each(hints, at: \.bookID, urgency: urgency) { locate($0, identifies: identifies, access: $1) }.map { $0 ?? nil }
     }
 
     /// 1 冊ぶんの手がかりを集める(解決はしない。メインで DB を読むだけ)。
@@ -123,12 +122,13 @@ extension LibraryImportExportService {
         cachesPageList: Bool, makesBookmark: Bool
     ) async -> MangaBook? {
         let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: stores.layouts.records)
-        guard let url = await FileSystem.run(urgency: .soon, { access in locate(hints, identifies: false, access: access)?.url }) else { return nil }
+        // 1 冊ずつ続けて呼ばれるので、一度応答しなかった場所の残りの本は待たない。
+        guard let url = (await locateAll([hints], identifies: false, urgency: .soon))[0]?.url else { return nil }
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
         guard var book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList) else { return nil }
         let sourceURL = book.sourceURL
-        book.sourceFacts = await FileSystem.run(urgency: .soon) { access in BookSourceFacts.probe(sourceURL, makesBookmark: makesBookmark, access: access) }
+        book.sourceFacts = await FileSystem.read(at: sourceURL, urgency: .soon) { BookSourceFacts.probe(sourceURL, makesBookmark: makesBookmark, access: $0) }
         return book
     }
 }

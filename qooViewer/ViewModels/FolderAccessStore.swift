@@ -323,9 +323,8 @@ final class FolderAccessStore: ObservableObject {
     /// そのフォルダは一覧に無い(`isPathCovered` は false)。**先に「ある」と答えてはいけない**: 許可済みの配下なのに見えない
     /// パスを「無い」と言い切る判定(BookExistenceProbe)が、スコープを開く前の `fileExists` の失敗を「消えた」と読んで保存データを
     /// 消しうる。答えが変わるのを待ちたい所は `waitForPendingResolutions(covering:)` を、やり直したい所は `accessGained` を使う。
-    /// 解決している最中の FileSystem の仕事(ブックマークごと。`reloadInBackground` が同じブックマークで重ねて始めないため)と、
-    /// それを始めた回(`resolutionGeneration`)。
-    private var inFlightResolutions: [Data: (generation: Int, task: Task<Entry?, Never>, startedAt: ContinuousClock.Instant)] = [:]
+    /// 裏の解決(ブックマークごとに重ねない)。
+    private let resolutionTurns = ReadTurns<Data>()
 
     private func reloadInBackground() {
         resolutionGeneration &+= 1
@@ -365,20 +364,16 @@ final class FolderAccessStore: ObservableObject {
             // パスを読めないブックマーク(壊れている等)も解決を試す(以前の同期の経路と同じ)。どのフォルダを覆いうるか分からないので、
             // 鍵は空のパス(`waitForPendingResolutions(covering:)` はどのパスについても待つ)。
             let key = path ?? ""
-            // 同じブックマークの解決がまだ走っていれば、新しく始めずにその答えを待つ(2026-10-25 のリークの点検)。以前は知らせの
-            // たびに前の待ちを捨てて解決し直し、応答しない共有の上の許可があると、ボリュームの着脱の知らせごとに FileSystem の糸を
-            // 1 本ずつ SMB の期限(約 30 秒。hard NFS なら戻らない)まで塞いだ。
-            let resolution = backgroundResolution(of: data, generation: generation)
-            pendingResolutions[key] = Task { [weak self] in
-                var entry = await resolution.task.value
-                self?.finishBackgroundResolution(of: data, resolution.task)
-                // 前の回に始めた解決が「解けなかった」なら、この回の状態で解き直す(待っている間にボリュームが付いた等。以前どおり
-                // 知らせのたびに解き直したのと同じ答えにする)。
-                if entry == nil, resolution.generation != generation, self?.resolutionGeneration == generation,
-                   let fresh = self?.backgroundResolution(of: data, generation: generation) {
-                    entry = await fresh.task.value
-                    self?.finishBackgroundResolution(of: data, fresh.task)
-                }
+            // 同じブックマークの解決がまだ走っていれば、終わってから解き直す(2026-10-25 のリークの点検。以前は知らせのたびに重ねて始め、
+            // 応答しない共有の上の許可があると、ボリュームの着脱の知らせごとに FileSystem の糸を 1 本ずつ塞いだ)。
+            pendingResolutions[key] = Task { [weak self, resolutionTurns] in
+                let entry = await resolutionTurns.read(data, whenBusy: .latestWins) { () -> Entry? in
+                    // 応答しなければ nil(応答が戻ったら `volumeObservation` の知らせで解き直す)。裏の解決なので、繋ぎに行かない
+                    // (`.background`)。名前(Entry.displayName)も同じ糸の上で求める(ネットワークの上では問い合わせない)。
+                    await FileSystem.read(at: URL(filePath: path ?? "/"), urgency: .soon) { access in
+                        (try? access.resolveBookmark(data, purpose: .background)).map { Entry(url: $0.url, access: access) }
+                    } ?? nil
+                } ?? nil
                 // 待つ間に取り消された許可(`remove(_:)` が pendingResolutions から外す)は開かない。
                 guard let self, self.resolutionGeneration == generation,
                       self.pendingResolutions.removeValue(forKey: key) != nil else { return }
@@ -389,34 +384,6 @@ final class FolderAccessStore: ObservableObject {
                 self.adoptResolvedFolder(entry, from: data)
             }
         }
-    }
-
-    /// `data` を FileSystem の上で解決する仕事。同じブックマークの解決がまだ走っていればそれを返す(`inFlightResolutions`)。
-    ///
-    /// 使い回すのは始めてから `resolutionReuseWindow` までのものだけ(レビューで指摘)。それより長く戻らない解決は、止まった共有の
-    /// 上で SMB の期限を待っているか、hard NFS で戻らないもの ―― 繋ぎ直した後の知らせでもそれを待ち続けると、直った共有の許可が
-    /// いつまでも開かない。古いものは待たずに新しく始める(止まった糸は、多くても期限ごとに 1 本しか増えない)。
-    private func backgroundResolution(of data: Data, generation: Int) -> (generation: Int, task: Task<Entry?, Never>) {
-        let now = ContinuousClock.now
-        if let running = inFlightResolutions[data], now - running.startedAt < Self.resolutionReuseWindow {
-            return (running.generation, running.task)
-        }
-        // 起動時・ボリュームの知らせで裏で解決するので、繋ぎに行かない(窓口の `resolveBookmark` の `.background`)。
-        // 名前(Entry.displayName)も同じ糸の上で求める(ネットワークの上では問い合わせない ―― Entry のコメント)。
-        let task = Task<Entry?, Never> {
-            await FileSystem.run { access in
-                (try? access.resolveBookmark(data, purpose: .background)).map { Entry(url: $0.url, access: access) }
-            }
-        }
-        inFlightResolutions[data] = (generation, task, now)
-        return (generation, task)
-    }
-
-    /// 走っている解決を使い回す長さ(`backgroundResolution`)。SMB が応答しない共有で返るまでの期限(約 30 秒)に合わせる。
-    static let resolutionReuseWindow: Duration = .seconds(30)
-
-    private func finishBackgroundResolution(of data: Data, _ task: Task<Entry?, Never>) {
-        if inFlightResolutions[data]?.task == task { inFlightResolutions[data] = nil }
     }
 
     /// 解決したフォルダを開いて一覧へ足す。
@@ -447,12 +414,18 @@ final class FolderAccessStore: ObservableObject {
     ///   - window: パネルを出す窓(WindowSheet。nil ならキーウインドウ)。
     /// - Returns: `folder` が覆われたか(`folder` が nil なら何か選んだか)。パネルを取り消したら false。利用者が親フォルダなど
     ///   別の場所を選んでも、`folder` が配下に入れば true。
-    func requestAccess(toFolder folder: URL?, message: String, locale: Locale, window: NSWindow? = nil) async -> Bool {
+    func requestAccess(
+        toFolder folder: URL?, message: String, locale: Locale, window: NSWindow? = nil,
+        in opening: @autoclosure () -> BookOpening? = nil
+    ) async -> Bool {
         if let folder {
             if isPathCovered(folder) { return true }
-            _ = try? await FileSystem.withDeadline(BookOpening.sequenceProbeLimit) { @MainActor in
-                await self.waitForPendingResolutions(covering: folder)
+            let waited: Void? = await BookOpening.waitToOpen(in: opening(), .checking) {
+                _ = try? await FileSystem.withDeadline { @MainActor in
+                    await self.waitForPendingResolutions(covering: folder)
+                }
             }
+            guard waited != nil, !Task.isCancelled else { return false }
             if isPathCovered(folder) { return true }
         }
         let panel = ChoosingPanel.open(

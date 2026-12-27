@@ -48,7 +48,7 @@ symlinks resolved, on-disk spelling, stopping before network volumes) — every 
 review compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
 Out of scope for sync reviews (docs/14「範囲外」; misjudgments only add or omit a row in the review list): symlinked book files inside
 the folder, a share path typed in another case, a folder recreated at the old path after a move (the bookmark resolves to the path), a changed
-volume identifier for the same share (stays "not connected", as auto rename does), hung shares (the existing checks wait there too). No automatic removals, no grace periods, no notices;
+volume identifier for the same share (stays "not connected", as auto rename does); hung shares keep their last known state. No automatic removals, no grace periods, no notices;
 misjudgments of the existing resolvers only add or omit a row in the list. The sync choice is exported (`autoFolderSyncs` in the JSON) and
 imported only into newly created collections. **Clicks,
 selection and keys are the same on every Home grid** (2026-09-27, `.claude/plans/home-interaction-design.md`): click selects,

@@ -277,9 +277,10 @@ struct SidePanelBrowserStateTests {
         try FixtureFolder.make(at: fixture.root.appendingPathComponent("added"), pages: [.init("001.png", number: 1)])
         #expect(!fixture.state.entries.contains { $0.url.lastPathComponent == "added" })
 
+        let opening = AppState(usesPageListCache: false).opening
         let responder = ScriptedSheetResponder(replies: [.choose([fixture.root])])
         SheetScripting.$responder.withValue(responder) {
-            fixture.state.requestFolderAccess()
+            fixture.state.requestFolderAccess(in: opening)
         }
 
         #expect(await eventually { @MainActor in fixture.state.entries.contains { $0.url.lastPathComponent == "added" } })

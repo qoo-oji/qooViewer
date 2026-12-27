@@ -203,7 +203,7 @@ struct AutoRenameServiceTests {
         try await Task.sleep(for: .milliseconds(400))
         #expect(harness.exists("shelf/one [tag].zip"), "確認する前に変えた")
 
-        let preview = await harness.service.preview(targetIDs: [targetID])
+        let preview = try #require(await harness.service.preview(targetIDs: [targetID]))
         #expect(preview.map(\.newName) == ["one.zip"])
         harness.service.confirm(targetIDs: [targetID])
         #expect(await eventually { harness.exists("shelf/one.zip") })
@@ -224,7 +224,7 @@ struct AutoRenameServiceTests {
         #expect(await eventually { harness.service.targetsAwaitingConfirmation == [shown] })
 
         // 開いた後で規則を変えた: 見せた一覧と違う変更になるので確認しない(呼び出し側は作り直して見せ直す)。
-        let stale = await harness.service.previewForConfirmation(targetIDs: [shown])
+        let stale = try #require(await harness.service.previewForConfirmation(targetIDs: [shown]))
         #expect(stale.items.map(\.newName) == ["one.zip"])
         var edited = try #require(harness.store.rule(withID: rule.id))
         edited.replaceWith = " [x]"
@@ -233,7 +233,7 @@ struct AutoRenameServiceTests {
         #expect(harness.store.rule(withID: rule.id)?.targets.first?.confirmedSignature == nil)
 
         // 見せ直した一覧を確認する前に、同じ規則へ別の対象が足された(別のウインドウのファイルブラウザから)。
-        let fresh = await harness.service.previewForConfirmation(targetIDs: [shown])
+        let fresh = try #require(await harness.service.previewForConfirmation(targetIDs: [shown]))
         #expect(fresh.items.map(\.newName) == ["one [x].zip"])
         harness.store.add(
             target: AutoRenameTarget(path: later.path), anchors: AutoRenameService.anchors(for: later.path), toRule: rule.id
@@ -268,14 +268,14 @@ struct AutoRenameServiceTests {
         #expect(await eventually { harness.service.targetsAwaitingConfirmation == [shelfID, laterID] })
 
         // シートを開いた(両方を見せた)後で、later が使えなくなった(取り出したボリューム。ここではよく使う項目から外す)。
-        let opened = await harness.service.previewForConfirmation(targetIDs: [shelfID, laterID])
+        let opened = try #require(await harness.service.previewForConfirmation(targetIDs: [shelfID, laterID]))
         #expect(Set(opened.items.map(\.newName)) == ["one.zip", "two.zip"])
         harness.favorites.remove(id: laterFavorite.id)
         harness.service.refreshAvailability()
         #expect(await eventually { harness.service.availability[laterID] != .available })
         // 1 回目の「名前を変更」は計画が食い違うので確認しない。シートは同じ写しで一覧を作り直す(later は出ない)。
         #expect(!harness.service.confirm(opened))
-        let rebuilt = await harness.service.previewForConfirmation(targetIDs: opened.targetIDs)
+        let rebuilt = try #require(await harness.service.previewForConfirmation(targetIDs: opened.targetIDs))
         #expect(rebuilt.items.map(\.newName) == ["one.zip"])
         #expect(harness.service.confirm(rebuilt))
         #expect(await eventually { harness.exists("shelf/one.zip") })

@@ -250,23 +250,16 @@ struct SmartLibrarySidebar: View {
         // AppState は弱く持つ(応答しない共有から落とされたフォルダの確かめが終わらなくても、閉じたウインドウを生かし続けない。
         // 2026-09-23 の 3 回目の監査の低)。
         Task { @MainActor [weak appState, store, folderAccess] in
-            let folders = await FileSystem.run { access in
-                urls.filter { url in
-                    (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
-                }
-            }
             let result = await SmartLibraryTargetAdding.add(
-                folders, store: store, folderAccess: folderAccess,
+                urls, in: appState?.opening, store: store, folderAccess: folderAccess,
                 isFeatureEnabled: { [weak appState] in
                     (appState?.preferences?.smartLibraryFeatureEnabled ?? false) && !(appState?.isPrivateWindow ?? true)
                 }
             )
             if result?.added.isEmpty ?? true { UserFeedback.beep() }
-            // シークレットフォルダは足さない。黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。
-            if let refused = result?.refusedSecret, !refused.isEmpty, let appState {
-                appState.postViewerNotice(SmartLibraryTargetAdding.secretRefusedMessage(
-                    refused, locale: appState.preferences?.effectiveLocale ?? AppLanguage.currentLocale
-                ))
+            // シークレットフォルダ・応答しないフォルダは足さない。黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。
+            if let refusal = result?.refusal(locale: appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale) {
+                appState?.postViewerNotice(refusal)
             }
         }
     }
@@ -533,6 +526,7 @@ private struct SmartTagRefreshButton: View {
                     ProgressView()
                         .controlSize(.mini)
                         .environment(\.colorScheme, .dark)
+                        .shownAfterWaitDelay()
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
@@ -1065,7 +1059,7 @@ struct SmartLibraryContent: View {
             // まだ一度も集め終えていない・集めている最中で並べる本がまだ無い間は、「本がありません」ではなく読み込み中
             // (SmartLibraryCatalog.hasLoaded のコメント)。
             if (!catalog.hasLoaded || catalog.isLoading), state.gridItems.isEmpty {
-                ProgressView()
+                DelayedProgressIndicator()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if state.gridItems.isEmpty {
                 emptyMessage
@@ -1136,7 +1130,7 @@ struct SmartLibraryContent: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if catalog.isLoading {
-                    ProgressView().controlSize(.small)
+                    DelayedProgressIndicator(controlSize: .small)
                 }
             }
             .panelOutlinedContent()
@@ -1546,15 +1540,15 @@ struct SmartLibraryContent: View {
     /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
     private func startExport(_ book: SmartBook, format: BookExportFormat) {
         guard exportRequest == nil else { return }
-        withResolvedURL(for: book) { url in
+        withResolvedURL(for: book) { [weak appState, usesPageListCache = !appState.isPrivateWindow] url in
             Task {
                 guard let request = await BookExportRequest.make(
                     book: BookExportRequest.unopenedBook(at: url, bookID: book.id), format: format, preferences: preferences,
                     bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                    usesPageListCache: !appState.isPrivateWindow
+                    usesPageListCache: usesPageListCache, in: appState?.opening
                 ), exportRequest == nil else { return }
                 // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
-                appState.trackHomeBookExport(request.viewModel)
+                appState?.trackHomeBookExport(request.viewModel)
                 exportRequest = request
             }
         }
@@ -1684,7 +1678,7 @@ struct SmartLibraryContent: View {
     /// 「コレクションに登録」▸ コレクション。同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
     private func addToCollection(_ books: [SmartBook], collectionID: UUID) {
         guard allowsCollections else { return }
-        withResolvedURLs(for: books) { [collectionAdding] urls in collectionAdding.add(urls, to: collectionID, report: { toast.show($0) }) }
+        withResolvedURLs(for: books) { [collectionAdding, weak appState] urls in collectionAdding.add(urls, to: collectionID, in: appState?.opening, report: { toast.show($0) }) }
     }
 
 
@@ -1828,14 +1822,13 @@ struct SmartLibraryContent: View {
                     })
             }
             guard let answer, let first = books.first else { return }
-            let found = zip(urls, answer ?? []).filter { $0.1.usableURL != nil }.map(\.0)
-            if !found.isEmpty { return body(found) }
-            guard let status = answer?.first else {
-                // 期限切れ。以前はビープだけで、45 秒待たせた理由が分からなかった(R2-5)。
-                appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: first.fileName, locale: preferences.effectiveLocale))
-                return
+            let found = zip(urls, answer).filter { $0.1.usableURL != nil }.map(\.0)
+            if let stalled = zip(books, answer).first(where: { $0.1 == .notResponding })?.0 {
+                appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: stalled.fileName, locale: preferences.effectiveLocale))
+            } else if found.isEmpty {
+                missingBook = answer.first.flatMap(BookOpenFailure.init).map { MissingBook(path: first.id, reason: $0) }
             }
-            missingBook = BookOpenFailure(status).map { MissingBook(path: first.id, reason: $0) }
+            if !found.isEmpty { body(found) }
         }
     }
 
@@ -2051,8 +2044,6 @@ private struct SmartBookThumbnail: View {
     @Environment(\.displayScale) private var displayScale
     @State private var held = HeldCover()
     @State private var didFail = false
-    /// 絵が届かないまま少し経ったか(スピナーを出す。`load` のコメント)。
-    @State private var isSpinnerDue = false
 
     private var entry: FileBrowserEntry { book.fileBrowserEntry }
 
@@ -2101,8 +2092,8 @@ private struct SmartBookThumbnail: View {
                             Image(systemName: book.kind == .folder ? "folder" : "book.closed")
                                 .font(.system(size: width / 4))
                                 .foregroundStyle(.secondary)
-                        } else if isSpinnerDue {
-                            ProgressView().controlSize(.small)
+                        } else {
+                            DelayedProgressIndicator(controlSize: .small)
                         }
                     }
             }
@@ -2204,18 +2195,6 @@ private struct SmartBookThumbnail: View {
             didFail = true
             return
         }
-        // スピナーは、絵が少し待っても届かないときだけ出す(2026-09-27、表示の切り替えの監査)。ディスクキャッシュから引ける
-        // 絵は数ミリ秒で届くので、すぐ出すと戻るたびにスピナーが一瞬ずつ瞬いていた。
-        // 時限は `DispatchQueue.main.asyncAfter`(CLAUDE.md「待ちを見せる」の決まり。2026-10-11 の規約監査 ―― 以前の `Task.sleep` は
-        // 協調スレッドプールが塞がっていると発火せず、絵が届かないままスピナーも出なかった)。
-        let spinnerTimer: SpinnerTimer? = held.image == nil && !isSpinnerDue ? SpinnerTimer() : nil
-        if let spinnerTimer {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                guard !spinnerTimer.isCancelled else { return }
-                isSpinnerDue = true
-            }
-        }
-        defer { spinnerTimer?.isCancelled = true }
         // 探したときに記録した鍵で引く(ネットワークの本でもファイルを読みに行かずに、保存してある表紙が出る)。
         let isLoaded = await held.load(contentKey, tier: pixelSize, onRetained: style.onImageRetained) {
             await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: style.savesToDisk,
@@ -2224,9 +2203,4 @@ private struct SmartBookThumbnail: View {
         guard !Task.isCancelled else { return }  // 印は、代わりに始まった読み込みのもの
         didFail = !isLoaded && held.image == nil
     }
-}
-
-/// 表紙のスピナーを出すまでの時限の取り消し印(`asyncAfter` は取り消せないので、届いたときに見る)。
-private final class SpinnerTimer {
-    var isCancelled = false
 }

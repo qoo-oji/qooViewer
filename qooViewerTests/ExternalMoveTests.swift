@@ -399,14 +399,6 @@ struct ExternalMoveTests {
         #expect(ExternalMoveSweeper.excludingOpenBooks(relocations, openBookIDs: []).count == 3)
     }
 
-    @Test("繋がっていないボリュームの本は見ない")
-    func unmountedVolumesAreSkipped() {
-        let mounts = FileSystem.volumes()
-        #expect(ExternalMoveSweeper.isLocallyReachable("/Users/someone/book.cbz", mounts: mounts))
-        #expect(!ExternalMoveSweeper.isLocallyReachable(
-            "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz", mounts: mounts))
-    }
-
     @Test("ゴミ箱へ移した本は付け替え先にしない(「無い」になる)")
     func aBookMovedToTheTrashIsNotARelocation() throws {
         let temporary = try TemporaryDirectory("outside-move-trash")

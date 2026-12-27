@@ -95,3 +95,38 @@ struct AccessPermissionsSettingsView: View {
         }
     }
 }
+
+/// 本のウインドウの外の「アクセスを許可…」(本のウインドウでは `BookOpening` の札が待ちを見せる)。裏の解決を待っている間は、少し待ってから
+/// 回転表示と「キャンセル」を出す。
+struct GrantAccessButton: View {
+    let title: LocalizedStringKey
+    let folder: URL?
+    let message: String
+    var onGranted: () -> Void = {}
+    @EnvironmentObject private var folderAccess: FolderAccessStore
+    @Environment(\.locale) private var locale
+    @State private var request: Task<Void, Never>?
+
+    var body: some View {
+        if let request {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Button("Cancel") {
+                    request.cancel()
+                    self.request = nil
+                }
+            }
+            .shownAfterWaitDelay()
+        }
+        Button(title) {
+            guard let folder else { return }
+            request = Task {
+                let isGranted = await folderAccess.requestAccess(toFolder: folder, message: message, locale: locale)
+                guard !Task.isCancelled else { return }
+                request = nil
+                if isGranted { onGranted() }
+            }
+        }
+        .disabled(request != nil)
+    }
+}

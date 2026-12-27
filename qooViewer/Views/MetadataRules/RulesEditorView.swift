@@ -1445,7 +1445,7 @@ struct MetadataRulesLoaded<Content: View>: View {
         if store.isLoaded {
             content()
         } else {
-            ProgressView()
+            DelayedProgressIndicator()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

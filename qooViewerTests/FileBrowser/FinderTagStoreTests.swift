@@ -507,7 +507,7 @@ struct HomeInspectorTagsModelTests {
         FileManager.default.createFile(atPath: failing.url.path, contents: Data())
         FileManager.default.createFile(atPath: next.url.path, contents: Data())
 
-        let model = HomeInspectorTagsModel(remoteReads: HomeInspectorRemoteTagReads())
+        let model = HomeInspectorTagsModel(reads: HomeInspectorReads())
         await model.load(failing)
         let reported = MainActorBox<[HomeInspectorTagTarget]>([])
         let recorder = FeedbackRecorder()
@@ -607,6 +607,39 @@ struct HomeInspectorTagsModelTests {
         var names: [String] { lock.withLock { started } }
     }
 
+    @Test("タグの書き込みは本ごとに順番を待つ。1 冊の書き込みが終わらなくても、ほかの本には書ける")
+    func tagWritesQueuePerItem() async throws {
+        let folder = try TemporaryDirectory()
+        let targets = ["a.cbz", "b.cbz"].map { HomeInspectorTagTarget(url: folder.url.appendingPathComponent($0)) }
+        for target in targets { FileManager.default.createFile(atPath: target.url.path, contents: Data()) }
+        let model = HomeInspectorTagsModel()
+        for target in targets { await model.load(target) }
+        var events: [String] = []
+        // 書き終えた知らせ(`apply` が書いた直後に同期で出す)。
+        let written = NotificationCenter.default.onMain(.finderTagsDidChange) { notification in
+            guard let path = notification.object as? String, let target = targets.first(where: { $0.url.path == path }) else { return }
+            events.append("wrote " + target.url.lastPathComponent)
+        }
+        defer { withExtendedLifetime(written) {} }
+        func add(_ name: String, to target: HomeInspectorTagTarget) -> Task<Void, Never>? {
+            var asked = 0
+            // 断る条件は受け付けたときと、順番が来たときの 2 回見る。
+            return model.apply(.add(name: name), to: target) { _ in
+                asked += 1
+                if asked == 2 { events.append("turn \(name) " + target.url.lastPathComponent) }
+                return nil
+            }
+        }
+        let writing = [add("A", to: targets[0]), add("B", to: targets[0]), add("A", to: targets[1])]
+        for task in writing { await task?.value }
+        // b の順番は、先に頼んだ a の書き込みを待たずに来る。a への 2 つ目は 1 つ目を書き終えてから。
+        let index = { (event: String) in events.firstIndex(of: event) ?? .max }
+        #expect(index("turn A b.cbz") < index("wrote a.cbz"))
+        #expect(index("wrote a.cbz") < index("turn B a.cbz"))
+        #expect(FinderTagStore.read(at: targets[0].url) == .tags(["A", "B"].map(FinderTag.init(rawValue:))))
+        #expect(FinderTagStore.read(at: targets[1].url) == .tags([FinderTag(rawValue: "A")]))
+    }
+
     @Test("ネットワーク越しの読みは 1 度に 1 本。選び直しでスレッドを増やさず、返った後に読むのは最新の頼みだけ")
     func remoteReadsDoNotPileUp() async throws {
         let remote = try TemporaryDirectory()
@@ -617,14 +650,14 @@ struct HomeInspectorTagsModelTests {
 
         let gate = ReadGate()
         defer { gate.open(8) }
-        let lane = HomeInspectorRemoteTagReads()
-        let model = HomeInspectorTagsModel(remoteReads: lane, beforeRead: { gate.enter($0) })
+        let lane = HomeInspectorReads()
+        let model = HomeInspectorTagsModel(reads: lane, beforeRead: { gate.enter($0) })
         let first = Task { await model.load(targets[0]) }
         #expect(await eventuallyHere { gate.names == ["a.cbz"] })
 
         // a が返らない間に選び直す。節が作り直されても(別の model でも)同じ列に並ぶ。
         let second = Task { await model.load(targets[1]) }
-        let other = HomeInspectorTagsModel(remoteReads: lane, beforeRead: { gate.enter($0) })
+        let other = HomeInspectorTagsModel(reads: lane, beforeRead: { gate.enter($0) })
         let third = Task { await model.load(targets[2]) }
         let fourth = Task { await other.load(targets[1]) }
         // 待ち: 起きないこと(選び直しの 0.2 秒の待ちより長く、a の後ろに並んだままか)。
@@ -655,12 +688,12 @@ struct HomeInspectorTagsModelTests {
 
         let gate = ReadGate()
         defer { gate.open(4) }
-        let lane = HomeInspectorRemoteTagReads()
-        let blocked = HomeInspectorTagsModel(remoteReads: lane, beforeRead: { gate.enter($0) })
+        let lane = HomeInspectorReads()
+        let blocked = HomeInspectorTagsModel(reads: lane, beforeRead: { gate.enter($0) })
         let first = Task { await blocked.load(stuck) }
         #expect(await eventuallyHere { gate.names == ["a.cbz"] })
 
-        let model = HomeInspectorTagsModel(remoteReads: lane)
+        let model = HomeInspectorTagsModel(reads: lane)
         await model.load(plain)
         #expect(model.content == .tags([]))
         gate.open()

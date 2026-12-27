@@ -69,6 +69,7 @@ nonisolated extension FileAccess {
 
     /// ブックマークを解く(`purpose` のコメント)。失敗は意味の 3 通りで投げる。
     func resolveBookmark(_ data: Data, purpose: BookmarkPurpose) throws(BookmarkProblem) -> ResolvedBookmark {
+        defer { Cancellation.noteProgress() }
         // 型付きの throws の中の `catch let error as NSError` はコンパイラが落ちる(Xcode 27 の SILGen の assertion)ので、Result で受ける。
         let outcome = Result { () throws -> ResolvedBookmark in
             var isStale = false

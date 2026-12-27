@@ -73,10 +73,8 @@ final class RecentFilesStore: ObservableObject {
     private var subscriptions: [AnyCancellable] = []
     /// 非同期の再検証(scheduleRefresh)が実行中かどうか。前回が終わらないうちに何本も
     /// 走らせないよう間引く。読めるのはテストのため(確かめ直しの最中に項目を動かさないように待つ)。
-    private(set) var isRefreshing = false
-    /// 再検証の実行中に、次の再検証の要求が来たかどうか。要求を捨てずに1回ぶんだけ覚えておき、
-    /// 実行中のものが終わってから走らせる(scheduleRefresh/finishRefresh参照)。
-    private var needsAnotherRefresh = false
+    var isRefreshing: Bool { refreshTurns.isReading(true) }
+    private let refreshTurns = ReadTurns<Bool>()
 
     /// 保持件数の設定を読む所。通常はアプリの `SavedSettings.app` で、テストだけが専用の suite を
     /// 渡す(`AppPreferences.defaults` と同じ理由)。
@@ -203,10 +201,9 @@ final class RecentFilesStore: ObservableObject {
     /// 外したボリュームの本は何度押しても何も起きず、消えた本は行が黙って一覧から消えた。知らせは入口ごとに書かず、
     /// `resolveForOpening(_:reportingTo:then:)` が 1 か所で出す。
     ///
-    /// **解決と存在の確かめは `FileSystem` の上で、期限つき**(2026-10-04 の監査 §2-4・決定 18「ブロッキング I/O をメインで同期にしない」)。
+    /// **解決と存在の確かめは `FileSystem` の上で、応答しなければ見切る**(2026-10-04 の監査 §2-4・決定 18「ブロッキング I/O をメインで同期にしない」)。
     /// 段 6 で理由を返す形にした後も、ここはメインで同期に解決していたので、眠っている共有の本を履歴から開くとその間アプリごと止まった。
-    /// 期限(`StoredBookLocator.limit`。利用者が自分で開いた本なので、眠っていた共有へ繋ぎに行く時間は待つ)を過ぎたら、
-    /// 行は残して `.timedOut`(無いとは言い切れない)。
+    /// 応答しなければ(`FileSystem.stallLimit`)、行は残して `.timedOut`(無いとは言い切れない)。
     func resolveForOpening(_ entry: Entry) async -> Result<URL, BookOpenFailure> {
         let result = await probeForOpening(entry)
         removeIfGone(entry, after: result)
@@ -222,12 +219,10 @@ final class RecentFilesStore: ObservableObject {
         }
         // 記録にブックマークが無ければ、記録したパスだけで見る(裏の確かめ `revalidate` と同じ材料。2026-12-13 のレビューの H1b ――
         // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
-        let material = entry.path.isEmpty
-            ? ItemStatus.Material(recordedPath: nil, bookmark: nil)
-            : await StoredBookLocator.material(forBookID: entry.path, records: records)
+        guard !entry.path.isEmpty else { return .failure(.missing) }
         // 裏の解決 ―― 繋がっていない共有へは繋ぎに行かない。
-        let status = await StoredBookLocator.check([material], purpose: .background)?.first
-        if let url = status?.usableURL { return .success(url) }
+        let status = await StoredBookLocator.status(forBookID: entry.path, records: records, purpose: .background)
+        if let url = status.usableURL { return .success(url) }
         return .failure(BookOpenFailure(status) ?? .missing)
     }
 
@@ -429,38 +424,29 @@ final class RecentFilesStore: ObservableObject {
 
     /// 実体の存在確認とパスのキャッシュ更新を非同期に予約する。重い部分(revalidate)だけを
     /// メインアクターの外で走らせ、一覧への反映はメインアクターへ戻してから行う。
+    ///
+    /// 走行中に来た要求は、終わってからもう一度走らせる(以前は捨てていて、再検証の最中に外付けドライブをマウントすると、次にアプリが
+    /// アクティブになるまで一覧が古いままだった)。
     func scheduleRefresh() {
-        guard !isRefreshing else {
-            // 走行中に来た要求は捨てずに覚えておき、完了後にもう一度走らせる。
-            // 以前はここで単に捨てていたため、再検証の最中に外付けドライブをマウントすると、
-            // 次にアプリがアクティブになるまで一覧が古いままだった。
-            needsAnotherRefresh = true
-            return
-        }
-        isRefreshing = true
+        refreshTurns.start(true) { [weak self] in await self?.refresh() }
+    }
+
+    private func refresh() async {
         let snapshot = stored()
-        guard !snapshot.isEmpty else {
-            isRefreshing = false
-            return
-        }
+        guard !snapshot.isEmpty else { return }
         // 確かめの材料のブックマーク(記録から 1 回の問い合わせ)。
         let known = records.anchorsNow(for: snapshot.map(\.bookID))
         let material = snapshot.map {
             Probe(path: $0.bookID, isDirectory: $0.isDirectory, bookmark: known[$0.bookID]?.bookmarkData,
                   volumeUUID: known[$0.bookID]?.fileNodeIdentifier?.volumeUUID)
         }
-        // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
-        // (そのまま参照するとSwift 6の並行性チェックで「Reference to captured var 'self' in
-        // concurrently-executing code」になる。QooViewerApp.swiftの
-        // applicationDidFinishLaunchingにある同種のコメント参照)。
-        //
         // 解決と stat は FileSystem の上で(CLAUDE.md の FileSystem の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
         // 共有の上の履歴があると、アクティブ化・着脱のたびに協調スレッドを 1 本塞いだ)。
-        Task { [weak self] in
-            let refreshed = await FileSystem.run(urgency: .soon) { access in Self.revalidate(material, access: access) }
-            guard let self else { return }
-            self.finishRefresh(refreshed, snapshot: snapshot)
-        }
+        let volumes = ItemStatus.Volumes.current()
+        let refreshed = await FileSystem.each(material, at: \.path, urgency: .soon) { item, access in
+            Self.revalidate(item, volumes: volumes, access: access)
+        }.compactMap { $0 ?? nil }
+        finishRefresh(refreshed, snapshot: snapshot)
     }
 
     /// 確かめる 1 件(行の値と記録の手がかり)。
@@ -479,26 +465,15 @@ final class RecentFilesStore: ObservableObject {
         let bookmark: Data?
     }
 
-    /// revalidate()の結果をメインアクター上で反映し、多重起動の抑止を解除する。
-    /// 走行中に来ていた要求(needsAnotherRefresh)があれば、最後にもう一度走らせる。
+    /// revalidate()の結果をメインアクター上で反映する。
     private func finishRefresh(_ refreshed: [Verdict], snapshot: [RecentBookRow]) {
-        isRefreshing = false
-        defer {
-            if needsAnotherRefresh {
-                needsAnotherRefresh = false
-                scheduleRefresh()
-            }
-        }
         // 再検証はメインアクターの外で走るため、その最中にrecordInBackground(url:)が新しい履歴を保存して
         // いることがありうる。その場合に古い結果を書き戻すと、いま追加したばかりの履歴を
         // 消してしまうため、開始時点と行が変わっていないときだけ反映する。
         //
         // 捨てた場合はやり直しを予約する。そうしないと、この一度の取りこぼしがそのまま
         // 「次にアプリがアクティブになるまで検証されない」ことになる。
-        guard stored() == snapshot else {
-            needsAnotherRefresh = true
-            return
-        }
+        guard stored() == snapshot else { return scheduleRefresh() }
         var removing: [RecordID] = []
         var carrying: [String: Data] = [:]
         for verdict in refreshed {
@@ -536,8 +511,7 @@ final class RecentFilesStore: ObservableObject {
         publish(stored())
     }
 
-    /// 保存済みの各件についてブックマークを解決し、実体がまだ存在するものだけを、最新のパス・
-    /// 種別付きで返す。解決できたがファイルが存在しないもの・解決自体に失敗したものは落とす
+    /// 保存済みの 1 件のブックマークを解決し、最新のパス・種別を返す(nil は「今のまま残す」)。解決できたがファイルが存在しないもの・解決自体に失敗したものは落とす
     /// (そのままにしておくと、二度と復活しない無駄なデータが残り続けるため)。
     ///
     /// 1件ごとにセキュリティスコープ付きブックマークの解決と存在確認(ディスクI/O)が発生し、
@@ -553,43 +527,29 @@ final class RecentFilesStore: ObservableObject {
     /// `finishRefresh` が記録の持たない鍵にだけ書く)。
     /// 記録したボリューム(記録のファイルノード識別子の UUID)が繋がっていなければ、繋がっていないボリュームの本として残す
     /// (2026-12-13 のレビューの M3。以前は UUID を渡さず、同じパスに別のボリュームが付いていると、その上を確かめて落とした)。
-    private nonisolated static func revalidate(_ probes: [Probe], access: borrowing FileAccess) -> [Verdict] {
-        var result: [Verdict] = []
-        let volumes = ItemStatus.Volumes.current()
-        for item in probes {
-            let keep = Verdict(oldPath: item.path, path: item.path, isDirectory: item.isDirectory, bookmark: nil)
-            if volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) {
-                result.append(keep)
-                continue
-            }
-            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは使えるもの(`usableURL`。開くときと同じ)と繋がっていないボリュームの
-            // ものだけ ―― 解決できない・応答しない・ゴミ箱の中は落とす。
-            let status = ItemStatus.judge(
-                .init(recordedPath: item.path, bookmark: item.bookmark, volumeUUID: item.volumeUUID), volumes: volumes, access: access)
-            if status == .volumeNotConnected {
-                result.append(keep)
-                continue
-            }
-            guard let url = status.usableURL else {
-                result.append(Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil))
-                continue
-            }
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            // ブックマークデータの解決自体は、対象が削除されていても成功する場合があるため、
-            // 実際の存在確認が別途必要になる。ついでに種別(フォルダかどうか)も更新する。
-            guard let found = try? access.info(url, followingLinks: true, [.kind]).get() else {
-                result.append(Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil))
-                continue
-            }
-            let isDirectory = found.kind == .folder
+    private nonisolated static func revalidate(_ item: Probe, volumes: ItemStatus.Volumes, access: borrowing FileAccess) -> Verdict? {
+        if volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) { return nil }
+        let removed = Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil)
+        // 場所の割り出しは窓口 C(`ItemStatus.judge`)。残すのは使えるもの(`usableURL`。開くときと同じ)と、繋がっていない・応答しない
+        // ボリュームのものだけ ―― 解決できない・ゴミ箱の中は落とす。
+        let status = ItemStatus.judge(
+            .init(recordedPath: item.path, bookmark: item.bookmark, volumeUUID: item.volumeUUID), volumes: volumes, access: access)
+        if status == .volumeNotConnected || status == .notResponding { return nil }
+        guard let url = status.usableURL else { return removed }
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
+        // ブックマークデータの解決自体は、対象が削除されていても成功する場合があるため、
+        // 実際の存在確認が別途必要になる。ついでに種別(フォルダかどうか)も更新する。
+        switch access.info(url, followingLinks: true, [.kind]) {
+        case .success(let found):
             // ブックマークは実体を追跡するため、リネーム・移動されていた場合はここで新しい
             // パスに更新される(表示名が古いままにならない)。
-            result.append(Verdict(
-                oldPath: item.path, path: url.path, isDirectory: isDirectory,
-                bookmark: url.path != item.path ? item.bookmark : nil))
+            return Verdict(
+                oldPath: item.path, path: url.path, isDirectory: found.kind == .folder,
+                bookmark: url.path != item.path ? item.bookmark : nil)
+        case .failure(.notFound), .failure(.notPermitted): return removed
+        case .failure: return nil
         }
-        return result
     }
 }
 

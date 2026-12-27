@@ -506,6 +506,7 @@ private struct AutoRenameRuleEditor: View {
         case .alreadyAdded: locale.text("That folder is already a target of this rule.")
         case .limitReached: locale.text("This rule already has as many target folders as it can.")
         case .ineligible(.networkVolume): locale.text("Folders on network volumes can’t be targets.")
+        case .ineligible(.notResponding): locale.text("The folder isn’t responding.")
         case .ineligible: locale.text("Choose a folder in Favorite Locations, or a folder inside one.")
         }
     }
@@ -515,7 +516,6 @@ private struct AutoRenameRuleEditor: View {
 private struct AutoRenameTargetRow: View {
     @EnvironmentObject private var store: AutoRenameStore
     @EnvironmentObject private var service: AutoRenameService
-    @EnvironmentObject private var folderAccess: FolderAccessStore
     @Environment(\.locale) private var locale
     let ruleID: UUID
     let target: AutoRenameTarget
@@ -528,6 +528,7 @@ private struct AutoRenameTargetRow: View {
         case .outsideFavorites?: return (locale.text("Not in Favorite Locations"), false)
         case .volumeNotConnected?: return (locale.text("The volume isn’t connected"), false)
         case .networkVolume?: return (locale.text("On a network volume"), false)
+        case .notResponding?: return (locale.text("The folder isn’t responding."), false)
         case .noAccess?: return (locale.text("No access"), false)
         case .missing?: return (locale.text("Not found"), true)
         case .available?, nil: return nil
@@ -564,7 +565,10 @@ private struct AutoRenameTargetRow: View {
             }
             Spacer(minLength: 8)
             if service.availability[target.id] == .noAccess {
-                Button("Grant Access…") { grantAccess() }
+                GrantAccessButton(
+                    title: "Grant Access…", folder: target.url,
+                    message: locale.text("To rename items in this folder automatically, please select and grant access to it.")
+                ) { service.refreshAvailability() }
             }
             Toggle("Include Subfolders", isOn: Binding(
                 get: { target.includesSubfolders },
@@ -582,17 +586,6 @@ private struct AutoRenameTargetRow: View {
             }
             .buttonStyle(.borderless)
             .toolTip("Remove")
-        }
-    }
-
-    private func grantAccess() {
-        Task {
-            guard await folderAccess.requestAccess(
-                toFolder: target.url,
-                message: locale.text("To rename items in this folder automatically, please select and grant access to it."),
-                locale: locale
-            ) else { return }
-            service.refreshAvailability()
         }
     }
 }

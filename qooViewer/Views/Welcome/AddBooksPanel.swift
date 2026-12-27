@@ -38,6 +38,8 @@ struct AddBooksPanel: View {
     @State private var isDropTargeted = false
     /// 追加の判定(フォルダの列挙を伴う)が走っている間。二重に走らせない。
     @State private var isAdding = false
+    /// 今の回。「キャンセル」で打ち切る。
+    @State private var addingTask: Task<Void, Never>?
     /// 振り分けている間に落とされた分(2026-10-04 の監査 H-7)。今の回が終わったら続けて足す。以前は受け口が強調して受け取った
     /// うえで `add` の `!isAdding` で黙って捨てていた(NAS 上の大きなフォルダを落とした直後にもう 1 つ落とすと、2 つ目が消えた)。
     @State private var queuedURLs: [URL] = []
@@ -124,8 +126,17 @@ struct AddBooksPanel: View {
         .background {
             Button("") { dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .disabled(isAdding)
                 .hidden()
                 .accessibilityHidden(true)
+        }
+        // 待つ間は、ウインドウの札と同じもの(応答しない場所の本では長く待つ)。
+        .overlay {
+            BookLoadingOverlay(progress: isAdding ? BookLoadProgress() : nil, purpose: .adding) {
+                addingTask?.cancel()
+                queuedURLs = []
+                isAdding = false
+            }
         }
     }
 
@@ -235,8 +246,9 @@ struct AddBooksPanel: View {
         let order = preferences.siblingBookOrder
         let locale = locale
         let dropTarget = given ?? target
-        Task {
+        addingTask = Task {
             let finalTarget = await addBooks(urls, into: dropTarget, order: order, locale: locale)
+            guard !Task.isCancelled else { return }
             finishAdding(into: finalTarget)
         }
     }
@@ -246,18 +258,15 @@ struct AddBooksPanel: View {
         _ urls: [URL], into dropTarget: WelcomeLibraryState.AddBooksTarget, order: SiblingBookOrder, locale: Locale
     ) async -> WelcomeLibraryState.AddBooksTarget {
         var into = dropTarget
-        let classified = await CollectionDropClassifier.classifyAsync(urls, order: order)
+        let classified = await CollectionDropClassifier.classify(urls, order: order)
         let books = CollectionDropClassifier.booksToAdd(from: classified)
-        let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
-        guard !books.isEmpty else {
-            notice = WelcomeDropHandling.noBooksMessage(locale: locale)
-            return into
-        }
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-        let pending = await CollectionStore.makePendingItems(for: books)
-        // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。
-        let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
-        if skippedSecret > 0 { notice = CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale) }
+        let made = await CollectionStore.makePendingItems(for: books)
+        guard !Task.isCancelled else { return into }
+        // 入れなかったものを知らせる(本でない・応答しない・シークレットフォルダの本。下で「既に入っていた」を足す)。
+        var parts = [WelcomeDropHandling.refusal(for: classified, locale: locale), made.refusal(locale: locale)].compactMap(\.self)
+        defer { notice = parts.isEmpty ? nil : parts.joined(separator: " ") }
+        let pending = made.items
         guard !pending.isEmpty else { return into }
 
         // 待つ間にこのパネル(同じ対象)が別の回でコレクションを作っていれば、それへ入れる。
@@ -269,14 +278,14 @@ struct AddBooksPanel: View {
             // フォルダと同期しているコレクションへは足さない(パネルを開いている間に同期フォルダを設定された場合。
             // CollectionRow.isSynced)。
             guard !collection.isSynced else {
-                notice = CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale)
+                parts = [CollectionStore.syncedAddRefusal(collectionName: collection.name, locale: locale)]
                 return into
             }
             added = collectionStore.add(pending, to: collection)
         } else if into.collectionID != nil {
             // 入れ先のコレクションが(別のウインドウで)消えた。**新しく作らない**(監査 H-9。以前は nil を「まだ作っていない」と
             // 区別せず、同じ名前で作り直していた ―― 後で ⌘Z で戻すと「C 2」が並んだ)。足さずに知らせる。
-            notice = WelcomeDropHandling.collectionGoneMessage(locale: locale)
+            parts = [WelcomeDropHandling.collectionGoneMessage(locale: locale)]
             return into
         } else if let library = collectionStore.library(withID: into.libraryID),
                   let created = collectionStore.createCollection(
@@ -296,16 +305,12 @@ struct AddBooksPanel: View {
         // 入った順に積む。既に入っていた本はadd(_:to:)が弾いて返さないので、ここには来ない。
         addedItemIDs.append(contentsOf: added.map(\.id))
         coverExtractor.enqueue(added)
-        // 入れなかったものを知らせる(本でない・既に入っていた)。全部入ったら消す。
-        var parts: [String] = []
-        if skipped > 0 { parts.append(WelcomeDropHandling.skippedMessage(skipped, locale: locale)) }
         let duplicates = pending.count - added.count
         if duplicates == 1 {
             parts.append(locale.text("1 book was already in the collection."))
         } else if duplicates > 1 {
             parts.append(locale.text("%lld books were already in the collection.", duplicates))
         }
-        notice = parts.isEmpty ? nil : parts.joined(separator: " ")
         return into
     }
 }

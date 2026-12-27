@@ -219,7 +219,7 @@ struct FileBrowserGoToFolderSheet: View {
         let endsWithSlash = typed.hasSuffix("/")
         let parent = endsWithSlash ? target : target.deletingLastPathComponent()
         let prefix = endsWithSlash ? "" : target.lastPathComponent
-        let found = await FileSystem.run { (access: borrowing FileAccess) -> [URL] in
+        let found = await FileSystem.read(at: parent, urgency: .soon) { access -> [URL] in
             guard !DirectoryProbe.isPrivacyProtected(parent), !FileSystem.volumes().traits(of: parent).mayStall else { return [] }
             guard let items = try? access.list(parent, ListOptions(), [.kind, .package]) else { return [] }
             return items.filter { item in
@@ -229,7 +229,7 @@ struct FileBrowserGoToFolderSheet: View {
             .map(\.url)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .prefix(50).map { $0 }
-        }
+        } ?? []
         guard !Task.isCancelled, typed == path else { return }
         suggestions = found
     }
@@ -246,7 +246,7 @@ struct FileBrowserGoToFolderSheet: View {
         checkTask = Task {
             // 移る先は**ディスク上の名前の書き方**に直す(2026-10-10。大小文字・正規化が違う書き方のままだと、同じフォルダの
             // ツリーの行と別物になる ―― `FileBrowserListing.onDiskSpelling` のコメント)。
-            let folder = await FileSystem.run { (access: borrowing FileAccess) -> URL? in
+            let answer = await FileSystem.read(at: target) { access -> URL? in
                 guard (try? access.info(target, followingLinks: true, [.kind]).get())?.kind == .folder else { return nil }
                 return ItemFacts.onDiskSpelling(target, access: access)
             }
@@ -254,8 +254,8 @@ struct FileBrowserGoToFolderSheet: View {
             // 確かめている間に「キャンセル」された・シートが消えたら移動しない(2026-10-04 の監査 FBU-6。以前は取り消しも
             // シートの消滅も見ずに `navigate` していた)。
             guard !Task.isCancelled else { return }
-            guard let folder else {
-                errorKey = "The folder can’t be found."
+            guard let folder = answer ?? nil else {
+                errorKey = answer == nil ? "The folder isn’t responding." : "The folder can’t be found."
                 return
             }
             state.navigate(to: folder)

@@ -13,6 +13,8 @@ struct BookOpeningCheckTests {
         private var isOpen = false
         private var waiters: [CheckedContinuation<Void, Never>] = []
 
+        var isWaited: Bool { !waiters.isEmpty }
+
         func wait() async {
             if isOpen { return }
             await withCheckedContinuation { waiters.append($0) }
@@ -41,10 +43,9 @@ struct BookOpeningCheckTests {
         #expect(materials.map(\.recordedPath) == ["/books/unknown.cbz", "/books/a.cbz"])
         #expect(materials.map(\.bookmark) == [nil, bookmark])
         #expect(materials.map(\.volumeUUID) == [nil, "VOLUME"])
-        #expect(await StoredBookLocator.material(forBookID: "/books/a.cbz", records: records).bookmark == bookmark)
     }
 
-    @Test("確かめは 1 冊ごとに答え(在る・無い・繋がっていないボリューム)、期限までに返らなければ nil")
+    @Test("確かめは 1 冊ごとに答え(在る・無い・繋がっていないボリューム)、先に待つものが返らなければ「応答しない」")
     func theCheckAnswersEachBookAndTimesOut() async throws {
         let temporary = try TemporaryDirectory("opening-check")
         let present = temporary.file("present.cbz")
@@ -54,15 +55,20 @@ struct BookOpeningCheckTests {
             ItemStatus.Material(recordedPath: $0, bookmark: nil)
         }
         for purpose in [BookmarkPurpose.background, .userOpen] {
-            let answer = try #require(await StoredBookLocator.check(materials, purpose: purpose))
+            let answer = await StoredBookLocator.check(materials, purpose: purpose)
             #expect(answer.map { $0.usableURL?.lastPathComponent } == ["present.cbz", nil, nil])
             #expect(answer.map { BookOpenFailure($0) } == [nil, .missing, .volumeNotConnected])
         }
 
         // 先に待つもの(フォルダの許可の解決)が返らないときも、同じ期限で戻る。
         let never = Gate()
-        let answer = await StoredBookLocator.check(materials, purpose: .background, within: .milliseconds(50), after: { await never.wait() })
-        #expect(answer == nil)
+        let stall = StallTesting(holding: temporary.file("nothing"))
+        let check = Task { await FileSystem.$stalling.withValue(stall) {
+            await StoredBookLocator.check(materials, purpose: .background, after: { await never.wait() })
+        } }
+        #expect(await eventuallyHere { never.isWaited })
+        stall.passStallLimit()
+        #expect(await check.value.map { BookOpenFailure($0) } == [.timedOut, .timedOut, .timedOut])
         never.open()
     }
 
@@ -79,7 +85,6 @@ struct BookOpeningCheckTests {
         #expect(BookOpenFailure(.notResponding) == .timedOut)
         #expect(BookOpenFailure(.noPermission) == .unreadable)
         #expect(BookOpenFailure(.undetermined(somethingAtRecordedPath: nil)) == .unreadable)
-        #expect(BookOpenFailure(ItemStatus?.none) == .timedOut)
 
         let all: [BookOpenFailure] = [.volumeNotConnected, .inTrash, .missing, .unreadable, .timedOut]
         #expect(all.filter { !$0.removesEntry } == [.volumeNotConnected, .timedOut])

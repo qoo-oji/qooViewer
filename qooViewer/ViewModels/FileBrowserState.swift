@@ -410,8 +410,7 @@ final class FileBrowserState: ObservableObject {
 
     /// 右ペインがいま `folderID` のフォルダを読んでいる最中か(ツリーは読み終わりを待ってから比べる。`LoadedFolderListing`)。
     func isReadingFolder(_ folderID: String) -> Bool {
-        if case .some(.some(let reading)) = inFlightFolderID { return reading == folderID }
-        return false
+        loadTurns.isReading(folderID)
     }
 
     /// ツリーが、表示中のフォルダの行を右ペインより後に読んで、違う値を得た(`LoadedFolderListing` の型コメント)。右ペインを読み直す
@@ -474,10 +473,8 @@ final class FileBrowserState: ObservableObject {
     /// 「コンピュータ」より上は無い。
     var canGoUp: Bool { currentFolder != nil }
 
-    /// 読み込みの待ち合わせ口。**テストのための口**で、アプリ側は触らない(SidePanelBrowserState.
-    /// reloadTaskと同じ)。退避(消えたフォルダ → 祖先)で読み込みが続けて起きるので、
-    /// 待つ側は`settle()`を使う。
-    private(set) var loadTask: Task<Void, Never>?
+    /// 一覧の読み込み。鍵は場所(`FileBrowserLocation.selectionKey`。nil はコンピュータ)。
+    private let loadTurns = ReadTurns<String?>()
 
     // MARK: - 記号リンク・エイリアスの先(2026-09-29)
 
@@ -554,21 +551,17 @@ final class FileBrowserState: ObservableObject {
         let folder = currentFolder
         let (protectedPrefixes, categoryPrefixes) = (linkTargetProtectedPrefixes, linkTargetCategoryPrefixes)
         linkTargetsTask = Task { [weak self] in
-            let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [(key: String, target: FileBrowserLinkResolver.Target?)] in
-                pending.map { item in
-                    guard !Cancellation.isRequestedInCurrentScope else { return (item.key, nil) }
-                    return (item.key, FileBrowserLinkResolver.backgroundTargetInfo(
-                        of: item.url, currentFolder: folder, mountTable: mountTable,
-                        protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
-                    ))
-                }
+            let resolved = await FileSystem.each(pending, at: \.url.path, urgency: .soon) { item, access in
+                FileBrowserLinkResolver.backgroundTargetInfo(
+                    of: item.url, currentFolder: folder, mountTable: mountTable,
+                    protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access)
             }
             guard let self, !Task.isCancelled else { return }
             // まとめて書き換える(項目ごとに書くと、変わるたびに番号が進んで publish が続く)。
             var targets = self.linkTargets
-            for item in resolved {
-                // 解き直して解けなかった(断った・読めない)なら、前の控えも捨てる(古い先を使い続けない)。
-                targets[item.key] = item.target
+            for case (let item, let target?) in zip(pending, resolved) {
+                // 解き直して解けなかった(断った・読めない)なら、前の控えも捨てる(古い先を使い続けない)。応答しなかった分は残す。
+                targets[item.key] = target
             }
             self.linkTargets = targets
             self.linkTargetsTask = nil
@@ -601,7 +594,6 @@ final class FileBrowserState: ObservableObject {
     }
     /// 戻る/進むの履歴(上限 NavigationHistory.depth。古いものから捨てる)。
     private var history = NavigationHistory<HistoryEntry>()
-    private var generation = 0
     private var hasStarted = false
     /// 次に画面に出たときの行き先(prepare / show)。
     private var pendingDestination: Destination?
@@ -629,8 +621,6 @@ final class FileBrowserState: ObservableObject {
     private var watcher: FolderWatch?
     /// 見張っているフォルダを FSEvents が知らせてくる書き方で(`watchedFolderSpellings`)。
     private(set) var watchedFolderIDs: Set<PlaceKey> = []
-    /// 読み込みの最中に FSEvents が変更を知らせた。読み終えたらもう一度読む(`handleChangedPaths` のコメント)。
-    private var needsReloadAfterLoad = false
     private var preferenceObservation: AnyCancellable?
     /// 読み取り専用モード・ファイルブラウザ機能の切り替えの購読(`requests.nameEditingCancelSerial`)。
     private var fileChangePermissionObservation: AnyCancellable?
@@ -777,8 +767,7 @@ final class FileBrowserState: ObservableObject {
     /// ウインドウのぶんの監視が次のイベントまで残る)。
     func releaseResources() {
         isVisible = false
-        loadTask?.cancel()
-        loadTask = nil
+        loadTurns.cancelAll()
         linkTargetsTask?.cancel()
         linkTargetsTask = nil
         watcher?.tearDown()
@@ -908,22 +897,21 @@ final class FileBrowserState: ObservableObject {
         reload()
     }
 
-    /// 読み込み中の場所の鍵(`FileBrowserLocation.selectionKey`。`.some(nil)` はコンピュータ)。読んでいなければ nil。
-    private var inFlightFolderID: String??
-
     /// 今のフォルダを読み直す(選択は、残っている項目のぶんだけ保つ)。
     ///
     /// **同じフォルダを読んでいる最中なら重ねない**(読み終えてから 1 回だけ読み直す。2026-09-14 の 2 回目の監査 18)。
-    /// `loadTask?.cancel()` は FileSystem の上の列挙を止められないので、以前はアクティブ化・ボリュームの着脱のたびに、応答しない共有の
+    /// 取り消しは FileSystem の上の列挙を止められないので、以前はアクティブ化・ボリュームの着脱のたびに、応答しない共有の
     /// 列挙で塞がったスレッドが 1 本ずつ積もった。
     func reload() {
-        if let inFlight = inFlightFolderID, inFlight == location.selectionKey {
-            needsReloadAfterLoad = true
-            return
+        let key = location.selectionKey
+        if !loadTurns.isReading(key) {
+            loadTurns.cancelAll()
+            isLoading = true
         }
-        generation &+= 1
-        let mine = generation
-        loadTask?.cancel()
+        loadTurns.start(key) { [weak self] in await self?.load() }
+    }
+
+    private func load() async {
         let folder = currentFolder
         // 並べ替えも読み込みと一緒に FileSystem の上で(2026-09-25 の監査)。`localizedStandardCompare` の比較は数万件で数百ミリ秒に
         // なり、以前はメインで、アクティブ化・ホームへ戻る・FSEvents のたびに走っていた。読んでいる間に並びの設定が変わっていたら、
@@ -935,73 +923,59 @@ final class FileBrowserState: ObservableObject {
         let previousSorted: [FileBrowserEntry]? = allEntriesOrder.map { $0.folder == folder && $0.sort == sort } == true
             ? allEntries : nil
         isLoading = true
-        needsReloadAfterLoad = false
-        inFlightFolderID = .some(location.selectionKey)
         // 読み始めた順(ツリーがどちらの値が新しいかを決める。`LoadedFolderListing` の型コメント)。
         let readTicket = Self.takeReadTicket()
-        loadTask = Task { [weak self] in
-            defer {
-                if let self, self.generation == mine { self.inFlightFolderID = nil }
-                // 読んでいる間に届いた変更を、読み終えてから 1 回だけ拾う(同じ世代のままなら ―― 別の読み込みが
-                // 始まっていれば、そちらが最新を読む)。
-                if let self, self.generation == mine, self.needsReloadAfterLoad {
-                    self.needsReloadAfterLoad = false
-                    self.reload()
+        // 応答しなかった場所の読み直しは、止まった読み取りが戻るまで読みに行かない(止まったスレッドを積まない)。
+        let urgency: Urgency = loadError == .notResponding ? .soon : .userIsWaiting
+        let outcome: Result<[FileBrowserEntry], FileBrowserLoadError>
+        var isWritable = true
+        if let folder {
+            do {
+                let listed = try await FileBrowserListing.read(folder, urgency: urgency) { access -> ([FileBrowserEntry], Bool) in
+                    let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden, access: access)
+                    let entries = Self.sameEntries(read, as: previousSorted) ?? sort.sorted(read)
+                    return (entries, (try? FileOperationPreflight.checkWritable(folder, access: access)) != nil)
                 }
+                outcome = .success(listed.0)
+                isWritable = listed.1
+            } catch {
+                guard !Task.isCancelled else { return }
+                outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
             }
-            let outcome: Result<[FileBrowserEntry], FileBrowserLoadError>
-            var isWritable = true
+        } else {
+            outcome = .success(await FileSystem.run { access in
+                sort.sorted(FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access))
+            })
+        }
+        // 別の場所の読み込みが始まった(`cancelAll`)。
+        guard !Task.isCancelled else { return }
+        switch outcome {
+        case .success(let list):
+            if self.isCurrentFolderWritable != isWritable { self.isCurrentFolderWritable = isWritable }
+            self.apply(list, sortedWith: sort)
             if let folder {
-                do {
-                    let listed = try await FileSystem.run { (access: borrowing FileAccess) -> ([FileBrowserEntry], Bool) in
-                        let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden, access: access)
-                        let entries = Self.sameEntries(read, as: previousSorted) ?? sort.sorted(read)
-                        return (entries, (try? FileOperationPreflight.checkWritable(folder, access: access)) != nil)
-                    }
-                    outcome = .success(listed.0)
-                    isWritable = listed.1
-                } catch is CancellationError {
-                    return
-                } catch {
-                    outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
-                }
-            } else {
-                outcome = .success(await FileSystem.run { access in
-                    sort.sorted(FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access))
-                })
+                self.publishLoadedFolderListing(of: folder, includesHidden: includesHidden, readTicket: readTicket)
             }
-            guard let self, self.generation == mine else { return }
-            switch outcome {
-            case .success(let list):
-                if self.isCurrentFolderWritable != isWritable { self.isCurrentFolderWritable = isWritable }
-                self.apply(list, sortedWith: sort)
-                if let folder {
-                    self.publishLoadedFolderListing(of: folder, includesHidden: includesHidden, readTicket: readTicket)
-                }
-            case .failure(.notFound), .failure(.volumeUnavailable):
+        case .failure(var error):
+            if let folder, error == .notFound || error == .volumeUnavailable {
                 // 表示していたフォルダが消えた(移動・削除・ボリュームを外した)。空の一覧に
                 // 「見つかりません」を出して止まるより、残っている祖先へ移るほうが次の操作に進める。
-                guard let folder else { return }
-                let ancestor = await FileSystem.run { access in FileBrowserListing.nearestExistingAncestor(of: folder, access: access) }
-                guard self.generation == mine else { return }
-                self.move(to: Self.location(of: ancestor), selecting: nil)
-            case .failure(let error):
-                self.isLoading = false
-                self.allEntries = []
-                self.loadedFolderListing = nil
-                self.loadError = error
-                self.applyFilter()
+                let ancestor = await FileSystem.read(at: folder) { FileBrowserListing.nearestExistingAncestor(of: folder, access: $0) }
+                guard !Task.isCancelled else { return }
+                if let ancestor { return self.move(to: Self.location(of: ancestor), selecting: nil) }
+                error = .notResponding
             }
+            self.isLoading = false
+            self.allEntries = []
+            self.loadedFolderListing = nil
+            self.loadError = error
+            self.applyFilter()
         }
     }
 
     /// 読み込みが(退避による読み直しを含めて)片付くまで待つ。**テストのための口。**
     func settle() async {
-        while let task = loadTask {
-            let before = generation
-            await task.value
-            if generation == before { return }
-        }
+        await loadTurns.settle()
     }
 
     // MARK: - 選択
@@ -1118,7 +1092,7 @@ final class FileBrowserState: ObservableObject {
         settleRenameRequest()
         // 読んでいる最中に読み直しを頼まれていたら(`reload` のコメント)、この一覧は頼まれる前の姿かもしれない。選ぶ・見せる項目の依頼は
         // 次の読み直しまで取っておく(操作で作った項目がまだ無い一覧で依頼を使い切らない)。
-        if needsReloadAfterLoad, !didDeferPendingRequests,
+        if loadTurns.isAskedAgain(location.selectionKey), !didDeferPendingRequests,
            pendingReveal != nil || pendingSelection != nil || pendingScrollRestore != nil || pendingHistorySelection != nil {
             didDeferPendingRequests = true
             applyFilter()
@@ -1186,7 +1160,7 @@ final class FileBrowserState: ObservableObject {
     /// 絞り込みを解く(reveal と同じ)。以前は「その id が一覧に現れるまで」残り続けたので、絞り込み中に新規フォルダを作ると、
     /// **後で絞り込みを解いた時点で名前の編集が始まった**(実測)。読み直しが控えている間は待つ(作った項目がまだ無い一覧かもしれない)。
     private func settleRenameRequest() {
-        guard let request = requests.rename, !needsReloadAfterLoad else { return }
+        guard let request = requests.rename, !loadTurns.isAskedAgain(location.selectionKey) else { return }
         guard allEntries.contains(where: { $0.id == request.id }) else {
             requests.rename = nil
             return
@@ -1443,11 +1417,7 @@ final class FileBrowserState: ObservableObject {
     /// 表示中のフォルダの上でも下でも読み直す(個別のイベントが省かれているので、直下が変わっていないとは言えない)。
     private func handleChangedPaths(_ events: [FolderEvent]) {
         guard isVisible, Self.eventsRequireReload(events, ofFolderSpelledAs: watchedFolderIDs) else { return }
-        if loadTask != nil, isLoading {
-            needsReloadAfterLoad = true
-        } else {
-            reload()
-        }
+        reload()
     }
 
     /// FSEvents の知らせが、そのフォルダの一覧の読み直しを要るものか(`handleChangedPaths` のコメント)。
@@ -1498,8 +1468,8 @@ final class FileBrowserState: ObservableObject {
             watchedFolderIDs = Self.watchedFolderSpellings(of: currentFolder)
             let folder = currentFolder
             Task { [weak self] in
-                let spellings = await FileSystem.run { access in Self.watchedFolderSpellings(of: folder, access: access) }
-                guard let self, self.isVisible, self.currentFolder == folder else { return }
+                let answer = await FileSystem.read(at: folder, urgency: .soon) { Self.watchedFolderSpellings(of: folder, access: $0) }
+                guard let spellings = answer, let self, self.isVisible, self.currentFolder == folder else { return }
                 self.watchedFolderIDs = spellings
             }
         } else {

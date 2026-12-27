@@ -1,0 +1,293 @@
+import Foundation
+import Synchronization
+
+// **応答しないかもしれない場所の読み取り**(2026-12-27。計画 .claude/plans/stalled-reads-plan-2026-12-27.md)。
+//
+// マウントされたまま応答しない共有(電源を落とした NAS など)への読み取りは、いつまでも戻らないことがあり、止める手段も無い。以前は
+// 期限・止まった場所を飛ばすこと・重ねないことを所ごとに書いていて、待つ長さが 2〜60 秒の 9 通りあり、無い所では 1 冊のために全部の本の
+// 確かめが止まった。決まりはここにだけ置く:
+//
+// - **場所ごとに分けて同時に読む**。止まった場所は、ほかの場所の答えを待たせない。
+// - **「応答しない」と見切るのは、1 件も進まない時間が `stallLimit` を過ぎたとき**。遅くても進んでいる間は切らない(進んだ印は
+//   `FileAccess` の読み取りが返るたびに付く ―― `Cancellation.noteProgress`)。
+// - **答えが無い(nil)は「応答しなかった」で、「無い」ではない**。呼ぶ側は前に分かっていた状態を残す。共有が戻らない代わりに失敗を返した
+//   (`EIO`・`ETIMEDOUT` など。`ItemProblem.init(errno:)`)ときも nil。
+// - **止まった読み取りが残っている場所を、裏の仕事(`.soon`)は読み直さない**(止まったスレッドを積まない)。戻るか、ボリュームの付け外しで
+//   忘れる。利用者が押した操作は、直っているかもしれないので読む。
+
+nonisolated extension FileSystem {
+    /// 「応答しない」と見切るまでの、1 件も進まない時間。macOS の SMB が、サーバーから何の返事も無いときに接続が切れたとみなす時間と同じ
+    /// (`man nsmb.conf` の `max_resp_timeout` の既定)。
+    static let stallLimit: Duration = .seconds(30)
+
+    /// テストだけが入れる。
+    @TaskLocal static var stalling: (any ReadStalling)?
+
+    /// 1 つの場所を同時に読む数。自動登録フォルダ 20 個の走査は、4 で 31 ms、8 で 23 ms、それより増やしても変わらない(2026-12-27 の実測、
+    /// 10 コア)。止まったときに残るスレッドが少ないほうを採る。
+    private static let readersPerPlace = 8
+
+    /// `items` を 1 件ずつ読む。答えの並びは `items` のまま。応答しなかった・取り消されて読まなかったものは nil。
+    static func each<Item: Sendable, Answer: Sendable>(
+        _ items: [Item], at path: (Item) -> String, urgency: Urgency = .userIsWaiting,
+        _ body: @escaping @Sendable (Item, borrowing FileAccess) -> Answer
+    ) async -> [Answer?] {
+        await readEach(items.map(path), urgency) { Boxed(value: body(items[$0], $1)) }.map { ($0 as! Boxed<Answer>?)?.value }
+    }
+
+    /// 1 か所だけを読む。応答しなければ nil。
+    static func read<Answer: Sendable>(
+        at url: URL, urgency: Urgency = .userIsWaiting, _ body: @escaping @Sendable (borrowing FileAccess) -> Answer
+    ) async -> Answer? {
+        (await readEach([url.path], urgency) { Boxed(value: body($1)) }[0] as! Boxed<Answer>?)?.value
+    }
+
+    /// 答えを包む(答えの型が Optional でも、「応答しなかった」の nil と混ざらない)。
+    private struct Boxed<Value: Sendable>: Sendable {
+        let value: Value
+    }
+
+    /// `each` の本体(結果の型を消す理由は `perform` と同じ)。
+    @concurrent private static func readEach(
+        _ paths: [String], _ urgency: Urgency, _ body: @escaping @Sendable (Int, borrowing FileAccess) -> any Sendable
+    ) async -> [(any Sendable)?] {
+        let mounts = volumes()
+        // 場所は親フォルダごとに 1 回だけ引く(マウントの表と比べるのは、その場の 1 回の stat より重い)。マウント先そのものは自分で引く。
+        let roots = Set(mounts.all.map(\.rootPath))
+        var known: [Substring: Place.Key] = [:]
+        let places = Dictionary(grouping: paths.indices) { index -> Place.Key in
+            let path = paths[index]
+            let folder = roots.contains(path) ? path[...] : path[..<(path.lastIndex(of: "/") ?? path.startIndex)]
+            if let key = known[folder] { return key }
+            let key = Place.Key(
+                root: stalling?.root(of: path) ?? mounts.volume(containing: path)?.rootPath ?? "/",
+                isNetwork: NetworkVolumeReading.isOnNetworkVolume(fileURL(path: path, isFolder: false), mounts: mounts))
+            known[folder] = key
+            return key
+        }.map { Place(key: $0, indices: $1, paths: paths, urgency: urgency, mounts: mounts) }
+        await withTaskGroup(of: Void.self) { readers in
+            for place in places {
+                for _ in 0..<min(place.indices.count, readersPerPlace) { readers.addTask { await place.read(body) } }
+            }
+        }
+        var answers = [(any Sendable)?](repeating: nil, count: paths.count)
+        for place in places { place.state.withLock { for (index, answer) in $0.answers { answers[index] = answer } } }
+        return answers
+    }
+
+    /// 1 回の頼みのうち、同じ場所の分。読み手(`readersPerPlace` 人)が順に 1 件ずつ取る。
+    private final class Place: Sendable {
+        struct Key: Hashable {
+            let root: String
+            let isNetwork: Bool
+        }
+
+        struct State {
+            var next = 0
+            var answers: [(Int, any Sendable)] = []
+            /// この頼みの中で止まったパス。
+            var stalled: [String] = []
+        }
+
+        let key: Key
+        let indices: [Int]
+        let paths: [String]
+        let urgency: Urgency
+        let mounts: VolumeTable
+        let state = Mutex(State())
+        private let testing = FileSystem.stalling
+
+        init(key: Key, indices: [Int], paths: [String], urgency: Urgency, mounts: VolumeTable) {
+            (self.key, self.indices, self.paths, self.urgency, self.mounts) = (key, indices, paths, urgency, mounts)
+        }
+
+        func read(_ body: @escaping @Sendable (Int, borrowing FileAccess) -> any Sendable) async {
+            while true {
+                let turn = Turn()
+                let finished: Void? = try? await FileSystem.withDeadline {
+                    await FileSystem.run(urgency: self.urgency) { access in
+                        let stalledShares = self.key.isNetwork ? [] : Set(self.state.withLock(\.stalled).compactMap { self.share(of: $0, access) })
+                        while !Cancellation.isRequestedInCurrentScope, let index = self.take(turn, stalledShares, access) {
+                            _ = Cancellation.currentProgress?.takePlaceFailure()
+                            self.testing?.wait(at: self.paths[index])
+                            let answer = body(index, access)
+                            guard turn.finish() else {
+                                // 応答が戻った。待っていた画面が読み直す(テストの止めた場所の分は、ほかのテストの画面へ知らせない)。
+                                if self.testing == nil { VolumeNotices.shared.noteResponding() }
+                                return
+                            }
+                            let failed = Cancellation.currentProgress?.takePlaceFailure() == true && self.key.isNetwork
+                            if !failed { self.state.withLock { $0.answers.append((index, answer)) } }
+                            Cancellation.noteProgress()
+                        }
+                    }
+                }
+                guard finished == nil else { return }
+                // 止まった。残りは新しいスレッドで続ける(止まったスレッドは、戻ったときに自分の答えを捨てて終わる)。
+                guard let index = turn.giveUp(as: key.isNetwork ? key.root : paths[turn.index]) else { continue }
+                state.withLock { $0.stalled.append(paths[index]) }
+            }
+        }
+
+        /// 次に読む 1 件。共有は、止まったら残りを読まない。この Mac のボリュームは止まった 1 件だけを飛ばす(ほかのアプリが中身を出すクラウドの
+        /// フォルダも同じボリュームの上にある ―― 1 件でこの Mac の全部を「応答しない」にしない)が、リンクの先が止まった共有なら読まない。
+        private func take(_ turn: Turn, _ stalledShares: Set<String>, _ access: borrowing FileAccess) -> Int? {
+            while true {
+                guard let index = state.withLock({ state -> Int? in
+                    guard state.next < indices.count, !key.isNetwork || state.stalled.isEmpty else { return nil }
+                    defer { state.next += 1 }
+                    return indices[state.next]
+                }) else { return nil }
+                if urgency == .soon, Turn.isStuck(at: key.isNetwork ? key.root : paths[index]) { continue }
+                if !stalledShares.isEmpty, let share = share(of: paths[index], access), stalledShares.contains(share) { continue }
+                turn.begin(index)
+                return index
+            }
+        }
+
+        /// リンクを辿った先が共有なら、そのマウント先(共有には触らない)。
+        private func share(of path: String, _ access: borrowing FileAccess) -> String? {
+            let isLocal = { (url: URL) in !NetworkVolumeReading.isOnNetworkVolume(url, mounts: self.mounts) }
+            let reached = ItemFacts.resolvingLinks(FileSystem.fileURL(path: path, isFolder: false), access: access, mayRead: isLocal).reached
+            return isLocal(reached) ? nil : mounts.volume(containing: reached.path)?.rootPath
+        }
+    }
+
+    /// 読み手 1 人が続けて読む間。見切られた後に戻ってきた読み取りの答えを捨て、止まっている場所の控えを下ろす。
+    private final class Turn: Sendable {
+        private struct State {
+            var index: Int?
+            var stuck: UUID?
+        }
+
+        private let state = Mutex(State())
+        /// 止まったまま戻らない読み取りの場所。
+        private static let stuck = Mutex<[UUID: String]>([:])
+
+        var index: Int { state.withLock { $0.index } ?? 0 }
+
+        static func isStuck(at place: String) -> Bool { stuck.withLock { $0.values.contains(place) } }
+        static func forgetStuck() { stuck.withLock { $0.removeAll() } }
+
+        func begin(_ index: Int) { state.withLock { $0.index = index } }
+
+        /// 1 件を読み終えた。見切られた後なら false。
+        func finish() -> Bool {
+            let id = state.withLock { state in
+                state.index = nil
+                return state.stuck
+            }
+            guard let id else { return true }
+            Self.stuck.withLock { $0[id] = nil }
+            return false
+        }
+
+        /// 待つのをやめる。止まっていた 1 件(ちょうど読み終えていれば nil)。
+        func giveUp(as place: String) -> Int? {
+            state.withLock { state in
+                guard let index = state.index else { return nil }
+                let id = UUID()
+                state.stuck = id
+                Self.stuck.withLock { $0[id] = place }
+                return index
+            }
+        }
+    }
+
+    /// ボリュームが付いた・外れた。止まった読み取りの場所を忘れ、また読む(繋ぎ直して直っているかもしれない)。
+    static func forgetStalledPlaces() { Turn.forgetStuck() }
+}
+
+/// 期限(`FileSystem.withDeadline`)が見る、読み取りの進んだ数。
+nonisolated final class ReadProgress: Sendable {
+    @TaskLocal static var current: ReadProgress?
+
+    private let count = Atomic(0)
+    private let placeFailed = Atomic(false)
+    private let outer = ReadProgress.current
+
+    func note() {
+        count.wrappingAdd(1, ordering: .relaxed)
+        outer?.note()
+    }
+
+    var value: Int { count.load(ordering: .relaxed) }
+
+    /// 場所が失敗を返した(`ItemProblem.init(errno:)`)。`FileSystem.each` が 1 件ごとに受け取って下ろす。
+    func notePlaceFailure() { placeFailed.store(true, ordering: .relaxed) }
+    func takePlaceFailure() -> Bool { placeFailed.exchange(false, ordering: .relaxed) }
+}
+
+/// 同じものの読み取りを重ねない(2026-12-27。以前は走っている旗と「もう一度」の旗を所ごとに持っていた)。
+@MainActor
+final class ReadTurns<Key: Hashable> {
+    nonisolated enum WhenBusy {
+        /// 走っているものの答えを使う。
+        case join
+        /// 走っているものが返ってから、いちばん新しい頼みだけを読む(読んでいる間の変化を拾う)。間の頼みは nil。
+        case latestWins
+    }
+
+    private typealias Turn = (serial: Int, task: Task<any Sendable, Never>)
+    private var running: [Key: Turn] = [:]
+    private var waiting: [Key: Turn] = [:]
+    private var serial = 0
+
+    /// 読んでいるか、読み始めるところか。
+    func isReading(_ key: Key) -> Bool { running[key] != nil || waiting[key] != nil }
+
+    /// 読んでいる間に、もう 1 回頼まれているか。
+    func isAskedAgain(_ key: Key) -> Bool { running[key] != nil && waiting[key] != nil }
+
+    /// 頼む(答えは待たない)。
+    @discardableResult
+    func start(
+        _ key: Key, whenBusy: WhenBusy = .latestWins, _ work: @escaping @MainActor () async -> any Sendable
+    ) -> Task<any Sendable, Never> {
+        if whenBusy == .join, let turn = running[key] ?? waiting[key] { return turn.task }
+        serial += 1
+        let mine = serial
+        let task = Task<any Sendable, Never> {
+            while waiting[key]?.serial == mine {
+                if let busy = running[key] {
+                    _ = await busy.task.value
+                    continue
+                }
+                running[key] = waiting.removeValue(forKey: key)
+                defer { if running[key]?.serial == mine { running[key] = nil } }
+                if !Task.isCancelled { return await work() }
+            }
+            return ()
+        }
+        waiting[key] = (mine, task)
+        return task
+    }
+
+    /// 頼んで、答えを待つ。`.latestWins` の頼みは、待つのをやめたら止める。
+    func read<Value: Sendable>(_ key: Key, whenBusy: WhenBusy, _ work: @escaping @MainActor () async -> Value) async -> Value? {
+        let task = start(key, whenBusy: whenBusy, work)
+        return await withTaskCancellationHandler { await task.value as? Value } onCancel: { if whenBusy == .latestWins { task.cancel() } }
+    }
+
+    /// 走っているものを止めて忘れる(次の頼みは待たずに始まる)。
+    func cancelAll() {
+        for turn in [running, waiting].flatMap(\.values) { turn.task.cancel() }
+        running = [:]
+        waiting = [:]
+    }
+
+    /// `key`(省けば全部)の読み取りが、待っているものも含めて終わるまで待つ。
+    func settle(_ key: Key? = nil) async {
+        while let turn = key.map({ waiting[$0] ?? running[$0] }) ?? (waiting.values.first ?? running.values.first) { _ = await turn.task.value }
+    }
+}
+
+/// テストが差し込む「応答しない場所」と時計(実体は qooViewerTests/Support/StallTesting.swift。止まる場所は実物では作れない)。
+nonisolated protocol ReadStalling: Sendable {
+    /// 止める場所のパスなら、その場所の名前。
+    func root(of path: String) -> String?
+    /// 1 件を読む直前に呼ぶ。止める場所なら戻らない。
+    func wait(at path: String)
+    /// 期限の時計を預かる(`FileSystem.withDeadline`。時間では進めない)。
+    func keep(_ tick: @escaping @Sendable () -> Void, of progress: ReadProgress)
+}

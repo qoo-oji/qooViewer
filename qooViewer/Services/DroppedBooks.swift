@@ -40,18 +40,19 @@ nonisolated enum DroppedBooks {
         var books: [URL]
         /// 本でないので並びに入れなかった数。
         var skipped: Int
+        /// 場所が応答しなくて、分からなかったもの。
+        var notResponding: [URL] = []
     }
 
-    static func multiple(_ urls: [URL], order: SiblingBookOrder, access: borrowing FileAccess) -> Multiple {
+    static func multiple(_ urls: [URL], order: SiblingBookOrder) async -> Multiple {
         var seen = Set<String>()
-        let unique = urls.filter { seen.insert($0.path).inserted }
-        var books: [URL] = []
-        var skipped = 0
-        for url in naturalOrderSortedByPath(unique) {
-            let found = booksIn(url, kind: kind(of: url, access: access), order: order, access: access)
-            if found.isEmpty { skipped += 1 } else { books.append(contentsOf: found) }
+        let unique = naturalOrderSortedByPath(urls.filter { seen.insert($0.path).inserted })
+        let found = await FileSystem.each(unique, at: \.path) { url, access in
+            booksIn(url, kind: kind(of: url, access: access), order: order, access: access)
         }
-        return Multiple(books: books, skipped: skipped)
+        return Multiple(
+            books: found.flatMap { $0 ?? [] }, skipped: found.count { $0?.isEmpty == true },
+            notResponding: zip(unique, found).filter { $1 == nil }.map(\.0))
     }
 
     /// 1 つのものから並びに入れる本。画像ファイル 1 枚は入れない(その場限りの本で、並びの 1 冊として開き直せない ――
@@ -91,33 +92,55 @@ nonisolated enum ExternalOpenPreparation {
     struct Prepared: Sendable {
         /// 開く要求。本が 1 つも無ければ nil。
         var request: BookOpenRequest?
-        var skipped: Int
+        var skipped = 0
+        /// 場所が応答しなくて、本かどうか分からなかったもの。
+        var notResponding: [URL] = []
+
+        /// 開くものが無いときの知らせ。
+        func refusal(of urls: [URL], locale: Locale) -> String {
+            BookOpenFailure.notRespondingMessage(notResponding, locale: locale) ?? (urls.count == 1
+                ? locale.text("“%@” can’t be opened as a book.", urls[0].lastPathComponent)
+                : locale.text("None of the items can be opened as a book."))
+        }
+
+        /// 複数を開いたときに、並びに入れなかったものの知らせ。無ければ nil。
+        func notice(locale: Locale) -> String? {
+            let skippedNotice: String? = switch skipped {
+            case 0: nil
+            case 1: locale.text("1 item wasn’t opened because it isn’t a book.")
+            default: locale.text("%lld items weren’t opened because they aren’t books.", skipped)
+            }
+            let parts = [skippedNotice, BookOpenFailure.notRespondingMessage(notResponding, locale: locale)].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
+        }
     }
 
     /// - Parameter routed: 先の回でシークレットウインドウへ回した本のパス(2026-10-04 の監査 O-9)。まとめ直しの回はこれを
     ///   入れない ―― 入れると、まとめ直した並びの先頭がまた回され、一緒に渡されたノーマルの本がどこにも開かれず並びにも残らなかった
     ///   (実測)。回した本はシークレットウインドウに出ている。全部が回した本なら、要求も数えた件数も無い(知らせも出さない)。
     static func prepare(
-        _ urls: [URL], order: SiblingBookOrder, excluding routed: Set<String> = [], access: borrowing FileAccess
-    ) -> Prepared {
+        _ urls: [URL], order: SiblingBookOrder, excluding routed: Set<String> = []
+    ) async -> Prepared {
         var seen = Set<String>()
         let unique = urls.filter { !routed.contains($0.path) && seen.insert($0.path).inserted }
-        guard let first = unique.first else { return Prepared(request: nil, skipped: 0) }
+        guard let first = unique.first else { return Prepared() }
         if unique.allSatisfy({ isImageFile($0.lastPathComponent) }) {
-            return Prepared(request: BookOpenRequest(openingCandidates: unique), skipped: 0)
+            return Prepared(request: BookOpenRequest(openingCandidates: unique))
         }
         if unique.count == 1 {
-            return DroppedBooks.single(first, order: order, access: access) == .open
-                ? Prepared(request: BookOpenRequest(first), skipped: 0)
-                : Prepared(request: nil, skipped: 1)
+            return switch await FileSystem.read(at: first, { DroppedBooks.single(first, order: order, access: $0) }) {
+            case .open?: Prepared(request: BookOpenRequest(first))
+            case .nothing?: Prepared(skipped: 1)
+            case nil: Prepared(notResponding: [first])
+            }
         }
-        let found = DroppedBooks.multiple(unique, order: order, access: access)
+        let found = await DroppedBooks.multiple(unique, order: order)
         // 棚を中の本に展開した結果にも、回した本は入れない(上の routed)。
         let books = found.books.filter { !routed.contains($0.path) }
-        guard let book = books.first else { return Prepared(request: nil, skipped: found.skipped) }
+        guard let book = books.first else { return Prepared(skipped: found.skipped, notResponding: found.notResponding) }
         let sequence = books.count > 1
             ? BookSequence(entries: books.map { .file(path: $0.path) }, position: 0) : nil
-        return Prepared(request: BookOpenRequest(book, sequence: sequence), skipped: found.skipped)
+        return Prepared(request: BookOpenRequest(book, sequence: sequence), skipped: found.skipped, notResponding: found.notResponding)
     }
 
     /// 「新規ウインドウで開く…」の下調べの答え(`prepareForNewWindow`)。
@@ -131,15 +154,12 @@ nonisolated enum ExternalOpenPreparation {
     /// 「新規ウインドウで開く…」(本の窓に焦点が無いときの ⌘O も)の下調べ。`prepare` を通し、要求が無ければ窓を作らずに知らせる文を
     /// 返す(2026-10-04 の監査 O-6)。パネルで選んだ後の決め方をここへ出したのは、テストが**メニューの通る道**で確かめられるように
     /// (2026-10-04 のレビューの R6-6 ―― 以前のテストは `prepare` の規則だけを見ていて、メニューが下調べ前の要求で窓を作る形に
-    /// 戻っても通った)。ファイルに触るので `FileSystem` の上で呼ぶ。本でないので並びに入れなかった数は知らせない(docs/04)。
+    /// 戻っても通った)。本でないので並びに入れなかった数は知らせない(docs/04)。
     static func prepareForNewWindow(
-        _ urls: [URL], order: SiblingBookOrder, locale: Locale, access: borrowing FileAccess
-    ) -> NewWindowOpen {
-        if let request = prepare(urls, order: order, access: access).request { return .open(request) }
-        let message = urls.count == 1
-            ? locale.text("“%@” can’t be opened as a book.", urls[0].lastPathComponent)
-            : locale.text("None of the items can be opened as a book.")
-        return .refuse(message: message)
+        _ urls: [URL], order: SiblingBookOrder, locale: Locale
+    ) async -> NewWindowOpen {
+        let prepared = await prepare(urls, order: order)
+        return prepared.request.map { .open($0) } ?? .refuse(message: prepared.refusal(of: urls, locale: locale))
     }
 
     /// シークレットウインドウへ回した要求が連れていった本のパス(`prepare` の `routed` へ足すもの)。要求の本だけでなく、**一緒に

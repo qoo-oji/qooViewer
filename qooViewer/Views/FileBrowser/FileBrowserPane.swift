@@ -308,6 +308,8 @@ struct FileBrowserPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .notFound, .volumeUnavailable:
             WelcomeMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
+        case .notResponding:
+            WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "The folder isn’t responding.")
         case .other(let message):
             WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
         }

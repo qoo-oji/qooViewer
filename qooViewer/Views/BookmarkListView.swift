@@ -143,13 +143,12 @@ private enum EditorBookOpening {
     /// 電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。場所はブックマーク → レイアウトの順(BE-12)。ゴミ箱の中まで追った場所は
     /// 「見つからない」(O-11)。
     static func locate(bookID: String, records: ItemRecords, failure: Binding<EditorBookOpenFailure?>) async -> URL? {
-        let material = await StoredBookLocator.material(forBookID: bookID, records: records)
-        let status = await StoredBookLocator.check([material], purpose: .userOpen)?.first
+        let status = await StoredBookLocator.status(forBookID: bookID, records: records, purpose: .userOpen)
         guard !Task.isCancelled else { return nil }
         if let reason = BookOpenFailure(status) {
             failure.wrappedValue = EditorBookOpenFailure(reason: reason, name: records.names(for: [bookID])[bookID] ?? bookID)
         }
-        return status?.usableURL
+        return status.usableURL
     }
 
     /// 本を開いて、編集ウインドウを閉じる。出している窓があれば前へ出し、無ければ手前の窓で開く(それも無ければ新しい窓)。
@@ -1499,7 +1498,7 @@ private struct BookmarkDetailPane: View {
         Group {
             switch viewModel.loadState {
             case .loading:
-                ProgressView()
+                DelayedProgressIndicator()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed:
                 ContentUnavailableView(
@@ -1986,8 +1985,7 @@ private struct BookmarkDetailPane: View {
 
             // ページの読み込みが終わるまでの表示。
             if !viewModel.isBookReady {
-                ProgressView()
-                    .controlSize(.small)
+                DelayedProgressIndicator(controlSize: .small)
             }
 
             // 4.4節: 「一括リネーム」「表示順を初期化」「ブックマークを全削除」

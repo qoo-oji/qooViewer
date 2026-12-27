@@ -13,14 +13,13 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     case missing
     /// 場所を読めない・確定できない(アクセス権が外れた、ブックマークが使えず記録したパスにも無い)。実体はまだあるかもしれない。
     case unreadable
-    /// 応答しない(期限までに確かめが返ってこなかったときも)。無いとは言い切れない。
+    /// 応答しない。無いとは言い切れない。
     case timedOut
     /// ファイルでない本(StackNest から渡された本)。qooViewer からは開けず、渡したアプリから開いてもらう(`ItemStatus.opensFromItsApp`)。
     case opensFromItsApp
 
-    /// 確かめの答えから。開けるなら nil。`status` が nil なのは期限切れ。
-    init?(_ status: ItemStatus?) {
-        guard let status else { self = .timedOut; return }
+    /// 確かめの答えから。開けるなら nil。
+    init?(_ status: ItemStatus) {
         guard status.usableURL == nil else { return nil }
         switch status {
         case .inTrash: self = .inTrash
@@ -57,6 +56,14 @@ nonisolated enum BookOpenFailure: Error, Equatable {
 
     /// `message` をトーストの括りで。
     func toast(name: String, locale: Locale) -> String { message(name: name, locale: locale).quotedForToast(locale: locale) }
+
+    /// 場所が応答しなかったもの(いくつかをまとめて足す・開くときの知らせ)。無ければ nil。
+    static func notRespondingMessage(_ urls: [URL], locale: Locale) -> String? {
+        guard let first = urls.first else { return nil }
+        return urls.count == 1
+            ? timedOut.message(name: first.lastPathComponent, locale: locale)
+            : locale.text("The locations of %lld items aren’t responding.", urls.count)
+    }
 
     /// ホームの本(コレクション・スマートライブラリ)が開けないときのアラートの題(2026-10-24、Finder に揃えた)。Finder のエイリアスの元が
     /// 見つからないときと同じく、**題 1 文で本の名前と理由を言う**(本文は付けない ―― ダイアログの作法、docs/09)。元が無いときは Finder の

@@ -253,14 +253,11 @@ final class AppState: ObservableObject {
     private(set) var lastBookProbeTask: Task<Void, Never>?
     private var lastBookProbeIsStale = false
 
-    /// 確かめを待つ上限(`sequenceProbeLimit` と同じ考え方)。過ぎたら、今の状態のままにする。
-    nonisolated static let lastBookProbeLimit: Duration = .seconds(5)
-
     /// 直前の本が、開いたときの場所に今も在るかを確かめ直す。**ボタンが画面に出ている間だけ**、ボタンが頼む
     /// (`HomeLastBookButton`: 出たとき・アプリが前面に戻ったとき・アプリ自身がファイルを動かしたとき・ボリュームの
     /// 付け外し)。開き直しに失敗したときは自分でも頼む。
     ///
-    /// 確かめは `FileSystem` の上で、期限つき(応答しないボリュームでメインもプールも止めない)。確かめるのは**ボタンが開く
+    /// 確かめは `FileSystem` の上で(応答しなければ今の状態のまま)。確かめるのは**ボタンが開く
     /// もの**(`request.urls`。棚ならフォルダ、画像をまとめた 1 冊ならその画像)で、実際に開いた本(`sourceURL`)ではない。
     func refreshLastBookAvailability() {
         // 開き直せない本(渡された本)は、在っても戻らないので確かめない(`LastOpenedBook.canBeReopened`)。
@@ -270,10 +267,9 @@ final class AppState: ObservableObject {
             return
         }
         let urls = last.request.urls
+        guard !urls.isEmpty else { return }
         lastBookProbeTask = Task { [weak self] in
-            let presence = try? await FileSystem.withDeadline(Self.lastBookProbeLimit) {
-                await FileSystem.run { access in LastBookPresence.probe(urls, access: access) }
-            }
+            let presence = await FileSystem.read(at: urls[0], urgency: .soon) { access in LastBookPresence.probe(urls, access: access) }
             guard let self else { return }
             self.lastBookProbeTask = nil
             // 確かめている間に別の本を開けていたら、この答えは前の本のもの。
@@ -853,7 +849,8 @@ final class AppState: ObservableObject {
     /// パネルはこのウインドウのシート(2026-09-27。WindowSheet)なので async。
     private func ensureAccess(toFolder folderURL: URL, message: String) async -> Bool {
         await folderAccess?.requestAccess(
-            toFolder: folderURL, message: message, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, window: hostWindow
+            toFolder: folderURL, message: message, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, window: hostWindow,
+            in: opening
         ) ?? false
     }
 
@@ -940,7 +937,7 @@ final class AppState: ObservableObject {
         // シークレットフォルダかどうかは、淡色の判定(上の canAddCurrentBookToCollection)で決めた値を渡す(2026-10-04 の監査 X-8・
         // 決定 10 の (a) ―― 淡色と登録の判定を食い違わせない)。2026-12-16(要求 Q38・決定 A)から淡色も書く瞬間の一覧で決めるので、
         // 開いた後にそのフォルダをシークレットフォルダへ足すと、その時から淡色になる。
-        return adding.add([url], to: collectionID, decidedNotSecret: [url.path]) { [weak self] message in
+        return adding.add([url], to: collectionID, in: opening, decidedNotSecret: [url.path]) { [weak self] message in
             self?.postViewerNotice(message)
         }
     }

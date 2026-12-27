@@ -251,12 +251,6 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 直下にツリーに出るサブフォルダがあるか。**false のときだけ三角を消す**。nil は調べていない・調べられない
         /// (三角を出す。誤って消すと行き止まりになるが、誤って出しても「開いたら空」で済む)。
         var hasSubfolders: Bool?
-        /// いちばん新しい子の読み込み。「現在のフォルダまで開く」が読み終わりを待つ。
-        var childrenTask: Task<Void, Never>?
-        /// 子を読んでいる最中か(`loadChildren` のコメント)。
-        var isLoadingChildren = false
-        /// 読んでいる最中に読み直しを頼まれた(読み終えたら 1 回だけ読み直す)。
-        var needsReloadAfterLoad = false
         /// 子を読む時間が長いので、行に回転表示を出している(`showBusyIfStillLoading`)。
         var showsBusy = false
         /// 読み込んだときの一覧の行(フォルダの行だけ)。子の並べ替えに使う(型コメント「子の並び」)。
@@ -396,6 +390,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             }
             volumeObservation = FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in
                 self?.reloadVolumes()
+                self?.reloadExpandedRows(in: nil)
             }
         }
 
@@ -817,10 +812,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 guard outline.isItemExpanded(node) else { return nil }
             }
             // 読み直しが重なったら、いちばん新しい読み込みまで待つ。
-            while let task = node.childrenTask {
-                await task.value
-                if node.childrenTask == task { break }
-            }
+            await childTurns.settle(ObjectIdentifier(node))
             guard revealGeneration == generation, let outline = self.outline, outline.isItemExpanded(node) else {
                 return nil
             }
@@ -921,11 +913,11 @@ struct FileBrowserTreeView: NSViewRepresentable {
             let urls = targets.map(\.1)
             let includesHidden = self.includesHidden
             Task { [weak self] in
-                let results = await FileSystem.run { access in
-                    urls.map { DirectoryProbe.hasSubdirectory(at: $0, includesHidden: includesHidden, access: access) }
+                let results = await FileSystem.each(urls, at: \.path, urgency: .soon) {
+                    DirectoryProbe.hasSubdirectory(at: $0, includesHidden: includesHidden, access: $1)
                 }
                 guard let self, let outline = self.outline else { return }
-                for (weakNode, result) in zip(weakNodes, results) {
+                for case (let weakNode, let result?) in zip(weakNodes, results) {
                     guard let node = weakNode.node, node.hasSubfolders != result, !outline.isItemExpanded(node) else { continue }
                     node.hasSubfolders = result
                     outline.reloadItem(node, reloadChildren: false)
@@ -957,17 +949,13 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 次々に差し替わるので「現在のフォルダまで開く」の待ちも終わらなかった。
         private func loadChildren(of node: Node) {
             guard node.url != nil else { return }
-            if node.isLoadingChildren {
-                node.needsReloadAfterLoad = true
-                return
-            }
-            startLoadingChildren(of: node)
+            childTurns.start(ObjectIdentifier(node)) { [weak self] in await self?.readChildren(of: node) }
         }
+        private let childTurns = ReadTurns<ObjectIdentifier>()
 
-        private func startLoadingChildren(of node: Node) {
-            guard let url = node.url else { return }
-            node.isLoadingChildren = true
-            node.needsReloadAfterLoad = false
+        private func readChildren(of node: Node) async {
+            // 頼まれた後にたたまれていれば読まない。
+            guard let url = node.url, outline?.isItemExpanded(node) == true else { return }
             // 世代は、たたんだ(`outlineViewItemDidCollapse`)ときにだけ進む。読み直しの頼みでは進めない(進めると、読み直しが
             // 続く間ずっと結果を捨て続ける)。
             let mine = node.loadGeneration
@@ -975,46 +963,47 @@ struct FileBrowserTreeView: NSViewRepresentable {
             // 読み始めた順(右ペインの一覧とどちらが新しいかを決める。FileBrowserState.LoadedFolderListing の型コメント)。
             let readTicket = FileBrowserState.takeReadTicket()
             // 読み終えるのが遅ければ、行に回転表示を出す(R5-2。`DelayedProgressIndicator` と同じく、ちらつかないよう少し待つ)。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak node] in
-                guard let self, let node, node.isLoadingChildren, node.loadGeneration == mine, !node.showsBusy else { return }
+            WaitIndicator.afterDelay { [weak self, weak node] in
+                guard let self, let node, self.childTurns.isReading(ObjectIdentifier(node)), node.loadGeneration == mine, !node.showsBusy else { return }
                 node.showsBusy = true
                 self.applyBusy(of: node)
             }
-            node.childrenTask = Task { [weak self, weak node] in
-                let folders: [(FileBrowserEntry, Bool?)]
-                /// 読めたか(読めずに空になった回は、右ペインと比べない)。
-                var didRead = true
-                do {
-                    folders = try await FileSystem.run { access in
-                        // 三角のための問い合わせは、子を読むこの 1 回にまとめる(行を描くたびに調べない)。
-                        // **ネットワーク越しでは調べない**(子の数だけ往復する)。マウント表はファイルシステムに触らない。
-                        let probes = !FileSystem.volumes().traits(of: url).mayStall
-                        return try FileBrowserListing.entries(in: url, includesHidden: includesHidden, foldersOnly: true, access: access)
-                            .filter(\.isNavigableFolder)
-                            .map { ($0, probes ? DirectoryProbe.hasSubdirectory(at: $0.url, includesHidden: includesHidden, access: access) : nil) }
-                    }
-                } catch {
-                    folders = []
-                    didRead = false
+            // 一度開いた行の読み直しは、止まった読み取りが戻るまで読みに行かない(右ペインと同じ)。
+            let urgency: Urgency = node.children == nil ? .userIsWaiting : .soon
+            let folders: [(FileBrowserEntry, Bool?)]
+            /// 読めたか(読めずに空になった回は、右ペインと比べない)。
+            var didRead = true
+            var isNotResponding = false
+            do {
+                folders = try await FileBrowserListing.read(url, urgency: urgency) { access in
+                    // 三角のための問い合わせは、子を読むこの 1 回にまとめる(行を描くたびに調べない)。
+                    // **ネットワーク越しでは調べない**(子の数だけ往復する)。マウント表はファイルシステムに触らない。
+                    let probes = !FileSystem.volumes().traits(of: url).mayStall
+                    return try FileBrowserListing.entries(in: url, includesHidden: includesHidden, foldersOnly: true, access: access)
+                        .filter(\.isNavigableFolder)
+                        .map { ($0, probes ? DirectoryProbe.hasSubdirectory(at: $0.url, includesHidden: includesHidden, access: access) : nil) }
                 }
-                guard let self, let node else { return }
-                node.isLoadingChildren = false
-                if node.showsBusy {
-                    node.showsBusy = false
-                    self.applyBusy(of: node)
-                }
-                defer {
-                    // 読んでいる間に頼まれた読み直し(またはたたんで開き直した行)を、ここで 1 回だけ。
-                    if node.needsReloadAfterLoad, let outline = self.outline, outline.isItemExpanded(node) {
-                        self.startLoadingChildren(of: node)
-                    }
-                }
-                guard let outline = self.outline, node.loadGeneration == mine, outline.isItemExpanded(node) else { return }
-                node.childrenReadTicket = didRead ? readTicket : nil
-                self.installChildren(folders, in: node, outline: outline, keepsKnownSubfolders: false)
-                // 右ペインに出ているフォルダの行なら、右ペインの値と比べる(FileBrowserState.LoadedFolderListing の型コメント)。
-                if didRead { self.reconcileWithPane(node: node) }
+            } catch {
+                folders = []
+                didRead = false
+                isNotResponding = FileBrowserLoadError.classify(error, folder: url) == .notResponding
             }
+            if node.showsBusy {
+                node.showsBusy = false
+                self.applyBusy(of: node)
+            }
+            guard let outline = self.outline, node.loadGeneration == mine, outline.isItemExpanded(node) else { return }
+            // 応答しない: 出ている子はそのまま残す。まだ無ければ、開かなかったことにして知らせる。
+            guard !isNotResponding else {
+                guard node.children == nil else { return }
+                outline.collapseItem(node)
+                self.state?.showToast(BookOpenFailure.timedOut.toast(name: node.name, locale: self.locale))
+                return
+            }
+            node.childrenReadTicket = didRead ? readTicket : nil
+            self.installChildren(folders, in: node, outline: outline, keepsKnownSubfolders: false)
+            // 右ペインに出ているフォルダの行なら、右ペインの値と比べる(FileBrowserState.LoadedFolderListing の型コメント)。
+            if didRead { self.reconcileWithPane(node: node) }
         }
 
         /// 読んだ子(フォルダの行と、三角の有無)を行に入れ、今の並びで並べ、行に出るものが変わったときだけ描き直す。
@@ -1072,9 +1061,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private func adoptPaneListing(_ listing: FileBrowserState.LoadedFolderListing) {
             guard let outline, listing.includesHidden == includesHidden else { return }
             // 組み直すと行の番号が動くので、先に集める(同じフォルダが別の根の下にも出る)。
-            let nodes = folderRows.map(\.node).filter { node in
-                node.selectionKey == listing.folderID && node.children != nil
-                    && !node.isLoadingChildren && outline.isItemExpanded(node)
+            let nodes = folderRows.map(\.node).filter { (node: Node) -> Bool in
+                guard node.selectionKey == listing.folderID, node.children != nil else { return false }
+                return !childTurns.isReading(ObjectIdentifier(node)) && outline.isItemExpanded(node)
             }
             var asksPaneToReload = false
             for node in nodes where follow(listing, in: node, outline: outline) { asksPaneToReload = true }

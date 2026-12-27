@@ -37,12 +37,18 @@ struct BookExportRequest: Identifiable {
     static func make(
         book: MangaBook, format: BookExportFormat, preferences: AppPreferences,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore,
-        usesPageListCache: Bool, window: NSWindow? = nil
+        usesPageListCache: Bool, window: NSWindow? = nil, in opening: @autoclosure () -> BookOpening?
     ) async -> BookExportRequest? {
         let destination: OpenBookExportSheet.Destination
         let asks: Bool
-        if preferences.bookExportDestinationMode(for: format) == .fixedFolder,
-           let fixed = await format.fixedFolder.lastFolder(records: metadataStore.records) {
+        var fixed: URL?
+        if preferences.bookExportDestinationMode(for: format) == .fixedFolder {
+            guard let found = await BookOpening.waitToOpen(in: opening(), .checking, {
+                await format.fixedFolder.lastFolder(records: metadataStore.records)
+            }) else { return nil }
+            fixed = found
+        }
+        if let fixed {
             // 保存済みのブックマークから解決したフォルダなので、書き出しのあいだセキュリティスコープを開く必要がある。
             destination = .init(url: fixed, isSecurityScoped: true)
             asks = false

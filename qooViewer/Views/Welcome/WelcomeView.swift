@@ -244,13 +244,12 @@ struct WelcomeView: View {
             // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
             // 「本を追加」パネルだけが開くことになる。
             if books.isEmpty, let folder = canonicalFolder?.url, folderAccess.isPathCovered(folder) {
-                // フォルダを列挙するので FileSystem の上で(R7。以前は `Task.detached`)。
-                books = await FileSystem.run { access in
-                    CollectionAutoFolderScan.books(in: folder, order: order, access: access)
-                }
+                // フォルダを列挙するので FileSystem の上で(R7)。応答しなければ空のまま、「本を追加」パネルへ進む。
+                books = await FileSystem.read(at: folder) { CollectionAutoFolderScan.books(in: folder, order: order, access: $0) } ?? []
             }
             // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-            var pending = await CollectionStore.makePendingItems(for: books)
+            let made = await CollectionStore.makePendingItems(for: books)
+            var pending = made.items
             // ブックマークを作れなかった本のうち、ほかのコレクションに登録済みのものは、その登録のブックマークを引き継ぐ
             // (中央から運んできた本を一覧の余白へ落として新しいコレクションを作るとき。運び出しの間だけ開けていた許可は
             // 落とし終えた時点で閉じるので、フォルダの許可が無い場所の本はここで作り直せない ―― 9 回目のコードレビュー:
@@ -258,19 +257,16 @@ struct WelcomeView: View {
             // **ホームから運んできた本で始めた作成だけ**(PendingCollectionCreation.reusesRegisteredRows。11 回目のコードレビュー):
             // Finder から落としたファイルが、名前を訊いている間に置き換わった・消えた場合に、同じパスの古い行のブックマークと
             // 同一性(前の実体を指す)を写さない。
-            let made = Set(pending.map(\.url.path))
+            let madePaths = Set(pending.map(\.url.path))
             let missed = creation.reusesRegisteredRows
-                ? books.filter { !made.contains($0.path) }.compactMap { collectionStore.items(forBookID: $0.path).first }
+                ? books.filter { !madePaths.contains($0.path) }.compactMap { collectionStore.items(forBookID: $0.path).first }
                 : []
             pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
-            // シークレットフォルダの本は入れない(makePendingItems が外す)。入れなかったことを知らせる。
-            let skippedSecret = books.filter(SecretFolderStore.isSecretAppWide).count
-            if skippedSecret > 0 {
-                appState?.postViewerNotice(CollectionStore.secretBooksNotAddedMessage(
-                    count: skippedSecret, locale: preferences.effectiveLocale))
-            }
             // 札の「中止」で打ち切ったら作らない。
             guard appState?.opening.isOpenWaitCancelled(wait) == false else { return }
+            // 入れなかった本(シークレットフォルダの本・応答しない場所の本)を知らせる。
+            let refusal = made.refusal(locale: preferences.effectiveLocale)
+            if let refusal { appState?.postViewerNotice(refusal) }
             // 本の入っていない作成(「＋」から)は、行を作らずに「本を追加」パネルへ進む。
             // 1冊目が入った時点でCollectionStore.createCollectionが行を作る ―― 選ばれていた
             // 自動登録フォルダも、そのときに書き込めるようパネルへ持たせる。
@@ -279,8 +275,8 @@ struct WelcomeView: View {
             // ときだけ。空のパネルを出しても入れるものが無いので、何もせず終わる。
             guard !pending.isEmpty else {
                 guard !creation.fromDrop else {
-                    // 名前まで入れたのに何も起きない、にしない(シークレットフォルダの本だけなら、上でもう知らせてある)。
-                    if skippedSecret == 0 {
+                    // 名前まで入れたのに何も起きない、にしない(入れなかった本があれば、上でもう知らせてある)。
+                    if refusal == nil {
                         appState?.postViewerNotice(WelcomeDropHandling.noBooksMessage(locale: preferences.effectiveLocale))
                     }
                     return
@@ -388,13 +384,12 @@ enum WelcomeDropHandling {
         }
         let order = preferences.siblingBookOrder
         let locale = preferences.effectiveLocale
-        let wait = waitHost?.opening.beginOpenWait(.adding)
         let epoch = state.creationEpoch
         Task { [weak waitHost] in
-            defer { if let wait { waitHost?.opening.endOpenWait(wait) } }
-            let classified = await CollectionDropClassifier.classifyAsync(urls, order: order)
             defer { onFinished?() }
-            if let wait, waitHost?.opening.isOpenWaitCancelled(wait) == true { return }
+            guard let classified = await BookOpening.waitToOpen(in: waitHost?.opening, .adding, {
+                await CollectionDropClassifier.classify(urls, order: order)
+            }) else { return }
             // 振り分け(フォルダの列挙)を待つ間にコレクションの機能が OFF になった・ホームから離れた(本を開いた ―― endEditing が
             // 待ち行列を空にした)・ほかの画面へ移ったなら、名前を訊く作成は積まない(監査 H-3。編集モードを無くす前は、
             // 編集モードの解除がこの歯止めだった ―― 2 回目のコードレビュー: 戻ってきたときに、覚えのないシートが出た)。
@@ -407,12 +402,8 @@ enum WelcomeDropHandling {
                 UserFeedback.beep()
                 return
             }
-            let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
-            if queueCreations(from: classified, into: state, reusesRegisteredRows: isFromHome) {
-                if skipped > 0 { notify(skippedMessage(skipped, locale: locale)) }
-            } else {
-                notify(noBooksMessage(locale: locale))
-            }
+            queueCreations(from: classified, into: state, reusesRegisteredRows: isFromHome)
+            if let refusal = refusal(for: classified, locale: locale) { notify(refusal) }
         }
         return true
     }
@@ -437,16 +428,26 @@ enum WelcomeDropHandling {
             return
         }
         // 待つ間は札を出す(`handle` の waitHost と同じ。R2-10)。
-        let wait = waitHost?.opening.beginOpenWait(.adding)
         Task { [weak waitHost] in
-            defer { if let wait { waitHost?.opening.endOpenWait(wait) } }
-            let classified = await CollectionDropClassifier.classifyAsync(urls, order: order)
-            await add(
-                classified, toCollection: collectionID,
-                collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale, notify: notify,
-                isCancelled: { wait.map { waitHost?.opening.isOpenWaitCancelled($0) ?? false } ?? false }
-            )
-            onFinished?()
+            defer { onFinished?() }
+            guard let classified = await BookOpening.waitToOpen(in: waitHost?.opening, .adding, {
+                await CollectionDropClassifier.classify(urls, order: order)
+            }) else { return }
+            // 同期の断りは `CollectionBookAdding.add` が確かめ直す(待つ間に同期を ON にされた場合)。
+            let books = CollectionDropClassifier.booksToAdd(from: classified)
+            guard !books.isEmpty else { return notify(refusal(for: classified, locale: locale) ?? noBooksMessage(locale: locale)) }
+            guard let result = await CollectionBookAdding.add(
+                books, to: collectionID, in: waitHost?.opening, notResponding: CollectionDropClassifier.notResponding(in: classified),
+                collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale
+            ) else {
+                // 待つ間に消えた。黙って捨てずに知らせる(監査 H-9)。
+                if collectionStore.collection(withID: collectionID) == nil { notify(collectionGoneMessage(locale: locale)) }
+                return
+            }
+            var message = result.message(locale: locale)
+            let skipped = ignoredCount(in: classified)
+            if skipped > 0, result.requestedCount > 0 { message += " " + skippedMessage(skipped, locale: locale) }
+            notify(message)
         }
     }
 
@@ -477,49 +478,32 @@ enum WelcomeDropHandling {
         // シークレットフォルダの本は入れない(登録した後でそのフォルダをシークレットフォルダにした本。ほかの入口の
         // makePendingItems と同じ ―― 9 回目のコードレビュー)。
         let pending = collectionStore.pendingItems(reusing: sources)
-        let skippedSecret = sources.count - pending.count
+        let refusal = CollectionStore.PendingItems(secretCount: sources.count - pending.count).refusal(locale: locale)
         guard !pending.isEmpty else {
-            if skippedSecret > 0 { notify(CollectionStore.secretBooksNotAddedMessage(count: skippedSecret, locale: locale)) }
+            if let refusal { notify(refusal) }
             return true
         }
         let added = collectionStore.add(pending, to: collection)
         coverExtractor.enqueue(added)
         notify(CollectionBookAdding.Result(
             addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name,
-            skippedSecretCount: skippedSecret
+            refusal: refusal
         ).message(locale: locale))
         return true
     }
 
-    /// 振り分けたものをコレクションへ足し、結果を知らせる(棚は中の本に展開する)。
-    private static func add(
-        _ classified: [CollectionDropClassifier.Item], toCollection collectionID: UUID,
-        collectionStore: CollectionStore, coverExtractor: CollectionCoverExtractor,
-        locale: Locale, notify: @MainActor (String) -> Void, isCancelled: @MainActor () -> Bool = { false }
-    ) async {
-        guard !isCancelled() else { return }
-        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。CollectionRow.isSynced。2026-12-05)。
-        if let target = collectionStore.collection(withID: collectionID), target.isSynced {
-            notify(CollectionStore.syncedAddRefusal(collectionName: target.name, locale: locale))
-            return
-        }
-        let books = CollectionDropClassifier.booksToAdd(from: classified)
-        let skipped = classified.filter { if case .ignored = $0 { true } else { false } }.count
-        guard !books.isEmpty else {
-            notify(noBooksMessage(locale: locale))
-            return
-        }
-        guard let result = await CollectionBookAdding.add(
-            books, to: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor,
-            isStillEnabled: { !isCancelled() }
-        ) else {
-            // 待つ間に消えた。黙って捨てずに知らせる(監査 H-9)。
-            if !isCancelled(), collectionStore.collection(withID: collectionID) == nil { notify(collectionGoneMessage(locale: locale)) }
-            return
-        }
-        var message = result.message(locale: locale)
-        if skipped > 0, result.requestedCount > 0 { message += " " + skippedMessage(skipped, locale: locale) }
-        notify(message)
+    /// 入れなかったものの知らせ(本でない・応答しない)。全部を入れたなら nil。
+    static func refusal(for classified: [CollectionDropClassifier.Item], locale: Locale) -> String? {
+        let stalled = BookOpenFailure.notRespondingMessage(
+            CollectionDropClassifier.notResponding(in: classified), locale: locale)
+        let ignored = ignoredCount(in: classified)
+        if ignored == classified.count { return noBooksMessage(locale: locale) }
+        let parts = [ignored > 0 ? skippedMessage(ignored, locale: locale) : nil, stalled].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private static func ignoredCount(in classified: [CollectionDropClassifier.Item]) -> Int {
+        classified.count { if case .ignored = $0 { true } else { false } }
     }
 
     /// 落としたものに本が 1 つも無かった(ばらの画像・中間フォルダ・空のフォルダ・対応しないファイル)。

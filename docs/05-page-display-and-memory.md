@@ -106,7 +106,7 @@ radius:displayedPageCount:direction:)` に「表示中の2ページの前後 rad
 
 **ページの絵を待っている間は見せる**(2026-10-06 の応答性の点検 R1-1・R1-14)。`currentIndex` は押した瞬間に新しいページになるが、絵は
 読み終えるまで前のページのまま残る。`ViewerViewModel` は `currentImages` がどのページのものかを `displayedImagesIndex` で控え
-(`showImages(_:forIndex:)`。絵を出す経路はこれだけ)、今のページの絵が無いまま `pageImageWaitDelay`(0.4 秒。時限は
+(`showImages(_:forIndex:)`。絵を出す経路はこれだけ)、今のページの絵が無いまま `WaitIndicator.delay`(0.4 秒。時限は
 `DispatchQueue.main.asyncAfter` ―― `Task.sleep` はプールが塞がると発火しない)を過ぎたら `isWaitingForPageImage` を立て、ViewerView が
 ページ領域に回転表示を出す(クリックは下へ通す)。最初の見開き(init の中では didSet が呼ばれないので明示して)も同じ。ふつうの本は先読みと
 速いデコード(見開きで 0.1 秒前後)で出ない。読めなかったページは `unreadablePageIndex` で「このページを表示できません。」(以前は地の色

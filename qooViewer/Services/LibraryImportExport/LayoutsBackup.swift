@@ -49,26 +49,24 @@ extension LibraryImportExportService {
         }
 
         // (見つかったか, 今の識別子)。識別子は記録に無い本だけ求める。
-        let sendableProbes = probes
-        let probed: [(found: Bool, identifier: FileNodeIdentifier?)] = await FileSystem.run(urgency: .soon) { access in
-            let volumes = ItemStatus.Volumes.current()
-            return sendableProbes.map { probe in
-                guard let url = ItemStatus.judge(
-                    .init(recordedPath: probe.bookID, bookmark: probe.bookmarkData, volumeUUID: probe.volumeUUID), volumes: volumes,
-                    access: access).trackedURL else {
-                    return (false, nil)
-                }
-                guard probe.needsIdentifier else { return (true, nil) }
-                let scope = FileSystem.beginAccess(url)
-                defer { scope.end() }
-                return (true, FileNodeIdentifier.current(for: url, access: access))
+        let volumes = ItemStatus.Volumes.current()
+        let probed = await FileSystem.each(probes, at: \.bookID) { probe, access -> (found: Bool, identifier: FileNodeIdentifier?) in
+            guard let url = ItemStatus.judge(
+                .init(recordedPath: probe.bookID, bookmark: probe.bookmarkData, volumeUUID: probe.volumeUUID), volumes: volumes,
+                access: access).trackedURL else {
+                return (false, nil)
             }
+            guard probe.needsIdentifier else { return (true, nil) }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            return (true, FileNodeIdentifier.current(for: url, access: access))
         }
 
         // ユーザー要望: ファイルが見つからなかった本のパスを、書き出しの画面の下にまとめて出すために
         // 集めておく(レイアウト設定自体は従来通り、実ファイルの有無に関わらずエクスポートする)。
         var skipped: [String] = []
-        for (index, result) in probed.enumerated() {
+        // 応答しない場所の本は「見つからなかった」に並べない。
+        for case (let index, let result?) in probed.enumerated() {
             let bookID = probes[index].bookID
             if let identifier = result.identifier {
                 entries[index].fileNodeIdentifier = identifier

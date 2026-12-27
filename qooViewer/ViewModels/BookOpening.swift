@@ -234,48 +234,22 @@ final class BookOpening: ObservableObject {
         }
         let order = siblingBookOrder
         let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
-        var seen = Set<String>()
-        let candidates = urls.filter { seen.insert($0.path).inserted }
         // 下調べを待つ間に別の本を頼んだ・読み込みを中止したら、後から来た結果で置き換えない(2026-10-04 の監査 O-7)。
         // 待ち始めるここで「開く意図」を進める(`beginOpenIntent`。2026-10-04 のレビューの R6-1 ―― 以前は待ち始めても何も進めず、
         // 2 つの待つ入口が重なると先に終わった方が開いて、後から頼んだ方が捨てられた)。
         let intent = beginOpenIntent()
-        // 下調べの間は札を出す(2026-10-06 の応答性の点検 R2-6。以前は棚のフォルダを落とすと、何も出ないまま一覧を 2〜3 回読んだ)。
-        let wait = beginOpenWait(intent: intent)
+        // 下調べ(Dock・Finder からの「開く」と同じ `ExternalOpenPreparation`)の間は札を出す(2026-10-06 の応答性の点検 R2-6)。
         openProbeTask = Task { @MainActor [weak self] in
-            defer { self?.endOpenWait(wait) }
-            // 下調べはファイルを読むので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。O-7 の付記。以前は
-            // `Task.detached` で、応答しない共有ではプールのスレッドを止めていた)。
-            if candidates.count == 1, let url = candidates.first {
-                let verdict = await FileSystem.run { access in DroppedBooks.single(url, order: order, access: access) }
-                guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
-                guard verdict == .open else {
-                    self.appState?.postViewerNotice(locale.text("“%@” can’t be opened as a book.", url.lastPathComponent))
-                    return
-                }
-                self.open(request: request, intent: intent)
+            guard let prepared = await Self.waitToOpen(in: self, intent: intent, {
+                await ExternalOpenPreparation.prepare(urls, order: order)
+            }), let self else { return }
+            guard let request = prepared.request else {
+                self.appState?.postViewerNotice(prepared.refusal(of: urls, locale: locale))
                 return
             }
-            let found = await FileSystem.run { access in DroppedBooks.multiple(candidates, order: order, access: access) }
-            guard let self, self.isStillWanted(intent), !self.isOpenWaitCancelled(wait) else { return }
-            guard let first = found.books.first else {
-                self.appState?.postViewerNotice(locale.text("None of the items can be opened as a book."))
-                return
-            }
-            let sequence = found.books.count > 1
-                ? BookSequence(entries: found.books.map { .file(path: $0.path) }, position: 0) : nil
-            self.open(request: BookOpenRequest(first, sequence: sequence), intent: intent)
-            if found.skipped > 0 {
-                self.appState?.postViewerNotice(Self.skippedNotice(found.skipped, locale: locale))
-            }
+            self.open(request: request, intent: intent)
+            if let notice = prepared.notice(locale: locale) { self.appState?.postViewerNotice(notice) }
         }
-    }
-
-    /// 複数を開いたときに、本でないので並びに入れなかった数の知らせ。
-    static func skippedNotice(_ count: Int, locale: Locale) -> String {
-        count == 1
-            ? locale.text("1 item wasn’t opened because it isn’t a book.")
-            : locale.text("%lld items weren’t opened because they aren’t books.", count)
     }
 
     /// ドラッグ&ドロップやFinderからの「開く」、次の本/前の本への移動、Fileメニューからの選択など、
@@ -904,7 +878,7 @@ final class BookOpening: ObservableObject {
     /// 探すのは親フォルダの一覧で、子フォルダごとに中まで読む(本かどうかの判定)。画像フォルダの本が並ぶ NAS の棚では数秒〜数十秒
     /// かかるのに、以前は何も出ず・期限も無く(応答しない共有では戻らない)、端の本・読めないフォルダでは黙って何もしなかった。
     /// いまは利用者が頼んだ一歩(`claims`)なら、探す間は読み込み中の札を出し(`beginOpenWait`。札の「中止」で打ち切れる)、
-    /// `siblingProbeLimit` を過ぎたら「応答しません」、端ならビープ、読めないフォルダなら理由を知らせる。スライドショーの末尾など
+    /// 応答しなければ(`FileSystem.stallLimit`)そう知らせ、端ならビープ、読めないフォルダなら理由を知らせる。スライドショーの末尾など
     /// 頼まれていない一歩は今までどおり黙る。
     ///
     /// 同じ本から同じ向きの探索が走っている間は、重ねて探さない(押すたびに FileSystem の糸が増え、応答しない共有では 1 本ずつ残った)。
@@ -930,7 +904,7 @@ final class BookOpening: ObservableObject {
             }
             let step: SiblingFinder.Step?
             do {
-                step = try await FileSystem.withDeadline(Self.siblingProbeLimit) {
+                step = try await FileSystem.withDeadline {
                     forward
                         ? await SiblingFinder.step(after: currentURL, order: order)
                         : await SiblingFinder.step(before: currentURL, order: order)
@@ -959,14 +933,11 @@ final class BookOpening: ObservableObject {
                 ))
             case nil:
                 guard claims else { return }
-                self.appState?.postViewerNotice(locale.text("The location of “%@” isn’t responding.", folderName))
+                self.appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: folderName, locale: locale))
             }
         }
     }
 
-    /// 同じフォルダの次/前の本を探すのを待つ上限(`stepToSibling`)。親フォルダの子フォルダの中まで読むので、コレクションの本の
-    /// 確かめ(`StoredBookLocator.limit`)と同じ長さにする。
-    private static let siblingProbeLimit: Duration = StoredBookLocator.limit
     private struct SiblingProbeKey: Equatable {
         let path: String
         let forward: Bool
@@ -991,14 +962,14 @@ final class BookOpening: ObservableObject {
         case found(position: Int, url: URL)
         /// 端まで開ける本が無い。
         case end
-        /// 1 冊の確かめが期限を過ぎた(先へ進まずに止める。openInSequence のコメント)。
-        case timedOut
+        /// この本の場所が応答しない(先へ進まずに止める。openInSequence のコメント)。
+        case timedOut(name: String)
         /// 待つ間に取り消された・もう要らなくなった。
         case abandoned
     }
 
-    /// 並びの残りを近い順に確かめ、最初に開ける本の位置と URL を返す(見つからない本は飛ばす)。確かめは FileSystem の上で、1 冊ごとに
-    /// 期限つき。繋がっていないボリューム上のパスは触らずに飛ばす。openInSequence と、開いた本が画像の本でない EPUB だったときの
+    /// 並びの残りを近い順に確かめ、最初に開ける本の位置と URL を返す(見つからない本は飛ばす)。確かめは FileSystem の上で、応答しない
+    /// 本で止まる。繋がっていないボリューム上のパスは触らずに飛ばす。openInSequence と、開いた本が画像の本でない EPUB だったときの
     /// 続き(open(request:step:))が使う。
     private func nextReachable(in steps: inout SequenceSteps, stillWanted: () -> Bool) async -> SequenceProbeResult {
         let mounts = FileSystem.volumes()
@@ -1009,9 +980,9 @@ final class BookOpening: ObservableObject {
             if case .file(let path) = entry, mounts.isOnDisconnectedVolume(URL(fileURLWithPath: path, isDirectory: false)) { continue }
             let probe = sequenceMaterial(for: entry)
             // 裏の解決 ―― 飛ばす本の共有へ繋ぎに行かない。
-            let status = await StoredBookLocator.check([probe], purpose: .background, within: Self.sequenceProbeLimit)?.first
+            let status = await StoredBookLocator.check([probe], purpose: .background)[0]
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
-            guard let status else { return .timedOut }
+            if status == .notResponding { return .timedOut(name: URL(filePath: entry.path).lastPathComponent) }
             if let url = status.usableURL { return .found(position: position, url: url) }
         }
         return .end
@@ -1038,7 +1009,7 @@ final class BookOpening: ObservableObject {
     /// ■ 確かめはすべてメインの外で、1 冊ごとに期限つき(2026-09-22 の 2 回目の監査で指摘)
     /// 以前はコレクションの本をメインで解決・存在確認し(`CollectionStore.resolvedExistingURL`)、見つからない本を飛ばして
     /// **残りの候補すべて**を順に試していた。1 クリックで 1 冊を確かめる一覧と違い、ボリュームが応答しないと「候補の数 ×
-    /// ネットワークの待ち(SMB で 30 秒)」ぶんメインが止まる。いまは `FileSystem` の上で確かめ、`sequenceProbeLimit` を過ぎたら
+    /// ネットワークの待ち(SMB で 30 秒)」ぶんメインが止まる。いまは `FileSystem` の上で確かめ、応答しなければ
     /// **先へ進まずに止める**(鳴らす)。飛ばして先へ進むと、眠っていたディスクが起きるのを待てば開けた本を、黙って越えて
     /// しまう ―― 止めておけば、もう一度押したときにはディスクが起きている。繋がっていないボリューム上のパス(スマート
     /// ライブラリの本)は、マウント表の綴りだけで分かるので触らずに飛ばす。
@@ -1060,7 +1031,7 @@ final class BookOpening: ObservableObject {
         // 確かめを待つ間に別の本を頼んだら(開く意図。R6-1。利用者が頼んでいない進み方なら控えるだけ ―― openSibling の
         // claimsOpenIntent)・並びが変わったらやめる。
         let intent = claimsOpenIntent ? beginOpenIntent() : openIntentWithoutClaiming()
-        // 確かめの間は札を出す(R2-2。1 冊ごとに最長 `sequenceProbeLimit`、見つからない本を飛ばす間も)。
+        // 確かめの間は札を出す(R2-2。見つからない本を飛ばす間も)。
         let wait = claimsOpenIntent ? beginOpenWait(intent: intent) : nil
         let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
         sequenceTask = Task { [weak self] in
@@ -1082,11 +1053,11 @@ final class BookOpening: ObservableObject {
                     reusesExistingWindow: false, initialEdge: initialEdge, startsSlideshow: startsSlideshow,
                     step: BookStep(forward: forward, sequence: steps), intent: intent
                 )
-            case .timedOut:
+            case .timedOut(let name):
                 // 期限切れ(応答しないボリューム・眠っていたディスク)。上の「先へ進まずに止める」。以前はビープだけで、待たせた理由が
                 // 分からなかった(R2-2)。
                 guard claimsOpenIntent else { return }
-                self.appState?.postViewerNotice(locale.text("The location of the next book didn’t respond. Try again later."))
+                self.appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: name, locale: locale))
             case .end:
                 // 残りに開ける本が無かった(見つからない本ばかり)。
                 if claimsOpenIntent { UserFeedback.beep() }
@@ -1198,7 +1169,7 @@ final class BookOpening: ObservableObject {
     /// 開く前の確かめ(兄弟の探索・ドロップの下調べ・履歴やスマートライブラリの本の確かめ …)を待っている入口の印。
     ///
     /// **読み込み中の札(`BookLoadingOverlay`)は、これが空でない間も出す。** 以前は札が `loadingProgress`(`open(request:)` が
-    /// 読み込みを始めた後)にしか連動せず、その手前の確かめは入口ごとに 0〜45 秒、何も出ないまま待った(点検 R2。回転表示が
+    /// 読み込みを始めた後)にしか連動せず、その手前の確かめは入口ごとに長さが違い、何も出ないまま待った(点検 R2。回転表示が
     /// あるのはコレクションの本だけだった)。待つ入口は `waitToOpen(in:_:intent:isEnabled:_:)` を通る。
     /// 確かめから読み込みへ移るときは、`open(request:)` が `loadingProgress` を立てた**後**に印を下ろす(`endOpenWait` は次の周回で
     /// 下ろす)ので、札は途切れず、400ms の待ちも測り直さない(以前は確かめの後にさらに 400ms 待ってから出た。R2-7)。
@@ -1206,7 +1177,7 @@ final class BookOpening: ObservableObject {
         fileprivate let id: UInt64
         let purpose: Purpose
         /// この窓の本を置き換える入口なら、その開く意図の番号。**後から別の本が頼まれた(意図が進んだ)ら、待ちの途中でも札を下ろす**
-        /// (`dropSupersededOpenWaits`。コードレビュー ―― 以前は確かめが返るまで、後から開いた本の上に札と暗幕が最長 45 秒残った)。
+        /// (`dropSupersededOpenWaits`。コードレビュー ―― 以前は確かめが返るまで、後から開いた本の上に札と暗幕が残った)。
         /// nil は新しいタブ・ウインドウへ開く入口(この窓の本と競わない)。
         fileprivate let intentSerial: UInt64?
 
@@ -1216,6 +1187,8 @@ final class BookOpening: ObservableObject {
             case locating
             /// コレクションへ本を足している(ホームへのドロップの振り分けとブックマークの作成)。
             case adding
+            /// フォルダの許可・決めてある保存先を確かめている。
+            case checking
         }
     }
     /// 待っている入口(複数のことがある ―― 新しいタブへ開く確かめを 2 つ続けて頼んだなど)。札は 1 つでも在れば出す。
@@ -1231,7 +1204,7 @@ final class BookOpening: ObservableObject {
         guard !activeOpenWaits.isEmpty else { return nil }
         if activeOpenWaits.contains(where: { $0.purpose == .opening }) { return .opening }
         if activeOpenWaits.contains(where: { $0.purpose == .locating }) { return .locating }
-        return .adding
+        return activeOpenWaits.contains { $0.purpose == .adding } ? .adding : .checking
     }
 
     func beginOpenWait(_ purpose: Wait.Purpose = .opening, intent: Intent? = nil) -> Wait {
@@ -1299,14 +1272,11 @@ final class BookOpening: ObservableObject {
             let answer = await waitToOpen(
                 in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled }
             ) {
-                await StoredBookLocator.check(
-                    [await StoredBookLocator.material(forBookID: bookID, records: records)], purpose: .userOpen)
+                await StoredBookLocator.status(forBookID: bookID, records: records, purpose: .userOpen)
             }
             guard let answer else { return }
-            let status = answer?.first
-            if let url = status?.usableURL { return perform(url) }
-            guard let failure = BookOpenFailure(status) else { return }
-            if let missing, status != nil { return missing(failure) }
+            guard let failure = BookOpenFailure(answer) else { return answer.usableURL.map(perform) ?? () }
+            if let missing, failure != .timedOut { return missing(failure) }
             appState?.postViewerNotice(failure.toast(name: title, locale: preferences.effectiveLocale))
         }
     }
@@ -1330,10 +1300,6 @@ final class BookOpening: ObservableObject {
     /// 開く前の下調べ(`open(urls:)`)・同じフォルダの次/前の本を探している最中の仕事。テストが終わりを待つ(2026-10-04 の監査 O-7)。
     /// 取り消しはしない ―― 待った後に開く意図(`isStillWanted`)と表示中の本で、まだ頼んだときのままかを確かめる。
     private(set) var openProbeTask: Task<Void, Never>?
-
-    /// 一覧の並びをたどるとき、1 冊の確かめを待つ上限(`openInSequence` のコメント)。眠っていた外付けディスクが回り出す
-    /// 数秒は待ち、応答しない SMB の 30 秒は待たない。
-    nonisolated static let sequenceProbeLimit: Duration = .seconds(5)
 
     /// 一覧の並びの 1 冊を確かめる材料。コレクションの本は項目のブックマークから(開く権限でもある ―― パスだけで在るかを確かめると、
     /// 許可の無い場所の本はサンドボックスで「無い」になる)、スマートライブラリの本と項目が見つからなくなった本は記録したパスで。

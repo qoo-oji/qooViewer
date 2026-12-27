@@ -48,16 +48,6 @@ enum FileBrowserReveal {
         return Target(folder: FileBrowserState.parent(of: url), selecting: url)
     }
 
-    /// フォルダかどうか。スコープ付きで解決された URL ならここで開いてから調べる(FinderReveal.reveal と同じ)。
-    /// 見つからなければ nil。
-    nonisolated static func isDirectory(at url: URL) async -> Bool? {
-        await FileSystem.run { access in
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return nil }
-            return kind == .folder
-        }
-    }
 }
 
 extension AppState {
@@ -68,19 +58,16 @@ extension AppState {
     ///   AppState(ContentView の `@StateObject`)が持つと、閉じたウインドウとの循環になりうる(CLAUDE.md の ViewerActionRelay の件)。
     func revealInFileBrowser(_ url: URL, isDirectory: Bool? = nil, openWindow: OpenWindowAction) {
         Task { [weak self] in
-            let resolved: Bool?
-            if let isDirectory {
-                resolved = isDirectory
-            } else {
-                resolved = await FileBrowserReveal.isDirectory(at: url)
+            guard let found = await BookOpening.waitToOpen(in: self?.opening, .locating, { () async -> Result<Bool, BookOpenFailure> in
+                if let isDirectory { return .success(isDirectory) }
+                return await FinderReveal.isDirectory(at: url)
+            }), let self else { return }
+            switch found {
+            case .success(let isDirectory):
+                self.showInFileBrowser(url, isDirectory: isDirectory, openWindow: openWindow)
+            case .failure(let failure):
+                self.postViewerNotice(failure.toast(name: url.lastPathComponent, locale: self.preferences?.effectiveLocale ?? AppLanguage.currentLocale))
             }
-            guard let self else { return }
-            guard let resolved else {
-                // 本が移動・削除された(Finder で開くも同じ場面では何も起きない)。
-                UserFeedback.beep()
-                return
-            }
-            self.showInFileBrowser(url, isDirectory: resolved, openWindow: openWindow)
         }
     }
 
@@ -125,22 +112,24 @@ extension AppState {
 extension FileBrowserReveal {
     /// 本のウインドウの外(メタデータの編集ウインドウなど。AppState が無い)からの「ファイルブラウザで表示」(2026-09-23)。
     /// 行き先は環境設定「ファイルブラウザ」の新しいタブ/ウインドウ(派生元が無いので、タブも新しいウインドウになる)。
-    /// ファイルブラウザ機能が OFF なら何もしない(入り口の項目も出さない)。見つからなければ鳴らす。
+    /// ファイルブラウザ機能が OFF なら何もしない(入り口の項目も出さない)。見せられなければ理由を返す
+    /// (呼ぶ側が知らせる)。待つ間に取り消されたら何もしない。
     @MainActor
-    static func revealWithoutWindow(_ url: URL, preferences: AppPreferences, openWindow: OpenWindowAction) {
-        guard preferences.fileBrowserFeatureEnabled else { return }
-        Task { @MainActor [weak preferences] in
-            guard let isDirectory = await isDirectory(at: url) else {
-                UserFeedback.beep()
-                return
-            }
-            guard let preferences, preferences.fileBrowserFeatureEnabled else { return }
+    static func revealWithoutWindow(
+        _ url: URL, preferences: AppPreferences, openWindow: OpenWindowAction
+    ) async -> BookOpenFailure? {
+        guard preferences.fileBrowserFeatureEnabled else { return nil }
+        switch await FinderReveal.isDirectory(at: url) {
+        case .failure(let failure): return failure
+        case .success(let isDirectory):
+            guard !Task.isCancelled, preferences.fileBrowserFeatureEnabled else { return nil }
             let target = target(for: url, isDirectory: isDirectory)
             let folder = target.folder ?? FileBrowserState.folderURL(url)
             BookWindowOpener.openFolder(
                 folder, selecting: target.folder == nil ? nil : target.selecting,
                 to: preferences.fileBrowserRevealDestination.bookOpenDestination, from: nil, openWindow: openWindow
             )
+            return nil
         }
     }
 }

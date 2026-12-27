@@ -155,11 +155,7 @@ class BookExportViewModel: ObservableObject {
     /// 判断をapplyEligibleBookIDs自身の中で完結させておくためで、将来この経路が増えたときに
     /// 古い結果が紛れ込むのを防ぐ。
     private(set) var reloadGeneration = 0
-    /// 絞り込みが実行中かどうか。実行中に来たreload()の要求は、走らせ直さずに
-    /// needsAnotherReloadへ畳む(reload()参照)。
-    private var isReloading = false
-    /// 実行中に来たreload()の要求を1回ぶんだけ覚えておくフラグ。
-    private var needsAnotherReload = false
+    private let reloadTurns = ReadTurns<Bool>()
     /// 書き出しウインドウが出ているか(`setPresented`)。ウインドウを閉じてもこのインスタンスはアプリを終えるまで残る
     /// (Window シーンの中身)ので、閉じている間の変更の知らせでは読み直さず、次に出たときにまとめて読み直す
     /// (2026-09-25 の監査。以前は一度開いたら、閉じた後もメタデータ生成の書き込み・レイアウトの操作のたびに、対象の全冊の
@@ -346,9 +342,9 @@ class BookExportViewModel: ObservableObject {
             }
             .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
         }
-        if isReloading {
+        if reloadTurns.isReading(true) {
             reloadGeneration &+= 1
-            needsAnotherReload = true
+            reload()
         }
     }
 
@@ -466,12 +462,11 @@ class BookExportViewModel: ObservableObject {
     /// 呼ばれるため、他のウインドウで編集を続けられると、そのたびに登録済みの本すべてに対する
     /// 実在確認が積み上がる。メインスレッドは止まらないが、無駄であることに変わりはない。
     final func reload() {
-        guard !isReloading else {
-            needsAnotherReload = true
-            return
-        }
-        isReloading = true
+        isLoadingRows = true
+        reloadTurns.start(true) { [weak self] in await self?.loadRows() }
+    }
 
+    private func loadRows() async {
         var bookIDs = layoutStore.layoutBookIDs
         bookIDs.formUnion(bookmarkStore.groups.map(\.bookID))
         if supportsCoverSelection {
@@ -488,61 +483,24 @@ class BookExportViewModel: ObservableObject {
         let records = metadataStore.records
         reloadGeneration &+= 1
         let generation = reloadGeneration
-        isLoadingRows = true
-        // [weak self]で受けたselfを、awaitをまたぐ前にguard letで強参照へ変換しておく
-        // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
         // ブックマークの解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、期限も無く、
         // 応答しない共有の本があると協調スレッドプールのスレッドを塞いだ)。
         //
-        // **1 冊ごとに待つのは `eligibilityCheckLimit` まで**(2026-10-25 のハング・クラッシュの監査 #13)。以前は期限が無く、マウント
-        // されたまま応答しない共有の本が 1 冊あると、3 つの書き出しウインドウが「読み込み中」のまま戻らず、後の reload() もすべて
-        // needsAnotherReload に畳まれた。期限を過ぎた本は**確かめられなかった本として並べる**(無ければ書き出しのときに「見つからない」と
-        // 数える ―― 書き出しは本ごとに場所を解き直す)。同じボリュームの残りの本も、この回は確かめずに並べる(止まった共有で 1 冊ずつ
-        // 期限まで待ち、確かめのスレッドを積み上げない)。確かめずに並ぶのは、期限を過ぎたボリュームの本だけ(ほかの本は 1 冊ずつ
-        // 確かめる ―― 以前の案の「全体で 30 秒」では、止まった 1 冊の後ろの本がすべて確かめられずに並んだ。直しのレビュー)。
-        let mounts = FileSystem.volumes()
-        Task { [weak self] in
-            // 手がかりは記録(窓口 C)から。
-            let candidates = Array(bookIDs)
-            let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
-            var eligible: Set<String> = []
-            var stalledMountPoints: Set<String> = []
-            for (bookID, material) in zip(candidates, materials) {
-                let mountPoint = mounts.volume(containing: bookID)?.rootPath
-                if let mountPoint, stalledMountPoints.contains(mountPoint) {
-                    eligible.insert(bookID)
-                    continue
-                }
-                guard let status = await StoredBookLocator.check(
-                    [material], purpose: .background, within: Self.eligibilityCheckLimit)?.first
-                else {
-                    eligible.insert(bookID)
-                    if let mountPoint { stalledMountPoints.insert(mountPoint) }
-                    continue
-                }
-                if status.usableURL != nil { eligible.insert(bookID) }
-            }
-            guard let self else { return }
-            self.applyEligibleBookIDs(eligible, generation: generation)
-        }
+        // 応答しない場所の本は**確かめられなかった本として並べる**(無ければ書き出しのときに「見つからない」と数える ―― 書き出しは本ごとに
+        // 場所を解き直す)。
+        // 手がかりは記録(窓口 C)から。
+        let candidates = Array(bookIDs)
+        let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
+        let statuses = await StoredBookLocator.check(materials, purpose: .background)
+        let eligible = Set(zip(candidates, statuses).filter { $1.usableURL != nil || $1 == .notResponding }.map(\.0))
+        applyEligibleBookIDs(eligible, generation: generation)
     }
-
-    /// reload() の確かめで 1 冊を待つ上限(上のコメント)。
-    static let eligibilityCheckLimit: Duration = .seconds(10)
 
     /// reload()の絞り込み結果を反映して、一覧を組み立てる。
     func applyEligibleBookIDs(_ eligibleIDs: Set<String>, generation: Int) {
-        isReloading = false
-        defer {
-            // 絞り込み中に来ていたreload()の要求があれば、ここでやり直す。
-            if needsAnotherReload {
-                needsAnotherReload = false
-                reload()
-            }
-        }
         // 自分より新しいreload()が既に走っている場合は、古い結果を捨てる。
         guard generation == reloadGeneration else { return }
-        isLoadingRows = false
+        isLoadingRows = reloadTurns.isAskedAgain(true)
 
         // bookmarkStore.groupsはArrayなので、mapの中で毎回containsを呼ぶとO(件数^2)になる。
         // 事前にSet化して1回のO(1)ルックアップにする(結果は従来と同一)。
@@ -687,19 +645,16 @@ class BookExportViewModel: ObservableObject {
         return total
     }
 
-    /// 合計を数えるのを待つ上限。過ぎたら確かめずに続ける(数え切れないことを「容量不足」と読み替えない)。
-    static let diskSpaceCheckLimit: Duration = .seconds(30)
-
     /// 書き出しを始める前に断る理由(出力先に書けない・空き容量が合計サイズの1.2倍に足りない)。無ければ nil。ファイル操作と同じ確かめ・同じ文。
     /// どの形式も画像を再圧縮せずそのまま埋め込むため、元とおおむね近いサイズになる想定で、
-    /// 同じ倍率をそのまま使う。数えるのは FileSystem の上で、期限つき(上のコメント)。
+    /// 同じ倍率をそのまま使う。数えるのは FileSystem の上で、応答しなければ確かめずに続ける(数え切れないことを「容量不足」と読み替えない)。
     final func exportRefusal(for bookIDs: [String], to folderURL: URL) async -> (any Error)? {
         // 数えている間は書き出しと同じく操作を淡色にする(`isBusy`。「書き出す」を待つ間にもう一度押させない)。
         isCheckingDiskSpace = true
         defer { isCheckingDiskSpace = false }
         let found = await StoredBookLocator.materials(forBookIDs: bookIDs, records: layoutStore.records)
         let materials = zip(bookIDs, found).map { (direct: directSourceURLs[$0], material: $1) }
-        let check = try? await FileSystem.withDeadline(Self.diskSpaceCheckLimit) {
+        let check = try? await FileSystem.withDeadline {
             await FileSystem.run { (access: borrowing FileAccess) -> Result<Void, any Error> in
                 let required = Double(Self.totalSourceSize(of: materials, access: access)) * 1.2
                 return Result { try FileOperationPreflight.checkBeforePlacing(PlaceLoad(folder: folderURL, bytes: Int64(required)), access: access) }
@@ -721,7 +676,7 @@ class BookExportViewModel: ObservableObject {
 
     /// 出力先の空き容量を確かめてから、選んでいる本を書き出す(ウインドウの「書き出す」)。
     ///
-    /// **確かめている間(最長 `diskSpaceCheckLimit`)にウインドウが閉じられたら書き出さない**(2026-10-04 のレビューの R8a-2)。以前は
+    /// **確かめている間にウインドウが閉じられたら書き出さない**(2026-10-04 のレビューの R8a-2)。以前は
     /// 待った後にそのまま `startExport` へ進んだので、閉じたウインドウの裏で書き出しが始まり、結果のシートは次に開いたときに出た。
     /// 閉じて開き直した場合も、開き直した一覧は読み直されているので書き出さない(押し直してもらう)。行のチェックは確かめている間
     /// 淡色(`isBusy`。ExportWindowContentのチェックボックス列)なので、選択は押したときのまま。
@@ -743,9 +698,7 @@ class BookExportViewModel: ObservableObject {
     /// 間メインが止まった)。ゴミ箱の中まで追った場所は見つからない扱い(ほかの入口と同じ)。
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
         if let direct = directSourceURLs[bookID] { return direct }
-        let material = await StoredBookLocator.material(forBookID: bookID, records: layoutStore.records)
-        guard let url = await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL else { return nil }
-        return url
+        return await StoredBookLocator.status(forBookID: bookID, records: layoutStore.records, purpose: .background).usableURL
     }
 
     /// 上のdirect分。exportOpenBook(_:displayState:to:)が呼ばれたときだけ埋まる。

@@ -57,7 +57,7 @@ struct MetadataGeneratorTests {
         let probed = Box<[String]>([])
         let generator = MetadataGenerator(metadataStore: library.metadata, rulesStore: library.metadataRules,
                                           corpusStore: corpus, knownBooks: { [] },
-                                          probe: { ids in probed.value += ids; return Set(ids) })
+                                          probe: { ids in probed.value += ids; return ids.reduce(into: [:]) { $0[$1] = true } })
         await generator.update()
 
         #expect(generator.listedBookIDs == [first, second, third])
@@ -76,7 +76,7 @@ struct MetadataGeneratorTests {
         let first = first
         let generator = MetadataGenerator(metadataStore: library.metadata, rulesStore: library.metadataRules,
                                           corpusStore: MetadataCorpusStore(records: library.records), knownBooks: { [first, second] },
-                                          probe: { ids in probes.value += 1; return Set(ids.filter { $0 == first }) })
+                                          probe: { ids in probes.value += 1; return ids.reduce(into: [:]) { $0[$1] = $1 == first } })
         await generator.update()
         #expect(generator.listedBookIDs == [first])
         #expect(library.metadata.registeredBookIDs == [first])

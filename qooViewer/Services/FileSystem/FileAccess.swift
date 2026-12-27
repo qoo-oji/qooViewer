@@ -76,6 +76,7 @@ nonisolated extension FileAccess {
     /// 大きさを聞いてから読む ―― その間に伸びると `ERANGE` なので数回だけ聞き直す(Finder が同時に書きうる。前身は `FinderTagStore` の読み方)。
     /// - Parameter followingLinks: false ならリンクそのものの属性(`XATTR_NOFOLLOW`)。
     func extendedAttribute(_ name: String, of url: URL, followingLinks: Bool = true) -> Result<Data?, ItemProblem> {
+        defer { Cancellation.noteProgress() }
         let path = url.path
         let options: Int32 = followingLinks ? 0 : XATTR_NOFOLLOW
         for _ in 0..<4 {

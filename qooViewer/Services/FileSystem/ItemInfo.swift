@@ -28,6 +28,9 @@ nonisolated enum ItemProblem: Error, Sendable, Equatable {
     /// errno の写し。機能が分けている番号だけを名前の付いた場合にし、残りは OS の説明を持つ `other`。
     /// `ETIMEDOUT` は機能が分けていない(2026-12-17 に grep で 0 件)ので `other` ―― `timedOut` は窓口の期限(`withDeadline`)が使う。
     init(errno code: Int32) {
+        // 応答しない共有は、戻らないだけでなく、こうした失敗を返すことがある。
+        if [EIO, ETIMEDOUT, ENOTCONN, ECONNRESET, ECONNABORTED, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENETUNREACH, ENXIO, ENODEV, ESTALE]
+            .contains(code) { Cancellation.currentProgress?.notePlaceFailure() }
         switch code {
         case ENOENT, ENOTDIR: self = .notFound
         case EACCES, EPERM: self = .notPermitted
@@ -201,6 +204,7 @@ nonisolated extension FileAccess {
     /// 失敗は `stat`・`lstat` の errno(`ItemFields.fromStatus` の欄を頼んだとき。頼まなかったときも、何も頼まなければ有無だけを
     /// `stat`・`lstat` で確かめる)。`resourceValues` の欄だけを頼んで読めなかったときは `.notFound` ではなく、Foundation の失敗を写す。
     func info(_ url: URL, followingLinks: Bool, _ fields: ItemFields = []) -> Result<ItemInfo, ItemProblem> {
+        defer { Cancellation.noteProgress() }
         var info = ItemInfo()
         // パスは要るときだけ作る(`resourceValues` の欄だけなら作らない ―― 一覧が返した URL ではパスの組み立てが lstat より重く、
         // 2026-12-17 の段 4 の計測で、ボリュームの UUID だけを読む同定の識別子が前の 1.6 倍かかった)。

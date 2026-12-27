@@ -130,9 +130,6 @@ final class CollectionCoverExtractor: ObservableObject {
     /// 「いまは積まない」とし、アクティブ化(利用者が何かをしに戻ってきた)で解く。
     private var deferredItemIDs: Set<UUID> = []
 
-    /// 本の場所の確かめ(ブックマークの解決と存在確認)を待つ上限(`extract(itemID:)`)。
-    static let resolutionLimit: Duration = .seconds(15)
-
     /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.applyLibraryFeature)。OFFの間は**何も抽出せず、待ち行列にも
     /// 積まない**。起動時の下ごしらえ(移行・登録済みの全冊の控え取り ―― 全件フェッチを伴う)も、最初にONになるまで先送りする
     /// (`prepareIfNeeded`)。
@@ -544,34 +541,16 @@ final class CollectionCoverExtractor: ObservableObject {
         // ブックマークの解決と存在確認はボリュームへの問い合わせなので、メインスレッドでは行わない(2026-09-25 の監査。応答しない
         // 共有の上の本 1 冊ごとに、`fileExists` がメインを秒単位で止めうる)。
         let generationBeforeResolving = runGeneration
-        // 手がかりは項目ごとの記録(窓口 C)。
-        let anchors = await collectionStore.records.anchors(for: bookID)
-        let bookmarkData = anchors?.bookmarkData
-        let volumeUUID = anchors?.fileNodeIdentifier?.volumeUUID
-        guard !Task.isCancelled, runGeneration == generationBeforeResolving, isLibraryFeatureEnabled else { return }
         // 解決を待つ間も「抽出の最中」として積み直させない(`resolvingItemIDs` のコメント)。
         resolvingItemIDs.insert(itemID)
-        // **期限つきで待つ**(2026-09-27 の監査): 抽出は 1 冊ずつなので、応答しない共有(止まった NFS・答えなくなった SMB)の本の
-        // 確かめが戻らないと、アプリ全体の表紙の抽出がそこで止まった。期限を過ぎたら、その本はアクティブ化まで見送って次へ進む
-        // (確かめ自体は止まらないが、結果は捨てる。FileSystem.withDeadline)。
-        let url: URL?
-        var timedOut = false
-        do {
-            url = try await FileSystem.withDeadline(Self.resolutionLimit) {
-                await FileSystem.run { access in
-                    ItemStatus.judge(
-                        .init(recordedPath: bookID, bookmark: bookmarkData, volumeUUID: volumeUUID), volumes: .current(),
-                        access: access).usableURL
-                }
-            }
-        } catch {
-            url = nil
-            timedOut = true
-        }
+        // 応答しない場所の本は、アクティブ化まで見送って次へ進む(抽出は 1 冊ずつなので、待ち続けるとアプリ全体の表紙が止まる)。
+        let status = await StoredBookLocator.status(
+            forBookID: bookID, records: collectionStore.records, purpose: .background, urgency: .soon)
+        let url = status.usableURL
         if runGeneration == generationBeforeResolving { resolvingItemIDs.remove(itemID) }
         // 解決を待つ間に取り消された(ライブラリ機能を OFF にした・`cancelAll()`)なら、何もせずに戻る(下の読み込み後の確認と同じ)。
         guard !Task.isCancelled, runGeneration == generationBeforeResolving, isLibraryFeatureEnabled else { return }
-        if timedOut {
+        if status == .notResponding {
             deferredItemIDs.insert(itemID)
             return
         }
@@ -609,17 +588,11 @@ final class CollectionCoverExtractor: ObservableObject {
             // 読んでいる途中で本が見えなくなった(外付けを抜いた・共有が落ちた)なら、本が壊れて
             // いるとは言えない。`.pending`のまま置き、実体確認の結果が変われば積み直される
             // (deferredItemIDsのコメント・型コメント「実体が見つからない本」参照)。
-            let currentBookID = current.bookID
-            let currentAnchors = await collectionStore.records.anchors(for: currentBookID)
-            let currentBookmark = currentAnchors?.bookmarkData
-            let currentVolumeUUID = currentAnchors?.fileNodeIdentifier?.volumeUUID
-            if url != nil, snapshot.chosenImage == nil,
-               await FileSystem.run({ access in
-                   ItemStatus.judge(
-                       .init(recordedPath: currentBookID, bookmark: currentBookmark, volumeUUID: currentVolumeUUID),
-                       volumes: .current(), access: access).usableURL
-               }) == nil {
-                return
+            if url != nil, snapshot.chosenImage == nil {
+                let status = await StoredBookLocator.status(
+                    forBookID: current.bookID, records: collectionStore.records, purpose: .background, urgency: .soon)
+                if status == .notResponding { deferredItemIDs.insert(itemID) }
+                if status.usableURL == nil { return }
             }
             guard !Task.isCancelled, runGeneration == generation, isLibraryFeatureEnabled,
                   let latest = collectionStore.item(withID: itemID) else { return }

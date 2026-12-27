@@ -95,9 +95,7 @@ enum BookWindowOpener {
         Task { @MainActor [weak source, weak launchCoordinator] in
             // 新しいタブ・ウインドウはこの窓の本と競わないので、開く意図は取らない。札の「中止」だけを見る。
             let answer = await BookOpening.waitToOpen(in: source?.opening) {
-                await FileSystem.run { access in
-                    ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale, access: access)
-                }
+                await ExternalOpenPreparation.prepareForNewWindow(urls, order: order, locale: locale)
             }
             guard let answer, let launchCoordinator else { return }
             switch answer {

@@ -231,6 +231,10 @@ enum LibraryImportExportService {
         var collectionsImportedBooks = 0
         /// 実体が見つからず、コレクションへ入れられなかった本のbookID(=JSON上のパス)。
         var collectionsSkippedBookIDs: [String] = []
+        /// 場所が応答しなくて、確かめられなかった本・自動登録フォルダ。
+        var collectionsNotRespondingPaths: [String] = []
+        /// 上書きのとき、応答しない場所の本があったので、今のコレクションに手を付けなかった。
+        var didKeepCollections = false
         // 2026-09-23 に足したカテゴリ。
         var readingStatesImportedBooks = 0
         var smartLibraryImportedShelves = 0

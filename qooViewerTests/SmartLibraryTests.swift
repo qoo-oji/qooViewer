@@ -877,7 +877,7 @@ struct SmartLibraryTests {
     // MARK: フォルダを探す
 
     @Test("フォルダの中の書庫・PDF と画像フォルダを本として数え、画像フォルダの中のフォルダは数えない")
-    func scannerFindsBooks() throws {
+    func scannerFindsBooks() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.smartScan.\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -889,7 +889,7 @@ struct SmartLibraryTests {
         try Data().write(to: root.appendingPathComponent("棚/画像の本/001.jpg"))
         try Data().write(to: root.appendingPathComponent("棚/画像の本/章1/002.jpg"))
 
-        let result = SmartLibraryScanner.scan(roots: [root.path], protectedPrefixes: [])
+        let result = await SmartLibraryScanner.scan(roots: [root.path], protectedPrefixes: [])
         let names = Set(result.books.map { ($0.path as NSString).lastPathComponent })
         #expect(names == ["本1.cbz", "本2.pdf", "画像の本"])
         #expect(result.books.first { $0.path.hasSuffix("画像の本") }?.isFolder == true)
@@ -903,7 +903,7 @@ struct SmartLibraryTests {
     }
 
     @Test("章ごとに画像フォルダを分けた本は 1 冊、本のフォルダの中の書庫は別の本にしない(ほかの所と同じ決まり。2026-09-22 の監査)")
-    func scannerFollowsTheAppWideBookRules() throws {
+    func scannerFollowsTheAppWideBookRules() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.smartScanRules.\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -917,7 +917,7 @@ struct SmartLibraryTests {
         try Data().write(to: root.appendingPathComponent("棚/混ざった本/01.cbz"))
         try Data().write(to: root.appendingPathComponent("棚/単独.cbz"))
 
-        let result = SmartLibraryScanner.scan(roots: [root.path], protectedPrefixes: [])
+        let result = await SmartLibraryScanner.scan(roots: [root.path], protectedPrefixes: [])
         let names = Set(result.books.map { ($0.path as NSString).lastPathComponent })
         #expect(names == ["章の本", "混ざった本", "単独.cbz"])
     }
@@ -925,7 +925,7 @@ struct SmartLibraryTests {
     /// macOS 27 の列挙は、起点の途中のシンボリックリンクを解決したパスを返す(`/var` → `/private/var` も同じ)。以前は起点と
     /// 比べ損ねて、章ごとのフォルダの本が章ごとの別の本になった(2026-09-23、サンドボックスの無い CI でだけ落ちて分かった)。
     @Test("起点の途中にシンボリックリンクがあっても、本の数え方は変わらず、パスは起点の綴りのまま")
-    func scannerKeepsTheRootSpellingThroughSymlinks() throws {
+    func scannerKeepsTheRootSpellingThroughSymlinks() async throws {
         let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("qooViewerTests.smartScanLink.\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: base) }
@@ -939,7 +939,7 @@ struct SmartLibraryTests {
         try fm.createSymbolicLink(at: base.appendingPathComponent("link"), withDestinationURL: base.appendingPathComponent("real"))
         let root = base.appendingPathComponent("link/棚").path
 
-        let result = SmartLibraryScanner.scan(roots: [root], protectedPrefixes: [])
+        let result = await SmartLibraryScanner.scan(roots: [root], protectedPrefixes: [])
         #expect(Set(result.books.map(\.path)) == [root + "/章の本", root + "/単独.cbz"])
     }
 
@@ -1297,8 +1297,8 @@ struct SmartLibraryTests {
         let gone = temporary.file("gone.cbz")
         let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
 
-        let checked = try #require(await StoredBookLocator.check(
-            [present.path, gone.path, offline].map { .init(recordedPath: $0, bookmark: nil) }, purpose: .background))
+        let checked = await StoredBookLocator.check(
+            [present.path, gone.path, offline].map { .init(recordedPath: $0, bookmark: nil) }, purpose: .background)
         #expect(checked.map { BookOpenFailure($0) } == [nil, .missing, .volumeNotConnected])
     }
 
@@ -1307,7 +1307,7 @@ struct SmartLibraryTests {
         let temporary = try TemporaryDirectory("smart-open-trash")
         let book = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
         try Data().write(to: book)
-        let status = await StoredBookLocator.check([.init(recordedPath: book.path, bookmark: nil)], purpose: .background)?.first
+        let status = await StoredBookLocator.check([.init(recordedPath: book.path, bookmark: nil)], purpose: .background)[0]
         #expect(BookOpenFailure(status) == .inTrash)
     }
 }

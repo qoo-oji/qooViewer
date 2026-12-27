@@ -87,13 +87,14 @@ final class FileBrowserTreeWatch {
         rootsBeingResolved.formUnion(rootPaths)
         let generation = rootSpellingsGeneration
         Task { @MainActor [weak self] in
-            let resolved = await FileSystem.run { access in
-                rootPaths.map { FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: $0, mountTable: mounts, access: access) }
-            }
+            let resolved = await FileSystem.each(rootPaths, at: \.self, urgency: .soon) {
+                FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: $0, mountTable: mounts, access: $1)
+            }.compactMap(\.self)
             guard let self, self.rootSpellingsGeneration == generation else { return }
             self.rootsBeingResolved.subtract(rootPaths)
             for spellings in resolved { self.rootSpellings[spellings.rowPath] = spellings }
-            self.setNeedsUpdate()
+            // 応答しなかった根は、次の変化のときに調べ直す(すぐに頼むと繰り返し続ける)。
+            if !resolved.isEmpty { self.setNeedsUpdate() }
         }
     }
 

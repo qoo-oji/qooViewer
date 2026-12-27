@@ -40,22 +40,16 @@ struct LastUsedFolderMemory {
     /// 描くたびにメインで解いていた ―― 保存先が応答しない共有の上だと窓の描画ごと止まった)。繋がっていない共有へは繋ぎに行かない
     /// (窓口の `resolveBookmark`)。パネルの最初の場所を決めるだけなら、解かずに `panelStartFolder()` を使う。
     ///
-    /// 期限は `resolveLimit`(過ぎたら nil ―― 呼び出し側はパネルへ落とし、その場で選び直せる)。応答しない共有の上の保存先で、
-    /// 「書き出す」を押した後に長く待たせない。
+    /// 応答しなければ nil(呼び出し側はパネルへ落とし、その場で選び直せる)。
     ///
     /// - Parameter records: ブックマークの置き場所(`remember(_:panelDirectory:records:)` で覚えたもの)。
     func lastFolder(records: ItemRecords) async -> URL? {
         guard let path = lastFolderPath(), let data = await records.anchors(for: path)?.bookmarkData else { return nil }
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るとき(ゴミ箱の外)だけ使い、ほかはパネルへ落とす。
-        return try? await FileSystem.withDeadline(Self.resolveLimit) {
-            await FileSystem.run { access in
-                ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
-            }
-        }
+        return await FileSystem.read(at: URL(filePath: path)) { access in
+            ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
+        } ?? nil
     }
-
-    /// `lastFolder()` の期限。
-    static let resolveLimit: Duration = .seconds(5)
 
     /// 記憶しているフォルダがあるか(解決はしない。ボタンの題など、描くたびに読む所のため)。固定の保存先のパスは、ブックマークを
     /// 作れたときだけ書く(`remember(_:panelDirectory:records:)`)ので、パスがあればブックマークもある。
@@ -80,7 +74,8 @@ struct LastUsedFolderMemory {
     /// 止めない)、項目の記録へ置いてからパスを書く。作れなければ何も変えない(以前どおり)。
     func remember(_ folderURL: URL, panelDirectory: URL? = nil, records: ItemRecords) async {
         // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`)。
-        guard let anchors = await FileSystem.run({ access in try? BookRowAnchors.probeRequiringBookmark(folderURL, access: access) }) else { return }
+        guard let answer = await FileSystem.read(at: folderURL, { try? BookRowAnchors.probeRequiringBookmark(folderURL, access: $0) }),
+              let anchors = answer else { return }
         // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
         records.register(folderURL.path, anchors: anchors, owner: .exportFolder, recording: .kept)  // 本の痕跡ではない(書き出しの保存先)
         rememberPaths(folderURL, panelDirectory: panelDirectory)

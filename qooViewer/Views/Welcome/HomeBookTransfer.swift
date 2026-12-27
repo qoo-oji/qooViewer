@@ -237,8 +237,8 @@ enum CollectionBookAdding {
         let addedTitles: [String]
         let requestedCount: Int
         let collectionName: String
-        /// シークレットフォルダの本で、入れなかった数(CollectionStore.makePendingItems)。
-        var skippedSecretCount = 0
+        /// 入れなかった本の知らせ(シークレットフォルダの本・応答しない場所の本。`PendingItems.refusal`)。
+        var refusal: String?
         /// フォルダと同期しているコレクションなので足さなかった(CollectionRow.isSynced。2026-12-05)。
         var refusedAsSynced = false
 
@@ -249,12 +249,10 @@ enum CollectionBookAdding {
             guard !refusedAsSynced else {
                 return CollectionStore.syncedAddRefusal(collectionName: collectionName, locale: locale)
             }
-            // シークレットフォルダの本を入れなかったことを添える(CollectionStore.makePendingItems)。
-            guard skippedSecretCount == 0 else {
-                let secret = CollectionStore.secretBooksNotAddedMessage(count: skippedSecretCount, locale: locale)
-                guard requestedCount > 0 else { return secret }
+            if let refusal {
+                guard requestedCount > 0 else { return refusal }
                 return Result(addedTitles: addedTitles, requestedCount: requestedCount, collectionName: collectionName)
-                    .message(locale: locale) + " " + secret
+                    .message(locale: locale) + " " + refusal
             }
             let addedCount = addedTitles.count
             if addedCount == 0 {
@@ -275,41 +273,42 @@ enum CollectionBookAdding {
         }
     }
 
-    /// - Returns: 登録した結果。コレクションが待っている間に消された・入れる本が無ければ nil。
+    /// - Returns: 登録した結果。コレクションが待っている間に消された・待つのを中止した・入れる本が無ければ nil。
     ///
     /// - Parameter isStillEnabled: ブックマークを作り終えた後で訊く「ライブラリ機能はまだ ON か」。OFF にされていたら登録しない
     ///   (OFF の間はコレクションの行に触らない。AppStores.applyLibraryFeature)。
     /// - Parameter decidedNotSecret: 開いた時点でシークレットフォルダの外と決まっている本(表示中の本。CollectionStore.makePendingItems)。
+    /// - Parameter opening: 待つ間の札を出す窓(`BookOpening.waitToOpen`)。
+    /// - Parameter notResponding: 本かどうかを確かめる段で、場所が応答しなかったもの(知らせに入れる)。
     static func add(
-        _ books: [URL], to collectionID: UUID,
+        _ books: [URL], to collectionID: UUID, in opening: @autoclosure () -> BookOpening?, notResponding: [URL] = [],
         collectionStore: CollectionStore?, coverExtractor: CollectionCoverExtractor?,
         decidedNotSecret: Set<String> = [],
-        isStillEnabled: @MainActor () -> Bool = { true }
+        locale: Locale, isStillEnabled: @MainActor () -> Bool = { true }
     ) async -> Result? {
         // StackNest の参照ファイルの本は、呼び出し側の分類によらず入れない(多重の守り)。
         let books = books.filter { !isHandoffFile($0.lastPathComponent) }
-        guard !books.isEmpty else { return nil }
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント)。
-        let pending = await CollectionStore.makePendingItems(for: books, decidedNotSecret: decidedNotSecret)
-        guard isStillEnabled() else { return nil }
-        let skippedSecret = books.filter { !decidedNotSecret.contains($0.path) && SecretFolderStore.isSecretAppWide($0) }.count
+        guard var pending = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isStillEnabled, {
+            await CollectionStore.makePendingItems(for: books, decidedNotSecret: decidedNotSecret)
+        }) else { return nil }
+        pending.notResponding += notResponding
+        let refusal = pending.refusal(locale: locale)
         // 待っている間に消されたコレクションには足さない(idで引き直す。WelcomeDropHandling.handle と同じ)。
         guard let collectionStore, let collection = collectionStore.collection(withID: collectionID) else { return nil }
         // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。CollectionRow.isSynced)。
         guard !collection.isSynced else {
             return Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusedAsSynced: true)
         }
-        guard !pending.isEmpty else {
-            // 全部シークレットフォルダの本だった(何も足さなかったことを知らせる)。
-            return skippedSecret > 0
-                ? Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, skippedSecretCount: skippedSecret)
-                : nil
+        guard !pending.items.isEmpty else {
+            // 全部シークレットフォルダの本・応答しない場所の本だった(何も足さなかったことを知らせる)。
+            return refusal.map { Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusal: $0) }
         }
         // 足してから表紙の抽出を頼む。`coverExtractor?.enqueue(store.add(...))` と 1 行で書くと、抽出役が居ないときに
         // 引数ごと評価されず、本が足されない(テストで踏んだ)。
-        let added = collectionStore.add(pending, to: collection)
+        let added = collectionStore.add(pending.items, to: collection)
         coverExtractor?.enqueue(added)
-        return Result(addedTitles: added.map(\.title), requestedCount: pending.count, collectionName: collection.name,
-                      skippedSecretCount: skippedSecret)
+        return Result(addedTitles: added.map(\.title), requestedCount: pending.items.count, collectionName: collection.name,
+                      refusal: refusal)
     }
 }

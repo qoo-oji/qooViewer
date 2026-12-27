@@ -69,7 +69,7 @@ final class MetadataGenerator {
     /// このアプリが知っている本のうち、機能に属さないもの(読書位置・ブックマーク・レイアウト)。
     private let knownBooks: () -> Set<String>
     /// 行の無い本のうち、記録どおりの場所に今ある本を返す(ブロッキングする確かめは呼ばれた側が画面の外で)。
-    private let probe: ([String]) async -> Set<String>
+    private let probe: ([String]) async -> [String: Bool]
 
     private var index: ProposalIndex?
     private var indexRulesHash: String?
@@ -86,7 +86,7 @@ final class MetadataGenerator {
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, corpusStore: MetadataCorpusStore,
          secretFolders: SecretFolderStore? = nil,
-         knownBooks: @escaping () -> Set<String>, probe: @escaping ([String]) async -> Set<String>) {
+         knownBooks: @escaping () -> Set<String>, probe: @escaping ([String]) async -> [String: Bool]) {
         self.metadataStore = metadataStore
         self.rulesStore = rulesStore
         self.corpusStore = corpusStore
@@ -276,9 +276,10 @@ final class MetadataGenerator {
             records[$0] == nil && !smart.contains($0) && !verified.contains($0) && !absent.contains($0)
         }
         if !toProbe.isEmpty {
-            let existing = await probe(toProbe.sorted())
-            verified.formUnion(existing)
-            absent.formUnion(toProbe.subtracting(existing))
+            // 応答しなかった本は答えに無い(次の契機でもう一度確かめる)。
+            for (bookID, exists) in await probe(toProbe.sorted()) {
+                if exists { verified.insert(bookID) } else { absent.insert(bookID) }
+            }
             records = metadataStore.allRecords()
         }
         // 登録し直す本は、この回の始めの分だけを片付ける(読んでいる間に頼まれた分は次の回へ残す。同じ監査の低 ――

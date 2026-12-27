@@ -405,6 +405,7 @@ nonisolated final class VolumeNotices: @unchecked Sendable {
         subscription = Publishers.MergeMany(notices.map { name, change in center.publisher(for: name).map { _ in change } })
             .receive(on: DispatchQueue.main)
             .sink { [subject] change in
+                if readsNames, change != .renamed { FileSystem.forgetStalledPlaces() }
                 subject.send(change)
                 if readsNames { Task { await FileSystem.readVolumeNames() } }
             }
@@ -413,6 +414,11 @@ nonisolated final class VolumeNotices: @unchecked Sendable {
     /// `kinds` の知らせだけを流す(メインで届く)。
     func changes(_ kinds: Set<VolumeChange>) -> AnyPublisher<VolumeChange, Never> {
         subject.filter { kinds.contains($0) }.eraseToAnyPublisher()
+    }
+
+    /// 応答しなかった場所の読み取りが返ってきた(`FileSystem.each`)。また読めるようになったので、受け手には付いたのと同じに知らせる。
+    func noteResponding() {
+        DispatchQueue.main.async { [self] in subject.send(.mounted) }
     }
 
     /// 表示名が変わった。続けて読み終えた分をまとめて 1 回の `.renamed` にする(起動の直後はボリュームの数だけ読み終える)。

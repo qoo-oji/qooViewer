@@ -17,7 +17,7 @@ import SwiftUI
 ///
 /// ■ すぐには出さない
 /// 普通の本は一瞬で開くため、無条件に出すと本を開くたびに画面が点滅する。
-/// `appearanceDelay`だけ待ってから出し、それより早く終わった読み込みでは一度も現れない。
+/// `WaitIndicator.delay`だけ待ってから出し、それより早く終わった読み込みでは一度も現れない。
 ///
 /// パネル面(PanelSurface)ではないので、文字の輪郭処理(.panelOutlinedContent等)は不要
 /// ―― 背景は`.regularMaterial`で、ユーザーが任意の色で塗れる面ではない。
@@ -28,9 +28,6 @@ struct BookLoadingOverlay: View {
     /// 開く前の確かめの種類(本の場所を確かめているだけ・コレクションへ足している。`BookOpening.Wait.Purpose`)。nil は本を開いている。
     var purpose: BookOpening.Wait.Purpose?
     let onCancel: () -> Void
-
-    /// 表示までの待ち時間。「反応が無い」と感じ始める手前に置いてある。
-    private static let appearanceDelay: TimeInterval = 0.4
 
     @State private var isVisible = false
     /// 待ち始めた回の番号(前の回の時限が、次の回の待ちを縮めないように)。
@@ -50,9 +47,6 @@ struct BookLoadingOverlay: View {
         .animation(.easeInOut(duration: 0.15), value: isVisible)
         // 「読み込み中かどうか」が変わったときだけ測り直すので、進捗の数字が更新されるたびに
         // 待ち時間が測り直されることはない。
-        //
-        // **時限は `DispatchQueue`**(2026-10-06 の応答性の点検 R7-2)。以前は `.task` の中の `Task.sleep` で、協調スレッドプールが
-        // 塞がっていると発火しなかった(FileSystem.swift の型コメントの実測)―― 待ちが長くなるのはまさにその場面で、札が出なかった。
         .onAppear { scheduleVisibility(isLoading: progress != nil) }
         .onChange(of: progress == nil) { _, isIdle in scheduleVisibility(isLoading: !isIdle) }
     }
@@ -64,7 +58,7 @@ struct BookLoadingOverlay: View {
             return
         }
         let token = visibilityToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.appearanceDelay) {
+        WaitIndicator.afterDelay {
             if visibilityToken == token { isVisible = true }
         }
     }
@@ -73,6 +67,7 @@ struct BookLoadingOverlay: View {
         switch purpose {
         case .locating: "Looking for the book…"
         case .adding: "Adding books…"
+        case .checking: "Checking…"
         case .opening, nil: "Opening the book…"
         }
     }

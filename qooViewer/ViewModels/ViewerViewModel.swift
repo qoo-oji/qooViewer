@@ -72,7 +72,7 @@ final class ViewerViewModel: ObservableObject {
 
     // MARK: ページの絵を待っている間の表示(2026-10-06 の応答性の点検 R1-1)
 
-    /// 今のページ(`currentIndex`)の絵がまだ届かず、`pageImageWaitDelay` を過ぎた。ページ領域に回転表示を出す。
+    /// 今のページ(`currentIndex`)の絵がまだ届かず、`WaitIndicator.delay` を過ぎた。ページ領域に回転表示を出す。
     ///
     /// ページ番号・進捗バーは押した瞬間に新しいページになるが、絵は読み終えるまで前のページのまま残る。ふつうの本は先読みと
     /// 速いデコード(見開きで 0.1 秒前後)で気にならないが、ソリッドの 7z/rar で後ろへ戻る・遠くへ飛ぶ、ネットワーク上の本、
@@ -84,8 +84,6 @@ final class ViewerViewModel: ObservableObject {
     /// `currentImages` が見せているページ(読み込んだときの `currentIndex`)。
     private var displayedImagesIndex: Int?
     private var pageImageWaitToken = 0
-    /// 回転表示を出すまでの待ち(本を開く札 `BookLoadingOverlay` と同じ)。ふつうのページ送りでは出さない。
-    private static let pageImageWaitDelay: TimeInterval = 0.4
 
     /// `currentImages` に `index` のページの絵(読めなければ空)を出した。
     private func showImages(_ images: [CGImage], forIndex index: Int) {
@@ -97,8 +95,6 @@ final class ViewerViewModel: ObservableObject {
     }
 
     /// 今のページの絵が出ていなければ、少し待ってから回転表示を立てる(出ていれば下ろす)。
-    /// **`Task.sleep` ではなく `DispatchQueue`**: 協調スレッドプールが塞がると `Task.sleep` は発火しない(FileSystem.swift の型コメントの
-    /// 実測)―― 待ちが長くなるのはまさにその場面。
     private func updatePageImageWait() {
         guard !book.pages.isEmpty, displayedImagesIndex != currentIndex else {
             pageImageWaitToken &+= 1
@@ -108,7 +104,7 @@ final class ViewerViewModel: ObservableObject {
         guard !isWaitingForPageImage else { return }
         pageImageWaitToken &+= 1
         let token = pageImageWaitToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pageImageWaitDelay) { [weak self] in
+        WaitIndicator.afterDelay { [weak self] in
             guard let self, self.pageImageWaitToken == token, self.displayedImagesIndex != self.currentIndex else { return }
             self.isWaitingForPageImage = true
         }

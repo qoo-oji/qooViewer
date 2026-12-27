@@ -291,6 +291,7 @@ nonisolated func preadFully(fd: Int32, offset: UInt64, into buffer: UnsafeMutabl
     guard let base = buffer.baseAddress, buffer.count > 0, offset < size else { return 0 }
     let length = Int(min(UInt64(buffer.count), size - offset))
     var done = 0
+    defer { Cancellation.noteProgress() }
     while done < length {
         let n = pread(fd, base + done, length - done, off_t(offset) + off_t(done))
         if n < 0 {

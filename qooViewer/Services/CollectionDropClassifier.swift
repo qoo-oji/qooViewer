@@ -30,22 +30,17 @@ nonisolated enum CollectionDropClassifier {
         case shelf(folder: URL, books: [URL])
         /// コレクションには入れられないもの。
         case ignored(URL)
+        /// 場所が応答しなくて、本かどうか分からなかったもの(本でないとは言わない)。
+        case notResponding(URL)
     }
 
+    /// 振り分ける。フォルダを列挙するので FileSystem の上で、応答しない場所はほかを待たせずに飛ばす(`FileSystem.each`)。
+    ///
     /// - Parameter order: 棚の中の本を並べる順(サイドパネルのフォルダブラウザと同じもの)。
     ///   コレクションへ入る順が、フォルダを開いたときに見える並びと一致するようにするため。
-    static func classify(_ urls: [URL], order: SiblingBookOrder, access: borrowing FileAccess) -> [Item] {
-        urls.map { classifyOne($0, order: order, access: access) }
-    }
-
-    /// `classify(_:order:)`をメインスレッド外で行う版(ドロップの受け口が使う)。
-    ///
-    /// フォルダを列挙するブロッキング I/O なので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-06 の
-    /// 応答性の点検 R7 ―― 以前は `Task.detached` で、応答しない共有のフォルダを落とすと協調スレッドプールのスレッドを塞いだ)。
-    static func classifyAsync(_ urls: [URL], order: SiblingBookOrder) async -> [Item] {
-        await FileSystem.run { access in
-            classify(urls, order: order, access: access)
-        }
+    static func classify(_ urls: [URL], order: SiblingBookOrder) async -> [Item] {
+        let items = await FileSystem.each(urls, at: \.path) { classify($0, order: order, access: $1) }
+        return zip(urls, items).map { $1 ?? .notResponding($0) }
     }
 
     /// **既にある**コレクションへ本を追加する場面で拾うURL。本はそのまま、棚はその中の本を
@@ -61,12 +56,17 @@ nonisolated enum CollectionDropClassifier {
             switch item {
             case .book(let url): return [url]
             case .shelf(_, let books): return books
-            case .ignored: return []
+            case .ignored, .notResponding: return []
             }
         }
     }
 
-    private static func classifyOne(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> Item {
+    /// 場所が応答しなかったもの。
+    static func notResponding(in items: [Item]) -> [URL] {
+        items.compactMap { if case .notResponding(let url) = $0 { url } else { nil } }
+    }
+
+    static func classify(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> Item {
         guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else {
             return .ignored(url)
         }

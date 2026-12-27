@@ -39,21 +39,27 @@ nonisolated enum FinderReveal {
             return
         }
         Task { @MainActor in
-            let found = await FileSystem.run { (access: borrowing FileAccess) -> Bool? in
-                // スコープ付きで解決されたURLなら、ここで開いてから確認する必要がある。
-                // スコープの付いていないURLではfalseが返るだけで無害(開閉は回数さえ
-                // 釣り合っていればよい。ItemStatus.judge と同じ考え方)。
-                let scope = FileSystem.beginAccess(url)
-                defer { scope.end() }
-                return (try? access.info(url, followingLinks: true, [.kind]).get()).map { $0.kind == .folder }
-            }
-            // 見つからなければ鳴らす(以前は黙って何もしなかった。2026-10-06 の応答性の点検 R3-4)。
-            guard let isDirectory = found else {
+            // 見つからない・応答しないなら鳴らす(以前は黙って何もしなかった。2026-10-06 の応答性の点検 R3-4)。
+            guard case .success(let isDirectory) = await self.isDirectory(at: url) else {
                 UserFeedback.beep()
                 return
             }
             performReveal(url, isDirectory: isDirectory)
         }
+    }
+
+    /// フォルダかどうか(「Finder で表示」「ファイルブラウザで表示」が共有する)。無い・応答しないなら、その理由。
+    static func isDirectory(at url: URL) async -> Result<Bool, BookOpenFailure> {
+        let found = await FileSystem.read(at: url) { access -> Bool? in
+            // スコープ付きで解決されたURLなら、ここで開いてから確認する必要がある。
+            // スコープの付いていないURLではfalseが返るだけで無害(開閉は回数さえ
+            // 釣り合っていればよい。ItemStatus.judge と同じ考え方)。
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            return (try? access.info(url, followingLinks: true, [.kind]).get()).map { $0.kind == .folder }
+        }
+        guard let found else { return .failure(.timedOut) }
+        return found.map { .success($0) } ?? .failure(.missing)
     }
 
     /// 本をいくつかまとめて見せる(スマートライブラリ・メタデータの編集の複数選択。2026-12-18 にまとめた ―― メタデータの編集はフォルダの本

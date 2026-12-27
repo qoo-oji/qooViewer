@@ -53,21 +53,22 @@ struct CollectionAddingContext {
     /// 本(1 冊ずつの本の URL)をコレクションへ登録し、結果の文を `report` へ渡す。
     ///
     /// - Returns: 登録の Task(テストのための口)。ライブラリ機能が OFF なら nil。
+    /// - Parameter opening: 待つ間の札を出す窓(メタデータの編集のように、自分の待ちの表示を持つ窓は nil)。
     /// - Parameter decidedNotSecret: 開いた時点でシークレットフォルダの外と決まっている本のパス(ビューアに表示中の本。
     ///   CollectionStore.makePendingItems のコメント。監査 X-8)。
     @MainActor
     @discardableResult
     func add(
-        _ books: [URL], to collectionID: UUID, decidedNotSecret: Set<String> = [],
+        _ books: [URL], to collectionID: UUID, in opening: BookOpening?, decidedNotSecret: Set<String> = [],
         report: @escaping @MainActor @Sendable (String) -> Void
     ) -> Task<Void, Never>? {
         guard isLibraryFeatureEnabled, !books.isEmpty else { return nil }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
         let context = self
-        return Task { @MainActor in
+        return Task { @MainActor [weak opening] in
             guard let result = await CollectionBookAdding.add(
-                books, to: collectionID, collectionStore: context.collectionStore, coverExtractor: context.coverExtractor,
-                decidedNotSecret: decidedNotSecret,
+                books, to: collectionID, in: opening, collectionStore: context.collectionStore,
+                coverExtractor: context.coverExtractor, decidedNotSecret: decidedNotSecret, locale: locale,
                 isStillEnabled: { context.isLibraryFeatureEnabled }
             ) else { return }
             report(result.message(locale: locale))
@@ -99,6 +100,8 @@ extension CollectionMenuLibrary {
 /// **閉包は本の URL と `report` だけを持つ**(ビューアの右クリックでも ViewerView を捕まえない。CLAUDE.md の ViewerActionRelay の件)。
 struct AddToCollectionMenu: View {
     let books: [URL]
+    /// 待つ間の札を出す窓。
+    weak var opening: BookOpening?
     var isEnabled = true
     /// 本がビューアに表示中の本で、シークレットフォルダかどうかが開いた時点で決まっている(外と決まった)とき true
     /// (CollectionStore.makePendingItems の decidedNotSecret。2026-10-04 の監査 X-8)。
@@ -113,14 +116,15 @@ struct AddToCollectionMenu: View {
         let isEnabled = isEnabled && !books.isEmpty
         let adding = adding
         let books = books
+        let opening = opening
         let decidedNotSecret: Set<String> = booksAreDecidedNotSecret ? Set(books.map(\.path)) : []
         let report: @MainActor @Sendable (String) -> Void = report
         MenuNodeItems(nodes: [.submenu(
             title: locale.text("Add to Collection"), isEnabled: isEnabled,
             children: isEnabled ? CollectionMenuLibrary.addMenuNodes(
                 for: CollectionMenuLibrary.libraries(from: directory.directory, locale: locale), locale: locale
-            ) { collectionID in
-                adding.add(books, to: collectionID, decidedNotSecret: decidedNotSecret, report: report)
+            ) { [weak opening] collectionID in
+                adding.add(books, to: collectionID, in: opening, decidedNotSecret: decidedNotSecret, report: report)
             } : []
         )])
     }
@@ -137,6 +141,17 @@ enum SmartLibraryTargetAdding {
         let refusedBooks: [URL]
         /// シークレットフォルダそのもの・その中だったので足さなかったもの(`isRefusedAsSecret`)。
         var refusedSecret: [URL] = []
+        /// 場所が応答しなくて、確かめられなかったもの。
+        var notResponding: [URL] = []
+
+        /// 足さなかったフォルダの知らせ(本だったものは入り口が言う)。無ければ nil。
+        func refusal(locale: Locale) -> String? {
+            let parts = [
+                refusedSecret.isEmpty ? nil : secretRefusedMessage(refusedSecret, locale: locale),
+                BookOpenFailure.notRespondingMessage(notResponding, locale: locale),
+            ].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: "\n")
+        }
     }
 
     /// シークレットフォルダそのもの・その中のフォルダは対象にしない(2026-10-04 の監査 X-7)。足してもカタログが中の本を全部外す
@@ -160,22 +175,29 @@ enum SmartLibraryTargetAdding {
 
     /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileSystem` の上で調べる
     /// (ShelfFolderResolver.isSingleBookFolder)。調べている間にスマートライブラリ機能を OFF にされたら足さない(nil)。
-    /// 読む権限は FolderAccessStore に一本化(スマートライブラリの「フォルダを追加…」と同じ)。
+    /// 読む権限は FolderAccessStore に一本化(スマートライブラリの「フォルダを追加…」と同じ)。フォルダでないものは黙って外す。
     static func add(
-        _ folders: [URL], store: SmartLibraryStore, folderAccess: FolderAccessStore?,
+        _ folders: [URL], in opening: @autoclosure () -> BookOpening?, store: SmartLibraryStore, folderAccess: FolderAccessStore?,
         isFeatureEnabled: @escaping @MainActor () -> Bool
     ) async -> Result? {
         let unlisted = folders.filter { !store.containsFolder($0) }
         let refusedSecret = unlisted.filter(isRefusedAsSecret)
         let candidates = unlisted.filter { !isRefusedAsSecret($0) }
-        let isBook = await FileSystem.run { access in candidates.map { ShelfFolderResolver.isSingleBookFolder($0, access: access) } }
-        guard isFeatureEnabled() else { return nil }
+        guard let isBook = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isFeatureEnabled, {
+            await FileSystem.each(candidates, at: \.path) { url, access -> Bool? in
+                guard (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder else { return nil }
+                return ShelfFolderResolver.isSingleBookFolder(url, access: access)
+            }
+        }) else { return nil }
         var added: [URL] = []
         var refused: [URL] = []
+        var notResponding: [URL] = []
         for (url, book) in zip(candidates, isBook) {
-            if book {
-                refused.append(url)
-            } else {
+            switch book {
+            case nil: notResponding.append(url)
+            case .some(nil): break
+            case .some(true?): refused.append(url)
+            case .some(false?):
                 await folderAccess?.add(url: url)
                 added.append(url)
             }
@@ -183,7 +205,7 @@ enum SmartLibraryTargetAdding {
         // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
         guard isFeatureEnabled() else { return nil }
         added.forEach { store.addFolder($0) }
-        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret)
+        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret, notResponding: notResponding)
     }
 
     /// 足したときの知らせの文。

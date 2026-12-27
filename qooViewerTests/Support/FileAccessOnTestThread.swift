@@ -206,16 +206,6 @@ nonisolated extension FinderTagStore {
     }
 }
 
-nonisolated extension SmartLibraryScanner {
-    static func scan(roots: [String], protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes) -> Result {
-        FileSystem.onCurrentThread { scan(roots: roots, protectedPrefixes: protectedPrefixes, access: $0) }
-    }
-
-    static func readTags(of books: inout [ScannedBook], read: (URL, String) -> FinderTagStore.Reading) {
-        FileSystem.onCurrentThread { readTags(of: &books, access: $0) { url, localization, _ in read(url, localization) } }
-    }
-}
-
 nonisolated extension AutoRenameScanner {
     static func examine(
         folder: String, recursive: Bool, plan: AutoRenamePlan, inUsePaths: [String] = [], takesSnapshots: Bool,
@@ -470,31 +460,13 @@ nonisolated extension DroppedBooks {
     static func single(_ url: URL, order: SiblingBookOrder) -> Single {
         FileSystem.onCurrentThread { single(url, order: order, access: $0) }
     }
-
-    static func multiple(_ urls: [URL], order: SiblingBookOrder) -> Multiple {
-        FileSystem.onCurrentThread { multiple(urls, order: order, access: $0) }
-    }
 }
 
 nonisolated extension ExternalOpenPreparation {
-    static func prepare(_ urls: [URL], order: SiblingBookOrder, excluding routed: Set<String> = []) -> Prepared {
-        FileSystem.onCurrentThread { prepare(urls, order: order, excluding: routed, access: $0) }
-    }
-
-    static func prepareForNewWindow(_ urls: [URL], order: SiblingBookOrder, locale: Locale) -> NewWindowOpen {
-        FileSystem.onCurrentThread { prepareForNewWindow(urls, order: order, locale: locale, access: $0) }
-    }
-
     static func splitBySecrecy(
         _ request: BookOpenRequest, isSecret: (URL) -> Bool
     ) -> (secret: BookOpenRequest, other: BookOpenRequest)? {
         FileSystem.onCurrentThread { splitBySecrecy(request, isSecret: isSecret, access: $0) }
-    }
-}
-
-nonisolated extension CollectionDropClassifier {
-    static func classify(_ urls: [URL], order: SiblingBookOrder) -> [Item] {
-        FileSystem.onCurrentThread { classify(urls, order: order, access: $0) }
     }
 }
 

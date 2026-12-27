@@ -436,17 +436,15 @@ struct BulkRenameBookmarksSheet: View {
         // (FileSystem。2026-10-11 の規約監査 ―― 以前はここだけメインで同期に解いていた。BookmarkDetailPane の側は
         // 2026-10-06 に移してあった)。DB を読む部分だけをここで済ませ、Sendable な値だけを渡す。
         //
-        // 解決には期限を付け、過ぎたら識別子なしで作る(以前もそうだったように、識別子は無くてよい)。待っている間に本が移ったら、
+        // 応答しない場所の本は識別子なしで作る(以前もそうだったように、識別子は無くてよい)。待っている間に本が移ったら、
         // 移った先の bookID へ書く(`BookIDFollower`。2026-10-11 のレビュー)。
         let records = layoutStore.records
         let follower = BookIDFollower(bookID)
         Task {
-            let lookup = try? await FileSystem.withDeadline(StoredBookLocator.limit) {
-                await StoredBookLocator.fileNodeIdentifier(forBookID: bookID, records: records)
-            }
+            let lookup = await StoredBookLocator.fileNodeIdentifier(forBookID: bookID, records: records)
             let target = follower.current
             // 移っていたら、古い場所で求めた識別子は使わない(別のボリュームへ写して消した本では消えたファイルのもの)。
-            let fileNodeIdentifier = target == bookID ? lookup.flatMap { $0 } : nil
+            let fileNodeIdentifier = target == bookID ? lookup : nil
             // pageKey: 鍵なしで作ると「1.36以前の番号だけの行」と区別が付かず、次に本を
             // 開いたときに番号0が従来順として解釈される(並びが入れ替わる命名の本では、
             // 実効順の1ページ目=表紙とは別のページに化ける。coverPageKeyのコメント参照)。
