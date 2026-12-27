@@ -265,3 +265,15 @@ enum ViewerAction: String, CaseIterable, Identifiable, Codable, Hashable {
         }
     }
 }
+
+extension ViewerAction {
+    /// 「次へ移動」「前へ移動」の、画面の向きでの操作(右から左へ読む本では左が「次」)。
+    static func move(toNext: Bool, isRightToLeft: Bool) -> ViewerAction {
+        toNext == isRightToLeft ? .spatialLeft : .spatialRight
+    }
+
+    /// 「1 ページだけ送る / 戻す」の、画面の向きでの操作。
+    static func shiftOnePage(toNext: Bool, isRightToLeft: Bool) -> ViewerAction {
+        toNext == isRightToLeft ? .shiftOnePageLeft : .shiftOnePageRight
+    }
+}

@@ -141,6 +141,10 @@ final class AppPreferences: ObservableObject {
     /// 見開き表示中でも、この値(横÷縦)以上の横長画像は単ページ表示にする。既定は1.0(正方形以上で単ページ)。
     @Setting("qooViewer.pref.singlePageAspectRatioThreshold", .layout, range: 0.5...3.0)
     var singlePageAspectRatioThreshold: Double = 1.0
+    /// この寸法の画像を、見開き表示中でも単ページで出すか。
+    func treatsAsSinglePage(width: Int, height: Int) -> Bool {
+        height > 0 && Double(width) / Double(height) >= singlePageAspectRatioThreshold
+    }
     /// しばらく操作がないと判定してマウスカーソルを自動的に隠すまでの時間(秒)
     @Setting("qooViewer.pref.cursorAutoHideDelay", .reading, range: 0.5...10)
     var cursorAutoHideDelay: Double = 2.0
@@ -178,7 +182,7 @@ final class AppPreferences: ObservableObject {
     var defaultPrivateWindowTitlePrefix: String {
         // カタログのキーは "(Private) %@"(ウインドウのタイトルの組み立てにずっと使ってきたもの)。訳語の側で語順が
         // 変わっていても崩れないよう、本題を空にした形から前置きだけを取り出す。
-        effectiveLocale.text("(Private) \("")").trimmingCharacters(in: .whitespaces)
+        effectiveLocale.text("(Private) \("")").trimmed
     }
 
     /// シークレットウインドウのタイトル。`base` は本の名前やフォルダ名など、ノーマルウインドウならそのまま出すもの。
@@ -186,8 +190,7 @@ final class AppPreferences: ObservableObject {
         guard let privateWindowTitlePrefix else {
             return effectiveLocale.text("(Private) \(base)")
         }
-        let prefix = privateWindowTitlePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
-        return prefix.isEmpty ? base : "\(prefix) \(base)"
+        return privateWindowTitlePrefix.nonBlank.map { "\($0) \(base)" } ?? base
     }
 
     /// そのウインドウが使う外観の揃い。シークレットウインドウでも、「シークレットウインドウに固有の外観を適用」がOFFならノーマルの揃い。
@@ -526,7 +529,7 @@ final class AppPreferences: ObservableObject {
     /// 数でない・有限でない値は既定値、範囲の外は端へ(NaN は `min` / `max` を素通りする ―― 比較が常に偽 ―― ので、先に有限かを見る)。
     static func storedDouble(_ stored: Double?, default defaultValue: Double, range: ClosedRange<Double>) -> Double {
         guard let stored, stored.isFinite else { return defaultValue }
-        return min(max(stored, range.lowerBound), range.upperBound)
+        return range.clamping(stored)
     }
 
     /// 入れ子になった書庫(書庫の中の書庫)を、メモリ上に置いておく合計の上限(MB、既定256)。
@@ -914,7 +917,7 @@ final class AppPreferences: ObservableObject {
     /// 範囲に収める。
     var thumbnailHoverPreviewSideLength: CGFloat {
         let range = Self.thumbnailHoverPreviewSizeRange
-        return CGFloat(min(max(thumbnailHoverPreviewSize, range.lowerBound), range.upperBound))
+        return CGFloat(range.clamping(thumbnailHoverPreviewSize))
     }
     /// 拡大プレビューの画像をデコードする解像度(長辺のピクセル数)。
     ///

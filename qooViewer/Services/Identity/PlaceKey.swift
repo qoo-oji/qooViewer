@@ -35,14 +35,19 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
 
     /// この鍵の場所そのものか、その下か。素の `hasPrefix` だと `/Volumes/A` が `/Volumes/AB` に一致するので、区切りまで見る。
     func isAtOrUnder(_ ancestor: PlaceKey) -> Bool {
-        Self.path(value, isAtOrUnder: ancestor.value)
+        // 鍵は NFC にそろえてあるので、UTF-8 のバイト列で比べてよい(`String` の `hasPrefix` は正準等価で比べるので遅い ―― 5 万冊 × 5 フォルダで
+        // 約 0.4 秒、バイト列なら約 0.07 秒。2026-10-04 の監査)。まず区切りの 1 バイトを見て、ほとんどの「違う」をそこで決める。
+        let (path, folder) = (value.utf8, ancestor.value.utf8)
+        guard path.count > folder.count else { return value == ancestor.value }
+        let slash = UInt8(ascii: "/")
+        guard folder.last == slash || path[path.index(path.startIndex, offsetBy: folder.count)] == slash else { return false }
+        return path.starts(with: folder)
     }
 
     /// この鍵の場所が `ancestors` のどれかそのものか、その下か。祖先を辿って深さぶんだけで答える(数万の場所を数千の祖先と比べる所で
     /// 2 乗にならないように。`path(_:isAtOrUnderAnyOf:)` と同じ作り)。
     func isAtOrUnder(anyOf ancestors: Set<PlaceKey>) -> Bool {
-        guard !ancestors.isEmpty else { return false }
-        return selfAndAncestors.contains { ancestors.contains($0) }
+        !ancestors.isEmpty && Self.anyAncestor(of: value) { ancestors.contains(PlaceKey(value: $0)) }
     }
 
     /// 親の鍵("/" の親は "/"、相対パスの鍵は自分)。
@@ -53,14 +58,13 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
 
     /// この鍵と、その祖先の鍵(深い方から "/" まで)。相対パスの鍵は自分だけ。
     var selfAndAncestors: [PlaceKey] {
-        var keys = [self]
-        var current = value
-        while current != "/", let slash = current.lastIndex(of: "/") {
-            current = slash == current.startIndex ? "/" : String(current[..<slash])
-            keys.append(PlaceKey(value: current))
-        }
+        var keys: [PlaceKey] = []
+        _ = Self.anyAncestor(of: value) { keys.append(PlaceKey(value: $0)); return false }
         return keys
     }
+
+    /// 成分の数(`/` は 0)。
+    var depth: Int { value.split(separator: "/").count }
 
     private init(value: String) { self.value = value }
 
@@ -100,14 +104,7 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
     /// 使ってよい。相対パス(`/` で始まらない)は末尾のスラッシュだけを外す。
     static func spelling(of path: String) -> String {
         guard pointsToFile(path) else { return trimmingTrailingSlashes(path) }
-        var components: [Substring] = []
-        for component in path.split(separator: "/", omittingEmptySubsequences: true) {
-            switch component {
-            case ".": continue
-            case "..": if !components.isEmpty { components.removeLast() }
-            default: components.append(component)
-            }
-        }
+        var components = components(of: path)
         // E2: データ側の頭(`FileBrowserState.dataVolumePrefix`)。その下のパスだけを書き直す(頭そのものは触らない)。
         if components.count > 3, components[0] == "System", components[1] == "Volumes", components[2] == "Data" {
             components.removeFirst(3)
@@ -117,6 +114,17 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
             components.removeFirst()
         }
         return "/" + components.joined(separator: "/")
+    }
+
+    /// パスの段(`.`・`..` を字面で畳んだもの)。
+    static func components(of path: String) -> [Substring] {
+        path.split(separator: "/").reduce(into: []) { components, component in
+            switch component {
+            case ".": break
+            case "..": _ = components.popLast()
+            default: components.append(component)
+            }
+        }
     }
 
     /// `URL` 版。`path(percentEncoded: false)` の綴りから。
@@ -131,8 +139,7 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
         let spelled = spelling(of: path)
         let root = PlaceKey(path: resolvedRoot)
         guard PlaceKey(path: spelled).isAtOrUnder(root) else { return nil }
-        let rootDepth = root.value == "/" ? 0 : root.value.split(separator: "/").count
-        let rest = spelled.split(separator: "/").dropFirst(rootDepth)
+        let rest = spelled.split(separator: "/").dropFirst(root.depth)
         let base = trimmingTrailingSlashes(spelledRoot)
         guard !rest.isEmpty else { return base }
         return (base == "/" ? "" : base) + "/" + rest.joined(separator: "/")
@@ -140,7 +147,7 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
 
     // MARK: - 綴りのままの文字列の比べ方(鍵にしない所)
 
-    // 以下の 4 つは、鍵(E2・E3・E5・E6 の同値)を通さず、受け取った綴りのまま比べる所の共通の手順(ファイルシステムの窓口の段 2、
+    // 以下は、鍵(E2・E3・E5・E6 の同値)を通さず、受け取った綴りのまま比べる所の共通の手順(ファイルシステムの窓口の段 2、
     // 2026-12-17 に `VolumeTable` の文字列の関数を移した。答えは移す前と同じ)。
 
     /// 末尾のスラッシュだけを落とす。`standardizingPath` / `resolvingSymlinksInPath()` は先頭の `/private` を外す特別扱いを持つので
@@ -161,13 +168,30 @@ nonisolated struct PlaceKey: Hashable, Sendable, CustomStringConvertible {
     /// 1 つずつ比べると件数ぶん回る ―― 数万のパスを数千の祖先と比べる所で 2 乗になった。2026-09-23 の 3 回目の監査の低)。
     /// `ancestors` は `trimmingTrailingSlashes` 済みのパスで渡す。
     static func path(_ path: String, isAtOrUnderAnyOf ancestors: Set<String>) -> Bool {
-        guard !ancestors.isEmpty else { return false }
-        var current = trimmingTrailingSlashes(path)
-        while true {
-            if ancestors.contains(current) { return true }
+        !ancestors.isEmpty && anyAncestor(of: trimmingTrailingSlashes(path), where: ancestors.contains)
+    }
+
+    /// `path` 自身から "/" まで、祖先を深い方から順に `isMatch` に渡し、当たったら止まる。相対パスは自分と、その中の祖先だけ。
+    private static func anyAncestor(of path: String, where isMatch: (String) -> Bool) -> Bool {
+        var current = path
+        while !isMatch(current) {
             guard current != "/", let slash = current.lastIndex(of: "/") else { return false }
             current = slash == current.startIndex ? "/" : String(current[..<slash])
         }
+        return true
+    }
+
+    /// ほかの場所の配下にある場所を除いたもの(上のフォルダから歩けば届く)。`paths` は `trimmingTrailingSlashes` 済みのパスで渡す。
+    static func outermost(_ paths: some Sequence<String>) -> Set<String> {
+        paths.sorted { $0.count < $1.count }.reduce(into: []) { kept, path in
+            if !Self.path(path, isAtOrUnderAnyOf: kept) { kept.insert(path) }
+        }
+    }
+
+    /// `path` の、`root` より下の部分(先頭の `/` は付かない)。`root` 自身・`root` の外なら nil。
+    static func relativePath(of path: String, under root: String) -> String? {
+        guard path != root, Self.path(path, isAtOrUnder: root) else { return nil }
+        return String(path.dropFirst(root == "/" ? 1 : root.count + 1))
     }
 
     /// パスが載っているボリュームの入口 `/Volumes/<名前>`。起動ボリューム上なら nil。純粋な文字列処理。

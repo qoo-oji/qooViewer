@@ -56,6 +56,14 @@ struct HomeInspectorMetadataSection: View {
     private enum LineKey: String, CaseIterable, Hashable {
         case authors, source, info
 
+        var field: QMBookMetadata.Field {
+            switch self {
+            case .authors: .authors
+            case .source: .source
+            case .info: .info
+            }
+        }
+
         var label: LocalizedStringKey {
             switch self {
             case .authors: "Authors"
@@ -91,8 +99,6 @@ struct HomeInspectorMetadataSection: View {
     @State private var isVisible = false
     /// 最後に読み込んだときのこの本の行(行が無ければ nil)。DB の変化がこの本に関わるかを見る(型コメント「ほかの画面で変わったとき」)。
     @State private var loadedRow: LoadedRow?
-    /// この欄のあるウインドウ(閉じる知らせを、このウインドウのものだけ受ける)。
-    @State private var hostWindow = WeakWindowBox()
     /// 欄が出ている間に本が付け替えられた先の bookID(2026-10-04 の監査 SL-1)。
     ///
     /// 欄は作ったときの `bookID` で書く。打ちかけの間に本が改名・移動されると、付け替えの**後**に欄が消えたときの書き込みが古いパスへ
@@ -135,10 +141,7 @@ struct HomeInspectorMetadataSection: View {
             if isExcluded {
                 // シークレットフォルダの本(2026-10-03。以前の「メタデータの登録の対象外のフォルダ」を作り直したもの)。
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("This book is in a secret folder, so its metadata is not saved.", systemImage: "eye.slash")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    SecretFolderNote("This book is in a secret folder, so its metadata is not saved.")
                     Button("Secret Folder Settings…") { [openSettings] in
                         SettingsNavigator.shared.preparePane(.secretFolders)
                         openSettings()
@@ -184,12 +187,8 @@ struct HomeInspectorMetadataSection: View {
             commit()
             updateKeptBook(isFocused: false)
         }
-        .background(WindowAccessor { window in
-            if hostWindow.window !== window { hostWindow.window = window }
-        })
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-            guard let window = hostWindow.window, (note.object as? NSWindow) === window else { return }
-            commit()
+        .auxiliaryWindowPresence { isPresented in
+            if !isPresented { commit() }
         }
         // 終了の時は、窓口が保存を待つ前に書く(`Records.willFinishWritesNotification` のコメント)。
         .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in
@@ -370,11 +369,8 @@ struct HomeInspectorMetadataSection: View {
         var values = draft
         for key in LineKey.allCases {
             let list = lines[key] ?? []
-            if key == .authors {
-                values.authors = list.flatMap { Self.authors(from: $0) }
-            } else {
-                values.setAllValues(key.rawValue, to: list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
-            }
+            let pieces = list.flatMap { MetadataWorkspace.linePieces(key.field, $0) }
+            if key == .authors { values.authors = pieces } else { values.setAllValues(key.rawValue, to: pieces) }
         }
         return values
     }
@@ -385,7 +381,7 @@ struct HomeInspectorMetadataSection: View {
         !editedValues.trimmed.isEmpty && !isVolumeSortInvalid
     }
 
-    private var hasSeries: Bool { !draft.series.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var hasSeries: Bool { draft.series.nonBlank != nil }
 
     /// 巻数(並べ替え用)はシリーズの中の位置なので、シリーズ名のある本だけ(巻数(表示)は空でもよい)。
     private var canEditVolumeSort: Bool { hasSeries }
@@ -393,12 +389,8 @@ struct HomeInspectorMetadataSection: View {
     /// 直した巻数(並べ替え用)が数に読めない(書かない)。
     private var isVolumeSortInvalid: Bool {
         canEditVolumeSort && volumeSortText != openedVolumeSortText
-            && !volumeSortText.trimmingCharacters(in: .whitespaces).isEmpty
+            && volumeSortText.nonBlank != nil
             && MetadataWorkspace.volumeSortNumber(volumeSortText) == nil
-    }
-
-    private static func authors(from text: String) -> [String] {
-        text.split(whereSeparator: { "、,，".contains($0) }).map(String.init)
     }
 
     // MARK: - 値ごとの入力欄
@@ -426,9 +418,9 @@ struct HomeInspectorMetadataSection: View {
     private func addLine(_ key: LineKey) {
         commit()
         var list = lines[key] ?? []
-        if list.isEmpty || list.contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+        if list.isEmpty || list.contains(where: { $0.nonBlank == nil }) {
             // 空の入力欄が既にあれば、そこへ入れる(空の入力欄を重ねない)。
-            let index = list.firstIndex { $0.trimmingCharacters(in: .whitespaces).isEmpty } ?? 0
+            let index = list.firstIndex { $0.nonBlank == nil } ?? 0
             return focusedField = .line(key, index)
         }
         list.append("")
@@ -474,8 +466,7 @@ struct HomeInspectorMetadataSection: View {
 
     /// 1 つの入力欄が書く値の数(`editedValues` と同じ分け方)。
     private func valueCount(_ key: LineKey, _ text: String) -> Int {
-        let pieces = key == .authors ? Self.authors(from: text) : [text]
-        return pieces.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        MetadataWorkspace.linePieces(key.field, text).count
     }
 
     /// 書いたあとの並びで、移った先の入力欄を指し直す(2026-10-01 のレビュー: 著者 [A, B, C, D] の B を空にして C を押すと、
@@ -506,7 +497,7 @@ struct HomeInspectorMetadataSection: View {
         for key in LineKey.allCases {
             guard let list = lines[key] else { continue }
             let kept = list.indices.filter { index in
-                !list[index].trimmingCharacters(in: .whitespaces).isEmpty || focusedField == .line(key, index)
+                list[index].nonBlank != nil || focusedField == .line(key, index)
             }.map { list[$0] }
             if kept != list { lines[key] = kept }
         }
@@ -618,18 +609,18 @@ struct HomeInspectorMetadataSection: View {
         // シリーズ名を別の名前に変えたら、巻は新しいシリーズ名で読み直す(巻はシリーズの中の番号。2026-09-22、利用者の指示。
         // 表記だけを直したときは残す ―― `MetadataWorkspace.sameSeriesName`)。同じ書き込みで巻も入れ直していたら、入れた巻を使う。
         // 読み直しはメタデータ生成が行う(直した欄の巻の確定を外す。下の `reproposingVolume`)。
-        let newSeries = values.series.trimmingCharacters(in: .whitespaces)
-        let oldSeries = openedValues.series.trimmingCharacters(in: .whitespaces)
+        let newSeries = values.series.trimmed
+        let oldSeries = openedValues.series.trimmed
         let openedVolume = openedValues.volume
         let reproposesVolume = !newSeries.isEmpty && !oldSeries.isEmpty
             && !MetadataWorkspace.sameSeriesName(newSeries, oldSeries)
-            && values.volume.trimmingCharacters(in: .whitespaces) == openedVolume
+            && values.volume.trimmed == openedVolume
             && volumeSortText == openedVolumeSortText
         // 巻数(並べ替え用)を手で変えたら、その数(空なら無し ―― 表記から数として読み直される)。変えずに巻の表記だけを
         // 変えたら、qooMeta が導いた並べ替え用の数は捨てる(表記と食い違った数を残さない)。
         if volumeSortText != openedVolumeSortText, canEditVolumeSort {
             values.volumeSort = MetadataWorkspace.volumeSortNumber(volumeSortText)
-        } else if values.volume.trimmingCharacters(in: .whitespaces) != openedVolume {
+        } else if values.volume.trimmed != openedVolume {
             values.volumeSort = nil
         }
         values = values.trimmed
@@ -668,17 +659,27 @@ struct HomeInspectorMetadataSection: View {
         if let invalidVolumeSortText { self.volumeSortText = invalidVolumeSortText }
     }
 
-    /// 行に本の場所の手がかり(ブックマークと識別子)が無ければ、メインの外で作って後から入れる(`BookMetadataStore.fillLocators`。
+    /// 行に本の場所の手がかり(ブックマークと識別子)が無ければ、メインの外で作って後から入れる(`BookMetadataStore.fillMissingLocators`。
     /// メタデータの編集ウインドウの `commit` と同じ)。以前は書き込みに本の URL を渡し、ストアがメインで作っていた ―― ネットワークの本でも
     /// 欄を確定するたびにメインでブックマークの作成と stat が走った(2026-10-11 の規約監査)。繋がっていないボリュームの本には触らない。
     private func fillLocatorIfNeeded(bookID: String, url: URL) {
         guard metadataStore.metadata(forBookID: bookID) != nil, !FileSystem.volumes().isOnDisconnectedVolume(url) else { return }
-        Task { [metadataStore] in
-            // 手がかりは項目ごとの記録(窓口 C)。足りているなら作らない。
-            guard BookRowAnchors.isIncomplete(await metadataStore.records.anchors(for: bookID)) else { return }
-            let anchors = await FileSystem.run(urgency: .soon) { access in BookRowAnchors.probe(url, access: access) }
-            metadataStore.fillLocators([bookID: anchors])
-        }
+        Task { [metadataStore] in await metadataStore.fillMissingLocators(for: [bookID]) }
+    }
+}
+
+/// シークレットフォルダの本なので出来ないことの注意書き。
+struct SecretFolderNote: View {
+    let key: LocalizedStringKey
+
+    init(_ key: LocalizedStringKey) {
+        self.key = key
+    }
+
+    var body: some View {
+        Label(key, systemImage: "eye.slash")
+            .secondaryNote()
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

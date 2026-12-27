@@ -47,7 +47,7 @@ nonisolated final class SevenZipArchiveReader: ArchiveReading {
     private let archive: SevenZip.Archive
     private let entries: [SevenZip.Entry]
     /// path -> 対応するEntry(ページ読み込みのたびにentriesを線形探索しないための索引。
-    /// ZipArchiveReaderのentryByCorrectedPathと同じ考え方。同名エントリが複数存在する場合は
+    /// CentralDirectoryZipReaderのrecordIndexByCorrectedPathと同じ考え方。同名エントリが複数存在する場合は
     /// 元の`entries.first(where:)`と同じく最初に見つかったものを優先する)。
     private var entryByPath: [String: SevenZip.Entry] = [:]
 
@@ -93,10 +93,6 @@ nonisolated final class SevenZipArchiveReader: ArchiveReading {
 
     func listFilePaths() throws -> [String] {
         entries.filter { !$0.directory }.map { $0.path }
-    }
-
-    func data(at path: String) throws -> Data {
-        try data(at: path, limit: .max)
     }
 
     /// 申告だけを比べれば足りる: フォークの `readData(entry:)` は索引の大きさ(`entry.uncompressedSize`)で取り出しを打ち切るので、

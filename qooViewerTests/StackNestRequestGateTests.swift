@@ -77,6 +77,23 @@ struct StackNestRequestGateTests {
         #expect(gate.inUseCount(.background) == 0)
     }
 
+    /// 門は同じ StackNest の本を開いている窓の全部が使うので、別の窓の同じページが同じ鍵で並ぶことがある。
+    @Test("同じ鍵の待ちが 2 つあっても、取り消した方だけが抜ける")
+    func cancellingLeavesTheOtherWaiterWithTheSameKey() async throws {
+        let gate = StackNestRequestGate()
+        var held = try await (0..<StackNestRequestGate.totalLimit).asyncMap { _ in try await gate.acquire(.display) }
+        let shown = Task { try await gate.acquire(.display, key: "page-7") }
+        #expect(await Self.waitUntil { gate.waiterCount(.display) == 1 })
+        let prefetch = Task { try await gate.acquire(.background, key: "page-7") }
+        #expect(await Self.waitUntil { gate.waiterCount(.background) == 1 })
+        prefetch.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await prefetch.value }
+        #expect(gate.waiterCount(.display) == 1)
+        held.removeFirst().release()
+        try await shown.value.release()
+        held.forEach { $0.release() }
+    }
+
     @Test("背景の列で待っている読み込みに表示が追いついたら、表示の列へ移す(空いていればその場で通す)")
     func promotesAWaitingKeyToTheDisplayLane() async throws {
         let gate = StackNestRequestGate()

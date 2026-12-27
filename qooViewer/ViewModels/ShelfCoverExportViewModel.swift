@@ -117,10 +117,10 @@ final class ShelfCoverExportViewModel: ObservableObject {
         resultMessage = nil
         skippedBookIDs = []
         // ⌘Q の確認のために数える(RunningWorkRegistry)。
-        let workToken = RunningWorkRegistry.forCurrentProcess?.begin()
+        let work = RunningWorkRegistry.forCurrentProcess?.begin()
         defer {
             isExporting = false
-            if let workToken { RunningWorkRegistry.forCurrentProcess?.end(workToken) }
+            work?.end()
         }
 
         let locale = preferences.effectiveLocale

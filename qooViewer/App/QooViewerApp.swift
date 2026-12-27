@@ -108,7 +108,7 @@ struct QooViewerApp: App {
         // 余白が無い(画面いっぱい)方向は、どのUnitPointでも同じ位置になるので0.5のままでよい。
         let x = slackX > 0 ? (frame.minX - visible.minX) / slackX : 0.5
         let y = slackY > 0 ? 1 - (frame.minY - visible.minY) / slackY : 0.5
-        return UnitPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
+        return UnitPoint(x: (0...1).clamping(x), y: (0...1).clamping(y))
     }()
 
     /// ブックマーク・読書履歴(BookReadingState)・ページレイアウト設定・
@@ -1225,12 +1225,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// その本を読み込んだウインドウ。SwiftUI が後から作るので、長くて 3 秒待って探す(取り消されたら・出てこなければ nil)。
     private func waitForWindow(showing book: URL, isPrivate: Bool) async -> AppState? {
-        for _ in 0..<30 {
-            if let found = launchCoordinator?.openAppState(forBookAt: book, isPrivate: isPrivate), found.hostWindow != nil { return found }
-            try? await Task.sleep(for: .milliseconds(100))
-            if Task.isCancelled { return nil }
+        await Task.poll(every: .milliseconds(100), limit: 30) {
+            launchCoordinator?.openAppState(forBookAt: book, isPrivate: isPrivate).flatMap { $0.hostWindow == nil ? nil : $0 }
         }
-        return nil
     }
 
     /// `application(_:open:)` で 1 つにまとめる間隔(秒)。最初の回からこの間に届いた回をまとめる(上のコメントの実測: 起動済みで約 320ms)。
@@ -1337,21 +1334,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func hideLaunchWindowWhenShown() {
         let tokens = NotificationObserverTokens()
         launchWindowObserverTokens = tokens
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
-            tokens.add(NotificationCenter.default.onMain(name) { [weak self] notification in
-                // 起動時の警告(復旧の知らせなど)のアラート・パネルは主ウインドウではない。それを透明にすると、見えないモーダルの
-                // アラートでアプリが止まって見えた(2026-10-25 のハング・クラッシュの監査 A4-2)。主ウインドウになりうる窓だけを見る。
-                guard let self, let window = notification.object as? NSWindow,
-                      BookWindowOpener.isContentWindowCandidate(window) else { return }
-                tokens.removeAll()
-                self.launchWindowObserverTokens = nil
-                guard self.isLaunchingToOpenDocuments else { return }
-                window.alphaValue = 0
-                self.hiddenLaunchWindow = window
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                    MainActor.assumeIsolated { self?.revealLaunchWindow() }
-                }
-            })
+        // 起動時の警告(復旧の知らせなど)のアラート・パネルは主ウインドウではない。それを透明にすると、見えないモーダルの
+        // アラートでアプリが止まって見えた(2026-10-25 のハング・クラッシュの監査 A4-2)。主ウインドウになりうる窓だけを見る。
+        BookWindowOpener.onNextContentWindowShown(tokens) { [weak self] window in
+            guard let self else { return }
+            self.launchWindowObserverTokens = nil
+            guard self.isLaunchingToOpenDocuments else { return }
+            window.alphaValue = 0
+            self.hiddenLaunchWindow = window
+            Task.after(.seconds(3)) { [weak self] in self?.revealLaunchWindow() }
         }
     }
 

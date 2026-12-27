@@ -191,8 +191,7 @@ nonisolated extension FileSystem {
     /// `exclusiveRename` の縮退経路。**この経路だけを切り離して確かめられるよう internal**
     /// (非対応のボリュームは衝突時に EEXIST を返すので、exclusiveRename 越しの衝突テストは縮退経路へ入らない)。
     static func renameCheckingDestinationFirst(from source: URL, to target: URL) -> Int32 {
-        var existing = stat()
-        if lstat(target.path, &existing) == 0 { return EEXIST }
+        if itemExists(at: target) { return EEXIST }
         return Darwin.rename(source.path, target.path) == 0 ? 0 : errno
     }
 
@@ -209,24 +208,15 @@ nonisolated extension FileSystem {
 
     /// `FileManager` の削除の失敗が一過性か(EPERM・EBUSY。`remove(_:_:)` のコメント)。
     static func isTransientRemovalFailure(_ error: any Error) -> Bool {
-        let nsError = error as NSError
-        let underlying = nsError.domain == NSPOSIXErrorDomain ? nsError : nsError.userInfo[NSUnderlyingErrorKey] as? NSError
-        guard let underlying, underlying.domain == NSPOSIXErrorDomain else { return false }
-        return underlying.code == Int(EPERM) || underlying.code == Int(EBUSY)
+        [EPERM, EBUSY].contains(ItemProblem.posixCode(of: error))
     }
 
     /// フォルダの中の名前を `readdir` で(`.` と `..` を除き、**`._*` も含めて**)。開けなければ errno で投げる。窓口の中の手順だけが使う
     /// (部品は `FileAccess.list` の `includesSystemCompanions`)。
     static func entryNames(inFolderAt path: String) throws(ItemProblem) -> [String] {
-        guard let directory = opendir(path) else { throw ItemProblem(errno: errno) }
-        defer { closedir(directory) }
+        let entries = try DirectoryEntries(path)
         var names: [String] = []
-        while let entry = readdir(directory) {
-            let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-                String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
-            }
-            if name != ".", name != ".." { names.append(name) }
-        }
+        while let (name, _) = entries.next() { names.append(name) }
         return names
     }
 }

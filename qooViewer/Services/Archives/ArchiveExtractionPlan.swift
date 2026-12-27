@@ -51,8 +51,7 @@ nonisolated struct ArchiveExtractionPlan: Sendable, Equatable {
         var seenSourcePaths: Set<String> = []
         func skip(_ entry: ArchiveEntryDescriptor) {
             guard entry.kind != .directory else { return }
-            let (sum, overflow) = skippedDeclaredBytes.addingReportingOverflow(entry.uncompressedSize)
-            skippedDeclaredBytes = overflow ? .max : sum
+            skippedDeclaredBytes = skippedDeclaredBytes.addingClamped(entry.uncompressedSize)
         }
         for entry in entries {
             if entry.isEncrypted { hasEncryptedEntries = true }
@@ -90,8 +89,7 @@ nonisolated struct ArchiveExtractionPlan: Sendable, Equatable {
                     uncompressedSize: entry.uncompressedSize, modified: entry.modified
                 ))
                 fileCount += 1
-                let (sum, overflow) = declaredTotalBytes.addingReportingOverflow(entry.uncompressedSize)
-                declaredTotalBytes = overflow ? .max : sum
+                declaredTotalBytes = declaredTotalBytes.addingClamped(entry.uncompressedSize)
             }
         }
     }
@@ -100,7 +98,7 @@ nonisolated struct ArchiveExtractionPlan: Sendable, Equatable {
 
     /// エントリのパスを、展開先の中で使ってよい要素の並びにする。使えなければ理由。
     static func components(of path: String) -> Result<[String], ArchiveEntryRejection> {
-        if path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+        if path.unicodeScalars.contains(where: \.isASCIIControl) {
             return .failure(.invalidCharacters)
         }
         if path.hasPrefix("/") || path.hasPrefix("\\") || Self.hasDrivePrefix(path) {
@@ -140,8 +138,7 @@ nonisolated struct ArchiveExtractionPlan: Sendable, Equatable {
             throw ArchiveOperationError.tooManyEntries(archive: archive, count: fileCount, limit: limits.maxEntries)
         }
         // 伸長する量は、書き出すぶんと読み飛ばすぶんの合計(`skippedDeclaredBytes` のコメント)。
-        let (sum, overflow) = declaredTotalBytes.addingReportingOverflow(skippedDeclaredBytes)
-        let decodedBytes = overflow ? UInt64.max : sum
+        let decodedBytes = declaredTotalBytes.addingClamped(skippedDeclaredBytes)
         guard decodedBytes <= limits.maxTotalBytes else {
             throw ArchiveOperationError.tooLarge(archive: archive, limit: limits.maxTotalBytes)
         }
@@ -261,14 +258,12 @@ nonisolated private struct Namer {
         func isTaken(_ candidate: String) -> Bool { taken[parent]?[FileNameValidation.foldedForComparison(candidate)] != nil }
         guard isTaken(name) else { return name }
         let memo = parent + "\u{0}" + (isDirectory ? "d" : "f") + FileNameValidation.foldedForComparison(name)
-        var number = nextNumbers[memo] ?? 2
-        var candidate = FileNameValidation.numberedName(name, number: number, isDirectory: isDirectory)
-        while isTaken(candidate) {
-            number += 1
-            candidate = FileNameValidation.numberedName(name, number: number, isDirectory: isDirectory)
-        }
-        nextNumbers[memo] = number + 1
-        return candidate
+        let found = FileNameValidation.firstAvailable(
+            from: nextNumbers[memo] ?? 2, { FileNameValidation.numberedName(name, number: $0, isDirectory: isDirectory) },
+            isTaken: isTaken
+        )
+        nextNumbers[memo] = found.number + 1
+        return found.name
     }
 
     private func existingName(in parent: String, folded: String) -> String? {

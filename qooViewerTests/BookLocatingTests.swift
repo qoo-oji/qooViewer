@@ -307,9 +307,9 @@ struct BookLocatingTests {
         #expect(await history.resolveForOpening(entry) == .failure(.missing))
         #expect(history.entries == [entry])
 
-        work.end(token)
+        token.end()
         #expect(work.hasRunningWork)
-        work.end(other)
+        other.end()
         #expect(await eventuallyHere { history.entries.isEmpty })
     }
 

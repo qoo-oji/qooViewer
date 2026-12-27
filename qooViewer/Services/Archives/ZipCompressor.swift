@@ -21,11 +21,10 @@ import ZIPFoundation
 nonisolated enum ZipCompressor {
     /// 1 件を入れるときに見るもの。
     struct Source: Sendable, Equatable {
-        enum Kind: Sendable, Equatable { case file, directory, symbolicLink }
         let url: URL
         /// zip の中のパス(NFC。フォルダは末尾の `/` なし)。
         let entryPath: String
-        let kind: Kind
+        let kind: ArchiveEntryDescriptor.Kind
         let size: Int64
     }
 
@@ -55,16 +54,15 @@ nonisolated enum ZipCompressor {
         for item in items {
             if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
             let topName = item.lastPathComponent
-            guard let top = kindAndSize(of: item, access: access) else {
+            guard let top = try? access.info(item, followingLinks: false, [.kind, .size]).get() else {
                 throw FileOperationError.itemMissing(item)
             }
-            guard let topKind = top.kind else { continue }
+            guard let topKind = sourceKind(of: top) else { continue }
             let topEntryPath = nfcNormalizedForExport(topName)
-            // `lowercased()` ではなく Unicode の畳み(ケルビン記号 K と k などもぶつかる。展開先の APFS の畳みに近い方)。
-            guard topEntryPaths.insert(topEntryPath.folding(options: .caseInsensitive, locale: nil)).inserted else {
+            guard topEntryPaths.insert(FileNameValidation.foldedForComparison(topEntryPath)).inserted else {
                 throw FileOperationError.duplicateArchiveEntryName(name: topName, item: item)
             }
-            sources.append(Source(url: item, entryPath: topEntryPath, kind: topKind, size: top.size))
+            sources.append(Source(url: item, entryPath: topEntryPath, kind: topKind, size: topKind == .file ? top.size ?? 0 : 0))
             guard topKind == .directory else { continue }
             // 列挙はディスク上の順(名前順ではない)。書庫の中の並びを毎回同じにするため、要素ごとの名前順に並べ替える
             // (親フォルダは子より前に来る)。
@@ -85,7 +83,7 @@ nonisolated enum ZipCompressor {
                 let names: [String]
                 do {
                     // 隠し項目も(下の `isExcluded` で落とす)。1 階層ずつ(途中で消えたフォルダを飛ばすため)。
-                    names = try access.list(folderURL, ListOptions(includesHidden: true, childFailure: .fail)).map(\.name)
+                    names = try access.allNames(in: folderURL)
                 } catch ItemProblem.notFound where !folder.isEmpty {
                     continue
                 } catch {
@@ -146,21 +144,17 @@ nonisolated enum ZipCompressor {
     static func verifyWrittenArchive(
         at url: URL, expectedEntryCount: Int, reportingAs reportedItem: URL, access: borrowing FileAccess
     ) throws {
-        // **末尾に EOCD があるかを先に確かめる**(2026-09-15 の 3 回目の監査)。ZIPFoundation は EOCD が無いとファイルの末尾から
-        // 1 バイトずつ遡って探す(500MB で 19.8 秒、中止も効かない ―― 実測)。この検証が拾いたいのはまさに末尾の欠けた書庫なので、
-        // EOCD が置けるはずの末尾の窓(22 バイト + コメント最大 65535 バイト)だけを読んで、無ければ開かずに失敗にする。
-        let hasEndRecord: Bool
+        // 数えるのは本を読むのと同じ自前の zip の読み手。**ZIPFoundation では開かない**(2026-09-15 の 3 回目の監査): EOCD が無いと
+        // ファイルの末尾から 1 バイトずつ遡って探す(500MB で 19.8 秒、中止も効かない ―― 実測)。この検証が拾いたいのはまさに末尾の
+        // 欠けた書庫で、自前の読み手は EOCD が置けるはずの末尾の窓だけを探す。中央ディレクトリの項目の数は両者で同じ
+        // (NetworkVolumeReadingTests がフィクスチャ全件で突き合わせる)。
+        let file: ReadableFile
         do {
-            hasEndRecord = endOfCentralDirectoryIsPresent(in: try FileSystem.openForReading(url, followingLinks: false, readsOnce: true))
+            file = try FileSystem.openForReading(url, followingLinks: false, readsOnce: true)
         } catch {
             throw FileItems.failure(error, item: reportedItem)
         }
-        var count = -1
-        if hasEndRecord {
-            // 数えるのは本を読むのと同じ自前の zip の読み手(窓口の読み手から。2026-12-17 まで ZIPFoundation の `.read` に場所を
-            // 渡していた ―― 中央ディレクトリの項目の数は両者で同じ。NetworkVolumeReadingTests がフィクスチャ全件で突き合わせる)。
-            count = (try? makeArchiveReader(kind: .zip, url: url).entriesInArchiveOrder().count) ?? -1
-        }
+        let count = (try? CentralDirectoryZipReader(file: file).entriesInArchiveOrder().count) ?? -1
         guard count == expectedEntryCount else {
             // 理由は分からない(書き込みは成功を返していた)ので、空きが余裕を割っていればディスクの不足、それ以外は入出力エラーとして伝える。
             let folder = url.deletingLastPathComponent()
@@ -170,35 +164,12 @@ nonisolated enum ZipCompressor {
         }
     }
 
-    /// ファイルの末尾に、コメント長まで辻褄の合う EOCD(`PK\u{5}\u{6}`)があるか。読むのは末尾の最大 65557 バイトだけ。
-    static func endOfCentralDirectoryIsPresent(in file: ReadableFile) -> Bool {
-        let size = file.size
-        let recordSize: Int64 = 22
-        guard size >= recordSize else { return false }
-        let windowSize = Int(min(size, recordSize + 65535))
-        var window = [UInt8](repeating: 0, count: windowSize)
-        let offset = size - Int64(windowSize)
-        let read = window.withUnsafeMutableBytes { file.read(at: offset, into: $0) }
-        guard read == windowSize else { return false }
-        var start = windowSize - Int(recordSize)
-        while start >= 0 {
-            if window[start] == 0x50, window[start + 1] == 0x4B, window[start + 2] == 0x05, window[start + 3] == 0x06 {
-                let commentLength = Int(window[start + 20]) | Int(window[start + 21]) << 8
-                if start + Int(recordSize) + commentLength == windowSize { return true }
-            }
-            start -= 1
-        }
-        return false
-    }
-
     private static func add(_ source: Source, to archive: Archive, tracker: ProgressTracker, access: borrowing FileAccess) throws {
         // 日時と権限は lstat 1 回で(以前は `attributesOfItem` ―― 属性の辞書を作り、持ち主の名前の引き当てまでする ―― と、ファイルでは
         // 下の `MoveVerification.stamp` の lstat の 2 回。2026-10-05 の効率の監査 C15)。どちらもリンクを辿らない。値は同じ
         // (日時は秒 + ナノ秒、権限は `st_mode` の下位 12 ビット。zip の日時は 2 秒刻み)。段 6 から窓口の `info`(欄はどれも lstat 1 回から)。
         let info = try? access.info(source.url, followingLinks: false, Self.stampFields).get()
-        let modifiedDate = info?.modifiedStamp.map {
-            Date(timeIntervalSince1970: TimeInterval($0.seconds) + TimeInterval($0.nanoseconds) / 1_000_000_000)
-        } ?? Date()
+        let modifiedDate = info?.modifiedStamp?.date ?? Date()
         // ZIPFoundation は日時を UTC として書くので、現地時刻になるようにずらして渡す(ZipDOSTime)。
         let modified = ZipDOSTime.zipFoundationDate(forLocal: modifiedDate)
         let permissions: UInt16? = info?.mode
@@ -253,18 +224,11 @@ nonisolated enum ZipCompressor {
         }
     }
 
-    /// 種類と大きさ。**リンクを辿らない**。無ければ nil、入れない種類(ソケットなど)なら kind が nil。
-    private static func kindAndSize(of url: URL, access: borrowing FileAccess) -> (kind: Source.Kind?, size: Int64)? {
-        guard let info = try? access.info(url, followingLinks: false, [.kind, .size]).get() else { return nil }
-        let kind = sourceKind(of: info)
-        return (kind, kind == .file ? info.size ?? 0 : 0)
-    }
-
     /// 日時・権限・読む前後の姿(`MoveVerification.Stamp`)に使う欄。
     private static let stampFields: ItemFields = [.kind, .size, .node, .timestamps, .permissions]
 
     /// 入れる種類。ソケット・FIFO・デバイスなどは nil。
-    private static func sourceKind(of info: ItemInfo) -> Source.Kind? {
+    private static func sourceKind(of info: ItemInfo) -> ArchiveEntryDescriptor.Kind? {
         switch info.kind {
         case .file: .file
         case .folder: .directory

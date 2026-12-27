@@ -52,7 +52,7 @@ nonisolated enum ComicInfoResolver {
 
     /// `resolve(bookAt:)` の、無いのか読めなかったのかも答える版(`Lookup`)。
     static func lookup(bookAt url: URL, access: borrowing FileAccess) -> Lookup {
-        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else { return .unreadable }
+        guard let kind = access.kind(of: url, followingLinks: true) else { return .unreadable }
         if kind == .folder {
             return lookupInFolder(url, access: access)
         }
@@ -80,8 +80,8 @@ nonisolated enum ComicInfoResolver {
         // 大文字小文字を区別しないファイルシステム(macOSの既定)ではこれで"comicinfo.xml"も
         // 拾えるが、区別する設定のボリュームもあるため、見つからなければ直下を走査する。
         if access.exists(fileURL, followingLinks: true) { return parseFile(at: fileURL, access: access) }
-        guard let items = try? access.list(url, ListOptions(includesHidden: true, childFailure: .fail)) else { return .unreadable }
-        guard let match = items.map(\.name).first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame })
+        guard let names = try? access.allNames(in: url) else { return .unreadable }
+        guard let match = names.first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame })
         else { return .absent }
         return parseFile(at: url.appendingPathComponent(match), access: access)
     }
@@ -90,10 +90,11 @@ nonisolated enum ComicInfoResolver {
     /// フォルダの場合はアーカイブと違って伸長による増幅は起きないが、巨大なファイルを
     /// メモリへ載せない点は同じにしておく。先に大きさだけを問い合わせてから読む。
     private static func parseFile(at url: URL, access: borrowing FileAccess) -> Lookup {
-        guard let size = (try? access.info(url, followingLinks: false, [.fileSize]).get())?.fileSize else { return .unreadable }
-        guard size <= maxByteCount else { return .absent }
-        guard let data = try? access.read(url) else { return .unreadable }
-        return ComicInfoXML.parse(data).map(Lookup.found) ?? .absent
+        do {
+            return try access.read(url, limit: maxByteCount).flatMap(ComicInfoXML.parse).map(Lookup.found) ?? .absent
+        } catch {
+            return .unreadable
+        }
     }
 
     /// アーカイブ内のエントリ一覧からComicInfo.xmlを選ぶ。
@@ -153,8 +154,7 @@ extension ComicInfo {
     var bookmarks: [(pageIndex: Int, name: String)] {
         pages
             .compactMap { page -> (pageIndex: Int, name: String)? in
-                guard let bookmark = page.bookmark?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !bookmark.isEmpty
+                guard let bookmark = page.bookmark?.nonBlank
                 else { return nil }
                 return (page.image, bookmark)
             }

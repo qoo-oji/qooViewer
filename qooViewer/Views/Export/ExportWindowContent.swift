@@ -205,16 +205,12 @@ private struct ExportWindowContent: View {
     /// タイトル行にあった「全選択/全解除」チェックボックスは下部のボタン行へ移してある。
     private var bookTable: some View {
         Table(viewModel.shownRows, columnCustomization: $columnCustomization) {
-            // 見出しの無い列。空のLocalizedStringKeyを文字列カタログへ登録させたくないため
-            // Text(verbatim:)で書く。幅の変更・並べ替え・非表示のいずれもさせない。
-            TableColumn(Text(verbatim: "")) { row in
+            listControlColumn(width: ListSelectionCell.width) { row in
                 ListSelectionCell(name: row.displayName, isOn: $viewModel.selectedBookIDs[contains: row.bookID])
                     // 書き出し中・空き容量を確かめている間は変えさせない(確かめた後に書き出すのは押したときの選択。2026-10-04 の
                     // レビューの R8a-2 ―― 以前は確かめている最長 30 秒の間にチェックを変えられ、書き出す本が押したときと変わった)。
                     .disabled(viewModel.isBusy)
             }
-            .width(ListSelectionCell.width)
-            .disabledCustomizationBehavior(.all)
 
             // ファイル名列(ユーザー要望: タイトル列の左に、元のファイル名を表示する列を
             // 追加してほしい)。
@@ -228,9 +224,7 @@ private struct ExportWindowContent: View {
                 // 列の幅で中間が省略されるので、指したときにパスごと出す(2026-10-12)。
                 .toolTip(row.bookID)
             }
-            .width(min: ExportColumnWidths.fileNameMin, ideal: columnWidths.fileName)
-            .customizationID("fileName")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("fileName", min: ExportColumnWidths.fileNameMin, ideal: columnWidths.fileName)
 
             // タイトル列・著者名列(ユーザー要望: Apple Books互換性。ファイル名/フォルダ名から
             // 取得したタイトル・著者名を、この画面で変更できるようにしたい)。
@@ -242,9 +236,7 @@ private struct ExportWindowContent: View {
                     // 列より長い値は端が切れて見えるので、指したときに全体を出す(2026-10-12)。
                     .toolTip(title.wrappedValue)
             }
-            .width(min: ExportColumnWidths.titleMin, ideal: columnWidths.title)
-            .customizationID("title")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("title", min: ExportColumnWidths.titleMin, ideal: columnWidths.title)
 
             TableColumn("Author") { row in
                 let author = viewModel.authorBinding(forBookID: row.bookID)
@@ -253,17 +245,13 @@ private struct ExportWindowContent: View {
                     .lineLimit(1)
                     .toolTip(author.wrappedValue)
             }
-            .width(min: ExportColumnWidths.authorMin, ideal: columnWidths.author)
-            .customizationID("author")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("author", min: ExportColumnWidths.authorMin, ideal: columnWidths.author)
 
             if viewModel.supportsCoverSelection {
                 TableColumn("Cover") { row in
                     ExportCoverCell(bookID: row.bookID, controller: viewModel.coverController)
                 }
-                .width(min: ExportColumnWidths.coverMin, ideal: columnWidths.cover)
-                .customizationID("cover")
-                .disabledCustomizationBehavior([.reorder, .visibility])
+                .listColumn("cover", min: ExportColumnWidths.coverMin, ideal: columnWidths.cover)
             }
 
             // レイアウト/ブックマーク/メタデータのインジケータ(ユーザー要望: 見出し文字は
@@ -283,8 +271,7 @@ private struct ExportWindowContent: View {
                     )
                 }
             }
-            .width(ExportRowMetrics.indicatorColumnWidth)
-            .disabledCustomizationBehavior(.all)
+            .fixedListColumn(width: ExportRowMetrics.indicatorColumnWidth)
         }
         .tableStyle(.inset)
         .id(didAutoSizeColumns)
@@ -471,16 +458,11 @@ private struct ExportWindowContent: View {
 
     /// 保存先をパネルで選んでもらってから書き出す。
     private func chooseDestinationAndExport(locale: Locale) {
-        let panel = ChoosingPanel.open(
-            .folders,
-            prompt: locale.text("Choose"),
-            message: locale.text(viewModel.format.destinationPanelMessage),
-            startingAt: viewModel.format.lastUsedFolder.folderPanelStartDirectory()
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let destination = urls?.first else { return }
-            let panelDirectory = panel.directoryURL
-            viewModel.format.lastUsedFolder.remember(destination, panelDirectory: panelDirectory)
+        let window = NSApp.keyWindow
+        Task {
+            guard let destination = await ExportDestinationPanel.present(
+                for: viewModel.format, message: viewModel.format.destinationPanelMessage, locale: locale, window: window)
+            else { return }
             // パネルで今まさに選んだフォルダには既に権限が付いているので、開き直す必要は無い。
             startExport(to: destination, isSecurityScoped: false, locale: locale)
         }
@@ -539,8 +521,7 @@ struct ExportCoverCell: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Image(systemName: "chevron.down")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote(.caption2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -631,10 +612,7 @@ private struct LoadedPreviewImage: View {
     var body: some View {
         if let loaded, loaded.key == key {
             if let image = loaded.image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
+                Image.artwork(image)
             } else {
                 Text("No Preview")
                     .secondaryNote()

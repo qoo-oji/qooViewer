@@ -282,6 +282,46 @@ struct ShelfCoverImportTests {
         #expect(library.layouts.shelfCoverImageFileName(forBookID: "/books/細工.cbz") == nil)
     }
 
+    @Test("合計の大きさの上限を超えた分は、読まなかったものとして数える")
+    func entriesOverTheTotalLimitAreCountedAsIgnored() throws {
+        let temporary = try TemporaryDirectory("cover-import-limit")
+        var builder = ZipFixtureBuilder()
+        let image = PageImageFactory.jpeg(number: 1)
+        for name in ["a.jpg", "b.jpg", "c.jpg"] { builder.add(name, image) }
+        let zipURL = temporary.file("covers.zip")
+        try builder.write(to: zipURL)
+        let result = try ShelfCoverArchive.read(zipAt: zipURL, maxPixelSize: maxPixelSize, maxTotalBytes: Int64(image.count))
+        #expect(result.entries.map(\.entryName) == ["a.jpg"])
+        #expect(result.ignored == ["b.jpg", "c.jpg"])
+    }
+
+    @Test("取り込むときに zip を読み直せなければ、その理由を結果に出す")
+    func aZipThatDisappearedIsReported() async throws {
+        let library = try InMemoryLibrary(label: "cover-import-gone")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "cover-import-gone")
+        defer { withExtendedLifetime(suite) {} }
+        let temporary = try TemporaryDirectory("cover-import-gone")
+        _ = library.metadata.upsert(bookID: "/books/月の庭.cbz", author: "", title: "月の庭", series: "", seriesIndex: "")
+        var builder = ZipFixtureBuilder()
+        builder.add("月の庭.jpg", PageImageFactory.jpeg(number: 1))
+        let zipURL = temporary.file("covers.zip")
+        try builder.write(to: zipURL)
+        let viewModel = ShelfCoverImportViewModel(sources: library.knownBookSources, preferences: suite.makePreferences())
+        await viewModel.load(zipAt: zipURL)
+        #expect(viewModel.importableCount == 1)
+        try FileManager.default.removeItem(at: zipURL)
+        await viewModel.apply()
+        let prefix = AppLanguage.currentLocale.text("Couldn't read the zip file: %@", "")
+        #expect(viewModel.resultMessage?.contains(prefix) == true)
+    }
+
+    @Test("名前の照合は、大文字小文字と文字の組み方の違いを同じとみなす(APFS と同じ畳み方)")
+    func namesMatchTheWayTheVolumeCompares() {
+        #expect(KnownBooks.matchKey("Straße") == KnownBooks.matchKey("STRASSE"))
+        #expect(KnownBooks.matchKey("\u{304B}\u{3099}") == KnownBooks.matchKey("\u{304C}"))
+    }
+
     // MARK: - 開き直し(2026-10-04 の監査 TW-22)
 
     @Test("読み込んだ後で本が動いていたら、その行は古いパスへ取り込まない。閉じたら読み込んだzipと一覧を捨てる")
@@ -359,6 +399,31 @@ struct ShelfCoverImportTests {
     private final class SecretFolders {
         var folders: [String]
         init(_ folders: [String]) { self.folders = folders }
+    }
+
+    @Test("画像を読んでいる間に移った本には、元のパスで表紙を作らない")
+    func booksMovedWhileReadingGetNoCover() async throws {
+        let temporary = try TemporaryDirectory("cover-import-moved")
+        let book = "/架空/棚/第1巻.cbz"
+        let library = try InMemoryLibrary(label: "cover-import-moved")
+        defer { library.close() }
+        var builder = ZipFixtureBuilder()
+        builder.add("第1巻.jpg", PageImageFactory.jpeg(number: 1))
+        let zipURL = temporary.file("moved.zip")
+        try builder.write(to: zipURL)
+        _ = library.metadata.upsert(bookID: book, author: "", title: "第1巻", series: "", seriesIndex: "")
+        let suite = PreferencesSuite(label: "cover-import-moved")
+        defer { withExtendedLifetime(suite) {} }
+        let viewModel = ShelfCoverImportViewModel(sources: library.knownBookSources, preferences: suite.makePreferences())
+        await viewModel.load(zipAt: zipURL)
+        #expect(viewModel.importableCount == 1)
+
+        let applying = Task { await viewModel.apply() }
+        while !viewModel.isApplying { await Task.yield() }  // 待ち: 最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
+        library.metadata.delete(forBookID: book)
+        await applying.value
+        #expect(library.layouts.shelfCoverImageFileName(forBookID: book) == nil)
+        #expect(!viewModel.didSucceed)
     }
 
     @Test("シークレットフォルダの本は候補に出さず、読み込んだ後でシークレットにした本にも表紙を書かない(2026-10-04 の監査 TW-13)")

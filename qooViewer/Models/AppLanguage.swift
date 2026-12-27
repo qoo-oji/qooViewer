@@ -165,7 +165,14 @@ extension Locale {
 
     /// 1 件ならその名前で(`one` の %@)、複数なら件数で(`many` の %lld)言う文。
     nonisolated func text(_ items: [URL], one: String.LocalizationValue, many: String.LocalizationValue) -> String {
-        items.count == 1 ? text(one, items[0].lastPathComponent) : text(many, items.count)
+        text(count: items.count, name: items[0].lastPathComponent, one: one, many: many)
+    }
+
+    /// 名前や件数の入らない文でもよい(渡した値を使わないだけ)。
+    nonisolated func text(
+        count: Int, name: @autoclosure () -> String = "", one: String.LocalizationValue, many: String.LocalizationValue
+    ) -> String {
+        count == 1 ? text(one, name()) : text(many, count)
     }
 }
 

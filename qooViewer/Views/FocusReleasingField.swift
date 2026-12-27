@@ -86,8 +86,7 @@ private final class ClickWatchNSView: NSView {
 
     private func releaseFocusIfNeeded(for event: NSEvent) {
         guard let window, event.window === window,
-              let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-              let field = editor.delegate as? NSView,
+              let field = window.editedField,
               // ウインドウを前に出すだけのクリックでは焦点を外さない(WindowActivationClickFilter。2026-10-07)。
               !WindowActivationClickFilter.shared.isActivationClick(event)
         else { return }

@@ -182,18 +182,14 @@ struct HomeMenuItems: View {
 
         Button("New Collection…") { [weak appState] in
             // 「＋」と同じ。名前だけ先に決め、本はこの後の「本を追加」パネルで入れる(CollectionSidebar.newCollectionButton)。
-            appState?.welcomeLibrary?.pendingCreations.append(
-                .init(defaultName: "", books: [], fromShelf: false, fromDrop: false)
-            )
+            appState?.welcomeLibrary?.requestEmptyCollection()
         }
         .disabled(!home.canCreateCollection)
         Button("Add Books…") { [weak appState, home, collectionStore] in
             guard let id = home.singleCollectionTarget, let libraryID = home.libraryID,
                   let collection = collectionStore.collection(withID: id)
             else { return }
-            appState?.welcomeLibrary?.addingBooks = .init(
-                collectionID: collection.id, name: collection.name, libraryID: libraryID
-            )
+            appState?.welcomeLibrary?.addingBooks = .init(collection, libraryID: libraryID)
         }
         .disabled(!home.canAddBooks(in: directory))
         Button("Rename Collection…") { [weak appState, home] in
@@ -211,8 +207,7 @@ struct HomeMenuItems: View {
                 Button { [weak appState, home, collectionStore] in
                     Self.moveCollections(to: library.id, appState: appState, home: home, collectionStore: collectionStore)
                 } label: {
-                    // 移す先に同じ名前があるときは選べない理由を名前に添える(右クリックと同じ。CollectionGridView.moveMenu)。
-                    if canMove { Text(verbatim: name) } else { Text("\(name) (name already used)") }
+                    CollectionMoveTargetLabel(name: name, canMove: canMove)
                 }
                 .disabled(!canMove)
             }
@@ -235,6 +230,11 @@ struct HomeMenuItems: View {
             .disabled(!home.canShowCollectionSettings)
     }
 
+    private static func createCollection(_ appState: AppState?, libraryID: UUID? = nil) {
+        guard let actions = appState?.fileBrowserActions, let entries = actions.state?.selectedEntries else { return }
+        actions.createCollection(from: entries, libraryID: libraryID)
+    }
+
     /// ファイルブラウザで選んだ項目から(右クリックの「コレクションを作成」「コレクションに登録」と同じ)。
     @ViewBuilder
     private var fileBrowserSelectionItems: some View {
@@ -243,18 +243,14 @@ struct HomeMenuItems: View {
             MenuBarSubmenu("Create Collection", isEnabled: selection?.canUseAsBooks == true) {
                 ForEach(directory.libraries) { [weak appState] library in
                     Button { [weak appState] in
-                        guard let actions = appState?.fileBrowserActions, let entries = actions.state?.selectedEntries else { return }
-                        actions.createCollection(from: entries, libraryID: library.id)
+                        Self.createCollection(appState, libraryID: library.id)
                     } label: {
                         Text(verbatim: library.displayName(language: locale))
                     }
                 }
             }
         } else {
-            Button("Create Collection") { [weak appState] in
-                guard let actions = appState?.fileBrowserActions, let entries = actions.state?.selectedEntries else { return }
-                actions.createCollection(from: entries)
-            }
+            Button("Create Collection") { [weak appState] in Self.createCollection(appState) }
             .disabled(selection?.canUseAsBooks != true)
         }
         // 淡色のときは中身を作らないので、`Menu` のままだと押せる見た目の親から空のサブメニューが出た(監査 X-1)。
@@ -683,15 +679,17 @@ struct HomeViewMenuItems: View {
         if home.openedCollectionID == nil { welcome.collectionSort = option } else { welcome.itemSort = option }
     }
 
-    /// 1 回で約 1.25 倍 / 0.8 倍(ピンチと同じ積み上げ方。WelcomeLibraryState.resizeTiles(byMagnification:))。
+    /// 1 回で約 1.25 倍 / 0.8 倍(ピンチと同じ積み上げ方。`magnify`)。
     static func resize(larger: Bool, appState: AppState?, home: HomeMenuState) {
         let magnification: CGFloat = larger ? 0.25 : -0.2
         if home.isShown && home.mode == .browser {
             appState?.fileBrowser?.stepIconSize(larger: larger)
-        } else if home.openedCollectionID == nil {
-            appState?.welcomeLibrary?.resizeTiles(byMagnification: magnification)
-        } else {
-            appState?.welcomeLibrary?.resizeCovers(byMagnification: magnification)
+        } else if let welcome = appState?.welcomeLibrary {
+            if home.openedCollectionID == nil {
+                magnify(welcome, \.tileSize, in: WelcomeLibraryState.tileSizeRange, by: magnification)
+            } else {
+                magnify(welcome, \.coverSize, in: WelcomeLibraryState.coverSizeRange, by: magnification)
+            }
         }
     }
 }

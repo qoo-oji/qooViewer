@@ -178,7 +178,7 @@ nonisolated enum FileSystem {
     private static func race(
         _ limit: Duration, _ operation: @escaping @Sendable () async throws -> any Sendable
     ) async throws -> any Sendable {
-        let box = SingleResume()
+        let box = SingleResume<any Sendable, any Error>()
         let relay = TaskCancellationRelay()
         let timer = DispatchSource.makeTimerSource(queue: timerQueue)
         let progress = ReadProgress()
@@ -245,28 +245,40 @@ nonisolated enum FileSystem {
     /// 期限の発火専用。**I/O と混ぜない**(見張り役が見張りたい相手に待たされる)。
     /// ここに載るのは継続を 1 回再開するだけの処理なので 1 本を使い回してよい。
     private static let timerQueue = DispatchQueue(label: "jp.qooViewer.fileIO.deadline", qos: .userInitiated)
+}
 
-    /// 1 度だけ再開できる継続。二重再開は CheckedContinuation がクラッシュとして検出するので鍵で絞る。
-    private final class SingleResume: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<any Sendable, any Error>?
+/// 1 度だけ再開できる継続(最初に来た答えだけで戻る)。二重再開は CheckedContinuation がクラッシュとして検出するので鍵で絞る。
+nonisolated final class SingleResume<Value, Failure: Error>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Failure>?
+    private var early: Result<Value, Failure>?
+    private var hasAnswered = false
 
-        func arm(_ continuation: CheckedContinuation<any Sendable, any Error>) {
-            lock.lock()
-            defer { lock.unlock() }
-            self.continuation = continuation
-        }
+    var isFinished: Bool { lock.withLock { hasAnswered } }
 
-        /// - Returns: この呼び出しが実際に応答したか(先着だったか)。
-        @discardableResult
-        func resume(_ result: Result<any Sendable, any Error>) -> Bool {
-            lock.lock()
-            let pending = continuation
-            continuation = nil
-            lock.unlock()
-            pending?.resume(with: result)
-            return pending != nil
-        }
+    /// 継続を渡す。答えが先に来ていたら、その場で再開して false。
+    @discardableResult
+    func arm(_ continuation: CheckedContinuation<Value, Failure>) -> Bool {
+        lock.lock()
+        let early = early
+        if early == nil { self.continuation = continuation }
+        lock.unlock()
+        if let early { continuation.resume(with: early) }
+        return early == nil
+    }
+
+    /// - Returns: この呼び出しが実際に応答したか(先着だったか)。
+    @discardableResult
+    func resume(_ result: Result<Value, Failure>) -> Bool {
+        lock.lock()
+        let isFirst = !hasAnswered
+        let pending = continuation
+        if isFirst, pending == nil { early = result }
+        hasAnswered = true
+        continuation = nil
+        lock.unlock()
+        pending?.resume(with: result)
+        return isFirst
     }
 }
 

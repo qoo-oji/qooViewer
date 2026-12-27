@@ -241,6 +241,13 @@ struct MetadataWorkspaceTests {
         #expect(MetadataWorkspace.volumeSortNumber("inf") == nil)
     }
 
+    @Test("並べ替え用の数の無い巻も、数に読めれば数で並ぶ")
+    func volumesWithoutASortNumberSortAsNumbers() {
+        #expect(BookMetadataValues(series: "月の庭", volume: "10").sortableVolume == 10)
+        #expect(BookMetadataValues(series: "月の庭", volume: "10", volumeSort: 1.5).sortableVolume == 1.5)
+        #expect(BookMetadataValues(series: "月の庭", volume: "上").sortableVolume == nil)
+    }
+
     @Test("鍵を外しても、ファイル名の読みと同じ欄は直した欄にならない(青く出ない)。違う欄だけが直した欄に残る(2026-09-22、利用者の報告)")
     func unlockingKeepsOnlyRealEdits() async throws {
         let library = try InMemoryLibrary()
@@ -941,7 +948,9 @@ struct MetadataRegistrationTests {
                                          onlyIfUnlocked: true)
         }
         var batches: [[String]] = []
-        let written = await library.metadata.upsertAllInBatches(entries, batchSize: 2) { batch in
+        var written = 0
+        await entries.forEachBatch(of: 2) { batch in
+            written += library.metadata.upsertAll(batch)
             batches.append(batch.map(\.bookID))
         }
         #expect(written == 5)

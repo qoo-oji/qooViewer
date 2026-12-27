@@ -64,15 +64,8 @@ struct CollectionDetailView: View {
     /// 削除するときはidから引き直し、無ければ黙って何もしない。
     @State private var missingBook: MissingBook?
 
-    /// `.layoutDataDidChange` が届くたびに増やすだけの数。`body` で読んで、描き直しの契機にだけ使う。
-    ///
-    /// カバーの切り出し位置は本ごとの上書き(BookLayoutSettings)から読んでいるが、LayoutStoreは
-    /// その変更で`objectWillChange`を出さない ―― レイアウトの読み取りは頻繁なので、published を
-    /// 「レイアウト情報を持つ本の集合が変わったとき」だけに絞ってある(LayoutStore.
-    /// refreshLayoutBookID のコメント)。そのため、通知を自分で拾って body を組み直す必要がある。
-    /// 拾わないと、メタデータ編集で位置を変えても**次に何かをクリックするまで絵が変わらない**
-    /// (ユーザー指摘 2026-09-09)。
-    @State private var layoutRevision = 0
+    /// 表紙の切り出し位置が変わったら描き直す。
+    @StateObject private var layoutChange = LayoutChangeRedraw()
 
     /// 検索欄の焦点(メニューバーの「検索」⌘Fで入れる)。
     @FocusState private var isSearchFocused: Bool
@@ -140,21 +133,18 @@ struct CollectionDetailView: View {
 
     /// このカバーで残す位置(本ごとの上書き ?? ライブラリの既定。CollectionGridViewと同じ)。
     private func cropAnchor(for item: CollectionItemRow) -> CoverCropAnchor {
-        layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
-            ?? library.coverCropAnchor
+        layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
     }
 
     var body: some View {
         // 規則が変わったら描き直す(未登録の本のタイトルは規則で決まる。上の rulesStore のコメント)。
         let _ = rulesStore.rules.contentHash
-        // 表紙の切り出し位置も同じ(layoutRevision のコメント)。
-        let _ = layoutRevision
         VStack(spacing: 0) {
             header
             syncAttention
             if items.isEmpty {
                 if searchQuery != nil, collectionStore.itemCount(in: collection) > 0 {
-                    WelcomeMessage(textKey: "No books match the search.")
+                    PaneMessage(systemImage: "magnifyingglass", text: Text("No books match the search."), font: nil)
                 } else {
                     emptyMessage
                 }
@@ -170,9 +160,6 @@ struct CollectionDetailView: View {
         // Finder のエイリアスの元が見つからないときと同じ、ウインドウから切り離したダイアログ(右の「OK」が既定、左に赤い
         // 「コレクションから削除」。docs/09「ダイアログとシートの作法」)。
         .task(id: missingBook?.id) { presentMissingBook() }
-        .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
-            layoutRevision &+= 1
-        }
         // 並びが変わったら選択を並びに絞る(WelcomeLibraryState.showItems。監査 H-1)。本を開いて戻ったときも一度通す(initial)。
         .onChange(of: items.map(\.id), initial: true) { _, order in
             state.showItems(order)
@@ -260,10 +247,7 @@ struct CollectionDetailView: View {
                 // フォルダと同期しているコレクションでは、足す・外すを淡色にして理由を出す(CollectionRow.isSynced。2026-12-05)。
                 addHelp: collection.isSynced ? "This collection is synced with a folder. Books are added by putting them in that folder." : "Add Books…",
                 onAdd: {
-                    state.addingBooks = .init(
-                        collectionID: collection.id, name: collection.name,
-                        libraryID: collection.libraryID ?? UUID()
-                    )
+                    state.addingBooks = .init(collection, libraryID: collection.libraryID ?? UUID())
                 },
                 canAdd: !collection.isSynced,
                 sort: $state.itemSort,
@@ -304,9 +288,8 @@ struct CollectionDetailView: View {
             // (戻るボタンの隣に数字だけが残ると、何の数か読めない)。
             if searchQuery != nil {
                 Text("\(items.count) / \(collectionStore.itemCount(in: collection))")
-                    .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .panelOutlinedContent()
             }
         }
@@ -382,24 +365,22 @@ struct CollectionDetailView: View {
     }
 
     /// カバーの下の文字のぶんの高さ(出さない設定なら0)。1行ぶんの概算 + VStackの間隔で、
-    /// 見えている行数の見積もり(HomeShelfGrid.itemHeight)にだけ使う
-    /// (ThumbnailGridViewがキャプションのぶんを見込むのとまったく同じ式)。
+    /// 見えている行数の見積もり(HomeShelfGrid.itemHeight)にだけ使う。
     private var captionHeight: CGFloat {
         guard appearance.collectionCoverCaptionStyle != .none else { return 0 }
-        return (appearance.collectionCoverCaptionFontSize * 1.3).rounded(.up) + 4
+        return appearance.collectionCoverCaptionFontSize.estimatedLineHeight + 4
     }
 
     private var grid: some View {
         HomeShelfGrid(
             state: state, rows: items, selection: $state.itemSelection,
-            itemWidth: state.coverSize,
+            size: \.coverSize, sizeRange: WelcomeLibraryState.coverSizeRange,
             itemHeight: state.coverSize / library.coverAspectRatio.value + captionHeight,
             spacing: 16,
             cellImageBudget: .init(byteBudget: 96 * 1024 * 1024, memoryUsageRole: .collectionItemCells),
             scrollKey: WelcomeLibraryState.scrollKey(collection: collection.id),
             // 頭文字はカバーの下に出している文字(出していなければファイル名)で見る。
             name: { caption(for: $0) ?? $0.title },
-            resize: { [weak state] in state?.resizeCovers(byMagnification: $0) },
             open: open,
             // Delete は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
             // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
@@ -474,9 +455,9 @@ struct CollectionDetailView: View {
                     .opacity(context.isSelected ? 1 : 0)
             }
             .panelOutlinedAccent(in: shape, isEnabled: context.isSelected)
-            // 右クリックの相手の枠(常に置いたまま色だけ変える ―― HomeContextMenuTargetBorder)。
+            // 右クリックの相手の枠(常に置いたまま色だけ変える ―― TargetBorder)。
             .overlay {
-                HomeContextMenuTargetBorder(shape: shape, isTarget: context.isContextTarget)
+                TargetBorder(shape: shape, isTarget: context.isContextTarget)
             }
 
             // カバーの下の文字(設定が「表示しない」なら行ごと出さない)。すりガラス面に
@@ -577,31 +558,19 @@ struct CollectionDetailView: View {
     private func openItem(_ itemID: UUID, withApplicationAt application: URL) {
         guard let item = collectionStore.item(withID: itemID) else { return }
         withExistingURL(of: item) { url in
-            HomeBookOpenWith.open(url, withApplicationAt: application, scoped: true, locale: locale)
+            HomeBookOpenWith.open(url, withApplicationAt: application, locale: locale)
         }
     }
 
-    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
+    /// 「本の書き出し」▸ 形式。
     /// 本はブックマークから解決した URL で渡す(書き出しがスコープを開けて読む。BookExportViewModel.runExport)。
     private func startExport(_ itemID: UUID, format: BookExportFormat) {
         guard exportRequest == nil, let item = collectionStore.item(withID: itemID) else { return }
         let bookID = item.bookID
         withExistingURL(of: item) { url in
-            // 待つ間に別の書き出しを始めていたら重ねない(下の Task の後の確かめと同じ)。
-            guard exportRequest == nil else { return }
-            startExport(url: url, bookID: bookID, format: format)
-        }
-    }
-
-    private func startExport(url: URL, bookID: String, format: BookExportFormat) {
-        Task { [weak appState] in
-            guard let request = await BookExportRequest.make(
-                book: BookExportRequest.unopenedBook(at: url, bookID: bookID), format: format, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, usesPageListCache: allowsEditing, in: appState?.opening
-            ), exportRequest == nil else { return }
-            // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
-            appState?.trackHomeBookExport(request.viewModel)
-            exportRequest = request
+            BookExportRequest.presentFromHome(
+                $exportRequest, at: url, bookID: bookID, format: format, preferences: preferences,
+                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
         }
     }
 
@@ -639,10 +608,7 @@ struct CollectionDetailView: View {
             return location.url
         }
         HomeBookDragSource.begin(
-            books: urls.map { url in
-                let name = url.lastPathComponent
-                return (url, !(isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)))
-            },
+            books: urls.map { ($0, BookFileName.looksLikeFolderBook($0.path)) },
             scopedURLs: urls, appState: appState
         )
     }

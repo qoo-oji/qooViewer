@@ -18,18 +18,18 @@ extension FileBrowserActions {
     /// 押せるか: 相手があり、そのボリュームをまだ外している最中でない。
     func canEject(_ entries: [FileBrowserEntry]) -> Bool {
         guard let state, let entry = Self.ejectTarget(entries) else { return false }
-        return !state.unmountingVolumePaths.contains(entry.url.standardizedFileURL.path)
+        return !state.unmountingVolumePaths.contains(entry.id)
     }
 
     func ejectVolume(_ entry: FileBrowserEntry) {
         guard let state, canEject([entry]) else { return UserFeedback.beep() }
         let url = entry.url
-        let path = url.standardizedFileURL.path
+        let path = entry.id
         let name = entry.displayName
         let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
         // ビューアで開いている本がこのボリュームにある(ファイルブラウザの操作と同じ判定 ―― 本そのもの・祖先・中身)。
         if FileBrowserOperations.openBookConflict(among: [url], openBookPaths: state.operations.openBookPaths) != nil {
-            return showEjectProblem(
+            return state.operations.showProblem(
                 title: locale.text("“%@” can’t be unmounted while a book on it is open.", name),
                 message: locale.text("Close the book, then try again.")
             )
@@ -38,7 +38,7 @@ extension FileBrowserActions {
         // どのボリュームを触っているかは数えていないので、どれか 1 つでも走っていれば断る(コピーの途中で外すと、写しが中途半端に
         // 残る ―― 2026-10-25 のレビュー)。
         if RunningWorkRegistry.forCurrentProcess?.hasRunningWork == true || state.operations.isBusy {
-            return showEjectProblem(
+            return state.operations.showProblem(
                 title: locale.text("“%@” can’t be unmounted while qooViewer is working on files.", name),
                 message: locale.text("Try again after the work finishes.")
             )
@@ -48,21 +48,16 @@ extension FileBrowserActions {
             let error = await VolumeUnmounting.unmount(url)
             state?.setUnmounting(path, false)
             if let error {
-                self?.showEjectProblem(
+                self?.state?.operations.showProblem(
                     title: locale.text("“%@” couldn’t be unmounted.", name),
                     message: error.localizedDescription
                 )
                 return
             }
             // 右ペインが外したボリュームの中にいたらコンピュータへ(ツリーの行・「コンピュータ」の一覧はボリュームの着脱の知らせで読み直す)。
-            if let folder = state?.currentFolder, PlaceKey.path(folder.standardizedFileURL.path, isAtOrUnder: path) {
+            if let folder = state?.currentFolder, PlaceKey(folder).isAtOrUnder(PlaceKey(url)) {
                 state?.navigate(to: nil as URL?)
             }
         }
-    }
-
-    private func showEjectProblem(title: String, message: String) {
-        guard let presenter = state?.operations.presenter else { return UserFeedback.beep() }
-        presenter.showProblem(FileBrowserProblem(title: title, message: message))
     }
 }

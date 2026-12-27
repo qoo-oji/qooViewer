@@ -162,7 +162,7 @@ final class RecentFilesStore: ObservableObject {
         guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access) else { return nil }
         // isDirectoryはアイコンの出し分けにしか使わないが、URLの末尾スラッシュの有無に
         // 頼ると渡され方によって揺れるため、ここで1回だけ実体に問い合わせて確定させる。
-        let isDirectory = (try? access.info(url, followingLinks: false, [.kind]).get()).map { $0.kind == .folder }
+        let isDirectory = access.kind(of: url, followingLinks: false).map { $0 == .folder }
             ?? url.hasDirectoryPath
         return (anchors, isDirectory)
     }
@@ -333,7 +333,7 @@ final class RecentFilesStore: ObservableObject {
     }
 
     private func removeRecording(where shouldRemove: (RecentBookRow) -> Bool) -> RemovalRecord? {
-        let ordered = rows.all(RecentBookRow.self).sorted { $0.row.openedAt > $1.row.openedAt }
+        let ordered = newestFirst
         let removed = ordered.enumerated().filter { shouldRemove($0.element.row) }
         guard !removed.isEmpty else { return nil }
         rows.delete(removed.map(\.element.id))
@@ -381,14 +381,16 @@ final class RecentFilesStore: ObservableObject {
 
     /// 行を新しい順に。
     private func stored() -> [RecentBookRow] {
-        rows.all(RecentBookRow.self).map(\.row).sorted { $0.openedAt > $1.openedAt }
+        newestFirst.map(\.row)
+    }
+
+    private var newestFirst: [(id: RecordID, row: RecentBookRow)] {
+        rows.all(RecentBookRow.self).sorted { $0.row.openedAt > $1.row.openedAt }
     }
 
     /// 保持件数を超えた古い行を消す。
     private func trimToLimit() {
-        let all = rows.all(RecentBookRow.self).sorted { $0.row.openedAt > $1.row.openedAt }
-        guard all.count > maxCount else { return }
-        rows.delete(all.dropFirst(maxCount).map(\.id))
+        rows.delete(newestFirst.dropFirst(maxCount).map(\.id))
     }
 
     /// 履歴の行のパス(起動の準備で `ItemRecords.keep` へ渡す ―― 札 `.history` の鍵はこれで全部)。

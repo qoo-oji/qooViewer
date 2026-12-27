@@ -222,9 +222,7 @@ final class DebugControlPort {
             return [:] as [String: Any]
         case "focusWindow":
             // 窓を前に出してキーにする(実機の検証で、合成した入力をその窓へ届けるため)。
-            guard let number = arguments["windowNumber"] as? Int,
-                  let window = NSApp.windows.first(where: { $0.windowNumber == number })
-            else { throw Failure("no window \(arguments["windowNumber"] ?? "nil")") }
+            let window = try window(arguments)
             NSApp.activate()
             window.makeKeyAndOrderFront(nil)
             return ["isKey": window.isKeyWindow]
@@ -240,34 +238,31 @@ final class DebugControlPort {
             return ["tabbedWindows": window.tabbedWindows?.map(\.windowNumber) ?? []]
         case "selectTab":
             // タブの組の中でその窓を選ぶ(アプリを前へ出さずに。実機で、後ろのタブを前のタブへ切り替えるため)。
-            guard let number = arguments["windowNumber"] as? Int,
-                  let window = NSApp.windows.first(where: { $0.windowNumber == number }), let group = window.tabGroup
+            guard let group = try window(arguments).tabGroup
             else { throw Failure("no tabbed window \(arguments["windowNumber"] ?? "nil")") }
-            group.selectedWindow = window
+            group.selectedWindow = try window(arguments)
             return [:] as [String: Any]
         case "setMiniaturized":
             // 窓を Dock へしまう・戻す(実機で、しまった窓の振る舞いを確かめるため)。
-            guard let number = arguments["windowNumber"] as? Int, let value = arguments["value"] as? Bool,
-                  let window = NSApp.windows.first(where: { $0.windowNumber == number })
-            else { throw Failure("setMiniaturized needs windowNumber and a Bool value") }
+            let window = try window(arguments)
+            guard let value = arguments["value"] as? Bool else { throw Failure("setMiniaturized needs a Bool value") }
             if value { window.miniaturize(nil) } else { window.deminiaturize(nil) }
             return [:] as [String: Any]
         case "contextClick":
             // 窓の中の点(内容の左上を原点とする pt)を右クリックした形にして、右クリックメニューを開く(実機の検証で、メニューの中身を
             // AX で読むため。2026-10-19: プロセスを名指しした CGEvent の右クリックは窓へ届かず、HID の段から流すとポインタが動く)。
             // メニューは開いている間メインで回り続けるので、返事を先に返してから開く。閉じるのは頼む側(AX の AXCancel)。
-            guard let number = arguments["windowNumber"] as? Int,
-                  let window = NSApp.windows.first(where: { $0.windowNumber == number }),
-                  let x = arguments["x"] as? Double, let y = arguments["y"] as? Double,
+            let window = try window(arguments)
+            guard let x = arguments["x"] as? Double, let y = arguments["y"] as? Double,
                   let contentHeight = window.contentView?.bounds.height
-            else { throw Failure("contextClick needs windowNumber, x and y") }
+            else { throw Failure("contextClick needs x and y") }
             let location = NSPoint(x: x, y: contentHeight - y)
             guard let event = NSEvent.mouseEvent(
                 with: .rightMouseDown, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: number, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
             ) else { throw Failure("could not make the event") }
             DispatchQueue.main.async { [weak window] in window?.sendEvent(event) }
-            return ["windowNumber": number]
+            return ["windowNumber": window.windowNumber]
         case "fileBrowserTransfer":
             // 前面の窓のファイルブラウザで、項目をコピー・移動する(ペースト・ドロップと同じ `FileBrowserOperations.transfer`)。
             // 実機で衝突・名前が長すぎるなどの問い合わせの行を出して、Finder の画像と並べて撮るため(2026-10-24)。
@@ -309,9 +304,7 @@ final class DebugControlPort {
             return [:] as [String: Any]
         case "resizeWindow":
             // 窓の大きさを変える(左上を保つ)。実機で、離れた後に表示領域が変わってから戻る・進むときの見せ方を確かめるため(2026-11-29)。
-            guard let number = arguments["windowNumber"] as? Int,
-                  let window = NSApp.windows.first(where: { $0.windowNumber == number })
-            else { throw Failure("no window \(arguments["windowNumber"] ?? "nil")") }
+            let window = try window(arguments)
             var frame = window.frame
             let top = frame.maxY
             if let width = arguments["width"] as? Double { frame.size.width = CGFloat(width) }
@@ -420,11 +413,7 @@ final class DebugControlPort {
             let (context, actions) = try await fileBrowserMenuContext(arguments)
             let menu = NSMenu()
             FileBrowserMenuBuilder.rebuild(menu, for: context, actions: actions, locale: stores.preferences.effectiveLocale)
-            return menu.items.map { item -> [String: Any] in
-                var entry: [String: Any] = ["title": item.title, "isEnabled": item.isEnabled, "isSeparator": item.isSeparatorItem]
-                if item.isAlternate { entry["isAlternate"] = true }
-                return entry
-            }
+            return DebugStateDump.menuTree(menu)
         case "fileBrowserMenuCommand":
             // 右クリックメニューの項目を選んだのと同じ(淡色なら断る)。開く系だけ(実機の検証で使うもの)。
             guard let name = arguments["command"] as? String, let command = Self.openMenuCommands[name] else {
@@ -516,9 +505,7 @@ final class DebugControlPort {
             }
             return result
         case "closeWindow":
-            guard let number = arguments["windowNumber"] as? Int,
-                  let window = NSApp.windows.first(where: { $0.windowNumber == number })
-            else { throw Failure("no window \(arguments["windowNumber"] ?? "nil")") }
+            let window = try window(arguments)
             window.performClose(nil)
             return [:] as [String: Any]
         case "nudge":
@@ -544,7 +531,7 @@ final class DebugControlPort {
             return [:] as [String: Any]
         case "quit":
             // 返事を書いてから終える(待っている側が時間切れにならない)。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+            Task.after(.milliseconds(300)) { NSApp.terminate(nil) }
             return [:] as [String: Any]
         default:
             throw Failure("unknown command: \(command)")
@@ -575,8 +562,8 @@ final class DebugControlPort {
             let tracker = browser.listScrollReporter as? PanelListScrollTracker
             if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
             let entries = browser.entries
-            let highlighted = browser.highlightedURL.flatMap { url in entries.firstIndex { $0.url.path == url.path } }
-            let bookRow = browser.currentBookRowURL.flatMap { url in entries.firstIndex { $0.url.path == url.path } }
+            let highlighted = browser.highlightedURL.flatMap { url in entries.firstIndex { PlaceKey($0.url) == PlaceKey(url) } }
+            let bookRow = browser.currentBookRowURL.flatMap { url in entries.firstIndex { PlaceKey($0.url) == PlaceKey(url) } }
             return [
                 "directory": browser.currentDirectory?.path ?? NSNull(), "isListingStale": browser.isListingStale,
                 "entryCount": entries.count, "highlighted": highlighted ?? NSNull(), "bookRow": bookRow ?? NSNull(),
@@ -656,9 +643,7 @@ final class DebugControlPort {
         guard let list = find(content), let scroll = list.enclosingScrollView else { throw Failure("no file browser list on screen") }
         let clip = scroll.contentView
         if let y = arguments["scrollToY"] as? Double {
-            let target = clip.constrainBoundsRect(NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)).origin
-            clip.scroll(to: target)
-            scroll.reflectScrolledClipView(clip)
+            scroll.scrollConstrained(toY: y)
             list.layoutSubtreeIfNeeded()
         }
         let insets = clip.contentInsets
@@ -693,6 +678,13 @@ final class DebugControlPort {
             "selected": selected,
             "selectedPositions": selectedPositions,
         ] as [String: Any]
+    }
+
+    /// `windowNumber` の窓。
+    private func window(_ arguments: [String: Any]) throws -> NSWindow {
+        guard let number = arguments["windowNumber"] as? Int, let window = NSApp.windows.first(where: { $0.windowNumber == number })
+        else { throw Failure("no window \(arguments["windowNumber"] ?? "nil")") }
+        return window
     }
 
     /// `windowNumber` があればその窓、無ければいちばん前の窓(`frontmost`)。

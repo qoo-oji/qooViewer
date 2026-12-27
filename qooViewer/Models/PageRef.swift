@@ -192,7 +192,7 @@ nonisolated extension PageRef {
     /// 本がフォルダならフォルダの中でのパス(中に書庫があればその書庫名も1階層として現れる)に
     /// なり、どちらも「ユーザーが開いたものから見た道順」で揃う。
     func location(inBookAt bookRootURL: URL?) -> PageLocation {
-        let root = bookRootURL.map { Self.normalizedPath($0.path) }
+        let root = bookRootURL.map { PlaceKey.trimmingTrailingSlashes($0.path) }
         switch source {
         case .file(let url):
             return PageLocation(
@@ -249,21 +249,15 @@ nonisolated extension PageRef {
         }
     }
 
-    /// 末尾の`/`を落としたパス(ルート`/`だけは残す)。`URL.path`は通常末尾に`/`を付けないが、
-    /// 前方一致で相対パスを切り出す都合上、ここで揃えておく。
-    private static func normalizedPath(_ path: String) -> String {
-        guard path.count > 1, path.hasSuffix("/") else { return path }
-        return String(path.dropLast())
-    }
-
     /// `root`の中から見た`path`の相対パス。`root`自身・`root`の外・rootがnilのときはnil。
     private static func relativePath(of path: String, under root: String?) -> String? {
-        guard let root else { return nil }
-        let path = normalizedPath(path)
-        guard path != root else { return nil }
-        let prefix = root == "/" ? "/" : root + "/"
-        guard path.hasPrefix(prefix) else { return nil }
-        let relative = String(path.dropFirst(prefix.count))
-        return relative.isEmpty ? nil : relative
+        root.flatMap { PlaceKey.relativePath(of: PlaceKey.trimmingTrailingSlashes(path), under: $0) }
+    }
+}
+
+nonisolated extension MangaBook {
+    /// `index` 番目のページの居場所。範囲外(理論上は起こらないはずだが、念のため)なら空のファイル名。
+    func location(ofPageAt index: Int) -> PageLocation {
+        pages[safe: index]?.location(inBookAt: sourceURL) ?? PageLocation(fileName: "", folderPath: nil)
     }
 }

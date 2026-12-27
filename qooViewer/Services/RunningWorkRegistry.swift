@@ -23,25 +23,30 @@ final class RunningWorkRegistry {
     /// 走っている作業があるか。
     var hasRunningWork: Bool { !running.isEmpty }
 
-    /// 作業を始めたときに呼び、返った印を終わったときに `end` へ渡す。
-    func begin() -> UUID {
-        let token = UUID()
-        running.insert(token)
-        return token
+    /// 数えている作業 1 つ。終わったら `end()`。
+    struct Work {
+        fileprivate let registry: RunningWorkRegistry
+        fileprivate let token = UUID()
+
+        @MainActor
+        func end() {
+            registry.running.remove(token)
+            if !registry.hasRunningWork { registry.idleWaiters.resumeAll(returning: ()) }
+        }
     }
 
-    func end(_ token: UUID) {
-        running.remove(token)
-        guard !hasRunningWork else { return }
-        idleWaiters.forEach { $0.resume() }
-        idleWaiters = []
+    /// 作業を始めたときに呼び、返ったものを終わったときに `end()` する。
+    func begin() -> Work {
+        let work = Work(registry: self)
+        running.insert(work.token)
+        return work
     }
 
-    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+    private let idleWaiters = ResultWaiters<Void>()
 
     /// 走っている作業が無くなるまで待つ(断られた終了の頼み直し・履歴の行の確かめ直し)。
     func waitUntilIdle() async {
         guard hasRunningWork else { return }
-        await withCheckedContinuation { idleWaiters.append($0) }
+        await idleWaiters.wait()
     }
 }

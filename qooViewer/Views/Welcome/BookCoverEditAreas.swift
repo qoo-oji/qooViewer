@@ -75,10 +75,7 @@ struct CollectionCoverEditArea: View {
         )
         .frame(width: width)
         .overlay {
-            if isCoverDropTargeted {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 3)
-            }
+            TargetBorder(shape: RoundedRectangle(cornerRadius: 6, style: .continuous), isTarget: isCoverDropTargeted, lineWidth: 3)
         }
         // ウインドウ全体の受け口(本を開く)より手前で、画像 1 枚だけを受ける ―― 本ではないので bookFileDropTarget は通さない
         // (BookFileDropTarget参照。シートの頃は別の NSWindow だったので自前で受ける必要があった。インスペクタでも、落とした画像を
@@ -205,11 +202,6 @@ struct FileBrowserCoverArea: View {
         )
     }
 
-    /// 絵の比(幅 ÷ 高さ)。
-    static func aspect(of image: CGImage) -> CGFloat {
-        image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 0
-    }
-
     /// 枠の比(スマートライブラリの版で、形が「実際の画像に合わせる」でないときだけ)。切るか余白を付けるかは、絵が届いてから
     /// その比で決める(`CoverFit.resolved`。「向きで切り替える」は表紙ごとに違う)。
     private var cropAspect: CGFloat? { smartLibraryCrop.flatMap { $0.shape.cropAspect } }
@@ -222,10 +214,8 @@ struct FileBrowserCoverArea: View {
         let ratioFrame = Self.shrunk(CGSize(width: width, height: width * frameHeightRatio), toMaxHeight: maxHeight)
         guard let maxHeight, cropAspect == nil else { return ratioFrame }
         // 切らずに出す表紙: 絵が来たら絵の比で幅 × 上限の箱に収める(来るまでは 2:3 の場所取り)。
-        guard let image = held.image, image.width > 0, image.height > 0 else { return ratioFrame }
-        let aspect = Self.aspect(of: image)
-        let fittedWidth = min(width, maxHeight * aspect)
-        return CGSize(width: fittedWidth, height: fittedWidth / aspect)
+        guard let image = held.image, image.aspectRatio > 0 else { return ratioFrame }
+        return CoverImageResolver.fittedSize(aspect: image.aspectRatio, in: CGSize(width: width, height: maxHeight))
     }
 
     /// 高さが上限を超えるなら、比を保って縮める。
@@ -240,13 +230,10 @@ struct FileBrowserCoverArea: View {
         ZStack {
             if let image = held.image {
                 if let cropAspect, let smartLibraryCrop,
-                   smartLibraryCrop.fit.resolved(imageAspect: Self.aspect(of: image), frameAspect: cropAspect) == .crop {
+                   smartLibraryCrop.fit.resolved(imageAspect: image.aspectRatio, frameAspect: cropAspect) == .crop {
                     // 本ごとの指定 ?? 環境設定の所を残して切る(スマートライブラリのグリッドと同じ。SmartLibraryContent.cropAnchor)。
                     let anchor = controller.cropAnchor(forBookID: bookID) ?? smartLibraryCrop.defaultAnchor
-                    Image(decorative: held.cropped(image, to: cropAspect, anchor: anchor), scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fill)
+                    Image.artwork(held.cropped(image, to: cropAspect, anchor: anchor), .fill)
                         .frame(width: frameSize.width, height: frameSize.height)
                         .clipShape(shape)
                         .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
@@ -254,19 +241,13 @@ struct FileBrowserCoverArea: View {
                     // 余白を付ける(「向きで切り替える」で余白になった表紙も)。スマートライブラリのグリッドと同じ見た目(SmartBookThumbnail)。
                     ZStack {
                         appearance.effectiveSmartLibraryCoverMargin
-                        Image(decorative: image, scale: 1)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
+                        Image.artwork(image)
                     }
                     .frame(width: frameSize.width, height: frameSize.height)
                     .clipShape(shape)
                     .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
                 } else {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: .fit)
+                    Image.artwork(image)
                         .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
                 }
             } else {
@@ -276,9 +257,7 @@ struct FileBrowserCoverArea: View {
         }
         .frame(width: frameSize.width, height: frameSize.height)
         .overlay {
-            if isCoverDropTargeted {
-                shape.strokeBorder(Color.accentColor, lineWidth: 3)
-            }
+            TargetBorder(shape: shape, isTarget: isCoverDropTargeted, lineWidth: 3)
         }
         .contentShape(shape)
         .task(id: loadKey) { await load() }

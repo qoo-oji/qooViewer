@@ -116,6 +116,6 @@ nonisolated enum UnreadableCopy {
 
     /// 名前に入れる日時(ISO 8601 から「:」を除いた形。ファイル名に使えるように)。
     static func stamp(_ date: Date = Date()) -> String {
-        ISO8601DateFormatter().string(from: date).replacingOccurrences(of: ":", with: "")
+        date.formatted(.iso8601).replacingOccurrences(of: ":", with: "")
     }
 }

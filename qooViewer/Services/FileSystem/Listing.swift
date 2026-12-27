@@ -25,6 +25,9 @@ nonisolated struct ListOptions: Sendable {
     /// ―― ツリーの三角の確かめ(フォルダだけ)・フォルダの表紙(ファイルだけ)が、項目ごとに問い合わせないために使う(今の `readdir` の 2 か所)。
     var kinds: Set<ItemKind>?
     var childFailure: ChildFailure = .skip
+
+    /// 下の全部(隠し項目もパッケージの中も)。
+    static let wholeTree = ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true)
 }
 
 /// 一覧の 1 項目。`info` は頼んだ欄だけ(`ItemFields`。項目そのもの ―― リンクは辿らない)。`.kind` は一覧が読んだ種類で、
@@ -45,6 +48,11 @@ nonisolated enum ListVisit: Sendable {
 }
 
 nonisolated extension FileAccess {
+    /// フォルダの中の名前全部(隠し項目も)。1 つでも読めなければ投げる(「読み切って」確かめるため)。
+    func allNames(in folder: URL) throws -> [String] {
+        try list(folder, ListOptions(includesHidden: true, childFailure: .fail)).map(\.name)
+    }
+
     /// フォルダの中の項目(表 3 の list)。並びはディスクの順(機能が並べる)。
     func list(_ folder: URL, _ options: ListOptions = ListOptions(), _ fields: ItemFields = []) throws -> [ListedItem] {
         var items: [ListedItem] = []
@@ -87,7 +95,6 @@ nonisolated extension FileAccess {
         _ visit: (ListedItem) throws -> ListVisit
     ) throws {
         var rootError: (any Error)?
-        let folderPath = folder.standardizedFileURL.path
         var enumeratorOptions: FileManager.DirectoryEnumerationOptions = []
         if !options.descends { enumeratorOptions.insert(.skipsSubdirectoryDescendants) }
         if !options.includesHidden { enumeratorOptions.insert(.skipsHiddenFiles) }
@@ -97,7 +104,7 @@ nonisolated extension FileAccess {
             at: folder, includingPropertiesForKeys: Array(reading.keys), options: enumeratorOptions,
             errorHandler: { url, error in
                 // 子の 1 件が読めないだけなら続ける(その項目は欄の欠けた項目になる)。
-                if url.standardizedFileURL.path == folderPath { rootError = error }
+                if PlaceKey(url) == PlaceKey(folder) { rootError = error }
                 _ = ItemProblem(foundationError: error)  // 場所の失敗なら `FileSystem.each` に伝わる(途中までの一覧を全部と思わない)
                 return true
             }
@@ -138,7 +145,7 @@ nonisolated extension FileAccess {
                 throw Self.listingProblem(from: error)
             }
         }
-        var stack = [Frame(entries: try children(of: folder))]
+        var stack = [try children(of: folder).makeIterator()]
         while !stack.isEmpty {
             guard let url = stack[stack.count - 1].next() else {
                 stack.removeLast()
@@ -150,7 +157,7 @@ nonisolated extension FileAccess {
             let answer = try visit(item)
             if answer == .stop { return }
             if answer == .continue, options.descends, kind == .folder, descends(into: url, options) {
-                stack.append(Frame(entries: try children(of: url)))
+                stack.append(try children(of: url).makeIterator())
             }
         }
     }
@@ -201,7 +208,7 @@ nonisolated extension FileAccess {
             }
             return entries
         }
-        var stack = [Frame(entries: try entries(of: folder))]
+        var stack = [try entries(of: folder).makeIterator()]
         while !stack.isEmpty {
             guard let (url, entryKind) = stack[stack.count - 1].next() else {
                 stack.removeLast()
@@ -212,7 +219,7 @@ nonisolated extension FileAccess {
             if answer == .continue, kind == .folder, descends(into: url, options) {
                 // 降りた先が読めないときは、`.skip` なら飛ばす(根ではない)。
                 do {
-                    stack.append(Frame(entries: try entries(of: url)))
+                    stack.append(try entries(of: url).makeIterator())
                 } catch let problem as ItemProblem where options.childFailure == .skip {
                     _ = problem
                 }
@@ -226,18 +233,13 @@ nonisolated extension FileAccess {
         _ folder: URL, _ options: ListOptions, _ body: (URL, ItemKind?) throws -> Bool
     ) throws {
         let folderPath = folder.path
-        guard let directory = opendir(folderPath) else { throw ItemProblem(errno: errno, at: folderPath) }
-        defer { closedir(directory) }
+        let entries = try DirectoryEntries(folderPath)
         let base = URL(filePath: folderPath, directoryHint: .isDirectory)
-        while let entry = readdir(directory) {
-            let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
-                String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
-            }
-            if name == "." || name == ".." { continue }
+        while let (name, type) = entries.next() {
             if !options.includesHidden, name.hasPrefix(".") { continue }
             if options.includesHidden, !options.includesSystemCompanions, name.hasPrefix("._") { continue }
             let kind: ItemKind?
-            switch Int32(entry.pointee.d_type) {
+            switch type {
             case DT_REG: kind = .file
             case DT_DIR: kind = .folder
             case DT_LNK: kind = .symbolicLink
@@ -249,21 +251,9 @@ nonisolated extension FileAccess {
         }
     }
 
-    /// 明示の積み上げの 1 段(読み終えたフォルダの項目と、次に出す位置)。
-    private struct Frame<Entry> {
-        let entries: [Entry]
-        var position = 0
-
-        mutating func next() -> Entry? {
-            guard position < entries.count else { return nil }
-            defer { position += 1 }
-            return entries[position]
-        }
-    }
-
     /// フォルダ `url` の中へ降りるか(パッケージは `descendsIntoPackages` のときだけ)。
     private func descends(into url: URL, _ options: ListOptions) -> Bool {
-        options.descendsIntoPackages || !((try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage ?? false)
+        options.descendsIntoPackages || !isPackage(url)
     }
 
     // MARK: 補助
@@ -352,5 +342,27 @@ nonisolated extension FileAccess {
         case S_IFLNK: .symbolicLink
         default: .other
         }
+    }
+}
+
+/// 開いたフォルダの項目の名前と `d_type`(`readdir`。`.` と `..` は出さない)。開けなければ errno で投げる。
+nonisolated final class DirectoryEntries {
+    private let directory: UnsafeMutablePointer<DIR>
+
+    init(_ path: String) throws(ItemProblem) {
+        guard let directory = opendir(path) else { throw ItemProblem(errno: errno, at: path) }
+        self.directory = directory
+    }
+
+    deinit { closedir(directory) }
+
+    func next() -> (name: String, type: Int32)? {
+        while let entry = readdir(directory) {
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
+                String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+            }
+            if name != ".", name != ".." { return (name, Int32(entry.pointee.d_type)) }
+        }
+        return nil
     }
 }

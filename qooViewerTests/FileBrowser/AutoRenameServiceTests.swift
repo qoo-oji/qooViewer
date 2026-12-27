@@ -26,6 +26,13 @@ struct AutoRenameServiceTests {
             set { openBooks.paths = newValue }
         }
         var access = true
+        /// 走査の計画を作った後、フォルダを読む前(開いている本を引くとき)に呼ぶ。
+        let afterPlanning = Hook()
+        @MainActor final class Hook { var run: (() -> Void)? }
+        /// 対象の状態が分かった後、`locale` を引くたびに呼ぶ(移動の提案を作るとき → 確認待ちの対象を 1 つ調べるごと)。
+        var whileChecking: (() -> Void)?
+        /// 対象の有無を調べ始めるとき(対象を控えた後、`hasAccess` を引くとき)に呼ぶ。
+        var whileProbing: (() -> Void)?
 
         init(_ label: String) throws {
             temporary = try TemporaryDirectory("auto-rename-\(label)")
@@ -39,11 +46,22 @@ struct AutoRenameServiceTests {
             // 一時フォルダ(TemporaryDirectory の deinit で消える)がテストのたびに残った ―― Debug のコンテナの tmp に 2 万件。
             // deinit の service.stop() も走らず、FSEvents の見張りがテストの実行の終わりまで残っていた。
             weak var box: Harness?
+            var environment = FileOperationEnvironment.pseudoTrash(at: temporary.file("PseudoTrash"))
+            environment.openBookPaths = { [openBooks, afterPlanning] in
+                if Thread.isMainThread { MainActor.assumeIsolated { afterPlanning.run?() } }
+                return openBooks.paths
+            }
             service = AutoRenameService(
                 store: store, log: log, favorites: favorites, preferences: preferences,
-                fileOps: FileItems(environment: .pseudoTrash(at: temporary.file("PseudoTrash")).reading(openBooks)),
-                hasAccess: { _ in box?.access ?? true },
-                locale: { Locale(identifier: "en") }
+                fileOps: FileItems(environment: environment),
+                hasAccess: { _ in
+                    box?.whileProbing?()
+                    return box?.access ?? true
+                },
+                locale: {
+                    if let box, !box.service.availability.isEmpty { box.whileChecking?() }
+                    return Locale(identifier: "en")
+                }
             )
             service.coalescingDelay = 0.05
             service.recheckDelay = 0.2
@@ -608,6 +626,100 @@ struct AutoRenameServiceTests {
         #expect(harness.exists("shelf/one [tag].zip"))
         #expect(removexattr(file.path, "com.apple.FinderInfo", 0) == 0)
         #expect(await eventually { harness.exists("shelf/one.zip") })
+    }
+
+    @Test("確認待ちを調べている間に付け替わった対象は、見せていない項目があるのに確認済みにしない")
+    func aTargetMovedWhileBeingCheckedIsNotConfirmed() async throws {
+        let harness = try Harness("moved-while-checking")
+        let library = try harness.folder("library")
+        let first = try harness.folder("library/first")
+        let second = try harness.folder("library/second")
+        let moved = library.appendingPathComponent("moved")
+        try harness.file("library/second/one [tag].zip")
+        harness.favorites.add(library)
+        harness.addRule(find: " [tag]", replace: "", target: first, confirmed: false)
+        let rule = harness.addRule(find: " [tag]", replace: "", target: second, confirmed: false)
+        let targetID = try #require(rule.targets.first?.id)
+        var calls = 0
+        harness.whileChecking = { [store = harness.store] in
+            calls += 1
+            guard calls == 2 else { return }  // 1 つ目の対象を調べ始めるとき
+            try? FileManager.default.moveItem(at: second, to: moved)
+            store.relocateTargets(using: FileSystemChange(relocations: [.init(from: second, to: moved)]), foundOutside: true)
+        }
+        harness.service.start()
+        #expect(await eventually { harness.service.targetsAwaitingConfirmation == [targetID] })
+        #expect(harness.store.rule(withID: rule.id)?.targets.first?.path == PlaceKey.spelling(of: moved.path))
+        #expect(harness.exists("library/moved/one [tag].zip"))
+    }
+
+    @Test("調べている間に OFF にした規則は、見せていない項目があるのに確認済みにしない")
+    func aRuleTurnedOffWhileBeingCheckedIsNotConfirmed() async throws {
+        let harness = try Harness("off-while-checking")
+        let library = try harness.folder("library")
+        let first = try harness.folder("library/first"), second = try harness.folder("library/second")
+        try harness.file("library/second/one [tag].zip")
+        harness.favorites.add(library)
+        harness.addRule(find: " [tag]", replace: "", target: first, confirmed: false)
+        let rule = harness.addRule(find: " [tag]", replace: "", target: second, confirmed: false)
+        func turn(on: Bool) {
+            var changed = harness.store.rule(withID: rule.id)!
+            changed.isEnabled = on
+            harness.store.update(rule: changed)
+        }
+        var calls = 0
+        harness.whileChecking = {
+            calls += 1
+            if calls == 2 { turn(on: false) }  // 1 つ目の対象を調べ始めるとき
+        }
+        harness.service.start()
+        await harness.service.waitUntilIdle()
+        #expect(calls > 2)
+        #expect(harness.store.rule(withID: rule.id)?.targets.first?.confirmedSignature == nil)
+        turn(on: true)
+        await harness.service.waitUntilIdle()
+        #expect(harness.exists("library/second/one [tag].zip"))
+    }
+
+    @Test("名前を変え始めた後で規則を OFF にしたら、残りの項目は変えない")
+    func turningARuleOffStopsTheRunningPass() async throws {
+        let harness = try Harness("off-while-renaming")
+        let library = try harness.folder("library")
+        try harness.file("library/one [tag].zip")
+        harness.favorites.add(library)
+        let rule = harness.addRule(find: " [tag]", replace: "", target: library)
+        harness.afterPlanning.run = { [unowned harness] in  // 計画を作った後、走査の前
+            harness.afterPlanning.run = nil
+            var off = harness.store.rule(withID: rule.id)!
+            off.isEnabled = false
+            harness.store.update(rule: off)
+        }
+        harness.service.start()
+        #expect(await eventually { harness.store.rule(withID: rule.id)?.isEnabled == false })
+        await harness.service.waitUntilIdle()
+        #expect(harness.exists("library/one [tag].zip"))
+    }
+
+    @Test("有無を調べている間に付け替わった対象は、古い場所の結果で「見つからない」にしない")
+    func aTargetMovedWhileBeingProbedStaysOn() async throws {
+        let harness = try Harness("moved-while-probing")
+        let library = try harness.folder("library")
+        let shelf = try harness.folder("library/shelf")
+        let moved = library.appendingPathComponent("moved")
+        harness.favorites.add(library)
+        let targetID = try #require(harness.addRule(find: " [tag]", replace: "", target: shelf).targets.first?.id)
+        harness.service.start()
+        #expect(await eventually { harness.service.availability[targetID] == .available })
+        // 1 回目の「無い」の後、確かめ直している最中に付け替わる。
+        harness.whileProbing = { [unowned harness] in
+            guard harness.service.availability[targetID] == .missing else { return }
+            harness.whileProbing = nil
+            harness.store.relocateTargets(using: FileSystemChange(relocations: [.init(from: shelf, to: moved)]), foundOutside: true)
+        }
+        try FileManager.default.moveItem(at: shelf, to: moved)
+        #expect(await eventually { harness.whileProbing == nil && harness.service.availability[targetID] != .missing })
+        #expect(harness.store.rules[0].targets.map(\.state) == [.enabled])
+        #expect(harness.store.rules[0].targets.map(\.path) == [PlaceKey.spelling(of: moved.path)])
     }
 
     // MARK: - 見つからない対象

@@ -67,7 +67,7 @@ nonisolated enum CollectionDropClassifier {
     }
 
     static func classify(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> Item {
-        guard let kind = (try? access.info(url, followingLinks: true, [.kind]).get())?.kind else {
+        guard let kind = access.kind(of: url, followingLinks: true) else {
             return .ignored(url)
         }
         guard kind == .folder else {
@@ -76,7 +76,7 @@ nonisolated enum CollectionDropClassifier {
             // それは開いている間だけのもので、登録して開き直せる対象ではない
             // (MangaBook.isTransient / AppState.skipsPersistenceの扱いと揃える)。
             let name = url.lastPathComponent
-            return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
+            return isBookFileName(name)
                 ? .book(url) : .ignored(url)
         }
         switch ShelfFolderResolver.role(of: url, order: order, access: access) {

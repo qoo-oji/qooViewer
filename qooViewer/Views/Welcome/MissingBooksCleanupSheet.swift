@@ -56,7 +56,7 @@ struct MissingBooksCleanupSheet: View {
         return byCollection.compactMap { id, books -> String? in
             guard sweep.emptiedCollectionIDs.contains(id), books.allSatisfy({ checkedBooks.contains($0.id) }) else { return nil }
             return books.first?.collectionName
-        }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }.sortedByName(\.self)
     }
 
     var body: some View {
@@ -127,11 +127,8 @@ struct MissingBooksCleanupSheet: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(gone.name)
                                     .font(.callout)
-                                Text(gone.folderPath)
+                                TruncatedText(gone.folderPath)
                                     .secondaryNote()
-                                    .truncationMode(.middle)
-                                    .lineLimit(1)
-                                    .toolTip(gone.folderPath)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -175,11 +172,8 @@ struct CollectionBookListRow: View {
             Text(title)
                 .font(.callout)
             if !path.isEmpty {
-                Text(path)
+                TruncatedText(path)
                     .secondaryNote()
-                    .truncationMode(.middle)
-                    .lineLimit(1)
-                    .toolTip(path)
             }
             if !details.isEmpty {
                 Text(verbatim: details.joined(separator: " ・ "))

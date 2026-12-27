@@ -141,25 +141,12 @@ nonisolated enum ContrastCorrector {
     /// (R, G, B, 未使用)、アルファ乗算なし(.noneSkipLast)。
     private static func downsampledRGBAPixels(of image: CGImage) -> (pixels: [UInt8], width: Int, height: Int)? {
         guard image.width > 0, image.height > 0 else { return nil }
-        let scale = Double(analysisMaxDimension) / Double(max(image.width, image.height))
-        let width = max(1, Int((Double(image.width) * scale).rounded()))
-        let height = max(1, Int((Double(image.height) * scale).rounded()))
-        let byteCount = width * height * 4
-
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: byteCount)
-        defer { buffer.deallocate() }
-        buffer.initialize(repeating: 0, count: byteCount)
-
-        guard let context = CGContext(
-            data: buffer,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ) else { return nil }
+        let (width, height) = ImageDecoder.pixelSize(
+            width: image.width, height: image.height, longSide: CGFloat(analysisMaxDimension)
+        )
+        guard let context = ImageDecoder.opaqueContext(width: width, height: height, bytesPerRow: width * 4),
+              let buffer = context.data
+        else { return nil }
 
         // 補間(ブレンド)を伴うダウンサンプルにすると、細い罫線・文字ストロークの黒が周囲の
         // 紙面色と混ざり合って中間調に薄まり、ヒストグラムから「真の黒点」が実質的に失われて
@@ -169,7 +156,8 @@ nonisolated enum ContrastCorrector {
         context.interpolationQuality = .none
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-        let pixels = Array(UnsafeBufferPointer(start: buffer, count: byteCount))
+        // `buffer` は context の持ち物なので、写し終えるまで context を生かしておく。
+        let pixels = withExtendedLifetime(context) { [UInt8](UnsafeRawBufferPointer(start: buffer, count: width * height * 4)) }
         return (pixels, width, height)
     }
 

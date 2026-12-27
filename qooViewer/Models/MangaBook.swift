@@ -92,6 +92,9 @@ nonisolated enum PageOrderSource: Hashable, Sendable {
     case fileName
     /// ファイル自身が持つページ順(PDFのページ番号、EPUBのspine)。並べ替えの対象外。
     case document
+
+    /// 開いていない本の順(名前から決める)。
+    static func assumed(forBookID bookID: String) -> PageOrderSource { isDocumentFileName(bookID) ? .document : .fileName }
 }
 
 /// 開いている1冊の漫画(画像フォルダ、zip/rar/7z アーカイブ、PDF、EPUB、画像ファイル)

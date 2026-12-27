@@ -104,7 +104,7 @@ struct WelcomeView: View {
         .background {
             if appearance.welcomeGlass {
                 ZStack {
-                    BehindWindowVisualEffectView(material: .underWindowBackground)
+                    VisualEffectView(material: .underWindowBackground)
                         .opacity(appearance.welcomeSurfaceStyle.materialOpacity)
                     appearance.welcomeSurfaceStyle.resolvedTint
                 }
@@ -257,9 +257,9 @@ struct WelcomeView: View {
             // **ホームから運んできた本で始めた作成だけ**(PendingCollectionCreation.reusesRegisteredRows。11 回目のコードレビュー):
             // Finder から落としたファイルが、名前を訊いている間に置き換わった・消えた場合に、同じパスの古い行のブックマークと
             // 同一性(前の実体を指す)を写さない。
-            let madePaths = Set(pending.map(\.url.path))
+            let madeKeys = Set(pending.map { PlaceKey($0.url) })
             let missed = creation.reusesRegisteredRows
-                ? books.filter { !madePaths.contains($0.path) }.compactMap { collectionStore.items(forBookID: $0.path).first }
+                ? books.filter { !madeKeys.contains(PlaceKey($0)) }.compactMap { collectionStore.items(forBookID: $0.path).first }
                 : []
             pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
             // 札の「中止」で打ち切ったら作らない。
@@ -299,13 +299,10 @@ struct WelcomeView: View {
                autoFolder == creation.autoFolder, !folderAccess.isPathCovered(autoFolder) {
                 await folderAccess.add(url: autoFolder)
             }
-            guard let created = collectionStore.createCollection(
-                name: name, in: library, items: pending
+            guard let (created, _) = CollectionBookAdding.create(
+                name: name, in: library, items: pending, autoFolder: canonicalFolder,
+                collectionStore: collectionStore, coverExtractor: coverExtractor
             ) else { return }
-            if autoFolder != nil, let canonicalFolder {
-                collectionStore.setAutoFolder(canonicalFolder, for: created)
-            }
-            coverExtractor.enqueue(collectionStore.items(in: created, sort: .dateAddedAscending))
             // **ドロップで作ったときはパネルを出さない**(ユーザー指示 2026-09-09)。
             // 入れたい本はドロップで渡し終えているので、そのうえで空の「本を追加」パネルが
             // 出るのは、棚を1つ作るたびに閉じるだけの手間が増えるということでしかない。
@@ -500,9 +497,9 @@ enum WelcomeDropHandling {
 
     /// 本でないので登録しなかった数。
     static func skippedMessage(_ count: Int, locale: Locale) -> String {
-        count == 1
-            ? locale.text("1 item wasn’t added because it isn’t a book.")
-            : locale.text("%lld items weren’t added because they aren’t books.", count)
+        locale.text(
+            count: count, one: "1 item wasn’t added because it isn’t a book.",
+            many: "%lld items weren’t added because they aren’t books.")
     }
 
     /// 一覧へのドロップ。ばらの本はまとめて1つのコレクションに、棚(本が並んだフォルダ)は
@@ -558,8 +555,7 @@ enum WelcomeDropHandling {
     /// ファイルそのものだけ。CLAUDE.md)。初期値としてパスを出すだけで、実際に走査が始まるのは
     /// ユーザーがアクセスを許可してから(CollectionAutoFolderRow参照)。
     private static func commonParentFolder(of books: [URL]) -> URL? {
-        let parents = Set(books.map { $0.deletingLastPathComponent().path })
-        guard parents.count == 1, let path = parents.first else { return nil }
-        return URL(fileURLWithPath: path, isDirectory: true)
+        let parents = books.map { $0.deletingLastPathComponent() }
+        return Set(parents.map { PlaceKey($0) }).count == 1 ? parents.first : nil
     }
 }

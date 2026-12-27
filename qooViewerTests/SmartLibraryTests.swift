@@ -326,6 +326,29 @@ struct SmartLibraryTests {
         #expect(sorted.map(\.id) == ["/b/a.zip", "/b/c.zip", "/b/b.zip"])
     }
 
+    @Test("前後に空白のある巻も数として並ぶ(絞り込みと同じ読み方)")
+    func paddedVolumesSortAsNumbers() {
+        let books = [
+            book("/b/c.zip", series: "月の庭", volume: "10"),
+            book("/b/a.zip", series: "月の庭", volume: " 2 "),
+        ]
+        #expect(SmartSort.sorted(books, by: .series, ascending: true).map(\.id) == ["/b/a.zip", "/b/c.zip"])
+    }
+
+    @Test("ピンチは今の大きさに積み上げ、範囲の端で止まる")
+    func pinchAccumulatesWithinTheRange() {
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let state = SmartLibraryViewState(defaults: suite.defaults)
+        let range = SmartLibraryViewState.coverSizeRange
+        state.coverSize = 100
+        magnify(state, \.coverSize, in: range, by: 0.1)
+        magnify(state, \.coverSize, in: range, by: 0.1)
+        #expect(abs(state.coverSize - 121) < 0.001)
+        magnify(state, \.coverSize, in: range, by: 10)
+        #expect(state.coverSize == range.upperBound)
+    }
+
     @Test("日付の無い本は、向きに関わらず後ろ")
     func booksWithoutDatesGoLast() {
         let books = [book("/b/none.zip"), book("/b/old.zip", read: 10), book("/b/new.zip", read: 1)]

@@ -38,7 +38,12 @@ nonisolated enum FinderAliasName {
     /// - Parameter preferredLanguages: OS の言語の並び。既定は `systemPreferredLanguages`(**このアプリの表示言語ではない** ―― アプリは
     ///   自分の `AppleLanguages` を書き換える。`AppLanguage.applyAppleLanguagesOverride`)。
     static func finderLocalization(preferredLanguages: [String] = systemPreferredLanguages()) -> String {
-        Bundle.preferredLocalizations(from: Array(templates.keys), forPreferences: preferredLanguages).first ?? "en"
+        finderLocalization(among: templates.keys, preferredLanguages: preferredLanguages)
+    }
+
+    /// Finder が使う言語を、手元の表の鍵から選ぶ(タグの色の名前の表も同じ ―― `FinderTagColor.finderLocalization`)。
+    static func finderLocalization(among localizations: some Collection<String>, preferredLanguages: [String]) -> String {
+        Bundle.preferredLocalizations(from: Array(localizations), forPreferences: preferredLanguages).first ?? "en"
     }
 
     /// OS の言語の並び(全体の設定 `AppleLanguages`。このアプリ自身の上書きは見ない)。
@@ -65,16 +70,6 @@ nonisolated enum FinderAliasName {
         guard number >= 2 else { return truncated(base, toUTF16Length: maximumLength) }
         let suffix = " \(number)"
         return truncated(base, toUTF16Length: max(maximumLength - suffix.utf16.count, 0)) + suffix
-    }
-
-    /// 塞がっていない最初の候補(`isTaken` はディスクを見る。大文字小文字・正規化の違いはボリュームが判断する)。
-    static func firstAvailable(base: String, isTaken: (String) -> Bool) -> String {
-        var number = 1
-        while true {
-            let name = candidate(base: base, number: number)
-            if !isTaken(name) { return name }
-            number += 1
-        }
     }
 
     /// 先頭から、UTF-16 で `length` に収まるだけの文字(書記素の単位。絵文字や濁点を途中で切らない)。

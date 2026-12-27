@@ -45,43 +45,28 @@ nonisolated final class MemoryLRUCache<Value: AnyObject>: @unchecked Sendable {
     typealias Snapshot = MemoryLRUCacheSnapshot
 
     private struct State {
-        var entries: [String: Value] = [:]
-        /// 最後に触った順(先頭が最も古い)。`entries`と同じキーを持つ。
-        /// 配列の先頭削除・中間削除はO(n)だが、nは最大でも数百(countLimit)で、
-        /// ページ送り1回あたり数回しか動かないので問題にならない。
-        var recency: [String] = []
+        var entries = RecencyOrdered<String, Value>()
         var totalBytes = 0
         var countLimit: Int
         var totalCostLimit: Int
         /// 1 件が占めるバイト数(`PagePixelBuffer.byteCount`・CGImage の `bytesPerRow × height`)。
         let cost: (Value) -> Int
 
-        mutating func touch(_ key: String) {
-            if let index = recency.firstIndex(of: key) {
-                recency.remove(at: index)
-            }
-            recency.append(key)
-        }
-
         mutating func remove(_ key: String) {
-            guard let value = entries.removeValue(forKey: key) else { return }
-            totalBytes -= cost(value)
-            if let index = recency.firstIndex(of: key) {
-                recency.remove(at: index)
-            }
+            if let value = entries.remove(key) { totalBytes -= cost(value) }
         }
 
         /// 上限に収まるまで古いものから追い出す。`keep`は追い出してはならないキー
         /// (入れたばかりの1枚)。
         mutating func evictToFit(keeping keep: String?) {
-            while (totalBytes > totalCostLimit && totalCostLimit > 0) || entries.count > countLimit {
-                guard let oldest = recency.first(where: { $0 != keep }) else { return }
+            while (totalBytes > totalCostLimit && totalCostLimit > 0) || entries.values.count > countLimit {
+                guard let oldest = entries.order.first(where: { $0 != keep }) else { return }
                 remove(oldest)
             }
         }
 
         mutating func trim(toBytes target: Int) {
-            while totalBytes > target, let oldest = recency.first {
+            while totalBytes > target, let oldest = entries.order.first {
                 remove(oldest)
             }
         }
@@ -123,18 +108,14 @@ nonisolated final class MemoryLRUCache<Value: AnyObject>: @unchecked Sendable {
 
     /// 取り出すと「最後に触った」扱いになる。
     func object(forKey key: String) -> Value? {
-        state.withLock { state in
-            guard let value = state.entries[key] else { return nil }
-            state.touch(key)
-            return value
-        }
+        state.withLock { $0.entries.use(key) }
     }
 
     /// 「最後に触った」扱いに**しない**取り出し。PageLoaderが、サムネイルを作る材料として
     /// 表示用のページ画像を覗くときに使う ―― サムネイルの要求で遠いページを新しい扱いに
     /// してしまうと、いま読んでいる場所の周りを残すというLRUの並びが乱れる(型コメント参照)。
     func peek(forKey key: String) -> Value? {
-        state.withLock { $0.entries[key] }
+        state.withLock { $0.entries.values[key] }
     }
 
     /// この接頭辞で始まる鍵のうち、**最後に触ったもの**を返す(「最後に触った」扱いにはしない)。
@@ -147,8 +128,7 @@ nonisolated final class MemoryLRUCache<Value: AnyObject>: @unchecked Sendable {
     /// 引き戻さないため。
     func mostRecent(withPrefix prefix: String) -> Value? {
         state.withLock { state in
-            guard let key = state.recency.last(where: { $0.hasPrefix(prefix) }) else { return nil }
-            return state.entries[key]
+            state.entries.order.last(where: { $0.hasPrefix(prefix) }).flatMap { state.entries.values[$0] }
         }
     }
 
@@ -156,9 +136,8 @@ nonisolated final class MemoryLRUCache<Value: AnyObject>: @unchecked Sendable {
     func store(_ value: Value, forKey key: String) {
         state.withLock { state in
             state.remove(key)
-            state.entries[key] = value
+            state.entries.store(value, forKey: key)
             state.totalBytes += state.cost(value)
-            state.touch(key)
             state.evictToFit(keeping: key)
         }
     }
@@ -168,7 +147,7 @@ nonisolated final class MemoryLRUCache<Value: AnyObject>: @unchecked Sendable {
     func removeAll(withPrefix prefix: String) {
         state.withLock { state in
             // 走査中に辞書を触らないよう、消す鍵を先に集める。
-            let keys = state.entries.keys.filter { $0.hasPrefix(prefix) }
+            let keys = state.entries.values.keys.filter { $0.hasPrefix(prefix) }
             for key in keys {
                 state.remove(key)
             }
@@ -178,7 +157,6 @@ nonisolated final class MemoryLRUCache<Value: AnyObject>: @unchecked Sendable {
     func removeAll() {
         state.withLock { state in
             state.entries.removeAll()
-            state.recency.removeAll()
             state.totalBytes = 0
         }
     }
@@ -187,13 +165,13 @@ nonisolated final class MemoryLRUCache<Value: AnyObject>: @unchecked Sendable {
     func memoryUsage(_ kind: MemoryUsageKind) -> MemoryUsageItem {
         state.withLock { state in
             MemoryUsageItem(kind: kind, usedBytes: state.totalBytes, limitBytes: state.totalCostLimit,
-                            count: state.entries.count)
+                            count: state.entries.values.count)
         }
     }
 
     func snapshot() -> Snapshot {
         state.withLock { state in
-            Snapshot(totalBytes: state.totalBytes, count: state.entries.count, keys: Set(state.entries.keys))
+            Snapshot(totalBytes: state.totalBytes, count: state.entries.values.count, keys: Set(state.entries.values.keys))
         }
     }
 }

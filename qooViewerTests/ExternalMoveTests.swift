@@ -294,8 +294,8 @@ struct ExternalMoveTests {
     }
 
     @Test("一時フォルダへ書き出した入れ子の書庫の本は、保存データに何も残さない本として扱う(2026-09-22 の監査)")
-    func temporaryCopiesLeaveNoRecord() {
-        let temporary = TemporaryFileStore.makeFileURL(extension: "cbz")
+    func temporaryCopiesLeaveNoRecord() throws {
+        let temporary = try TemporaryFileStore.makeFileURL(extension: "cbz")
         #expect(MangaBook(id: temporary.path, title: "x", sourceURL: temporary, pages: []).leavesNoRecord)
         let ordinary = URL(fileURLWithPath: "/Users/someone/book-a.cbz")
         #expect(!MangaBook(id: ordinary.path, title: "x", sourceURL: ordinary, pages: []).leavesNoRecord)

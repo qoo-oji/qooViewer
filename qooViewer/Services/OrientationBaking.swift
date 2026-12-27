@@ -21,12 +21,14 @@ nonisolated enum OrientationBaking {
     /// 書き直す JPEG の品質。見た目の差がほぼ出ない高さ(ユーザー判断 2026-11-23: 向きのある画像だけを再圧縮する)。
     static let jpegQuality: CGFloat = 0.95
 
-    private static let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-
     /// 画像の向きの指定(1〜8)。無い・分からない値なら 1。
     static func orientation(of source: CGImageSource) -> Int {
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let value = properties?[kCGImagePropertyOrientation] as? Int ?? 1
+        orientation(in: CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:])
+    }
+
+    /// ヘッダーの項目から読む版。
+    static func orientation(in properties: [CFString: Any]) -> Int {
+        let value = properties[kCGImagePropertyOrientation] as? Int ?? 1
         return (1...8).contains(value) ? value : 1
     }
 
@@ -48,7 +50,7 @@ nonisolated enum OrientationBaking {
     ///   ―― JPEG は圧縮し直さない)。
     /// - Parameter asPNG: 回さなくても PNG にする(名前を .png にすると決めたページ。PageLoader.exportableImageFileExtension(at:))。
     static func bakedForExport(_ data: Data, orientationOverride: Int? = nil, asPNG: Bool = false) -> Data? {
-        let source = CGImageSourceCreateWithData(data as CFData, sourceOptions)
+        let source = ImageDecoder.source(of: data)
         let fileOrientation = source.map { orientation(of: $0) } ?? 1
         let target = orientationOverride.map { (1...8).contains($0) ? $0 : 1 } ?? fileOrientation
         guard asPNG || target != 1 || fileOrientation != 1 else { return data }
@@ -56,7 +58,7 @@ nonisolated enum OrientationBaking {
         // 書き直しは画素を全部展開するので、読み込みと同じ画素数の上限を掛ける。
         guard let source, ImageDecoder.hasAcceptablePixelCount(source),
               // CGImageSourceCreateImageAtIndex は向きの指定を反映しない(貼られた画素のまま)。
-              let image = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, ImageDecoder.sourceOptions),
               let oriented = drawn(image, orientation: target)
         else { return nil }
         let type = CGImageSourceGetType(source) as String?
@@ -70,7 +72,7 @@ nonisolated enum OrientationBaking {
     /// JPEG の向きの指定を、**圧縮データに触れずに** 1 へ書き換えたもの(PDF の書き出し用。圧縮データ・画素とも元と同一なことを
     /// 2026-11-23 に実測)。JPEG でない・指定が 1・書き換えられないなら nil。
     static func losslesslyResettingOrientation(_ data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
+        guard let source = ImageDecoder.source(of: data),
               orientation(of: source) != 1,
               let type = CGImageSourceGetType(source) as String?,
               UTType(type)?.conforms(to: .jpeg) == true

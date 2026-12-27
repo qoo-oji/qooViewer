@@ -22,31 +22,49 @@ struct WelcomeSearchField: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PanelIconButtonLabel.cornerRadius, style: .continuous)
         HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .focusedIfBound(focus)
-                .onExitCommand(perform: onEscape)
-                // 欄の外をクリックしたらフォーカスを外す(文字は残す。FocusReleasingField参照)。
-                .releasesFocusOnOutsideClick()
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .toolTip("Clear")
-            }
+            SearchFieldContent(text: $text, prompt: prompt, iconSize: 12, focus: focus, onEscape: onEscape)
         }
         .padding(.horizontal, 8)
         .frame(height: Self.height)
         .background(shape.fill(Color(nsColor: .textBackgroundColor)))
         .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
+    }
+}
+
+/// 検索・絞り込みの欄の中身(虫眼鏡・文字の欄・消すボタン)。地と縁は置き場所ごとに違うので付けない。
+struct SearchFieldContent: View {
+    @Binding var text: String
+    let prompt: LocalizedStringKey
+    /// 記号の大きさ(nil なら文字と同じ)。
+    var iconSize: CGFloat?
+    var showsClearButton = true
+    var focus: FocusState<Bool>.Binding?
+    var onEscape: (() -> Void)?
+
+    var body: some View {
+        Image(systemName: "magnifyingglass").secondaryNote(iconSize.map { .system(size: $0) })
+        TextField(prompt, text: $text)
+            .textFieldStyle(.plain)
+            .focusedIfBound(focus)
+            .onExitCommand(perform: onEscape)
+            // 欄の外のクリック・Return・Escでフォーカスを外す(文字は残す。FocusReleasingField参照)。
+            .releasesFocusOnOutsideClick()
+        if showsClearButton { ClearTextButton(text: $text, iconSize: iconSize) }
+    }
+}
+
+/// 欄を空にする ×(空の間は出さない)。
+struct ClearTextButton: View {
+    @Binding var text: String
+    /// 記号の大きさ(nil なら文字と同じ)。
+    var iconSize: CGFloat?
+
+    var body: some View {
+        if !text.isEmpty {
+            IconOnlyButton(systemImage: "xmark.circle.fill", help: "Clear") { text = "" }
+                .buttonStyle(.plain)
+                .secondaryNote(iconSize.map { .system(size: $0) })
+        }
     }
 }
 

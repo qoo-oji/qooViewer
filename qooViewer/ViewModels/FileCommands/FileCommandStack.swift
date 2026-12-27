@@ -8,9 +8,6 @@ import Foundation
 /// ウインドウの外の操作が ⌘Z で戻ると何が戻ったのか見えない。
 @MainActor
 final class FileCommandStack: ObservableObject {
-    /// 積む深さ。超えたら古いものから捨てる。
-    static let depth = 50
-
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var undoTitle: String?
@@ -20,25 +17,15 @@ final class FileCommandStack: ObservableObject {
     @Published private(set) var undoRecency: Int?
     @Published private(set) var redoRecency: Int?
 
-    /// 操作ごとの新しさ。**積んだ・戻した・やり直したときにだけ取る** ―― 試し直せる失敗・何も戻さずに止めた中止で同じ側へ戻したときは
-    /// 前の値のまま(操作が起きていないので、新しくなったことにしない)。途中まで戻して止めた取り消しは、戻した分の操作が起きたので取り直す
-    /// (レビュー R5-4)。下の操作が一番上に出てきても新しくならない。
-    private var recencies: [ObjectIdentifier: Int] = [:]
-
-    private func noteRecency(of command: any FileCommand) {
-        // 積み場所から外れた操作の分は捨てる(深さ 50 の 2 本ぶんしか持たない)。publish では捨てない ―― 取り消しの途中は一番上を
-        // 一度取り出してから(試し直せる失敗・中止なら)同じ側へ戻すので、その間に捨てると戻した操作の新しさが無くなる。
-        let id = ObjectIdentifier(command)
-        let live = Set((undoStack + redoStack).map { ObjectIdentifier($0) })
-        recencies = recencies.filter { live.contains($0.key) }
-        recencies[id] = UndoRecency.next()
+    /// 積んだ操作と新しさ。**新しさは積んだ・戻した・やり直したときにだけ取る** ―― 試し直せる失敗・何も戻さずに止めた中止で同じ側へ
+    /// 戻したときは前の値のまま(操作が起きていないので、新しくなったことにしない)。途中まで戻して止めた取り消しは、戻した分の操作が
+    /// 起きたので取り直す(レビュー R5-4)。下の操作が一番上に出てきても新しくならない。
+    private struct Entry {
+        let command: any FileCommand
+        var recency = UndoRecency.next()
     }
 
-    private var undoStack: [any FileCommand] = [] {
-        didSet { publish() }
-    }
-
-    private var redoStack: [any FileCommand] = [] {
+    private var history = UndoHistory<Entry>() {
         didSet { publish() }
     }
 
@@ -59,38 +46,33 @@ final class FileCommandStack: ObservableObject {
             result = try await command.execute(in: nil)
         } catch let error as CompositeRollbackError {
             // 中止したが済んだ子を戻しきれなかった ―― ファイルは変わっているので、古いやり直し先は捨てる(2026-09-15 の 3 回目の監査)。
-            redoStack.removeAll()
+            history.redo.removeAll()
             throw error
         }
         await playCompletionSound(for: command, result: result)
         if result.hasEffect {
             // **取り消せない操作でも、効果があればやり直し先は捨てる**(2026-09-14 の 2 回目の監査。以前は積まない操作では残したので、
             // すぐに削除・取り消せない移動の後の ⇧⌘Z が、変わった後のファイルに古い操作をもう一度走らせた)。
-            redoStack.removeAll()
-            if command.isUndoable {
-                noteRecency(of: command)
-                undoStack.append(command)
-                if undoStack.count > Self.depth { undoStack.removeFirst() }
-            }
+            if command.isUndoable { history.push(Entry(command: command)) } else { history.redo.removeAll() }
         }
         return result
     }
 
     /// 次に取り消す操作・やり直す操作(⌘Z を押した時点のものを控える。`undo(in:expecting:)`)。
-    var nextUndo: (any FileCommand)? { undoStack.last }
-    var nextRedo: (any FileCommand)? { redoStack.last }
+    var nextUndo: (any FileCommand)? { history.undo.last?.command }
+    var nextRedo: (any FileCommand)? { history.redo.last?.command }
 
     /// - Parameter expected: **押した時点の一番上**。一番上がそれでなくなっていたら何もしない(2026-09-14 の 2 回目の監査 11)。
     ///   走っている操作の最中に押した ⌘Z は列の後ろに並ぶので、以前は操作が終わった直後に**その操作を**戻していた
     ///   (利用者が戻したかったのは、押したときにメニューに出ていた前の操作)。nil なら控えずに一番上を戻す。
     func undo(in context: FileCommandContext = FileCommandContext(), expecting expected: (any FileCommand)? = nil) async -> FileUndoOutcome {
         if let expected, nextUndo !== expected { return .nothingToDo }
-        guard let command = undoStack.popLast() else { return .nothingToDo }
+        guard var entry = history.undo.popLast() else { return .nothingToDo }
+        let command = entry.command
         do {
             switch try await command.undo(in: context) {
             case .complete:
-                noteRecency(of: command)
-                redoStack.append(command)
+                history.redo.append(Entry(command: command))
                 return .complete(operationName: command.displayName)
             case let .partial(succeeded, failures):
                 // **redo へ積まない。** 一部しか戻っていない状態でやり直すと、元の項目で execute し直して
@@ -103,15 +85,15 @@ final class FileCommandStack: ObservableObject {
                 // 何も戻っていない(impossible の約束)ので、同じ取り消しをもう一度走らせても二重には戻らない。
                 // 試し直しても直らないもの(相手が消えた・別の項目に変わった)は外す ―― 残すと、その下の古い操作まで
                 // ⌘Z で届かなくなる。
-                if canRetry { undoStack.append(command) }
+                if canRetry { history.undo.append(entry) }
                 return .failed(operationName: command.displayName, reason: reason, canRetry: canRetry)
             case let .stopped(succeeded, failures):
                 // 中止で止めた。コマンドは戻した分を外してあるので、残りを取り消せるよう履歴へ戻す(2026-09-15 の 3 回目の監査)。
                 // 1 件でも戻したなら、ファイルはいま動いた ―― 新しさを取り直す(2026-10-04 のレビュー R5-4)。取り直さないと、
                 // 止める前にした保存データの削除のほうが新しく見え、続きを戻すつもりの ⌘Z が削除を戻した(DataUndoMenuRoute)。
                 // 何も戻さずに止めたなら操作は起きていないので、前の値のまま。
-                if succeeded > 0 { noteRecency(of: command) }
-                undoStack.append(command)
+                if succeeded > 0 { entry.recency = UndoRecency.next() }
+                history.undo.append(entry)
                 return .cancelled(operationName: command.displayName, failures: failures)
             }
         } catch {
@@ -121,17 +103,17 @@ final class FileCommandStack: ObservableObject {
 
     func redo(in context: FileCommandContext = FileCommandContext(), expecting expected: (any FileCommand)? = nil) async -> FileUndoOutcome {
         if let expected, nextRedo !== expected { return .nothingToDo }
-        guard let command = redoStack.popLast() else { return .nothingToDo }
+        guard let entry = history.redo.popLast() else { return .nothingToDo }
+        let command = entry.command
         do {
             let result = try await command.execute(in: context)
             await playCompletionSound(for: command, result: result)
             // **効果があったときだけ取り消しの履歴へ**(2026-09-15 の 3 回目の監査。以前は中止で 0 件でも積み、⌘Z が「取り消すものが
             // ありません」になった)。何も起きずに中止したなら、もう一度やり直せるようやり直しの履歴へ戻す。
             if result.hasEffect {
-                noteRecency(of: command)
-                undoStack.append(command)
+                history.undo.append(Entry(command: command))
             } else if case .partial(_, _, true) = result {
-                redoStack.append(command)
+                history.redo.append(entry)
             }
             switch result {
             case .success:
@@ -145,20 +127,20 @@ final class FileCommandStack: ObservableObject {
         } catch {
             if Self.isCancellation(error) {
                 // 投げた中止は何も残していない(まとめた操作は巻き戻してから投げる)。もう一度やり直せる。
-                redoStack.append(command)
+                history.redo.append(entry)
                 return .cancelled(operationName: command.displayName, failures: [])
             }
             return .failed(operationName: command.displayName, reason: error.localizedDescription)
         }
     }
 
-    /// 利用者自身の中止か(失敗として見せない)。ゴミ箱の無い場所で `NSWorkspace.recycle` が出す OS の確認を
-    /// キャンセルすると `NSUserCancelledError` が返る(qooLibrary 実測)ので、それも含める。
     /// `FileCommandResult.from` が手を付けなかった項目に付ける理由。
     nonisolated static var notProcessedReason: String {
         AppLanguage.currentLocale.text("Not processed.")
     }
 
+    /// 利用者自身の中止か(失敗として見せない)。ゴミ箱の無い場所で `NSWorkspace.recycle` が出す OS の確認を
+    /// キャンセルすると `NSUserCancelledError` が返る(qooLibrary 実測)ので、それも含める。
     nonisolated static func isCancellation(_ error: any Error) -> Bool {
         if error is CancellationError { return true }
         let nsError = error as NSError
@@ -175,12 +157,11 @@ final class FileCommandStack: ObservableObject {
     }
 
     private func publish() {
-        canUndo = !undoStack.isEmpty
-        canRedo = !redoStack.isEmpty
-        undoTitle = undoStack.last?.displayName
-        redoTitle = redoStack.last?.displayName
-        // 新しさが分からない操作は(起きないはずだが)いちばん古い扱い。nil にすると「取り消すものが無い」と読まれる。
-        undoRecency = undoStack.last.map { recencies[ObjectIdentifier($0)] ?? 0 }
-        redoRecency = redoStack.last.map { recencies[ObjectIdentifier($0)] ?? 0 }
+        canUndo = nextUndo != nil
+        canRedo = nextRedo != nil
+        undoTitle = nextUndo?.displayName
+        redoTitle = nextRedo?.displayName
+        undoRecency = history.undo.last?.recency
+        redoRecency = history.redo.last?.recency
     }
 }

@@ -37,7 +37,7 @@ import Foundation
 /// `addObserver(forName:object:queue:)`に`queue: .main`を指定していても**同期配送**される。
 /// つまりハンドラは、AppKitがまだトラッキングを巻き戻している最中(メニューウインドウが
 /// 消えきる前)に走る。そこで`setItemArray:`やSwiftUIのビュー削除を行うのは、開いている最中に
-/// 行うのと同じ危うさが残るため、`DispatchQueue.main.async`で1回ランループを跨いでから適用する。
+/// 行うのと同じ危うさが残るため、次のメインの周回(`CoalescedWork`)で1回ランループを跨いでから適用する。
 ///
 /// ■ 使い方
 /// ```swift
@@ -54,15 +54,12 @@ final class MenuBarMenuGate {
     /// 開いているメニューバーのメニューの数。メニューバー直下のメニューを開いてから
     /// サブメニューへカーソルを移すと、その分だけ入れ子に増える。
     private var trackingDepth = 0
-    /// 保留中の適用処理(キー → 最後に予約された処理)。
-    private var pending: [String: () -> Void] = [:]
-    /// 予約された順序。適用も同じ順序で行う(辞書の列挙順は不定のため別に持つ)。
-    private var pendingOrder: [String] = []
+    /// 保留中の適用処理(キーごとに最後に予約された処理)。最初に予約された順に適用する。
+    private var pending = KeyedWork()
     /// メニューが閉じるたびに毎回実行する処理(onMenuBarMenuDidClose参照)。
-    private var closeHandlers: [String: () -> Void] = [:]
-    private var closeHandlerOrder: [String] = []
-    /// 適用をランループの次の回へ予約済みか(二重に予約しないための目印)。
-    private var isFlushScheduled = false
+    private var closeHandlers = KeyedWork()
+    /// ランループの次の回での適用。
+    private let flushRequest = CoalescedWork()
     private let tokens = NotificationObserverTokens()
 
     private init() {
@@ -97,9 +94,7 @@ final class MenuBarMenuGate {
             work()
             return
         }
-        if pending.updateValue(work, forKey: key) == nil {
-            pendingOrder.append(key)
-        }
+        pending.set(work, forKey: key)
     }
 
     /// メニューバーのメニューが閉じるたびに毎回実行する処理を登録する
@@ -121,9 +116,7 @@ final class MenuBarMenuGate {
     ///
     /// - Parameter key: 登録の単位。同じキーで登録し直すと置き換わる。
     func onMenuBarMenuDidClose(_ key: String, _ work: @escaping () -> Void) {
-        if closeHandlers.updateValue(work, forKey: key) == nil {
-            closeHandlerOrder.append(key)
-        }
+        closeHandlers.set(work, forKey: key)
     }
 
     // MARK: - 追跡状態
@@ -145,29 +138,40 @@ final class MenuBarMenuGate {
     }
 
     private func scheduleFlush() {
-        guard !pending.isEmpty || !closeHandlers.isEmpty, !isFlushScheduled else { return }
-        isFlushScheduled = true
+        guard !pending.isEmpty || !closeHandlers.isEmpty else { return }
         // 型のコメント「なぜ閉じた直後ではなく1回ランループを跨ぐのか」参照。
-        DispatchQueue.main.async { [weak self] in
-            self?.flush()
-        }
+        flushRequest.schedule { [weak self] in self?.flush() }
     }
 
     private func flush() {
-        isFlushScheduled = false
         // 跨いでいる間に次のメニューが開かれていたら、それが閉じるまでさらに待つ
         // (そのメニューのendTrackingが改めてscheduleFlushを呼ぶ)。
         guard !isTracking else { return }
-        let work = pendingOrder.compactMap { pending[$0] }
-        pending.removeAll()
-        pendingOrder.removeAll()
-        for item in work {
-            item()
-        }
+        let work = pending
+        pending = KeyedWork()
+        work.runAll()
         // 保留していた更新をすべて適用したあとで、一覧の最新化(保険)を走らせる。この順序なら、
         // 最新化が更新の結果を上書きすることも、その逆も起こらない。
-        for item in closeHandlerOrder.compactMap({ closeHandlers[$0] }) {
-            item()
+        closeHandlers.runAll()
+    }
+}
+
+/// キーごとに 1 つだけ持つ処理。同じキーで入れ直すと置き換わり、順番は最初に入れたときのまま。
+@MainActor
+private struct KeyedWork {
+    private var items: [(key: String, work: () -> Void)] = []
+
+    var isEmpty: Bool { items.isEmpty }
+
+    mutating func set(_ work: @escaping () -> Void, forKey key: String) {
+        if let index = items.firstIndex(where: { $0.key == key }) {
+            items[index].work = work
+        } else {
+            items.append((key, work))
         }
+    }
+
+    func runAll() {
+        for item in items { item.work() }
     }
 }

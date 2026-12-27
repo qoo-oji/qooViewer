@@ -180,8 +180,8 @@ final class ClickZoneView: NSView {
         // (scrollWheelのコメント参照。「画面内に収める」モードでサイドパネルの一覧を
         // ドラッグしてしまわないため)。
         guard isDragScrollEnabled, trackingButton == .left,
-              let scrollView = siblingScrollView(covering: event.locationInWindow),
-              let documentView = scrollView.documentView, let last = lastDragLocationInWindow
+              let bounds = ScrollViewBounds(siblingScrollView(covering: event.locationInWindow)),
+              let last = lastDragLocationInWindow
         else { return }
         let deltaX = event.locationInWindow.x - last.x
         let deltaY = event.locationInWindow.y - last.y
@@ -189,19 +189,10 @@ final class ClickZoneView: NSView {
         guard deltaX != 0 || deltaY != 0 else { return }
 
         // 画像を掴んで動かす向きにする(カーソルの動きに中身が付いてくる)。ウインドウ座標は
-        // 上へ動かすとyが増えるため、documentViewが上下反転しているかどうかで符号を合わせる。
-        let clipView = scrollView.contentView
-        let maxX = max(documentView.frame.width - clipView.bounds.width, 0)
-        let maxY = max(documentView.frame.height - clipView.bounds.height, 0)
-        let verticalSign: CGFloat = documentView.isFlipped ? 1 : -1
-        let origin = clipView.bounds.origin
-        let newOrigin = CGPoint(
-            x: min(max(origin.x - deltaX, 0), maxX),
-            y: min(max(origin.y + verticalSign * deltaY, 0), maxY)
-        )
-        guard newOrigin != origin else { return }
-        clipView.scroll(to: newOrigin)
-        scrollView.reflectScrolledClipView(clipView)
+        // 上へ動かすとyが増え、スクロール位置は下へ進むと増える。
+        let before = bounds.position
+        bounds.scroll(to: CGPoint(x: before.x - deltaX, y: before.y + deltaY))
+        guard bounds.position != before else { return }
 
         didDragScroll = true
         if !didPushDragCursor {

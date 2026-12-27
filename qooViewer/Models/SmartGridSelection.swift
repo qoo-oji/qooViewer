@@ -149,7 +149,7 @@ nonisolated struct GridSelection<ID: Hashable & Sendable>: Equatable, Sendable {
     }
 
     /// 矢印キーの起点: 位置が選ばれたまま並びにあればそこ、無ければ並びで最初に選ばれているもの。
-    private func currentIndex(in order: [ID]) -> Int? {
+    func currentIndex(in order: [ID]) -> Int? {
         if let cursor, ids.contains(cursor), let index = order.firstIndex(of: cursor) { return index }
         return order.firstIndex(where: ids.contains)
     }

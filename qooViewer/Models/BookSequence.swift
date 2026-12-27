@@ -38,6 +38,11 @@ nonisolated struct BookSequence: Codable, Hashable, Sendable {
         self.position = position
     }
 
+    /// ファイル・フォルダの本の並び。
+    init?(files paths: [String], position: Int = 0) {
+        self.init(entries: paths.map { .file(path: $0) }, position: position)
+    }
+
     /// 同じ並びで位置だけ変えたもの。
     func moved(to position: Int) -> BookSequence? {
         BookSequence(entries: entries, position: position)

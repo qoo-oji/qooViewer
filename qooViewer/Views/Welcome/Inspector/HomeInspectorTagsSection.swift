@@ -22,7 +22,7 @@ nonisolated struct HomeInspectorTagTarget: Hashable, Sendable {
 
     /// 同じ項目か(ブックマークの更新・見ているフォルダの移動では、読み込み中に戻さない・打ちかけの名前を確定しない)。
     func isSameItem(as other: HomeInspectorTagTarget) -> Bool {
-        url == other.url
+        PlaceKey(url) == PlaceKey(other.url)
     }
 }
 
@@ -193,7 +193,7 @@ final class HomeInspectorTagsModel: ObservableObject {
             }
             do {
                 let tags = try await FileSystem.run { access in try Self.write(edit, target: target, access: access) }
-                NotificationCenter.default.post(name: .finderTagsDidChange, object: target.url.path)
+                NotificationCenter.default.post(name: .finderTagsDidChange, object: PlaceKey(target.url))
                 guard self.target?.isSameItem(as: target) == true else { return }
                 self.readGeneration &+= 1
                 self.applyError = nil
@@ -273,7 +273,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     ) rethrows -> T {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。
         guard let bookmark = target.bookmark,
-              let resolved = ItemStatus.judge(.init(recordedPath: nil, bookmark: bookmark), volumes: .current(), access: access).usableURL
+              let resolved = ItemStatus.usableURL(ofBookmark: bookmark, access: access)
         else {
             return try body(target.url)
         }
@@ -344,7 +344,7 @@ struct HomeInspectorTagsSection: View {
         }
         // ほかのウインドウのインスペクタが同じ項目を変えた(自分の変更でも来るが、読み直しても同じ値が出るだけ)。
         .onReceive(NotificationCenter.default.publisher(for: .finderTagsDidChange)) { notification in
-            guard let target, notification.object as? String == target.url.path else { return }
+            guard let target, notification.object as? PlaceKey == PlaceKey(target.url) else { return }
             Task { await model.reload() }
         }
         .onChange(of: isFieldFocused) { _, focused in
@@ -379,11 +379,8 @@ struct HomeInspectorTagsSection: View {
     private func chip(_ tag: FinderTag) -> some View {
         HStack(spacing: 4) {
             HomeInspectorTagDot(color: tag.color)
-            Text(verbatim: tag.name)
+            TruncatedText(tag.name)
                 .font(.callout)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .toolTip(tag.name)
             // 変更できない間も消さず淡色(シークレットウインドウの約束。切り替わってもチップの幅が変わらない)。
             Button {
                 apply(.remove(name: tag.name))
@@ -455,7 +452,7 @@ struct HomeInspectorTagsSection: View {
     private func commitNewTag(to target: HomeInspectorTagTarget? = nil) {
         let name = newTagName
         newTagName = ""
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard name.nonBlank != nil else { return }
         apply(.add(name: name), to: target)
     }
 
@@ -537,7 +534,7 @@ private struct HomeInspectorTagDot: View {
     private static let labelColors = NSWorkspace.shared.fileLabelColors
 
     static func nsColor(_ color: FinderTagColor) -> NSColor? {
-        labelColors.indices.contains(color.rawValue) ? labelColors[color.rawValue] : nil
+        labelColors[safe: color.rawValue]
     }
 
     /// メニューの項目の丸(メニューは SwiftUI の図形を描かないので画像にする。テンプレートにしない ―― 色が消える)。色ごとに 1 枚を使い回す。

@@ -216,6 +216,11 @@ final class LayoutStore: ObservableObject {
         settingsEntry(forBookID: bookID)?.row
     }
 
+    /// 本ごとの表紙の切り出し位置(nil = 並べている所の既定に従う)。写しの辞書引きだけなので、セル単位で呼んでよい。
+    func coverCropAnchor(forBookID bookID: String) -> CoverCropAnchor? {
+        bookLayoutSettings(forBookID: bookID)?.coverCropAnchor
+    }
+
     /// bookIDに対応するBookLayoutSettingsを取得し、無ければ新規作成して返す(挿入済み、
     /// 未保存)。新規作成時は、現在のbookの指紋を記録しておく(以後の差し替え検知の基準になる)。
     /// 実際に何らかのレイアウトデータを書き込む直前にだけ呼ぶ(単に「参照したいだけ」の場合は
@@ -362,12 +367,19 @@ final class LayoutStore: ObservableObject {
     ///   実際に焼き付ける並びは、この関数が表示順(正準順)で並べ直して決める。この関数が
     ///   動くのはpageOrderOverrideが無い本だけなので、ここで並べ直した結果は画面の並びと
     ///   必ず一致する。
-    func pinPageOrderIfNeeded(for book: MangaBook, allPageKeys: [String], recording: Recording) {
-        guard book.pageOrderSource == .fileName else { return }
-        guard bookLayoutSettings(forBookID: book.id)?.pageOrderOverride == nil else { return }
-        guard PageOrder.differsByOrderSetting(keys: allPageKeys) else { return }
-        let pinned = PageOrder.canonicallySorted(allPageKeys)
+    /// - Parameter sorted: 固定する並び(既定は正準順)。
+    /// - Returns: 固定した並び(固定が要らない本は nil)。
+    @discardableResult
+    func pinPageOrderIfNeeded(
+        for book: MangaBook, allPageKeys: [String], recording: Recording,
+        sorted: ([String]) -> [String] = { PageOrder.canonicallySorted($0) }
+    ) -> [String]? {
+        guard book.pageOrderSource == .fileName,
+              bookLayoutSettings(forBookID: book.id)?.pageOrderOverride == nil,
+              PageOrder.differsByOrderSetting(keys: allPageKeys) else { return nil }
+        let pinned = sorted(allPageKeys)
         setPageOrderOverride(for: book, pinned, recording: recording)
+        return pinned
     }
 
     func setPageOrderOverride(for book: MangaBook, _ order: [String]?, recording: Recording) {
@@ -469,12 +481,14 @@ final class LayoutStore: ObservableObject {
     /// 外で作る(2026-10-11 の規約監査。呼び出し元の無かった MangaBook 版はこのとき外した)。
     func setExternalCover(forBookID bookID: String, anchors: BookRowAnchors?, fileURL: URL, recording: Recording) async throws {
         // 手がかりは記録の共通の手順で作る。作れなければその理由を投げる(カバーを選ぶ画面が知らせる)。
+        let follower = BookIDFollower(bookID)
         let coverAnchors = try await FileSystem.run { access in try BookRowAnchors.probeRequiringBookmark(fileURL, access: access) }
-        let settingsID = existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording)
+        let recording = Recording.of(bookID: follower.current, leavesNoRecord: recording == .discarded)  // 書く先の本で決める(要求 Q38)
+        let settingsID = existingOrNewSettings(forBookID: follower.current, anchors: follower.unlessMoved(anchors), recording: recording)
         // 画像のブックマークは項目ごとの記録(窓口 C、札 `.externalCover`)へ、行には画像のパスだけ(`externalCoverPath`)。
         records.register(fileURL.path, anchors: coverAnchors, owner: .externalCover, recording: recording)
         rows.update(BookLayoutRow.self, id: settingsID, recording: recording) { $0.setCover(file: fileURL) }
-        notifyChanged(bookID: bookID, recording: recording)
+        notifyChanged(bookID: follower.current, recording: recording)
     }
 
     /// カバーの上書きを解除し、既定(本の実質的な先頭ページ)に戻す。
@@ -541,8 +555,10 @@ final class LayoutStore: ObservableObject {
         let scope = FileSystem.beginAccess(fileURL)
         defer { scope.end() }
         // 先に複製を作る ―― 途中で失敗したときに、いま出ている表紙を壊さないため。
+        let follower = BookIDFollower(bookID)
         let storedName = try await coverSourceStore.store(imageAt: fileURL)
-        replaceShelfCover(forBookID: bookID, anchors: anchors, recording: recording) { $0.setShelfCover(imageFileName: storedName) }
+        let recording = Recording.of(bookID: follower.current, leavesNoRecord: recording == .discarded)  // 書く先の本で決める(要求 Q38)
+        replaceShelfCover(forBookID: follower.current, anchors: follower.unlessMoved(anchors), recording: recording) { $0.setShelfCover(imageFileName: storedName) }
     }
 
     /// zipから読み込んだ画像を表紙にする(ShelfCoverImportViewModel)。
@@ -558,6 +574,7 @@ final class LayoutStore: ObservableObject {
         forBookID bookID: String, anchors: BookRowAnchors?, data: Data, recording: Recording
     ) async throws -> Bool {
         guard recording == .kept else { return false }  // 記録しないなら画像の複製も作らない(上と同じ)
+        let follower = BookIDFollower(bookID)
         // **同じ絵をもう一度読み込んだときは何もしない。**
         //
         // 検査に通った画像は元のバイトのまま保存する(ImageIntegrityCheck参照)ので、書き出した
@@ -578,7 +595,10 @@ final class LayoutStore: ObservableObject {
             imported: data, into: coverSourceStore
         )
         let stored = try outcome.get()
-        replaceShelfCover(forBookID: bookID, anchors: anchors, recording: recording) { $0.setShelfCover(imageFileName: stored.fileName) }
+        let recording = Recording.of(bookID: follower.current, leavesNoRecord: recording == .discarded)  // 書く先の本で決める(要求 Q38)
+        replaceShelfCover(forBookID: follower.current, anchors: follower.unlessMoved(anchors), recording: recording) {
+            $0.setShelfCover(imageFileName: stored.fileName)
+        }
         return stored.wasReencoded
     }
 
@@ -737,7 +757,7 @@ final class LayoutStore: ObservableObject {
         }
         let url = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> URL? in
             // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中の画像は使わない。
-            ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
+            ItemStatus.usableURL(ofBookmark: data, access: access)
         }
         if let legacy, let url, let entry = settingsEntry(forBookID: bookID),
            entry.row.externalCoverPath == nil, entry.row.externalCoverBookmarkData == legacy {
@@ -761,7 +781,12 @@ final class LayoutStore: ObservableObject {
 
     /// 一覧から除いたページの鍵。
     func excludedPageKeys(forBookID bookID: String) -> Set<String> {
-        Set(pageOverrides(forBookID: bookID).filter { $0.state == .excluded }.map(\.pageKey))
+        pageStates(forBookID: bookID).excludedKeys
+    }
+
+    /// 本のページごとの状態(ページの鍵 → 状態)。1 回の取得で全ページぶんを読む。
+    func pageStates(forBookID bookID: String) -> [String: PageLayoutState] {
+        Dictionary(pageOverrides(forBookID: bookID).map { ($0.pageKey, $0.state) }, uniquingKeysWith: { $1 })
     }
 
     /// 指定した本のページ単位設定をすべて取得する(順不同)。
@@ -920,17 +945,13 @@ final class LayoutStore: ObservableObject {
             if let first = existing.first {
                 guard first.row.rotation != value || existing.count > 1 else { return }
                 guard recording == .kept else { return }  // 重なった行の片付けも、記録する本でだけ(書く口と一組)
-                rows.update(PageRotationRow.self, id: first.id, recording: recording) {
-                    $0.rotation = value
-                    $0.updatedAt = Date()
-                }
                 rows.delete(existing.dropFirst().map(\.id))
             } else {
                 // ページ単位のデータを新しく書くときは、本全体の指紋アンカー(BookLayoutSettings行)を必ず作る
                 // (setPageLayoutState と同じ。差し替え検知と、移動したときの付け替え ―― reconcileBookIDIfMoved は行を手がかりにする)。
                 _ = existingOrNewSettings(for: book, recording: recording)
-                rows.insert(PageRotationRow(bookID: bookID, pageKey: pageKey, rotation: value), recording: recording)
             }
+            writeRotations([pageKey: value], forBookID: bookID, recording: recording)
             notifyChanged(bookID: bookID, recording: recording)
         } else {
             guard !existing.isEmpty else { return }
@@ -939,7 +960,7 @@ final class LayoutStore: ObservableObject {
         }
     }
 
-    /// 取り込み(applyImportedLayout)の向きを書き込む(知らせは呼び出し側)。
+    /// ページの向きを書き込む(知らせは呼び出し側)。
     private func writeRotations(_ changes: [String: Int], forBookID bookID: String, recording: Recording) {
         guard !changes.isEmpty else { return }
         let existingByKey = pageEntriesByKey(PageRotationRow.self, bookID: bookID, pageKey: \.pageKey)
@@ -987,12 +1008,7 @@ final class LayoutStore: ObservableObject {
     ) -> LayoutContentReplacementStatus {
         guard let settings = bookLayoutSettings(forBookID: book.id) else { return .unaffected }
         guard let current = currentFingerprint ?? ContentFingerprint.current(for: book) else { return .unaffected }
-        let recorded = ContentFingerprint.Recorded(
-            pageCount: settings.recordedPageCount,
-            modificationDate: settings.recordedSourceModificationDate,
-            fileSize: settings.recordedSourceFileSize
-        )
-        guard ContentFingerprint.looksReplaced(recorded: recorded, current: current) else { return .unaffected }
+        guard ContentFingerprint.looksReplaced(recorded: .init(settings), current: current) else { return .unaffected }
         return .possiblyReplaced(pageCountMatches: settings.recordedPageCount == current.pageCount)
     }
 

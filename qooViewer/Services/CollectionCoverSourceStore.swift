@@ -63,16 +63,10 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     /// 読み込む機能を足したときに、外から来た名前がここへ流れ込む余地を作らないため
     /// (パス区切り・`..`・空文字を弾き、保管庫の直下の外を指せないようにする)。
     func document(forFileName fileName: String) -> DocumentRef? {
-        guard Self.isValidFileName(fileName) else { return nil }
-        return DocumentRef(folder: folder, name: fileName)
-    }
-
-    private static func isValidFileName(_ fileName: String) -> Bool {
-        guard !fileName.isEmpty, fileName.count <= 255 else { return false }
-        guard fileName != ".", fileName != ".." else { return false }
-        guard !fileName.contains("/"), !fileName.contains("\0") else { return false }
-        // 制御文字を含む名前は受け付けない。
-        return !fileName.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+        // 制御文字を含む名前も受け付けない。
+        guard let name = try? FileNameValidation.validatedExactly(fileName), !name.unicodeScalars.contains(where: \.isASCIIControl)
+        else { return nil }
+        return DocumentRef(folder: folder, name: name)
     }
 
     // MARK: - 書き込み

@@ -249,12 +249,6 @@ final class AppStores: ObservableObject {
             hasAccess: { [weak folderAccessForAutoRename] url in folderAccessForAutoRename?.isPathCovered(url) ?? false },
             locale: { [weak preferences] in preferences?.effectiveLocale ?? AppLanguage.currentLocale }
         )
-        // テストの中で走る実物のアプリでは動かさない(開発機の本物のよく使う項目の中の名前を変えてしまう)。
-        // ファイルブラウザ機能がOFFなら始めない(applyFileBrowserFeature のコメント)。
-        // (init の途中なので `startAutoRename()` は呼べない ―― 同じ中身を直に書く。)
-        if dependencies.startsBackgroundServices, preferences.fileBrowserFeatureEnabled {
-            autoRenameService.start(folderAccessChanges: folderAccess.objectWillChange.map { _ in () }.eraseToAnyPublisher())
-        }
         smartLibraryStore = SmartLibraryStore(defaults: defaults)
         // 記録は行の窓口の表(段 11。以前の corpus.json からの移し替えは上の `BookListMigration`)。
         metadataCorpusStore = MetadataCorpusStore(records: records)
@@ -339,7 +333,6 @@ final class AppStores: ObservableObject {
                 // 対象フォルダの印は残す ―― 以前の対象フォルダの鍵と同じ)。
                 removeDisplacedBooksFromCorpus(change)
                 relocateSettings(using: change)
-                // 自動リネームの対象は、アプリの中で利用者が動かしたときだけ付いていく(外の移動は「移動の提案」で利用者が決める。docs/15)。
                 autoRenameStore.relocateTargets(using: change)
                 LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
                 let relocation = bookRecordRelocator.apply(change)
@@ -442,33 +435,22 @@ final class AppStores: ObservableObject {
                 Task { await bookmarks.sync() }
             })
         }
+        // テストの中で走る実物のアプリでは動かさない(開発機の本物のよく使う項目の中の名前を変えてしまう)。
+        // ファイルブラウザ機能がOFFなら始めない(applyFileBrowserFeature のコメント)。
+        if dependencies.startsBackgroundServices, preferences.fileBrowserFeatureEnabled { startAutoRename() }
         // 起動時の掃除(CollectionCoverExtractorのinitの移行の**後**であること。sweepLibraryOrphansIfNeeded のコメント)。
         if isLibraryEnabled { sweepLibraryOrphansIfNeeded() }
         // `@Published`の投影はwillSetで飛ぶので、届いた値のほうを使う。起動時の値は上で渡し済み。
-        fileBrowserFeatureSubscription = preferences.$fileBrowserFeatureEnabled
-            .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] isEnabled in
-                self?.applyFileBrowserFeature(isEnabled)
-            }
+        fileBrowserFeatureSubscription = onToggle(of: preferences.$fileBrowserFeatureEnabled) { $0.applyFileBrowserFeature($1) }
         // 「スマートライブラリを有効にする」(2026-09-22)。OFF で止まるものと止まらないものは SmartLibraryCatalog の型コメント
         // 「OFF にしたとき」。画面・「ホーム」メニューの項目・メタデータの編集ウインドウの対象フォルダは、それぞれが設定を読む。
-        smartLibraryFeatureSubscription = preferences.$smartLibraryFeatureEnabled
-            .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] isEnabled in
-                guard let self else { return }
-                self.smartLibraryCatalog.setFeatureEnabled(isEnabled)
-                // `$` の購読は値が書き換わる前に届くので、切り替わった側の値は引数で渡す(AppStores の他の購読と同じ)。
-                self.releaseThumbnailMemoryIfUnused(fileBrowserEnabled: self.preferences.fileBrowserFeatureEnabled,
-                                                    smartLibraryEnabled: isEnabled)
-            }
-        libraryFeatureSubscription = preferences.$libraryFeatureEnabled
-            .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] isEnabled in
-                self?.applyLibraryFeature(isEnabled)
-            }
+        smartLibraryFeatureSubscription = onToggle(of: preferences.$smartLibraryFeatureEnabled) { stores, isEnabled in
+            stores.smartLibraryCatalog.setFeatureEnabled(isEnabled)
+            // `$` の購読は値が書き換わる前に届くので、切り替わった側の値は引数で渡す(AppStores の他の購読と同じ)。
+            stores.releaseThumbnailMemoryIfUnused(fileBrowserEnabled: stores.preferences.fileBrowserFeatureEnabled,
+                                                  smartLibraryEnabled: isEnabled)
+        }
+        libraryFeatureSubscription = onToggle(of: preferences.$libraryFeatureEnabled) { $0.applyLibraryFeature($1) }
     }
 
     /// 環境設定「ライブラリを有効にする」(AppPreferences.libraryFeatureEnabled。2026-09-21、ユーザー要望)を、アプリで 1 つの仕事へ伝える。
@@ -550,6 +532,14 @@ final class AppStores: ObservableObject {
         fileBrowserThumbnails.releaseMemory()
     }
 
+    private func onToggle(
+        of setting: AnyPublisher<Bool, Never>, _ apply: @escaping (AppStores, Bool) -> Void
+    ) -> AnyCancellable {
+        setting.dropFirst().removeDuplicates().sink { [weak self] isEnabled in
+            if let self { apply(self, isEnabled) }
+        }
+    }
+
     private func startAutoRename() {
         autoRenameService.start(folderAccessChanges: folderAccess.objectWillChange.map { _ in () }.eraseToAnyPublisher())
     }
@@ -602,11 +592,7 @@ final class AppStores: ObservableObject {
 
     /// メタデータ生成の「行の無い本は記録どおりの場所にあるか」(`MetadataGenerator` の `probe`)。応答しなかった本は答えに入れない。
     nonisolated static func probeExistence(_ probes: [BookExistenceProbe]) async -> [String: Bool] {
-        let volumes = ItemStatus.Volumes.current()
-        let exists = await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access in
-            probe.locateAtRecordedPath(volumes: volumes, access: access).result == .exists
-        }
-        return Dictionary(zip(probes, exists).compactMap { probe, exists in exists.map { (probe.bookID, $0) } }, uniquingKeysWith: { $1 })
+        await BookExistenceProbe.evaluateAtRecordedPaths(probes).mapValues { $0 == .exists }
     }
 
     /// 記録(窓口 C)の移行と片付け(起動の後に 1 回)。コレクションの札は、ライブラリ機能が OFF の間は渡さない(OFF の間は
@@ -660,25 +646,17 @@ final class AppStores: ObservableObject {
     }
 
     /// アプリの外で名前を変えた・移した項目を、アプリの中での移動と同じ付け替えに通す。
-    /// - フォルダの設定(`relocateSettings`)は、見つけたものをすべて付け替える(以前のフォルダの設定の追従と同じ。本のパスに当たる設定は無いので、本だけの知らせでは何も変わらない)。
+    /// - フォルダの設定(`relocateSettings`)は、見つけたものをすべて付け替える(以前のフォルダの設定の追従と同じ。本だけの知らせで変わるのは、本でもあるフォルダ・本の中のフォルダの設定だけ)。
     /// - 本の保存データは、開いている本を見送り(試したことにもしない。閉じた後の実在確認で付け替える。ExternalMoveSweeper.excludingOpenBooks)、
     ///   同じ本はこの起動の間に 1 度だけ試す(新しいパスに行があって付け替わらないストアがあると、実在確認のたびに同じ付け替えを繰り返すため)。
     @discardableResult
     func receiveFoundMoves(_ relocations: [FileSystemChange.Relocation]) -> FoundMoves.Outcome {
         guard !relocations.isEmpty else { return .init() }
         let all = FileSystemChange.foundOutsideTheApp(relocations)
-        // 自動リネームの対象は付け替えず、「見つからない」にして移動の提案で尋ねる(docs/15)。よく使う項目とアクセス権は新しい場所へ移るので、
-        // 対象を見に行く側(`AutoRenameTargetProbe`)からは「よく使う項目の外」としか見えず、提案が出ない。移った先を追う手がかりは、同じ
-        // フォルダの設定の付け替えが新しい鍵へ持っていくので、元の鍵へ書き戻す。
-        let relocator = all.relocator()
-        let left = autoRenameStore.rules.flatMap(\.targets).filter { relocator.relocatedPath(for: $0.path) != nil }
-        let records = metadataStore.records
-        let anchors = records.anchorsNow(for: left.map(\.path))
         relocateSettings(using: all)
-        // もう別のフォルダの手がかりが入っていれば(2 つの名前を入れ替えた)、上書きしない。
-        let refilled = records.anchorsNow(for: left.map(\.path)).filter { $1.bookmarkData != nil }
-        records.register(anchors.filter { refilled[$0.key] == nil }.mapValues(Optional.some), owner: .autoRenameTarget, recording: .kept)  // 規則の対象フォルダ(本の痕跡ではない)
-        autoRenameStore.markMissing(targetIDs: Set(left.filter { $0.state == .enabled }.map(\.id)))
+        // 自動リネームの対象も、よく使う項目と一緒に付いていく(元の場所に残すと「よく使う項目の外」になって止まる)。名前を自動で変える機能
+        // なので、確認の印は外して、変わる項目があれば尋ねる(docs/15)。
+        autoRenameStore.relocateTargets(using: all, foundOutside: true)
 
         let allowed = ExternalMoveSweeper.excludingOpenBooks(relocations, openBookIDs: ViewerViewModel.openBookIDs)
         let fresh = allowed.filter { outsideMoveAttempted.insert($0.from.path).inserted }
@@ -849,7 +827,7 @@ final class MenuBarMenuRefresher: ObservableObject {
     @Published private(set) var revision: UInt64 = 0
     private var subscriptions: [AnyCancellable] = []
     /// 次のランループターンでのrevision更新を予約済みか(同一ターン内の発火をまとめる)。
-    private var isBumpScheduled = false
+    private let bumpRequest = CoalescedWork()
 
     init(observing stores: AppStores) {
         for publisher in stores.allObjectWillChangePublishers {
@@ -864,15 +842,11 @@ final class MenuBarMenuRefresher: ObservableObject {
     }
 
     private func scheduleBump() {
-        guard !isBumpScheduled else { return }
-        isBumpScheduled = true
         // objectWillChangeは値が変わる**前**に飛ぶため、1ランループ跨いでから進める。
         // これでbodyの再評価は必ず変更後の値を読み、かつ同じターン内の複数ストアの発火が
         // 1回の再評価にまとまる。
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.isBumpScheduled = false
-            MenuBarMenuGate.shared.run("MenuBarMenuRefresher.revision") { [weak self] in
+        bumpRequest.schedule { [weak self] in
+            MenuBarMenuGate.shared.run("MenuBarMenuRefresher.revision") {
                 self?.revision &+= 1
             }
         }

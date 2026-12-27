@@ -57,7 +57,7 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
         self.isMissing = isMissing
         authorsKey = proposal.metadata.authors.count == 1 ? proposal.metadata.authors[0]
             : proposal.metadata.authors.joined(separator: "、")
-        if let n = proposal.metadata.volumeSort {
+        if let n = BookMetadataValues(proposal.metadata).sortableVolume {
             volumeKey = String(format: "%012.3f", n)
         } else {
             volumeKey = proposal.metadata.volume.isEmpty ? "\u{10FFFF}" : "~" + proposal.metadata.volume
@@ -379,7 +379,7 @@ final class MetadataWorkspace {
 
     /// 名前順の順位・行・並べ替えを作る。純粋な計算で、画面の外でも呼べる(`open`)。
     nonisolated private static func buildRows(_ input: RowsInput) -> BuiltRows {
-        let byName = input.names.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let byName = input.names.sortedByName(\.name)
         let fileRanks = Dictionary(byName.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
         let rows = input.proposals.map { proposal in
             makeRow(proposal, state: input.states[proposal.id], isMissing: input.missing.contains(proposal.id),
@@ -481,7 +481,7 @@ final class MetadataWorkspace {
     private func commit(_ ids: [String], lockValues: [String: BookMetadataValues] = [:]) {
         var mounts: VolumeTable?
         let sorted = Set(ids).sorted()
-        // 手がかりはメインの外で作って後から入れる(`BookMetadataStore.fillLocators`。2026-09-23 の 3 回目の監査の低: 「すべて選択」
+        // 手がかりはメインの外で作って後から入れる(`BookMetadataStore.fillMissingLocators`。2026-09-23 の 3 回目の監査の低: 「すべて選択」
         // してロックすると、数千冊ぶんのブックマークの作成と stat をメインで行っていた。そのときは 20 冊までをその場(メイン)で
         // 作っていたが、それもやめて常に外で作る ―― 2026-10-11 の規約監査)。
         var deferred: [String] = []
@@ -518,13 +518,7 @@ final class MetadataWorkspace {
             let previous = locatorWork
             locatorWork = Task { [store] in
                 await previous?.value
-                let recorded = await store.records.anchors(for: ids)
-                let ids = ids.filter { BookRowAnchors.isIncomplete(recorded[$0]) }
-                guard !ids.isEmpty else { return }
-                let locators = await FileSystem.each(ids, at: { $0 }, urgency: .soon) { id, access in
-                    BookMetadataStore.makeLocator(for: access.fileURL(path: id), access: access)
-                }
-                store.fillLocators(Dictionary(zip(ids, locators).compactMap { id, made in made.map { (id, $0) } }, uniquingKeysWith: { a, _ in a }))
+                await store.fillMissingLocators(for: ids)
             }
         }
         refreshFromGenerator()
@@ -617,8 +611,7 @@ final class MetadataWorkspace {
         func current(_ id: String) -> String { ready[id] ?? id }
         missing = Set(missing.map(current))
         pendingLockIDs = Set(pendingLockIDs.map(current))
-        undoSteps = undoSteps.map { $0.rekeyed(current) }
-        redoSteps = redoSteps.map { $0.rekeyed(current) }
+        history.compactMap { $0.rekeyed(current) }
         if let line = lineSelection, let new = ready[line.id] {
             lineSelection = LineSelection(id: new, column: line.column, index: line.index)
         }
@@ -670,7 +663,7 @@ final class MetadataWorkspace {
     // MARK: - まとめて書き換える
 
     func set(_ field: QMBookMetadata.Field, to newValues: [String], for ids: Set<MetadataBookRow.ID>) {
-        let list = newValues.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let list = newValues.compactMap(\.nonBlank)
         // 1 つに固定した欄(タイトル・ジャンル・イベント・シリーズ・巻数)は先頭だけ(`holdsSeveralInQooViewer`)。
         let values = field.holdsSeveralInQooViewer ? list : Array(list.prefix(1))
         edit("Change %@".ui(field.labelKey.ui), ids) { _, confirmation in
@@ -688,8 +681,7 @@ final class MetadataWorkspace {
     }
 
     func setSeries(_ name: String, for ids: Set<MetadataBookRow.ID>) {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
+        guard let trimmed = name.nonBlank else { return }
         edit("Set the series to “%@”".ui(trimmed), ids) { id, confirmation in
             guard let row = row(id) else { return }
             confirmation = Self.seriesConfirmation(trimmed, for: row, edits: confirmation)
@@ -754,9 +746,7 @@ final class MetadataWorkspace {
 
     /// 入れた文字を巻数(並べ替え用)の数として読む(全角の数字・小数点も)。数でなければ nil。
     nonisolated static func volumeSortNumber(_ text: String) -> Double? {
-        let folded = text.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespaces)
-        guard let number = Double(folded), number.isFinite else { return nil }
-        return number
+        BookMetadataRow.numericVolume(text.precomposedStringWithCompatibilityMapping)
     }
 
     /// 巻の表記を変えるときの直した欄: 確定した巻数(並べ替え用)は外す(新しい表記と食い違った数を残さない。
@@ -811,7 +801,7 @@ final class MetadataWorkspace {
 
     /// 書き換える段の位置(`setLine` の `original` の説明)。`original` が nil なら番号のまま(端へ寄せる)、空なら末尾を越えない位置。
     nonisolated static func lineToReplace(in list: [String], at index: Int, original: String?) -> Int? {
-        let at = min(max(index, 0), list.count)
+        let at = (0...list.count).clamping(index)
         guard let original, !original.isEmpty else { return at }
         if at < list.count, list[at] == original { return at }
         return list.indices.filter { list[$0] == original }.min { abs($0 - at) < abs($1 - at) }
@@ -819,9 +809,9 @@ final class MetadataWorkspace {
 
     /// 1 段に書いた文字を値に分ける(空なら値なし)。
     nonisolated static func linePieces(_ field: QMBookMetadata.Field, _ text: String) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let trimmed = text.trimmed
         let pieces = field.isList ? trimmed.split(whereSeparator: { "、,，".contains($0) }).map(String.init) : [trimmed]
-        return pieces.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return pieces.compactMap(\.nonBlank)
     }
 
     /// その段を、その本の中で上 / 下へ動かせるか。ロックした本と、セルを書き換えている最中(`isEditingCell`)は動かさない。
@@ -888,8 +878,7 @@ final class MetadataWorkspace {
     }
 
     func previewSetSeries(_ name: String, for ids: Set<MetadataBookRow.ID>) async -> SeriesChangePreview {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return SeriesChangePreview() }
+        guard let trimmed = name.nonBlank else { return SeriesChangePreview() }
         let changes = ids.sorted().compactMap { id -> BookChange? in
             guard var input = generator.input(for: id), let state = states[id], !state.isLocked else { return nil }
             guard let row = row(id) else { return nil }
@@ -1293,19 +1282,16 @@ final class MetadataWorkspace {
         }
     }
 
-    private var undoSteps: [Step] = []
-    private var redoSteps: [Step] = []
-    private static let undoLimit = 50
+    private var history = UndoHistory<Step>()
 
-    var undoName: String? { undoSteps.last?.name }
-    var redoName: String? { redoSteps.last?.name }
-    var canUndo: Bool { !undoSteps.isEmpty }
-    var canRedo: Bool { !redoSteps.isEmpty }
+    var undoName: String? { history.undo.last?.name }
+    var redoName: String? { history.redo.last?.name }
+    var canUndo: Bool { !history.undo.isEmpty }
+    var canRedo: Bool { !history.redo.isEmpty }
 
     /// その本の歩みを捨てる(ロック・削除・一覧から外したとき)。
     private func forgetUndo(for ids: Set<String>) {
-        undoSteps = undoSteps.compactMap { $0.removing(ids) }
-        redoSteps = redoSteps.compactMap { $0.removing(ids) }
+        history.compactMap { $0.removing(ids) }
     }
 
     /// 本ごとの直した欄を書き換える操作を、取り消せる 1 歩として行う。**ロックした本は変えない**。書き換えたらその場で DB へ書く。
@@ -1336,21 +1322,19 @@ final class MetadataWorkspace {
 
     private func finishEdit(_ name: String, changed: [String], previous: [String: BookMetadataRowState]) {
         guard !changed.isEmpty else { return }
-        undoSteps.append(Step(name: name, states: previous))
-        if undoSteps.count > Self.undoLimit { undoSteps.removeFirst() }
-        redoSteps.removeAll()
+        history.push(Step(name: name, states: previous))
         refreshRegistration(changed)
         commit(changed)
     }
 
     func undo() {
-        guard let step = undoSteps.popLast() else { return }
-        redoSteps.append(restore(step))
+        guard let step = history.undo.popLast() else { return }
+        history.redo.append(restore(step))
     }
 
     func redo() {
-        guard let step = redoSteps.popLast() else { return }
-        undoSteps.append(restore(step))
+        guard let step = history.redo.popLast() else { return }
+        history.undo.append(restore(step))
     }
 
     /// その操作の前へ戻し、逆向きの 1 歩(戻す前の形)を返す。

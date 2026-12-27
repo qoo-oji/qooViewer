@@ -131,7 +131,7 @@ nonisolated enum BookLoader {
     /// ブロックしうる(stat)ので `FileSystem` の上で呼ぶこと。
     private static func isNotExistingDirectory(_ url: URL, access: borrowing FileAccess) -> Bool {
         notifyReferenceRoutingProbe(for: url)
-        return (try? access.info(url, followingLinks: true, [.kind]).get())?.kind != .folder
+        return access.kind(of: url, followingLinks: true) != .folder
     }
 
     /// StackNest の参照ファイルの本を開く。manifest を問い合わせ、そのページ数ぶんの仮の名前でページを作る(ページはまだ取らない)。
@@ -292,9 +292,7 @@ nonisolated enum BookLoader {
     /// `@concurrent`: 指紋の stat と全ページの組み立てをメインで行わない(呼び出し側の `load` は本を開く経路ではメインで走る。
     /// 2026-10-05 の効率の監査 C4)。
     @concurrent private static func restoredFromStructureCache(url: URL, cache: BookPageListCache) async -> MangaBook? {
-        guard isArchiveFile(url.lastPathComponent),
-              !isPDFFile(url.lastPathComponent), !isEpubFile(url.lastPathComponent)
-        else { return nil }
+        guard isArchiveFile(url.lastPathComponent) else { return nil }
         guard let entry = await cache.pageList(forBookID: url.path),
               entry.schemaVersion == BookPageListCache.Entry.currentSchemaVersion,
               entry.hasNestedArchives == true,
@@ -460,7 +458,7 @@ nonisolated enum BookLoader {
             do {
                 nestedPages = try collectPages(
                     at: ArchiveLocator(rootURL: fileURL),
-                    archive: context.resolver.openRoot(fileURL),
+                    archive: NestedArchiveResolver.openRootArchive(at: fileURL),
                     idPrefix: fileURL.path,
                     sortKeyPrefix: fileURL.path,
                     context: context
@@ -507,7 +505,7 @@ nonisolated enum BookLoader {
     private static func loadArchive(_ url: URL, context: LoadContext) throws -> MangaBook {
         context.progress.didDiscoverArchive()
         let pages = try collectPages(
-            at: ArchiveLocator(rootURL: url), archive: context.resolver.openRoot(url),
+            at: ArchiveLocator(rootURL: url), archive: NestedArchiveResolver.openRootArchive(at: url),
             idPrefix: url.path, sortKeyPrefix: nil, context: context
         )
         guard !pages.isEmpty else { throw BookLoaderError.noPages }
@@ -807,11 +805,8 @@ nonisolated enum BookLoader {
         // 破綻しないよう自前でも行う(重複したままだとPageRef.idが衝突する)。
         // 実在確認はここで行う。メインスレッド外で走るこのメソッドが担うべき仕事で、
         // 未接続のボリューム上のファイルが混ざっていてもUIを止めずに済む。
-        var seenPaths = Set<String>()
-        let existingImageURLs = urls.filter { url in
-            guard isImageFile(url.lastPathComponent), seenPaths.insert(url.path).inserted else { return false }
-            return access.exists(url, followingLinks: true)
-        }
+        let existingImageURLs = urls.filter { isImageFile($0.lastPathComponent) }.uniqued(by: \.path)
+            .filter { access.exists($0, followingLinks: true) }
         guard let firstURL = existingImageURLs.first else { throw BookLoaderError.notFound }
         // 1枚だけ(重複や存在しないファイルを除いた結果を含む)ならloadSingleImageへ。
         // どちらもその場限りの本だが、1枚なら実在パスをidに使えるほうが、ウインドウタイトルの

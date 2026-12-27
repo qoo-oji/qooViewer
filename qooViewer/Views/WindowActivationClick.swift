@@ -140,7 +140,7 @@ final class WindowActivationClickFilter {
     /// 離すイベントを見損ねても(入れ子の追跡ループが食べた・ほかのウインドウへ配られたなど)、出したまま残らないように、
     /// ボタンが離れるまで見続けて下ろす。出したままだと、ウインドウ全体のホイール・右クリックも覆いが受けてしまう。
     private func scheduleStrandedShieldCheck(_ shield: WindowActivationClickShieldView) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak shield] in
+        Task.after(.milliseconds(500)) { [weak self, weak shield] in
             guard let self, let shield, self.raisedShield === shield else { return }
             if NSEvent.pressedMouseButtons & 1 == 0 {
                 self.lowerShield()

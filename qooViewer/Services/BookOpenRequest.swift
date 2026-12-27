@@ -111,8 +111,7 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
         }
         // 同じファイルが2回渡されても1ページにする。PageRefの等値判定はidだけなので、
         // 重複したまま通すと同じページが並び、ページ送り・ジャンプ・レイアウトが混乱する。
-        var seenPaths = Set<String>()
-        let unique = candidates.filter { seenPaths.insert($0.path).inserted }
+        let unique = candidates.uniqued(by: \.path)
         guard unique.count > 1 else {
             self.urls = [first]
             return

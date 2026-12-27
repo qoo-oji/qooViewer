@@ -218,7 +218,7 @@ nonisolated enum CbzExporter {
         // 並べ替え用の数が無ければ、これまでどおり表示用の巻数をそのまま書く。Number は xs:string のため、
         // 「上」「下」のような値もそのまま書ける(EPUBのgroup-positionやPDFのcalibreSI:series_indexと違い、
         // 数値へ丸める必要が無い)。
-        let number = ExportText.trimmed(input.volumeSort) ?? ExportText.cleaned(input.seriesIndex)
+        let number = input.volumeSort?.nonBlank ?? ExportText.cleaned(input.seriesIndex)
         if let number {
             info.number = number
             // Volumeはxs:intのため、整数として解釈できる場合だけ書ける(並べ替え用の 4.5 も書かない)。
@@ -243,7 +243,7 @@ nonisolated enum CbzExporter {
         // 言語は、本の内容ではなくアプリの表示言語設定から決めた推定値にすぎない
         // (BookExportViewModel.exportLanguageCode参照)。元ファイルに明示的な値が書かれて
         // いた場合はそちらのほうが確かなので、空のときだけ埋める。
-        if info.languageISO.isEmpty, let language = ExportText.trimmed(input.language) {
+        if info.languageISO.isEmpty, let language = input.language?.nonBlank {
             info.languageISO = language
         }
         // 右開きを表せるのはYesAndRightToLeftだけ(ComicInfoMangaのコメント参照)。

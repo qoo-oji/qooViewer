@@ -101,15 +101,6 @@ struct ViewerView: View {
     /// ページ一覧パネルを閉じるクリックを拾うNSEventローカルモニタ
     /// (installThumbnailGridDismissMonitorIfNeeded参照)。
     @State private var thumbnailGridDismissMonitor = EventMonitor()
-    /// ページ一覧パネルの上でのホイールスクロール量とピンチ(サムネイルの大きさ)を自前で
-    /// 扱うNSEventローカルモニタ(ThumbnailGridView.installGridEventMonitorが作る)。
-    ///
-    /// **取り付けるのはパネル側だが、預かるのはこちら。** ページ一覧を出したまま
-    /// ウインドウごと閉じられると、パネルの`.onDisappear`は呼ばれないことがあり
-    /// (このリポジトリで確認済みの挙動)、パネル側だけで持つとモニタが残ってしまう。
-    /// ここに置けば、上のthumbnailGridDismissMonitorと同じく`handleOnDisappear`からも
-    /// 確実に外せる。
-    @State private var thumbnailGridEventMonitor = EventMonitor()
     /// 画像と本の書き出し(流れと、待ち・失敗・シートの状態)。
     @StateObject private var export = ViewerExport()
     /// 「新しいウインドウで開く」「新しいタブで開く」(BookWindowOpener)
@@ -519,20 +510,7 @@ struct ViewerView: View {
         ) { (event: NSEvent) -> NSEvent? in
             guard let hostWindow, event.window === hostWindow else { return event }
             guard !showThumbnailGrid, !appState.isSidePanelFloatingOverlay else { return event }
-            // 「情報を見る」のパネルを出している間は、背後の本を送らない(2026-10-04 の監査 V-11。以前は送れて、パネルが黙って
-            // 別のページの情報に変わった)。Esc・Return・Enter で閉じる(ページ一覧と同じ)。修飾キーの付いたキーはメニューへ渡す。
-            if isShowingPageInfoPanel {
-                switch event.type {
-                case .keyDown:
-                    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return event }
-                    if [53, 36, 76].contains(event.keyCode) { isShowingPageInfoPanel = false }
-                    return nil
-                case .scrollWheel, .swipe:
-                    return nil
-                default:
-                    return event
-                }
-            }
+            guard !isShowingPageInfoPanel else { return event }
             let isRightMouseDown: Bool = event.type == .rightMouseDown
             let isControlClick: Bool = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
             let isContextMenuClick: Bool = isRightMouseDown || isControlClick
@@ -692,8 +670,6 @@ struct ViewerView: View {
         scrollMonitor.remove()
         contextClickMonitor.remove()
         thumbnailGridDismissMonitor.remove()
-        // パネル自身の`.onDisappear`からも外す(EventMonitor は外した後の remove を何もしない)。
-        thumbnailGridEventMonitor.remove()
     }
 
     /// handleOnAppearでappStateへ登録した橋渡し(メニューバー・サイドパネル・編集ウインドウ
@@ -824,10 +800,28 @@ struct ViewerView: View {
     /// プログレスバー側の同じもの(toolbarAutoHides参照)。
     private var progressBarAutoHides: Bool { isFullScreen || appState.hideProgressBar }
 
-    /// ツールバーの下端に置いて、その位置を測る(chromeAnswer)。
-    private var toolbarBottomReader: some View {
-        ViewFrameReporter(in: .window) { toolbarBottomYInWindow = $0.minY }
-            .frame(height: 0)
+    /// 面と右クリックの付いたツールバーの帯(常時表示・自動隠しで共通)。
+    private var toolbarBand: some View {
+        toolbar
+            .panelBand(
+                appearance.toolbarSurfaceStyle, isDocked: !toolbarAutoHides, dockedGlass: appearance.toolbarDockedGlass, part: .toolbar)
+            // ツールバー(実際に表示されている帯)の下端が、ウインドウ座標系のどのY座標にあるかを実測する。この位置より上に
+            // マウスがあれば(=ツールバーの表示領域全体のどこであれ)表示を維持する(chromeAnswer参照)。常時表示のときも測るのは、
+            // 「プログレスバーを隠す」だけがONのときに上端(この帯)で反応させるため。以前は測っていなかったので、
+            // ウインドウのどこで動かしてもプログレスバーが出た(2026-12-20)。
+            .overlay(alignment: .bottom) {
+                ViewFrameReporter(in: .window) { toolbarBottomYInWindow = $0.minY }
+                    .frame(height: 0)
+            }
+    }
+
+    /// 同じく、プログレスバーの帯。
+    private var progressBarBand: some View {
+        ProgressBarView(viewModel: viewModel)
+            .measuringHeight(into: $progressBarHeight)
+            .panelBand(
+                appearance.progressBarSurfaceStyle, isDocked: !progressBarAutoHides,
+                dockedGlass: appearance.progressBarDockedGlass, part: .progressBar)
     }
 
     /// bodyから切り出したZStack本体(handleOnAppearのコメント参照)。
@@ -848,26 +842,7 @@ struct ViewerView: View {
         return ZStack {
             VStack(spacing: 0) {
                 if !toolbarAutoHides {
-                    // 常時表示の帯の背後(ウインドウ内)には何も描かれていないので、SwiftUIの
-                    // Materialではぼかす対象が無い。環境設定「外観」の「ウインドウの背後を
-                    // 透かす」がONのときだけ、ウインドウの背後(デスクトップ/他のウインドウ)を
-                    // 透かす.behindWindowのすりガラスを敷く(ユーザー要望: のっぺりして
-                    // 見えるので背後が少しだけ透けて見えるように。既定はOFFで従来どおり
-                    // 色の層だけ。panelSurfaceBackground(_:behindWindowMaterial:in:)の
-                    // コメント参照)。.titlebarはすぐ上のタイトルバーと同系の控えめな
-                    // マテリアルで、タイトルバーから帯まで質感が途切れずつながって見える。
-                    toolbar
-                        .panelSurfaceBackground(
-                            appearance.toolbarSurfaceStyle,
-                            behindWindowMaterial: appearance.toolbarDockedGlass ? .titlebar : nil,
-                            in: Rectangle()
-                        )
-                        // 帯を右クリックしたら「ツールバーを隠す」(ユーザー要望)。背景を敷いた
-                        // 後に付けることで、ボタンの無い余白も含めた帯全体が対象になる。
-                        .panelPartContextMenu(for: .toolbar)
-                        // 「プログレスバーを隠す」だけがONのときも、上端(この帯)で反応させる。以前は測っていなかったので、
-                        // ウインドウのどこで動かしてもプログレスバーが出た(2026-12-20)。
-                        .overlay(alignment: .bottom) { toolbarBottomReader }
+                    toolbarBand
                     Divider()
                 }
                 pageArea
@@ -878,60 +853,24 @@ struct ViewerView: View {
                         contextMenuContent
                     }
                 if !progressBarAutoHides {
-                    // ツールバー側と同じ(すぐ上のコメント参照)。
-                    ProgressBarView(viewModel: viewModel)
-                        .measuringHeight(into: $progressBarHeight)
-                        .panelSurfaceBackground(
-                            appearance.progressBarSurfaceStyle,
-                            behindWindowMaterial: appearance.progressBarDockedGlass ? .titlebar : nil,
-                            in: Rectangle()
-                        )
-                        // ツールバーと同じ(すぐ上のコメント参照)。こちらは「プログレスバーを隠す」。
-                        .panelPartContextMenu(for: .progressBar)
+                    progressBarBand
                 }
             }
 
             if toolbarAutoHides {
                 VStack(spacing: 0) {
-                    toolbar
-                        // 背景の濃さと重ね色は環境設定「外観」に従う(ユーザー要望)。
-                        // 既定値では従来の .background(.ultraThinMaterial) と同じ描画になる。
-                        .panelSurfaceBackground(
-                            appearance.toolbarSurfaceStyle, material: .ultraThinMaterial, in: Rectangle()
-                        )
-                        // 常時表示のときと同じ(すぐ上の分岐のコメント参照)。
-                        .panelPartContextMenu(for: .toolbar)
-                        // ツールバー(実際に表示されている帯)の下端が、ウインドウ座標系の
-                        // どのY座標にあるかを実測する。この位置より上にマウスがあれば
-                        // (=ツールバーの表示領域全体のどこであれ)表示を維持する
-                        // (chromeAnswer参照)。
-                        .overlay(alignment: .bottom) { toolbarBottomReader }
+                    toolbarBand
                     Spacer(minLength: 0)
                 }
-                .opacity(showToolbarOverlay ? 1 : 0)
-                .allowsHitTesting(showToolbarOverlay)
-                // 1pt だけ滑らせて出す。止まったカーソルの下に現れたボタンの `onHover` は、当たり判定が付くだけでは動かすまで呼ばれず、
-                // ツールチップが出なかった(2026-12-23 の実測。位置が変わると判定し直される ―― 0.01pt では足りなかった)。
-                .offset(y: showToolbarOverlay ? 0 : -1)
-                .animation(.easeInOut(duration: 0.15), value: showToolbarOverlay)
+                .edgeRevealed(showToolbarOverlay, from: -1)
             }
 
             if progressBarAutoHides {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    ProgressBarView(viewModel: viewModel)
-                        .measuringHeight(into: $progressBarHeight)
-                        // ツールバー側と同じ(すぐ上のコメント参照)。
-                        .panelSurfaceBackground(
-                            appearance.progressBarSurfaceStyle, material: .ultraThinMaterial, in: Rectangle()
-                        )
-                        // 常時表示のときと同じ(すぐ上の分岐のコメント参照)。
-                        .panelPartContextMenu(for: .progressBar)
+                    progressBarBand
                 }
-                .opacity(showProgressBarOverlay ? 1 : 0)
-                .allowsHitTesting(showProgressBarOverlay)
-                .offset(y: showProgressBarOverlay ? 0 : 1)  // ツールバー側と同じ
-                .animation(.easeInOut(duration: 0.15), value: showProgressBarOverlay)
+                .edgeRevealed(showProgressBarOverlay, from: 1)
             }
 
             // ブックマークの追加/削除トグルなどを操作したときのフィードバック表示(ユーザー要望)。ツールバー・プログレスバーの自動隠し
@@ -945,16 +884,8 @@ struct ViewerView: View {
             // ブックマーク追加のトーストが重なっても互いに隠れないようにするため)。
             if let zoomIndicatorPercent {
                 VStack {
-                    Text(verbatim: "\(zoomIndicatorPercent)%")
-                        .font(.callout)
+                    OverlayToast(message: "\(zoomIndicatorPercent)%")
                         .monospacedDigit()
-                        .panelOutlinedContent()
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .panelSurfaceBackground(
-                            appearance.overlaySurfaceStyle, material: .ultraThinMaterial, in: Capsule()
-                        )
-                        .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
                         .padding(.top, 56)
                     Spacer()
                 }
@@ -997,8 +928,7 @@ struct ViewerView: View {
                             relay.send { $0.toggleBookmark(atIndex: index) }
                         },
                         onPanelScreenFrameChange: { thumbnailPanelScreenFrame = $0 },
-                        onColumnCountChange: { thumbnailGridColumns = $0 },
-                        eventMonitor: thumbnailGridEventMonitor
+                        onColumnCountChange: { thumbnailGridColumns = $0 }
                     )
                 }
                 .transition(.opacity)
@@ -1017,16 +947,7 @@ struct ViewerView: View {
             if isShowingPageInfoPanel {
                 ZStack {
                     ThumbnailGridBackdropView(isPresented: $isShowingPageInfoPanel)
-                    Group {
-                        if let pageInfoPanelPageKey {
-                            PageInfoPanelContent(viewModel: viewModel, pageKey: pageInfoPanelPageKey)
-                        } else {
-                            // 開いた時点のページが引けなかった(範囲外)。PageInfoPanelContent の「取得できない」と同じ文言。
-                            Text("Information Unavailable")
-                                .panelOutlinedContent()
-                                .padding(16)
-                        }
-                    }
+                    PageInfoPanelContent(viewModel: viewModel, pageKey: pageInfoPanelPageKey)
                     .panelSurfaceBackground(
                         appearance.overlaySurfaceStyle,
                         material: .regularMaterial,
@@ -1494,13 +1415,13 @@ struct ViewerView: View {
     /// から使う。
     private var spreadLeftPageIndex: Int {
         guard let partnerPageIndex else { return viewModel.currentIndex }
-        return viewModel.readingDirection == .rightToLeft ? partnerPageIndex : viewModel.currentIndex
+        return isRightToLeft ? partnerPageIndex : viewModel.currentIndex
     }
 
     /// spreadLeftPageIndexと対になる、画面上「右」に表示されているページのインデックス。
     private var spreadRightPageIndex: Int {
         guard let partnerPageIndex else { return viewModel.currentIndex }
-        return viewModel.readingDirection == .rightToLeft ? viewModel.currentIndex : partnerPageIndex
+        return isRightToLeft ? viewModel.currentIndex : partnerPageIndex
     }
 
     /// コンテキストメニュー「情報を見る」(ユーザー要望)向け、右クリック位置(isLastContextClickOnLeftHalf)
@@ -1518,11 +1439,7 @@ struct ViewerView: View {
     /// viewModel(@StateObject)のbookmarks/currentIndex/currentImagesを読むだけなので、
     /// いずれかが変化すればこのビューの再描画に合わせて自動的に最新の値になる。
     private var isCurrentPageBookmarked: Bool {
-        if viewModel.bookmarks.contains(where: { $0.pageIndex == viewModel.currentIndex }) {
-            return true
-        }
-        guard let partnerPageIndex else { return false }
-        return viewModel.bookmarks.contains { $0.pageIndex == partnerPageIndex }
+        viewModel.bookmarks.contains { $0.pageIndex == viewModel.currentIndex || $0.pageIndex == partnerPageIndex }
     }
 
     /// ボタン・メニューの項目の閉包。`actionRelay` だけを捕まえる(ViewerActionRelay の型コメント。ViewerView を捕まえない)。
@@ -1536,6 +1453,8 @@ struct ViewerView: View {
     private func performing(_ action: ViewerAction) -> () -> Void {
         relayed { $0.perform(action) }
     }
+
+    private var isRightToLeft: Bool { viewModel.readingDirection == .rightToLeft }
 
     private var toolbar: some View {
         // ボタンはサイドパネルのボタンと同じ見た目(枠なし・15ptのアイコン・32x28のタップ領域。
@@ -1558,12 +1477,9 @@ struct ViewerView: View {
             // 次の画像/前の画像(見開き時は2枚、単ページ時は1枚移動。読み方向によって左右の意味が入れ替わる)
             HStack(spacing: 0) {
                 PanelIconButton(
-                    systemName: "chevron.left.2", help: viewModel.readingDirection == .rightToLeft ? "Next Image" : "Previous Image",
-                    action: relayed { $0.viewModel.advance(forward: $0.viewModel.readingDirection == .rightToLeft) })
-
+                    systemName: "chevron.left.2", help: isRightToLeft ? "Next Image" : "Previous Image", action: performing(.spatialLeft))
                 PanelIconButton(
-                    systemName: "chevron.right.2", help: viewModel.readingDirection == .leftToRight ? "Next Image" : "Previous Image",
-                    action: relayed { $0.viewModel.advance(forward: $0.viewModel.readingDirection == .leftToRight) })
+                    systemName: "chevron.right.2", help: isRightToLeft ? "Previous Image" : "Next Image", action: performing(.spatialRight))
             }
 
             // 1枚だけ次の画像/前の画像(見開きのページの組み合わせがずれたときの調整用)。
@@ -1572,12 +1488,11 @@ struct ViewerView: View {
             // (詳細はViewerViewModel.isPageShiftLocked参照)。
             HStack(spacing: 0) {
                 PanelIconButton(
-                    systemName: "chevron.left", help: viewModel.readingDirection == .rightToLeft ? "Next Image by One" : "Previous Image by One",
-                    action: relayed { $0.viewModel.shiftByOnePage(forward: $0.viewModel.readingDirection == .rightToLeft) })
-
+                    systemName: "chevron.left", help: isRightToLeft ? "Next Image by One" : "Previous Image by One",
+                    action: performing(.shiftOnePageLeft))
                 PanelIconButton(
-                    systemName: "chevron.right", help: viewModel.readingDirection == .leftToRight ? "Next Image by One" : "Previous Image by One",
-                    action: relayed { $0.viewModel.shiftByOnePage(forward: $0.viewModel.readingDirection == .leftToRight) })
+                    systemName: "chevron.right", help: isRightToLeft ? "Previous Image by One" : "Next Image by One",
+                    action: performing(.shiftOnePageRight))
             }
             .disabled(viewModel.isPageShiftLocked)
 
@@ -1620,8 +1535,7 @@ struct ViewerView: View {
 
                 if viewModel.pageCount > 0 {
                     Text("(\(viewModel.currentIndex + 1) / \(viewModel.pageCount))")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote(.subheadline)
                         // ページを送るたびに幅が動いてタイトルが左右に揺れないよう、
                         // 数字の字幅を固定する。
                         .monospacedDigit()
@@ -1685,17 +1599,15 @@ struct ViewerView: View {
     /// そのまま呼ぶことで、実装の重複や挙動のズレを防いでいる。
     @ViewBuilder
     private var contextMenuContent: some View {
-        let isRightToLeft = viewModel.readingDirection == .rightToLeft
-
         Menu("Page Navigation") {
-            Button("Move to Next", action: performing(isRightToLeft ? .spatialLeft : .spatialRight))
-            Button("Move to Previous", action: performing(isRightToLeft ? .spatialRight : .spatialLeft))
+            Button("Move to Next", action: performing(.move(toNext: true, isRightToLeft: isRightToLeft)))
+            Button("Move to Previous", action: performing(.move(toNext: false, isRightToLeft: isRightToLeft)))
 
             Divider()
 
-            Button("Shift One Page to Next", action: performing(isRightToLeft ? .shiftOnePageLeft : .shiftOnePageRight))
+            Button("Shift One Page to Next", action: performing(.shiftOnePage(toNext: true, isRightToLeft: isRightToLeft)))
                 .disabled(viewModel.isPageShiftLocked)
-            Button("Shift One Page to Previous", action: performing(isRightToLeft ? .shiftOnePageRight : .shiftOnePageLeft))
+            Button("Shift One Page to Previous", action: performing(.shiftOnePage(toNext: false, isRightToLeft: isRightToLeft)))
                 .disabled(viewModel.isPageShiftLocked)
 
             Divider()
@@ -1712,8 +1624,7 @@ struct ViewerView: View {
                 Button("Go to Next Book", action: performing(.nextBook))
             }
         } else {
-            Button("Book Navigation") {}
-                .disabled(true)
+            DisabledSubmenu("Book Navigation")
         }
 
         Divider()
@@ -1782,10 +1693,9 @@ struct ViewerView: View {
         // ViewFrameReporterのコメント参照。
         // DBへ書かない本(シークレットウインドウ、またはその場限りの本)ではレイアウトを
         // 保存できないので、サブメニューごと無効にする。**`.contextMenu` の中の `Menu` に `.disabled` は効かない**
-        // (親が押せる見た目のまま残る。CLAUDE.md)ので、押せない Button で描く(DisabledSubmenu と同じ。2026-09-19)。
+        // (親が押せる見た目のまま残る)ので `DisabledSubmenu` で描く(2026-09-19)。
         if viewModel.recording == .discarded {
-            Button("Layout") {}
-                .disabled(true)
+            DisabledSubmenu("Layout")
         } else {
             Menu("Layout") {
                 Button("Auto-Layout Based on Current View", action: relayed { $0.isShowingAutoLayoutConfirmation = true })
@@ -1800,8 +1710,7 @@ struct ViewerView: View {
         // 記録を残さない本(シークレットウインドウなど)でも回せる(メモリの上だけ。ViewerViewModel.rotatePage)ので淡色にしない。
         // 中身の差し替えを確かめている間だけは回さないので淡色(`.contextMenu` の中の `Menu` に `.disabled` は効かないので、押せない Button)。
         if !viewModel.canRotatePages {
-            Button("Rotate Image") {}
-                .disabled(true)
+            DisabledSubmenu("Rotate Image")
         } else {
             Menu("Rotate Image") { rotationMenuItems(forPageIndex: clickedPageIndex) }
         }
@@ -1941,22 +1850,14 @@ struct ViewerView: View {
     /// レイアウトサブメニュー(コンテキストメニュー・メニューバー共通の構成)の、1ページ分の
     /// 項目群(設計コンセプト3.2節)。「レイアウト情報を削除する」は、既にそのページへ
     /// レイアウト上書きが設定されている場合のみ表示する。
-    @ViewBuilder
     private func layoutStateMenuItems(forPageIndex pageIndex: Int) -> some View {
-        let set = { (state: PageLayoutState) in
-            relayed { $0.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: state, in: $0.viewModel) }
-        }
-        Button("Set as Single Page", action: set(.single))
-        Button("Set as Spread Right Page", action: set(.spreadRight))
-        Button("Set as Spread Left Page", action: set(.spreadLeft))
-        Button("Set as Excluded (Hidden)", action: set(.excluded))
-        if viewModel.hasPageLayoutOverride(atIndex: pageIndex) {
-            Divider()
-            Button("Delete Layout Info", action: relayed {
-                $0.viewModel.clearPageLayout(atIndex: pageIndex)
-                $0.syncMenuCheckmarkState()
-            })
-        }
+        let relay = actionRelay
+        return PageLayoutMenuItems(hasOverride: viewModel.hasPageLayoutOverride(atIndex: pageIndex), set: { state in
+            relay.send { $0.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: state, in: $0.viewModel) }
+        }, clear: relayed {
+            $0.viewModel.clearPageLayout(atIndex: pageIndex)
+            $0.syncMenuCheckmarkState()
+        })
     }
 
     /// 「画像を回転」サブメニュー(右クリックメニュー)の、1ページ分の項目(PageRotationMenuItems。メニューバーと同じ)。
@@ -1979,10 +1880,10 @@ struct ViewerView: View {
     /// pageArea と showActualSizeWindow の両方で同じ並び替えロジックが必要なため、
     /// ロジックの重複(将来どちらかだけ直し忘れるバグの元)を避けるために1箇所にまとめている。
     private var orderedCurrentImages: [CGImage] {
-        viewModel.readingDirection == .rightToLeft
-            ? Array(viewModel.currentImages.reversed())
-            : viewModel.currentImages
+        inScreenOrder(viewModel.currentImages)
     }
+
+    private func inScreenOrder(_ images: [CGImage]) -> [CGImage] { isRightToLeft ? images.reversed() : images }
 
     /// pageAreaが実際に描画するスロット列(画面上の左→右の順)。
     ///
@@ -2017,10 +1918,7 @@ struct ViewerView: View {
         else {
             return orderedCurrentSlots
         }
-        let orderedSourceImages = viewModel.readingDirection == .rightToLeft
-            ? Array(viewModel.highResolutionSourceImages.reversed())
-            : viewModel.highResolutionSourceImages
-        return slots(forOrderedImages: orderedSourceImages)
+        return slots(forOrderedImages: inScreenOrder(viewModel.highResolutionSourceImages))
     }
 
     /// ページ本体を実際に描画するときに使うスロット列。ピンチ拡大中は、より高解像度の
@@ -3060,7 +2958,7 @@ struct ViewerView: View {
             isPinchZoomed: viewModel.pinchZoomFactor > 1,
             isPinchZoomedToMax: isPinchZoomedToLimit,
             isSpreadMode: viewModel.displayMode == .spread,
-            isRightToLeft: viewModel.readingDirection == .rightToLeft,
+            isRightToLeft: isRightToLeft,
             scalingMode: viewModel.scalingMode,
             isContrastCorrectionEnabled: viewModel.isContrastCorrectionEnabled,
             isPageShiftLocked: viewModel.isPageShiftLocked,
@@ -3079,17 +2977,17 @@ struct ViewerView: View {
         guard let action else { return }
         switch action {
         case .spatialLeft:
-            viewModel.advance(forward: viewModel.readingDirection == .rightToLeft)
+            viewModel.advance(forward: isRightToLeft)
         case .spatialRight:
-            viewModel.advance(forward: viewModel.readingDirection == .leftToRight)
+            viewModel.advance(forward: !isRightToLeft)
         case .moveNext:
             viewModel.advance(forward: true)
         case .movePrevious:
             viewModel.advance(forward: false)
         case .shiftOnePageLeft:
-            viewModel.shiftByOnePage(forward: viewModel.readingDirection == .rightToLeft)
+            viewModel.shiftByOnePage(forward: isRightToLeft)
         case .shiftOnePageRight:
-            viewModel.shiftByOnePage(forward: viewModel.readingDirection == .leftToRight)
+            viewModel.shiftByOnePage(forward: !isRightToLeft)
         case .firstPage:
             viewModel.jump(toPageIndex: 0)
         case .lastPage:
@@ -3097,15 +2995,9 @@ struct ViewerView: View {
         // 画面上の右端/左端に来る側へ飛ぶ。右開き(右→左に読み進む)なら右端が先頭ページ、
         // 左開きなら右端が最終ページになる(spatialLeft/spatialRightと同じ判定の仕方)。
         case .spatialEndRight:
-            viewModel.jump(
-                toPageIndex: viewModel.readingDirection == .rightToLeft
-                    ? 0 : viewModel.pageCount - 1
-            )
+            viewModel.jump(toPageIndex: isRightToLeft ? 0 : viewModel.pageCount - 1)
         case .spatialEndLeft:
-            viewModel.jump(
-                toPageIndex: viewModel.readingDirection == .rightToLeft
-                    ? viewModel.pageCount - 1 : 0
-            )
+            viewModel.jump(toPageIndex: isRightToLeft ? viewModel.pageCount - 1 : 0)
         case .jumpToPercentile0, .jumpToPercentile10, .jumpToPercentile20, .jumpToPercentile30,
              .jumpToPercentile40, .jumpToPercentile50, .jumpToPercentile60, .jumpToPercentile70,
              .jumpToPercentile80, .jumpToPercentile90:
@@ -3125,9 +3017,9 @@ struct ViewerView: View {
         case .scrollToPageEnd:
             scrollToPageCorner(atEnd: true)
         case .scrollAndMoveSpatialLeft:
-            scrollByOneScreen(forward: viewModel.readingDirection == .rightToLeft)
+            scrollByOneScreen(forward: isRightToLeft)
         case .scrollAndMoveSpatialRight:
-            scrollByOneScreen(forward: viewModel.readingDirection == .leftToRight)
+            scrollByOneScreen(forward: !isRightToLeft)
         case .scrollUp:
             scrollByStep(dx: 0, dy: -1)
         case .scrollDown:
@@ -3258,19 +3150,17 @@ struct ViewerView: View {
     /// ない設計。ViewerViewModel.addBookmark(atIndex:)直後のコメント参照)、コンテキストの分裂とは無関係に
     /// 引き続きこの経路を使う。
     private func toggleCurrentPageBookmark() {
-        guard let bookmarkStore = appState.bookmarkStore else { return }
-        let candidateIndices = [viewModel.currentIndex, partnerPageIndex].compactMap { $0 }
-        let toDelete = viewModel.storedBookmarksShown(atPageIndices: candidateIndices, in: bookmarkStore)
-            .sorted { $0.pageIndex < $1.pageIndex }
+        toggleBookmark(atPageIndices: [viewModel.currentIndex, partnerPageIndex].compactMap { $0 }) { addCurrentPageBookmark() }
+    }
 
-        if !toDelete.isEmpty {
-            let names = toDelete.map(\.name)
-            // 取り消せる削除(⌘Z。DataUndoStack)。
-            DataUndoStack.deleteBookmarks(toDelete, in: bookmarkStore, recordingOn: appState.dataUndo)
-            showToast(bookmarkRemovalToastMessage(for: names))
-        } else {
-            addCurrentPageBookmark()
-        }
+    /// `indices` のページに付いているブックマークをすべて削除する(取り消せる。⌘Z。DataUndoStack)。1 つも無ければ `add`。
+    private func toggleBookmark(atPageIndices indices: [Int], add: () -> Void) {
+        guard let bookmarkStore = appState.bookmarkStore else { return }
+        let toDelete = viewModel.storedBookmarksShown(atPageIndices: indices, in: bookmarkStore)
+            .sorted { $0.pageIndex < $1.pageIndex }
+        guard !toDelete.isEmpty else { return add() }
+        DataUndoStack.deleteBookmarks(toDelete, in: bookmarkStore, recordingOn: appState.dataUndo)
+        showToast(bookmarkRemovalToastMessage(for: toDelete.map(\.name)))
     }
 
     /// クリック位置の無い経路の「今のページを追加」。toggleCurrentPageBookmark(ツールバー・メニュー・キー)の追加側と、
@@ -3323,14 +3213,7 @@ struct ViewerView: View {
     /// (相方ページには触れない。ユーザー報告: 見開き左の画像を右クリックしても見開き右が
     /// ブックマークされてしまう不具合の修正)。
     private func toggleBookmark(atIndex index: Int) {
-        guard let bookmarkStore = appState.bookmarkStore else { return }
-        if let existing = viewModel.storedBookmarksShown(atPageIndices: [index], in: bookmarkStore).first {
-            let name = existing.name
-            DataUndoStack.deleteBookmarks([existing], in: bookmarkStore, recordingOn: appState.dataUndo)
-            showToast(bookmarkRemovalToastMessage(for: [name]))
-        } else {
-            addBookmarkWithToast(atIndex: index)
-        }
+        toggleBookmark(atPageIndices: [index]) { addBookmarkWithToast(atIndex: index) }
     }
 
     /// コンテキストメニューのブックマーク項目(見開き表示中)のラベル文言。クリックした側
@@ -3356,14 +3239,7 @@ struct ViewerView: View {
 
     /// ページ一覧の矢印キー。グリッドの並び(左上から右へ)どおりに動かし、そのページを表示する(`GridKeyboardNavigation`)。
     private func moveThumbnailGridCursor(_ keyCode: UInt16) {
-        let direction: GridKeyboardNavigation.Direction
-        switch keyCode {
-        case 123: direction = .left
-        case 124: direction = .right
-        case 125: direction = .down
-        default: direction = .up
-        }
-        guard let target = GridKeyboardNavigation.target(
+        guard let direction = GridKeyboardNavigation.Direction(keyCode: keyCode), let target = GridKeyboardNavigation.target(
             from: thumbnailGridCursor ?? viewModel.currentIndex, count: viewModel.pageCount,
             columns: thumbnailGridColumns, direction: direction
         ) else { return }
@@ -3495,6 +3371,16 @@ struct ViewerView: View {
 }
 
 private extension View {
+    /// カーソルを端に寄せている間だけ出す帯。1pt(`y`)だけ滑らせて出す ―― 止まったカーソルの下に現れたボタンの `onHover` は、
+    /// 当たり判定が付くだけでは動かすまで呼ばれず、ツールチップが出なかった(2026-12-23 の実測。位置が変わると判定し直される ――
+    /// 0.01pt では足りなかった)。
+    func edgeRevealed(_ isShown: Bool, from y: CGFloat) -> some View {
+        opacity(isShown ? 1 : 0)
+            .allowsHitTesting(isShown)
+            .offset(y: isShown ? 0 : y)
+            .animation(.easeInOut(duration: 0.15), value: isShown)
+    }
+
     /// このビューが実際に描画された高さを、渡されたBindingへ書き込み続ける。自動隠し中の
     /// プログレスバーで、「マウスが近づいたら表示する」判定の反応領域(しきい値)を、
     /// 固定値ではなく実際の表示サイズに追従させるために使う(progressBarHeightの

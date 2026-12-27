@@ -162,12 +162,7 @@ nonisolated extension ItemSortOption {
         case .name, .title, .dateCreated, .dateModified: return keys.indices.sorted { byName($0, $1, wanted) }
         }
         return keys.indices.sorted { l, r in
-            switch (values[l], values[r]) {
-            case let (left?, right?) where left != right: ascending ? left < right : left > right
-            case (.some, nil): true
-            case (nil, .some): false
-            default: byName(l, r, .orderedAscending)
-            }
+            Date?.precedes(values[l], values[r], ascending: ascending) ?? byName(l, r, .orderedAscending)
         }
     }
 }

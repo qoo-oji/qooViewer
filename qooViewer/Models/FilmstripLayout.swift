@@ -14,7 +14,7 @@ nonisolated enum FilmstripLayout {
         atX x: CGFloat, width: CGFloat, pageCount: Int, isRightToLeft: Bool
     ) -> Int {
         guard width > 0, pageCount > 0 else { return 0 }
-        let rawFraction = min(max(x / width, 0), 1)
+        let rawFraction = (0...1).clamping(x / width)
         let fraction = isRightToLeft ? (1 - rawFraction) : rawFraction
         return min(Int(fraction * CGFloat(pageCount)), pageCount - 1)
     }
@@ -26,9 +26,9 @@ nonisolated enum FilmstripLayout {
     static func highlightSlot(atX x: CGFloat, width: CGFloat, visibleCount: Int) -> Int {
         guard visibleCount > 0 else { return 0 }
         guard width > 0 else { return visibleCount / 2 }
-        let rawFraction = min(max(x / width, 0), 1)
+        let rawFraction = (0...1).clamping(x / width)
         let slot = Int((rawFraction * CGFloat(visibleCount - 1)).rounded())
-        return min(max(slot, 0), visibleCount - 1)
+        return (0...(visibleCount - 1)).clamping(slot)
     }
 
     /// フィルムストリップに並べるページの範囲。
@@ -45,7 +45,7 @@ nonisolated enum FilmstripLayout {
         if pageCount <= visibleCount {
             return 0...(pageCount - 1)
         }
-        let clampedSlot = min(max(slot, 0), visibleCount - 1)
+        let clampedSlot = (0...(visibleCount - 1)).clamping(slot)
         var start: Int
         var end: Int
         if isRightToLeft {

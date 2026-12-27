@@ -135,26 +135,16 @@ nonisolated enum PDFCatalogAugmenter {
               let catalog = document.catalog
         else { return false }
 
-        if augmentation.xmpPacket != nil {
-            var stream: CGPDFStreamRef?
-            guard CGPDFDictionaryGetStream(catalog, "Metadata", &stream) else { return false }
-        }
+        if augmentation.xmpPacket != nil, PDFDictionary.stream(catalog, "Metadata") == nil { return false }
         if let expected = augmentation.pageLayout {
-            guard name(inCatalog: catalog, key: "PageLayout") == expected else { return false }
+            guard PDFDictionary.name(catalog, "PageLayout") == expected else { return false }
         }
         if let expected = augmentation.viewerPreferencesDirection {
-            var preferences: CGPDFDictionaryRef?
-            guard CGPDFDictionaryGetDictionary(catalog, "ViewerPreferences", &preferences),
-                  let preferences, name(inCatalog: preferences, key: "Direction") == expected
+            guard let preferences = PDFDictionary.dictionary(catalog, "ViewerPreferences"),
+                  PDFDictionary.name(preferences, "Direction") == expected
             else { return false }
         }
         return true
-    }
-
-    private static func name(inCatalog dictionary: CGPDFDictionaryRef, key: String) -> String? {
-        var value: UnsafePointer<Int8>?
-        guard CGPDFDictionaryGetName(dictionary, key, &value), let value else { return nil }
-        return String(cString: value)
     }
 
     // MARK: - 追記するバイト列の組み立て
@@ -363,7 +353,7 @@ nonisolated enum PDFCatalogAugmenter {
         let trailerKeyword = Array("trailer".utf8)
 
         while position < bytes.count {
-            if matches(trailerKeyword, in: bytes, at: position) {
+            if bytes.hasBytes(trailerKeyword, at: position) {
                 return (offsets, position)
             }
             guard let first = integer(in: bytes, from: position),
@@ -417,15 +407,10 @@ nonisolated enum PDFCatalogAugmenter {
         return position > start ? (value, position) : nil
     }
 
-    private static func matches(_ needle: [UInt8], in haystack: [UInt8], at index: Int) -> Bool {
-        guard index >= 0, index + needle.count <= haystack.count else { return false }
-        return Array(haystack[index..<(index + needle.count)]) == needle
-    }
-
     private static func lastRange(of needle: [UInt8], in haystack: [UInt8]) -> Range<Int>? {
         guard !needle.isEmpty, haystack.count >= needle.count else { return nil }
         for start in stride(from: haystack.count - needle.count, through: 0, by: -1)
-        where matches(needle, in: haystack, at: start) {
+        where haystack.hasBytes(needle, at: start) {
             return start..<(start + needle.count)
         }
         return nil
@@ -438,7 +423,7 @@ nonisolated enum PDFCatalogAugmenter {
               let generation = integer(in: bytes, from: number.end)
         else { return nil }
         let keywordStart = skipWhitespace(in: bytes, from: generation.end)
-        guard matches(Array("obj".utf8), in: bytes, at: keywordStart) else { return nil }
+        guard bytes.hasBytes(Array("obj".utf8), at: keywordStart) else { return nil }
         return 0..<(keywordStart + 3)
     }
 
@@ -508,7 +493,7 @@ nonisolated enum PDFCatalogAugmenter {
     private static func find(key: String, in bytes: [UInt8]) -> Int? {
         let needle = Array("/\(key)".utf8)
         guard bytes.count >= needle.count else { return nil }
-        for start in 0...(bytes.count - needle.count) where matches(needle, in: bytes, at: start) {
+        for start in 0...(bytes.count - needle.count) where bytes.hasBytes(needle, at: start) {
             // "/Size"が"/SizeExtra"のような別の名前の先頭に一致してしまわないようにする。
             let next = start + needle.count
             if next < bytes.count, isRegularCharacter(bytes[next]) { continue }
@@ -535,7 +520,7 @@ nonisolated enum PDFCatalogAugmenter {
               let generation = integer(in: bytes, from: number.end)
         else { return nil }
         let keywordStart = skipWhitespace(in: bytes, from: generation.end)
-        guard matches([UInt8(ascii: "R")], in: bytes, at: keywordStart) else { return nil }
+        guard bytes.hasBytes([UInt8(ascii: "R")], at: keywordStart) else { return nil }
         return number.value
     }
 

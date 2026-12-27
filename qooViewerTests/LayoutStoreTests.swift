@@ -545,6 +545,103 @@ struct LayoutStoreTests {
         #expect(library.layouts.applyBookRelocation(plan) == 1)
         #expect(library.layouts.bookLayoutSettings(forBookID: "/qooViewerTests/relocate/new.cbz")?.updatedAt == Self.olderDate)
     }
+
+    /// 待っている間に本が移った、という知らせを `work` の最初の待ちの間に出す。
+    private func moving(_ old: String, to new: String, during work: @escaping @MainActor () async throws -> Void) async throws {
+        var started = false
+        let task = Task { started = true; try await work() }
+        while !started { await Task.yield() }  // 待ち: 最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
+        BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: URL(filePath: old), to: URL(filePath: new))]))
+        try await task.value
+    }
+
+    @Test("開いていない本へブックマークを足している間に本が移ったら、移った先の本に、移った先のページの鍵で書く")
+    func bookmarksForUnopenedBooksFollowAMove() async throws {
+        let library = try InMemoryLibrary(label: "bookmark-follow")
+        defer { library.close() }
+        let (old, new) = ("/架空/follow/棚", "/架空/moved/棚")
+        try await moving(old, to: new) {
+            _ = await library.bookmarks.addBookmark(
+                toUnopenedBook: old, pageIndex: 0, pageKey: old + "/001.png", name: "Page 1",
+                records: library.layouts.records, recording: { _ in .kept })
+        }
+        #expect(library.bookmarks.bookmarks(forBookID: old).isEmpty)
+        #expect(library.bookmarks.bookmarks(forBookID: new).map(\.pageKey) == [new + "/001.png"])
+    }
+
+    @Test("コレクションへ足す材料を作っている間に本が移ったら、移った先の本で作り直す")
+    func collectionAddsFollowAMove() async throws {
+        let temporary = try TemporaryDirectory("collection-follow")
+        let (old, new) = (temporary.file("a.cbz"), temporary.file("b.cbz"))
+        for url in [old, new] { try Data("book".utf8).write(to: url) }
+        var items: [CollectionStore.PendingItem] = []
+        try await moving(old.path, to: new.path) { items = await CollectionStore.makePendingItems(for: [old]).items }
+        #expect(items.map(\.url.lastPathComponent) == ["b.cbz"])
+    }
+
+    @Test("保存データを読み込んでいる間に本が移ったら、移った先の本に、移った先のページの鍵で書く")
+    func importsFollowAMove() async throws {
+        typealias Import = LibraryImportExportService
+        let library = try InMemoryLibrary(label: "import-follow")
+        defer { library.close() }
+        let (old, new) = ("/架空/follow/棚", "/架空/moved/棚")
+        let stores = library.stores
+        var summary = Import.ImportSummary()
+        let layout = ExportedBookLayoutEntry(
+            bookID: old, layout: ExportedBookLayout(pageOrder: [old + "/002.png", old + "/001.png"]))
+        let bookmark = ExportedBookmarkEntry(bookID: old, bookmarks: [ExportedBookmark(page: old + "/001.png", name: "一枚目")])
+        let metadata = ExportedBookMetadataEntry(bookID: old, author: "", title: "題名", series: "", seriesIndex: "")
+        let state = ExportedBookReadingState(
+            bookID: old, lastPageIndex: 0, lastPageKey: old + "/001.png", displayMode: "", readingDirection: "", scalingMode: "",
+            updatedAt: Self.olderDate)
+        let steps: [@MainActor () async -> Void] = [
+            { await Import.applyLayouts([layout], policy: .merge, stores: stores, cachesPageList: false, summary: &summary) },
+            { await Import.applyBookmarks([bookmark], policy: .merge, stores: stores, cachesPageList: false, summary: &summary) },
+            { await Import.applyMetadata([metadata], policy: .merge, stores: stores, summary: &summary) },
+            { await Import.applyReadingStates([state], policy: .merge, stores: stores, summary: &summary) },
+        ]
+        for step in steps { try await moving(old, to: new, during: step) }
+        #expect(library.layouts.bookLayoutSettings(forBookID: new)?.pageOrderOverride == [new + "/002.png", new + "/001.png"])
+        #expect(library.bookmarks.bookmarks(forBookID: new).map(\.pageKey) == [new + "/001.png"])
+        #expect(library.metadata.metadata(forBookID: new)?.title == "題名")
+        let states = ReadingStates(records: library.records)
+        #expect(states.entry(forBookID: new)?.row.lastPageKey == new + "/001.png")
+        #expect(library.layouts.bookLayoutSettings(forBookID: old) == nil)
+        #expect(library.bookmarks.bookmarks(forBookID: old).isEmpty)
+        #expect(library.metadata.metadata(forBookID: old) == nil)
+        #expect(states.entry(forBookID: old) == nil)
+    }
+
+    @Test("表紙の画像を保存している間に本が移ったら、移った先の本に書く")
+    func coversFollowABookMovedWhileSaving() async throws {
+        let library = try InMemoryLibrary(label: "cover-follow")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("cover-follow")
+        let image = temporary.file("cover.png")
+        try PageImageFactory.png(number: 1).write(to: image)
+        let data = PageImageFactory.jpeg(number: 2)
+        let layouts = library.layouts
+        let writes: [@MainActor (String) async throws -> Void] = [
+            { try await layouts.setExternalCover(forBookID: $0, anchors: nil, fileURL: image) },
+            { try await layouts.setShelfCoverImage(forBookID: $0, anchors: nil, fileURL: image) },
+            { _ = try await layouts.setShelfCoverImage(forBookID: $0, anchors: nil, data: data) },
+        ]
+        for (index, write) in writes.enumerated() {
+            let (old, new) = ("/架空/follow/\(index).cbz", "/架空/moved/\(index).cbz")
+            try await moving(old, to: new) { try await write(old) }
+            #expect(layouts.bookLayoutSettings(forBookID: old) == nil)
+            #expect(layouts.bookLayoutSettings(forBookID: new) != nil)
+        }
+        // 移った先がシークレットフォルダなら書かない(書く先の本で決める)。
+        try await Recording.$secretFoldersForTesting.withValue(SecretFolderStore.Matcher(["/架空/秘密"])) {
+            for (index, write) in writes.enumerated() {
+                let (old, new) = ("/架空/follow/秘密\(index).cbz", "/架空/秘密/\(index).cbz")
+                try await moving(old, to: new) { try await write(old) }
+                #expect(layouts.bookLayoutSettings(forBookID: old) == nil)
+                #expect(layouts.bookLayoutSettings(forBookID: new) == nil)
+            }
+        }
+    }
 }
 
 /// 通知の回数を数えるだけの箱。`NotificationCenter` のクロージャは `@Sendable` なので、

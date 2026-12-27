@@ -49,9 +49,8 @@ nonisolated enum FinderTagEdit: Hashable, Sendable {
         case .add(let rawName):
             // 改行は色番号との区切りなので、名前に入れない(1 行の欄なので普通は来ないが、貼り付けはありうる)。
             // `\R` = CRLF を 1 つとして、CR・LF・U+2028 など改行の全部(LF だけ置き換えると、貼り付けた CR が名前の中に残った)。
-            let name = rawName.replacingOccurrences(of: "\\R", with: " ", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !tags.contains(where: { $0.hasName(name) }) else { return nil }
+            guard let name = rawName.replacingOccurrences(of: "\\R", with: " ", options: .regularExpression).nonBlank,
+                  !tags.contains(where: { $0.hasName(name) }) else { return nil }
             return tags + [FinderTag(name: name, color: FinderTagColor.color(forTagNamed: name, localization: localization))]
         case .remove(let name):
             let remaining = tags.filter { !$0.hasName(name) }
@@ -120,7 +119,7 @@ nonisolated enum FinderTagColor: Int, CaseIterable, Sendable {
 
     /// Finder が使う言語(`names` の鍵)。OS の言語の並びから選ぶ(このアプリの表示言語ではない。`FinderAliasName.finderLocalization` と同じ)。
     static func finderLocalization(preferredLanguages: [String] = FinderAliasName.systemPreferredLanguages()) -> String {
-        Bundle.preferredLocalizations(from: Array(names.keys), forPreferences: preferredLanguages).first ?? "en"
+        FinderAliasName.finderLocalization(among: names.keys, preferredLanguages: preferredLanguages)
     }
 
     /// その言語での名前。
@@ -148,10 +147,4 @@ nonisolated enum FinderTagColor: Int, CaseIterable, Sendable {
     }
 
     private static let finderInfoColorByte = 9
-}
-
-private extension Array {
-    nonisolated subscript(safe index: Int) -> Element? {
-        indices.contains(index) ? self[index] : nil
-    }
 }

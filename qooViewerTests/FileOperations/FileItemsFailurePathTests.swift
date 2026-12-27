@@ -55,7 +55,7 @@ struct FileItemsFailurePathTests {
         #expect(names(in: folder) == ["book.zip", "free", "taken"])
     }
 
-    @Test("バイト数: フォルダは隠し項目も含む中のファイルの合計、リンクは数えない、無い項目は 0")
+    @Test("バイト数: フォルダは隠し項目も含む中のファイルの合計、リンクは数えない、無い項目も数えない")
     func byteCountOfFolders() throws {
         let folder = try temporary.directory("byte-count")
         try temporary.directory("byte-count/inner")
@@ -66,15 +66,15 @@ struct FileItemsFailurePathTests {
         )
         let counts = FileSystem.onCurrentThread { access in
             (
-                folder: FileItems.byteCount(of: folder, access: access),
-                file: FileItems.byteCount(of: folder.appendingPathComponent("a.bin"), access: access),
-                link: FileItems.byteCount(of: folder.appendingPathComponent("link"), access: access),
-                missing: FileItems.byteCount(of: folder.appendingPathComponent("missing"), access: access)
+                folder: ProgressTracker.walk([folder], PlaceLoad(folder: folder), access: access).bytes,
+                file: ProgressTracker.walk([folder.appendingPathComponent("a.bin")], PlaceLoad(folder: folder), access: access).bytes,
+                link: ProgressTracker.walk([folder.appendingPathComponent("link")], PlaceLoad(folder: folder), access: access).bytes,
+                missing: ProgressTracker.walk([folder.appendingPathComponent("missing")], PlaceLoad(folder: folder), access: access).bytes
             )
         }
         #expect(counts.folder == 120)
         #expect(counts.file == 100)
-        #expect(counts.link == 0)
-        #expect(counts.missing == 0)
+        #expect(counts.link == nil)
+        #expect(counts.missing == nil)
     }
 }

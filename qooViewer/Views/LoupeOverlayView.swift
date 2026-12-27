@@ -66,7 +66,7 @@ struct LoupeOverlayView: NSViewRepresentable {
         nsView.onDismiss = nil
         nsView.slots = []
         nsView.slotWidths = []
-        nsView.removeMouseTracking()
+        nsView.trackMouse(nil)
     }
 }
 
@@ -79,7 +79,6 @@ final class LoupeNSView: NSView {
     var diameter: CGFloat = 400
     var onDismiss: (() -> Void)?
 
-    private var trackingArea: NSTrackingArea?
     private var lastMouseLocation: CGPoint?
     var hasMouseLocation: Bool { lastMouseLocation != nil }
     /// レンズ内の描画に使う、Core Image(GPU)ベースの拡大処理(GPUImageUpscaler.swift参照)。
@@ -93,28 +92,8 @@ final class LoupeNSView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-            self.trackingArea = nil
-        }
         // ウインドウに載っていない間は張らない(viewDidMoveToWindowのコメント参照)。
-        guard window != nil else { return }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    /// 追跡を外す(dismantleNSView)。
-    func removeMouseTracking() {
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-            self.trackingArea = nil
-        }
+        trackMouse(window == nil ? nil : .mouseMoved)
     }
 
     /// レンズと、その縁の影が描かれる範囲(描き直す範囲)。
@@ -151,7 +130,7 @@ final class LoupeNSView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window != nil else {
-            removeMouseTracking()
+            trackMouse(nil)
             onDismiss = nil
             slots = []
             slotWidths = []

@@ -172,7 +172,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// `.collectionsDidChange` による積み直しを次のメインの周回へ予約済みか。同じ周回に届いた知らせは 1 回の積み直しにまとめる
     /// (2026-10-25 のハング・クラッシュの監査 #12: 一括の削除・取り込みは 1 冊・1 コレクションごとに知らせ、そのたびに
     /// 全登録を走査する積み直しが走って、冊数 × 登録数の仕事がメインで続いた)。
-    private var isRefillScheduled = false
+    private let refillRequest = CoalescedWork()
     /// 存在確認の結果が変わったら待ち行列を組み直す(型コメント「実体が見つからない本」参照)。
     private var existenceCancellable: AnyCancellable?
 
@@ -410,16 +410,12 @@ final class CollectionCoverExtractor: ObservableObject {
         refill(locations: collectionStore.locationByItemID)
     }
 
-    /// `.collectionsDidChange` の積み直しを次のメインの周回で 1 回だけ行う(`isRefillScheduled`)。
+    /// `.collectionsDidChange` の積み直しを次のメインの周回で 1 回だけ行う(`refillRequest`)。
     private func scheduleRefill() {
-        guard !isRefillScheduled else { return }
-        isRefillScheduled = true
         // 予約の後に止められた(cancelAll・releaseResources は runGeneration を進める)なら積み直さない。
         let generation = runGeneration
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.isRefillScheduled = false
-            guard self.runGeneration == generation else { return }
+        refillRequest.schedule { [weak self] in
+            guard let self, self.runGeneration == generation else { return }
             self.refill()
         }
     }
@@ -726,7 +722,7 @@ final class CollectionCoverExtractor: ObservableObject {
         let cachedPageList = cachedPageList
         refreshCoversOnce(doneKey: "qooViewer.collections.retiredOrderSettingCovers") { bookID, snapshot in
             // 表紙のページを指定した本と、ファイル自身のページ順で読む PDF/EPUB は、並びが変わっても表紙が変わらない。
-            guard snapshot.coverPageKey == nil, !isPDFFile(bookID), !isEpubFile(bookID) else { return false }
+            guard snapshot.coverPageKey == nil, !isDocumentFileName(bookID) else { return false }
             guard let pages = await cachedPageList(bookID), !pages.isEmpty else { return true }
             var before = snapshot
             before.usesLegacyOrder = true
@@ -743,9 +739,8 @@ final class CollectionCoverExtractor: ObservableObject {
     ) {
         guard !(defaults.value(forKey: doneKey) as Bool? ?? false) else { return }
         // SwiftDataのモデルはメインアクターの外へ渡せないので、判定に要る値へ写し取る。
-        var seen: Set<String> = []
         var candidates: [(bookID: String, snapshot: CoverImageResolver.OverrideSnapshot)] = []
-        for item in collectionStore.allItems() where item.coverState == .ready && seen.insert(item.bookID).inserted {
+        for item in collectionStore.allItems().filter({ $0.coverState == .ready }).uniqued(by: \.bookID) {
             let snapshot = layoutStore.shelfCoverSnapshot(forBookID: item.bookID)
             if snapshot.chosenImage == nil { candidates.append((item.bookID, snapshot)) }
         }
@@ -756,9 +751,9 @@ final class CollectionCoverExtractor: ObservableObject {
             return
         }
         oneTimeEvaluations.append(Task { [weak self, candidates] in
-            // 判定はメインの外で(ページ一覧のキャッシュを引いて見るだけ)。`Task.detached` は外側の取り消しを受け継がないので、
-            // 取り消しを手で渡す(2026-10-11 の規約監査 ―― 以前は中の `Task.isCancelled` が効かず、止めても全冊ぶん判定し続けた)。
-            let evaluation = Task.detached(priority: .utility) { () -> [String] in
+            // 判定はメインの外で(ページ一覧のキャッシュを引いて見るだけ)。止められるようにする(2026-10-11 の規約監査 ―― 以前は
+            // 中の `Task.isCancelled` が効かず、止めても全冊ぶん判定し続けた)。
+            let affected = await Task.offMain(priority: .utility) { () -> [String] in
                 var affected: [String] = []
                 for candidate in candidates {
                     if Task.isCancelled { return [] }
@@ -766,7 +761,6 @@ final class CollectionCoverExtractor: ObservableObject {
                 }
                 return affected
             }
-            let affected = await withTaskCancellationHandler { await evaluation.value } onCancel: { evaluation.cancel() }
             guard !Task.isCancelled, let self else { return }
             self.refreshCovers(forBookIDs: affected)
             self.defaults.set(true, forKey: doneKey)

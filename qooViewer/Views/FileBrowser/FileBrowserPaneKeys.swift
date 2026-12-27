@@ -35,9 +35,7 @@ final class FileBrowserPaneKeys {
             currentQuickLook.toggle()
             return true
         }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if (event.keyCode == 36 || event.keyCode == 76) && flags.subtracting([.numericPad, .function]).isEmpty
-            || (event.keyCode == 125 && flags.contains(.command)) {
+        if event.isOpenSelectionKey {
             open()
             return true
         }

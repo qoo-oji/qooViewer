@@ -248,27 +248,27 @@ struct LibrarySearchTests {
     @Test("列はスライダーの値ちょうどの幅で、入るだけ並ぶ(余りは列の外)")
     func gridColumnsUseTheExactItemWidth() {
         // 使える幅 = 1000 - 余白24×2 = 952。(952 + 24) / (180 + 24) = 4.78 → 4列。
-        let columns = WelcomeGridColumns(
+        let columns = FixedGridColumns(
             availableWidth: 1000, itemWidth: 180, spacing: 24, padding: 24, scrollerWidth: 0
         )
         #expect(columns.count == 4)
         #expect(columns.itemWidth == 180)
         #expect(abs(columns.contentWidth - CGFloat(180 * 4 + 24 * 3)) < 0.001)
         // 大きさを少し変えると、列数が変わらなくても幅がそのまま変わる(無段階)。
-        let wider = WelcomeGridColumns(
+        let wider = FixedGridColumns(
             availableWidth: 1000, itemWidth: 190, spacing: 24, padding: 24, scrollerWidth: 0
         )
         #expect(wider.count == 4)
         #expect(wider.contentWidth > columns.contentWidth)
         // 常に表示するスクロールバーのぶんは使える幅から引く。
         // 845 - 48 = 797 → (797 + 24) / 204 = 4.02 で4列、15を引くと 3.95 で3列。
-        #expect(WelcomeGridColumns(
+        #expect(FixedGridColumns(
             availableWidth: 845, itemWidth: 180, spacing: 24, padding: 24, scrollerWidth: 0
         ).count == 4)
-        #expect(WelcomeGridColumns(
+        #expect(FixedGridColumns(
             availableWidth: 845, itemWidth: 180, spacing: 24, padding: 24, scrollerWidth: 15
         ).count == 3)
         // どれだけ狭くても1列は並ぶ。
-        #expect(WelcomeGridColumns(availableWidth: 10, itemWidth: 300, spacing: 24, padding: 24).count == 1)
+        #expect(FixedGridColumns(availableWidth: 10, itemWidth: 300, spacing: 24, padding: 24).count == 1)
     }
 }

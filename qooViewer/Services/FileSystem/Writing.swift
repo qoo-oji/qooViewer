@@ -38,20 +38,9 @@ nonisolated extension FileAccess {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
     }
 
-    /// 移す(表 3 の move)。宛先が在れば置き換えずに失敗する(`moveItem`)。失敗は OS のエラーのまま。使うのは文書の窓口
-    /// (利用者の項目を移すのは `FileItems` の手順 ―― 表 7)。
-    func move(_ source: URL, to destination: URL) throws {
-        try FileManager.default.moveItem(at: source, to: destination)
-    }
-
     /// 写す(表 3 の copy。今使うのはアプリの置き場の中の控え ―― 文書の窓口の `keepAside`。利用者の項目を写すのは `FileItems.transfer`)。
     func copy(_ source: URL, to destination: URL) throws {
         try FileManager.default.copyItem(at: source, to: destination)
-    }
-
-    /// 中身ごと消す(表 3 の remove。使うのは文書の窓口)。
-    func remove(_ url: URL) throws {
-        try FileManager.default.removeItem(at: url)
     }
 }
 

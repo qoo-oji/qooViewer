@@ -263,26 +263,18 @@ private struct PrivateWindowTitlePrefixRow: View {
                 .frame(width: 150)
                 .focused($isFieldFocused)
                 .accessibilityLabel(Text("Private Window Title Prefix"))
-                Button {
+                IconOnlyButton(systemImage: "face.smiling", help: "Emoji & Symbols") {
                     isFieldFocused = true
                     // 入力の移り先が決まってから開く(同じ周回で開くと、選んだ絵文字が欄に入らないことがある)。
                     DispatchQueue.main.async { NSApp.orderFrontCharacterPalette(nil) }
-                } label: {
-                    Image(systemName: "face.smiling")
                 }
-                .toolTip("Emoji & Symbols")
-                .accessibilityLabel(Text("Emoji & Symbols"))
                 // 矢印は出し入れせず、未指定の間は見えなくするだけにする(場所は取っておく)。出し入れすると行の幅が変わり、
                 // SettingRow が「左ラベル / 右コントロール」と「上ラベル / 下コントロール」を切り替えて欄が作り直される ――
                 // 1文字目を打った瞬間に既定から書き換えた扱いになって矢印が現れるので、入力中の欄から焦点が外れていた(実機で確認)。
                 let isCustomized = preferences.privateWindowTitlePrefix != nil
-                Button {
+                IconOnlyButton(systemImage: "arrow.counterclockwise", help: "Reset") {
                     preferences.privateWindowTitlePrefix = nil
-                } label: {
-                    Image(systemName: "arrow.counterclockwise")
                 }
-                .toolTip("Reset")
-                .accessibilityLabel(Text("Reset"))
                 .opacity(isCustomized ? 1 : 0)
                 .disabled(!isCustomized)
                 .accessibilityHidden(!isCustomized)
@@ -313,16 +305,12 @@ private struct PanelSurfaceRow: View {
         SettingsDisclosureRow(action: open) {
             Text(surface.title(language: locale))
             Spacer(minLength: 12)
-            Text("Frosted Glass \(percentText(style.materialOpacity)) · Color \(percentText(style.tintOpacity))")
+            Text("Frosted Glass \(style.materialOpacity.percentText) · Color \(style.tintOpacity.percentText)")
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             ColorSwatch(color: style.resolvedTint, width: 36, height: 16)
                 // 見本は数値の言い換えなので読み上げない(数値のテキストが読まれる)。
                 .accessibilityHidden(true)
         }
-    }
-
-    private func percentText(_ value: Double) -> String {
-        "\(Int((value * 100).rounded()))%"
     }
 }

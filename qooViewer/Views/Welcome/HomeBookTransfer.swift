@@ -299,6 +299,21 @@ enum CollectionBookAdding {
         return place(pending, in: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale)
     }
 
+    /// 新しいコレクションを作って最初の本を入れ、表紙の抽出を頼む(「＋」とドロップの作成・「本を追加」パネルの 1 冊目)。
+    ///
+    /// - Parameter autoFolder: 名前を決めるときに選ばれていた自動登録フォルダ。行ができたこの時点で書き込む。
+    /// - Returns: 作ったコレクションと、入った本。作れなければ nil(`CollectionStore.createCollection`)。
+    static func create(
+        name: String, in library: LibraryRow, items: [CollectionStore.PendingItem], autoFolder: CollectionStore.AutoFolder?,
+        collectionStore: CollectionStore, coverExtractor: CollectionCoverExtractor
+    ) -> (collection: CollectionRow, items: [CollectionItemRow])? {
+        guard let created = collectionStore.createCollection(name: name, in: library, items: items) else { return nil }
+        if let autoFolder { collectionStore.setAutoFolder(autoFolder, for: created) }
+        let added = collectionStore.items(in: created, sort: .dateAddedAscending)
+        coverExtractor.enqueue(added)
+        return (created, added)
+    }
+
     /// 用意のできた本を、今あるコレクションへ入れて表紙の抽出を頼む(メインで一息に済む)。**今あるコレクションへ手で足す道は、
     /// すべてここを通る**(右クリック・左ペインへのドロップ・ホームの中のドラッグ・「本を追加」パネル。2026-12-27)。
     ///

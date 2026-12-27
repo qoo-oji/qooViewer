@@ -49,14 +49,10 @@ nonisolated extension [SavedFolder] {
     /// 1 つも動いていなければ nil。
     func relocated(using change: FileSystemChange) -> [SavedFolder]? {
         guard !change.relocations.isEmpty else { return nil }
-        var seen = Set<PlaceKey>()
-        var changed = false
-        let relocated = compactMap { folder -> SavedFolder? in
-            let new = change.relocatedPath(for: folder.path).map(PlaceKey.trimmingTrailingSlashes) ?? folder.path
-            if new != folder.path { changed = true }
-            guard seen.insert(PlaceKey(path: new)).inserted else { return nil }
-            return SavedFolder(id: folder.id, path: new)
+        lazy var relocator = change.relocator()  // 外で見つけた移動は本の数だけ組が来る(索引は要るときだけ作る)
+        let moved = map { folder in
+            SavedFolder(id: folder.id, path: relocator.relocatedPath(for: folder.path).map(PlaceKey.trimmingTrailingSlashes) ?? folder.path)
         }
-        return changed ? relocated : nil
+        return moved == self ? nil : moved.uniqued { PlaceKey(path: $0.path) }
     }
 }

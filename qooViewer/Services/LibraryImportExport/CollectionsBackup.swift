@@ -18,7 +18,7 @@ extension LibraryImportExportService {
     /// 解いていた)。
     static func exportCollections(stores: Stores) async -> [ExportedLibrary] {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。識別子の欄は後から埋める。
-        var missing: [(path: [Int], bookID: String, bookmarkData: Data)] = []
+        var missing: [(path: [Int], bookID: String)] = []
         var libraries: [ExportedLibrary] = []
         // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
         let anchors = stores.collections.records.anchorsNow(for: Array(stores.collections.knownBookIDs))
@@ -30,17 +30,10 @@ extension LibraryImportExportService {
                 var books: [ExportedCollectionBook] = []
                 for item in stores.collections.items(in: collection, sort: .dateAddedAscending) {
                     let identifier = anchors[item.bookID]?.fileNodeIdentifier
-                    if identifier == nil, let bookmark = anchors[item.bookID]?.bookmarkData {
-                        missing.append(([libraries.count, collections.count, books.count], item.bookID, bookmark))
+                    if identifier == nil, anchors[item.bookID]?.bookmarkData != nil {
+                        missing.append(([libraries.count, collections.count, books.count], item.bookID))
                     }
-                    books.append(ExportedCollectionBook(
-                        bookID: item.bookID,
-                        inodeNumber: identifier?.inodeNumber,
-                        volumeDeviceNumber: identifier?.volumeDeviceNumber,
-                        volumeUUID: identifier?.volumeUUID,
-                        title: item.title,
-                        addedAt: item.addedAt
-                    ))
+                    books.append(ExportedCollectionBook(bookID: item.bookID, title: item.title, addedAt: item.addedAt).identified(by: identifier))
                 }
                 collections.append(ExportedCollection(
                     name: collection.name,
@@ -65,21 +58,10 @@ extension LibraryImportExportService {
             ))
         }
 
-        let bookmarks = missing.map { (bookID: $0.bookID, data: $0.bookmarkData) }
-        let volumes = ItemStatus.Volumes.current()
-        let identifiers = await FileSystem.each(bookmarks, at: \.bookID) { pending, access -> FileNodeIdentifier? in
-            guard let url = ItemStatus.judge(
-                .init(recordedPath: pending.bookID, bookmark: pending.data), volumes: volumes, access: access).trackedURL
-            else { return nil }
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            return FileNodeIdentifier.current(for: url, access: access)
-        }
-        for (pending, identifier) in zip(missing, identifiers) {
-            guard let identifier = identifier ?? nil else { continue }
+        for (pending, found) in zip(missing, await StoredBookLocator.identify(missing.map(\.bookID), records: stores.collections.records)) {
+            guard let identifier = found?.identifier else { continue }
             let (l, c, b) = (pending.path[0], pending.path[1], pending.path[2])
             libraries[l].collections[c].books[b].fileNodeIdentifier = identifier
-            stores.collections.records.backfill(pending.bookID, identifier: identifier, recording: .kept)  // コレクションの行は常に記録する
         }
         return libraries
     }
@@ -104,8 +86,9 @@ extension LibraryImportExportService {
     static func makePendingItems(
         for hints: [BookLocatorHints]
     ) async -> [CollectionStore.PendingItem??] {
+        let follower = BookIDFollower()
         let volumes = ItemStatus.Volumes.current()
-        return await FileSystem.each(hints, at: \.bookID) { hint, access in
+        let made = await FileSystem.each(hints, at: \.bookID) { hint, access in
             var item: CollectionStore.PendingItem?
             firstLocated(hint, volumes: volumes, access: access) { url, access in
                 item = CollectionStore.makePendingItem(for: url, access: access)
@@ -113,6 +96,13 @@ extension LibraryImportExportService {
             }
             return item
         }
+        // 待つ間に移った本は、移った先で作り直す。
+        let paths = zip(hints, made).map { ($1 ?? nil)?.url.path ?? $0.bookID }
+        let current = paths.map { follower.current(of: $0) }
+        guard current == paths else {
+            return await makePendingItems(for: zip(hints, current).map { BookLocatorHints(bookID: $1, bookmarks: $0.bookmarks) })
+        }
+        return made
     }
 
     /// ライブラリ → コレクション → 本を取り込む。
@@ -165,8 +155,7 @@ extension LibraryImportExportService {
                 }
             }
         }
-        // (2) 解決と登録の材料づくり(外)。
-        let resolved = await makePendingItems(for: hints)
+        // (2) 解決と登録の材料づくり(外)。本は最後に(作り終えてから (3) まで待たない)。
         // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
         // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
@@ -179,6 +168,7 @@ extension LibraryImportExportService {
         }
         var autoFolders: [String: CollectionStore.AutoFolder] = [:]
         for case (let path, let folder??) in zip(candidates, folders) { autoFolders[path] = folder }
+        let resolved = await makePendingItems(for: hints)
 
         // 応答しない場所の本は「見つからない」と区別する。**上書きでは、1 冊でもあれば何もしない** ―― 消してから入れ直すので、入れられない本の
         // 分だけコレクションが減る(応答が戻ってから読み込み直せばよい)。
@@ -197,8 +187,7 @@ extension LibraryImportExportService {
         var touchedLibraryIDs: Set<UUID> = []
 
         for (libraryIndex, exportedLibrary) in libraries.enumerated() {
-            let name = exportedLibrary.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { continue }
+            guard let name = exportedLibrary.name.nonBlank else { continue }
             // 同名のライブラリがあれば合流する。JSON側に同名のライブラリが2つあった場合も、
             // 2つ目は1つ目へ合流する(createLibraryが重複を作らないため)。
             let library: LibraryRow
@@ -207,7 +196,7 @@ extension LibraryImportExportService {
             // 合流させる ―― 英語環境で書き出した既定のグループが、日本語環境の既定のグループへ入るように
             // (LibraryRow.importMergeNames)。
             let exact = stores.collections.libraries.first {
-                !$0.usesDefaultName && $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == name
+                !$0.usesDefaultName && $0.name.nonBlank == name
             }
             // 既定のグループかどうかが JSON に書いてあれば(2026-12-05 から。ExportedLibrary.usesDefaultName)、それで決める:
             // 既定のグループなら手元の既定のグループへ、そうでなければ名前そのもののグループにだけ合流する。書いていない
@@ -244,9 +233,7 @@ extension LibraryImportExportService {
             }
 
             for (collectionIndex, exportedCollection) in exportedLibrary.collections.enumerated() {
-                let collectionName = exportedCollection.name
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !collectionName.isEmpty,
+                guard let collectionName = exportedCollection.name.nonBlank,
                       let startIndex = startIndexByCollection[
                           CollectionPosition(library: libraryIndex, collection: collectionIndex)
                       ]
@@ -279,7 +266,7 @@ extension LibraryImportExportService {
 
                 if let existing = stores.collections.collections(in: library, sort: .nameAscending)
                     .first(where: {
-                        $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == collectionName
+                        $0.name.nonBlank == collectionName
                     }) {
                     // フォルダと同期している既存のコレクションへは足さない(ほかの入口と同じ。足しても、フォルダに無い本は
                     // 同期がすぐ外す ―― 2 回目のコードレビュー: 「N 冊読み込みました」と食い違った)。数にも入れない。
@@ -353,11 +340,10 @@ extension LibraryImportExportService {
         _ exported: ExportedLibrary, to library: LibraryRow, stores: Stores
     ) {
         func resolve(_ name: String?) -> CollectionRow? {
-            guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !trimmed.isEmpty
+            guard let trimmed = name?.nonBlank
             else { return nil }
             return stores.collections.collections(in: library).first {
-                $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+                $0.name.nonBlank == trimmed
             }
         }
         if let first = resolve(exported.pinnedFirstCollection) {

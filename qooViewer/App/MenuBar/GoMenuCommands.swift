@@ -31,12 +31,12 @@ struct GoMenuCommands: MenuBarCommands {
         let isRightToLeft = menuCheckmarkState?.viewer.isRightToLeft ?? false
 
         Button("Move to Next") {
-            focusedAppState?.viewer?.performViewerAction(isRightToLeft ? .spatialLeft : .spatialRight)
+            focusedAppState?.viewer?.performViewerAction(.move(toNext: true, isRightToLeft: isRightToLeft))
         }
         .disabled(!hasBook)
 
         Button("Move to Previous") {
-            focusedAppState?.viewer?.performViewerAction(isRightToLeft ? .spatialRight : .spatialLeft)
+            focusedAppState?.viewer?.performViewerAction(.move(toNext: false, isRightToLeft: isRightToLeft))
         }
         .disabled(!hasBook)
 
@@ -46,12 +46,12 @@ struct GoMenuCommands: MenuBarCommands {
         // この調整でその組み合わせを崩してしまわないよう無効化する
         // (詳細はViewerViewModel.isPageShiftLocked参照)。
         Button("Shift One Page to Next") {
-            focusedAppState?.viewer?.performViewerAction(isRightToLeft ? .shiftOnePageLeft : .shiftOnePageRight)
+            focusedAppState?.viewer?.performViewerAction(.shiftOnePage(toNext: true, isRightToLeft: isRightToLeft))
         }
         .disabled(!hasBook || (menuCheckmarkState?.viewer.isPageShiftLocked ?? false))
 
         Button("Shift One Page to Previous") {
-            focusedAppState?.viewer?.performViewerAction(isRightToLeft ? .shiftOnePageRight : .shiftOnePageLeft)
+            focusedAppState?.viewer?.performViewerAction(.shiftOnePage(toNext: false, isRightToLeft: isRightToLeft))
         }
         .disabled(!hasBook || (menuCheckmarkState?.viewer.isPageShiftLocked ?? false))
 

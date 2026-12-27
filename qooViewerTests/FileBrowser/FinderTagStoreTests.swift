@@ -617,7 +617,7 @@ struct HomeInspectorTagsModelTests {
         var events: [String] = []
         // 書き終えた知らせ(`apply` が書いた直後に同期で出す)。
         let written = NotificationCenter.default.onMain(.finderTagsDidChange) { notification in
-            guard let path = notification.object as? String, let target = targets.first(where: { $0.url.path == path }) else { return }
+            guard let key = notification.object as? PlaceKey, let target = targets.first(where: { PlaceKey($0.url) == key }) else { return }
             events.append("wrote " + target.url.lastPathComponent)
         }
         defer { withExtendedLifetime(written) {} }

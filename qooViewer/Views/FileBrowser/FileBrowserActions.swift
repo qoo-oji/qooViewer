@@ -411,11 +411,8 @@ final class FileBrowserActions {
     /// 同じ実体を指すエイリアスが複数あれば 1 つにまとめる(同じ名前を 2 度入れない)。
     func compress(_ entries: [FileBrowserEntry], choosingDestination: Bool) {
         guard canCompress(entries) else { return }
-        var seen: Set<String> = []
-        let items = entries.filter { !$0.isVolume }.compactMap { entry -> URL? in
-            let url = entry.isFinderAlias ? effective(entry).url : entry.url
-            return seen.insert(FileBrowserState.id(for: url)).inserted ? url : nil
-        }
+        let items = entries.filter { !$0.isVolume }.map { $0.isFinderAlias ? effective($0).url : $0.url }
+            .uniqued(by: FileBrowserState.id(for:))
         state?.operations.compress(entries, items: items, choosingDestination: choosingDestination)
     }
 
@@ -1182,7 +1179,7 @@ enum FileBrowserMenuBuilder {
         rebuild(
             menu, for: FileBrowserMenuContext(
                 kind: isOnEntry ? .of(entries[clicked]) : .background,
-                entries: targets.compactMap { entries.indices.contains($0) ? entries[$0] : nil }, folder: folder
+                entries: targets.compactMap { entries[safe: $0] }, folder: folder
             ),
             actions: actions, locale: locale
         )

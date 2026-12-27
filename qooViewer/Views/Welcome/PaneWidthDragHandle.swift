@@ -34,7 +34,7 @@ struct PaneWidthDragHandle: View {
                         if liveWidth == nil { dragStartWidth = currentWidth }
                         let delta = value.location.x - value.startLocation.x
                         let proposed = dragStartWidth + (growth == .trailing ? delta : -delta)
-                        liveWidth = min(range.upperBound, max(range.lowerBound, proposed))
+                        liveWidth = range.clamping(proposed)
                     }
                     .onEnded { _ in
                         if let liveWidth { onCommit(liveWidth) }

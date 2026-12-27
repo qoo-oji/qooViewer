@@ -104,13 +104,16 @@ nonisolated enum HomeGridInteraction {
         case .pageDown: return .jump(.pageDown, extending: extending)
         default:
             // 文字のキーは type-select。制御文字・矢印などの機能キー(U+F700〜)は受けない。
-            guard !characters.isEmpty,
-                  characters.unicodeScalars.allSatisfy({ scalar in
-                      !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
-                          && scalar.value != 0x7F
-                  })
-            else { return nil }
-            return .typeSelect(characters)
+            return characters.isTypeSelectText ? .typeSelect(characters) : nil
+        }
+    }
+}
+
+nonisolated extension String {
+    /// type-select に使う文字か(空・制御文字・矢印などの機能キー(U+F700〜U+F8FF)でない)。
+    var isTypeSelectText: Bool {
+        !isEmpty && unicodeScalars.allSatisfy {
+            !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value)
         }
     }
 }

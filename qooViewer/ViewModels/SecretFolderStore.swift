@@ -66,33 +66,22 @@ final class SecretFolderStore: ObservableObject {
         Recording.secretFoldersForTesting ?? appWideMatcher.withLock { $0 }
     }
 
-    /// この一覧を比べる形(`comparable`)にしたもの。**何冊も続けて確かめる所は 1 度作って使い回す**(2026-10-04 の監査:
-    /// 以前は 1 冊ごとにフォルダの側も正規化し直し、`String` の `hasPrefix`(正準等価で比べるので遅い)で比べていたので、
-    /// スマートライブラリの集め直し・メタデータ生成のたびに、メインで 5 万冊・5 フォルダあたり約 0.4 秒かかっていた。
-    /// 両側とも NFC にそろえてあるので、比べるのは UTF-8 のバイト列でよい ―― 同じ条件で約 0.07 秒)。
+    /// この一覧を場所の鍵にしたもの。**何冊も続けて確かめる所は 1 度作って使い回す**(2026-10-04 の監査: 以前は 1 冊ごとにフォルダの側も
+    /// 正規化し直していた)。比べ方と速さは `PlaceKey.isAtOrUnder` が持つ。
     nonisolated struct Matcher: Sendable, Equatable {
-        /// 比べる形のフォルダの UTF-8。
-        private let folders: [[UInt8]]
+        private let folders: [PlaceKey]
 
         init(_ folders: [String]) {
-            self.folders = folders.map { Array(PlaceKey(path: $0).value.utf8) }
+            self.folders = folders.map { PlaceKey(path: $0) }
         }
 
         var isEmpty: Bool { folders.isEmpty }
 
-        /// `path` がどれかのフォルダそのものか、その中にあるか(`PlaceKey.path(_:isAtOrUnder:)` と同じ規則を、バイト列で)。
+        /// `path` がどれかのフォルダそのものか、その中にあるか。
         func contains(path: String) -> Bool {
             guard !folders.isEmpty else { return false }
-            let target = Array(PlaceKey(path: path).value.utf8)
-            return folders.contains { Self.bytes(target, areAtOrUnder: $0) }
-        }
-
-        private static let slash = UInt8(ascii: "/")
-
-        private static func bytes(_ path: [UInt8], areAtOrUnder ancestor: [UInt8]) -> Bool {
-            if ancestor == [slash] { return path.first == slash }
-            guard path.count >= ancestor.count, path.starts(with: ancestor) else { return false }
-            return path.count == ancestor.count || path[ancestor.count] == slash
+            let target = PlaceKey(path: path)
+            return folders.contains { target.isAtOrUnder($0) }
         }
     }
 
@@ -102,7 +91,6 @@ final class SecretFolderStore: ObservableObject {
     // 比べる形(**`/private/var`・`/private/tmp` と `/var`・`/tmp` を同じものとして扱う** ―― 2026-10-03、CI で判明: `standardizedFileURL` は
     // 実在するときだけ `/private` を外すので、フォルダを足した経路と本の bookID(`sourceURL.path`、外さない)とで同じ場所が別の綴りになった。
     // 正規化の揺れ(NFD/NFC)と末尾の `/` も揃える)は、共通部品の `PlaceKey` が引き取った(2026-12-13。データ側の頭も揃うようになった)。
-    // 鍵は NFC にそろえてあるので、`Matcher` は UTF-8 のバイト列で比べてよい。
 
     /// アプリの一覧の写しで確かめる(`currentAppWideMatcher` の読み方)。
     nonisolated static func isSecretAppWide(path: String) -> Bool {

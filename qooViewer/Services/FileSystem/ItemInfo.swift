@@ -196,6 +196,10 @@ nonisolated struct ItemInfo: Sendable, Equatable {
     var isTraversable: Bool?
 
     var isFolder: Bool { kind == .folder }
+    /// Finder のエイリアスのファイルか(`isAliasFileKey` は記号リンクでも立つ)。
+    var isAliasFile: Bool { isAlias == true && kind != .symbolicLink }
+    /// 利用者に見せる大きさ(Finder と同じ数え方。取れなければファイルの大きさ)。
+    var displaySize: Int64? { (totalSize ?? fileSize).map(Int64.init) }
 
     /// 書いている途中か、途中で止まった書きかけか(作成日の印。`PendingItem`)。欄は `timestamps` か `dates`。
     func isUnfinished(at url: URL) -> Bool {
@@ -204,6 +208,16 @@ nonisolated struct ItemInfo: Sendable, Equatable {
 }
 
 nonisolated extension FileAccess {
+    /// `url` の項目の種類(無い・読めないなら nil)。
+    func kind(of url: URL, followingLinks: Bool) -> ItemKind? {
+        (try? info(url, followingLinks: followingLinks, [.kind]).get())?.kind
+    }
+
+    /// パッケージ(.app など)か。リンクは辿らない。無い・読めないなら false。
+    func isPackage(_ url: URL) -> Bool {
+        (try? info(url, followingLinks: false, [.package]).get())?.isPackage == true
+    }
+
     /// `url` の項目の情報(表 3 の info)。読む API は `ItemFields` のコメントのとおり欄ごとに決まっている。
     ///
     /// 失敗は `stat`・`lstat` の errno(`ItemFields.fromStatus` の欄を頼んだとき。頼まなかったときも、何も頼まなければ有無だけを
@@ -222,14 +236,7 @@ nonisolated extension FileAccess {
             guard (followingLinks ? stat(path, &status) : lstat(path, &status)) == 0 else {
                 return .failure(ItemProblem(errno: errno, at: path))
             }
-            if fields.contains(.kind) {
-                switch status.st_mode & S_IFMT {
-                case S_IFREG: info.kind = .file
-                case S_IFDIR: info.kind = .folder
-                case S_IFLNK: info.kind = .symbolicLink
-                default: info.kind = .other
-                }
-            }
+            if fields.contains(.kind) { info.kind = Self.kind(of: status.st_mode) }
             if fields.contains(.size) { info.size = Int64(status.st_size) }
             if fields.contains(.node) {
                 info.inode = UInt64(status.st_ino)
@@ -276,6 +283,11 @@ nonisolated extension FileAccess {
     /// 2026-12-18 の macOS 15 の CI)、今までと同じ URL にならない。向きの分かるパスは `FileSystem.fileURL(path:isFolder:)`(ファイルに触らない)。
     func fileURL(path: String) -> URL {
         URL(fileURLWithPath: path)
+    }
+
+    /// 在って書けないと分かるか(リンクの先で見る。書けるかは access(2))。無い・読めないなら false。
+    func isKnownUnwritable(_ url: URL) -> Bool {
+        (try? info(url, followingLinks: true, [.accessibility]).get())?.isWritable == false
     }
 
     /// 有無だけ(`info` の欄なし。`followingLinks` が true なら `stat` ―― 今の `fileExists(atPath:)` と同じ)。
@@ -361,16 +373,20 @@ nonisolated extension ItemTimestamp {
 }
 
 nonisolated extension ItemProblem {
+    /// 失敗(か、その元の失敗)の POSIX の番号。
+    static func posixCode(of error: any Error) -> Int32? {
+        let ns = error as NSError
+        return [ns.userInfo[NSUnderlyingErrorKey] as? NSError, ns].compactMap { $0 }.first { $0.domain == NSPOSIXErrorDomain }.map { Int32($0.code) }
+    }
+
     /// Foundation の失敗(`resourceValues` など)の写し。中の POSIX の番号があればそれ、無ければ説明を持つ `other`。
     init(foundationError error: any Error) {
         let ns = error as NSError
         let path = ns.userInfo[NSFilePathErrorKey] as? String
         if let problem = error as? ItemProblem {
             self = problem
-        } else if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.domain == NSPOSIXErrorDomain {
-            self.init(errno: Int32(underlying.code), at: path)
-        } else if ns.domain == NSPOSIXErrorDomain {
-            self.init(errno: Int32(ns.code), at: path)
+        } else if let code = Self.posixCode(of: error) {
+            self.init(errno: code, at: path)
         } else if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoSuchFileError || ns.code == NSFileNoSuchFileError {
             self = .notFound
         } else if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteFileExistsError {

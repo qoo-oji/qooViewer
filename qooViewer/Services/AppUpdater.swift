@@ -228,7 +228,7 @@ nonisolated struct UpdaterConfiguration: Equatable, Sendable {
         if isRunningTests { return .failure(.runningTests) }
         guard bool(info["QOOUpdaterEnabled"]) == true else { return .failure(.disabledInThisBuild) }
 
-        guard let feed = (info["SUFeedURL"] as? String)?.trimmingCharacters(in: .whitespaces), !feed.isEmpty else {
+        guard let feed = (info["SUFeedURL"] as? String)?.nonBlank else {
             return .failure(.missingFeedURL)
         }
         guard let components = URLComponents(string: feed), components.scheme?.lowercased() == "https",
@@ -238,8 +238,7 @@ nonisolated struct UpdaterConfiguration: Equatable, Sendable {
             return .failure(.insecureFeedURL(feed))
         }
 
-        let key = (info["SUPublicEDKey"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
-        if key.isEmpty { return .failure(.missingPublicKey) }
+        guard let key = (info["SUPublicEDKey"] as? String)?.nonBlank else { return .failure(.missingPublicKey) }
         guard let keyData = Data(base64Encoded: key), keyData.count == 32 else {
             return .failure(.malformedPublicKey)
         }

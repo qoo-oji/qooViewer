@@ -194,13 +194,11 @@ struct CollectionSidebar: View {
         )
         // 落とし先の印(行の上に居る間は、行の枠だけを出す)。
         .overlay {
-            if isCreationDropTargeted, dropTargetCollectionID == nil {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                    .panelOutlinedAccent(in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .padding(3)
-                    .allowsHitTesting(false)
-            }
+            TargetBorder(
+                shape: RoundedRectangle(cornerRadius: 6, style: .continuous),
+                isTarget: isCreationDropTargeted && dropTargetCollectionID == nil
+            )
+            .padding(3)
         }
     }
 
@@ -249,11 +247,7 @@ struct CollectionSidebar: View {
                 .allowsHitTesting(showsGear && allowsEditing)
         }
         .onHover { isInside in
-            if isInside {
-                hoveredGroupID = group.id
-            } else if hoveredGroupID == group.id {
-                hoveredGroupID = nil
-            }
+            hoveredGroupID[is: group.id] = isInside
         }
     }
 
@@ -277,10 +271,7 @@ struct CollectionSidebar: View {
         .toolTip("Collection Group Settings")
         .accessibilityLabel(Text("Collection Group Settings"))
         .popover(
-            isPresented: Binding(
-                get: { settingsGroupID == group.id },
-                set: { if !$0, settingsGroupID == group.id { settingsGroupID = nil } }
-            ),
+            isPresented: $settingsGroupID[is: group.id],
             arrowEdge: .trailing
         ) {
             LibrarySettingsPopover(library: group)
@@ -321,11 +312,7 @@ struct CollectionSidebar: View {
         // 落とし先の印。ボタンを丸ごと縁取る(ドラッグ中は指の下にドラッグの絵が乗るので、挿入線だと隠れる。実測)。
         // 掴んだボタン自身には出さない(そこへ落としても何も起きないため)。
         .overlay {
-            if dropTargetLibraryID == group.id, draggingLibraryID != group.id {
-                shape.strokeBorder(Color.accentColor, lineWidth: 2)
-                    // 面をアクセント色で塗られると縁が地に溶けるので輪郭を掛ける(すりガラス面の決まりごと)。
-                    .panelOutlinedAccent(in: shape)
-            }
+            TargetBorder(shape: shape, isTarget: dropTargetLibraryID == group.id && draggingLibraryID != group.id)
         }
         .modifier(
             CollectionGroupReorder(
@@ -360,7 +347,7 @@ struct CollectionSidebar: View {
     /// (1 冊も入らなければコレクションの行は作られない ―― AddBooksPanel の型コメント)。2026-12-05 までは中央の操作列にあった。
     private var newCollectionButton: some View {
         PanelIconButton(systemName: "plus", isDisabled: !allowsEditing, help: "New Collection") {
-            state.pendingCreations.append(.init(defaultName: "", books: [], fromShelf: false, fromDrop: false))
+            state.requestEmptyCollection()
         }
         .accessibilityLabel(Text("New Collection"))
     }
@@ -480,7 +467,7 @@ struct CollectionSidebar: View {
         default:
             return .ignored
         }
-        let row = min(max(target, 0), ids.count)
+        let row = (0...ids.count).clamping(target)
         guard row != current else { return .handled }
         if row == 0 {
             state.leaveCollection()
@@ -500,13 +487,12 @@ struct CollectionSidebar: View {
         else { return }
         // 先頭に「すべてのコレクション」の行が 1 つある。
         let top = Self.listTopPadding + CGFloat(index + 1) * Self.rowHeight
-        let visible = scrollMetrics.offset...(scrollMetrics.offset + scrollMetrics.viewport)
-        guard top < visible.lowerBound || top + Self.rowHeight > visible.upperBound else { return }
-        let contentHeight = Self.listTopPadding + Self.listPadding + CGFloat(ids.count + 1) * Self.rowHeight
-        let target = minimally
-            ? (top < visible.lowerBound ? top : top + Self.rowHeight - scrollMetrics.viewport)
-            : top + Self.rowHeight / 2 - scrollMetrics.viewport / 2
-        scrollPosition.scrollTo(y: min(max(0, target), max(0, contentHeight - scrollMetrics.viewport)))
+        let metrics = PanelListScrollTracker.Metrics(
+            offsetY: scrollMetrics.offset, visibleHeight: scrollMetrics.viewport,
+            contentHeight: Self.listTopPadding + Self.listPadding + CGFloat(ids.count + 1) * Self.rowHeight)
+        if let y = metrics.offsetToReveal(top: top, bottom: top + Self.rowHeight, mode: minimally ? .minimal : .centerIfHidden) {
+            scrollPosition.scrollTo(y: y)
+        }
     }
 
     @ViewBuilder
@@ -530,11 +516,7 @@ struct CollectionSidebar: View {
         .accessibilityAddTraits(isOpened ? .isSelected : [])
         // 右クリックの相手・ファイルを落とす先の枠(どちらも「これが相手」の印。落とし先の強調はアクセント色のまま)。
         .overlay {
-            if isTarget {
-                shape.strokeBorder(Color.accentColor, lineWidth: 2)
-                    .panelOutlinedAccent(in: shape)
-                    .padding(.horizontal, Self.groupPadding)
-            }
+            TargetBorder(shape: shape, isTarget: isTarget).padding(.horizontal, Self.groupPadding)
         }
         .contextMenuHover(id: collection.id.uuidString, in: contextHighlight)
         // 行の上に落とした本を、そのコレクションへ足す(2026-12-05。中央から運んできた本も、外 ―― Finder など ―― から運んできた
@@ -543,16 +525,7 @@ struct CollectionSidebar: View {
         // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(WelcomeDropHandling.add)。
         .fileURLDropTarget(
             isEnabled: allowsEditing,
-            isTargeted: Binding(
-                get: { dropTargetCollectionID == collection.id },
-                set: { targeted in
-                    if targeted {
-                        dropTargetCollectionID = collection.id
-                    } else if dropTargetCollectionID == collection.id {
-                        dropTargetCollectionID = nil
-                    }
-                }
-            ),
+            isTargeted: $dropTargetCollectionID[is: collection.id],
             receiveURLs: { [weak appState, collectionStore, unobservedStores, preferences] urls, isFromHome in
                 let coverExtractor = UnobservedStores.required(unobservedStores.coverExtractor)
                 // 中央から運んできた本(どれも登録済み)は、登録のブックマークを引き継いで足す(ファイルには触らない)。
@@ -574,24 +547,10 @@ struct CollectionSidebar: View {
         // 同じ決まり ―― CollectionGridView.tile)。相手はこの行の 1 つだけ(左の一覧は選択を持たない)。書き込む項目は消さずに
         // 淡色(シークレットウインドウ)。
         .contextMenu {
-            Button("Open") { open(collection) }
-            Divider()
-            Button("Add Books…") {
-                state.addingBooks = .init(
-                    collectionID: collection.id, name: collection.name, libraryID: library.id
-                )
-            }
-            // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
-            .disabled(!allowsEditing || collection.isSynced)
-            Divider()
-            CollectionMoveMenu(targets: [collection], library: library, allowsEditing: allowsEditing) {
-                state.collectionsMovedAway($0)
-            }
-            Divider()
-            Button("Rename…") { renamingCollectionID = collection.id }
-                .disabled(!allowsEditing)
-            Button("Delete…", role: .destructive) { deletingCollectionID = collection.id }
-                .disabled(!allowsEditing)
+            CollectionMenuItems(
+                collection: collection, targets: [collection], library: library, state: state, allowsEditing: allowsEditing,
+                open: { open(collection) }, rename: { renamingCollectionID = collection.id },
+                delete: { deletingCollectionID = collection.id })
         }
     }
 
@@ -616,22 +575,7 @@ struct CollectionSidebar: View {
         title: String, count: Int, isSelected: Bool, needsAttention: Bool = false, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(verbatim: title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if needsAttention {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .toolTip("This synced collection needs your attention.")
-                }
-                Text(verbatim: "\(count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-            }
-            .panelOutlinedContent(isEnabled: !isSelected)
+            SidebarRowLabel(title: title, count: count, isSelected: isSelected, needsAttention: needsAttention)
             .padding(.horizontal, Self.rowInset)
             .frame(height: Self.rowHeight)
             .selectionFill(isSelected)
@@ -866,20 +810,14 @@ private struct CollectionGroupReorder: ViewModifier {
                 else { return false }
                 return onDrop(droppedID)
             } isTargeted: { isTargeted in
-                if isTargeted {
-                    dropTargetID = group.id
-                } else if dropTargetID == group.id {
-                    dropTargetID = nil
-                }
+                dropTargetID[is: group.id] = isTargeted
             }
             // ボタン以外で離した・Esc で取りやめたときにも淡色を戻す(2026-10-04 の監査 H-5)。`.onDrag` にはドラッグの終わりを
             // 知る口が無いので、掴んでいるボタンだけがマウスのボタンを見張り、離れたら戻す。受け口のほうが先に戻していれば、
             // この見張りは id が変わって取り消される。
             .task(id: draggingID == group.id) {
                 guard draggingID == group.id else { return }
-                while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
+                await Task.poll(every: .milliseconds(100)) { NSEvent.pressedMouseButtons & 1 == 0 }
                 // 受け口の `performDrop` はボタンを離した少し後に届く。それを先に通す。
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, draggingID == group.id else { return }

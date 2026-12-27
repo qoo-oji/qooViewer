@@ -62,8 +62,7 @@ struct StalledPlacesTests {
         for book in [places.stalled, places.plain] {
             records.records.insert(RecentBookRow(bookID: book.path, openedAt: Date(), isDirectory: false), anchors: .probe(book))
         }
-        try FileManager.default.removeItem(at: places.plain)
-        try FileManager.default.removeItem(at: places.stalled)
+        try FileManager.default.removeItem(at: places.plain)  // 応答しない本は消さない(ほかのテストのボリュームの付け外しで、止めない確かめ直しも走る)
         await places.run {
             let store = RecentFilesStore(defaults: suite.defaults, records: records)
             #expect(await eventuallyHere { !store.isRefreshing })
@@ -80,7 +79,7 @@ struct StalledPlacesTests {
         library.collections.scheduleExistenceRefresh()
         await library.collections.settleExistenceRefresh()
         #expect(books.allSatisfy { library.collections.locationByItemID[$0.id]?.url != nil })
-        for book in [places.stalled, places.plain] { try FileManager.default.removeItem(at: book) }
+        try FileManager.default.removeItem(at: places.plain)  // 応答しない本は消さない(上と同じ)
         await places.run {
             library.collections.scheduleExistenceRefresh()
             await library.collections.settleExistenceRefresh()

@@ -21,8 +21,6 @@ struct PageInfoPanelView: View {
     @State private var thumbnail: CGImage?
     @Environment(\.locale) private var locale
 
-    private static let dateFormatStyle = Date.FormatStyle(date: .abbreviated, time: .shortened)
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             sectionHeader("General Information")
@@ -51,12 +49,12 @@ struct PageInfoPanelView: View {
                 }
                 if let createdDate = info.createdDate {
                     row(label: "Created") {
-                        Text(createdDate, format: Self.dateFormatStyle)
+                        Text(verbatim: DisplayDateFormat.string(createdDate, locale: locale, style: .detail))
                     }
                 }
                 if let modifiedDate = info.modifiedDate {
                     row(label: "Modified") {
-                        Text(modifiedDate, format: Self.dateFormatStyle)
+                        Text(verbatim: DisplayDateFormat.string(modifiedDate, locale: locale, style: .detail))
                     }
                 }
             }
@@ -146,7 +144,8 @@ struct PageInfoPanelView: View {
 /// 以前は「読み込み中…」のまま残った。
 struct PageInfoPanelContent: View {
     let viewModel: ViewerViewModel
-    let pageKey: String
+    /// nil は、開いた時点のページが引けなかった(範囲外)。
+    let pageKey: String?
 
     /// 取得を待って受け取った情報(キャッシュにあれば body がその場で読むので、待つのは無いときだけ)。
     @State private var fetched: PageImageInfo?
@@ -156,15 +155,11 @@ struct PageInfoPanelContent: View {
     var body: some View {
         Group {
             // そのページが並びから消えた(別の窓で除外した等)なら、情報があっても出さない ―― 番号を引けない。
-            if let index = viewModel.pageIndex(forPageKey: pageKey),
-               let info = fetched ?? viewModel.pageImageInfo(atIndex: index) {
+            let index = pageKey.flatMap(viewModel.pageIndex(forPageKey:))
+            if let index, let info = fetched ?? viewModel.pageImageInfo(atIndex: index) {
                 PageInfoPanelView(viewModel: viewModel, pageIndex: index, info: info)
-            } else if isUnavailable || viewModel.pageIndex(forPageKey: pageKey) == nil {
-                Text("Information Unavailable")
-                    .panelOutlinedContent()
-                    .padding(16)
             } else {
-                Text("Loading…")
+                Text(isUnavailable || index == nil ? "Information Unavailable" : "Loading…")
                     .panelOutlinedContent()
                     .padding(16)
             }
@@ -172,6 +167,7 @@ struct PageInfoPanelContent: View {
         .task(id: pageKey) {
             fetched = nil
             isUnavailable = false
+            guard let pageKey else { return }
             let info = await viewModel.pageImageInfo(forPageKey: pageKey)
             guard !Task.isCancelled else { return }
             fetched = info

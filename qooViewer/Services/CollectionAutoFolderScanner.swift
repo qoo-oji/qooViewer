@@ -28,7 +28,7 @@ import Foundation
 ///
 /// 当初は「更新時刻が10秒以内のものは見送る」という一律の待ちにしていたが、**これも撤回した**
 /// ―― 即時反映を求められている以上、小さな本まで10秒待たせる理由が無い。代わりに
-/// `CollectionAutoFolderScan.isSettled` で「書き込みが止まったか」を見る:
+/// `SettlingObservation.isSettled` で「書き込みが止まったか」を見る:
 ///   ・更新時刻が `quietInterval` より古い → もう書かれていない(同じボリューム内の移動など、
 ///     元の更新時刻を引き継いだファイルはここで即座に通る)
 ///   ・そうでなければ、`recheckDelay` を空けた2回の観測で大きさも更新時刻も変わっていない →
@@ -55,7 +55,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
 
     private let scanTurns = ReadTurns<Bool>()
     /// まだ書き込みが止まっていないファイルの、直前の観測。次の走査で見比べる。
-    private var observations: [URL: CollectionAutoFolderScan.Observation] = [:]
+    private var observations: [URL: SettlingObservation<CollectionAutoFolderScan.Snapshot>] = [:]
     /// そのファイルをどのコレクションへ入れる途中か(observationsと同じ鍵)。見直し
     /// (recheckPendingFiles)が、フォルダを列挙し直さずにそのファイルだけを見るために持つ。
     private var pendingCollectionIDByURL: [URL: UUID] = [:]
@@ -243,7 +243,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
         // 見張る控え(observations)も前のまま ―― ONへ戻ったときの走査が続きから比べる。
         guard isLibraryFeatureEnabled else { return }
 
-        var stillWriting: [URL: CollectionAutoFolderScan.Observation] = [:]
+        var stillWriting: [URL: SettlingObservation<CollectionAutoFolderScan.Snapshot>] = [:]
         var stillWritingCollectionIDs: [URL: UUID] = [:]
         var toRegister: [(id: UUID, urls: [URL])] = []
 
@@ -262,10 +262,8 @@ final class CollectionAutoFolderScanner: ObservableObject {
                     settled.append(book.url)
                     continue
                 }
-                let observation = CollectionAutoFolderScan.Observation(
-                    snapshot: snapshot, at: entry.observedAt
-                )
-                if CollectionAutoFolderScan.isSettled(observation, previous: observations[book.url]) {
+                let observation = SettlingObservation(snapshot: snapshot, at: entry.observedAt)
+                if observation.isSettled(newestModification: snapshot.modified, previous: observations[book.url]) {
                     settled.append(book.url)
                 } else {
                     stillWriting[book.url] = observation
@@ -280,33 +278,33 @@ final class CollectionAutoFolderScanner: ObservableObject {
 
         if !toRegister.isEmpty {
             // ブックマークの作成はボリュームに触るので FileSystem の上で(R7。以前は `Task.detached`)。
-            let registering = toRegister
-            // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
-            let secretFolders = SecretFolderStore.currentAppWideMatcher
-            let books = registering.flatMap { entry in
-                // シークレットフォルダの本は入れない(SecretFolderStore。画面の入り口の makePendingItems と同じ)。
-                entry.urls.filter { !secretFolders.contains(path: $0.path) }.map { (id: entry.id, url: $0) }
-            }
-            let made = await FileSystem.each(books, at: \.url.path, urgency: .soon) { CollectionStore.makePendingItem(for: $0.url, access: $1) }
-            let registrations = Dictionary(grouping: zip(books, made).compactMap { book, item in (item ?? nil).map { (id: book.id, item: $0) } }, by: \.id)
+            // シークレットフォルダの本は入らない。待つ間に移った本はここでは入れない(移った先のフォルダの走査が拾う)。
+            let made = await CollectionStore.makePendingItems(for: toRegister.flatMap(\.urls).uniqued(by: \.self), urgency: .soon)
+            let itemsByURL = Dictionary(made.items.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
             // 待っている間にライブラリ機能をOFFにされていたら足さない(上の guard と同じ)。
             guard isLibraryFeatureEnabled, !didRelease else { return }
-            for (id, _) in registering {
-                // 待っている間に消されたコレクションには足さない。
-                guard let collection = collectionStore.collection(withID: id), let added = registrations[id] else { continue }
-                coverExtractor.enqueue(collectionStore.add(added.map(\.item), to: collection))
+            for (id, urls) in toRegister {
+                // 待っている間に消されたコレクションには足さない。フォルダを替えた・外したコレクションには、前のフォルダの本を足さない。
+                guard let collection = collectionStore.collection(withID: id),
+                      var matcher = collection.autoFolderPath.map(CollectionStore.DirectChildMatcher.init) else { continue }
+                coverExtractor.enqueue(collectionStore.add(urls.compactMap { itemsByURL[$0] }.filter { matcher.contains($0.url.path) }, to: collection))
             }
         }
 
         if !stillWriting.isEmpty {
             carriesRefreshRequest = true
             scheduleRecheck()
-        } else if wantsExistenceRefresh {
+        } else {
             // フォルダの中身が変わったのを受けた走査で、書き込み中のファイルがもう無い(= フォルダが落ち着いた)なら、実体の
             // 確認も頼む(folderDidChange)。コピーの最中は頼まない ―― 確認は全冊のブックマークを解く。
-            wantsExistenceRefresh = false
-            if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
+            requestExistenceRefreshIfWanted()
         }
+    }
+
+    private func requestExistenceRefreshIfWanted() {
+        guard wantsExistenceRefresh else { return }
+        wantsExistenceRefresh = false
+        if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
     }
 
     /// まだ書き込みが止まっていないファイルを、少し待ってからもう一度見る。
@@ -343,10 +341,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
                 observations = [:]
                 pendingCollectionIDByURL = [:]
                 // 見直す相手がもう無い = 書き込みは終わった扱い。持ち越していた実体の確認の頼みは、ここで果たす(finishScan と同じ)。
-                if wantsExistenceRefresh {
-                    wantsExistenceRefresh = false
-                    if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
-                }
+                requestExistenceRefreshIfWanted()
                 return
             }
             let books = Array(pending)
@@ -383,17 +378,11 @@ nonisolated enum CollectionAutoFolderScan {
         var modified: Date
     }
 
-    /// 観測1回ぶん(いつ見て、どうだったか)。
-    struct Observation: Equatable, Sendable {
-        var snapshot: Snapshot
-        var at: Date
-    }
-
     /// 走査がフォルダ1つについて持ち帰るもの。まだ入っていない本と、その時点の様子。
     struct FolderResult: Sendable {
         var id: UUID
         var books: [FreshBook]
-        /// `books`の様子を読んだ時刻(Observation.atに使う)。
+        /// `books`の様子を読んだ時刻(SettlingObservation.atに使う)。
         var observedAt: Date
     }
 
@@ -408,7 +397,7 @@ nonisolated enum CollectionAutoFolderScan {
     /// フォルダが棚でない(それ自体が1冊、空、中間フォルダだけ)ときは空を返す ――
     /// **指定そのものは弾かない**。いまは本が無くても、後からそこへ書庫が置かれれば棚になる。
     ///
-    /// **書き込み中かどうかはここでは見ない**(isSettled の仕事)。ここが返すのは
+    /// **書き込み中かどうかはここでは見ない**(SettlingObservation.isSettled の仕事)。ここが返すのは
     /// 「その棚に並んでいる本」だけで、ドロップの振り分けとまったく同じ結果になる。
     static func books(in folder: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL] {
         guard case .shelf(let books) = ShelfFolderResolver.role(of: folder, order: order, access: access) else {
@@ -425,23 +414,26 @@ nonisolated enum CollectionAutoFolderScan {
         guard let info = try? access.info(url, followingLinks: false, [.dates, .totalSize, .fileSize]).get(),
               let modified = info.modified
         else { return nil }
-        let size = Int64(info.totalSize ?? info.fileSize ?? 0)
+        let size = info.displaySize ?? 0
         return Snapshot(size: size, modified: modified)
     }
 
+}
+
+/// 書いている途中かもしれない項目の観測1回ぶん(いつ見て、どうだったか)。自動登録フォルダと自動リネームが使う。
+nonisolated struct SettlingObservation<Snapshot: Equatable & Sendable>: Equatable, Sendable {
+    var snapshot: Snapshot
+    var at: Date
+
     /// もう書き込みが終わっているとみなせるか。
     ///
-    /// - 更新時刻が`quietInterval`より古ければ、その場で通す(未来の時刻も通す ―― 時計のずれや
+    /// - いちばん新しい更新時刻が`quietInterval`より古ければ、その場で通す(未来の時刻も通す ―― 時計のずれや
     ///   意図的に先の日付を持つファイルを、永久に登録されないままにしないため)。
-    /// - そうでなければ、`recheckDelay`以上空けた前回の観測と**大きさも更新時刻も同じ**ときだけ通す。
-    static func isSettled(
-        _ observation: Observation, previous: Observation?,
-        quietFor quietInterval: TimeInterval = quietInterval,
-        minimumGap: TimeInterval = recheckDelay
-    ) -> Bool {
-        let age = observation.at.timeIntervalSince(observation.snapshot.modified)
-        if age < 0 || age >= quietInterval { return true }
-        guard let previous, previous.snapshot == observation.snapshot else { return false }
-        return observation.at.timeIntervalSince(previous.at) >= minimumGap
+    /// - そうでなければ、`recheckDelay`以上空けた前回の観測と**様子(大きさも更新時刻も)が同じ**ときだけ通す。
+    func isSettled(newestModification: Date, previous: Self?) -> Bool {
+        let age = at.timeIntervalSince(newestModification)
+        if age < 0 || age >= CollectionAutoFolderScan.quietInterval { return true }
+        guard let previous, previous.snapshot == snapshot else { return false }
+        return at.timeIntervalSince(previous.at) >= CollectionAutoFolderScan.recheckDelay
     }
 }

@@ -88,7 +88,7 @@ nonisolated struct DiskCacheBudget: Sendable {
     /// リソースモニタの異常判定(ResourceAnomalyDetector)が「上限を超えている」の境目をここと同じ式で引く
     /// (刈り込みの余裕ぶんを誤報にしない)。
     static func trimThreshold(for maxTotalBytes: Int) -> Int {
-        min(max(maxTotalBytes / 20, 1024 * 1024), 16 * 1024 * 1024)
+        (1024 * 1024...16 * 1024 * 1024).clamping(maxTotalBytes / 20)
     }
 
     /// キャッシュのファイル名(中身を表す文字列の SHA256 の 16 進)。パス・ボリュームの識別子はそのままではファイル名にできない
@@ -123,6 +123,20 @@ nonisolated extension DiskCache {
         guard let folder else { return nil }
         FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
         return folder
+    }
+
+    /// 1 件を書いて、容量を点検する。書き込み途中のファイルを読み手に見せない(窓口の `write` は原子的)。
+    @concurrent func store(_ data: Data, as name: String, recording: Recording) async {
+        guard let folder else { return }
+        let written = await FileSystem.run(urgency: .soon) { access in (try? folder.write(data, as: name, recording: recording, using: access)) != nil }
+        guard written else { return }
+        // 書いている間に OFF になった(その場で消した後に書いた)なら、書いたものも消す(2026-09-14 の 2 回目の監査。以前は OFF にした
+        // 瞬間に走っていた書き込みが、空にしたはずのキャッシュに残った)。
+        guard await isEnabled else {
+            await FileSystem.run(urgency: .soon) { access in folder.remove(name, using: access) }
+            return
+        }
+        await trimIfNeeded(afterWriting: data.count)
     }
 
     /// 書き足した後の容量の点検。毎回走らせるほどの頻度は不要(点検自体がディレクトリ全走査になる)なので、起動後の 1 回目と、そこから

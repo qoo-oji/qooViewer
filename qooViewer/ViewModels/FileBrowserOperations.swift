@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import Synchronization
 
 /// ファイルブラウザの書く操作の窓口(改善要望7 段階4、2026-09-13)。コピー・カット・ペースト・ゴミ箱・
 /// 新規フォルダ・名前の変更・取り消し/やり直しを、リスト・アイコン・ツリー・メニューバーの全部が
@@ -40,6 +41,12 @@ final class FileBrowserOperations: ObservableObject {
     weak var state: FileBrowserState?
     /// 確認と報告を見せる相手。ペインが出たときに本物を入れる。
     var presenter: (any FileBrowserOperationPresenting)?
+
+    /// ファイル操作の外(ボリュームの取り外し・サーバへの接続)で起きた問題を同じ相手に見せる。見せる相手が無ければ音だけ。
+    func showProblem(title: String, message: String) {
+        guard let presenter else { return UserFeedback.beep() }
+        presenter.showProblem(FileBrowserProblem(title: title, message: message))
+    }
 
     // 以下はテストで差し替える口(本番は既定のまま)。
     var fileOps: FileItems = .shared
@@ -252,9 +259,7 @@ final class FileBrowserOperations: ObservableObject {
 
     /// 「パス名をコピー」で載せる文字列。フォルダの末尾の `/` は付けない(Finder と同じ)。
     nonisolated static func pathnames(of urls: [URL]) -> String {
-        urls.map { $0.path(percentEncoded: false) }
-            .map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
-            .joined(separator: "\n")
+        urls.map { PlaceKey.trimmingTrailingSlashes($0.path(percentEncoded: false)) }.joined(separator: "\n")
     }
 
     /// ⌘X。書く内容は⌘Cと同じで、**アプリの中で覚えておく**(ペーストしたときに一致すれば移動)。
@@ -488,7 +493,7 @@ final class FileBrowserOperations: ObservableObject {
         let renamingTitle = AppLanguage.currentLocale.text("Renaming “%@”…", url.lastPathComponent)
         return enqueue(title: renamingTitle) { [weak self] in
             guard let self else { return }
-            let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmed = newName.trimmed
             guard trimmed != url.lastPathComponent, await !self.refuses([url], .rename) else { return }
             // Finder と同じ確認(2026-10-24、ユーザー決定): ドットで始まる名前・拡張子の変更・同じ名前。断ったら打った名前のまま
             // 編集へ戻す(Finder も戻す)。
@@ -522,7 +527,7 @@ final class FileBrowserOperations: ObservableObject {
         // 確かめるのは**実際に付く名前**(前後の空白を落とした名前 ―― RenameFileCommand は FileNameValidation.validated で落としてから
         // 変える)。打ったままの名前で確かめると、末尾に空白を足しただけの「別の本.zip␣」が拡張子を消す確認になり、「保持」で
         // 「別の本.zip .zip」という名前になった(2026-10-24 のレビューで指摘、実機で再現)。編集へ戻すときだけ打ったままの文字を使う。
-        var name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        var name = typed.trimmed
         func backToEditing() -> String? {
             state?.requestRename(entry.id, text: typed)
             return nil
@@ -570,7 +575,7 @@ final class FileBrowserOperations: ObservableObject {
         let order = Dictionary((state?.entries ?? []).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         let targets = entries.filter { !$0.isVolume }
             .enumerated()
-            .sorted { (order[$0.element.id] ?? Int.max, $0.offset) < (order[$1.element.id] ?? Int.max, $1.offset) }
+            .sorted { Int?.precedes(order[$0.element.id], order[$1.element.id], ascending: true) ?? ($0.offset < $1.offset) }
             .map(\.element.url)
         return enqueue { [weak self] in
             guard let self, let state = self.state else { return }
@@ -693,9 +698,7 @@ final class FileBrowserOperations: ObservableObject {
 
     /// フォルダの中の名前全部(隠しファイルを含む)。読めなければ nil。
     private nonisolated static func names(in folder: URL) async -> Set<String>? {
-        await FileSystem.run { access in
-            (try? access.list(folder, ListOptions(includesHidden: true, childFailure: .fail))).map { Set($0.map(\.name)) }
-        }
+        await FileSystem.run { access in (try? access.allNames(in: folder)).map(Set.init) }
     }
 
     // MARK: - 進捗の帯
@@ -737,7 +740,7 @@ final class FileBrowserOperations: ObservableObject {
         pendingWorkCount += 1
         updateQueuedOperationCount()
         // 並んでいる間も数える(⌘Q で、並んでいた操作も黙って捨てられないように)。
-        let workToken = runningWork?.begin()
+        let counted = runningWork?.begin()
         let task = Task { @MainActor [self] in
             await previous?.value
             // 並んでいる間に読み取り専用を ON にした(ファイルブラウザ機能を OFF にした)なら始めない。
@@ -750,7 +753,7 @@ final class FileBrowserOperations: ObservableObject {
             }
             pendingWorkCount -= 1
             updateQueuedOperationCount()
-            if let workToken { runningWork?.end(workToken) }
+            counted?.end()
             _ = (self, state)
         }
         queueTail = task
@@ -964,22 +967,20 @@ final class FileBrowserOperations: ObservableObject {
 
     /// 取り消しの題(「%lld 項目の移動」など)。
     static func transferName(count: Int, kind: TransferKind, locale: Locale = AppLanguage.currentLocale) -> String {
-        let format = switch kind {
-        case .move: locale.text("Move of %lld Items")
-        case .copy: locale.text("Copy of %lld Items")
-        case .moveAndCopy: locale.text("Move and Copy of %lld Items")
+        switch kind {
+        case .move: locale.text("Move of %lld Items", count)
+        case .copy: locale.text("Copy of %lld Items", count)
+        case .moveAndCopy: locale.text("Move and Copy of %lld Items", count)
         }
-        return String(format: format, count)
     }
 
     /// 進捗の帯の題。
     static func activityTitle(count: Int, kind: TransferKind, locale: Locale = AppLanguage.currentLocale) -> String {
-        let format = switch kind {
-        case .move: locale.text("Moving %lld items…")
-        case .copy: locale.text("Copying %lld items…")
-        case .moveAndCopy: locale.text("Moving and copying %lld items…")
+        switch kind {
+        case .move: locale.text("Moving %lld items…", count)
+        case .copy: locale.text("Copying %lld items…", count)
+        case .moveAndCopy: locale.text("Moving and copying %lld items…", count)
         }
-        return String(format: format, count)
     }
 }
 
@@ -993,32 +994,14 @@ nonisolated final class ProgressRelay: @unchecked Sendable {
     /// 届け先の帯の操作(`FileBrowserOperations.report`)。メインアクターだけが読み書きする。
     @MainActor var activityID: UUID?
 
-    private let lock = NSLock()
-    private var latest: FileOperationProgress?
-    private var isScheduled = false
+    private let latest = Mutex<FileOperationProgress?>(nil)
+    private let delivery = CoalescedWork()
 
     func push(_ progress: FileOperationProgress, deliver: @escaping @MainActor @Sendable (FileOperationProgress) -> Void) {
-        lock.lock()
-        latest = progress
-        let schedules = !isScheduled
-        isScheduled = true
-        lock.unlock()
-        guard schedules else { return }
-        // 間引きの時限も `asyncAfter` で(上の帯の猶予と同じ理由。`Task.sleep` ではプールが塞がると数字が止まった)。
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.interval.fileIOSeconds) {
-            MainActor.assumeIsolated {
-                if let value = self.take() { deliver(value) }
-            }
+        latest.withLock { $0 = progress }
+        delivery.schedule(after: Self.interval) {
+            if let value = self.latest.withLock({ $0.take() }) { deliver(value) }
         }
-    }
-
-    private func take() -> FileOperationProgress? {
-        lock.lock()
-        defer { lock.unlock() }
-        isScheduled = false
-        let value = latest
-        latest = nil
-        return value
     }
 }
 
@@ -1154,15 +1137,20 @@ struct FileBrowserProblem: Equatable {
         // 「読めない.zip: “読めない.zip”の操作を…」と名前が 2 回出た)。
         // ファイルを指さない失敗(まとめた操作の子の取り消し)の名前はメニューと同じ「」括りの操作名なので、行の中では “…” にする
         // (題と同じ。docs/09 の括りの決まり)。ファイルの名前は変えない(名前そのものに括弧があっても)。
-        var lines = failures.prefix(listedFailureLimit).map { item -> String in
+        listing(failures.map { item -> String in
             if item.reason.contains("“\(item.name)”") { return item.reason }
             let name = item.url == nil ? item.name.quotedForDialog(locale: locale) : item.name
             return "\(name): \(item.reason)"
+        }, locale: locale)
+    }
+
+    /// 行の並び。`listedFailureLimit` を超えるぶんは件数だけにする。
+    static func listing(_ lines: [String], locale: Locale) -> String {
+        var shown = Array(lines.prefix(listedFailureLimit))
+        if lines.count > listedFailureLimit {
+            shown.append(locale.text("…and %lld more.", lines.count - listedFailureLimit))
         }
-        if failures.count > listedFailureLimit {
-            lines.append(locale.text("…and %lld more.", failures.count - listedFailureLimit))
-        }
-        return lines.joined(separator: "\n")
+        return shown.joined(separator: "\n")
     }
 }
 

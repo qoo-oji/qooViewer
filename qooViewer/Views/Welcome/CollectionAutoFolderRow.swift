@@ -87,8 +87,7 @@ struct CollectionAutoFolderRow: View {
             // 1行に収まるかどうかが変わるため ―― 収まる/収まらないでも跳ねさせない。
             HStack(spacing: 8) {
                 Label(adviceKey, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .lineLimit(2, reservesSpace: true)
                     .fixedSize(horizontal: false, vertical: true)
                 // 「アクセスを許可」は**フォルダが実在するときだけ**押せる。無い場所への
@@ -175,8 +174,7 @@ struct CollectionAutoFolderRow: View {
     /// 欄の文字列を`folder`へ入れるときに通る正規化(前後の空白を落とし、URLを一度通す)。
     /// 書き戻しの判定を同じ経路で行うために切り出してある(上のonChangeのコメント参照)。
     private func derivedPath(from text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "" : URL(fileURLWithPath: trimmed, isDirectory: true).path
+        text.nonBlank.map { URL(fileURLWithPath: $0, isDirectory: true).path } ?? ""
     }
 
     private func choose() {
@@ -219,7 +217,7 @@ struct CollectionAutoFolderRow: View {
     private func adoptDroppedFolder(_ urls: [URL]) {
         Task { @MainActor in
             let areFolders = await FileSystem.each(urls, at: \.path) { url, access in
-                (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
+                access.kind(of: url, followingLinks: true) == .folder
             }
             guard let dropped = zip(urls, areFolders).first(where: { $1 == true })?.0 else {
                 return BookOpenFailure.alertNotResponding(zip(urls, areFolders).filter { $1 == nil }.map(\.0))

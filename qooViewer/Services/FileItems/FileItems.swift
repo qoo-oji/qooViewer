@@ -483,9 +483,7 @@ actor FileItems {
             result = try await FileSystem.withDeadline(Self.trashTimeout) { await environment.recycle(sending) }
         } catch {
             // 待つのをやめた。外したロックは、まだ元の場所にあるものだけ戻す。
-            _ = await FileSystem.run { access in
-                unlocked.filter { Self.itemExists(at: $0, access: access) }.map { Self.setLocked($0, true, access: access) }
-            }
+            await FileSystem.run { access in Self.relock(unlocked, access: access) }
             // 期限の失敗は以前と同じ「…秒以内に応答しませんでした」の文(`FileOperationError.timedOut`)。
             throw (error as? ItemProblem).map { Self.failure($0, item: firstCandidate) } ?? error
         }
@@ -553,14 +551,14 @@ actor FileItems {
                 // 中のフォルダも同じ(書けない・読めないフォルダがあると、そこまでの子だけが消えた木が残る)。ロックを外した**後で**見る
                 // (ロックされたフォルダは書けないと答えるが、利用者が「続ける」と答えたなら外してから消してよい)。
                 if let blocking = Self.firstUnremovableFolder(under: item, access: access) {
-                    for url in cleared where Self.itemExists(at: url, access: access) { _ = Self.setLocked(url, true, access: access) }
+                    Self.relock(cleared, access: access)
                     return FileOperationError.removalNotPermitted(item: item, folder: blocking).localizedDescription
                 }
                 do {
                     try access.remove(item, .recursively)
                     return nil
                 } catch {
-                    for url in cleared where Self.itemExists(at: url, access: access) { _ = Self.setLocked(url, true, access: access) }
+                    Self.relock(cleared, access: access)
                     return PosixFailure.reason(error)
                 }
             }
@@ -901,9 +899,9 @@ actor FileItems {
         // (「置き換える」で自分自身を置き換えると、運ぶ元ごと消える)。
         // 綴りだけ違う同じ項目(大文字小文字を区別しないボリュームで、別の綴りで開いたフォルダからのドロップ)も同じ場所として扱う
         // (2026-10-04 のレビュー R3-1 と同じ根。以前は文字列だけで比べ、「置き換える」で運ぶ元そのものを消していた)。
-        if Self.isSameEntry(source.standardizedFileURL, target.standardizedFileURL, access: access), isMove || policy != .keepBoth { return .skip }
+        if Self.isSameEntry(source, target, access: access), isMove || policy != .keepBoth { return .skip }
         // フォルダか(リンクは辿らない)。拡張子の前に番号を入れるかが変わる。
-        let isDirectory = (try? access.info(source, followingLinks: false, [.kind]).get())?.kind == .folder
+        let isDirectory = access.kind(of: source, followingLinks: false) == .folder
         let keepingBoth = ConflictCheck.decided(.numbered(for: target.lastPathComponent, isDirectory: isDirectory))
         // **この操作で置いたばかりの項目とぶつかったら、尋ねずに両方残す**(2026-09-14 の 2 回目の監査)。別々のフォルダの同じ名前の
         // 項目(大文字小文字を区別するボリュームの `a` と `A` も)を 1 回で運ぶと、2 件目の衝突の相手は 1 件目そのもので、以前は
@@ -924,13 +922,13 @@ actor FileItems {
             guard !isMove, isMergeableFolder(source, access: access), isMergeableFolder(target, access: access) else { return .needsUserDecision }
             // 結合する相手が運ぶ項目を中に含む(`x/a/a` を `x` へ運んで `x/a` と結合)。中身を書き足すと、運んでいる最中の元の
             // フォルダ(の子)に書き込むことになる。置き換えと同じく断る(2026-10-24 のレビュー)。
-            if isSameItemOrInside(source.standardizedFileURL, target.standardizedFileURL, access: access) {
+            if isSameItemOrInside(source, target, access: access) {
                 throw FileOperationError.alreadyExists(target)
             }
             return .merge
         case .replace:
             // 置き換える相手が、運ぶ項目を中に含んでいる(`a/b/b` を `a` へ置き換えで運ぶ)。運ぶ項目ごと消えるので断る。綴りだけ違う同じフォルダ(`A/a` を `a` へ)も実体で見る(R3-1 と同じ根)。
-            if isSameItemOrInside(source.standardizedFileURL, target.standardizedFileURL, access: access) {
+            if isSameItemOrInside(source, target, access: access) {
                 throw FileOperationError.alreadyExists(target)
             }
             // 書き始める前に断れるものはここで断る(置き換える直前に、`exchange` がもう一度見る)。元の項目にはまだ触らない。
@@ -1042,6 +1040,25 @@ actor FileItems {
         var wasCancelled = false
     }
 
+    /// 結合で、運ぶ側の 1 項目をどうするか。
+    enum MergeStep {
+        /// 宛先に無いので写す。
+        case new
+        /// 両方にあるフォルダ同士なので、その中を先にまとめる。
+        case descend
+        /// 運ぶ側が新しいので置き換える。
+        case replace
+        /// 宛先の方が新しい(か同じ)ので残す。
+        case keep
+    }
+
+    /// 結合の決め方(`merge` と、尋ねる前に残る項目を数える `ConflictFacts.keptItems`)。
+    nonisolated static func mergeStep(_ source: URL, onto target: URL, access: borrowing FileAccess) -> MergeStep {
+        if !itemExists(at: target, access: access) { return .new }
+        if isMergeableFolder(source, access: access), isMergeableFolder(target, access: access) { return .descend }
+        return isNewer(source, than: target, access: access) ? .replace : .keep
+    }
+
     /// フォルダ同士の結合(`ConflictPolicy.merge`)。`source` の中身を `target` の中へ 1 件ずつ運ぶ。
     ///
     /// - 宛先に無い項目はそのまま写す(フォルダならフォルダごと 1 件)。
@@ -1061,8 +1078,7 @@ actor FileItems {
         struct Frame {
             let source: URL
             let target: URL
-            let names: [String]
-            var next = 0
+            var names: IndexingIterator<[String]>
         }
         var outcome = MergeOutcome()
         let rootNames: [String]
@@ -1072,17 +1088,15 @@ actor FileItems {
             outcome.failure = FailedItem(url: source, reason: failureReason(error))
             return outcome
         }
-        var stack = [Frame(source: source, target: target, names: rootNames)]
+        var stack = [Frame(source: source, target: target, names: rootNames.makeIterator())]
         while var frame = stack.popLast() {
-            guard frame.next < frame.names.count else {
+            guard let name = frame.names.next() else {
                 // 前に途中で止まった書きかけのフォルダなら、中身が揃ったので印を外す。
                 if (try? access.info(frame.target, followingLinks: false, [.timestamps]).get())?.isUnfinished(at: frame.target) == true {
                     PendingItem(target: frame.target).complete(likeItemAt: frame.source)
                 }
                 continue
             }
-            let name = frame.names[frame.next]
-            frame.next += 1
             stack.append(frame)
             if Cancellation.isRequestedInCurrentScope {
                 outcome.wasCancelled = true
@@ -1092,9 +1106,10 @@ actor FileItems {
             let childTarget = frame.target.appendingPathComponent(name)
             do {
                 let placing: Placing
-                if !itemExists(at: childTarget, access: access) {
+                switch mergeStep(childSource, onto: childTarget, access: access) {
+                case .new:
                     placing = .new
-                } else if isMergeableFolder(childSource, access: access), isMergeableFolder(childTarget, access: access) {
+                case .descend:
                     // 両方にあるフォルダ同士: その中を先に(名前の順に)まとめる。
                     let innerNames: [String]
                     do {
@@ -1103,9 +1118,9 @@ actor FileItems {
                         outcome.failure = FailedItem(url: childSource, reason: failureReason(error))
                         return outcome
                     }
-                    stack.append(Frame(source: childSource, target: childTarget, names: innerNames))
+                    stack.append(Frame(source: childSource, target: childTarget, names: innerNames.makeIterator()))
                     continue
-                } else if isNewer(childSource, than: childTarget, access: access) {
+                case .replace:
                     switch try checkConflict(
                         childSource, childTarget, decision: ConflictDecision(.replace), isMove: false, placed: [],
                         environment: carrier.environment, access: access
@@ -1116,14 +1131,14 @@ actor FileItems {
                         outcome.failure = FailedItem(url: childSource, reason: error.localizedDescription)
                         return outcome
                     case .skip, .needsUserDecision, .merge:
-                        if tracker.countsBytes { tracker.excludeBytes(byteCount(of: childSource, access: access)) }
+                        tracker.exclude(childSource, access: access)
                         continue
                     }
-                } else {
+                case .keep:
                     // 宛先の方が新しい(か同じ)。残す。前段で数えた全体のバイト数にこの項目も入っているので、運ばなかった分は
                     // 総量から外す(2026-10-24 のレビュー: 外さないと、宛先の方が新しい項目が多い結合で帯が途中で止まって見え、
                     // 最後に一気に終わった)。総量を数えていない(クローンで済む)ときは数えない ―― 使わない走査になる。
-                    if tracker.countsBytes { tracker.excludeBytes(byteCount(of: childSource, access: access)) }
+                    tracker.exclude(childSource, access: access)
                     continue
                 }
                 outcome.receipts.append(try carry(childSource, to: childTarget, placing, using: carrier, access: access).receipt)
@@ -1136,24 +1151,6 @@ actor FileItems {
             }
         }
         return outcome
-    }
-
-    /// 項目のバイト数(フォルダは中のファイルの合計。リンクはたどらない)。結合で運ばなかった項目を進み具合の総量から外すため
-    /// (前段の `FileOperationPreflight.walk` と同じ数え方)。
-    nonisolated static func byteCount(of url: URL, access: borrowing FileAccess) -> Int64 {
-        guard let info = try? access.info(url, followingLinks: false, [.kind, .fileSize]).get(), info.kind != .symbolicLink else { return 0 }
-        guard info.kind == .folder else { return Int64(info.fileSize ?? 0) }
-        var total: Int64 = 0
-        // 隠し項目・パッケージの中も(今までの `enumerator(options: [])` と同じ)。
-        try? access.forEachItem(
-            in: url, ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true), [.kind, .fileSize]
-        ) { child in
-            // 中止されたら数えるのをやめる(進み具合の総量を直すためだけの走査で、中止を待たせない)。
-            if Cancellation.isRequestedInCurrentScope { return .stop }
-            if child.info.kind == .file { total += Int64(child.info.fileSize ?? 0) }
-            return .continue
-        }
-        return total
     }
 
     /// `a` の変更日が `b` より新しいか(結合で残す方を決める。読めなければ新しくないとみなす ―― 既存を残す側に倒す)。途中で止まった書きかけは、
@@ -1227,7 +1224,7 @@ actor FileItems {
             if !isDirectory {
                 if sourceChanged(original, copied: copied, check: changeCheck)
                     || (changeCheck == .matchesContents && original.kind == .file
-                        && MoveVerification.looksIdentical(source: sourceURL, destination: copyURL) != true) {
+                        && MoveVerification.looksIdentical(source: sourceURL, destination: copyURL, access: access) != true) {
                     throw FileOperationError.sourceChangedDuringOperation(FileSystem.fileURL(path: sourceURL.path, isFolder: false))
                 }
                 try unlock(sourceURL, original, access)
@@ -1385,6 +1382,11 @@ actor FileItems {
         (try? access.setInfo(url, ItemInfoChange(locked: locked))) != nil
     }
 
+    /// 外したロックを、まだそこにあるものだけ掛け直す。
+    private nonisolated static func relock(_ urls: some Sequence<URL>, access: borrowing FileAccess) {
+        for url in urls where itemExists(at: url, access: access) { setLocked(url, true, access: access) }
+    }
+
     /// その項目自身か、フォルダなら中のどれかがロックされているか(見つけた時点で打ち切る)。
     nonisolated static func containsLockedItem(_ url: URL, access: borrowing FileAccess) -> Bool {
         isLocked(url, access: access) || !lockedItems(atOrUnder: url, stopAtFirst: true, access: access).isEmpty
@@ -1395,10 +1397,10 @@ actor FileItems {
     nonisolated static func lockedItems(atOrUnder url: URL, stopAtFirst: Bool = false, access: borrowing FileAccess) -> [URL] {
         var result: [URL] = isLocked(url, access: access) ? [url] : []
         if stopAtFirst, !result.isEmpty { return result }
-        guard (try? access.info(url, followingLinks: false, [.kind]).get())?.kind == .folder else { return result }
+        guard access.kind(of: url, followingLinks: false) == .folder else { return result }
         // 隠し項目・パッケージの中も(今までの `enumerator(options: [])` と同じ)。
         try? access.forEachItem(
-            in: url, ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true), [.flags]
+            in: url, .wholeTree, [.flags]
         ) { child in
             guard child.info.flags?.contains(.immutable) == true else { return .continue }
             result.append(child.url)
@@ -1507,7 +1509,7 @@ actor FileItems {
         guard PlaceKey.Candidate(innerKey).isAtOrUnder(PlaceKey.Candidate(outerKey)) else { return false }
         // 大文字小文字の畳みは区切りの `/` を変えないので、成分の数で切れる。lstat には**元の書き方**を使う(鍵の形は、データ側の頭や
         // `/private` を外してあり、ファームリンクの無い場所では実在しない)。外した頭の成分の数だけ、元の書き方の側で先へずらして切る。
-        let depth = outerKey.value.split(separator: "/").count
+        let depth = outerKey.depth
         let written = inner.path.split(separator: "/")
         // `.`・`..` を含む書き方は鍵の側で畳まれて成分の数が合わない(ファイル操作の URL には現れない)。確かめられないので断る側へ。
         guard !written.contains(where: { $0 == "." || $0 == ".." }) else { return true }
@@ -1560,7 +1562,7 @@ actor FileItems {
     /// 呼び出し側は先に同じ実体か(`ItemFacts.isSameEntry`)を確かめるので、畳み方が広くなっても別の項目を素の rename(2) へ回すのは、
     /// 区別するボリュームで `ß`/`ss` だけが違うハードリンクの兄弟どうしのときだけ(`a`/`A` で既にあった形)。
     nonisolated static func namesDifferOnlyInCaseOrNormalization(_ a: String, _ b: String) -> Bool {
-        a.folding(options: .caseInsensitive, locale: nil) == b.folding(options: .caseInsensitive, locale: nil)
+        FileNameValidation.foldedForComparison(a) == FileNameValidation.foldedForComparison(b)
     }
 }
 

@@ -133,18 +133,12 @@ actor ThumbnailDiskCache: DiskCache {
     /// (次回もキャッシュミスになるだけ)。`nonisolated`の理由はthumbnail(bookKey:pageID:)と同じ。
     /// `recording` が `.discarded` なら何もしない(PNG にもしない)。
     @concurrent nonisolated func store(_ image: CGImage, bookKey: BookKey, pageID: String, recording: Recording) async {
-        guard recording == .kept, await isEnabled, let folder else { return }
-        let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        // 一度メモリ上でPNGにしてから、窓口の `write`(原子的)で書き出す。
+        guard recording == .kept, await isEnabled, folder != nil else { return }
+        // 一度メモリ上でPNGにしてから書く。
         // CGImageDestinationCreateWithURLは対象のファイルへ直接書き込むため、読み書きを
         // actorの外へ出した今は、書き込み途中のファイルを他のタスクが読んでしまいうる。
-        // .atomicは一時ファイルへ書いてからリネームするので、読み手は常に「以前の内容」か
-        // 「完成した内容」のどちらかしか見ない。
         guard let data = ImageDecoder.pngData(from: image) else { return }
-        // 書き込みは FileSystem の上で(段 10 ―― 以前は協調スレッドプールの上で書いていた)。
-        let written = await FileSystem.run(urgency: .soon) { access in (try? folder.write(data, as: name, recording: recording, using: access)) != nil }
-        guard written else { return }
-        await trimIfNeeded(afterWriting: data.count)
+        await store(data, as: Self.entryName(bookKey: bookKey, pageID: pageID), recording: recording)
     }
 }
 

@@ -27,8 +27,32 @@ enum MetadataButtonWidthEstimator {
         font: NSFont = .systemFont(ofSize: NSFont.systemFontSize),
         chrome: CGFloat = MetadataButtonWidthEstimator.chrome
     ) -> CGFloat {
-        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return max(minWidth, (widest + chrome).rounded(.up))
+        max(minWidth, (labels.widest(in: font) + chrome).rounded(.up))
+    }
+}
+
+/// シートの最下段の、閉じるだけの 1 つのボタン(「OK」「完了」)。揃える相手はいないので、2 文字だけの小さすぎるボタンにしない
+/// 下限の幅だけを `SheetButtons` と同じくラベルに与える。Return のほか Esc でも閉じる(ダイアログの作法 ―― docs/09)。
+struct SheetCloseButton: View {
+    var title: String.LocalizationValue = "OK"
+    /// Esc を受けるか(本を足している途中など、キーで閉じさせない間は false)。
+    var acceptsEscape = true
+    let action: () -> Void
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        let title = locale.text(title)
+        Button(action: action) {
+            Text(verbatim: title).frame(width: MetadataButtonWidthEstimator.equalWidth(for: [title], minWidth: 60, chrome: 0))
+        }
+        .keyboardShortcut(.defaultAction)
+        .background {
+            Button("", action: action)
+                .keyboardShortcut(.cancelAction)
+                .disabled(!acceptsEscape)
+                .hidden()
+                .accessibilityHidden(true)
+        }
     }
 }
 

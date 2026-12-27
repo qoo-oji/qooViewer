@@ -245,8 +245,7 @@ extension ExportedBookMetadataEntry {
         let values = metadata.values
         func nonEmpty(_ s: String) -> String? { s.isEmpty ? nil : s }
         self.init(
-            bookID: metadata.bookID, inodeNumber: identifier?.inodeNumber,
-            volumeDeviceNumber: identifier?.volumeDeviceNumber, volumeUUID: identifier?.volumeUUID,
+            bookID: metadata.bookID,
             author: values.author, title: values.title, series: values.series, seriesIndex: values.volume,
             authors: values.authors.count > 1 ? values.authors : nil,
             genre: nonEmpty(values.genre), event: nonEmpty(values.event), source: nonEmpty(values.source),
@@ -257,6 +256,7 @@ extension ExportedBookMetadataEntry {
             importedSourceMetadata: metadata.didImportSourceMetadata ? true : nil,
             moreValues: values.moreValues.isEmpty ? nil : values.moreValues
         )
+        fileNodeIdentifier = identifier
     }
 }
 
@@ -358,40 +358,36 @@ struct ExportedPageState: Codable {
 
 // MARK: - 安定した識別子への変換
 
+/// 安定した識別子から値を引く。
+nonisolated protocol StableIdentified: CaseIterable {
+    var stableID: String { get }
+}
+
+nonisolated extension StableIdentified {
+    init?(stableID: String) {
+        guard let found = Self.allCases.first(where: { $0.stableID == stableID }) else { return nil }
+        self = found
+    }
+}
+
 /// ReadingDirection.rawValueは"Right-to-Left"のような表示用文字列であり、将来UIの表示文言を
 /// 変えた場合にJSONの互換性が壊れてしまう。そのため、JSONへの書き出し/読み込みでは
 /// rawValueを直接使わず、この安定した識別子を介す。
-extension ReadingDirection {
+nonisolated extension ReadingDirection: StableIdentified {
     var stableID: String {
         switch self {
         case .rightToLeft: return "rightToLeft"
         case .leftToRight: return "leftToRight"
         }
     }
-
-    init?(stableID: String) {
-        switch stableID {
-        case "rightToLeft": self = .rightToLeft
-        case "leftToRight": self = .leftToRight
-        default: return nil
-        }
-    }
 }
 
 /// DisplayMode.rawValueも同様に表示用文字列("単ページ"/"見開き")のため、専用の識別子を介す。
-extension DisplayMode {
+nonisolated extension DisplayMode: StableIdentified {
     var stableID: String {
         switch self {
         case .single: return "single"
         case .spread: return "spread"
-        }
-    }
-
-    init?(stableID: String) {
-        switch stableID {
-        case "single": self = .single
-        case "spread": self = .spread
-        default: return nil
         }
     }
 }

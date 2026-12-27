@@ -349,7 +349,7 @@ struct SmartLibraryListView: NSViewRepresentable {
                 let row = outline.row(forItem: node)
                 return row >= 0 ? row : nil
             })
-            if outline.selectedRowIndexes != wanted { outline.selectRowIndexes(wanted, byExtendingSelection: false) }
+            outline.setSelectedRows(wanted)
         }
 
         private func node(atRow row: Int) -> Node? {
@@ -455,7 +455,7 @@ struct SmartLibraryListView: NSViewRepresentable {
             case .source: return metadata.source
             case .event: return metadata.event
             case .kind: return locale.text(String.LocalizationValue(book.kind.titleKey))
-            case .progress: return book.progress.map { "\(Int(($0 * 100).rounded()))%" } ?? ""
+            case .progress: return book.progress?.percentText ?? ""
             case .readState: return locale.text(String.LocalizationValue(book.readState.titleKey))
             case .dateAdded: return book.dateAdded.map(listDate) ?? ""
             case .lastRead: return book.lastRead.map(listDate) ?? ""
@@ -496,15 +496,9 @@ struct SmartLibraryListView: NSViewRepresentable {
             parent.onSort(key, descriptor.ascending)
         }
 
-        /// ダブルクリックした行を開く。**選んでいなければ、先に選ぶ**(2026-09-27。後ろにあるウインドウでは 1 回目のクリックが
-        /// ウインドウを前に出すのに使われ、表は選択を変えないままダブルクリックを送る。開くのは合っていたが、選択が前の行に
-        /// 残ったので、ホームへ戻ると前の行へ寄せていた ―― FileBrowserListView.handleDoubleClick と同じ事情)。
+        /// ダブルクリックした行を開く(選んでいなければ、先に選ぶ)。
         @objc func doubleClicked(_ sender: Any?) {
-            guard let outline, outline.clickedRow >= 0, let node = node(atRow: outline.clickedRow) else { return }
-            if !outline.selectedRowIndexes.contains(outline.clickedRow) {
-                // 選択の知らせ(outlineViewSelectionDidChange)で画面の選択も揃う。
-                outline.selectRowIndexes(IndexSet(integer: outline.clickedRow), byExtendingSelection: false)
-            }
+            guard let row = outline?.doubleClickedRow(), let node = node(atRow: row) else { return }
             parent?.onActivate(node.item)
         }
 
@@ -536,7 +530,7 @@ struct SmartLibraryListView: NSViewRepresentable {
         /// 本の行だけを運ぶ(束は疑似的なフォルダで、ファイルとしての実体が無い)。
         func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
             guard let node = item as? Node, case .book(let book) = node.item else { return nil }
-            return URL(fileURLWithPath: book.id, isDirectory: book.kind == .folder) as NSURL
+            return book.url as NSURL
         }
 
         func outlineView(
@@ -545,7 +539,7 @@ struct SmartLibraryListView: NSViewRepresentable {
         ) {
             parent?.onDragBegan(draggedItems.compactMap { item in
                 guard let node = item as? Node, case .book(let book) = node.item else { return nil }
-                return URL(fileURLWithPath: book.id, isDirectory: book.kind == .folder)
+                return book.url
             })
         }
 
@@ -564,14 +558,13 @@ struct SmartLibraryListView: NSViewRepresentable {
             menu.removeAllItems()
             if menu === headerMenu {
                 // 列を出す・隠す(題の列は隠せない)。
-                for tableColumn in outline.tableColumns {
-                    guard let column = Column(rawValue: tableColumn.identifier.rawValue), column.isHideable else { continue }
-                    menu.add([.toggle(title: tableColumn.title, state: tableColumn.isHidden ? .off : .on) { [weak self] in
-                        tableColumn.isHidden.toggle()
-                        // 列を出し入れしたら題の列で幅を吸収する(ファイルブラウザのリストと同じ)。
-                        self?.columnFitter.fit()
-                    }])
-                }
+                menu.add(outline.columnMenuNodes {
+                    Column(rawValue: $0.identifier.rawValue)?.isHideable == true ? true : nil
+                } toggle: { [weak self] in
+                    $0.isHidden.toggle()
+                    // 列を出し入れしたら題の列で幅を吸収する(ファイルブラウザのリストと同じ)。
+                    self?.columnFitter.fit()
+                })
                 return
             }
             let clicked = outline.clickedRow
@@ -620,8 +613,7 @@ final class SmartLibraryOutlineView: FileBrowserOutlineView, NSMenuItemValidatio
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         // Return / Enter、⌘↓(Finder の「開く」)。
-        if (event.keyCode == 36 || event.keyCode == 76) && flags.subtracting([.numericPad, .function]).isEmpty
-            || (event.keyCode == 125 && flags.contains(.command)) {
+        if event.isOpenSelectionKey {
             onOpenSelection?()
             return
         }

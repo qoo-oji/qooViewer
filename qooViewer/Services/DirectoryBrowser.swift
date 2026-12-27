@@ -128,7 +128,7 @@ nonisolated enum DirectoryBrowser {
         let isDirectory = base.isDirectory
         if !isDirectory {
             let name = url.lastPathComponent
-            guard isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) else { return nil }
+            guard isBookFileName(name) else { return nil }
         }
         // ファイルは中身を持たないので調べない。フォルダは1件につき1回の列挙が増える
         // (directContentsのコメント参照)。この関数はもともとlistingAsync/entriesAsync/

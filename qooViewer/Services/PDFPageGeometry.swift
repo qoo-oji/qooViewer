@@ -88,7 +88,11 @@ nonisolated struct PDFPageGeometry: Sendable, Equatable {
     /// `CGPDFPage.getDrawingTransform` は拡大しない(縮小だけ)ので使わない。
     private func prepare(_ context: CGContext, scale: CGFloat) {
         context.scaleBy(x: scale, y: scale)
-        Self.applyClockwiseRotation(rotation, to: context, width: box.width, height: box.height)
+        // 90°/270° なら描き先は高さ×幅。ページから取り出した画像を回すときも同じ向きの指定で OrientationBaking.drawn を通す
+        // (PageLoader.exportableImage(at:))。
+        ImageDecoder.applyOrientation(
+            OrientationBaking.orientation(forClockwiseRotation: rotation), to: context, width: box.width, height: box.height
+        )
         context.translateBy(x: -box.minX, y: -box.minY)
         context.clip(to: box)
     }
@@ -108,24 +112,5 @@ nonisolated struct PDFPageGeometry: Sendable, Equatable {
         }
         prepare(context, scale: scale)
         context.drawPDFPage(page)
-    }
-
-    /// 幅 `width`・高さ `height` のものを時計回りに `rotation` 度回して、原点が左下の描き先に収める変換を掛ける
-    /// (90°/270° なら描き先は高さ×幅)。EXIF の向き 6(時計回り 90°)・3・8 と同じ変換 ―― ページから取り出した画像を回すときは
-    /// その向きの指定として OrientationBaking.drawn を通す(PageLoader.exportableImage(at:))。
-    static func applyClockwiseRotation(_ rotation: Int, to context: CGContext, width: CGFloat, height: CGFloat) {
-        switch rotation {
-        case 90:
-            context.translateBy(x: 0, y: width)
-            context.rotate(by: -.pi / 2)
-        case 180:
-            context.translateBy(x: width, y: height)
-            context.rotate(by: .pi)
-        case 270:
-            context.translateBy(x: height, y: 0)
-            context.rotate(by: .pi / 2)
-        default:
-            break
-        }
     }
 }

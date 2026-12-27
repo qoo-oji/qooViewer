@@ -32,7 +32,7 @@ nonisolated enum DroppedBooks {
     }
 
     private static func kind(of url: URL, access: borrowing FileAccess) -> ItemKind? {
-        (try? access.info(url, followingLinks: true, [.kind]).get())?.kind
+        access.kind(of: url, followingLinks: true)
     }
 
     struct Multiple: Equatable, Sendable {
@@ -45,8 +45,7 @@ nonisolated enum DroppedBooks {
     }
 
     static func multiple(_ urls: [URL], order: SiblingBookOrder) async -> Multiple {
-        var seen = Set<String>()
-        let unique = naturalOrderSortedByPath(urls.filter { seen.insert($0.path).inserted })
+        let unique = naturalOrderSortedByPath(urls.uniqued(by: \.path))
         let found = await FileSystem.each(unique, at: \.path) { url, access in
             booksIn(url, kind: kind(of: url, access: access), order: order, access: access)
         }
@@ -62,7 +61,7 @@ nonisolated enum DroppedBooks {
         guard kind == .folder else {
             let name = url.lastPathComponent
             // StackNest の本の参照ファイルも本として開く(書庫の拡張子の一覧には入れていない。isHandoffFile)。
-            return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isHandoffFile(name) ? [url] : []
+            return isBookFileName(name) || isHandoffFile(name) ? [url] : []
         }
         // 画像が直下にあれば(開くフォルダの本はほとんどこれ)、名前だけの列挙で最初の画像を見つけた時点で答える。以前はどの
         // フォルダも、属性付きの一覧を「読めるか」「立ち位置」「奥の本」のために 2〜3 回作っていて、棚を落とすと何も出ないまま
@@ -98,18 +97,15 @@ nonisolated enum ExternalOpenPreparation {
 
         /// 開くものが無いときの知らせ。
         func refusal(of urls: [URL], locale: Locale) -> String {
-            BookOpenFailure.notRespondingMessage(notResponding, locale: locale) ?? (urls.count == 1
-                ? locale.text("“%@” can’t be opened as a book.", urls[0].lastPathComponent)
-                : locale.text("None of the items can be opened as a book."))
+            BookOpenFailure.notRespondingMessage(notResponding, locale: locale) ?? locale.text(
+                urls, one: "“%@” can’t be opened as a book.", many: "None of the items can be opened as a book.")
         }
 
         /// 複数を開いたときに、並びに入れなかったものの知らせ。無ければ nil。
         func notice(locale: Locale) -> String? {
-            let skippedNotice: String? = switch skipped {
-            case 0: nil
-            case 1: locale.text("1 item wasn’t opened because it isn’t a book.")
-            default: locale.text("%lld items weren’t opened because they aren’t books.", skipped)
-            }
+            let skippedNotice = skipped == 0 ? nil : locale.text(
+                count: skipped, one: "1 item wasn’t opened because it isn’t a book.",
+                many: "%lld items weren’t opened because they aren’t books.")
             let parts = [skippedNotice, BookOpenFailure.notRespondingMessage(notResponding, locale: locale)].compactMap(\.self)
             return parts.isEmpty ? nil : parts.joined(separator: " ")
         }
@@ -121,8 +117,7 @@ nonisolated enum ExternalOpenPreparation {
     static func prepare(
         _ urls: [URL], order: SiblingBookOrder, excluding routed: Set<String> = []
     ) async -> Prepared {
-        var seen = Set<String>()
-        let unique = urls.filter { !routed.contains($0.path) && seen.insert($0.path).inserted }
+        let unique = urls.filter { !routed.contains($0.path) }.uniqued(by: \.path)
         guard let first = unique.first else { return Prepared() }
         if unique.allSatisfy({ isImageFile($0.lastPathComponent) }) {
             return Prepared(request: BookOpenRequest(openingCandidates: unique))
@@ -139,7 +134,7 @@ nonisolated enum ExternalOpenPreparation {
         let books = found.books.filter { !routed.contains($0.path) }
         guard let book = books.first else { return Prepared(skipped: found.skipped, notResponding: found.notResponding) }
         let sequence = books.count > 1
-            ? BookSequence(entries: books.map { .file(path: $0.path) }, position: 0) : nil
+            ? BookSequence(files: books.map(\.path)) : nil
         return Prepared(request: BookOpenRequest(book, sequence: sequence), skipped: found.skipped, notResponding: found.notResponding)
     }
 
@@ -183,7 +178,7 @@ nonisolated enum ExternalOpenPreparation {
         let other = urls.filter { !isSecret($0) }
         func make(_ books: [URL]) -> BookOpenRequest? {
             guard let first = books.first else { return nil }
-            let sequence = books.count > 1 ? BookSequence(entries: books.map { .file(path: $0.path) }, position: 0) : nil
+            let sequence = books.count > 1 ? BookSequence(files: books.map(\.path)) : nil
             return BookOpenRequest(first, recordsInHistory: request.recordsInHistory, sequence: sequence)
         }
         guard let secretRequest = make(secret), let otherRequest = make(other) else { return nil }

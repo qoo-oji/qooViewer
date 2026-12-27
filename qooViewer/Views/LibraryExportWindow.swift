@@ -23,53 +23,103 @@ struct LibraryExportWindow: View {
     @State private var skippedFilePaths: [String] = []
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
+        SavedDataTransferForm(
+            width: 440,
+            runningMessage: isExporting ? "Exporting saved data… It continues even if you close this window." : nil,
+            title: "Export Saved Data", isDisabled: selection.isEmpty, action: exportButtonTapped
+        ) {
+            Section {
+                ForEach(LibraryImportExportService.Category.allCases, id: \.self) { category in
+                    Toggle(category.titleKey, isOn: $selection[contains: category])
+                }
+                // 「すべて」: バックアップとして取っておく使い方(利用者の運用 2026-09-23: この JSON とコレクション表紙の組で環境を
+                // 戻す)では、チェックを毎回入れ直すことになるため。
+                Button("Select All") { selection = Set(LibraryImportExportService.Category.allCases) }
+                    .disabled(selection.count == LibraryImportExportService.Category.allCases.count)
+            } footer: {
+                Text("Together with the collection covers, a file that includes everything restores this Mac's setup, apart from folder access permissions. This creates a single JSON file that only qooViewer can read back in. ComicInfo.xml is not supported.")
+                    .secondaryNote()
+            }
+
+            if let resultMessage {
                 Section {
-                    ForEach(LibraryImportExportService.Category.allCases, id: \.self) { category in
-                        Toggle(category.titleKey, isOn: Binding(
-                            get: { selection.contains(category) },
-                            set: { if $0 { selection.insert(category) } else { selection.remove(category) } }
-                        ))
-                    }
-                    // 「すべて」: バックアップとして取っておく使い方(利用者の運用 2026-09-23: この JSON とコレクション表紙の組で環境を
-                    // 戻す)では、チェックを毎回入れ直すことになるため。
-                    Button("Select All") { selection = Set(LibraryImportExportService.Category.allCases) }
-                        .disabled(selection.count == LibraryImportExportService.Category.allCases.count)
-                } footer: {
-                    Text("Together with the collection covers, a file that includes everything restores this Mac's setup, apart from folder access permissions. This creates a single JSON file that only qooViewer can read back in. ComicInfo.xml is not supported.")
+                    ResultLabel(message: resultMessage, didSucceed: didSucceed).font(.caption)
+                }
+            }
+
+            // ユーザー要望: 「N冊はファイルが見つからなかったためスキップしました」という
+            // 件数だけの文言を廃止し、代わりに見つからなかったファイルの実際のパスを
+            // 一覧表示する(カテゴリをまたいで重複があれば1回だけ表示)。
+            if !skippedFilePaths.isEmpty {
+                Section {
+                    Text("The following files were skipped because they couldn't be found")
                         .secondaryNote()
-                }
-
-                if let resultMessage {
-                    Section {
-                        Label {
-                            Text(resultMessage)
-                        } icon: {
-                            Image(systemName: didSucceed ? "checkmark.circle" : "exclamationmark.triangle")
-                        }
-                        .foregroundStyle(didSucceed ? Color.primary : Color.orange)
-                        .font(.caption)
-                    }
-                }
-
-                // ユーザー要望: 「N冊はファイルが見つからなかったためスキップしました」という
-                // 件数だけの文言を廃止し、代わりに見つからなかったファイルの実際のパスを
-                // 一覧表示する(カテゴリをまたいで重複があれば1回だけ表示)。
-                if !skippedFilePaths.isEmpty {
-                    Section {
-                        Text("The following files were skipped because they couldn't be found")
+                    ForEach(skippedFilePaths, id: \.self) { path in
+                        TruncatedText(path)
                             .secondaryNote()
-                        ForEach(skippedFilePaths, id: \.self) { path in
-                            Text(path)
-                                .secondaryNote()
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .toolTip(path)
-                        }
                     }
                 }
             }
+        }
+        // 前回の結果を捨てる(`Window` シーンは閉じても @State が残る)。開いたときにも捨てるのは、書き出しの途中で閉じた回の結果のため
+        // (読み込みの窓と同じ)。選んだ種類は残す。
+        .auxiliaryWindowPresence { _ in
+            guard !isExporting else { return }
+            resultMessage = nil
+            skippedFilePaths = []
+        }
+    }
+
+    private func exportButtonTapped() {
+        let locale = preferences.effectiveLocale
+        let panel = ChoosingPanel.save(
+            [.json],
+            name: locale.text("qooViewer Library.json"),
+            message: locale.text("Choose where to save the exported JSON file.")
+        )
+        WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
+            isExporting = true
+            resultMessage = nil
+            skippedFilePaths = []
+            // ⌘Q の確認のために数える(RunningWorkRegistry)。
+            let work = RunningWorkRegistry.forCurrentProcess?.begin()
+            Task {
+                defer { work?.end() }
+                let (file, result) = await LibraryImportExportService.buildExportFile(
+                    selection: selection, stores: stores
+                )
+                do {
+                    try await LibraryImportExportService.write(file, to: url, placingWith: .shared)
+                    didSucceed = true
+                    resultMessage = locale.text("Export complete.")
+                    skippedFilePaths = result.allSkippedFilePaths
+                } catch {
+                    didSucceed = false
+                    resultMessage = locale.text("Export failed: %@", error.localizedDescription)
+                }
+                isExporting = false
+            }
+        }
+    }
+}
+
+/// 保存データの書き出し・読み込みのウインドウの器(中身のフォームと、下のボタンの行)。
+///
+/// ユーザー要望: 実行のボタンをウインドウ右下に、その左に「キャンセル」ボタンを置き、EPUB出力ウインドウの
+/// 「EPUB出力を開始」ボタンと同じアクセントカラー(既定ボタン=.keyboardShortcut(.defaultAction))にする。
+struct SavedDataTransferForm<Content: View>: View {
+    let width: CGFloat
+    /// 実行中に出す説明。nil なら実行していない。
+    let runningMessage: LocalizedStringKey?
+    let title: LocalizedStringKey
+    let isDisabled: Bool
+    let action: () -> Void
+    @ViewBuilder let content: Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form { content }
             // ユーザー報告: 素のForm(既定スタイル)に変更したところ、トグルがスイッチ状の
             // .formStyle(.grouped)の見た目(チェックボックス状の既定スタイルではなく)から
             // 変わってしまった、との指摘を受け、.formStyle(.grouped)に戻した。
@@ -94,91 +144,28 @@ struct LibraryExportWindow: View {
             // 予約してしまうことがある。.scrollIndicators(.hidden)で明示的に非表示にする
             // (.fixedSize(vertical: true)により実際にスクロールが発生することは無いため、
             // 隠しても操作性への影響は無い)。
-            .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
-            .scrollIndicators(.hidden)
-
+                .formStyle(.grouped)
+                .fixedSize(horizontal: false, vertical: true)
+                .scrollIndicators(.hidden)
             Divider()
-            SavedDataTransferBar(
-                runningMessage: isExporting ? "Exporting saved data… It continues even if you close this window." : nil,
-                title: "Export Saved Data", isDisabled: selection.isEmpty, action: exportButtonTapped)
-        }
-        .frame(minWidth: 440, idealWidth: 440, maxWidth: 520)
-        // 前回の結果を捨てる(`Window` シーンは閉じても @State が残る)。開いたときにも捨てるのは、書き出しの途中で閉じた回の結果のため
-        // (読み込みの窓と同じ)。選んだ種類は残す。
-        .auxiliaryWindowPresence { _ in
-            guard !isExporting else { return }
-            resultMessage = nil
-            skippedFilePaths = []
-        }
-    }
-
-    private func exportButtonTapped() {
-        let locale = preferences.effectiveLocale
-        let panel = ChoosingPanel.save(
-            [.json],
-            name: locale.text("qooViewer Library.json"),
-            message: locale.text("Choose where to save the exported JSON file."),
-            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
-
-            isExporting = true
-            resultMessage = nil
-            skippedFilePaths = []
-            // ⌘Q の確認のために数える(RunningWorkRegistry)。
-            let workToken = RunningWorkRegistry.forCurrentProcess?.begin()
-            Task {
-                defer { if let workToken { RunningWorkRegistry.forCurrentProcess?.end(workToken) } }
-                let (file, result) = await LibraryImportExportService.buildExportFile(
-                    selection: selection, stores: stores
-                )
-                do {
-                    try await LibraryImportExportService.write(file, to: url, placingWith: .shared)
-                    didSucceed = true
-                    resultMessage = locale.text("Export complete.")
-                    skippedFilePaths = result.allSkippedFilePaths
-                } catch {
-                    didSucceed = false
-                    resultMessage = locale.text("Export failed: %@", error.localizedDescription)
+            HStack {
+                Spacer()
+                if let runningMessage {
+                    DelayedProgressIndicator(controlSize: .small)
+                    // 実行中は止められない(読み込みは途中で切ると保存データが半分だけ書き換わる)。以前は「キャンセル」が押せて、
+                    // 窓を閉じるだけで処理は最後まで続いていた(2026-10-04 の監査 TW-12)。淡色にして、閉じても続くことを言葉で示す。
+                    Text(runningMessage)
+                        .secondaryNote()
                 }
-                isExporting = false
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(runningMessage != nil)
+                Button(title, action: action)
+                    .disabled(isDisabled || runningMessage != nil)
+                    .keyboardShortcut(.defaultAction)
             }
+            .padding()
         }
-    }
-}
-
-/// 保存データの書き出し・読み込みのウインドウの下の行。
-///
-/// ユーザー要望: 実行のボタンをウインドウ右下に、その左に「キャンセル」ボタンを置き、EPUB出力ウインドウの
-/// 「EPUB出力を開始」ボタンと同じアクセントカラー(既定ボタン=.keyboardShortcut(.defaultAction))にする。
-struct SavedDataTransferBar: View {
-    /// 実行中に出す説明。nil なら実行していない。
-    let runningMessage: LocalizedStringKey?
-    let title: LocalizedStringKey
-    let isDisabled: Bool
-    let action: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        HStack {
-            Spacer()
-            if let runningMessage {
-                DelayedProgressIndicator(controlSize: .small)
-                // 実行中は止められない(読み込みは途中で切ると保存データが半分だけ書き換わる)。以前は「キャンセル」が押せて、
-                // 窓を閉じるだけで処理は最後まで続いていた(2026-10-04 の監査 TW-12)。淡色にして、閉じても続くことを言葉で示す。
-                Text(runningMessage)
-                    .secondaryNote()
-            }
-            Button("Cancel") { dismiss() }
-                .keyboardShortcut(.cancelAction)
-                .disabled(runningMessage != nil)
-            Button(title, action: action)
-                .disabled(isDisabled || runningMessage != nil)
-                .keyboardShortcut(.defaultAction)
-        }
-        .padding()
+        .frame(minWidth: width, idealWidth: width, maxWidth: width + 80)
     }
 }

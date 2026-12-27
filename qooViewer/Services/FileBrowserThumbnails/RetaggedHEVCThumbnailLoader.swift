@@ -48,7 +48,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
         }?.image
     }
 
-    private static func makeThumbnailWithoutDeadline(for url: URL, maxPixelSize: Int, scanLimit: Int) async -> ImageBox? {
+    private static func makeThumbnailWithoutDeadline(for url: URL, maxPixelSize: Int, scanLimit: Int) async -> DecodedImage? {
         let target = FileSystem.frameworkURL(for: url)
         defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
         let asset = AVURLAsset(url: target.url)
@@ -94,7 +94,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
     private static func thumbnail(
         asset: AVURLAsset, track: AVAssetTrack, retagged: CMFormatDescription, startSeconds: Double,
         maxPixelSize: Int, scanLimit: Int
-    ) -> ImageBox? {
+    ) -> DecodedImage? {
         // 少し進んだ位置で同期サンプルが見つからなければ先頭から取り直す。
         var sample = copyKeyframe(asset: asset, track: track, startSeconds: startSeconds, scanLimit: scanLimit)
         if sample == nil, startSeconds > 0 {
@@ -103,7 +103,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
         guard let sample, let retaggedSample = retag(sample, with: retagged),
               let image = decode(retaggedSample, formatDescription: retagged)
         else { return nil }
-        return ImageBox(image: downscale(image, maxPixelSize: maxPixelSize) ?? image)
+        return DecodedImage(image: downscale(image, maxPixelSize: maxPixelSize) ?? image)
     }
 
     private static func copyKeyframe(
@@ -198,11 +198,10 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
 
     /// 復号は元の解像度(1920×1080 など)で行われるので、ほかの経路と同じ大きさに収める。
     private static func downscale(_ image: CGImage, maxPixelSize: Int) -> CGImage? {
-        let longest = max(image.width, image.height)
-        guard longest > maxPixelSize, longest > 0 else { return image }
-        let scale = Double(maxPixelSize) / Double(longest)
-        let width = max(1, Int((Double(image.width) * scale).rounded()))
-        let height = max(1, Int((Double(image.height) * scale).rounded()))
+        guard max(image.width, image.height) > maxPixelSize else { return image }
+        let (width, height) = ImageDecoder.pixelSize(
+            width: image.width, height: image.height, longSide: CGFloat(maxPixelSize)
+        )
         return ImageDecoder.flattened(image, width: width, height: height)
     }
 
@@ -213,27 +212,15 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
         let track: AVAssetTrack
     }
 
-    fileprivate struct ImageBox: @unchecked Sendable {
-        let image: CGImage
-    }
-
     /// VideoToolbox のスレッドから書かれ、こちらのスレッドから読まれる 1 枚。
     private final class ImageSink: @unchecked Sendable {
         private let lock = NSLock()
         private var image: CGImage?
 
-        func store(_ newValue: CGImage?) {
-            lock.lock()
-            // 最初の 1 枚だけを採る。
-            if image == nil { image = newValue }
-            lock.unlock()
-        }
+        /// 最初の 1 枚だけを採る。
+        func store(_ newValue: CGImage?) { lock.withLock { image = image ?? newValue } }
 
-        func take() -> CGImage? {
-            lock.lock()
-            defer { lock.unlock() }
-            return image
-        }
+        func take() -> CGImage? { lock.withLock { image } }
     }
 
     private static func fourCharCode(_ string: String) -> FourCharCode {

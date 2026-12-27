@@ -253,7 +253,7 @@ final class FileBrowserVideoThumbnailWarmer {
             if isVideo { results.append(url) }
             return .continue
         }
-        results.sort { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        results = results.sortedByName(\.path)
         return results
     }
 }

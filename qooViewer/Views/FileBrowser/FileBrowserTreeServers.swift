@@ -100,7 +100,7 @@ final class FileBrowserTreeServers {
                 }
             case .failed(let status) where status == NetworkVolumeConnectorPolicy.refusedStatus:
                 // サービスが送らずに断った(一覧に無い名前など)。macOS は何も出していないので、ここで知らせる。
-                self.showProblem(
+                self.state?.operations.showProblem(
                     title: self.locale.text("Couldn’t connect to “%@”.", server),
                     message: Self.message(forNetFSStatus: status)
                 )
@@ -110,7 +110,7 @@ final class FileBrowserTreeServers {
                 // (2026-10-25 の実機: 共有の選択を 4 分待たせたらマウントが EPIPE で失敗し、macOS と qooViewer のアラートが続けて出た)。
                 break
             case .unavailable:
-                self.showProblem(
+                self.state?.operations.showProblem(
                     title: self.locale.text("Couldn’t connect to “%@”.", server),
                     message: self.locale.text("The network connection service isn’t available.")
                 )
@@ -122,10 +122,5 @@ final class FileBrowserTreeServers {
     private static func message(forNetFSStatus status: Int32) -> String {
         let domain = status > 0 ? NSPOSIXErrorDomain : NSOSStatusErrorDomain
         return NSError(domain: domain, code: Int(status)).localizedDescription
-    }
-
-    private func showProblem(title: String, message: String) {
-        guard let presenter = state?.operations.presenter else { return UserFeedback.beep() }
-        presenter.showProblem(FileBrowserProblem(title: title, message: message))
     }
 }

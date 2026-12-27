@@ -41,8 +41,7 @@ struct SecretFolderSettingsView: View {
             Section("Secret Folders") {
                 if secretFolders.folders.isEmpty {
                     Text("No secret folders yet.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote(.subheadline)
                 } else {
                     ForEach(secretFolders.folders, id: \.self) { path in
                         row(for: path)
@@ -144,45 +143,21 @@ struct SecretFolderSettingsView: View {
 
     private func row(for path: String) -> some View {
         let found = counts(in: path)
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: (path as NSString).lastPathComponent.isEmpty ? path : (path as NSString).lastPathComponent)
-                Text(verbatim: path)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(path)
-                if found.saved > 0 || found.history > 0 {
-                    Text(verbatim: "Saved data remains for %1$lld books, and the history has %2$lld books.".ui(found.saved, found.history))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
+        let name = (path as NSString).lastPathComponent
+        let hasRecords = found.saved > 0 || found.history > 0
+        return SettingsFolderRow(
+            name: name.isEmpty ? path : name, path: path,
+            note: hasRecords
+                ? Text(verbatim: "Saved data remains for %1$lld books, and the history has %2$lld books.".ui(found.saved, found.history)) : nil
+        ) {
+            IconOnlyButton(systemImage: "trash", help: "Delete the Saved Data and History of the Books in This Folder…") {
                 // 確認の冊数は押した時点の値で(ST-8)。
                 recount()
                 deleting = path
-            } label: {
-                Image(systemName: "trash")
             }
-            .buttonStyle(.plain)
-            .disabled(found.saved == 0 && found.history == 0)
-            .toolTip("Delete the Saved Data and History of the Books in This Folder…")
-            .accessibilityLabel(Text("Delete the Saved Data and History of the Books in This Folder…"))
-
-            Button {
-                secretFolders.remove(path)
-            } label: {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.plain)
-            .toolTip("Remove from Secret Folders")
-            .accessibilityLabel(Text("Remove from Secret Folders"))
+            .disabled(!hasRecords)
+            IconOnlyButton(systemImage: "minus.circle", help: "Remove from Secret Folders") { secretFolders.remove(path) }
         }
-        .padding(.vertical, 2)
     }
 
     // MARK: - 数える・消す

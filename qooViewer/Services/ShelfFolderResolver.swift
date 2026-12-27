@@ -45,7 +45,7 @@ nonisolated enum ShelfFolderResolver {
     /// どちらもフォルダをそのまま開こうとしたときの結果と同じで、この解決役が新しい失敗を
     /// 持ち込まないようにするため。
     static func resolvedBookURL(for url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> URL {
-        guard (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder else { return url }
+        guard access.kind(of: url, followingLinks: true) == .folder else { return url }
         // 規則 1(直下に画像)なら答えは `url` そのもの。開くフォルダの本はほとんどこれなので、属性付きの一覧(全子項目の 7 つの属性・
         // サブフォルダの中・種類の問い合わせ)を作る前に、名前だけの列挙で確かめる(最初の画像で打ち切る。結論は `firstBook` の
         // `isSingleBook` と同じ ―― どちらも隠し項目を除いた直下の名前に `isImageFile`。2026-10-05 の効率の監査 C2)。棚の中の子フォルダは
@@ -93,7 +93,7 @@ nonisolated enum ShelfFolderResolver {
     /// `url`が本なのか棚なのかを判定する。フォルダでないURLには`.neither`を返す
     /// (ファイルの本かどうかの判定は呼び出し側の仕事)。
     static func role(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> FolderRole {
-        guard (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder,
+        guard access.kind(of: url, followingLinks: true) == .folder,
               let listing = try? DirectoryBrowser.listing(in: url, sort: order.sort, access: access)
         else { return .neither }
         return role(of: listing, access: access)
@@ -128,7 +128,7 @@ nonisolated enum ShelfFolderResolver {
             try access.forEachItem(in: url, ListOptions(), [.kind]) { child in
                 if child.info.kind == .folder {
                     // パッケージ(.app など)は章のフォルダにしない(中を読まない。2026-09-22 の監査)。
-                    if (try? access.info(child.url, followingLinks: false, [.package]).get())?.isPackage != true {
+                    if !access.isPackage(child.url) {
                         subfolders.append(child.url)
                     }
                     return .continue
@@ -137,7 +137,7 @@ nonisolated enum ShelfFolderResolver {
                     hasImage = true
                     return .stop
                 }
-                if isArchiveFile(child.name) || isPDFFile(child.name) || isEpubFile(child.name) { holdsBookFiles = true }
+                if isBookFileName(child.name) { holdsBookFiles = true }
                 return .continue
             }
         } catch {

@@ -109,12 +109,7 @@ extension FileDropPlan.Modifiers {
     /// いま押されている修飾キー。**ドロップの瞬間に読む**(判定を非同期にすると離されている。検討メモ §9)。
     @MainActor
     static var current: FileDropPlan.Modifiers {
-        // マウスのイベントの処理中ならそのイベントの修飾キーを読む。`NSEvent.modifierFlags` は「いまの」キーの
-        // 状態で、ボタンを離した直後に ⌥ も離されていると、離した瞬間のイベントを処理している間にもう
-        // ⌥ なしを返した(ドロップが同じフォルダへの移動 = 何もしない、に化けた。実機 2026-09-13)。
-        let mouseTypes: Set<NSEvent.EventType> = [.leftMouseDragged, .leftMouseUp, .leftMouseDown]
-        let flags = NSApp.currentEvent.flatMap { mouseTypes.contains($0.type) ? $0.modifierFlags : nil }
-            ?? NSEvent.modifierFlags
+        let flags = NSEvent.modifiersOfCurrentMouseEvent
         var modifiers: FileDropPlan.Modifiers = []
         if flags.contains(.option) { modifiers.insert(.option) }
         if flags.contains(.command) { modifiers.insert(.command) }
@@ -208,6 +203,14 @@ extension FileBrowserActions {
             urls: urls, into: destination, allowsMove: info.draggingSourceOperationMask.allowsFileMove
         )
         return (decision, urls)
+    }
+
+    /// AppKit の受け口で落とされたとき: 判定し直して実行する。
+    /// - Returns: 受け取ったか。
+    func acceptDrop(_ info: NSDraggingInfo, into destination: URL?) -> Bool {
+        let (decision, urls) = dropDecision(for: info, into: destination)
+        performDrop(decision, urls: urls)
+        return decision.isAccepted
     }
 
     /// 出し口のペーストボードに書くもの(ボリュームそのものは運ばない)。

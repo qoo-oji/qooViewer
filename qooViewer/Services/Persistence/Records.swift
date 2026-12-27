@@ -336,16 +336,7 @@ final class Records {
     /// `.many` の表だけのまとまりで動かす組: 元に行があり、行き先に行が無いか行き先の行もこの付け替えで出ていくなら、同じ行き先へ
     /// 向かう元をすべて動かす。出ていくはずの行き先が止められたら、そこへ向かう組も止める(`BookRelocationPlan.moves` と同じ繰り返し)。
     private static func mergingMoves(_ moves: [String: String], present: Set<String>) -> [String: String] {
-        var actual = moves.filter { present.contains($0.key) && $0.key != $0.value }
-        var changed = true
-        while changed {
-            changed = false
-            for (old, new) in actual where present.contains(new) && actual[new] == nil {
-                actual[old] = nil
-                changed = true
-            }
-        }
-        return actual
+        BookRelocationPlan.withoutBlocked(moves.filter { present.contains($0.key) && $0.key != $0.value }, present: present)
     }
 
     /// 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。

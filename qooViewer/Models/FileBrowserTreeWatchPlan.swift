@@ -93,18 +93,15 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
         func resolved(_ row: String) -> String? {
             guard let rootPath = deepestFirst.first(where: { PlaceKey.path(row, isAtOrUnder: $0) }) else { return row }
             guard let root = spellingsByRow[rootPath], root.isWatchable else { return nil }
-            let path = replacingPrefix(root.rowPath, with: root.resolvedPath, in: row)
+            let rest = PlaceKey.relativePath(of: row, under: root.rowPath).map { "/" + $0 } ?? ""
+            let path = root.resolvedPath == "/" && !rest.isEmpty ? rest : root.resolvedPath + rest
             if let mountTable, mountTable.traits(ofPath: path).mayStall { return nil }
             return path
-        }
-        var watched: [String] = []
-        for path in Set(rows.compactMap(resolved)).sorted() where !watched.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
-            watched.append(path)
         }
         let aliases = roots.filter { $0.isWatchable && PlaceKey(path: $0.resolvedPath) != PlaceKey(path: $0.rowPath) }
             .map { Alias(eventPrefix: $0.resolvedPath, rowPrefix: $0.rowPath) }
         return FileBrowserTreeWatchPlan(
-            watchedPaths: Set(watched),
+            watchedPaths: PlaceKey.outermost(Set(rows.compactMap(resolved))),
             // 長い頭から当てる(結果は全部使うが、並びを決めておくと比べやすい)。
             aliases: aliases.sorted { ($0.eventPrefix.count, $0.eventPrefix, $0.rowPrefix) > ($1.eventPrefix.count, $1.eventPrefix, $1.rowPrefix) }
         )
@@ -123,11 +120,5 @@ nonisolated struct FileBrowserTreeWatchPlan: Equatable {
             if !result.contains(translated) { result.append(translated) }
         }
         return result
-    }
-
-    private static func replacingPrefix(_ prefix: String, with replacement: String, in path: String) -> String {
-        if path == prefix { return replacement }
-        let rest = prefix == "/" ? String(path.dropFirst()) : String(path.dropFirst(prefix.count + 1))
-        return replacement == "/" ? "/" + rest : replacement + "/" + rest
     }
 }

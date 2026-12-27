@@ -22,8 +22,8 @@ struct EditMenuCommands: MenuBarCommands {
         // (2026-09-19 の総点検。以前は淡色の条件がファイル操作の履歴だけで、読み取り専用モード・本の表示中・補助ウインドウでは
         // 欄の ⌘Z が効かなかった ―― TextEditingMenuState の型コメント)。
         CommandGroup(replacing: .undoRedo) {
-            // メタデータの編集ウインドウが前にあれば、その窓の取り消し(2026-09-21。MetadataEditorUndoRouter)。
-            let metadataWorkspace = MetadataEditorUndoRouter.shared.workspace
+            // メタデータの編集ウインドウが前にあれば、その窓の取り消し(2026-09-21。UndoRouter.metadataEditor)。
+            let metadataWorkspace = UndoRouter.metadataEditor.current
             // 保存データの削除の取り消し(2026-09-27、監査 34。DataUndoStack): 道具のウインドウ(ブックマーク・レイアウトの編集、
             // 履歴の削除)が前にあればその窓のもの、本のウインドウではそのウインドウのもの。ファイルブラウザが出ているときは、
             // **その画面で積んだ削除**(帯・吹き出し・メニュー)とファイル操作の新しいほう(2026-10-04 の監査 M-2、§3 の決定 13。
@@ -31,7 +31,7 @@ struct EditMenuCommands: MenuBarCommands {
             let dataUndoStack = dataUndoTarget
             let fileBrowserShown = isDataUndoTargetOnFileBrowser
             // 道具のウインドウが前にあるときはファイル操作を出さない(今までどおり。その窓の積み場所だけ)。
-            let offersFileBrowser = DataUndoRouter.shared.stack == nil
+            let offersFileBrowser = UndoRouter.tool.current == nil
             let undoRoute = DataUndoMenuRoute.choose(
                 data: dataUndoStack?.undoTop, fileBrowserShown: fileBrowserShown,
                 fileBrowserRecency: offersFileBrowser && menuCheckmarkState?.fileBrowser.undoTitle != nil
@@ -65,7 +65,7 @@ struct EditMenuCommands: MenuBarCommands {
                    : undoTitle.map { String(format: String(localized: "Undo %@"), $0) } ?? String(localized: "Undo")) { [weak dataUndoStack] in
                 if QooViewerApp.isEditingText {
                     NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-                } else if let metadataWorkspace = MetadataEditorUndoRouter.shared.workspace {
+                } else if let metadataWorkspace = UndoRouter.metadataEditor.current {
                     metadataWorkspace.undo()
                 } else if undoRoute == .data {
                     dataUndoStack?.undo()
@@ -80,7 +80,7 @@ struct EditMenuCommands: MenuBarCommands {
                    : redoTitle.map { String(format: String(localized: "Redo %@"), $0) } ?? String(localized: "Redo")) { [weak dataUndoStack] in
                 if QooViewerApp.isEditingText {
                     NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
-                } else if let metadataWorkspace = MetadataEditorUndoRouter.shared.workspace {
+                } else if let metadataWorkspace = UndoRouter.metadataEditor.current {
                     metadataWorkspace.redo()
                 } else if redoRoute == .data {
                     dataUndoStack?.redo()
@@ -224,25 +224,10 @@ struct EditMenuCommands: MenuBarCommands {
                 // フラットな10項目を想定しているが、視認性のためLeft Page/Right Pageの
                 // サブメニューにまとめている(ViewerView.contextMenuContentのLayoutサブメニューと
                 // 同じ考え方)。
-                MenuBarSubmenu("Left Page", isEnabled: hasBook && !isPrivate) {
-                    layoutMenuItems(
-                        target: menuCheckmarkState?.viewer.isRightToLeft == true ? .partner : .current,
-                        hasOverride: menuCheckmarkState?.viewer.isRightToLeft == true
-                            ? (menuCheckmarkState?.viewer.hasPartnerPageLayoutOverride ?? false)
-                            : (menuCheckmarkState?.viewer.hasCurrentPageLayoutOverride ?? false)
-                    )
-                }
-
-                MenuBarSubmenu("Right Page", isEnabled: hasBook && !isPrivate) {
-                    layoutMenuItems(
-                        target: menuCheckmarkState?.viewer.isRightToLeft == true ? .current : .partner,
-                        hasOverride: menuCheckmarkState?.viewer.isRightToLeft == true
-                            ? (menuCheckmarkState?.viewer.hasCurrentPageLayoutOverride ?? false)
-                            : (menuCheckmarkState?.viewer.hasPartnerPageLayoutOverride ?? false)
-                    )
-                }
+                MenuBarSubmenu("Left Page", isEnabled: hasBook && !isPrivate) { layoutMenuItems(target: pageTarget(onLeft: true)) }
+                MenuBarSubmenu("Right Page", isEnabled: hasBook && !isPrivate) { layoutMenuItems(target: pageTarget(onLeft: false)) }
             } else {
-                layoutMenuItems(target: .current, hasOverride: menuCheckmarkState?.viewer.hasCurrentPageLayoutOverride ?? false)
+                layoutMenuItems(target: .current)
                     .disabled(!hasBook || isPrivate)
             }
 
@@ -251,27 +236,10 @@ struct EditMenuCommands: MenuBarCommands {
             // (シークレットウインドウなど)でもメモリの上で回せるので、isPrivate では淡色にしない(ViewerViewModel.rotatePage)。
             MenuBarSubmenu("Rotate Image", isEnabled: hasBook && menuCheckmarkState?.viewer.canRotatePages == true) {
                 if menuCheckmarkState?.viewer.hasPartnerPageDisplayed == true {
-                    let isRightToLeft = menuCheckmarkState?.viewer.isRightToLeft == true
-                    Section("Left Page") {
-                        rotationMenuItems(
-                            target: isRightToLeft ? .partner : .current,
-                            hasOverride: isRightToLeft
-                                ? (menuCheckmarkState?.viewer.hasPartnerPageRotationOverride ?? false)
-                                : (menuCheckmarkState?.viewer.hasCurrentPageRotationOverride ?? false)
-                        )
-                    }
-                    Section("Right Page") {
-                        rotationMenuItems(
-                            target: isRightToLeft ? .current : .partner,
-                            hasOverride: isRightToLeft
-                                ? (menuCheckmarkState?.viewer.hasCurrentPageRotationOverride ?? false)
-                                : (menuCheckmarkState?.viewer.hasPartnerPageRotationOverride ?? false)
-                        )
-                    }
+                    Section("Left Page") { rotationMenuItems(target: pageTarget(onLeft: true)) }
+                    Section("Right Page") { rotationMenuItems(target: pageTarget(onLeft: false)) }
                 } else {
-                    rotationMenuItems(
-                        target: .current, hasOverride: menuCheckmarkState?.viewer.hasCurrentPageRotationOverride ?? false
-                    )
+                    rotationMenuItems(target: .current)
                 }
             }
 
@@ -323,54 +291,46 @@ struct EditMenuCommands: MenuBarCommands {
     }
 
     /// 編集メニューの「取り消す」が相手にする、保存データの削除の積み場所(DataUndoStack)。メタデータの編集ウインドウが前に
-    /// あるときは使わない(呼ぶ側が先に見る)。道具のウインドウ(`DataUndoRouter`)が前にあればその窓のもの、無ければ手前の本のウインドウの
+    /// あるときは使わない(呼ぶ側が先に見る)。道具のウインドウ(`UndoRouter.tool`)が前にあればその窓のもの、無ければ手前の本のウインドウの
     /// もの。**ファイルブラウザが出ているときも本のウインドウのものを返す** ―― ファイル操作とどちらを出すかは `DataUndoMenuRoute` が
     /// 決める(2026-10-04 の監査 M-2、§3 の決定 13。以前はここで nil を返し、その画面の帯・吹き出し・メニューでした削除が「取り消す」に
     /// 出なかった)。
     private var dataUndoTarget: DataUndoStack? {
-        guard MetadataEditorUndoRouter.shared.workspace == nil else { return nil }
-        if let stack = DataUndoRouter.shared.stack { return stack }
+        guard UndoRouter.metadataEditor.current == nil else { return nil }
+        if let stack = UndoRouter.tool.current { return stack }
         return focusedAppState?.dataUndo
     }
 
     /// 本のウインドウの積み場所(道具のウインドウのものでない)を相手にしているときに、ファイルブラウザが出ているか。道具のウインドウが
     /// 前にあるときはファイル操作を出さない(今までどおり)。
     private var isDataUndoTargetOnFileBrowser: Bool {
-        guard DataUndoRouter.shared.stack == nil else { return false }
+        guard UndoRouter.tool.current == nil else { return false }
         let home = menuCheckmarkState?.home
         return home?.isShown == true && home?.mode == .browser
     }
 
-    /// 「編集」(Edit)メニュー内のレイアウトグループの、1ページ分の項目群(設計コンセプト3.2節)。
-    /// ViewerView.layoutStateMenuItems(forPageIndex:)と同じ構成だが、こちらは
+    /// 見開きの画面の左・右に出ているページ(右から左へ読む本では、起点のページが右)。
+    private func pageTarget(onLeft: Bool) -> LayoutMenuTarget {
+        onLeft == (menuCheckmarkState?.viewer.isRightToLeft == true) ? .partner : .current
+    }
+
+    /// 「編集」(Edit)メニュー内のレイアウトグループの、1ページ分の項目群(PageLayoutMenuItems。右クリックメニューと同じ)。
     /// ViewerViewModelへ直接アクセスできないため、focusedAppState経由のクロージャを呼ぶ。
-    /// 「レイアウト情報を削除する」は、hasOverride(menuCheckmarkState由来の現在値)が
-    /// trueの場合のみ表示する。
-    @ViewBuilder
-    private func layoutMenuItems(target: LayoutMenuTarget, hasOverride: Bool) -> some View {
-        Button("Set as Single Page") {
-            focusedAppState?.viewer?.performLayoutStateChange?(target, .single)
-        }
-        Button("Set as Spread Right Page") {
-            focusedAppState?.viewer?.performLayoutStateChange?(target, .spreadRight)
-        }
-        Button("Set as Spread Left Page") {
-            focusedAppState?.viewer?.performLayoutStateChange?(target, .spreadLeft)
-        }
-        Button("Set as Excluded (Hidden)") {
-            focusedAppState?.viewer?.performLayoutStateChange?(target, .excluded)
-        }
-        if hasOverride {
-            Divider()
-            Button("Delete Layout Info") {
-                focusedAppState?.viewer?.performLayoutClear?(target)
-            }
-        }
+    private func layoutMenuItems(target: LayoutMenuTarget) -> some View {
+        let viewer = menuCheckmarkState?.viewer
+        return PageLayoutMenuItems(
+            hasOverride: (target == .current ? viewer?.hasCurrentPageLayoutOverride : viewer?.hasPartnerPageLayoutOverride) ?? false,
+            set: { focusedAppState?.viewer?.performLayoutStateChange?(target, $0) },
+            clear: { focusedAppState?.viewer?.performLayoutClear?(target) }
+        )
     }
 
     /// 「画像を回転」の 1 ページ分の項目(PageRotationMenuItems。右クリックメニューと同じ)。
-    private func rotationMenuItems(target: LayoutMenuTarget, hasOverride: Bool) -> some View {
-        PageRotationMenuItems(hasOverride: hasOverride) { command in
+    private func rotationMenuItems(target: LayoutMenuTarget) -> some View {
+        let viewer = menuCheckmarkState?.viewer
+        return PageRotationMenuItems(
+            hasOverride: (target == .current ? viewer?.hasCurrentPageRotationOverride : viewer?.hasPartnerPageRotationOverride) ?? false
+        ) { command in
             focusedAppState?.viewer?.performPageRotation(target, command)
         }
     }

@@ -213,31 +213,23 @@ final class FileBrowserState: ObservableObject {
     /// `preferences` が無い間(つながる前・テスト)は手元の値を使う。
     var sortKey: FolderBrowserSortKey {
         get { preferences?.folderBrowserSortKey ?? localSortKey }
-        set {
-            guard newValue != sortKey else { return }
-            objectWillChange.send()
-            if let preferences {
-                preferences.folderBrowserSortKey = newValue
-            } else {
-                localSortKey = newValue
-            }
-            resort()
-        }
+        set { setSort(\.folderBrowserSortKey, \.localSortKey, from: sortKey, to: newValue) }
     }
 
     /// 並べ替えの向き。`sortKey`と同じく`AppPreferences.folderBrowserSortDirection`を読み書きする。
     var sortDirection: FolderBrowserSortDirection {
         get { preferences?.folderBrowserSortDirection ?? localSortDirection }
-        set {
-            guard newValue != sortDirection else { return }
-            objectWillChange.send()
-            if let preferences {
-                preferences.folderBrowserSortDirection = newValue
-            } else {
-                localSortDirection = newValue
-            }
-            resort()
-        }
+        set { setSort(\.folderBrowserSortDirection, \.localSortDirection, from: sortDirection, to: newValue) }
+    }
+
+    private func setSort<Value: Equatable>(
+        _ setting: ReferenceWritableKeyPath<AppPreferences, Value>, _ local: ReferenceWritableKeyPath<FileBrowserState, Value>,
+        from old: Value, to new: Value
+    ) {
+        guard new != old else { return }
+        objectWillChange.send()
+        if let preferences { preferences[keyPath: setting] = new } else { self[keyPath: local] = new }
+        resort()
     }
 
     private var localSortKey: FolderBrowserSortKey = FolderBrowserSort.default.key
@@ -307,9 +299,7 @@ final class FileBrowserState: ObservableObject {
     /// 見えるように(ツリーへ移すときは現在のフォルダの行が選ばれる)。
     func requestFocus(_ pane: FocusPane) {
         if pane == .content, selection.isEmpty, let first = entries.first {
-            selection = [first.id]
-            selectionRangeOrigin = nil
-            selectionAnchor = first.id
+            gridSelection.select(first.id)
             requests.scroll = .init(id: first.id)
         }
         requests.focus = .init(pane: pane)
@@ -343,7 +333,7 @@ final class FileBrowserState: ObservableObject {
 
     /// アイコンの大きさを 1 段変える(メニューバーの「拡大」「縮小」。2026-09-15)。
     func stepIconSize(larger: Bool) {
-        let next = Self.clamp(iconSize * (larger ? 1.25 : 0.8), to: Self.iconSizeRange)
+        let next = Self.iconSizeRange.clamping(iconSize * (larger ? 1.25 : 0.8))
         if next != iconSize { iconSize = next }
     }
 
@@ -613,9 +603,23 @@ final class FileBrowserState: ObservableObject {
     private var stackObservation: AnyCancellable?
     /// 矢印キーと type-select の起点(最後にクリック・矢印・type-select で選んだ項目)。
     private var selectionAnchor: String?
-    /// ⇧矢印で範囲を伸ばす起点(アイコン表示。2026-09-27、ホームの操作の統一 ―― それまでは ⇧矢印でも 1 件選び直していた)。
-    /// ⇧ を付けずに動く・クリックで起点を置き直すと捨てる。
-    private var selectionRangeOrigin: String?
+    /// 選択と、⇧矢印で範囲を伸ばす起点(規則は `GridSelection`。ホームのほかのグリッドと同じ)。`selection` はリスト表示の表や
+    /// ほかの操作も書くので、食い違っていれば `selectionAnchor` を起点に取り直す。
+    private var gridSelection: GridSelection<String> {
+        get {
+            if keptGridSelection.ids == selection { return keptGridSelection }
+            var grid = GridSelection<String>()
+            grid.set(selection, cursor: selectionAnchor.flatMap { selection.contains($0) ? $0 : nil }
+                ?? entries.first { selection.contains($0.id) }?.id)
+            return grid
+        }
+        set {
+            keptGridSelection = newValue
+            selectionAnchor = newValue.cursor
+            selection = newValue.ids
+        }
+    }
+    private var keptGridSelection = GridSelection<String>()
     /// type-select で溜めている文字と、最後に打った時刻。
     private var typeSelector = TypeSelect()
     private var watcher: FolderWatch?
@@ -987,39 +991,14 @@ final class FileBrowserState: ObservableObject {
     ///
     /// `extending`(⇧)なら、起点(⇧ を付けずに最後に選んだ項目)から移動先までを選ぶ(Finder・スマートライブラリと同じ)。
     func moveSelection(_ direction: GridKeyboardNavigation.Direction, columns: Int, extending: Bool = false) {
-        let current = anchorIndex
-        guard let target = GridKeyboardNavigation.target(
-            from: current, count: entries.count, columns: columns, direction: direction
-        ) else { return }
-        let id = entries[target].id
-        if extending, let current {
-            let originID = selectionRangeOrigin.flatMap { selection.contains($0) ? $0 : nil } ?? entries[current].id
-            if let origin = entries.firstIndex(where: { $0.id == originID }) {
-                selection = Set(entries[min(origin, target)...max(origin, target)].map(\.id))
-                selectionRangeOrigin = originID
-            } else {
-                selection = [id]
-                selectionRangeOrigin = nil
-            }
-        } else {
-            selection = [id]
-            selectionRangeOrigin = nil
-        }
-        selectionAnchor = id
+        guard let id = gridSelection.move(direction, extending: extending, order: entries.map(\.id), columns: columns) else { return }
         requests.scroll = .init(id: id)
-    }
-
-    /// 矢印キーと type-select の起点の位置。
-    private var anchorIndex: Int? {
-        selectionAnchor.flatMap { anchor in
-            selection.contains(anchor) ? entries.firstIndex(where: { $0.id == anchor }) : nil
-        } ?? entries.firstIndex(where: { selection.contains($0.id) })
     }
 
     /// 矢印キーと type-select の起点を置く(アイコン表示でクリックして選んだ項目)。
     func setSelectionAnchor(_ id: String?) {
         selectionAnchor = id
-        selectionRangeOrigin = nil
+        keptGridSelection.clear()
     }
 
     /// type-select(アイコン表示。リスト表示は`NSTableView`の標準)。打った文字を名前の先頭に持つ項目を1件だけ選んで、
@@ -1033,11 +1012,11 @@ final class FileBrowserState: ObservableObject {
     /// - Returns: 選び直したか(テストのための戻り値。キーは見つからなくても受けたことにする)。
     @discardableResult
     func typeSelect(_ characters: String, now: Date = Date()) -> Bool {
-        guard let index = typeSelector.match(characters, count: entries.count, current: anchorIndex, now: now, name: { entries[$0].displayName })
+        guard let index = typeSelector.match(characters, count: entries.count, current: gridSelection.currentIndex(in: entries.map(\.id)),
+                                             now: now, name: { entries[$0].displayName })
         else { return false }
         let id = entries[index].id
-        selection = [id]
-        selectionAnchor = id
+        gridSelection.select(id)
         requests.scroll = .init(id: id)
         return true
     }
@@ -1126,9 +1105,8 @@ final class FileBrowserState: ObservableObject {
             pendingHistorySelection = nil
             applyFilter()
             let present = entries.filter { wanted.contains($0.id) }
-            selection = Set(present.map(\.id))
+            gridSelection.set(Set(present.map(\.id)), cursor: present.first?.id)
             if let first = present.first {
-                selectionAnchor = first.id
                 requests.scroll = .init(id: first.id, placement: .centeredIfHidden)
             }
         } else if let wanted = pendingSelection {
@@ -1146,8 +1124,7 @@ final class FileBrowserState: ObservableObject {
             applyFilter()
             let visible = entries.filter { present.contains($0.id) }
             if !visible.isEmpty {
-                selection = Set(visible.map(\.id))
-                selectionAnchor = visible[0].id
+                gridSelection.set(Set(visible.map(\.id)), cursor: visible[0].id)
                 requests.scroll = .init(id: visible[0].id)
             }
         } else {
@@ -1195,8 +1172,7 @@ final class FileBrowserState: ObservableObject {
             reload()
         }
         requests.rename = .init(id: id)
-        selection = [id]
-        selectionAnchor = id
+        gridSelection.select(id)
         requests.scroll = .init(id: id)
     }
 
@@ -1354,34 +1330,27 @@ final class FileBrowserState: ObservableObject {
     /// 2. 表示中のフォルダの中身が変わっていたら読み直し、ツリーにも知らせる。**ネットワーク上のフォルダはこれが唯一の知らせ**。
     ///    このウインドウの操作が走っている最中は読み直さない(操作が済んだ時点で `didChangeFileSystem` が読み直す)。
     func handleFileSystemChange(_ change: FileSystemChange) {
+        // 履歴の場所も選択も、数だけ組を全部なめない(索引は 1 度だけ作る。2026-10-05 の効率の監査 A3・PR #4 のレビュー。履歴の場所は
+        // 2026-12-28 まで 1 件ごとになめていて、1 万件の移動で履歴の件数だけメインが止まった)。
+        let relocator = change.relocator()
         func relocated(_ location: FileBrowserLocation) -> FileBrowserLocation {
-            guard let folder = location.folder, let path = change.relocatedPath(for: folder.path) else { return location }
+            guard let folder = location.folder, let path = relocator.relocatedPath(for: folder.path) else { return location }
             return .folder(Self.folderURL(URL(fileURLWithPath: path, isDirectory: true)))
         }
-        // 選んでいた項目(パス)の付け替えは、移った元の祖先を持つパスにだけ当てる(`relocatedPath` は組の数ぶん回るので、多数を選んだ
-        // ままの一括リネーム・移動で「選択の件数 × 組の数」になった。2026-10-05 の効率の監査 A3)。履歴の各件の選択(戻る/進むで選び直す。
-        // 2026-11-29)も同じ絞り込みを通す ―― 通さないと「履歴の件数 × 選択の件数 × 組の数」になる(PR #4 のレビュー)。
-        let displaced = change.relocations.isEmpty ? nil : change.displacedPathSet
-        let relocator = change.relocations.isEmpty ? nil : change.relocator()
         func relocatedSelection(_ paths: Set<String>) -> Set<String> {
-            guard let displaced, let relocator, !paths.isEmpty else { return paths }
-            return Set(paths.map { path in
-                FileSystemChange.mayAffect(path, displaced: displaced) ? relocator.relocatedPath(for: path) ?? path : path
-            })
+            change.relocations.isEmpty ? paths : Set(paths.map { relocator.relocatedPath(for: $0) ?? $0 })
         }
         // 位置は残す(名前が変わっただけで中身は同じ)。
         func relocatedEntry(_ entry: HistoryEntry) -> HistoryEntry {
             HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: relocatedSelection(entry.selection))
         }
         history.relocate(relocatedEntry)
-        if displaced != nil {
-            let moved = relocatedSelection(selection)
-            if moved != selection { selection = moved }
-        }
+        let moved = relocatedSelection(selection)
+        if moved != selection { selection = moved }
         if let request = requests.rename, change.displaces(request.id) { requests.rename = nil }
         cutClipboard.forget(displacedBy: change)
 
-        if let folder = currentFolder, let path = change.relocatedPath(for: folder.path) {
+        if let folder = currentFolder, let path = relocator.relocatedPath(for: folder.path) {
             let kept = selection
             move(to: .folder(URL(fileURLWithPath: path, isDirectory: true)), selecting: nil)
             selection = kept
@@ -1553,9 +1522,5 @@ final class FileBrowserState: ObservableObject {
             return nil
         }
         return folderURL(url.deletingLastPathComponent())
-    }
-
-    private static func clamp(_ value: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
-        min(range.upperBound, max(range.lowerBound, value))
     }
 }

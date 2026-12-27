@@ -37,9 +37,7 @@ final class SidePanelContextMenuHighlight: ObservableObject {
             // メニューバーのメニューは対象外。カーソルを動かして開いた場合は行から
             // 外れているので`hoveredRowID`がnilになるが、キーボードショートカットで
             // 開いた場合はカーソルが行の上に残ったままなので、それだけでは足りない。
-            guard let menu = notification.object as? NSMenu,
-                  !Self.isMainMenuDescendant(menu)
-            else { return }
+            guard !MenuBarTracking.isMainMenu(notification) else { return }
             self.highlightedRowID = hovered
         })
         observers.append(NotificationCenter.default.onMain(NSMenu.didEndTrackingNotification) { [weak self] _ in
@@ -53,17 +51,6 @@ final class SidePanelContextMenuHighlight: ObservableObject {
                 self.highlightedRowID = nil
             }
         })
-    }
-
-    /// そのメニューがメニューバー(NSApp.mainMenu)の一部かどうか。
-    /// コンテキストメニューは`supermenu`をたどってもメインメニューには行き着かない。
-    private static func isMainMenuDescendant(_ menu: NSMenu) -> Bool {
-        var current: NSMenu? = menu
-        while let candidate = current {
-            if candidate === NSApp.mainMenu { return true }
-            current = candidate.supermenu
-        }
-        return false
     }
 
     /// 行の`.onHover`から呼ぶ。離れたときは、その行が今記録されている場合にだけ消す
@@ -93,19 +80,8 @@ private struct SidePanelContextHighlightModifier: ViewModifier {
                 highlight.updateHover(rowID: rowID, isHovering: isHovering)
             }
             .overlay(
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(
-                        highlight.highlightedRowID == rowID ? Color.accentColor : Color.clear,
-                        lineWidth: 2
-                    )
-                    // アクセント色の枠なので、面をアクセント色で塗られても読めるよう輪郭を付ける(ホームの枠
-                    // HomeContextMenuTargetBorder と同じ。2026-10-04 の監査 SP-11 で付け漏れが分かった)。
-                    // 縁は isEnabled で出し入れする(枠の overlay 自体は置いたまま。縁の出し入れはホームの枠が
-                    // 2026-09-27 から同じ形で行っている)。
-                    .panelOutlinedAccent(
-                        in: RoundedRectangle(cornerRadius: 4, style: .continuous),
-                        isEnabled: highlight.highlightedRowID == rowID
-                    )
+                TargetBorder(
+                    shape: RoundedRectangle(cornerRadius: 4, style: .continuous), isTarget: highlight.highlightedRowID == rowID)
             )
     }
 }
@@ -134,16 +110,17 @@ extension View {
     }
 }
 
-/// 右クリックの相手の枠。**常に置いたまま色だけを変える**(サイドパネルの枠と同じ理由 ―― メニューの表示中にビューの構造を
+/// 「これが相手」の枠(右クリックの相手・落とす先)。**常に置いたまま色だけを変える**(サイドパネルの枠と同じ理由 ―― メニューの表示中にビューの構造を
 /// 変えると macOS 26 で落ちる経路に触れうる)。アクセント色の枠なので、面をアクセント色で塗られても読めるよう輪郭を付ける
 /// (すりガラス面の決まりごと)。
-struct HomeContextMenuTargetBorder<S: InsettableShape>: View {
+struct TargetBorder<S: InsettableShape>: View {
     let shape: S
     let isTarget: Bool
+    var lineWidth: CGFloat = 2
 
     var body: some View {
         shape
-            .strokeBorder(isTarget ? Color.accentColor : Color.clear, lineWidth: 2)
+            .strokeBorder(isTarget ? Color.accentColor : Color.clear, lineWidth: lineWidth)
             .panelOutlinedAccent(in: shape, isEnabled: isTarget)
             .allowsHitTesting(false)
     }

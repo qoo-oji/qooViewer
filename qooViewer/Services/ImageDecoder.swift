@@ -49,7 +49,7 @@ nonisolated enum ImageDecoder {
     static func decode(
         _ data: Data, maxPixelSize: CGFloat, maxFullDecodePixelCount: Int? = nil, orientationOverride: Int? = nil
     ) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        guard let source = source(of: data) else { return nil }
         guard hasAcceptablePixelCount(source, maxFullDecodePixelCount: maxFullDecodePixelCount) else { return nil }
         guard let orientationOverride else { return decodeThumbnail(from: source, maxPixelSize: maxPixelSize) }
         // ファイルの指定を当てずに縮小して読み、こちらの向きで描き直す(OrientationBaking.drawn ―― 等倍の写し)。
@@ -118,7 +118,7 @@ nonisolated enum ImageDecoder {
     /// ピクセル一致することを確認済み。
     /// - Parameter orientationOverride: ファイルの向きの指定の**代わりに**使う向き(1〜8。decode(_:maxPixelSize:) の同名の引数)。
     static func decodePixels(_ data: Data, maxPixelSize: CGFloat, orientationOverride: Int? = nil) -> PagePixelBuffer? {
-        CGImageSourceCreateWithData(data as CFData, sourceOptions)
+        source(of: data)
             .flatMap { decodePixels(source: $0, maxPixelSize: maxPixelSize, orientationOverride: orientationOverride) }
     }
 
@@ -126,12 +126,9 @@ nonisolated enum ImageDecoder {
     static func decodePixels(source: CGImageSource, maxPixelSize: CGFloat, orientationOverride: Int? = nil) -> PagePixelBuffer? {
         guard hasAcceptablePixelCount(source) else { return nil }
         let maxPixelSize = max(1, maxPixelSize.rounded())
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let header = header(of: source)
         let image: CGImage
-        if let properties,
-           let width = properties[kCGImagePropertyPixelWidth] as? Int,
-           let height = properties[kCGImagePropertyPixelHeight] as? Int,
-           CGFloat(max(width, height)) <= maxPixelSize {
+        if let header, CGFloat(max(header.width, header.height)) <= maxPixelSize {
             // kCGImageSourceShouldCacheImmediatelyは付けない(既定のfalse)。ここで先にデコードさせると
             // ImageIO側のビットマップが1枚余計にでき、サムネイル経路より遅くなる(実測: グレーJPEGで
             // 20ms→37ms)。描き写しの中で描き先へ直接デコードさせるのがいちばん速い。
@@ -146,7 +143,7 @@ nonisolated enum ImageDecoder {
             else { return nil }
             image = decoded
         }
-        let orientation = orientationOverride ?? properties?[kCGImagePropertyOrientation] as? Int ?? 1
+        let orientation = orientationOverride ?? header?.properties[kCGImagePropertyOrientation] as? Int ?? 1
         let drawing = orientedDrawing(of: image, orientation: orientation)
         return PagePixelBuffer(
             width: drawing.width, height: drawing.height,
@@ -162,17 +159,31 @@ nonisolated enum ImageDecoder {
 
     /// 白地の sRGB へ、決めた大きさで描き直す(保存する JPEG の元。JPEG は透明を持てず、そのままだと透明な PNG の地が黒になる)。
     static func flattened(_ image: CGImage, width: Int, height: Int) -> CGImage? {
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ) else { return nil }
+        guard let context = opaqueContext(width: width, height: height) else { return nil }
         let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        context.interpolationQuality = .high
         context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         context.fill(rect)
         context.draw(image, in: rect)
         return context.makeImage()
+    }
+
+    /// 透明を持たない sRGB の 8bit の描き先(1 画素 4 バイト。補間は高品質)。保存する JPEG の元・画素の分析に使う。
+    static func opaqueContext(width: Int, height: Int, bytesPerRow: Int = 0) -> CGContext? {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )
+        context?.interpolationQuality = .high
+        return context
+    }
+
+    /// 縦横比を保って長辺を `longSide` にした画素の寸法(拡大もする。どちらの辺も 1 以上)。
+    static func pixelSize(
+        width: Int, height: Int, longSide: CGFloat, rounding rule: FloatingPointRoundingRule = .toNearestOrAwayFromZero
+    ) -> (width: Int, height: Int) {
+        let scale = longSide / CGFloat(max(width, height, 1))
+        return (max(1, Int((CGFloat(width) * scale).rounded(rule))), max(1, Int((CGFloat(height) * scale).rounded(rule))))
     }
 
     /// EXIF/TIFFの向き(kCGImagePropertyOrientation、1〜8)を、CoreGraphicsの座標系(原点が左下)
@@ -183,29 +194,43 @@ nonisolated enum ImageDecoder {
     static func orientedDrawing(
         of image: CGImage, orientation: Int
     ) -> (width: Int, height: Int, prepare: (CGContext) -> Void) {
-        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let isSideways = (5...8).contains(orientation)
+        return (isSideways ? image.height : image.width, isSideways ? image.width : image.height, {
+            applyOrientation(orientation, to: $0, width: CGFloat(image.width), height: CGFloat(image.height))
+        })
+    }
+
+    /// 幅 `w`・高さ `h` のものを向きの指定どおりに描くための座標変換(PDF のページの `/Rotate` ―― PDFPageGeometry ―― も同じ変換)。
+    static func applyOrientation(_ orientation: Int, to context: CGContext, width w: CGFloat, height h: CGFloat) {
         // xとyを入れ替える(対角線での反転)。
         let transpose = CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
         switch orientation {
         case 2: // 左右反転
-            return (image.width, image.height, { $0.translateBy(x: w, y: 0); $0.scaleBy(x: -1, y: 1) })
+            context.translateBy(x: w, y: 0); context.scaleBy(x: -1, y: 1)
         case 3: // 180度回転
-            return (image.width, image.height, { $0.translateBy(x: w, y: h); $0.rotate(by: .pi) })
+            context.translateBy(x: w, y: h); context.rotate(by: .pi)
         case 4: // 上下反転
-            return (image.width, image.height, { $0.translateBy(x: 0, y: h); $0.scaleBy(x: 1, y: -1) })
+            context.translateBy(x: 0, y: h); context.scaleBy(x: 1, y: -1)
         case 5: // 左上-右下の対角線で反転
-            return (image.height, image.width, {
-                $0.translateBy(x: h, y: w); $0.scaleBy(x: -1, y: -1); $0.concatenate(transpose)
-            })
+            context.translateBy(x: h, y: w); context.scaleBy(x: -1, y: -1); context.concatenate(transpose)
         case 6: // 時計回りに90度
-            return (image.height, image.width, { $0.translateBy(x: 0, y: w); $0.rotate(by: -.pi / 2) })
+            context.translateBy(x: 0, y: w); context.rotate(by: -.pi / 2)
         case 7: // 右上-左下の対角線で反転
-            return (image.height, image.width, { $0.concatenate(transpose) })
+            context.concatenate(transpose)
         case 8: // 反時計回りに90度
-            return (image.height, image.width, { $0.translateBy(x: h, y: 0); $0.rotate(by: .pi / 2) })
+            context.translateBy(x: h, y: 0); context.rotate(by: .pi / 2)
         default: // 1(そのまま)、および未知の値
-            return (image.width, image.height, { _ in })
+            break
         }
+    }
+
+    /// ヘッダーの項目と、向きを反映する前の寸法。寸法が取れなければ nil。
+    static func header(of source: CGImageSource) -> (properties: [CFString: Any], width: Int, height: Int)? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int
+        else { return nil }
+        return (properties, width, height)
     }
 
     /// 元画像の画素数がmaxSourcePixelCount以下か(decodeのコメント参照)。ヘッダーの解析だけ
@@ -215,10 +240,7 @@ nonisolated enum ImageDecoder {
     /// - Parameter maxFullDecodePixelCount: 間引いて読めない形式(`subsamplingTypeIdentifiers` に無い)だけに掛ける、より小さな画素数の上限。
     ///   一覧の絵のように、頼まれていない画像を並べて同時に作る呼び出し側が渡す(nil なら `maxSourcePixelCount` だけ)。
     static func hasAcceptablePixelCount(_ source: CGImageSource, maxFullDecodePixelCount: Int? = nil) -> Bool {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int
-        else { return true }
+        guard let (_, width, height) = header(of: source) else { return true }
         guard hasAcceptablePixelCount(width: width, height: height) else { return false }
         if let maxFullDecodePixelCount, width * height > maxFullDecodePixelCount,
            !subsamplingTypeIdentifiers.contains((CGImageSourceGetType(source) as String?) ?? "") {
@@ -260,14 +282,14 @@ nonisolated enum ImageDecoder {
     /// フォーマットのヘッダー構造体(JPEGのSOFマーカー、PNGのIHDRチャンク等)だけを解析するため、
     /// 画像の解像度に関わらずほぼ一瞬で終わる)。
     static func headerInfo(of data: Data) -> HeaderInfo? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        guard let source = source(of: data) else { return nil }
         return headerInfo(from: source)
     }
 
     /// バイト列の中身から見た画像の形式の拡張子(小文字。JPEGはほかの書き出しと同じく"jpg")。形式が分からなければnil。
     /// 名前が中身の形式を表さないページ(StackNestの本の仮の名前`000001.jpg`。PageLoader.exportableImage参照)に使う。
     static func fileExtension(sniffing data: Data) -> String? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        guard let source = source(of: data) else { return nil }
         return fileExtension(of: source)
     }
 
@@ -310,15 +332,17 @@ nonisolated enum ImageDecoder {
     /// OSが回収できる状態だが、一部は常駐のまま残り、数百MBの差になっていた。
     /// PageLoaderはデコード結果を即座にPagePixelBufferへ描き写して自分で保持するので、
     /// Image I/O側のキャッシュは二重に持つだけで役に立たない。
-    private static let sourceOptions: CFDictionary =
+    static let sourceOptions: CFDictionary =
         [kCGImageSourceShouldCache: false] as CFDictionary
 
+    /// メモリの上の画像の ImageIO の出所(`sourceOptions` で開く)。
+    static func source(of data: Data) -> CGImageSource? {
+        CGImageSourceCreateWithData(data as CFData, sourceOptions)
+    }
+
     private static func headerInfo(from source: CGImageSource) -> HeaderInfo? {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int
-        else { return nil }
-        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        guard let (properties, width, height) = header(of: source) else { return nil }
+        let orientation = OrientationBaking.orientation(in: properties)
         let isSideways = (5...8).contains(orientation)
         return HeaderInfo(
             pixelWidth: isSideways ? height : width,
@@ -327,7 +351,7 @@ nonisolated enum ImageDecoder {
             colorProfileName: properties[kCGImagePropertyProfileName] as? String,
             hasAlpha: properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
             sniffedFileExtension: fileExtension(of: source),
-            orientation: (1...8).contains(orientation) ? orientation : 1
+            orientation: orientation
         )
     }
 

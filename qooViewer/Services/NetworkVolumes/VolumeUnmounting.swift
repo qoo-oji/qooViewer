@@ -13,7 +13,7 @@ nonisolated enum VolumeUnmounting {
     static func unmountableMountPoints(of volumes: [URL], mountTable: VolumeTable, access: borrowing FileAccess) -> Set<String> {
         var result = Set<String>()
         for url in volumes {
-            let path = url.standardizedFileURL.path
+            let path = PlaceKey.trimmingTrailingSlashes(url.path)
             guard path != "/", PlaceKey.path(path, isAtOrUnder: "/Volumes"), path != "/Volumes",
                   let volume = mountTable.volume(containing: path), volume.rootPath == path
             else { continue }

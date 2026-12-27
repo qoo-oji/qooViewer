@@ -31,7 +31,7 @@ final class WindowsMenuGrouper {
     /// 寄せ直しの最中(自分の差し替えで届く項目の通知を無視する)。
     private var isReordering = false
     /// 項目の通知からの寄せ直しを予約済みか(AppKit の入れ直しは項目ごとに通知が来るので、1 回にまとめる)。
-    private var isScheduled = false
+    private let regroupRequest = CoalescedWork()
 
     private init() {
         let center = NotificationCenter.default
@@ -64,30 +64,15 @@ final class WindowsMenuGrouper {
         .magnify, .rotate, .swipe, .gesture, .pressure, .mouseEntered, .mouseExited, .cursorUpdate
     ]
 
-    /// 続けざまのイベントの後の確かめを予約済みか(`scheduleDeferredCheck`)。
-    private var isDeferredCheckScheduled = false
+    private let deferredCheck = CoalescedWork()
 
     /// 続けざまのイベントの後の確かめ。間隔を空けて 1 回だけ(イベント 1 つごとには確かめない)。
     private func scheduleDeferredCheck() {
-        guard !isDeferredCheckScheduled else { return }
-        isDeferredCheckScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.isDeferredCheckScheduled = false
-                self.regroupIfNeeded()
-            }
-        }
+        deferredCheck.schedule(after: .milliseconds(250)) { [weak self] in self?.regroupIfNeeded() }
     }
 
     private func scheduleRegroup() {
-        guard !isScheduled else { return }
-        isScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.isScheduled = false
-            self.regroupIfNeeded()
-        }
+        regroupRequest.schedule { [weak self] in self?.regroupIfNeeded() }
     }
 
     private func regroupIfNeeded() {

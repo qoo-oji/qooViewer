@@ -23,12 +23,12 @@ nonisolated enum FileBrowserTreePath {
             guard !root.isEmpty else { continue }
             let rootKey = PlaceKey(path: root)
             guard targetKey.isAtOrUnder(rootKey) else { continue }
-            let depth = components(of: rootKey.value).count
+            let depth = rootKey.depth
             if depth > (best?.depth ?? -1) { best = (index, depth) }
         }
         guard let best else { return nil }
         // 根より下の成分は、現在のフォルダの綴りのまま(鍵は比べるためだけ。NFC にしない)。
-        let below = components(of: PlaceKey.spelling(of: target)).dropFirst(best.depth)
+        let below = PlaceKey.components(of: PlaceKey.spelling(of: target)).dropFirst(best.depth)
         var path = PlaceKey.trimmingTrailingSlashes(roots[best.index])
         let steps = below.map { component in
             path = path == "/" ? "/" + component : path + "/" + component
@@ -45,9 +45,5 @@ nonisolated enum FileBrowserTreePath {
         if let exact = keys.firstIndex(of: key) { return exact }
         let candidate = PlaceKey.Candidate(key)
         return keys.firstIndex { PlaceKey.Candidate($0) == candidate }
-    }
-
-    private static func components(of path: String) -> [String] {
-        path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
     }
 }

@@ -24,7 +24,7 @@ import AppKit
 ///
 /// 背景はViewerView.swiftの他のパネル(サムネイル一覧・Get Info)と違い自身で持つ
 /// (フローティングカードではなくウインドウ端のフル高さのサイドバーとして背景を持つ。
-/// SidebarVisualEffectView参照)。ユーザー要望により、ページ表示エリアなどパネルの外側を
+/// VisualEffectView参照)。ユーザー要望により、ページ表示エリアなどパネルの外側を
 /// クリックしても閉じない(常時表示が既定のため、クリックで閉じる仕組みは本を読む操作の
 /// 妨げになる)。
 struct SidePanelView: View {
@@ -60,7 +60,7 @@ struct SidePanelView: View {
     /// (AppPreferences.sidePanelDockedGlass。既定OFF)がONなら、ウインドウの背後を透かす
     /// `.behindWindow`。それ以外(ホバーによる一時表示、またはスイッチOFF)は従来どおり
     /// ウインドウ内をぼかす`.withinWindow`
-    /// (使い分けの理由はSidebarVisualEffectViewのコメント参照)。
+    /// (使い分けの理由はVisualEffectViewのコメント参照)。
     var isDocked: Bool
     /// ホバーで出したパネルを隠す。常時表示なら何もしない。行から本を開く・ページへ移るときに呼ぶ(一覧を辿っている途中の操作と、
     /// 別のウインドウ/タブに開く操作では呼ばない ―― 「一覧から次々に開く」使い方に合わせて出したままにする。ユーザー要望)。
@@ -125,7 +125,7 @@ struct SidePanelView: View {
             .transaction { $0.animation = nil }
             .overlay(alignment: .leading) {
                 // すりガラスの濃さと重ね色は環境設定「外観」に従う(ユーザー要望)。
-                // 既定値では従来どおり SidebarVisualEffectView をそのまま敷いたのと
+                // 既定値では従来どおり VisualEffectView をそのまま敷いたのと
                 // 同じ描画になる(SidePanelSurfaceBackground参照)。ぼかしの基準
                 // (blendingMode)の使い分けはisDockedのコメント参照。
                 SidePanelSurfaceBackground(
@@ -195,7 +195,7 @@ struct SidePanelView: View {
                 // シークレットウインドウでは通常ウインドウで作られた履歴も見せない(ユーザー要望)。その場限りの本では、＋/鉛筆は無効でも
                 // 履歴は見せる(AppState.allowsSavingShownBook とは別の条件)。
                 if appState.isPrivateWindow {
-                    SidePanelEmptyMessage(textKey: "History is not shown in a private window.")
+                    PaneMessage(text: Text("History is not shown in a private window."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     SidePanelHistorySectionView(
@@ -293,7 +293,7 @@ struct SidePanelView: View {
     }
 
     private static func clampWidth(_ value: CGFloat) -> CGFloat {
-        min(max(value, widthRange.lowerBound), widthRange.upperBound)
+        widthRange.clamping(value)
     }
 
     /// パネルのビューア側の端(左配置なら右端、右配置なら左端)にある幅調整用の、ドラッグの
@@ -372,7 +372,7 @@ struct SidePanelView: View {
 
     /// 分割比をドラッグの移動量だけ動かしたもの。
     private static func moved(_ fraction: CGFloat, by offset: CGFloat, in totalHeight: CGFloat) -> CGFloat {
-        totalHeight > 0 ? min(max(fraction + offset / totalHeight, 0.15), 0.85) : fraction
+        totalHeight > 0 ? (0.15...0.85).clamping(fraction + offset / totalHeight) : fraction
     }
 
     private func dragHandle(totalHeight: CGFloat, fraction: Binding<CGFloat>) -> some View {
@@ -410,15 +410,7 @@ struct SidePanelView: View {
         let handedOverBy = hidesFolder ? appState.currentBook?.handedOverBy : nil
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
-                PanelIconButton(systemName: "chevron.left", isDisabled: hidesFolder || !folderState.canGoBack, help: "Back") {
-                    moveAndShowImages { folderState.goBack() }
-                }
-                PanelIconButton(systemName: "chevron.right", isDisabled: hidesFolder || !folderState.canGoForward, help: "Forward") {
-                    moveAndShowImages { folderState.goForward() }
-                }
-                PanelIconButton(systemName: "arrow.up", isDisabled: hidesFolder || !folderState.canGoUp, help: "Enclosing Folder") {
-                    moveAndShowImages { folderState.goUp() }
-                }
+                PanelNavigationButtons(state: folderState, isDisabled: hidesFolder, move: moveAndShowImages)
                 Spacer(minLength: 0)
                 // 並べ替えの基準・向きの切替(ユーザー要望)。設定はアプリ全体で1つ
                 // (AppPreferences.folderBrowserSortKey/Direction)で、次回起動時も引き継ぐ。
@@ -454,7 +446,7 @@ struct SidePanelView: View {
             Divider()
 
             if hidesFolder {
-                SidePanelEmptyMessage(text: Text(verbatim: AppState.noBrowsableLocationNotice(
+                PaneMessage(text: Text(verbatim: AppState.noBrowsableLocationNotice(
                     from: handedOverBy ?? "", locale: preferences.effectiveLocale)))
             } else if folderState.needsFolderAccessGrant {
                 VStack(spacing: 8) {
@@ -468,11 +460,11 @@ struct SidePanelView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let message = folderState.listingErrorMessage {
                 // 権限以外の理由で読めなかった(2026-10-04 の監査 SP-8)。許可しても直らないので「アクセスを許可…」は出さない。
-                SidePanelEmptyMessage(text: Text(message), font: nil)
+                PaneMessage(text: Text(message), font: nil)
             } else {
                 let entries = filteredFolderEntries
                 if entries.isEmpty && !folderState.entries.isEmpty {
-                    SidePanelEmptyMessage(textKey: "(No Matches)")
+                    PaneMessage(text: Text("(No Matches)"))
                 } else if entries.isEmpty, folderState.currentDirectoryHasImages,
                           let directory = folderState.currentDirectory {
                     // 画像だけが入っているフォルダ。この一覧は画像を行として出さないため
@@ -482,11 +474,9 @@ struct SidePanelView: View {
                     //
                     // 再アンカー(履歴やコレクションから本を開いた場合)でここへ来たときだけは
                     // まだ開いていないことがあるので、そのときは言い方を変える。
-                    SidePanelEmptyMessage(
-                        textKey: isCurrentBookFolder(directory)
+                    PaneMessage(text: Text(isCurrentBookFolder(directory)
                             ? "This folder's images are open."
-                            : "This folder holds images."
-                    )
+                            : "This folder holds images."))
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -502,7 +492,7 @@ struct SidePanelView: View {
                                 // フォルダへ戻ると今の本の行が強調されず、「上へ」で出たフォルダと見分けもつかなかった。枠は右クリックの枠(アクセント 2pt)
                                 // より細い選択色の 1pt。
                                 let isCurrentBookRow = folderState.currentBookRowURL.map(PlaceKey.init) == PlaceKey(entry.url)
-                                let isHighlighted = !isCurrentBookRow && entry.url.path == folderState.highlightedURL?.path
+                                let isHighlighted = !isCurrentBookRow && folderState.highlightedURL.map(PlaceKey.init) == PlaceKey(entry.url)
                                 let label = HStack(spacing: 8) {
                                     SidePanelRowTitle(
                                         icon: entry.isDirectory ? "folder" : sidePanelFileIconName(fileName: entry.url.lastPathComponent),
@@ -666,7 +656,8 @@ struct SidePanelView: View {
         let centers = centered || folderScrollTracker.pendingRevealMode == .centerIfHidden || placement == .centerIfHidden
         let row = folderState.highlightedURL.flatMap { highlighted in
             // 絞り込みで一覧から外れている行へはスクロールできない。
-            entries.firstIndex(where: { $0.url.path == highlighted.path })
+            let key = PlaceKey(highlighted)
+            return entries.firstIndex { PlaceKey($0.url) == key }
         }
         if folderState.hasPendingArrival {
             // 新しい一覧を測れるまで待つ(測れていなければ保留の旗が立ち、次の実測でここへ戻る)。
@@ -794,7 +785,7 @@ struct SidePanelView: View {
             let hasImages = await FileSystem.read(at: directory) { access in
                 DirectoryBrowser.directlyContainsImageFile(directory, access: access)
             } ?? false
-            guard hasImages, let folderState, folderState.currentDirectory?.path == directory.path,
+            guard hasImages, let folderState, folderState.currentDirectory.map(PlaceKey.init) == PlaceKey(directory),
                   let appState, appState.opening.isStillWanted(intent)
             else { return }
             folderState.skipNextAnchorOnce(for: directory)
@@ -930,15 +921,7 @@ private struct BookContentsSectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                PanelIconButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
-                    state.goBack()
-                }
-                PanelIconButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
-                    state.goForward()
-                }
-                PanelIconButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
-                    state.goUp()
-                }
+                PanelNavigationButtons(state: state)
                 Spacer(minLength: 0)
             }
             .padding(10)
@@ -956,12 +939,12 @@ private struct BookContentsSectionView: View {
             Divider()
 
             if let errorMessage = state.navigationErrorMessage {
-                SidePanelEmptyMessage(text: Text(errorMessage), font: nil)
+                PaneMessage(text: Text(errorMessage), font: nil)
             } else {
                 let entries = filteredEntries
                 let bookmarkedPages = appState.bookmarkedPageIndices
                 if entries.isEmpty && !state.entries.isEmpty {
-                    SidePanelEmptyMessage(textKey: "(No Matches)")
+                    PaneMessage(text: Text("(No Matches)"))
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -1268,24 +1251,10 @@ private struct SidePanelModeSwitcher: View {
             //
             // appState.opening.closeBook()を直接呼ばずperformViewerAction越しにするのは、StackNest への書き戻しを閉じる
             // (closeReadingSync)必要があり、それを持っているのがViewerViewだけのため(ViewerView.returnToWelcome()参照)。
-            Button {
-                appState.viewer?.performViewerAction(.returnToWelcome)
-            } label: {
-                Image(systemName: "books.vertical")
-                    .font(.system(size: 15, weight: .medium))
-                    // 地が7%しかなく実質パネルの上に直接アイコンが乗っているのと同じなので、
-                    // 未選択のモードボタンと同じく輪郭を掛ける。
-                    .panelOutlinedContent()
-                    .frame(width: Self.buttonHeight, height: Self.buttonHeight)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(0.07))
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
+            PanelModeIconButton(
+                systemImage: "books.vertical", help: "Return to Home", height: Self.buttonHeight, width: Self.buttonHeight
+            ) { appState.viewer?.performViewerAction(.returnToWelcome) }
             .disabled(appState.currentBook == nil)
-            .toolTip("Return to Home")
 
             Divider()
                 .frame(height: Self.buttonHeight)
@@ -1305,15 +1274,56 @@ private struct SidePanelModeSwitcher: View {
     }
 }
 
+/// 戻る・進む・上への 3 つのボタンが動かすもの(ファイルブラウザ・サイドパネルの上段と下段)。
+@MainActor
+protocol PanelNavigating {
+    var canGoBack: Bool { get }
+    var canGoForward: Bool { get }
+    var canGoUp: Bool { get }
+    func goBack()
+    func goForward()
+    func goUp()
+}
+
+extension FileBrowserState: PanelNavigating {}
+extension SidePanelBrowserState: PanelNavigating {}
+extension BookContentsBrowserState: PanelNavigating {}
+
+/// 戻る・進む・上への 3 つのボタン。押せるかは作る時に読む(`state` の変化は置く側の画面が見ている。ここは参照を持つだけなので、
+/// 本体で読むと、参照が同じままの描き直しで古い淡色が残りうる)。
+struct PanelNavigationButtons: View {
+    private let state: any PanelNavigating
+    private let canGoBack: Bool, canGoForward: Bool, canGoUp: Bool
+    private let move: (_ go: () -> Void) -> Void
+
+    /// - Parameter move: 移動を包むもの(移動の後に続ける処理がある画面)。
+    init(state: any PanelNavigating, isDisabled: Bool = false, move: @escaping (_ go: () -> Void) -> Void = { $0() }) {
+        self.state = state
+        canGoBack = !isDisabled && state.canGoBack
+        canGoForward = !isDisabled && state.canGoForward
+        canGoUp = !isDisabled && state.canGoUp
+        self.move = move
+    }
+
+    var body: some View {
+        PanelIconButton(systemName: "chevron.left", isDisabled: !canGoBack, help: "Back") { move(state.goBack) }
+        PanelIconButton(systemName: "chevron.right", isDisabled: !canGoForward, help: "Forward") { move(state.goForward) }
+        PanelIconButton(systemName: "arrow.up", isDisabled: !canGoUp, help: "Enclosing Folder") { move(state.goUp) }
+    }
+}
+
 /// モードを切り替えるアイコンのボタン 1 つ(サイドパネルのモード切替と、ホームのインスペクタの「情報 / リソース」で共通。
 /// 2026-10-11、利用者の指示: 同じ機能なのに見た目・表記が違うと混乱する ―― インスペクタのリソースはサイドパネルのリソースと
-/// 同じアイコン・同じ形にする)。名前はツールチップで出す。
+/// 同じアイコン・同じ形にする)。名前はツールチップで出す。切り替えではないボタン(「ホームへ戻る」・ホームの左ペインの「履歴から開く」
+/// 「本を開く…」)も同じ見た目で、`isSelected` を渡さず `width` で正方形にする。
 struct PanelModeIconButton: View {
     @Environment(\.locale) private var locale
     let systemImage: String
-    let isSelected: Bool
+    var isSelected = false
     let help: String.LocalizationValue
     var height: CGFloat = 30
+    /// 幅(nil なら並びの幅を等分する)。
+    var width: CGFloat?
     let action: () -> Void
 
     var body: some View {
@@ -1326,13 +1336,14 @@ struct PanelModeIconButton: View {
                 // 乗っているのと同じなので輪郭を掛ける。選択中は不透明な地(アクセント色 /
                 // 後ろでは灰色)があるため掛けない(掛けると縁だけ浮いて見える)。
                 .panelOutlinedContent(isEnabled: !isSelected)
-                .frame(maxWidth: .infinity)
+                .frame(minWidth: width, maxWidth: width ?? .infinity)
                 .frame(height: height)
                 .selectionFill(isSelected, idle: Color.primary.opacity(0.07))
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .toolTip(help)
+        // 輪郭が絵を重ねて描くので、読み上げの名前は明示する(付けないと「ボタン」としか読まれなかった。2026-09-22 の実機検証)。
         .accessibilityLabel(Text(verbatim: locale.text(help)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -1386,7 +1397,7 @@ private struct SidePanelBookmarksSectionView: View {
             Divider()
 
             if bookmarks.isEmpty {
-                SidePanelEmptyMessage(textKey: "(No Bookmarks)")
+                PaneMessage(text: Text("(No Bookmarks)"))
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -1504,9 +1515,9 @@ private struct SidePanelHistorySectionView: View {
 
             let entries = filteredEntries
             if recentFiles.entries.isEmpty {
-                SidePanelEmptyMessage(textKey: "(No Recent Files)")
+                PaneMessage(text: Text("(No Recent Files)"))
             } else if entries.isEmpty {
-                SidePanelEmptyMessage(textKey: "(No Matches)")
+                PaneMessage(text: Text("(No Matches)"))
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -1623,7 +1634,7 @@ private struct SidePanelPagesSectionView: View {
             Divider()
 
             if pages.isEmpty || appState.loadPageThumbnail == nil {
-                SidePanelEmptyMessage(textKey: "(No Book Open)")
+                PaneMessage(text: Text("(No Book Open)"))
             } else {
                 let bookmarkedPages = appState.bookmarkedPageIndices
                 ScrollView {
@@ -1761,7 +1772,7 @@ private struct SidePanelPagesSectionView: View {
         guard pages.indices.contains(currentPageIndex) else { return }
         // 見開きで2ページとも表示しているときは、相方の行まで含めて見えるようにする
         // (ハイライトも2行に付くため。SidePanelPageCell.isCurrent参照)。
-        let lastRow = partnerPageIndex.map { max(currentPageIndex, min($0, pages.count - 1)) }
+        let lastRow = partnerPageIndex.map { (currentPageIndex...(pages.count - 1)).clamping($0) }
             ?? currentPageIndex
         scrollTracker.reveal(
             currentPageIndex...lastRow, rowCount: pages.count, in: $scrollPosition, animated: animated, mode: requested)
@@ -1809,7 +1820,35 @@ extension View {
         var contentHeight: CGFloat
 
         /// スクロールの届く範囲に収めた位置。
-        func clamped(_ y: CGFloat) -> CGFloat { min(max(0, y), max(0, contentHeight - visibleRect.height)) }
+        func clamped(_ y: CGFloat) -> CGFloat { (0...max(0, contentHeight - visibleRect.height)).clamping(y) }
+
+        /// 中身の `top`〜`bottom` を `mode` の見せ方で見せるための位置(`base` を渡せば、その位置にいるとして測る)。動かす必要が
+        /// 無ければ nil。
+        func offsetToReveal(top: CGFloat, bottom: CGFloat, mode: RevealMode, fromOffset base: CGFloat? = nil) -> CGFloat? {
+            let offset = base ?? offsetY
+            let visible = visibleRect.offsetBy(dx: 0, dy: offset - offsetY)
+            // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
+            if mode != .keepCentered, top >= visible.minY, bottom <= visible.maxY { return nil }
+            let target: CGFloat
+            if mode != .minimal {
+                // 目印の行の範囲(見開きの 2 行)が見える高さに収まらないときは、読み順で先の行を上端に(最小限の計算と同じ扱い。
+                // 真ん中を中央に置くと、離れた 2 行がどちらも外れる ―― 2026-11-29 のレビュー)。
+                let isTooTall = mode == .keepCentered && bottom - top > visible.height
+                target = clamped(isTooTall ? top : (top + bottom) / 2 - visible.height / 2)
+            } else {
+                // 上へはみ出していれば、はみ出した分だけ戻す。下なら、はみ出した分だけ進める(2行が画面に収まらないほど狭い
+                // ときは、読み順で先にくる行の方を優先して見せる)。
+                let overflow = top - visible.minY
+                target = max(0, offset + (overflow < 0 ? overflow : min(bottom - visible.maxY, overflow)))
+            }
+            guard abs(target - offset) > 0.5 else { return nil }
+            return target
+        }
+
+        /// 1 画面に収まる行の数(`pitch` = 行の高さ + 行間)。
+        func rowsPerPage(pitch: CGFloat, spacing: CGFloat) -> Int {
+            max(1, Int(((visibleRect.height + spacing) / pitch).rounded(.down)))
+        }
     }
 
     /// 一覧の上下の余白と行間(一覧ごとに違うため、生成時に受け取る)。
@@ -1866,10 +1905,7 @@ extension View {
     func debugScroll(toY y: CGFloat) {
         if let debugScrollTo { return debugScrollTo(y) }
         guard let scrollView else { return }
-        let clip = scrollView.contentView
-        let target = clip.constrainBoundsRect(NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)).origin
-        clip.scroll(to: target)
-        scrollView.reflectScrolledClipView(clip)
+        scrollView.scrollConstrained(toY: y)
     }
     #endif
 
@@ -1935,28 +1971,9 @@ extension View {
         }
         hasPendingReveal = false
         guard pitch > rowSpacing else { return nil }
-        let rowHeight = pitch - rowSpacing
-        let top = verticalPadding + pitch * CGFloat(rows.lowerBound)
-        let bottom = verticalPadding + pitch * CGFloat(rows.upperBound) + rowHeight
-        let offset = base ?? metrics.offsetY
-        let visible = metrics.visibleRect.offsetBy(dx: 0, dy: offset - metrics.offsetY)
-
-        // 既に見えている: 動かさない(ユーザー報告: 不要なスクロールが目障り)
-        if mode != .keepCentered, top >= visible.minY, bottom <= visible.maxY { return nil }
-        let target: CGFloat
-        if mode != .minimal {
-            // 目印の行の範囲(見開きの 2 行)が見える高さに収まらないときは、読み順で先の行を上端に(最小限の計算と同じ扱い。
-            // 真ん中を中央に置くと、離れた 2 行がどちらも外れる ―― 2026-11-29 のレビュー)。
-            let isTooTall = mode == .keepCentered && bottom - top > visible.height
-            target = metrics.clamped(isTooTall ? top : (top + bottom) / 2 - visible.height / 2)
-        } else {
-            // 上へはみ出していれば、はみ出した分だけ戻す。下なら、はみ出した分だけ進める(2行が画面に収まらないほど狭い
-            // ときは、読み順で先にくる行の方を優先して見せる)。
-            let overflow = top - visible.minY
-            target = max(0, offset + (overflow < 0 ? overflow : min(bottom - visible.maxY, overflow)))
-        }
-        guard abs(target - offset) > 0.5 else { return nil }
-        return target
+        return metrics.offsetToReveal(
+            top: verticalPadding + pitch * CGFloat(rows.lowerBound),
+            bottom: verticalPadding + pitch * CGFloat(rows.upperBound) + pitch - rowSpacing, mode: mode, fromOffset: base)
     }
 
     /// 目印の行の見せ方。
@@ -2051,7 +2068,19 @@ extension View {
     /// 観測していない/控えが古ければ nil。
     func rowsPerPage(rowCount: Int) -> Int? {
         guard let (metrics, pitch) = measured(rowCount), pitch > 0 else { return nil }
-        return max(1, Int(((metrics.visibleRect.height + rowSpacing) / pitch).rounded(.down)))
+        return metrics.rowsPerPage(pitch: pitch, spacing: rowSpacing)
+    }
+}
+
+extension PanelListScrollTracker.Metrics {
+    init(offsetY: CGFloat, visibleHeight: CGFloat, contentHeight: CGFloat) {
+        self.init(
+            offsetY: offsetY, visibleRect: CGRect(x: 0, y: offsetY, width: 0, height: visibleHeight), contentHeight: contentHeight)
+    }
+
+    /// 裏の `NSScrollView` から測る(行の高さをセルの矩形から取る一覧)。
+    init(_ bounds: ScrollViewBounds) {
+        self.init(offsetY: bounds.position.y, visibleHeight: bounds.visibleSize.height, contentHeight: bounds.contentSize.height)
     }
 }
 
@@ -2106,7 +2135,7 @@ private struct SidePanelPageCell: View {
                 }
             }
             // 今のページの枠はアクセント色の状態そのもの ―― 面をアクセント色で塗ると消える(監査 SP-11)。
-            // 反対色の縁は同じ形の内側に重なる(右クリックの枠 HomeContextMenuTargetBorder と同じ描き方)。
+            // 反対色の縁は同じ形の内側に重なる(右クリックの枠 TargetBorder と同じ描き方)。
             .panelOutlinedAccent(in: RoundedRectangle(cornerRadius: 4), isEnabled: isCurrent)
             .pageHoverPreview($preview, location: location, isEnabled: loadPageImage != nil, arrowEdge: previewArrowEdge,
                               onRetained: onRetainedImage) { _ in await loadPageImage?(index) }
@@ -2127,8 +2156,7 @@ private struct SidePanelPageCell: View {
             .toolTip(location.fullPath)
             if isBookmarked {
                 Image(systemName: "bookmark.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .panelOutlinedContent()
             }
             Spacer(minLength: 0)
@@ -2180,24 +2208,8 @@ private struct SidePanelSearchField: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            TextField("Filter", text: $text)
-                .textFieldStyle(.plain)
+            SearchFieldContent(text: $text, prompt: "Filter", iconSize: 11)
                 .font(.callout)
-                .releasesFocusOnOutsideClick()
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .toolTip("Clear")
-            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
@@ -2206,26 +2218,6 @@ private struct SidePanelSearchField: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
     }
-}
-
-/// 一覧が空のときにセクション本体いっぱいに表示する案内文(ブックマーク・ライブラリのツリーなどで共用)。
-struct SidePanelEmptyMessage: View {
-    let text: Text
-    var font: Font? = .callout
-
-    var body: some View {
-        text
-            .font(font)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .panelOutlinedContent()
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-extension SidePanelEmptyMessage {
-    init(textKey: LocalizedStringKey) { self.init(text: Text(textKey)) }
 }
 
 /// 各節の操作列の下に出す見出し(今いるフォルダの名前・「ブックマーク」など)と、右端に添える数。
@@ -2365,43 +2357,6 @@ extension View {
             // このボタンだけ跡形もなく消えることを実測で確認した(他のボタンは輪郭が出ていた)。
             // Menu全体へ掛ければ、描画済みの内容に対して効くため輪郭が出る。
             .panelOutlinedContent()
-    }
-}
-
-/// サイドパネルの背景に使う、AppKit本来の「サイドバー」用マテリアル
-/// (NSVisualEffectView.Material.sidebar)。SwiftUIの.background(.regularMaterial)は
-/// 汎用のマテリアルのため、フル高さでタイトルバー直下から続くサイドバー配置だと、
-/// ウインドウがキーのときだけ境界に沿って青いアクセントカラーの線が描画されてしまう
-/// 不具合が実機で確認された(SidePanelView.bodyのコメント参照)。実際のFinder等のサイドバーと
-/// 同じ.sidebarマテリアルを直接指定することでこれを回避する。
-struct SidebarVisualEffectView: NSViewRepresentable {
-    // ぼかしの基準をどちらにするか。
-    //   ・.behindWindow ―― ウインドウの「背後」(デスクトップ/他のウインドウ)を透過して
-    //     見せる方式。**常時表示(hideSidePanelがOFF、HStackへの組み込み)のときに使う**
-    //     (ユーザー要望: 隠していない状態のサイドパネルがのっぺりして見えるので、背後が
-    //     少しだけ透けて見えるようにしたい)。組み込み時のパネルはViewerViewと並んで置かれ、
-    //     ウインドウ内の不透明な描画と重ならないため、下記の震えの不具合は起きない
-    //     (幅のドラッグもHStackの再レイアウトとして同期的に行われ、はみ出しは生じない)。
-    //   ・.withinWindow ―― 同じウインドウ内の背後の描画をぼかす方式。**ホバーによる
-    //     一時表示(hideSidePanelがON、画像の上に浮かべる)のときに使う**。こちらを
-    //     .behindWindowにしてしまうと、パネルの背後に描画され続けているViewerViewの
-    //     不透明な内容と.behindWindowのサンプリング対象(ウインドウの背後)が競合し、
-    //     ドラッグでパネルを拡大する方向だけ震えて見える不具合が実機で確認された
-    //     (縮小方向は単に隠れていた領域を再び見せるだけのため問題が起きなかった)。
-    //     また浮かべているパネル越しに見えるべきなのは背後のページ画像であって
-    //     デスクトップではないので、見た目の意味としてもこちらが正しい。
-    var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = blendingMode
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.blendingMode = blendingMode
     }
 }
 

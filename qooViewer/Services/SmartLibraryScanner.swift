@@ -63,15 +63,12 @@ nonisolated enum SmartLibraryScanner {
     static func scan(roots: [String], protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes, urgency: Urgency = .userIsWaiting) async -> Result {
         let mountTable = FileSystem.volumes()
         // 起点どうしが入れ子なら、外側だけを歩く。
-        let normalizedRoots = Array(Set(roots.map(PlaceKey.trimmingTrailingSlashes))).sorted()
-        let outermost = normalizedRoots.filter { root in
-            !normalizedRoots.contains { $0 != root && PlaceKey.path(root, isAtOrUnder: $0) }
-        }
+        let outermost = PlaceKey.outermost(roots.map(PlaceKey.trimmingTrailingSlashes)).sorted()
         /// 見た項目の数(`maxEntries` は全部の起点の合計で数える)。
         let visited = ReadProgress()
         let found = await FileSystem.each(outermost, at: { $0 }, urgency: urgency) { root, access in
             // 起点がすでに保護下なら、その中は許す(利用者が選んだ)。
-            let skips = protectedPrefixes.filter { !PlaceKey.path(root, isAtOrUnder: $0) }
+            let skips = Set(protectedPrefixes.filter { !PlaceKey.path(root, isAtOrUnder: $0) })
             return scan(root: root, skipping: skips, mountTable: mountTable, visited: visited, access: access)
         }
         var result = Result()
@@ -104,12 +101,12 @@ nonisolated enum SmartLibraryScanner {
         }
     }
 
-    private static func scan(root: String, skipping protectedPrefixes: [String], mountTable: VolumeTable, visited: ReadProgress,
+    private static func scan(root: String, skipping protectedPrefixes: Set<String>, mountTable: VolumeTable, visited: ReadProgress,
                              access: borrowing FileAccess) -> Result {
         var result = Result()
         var seen = Set<String>()
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
-        let rootDepth = URL(filePath: PlaceKey.trimmingTrailingSlashes(root)).pathComponents.count
+        let rootDepth = PlaceKey.components(of: root).count
         /// フォルダ → そのフォルダの属性(直下に画像があれば本になる)。
         var folderFacts: [String: ScannedBook] = [:]
         var imageFolders = Set<String>()
@@ -132,8 +129,8 @@ nonisolated enum SmartLibraryScanner {
                 let path = respell(PlaceKey.trimmingTrailingSlashes(url.path))
                 if values.kind == .folder, values.isPackage != true {
                     // 起点からの深さ(直下が 1 ―― 以前の列挙器の `level`)。登録した綴りに直したパスで数える(下の pathRespeller)。
-                    if URL(filePath: path).pathComponents.count - rootDepth > maxDepth
-                        || protectedPrefixes.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
+                    if PlaceKey.components(of: path).count - rootDepth > maxDepth
+                        || PlaceKey.path(path, isAtOrUnderAnyOf: protectedPrefixes) {
                         return .skipDescendants
                     }
                     folderFacts[path] = ScannedBook(path: path, isFolder: true, creationDate: values.created,
@@ -145,7 +142,7 @@ nonisolated enum SmartLibraryScanner {
                 let name = item.name
                 if isImageFile(name) {
                     imageFolders.insert((path as NSString).deletingLastPathComponent)
-                } else if isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) {
+                } else if isBookFileName(name) {
                     bookFileFolders.insert((path as NSString).deletingLastPathComponent)
                     files.append(ScannedBook(path: path, isFolder: false, creationDate: values.created,
                                              modificationDate: values.modified,

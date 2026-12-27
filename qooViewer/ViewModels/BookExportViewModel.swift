@@ -27,6 +27,11 @@ class BookExportViewModel: ObservableObject {
         var displayName: String {
             BookFileName.displayName(forBookID: bookID)
         }
+
+        /// 付け替えられた後の行(今の bookID)。
+        func at(_ bookID: String) -> Row {
+            Row(bookID: bookID, hasLayout: hasLayout, hasBookmarks: hasBookmarks, hasMetadata: hasMetadata)
+        }
     }
 
     struct FailureReport: Identifiable {
@@ -109,8 +114,7 @@ class BookExportViewModel: ObservableObject {
         /// 2 人目以降の著者(qooMeta の欄)。**この画面の著者欄が DB の先頭の著者のままのときだけ**続ける
         /// ―― 著者を書き換えたなら、それは別の人なので、DB の 2 人目以降を付けると混ざる。
         var additionalAuthors: [String] {
-            guard let metadata, let author = author?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !author.isEmpty, author == metadata.author else { return [] }
+            guard let metadata, let author = author?.nonBlank, author == metadata.author else { return [] }
             return Array(metadata.authors.dropFirst())
         }
     }
@@ -332,30 +336,15 @@ class BookExportViewModel: ObservableObject {
             // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは元の URL のまま。
             notice.newBookID(for: url.path).map { URL(filePath: $0, directoryHint: url.hasDirectoryPath ? .isDirectory : .notDirectory) } ?? url
         }
-        if isExporting { relocationsDuringExport.append(notice) }
         if rows.contains(where: { notice.newBookID(for: $0.bookID) != nil }) {
-            var seen = Set<String>()
-            rows = rows.compactMap { row -> Row? in
-                let bookID = notice.current(row.bookID)
-                guard seen.insert(bookID).inserted else { return nil }
-                return Row(bookID: bookID, hasLayout: row.hasLayout, hasBookmarks: row.hasBookmarks, hasMetadata: row.hasMetadata)
-            }
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            rows = rows.map { $0.at(notice.current($0.bookID)) }
+            .uniqued(by: \.bookID)
+            .sortedByName(\.displayName)
         }
         if reloadTurns.isReading(true) {
             reloadGeneration &+= 1
             reload()
         }
-    }
-
-    /// 書き出しの最中に届いた付け替え(起きた順)。書き出す直前に、行の bookID をこれで引き直す(`followingRelocations`)。
-    private var relocationsDuringExport: [BookRelocationNotice] = []
-
-    /// 書き出しを始めた後(`since` 番目以降の知らせ)に付け替えられていれば、今の bookID の行。
-    private func followingRelocations(_ row: Row, since start: Int = 0) -> Row {
-        let bookID = relocationsDuringExport.dropFirst(start).reduce(row.bookID) { $1.current($0) }
-        guard bookID != row.bookID else { return row }
-        return Row(bookID: bookID, hasLayout: row.hasLayout, hasBookmarks: row.hasBookmarks, hasMetadata: row.hasMetadata)
     }
 
     deinit {
@@ -472,7 +461,7 @@ class BookExportViewModel: ObservableObject {
             }
             // メタデータは、利用者が手を入れた行の本だけ(2026-09-22 の監査。解析した本はすべてファイル名の読みの行を持つので、
             // 全部数えるとスマートライブラリの全冊が並び、メタデータの知らせのたびに全冊のブックマークを解決し直した)。
-            bookIDs.formUnion(metadataStore.registeredBookIDs.filter { self.metadataStore.metadata(forBookID: $0).map { !$0.isParsedOnly } ?? false })
+            bookIDs.formUnion(metadataStore.registeredBookIDs.filter(metadataStore.hasUserMetadata))
 
             // ファイルの本だけ(鍵がファイルを指さない本 ―― StackNest から渡された本 ―― は書き出さない: 全ページを鍵付きで取り直すことに
             // なる。MangaBook.canBeExported)。
@@ -510,10 +499,10 @@ class BookExportViewModel: ObservableObject {
                     bookID: bookID,
                     hasLayout: layoutStore.layoutBookIDs.contains(bookID),
                     hasBookmarks: bookIDsWithBookmarks.contains(bookID),
-                    hasMetadata: metadataStore.metadata(forBookID: bookID).map { !$0.isParsedOnly } ?? false
+                    hasMetadata: metadataStore.hasUserMetadata(bookID)
                 )
             }
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            .sortedByName(\.displayName)
         selectedBookIDs.formIntersection(Set(rows.map(\.bookID)))
 
         // タイトル・著者名の初期値。ユーザー要望により、メタデータDBに登録がある本は
@@ -778,7 +767,7 @@ class BookExportViewModel: ObservableObject {
             bookID: bookID,
             hasLayout: layoutStore.layoutBookIDs.contains(bookID),
             hasBookmarks: !bookmarkStore.bookmarks(forBookID: bookID).isEmpty,
-            hasMetadata: metadataStore.isRegistered(bookID: bookID)
+            hasMetadata: metadataStore.hasUserMetadata(bookID)
         )
         seedTitleAndAuthor(for: row)
         return row
@@ -813,8 +802,8 @@ class BookExportViewModel: ObservableObject {
             return false
         }
         // ⌘Q の確認のために数える(RunningWorkRegistry)。
-        let workToken = RunningWorkRegistry.forCurrentProcess?.begin()
-        defer { if let workToken { RunningWorkRegistry.forCurrentProcess?.end(workToken) } }
+        let work = RunningWorkRegistry.forCurrentProcess?.begin()
+        defer { work?.end() }
         isExporting = true
         isCancelled = false
         wasCancelled = false
@@ -824,27 +813,20 @@ class BookExportViewModel: ObservableObject {
         totalCount = targets.count
         rememberedOverwriteDecision = nil
         didFinish = false
-        relocationsDuringExport = []
-        defer { relocationsDuringExport = [] }
-        if checksFirst, let refusal = await exportRefusal(for: targets.map(\.bookID), to: destinationFolder) {
-            failures = targets.map { FailureReport(displayName: $0.displayName, message: refusal.localizedDescription) }
+        // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
+        let targets = targets.map { (row: $0, follower: BookIDFollower($0.bookID)) }
+        if checksFirst, let refusal = await exportRefusal(for: targets.map(\.row.bookID), to: destinationFolder) {
+            failures = targets.map { FailureReport(displayName: $0.row.displayName, message: refusal.localizedDescription) }
         }
-        for target in targets where failures.isEmpty || !checksFirst {
+        for (target, follower) in targets where failures.isEmpty || !checksFirst {
             guard !isCancelled else { break }
-            // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
-            let row = followingRelocations(target)
-            // ここまでの付け替えは row へ当てた。1 冊ぶんの Task へ移る間に届くものは、Task の初めに当てる(数えるのはここ ――
-            // Task の中で数えると、移る間に届いた知らせを当てずに「当てた」ことにしてしまう。2026-10-05 の監査 A5-2)。
-            let noticesApplied = relocationsDuringExport.count
+            let row = target.at(follower.current)
             currentBookDisplayName = row.displayName
             // 1 冊ぶんを取り消せる Task で書く(`cancel()`がこれを取り消す。TW-4)。Task はこのアクタを受け継ぐので、
             // 中で触る状態は今までどおりメインの上。
             let work = Task {
-                // Task へ移る間に届いた付け替えを当ててから引く(以前はここで数え始めたので、それらを当てずに古い bookID で引き、「見つからない」
-                // と数えた。A5-2)。
-                let row = followingRelocations(row, since: noticesApplied)
-                let noticesBeforeLoading = relocationsDuringExport.count
-                guard let sourceURL = await resolveSourceURL(forBookID: row.bookID) else {
+                // Task へ移る間に届いた付け替えも当たっている(2026-10-05 の監査 A5-2)。
+                guard let sourceURL = await resolveSourceURL(forBookID: follower.current) else {
                     throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
                 }
                 let scope = FileSystem.beginAccess(sourceURL)
@@ -855,7 +837,7 @@ class BookExportViewModel: ObservableObject {
                     from: sourceURL, cachesPageList: usesPageListCache,
                     caches: diskCaches)
                 // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
-                try await write(prepare(row: followingRelocations(row, since: noticesBeforeLoading), book: book, displayState: openBookDisplayState), to: destinationFolder)
+                try await write(prepare(row: target.at(follower.current), book: book, displayState: openBookDisplayState), to: destinationFolder)
             }
             currentBookTask = work
             do {
@@ -903,7 +885,7 @@ class BookExportViewModel: ObservableObject {
         let pageOrderOverride = settings?.pageOrderOverride?.map(currentKey)
         let excludedKeys = options.includeExcludedPages
             ? []
-            : Set(overrides.filter { $0.value == .excluded }.map(\.key))
+            : overrides.excludedKeys
         let legacyOrderedKeys = EffectivePageOrder.legacyOrderedPageKeys(
             for: book, pageOrderOverride: pageOrderOverride, excludedKeys: excludedKeys
         )

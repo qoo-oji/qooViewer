@@ -188,7 +188,7 @@ final class AppearanceSettings: ObservableObject {
     ///
     /// 既定の3行は、macOSの一般的なホイールの感覚に合わせた値(ユーザーの判断)。設定にする前は、
     /// 高解像度ホイールのマウスだと行の高さに関わらず1ノッチ13ptしか動かなかった
-    /// (`HomeWheelScroll`の型コメント。実測値はThumbnailGridView.isWheelOriginated)。
+    /// (`HomeWheelScroll`の型コメント。実測値は`isWheelOriginated`)。
     @Setting("qooViewer.pref.homeListWheelScrollRows", range: AppearanceSettings.homeListWheelScrollRowsRange)
     var homeListWheelScrollRows: Double = 3
     /// 下限0.5行はページ一覧と揃える。上限は10行 ―― リストの行は22ptと低く、5行では一度に動く量が
@@ -232,7 +232,7 @@ final class AppearanceSettings: ObservableObject {
     /// 明るい外観ではほぼ白、暗い外観では**明るめの灰色**。コントロールの地の色(controlBackgroundColor)にしていたら、暗い外観では
     /// ホームの地とほとんど同じ濃さになり、束の紙が見えなかった(2026-09-22 の実機検証)。
     static let defaultSmartLibrarySeriesSheet = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        appearance.isDark
             ? NSColor(white: 0.46, alpha: 1) : NSColor(white: 0.97, alpha: 1)
     })
 
@@ -347,9 +347,7 @@ final class AppearanceSettings: ObservableObject {
     /// 実際に強調に使う色。プリセット・カスタム・アクセントカラーの解決をここへ集約する
     /// (effectiveCurrentPageBorderColorとまったく同じ)。
     var effectiveFilmstripHighlightColor: Color {
-        if let preset = filmstripHighlightColorOption.presetColor { return preset }
-        if filmstripHighlightColorOption == .accent { return .accentColor }
-        return filmstripHighlightCustomColor.color
+        filmstripHighlightColorOption.color(custom: filmstripHighlightCustomColor)
     }
 
     /// カーソル位置のサムネイルの枠線の太さ(pt、既定3)。強調していないセルの枠は1ptのまま。
@@ -404,10 +402,7 @@ final class AppearanceSettings: ObservableObject {
     /// 実際に枠を描くのに使う色。プリセット・カスタム・アクセントカラーの解決をここ1箇所に
     /// 集約し、表示側が場合分けを持たなくて済むようにしている(effectiveBackgroundColorと同じ考え方)。
     var effectiveCurrentPageBorderColor: Color {
-        if let preset = thumbnailGridBorderColorOption.presetColor { return preset }
-        // `.accent`は固定値を持たない(システム設定に追従する)ため、ここで初めてColorに解決する。
-        if thumbnailGridBorderColorOption == .accent { return .accentColor }
-        return thumbnailGridBorderCustomColor.color
+        thumbnailGridBorderColorOption.color(custom: thumbnailGridBorderCustomColor)
     }
 
     /// ページ一覧の上でマウスホイールを1ノッチ回したときに、何行ぶんスクロールするか

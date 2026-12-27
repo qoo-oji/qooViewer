@@ -79,17 +79,13 @@ struct AddBooksPanel: View {
                 Text("Add Books")
                     .font(.headline)
                     .fixedSize()
-                Text(collection?.name ?? target.name)
+                TruncatedText(collection?.name ?? target.name)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(collection?.name ?? target.name)
                 // 冊数は名前のすぐ隣に置く ―― 下に裸の数字だけを置いても何の数か読めない
                 // (サイドパネルの各見出しと、コレクションの中の見出しと同じ並べ方)。
                 Text("\(collectionCount)")
-                    .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .secondaryNote()
                     .fixedSize()
                 Spacer(minLength: 8)
                 Button("Add Books…") { chooseWithPanel() }
@@ -106,30 +102,12 @@ struct AddBooksPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                // 幅はボタンではなくラベルへ(SheetButtons のコメント参照)。
-                // 1つきりのボタンなので揃える相手はいないが、「完了」の2文字だけの
-                // 小さすぎるボタンにしないための下限として使う。
-                Button { dismiss() } label: {
-                    Text("Done").frame(
-                        width: MetadataButtonWidthEstimator.equalWidth(
-                            for: [locale.text("Done")],
-                            minWidth: 60, chrome: 0
-                        )
-                    )
-                }
-                .keyboardShortcut(.defaultAction)
+                // 足している途中は Esc で閉じさせない(完了と同じく、足した本はもう入っている)。
+                SheetCloseButton(title: "Done", acceptsEscape: !isAdding) { dismiss() }
             }
         }
         .padding(20)
         .frame(width: 480, height: 420)
-        // ボタンが「完了」1 つのシートも Esc で閉じる(ダイアログの作法 ―― docs/09。完了と同じく、足した本はもう入っている)。
-        .background {
-            Button("") { dismiss() }
-                .keyboardShortcut(.cancelAction)
-                .disabled(isAdding)
-                .hidden()
-                .accessibilityHidden(true)
-        }
         // 待つ間は、ウインドウの札と同じもの(応答しない場所の本では長く待つ)。
         .overlay {
             BookLoadingOverlay(progress: isAdding ? BookLoadProgress() : nil, purpose: .adding) {
@@ -269,16 +247,11 @@ struct AddBooksPanel: View {
                 ) else { return }
                 result = placed
             } else if let library = collectionStore.library(withID: into.libraryID),
-                      let created = collectionStore.createCollection(name: into.name, in: library, items: made.items) {
+                      let (created, added) = CollectionBookAdding.create(
+                          name: into.name, in: library, items: made.items, autoFolder: into.autoFolder,
+                          collectionStore: collectionStore, coverExtractor: coverExtractor) {
                 into.collectionID = created.id
                 if isPanelTarget { target.collectionID = created.id }
-                // 名前を決めるときに選ばれていた自動登録フォルダを、行ができたこの時点で
-                // 書き込む(AddBooksTarget.autoFolderのコメント参照)。
-                if let autoFolder = into.autoFolder {
-                    collectionStore.setAutoFolder(autoFolder, for: created)
-                }
-                let added = collectionStore.items(in: created, sort: .dateAddedAscending)
-                coverExtractor.enqueue(added)
                 result = CollectionBookAdding.Result(
                     addedTitles: added.map(\.title), requestedCount: made.items.count, collectionName: created.name,
                     refusal: made.refusal(locale: locale), addedItemIDs: added.map(\.id))

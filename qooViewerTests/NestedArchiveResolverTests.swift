@@ -111,8 +111,7 @@ struct NestedArchiveResolverTests {
     @Test("openTransient は LRU に載せない(本を開くときの列挙が使う経路)")
     func transientOpenIsNotCached() throws {
         let resolver = NestedArchiveResolver(limits: .standard(inMemoryBytes: 64 * 1024 * 1024))
-        let root = try resolver.openRoot(Fixtures.url(nestedFixture))
-        #expect(resolver.statistics().openReaderCount == 0, "openRoot も LRU には載らない")
+        let root = try NestedArchiveResolver.openRootArchive(at: Fixtures.url(nestedFixture))
 
         let child = try resolver.openTransient(locator("ch01.cbz"), parentReader: root.reader)
         #expect(try child.reader.listFilePaths().count == 3)

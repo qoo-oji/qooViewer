@@ -305,11 +305,8 @@ final class SmartLibraryCatalog: ObservableObject {
     /// アプリ自身がファイルを動かした(AppStores.relocateSettings から)。探している場所の中なら探し直す。
     func handleFileSystemChange(_ change: FileSystemChange) {
         guard isFeatureEnabled, activeCount > 0 || scanned != nil else { return }
-        let roots = scanRoots()
-        let touched = change.affectedFolderPaths.contains { folder in
-            roots.contains { PlaceKey.path(folder, isAtOrUnder: $0) }
-        }
-        guard touched else { return }
+        let roots = Set(scanRoots())
+        guard change.affectedFolderPaths.contains(where: { PlaceKey.path($0, isAtOrUnderAnyOf: roots) }) else { return }
         invalidateScan()
         if activeCount > 0 { scheduleRebuild(rescan: true, delay: .milliseconds(300)) }
     }
@@ -487,22 +484,19 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 走り、そのたびに全冊ぶんの JSON(数千冊で数 MB)を書き直していた。
     /// 頼んでまだ終わっていない保存の数と、それが 0 になるのを待つ者(`waitForPendingSaves`)。
     private var pendingSaves = 0
-    private var saveWaiters: [CheckedContinuation<Void, Never>] = []
+    private let saveWaiters = ResultWaiters<Void>()
 
     /// 頼まれた保存がすべて終わるまで待つ(**テストのための口**)。窓口の `saveLatest` は頼みごとに 1 回 `done` を呼ぶ(後の頼みに
     /// まとめられた頼みも)ので、その数が 0 になれば足りる。「書かなかったこと」も、集め直しが一覧を出した時点で保存を頼むかは
     /// 決まっているので、これを待てば時間で待たずに確かめられる。
     func waitForPendingSaves() async {
         guard pendingSaves > 0 else { return }
-        await withCheckedContinuation { saveWaiters.append($0) }
+        await saveWaiters.wait()
     }
 
     private func saveFinished() {
         pendingSaves -= 1
-        guard pendingSaves == 0 else { return }
-        let waiters = saveWaiters
-        saveWaiters = []
-        waiters.forEach { $0.resume() }
+        if pendingSaves == 0 { saveWaiters.resumeAll(returning: ()) }
     }
 
     private func saveCache(roots: [String], books: [SmartBook], isTruncated: Bool) {

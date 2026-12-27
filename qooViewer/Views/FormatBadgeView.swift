@@ -65,7 +65,7 @@ struct FormatBadgeView: View {
         let font = NSFont.systemFont(
             ofSize: NSFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold
         )
-        return (label as NSString).size(withAttributes: [.font: font]).width + capsuleChrome
+        return label.width(in: font) + capsuleChrome
     }
 
     /// NSMenuItem/プレーンテキストのButtonタイトルなど、このView自体を埋め込めない場所

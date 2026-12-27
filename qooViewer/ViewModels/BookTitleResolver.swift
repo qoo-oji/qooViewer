@@ -58,8 +58,7 @@ final class BookTitleResolver {
 
         let baseName = MetadataRulesStore.baseName(forBookID: bookID)
         let title = (metadataStore.metadata(forBookID: bookID)?.title
-            ?? MetadataRulesStore.reading(forBookID: bookID, rules: rulesStore.rules).metadata.title)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? MetadataRulesStore.reading(forBookID: bookID, rules: rulesStore.rules).metadata.title).trimmed
         let resolved = title.isEmpty ? baseName : title
         cache[bookID] = resolved
         return resolved
@@ -85,7 +84,7 @@ final class BookTitleResolver {
     func searchableText(forBookID bookID: String) -> String {
         invalidateIfStale()
         if let cached = searchableCache[bookID] { return cached }
-        var fields = [URL(fileURLWithPath: bookID, isDirectory: false).lastPathComponent]
+        var fields = [BookFileName.fileName(forBookID: bookID)]
         if let metadata = metadataStore.metadata(forBookID: bookID) {
             let values = metadata.values
             // 原作・情報は 2 つ目からの値(`moreValues`)も入れる(2026-10-04 の監査 MD-15(b) ―― 以前は先頭だけで、メタデータの

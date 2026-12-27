@@ -21,7 +21,7 @@ enum PanelSurface: String, CaseIterable, Identifiable, Hashable {
     /// ビューア下部のプログレスバー。すりガラスの使い分けはツールバーと同じ。
     case progressBar
     /// サイドパネル。ここだけAppKitのNSVisualEffectViewで描いている
-    /// (SidebarVisualEffectView参照。理由はそちらのコメント)。
+    /// (VisualEffectView参照。理由はそちらのコメント)。
     case sidePanel
     /// ウェルカム画面(本を開いていないときの画面全体。WelcomeView)。
     /// 「ウインドウの背後を透かす」(AppPreferences.welcomeGlass。既定OFF)をONにしたとき
@@ -88,7 +88,7 @@ enum PanelSurface: String, CaseIterable, Identifiable, Hashable {
 /// ■ なぜ「マテリアルの差し替え」ではなく「濃さ+重ね色」なのか
 /// SwiftUIの`Material`(.ultraThin〜.ultraThick)を選ばせる案もあったが、採らなかった。
 /// サイドパネルだけはAppKitの`NSVisualEffectView(.sidebar)`で描いており
-/// (SidebarVisualEffectView参照。SwiftUIの`.regularMaterial`だと、フル高さのサイドバー配置で
+/// (VisualEffectView参照。SwiftUIの`.regularMaterial`だと、フル高さのサイドバー配置で
 /// ウインドウがキーのときだけ境界に青いアクセントカラーの線が出る不具合があったため)、
 /// `NSVisualEffectView.Material`には`.ultraThin`〜`.ultraThick`のような**ぼかしの強さの
 /// 順序が存在しない**。4面で意味の揃わない選択肢を並べることになるうえ、サイドパネルを
@@ -111,7 +111,7 @@ struct PanelSurfaceStyle: Equatable, Hashable {
     /// この面に載る文字・アイコンの背後へ敷く影の強さ(0=なし〜5)。範囲外の値は丸められる。
     /// 何のための設定かは`PanelContentShadow`のコメント参照。
     var contentShadowLevel: Int {
-        didSet { contentShadowLevel = PanelContentShadow.clampedLevel(contentShadowLevel) }
+        didSet { contentShadowLevel = PanelContentShadow.range.clamping(contentShadowLevel) }
     }
 
     init(
@@ -121,7 +121,7 @@ struct PanelSurfaceStyle: Equatable, Hashable {
         self.materialOpacity = Self.clampedOpacity(materialOpacity)
         self.tintColor = tintColor
         self.tintOpacity = Self.clampedOpacity(tintOpacity)
-        self.contentShadowLevel = PanelContentShadow.clampedLevel(contentShadowLevel)
+        self.contentShadowLevel = PanelContentShadow.range.clamping(contentShadowLevel)
     }
 
     /// UserDefaultsを直接書き換えられていた場合に備えて、読み出し時にも0〜1へ丸める
@@ -129,7 +129,7 @@ struct PanelSurfaceStyle: Equatable, Hashable {
     /// `didSet`内での再代入は`didSet`を再帰的に呼ばないため、無限ループにはならない。
     private static func clampedOpacity(_ value: Double) -> Double {
         guard value.isFinite else { return 0 }
-        return min(1, max(0, value))
+        return (0...1).clamping(value)
     }
 
     /// 重ねる色を、不透明度まで適用したSwiftUIの色として返す。

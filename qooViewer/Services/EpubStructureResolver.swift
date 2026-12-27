@@ -223,7 +223,7 @@ nonisolated enum EpubStructureResolver {
     /// <image href="...">を1つだけ取り出す。
     /// 一部のEPUB生成ツールは厳密なXHTMLとして解釈できない(閉じタグ漏れ等の)HTMLを出力する
     /// ことがあるため、まずXMLParserで試み、失敗した場合は正規表現によるゆるい抽出にフォールバック
-    /// する(ZipArchiveReaderの文字コード自動判定と同じく、実用上のロバストさを優先する方針)。
+    /// する(EntryNameDecoderの文字コード自動判定と同じく、実用上のロバストさを優先する方針)。
     private static func firstImageReference(in data: Data) -> String? {
         let delegate = FirstImageReferenceParserDelegate()
         if delegate.parse(data), let href = delegate.imageHref {
@@ -369,8 +369,7 @@ nonisolated enum EpubStructureResolver {
         metadata.title = packageDocument.dcTitle ?? ""
         metadata.author = packageDocument.dcCreator ?? ""
 
-        if let calibreSeries = packageDocument.metaByName["calibre:series"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines), !calibreSeries.isEmpty {
+        if let calibreSeries = packageDocument.metaByName["calibre:series"]?.nonBlank {
             metadata.series = calibreSeries
             metadata.seriesIndex = normalizedSeriesIndex(packageDocument.metaByName["calibre:series_index"])
             return metadata
@@ -422,7 +421,7 @@ nonisolated enum EpubStructureResolver {
     /// 共通で通す。qooViewer自身のPDF書き出しもCalibreに合わせて"3.50"の形で書くので、
     /// ここで戻さないと「3.5」と入力した巻数が書き出して開き直すたびに「3.50」へ変わってしまう。
     static func normalizedSeriesIndex(_ rawValue: String?) -> String {
-        guard let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        guard let trimmed = rawValue?.nonBlank else {
             return ""
         }
         guard let value = Double(trimmed) else { return trimmed }
@@ -508,17 +507,7 @@ nonisolated enum EpubStructureResolver {
             return String(relative.dropFirst())
         }
 
-        var components = base.isEmpty ? [] : base.split(separator: "/").map(String.init)
-        for part in relative.split(separator: "/") {
-            if part == ".." {
-                if !components.isEmpty { components.removeLast() }
-            } else if part == "." || part.isEmpty {
-                continue
-            } else {
-                components.append(String(part))
-            }
-        }
-        return components.joined(separator: "/")
+        return PlaceKey.components(of: base + "/" + relative).joined(separator: "/")
     }
 
     /// 計算したパスが実際のアーカイブ内エントリと完全一致しない場合に備えた保険。
@@ -587,14 +576,14 @@ private nonisolated class XMLElementReader: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        end(localName(of: elementName), text: text?.trimmingCharacters(in: .whitespacesAndNewlines))
+        end(localName(of: elementName), text: text?.trimmed)
     }
 }
 
 /// META-INF/container.xmlから、package document(OPF)のパスを取り出すためのXMLパーサ委譲先。
 /// nonisolated: 上のEpubStructureResolver(nonisolated enum)から、メインスレッド外で
 /// インスタンス化・アクセスされるため、こちらもXcode既定のMainActor自動分離の対象外にしておく
-/// 必要がある(ZipArchiveReader.swiftのString.Encoding拡張と同じ理由・同じ対処)。
+/// 必要がある(EntryNameDecoder.swiftのString.Encoding拡張と同じ理由・同じ対処)。
 private nonisolated final class ContainerDocumentParserDelegate: XMLElementReader {
     private(set) var opfPath: String?
 

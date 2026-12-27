@@ -6,8 +6,7 @@ import UniformTypeIdentifiers
 
 /// 出力ウインドウの各列(ファイル名・タイトル・著者名)の幅を、ウインドウを開いた時点の
 /// 一覧の内容に応じて自動調整するための計算ロジック(ユーザー要望: 各列に表示する文字列の
-/// 長さに応じて、ウインドウ幅と各列の幅を自動調整してほしい)。SidebarWidthEstimatorと
-/// 同じ考え方・同じ実装パターン(NSStringのサイズ計測を使う)。
+/// 長さに応じて、ウインドウ幅と各列の幅を自動調整してほしい)。
 enum ExportColumnWidthEstimator {
     /// テキスト自体の幅以外に、列の左右パディングなどでおおよそ必要になる余白。
     private static let baseChrome: CGFloat = 20
@@ -44,9 +43,9 @@ enum ExportColumnWidthEstimator {
         guard !items.isEmpty else { return minWidth }
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let widest = items.map { item -> CGFloat in
-            (item.text as NSString).size(withAttributes: [.font: font]).width + item.extraChrome
+            item.text.width(in: font) + item.extraChrome
         }.max() ?? 0
-        return min(maxWidth, max(minWidth, (widest + baseChrome).rounded(.up)))
+        return (minWidth...maxWidth).clamping((widest + baseChrome).rounded(.up))
     }
 }
 
@@ -71,11 +70,8 @@ struct ExportProgressSheet: View {
                 value: Double(viewModel.completedCount), total: Double(max(viewModel.totalCount, 1))
             )
             .frame(width: 320)
-            Text(viewModel.currentBookDisplayName ?? "")
+            TruncatedText(viewModel.currentBookDisplayName ?? "")
                 .secondaryNote()
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .toolTip(viewModel.currentBookDisplayName ?? "")
                 .frame(width: 320)
             Text(
                 locale.text("%d of %d", viewModel.completedCount, viewModel.totalCount)
@@ -160,10 +156,7 @@ struct ExportResultSheet: View {
             }
             HStack {
                 Spacer()
-                Button("OK") {
-                    viewModel.acknowledgeFinish()
-                }
-                .keyboardShortcut(.defaultAction)
+                SheetCloseButton { viewModel.acknowledgeFinish() }
             }
         }
         .padding(24)

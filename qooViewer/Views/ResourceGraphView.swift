@@ -93,7 +93,7 @@ struct ResourceGraphView: View {
             var area = Path()
             for (i, value) in values.enumerated() {
                 let x = startX + stepX * CGFloat(i)
-                let clamped = min(max(value / scale, 0), 1)
+                let clamped = (0...1).clamping(value / scale)
                 let y = plot.maxY - plot.height * CGFloat(clamped)
                 let point = CGPoint(x: x, y: y)
                 if i == 0 {

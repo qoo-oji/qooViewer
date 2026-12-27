@@ -115,19 +115,19 @@ nonisolated enum VideoContainerDimensionReader {
     ]
 
     private static func asf(_ bytes: [UInt8]) -> CGSize? {
-        guard matches(bytes, at: 0, asfHeaderObject), let headerSize = le64(bytes, at: 16) else { return nil }
+        guard bytes.hasBytes(asfHeaderObject, at: 0), let headerSize = le64(bytes, at: 16) else { return nil }
         // Header Object: GUID(16) 大きさ(8) 個数(4) 予約(2)。中のオブジェクトは 30 バイト目から。
-        let end = min(bytes.count, clamped(headerSize))
+        let end = min(bytes.count, Int(clamping: headerSize))
         var encoded: CGSize?
         var aspect: (x: Int, y: Int)?
         walkASFObjects(bytes, from: 30, to: end) { start, objectEnd in
-            if matches(bytes, at: start, asfStreamProperties), matches(bytes, at: start + 24, asfVideoStream), encoded == nil {
+            if bytes.hasBytes(asfStreamProperties, at: start), bytes.hasBytes(asfVideoStream, at: start + 24), encoded == nil {
                 // 型ごとのデータは 78 バイト目から。先頭が `EncodedImageWidth` / `EncodedImageHeight`。
                 encoded = validated(width: le32(bytes, at: start + 78), height: le32(bytes, at: start + 82))
-            } else if matches(bytes, at: start, asfHeaderExtension) {
+            } else if bytes.hasBytes(asfHeaderExtension, at: start) {
                 // Header Extension Object: GUID(16) 大きさ(8) 予約(16 + 2) データの大きさ(4)。中のオブジェクトは 46 バイト目から。
                 walkASFObjects(bytes, from: start + 46, to: objectEnd) { inner, innerEnd in
-                    if matches(bytes, at: inner, asfMetadata), aspect == nil {
+                    if bytes.hasBytes(asfMetadata, at: inner), aspect == nil {
                         aspect = asfAspect(bytes, from: inner + 24, to: innerEnd)
                     }
                 }
@@ -144,7 +144,7 @@ nonisolated enum VideoContainerDimensionReader {
         var offset = from
         let limit = min(to, bytes.count)
         while offset >= 0, offset + 24 <= limit, let size = le64(bytes, at: offset + 16), size >= 24,
-              let next = advance(offset, by: clamped(size), limit: limit) {
+              let next = advance(offset, by: Int(clamping: size), limit: limit) {
             body(offset, next)
             offset = next
         }
@@ -163,8 +163,8 @@ nonisolated enum VideoContainerDimensionReader {
                   let nameEnd = advance(offset + 12, by: nameLength, limit: to),
                   let dataEnd = advance(nameEnd, by: dataLength, limit: to)
             else { break }
-            let name = String(decoding: stride(from: offset + 12, to: nameEnd - 1, by: 2).map {
-                UInt16(bytes[$0]) | UInt16(bytes[$0 + 1]) << 8
+            let name = String(decoding: stride(from: offset + 12, to: nameEnd - 1, by: 2).compactMap {
+                le16(bytes, at: $0).map(UInt16.init)
             }, as: UTF16.self).trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
             // 型 3 は DWORD。
             if type == 3, dataLength == 4, let value = le32(bytes, at: nameEnd), value > 0 {
@@ -320,62 +320,43 @@ nonisolated enum VideoContainerDimensionReader {
     // MARK: - 読み取りの基礎(範囲を確かめてから読む)
 
     /// `offset + size` が `limit` を超えない整数なら返す(細工された大きさで溢れないように)。
-    private static func advance(_ offset: Int, by size: Int, limit: Int) -> Int? {
+    static func advance(_ offset: Int, by size: Int, limit: Int) -> Int? {
         guard offset >= 0, size >= 0 else { return nil }
-        let (next, overflow) = offset.addingReportingOverflow(size)
-        return !overflow && next <= limit ? next : nil
-    }
-
-    private static func clamped(_ value: UInt64) -> Int {
-        value > UInt64(Int.max) ? Int.max : Int(value)
-    }
-
-    private static func unsigned(_ bytes: [UInt8], at offset: Int, length: Int, bigEndian: Bool) -> UInt64? {
-        guard offset >= 0, length > 0, length <= 8, offset <= bytes.count - length else { return nil }
-        var value: UInt64 = 0
-        for index in 0..<length {
-            let byte = UInt64(bytes[offset + (bigEndian ? index : length - 1 - index)])
-            value = (value << 8) | byte
-        }
-        return value
+        let next = offset.addingClamped(size)
+        return next <= limit ? next : nil
     }
 
     private static func le16(_ bytes: [UInt8], at offset: Int) -> Int? {
-        unsigned(bytes, at: offset, length: 2, bigEndian: false).map(Int.init)
+        bytes.unsigned(at: offset, length: 2, bigEndian: false).map(Int.init)
     }
 
     private static func le32(_ bytes: [UInt8], at offset: Int) -> Int? {
-        unsigned(bytes, at: offset, length: 4, bigEndian: false).map(Int.init)
+        bytes.unsigned(at: offset, length: 4, bigEndian: false).map(Int.init)
     }
 
     private static func le64(_ bytes: [UInt8], at offset: Int) -> UInt64? {
-        unsigned(bytes, at: offset, length: 8, bigEndian: false)
+        bytes.unsigned(at: offset, length: 8, bigEndian: false)
     }
 
     private static func be16(_ bytes: [UInt8], at offset: Int) -> Int? {
-        unsigned(bytes, at: offset, length: 2, bigEndian: true).map(Int.init)
+        bytes.unsigned(at: offset, length: 2, bigEndian: true).map(Int.init)
     }
 
     private static func be24(_ bytes: [UInt8], at offset: Int) -> Int? {
-        unsigned(bytes, at: offset, length: 3, bigEndian: true).map(Int.init)
+        bytes.unsigned(at: offset, length: 3, bigEndian: true).map(Int.init)
     }
 
     private static func be32(_ bytes: [UInt8], at offset: Int) -> Int? {
-        unsigned(bytes, at: offset, length: 4, bigEndian: true).map(Int.init)
+        bytes.unsigned(at: offset, length: 4, bigEndian: true).map(Int.init)
     }
 
     private static func be64(_ bytes: [UInt8], at offset: Int) -> UInt64? {
-        unsigned(bytes, at: offset, length: 8, bigEndian: true)
+        bytes.unsigned(at: offset, length: 8, bigEndian: true)
     }
 
     private static func ascii(_ bytes: [UInt8], at offset: Int, length: Int = 4) -> String? {
         guard offset >= 0, length > 0, offset <= bytes.count - length else { return nil }
         return String(bytes: bytes[offset..<(offset + length)], encoding: .ascii)
-    }
-
-    private static func matches(_ bytes: [UInt8], at offset: Int, _ signature: [UInt8]) -> Bool {
-        guard offset >= 0, offset <= bytes.count - signature.count else { return false }
-        return Array(bytes[offset..<(offset + signature.count)]) == signature
     }
 
     private static func validated(width: Int?, height: Int?) -> CGSize? {

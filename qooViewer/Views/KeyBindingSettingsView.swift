@@ -201,8 +201,7 @@ struct BindingRow<Input: RemappableInput, AddMenu: View>: View {
                             .font(.callout)
                         Button { remove(input) } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .secondaryNote(.caption2)
                         }
                         .buttonStyle(.borderless)
                         .toolTip(removeHelp)

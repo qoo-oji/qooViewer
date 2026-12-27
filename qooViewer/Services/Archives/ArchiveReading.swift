@@ -38,7 +38,7 @@ nonisolated struct ArchiveEntryDescriptor: Sendable, Equatable {
 }
 
 /// zip / 7z / rar など、圧縮ファイルの中身を読み出すための共通インターフェース。
-/// 形式ごとの違いは各 Reader(ZipArchiveReader など)の内部に閉じ込め、
+/// 形式ごとの違いは各 Reader(CentralDirectoryZipReader など)の内部に閉じ込め、
 /// 呼び出し側はこのプロトコルだけを見ればよいようにする。
 // nonisolated: Xcode 26 (Swift 6.2)からの新規プロジェクトは既定で「Default Actor Isolation = MainActor」
 // になっており、注釈のない型・関数は暗黙的にMainActor専用になる。ここから下のプロトコル・関数は
@@ -65,7 +65,7 @@ protocol ArchiveReading {
     /// 打ち切る。
     ///
     /// 既定実装はdata(at:)による全体読みへのフォールバック。途中で伸長を打ち切れるかどうかは
-    /// 形式・ライブラリ依存のため、対応できる実装(zip の 2 つ、SevenZipArchiveReader、RarArchiveReader ―― rar は
+    /// 形式・ライブラリ依存のため、対応できる実装(CentralDirectoryZipReader、SevenZipArchiveReader、RarArchiveReader ―― rar は
     /// 2026-10-25 から)だけが上書きする。
     nonisolated func dataPrefix(at path: String, maxByteCount: Int) throws -> Data
     /// 指定エントリの作成日時・更新日時(コンテキストメニュー「情報を見る」、ユーザー要望向け)。
@@ -133,22 +133,22 @@ nonisolated protocol RemoteArchiveReading: ArchiveReading, Sendable {
 
 extension ArchiveReading {
     /// dataPrefix(at:maxByteCount:)の既定実装(プロトコルのコメント参照)。
-    /// rarは使用しているライブラリが「エントリの先頭だけを伸長する」形の読み出しに
-    /// 対応していないため、この既定実装のまま(=従来通りの全体読み)になる。
+    /// zip・7z・rar は先頭だけを伸長して打ち切る版で上書きしている。
     nonisolated func dataPrefix(at path: String, maxByteCount: Int) throws -> Data {
         try data(at: path)
     }
 
+    /// data(at:)の既定実装: 上限なしの `data(at:limit:)`。
+    nonisolated func data(at path: String) throws -> Data {
+        try data(at: path, limit: .max)
+    }
+
     /// data(at:limit:)の既定実装: 申告を比べ、`readEntry(at:)` のチャンクを数えながら溜め、超えた時点で伸長を打ち切る
-    /// (zip・rar・7z の reader は `data(at:)` と同じ速さの読みの中で数える版で上書きしている)。
+    /// (rar は読み終えた大きさも確かめ、7z はフォークが申告で打ち切る版で上書きしている)。
     nonisolated func data(at path: String, limit: Int64) throws -> Data {
         try checkDeclaredSize(at: path, limit: limit)
-        var data = Data()
-        try readEntry(at: path) { chunk in
-            guard Int64(data.count) + Int64(chunk.count) <= limit else { throw ArchiveReaderError.entryTooLarge }
-            data.append(chunk)
-        }
-        return data
+        let declared = UInt64(max(entryUncompressedSize(at: path) ?? 0, 0))
+        return try collect(limit: limit, declaredSize: declared) { try readEntry(at: path, $0) }
     }
 
     /// 索引の申告が `limit` を超えていれば投げる(伸長を始める前に断れるぶん)。
@@ -246,6 +246,12 @@ nonisolated func isEpubFile(_ path: String) -> Bool {
     (path as NSString).pathExtension.lowercased() == "epub"
 }
 
+/// ファイルが自分でページ順を持つ本(PDF・EPUB)の名前か。
+nonisolated func isDocumentFileName(_ path: String) -> Bool { isPDFFile(path) || isEpubFile(path) }
+
+/// 本のファイル(書庫・PDF・EPUB)の名前か。
+nonisolated func isBookFileName(_ path: String) -> Bool { isArchiveFile(path) || isDocumentFileName(path) }
+
 /// 書庫の形式。拡張子だけで決まり、「どのReader実装を使うか」「メモリ上のDataから直接
 /// 開けるか」の判断をこの1箇所に集約する(makeArchiveReader / NestedArchiveResolver)。
 /// 対応形式を増やすときに触るのはarchiveKind(forFileName:)とarchiveExtensionsだけで済む。
@@ -314,7 +320,7 @@ nonisolated func makeArchiveReader(for url: URL, stagesWholeFile: Bool = false) 
 /// (`PageRef.id`/`sortKey`)は変わらない(読み手は reader の中の話で、`ArchiveLocator` はファイルのパスのまま)。
 ///
 /// **zip はローカルでも `CentralDirectoryZipReader` で読む**(2026-10-25 のハング・クラッシュの監査 #1・#6)。ZIPFoundation
-/// (`ZipArchiveReader`)は、(1) 終端レコード(EOCD)が無いファイル ―― 中身が RAR の .cbz・途中までのコピー ―― で、ファイル全体を
+/// は、(1) 終端レコード(EOCD)が無いファイル ―― 中身が RAR の .cbz・途中までのコピー ―― で、ファイル全体を
 /// 末尾から 1 バイトずつ fseek + fread で遡り(100MB で約 100 秒、中止も効かない。フォルダをアイコン表示するだけでサムネイル作りから
 /// 届いた)、(2) ZIP64 の位置・大きさに 2^63 以上の値を書いた書庫で `off_t(…)` / `Int64(…)` が trap した。どちらもネットワーク側の
 /// reader では直してあった(探す範囲は末尾 22+65535 バイト、書庫の値はあふれない形で比べる)。答えは ZIPFoundation と一致させてあり
@@ -327,8 +333,7 @@ nonisolated func makeArchiveReader(kind: ArchiveKind, url: URL, stagesWholeFile:
 
 /// メモリ上のDataから書庫を開く(入れ子の書庫用。NestedArchiveResolver.materialize参照)。
 ///
-/// **渡すDataは必ず独立した実体にすること**(ZipArchiveReader.init(data:)のコメント参照。
-/// 3つのreaderともDataを保持するか読み出しのたびに借りるので、親のバッファのスライスを渡すと
+/// **渡すDataは必ず独立した実体にすること**(3つのreaderともDataを保持するか読み出しのたびに借りるので、親のバッファのスライスを渡すと
 /// 親の全バイトが道連れで常駐する)。`ArchiveReading.data(at:)`の返り値をそのまま渡すぶんには
 /// 問題ない。
 ///
@@ -361,19 +366,41 @@ private nonisolated func makeArchiveReader(kind: ArchiveKind, file: ReadableFile
 /// クロージャがthrowできるので、それを打ち切りの合図として使い、`collectPrefix` で握り潰す。
 private nonisolated struct PrefixReached: Error {}
 
-/// `read` が流すチャンクを、`maxByteCount` に達するまで溜めて返す。
+/// `read` が流すチャンクを `maxByteCount` まで溜めて返す(達したら打ち切る)。
 nonisolated func collectPrefix(
-    upTo maxByteCount: Int, reserving capacity: Int = 0, _ read: (_ consume: (Data) throws -> Void) throws -> Void
+    upTo maxByteCount: Int, declaredSize: UInt64, _ read: (_ consume: (Data) throws -> Void) throws -> Void
 ) throws -> Data {
-    var result = Data()
-    result.reserveCapacity(capacity)
+    guard maxByteCount > 0 else { return Data() }
+    var result = Data(reservingDeclaredSize: min(declaredSize, UInt64(maxByteCount)))
     do {
         try read { chunk in
-            result.append(chunk)
+            result.append(chunk.prefix(maxByteCount - result.count))
             if result.count >= maxByteCount { throw PrefixReached() }
         }
     } catch is PrefixReached {
         // 必要なぶんが読めたので打ち切っただけ。正常系。
     }
     return result
+}
+
+/// `read` が流すチャンクを全部溜めて返す。伸長した量は足すたびに `limit` と比べ、超えたら `entryTooLarge` で打ち切る
+/// (deflate の出力は申告に縛られないので、ここで数えないと、申告を小さく偽ったエントリが際限なく伸びる)。
+nonisolated func collect(
+    limit: Int64, declaredSize: UInt64, _ read: (_ consume: (Data) throws -> Void) throws -> Void
+) throws -> Data {
+    var result = Data(reservingDeclaredSize: declaredSize)
+    try read { chunk in
+        guard Int64(result.count) + Int64(chunk.count) <= limit else { throw ArchiveReaderError.entryTooLarge }
+        result.append(chunk)
+    }
+    return result
+}
+
+private nonisolated extension Data {
+    /// 書庫の申告の大きさぶんを先に確保した空のデータ。申告は細工・破損で天文学的な値になりうるので、確保は 64MB まで
+    /// (再確保を減らすためだけのもので、足りなければ足すたびに伸びる)。
+    init(reservingDeclaredSize declared: UInt64) {
+        self.init()
+        reserveCapacity(Int(Swift.min(declared, 64 * 1024 * 1024)))
+    }
 }

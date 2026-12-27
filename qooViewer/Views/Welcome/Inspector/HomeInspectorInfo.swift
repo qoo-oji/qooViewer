@@ -110,7 +110,7 @@ struct HomeInspectorFileFacts: Equatable {
     /// スマートライブラリが探したときに記録した値から(ファイルには触らない ―― ネットワークの本でも待たない)。
     init(smartBook book: SmartBook) {
         self.init(
-            url: URL(fileURLWithPath: book.id, isDirectory: book.kind == .folder), isFolder: book.kind == .folder,
+            url: book.url, isFolder: book.kind == .folder,
             kind: nil, size: book.fileSize, created: book.creationDate, modified: book.modificationDate
         )
     }
@@ -118,9 +118,7 @@ struct HomeInspectorFileFacts: Equatable {
     /// 名前(拡張子)から引いた種類。ファイルに触らない(FileBrowserIconProvider と同じ考え)。
     static func kind(forName name: String, isFolder: Bool) -> String? {
         if isFolder { return UTType.folder.localizedDescription }
-        let ext = (name as NSString).pathExtension
-        guard !ext.isEmpty, let type = UTType(filenameExtension: ext), !type.isDynamic else { return nil }
-        return type.localizedDescription
+        return UTType.registered(forExtension: (name as NSString).pathExtension)?.localizedDescription
     }
 }
 
@@ -140,9 +138,7 @@ enum HomeInspectorFormat {
     /// パスのホームフォルダの部分を `~` に縮める。
     static func abbreviated(_ path: String) -> String {
         let home = FileBrowserListing.realHomeDirectory().path
-        if path == home { return "~" }
-        if path.hasPrefix(home + "/") { return "~" + path.dropFirst(home.count) }
-        return path
+        return PlaceKey.path(path, isAtOrUnder: home) ? "~" + path.dropFirst(home.count) : path
     }
 
     /// 名前の下の 1 行(種類・サイズ)。
@@ -242,24 +238,19 @@ nonisolated enum HomeInspectorFolderSize {
         var count = 0
         var isPartial = false
         // 隠し項目もパッケージの中も全部。読めない枝は飛ばす。
-        let everything = ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true)
         do {
-            try access.forEachItem(in: folder, everything, [.kind, .fileSize, .totalSize]) { item in
+            try access.forEachItem(in: folder, .wholeTree, [.kind, .fileSize, .totalSize]) { item in
                 count += 1
                 if count > itemLimit {
                     isPartial = true
                     return .stop
                 }
                 guard item.info.kind == .file else { return .continue }
-                let size = Int64(item.info.totalSize ?? item.info.fileSize ?? 0)
+                let size = item.info.displaySize ?? 0
                 // 値はファイルシステムから来る。足して溢れるなら打ち切る(ありえない大きさでも落ちない)。
-                let (next, overflow) = total.addingReportingOverflow(max(0, size))
-                if overflow {
-                    isPartial = true
-                    return .stop
-                }
-                total = next
-                return .continue
+                total = total.addingClamped(max(0, size))
+                isPartial = total == .max
+                return isPartial ? .stop : .continue
             }
         } catch {
             // 取り消し(窓口が 256 件ごとに見る)・根が読めない。
@@ -299,20 +290,15 @@ struct HomeInspectorItemPreview: View {
 
     /// 描く枠の大きさ。
     private var frameSize: CGSize {
-        guard let image, !isIcon, image.width > 0, image.height > 0 else { return CGSize(width: iconSide, height: iconSide) }
-        let aspect = CGFloat(image.width) / CGFloat(image.height)
-        let fittedWidth = min(width, maxHeight * aspect)
-        return CGSize(width: fittedWidth, height: fittedWidth / aspect)
+        guard let image, !isIcon, image.aspectRatio > 0 else { return CGSize(width: iconSide, height: iconSide) }
+        return CoverImageResolver.fittedSize(aspect: image.aspectRatio, in: CGSize(width: width, height: maxHeight))
     }
 
     var body: some View {
         let frameSize = frameSize
         ZStack {
             if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
+                Image.artwork(image)
                     .shadow(color: .black.opacity(isIcon ? 0 : 0.3), radius: 1.5, y: 0.5)
             } else {
                 Image(nsImage: FileBrowserIconProvider.icon(for: entry))
@@ -392,29 +378,5 @@ struct HomeInspectorItemPreview: View {
     /// ネットワーク越しは種類のアイコンのまま(応答しない共有で待たない)、保護下の場所は見ているフォルダと同じ場所のときだけ。
     private var mayReadUnentered: Bool {
         DirectoryProbe.mayReadUnentered(entry.url, from: currentFolder, mountTable: FileSystem.volumes())
-    }
-}
-
-// MARK: - 案内
-
-/// 選んでいない・たくさん選んでいるときの案内(すりガラス面に直に置く文字なので輪郭を掛ける)。
-struct HomeInspectorMessage: View {
-    let systemImage: String?
-    let text: String
-
-    var body: some View {
-        VStack(spacing: 10) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(.secondary)
-            }
-            Text(verbatim: text)
-                .secondaryNote(.callout)
-                .multilineTextAlignment(.center)
-        }
-        .panelOutlinedContent()
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

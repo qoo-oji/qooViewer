@@ -221,8 +221,7 @@ struct FileBrowserIconView: NSViewRepresentable {
                 }
             }
         }
-        if twoLineNameCache.count >= 4000 { twoLineNameCache.removeAll() }
-        twoLineNameCache[key] = result
+        twoLineNameCache.remember(result, forKey: key, limit: 4000)
         return result
     }
 
@@ -231,9 +230,8 @@ struct FileBrowserIconView: NSViewRepresentable {
     /// 1 字を 1 行で描いたときの幅(`twoLineName` の見積り)。字の種類は限られるので覚えておく。
     private static func characterWidth(_ character: Character) -> CGFloat {
         if let known = characterWidthCache[character] { return known }
-        let measured = (String(character) as NSString).size(withAttributes: [.font: nameFont]).width
-        if characterWidthCache.count >= 20000 { characterWidthCache.removeAll() }
-        characterWidthCache[character] = measured
+        let measured = String(character).width(in: nameFont)
+        characterWidthCache.remember(measured, forKey: character, limit: 20000)
         return measured
     }
 
@@ -476,11 +474,9 @@ struct FileBrowserIconView: NSViewRepresentable {
         }
 
         private func writeSelection() {
-            guard !isApplyingSelection, let collection, let state else { return }
-            let ids = Set(collection.selectionIndexPaths.compactMap { entries.indices.contains($0.item) ? entries[$0.item].id : nil })
-            if ids != state.selection { state.selection = ids }
-            // 一覧が選んだものを状態へ書いた(一覧はもうその選択を見せている)。
-            appliedSelectionRevision = state.selectionRevision
+            guard !isApplyingSelection, let collection,
+                  let revision = writeSelection(of: IndexSet(collection.selectionIndexPaths.map(\.item))) else { return }
+            appliedSelectionRevision = revision
         }
 
         // MARK: 出し口
@@ -511,9 +507,7 @@ struct FileBrowserIconView: NSViewRepresentable {
                 guard let collection = self?.collection else { return }
                 for indexPath in indexPaths { collection.item(at: indexPath)?.view.isHidden = false }
             }
-            FileBrowserDragTracker.begin(indexPaths.sorted().compactMap { indexPath in
-                entries.indices.contains(indexPath.item) && !entries[indexPath.item].isVolume ? entries[indexPath.item].url : nil
-            })
+            beginDragOfEntries(at: IndexSet(indexPaths.map(\.item)))
         }
 
         func collectionView(
@@ -528,7 +522,7 @@ struct FileBrowserIconView: NSViewRepresentable {
         func dragOperation(for info: NSDraggingInfo, at point: NSPoint) -> NSDragOperation {
             guard let actions else { return [] }
             var folderIndex = folderIndex(at: point)
-            let destination = folderIndex.flatMap { dropFolderURL(of: entries[$0]) } ?? displayedFolder
+            let destination = folderIndex.flatMap(dropFolder(at:)) ?? displayedFolder
             let (decision, _) = actions.dropDecision(for: info, into: destination)
             // 「ビューアで開く」の設定では、フォルダのセルの上でもそのフォルダへは入れない(開く)ので、セルを強調しない
             // (2026-09-27。リスト表示と同じ)。
@@ -542,11 +536,7 @@ struct FileBrowserIconView: NSViewRepresentable {
         func performDrop(_ info: NSDraggingInfo, at point: NSPoint) -> Bool {
             let folderIndex = folderIndex(at: point)
             clearDropTarget()
-            guard let actions else { return false }
-            let destination = folderIndex.flatMap { dropFolderURL(of: entries[$0]) } ?? displayedFolder
-            let (decision, urls) = actions.dropDecision(for: info, into: destination)
-            actions.performDrop(decision, urls: urls)
-            return decision.isAccepted
+            return actions?.acceptDrop(info, into: folderIndex.flatMap(dropFolder(at:)) ?? displayedFolder) ?? false
         }
 
         func clearDropTarget() {
@@ -557,16 +547,8 @@ struct FileBrowserIconView: NSViewRepresentable {
         /// `point`(一覧の座標)の下のセルがフォルダ(パッケージでない。フォルダへの記号リンク・エイリアスも ―― Finder と同じ、
         /// 2026-09-29)なら、その添字。
         private func folderIndex(at point: NSPoint) -> Int? {
-            guard let index = collection?.indexPathForItem(at: point)?.item, entries.indices.contains(index),
-                  dropFolderURL(of: entries[index]) != nil
-            else { return nil }
+            guard let index = collection?.indexPathForItem(at: point)?.item, dropFolder(at: index) != nil else { return nil }
             return index
-        }
-
-        /// セルの項目がドロップの受け口になるフォルダ(記号リンク・エイリアスなら先)。
-        private func dropFolderURL(of entry: FileBrowserEntry) -> URL? {
-            let entry = state?.effective(entry) ?? entry
-            return entry.isNavigableFolder ? entry.url : nil
         }
 
         private func setDropTarget(id: String?) {
@@ -597,13 +579,6 @@ struct FileBrowserIconView: NSViewRepresentable {
             state?.requestFocus(.tree)
         }
 
-        func openSelection() {
-            guard let actions, let state else { return }
-            let targets = state.selectedEntries
-            guard !targets.isEmpty else { return }
-            actions.open(targets)
-        }
-
         func typeSelect(_ characters: String) {
             state?.typeSelect(characters)
         }
@@ -615,7 +590,7 @@ struct FileBrowserIconView: NSViewRepresentable {
         func magnify(by magnification: CGFloat) {
             guard let state else { return }
             let range = FileBrowserState.iconSizeRange
-            let next = min(range.upperBound, max(range.lowerBound, state.iconSize * (1 + magnification)))
+            let next = range.clamping(state.iconSize * (1 + magnification))
             if next != state.iconSize { state.iconSize = next }
         }
 
@@ -795,13 +770,8 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
     func refreshSelectionEmphasis() {
         let emphasized: Bool = {
             guard let window, window.isKeyWindow else { return false }
-            if window.firstResponder === self { return true }
             // 名前の編集中(フィールドエディタが一覧の中の欄を編集している)も、この一覧が操作先。
-            if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-               let field = editor.delegate as? NSView, field.isDescendant(of: self) {
-                return true
-            }
-            return false
+            return window.firstResponder === self || editedField != nil
         }()
         guard emphasized != isSelectionEmphasized else { return }
         isSelectionEmphasized = emphasized
@@ -845,14 +815,7 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         // 矢印キーは自分で動かす(FileBrowserState.moveSelection のコメント。⌘↑ / ⌘↓ は上で受けてある)。
         if flags.isDisjoint(with: [.command, .option, .control]) {
-            let direction: GridKeyboardNavigation.Direction? = switch event.keyCode {
-            case 123: .left
-            case 124: .right
-            case 125: .down
-            case 126: .up
-            default: nil
-            }
-            if let direction {
+            if let direction = GridKeyboardNavigation.Direction(keyCode: event.keyCode) {
                 // ⇧ で範囲を伸ばす(2026-09-27。FileBrowserState.moveSelection)。
                 handler?.moveSelection(direction, extending: flags.contains(.shift))
                 return
@@ -887,11 +850,8 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
     /// type-select に使う文字。⌘・⌃・⌥ 付き、制御文字(Return / Tab / Esc / Delete)、矢印などの機能キー(U+F700〜U+F8FF)は受けない。
     static func typeSelectCharacters(of event: NSEvent) -> String? {
         guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-              let characters = event.characters, !characters.isEmpty,
-              characters.unicodeScalars.allSatisfy({ scalar in
-                  !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
-                      && scalar.value != 0x7F
-              })
+              let characters = event.characters,
+              characters.isTypeSelectText
         else { return nil }
         return characters
     }
@@ -941,24 +901,19 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
 
     /// ドラッグを端へ寄せたらスクロールする(標準の受け口を呼ばないので、自分で行う)。
     private func autoscrollDuringDrag(to point: NSPoint) {
-        guard let clip = enclosingScrollView?.contentView else { return }
+        guard let scrollView = enclosingScrollView else { return }
         let visible = visibleRect
         let margin: CGFloat = 24
-        var origin = clip.bounds.origin
+        let y = scrollView.contentView.bounds.origin.y
         if point.y < visible.minY + margin {
-            origin.y -= 12
+            scrollView.scrollConstrained(toY: y - 12)
         } else if point.y > visible.maxY - margin {
-            origin.y += 12
-        } else {
-            return
+            scrollView.scrollConstrained(toY: y + 12)
         }
-        origin.y = min(max(0, origin.y), max(0, frame.height - clip.bounds.height))
-        clip.scroll(to: origin)
-        enclosingScrollView?.reflectScrolledClipView(clip)
     }
 }
 
-/// 同じ大きさのセルを、間隔を固定して左上から詰めて並べる(本棚の `WelcomeGridColumns` と同じ見え方。標準の `NSCollectionViewFlowLayout` は
+/// 同じ大きさのセルを、間隔を固定して左上から詰めて並べる(本棚の `FixedGridColumns` と同じ見え方。標準の `NSCollectionViewFlowLayout` は
 /// 余った幅をセルの間へ配る)。
 ///
 /// **位置は最初からここで決める**(2026-09-15 の実機検証)。最初は流し込みの結果の x だけを書き換えていたが、`NSCollectionView` の
@@ -973,6 +928,7 @@ final class FileBrowserIconLayout: NSCollectionViewLayout {
     private var itemCount = 0
     /// 1 行の列の数(矢印キーの移動に使う)。
     private(set) var columnCount = 1
+    private var rowCount = 0
     private var preparedWidth: CGFloat = 0
 
     override func prepare() {
@@ -980,12 +936,11 @@ final class FileBrowserIconLayout: NSCollectionViewLayout {
         guard let collectionView else { return }
         itemCount = collectionView.numberOfSections > 0 ? collectionView.numberOfItems(inSection: 0) : 0
         preparedWidth = collectionView.bounds.width
-        let usable = preparedWidth - inset * 2
-        columnCount = max(1, Int(((usable + spacing) / (itemSize.width + spacing)).rounded(.down)))
-    }
-
-    private var rowCount: Int {
-        itemCount == 0 ? 0 : (itemCount + columnCount - 1) / columnCount
+        let columns = FixedGridColumns(
+            availableWidth: preparedWidth, itemWidth: itemSize.width, spacing: spacing, padding: inset, scrollerWidth: 0
+        )
+        columnCount = columns.count
+        rowCount = columns.rows(forItemCount: itemCount)
     }
 
     private func frame(forItem index: Int) -> NSRect {
@@ -1017,7 +972,7 @@ final class FileBrowserIconLayout: NSCollectionViewLayout {
         func clampedRow(_ y: CGFloat) -> Int {
             let row = ((y - inset) / rowHeight).rounded(.down)
             guard row.isFinite else { return row > 0 ? rowCount - 1 : 0 }
-            return Int(min(max(Double(row), -1), lastIndex + 1))
+            return Int((-1...lastIndex + 1).clamping(Double(row)))
         }
         let firstRow = max(0, clampedRow(rect.minY))
         let lastRow = min(rowCount - 1, clampedRow(rect.maxY))
@@ -1331,11 +1286,11 @@ final class FileBrowserIconCellView: NSView {
         if isDropTarget {
             NSColor.controlAccentColor.withAlphaComponent(0.35).setFill()
             boxPath.fill()
-            strokeOutline(around: box, radius: 6)
+            strokeFileBrowserOutline(around: box, radius: 6, width: outlineWidth)
         } else if isSelected {
             NSColor.labelColor.withAlphaComponent(0.12).setFill()
             boxPath.fill()
-            strokeOutline(around: box, radius: 6)
+            strokeFileBrowserOutline(around: box, radius: 6, width: outlineWidth)
         }
 
         let iconRect = box.insetBy(dx: 4, dy: 4)
@@ -1368,7 +1323,7 @@ final class FileBrowserIconCellView: NSView {
             let pill = FileBrowserIconView.nameRect(of: displayName, cellWidth: bounds.width, top: nameTop).insetBy(dx: 2, dy: 2)
             SelectionEmphasis.selectionBackground(isEmphasized: isSelectionEmphasized).setFill()
             NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
-            strokeOutline(around: pill, radius: 4)
+            strokeFileBrowserOutline(around: pill, radius: 4, width: outlineWidth)
         }
         drawName()
     }
@@ -1383,11 +1338,8 @@ final class FileBrowserIconCellView: NSView {
         let name = displayName as NSString
         if !isSelected, outlineWidth > 0 {
             let outline = FileBrowserIconView.nameAttributes(color: fileBrowserOutlineColor(for: self))
-            for direction in PanelContentShadow.outlineDirections {
-                name.draw(
-                    with: rect.offsetBy(dx: direction.x * outlineWidth, dy: direction.y * outlineWidth),
-                    options: options, attributes: outline
-                )
+            for back in rect.outlineRects(width: outlineWidth) {
+                name.draw(with: back, options: options, attributes: outline)
             }
         }
         let color: NSColor = isSelected && isSelectionEmphasized ? .white : .labelColor
@@ -1405,24 +1357,10 @@ final class FileBrowserIconCellView: NSView {
         return true
     }
 
-    /// 面の色に溶けないよう、反対色の縁を付ける(輪郭の太さが 0 なら付けない)。
-    private func strokeOutline(around rect: NSRect, radius: CGFloat) {
-        guard outlineWidth > 0 else { return }
-        fileBrowserOutlineColor(for: self).setStroke()
-        let border = NSBezierPath(
-            roundedRect: rect.insetBy(dx: outlineWidth / 2, dy: outlineWidth / 2), xRadius: radius, yRadius: radius
-        )
-        border.lineWidth = outlineWidth
-        border.stroke()
-    }
-
     /// 絵を枠に収めて描く。本・画像には白いページがすりガラス面の明るい地に溶けないよう薄い影を付ける(アプリのアイコンは自前の影を持つ)。
     private func drawThumbnail(_ image: CGImage, in frame: NSRect, withShadow: Bool) {
-        let width = CGFloat(image.width)
-        let height = CGFloat(image.height)
-        guard width > 0, height > 0 else { return }
-        let scale = min(frame.width / width, frame.height / height)
-        let size = NSSize(width: width * scale, height: height * scale)
+        guard image.aspectRatio > 0 else { return }
+        let size = CoverImageResolver.fittedSize(aspect: image.aspectRatio, in: frame.size)
         let rect = NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height)
         NSGraphicsContext.saveGraphicsState()
         if withShadow {

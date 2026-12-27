@@ -76,9 +76,10 @@ struct ScrollViewAccessor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
-        // 取り付け直後はまだビュー階層に入っていないため、次のループで探す。
+        // 取り付け直後はまだビュー階層に入っていないため、次のループで探す。このビューはScrollViewのコンテンツの中(background)に
+        // 置くため、祖先に目的のNSScrollViewが必ずある(ClickZoneViewのように兄弟を探す必要はない)。
         DispatchQueue.main.async {
-            let scrollView = Self.enclosingScrollView(of: view)
+            let scrollView = view.enclosingScrollView
             onResolve(scrollView)
             context.coordinator.observeDocumentView(of: scrollView)
         }
@@ -90,7 +91,7 @@ struct ScrollViewAccessor: NSViewRepresentable {
         // 古いものを握ったままにしないよう毎回差し替える(ClickZoneAreaと同じ理由)。
         context.coordinator.parent = self
         DispatchQueue.main.async {
-            let scrollView = Self.enclosingScrollView(of: nsView)
+            let scrollView = nsView.enclosingScrollView
             onResolve(scrollView)
             context.coordinator.observeDocumentView(of: scrollView)
         }
@@ -98,17 +99,6 @@ struct ScrollViewAccessor: NSViewRepresentable {
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.stopObserving()
-    }
-
-    /// このビューはScrollViewのコンテンツの中(background)に置くため、祖先をたどれば
-    /// 目的のNSScrollViewに必ず行き当たる(ClickZoneViewのように兄弟を探す必要はない)。
-    private static func enclosingScrollView(of view: NSView) -> NSScrollView? {
-        var ancestor: NSView? = view.superview
-        while let current = ancestor {
-            if let scrollView = current as? NSScrollView { return scrollView }
-            ancestor = current.superview
-        }
-        return nil
     }
 }
 
@@ -146,8 +136,8 @@ struct ScrollViewBounds {
 
     /// positionと同じ向きで指定した位置へスクロールする(可動範囲へクランプする)。
     func scroll(to point: CGPoint) {
-        let clampedX = min(max(point.x, 0), maxX)
-        let clampedY = min(max(point.y, 0), maxY)
+        let clampedX = (0...maxX).clamping(point.x)
+        let clampedY = (0...maxY).clamping(point.y)
         let y = isDocumentFlipped ? clampedY : maxY - clampedY
         clipView.scroll(to: CGPoint(x: clampedX, y: y))
         scrollView.reflectScrolledClipView(clipView)

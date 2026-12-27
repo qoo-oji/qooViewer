@@ -71,19 +71,18 @@ nonisolated enum PDFXMPMetadata {
         title: String, authors: [String], subject: String? = nil, series: String, seriesIndex: String?,
         date: Date = Date()
     ) -> Data? {
-        let series = series.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !series.isEmpty else { return nil }
+        guard let series = series.nonBlank else { return nil }
 
         var descriptions: [String] = []
 
         var dublinCore = ["   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">\(title.escapedForXML())</rdf:li></rdf:Alt></dc:title>"]
-        let authors = authors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let authors = authors.compactMap(\.nonBlank)
         if !authors.isEmpty {
             // dc:creatorは順序つきの並び(rdf:Seq)。1人ずつrdf:liにする(Calibreのcreate_sequence_propertyと同じ形)。
             let items = authors.map { "<rdf:li>\($0.escapedForXML())</rdf:li>" }.joined()
             dublinCore.append("   <dc:creator><rdf:Seq>\(items)</rdf:Seq></dc:creator>")
         }
-        if let subject = subject?.trimmingCharacters(in: .whitespacesAndNewlines), !subject.isEmpty {
+        if let subject = subject?.nonBlank {
             // dc:subjectは順序の無い集まり(rdf:Bag)。
             dublinCore.append("   <dc:subject><rdf:Bag><rdf:li>\(subject.escapedForXML())</rdf:li></rdf:Bag></dc:subject>")
         }
@@ -95,7 +94,7 @@ nonisolated enum PDFXMPMetadata {
 
         descriptions.append("""
               <rdf:Description rdf:about="" xmlns:xmp="\(Namespace.xmp)">
-               <xmp:MetadataDate>\(Self.timestampFormatter.string(from: date))</xmp:MetadataDate>
+               <xmp:MetadataDate>\(date.formatted(Self.timestampStyle))</xmp:MetadataDate>
               </rdf:Description>
             """)
 
@@ -132,12 +131,7 @@ nonisolated enum PDFXMPMetadata {
     /// `xmp:MetadataDate`の書式(ISO 8601、ローカルタイムゾーン)。
     /// Adobeの仕様がローカル時刻を推奨しており、Calibreも`isoformat(now(), as_utc=False)`で
     /// ローカル時刻を書いている。
-    private static let timestampFormatter: ISO8601DateFormatter = {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone.current
-        return formatter
-    }()
+    private static let timestampStyle = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, timeZone: .current)
 
     /// `calibreSI:series_index`へ書く文字列。数値として解釈できなければnil。
     ///
@@ -146,8 +140,8 @@ nonisolated enum PDFXMPMetadata {
     /// しまうので、その場合だけ元の表記をそのまま使う(読み取り側はCalibreも含めて`float()`
     /// 相当の解釈をするため、桁数は問われない)。
     private static func formattedSeriesIndex(_ rawValue: String?) -> String? {
-        guard let trimmed = rawValue?.trimmingCharacters(in: .whitespaces), !trimmed.isEmpty,
-              let value = Double(trimmed), value.isFinite
+        guard let trimmed = rawValue?.nonBlank,
+              let value = BookMetadataRow.numericVolume(trimmed)
         else { return nil }
         // String(format:)はロケール非依存(小数点は必ず".")。ロケールを見るのは
         // localizedStringWithFormatのほうで、こちらではない。
@@ -163,8 +157,7 @@ nonisolated enum PDFXMPMetadata {
     /// `/Filter /FlateDecode` 付きのパケットもそのまま読める(実測で確認済み)。
     static func readPacket(from document: CGPDFDocument) -> Data? {
         guard let catalog = document.catalog else { return nil }
-        var stream: CGPDFStreamRef?
-        guard CGPDFDictionaryGetStream(catalog, "Metadata", &stream), let stream else { return nil }
+        guard let stream = PDFDictionary.stream(catalog, "Metadata") else { return nil }
         var format = CGPDFDataFormat.raw
         return CGPDFStreamCopyData(stream, &format) as Data?
     }
@@ -252,6 +245,6 @@ nonisolated enum PDFXMPMetadata {
     }
 
     private static func trimmedText(of node: XMLNode?) -> String {
-        (node?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        (node?.stringValue ?? "").trimmed
     }
 }

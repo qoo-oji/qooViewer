@@ -8,7 +8,7 @@ import Testing
 struct FinderAliasNameTests {
     private static func available(_ displayName: String, localization: String = "ja", taken: Set<String> = []) -> String {
         let base = FinderAliasName.baseName(displayName: displayName, localization: localization)
-        return FinderAliasName.firstAvailable(base: base) { taken.contains($0) }
+        return FileNameValidation.firstAvailable(from: 1, { FinderAliasName.candidate(base: base, number: $0) }) { taken.contains($0) }.name
     }
 
     @Test("見えている名前の後ろに言葉を付ける(拡張子の後ろ)。見えている名前の / はディスクの :")

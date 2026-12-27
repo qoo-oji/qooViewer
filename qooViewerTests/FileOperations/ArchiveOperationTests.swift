@@ -472,7 +472,6 @@ struct ZipCompressorTests {
         let zip = try #require(try await compress([book], into: root))
         let reported = root.appendingPathComponent("Book.zip")
         try ZipCompressor.verifyWrittenArchive(at: zip, expectedEntryCount: 2, reportingAs: reported)
-        #expect(hasEndRecord(zip))
         #expect(throws: FileOperationError.posixFailure(item: reported, errnoCode: EIO)) {
             try ZipCompressor.verifyWrittenArchive(at: zip, expectedEntryCount: 3, reportingAs: reported)
         }
@@ -480,15 +479,9 @@ struct ZipCompressorTests {
         let bytes = try Data(contentsOf: zip)
         try bytes.prefix(bytes.count - 30).write(to: zip)
         // 3 回目の監査: EOCD が無ければ ZIPFoundation に遡らせずに断る(末尾の窓だけを見る)。
-        #expect(!hasEndRecord(zip))
         #expect(throws: FileOperationError.posixFailure(item: reported, errnoCode: EIO)) {
             try ZipCompressor.verifyWrittenArchive(at: zip, expectedEntryCount: 2, reportingAs: reported)
         }
-    }
-
-    private func hasEndRecord(_ url: URL) -> Bool {
-        guard let file = try? FileSystem.openForReading(url, followingLinks: false, readsOnce: true) else { return false }
-        return ZipCompressor.endOfCentralDirectoryIsPresent(in: file)
     }
 
     @Test("並べた後で伸びた・縮んだファイルは、数えた大きさで切って入れずに失敗にし、zip も一時ファイルも残さない(2026-10-05 の効率の監査)")

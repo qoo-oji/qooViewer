@@ -4,6 +4,46 @@ import SwiftUI
 // .claude/plans/duplicate-implementations-audit-2026-12-18.md の B11)。中央の札・左ペインの行・コレクションの中の画面が
 // 同じものをそれぞれ書いていたのをまとめた。
 
+/// コレクションの右クリックのメニュー(中央の札と左ペインの行)。
+/// 1つを相手にする操作は、複数選んでいる間は**選べないようにする**(ユーザー指摘
+/// 2026-09-09)。押せてしまうと、右クリックした1つだけに効くのか選んだ全部に効くのかが
+/// 画面から読めない。
+struct CollectionMenuItems: View {
+    let collection: CollectionRow
+    /// 移す・消す相手(右クリックした `collection` を含む)。
+    let targets: [CollectionRow]
+    let library: LibraryRow
+    let state: WelcomeLibraryState
+    let allowsEditing: Bool
+    let open: () -> Void
+    let rename: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        let isSingle = targets.count == 1
+        Button("Open", action: open)
+            .disabled(!isSingle)
+        Divider()
+        Button("Add Books…") {
+            state.addingBooks = .init(collection, libraryID: library.id)
+        }
+        // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
+        .disabled(!isSingle || !allowsEditing || collection.isSynced)
+        Divider()
+        // 移したものは今見えていないので選択から外す(見えていないものをゴミ箱が消さないための決まり)。
+        // 選択の外のタイルを右クリックして移したときは、関係ない選択を残す(2026-10-04 の監査 H-13。以前は
+        // 選択を丸ごと捨てていた。ホーム ▸ 別のライブラリへ移動と共通の WelcomeLibraryState.collectionsMovedAway)。
+        CollectionMoveMenu(targets: targets, library: library, allowsEditing: allowsEditing) {
+            state.collectionsMovedAway($0)
+        }
+        Divider()
+        Button("Rename…", action: rename)
+            .disabled(!isSingle || !allowsEditing)
+        Button("Delete…", role: .destructive, action: delete)
+            .disabled(!allowsEditing)
+    }
+}
+
 /// 別のコレクショングループへ移す。グループが 1 つなら項目ごと出さない。
 ///
 /// 移す先に同じ名前のコレクションがあるときは**選べないようにし、理由を名前に添える**。押しても何も起きない項目にするより、
@@ -36,16 +76,22 @@ struct CollectionMoveMenu: View {
                         guard collectionStore.move(targets, to: target) else { return }
                         onMoved(Set(targets.map(\.id)))
                     } label: {
-                        if canMove {
-                            Text(target.displayName(language: locale))
-                        } else {
-                            Text("\(target.displayName(language: locale)) (name already used)")
-                        }
+                        CollectionMoveTargetLabel(name: target.displayName(language: locale), canMove: canMove)
                     }
                     .disabled(!canMove)
                 }
             }
         }
+    }
+}
+
+/// 移す先の名前。同じ名前のコレクションがあって選べないときは、理由を添える(右クリックと「ホーム」メニュー)。
+struct CollectionMoveTargetLabel: View {
+    let name: String
+    let canMove: Bool
+
+    var body: some View {
+        if canMove { Text(verbatim: name) } else { Text("\(name) (name already used)") }
     }
 }
 

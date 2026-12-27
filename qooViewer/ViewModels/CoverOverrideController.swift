@@ -122,11 +122,8 @@ final class CoverOverrideController: ObservableObject {
 
     /// `.layoutDataDidChange` の購読(`invalidateCoverNames`)。
     private var layoutChangeSubscription: AnyCancellable?
-    /// `.booksDidRelocate` の購読(`inFlightWriteTargets` と `pendingCropAnchors` を付いていかせる)。
+    /// `.booksDidRelocate` の購読(`pendingCropAnchors` を付いていかせる)。
     private var relocationSubscription: AnyCancellable?
-    /// 行に添える手がかりを求めている書き込み(印 → 今の bookID)。待っている間に本が移ったら、知らせ(`BookRelocationNotice`)で
-    /// 移った先へ付いていき、そちらへ書く(CLAUDE.md「書き込みの宛先は付け替えの知らせでだけ動かす」。2026-10-11 のレビュー)。
-    private var inFlightWriteTargets: [UUID: String] = [:]
 
     /// カバー列に表示する名前のキャッシュ(bookID -> 表示名)。上書き設定がある場合は
     /// BookLayoutSettingsに保存済みの値をそのまま使えるが、既定(先頭ページ)の場合は本を
@@ -160,9 +157,7 @@ final class CoverOverrideController: ObservableObject {
     /// 絞らないと、一覧をスクロールしただけで見えた行の数だけ本を同時に開くことになる
     /// (監査で指摘 2026-09-13。CollectionTileImageStore.maxConcurrentComposesと同じ考え方)。
     private static let maxConcurrentNameLoads = 2
-    private var activeNameLoads = 0
-    /// 枠を待っている呼び出し。待っている間に取り消されたものは列から外して起こす(`acquireNameLoadSlot`)。
-    private var nameLoadWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+    private var nameLoadSlots = ConcurrencySlots(limit: maxConcurrentNameLoads)
 
     init(
         target: Target, layoutStore: LayoutStore, preferences: AppPreferences,
@@ -182,7 +177,6 @@ final class CoverOverrideController: ObservableObject {
         relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
             .sink { [weak self] notification in
                 guard let self, let notice = BookRelocationNotice(notification) else { return }
-                self.inFlightWriteTargets = self.inFlightWriteTargets.mapValues { notice.current($0) }
                 self.pendingCropAnchors = notice.rekeyed(self.pendingCropAnchors)
             }
     }
@@ -265,7 +259,7 @@ final class CoverOverrideController: ObservableObject {
             // 現状はPDF/EPUBのsortKeyがゼロ埋め連番(%06d)のため並べ替えても偶然同じ順に
             // なるが、その偶然に依存しないための明示)。
             let pageOrderSource: PageOrderSource =
-                (isPDFFile(bookID) || isEpubFile(bookID)) ? .document : .fileName
+                .assumed(forBookID: bookID)
             let ordered = EffectivePageOrder.orderedPages(
                 for: cached.pages, pageOrderSource: pageOrderSource,
                 pageOrderOverride: pageOrderOverride, excludedKeys: excludedKeys
@@ -344,7 +338,7 @@ final class CoverOverrideController: ObservableObject {
         // (呼び出し元が取り消された)なら始めない(2026-09-23 の 3 回目の監査の低: 以前は枠も取り消しの確かめも無く、名前の列を
         // なぞるだけで本の読み込みが何冊も重なった)。
         guard await acquireNameLoadSlot() else { return nil }
-        defer { releaseNameLoadSlot() }
+        defer { nameLoadSlots.release() }
         guard !Task.isCancelled else { return nil }
         // シークレットフォルダの本かは BookLoader.load が決める(要求 Q38。ここでは重ねない)。
         let cachesPageList = usesPageListCache
@@ -397,7 +391,7 @@ final class CoverOverrideController: ObservableObject {
     /// (maxConcurrentNameLoadsのコメント参照)。
     private func loadBookForCoverName(bookID: String) async -> MangaBook? {
         guard await acquireNameLoadSlot() else { return nil }
-        defer { releaseNameLoadSlot() }
+        defer { nameLoadSlots.release() }
         // 順番を待っている間に行が画面外へ流れていたら、読まずに戻る(場所を解いている間に流れたときも)。
         guard !Task.isCancelled, let url = await resolveURL(bookID), !Task.isCancelled else { return nil }
         let scope = FileSystem.beginAccess(url)
@@ -415,41 +409,23 @@ final class CoverOverrideController: ObservableObject {
         Recording.of(bookID: bookID, leavesNoRecord: !usesPageListCache) == .kept
     }
 
-    /// - Returns: 枠を取れたか。**待っている間に取り消されたら false**(枠は取っていないので `releaseNameLoadSlot` を呼ばない)。
+    /// - Returns: 枠を取れたか。**待っている間に取り消されたら false**(枠は取っていないので返さない)。
     ///   以前は取り消されても列に残り、枠が空くまで起こされなかった(行が画面外へ流れるたびに待ちが積み上がった。2026-10-25 の監査 #13)。
     private func acquireNameLoadSlot() async -> Bool {
-        if activeNameLoads < Self.maxConcurrentNameLoads {
-            activeNameLoads += 1
-            return true
-        }
-        // 起こされた時点で枠は自分のもの(releaseNameLoadSlotが数を減らさずに次を起こす)。
-        // CollectionTileImageStore.acquireComposeSlotと同じ規約。
+        if nameLoadSlots.takeIfFree() { return true }
         let id = UUID()
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
+            await withCheckedContinuation { (continuation: CheckedContinuation<ConcurrencySlots.Lane?, Never>) in
                 guard !Task.isCancelled else {
-                    continuation.resume(returning: false)
+                    continuation.resume(returning: nil)
                     return
                 }
-                nameLoadWaiters.append((id, continuation))
-            }
+                nameLoadSlots.enqueue(continuation, id: id)
+            } != nil
         } onCancel: {
             // 取り消しはどのスレッドからも届く。列はメインのものなので、メインで外す(列に入る前に届いたなら、入った後に外れる ――
             // 列に入れるのはこのメインの周回の中)。
-            Task { @MainActor [weak self] in self?.cancelNameLoadWaiter(id) }
-        }
-    }
-
-    private func cancelNameLoadWaiter(_ id: UUID) {
-        guard let index = nameLoadWaiters.firstIndex(where: { $0.id == id }) else { return }
-        nameLoadWaiters.remove(at: index).continuation.resume(returning: false)
-    }
-
-    private func releaseNameLoadSlot() {
-        if !nameLoadWaiters.isEmpty {
-            nameLoadWaiters.removeFirst().continuation.resume(returning: true)
-        } else {
-            activeNameLoads -= 1
+            Task { @MainActor [weak self] in self?.nameLoadSlots.cancel(id: id) }
         }
     }
 
@@ -502,9 +478,10 @@ final class CoverOverrideController: ObservableObject {
             prompt: locale.text("Choose"),
             message: locale.text("Choose an image to use as the cover.")
         )
+        let follower = BookIDFollower(bookID)  // パネルを出している間に本が移ったら、移った先へ
         WindowSheet.beginChoosing(panel) { [weak self] urls in
             guard let self, let url = urls?.first else { return }
-            Task { await self.setCoverFile(forBookID: bookID, fileURL: url) }
+            Task { await self.setCoverFile(forBookID: follower.current, fileURL: url) }
             onChosen?()
         }
     }
@@ -598,7 +575,7 @@ final class CoverOverrideController: ObservableObject {
     /// 本ごとの切り出し位置の上書き(nil = そのライブラリの設定に従う)。書き込みを待っている指定があればそれ(`setCropAnchor`)。
     func cropAnchor(forBookID bookID: String) -> CoverCropAnchor? {
         if let pending = pendingCropAnchors[bookID] { return pending }
-        return layoutStore.bookLayoutSettings(forBookID: bookID)?.coverCropAnchor
+        return layoutStore.coverCropAnchor(forBookID: bookID)
     }
 
     /// 行がまだ無い本で、行を作る手がかりを求めている間の指定(本 → 最後に選ばれた位置)。
@@ -633,23 +610,16 @@ final class CoverOverrideController: ObservableObject {
         }
     }
 
-    /// `rowAnchors` を求め、その間に本が移っていれば移った先の bookID も返す(`inFlightWriteTargets`)。
+    /// 行がまだ無い本に添える手がかりを求め、その間に本が移っていれば移った先の bookID も返す(`BookIDFollower`)。
     ///
     /// 移っていたら手がかりは捨てる(nil)。別のボリュームへ移した(写して消した)本では、古い場所の識別子と消えたファイルへの
     /// ブックマークになるため(MetadataGenerator.relocate と同じ。2026-10-11 のレビュー)。行の手がかりは、次にその本を開いたときの
     /// 補完が埋める。移った先に行が既にあれば(付け替えで運ばれた)、もともと手がかりは要らない。
     private func rowAnchorsFollowingRelocation(forBookID bookID: String) async -> (bookID: String, anchors: BookRowAnchors?) {
-        let token = UUID()
-        inFlightWriteTargets[token] = bookID
-        let anchors = await rowAnchors(forBookID: bookID)
-        let target = inFlightWriteTargets.removeValue(forKey: token) ?? bookID
-        guard target == bookID, layoutStore.bookLayoutSettings(forBookID: target) == nil else { return (target, nil) }
-        return (target, anchors)
-    }
-
-    /// 行がまだ無い本に添える手がかり。本の場所を解いて(`resolveURL`)、`FileSystem` の上で作る。行が既にあれば要らない(nil)。
-    private func rowAnchors(forBookID bookID: String) async -> BookRowAnchors? {
-        guard layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
-        return await BookRowAnchors.gather(await resolveURL(bookID))
+        let follower = BookIDFollower(bookID)
+        // 行が既にあれば要らない。無ければ本の場所を解いて(`resolveURL`)、`FileSystem` の上で作る。
+        guard layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return (bookID, nil) }
+        let anchors = await BookRowAnchors.gather(await resolveURL(bookID))
+        return (follower.current, follower.unlessMoved(anchors))
     }
 }

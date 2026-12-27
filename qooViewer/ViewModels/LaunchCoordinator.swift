@@ -113,8 +113,7 @@ final class LaunchCoordinator: ObservableObject {
     /// ContentView.onAppearで、このウインドウ/タブが正当なものと確認できた時点
     /// (isConfirmedLegitimateWindow参照)で呼ぶ。
     func registerOpenAppState(_ appState: AppState) {
-        openAppStates.removeAll { $0.appState == nil }
-        guard !openAppStates.contains(where: { $0.appState === appState }) else { return }
+        guard !allOpenAppStates.contains(where: { $0 === appState }) else { return }
         openAppStates.append(WeakAppStateBox(appState: appState))
     }
 
@@ -134,16 +133,11 @@ final class LaunchCoordinator: ObservableObject {
     ///   逆に性質の違うウインドウを拾ってしまう。性質の一致で見れば、どちらのモードでも
     ///   同じ理屈が通る。
     func openAppState(forBookAt url: URL, isPrivate: Bool) -> AppState? {
-        openAppStates.removeAll { $0.appState == nil }
         // 複数枚の画像をまとめた本は対象外。そのsourceURLは「先頭1枚の画像」であって
         // 本そのものではないため、後から同じ画像1枚をFinderで開くと、複数枚を表示している
         // ウインドウが「同じ本」として前面に出てきてしまう(MangaBook.isIdentifiedBySourceURL参照)。
         // 画像1枚の本はsourceURLが本そのものなので、他の形式と同じく重複を防いでよい。
-        return openAppStates.first {
-            guard let appState = $0.appState, appState.isPrivateWindow == isPrivate else { return false }
-            guard appState.currentBook?.isIdentifiedBySourceURL != false else { return false }
-            return appState.currentBook.map { PlaceKey($0.sourceURL) } == PlaceKey(url)
-        }?.appState
+        return openAppState(showing: PlaceKey(url), as: { PlaceKey($0.sourceURL) }, where: { $0.isPrivateWindow == isPrivate })
     }
 
     /// 指定したbookID(MangaBook.id、フォルダ/アーカイブファイルのパスと同じ文字列)の本を
@@ -153,14 +147,16 @@ final class LaunchCoordinator: ObservableObject {
     /// openAppState(forBookAt:)と役割は同じだが、こちらはURLではなくbookIDを比較する
     /// (MangaBook.id自体がパス文字列そのものであるため、URLを介さず直接比較できる)。
     func openAppState(forBookID bookID: String) -> AppState? {
-        openAppStates.removeAll { $0.appState == nil }
-        return openAppStates.first {
-            guard let appState = $0.appState, appState.actsAsRegularWindow else { return false }
-            // 複数枚の画像をまとめた本は対象外(forBookAt:と同じ理由。そのbookIDは開くたびに
-            // 変わるランダム値なので理論上一致しないが、対称性のため同じガードを置いておく)。
-            guard appState.currentBook?.isIdentifiedBySourceURL != false else { return false }
-            return appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: bookID)
-        }?.appState
+        openAppState(showing: PlaceKey(path: bookID), as: { PlaceKey(path: $0.id) }, where: \.actsAsRegularWindow)
+    }
+
+    private func openAppState(
+        showing place: PlaceKey, as placeOf: (MangaBook) -> PlaceKey, where isCandidate: (AppState) -> Bool
+    ) -> AppState? {
+        allOpenAppStates.first {
+            guard isCandidate($0), let book = $0.currentBook, book.isIdentifiedBySourceURL else { return false }
+            return placeOf(book) == place
+        }
     }
 
     /// 現在登録されているすべてのContentViewウインドウ/タブのAppState一覧(本を表示中か

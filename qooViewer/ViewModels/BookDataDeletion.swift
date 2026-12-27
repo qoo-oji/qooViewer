@@ -29,8 +29,7 @@ enum BookDataDeletion {
         forBookID bookID: String, bookmarkStore: BookmarkStore, layoutStore: LayoutStore,
         metadataStore: BookMetadataStore
     ) {
-        bookmarkStore.deleteAllBookmarks(forBookID: bookID)
-        layoutStore.discardPageLayout(forBookID: bookID)
+        deleteBookmarksAndLayout(forBookID: bookID, bookmarkStore: bookmarkStore, layoutStore: layoutStore)
         metadataStore.delete(forBookID: bookID)
     }
 }

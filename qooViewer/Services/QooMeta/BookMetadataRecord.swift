@@ -99,19 +99,15 @@ nonisolated enum MetadataParsing {
     /// (利用者の指示 2026-09-22: ロックしていない本はファイル内の値で上書きし、手で直した欄は残す)。
     static func merging(_ source: SourceBookMetadata, into edits: Confirmation) -> Confirmation {
         var fields = edits.fields
-        let title = source.title.trimmingCharacters(in: .whitespaces)
-        let author = source.author.trimmingCharacters(in: .whitespaces)
-        if !title.isEmpty, fields[.title] == nil { fields[.title] = [title] }
-        if !author.isEmpty, fields[.authors] == nil { fields[.authors] = [author] }
-        let series = source.series.trimmingCharacters(in: .whitespaces)
-        let volume = source.seriesIndex.trimmingCharacters(in: .whitespaces)
+        if let title = source.title.nonBlank, fields[.title] == nil { fields[.title] = [title] }
+        if let author = source.author.nonBlank, fields[.authors] == nil { fields[.authors] = [author] }
         switch edits {
         case .series, .notInSeries:
             // シリーズを利用者が決めている。
             return edits.withFields(fields)
         case .none, .fields:
-            guard !series.isEmpty else { return edits.withFields(fields) }
-            return .series(name: series, volume: volume.isEmpty ? nil : volume, fields: fields)
+            guard let series = source.series.nonBlank else { return edits.withFields(fields) }
+            return .series(name: series, volume: source.seriesIndex.nonBlank, fields: fields)
         }
     }
 }

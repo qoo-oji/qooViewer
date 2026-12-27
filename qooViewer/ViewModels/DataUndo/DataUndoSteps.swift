@@ -95,7 +95,11 @@ final class CollectionRemovalUndo: DataUndoStep {
         relocate = { notice, store in
             for index in record.collections.indices {
                 record.collections[index].items.follow(notice, in: store.records)
-                record.collections[index].row.autoFolderPath = record.collections[index].row.autoFolderPath.map(notice.current)
+                // 「置き換える」でゴミ箱へ行ったフォルダには付いていかない(消していないコレクションと同じ ―― `FileSystemChange.replacedIntoTrash`)。
+                if let folder = record.collections[index].row.autoFolderPath.flatMap(notice.newBookID),
+                   !ItemStatus.isInTrash(URL(filePath: folder)) {
+                    record.collections[index].row.autoFolderPath = folder
+                }
             }
             record.locations = record.locations.filter { !$1.exists }
         }

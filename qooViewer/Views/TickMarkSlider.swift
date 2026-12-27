@@ -151,7 +151,7 @@ struct TickMarkSlider: NSViewRepresentable {
             // 1 を足しても値が進まない(桁が足りない)なら、同じ値を並べずに止める。
             if value > range.upperBound + slack || values.last.map({ value <= $0 }) == true { break }
             if value >= range.lowerBound - slack {
-                values.append(min(max(value, range.lowerBound), range.upperBound))
+                values.append(range.clamping(value))
             }
             index += 1
         }
@@ -195,10 +195,10 @@ struct TickMarkSlider: NSViewRepresentable {
 
     private static func quantized(_ raw: Double, in range: ClosedRange<Double>, step: Double) -> Double {
         guard step > 0 else {
-            return min(max(raw, range.lowerBound), range.upperBound)
+            return range.clamping(raw)
         }
         let snapped = (((raw - range.lowerBound) / step).rounded() * step) + range.lowerBound
-        return min(max(snapped, range.lowerBound), range.upperBound)
+        return range.clamping(snapped)
     }
 }
 

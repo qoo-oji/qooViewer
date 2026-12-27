@@ -354,9 +354,8 @@ extension FileBrowserActions {
     }
 
     static func noBooksProblem(names: [String], forCollection: Bool, locale: Locale) -> FileBrowserProblem {
-        let title = names.count == 1
-            ? locale.text("“%@” isn’t a book.", names[0])
-            : locale.text("The selected items aren’t books.")
+        let title = locale.text(
+            count: names.count, name: names[0], one: "“%@” isn’t a book.", many: "The selected items aren’t books.")
         // 説明は 1 文だけ(ダイアログの作法 ―― docs/09)。
         let message = locale.text("Archives, PDF and EPUB files, and folders of images can be books.")
         return FileBrowserProblem(title: title, message: message)
@@ -397,7 +396,7 @@ extension FileBrowserEntry {
     var isBookFile: Bool {
         guard !isDirectory else { return false }
         let name = url.lastPathComponent
-        return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
+        return isBookFileName(name)
     }
 }
 

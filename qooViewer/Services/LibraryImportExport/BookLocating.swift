@@ -92,23 +92,22 @@ extension LibraryImportExportService {
         return BookLocatorHints(bookID: bookID, bookmarks: bookmarks)
     }
 
-    /// 取り込む全件の手がかりを集める(行を書き換えない段の頭で。識別子の索引を作って使い、ときどきメインを譲る ―― 譲った後は
-    /// 索引を取り直す。`yieldPeriodically`)。
+    /// 取り込む全件の手がかりを集める(行を書き換えない段の頭で。区切ってメインを譲る)。
     static func gatherHints(
         _ books: [(bookID: String, identifier: FileNodeIdentifier?)], records: ItemRecords
     ) async -> [BookLocatorHints] {
         // 記録は鍵と iノードで引ける(`ItemRecord` の索引)ので、以前の行の索引(`FileNodeIndexes`。2026-10-05 の効率の監査 A5)は要らない。
         var hints: [BookLocatorHints] = []
         hints.reserveCapacity(books.count)
-        for (index, book) in books.enumerated() {
-            _ = await yieldPeriodically(index)
-            hints.append(bookLocatorHints(bookID: book.bookID, fileNodeIdentifier: book.identifier, records: records))
+        await books.forEachBatch(of: 200) { batch in
+            hints += batch.map { bookLocatorHints(bookID: $0.bookID, fileNodeIdentifier: $0.identifier, records: records) }
         }
         return hints
     }
 
     /// bookIDの本を実際に読み込む(URL解決 + セキュリティスコープの開始/終了 + BookLoader)。
-    /// 失敗した場合(URLが解決できない/ファイルが見つからない/読み込みエラー)はnilを返す。
+    /// 失敗した場合(URLが解決できない/ファイルが見つからない/読み込みエラー)は、本がnil。返す bookID は読み込んだ本のもの(失敗した
+    /// 場合は渡したもの)で、読み込む間に本が移ったら移った先(ページの鍵も移るので、移った先で読み直す)。
     ///
     /// 場所の解決と、読み込んだ本の居場所の事実(識別子・指紋・ブックマーク。`BookSourceFacts`)は `FileSystem` の上で求める
     /// (`resolveURL` から置き換えた節のコメント)。返す本の `sourceFacts` が埋まっているので、レイアウトの行を作る書き込み
@@ -120,15 +119,23 @@ extension LibraryImportExportService {
         bookID: String, fileNodeIdentifier: FileNodeIdentifier?,
         stores: Stores,
         cachesPageList: Bool, makesBookmark: Bool
-    ) async -> MangaBook? {
+    ) async -> (bookID: String, book: MangaBook?) {
+        let follower = BookIDFollower()
         let hints = bookLocatorHints(bookID: bookID, fileNodeIdentifier: fileNodeIdentifier, records: stores.layouts.records)
         // 1 冊ずつ続けて呼ばれるので、一度応答しなかった場所の残りの本は待たない。
-        guard let url = (await locateAll([hints], identifies: false, urgency: .soon))[0]?.url else { return nil }
+        guard let url = (await locateAll([hints], identifies: false, urgency: .soon))[0]?.url else { return (follower.current(of: bookID), nil) }
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
-        guard var book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList) else { return nil }
+        guard var book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList) else {
+            return (follower.current(of: bookID), nil)
+        }
         let sourceURL = book.sourceURL
         book.sourceFacts = await FileSystem.read(at: sourceURL, urgency: .soon) { BookSourceFacts.probe(sourceURL, makesBookmark: makesBookmark, access: $0) }
-        return book
+        let current = follower.current(of: book.id)
+        guard current == book.id else {
+            return await loadBook(bookID: current, fileNodeIdentifier: fileNodeIdentifier, stores: stores,
+                                  cachesPageList: cachesPageList, makesBookmark: makesBookmark)
+        }
+        return (book.id, book)
     }
 }

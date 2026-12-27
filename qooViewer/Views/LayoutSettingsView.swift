@@ -83,10 +83,9 @@ struct LayoutSettingsView: View {
                 value: $preferences.singlePageAspectRatioThreshold,
                 in: 0.5...3.0,
                 step: 0.05,
-                help: "An image whose width ÷ height is at least this value is shown on its own instead of being paired into a spread."
-            ) { value in
-                String(format: "%.2f", value)
-            }
+                help: "An image whose width ÷ height is at least this value is shown on its own instead of being paired into a spread.",
+                decimals: 2
+            )
         }
     }
 

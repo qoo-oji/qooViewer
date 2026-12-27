@@ -119,25 +119,17 @@ private struct PanelPartContextMenu: ViewModifier {
     /// 型コメント参照)。
     private var hideBinding: Binding<Bool>? {
         let appState = self.appState
+        let hidden: ReferenceWritableKeyPath<AppState, Bool>
         switch part {
-        case .toolbar:
-            return Binding(
-                get: { [weak appState] in appState?.hideToolbar ?? false },
-                set: { [weak appState] in appState?.hideToolbar = $0 }
-            )
-        case .progressBar:
-            return Binding(
-                get: { [weak appState] in appState?.hideProgressBar ?? false },
-                set: { [weak appState] in appState?.hideProgressBar = $0 }
-            )
-        case .sidePanel:
-            return Binding(
-                get: { [weak appState] in appState?.hideSidePanel ?? false },
-                set: { [weak appState] in appState?.hideSidePanel = $0 }
-            )
-        case .pageList:
-            return nil
+        case .toolbar: hidden = \.hideToolbar
+        case .progressBar: hidden = \.hideProgressBar
+        case .sidePanel: hidden = \.hideSidePanel
+        case .pageList: return nil
         }
+        return Binding(
+            get: { [weak appState] in appState?[keyPath: hidden] ?? false },
+            set: { [weak appState] in appState?[keyPath: hidden] = $0 }
+        )
     }
 }
 

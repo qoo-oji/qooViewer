@@ -70,3 +70,13 @@ enum ContentFingerprint {
             || recorded.fileSize != current.fileSize
     }
 }
+
+nonisolated extension ContentFingerprint.Recorded {
+    init(_ state: ReadingStateRow) {
+        (pageCount, modificationDate, fileSize) = (state.recordedPageCount, state.recordedSourceModificationDate, state.recordedSourceFileSize)
+    }
+
+    init(_ settings: BookLayoutRow) {
+        (pageCount, modificationDate, fileSize) = (settings.recordedPageCount, settings.recordedSourceModificationDate, settings.recordedSourceFileSize)
+    }
+}

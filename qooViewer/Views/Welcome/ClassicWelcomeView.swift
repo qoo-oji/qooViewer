@@ -39,36 +39,34 @@ struct ClassicWelcomeView: View {
 
         // 見出しは表示用と幅の実測用で同じ文字列でなければならないため、環境のロケール
         // (アプリ内の表示言語)で1回だけ解決してから両方に使う。
-        let columns = [
-            recentEntries.isEmpty ? nil : WelcomeQuickOpenColumn(
-                title: locale.text("Recent Files"),
-                items: recentEntries.map { entry in
-                    // bookIDはキャッシュ済みのパス。ここでブックマークを解決しては
-                    // いけない(RecentFilesStoreの型コメント参照)。解決するのは
-                    // 実際に選ばれた瞬間だけ。
-                    WelcomeQuickOpenItem(
-                        id: entry.id,
-                        title: entry.displayName,
-                        bookID: entry.path,
-                        action: {
-                            // 開けなければ理由を下に知らせる(2026-10-04 の監査 SP-7)。解決はメインの外で(監査 §2-4)。
-                            // 待つ間にこの窓で別の本が頼まれたら開かない(BookOpening.Intent。2026-10-04 のレビューの R6-1)。
-                            recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: true) {
-                                [appState] url, intent in
-                                appState.opening.open(url: url, intent: intent)
-                            }
-                        },
-                        // ユーザー要望: 履歴から1件だけ消せるようにする。
-                        // ファイルの実体には触れない(サイドパネルの「履歴」モードの
-                        // 同じ項目と対になる操作。RecentFilesStore.remove(_:)参照)。
-                        destructiveActionTitleKey: "Remove from History",
-                        destructiveAction: { [dataUndo] in
-                            DataUndoStack.removeHistory([entry], in: recentFiles, recordingOn: dataUndo)
+        let column = recentEntries.isEmpty ? nil : WelcomeQuickOpenColumn(
+            title: locale.text("Recent Files"),
+            items: recentEntries.map { entry in
+                // bookIDはキャッシュ済みのパス。ここでブックマークを解決しては
+                // いけない(RecentFilesStoreの型コメント参照)。解決するのは
+                // 実際に選ばれた瞬間だけ。
+                WelcomeQuickOpenItem(
+                    id: entry.id,
+                    title: entry.displayName,
+                    bookID: entry.path,
+                    action: {
+                        // 開けなければ理由を下に知らせる(2026-10-04 の監査 SP-7)。解決はメインの外で(監査 §2-4)。
+                        // 待つ間にこの窓で別の本が頼まれたら開かない(BookOpening.Intent。2026-10-04 のレビューの R6-1)。
+                        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: true) {
+                            [appState] url, intent in
+                            appState.opening.open(url: url, intent: intent)
                         }
-                    )
-                }
-            ),
-        ].compactMap { $0 }
+                    },
+                    // ユーザー要望: 履歴から1件だけ消せるようにする。
+                    // ファイルの実体には触れない(サイドパネルの「履歴」モードの
+                    // 同じ項目と対になる操作。RecentFilesStore.remove(_:)参照)。
+                    destructiveActionTitleKey: "Remove from History",
+                    destructiveAction: { [dataUndo] in
+                        DataUndoStack.removeHistory([entry], in: recentFiles, recordingOn: dataUndo)
+                    }
+                )
+            }
+        )
 
         VStack(spacing: 16) {
             EmptyHomeHeader(isPrivateWindow: appState.isPrivateWindow)
@@ -86,21 +84,17 @@ struct ClassicWelcomeView: View {
                 .foregroundStyle(.tertiary)
                 .panelOutlinedContent()
 
-            if !columns.isEmpty {
+            if let column {
                 Divider()
                     .padding(.top, 8)
 
                 // 列幅は固定値ではなく、実際に並ぶファイル名と形式バッジの幅、そして
                 // ウインドウの幅から決める(ユーザー要望: 幅が狭くてファイル名が省略され、
                 // 何の本か分からない)。WelcomeQuickOpenWidth参照。
-                let widths = WelcomeQuickOpenWidth.resolved(
-                    for: columns, availableWidth: containerWidth, locale: locale
+                WelcomeQuickOpenList(
+                    column: column,
+                    width: WelcomeQuickOpenWidth.resolved(for: column, availableWidth: containerWidth, locale: locale)
                 )
-                HStack(alignment: .top, spacing: WelcomeQuickOpenWidth.columnSpacing) {
-                    ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
-                        WelcomeQuickOpenList(column: column, width: widths[index])
-                    }
-                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -145,9 +139,7 @@ struct WelcomeQuickOpenItem: Identifiable {
 
 /// 一覧1つ分(「最近開いたファイル」。以前は「最近のお気に入り」の列もあった)。
 /// privateでない理由はWelcomeQuickOpenItemと同じ。
-struct WelcomeQuickOpenColumn: Identifiable {
-    /// 画面には同じ見出しの列が2つ並ぶことはないので、見出しをそのままIDにできる。
-    var id: String { title }
+struct WelcomeQuickOpenColumn {
     /// ロケール解決済みの見出し。表示にも幅の実測にも同じ文字列を使う。
     let title: String
     let items: [WelcomeQuickOpenItem]
@@ -160,19 +152,17 @@ struct WelcomeQuickOpenColumn: Identifiable {
 /// 行末に付く形式バッジ(FormatBadgeView)の幅も見込むこと ―― バッジは「7Z」から
 /// 「フォルダ」まで幅が違うので、一律の固定値では足りないか広すぎるかになる。
 ///
-/// SidebarWidthEstimator / ExportColumnWidthEstimatorと同じ考え方(NSStringの実測)だが、
+/// ExportColumnWidthEstimatorと同じ考え方(NSStringの実測)だが、
 /// あちらが「ウインドウを開いた時点で1回だけ決める」のに対し、こちらはウインドウの幅に
 /// 収める必要があるため、リサイズに追従して毎回計算し直す。
 /// privateでないのは、この計算をテストから呼ぶため(WelcomeQuickOpenItem参照)。
 enum WelcomeQuickOpenWidth {
-    /// 2つの列の間隔。HStackのspacingと、ここでの見積もりで同じ値を使う。
-    static let columnSpacing: CGFloat = 32
     /// 行の中の「ファイル名 ↔ 形式バッジ」の間隔。row(for:)のHStackと共通。
     static let rowBadgeSpacing: CGFloat = 6
     /// 名前が短いときでも、これより狭くはしない下限。
     static let minColumn: CGFloat = 160
     /// 名前が極端に長くても、ウェルカム画面の中央の塊が横に伸びすぎないための上限。
-    /// SidebarWidthEstimatorの上限と同じ値。
+    /// ExportColumnWidthEstimator.sidebarWidthの上限と同じ値。
     static let maxColumn: CGFloat = 560
     /// ウインドウの左右の端に残す余白。一覧が窓枠に張り付いて見えないようにするため。
     static let windowMargin: CGFloat = 32
@@ -180,46 +170,17 @@ enum WelcomeQuickOpenWidth {
     /// 同じ520にしてあるので、狭いウインドウでも初回に横へはみ出すことはない。
     static let assumedWidth: CGFloat = 520
 
-    /// 各列に実際に与える幅。全部の列の希望幅がウインドウに収まるならそのまま、収まらない
-    /// ときは希望幅の比で按分する(長い名前が並ぶ列のほうを広くする)。
-    static func resolved(
-        for columns: [WelcomeQuickOpenColumn], availableWidth: CGFloat, locale: Locale
-    ) -> [CGFloat] {
-        guard !columns.isEmpty else { return [] }
-        let ideals = columns.map { ideal(for: $0, locale: locale) }
-        let spacing = columnSpacing * CGFloat(columns.count - 1)
+    /// 列に実際に与える幅。希望幅がウインドウに収まるならそのまま、収まらなければ収まる幅。どんなに窓が狭くても下限は割らない
+    /// (その場合だけ横にはみ出すのを許す。名前が1文字も読めない列を並べるよりはましなため)。
+    static func resolved(for column: WelcomeQuickOpenColumn, availableWidth: CGFloat, locale: Locale) -> CGFloat {
         let outerWidth = availableWidth > 0 ? availableWidth - windowMargin * 2 : assumedWidth
-        // どんなに窓が狭くても下限は割らない(その場合だけ横にはみ出すのを許す。
-        // 名前が1文字も読めない列を並べるよりはましなため)。
-        let budget = max(minColumn * CGFloat(columns.count) + spacing, outerWidth) - spacing
-        let total = ideals.reduce(0, +)
-        guard total > budget else { return ideals }
-
-        var widths = ideals.map { budget * $0 / total }
-        // 按分の結果が下限を割った列は下限に固定し、残りを他の列へ配り直す。budgetは
-        // 「下限×列数」以上であることが上で保証されているので、この画面のように列が
-        // 最大2つなら1回の配り直しで必ず収まる。
-        let pinned = widths.indices.filter { widths[$0] < minColumn }
-        guard !pinned.isEmpty else { return widths.map { $0.rounded(.down) } }
-        let free = widths.indices.filter { widths[$0] >= minColumn }
-        let remaining = budget - minColumn * CGFloat(pinned.count)
-        let freeTotal = free.reduce(CGFloat(0)) { $0 + ideals[$1] }
-        for index in pinned {
-            widths[index] = minColumn
-        }
-        for index in free {
-            widths[index] = freeTotal > 0
-                ? remaining * ideals[index] / freeTotal
-                : remaining / CGFloat(free.count)
-        }
-        return widths.map { $0.rounded(.down) }
+        return min(ideal(for: column, locale: locale), max(minColumn, outerWidth.rounded(.down)))
     }
 
     /// 1列が「省略なしで全部読める」ために欲しい幅。見出し(headline)と、各行の
     /// 「ファイル名(body)+間隔+形式バッジ」のいちばん長いものの、どちらも収まる幅。
     private static func ideal(for column: WelcomeQuickOpenColumn, locale: Locale) -> CGFloat {
-        let headerFont = NSFont.preferredFont(forTextStyle: .headline)
-        let headerWidth = (column.title as NSString).size(withAttributes: [.font: headerFont]).width
+        let headerWidth = column.title.width(in: .preferredFont(forTextStyle: .headline))
         let rowsWidth = ExportColumnWidthEstimator.idealWidth(
             for: column.items.map { item in
                 (
@@ -231,7 +192,7 @@ enum WelcomeQuickOpenWidth {
             minWidth: minColumn,
             maxWidth: maxColumn
         )
-        return min(maxColumn, max(rowsWidth, headerWidth.rounded(.up)))
+        return (rowsWidth...maxColumn).clamping(headerWidth.rounded(.up))
     }
 }
 

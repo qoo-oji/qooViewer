@@ -48,18 +48,8 @@ final class MouseExitTrackingView: NSView {
     /// `.activeAlways`は、このアプリがアクティブでないときにも検知するため。
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        for area in trackingAreas {
-            removeTrackingArea(area)
-        }
         // ウインドウに載っていない間は張らない(viewDidMoveToWindowのコメント参照)。
-        guard window != nil else { return }
-        addTrackingArea(
-            NSTrackingArea(
-                rect: .zero,
-                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                owner: self
-            )
-        )
+        trackMouse(window == nil ? nil : .mouseEnteredAndExited)
     }
 
     /// **ウインドウから外れたら、トラッキング領域と閉包を手放す**(実測 2026-09-13。閉じた
@@ -76,9 +66,7 @@ final class MouseExitTrackingView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard window == nil else { return }
-        for area in trackingAreas {
-            removeTrackingArea(area)
-        }
+        trackMouse(nil)
         onExit = nil
     }
 
@@ -91,4 +79,14 @@ final class MouseExitTrackingView: NSView {
     /// 敷いている都合上、前面のSwiftUIコンテンツに覆われていない隙間でクリックを横取り
     /// してしまうことを確実に防ぐため。
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+extension NSView {
+    /// カーソルの追跡を張り直す(前のものは外す)。nil なら外すだけ。範囲はいつも見えている所(`.inVisibleRect`)、アプリがアクティブで
+    /// なくても検知する(`.activeAlways`)。`NSTrackingArea` は `owner` を強く持つので、ウインドウから外れたら必ず nil で外すこと。
+    func trackMouse(_ events: NSTrackingArea.Options?) {
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        guard let events else { return }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [events, .activeAlways, .inVisibleRect], owner: self))
+    }
 }

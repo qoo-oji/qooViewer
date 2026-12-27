@@ -407,7 +407,7 @@ struct FileMenuCommands: MenuBarCommands {
     /// 「⌘Z で取り消せる」が守られなかった。シークレットウインドウへは積まない(履歴を見せない窓に「履歴の削除を取り消す」を出さない)。
     /// どこにも窓が無ければ積まずに消す(macOS の「メニューを消去」と同じく確認もしない)。
     private var clearMenuUndoTarget: DataUndoStack? {
-        if let stack = DataUndoRouter.shared.stack { return stack }
+        if let stack = UndoRouter.tool.current { return stack }
         if let focusedAppState { return focusedAppState.isPrivateWindow ? nil : focusedAppState.dataUndo }
         return launchCoordinator.frontmostContentAppState(matchingPrivacy: false)?.dataUndo
     }

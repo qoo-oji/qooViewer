@@ -212,7 +212,17 @@ struct ItemInfoTests {
             relative += "/"
         }
         let root = temp.url.standardizedFileURL.path(percentEncoded: false)
-        func openDescriptors() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0 }
+        /// この木の中で開いている記述子の数(プロセス全体を数えると、並んで走るほかのテストの開いたファイルが混ざる)。
+        let place = try #require(realpath(temp.url.path, nil).map { String(cString: $0) })
+        func openDescriptors() -> Int {
+            withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(PATH_MAX)) { buffer in
+                (0..<getdtablesize()).count { fcntl($0, F_GETPATH, buffer.baseAddress!) != -1 && strncmp(buffer.baseAddress!, place, strlen(place)) == 0 }
+            }
+        }
+        // 数えられること(読む側は項目を渡す前にフォルダを閉じるので、下の答えは 0 が正しい)。
+        let opened = open(temp.url.path, O_RDONLY)
+        #expect(openDescriptors() == 1)
+        close(opened)
         for options in [
             ListOptions(descends: true, includesHidden: true, includesSystemCompanions: true),
             ListOptions(descends: true, childFailure: .fail),

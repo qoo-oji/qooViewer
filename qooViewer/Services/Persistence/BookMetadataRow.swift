@@ -64,7 +64,7 @@ nonisolated struct BookMetadataRow: Equatable {
             return author.isEmpty ? rest : [author] + rest
         }
         set {
-            let cleaned = newValue.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let cleaned = newValue.compactMap(\.nonBlank)
             author = cleaned.first ?? ""
             additionalAuthorsRaw = cleaned.dropFirst().joined(separator: "\n")
         }
@@ -94,25 +94,15 @@ nonisolated struct BookMetadataRow: Equatable {
         }
     }
 
-    /// 並べ替えに使う巻の数(qooMeta の並べ替え用の数、無ければ表示用の巻を数として読んだもの)。
-    var sortableVolume: Double? { volumeSort ?? numericSeriesIndex }
-
     /// すべての欄が空かどうか(`BookMetadataStore.upsert` は、すべて空の内容で登録しようとしたら行を消す)。
     var isEmpty: Bool { values.isEmpty }
-
-    /// 表示用の巻数(`seriesIndex`)を数として読んだもの。数値として解釈できない場合はnil。
-    ///
-    /// **書き出しの数の欄には使わない**(`exportableVolumeSort` を使う)。並べ替え用の数(`volumeSort`)を持たない
-    /// 行 ―― 手で入れた巻・qooMeta へ置き換える前の行 ―― の代わりの数として `sortableVolume` から使う。
-    var numericSeriesIndex: Double? { Self.numericVolume(seriesIndex) }
 
     /// 巻数の文字列を数として読む。数値として解釈できない場合はnil。
     ///
     /// NaN・無限大を弾いているのは、Double(_: String)が"nan"/"inf"という綴りを受け付けるため
     /// (seriesIndexはユーザーが自由に入力できる欄なので、実際に書かれうる)。
     nonisolated static func numericVolume(_ text: String) -> Double? {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
+        guard let trimmed = text.nonBlank else { return nil }
         // 小数点はロケールに依らず"."のみを受け付ける(Calibre/EPUBの仕様に合わせるため、
         // ユーザーのロケールで","が小数点になっている環境でも解釈を変えない)。
         guard let value = Double(trimmed), value.isFinite else { return nil }
@@ -133,7 +123,7 @@ nonisolated struct BookMetadataRow: Equatable {
     ///   (dc:languageを"und"で出していてKindle Previewerに弾かれたのと同じ種類の問題)。
     /// - PDFのXMPのcalibreSI:series_indexはCalibreがfloatとして読むため、非数値を書くと
     ///   往復できない(当時はPDFのKeywordsへ独自形式で書いており、事情は同じだった)。
-    var exportableVolumeSort: String? { sortableVolume.flatMap(Self.exportableVolumeText) }
+    var exportableVolumeSort: String? { values.sortableVolume.flatMap(Self.exportableVolumeText) }
 
     /// 巻数の数を、書き出す文字列にする。書き出せない値ならnil。
     ///

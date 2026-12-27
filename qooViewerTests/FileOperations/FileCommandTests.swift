@@ -86,12 +86,12 @@ struct FileCommandStackTests {
     @Test("深さは 50。超えたら古いものから捨てる")
     func depthIsLimited() async throws {
         let stack = FileCommandStack()
-        for index in 0..<(FileCommandStack.depth + 5) {
+        for index in 0..<(UndoHistory<Int>.depth + 5) {
             try await stack.run(ScriptedCommand("c\(index)"))
         }
         var undone = 0
         while case .complete = await stack.undo() { undone += 1 }
-        #expect(undone == FileCommandStack.depth)
+        #expect(undone == UndoHistory<Int>.depth)
     }
 
     @Test("部分的にしか戻せなかった取り消しは redo へ積まない")

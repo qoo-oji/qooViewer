@@ -29,3 +29,13 @@ nonisolated extension Optional {
         set { if !newValue { self = nil } }
     }
 }
+
+nonisolated extension Optional where Wrapped: Equatable {
+    /// 「いま `id` か」。true を書けば `id` に、false を書けば(`id` のときだけ)nil にする。
+    subscript(is id: Wrapped) -> Bool {
+        get { self == id }
+        set {
+            if newValue { self = id } else if self == id { self = nil }
+        }
+    }
+}

@@ -134,7 +134,7 @@ struct ResourceMonitorView: View {
 
     private func toggleGroup(_ key: String) {
         var collapsed = ResourceMonitorFolding.decode(collapsedGroupsRaw)
-        if collapsed.contains(key) { collapsed.remove(key) } else { collapsed.insert(key) }
+        collapsed.formSymmetricDifference([key])
         collapsedGroupsRaw = ResourceMonitorFolding.encode(collapsed)
     }
 
@@ -289,8 +289,7 @@ private struct RecordingBar: View {
                     Text("Not recording")
                 }
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            .secondaryNote(.callout)
             .lineLimit(1)
             .panelOutlinedContent()
             Spacer(minLength: 0)
@@ -781,7 +780,7 @@ private struct UsageBarRow: View {
             .panelOutlinedContent()
 
             GeometryReader { geometry in
-                let fraction = min(max(usage.fraction, 0), 1)
+                let fraction = (0...1).clamping(usage.fraction)
                 let isOver = usage.usedBytes > usage.limitBytes
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.1))
@@ -1271,8 +1270,7 @@ private struct NoteText: View {
 
     var body: some View {
         text
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryNote()
             .monospacedDigit()
             .lineLimit(1)
             .panelOutlinedContent()

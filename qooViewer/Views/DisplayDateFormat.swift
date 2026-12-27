@@ -8,6 +8,8 @@ enum DisplayDateFormat {
     enum Style {
         /// 一覧の列(Finder のリストと同じ:中くらいの日付+時刻、今日・昨日は相対表記)。
         case list
+        /// 記録の列(`list` に秒まで)。
+        case log
         /// インスペクタの欄(省かない長い日付+時刻)。
         case detail
     }
@@ -24,13 +26,13 @@ enum DisplayDateFormat {
         let formatter = DateFormatter()
         formatter.locale = locale
         switch style {
-        case .list:
+        case .list, .log:
             formatter.dateStyle = .medium
             formatter.doesRelativeDateFormatting = true
         case .detail:
             formatter.dateStyle = .long
         }
-        formatter.timeStyle = .short
+        formatter.timeStyle = style == .log ? .medium : .short
         formatters[key] = formatter
         return formatter
     }

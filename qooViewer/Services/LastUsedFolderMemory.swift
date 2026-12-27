@@ -47,7 +47,7 @@ struct LastUsedFolderMemory {
         guard let path = lastFolderPath(), let data = await records.anchors(for: path)?.bookmarkData else { return nil }
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るとき(ゴミ箱の外)だけ使い、ほかはパネルへ落とす。
         return await FileSystem.read(at: URL(filePath: path)) { access in
-            ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
+            ItemStatus.usableURL(ofBookmark: data, access: access)
         } ?? nil
     }
 

@@ -50,14 +50,10 @@ struct HomeMenuDirectory: Equatable {
     }
 
     /// そのライブラリに、この名前のコレクションがあるか(移動の可否。CollectionStore.hasCollectionNamed と同じ
-    /// 比較 ―― 前後の空白を除いた完全一致)。**淡色にするかどうかの見た目だけに使う**: 押された時点で
+    /// 比較 ―― `isSameName`)。**淡色にするかどうかの見た目だけに使う**: 押された時点で
     /// CollectionStore.canMove が改めて確かめる。
     func library(withID id: UUID, hasCollectionNamed name: String) -> Bool {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        return library(withID: id)?.collections.contains {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
-        } ?? false
+        library(withID: id)?.collections.contains { $0.name.isSameName(as: name) } ?? false
     }
 }
 

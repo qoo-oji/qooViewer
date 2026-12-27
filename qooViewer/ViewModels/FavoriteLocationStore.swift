@@ -69,7 +69,7 @@ final class FavoriteLocationStore: ObservableObject {
     @discardableResult
     func move(id: UUID, to destination: Int) -> Bool {
         guard let source = items.firstIndex(where: { $0.id == id }) else { return false }
-        let clamped = min(max(destination, 0), items.count)
+        let clamped = (0...items.count).clamping(destination)
         // 自分の直前・直後への挿入は動かない。
         guard clamped != source, clamped != source + 1 else { return false }
         var reordered = items

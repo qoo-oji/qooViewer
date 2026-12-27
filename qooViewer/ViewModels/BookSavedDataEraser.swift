@@ -76,6 +76,15 @@ nonisolated struct BookExistenceProbe: Sendable {
         locateAtRecordedPath(volumes: volumes, access: access).result
     }
 
+    /// 何冊もまとめて(メインの外で。取り消せる)。応答しなかった本は入らない。
+    nonisolated static func evaluateAtRecordedPaths(_ probes: [Self]) async -> [String: Result] {
+        let volumes = ItemStatus.Volumes.current()
+        let results = await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access in
+            probe.evaluateAtRecordedPath(volumes: volumes, access: access)
+        }
+        return Dictionary(zip(probes, results).compactMap { probe, result in result.map { (probe.bookID, $0) } }, uniquingKeysWith: { $1 })
+    }
+
     /// `evaluateAtRecordedPath` に加えて、ブックマークが別の場所(アプリの外での移動・改名の先)を指し、そこに本があれば
     /// そのパス(`movedTo`)。呼び出し側は保存データをそこへ付け替える(`BookRecordRelocator`)。
     func locateAtRecordedPath(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> (result: Result, movedTo: String?) {
@@ -150,8 +159,8 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 画像を分けた本(規則 2)を棚と取り違え、保存データ一式(コレクションの所属・ブックマーク・ロック)を消しえた。
     static func isNonBookFolder(at path: String, access: borrowing FileAccess) -> Bool {
         let folder = URL(fileURLWithPath: path, isDirectory: true)
-        guard (try? access.info(folder, followingLinks: true, [.kind]).get())?.kind == .folder,
-              let names = Self.names(in: folder, access: access)
+        guard access.kind(of: folder, followingLinks: true) == .folder,
+              let names = (try? access.allNames(in: folder))
         else { return false }
         var subfolders: [URL] = []
         var holdsBookFiles = false
@@ -159,10 +168,10 @@ nonisolated struct BookExistenceProbe: Sendable {
             if isImageFile(name) { return false }
             let child = folder.appendingPathComponent(name)
             // リンクは辿る(リンクの先のフォルダも子フォルダ)。
-            guard let kind = (try? access.info(child, followingLinks: true, [.kind]).get())?.kind else { continue }
+            guard let kind = access.kind(of: child, followingLinks: true) else { continue }
             if kind == .folder {
                 subfolders.append(child)
-            } else if isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) {
+            } else if isBookFileName(name) {
                 holdsBookFiles = true
             }
         }
@@ -170,23 +179,18 @@ nonisolated struct BookExistenceProbe: Sendable {
         guard !subfolders.isEmpty else { return false }
         for subfolder in subfolders {
             // パッケージ(.app など)と、読むと確認のダイアログが出る保護下の場所の子は、中を確かめられない。
-            guard (try? access.info(subfolder, followingLinks: false, [.package]).get())?.isPackage != true,
+            guard !access.isPackage(subfolder),
                   DirectoryProbe.mayReadChild(subfolder, of: folder),
-                  let children = Self.names(in: subfolder, access: access)
+                  let children = (try? access.allNames(in: subfolder))
             else { return false }
             if children.contains(where: { !$0.hasPrefix(".") && isImageFile($0) }) { return false }
         }
         return true
     }
 
-    /// フォルダの中の名前全部(隠し項目も)。1 つでも読めなければ nil(「読み切って」確かめるため)。
-    private static func names(in folder: URL, access: borrowing FileAccess) -> [String]? {
-        (try? access.list(folder, ListOptions(includesHidden: true, childFailure: .fail)))?.map(\.name)
-    }
-
     /// `path` にあるものが本か。無ければ `.missing`、本でないフォルダも `.missing`、中を読めないフォルダは `.unknown`。
     private static func bookResult(at path: String, access: borrowing FileAccess) -> Result {
-        guard let kind = (try? access.info(URL(filePath: path), followingLinks: true, [.kind]).get())?.kind else { return .missing }
+        guard let kind = access.kind(of: URL(filePath: path), followingLinks: true) else { return .missing }
         guard kind == .folder else { return .exists }
         if isNonBookFolder(at: path, access: access) { return .missing }
         return ShelfFolderResolver.isSingleBookFolder(URL(fileURLWithPath: path, isDirectory: true), access: access) ? .exists : .unknown
@@ -230,9 +234,9 @@ struct BookSavedDataEraser {
     /// 確認の文に添える「開いている本は残す」。1 冊も開いていなければ nil。
     static func openBooksNote(count: Int) -> String? {
         guard count > 0 else { return nil }
-        return count == 1
-            ? "1 book is open in a viewer, so its saved data is kept. Close it first to delete it.".ui
-            : "%lld books are open in a viewer, so their saved data is kept. Close them first to delete it.".ui(count)
+        return AppLanguage.currentLocale.text(
+            count: count, one: "1 book is open in a viewer, so its saved data is kept. Close it first to delete it.",
+            many: "%lld books are open in a viewer, so their saved data is kept. Close them first to delete it.")
     }
 
     static var defaultPageListCache: BookPageListCache? {

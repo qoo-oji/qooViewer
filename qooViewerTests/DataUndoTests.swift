@@ -35,7 +35,7 @@ struct DataUndoTests {
 
     /// 積み場所を深さいっぱいまで埋めて、先に積んだものを捨てさせる。
     private func overflow(_ stack: DataUndoStack) {
-        for _ in 0..<DataUndoStack.depth { stack.push(NoOpStep()) }
+        for _ in 0..<UndoHistory<Int>.depth { stack.push(NoOpStep()) }
     }
 
     // MARK: - 積み場所
@@ -548,6 +548,24 @@ struct DataUndoTests {
         }
         stack.redo()
         #expect(store.item(withID: itemID) == nil)
+    }
+
+    @Test("取り消しを待つ間に「置き換える」でゴミ箱へ行った自動登録フォルダには、付いていかない")
+    func undoingKeepsAnAutoFolderReplacedIntoTheTrash() async throws {
+        let library = try InMemoryLibrary(label: "undo-replaced")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("undo-replaced")
+        let store = library.collections
+        let home = try #require(store.libraries.first)
+        let folder = try temporary.directory("New")
+        let collection = try #require(store.createCollection(name: "S", in: home, items: [], allowsEmpty: true))
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(folder), for: collection)
+        let path = store.current(collection)?.autoFolderPath
+        let stack = DataUndoStack()
+        DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
+        BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: folder, to: temporary.file(".Trash/New"))]))
+        stack.undo()
+        #expect(path != nil && store.collection(withID: collection.id)?.autoFolderPath == path)
     }
 
     @Test("コレクションから外した本を取り消すと、「見つからない」の淡色もすぐ戻る(2026-10-04 の監査 H-8)")

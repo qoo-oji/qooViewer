@@ -19,7 +19,8 @@ extension CollectionStore {
     struct ClearedPin {
         let libraryID: UUID
         let collectionID: UUID
-        let isFirst: Bool
+        /// どちらの指定か(常に先頭 / 常に末尾)。
+        let slot: WritableKeyPath<LibraryRow, UUID?>
     }
 
     /// ライブラリの控え(行の値。段 5 で列ごとの写しから替えた ―― 列を足したときの写し忘れが無い)。

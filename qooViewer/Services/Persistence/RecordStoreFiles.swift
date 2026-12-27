@@ -12,15 +12,16 @@ nonisolated enum RecordStoreFiles {
     /// 起動の最初の 1 回だけで、置き場所はアプリのコンテナ(ローカル)。
     static func storeFolderCannotBeWritten(storeURL: URL, access: borrowing FileAccess) -> Bool {
         let folder = storeURL.deletingLastPathComponent()
-        // 在って書けない(以前の `fileExists` + `isWritableFile` ―― どちらもリンクの先で見る。書けるかは access(W_OK))。
-        func cannotWrite(_ url: URL, _ access: borrowing FileAccess) -> Bool {
-            (try? access.info(url, followingLinks: true, [.accessibility]).get()).map { $0.isWritable == false } ?? false
-        }
-        if cannotWrite(folder, access) || cannotWrite(storeURL, access) { return true }
+        if access.isKnownUnwritable(folder) || access.isKnownUnwritable(storeURL) { return true }
         // 空き容量は窓口の `availableCapacity`(2 つの値の大きい方。2026-12-17 まではここだけ ForImportantUsage ―― 計画の表 2 の 12)。
         let capacity = access.availableCapacity(of: folder)
         if let capacity, capacity < 10 * 1024 * 1024 { return true }
         return false
+    }
+
+    /// ストアのファイル(本体、SQLite の補助ファイルの順)。
+    static func files(ofStoreAt url: URL) -> [URL] {
+        ["", "-wal", "-shm"].map { url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + $0) }
     }
 
     /// SwiftDataのストア本体、および付随するWAL/SHMファイル(SQLiteの補助ファイル)を削除する。
@@ -33,11 +34,8 @@ nonisolated enum RecordStoreFiles {
     /// できているとは限らない。ここでのファイル自体の削除であれば、ストアの内容がどれだけ
     /// 壊れていても関係なく、次回起動時に完全にまっさらな状態のストアを新規作成させられる。
     static func deleteStoreFiles(at url: URL, using access: borrowing FileAccess) {
-        let directory = url.deletingLastPathComponent()
-        let baseName = url.lastPathComponent
-        for suffix in ["", "-wal", "-shm"] {
-            let candidate = directory.appendingPathComponent(baseName + suffix)
-            try? access.remove(candidate)  // アプリの置き場の中の保存データのストアのファイルだけを消す(QooViewerApp から移した)
+        for candidate in files(ofStoreAt: url) {
+            try? access.remove(candidate, .recursively)  // アプリの置き場の中の保存データのストアのファイルだけを消す(QooViewerApp から移した)
         }
     }
 
@@ -45,11 +43,8 @@ nonisolated enum RecordStoreFiles {
     /// テストは、このアプリのストアには触れない別のURLを渡して確かめる。
     static func removeOrphanedAuxiliaryStoreFiles(at url: URL, using access: borrowing FileAccess) {
         guard !access.exists(url, followingLinks: true) else { return }
-        let directory = url.deletingLastPathComponent()
-        let baseName = url.lastPathComponent
-        for suffix in ["-wal", "-shm"] {
-            let candidate = directory.appendingPathComponent(baseName + suffix)
-            try? access.remove(candidate)  // アプリの置き場の中の保存データのストアのファイルだけを消す(QooViewerApp から移した)
+        for candidate in files(ofStoreAt: url).dropFirst() {
+            try? access.remove(candidate, .recursively)  // アプリの置き場の中の保存データのストアのファイルだけを消す(QooViewerApp から移した)
         }
     }
 }

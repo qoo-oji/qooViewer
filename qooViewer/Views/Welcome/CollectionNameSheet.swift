@@ -93,7 +93,7 @@ struct CollectionNameSheet: View {
     @State private var didEdit = false
 
     private var trimmedName: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
+        name.trimmed
     }
 
     private var validationMessage: LocalizedStringKey? {

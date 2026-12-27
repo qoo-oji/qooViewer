@@ -123,16 +123,17 @@ nonisolated extension FolderBrowserSort {
         let primary: ComparisonResult
         switch key {
         case .name:
-            // 名前そのものが下のタイブレークなので、ここでは何もしない。
+            // 名前そのものが下のタイブレークなので、ここでは何もしない。ほかの基準で値を持たない側(サイズを持たないフォルダや、
+            // 属性を読み取れなかった項目)は「小さい」扱いで、昇順では先頭側にまとまる(そのうえで名前順に並ぶ)。
             primary = .orderedSame
         case .size:
-            primary = compareOptional(lhs.fileSize, rhs.fileSize)
+            primary = Int64?.compare(lhs.fileSize, rhs.fileSize)
         case .kind:
-            primary = compareOptional(lhs.typeDescription, rhs.typeDescription) { $0.localizedStandardCompare($1) }
+            primary = String?.compare(lhs.typeDescription, rhs.typeDescription) { $0.localizedStandardCompare($1) }
         case .creationDate:
-            primary = compareOptional(lhs.creationDate, rhs.creationDate)
+            primary = Date?.compare(lhs.creationDate, rhs.creationDate)
         case .modificationDate:
-            primary = compareOptional(lhs.modificationDate, rhs.modificationDate)
+            primary = Date?.compare(lhs.modificationDate, rhs.modificationDate)
         }
         if primary != .orderedSame { return primary }
         // Finderと同じ並び(localizedStandardCompare: 数字は数値として比べ、大文字小文字・
@@ -148,26 +149,5 @@ nonisolated extension FolderBrowserSort {
         // 表示名が同じことは起こり得る(拡張子を隠す設定、別ボリュームで同じ名前など)。
         // 最後にパスで決着させ、全順序を保証する。
         return lhs.url.path.compare(rhs.url.path)
-    }
-
-    /// 値を持たない(nil)側を「小さい」扱いにして比べる。サイズを持たないフォルダや、
-    /// 属性を読み取れなかった項目が、昇順では先頭側にまとまる(そのうえで名前順に並ぶ)。
-    private static func compareOptional<Value>(
-        _ lhs: Value?, _ rhs: Value?, by compare: (Value, Value) -> ComparisonResult
-    ) -> ComparisonResult {
-        switch (lhs, rhs) {
-        case let (lhs?, rhs?): return compare(lhs, rhs)
-        case (nil, nil): return .orderedSame
-        case (nil, _): return .orderedAscending
-        case (_, nil): return .orderedDescending
-        }
-    }
-
-    private static func compareOptional<Value: Comparable>(_ lhs: Value?, _ rhs: Value?) -> ComparisonResult {
-        compareOptional(lhs, rhs) { lhs, rhs in
-            if lhs < rhs { return .orderedAscending }
-            if rhs < lhs { return .orderedDescending }
-            return .orderedSame
-        }
     }
 }

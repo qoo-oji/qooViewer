@@ -25,7 +25,7 @@ nonisolated enum ToastDuration {
             seconds += 1 / (isNarrow(character) ? narrowCharactersPerSecond : wideCharactersPerSecond)
         }
         let duration = Duration.milliseconds(Int((seconds * 1000).rounded()))
-        return min(max(duration, minimum), maximum)
+        return (minimum...maximum).clamping(duration)
     }
 
     /// 幅の狭い文字か(ラテン文字とその記号 ―― U+02FF まで)。

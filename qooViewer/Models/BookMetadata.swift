@@ -58,7 +58,7 @@ nonisolated final class BookMetadata {
     /// 情報(名前の中の付記。qooMeta の `@info`)。
     var info: String = ""
     /// 巻数の並べ替え用の数(qooMeta の `volumeSort`。総集編のオフセットを足した数)。`seriesIndex` が表示用。
-    /// 手で入れた巻・古い行は nil(並べ替えは `numericSeriesIndex` へ落ちる。`sortableVolume`)。
+    /// 手で入れた巻・古い行は nil(並べ替えは `seriesIndex` を数として読む。`sortableVolume`)。
     var volumeSort: Double?
     /// どの版の欄で登録したか。0 = qooMeta へ置き換える前(著者・タイトル・シリーズ・巻数の 4 つだけ)。1 = qooMeta の欄
     /// (2026-09-21)。0 の行は、ジャンル・原作などの欄を持たないまま登録されているので、メタデータの編集ウインドウを開いたときに
@@ -164,6 +164,9 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
     /// `moreValues` の鍵になる欄(qooMeta の `Field` の rawValue。著者は `authors` の並びそのもの)。
     static let moreValueKeys = ["source", "info"]
 
+    /// 並べ替え・絞り込みに使う巻の数(並べ替え用の数、無ければ表示用の巻を数として読んだもの)。
+    var sortableVolume: Double? { volumeSort ?? BookMetadataRow.numericVolume(volume) }
+
     /// 先頭の著者(1 人だけを書く所 ―― 表示・PDF の Author の既定・古い保存データ)。
     var author: String { authors.first ?? "" }
 
@@ -194,7 +197,7 @@ nonisolated struct BookMetadataValues: Hashable, Sendable, Codable {
 
     /// 前後の空白を落とし、空の著者を除いたもの。
     var trimmed: BookMetadataValues {
-        func t(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+        func t(_ s: String) -> String { s.trimmed }
         var v = self
         v.title = t(title)
         v.authors = authors.map(t).filter { !$0.isEmpty }

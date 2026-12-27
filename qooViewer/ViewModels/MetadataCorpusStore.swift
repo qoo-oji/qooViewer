@@ -23,7 +23,7 @@ final class MetadataCorpusStore {
     let changes = PassthroughSubject<Void, Never>()
     private let records: Records
     /// 今の対象フォルダ(`keepSmartLibraryRoots` が渡したもの)。外れた対象フォルダの本は読むときに除く。nil はまだ知らされていない。
-    private var smartLibraryRoots: [String]?
+    private var smartLibraryRoots: Set<String>?
     /// 行の控え(本 → 行)。書いたら・付け替えの知らせが来たら作り直す。
     private var cachedRows: [String: CorpusBookRow]?
     /// 記録したコレクションの本の集合の控え(`recordsCollectionBook`)。
@@ -76,7 +76,7 @@ final class MetadataCorpusStore {
 
     private func isInCurrentRoots(_ bookID: String) -> Bool {
         guard let smartLibraryRoots else { return true }
-        return smartLibraryRoots.contains { PlaceKey.path(bookID, isAtOrUnder: $0) }
+        return PlaceKey.path(bookID, isAtOrUnderAnyOf: smartLibraryRoots)
     }
 
     /// コレクションの本の一覧を記録する(ライブラリが ON の間だけ呼ぶ)。
@@ -96,7 +96,8 @@ final class MetadataCorpusStore {
     /// スマートライブラリが探した結果を記録する。`roots` の対象フォルダごとに、その中の本で置き換える。
     /// 探しきれなかった(打ち切った)ときは、前の記録に足すだけ(見つからなかった本を「無い」にしない)。
     func recordSmartLibraryScan(roots: [String], bookIDs: [String], isTruncated: Bool) {
-        let found = Set(bookIDs.filter { id in roots.contains { PlaceKey.path(id, isAtOrUnder: $0) } })
+        let rootSet = Set(roots)
+        let found = Set(bookIDs.filter { PlaceKey.path($0, isAtOrUnderAnyOf: rootSet) })
         var next: [String: CorpusBookRow] = [:]
         func edit(_ bookID: String, _ change: (inout CorpusBookRow) -> Void) {
             var row = next[bookID] ?? rowsByBook[bookID] ?? CorpusBookRow(bookID: bookID)
@@ -106,7 +107,7 @@ final class MetadataCorpusStore {
         for root in roots { edit(root) { $0.isScannedSmartLibraryRoot = true } }
         if !isTruncated {
             for row in rowsByBook.values where row.inSmartLibrary && !found.contains(row.bookID)
-                && roots.contains(where: { PlaceKey.path(row.bookID, isAtOrUnder: $0) }) {
+                && PlaceKey.path(row.bookID, isAtOrUnderAnyOf: rootSet) {
                 edit(row.bookID) { $0.inSmartLibrary = false }
             }
         }
@@ -132,17 +133,18 @@ final class MetadataCorpusStore {
     /// 作った後)より先に届くので、ここで消すと移した対象フォルダの本の記録が消える。消すのは起動の片付けの `dropSmartLibraryBooks`。
     func keepSmartLibraryRoots(_ roots: [String]) {
         let before = (smartLibraryBookIDs, scannedSmartLibraryRoots())
-        smartLibraryRoots = roots
+        smartLibraryRoots = Set(roots)
         if (smartLibraryBookIDs, scannedSmartLibraryRoots()) != before { changes.send() }
     }
 
     /// 外れた対象フォルダの本と印の行を消す(起動の片付け ―― `AppStores.pruneParsedOnlyMetadata` だけが、今の対象フォルダで呼ぶ)。
     func dropSmartLibraryBooks(outside roots: [String]) {
+        let roots = Set(roots)
         var changes: [CorpusBookRow] = []
         for row in rowsByBook.values {
             var changed = row
             if row.isScannedSmartLibraryRoot, !roots.contains(row.bookID) { changed.isScannedSmartLibraryRoot = false }
-            if row.inSmartLibrary, !roots.contains(where: { PlaceKey.path(row.bookID, isAtOrUnder: $0) }) { changed.inSmartLibrary = false }
+            if row.inSmartLibrary, !PlaceKey.path(row.bookID, isAtOrUnderAnyOf: roots) { changed.inSmartLibrary = false }
             if changed != row { changes.append(changed) }
         }
         smartLibraryRoots = roots

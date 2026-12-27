@@ -36,16 +36,6 @@ struct ThumbnailGridView: View {
     var onPanelScreenFrameChange: (CGRect) -> Void = { _ in }
     /// 列の数が決まった・変わったときに知らせる(ViewerView が矢印キーの上下の行き先に使う。2026-09-27)。
     var onColumnCountChange: (Int) -> Void = { _ in }
-    /// このパネルの上でのホイール・ピンチを自前で扱うNSEventローカルモニタの預かり先
-    /// (installGridEventMonitor参照)。
-    ///
-    /// 取り付け・取り外しはこのビューが行うが、**持ち主はViewerView**である。
-    /// ページ一覧を出したままウインドウごと閉じられると、このビューの`.onDisappear`は
-    /// 呼ばれないことがあり(このリポジトリで確認済みの挙動)、ここで持つとモニタが
-    /// 残ってしまう。ViewerViewの`@State`にしておけば、あちらの`handleOnDisappear`からも
-    /// 確実に外せる ―― 各モニタの解除を二重に置く、既存のやり方に揃えたもの
-    /// (ViewerView.thumbnailGridEventMonitor参照)。
-    let eventMonitor: EventMonitor
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
 
@@ -73,10 +63,6 @@ struct ThumbnailGridView: View {
     @State private var pageAspect = PageAspectSampler()
     private var effectiveCellAspect: CGFloat { pageAspect.aspect }
 
-    private func recordAspectSample(_ aspect: CGFloat) {
-        pageAspect.record(aspect, pageCount: viewModel.pageCount)
-    }
-
     /// 利用できる幅に何列入るか。サムネイルのサイズと横の間隔(どちらも環境設定)から決める。
     ///
     /// 経緯: 最初は`GridItem(.adaptive(minimum: 120))`で幅に応じた自動列数、次にユーザー要望で
@@ -88,38 +74,24 @@ struct ThumbnailGridView: View {
     /// サムネイル1枚の一辺(pt)。環境設定の値を、スライダーが許す範囲へ収めてから使う。
     ///
     /// スライダー経由では範囲外になりようがないが、UserDefaultsを直接書き換えられていた場合に
-    /// 0が入ると、下のcolumnCountの割り算が0除算になり`Int(nan)`で**実行時トラップする**
+    /// 0が入ると、列数(FixedGridColumns)の割り算が0除算になり`Int(nan)`で**実行時トラップする**
     /// (レイアウトが崩れるだけでは済まない)。RecentFilesStore.maxCountが保存件数を
     /// 同じように読み出し時にクランプしているのと同じ考え方。
     private var cellSize: CGFloat {
-        Self.cellSize(from: appearance)
-    }
-
-    /// 上と同じ計算を、Viewのインスタンスを介さずに行う版。ホイールのスクロール量を決める
-    /// NSEventモニタから使う(installGridEventMonitorのコメント参照。あのクロージャは`self`を
-    /// 捕まえてはいけない)。
-    private static func cellSize(from appearance: AppearanceSettings) -> CGFloat {
-        let range = AppearanceSettings.thumbnailGridCellSizeRange
-        return CGFloat(min(max(appearance.thumbnailGridCellSize, range.lowerBound), range.upperBound))
+        CGFloat(AppearanceSettings.thumbnailGridCellSizeRange.clamping(appearance.thumbnailGridCellSize))
     }
 
     /// サムネイル同士の横の間隔(pt)。負の値を弾くためにクランプする(理由はcellSizeと同じ)。
     private var horizontalSpacing: CGFloat {
         let range = AppearanceSettings.thumbnailGridSpacingRange
         return CGFloat(
-            min(max(appearance.thumbnailGridHorizontalSpacing, range.lowerBound), range.upperBound)
+            range.clamping(appearance.thumbnailGridHorizontalSpacing)
         )
-    }
-
-    private func columnCount(forPanelWidth width: CGFloat) -> Int {
-        let available = width - Self.contentPadding * 2
-        let cellWidth = cellSize * effectiveCellAspect
-        return max(1, Int(((available + horizontalSpacing) / (cellWidth + horizontalSpacing)).rounded(.down)))
     }
 
     var body: some View {
         // パネルの大きさは「画像表示領域から、環境設定の余白(上下・左右それぞれ片側の%)を
-        // 引いた残り」。列数はその幅から自動で決まる(columnCount(forPanelWidth:))。
+        // 引いた残り」。列数はその幅から自動で決まる(FixedGridColumns)。
         // このビュー自身は画像表示領域いっぱいに広がり、パネル本体をその中央に置く。
         GeometryReader { geometry in
             let hMargin = geometry.size.width * CGFloat(appearance.thumbnailGridHorizontalMarginPercent) / 100
@@ -129,18 +101,19 @@ struct ThumbnailGridView: View {
             let cellHeight = cellSize
             let cellWidth = cellHeight * effectiveCellAspect
             let gridPixelSize = PageThumbnailImage.pixelSize(forCellHeight: cellHeight)
-            let hSpacing = horizontalSpacing
-            let count = columnCount(forPanelWidth: panelWidth)
+            let grid = FixedGridColumns(
+                availableWidth: panelWidth, itemWidth: cellWidth, spacing: horizontalSpacing, padding: Self.contentPadding,
+                scrollerWidth: 0
+            )
+            let count = grid.count
             // alignment: .top を明示する。GridItemの既定(.center)のままだと、キャプションが
             // 1行のセル(本の直下に置かれた画像。相対パスの行が出ない)だけが行の中で上下中央に
             // 置かれ、**そのセルのサムネイルだけが下にずれて見える**(ユーザー報告)。
             // 上端を揃えれば、キャプションの行数が違ってもサムネイルは必ず一直線に並ぶ。
-            let columns = Array(
-                repeating: GridItem(.fixed(cellWidth), spacing: hSpacing, alignment: .top), count: count
-            )
+            let columns = grid.gridItems(alignment: .top)
             // 固定幅の列はLazyVGridの先頭(左)から詰められるので、グリッド自体の幅を列数ぶんに
             // 絞ってから中央に置く(そうしないと右側だけ余る)。
-            let gridWidth = CGFloat(count) * cellWidth + CGFloat(max(count - 1, 0)) * hSpacing
+            let gridWidth = grid.contentWidth
 
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
@@ -209,7 +182,7 @@ struct ThumbnailGridView: View {
                     // 帳簿の下限セル数: 画面内に収まりうるセル数(列数×見えている行数+先読み分)の
                     // 3倍。これ未満で作り直すと、画面内ぶんの読み直しだけで再び予算へ達して
                     // 作り直しがループしかねない(LazyCellImageBudgetの型コメント参照)。
-                    let rowHeight = Self.gridRowHeight(from: appearance)
+                    let rowHeight = gridRowHeight
                     let visibleCellEstimate = count * (Int((panelHeight / max(rowHeight, 1)).rounded(.up)) + 2)
                     let minimumCellCount = max(visibleCellEstimate * 3, 64)
                     LazyVGrid(columns: columns, spacing: CGFloat(appearance.thumbnailGridVerticalSpacing)) {
@@ -232,7 +205,7 @@ struct ThumbnailGridView: View {
                                     onAspectMeasured: { aspect in
                                         // 複数ページの中央値でこの本のページ比率を決める
                                         // (先頭だけ横長のカバー等に引きずられないため)。
-                                        recordAspectSample(aspect)
+                                        pageAspect.record(aspect, pageCount: viewModel.pageCount)
                                     },
                                     onRetainedImage: { image in
                                         cellImageBudget.note(retaining: image, minimumCellCount: minimumCellCount)
@@ -266,7 +239,7 @@ struct ThumbnailGridView: View {
                     .frame(maxWidth: .infinity)
                     .padding(Self.contentPadding)
                     // ホイール1ノッチあたりのスクロール量を環境設定に従わせるために、裏の
-                    // NSScrollViewを控えておく(installGridEventMonitor参照)。
+                    // NSScrollViewを控えておく(homeGridWheelScroll)。
                     // **ScrollViewの内側**(スクロールされる中身)に置くこと。外側に付けると、
                     // 祖先をたどってもNSScrollViewには行き当たらない(ViewerViewの
                     // 同じアクセサの取り付け位置と同じ理由。実際にここで一度間違えて、
@@ -315,11 +288,15 @@ struct ThumbnailGridView: View {
             .onAppear {
                 // 裏の NSScrollView がまだ見つかっていなくても、試し直しの末に必ず見せる(revealInitially)。
                 DispatchQueue.main.async { revealInitially(columns: count) }
-                installGridEventMonitor()
             }
-            .onDisappear {
-                eventMonitor.remove()
-            }
+            // ホイール1ノッチで「設定した行数」ぶん動かし、ピンチでサムネイルの大きさ(環境設定・上のスライダーと同じ値)を変える。どちらも
+            // ホームのグリッドと同じ部品。ビューアの側のモニタは、ページ一覧の表示中は素通しする(ViewerView.installScrollMonitor)。
+            .homeGridWheelScroll(
+                scrollBox: scrollGeometryBox, distancePerNotch: gridRowHeight * CGFloat(appearance.thumbnailGridWheelScrollRows)
+            )
+            .welcomeGridPinch(
+                scrollBox: scrollGeometryBox, resizing: appearance, \.thumbnailGridCellSize, in: AppearanceSettings.thumbnailGridCellSizeRange
+            )
         }
     }
 
@@ -329,7 +306,7 @@ struct ThumbnailGridView: View {
         let rows = (viewModel.pageCount + max(1, columns) - 1) / max(1, columns)
         let spacing = CGFloat(appearance.thumbnailGridVerticalSpacing)
         let measured = (bounds.contentSize.height - Self.contentPadding * 2 + spacing) / CGFloat(max(rows, 1))
-        return rows > 0 && measured > spacing ? measured : Self.gridRowHeight(from: appearance)
+        return rows > 0 && measured > spacing ? measured : gridRowHeight
     }
 
     /// 今のページの行の、並んだ中身の中での上端・下端と、行の間隔。
@@ -351,7 +328,7 @@ struct ThumbnailGridView: View {
         }
         let (top, bottom, pitch) = currentRow(bounds: bounds, columns: columns)
         // 今のページの行を縦の中央に(届く所まで ―― 先頭の近くでは動かない。開いている間のページ送りと同じ。2026-11-29、利用者の指示)。
-        let centered = min(max(0, (top + bottom) / 2 - bounds.visibleSize.height / 2), bounds.maxY)
+        let centered = (0...bounds.maxY).clamping((top + bottom) / 2 - bounds.visibleSize.height / 2)
         // 見せてよい: 行が並んでいて、見えきっていて、中央(届く所)から半行以内。中身の高さの見積もりが伸びるたびに中央の位置も少し
         // 動くので、ぴったり一致を待つと試し直しが続いて透明の時間が延びる(2026-11-29 のレビュー)。
         let visibleTop = bounds.position.y
@@ -399,9 +376,9 @@ struct ThumbnailGridView: View {
     private func reveal(columns: Int) {
         guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView), bounds.visibleSize.height > 0 else { return }
         let (top, bottom, _) = currentRow(bounds: bounds, columns: columns)
-        let target = min(max(0, (top + bottom) / 2 - bounds.visibleSize.height / 2), bounds.maxY)
-        guard abs(target - bounds.position.y) > 0.5 else { return }
-        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
+        if let y = PanelListScrollTracker.Metrics(bounds).offsetToReveal(top: top, bottom: bottom, mode: .keepCentered) {
+            bounds.scroll(to: CGPoint(x: bounds.position.x, y: y))
+        }
     }
 
     #if DEBUG
@@ -434,151 +411,12 @@ struct ThumbnailGridView: View {
     /// **ユーザーが感覚で決める量**だからで、数pxの誤差はそのまま設定値の微差に埋もれる。
     /// キャプションの高さは、SwiftUIの標準的な行間(フォントサイズの約1.3倍)と、
     /// セル内VStackのspacing(4pt)から求めている。
-    private static func gridRowHeight(from appearance: AppearanceSettings) -> CGFloat {
+    private var gridRowHeight: CGFloat {
         let captionHeight: CGFloat = appearance.thumbnailGridCaptionStyle == .none
             ? 0
-            : (appearance.thumbnailGridCaptionFontSize * 1.3).rounded(.up) + 4
-        return cellSize(from: appearance) + captionHeight
+            : appearance.thumbnailGridCaptionFontSize.estimatedLineHeight + 4
+        return cellSize + captionHeight
             + CGFloat(appearance.thumbnailGridVerticalSpacing)
-    }
-
-    /// このスクロールイベントが、トラックパッド(や Magic Mouse の指でなぞる操作)ではなく
-    /// **物理マウスホイールのノッチ**によるものか。
-    ///
-    /// 判定は**このアプリの他の箇所と同じ`phase`/`momentumPhase`で行う**
-    /// (ViewerView.installScrollMonitorの`isTrackpadOriginated`と同じ式)。指でなぞる操作だけが
-    /// phaseを伴い、ホイールのノッチは解像度に関わらず常に空になる。
-    ///
-    /// バグ修正(ユーザー報告): ここは当初`!event.hasPreciseScrollingDeltas`だった。そのため
-    /// **「ホイール1ノッチのスクロール行数」が一度も適用されていなかった。** 高解像度
-    /// スクロールに対応した最近のマウス(報告者の環境はLogitech MX Anywhere 3S)は、
-    /// 物理ホイールであっても`hasPreciseScrollingDeltas == true`で届くためである。
-    /// 統合ログで実測した1ノッチぶんの値:
-    ///
-    ///     precise=YES phase=0 momentum=0 scrollingDeltaY=-13.0 deltaY=-1.0
-    ///
-    /// つまり以前の条件では、ホイールを回しても常に「トラックパッド」と見なして素通しして
-    /// いた。ここだけ他と違う条件を使っていたこと自体が誤りだった。
-    private static func isWheelOriginated(_ event: NSEvent) -> Bool {
-        event.phase.isEmpty && event.momentumPhase.isEmpty
-    }
-
-    /// ページ一覧の上でのマウスホイール・トラックパッドのピンチを自前で扱うNSEventローカルモニタ。
-    /// 受け持つのは次の2つで、どちらも「本当にこのグリッドの上での操作か」の判定
-    /// (下記のヒットテスト)を共有するため、1つのモニタにまとめてある。
-    ///
-    /// - **ホイール**: 1ノッチあたりのスクロール量を環境設定(thumbnailGridWheelScrollRows)に
-    ///   従わせる(handleWheel参照)。
-    /// - **ピンチ**: サムネイルの大きさ(thumbnailGridCellSize)を拡大縮小する
-    ///   (handleMagnify参照。ユーザー要望)。
-    ///
-    /// ■ 対象を物理マウスホイールだけに絞っている(ホイール側)
-    /// トラックパッドは1回の操作が細かいイベントの連なりとして届くため「1回ぶん」に
-    /// 意味が無い。指の動きにそのまま追従する既定の挙動をそのまま通す(環境設定の
-    /// invertTwoFingerScrollingが逆にトラックパッド側だけを対象にしているのと同じ考え方で、
-    /// 両者は操作の質が違い、片方に合う値がもう片方では極端になる)。判定は
-    /// `isWheelOriginated(_:)`(そちらのコメントに実測値と、以前の誤りの経緯)。
-    ///
-    /// ■ 判定は「実際にこのグリッドへ届くクリックか」(矩形の内外ではない)
-    /// ヒットテストで、そのポインタ位置にあるビューがこのScrollViewの子孫かどうかを見る。
-    /// 矩形の内外だけで判定すると、**上に重なっているものを無視してしまう** ―― サイドパネルを
-    /// 自動表示(ホバーで手前に浮かせる)しているとき、パネルはページ一覧の上に重なるので、
-    /// その一覧をスクロールしようとしたホイールをこちらが横取りしてしまい、サイドパネルが
-    /// 一切スクロールできなくなる(ViewerView.installScrollMonitorがisSidePanelFloatingOverlayを
-    /// 見ているのと同じ問題)。ヒットテストなら、重なりの有無を問わず常に正しく判定できる。
-    /// パネル上部の見出し・サムネイルサイズのスライダーの上でも、同じ理由で素通しする。
-    ///
-    /// ■ 既定のスクロールは行わせない(nilを返す)
-    /// 自前で動かしたうえでイベントも通すと、AppKitの既定のスクロールと二重になって
-    /// 設定した量の何倍も動いてしまう。ピンチ側も同じ理由でnilを返す。
-    ///
-    /// なお、ViewerView側のスクロールモニタはページ一覧の表示中は素通し(return event)
-    /// なので、こちらと競合しない(ViewerView.installScrollMonitor参照)。ピンチによる**画像の**
-    /// 拡大(ViewerView.handleMagnify)も、そのガードの内側にあるので走らない ――
-    /// ページ一覧を開いている間、ピンチの意味はサムネイルの大きさへ切り替わる。
-    ///
-    /// ■ クロージャが`self`を捕まえないようにしてある(重要)
-    /// このViewは`viewModel`(ViewerViewModel、本ごとのPageLoaderと画像キャッシュを持つ)を
-    /// 保持している。`self`を捕まえると、モニタの取り外しに一度でも失敗しただけで、
-    /// その本のキャッシュがプロセスの生存期間ずっと解放されなくなる。取り外しは
-    /// `.onDisappear`頼みで、SwiftUIがウインドウを閉じたときに必ず呼ぶとは限らない
-    /// (このリポジトリで実際に確認されている挙動。ViewerViewが各モニタの取り外しを
-    /// `handleOnDisappear`にも二重に置いているのはそのため)。
-    /// そこで、クロージャが触るのは`scrollGeometryBox`(小さな入れ物)と
-    /// `appearance`(外観の揃い。アプリ全体で2つだけ)だけに限り、寸法の計算も`static`にしてある。
-    private func installGridEventMonitor() {
-        let scrollGeometryBox = self.scrollGeometryBox
-        let appearance = self.appearance
-        eventMonitor.install(matching: [.scrollWheel, .magnify]) { event in
-            guard let scrollView = scrollGeometryBox.scrollView, EventMonitor.isEvent(event, over: scrollView) else { return event }
-
-            switch event.type {
-            case .magnify:
-                return Self.handleMagnify(event, appearance: appearance)
-            default:
-                return Self.handleWheel(event, appearance: appearance, scrollGeometryBox: scrollGeometryBox)
-            }
-        }
-    }
-
-    /// トラックパッドのピンチイン・ピンチアウトで、サムネイルの大きさを変える(ユーザー要望)。
-    /// 変更先は環境設定と同じ値(thumbnailGridCellSize)なので、パネル上部のスライダーの
-    /// つまみもその場で動き、指を離した大きさがそのまま次回にも引き継がれる。
-    ///
-    /// `event.magnification`は1イベントぶんの**変化量**なので、現在の大きさに
-    /// `(1 + magnification)`を掛けて積み上げる(ビューアの画像のピンチ拡大と同じ扱い。
-    /// ViewerView.handleMagnifyのコメントに、足し込みではいけない理由がある)。
-    ///
-    /// 10pt刻みへ丸めたりはしない ―― 丸めると、指をゆっくり動かしている間の1イベントぶんの
-    /// 変化が刻みより小さくなり、**現在値から計算し直すたびに同じ値へ戻って一切動かなくなる**。
-    /// 環境設定のスライダーは10pt刻みだが、途中の値を与えても位置は正しく描かれる
-    /// (次にスライダーを掴んだときに刻みへ吸着するだけ)。
-    ///
-    /// `self`を捕まえないこと(installGridEventMonitorのコメント参照)。そのためstaticにしてある。
-    private static func handleMagnify(_ event: NSEvent, appearance: AppearanceSettings) -> NSEvent? {
-        guard event.magnification != 0 else { return event }
-        let range = AppearanceSettings.thumbnailGridCellSizeRange
-        let next = Double(cellSize(from: appearance) * (1 + CGFloat(event.magnification)))
-        let clamped = min(max(next, range.lowerBound), range.upperBound)
-        // 上限・下限に張り付いている間、同じ値を書き込み続けない(@Publishedの通知と
-        // UserDefaultsへの書き込みが、指を動かしている間ずっと空振りで走るのを避ける)。
-        if clamped != appearance.thumbnailGridCellSize {
-            appearance.thumbnailGridCellSize = clamped
-        }
-        // 既定の処理(SwiftUIのScrollViewは既定でmagnificationを受け付けないが、将来にわたって
-        // 二重に処理されないことを保証するため)へは渡さない。
-        return nil
-    }
-
-    /// 物理マウスホイール1ノッチぶんのスクロール量を、環境設定に従わせる
-    /// (installGridEventMonitorのコメント参照)。`self`を捕まえないことが要るためstatic。
-    private static func handleWheel(
-        _ event: NSEvent, appearance: AppearanceSettings, scrollGeometryBox: ScrollGeometryBox
-    ) -> NSEvent? {
-        guard isWheelOriginated(event), event.deltaY != 0 else { return event }
-        guard let bounds = ScrollViewBounds(scrollGeometryBox.scrollView) else { return event }
-
-        let rows = appearance.thumbnailGridWheelScrollRows
-        let distance = gridRowHeight(from: appearance) * CGFloat(rows)
-        var position = bounds.position
-        // ■ ノッチ数は`scrollingDeltaY`ではなく`deltaY`から取る
-        // `scrollingDeltaY`の単位は機器によって変わる ―― 従来のホイールは「行」だが、
-        // 高解像度ホイールは「ポイント」で届く(実測で1ノッチ=13.0)。これに行の高さを
-        // 掛けると、1ノッチで13行ぶん飛ぶことになる。
-        // 一方`deltaY`はどちらの機器でも**1ノッチ=±1**に正規化されている
-        // (実測値は上のisWheelOriginatedのコメント参照)ので、「1ノッチあたり何行」という
-        // この設定の意味とそのまま噛み合う。
-        //
-        // 符号: deltaYは「システム設定のナチュラルなスクロール」を反映済みの値で、
-        // 上へ回すと正になる。positionは下へ進むほど増える向きなので反転させる。
-        // 大きさをそのまま掛けているのは、速く回すとAppKitが1イベントへ複数ノッチ分を
-        // まとめてくる(実測で-3〜-6)ため、その加速をそのまま活かすため。
-        position.y -= event.deltaY * distance
-        // アニメーションは付けない。「1ノッチ = N行」をそのまま目に見える動きにするため
-        // (連続して回したときにアニメーション同士が競合して、行数と実際の移動量が
-        // 食い違って見えるのも避けられる)。可動範囲へのクランプはscroll(to:)が行う。
-        bounds.scroll(to: position)
-        return nil
     }
 }
 
@@ -714,7 +552,7 @@ private struct ThumbnailCell: View {
             }
             image = await viewModel.loadGridThumbnail(at: index, maxPixelSize: pixelSize)
             if let image, image.height > 0 {
-                onAspectMeasured(CGFloat(image.width) / CGFloat(image.height))
+                onAspectMeasured(image.aspectRatio)
             }
             if let image {
                 onRetainedImage(image)
@@ -748,14 +586,8 @@ private struct ThumbnailCell: View {
     }
 
     /// このページの本の中での居場所(ファイル名 + 書庫内フォルダ/入れ子書庫の相対パス。
-    /// PageRef.location(inBookAt:)参照)。範囲外(理論上は起こらないはずだが、念のため)の
-    /// 場合は空のファイル名にしておく。
-    private var location: PageLocation {
-        guard viewModel.book.pages.indices.contains(index) else {
-            return PageLocation(fileName: "", folderPath: nil)
-        }
-        return viewModel.book.pages[index].location(inBookAt: viewModel.book.sourceURL)
-    }
+    /// PageRef.location(inBookAt:)参照)。
+    private var location: PageLocation { viewModel.book.location(ofPageAt: index) }
 }
 
 

@@ -337,11 +337,10 @@ struct ContentView: View {
             // 強調する。
             .overlay {
                 // インスペクタの列(表紙の外)の上にある間も同じ縁を出す(そこではこの受け口が反応しない。AppState.isInnerFileDropTargeted)。
-                if isFileDropTargeted || appState.isInnerFileDropTargeted, !HomeBookDragTracker.isDragging(from: appState) {
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.accentColor, lineWidth: 4)
-                        .allowsHitTesting(false)
-                }
+                TargetBorder(
+                    shape: RoundedRectangle(cornerRadius: 8),
+                    isTarget: (isFileDropTargeted || appState.isInnerFileDropTargeted) && !HomeBookDragTracker.isDragging(from: appState),
+                    lineWidth: 4)
             }
             .animation(.easeInOut(duration: 0.12), value: isFileDropTargeted || appState.isInnerFileDropTargeted)
     }
@@ -1021,12 +1020,8 @@ struct ContentView: View {
         // 見えるようになるまで待つ(透明のままフルスクリーンにすると、切り替えの途中で現れる)。
         if preferences.launchFullScreen {
             Task { @MainActor [weak appState] in
-                var waits = 0
                 @MainActor func isShown(_ window: NSWindow?) -> Bool { (window?.isVisible ?? false) && (window?.alphaValue ?? 0) > 0 }
-                while !isShown(appState?.hostWindow), waits < 60 {
-                    try? await Task.sleep(for: .milliseconds(50))
-                    waits += 1
-                }
+                await Task.poll(every: .milliseconds(50), limit: 60) { isShown(appState?.hostWindow) }
                 guard let window = appState?.hostWindow, isShown(window),
                       !window.styleMask.contains(.fullScreen) else { return }
                 window.toggleFullScreen(nil)
@@ -1116,32 +1111,21 @@ struct ContentView: View {
         Task { @MainActor in
             // appState.hostWindowはWindowAccessor経由で設定されるため、間に合っていない
             // ごく短い間だけ待つ。
-            var window: NSWindow?
-            for _ in 0..<20 {
-                if let found = appState.hostWindow {
-                    window = found
-                    break
-                }
-                try? await Task.sleep(nanoseconds: 25_000_000)
-            }
-            guard let window else { return }
+            guard let window = await Task.poll(every: .milliseconds(25), limit: 20, { appState.hostWindow }) else { return }
             // ここでorderOut(隠す)をしてしまうと、タブグループへの参加自体が解除されて
             // しまうらしく、下のtabbedWindows判定が常に「単独」と誤判定されてしまうことが
             // 分かった。そのため、判定が終わるまで何もせずそのまま(表示された状態)で待つ
             // (不正なケースでは、閉じるまでのごく短い間だけ画面に映ってしまうが許容する)。
 
             // タブグループへの追加が完了するまで、少し待ちながら繰り返し確認する。
-            for _ in 0..<20 {
-                if (window.tabbedWindows?.count ?? 1) > 1 {
-                    // 正当な新しいタブ。主ウインドウとして登録したりperformLaunchActionsIfNeeded
-                    // を行ったりはせず、通常のウインドウ/タブと同様に最低限のセットアップだけ
-                    // 行う(すでに表示されているので、あらためて表示し直す必要はない)。
-                    isConfirmedLegitimateWindow = true
-                    connectWindowState()
-                    launchCoordinator.registerOpenAppState(appState)
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 25_000_000)
+            if await Task.poll(every: .milliseconds(25), limit: 20, until: { (window.tabbedWindows?.count ?? 1) > 1 }) {
+                // 正当な新しいタブ。主ウインドウとして登録したりperformLaunchActionsIfNeeded
+                // を行ったりはせず、通常のウインドウ/タブと同様に最低限のセットアップだけ
+                // 行う(すでに表示されているので、あらためて表示し直す必要はない)。
+                isConfirmedLegitimateWindow = true
+                connectWindowState()
+                launchCoordinator.registerOpenAppState(appState)
+                return
             }
             // 最後までどのタブグループにも加わらなければ、不正な空ウインドウと判断して閉じる。
             window.close()
@@ -1428,34 +1412,24 @@ struct ContentView: View {
     /// どちらかを満たさない場合は復元を断念してnilを返す(ウェルカム画面のまま。エラーは
     /// 表示しない)。
     private func resolveLastActiveBookURLIfUnchanged(bookmarkData: Data) async -> URL? {
-        struct Probe: Sendable {
-            let url: URL
-            let modificationDate: Date?
-            let fileSize: Int64?
-        }
         // ブックマークの解決・存在確認・更新日時とサイズの読み取りは、メインの外で(performLaunchActionsIfNeeded のコメント)。
         let recordedPath = LastActiveBookStore.recordedPath(defaults: .app) ?? "/"
-        let answer = await FileSystem.read(at: URL(filePath: recordedPath)) { access -> Probe? in
+        let answer = await FileSystem.read(at: URL(filePath: recordedPath)) { access -> (url: URL, facts: BookSourceFacts)? in
             guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData, access: access) else { return nil }
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            let info = try? access.info(url, followingLinks: false, [.dates, .fileSize]).get()
-            return Probe(url: url, modificationDate: info?.modified, fileSize: info?.fileSize.map(Int64.init))
+            return (url, BookSourceFacts.probe(url, makesBookmark: false, access: access))
         }
         guard let probe = answer ?? nil else { return nil }
 
-        let bookID = probe.url.path
-        // 行は窓口の写しから。重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)。
-        guard let state = ReadingStates(records: Records.required(records)).entry(forBookID: bookID)?.row,
-              let recordedModificationDate = state.recordedSourceModificationDate else {
-            // 指紋の記録がまだない(初めて記録される、またはこの仕組みを導入する前の
-            // データ)場合は、比較のしようがないので復元してよいものとして扱う。
-            return probe.url
-        }
-        guard recordedModificationDate == probe.modificationDate,
-              state.recordedSourceFileSize == probe.fileSize else {
-            return nil
-        }
+        // 行は窓口の写しから。重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)。指紋の記録がまだない(この仕組みを導入する前の
+        // データ)場合は、比較のしようがないので復元してよいものとして扱う(looksReplaced)。
+        guard let state = ReadingStates(records: Records.required(records)).entry(forBookID: probe.url.path)?.row else { return probe.url }
+        // ページ数は本を読み込まないと分からないので、記録と同じとして比べる。
+        let current = ContentFingerprint.Snapshot(
+            pageCount: state.recordedPageCount ?? 0, modificationDate: probe.facts.modificationDate, fileSize: probe.facts.fileSize,
+            isDirectory: probe.facts.isDirectory)
+        guard !ContentFingerprint.looksReplaced(recorded: .init(state), current: current) else { return nil }
         return probe.url
     }
 

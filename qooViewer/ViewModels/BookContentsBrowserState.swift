@@ -61,8 +61,7 @@ final class BookContentsBrowserState: ObservableObject {
         var scrollOffset: CGFloat?
     }
 
-    private var backStack: [HistoryEntry] = []
-    private var forwardStack: [HistoryEntry] = []
+    private var history = NavigationHistory<HistoryEntry>()
     /// 移った階層の一覧を、読み終えたらどの位置から見せるか(先頭、または戻る/進むで離れたときの位置)。画面が新しい一覧を
     /// 測れたときに `takeArrivalOffsetIfMeasured` で 1 度だけ使う。publish しない(一覧の差し替えの知らせに乗って届く)。
     private var arrivalOffset: CGFloat?
@@ -166,14 +165,14 @@ final class BookContentsBrowserState: ObservableObject {
     private var awaitsSteppedInListing = false
     private var steppedInPageRequestSerial = 0
 
-    var canGoBack: Bool { !backStack.isEmpty }
-    var canGoForward: Bool { !forwardStack.isEmpty }
+    var canGoBack: Bool { history.canGoBack }
+    var canGoForward: Bool { history.canGoForward }
     /// 上記の理由により「1階層上へ」は常に「戻る」と一致する。
     var canGoUp: Bool { canGoBack }
     /// 今、本自身のルート階層(本のファイル/フォルダそのもの)を見ているかどうか。
-    /// backStackが空 = ここまで一度もnavigate/revealCurrentPageで深さが増えていないか、
+    /// 戻る先が無い = ここまで一度もnavigate/revealCurrentPageで深さが増えていないか、
     /// goBackで完全に戻り切った状態、のいずれか。
-    private var isAtRootLevel: Bool { backStack.isEmpty }
+    private var isAtRootLevel: Bool { !canGoBack }
 
     /// 今のフォルダ/ネストした書庫の名前。ルート階層にいるときはnil(SidePanelViewはこれが
     /// nilならボタン下の名前表示を省略する)。ユーザー要望: 本の中の階層を移動しているときは、
@@ -201,17 +200,12 @@ final class BookContentsBrowserState: ObservableObject {
             if !prefix.isEmpty {
                 // 仮想フォルダの中 ― prefixは"chapter1/nested/"のように末尾"/"付きなので、
                 // 末尾のスラッシュを除いた最後の要素がそのままフォルダ名。
-                return lastComponent(prefix.hasSuffix("/") ? String(prefix.dropLast()) : prefix)
+                return (prefix as NSString).lastPathComponent
             }
             // prefixが空 ― ネストした書庫そのものの直下。ファイル名はmatchKeyPrefix
             // (踏み込んだ書庫エントリのパスの積み重ね)の末尾の要素から取る。
-            return matchKeyPrefix.map(lastComponent)
+            return matchKeyPrefix.map { ($0 as NSString).lastPathComponent }
         }
-    }
-
-    private static func lastComponent(_ path: String) -> String {
-        guard let slash = path.range(of: "/", options: .backwards) else { return path }
-        return String(path[slash.upperBound...])
     }
 
     /// 本がフォルダ、対応アーカイブ形式(zip/cbz/rar/cbr/7z/cb7)、直接渡された画像ファイル、StackNest の本
@@ -300,8 +294,7 @@ final class BookContentsBrowserState: ObservableObject {
     func releaseResources() {
         // 階層のスタックが握っているOpenArchiveも手放す(これが最後の持ち主なら、
         // その場で一時ファイルが消える)。
-        backStack.removeAll()
-        forwardStack.removeAll()
+        history = NavigationHistory()
         arrivalOffset = nil
         current = (.imageFileList([]), nil)
         root = current
@@ -473,8 +466,7 @@ final class BookContentsBrowserState: ObservableObject {
         }
         switch result {
         case .success(let next?):
-            backStack.append(currentHistoryEntry())
-            forwardStack.removeAll()
+            history.visit(leaving: currentHistoryEntry())
             // 踏み込んだ先は先頭から(以前は前の一覧の位置のまま見せていた)。
             arrivalOffset = 0
             arrivalKeepsCentered = false
@@ -563,7 +555,7 @@ final class BookContentsBrowserState: ObservableObject {
             // BookLoader側と同じ処理が2つ存在していた。
             //
             // **解決役のLRUには載せない(openTransient)。** 開いた書庫の寿命は、この下段ブラウザの
-            // 移動履歴(current / backStack / forwardStack)がそのまま持つ ―― そしてその履歴は
+            // 移動履歴(current / history)がそのまま持つ ―― そしてその履歴は
             // 「今いる枝」しか保持しない(深さは最大でも入れ子の上限)。LRUにも載せると、
             // 履歴が持っているぶんとは別に予算いっぱいまで溜まり、ビューア側のぶんと二重に
             // ディスクを使うことになる。戻る/進むで同じ階層へ戻ったときは履歴が持っている
@@ -597,18 +589,14 @@ final class BookContentsBrowserState: ObservableObject {
         epub.pages.map { ($0.entryPath as NSString).lastPathComponent }
     }
 
-    func goBack() { moveInHistory(from: \.backStack, to: \.forwardStack) }
+    func goBack() { arrive(at: history.goBack(leaving: currentHistoryEntry())) }
 
-    func goForward() { moveInHistory(from: \.forwardStack, to: \.backStack) }
+    func goForward() { arrive(at: history.goForward(leaving: currentHistoryEntry())) }
 
-    private func moveInHistory(
-        from source: ReferenceWritableKeyPath<BookContentsBrowserState, [HistoryEntry]>,
-        to other: ReferenceWritableKeyPath<BookContentsBrowserState, [HistoryEntry]>
-    ) {
-        guard let entry = self[keyPath: source].popLast() else { return }
+    private func arrive(at entry: HistoryEntry?) {
+        guard let entry else { return }
         historyMoveSerial &+= 1
         awaitsSteppedInListing = false
-        self[keyPath: other].append(currentHistoryEntry())
         // 戻り先を離れたときの位置へ(位置が無ければ先頭から)。
         arrivalOffset = entry.scrollOffset ?? 0
         arrivalKeepsCentered = false
@@ -628,7 +616,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// たどり直して対象を含む階層を探し、そこへ切り替える(resolveLevel参照)。
     ///
     /// resolveLevelが返すpathは、ルートから対象の直前の階層まで「navigate(_:)を1回ずつ
-    /// 手動で辿った場合と全く同じ」経路になるようbackStackを丸ごと置き換える(単に直前の
+    /// 手動で辿った場合と全く同じ」経路になるよう履歴を丸ごと置き換える(単に直前の
     /// currentを1件pushするだけだと、goUp()がその直前の階層 ― ページ送りで通り過ぎた
     /// 別の書庫など、対象の実際の親ではない場所 ― に戻ってしまう不具合になっていた。
     /// ユーザー報告: ページ送りで書庫ファイルを移動した後「1階層上へ」を押すと、1つ前の
@@ -735,8 +723,7 @@ final class BookContentsBrowserState: ObservableObject {
 
     /// 探し当てた階層へ切り替える。一覧は探すときに作ったものを使う(同じ並び順で作ってあるので、取り直さない)。
     private func applyResolvedLevel(_ resolved: ResolvedPlace, sortKeys: [String]) {
-        backStack = resolved.path.map { HistoryEntry(place: $0, scrollOffset: nil) }
-        forwardStack.removeAll()
+        history = NavigationHistory(path: resolved.path.map { HistoryEntry(place: $0, scrollOffset: nil) })
         // ページ送りで別の階層へ移った: 先頭から置き、今のページの行を中央に保つ(ページ送りの決まり。続けて読んで次の章へ移ったときは、
         // その章の最初の行なので先頭のまま ―― 中央まで寄せられない。2026-11-29、利用者の指示)。
         arrivalOffset = 0
@@ -766,7 +753,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 繰り返すだけなので、BookLoaderのsortKey組み立て方やアーカイブ形式ごとの違いを
     /// このメソッド自身が知る必要が無い)。見つからなければnil(matchKeyは必ずこの本の
     /// 実在するページのsortKeyのはずなので通常は起きないが、途中でI/Oエラーが起きた場合
-    /// などの防御)。pathは[root, ..., 対象の直前の階層]の順(backStackへそのまま代入できる
+    /// などの防御)。pathは[root, ..., 対象の直前の階層]の順(履歴へそのまま代入できる
     /// 並び)。
     ///
     /// 2026-09-27 から、ルートからの前半(reader の要らない容器)は `BookInternalBrowsing.walk` が裏で辿り、ここは書庫・PDF・EPUB を

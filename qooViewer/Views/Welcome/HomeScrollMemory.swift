@@ -158,7 +158,7 @@ final class HomeScrollRestorer {
         if !usesLastGeometry { lastReachableY = nil }
         pendingY = y
         let mine = serial
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+        Task.after(.milliseconds(400)) { [weak self] in
             guard let self, self.serial == mine, let pending = self.pendingY else { return }
             self.pendingY = nil
             let target = min(pending, self.lastReachableY ?? pending)
@@ -172,7 +172,7 @@ final class HomeScrollRestorer {
     private func land(at y: CGFloat) {
         landingY = y
         let mine = serial
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        Task.after(.milliseconds(250)) { [weak self] in
             guard let self, self.serial == mine, self.landingY != nil else { return }
             self.landingY = nil
         }

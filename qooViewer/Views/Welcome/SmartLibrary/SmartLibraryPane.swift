@@ -235,12 +235,7 @@ struct SmartLibrarySidebar: View {
         // ファイルブラウザ・Finder からフォルダを落として足す(2026-09-23)。シークレットウインドウでは受けない(ウインドウ全体の
         // 「本を開く」へ回る)。このウインドウのホームから運び出している本は受けない(HomeBookDragTracker)。
         .overlay {
-            if isFolderDropTargeted {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                    .padding(-4)
-                    .allowsHitTesting(false)
-            }
+            TargetBorder(shape: RoundedRectangle(cornerRadius: 6), isTarget: isFolderDropTargeted).padding(-4)
         }
         .fileURLDropTarget(
             isEnabled: allowsEditing, isTargeted: $isFolderDropTargeted,
@@ -363,6 +358,41 @@ struct SmartSidebarHeader<Trailing: View>: View {
     }
 }
 
+/// 左ペインの行の中身(アイコン・名前・印・右端の数)。コレクションの画面の左ペインも同じものを使う(CollectionSidebar)。
+struct SidebarRowLabel: View {
+    var systemImage: String?
+    let title: String
+    let count: Int?
+    let isSelected: Bool
+    var needsAttention = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .frame(width: 16)
+            }
+            Text(verbatim: title.isEmpty ? " " : title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if needsAttention {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .toolTip("This synced collection needs your attention.")
+            }
+            if let count {
+                Text(verbatim: "\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+            }
+        }
+        // 選択中は不透明な地があるので輪郭は掛けない。
+        .panelOutlinedContent(isEnabled: !isSelected)
+    }
+}
+
 /// スマートシェルフの行(選んでいる行はアクセントの地。本棚のチップと同じ強調)。
 private struct SmartSidebarRow: View {
     let systemImage: String
@@ -372,24 +402,11 @@ private struct SmartSidebarRow: View {
     let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: systemImage)
-                .frame(width: 16)
-            Text(verbatim: title.isEmpty ? " " : title)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                // 省略された名前の全体(2026-10-12)。
-                .toolTip(title)
-            Spacer(minLength: 4)
-            if let count {
-                Text(verbatim: "\(count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-            }
-        }
+        SidebarRowLabel(systemImage: systemImage, title: title, count: count, isSelected: isSelected)
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .panelOutlinedContent(isEnabled: !isSelected)
+        // 省略された名前の全体(2026-10-12)。
+        .toolTip(title)
         .selectionFill(isSelected, cornerRadius: 5)
         .contentShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .onTapGesture(perform: action)
@@ -636,7 +653,7 @@ private struct SmartFacetPanel: View {
         var all = counts.map(\.value)
         for value in pinnedValues.union(selected) where countByValue[value] == nil { all.append(value) }
         all.sort(by: SmartFacetValue.precedes)
-        let needle = LibrarySearchQuery.normalized(query.trimmingCharacters(in: .whitespaces))
+        let needle = LibrarySearchQuery.normalized(query.trimmed)
         var pinned: [Row] = []
         var others: [Row] = []
         for value in all {
@@ -871,7 +888,7 @@ private struct SmartFilterPopUpButton: NSViewRepresentable {
         }
         coordinator.onSelect = onSelect
         button.onPress = onPress
-        button.toolTip = items.indices.contains(selectedIndex) ? items[selectedIndex] : nil
+        button.toolTip = items[safe: selectedIndex] ?? nil
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: PopUp, context: Context) -> CGSize? {
@@ -940,7 +957,7 @@ private struct SmartFilterPicker<Value: Hashable>: View {
                 items: [locale.text("Any"), nil] + titles,
                 selectedIndex: selectedIndex,
                 onSelect: { [options] index in
-                    selection = index >= 2 && options.indices.contains(index - 2) ? options[index - 2].0 : nil
+                    selection = options[safe: index - 2]?.0
                 }
             )
         }
@@ -978,7 +995,7 @@ struct SmartLibraryContent: View {
     @FocusState private var isGridFocused: Bool
     /// 余白から帯を引いてまとめて選ぶ(MarqueeSelection。`@State` で持つだけで購読しない理由は HomeShelfGrid の同じ宣言)。
     @State private var marquee = MarqueeSelection()
-    /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
+    /// 右クリックの相手の枠(TargetBorder)。
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
 
     /// 「本が見つかりません」の相手と理由(2026-10-04 の監査 O-5。以前はパスだけで、理由を書き分けなかった)。
@@ -1017,9 +1034,8 @@ struct SmartLibraryContent: View {
     @State private var collectionMenuCache = CollectionMenuCacheBox()
     /// 出している「本の書き出し」のシート。
     @State private var exportRequest: BookExportRequest?
-    /// レイアウトの DB が変わった回数(本ごとの「切り取るときに残す位置」を読み直す契機。`cropAnchor(for:)`)。
-    /// LayoutStore はこの種の変更で publish しない(CoverOverrideController.revision のコメント)ので、知らせを数える。
-    @State private var layoutRevision = 0
+    /// 本ごとの「切り取るときに残す位置」が変わったら描き直す(`cropAnchor(for:)`)。
+    @StateObject private var layoutChange = LayoutChangeRedraw()
 
     private static let spacing: CGFloat = 16
     private static let gridPadding: CGFloat = 16
@@ -1060,9 +1076,6 @@ struct SmartLibraryContent: View {
             _ = WindowSheet.runAsFinderDialog(NSAlert(
                 missing.reason.dialogTitle(name: (missing.path as NSString).lastPathComponent, locale: locale), "", .plain(locale.text("OK"))))
             missingBook = nil
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
-            layoutRevision &+= 1
         }
         .bookExportSheet($exportRequest, allowsCoverSelection: !appState.isPrivateWindow)
         // メニューバーの「Finder で表示」「ファイルブラウザで表示」(2026-09-23。選んでいる 1 冊。HomeMenuState.singleSmartBookTarget)。
@@ -1192,10 +1205,8 @@ struct SmartLibraryContent: View {
     /// その本の表紙を切るときに残す位置(2026-09-23、利用者の要望)。ライブラリと同じく**本ごとの指定
     /// (`BookLayoutSettings.coverCropAnchor`)があればそれ、無ければ環境設定の既定**(ライブラリでは既定がライブラリの設定)。
     /// 本ごとの指定の列はライブラリと共有 ―― 1 冊の表紙の見せ方は、どこに並べても同じ所を残す。
-    /// `layoutRevision` を読んで、指定が変わったら描き直させる。
     private func cropAnchor(for book: SmartBook) -> CoverCropAnchor {
-        _ = layoutRevision
-        return layoutStore.bookLayoutSettings(forBookID: book.id)?.coverCropAnchor ?? preferences.smartLibraryCoverCropAnchor
+        layoutStore.coverCropAnchor(forBookID: book.id) ?? preferences.smartLibraryCoverCropAnchor
     }
 
     /// 帳簿の下限セル数(HomeShelfGrid と同じ見積もり。表紙 + 下の 2 行)。
@@ -1219,14 +1230,10 @@ struct SmartLibraryContent: View {
     }
 
     /// 列の数(グリッドの割り付けと同じ式)。矢印キーの上下の移動量と、行の位置の割り出しに使う。
-    private var columnCount: Int {
-        WelcomeGridColumns(
-            availableWidth: gridSize.width, itemWidth: state.coverSize, spacing: Self.spacing, padding: Self.gridPadding
-        ).count
-    }
+    private var measuredColumns: FixedGridColumns { columns(in: gridSize.width) }
 
-    private func rowCount(columns: Int) -> Int {
-        (state.gridItems.count + columns - 1) / max(1, columns)
+    private func columns(in width: CGFloat) -> FixedGridColumns {
+        FixedGridColumns(availableWidth: width, itemWidth: state.coverSize, spacing: Self.spacing, padding: Self.gridPadding)
     }
 
     /// グリッド1行ぶんの間隔(表紙の高さ + 下の文字2行 + 行間)。ホイール1ノッチのスクロール量が使う。
@@ -1237,7 +1244,7 @@ struct SmartLibraryContent: View {
     /// 使っている概算の 30 とほぼ同じ。
     static func gridRowPitch(coverSize: CGFloat, coverShape: SmartLibraryCoverShape, appearance: AppearanceSettings) -> CGFloat {
         let fontSize = appearance.smartLibraryCaptionFontSize
-        let caption = (fontSize * 1.3).rounded(.up) * 2 + 1 + 4
+        let caption = fontSize.estimatedLineHeight * 2 + 1 + 4
         return coverSize * coverShape.heightRatio + caption + Self.spacing
     }
 
@@ -1254,10 +1261,7 @@ struct SmartLibraryContent: View {
     /// 行の位置を割り出せるよう、セルの高さは揃えてある(`SmartCaptionLines`。下の文字は常に 2 行ぶん)。
     private var grid: some View {
         GeometryReader { proxy in
-            let columns = WelcomeGridColumns(
-                availableWidth: proxy.size.width, itemWidth: state.coverSize,
-                spacing: Self.spacing, padding: Self.gridPadding
-            )
+            let columns = columns(in: proxy.size.width)
             ScrollView {
                 LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: Self.spacing) {
                     ForEach(state.gridItems) { item in
@@ -1334,7 +1338,7 @@ struct SmartLibraryContent: View {
                     scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
                 }
                 #endif
-                if scrollTracker.update(newValue, rowCount: rowCount(columns: columns.count)), let pendingReveal {
+                if scrollTracker.update(newValue, rowCount: columns.rows(forItemCount: state.gridItems.count)), let pendingReveal {
                     reveal(pendingReveal)
                 }
             }
@@ -1351,6 +1355,7 @@ struct SmartLibraryContent: View {
         // HomeScrollRestorer の型コメント「戻し終えるまで隠す」)。GeometryReader の中ではなくここで読む(戻し終えたことを
         // Observation で確実にこの body へ届けるため)。
         .opacity(scrollRestorer.conceals(memory: state.scrollMemory, key: state.scrollKey(for: .grid)) ? 0 : 1)
+        .welcomeGridPinch(scrollBox: scrollBox, resizing: state, \.coverSize, in: SmartLibraryViewState.coverSizeRange)
         // 物理マウスホイール1ノッチで「設定したグリッドの行数」ぶん動かす(HomeWheelScroll)。
         .homeGridWheelScroll(
             scrollBox: scrollBox,
@@ -1459,7 +1464,7 @@ struct SmartLibraryContent: View {
         guard let command = HomeGridInteraction.keyCommand(
             key: press.key, characters: press.characters, modifiers: press.modifiers
         ) else { return .ignored }
-        let columns = columnCount
+        let columns = measuredColumns
         var target: String?
         switch command {
         case .open:
@@ -1469,7 +1474,7 @@ struct SmartLibraryContent: View {
             guard state.openedGroup != nil else { return .ignored }
             state.openedGroup = nil
         case .move(let direction, let extending):
-            target = state.moveSelection(direction, extending: extending, columns: columns)
+            target = state.moveSelection(direction, extending: extending, columns: columns.count)
         case .jump(let kind, let extending):
             target = state.jumpSelection(kind.gridJump(step: pageStep(columns: columns)), extending: extending)
         case .typeSelect(let characters):
@@ -1480,8 +1485,8 @@ struct SmartLibraryContent: View {
     }
 
     /// PageUp / PageDown で動く件数(1 画面の行数 × 列数)。
-    private func pageStep(columns: Int) -> Int {
-        (scrollTracker.rowsPerPage(rowCount: rowCount(columns: columns)) ?? 1) * columns
+    private func pageStep(columns: FixedGridColumns) -> Int {
+        (scrollTracker.rowsPerPage(rowCount: columns.rows(forItemCount: state.gridItems.count)) ?? 1) * columns.count
     }
 
     /// 枠を見える位置へ(見えていれば動かさない。はみ出していればそのぶんだけ。アニメーションはしない ―― 矢印キーを
@@ -1495,9 +1500,9 @@ struct SmartLibraryContent: View {
             pendingReveal = nil
             return
         }
-        let columns = columnCount
-        let row = index / columns
-        let rows = rowCount(columns: columns)
+        let columns = measuredColumns
+        let row = index / columns.count
+        let rows = columns.rows(forItemCount: state.gridItems.count)
         var target: CGFloat?
         if let restoringY = request.restoringY {
             // 寸法が今の並びのものになるまで待つ(保留の旗が立ち、次の実測でやり直す)。
@@ -1512,20 +1517,14 @@ struct SmartLibraryContent: View {
         if pendingReveal != pending { pendingReveal = pending }
     }
 
-    /// 「本の書き出し」▸ 形式。保存先の決め方はファイルブラウザ・ビューアの右クリックと同じ(BookExportRequest.make)。
+    /// 「本の書き出し」▸ 形式。
     private func startExport(_ book: SmartBook, format: BookExportFormat) {
         guard exportRequest == nil else { return }
-        withResolvedURL(for: book) { [weak appState, usesPageListCache = !appState.isPrivateWindow] url in
-            Task {
-                guard let request = await BookExportRequest.make(
-                    book: BookExportRequest.unopenedBook(at: url, bookID: book.id), format: format, preferences: preferences,
-                    bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                    usesPageListCache: usesPageListCache, in: appState?.opening
-                ), exportRequest == nil else { return }
-                // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
-                appState?.trackHomeBookExport(request.viewModel)
-                exportRequest = request
-            }
+        withResolvedURL(for: book) { [weak appState] url in
+            guard let appState else { return }
+            BookExportRequest.presentFromHome(
+                $exportRequest, at: url, bookID: book.id, format: format, preferences: preferences,
+                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
         }
     }
 
@@ -1558,7 +1557,7 @@ struct SmartLibraryContent: View {
             .item(title: title("Open in New Tab"), isEnabled: isSingle) { openIn(book, .newTab) },
             HomeBookOpenWith.menuNode(forBookAt: book.id, isEnabled: isSingle, locale: locale) { application in
                 withResolvedURL(for: book, purpose: .opening) { url in
-                    HomeBookOpenWith.open(url, withApplicationAt: application, scoped: true, locale: locale)
+                    HomeBookOpenWith.open(url, withApplicationAt: application, locale: locale)
                 }
             },
         ]
@@ -1681,7 +1680,7 @@ struct SmartLibraryContent: View {
     private func beginDrag(from item: SmartGridItem) {
         let books = Self.books(in: state.contextTargets(for: item))
         HomeBookDragSource.begin(
-            books: books.map { (URL(fileURLWithPath: $0.id, isDirectory: $0.kind == .folder), $0.kind == .folder) },
+            books: books.map { ($0.url, $0.kind == .folder) },
             appState: appState
         )
     }
@@ -1805,7 +1804,7 @@ private struct SmartCoverStyle {
     /// 行き先か(その色)。
     let isSelected: Bool
     let isFocused: Bool
-    /// 右クリックの相手か(枠を描く。HomeContextMenuTargetBorder。2026-09-27)。
+    /// 右クリックの相手か(枠を描く。TargetBorder。2026-09-27)。
     let isContextTarget: Bool
     /// 作った表紙をディスクキャッシュへ書くか(シークレットウインドウは false。FileBrowserThumbnailProvider の型コメント)。
     let savesToDisk: Bool
@@ -2001,38 +2000,34 @@ private struct SmartBookThumbnail: View {
             if let image = displayedImage {
                 // この表紙に実際に使う合わせ方(枠が無ければ nil = 切らずに収める)。
                 let mode = frameAspect.map {
-                    style.fit.resolved(imageAspect: image.height > 0 ? CGFloat(image.width) / CGFloat(image.height) : 0, frameAspect: $0)
+                    style.fit.resolved(imageAspect: image.aspectRatio, frameAspect: $0)
                 }
                 let cropAspect = mode == .crop ? frameAspect : nil
                 let padding = mode == .pad ? frameAspect.map { (aspect: $0, color: appearance.effectiveSmartLibraryCoverMargin) } : nil
                 // 絵を描く大きさ(紙とバッジをこの大きさに合わせる)。切らないなら絵を枠に収めた大きさ、切るならその比の枠。
                 let box = CGSize(width: width, height: height)
-                let size = (cropAspect ?? padding?.aspect).map { CoverImageResolver.fittedSize(aspect: $0, in: box) }
-                    ?? Self.fittedSize(of: image, in: box)
+                let size = CoverImageResolver.fittedSize(aspect: cropAspect ?? padding?.aspect ?? image.aspectRatio, in: box)
                 // 切るのは表示のたび(ライブラリのカバーと同じ。CoverImageResolver.cropped のコメント)。CGImage の切り出しは
                 // 画素を写さないので軽い。切った後の端数は下の .fill と枠で吸収する。
                 let drawn = cropAspect.map { held.cropped(image, to: $0, anchor: style.cropAnchor) } ?? image
                 ZStack {
                     // 余白を付けるときは枠を余白の色で塗る(ライブラリの CollectionCoverThumbnail と同じ見た目)。
                     if let padding { padding.color }
-                    Image(decorative: drawn, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .aspectRatio(contentMode: cropAspect == nil ? .fit : .fill)
+                    Image.artwork(drawn, cropAspect == nil ? .fit : .fill)
                 }
                     .frame(width: size.width, height: size.height)
                     .clipShape(shape)
                     .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
                     .overlay { selectionBorder(shape: shape) }
                     .panelOutlinedAccent(in: shape, isEnabled: style.isSelected)
-                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: style.isContextTarget) }
+                    .overlay { TargetBorder(shape: shape, isTarget: style.isContextTarget) }
                     .background(alignment: .bottomLeading) { stackedSheets(shape: shape) }
                     .overlay(alignment: .bottomTrailing) { countBadge }
             } else {
                 shape.fill(Color.secondary.opacity(0.15))
                     .panelOutlinedFrame(in: shape)
                     .overlay { selectionBorder(shape: shape) }
-                    .overlay { HomeContextMenuTargetBorder(shape: shape, isTarget: style.isContextTarget) }
+                    .overlay { TargetBorder(shape: shape, isTarget: style.isContextTarget) }
                     .background(alignment: .bottomLeading) { stackedSheets(shape: shape) }
                     .overlay(alignment: .bottomTrailing) { countBadge }
                     .overlay {
@@ -2066,7 +2061,7 @@ private struct SmartBookThumbnail: View {
     /// 絵の種類(作れない項目は nil)。
     private var thumbnailKind: BookThumbnailer.Kind? {
         BookThumbnailer.kind(
-            forName: URL(fileURLWithPath: book.id, isDirectory: book.kind == .folder).lastPathComponent,
+            forName: book.fileName,
             isNavigableFolder: book.kind == .folder, isPackage: false, isSymbolicLink: false
         )
     }
@@ -2085,13 +2080,6 @@ private struct SmartBookThumbnail: View {
         let source = thumbnailKind.map { thumbnails.sourceKey(for: entry, kind: $0) } ?? ""
         return "\(book.id)|\(source)|\(book.thumbnailKey.map { "\($0.inode)-\($0.modified)-\($0.size)" } ?? "")"
     }
-
-    /// 枠(`box`)に縦横比を保って収めた大きさ。
-    static func fittedSize(of image: CGImage, in box: CGSize) -> CGSize {
-        guard image.width > 0, image.height > 0 else { return box }
-        return CoverImageResolver.fittedSize(aspect: CGFloat(image.width) / CGFloat(image.height), in: box)
-    }
-
 
     /// 選択の枠(コレクションの中のカバーと同じ形。すりガラス面の色に溶けないよう、呼ぶ側で反対色の縁も掛ける)。
     @ViewBuilder
@@ -2124,16 +2112,7 @@ private struct SmartBookThumbnail: View {
     @ViewBuilder
     private var countBadge: some View {
         if let stack {
-            let size = appearance.smartLibraryBadgeSize
-            Text(verbatim: "\(stack.count)")
-                .font(.system(size: size.fontSize))
-                .monospacedDigit()
-                .padding(.horizontal, size.horizontalPadding)
-                .padding(.vertical, size.verticalPadding)
-                .background(Capsule().fill(Color.black.opacity(0.55)))
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: size.borderWidth))
-                .foregroundStyle(Color.white)
-                .padding(4)
+            BookCountBadge(count: stack.count, size: appearance.smartLibraryBadgeSize).padding(4)
         }
     }
 

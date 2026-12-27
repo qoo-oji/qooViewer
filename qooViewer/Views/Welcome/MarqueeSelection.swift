@@ -113,7 +113,7 @@ final class MarqueeSelection: ObservableObject {
         case .additive:
             base = selection
         case .replacing:
-            base = Self.isExtendingSelection ? selection : []
+            base = !NSEvent.modifiersOfCurrentMouseEvent.isDisjoint(with: [.command, .shift]) ? selection : []
         }
         self.shown = shown
         self.apply = apply
@@ -121,7 +121,7 @@ final class MarqueeSelection: ObservableObject {
         // 修飾キーはSwiftUIのDragGestureからは読めないので、AppKit側から見る。途中で
         // 押し直しても意味は変わらない ―― 引き始めに決まった向き(足す/外す)のまま最後まで
         // 進むほうが、帯を戻したときの結果が読める。
-        isSubtracting = mode == .additive && Self.isCommandDown
+        isSubtracting = mode == .additive && NSEvent.modifiersOfCurrentMouseEvent.contains(.command)
         band = Self.rect(from: anchor, to: corner)
         startTicking()
     }
@@ -164,32 +164,6 @@ final class MarqueeSelection: ObservableObject {
         apply?(next)
     }
 
-    /// いま⌘が押されているか。
-    ///
-    /// **いま処理中のマウスイベントを先に見る。** `NSEvent.modifierFlags`はキーボードの
-    /// 現在の状態を直に読む口で、実機では同じ答えになるが、合成したイベントで確かめられない
-    /// (ハーネスから流したイベントの修飾キーは、この値には現れない)。処理中のイベントが
-    /// マウスのものでないとき(取りこぼし)だけ、現在の状態へ落とす。
-    private static var isCommandDown: Bool {
-        if let event = NSApp.currentEvent,
-           event.type == .leftMouseDown || event.type == .leftMouseDragged {
-            return event.modifierFlags.contains(.command)
-        }
-        return NSEvent.modifierFlags.contains(.command)
-    }
-
-    /// ⇧か⌘が押されているか(`.replacing`の帯で「足す」に切り替える)。
-    private static var isExtendingSelection: Bool {
-        let flags: NSEvent.ModifierFlags
-        if let event = NSApp.currentEvent,
-           event.type == .leftMouseDown || event.type == .leftMouseDragged {
-            flags = event.modifierFlags
-        } else {
-            flags = NSEvent.modifierFlags
-        }
-        return flags.contains(.command) || flags.contains(.shift)
-    }
-
     private static func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
         CGRect(
             x: min(a.x, b.x), y: min(a.y, b.y),
@@ -202,10 +176,9 @@ final class MarqueeSelection: ObservableObject {
     private func startTicking() {
         ticker?.cancel()
         ticker = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(16))
-                guard let self, !Task.isCancelled else { return }
-                self.tick()
+            await Task.poll(every: .milliseconds(16)) {
+                self?.tick()
+                return self == nil
             }
         }
     }

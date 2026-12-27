@@ -78,6 +78,8 @@ final class MetadataGenerator {
     /// 記録どおりの場所にあると確かめた本 / 無かった本。
     private var verified: Set<String> = []
     private var absent: Set<String> = []
+    /// 本が移った・消えた回数。待っている間に変わったら、控えた一覧は古いパスを持つので、書かずに次の回で読み直す(2026-12-28)。
+    private var relocations: UInt64 = 0
     private var tail: Task<Void, Never>?
     /// まだ始まっていない回が並んでいる(続けて頼まれても 1 回)。
     private var isQueued = false
@@ -113,6 +115,11 @@ final class MetadataGenerator {
                 self?.schedule()
             })
         }
+        // 保存データの付け替えが済んだ。移ったと聞いてから(`relocate`)ここまでに始まった回は、付け替える前の一覧で読んでいるので、読み直す。
+        subscriptions.insert(center.onMain(.booksDidRelocate) { [weak self] _ in
+            self?.relocations &+= 1
+            self?.schedule()
+        })
         FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
             // 付けたボリュームの本は、無かったのではなく見えなかっただけかもしれない。
             self?.absent = []
@@ -161,10 +168,9 @@ final class MetadataGenerator {
         // 付け替えは索引から、「その場所から無くなったか」は移った元・消えた項目の集合から引く(どちらも組を全部なめない。
         // `displaces` と `mayAffect` は同じ答え。2026-10-05 の効率の監査 A3)。
         let relocator = change.relocator()
+        relocations &+= 1
         func moved(_ id: String) -> String? {
-            guard FileSystemChange.mayAffect(id, displaced: displaced) else { return id }
-            if let path = relocator.relocatedPath(for: id) { return path }
-            return nil
+            FileSystemChange.mayAffect(id, displaced: displaced) ? relocator.relocatedPath(for: id) : id
         }
         verified = Set(verified.compactMap(moved))
         absent = Set(absent.compactMap(moved))
@@ -260,6 +266,7 @@ final class MetadataGenerator {
     // MARK: - 1 回ぶん
 
     private func run() async {
+        let relocations = relocations
         let rules = rulesStore.rules
         let sameRules = index != nil && indexRulesHash == rules.contentHash
         var records = metadataStore.allRecords()
@@ -277,7 +284,9 @@ final class MetadataGenerator {
         }
         if !toProbe.isEmpty {
             // 応答しなかった本は答えに無い(次の契機でもう一度確かめる)。
-            for (bookID, exists) in await probe(toProbe.sorted()) {
+            let found = await probe(toProbe.sorted())
+            guard relocations == self.relocations else { return enqueue() }
+            for (bookID, exists) in found {
                 if exists { verified.insert(bookID) } else { absent.insert(bookID) }
             }
             records = metadataStore.allRecords()
@@ -340,15 +349,16 @@ final class MetadataGenerator {
         listedBookIDs = listed
         listedBookIDSet = listedSet
 
-        await write(listed: listed, snapshot: records, deleted: deleted)
-        reregistering.subtract(reregisteringNow)
+        await write(listed: listed, snapshot: records, deleted: deleted, relocations: relocations)
+        if relocations == self.relocations { reregistering.subtract(reregisteringNow) } else { enqueue() }
         hasCompletedRun = true
         if isFull || !changed.isEmpty { updates.send(Update(changedIDs: changed, isFull: isFull)) }
     }
 
     /// 読みを DB へ書く。行の無い本は作り、ロックしていない行は値が違えば書き直す。**読んでいる間に行の形(ロック・直した欄・
     /// ルールセット)が変わった本は書かない**(その変化で次の回が走り、新しい形で読み直す)。
-    private func write(listed: [String], snapshot: [String: BookMetadataRecord], deleted: Set<String>) async {
+    private func write(listed: [String], snapshot: [String: BookMetadataRecord], deleted: Set<String>,
+                       relocations: UInt64) async {
         let current = metadataStore.allRecords()
         var entries: [BookMetadataStore.BatchEntry] = []
         for id in listed {
@@ -376,14 +386,10 @@ final class MetadataGenerator {
                 continue
             }
         }
-        var start = 0
-        while start < entries.count {
-            let end = min(start + BookMetadataStore.registrationBatchSize, entries.count)
+        await entries.forEachBatch(of: BookMetadataStore.registrationBatchSize, while: { relocations == self.relocations }) { batch in
             isWriting = true
-            metadataStore.upsertAll(Array(entries[start..<end]))
+            metadataStore.upsertAll(batch)
             isWriting = false
-            start = end
-            if start < entries.count { try? await Task.sleep(for: .milliseconds(1)) }
         }
     }
 

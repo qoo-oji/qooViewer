@@ -24,38 +24,17 @@ struct AccessPermissionsSettingsView: View {
                 // 描くときにファイルには触らない(名前は作ったときに求めてある。ST-16)。
                 if folderAccess.grants.isEmpty {
                     Text("No folders have been granted access yet.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote(.subheadline)
                 } else {
                     ForEach(folderAccess.grants) { grant in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: grant.displayName)
-                                    .foregroundStyle(grant.status == .active ? .primary : .secondary)
-                                Text(verbatim: grant.path)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                    .toolTip(grant.path)
-                                if let status = statusText(grant.status) {
-                                    Text(status)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            Button {
+                        SettingsFolderRow(
+                            name: grant.displayName, path: grant.path, isDimmed: grant.status != .active,
+                            note: statusText(grant.status).map { Text($0) }
+                        ) {
+                            IconOnlyButton(systemImage: "minus.circle", help: "Revoke Access to This Folder") {
                                 folderAccess.remove(grant)
-                            } label: {
-                                Image(systemName: "minus.circle")
                             }
-                            .buttonStyle(.plain)
-                            .toolTip("Revoke Access to This Folder")
-                            .accessibilityLabel(Text("Revoke Access to This Folder"))
                         }
-                        .padding(.vertical, 2)
                     }
                 }
 

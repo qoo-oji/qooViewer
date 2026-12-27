@@ -156,12 +156,12 @@ enum SmartLibraryTargetAdding {
         /// 本のフォルダを足さないのは、対象フォルダが「本が並んでいる場所」だから(ShelfFolderResolver.isSingleBookFolder)。
         func refusal(locale: Locale) -> String? {
             let parts = [
-                refusedBooks.isEmpty ? nil : refusedBooks.count == 1
-                    ? locale.text("“%@” is a book, so it can’t be a target folder.", refusedBooks[0].lastPathComponent)
-                    : locale.text("%lld folders are books, so they can’t be target folders.", refusedBooks.count),
-                refusedSecret.isEmpty ? nil : refusedSecret.count == 1
-                    ? locale.text("“%@” is in a secret folder, so it wasn’t added to the smart library.", refusedSecret[0].lastPathComponent)
-                    : locale.text("%lld folders are in secret folders, so they weren’t added to the smart library.", refusedSecret.count),
+                refusedBooks.isEmpty ? nil : locale.text(
+                    refusedBooks, one: "“%@” is a book, so it can’t be a target folder.",
+                    many: "%lld folders are books, so they can’t be target folders."),
+                refusedSecret.isEmpty ? nil : locale.text(
+                    refusedSecret, one: "“%@” is in a secret folder, so it wasn’t added to the smart library.",
+                    many: "%lld folders are in secret folders, so they weren’t added to the smart library."),
                 BookOpenFailure.notRespondingMessage(notResponding, locale: locale),
             ].compactMap(\.self) + unusable.map { $1.message(name: $0.lastPathComponent, locale: locale) }
             guard parts.isEmpty else { return parts.joined(separator: "\n") }
@@ -172,9 +172,9 @@ enum SmartLibraryTargetAdding {
         /// 足したフォルダと、足さなかったフォルダの知らせ(対象フォルダの欄が見えていない入り口が出す)。無ければ nil。
         func message(locale: Locale) -> String? {
             guard !added.isEmpty else { return refusal(locale: locale) }
-            let done = added.count == 1
-                ? locale.text("Added “%@” to the smart library’s target folders", added[0].lastPathComponent)
-                : locale.text("Added %lld folders to the smart library’s target folders", added.count)
+            let done = locale.text(
+                added, one: "Added “%@” to the smart library’s target folders",
+                many: "Added %lld folders to the smart library’s target folders")
             return [done, refusal(locale: locale)].compactMap(\.self).joined(separator: "\n")
         }
     }
@@ -242,13 +242,13 @@ enum SmartLibraryTargetAdding {
 
 @MainActor
 enum HomeBookOpenWith {
-    /// 選んだアプリで本を開く。`scoped` なら(コレクションの本はブックマークで許可を持つ)スコープを開けたまま渡し、
+    /// 選んだアプリで本を開く。スコープを開けたまま渡し(本の許可はブックマークが持つことがある)、
     /// アプリが受け取り終えてから閉じる。失敗はアラートで知らせる(アプリの起動を待つ間に画面が消えていてもよいように、
     /// ビューの状態は使わない)。
-    static func open(_ url: URL, withApplicationAt application: URL, scoped: Bool, locale: Locale) {
-        let scope = scoped ? FileSystem.beginAccess(url) : nil
+    static func open(_ url: URL, withApplicationAt application: URL, locale: Locale) {
+        let scope = FileSystem.beginAccess(url)
         Task { @MainActor in
-            defer { scope?.end() }
+            defer { scope.end() }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             do {
@@ -266,20 +266,19 @@ enum HomeBookOpenWith {
     /// 場所を `open` へ渡す。複数選んでいる間は淡色にする(`isEnabled`。ほかの 1 冊向けの項目と同じ)。
     ///
     /// **候補は本のパスの名前だけで引く**(SwiftUI の `.contextMenu` の中身はセルの本体評価の一部として組まれるので、ここでディスクに
-    /// 触らない。BookOpenContextMenuItems の型コメント)。本は書庫・PDF・EPUB のファイルか、画像のフォルダのどちらか。
+    /// 触らない。BookOpenContextMenuItems の型コメント)。種別は名前から決める(`BookFileName.looksLikeFolderBook`)。
     static func menuNode(
         forBookAt path: String, isEnabled: Bool, locale: Locale, open: @escaping @MainActor (URL) -> Void
     ) -> MenuNode {
         guard isEnabled else { return .submenu(title: locale.text("Open With"), isEnabled: false, children: []) }
-        let name = (path as NSString).lastPathComponent
-        let isFile = isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
+        let isFolder = BookFileName.looksLikeFolderBook(path)
         // `URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する(2026-10-11 の規約監査)。向きは名前で決めたものを渡す。
         let applications = OpenWithApplications.shared.applications(
-            for: URL(filePath: path, directoryHint: isFile ? .notDirectory : .isDirectory), isDirectory: !isFile, isPackage: false
+            for: URL(filePath: path, directoryHint: isFolder ? .isDirectory : .notDirectory), isDirectory: isFolder, isPackage: false
         )
         return .submenu(title: locale.text("Open With"), children: OpenWithApplications.shared.menuNodes(
             for: applications, locale: locale, open: open,
-            chooseOther: { OpenWithApplications.chooseApplication(locale: locale, itemNames: [name], then: open) }
+            chooseOther: { OpenWithApplications.chooseApplication(locale: locale, itemNames: [BookFileName.fileName(forBookID: path)], then: open) }
         ))
     }
 }

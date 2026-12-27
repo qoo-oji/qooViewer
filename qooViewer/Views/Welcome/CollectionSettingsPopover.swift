@@ -53,12 +53,8 @@ struct CollectionSettingsPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Collection Settings")
                     .font(.headline)
-                Text(collection?.name ?? "")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(collection?.name ?? "")
+                TruncatedText(collection?.name ?? "")
+                    .secondaryNote(.subheadline)
                     .frame(maxWidth: 300, alignment: .leading)
             }
 
@@ -120,7 +116,7 @@ struct CollectionSettingsPopover: View {
         commitTask = Task {
             await previous?.value
             guard let current = store.collection(withID: id),
-                  folder?.path != current.autoFolderPath || syncs != current.autoFolderSyncs
+                  folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:)) || syncs != current.autoFolderSyncs
             else { return }
             var canonical: CollectionStore.AutoFolder?
             if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }

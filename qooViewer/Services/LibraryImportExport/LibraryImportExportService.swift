@@ -159,21 +159,14 @@ enum LibraryImportExportService {
             let states = stores.records.all(ReadingStateRow.self).map(\.row)
             // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
             var entries: [ExportedBookReadingState] = []
-            var hints: [(index: Int, hint: BookLocatorHints)] = []
+            var missing: [(index: Int, bookID: String)] = []
             // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
             let anchors = stores.layouts.records.anchorsNow(for: states.map(\.bookID))
             for state in states {
                 let identifier = anchors[state.bookID]?.fileNodeIdentifier
-                if identifier == nil {
-                    hints.append((entries.count, bookLocatorHints(
-                        bookID: state.bookID, fileNodeIdentifier: nil, records: stores.layouts.records
-                    )))
-                }
+                if identifier == nil { missing.append((entries.count, state.bookID)) }
                 entries.append(ExportedBookReadingState(
                     bookID: state.bookID,
-                    inodeNumber: identifier?.inodeNumber,
-                    volumeDeviceNumber: identifier?.volumeDeviceNumber,
-                    volumeUUID: identifier?.volumeUUID,
                     lastPageIndex: state.lastPageIndex,
                     lastPageKey: state.lastPageKey,
                     displayMode: state.displayModeRaw,
@@ -184,14 +177,10 @@ enum LibraryImportExportService {
                     recordedSourceModificationDate: state.recordedSourceModificationDate,
                     recordedSourceFileSize: state.recordedSourceFileSize,
                     isAtLastPage: state.isAtLastPage ? true : nil
-                ))
+                ).identified(by: identifier))
             }
-            // 識別子の取れない本の場所探しと識別子の取得は、まとめて `FileSystem` の上で(`locateAll`)。
-            let located = await locateAll(hints.map(\.hint), identifies: true)
-            for (pending, found) in zip(hints, located) {
-                guard let identifier = found?.identifier else { continue }
-                entries[pending.index].fileNodeIdentifier = identifier
-                stores.layouts.records.backfill(entries[pending.index].bookID, identifier: identifier, recording: .kept)  // 記録のある本を補うだけ
+            for (pending, found) in zip(missing, await StoredBookLocator.identify(missing.map(\.bookID), records: stores.layouts.records)) {
+                if let identifier = found?.identifier { entries[pending.index].fileNodeIdentifier = identifier }
             }
             file.readingStates = entries.sorted { $0.bookID < $1.bookID }
         }
@@ -419,18 +408,5 @@ enum LibraryImportExportService {
             }
         }
         return summary
-    }
-
-    /// 件数ぶんのループ(保存データの読み込みの段)で、ときどきメインを譲る(2026-10-06 の応答性の点検 R4-2)。`Task.yield()` ではなく
-    /// 眠る ―― 譲った先がメインキューの同じ汲み出しの中で戻ってくると、入力・描画が挟まらない(`BookMetadataStore.upsertAllInBatches`)。
-    ///
-    /// - Returns: 譲ったか。**譲った後は、段の頭で取った行の控え(識別子の索引・行の辞書)を取り直すこと** ―― 譲っている間にほかの
-    ///   ウインドウが行を消す・作る(本を開いたビューアが読書位置の行を消し直す、など)ので、古い控えのまま使うと消えた行へ書く・
-    ///   同じ本の行を 2 つ作る(コードレビュー)。
-    @discardableResult
-    static func yieldPeriodically(_ index: Int) async -> Bool {
-        guard index > 0, index.isMultiple(of: 200) else { return false }
-        try? await Task.sleep(for: .milliseconds(1))
-        return true
     }
 }

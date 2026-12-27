@@ -47,16 +47,8 @@ nonisolated enum PDFStructureResolver {
     }
 
     private static func readingDirection(fromCatalog catalog: CGPDFDictionaryRef) -> ReadingDirection? {
-        var viewerPreferences: CGPDFDictionaryRef?
-        guard CGPDFDictionaryGetDictionary(catalog, "ViewerPreferences", &viewerPreferences),
-              let viewerPreferences
-        else { return nil }
-
-        var directionName: UnsafePointer<Int8>?
-        guard CGPDFDictionaryGetName(viewerPreferences, "Direction", &directionName), let directionName else {
-            return nil
-        }
-        switch String(cString: directionName) {
+        guard let viewerPreferences = PDFDictionary.dictionary(catalog, "ViewerPreferences") else { return nil }
+        switch PDFDictionary.name(viewerPreferences, "Direction") {
         case "R2L": return .rightToLeft
         case "L2R": return .leftToRight
         default: return nil
@@ -64,11 +56,7 @@ nonisolated enum PDFStructureResolver {
     }
 
     private static func forcedDisplayMode(fromCatalog catalog: CGPDFDictionaryRef) -> DisplayMode? {
-        var pageLayoutName: UnsafePointer<Int8>?
-        guard CGPDFDictionaryGetName(catalog, "PageLayout", &pageLayoutName), let pageLayoutName else {
-            return nil
-        }
-        switch String(cString: pageLayoutName) {
+        switch PDFDictionary.name(catalog, "PageLayout") {
         case "TwoPageLeft", "TwoPageRight": return .spread
         default: return nil
         }
@@ -159,7 +147,7 @@ nonisolated enum PDFStructureResolver {
     /// (PDFの仕様上は1つの文字列だが、カンマ区切りを分解して返す実装が観測されている)、
     /// 配列の場合はカンマで連結してから解析にかける。
     private static func string(from value: Any?) -> String {
-        if let text = value as? String { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let text = value as? String { return text.trimmed }
         if let list = value as? [String] { return list.joined(separator: ", ") }
         return ""
     }
@@ -183,7 +171,7 @@ nonisolated enum PDFStructureResolver {
         guard !keywords.isEmpty else { return ("", "") }
         let series = firstCaptureGroup(
             in: keywords, pattern: #"(?:^|[,;、；])\s*series\s*:\s*([^,;、；]*)"#
-        )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        )?.trimmed ?? ""
         let rawIndex = firstCaptureGroup(
             in: keywords, pattern: #"series_index\s*:\s*([0-9]+(?:\.[0-9]+)?)"#
         )

@@ -24,7 +24,7 @@ struct SmartShelfEditorSheet: View {
     @State private var rules: [SmartShelfRule] = []
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && rules.contains(where: \.isUsable)
+        name.nonBlank != nil && rules.contains(where: \.isUsable)
     }
 
     var body: some View {
@@ -63,7 +63,7 @@ struct SmartShelfEditorSheet: View {
                 dismiss()
             } onConfirm: {
                 var shelf = target.shelf
-                shelf.name = name.trimmingCharacters(in: .whitespaces)
+                shelf.name = name.trimmed
                 shelf.conditions = SmartShelfConditions(match: match, rules: rules.filter(\.isUsable))
                 onSave(shelf)
                 dismiss()

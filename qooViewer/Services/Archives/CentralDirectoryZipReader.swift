@@ -5,7 +5,7 @@ import ZIPFoundation
 ///
 /// ネットワークボリューム上の書庫のために作り(2026-09-24)、2026-10-25 からはローカルの書庫・入れ子の zip もこれで読む
 /// (ZIPFoundation の経路は EOCD の無いファイルで全体を 1 バイトずつ遡り、細工された ZIP64 の値で trap した ――
-/// `makeArchiveReader(kind:url:stagesWholeFile:)` のコメント)。`ZipArchiveReader` は答えを突き合わせる基準として残してある。
+/// `makeArchiveReader(kind:url:stagesWholeFile:)` のコメント)。答えを突き合わせる基準の `ZipArchiveReader`(ZIPFoundation)はテストの側にある。
 ///
 /// ■ なぜ ZipArchiveReader(ZIPFoundation)と別にあるのか(.claude/plans/network-volume-study.md)
 /// ZIPFoundation 0.9.20 の一覧(`Archive.makeIterator`)は、エントリごとにローカルヘッダーへシークして読む(データ記述子付きの
@@ -28,7 +28,7 @@ import ZIPFoundation
 /// - 暗号化されたエントリで一覧が**止まる**こと(ZIPFoundation の Entry の init が nil を返し、反復が終わる)
 /// - 補正後に同じパスになるエントリは先のものを採ること
 /// - 格納は非圧縮サイズ、deflate は圧縮サイズぶん(どちらも中央ディレクトリの値)を読み、圧縮方式はローカルヘッダーのもの
-/// - CRC は照合しない(ZIPFoundation の `extract(_:consumer:)` も照合しない。ZipArchiveReader.readEntry のコメント)
+/// - CRC は照合しない(ZIPFoundation の `extract(_:consumer:)` も照合しない。テストの ZipArchiveReader.readEntry のコメント)
 /// 2026-09-24 に、テストのフィクスチャ全件・境界ケース 22 本・実際の蔵書 8,266 本で突き合わせて一致を確かめた
 /// (CentralDirectoryZipReaderTests が常に見ている)。
 ///
@@ -225,7 +225,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             let external = cd.le32(cursor + 38)
             // ZIPFoundation の Entry.path と同じ(Darwin では String(data:encoding:) ?? "")。
             let hasUTF8Flag = flags & (1 << 11) != 0
-            let mangled = String(data: nameData, encoding: hasUTF8Flag ? .utf8 : Self.codepage437) ?? ""
+            let mangled = String(data: nameData, encoding: hasUTF8Flag ? .utf8 : .codepage437) ?? ""
             // UTF-8 フラグがあれば名前そのものが UTF-8 なので、拡張欄は見ない。
             let unicodePath = hasUTF8Flag ? nil : Self.unicodePath(extra: extra, rawName: nameData)
                 .flatMap { $0.hasSuffix("/") == mangled.hasSuffix("/") ? $0 : nil }
@@ -240,7 +240,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             index += 1
         }
 
-        // ここから下は ZipArchiveReader.indexEntries と同じ(判定の標本はファイルだけ、補正後に同じパスなら先のもの)。
+        // ここから下はテストの ZipArchiveReader.indexEntries と同じ(判定の標本はファイルだけ、補正後に同じパスなら先のもの)。
         let fileIndices = all.indices.filter { all[$0].kind == .file }
         // Unicode Path 拡張欄で名前が分かったエントリは推定の標本に入れない(型コメントの「違い」の 3 つ目)。
         let decoder = EntryNameDecoder(mangledPaths: fileIndices.compactMap { all[$0].unicodePath == nil ? all[$0].mangledPath : nil })
@@ -256,29 +256,31 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
     /// 欄の数と拡張欄の大きさが合わなければ無いものとする。
     private static func zip64Values(extra: Data, uncompressed: Bool, compressed: Bool, offset: Bool, disk: Bool)
         -> (uncompressed: UInt64, compressed: UInt64, offset: UInt64)? {
-        guard !extra.isEmpty else { return nil }
+        guard let field = extraField(0x0001, in: extra) else { return nil }
+        // 型を決めて 1 つずつ足す(リテラルと三項演算子を 1 つの式に重ねると、古いコンパイラの型推論が重い)。
+        var expected: Int = 0
+        if uncompressed { expected += 8 }
+        if compressed { expected += 8 }
+        if offset { expected += 8 }
+        if disk { expected += 4 }
+        guard expected == field.count else { return nil }
+        var r = field.lowerBound
+        var values: (uncompressed: UInt64, compressed: UInt64, offset: UInt64) = (0, 0, 0)
+        if uncompressed { values.uncompressed = extra.le64(r); r += 8 }
+        if compressed { values.compressed = extra.le64(r); r += 8 }
+        if offset { values.offset = extra.le64(r) }
+        return values
+    }
+
+    /// 拡張欄の並び `extra` から、ヘッダー ID が `id` の最初の欄の中身の範囲(先頭からの位置)。無い・壊れていれば nil。
+    /// 長さは書庫の中の値なので、`extra` の範囲で確かめる。
+    private static func extraField(_ id: UInt16, in extra: Data) -> Range<Int>? {
         var o = 0
-        while o < extra.count - 4 {
-            let id = extra.le16(o)
-            let size = Int(extra.le16(o + 2))
-            let next = o + 4 + size
-            guard next <= extra.count else { return nil }
-            if id == 0x0001 {
-                // 型を決めて 1 つずつ足す(リテラルと三項演算子を 1 つの式に重ねると、古いコンパイラの型推論が重い)。
-                var expected: Int = 0
-                if uncompressed { expected += 8 }
-                if compressed { expected += 8 }
-                if offset { expected += 8 }
-                if disk { expected += 4 }
-                guard expected + 4 == next - o else { return nil }
-                var r = o + 4
-                var values: (uncompressed: UInt64, compressed: UInt64, offset: UInt64) = (0, 0, 0)
-                if uncompressed { values.uncompressed = extra.le64(r); r += 8 }
-                if compressed { values.compressed = extra.le64(r); r += 8 }
-                if offset { values.offset = extra.le64(r) }
-                return values
-            }
-            o = next
+        while o + 4 <= extra.count {
+            let end = o + 4 + Int(extra.le16(o + 2))
+            guard end <= extra.count else { return nil }
+            if extra.le16(o) == id { return (o + 4)..<end }
+            o = end
         }
         return nil
     }
@@ -294,23 +296,13 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
     /// 欄を残したまま元の名前だけを変えた書庫で、古い欄を信じないためのもの(仕様もそう求める)。版が違う・CRC が合わない・
     /// UTF-8 として読めない・空・NUL を含む欄は無いものとする(推定へ落ちる)。値は書庫の中のものなので、長さは拡張欄の範囲で確かめる。
     private static func unicodePath(extra: Data, rawName: Data) -> String? {
-        var o = 0
-        while o + 4 <= extra.count {
-            let id = extra.le16(o)
-            let size = Int(extra.le16(o + 2))
-            let next = o + 4 + size
-            guard next <= extra.count else { return nil }
-            if id == 0x7075 {
-                // 版 1 バイト + CRC 4 バイト + 名前 1 バイト以上。
-                guard size > 5, extra[extra.startIndex + o + 4] == 1 else { return nil }
-                guard extra.le32(o + 5) == rawName.crc32(checksum: 0) else { return nil }
-                let utf8 = extra.subdata(in: (extra.startIndex + o + 9)..<(extra.startIndex + next))
-                guard let name = String(data: utf8, encoding: .utf8), !name.isEmpty, !name.contains("\0") else { return nil }
-                return name
-            }
-            o = next
-        }
-        return nil
+        // 版 1 バイト + CRC 4 バイト + 名前 1 バイト以上。
+        guard let field = extraField(0x7075, in: extra), field.count > 5,
+              extra[extra.startIndex + field.lowerBound] == 1,
+              extra.le32(field.lowerBound + 1) == rawName.crc32(checksum: 0) else { return nil }
+        let utf8 = extra.subdata(in: (extra.startIndex + field.lowerBound + 5)..<(extra.startIndex + field.upperBound))
+        guard let name = String(data: utf8, encoding: .utf8), !name.isEmpty, !name.contains("\0") else { return nil }
+        return name
     }
 
     /// ZIPFoundation の `Entry.type` と同じ判定。
@@ -330,10 +322,6 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             return isDirectoryByName ? .directory : .file
         }
     }
-
-    private static let codepage437 = String.Encoding(
-        rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(0x400))
-    )
 
     /// ZIPFoundation の `Date(dateTime:)` と同じ変換(MS-DOS の日時を UTC として組み立てる。現地時刻への直しは
     /// ZipDOSTime.localDate が行う)。
@@ -428,25 +416,6 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         Array(recordIndexByCorrectedPath.keys)
     }
 
-    func data(at path: String) throws -> Data {
-        try data(at: path, limit: .max)
-    }
-
-    /// 伸長した量は足すたびに `limit` と比べる(ArchiveReading.data(at:limit:))。deflate の出力は申告に縛られないので、ここで数えないと
-    /// 申告を小さく偽ったエントリが際限なく伸びる。
-    func data(at path: String, limit: Int64) throws -> Data {
-        let r = try record(at: path)
-        try checkDeclaredSize(at: path, limit: limit)
-        var result = Data()
-        // 事前確保の上限は ZipArchiveReader と同じ(索引の申告は信用しない)。
-        result.reserveCapacity(Int(min(r.uncompressedSize, 64 * 1024 * 1024)))
-        try stream(r, outputChunk: 1 << 20) { chunk in
-            guard Int64(result.count) + Int64(chunk.count) <= limit else { throw ArchiveReaderError.entryTooLarge }
-            result.append(chunk)
-        }
-        return result
-    }
-
     /// 先頭だけ要るとき。格納(cbz の多く)なら要るぶんだけを 1 回で読む。deflate は伸長の流れのまま、溜まったら打ち切る。
     func dataPrefix(at path: String, maxByteCount: Int) throws -> Data {
         let r = try record(at: path)
@@ -460,7 +429,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             }
             // 中央ディレクトリとローカルヘッダーで方式が違う(壊れた・細工された書庫)。ローカルヘッダーに従う通常の経路へ。
         }
-        return try collectPrefix(upTo: maxByteCount) { try stream(r, outputChunk: 256 * 1024, $0) }
+        return try collectPrefix(upTo: maxByteCount, declaredSize: r.uncompressedSize) { try stream(r, outputChunk: 256 * 1024, $0) }
     }
 
     func entryDates(at path: String) -> (created: Date?, modified: Date?) {
@@ -487,20 +456,20 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
     }
 
     func readEntry(at path: String, _ body: (Data) throws -> Void) throws {
-        try stream(try record(at: path), outputChunk: 1 << 18, body)
+        try stream(try record(at: path), outputChunk: 1 << 20, body)
     }
 }
 
 private extension Data {
     nonisolated func le16(_ i: Int) -> UInt16 {
-        UInt16(self[startIndex + i]) | UInt16(self[startIndex + i + 1]) << 8
+        UInt16(unsigned(at: i, length: 2, bigEndian: false)!)
     }
 
     nonisolated func le32(_ i: Int) -> UInt32 {
-        UInt32(le16(i)) | UInt32(le16(i + 2)) << 16
+        UInt32(unsigned(at: i, length: 4, bigEndian: false)!)
     }
 
     nonisolated func le64(_ i: Int) -> UInt64 {
-        UInt64(le32(i)) | UInt64(le32(i + 4)) << 32
+        unsigned(at: i, length: 8, bigEndian: false)!
     }
 }

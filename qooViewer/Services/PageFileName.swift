@@ -50,17 +50,16 @@ nonisolated enum PageFileName {
         base: String, extension ext: String, numbering: Numbering, fallback: String = "page", used: inout Set<String>
     ) -> String {
         let base = base.isEmpty ? fallback : base
-        var candidate = "\(base).\(ext)"
-        var suffix = 2
-        while used.contains(candidate.lowercased()) {
+        // 番号 1 は番号の無い名前。
+        let name = FileNameValidation.firstAvailable(from: 1, { number in
             switch numbering {
-            case .hyphen: candidate = "\(base)-\(suffix).\(ext)"
-            case .parenthesized: candidate = "\(base) (\(suffix)).\(ext)"
+            case _ where number == 1: "\(base).\(ext)"
+            case .hyphen: "\(base)-\(number).\(ext)"
+            case .parenthesized: "\(base) (\(number)).\(ext)"
             }
-            suffix += 1
-        }
-        used.insert(candidate.lowercased())
-        return candidate
+        }, isTaken: { used.contains($0.lowercased()) }).name
+        used.insert(name.lowercased())
+        return name
     }
 }
 
