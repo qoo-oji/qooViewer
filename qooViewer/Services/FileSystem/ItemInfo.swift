@@ -27,12 +27,13 @@ nonisolated enum ItemProblem: Error, Sendable, Equatable {
 
     /// errno の写し。機能が分けている番号だけを名前の付いた場合にし、残りは OS の説明を持つ `other`。
     /// `ETIMEDOUT` は機能が分けていない(2026-12-17 に grep で 0 件)ので `other` ―― `timedOut` は窓口の期限(`withDeadline`)が使う。
-    init(errno code: Int32) {
+    /// - Parameter path: 失敗した項目(分かるとき。`ReadProgress.note`)。
+    init(errno code: Int32, at path: String? = nil) {
         // 応答しない共有は、戻らないだけでなく、こうした失敗を返すことがある。
         switch code {
         case ETIMEDOUT, ENOTCONN, ECONNRESET, ECONNABORTED, ECONNREFUSED, EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENETUNREACH:
-            Cancellation.currentProgress?.note(.connection)
-        case EIO, ENXIO, ENODEV, ESTALE: Cancellation.currentProgress?.note(.item)
+            Cancellation.currentProgress?.note(.connection, at: path)
+        case EIO, ENXIO, ENODEV, ESTALE: Cancellation.currentProgress?.note(.item, at: path)
         default: break
         }
         switch code {
@@ -219,7 +220,7 @@ nonisolated extension FileAccess {
         if readsStatus {
             var status = stat()
             guard (followingLinks ? stat(path, &status) : lstat(path, &status)) == 0 else {
-                return .failure(ItemProblem(errno: errno))
+                return .failure(ItemProblem(errno: errno, at: path))
             }
             if fields.contains(.kind) {
                 switch status.st_mode & S_IFMT {
@@ -363,12 +364,13 @@ nonisolated extension ItemProblem {
     /// Foundation の失敗(`resourceValues` など)の写し。中の POSIX の番号があればそれ、無ければ説明を持つ `other`。
     init(foundationError error: any Error) {
         let ns = error as NSError
+        let path = ns.userInfo[NSFilePathErrorKey] as? String
         if let problem = error as? ItemProblem {
             self = problem
         } else if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.domain == NSPOSIXErrorDomain {
-            self.init(errno: Int32(underlying.code))
+            self.init(errno: Int32(underlying.code), at: path)
         } else if ns.domain == NSPOSIXErrorDomain {
-            self.init(errno: Int32(ns.code))
+            self.init(errno: Int32(ns.code), at: path)
         } else if ns.domain == NSCocoaErrorDomain, ns.code == NSFileReadNoSuchFileError || ns.code == NSFileNoSuchFileError {
             self = .notFound
         } else if ns.domain == NSCocoaErrorDomain, ns.code == NSFileWriteFileExistsError {

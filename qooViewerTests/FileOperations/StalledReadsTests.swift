@@ -120,6 +120,39 @@ nonisolated struct StalledReadsTests {
         #expect(failure == EIO ? stall.askedCount == 20 : stall.askedCount <= 8)
     }
 
+    @Test("フォルダの中の 1 件の失敗では、読めた答えを捨てない。フォルダ自身の失敗・同じ共有の接続切れは nil",
+          arguments: [EIO, ESTALE, ETIMEDOUT])
+    func aFailureInsideAFolderKeepsItsAnswer(failure: Int32) async throws {
+        let places = try Places()
+        let folder = places.share
+        func answer(failingAt path: String?) async -> Int? {
+            await FileSystem.read(at: folder) { access in
+                let listed = (try? access.list(folder))?.count
+                // 列挙器の失敗と同じ形(パスと中の番号)。
+                _ = ItemProblem(foundationError: CocoaError(.fileReadUnknown, userInfo: [
+                    NSFilePathErrorKey: path ?? folder.path, NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(failure)),
+                ]))
+                return listed ?? 0
+            }
+        }
+        #expect(await answer(failingAt: folder.appendingPathComponent("0.cbz").path) == (failure == ETIMEDOUT ? nil : 20))
+        #expect(await answer(failingAt: nil) == nil)
+    }
+
+    @Test("この Mac のフォルダの中にある、切れた共有のマウント先では、フォルダの答えを捨てない")
+    func aBrokenMountInsideALocalFolderKeepsItsAnswer() {
+        let mounted = VolumeTable(mounts: [("/", true), ("/Users/架空/mnt", false)].map {
+            .init(mountPoint: $0, mountedFrom: "", fileSystemType: $1 ? "apfs" : "smbfs", isLocal: $1, isHiddenFromBrowsing: false)
+        })
+        let progress = ReadProgress()
+        progress.reading.withLock { $0 = ("/Users/架空", mounted, .none) }
+        progress.note(.connection, at: "/Users/架空/mnt")
+        #expect(progress.reading.withLock { $0?.failure } == ReadProgress.PlaceFailure.none)
+        progress.reading.withLock { $0 = ("/Users/架空/mnt", mounted, .none) }
+        progress.note(.connection, at: "/Users/架空/mnt/a")
+        #expect(progress.reading.withLock { $0?.failure } == ReadProgress.PlaceFailure.connection)
+    }
+
     @Test("この Mac にあるリンクの先の共有が切れていたら、「無い」ではなく nil。リンクでない項目は答える")
     func aBrokenConnectionBehindALocalLinkIsNotAnAnswer() async throws {
         let places = try Places(isNetwork: false, failing: ENOTCONN)

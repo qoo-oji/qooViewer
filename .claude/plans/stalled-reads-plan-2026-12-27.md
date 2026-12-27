@@ -38,7 +38,7 @@
 | V20 | Finder で移した・名前を変えた本やフォルダの保存データの追従: コレクションの本はネットワーク上でも追うが、ほかの本とフォルダの設定は「秒単位で止まる」という理由でネットワーク上を追わない | どれもネットワーク上でも追う(止まる場所は飛ばせるようになるので、分ける理由が無くなる)。直した本の手がかりも、ネットワーク上でも作る | 保存データ | ブックマーク・レイアウト・メタデータ・読書位置、対象フォルダ・自動登録フォルダ・シークレットフォルダの設定、自動リネームの対象 | docs/06-persistence.md:574 |
 | V21 | インスペクタの情報: コレクションの本はネットワーク上でも読み直すが、スマートライブラリの本は読まず、消えた・変わったことが分からない | どちらも読み直す。読み方はタグと同じ(選んで 0.2 秒待ってから、1 度に 1 本) | 画面 | ホームのインスペクタ | MANUAL.md:1080、docs/14-library-collections.md:914 |
 | V22 | メタデータの生成: 応答しなかった本を「無い」として、起動している間ずっと外す | 外さず、次の契機でもう一度確かめる | 保存データ | メタデータの編集 | docs/14-library-collections.md:1494 |
-| V23 | コードの量: 行 0・型 0・func 0 | 行 +6・型 +13・func +29(共通部品 `StalledReads.swift` の型 9 と、アクセスを許可するボタンを 1 つにした `GrantAccessButton` ほか。func は共通部品の中身と知らせの文。呼び出し元が 1 つで分ける意味の無かった 9 個は呼び出し元へ戻した。レビューの 6 件の修正で行 +37・型 +2・func +3) | 作り直せるデータ | アプリのコード | なし |
+| V23 | コードの量: 行 0・型 0・func 0 | 行 +15・型 +13・func +26(共通部品 `StalledReads.swift` の型 9 と、アクセスを許可するボタンを 1 つにした `GrantAccessButton` ほか。func は共通部品の中身と知らせの文。呼び出し元が 1 つで分ける意味の無かった 13 個は呼び出し元へ戻した。レビューの 6 件の修正で行 +37・型 +2・func +3、2 回目の 3 件で行 +17・func +1) | 作り直せるデータ | アプリのコード | なし |
 
 ## 表 3 窓口の形
 
@@ -152,14 +152,12 @@
 | qooViewer/Services/FileSystem/Listing.swift | checkCancellation | 共通部品そのもの(進んだ印を付ける) |
 | qooViewer/Services/FileSystem/ReadableFile.swift | done | 共通部品そのもの(進んだ印を付ける) |
 | qooViewer/Services/FileSystem/StalledReads.swift | (ファイルの先頭) | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
-| qooViewer/Services/FileSystem/StalledReads.swift | begin | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | count | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | current | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | finish | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | forgetStalledPlaces | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | giveUp | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | init | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
-| qooViewer/Services/FileSystem/StalledReads.swift | isStuck | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | keep | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | newest | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | note | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
@@ -401,12 +399,13 @@
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | expandedChildren | 使う `BookOpening.waitToOpen`・`FileSystem.read(at:)`・`BookOpenFailure`(V12・V13・V15) |
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | loadChildren | 使う `BookOpening.waitToOpen`・`FileSystem.read(at:)`・`BookOpenFailure`(V12・V13・V15) |
 | qooViewer/Services/FileSystem/ItemInfo.swift | init | 共通部品そのもの(進んだ印を付ける) |
+| qooViewer/Services/FileSystem/Listing.swift | forEachDirectoryEntry | 失敗した項目のパスを渡す(`ReadProgress.note`) |
 | qooViewer/Services/FileSystem/Listing.swift | requireFolder | 共通部品そのもの(進んだ印を付ける) |
 | qooViewer/Services/FileSystem/Listing.swift | walkWithEnumerator | 共通部品そのもの(進んだ印を付ける) |
 | qooViewer/Services/FileSystem/StalledReads.swift | noteResponding | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | stalledShares | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | placeFailure | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
-| qooViewer/Services/FileSystem/StalledReads.swift | takePlaceFailure | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
+| qooViewer/Services/FileSystem/StalledReads.swift | reading | 読んでいる 1 件と、その失敗(中の項目だけの失敗は数えない) |
 | qooViewer/ViewModels/SmartLibraryCatalog.swift | hasUnansweredRoots | 使う `SmartLibraryScanner`(V6)。別の読み手を消す |
 | qooViewer/ViewModels/ViewerExport.swift | isFetchingImage | 使う `BookExportRequest.make` の待ちの札(V19) |
 | qooViewer/ViewModels/ViewerExport.swift | writeImage | 使う `BookExportRequest.make` の待ちの札(V19) |

@@ -226,7 +226,7 @@ nonisolated extension FileAccess {
         _ folder: URL, _ options: ListOptions, _ body: (URL, ItemKind?) throws -> Bool
     ) throws {
         let folderPath = folder.path
-        guard let directory = opendir(folderPath) else { throw ItemProblem(errno: errno) }
+        guard let directory = opendir(folderPath) else { throw ItemProblem(errno: errno, at: folderPath) }
         defer { closedir(directory) }
         let base = URL(filePath: folderPath, directoryHint: .isDirectory)
         while let entry = readdir(directory) {
@@ -278,7 +278,7 @@ nonisolated extension FileAccess {
     private func requireFolder(_ folder: URL) throws {
         var status = stat()
         guard stat(folder.path, &status) == 0 else {
-            _ = ItemProblem(errno: errno)  // 場所の失敗なら `FileSystem.each` に伝わる
+            _ = ItemProblem(errno: errno, at: folder.path)  // 場所の失敗なら `FileSystem.each` に伝わる
             throw ItemProblem.notFound
         }
         guard status.st_mode & S_IFMT == S_IFDIR else { throw ItemProblem.notFound }

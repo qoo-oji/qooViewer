@@ -83,7 +83,7 @@ nonisolated extension FileAccess {
             let size = getxattr(path, name, nil, 0, 0, options)
             if size < 0 {
                 let code = errno
-                return code == ENOATTR ? .success(nil) : .failure(ItemProblem(errno: code))
+                return code == ENOATTR ? .success(nil) : .failure(ItemProblem(errno: code, at: path))
             }
             if size == 0 { return .success(Data()) }
             var buffer = [UInt8](repeating: 0, count: size)
@@ -91,7 +91,7 @@ nonisolated extension FileAccess {
             if got >= 0 { return .success(Data(buffer[0..<got])) }
             let code = errno
             if code == ENOATTR { return .success(nil) }
-            if code != ERANGE { return .failure(ItemProblem(errno: code)) }
+            if code != ERANGE { return .failure(ItemProblem(errno: code, at: path)) }
         }
         return .failure(ItemProblem(errno: ERANGE))
     }

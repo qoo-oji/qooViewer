@@ -203,6 +203,39 @@ struct StalledPlacesTests {
         #expect(states == [places.stalled.path: .pending, places.plain.path: .ready])
     }
 
+    @Test("表紙の抽出: 確かめ直しの間に機能を OFF にして戻しても、後回しのまま残さない")
+    func aCoverInterruptedWhileCheckingIsTriedAgain() async throws {
+        let library = try InMemoryLibrary(label: "stalled-cover-toggle")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "stalled-cover-toggle")
+        let places = try Places("stalled-cover-toggle")
+        let shelf = try collection(library, [places.stalled])
+        let item = try #require(library.collections.items(in: shelf).first)
+        // 本として開けないので、読んだ後に場所を確かめ直す。
+        try Data("x".utf8).write(to: places.stalled)
+        let extractor = CollectionCoverExtractor(
+            collectionStore: library.collections, coverStore: library.collectionCovers, layoutStore: library.layouts,
+            cachesPageList: false, defaults: suite.defaults)
+        defer { extractor.releaseResources() }
+        let stall = places.stall
+        stall.release()
+        extractor.willLoadCoverImageForTesting = { stall.hold() }
+        await FileSystem.$stalling.withValue(stall) {
+            extractor.enqueue([item])
+            #expect(await eventuallyHere { stall.waitingCount == 2 })
+            extractor.willLoadCoverImageForTesting = nil
+            extractor.setLibraryFeatureEnabled(false)
+            stall.passStallLimit()
+            await extractor.waitUntilIdle()
+            stall.release()
+            let book = places.stalled
+            #expect(await eventuallyHereAwaiting { await FileSystem.read(at: book, urgency: .soon) { _ in true } == true })
+            extractor.setLibraryFeatureEnabled(true)
+            await extractor.waitUntilIdle()
+        }
+        #expect(library.collections.current(item)?.coverState == .failed)
+    }
+
     @Test("ブックマークの追加: 場所が応答しなければ、識別子を持たないまま足せる")
     func aBookmarkIsAddedWithoutAnIdentifierWhenStalled() async throws {
         let library = try InMemoryLibrary(label: "stalled-bookmark")

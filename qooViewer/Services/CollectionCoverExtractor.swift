@@ -591,11 +591,11 @@ final class CollectionCoverExtractor: ObservableObject {
             if url != nil, snapshot.chosenImage == nil {
                 let status = await StoredBookLocator.status(
                     forBookID: current.bookID, records: collectionStore.records, purpose: .background, urgency: .soon)
+                guard !Task.isCancelled, runGeneration == generation, isLibraryFeatureEnabled else { return }
                 if status == .notResponding { deferredItemIDs.insert(itemID) }
                 if status.usableURL == nil { return }
             }
-            guard !Task.isCancelled, runGeneration == generation, isLibraryFeatureEnabled,
-                  let latest = collectionStore.item(withID: itemID) else { return }
+            guard let latest = collectionStore.item(withID: itemID) else { return }
             collectionStore.setCoverStatus(.failed, aspect: 0, for: latest)
             return
         }

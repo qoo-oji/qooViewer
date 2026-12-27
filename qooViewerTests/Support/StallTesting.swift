@@ -61,6 +61,9 @@ nonisolated final class StallTesting: ReadStalling, @unchecked Sendable {
         }
     }
 
+    /// `release()` の後、また止める。
+    func hold() { condition.withLock { isHeld = true } }
+
     /// 期限の時計を預かる(`FileSystem.withDeadline`。時間では進めない)。
     func keep(_ tick: @escaping @Sendable () -> Void, of progress: ReadProgress) {
         condition.withLock {

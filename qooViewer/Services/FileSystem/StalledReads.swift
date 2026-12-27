@@ -12,7 +12,7 @@ import Synchronization
 //   `FileAccess` の読み取りが返るたびに付く ―― `Cancellation.noteProgress`)。
 // - **答えが無い(nil)は「応答しなかった」で、「無い」ではない**。呼ぶ側は前に分かっていた状態を残す。共有が戻らない代わりに失敗を返した
 //   (`EIO`・`ETIMEDOUT` など。`ItemProblem.init(errno:)`)ときも nil。**接続が切れた失敗なら、止まったのと同じに扱う**(残りを 1 件ずつ
-//   失敗するまで待たない)。
+//   失敗するまで待たない)。**頼んだフォルダの中の 1 件だけの失敗は数えない**(読めた残りまで捨てない ―― `ReadProgress.note`)。
 // - **止まった読み取りが残っている場所を、裏の仕事(`.soon`)は読み直さない**(止まったスレッドを積まない)。戻るか、ボリュームの付け外しで
 //   忘れる。利用者が押した操作は、直っているかもしれないので読む。
 
@@ -107,12 +107,13 @@ nonisolated extension FileSystem {
                 let turn = Turn()
                 let finished: Void? = try? await FileSystem.withDeadline {
                     await FileSystem.run(urgency: self.urgency) { access in
+                        let progress = Cancellation.currentProgress
                         var stalledShares = self.stalledShares(access)
                         while !Cancellation.isRequestedInCurrentScope, let index = self.take(turn, stalledShares, access) {
-                            _ = Cancellation.currentProgress?.takePlaceFailure()
+                            progress?.reading.withLock { $0 = (self.paths[index], self.mounts, .none) }
                             self.testing?.wait(at: self.paths[index])
                             let answer = body(index, access)
-                            let failure = Cancellation.currentProgress?.takePlaceFailure() ?? .none
+                            let failure = progress?.reading.withLock { $0?.failure } ?? ReadProgress.PlaceFailure.none
                             switch turn.finish(failed: failure != .none) {
                             case .inTime: break
                             case .late: return
@@ -147,9 +148,9 @@ nonisolated extension FileSystem {
                     defer { state.next += 1 }
                     return indices[state.next]
                 }) else { return nil }
-                if urgency == .soon, Turn.isStuck(at: key.isNetwork ? key.root : paths[index]) { continue }
+                if urgency == .soon, Turn.stuck.withLock({ $0.values.contains(key.isNetwork ? key.root : paths[index]) }) { continue }
                 if !stalledShares.isEmpty, let share = share(of: paths[index], access), stalledShares.contains(share) { continue }
-                turn.begin(index)
+                turn.state.withLock { $0.index = index }
                 return index
             }
         }
@@ -169,20 +170,16 @@ nonisolated extension FileSystem {
 
     /// 読み手 1 人が続けて読む間。見切られた後に戻ってきた読み取りの答えを捨て、止まっている場所の控えを下ろす。
     private final class Turn: Sendable {
-        private struct State {
+        struct State {
             var index: Int?
             var stuck: UUID?
         }
 
-        private let state = Mutex(State())
+        let state = Mutex(State())
         /// 止まったまま戻らない読み取りの場所。
-        fileprivate static let stuck = Mutex<[UUID: String]>([:])
+        static let stuck = Mutex<[UUID: String]>([:])
 
         var index: Int { state.withLock { $0.index } ?? 0 }
-
-        static func isStuck(at place: String) -> Bool { stuck.withLock { $0.values.contains(place) } }
-
-        func begin(_ index: Int) { state.withLock { $0.index = index } }
 
         enum End { case inTime, late, placeResponds }
 
@@ -222,7 +219,8 @@ nonisolated final class ReadProgress: Sendable {
     @TaskLocal static var current: ReadProgress?
 
     private let count = Atomic(0)
-    private let placeFailure = Atomic(PlaceFailure.none.rawValue)
+    /// `FileSystem.each` が読んでいる 1 件と、その読み取りに場所が返したいちばん重い失敗。
+    let reading = Mutex<(item: String, mounts: VolumeTable, failure: PlaceFailure)?>(nil)
     private let outer = ReadProgress.current
 
     func note() {
@@ -235,9 +233,19 @@ nonisolated final class ReadProgress: Sendable {
     /// 場所が返した失敗。`item` はその 1 件だけのこともあるもの(壊れたファイルの `EIO` など)、`connection` は接続が切れたもの。
     enum PlaceFailure: Int { case none, item, connection }
 
-    /// 場所が失敗を返した(`ItemProblem.init(errno:)`)。`FileSystem.each` が 1 件ごとに受け取って下ろす。
-    func note(_ failure: PlaceFailure) { placeFailure.max(failure.rawValue, ordering: .relaxed) }
-    func takePlaceFailure() -> PlaceFailure { PlaceFailure(rawValue: placeFailure.exchange(0, ordering: .relaxed)) ?? .none }
+    /// `path`(分からなければ nil)の読み取りに、場所が失敗を返した(`ItemProblem.init(errno:at:)`)。読んでいる 1 件の中の項目だけの失敗
+    /// ―― 開けない子フォルダ、中にある別のマウント先の接続切れ ―― は、その 1 件の答えを捨てる理由にしない。
+    func note(_ failure: PlaceFailure, at path: String?) {
+        reading.withLock { reading in
+            guard let (item, mounts, worst) = reading, failure.rawValue > worst.rawValue else { return }
+            if let path {
+                let (key, itemKey) = (PlaceKey(path: path), PlaceKey(path: item))
+                let isInside = key != itemKey && key.isAtOrUnder(itemKey)
+                if isInside, failure == .item || mounts.volume(containing: path)?.rootPath != mounts.volume(containing: item)?.rootPath { return }
+            }
+            reading?.failure = failure
+        }
+    }
 }
 
 /// 同じものの読み取りを重ねない(2026-12-27。以前は走っている旗と「もう一度」の旗を所ごとに持っていた)。

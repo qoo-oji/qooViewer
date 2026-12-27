@@ -250,15 +250,15 @@ struct SmartLibrarySidebar: View {
         // AppState は弱く持つ(応答しない共有から落とされたフォルダの確かめが終わらなくても、閉じたウインドウを生かし続けない。
         // 2026-09-23 の 3 回目の監査の低)。
         Task { @MainActor [weak appState, store, folderAccess] in
-            let result = await SmartLibraryTargetAdding.add(
+            guard let result = await SmartLibraryTargetAdding.add(
                 urls, in: appState?.opening, store: store, folderAccess: folderAccess,
                 isFeatureEnabled: { [weak appState] in
                     (appState?.preferences?.smartLibraryFeatureEnabled ?? false) && !(appState?.isPrivateWindow ?? true)
                 }
-            )
-            if result?.added.isEmpty ?? true { UserFeedback.beep() }
+            ) else { return }
+            if result.added.isEmpty { UserFeedback.beep() }
             // シークレットフォルダ・応答しないフォルダは足さない。黙って捨てると「落としたのに並ばない」になるので知らせる(X-7)。
-            if let refusal = result?.refusal(locale: appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale) {
+            if let refusal = result.refusal(locale: appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale) {
                 appState?.postViewerNotice(refusal)
             }
         }
