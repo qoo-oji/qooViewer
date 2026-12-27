@@ -888,16 +888,19 @@ class BookExportViewModel: ObservableObject {
     /// - Parameter displayState: 「いま開いている本を書き出す」経路でだけ渡る画面の状態
     ///   (`OpenBookDisplayState`)。3つの書き出しウインドウからは nil。
     func prepare(row: Row, book: MangaBook, displayState: OpenBookDisplayState?) async throws -> PreparedBook {
+        // フォルダの本のページの鍵は絶対パス。アプリの外で動かした本は、保存データの付け替えより先に今の場所から読めるので、保存した鍵を
+        // 今の本の鍵へ読み替える(保存データには書かない)。以前は除外・並べ替え・向き・カバー・ブックマークが黙って外れた(2026-12-27)。
+        let currentKey = { PageKeyRelocation.relocated($0, fromBookID: row.bookID, toBookID: book.id) ?? $0 }
         let settings = layoutStore.bookLayoutSettings(forBookID: row.bookID)
         var overrides: [String: PageLayoutState] = [:]
         for override in layoutStore.pageOverrides(forBookID: row.bookID) {
-            overrides[override.pageKey] = override.state
+            overrides[currentKey(override.pageKey)] = override.state
         }
 
         // settings?.pageOrderOverrideはJSON文字列をその都度デコードする計算プロパティのため、
         // この関数内で2回(EffectivePageOrder.pageKeys呼び出し用とPreparedBook用)使うぶんを
         // まとめて1回だけ読んでおく(結果は同一)。
-        let pageOrderOverride = settings?.pageOrderOverride
+        let pageOrderOverride = settings?.pageOrderOverride?.map(currentKey)
         let excludedKeys = options.includeExcludedPages
             ? []
             : Set(overrides.filter { $0.value == .excluded }.map(\.key))
@@ -913,7 +916,7 @@ class BookExportViewModel: ObservableObject {
             // 別のページを指す。そのため、この本を一度でも開けば鍵が埋まる設計にしてある
             // (ViewerViewModel.init)。ここは本を開かずに書き出す経路のための保険。
             if let key = bookmark.pageKey {
-                exportBookmarks.append(ExportBookmark(pageKey: key, name: bookmark.name))
+                exportBookmarks.append(ExportBookmark(pageKey: currentKey(key), name: bookmark.name))
                 continue
             }
             guard legacyOrderedKeys.indices.contains(bookmark.pageIndex) else { continue }
@@ -922,13 +925,22 @@ class BookExportViewModel: ObservableObject {
             )
         }
 
+        // 本ごとの上書き > 画面 > まだ取り込んでいないファイル自身の指定 > 最後にビューアで表示していた状態 > 環境設定の既定値。
+        // 画面の値が入るのは「いま開いている本を書き出す」経路だけ(OpenBookDisplayState参照)。
+        //
+        // 3つの書き出しウインドウでは、以前は上書きが無ければすぐ既定値だった。ビューアの切り替えは上書きの無い本では
+        // BookReadingStateにしか残らないので、r キーで左開きに直して読んでいた本が既定の右開きで書き出されていた。
+        // 一度も開いていない EPUB/PDF も、ファイル自身の向きではなく既定値で書き出されていた(2026-09-26 の点検)。
+        // 順序はビューアで開いたときと同じ(ファイルの指定は初めて開いたときに上書きとして取り込まれ、以後は見ない)。
+        let unimportedHint = settings?.didImportSourceLayout == true ? nil : book.sourceLayoutHint
+        let lastShown = displayState == nil ? ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: row.bookID) : nil
         // カバーの上書き設定を、Exporterの語彙(ExportCoverOverride)へ詰め替える(未設定ならnil=既定の先頭ページ)。
         // 選んだ画像を読めなければ投げる(黙って先頭ページに替えない。2026-12-27)。外部の画像の解決と読み込みはメインの外で
         // (2026-10-11 の規約監査。以前は書き出す本ごとに、利用者の画像を丸ごとメインで読んでいた)。
         var coverOverride: ExportCoverOverride?
         if supportsCoverSelection, let settings {
             if let pageKey = settings.coverPageKey {
-                coverOverride = .existingPage(pageKey: pageKey)
+                coverOverride = .existingPage(pageKey: currentKey(pageKey))
             } else if settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil {
                 guard let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID),
                       let data = await FileSystem.run({ access -> Data? in
@@ -941,15 +953,6 @@ class BookExportViewModel: ObservableObject {
             }
         }
 
-        // 本ごとの上書き > 画面 > まだ取り込んでいないファイル自身の指定 > 最後にビューアで表示していた状態 > 環境設定の既定値。
-        // 画面の値が入るのは「いま開いている本を書き出す」経路だけ(OpenBookDisplayState参照)。
-        //
-        // 3つの書き出しウインドウでは、以前は上書きが無ければすぐ既定値だった。ビューアの切り替えは上書きの無い本では
-        // BookReadingStateにしか残らないので、r キーで左開きに直して読んでいた本が既定の右開きで書き出されていた。
-        // 一度も開いていない EPUB/PDF も、ファイル自身の向きではなく既定値で書き出されていた(2026-09-26 の点検)。
-        // 順序はビューアで開いたときと同じ(ファイルの指定は初めて開いたときに上書きとして取り込まれ、以後は見ない)。
-        let unimportedHint = settings?.didImportSourceLayout == true ? nil : book.sourceLayoutHint
-        let lastShown = displayState == nil ? ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: row.bookID) : nil
         var prepared = PreparedBook(
             row: row,
             book: book,
@@ -972,7 +975,7 @@ class BookExportViewModel: ObservableObject {
         )
         // 書き出す画像の向きは、アプリが記録した向き(PageRotationOverride)に従う(2026-11-23。シークレットウインドウでメモリの上
         // だけ回した向きは記録に無いので入らない)。
-        prepared.pageRotations = layoutStore.pageRotations(forBookID: row.bookID)
+        for (pageKey, rotation) in layoutStore.pageRotations(forBookID: row.bookID) { prepared.pageRotations[currentKey(pageKey)] = rotation }
         return prepared
     }
 

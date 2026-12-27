@@ -22,6 +22,7 @@
 | B5 | カバーに選んだ画像ファイルが、無い・ゴミ箱の中・繋がっていないボリュームの上・応答しない・読めないとき(EPUB では、変換できないときも)、黙って先頭のページをカバーにして「成功」とする(MANUAL にもそう書いてある) | その本の書き出しを止めて「カバー画像を読み込めなかったため、この本は書き出せません。画像のある場所を確かめるか、カバー画像を選び直してください。」を出す。既定のカバーに戻せば書き出せる | 画面・ファイル | CBZ・EPUB の書き出し、開いている本の書き出し | docs/08-export-and-import.md:34、docs/14-library-collections.md:311、MANUAL.md:1733 |
 | B6 | カバーに選んだページの画像を読めないとき、または選んだページが本からもう無くなっているとき、黙って先頭のページをカバーにする(カバーの列には、選んだページの名前が出たまま) | 取り出せないときは B1 の文、無くなっている・変換できないときは B5 の文で止める | 画面・ファイル | CBZ・EPUB の書き出し | docs/08-export-and-import.md:33 |
 | B7 | 書庫の中に PDF が並ぶ本の PDF への書き出しで、開いた PDF を全部持ち続ける(8 MB の PDF 20 本で最大 670 MB) | 表示と同じく直近の 3 本だけ持つ(同じ条件で 529 MB)。PDF を順に写すふつうの本では、取り出す回数は同じ。4 本以上の PDF のページを 1 枚ずつ交互に並べ替えた本だけは、取り出し直しが起きる(表示でも同じ) | なし(メモリだけ) | PDF の書き出し | docs/08-export-and-import.md:169 の節(PDF) |
+| B8 | Finder で動かしたフォルダの本を、保存データの付け替えより先に書き出すと、除外・並べ替え・回した向き・カバー・ブックマークが黙って外れる(除外したページが書き出される) | 今の場所のページの鍵へ読み替え、設定どおりに書き出す(保存データには書かない。2026-12-27 のレビューで見つけ、依頼者が同意) | ファイル | 3 形式の書き出しウインドウ | docs/08-export-and-import.md:33 |
 
 ## 表 3 窓口の形
 
@@ -79,6 +80,7 @@
 | qooViewer/Services/OrientationBaking.swift | canvas | 消す。`drawn` の中へ戻した(同) |
 | qooViewer/Services/OrientationBaking.swift | drawn | `canvas(for:)` を中へ戻した(同) |
 | qooViewer/Services/OrientationBaking.swift | orientation | `Data` を受けるものを消す。`PDFExporter.export` は開いた画像からそのまま読む(同) |
+| qooViewer/Services/OrientationBaking.swift | (ファイルの先頭) | コメントだけ(レビューの指摘 3) |
 | qooViewer/ViewModels/BookExportViewModel.swift | runExport | `exportOne` を中へ戻した(同) |
 | qooViewer/ViewModels/CoverOverrideController.swift | (ファイルの先頭) | コメントだけ(消した関数の名前) |
 | qooViewer/Services/PDFCatalogAugmenter.swift | (ファイルの先頭) | コメントだけ(同) |
@@ -98,7 +100,7 @@
 | qooViewerTests/EpubExportTests.swift | カバーを変換できない・選んだページを読めない・ページが本に無い試験を足す | テスト |
 | qooViewerTests/CbzExportTests.swift | 選んだページを読めない・ページが本に無い試験を足す | テスト |
 | qooViewerTests/BookExportViewModelTests.swift | `prepare` に try。外部の画像が無い試験を足す | テスト |
-| qooViewerTests/ExportFormatViewModelTests.swift | `prepare` に try | テスト |
+| qooViewerTests/ExportFormatViewModelTests.swift | `prepare` に try。動かしたフォルダの本の試験を足す | テスト |
 
 ## 表 6 確かめ
 
@@ -115,6 +117,7 @@
 | B5・用意できないカバー | anUnconvertibleCoverStopsTheEPUBExport(変換できない外部の画像: 投げる) | CI |
 | B6・coverImage | anUnavailableCoverPageStopsTheExport(除外したページの画像を消す・本に無い鍵: CBZ・EPUB とも投げる) | CI |
 | B7・開いた PDF の持ち方 | pdfsInsideAnArchiveAreCopiedInOrder(書庫の中の PDF 5 本を並べ替えて写す: ページの順と中身)。速さは、同じ本(画像 200 枚・回す画像 50 枚・PDF 20 本の書庫)の CBZ・EPUB・PDF への書き出しを main と交互に手元で測り、差が誤差の 1% を超えないこと | CI。速さは手元(画面は使わない) |
+| B8 | aFolderMovedOutsideTheAppKeepsItsPageSettings(フォルダを動かしてから 3 形式で書き出す: 5 つの設定の鍵と、書き出したページ数) | CI |
 
 ## 表 7 別の課題
 

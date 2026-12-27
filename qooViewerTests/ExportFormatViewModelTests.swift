@@ -341,6 +341,41 @@ struct ExportFormatViewModelTests {
         )
     }
 
+    /// フォルダの本のページの鍵は絶対パスなので、読み替えないと、どの設定も今のページと合わずに外れる。
+    @Test("アプリの外で動かしたフォルダの本も、保存した除外・並べ替え・向き・カバー・ブックマークどおりに書き出す", arguments: BookExportFormat.allCases)
+    func aFolderMovedOutsideTheAppKeepsItsPageSettings(format: BookExportFormat) async throws {
+        let environment = try await Environment.make(label: "moved-\(format.rawValue)")
+        defer { environment.close() }
+        let source = environment.source, layouts = environment.library.layouts
+        layouts.setPageLayoutState(for: source.book, pageKey: source.key(2), state: .excluded, recording: .kept)
+        layouts.setPageOrderOverride(for: source.book, source.keys([4, 3, 2, 1]), recording: .kept)
+        layouts.setPageRotation(for: source.book, pageKey: source.key(1), rotation: 90, recording: .kept)
+        layouts.setCoverPageKey(for: source.book, pageKey: source.key(3), displayName: "cover", recording: .kept)
+        environment.library.bookmarks.addBookmark(
+            bookID: source.book.id, pageIndex: 0, pageKey: source.key(4), name: "mark", anchors: nil, recording: .kept)
+        let newURL = source.book.sourceURL.deletingLastPathComponent().appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: source.book.sourceURL, to: newURL)
+        let moved = try await FixtureBook.load(newURL)
+        func newKey(_ number: Int) -> String { moved.id + source.key(number).dropFirst(source.book.id.count) }
+
+        let viewModel = environment.viewModel(for: format)
+        let prepared = try await viewModel.prepare(row: environment.row, book: moved, displayState: nil)
+        #expect(prepared.pageOverrides == [newKey(2): .excluded])
+        #expect(prepared.pageOrderOverride == [4, 3, 2, 1].map(newKey))
+        #expect(prepared.pageRotations == [newKey(1): 90])
+        #expect(prepared.bookmarks.map(\.pageKey) == [newKey(4)])
+        if case .existingPage(let pageKey)? = prepared.coverOverride {
+            #expect(pageKey == newKey(3))
+        } else {
+            #expect(!viewModel.supportsCoverSelection)
+        }
+        // 除外したページは入らない。
+        let folder = try source.temp.directory("out-\(format.rawValue)")
+        try await viewModel.write(prepared, to: folder)
+        let written = folder.appendingPathComponent("\(environment.row.displayName).\(format.fileExtension)")
+        #expect(try await FixtureBook.load(written).pages.count == 3)
+    }
+
     // MARK: - 開いた直後のオプション
 
     @Test("連番リネームの出荷時の既定は CBZ だけ ON", arguments: BookExportFormat.allCases)

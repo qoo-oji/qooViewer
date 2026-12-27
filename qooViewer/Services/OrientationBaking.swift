@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 ///   (`bakedForExport`。JPEG は `jpegQuality` で圧縮し直す)。ファイル名・拡張子は変わらない。
 /// - PDF: 画像を貼るときの座標変換で向きを付け、埋め込む JPEG の指定は**圧縮し直さずに** 1 へ戻す
 ///   (`losslesslyResettingOrientation`。PDF の描画は指定を無視するが、従う描き手があっても二重に回らないように)。
-/// - PDF の本のページ(`/Rotate`)も同じ描き直し(`drawn`)で回す(PDFImageExtractor)。
+/// - PDF の本のページ(`/Rotate`)も同じ描き直し(`drawn`)で回す(PageLoader.exportableImage(at:))。
 ///
 /// ImageIO が書けない形式(WebP。2026-11-23 の macOS 27 で `CGImageDestinationCopyTypeIdentifiers` に無い)は、回した画素を PNG の中身で出す。
 /// 回せない画像(壊れて復号できない・画素数の上限を超える)は書き出しを止める ―― 向きを黙って捨てない(2026-12-27。それまでは回す前の
