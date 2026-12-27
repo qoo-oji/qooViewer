@@ -117,9 +117,12 @@ final class SmartLibraryCatalog: ObservableObject {
         return await scanTurns.read(roots, whenBusy: .join) { [weak self] () -> SmartLibraryScanner.Result? in
             // 応答しない対象フォルダが残っている間の探し直しは、止まった読み取りの場所を読まない(止まったスレッドを積まない)。
             var result = await SmartLibraryScanner.scan(roots: roots, urgency: self?.hasUnansweredRoots == true ? .soon : .userIsWaiting)
-            // 探索は取り消されると途中で戻る(探し終えた起点の本だけを返す)。そうなった回は結果ごと捨てる。
-            guard let self, !Task.isCancelled else { return nil }
+            guard let self else { return nil }
+            // 取り消された回の分も覚える。止まった読み取りは取り消しても見切るまで戻らず、次の探し直しはそれを待つので、忘れると同じ場所を
+            // もう一度見切るまで待つ(2026-12-27 の実機検証: 応答しない間に「本を探し直す」を押すと 61.8 秒、覚えると 31.4 秒)。
             self.hasUnansweredRoots = !result.unansweredRoots.isEmpty
+            // 探索は取り消されると途中で戻る(探し終えた起点の本だけを返す)。そうなった回は結果ごと捨てる。
+            guard !Task.isCancelled else { return nil }
             // 応答しない対象フォルダの本は、今並べているものを残す(応答が戻れば `handleVolumeChange` で探し直す)。
             if self.hasUnansweredRoots {
                 result.books += self.books.filter { PlaceKey.path($0.id, isAtOrUnderAnyOf: Set(result.unansweredRoots)) }.map {

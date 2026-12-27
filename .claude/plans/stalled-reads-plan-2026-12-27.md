@@ -38,7 +38,7 @@
 | V20 | Finder で移した・名前を変えた本やフォルダの保存データの追従: コレクションの本はネットワーク上でも追うが、ほかの本とフォルダの設定は「秒単位で止まる」という理由でネットワーク上を追わない | どれもネットワーク上でも追う(止まる場所は飛ばせるようになるので、分ける理由が無くなる)。直した本の手がかりも、ネットワーク上でも作る | 保存データ | ブックマーク・レイアウト・メタデータ・読書位置、対象フォルダ・自動登録フォルダ・シークレットフォルダの設定、自動リネームの対象 | docs/06-persistence.md:574 |
 | V21 | インスペクタの情報: コレクションの本はネットワーク上でも読み直すが、スマートライブラリの本は読まず、消えた・変わったことが分からない | どちらも読み直す。読み方はタグと同じ(選んで 0.2 秒待ってから、1 度に 1 本) | 画面 | ホームのインスペクタ | MANUAL.md:1080、docs/14-library-collections.md:914 |
 | V22 | メタデータの生成: 応答しなかった本を「無い」として、起動している間ずっと外す | 外さず、次の契機でもう一度確かめる | 保存データ | メタデータの編集 | docs/14-library-collections.md:1494 |
-| V23 | コードの量: 行 0・型 0・func 0 | 行 +15・型 +13・func +26(共通部品 `StalledReads.swift` の型 9 と、アクセスを許可するボタンを 1 つにした `GrantAccessButton` ほか。func は共通部品の中身と知らせの文。呼び出し元が 1 つで分ける意味の無かった 13 個は呼び出し元へ戻した。レビューの 6 件の修正で行 +37・型 +2・func +3、2 回目の 3 件で行 +17・func +1) | 作り直せるデータ | アプリのコード | なし |
+| V23 | コードの量: 行 0・型 0・func 0 | 行 +16・型 +13・func +26(共通部品 `StalledReads.swift` の型 9 と、アクセスを許可するボタンを 1 つにした `GrantAccessButton` ほか。func は共通部品の中身と知らせの文。呼び出し元が 1 つで分ける意味の無かった 13 個は呼び出し元へ戻した。レビューの 6 件の修正で行 +37・型 +2・func +3、2 回目の 3 件で行 +17・func +1) | 作り直せるデータ | アプリのコード | なし |
 
 ## 表 3 窓口の形
 
@@ -422,7 +422,7 @@
 | V2 | `existenceKeepsTheLastAnswerOnAStalledPlace(…)` | CI |
 | V3 | `autoAddGoesOnPastAStalledFolder(…)`(走査・見直し・ブックマーク作りの 3 か所) | CI |
 | V4 | `autoRenameNeverConfirmsAStalledTarget(…)`(ほかの対象は変わり、止まった対象は確認済みにならない) | CI |
-| V5 | `smartLibraryKeepsBooksOfAStalledRoot(…)`(記録も消えない) | CI |
+| V5 | `smartLibraryKeepsBooksOfAStalledRoot(…)`(記録も消えない)・`smartLibraryGivesUpOnceWhenAskedAgain()` | CI |
 | V6 | `updatingTagsFinishesPastAStalledBook(…)` | CI |
 | V7 | `cleanupNeverCallsAStalledBookMissing(…)` | CI |
 | V8 | `metadataEditorUpdatesTheOtherBooks(…)` | CI |
