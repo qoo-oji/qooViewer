@@ -162,12 +162,11 @@ nonisolated extension FileSystem {
 
         private let state = Mutex(State())
         /// 止まったまま戻らない読み取りの場所。
-        private static let stuck = Mutex<[UUID: String]>([:])
+        fileprivate static let stuck = Mutex<[UUID: String]>([:])
 
         var index: Int { state.withLock { $0.index } ?? 0 }
 
         static func isStuck(at place: String) -> Bool { stuck.withLock { $0.values.contains(place) } }
-        static func forgetStuck() { stuck.withLock { $0.removeAll() } }
 
         func begin(_ index: Int) { state.withLock { $0.index = index } }
 
@@ -195,7 +194,7 @@ nonisolated extension FileSystem {
     }
 
     /// ボリュームが付いた・外れた。止まった読み取りの場所を忘れ、また読む(繋ぎ直して直っているかもしれない)。
-    static func forgetStalledPlaces() { Turn.forgetStuck() }
+    static func forgetStalledPlaces() { Turn.stuck.withLock { $0.removeAll() } }
 }
 
 /// 期限(`FileSystem.withDeadline`)が見る、読み取りの進んだ数。
@@ -241,8 +240,8 @@ final class ReadTurns<Key: Hashable> {
 
     /// 頼む(答えは待たない)。
     @discardableResult
-    func start(
-        _ key: Key, whenBusy: WhenBusy = .latestWins, _ work: @escaping @MainActor () async -> any Sendable
+    func start<Value: Sendable>(
+        _ key: Key, whenBusy: WhenBusy = .latestWins, _ work: @escaping @MainActor () async -> Value
     ) -> Task<any Sendable, Never> {
         if whenBusy == .join, let turn = running[key] ?? waiting[key] { return turn.task }
         serial += 1

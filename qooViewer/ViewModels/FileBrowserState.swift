@@ -908,68 +908,67 @@ final class FileBrowserState: ObservableObject {
             loadTurns.cancelAll()
             isLoading = true
         }
-        loadTurns.start(key) { [weak self] in await self?.load() }
-    }
-
-    private func load() async {
-        let folder = currentFolder
-        // 並べ替えも読み込みと一緒に FileSystem の上で(2026-09-25 の監査)。`localizedStandardCompare` の比較は数万件で数百ミリ秒に
-        // なり、以前はメインで、アクティブ化・ホームへ戻る・FSEvents のたびに走っていた。読んでいる間に並びの設定が変わっていたら、
-        // `apply` がメインで並べ直す。
-        let sort = self.sort
-        let includesHidden = showsHiddenFiles
-        // 同じフォルダを同じ並べ方で並べた前の一覧(読み直しても中身が同じなら、その並びをそのまま使う ―― 2026-10-05 の効率の
-        // 監査 B13。並べ替えは名前の比較で数万件なら数百ミリ秒〜秒単位の CPU で、読み直しのほとんどは中身が変わっていない回)。
-        let previousSorted: [FileBrowserEntry]? = allEntriesOrder.map { $0.folder == folder && $0.sort == sort } == true
-            ? allEntries : nil
-        isLoading = true
-        // 読み始めた順(ツリーがどちらの値が新しいかを決める。`LoadedFolderListing` の型コメント)。
-        let readTicket = Self.takeReadTicket()
-        // 応答しなかった場所の読み直しは、止まった読み取りが戻るまで読みに行かない(止まったスレッドを積まない)。
-        let urgency: Urgency = loadError == .notResponding ? .soon : .userIsWaiting
-        let outcome: Result<[FileBrowserEntry], FileBrowserLoadError>
-        var isWritable = true
-        if let folder {
-            do {
-                let listed = try await FileBrowserListing.read(folder, urgency: urgency) { access -> ([FileBrowserEntry], Bool) in
-                    let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden, access: access)
-                    let entries = Self.sameEntries(read, as: previousSorted) ?? sort.sorted(read)
-                    return (entries, (try? FileOperationPreflight.checkWritable(folder, access: access)) != nil)
-                }
-                outcome = .success(listed.0)
-                isWritable = listed.1
-            } catch {
-                guard !Task.isCancelled else { return }
-                outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
-            }
-        } else {
-            outcome = .success(await FileSystem.run { access in
-                sort.sorted(FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access))
-            })
-        }
-        // 別の場所の読み込みが始まった(`cancelAll`)。
-        guard !Task.isCancelled else { return }
-        switch outcome {
-        case .success(let list):
-            if self.isCurrentFolderWritable != isWritable { self.isCurrentFolderWritable = isWritable }
-            self.apply(list, sortedWith: sort)
+        loadTurns.start(key) { [weak self] in
+            guard let self else { return }
+            let folder = currentFolder
+            // 並べ替えも読み込みと一緒に FileSystem の上で(2026-09-25 の監査)。`localizedStandardCompare` の比較は数万件で数百ミリ秒に
+            // なり、以前はメインで、アクティブ化・ホームへ戻る・FSEvents のたびに走っていた。読んでいる間に並びの設定が変わっていたら、
+            // `apply` がメインで並べ直す。
+            let sort = self.sort
+            let includesHidden = showsHiddenFiles
+            // 同じフォルダを同じ並べ方で並べた前の一覧(読み直しても中身が同じなら、その並びをそのまま使う ―― 2026-10-05 の効率の
+            // 監査 B13。並べ替えは名前の比較で数万件なら数百ミリ秒〜秒単位の CPU で、読み直しのほとんどは中身が変わっていない回)。
+            let previousSorted: [FileBrowserEntry]? = allEntriesOrder.map { $0.folder == folder && $0.sort == sort } == true
+                ? allEntries : nil
+            isLoading = true
+            // 読み始めた順(ツリーがどちらの値が新しいかを決める。`LoadedFolderListing` の型コメント)。
+            let readTicket = Self.takeReadTicket()
+            // 応答しなかった場所の読み直しは、止まった読み取りが戻るまで読みに行かない(止まったスレッドを積まない)。
+            let urgency: Urgency = loadError == .notResponding ? .soon : .userIsWaiting
+            let outcome: Result<[FileBrowserEntry], FileBrowserLoadError>
+            var isWritable = true
             if let folder {
-                self.publishLoadedFolderListing(of: folder, includesHidden: includesHidden, readTicket: readTicket)
+                do {
+                    let listed = try await FileBrowserListing.read(folder, urgency: urgency) { access -> ([FileBrowserEntry], Bool) in
+                        let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden, access: access)
+                        let entries = Self.sameEntries(read, as: previousSorted) ?? sort.sorted(read)
+                        return (entries, (try? FileOperationPreflight.checkWritable(folder, access: access)) != nil)
+                    }
+                    outcome = .success(listed.0)
+                    isWritable = listed.1
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    outcome = .failure(FileBrowserLoadError.classify(error, folder: folder))
+                }
+            } else {
+                outcome = .success(await FileSystem.run { access in
+                    sort.sorted(FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access))
+                })
             }
-        case .failure(var error):
-            if let folder, error == .notFound || error == .volumeUnavailable {
-                // 表示していたフォルダが消えた(移動・削除・ボリュームを外した)。空の一覧に
-                // 「見つかりません」を出して止まるより、残っている祖先へ移るほうが次の操作に進める。
-                let ancestor = await FileSystem.read(at: folder) { FileBrowserListing.nearestExistingAncestor(of: folder, access: $0) }
-                guard !Task.isCancelled else { return }
-                if let ancestor { return self.move(to: Self.location(of: ancestor), selecting: nil) }
-                error = .notResponding
+            // 別の場所の読み込みが始まった(`cancelAll`)。
+            guard !Task.isCancelled else { return }
+            switch outcome {
+            case .success(let list):
+                if self.isCurrentFolderWritable != isWritable { self.isCurrentFolderWritable = isWritable }
+                self.apply(list, sortedWith: sort)
+                if let folder {
+                    self.publishLoadedFolderListing(of: folder, includesHidden: includesHidden, readTicket: readTicket)
+                }
+            case .failure(var error):
+                if let folder, error == .notFound || error == .volumeUnavailable {
+                    // 表示していたフォルダが消えた(移動・削除・ボリュームを外した)。空の一覧に
+                    // 「見つかりません」を出して止まるより、残っている祖先へ移るほうが次の操作に進める。
+                    let ancestor = await FileSystem.read(at: folder) { FileBrowserListing.nearestExistingAncestor(of: folder, access: $0) }
+                    guard !Task.isCancelled else { return }
+                    if let ancestor { return self.move(to: Self.location(of: ancestor), selecting: nil) }
+                    error = .notResponding
+                }
+                self.isLoading = false
+                self.allEntries = []
+                self.loadedFolderListing = nil
+                self.loadError = error
+                self.applyFilter()
             }
-            self.isLoading = false
-            self.allEntries = []
-            self.loadedFolderListing = nil
-            self.loadError = error
-            self.applyFilter()
         }
     }
 

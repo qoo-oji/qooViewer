@@ -90,13 +90,14 @@ nonisolated struct ItemFacts: Sendable, Equatable {
         var components = lexicalComponents(of: path.path(percentEncoded: false))
         // 返す URL は前身(`FileBrowserLinkResolver.walk`)と同じ形(在るフォルダなら末尾に `/` が付く。呼び出し元は URL のまま比べる)。
         func current() -> URL { access.fileURL(path: "/" + components.joined(separator: "/")) }
-        // 断られた先には触らない(`access.fileURL` は項目を確かめるので、応答しない共有で止まる)。
-        func refused() -> URL { FileSystem.fileURL(path: "/" + components.joined(separator: "/"), isFolder: false) }
         var hops = 0
         var index = 0
         while index < components.count {
             let prefix = URL(filePath: "/" + components[0...index].joined(separator: "/"))
-            guard mayRead(prefix) else { return (.refused, refused()) }
+            // 断られた先には触らない(`access.fileURL` は項目を確かめるので、応答しない共有で止まる)。
+            guard mayRead(prefix) else {
+                return (.refused, FileSystem.fileURL(path: "/" + components.joined(separator: "/"), isFolder: false))
+            }
             guard let status = try? access.info(prefix, followingLinks: false, [.kind]).get() else { break }
             if status.kind == .symbolicLink {
                 hops += 1

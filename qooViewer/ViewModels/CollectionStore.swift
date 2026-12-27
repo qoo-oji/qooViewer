@@ -1369,92 +1369,91 @@ final class CollectionStore: ObservableObject {
     func scheduleExistenceRefresh() {
         // ライブラリ機能がOFFの間は確かめない(結果を見る画面がどこにも無い。isLibraryFeatureEnabledのコメント)。
         guard isLibraryFeatureEnabled, !didRelease else { return }
-        existenceTurns.start(true) { [weak self] in await self?.refreshExistence() }
-    }
-
-    private func refreshExistence() async {
-        // メインアクターにいるうちに、確かめに要る値(UUIDとData)だけを写し取る。
-        // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は記録したパスで見る。
-        let items = allItems()
-        let anchors = records.anchorsNow(for: items.map(\.bookID))
-        let probes = items.map {
-            BookLocationResolver.Probe(
-                itemID: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData, recordedPath: $0.bookID,
-                volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID
-            )
+        existenceTurns.start(true) { [weak self] in
+            guard let self else { return }
+            // メインアクターにいるうちに、確かめに要る値(UUIDとData)だけを写し取る。
+            // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は記録したパスで見る。
+            let items = allItems()
+            let anchors = records.anchorsNow(for: items.map(\.bookID))
+            let probes = items.map {
+                BookLocationResolver.Probe(
+                    itemID: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData, recordedPath: $0.bookID,
+                    volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID
+                )
+            }
+            // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
+            // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
+            let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
+            let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
+                allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
+                    guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
+                    let normalized = PlaceKey.trimmingTrailingSlashes(path)
+                    return (collection.id, SyncFolderProbe(
+                        path: path, recordedVolume: recordedFolderVolumes[path]?.mountVolume,
+                        isAccessible: self.syncFolderIsAccessible(normalized), bookmark: self.syncFolderBookmark(normalized)))
+                }, uniquingKeysWith: { first, _ in first })
+            guard !probes.isEmpty || !syncFolders.isEmpty else {
+                if !locationByItemID.isEmpty { locationByItemID = [:] }
+                if !fileDatesByItemID.isEmpty { fileDatesByItemID = [:] }
+                publishSyncAttention(folderStatuses: [:])
+                return
+            }
+            // 確かめ(ブックマークの解決・日付の読み取り)はブロッキングする I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は
+            // `Task.detached` で、アクティブ化・ボリュームの着脱のたびに、応答しない共有の本があると協調スレッドプールのスレッドを冊数 ×
+            // 30 秒塞いだ)。取り消し(ライブラリ機能を OFF にした)は FileSystem が中の旗へ橋渡しする。
+            // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
+            // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
+            let volumes = ItemStatus.Volumes.current()
+            let books = await FileSystem.each(probes, at: \.recordedPath, urgency: .soon) { probe, access -> (BookLocation, BookFileDates?)? in
+                let status = BookLocationResolver.status(of: probe, volumes: volumes, access: access)
+                guard status != .notResponding else { return nil }
+                let location = BookLocationResolver.location(for: status)
+                // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
+                // 読むのは属性だけだが、サンドボックスの外の本なのでスコープを開けてから。
+                guard let url = location.url else { return (location, nil) }
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
+                return (location, BookFileDates.read(at: url, access: access))
+            }
+            let folders = Array(syncFolders)
+            // 様子と、在るのを見た同期フォルダのうちボリュームをまだ記録していないものの同定(フォルダの記録の `mountVolume`)。
+            let statuses = await FileSystem.each(folders, at: \.value.path, urgency: .soon) { entry, access -> (SyncFolderStatus, String?) in
+                let folder = entry.value
+                let status = Self.syncFolderStatus(folder, volumes: volumes, access: access)
+                guard status == .present, folder.recordedVolume == nil else { return (status, nil) }
+                return (status, ItemFacts.mountVolume(of: URL(fileURLWithPath: folder.path, isDirectory: true), access: access))
+            }
+            // 途中でやめた(ライブラリ機能を OFF にした)結果は一部の本しか含まないので、公開しない。
+            guard !Task.isCancelled else { return }
+            // 応答しなかった本・フォルダは、前に分かっていた様子のまま。
+            var result: [UUID: BookLocation] = [:]
+            var dates: [UUID: BookFileDates] = [:]
+            for (probe, answer) in zip(probes, books) {
+                let known = answer ?? nil
+                result[probe.itemID] = known?.0 ?? self.locationByItemID[probe.itemID]
+                dates[probe.itemID] = known == nil ? self.fileDatesByItemID[probe.itemID] : known?.1
+            }
+            var folderStatuses: [UUID: SyncFolderStatus] = [:]
+            var folderVolumes: [UUID: String] = [:]
+            for ((id, _), answer) in zip(folders, statuses) {
+                folderStatuses[id] = answer?.0 ?? (self.presentSyncFolderIDs.contains(id) ? .present
+                    : self.missingSyncFolderCollectionIDs.contains(id) ? .missing : .unknown)
+                folderVolumes[id] = answer?.1
+            }
+            let recordedPaths = Dictionary(probes.map { ($0.itemID, $0.recordedPath) }, uniquingKeysWith: { first, _ in first })
+            self.finishExistenceRefresh(result, fileDates: dates, recordedPaths: recordedPaths)
+            // 確かめている間にフォルダや同期を替えたコレクションには、その回の結果を当てない(前のフォルダの様子で一覧に載せない)。
+            let current = Set(self.allCollections().filter { collection in
+                collection.isSynced && collection.autoFolderPath == syncFolders[collection.id]?.path
+            }.map(\.id))
+            var foundVolumes: [String: String] = [:]
+            for (id, volume) in folderVolumes where current.contains(id) {
+                if let path = syncFolders[id]?.path { foundVolumes[path] = volume }
+            }
+            self.recordSyncFolderVolumes(foundVolumes)
+            self.publishSyncAttention(
+                folderStatuses: folderStatuses.filter { current.contains($0.key) })
         }
-        // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
-        // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
-        let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
-        let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
-            allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
-                guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
-                let normalized = PlaceKey.trimmingTrailingSlashes(path)
-                return (collection.id, SyncFolderProbe(
-                    path: path, recordedVolume: recordedFolderVolumes[path]?.mountVolume,
-                    isAccessible: syncFolderIsAccessible(normalized), bookmark: syncFolderBookmark(normalized)))
-            }, uniquingKeysWith: { first, _ in first })
-        guard !probes.isEmpty || !syncFolders.isEmpty else {
-            if !locationByItemID.isEmpty { locationByItemID = [:] }
-            if !fileDatesByItemID.isEmpty { fileDatesByItemID = [:] }
-            publishSyncAttention(folderStatuses: [:])
-            return
-        }
-        // 確かめ(ブックマークの解決・日付の読み取り)はブロッキングする I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は
-        // `Task.detached` で、アクティブ化・ボリュームの着脱のたびに、応答しない共有の本があると協調スレッドプールのスレッドを冊数 ×
-        // 30 秒塞いだ)。取り消し(ライブラリ機能を OFF にした)は FileSystem が中の旗へ橋渡しする。
-        // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
-        // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
-        let volumes = ItemStatus.Volumes.current()
-        let books = await FileSystem.each(probes, at: \.recordedPath, urgency: .soon) { probe, access -> (BookLocation, BookFileDates?)? in
-            let status = BookLocationResolver.status(of: probe, volumes: volumes, access: access)
-            guard status != .notResponding else { return nil }
-            let location = BookLocationResolver.location(for: status)
-            // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
-            // 読むのは属性だけだが、サンドボックスの外の本なのでスコープを開けてから。
-            guard let url = location.url else { return (location, nil) }
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            return (location, BookFileDates.read(at: url, access: access))
-        }
-        let folders = Array(syncFolders)
-        // 様子と、在るのを見た同期フォルダのうちボリュームをまだ記録していないものの同定(フォルダの記録の `mountVolume`)。
-        let statuses = await FileSystem.each(folders, at: \.value.path, urgency: .soon) { entry, access -> (SyncFolderStatus, String?) in
-            let folder = entry.value
-            let status = Self.syncFolderStatus(folder, volumes: volumes, access: access)
-            guard status == .present, folder.recordedVolume == nil else { return (status, nil) }
-            return (status, ItemFacts.mountVolume(of: URL(fileURLWithPath: folder.path, isDirectory: true), access: access))
-        }
-        // 途中でやめた(ライブラリ機能を OFF にした)結果は一部の本しか含まないので、公開しない。
-        guard !Task.isCancelled else { return }
-        // 応答しなかった本・フォルダは、前に分かっていた様子のまま。
-        var result: [UUID: BookLocation] = [:]
-        var dates: [UUID: BookFileDates] = [:]
-        for (probe, answer) in zip(probes, books) {
-            let known = answer ?? nil
-            result[probe.itemID] = known?.0 ?? self.locationByItemID[probe.itemID]
-            dates[probe.itemID] = known == nil ? self.fileDatesByItemID[probe.itemID] : known?.1
-        }
-        var folderStatuses: [UUID: SyncFolderStatus] = [:]
-        var folderVolumes: [UUID: String] = [:]
-        for ((id, _), answer) in zip(folders, statuses) {
-            folderStatuses[id] = answer?.0 ?? (self.presentSyncFolderIDs.contains(id) ? .present
-                : self.missingSyncFolderCollectionIDs.contains(id) ? .missing : .unknown)
-            folderVolumes[id] = answer?.1
-        }
-        let recordedPaths = Dictionary(probes.map { ($0.itemID, $0.recordedPath) }, uniquingKeysWith: { first, _ in first })
-        self.finishExistenceRefresh(result, fileDates: dates, recordedPaths: recordedPaths)
-        // 確かめている間にフォルダや同期を替えたコレクションには、その回の結果を当てない(前のフォルダの様子で一覧に載せない)。
-        let current = Set(self.allCollections().filter { collection in
-            collection.isSynced && collection.autoFolderPath == syncFolders[collection.id]?.path
-        }.map(\.id))
-        var foundVolumes: [String: String] = [:]
-        for (id, volume) in folderVolumes where current.contains(id) {
-            if let path = syncFolders[id]?.path { foundVolumes[path] = volume }
-        }
-        self.recordSyncFolderVolumes(foundVolumes)
-        self.publishSyncAttention(
-            folderStatuses: folderStatuses.filter { current.contains($0.key) })
     }
 
     /// 予約した存在確認が終わるまで待つ(**テストのための口**。時間ではなく仕事の終わりで待つ。

@@ -463,37 +463,36 @@ class BookExportViewModel: ObservableObject {
     /// 実在確認が積み上がる。メインスレッドは止まらないが、無駄であることに変わりはない。
     final func reload() {
         isLoadingRows = true
-        reloadTurns.start(true) { [weak self] in await self?.loadRows() }
-    }
+        reloadTurns.start(true) { [weak self] in
+            guard let self else { return }
+            var bookIDs = layoutStore.layoutBookIDs
+            bookIDs.formUnion(bookmarkStore.groups.map(\.bookID))
+            if supportsCoverSelection {
+                bookIDs.formUnion(layoutStore.coverOverrideBookIDs())
+            }
+            // メタデータは、利用者が手を入れた行の本だけ(2026-09-22 の監査。解析した本はすべてファイル名の読みの行を持つので、
+            // 全部数えるとスマートライブラリの全冊が並び、メタデータの知らせのたびに全冊のブックマークを解決し直した)。
+            bookIDs.formUnion(metadataStore.registeredBookIDs.filter { self.metadataStore.metadata(forBookID: $0).map { !$0.isParsedOnly } ?? false })
 
-    private func loadRows() async {
-        var bookIDs = layoutStore.layoutBookIDs
-        bookIDs.formUnion(bookmarkStore.groups.map(\.bookID))
-        if supportsCoverSelection {
-            bookIDs.formUnion(layoutStore.coverOverrideBookIDs())
+            // ファイルの本だけ(鍵がファイルを指さない本 ―― StackNest から渡された本 ―― は書き出さない: 全ページを鍵付きで取り直すことに
+            // なる。MangaBook.canBeExported)。
+            bookIDs = bookIDs.filter(PlaceKey.pointsToFile)
+
+            let records = metadataStore.records
+            reloadGeneration &+= 1
+            let generation = reloadGeneration
+            // ブックマークの解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、期限も無く、
+            // 応答しない共有の本があると協調スレッドプールのスレッドを塞いだ)。
+            //
+            // 応答しない場所の本は**確かめられなかった本として並べる**(無ければ書き出しのときに「見つからない」と数える ―― 書き出しは本ごとに
+            // 場所を解き直す)。
+            // 手がかりは記録(窓口 C)から。
+            let candidates = Array(bookIDs)
+            let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
+            let statuses = await StoredBookLocator.check(materials, purpose: .background)
+            let eligible = Set(zip(candidates, statuses).filter { $1.usableURL != nil || $1 == .notResponding }.map(\.0))
+            applyEligibleBookIDs(eligible, generation: generation)
         }
-        // メタデータは、利用者が手を入れた行の本だけ(2026-09-22 の監査。解析した本はすべてファイル名の読みの行を持つので、
-        // 全部数えるとスマートライブラリの全冊が並び、メタデータの知らせのたびに全冊のブックマークを解決し直した)。
-        bookIDs.formUnion(metadataStore.registeredBookIDs.filter { metadataStore.metadata(forBookID: $0).map { !$0.isParsedOnly } ?? false })
-
-        // ファイルの本だけ(鍵がファイルを指さない本 ―― StackNest から渡された本 ―― は書き出さない: 全ページを鍵付きで取り直すことに
-        // なる。MangaBook.canBeExported)。
-        bookIDs = bookIDs.filter(PlaceKey.pointsToFile)
-
-        let records = metadataStore.records
-        reloadGeneration &+= 1
-        let generation = reloadGeneration
-        // ブックマークの解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached` で、期限も無く、
-        // 応答しない共有の本があると協調スレッドプールのスレッドを塞いだ)。
-        //
-        // 応答しない場所の本は**確かめられなかった本として並べる**(無ければ書き出しのときに「見つからない」と数える ―― 書き出しは本ごとに
-        // 場所を解き直す)。
-        // 手がかりは記録(窓口 C)から。
-        let candidates = Array(bookIDs)
-        let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
-        let statuses = await StoredBookLocator.check(materials, purpose: .background)
-        let eligible = Set(zip(candidates, statuses).filter { $1.usableURL != nil || $1 == .notResponding }.map(\.0))
-        applyEligibleBookIDs(eligible, generation: generation)
     }
 
     /// reload()の絞り込み結果を反映して、一覧を組み立てる。

@@ -148,45 +148,44 @@ final class CollectionAutoFolderScanner: ObservableObject {
             Task { await watcher.watch(watchedPaths) }
         }
 
-        scanTurns.start(true) { [weak self] in await self?.scan() }
+        scanTurns.start(true) { [weak self] in
+            guard let self else { return }
+            guard !didRelease, isLibraryFeatureEnabled else { return }
+            let targets = scanTargets
+            guard !targets.isEmpty else {
+                wantsExistenceRefresh = false
+                observations = [:]
+                pendingCollectionIDByURL = [:]
+                return
+            }
+
+            let order = preferences.siblingBookOrder
+            // 既に入っている本のパスを先に写し取っておく。大きさと更新時刻を読む(stat)のは
+            // まだ入っていない本だけでよく、それをメインアクターの外で済ませるため
+            // (finishScanのコメント参照)。
+            let knownPathsByID: [UUID: Set<String>] = targets.reduce(into: [:]) { result, target in
+                result[target.id] = Set(
+                    self.collectionStore.collection(withID: target.id).map { self.collectionStore.items(in: $0).map(\.bookID) } ?? []
+                )
+            }
+            // 応答しないフォルダは今回は飛ばす(応答が戻ると `volumeObservation` へ知らせが来て、走査し直す)。
+            let found = await FileSystem.each(targets, at: \.folder.path, urgency: .soon) { target, access -> CollectionAutoFolderScan.FolderResult? in
+                let known = knownPathsByID[target.id] ?? []
+                let fresh = CollectionAutoFolderScan.books(in: target.folder, order: order, access: access).filter { !known.contains($0.path) }
+                guard !fresh.isEmpty else { return nil }
+                return .init(
+                    id: target.id,
+                    books: fresh.map { .init(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0, access: access)) },
+                    observedAt: Date()
+                )
+            }.compactMap { $0 ?? nil }
+            await finishScan(found)
+        }
     }
 
     /// 走査・監視する所。権限が無いフォルダは落とす。
     private var scanTargets: [(id: UUID, folder: URL)] {
         collectionStore.autoFolderTargets().filter { folderAccess.isPathCovered($0.folder) }
-    }
-
-    private func scan() async {
-        guard !didRelease, isLibraryFeatureEnabled else { return }
-        let targets = scanTargets
-        guard !targets.isEmpty else {
-            wantsExistenceRefresh = false
-            observations = [:]
-            pendingCollectionIDByURL = [:]
-            return
-        }
-
-        let order = preferences.siblingBookOrder
-        // 既に入っている本のパスを先に写し取っておく。大きさと更新時刻を読む(stat)のは
-        // まだ入っていない本だけでよく、それをメインアクターの外で済ませるため
-        // (finishScanのコメント参照)。
-        let knownPathsByID: [UUID: Set<String>] = targets.reduce(into: [:]) { result, target in
-            result[target.id] = Set(
-                collectionStore.collection(withID: target.id).map { collectionStore.items(in: $0).map(\.bookID) } ?? []
-            )
-        }
-        // 応答しないフォルダは今回は飛ばす(応答が戻ると `volumeObservation` へ知らせが来て、走査し直す)。
-        let found = await FileSystem.each(targets, at: \.folder.path, urgency: .soon) { target, access -> CollectionAutoFolderScan.FolderResult? in
-            let known = knownPathsByID[target.id] ?? []
-            let fresh = CollectionAutoFolderScan.books(in: target.folder, order: order, access: access).filter { !known.contains($0.path) }
-            guard !fresh.isEmpty else { return nil }
-            return .init(
-                id: target.id,
-                books: fresh.map { .init(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0, access: access)) },
-                observedAt: Date()
-            )
-        }.compactMap { $0 ?? nil }
-        await finishScan(found)
     }
 
     /// 走っている走査と、見送ったファイルの見直し(recheckDelay後の再走査)がすべて終わるまで
@@ -335,32 +334,31 @@ final class CollectionAutoFolderScanner: ObservableObject {
     private func recheckPendingFiles() {
         // 走査中なら、終わった直後にもう一度だけ走査する。
         guard !scanTurns.isReading(true) else { return scheduleScan() }
-        scanTurns.start(true) { [weak self] in await self?.recheck() }
-    }
-
-    private func recheck() async {
-        guard !didRelease, isLibraryFeatureEnabled else { return }
-        let activeIDs = Set(scanTargets.map(\.id))
-        let pending = pendingCollectionIDByURL.filter { activeIDs.contains($0.value) }
-        guard !pending.isEmpty else {
-            observations = [:]
-            pendingCollectionIDByURL = [:]
-            // 見直す相手がもう無い = 書き込みは終わった扱い。持ち越していた実体の確認の頼みは、ここで果たす(finishScan と同じ)。
-            if wantsExistenceRefresh {
-                wantsExistenceRefresh = false
-                if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
+        scanTurns.start(true) { [weak self] in
+            guard let self else { return }
+            guard !didRelease, isLibraryFeatureEnabled else { return }
+            let activeIDs = Set(scanTargets.map(\.id))
+            let pending = pendingCollectionIDByURL.filter { activeIDs.contains($0.value) }
+            guard !pending.isEmpty else {
+                observations = [:]
+                pendingCollectionIDByURL = [:]
+                // 見直す相手がもう無い = 書き込みは終わった扱い。持ち越していた実体の確認の頼みは、ここで果たす(finishScan と同じ)。
+                if wantsExistenceRefresh {
+                    wantsExistenceRefresh = false
+                    if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
+                }
+                return
             }
-            return
+            let books = Array(pending)
+            let snapshots = await FileSystem.each(books, at: \.key.path, urgency: .soon) { book, access -> CollectionAutoFolderScan.FreshBook? in
+                guard access.exists(book.key, followingLinks: true) else { return nil }
+                return .init(url: book.key, snapshot: CollectionAutoFolderScan.snapshot(of: book.key, access: access))
+            }
+            let now = Date()
+            let found = Dictionary(grouping: zip(books, snapshots).compactMap { book, fresh in (fresh ?? nil).map { (book.value, $0) } }, by: \.0)
+                .map { CollectionAutoFolderScan.FolderResult(id: $0, books: $1.map(\.1), observedAt: now) }
+            await finishScan(found)
         }
-        let books = Array(pending)
-        let snapshots = await FileSystem.each(books, at: \.key.path, urgency: .soon) { book, access -> CollectionAutoFolderScan.FreshBook? in
-            guard access.exists(book.key, followingLinks: true) else { return nil }
-            return .init(url: book.key, snapshot: CollectionAutoFolderScan.snapshot(of: book.key, access: access))
-        }
-        let now = Date()
-        let found = Dictionary(grouping: zip(books, snapshots).compactMap { book, fresh in (fresh ?? nil).map { (book.value, $0) } }, by: \.0)
-            .map { CollectionAutoFolderScan.FolderResult(id: $0, books: $1.map(\.1), observedAt: now) }
-        await finishScan(found)
     }
 }
 

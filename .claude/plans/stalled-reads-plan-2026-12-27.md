@@ -38,7 +38,7 @@
 | V20 | Finder で移した・名前を変えた本やフォルダの保存データの追従: コレクションの本はネットワーク上でも追うが、ほかの本とフォルダの設定は「秒単位で止まる」という理由でネットワーク上を追わない | どれもネットワーク上でも追う(止まる場所は飛ばせるようになるので、分ける理由が無くなる)。直した本の手がかりも、ネットワーク上でも作る | 保存データ | ブックマーク・レイアウト・メタデータ・読書位置、対象フォルダ・自動登録フォルダ・シークレットフォルダの設定、自動リネームの対象 | docs/06-persistence.md:574 |
 | V21 | インスペクタの情報: コレクションの本はネットワーク上でも読み直すが、スマートライブラリの本は読まず、消えた・変わったことが分からない | どちらも読み直す。読み方はタグと同じ(選んで 0.2 秒待ってから、1 度に 1 本) | 画面 | ホームのインスペクタ | MANUAL.md:1080、docs/14-library-collections.md:914 |
 | V22 | メタデータの生成: 応答しなかった本を「無い」として、起動している間ずっと外す | 外さず、次の契機でもう一度確かめる | 保存データ | メタデータの編集 | docs/14-library-collections.md:1494 |
-| V23 | コードの量: 行 0・型 0・func 0 | 行 −31・型 +11・func +35(共通部品 `StalledReads.swift` の型 9 と、アクセスを許可するボタンを 1 つにした `GrantAccessButton` ほか。呼ぶ側の閉包を名前のある関数に分けた分が func に数えられる) | 作り直せるデータ | アプリのコード | なし |
+| V23 | コードの量: 行 0・型 0・func 0 | 行 −31・型 +11・func +26(共通部品 `StalledReads.swift` の型 9 と、アクセスを許可するボタンを 1 つにした `GrantAccessButton` ほか。func は共通部品の中身と知らせの文。呼び出し元が 1 つで分ける意味の無かった 9 個は呼び出し元へ戻した) | 作り直せるデータ | アプリのコード | なし |
 
 ## 表 3 窓口の形
 
@@ -157,7 +157,6 @@
 | qooViewer/Services/FileSystem/StalledReads.swift | current | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | finish | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | forgetStalledPlaces | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
-| qooViewer/Services/FileSystem/StalledReads.swift | forgetStuck | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | giveUp | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | init | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
 | qooViewer/Services/FileSystem/StalledReads.swift | isStuck | 新しい共通部品の中身(表 3 の each・limit・read)。移す元は表 3 の最後の列 |
@@ -346,8 +345,6 @@
 | qooViewer/Services/CollectionAutoFolderScanner.swift | isScanning | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
 | qooViewer/Services/CollectionAutoFolderScanner.swift | makeFolderWatch | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
 | qooViewer/Services/CollectionAutoFolderScanner.swift | needsAnotherScan | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
-| qooViewer/Services/CollectionAutoFolderScanner.swift | recheck | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
-| qooViewer/Services/CollectionAutoFolderScanner.swift | scan | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
 | qooViewer/Services/CollectionAutoFolderScanner.swift | scanTargets | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
 | qooViewer/Services/CollectionAutoFolderScanner.swift | scanTask | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
 | qooViewer/Services/CollectionAutoFolderScanner.swift | scanTurns | 使う `FileSystem.each`(V3)。所ごとの期限と待ち直しの控えを消す |
@@ -361,7 +358,7 @@
 | qooViewer/ViewModels/BookExportViewModel.swift | applyEligibleBookIDs | 移す元(表 3 の each)。使う `FileSystem.each`(V17) |
 | qooViewer/ViewModels/BookExportViewModel.swift | followRelocation | 移す元(表 3 の each)。使う `FileSystem.each`(V17) |
 | qooViewer/ViewModels/BookExportViewModel.swift | isReloading | 移す元(表 3 の each)。使う `FileSystem.each`(V17) |
-| qooViewer/ViewModels/BookExportViewModel.swift | loadRows | 移す元(表 3 の each)。使う `FileSystem.each`(V17) |
+| qooViewer/ViewModels/BookExportViewModel.swift | reload | 移す元(表 3 の each)。使う `FileSystem.each`(V17) |
 | qooViewer/ViewModels/BookExportViewModel.swift | needsAnotherReload | 移す元(表 3 の each)。使う `FileSystem.each`(V17) |
 | qooViewer/ViewModels/BookExportViewModel.swift | reloadTurns | 移す元(表 3 の each)。使う `FileSystem.each`(V17) |
 | qooViewer/ViewModels/CollectionStore.swift | endExistenceRefresh | 使う `FileSystem.each`(V2・V12) |
@@ -370,7 +367,7 @@
 | qooViewer/ViewModels/CollectionStore.swift | finishExistenceRefresh | 使う `FileSystem.each`(V2・V12) |
 | qooViewer/ViewModels/CollectionStore.swift | isRefreshingExistence | 使う `FileSystem.each`(V2・V12) |
 | qooViewer/ViewModels/CollectionStore.swift | needsAnotherExistenceRefresh | 使う `FileSystem.each`(V2・V12) |
-| qooViewer/ViewModels/CollectionStore.swift | refreshExistence | 使う `FileSystem.each`(V2・V12) |
+| qooViewer/ViewModels/CollectionStore.swift | scheduleExistenceRefresh | 使う `FileSystem.each`(V2・V12) |
 | qooViewer/ViewModels/CollectionStore.swift | releaseResources | 使う `FileSystem.each`(V2・V12) |
 | qooViewer/ViewModels/CollectionStore.swift | setLibraryFeatureEnabled | 使う `FileSystem.each`(V2・V12) |
 | qooViewer/ViewModels/CollectionStore.swift | settleExistenceRefresh | 使う `FileSystem.each`(V2・V12) |
@@ -380,7 +377,7 @@
 | qooViewer/ViewModels/FileBrowserState.swift | handleChangedPaths | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
 | qooViewer/ViewModels/FileBrowserState.swift | inFlightFolderID | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
 | qooViewer/ViewModels/FileBrowserState.swift | isReadingFolder | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
-| qooViewer/ViewModels/FileBrowserState.swift | load | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
+| qooViewer/ViewModels/FileBrowserState.swift | reload | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
 | qooViewer/ViewModels/FileBrowserState.swift | loadTurns | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
 | qooViewer/ViewModels/FileBrowserState.swift | needsReloadAfterLoad | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
 | qooViewer/ViewModels/FileBrowserState.swift | releaseResources | 使う `ReadTurns`・`FileBrowserListing.read`(V9)。旗と番号を消す |
@@ -391,7 +388,7 @@
 | qooViewer/ViewModels/RecentFilesStore.swift | finishRefresh | 使う `FileSystem.each`・`ReadTurns`(V1)。旗を消す |
 | qooViewer/ViewModels/RecentFilesStore.swift | isRefreshing | 使う `FileSystem.each`・`ReadTurns`(V1)。旗を消す |
 | qooViewer/ViewModels/RecentFilesStore.swift | needsAnotherRefresh | 使う `FileSystem.each`・`ReadTurns`(V1)。旗を消す |
-| qooViewer/ViewModels/RecentFilesStore.swift | refresh | 使う `FileSystem.each`・`ReadTurns`(V1)。旗を消す |
+| qooViewer/ViewModels/RecentFilesStore.swift | scheduleRefresh | 使う `FileSystem.each`・`ReadTurns`(V1)。旗を消す |
 | qooViewer/ViewModels/RecentFilesStore.swift | refreshTurns | 使う `FileSystem.each`・`ReadTurns`(V1)。旗を消す |
 | qooViewer/ViewModels/RecentFilesStore.swift | subscriptions | 使う `FileSystem.each`・`ReadTurns`(V1)。旗を消す |
 | qooViewer/ViewModels/SmartLibraryCatalog.swift | invalidateScan | 使う `SmartLibraryScanner`(V6)。別の読み手を消す |
@@ -401,7 +398,6 @@
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | dismantleNSView | 使う `BookOpening.waitToOpen`・`FileSystem.read(at:)`・`BookOpenFailure`(V12・V13・V15) |
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | expandedChildren | 使う `BookOpening.waitToOpen`・`FileSystem.read(at:)`・`BookOpenFailure`(V12・V13・V15) |
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | loadChildren | 使う `BookOpening.waitToOpen`・`FileSystem.read(at:)`・`BookOpenFailure`(V12・V13・V15) |
-| qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | readChildren | 使う `BookOpening.waitToOpen`・`FileSystem.read(at:)`・`BookOpenFailure`(V12・V13・V15) |
 | qooViewer/Services/FileSystem/ItemInfo.swift | init | 共通部品そのもの(進んだ印を付ける) |
 | qooViewer/Services/FileSystem/Listing.swift | requireFolder | 共通部品そのもの(進んだ印を付ける) |
 | qooViewer/Services/FileSystem/Listing.swift | walkWithEnumerator | 共通部品そのもの(進んだ印を付ける) |

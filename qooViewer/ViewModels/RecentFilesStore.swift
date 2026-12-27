@@ -428,25 +428,24 @@ final class RecentFilesStore: ObservableObject {
     /// 走行中に来た要求は、終わってからもう一度走らせる(以前は捨てていて、再検証の最中に外付けドライブをマウントすると、次にアプリが
     /// アクティブになるまで一覧が古いままだった)。
     func scheduleRefresh() {
-        refreshTurns.start(true) { [weak self] in await self?.refresh() }
-    }
-
-    private func refresh() async {
-        let snapshot = stored()
-        guard !snapshot.isEmpty else { return }
-        // 確かめの材料のブックマーク(記録から 1 回の問い合わせ)。
-        let known = records.anchorsNow(for: snapshot.map(\.bookID))
-        let material = snapshot.map {
-            Probe(path: $0.bookID, isDirectory: $0.isDirectory, bookmark: known[$0.bookID]?.bookmarkData,
-                  volumeUUID: known[$0.bookID]?.fileNodeIdentifier?.volumeUUID)
+        refreshTurns.start(true) { [weak self] in
+            guard let self else { return }
+            let snapshot = stored()
+            guard !snapshot.isEmpty else { return }
+            // 確かめの材料のブックマーク(記録から 1 回の問い合わせ)。
+            let known = records.anchorsNow(for: snapshot.map(\.bookID))
+            let material = snapshot.map {
+                Probe(path: $0.bookID, isDirectory: $0.isDirectory, bookmark: known[$0.bookID]?.bookmarkData,
+                      volumeUUID: known[$0.bookID]?.fileNodeIdentifier?.volumeUUID)
+            }
+            // 解決と stat は FileSystem の上で(CLAUDE.md の FileSystem の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
+            // 共有の上の履歴があると、アクティブ化・着脱のたびに協調スレッドを 1 本塞いだ)。
+            let volumes = ItemStatus.Volumes.current()
+            let refreshed = await FileSystem.each(material, at: \.path, urgency: .soon) { item, access in
+                Self.revalidate(item, volumes: volumes, access: access)
+            }.compactMap { $0 ?? nil }
+            finishRefresh(refreshed, snapshot: snapshot)
         }
-        // 解決と stat は FileSystem の上で(CLAUDE.md の FileSystem の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
-        // 共有の上の履歴があると、アクティブ化・着脱のたびに協調スレッドを 1 本塞いだ)。
-        let volumes = ItemStatus.Volumes.current()
-        let refreshed = await FileSystem.each(material, at: \.path, urgency: .soon) { item, access in
-            Self.revalidate(item, volumes: volumes, access: access)
-        }.compactMap { $0 ?? nil }
-        finishRefresh(refreshed, snapshot: snapshot)
     }
 
     /// 確かめる 1 件(行の値と記録の手がかり)。

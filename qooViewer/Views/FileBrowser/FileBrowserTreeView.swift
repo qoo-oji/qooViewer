@@ -949,62 +949,61 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// 次々に差し替わるので「現在のフォルダまで開く」の待ちも終わらなかった。
         private func loadChildren(of node: Node) {
             guard node.url != nil else { return }
-            childTurns.start(ObjectIdentifier(node)) { [weak self] in await self?.readChildren(of: node) }
+            childTurns.start(ObjectIdentifier(node)) { [weak self, node] in
+                guard let self else { return }
+                // 頼まれた後にたたまれていれば読まない。
+                guard let url = node.url, outline?.isItemExpanded(node) == true else { return }
+                // 世代は、たたんだ(`outlineViewItemDidCollapse`)ときにだけ進む。読み直しの頼みでは進めない(進めると、読み直しが
+                // 続く間ずっと結果を捨て続ける)。
+                let mine = node.loadGeneration
+                let includesHidden = self.includesHidden
+                // 読み始めた順(右ペインの一覧とどちらが新しいかを決める。FileBrowserState.LoadedFolderListing の型コメント)。
+                let readTicket = FileBrowserState.takeReadTicket()
+                // 読み終えるのが遅ければ、行に回転表示を出す(R5-2。`DelayedProgressIndicator` と同じく、ちらつかないよう少し待つ)。
+                WaitIndicator.afterDelay { [weak self, weak node] in
+                    guard let self, let node, self.childTurns.isReading(ObjectIdentifier(node)), node.loadGeneration == mine, !node.showsBusy else { return }
+                    node.showsBusy = true
+                    self.applyBusy(of: node)
+                }
+                // 一度開いた行の読み直しは、止まった読み取りが戻るまで読みに行かない(右ペインと同じ)。
+                let urgency: Urgency = node.children == nil ? .userIsWaiting : .soon
+                let folders: [(FileBrowserEntry, Bool?)]
+                /// 読めたか(読めずに空になった回は、右ペインと比べない)。
+                var didRead = true
+                var isNotResponding = false
+                do {
+                    folders = try await FileBrowserListing.read(url, urgency: urgency) { access in
+                        // 三角のための問い合わせは、子を読むこの 1 回にまとめる(行を描くたびに調べない)。
+                        // **ネットワーク越しでは調べない**(子の数だけ往復する)。マウント表はファイルシステムに触らない。
+                        let probes = !FileSystem.volumes().traits(of: url).mayStall
+                        return try FileBrowserListing.entries(in: url, includesHidden: includesHidden, foldersOnly: true, access: access)
+                            .filter(\.isNavigableFolder)
+                            .map { ($0, probes ? DirectoryProbe.hasSubdirectory(at: $0.url, includesHidden: includesHidden, access: access) : nil) }
+                    }
+                } catch {
+                    folders = []
+                    didRead = false
+                    isNotResponding = FileBrowserLoadError.classify(error, folder: url) == .notResponding
+                }
+                if node.showsBusy {
+                    node.showsBusy = false
+                    self.applyBusy(of: node)
+                }
+                guard let outline = self.outline, node.loadGeneration == mine, outline.isItemExpanded(node) else { return }
+                // 応答しない: 出ている子はそのまま残す。まだ無ければ、開かなかったことにして知らせる。
+                guard !isNotResponding else {
+                    guard node.children == nil else { return }
+                    outline.collapseItem(node)
+                    self.state?.showToast(BookOpenFailure.timedOut.toast(name: node.name, locale: self.locale))
+                    return
+                }
+                node.childrenReadTicket = didRead ? readTicket : nil
+                self.installChildren(folders, in: node, outline: outline, keepsKnownSubfolders: false)
+                // 右ペインに出ているフォルダの行なら、右ペインの値と比べる(FileBrowserState.LoadedFolderListing の型コメント)。
+                if didRead { self.reconcileWithPane(node: node) }
+            }
         }
         private let childTurns = ReadTurns<ObjectIdentifier>()
-
-        private func readChildren(of node: Node) async {
-            // 頼まれた後にたたまれていれば読まない。
-            guard let url = node.url, outline?.isItemExpanded(node) == true else { return }
-            // 世代は、たたんだ(`outlineViewItemDidCollapse`)ときにだけ進む。読み直しの頼みでは進めない(進めると、読み直しが
-            // 続く間ずっと結果を捨て続ける)。
-            let mine = node.loadGeneration
-            let includesHidden = self.includesHidden
-            // 読み始めた順(右ペインの一覧とどちらが新しいかを決める。FileBrowserState.LoadedFolderListing の型コメント)。
-            let readTicket = FileBrowserState.takeReadTicket()
-            // 読み終えるのが遅ければ、行に回転表示を出す(R5-2。`DelayedProgressIndicator` と同じく、ちらつかないよう少し待つ)。
-            WaitIndicator.afterDelay { [weak self, weak node] in
-                guard let self, let node, self.childTurns.isReading(ObjectIdentifier(node)), node.loadGeneration == mine, !node.showsBusy else { return }
-                node.showsBusy = true
-                self.applyBusy(of: node)
-            }
-            // 一度開いた行の読み直しは、止まった読み取りが戻るまで読みに行かない(右ペインと同じ)。
-            let urgency: Urgency = node.children == nil ? .userIsWaiting : .soon
-            let folders: [(FileBrowserEntry, Bool?)]
-            /// 読めたか(読めずに空になった回は、右ペインと比べない)。
-            var didRead = true
-            var isNotResponding = false
-            do {
-                folders = try await FileBrowserListing.read(url, urgency: urgency) { access in
-                    // 三角のための問い合わせは、子を読むこの 1 回にまとめる(行を描くたびに調べない)。
-                    // **ネットワーク越しでは調べない**(子の数だけ往復する)。マウント表はファイルシステムに触らない。
-                    let probes = !FileSystem.volumes().traits(of: url).mayStall
-                    return try FileBrowserListing.entries(in: url, includesHidden: includesHidden, foldersOnly: true, access: access)
-                        .filter(\.isNavigableFolder)
-                        .map { ($0, probes ? DirectoryProbe.hasSubdirectory(at: $0.url, includesHidden: includesHidden, access: access) : nil) }
-                }
-            } catch {
-                folders = []
-                didRead = false
-                isNotResponding = FileBrowserLoadError.classify(error, folder: url) == .notResponding
-            }
-            if node.showsBusy {
-                node.showsBusy = false
-                self.applyBusy(of: node)
-            }
-            guard let outline = self.outline, node.loadGeneration == mine, outline.isItemExpanded(node) else { return }
-            // 応答しない: 出ている子はそのまま残す。まだ無ければ、開かなかったことにして知らせる。
-            guard !isNotResponding else {
-                guard node.children == nil else { return }
-                outline.collapseItem(node)
-                self.state?.showToast(BookOpenFailure.timedOut.toast(name: node.name, locale: self.locale))
-                return
-            }
-            node.childrenReadTicket = didRead ? readTicket : nil
-            self.installChildren(folders, in: node, outline: outline, keepsKnownSubfolders: false)
-            // 右ペインに出ているフォルダの行なら、右ペインの値と比べる(FileBrowserState.LoadedFolderListing の型コメント)。
-            if didRead { self.reconcileWithPane(node: node) }
-        }
 
         /// 読んだ子(フォルダの行と、三角の有無)を行に入れ、今の並びで並べ、行に出るものが変わったときだけ描き直す。
         /// - Parameter keepsKnownSubfolders: 三角の有無を調べていない値(右ペインの一覧から組み直すとき)。いる子は今の三角を残す。
