@@ -119,8 +119,8 @@ final class LaunchCoordinator: ObservableObject {
     }
 
     /// 指定したURLの本をすでに開いているウインドウ/タブがあれば、そのAppStateを返す。
-    /// 「同じ本」かどうかは、プロジェクト内の他の同種の判定(RecentFilesStore・
-    /// LastActiveBookStoreなど)に合わせて、URLを正規化などはせずURL.pathの文字列一致で行う。
+    /// 「同じ本」かどうかは場所の鍵(`PlaceKey`)で比べる(2026-12-27。以前はパスの文字列一致で、濁点の持ち方や
+    /// `/private` の有無だけが違うパスで開くと同じ本が2つのウインドウで開いた)。
     ///
     /// - Parameter isPrivate: これから開こうとしているウインドウがシークレットかどうか。
     ///   **同じ性質のウインドウだけを候補にする。** 通常ウインドウで開こうとしたときに、
@@ -142,7 +142,7 @@ final class LaunchCoordinator: ObservableObject {
         return openAppStates.first {
             guard let appState = $0.appState, appState.isPrivateWindow == isPrivate else { return false }
             guard appState.currentBook?.isIdentifiedBySourceURL != false else { return false }
-            return appState.currentBook?.sourceURL.path == url.path
+            return appState.currentBook.map { PlaceKey($0.sourceURL) } == PlaceKey(url)
         }?.appState
     }
 
@@ -150,7 +150,7 @@ final class LaunchCoordinator: ObservableObject {
     /// すでに開いているウインドウ/タブがあれば、そのAppStateを返す。「ブックマークの編集」
     /// ウインドウ(BookmarkStore)が、左ペインで選択中の本が今開いているかどうか
     /// (開いていればジャンプ・「Add This Page」ボタンを有効化できる)を判定するために使う。
-    /// openAppState(forBookAt:)と役割は同じだが、こちらはURLではなくbookID文字列を直接比較する
+    /// openAppState(forBookAt:)と役割は同じだが、こちらはURLではなくbookIDを比較する
     /// (MangaBook.id自体がパス文字列そのものであるため、URLを介さず直接比較できる)。
     func openAppState(forBookID bookID: String) -> AppState? {
         openAppStates.removeAll { $0.appState == nil }
@@ -159,7 +159,7 @@ final class LaunchCoordinator: ObservableObject {
             // 複数枚の画像をまとめた本は対象外(forBookAt:と同じ理由。そのbookIDは開くたびに
             // 変わるランダム値なので理論上一致しないが、対称性のため同じガードを置いておく)。
             guard appState.currentBook?.isIdentifiedBySourceURL != false else { return false }
-            return appState.currentBook?.id == bookID
+            return appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: bookID)
         }?.appState
     }
 

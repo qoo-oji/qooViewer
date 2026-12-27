@@ -123,15 +123,15 @@ struct StackNestOpeningTests {
         #expect(notResponding.errorDescription != StackNestOpenError(error: StackNestViewerError(.cannotConnect)).errorDescription)
     }
 
-    @Test("開くページの ID は startPage の名前のページ。範囲外なら最後のページ、参照ファイルの本でなければ nil")
-    func startPageID() async throws {
+    @Test("開くページの鍵は startPage の名前のページ。範囲外なら最後のページ、参照ファイルの本でなければ nil")
+    func startPageKey() async throws {
         let fixture = try StackNestTestBook(pageCount: 6, startPage: 9)
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
-        #expect(book.startPageID == "\(fixture.referenceURL.path)#000005.jpg")
+        #expect(book.startPageKey == "000005.jpg")
         var plain = book
         plain.stackNestReference = nil
-        #expect(plain.startPageID == nil)
+        #expect(plain.startPageKey == nil)
     }
 
     @Test("StackNest の本は、いつも StackNest が渡したページ(startPage)から開き、再開の確認は出さない(qooViewer に読書位置を残さない)")

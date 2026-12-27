@@ -96,7 +96,7 @@ struct FileBrowserListingTests {
         do {
             _ = try FileBrowserListing.entries(in: missing)
         } catch {
-            #expect(FileBrowserLoadError.classify(error, folder: missing) == .notFound)
+            #expect(FileBrowserLoadError.classify(error) == .notFound)
         }
     }
 
@@ -112,7 +112,7 @@ struct FileBrowserListingTests {
             let entries = try FileBrowserListing.entries(in: locked)
             Issue.record("読めないフォルダが \(entries.count) 件の一覧として返った")
         } catch {
-            #expect(FileBrowserLoadError.classify(error, folder: locked) == .needsAccess)
+            #expect(FileBrowserLoadError.classify(error) == .needsAccess)
         }
     }
 

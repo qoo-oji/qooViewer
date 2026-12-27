@@ -945,13 +945,22 @@ final class AppState: ObservableObject {
     /// - Parameter shownURL: 相手にする本の場所。メニューバーは画面に出ている本(`menu.shownBook.sourceURL`)を渡す(レビュー R5-3)。
     ///   nil なら `currentBook`。
     func revealCurrentBookInFinder(_ shownURL: URL? = nil) {
-        guard let url = shownURL ?? currentBook?.sourceURL else { return }
+        locateCurrentBook(shownURL) { FinderReveal.reveal($0, isDirectory: $1) }
+    }
+
+    /// 開いている本の今の場所を探して示す(Finder・ファイルブラウザ)。場所を読めない本は、開いたときのパスで示す。
+    func locateCurrentBook(_ shownURL: URL?, reveal: @escaping @MainActor (URL, _ isDirectory: Bool?) -> Void) {
+        guard let url = shownURL ?? currentBook?.sourceURL, let records else { return }
         // 置き場所の無い本(StackNest の本)は示さない(MangaBook.hasBrowsableLocation。項目は淡色)。
         guard !lacksBrowsableLocation(url) else { return noteNoBrowsableLocation() }
         // 開いている本の種別は、開いたときにメインの外で求めてある(`MangaBook.sourceFacts`)。それ以外は FinderReveal が FileSystem の上で
         // 確かめる(2026-10-11 の規約監査 ―― 以前はここでメインで stat していた)。
-        let knownIsDirectory = currentBook.flatMap { $0.sourceURL == url ? $0.sourceFacts?.isDirectory : nil }
-        FinderReveal.reveal(url, isDirectory: knownIsDirectory)
+        let isDirectory = currentBook.flatMap { $0.sourceURL == url ? $0.sourceFacts?.isDirectory : nil }
+        BookOpening.locate([(url.path, url.lastPathComponent)], records: ItemRecords(records: records), for: self, missing: { [weak self] _, failure in
+            guard failure != .unreadable else { return reveal(url, isDirectory) }
+            self?.postViewerNotice(failure.toast(
+                name: url.lastPathComponent, locale: self?.preferences?.effectiveLocale ?? AppLanguage.currentLocale))
+        }, perform: { reveal($0[0], isDirectory) })
     }
 }
 

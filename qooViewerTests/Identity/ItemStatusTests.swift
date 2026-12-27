@@ -184,9 +184,9 @@ struct ItemStatusTests {
         let book = temporary.file("book.cbz")
         try Data("a".utf8).write(to: book)
         let data = try Self.bookmark(book)
-        // ブックマークの先(在る)を「無い」と答え、記録したパス(同じ場所)を「許可の外」と答える口: 先の stat は 1 回目、パスは 2 回目。
+        // ブックマークの先(在る)を「無い」と答え、記録したパス(同じ場所)を「許可の外」と答える口: 先の stat は 2 回(1 度だけ解き直す)、パスは 3 回目。
         let calls = Counter()
-        let files = ItemStatus.FileProbe { _, _ in calls.next() == 0 ? ENOENT : EPERM }
+        let files = ItemStatus.FileProbe { _, _ in calls.next() < 2 ? ENOENT : EPERM }
         #expect(Self.judge(book.path, bookmark: data, files: files) == .absent)
     }
 

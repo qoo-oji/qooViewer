@@ -141,7 +141,7 @@ struct SidePanelLibraryTreeSection: View {
     }
 
     private func bookRow(_ row: Row, bookID: String, exists: Bool) -> some View {
-        let isCurrent = bookID == appState.currentBook?.id
+        let isCurrent = appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: bookID)
         let itemID = row.objectID
         return HStack(spacing: 6) {
             // 開閉の三角ぶんの幅を空けて、同じ深さの行と名前の開始位置を揃える。
@@ -206,7 +206,9 @@ struct SidePanelLibraryTreeSection: View {
         perform body: @escaping @MainActor (URL) -> Void
     ) {
         guard let records = collectionStore?.records else { return UserFeedback.beep() }
-        BookOpening.locate(item, records: records, for: appState, preferences: preferences, purpose: purpose, intent: intent, perform: body)
+        BookOpening.locate(
+            [(item.bookID, item.title)], records: records, for: appState, purpose: purpose, intent: intent,
+            isEnabled: { [preferences] in preferences.libraryFeatureEnabled }, perform: { body($0[0]) })
     }
 
     /// 本の行のアイコン。コレクションに入るのは書庫・PDF・EPUB・フォルダだけなので、

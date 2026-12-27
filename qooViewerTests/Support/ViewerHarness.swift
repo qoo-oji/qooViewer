@@ -84,11 +84,11 @@ final class ViewerHarness {
     /// ビューアを開き、起動時の Task が落ち着くまで待つ。
     func open(
         _ book: MangaBook, skipsPersistence: Bool = false, writesBackToStackNest: Bool = false,
-        usesDiskCaches: Bool = false, initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
+        usesDiskCaches: Bool = false, initialPageKey: String? = nil, initialEdge: InitialPageEdge? = nil
     ) async -> ViewerViewModel {
         let viewer = makeViewer(
             book, skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
-            usesDiskCaches: usesDiskCaches, initialPageID: initialPageID, initialEdge: initialEdge
+            usesDiskCaches: usesDiskCaches, initialPageKey: initialPageKey, initialEdge: initialEdge
         )
         await viewer.settle()
         return viewer
@@ -111,7 +111,7 @@ final class ViewerHarness {
     /// `close()` が手放すよう控えておく。
     func makeViewer(
         _ book: MangaBook, skipsPersistence: Bool = false, writesBackToStackNest: Bool = false,
-        usesDiskCaches: Bool = false, initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
+        usesDiskCaches: Bool = false, initialPageKey: String? = nil, initialEdge: InitialPageEdge? = nil
     ) -> ViewerViewModel {
         let viewer = ViewerViewModel(
             book: book, records: library.records, preferences: preferences,
@@ -121,7 +121,7 @@ final class ViewerHarness {
             // 実物のアプリと共有するディスクキャッシュ(サムネイル・ページ寸法)には触れない。
             // DB(メモリ内のコンテナ)へは書く ―― この組み合わせを表すための引数。キャッシュを使うときも作業フォルダのもの。
             usesDiskCaches: usesDiskCaches, diskCaches: diskCaches,
-            initialPageID: initialPageID, initialEdge: initialEdge
+            initialPageKey: initialPageKey, initialEdge: initialEdge
         )
         openViewers.append(viewer)
         return viewer

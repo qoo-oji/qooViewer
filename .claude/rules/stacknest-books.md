@@ -24,7 +24,7 @@ rotations and reading state through `Recording` and the identity records like an
 (`PlaceKey.pointsToFile`), so `ItemStatus.judge` answers `.opensFromItsApp` without touching files, the list name lives in `ItemRecord.name`
 (`ItemRecords.names(for:)`), and `KnownBooks` and the sweepers only see file keys. Features never branch on StackNest: they ask the book's
 properties by reason (`canBeReopened`, `hasRecordKey`, `fetchesPagesOnDemand`, `leavesPageImagesOffDisk`, `pageNamesShowFormat`,
-`handedOverBy`, `startPageID`, `hasBrowsableLocation`) — only the loader, the reader dispatch in `PageLoader`, the viewer's write-back session
+`handedOverBy`, `startPageKey`, `hasBrowsableLocation`) — only the loader, the reader dispatch in `PageLoader`, the viewer's write-back session
 and those properties name StackNest. History, last book, Return to Last Book, collections and book export stay off (`canBeReopened` /
 `canBeExported`); metadata is not registered for keys that do not point to a file (`ViewerViewModel.registersMetadata`). Page names come from the manifest (`requestsPageNames`; the connector policy allows only `manifest?pageNames=1`), mapped back
 to numbers by `StackNestSessions.Book.pageNumber(ofEntry:)`; the names travel with the book (`MangaBook.stackNestPageNames`) and reach the

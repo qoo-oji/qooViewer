@@ -36,11 +36,8 @@ nonisolated enum LastBookPresence: Sendable, Equatable {
         // 判定は窓口 C(`ItemStatus.judgePath`)。繋がっていないボリュームは綴りだけで分かるので触らない(外れたあとも空のフォルダが
         // 残ることがある)。開くとき(BookOpening.open)と同じく、ブックマークから解決した URL はスコープを開いてから見る(開かずに見ると、
         // 在る本がサンドボックスに隠されて見えない)。リンクはたどる: 記号リンクの本は、先が無ければ開けない。
-        switch ItemStatus.judgePath(url, mounts: mounts, scoped: true, access: access) {
-        case .present: return .present
-        case .inTrash, .absent, .volumeNotConnected: return .absent
-        case .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .unknown
-        }
+        let status = ItemStatus.judgePath(url, mounts: mounts, scoped: true, access: access)
+        return status.isGone ? .absent : status.usableURL == nil ? .unknown : .present
     }
 }
 

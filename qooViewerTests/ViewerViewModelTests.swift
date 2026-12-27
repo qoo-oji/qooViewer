@@ -167,13 +167,13 @@ struct ViewerViewModelTests {
         await first.settle()
         harness.close()
 
-        let reopened = await harness.open(book, initialPageID: book.pages[1].id)
+        let reopened = await harness.open(book, initialPageKey: book.pages[1].sortKey)
         #expect(reopened.currentIndex == 1)
         #expect(reopened.needsResumeConfirmation == false)
         harness.close()
 
         // 見つからない指定(除外されたページなど)は、無指定と同じ扱いに落ちる。
-        let withUnknownID = await harness.open(book, initialPageID: "no-such-page")
+        let withUnknownID = await harness.open(book, initialPageKey: "no-such-page")
         #expect(withUnknownID.currentIndex == 3)
     }
 

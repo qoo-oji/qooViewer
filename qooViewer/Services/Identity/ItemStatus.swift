@@ -56,6 +56,16 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
     }
 
+    /// 利用者にとって、もうここには無いと言えるか(無い・ゴミ箱の中・ボリュームが繋がっていない)。使えない残り(許可が無い・応答しない・場所を
+    /// 確定できない)は「分からない」で、「見つかりません」と書かない(2026-12-27。以前は同じ分け方を 2 か所に書き、コレクションの情報は
+    /// 分からない本も「見つかりません」と出した)。
+    var isGone: Bool {
+        switch self {
+        case .inTrash, .absent, .volumeNotConnected: true
+        case .present, .undetermined, .notResponding, .noPermission, .opensFromItsApp: false
+        }
+    }
+
     /// 1 件ぶんの材料。値だけ(メインで写し取ってから `FileSystem` へ渡す)。
     struct Material: Sendable, Equatable {
         /// 記録したパス(機能の鍵。本なら bookID)。持たない記録(最後の本の控え・古い履歴の行)では nil。
@@ -130,7 +140,8 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     ///
     /// 順番:
     /// 1. ブックマークがあれば解く(`purpose` どおり。裏の確かめはボリュームへ繋ぎに行かない ―― 窓口の `resolveBookmark`)。
-    ///    解けてゴミ箱の中なら `inTrash`。解けた先がスコープの中で見えれば `present`。見えなければ(無い・許可が無い)2 へ、
+    ///    解けてゴミ箱の中なら `inTrash`。解けた先がスコープの中で見えれば `present`。無ければ 1 度だけ解き直す(解いてから見るまでの間に
+    ///    同じボリュームの中で動いた項目を「無い」としない。2026-12-27)。それでも見えなければ(無い・許可が無い)2 へ、
     ///    応答しなければ `notResponding`。解けずにブックマーク自体が「そのファイルは無い」と答えたら 2 へ(この 2 つは「ブックマークが
     ///    無いと言った」と覚えておき、3 で記録したパスが許可の外で見えなくても `absent` にする。解けた先が許可の外で見えなかったときは、
     ///    3 で記録したパスに無くても `absent` にせず `noPermission`)。それ以外の失敗
@@ -149,30 +160,34 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         /// ブックマークは場所を指したが、そこが許可の外で見えなかった(その場所に在るかもしれない)。
         var bookmarkPointsSomewhereUnseen = false
         if let bookmark = material.bookmark {
-            switch resolve(bookmark, purpose: purpose, access: access) {
-            case .located(let url):
-                if isInTrash(url) { return .inTrash(url) }
-                switch statWithinScope(url, files: files, access: access) {
-                case .exists: return .present(url)
-                case .notResponding: return .notResponding
-                case .absent: bookmarkSaysGone = true
-                case .noPermission: bookmarkPointsSomewhereUnseen = true
+            following: for isLastTry in [false, true] {
+                switch resolve(bookmark, purpose: purpose, access: access) {
+                case .located(let url):
+                    if isInTrash(url) { return .inTrash(url) }
+                    switch statWithinScope(url, files: files, access: access) {
+                    case .exists: return .present(url)
+                    case .notResponding: return .notResponding
+                    case .absent where !isLastTry: continue following
+                    case .absent: bookmarkSaysGone = true
+                    case .noPermission: bookmarkPointsSomewhereUnseen = true
+                    }
+                case .saysNoSuchFile:
+                    bookmarkSaysGone = true
+                case .unusable:
+                    guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }
+                    // 記録したパスに触るのはボリュームが繋がっているときだけ(2026-12-13 のレビューの M5。繋がっていないディスクイメージは
+                    // 触ると付き直り、落ちた共有は返ってこない ―― `isVolumeConnected` のコメント。`main` の `BookLocationResolver` は使えない
+                    // ブックマークで記録したパスに触らなかった)。
+                    guard isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes, access: access) else {
+                        return .undetermined(somethingAtRecordedPath: nil)
+                    }
+                    switch presence(atPath: recordedPath, files: files, access: access) {
+                    case .exists: return .undetermined(somethingAtRecordedPath: access.fileURL(path: recordedPath))  // 前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)
+                    case .notResponding: return .notResponding
+                    case .absent, .noPermission: return .undetermined(somethingAtRecordedPath: nil)
+                    }
                 }
-            case .saysNoSuchFile:
-                bookmarkSaysGone = true
-            case .unusable:
-                guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }
-                // 記録したパスに触るのはボリュームが繋がっているときだけ(2026-12-13 のレビューの M5。繋がっていないディスクイメージは
-                // 触ると付き直り、落ちた共有は返ってこない ―― `isVolumeConnected` のコメント。`main` の `BookLocationResolver` は使えない
-                // ブックマークで記録したパスに触らなかった)。
-                guard isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes, access: access) else {
-                    return .undetermined(somethingAtRecordedPath: nil)
-                }
-                switch presence(atPath: recordedPath, files: files, access: access) {
-                case .exists: return .undetermined(somethingAtRecordedPath: access.fileURL(path: recordedPath))  // 前身(StoredBookLocator など)と同じ URL の形(在るフォルダは末尾に /)
-                case .notResponding: return .notResponding
-                case .absent, .noPermission: return .undetermined(somethingAtRecordedPath: nil)
-                }
+                break
             }
         }
         guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }

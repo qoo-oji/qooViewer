@@ -983,7 +983,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 } catch {
                     folders = []
                     didRead = false
-                    isNotResponding = FileBrowserLoadError.classify(error, folder: url) == .notResponding
+                    isNotResponding = FileBrowserLoadError.classify(error) == .notResponding
                 }
                 if node.showsBusy {
                     node.showsBusy = false

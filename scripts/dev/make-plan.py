@@ -189,7 +189,7 @@ def consumed(path, base):
     if not touch:
         unused.append(f"触る所の一覧 {touch_path} が無い")
     rows5 = touch + [r[:2] for r in sections.get(TABLES[4][0], [])[2:] if r]
-    code = subprocess.run(["git", "grep", "--untracked", "-h", "-e", "func ", "-e", "@Test"], capture_output=True, text=True, cwd=ROOT).stdout
+    code = subprocess.run(["git", "grep", "--untracked", "-h", "-e", "func ", "-e", "var ", "-e", "@Test"], capture_output=True, text=True, cwd=ROOT).stdout
     for i, col in ((2, 0), (5, 1)):
         for r in sections.get(TABLES[i][0], [])[2:]:
             name = re.sub(r"[`(].*", "", r[col]).strip()

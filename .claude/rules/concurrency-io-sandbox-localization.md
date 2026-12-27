@@ -36,7 +36,7 @@ folder access (`FolderAccessStore`, security-scoped bookmarks). Keep this constr
 feature that reads files the user didn't explicitly pick. **Resolve bookmarks only through the window's `FileAccess.resolveBookmark`** (`BookmarkPurpose`; `BookmarkResolution` until 2026-12-17)
 (2026-09-24): the default `.background` adds `.withoutMounting` + `.withoutUI`, because a plain `.withSecurityScope`
 resolution mounts the volume — a powered-off NAS then shows macOS's "problem connecting to the server" dialog 30 s later,
-and ejected disk images get re-attached. Only explicit open actions pass `.userOpen`. An unmounted volume fails with the
+and ejected disk images get re-attached. Only the user's explicit actions on a book (open, Show in Finder/File Browser, copy, add to a collection) pass `.userOpen`. An unmounted volume fails with the
 same `NSFileNoSuchFileError` as a deleted file, so never read "missing" from a failed resolution alone — check the volume table (`FileSystem.volumes()`)
 (docs/10「裏の解決は繋がっていないボリュームへ繋ぎに行かない」).
 

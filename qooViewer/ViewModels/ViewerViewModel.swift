@@ -415,13 +415,13 @@ final class ViewerViewModel: ObservableObject {
     /// 整理が抜けないようにする。
     private var pendingTrackedBooksPrune = false
 
-    /// - Parameter initialPageID: 開いた直後に表示したいページの`PageRef.id`(=ファイルのパス)。
+    /// - Parameter initialPageKey: 開いた直後に表示したいページの鍵(`PageRef.sortKey`。フォルダの本ではファイルのパス)。
     ///   「同じフォルダの画像をすべて開く」が、直前まで見ていた画像のページへ着地させるために使う
-    ///   (BookOpening.pendingInitialPage参照)。ページ番号ではなくIDなのは、フォルダを読み直すと
+    ///   (BookOpening.pendingInitialPage参照)。ページ番号ではなく鍵なのは、フォルダを読み直すと
     ///   ページ数も並びも変わるため。見つからなければ何も指定しなかったのと同じ扱いにする。
     /// - Parameter initialEdge: 開いた直後に着地させたい端(先頭/末尾)。環境設定
     ///   「次の本の最初のページへ」「前の本の最後のページへ」でこの本へ来た場合だけ非nil
-    ///   (BookOpening.pendingInitialEdge参照)。initialPageIDの指定があればそちらが優先される
+    ///   (BookOpening.pendingInitialEdge参照)。initialPageKeyの指定があればそちらが優先される
     ///   (どちらも積まれるのは「同じフォルダの画像をすべて開く」だけで、そこでは端の指定は無い)。
     /// - Parameter usesDiskCaches: 共有のディスクキャッシュ(サムネイルとページ寸法)を使うか。
     ///   既定(nil)は`!skipsPersistence` ―― これまでどおり、シークレットウインドウだけが使わない。
@@ -446,7 +446,7 @@ final class ViewerViewModel: ObservableObject {
         skipsPersistence: Bool = false, writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
         stackNestProgressTiming: StackNestProgressReporter.Timing = .init(),
         usesDiskCaches: Bool? = nil, diskCaches: BookDiskCaches = .shared,
-        initialPageID: String? = nil, initialEdge: InitialPageEdge? = nil
+        initialPageKey: String? = nil, initialEdge: InitialPageEdge? = nil
     ) {
         self.records = records
         self.preferences = preferences
@@ -628,12 +628,12 @@ final class ViewerViewModel: ObservableObject {
         let existingState: ReadingStateRow? = (fetchedState != nil && !contentLooksReplaced) ? fetchedState : nil
         let isReturningToKnownBook = existingState != nil
         // StackNest の参照ファイルの本は、StackNest で読んでいたページ(参照ファイルの startPage)から開く(形式の文書「What we ask
-        // of viewers」)。initialPageID と同じく再開の確認は出さない。呼び出し側の指定(「同じフォルダの画像をすべて開く」)・隣の本の
+        // of viewers」)。initialPageKey と同じく再開の確認は出さない。呼び出し側の指定(「同じフォルダの画像をすべて開く」)・隣の本の
         // 端(initialEdge)があればそちらが先。
         // 開く位置は常に StackNest が渡した位置(2026-10-18、利用者の決定。以前は qooViewer の読書位置の記録と参照ファイルの更新日時を
         // 比べて、新しい方から開いていた)。記録を残す本(同一性の付く本。2026-12-21)でも同じ。
-        let initialPageID = initialPageID
-            ?? (initialEdge == nil ? incomingBook.startPageID : nil)
+        let initialPageKey = initialPageKey
+            ?? (initialEdge == nil ? incomingBook.startPageKey : nil)
 
         var state: ReadingStateRow
         /// 前からの行の id(下の `ReadingStates.open`)。
@@ -753,8 +753,8 @@ final class ViewerViewModel: ObservableObject {
         // prepareBookの**後**に探すこと(prepareBookは除外設定のあるページを取り除くため、
         // 生のページ一覧で探すと存在しないページを指してしまう)。以前そのフォルダを読んでいて
         // このページを除外設定していた場合は見つからないので、その場合は通常の判定へ落とす。
-        if let initialPageID,
-           let requestedIndex = preparedBook.pages.firstIndex(where: { $0.id == initialPageID }) {
+        if let initialPageKey,
+           let requestedIndex = preparedBook.pages.firstIndex(where: { $0.sortKey == initialPageKey }) {
             initialIndex = requestedIndex
             // 「前回のページから再開しますか?」の確認ダイアログは出さない。行き先が既に
             // 決まっているのに尋ねると、ダイアログの回答とこの指定が競合してしまう。
@@ -763,7 +763,7 @@ final class ViewerViewModel: ObservableObject {
             // 「次の本の最初のページへ」「前の本の最後のページへ」でこの本へ来た場合。
             // 環境設定「開始ページ」(reopenBehavior)や保存された読書位置より優先する ――
             // ユーザーがその設定で望んだのは「隣の本のこの端から読み始めること」そのもので、
-            // 途中まで読んだ記憶を復元することではないため。上のinitialPageIDと同じ理由で
+            // 途中まで読んだ記憶を復元することではないため。上のinitialPageKeyと同じ理由で
             // 確認ダイアログも出さない。
             //
             // 末尾は「最後のページ」ではなく**最後の見開き**の先頭を指す。見開き表示で

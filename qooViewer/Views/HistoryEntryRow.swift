@@ -28,28 +28,22 @@ struct HistoryEntryMenuItems: View {
     let entry: RecentFilesStore.Entry
     let onOpen: () -> Void
     let onOpenIn: (BookOpenDestination) -> Void
-    /// 画面を移る項目(ファイルブラウザで表示)の前に呼ぶ(吹き出しを閉じる)。
+    /// 場所を示す項目の前に呼ぶ(吹き出しを閉じる)。
     var beforeLeaving: () -> Void = {}
 
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var recentFiles: RecentFilesStore
     @Environment(\.dataUndoStack) private var dataUndo
-    @Environment(\.revealInFileBrowser) private var revealInFileBrowser
 
     var body: some View {
         BookOpenContextMenuItems(onOpen: onOpen, onOpenIn: onOpenIn)
         Divider()
-        // entry.displayURLはセキュリティスコープの付いていない表示専用のURLなので、フォルダかどうかを**控えてある値から渡す**。
-        // 渡さないとFinderReveal側の存在確認がサンドボックスに阻まれて失敗し、何も起きない(FinderReveal.reveal(_:isDirectory:))。
-        // Finderへ場所を見せるよう頼むこと自体には、このアプリのアクセス権は要らない。
-        Button("Show in Finder") {
-            FinderReveal.reveal(entry.displayURL, isDirectory: entry.isDirectory)
-        }
-        // 同じ理由でフォルダかどうかは控えてある値を渡す。一覧を読むのはファイルブラウザ側で、そのフォルダに許可が無ければ
-        // 「アクセスを許可…」が出る。環境設定「ファイルブラウザを有効にする」がOFFの間は出さない(RevealInFileBrowserAction.isFeatureEnabled)。
-        if revealInFileBrowser.isFeatureEnabled, revealInFileBrowser.isAvailable {
-            Button("Show in File Browser") {
-                beforeLeaving()
-                revealInFileBrowser(entry.displayURL, isDirectory: entry.isDirectory)
+        // 開くときと同じく今の場所を探して示す(2026-12-27。以前は記録したパスのままで、動かした本では何も起きなかった)。フォルダかどうかは
+        // 控えてある値を渡す ―― 場所を読めない本は記録したパスで示すので、サンドボックスの中からは確かめられない。
+        RevealMenuItems { [recentFiles, weak appState] reveal in
+            beforeLeaving()
+            recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false, purpose: .locating) { url, _ in
+                reveal(url, entry.isDirectory)
             }
         }
         Divider()

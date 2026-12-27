@@ -16,6 +16,8 @@ books, stopping at the ends; every check runs on `FileSystem` and a place that d
 the reason; next/previous book (siblings and sequences) skip non-picture EPUBs and try the next one (`BookStep`). Opens from an unfocused
 menu or a tool window go to `LaunchCoordinator.frontmostContentAppStateForUnfocusedOpen()` (same privacy as a new window), never the
 privacy-blind `frontmostContentAppState()`; tool windows resolve books known only from saved data with `StoredBookLocator` (off-main; places that do not respond answer `.notResponding`).
+A page to land on travels in the request (`BookOpenRequest.initialPagePath`, a page key), never by waiting for the book and jumping (2026-12-27); "is this book already
+open" compares places with `PlaceKey`, never path strings.
 **Books leave Home by copy and drag** (collections and the smart library, 2026-09-23; `Views/Welcome/HomeBookTransfer.swift`):
 the pasteboard gets the real file URLs; drags allow **copy only** (unlike the file browser, dropping on the same volume in Finder
 must not move a shelved book). SwiftUI grids start an AppKit `beginDraggingSession` from a cell's `DragGesture` (`.onDrag`

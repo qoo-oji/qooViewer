@@ -32,12 +32,12 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     }
 
     /// 履歴から開けなかったとき、その行を取り除く理由か。応答しない・ボリュームが無いだけの本の行は残す(繋げばまた開ける ――
-    /// 2026-10-06 の応答性の点検 R2-3: 以前は応答しない共有の本の行が「見つかりません」で消えた)。読めない本の行を残すと、消した本の行が
-    /// いつまでも残る(許可の外の、消えた本も「読めない」になる)。
+    /// 2026-10-06 の応答性の点検 R2-3: 以前は応答しない共有の本の行が「見つかりません」で消えた)。場所を読めない本の行も残す(在るかもしれない。
+    /// 2026-12-27、依頼者の合意)―― 引き換えに、ブックマークが使えない本を許可の外で消すと行が残る(「履歴から削除」で消せる)。
     var removesEntry: Bool {
         switch self {
-        case .inTrash, .missing, .unreadable: true
-        case .volumeNotConnected, .timedOut, .opensFromItsApp: false
+        case .inTrash, .missing: true
+        case .volumeNotConnected, .unreadable, .timedOut, .opensFromItsApp: false
         }
     }
 

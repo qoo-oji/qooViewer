@@ -229,10 +229,19 @@ struct CollectionDetailView: View {
         of item: CollectionItemRow, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         perform: @escaping @MainActor (URL) -> Void
     ) {
-        let (id, title) = (item.id, item.title)
+        locate([item], purpose: purpose, intent: intent) { perform($0[0]) }
+    }
+
+    /// 何冊かの場所を解決して、見つかった本を渡す(`BookOpening.locate`)。1冊も無ければ「本が見つかりません」。
+    private func locate(
+        _ targets: [CollectionItemRow], purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
+        perform: @escaping @MainActor ([URL]) -> Void
+    ) {
+        let books = targets.map { (id: $0.id, bookID: $0.bookID, title: $0.title) }
         BookOpening.locate(
-            item, records: collectionStore.records, for: appState, preferences: preferences, purpose: purpose, intent: intent,
-            missing: { missingBook = MissingBook(id: id, title: title, reason: $0) }, perform: perform
+            books.map { ($0.bookID, $0.title) }, records: collectionStore.records, for: appState, purpose: purpose, intent: intent,
+            isEnabled: { [preferences] in preferences.libraryFeatureEnabled },
+            missing: { missingBook = MissingBook(id: books[$0].id, title: books[$0].title, reason: $1) }, perform: perform
         )
     }
 
@@ -608,29 +617,10 @@ struct CollectionDetailView: View {
         copy(targets)
     }
 
-    /// 本の実体をペーストボードへ(HomeBookPasteboard)。ブックマークの解決と在るかの確かめは FileSystem の上で(何冊もあり、
-    /// ボリュームへの問い合わせになる)。見つかった本だけを載せ、1冊も無ければ
-    /// 「本が見つかりません」。
+    /// 本の実体をペーストボードへ(HomeBookPasteboard)。見つかった本だけを載せる。
     private func copy(_ targets: [CollectionItemRow]) {
-        let pending = targets.map { (id: $0.id, bookID: $0.bookID, title: $0.title) }
-        let records = collectionStore.records
-        let locale = preferences.effectiveLocale
-        Task { @MainActor [weak appState] in
-            guard let statuses = await BookOpening.waitToOpen(in: appState?.opening, .locating, {
-                await StoredBookLocator.check(
-                    await StoredBookLocator.materials(forBookIDs: pending.map(\.bookID), records: records), purpose: .userOpen)
-            }) else { return }
-            let urls = statuses.compactMap(\.usableURL)
-            // 載せられなかった本があれば、最初の 1 冊の理由を言う(1 冊も載らなければアラートで)。
-            let failed = zip(pending, statuses).lazy.compactMap { book, status in BookOpenFailure(status).map { (book, $0) } }.first
-            guard !urls.isEmpty else {
-                missingBook = failed.map { MissingBook(id: $0.0.id, title: $0.0.title, reason: $0.1) }
-                return
-            }
-            if let failed { appState?.postViewerNotice(failed.1.toast(name: failed.0.title, locale: locale)) }
-            // コレクションの本の許可はブックマークが持つので、書くあいだスコープを開けておく。
-            HomeBookPasteboard.copy(urls, scopedURLs: urls, fileBrowser: appState?.fileBrowser)
-        }
+        // コレクションの本の許可はブックマークが持つので、書くあいだスコープを開けておく。
+        locate(targets) { [weak appState] in HomeBookPasteboard.copy($0, scopedURLs: $0, fileBrowser: appState?.fileBrowser) }
     }
 
     /// カバーを引きずり始めた。右クリックと同じく、選んでいる本を掴んだなら選んだ本の全部を運ぶ(contextTargets)。

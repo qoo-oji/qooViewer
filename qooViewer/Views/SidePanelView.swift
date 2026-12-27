@@ -630,13 +630,13 @@ struct SidePanelView: View {
         // 経由の場合)セキュリティスコープ付きブックマークから解決したURLであることがあり、
         // パスの文字列は同じでも素のURL同士の==比較が一致しないことがある。下のscrollTo側は
         // 既にEntry.id(= url.path)を使っておりこの問題を回避できているため、ここも合わせて
-        // パス文字列で比較する。
+        // パスで比較する(今の本の行は場所の鍵で ―― 濁点の持ち方などの綴りの違いを除く)。
         //
         // 強調は 2 種類(2026-10-04 の監査 SP-13・決定 12)。今の本の行(currentBookRowURL)は、どう移動してきても塗りの選択色。
         // 「上へ」で出てきたフォルダ(highlightedURL。今の本の行でないとき)は枠だけ ―― 以前は強調が 1 つだけで、戻る/進むで本の
         // フォルダへ戻ると今の本の行が強調されず、「上へ」で出たフォルダと見分けもつかなかった。枠は右クリックの枠(アクセント 2pt)
         // より細い選択色の 1pt。
-        let isCurrentBookRow = entry.url.path == folderState.currentBookRowURL?.path
+        let isCurrentBookRow = folderState.currentBookRowURL.map(PlaceKey.init) == PlaceKey(entry.url)
         let isHighlighted = !isCurrentBookRow && entry.url.path == folderState.highlightedURL?.path
         let label = HStack(spacing: 8) {
             SidePanelRowTitle(
@@ -765,11 +765,11 @@ struct SidePanelView: View {
     /// 先頭ページの画像ファイルを指すので一致せず、「このフォルダの画像を開く」は出たままになる
     /// ―― 開き直せば別の(フォルダ全体の)本になるため、そちらは出したままでよい。
     ///
-    /// パス文字列で比べるのは、行のハイライト判定と同じ理由(folderRowのコメント参照)。
+    /// 場所の鍵で比べるのは、行のハイライト判定と同じ理由(folderRowのコメント参照)。
     /// セキュリティスコープ付きブックマークから解決したURLは、同じ場所でも素のURLと
     /// `==`で一致しないことがある。
     private func isCurrentBookFolder(_ directory: URL) -> Bool {
-        appState.currentBook?.sourceURL.path == directory.path
+        appState.currentBook.map { PlaceKey($0.sourceURL) } == PlaceKey(directory)
     }
 
     /// フォルダブラウザの中で場所を移し、**移った先に画像があればそれを表示する**。
@@ -1549,12 +1549,12 @@ private struct SidePanelHistorySectionView: View {
 
     private func row(for entry: RecentFilesStore.Entry) -> some View {
         // 今開いている本(MangaBook.id = パス)と同じ行を強調する。ハイライト判定を
-        // URL同士の==ではなくパス文字列で行う理由は、SidePanelView.folderRowと同じ
+        // URL同士の==ではなく場所の鍵で行う理由は、SidePanelView.folderRowと同じ
         // (セキュリティスコープ付きブックマーク由来のURLは、パスが同じでも==が一致しない
         // ことがある)。
         // entry.path/isDirectoryはキャッシュ済みの情報で、参照してもファイルアクセスは
         // 発生しない(RecentFilesStoreの型コメント参照)。
-        let isCurrent = entry.path == appState.currentBook?.id
+        let isCurrent = appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: entry.path)
         return HistoryEntryLabel(entry: entry, isCurrent: isCurrent)
         .panelOutlinedContent()
         // パスまで見せることで、同名の本が複数ある場合に見分けられるようにする。

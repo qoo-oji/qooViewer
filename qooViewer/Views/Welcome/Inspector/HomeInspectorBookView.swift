@@ -57,16 +57,11 @@ struct HomeInspectorBookView: View {
     @State private var urlBox = URLBox()
     /// コレクションの本の、ブックマークを解いた場所(解けるまでは記録したパス)。
     @State private var resolvedURL: URL?
-    /// コレクションの本の、読み直した情報(ファイルに触るので FileSystem の上で。読むまでは nil)。
+    /// コレクションとスマートライブラリの本の、読み直した情報(ファイルに触るので FileSystem の上で。読むまでは nil)。
     @State private var loadedFacts: HomeInspectorFileFacts?
-    /// コレクションの本の記録(項目ごとの記録 ―― 窓口 C ―― から `loadCollectionItemFacts` が読む。読むまでは nil。
+    /// 場所を探す材料(項目ごとの記録 ―― 窓口 C ―― から `loadFacts` が読む。読むまでは nil。
     /// 読み終えてもブックマークの無い本はある ―― その本は記録したパスで読む)。
-    @State private var collectionItemAnchors: CollectionItemAnchors?
-
-    private struct CollectionItemAnchors: Sendable {
-        var bookmark: Data?
-        var volumeUUID: String?
-    }
+    @State private var material: ItemStatus.Material?
 
     private final class URLBox {
         var url: URL?
@@ -131,8 +126,7 @@ struct HomeInspectorBookView: View {
             )
         }
         .task {
-            await loadCollectionItemFacts()
-            await loadSmartBookFacts()
+            await loadFacts()
         }
     }
 
@@ -198,7 +192,7 @@ struct HomeInspectorBookView: View {
 
     // MARK: - 名前と情報
 
-    /// タグを読む相手。コレクションの本はブックマークのスコープの中で読む(`loadCollectionItemFacts` と同じ理由)ので、ブックマークを記録から
+    /// タグを読む相手。コレクションの本はブックマークのスコープの中で読む(`loadFacts` と同じ理由)ので、ブックマークを記録から
     /// 読み終えるまでは nil(節は読み込み中のまま。2026-12-13 のレビューの L5 ―― 以前は読み終える前にスコープ無しで 1 度読み、許可の外の本で
     /// 一瞬「読めません」を出してから読み直していた)。
     private var tagTarget: HomeInspectorTagTarget? {
@@ -208,7 +202,7 @@ struct HomeInspectorBookView: View {
         case .smart(let smartBook):
             HomeInspectorTagTarget(url: URL(filePath: smartBook.id, directoryHint: smartBook.kind == .folder ? .isDirectory : .notDirectory))
         case .collectionItem(_, let bookID):
-            collectionItemAnchors.map { HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: $0.bookmark) }
+            material.map { HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: $0.bookmark) }
         }
     }
 
@@ -223,14 +217,14 @@ struct HomeInspectorBookView: View {
     private var facts: HomeInspectorFileFacts? {
         switch book {
         case .fileBrowser(_, let displayed, _): HomeInspectorFileFacts(entry: displayed)
-        // スマートライブラリの本は、探したときの写しをまず出し、選んだ 1 冊だけ読み直したら差し替える(`loadSmartBookFacts`)。
+        // スマートライブラリの本は、探したときの写しをまず出し、選んだ 1 冊だけ読み直したら差し替える(`loadFacts`)。
         case .smart(let smartBook): loadedFacts ?? HomeInspectorFileFacts(smartBook: smartBook)
         case .collectionItem: loadedFacts
         }
     }
 
     /// フォルダの本の大きさを数えるか(ネットワーク越し・TCC の保護下は数えない。ファイルブラウザは見ているフォルダも考える)。
-    /// コレクションの本は、ブックマークのスコープの中で情報と一緒に数える(`loadCollectionItemFacts`)ので、節には数えさせない。
+    /// コレクションの本は、ブックマークのスコープの中で情報と一緒に数える(`loadFacts`)ので、節には数えさせない。
     private var folderSizePolicy: HomeInspectorFileInfoSection.FolderSizePolicy {
         switch book {
         case .fileBrowser(_, _, let folder): .ifReadable(currentFolder: folder)
@@ -264,99 +258,57 @@ struct HomeInspectorBookView: View {
         }
     }
 
-    /// コレクションの本の場所と情報を読む。ブックマークは裏の解決(繋がっていない共有へ繋ぎに行かない。BookmarkResolution)で、
-    /// 読むのは FileSystem の上(応答しない共有で固まらない)。**読むのはブックマークのスコープを開けている間**(許可したフォルダの外の本は
-    /// そのブックマークでしか読めない ―― スコープを閉じてから確かめると、開ける本を「見つかりません」と出す)。フォルダの本の大きさも
-    /// 同じスコープの中で数える(ネットワーク越し・保護下の場所では数えない)。解けなければ記録したパスを読み、それも無ければ
-    /// 「見つかりません」。ゴミ箱の中まで追ったものは見つからない扱い(`ItemStatus.usableURL`)。
-    private func loadCollectionItemFacts() async {
-        guard case .collectionItem = book, let item = collectionItem else { return }
-        let recordedPath = item.bookID
-        let stored = await collectionStore.records.anchors(for: recordedPath)
-        let anchors = CollectionItemAnchors(bookmark: stored?.bookmarkData, volumeUUID: stored?.fileNodeIdentifier?.volumeUUID)
-        guard !Task.isCancelled else { return }
-        collectionItemAnchors = anchors
-        let outcome = await HomeInspectorReads.shared.read(at: URL(filePath: recordedPath)) { access in
-            Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath, access: access)
+    /// コレクションとスマートライブラリの本の場所と情報を、選んだ 1 冊だけ読む(2026-12-27 に 1 つにした)。ブックマークは裏の解決
+    /// (繋がっていない共有へ繋ぎに行かない。FileAccess.resolveBookmark)で、読むのは FileSystem の上(応答しない共有で固まらない)。
+    ///
+    /// スマートライブラリの本も読み直すのは、一覧がアプリの外の変化では探し直さない(SmartLibraryCatalog の型コメントの仕様)ため ―― 写しの
+    /// ままだと、消えた本・書き換わった本でも探したときの大きさ・日付を出し続けた(2026-10-04 の監査 SL-8)。
+    ///
+    /// 「見つかりません」は無いと分かったときだけ(`ItemStatus.isGone`)。応答しない・場所を読めない本は、コレクションの本なら情報の節を
+    /// 出さず、スマートライブラリの本なら探したときの写しのまま。
+    private func loadFacts() async {
+        var snapshot: HomeInspectorFileFacts
+        switch book {
+        case .fileBrowser: return
+        case .smart(let smartBook): snapshot = HomeInspectorFileFacts(smartBook: smartBook)
+        case .collectionItem:
+            // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
+            snapshot = HomeInspectorFileFacts(
+                url: URL(filePath: bookID), isFolder: false, kind: nil, size: nil, created: nil, modified: nil)
         }
+        let material = await StoredBookLocator.materials(forBookIDs: [bookID], records: collectionStore.records)[0]
         guard !Task.isCancelled else { return }
-        // 応答しない共有は「見つからない」と言い切らない(読めなかった理由が分からない)ので、情報の節を出さない。
-        guard let outcome else { return }
-        if let url = outcome.resolvedURL {
+        self.material = material
+        let reading = await HomeInspectorReads.shared.read(at: URL(filePath: bookID)) { Self.read(material, access: $0) }
+        guard !Task.isCancelled, let reading else { return }
+        if let url = reading.status.usableURL {
             resolvedURL = url
             urlBox.url = url
         }
-        if let entry = outcome.entry {
+        if let entry = reading.entry {
             var facts = HomeInspectorFileFacts(entry: entry)
-            if facts.size == nil { facts.size = outcome.folderSize }
+            if facts.size == nil { facts.size = reading.folderSize }
             loadedFacts = facts
-        } else {
-            var missing = HomeInspectorFileFacts(
-                // 見つからない本の行なので、パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-                url: URL(filePath: recordedPath), isFolder: false, kind: nil, size: nil, created: nil, modified: nil
-            )
-            missing.isMissing = true
-            loadedFacts = missing
+        } else if reading.status.isGone {
+            snapshot.isMissing = true
+            loadedFacts = snapshot
         }
     }
 
-    /// スマートライブラリの本の情報を、選んだ 1 冊だけ読み直す(2026-10-04 の監査 SL-8)。
-    ///
-    /// 一覧はアプリの外の変化では探し直さない(SmartLibraryCatalog の型コメントの仕様)ので、写しのままだと、消えた本・書き換わった本
-    /// でも探したときの大きさ・日付を出し続けた。読み方はコレクションの本・タグと同じ(`HomeInspectorReads`)。「無い」と言うのは OS が無いと答えたときと、ボリュームが繋がっていないときだけ
-    /// (`LastBookPresence` と同じ分け方 ―― 読めなかったことを「見つかりません」に読み替えない)。
-    private func loadSmartBookFacts() async {
-        guard case .smart(let smartBook) = book else { return }
-        let url = URL(fileURLWithPath: smartBook.id, isDirectory: smartBook.kind == .folder)
-        let mounts = FileSystem.volumes()
-        let reading = await HomeInspectorReads.shared.read(at: url) { access in Self.readSmartBook(url, mounts: mounts, access: access) }
-        guard !Task.isCancelled, let reading else { return }
-        switch reading {
-        case .present(let entry):
-            loadedFacts = HomeInspectorFileFacts(entry: entry)
-        case .absent:
-            var missing = HomeInspectorFileFacts(smartBook: smartBook)
-            missing.isMissing = true
-            loadedFacts = missing
-        case .unknown:
-            break
-        }
-    }
-
-    nonisolated private enum SmartBookReading: Sendable {
-        case present(FileBrowserEntry)
-        case absent
-        case unknown
-    }
-
-    /// **ブロッキングする**(FileSystem の上で)。
-    nonisolated private static func readSmartBook(_ url: URL, mounts: VolumeTable, access: borrowing FileAccess) -> SmartBookReading {
-        // 在るかは窓口 C(`ItemStatus.judgePath`)。
-        switch ItemStatus.judgePath(url, mounts: mounts, access: access) {
-        case .present: break
-        case .inTrash, .absent, .volumeNotConnected: return .absent
-        case .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .unknown
-        }
-        var kindCache: [String: String] = [:]
-        return .present(FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access))
-    }
-
-    nonisolated private struct CollectionItemReading: Sendable {
-        var resolvedURL: URL?
+    nonisolated struct Reading: Sendable {
+        let status: ItemStatus
         var entry: FileBrowserEntry?
         var folderSize: Int64?
     }
 
-    /// **ブロッキングする**(FileSystem の上で)。
-    nonisolated private static func readCollectionItem(anchors: CollectionItemAnchors, recordedPath: String, access: borrowing FileAccess) -> CollectionItemReading {
-        var reading = CollectionItemReading()
-        // 場所は窓口 C(`ItemStatus.judge`)。
-        guard let url = ItemStatus.judge(
-            .init(recordedPath: recordedPath, bookmark: anchors.bookmark, volumeUUID: anchors.volumeUUID), volumes: .current(),
-            access: access).usableURL else { return reading }
+    /// **ブロッキングする**(FileSystem の上で)。**読むのはブックマークのスコープを開けている間**(許可したフォルダの外の本はそのブックマーク
+    /// でしか読めない ―― スコープを閉じてから確かめると、開ける本を「見つかりません」と出す)。フォルダの本の大きさも同じスコープの中で
+    /// 数える(ネットワーク越し・保護下の場所では数えない)。
+    nonisolated static func read(_ material: ItemStatus.Material, access: borrowing FileAccess) -> Reading {
+        var reading = Reading(status: ItemStatus.judge(material, volumes: .current(), access: access))
+        guard let url = reading.status.usableURL else { return reading }
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
-        reading.resolvedURL = url
         var kindCache: [String: String] = [:]
         let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access)
         reading.entry = entry

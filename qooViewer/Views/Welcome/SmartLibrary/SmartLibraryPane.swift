@@ -976,8 +976,6 @@ struct SmartLibraryContent: View {
     @EnvironmentObject private var catalog: SmartLibraryCatalog
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
-    /// 開く前の確かめで、起動直後のフォルダの許可の裏の解決を待つ(withResolvedURL。O-5)。
-    @EnvironmentObject private var folderAccess: FolderAccessStore
     /// 右クリックの「コレクションを作成」「コレクションに登録」(2026-09-23、利用者の指示。ファイルブラウザの右クリックと同じ)。
     @EnvironmentObject private var collectionStore: CollectionStore
     @Environment(\.collectionAdding) private var collectionAdding
@@ -1035,8 +1033,6 @@ struct SmartLibraryContent: View {
     /// 「コレクションに登録」のサブメニューの中身の控え(右クリックのメニューはセルの本体評価のたびに組まれる。
     /// CollectionMenuLibrary.libraries)。本体評価の中で書き換えるので `@State` の値ではなく入れ物に持つ。
     @State private var collectionMenuCache = CollectionMenuCacheBox()
-    /// 操作の結果の知らせ(「コレクションに登録」。ファイルブラウザの FileBrowserState.showToast と同じ見た目・長さ)。
-    @State private var toast = ToastState()
     /// 出している「本の書き出し」のシート。
     @State private var exportRequest: BookExportRequest?
     /// レイアウトの DB が変わった回数(本ごとの「切り取るときに残す位置」を読み直す契機。`cropAnchor(for:)`)。
@@ -1091,9 +1087,6 @@ struct SmartLibraryContent: View {
         .onChange(of: home.menuRequest) { _, _ in
             handleBookMenuRequest()
         }
-        // 操作の結果の知らせ。一覧の下に浮かべ、クリックは一覧へ通す(FileBrowserPane と同じ作り。文字の輪郭は OverlayToast が掛ける)。
-        .toastOverlay(toast)
-        .onDisappear { toast.dismiss() }
     }
 
     private var header: some View {
@@ -1583,7 +1576,7 @@ struct SmartLibraryContent: View {
             .item(title: title("Open in New Tab"), isEnabled: isSingle) { openIn(book, .newTab) },
             HomeBookOpenWith.menuNode(forBookAt: book.id, isEnabled: isSingle, locale: locale) { application in
                 withResolvedURL(for: book, purpose: .opening) { url in
-                    HomeBookOpenWith.open(url, withApplicationAt: application, scoped: false, locale: locale)
+                    HomeBookOpenWith.open(url, withApplicationAt: application, scoped: true, locale: locale)
                 }
             },
         ]
@@ -1678,7 +1671,13 @@ struct SmartLibraryContent: View {
     /// 「コレクションに登録」▸ コレクション。同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
     private func addToCollection(_ books: [SmartBook], collectionID: UUID) {
         guard allowsCollections else { return }
-        withResolvedURLs(for: books) { [collectionAdding, weak appState] urls in collectionAdding.add(urls, to: collectionID, in: appState?.opening, report: { toast.show($0) }) }
+        withResolvedURLs(for: books) { [collectionAdding, weak appState] urls in
+            // 見つからなかった本の知らせを、登録の結果で消さない。
+            let skipped = urls.count < books.count ? appState?.viewerNotice?.message : nil
+            collectionAdding.add(urls, to: collectionID, in: appState?.opening) { [weak appState] in
+                appState?.postViewerNotice([$0, skipped].compactMap(\.self).joined(separator: "\n"))
+            }
+        }
     }
 
 
@@ -1695,7 +1694,8 @@ struct SmartLibraryContent: View {
 
     private func copy(_ books: [SmartBook]) {
         withResolvedURLs(for: books) { [weak appState] urls in
-            HomeBookPasteboard.copy(urls, fileBrowser: appState?.fileBrowser)
+            // 許可が記録のブックマークだけにある本のために、書くあいだスコープを開けておく(コレクションの本と同じ)。
+            HomeBookPasteboard.copy(urls, scopedURLs: urls, fileBrowser: appState?.fileBrowser)
         }
     }
 
@@ -1790,46 +1790,17 @@ struct SmartLibraryContent: View {
         withResolvedURLs(for: [book], purpose: purpose, intent: intent) { body($0[0]) }
     }
 
-    /// 本の実体の URL(パスそのもの。FolderAccessStore が許可した対象フォルダの中)を確かめてから `body` を呼ぶ。見つかった本だけを渡し、
-    /// 1 冊も見つからなければ理由を添えて「本が見つかりません」(先頭の本の理由。BookOpenFailure)。
-    ///
-    /// **在るかの確かめは FileSystem の上で、期限つき**(StoredBookLocator.check。2026-09-22 の監査で指摘)。一覧は保存した前回のものを
-    /// 先に出すので、対象フォルダが眠っている・切れているネットワークのボリュームでも表紙は並ぶ。そこで main から `fileExists` を呼ぶと、
-    /// クリック 1 回で SMB のタイムアウト(30 秒)までアプリ全体が固まった。スマートライブラリの本はブックマークを持たないので、
-    /// 確かめるのはパスだけ。
-    ///
-    /// 待つ間の札と、待った後の確かめ直し(機能の ON/OFF・中止・後からの頼み)は `BookOpening.waitToOpen`。
+    /// 本の場所を確かめてから `body` を呼ぶ(`BookOpening.locate`)。見つかった本だけを渡し、1 冊も見つからなければ理由を添えて
+    /// 「本が見つかりません」。記録のある本はそのブックマークで今の場所を探す(2026-12-27。以前はパスだけで見て、Finder で動かした直後の本・
+    /// 繋がっていない共有の本が開けなかった)。
     private func withResolvedURLs(
         for books: [SmartBook], purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         _ body: @escaping @MainActor ([URL]) -> Void
     ) {
-        let urls = books.map { URL(fileURLWithPath: $0.id, isDirectory: $0.kind == .folder) }
-        let preferences = preferences
-        let access = folderAccess
-        Task { @MainActor [weak appState] in
-            let answer = await BookOpening.waitToOpen(
-                in: appState?.opening, purpose, intent: intent, isEnabled: { preferences.smartLibraryFeatureEnabled }
-            ) {
-                // 起動直後はフォルダの許可の裏の解決を待つ(O-5)。1 冊なら、その本を覆う許可だけ。
-                await StoredBookLocator.check(
-                    urls.map { .init(recordedPath: $0.path, bookmark: nil) }, purpose: .background,
-                    after: {
-                        if urls.count == 1 {
-                            await access.waitForPendingResolutions(covering: urls[0])
-                        } else {
-                            await access.waitForPendingResolutions()
-                        }
-                    })
-            }
-            guard let answer, let first = books.first else { return }
-            let found = zip(urls, answer).filter { $0.1.usableURL != nil }.map(\.0)
-            if let stalled = zip(books, answer).first(where: { $0.1 == .notResponding })?.0 {
-                appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: stalled.fileName, locale: preferences.effectiveLocale))
-            } else if found.isEmpty {
-                missingBook = answer.first.flatMap(BookOpenFailure.init).map { MissingBook(path: first.id, reason: $0) }
-            }
-            if !found.isEmpty { body(found) }
-        }
+        BookOpening.locate(
+            books.map { ($0.id, $0.fileName) }, records: metadataStore.records, for: appState, purpose: purpose, intent: intent,
+            isEnabled: { [preferences] in preferences.smartLibraryFeatureEnabled },
+            missing: { missingBook = MissingBook(path: books[$0].id, reason: $1) }, perform: body)
     }
 
     private func open(_ book: SmartBook) {

@@ -53,10 +53,10 @@ extension AppState {
                 await FileSystem.run { _ in try? StackNestBookReference.loadThroughFileSystem(url) }
             }
             // 読んでいる間に、このウインドウで別の本が頼まれた・開いた・別の本へ替わった・閉じられたら何もしない(同じ本かは
-            // openAppState(forBookAt:) と同じくパスで)。
+            // openAppState(forBookAt:) と同じく場所の鍵で)。
             guard let reference, let reference, !hadWindow || self.hostWindow != nil,
                   let shown = self.currentBook,
-                  shown.sourceURL.path == url.path,
+                  PlaceKey(shown.sourceURL) == PlaceKey(url),
                   Self.reloadsForStackNestReference(showing: shown, read: reference)
             else { return }
             let intent = self.opening.beginOpenIntent()

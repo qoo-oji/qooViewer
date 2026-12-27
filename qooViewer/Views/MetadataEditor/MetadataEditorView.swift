@@ -139,20 +139,14 @@ final class MetadataEditorModel {
     @ObservationIgnored private let foundMoves: FoundMoves?
     /// 付け替えを一度試した本(古いパス)。新しいパスに行があって付け替わらなかった本を、何度も試さない。
 
-    /// 本の実体の URL(保存データのブックマークから。右クリックの「コレクションに登録」・カバー列など。2026-09-23)。
+    /// 本の今の場所(右クリックの「Finder で表示」「ファイルブラウザで表示」「コレクションに登録」)。
     ///
-    /// **メインの外で解く**(`StoredBookLocator`、裏の解決 `.background`。2026-10-11 の規約監査 ―― 以前は同期の閉包で、メインで
-    /// 各ストアのブックマークを順に解いて存在を確かめていた。「コレクションに登録」では選んだ冊数ぶん、カバー列では見えている行ごと)。
-    /// 手がかりの順(ブックマーク → レイアウト → メタデータ → コレクション)とゴミ箱の中を「見つからない」とする決まり
-    /// (ItemStatus.usableURL。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
-    func locateBook(_ bookID: String) async -> URL? {
-        await StoredBookLocator.status(forBookID: bookID, records: metadataStore.records, purpose: .background).usableURL
-    }
-
-    /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileSystem で)。
-    func locateBooks(_ bookIDs: [String]) async -> [URL?] {
+    /// **メインの外で解く**(`StoredBookLocator`。2026-10-11 の規約監査 ―― 以前は同期の閉包で、メインで各ストアのブックマークを順に解いて
+    /// 存在を確かめていた)。「開く」と同じく、繋がっていない共有へも繋ぎに行く(2026-12-27)。ゴミ箱の中は「見つからない」
+    /// (ItemStatus.usableURL。2026-10-04 の監査 O-11)。
+    func locateBooks(_ bookIDs: [String]) async -> [ItemStatus] {
         let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: metadataStore.records)
-        return await StoredBookLocator.check(materials, purpose: .background).map(\.usableURL)
+        return await StoredBookLocator.check(materials, purpose: .userOpen)
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,
@@ -1024,11 +1018,6 @@ struct MetadataBookTableView: View {
 }
 
 extension MetadataBookTableView {
-    /// 本の実体の URL。保存データのブックマークからメインの外で解決し、無ければパス(対象フォルダなど、読む許可のある場所の本)。
-    fileprivate func bookURL(_ book: MetadataBookRow) async -> URL {
-        await model.locateBook(book.id) ?? URL(filePath: book.id)
-    }
-
     /// 「開く」。本のウインドウの外なので、新しいノーマルウインドウで開く(ほかの道具のウインドウから開くのと同じ)。
     /// 場所はメインの外で期限つきに解決し、見つからなければ開かずに知らせる(2026-10-04 の監査 O-12。ブックマーク・レイアウトの
     /// 編集ウインドウと同じ StoredBookLocator。以前は解決できないと素のパスで新しい窓を開き、窓の中でエラーにした)。
@@ -1056,7 +1045,7 @@ extension MetadataBookTableView {
         let preferences = preferences
         let openWindow = openWindow
         pendingOpen.startInNewWindow { @MainActor in
-            let url = await bookURL(book)
+            let url = await model.locateBooks([book.id])[0].usableURL ?? URL(filePath: book.id)
             guard !Task.isCancelled,
                   let failure = await FileBrowserReveal.revealWithoutWindow(url, preferences: preferences, openWindow: openWindow)
             else { return }
@@ -1070,28 +1059,35 @@ extension MetadataBookTableView {
         let adding = collectionAdding
         pendingOpen.startInNewWindow { @MainActor in
             let located = await model.locateBooks(ids)
-            let urls = zip(ids, located).map { id, url in url ?? URL(filePath: id) }
+            let urls = zip(ids, located).map { id, status in status.usableURL ?? URL(filePath: id) }
             guard !Task.isCancelled else { return }
             await adding.add(urls, to: collectionID, in: nil) { [toast] in toast.show($0) }?.value
         }
     }
 
-    /// 「Finder で表示」。実在する本は Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らない)、
-    /// 見つからない本(名前を変えた・消した・未接続のボリューム)は、残っているいちばん近いフォルダを開く。
+    /// 「Finder で表示」。今の場所を探して Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らないので、場所を
+    /// 読めない本は記録したパスで)、見つからない本があれば最初の 1 冊の理由を知らせる。どれも見つからなければ(名前を変えた・消した・
+    /// 未接続のボリューム)、残っているいちばん近いフォルダを開く。
     fileprivate func showInFinder(_ books: [MetadataBookRow]) {
-        // パスから作るだけ(`URL(fileURLWithPath:)` は本ごとに lstat する。2026-10-06 の応答性の点検 R3-6)。
-        let found = books.filter { !$0.isMissing }.map { URL(filePath: $0.id) }
-        if !found.isEmpty {
-            // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
-            // 確かめにファイルへ触らない。スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
-            FinderReveal.reveal(found, isDirectory: found.count == 1 ? BookFileName.looksLikeFolderBook(found[0].path) : nil)
-            return
-        }
-        // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
-        // 2026-10-11 の規約監査)。
         let paths = books.map(\.id)
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
+            let located = await model.locateBooks(paths)
+            guard !Task.isCancelled else { return }
+            let urls = zip(paths, located).compactMap { path, status in
+                status.usableURL ?? (BookOpenFailure(status) == .unreadable ? URL(filePath: path) : nil)
+            }
+            if !urls.isEmpty {
+                if let (path, failure) = zip(paths, located).lazy.compactMap({ path, status in BookOpenFailure(status).map { (path, $0) } })
+                    .first(where: { $0.1 != .unreadable }) {
+                    toast.show(failure.toast(name: URL(filePath: path).lastPathComponent, locale: locale))
+                }
+                // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
+                // スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
+                return FinderReveal.reveal(urls, isDirectory: urls.count == 1 ? BookFileName.looksLikeFolderBook(urls[0].path) : nil)
+            }
+            // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
+            // 2026-10-11 の規約監査)。
             let found = await FileSystem.each(paths, at: \.self) { path, access -> URL? in
                 var folder = URL(filePath: path).deletingLastPathComponent()
                 while folder.path != "/" && !access.exists(folder, followingLinks: true) {

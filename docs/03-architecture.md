@@ -208,7 +208,8 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 「通常/シークレットを選ぶ」版が無いのは、1枚のウインドウに記録の残るタブと残らないタブが
 混ざるとタイトルバーから区別できなくなるためです。既に開いている本は
 `LaunchCoordinator.openAppState(forBookAt:isPrivate:)` で**同じ性質のウインドウ**を探して前面に
-出します。
+出します。同じ本かどうかは綴りの違い(濁点の持ち方・`/private`・末尾のスラッシュ)を除いて比べます(`PlaceKey`。2026-12-27。
+以前は文字の完全な一致で、綴りだけ違うパスで開くと同じ本が 2 つのウインドウで開いた)。
 
 Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受け、
 `FinderOpenBehavior`(置き換える/新しいタブ/新しいウインドウ)と、最前面の**同じ性質の**

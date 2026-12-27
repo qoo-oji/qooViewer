@@ -71,8 +71,9 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// 「次の本へ」「前の本へ」がこの並びをたどる。nil なら同じフォルダの本をたどる(従来どおり)。
     var sequence: BookSequence?
 
-    /// 開いた直後に着地させるページ(`PageRef.id` = フォルダの本では画像のパス)。ファイルブラウザで画像を開いたとき、そのフォルダを
-    /// 本として開く場合だけ持つ(環境設定「画像ファイルを開くとき」、2026-10-24。FileBrowserImageFileOpening)。保存された読書位置より
+    /// 開いた直後に着地させるページの鍵(`PageRef.sortKey`。フォルダの本では画像のパス、書庫の本では本の中の名前)。ファイルブラウザで画像を開いて
+    /// そのフォルダを本として開く(環境設定「画像ファイルを開くとき」、2026-10-24。FileBrowserImageFileOpening)・「このフォルダの画像を
+    /// すべて開く」・ブックマークの編集でページを開くときに持つ。保存された読書位置より
     /// 優先する(BookOpening.pendingInitialPage)。値に入れるのは新しいタブ・ウインドウへも運ぶため(`WindowGroup` の値はこの型だけ)。
     ///
     /// **一度きりの指定**: 開けた本の控え(`AppState.lastOpenedBook` ―― 「直前の本へ戻る」・ウインドウの値)には残さない
