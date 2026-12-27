@@ -334,6 +334,26 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 **待っている印は、どれも 0.4 秒を過ぎてから出す**(`WaitIndicator.delay`。以前はすぐ・0.25・0.3・0.4 秒と所ごとに違った)。本のウインドウは札
 (`BookOpening.waitToOpen`)、道具のウインドウは帯(`PendingBookOpens`)、一覧は `DelayedProgressIndicator`、ほかの見た目は `.shownAfterWaitDelay()`。
 
+### 小さな共通部品
+
+どの機能にも属さない処理は、次の部品にあります(2026-12-28 に全ソースを読み、独自に書いていた所を置き換えました)。**新しいコードを
+書く前に、ここと各章の窓口を見て、同じ処理が無いことを確かめてください。**
+
+| 部品 | 受け持つこと |
+|---|---|
+| `Models/Clamping.swift` | 範囲に収める(`ClosedRange.clamping`)・範囲の外なら nil の添字(`[safe:]`)・あふれない足し算(`addingClamped`) |
+| `Models/NameSorting.swift` | Finder と同じ名前順(`sortedByName`)・値が無いことのある 2 つの前後(`Optional.compare` / `precedes`) |
+| `Models/NonBlankText.swift` | 前後の空白と改行を落とす(`trimmed`)・空なら nil(`nonBlank`)・名前の重複(`isSameName`) |
+| `Models/UniquedSequence.swift` | 先のものを残して重複を除く(`uniqued(by:)`) |
+| `Models/DelayedTask.swift` | 遅らせる(`Task.after`)・取り消しの伝わるメインの外の計算(`Task.offMain`)・見に行って待つ(`Task.poll`)・区切ってメインを譲る(`forEachBatch`)・まとめて 1 回(`CoalescedWork`) |
+| `Services/ResultWaiters.swift`・`Services/ConcurrencySlots.swift` | 同じ結果を待つ人の束・同時に走らせる数の枠(待ちの取り消しは待ちごとの id で) |
+| `Models/RecencyOrdered.swift`・`Models/CappedMemo.swift` | 使った順に手放す入れ物・上限で丸ごと忘れる控え |
+| `Models/UndoHistory.swift`・`Models/NavigationHistory.swift` | 取り消し / やり直しの積み場所・戻る / 進む |
+| `Models/ByteReading.swift`・`Services/PDFDictionary.swift`・`Models/RegisteredType.swift` | バイト列から整数を読む・PDF の辞書から値を取る・拡張子に登録された種類 |
+| `Models/SavedFolder.swift` | パスで覚えるフォルダの一覧(→ [06](06-persistence.md#移動リネームへの追従)) |
+| `Views/TextWidth.swift`・`Views/ListWindow.swift`・`Views/Settings/SettingsControls.swift` | 文字の幅の実測・一覧ウインドウの部品・環境設定の行 |
+| `ViewModels/LayoutChangeRedraw.swift` | カバーの切り出し位置が変わったら描き直す(`@StateObject` で持つだけ) |
+
 ## データの流れ(本を1冊開くとき)
 
 1. 入口(ホームのコレクション・ドロップ・Finder・履歴・サイドパネル・隣の本)が

@@ -420,7 +420,7 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
 成績で、Foundation の `NSString.stringEncoding(for:...)` に**書庫全体を連結して1回**渡す方式なら
 日本語(CP932 / EUC-JP)・韓国語(CP949)・中国語(GBK / Big5)とも全件正しく戻せました。
 依存ごと削除し、判定結果は「そのエンコーディングで実際に読めるか」を検証してから採用する
-形にしてあります(`Services/Archives/ZipArchiveReader.swift` の `EntryNameDecoder`)。
+形にしてあります(`Services/Archives/EntryNameDecoder.swift`)。
 
 (CLAUDE.md の古い記述は 2026-09-05 に修正済みです。)
 
