@@ -89,7 +89,7 @@ struct RecentBooksPopover: View {
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .toolTip(entry.path)
-        // 開く直前に初めてブックマークを解決する(SidePanelHistorySectionView.rowと同じ約束。
+        // 開く直前に初めてブックマークを解決する(サイドパネルの履歴の行と同じ約束。
         // 行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
         .onTapGesture {
             open(entry)

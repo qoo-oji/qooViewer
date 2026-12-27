@@ -144,6 +144,8 @@
 | qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift | material | `collectionItemAnchors` の代わり。使う `StoredBookLocator.materials` |
 | qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift | read | `readCollectionItem` と `readSmartBook` を 1 つにしたもの。使う `ItemStatus.judge`(B3・B4) |
 | qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift | tagTarget | `material` を読む |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift | folderSizePolicy | スマートライブラリの本も節に数えさせない(`read` が数える。B4。コードレビュー 2026-12-27) |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift | bookmark | コメントだけ(スマートライブラリの本も渡す。B3) |
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | addToCollection | 結果を `postViewerNotice` で、見つからない本の知らせとつなげて出す(B5) |
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | folderAccess | 消す(許可の待ちは `BookOpening.locate` が行う) |
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | title | 隣の宣言(`toast` を消した所) |
@@ -199,6 +201,6 @@
 | 根拠を求められた判断 | 残す違い: 並びの「次の本へ」「前の本へ」は、繋がっていない共有へ繋ぎに行かず、その本を飛ばす | 頼まれた本ではなく候補を順に試す所なので、繋ぎに行くと 1 冊ごとに待つ(docs/04-book-loading.md:473) |
 | 根拠を求められた判断 | 残す違い: メタデータの編集で見つからない本だけを選んだときは、理由ではなく、残っているいちばん近いフォルダを開く | 利用者の要望(2026-09-22、MANUAL.md:1577) |
 | 根拠を求められた判断 | 残す違い: コレクションの 1 冊が見つからないときはダイアログ(「コレクションから削除」を選べる)、サイドパネルでは短い知らせ | docs/14-library-collections.md:956 と MANUAL.md:665 に書いた仕様 |
-| 根拠を求められた判断 | B8 で、一覧に出ている場所とは別の場所の本が開くことがある: 本の名前を Finder で変え、すぐに同じ名前の別の本を元の場所へ置いて、アプリが移動に気づく前に開いたとき | 記録のブックマークは元の本に付いていく。コレクション・ブックマーク・メタデータの編集は今もこの動き |
+| 根拠を求められた判断 | B8 で、本の名前を Finder で変え、すぐに同じ名前の別の本を元の場所へ置いたときは、一覧に出ている場所の(新しく置いた)本が開く | ブックマークは元の場所に何かあればそちらへ解ける(2026-12-27 に APFS で実測。docs/14-library-collections.md:1227 の実測と同じ。以前ここに「元の本に付いていく」と書いたのは誤り) |
 | 根拠を求められた判断 | B2 の原因は、ブックマークを解いてから見るまでの隙間 | 使い捨ての項目で 20,000 回試し、解いた先に無かったのは 2 回。どちらも解き直すと動いた先が見つかった(2026-12-27)。消した項目は解くこと自体が失敗するので(200 回中 200 回)、解き直しは増えない |
 | 根拠を求められた判断 | B7 の「付き直る」は自動のテストにしない | サンドボックスの付いたテストのホストからディスクイメージを扱えない(`.claude/rules/tests-and-verification-ports.md`)。繋がらないときの理由は `resolvingForOpeningReportsWhyItFailed` が確かめる |

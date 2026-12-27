@@ -225,7 +225,7 @@ struct HomeInspectorBookView: View {
 
     // MARK: - 名前と情報
 
-    /// タグを読む相手。コレクションの本はブックマークのスコープの中で読む(情報の読み取り ―― `read` ―― と同じ理由)ので、ブックマークを記録から
+    /// タグを読む相手。コレクションとスマートライブラリの本はブックマークのスコープの中で、動いていれば動いた先を読む(情報の読み取り ―― `read` ―― と同じ理由)ので、ブックマークを記録から
     /// 読み終えるまでは nil(節は読み込み中のまま。2026-12-13 のレビューの L5 ―― 以前は読み終える前にスコープ無しで 1 度読み、許可の外の本で
     /// 一瞬「読めません」を出してから読み直していた)。
     private var tagTarget: HomeInspectorTagTarget? {
@@ -233,7 +233,11 @@ struct HomeInspectorBookView: View {
         case .fileBrowser(let entry, _, let currentFolder):
             HomeInspectorTagTarget(url: entry.url, browsed: .init(currentFolder: currentFolder))
         case .smart(let smartBook):
-            HomeInspectorTagTarget(url: URL(filePath: smartBook.id, directoryHint: smartBook.kind == .folder ? .isDirectory : .notDirectory))
+            material.map {
+                HomeInspectorTagTarget(
+                    url: URL(filePath: smartBook.id, directoryHint: smartBook.kind == .folder ? .isDirectory : .notDirectory),
+                    bookmark: $0.bookmark)
+            }
         case .collectionItem(_, let bookID):
             material.map { HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: $0.bookmark) }
         }
@@ -257,12 +261,11 @@ struct HomeInspectorBookView: View {
     }
 
     /// フォルダの本の大きさを数えるか(ネットワーク越し・TCC の保護下は数えない。ファイルブラウザは見ているフォルダも考える)。
-    /// コレクションの本は、ブックマークのスコープの中で情報と一緒に数える(`read`)ので、節には数えさせない。
+    /// コレクションとスマートライブラリの本は、ブックマークのスコープの中で情報と一緒に数える(`read`)ので、節には数えさせない。
     private var folderSizePolicy: HomeInspectorFileInfoSection.FolderSizePolicy {
         switch book {
         case .fileBrowser(_, _, let folder): .ifReadable(currentFolder: folder)
-        case .smart: .ifReadable(currentFolder: nil)
-        case .collectionItem: .never
+        case .smart, .collectionItem: .never
         }
     }
 
