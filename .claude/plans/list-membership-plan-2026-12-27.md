@@ -23,7 +23,7 @@
 | B3 | 「保存データの削除」は、ビューアで開いている本の保存データも消す。その本は、閉じるまで読書位置を保存できない | 開いている本は残し、確認の文に「1 冊はビューアで開いているため、保存データを残します。…」を添える(シークレットフォルダの設定と同じ文)。選んだ本がすべて開いているときは、その文だけを出して消さない。消す口の中で残すので、自動の片付け(本ではないフォルダの掃除・置き換えられた本)でも、開いている本は残る | 画面・保存データ | 環境設定「リセット」の「保存データの削除」、自動の片付け | docs/08-export-and-import.md:429。MANUAL.md:2754 の節 |
 | B4 | 「履歴の削除」のウインドウを閉じて開き直すと、前の選択・検索・削除の確認が残る | 残らない(「保存データの削除」と同じ) | 画面 | 環境設定「リセット」の「履歴の削除」 | docs/03-architecture.md:198-201。docs/08-export-and-import.md:432 |
 | B5 | 「保存データの書き出し」のウインドウを開き直すと、前回の「書き出しました」やエラーが残る | 残らない(読み込みのウインドウと同じ)。チェックした種類は今のまま残る | 画面 | 保存データの書き出し | docs/03-architecture.md:198-201 |
-| B6 | スマートライブラリの対象に本のフォルダを足そうとしたとき: 「フォルダを追加…」は足してしまい、何も並ばない。ドロップは音だけ。サイドパネルは下に短く言う。ファイルブラウザは、全部が本ならダイアログ、ほかに足せたものがあれば何も言わない | どの入口も足さず、画面の下に「「〈名前〉」は本なので、対象フォルダにできません。」と出す。ファイルブラウザのダイアログは無くなる。「フォルダを追加…」で選んだ応答しない場所のフォルダも、足さずに言う。すでに対象のフォルダだけを選んだ・落としたときは「すでに対象フォルダです」と言う(今はパネルが無言、ドロップが音だけ)。パネルで選び直すと読む許可が付くのは今のまま。ファイルだけを落としたときの音も今のまま | 画面・保存データ(対象フォルダ) | スマートライブラリ、ファイルブラウザ、サイドパネル | docs/14-library-collections.md:1612-1618。docs/15-file-browser.md:1015-1019。MANUAL.md:1145・1342 |
+| B6 | スマートライブラリの対象に本のフォルダを足そうとしたとき: 「フォルダを追加…」は何でも足す(直下が画像だけのフォルダでは何も並ばない)。ドロップは音だけ。サイドパネルは下に短く言う。ファイルブラウザは、全部が本ならダイアログ、ほかに足せたものがあれば何も言わない | どの入口も足さず、画面の下に「「〈名前〉」は本なので、対象フォルダにできません。」と出す。「フォルダを追加…」だけは、足せば本が 1 冊でも並ぶフォルダ(画像フォルダの本の本棚など)は今のとおり足す(2026-12-27 のレビューで改めた)。ファイルブラウザのダイアログは無くなる。「フォルダを追加…」で選んだ応答しない場所のフォルダも、足さずに言う。すでに対象のフォルダだけを選んだ・落としたときは「すでに対象フォルダです」と言う(今はパネルが無言、ドロップが音だけ)。パネルで選び直すと読む許可が付くのは今のまま。ファイルだけを落としたときの音も今のまま | 画面・保存データ(対象フォルダ) | スマートライブラリ、ファイルブラウザ、サイドパネル | docs/14-library-collections.md:1612-1618。docs/15-file-browser.md:1015-1019。MANUAL.md:1145・1342 |
 | B7 | 保存データの読み込みで、スマートライブラリの対象は、同じ場所でも書き方が違うと(`/private/var/…` と `/var/…` など)別のフォルダとして 2 行になる。よく使う項目と自動リネームの対象は、以前の書き方の行が手元に残っているときだけ同じことが起きる | 1 行のまま。ふつうのフォルダでは今と変わらない | 保存データ | 保存データの読み込み、自動リネームの設定 | docs/08-export-and-import.md:355-366 |
 | B8 | 履歴・コレクション・グループの削除を取り消すまでの間に、その本や自動登録フォルダを移す・名前を変えると、古い場所で戻る | 新しい場所で戻る(ブックマークの取り消しと同じ)。コレクションの本の題も、ファイル名のままのものは新しい名前になる | 保存データ | 編集メニューの「取り消す」 | docs/09-ui-and-windows.md:969-976。MANUAL.md:989 の節 |
 | B9 | 保存データの書き出しで調べた本の識別子を、読書位置だけは記録に残さず、書き出すたびに調べ直す | 記録のある本は残す(レイアウト・ブックマークと同じ) | 保存データ(記録の識別子) | 保存データの書き出し(画面は変わらない) | docs/08-export-and-import.md:286・346-347 |
@@ -174,6 +174,12 @@
 | qooViewerTests/StalledPlacesTests.swift | 断りの文 | テスト |
 | qooViewerTests/WelcomeDropHandlingTests.swift | 消えたコレクションの試験を右クリックの入口にも足す | テスト |
 | qooViewer/Services/LibraryJSONSchema.swift | (ファイルの先頭) | 無し(コメントの、消した関数の名前だけ) |
+| qooViewer/ViewModels/FolderSettingBookmarks.swift | sync | 無し(札の付いた記録だけを控えとみなし、付け替えたパスは作り直す) |
+| qooViewer/ViewModels/FolderSettingBookmarks.swift | relocated | 無し(作り直すパス。値 1 つ) |
+| qooViewer/ViewModels/FolderSettingBookmarks.swift | relocate | 無し(付け替えたパスを控える) |
+| qooViewer/Services/Identity/ItemRecords.swift | anchorsNow | 無し(札で絞る引数を足す) |
+| qooViewer/ViewModels/AutoRenameStore.swift | relocateExcludedPaths | `FileSystemChange.relocator()`(組が多いとき) |
+| qooViewer/ViewModels/FolderSettingBookmarks.swift | movedFolders | `ItemFacts.resolvingLinks`(記号リンクを通るだけの場所を「動いた」にしない) |
 | qooViewer/ViewModels/FolderAccessStore.swift | (ファイルの先頭) | 無し(コメントの、消した関数の名前だけ) |
 | qooViewer/ViewModels/MetadataCorpusStore.swift | (ファイルの先頭) | 無し(コメントの、消した関数の名前だけ) |
 | qooViewer/Views/SecretFolderSettingsView.swift | body | `deleteData` を呼び出し元へ戻す |
@@ -191,7 +197,8 @@
 | B4・B5・閉じたときに捨てる | (自動のテストは無い。理由は表 7) | 実機。ウインドウを閉じて開き直した見た目は、動かさないと確かめられない。始める前に声をかける |
 | B6・message・スマートライブラリの対象に足す | addToSmartLibraryAddsOnlyNonBookFolders(本のフォルダだけ・混ぜたとき・シークレットフォルダと混ぜたとき。どれも知らせに理由が出て、ダイアログは出ない) | CI |
 | B6・スマートライブラリの対象に足す | smartTargetRefusalSeparatesBooksFromSecretFolders(本とシークレットフォルダの理由が 1 行ずつ) | CI |
-| B1 | aFavoriteFollowsAnOutsideRename(よく使う項目だけに登録したフォルダ) | CI |
+| B1 | aFavoriteFollowsAnOutsideRename(よく使う項目だけに登録したフォルダ)、aFavoriteThroughALinkStaysUntilItMoves(記号リンクを通る場所は、動くまで書き換えない)、aFavoriteFollowsACaseOnlyRename(大文字小文字だけの変更) | CI |
+| B2 | outsideMovesKeepTheRuleTargetsBookmark(対象は元のパスのまま「見つからない」になり、移った先を追う手がかりが残る)、aNewFolderAtTheOldPlaceIsNotMistakenForTheMovedOne(元の場所に作り直したフォルダを登録しても、前の移動先へ付け替えない) | CI |
 | B6 | addingSmartFoldersSaysWhyEachWasRefused(本・応答しない・消えた・すでに対象の理由が並ぶ。すでに対象のフォルダを選び直すと、読む許可が付く) | CI |
 | B7・SavedFolder・フォルダの一覧 | importingTheSameFolderInAnotherSpellingAddsNothing(手元が `/var/…`、読み込む側が `/private/var/…`。スマートライブラリは main で 2 行になる。よく使う項目は id も残る。シークレットフォルダの今ある試験も通る) | CI |
 | B7・target | aTargetInAnotherSpellingIsTheSameTarget(手元に以前の書き方の行がある規則で、足せない・外せる・チェックが付く) | CI |

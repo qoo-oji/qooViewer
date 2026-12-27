@@ -25,6 +25,9 @@ final class FolderSettingBookmarks {
     private let records: ItemRecords
     /// いまのフォルダの設定のパス。
     private let paths: @MainActor () -> Set<String>
+    /// 付け替えたので、控えを作り直すパス。ブックマークはまず作ったときのパスで解けるので、古いままだと、元の場所に同じ名前のフォルダが
+    /// 作られたときにそちらを指し、付け替えた設定が元の場所へ戻る(2026-12-27)。
+    private var relocated: Set<String> = []
 
     init(records: ItemRecords, defaults: SavedSettings, paths: @escaping @MainActor () -> Set<String>) {
         self.records = records
@@ -48,11 +51,12 @@ final class FolderSettingBookmarks {
         records.anchorsNow(for: [path])[path]?.bookmarkData
     }
 
-    /// 控えを今の設定に合わせる: 控えの無いパスのブックマークを作る(作れなければそのまま)。
+    /// 控えを今の設定に合わせる: 控えの無いパスのブックマークを作る(作れなければそのまま)。**札の無い記録は控えではない** ――
+    /// 元の場所に残した自動リネームの対象の手がかり(`AppStores.receiveFoundMoves`)は、同じパスに作り直したフォルダではなく移った先を指す。
     func sync() async {
         let wanted = paths()
-        let known = records.anchorsNow(for: Array(wanted))
-        let missing = wanted.filter { known[$0]?.bookmarkData == nil }
+        let known = records.anchorsNow(for: Array(wanted), ownedBy: .folderSetting)
+        let missing = wanted.filter { known[$0]?.bookmarkData == nil || relocated.contains($0) }
         // ブックマークの作成・解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
         let mounts = FileSystem.volumes()
         let reachable = Array(missing).filter { Self.isReachable($0, mounts: mounts) }
@@ -64,26 +68,35 @@ final class FolderSettingBookmarks {
         // (付け替えた記録が手がかりを持って移っている)。札は今の設定のパスへ付ける。
         let current = paths()
         var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: current.map { ($0, nil) })
-        for (path, data) in created where current.contains(path) { if let data = data ?? nil { entries[path] = BookRowAnchors(bookmarkData: data) } }
+        for (path, data) in created where current.contains(path) {
+            guard let data = data ?? nil else { continue }
+            entries[path] = BookRowAnchors(bookmarkData: data)
+            relocated.remove(path)
+        }
         records.register(entries, owner: .folderSetting, recording: .kept)
     }
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
-        let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
+        let snapshot = records.anchorsNow(for: Array(paths()), ownedBy: .folderSetting).compactMapValues(\.bookmarkData)
         let volumes = ItemStatus.Volumes.current()
         let folders = snapshot.keys.sorted().filter { Self.isReachable($0, mounts: volumes.mounts) }
         return await FileSystem.each(folders, at: { $0 }, urgency: .soon) { path, access -> FileSystemChange.Relocation? in
             // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
             guard case .present(let url) = ItemStatus.judge(.init(recordedPath: nil, bookmark: snapshot[path]), volumes: volumes, access: access),
-                  PlaceKey(url) != PlaceKey(path: path)
+                  PlaceKey(url) != PlaceKey(path: path),
+                  // ブックマークはリンクを解いた場所を答える。登録したパスが今も同じ場所に着くなら、記号リンクを通っているだけで動いていない。
+                  // 綴りは直さない(`ItemFacts.realPath` は直すので、大文字小文字だけの名前の変更を見落とす)。共有の上には触らない。
+                  PlaceKey(url) != PlaceKey(ItemFacts.resolvingLinks(URL(filePath: path, directoryHint: .isDirectory), access: access) {
+                      !NetworkVolumeReading.isOnNetworkVolume($0, mounts: volumes.mounts)
+                  }.reached)
             else { return nil }
             return .init(from: URL(fileURLWithPath: path, isDirectory: true),
                          to: URL(fileURLWithPath: PlaceKey.trimmingTrailingSlashes(url.path), isDirectory: true))
         }.compactMap { $0 ?? nil }
     }
 
-    /// 付け替えたパスへ控えの鍵を移す(アプリの中での移動・アプリの外での移動の両方)。ブックマークは同じもの(移動を追う)。
+    /// 付け替えたパスへ控えの鍵を移す(アプリの中での移動・アプリの外での移動の両方)。ブックマークは次の `sync` で作り直す。
     /// **設定を付け替える前に呼ぶ**(今の設定 ―― 古いパス ―― から引く)。
     func relocate(using change: FileSystemChange) {
         guard !change.relocations.isEmpty else { return }
@@ -93,6 +106,7 @@ final class FolderSettingBookmarks {
         }
         guard !moves.isEmpty else { return }
         records.rekey(moves)
+        relocated.formUnion(moves.values)
     }
 
     nonisolated private static func isReachable(_ path: String, mounts: VolumeTable) -> Bool {

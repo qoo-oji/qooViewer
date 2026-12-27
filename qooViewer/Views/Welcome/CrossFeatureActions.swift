@@ -191,18 +191,28 @@ enum SmartLibraryTargetAdding {
     /// 読む権限は FolderAccessStore に一本化。もう対象のフォルダにも許可は付け直す(保存データの読み込みで入った、許可の無い対象
     /// フォルダを「フォルダを追加…」で選び直して読めるようにする道)。フォルダでないものは黙って外す。
     /// **対象フォルダを足す入り口はすべてここを通る**(右クリック・サイドパネル・ドロップ・「フォルダを追加…」。2026-12-27)。
+    /// - Parameter isChosenInPanel: 「フォルダを追加…」で選んだ。画像フォルダの本が並ぶ本棚は章ごとに分けた 1 冊と見分けが付かないので、
+    ///   利用者がパネルで選んだフォルダは、足しても 1 冊も並ばないときだけ断る(数えるのは一覧と同じ `SmartLibraryScanner`)。
     static func add(
         _ folders: [URL], in opening: @autoclosure () -> BookOpening?, store: SmartLibraryStore, folderAccess: FolderAccessStore?,
-        isFeatureEnabled: @escaping @MainActor () -> Bool
+        isChosenInPanel: Bool = false, isFeatureEnabled: @escaping @MainActor () -> Bool
     ) async -> Result? {
         let refusedSecret = folders.filter(isRefusedAsSecret)
         let candidates = folders.filter { !isRefusedAsSecret($0) }
         guard let isBook = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isFeatureEnabled, {
-            await FileSystem.each(candidates, at: \.path) { url, access in
+            var answers = await FileSystem.each(candidates, at: \.path) { url, access in
                 access.info(url, followingLinks: true, [.kind]).map { info -> Bool? in
                     info.kind == .folder ? ShelfFolderResolver.isSingleBookFolder(url, access: access) : nil
                 }
             }
+            if isChosenInPanel {
+                for (index, url) in candidates.enumerated() {
+                    guard case .success(true?) = answers[index], !store.containsFolder(url) else { continue }
+                    let found = await SmartLibraryScanner.scan(roots: [url.path(percentEncoded: false)])
+                    answers[index] = found.unansweredRoots.isEmpty ? .success(found.books.isEmpty) : nil
+                }
+            }
+            return answers
         }) else { return nil }
         var added: [URL] = []
         var listed: [URL] = []

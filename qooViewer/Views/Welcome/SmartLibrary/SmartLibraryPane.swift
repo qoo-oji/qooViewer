@@ -219,7 +219,7 @@ struct SmartLibrarySidebar: View {
                     message: locale.text("Choose folders to show in the smart library.")
                 )
                 // このウインドウのシート(2026-09-27。WindowSheet)。
-                WindowSheet.beginChoosing(panel) { urls in addFolders(urls ?? []) }
+                WindowSheet.beginChoosing(panel) { urls in addFolders(urls ?? [], isChosenInPanel: true) }
             }
             .buttonStyle(.link)
             .disabled(!allowsEditing)
@@ -251,13 +251,13 @@ struct SmartLibrarySidebar: View {
 
     /// 落とされた・パネルで選んだフォルダを対象に足す(足す決まりは `SmartLibraryTargetAdding.add`)。足せたものは一覧に並ぶので、
     /// 知らせるのは足さなかったものだけ。
-    private func addFolders(_ urls: [URL]) {
+    private func addFolders(_ urls: [URL], isChosenInPanel: Bool = false) {
         guard allowsEditing, !urls.isEmpty else { return }
         // AppState は弱く持つ(応答しない共有から落とされたフォルダの確かめが終わらなくても、閉じたウインドウを生かし続けない。
         // 2026-09-23 の 3 回目の監査の低)。
         Task { @MainActor [weak appState, store, folderAccess] in
             guard let result = await SmartLibraryTargetAdding.add(
-                urls, in: appState?.opening, store: store, folderAccess: folderAccess,
+                urls, in: appState?.opening, store: store, folderAccess: folderAccess, isChosenInPanel: isChosenInPanel,
                 isFeatureEnabled: { [weak appState] in
                     (appState?.preferences?.smartLibraryFeatureEnabled ?? false) && !(appState?.isPrivateWindow ?? true)
                 }

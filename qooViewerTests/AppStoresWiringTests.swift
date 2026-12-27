@@ -100,6 +100,7 @@ struct AppStoresWiringTests {
         #expect(stores.favoriteLocations.contains(to) && stores.favoriteLocations.items.count == 1)
         #expect(stores.autoRenameStore.excludedPaths == [PlaceKey.spelling(of: to) + "/01.jpg"])
         #expect(stores.autoRenameStore.rules[0].targets.map(\.path) == [PlaceKey.spelling(of: shelf)])
+        #expect(stores.autoRenameStore.rules[0].targets.map(\.state) == [.disabledMissing])
         #expect(await eventuallyHere { stores.folderAccess.isPathCovered(to) && !stores.folderAccess.isPathCovered(shelf) })
         // 同じ組をもう一度知らせても、本の付け替えは試さない(この起動の間に 1 度だけ)。
         #expect(stores.foundMoves.report([.init(from: shelf, to: to)]).accepted.isEmpty)
@@ -118,6 +119,86 @@ struct AppStoresWiringTests {
         await stores.followFolderSettingsMovedOutsideTheApp()
         #expect(stores.favoriteLocations.items.map(\.id) == [id])
         #expect(stores.favoriteLocations.contains(renamed))
+    }
+
+    @Test("よく使う項目が外の移動に付いていっても、自動リネームの対象は移った先を追う手がかりを元の場所に残す")
+    func outsideMovesKeepTheRuleTargetsBookmark() async throws {
+        let harness = try AppStoresHarness(label: "wiring-target-left") { $0.runsLaunchSweeps = true }
+        defer { harness.close() }
+        let stores = harness.stores
+        let folder = try harness.temporary.directory("favorite").standardizedFileURL
+        let path = PlaceKey.spelling(of: folder)
+        stores.favoriteLocations.add(folder)
+        let enabled = try #require(stores.autoRenameStore.addRule()), disabled = try #require(stores.autoRenameStore.addRule())
+        for rule in [enabled, disabled] {
+            #expect(stores.autoRenameStore.add(target: AutoRenameTarget(path: path), anchors: .probe(folder), toRule: rule.id))
+        }
+        stores.autoRenameStore.setTarget(id: stores.autoRenameStore.rules[1].targets[0].id, inRule: disabled.id, enabled: false)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        let bookmark = try #require(stores.metadataStore.records.anchorsNow(for: [path])[path]?.bookmarkData)
+
+        let renamed = harness.temporary.file("favorite-renamed")
+        try FileManager.default.moveItem(at: folder, to: renamed)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+
+        #expect(stores.favoriteLocations.contains(renamed))
+        #expect(stores.autoRenameStore.rules.map { $0.targets[0].path } == [path, path])
+        #expect(stores.autoRenameStore.rules.map { $0.targets[0].state } == [.disabledMissing, .disabledByUser])
+        #expect(stores.metadataStore.records.anchorsNow(for: [path])[path]?.bookmarkData == bookmark)
+    }
+
+    @Test("元の場所に同じ名前のフォルダを作って登録し直しても、残した手がかりで前の移動先へ付け替えない")
+    func aNewFolderAtTheOldPlaceIsNotMistakenForTheMovedOne() async throws {
+        let harness = try AppStoresHarness(label: "wiring-reused-name") { $0.runsLaunchSweeps = true }
+        defer { harness.close() }
+        let stores = harness.stores
+        let folder = try harness.temporary.directory("favorite").standardizedFileURL
+        let rule = try #require(stores.autoRenameStore.addRule())
+        #expect(stores.autoRenameStore.add(target: AutoRenameTarget(path: PlaceKey.spelling(of: folder)), anchors: .probe(folder), toRule: rule.id))
+        stores.favoriteLocations.add(folder)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        let renamed = harness.temporary.file("favorite-old")
+        try FileManager.default.moveItem(at: folder, to: renamed)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        stores.favoriteLocations.add(folder)
+        for _ in 0..<3 { await stores.followFolderSettingsMovedOutsideTheApp() }
+        #expect(stores.favoriteLocations.items.count == 2)
+        #expect(stores.favoriteLocations.contains(folder) && stores.favoriteLocations.contains(renamed))
+    }
+
+    @Test("大文字小文字だけの名前の変更にも付いていく")
+    func aFavoriteFollowsACaseOnlyRename() async throws {
+        let harness = try AppStoresHarness(label: "wiring-case-rename") { $0.runsLaunchSweeps = true }
+        defer { harness.close() }
+        let stores = harness.stores
+        let folder = try harness.temporary.directory("favorite").standardizedFileURL
+        stores.favoriteLocations.add(folder)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        #expect(rename(folder.path, harness.temporary.file("Favorite").path) == 0)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        #expect(stores.favoriteLocations.items.map(\.url.lastPathComponent) == ["Favorite"])
+    }
+
+    @Test("記号リンクを通る場所のよく使う項目は、動いていなければ書き換えない。動いたら付いていく")
+    func aFavoriteThroughALinkStaysUntilItMoves() async throws {
+        let harness = try AppStoresHarness(label: "wiring-favorite-link") { $0.runsLaunchSweeps = true }
+        defer { harness.close() }
+        let stores = harness.stores
+        let real = try harness.temporary.directory("real/sub").standardizedFileURL
+        let link = harness.temporary.file("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real.deletingLastPathComponent())
+        let viaLink = link.appendingPathComponent("sub", isDirectory: true)
+        let path = stores.favoriteLocations.add(viaLink).path
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        #expect(stores.favoriteLocations.items.map(\.path) == [path])
+
+        let renamed = harness.temporary.file("real/renamed")
+        try FileManager.default.moveItem(at: real, to: renamed)
+        await stores.followFolderSettingsMovedOutsideTheApp()
+        #expect(stores.favoriteLocations.contains(renamed) && stores.favoriteLocations.items.count == 1)
     }
 
     @Test("知らせの箱を渡さなければ購読しない(テストホストとして起動したアプリの形)")

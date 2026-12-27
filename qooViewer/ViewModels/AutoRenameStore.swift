@@ -109,8 +109,9 @@ final class AutoRenameStore: ObservableObject {
         guard !change.relocations.isEmpty, !excludedPaths.isEmpty else { return false }
         var changed = false
         var relocated: [String] = []
+        let relocator = change.relocator()  // 外で見つけた移動は本の数だけ組が来る
         for path in excludedPaths {
-            guard let moved = change.relocatedPath(for: path).map({ PlaceKey.spelling(of: $0) }), moved != path,
+            guard let moved = relocator.relocatedPath(for: path).map({ PlaceKey.spelling(of: $0) }), moved != path,
                   (moved as NSString).lastPathComponent == (path as NSString).lastPathComponent else {
                 relocated.append(path)
                 continue

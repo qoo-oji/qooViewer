@@ -255,11 +255,12 @@ struct ItemRecords {
 
     /// **同期の読み。** 行の取り消しの写し・既存の同期の流れの中でだけ使う(新しいコードは async の口を使う)。
     /// DB の作り直しで消す前提の口なので、呼び出し元を増やさない。
-    func anchorsNow(for keys: [String]) -> [String: BookRowAnchors] {
+    /// - Parameter owner: 渡せば、その札の付いた記録だけ。
+    func anchorsNow(for keys: [String], ownedBy owner: Owner? = nil) -> [String: BookRowAnchors] {
         var result: [String: BookRowAnchors] = [:]
         let rows = records(forKeys: keys)
         for key in keys {
-            guard let row = rows[PlaceKey(path: key).value]?.row else { continue }
+            guard let row = rows[PlaceKey(path: key).value]?.row, owner.map(Self.owners(of: row).contains) ?? true else { continue }
             result[key] = BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData,
                                          mountVolume: row.mountVolume, name: row.name)
         }

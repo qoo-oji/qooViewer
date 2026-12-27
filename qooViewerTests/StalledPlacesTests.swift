@@ -336,6 +336,18 @@ struct StalledPlacesTests {
         let book = try #require(await SmartLibraryTargetAdding.add(
             [shelf, pages], in: nil, store: store, folderAccess: nil, isFeatureEnabled: { true }))
         #expect(book.message(locale: Locale(identifier: "en")) == "“pages” is a book, so it can’t be a target folder.")
+
+        // 「フォルダを追加…」で選んだものは、足しても 1 冊も並ばないフォルダだけを断る(画像フォルダの本が並ぶ本棚は足せる)。
+        let volumes = try places.temporary.directory("volumes")
+        for name in ["vol1", "vol2"] {
+            try FixtureFolder.make(at: places.temporary.directory("volumes/\(name)"), pages: [.init("001.jpg", number: 1)])
+        }
+        let dropped = try #require(await SmartLibraryTargetAdding.add(
+            [volumes], in: nil, store: store, folderAccess: nil, isFeatureEnabled: { true }))
+        #expect(dropped.refusedBooks == [volumes])
+        let chosen = try #require(await SmartLibraryTargetAdding.add(
+            [volumes, pages], in: nil, store: store, folderAccess: nil, isChosenInPanel: true, isFeatureEnabled: { true }))
+        #expect(chosen.added == [volumes] && chosen.refusedBooks == [pages])
     }
 
     @Test("保存データの書き出し: 応答しない本があっても、すべての本を書いて終わる", arguments: [false, true])

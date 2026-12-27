@@ -667,7 +667,18 @@ final class AppStores: ObservableObject {
     func receiveFoundMoves(_ relocations: [FileSystemChange.Relocation]) -> FoundMoves.Outcome {
         guard !relocations.isEmpty else { return .init() }
         let all = FileSystemChange.foundOutsideTheApp(relocations)
+        // 自動リネームの対象は付け替えず、「見つからない」にして移動の提案で尋ねる(docs/15)。よく使う項目とアクセス権は新しい場所へ移るので、
+        // 対象を見に行く側(`AutoRenameTargetProbe`)からは「よく使う項目の外」としか見えず、提案が出ない。移った先を追う手がかりは、同じ
+        // フォルダの設定の付け替えが新しい鍵へ持っていくので、元の鍵へ書き戻す。
+        let relocator = all.relocator()
+        let left = autoRenameStore.rules.flatMap(\.targets).filter { relocator.relocatedPath(for: $0.path) != nil }
+        let records = metadataStore.records
+        let anchors = records.anchorsNow(for: left.map(\.path))
         relocateSettings(using: all)
+        // もう別のフォルダの手がかりが入っていれば(2 つの名前を入れ替えた)、上書きしない。
+        let refilled = records.anchorsNow(for: left.map(\.path)).filter { $1.bookmarkData != nil }
+        records.register(anchors.filter { refilled[$0.key] == nil }.mapValues(Optional.some), owner: .autoRenameTarget, recording: .kept)  // 規則の対象フォルダ(本の痕跡ではない)
+        autoRenameStore.markMissing(targetIDs: Set(left.filter { $0.state == .enabled }.map(\.id)))
 
         let allowed = ExternalMoveSweeper.excludingOpenBooks(relocations, openBookIDs: ViewerViewModel.openBookIDs)
         let fresh = allowed.filter { outsideMoveAttempted.insert($0.from.path).inserted }
