@@ -991,8 +991,7 @@ struct ContentView: View {
         // 起きないが、モードをONにする前の記録が残っていることはありうるため明示的に弾く。
         //
         // 開き直すと決まるまで(下の確かめの間)と読み込みの間は、ホームではなくビューアの地を出す(awaitsInitialBook。2026-09-27、
-        // 表示の切り替えの監査の 15。以前はホームが見えてから本に替わった)。確かめ(ブックマークの解決・存在確認・指紋)はメインの外で、
-        // 期限つき(同じ監査の 11。以前はメインで行い、応答しないボリューム上の本だと起動が止まった)。
+        // 表示の切り替えの監査の 15。以前はホームが見えてから本に替わった)。確かめ(ブックマークの解決・存在確認・指紋)はメインの外で(同じ監査の 11。以前はメインで行い、応答しないボリューム上の本だと起動が止まった)。
         if preferences.launchOpensLastBook, !isPrivateWindow, appState.currentBook == nil,
            let bookmarkData = LastActiveBookStore.recordedBookmarkData(records: metadataStore.records) {
             awaitsInitialBook = true
@@ -1000,7 +999,7 @@ struct ContentView: View {
             // (確かめを待っているものも)を捨てさせず、何か頼まれたらこちらが降りる(BookOpening.Intent、2026-10-04 のレビューの R6-1)。
             let intent = appState.opening.openIntentWithoutClaiming()
             Task { @MainActor in
-                // 確かめの間(最長 2 秒)も読み込み中の札を出す(地だけが続かないように。2026-10-06 の応答性の点検 R2-8)。札の「中止」は
+                // 確かめの間も読み込み中の札を出す(地だけが続かないように。2026-10-06 の応答性の点検 R2-8)。札の「中止」は
                 // 開く意図を進めるので、下の照合で降りてホームを出す。
                 let url = await BookOpening.waitToOpen(in: appState.opening, intent: intent) {
                     await resolveLastActiveBookURLIfUnchanged(bookmarkData: bookmarkData)
@@ -1434,27 +1433,16 @@ struct ContentView: View {
             let modificationDate: Date?
             let fileSize: Int64?
         }
-        // ブックマークの解決・存在確認・更新日時とサイズの読み取りは、メインの外で期限つき(performLaunchActionsIfNeeded のコメント)。
-        // 期限を過ぎたら開き直しをあきらめてホームのまま(後から開くと、ホームを触り始めた利用者の前で画面が替わる)。
-        let probe: Probe?
-        do {
-            probe = try await FileSystem.withDeadline(Self.lastActiveBookProbeLimit) {
-                await FileSystem.run { (access: borrowing FileAccess) -> Probe? in
-                    guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData, access: access) else { return nil }
-                    let scope = FileSystem.beginAccess(url)
-                    defer { scope.end() }
-                    let info = try? access.info(url, followingLinks: false, [.dates, .fileSize]).get()
-                    return Probe(
-                        url: url,
-                        modificationDate: info?.modified,
-                        fileSize: info?.fileSize.map(Int64.init)
-                    )
-                }
-            }
-        } catch {
-            return nil
+        // ブックマークの解決・存在確認・更新日時とサイズの読み取りは、メインの外で(performLaunchActionsIfNeeded のコメント)。
+        let recordedPath = LastActiveBookStore.recordedPath(defaults: .app) ?? "/"
+        let answer = await FileSystem.read(at: URL(filePath: recordedPath)) { access -> Probe? in
+            guard let url = LastActiveBookStore.resolve(bookmarkData: bookmarkData, access: access) else { return nil }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            let info = try? access.info(url, followingLinks: false, [.dates, .fileSize]).get()
+            return Probe(url: url, modificationDate: info?.modified, fileSize: info?.fileSize.map(Int64.init))
         }
-        guard let probe else { return nil }
+        guard let probe = answer ?? nil else { return nil }
 
         let bookID = probe.url.path
         // 行は窓口の写しから。重なっていれば最初の行(以前の全件フェッチの最初の行と同じ)。
@@ -1470,9 +1458,6 @@ struct ContentView: View {
         }
         return probe.url
     }
-
-    /// 起動時に「前回の本」を確かめるのを待つ長さ(resolveLastActiveBookURLIfUnchanged)。
-    private static let lastActiveBookProbeLimit: Duration = .seconds(2)
 
     // MARK: - サイドパネル
 

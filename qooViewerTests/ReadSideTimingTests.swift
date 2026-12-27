@@ -53,8 +53,13 @@ struct ReadSideTimingTests {
         Self.report("file browser listing 10000: \(browser)")
         let side = try Self.median { _ = try DirectoryBrowser.entries(in: m.flat, sort: .default) }
         Self.report("side panel listing 10000: \(side)")
-        let scan = Self.median { _ = SmartLibraryScanner.scan(roots: [m.tree.path]) }
-        Self.report("smart library scan 100x100: \(scan)")
+        var scans: [Duration] = []
+        for _ in 0..<5 {
+            let start = ContinuousClock.now
+            _ = await SmartLibraryScanner.scan(roots: [m.tree.path])
+            scans.append(ContinuousClock.now - start)
+        }
+        Self.report("smart library scan 100x100: \(scans.sorted()[2])")
         let size = Self.median { _ = HomeInspectorFolderSize.sum(m.tree) }
         Self.report("inspector folder size 100x100: \(size)")
         let fingerprint = Self.median { for url in flatFiles { _ = BookPageListCache.Entry.Fingerprint.current(for: url) } }

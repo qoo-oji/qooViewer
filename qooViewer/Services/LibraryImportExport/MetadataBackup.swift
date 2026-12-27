@@ -86,10 +86,11 @@ extension LibraryImportExportService {
         let written = Set(batch.map(\.bookID))
         let targets = locatorTargets.filter { written.contains($0.key) }
         if !targets.isEmpty {
-            let locators = await FileSystem.run(urgency: .soon) { access in
-                targets.mapValues { BookMetadataStore.makeLocator(for: $0, access: access) }
-            }
-            stores.metadata.fillLocators(locators)
+            let bookIDs = Array(targets.keys)
+            let locators = await FileSystem.each(bookIDs, at: \.self) { BookMetadataStore.makeLocator(for: targets[$0]!, access: $1) }
+            stores.metadata.fillLocators(Dictionary(uniqueKeysWithValues: zip(bookIDs, locators).compactMap { id, locator in
+                locator.map { (id, $0) }
+            }))
         }
 
     }

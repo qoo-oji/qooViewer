@@ -54,12 +54,13 @@ extension FileBrowserActions {
         let urls = entries.map { effective($0).url }
         let order = preferences?.siblingBookOrder ?? .byName
         return Task { [weak self] in
-            let classified = await FileSystem.run { access in CollectionDropClassifier.classify(urls, order: order, access: access) }
             // 分類を待っているあいだにライブラリ機能を OFF にされていたら、名前を訊くシートを積まない(2026-09-21 の監査の §4)。
-            guard let self, self.isLibraryFeatureEnabled, let welcomeLibrary = self.appState?.welcomeLibrary else { return }
-            if !WelcomeDropHandling.queueCreations(from: classified, into: welcomeLibrary, libraryID: libraryID) {
-                self.reportNoBooks(in: entries, forCollection: true)
-            }
+            guard let classified = await BookOpening.waitToOpen(
+                in: self?.appState?.opening, .adding, isEnabled: { self?.isLibraryFeatureEnabled == true },
+                { await CollectionDropClassifier.classify(urls, order: order) }
+            ), let self, let welcomeLibrary = self.appState?.welcomeLibrary else { return }
+            let isQueued = WelcomeDropHandling.queueCreations(from: classified, into: welcomeLibrary, libraryID: libraryID)
+            self.reportRefused(classified, entries, isQueued: isQueued)
         }
     }
 
@@ -85,21 +86,37 @@ extension FileBrowserActions {
         let urls = entries.map { effective($0).url }
         let order = preferences?.siblingBookOrder ?? .byName
         return Task { [weak self] in
-            let classified = await FileSystem.run { access in CollectionDropClassifier.classify(urls, order: order, access: access) }
             // 分類を待っているあいだにライブラリ機能を OFF にされていたら登録しない(OFF の間はコレクションの行に触らない。
             // AppStores.applyLibraryFeature。「コレクションを作成」と同じ)。
-            guard self?.isLibraryFeatureEnabled == true else { return }
+            guard let classified = await BookOpening.waitToOpen(
+                in: self?.appState?.opening, .adding, isEnabled: { self?.isLibraryFeatureEnabled == true },
+                { await CollectionDropClassifier.classify(urls, order: order) }
+            ) else { return }
             let books = CollectionDropClassifier.booksToAdd(from: classified)
             guard !books.isEmpty else {
-                self?.reportNoBooks(in: entries, forCollection: true)
+                self?.reportRefused(classified, entries, isQueued: false)
                 return
             }
+            let locale = self?.preferences?.effectiveLocale ?? .autoupdatingCurrent
             guard let result = await CollectionBookAdding.add(
-                books, to: collectionID, collectionStore: self?.collectionStore, coverExtractor: self?.coverExtractor,
-                isStillEnabled: { [weak self] in self?.isLibraryFeatureEnabled == true }
+                books, to: collectionID, in: self?.appState?.opening,
+                notResponding: CollectionDropClassifier.notResponding(in: classified),
+                collectionStore: self?.collectionStore, coverExtractor: self?.coverExtractor,
+                locale: locale, isStillEnabled: { self?.isLibraryFeatureEnabled == true }
             ), let self else { return }
             // 本棚ではないので登録しても画面に変化が無い。何が入ったかを短く知らせる(ユーザー要望 2026-09-14)。
-            self.state?.showToast(result.message(locale: self.preferences?.effectiveLocale ?? .autoupdatingCurrent))
+            self.state?.showToast(result.message(locale: locale))
+        }
+    }
+
+    /// 選んだものから本にならなかったものを知らせる。応答しない場所のものがあればその旨、1 つも本が無ければ「本ではない」。
+    private func reportRefused(_ classified: [CollectionDropClassifier.Item], _ entries: [FileBrowserEntry], isQueued: Bool) {
+        let stalled = CollectionDropClassifier.notResponding(in: classified)
+        if let message = BookOpenFailure.notRespondingMessage(
+            stalled, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent) {
+            state?.showToast(message)
+        } else if !isQueued {
+            reportNoBooks(in: entries, forCollection: true)
         }
     }
 
@@ -136,47 +153,43 @@ extension FileBrowserActions {
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
         return Task { [weak self, weak smartLibraryStore] in
             guard let smartLibraryStore, let result = await SmartLibraryTargetAdding.add(
-                urls, store: smartLibraryStore, folderAccess: self?.folderAccess,
+                urls, in: self?.appState?.opening, store: smartLibraryStore, folderAccess: self?.folderAccess,
                 // 調べているあいだにスマートライブラリ機能を OFF にされていたら足さない。
                 isFeatureEnabled: { [weak self] in
                     guard let self else { return false }
                     return self.isSmartLibraryFeatureEnabled && self.allowsSaving
                 }
             ), let self else { return }
+            let refusal = result.refusal(locale: locale)
             guard !result.added.isEmpty else {
-                if result.refusedBooks.isEmpty, !result.refusedSecret.isEmpty {
-                    self.state?.showToast(SmartLibraryTargetAdding.secretRefusedMessage(result.refusedSecret, locale: locale))
+                if result.refusedBooks.isEmpty, let refusal {
+                    self.state?.showToast(refusal)
                 } else {
                     // 「本なので足せない」と言うのは本だったフォルダだけ。シークレットフォルダも一緒に選んでいたら、それは別の理由
                     // として添える(以前は選んだフォルダの名前を全部並べ、シークレットフォルダも「本」と書いた。2026-10-04 の
                     // レビューの R6-5)。
                     let names = result.refusedBooks.map { nameByURL[$0] ?? $0.lastPathComponent }
                     self.state?.operations.presenter?.showProblem(Self.bookFolderCannotBeSmartTarget(
-                        names: names, secretRefused: result.refusedSecret, locale: locale
+                        names: names, alsoRefused: refusal, locale: locale
                     ))
                 }
                 return
             }
-            // 一緒に選んだシークレットフォルダは足していない。そう添える(X-7)。
-            var message = SmartLibraryTargetAdding.addedMessage(result.added, locale: locale)
-            if !result.refusedSecret.isEmpty {
-                message += "\n" + SmartLibraryTargetAdding.secretRefusedMessage(result.refusedSecret, locale: locale)
-            }
-            self.state?.showToast(message)
+            // 一緒に選んだシークレットフォルダ・応答しないフォルダは足していない。そう添える(X-7)。
+            self.state?.showToast([SmartLibraryTargetAdding.addedMessage(result.added, locale: locale), refusal]
+                .compactMap(\.self).joined(separator: "\n"))
         }
     }
 
-    /// - Parameter secretRefused: 一緒に選んでいて、シークレットフォルダなので足さなかったフォルダ。あれば説明に添える(R6-5)。
+    /// - Parameter alsoRefused: 一緒に選んでいて、ほかの理由で足さなかったフォルダの知らせ。あれば説明に添える(R6-5)。
     static func bookFolderCannotBeSmartTarget(
-        names: [String], secretRefused: [URL] = [], locale: Locale
+        names: [String], alsoRefused: String? = nil, locale: Locale
     ) -> FileBrowserProblem {
         let title = names.count == 1
             ? locale.text("“%@” is a book, so it can’t be a target folder.", names[0])
             : locale.text("The selected folders are books, so they can’t be target folders.")
         var message = locale.text("Add the folder that holds the books.")
-        if !secretRefused.isEmpty {
-            message += "\n\n" + SmartLibraryTargetAdding.secretRefusedMessage(secretRefused, locale: locale)
-        }
+        if let alsoRefused { message += "\n\n" + alsoRefused }
         return FileBrowserProblem(title: title, message: message)
     }
 
@@ -318,11 +331,11 @@ extension FileBrowserActions {
         guard let state, state.bookSheet == nil, let preferences, let bookmarkStore, let layoutStore, let metadataStore
         else { return }
         let usesPageListCache = allowsSaving
-        Task { @MainActor [weak state] in
+        Task { @MainActor [weak state, weak appState] in
             guard let request = await BookExportRequest.make(
                 book: BookExportRequest.unopenedBook(at: url, bookID: url.path), format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                usesPageListCache: usesPageListCache
+                usesPageListCache: usesPageListCache, in: appState?.opening
             ) else { return }
             // フォルダを選んでいる間(シート)に別の頼みが入っていれば、そちらを残す。
             guard let state, state.bookSheet == nil else { return }
@@ -344,7 +357,13 @@ extension FileBrowserActions {
         let url = entry.url
         return Task { [weak self] in
             // 子フォルダの中を全部読まず、保護下の場所にも入らない判定(ShelfFolderResolver.isSingleBookFolder。2 回目の監査 15)。
-            let isBook = await FileSystem.run { access in ShelfFolderResolver.isSingleBookFolder(url, access: access) }
+            guard let answer = await BookOpening.waitToOpen(in: self?.appState?.opening, .locating, {
+                await FileSystem.read(at: url) { ShelfFolderResolver.isSingleBookFolder(url, access: $0) }
+            }) else { return }
+            guard let isBook = answer else {
+                self?.reportNotResponding(entry)
+                return
+            }
             if isBook {
                 perform(url)
             } else if let notABook {

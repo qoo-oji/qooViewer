@@ -181,7 +181,7 @@ struct SidePanelLibraryTreeSection: View {
     private func open(_ itemID: UUID) {
         guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
         let makeRequest = requestMaker(opening: item)
-        // 確かめを待つ間(最長 45 秒)にこの窓で別の本を頼んでいたら、後から置き換えない(2026-10-04 の監査 SP-10。待ち始めるここで
+        // 確かめを待つ間にこの窓で別の本を頼んでいたら、後から置き換えない(2026-10-04 の監査 SP-10。待ち始めるここで
         // 開く意図を進める ―― 後から頼んだ方が勝つ。BookOpening.Intent、レビューの R6-1)。
         let appState = appState
         let intent = appState.opening.beginOpenIntent()

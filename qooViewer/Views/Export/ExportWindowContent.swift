@@ -122,7 +122,7 @@ private struct ExportWindowContent: View {
                 // 対象一覧の絞り込み(元のファイルの実在確認)がまだ終わっていない。ここで
                 // 「対象の本がありません」を出すと、実際には対象がある場合に誤解を招くため
                 // 読み込み中の表示にする(viewModel.isLoadingRowsのコメント参照)。
-                ProgressView()
+                DelayedProgressIndicator()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewModel.rows.isEmpty {
                 ContentUnavailableView(
@@ -640,8 +640,7 @@ private struct LoadedPreviewImage: View {
                     .secondaryNote()
             }
         } else {
-            ProgressView()
-                .controlSize(.small)
+            DelayedProgressIndicator(controlSize: .small)
         }
     }
 }
@@ -832,7 +831,7 @@ struct ExportCoverPickerContent: View {
                 .padding()
                 .frame(minWidth: 260, minHeight: 120)
         } else {
-            ProgressView()
+            DelayedProgressIndicator()
                 .padding()
                 .frame(minWidth: 260, minHeight: 120)
         }

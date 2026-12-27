@@ -80,7 +80,7 @@ nonisolated enum FileSystem {
         cancellation: Cancellation?, urgency: Urgency, touching reach: Reach,
         _ body: @escaping @Sendable (borrowing FileAccess) -> any Sendable
     ) async -> any Sendable {
-        let scope = Cancellation(parent: cancellation)
+        let scope = Cancellation(parent: cancellation, progress: ReadProgress.current)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 enqueue(urgency: urgency, reach: reach) {
@@ -156,6 +156,7 @@ nonisolated enum FileSystem {
     // MARK: - 期限
 
     /// 期限付きで待つ。**時間が来たら待つのをやめるだけで、I/O 自体は止まらない。**
+    /// 期限は**1 件も進まない時間**で数える(中の `run` の読み取りが返るたびに数え直す。`ReadProgress`)。既定は場所が応答しないと見切る時間。
     /// 期限を過ぎたら `ItemProblem.timedOut` を投げ、`operation` の結果は捨てる。
     ///
     /// - Note: **タイマーは `DispatchSource`**。`Task.sleep` も `DispatchQueue.asyncAfter`(global)も、
@@ -167,7 +168,7 @@ nonisolated enum FileSystem {
     ///   走るので、以前は呼び出し側(一覧の絵を頼んだセル)が取り消されても期限まで走り続けた。待つのは `run` と同じく
     ///   やめない(区切りを持つ処理はすぐ降りてくる)。
     static func withDeadline<T: Sendable>(
-        _ limit: Duration,
+        _ limit: Duration = stallLimit,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         try await race(limit, operation) as! T
@@ -180,6 +181,7 @@ nonisolated enum FileSystem {
         let box = SingleResume()
         let relay = TaskCancellationRelay()
         let timer = DispatchSource.makeTimerSource(queue: timerQueue)
+        let progress = ReadProgress()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 box.arm(continuation)
@@ -187,11 +189,17 @@ nonisolated enum FileSystem {
                     // 先に終わったならタイマーは用済み。cancel() がハンドラ(タイマー自身を捕まえている)を
                     // 解放して循環も切れる。
                     defer { timer.cancel() }
-                    do { box.resume(.success(try await operation())) } catch { box.resume(.failure(error)) }
+                    do { box.resume(.success(try await ReadProgress.$current.withValue(progress, operation: operation))) } catch { box.resume(.failure(error)) }
                 }
                 relay.attach(work)
-                timer.schedule(deadline: .now() + limit.fileIOSeconds)
-                timer.setEventHandler {
+                let tick = limit.fileIOSeconds / Double(ticksPerDeadline)
+                let idle = Mutex((seen: 0, ticks: 0))
+                let check = { @Sendable in
+                    guard idle.withLock({ idle in
+                        let value = progress.value
+                        idle = value == idle.seen ? (value, idle.ticks + 1) : (value, 0)
+                        return idle.ticks >= ticksPerDeadline
+                    }) else { return }
                     timer.cancel()
                     guard box.resume(.failure(ItemProblem.timedOut(seconds: limit.fileIOSeconds))) else { return }
                     // 待つのはやめたが、区切りを持つ処理には中止を伝える。
@@ -199,6 +207,8 @@ nonisolated enum FileSystem {
                 }
                 // **resume() へ必ず到達すること(早期 return を挟まない)。** 一度も resume されないまま
                 // 解放された DispatchSource は SIGTRAP で落ちる(qooLibrary 実測)。
+                if let testing = stalling { testing.keep(check, of: progress) } else { timer.schedule(deadline: .now() + tick, repeating: tick) }
+                timer.setEventHandler(handler: check)
                 timer.resume()
             }
         } onCancel: {
@@ -228,6 +238,9 @@ nonisolated enum FileSystem {
             current?.cancel()
         }
     }
+
+    /// 期限のあいだに、進んだかを見る回数。
+    static let ticksPerDeadline = 10
 
     /// 期限の発火専用。**I/O と混ぜない**(見張り役が見張りたい相手に待たされる)。
     /// ここに載るのは継続を 1 回再開するだけの処理なので 1 本を使い回してよい。
@@ -270,13 +283,23 @@ nonisolated final class Cancellation: @unchecked Sendable {
     private let lock = NSLock()
     private var requested = false
     private let parent: Cancellation?
+    private let progress: ReadProgress?
 
     init() {
         parent = nil
+        progress = nil
     }
 
-    fileprivate init(parent: Cancellation?) {
+    fileprivate init(parent: Cancellation?, progress: ReadProgress?) {
         self.parent = parent
+        self.progress = progress
+    }
+
+    /// 読み取りが 1 つ返った(`FileAccess` の読み取りが呼ぶ)。待っている期限(`FileSystem.withDeadline`)が数え直す。
+    static func noteProgress() { currentProgress?.note() }
+
+    static var currentProgress: ReadProgress? {
+        pthread_getspecific(key).flatMap { Unmanaged<Cancellation>.fromOpaque($0).takeUnretainedValue().progress }
     }
 
     /// 取り消しを要求する。何度呼んでもよい。

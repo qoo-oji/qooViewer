@@ -46,8 +46,6 @@ final class FileBrowserOperations: ObservableObject {
     var pasteboard: NSPasteboard = .general
     /// 移動する項目を、取り消しで元のフォルダへ戻せるか。FileSystem の上で呼ばれる。
     var canPutBack: @Sendable (URL, borrowing FileAccess) -> Bool = { FileBrowserOperations.canPutBack($0, access: $1) }
-    /// 帯を出すまでの猶予(一瞬で終わる操作で帯がちらつかないように)。
-    var activityRevealDelay: Duration = .milliseconds(400)
     /// ビューアで開いている本のパス(画面の淡色の判定。断るのは `refuses` とエンジン ―― 同じ一覧を見る)。
     var openBookPaths: [String] { fileOps.environment.openBookPaths() }
     /// 走っている・並んでいる操作を数える先(⌘Q の確認。`RunningWorkRegistry`)。テストでは既定が nil。
@@ -722,7 +720,7 @@ final class FileBrowserOperations: ObservableObject {
     /// - Parameter title: 順番が来てから実行(`run`)が帯を出すまでの間 ―― 確かめ・数え上げ・ロックの確認などの前段 ―― に出す帯の題
     ///   (2026-10-06 の応答性の点検 R6-2。以前は帯を出すのが `run` だけで、別ボリュームへの移動のロックの確認(木を全部歩く)・
     ///   ネットワーク上のゴミ箱の有無の問い合わせ・一括リネームの前のフォルダの列挙の間は何も出ず、名前の変更・新規フォルダ・
-    ///   エイリアスは実行の間も帯が出なかった)。帯は猶予(`activityRevealDelay`)を過ぎてから出るので、すぐ済む前段では出ない。
+    ///   エイリアスは実行の間も帯が出なかった)。帯は猶予(`WaitIndicator.delay`)を過ぎてから出るので、すぐ済む前段では出ない。
     ///   `run` が自分の帯を出せば、その帯に替わる。
     @discardableResult
     private func enqueue(title: String? = nil, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
@@ -797,19 +795,14 @@ final class FileBrowserOperations: ObservableObject {
 
     private func beginActivity(title: String, cancellation: Cancellation?, id: UUID = UUID()) -> UUID {
         activityCancellation = cancellation
-        let delay = activityRevealDelay
         let pending = FileBrowserActivity(id: id, title: title, progress: FileOperationProgress(), isCancellable: cancellation != nil)
         pendingActivity = pending
         // 帯が既に出ていれば(前段の帯から実行の帯へ替わる)、猶予を置かずに差し替える ―― 古い題のまま中止ボタンも無い帯を 400ms
         // 残さない(コードレビュー)。
         if activity != nil { activity = pending }
-        // 猶予は `DispatchQueue.main.asyncAfter` で計る(CLAUDE.md「待ちを見せる」の決まり。2026-10-11 の規約監査 ―― 以前の `Task.sleep`
-        // は協調スレッドプールが塞がっていると発火せず、まさに待ちが長いとき(応答しない共有へのコピー)に帯が出なかった)。
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay.fileIOSeconds) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, let pending = self.pendingActivity, pending.id == id else { return }
-                self.activity = pending
-            }
+        WaitIndicator.afterDelay { [weak self] in
+            guard let self, let pending = self.pendingActivity, pending.id == id else { return }
+            self.activity = pending
         }
         return id
     }

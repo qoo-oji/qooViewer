@@ -32,7 +32,8 @@ still shows a spinning cursor while main-actor tests run, which is expected. Tes
 `FixtureBook.load` (`cachesPageList: false`), build stores on `InMemoryLibrary`'s own container, never
 `UserDefaults.standard` / `*.shared` caches / `QooViewerApp.modelContainer.mainContext`. **Tests wait for conditions, not time**
 (2026-10-25 CI audit; docs/02「テストの待ち方」): use `eventually` / `eventuallyHere` / `OneShotSignal.wait` with the shared deadline
-`TestPatience.condition` (never a shorter one — CI's 3-vCPU VMs ran 8 tests at a time and short deadlines failed correct tests), and every
+`TestPatience.condition` (never a shorter one — CI's 3-vCPU VMs ran 8 tests at a time and short deadlines failed correct tests), places that do not
+respond and the clock that gives up on them with `StallTesting` (`FileSystem.$stalling`), and every
 `Task.sleep`/`Task.yield` in a test carries a `// 待ち: …` reason (`scripts/ci/check-test-waits.sh`). **Test windows, sheets and alerts
 are created invisible with `TestWindows`** (`qooViewerTests/Support/TestWindows.swift`: alpha 0, no mouse events; 2026-10-25, docs/02
 「テストのウインドウ」) — a window a test orders front shows on the user's screen for as long as the parallel run keeps it, and the local

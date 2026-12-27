@@ -15,6 +15,8 @@ struct AutoRenameConfirmationSheet: View {
     @State private var previewRevision = 0
     /// 開いた後で規則などが変わったので、一覧を作り直した。
     @State private var didRebuildPreview = false
+    /// 対象フォルダが応答しないので、一覧を作れなかった。
+    @State private var isNotResponding = false
 
     private var items: [AutoRenameService.PreviewItem]? { preview?.items }
 
@@ -66,8 +68,11 @@ struct AutoRenameConfirmationSheet: View {
                                 .toolTip(item.ruleNames.joined(separator: ", "))
                         }
                     }
+                } else if isNotResponding {
+                    Text("The folder isn’t responding.").secondaryNote()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ProgressView()
+                    DelayedProgressIndicator()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -100,6 +105,7 @@ struct AutoRenameConfirmationSheet: View {
         .frame(minWidth: 760, minHeight: 440)
         .task(id: previewRevision) {
             preview = await service.previewForConfirmation(targetIDs: targetIDs)
+            isNotResponding = preview == nil
         }
     }
 }

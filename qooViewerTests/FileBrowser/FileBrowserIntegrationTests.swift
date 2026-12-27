@@ -1322,7 +1322,7 @@ struct FileBrowserIntegrationTests {
     func smartTargetRefusalSeparatesBooksFromSecretFolders() {
         let locale = Locale(identifier: "en")
         let secret = URL(fileURLWithPath: "/架空/秘密", isDirectory: true)
-        let problem = FileBrowserActions.bookFolderCannotBeSmartTarget(names: ["pages"], secretRefused: [secret], locale: locale)
+        let problem = FileBrowserActions.bookFolderCannotBeSmartTarget(names: ["pages"], alsoRefused: SmartLibraryTargetAdding.secretRefusedMessage([secret], locale: locale), locale: locale)
         #expect(problem.title == FileBrowserActions.bookFolderCannotBeSmartTarget(names: ["pages"], locale: locale).title)
         #expect(problem.message.hasSuffix(SmartLibraryTargetAdding.secretRefusedMessage([secret], locale: locale)))
         // シークレットフォルダが無ければ、説明は今までのまま。

@@ -41,6 +41,7 @@ final class SidePanelBrowserState: ObservableObject {
             // (コードレビュー。残すと、見出しだけ新しくなって前の文が回転表示なしで残った)。
             if needsFolderAccessGrant { needsFolderAccessGrant = false }
             if listingErrorMessage != nil { listingErrorMessage = nil }
+            isNotResponding = false
             if currentDirectoryHasImages { currentDirectoryHasImages = false }
         }
     }
@@ -66,6 +67,10 @@ final class SidePanelBrowserState: ObservableObject {
     /// 2026-10-04 の監査 SP-8: 以前は権限以外の失敗も `needsFolderAccessGrant` に落とし、許可しても直らない「アクセスを許可…」を
     /// 出していた(右のファイルブラウザは `.other` の文をそのまま出す ―― FileBrowserPane.loadErrorMessage)。
     @Published private(set) var listingErrorMessage: String?
+    /// 今のフォルダが応答しなかった(読み直しは、止まった読み取りが戻るまで読みに行かない ―― 止まったスレッドを積まない)。
+    private var isNotResponding = false
+    /// 同じフォルダを重ねて読まない(以前は読み直しのたびに読み始め、応答しない共有ではスレッドが 1 本ずつ積もった)。
+    private let listingTurns = ReadTurns<URL>()
     /// 今表示中のフォルダの直下に画像ファイルがあるかどうか。
     ///
     /// この一覧は画像ファイルを行として出さない(DirectoryBrowser.makeEntry。一覧の目的は
@@ -474,8 +479,8 @@ final class SidePanelBrowserState: ObservableObject {
         }
         currentDirectoryName = FileBrowserListing.displayName(localizedName: nil, of: directory)
         directoryNameTask = Task { [weak self] in
-            let name = await FileSystem.run(urgency: .soon) { access in FileBrowserListing.displayName(of: directory, access: access) }
-            guard !Task.isCancelled, let self, self.currentDirectory == directory, self.currentDirectoryName != name else { return }
+            let answer = await FileSystem.read(at: directory, urgency: .soon) { FileBrowserListing.displayName(of: directory, access: $0) }
+            guard let name = answer, !Task.isCancelled, let self, self.currentDirectory == directory, self.currentDirectoryName != name else { return }
             self.currentDirectoryName = name
         }
     }
@@ -486,14 +491,19 @@ final class SidePanelBrowserState: ObservableObject {
         let sort = preferences?.folderBrowserSort ?? .default
         // 読む間は self を掴まない(2026-10-25 のリークの点検。以前は待つ前に強く取り直していて、応答しない共有の上の一覧を
         // 待つ間 ―― hard NFS なら戻らない ―― 閉じたウインドウのこの状態を手放さなかった)。
-        reloadTask = Task { [weak self] in
+        reloadTask = Task { [weak self, listingTurns, urgency = isNotResponding ? Urgency.soon : .userIsWaiting] in
             do {
                 let result: [DirectoryBrowser.Entry]
                 var hasImages = false
                 if let directory {
                     // 一覧と一緒に「直下に画像があるか」も受け取る(同じ列挙で調べるのでI/Oは
                     // 増えない。currentDirectoryHasImages参照)。
-                    let listing = try await DirectoryBrowser.listingAsync(in: directory, sort: sort)
+                    let answer = await listingTurns.read(directory, whenBusy: .latestWins) { () async -> Result<DirectoryBrowser.Listing, any Error> in
+                        do {
+                            return .success(try await DirectoryBrowser.listingAsync(in: directory, sort: sort, urgency: urgency))
+                        } catch { return .failure(error) }
+                    }
+                    guard let listing = try answer?.get() else { return }
                     result = listing.entries
                     hasImages = listing.containsImageFile
                 } else {
@@ -509,6 +519,7 @@ final class SidePanelBrowserState: ObservableObject {
                 self.appliedSort = sort
                 self.needsFolderAccessGrant = false
                 self.listingErrorMessage = nil
+                self.isNotResponding = false
                 if let directory { self.probeChapterBooks(in: result, directory: directory) } else { self.clearChapterBooks() }
                 // 読み込んでいる間に並べ替え設定が変わっていた場合の取りこぼしを拾う
                 // (変わっていなければ何もしない)。
@@ -519,21 +530,29 @@ final class SidePanelBrowserState: ObservableObject {
                 // 「アクセスを許可…」を出すのは、読む権限が無いときだけ。それ以外の失敗は文を出す(SP-8。listingErrorMessage)。
                 var otherFailure: String?
                 if let directory {
-                    switch FileBrowserLoadError.classify(error, folder: directory) {
-                    case .notFound, .volumeUnavailable:
+                    var failure = FileBrowserLoadError.classify(error, folder: directory)
+                    if failure == .notFound || failure == .volumeUnavailable {
                         // ブロッキングする探索は FileSystem の上で(ファイルブラウザの同じ探索と同じ。2026-10-04 の監査 §2-4 ――
                         // 以前は Task.detached で、応答しない共有で協調スレッドを塞いだ)。
-                        let ancestor = await FileSystem.run(urgency: .soon) { access in
-                            FileBrowserListing.nearestExistingAncestor(of: directory, access: access)
+                        let ancestor = await FileSystem.read(at: directory) {
+                            FileBrowserListing.nearestExistingAncestor(of: directory, access: $0)
                         }
                         guard let self, !Task.isCancelled, self.currentDirectory == directory else { return }
-                        self.currentDirectory = ancestor
-                        self.highlightedURL = nil
-                        self.arrive(restoring: nil, placement: .minimal)
-                        self.reload()
-                        return
-                    case .needsAccess:
+                        if let ancestor {
+                            self.currentDirectory = ancestor
+                            self.highlightedURL = nil
+                            self.arrive(restoring: nil, placement: .minimal)
+                            return self.reload()
+                        }
+                        failure = .notResponding
+                    }
+                    switch failure {
+                    case .notFound, .volumeUnavailable, .needsAccess:
                         break
+                    case .notResponding:
+                        guard let self else { return }
+                        self.isNotResponding = true
+                        otherFailure = (self.preferences?.effectiveLocale ?? AppLanguage.currentLocale).text("The folder isn’t responding.")
                     case .other(let message):
                         otherFailure = message
                     }
@@ -575,7 +594,9 @@ final class SidePanelBrowserState: ObservableObject {
                 // 調べた。A7-3)。
                 // 強参照にしない(調べている間も窓を放せるように)。
                 guard !Task.isCancelled, self?.currentDirectory == directory else { return }
-                if await FileSystem.run({ access in ShelfFolderResolver.isSingleBookFolder(url, access: access) }) { found.insert(url.path) }
+                if await FileSystem.read(at: url, urgency: .soon, { ShelfFolderResolver.isSingleBookFolder(url, access: $0) }) == true {
+                    found.insert(url.path)
+                }
             }
             guard !Task.isCancelled, let self, self.currentDirectory == directory else { return }
             self.chapterBookFolderPaths = found
@@ -608,14 +629,14 @@ final class SidePanelBrowserState: ObservableObject {
     }
 
     /// 今見ようとしている場所の読み取りを許可してもらう(パネルは FolderAccessStore.requestAccess。許可が付いた・既に覆われていたら読み直す)。
-    func requestFolderAccess() {
+    func requestFolderAccess(in opening: BookOpening) {
         guard let directory = currentDirectory else { return }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        Task { [weak self] in
+        Task { [weak self, weak opening] in
             guard let folderAccess = self?.folderAccess,
                   await folderAccess.requestAccess(
                       toFolder: directory, message: locale.text("Grant access to this folder."),
-                      locale: locale
+                      locale: locale, in: opening
                   )
             else { return }
             self?.reload()

@@ -36,7 +36,7 @@ struct CollectionAutoFolderScanTests {
     // MARK: - 拾う範囲
 
     @Test("拾うのは棚の直下だけで、並び順はフォルダブラウザと同じ")
-    func picksUpOnlyTheBooksDirectlyInTheShelf() throws {
+    func picksUpOnlyTheBooksDirectlyInTheShelf() async throws {
         let (temporary, shelf) = try makeShelf("auto-folder-shelf")
         defer { _ = temporary }
 
@@ -48,7 +48,7 @@ struct CollectionAutoFolderScanTests {
             shelf.appendingPathComponent("03-folder"),
         ])
         // ドロップで同じフォルダを落としたときに入る本と、1冊のずれもなく一致する。
-        #expect(CollectionDropClassifier.classify([shelf], order: .byName) == [
+        #expect(await CollectionDropClassifier.classify([shelf], order: .byName) == [
             .shelf(folder: shelf, books: books)
         ])
     }
@@ -146,7 +146,7 @@ struct CollectionAutoFolderScanTests {
         let extractor: CollectionCoverExtractor
         let scanner: CollectionAutoFolderScanner
 
-        init(_ label: String) throws {
+        init(_ label: String, watches: Bool = true) throws {
             library = try InMemoryLibrary(label: label)
             suite = PreferencesSuite(label: label)
             folderAccess = FolderAccessStore(defaults: suite.defaults)
@@ -156,7 +156,8 @@ struct CollectionAutoFolderScanTests {
             )
             scanner = CollectionAutoFolderScanner(
                 collectionStore: library.collections, coverExtractor: extractor,
-                folderAccess: folderAccess, preferences: suite.makePreferences()
+                folderAccess: folderAccess, preferences: suite.makePreferences(),
+                makeFolderWatch: { onChange in FileSystem.makeFolderWatch { if watches { onChange($0) } } }
             )
         }
 
@@ -642,6 +643,53 @@ struct CollectionAutoFolderScanTests {
         #expect(Set(harness.library.collections.items(in: collection).map(\.bookID)) == [first.path, second.path])
     }
 
+    @Test("自動登録: 応答しない自動登録フォルダがあっても、ほかのフォルダの本は入る(走査・見直し・ブックマーク作り)")
+    @MainActor
+    func autoAddGoesOnPastAStalledFolder() async throws {
+        // 監視の知らせは「応答しない」印を持たない所から走査を頼み、止めたはずのフォルダを読んでしまう。走査は手で頼む。
+        let harness = try ScannerHarness("auto-folder-stalled", watches: false)
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("auto-folder-stalled")
+        let store = harness.library.collections
+        let group = try #require(store.libraries.first)
+        var collections: [CollectionRow] = []
+        for name in ["stalled", "plain"] {
+            let shelf = try temporary.directory(name)
+            let seed = shelf.appendingPathComponent("00.cbz")
+            try writeArchive(seed, number: 1, modifiedAgo: 60)
+            let item = try #require(CollectionStore.makePendingItem(for: seed))
+            let collection = try #require(store.createCollection(name: name, in: group, items: [item]))
+            store.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
+            // 書かれたばかりなので、見直しを経て入る。
+            try writeArchive(shelf.appendingPathComponent("01.cbz"), number: 2)
+            collections.append(collection)
+        }
+        #expect(await harness.folderAccess.add(url: temporary.url))
+        harness.scanner.folderDidChange()
+        await harness.settle()
+        for collection in collections { #expect(store.items(in: collection).count == 2) }
+        for name in ["stalled", "plain"] {
+            try writeArchive(temporary.file(name).appendingPathComponent("02.cbz"), number: 3)
+        }
+
+        let stall = StallTesting(holding: temporary.file("stalled"))
+        defer { stall.release() }
+        await FileSystem.$stalling.withValue(stall) {
+            harness.scanner.folderDidChange()
+            #expect(await eventuallyHere {
+                stall.passStallLimitOfHeldReads()
+                return store.items(in: collections[1]).count == 3
+            })
+        }
+        #expect(store.items(in: collections[0]).count == 2)
+        stall.release()
+        // 止まっていた読み取りが戻り切るまでの走査は、そのフォルダを飛ばす(アプリでは、戻った知らせで走査し直す)。
+        #expect(await eventuallyHere {
+            harness.scanner.folderDidChange()
+            return store.items(in: collections[0]).count == 3
+        })
+    }
+
     @Test("同期しているコレクションへは手で足せず、足すだけのコレクションへは足せる")
     @MainActor
     func syncedCollectionsRefuseManualAdds() async throws {
@@ -654,13 +702,13 @@ struct CollectionAutoFolderScanTests {
         try writeArchive(book, number: 1, modifiedAgo: 60)
 
         let refused = try #require(await CollectionBookAdding.add(
-            [book], to: collection.id, collectionStore: store, coverExtractor: harness.extractor))
+            [book], to: collection.id, in: nil, collectionStore: store, coverExtractor: harness.extractor, locale: .current))
         #expect(refused.refusedAsSynced)
         #expect(store.items(in: collection).count == 1)
 
         store.setAutoFolderSyncs(false, for: collection)
         let added = try #require(await CollectionBookAdding.add(
-            [book], to: collection.id, collectionStore: store, coverExtractor: harness.extractor))
+            [book], to: collection.id, in: nil, collectionStore: store, coverExtractor: harness.extractor, locale: .current))
         #expect(!added.refusedAsSynced)
         #expect(store.items(in: collection).count == 2)
     }

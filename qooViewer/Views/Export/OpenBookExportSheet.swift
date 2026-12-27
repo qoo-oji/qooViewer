@@ -76,7 +76,7 @@ struct OpenBookExportSheet: View {
                 // 書き出しを始めた直後・終えた直後の一瞬。すぐ次の状態へ移る。
                 // 何も尋ねない設定のときは、下の.taskが走るまでの1フレームもここへ入れる
                 // ―― 何も尋ねない約束なのに、この画面が一瞬ちらつくのを避けるため。
-                ProgressView()
+                DelayedProgressIndicator()
                     .padding(32)
                     .frame(minWidth: 380, minHeight: 220)
             } else {

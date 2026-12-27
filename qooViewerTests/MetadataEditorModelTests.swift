@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -81,6 +82,31 @@ struct MetadataEditorModelTests {
         center.flush()
         await model.waitForExistenceChecks()
         #expect(workspace.row(other.path)?.isMissing == true)
+    }
+
+    @Test("応答しない本があっても、ほかの本は灰色にし、応答しない本は前の様子のまま")
+    func metadataEditorUpdatesTheOtherBooks() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("editor-model-stalled")
+        let suite = PreferencesSuite(label: "editor-model-stalled")
+        let stalled = try temporary.directory("stalled").appendingPathComponent("[架空工房] 月の庭 1.zip")
+        let plain = temporary.file("[架空工房] 月の庭 2.zip")
+        for book in [stalled, plain] { try registerBook(book, in: library) }
+        let access = FolderAccessStore(defaults: suite.defaults)
+        #expect(await access.add(url: temporary.url))
+        for book in [stalled, plain] { try FileManager.default.removeItem(at: book) }
+        let model = makeModel(library, books: [stalled.path, plain.path], center: FileSystemChangeCenter(), access: access)
+        defer { model.close() }
+        let stall = StallTesting(holding: stalled.deletingLastPathComponent())
+        defer { stall.release() }
+        await FileSystem.$stalling.withValue(stall) { await model.open() }
+        let workspace = try #require(model.workspace)
+        #expect(await eventuallyHere {
+            stall.passStallLimitOfHeldReads()
+            return workspace.row(plain.path)?.isMissing == true
+        })
+        #expect(workspace.row(stalled.path)?.isMissing == false)
     }
 
     @Test("閉じたら、走っている実在の確かめはすべて止まる ―― 一部の確かめが全冊の確かめを待っていても(R4-4)")

@@ -477,7 +477,7 @@ final class DebugControlPort {
             let store = stores.collectionStore
             guard let library = store.libraries.first(where: { $0.name == libraryName }) ?? store.createLibrary(name: libraryName)
             else { throw Failure("could not create the library") }
-            let items = await CollectionStore.makePendingItems(for: paths.map { URL(filePath: $0) })
+            let items = await CollectionStore.makePendingItems(for: paths.map { URL(filePath: $0) }).items
             guard let created = store.createCollection(name: name, in: library, items: items) else {
                 throw Failure("could not create the collection")
             }

@@ -896,7 +896,7 @@ struct PlacingTests {
     }
 
     @Test("書きかけの項目は、自動リネーム・本棚と同期・スマートライブラリの対象にしない。印が外れると対象になる")
-    func unfinishedItemsAreNotRenamedOrRegistered() throws {
+    func unfinishedItemsAreNotRenamedOrRegistered() async throws {
         let shelf = try temporary.directory("shelf")
         let done = try write("x", to: "shelf/done [tag].cbz")
         let half = try write("x", to: "shelf/half [tag].cbz")
@@ -906,20 +906,20 @@ struct PlacingTests {
             rules: [.init(id: UUID(), name: "1", text: AutoRename.RuleText(find: " [tag]", replaceWith: "", includesFolders: true))],
             targets: [.init(id: UUID(), ruleIndex: 0, path: PlaceKey.spelling(of: shelf.path), includesSubfolders: false)]
         )
-        func found() throws -> [[String]] {
+        func found() async throws -> [[String]] {
             let renaming = AutoRenameScanner.examine(
                 folder: shelf.path, recursive: false, plan: plan, takesSnapshots: false, isProtected: { _ in false }
             ).candidates.map(\.name)
             let books = try DirectoryBrowser.entries(in: shelf, sort: .default).filter { entry in
                 FileSystem.onCurrentThread { ShelfFolderResolver.isBookEntry(entry, access: $0) }
             }.map(\.url.lastPathComponent)
-            let smart = SmartLibraryScanner.scan(roots: [shelf.path], protectedPrefixes: []).books.map { ($0.path as NSString).lastPathComponent }
+            let smart = await SmartLibraryScanner.scan(roots: [shelf.path], protectedPrefixes: []).books.map { ($0.path as NSString).lastPathComponent }
             return [renaming, books, smart].map { $0.sorted() }
         }
-        #expect(try found() == Array(repeating: [done.lastPathComponent], count: 3))
+        #expect(try await found() == Array(repeating: [done.lastPathComponent], count: 3))
         try FileManager.default.setAttributes([.creationDate: Date()], ofItemAtPath: half.path)
         let both = [done, half].map(\.lastPathComponent)
-        #expect(try found() == Array(repeating: both, count: 3))
+        #expect(try await found() == Array(repeating: both, count: 3))
     }
 
     @Test("1.94 までが残した隠しの作業フォルダは、「隠しファイルを表示」で見える(.DS_Store は出さない)")

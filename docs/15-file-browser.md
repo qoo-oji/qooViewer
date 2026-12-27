@@ -734,7 +734,7 @@ ON なら右ペインで移動するたびに、現在のフォルダを含む�
 
 - **右ペインがそのフォルダを読み終えてから始める**(`isLoading` が下りて `loadError` が無いとき)。読めなかったら開かない。道筋の階層は
   どれも現在のフォルダの祖先なので、右ペインが読めた以上ここで TCC の確認を新しく出さない。
-- 子の読み込みは非同期なので、`Node.childrenTask` を待ってから次の段を開く。**途中で別のフォルダへ移った・ツリーの行をクリックした・
+- 子の読み込みは非同期なので、読み終えるのを待って(`childTurns.settle`)から次の段を開く。**途中で別のフォルダへ移った・ツリーの行をクリックした・
   設定を OFF にしたら**世代番号(`revealGeneration`)で残りをやめる。起動直後はボリュームの一覧を読み終えるまで待つ。
 - ツリーの行をクリックして移ったときは何もしない。開いていたほかの行はたたまない。三角を消した行(`hasSubfolders == false`)が道筋に
   あれば、三角を戻して開く(右ペインが配下を読めた以上、サブフォルダはある)。
@@ -1466,7 +1466,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   `MenuCheckmarkState.fileBrowser.undoTitle`(ファイルブラウザが出ているときだけ)。テキストを編集中ならその欄の `undo:` へ流す。
   その画面で積んだ保存データの削除(帯・履歴の吹き出し・メニュー)が新しければ、そちらを先に出す(`DataUndoMenuRoute`。
   2026-10-04 の監査 M-2 ―― [09](09-ui-and-windows.md)「その他の小さな約束」の振り分け)。
-- 進捗の帯(`FileBrowserProgressBar`): パスバーの上。400ms 以内に終わる操作では出さない。「N 件中 M 件目 — バイト — 残り約」+ 中止。
+- 進捗の帯(`FileBrowserProgressBar`): パスバーの上。0.4 秒以内に終わる操作では出さない。「N 件中 M 件目 — バイト — 残り約」+ 中止。
   残り時間はバイトが動き始めて 1 秒経ってから。地は不透明なので輪郭は掛けない。
   **前段と列も見せる**(2026-10-06 の応答性の点検 R6-1・R6-2): 順番が来た操作は、実行(`run`)が自分の帯を出すまでの前段 ―― 確かめ・
   数え上げ・ロックの確認(別ボリュームへの移動では木を全部歩く)・ネットワーク上のゴミ箱の有無・一括リネームの前の列挙 ―― にも帯を出す
@@ -1476,8 +1476,8 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   入らないように)。後ろに並んでいる操作の数を「ほかに n 件の操作が待機中」と出す(`queuedOperationCount`)。走っている操作の後ろに
   並んだ ⌘Z が、順番が来たときには取り消す相手でなくなっていた(`.nothingToDo`)ら鳴らす(テストの間は鳴らさない)。
 - 読み込み中の表示(2026-10-06 の応答性の点検 R5-1・R5-2): フォルダを移ると一覧を空にしてから読むので、読み終えるまで右ペインの中央に
-  `DelayedProgressIndicator`(0.3 秒後、不透明な地の上)を出す(以前は「空のフォルダ」と見分けがつかなかった)。ツリーで三角を開いたときは、
-  子を読み終えるまで行のアイコンを回転表示に替える(`FileBrowserCellView.setBusy`・`Node.showsBusy`。0.3 秒後)。
+  `DelayedProgressIndicator`(0.4 秒後、不透明な地の上)を出す(以前は「空のフォルダ」と見分けがつかなかった)。ツリーで三角を開いたときは、
+  子を読み終えるまで行のアイコンを回転表示に替える(`FileBrowserCellView.setBusy`・`Node.showsBusy`。0.4 秒後)。応答しなければ、右ペインは「フォルダが応答しません。」、ツリーは出ている子を残す(まだ無ければ閉じて知らせる)。
 - 操作のあと: 表示中のフォルダを読み直して運んだものを選ぶ(ネットワークでは FSEvents が飛ばない)。ツリーは
   `requests.treeReload` を受けて、**開いていて子を読み終えている行だけ**読み直す(同じパスの行は同じ Node を使い回し、孫の開閉を保つ)。
 
@@ -1621,7 +1621,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
   拡張子の中に検索文字列が現れる規則が拡張子を壊し続けるため)。拡張子の置き換えは最後の拡張子が丸ごと一致したときだけ(`zip` → `cbz`)で、フォルダには掛けない。
   テキストの追加は、既に付いていれば付けない。大文字小文字の区別は規則ごと(既定は区別しない)。**フォルダの名前も変えるかは規則ごとで既定 OFF**
   (コピー中のフォルダの名前を変えると Finder のコピーそのものが失敗する。検討メモ §9.2)。
-- **変えない場面**: 読み取り専用モードの間 / 対象が使えない(よく使う項目の外・ボリュームの未接続や別のディスク・ネットワーク・権限なし・見つからない)/
+- **変えない場面**: 読み取り専用モードの間 / 対象が使えない(よく使う項目の外・ボリュームの未接続や別のディスク・ネットワーク・権限なし・応答しない・見つからない)/
   今ある項目に掛けることをまだ確認していない対象(中身を変えた・ON にした・足した対象。変わる項目が無ければ黙って確認済みにする)/
   書き込みが終わっていない(このアプリの書きかけの印 ―― 書き終わりは変更の知らせで届くので見直しを予約しない ―― 、Finder のコピー中の印 `brok`/`MACS`、ファイルは 2 回の観測、フォルダは配下全部の 2 回の観測)/ ビューアで開いている本とそれを含むフォルダ、開いている本の中の項目(場所の重なりは `FileItems.overlaps` 1 つ。2026-12-18 までは中の項目を見ていなかった) /
   もう一度かけると変わる・使えない名前になる(実行ログに 1 回だけ残す)/ 実行ログから元に戻した項目(`AutoRenameStore.excludedPaths`)。
@@ -1962,7 +1962,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
     | FLV | 先頭のスクリプトタグ `onMetaData` の `width` / `height` |
     | Ogg | Theora の識別ヘッダ(`PICW` / `PICH` と `PARN` / `PARD`) |
     | RealMedia | 映像の `MDPR` の型ごとのデータ(`VIDO`) |
-    | mp4 / mov / m4v / 3gp と、署名で見分けないもの(ts / mpg / vob / dv など) | AVFoundation(format description の表示の寸法 → `preferredTransform`)。4 秒の期限 |
+    | mp4 / mov / m4v / 3gp と、署名で見分けないもの(ts / mpg / vob / dv など) | AVFoundation(format description の表示の寸法 → `preferredTransform`)。応答しなければ 30 秒(`FileSystem.withDeadline`) |
 
     AVI〜RealMedia は `VideoContainerDimensionReader`(先頭 1MB のヘッダだけ。値は信用せず、範囲を確かめてから読む)。AVFoundation は形式を
     拡張子から決めるので、実体が mp4 で別の拡張子を名乗るファイルには MIME 型を渡す。MPEG-2 の ts は `naturalSize` に画素の縦横比が
@@ -2065,13 +2065,13 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | **開く前に触って確かめない**(触ること自体が確認の引き金) | 「移動」メニューの標準の場所・「フォルダへ移動…」(`FileBrowserStandardLocation` / `FileBrowserGoToFolderSheet`) |
 | 一覧は子フォルダの中を見ない。パッケージの中へは降りない(写真ライブラリの確認も出ない) | `FileBrowserListing`(→「一覧の読み込み」) |
 | 自分から中を読む部品は、TCC の保護下の場所を**パスの文字列だけで**除外し、ネットワーク越しの場所を**マウント表で**除外する | 三角 `DirectoryProbe.protectedPrefixes`、絵 `FileBrowserThumbnailProvider`(同じ保護下の場所の中を見ているときだけ `categoryProtectedPrefixes` を読む)、動画の先回り `FileBrowserVideoThumbnailWarmer`(よく使う項目そのものがその中にあるときだけ辿る) |
-| インスペクタのタグは、ファイルブラウザの項目なら保護下の場所を読まない(行そのもの・リンクの先・途中の段のリンクも、パスの文字列で確かめてから lstat する。ネットワーク越しは読むが、アプリ全体で 1 度に 1 本) | `HomeInspectorTagsModel`(`DirectoryProbe.isOffLimitsUnentered`・`FileBrowserLinkResolver.followSymbolicLinks`・`HomeInspectorRemoteTagReads`。docs/14「インスペクタ」の「タグ」) |
+| インスペクタのタグは、ファイルブラウザの項目なら保護下の場所を読まない(行そのもの・リンクの先・途中の段のリンクも、パスの文字列で確かめてから lstat する。ネットワーク越しは読むが、アプリ全体で 1 度に 1 本) | `HomeInspectorTagsModel`(`DirectoryProbe.isOffLimitsUnentered`・`FileBrowserLinkResolver.followSymbolicLinks`・`HomeInspectorReads`。docs/14「インスペクタ」の「タグ」) |
 | 1 冊の本になるフォルダかどうか(メタデータの編集・書き出し・コレクション・インスペクタ。ダブルクリックで開くのは 2026-10-24 から直下の名前だけ ―― 「移動の規則」)は、直下と子フォルダの直下の名前だけを見て、保護下の子フォルダは同じ保護下の場所の中から見ているときだけ読む。`DirectoryBrowser` の一覧(コレクションの作成・本棚へのドロップ・サイドパネル)も同じ規則で子フォルダの中を読む。比べるパスは `/System/Volumes/Data` の頭を外して揃える(2 回目の監査 15・23。以前は `ShelfFolderResolver.role` がホームで「書類」などの中まで読んだ) | `ShelfFolderResolver.isSingleBookFolder` / `DirectoryProbe.mayReadChild` |
 | アイコンは種類だけで引く。`NSWorkspace.icon(forFile:)` と `NSPathControl.url` を使わない。例外はアプリと記号リンク・エイリアスの先で、FileSystem の上で、読んでよい場所だけ(→「アプリケーションのアイコン」「記号リンクとエイリアスのアイコン」) | `FileBrowserIconProvider` / `FileBrowserPathBar`(→「AppKit とすりガラス面」)/ `FileBrowserSystemIcon` |
 | 追い出されたファイル(`SF_DATALESS`)は絵を作らず、読み取りはスレッド単位で実体化を切る | `FileAccess.withoutDownloading`(→「サムネイル」) |
 | 「このアプリケーションで開く」の候補はファイルに触らず種類(`UTType`)で引く | `OpenWithApplications` |
 | FSEvents は許可なしで届くが、ネットワーク上の場所は見張らない | `FileBrowserState` / `FileBrowserTreeView`(→「一覧の読み込み」「ツリーの三角」) |
-| 塞がる読み込みを積まない: 一覧は同じフォルダを読んでいる最中の読み直しを重ねず読み終えてから 1 回、ツリーの行も同じ、FSEvents のパスは URL を作らず文字列で親を求める(stat しない)、ネットワークの項目の絵は別の枠(2 件)、見張るものが無くなったら FSEvents の続きの位置を忘れる(2 回目の監査 17〜19) | `FileBrowserState.reload`(`inFlightFolderID`)/ `FileBrowserTreeView.loadChildren`(`isLoadingChildren`)/ `FileBrowserThumbnailProvider.maxConcurrentRemoteJobs` / `FolderWatch.watch(_:startingAt:)`(空を渡すと忘れる) |
+| 塞がる読み込みを積まない: 一覧は同じフォルダを読んでいる最中の読み直しを重ねず読み終えてから 1 回、ツリーの行も同じ、FSEvents のパスは URL を作らず文字列で親を求める(stat しない)、ネットワークの項目の絵は別の枠(2 件)、見張るものが無くなったら FSEvents の続きの位置を忘れる(2 回目の監査 17〜19) | `FileBrowserState.reload`(`ReadTurns`)/ `FileBrowserTreeView.loadChildren`(同じ)/ `FileBrowserThumbnailProvider.maxConcurrentRemoteJobs` / `FolderWatch.watch(_:startingAt:)`(空を渡すと忘れる) |
 
 書く操作に関わるサンドボックスの事実(どれも 2026-09-14 に実測。詳細は「書く操作」「ドラッグ&ドロップ」):
 

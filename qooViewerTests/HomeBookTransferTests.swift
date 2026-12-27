@@ -123,10 +123,10 @@ struct HomeBookTransferTests {
         var messages: [String] = []
 
         preferences.libraryFeatureEnabled = false
-        #expect(context.add([second], to: collection.id) { messages.append($0) } == nil)
+        #expect(context.add([second], to: collection.id, in: nil) { messages.append($0) } == nil)
 
         preferences.libraryFeatureEnabled = true
-        await context.add([second], to: collection.id) { messages.append($0) }?.value
+        await context.add([second], to: collection.id, in: nil) { messages.append($0) }?.value
         #expect(library.collections.items(in: collection).count == 2)
         #expect(messages.count == 1)
     }

@@ -114,6 +114,7 @@ struct CollectionCoverThumbnail: View {
                         .controlSize(.small)
                         // 輪郭が使えない部品なので、反対色の溝に載せる(panelControlWell参照)。
                         .panelControlWell()
+                        .shownAfterWaitDelay()
                 }
             case .failed:
                 placeholder(Color.primary.opacity(0.12))

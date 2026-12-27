@@ -9,6 +9,9 @@ import Foundation
 nonisolated enum TestPatience {
     /// 条件が成り立つまで待つ最長の時間。
     static let condition: Duration = .seconds(30)
+    /// 諦める前に、少なくともこの回数は見る。並んで走る計測の試験がメインを数十秒塞ぐと、締め切りだけが過ぎて条件を 1 回しか見ないまま
+    /// 落ちた(2026-12-27。5 万行の計測と重なったメタデータの編集ウインドウの試験)。
+    static let leastLooks = 100
     /// `condition` を秒で。秒で締め切りを受け取る待ち(部品の見立ての `StubGate.arrival(timeout:)` など。既定は 5 秒)へ渡す。
     static var conditionInterval: TimeInterval { TimeInterval(condition.components.seconds) }
 }
@@ -21,23 +24,13 @@ nonisolated enum TestPatience {
 nonisolated func eventually(
     timeout: Duration = TestPatience.condition, _ condition: @Sendable () async -> Bool
 ) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if await condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
-    }
-    return await condition()
+    await eventuallyHereAwaiting(timeout: timeout, condition)
 }
 
 /// 呼び出し側のアクターの上で条件を見る版(`eventually` と同じ。条件の閉包を Sendable にしなくてよい ―― メインアクターのテストの
 /// 値も、手元の `var` もそのまま見られる)。成り立たなければ false。
 nonisolated(nonsending) func eventuallyHere(timeout: Duration = TestPatience.condition, _ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(20))
-    }
-    return condition()
+    await eventuallyHereAwaiting(timeout: timeout) { condition() }
 }
 
 /// `eventuallyHere` の、条件を見るのに待つ版(設定ファイルを読み終えるのを待って作るストア ―― `MetadataRulesStore.loaded`)。
@@ -45,8 +38,10 @@ nonisolated(nonsending) func eventuallyHereAwaiting(
     timeout: Duration = TestPatience.condition, _ condition: () async -> Bool
 ) async -> Bool {
     let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
+    var looks = 0
+    while ContinuousClock.now < deadline || looks < TestPatience.leastLooks {
         if await condition() { return true }
+        looks += 1
         try? await Task.sleep(for: .milliseconds(20))
     }
     return await condition()

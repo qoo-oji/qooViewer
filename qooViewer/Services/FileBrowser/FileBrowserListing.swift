@@ -84,6 +84,8 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
     case notFound
     /// 繋がっていないボリューム上のフォルダ。
     case volumeUnavailable
+    /// 応答しない。無いとは言い切れない。
+    case notResponding
     /// それ以外。`localizedDescription`をそのまま見せる。
     case other(String)
 
@@ -93,6 +95,7 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
         return switch problem {
         case .notPermitted: .needsAccess
         case .notFound: mountTable.isOnDisconnectedVolume(folder) ? .volumeUnavailable : .notFound
+        case .timedOut: .notResponding
         default: .other(problem.localizedDescription)
         }
     }
@@ -102,6 +105,16 @@ nonisolated enum FileBrowserLoadError: Error, Equatable, Sendable {
 /// (`DirectoryBrowser.listingAsync`は`Task.detached`で、応答しない共有で協調プールごと止まる ――
 /// FileSystemの型コメント)。
 nonisolated enum FileBrowserListing {
+    /// フォルダの一覧を `FileSystem` の上で読む(右ペイン・ツリー・サイドパネル)。応答しなければ `FileBrowserLoadError.notResponding` を投げる。
+    static func read<Listing: Sendable>(
+        _ folder: URL, urgency: Urgency = .userIsWaiting, _ body: @escaping @Sendable (borrowing FileAccess) throws -> Listing
+    ) async throws -> Listing {
+        guard let answer = await FileSystem.read(at: folder, urgency: urgency, { access -> Result<Listing, any Error> in
+            do { return .success(try body(access)) } catch { return .failure(error) }
+        }) else { throw FileBrowserLoadError.notResponding }
+        return try answer.get()
+    }
+
     /// 一覧と一緒に読む欄(窓口が列挙と一緒に先読みさせる。**ここに無い欄を後から読むと、1件ごとの往復になる** ―― qooLibrary 実測)。
     /// 種類(`typeDescription`)だけは拡張子ごとに1回で済むので含めない。
     static let listedFields: ItemFields = [.kind, .package, .alias, .localizedName, .totalSize, .fileSize, .dates, .hidden]

@@ -139,7 +139,7 @@ private struct PageHoverPreview: ViewModifier {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                 } else {
-                    ProgressView()
+                    DelayedProgressIndicator()
                 }
             }
             .frame(width: sideLength, height: sideLength)
@@ -189,7 +189,7 @@ struct PageThumbnailImage: View {
                     .aspectRatio(contentMode: .fit)
                     .padding(margin)
             } else {
-                ProgressView().controlSize(.small)
+                DelayedProgressIndicator(controlSize: .small)
             }
         }
     }

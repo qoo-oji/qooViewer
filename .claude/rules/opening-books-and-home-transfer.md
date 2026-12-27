@@ -11,11 +11,11 @@ paths:
 
 **Books opened from a collection or the smart library carry the list they came from** (`BookSequence` on
 `BookOpenRequest.sequence` → `BookOpening.bookSequence`, 2026-09-22): next/previous book walks that snapshot (skipping missing
-books, stopping at the ends; every check runs on `FileSystem` with a per-book deadline and a timeout stops the walk) instead of the folder siblings; opening a book any other way clears it (docs/04「隣の本」).
+books, stopping at the ends; every check runs on `FileSystem` and a place that does not respond — `FileSystem.stallLimit` — stops the walk) instead of the folder siblings; opening a book any other way clears it (docs/04「隣の本」).
 **A failed load never closes the book on screen** (2026-10-04 audit O-1, decision 2): `open(request:)` keeps it (`restoreState`) and toasts
 the reason; next/previous book (siblings and sequences) skip non-picture EPUBs and try the next one (`BookStep`). Opens from an unfocused
 menu or a tool window go to `LaunchCoordinator.frontmostContentAppStateForUnfocusedOpen()` (same privacy as a new window), never the
-privacy-blind `frontmostContentAppState()`; tool windows resolve books known only from saved data with `StoredBookLocator` (off-main, deadline).
+privacy-blind `frontmostContentAppState()`; tool windows resolve books known only from saved data with `StoredBookLocator` (off-main; places that do not respond answer `.notResponding`).
 **Books leave Home by copy and drag** (collections and the smart library, 2026-09-23; `Views/Welcome/HomeBookTransfer.swift`):
 the pasteboard gets the real file URLs; drags allow **copy only** (unlike the file browser, dropping on the same volume in Finder
 must not move a shelved book). SwiftUI grids start an AppKit `beginDraggingSession` from a cell's `DragGesture` (`.onDrag`

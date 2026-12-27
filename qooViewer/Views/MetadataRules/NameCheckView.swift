@@ -331,7 +331,7 @@ struct NameCheckPane: View {
                         .font(.callout).foregroundStyle(.red)
                 }
             }
-            if check.isWorking { ProgressView().controlSize(.small) }
+            if check.isWorking { DelayedProgressIndicator(controlSize: .small) }
             Spacer()
             // 読み残しは、ほとんどが題の中の括弧。1 つずつ足すのは骨なので、見えている分をまとめて足せるようにする。
             let pending = unregistered

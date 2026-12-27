@@ -102,10 +102,10 @@ nonisolated enum DirectoryBrowser {
     /// フォルダでは 30 秒(NFS の hard マウントでは無限に)戻らない。協調スレッドプールのスレッドを塞ぐと、アプリをアクティブにする
     /// たび・ボリュームを着脱するたびの読み直しが 1 本ずつ積み上がり、ページのデコードを含むすべての async 処理が止まりうる
     /// (FileSystem の型コメント)。
-    static func listingAsync(in directory: URL, sort: FolderBrowserSort) async throws -> Listing {
-        try await FileSystem.run { access in
-            try listing(in: directory, sort: sort, access: access)
-        }
+    static func listingAsync(
+        in directory: URL, sort: FolderBrowserSort, urgency: Urgency = .userIsWaiting
+    ) async throws -> Listing {
+        try await FileBrowserListing.read(directory, urgency: urgency) { try listing(in: directory, sort: sort, access: $0) }
     }
 
     /// 1件ぶんのEntryを組み立てる。開けない形式のファイルはここでnilを返して一覧から落とす

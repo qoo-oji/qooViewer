@@ -276,11 +276,11 @@ struct HomeInspectorBookView: View {
         let anchors = CollectionItemAnchors(bookmark: stored?.bookmarkData, volumeUUID: stored?.fileNodeIdentifier?.volumeUUID)
         guard !Task.isCancelled else { return }
         collectionItemAnchors = anchors
-        let outcome = try? await FileSystem.withDeadline(.seconds(30)) {
-            await FileSystem.run { access in Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath, access: access) }
+        let outcome = await HomeInspectorReads.shared.read(at: URL(filePath: recordedPath)) { access in
+            Self.readCollectionItem(anchors: anchors, recordedPath: recordedPath, access: access)
         }
         guard !Task.isCancelled else { return }
-        // 期限切れ(応答しない共有)は「見つからない」と言い切らない(読めなかった理由が分からない)ので、情報の節を出さない。
+        // 応答しない共有は「見つからない」と言い切らない(読めなかった理由が分からない)ので、情報の節を出さない。
         guard let outcome else { return }
         if let url = outcome.resolvedURL {
             resolvedURL = url
@@ -303,17 +303,13 @@ struct HomeInspectorBookView: View {
     /// スマートライブラリの本の情報を、選んだ 1 冊だけ読み直す(2026-10-04 の監査 SL-8)。
     ///
     /// 一覧はアプリの外の変化では探し直さない(SmartLibraryCatalog の型コメントの仕様)ので、写しのままだと、消えた本・書き換わった本
-    /// でも探したときの大きさ・日付を出し続けた。読むのは FileSystem の上で、期限つき。**ネットワーク越しの本は読まない**(写しのまま。
-    /// 選ぶたびに共有へ往復しない)。「無い」と言うのは OS が無いと答えたときと、ボリュームが繋がっていないときだけ
+    /// でも探したときの大きさ・日付を出し続けた。読み方はコレクションの本・タグと同じ(`HomeInspectorReads`)。「無い」と言うのは OS が無いと答えたときと、ボリュームが繋がっていないときだけ
     /// (`LastBookPresence` と同じ分け方 ―― 読めなかったことを「見つかりません」に読み替えない)。
     private func loadSmartBookFacts() async {
         guard case .smart(let smartBook) = book else { return }
         let url = URL(fileURLWithPath: smartBook.id, isDirectory: smartBook.kind == .folder)
         let mounts = FileSystem.volumes()
-        guard !mounts.traits(of: url).mayStall else { return }
-        let reading = try? await FileSystem.withDeadline(.seconds(10)) {
-            await FileSystem.run { access in Self.readSmartBook(url, mounts: mounts, access: access) }
-        }
+        let reading = await HomeInspectorReads.shared.read(at: url) { access in Self.readSmartBook(url, mounts: mounts, access: access) }
         guard !Task.isCancelled, let reading else { return }
         switch reading {
         case .present(let entry):

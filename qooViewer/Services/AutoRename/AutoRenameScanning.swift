@@ -11,12 +11,14 @@ nonisolated enum AutoRenameTargetAvailability: Equatable, Sendable {
     case networkVolume
     /// 読み書きの許可が無い(`FolderAccessStore` が覆っていない・`EPERM` / `EACCES`)。
     case noAccess
+    /// 応答しない(無いのとは違うので、OFF にも確認済みにもしない)。
+    case notResponding
     /// ボリュームは繋がっているのにフォルダが無い(`ENOENT` / フォルダでない)。**これだけが自動で OFF にする理由**。
     case missing
 }
 
 nonisolated enum AutoRenameTargetProbe {
-    struct Input: Sendable {
+    struct Input: Hashable, Sendable {
         var path: String
         var volumeUUID: String?
         var isUnderFavorite: Bool
@@ -41,7 +43,8 @@ nonisolated enum AutoRenameTargetProbe {
         case .present: break
         case .absent: return .missing
         case .volumeNotConnected: return .volumeNotConnected
-        case .inTrash, .notResponding, .noPermission, .undetermined, .opensFromItsApp: return .noAccess
+        case .notResponding: return .notResponding
+        case .inTrash, .noPermission, .undetermined, .opensFromItsApp: return .noAccess
         }
         // 読めて書けて入れるか(以前の access(2) の R_OK | W_OK | X_OK。窓口の info の accessibility も access(2)、リンクを辿る)。
         guard let info = try? access.info(URL(filePath: input.path, directoryHint: .isDirectory), followingLinks: true, [.accessibility]).get(),

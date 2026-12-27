@@ -109,8 +109,7 @@ final class AutoRenameService: ObservableObject {
     private var activeTargetKeys: [UUID: String] = [:]
     /// 見つからないと 1 回目に分かった時刻(1 秒置いて確かめ直す)。
     private var missingSince: [UUID: Date] = [:]
-    private var availabilityTask: Task<Void, Never>?
-    private var needsAnotherAvailabilityPass = false
+    private let availabilityTurns = ReadTurns<Bool>()
     private var availabilityRecheck: Task<Void, Never>?
     private var missingRecheckTask: Task<Void, Never>?
 
@@ -190,15 +189,13 @@ final class AutoRenameService: ObservableObject {
         runTask = nil
         runScheduled?.cancel()
         runScheduled = nil
-        availabilityTask?.cancel()
-        availabilityTask = nil
+        availabilityTurns.cancelAll()
         availabilityRecheck?.cancel()
         availabilityRecheck = nil
         missingRecheckTask?.cancel()
         missingRecheckTask = nil
         rechecks.values.forEach { $0.task.cancel() }
         rechecks.removeAll()
-        needsAnotherAvailabilityPass = false
         pendingFullScan = false
         pendingShallowFolders.removeAll()
         pendingDeepFolders.removeAll()
@@ -236,29 +233,29 @@ final class AutoRenameService: ObservableObject {
         let items: [PreviewItem]
     }
 
-    /// 確認のシートの中身(AutoRenameConfirmationSheet)。`preview(targetIDs:)` と同じ一覧に、作った計画を添える。
-    func previewForConfirmation(targetIDs: Set<UUID>) async -> ConfirmationPreview {
+    /// 確認のシートの中身(AutoRenameConfirmationSheet)。`preview(targetIDs:)` と同じ一覧に、作った計画を添える。フォルダが応答しなければ nil。
+    func previewForConfirmation(targetIDs: Set<UUID>) async -> ConfirmationPreview? {
         let plan = makePlan(including: targetIDs)
-        let items = await preview(plan: plan, targetIDs: targetIDs)
+        guard let items = await preview(plan: plan, targetIDs: targetIDs) else { return nil }
         return ConfirmationPreview(targetIDs: targetIDs, plan: plan, items: items)
     }
 
-    /// 確認の一覧の中身(§8 の 2)。`targetIDs` の対象を確認したとして、今ある項目のどれがどう変わるか。
-    func preview(targetIDs: Set<UUID>) async -> [PreviewItem] {
+    /// 確認の一覧の中身(§8 の 2)。`targetIDs` の対象を確認したとして、今ある項目のどれがどう変わるか。応答しないフォルダがあれば nil
+    /// (「変わるものが無い」と読んで確認済みにしない)。
+    func preview(targetIDs: Set<UUID>) async -> [PreviewItem]? {
         await preview(plan: makePlan(including: targetIDs), targetIDs: targetIDs)
     }
 
-    private func preview(plan: AutoRenamePlan, targetIDs: Set<UUID>) async -> [PreviewItem] {
+    private func preview(plan: AutoRenamePlan, targetIDs: Set<UUID>) async -> [PreviewItem]? {
         let roots = Set(store.rules.flatMap(\.targets).filter { targetIDs.contains($0.id) }.map(\.path))
         let currentLocale = locale()
-        let results = await FileSystem.run { (access: borrowing FileAccess) -> [AutoRenameScanner.Result] in
-            roots.sorted().map { root in
-                AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false, access: access)
-            }
+        let results = await FileSystem.each(roots.sorted(), at: { $0 }) { root, access in
+            AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false, access: access)
         }
+        guard !results.contains(where: { $0 == nil }) else { return nil }
         var seen: Set<String> = []
         var items: [PreviewItem] = []
-        for result in results {
+        for result in results.compactMap(\.self) {
             for candidate in result.candidates where seen.insert(candidate.path).inserted {
                 items.append(PreviewItem(
                     folder: candidate.folder, name: candidate.name, newName: candidate.newName, skipMessage: nil,
@@ -306,7 +303,7 @@ final class AutoRenameService: ObservableObject {
     func applyMoveSuggestions(_ suggestions: [MoveSuggestion]) async {
         for suggestion in suggestions where suggestion.status == .updatable {
             guard let found = suggestion.foundPath else { continue }
-            let anchors = await FileSystem.run { access in Self.anchors(for: found, access: access) }
+            guard let anchors = await FileSystem.read(at: URL(filePath: found), { access in Self.anchors(for: found, access: access) }) else { continue }
             store.relocate(targetIDs: suggestion.targetIDs, to: found, anchors: anchors)
         }
         refreshAvailability()
@@ -341,7 +338,11 @@ final class AutoRenameService: ObservableObject {
             // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
             let identity = entry.identity
             // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
-            let matches = await FileSystem.run { access in FileIdentity.matches(current, identity, access: access) }
+            let matches = await FileSystem.read(at: current) { access in FileIdentity.matches(current, identity, access: access) }
+            guard let matches else {
+                firstProblem = firstProblem ?? BookOpenFailure.timedOut.toast(name: newName, locale: currentLocale)
+                continue
+            }
             guard matches else {
                 firstProblem = firstProblem ?? currentLocale.text(
                     "“%@” couldn’t be restored because it was moved, renamed or replaced.", newName
@@ -407,7 +408,9 @@ final class AutoRenameService: ObservableObject {
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
         if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
-        let anchors = await FileSystem.run { access in Self.anchors(for: path, access: access) }
+        guard let anchors = await FileSystem.read(at: url, { access in Self.anchors(for: path, access: access) }) else {
+            return .ineligible(.notResponding)
+        }
         return store.add(target: AutoRenameTarget(path: path), anchors: anchors, toRule: ruleID)
             ? .added : .alreadyAdded
     }
@@ -458,20 +461,7 @@ final class AutoRenameService: ObservableObject {
     func refreshAvailability(thenScanEverything: Bool = false) {
         guard isStarted else { return }
         if thenScanEverything { pendingFullScan = true }
-        guard availabilityTask == nil else {
-            needsAnotherAvailabilityPass = true
-            return
-        }
-        let generation = generation
-        availabilityTask = Task { [weak self] in
-            await self?.performAvailabilityPass(generation: generation)
-            guard let self, self.isCurrent(generation) else { return }
-            self.availabilityTask = nil
-            if self.needsAnotherAvailabilityPass {
-                self.needsAnotherAvailabilityPass = false
-                self.refreshAvailability()
-            }
-        }
+        availabilityTurns.start(true) { [weak self, generation] in await self?.performAvailabilityPass(generation: generation) }
     }
 
     private func performAvailabilityPass(generation: UInt64) async {
@@ -482,28 +472,17 @@ final class AutoRenameService: ObservableObject {
         let recorded = await store.records.anchors(for: targets.map(\.path))
         guard isCurrent(generation) else { return }
         let inputs = targets.map { target in
-            (target.id, AutoRenameTargetProbe.Input(
+            AutoRenameTargetProbe.Input(
                 path: target.path, volumeUUID: recorded[target.path]?.mountVolume, isUnderFavorite: isUnderFavorite(target.path),
                 hasAccess: hasAccess(target.url)
-            ))
+            )
         }
-        let probed = await FileSystem.run { (access: borrowing FileAccess) -> [UUID: AutoRenameTargetAvailability] in
-            let mounts = FileSystem.volumes()
-            var result: [UUID: AutoRenameTargetAvailability] = [:]
-            // 同じパスは 1 回だけ見る。
-            var byPath: [String: AutoRenameTargetAvailability] = [:]
-            for (id, input) in inputs {
-                let key = [input.path, input.volumeUUID ?? "", input.isUnderFavorite ? "f" : "", input.hasAccess ? "a" : ""].joined(separator: "\u{0}")
-                if let known = byPath[key] {
-                    result[id] = known
-                } else {
-                    let value = AutoRenameTargetProbe.availability(input, mounts: mounts, access: access)
-                    byPath[key] = value
-                    result[id] = value
-                }
-            }
-            return result
-        }
+        let mounts = FileSystem.volumes()
+        let unique = Array(Set(inputs))  // 同じパスは 1 回だけ見る
+        let answers = Dictionary(uniqueKeysWithValues: zip(unique, await FileSystem.each(unique, at: \.path, urgency: .soon) { input, access in
+            AutoRenameTargetProbe.availability(input, mounts: mounts, access: access)
+        }))
+        let probed = Dictionary(zip(targets, inputs).map { ($0.id, (answers[$1] ?? nil) ?? .notResponding) }, uniquingKeysWith: { $1 })
         // 待っているあいだに止められていたら、ここから先(公開する値・対象の OFF・監視・走査の予約)へ進まない。以下の await の後も同じ。
         guard isCurrent(generation) else { return }
         if availability != probed { availability = probed }
@@ -551,11 +530,12 @@ final class AutoRenameService: ObservableObject {
         for rule in store.rules where rule.isEnabled && rule.hasEffect {
             for target in rule.targets where target.state == .enabled && availability[target.id] == .available
                 && !target.isConfirmed(for: rule) {
-                let items = await preview(targetIDs: [target.id]).filter { item in
+                let shown = await preview(targetIDs: [target.id])
+                guard isCurrent(generation) else { return }
+                guard let items = shown?.filter({ item in
                     PlaceKey.path(item.folder, isAtOrUnder: target.path)
                         && (item.folder == target.path || target.includesSubfolders)
-                }
-                guard isCurrent(generation) else { return }
+                }) else { continue }
                 // 取り込んだ規則は、変えるものが無くても利用者の確認を待つ(AutoRenameTarget.awaitsReviewAfterImport)。
                 if items.isEmpty, target.awaitsReviewAfterImport != true {
                     noChanges.insert(target.id)
@@ -593,19 +573,17 @@ final class AutoRenameService: ObservableObject {
         let recorded = await store.records.anchors(for: Array(groups.keys))
         guard isCurrent(generation) else { return }
         let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
-        let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [String: (path: String, inTrash: Bool)] in
-            let volumes = ItemStatus.Volumes.current()
-            var paths: [String: (path: String, inTrash: Bool)] = [:]
-            for (original, data) in bookmarks {
-                guard let data else { continue }
-                switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
-                case .present(let url): paths[original] = (PlaceKey.spelling(of: url.path), false)
-                case .inTrash(let url): paths[original] = (PlaceKey.spelling(of: url.path), true)
-                default: break
-                }
+        let originals = Array(bookmarks.keys)
+        let volumes = ItemStatus.Volumes.current()
+        let answers = await FileSystem.each(originals, at: { $0 }, urgency: .soon) { original, access -> (path: String, inTrash: Bool)? in
+            guard let data = bookmarks[original] ?? nil else { return nil }
+            return switch ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access) {
+            case .present(let url): (PlaceKey.spelling(of: url.path), false)
+            case .inTrash(let url): (PlaceKey.spelling(of: url.path), true)
+            default: nil
             }
-            return paths
         }
+        let resolved = Dictionary(uniqueKeysWithValues: zip(originals, answers).compactMap { path, answer in (answer ?? nil).map { (path, $0) } })
         guard isCurrent(generation) else { return }
         let mounts = FileSystem.volumes()
         var suggestions: [MoveSuggestion] = []
@@ -757,7 +735,7 @@ final class AutoRenameService: ObservableObject {
     /// テストの待ち合わせ用: 予約済みの走査が終わるまで待つ。
     func waitUntilIdle() async {
         while true {
-            if let availabilityTask { await availabilityTask.value; continue }
+            await availabilityTurns.settle()
             if let runScheduled { await runScheduled.value; continue }
             if let runTask { await runTask.value; continue }
             if let missingRecheckTask { await missingRecheckTask.value; continue }
@@ -797,7 +775,8 @@ final class AutoRenameService: ObservableObject {
                     ? PlaceKey.path(path, isAtOrUnder: scope)
                     : (path as NSString).deletingLastPathComponent == scope
             }
-            let (result, vanished) = await FileSystem.run { (access: borrowing FileAccess) -> (AutoRenameScanner.Result, [String]) in
+            // 応答しなければ次のフォルダへ(戻れば `refreshAvailability` が全部を読み直す)。
+            guard let (result, vanished) = await FileSystem.read(at: URL(filePath: folder), urgency: .soon, { access -> (AutoRenameScanner.Result, [String]) in
                 let result = AutoRenameScanner.examine(
                     folder: folder, recursive: recursive, plan: plan, inUsePaths: inUse, takesSnapshots: true, access: access
                 )
@@ -806,7 +785,7 @@ final class AutoRenameService: ObservableObject {
                     return false
                 }
                 return (result, vanished)
-            }
+            }) else { continue }
             // 書き終わりを待っていた項目が消えた・外で動いた・手で名前が変わったら、その観測を捨てる(2026-10-05 の効率の監査 C12。
             // 以前は名前を変えたときと止めたときにしか消えず、フォルダの観測 ―― 中身の写しで 1 つ数 MB になりうる ―― が残り続けた)。
             // あるものは残す(使っている本で見送った項目が、閉じた後にすぐ変えられる今の振る舞いを変えない)。

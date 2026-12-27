@@ -585,13 +585,13 @@ struct CollectionDetailView: View {
     }
 
     private func startExport(url: URL, bookID: String, format: BookExportFormat) {
-        Task {
+        Task { [weak appState] in
             guard let request = await BookExportRequest.make(
                 book: BookExportRequest.unopenedBook(at: url, bookID: bookID), format: format, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-                metadataStore: metadataStore, usesPageListCache: allowsEditing
+                metadataStore: metadataStore, usesPageListCache: allowsEditing, in: appState?.opening
             ), exportRequest == nil else { return }
             // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
-            appState.trackHomeBookExport(request.viewModel)
+            appState?.trackHomeBookExport(request.viewModel)
             exportRequest = request
         }
     }
@@ -614,19 +614,22 @@ struct CollectionDetailView: View {
     private func copy(_ targets: [CollectionItemRow]) {
         let pending = targets.map { (id: $0.id, bookID: $0.bookID, title: $0.title) }
         let records = collectionStore.records
-        Task { @MainActor in
-            // 冊数に比例して長くなるので期限は付けない。
-            let statuses = await StoredBookLocator.check(
-                await StoredBookLocator.materials(forBookIDs: pending.map(\.bookID), records: records), purpose: .userOpen, within: nil) ?? []
+        let locale = preferences.effectiveLocale
+        Task { @MainActor [weak appState] in
+            guard let statuses = await BookOpening.waitToOpen(in: appState?.opening, .locating, {
+                await StoredBookLocator.check(
+                    await StoredBookLocator.materials(forBookIDs: pending.map(\.bookID), records: records), purpose: .userOpen)
+            }) else { return }
             let urls = statuses.compactMap(\.usableURL)
+            // 載せられなかった本があれば、最初の 1 冊の理由を言う(1 冊も載らなければアラートで)。
+            let failed = zip(pending, statuses).lazy.compactMap { book, status in BookOpenFailure(status).map { (book, $0) } }.first
             guard !urls.isEmpty else {
-                missingBook = statuses.first.flatMap { BookOpenFailure($0) }.flatMap { reason in
-                    pending.first.map { MissingBook(id: $0.id, title: $0.title, reason: reason) }
-                }
+                missingBook = failed.map { MissingBook(id: $0.0.id, title: $0.0.title, reason: $0.1) }
                 return
             }
+            if let failed { appState?.postViewerNotice(failed.1.toast(name: failed.0.title, locale: locale)) }
             // コレクションの本の許可はブックマークが持つので、書くあいだスコープを開けておく。
-            HomeBookPasteboard.copy(urls, scopedURLs: urls, fileBrowser: appState.fileBrowser)
+            HomeBookPasteboard.copy(urls, scopedURLs: urls, fileBrowser: appState?.fileBrowser)
         }
     }
 

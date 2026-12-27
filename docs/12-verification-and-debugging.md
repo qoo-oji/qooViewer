@@ -456,7 +456,8 @@ Release と同じ権限の使い捨てのアプリを作る:
 ## 応答しないネットワークボリュームを作る
 
 「到達できない共有でファイルに触るとスレッドが止まる」経路は、使い捨ての WebDAV で再現できる
-(`scripts/dev/webdav-server.py`。標準の `mount_webdav` だけで、管理者権限も追加のソフトも要らない)。
+(各機能が応答しない場所を飛ばすことは、テストの `StallTesting` で見ている → [02](02-project-and-build.md)。ここは実物の OS の止まり方を見るとき。
+`scripts/dev/webdav-server.py`。標準の `mount_webdav` だけで、管理者権限も追加のソフトも要らない)。
 
 ```bash
 python3 scripts/dev/webdav-server.py <公開するフォルダ> 18089 &

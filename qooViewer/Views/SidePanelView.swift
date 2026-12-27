@@ -462,7 +462,7 @@ struct SidePanelView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .panelOutlinedContent()
-                    Button("Grant Access…") { folderState.requestFolderAccess() }
+                    Button("Grant Access…") { folderState.requestFolderAccess(in: appState.opening) }
                 }
                 .padding()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -703,7 +703,7 @@ struct SidePanelView: View {
             Divider()
             // シークレットフォルダの本はコレクションに入れない(SecretFolderStore。CollectionStore.makePendingItems が断る)。
             AddToCollectionMenu(
-                books: [entry.url], isEnabled: !appState.isPrivateWindow && !secretFolderStore.contains(path: entry.url.path),
+                books: [entry.url], opening: appState.opening, isEnabled: !appState.isPrivateWindow && !secretFolderStore.contains(path: entry.url.path),
                 report: { [windowNotice] in windowNotice($0) }
             )
         } else if !isBook, preferences.smartLibraryFeatureEnabled {
@@ -744,13 +744,13 @@ struct SidePanelView: View {
         guard !isPrivateWindow else { return }
         let locale = preferences.effectiveLocale
         let name = entry.displayName
-        Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice] in
+        Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice, weak appState] in
             guard let result = await SmartLibraryTargetAdding.add(
-                [entry.url], store: smartLibraryStore, folderAccess: folderAccess,
+                [entry.url], in: appState?.opening, store: smartLibraryStore, folderAccess: folderAccess,
                 isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
             ) else { return }
-            if result.added.isEmpty, !result.refusedSecret.isEmpty {
-                windowNotice(SmartLibraryTargetAdding.secretRefusedMessage(result.refusedSecret, locale: locale))
+            if let refusal = result.refusal(locale: locale) {
+                windowNotice(refusal)
             } else if result.added.isEmpty {
                 windowNotice(FileBrowserActions.bookFolderCannotBeSmartTarget(names: [name], locale: locale).title)
             } else {
@@ -799,9 +799,6 @@ struct SidePanelView: View {
     /// 開く意図は**控えるだけで進めない**(`openIntentWithoutClaiming`。BookOpening.Intent の決まり)。移動は「開く」指示では
     /// なく、画像が無ければ何も開かない ―― 意図を進めると、先に頼まれて確かめを待っている本(コレクション・履歴)を、画像の無い
     /// フォルダへ移っただけで捨てさせてしまう。
-    /// `moveAndShowImages` が「直下に画像があるか」の確かめを待つ上限。
-    private static let imageCheckDeadline: Duration = .seconds(30)
-
     private func moveAndShowImages(_ move: () -> Void) {
         move()
         guard let directory = folderState.currentDirectory, !isCurrentBookFolder(directory) else { return }
@@ -810,9 +807,9 @@ struct SidePanelView: View {
         // 待つのは期限まで、窓の状態は弱く持つ(2026-10-05 の監査 A7-4。以前は応答しない hard の NFS で確かめが戻らないと、閉じた窓の
         // 状態と AppState を放さず、戻る・進む・上へのたびに 1 本ずつ積もった)。期限を過ぎたら画像が無いのと同じく何も開かない。
         Task { @MainActor [weak appState, weak folderState] in
-            let hasImages = (try? await FileSystem.withDeadline(Self.imageCheckDeadline) {
-                await FileSystem.run { access in DirectoryBrowser.directlyContainsImageFile(directory, access: access) }
-            }) ?? false
+            let hasImages = await FileSystem.read(at: directory) { access in
+                DirectoryBrowser.directlyContainsImageFile(directory, access: access)
+            } ?? false
             guard hasImages, let folderState, folderState.currentDirectory?.path == directory.path,
                   let appState, appState.opening.isStillWanted(intent)
             else { return }
@@ -1186,16 +1183,17 @@ private struct BookContentsSectionView: View {
                 return
             }
             let path = entry.matchKey
-            Task { @MainActor in
+            Task { @MainActor [weak appState] in
                 // 在るかと向きを FileSystem の上で一緒に求め、URL はパスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-                let found = await FileSystem.run { (access: borrowing FileAccess) -> Bool? in
-                    (try? access.info(URL(filePath: path), followingLinks: true, [.kind]).get()).map { $0.kind == .folder }
-                }
-                if let isDirectory = found {
+                switch await FinderReveal.isDirectory(at: URL(filePath: path)) {
+                case .success(let isDirectory):
                     body(URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory))
-                } else if let fallback {
-                    body(fallback)
-                } else {
+                case .failure(.missing) where fallback != nil:
+                    if let fallback { body(fallback) }
+                case .failure(.timedOut):
+                    appState?.postViewerNotice(BookOpenFailure.timedOut.toast(
+                        name: (path as NSString).lastPathComponent, locale: AppLanguage.currentLocale))
+                case .failure:
                     // 示すものが無い(押したときには消えていた)。黙らない(CLAUDE.md「断る・失敗する入口は知らせる」)。
                     UserFeedback.beep()
                 }

@@ -26,9 +26,9 @@ extension CollectionStore {
             AutoFolder(url: ItemFacts.realPath(url, mounts: mounts, access: access))
         }
 
-        /// 実体のパスにする(`FileSystem` の上で確かめる)。
+        /// 実体のパスにする(`FileSystem` の上で確かめる)。応答しなければ、辿れないリンクと同じく打ったまま。
         static func canonical(_ url: URL) async -> AutoFolder {
-            await FileSystem.run { access in canonicalBlocking(url, access: access) }
+            await FileSystem.read(at: url) { canonicalBlocking(url, access: $0) } ?? AutoFolder(url: url)
         }
     }
 

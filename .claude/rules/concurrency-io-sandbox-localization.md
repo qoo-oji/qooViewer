@@ -24,6 +24,11 @@ dropped it and every layout/bookmark write queried the file on main), and book-l
 `BookRowAnchors` built on `FileSystem` (`anchors:`), never a URL to stat on main; the Debug build logs a fault when a write falls back to
 querying the file (docs/06「行に添える手がかりはメインの外で」).
 
+**Places that may not respond have one part, `Services/FileSystem/StalledReads.swift`** (2026-12-27; docs/03「応答しないかもしれない場所の読み取り」):
+many items → `FileSystem.each(_:at:urgency:_:)`, one → `FileSystem.read(at:)`, never overlapping the same read → `ReadTurns` — no per-feature
+time limits, "busy / once more" flags or generation counters. A `nil` answer means "did not respond", never "missing": keep the last known state
+and erase nothing. Background work passes `urgency: .soon` (skips places with a stuck read); user actions read anyway.
+
 **Sandboxing**: the app is (or is meant to be) sandboxed with user-selected read/write file access.
 Directly opening a single archive/PDF file only grants access to that file, not sibling files in the same
 folder — features like "open file in same folder" / "previous/next book" need the user to separately grant

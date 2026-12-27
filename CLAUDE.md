@@ -27,7 +27,7 @@ scripts/ci/check-all.sh
 ## Architecture (overview)
 
 MVVM: `App/`, `Models/`, `Services/`, `ViewModels/`, `Views/`, `Resources/`. Default actor isolation is `MainActor`; code used off
-the main actor is `nonisolated`. Blocking file I/O goes through `FileSystem.run` (`Services/FileSystem/`), never `Task.detached` and never on main.
+the main actor is `nonisolated`. Blocking file I/O goes through `FileSystem.run` (`Services/FileSystem/`), never `Task.detached` and never on main; places that may not respond are read with `FileSystem.each`/`read(at:)`/`ReadTurns` (`StalledReads.swift`), never with a feature's own time limit.
 Saved-data rows go through the row window `Records` (`Services/Persistence/`); one shared `ModelContext`, owned by its executor off main.
 Files the app keeps in its container (whole documents, caches, images) go through the document window `DocumentFolder` (same folder), called inside `FileSystem.run`.
 Operations on the user's files and folders (copy, move, rename, trash, place, extract/compress) go through `actor FileItems` (`Services/FileItems/`), and

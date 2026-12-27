@@ -238,7 +238,7 @@ struct AppStoresWiringTests {
 
     // MARK: - 在るかの確かめ
 
-    @Test("在るかの確かめは、記録どおりの場所にある本だけを返す")
+    @Test("在るかの確かめは、記録どおりの場所にあるかを本ごとに答える")
     func probeExistenceReturnsBooksAtTheirRecordedPaths() async throws {
         let harness = try AppStoresHarness(label: "wiring-probe")
         defer { harness.close() }
@@ -248,7 +248,7 @@ struct AppStoresWiringTests {
         let missing = harness.temporary.file("missing")
         let probes = BookExistenceProbe.make(
             bookIDs: [present, missing].map(\.path), records: stores.metadataStore.records, folderAccess: stores.folderAccess)
-        let existing = await AppStores.probeExistence(probes, mounts: FileSystem.volumes())
-        #expect(existing == [present.path])
+        let existing = await AppStores.probeExistence(probes)
+        #expect(existing == [present.path: true, missing.path: false])
     }
 }

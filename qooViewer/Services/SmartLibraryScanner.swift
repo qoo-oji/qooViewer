@@ -1,7 +1,7 @@
 import Foundation
 
 /// スマートライブラリの対象フォルダの中の本を探す
-/// (2026-09-21)。**ブロッキングするので必ず `FileSystem.run` の上から呼ぶ**(FileSystem の型コメント)。
+/// (2026-09-21)。
 ///
 /// 何を 1 冊と数えるかは qooViewer が開けるものと同じ: 書庫(zip・cbz・rar・cbr・7z・cb7)・PDF・EPUB と、
 /// **直下に画像を持つフォルダ**(画像フォルダの本。その中のフォルダは同じ本の一部なので数えない)。読むのは名前と属性だけで、
@@ -33,6 +33,8 @@ nonisolated enum SmartLibraryScanner {
         var books: [ScannedBook] = []
         /// 上限で打ち切ったか(画面に「一部だけ」と出す)。
         var isTruncated = false
+        /// 応答しなかった起点(中の本は分からない。「無い」ではない)。
+        var unansweredRoots: [String] = []
     }
 
     static let maxDepth = 12
@@ -58,53 +60,54 @@ nonisolated enum SmartLibraryScanner {
     }
 
     /// 起点のフォルダ(重なっていてよい。同じ本は 1 度だけ返す)を探す。
-    static func scan(
-        roots: [String], protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes, access: borrowing FileAccess
-    ) -> Result {
-        var result = Result()
-        var seen = Set<String>()
-        var visited = 0
+    static func scan(roots: [String], protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes, urgency: Urgency = .userIsWaiting) async -> Result {
         let mountTable = FileSystem.volumes()
         // 起点どうしが入れ子なら、外側だけを歩く。
         let normalizedRoots = Array(Set(roots.map(PlaceKey.trimmingTrailingSlashes))).sorted()
         let outermost = normalizedRoots.filter { root in
             !normalizedRoots.contains { $0 != root && PlaceKey.path(root, isAtOrUnder: $0) }
         }
-        for root in outermost {
-            if Cancellation.isRequestedInCurrentScope { break }
+        /// 見た項目の数(`maxEntries` は全部の起点の合計で数える)。
+        let visited = ReadProgress()
+        let found = await FileSystem.each(outermost, at: { $0 }, urgency: urgency) { root, access in
             // 起点がすでに保護下なら、その中は許す(利用者が選んだ)。
             let skips = protectedPrefixes.filter { !PlaceKey.path(root, isAtOrUnder: $0) }
-            scan(root: root, skipping: skips, mountTable: mountTable, visited: &visited, seen: &seen, into: &result, access: access)
-            if result.isTruncated { break }
+            return scan(root: root, skipping: skips, mountTable: mountTable, visited: visited, access: access)
         }
-        readTags(of: &result.books, access: access)
+        var result = Result()
+        for (root, answer) in zip(outermost, found) {
+            guard let part = answer else {
+                result.unansweredRoots.append(root)
+                continue
+            }
+            result.books += part.books
+            result.isTruncated = result.isTruncated || part.isTruncated
+        }
+        result.books = await readingTags(of: result.books)
         return result
     }
 
-    /// 本のタグを読む(**ブロッキングする**。探した本だけ、1 冊に 1〜2 回の `getxattr`。ローカルも NAS も同じ扱い ―― 2026-11-03、利用者の決定)。
-    /// 「タグを更新」もこれを呼ぶ。止められたら残りは前の値のまま返る(呼ぶ側が結果を捨てる)。
-    /// **取り消しは 1 冊ごとに見る**: 応答しない共有では 1 冊に 30 秒かかるので、まとめて数えると止まるまで何十分も共有を叩き続ける。
-    /// 期限は設けない(同じ共有を歩く探索そのものにも無い。止めるのは「本を探し直す」・ボリュームの着脱・機能 OFF)。
-    /// - Parameter read: 1 冊を読む(テストのための口)。
-    static func readTags(
-        of books: inout [ScannedBook], access: borrowing FileAccess,
-        read: (URL, String, borrowing FileAccess) -> FinderTagStore.Reading = { FinderTagStore.read(at: $0, localization: $1, access: $2) }
-    ) {
+    /// 本のタグを読んだもの(探した本だけ、1 冊に 1〜2 回の `getxattr`。ローカルも NAS も同じ扱い ―― 2026-11-03、利用者の決定)。
+    /// 「タグを更新」もこれを呼ぶ。応答しなかった・止められた本は前の値のまま。
+    static func readingTags(of books: [ScannedBook]) async -> [ScannedBook] {
         // 言語は 1 回だけ引く(古いラベルだけの本の名前に使う。本ごとに設定を読まない)。
         let localization = FinderTagColor.finderLocalization()
-        for index in books.indices {
-            if Cancellation.isRequestedInCurrentScope { return }
-            let url = URL(fileURLWithPath: books[index].path, isDirectory: books[index].isFolder)
-            if case .tags(let tags) = read(url, localization, access) {
-                books[index].tags = tags.map(\.name)
-            } else {
-                books[index].tags = nil
-            }
+        let read = await FileSystem.each(books, at: \.path) { book, access -> [String]? in
+            let url = URL(fileURLWithPath: book.path, isDirectory: book.isFolder)
+            guard case .tags(let tags) = FinderTagStore.read(at: url, localization: localization, access: access) else { return nil }
+            return tags.map(\.name)
+        }
+        return zip(books, read).map { book, tags in
+            var book = book
+            if let tags { book.tags = tags }
+            return book
         }
     }
 
-    private static func scan(root: String, skipping protectedPrefixes: [String], mountTable: VolumeTable, visited: inout Int,
-                             seen: inout Set<String>, into result: inout Result, access: borrowing FileAccess) {
+    private static func scan(root: String, skipping protectedPrefixes: [String], mountTable: VolumeTable, visited: ReadProgress,
+                             access: borrowing FileAccess) -> Result {
+        var result = Result()
+        var seen = Set<String>()
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
         let rootDepth = URL(filePath: PlaceKey.trimmingTrailingSlashes(root)).pathComponents.count
         /// フォルダ → そのフォルダの属性(直下に画像があれば本になる)。
@@ -114,12 +117,11 @@ nonisolated enum SmartLibraryScanner {
         var bookFileFolders = Set<String>()
         var files: [ScannedBook] = []
         let respell = pathRespeller(root: root, access: access)
-        var cancelled = false
         do {
             // 読めない枝は飛ばして続ける(根が読めなければ何も無い)。
             try access.forEachItem(in: rootURL, ListOptions(descends: true), fields) { item in
-                visited += 1
-                if visited > maxEntries {
+                visited.note()
+                if visited.value > maxEntries {
                     result.isTruncated = true
                     return .stop
                 }
@@ -152,12 +154,9 @@ nonisolated enum SmartLibraryScanner {
                 }
                 return .continue
             }
-        } catch is CancellationError {
-            cancelled = true
         } catch {
             // 根が読めない(以前の列挙器も何も返さなかった)。
         }
-        if cancelled { return }
         // 画像フォルダの本。その中のフォルダ(章ごとのフォルダなど)は同じ本の一部なので外す。起点そのものは本にしない
         // (登録したフォルダ = 本棚。フォルダ 1 つを 1 冊として登録したいなら、その親を登録する)。
         //
@@ -178,7 +177,7 @@ nonisolated enum SmartLibraryScanner {
         var bookFolders: [String] = []
         var bookFolderSet = Set<String>()
         for folder in sortedImageFolders where !PlaceKey.path(folder, isAtOrUnderAnyOf: bookFolderSet) {
-            if Cancellation.isRequestedInCurrentScope { return }
+            if Cancellation.isRequestedInCurrentScope { return result }
             bookFolders.append(folder)
             bookFolderSet.insert(PlaceKey.trimmingTrailingSlashes(folder))
         }
@@ -196,5 +195,6 @@ nonisolated enum SmartLibraryScanner {
             file.thumbnailKey = FileBrowserThumbnailKey.of(URL(fileURLWithPath: file.path, isDirectory: false), mountTable: mountTable, access: access)
             result.books.append(file)
         }
+        return result
     }
 }

@@ -22,35 +22,35 @@ struct CollectionDropClassifierTests {
     }
 
     @Test("書庫・PDF・EPUB のファイルは1冊の本")
-    func bookFilesAreBooks() throws {
+    func bookFilesAreBooks() async throws {
         let temporary = try TemporaryDirectory("drop-files")
         let shelf = try makeShelf(temporary, named: "shelf")
         let cbz = shelf.appendingPathComponent("01.cbz")
         let pdf = shelf.appendingPathComponent("02.pdf")
-        #expect(CollectionDropClassifier.classify([cbz, pdf], order: .byName)
+        #expect(await CollectionDropClassifier.classify([cbz, pdf], order: .byName)
             == [.book(cbz), .book(pdf)])
     }
 
     @Test("画像を直接持つフォルダは1冊の本")
-    func afolderOfImagesIsABook() throws {
+    func afolderOfImagesIsABook() async throws {
         let temporary = try TemporaryDirectory("drop-folder-book")
         let directory = temporary.file("book")
         try FixtureFolder.make(at: directory, pages: [.init("001.png", number: 1)])
-        #expect(CollectionDropClassifier.classify([directory], order: .byName) == [.book(directory)])
+        #expect(await CollectionDropClassifier.classify([directory], order: .byName) == [.book(directory)])
     }
 
     @Test("画像フォルダだけが並ぶフォルダは、章ごとに分けた1冊の本")
-    func afolderOfImageFoldersIsOneBook() throws {
+    func afolderOfImageFoldersIsOneBook() async throws {
         let temporary = try TemporaryDirectory("drop-chapters")
         let directory = temporary.file("book")
         try FixtureFolder.make(at: directory, pages: [
             .init("ch1/001.png", number: 1), .init("ch2/001.png", number: 2),
         ])
-        #expect(CollectionDropClassifier.classify([directory], order: .byName) == [.book(directory)])
+        #expect(await CollectionDropClassifier.classify([directory], order: .byName) == [.book(directory)])
     }
 
     @Test("本のファイルが直下に並ぶフォルダは棚。中身は直下の本だけを並び順で")
-    func afolderOfBookFilesIsAShelf() throws {
+    func afolderOfBookFilesIsAShelf() async throws {
         let temporary = try TemporaryDirectory("drop-shelf")
         let shelf = try makeShelf(temporary, named: "Series A")
         // 棚の中の画像フォルダも1冊として、ファイルと同列に並ぶ。
@@ -62,7 +62,7 @@ struct CollectionDropClassifierTests {
             at: shelf.appendingPathComponent("zz-empty"), withIntermediateDirectories: true
         )
 
-        #expect(CollectionDropClassifier.classify([shelf], order: .byName) == [
+        #expect(await CollectionDropClassifier.classify([shelf], order: .byName) == [
             .shelf(folder: shelf, books: [
                 shelf.appendingPathComponent("01.cbz"),
                 shelf.appendingPathComponent("02.pdf"),
@@ -72,7 +72,7 @@ struct CollectionDropClassifierTests {
     }
 
     @Test("空フォルダ・画像1枚・対応しないファイルは対象外")
-    func everythingElseIsIgnored() throws {
+    func everythingElseIsIgnored() async throws {
         let temporary = try TemporaryDirectory("drop-ignored")
         let empty = try temporary.directory("empty")
         let image = temporary.file("single.png")
@@ -81,7 +81,7 @@ struct CollectionDropClassifierTests {
         try Data("hello".utf8).write(to: text)
         let missing = temporary.file("gone.cbz")
 
-        #expect(CollectionDropClassifier.classify([empty, image, text, missing], order: .byName)
+        #expect(await CollectionDropClassifier.classify([empty, image, text, missing], order: .byName)
             == [.ignored(empty), .ignored(image), .ignored(text), .ignored(missing)])
     }
 
@@ -93,7 +93,7 @@ struct CollectionDropClassifierTests {
         try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
         let empty = try temporary.directory("empty")
 
-        let result = await CollectionDropClassifier.classifyAsync(
+        let result = await CollectionDropClassifier.classify(
             [shelf, book, empty], order: .byName
         )
         #expect(result == [
@@ -113,7 +113,7 @@ struct CollectionDropClassifierTests {
         try FixtureFolder.make(at: book, pages: [.init("001.png", number: 1)])
         let empty = try temporary.directory("empty")
 
-        let classified = await CollectionDropClassifier.classifyAsync(
+        let classified = await CollectionDropClassifier.classify(
             [shelf, book, empty], order: .byName
         )
         #expect(CollectionDropClassifier.booksToAdd(from: classified) == [

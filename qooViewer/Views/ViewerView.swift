@@ -1848,7 +1848,7 @@ struct ViewerView: View {
                 $0.export.startBookExport(
                     format: format, of: $0.viewModel, preferences: $0.preferences,
                     bookmarkStore: $0.bookmarkStore, layoutStore: $0.layoutStore,
-                    metadataStore: $0.metadataStore, window: $0.hostWindow
+                    metadataStore: $0.metadataStore, window: $0.hostWindow, in: $0.appState.opening
                 )
             }
         }
@@ -1889,7 +1889,7 @@ struct ViewerView: View {
             // シークレットフォルダかどうかは書く瞬間の一覧で決める(2026-12-16、要求 Q38・決定 A。それまでは開いた時点の値 ―― 監査 X-8・
             // 決定 10)。渡したアプリから開き直す本(StackNest から渡された本)はコレクションの本として開き直せないので淡色(AppState.canAddCurrentBookToCollection と同じ条件)。
             AddToCollectionMenu(
-                books: [viewModel.book.sourceURL], isEnabled: viewModel.recording == .kept && viewModel.book.canBeReopened,
+                books: [viewModel.book.sourceURL], opening: appState.opening, isEnabled: viewModel.recording == .kept && viewModel.book.canBeReopened,
                 booksAreDecidedNotSecret: true,
                 report: { [weak appState] message in appState?.postViewerNotice(message) }
             )

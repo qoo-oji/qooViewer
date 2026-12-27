@@ -19,9 +19,6 @@ import Foundation
 ///
 /// 読めなければ nil(呼び出し側は正方形で頼む)。
 nonisolated enum VideoDimensionReader {
-    /// AVFoundation を待つ上限(秒)。応答しない共有の上のファイルで、絵を作る枠をふさがない。
-    static let assetTimeoutSeconds: Double = 4
-
     /// 実体の形式と表示の縦横。
     struct Probe: Sendable, Equatable {
         let container: MediaContainer?
@@ -31,7 +28,7 @@ nonisolated enum VideoDimensionReader {
     /// 先頭を読んで形式を見分け、表示の縦横を取り出す。
     @concurrent static func probe(_ url: URL) async -> Probe {
         // 署名とヘッダは同じ FileSystem の仕事の中で。
-        let header = await FileSystem.run { access -> Probe in
+        guard let header = await FileSystem.read(at: url, urgency: .soon, { access -> Probe in
             guard let container = MediaContainerSniffer.sniff(fileAt: url, access: access) else {
                 return Probe(container: nil, displaySize: nil)
             }
@@ -46,7 +43,7 @@ nonisolated enum VideoDimensionReader {
             case .isoBMFF:
                 return Probe(container: container, displaySize: nil)
             }
-        }
+        }) else { return Probe(container: nil, displaySize: nil) }  // 応答しない
         switch header.container {
         case .isoBMFF, nil:
             return Probe(container: header.container, displaySize: await assetDisplaySize(of: url, container: header.container))
@@ -58,7 +55,7 @@ nonisolated enum VideoDimensionReader {
     /// AVFoundation で読む。AVFoundation は形式を**拡張子から**決めるので、実体が mp4 なのに別の拡張子を名乗るファイルは
     /// MIME 型を渡して読ませる。
     static func assetDisplaySize(
-        of url: URL, container: MediaContainer?, timeoutSeconds: Double = assetTimeoutSeconds
+        of url: URL, container: MediaContainer?
     ) async -> CGSize? {
         var options: [String: Any] = [:]
         if container == .isoBMFF, !MediaContainer.isoBMFF.matchingExtensions.contains(url.pathExtension.lowercased()) {
@@ -67,7 +64,7 @@ nonisolated enum VideoDimensionReader {
         let box = OptionsBox(options: options)
         let target = FileSystem.frameworkURL(for: url)
         defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
-        let size = try? await FileSystem.withDeadline(.seconds(timeoutSeconds)) { () -> CGSize? in
+        let size = try? await FileSystem.withDeadline { () -> CGSize? in
             // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
             let asset = AVURLAsset(url: target.url, options: box.options)
             guard let track = try? await asset.loadTracks(withMediaType: .video).first,

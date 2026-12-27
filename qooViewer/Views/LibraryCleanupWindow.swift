@@ -67,8 +67,7 @@ private struct LibraryCleanupContentView: View {
         } status: {
             // 実在確認の進行中表示と「見つからない件数」も、操作ではなく状態なのでここに出す。
             if viewModel.isCheckingExistence {
-                ProgressView()
-                    .controlSize(.small)
+                DelayedProgressIndicator(controlSize: .small)
             }
 
             Text("\(viewModel.rows.count) of \(viewModel.totalRowCount) books shown")

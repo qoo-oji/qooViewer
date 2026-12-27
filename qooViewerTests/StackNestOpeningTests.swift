@@ -11,15 +11,15 @@ import Testing
 @MainActor
 struct StackNestOpeningTests {
     @Test("Finder・Dock・ドロップで渡された参照ファイルを、本として開く要求にする")
-    func externalOpenAcceptsReferenceFiles() throws {
+    func externalOpenAcceptsReferenceFiles() async throws {
         let fixture = try StackNestTestBook()
         defer { fixture.close() }
-        let prepared = ExternalOpenPreparation.prepare([fixture.referenceURL], order: .byName)
+        let prepared = await ExternalOpenPreparation.prepare([fixture.referenceURL], order: .byName)
         #expect(prepared.request?.primaryURL == fixture.referenceURL)
         #expect(prepared.skipped == 0)
         let other = fixture.temporary.file("notes.txt")
         try Data("x".utf8).write(to: other)
-        let dropped = DroppedBooks.multiple([fixture.referenceURL, other], order: .byName)
+        let dropped = await DroppedBooks.multiple([fixture.referenceURL, other], order: .byName)
         #expect(dropped.books == [fixture.referenceURL])
         #expect(dropped.skipped == 1)
     }
@@ -351,10 +351,10 @@ struct StackNestOpeningTests {
         try FixtureFolder.make(at: folder, pages: [.init("001.png", number: 1)])
         let target = try #require(library.collections.libraries.first)
         let collection = try #require(library.collections.createCollection(
-            name: "Shelf", in: target, items: await CollectionStore.makePendingItems(for: [folder])
+            name: "Shelf", in: target, items: await CollectionStore.makePendingItems(for: [folder]).items
         ))
         let result = await CollectionBookAdding.add(
-            [fixture.referenceURL], to: collection.id, collectionStore: library.collections, coverExtractor: nil
+            [fixture.referenceURL], to: collection.id, in: nil, collectionStore: library.collections, coverExtractor: nil, locale: .current
         )
         #expect(result == nil)
         #expect(library.collections.items(in: collection).count == 1)
@@ -362,7 +362,7 @@ struct StackNestOpeningTests {
         let other = fixture.temporary.file("Other Book")
         try FixtureFolder.make(at: other, pages: [.init("001.png", number: 1)])
         let mixed = await CollectionBookAdding.add(
-            [fixture.referenceURL, other], to: collection.id, collectionStore: library.collections, coverExtractor: nil
+            [fixture.referenceURL, other], to: collection.id, in: nil, collectionStore: library.collections, coverExtractor: nil, locale: .current
         )
         #expect(mixed?.requestedCount == 1)
         #expect(library.collections.items(in: collection).count == 2)

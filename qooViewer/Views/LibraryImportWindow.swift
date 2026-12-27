@@ -188,12 +188,21 @@ struct LibraryImportWindow: View {
                 summary.secretFolderSkippedBookIDs.count
             ), .orange)
         }
-        if outcome.imported.contains(.collections) {
+        if summary.didKeepCollections {
+            add(locale.text(
+                "Collections were not replaced because the locations of %d item(s) aren’t responding.",
+                summary.collectionsNotRespondingPaths.count), .orange)
+        } else if outcome.imported.contains(.collections) {
             add(locale.text(
                 "Collections: %d collection group(s), %d collection(s), %d book(s) imported.",
                 summary.collectionsImportedLibraries, summary.collectionsImportedCollections, summary.collectionsImportedBooks
             ))
             addSkipped(summary.collectionsSkippedBookIDs)
+            if !summary.collectionsNotRespondingPaths.isEmpty {
+                add(locale.text(
+                    "%d item(s) were skipped because their locations aren’t responding.",
+                    summary.collectionsNotRespondingPaths.count), .orange)
+            }
         }
         if outcome.imported.contains(.bookmarks) {
             add(locale.text(

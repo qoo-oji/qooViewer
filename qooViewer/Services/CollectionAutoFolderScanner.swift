@@ -53,8 +53,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
     private let folderAccess: FolderAccessStore
     private let preferences: AppPreferences
 
-    private var isScanning = false
-    private var needsAnotherScan = false
+    private let scanTurns = ReadTurns<Bool>()
     /// まだ書き込みが止まっていないファイルの、直前の観測。次の走査で見比べる。
     private var observations: [URL: CollectionAutoFolderScan.Observation] = [:]
     /// そのファイルをどのコレクションへ入れる途中か(observationsと同じ鍵)。見直し
@@ -62,23 +61,13 @@ final class CollectionAutoFolderScanner: ObservableObject {
     private var pendingCollectionIDByURL: [URL: UUID] = [:]
     /// 見送ったファイルを見直すために予約した走査(二重に積まない)。
     private var recheckTask: Task<Void, Never>?
-    /// 走っている走査(settleが待つためだけに持つ)。
-    private var scanTask: Task<Void, Never>?
-    /// 自動登録フォルダ 1 つの走査を待つ上限(応答しない共有で、ほかのコレクションの自動登録まで止めない。R6-6)。
-    private static let folderScanLimit: Duration = .seconds(30)
-    /// 期限を過ぎてもまだ走っているフォルダの列挙(コレクションの id ごと)。次の走査は新しく出さずにこれを待ち直す(`scheduleScan`)。
-    private var runningFolderScans: [FolderScanKey: Task<CollectionAutoFolderScan.FolderResult?, Never>] = [:]
-    /// コレクションとフォルダの組(自動登録フォルダを替えたら、前のフォルダの列挙は待ち直さない)。
-    private struct FolderScanKey: Hashable {
-        let collectionID: UUID
-        let folderPath: String
-    }
     private var activationObserver: AnyCancellable?
     private var volumeObservation: AnyCancellable?
 
     /// 監視役。**`init`の中では作れない** ―― あそこの`self`はまだ確定しておらず、並行に走る
     /// クロージャへ渡せない(Swift 6 ではエラー)。最初に`scheduleScan()`が呼ばれたときに作る。
     private var watcher: FolderWatch?
+    private let makeFolderWatch: @MainActor (@escaping @Sendable ([FolderEvent]) -> Void) -> FolderWatch
     /// `releaseResources()`を通ったか(**テストのための口**)。通ったあとは監視を作り直さない。
     private var didRelease = false
     /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.applyLibraryFeature)。OFFの間は走査も監視もしない。
@@ -95,7 +84,6 @@ final class CollectionAutoFolderScanner: ObservableObject {
         } else {
             recheckTask?.cancel()
             recheckTask = nil
-            needsAnotherScan = false
             if let watcher {
                 Task { await watcher.watch([]) }
             }
@@ -106,8 +94,10 @@ final class CollectionAutoFolderScanner: ObservableObject {
         collectionStore: CollectionStore,
         coverExtractor: CollectionCoverExtractor,
         folderAccess: FolderAccessStore,
-        preferences: AppPreferences
+        preferences: AppPreferences,
+        makeFolderWatch: @escaping @MainActor (@escaping @Sendable ([FolderEvent]) -> Void) -> FolderWatch = FileSystem.makeFolderWatch
     ) {
+        self.makeFolderWatch = makeFolderWatch
         self.collectionStore = collectionStore
         self.coverExtractor = coverExtractor
         self.folderAccess = folderAccess
@@ -128,7 +118,6 @@ final class CollectionAutoFolderScanner: ObservableObject {
     /// releaseResources と同じ理由・同じ形)。
     func releaseResources() {
         didRelease = true
-        runningFolderScans = [:]
         recheckTask?.cancel()
         recheckTask = nil
         watcher?.tearDown()
@@ -150,115 +139,63 @@ final class CollectionAutoFolderScanner: ObservableObject {
             wantsExistenceRefresh = false
             return
         }
-        // 権限が無いフォルダはここで落とす(走査も監視も始めない)。
-        let targets = collectionStore.autoFolderTargets()
-            .filter { folderAccess.isPathCovered($0.folder) }
         ensureWatcher()
         // 監視するパスの入れ替えは**待たない**。`FSEventStreamCreate`は到達できない共有上の
         // パスを含むと30秒返ってこないことがあり、ここで待つとアプリが固まる
         // (FolderWatch の型コメント参照)。
-        let watchedPaths = Set(targets.map(\.folder.path))
+        let watchedPaths = Set(scanTargets.map(\.folder.path))
         if let watcher {
             Task { await watcher.watch(watchedPaths) }
         }
 
-        guard !isScanning else {
-            needsAnotherScan = true
-            return
-        }
-        guard !targets.isEmpty else {
-            wantsExistenceRefresh = false
-            observations = [:]
-            pendingCollectionIDByURL = [:]
-            // 期限を過ぎた列挙も、待ち直す相手がもう無い(下の「今回の対象でなくなった組」と同じ。レビューで指摘)。
-            runningFolderScans = [:]
-            return
-        }
-
-        isScanning = true
-        let order = preferences.siblingBookOrder
-        // 既に入っている本のパスを先に写し取っておく。大きさと更新時刻を読む(stat)のは
-        // まだ入っていない本だけでよく、それをメインアクターの外で済ませるため
-        // (finishScanのコメント参照)。
-        let knownPathsByID: [UUID: Set<String>] = targets.reduce(into: [:]) { result, target in
-            result[target.id] = Set(
-                collectionStore.collection(withID: target.id).map { collectionStore.items(in: $0).map(\.bookID) } ?? []
-            )
-        }
-        // [weak self]で受けたselfをawaitをまたぐ前に強参照へ変換する
-        // (理由はRecentFilesStore.scheduleRefresh()の同種のコメント参照)。
-        // フォルダの列挙はブロッキングする I/O なので FileSystem の上で、**フォルダごとに別々に**走らせ、待つのは期限まで
-        // (2026-10-06 の応答性の点検 R7・R6-6。以前は全部のフォルダを 1 つの `Task.detached` で順に回し、応答しない共有のフォルダが
-        // 1 つあると、協調スレッドプールのスレッドを塞いだうえに、ほかの全部のコレクションの自動登録もそこで止まった)。
-        // 期限を過ぎたフォルダの列挙は**捨てずに走らせ続け**(`runningFolderScans`)、次の走査はそれを待ち直す ―― 大きくて遅いが応答は
-        // する棚(NAS の数千冊)が期限のたびに最初から読み直され、いつまでも登録されない、を起こさない。同じフォルダの列挙を重ねて
-        // 出すこともない(コードレビュー)。
-        let scans: [(key: FolderScanKey, task: Task<CollectionAutoFolderScan.FolderResult?, Never>)] = targets.map { target in
-            let key = FolderScanKey(collectionID: target.id, folderPath: target.folder.path)
-            if let running = runningFolderScans[key] { return (key, running) }
-            let known = knownPathsByID[target.id] ?? []
-            let task = Task<CollectionAutoFolderScan.FolderResult?, Never> {
-                await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> CollectionAutoFolderScan.FolderResult? in
-                    let books = CollectionAutoFolderScan.books(in: target.folder, order: order, access: access)
-                    let fresh = books.filter { !known.contains($0.path) }
-                    guard !fresh.isEmpty else { return nil }
-                    return .init(
-                        id: target.id,
-                        books: fresh.map { .init(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0, access: access)) },
-                        observedAt: Date()
-                    )
-                }
-            }
-            runningFolderScans[key] = task
-            return (key, task)
-        }
-        // 今回の対象でなくなった組(コレクションを消した・自動登録フォルダを替えた・許可を外した)の列挙は、もう誰も待ち直さない。
-        // 控えから外す(2026-10-25 のリークの点検。外す所が無く、遅い共有で期限を過ぎた列挙の結果 ―― まだ登録していない本ごとの
-        // URL と大きさ・更新日時 ―― が終了まで残った)。列挙そのものは止められないが、終われば結果ごと手放される。
-        let targetedKeys = Set(scans.map(\.key))
-        runningFolderScans = runningFolderScans.filter { targetedKeys.contains($0.key) }
-        scanTask = Task { [weak self] in
-            var found: [CollectionAutoFolderScan.FolderResult] = []
-            for scan in scans {
-                guard !Task.isCancelled else { break }
-                // 期限を過ぎたら今回は飛ばす(列挙は続く。上のコメント)。「本が無かった」(nil)と期限切れを取り違えない。
-                let result: CollectionAutoFolderScan.FolderResult?
-                do {
-                    result = try await FileSystem.withDeadline(Self.folderScanLimit) { await scan.task.value }
-                } catch {
-                    continue
-                }
-                self?.runningFolderScans[scan.key] = nil
-                if let result { found.append(result) }
-            }
+        scanTurns.start(true) { [weak self] in
             guard let self else { return }
-            await self.finishScan(found)
+            guard !didRelease, isLibraryFeatureEnabled else { return }
+            let targets = scanTargets
+            guard !targets.isEmpty else {
+                wantsExistenceRefresh = false
+                observations = [:]
+                pendingCollectionIDByURL = [:]
+                return
+            }
+
+            let order = preferences.siblingBookOrder
+            // 既に入っている本のパスを先に写し取っておく。大きさと更新時刻を読む(stat)のは
+            // まだ入っていない本だけでよく、それをメインアクターの外で済ませるため
+            // (finishScanのコメント参照)。
+            let knownPathsByID: [UUID: Set<String>] = targets.reduce(into: [:]) { result, target in
+                result[target.id] = Set(
+                    self.collectionStore.collection(withID: target.id).map { self.collectionStore.items(in: $0).map(\.bookID) } ?? []
+                )
+            }
+            // 応答しないフォルダは今回は飛ばす(応答が戻ると `volumeObservation` へ知らせが来て、走査し直す)。
+            let found = await FileSystem.each(targets, at: \.folder.path, urgency: .soon) { target, access -> CollectionAutoFolderScan.FolderResult? in
+                let known = knownPathsByID[target.id] ?? []
+                let fresh = CollectionAutoFolderScan.books(in: target.folder, order: order, access: access).filter { !known.contains($0.path) }
+                guard !fresh.isEmpty else { return nil }
+                return .init(
+                    id: target.id,
+                    books: fresh.map { .init(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0, access: access)) },
+                    observedAt: Date()
+                )
+            }.compactMap { $0 ?? nil }
+            await finishScan(found)
         }
+    }
+
+    /// 走査・監視する所。権限が無いフォルダは落とす。
+    private var scanTargets: [(id: UUID, folder: URL)] {
+        collectionStore.autoFolderTargets().filter { folderAccess.isPathCovered($0.folder) }
     }
 
     /// 走っている走査と、見送ったファイルの見直し(recheckDelay後の再走査)がすべて終わるまで
     /// 待つ(**テストのための口**。時間ではなく仕事の終わりで待つ。ViewerViewModel.settleと
-    /// 同じ考え方)。見直しが次の走査を予約するので、両方が空になるまで繰り返す。期限(folderScanLimit)を過ぎて走り続けている
-    /// フォルダの列挙も待ち、その結果を走査し直して拾う(アプリでは次の契機の走査が拾う。2026-12-21: 並行の全体テストで列挙が
-    /// 30 秒を越え、拾われないまま返っていた)。
+    /// 同じ考え方)。見直しが次の走査を予約するので、両方が空になるまで繰り返す。
     func settle() async {
         while true {
-            if let task = scanTask {
-                await task.value
-                if scanTask == task { scanTask = nil }
-                continue
-            }
-            if let task = recheckTask {
-                await task.value
-                continue
-            }
-            if !runningFolderScans.isEmpty {
-                for task in Array(runningFolderScans.values) { _ = await task.value }
-                scheduleScan()
-                // 走査を始めなかった(機能が OFF・解放した後)なら、拾う走査は無い。
-                if scanTask != nil { continue }
-            }
-            return
+            await scanTurns.settle()
+            guard let task = recheckTask else { return }
+            await task.value
         }
     }
 
@@ -278,7 +215,7 @@ final class CollectionAutoFolderScanner: ObservableObject {
     private func ensureWatcher() {
         guard watcher == nil, !didRelease else { return }
         // 変わったパスは使わない(どの本が増えたかはフォルダを一覧して決める ―― FolderWatch の型コメント)。
-        watcher = FileSystem.makeFolderWatch { [weak self] _ in
+        watcher = makeFolderWatch { [weak self] _ in
             // `[weak self]`で入る`self`は**var**なので、そのまま中のTaskへ持ち込めない
             // (Swift 6: reference to captured var in concurrently-executing code)。
             // letへ束ね直してから渡す。
@@ -294,20 +231,12 @@ final class CollectionAutoFolderScanner: ObservableObject {
     /// ブックマークの生成はここからもう一度detachedへ出す。千冊規模の棚を初めて指定したときに、
     /// その冊数ぶんのstatとブックマーク生成でメインが秒に近く止まっていた。
     ///
-    /// `isScanning`は**この関数を抜けるまで**立てたままにする。途中の`await`の間に届いた
-    /// scheduleScan()は`needsAnotherScan`に積まれ、抜けた直後にもう一度だけ走る。
+    /// 途中の`await`の間に届いたscheduleScan()は、この関数を抜けた後にもう一度だけ走る(`ReadTurns`)。
     private func finishScan(_ found: [CollectionAutoFolderScan.FolderResult]) async {
         // 実体の確認の頼み(folderDidChange)は、書き込み中のファイルの見直しへ続くときだけ持ち越す。途中で抜けたときに残すと、
         // 後の関係ない走査(ホームが出た・コレクションを開いた)が全冊の確認を走らせる。
         var carriesRefreshRequest = false
         defer { if !carriesRefreshRequest { wantsExistenceRefresh = false } }
-        defer {
-            isScanning = false
-            if needsAnotherScan {
-                needsAnotherScan = false
-                scheduleScan()
-            }
-        }
         // 走査の最中に解放されていたら、結果は捨てる(scheduleScanの同じguardと同じ理由)。
         guard !didRelease else { return }
         // 走査の最中にライブラリ機能をOFFにされていたら、結果は捨てる(setLibraryFeatureEnabled のコメント)。書き終わりを
@@ -354,19 +283,18 @@ final class CollectionAutoFolderScanner: ObservableObject {
             let registering = toRegister
             // シークレットフォルダの一覧は FileSystem に入る前に読む(テストの一覧 ―― タスクの値 ―― は FileSystem の中へ届かない)。
             let secretFolders = SecretFolderStore.currentAppWideMatcher
-            let registrations = await FileSystem.run(urgency: .soon) { access in
-                registering.map { entry in
-                    // シークレットフォルダの本は入れない(SecretFolderStore。画面の入り口の makePendingItems と同じ)。
-                    (id: entry.id, pending: entry.urls.filter { !secretFolders.contains(path: $0.path) }
-                        .compactMap { CollectionStore.makePendingItem(for: $0, access: access) })
-                }
+            let books = registering.flatMap { entry in
+                // シークレットフォルダの本は入れない(SecretFolderStore。画面の入り口の makePendingItems と同じ)。
+                entry.urls.filter { !secretFolders.contains(path: $0.path) }.map { (id: entry.id, url: $0) }
             }
+            let made = await FileSystem.each(books, at: \.url.path, urgency: .soon) { CollectionStore.makePendingItem(for: $0.url, access: $1) }
+            let registrations = Dictionary(grouping: zip(books, made).compactMap { book, item in (item ?? nil).map { (id: book.id, item: $0) } }, by: \.id)
             // 待っている間にライブラリ機能をOFFにされていたら足さない(上の guard と同じ)。
             guard isLibraryFeatureEnabled, !didRelease else { return }
-            for registration in registrations where !registration.pending.isEmpty {
+            for (id, _) in registering {
                 // 待っている間に消されたコレクションには足さない。
-                guard let collection = collectionStore.collection(withID: registration.id) else { continue }
-                coverExtractor.enqueue(collectionStore.add(registration.pending, to: collection))
+                guard let collection = collectionStore.collection(withID: id), let added = registrations[id] else { continue }
+                coverExtractor.enqueue(collectionStore.add(added.map(\.item), to: collection))
             }
         }
 
@@ -404,44 +332,32 @@ final class CollectionAutoFolderScanner: ObservableObject {
     /// 消えたファイル(コピーを取り消した等)と、自動登録フォルダが外された/権限を失った
     /// コレクションのぶんは、ここで落とす。
     private func recheckPendingFiles() {
-        guard !didRelease, isLibraryFeatureEnabled else { return }
-        // 走査中なら、その走査が見送ったファイルを見直す(終わった直後にもう一度だけ走らせる)。
-        guard !isScanning else {
-            needsAnotherScan = true
-            return
-        }
-        let activeIDs = Set(
-            collectionStore.autoFolderTargets()
-                .filter { folderAccess.isPathCovered($0.folder) }
-                .map(\.id)
-        )
-        let pending = pendingCollectionIDByURL.filter { activeIDs.contains($0.value) }
-        guard !pending.isEmpty else {
-            observations = [:]
-            pendingCollectionIDByURL = [:]
-            // 見直す相手がもう無い = 書き込みは終わった扱い。持ち越していた実体の確認の頼みは、ここで果たす(finishScan と同じ)。
-            if wantsExistenceRefresh {
-                wantsExistenceRefresh = false
-                if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
-            }
-            return
-        }
-        isScanning = true
-        // 見直しの stat も FileSystem の上で(R7。以前は `Task.detached`)。
-        scanTask = Task { [weak self] in
-            let found = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> [CollectionAutoFolderScan.FolderResult] in
-                var found: [CollectionAutoFolderScan.FolderResult] = []
-                for (id, entries) in Dictionary(grouping: pending, by: \.value) {
-                    let books = entries.map(\.key)
-                        .filter { access.exists($0, followingLinks: true) }
-                        .map { CollectionAutoFolderScan.FreshBook(url: $0, snapshot: CollectionAutoFolderScan.snapshot(of: $0, access: access)) }
-                    guard !books.isEmpty else { continue }
-                    found.append(.init(id: id, books: books, observedAt: Date()))
-                }
-                return found
-            }
+        // 走査中なら、終わった直後にもう一度だけ走査する。
+        guard !scanTurns.isReading(true) else { return scheduleScan() }
+        scanTurns.start(true) { [weak self] in
             guard let self else { return }
-            await self.finishScan(found)
+            guard !didRelease, isLibraryFeatureEnabled else { return }
+            let activeIDs = Set(scanTargets.map(\.id))
+            let pending = pendingCollectionIDByURL.filter { activeIDs.contains($0.value) }
+            guard !pending.isEmpty else {
+                observations = [:]
+                pendingCollectionIDByURL = [:]
+                // 見直す相手がもう無い = 書き込みは終わった扱い。持ち越していた実体の確認の頼みは、ここで果たす(finishScan と同じ)。
+                if wantsExistenceRefresh {
+                    wantsExistenceRefresh = false
+                    if collectionStore.hasSyncedCollections { collectionStore.scheduleExistenceRefresh() }
+                }
+                return
+            }
+            let books = Array(pending)
+            let snapshots = await FileSystem.each(books, at: \.key.path, urgency: .soon) { book, access -> CollectionAutoFolderScan.FreshBook? in
+                guard access.exists(book.key, followingLinks: true) else { return nil }
+                return .init(url: book.key, snapshot: CollectionAutoFolderScan.snapshot(of: book.key, access: access))
+            }
+            let now = Date()
+            let found = Dictionary(grouping: zip(books, snapshots).compactMap { book, fresh in (fresh ?? nil).map { (book.value, $0) } }, by: \.0)
+                .map { CollectionAutoFolderScan.FolderResult(id: $0, books: $1.map(\.1), observedAt: now) }
+            await finishScan(found)
         }
     }
 }

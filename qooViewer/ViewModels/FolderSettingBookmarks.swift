@@ -9,7 +9,7 @@ import Foundation
 ///
 /// - 控えを作るのは、設定を足した直後とアプリから離れるとき(`sync`)。ファイル選択のパネルで選んだ場所は、その起動の間は読めるので、
 ///   その間にブックマークを作れる。読めない場所(以前の版で足した、権限の無いフォルダ)は作れず、今までどおりパスだけになる。
-/// - 解決は画面の外で、繋がっていないボリュームとネットワークのボリュームのものはしない(秒単位で止まる。VolumeTable だけで判定)。
+/// - 解決は画面の外で、繋がっていないボリュームのものはしない(VolumeTable だけで判定)。
 ///   ゴミ箱の中へ移ったものは「動いた」にしない(ItemStatus.isInTrash)。
 ///
 /// ■ 置き場所(2026-12-13、窓口 C の C-1)
@@ -54,39 +54,33 @@ final class FolderSettingBookmarks {
         let known = records.anchorsNow(for: Array(wanted))
         let missing = wanted.filter { known[$0]?.bookmarkData == nil }
         // ブックマークの作成・解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-        let created = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> [String: Data] in
-            let mounts = FileSystem.volumes()
-            var created: [String: Data] = [:]
-            for path in missing where Self.isReachable(path, mounts: mounts) {
-                let url = URL(fileURLWithPath: path, isDirectory: true)
-                // 記録の共通の手順で作る(`BookRowAnchors.probe`)。
-                if let data = BookRowAnchors.probe(url, access: access).bookmarkData { created[path] = data }
-            }
-            return created
-        }
+        let mounts = FileSystem.volumes()
+        let reachable = Array(missing).filter { Self.isReachable($0, mounts: mounts) }
+        let created = zip(reachable, await FileSystem.each(reachable, at: { $0 }, urgency: .soon) { path, access in
+            // 記録の共通の手順で作る(`BookRowAnchors.probe`)。
+            BookRowAnchors.probe(URL(fileURLWithPath: path, isDirectory: true), access: access).bookmarkData
+        })
         // 待っている間に付け替わった設定(`relocate`。アプリへ戻った直後の追従など)には、古いパスで作ったブックマークを付けない
         // (付け替えた記録が手がかりを持って移っている)。札は今の設定のパスへ付ける。
         let current = paths()
         var entries: [String: BookRowAnchors?] = Dictionary(uniqueKeysWithValues: current.map { ($0, nil) })
-        for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
+        for (path, data) in created where current.contains(path) { if let data = data ?? nil { entries[path] = BookRowAnchors(bookmarkData: data) } }
         records.register(entries, owner: .folderSetting, recording: .kept)
     }
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
         let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
-        return await FileSystem.run(urgency: .soon) { access in
-            let volumes = ItemStatus.Volumes.current()
-            return snapshot.keys.sorted().compactMap { path -> FileSystemChange.Relocation? in
-                guard Self.isReachable(path, mounts: volumes.mounts), let data = snapshot[path] else { return nil }
-                // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
-                guard case .present(let url) = ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: volumes, access: access),
-                      PlaceKey(url) != PlaceKey(path: path)
-                else { return nil }
-                return .init(from: URL(fileURLWithPath: path, isDirectory: true),
-                             to: URL(fileURLWithPath: PlaceKey.trimmingTrailingSlashes(url.path), isDirectory: true))
-            }
-        }
+        let volumes = ItemStatus.Volumes.current()
+        let folders = snapshot.keys.sorted().filter { Self.isReachable($0, mounts: volumes.mounts) }
+        return await FileSystem.each(folders, at: { $0 }, urgency: .soon) { path, access -> FileSystemChange.Relocation? in
+            // 場所の割り出しは窓口 C(`ItemStatus.judge`)。ゴミ箱の中へ移ったものは「動いた」にしない。
+            guard case .present(let url) = ItemStatus.judge(.init(recordedPath: nil, bookmark: snapshot[path]), volumes: volumes, access: access),
+                  PlaceKey(url) != PlaceKey(path: path)
+            else { return nil }
+            return .init(from: URL(fileURLWithPath: path, isDirectory: true),
+                         to: URL(fileURLWithPath: PlaceKey.trimmingTrailingSlashes(url.path), isDirectory: true))
+        }.compactMap { $0 ?? nil }
     }
 
     /// 付け替えたパスへ控えの鍵を移す(アプリの中での移動・アプリの外での移動の両方)。ブックマークは同じもの(移動を追う)。
@@ -102,7 +96,6 @@ final class FolderSettingBookmarks {
     }
 
     nonisolated private static func isReachable(_ path: String, mounts: VolumeTable) -> Bool {
-        let url = FileSystem.fileURL(path: path, isFolder: true)  // 設定はフォルダ(ボリュームを見るだけ)
-        return !mounts.isOnDisconnectedVolume(url) && !mounts.traits(of: url).mayStall
+        !mounts.isOnDisconnectedVolume(FileSystem.fileURL(path: path, isFolder: true))  // 設定はフォルダ(ボリュームを見るだけ)
     }
 }

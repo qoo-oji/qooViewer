@@ -51,7 +51,7 @@ struct MetadataEditorWindow: View {
                     MetadataEditorContent(model: model, workspace: workspace, rulesStore: rulesStore,
                                           toolbarRequests: toolbarRequests)
                 } else {
-                    ProgressView()
+                    DelayedProgressIndicator()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -146,19 +146,13 @@ final class MetadataEditorModel {
     /// 手がかりの順(ブックマーク → レイアウト → メタデータ → コレクション)とゴミ箱の中を「見つからない」とする決まり
     /// (ItemStatus.usableURL。2026-10-04 の監査 O-11)は以前と同じ。見つからなければ nil(呼び出し側は素のパスを使う)。
     func locateBook(_ bookID: String) async -> URL? {
-        await Self.locateBook(bookID, records: metadataStore.records)
-    }
-
-    private static func locateBook(_ bookID: String, records: ItemRecords) async -> URL? {
-        let material = await StoredBookLocator.material(forBookID: bookID, records: records)
-        return await StoredBookLocator.check([material], purpose: .background)?.first?.usableURL
+        await StoredBookLocator.status(forBookID: bookID, records: metadataStore.records, purpose: .background).usableURL
     }
 
     /// 何冊もまとめて(`locateBook` と同じ解き方。1 回の FileSystem で)。
     func locateBooks(_ bookIDs: [String]) async -> [URL?] {
-        // 冊数に比例して長くなるので期限は付けない(2026-10-11 の規約監査 ―― 以前は選んだ冊数ぶんメインで同期に解いていた)。
         let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: metadataStore.records)
-        return (await StoredBookLocator.check(materials, purpose: .background, within: nil) ?? []).map(\.usableURL)
+        return await StoredBookLocator.check(materials, purpose: .background).map(\.usableURL)
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,
@@ -173,7 +167,10 @@ final class MetadataEditorModel {
         // ストアはアプリで 1 つずつなので、閉包が持っても窓を残さない。
         coverController = CoverOverrideController(target: .collectionCover, layoutStore: stores.layoutStore,
                                                   preferences: preferences,
-                                                  resolveURL: { [records = metadataStore.records] in await Self.locateBook($0, records: records) })
+                                                  resolveURL: { [records = metadataStore.records] in
+                                                      await StoredBookLocator.status(
+                                                          forBookID: $0, records: records, purpose: .background).usableURL
+                                                  })
     }
 
     /// 開くたびに進める番号(`close` で進む)。待っている間に閉じられた・作り直しが重なった `open` は、待ち終えてから何もしない
@@ -272,21 +269,17 @@ final class MetadataEditorModel {
         let serial = existenceSerial
         let task = Task { [weak self, weak workspace] in
             defer { self?.existenceTasks[serial] = nil }
-            // 前の確かめを待つのは期限まで(2026-10-05 の監査 A6-F3)。前の確かめが応答しない共有(hard の NFS)で戻らないと、以前は後から
-            // 並んだ確かめが全部いつまでも待ち、ファイルの変更のたびに 1 つずつ積もって、灰色の行も直らなくなった。期限を過ぎたら
-            // 並びを諦めて自分の確かめを進める(遅れて届く前の答えが後から当たっても、次の確かめで直る)。
-            if let previous {
-                _ = try? await FileSystem.withDeadline(Self.previousExistenceCheckWait) { await previous.value }
-            }
+            await previous?.value  // 応答しない場所があっても戻る(`FileSystem.each`)
             // 確かめの材料(本ごとに 5 つのストアのブックマークとアクセス権の判定)は、この Task の中で作る(表示の切り替えの
             // 監査の 17、2026-09-27)。以前は open の中でメインのまま全冊ぶん作ってから返っていたので、組み上がった一覧を
             // 描くのがその分遅れた。確かめ自体はもともと画面の外で、結果が届くのは後なので、材料を作る時が少し後になるだけ。
             await Task.yield()
             guard !Task.isCancelled, let probes = self?.makeProbes(bookIDs) else { return }
-            let located = await FileSystem.run(urgency: .soon) { access in
-                let volumes = ItemStatus.Volumes.current()
-                return probes.map { ($0.bookID, $0.locateAtRecordedPath(volumes: volumes, access: access)) }
-            }
+            let volumes = ItemStatus.Volumes.current()
+            // 応答しなかった本は外れる(前の色のまま)。
+            let located = await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access in
+                (probe.bookID, probe.locateAtRecordedPath(volumes: volumes, access: access))
+            }.compactMap(\.self)
             guard !Task.isCancelled, let self else { return }
             if let change {
                 // アプリの中の変更が契機の確かめは、**保存データを付け替えない**(2026-10-04 のレビューの R4-3)。旧 → 新は分かっていて、
@@ -302,7 +295,7 @@ final class MetadataEditorModel {
                         && !(FileSystemChange.mayAffect(bookID, displaced: displaced) && relocator.relocatedPath(for: bookID) != nil)
                 }.map(\.0))
                 guard let workspace else { return }
-                workspace.setMissing(missing.filter(workspace.contains), among: Set(bookIDs))
+                workspace.setMissing(missing.filter(workspace.contains), among: Set(located.map(\.0)))
                 return
             }
             // 登録済みの本のうち、アプリの外で名前を変えた本は付け替える(`relocateMovedBooks`)。一覧の行は付け替えの知らせで
@@ -310,14 +303,11 @@ final class MetadataEditorModel {
             let relocated = await self.relocateMovedBooks(located)
             guard !Task.isCancelled else { return }
             let missing = Set(located.filter { $0.1.result == .missing && !relocated.contains($0.0) }.map(\.0))
-            workspace?.setMissing(missing, among: Set(bookIDs))
+            workspace?.setMissing(missing, among: Set(located.map(\.0)))
         }
         existenceTasks[serial] = task
         lastExistenceTask = task
     }
-
-    /// 一部の確かめが、前に始めた確かめを待つ上限(`checkExistence` のコメント)。
-    private static let previousExistenceCheckWait: Duration = .seconds(10)
 
     /// 走っている実在の確かめをすべて取り消す(全冊の確かめを始め直すとき・閉じるとき。R4-4)。
     private func cancelExistenceChecks() {
@@ -587,7 +577,7 @@ enum MetadataEditorToolbarItems {
         openExtractionSettings: @escaping () -> Void
     ) -> some ToolbarContent {
         if let workspace, workspace.isWorking {
-            ToolbarItem { ProgressView().controlSize(.small) }
+            ToolbarItem { DelayedProgressIndicator(controlSize: .small) }
         }
         // 並びは利用者の指示(2026-09-21): すべて選択・メタデータを再生成・ロック・解析の設定・抽出の設定・対象外のフォルダ。
         ToolbarItem {
@@ -1048,10 +1038,9 @@ extension MetadataBookTableView {
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
             // 利用者が頼んだ「開く」なので `.userOpen`(繋がっていないボリュームへも繋ぎに行く)。
-            let material = await StoredBookLocator.material(forBookID: book.id, records: records)
-            let status = await StoredBookLocator.check([material], purpose: .userOpen)?.first
+            let status = await StoredBookLocator.status(forBookID: book.id, records: records, purpose: .userOpen)
             guard !Task.isCancelled else { return }
-            if let url = status?.usableURL {
+            if let url = status.usableURL {
                 BookWindowOpener.open(
                     BookOpenRequest(url), to: .newNormalWindow, from: nil,
                     launchCoordinator: launchCoordinator, openWindow: openWindow
@@ -1066,9 +1055,12 @@ extension MetadataBookTableView {
     fileprivate func showInFileBrowser(_ book: MetadataBookRow) {
         let preferences = preferences
         let openWindow = openWindow
-        Task { @MainActor in
+        pendingOpen.startInNewWindow { @MainActor in
             let url = await bookURL(book)
-            FileBrowserReveal.revealWithoutWindow(url, preferences: preferences, openWindow: openWindow)
+            guard !Task.isCancelled,
+                  let failure = await FileBrowserReveal.revealWithoutWindow(url, preferences: preferences, openWindow: openWindow)
+            else { return }
+            toast.show(failure.toast(name: url.lastPathComponent, locale: preferences.effectiveLocale))
         }
     }
 
@@ -1076,10 +1068,11 @@ extension MetadataBookTableView {
     fileprivate func addToCollection(_ books: [MetadataBookRow], collectionID: UUID) {
         let ids = books.map(\.id)
         let adding = collectionAdding
-        Task { @MainActor in
+        pendingOpen.startInNewWindow { @MainActor in
             let located = await model.locateBooks(ids)
             let urls = zip(ids, located).map { id, url in url ?? URL(filePath: id) }
-            adding.add(urls, to: collectionID) { [toast] in toast.show($0) }
+            guard !Task.isCancelled else { return }
+            await adding.add(urls, to: collectionID, in: nil) { [toast] in toast.show($0) }?.value
         }
     }
 
@@ -1097,21 +1090,23 @@ extension MetadataBookTableView {
         // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
         // 2026-10-11 の規約監査)。
         let paths = books.map(\.id)
-        Task { @MainActor in
-            let folders = await FileSystem.run { (access: borrowing FileAccess) -> [URL] in
-                var folders: [URL] = []
-                for path in paths {
-                    var folder = URL(filePath: path).deletingLastPathComponent()
-                    while folder.path != "/" && !access.exists(folder, followingLinks: true) {
-                        folder = folder.deletingLastPathComponent()
-                    }
-                    if folder.path != "/", !folders.contains(folder) { folders.append(folder) }
+        let locale = preferences.effectiveLocale
+        pendingOpen.startInNewWindow { @MainActor in
+            let found = await FileSystem.each(paths, at: \.self) { path, access -> URL? in
+                var folder = URL(filePath: path).deletingLastPathComponent()
+                while folder.path != "/" && !access.exists(folder, followingLinks: true) {
+                    folder = folder.deletingLastPathComponent()
                 }
-                return folders
+                return folder.path == "/" ? nil : folder
             }
-            guard !folders.isEmpty else {
+            guard !Task.isCancelled else { return }
+            var folders: [URL] = []
+            for case let folder?? in found where !folders.contains(folder) { folders.append(folder) }
+            let stalled = zip(paths, found).filter { $1 == nil }.map { URL(filePath: $0.0) }
+            if let message = BookOpenFailure.notRespondingMessage(stalled, locale: locale) {
+                toast.show(message.quotedForToast(locale: locale))
+            } else if folders.isEmpty {
                 UserFeedback.beep()
-                return
             }
             for folder in folders { NSWorkspace.shared.openWithoutWaiting(folder) }
         }

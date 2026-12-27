@@ -479,7 +479,8 @@ extension SecretFolderTests {
         let items = await Recording.$secretFoldersForTesting.withValue(matcher(temporary.file("secret"))) {
             await CollectionStore.makePendingItems(for: [secret, open])
         }
-        #expect(items.map(\.url.lastPathComponent) == ["b.cbz"])
+        #expect(items.items.map(\.url.lastPathComponent) == ["b.cbz"])
+        #expect(items.secretCount == 1)
     }
 
     @Test("カバーの指定は、シークレットフォルダの本では断り、何も書かない")

@@ -69,27 +69,23 @@ final class AutoRenameStore: ObservableObject {
         guard !legacy.isEmpty else { return }
         let known = records.anchorsNow(for: Array(legacy.keys))
         let wanted = legacy.filter { known[$0.key]?.bookmarkData == nil }
-        let created = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> [String: Data] in
-            let mounts = FileSystem.volumes()
-            var created: [String: Data] = [:]
-            for (path, oldData) in wanted {
-                let url = URL(fileURLWithPath: path, isDirectory: true)
-                guard !mounts.isOnDisconnectedVolume(url), !mounts.traits(of: url).mayStall else { continue }
-                var source: URL?
-                if (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder {
-                    source = url
-                } else {
-                    // 以前のスコープの無いブックマークはスコープ付きでは解かない(`.diagnosis` ―― 指す場所だけを知る)。繋がっていない
-                    // ボリュームへは上で見送り、ここでも繋ぎに行かず画面も出さない。
-                    source = try? access.resolveBookmark(oldData, purpose: .diagnosis).url
-                }
-                if let source, let data = BookRowAnchors.probe(source, access: access).bookmarkData { created[path] = data }
+        let mounts = FileSystem.volumes()
+        let folders = wanted.filter { !mounts.isOnDisconnectedVolume(FileSystem.fileURL(path: $0.key, isFolder: true)) }.map { ($0.key, $0.value) }
+        let created = zip(folders, await FileSystem.each(folders, at: \.0, urgency: .soon) { folder, access -> Data? in
+            let url = URL(fileURLWithPath: folder.0, isDirectory: true)
+            var source: URL?
+            if (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder {
+                source = url
+            } else {
+                // 以前のスコープの無いブックマークはスコープ付きでは解かない(`.diagnosis` ―― 指す場所だけを知る)。繋がっていない
+                // ボリュームへは上で見送り、ここでも繋ぎに行かず画面も出さない。
+                source = try? access.resolveBookmark(folder.1, purpose: .diagnosis).url
             }
-            return created
-        }
+            return source.flatMap { BookRowAnchors.probe($0, access: access).bookmarkData }
+        })
         let current = Set(rules.flatMap(\.targets).map(\.path))
         var entries: [String: BookRowAnchors?] = [:]
-        for (path, data) in created where current.contains(path) { entries[path] = BookRowAnchors(bookmarkData: data) }
+        for ((path, _), data) in created where current.contains(path) { if let data = data ?? nil { entries[path] = BookRowAnchors(bookmarkData: data) } }
         records.register(entries, owner: .autoRenameTarget, recording: .kept)
         changeTargets(.forgetBookmark)
     }

@@ -1162,27 +1162,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // 開く前に下調べする(DroppedBooks。ウインドウへのドロップと同じ): 開けないものは開かない(読み込みでエラーになり、
             // ホームのウインドウが残っていた)、複数の本は先頭を開いて残りを「次の本・前の本」でたどる。
-            // 下調べはファイルを読むので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-04 の監査 O-7 の付記)。
             // 先の回でシークレットウインドウへ回した本は入れない(O-9。ExternalOpenPreparation.prepare の routed)。
-            // 並びをシークレットフォルダの本とそれ以外に分けるのも、パスから URL を作るので同じ上で(splitBySecrecy)。
-            let (prepared, secretSplit) = await FileSystem.run { access in
-                let prepared = ExternalOpenPreparation.prepare(candidates, order: order, excluding: routed, access: access)
-                return (prepared, prepared.request.flatMap {
-                    ExternalOpenPreparation.splitBySecrecy($0, isSecret: SecretFolderStore.isSecretAppWide, access: access)
-                })
+            let prepared = await ExternalOpenPreparation.prepare(candidates, order: order, excluding: routed)
+            // 並びをシークレットフォルダの本とそれ以外に分けるのも、パスから URL を作るので FileSystem の上で(splitBySecrecy)。
+            var secretSplit: (secret: BookOpenRequest, other: BookOpenRequest)?
+            if let request = prepared.request {
+                secretSplit = await FileSystem.read(at: request.urls[0]) {
+                    ExternalOpenPreparation.splitBySecrecy(request, isSecret: SecretFolderStore.isSecretAppWide, access: $0)
+                } ?? nil
             }
             guard !Task.isCancelled, let self else { return }
             let locale = self.preferences?.effectiveLocale ?? AppLanguage.currentLocale
             // 渡されたものが全部、先の回で回した本だった(まとめ直しで足すものが無い)。
-            if prepared.request == nil, prepared.skipped == 0, !routed.isEmpty { return }
+            if prepared.request == nil, prepared.skipped == 0, prepared.notResponding.isEmpty, !routed.isEmpty { return }
             guard var request = prepared.request else {
                 // 本が 1 つも無い。開かずに、手前のウインドウに知らせる(起動した主ウインドウはそのままホームとして使う)。
                 self.isLaunchingToOpenDocuments = false
                 self.revealLaunchWindow()
-                let message = candidates.count == 1
-                    ? locale.text("“%@” can’t be opened as a book.", candidates[0].lastPathComponent)
-                    : locale.text("None of the items can be opened as a book.")
-                self.noticeTarget?.postViewerNotice(message)
+                self.noticeTarget?.postViewerNotice(prepared.refusal(of: candidates, locale: locale))
                 return
             }
             // **シークレットフォルダの本とふつうの本が混ざっていたら、シークレットの本だけを回し、残りはふつうに開く**(2026-10-05 の
@@ -1193,7 +1190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var takesFreshIntent = false
             if let secretSplit,
                BookWindowOpener.shouldOpenSecretBookPrivately(secretSplit.secret, opensPrivately: AppPreferences.isPrivateModeDefault) {
-                self.runExternalOpen(secretSplit.secret, skipped: 0, locale: locale, intent: intent)
+                self.runExternalOpen(secretSplit.secret, notice: nil, intent: intent)
                 request = secretSplit.other
                 takesFreshIntent = true
             }
@@ -1219,10 +1216,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     target.opening.open(request: request, intent: intent)
                 }
-                if prepared.skipped > 0 { target.postViewerNotice(BookOpening.skippedNotice(prepared.skipped, locale: locale)) }
+                if let notice = prepared.notice(locale: locale) { target.postViewerNotice(notice) }
                 return
             }
-            self.runExternalOpen(request, skipped: prepared.skipped, locale: locale, intent: takesFreshIntent ? nil : intent)
+            self.runExternalOpen(request, notice: prepared.notice(locale: locale), intent: takesFreshIntent ? nil : intent)
         }
     }
 
@@ -1273,7 +1270,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 2026-10-19 の実機: 最初の本の右に入れると、新しいタブが毎回そのすぐ右に割り込み、1・3・2 の順になった)。同じ本がもう開いていれば、
     /// その窓を前へ出す(StackNest が新しい鍵で書き直していれば読み込み直す ―― reloadIfStackNestReferenceChanged)。
     private func openStackNestReferences(_ references: [URL]) {
-        let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
         for url in references {
             let now = Date()
             if let burst = stackNestHandoffBurst, now.timeIntervalSince(burst.lastAt) < Self.externalOpenMergeWindow {
@@ -1281,7 +1277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 openStackNestReferenceInNewTab(url, nextTo: burst.previousURL)
             } else {
                 stackNestHandoffBurst = (url, now)
-                runExternalOpen(BookOpenRequest(url), skipped: 0, locale: locale, intent: nil)
+                runExternalOpen(BookOpenRequest(url), notice: nil, intent: nil)
             }
         }
     }
@@ -1373,7 +1369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `application(_:open:)` の続き(下調べを終えてから)。
     /// - Parameter intent: 頼まれた時点の開く意図。nil なら、番人を通って走る時点で取る(シークレットの本を先に回した残り。
     ///   `application(_:open:)` の openRest のコメント)。
-    private func runExternalOpen(_ request: BookOpenRequest, skipped: Int, locale: Locale, intent: BookOpening.Intent?) {
+    private func runExternalOpen(_ request: BookOpenRequest, notice: String?, intent: BookOpening.Intent?) {
         // メニューバーのメニューが開いている間に外部(AppleScript・openコマンド等)から本を
         // 渡された場合は、メニューが閉じるまで保留する。ウインドウの再利用でも新規作成でも、
         // ウインドウタイトルの変更・ウインドウの生成・FocusedValueの変化を伴い、開いている
@@ -1398,7 +1394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.externalOpenGroup?.openedIn = target
                 if target == nil, request.urls.count == 1 { self.externalOpenGroup?.openedInNewWindowBookURL = request.urls[0] }
             }
-            if skipped > 0 { target?.postViewerNotice(BookOpening.skippedNotice(skipped, locale: locale)) }
+            if let notice { target?.postViewerNotice(notice) }
         }
     }
 

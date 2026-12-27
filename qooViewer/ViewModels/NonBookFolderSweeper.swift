@@ -42,19 +42,19 @@ enum NonBookFolderSweeper {
         // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileSystem の上で(CLAUDE.md の
         // FileSystem の約束。以前は Task.detached。2026-10-05 の効率の監査)。
         let recordedVolumes = recordedVolumesByBookID
-        let targets = await FileSystem.run(urgency: .soon) { access in
-            let volumes = ItemStatus.Volumes.current()
-            let mounts = volumes.mounts
-            var currentVolumes: [String: String?] = [:]
-            return probes.filter { probe in
-                guard ExternalMoveSweeper.isLocallyReachable(probe.bookID, mounts: mounts),
-                      ItemStatus.isOnRecordedVolume(
-                          probe.bookID, recordedVolumeUUIDs: recordedVolumes[probe.bookID] ?? [], mounts: mounts,
-                          seen: &currentVolumes, access: access)
-                else { return false }
-                return probe.isNonBookFolderAtRecordedPath(volumes: volumes, access: access)
-            }.map(\.bookID)
+        let volumes = ItemStatus.Volumes.current()
+        // ネットワークのボリュームは見ない(フォルダごとに中を全部読むので、起動のたびの往復が多すぎる)。
+        let local = probes.filter {
+            let url = URL(fileURLWithPath: $0.bookID, isDirectory: false)
+            return !volumes.mounts.isOnDisconnectedVolume(url) && !volumes.mounts.traits(of: url).mayStall
         }
+        let isNonBook = await FileSystem.each(local, at: \.bookID, urgency: .soon) { probe, access in
+            var seen: [String: String?] = [:]
+            return ItemStatus.isOnRecordedVolume(
+                probe.bookID, recordedVolumeUUIDs: recordedVolumes[probe.bookID] ?? [], mounts: volumes.mounts, seen: &seen, access: access)
+                && probe.isNonBookFolderAtRecordedPath(volumes: volumes, access: access)
+        }
+        let targets = zip(local, isNonBook).filter { $1 == true }.map(\.0.bookID)
         guard !targets.isEmpty else { return 0 }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,

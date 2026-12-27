@@ -26,34 +26,30 @@ nonisolated struct HomeInspectorTagTarget: Hashable, Sendable {
     }
 }
 
-/// ネットワーク越しのタグの読み(**アプリ全体で 1 度に 1 本**)。`withDeadline` は待つのをやめるだけで I/O は続き、`FileSystem` は投入ごとに
-/// スレッドを起こすので、眠っている NAS で選び直すたびに 1 本ずつ塞いでいた。待っている頼みは自分より新しい頼みが来たら降りる
-/// (`isStillWanted`)ので、走っている 1 本が返った後に読むのは最新の頼みだけ。節は本とそれ以外で作り直される(`@StateObject` が別になる)ので、節ごとでなく共有する。
-/// ローカルの項目はここを通らない(応答しない共有に待たされない)。
+/// インスペクタが選んだ 1 件を読む口(タグと情報)。ネットワーク越しの項目は、矢印キーで選び続ける間は読まず、**アプリ全体で 1 度に 1 本**
+/// (眠っている NAS で選び直すたびに `FileSystem` のスレッドを 1 本ずつ塞がない)。ローカルの項目は待たされない。
 @MainActor
-final class HomeInspectorRemoteTagReads {
-    static let shared = HomeInspectorRemoteTagReads()
-    private var running: Task<Void, Never>?
+final class HomeInspectorReads {
+    static let shared = HomeInspectorReads()
+    private let turns = ReadTurns<Bool>()
 
-    /// - Returns: 読んだ結果。順番が来る前に要らなくなった・取り消されたら nil。
-    func perform<T: Sendable>(
-        isStillWanted: @MainActor () -> Bool, _ body: @escaping @Sendable (borrowing FileAccess) -> T
+    /// - Returns: 読んだ結果。要らなくなった・取り消された・応答しないなら nil。
+    func read<T: Sendable>(
+        at url: URL, isStillWanted: @MainActor () -> Bool = { true }, _ body: @escaping @Sendable (borrowing FileAccess) -> T
     ) async -> T? {
-        while let running {
-            await running.value
-            guard !Task.isCancelled, isStillWanted() else { return nil }
+        // ネットワーク越しかはリンクを辿ってから決める(`~/nas → /Volumes/NAS` の下は字面ではローカル)。ここでは共有に触らない。
+        guard await FileSystem.run({ access in FinderTagStore.leadsToNetworkVolume(url, access: access) }) else {
+            return await FileSystem.read(at: url, body)
         }
-        // 呼び出し側の取り消し・期限は読みへ伝えない(止まらない I/O が返るまで、次を走らせないため)。
-        let read = Task { await FileSystem.run({ access in body(access) }) }
-        running = Task { [weak self] in
-            _ = await read.value
-            self?.running = nil
+        try? await Task.sleep(for: .milliseconds(200))
+        // ほかのウインドウの頼みに順番を譲ったら(nil)、並び直す。
+        while !Task.isCancelled, isStillWanted() {
+            if let answer: T? = await turns.read(true, whenBusy: .latestWins, { await FileSystem.read(at: url, urgency: .soon, body) }) { return answer }
         }
-        return await read.value
+        return nil
     }
 }
 
-/// インスペクタの節の状態(2026-11-03)。読むのも書くのも `FileSystem` の上で、書くのは 1 つずつ順に。
 @MainActor
 final class HomeInspectorTagsModel: ObservableObject {
     /// 読めなかった理由(「タグ無し」とは区別して見せる)。
@@ -95,14 +91,14 @@ final class HomeInspectorTagsModel: ObservableObject {
     private var lastRead: (target: HomeInspectorTagTarget, location: FinderTagStore.Location)?
     /// 読み直しの番号(古い読み込みの結果で新しい表示を上書きしない)。
     private var readGeneration = 0
-    /// 変更は順に 1 つずつ(続けて足したときに、前の変更を読まないまま書かない)。
-    private var lastApply: Task<Void, Never>?
+    /// 同じ項目への変更は順に 1 つずつ(続けて足したときに、前の変更を読まないまま書かない)。
+    private var lastApply: [URL: Task<Void, Never>] = [:]
 
     /// 標準の色のメニューに出す名前の言語(`FinderTagColor.finderLocalization`。節を作るときに 1 回だけ引く ―― 設定と言語の照合なので、
     /// 欄に 1 文字打つたびの描き直しで引かない)。
     let finderLocalization = FinderTagColor.finderLocalization()
 
-    private let remoteReads: HomeInspectorRemoteTagReads
+    private let reads: HomeInspectorReads
     /// 読む直前に `FileSystem` の上で呼ばれる(**テストのための口**: 応答しない共有の代わりに待たせ、読みの本数を数える)。
     private let beforeRead: @Sendable (HomeInspectorTagTarget) -> Void
     /// 読まない場所(`DirectoryProbe`。**テストは自分の作業フォルダを渡す**: テストホストの一時フォルダは既定の一覧では保護下)。
@@ -110,19 +106,16 @@ final class HomeInspectorTagsModel: ObservableObject {
     private let categoryPrefixes: Set<String>
 
     init(
-        remoteReads: HomeInspectorRemoteTagReads? = nil,
+        reads: HomeInspectorReads? = nil,
         beforeRead: @escaping @Sendable (HomeInspectorTagTarget) -> Void = { _ in },
         protectedPrefixes: [String] = DirectoryProbe.protectedPrefixes,
         categoryPrefixes: Set<String> = DirectoryProbe.categoryProtectedPrefixes
     ) {
-        self.remoteReads = remoteReads ?? .shared
+        self.reads = reads ?? .shared
         self.beforeRead = beforeRead
         self.protectedPrefixes = protectedPrefixes
         self.categoryPrefixes = categoryPrefixes
     }
-
-    /// 応答しない共有で待ち続けない。
-    static let readLimit: Duration = .seconds(10)
 
     /// `target` を読む(変わったときは読み終わるまで「読み込み中」、同じ項目の読み直しなら今の表示のまま)。
     func load(_ target: HomeInspectorTagTarget) async {
@@ -134,24 +127,11 @@ final class HomeInspectorTagsModel: ObservableObject {
         self.target = target
         readGeneration &+= 1
         let generation = readGeneration
-        // ネットワーク越しかはリンクを辿ってから決める(`~/nas → /Volumes/NAS` の下は字面ではローカル)。ここでは共有に触らない。
-        let url = target.url
-        let isRemote = await FileSystem.run { access in FinderTagStore.leadsToNetworkVolume(url, access: access) }
-        guard !Task.isCancelled, generation == readGeneration else { return }
-        // ネットワーク越しは矢印キーで選び続ける間に読まない(眠っている NAS で 1 回ごとに `FileSystem` のスレッドを塞ぐ)。
-        if isRemote {
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled, generation == readGeneration else { return }
-        }
-        let (beforeRead, remoteReads) = (beforeRead, remoteReads)
+        let beforeRead = beforeRead
         let (prefixes, categories) = (protectedPrefixes, categoryPrefixes)
-        let read: @Sendable (borrowing FileAccess) -> ReadOutcome = { access in
+        let outcome = await reads.read(at: target.url, isStillWanted: { generation == readGeneration }) { access -> ReadOutcome in
             beforeRead(target)
             return Self.read(target, protectedPrefixes: prefixes, categoryPrefixes: categories, access: access)
-        }
-        let outcome: ReadOutcome? = try? await FileSystem.withDeadline(Self.readLimit) { [weak self] () -> ReadOutcome? in
-            guard isRemote else { return await FileSystem.run({ access in read(access) }) }
-            return await remoteReads.perform(isStillWanted: { [weak self] in self?.readGeneration == generation }, read)
         }
         guard !Task.isCancelled, generation == readGeneration, self.target == target else { return }
         guard let outcome else {
@@ -203,7 +183,7 @@ final class HomeInspectorTagsModel: ObservableObject {
             UserFeedback.beep()
             return nil
         }
-        let previous = lastApply
+        let previous = lastApply[target.url]
         // 弱く持たない: 窓を閉じるときの確定(`onDisappear`)は、節が消えた後でも最後まで書く。
         let task = Task {
             await previous?.value
@@ -229,7 +209,7 @@ final class HomeInspectorTagsModel: ObservableObject {
                 await self.reload()
             }
         }
-        lastApply = task
+        lastApply[target.url] = task
         return task
     }
 

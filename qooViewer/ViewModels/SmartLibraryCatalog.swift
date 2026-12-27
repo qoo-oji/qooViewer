@@ -83,28 +83,24 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 捨てる(探し直しを頼む)ときは `invalidateScan()` を通す。**探し終えた結果は、その集め直しが後の集め直しに取り消されても
     /// 覚える**(2026-09-27 の監査): 以前は取り消された集め直しが探し終えた結果を捨て、後の集め直しがもう一度探していた。探すのは
     /// ネットワーク上のフォルダでは数十秒かかり、メタデータの更新の知らせ(400ms ごとにまとめる)が続く間は、探し終えることが無かった。
-    /// **覚えるのは探し終えた結果だけ**(2026-10-25 の機能の ON/OFF の監査): 探すのは集め直しとは別の仕事(`scanning`)にし、
+    /// **覚えるのは探し終えた結果だけ**(2026-10-25 の機能の ON/OFF の監査): 探すのは集め直しとは別の仕事(`scanTurns`)にし、
     /// 集め直しを取り消しても止めない。それまでは集め直しの取り消しが FileSystem を通って探索まで届き(`FileSystem.run` は取り消しを
     /// 中へ伝える)、途中で戻った一覧 ―― 探し終えた起点の本だけ、探していた起点の本は無し ―― を探し終えた結果として覚え、
     /// 次の集め直しがそのまま並べ、corpus.json・catalog.json にも書いていた。
     private var scanned: (roots: [String], result: SmartLibraryScanner.Result)?
     /// `scanned` を捨てるたびに進める番号。探している間に探し直しを頼まれたら、その探した結果は覚えない(古い)。
     private var scanEpoch = 0
-    /// 探している最中の探索(`scan(roots:)`)。同じ場所・同じ `scanEpoch` を頼んだ集め直しは、新しく探さずにこれを待つ。
-    private var scanning: (roots: [String], epoch: Int, task: Task<SmartLibraryScanner.Result?, Never>)?
+    /// 探索(`scan(roots:)`)。同じ場所を探している最中の頼みは、新しく探さずにその答えを待つ。
+    private let scanTurns = ReadTurns<[String]>()
+    private var hasUnansweredRoots = false
     /// 「タグを更新」の読み直し(`refreshTags`)。
     private var tagRefresh: Task<Void, Never>?
-    /// 「タグを更新」の読み方(**テストのための口**: 応答しない共有の代わりに待たせる)。
-    var tagRefreshReader: @Sendable (inout [SmartLibraryScanner.ScannedBook], borrowing FileAccess) -> Void = {
-        SmartLibraryScanner.readTags(of: &$0, access: $1)
-    }
 
     private func invalidateScan() {
         scanned = nil
         scanEpoch &+= 1
         // 探している最中のものは古い(探し直し・ボリュームの着脱・機能 OFF)。止める ―― 取り消しは FileSystem を通って探索の中へ届く。
-        scanning?.task.cancel()
-        scanning = nil
+        scanTurns.cancelAll()
         // 読み直している本の一覧も古い(結果は `scanEpoch` を見て捨てる)。**ボタンはここで戻す**: 取り消しが届いても、応答しない共有の
         // `getxattr` が返るまで読み直しは終わらず、その間「タグを更新」が押せないままになる。
         tagRefresh?.cancel()
@@ -117,22 +113,26 @@ final class SmartLibraryCatalog: ObservableObject {
     ///
     /// 待っている集め直しが取り消されても探索は止まらない(`Task.value` を待つことは、待たれる仕事を取り消さない)。
     private func scan(roots: [String]) async -> SmartLibraryScanner.Result? {
-        let epoch = scanEpoch
-        if let scanning, scanning.roots == roots, scanning.epoch == epoch { return await scanning.task.value }
-        scanning?.task.cancel()
-        let task = Task<SmartLibraryScanner.Result?, Never> { [weak self] in
-            let result = await FileSystem.run { (access: borrowing FileAccess) -> SmartLibraryScanner.Result? in
-                let result = SmartLibraryScanner.scan(roots: roots, access: access)
-                // 探索は取り消されると途中で戻る(探し終えた起点の本だけを返す)。そうなった回は結果ごと捨てる。
-                return Cancellation.isRequestedInCurrentScope ? nil : result
+        if !scanTurns.isReading(roots) { scanTurns.cancelAll() }
+        return await scanTurns.read(roots, whenBusy: .join) { [weak self] () -> SmartLibraryScanner.Result? in
+            // 応答しない対象フォルダが残っている間の探し直しは、止まった読み取りの場所を読まない(止まったスレッドを積まない)。
+            var result = await SmartLibraryScanner.scan(roots: roots, urgency: self?.hasUnansweredRoots == true ? .soon : .userIsWaiting)
+            guard let self else { return nil }
+            // 取り消された回の分も覚える。止まった読み取りは取り消しても見切るまで戻らず、次の探し直しはそれを待つので、忘れると同じ場所を
+            // もう一度見切るまで待つ(2026-12-27 の実機検証: 応答しない間に「本を探し直す」を押すと 61.8 秒、覚えると 31.4 秒)。
+            self.hasUnansweredRoots = !result.unansweredRoots.isEmpty
+            // 探索は取り消されると途中で戻る(探し終えた起点の本だけを返す)。そうなった回は結果ごと捨てる。
+            guard !Task.isCancelled else { return nil }
+            // 応答しない対象フォルダの本は、今並べているものを残す(応答が戻れば `handleVolumeChange` で探し直す)。
+            if self.hasUnansweredRoots {
+                result.books += self.books.filter { PlaceKey.path($0.id, isAtOrUnderAnyOf: Set(result.unansweredRoots)) }.map {
+                    .init(path: $0.id, isFolder: $0.kind == .folder, creationDate: $0.creationDate, modificationDate: $0.modificationDate,
+                          fileSize: $0.fileSize, addedDate: $0.dateAdded, thumbnailKey: $0.thumbnailKey, tags: $0.tags)
+                }
             }
-            guard let self, let result, epoch == self.scanEpoch else { return nil }
             if roots == self.scanRoots() { self.scanned = (roots, result) }
-            if self.scanning?.epoch == epoch, self.scanning?.roots == roots { self.scanning = nil }
             return result
-        }
-        scanning = (roots, epoch, task)
-        return await task.value
+        } ?? nil
     }
     private var generation = 0
     /// 保存した前回の一覧の読み込みが古くなったかの番号(`restoreCacheIfNeeded`)。機能を OFF にしたときだけ進める。
@@ -284,19 +284,14 @@ final class SmartLibraryCatalog: ObservableObject {
         isRefreshingTags = true
         let epoch = scanEpoch
         let books = known.result.books
-        let reader = tagRefreshReader
         let task = Task { [weak self] in
-            let updated = await FileSystem.run { (access: borrowing FileAccess) -> [SmartLibraryScanner.ScannedBook]? in
-                var books = books
-                reader(&books, access)
-                return Cancellation.isRequestedInCurrentScope ? nil : books
-            }
+            let updated = await SmartLibraryScanner.readingTags(of: books)
             // 読んでいる間に探し直しを頼まれた・機能を切られたら捨てる(探し直せばタグも読む)。旗は `invalidateScan` が戻してあり、
             // ここで触ると、後から始めた読み直しの旗を落とす。
             guard let self, epoch == self.scanEpoch else { return }
             self.isRefreshingTags = false
             self.tagRefresh = nil
-            guard let updated, !Task.isCancelled, var current = self.scanned, current.roots == roots else { return }
+            guard !Task.isCancelled, var current = self.scanned, current.roots == roots else { return }
             current.result.books = updated
             self.scanned = current
             // 待たせずに世代を進める(走っている集め直しが、古いタグの結果を `scanned` へ書き戻さないように)。
@@ -390,7 +385,8 @@ final class SmartLibraryCatalog: ObservableObject {
             // 2. 探した本の一覧を記録する(メタデータを作るのはメタデータ生成。記録の残るウインドウが出ている間だけ ――
             //    シークレットウインドウだけで出した本は記録しない。`persistingCount`)。
             if self.persistingCount > 0 {
-                self.corpusStore?.recordSmartLibraryScan(roots: roots, bookIDs: scan.books.map(\.path),
+                let answered = roots.filter { !PlaceKey.path($0, isAtOrUnderAnyOf: Set(scan.unansweredRoots)) }
+                self.corpusStore?.recordSmartLibraryScan(roots: answered, bookIDs: scan.books.map(\.path),
                                                          isTruncated: scan.isTruncated)
             }
             // 3. 組み立てる(画面の外で)。メタデータは DB の値(メタデータ生成が書く)。行がまだ無い本はメタデータ生成の読み。

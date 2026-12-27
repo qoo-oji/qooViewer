@@ -494,15 +494,14 @@ final class MetadataWorkspace {
             else { return nil }
             // 利用者が手を入れた行(ロック・直した欄・ルールセット)には、本の場所の手がかり(識別子とブックマーク)を持たせる。
             // 無いと、アプリの外で名前を変えたときに行が古いパスに取り残される(開いたときの追従は識別子、起動後の追従は
-            // ブックマークで探す。2026-09-22 の監査)。手がかりはストアが「まだ無いときだけ」書く。見つからない本とネットワークの
-            // 本には触らない(外で作るにしても、応答しない共有で FileSystem のスレッドを塞がないように)。
+            // ブックマークで探す。2026-09-22 の監査)。手がかりはストアが「まだ無いときだけ」書く。見つからない本には触らない。
             if state != BookMetadataRowState(isLocked: false), !missing.contains(id) {
                 // `URL(fileURLWithPath:)`(isDirectory 無し)はフォルダかどうかを lstat する ―― 下のネットワークの判定より前に触っていた
                 // (2026-10-06 の応答性の点検 R3-6)。パスから作るだけにする。
                 let url = URL(filePath: target)
                 if mounts == nil { mounts = FileSystem.volumes() }
                 // 手がかりが足りているか(項目ごとの記録 ―― 窓口 C)は、下の仕事の中で確かめる。
-                if let mounts, !mounts.isOnDisconnectedVolume(url), !mounts.traits(of: url).mayStall {
+                if let mounts, !mounts.isOnDisconnectedVolume(url) {
                     deferred.append(target)
                 }
             }
@@ -522,11 +521,10 @@ final class MetadataWorkspace {
                 let recorded = await store.records.anchors(for: ids)
                 let ids = ids.filter { BookRowAnchors.isIncomplete(recorded[$0]) }
                 guard !ids.isEmpty else { return }
-                let locators = await FileSystem.run(urgency: .soon) { access in
-                    Dictionary(ids.map { ($0, BookMetadataStore.makeLocator(for: access.fileURL(path: $0), access: access)) },
-                               uniquingKeysWith: { a, _ in a })
+                let locators = await FileSystem.each(ids, at: { $0 }, urgency: .soon) { id, access in
+                    BookMetadataStore.makeLocator(for: access.fileURL(path: id), access: access)
                 }
-                store.fillLocators(locators)
+                store.fillLocators(Dictionary(zip(ids, locators).compactMap { id, made in made.map { (id, $0) } }, uniquingKeysWith: { a, _ in a }))
             }
         }
         refreshFromGenerator()

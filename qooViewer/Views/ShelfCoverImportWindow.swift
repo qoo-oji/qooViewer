@@ -61,7 +61,7 @@ private struct ShelfCoverImportContentView: View {
             if !viewModel.rows.isEmpty {
                 rowTable
             } else if viewModel.isLoading {
-                ProgressView()
+                DelayedProgressIndicator()
             } else {
                 ContentUnavailableView(
                     "No Collection Covers Loaded",
@@ -97,7 +97,7 @@ private struct ShelfCoverImportContentView: View {
                 .disabled(viewModel.rows.isEmpty || viewModel.isApplying)
 
             if viewModel.isApplying {
-                ProgressView().controlSize(.small)
+                DelayedProgressIndicator(controlSize: .small)
             }
 
             Button("Import Collection Covers", systemImage: "square.and.arrow.down") {

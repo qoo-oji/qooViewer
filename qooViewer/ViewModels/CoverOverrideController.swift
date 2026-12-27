@@ -164,10 +164,6 @@ final class CoverOverrideController: ObservableObject {
     /// 枠を待っている呼び出し。待っている間に取り消されたものは列から外して起こす(`acquireNameLoadSlot`)。
     private var nameLoadWaiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
 
-    /// 枠を取った 1 冊の読み込みを待つ上限(2026-10-25 のハング・クラッシュの監査 #13)。応答しない共有の本 2 冊で枠が埋まると、
-    /// ほかの本の名前・表紙がいつまでも出なかった。過ぎたら待つのをやめて枠を返す(読み込みには中止を伝える。I/O 自体は止まらない)。
-    private static let bookLoadLimit: Duration = .seconds(60)
-
     init(
         target: Target, layoutStore: LayoutStore, preferences: AppPreferences,
         resolveURL: @escaping @MainActor (String) async -> URL?
@@ -353,7 +349,7 @@ final class CoverOverrideController: ObservableObject {
         // シークレットフォルダの本かは BookLoader.load が決める(要求 Q38。ここでは重ねない)。
         let cachesPageList = usesPageListCache
         let caches = diskCaches
-        return try? await FileSystem.withDeadline(Self.bookLoadLimit) {
+        return try? await FileSystem.withDeadline {
             await CoverImageResolver.coverImage(
                 bookAt: bookURL, snapshot: snapshot, maxPixelSize: maxPixelSize,
                 cachesPageList: cachesPageList, caches: caches
@@ -408,7 +404,7 @@ final class CoverOverrideController: ObservableObject {
         defer { scope.end() }
         let cachesPageList = usesPageListCache
         let caches = diskCaches
-        return try? await FileSystem.withDeadline(Self.bookLoadLimit) {
+        return try? await FileSystem.withDeadline {
             try await BookLoader.load(from: url, cachesPageList: cachesPageList, caches: caches)
         }
     }

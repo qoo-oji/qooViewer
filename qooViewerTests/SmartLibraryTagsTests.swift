@@ -101,7 +101,7 @@ struct SmartLibraryTagsTests {
     }
 
     @Test("探すときにタグを読む(書庫・フォルダの本・タグ無し。ネットワークボリュームも同じ扱い)")
-    func scannerReadsTags() throws {
+    func scannerReadsTags() async throws {
         for isRemote in [false, true] {
             let folder = try TemporaryDirectory("smart-tags")
             if isRemote { NetworkVolumeReading.treatAsRemoteForTesting(folder.url) }
@@ -120,7 +120,7 @@ struct SmartLibraryTagsTests {
             info[9] = 4 << 1
             #expect(setxattr(label.path, FinderTagStore.finderInfoAttribute, info, 32, 0, 0) == 0)
 
-            let result = SmartLibraryScanner.scan(roots: [folder.url.path], protectedPrefixes: [])
+            let result = await SmartLibraryScanner.scan(roots: [folder.url.path], protectedPrefixes: [])
             let byName = Dictionary(uniqueKeysWithValues: result.books.map { (($0.path as NSString).lastPathComponent, $0.tags) })
             #expect(byName["tagged.zip"] == .some(["レッド", "自作"]))
             #expect(byName["plain.zip"] == .some([]))
@@ -174,41 +174,6 @@ struct SmartLibraryTagsTests {
         await catalog.waitForPendingSaves()
     }
 
-    @Test("タグの読みの取り消しは 1 冊ごとに見る(応答しない共有で読み続けない)")
-    func readTagsChecksCancellationPerBook() {
-        var books = (0..<5).map {
-            SmartLibraryScanner.ScannedBook(path: "/架空/\($0).zip", isFolder: false, creationDate: nil, modificationDate: nil, fileSize: nil)
-        }
-        let scope = Cancellation()
-        var reads = 0
-        Cancellation.withScope(scope) {
-            SmartLibraryScanner.readTags(of: &books) { _, _ in
-                reads += 1
-                if reads == 2 { scope.request() }
-                return .tags([FinderTag(rawValue: "A")])
-            }
-        }
-        #expect(reads == 2)
-        #expect(books.map(\.tags) == [["A"], ["A"], nil, nil, nil])
-    }
-
-    /// 読みを止めておける箱(応答しない共有の代わり)。
-    nonisolated private final class StuckReads: @unchecked Sendable {
-        private let lock = NSLock()
-        private var calls = 0
-        private let gates = [DispatchSemaphore(value: 0), DispatchSemaphore(value: 0)]
-
-        func read() {
-            let index = lock.withLock {
-                calls += 1
-                return calls - 1
-            }
-            gates[index].wait()
-        }
-        var callCount: Int { lock.withLock { calls } }
-        func open(_ index: Int) { gates[index].signal() }
-    }
-
     @Test("読み直し中に探し直しを頼むとボタンはすぐ戻る。古い読みが後で返っても、新しい読み直しの状態を壊さない")
     func invalidationReleasesTheRefreshButton() async throws {
         let library = try InMemoryLibrary(label: "smart-tags")
@@ -225,14 +190,14 @@ struct SmartLibraryTagsTests {
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
                                           records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")),
                                           volumeChanges: Empty().eraseToAnyPublisher())
-        let stuck = StuckReads()
-        catalog.tagRefreshReader = { _, _ in stuck.read() }
+        let stalls = [StallTesting(holding: folder.url), StallTesting(holding: folder.url)]
+        defer { stalls.forEach { $0.release() } }
         catalog.activate()
         #expect(await eventuallyHere { catalog.hasLoaded && !catalog.isLoading && catalog.books.count == 1 })
 
-        let firstRefresh = try #require(catalog.refreshTags())
+        let firstRefresh = try #require(FileSystem.$stalling.withValue(stalls[0]) { catalog.refreshTags() })
         #expect(catalog.isRefreshingTags)
-        #expect(await eventuallyHere { stuck.callCount == 1 })
+        #expect(await eventuallyHere { stalls[0].waitingCount == 1 })
 
         // 読みが返らなくても、探し直しを頼めばすぐ押せるようになる。
         try setTags(["B"], at: file)
@@ -241,15 +206,15 @@ struct SmartLibraryTagsTests {
         // 探し直しが終わった(探した結果の新しいタグが並んだ)ところで次を押す。
         #expect(await eventuallyHere { !catalog.isLoading && catalog.books.first?.tags == ["B"] })
 
-        let secondRefresh = try #require(catalog.refreshTags())
-        #expect(await eventuallyHere { stuck.callCount == 2 })
+        let secondRefresh = try #require(FileSystem.$stalling.withValue(stalls[1]) { catalog.refreshTags() })
+        #expect(await eventuallyHere { stalls[1].waitingCount == 1 })
 
         // 古い読みが返っても、走っている新しい読み直しの旗は落とさない。
-        stuck.open(0)
+        stalls[0].release()
         await firstRefresh.value
         #expect(catalog.isRefreshingTags)
 
-        stuck.open(1)
+        stalls[1].release()
         await secondRefresh.value
         #expect(!catalog.isRefreshingTags)
         catalog.deactivate()

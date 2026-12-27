@@ -19,6 +19,7 @@ final class ViewerExport: ObservableObject {
     @Published var imageErrorMessage: String?
     /// 保存パネルの前に、StackNest の本のページを取り寄せている間(待ちの回転表示を出す)。
     @Published private(set) var isPreparingImage = false
+    private var isFetchingImage = false
     /// 進行中の「本の書き出し」(OpenBookExportSheetの表示状態を兼ねる)。nilなら何も出ていない。
     @Published var bookExport: BookExportRequest?
     /// 環境設定「書き出したあとの動作」が「毎回確認」のときに、書き出しを終えた直後に出すシートの表示状態。
@@ -71,7 +72,9 @@ final class ViewerExport: ObservableObject {
         // 取り寄せ、1 ページの書き出しはそのバイト列をそのまま書く(2026-10-18 のレビュー: 以前は形式のためとパネルの後の 2 回取り、
         // 見開きは名前の jpg のまま PNG のページも JPEG で書き出していた)。
         let formatFromContent = !viewModel.book.pageNamesShowFormat
-        isPreparingImage = formatFromContent
+        WaitIndicator.afterDelay { [weak self] in self?.isPreparingImage = self?.isFetchingImage == true }
+        isFetchingImage = formatFromContent
+        defer { isFetchingImage = false }
         let fileName: String
         let fileExtension: String
         var fetched: Data?
@@ -99,6 +102,7 @@ final class ViewerExport: ObservableObject {
             fileName = ImageExporter.defaultMergedFileName(
                 leadingPage: pages[leading], trailingPage: pages[trailing], fileExtension: fileExtension)
         }
+        isFetchingImage = false
         isPreparingImage = false
 
         let panel = ChoosingPanel.save(
@@ -138,15 +142,15 @@ final class ViewerExport: ObservableObject {
     /// 右クリック →「本の書き出し」→ 形式を選んだとき。保存先を決めて(BookExportRequest.make)、シートを出す。
     func startBookExport(
         format: BookExportFormat, of viewModel: ViewerViewModel, preferences: AppPreferences,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore, window: NSWindow?
+        bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore, window: NSWindow?, in opening: BookOpening
     ) {
         guard bookExport == nil else { return }
         let book = viewModel.book
-        Task {
+        Task { [weak opening] in
             guard let request = await BookExportRequest.make(
                 book: book, format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                usesPageListCache: !viewModel.skipsPersistence, window: window
+                usesPageListCache: !viewModel.skipsPersistence, window: window, in: opening
             ) else { return }
             // 待つ間に別の頼みが出ていたり、メニューバーから別の本へ移っていたら、シートは出さない。
             guard bookExport == nil, viewModel.book.id == book.id else { return }

@@ -14,7 +14,7 @@ extension InMemoryLibrary {
         let corpus = corpus ?? MetadataCorpusStore(records: records)
         let generator = MetadataGenerator(
             metadataStore: metadata, rulesStore: metadataRules, corpusStore: corpus, secretFolders: secretFolders,
-            knownBooks: { knownBooks }, probe: { Set($0) })
+            knownBooks: { knownBooks }, probe: { $0.reduce(into: [:]) { $0[$1] = true } })
         for book in books { generator.noteBookOpened(book) }
         return generator
     }

@@ -93,7 +93,7 @@ struct CollectionAutoFolderRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                 // 「アクセスを許可」は**フォルダが実在するときだけ**押せる。無い場所への
                 // 許可を求めるパネルは開いても意味が無い。場所は空けたまま隠す(上と同じ理由)。
-                Button("Grant Access") { if let folder { grantAccess(to: folder) } }
+                GrantAccessButton(title: "Grant Access", folder: folder, message: locale.text("Grant access to this folder."))
                     .font(.caption)
                     .fixedSize()
                     .disabled(advice != .needsAccess)
@@ -218,24 +218,14 @@ struct CollectionAutoFolderRow: View {
     /// フォルダかどうかは `FileSystem` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
     private func adoptDroppedFolder(_ urls: [URL]) {
         Task { @MainActor in
-            let dropped = await FileSystem.run { (access: borrowing FileAccess) -> URL? in
-                urls.first { url in
-                    (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
-                }
+            let areFolders = await FileSystem.each(urls, at: \.path) { url, access in
+                (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
             }
-            guard let dropped else { return }
+            guard let dropped = zip(urls, areFolders).first(where: { $1 == true })?.0 else {
+                return BookOpenFailure.alertNotResponding(zip(urls, areFolders).filter { $1 == nil }.map(\.0))
+            }
             await folderAccess.add(url: dropped)
             folder = dropped
-        }
-    }
-
-    /// 権限の付いていないフォルダ(落とされたファイルの親など)への許可を求める(FolderAccessStore.requestAccess)。
-    private func grantAccess(to folder: URL) {
-        Task {
-            _ = await folderAccess.requestAccess(
-                toFolder: folder, message: locale.text("Grant access to this folder."),
-                locale: locale
-            )
         }
     }
 }
@@ -246,24 +236,17 @@ struct CollectionAutoFolderRow: View {
 /// 直列の DispatchQueue に載せていた(塞がるのはそのキューの 1 本だけ)。2026-12-17 の段 3 で、ほかのブロッキングする確かめと同じ
 /// `FileSystem.run` に載せた(判定の窓口 C がファイルへ触る取っ手を受け取るため。欄が確かめるのはフォルダを選び直したときだけ)。
 ///
-/// **待つのは `limit` まで**(2026-10-25 のハング・クラッシュの監査 A7-3)。以前は期限が無く、1 度キューが止まると、後のすべての
-/// 確かめ(どのコレクションの自動登録フォルダでも)が答えを待ち続けた。期限を過ぎたら nil(分からない)を返す ―― キューの
-/// 後ろに並んだ確かめも、止まっている間は期限で nil になる。
 nonisolated enum FolderExistenceProbe {
-    static let limit: Duration = .seconds(10)
-
-    /// - Returns: フォルダがあるか。期限までに答えが返らなければ nil。
+    /// - Returns: フォルダがあるか。応答しなければ nil。
     static func isDirectory(atPath path: String) async -> Bool? {
-        try? await FileSystem.withDeadline(limit) {
-            await FileSystem.run { access in
-                // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は
-                // `fileExists` を自分で呼んでいた)。欄は許可を問わず、そのパスにフォルダが在るかだけを答える(案内は欄が許可を別に見る)。
-                if case .present = ItemStatus.judgeFolder(
-                    atPath: path, recordedVolume: nil, hasAccess: true, bookmark: nil, followsLink: true, volumes: .current(),
-                    access: access
-                ) { return true }
-                return false
-            }
+        await FileSystem.read(at: URL(filePath: path)) { access in
+            // 判定は窓口 C(`ItemStatus.judgeFolder`。同期フォルダ・自動リネームの対象フォルダと同じ口。2026-12-17 ―― 以前は
+            // `fileExists` を自分で呼んでいた)。欄は許可を問わず、そのパスにフォルダが在るかだけを答える(案内は欄が許可を別に見る)。
+            if case .present = ItemStatus.judgeFolder(
+                atPath: path, recordedVolume: nil, hasAccess: true, bookmark: nil, followsLink: true, volumes: .current(),
+                access: access
+            ) { return true }
+            return false
         }
     }
 }

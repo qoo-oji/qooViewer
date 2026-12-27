@@ -223,25 +223,17 @@ struct HomeInspectorFileInfoSection: View {
 nonisolated enum HomeInspectorFolderSize {
     enum Outcome: Equatable, Sendable {
         case measuring
-        /// 数えた大きさ。`isPartial` は数え切れなかった(件数・時間の上限)。
+        /// 数えた大きさ。`isPartial` は数え切れなかった(件数の上限)。
         case measured(Int64, isPartial: Bool)
         case unavailable
     }
 
     /// 数える件数の上限(巨大なフォルダで延々と回さない)。
     static let itemLimit = 200_000
-    /// 待つ上限。
-    static let timeLimit: Duration = .seconds(20)
 
-    /// FileSystem の上で数える(期限付き。選び直したら取り消す)。
+    /// FileSystem の上で数える(選び直したら取り消す)。
     static func measure(_ folder: URL) async -> Outcome {
-        do {
-            return try await FileSystem.withDeadline(timeLimit) {
-                await FileSystem.run { access in sum(folder, access: access) }
-            }
-        } catch {
-            return .unavailable
-        }
+        await FileSystem.read(at: folder) { access in sum(folder, access: access) } ?? .unavailable
     }
 
     /// **ブロッキングする。** 取り消し(`Cancellation`)を 256 件ごとに見る。

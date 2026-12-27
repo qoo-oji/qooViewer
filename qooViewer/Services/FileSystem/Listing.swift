@@ -98,6 +98,7 @@ nonisolated extension FileAccess {
             errorHandler: { url, error in
                 // 子の 1 件が読めないだけなら続ける(その項目は欄の欠けた項目になる)。
                 if url.standardizedFileURL.path == folderPath { rootError = error }
+                _ = ItemProblem(foundationError: error)  // 場所の失敗なら `FileSystem.each` に伝わる(途中までの一覧を全部と思わない)
                 return true
             }
         ) else {
@@ -225,7 +226,7 @@ nonisolated extension FileAccess {
         _ folder: URL, _ options: ListOptions, _ body: (URL, ItemKind?) throws -> Bool
     ) throws {
         let folderPath = folder.path
-        guard let directory = opendir(folderPath) else { throw ItemProblem(errno: errno) }
+        guard let directory = opendir(folderPath) else { throw ItemProblem(errno: errno, at: folderPath) }
         defer { closedir(directory) }
         let base = URL(filePath: folderPath, directoryHint: .isDirectory)
         while let entry = readdir(directory) {
@@ -268,6 +269,7 @@ nonisolated extension FileAccess {
     // MARK: 補助
 
     private func checkCancellation(_ counter: inout Int) throws {
+        Cancellation.noteProgress()
         counter += 1
         if counter % 256 == 0, Cancellation.isRequestedInCurrentScope { throw CancellationError() }
     }
@@ -275,7 +277,10 @@ nonisolated extension FileAccess {
     /// 根が無い・フォルダでない。stat の失敗はどの番号でも「無い」(以前の一覧の `fileExists(atPath:isDirectory:)` と同じ)。
     private func requireFolder(_ folder: URL) throws {
         var status = stat()
-        guard stat(folder.path, &status) == 0 else { throw ItemProblem.notFound }
+        guard stat(folder.path, &status) == 0 else {
+            _ = ItemProblem(errno: errno, at: folder.path)  // 場所の失敗なら `FileSystem.each` に伝わる
+            throw ItemProblem.notFound
+        }
         guard status.st_mode & S_IFMT == S_IFDIR else { throw ItemProblem.notFound }
     }
 

@@ -125,8 +125,6 @@ final class AppStores: ObservableObject {
     private var fileSystemChangeSubscription: AnyCancellable?
     /// フォルダの許可が裏の解決で開いた知らせの購読(`FolderAccessStore.accessGained`)。
     private var folderAccessGainedSubscription: AnyCancellable?
-    /// 起動時の掃除が、フォルダの許可の裏の解決を待つ上限(init の中の掃除のコメント)。
-    nonisolated static let launchFolderAccessWaitLimit: Duration = .seconds(10)
     /// 環境設定「ライブラリを有効にする」の購読(`applyLibraryFeature`)。
     private var libraryFeatureSubscription: AnyCancellable?
     /// 環境設定「ファイルブラウザを有効にする」の購読(`applyFileBrowserFeature`)。
@@ -281,7 +279,7 @@ final class AppStores: ObservableObject {
                 let probes = BookExistenceProbe.make(
                     bookIDs: bookIDs.filter { !mounts.isOnDisconnectedVolume(URL(fileURLWithPath: $0, isDirectory: false)) },
                     records: metadata.records, folderAccess: access)
-                return await Self.probeExistence(probes, mounts: mounts)
+                return await Self.probeExistence(probes)
             })
         smartLibraryCatalog = SmartLibraryCatalog(
             metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, records: records,
@@ -370,7 +368,7 @@ final class AppStores: ObservableObject {
                 // 応答しない共有の許可があると解決が戻らないので、待つのは期限まで(過ぎたら今の許可で進む ―― 見送った本は消さない側に
                 // 倒れるだけ。BookExistenceProbe)。
                 let folderAccess = self.folderAccess
-                _ = try? await FileSystem.withDeadline(Self.launchFolderAccessWaitLimit) { @MainActor in
+                _ = try? await FileSystem.withDeadline { @MainActor in
                     await folderAccess.waitForPendingResolutions()
                 }
                 // フォルダの設定が先(フォルダごと動いた本は、フォルダの付け替えでまとめて付いていく)。
@@ -565,31 +563,13 @@ final class AppStores: ObservableObject {
         await bookmarks.sync()
     }
 
-    /// メタデータ生成の「行の無い本は記録どおりの場所にあるか」(`MetadataGenerator` の `probe`)。**1 冊ごとに期限を付け、期限を
-    /// 過ぎたボリュームの残りは確かめない**(2026-09-23 の 3 回目の監査の中 9)。以前は 1 つの `Task.detached` で全冊を順に確かめ、
-    /// 期限も無かったので、応答しない共有(繋がったまま眠った NAS など。1 冊 30 秒)があると生成の列全体がそこで待ち、メタデータの
-    /// 編集ウインドウが開き終わらなかった。確かめられなかった本は「無い」の側に入る(この起動の間だけ。ボリュームを付け直せば忘れる)。
-    nonisolated static let existenceProbeLimit: Duration = .seconds(5)
-
-    nonisolated static func probeExistence(_ probes: [BookExistenceProbe], mounts: VolumeTable) async -> Set<String> {
-        var existing = Set<String>()
-        var stalledMounts = Set<String>()
-        let volumes = ItemStatus.Volumes(mounts: mounts)
-        for probe in probes {
-            guard !Task.isCancelled else { break }
-            let mountPoint = mounts.volume(containing: probe.bookID)?.rootPath ?? "/"
-            guard !stalledMounts.contains(mountPoint) else { continue }
-            do {
-                let exists = try await FileSystem.withDeadline(existenceProbeLimit) {
-                    await FileSystem.run(urgency: .soon) { access in probe.locateAtRecordedPath(volumes: volumes, access: access).result == .exists }
-                }
-                if exists { existing.insert(probe.bookID) }
-            } catch {
-                // 期限切れ。同じボリュームの残りは確かめない(また 1 冊ずつ待たされ、FileSystem の糸も積もる)。
-                stalledMounts.insert(mountPoint)
-            }
+    /// メタデータ生成の「行の無い本は記録どおりの場所にあるか」(`MetadataGenerator` の `probe`)。応答しなかった本は答えに入れない。
+    nonisolated static func probeExistence(_ probes: [BookExistenceProbe]) async -> [String: Bool] {
+        let volumes = ItemStatus.Volumes.current()
+        let exists = await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access in
+            probe.locateAtRecordedPath(volumes: volumes, access: access).result == .exists
         }
-        return existing
+        return Dictionary(zip(probes, exists).compactMap { probe, exists in exists.map { (probe.bookID, $0) } }, uniquingKeysWith: { $1 })
     }
 
     /// 記録(窓口 C)の移行と片付け(起動の後に 1 回)。コレクションの札は、ライブラリ機能が OFF の間は渡さない(OFF の間は

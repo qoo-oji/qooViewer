@@ -77,7 +77,7 @@ private struct ShelfCoverExportContentView: View {
                 .disabled(viewModel.shownRows.isEmpty)
 
             if viewModel.isExporting {
-                ProgressView().controlSize(.small)
+                DelayedProgressIndicator(controlSize: .small)
             }
 
             Button("Export Collection Covers…", systemImage: "square.and.arrow.up") {

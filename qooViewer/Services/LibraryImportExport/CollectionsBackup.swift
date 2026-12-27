@@ -66,19 +66,17 @@ extension LibraryImportExportService {
         }
 
         let bookmarks = missing.map { (bookID: $0.bookID, data: $0.bookmarkData) }
-        let identifiers: [FileNodeIdentifier?] = await FileSystem.run(urgency: .soon) { access in
-            let volumes = ItemStatus.Volumes.current()
-            return bookmarks.map { pending in
-                guard let url = ItemStatus.judge(
-                    .init(recordedPath: pending.bookID, bookmark: pending.data), volumes: volumes, access: access).trackedURL
-                else { return nil }
-                let scope = FileSystem.beginAccess(url)
-                defer { scope.end() }
-                return FileNodeIdentifier.current(for: url, access: access)
-            }
+        let volumes = ItemStatus.Volumes.current()
+        let identifiers = await FileSystem.each(bookmarks, at: \.bookID) { pending, access -> FileNodeIdentifier? in
+            guard let url = ItemStatus.judge(
+                .init(recordedPath: pending.bookID, bookmark: pending.data), volumes: volumes, access: access).trackedURL
+            else { return nil }
+            let scope = FileSystem.beginAccess(url)
+            defer { scope.end() }
+            return FileNodeIdentifier.current(for: url, access: access)
         }
         for (pending, identifier) in zip(missing, identifiers) {
-            guard let identifier else { continue }
+            guard let identifier = identifier ?? nil else { continue }
             let (l, c, b) = (pending.path[0], pending.path[1], pending.path[2])
             libraries[l].collections[c].books[b].fileNodeIdentifier = identifier
             stores.collections.records.backfill(pending.bookID, identifier: identifier, recording: .kept)  // コレクションの行は常に記録する
@@ -92,7 +90,7 @@ extension LibraryImportExportService {
         let collection: Int
     }
 
-    /// 手がかりから、コレクションへ登録する材料を作る。見つからなければその本はnil。
+    /// 手がかりから、コレクションへ登録する材料を作る。見つからない本は `.some(nil)`、応答しない場所の本は nil。
     ///
     /// **`FileSystem` の上で走る**(applyCollectionsのコメント参照)。以前は `@concurrent` で協調スレッドプールの上を走り、応答しない共有の
     /// 本があるとプールのスレッドを塞いだ(同じ形の `CollectionStore.makePendingItems` は先に FileSystem へ移してあった。2026-10-11 の
@@ -105,17 +103,15 @@ extension LibraryImportExportService {
     /// 時点で打ち切り、それが消えた場所を指していても次を試さなかった)。
     static func makePendingItems(
         for hints: [BookLocatorHints]
-    ) async -> [CollectionStore.PendingItem?] {
-        await FileSystem.run(urgency: .soon) { access in
-            let volumes = ItemStatus.Volumes.current()
-            return hints.map { hint in
-                var item: CollectionStore.PendingItem?
-                firstLocated(hint, volumes: volumes, access: access) { url, access in
-                    item = CollectionStore.makePendingItem(for: url, access: access)
-                    return item != nil
-                }
-                return item
+    ) async -> [CollectionStore.PendingItem??] {
+        let volumes = ItemStatus.Volumes.current()
+        return await FileSystem.each(hints, at: \.bookID) { hint, access in
+            var item: CollectionStore.PendingItem?
+            firstLocated(hint, volumes: volumes, access: access) { url, access in
+                item = CollectionStore.makePendingItem(for: url, access: access)
+                return item != nil
             }
+            return item
         }
     }
 
@@ -175,13 +171,22 @@ extension LibraryImportExportService {
         // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
         // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
         let mounts = FileSystem.volumes()
-        let candidates = Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }.filter { !$0.isEmpty })
-        let autoFolders: [String: CollectionStore.AutoFolder] = await FileSystem.run { access in
-            // 有無の確かめも外で(表 2 の 5)。
-            let folderPaths = candidates.filter { BackupFolderPaths.shouldImport($0, mounts: mounts, access: access) }
-            return Dictionary(uniqueKeysWithValues: folderPaths.map {
-                ($0, CollectionStore.AutoFolder.canonicalBlocking(URL(fileURLWithPath: $0, isDirectory: true), mounts: mounts, access: access))
-            })
+        let candidates = Array(Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }.filter { !$0.isEmpty }))
+        // 有無の確かめも外で(表 2 の 5)。
+        let folders = await FileSystem.each(candidates, at: \.self) { path, access -> CollectionStore.AutoFolder? in
+            guard BackupFolderPaths.shouldImport(path, mounts: mounts, access: access) else { return nil }
+            return .canonicalBlocking(URL(fileURLWithPath: path, isDirectory: true), mounts: mounts, access: access)
+        }
+        var autoFolders: [String: CollectionStore.AutoFolder] = [:]
+        for case (let path, let folder??) in zip(candidates, folders) { autoFolders[path] = folder }
+
+        // 応答しない場所の本は「見つからない」と区別する。**上書きでは、1 冊でもあれば何もしない** ―― 消してから入れ直すので、入れられない本の
+        // 分だけコレクションが減る(応答が戻ってから読み込み直せばよい)。
+        summary.collectionsNotRespondingPaths = zip(hints, resolved).filter { $1 == nil }.map(\.0.bookID)
+            + zip(candidates, folders).filter { $1 == nil }.map(\.0)
+        if policy == .overwrite, !summary.collectionsNotRespondingPaths.isEmpty {
+            summary.didKeepCollections = true
+            return
         }
 
         // (3) ここからメイン。
@@ -255,7 +260,8 @@ extension LibraryImportExportService {
                     // ユーザー要望: JSONのファイルパスは参考情報。まずファイルノード識別子を
                     // 手がかりに、ローカルに保存済みのセキュリティスコープ付きブックマークから
                     // 現在のURLを解決する(bookLocatorHints参照)。
-                    guard let item = resolved[startIndex + offset] else {
+                    guard let answer = resolved[startIndex + offset] else { continue }
+                    guard let item = answer else {
                         summary.collectionsSkippedBookIDs.append(book.bookID)
                         continue
                     }
