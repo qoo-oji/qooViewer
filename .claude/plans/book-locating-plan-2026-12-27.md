@@ -153,6 +153,19 @@
 | qooViewerTests/FileBrowser/FileBrowserListingTests.swift | `classify` の引数(B14) | テスト |
 | qooViewerTests/Identity/ItemStatusTests.swift | 解き直しの分だけ尋ねる回数が増える(B2) | テスト |
 | qooViewerTests/Support/ViewerHarness.swift | 引数の名前(B12) | テスト |
+| qooViewer/ViewModels/RecentFilesStore.swift | scheduleRefresh | 呼び出し元が 1 つだけの `revalidate`・`finishRefresh` を中へ戻した(2026-12-27、依頼者の指示) |
+| qooViewer/ViewModels/RecentFilesStore.swift | resolveForOpening | アプリに呼び手の無い `resolveForOpening(_:)` を消し、`probeForOpening`・`removeIfGone` を中へ戻した(同) |
+| qooViewer/Views/FileBrowser/FileBrowserPane.swift | content | `loadErrorMessage` を中へ戻した(同) |
+| qooViewer/Views/MetadataEditor/MetadataEditorView.swift | contextMenu | `showInFinder`・`showInFileBrowser`・`addToCollection` を中へ戻した(同) |
+| qooViewer/Views/SidePanelLibraryTreeSection.swift | rowView | `bookRow` を中へ戻した(同) |
+| qooViewer/Views/SidePanelView.swift | folderSection | `folderRow` を中へ戻した(同) |
+| qooViewer/Views/SidePanelView.swift | body | 履歴の行の `row(for:)` を中へ戻した(同) |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift | extraRows | 隣の宣言(`loadFacts` を `body` の `.task` へ戻した所。同) |
+| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | contextMenu | `collectionMenuNodes`・`addToCollection` を中へ戻した(同) |
+| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | collectionMenuNodes | 消す(同) |
+| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | createCollection | 隣の宣言(同) |
+| qooViewer/Services/FileBrowser/OpenWithApplications.swift | (ファイルの先頭) | コメントだけ(`folderRow` の名前) |
+| qooViewerTests/Support/RecentFilesOpening.swift | resolveForOpening | アプリから消した `resolveForOpening(_:)` の代わり。使う `resolveForOpening(_:reportingTo:…)` |
 
 ## 表 6 確かめ
 

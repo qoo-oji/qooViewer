@@ -1582,7 +1582,33 @@ struct SmartLibraryContent: View {
         ]
         if showsCollections {
             nodes.append(.separator)
-            nodes += collectionMenuNodes(for: books)
+            // ライブラリが複数なら作る先はサブメニューで選ぶ(ファイルブラウザと同じ形。FileBrowserMenuCommand.dynamicChildren)。
+            if allowsCollections {
+                let libraries = CollectionMenuLibrary.libraries(
+                    in: collectionStore, sort: home.collectionSort, locale: locale, cache: &collectionMenuCache.cache
+                )
+                let creation = CollectionMenuLibrary.createMenuNodes(for: libraries) { createCollection(from: books, libraryID: $0) }
+                nodes += [
+                    creation.map { .submenu(title: title("Create Collection"), children: $0) }
+                        ?? .item(title: title("Create Collection")) { createCollection(from: books, libraryID: nil) },
+                    .submenu(title: title("Add to Collection"), children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) { [weak appState] collectionID in
+                        // 同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
+                        guard allowsCollections else { return }
+                        withResolvedURLs(for: books) { [collectionAdding, weak appState] urls in
+                            // 見つからなかった本の知らせを、登録の結果で消さない。
+                            let skipped = urls.count < books.count ? appState?.viewerNotice?.message : nil
+                            collectionAdding.add(urls, to: collectionID, in: appState?.opening) { [weak appState] in
+                                appState?.postViewerNotice([$0, skipped].compactMap(\.self).joined(separator: "\n"))
+                            }
+                        }
+                    }),
+                ]
+            } else {
+                nodes += [
+                    .item(title: title("Create Collection"), isEnabled: false) {},
+                    .submenu(title: title("Add to Collection"), isEnabled: false, children: []),
+                ]
+            }
         }
         nodes += [
             .separator,
@@ -1639,24 +1665,6 @@ struct SmartLibraryContent: View {
         allowsEditing && home.isLibraryFeatureEnabled
     }
 
-    /// 「コレクションを作成」「コレクションに登録」(グリッドの右クリック)。ライブラリが複数なら作る先はサブメニューで選ぶ
-    /// (ファイルブラウザと同じ形。FileBrowserMenuCommand.dynamicChildren)。
-    private func collectionMenuNodes(for books: [SmartBook]) -> [MenuNode] {
-        let title = locale.text("Create Collection")
-        let addTitle = locale.text("Add to Collection")
-        guard allowsCollections else { return [.item(title: title, isEnabled: false) {}, .submenu(title: addTitle, isEnabled: false, children: [])] }
-        let libraries = CollectionMenuLibrary.libraries(
-            in: collectionStore, sort: home.collectionSort, locale: locale, cache: &collectionMenuCache.cache
-        )
-        let creation = CollectionMenuLibrary.createMenuNodes(for: libraries) { createCollection(from: books, libraryID: $0) }
-        return [
-            creation.map { .submenu(title: title, children: $0) } ?? .item(title: title) { createCollection(from: books, libraryID: nil) },
-            .submenu(title: addTitle, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) {
-                addToCollection(books, collectionID: $0)
-            }),
-        ]
-    }
-
     /// 「コレクションを作成」。名前を訊くシート(ホームが持つ。WelcomeView.creationSheet)を積む。ここに並ぶのは 1 冊ずつの本なので、
     /// 選んだ本をまとめて 1 つのコレクションにする(ファイルブラウザでばらの本を選んだときと同じ。WelcomeDropHandling.queueCreations)。
     private func createCollection(from books: [SmartBook], libraryID: UUID?) {
@@ -1667,19 +1675,6 @@ struct SmartLibraryContent: View {
             WelcomeDropHandling.queueCreations(from: urls.map { .book($0) }, into: home, libraryID: libraryID)
         }
     }
-
-    /// 「コレクションに登録」▸ コレクション。同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
-    private func addToCollection(_ books: [SmartBook], collectionID: UUID) {
-        guard allowsCollections else { return }
-        withResolvedURLs(for: books) { [collectionAdding, weak appState] urls in
-            // 見つからなかった本の知らせを、登録の結果で消さない。
-            let skipped = urls.count < books.count ? appState?.viewerNotice?.message : nil
-            collectionAdding.add(urls, to: collectionID, in: appState?.opening) { [weak appState] in
-                appState?.postViewerNotice([$0, skipped].compactMap(\.self).joined(separator: "\n"))
-            }
-        }
-    }
-
 
     /// 右クリックの「コピー」・⌘C。本の実体をペーストボードへ(Finder へ貼るとコピーになる。HomeBookTransfer.swift の冒頭)。
     /// 束は運ばない(ファイルとしての実体が無い)。本が無ければ鳴らす。

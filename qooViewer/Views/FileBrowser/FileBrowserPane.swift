@@ -248,7 +248,28 @@ struct FileBrowserPane: View {
     @ViewBuilder
     private var content: some View {
         if let error = state.loadError {
-            loadErrorMessage(error)
+            switch error {
+            case .needsAccess:
+                VStack(spacing: 12) {
+                    WelcomeMessage(
+                        systemImage: "lock",
+                        textKey: "You don’t have permission to see the contents of this folder."
+                    )
+                    .fixedSize()
+                    Button("Grant Access…") { actions.requestAccessToCurrentFolder() }
+                        // アクセント色で塗った不透明なボタンにする。標準のベゼルに溝を敷く形
+                        // (`.panelControlWell()`)では、ライト+黒100%の面で文字が地の灰色に溶けて
+                        // 読めなかった(実測 2026-09-13)。
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .notFound:
+                WelcomeMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
+            case .notResponding:
+                WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "The folder isn’t responding.")
+            case .other(let message):
+                WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
+            }
         } else {
             // 空のフォルダでも一覧そのものは置き、案内はその上に重ねる(クリックは一覧へ通す)。
             // 案内だけに差し替えると、⌘V を受ける一覧も空きスペースの右クリックも無くなり、
@@ -286,32 +307,6 @@ struct FileBrowserPane: View {
                     .allowsHitTesting(false)
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func loadErrorMessage(_ error: FileBrowserLoadError) -> some View {
-        switch error {
-        case .needsAccess:
-            VStack(spacing: 12) {
-                WelcomeMessage(
-                    systemImage: "lock",
-                    textKey: "You don’t have permission to see the contents of this folder."
-                )
-                .fixedSize()
-                Button("Grant Access…") { actions.requestAccessToCurrentFolder() }
-                    // アクセント色で塗った不透明なボタンにする。標準のベゼルに溝を敷く形
-                    // (`.panelControlWell()`)では、ライト+黒100%の面で文字が地の灰色に溶けて
-                    // 読めなかった(実測 2026-09-13)。
-                    .buttonStyle(.borderedProminent)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .notFound:
-            WelcomeMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
-        case .notResponding:
-            WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "The folder isn’t responding.")
-        case .other(let message):
-            WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
         }
     }
 

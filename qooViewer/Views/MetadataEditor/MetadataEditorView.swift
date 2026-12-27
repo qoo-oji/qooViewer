@@ -996,18 +996,76 @@ struct MetadataBookTableView: View {
         items.append(.item(title: "Open".ui, isEnabled: single != nil) { if let single { openBook(single) } })
         if preferences.fileBrowserFeatureEnabled {
             items.append(.item(title: "Show in File Browser".ui, isEnabled: single != nil) {
-                if let single { showInFileBrowser(single) }
+                guard let single else { return }
+                let preferences = preferences
+                let openWindow = openWindow
+                pendingOpen.startInNewWindow { @MainActor in
+                    let url = await model.locateBooks([single.id])[0].usableURL ?? URL(filePath: single.id)
+                    guard !Task.isCancelled,
+                          let failure = await FileBrowserReveal.revealWithoutWindow(url, preferences: preferences, openWindow: openWindow)
+                    else { return }
+                    toast.show(failure.toast(name: url.lastPathComponent, locale: preferences.effectiveLocale))
+                }
             })
         }
         if preferences.libraryFeatureEnabled {
             let libraries = CollectionMenuLibrary.libraries(from: directory.directory, locale: preferences.effectiveLocale)
-            items.append(.submenu(title: "Add to Collection".ui, isEnabled: !found.isEmpty, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: preferences.effectiveLocale) {
-                addToCollection(found, collectionID: $0)
+            items.append(.submenu(title: "Add to Collection".ui, isEnabled: !found.isEmpty, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: preferences.effectiveLocale) { collectionID in
+                // 結果は一覧の下に知らせる。本の場所はまとめてメインの外で解く(`locateBooks`)。
+                let ids = found.map(\.id)
+                let adding = collectionAdding
+                pendingOpen.startInNewWindow { @MainActor in
+                    let located = await model.locateBooks(ids)
+                    let urls = zip(ids, located).map { id, status in status.usableURL ?? URL(filePath: id) }
+                    guard !Task.isCancelled else { return }
+                    await adding.add(urls, to: collectionID, in: nil) { [toast] in toast.show($0) }?.value
+                }
             }))
         }
         items.append(.separator)
-        // どこにある本かを辿れるように(2026-09-22、利用者の要望)。見つからない本は、残っているいちばん近いフォルダを開く。
-        items.append(.item(title: "Show in Finder".ui) { showInFinder(books) })
+        // どこにある本かを辿れるように(2026-09-22、利用者の要望)。
+        // 「Finder で表示」。今の場所を探して Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らないので、場所を
+        // 読めない本は記録したパスで)、見つからない本があれば最初の 1 冊の理由を知らせる。どれも見つからなければ(名前を変えた・消した・
+        // 未接続のボリューム)、残っているいちばん近いフォルダを開く。
+        items.append(.item(title: "Show in Finder".ui) {
+            let paths = books.map(\.id)
+            let locale = preferences.effectiveLocale
+            pendingOpen.startInNewWindow { @MainActor in
+                let located = await model.locateBooks(paths)
+                guard !Task.isCancelled else { return }
+                let urls = zip(paths, located).compactMap { path, status in
+                    status.usableURL ?? (BookOpenFailure(status) == .unreadable ? URL(filePath: path) : nil)
+                }
+                if !urls.isEmpty {
+                    if let (path, failure) = zip(paths, located).lazy.compactMap({ path, status in BookOpenFailure(status).map { (path, $0) } })
+                        .first(where: { $0.1 != .unreadable }) {
+                        toast.show(failure.toast(name: URL(filePath: path).lastPathComponent, locale: locale))
+                    }
+                    // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
+                    // スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
+                    return FinderReveal.reveal(urls, isDirectory: urls.count == 1 ? BookFileName.looksLikeFolderBook(urls[0].path) : nil)
+                }
+                // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
+                // 2026-10-11 の規約監査)。
+                let found = await FileSystem.each(paths, at: \.self) { path, access -> URL? in
+                    var folder = URL(filePath: path).deletingLastPathComponent()
+                    while folder.path != "/" && !access.exists(folder, followingLinks: true) {
+                        folder = folder.deletingLastPathComponent()
+                    }
+                    return folder.path == "/" ? nil : folder
+                }
+                guard !Task.isCancelled else { return }
+                var folders: [URL] = []
+                for case let folder?? in found where !folders.contains(folder) { folders.append(folder) }
+                let stalled = zip(paths, found).filter { $1 == nil }.map { URL(filePath: $0.0) }
+                if let message = BookOpenFailure.notRespondingMessage(stalled, locale: locale) {
+                    toast.show(message.quotedForToast(locale: locale))
+                } else if folders.isEmpty {
+                    UserFeedback.beep()
+                }
+                for folder in folders { NSWorkspace.shared.openWithoutWaiting(folder) }
+            }
+        })
         items.append(.item(title: "Copy File Name".ui) {
             let names = ids.sorted().map { URL(fileURLWithPath: $0, isDirectory: false).lastPathComponent }
             NSPasteboard.general.clearContents()
@@ -1038,73 +1096,6 @@ extension MetadataBookTableView {
                 // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「見つかりません」だった)。
                 toast.show(failure.toast(name: name, locale: locale))
             }
-        }
-    }
-
-    fileprivate func showInFileBrowser(_ book: MetadataBookRow) {
-        let preferences = preferences
-        let openWindow = openWindow
-        pendingOpen.startInNewWindow { @MainActor in
-            let url = await model.locateBooks([book.id])[0].usableURL ?? URL(filePath: book.id)
-            guard !Task.isCancelled,
-                  let failure = await FileBrowserReveal.revealWithoutWindow(url, preferences: preferences, openWindow: openWindow)
-            else { return }
-            toast.show(failure.toast(name: url.lastPathComponent, locale: preferences.effectiveLocale))
-        }
-    }
-
-    /// 「コレクションに登録」▸ コレクション。結果は一覧の下に知らせる。本の場所はまとめてメインの外で解く(`locateBooks`)。
-    fileprivate func addToCollection(_ books: [MetadataBookRow], collectionID: UUID) {
-        let ids = books.map(\.id)
-        let adding = collectionAdding
-        pendingOpen.startInNewWindow { @MainActor in
-            let located = await model.locateBooks(ids)
-            let urls = zip(ids, located).map { id, status in status.usableURL ?? URL(filePath: id) }
-            guard !Task.isCancelled else { return }
-            await adding.add(urls, to: collectionID, in: nil) { [toast] in toast.show($0) }?.value
-        }
-    }
-
-    /// 「Finder で表示」。今の場所を探して Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らないので、場所を
-    /// 読めない本は記録したパスで)、見つからない本があれば最初の 1 冊の理由を知らせる。どれも見つからなければ(名前を変えた・消した・
-    /// 未接続のボリューム)、残っているいちばん近いフォルダを開く。
-    fileprivate func showInFinder(_ books: [MetadataBookRow]) {
-        let paths = books.map(\.id)
-        let locale = preferences.effectiveLocale
-        pendingOpen.startInNewWindow { @MainActor in
-            let located = await model.locateBooks(paths)
-            guard !Task.isCancelled else { return }
-            let urls = zip(paths, located).compactMap { path, status in
-                status.usableURL ?? (BookOpenFailure(status) == .unreadable ? URL(filePath: path) : nil)
-            }
-            if !urls.isEmpty {
-                if let (path, failure) = zip(paths, located).lazy.compactMap({ path, status in BookOpenFailure(status).map { (path, $0) } })
-                    .first(where: { $0.1 != .unreadable }) {
-                    toast.show(failure.toast(name: URL(filePath: path).lastPathComponent, locale: locale))
-                }
-                // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
-                // スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
-                return FinderReveal.reveal(urls, isDirectory: urls.count == 1 ? BookFileName.looksLikeFolderBook(urls[0].path) : nil)
-            }
-            // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
-            // 2026-10-11 の規約監査)。
-            let found = await FileSystem.each(paths, at: \.self) { path, access -> URL? in
-                var folder = URL(filePath: path).deletingLastPathComponent()
-                while folder.path != "/" && !access.exists(folder, followingLinks: true) {
-                    folder = folder.deletingLastPathComponent()
-                }
-                return folder.path == "/" ? nil : folder
-            }
-            guard !Task.isCancelled else { return }
-            var folders: [URL] = []
-            for case let folder?? in found where !folders.contains(folder) { folders.append(folder) }
-            let stalled = zip(paths, found).filter { $1 == nil }.map { URL(filePath: $0.0) }
-            if let message = BookOpenFailure.notRespondingMessage(stalled, locale: locale) {
-                toast.show(message.quotedForToast(locale: locale))
-            } else if folders.isEmpty {
-                UserFeedback.beep()
-            }
-            for folder in folders { NSWorkspace.shared.openWithoutWaiting(folder) }
         }
     }
 }
