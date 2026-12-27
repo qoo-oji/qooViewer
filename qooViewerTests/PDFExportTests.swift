@@ -76,6 +76,49 @@ struct PDFExportTests {
         #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
+    @Test("用意できないページ(読めない・大きすぎる)があれば、飛ばさずに書き出しを止める(ファイルは残さない)")
+    func anUnreadablePageStopsThePDFExport() async throws {
+        let source = try await ExportSource.folder(pages: 5, fileExtension: "jpg", label: "pdf-unreadable")
+        let url = source.fileURL(3)
+        for broken in [nil, Data("broken".utf8), try PageImageFactory.jpegClaimingHugeSize()] {
+            if let broken { try broken.write(to: url) } else { try FileManager.default.removeItem(at: url) }
+            let error = await #expect(throws: BookExportError.self) { _ = try await export(source, ExportInputs.pdf(source)) }
+            guard case .pageImageUnavailable(let name)? = error else {
+                Issue.record("理由が違う: \(String(describing: error))")
+                continue
+            }
+            #expect(name == "003.jpg")
+            #expect(!FileManager.default.fileExists(atPath: source.destination("book.pdf").path))
+        }
+        // 除外すれば書き出せる。
+        let exported = try await export(source, ExportInputs.pdf(source, pageOverrides: [source.key(3): .excluded]))
+        #expect(CGPDFDocument(exported as CFURL)?.numberOfPages == 4)
+    }
+
+    @Test("書庫の中に PDF が並ぶ本は、持っておく本数を超えて行き来しても、並べた順に写す")
+    func pdfsInsideAnArchiveAreCopiedInOrder() async throws {
+        let temporary = try TemporaryDirectory("pdf-in-archive")
+        var builder = ZipFixtureBuilder()
+        // 1 本ごとに 2 ページ。何本目の何ページ目かは、ページの幅と高さで読み戻す。
+        for number in 1...5 {
+            let url = temporary.file("\(number).pdf")
+            try HandWrittenPDF.write((1...2).map {
+                .init(image: Quadrants.jpeg(), mediaBox: CGRect(x: 0, y: 0, width: number * 100, height: $0 * 100))
+            }, to: url)
+            builder.add("\(number).pdf", try Data(contentsOf: url))
+        }
+        let archive = temporary.file("book.cbz")
+        try builder.write(to: archive)
+        let source = ExportSource(temp: temporary, book: try await FixtureBook.load(archive))
+        try #require(source.pageKeys.count == 10)
+        // 5 本の 1 ページ目を先に、2 ページ目を後に(どの PDF も 1 度手放してから戻る)。
+        let order = [1, 3, 5, 7, 9, 2, 4, 6, 8, 10]
+        let exported = try await export(source, ExportInputs.pdf(source, pageOrderOverride: source.keys(order)), name: "out")
+        let document = try #require(CGPDFDocument(exported as CFURL))
+        let sizes = (1...document.numberOfPages).compactMap { document.page(at: $0)?.getBoxRect(.mediaBox).size }
+        #expect(sizes == order.map { CGSize(width: ($0 + 1) / 2 * 100, height: $0.isMultiple(of: 2) ? 200 : 100) })
+    }
+
     // MARK: - Document Catalog(増分更新で追記する項目)
 
     @Test(

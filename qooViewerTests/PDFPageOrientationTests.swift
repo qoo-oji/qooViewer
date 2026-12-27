@@ -146,6 +146,22 @@ struct PDFPageOrientationTests {
         #expect(try await loader.exportableImageFileExtension(at: 0) == "jpg")
     }
 
+    @Test("/Rotate のあるページの画像を回せなければ、回す前の向きで出さずに投げる")
+    func anUnrotatablePDFImageStops() async throws {
+        let temporary = try TemporaryDirectory("pdf-export-unrotatable")
+        let url = temporary.file("book.pdf")
+        try HandWrittenPDF.write([.init(image: .jpeg(Data("broken".utf8), width: 32, height: 48), rotate: 90)], to: url)
+        await #expect(throws: PDFImageExtractor.ExtractionError.self) { _ = try await Self.exportable(url) }
+        // 本の書き出しでも、書き込みの失敗に包まずに同じ理由を言う。
+        let source = ExportSource(temp: temporary, book: try await FixtureBook.load(url))
+        await #expect(throws: PDFImageExtractor.ExtractionError.self) {
+            try await CbzExporter.export(ExportInputs.cbz(source), options: ExportInputs.cbzOptions, to: source.destination("out.cbz"))
+        }
+        await #expect(throws: PDFImageExtractor.ExtractionError.self) {
+            try await EpubExporter.export(ExportInputs.epub(source), options: ExportInputs.epubOptions, to: source.destination("out.epub"))
+        }
+    }
+
     @Test("/Rotate のある可逆形式のページは、回した画素の PNG(値は変わらない)")
     func rotatedLosslessIsBakedIn() async throws {
         let temporary = try TemporaryDirectory("pdf-export-rotated-png")

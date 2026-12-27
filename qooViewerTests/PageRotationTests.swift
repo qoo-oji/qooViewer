@@ -190,6 +190,19 @@ struct PageRotationTests {
         #expect(Self.scanData(reset.data) == Self.scanData(original))
     }
 
+    @Test("書き出しに渡す画像: 記録した向きに回せない画像は、元の向きで出さずに nil(書き出しは止まる)")
+    func anUnrotatableImageIsNotExportedAsIs() async throws {
+        let temporary = try TemporaryDirectory("rotation-unrotatable")
+        let folder = try Self.folderBook(in: temporary, orientations: [nil, nil])
+        let book = try await FixtureBook.load(folder)
+        for page in book.pages { try Data("broken".utf8).write(to: try #require(page.fileURL)) }
+        let loader = PageLoader(book: book, usesThumbnailDiskCache: false, rotationOverrides: [book.pages[0].sortKey: 90])
+        defer { Task { await loader.releaseAllResources() } }
+        #expect(try await loader.exportableImage(at: 0) == nil)
+        // 向きが絡まなければ、今までどおり元のまま。
+        #expect(try await loader.exportableImage(at: 1)?.data == Data("broken".utf8))
+    }
+
     // MARK: - ビューア
 
     @Test("ビューアで回すと、今の向きから回して記録し、表示も変わる。「元の向きに戻す」は記録を消してファイルの向きに戻す")

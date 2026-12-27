@@ -1,7 +1,5 @@
 import Foundation
 import CoreGraphics
-import ImageIO
-import UniformTypeIdentifiers
 
 /// PDFの1ページに埋め込まれている画像を、再エンコードせずに(または可逆に)取り出すための処理。
 ///
@@ -138,20 +136,24 @@ nonisolated enum PDFImageExtractor {
 
     /// 取り出しの後半(`ExtractedParts` のコメント)。PDF の参照に触れないので、どのスレッドで呼んでもよい。
     ///
-    /// **向きを揃えられなくても書き出しは止めない**(2026-11-23 のレビュー): 回した画素を作れない(ImageIO が復号・符号化できない)
-    /// ときは、JPEG は元のバイト列、可逆形式は回す前の画像で出す。以前は投げていて、向きの違う 1 ページのために本の書き出し全体が
-    /// 失敗した(`/Rotate` を見るようになる前は、向きが違うだけで書き出せていた)。
+    /// **向きを揃えられなければ投げる**(2026-12-27): 違う向きのページを黙って出さない。2026-11-23 には、1 ページのために本全体を失敗させない
+    /// よう回す前の画像を出すと決めていたが、回せないのは壊れて復号できない画像と上限を超える画像だけと実測で分かった。
+    ///
+    /// `/Rotate` が無く EXIF の向きだけを持つ JPEG は、画素を回さない(PDF の描画は EXIF を見ない)ので、要るのは向きの指定を外すこと
+    /// だけ ―― 圧縮し直さずに外れる(`bakedForExport` へ「回さない」= 1 を渡す)。
     static func finish(_ parts: ExtractedParts) throws -> (data: Data, format: ImageFormat) {
+        // 時計回りの回転と同じ変換の向きの指定(時計回り 90° は 6)。
+        let orientation = OrientationBaking.orientation(forClockwiseRotation: parts.rotation)
+        let data: Data?
+        let format: ImageFormat
         switch parts.payload {
-        case .jpeg(let data):
-            return (jpegMatchingPageAppearance(data, rotation: parts.rotation) ?? data, .jpeg)
+        case .jpeg(let jpeg):
+            (data, format) = (OrientationBaking.bakedForExport(jpeg, orientationOverride: orientation), .jpeg)
         case .lossless(let image):
-            let oriented = rotatedClockwise(image, by: parts.rotation) ?? image
-            guard let png = ImageDecoder.pngData(from: oriented) else {
-                throw ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber)
-            }
-            return (png, .losslessRaw)
+            (data, format) = (OrientationBaking.drawn(image, orientation: orientation).flatMap(ImageDecoder.pngData(from:)), .losslessRaw)
         }
+        guard let data else { throw ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber) }
+        return (data, format)
     }
 
     // MARK: - 画像ストリームの特定
@@ -379,7 +381,8 @@ nonisolated enum PDFImageExtractor {
               CGPDFDictionaryGetInteger(dictionary, "Height", &height),
               // 範囲検査(pixelCount(width:height:)参照)。ここで通した値は以下の掛け算で
               // 溢れない(監査で指摘)。
-              pixelCount(width: width, height: height) != nil
+              pixelCount(width: width, height: height) != nil,
+              ImageDecoder.hasAcceptablePixelCount(width: width, height: height)
         else { return nil }
 
         var isImageMask: CGPDFBoolean = 0
@@ -517,34 +520,4 @@ nonisolated enum PDFImageExtractor {
         guard let indexed else { return nil }
         return (indexed, 1)
     }
-
-    // MARK: - 向きを PDF の見え方へ揃える(`ExtractedParts` のコメント)
-
-    /// JPEG を PDF で見たとおりの向きの画素にして、向きの指定を付けずに出し直したもの。**作り直す必要が無い(`/Rotate` が無く、
-    /// EXIF の向きも無い・1)か、作り直せないなら nil**(呼ぶ側は元のバイト列をそのまま使う ―― `finish` のコメント)。
-    ///
-    /// `/Rotate` が無く EXIF の向きだけを持つ JPEG は、画素を回さない(PDF の描画は EXIF を見ない)ので、要るのは向きの指定を外すこと
-    /// だけ ―― 圧縮し直さずに外す(OrientationBaking.losslesslyResettingOrientation。2026-11-23 のレビュー: 以前は品質 0.95 で
-    /// 圧縮し直していた)。
-    static func jpegMatchingPageAppearance(_ data: Data, rotation: Int) -> Data? {
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
-        let exifOrientation = OrientationBaking.orientation(of: source)
-        guard rotation != 0 || exifOrientation != 1 else { return nil }
-        if rotation == 0, let reset = OrientationBaking.losslesslyResettingOrientation(data) { return reset }
-        guard OrientationBaking.hasAcceptablePixelCount(source),
-              // CGImageSourceCreateImageAtIndex は EXIF の向きを**反映しない**(= PDF の描画と同じく、貼られた画素のまま)。
-              // 回すのは `/Rotate` のぶんだけ(EXIF の向きは PDF の見え方に入らない)。
-              let image = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions),
-              let oriented = rotatedClockwise(image, by: rotation)
-        else { return nil }
-        return OrientationBaking.encoded(oriented, type: UTType.jpeg.identifier)
-    }
-
-    /// 画像を時計回りに `rotation` 度(0 / 90 / 180 / 270)回したもの。0 ならそのまま返す(OrientationBaking.drawn。
-    /// 時計回り 90° は向きの指定 6 と同じ変換)。
-    static func rotatedClockwise(_ image: CGImage, by rotation: Int) -> CGImage? {
-        OrientationBaking.drawn(image, orientation: OrientationBaking.orientation(forClockwiseRotation: rotation))
-    }
-
 }

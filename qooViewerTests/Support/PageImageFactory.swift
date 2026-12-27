@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import Testing
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -12,6 +13,14 @@ nonisolated enum PageImageFactory {
     static let width = 8
     static let wideWidth = 24
     static let height = 12
+
+    /// 寸法の見出し(SOF0: FF C0 長さ2 精度1 高さ2 幅2)だけを 60000×60000 にした JPEG(画素数の上限を超える)。
+    static func jpegClaimingHugeSize() throws -> Data {
+        var data = jpeg(number: 1)
+        let start = try #require(data.range(of: Data([0xFF, 0xC0]))).lowerBound
+        data.replaceSubrange(start + 5..<start + 9, with: [0xEA, 0x60, 0xEA, 0x60])
+        return data
+    }
 
     static func cgImage(number: UInt8, wide: Bool = false) -> CGImage {
         let width = wide ? wideWidth : width

@@ -31,7 +31,10 @@
    書き出したファイルを本として初めて開いたときの取り込みでは、ファイルの巻数を表示用と並べ替え用の両方に入れる
    (`BookMetadataStore.upsert(…volumeSort:)`)。
 4. **カバー**(EPUB/CBZ): 既定は実質的な先頭ページ(構造キャッシュがあれば読み込みなしで解決)。
-   選んだ画像ファイルがゴミ箱の中なら使わない(無いときと同じ。`ItemStatus.usableURL`)。
+   **選んだものを用意できなければ、その本の書き出しを止めて理由を出す**(2026-12-27。`BookExportError.coverImageUnavailable`。画像ファイルが無い・
+   ゴミ箱の中(`ItemStatus.usableURL`)・未接続のボリュームの上・読めない・変換できない、選んだページが本に無い・変換できない。選んだページの
+   画像を取り出せないときは、本文のページと同じ `pageImageUnavailable`)。それまでは黙って
+   先頭ページに替え、成功と言っていた。
    本の中のページか、本に含まれない外部ファイルを指定できる(外部ファイルは本の一部として
    扱わず、ビューアには現れない)。カバー列の名前の控えは `.layoutDataDidChange` で捨てて求め直す(2026-10-04 の監査 TW-2。
    以前はもう 1 つの書き出しウインドウ・1 冊書き出しシートでのカバー変更、ビューアでの並べ替え・先頭ページの除外が、開いたままの列に
@@ -126,6 +129,7 @@
     従わないリーダー ―― Android の CBZ リーダーの多く、Kindle・Kobo は未確認 ―― で逆さまのままになるので採らない)。可逆形式は PNG のまま無劣化。
   - EXIF の向きを持つ JPEG: PDF の描画はその向きを無視する(実測)ので、そのまま渡すと EXIF に従うリーダーで PDF と違う向きになる。
     画素のまま読み(`CGImageSourceCreateImageAtIndex` は向きを反映しない)、指定なしで出し直す。
+  - 回せない画像・上限を超える画像なら投げて、書き出しを止める(2026-12-27。2026-11-23 には回す前の画像を出すと決めていた)。
   - 拡張子は変わらない(JPEG は .jpg、可逆は .png のまま。`exportableImageFileExtension` は従来どおり)。
 - PDF の書き出し: 元のページを写すとき、回転と CropBox を中身へ焼き込み、ページの箱を見たときの寸法にする(CGPDFContext は
   `/Rotate` を書けない)。開き直すと `/Rotate` 無しで同じ向き・範囲(`PDFPageOrientationTests`)。
@@ -137,7 +141,10 @@
 
 - CBZ・EPUB: 指定(1 以外)のある画像は、指定どおりに回した画素で**同じ形式に**書き直し、指定は付けない(JPEG は品質 0.95。
   ファイル名・拡張子・manifest は変わらない)。指定の無い画像は今までどおり元のバイト列。EPUB で PNG へ変換する形式(WebP・HEIC など)は
-  変換が以前から向きを反映している。ImageIO が書けない形式(WebP)の CBZ は元のまま(指定付きの WebP は実際にはまず無い)。
+  変換が以前から向きを反映している。ImageIO が書けない形式(中身が WebP)は、回した画素を PNG の中身で入れる(名前は変えない)。
+- **焼き込みは `OrientationBaking.bakedForExport` の 1 つで、回せなければ nil ―― 書き出しを止める**(2026-12-27。1 ページの画像の書き出しも)。
+  回せないのは、壊れて復号できない画像と、画素数の上限(`ImageDecoder.hasAcceptablePixelCount`、4 億画素)を超える画像だけ。それまでは回す前の
+  画像を黙って出していた。向きの絡まない画像は、壊れていても元のバイト列のまま。
   ComicInfo の `ImageWidth/Height` と EPUB の viewport は書き直した画像から取るので、回した後の寸法になる。
 - PDF: 画像を貼るときの座標変換で向きを付け、ページの寸法も回した後にする。埋め込む JPEG は**圧縮し直さず**、指定だけを 1 へ
   書き換える(`CGImageDestinationCopyImageSource` + `kCGImageDestinationOrientation`。圧縮データ・画素とも元と同一、座標変換を
@@ -169,6 +176,9 @@
 ### PDF(PDFExporter)
 
 - `CGPDFContext` で作る。JPEG は再圧縮せず `passthrough` で埋め込む。
+- **用意できないページがあれば、CBZ・EPUB と同じく止めて理由を出す**(2026-12-27。それまでは黙って飛ばし、ページの欠けた PDF を成功にしていた)。
+  画素数の上限を超える画像も止める: 素通しの JPEG でも、貼ると画素が全部展開される(20001×20001 の灰色 1 枚で最大 975 MB を実測)。
+- 元の PDF は表示と同じ `PDFDocumentCache` で持つ(書庫の中の PDF は 3 本まで。2026-12-27 まで全部を持ち続けていた)。
 - CoreGraphics には `/ViewerPreferences`(読み方向)・`/PageLayout`(見開き)・XMP を書く API が
   無いため、**書き終えたあとに `PDFCatalogAugmenter` が増分更新で Catalog へ書き加える**。
   XMP には dc:title/creator(著者の全員)/subject(ジャンル)と calibre の `series` / `series_index`(`PDFXMPMetadata`)。

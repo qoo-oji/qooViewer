@@ -25,6 +25,9 @@ struct ExportSource {
     /// 1 始まりのページ番号(= 画像に埋めた番号)から `sortKey` を引く。
     func key(_ pageNumber: Int) -> String { pageKeys[pageNumber - 1] }
 
+    /// フォルダの本のページのファイル(鍵はファイルの絶対パス)。
+    func fileURL(_ pageNumber: Int) -> URL { URL(fileURLWithPath: key(pageNumber)) }
+
     func keys(_ pageNumbers: [Int]) -> [String] { pageNumbers.map(key) }
 
     /// 書き出し先(作業フォルダの中。まだ存在しない)。

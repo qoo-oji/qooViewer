@@ -43,32 +43,30 @@ nonisolated enum EpubExporter {
         case file(name: String, data: Data, mediaType: String)
     }
 
-    /// input.coverOverrideに従って、実際にカバーとして使う画像を決定する。選ばれていない・用意できないときは、
-    /// 実質的な先頭ページ。
-    private static func resolveCover(input: BookExportInput, prepared: [PreparedPage], source: BookExportSource) async -> ResolvedCover {
+    /// input.coverOverrideに従って、実際にカバーとして使う画像を決定する。選ばれていなければ、実質的な先頭ページ。
+    /// 選んだものを用意できなければ投げる(黙って先頭ページに替えない。2026-12-27)。
+    private static func resolveCover(input: BookExportInput, prepared: [PreparedPage], source: BookExportSource) async throws -> ResolvedCover {
         switch input.coverOverride {
         case .existingPage(let pageKey):
             if let index = prepared.firstIndex(where: { $0.originalPageKey == pageKey }) { return .page(index) }
             // 除外設定により選んだページが実際のspineに含まれていない場合でも、カバーとしては
             // 使えるようにする(ユーザー要望を汲んだ挙動)。専用ファイルとして別途埋め込む。
-            if let image = await source.coverImage(forPageKey: pageKey),
-               let cover = standaloneCoverFile(data: image.data, sourceExtension: image.fileExtension, besides: prepared) { return cover }
+            let image = try await source.coverImage(forPageKey: pageKey)
+            return try standaloneCoverFile(data: image.data, sourceExtension: image.fileExtension, besides: prepared)
         case .externalFile(let data, let ext):
-            // 変換に失敗した(壊れている・デコードできない)場合は、カバー指定だけを諦めて
-            // 既定のカバー(先頭ページ)へ落とす。本の書き出し自体は続けられる。
-            if let cover = standaloneCoverFile(data: data, sourceExtension: ext, besides: prepared) { return cover }
-        case nil: break
+            return try standaloneCoverFile(data: data, sourceExtension: ext, besides: prepared)
+        case nil:
+            return .page(0)
         }
-        return .page(0)
     }
 
     /// 本に含まれない専用ファイルとして埋め込むカバー画像。EPUBへそのまま入れられない形式は
     /// ページ画像と同じくPNGへ変換する(passthroughImageExtensions参照)。名前は cover で、同じ名前のページがあれば番号を付ける。
     private static func standaloneCoverFile(
         data: Data, sourceExtension ext: String, besides pages: [PreparedPage]
-    ) -> ResolvedCover? {
+    ) throws -> ResolvedCover {
         let exportExtension = epubImageFileExtension(forSource: ext)
-        guard let exportData = epubImageData(data, sourceExtension: ext) else { return nil }
+        guard let exportData = epubImageData(data, sourceExtension: ext) else { throw BookExportError.coverImageUnavailable }
         var used = Set(pages.map { $0.xhtmlFileName.lowercased() })
         let xhtmlFileName = PageFileName.unique(base: "cover", extension: "xhtml", numbering: .hyphen, used: &used)
         return .file(
@@ -121,7 +119,7 @@ nonisolated enum EpubExporter {
         let bookTitle = ExportText.title(override: input.titleOverride, book: input.book)
 
         // カバー画像の決定(ユーザー要望: EPUB出力時のカバー画像を選択・変更できるようにしたい)。
-        let cover = await resolveCover(input: input, prepared: prepared, source: source)
+        let cover = try await resolveCover(input: input, prepared: prepared, source: source)
 
         // Apple Books互換性(ユーザー要望): カバー画像をproperties="cover-image"だけで
         // マークしていたが、それに加えてEPUB2互換の<guide><reference type="cover">を
@@ -229,7 +227,7 @@ nonisolated enum EpubExporter {
     /// (ImageDecoder.pngData)が以前から向きを反映している。
     private static func epubImageData(_ data: Data, sourceExtension ext: String) -> Data? {
         guard epubImageFileExtension(forSource: ext) != ext.lowercased() else {
-            return OrientationBaking.bakedForExport(data) ?? data
+            return OrientationBaking.bakedForExport(data)
         }
         return ImageDecoder.pngData(from: data)
     }

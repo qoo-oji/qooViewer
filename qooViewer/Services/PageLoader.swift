@@ -708,7 +708,7 @@ actor PageLoader {
         return await rawData(for: book.pages[index].source)
     }
 
-    /// PDF書き出しのパススルー用に、そのページの元PDFファイル**そのもの**のバイト列を返す。
+    /// PDF書き出しのパススルー用に、そのページの元PDFファイル**そのもの**のバイト列を返す(書庫の中のPDFだけ。ほかはnil)。
     ///
     /// PDF→PDFの書き出しは元のページをそのまま写す(PDFExporter.exportのコメント参照)ため、
     /// 書き出し側にCGPDFDocumentが要る。書庫の中のPDFは実ファイルとして存在しないので、
@@ -716,16 +716,11 @@ actor PageLoader {
     /// このactorの外へ出さない、というこのアプリの約束(CLAUDE.md)に従うため。
     func rawPDFFileData(at index: Int) async -> Data? {
         guard book.pages.indices.contains(index) else { return nil }
-        guard case .pdf(let container, _) = book.pages[index].source else { return nil }
-        switch container {
-        case .file(let url):
-            // ファイルを読むのは `FileSystem` の上で(rawData(for:)と同じ。2026-10-11 の規約監査)。
-            return await FileSystem.run { access in try? access.read(url) }
-        case .entry(let locator, let entryPath):
-            guard let reader = reader(for: locator) else { return nil }
-            // 上限は BookLoader.pdfDocument(atEntry:in:) と同じ(申告と伸長した量の両方。ArchiveReading.data(at:limit:))。
-            return try? reader.data(at: entryPath, limit: BookLoader.maxInMemoryPDFBytes)
-        }
+        guard case .pdf(.entry(let locator, let entryPath), _) = book.pages[index].source,
+              let reader = reader(for: locator)
+        else { return nil }
+        // 上限は BookLoader.pdfDocument(atEntry:in:) と同じ(申告と伸長した量の両方。ArchiveReading.data(at:limit:))。
+        return try? reader.data(at: entryPath, limit: BookLoader.maxInMemoryPDFBytes)
     }
 
     /// 書き出し(EPUB)にそのまま使える画像データと、その拡張子。
@@ -737,10 +732,9 @@ actor PageLoader {
     /// - PDF: 埋め込まれている画像を取り出す(JPEGはそのまま、Flate等の可逆形式はPNGへ変換。
     ///   PDFImageExtractor参照)。JPEG/可逆形式以外が含まれる場合はエラーを投げる。
     ///
-    /// 戻り値がnilになるのは、画像データを読み出せなかった場合(壊れた書庫など)。呼び出し側は
-    /// 従来通りそのページを飛ばす。PDFで「対応していない画像形式」だった場合だけは、黙って
-    /// 飛ばすとページが欠けたEPUBが出来上がってしまうため、エラーとして投げて書き出し自体を
-    /// 失敗させる。
+    /// 戻り値がnilになるのは、画像データを読み出せなかった場合(壊れた書庫など)と、記録した向きに回せなかった場合。PDFの
+    /// ページはエラーを投げることもある(対応していない画像形式・回せない画像)。どちらも呼び出し側は書き出しを止めて理由を
+    /// 知らせる ―― 黙って飛ばすとページの欠けた本が出来上がる。
     func exportableImage(at index: Int) async throws -> (data: Data, fileExtension: String)? {
         guard book.pages.indices.contains(index) else { return nil }
         let page = book.pages[index]
@@ -756,17 +750,11 @@ actor PageLoader {
             guard let rotation else { return (raw, sourceExtension) }
             let orientation = PageRotation.orientation(for: rotation)
             // ImageIO が同じ形式で書けない画像(WebP)は、回した画素を PNG で出す(拡張子も png ―― exportableImageFileExtension(at:)
-            // も同じ判断をする。2026-11-23 のレビュー: 以前は元のバイト列へ落ちて、記録した向きが捨てられた)。
-            if !OrientationBaking.canWrite(fileExtension: sourceExtension) {
-                let png = await Task.detached(priority: .userInitiated) {
-                    OrientationBaking.orientedPNG(raw, orientation: orientation)
-                }.value
-                return png.map { ($0, "png") } ?? (raw, sourceExtension)
-            }
-            let baked = await Task.detached(priority: .userInitiated) {
-                OrientationBaking.bakedForExport(raw, orientationOverride: orientation)
-            }.value
-            return (baked ?? raw, sourceExtension)
+            // も同じ判断をする)。回せなければ nil ―― 記録した向きを捨てて元の向きで出すことはしない。
+            let asPNG = !ImageExporter.canWrite(fileExtension: sourceExtension)
+            return await Task.detached(priority: .userInitiated) {
+                OrientationBaking.bakedForExport(raw, orientationOverride: orientation, asPNG: asPNG)
+            }.value.map { ($0, asPNG ? "png" : sourceExtension) }
         }
         guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else { return nil }
@@ -807,7 +795,7 @@ actor PageLoader {
                 ext = sniffed
             }
             // 向きを記録したページで、ImageIO が同じ形式で書けない画像(WebP)は PNG で出す(exportableImage(at:) と同じ判断)。
-            if rotationOverride(for: page) != nil, !OrientationBaking.canWrite(fileExtension: ext) { return "png" }
+            if rotationOverride(for: page) != nil, !ImageExporter.canWrite(fileExtension: ext) { return "png" }
             return ext
         }
         guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)

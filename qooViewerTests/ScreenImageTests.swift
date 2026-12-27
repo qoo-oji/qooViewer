@@ -118,12 +118,8 @@ struct ScreenImageTests {
 
     @Test("PDF から取り出した JPEG を回すときも、画素数の上限を見る")
     func orientedJPEGRejectsHugeDimensions() throws {
-        var data = PageImageFactory.jpeg(number: 1)
-        #expect(PDFImageExtractor.jpegMatchingPageAppearance(data, rotation: 90) != nil)
-        // 寸法の見出し(SOF0: FF C0 長さ2 精度1 高さ2 幅2)だけを 60000×60000 にする。
-        let start = try #require(data.range(of: Data([0xFF, 0xC0]))).lowerBound
-        data.replaceSubrange(start + 5..<start + 9, with: [0xEA, 0x60, 0xEA, 0x60])
-        #expect(PDFImageExtractor.jpegMatchingPageAppearance(data, rotation: 90) == nil)
+        #expect(OrientationBaking.bakedForExport(PageImageFactory.jpeg(number: 1), orientationOverride: 6) != nil)
+        #expect(OrientationBaking.bakedForExport(try PageImageFactory.jpegClaimingHugeSize(), orientationOverride: 6) == nil)
     }
 
     // MARK: - 画面に出す絵

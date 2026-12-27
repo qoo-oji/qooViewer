@@ -93,7 +93,10 @@ nonisolated enum CbzExporter {
                 // 向きの指定(EXIF)を持つ画像は、回した画素で同じ形式に書き直す(読むアプリが指定に従わなくても、qooViewer で
                 // 見たとおりの向きになるように。OrientationBaking のコメント)。形式は変わらないのでファイル名もそのまま。
                 // ComicInfo の寸法(下)も書き直した画像から取る。
-                let imageData = OrientationBaking.bakedForExport(sourceData) ?? sourceData
+                guard let imageData = OrientationBaking.bakedForExport(sourceData) else {
+                    if case .page(let page) = entry.source { throw source.unavailable(page) }
+                    throw BookExportError.coverImageUnavailable
+                }
 
                 try await archive.add(entry.fileName, imageData, compressed: ZipWriter.compresses(entry.fileName))
 
@@ -152,7 +155,7 @@ nonisolated enum CbzExporter {
         // より本文に含まれない既存ページを選んだ場合)。CBZではzipに入れた画像がそのまま
         // 1ページになるため、EPUBのように「読書対象ではないカバー」を持つことはできず、
         // ページ数が1増える形になる。
-        let standaloneCover = await resolveStandaloneCover(input: input, source: source)
+        let standaloneCover = try await resolveStandaloneCover(input: input, source: source)
 
         // 本文ページのうち、どれをカバー(Type="FrontCover")として印を付けるか。
         // 専用カバーを差し込む場合は、そちらが唯一のカバーになる。
@@ -162,7 +165,7 @@ nonisolated enum CbzExporter {
                orderedPages.contains(where: { $0.sortKey == pageKey }) {
                 return pageKey
             }
-            // 上書き指定が無い(または解決できない)場合は、実質的な先頭ページをカバーにする。
+            // 上書き指定が無い場合は、実質的な先頭ページをカバーにする。
             return orderedPages.first?.sortKey
         }()
 
@@ -202,7 +205,7 @@ nonisolated enum CbzExporter {
     /// 本文ページとは別に先頭へ差し込む必要があるカバー画像。差し込む必要が無ければnil。
     private static func resolveStandaloneCover(
         input: BookExportInput, source: BookExportSource
-    ) async -> (data: Data, fileExtension: String)? {
+    ) async throws -> (data: Data, fileExtension: String)? {
         switch input.coverOverride {
         case .externalFile(let data, let ext):
             return (data, PageFileName.normalizedExtension(ext))
@@ -210,10 +213,9 @@ nonisolated enum CbzExporter {
             // 本文に含まれているページなら、差し込まずにそのページへ印を付けるだけでよい。
             guard !source.orderedPages.contains(where: { $0.sortKey == pageKey }) else { return nil }
             // 除外設定により本文から外れているページをカバーに選んだ場合(ユーザー要望を
-            // 汲んだ挙動)。画像を取り出して先頭へ差し込む。取り出せなければカバー指定だけを
-            // 諦め、本の書き出し自体は続ける。
-            return await source.coverImage(forPageKey: pageKey)
-                .map { ($0.data, PageFileName.normalizedExtension($0.fileExtension)) }
+            // 汲んだ挙動)。画像を取り出して先頭へ差し込む。
+            let cover = try await source.coverImage(forPageKey: pageKey)
+            return (cover.data, PageFileName.normalizedExtension(cover.fileExtension))
         case nil:
             return nil
         }

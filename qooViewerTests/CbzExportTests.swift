@@ -277,4 +277,18 @@ struct CbzExportTests {
         #expect(info.pageCount == 3)
         #expect(info.pages.first(where: { $0.type == .frontCover })?.image == 0)
     }
+
+    @Test("カバーに選んだページを用意できなければ、先頭のページに替えずに止める(除外したページの画像が読めない・本に無い)")
+    func anUnavailableCoverPageStopsTheExport() async throws {
+        let source = try await ExportSource.folder(pages: 3, label: "cbz-cover-page")
+        try FileManager.default.removeItem(at: source.fileURL(2))
+        for key in [source.key(2), "no-such-page"] {
+            await #expect(throws: BookExportError.self) {
+                try await CbzExporter.export(
+                    ExportInputs.cbz(
+                        source, pageOverrides: [source.key(2): .excluded], coverOverride: .existingPage(pageKey: key)),
+                    options: ExportInputs.cbzOptions, to: source.destination("cover-page.cbz"))
+            }
+        }
+    }
 }

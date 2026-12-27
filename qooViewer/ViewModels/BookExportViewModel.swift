@@ -599,21 +599,21 @@ class BookExportViewModel: ObservableObject {
     /// BookLayoutSettingsの上書き設定を、Exporterが受け取るExportCoverOverrideへ変換する
     /// (未設定ならnil=既定の先頭ページ)。
     ///
-    /// 外部の画像の解決と読み込みはメインの外で(2026-10-11 の規約監査。以前は書き出す本ごとに、利用者の画像を丸ごとメインで読んでいた)。
-    private func resolveCoverOverride(settings: BookLayoutRow?) async -> ExportCoverOverride? {
+    /// 選んだ画像を読めなければ投げる(黙って先頭ページに替えない。2026-12-27)。外部の画像の解決と読み込みはメインの外で(2026-10-11 の規約監査。以前は書き出す本ごとに、利用者の画像を丸ごとメインで読んでいた)。
+    private func resolveCoverOverride(settings: BookLayoutRow?) async throws -> ExportCoverOverride? {
         guard supportsCoverSelection, let settings else { return nil }
         if let pageKey = settings.coverPageKey {
             return .existingPage(pageKey: pageKey)
         }
-        guard settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil,
-              let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
-        else { return nil }
+        guard settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil else { return nil }
+        guard let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID)
+        else { throw BookExportError.coverImageUnavailable }
         let data = await FileSystem.run { access -> Data? in
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
             return try? access.read(url)
         }
-        guard let data else { return nil }
+        guard let data else { throw BookExportError.coverImageUnavailable }
         let ext = url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased()
         return .externalFile(data: data, fileExtension: ext)
     }
@@ -905,7 +905,7 @@ class BookExportViewModel: ObservableObject {
             from: sourceURL, cachesPageList: usesPageListCache,
             caches: diskCaches)
         // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
-        try await write(await prepare(row: followingRelocations(row, since: noticesBeforeLoading), book: book, displayState: openBookDisplayState), to: destinationFolder)
+        try await write(prepare(row: followingRelocations(row, since: noticesBeforeLoading), book: book, displayState: openBookDisplayState), to: destinationFolder)
     }
 
     /// 読み込み済みの本から、1冊ぶんの材料をDB・環境設定・画面の状態から集める。
@@ -916,7 +916,7 @@ class BookExportViewModel: ObservableObject {
     ///
     /// - Parameter displayState: 「いま開いている本を書き出す」経路でだけ渡る画面の状態
     ///   (`OpenBookDisplayState`)。3つの書き出しウインドウからは nil。
-    func prepare(row: Row, book: MangaBook, displayState: OpenBookDisplayState?) async -> PreparedBook {
+    func prepare(row: Row, book: MangaBook, displayState: OpenBookDisplayState?) async throws -> PreparedBook {
         let settings = layoutStore.bookLayoutSettings(forBookID: row.bookID)
         var overrides: [String: PageLayoutState] = [:]
         for override in layoutStore.pageOverrides(forBookID: row.bookID) {
@@ -975,7 +975,7 @@ class BookExportViewModel: ObservableObject {
                 ?? lastShown?.readingDirection
                 ?? preferences.defaultReadingDirection,
             bookmarks: exportBookmarks,
-            coverOverride: await resolveCoverOverride(settings: settings),
+            coverOverride: try await resolveCoverOverride(settings: settings),
             title: titleOverrides[row.bookID],
             author: authorOverrides[row.bookID],
             metadata: metadataStore.metadata(forBookID: row.bookID)

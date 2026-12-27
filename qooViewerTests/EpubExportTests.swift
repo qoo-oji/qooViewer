@@ -282,6 +282,29 @@ struct EpubExportTests {
         #expect(exported.structure.pages.count == 3)
     }
 
+    @Test("カバーに選んだページを用意できなければ、先頭のページに替えずに止める(除外したページの画像が読めない・本に無い)")
+    func anUnavailableCoverPageStopsTheExport() async throws {
+        let source = try await ExportSource.folder(pages: 3, label: "epub-cover-page")
+        try FileManager.default.removeItem(at: source.fileURL(2))
+        for key in [source.key(2), "no-such-page"] {
+            await #expect(throws: BookExportError.self) {
+                try await EpubExporter.export(
+                    ExportInputs.epub(
+                        source, pageOverrides: [source.key(2): .excluded], coverOverride: .existingPage(pageKey: key)),
+                    options: ExportInputs.epubOptions, to: source.destination("cover-page.epub"))
+            }
+        }
+    }
+
+    @Test("カバーに選んだ画像を EPUB の形式へ変換できなければ、先頭のページに替えずに止める")
+    func anUnconvertibleCoverStopsTheEPUBExport() async throws {
+        let source = try await ExportSource.folder(pages: 2, label: "epub-broken-cover")
+        await #expect(throws: BookExportError.self) {
+            _ = try await export(
+                source, ExportInputs.epub(source, coverOverride: .externalFile(data: Data("broken".utf8), fileExtension: "webp")))
+        }
+    }
+
     // MARK: - 画像形式
 
     /// EPUB へそのまま入れられるのは jpg / jpeg / png / gif だけ(`passthroughImageExtensions`)。

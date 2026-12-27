@@ -56,7 +56,7 @@ struct ExportFormatViewModelTests {
         /// 材料を集めて、その形式で 1 冊書き出す。返すのは書き出したファイル。
         func write(_ viewModel: BookExportViewModel, name: String = "out") async throws -> URL {
             let folder = try source.temp.directory("\(name)-\(UUID().uuidString)")
-            let prepared = await viewModel.prepare(row: row, book: book, displayState: nil)
+            let prepared = try await viewModel.prepare(row: row, book: book, displayState: nil)
             try await viewModel.write(prepared, to: folder)
             return folder.appendingPathComponent("\(row.displayName).\(viewModel.format.fileExtension)")
         }
@@ -285,7 +285,7 @@ struct ExportFormatViewModelTests {
 
         for viewModel in [environment.viewModel(for: .cbz) as BookExportViewModel, environment.viewModel(for: .epub)] {
             #expect(viewModel.supportsCoverSelection)
-            let prepared = await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
+            let prepared = try await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
             guard case .existingPage(let pageKey) = prepared.coverOverride else {
                 Issue.record("カバーの上書きが \(viewModel.format) に渡っていない")
                 continue
@@ -296,7 +296,7 @@ struct ExportFormatViewModelTests {
         // PDF は「ページではないカバー」の仕組みを持たないため、DB に指定があっても無視する。
         let pdf = environment.viewModel(for: .pdf)
         #expect(!pdf.supportsCoverSelection)
-        #expect(await pdf.prepare(row: environment.row, book: environment.book, displayState: nil).coverOverride == nil)
+        #expect(try await pdf.prepare(row: environment.row, book: environment.book, displayState: nil).coverOverride == nil)
     }
 
     /// カバーの選び方は `CoverOverrideController` へ切り出してあり(改善要望5 §5.2)、
@@ -321,7 +321,7 @@ struct ExportFormatViewModelTests {
                 == page.location(inBookAt: environment.book.sourceURL).fullPath
         )
 
-        let prepared = await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
+        let prepared = try await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
         guard case .existingPage(let pageKey) = prepared.coverOverride else {
             Issue.record("カバーの上書きが書き出しへ渡っていない")
             return
@@ -336,7 +336,7 @@ struct ExportFormatViewModelTests {
         // 同じ結果になる `LayoutStore.clearCoverOverride` で確かめる。
         environment.library.layouts.clearCoverOverride(forBookID: environment.book.id)
         #expect(
-            await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
+            try await viewModel.prepare(row: environment.row, book: environment.book, displayState: nil)
                 .coverOverride == nil
         )
     }

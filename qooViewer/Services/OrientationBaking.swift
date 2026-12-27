@@ -14,9 +14,9 @@ import UniformTypeIdentifiers
 ///   (`losslesslyResettingOrientation`。PDF の描画は指定を無視するが、従う描き手があっても二重に回らないように)。
 /// - PDF の本のページ(`/Rotate`)も同じ描き直し(`drawn`)で回す(PDFImageExtractor)。
 ///
-/// ImageIO が書けない形式(WebP。2026-11-23 の macOS 27 で `CGImageDestinationCopyTypeIdentifiers` に無い)は同じ形式では書き直せない。
-/// ファイルの向きの指定だけなら元のまま渡す(向きの指定を持つ WebP は実際にはまず無い)。利用者が向きを記録したページは PNG で出す
-/// (`orientedPNG`。PageLoader.exportableImage。2026-11-23 のレビュー: 以前は記録した向きが捨てられた)。アニメーション GIF は向きの指定を持たないので触らない。
+/// ImageIO が書けない形式(WebP。2026-11-23 の macOS 27 で `CGImageDestinationCopyTypeIdentifiers` に無い)は、回した画素を PNG の中身で出す。
+/// 回せない画像(壊れて復号できない・画素数の上限を超える)は書き出しを止める ―― 向きを黙って捨てない(2026-12-27。それまでは回す前の
+/// 画像を出し、利用者が記録した向きも失われていた)。アニメーション GIF は向きの指定を持たないので触らない。
 nonisolated enum OrientationBaking {
     /// 書き直す JPEG の品質。見た目の差がほぼ出ない高さ(ユーザー判断 2026-11-23: 向きのある画像だけを再圧縮する)。
     static let jpegQuality: CGFloat = 0.95
@@ -45,41 +45,28 @@ nonisolated enum OrientationBaking {
         }
     }
 
-    /// CBZ・EPUB へ入れる画像: 向きの指定があれば、回した画素で同じ形式に書き直したもの(指定なし)。
-    /// **書き直す必要が無い(指定が無い・1)か、書き直せない(書けない形式・読めない・大きすぎる)なら nil** ―― 呼ぶ側は元のまま使う。
+    /// 書き出す画像: 向きを画素に焼き込み、向きの指定を外したもの。書き直す必要が無ければ(回さない・指定も無い)元のデータそのまま。
+    /// **回せなければ nil**(読めない・大きすぎる) ―― 呼ぶ側は、回す前の画像を出さずに書き出しを止める。
+    /// 形式は中身と同じ(JPEG は `jpegQuality` で圧縮し直す)。ImageIO が書けない形式(WebP)なら PNG。
     /// - Parameter orientationOverride: ファイルの指定の**代わりに**使う向き(1〜8。利用者がビューアで回したページ ――
-    ///   PageRotationOverride。2026-11-23)。1 を渡すと「回さない」(ファイルに指定があれば、それを外すだけ ―― JPEG は圧縮し直さない)。
-    static func bakedForExport(_ data: Data, orientationOverride: Int? = nil) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
-        let fileOrientation = orientation(of: source)
+    ///   PageRotationOverride。2026-11-23 ―― と、PDF のページの `/Rotate`)。1 を渡すと「回さない」(ファイルに指定があれば、それを外すだけ
+    ///   ―― JPEG は圧縮し直さない)。
+    /// - Parameter asPNG: 回さなくても PNG にする(名前を .png にすると決めたページ。PageLoader.exportableImageFileExtension(at:))。
+    static func bakedForExport(_ data: Data, orientationOverride: Int? = nil, asPNG: Bool = false) -> Data? {
+        let source = CGImageSourceCreateWithData(data as CFData, sourceOptions)
+        let fileOrientation = source.map { orientation(of: $0) } ?? 1
         let target = orientationOverride.map { (1...8).contains($0) ? $0 : 1 } ?? fileOrientation
-        guard target != 1 || fileOrientation != 1 else { return nil }
-        if target == 1, let reset = losslesslyResettingOrientation(data) { return reset }
-        guard let type = CGImageSourceGetType(source) as String?,
-              writableTypes.contains(type),
-              hasAcceptablePixelCount(source),
+        guard asPNG || target != 1 || fileOrientation != 1 else { return data }
+        if !asPNG, target == 1, let reset = losslesslyResettingOrientation(data) { return reset }
+        // 書き直しは画素を全部展開するので、読み込みと同じ画素数の上限を掛ける。
+        guard let source, ImageDecoder.hasAcceptablePixelCount(source),
               // CGImageSourceCreateImageAtIndex は向きの指定を反映しない(貼られた画素のまま)。
               let image = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions),
               let oriented = drawn(image, orientation: target)
         else { return nil }
-        return encoded(oriented, type: type)
-    }
-
-    /// この拡張子の形式を ImageIO が書けるか(書けない形式 ―― WebP ―― は、向きを当てるなら PNG で出す。PageLoader.exportableImage)。
-    static func canWrite(fileExtension ext: String) -> Bool {
-        guard let type = UTType(filenameExtension: ext) else { return false }
-        return writableTypes.contains(type.identifier)
-    }
-
-    /// 画像を向きの指定 `orientation` どおりに回して PNG で(同じ形式で書き直せない画像に、利用者が記録した向きを当てるとき)。
-    /// 読めない・大きすぎるなら nil。
-    static func orientedPNG(_ data: Data, orientation: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
-              hasAcceptablePixelCount(source),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, sourceOptions),
-              let oriented = drawn(image, orientation: orientation)
-        else { return nil }
-        return encoded(oriented, type: UTType.png.identifier)
+        let type = CGImageSourceGetType(source) as String?
+        let sameType = asPNG ? nil : type.flatMap { ImageExporter.writableTypeIdentifiers.contains($0) ? $0 : nil }
+        return encoded(oriented, type: sameType ?? UTType.png.identifier)
     }
 
     /// JPEG の向きの指定を、**圧縮データに触れずに** 1 へ書き換えたもの(PDF の書き出し用。圧縮データ・画素とも元と同一なことを
@@ -122,18 +109,6 @@ nonisolated enum OrientationBaking {
     }
 
     // MARK: - 下回り
-
-    private static let writableTypes: Set<String> = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
-
-    /// 書き直しは画素を全部展開するので、読み込み全体と同じ画素数の上限を掛ける(ImageDecoder.maxSourcePixelCount)。
-    static func hasAcceptablePixelCount(_ source: CGImageSource) -> Bool {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, width <= 65_535, height <= 65_535
-        else { return false }
-        return width * height <= ImageDecoder.maxSourcePixelCount
-    }
 
     /// 描き先(CGBitmapContext が受け付ける組み合わせだけ)。描き先にできない色空間(ICC の中身による)なら sRGB の 8bit へ
     /// (色の見え方は CoreGraphics が変換する)。

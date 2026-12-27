@@ -214,21 +214,24 @@ nonisolated enum ImageDecoder {
     /// (=従来どおり通す。形式によってプロパティが欠けても読めなくならないように)。
     /// - Parameter maxFullDecodePixelCount: 間引いて読めない形式(`subsamplingTypeIdentifiers` に無い)だけに掛ける、より小さな画素数の上限。
     ///   一覧の絵のように、頼まれていない画像を並べて同時に作る呼び出し側が渡す(nil なら `maxSourcePixelCount` だけ)。
-    private static func hasAcceptablePixelCount(_ source: CGImageSource, maxFullDecodePixelCount: Int? = nil) -> Bool {
+    static func hasAcceptablePixelCount(_ source: CGImageSource, maxFullDecodePixelCount: Int? = nil) -> Bool {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { return true }
-        guard width > 0, height > 0 else { return false }
-        // 溢れよけ: 一辺だけで既に上限を超える寸法は掛けずに弾く。
-        let limit = Int(exportMaxPixelSize)
-        if width > limit * limit || height > limit * limit { return false }
-        guard width * height <= maxSourcePixelCount else { return false }
+        guard hasAcceptablePixelCount(width: width, height: height) else { return false }
         if let maxFullDecodePixelCount, width * height > maxFullDecodePixelCount,
            !subsamplingTypeIdentifiers.contains((CGImageSourceGetType(source) as String?) ?? "") {
             return false
         }
         return true
+    }
+
+    /// 寸法だけの判定(PDF の中の画像のように、CGImageSource の無い画像が使う)。
+    static func hasAcceptablePixelCount(width: Int, height: Int) -> Bool {
+        // 溢れよけ: 一辺だけで既に上限を超える寸法は掛けずに弾く。
+        guard (1...maxSourcePixelCount).contains(width), (1...maxSourcePixelCount).contains(height) else { return false }
+        return width * height <= maxSourcePixelCount
     }
 
     /// 画像全体をデコードせず、ヘッダー部分だけから読み取れる情報(ピクセルサイズ・色空間・

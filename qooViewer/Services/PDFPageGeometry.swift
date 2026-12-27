@@ -112,7 +112,7 @@ nonisolated struct PDFPageGeometry: Sendable, Equatable {
 
     /// 幅 `width`・高さ `height` のものを時計回りに `rotation` 度回して、原点が左下の描き先に収める変換を掛ける
     /// (90°/270° なら描き先は高さ×幅)。EXIF の向き 6(時計回り 90°)・3・8 と同じ変換 ―― ページから取り出した画像を回すときは
-    /// その向きの指定として OrientationBaking.drawn を通す(PDFImageExtractor.rotatedClockwise)。
+    /// その向きの指定として OrientationBaking.drawn を通す(PDFImageExtractor.finish)。
     static func applyClockwiseRotation(_ rotation: Int, to context: CGContext, width: CGFloat, height: CGFloat) {
         switch rotation {
         case 90:
