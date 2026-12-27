@@ -21,18 +21,16 @@ import SwiftUI
 /// 逆に**外す**。引き始めた時点の選択(`base`)を控えてあるので、行きすぎた帯を縮めれば
 /// そのぶんは元へ戻る。
 ///
-/// ■ 画面外の行は「通りながら」拾う
-/// LazyVGridは見えているぶんしかセルを作らないため、一度も表示していない行の矩形は手元に
-/// 無い。帯の先が上端/下端に近づいたら自動でスクロールし(`tick`)、そこで作られた行の矩形を
-/// 拾いながら数え直す。当たり判定は毎フレーム`base`から組み直しているので、矩形が1フレーム
-/// 遅れて届いても次のフレームで正しい結果に収束する。
+/// ■ 当たりは並びから計算する
+/// LazyVGridは見えているぶんしかセルを作らず、画面から外れたセルは大きさや並びが変わっても矩形を知らせ直さない。以前はセルの矩形を
+/// 控えて比べていたので、表紙の大きさを変えた後に古い矩形が残り、余白だけを囲んでも見えていない本が選ばれた(2026-12-28 の実機)。
+/// どのセルも同じ高さなので、列の割り付け(FixedGridColumns)とセルの高さから、帯に掛かる番号を出す。
 ///
 /// スクロールは裏のNSScrollViewを直に動かす(ScrollViewBounds)。SwiftUIの`ScrollPosition`
 /// だと位置を持つ`@State`がドラッグ中ずっと書き換わり、一覧全体のbodyが毎フレーム走る。
 ///
 /// ■ publishするのは帯だけ
-/// 矩形の控えは`@Published`にしない ―― スクロールのたびに何十件も書き換わる値で、publishすると
-/// 一覧のbodyが毎フレーム評価される(PanelListScrollTrackerが実測値を参照型に控えるのと同じ
+/// セルの高さの控えは`@Published`にしない ―― 一覧のbodyを評価させないため(PanelListScrollTrackerが実測値を参照型に控えるのと同じ
 /// 判断)。帯そのものも、購読するのは帯を描く小さなビュー(MarqueeBandView)だけにしてある。
 /// 一覧側はこのオブジェクトを`@State`で持つだけで購読しない。
 ///
@@ -61,18 +59,19 @@ final class MarqueeSelection: ObservableObject {
     /// 自動スクロールに使う、裏のNSScrollViewの入れ物(ScrollViewAccessor参照)。
     let scrollBox = ScrollGeometryBox()
 
-    /// セルの矩形(`coordinateSpace`の座標)。型コメントの理由でpublishしない。
-    private var frames: [ID: CGRect] = [:]
+    /// セルの高さ(最後に知らせてきたセルのもの。どのセルも同じ高さ)。型コメントの理由でpublishしない。
+    var cellHeight: CGFloat = 0
     /// 帯の起点。押した場所で、スクロールしても動かない(コンテンツ側の座標なので)。
     private var anchor: CGPoint = .zero
     /// 帯のいまの角。自動スクロールで中身が動いたぶんもここへ足し込む。
     private var corner: CGPoint = .zero
     /// 引き始めた時点の選択。
     private var base: Set<ID> = []
-    /// いま画面に出ているものだけを相手にするための絞り(型コメント「足す」参照)。
-    /// **見えていないものを選ばない**という決まりを、ここで最後に担保する
+    /// 引き始めた時点の並び(いま出ているもの)。**見えていないものを選ばない**という決まりを、ここで担保する
     /// (WelcomeLibraryState.collectionSelectionのコメント)。
-    private var shown: Set<ID> = []
+    private var order: [ID] = []
+    /// 引き始めた時点の列の割り付けと外周の余白。
+    private var layout: (columns: FixedGridColumns, padding: CGFloat)?
     /// ⌘を押しながら引き始めたか(選んだぶんを外す)。
     private var isSubtracting = false
     /// 選択の書き戻し口。ドラッグのあいだだけ持つ。
@@ -85,26 +84,10 @@ final class MarqueeSelection: ObservableObject {
     /// 端からこの距離まで近づいたら自動スクロールを始める。
     private static let autoScrollMargin: CGFloat = 32
 
-    // MARK: - セルの矩形
-
-    func setFrame(_ rect: CGRect, for id: ID) {
-        frames[id] = rect
-    }
-
-    /// 控えをまとめて捨てる。並ぶものが総入れ替えになる契機(ライブラリ/コレクションの
-    /// 切り替え、グリッドの作り直し)で呼ぶ ―― 残しておくと、いま見えていないものの矩形が
-    /// 当たり判定に混ざる。
-    func forgetFrames() {
-        frames.removeAll()
-    }
-
-    /// 控えているセルの矩形のどれか 1 つ(セルの高さを知るため。本棚の 2 画面はどのセルも同じ高さ ―― HomeShelfGrid)。
-    var anyFrame: CGRect? { frames.values.first }
-
     // MARK: - 帯
 
     func begin(
-        at point: CGPoint, selection: Set<ID>, shown: Set<ID>, mode: Mode = .additive,
+        at point: CGPoint, selection: Set<ID>, order: [ID], columns: FixedGridColumns, padding: CGFloat, mode: Mode,
         apply: @escaping (Set<ID>) -> Void
     ) {
         anchor = point
@@ -115,7 +98,8 @@ final class MarqueeSelection: ObservableObject {
         case .replacing:
             base = !NSEvent.modifiersOfCurrentMouseEvent.isDisjoint(with: [.command, .shift]) ? selection : []
         }
-        self.shown = shown
+        self.order = order
+        layout = (columns, padding)
         self.apply = apply
         applied = selection
         // 修飾キーはSwiftUIのDragGestureからは読めないので、AppKit側から見る。途中で
@@ -148,16 +132,22 @@ final class MarqueeSelection: ObservableObject {
         end()
     }
 
-    /// 帯の中身を数え直して書き戻す。**毎回`base`から組み直す** ―― 差分で足し引きすると、
-    /// 自動スクロール中に遅れて届いた矩形を取りこぼしたときに元へ戻せない。
+    /// 帯の中身を数え直して書き戻す。**毎回`base`から組み直す**(行きすぎた帯を縮めれば元へ戻る)。
     private func update() {
         let rect = Self.rect(from: anchor, to: corner)
         if band != rect { band = rect }
-        var covered: Set<ID> = []
-        for (id, frame) in frames where frame.intersects(rect) {
-            covered.insert(id)
-        }
-        covered.formIntersection(shown)
+        guard let (columns, padding) = layout, cellHeight > 0, let bounds = ScrollViewBounds(scrollBox.scrollView) else { return }
+        // 帯に掛かる行の項目のうち、セルの矩形(幅の中央に、上に余白を空けて並ぶ)が帯に触れるもの。
+        let rowPitch = cellHeight + columns.spacing
+        let left = (bounds.visibleSize.width - columns.contentWidth) / 2
+        let first = max(0, Int(((rect.minY - padding) / rowPitch).rounded(.down))) * columns.count
+        let end = min(order.count, (Int(((rect.maxY - padding) / rowPitch).rounded(.down)) + 1) * columns.count)
+        let covered = Set((first..<max(first, end)).filter { index in
+            CGRect(
+                x: left + CGFloat(index % columns.count) * (columns.itemWidth + columns.spacing),
+                y: padding + CGFloat(index / columns.count) * rowPitch, width: columns.itemWidth, height: cellHeight
+            ).intersects(rect)
+        }.map { order[$0] })
         let next = isSubtracting ? base.subtracting(covered) : base.union(covered)
         guard next != applied else { return }
         applied = next
@@ -184,9 +174,6 @@ final class MarqueeSelection: ObservableObject {
     }
 
     /// 1フレームぶんの自動スクロールと数え直し。
-    ///
-    /// 端から離れている間も数え直しているのは、**自動スクロールで作られた行の矩形が1フレーム
-    /// 遅れて届く**ため(指が止まっていてもdrag(to:)は来ない)。
     private func tick() {
         guard band != nil, let bounds = ScrollViewBounds(scrollBox.scrollView) else { return }
         let margin = Self.autoScrollMargin
@@ -198,7 +185,6 @@ final class MarqueeSelection: ObservableObject {
         } else if viewportY > bounds.visibleSize.height - margin {
             step = Self.autoScrollStep(overshoot: viewportY - (bounds.visibleSize.height - margin))
         } else {
-            update()
             return
         }
         let before = bounds.position.y
@@ -221,13 +207,9 @@ final class MarqueeSelection: ObservableObject {
 // MARK: - ビュー側
 
 extension View {
-    /// このセルの矩形を帯へ知らせる(帯の当たり判定に使う)。グリッドのセルに掛ける。
-    func marqueeCell<ID: Hashable>(_ id: ID, in marquee: MarqueeSelection) -> some View {
-        onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named(MarqueeCoordinateSpace.name))
-        } action: { rect in
-            marquee.setFrame(rect, for: AnyHashable(id))
-        }
+    /// このセルの高さを帯へ知らせる(帯の当たり判定と、本棚のキー操作のスクロールに使う)。グリッドのセルに掛ける。
+    func marqueeCell(in marquee: MarqueeSelection) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.size.height } action: { marquee.cellHeight = $0 }
     }
 
     /// 余白から帯を引いて選べるようにする。**ScrollViewの中身**(padding済みのグリッド)に
@@ -237,34 +219,22 @@ extension View {
     /// - Parameters:
     ///   - minimumHeight: 中身をこの高さまで広げる(ScrollViewの見えている高さを渡す)。
     ///     並ぶものが少なくても、**最後の行より下の余白から帯を引ける**ようにするため。
-    ///   - shownIDs: いま出ているもののid。見えていないものを選ばないための絞り。
+    ///   - order: いま出ているもののidを並び順で。帯を引き始めたときに求める(2026-10-05 の効率の監査 A2。並ぶものが多い一覧で、
+    ///     描き直しのたびに作らないため)。
+    ///   - columns, padding: 列の割り付けと外周の余白。
     ///   - mode: 帯の意味(MarqueeSelection.Mode)。
     ///   - onBackgroundClick: 余白をクリックしたとき(帯にならなかったとき)。ファイルブラウザは
     ///     選択を外す(Finderと同じ)。
     func marqueeSelectable<ID: Hashable>(
         _ marquee: MarqueeSelection, isEnabled: Bool, minimumHeight: CGFloat,
-        selection: Binding<Set<ID>>, shownIDs: Set<ID>,
-        mode: MarqueeSelection.Mode = .additive,
-        onBackgroundClick: (() -> Void)? = nil
-    ) -> some View {
-        marqueeSelectable(
-            marquee, isEnabled: isEnabled, minimumHeight: minimumHeight, selection: selection,
-            shownIDs: { shownIDs }, mode: mode, onBackgroundClick: onBackgroundClick
-        )
-    }
-
-    /// `shownIDs` を帯を引き始めたときに求める版(2026-10-05 の効率の監査 A2)。並ぶものが多い一覧(スマートライブラリの 5 万冊)で、
-    /// 描き直しのたびに全部の id の Set を作らないため。帯の相手は引き始めた時点の並び(今と同じか、それより新しい)。
-    func marqueeSelectable<ID: Hashable>(
-        _ marquee: MarqueeSelection, isEnabled: Bool, minimumHeight: CGFloat,
-        selection: Binding<Set<ID>>, shownIDs: @escaping () -> Set<ID>,
-        mode: MarqueeSelection.Mode = .additive,
+        selection: Binding<Set<ID>>, order: @escaping () -> [ID], columns: FixedGridColumns, padding: CGFloat,
+        mode: MarqueeSelection.Mode,
         onBackgroundClick: (() -> Void)? = nil
     ) -> some View {
         modifier(
             MarqueeSelectable(
                 marquee: marquee, isEnabled: isEnabled, minimumHeight: minimumHeight,
-                selection: selection, shownIDs: shownIDs, mode: mode,
+                selection: selection, order: order, columns: columns, padding: padding, mode: mode,
                 onBackgroundClick: onBackgroundClick
             )
         )
@@ -276,7 +246,9 @@ private struct MarqueeSelectable<ID: Hashable>: ViewModifier {
     let isEnabled: Bool
     let minimumHeight: CGFloat
     @Binding var selection: Set<ID>
-    let shownIDs: () -> Set<ID>
+    let order: () -> [ID]
+    let columns: FixedGridColumns
+    let padding: CGFloat
     let mode: MarqueeSelection.Mode
     let onBackgroundClick: (() -> Void)?
 
@@ -316,7 +288,7 @@ private struct MarqueeSelectable<ID: Hashable>: ViewModifier {
                     marquee.begin(
                         at: value.startLocation,
                         selection: Set(selection.map(AnyHashable.init)),
-                        shown: Set(shownIDs().map(AnyHashable.init)),
+                        order: order().map(AnyHashable.init), columns: columns, padding: padding,
                         mode: mode,
                         apply: { selection = Set($0.compactMap { $0.base as? ID }) }
                     )
@@ -350,7 +322,7 @@ private struct MarqueeBandView: View {
     }
 }
 
-/// セルの矩形と帯の座標をやりとりする座標空間の名前(グリッドの中身に張る)。
+/// 帯の座標をやりとりする座標空間の名前(グリッドの中身に張る)。
 /// 型引数付きの修飾(MarqueeSelectable)からも同じ名前を引くため、クラスの外に置いてある。
 /// `nonisolated`にしてあるのは、`.onGeometryChange`の測る側の閉包(Sendable。
 /// メインアクターの外から呼ばれうる)から名前を参照するため。

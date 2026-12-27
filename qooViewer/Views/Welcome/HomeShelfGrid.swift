@@ -83,8 +83,8 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
                 LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: spacing) {
                     ForEach(rows) { row in
                         cell(row, context(for: row))
-                            // 帯の当たり判定に使う矩形を知らせる(MarqueeSelection参照)。
-                            .marqueeCell(row.id, in: marquee)
+                            // 帯の当たり判定に使う高さを知らせる(MarqueeSelection参照)。
+                            .marqueeCell(in: marquee)
                     }
                 }
                 // 固定幅の列はLazyVGridの左から詰められるので、グリッドの幅を列数ぶんに
@@ -101,7 +101,7 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
                     isEnabled: true,
                     minimumHeight: gridSize.height,
                     selection: $selection.members,
-                    shownIDs: { Set(rows.map(\.id)) },
+                    order: { rows.map(\.id) }, columns: columns, padding: padding,
                     mode: .replacing,
                     onBackgroundClick: {
                         selection.clear()
@@ -134,10 +134,6 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
         } action: { size in
             gridSize = size
         }
-        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(ライブラリの切り替え・
-        // グリッドの作り直し)。**`.id`より外に付けること** ―― 中に付けるとビューごと
-        // 作り直されて、変化に気づく前に消える。
-        .onChange(of: gridID) { marquee.forgetFrames() }
         // キーは動かない外枠で受ける(セルに焦点を持たせると、Lazy なセルが手放されたときに行き先が消える ――
         // SmartLibraryPane.grid と同じ)。焦点の枠は描かない(選択の枠がある)。
         .focusable()
@@ -254,13 +250,11 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
     /// 実際のセルの高さと、裏の `NSScrollView`(帯の `MarqueeSelection` が控えているもの)。
     ///
     /// **どのセルも同じ高さ**(タイルは札 + 名前 1 行、コレクションの中はカバー + 文字 0〜1 行で、1 つの画面の中では揃う)なので、
-    /// 行の位置は「外周の余白 + 行 × (セルの高さ + 行間)」で決まる。セルの高さは作られているセルの矩形から取る(Lazy なので、
+    /// 行の位置は「外周の余白 + 行 × (セルの高さ + 行間)」で決まる。セルの高さは作られたセルが知らせたもの(Lazy なので、
     /// 行き先のセルはまだ作られていないことがある)。
     private var measuredRows: (cellHeight: CGFloat, bounds: ScrollViewBounds)? {
-        guard let cellHeight = marquee.anyFrame?.height, cellHeight > 0,
-              let bounds = ScrollViewBounds(marquee.scrollBox.scrollView)
-        else { return nil }
-        return (cellHeight, bounds)
+        guard marquee.cellHeight > 0, let bounds = ScrollViewBounds(marquee.scrollBox.scrollView) else { return nil }
+        return (marquee.cellHeight, bounds)
     }
 
     /// 選んだ枠を見える位置へ送る。見えていれば動かさず、はみ出したぶんだけ動かす(スマートライブラリと同じ)。

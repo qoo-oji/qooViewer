@@ -160,6 +160,11 @@ struct StackNestPageFailureTests {
         let notice = try #require(viewer.stackNestNotice)
         #expect(notice.message == expected)
         #expect(viewer.currentImages.isEmpty)
+        // 失敗が記録される前に送り始めていた先読みが届き終わってから数える(門が空くまで)。
+        let gate = try #require(viewer.stackNestBook).gate
+        #expect(await eventually {
+            gate.inUseCount(.display) + gate.inUseCount(.background) + gate.waiterCount(.display) + gate.waiterCount(.background) == 0
+        })
         let requestsAfterTheFirstFailure = fixture.pageRequestIndices.count
         // さらにページを送る: 問い合わせは増えず、同じ案内を出し直さない。
         viewer.jump(toPageIndex: 3)

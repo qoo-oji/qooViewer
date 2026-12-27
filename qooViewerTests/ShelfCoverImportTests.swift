@@ -291,8 +291,9 @@ struct ShelfCoverImportTests {
         let zipURL = temporary.file("covers.zip")
         try builder.write(to: zipURL)
         let result = try ShelfCoverArchive.read(zipAt: zipURL, maxPixelSize: maxPixelSize, maxTotalBytes: Int64(image.count))
-        #expect(result.entries.map(\.entryName) == ["a.jpg"])
-        #expect(result.ignored == ["b.jpg", "c.jpg"])
+        // どれが先に読まれるかは決まっていない(zip の一覧は集合で、順を持たない ―― ArchiveReading)。
+        #expect(result.entries.count == 1)
+        #expect((result.entries.map(\.entryName) + result.ignored).sorted() == ["a.jpg", "b.jpg", "c.jpg"])
     }
 
     @Test("取り込むときに zip を読み直せなければ、その理由を結果に出す")

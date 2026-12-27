@@ -43,6 +43,7 @@
 | B23 | 「フォルダへ移動」の候補と表紙の名前の照合は、「ß」と「SS」、組み方の違う同じ文字を別とみなす所がある | ボリュームと同じ比べ方で同じとみなす | 画面 | フォルダへ移動、表紙の読み込み | docs/15-file-browser.md:1629 |
 | B24 | 「情報を見る」と自動リネームの記録は、日時の形がほかの画面と違う | ほかと同じ形(情報は長い日付、記録は一覧の形に秒まで。今日・昨日は言葉) | 画面 | 情報を見る、自動リネームの記録 | docs/09-ui-and-windows.md |
 | B25 | 並べ替え用の数の無い巻は、前後に空白があると末尾に並び、メタデータの編集では 10 が 2 の前に来る | 絞り込みと同じ読み方で、数として並ぶ | 画面 | スマートライブラリ、メタデータの編集 | docs/14-library-collections.md |
+| B26 | 表紙の大きさを変えた後、帯で余白だけを囲んでも、見えていない本が選ばれることがある(続けて削除すると、その本もコレクションから外れる)。矢印キーで選んだ表紙の下が切れることがある(2026-12-28 の実機。main から) | 帯に触れた本だけが選ばれる。選んだ表紙の全体が見える | 画面 | コレクションの一覧、コレクションの中、スマートライブラリ | docs/14-library-collections.md |
 | B26 | コードの量 | アプリの Swift は 1,886 行減る。1 か所にまとめた部品のぶん、型の宣言は 20、func は 36 増える | 無し(コードだけ) | 無し | 無し |
 
 ## 表 3 窓口の形
@@ -468,6 +469,25 @@
 | qooViewer/Views/FixedGridColumns.swift | systemScrollerWidth | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 1: FixedGridColumns.init |
 | qooViewer/Views/FixedGridColumns.swift | text | 足した。上の部品の欄・値(呼び出しは型を通す) |
 | qooViewer/Views/FixedGridColumns.swift | thickness | 足した。上の部品の欄・値(呼び出しは型を通す) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | anyFrame | 消した(B26。セルの矩形を控えない) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | forgetFrames | 消した(B26) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | frames | 消した(B26) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | setFrame | 消した(B26) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | shown | 消した(B26。order に替えた) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | shownIDs | 消した(B26。order に替えた) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | update | B26。列の割り付けは FixedGridColumns を使う |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | tick | B26。遅れて届く矩形を待つ数え直しを外した |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | marqueeCell | B26。高さだけを知らせる |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | marqueeSelectable | B26。並びと列の割り付けを受け取る |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | bandGesture | B26。並びと列の割り付けを渡す |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | cellHeight | 足した。B26 の値(関数ではない) |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | order | 足した。B26 の値 |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | layout | 足した。B26 の値 |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | columns | 足した。B26 の値 |
+| qooViewer/Views/Welcome/MarqueeSelection.swift | padding | 足した。B26 の値 |
+| qooViewer/Views/Welcome/HomeShelfGrid.swift | measuredRows | B26。帯が控える高さを使う |
+| qooViewerTests/StackNestPageFailureTests.swift | lockChangeShowsTheKitMessageOnceAndStopsRetrying | テスト |
+| qooViewerTests/LibrarySearchTests.swift | bandCoversOnlyItemsUnderIt | テスト |
 | qooViewer/Views/LibraryExportWindow.swift | content | 足した。上の部品の欄・値(呼び出しは型を通す) |
 | qooViewer/Views/LibraryExportWindow.swift | width | 足した。上の部品の欄・値(呼び出しは型を通す) |
 | qooViewer/Views/ListWindow.swift | bookID | 足した。上の部品の欄・値(呼び出しは型を通す) |
@@ -584,6 +604,7 @@
 | B22 | pinchAccumulatesWithinTheRange(大きさの積み上げと端)。ホイールと補間は実機 | CI と実機 |
 | B23 | namesMatchTheWayTheVolumeCompares(「ß」と「SS」、濁点の組み方) | CI |
 | B25 | paddedVolumesSortAsNumbers(スマートライブラリ)、volumesWithoutASortNumberSortAsNumbers(巻の数の読み) | CI |
+| B26 | bandCoversOnlyItemsUnderIt(帯)。矢印キーの位置は実機 | CI と実機 |
 | B26 | (自動のテストは無い。`--count` で数える) | 手元 |
 | B12・B26 | byteCountOfFolders(と transientOpenIsNotCached・relocatorMatchesRelocatedPath。消した関数の代わりに新しい部品を呼ぶ形にした)。ホームの一覧の幅は列が 1 つだけになったので、2 列のときの noColumnsYieldNoWidths・oneWidthPerColumn・theColumnWithLongerNamesGetsMoreRoom・aPinnedColumnGivesItsSlackToTheOther を消し、shortNamesStillGetTheMinimumWidth・veryLongNamesAreCappedAtTheMaximum・anOverflowingLayoutIsScaledDownToFit・theMinimumWinsOverAVeryNarrowWindow を 1 列の形にした | CI |
 | B10・place・コレクションに足す | droppingIntoAVanishedCollectionCreatesNothing(右クリックの入口も「もう無い」と言う)。syncedCollectionsRefuseManualAdds(今ある試験) | CI |

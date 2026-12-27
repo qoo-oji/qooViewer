@@ -1283,7 +1283,7 @@ struct SmartLibraryContent: View {
                             )
                                 .onTapGesture { clicked(item) }
                                 .contextMenuHover(id: item.id, in: contextHighlight)
-                                .marqueeCell(item.id, in: marquee)
+                                .marqueeCell(in: marquee)
                                 // Finder などへ運ぶと本がコピーされる(2026-09-23。HomeBookTransfer.swift の冒頭)。
                                 .homeBookDragSource { beginDrag(from: item) }
                                 .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: state.contextTargets(for: item))) }
@@ -1292,7 +1292,7 @@ struct SmartLibraryContent: View {
                                            style: style(books.first))
                                 .onTapGesture { clicked(item) }
                                 .contextMenuHover(id: item.id, in: contextHighlight)
-                                .marqueeCell(item.id, in: marquee)
+                                .marqueeCell(in: marquee)
                                 .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: [item])) }
                         }
                     }
@@ -1310,7 +1310,7 @@ struct SmartLibraryContent: View {
                         get: { state.selection.ids },
                         set: { state.setSelection($0, cursor: state.selection.cursor) }
                     ),
-                    shownIDs: { Set(state.gridItemIDs) },
+                    order: { state.gridItemIDs }, columns: columns, padding: Self.gridPadding,
                     mode: .replacing,
                     onBackgroundClick: {
                         state.clearSelection()
@@ -1415,8 +1415,6 @@ struct SmartLibraryContent: View {
             // 列の数はこの寸法から割り出す。寸法より先に届いた「見せて」は、寸法が決まってからやり直す。
             if let pendingReveal { reveal(pendingReveal) }
         }
-        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(`.id` の外に付ける ―― HomeShelfGrid の同じ箇所)。
-        .onChange(of: gridID) { marquee.forgetFrames() }
     }
 
     /// セルのクリック。2 回目のクリック(ダブルクリック)なら開く。修飾キーはクリックの出来事から読む

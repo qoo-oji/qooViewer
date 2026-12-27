@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import Testing
 
@@ -270,5 +270,37 @@ struct LibrarySearchTests {
         ).count == 3)
         // どれだけ狭くても1列は並ぶ。
         #expect(FixedGridColumns(availableWidth: 10, itemWidth: 300, spacing: 24, padding: 24).count == 1)
+    }
+
+    @Test("帯に掛かる項目は今の並びから決まる(余白だけを囲めば何も選ばない)")
+    func bandCoversOnlyItemsUnderIt() {
+        // 3 列、左右の余りは (400 - 340) / 2 = 30。セルは 100 × 150、間隔 20、上の余白 10。
+        let scrollView = NSScrollView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        scrollView.documentView = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 2000))
+        let marquee = MarqueeSelection()
+        marquee.scrollBox.scrollView = scrollView
+        marquee.cellHeight = 150
+        func hit(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) -> Set<AnyHashable> {
+            var selected: Set<AnyHashable> = []
+            marquee.begin(
+                at: CGPoint(x: x, y: y), selection: [], order: Array(0..<8),
+                columns: FixedGridColumns(availableWidth: 400, itemWidth: 100, spacing: 20, padding: 10, scrollerWidth: 0),
+                padding: 10, mode: .replacing
+            ) { selected = $0 }
+            marquee.drag(to: CGPoint(x: x + width, y: y + height))
+            marquee.end()
+            return selected
+        }
+        #expect(hit(0, 0, 29, 2000).isEmpty)
+        #expect(hit(131, 0, 18, 2000).isEmpty)
+        #expect(hit(0, 161, 400, 18).isEmpty)
+        #expect(hit(0, 0, 31, 2000) == [0, 3, 6])
+        #expect(hit(155, 185, 20, 20) == [4])
+        #expect(hit(0, 0, 400, 2000) == Set((0..<8).map(AnyHashable.init)))
+        #expect(hit(280, 400, 100, 100).isEmpty)
+        #expect(hit(0, 600, 400, 100).isEmpty)
+        // 大きさを変えた後は、新しい高さで決まる(前の高さで並んでいた行は残らない)。
+        marquee.cellHeight = 700
+        #expect(hit(0, 200, 31, 100) == [0])
     }
 }
