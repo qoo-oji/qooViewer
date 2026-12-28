@@ -106,22 +106,12 @@ struct LastUsedFolderMemory {
     /// 見ていた場所は**パスで**持つ: パネルは別のプロセスで動くので、開始位置に権限は要らない。親フォルダには権限が無いので、
     /// セキュリティスコープ付きのブックマークは作れない。
     func folderPanelStartDirectory(current: URL? = nil) -> URL? {
-        let chosenPath = lastFolderPath()
-        if let current, chosenPath.map({ Self.samePath($0, current.path) }) != true {
-            return current.deletingLastPathComponent()
+        let place = panelStartFolder().map {
+            PanelPlace(chosen: $0, seen: (defaults.value(forKey: panelDirectoryDefaultsKey) as String?)
+                .map { URL(fileURLWithPath: $0, isDirectory: true) })
         }
-        if let panelPath = (defaults.value(forKey: panelDirectoryDefaultsKey) as String?) {
-            return URL(fileURLWithPath: panelPath, isDirectory: true)
-        }
-        return (current ?? panelStartFolder())?.deletingLastPathComponent()
-    }
-
-    /// 同じフォルダを指すパスか。**文字列だけで比べる**(2026-09-27 の監査): 以前の `URL(fileURLWithPath:).standardizedFileURL` は
-    /// パスを stat する(末尾の / を決める・先頭の /private を外すかを実在で決める)ので、覚えた保存先が応答しない共有の上だと、
-    /// 保存先のパネルを出す前にメインが止まりえた。/private は両側で同じように外す(docs/13、standardizedFileURL の件)。
-    /// 揃え方は共通部品の `PlaceKey`(2026-12-13 に引き取った)。
-    static func samePath(_ lhs: String, _ rhs: String) -> Bool {
-        PlaceKey(path: lhs) == PlaceKey(path: rhs)
+        guard let current else { return place?.seen }
+        return place?.startDirectory(for: current) ?? current.deletingLastPathComponent()
     }
 
     /// 記憶しているフォルダのパス(**表示専用**)。
@@ -187,5 +177,26 @@ extension LastUsedFolderMemory {
     /// 変わってしまってはいけない。
     static func fixedExportFolder(_ format: BookExportFormat, defaults: SavedSettings = .app) -> LastUsedFolderMemory {
         LastUsedFolderMemory(defaultsKey: "qooViewer.pref.fixedExportFolderBookmark.\(format.rawValue)", defaults: defaults)
+    }
+}
+
+/// フォルダを選ぶパネルで前に選んだフォルダと、閉じた時点で見ていた場所。次のパネルを、選んだフォルダの**中に入った状態**ではなく
+/// 前に見ていた所から始めるため(2026-09-17、ユーザー指摘)。
+struct PanelPlace {
+    let chosen: URL
+    let seen: URL
+
+    /// - Parameter seen: `NSOpenPanel.directoryURL`。分からなければ、選んだフォルダの親。
+    init(chosen: URL, seen: URL?) {
+        self.chosen = chosen
+        self.seen = seen ?? chosen.deletingLastPathComponent()
+    }
+
+    /// いまのフォルダ `current` が前に選んだままなら、見ていた場所。別のものになっていれば nil(前のパネルとは関係が無い)。
+    ///
+    /// **文字列だけで比べる**(`PlaceKey`。2026-09-27 の監査): パスを stat すると、覚えたフォルダが応答しない共有の上のとき、
+    /// パネルを出す前にメインが止まりうる。
+    func startDirectory(for current: URL) -> URL? {
+        PlaceKey(chosen) == PlaceKey(current) ? seen : nil
     }
 }

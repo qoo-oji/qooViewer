@@ -50,17 +50,28 @@ extension FileBrowserActions {
     /// - Returns: 振り分けの Task(**テストのための口**。待ち合わせに使う)。
     @discardableResult
     func createCollection(from entries: [FileBrowserEntry], libraryID: UUID? = nil) -> Task<Void, Never>? {
+        classify(entries) { [weak self] classified in
+            guard let self, let welcomeLibrary = self.appState?.welcomeLibrary else { return }
+            let isQueued = WelcomeDropHandling.queueCreations(from: classified, into: welcomeLibrary, libraryID: libraryID)
+            self.reportRefused(classified, entries, isQueued: isQueued)
+        }
+    }
+
+    /// 選んだものを本と棚に分けてから `use` へ渡す(「コレクションを作成」「コレクションに登録」)。
+    private func classify(
+        _ entries: [FileBrowserEntry], then use: @escaping ([CollectionDropClassifier.Item]) async -> Void
+    ) -> Task<Void, Never>? {
         guard isLibraryFeatureEnabled, allowsSaving, canAddToCollections(entries) else { return nil }
         let urls = entries.map { effective($0).url }
         let order = preferences?.siblingBookOrder ?? .byName
         return Task { [weak self] in
-            // 分類を待っているあいだにライブラリ機能を OFF にされていたら、名前を訊くシートを積まない(2026-09-21 の監査の §4)。
+            // 分類を待っているあいだにライブラリ機能を OFF にされていたら渡さない(2026-09-21 の監査の §4。OFF の間はコレクションの
+            // 行に触らない ―― AppStores.applyLibraryFeature)。
             guard let classified = await BookOpening.waitToOpen(
                 in: self?.appState?.opening, .adding, isEnabled: { self?.isLibraryFeatureEnabled == true },
                 { await CollectionDropClassifier.classify(urls, order: order) }
-            ), let self, let welcomeLibrary = self.appState?.welcomeLibrary else { return }
-            let isQueued = WelcomeDropHandling.queueCreations(from: classified, into: welcomeLibrary, libraryID: libraryID)
-            self.reportRefused(classified, entries, isQueued: isQueued)
+            ) else { return }
+            await use(classified)
         }
     }
 
@@ -82,16 +93,7 @@ extension FileBrowserActions {
     /// - Returns: 登録の Task(**テストのための口**)。
     @discardableResult
     func addToCollection(_ entries: [FileBrowserEntry], collectionID: UUID) -> Task<Void, Never>? {
-        guard isLibraryFeatureEnabled, allowsSaving, canAddToCollections(entries) else { return nil }
-        let urls = entries.map { effective($0).url }
-        let order = preferences?.siblingBookOrder ?? .byName
-        return Task { [weak self] in
-            // 分類を待っているあいだにライブラリ機能を OFF にされていたら登録しない(OFF の間はコレクションの行に触らない。
-            // AppStores.applyLibraryFeature。「コレクションを作成」と同じ)。
-            guard let classified = await BookOpening.waitToOpen(
-                in: self?.appState?.opening, .adding, isEnabled: { self?.isLibraryFeatureEnabled == true },
-                { await CollectionDropClassifier.classify(urls, order: order) }
-            ) else { return }
+        classify(entries) { [weak self] classified in
             let books = CollectionDropClassifier.booksToAdd(from: classified)
             guard !books.isEmpty else {
                 self?.reportRefused(classified, entries, isQueued: false)
@@ -293,23 +295,12 @@ extension FileBrowserActions {
     func exportBook(_ entries: [FileBrowserEntry], format: BookExportFormat) {
         guard canUseAsSingleBook(entries), let entry = entries.first.map(effective), state?.bookSheet == nil else { return }
         resolveBook(entry) { [weak self] url in
-            self?.presentExport(of: url, format: format)
-        }
-    }
-
-    private func presentExport(of url: URL, format: BookExportFormat) {
-        guard let state, state.bookSheet == nil, let preferences, let bookmarkStore, let layoutStore, let metadataStore
-        else { return }
-        let usesPageListCache = allowsSaving
-        Task { @MainActor [weak state, weak appState] in
-            guard let request = await BookExportRequest.make(
-                book: BookExportRequest.unopenedBook(at: url, bookID: url.path), format: format, preferences: preferences,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
-                usesPageListCache: usesPageListCache, in: appState?.opening
-            ) else { return }
-            // フォルダを選んでいる間(シート)に別の頼みが入っていれば、そちらを残す。
-            guard let state, state.bookSheet == nil else { return }
-            state.bookSheet = request
+            guard let self, let state, let appState, let preferences, let bookmarkStore, let layoutStore, let metadataStore
+            else { return }
+            BookExportRequest.present(
+                Binding(get: { [weak state] in state?.bookSheet }, set: { [weak state] in state?.bookSheet = $0 }),
+                at: url, bookID: url.path, format: format, preferences: preferences,
+                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
         }
     }
 

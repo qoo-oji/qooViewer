@@ -259,11 +259,11 @@ nonisolated enum BookInternalBrowsing {
     /// コンテナは「中に含まれる最初のページ」の位置に、画像と混ざって並ぶ。
     private static func sortedEntries(_ entries: [Entry], pageOrder: [String: Int]) -> [Entry] {
         let ranks = ranksByEntryID(entries, pageOrder: pageOrder)
-        func isBefore(_ lhs: Entry, _ rhs: Entry) -> Bool {
-            Int?.precedes(ranks[lhs.id], ranks[rhs.id], ascending: true)
-                ?? (compareCanonicalPageOrder(lhs.displayName, rhs.displayName) == .orderedAscending)
-        }
-        return entries.sorted(by: isBefore)
+        // 順位は先に 1 度だけ引く(比べるたびに引かない)。
+        return entries.map { (entry: $0, rank: ranks[$0.id]) }.sorted { lhs, rhs in
+            Int?.precedes(lhs.rank, rhs.rank, ascending: true)
+                ?? (compareCanonicalPageOrder(lhs.entry.displayName, rhs.entry.displayName) == .orderedAscending)
+        }.map(\.entry)
     }
 
     /// 各項目の「本の中での位置」。画像はそのページの位置、コンテナ(フォルダ・入れ子の書庫)は
@@ -272,24 +272,38 @@ nonisolated enum BookInternalBrowsing {
     /// コンテナのmatchKeyは、その中のページのsortKeyの接頭辞になっている
     /// (どちらもBookLoaderと同じ組み立て方。archiveEntriesのmatchKey(for:)のコメント参照)。
     /// ページを読書順に1回だけ走査し、まだ順位が決まっていないコンテナに最初に当たったところで
-    /// 確定させる(最小値になる)。
+    /// 確定させる(最小値になる)。コンテナはどれも同じ階層の直下なので、ページの鍵の「階層 + 次の区切りまで」で引く(コンテナを 1 つずつ
+    /// 比べると、ページの無いフォルダの数 × ページ数になる。2026-12-28)。
     private static func ranksByEntryID(_ entries: [Entry], pageOrder: [String: Int]) -> [String: Int] {
         var ranks: [String: Int] = [:]
-        var containers: [(id: String, prefix: String)] = []
+        var containers: [String: [String]] = [:]
         for entry in entries {
             if entry.isContainer {
-                containers.append((entry.id, prefix(ofContainer: entry.matchKey)))
+                containers[prefix(ofContainer: entry.matchKey), default: []].append(entry.id)
             } else if let index = pageOrder[entry.matchKey] {
                 ranks[entry.id] = index
             }
         }
-        guard !containers.isEmpty else { return ranks }
+        // 全ページがこの階層の画像なら、ページのあるコンテナは無い。
+        guard ranks.count < pageOrder.count, let level = containers.keys.first.map({ String($0[..<($0.dropLast().lastIndex(of: "/").map($0.index(after:)) ?? $0.startIndex)]) })
+        else { return ranks }
+        // 階層の終わりは区切りの数で決める(長さで決めると、濁点の綴り〔NFC / NFD〕が違う鍵で位置がずれる)。
+        let separator = UInt8(ascii: "/"), depth = level.utf8.count { $0 == separator }
+        // 済んだコンテナ。続くページはたいてい同じ中なので、引かずに飛ばす。
+        var settled: String?
         for (key, _) in pageOrder.sorted(by: { $0.value < $1.value }) {
             guard !containers.isEmpty else { break }
-            if let hit = containers.firstIndex(where: { key.hasPrefix($0.prefix) }) {
-                ranks[containers[hit].id] = pageOrder[key]
-                containers.remove(at: hit)
-            }
+            if let settled, key.hasPrefix(settled) { continue }
+            var remaining = depth
+            guard key.hasPrefix(level), let slash = key.utf8.firstIndex(where: {
+                if $0 == separator { remaining -= 1 }
+                return remaining < 0
+            }) else { continue }
+            let prefix = String(key[...slash])
+            var ids = containers.removeValue(forKey: prefix) ?? []
+            if !ids.isEmpty { ranks[ids.removeFirst()] = pageOrder[key] }
+            // 同じ接頭辞の項目がまだあれば、次のページで残りの順位を決める。
+            if ids.isEmpty { settled = prefix } else { containers[prefix] = ids }
         }
         return ranks
     }

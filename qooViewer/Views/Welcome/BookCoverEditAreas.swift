@@ -229,27 +229,15 @@ struct FileBrowserCoverArea: View {
         let frameSize = frameSize
         ZStack {
             if let image = held.image {
-                if let cropAspect, let smartLibraryCrop,
-                   smartLibraryCrop.fit.resolved(imageAspect: image.aspectRatio, frameAspect: cropAspect) == .crop {
-                    // 本ごとの指定 ?? 環境設定の所を残して切る(スマートライブラリのグリッドと同じ。SmartLibraryContent.cropAnchor)。
-                    let anchor = controller.cropAnchor(forBookID: bookID) ?? smartLibraryCrop.defaultAnchor
-                    Image.artwork(held.cropped(image, to: cropAspect, anchor: anchor), .fill)
-                        .frame(width: frameSize.width, height: frameSize.height)
-                        .clipShape(shape)
-                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
-                } else if cropAspect != nil {
-                    // 余白を付ける(「向きで切り替える」で余白になった表紙も)。スマートライブラリのグリッドと同じ見た目(SmartBookThumbnail)。
-                    ZStack {
-                        appearance.effectiveSmartLibraryCoverMargin
-                        Image.artwork(image)
-                    }
-                    .frame(width: frameSize.width, height: frameSize.height)
-                    .clipShape(shape)
-                    .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
-                } else {
-                    Image.artwork(image)
-                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
-                }
+                // 切るなら本ごとの指定 ?? 環境設定の所を残す(スマートライブラリのグリッドと同じ。SmartLibraryContent.cropAnchor)。
+                held.artwork(
+                    image, in: cropAspect, fit: smartLibraryCrop?.fit ?? .crop,
+                    anchor: controller.cropAnchor(forBookID: bookID) ?? smartLibraryCrop?.defaultAnchor ?? .center,
+                    margin: appearance.effectiveSmartLibraryCoverMargin
+                )
+                .frame(width: frameSize.width, height: frameSize.height)
+                .clipShape(shape)
+                .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
             } else {
                 shape.fill(Color.secondary.opacity(0.15))
                 if !didFail { DelayedProgressIndicator(controlSize: .small) }
@@ -260,7 +248,11 @@ struct FileBrowserCoverArea: View {
             TargetBorder(shape: shape, isTarget: isCoverDropTargeted, lineWidth: 3)
         }
         .contentShape(shape)
-        .task(id: loadKey) { await load() }
+        .task(id: loadKey) {
+            if let failed = await held.loadThumbnail(
+                loadKey, of: entry, kind: kind, tier: 512, from: thumbnails, savesToDisk: savesToDisk, knownKey: knownKey
+            ) { didFail = failed }
+        }
         // CollectionCoverEditArea と同じく自前で受ける。画像 1 枚だけ。
         .coverEditing(
             isEnabled: isEditable, isDropTargeted: $isCoverDropTargeted,
@@ -299,20 +291,6 @@ struct FileBrowserCoverArea: View {
         let source = kind.map { thumbnails.sourceKey(for: entry, kind: $0) } ?? ""
         let known = knownKey.map { "\($0.volume)-\($0.inode)-\($0.modified)-\($0.size)" } ?? ""
         return "\(source)|\(known)|\(controller.revision)"
-    }
-
-    private func load() async {
-        guard let kind else {
-            didFail = true
-            return
-        }
-        let isLoaded = await held.load(loadKey, tier: 512) {
-            await thumbnails.thumbnail(
-                for: entry, kind: kind, pixelSize: 512, savesToDisk: savesToDisk, knownKey: knownKey
-            )?.makeImage()
-        }
-        guard !Task.isCancelled else { return }  // 印は、代わりに始まった読み込みのもの
-        didFail = !isLoaded && held.image == nil
     }
 
     private func chooseExternalFile() {

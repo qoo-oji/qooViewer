@@ -40,38 +40,69 @@ struct CollectionTile: View {
     /// この本のカバーで残す位置(本ごとの上書き ?? ライブラリの既定)。
     let cropAnchor: (CollectionItemRow) -> CoverCropAnchor
     /// この本のカバーの絵が差し替わった回数(CollectionStore.coverRevision(for:))。
-    var coverRevision: (CollectionItemRow) -> Int = { _ in 0 }
+    let coverRevision: (CollectionItemRow) -> Int
     let coverStore: CollectionCoverStore
     /// 焼いた札の絵の保管庫。
     let tileStore: CollectionTileImageStore
     /// このライブラリのカバーの縦横比。セルの形とここの割り付けの両方がこれで決まる。
     let aspectRatio: CoverAspectRatio
     /// 切って埋めるか、余白を付けて収めるか(ライブラリの設定。CoverFit)。
-    var fit: CoverFit = .crop
+    let fit: CoverFit
     /// 札の地の色(ライブラリの設定。既定は明暗どちらにも馴染む薄い地)。
-    var backgroundColor: Color = Color.primary.opacity(0.07)
+    let backgroundColor: Color
     /// タイルの一辺の目安(スライダーの値)。角丸とセルの復号サイズの見積もりに使う。
     let size: CGFloat
     /// 札の下に出す名前の文字の大きさ(pt。環境設定「外観」→「ウェルカム画面」)。
     /// 既定の13ptは、設定にする前の`Text`の既定(macOSの`.body`)そのもの。
-    var nameFontSize: CGFloat = 13
+    let nameFontSize: CGFloat
     /// 右下の冊数バッジの大きさ(環境設定「外観」→「ウェルカム画面」。CollectionTileBadgeSize)。
-    var badgeSize: CollectionTileBadgeSize = .small
+    let badgeSize: CollectionTileBadgeSize
     /// 札の下に名前を出すか(インスペクタは絵のすぐ下に自分の見出しを出すので出さない。2026-09-30)。
-    var showsName = true
+    let showsName: Bool
     /// 冊数(右下のバッジ)。呼び出し側が控えた値(`CollectionStore.itemCount(in:)`。札ごと・描き直しごとに全冊を数えない ――
     /// 2026-10-05 の効率の監査 B8。段 5 で、関連から数える既定の道を外した)。
-    var itemCount: Int
+    let itemCount: Int
     /// 保持した画像を呼び出し側の帳簿(LazyCellImageBudget)へ伝える。第2引数は
     /// **その1枚が何セル分に相当するか** ―― 焼いた札の絵は1枚で中身のカバー全部を兼ねる。
-    var onImageRetained: ((CGImage, Int) -> Void)?
-    var isSelected: Bool = false
+    let onImageRetained: ((CGImage, Int) -> Void)?
+    let isSelected: Bool
     /// 一覧がキーの行き先か(選択の枠の色。検索欄へ移ると灰色 ―― SelectionEmphasisBorder)。
-    var isFocused: Bool = true
+    let isFocused: Bool
     /// 右クリックのメニューの相手か(枠を描く。HomeContextMenuTarget)。
-    var isContextTarget: Bool = false
+    let isContextTarget: Bool
     /// 札のクリック(意味は一覧が決める)。
     let onClick: () -> Void
+
+    /// コレクション `collection` の札(一覧とインスペクタ)。`context` は一覧の側の状態で、nil(インスペクタ)なら絵だけを出す。
+    init(
+        _ collection: CollectionRow, in library: LibraryRow, sort: ItemSortOption, size: CGFloat, collectionStore: CollectionStore,
+        coverExtractor: CollectionCoverExtractor, layoutStore: LayoutStore, appearance: AppearanceSettings,
+        context: HomeShelfCellContext? = nil
+    ) {
+        self.collection = collection
+        // 先頭の数冊だけを控えから引く(札ごとに全冊を並べ直さない。2026-09-27、表示の切り替えの監査。
+        // CollectionStore.leadingItems のコメント)。
+        items = collectionStore.leadingItems(in: collection, sort: sort, limit: library.coverAspectRatio.tileCellCount)
+        exists = { collectionStore.cachedFileExists(for: $0) }
+        isExtracting = { coverExtractor.inFlightItemIDs.contains($0.id) }
+        cropAnchor = { layoutStore.coverCropAnchor(for: $0, in: library) }
+        coverRevision = { collectionStore.coverRevision(for: $0) }
+        coverStore = collectionStore.coverStore
+        tileStore = collectionStore.tileStore
+        aspectRatio = library.coverAspectRatio
+        fit = library.coverFit
+        backgroundColor = appearance.effectiveCollectionTileBackground
+        self.size = size
+        nameFontSize = appearance.collectionTileNameFontSize
+        badgeSize = appearance.collectionTileBadgeSize
+        showsName = context != nil
+        itemCount = collectionStore.itemCount(in: collection)
+        onImageRetained = context?.onImageRetained
+        isSelected = context?.isSelected ?? false
+        isFocused = context?.isFocused ?? true
+        isContextTarget = context?.isContextTarget ?? false
+        onClick = context?.onClick ?? {}
+    }
 
     /// いま持っている焼いた絵。`key`は`CollectionTileImageStore.cacheKey`で、これが
     /// 一致しないもの(比を変えた・本が増えた・大きさを変えた)は使わない。

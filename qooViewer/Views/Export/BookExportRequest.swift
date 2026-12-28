@@ -69,9 +69,9 @@ struct BookExportRequest: Identifiable {
         )
     }
 
-    /// ホーム(コレクション・スマートライブラリ)の右クリックから 1 冊を書き出す。待つ間に別の頼みが出ていたら重ねない。
+    /// 本を開いていない画面(コレクション・スマートライブラリ・ファイルブラウザ)の右クリックから 1 冊を書き出す。待つ間に別の頼みが出ていたら重ねない。
     @MainActor
-    static func presentFromHome(
+    static func present(
         _ shown: Binding<BookExportRequest?>, at url: URL, bookID: String, format: BookExportFormat, preferences: AppPreferences,
         bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore, in appState: AppState
     ) {

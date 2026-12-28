@@ -26,10 +26,13 @@ struct HomeScrollMemoryTests {
         // 作り直した直後: 中身がまだ低い(いちばん下でも 100)。
         #expect(restorer.observe(metrics(content: 500), key: "k", memory: memory) == nil)
         #expect(memory.take(for: "k") == nil)
-        #expect(restorer.isRestoring)
+        #expect(restorer.conceals(memory: memory, key: "k"))
         // 中身が並んだ: 300 まで届く。
         #expect(restorer.observe(metrics(content: 1000), key: "k", memory: memory) == 300)
-        #expect(!restorer.isRestoring)
+        // 動いた先を報告されたら見せ、控えの書き換えも始める。
+        #expect(restorer.observe(metrics(offset: 300, content: 1000), key: "k", memory: memory) == nil)
+        #expect(!restorer.conceals(memory: memory, key: "k"))
+        #expect(memory.take(for: "k") == CGPoint(x: 0, y: 300))
     }
 
     @Test("戻し終えたら、スクロールのたびに控えを書き換える")

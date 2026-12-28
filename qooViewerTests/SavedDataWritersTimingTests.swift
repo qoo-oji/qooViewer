@@ -44,4 +44,41 @@ struct SavedDataWritersTimingTests {
         Attachment.record(Data(line.utf8), named: "WRITERSTIMING.txt")
         print(line)
     }
+
+    /// 1 冊 1 万ページの、ページごとの行(ページの状態)の差し込みと書き換え。
+    @Test func tenThousandPageRowsAreInsertedAndUpdated() throws {
+        let library = try InMemoryLibrary(label: "page-row-writes")
+        defer { library.close() }
+        let book = MangaBook(id: "/page-row-writes/a.cbz", title: "a", sourceURL: URL(filePath: "/page-row-writes/a.cbz"), pages: [])
+        let keys = (0..<10_000).map { "page-\($0)" }
+        let clock = ContinuousClock()
+        let insert = clock.measure {
+            library.layouts.setPageLayoutStates(for: book, Dictionary(uniqueKeysWithValues: keys.map { ($0, .excluded) }))
+        }
+        #expect(library.layouts.excludedPageKeys(forBookID: book.id).count == 10_000)
+        // 続けて 21 回の中央値(1 回だけだと、直前の挿入の長さと裏の保存に左右された)。裏の保存は毎回待つ。
+        let updates = (0..<21).map { round in
+            library.records.waitForWrites()
+            return clock.measure {
+                library.layouts.setPageLayoutStates(
+                    for: book, Dictionary(uniqueKeysWithValues: keys.map { ($0, round.isMultiple(of: 2) ? .single : .excluded) }))
+            }
+        }
+        let update = updates.sorted()[updates.count / 2]
+        #expect(library.layouts.excludedPageKeys(forBookID: book.id).isEmpty)
+
+        // 1 ページずつ足す(ふつうの大きさの本 20 冊)。
+        let single = clock.measure {
+            for number in 0..<20 {
+                let id = "/page-row-writes/single-\(number).cbz"
+                let book = MangaBook(id: id, title: "a", sourceURL: URL(filePath: id), pages: [])
+                for key in keys.prefix(300) { library.layouts.setPageRotation(for: book, pageKey: key, rotation: 90) }
+            }
+        }
+        #expect(library.layouts.pageRotations(forBookID: "/page-row-writes/single-19.cbz").count == 300)
+
+        let line = "PAGEROWSTIMING insert 10k \(insert), update 10k \(update), one by one 20x300 \(single)"
+        Attachment.record(Data(line.utf8), named: "PAGEROWSTIMING.txt")
+        print(line)
+    }
 }

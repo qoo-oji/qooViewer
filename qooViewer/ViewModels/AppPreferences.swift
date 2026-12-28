@@ -276,7 +276,7 @@ final class AppPreferences: ObservableObject {
     /// 一時的に表示される(ContentView.sidePanelAnswer参照)。
     @Setting(Keys.hideSidePanel) var hideSidePanel = false
     /// サイドパネルの幅(pt)。ユーザーが右端のドラッグハンドルで調整した値を次回起動時にも
-    /// 再現する(SidePanelView.widthDragHitArea参照)。CGFloatではなくDoubleで持つのは
+    /// 再現する(PaneWidthDragHandle参照)。CGFloatではなくDoubleで持つのは
     /// maxTrackedBooksCountと同じ理由(UserDefaultsとの親和性)で、ContentView側で
     /// CGFloatへ変換して使う。
     @Setting("qooViewer.pref.sidePanelWidth", range: 100...10_000)

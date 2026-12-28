@@ -31,7 +31,6 @@ struct WelcomeLibraryPane: View {
     /// 左ペインの幅をドラッグしている間の幅(離したときに状態へ書く。毎フレーム保存しない)。
     @State private var liveSidebarWidth: CGFloat?
 
-    private static let coordinateSpace = "welcome.collections"
 
     var body: some View {
         // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
@@ -49,7 +48,7 @@ struct WelcomeLibraryPane: View {
                 .overlay {
                     PaneWidthDragHandle(
                         currentWidth: sidebarWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
-                        coordinateSpace: Self.coordinateSpace, liveWidth: $liveSidebarWidth,
+                        liveWidth: $liveSidebarWidth,
                         onCommit: { [state] width in state.leftPaneWidth = width }
                     )
                 }
@@ -69,7 +68,6 @@ struct WelcomeLibraryPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .coordinateSpace(.named(Self.coordinateSpace))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // 一覧へ戻したら、状態の id も捨てる(監査 H-2・H-15。§1-1 の方針 (4)「表示を差し替えたら元の状態も書き換える」)。
         // 以前は id が残り、インスペクタが一覧の選択を「選択されていません」と出し、メニューの相手も食い違い、削除が別のウインドウで

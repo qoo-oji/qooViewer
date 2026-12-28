@@ -61,65 +61,66 @@ nonisolated enum MatroskaDimensionReader {
         return nil
     }
 
-    private static func dimensionsInSegment(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
+    /// `start`〜`end` に並ぶ要素を順に `body` へ渡す(識別子と中身の範囲)。`body` が false を返したらそこで止める。
+    /// - Returns: 読めない要素・大きさ不明の要素に当たらなかったか。
+    @discardableResult
+    private static func forEachElement(
+        in bytes: [UInt8], from start: Int, to end: Int, _ body: (_ id: UInt64, _ content: Range<Int>) -> Bool
+    ) -> Bool {
         var offset = start
         while offset < end {
             guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
-            else { return nil }
-            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
-            if id == tracksID { return dimensionsInTracks(bytes, offset: offset, end: contentEnd) }
-            if id == clusterID { return nil }
+            else { return false }
+            let contentEnd = max(offset, min(end, offset.addingClamped(Int(clamping: size.value))))
+            guard body(id, offset..<contentEnd) else { return true }
             offset = contentEnd
         }
-        return nil
+        return true
+    }
+
+    private static func dimensionsInSegment(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
+        var found: CGSize?
+        forEachElement(in: bytes, from: start, to: end) { id, content in
+            if id == tracksID { found = dimensionsInTracks(bytes, offset: content.lowerBound, end: content.upperBound) }
+            return id != tracksID && id != clusterID
+        }
+        return found
     }
 
     private static func dimensionsInTracks(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
-        var offset = start
-        while offset < end {
-            guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
-            else { return nil }
-            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
-            if id == trackEntryID, let found = dimensionsInTrackEntry(bytes, offset: offset, end: contentEnd) {
-                return found
-            }
-            offset = contentEnd
+        var found: CGSize?
+        forEachElement(in: bytes, from: start, to: end) { id, content in
+            if id == trackEntryID { found = dimensionsInTrackEntry(bytes, offset: content.lowerBound, end: content.upperBound) }
+            return found == nil
         }
-        return nil
+        return found
     }
 
     private static func dimensionsInTrackEntry(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
-        var offset = start
         var isVideo = false
-        var videoRange: (Int, Int)?
-        while offset < end {
-            guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
-            else { return nil }
-            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
+        var video: Range<Int>?
+        let isReadable = forEachElement(in: bytes, from: start, to: end) { id, content in
             if id == trackTypeID {
-                isVideo = bytes.unsigned(at: offset, length: contentEnd - offset, bigEndian: true) == trackTypeVideo
+                isVideo = bytes.unsigned(at: content.lowerBound, length: content.count, bigEndian: true) == trackTypeVideo
             } else if id == videoID {
-                videoRange = (offset, contentEnd)
+                video = content
             }
-            offset = contentEnd
+            return true
         }
-        guard isVideo, let (videoStart, videoEnd) = videoRange else { return nil }
-        return dimensionsInVideo(bytes, offset: videoStart, end: videoEnd)
+        guard isReadable, isVideo, let video else { return nil }
+        return dimensionsInVideo(bytes, offset: video.lowerBound, end: video.upperBound)
     }
 
     private static func dimensionsInVideo(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
-        var offset = start
         var pixelWidth: UInt64?
         var pixelHeight: UInt64?
         var displayWidth: UInt64?
         var displayHeight: UInt64?
         var displayUnit: UInt64 = 0
         // `DisplayWidth` は `PixelWidth` の後ろに来るので、見つけた所で止めずに Video の終わりまで読む。
-        while offset < end {
-            guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
-            else { break }
-            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
-            let value = bytes.unsigned(at: offset, length: contentEnd - offset, bigEndian: true)
+        // 途中に読めない要素があっても、そこまでの値で答える。
+        forEachElement(in: bytes, from: start, to: end) { id, content in
+            let value = bytes.unsigned(at: content.lowerBound, length: content.count, bigEndian: true)
             switch id {
             case pixelWidthID: pixelWidth = value
             case pixelHeightID: pixelHeight = value
@@ -128,7 +129,7 @@ nonisolated enum MatroskaDimensionReader {
             case displayUnitID: displayUnit = value ?? displayUnitUnknown
             default: break
             }
-            offset = contentEnd
+            return true
         }
         if displayUnit != displayUnitUnknown, let size = validated(width: displayWidth, height: displayHeight) { return size }
         return validated(width: pixelWidth, height: pixelHeight)

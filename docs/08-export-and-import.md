@@ -219,7 +219,7 @@
 - 「このページ/左のページ/右のページ」: 元のバイト列をそのまま(`PageLoader.exportableImage`)。
   **PDF のページは中の画像が JPEG なら .jpg、可逆なら .png**(以前は `rawImageData` が PDF で
   常に nil になり「画像を読み込めませんでした」になっていた)。拡張子は保存パネルを出す前に
-  `exportableImageFileExtension` で決める。
+  `exportableImageFileExtension` で決める(書き出す側と同じ `exportFormat`。中身の形式・回したページ・書けない形式は PNG、の決まりは 1 か所。2026-12-28)。
 - 「見開きを結合して書き出す」: フル解像度の2枚を画面の左右の順で1枚に(`combinedCGImage`。
   拡大鏡の結合画像と同じ関数)。
 - メニューバー経由は `ImageExportKind`(クリック位置が無いので単ページ/左/右/結合の項目を

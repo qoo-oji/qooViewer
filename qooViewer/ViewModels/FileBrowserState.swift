@@ -283,7 +283,7 @@ final class FileBrowserState: ObservableObject {
     /// 足した直後は一覧がそのフォルダの中へ移動するので、次の「＋」を今のフォルダから始めると「中に入った状態」で
     /// パネルが開いてしまう(2026-09-15、ユーザー指摘)。一覧がまだそのフォルダにいる間だけ親から始める。表示には使わないので
     /// @Published にしない。
-    var lastAddedFavoriteLocation: (added: URL, panelDirectory: URL)?
+    var lastAddedFavoriteLocation: PanelPlace?
 
     func requestSearchFocus() {
         requests.searchFocusSerial += 1

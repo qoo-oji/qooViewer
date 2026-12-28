@@ -111,11 +111,11 @@ final class HomeMenuDirectoryStore: ObservableObject {
         }
     }
 
-    static func makeDirectory(from store: CollectionStore) -> HomeMenuDirectory {
+    static func makeDirectory(from store: CollectionStore, sort: ItemSortOption = .nameAscending) -> HomeMenuDirectory {
         HomeMenuDirectory(libraries: store.libraries.map { library in
             HomeMenuDirectory.Library(
                 id: library.id, name: library.name, usesDefaultName: library.usesDefaultName,
-                collections: store.collections(in: library, sort: .nameAscending).map {
+                collections: store.collections(in: library, sort: sort).map {
                     HomeMenuDirectory.Collection(id: $0.id, name: $0.name, isSynced: $0.isSynced)
                 }
             )

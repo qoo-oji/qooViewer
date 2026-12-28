@@ -137,7 +137,7 @@ struct MetadataBookTable: NSViewRepresentable {
     @Binding var sortOrder: [KeyPathComparator<MetadataBookRow>]
     /// 「この本を見える位置へ」の頼み(編集メニューから本を指して窓を開いたとき。`MetadataWorkspace.reveal`)。
     /// 通し番号が前と変わったときだけスクロールする。
-    var revealRequest: MetadataWorkspace.RevealRequest?
+    var revealRequest: GridRevealRequest<String>?
     /// 選んだ段(`MetadataWorkspace.lineSelection`)。
     @Binding var lineSelection: MetadataWorkspace.LineSelection?
     /// セルを書き換えている最中か(`MetadataWorkspace.isEditingCell`。表が書く)。

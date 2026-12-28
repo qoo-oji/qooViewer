@@ -537,10 +537,6 @@ actor PageLoader {
                       let geometry = PDFPageGeometry(page: pdfPage)
                 else { return 0 }
                 rotation = geometry.rotation
-            case .file(let url):
-                // ヘッダーだけを読む(ImageDecoder.headerInfo(ofFileAt:))。読むのは `FileSystem` の上で(pageSize(at:)と同じ)。
-                let header = await FileSystem.run { _ in ImageDecoder.headerInfo(ofFileAt: url) }
-                rotation = PageRotation.rotation(forOrientation: header?.orientation ?? 1)
             case .archive where remoteReader(for: page.source) != nil:
                 // 網越しのページ(StackNest)は取り寄せ直さない(2026-11-23 のレビュー: 以前は表示の列でページ全体をもう 1 回取り寄せ、
                 // awaitRemote も通らなかった)。進んでいる絵の取り寄せがあれば待ち、その中身から控えたヘッダーで答える
@@ -551,17 +547,44 @@ actor PageLoader {
                 }
                 guard let cached = notedHeader(for: page.source) else { return 0 }
                 rotation = PageRotation.rotation(forOrientation: cached.header.orientation)
-            case .archive(let locator, let entryPath):
-                // 先頭だけを伸長して向きを読む(pageSize(at:)と同じ。向きの指定は JPEG の先頭の EXIF にある)。
-                guard let reader = reader(for: locator) else { return 0 }
-                let prefix = try? reader.dataPrefix(at: entryPath, maxByteCount: Self.headerProbeByteCount)
-                var header = prefix.flatMap(ImageDecoder.headerInfo(of:))
-                if header == nil, let full = await rawData(for: page.source) { header = ImageDecoder.headerInfo(of: full) }
+            case .archive(let locator, _) where reader(for: locator) == nil:
+                return 0  // 書庫を開けなかった。覚えない(次は開けるかもしれない)。
+            case .file, .archive:
+                let header = await localHeader(of: page.source, urgency: .userIsWaiting)
                 rotation = PageRotation.rotation(forOrientation: header?.orientation ?? 1)
             }
         }
         fileRotationCache[page.id] = rotation
         return rotation
+    }
+
+    /// 手元のページ(フォルダの画像・書庫のエントリ)のヘッダー。寸法と向きはどちらもここから答える。
+    ///
+    /// フォルダの画像はファイルを丸ごと読まず、`FileSystem` の上で読む(2026-10-11 の規約監査 ―― 協調スレッドプールで読むと、
+    /// 応答しない共有の上のフォルダの本では、横長判定の全ページ先読みがプールのスレッドを塞いだ)。書庫からの取り出しは reader が
+    /// スレッドセーフでないため actor 上で行うほかないが、先頭だけを伸長し(ArchiveReading.dataPrefix参照)、解析は actor の外で行う。
+    /// 先頭だけでは読み取れない画像(巨大なEXIF/ICCプロファイルがJPEGのSOFマーカーを先頭から押し出しているなど)は、エントリ全体を
+    /// 読んでやり直す。途中で打ち切ったデータからは、誤った値ではなく必ず nil が返る。
+    private func localHeader(of source: PageSource, urgency: Urgency) async -> ImageDecoder.HeaderInfo? {
+        guard !isReleased else { return nil }  // 手放した書庫を開き直さない
+        switch source {
+        case .file(let url):
+            return await FileSystem.run(urgency: urgency) { _ in ImageDecoder.headerInfo(ofFileAt: url) }
+        case .archive(let locator, let entryPath):
+            guard let reader = reader(for: locator) else { return nil }
+            for isWhole in [false, true] {
+                let data = isWhole
+                    ? await rawData(for: source) : try? reader.dataPrefix(at: entryPath, maxByteCount: Self.headerProbeByteCount)
+                guard let data else { continue }
+                let header = await Task.detached(priority: urgency == .soon ? .utility : .userInitiated) {
+                    ImageDecoder.headerInfo(of: data)
+                }.value
+                if let header { return header }
+            }
+            return nil
+        case .pdf:
+            return nil
+        }
     }
 
     /// 寸法 `size`(ファイルのとおり)を、このページの向きの記録で見たときの寸法にする。記録が無ければそのまま。
@@ -748,17 +771,13 @@ actor PageLoader {
             // 利用者がページの向きを記録していれば、その向きの画素で同じ形式に書き直す(向きの指定は付けない。OrientationBaking。
             // 2026-11-23: 書き出しはアプリの記録に従う)。記録の無いページは元のバイト列のまま(CBZ・EPUB はこの後でファイルの
             // 向きの指定を焼き込む)。書き直しは重いので actor の外で。
-            // 網越しのページの名前は仮のもの(exportableImageFileExtension(at:)のコメント)なので、拡張子は中身から。
-            let sniffed = remoteReader(for: page.source) != nil ? ImageDecoder.fileExtension(sniffing: raw) : nil
-            let sourceExtension = sniffed ?? PageFileName.fileExtension(for: page)
-            guard let rotation else { return (raw, sourceExtension) }
+            let (fileExtension, asPNG) = exportFormat(of: page, contents: raw)
+            guard let rotation else { return (raw, fileExtension) }
             let orientation = PageRotation.orientation(for: rotation)
-            // ImageIO が同じ形式で書けない画像(WebP)は、回した画素を PNG で出す(拡張子も png ―― exportableImageFileExtension(at:)
-            // も同じ判断をする)。回せなければ nil ―― 記録した向きを捨てて元の向きで出すことはしない。
-            let asPNG = !ImageExporter.canWrite(fileExtension: sourceExtension)
+            // 回せなければ nil ―― 記録した向きを捨てて元の向きで出すことはしない。
             return await Task.detached(priority: .userInitiated) {
                 OrientationBaking.bakedForExport(raw, orientationOverride: orientation, asPNG: asPNG)
-            }.value.map { ($0, asPNG ? "png" : sourceExtension) }
+            }.value.map { ($0, fileExtension) }
         }
         guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else { return nil }
@@ -787,6 +806,15 @@ actor PageLoader {
         }.value
     }
 
+    /// PDF でないページを書き出す形式。網越しのページの名前は仮のもの(exportableImageFileExtension(at:)のコメント)なので、中身
+    /// (`contents`)から決める。向きを記録したページで、ImageIO が同じ形式で書けない画像(WebP)は、回した画素を PNG で出す。
+    private func exportFormat(of page: PageRef, contents: Data?) -> (fileExtension: String, asPNG: Bool) {
+        let sniffed = remoteReader(for: page.source) != nil ? contents.flatMap(ImageDecoder.fileExtension(sniffing:)) : nil
+        let source = sniffed ?? PageFileName.fileExtension(for: page)
+        let asPNG = rotationOverride(for: page) != nil && !ImageExporter.canWrite(fileExtension: source)
+        return (asPNG ? "png" : source, asPNG)
+    }
+
     /// exportableImage(at:)が返すであろう拡張子だけを、画像データを読まずに求める。
     ///
     /// EPUB書き出しは、実際に画像を書き込むより前に全ページ分のファイル名(=拡張子)を確定して
@@ -809,14 +837,8 @@ actor PageLoader {
         }
         let page = book.pages[index]
         guard case .pdf(let container, let pdfPageIndex) = page.source else {
-            var ext = PageFileName.fileExtension(for: page)
-            if remoteReader(for: page.source) != nil,
-               let sniffed = await rawData(for: page.source).flatMap(ImageDecoder.fileExtension(sniffing:)) {
-                ext = sniffed
-            }
-            // 向きを記録したページで、ImageIO が同じ形式で書けない画像(WebP)は PNG で出す(exportableImage(at:) と同じ判断)。
-            if rotationOverride(for: page) != nil, !ImageExporter.canWrite(fileExtension: ext) { return "png" }
-            return ext
+            let contents = remoteReader(for: page.source) != nil ? await rawData(for: page.source) : nil
+            return exportFormat(of: page, contents: contents).fileExtension
         }
         guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else {
@@ -890,71 +912,30 @@ actor PageLoader {
         // (warmUpWideImageCacheForEntireBook)が走っている間、ユーザーのページ送りが要求する
         // pageImage(at:)がactorの順番待ちになってしまう(タスクの優先度を下げても、actorを
         // 掴んでいる間は横取りされない)。decodedImage(for:maxPixelSize:)と同じ考え方で、
-        // 重い部分はactorの外のバックグラウンドタスクへ逃がす。
+        // 重い部分はactorの外へ逃がす(localHeader(of:urgency:))。
         let task: Task<(width: Int, height: Int)?, Never>
-        switch page.source {
-        case .file(let url):
-            // フォルダの本は、そもそもactorが守るべき共有状態(アーカイブのreader)を触らない。
-            // ファイルを丸ごと読まずヘッダーだけを読むURL版を、そのままactor外で使う
-            // (ImageDecoder.headerInfo(ofFileAt:)のコメント参照)。
-            //
-            // 読むのは `FileSystem` の上で(2026-10-11 の規約監査 ―― 以前は `Task.detached`、つまり協調スレッドプールで読み、
-            // 応答しない共有の上のフォルダの本では、横長判定の全ページ先読みがプールのスレッドを塞いだ)。
-            task = Task(priority: .utility) {
-                await FileSystem.run(urgency: .soon) { _ in ImageDecoder.pixelSize(ofFileAt: url) }
+        let source = page.source
+        if case .archive(let locator, let entryPath) = source, let remote = reader(for: locator) as? any RemoteArchiveReading {
+            // 網越しの reader は先頭だけを読めない(1 ページが 1 往復)。全体を async の口で取り(背景の列。スレッドを
+            // 塞がない。StackNestRequestGate)、ヘッダーを actor の外で読む。ヘッダーは控える(headerInfoCache): 続く表示の
+            // デコードは同じバイト列からヘッダーを取り直さず、「情報を見る」も往復しない。取ったバイト列は部品のセッションも
+            // 直近の数ページぶん持つ(StackNestSessions の型コメント)。取り消し(releaseAllResources)は Task の取り消しで届く。
+            task = Task(priority: .utility) { [weak self] in
+                guard let data = try? await remote.pageData(at: entryPath, priority: .probe) else { return nil }
+                let header = await Task.detached(priority: .utility) { ImageDecoder.headerInfo(of: data) }.value
+                guard let header else { return nil }
+                await self?.noteHeaderInfo(header, byteCount: data.count, for: source)
+                return (width: header.pixelWidth, height: header.pixelHeight)
             }
-        case .archive(let locator, let entryPath):
-            guard let reader = reader(for: locator) else { return nil }
-            if let remote = reader as? any RemoteArchiveReading {
-                // 網越しの reader は先頭だけを読めない(1 ページが 1 往復)。全体を async の口で取り(背景の列。スレッドを
-                // 塞がない。StackNestRequestGate)、ヘッダーを actor の外で読む。ヘッダーは控える(headerInfoCache): 続く表示の
-                // デコードは同じバイト列からヘッダーを取り直さず、「情報を見る」も往復しない。取ったバイト列は部品のセッションも
-                // 直近の数ページぶん持つ(StackNestSessions の型コメント)。取り消し(releaseAllResources)は Task の取り消しで届く。
-                let source = page.source
-                task = Task(priority: .utility) { [weak self] in
-                    guard let data = try? await remote.pageData(at: entryPath, priority: .probe) else { return nil }
-                    let header = await Task.detached(priority: .utility) { ImageDecoder.headerInfo(of: data) }.value
-                    guard let header else { return nil }
-                    await self?.noteHeaderInfo(header, byteCount: data.count, for: source)
-                    return (width: header.pixelWidth, height: header.pixelHeight)
-                }
-            } else {
-                // 書庫からの取り出しはreaderがスレッドセーフでないためactor上で行うほかないが、
-                // エントリ全体ではなく先頭だけを伸長する(ArchiveReading.dataPrefix参照)。
-                guard let prefix = try? reader.dataPrefix(at: entryPath, maxByteCount: Self.headerProbeByteCount) else {
-                    return nil
-                }
-                task = Task.detached(priority: .utility) {
-                    ImageDecoder.pixelSize(of: prefix)
-                }
+        } else {
+            task = Task(priority: .utility) { [weak self] in
+                await self?.localHeader(of: source, urgency: .soon).map { (width: $0.pixelWidth, height: $0.pixelHeight) }
             }
-        case .pdf:
-            return nil // 上で早期リターン済み(switchを網羅させるためのプレースホルダー)。
         }
 
         inFlightPageSizeTasks[page.id] = task
-        var size = waitsRemotely ? await awaitRemote(task, key: sizeWaitKey) : await task.value
+        let size = waitsRemotely ? await awaitRemote(task, key: sizeWaitKey) : await task.value
         if inFlightPageSizeTasks[page.id] == task { inFlightPageSizeTasks[page.id] = nil }
-
-        // 先頭だけではヘッダーを読み取れなかった書庫エントリは、従来通りエントリ全体を読んで
-        // やり直す(巨大なEXIF/ICCプロファイルがJPEGのSOFマーカーを先頭から押し出している
-        // 画像など)。フォルダの本(.file)はURL版が最初からファイル全体を対象にできるので、
-        // この作り直しは要らない。
-        //
-        // 途中で打ち切ったデータからは、誤った寸法ではなく必ずnilが返る(ヘッダーを読み切れて
-        // いなければpixelWidth/pixelHeight自体が存在しないため)ので、ここで作り直すかどうかの
-        // 判定にそのままnilを使ってよい。
-        //
-        // なお、この作り直しは上でinFlightPageSizeTasksを外した後に行うため、ちょうど同じ
-        // ページを待ち合わせていた別の呼び出しにはnilが返る。その呼び出し元(横長判定の
-        // 先読み)は「まだ判定できていないページ」として扱い、後で改めて問い合わせるだけなので
-        // 実害は無い(キャッシュにも入っていないため、次回は正しく読み直される)。
-        // 網越しの reader は最初から全体を取っている(取れなかったか寸法が読めない)ので、取り直さない。
-        if size == nil, !page.source.isFile, remoteReader(for: page.source) == nil, let fullData = await rawData(for: page.source) {
-            size = await Task.detached(priority: .utility) {
-                ImageDecoder.pixelSize(of: fullData)
-            }.value
-        }
 
         // 取得できなかった場合(未対応フォーマット等)はキャッシュしない。次回改めて試みる。
         if let size {

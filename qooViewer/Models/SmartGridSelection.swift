@@ -41,6 +41,13 @@ nonisolated struct GridSelection<ID: Hashable & Sendable>: Equatable, Sendable {
         return shown().filter { ids.contains($0.id) }
     }
 
+    /// `contextTargets` がちょうど 1 つか。選んだものを 2 つ見つけたところで止める(全部を絞らない)。
+    func isSingleContextTarget<Item: Identifiable>(clicked: Item, among shown: @autoclosure () -> [Item]) -> Bool where Item.ID == ID {
+        guard ids.count > 1, ids.contains(clicked.id) else { return true }
+        var targets = shown().lazy.filter { ids.contains($0.id) }.makeIterator()
+        return targets.next() != nil && targets.next() == nil
+    }
+
     /// 項目 `id` が右クリックの相手か(枠を描く)。右クリックした項目(`highlighted`)が選択の中なら、選んだ項目の全部。
     func isContextTarget(_ id: ID, highlighted: ID?) -> Bool {
         guard let highlighted else { return false }
@@ -164,6 +171,19 @@ nonisolated struct GridSelection<ID: Hashable & Sendable>: Equatable, Sendable {
         }
         return id
     }
+}
+
+/// 「この枠を見せて」の頼み。
+nonisolated struct GridRevealRequest<ID: Hashable & Sendable>: Equatable, Sendable {
+    let id: ID
+    /// 同じ枠へ 2 度頼めるようにする通し番号。
+    var serial = 0
+    /// 束から出たときの、束へ入る前のグリッドの位置(`HomeScrollMemory` の控え)。画面はまずこの位置へ戻し、そこで出てきた束が
+    /// 見えていなければ中央へ寄せる(2026-11-29、利用者の要望 ―― 以前は束の中の位置のまま最小限に動かし、出てきた束が
+    /// グリッドの一番下に来ていた。実機で測った)。nil なら今の位置から(見えていなければ中央へ)。
+    var restoringY: CGFloat?
+    /// 見えていないとき、中央へ寄せる。false なら最小限(矢印キーなど)。
+    var centersIfHidden = true
 }
 
 /// スマートライブラリのグリッドの選択(識別子は `SmartGridItem.id`)。

@@ -35,6 +35,74 @@ struct LayoutStoreTests {
         library.layouts.bookLayoutSettings(forBookID: book.id)
     }
 
+    // MARK: - 表紙(実効 1 ページ目)・ページごとの行
+
+    @Test("上書きの無い表紙は、並べ替えと除外を反映した先頭のページ")
+    func firstPageFollowsOrderAndExclusions() async throws {
+        let library = try InMemoryLibrary(label: "layout-first-page")
+        defer { library.close() }
+        let source = try await makeSource("layout-first-page")
+        func first() -> String? {
+            CoverImageResolver.firstPage(
+                of: source.book.pages, pageOrderSource: source.book.pageOrderSource,
+                snapshot: library.layouts.pageOrderSnapshot(forBookID: source.book.id)
+            )?.sortKey
+        }
+        #expect(first() == source.keys[0])
+        library.layouts.setPageOrderOverride(for: source.book, Array(source.keys.reversed()))
+        #expect(first() == source.keys[3])
+        library.layouts.setPageLayoutState(for: source.book, pageKey: source.keys[3], state: .excluded)
+        #expect(first() == source.keys[2])
+        // 表紙の指定は入らない。
+        #expect(library.layouts.pageOrderSnapshot(forBookID: source.book.id).coverPageKey == nil)
+    }
+
+    @Test("ページごとの書き込みは、頼んだページの行だけを足し・書き換える")
+    func writesOnlyChangedPages() async throws {
+        let library = try InMemoryLibrary(label: "layout-page-rows")
+        defer { library.close() }
+        let source = try await makeSource("layout-page-rows")
+        let keys = source.keys, id = source.book.id
+        library.layouts.setPageLayoutStates(for: source.book, [keys[0]: .excluded, keys[1]: .excluded])
+        library.layouts.setPageRotation(for: source.book, pageKey: keys[0], rotation: 90)
+        library.layouts.setPageRotation(for: source.book, pageKey: keys[1], rotation: 180)
+
+        library.layouts.setPageLayoutStates(for: source.book, [keys[1]: .single, keys[2]: .excluded])
+        library.layouts.setPageRotation(for: source.book, pageKey: keys[1], rotation: 270)
+        #expect(library.layouts.excludedPageKeys(forBookID: id) == [keys[0], keys[2]])
+        #expect(library.layouts.pageRotations(forBookID: id) == [keys[0]: 90, keys[1]: 270])
+        // 同じページに 2 行できない。
+        #expect(library.records.rows(PageLayoutRow.self, bookID: id).count == 3)
+        #expect(library.records.rows(PageRotationRow.self, bookID: id).count == 2)
+    }
+
+    @Test("本の設定の列は、JSON へ書き出すか・書き出さずに残すかのどちらかに分けてある(足した列の振り分け忘れを見つける)")
+    func nonExportedColumnsAreClassified() {
+        let kept: [(String, (inout BookLayoutRow) -> Void)] = [
+            ("coverPageKey", { $0.coverPageKey = "k" }),
+            ("externalCoverBookmarkData", { $0.externalCoverBookmarkData = Data([1]) }),
+            ("externalCoverPath", { $0.externalCoverPath = "/a" }),
+            ("shelfCoverPageKey", { $0.shelfCoverPageKey = "k" }),
+            ("shelfCoverImageFileName", { $0.shelfCoverImageFileName = "a" }),
+            ("coverCropAnchorRaw", { $0.coverCropAnchorRaw = "center" }),
+            ("contrastCorrectionEnabled", { $0.contrastCorrectionEnabled = true }),
+        ]
+        for (name, set) in kept {
+            var row = BookLayoutRow(bookID: "/b")
+            #expect(!row.holdsNonExportedData)
+            set(&row)
+            #expect(row.holdsNonExportedData, "\(name) を持つ行が捨てられる")
+        }
+        let others: Set = [
+            // 書き出す(狭義のレイアウト)。
+            "readingDirectionOverrideRaw", "forcedDisplayModeRaw", "pageOrderOverrideJSON",
+            // 上の列に添える表示名・行の帳簿。単独では残す理由にならない。
+            "coverPageDisplayName", "externalCoverFileName", "shelfCoverPageDisplayName",
+            "bookID", "didImportSourceLayout", "recordedPageCount", "recordedSourceModificationDate", "recordedSourceFileSize", "updatedAt",
+        ]
+        #expect(Set(Mirror(reflecting: BookLayoutRow(bookID: "/b")).children.compactMap(\.label)) == others.union(kept.map(\.0)))
+    }
+
     // MARK: - ページ順の固定
 
     @Test("並びを焼き付けると、その本のレイアウト設定に鍵の配列として残る")

@@ -345,14 +345,8 @@ struct FileBrowserListView: NSViewRepresentable {
         /// syncsAfterward: false)` と同じく、捨てる表へ一覧を取り込み直さない。編集を閉じるのは `abortEditing` で、
         /// `controlTextDidEndEditing` から 2 度目の名前の変更が走らないようにする(`isCancellingEdit`)。
         func commitEditingForDismantle() {
-            guard let table, let field = editingNameField as? FileBrowserNameField else { return }
-            let row = table.row(for: field)
-            let newName = field.currentEditor()?.string ?? field.stringValue
-            // 編集中は `entries` を差し替えないので、行番号と `entries` は揃っている(controlTextDidEndEditing と同じ突き合わせ)。
-            if entries.indices.contains(row), let state, field.editingName == entries[row].url.lastPathComponent,
-               newName != entries[row].url.lastPathComponent {
-                state.operations.rename(entries[row], to: newName)
-            }
+            guard let field = editingNameField as? FileBrowserNameField else { return }
+            commitName(field.currentEditor()?.string ?? field.stringValue, of: field)
             isCancellingEdit = true
             field.abortEditing()
             isCancellingEdit = false
@@ -369,18 +363,18 @@ struct FileBrowserListView: NSViewRepresentable {
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {
-            guard !isCancellingEdit, !isFinishingEdit, let table, let field = notification.object as? FileBrowserNameField else { return }
-            let row = table.row(for: field)
-            let newName = field.stringValue
-            // 編集中は `entries` を差し替えないので、表の行番号と `entries` は揃っている。念のため欄が覚えている実名とも突き合わせる
-            // (揃っていなければ、どの項目の名前を変えるつもりだったのか分からないので何もしない)。
-            if entries.indices.contains(row), let state, field.editingName == entries[row].url.lastPathComponent {
-                let entry = entries[row]
-                if newName != entry.url.lastPathComponent {
-                    state.operations.rename(entry, to: newName)
-                }
-            }
+            guard !isCancellingEdit, !isFinishingEdit, let field = notification.object as? FileBrowserNameField else { return }
+            commitName(field.stringValue, of: field)
             finishEditing(restoring: field)
+        }
+
+        /// 欄に打った名前に変える。編集中は `entries` を差し替えないので、表の行番号と `entries` は揃っている。念のため欄が覚えている
+        /// 実名とも突き合わせる(揃っていなければ、どの項目の名前を変えるつもりだったのか分からないので何もしない)。
+        private func commitName(_ newName: String, of field: FileBrowserNameField) {
+            guard let table, let state else { return }
+            let row = table.row(for: field)
+            guard entries.indices.contains(row), field.editingName == entries[row].url.lastPathComponent else { return }
+            state.operations.rename(entries[row], to: newName)
         }
 
         /// 編集の後始末: 欄の文字を表示名へ戻し(変更が済めば読み直しで新しい名前になる)、表へ焦点を返し、

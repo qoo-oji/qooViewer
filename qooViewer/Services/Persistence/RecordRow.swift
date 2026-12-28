@@ -38,6 +38,8 @@ nonisolated protocol StoredRow: Equatable, Sendable {
     var ownID: UUID? { get }
     var bookKey: String? { get }
     var parentKey: UUID? { get }
+    /// ページの鍵(`RecordRow` の `.onePerPage` だけ。ほかの表は nil)。窓口が 1 つの鍵に 1 行を保つのに使う。
+    var uniquePageKey: String? { get }
 }
 
 nonisolated extension StoredRow {
@@ -61,6 +63,7 @@ nonisolated extension StoredRow {
     var ownID: UUID? { nil }
     var bookKey: String? { nil }
     var parentKey: UUID? { nil }
+    var uniquePageKey: String? { nil }
 }
 
 /// 本の鍵を持つ表の性質(本の鍵の列・ページの鍵の書き換え・本ごとに何行か)。窓口は宣言どおりに付け替え・消去・本ごとの読みを行い、
@@ -86,8 +89,6 @@ nonisolated protocol RecordRow: StoredRow {
     /// 動かす。既定は false(下の拡張)。
     var yieldsToRelocatedRow: Bool { get }
 
-    /// 同じ本の行 `other` と、ページの鍵まで同じか(`.onePerPage` だけ。ほかの表はいつも真)。窓口が 1 つの鍵に 1 行を保つのに使う。
-    func sharesPage(with other: any StoredRow) -> Bool
     /// 本の鍵・ページの鍵・題を、移った先のものにした行。
     func relocated(to newBookID: String) -> Self
 }
@@ -145,9 +146,9 @@ nonisolated extension ChildRow {
 nonisolated extension RecordRow {
     var bookKey: String? { bookID }
 
-    func sharesPage(with other: any StoredRow) -> Bool {
-        guard case .onePerPage(let pageKey) = Self.rowsPerBook else { return true }
-        return (other as? Self)?[keyPath: pageKey] == self[keyPath: pageKey]
+    var uniquePageKey: String? {
+        guard case .onePerPage(let pageKey) = Self.rowsPerBook else { return nil }
+        return self[keyPath: pageKey]
     }
 
     func relocated(to newBookID: String) -> Self {

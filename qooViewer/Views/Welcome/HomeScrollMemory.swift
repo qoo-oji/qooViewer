@@ -9,7 +9,7 @@ import SwiftUI
 /// 位置を場面ごとの鍵(どのライブラリ・コレクション・棚・束か)で控え、同じ場面の一覧が作り直されたらそこから見せる。
 ///
 /// - SwiftUI の一覧(コレクションの一覧と中身、スマートライブラリのグリッド)は、スクロールするたびに控えを書き換え
-///   (`homeScrollRestoration`)、現れたときに戻す
+///   (`HomeShelfGrid`)、現れたときに戻す
 /// - AppKit の一覧(スマートライブラリのリスト)は、捨てられるときに控え(`dismantleNSView`)、作られたときに戻す
 ///   (`HomeWheelScrollView.restoreScrollOrigin`)
 /// - **戻し終えるまで一覧を見せない**(2026-09-27、表示の切り替えの監査)。以前は先頭(位置 0)で描いてから控えの位置へ
@@ -21,6 +21,10 @@ import SwiftUI
 @MainActor
 final class HomeScrollMemory {
     private var origins: [String: CGPoint] = [:]
+    #if DEBUG
+    /// 実機の検証(Debug の制御口)が読む、グリッドの寸法の控え(グリッドが入れる)。
+    weak var debugGridTracker: PanelListScrollTracker?
+    #endif
 
     func save(_ origin: CGPoint, for key: String) {
         origins[key] = origin
@@ -41,47 +45,7 @@ final class HomeScrollMemory {
     }
 }
 
-extension View {
-    /// SwiftUI の縦の `ScrollView` に付けて、スクロール位置を `memory` に控え、作り直されたら戻す(`HomeScrollMemory`)。
-    /// **`ScrollView` そのものに付けること**(`.scrollPosition` を持たせる)。すでに `.scrollPosition` を持つ一覧には使えない
-    /// (スマートライブラリのグリッドは、自分の `ScrollPosition` で同じことをする)。
-    func homeScrollRestoration(_ memory: HomeScrollMemory, key: String) -> some View {
-        modifier(HomeScrollRestoration(memory: memory, key: key))
-    }
-}
-
-/// `homeScrollRestoration` の中身。
-private struct HomeScrollRestoration: ViewModifier {
-    let memory: HomeScrollMemory
-    let key: String
-
-    @State private var position = ScrollPosition()
-    @State private var restorer = HomeScrollRestorer()
-
-    func body(content: Content) -> some View {
-        content
-            // 戻し終えるまで見せない(型コメント。先頭で描いてから跳ぶのを見せない)。
-            .opacity(restorer.conceals(memory: memory, key: key) ? 0 : 1)
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: HomeScrollRestorer.Metrics.self) { geometry in
-                HomeScrollRestorer.Metrics(geometry)
-            } action: { _, metrics in
-                if let y = restorer.observe(metrics, key: key, memory: memory) {
-                    position.scrollTo(y: y)
-                }
-            }
-            .onAppear {
-                restorer.begin(memory.take(for: key)?.y) { y in position.scrollTo(y: y) }
-            }
-            // 同じ一覧のまま場面が変わった(ライブラリ・コレクションの切り替え)。新しい場面の控えがあれば戻す。
-            .onChange(of: key) { _, newKey in
-                // 手元の実測は前の場面の中身のもの(begin の usesLastGeometry)。
-                restorer.begin(memory.take(for: newKey)?.y, usesLastGeometry: false) { y in position.scrollTo(y: y) }
-            }
-    }
-}
-
-/// SwiftUI の一覧の位置を戻す段取り(`homeScrollRestoration` とスマートライブラリのグリッドで共有)。
+/// SwiftUI の一覧の位置を戻す段取り(`HomeShelfGrid` が使う)。
 ///
 /// 現れた直後の一覧はまだ中身の高さが決まっていない(LazyVGrid が行を並べ、GeometryReader が幅を渡すのはその後)ので、
 /// **中身がその位置まで届く高さになった実測を待ってから**動かす。届かないまま(項目が減った)なら、少し待ってから届く所まで。
@@ -202,8 +166,5 @@ final class HomeScrollRestorer {
         memory.save(CGPoint(x: 0, y: metrics.offsetY), for: key)
         return nil
     }
-
-    /// 戻す途中か(スマートライブラリのグリッドが、戻す間は選択の枠へ寄せない)。
-    var isRestoring: Bool { pendingY != nil }
 }
 

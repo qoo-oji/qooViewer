@@ -116,6 +116,22 @@ struct FileBrowserVideoThumbnailTests {
         #expect(MatroskaDimensionReader.dimensions(in: hugeSegment) == nil)
     }
 
+    @Test("Video の途中に読めない要素があっても、そこまでに読めた寸法で答える。その外側が読めなければ nil")
+    func keepsValuesReadBeforeABrokenElement() {
+        let video: [UInt8] = [0xB0, 0x82, 0x07, 0x80, 0xBA, 0x82, 0x04, 0x38]
+        func file(videoTail: [UInt8] = [], entryTail: [UInt8] = []) -> [UInt8] {
+            let content = video + videoTail
+            let entryContent: [UInt8] = [0x83, 0x81, 1, 0xE0, 0x80 | UInt8(content.count)] + content + entryTail
+            let entry: [UInt8] = [0xAE, 0x80 | UInt8(entryContent.count)] + entryContent
+            return [0x1A, 0x45, 0xDF, 0xA3, 0x80, 0x18, 0x53, 0x80, 0x67, 0xFF, 0x16, 0x54, 0xAE, 0x6B, 0x80 | UInt8(entry.count)] + entry
+        }
+        let size = CGSize(width: 1920, height: 1080)
+        #expect(MatroskaDimensionReader.dimensions(in: file()) == size)
+        // 0xFF は大きさ不明。
+        #expect(MatroskaDimensionReader.dimensions(in: file(videoTail: [0xB0, 0xFF])) == size)
+        #expect(MatroskaDimensionReader.dimensions(in: file(entryTail: [0xB0, 0xFF])) == nil)
+    }
+
     // MARK: - 作り方の並び
 
     @Test("最初にできた作り方で止まる。できなければ次を試す。既定は QuickLook → 再タグ付け")

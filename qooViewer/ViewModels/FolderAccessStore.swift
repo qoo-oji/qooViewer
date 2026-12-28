@@ -440,6 +440,16 @@ final class FolderAccessStore: ObservableObject {
         return folder.map(isPathCovered) ?? true
     }
 
+    /// 見ようとしているフォルダの読み取りを許可してもらう。許可が付いた・既に覆われていたら `reload`(サイドパネル・ファイルブラウザ)。
+    func requestAccess(toShow folder: URL, locale: Locale, in opening: BookOpening?, reload: @escaping () -> Void) {
+        Task { [weak opening] in
+            guard await requestAccess(
+                toFolder: folder, message: locale.text("Grant access to this folder."), locale: locale, in: opening
+            ) else { return }
+            reload()
+        }
+    }
+
     /// 裏の解決がまだ済んでいない許可のうち、`url` を覆いうるもの(`url` の祖先を指すもの)を待つ。
     /// 無ければすぐ戻る。**解決は止められない**(応答しない共有では SMB のタイムアウトまで戻らない)ので、利用者の操作の
     /// 途中で待つ所は `FileSystem.withDeadline` で包むこと。

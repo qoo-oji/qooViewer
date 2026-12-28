@@ -126,7 +126,8 @@ nonisolated enum PageKeyRelocation {
         guard !stale.isEmpty else { return [:] }
         var rootsByKey: [String: Set<String>] = [:]
         for key in stale {
-            let roots = Set(relatives.filter { key.hasSuffix($0) && key.count > $0.count }.map { String(key.dropLast($0.count)) })
+            // 「/ から後ろ」がページの相対パスにある区切りを拾う(ページごとに末尾を比べると、鍵の数 × ページ数になる。2026-12-28)。
+            let roots = Set(key.indices.dropFirst().filter { key[$0] == "/" && relatives.contains(String(key[$0...])) }.map { String(key[..<$0]) })
             if !roots.isEmpty { rootsByKey[key] = roots }
         }
         guard var common = rootsByKey.values.first else { return [:] }

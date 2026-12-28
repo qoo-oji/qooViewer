@@ -431,6 +431,15 @@ struct FileCommandsTests {
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
+    @Test("1 件の名前の変更の取り消しは、元の名前の前後の空白も戻す")
+    func undoRestoresSurroundingSpaces() async throws {
+        let file = try write("x", to: "spaces/ a.txt ")
+        let rename = RenameFileCommand(item: file, newName: "b.txt", fileOps: fileOps)
+        _ = try await rename.execute()
+        #expect(try await rename.undo() == .complete)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path) == [" a.txt "])
+    }
+
     @Test("コピーの取り消しは、作ったものが同じ名前の別の項目に変わっていたら触らない")
     func copyUndoLeavesReplacedItems() async throws {
         let file = try write("x", to: "identity-src/a.txt")

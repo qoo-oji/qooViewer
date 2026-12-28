@@ -314,13 +314,19 @@ final class LayoutStore: ObservableObject {
     /// 枠へ合わせるのは表示のたびに行うようになったため、抽出が要るのは「どの画像か」だけ。
     func shelfCoverSnapshot(forBookID bookID: String) -> CoverImageResolver.OverrideSnapshot {
         let settings = bookLayoutSettings(forBookID: bookID)
-        return CoverImageResolver.OverrideSnapshot(
-            coverPageKey: settings?.shelfCoverPageKey,
-            chosenImage: settings?.shelfCoverImageFileName
-                .flatMap { coverSourceStore.document(forFileName: $0) }.map { .stored($0) },
-            pageOrderOverride: settings?.pageOrderOverride,
-            excludedKeys: excludedPageKeys(forBookID: bookID),
-            pageRotations: pageRotations(forBookID: bookID)
+        var snapshot = pageOrderSnapshot(forBookID: bookID)
+        snapshot.coverPageKey = settings?.shelfCoverPageKey
+        snapshot.chosenImage = settings?.shelfCoverImageFileName
+            .flatMap { coverSourceStore.document(forFileName: $0) }.map { .stored($0) }
+        return snapshot
+    }
+
+    /// 並べ替え・除外・向きだけの写し(表紙の指定は入らない)。上書きの無い表紙 = 実効 1 ページ目を
+    /// `CoverImageResolver.firstPage` で求めるのに使う。待つ前に写し取ること(待っている間に行が消えうる)。
+    func pageOrderSnapshot(forBookID bookID: String) -> CoverImageResolver.OverrideSnapshot {
+        CoverImageResolver.OverrideSnapshot(
+            pageOrderOverride: bookLayoutSettings(forBookID: bookID)?.pageOrderOverride,
+            excludedKeys: excludedPageKeys(forBookID: bookID), pageRotations: pageRotations(forBookID: bookID)
         )
     }
 
@@ -427,13 +433,13 @@ final class LayoutStore: ObservableObject {
         // (ユーザーが先に設定していた内容を、ファイル側の指定で上書きしないため)。
         if !spreadPages.isEmpty {
             var existingKeys = Set(pageOverrides(forBookID: book.id).map(\.pageKey))
-            for page in spreadPages {
+            // まとめて 1 回で足す(1 行ずつだと、足すたびにその本の行を全部見比べる ―― 1 万ページで 6.8 秒だった。2026-12-28)。
+            rows.insert(spreadPages.compactMap { page -> PageLayoutRow? in
                 guard let state = page.epubSpreadPosition.map(PageLayoutState.init(epubSpreadPosition:)),
-                      !existingKeys.contains(page.sortKey)
-                else { continue }
-                rows.insert(PageLayoutRow(bookID: book.id, pageKey: page.sortKey, state: state), recording: recording)
-                existingKeys.insert(page.sortKey)
-            }
+                      existingKeys.insert(page.sortKey).inserted
+                else { return nil }
+                return PageLayoutRow(bookID: book.id, pageKey: page.sortKey, state: state)
+            }, recording: recording)
         }
 
         rows.update(BookLayoutRow.self, id: settingsID, recording: recording) { settings in
@@ -875,17 +881,30 @@ final class LayoutStore: ObservableObject {
     private func writePageStates(
         _ changes: [String: PageLayoutState], forBookID bookID: String, recording: Recording
     ) -> Bool {
-        let existingByKey = pageEntriesByKey(PageLayoutRow.self, bookID: bookID, pageKey: \.pageKey)
-        var inserted = false
-        for (pageKey, state) in changes {
-            if let existing = existingByKey[pageKey] {
-                rows.update(PageLayoutRow.self, id: existing.id, recording: recording) { $0.state = state }
+        writePageRows(
+            changes, forBookID: bookID, pageKey: \PageLayoutRow.pageKey, recording: recording,
+            make: { PageLayoutRow(bookID: bookID, pageKey: $0, state: $1) }, update: { $0.state = $1 }
+        )
+    }
+
+    /// ページごとの行に `changes`(pageKey → 値)を書き込む(既存の行は書き換え、無いページは足す)。
+    /// - Returns: 行を足したか。
+    private func writePageRows<R: RecordRow & UnownedRow, Value>(
+        _ changes: [String: Value], forBookID bookID: String, pageKey: KeyPath<R, String>, recording: Recording,
+        make: (String, Value) -> R, update: (inout R, Value) -> Void
+    ) -> Bool {
+        guard !changes.isEmpty else { return false }
+        let existingByKey = pageEntriesByKey(R.self, bookID: bookID, pageKey: pageKey)
+        var added: [R] = []
+        for (key, value) in changes {
+            if let existing = existingByKey[key] {
+                rows.update(R.self, id: existing.id, recording: recording) { update(&$0, value) }
             } else {
-                rows.insert(PageLayoutRow(bookID: bookID, pageKey: pageKey, state: state), recording: recording)
-                inserted = true
+                added.append(make(key, value))
             }
         }
-        return inserted
+        rows.insert(added, recording: recording)
+        return !added.isEmpty
     }
 
     /// JSONインポート専用: 本1冊分の本全体設定(読み方向・見開き強制・ページ順)とページ単位設定を
@@ -937,9 +956,7 @@ final class LayoutStore: ObservableObject {
             }
             settings.updatedAt = Date()
         }
-        if !pageChanges.isEmpty {
-            _ = writePageStates(pageChanges, forBookID: bookID, recording: recording)
-        }
+        _ = writePageStates(pageChanges, forBookID: bookID, recording: recording)
         writeRotations(rotationChanges, forBookID: bookID, recording: recording)
         notifyChanged(bookID: bookID, recording: recording)
     }
@@ -978,19 +995,14 @@ final class LayoutStore: ObservableObject {
 
     /// ページの向きを書き込む(知らせは呼び出し側)。
     private func writeRotations(_ changes: [String: Int], forBookID bookID: String, recording: Recording) {
-        guard !changes.isEmpty else { return }
-        let existingByKey = pageEntriesByKey(PageRotationRow.self, bookID: bookID, pageKey: \.pageKey)
-        for (pageKey, rotation) in changes {
-            let value = PageRotation.normalized(rotation)
-            if let existing = existingByKey[pageKey] {
-                rows.update(PageRotationRow.self, id: existing.id, recording: recording) {
-                    $0.rotation = value
-                    $0.updatedAt = Date()
-                }
-            } else {
-                rows.insert(PageRotationRow(bookID: bookID, pageKey: pageKey, rotation: value), recording: recording)
+        _ = writePageRows(
+            changes.mapValues(PageRotation.normalized), forBookID: bookID, pageKey: \PageRotationRow.pageKey, recording: recording,
+            make: { PageRotationRow(bookID: bookID, pageKey: $0, rotation: $1) },
+            update: {
+                $0.rotation = $1
+                $0.updatedAt = Date()
             }
-        }
+        )
     }
 
     /// 複数ページのページ単位設定をまとめて削除する(1回のトランザクション)。

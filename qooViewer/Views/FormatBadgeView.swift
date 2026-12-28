@@ -13,10 +13,7 @@ import SwiftUI
 struct FormatBadgeView: View {
     let bookID: String
 
-    /// 書庫・PDF・EPUB・画像の拡張子だけ(フォルダの名前の「.3」を形式と取り違えない。BookFileName)。
-    private var pathExtension: String {
-        BookFileName.bookExtension(forBookID: bookID)
-    }
+    @Environment(\.locale) private var locale
 
     var body: some View {
         // ファイルを指さない鍵の本(StackNest から渡された本)は形式を名前から読めないので出さない(2026-12-21)。
@@ -24,28 +21,23 @@ struct FormatBadgeView: View {
     }
 
     private var badge: some View {
-        Group {
-            if pathExtension.isEmpty {
-                Text("Folder")
-            } else {
-                // 拡張子自体(CBZ/ZIP/RARなど)は表示言語に関わらず同じ表記のため、
-                // ローカライズキーとしては扱わずTextの直接値として表示する。
-                Text(verbatim: pathExtension.uppercased())
-            }
-        }
+        Text(verbatim: Self.label(bookID: bookID, locale: locale))
         .font(.caption2)
         .fontWeight(.semibold)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, Self.horizontalPadding)
         .padding(.vertical, 1)
         .background(Color.secondary.opacity(0.15))
         .foregroundStyle(.secondary)
         .clipShape(Capsule())
     }
 
-    /// バッジのテキストの左右に付くパディング(bodyのpadding(.horizontal, 5)の2つ分)と、
-    /// カプセルの丸みでテキストの端が詰まって見えないようにするためのわずかな余裕。
-    /// estimatedWidth(bookID:locale:)が使う。bodyの値と必ず揃えること。
-    private static let capsuleChrome: CGFloat = 12
+    /// 書庫・PDF・EPUB・画像の拡張子だけ(フォルダの名前の「.3」を形式と取り違えない。BookFileName)。拡張子の無い本はフォルダ。
+    private static func label(bookID: String, locale: Locale) -> String {
+        let pathExtension = BookFileName.bookExtension(forBookID: bookID)
+        return pathExtension.isEmpty ? locale.text("Folder") : pathExtension.uppercased()
+    }
+
+    private static let horizontalPadding: CGFloat = 5
 
     /// このバッジが実際に占めるおおよその幅。
     ///
@@ -58,14 +50,11 @@ struct FormatBadgeView: View {
     ///   OSのロケールとは独立しているため(CLAUDE.md参照)、呼び出し側が
     ///   @Environment(\.locale)を渡すこと。
     static func estimatedWidth(bookID: String, locale: Locale) -> CGFloat {
-        let pathExtension = BookFileName.bookExtension(forBookID: bookID)
-        let label = pathExtension.isEmpty
-            ? locale.text("Folder")
-            : pathExtension.uppercased()
         let font = NSFont.systemFont(
             ofSize: NSFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold
         )
-        return label.width(in: font) + capsuleChrome
+        // 2 は、カプセルの丸みでテキストの端が詰まって見えないようにするためのわずかな余裕。
+        return label(bookID: bookID, locale: locale).width(in: font) + horizontalPadding * 2 + 2
     }
 
     /// NSMenuItem/プレーンテキストのButtonタイトルなど、このView自体を埋め込めない場所

@@ -174,36 +174,22 @@ final class SmartLibraryViewState: ObservableObject {
     // MARK: 選択(2026-09-22。`SmartGridSelection`。保存しない)
 
     /// グリッドで選んでいる枠。並びが変わるたびに、並びから消えたものを外す(`recompute`)。
-    @Published private(set) var selection = SmartGridSelection()
+    @Published var selection = SmartGridSelection()
     /// 「この枠を見える位置へ」の頼み(画面が受けてスクロールする)。キー操作の移動は画面がその場でスクロールするので、
     /// これは画面の外から選び直したとき(束から出た)だけ。同じ枠へ 2 度頼めるよう通し番号を持つ。
-    @Published private(set) var revealRequest: RevealRequest?
-    struct RevealRequest: Equatable {
-        let id: String
-        let serial: Int
-        /// 束から出たときの、束へ入る前のグリッドの位置(`HomeScrollMemory` の控え)。画面はまずこの位置へ戻し、そこで出てきた束が
-        /// 見えていなければ中央へ寄せる(2026-11-29、利用者の要望 ―― 以前は束の中の位置のまま最小限に動かし、出てきた束が
-        /// グリッドの一番下に来ていた。実機で測った)。nil なら今の位置から(見えていなければ中央へ)。
-        var restoringY: CGFloat?
-    }
+    @Published private(set) var revealRequest: GridRevealRequest<String>?
     /// 次に並べ直したときに選ぶ枠(束から出たときの、その束)。
     private var pendingSelectionID: String?
-    /// 束から出たときに戻すグリッドの位置(`RevealRequest.restoringY`)。
+    /// 束から出たときに戻すグリッドの位置(`GridRevealRequest.restoringY`)。
     private var pendingRevealRestoreY: CGFloat?
     /// 棚を替えたために束から出ている最中(`selectedShelfID` の didSet)。そのときは束から出た扱いをしない。
     private var isLeavingGroupForShelfChange = false
-    #if DEBUG
-    /// 実機の検証(Debug の制御口)が読む、グリッドの寸法の控え(グリッドが入れる)。
-    weak var debugGridScrollTracker: PanelListScrollTracker?
-    #endif
     /// 「一覧を先頭へ戻して」の合図(通し番号。画面が受けてスクロールする)。**絞り込み・検索・並べ替え・棚・束ね方を
     /// 利用者が変えたときだけ**進め、裏で集め直した結果が届いただけのとき(`update(books:shelves:)`)は進めない
     /// (StackNest と同じ区別。深く流した所で検索すると結果の途中から見える・空に見える、を防ぎ、読み込み直しで
     /// 位置が飛ぶのは防ぐ)。
     @Published private(set) var scrollResetSerial = 0
     private var pendingScrollReset = false
-    /// type-select の溜めた文字と、最後に打った時刻(ファイルブラウザのアイコン表示と同じ規則。`typeSelect`)。
-    private var typeSelector = TypeSelect()
     private var revealSerial = 0
 
     private let defaults: SavedSettings
@@ -442,20 +428,6 @@ final class SmartLibraryViewState: ObservableObject {
         selection.click(id, click, order: gridItemIDs)
     }
 
-    /// 矢印キー。動いた先(画面がスクロールする相手)を返す。
-    func moveSelection(_ direction: GridKeyboardNavigation.Direction, extending: Bool, columns: Int) -> String? {
-        selection.move(direction, extending: extending, order: gridItemIDs, columns: columns)
-    }
-
-    /// Home / End / PageUp / PageDown。動いた先を返す。
-    func jumpSelection(_ jump: SmartGridSelection.Jump, extending: Bool) -> String? {
-        selection.jump(jump, extending: extending, order: gridItemIDs)
-    }
-
-    func selectAll() {
-        selection.selectAll(order: gridItemIDs)
-    }
-
     /// リスト表示が選んだもの(束の中の本の行も入る ―― その識別子は並び `gridItems` には無いので、束を閉じる・グリッドへ移ると
     /// その束の選択に置き換わる。`pruneSelection`)。
     func setSelection(_ ids: Set<String>, cursor: String?) {
@@ -463,32 +435,14 @@ final class SmartLibraryViewState: ObservableObject {
         selection.set(ids, cursor: cursor)
     }
 
-    func clearSelection() {
-        guard !selection.isEmpty else { return }
-        selection.clear()
-    }
-
-    /// type-select(2026-09-22)。打った文字を表示名の先頭に持つ枠を 1 つだけ選び、その枠を返す(画面がスクロールする)。
-    /// 見つからなければ選択は変えず nil。規則は `TypeSelect`。表示名は表紙の下の 1 行目
-    /// (本は題 ―― 著者でまとめた一覧では著者名、束は束の名前)。
-    func typeSelect(_ characters: String, now: Date = Date()) -> String? {
-        let current = selection.cursor.flatMap { cursor in
-            selection.contains(cursor) ? gridItems.firstIndex(where: { $0.id == cursor }) : nil
-        } ?? gridItems.firstIndex(where: { selection.contains($0.id) })
-        let authorOnly = grouping == .author && openedGroup == nil
-        let items = gridItems
-        guard let index = typeSelector.match(
-            characters, count: items.count, current: current, now: now, name: { displayName(of: items[$0], authorOnly: authorOnly) }
-        ) else { return nil }
-        selection.select(items[index].id)
-        return items[index].id
-    }
+    /// 著者でまとめている一覧では、本も束と同じく著者名だけを出す(2026-09-22、利用者の指示)。
+    var showsAuthorOnly: Bool { grouping == .author && openedGroup == nil }
 
     /// 表紙の下の 1 行目(`SmartBookCell` / `SmartGroupCell` と同じ決め方)。
-    private func displayName(of item: SmartGridItem, authorOnly: Bool) -> String {
+    func displayName(of item: SmartGridItem) -> String {
         switch item {
         case .book(let book):
-            if authorOnly, let author = book.metadata.authors.first, !author.isEmpty { return author }
+            if showsAuthorOnly, let author = book.metadata.authors.first, !author.isEmpty { return author }
             return book.displayTitle
         case .group(_, let name, _):
             return name
@@ -666,7 +620,7 @@ final class SmartLibraryViewState: ObservableObject {
             if gridItemIDs.contains(pending) {
                 self.selection.select(pending)
                 revealSerial += 1
-                revealRequest = RevealRequest(id: pending, serial: revealSerial, restoringY: restoringY)
+                revealRequest = GridRevealRequest(id: pending, serial: revealSerial, restoringY: restoringY)
             }
         }
     }

@@ -66,6 +66,33 @@ struct BookInternalBrowsingTests {
         #expect(inside.allSatisfy { entry in sortKeys.contains { $0.hasPrefix(entry.matchKey + "/") } })
     }
 
+    @Test("書庫の中: 入れ子の階層でも、フォルダは中の最初のページの位置に、ページの無いフォルダは末尾に並ぶ")
+    func containersFollowTheirFirstPage() throws {
+        let paths = ["v/b/2/2.jpg", "v/a/3.jpg", "v/1.jpg", "v/empty/note.txt", "w/0.jpg"]
+        let pages = ["w/0.jpg", "v/1.jpg", "v/b/2/2.jpg", "v/a/3.jpg"]
+        for outer in [nil, "outer.cbz"] as [String?] {
+            let order = Dictionary(uniqueKeysWithValues: pages.map { (outer.map { $0 + "/" } ?? "") + $0 }.enumerated().map { ($0.element, $0.offset) })
+            let names = try FileSystem.onCurrentThread {
+                try BookInternalBrowsing.entries(
+                    from: .archive(allPaths: paths, prefix: "v/", matchKeyPrefix: outer), pageOrder: order, access: $0)
+            }.map(\.displayName)
+            #expect(names == ["1.jpg", "b", "a", "empty"])
+        }
+    }
+
+    @Test("書庫の中: 濁点の綴りが混ざる階層でも、同じ名前のフォルダと書庫があっても、ページの順に並ぶ", arguments: [
+        (["\u{304B}\u{3099}/b/1.jpg", "\u{304C}/a/2.jpg"], "\u{304C}/", ["b", "a"]),
+        (["\u{304C}/b/1.jpg", "\u{304B}\u{3099}/a/2.jpg"], "\u{304B}\u{3099}/", ["b", "a"]),
+        (["x.cbz/1.jpg", "x.cbz/2.jpg", "a/3.jpg", "x.cbz"], "", ["x.cbz", "x.cbz", "a"]),
+    ])
+    func containersAreRankedForAnySpelling(paths: [String], prefix: String, expected: [String]) throws {
+        let order = Dictionary(uniqueKeysWithValues: paths.filter { $0.hasSuffix(".jpg") }.enumerated().map { ($0.element, $0.offset) })
+        let names = try FileSystem.onCurrentThread {
+            try BookInternalBrowsing.entries(from: .archive(allPaths: paths, prefix: prefix, matchKeyPrefix: nil), pageOrder: order, access: $0)
+        }.map(\.displayName)
+        #expect(names == expected)
+    }
+
     @Test("書庫の中: 画像の matchKey は本のページの sortKey と一致する")
     func archiveImageEntriesMatchPages() async throws {
         let url = Fixtures.url("zip/zip-zipcli.cbz")

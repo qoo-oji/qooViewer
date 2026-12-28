@@ -323,6 +323,7 @@ ViewerView(本1冊)
 
 5つのモード(`SidePanelMode`): ブラウザ(上段フォルダ/下段本の中身)・ブックマーク(上段ブックマーク/
 下段コレクションのツリー。見出しは「コレクション」―― 2026-12-05 までは「ライブラリ」)・履歴・ページ・リソース。幅 220〜480pt、左右どちらにも置ける。
+幅の掴みどころはほかのペインと同じ `PaneWidthDragHandle`(2026-12-28)。
 モード切替の並びの左端には「ホームへ戻る」ボタンと区切り線がある。モードの選択肢では
 ないので、高さはモードボタンと同じ 30pt、**幅は等分に加えず 30pt 固定**で、押しても選択状態には
 ならない。本を開いていなければ無効(`appState.currentBook == nil`)。
@@ -511,7 +512,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
 4. 列幅は開いた時点の内容を実測して決め(`ExportColumnWidthEstimator` /
    `MetadataButtonWidthEstimator`)、上限を設ける。以後はユーザーのドラッグを優先し勝手に変えない
    (`TableColumnCustomization`)。
-5. 形式バッジ(`FormatBadgeView`)は名前の横。同名の cbz/epub を区別するため。
+5. 形式バッジ(`FormatBadgeView`)は名前の横。同名の cbz/epub を区別するため。幅は文字と同じ所で決める(`SettingsAndBadgeWidthTests` が見る)。
 6. インジケータのアイコンは常に同じ幅のスロットに描き、非表示は `opacity`(`Group` の中の
    `EmptyView` は幅を持たず列がずれる)。
 7. チェックは絞り込みをまたいで積み上がる。「すべて選択」は表示中の行だけ。

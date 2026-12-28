@@ -910,6 +910,41 @@ struct SettingsPaneContainer<Content: View>: View {
     }
 }
 
+/// 別のウインドウを開くだけのボタンの並び(「読み込みと書き出し」「リセット」)。`Section` の中に置く。
+///
+/// 似た操作が縦に並んでいるのに、文言の長さのぶんだけ幅が違うと不揃いに見える(ユーザー指摘)ので、`widthOf` のうちいちばん長い
+/// 文言が収まる幅を実測して、全部に与える。
+struct SettingsWindowButtons: View {
+    struct Item {
+        let title: String.LocalizationValue
+        let systemImage: String
+        let windowID: String
+        var isDisabled = false
+    }
+
+    let items: [Item]
+    /// 幅を揃える相手(同じ画面の別の節のボタンも)。
+    let widthOf: [Item]
+
+    @Environment(\.openWindow) private var openWindow
+    /// 幅の実測に使う表示言語。環境設定で切り替わるので、OSのロケールではなくこれを見る。
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        // chrome は、Labelの先頭に付くSFシンボルとその右の間隔ぶん(実機のスクリーンショットを実測。`.frame`を当てるのはラベルなので、
+        // ボタン自身の左右の余白は足さない)。小さすぎると、長いほうの文言が省略される。
+        let width = MetadataButtonWidthEstimator.equalWidth(for: widthOf.map { locale.text($0.title) }, minWidth: 0, chrome: 40)
+        ForEach(items, id: \.windowID) { item in
+            Button {
+                openWindow(id: item.windowID)
+            } label: {
+                Label(locale.text(item.title), systemImage: item.systemImage).frame(width: width, alignment: .leading)
+            }
+            .disabled(item.isDisabled)
+        }
+    }
+}
+
 /// 色の見本(色の行・すりガラス面の一覧・色を選ぶシート)。
 struct ColorSwatch: View {
     let color: Color

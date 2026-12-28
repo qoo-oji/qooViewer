@@ -133,9 +133,18 @@ final class Records {
         // 親の表を読めなかった回は、子も足さない(実行者が親のモデルを引けず、親につながらない子の行が保存される ―― 2026-12-17 のレビュー)。
         guard table.isLoaded, loadParents(of: table) else { return rows.map { _ in RecordID(value: UUID()) } }
         let keepsOneRowPerKey = (table.rowType as? any RecordRow.Type).map { !$0.holdsManyRowsPerBook } ?? false
+        // まとめて足すとき、足す行のある本の、ページの鍵 → id(ページごとに 1 行の表だけ。本ごとに 1 回だけ作る ―― 以前は足す行ごとに
+        // その本の行を全部見比べ、1 冊に 1 万ページを足すと 9.7 秒かかった。2026-12-28)。1 行だけなら、作らずに見比べるほうが速い。
+        var idsByPage: [String: [String: RecordID]] = [:]
         var added: [(id: RecordID, row: any StoredRow)] = []
         let ids = rows.map { row in
-            if keepsOneRowPerKey, let id = table.id(sameKeyAs: row) {
+            let keyed = keepsOneRowPerKey ? row as? any RecordRow : nil
+            let page = rows.count > 1 ? keyed?.uniquePageKey : nil
+            if let keyed, page != nil, idsByPage[keyed.bookID] == nil {
+                let pages = (table.idsByBook[keyed.bookID] ?? []).compactMap { id in table.rows[id]?.uniquePageKey.map { ($0, id) } }
+                idsByPage[keyed.bookID] = Dictionary(pages) { first, _ in first }
+            }
+            if let keyed, let id = page.map({ idsByPage[keyed.bookID]?[$0] }) ?? table.id(sameKeyAs: keyed) {
                 replace([(id, row)], in: table)
                 // 値が同じで書かなくても、保存は以前どおり送る。
                 saveAtEndOfTurn()
@@ -144,7 +153,10 @@ final class Records {
             let (id, isNew) = table.add(row: row)
             // 同じ id の行が写しに在って足さなかった行は、実行者へも送らない(送ると同じ id のモデルが 2 つ保存され、次の起動で
             // どちらが残るかが読む順で決まる ―― 2026-12-17 のレビュー)。
-            if isNew { added.append((id, row)) }
+            if isNew {
+                added.append((id, row))
+                if let keyed, let page { idsByPage[keyed.bookID]?[page] = id }
+            }
             return id
         }
         if !added.isEmpty {
@@ -342,8 +354,9 @@ final class Records {
     /// 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。
     private func rekey(_ actual: [String: String], in type: any RecordRow.Type) -> Bool {
         let table = table(type)
-        // 動かす本の行だけ(本の索引から。表の全行を回らない ―― 段 7)。書き換えで索引が変わるので、先に id を写す。
-        let ids = actual.keys.flatMap { table.idsByBook[$0] ?? [] }
+        // 動かす本の行だけ(本の索引から。表の全行を回らない ―― 段 7)。書き換えで索引が変わるので、先に全部の本の id を索引から取り出す
+        // (残したまま 1 行ずつ動かすと、動かすたびに前の本の id を全部なめて 1 つを外す ―― 1 冊 1 万ページで 6.4 秒だった。2026-12-28)。
+        let ids = actual.keys.flatMap { table.idsByBook.removeValue(forKey: $0) ?? [] }
         for id in ids {
             guard let old = table.rows[id] as? any RecordRow, let newBookID = actual[old.bookID] else { continue }
             let new = old.relocated(to: newBookID)
@@ -421,9 +434,9 @@ private final class Table {
     }
 
     /// 本ごと・ページごとに 1 行の表で、`row` と同じ鍵の行の id。
-    func id(sameKeyAs row: any StoredRow) -> RecordID? {
-        guard let row = row as? any RecordRow else { return nil }
-        return idsByBook[row.bookID]?.first { id in rows[id].map(row.sharesPage) ?? false }
+    func id(sameKeyAs row: any RecordRow) -> RecordID? {
+        guard let page = row.uniquePageKey else { return idsByBook[row.bookID]?.first }
+        return idsByBook[row.bookID]?.first { rows[$0]?.uniquePageKey == page }
     }
 
     /// その本に、譲らない行(`RecordRow.yieldsToRelocatedRow` が偽)があるか。

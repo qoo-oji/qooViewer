@@ -46,7 +46,7 @@ outside `.id(gridID)`); scrolling a selection into view computes the row from me
 expandable rows; it shares the grid's selection/sort state. Design in docs/14「スマートライブラリ」.
 **Home is torn down while a book is open** (`ContentView` swaps `WelcomeView` for `ViewerView`), so every Home list is rebuilt on
 return: state that must survive lives on the per-window states, including scroll positions (2026-09-27) — `HomeScrollMemory` keyed by
-scene (`WelcomeLibraryState` / `SmartLibraryViewState.scrollMemory`, `.homeScrollRestoration` for SwiftUI grids, save on
+scene (`WelcomeLibraryState` / `SmartLibraryViewState.scrollMemory`, `HomeShelfGrid` for the SwiftUI grids (one grid for collections, books in a collection and the smart library, 2026-12-28; a grid that passes `scrollResetSerial` starts from the top on a scene change and must not begin a restore, and `mayTakeFocus` ignores the empty search field macOS focuses when the window opens — both regressed once, found only on the real app), save on
 `dismantleNSView` + `HomeWheelScrollView.restoreScrollOrigin` for AppKit lists; the file browser keeps its own in `FileBrowserState`,
 tree expansion included). **File browser back/forward restore the list's scroll position** (2026-11-29, user request): each history entry
 carries the position the list reported when the place was left (`listScrollReporter` → `HistoryEntry`), used only if view mode, sort, hidden
@@ -54,7 +54,7 @@ files and (icons) icon size/width still match; forward and back to a non-parent 
 (`HistoryEntry.selection`; side panel: `highlighted`) — shown at the restored offset if fully visible in the *current* viewport, else centered; navigation reveals (up/back/reveal) use `ScrollPlacement.centeredIfHidden`, never the edge —
 new navigation entry points push `currentHistoryEntry()`, not a bare location (docs/15「移動の規則」). The side panel's folder browser and
 book contents browser and the smart library grid's group exit follow the same rules (SwiftUI lists: history entries carry the
-`PanelListScrollTracker` offset, the arrival offset is placed once the new list is measured — `takeArrivalOffsetIfMeasured`, `RevealRequest.restoringY`;
+`PanelListScrollTracker` offset, the arrival offset is placed once the new list is measured — `takeArrivalOffsetIfMeasured`, `GridRevealRequest.restoringY`;
 docs/09, docs/14). **Any list or grid that appears, switches content or is jumped to with a marked item (current page, book row,
 selection) shows it centered if it is not fully visible** (page list panel, side panel modes, smart library, file browser tree,
 Edit Metadata — 2026-11-29); lists that follow the reader (page list panel, side panel pages mode and book contents, the side panel folder browser's book row) keep the

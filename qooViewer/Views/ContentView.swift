@@ -121,11 +121,11 @@ struct ContentView: View {
     /// サイドパネルが出現する、ウインドウ端(左右どちらに置いているかによる)からの反応領域の幅。
     private static let sidePanelRevealBandWidth: CGFloat = 20
     /// 「サイドパネルを隠す」ON時、表示中のパネルが閉じるまでの、パネルのビューア側の端
-    /// (sidePanelWidth)から見た余裕幅。ゼロだと、そこにある幅調整ハンドル(widthDragHitArea)を
+    /// (sidePanelWidth)から見た余裕幅。ゼロだと、そこにある幅調整ハンドル(PaneWidthDragHandle)を
     /// つかもうとカーソルを境界ぎりぎりへ動かしただけで隠れてしまう(ユーザー報告)。
     private static let sidePanelHideMargin: CGFloat = 16
     /// サイドパネルの幅。ユーザーが右端のドラッグハンドルで調整できる
-    /// (SidePanelView.widthDragHitArea参照)。常時表示・ホバー表示のどちらでも同じ値を
+    /// (PaneWidthDragHandle参照)。常時表示・ホバー表示のどちらでも同じ値を
     /// 共有する。
     @State private var sidePanelWidth: CGFloat = SidePanelView.defaultWidth
     /// ファイル/フォルダがこのウインドウの上へドラッグされている最中かどうか
@@ -1566,7 +1566,7 @@ struct ContentView: View {
         guard preferences.sidePanelFeatureEnabled, appState.hideSidePanel, !isSidePanelSuppressedForWelcome else { return .outside }
         // 拡大鏡(ルーペ)表示中は、カーソルを端に近づけても表示させない(ユーザー要望: 拡大鏡での閲覧を妨げないため)。
         guard !appState.menu.viewer.isLoupeActive else { return .outside }
-        // + sidePanelHideMargin: パネルのビューア側の端にある幅調整ハンドル(widthDragHitArea)自体が境界(sidePanelWidth)
+        // + sidePanelHideMargin: パネルのビューア側の端にある幅調整ハンドル(PaneWidthDragHandle)自体が境界(sidePanelWidth)
         // ぎりぎりの位置にあるため、余裕を持たせないとハンドルをつかもうとしただけで隠れてしまう(ユーザー報告)。
         let band = appState.edgeReveal.isShown(.sidePanel)
             ? sidePanelWidth + Self.sidePanelHideMargin : Self.sidePanelRevealBandWidth

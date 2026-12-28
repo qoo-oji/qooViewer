@@ -63,8 +63,6 @@ struct FileBrowserPane: View {
     @State private var isListDropTargeted = false
     @FocusState private var isSearchFocused: Bool
 
-    private static let coordinateSpace = "fileBrowser.pane"
-
     var body: some View {
         // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
         let treeWidth = liveTreeWidth ?? home.leftPaneWidth
@@ -125,7 +123,6 @@ struct FileBrowserPane: View {
                     shape: RoundedRectangle(cornerRadius: 6), isTarget: isDropTargeted || isListDropTargeted, lineWidth: 3)
             }
         }
-        .coordinateSpace(.named(Self.coordinateSpace))
         // トラックパッドの左右フリックとマウスのサイドボタンで戻る・進む(ユーザー要望 2026-09-21)。
         .fileBrowserNavigationGestures(appState: appState, actions: actions)
         .onAppear {
@@ -295,11 +292,11 @@ struct FileBrowserPane: View {
 
     // MARK: - 左の幅
 
-    /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle。座標はペインの座標空間で読む)。
+    /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle)。
     private func widthDragHandle(currentWidth: CGFloat) -> some View {
         PaneWidthDragHandle(
             currentWidth: currentWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
-            coordinateSpace: Self.coordinateSpace, liveWidth: $liveTreeWidth,
+            liveWidth: $liveTreeWidth,
             onCommit: { [home] width in home.leftPaneWidth = width }
         )
     }

@@ -445,17 +445,12 @@ final class FileBrowserActions {
 
     // MARK: - アクセス権・よく使う項目
 
-    /// いま見ようとしているフォルダの読み取りを許可してもらう(FolderAccessStore.requestAccess。許可が付いた・既に覆われていたら読み直す)。
+    /// いま見ようとしているフォルダの読み取りを許可してもらう(FolderAccessStore.requestAccess)。
     func requestAccessToCurrentFolder() {
-        guard let state, let folder = state.currentFolder, let folderAccess else { return }
-        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        Task {
-            guard await folderAccess.requestAccess(
-                toFolder: folder, message: locale.text("Grant access to this folder."),
-                locale: locale, in: appState?.opening
-            ) else { return }
-            state.reload()
-        }
+        guard let state, let folder = state.currentFolder else { return }
+        folderAccess?.requestAccess(
+            toShow: folder, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, in: appState?.opening
+        ) { state.reload() }
     }
 
     /// よく使う項目に足す(「＋」)。選んだフォルダの読み取りも同時に許可される
@@ -484,7 +479,7 @@ final class FileBrowserActions {
                 // 何も選ばずに「追加」したなら FolderB の中から。
                 // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
                 // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
-                state?.lastAddedFavoriteLocation = (granted, panelDirectory ?? granted.deletingLastPathComponent())
+                state?.lastAddedFavoriteLocation = PanelPlace(chosen: granted, seen: panelDirectory)
             }
         }
     }
@@ -493,12 +488,8 @@ final class FileBrowserActions {
     /// なら、そのときパネルを閉じた場所から始める ―― FolderA の中で FolderB を選んで足した後、次の「＋」が FolderB の
     /// 中で開かないように(FileBrowserState.lastAddedFavoriteLocation)。一覧を別の場所へ動かしたら今のフォルダに戻る。
     private func favoriteLocationPanelStartDirectory() -> URL? {
-        guard let state else { return nil }
-        if let last = state.lastAddedFavoriteLocation,
-           FileBrowserState.id(of: state.currentFolder) == FileBrowserState.id(of: FileBrowserState.folderURL(last.added)) {
-            return last.panelDirectory
-        }
-        return state.currentFolder
+        guard let folder = state?.currentFolder else { return nil }
+        return state?.lastAddedFavoriteLocation?.startDirectory(for: folder) ?? folder
     }
 
     /// 右クリックの「よく使う項目に登録」(2026-09-14、ユーザー要望)。まだ登録していないフォルダがあるときだけ押せる

@@ -612,7 +612,7 @@ final class DebugControlPort {
             if let id = arguments["click"] as? String { smart.click(id, .plain) }
             if let name = arguments["openGroup"] as? String { smart.openedGroup = name }
             if arguments["exitGroup"] as? Bool == true { smart.openedGroup = nil }
-            let tracker = smart.debugGridScrollTracker
+            let tracker = smart.scrollMemory.debugGridTracker
             if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
             let items = smart.gridItems
             let selected = items.indices.filter { smart.selection.contains(items[$0].id) }

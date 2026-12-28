@@ -73,12 +73,12 @@ struct CollectionCoverThumbnail: View {
         fit.resolved(imageAspect: CGFloat(item.coverAspect), frameAspect: aspectRatio.value)
     }
 
-    /// 描く絵。`.task` が届く前はメモリキャッシュから同期で引いたもの(HeldCover)。余白なら切らない。
+    /// 描く絵(切る前)。`.task` が届く前はメモリキャッシュから同期で引いたもの(HeldCover)。
     private var displayedImage: CGImage? {
-        guard item.coverState == .ready, let image = held.shown(contentKey, tier: decodePixelSize, peek: {
+        guard item.coverState == .ready else { return nil }
+        return held.shown(contentKey, tier: decodePixelSize) {
             coverStore.memoryCachedImage(for: item.id, revision: coverRevision, maxPixelSize: decodePixelSize)
-        }) else { return nil }
-        return effectiveFit == .pad ? image : held.cropped(image, to: aspectRatio.value, anchor: anchor)
+        }
     }
 
     var body: some View {
@@ -92,14 +92,8 @@ struct CollectionCoverThumbnail: View {
             switch item.coverState {
             case .ready:
                 if let image = shownImage {
-                    if effectiveFit == .pad {
-                        // 余白の色で枠いっぱいを塗る(これが枠の大きさも決める ―― 画像だけだと、ZStackが収めた画像の大きさに
-                        // 縮み、セルの大きさがばらつく)。
-                        appearance.effectiveCollectionCoverMargin
-                        Image.artwork(image)
-                    } else {
-                        Image.artwork(image, .fill)
-                    }
+                    held.artwork(image, in: aspectRatio.value, fit: effectiveFit, anchor: anchor,
+                                 margin: appearance.effectiveCollectionCoverMargin)
                 } else {
                     placeholder(Color.primary.opacity(0.06))
                 }

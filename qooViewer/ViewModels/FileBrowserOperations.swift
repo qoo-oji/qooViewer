@@ -490,11 +490,12 @@ final class FileBrowserOperations: ObservableObject {
     @discardableResult
     func rename(_ entry: FileBrowserEntry, to newName: String) -> Task<Void, Never> {
         let url = entry.url
+        // 打った名前のままでも、前後の空白を落としても比べる(空白で始まる名前の項目で Return を押しただけなら変えない)。
+        guard newName != url.lastPathComponent, newName.trimmed != url.lastPathComponent else { return Task {} }
         let renamingTitle = AppLanguage.currentLocale.text("Renaming “%@”…", url.lastPathComponent)
         return enqueue(title: renamingTitle) { [weak self] in
             guard let self else { return }
-            let trimmed = newName.trimmed
-            guard trimmed != url.lastPathComponent, await !self.refuses([url], .rename) else { return }
+            guard await !self.refuses([url], .rename) else { return }
             // Finder と同じ確認(2026-10-24、ユーザー決定): ドットで始まる名前・拡張子の変更・同じ名前。断ったら打った名前のまま
             // 編集へ戻す(Finder も戻す)。
             guard let newName = await self.confirmedRenameName(for: entry, typed: newName) else { return }

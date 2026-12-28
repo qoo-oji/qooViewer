@@ -150,6 +150,55 @@ struct PageRotationTests {
         #expect(Quadrants.corners(of: try #require(await loader.pageImage(at: 0))) == .upright)
     }
 
+    @Test("寸法と向きは同じヘッダーから答える(フォルダ・zip・頭だけではヘッダーに届かない画像)")
+    func sizeAndRotationComeFromOneHeader() async throws {
+        let temporary = try TemporaryDirectory("rotation-header")
+        let plain = PixelGrid.encoded(Quadrants.image(), as: .jpeg, orientation: .right)
+        // SOI の直後に、読む頭(headerProbeByteCount)より大きい APP15 の並びを挟む。
+        var stretched = plain.prefix(2)
+        for _ in 0...(PageLoader.headerProbeByteCount / 65_533) {
+            stretched += Data([0xFF, 0xEF, 0xFF, 0xFF]) + Data(count: 65_533)
+        }
+        stretched += plain.dropFirst(2)
+        #expect(ImageDecoder.headerInfo(of: stretched.prefix(PageLoader.headerProbeByteCount)) == nil)
+
+        let folder = try temporary.directory("book")
+        let archive = temporary.file("book.cbz")
+        var builder = ZipFixtureBuilder()
+        for (name, data) in [("001.jpg", plain), ("002.jpg", stretched)] {
+            try data.write(to: folder.appendingPathComponent(name))
+            builder.add(name, data)
+        }
+        try builder.write(to: archive)
+        for url in [folder, archive] {
+            let book = try await FixtureBook.load(url)
+            let loader = PageLoader(book: book, usesThumbnailDiskCache: false)
+            for index in 0..<2 {
+                let size = try #require(await loader.pageSize(at: index))
+                #expect(size.width == Quadrants.height && size.height == Quadrants.width)
+                #expect(await loader.fileRotation(of: book.pages[index]) == 90)
+            }
+            await loader.releaseAllResources()
+        }
+    }
+
+    @Test("ImageIO が書けない形式(WebP)のページは、向きを記録していれば PNG で書き出す(前もって答える拡張子も同じ)")
+    func unwritableFormatsBecomePNG() async throws {
+        let temporary = try TemporaryDirectory("rotation-webp")
+        let folder = try temporary.directory("book")
+        try FileManager.default.copyItem(at: Fixtures.url("images/image-solid.webp"), to: folder.appendingPathComponent("001.webp"))
+        let book = try await FixtureBook.load(folder)
+        let key = try #require(book.pages.first?.sortKey)
+        for (overrides, expected) in [([:], "webp"), ([key: 90], "png")] as [([String: Int], String)] {
+            let loader = PageLoader(book: book, usesThumbnailDiskCache: false, rotationOverrides: overrides)
+            #expect(try await loader.exportableImageFileExtension(at: 0) == expected)
+            let exported = try #require(try await loader.exportableImage(at: 0))
+            #expect(exported.fileExtension == expected)
+            #expect(ImageDecoder.fileExtension(sniffing: exported.data) == expected)
+            await loader.releaseAllResources()
+        }
+    }
+
     @Test("PDF のページも、記録した向きが /Rotate を置き換える")
     func overrideReplacesThePDFRotate() async throws {
         let temporary = try TemporaryDirectory("rotation-loader-pdf")

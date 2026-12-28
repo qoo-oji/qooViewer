@@ -135,6 +135,9 @@ final class WelcomeLibraryState: ObservableObject {
     /// 見る(どちらも「画面に出たら・選び直したら自分へ焦点を移す」ので、放っておくと 1 回押すたびに焦点が中央へ移る)。
     var isCollectionSidebarFocused = false
 
+    /// 表紙のグリッドが、このウインドウで一度でもキーの行き先になったか(`HomeShelfGrid.mayTakeFocus`。publish しない)。
+    var hasFocusedShelfGrid = false
+
     /// 焦点を左の一覧 ⇄ 中央の画面へ移す頼み(Tab)。値は数えるだけ(変わったことが合図)。
     @Published private(set) var collectionSidebarFocusSerial = 0
     @Published private(set) var collectionContentFocusSerial = 0

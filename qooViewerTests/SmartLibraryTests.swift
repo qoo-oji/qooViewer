@@ -564,6 +564,14 @@ struct SmartLibraryTests {
         let unselected = state.gridItems[2]
         #expect(state.contextTargets(for: unselected).map(\.id) == [unselected.id])
         #expect(state.contextTargets(for: state.gridItems[0]).count == 2)
+        // メニューを組むときの「1 つだけか」は、押したときの相手の数と同じ答え。
+        for item in state.gridItems {
+            #expect(state.selection.isSingleContextTarget(clicked: item, among: state.gridItems) == (state.contextTargets(for: item).count == 1))
+        }
+        // 選んだ 2 つのうち、並びに出ているのが 1 つ・0 のとき。
+        let item = state.gridItems[0]
+        #expect(state.selection.isSingleContextTarget(clicked: item, among: [item]))
+        #expect(!state.selection.isSingleContextTarget(clicked: item, among: []))
 
         state.grouping = .series
         state.recompute(now: now)
@@ -575,7 +583,7 @@ struct SmartLibraryTests {
         state.openedGroup = "月の庭"
         state.recompute(now: now)
         #expect(state.selectedItems.isEmpty)
-        state.clearSelection()
+        state.selection.clear()
         state.openedGroup = nil
         state.recompute(now: now)
         #expect(state.selectedItems.map(\.id) == ["series|月の庭"])
@@ -812,16 +820,40 @@ struct SmartLibraryTests {
             book("/b/2.zip", title: "Beta"),
             book("/b/3.zip", title: "Alps"),
         ], shelves: [])
+        // グリッド(HomeShelfGrid)と同じ呼び方。
+        var typeSelect = TypeSelect()
+        func type(_ characters: String, now: Date) -> String? {
+            guard let index = typeSelect.match(
+                characters, count: state.gridItems.count, current: state.selection.currentIndex(in: state.gridItemIDs), now: now,
+                name: { state.displayName(of: state.gridItems[$0]) }
+            ) else { return nil }
+            state.selection.select(state.gridItemIDs[index])
+            return state.gridItemIDs[index]
+        }
         let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
-        #expect(state.typeSelect("a", now: t0) == "book|/b/1.zip")
-        #expect(state.typeSelect("a", now: t0.addingTimeInterval(2)) == "book|/b/3.zip")
-        #expect(state.typeSelect("a", now: t0.addingTimeInterval(4)) == "book|/b/1.zip")
+        #expect(type("a", now: t0) == "book|/b/1.zip")
+        #expect(type("a", now: t0.addingTimeInterval(2)) == "book|/b/3.zip")
+        #expect(type("a", now: t0.addingTimeInterval(4)) == "book|/b/1.zip")
         // 続けて打った 2 文字は先頭から探す。
-        #expect(state.typeSelect("b", now: t0.addingTimeInterval(6)) == "book|/b/2.zip")
-        #expect(state.typeSelect("ALP", now: t0.addingTimeInterval(8)) == "book|/b/1.zip")
-        #expect(state.typeSelect("s", now: t0.addingTimeInterval(8.2)) == "book|/b/3.zip")
-        #expect(state.typeSelect("zz", now: t0.addingTimeInterval(10)) == nil)
+        #expect(type("b", now: t0.addingTimeInterval(6)) == "book|/b/2.zip")
+        #expect(type("ALP", now: t0.addingTimeInterval(8)) == "book|/b/1.zip")
+        #expect(type("s", now: t0.addingTimeInterval(8.2)) == "book|/b/3.zip")
+        #expect(type("zz", now: t0.addingTimeInterval(10)) == nil)
         #expect(state.selectedItems.map(\.id) == ["book|/b/3.zip"])
+    }
+
+    @Test("頭文字の起点は、最後に触ったものを ⌘ クリックで外していれば、並びの中で選んでいる最初のもの")
+    func typeSelectStartsAtTheFirstSelection() {
+        var selection = GridSelection<Int>()
+        let order = [10, 20, 30, 40]
+        #expect(selection.currentIndex(in: order) == nil)
+        selection.select(40)
+        #expect(selection.currentIndex(in: order) == 3)
+        for id in [30, 20, 40] { selection.click(id, .toggle, order: order) }   // 40 を外した
+        #expect(selection.ids == [20, 30])
+        #expect(selection.currentIndex(in: order) == 1)
+        var typeSelect = TypeSelect()
+        #expect(typeSelect.match("a", names: ["a1", "a2", "a3", "a4"], current: selection.currentIndex(in: order)) == 2)
     }
 
     @Test("絞り込み・並べ替えを変えると先頭へ戻す合図が進み、本の一覧が届いただけでは進まない")

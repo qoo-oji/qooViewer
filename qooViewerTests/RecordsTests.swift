@@ -92,6 +92,24 @@ struct RecordsTests {
         #expect(found.lastPageIndex == 5)
     }
 
+    @Test("ページごとに 1 行の表は、まとめて足しても、在る行と同じ束の中の同じページを 1 行に保つ(本ごとに別)")
+    func batchInsertKeepsOneRowPerPage() throws {
+        let library = try InMemoryLibrary(label: "records-page-batch")
+        defer { library.close() }
+        func row(_ book: String, _ page: String, _ rotation: Int) -> PageRotationRow {
+            PageRotationRow(bookID: book, pageKey: page, rotation: rotation)
+        }
+        let first = library.records.insert(row("/books/a", "1", 90), recording: .kept)
+        let ids = library.records.insert(
+            [row("/books/a", "2", 90), row("/books/a", "1", 180), row("/books/b", "1", 270), row("/books/a", "2", 270)], recording: .kept)
+        #expect(ids[1] == first && ids[3] == ids[0] && ids[2] != first)
+        func rotations(_ book: String) -> [String: Int] {
+            Dictionary(uniqueKeysWithValues: library.records.rows(PageRotationRow.self, bookID: book).map { ($0.row.pageKey, $0.row.rotation) })
+        }
+        #expect(rotations("/books/a") == ["1": 180, "2": 270])
+        #expect(rotations("/books/b") == ["1": 270])
+    }
+
     @Test("本ごとに 1 行の表へ同じ本の行を insert すると、足さずに今の行を書き換えて同じ id を返す(段 R。何行も持つ表は足す)")
     func insertKeepsOneRowPerBook() throws {
         let library = try InMemoryLibrary(label: "records-one-per-book")
@@ -157,6 +175,20 @@ struct RecordsTests {
         // モデルにも書いてある。
         let stored = try library.storeContext { try $0.fetch(FetchDescriptor<BookReadingState>()).map(\.bookID) }
         #expect(Set(stored) == ["/y/new", "/x/a.cbz", "/x/b.cbz"])
+    }
+
+    @Test("rekeyBooks で 2 冊の場所を入れ替えても、ページごとの行は 1 度ずつ動き、本ごとに引ける")
+    func rekeyBooksSwapsPageRows() throws {
+        let library = try InMemoryLibrary(label: "records-rekey-swap")
+        defer { library.close() }
+        library.records.insert([
+            PageRotationRow(bookID: "/x/a.cbz", pageKey: "1", rotation: 90), PageRotationRow(bookID: "/x/a.cbz", pageKey: "2", rotation: 90),
+            PageRotationRow(bookID: "/x/b.cbz", pageKey: "1", rotation: 180),
+        ], recording: .kept)
+        library.records.rekeyBooks(["/x/a.cbz": "/x/b.cbz", "/x/b.cbz": "/x/a.cbz"], in: [PageRotationRow.self])
+        func rotations(_ book: String) -> [Int] { library.records.rows(PageRotationRow.self, bookID: book).map(\.row.rotation) }
+        #expect(rotations("/x/b.cbz") == [90, 90])
+        #expect(rotations("/x/a.cbz") == [180])
     }
 
     @Test("rekeyBooks はファイル名から作った題を新しい名前にし、フォルダの本は名前の点の後ろも残し、入れた題は残す(段 7)")
