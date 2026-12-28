@@ -34,6 +34,7 @@
 | B10 | 棚・束・コレクション・一覧を切り替えると、空か、前の一覧・先頭のコマが 1〜4 つ見える | 前の一覧から、目当ての位置の新しい一覧へ 1 回で替わる | 画面 | ホームのグリッド | docs/14 |
 | B11 | コレクションを開き直すと、ときどき前に見ていた位置から出る | いつも先頭から(決まりどおり) | 画面 | コレクション | docs/14 |
 | B14 | 幅 900 のウインドウでホームの左ペインとインスペクタを広げると、両端がはみ出し、中央が潰れて隣に重なる | 入る幅まで左右が縮む(選んだ幅は保存したまま) | 画面 | ホームの 3 画面 | docs/14 |
+| B15 | サイドパネルを出したまま本を開いて戻ると、ホームのグリッドが別の位置で出る。本を開く瞬間、ホームの横にパネルが 1 コマ割り込む | 離れた位置へ戻る。パネルはビューアと一緒に出る | 画面 | ホームから本を開くとき | docs/09 |
 | B7 | コレクションで、最後に触った表紙が選択から外れているとき(Cmd+クリックで外した後など)に文字を打つと、外した表紙の次から探す | スマートライブラリ・ファイルブラウザと同じく、選んでいる最初の表紙の次から探す | 画面 | コレクションの一覧・中 | docs/14-library-collections.md:1579-1581 |
 | B8 | 名前の前後に空白がある項目の名前を 1 件だけ変えて Cmd+Z で戻すと、前後の空白が落ちた名前になる | まとめて変えたときと同じく、元の名前のとおりに戻る | ユーザーのファイルの名前 | ファイルブラウザ | docs/15-file-browser.md(記述は無い) |
 
@@ -391,6 +392,7 @@
 | qooViewerTests/HomeScrollMemoryTests.swift | 隠して待つ仕組みの試験を消す(R12。`HomeShelfGridTests` が実物のグリッドで見る) | テスト |
 | qooViewerTests/HomeShelfGridTests.swift | グリッドの最初の位置の試験 | テスト |
 | qooViewer/ViewModels/SmartLibraryViewState.swift | pruneSelection | `set` の新しい形に合わせる(R11) |
+| qooViewer/Views/ContentView.swift | isSidePanelSuppressedForWelcome | ビューアに替わるまで抑える(B15) |
 | qooViewer/Views/Welcome/PaneWidthDragHandle.swift | resizablePane | 幅・掴みどころ・縮み方を 1 つにする(呼ぶのはサイドパネル・ホームの左ペイン・インスペクタ。R13・B14) |
 | qooViewer/Views/Welcome/PaneWidthDragHandle.swift | ResizablePane | 上の中身(R13) |
 | qooViewer/Views/Welcome/HomeLeftPaneHeader.swift | body | 3 画面が別々に付けていた幅と掴みどころを持つ(R13) |
@@ -435,6 +437,7 @@
 | R11・B12・R12・B10 | changingTheSceneReplacesTheListAtOnce(新)・aNewSceneStartsAtItsSavedPosition(新)・aNewSceneStartsAtTheSelection(新)・aSavedPositionBeyondTheEndIsBroughtBack(新)・aShelfStartsAtTheTopUnlessLeavingAGroup(新)・aRevealWaitingForGeometryIsDroppedWithTheSelection(新)・aRestoredListThatShrinksIsBroughtBack(新)・anOverestimatedRowHeightDoesNotRebuildForever(新) | CI。見え方は実機の録画 |
 | B11 | 無し(閉じる途中の実測は実機でしか届かない) | 実機の録画 |
 | R13・B14・resizablePane | panesYieldToTheCenter(新) | CI。見え方とドラッグは実機 |
+| B15 | 無し(本を開く瞬間のコマと位置は実機) | 実機(録画と制御口。main と今を同じ手順で比べた) |
 | B13 | 無し(配置は実機) | 実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
 | B9 | replacingTheSelectionKeepsOrPicksTheStart(新) | CI |
 | forEachElement | readsMatroskaDimensions(今の試験)・rejectsBrokenMatroska(今の試験)・keepsValuesReadBeforeABrokenElement(新) | CI |

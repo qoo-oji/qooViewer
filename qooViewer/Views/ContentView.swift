@@ -1485,7 +1485,9 @@ struct ContentView: View {
     /// 本を閉じた瞬間にホバーで浮いていたパネルの後始末は、currentBookの変化を受ける側が持つ
     /// (onChange(of: appState.currentBook?.id)の中で EdgeReveal.hide を呼ぶ)。
     private var isSidePanelSuppressedForWelcome: Bool {
-        appState.currentBook == nil && welcomeLibrary.mode != .classic
+        // 本が決まっても、最初の見開きが揃うまではホームが出ている(ViewerHandoff)。先に出すと、ホームが狭まって並び直すのが 1 コマ見え、
+        // 列の数が変わって動いた位置が控えられた(本を閉じて戻ると別の所が出た。2026-12-28 の実機)。
+        (appState.currentBook == nil || viewerHandoff.shown == nil) && welcomeLibrary.mode != .classic
     }
 
     /// サイドパネル本体を組み立てる。常時表示(HStackへの組み込み)・hideSidePanel時の
