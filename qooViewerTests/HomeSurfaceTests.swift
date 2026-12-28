@@ -134,9 +134,10 @@ struct HomeSurfaceTests {
         try await window.waitForScreen("グリッドに戻らない") { screen in
             !screen.contains { $0.role == kAXOutlineRole } && Self.names.allSatisfy(screen.texts.contains)
         }
-        for number in ["1", "2"] {
+        // 本の ID は、試験で組み立てずにアプリの本から取る(アプリは綴りを揃えるので、CI の一時フォルダでは頭の `/private` が外れる)。
+        for (number, name) in [("1", "Alpha 1"), ("2", "Alpha 2")] {
             window.stores.metadataStore.upsert(
-                bookID: shelfFolder(window).appendingPathComponent("Alpha \(number)").path, author: "", title: "Alpha \(number)",
+                bookID: try #require(smart.visibleBooks.first { $0.fileName == name }).id, author: "", title: name,
                 series: "Alpha", seriesIndex: number, recording: .kept)
         }
         smart.grouping = .series
@@ -206,7 +207,8 @@ struct HomeSurfaceTests {
         switch mode {
         case .smart:
             try await window.waitForTexts("Beta")
-            window.state.smartLibrary?.selection.select(SmartGridItem.bookIDPrefix + shelfFolder(window).appendingPathComponent("Beta").path)
+            let smart = try #require(window.state.smartLibrary)
+            smart.selection.select(SmartGridItem.book(try #require(smart.visibleBooks.first { $0.fileName == "Beta" })).id)
         case .browser:
             try await window.waitForTexts("Beta")
             window.state.fileBrowser?.selection = [shelfFolder(window).appendingPathComponent("Beta").path]
