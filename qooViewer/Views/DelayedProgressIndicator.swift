@@ -2,16 +2,12 @@ import SwiftUI
 
 /// 待っていることを見せるまでの時間。**回転表示・札・帯は全部これ**(以前は所ごとに 0.25・0.3・0.4 秒と、すぐ出すものがあった)。
 /// 一瞬で終わる待ちでは出さず(出すとちらつく)、「反応が無い」と感じ始める手前で出す。
-///
-/// **時限は `DispatchQueue`**: 協調スレッドプールが塞がると `Task.sleep` は発火しない(FileSystem.swift の型コメントの実測)―― 待ちが
-/// 長くなるのはまさにその場面。
 nonisolated enum WaitIndicator {
     static let delay: TimeInterval = 0.4
 
     /// `delay` を過ぎたら `show` を呼ぶ。まだ待っているかは `show` の中で確かめる。
-    static func afterDelay(_ show: @escaping @MainActor () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated(show) }
-    }
+    @discardableResult
+    static func afterDelay(_ show: @escaping @MainActor () -> Void) -> Task<Void, Never> { .after(.seconds(delay), show) }
 }
 
 extension View {
@@ -21,8 +17,7 @@ extension View {
 
 private struct ShownAfterWaitDelay: ViewModifier {
     @State private var isShown = false
-    /// 出たときの番号(前に出たときの時限が、出直した後の待ちを縮めないように)。
-    @State private var appearance = 0
+    @State private var wait: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
@@ -30,14 +25,11 @@ private struct ShownAfterWaitDelay: ViewModifier {
             .animation(.easeInOut(duration: 0.15), value: isShown)
             .allowsHitTesting(isShown)
             .onAppear {
-                appearance &+= 1
-                let mine = appearance
-                WaitIndicator.afterDelay {
-                    if appearance == mine { isShown = true }
-                }
+                wait?.cancel()
+                wait = WaitIndicator.afterDelay { isShown = true }
             }
             .onDisappear {
-                appearance &+= 1
+                wait?.cancel()
                 isShown = false
             }
     }

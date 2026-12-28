@@ -317,7 +317,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private var outlineWidth: CGFloat = 0
         private var locale = Locale.current
         private var allowsEditingFavorites = false
-        private var appliedFavorites: [FavoriteLocationStore.Item] = []
+        private var appliedFavorites: [SavedFolder] = []
         private var appliedFolderID: String??
         private var appliedChange: FileBrowserRequests.TreeReload?
         /// 行に反映したカットの記憶(右ペインと同じく、カットしたフォルダの行を淡くする)。
@@ -506,7 +506,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 unmountingMountPoints = view.state.unmountingVolumePaths
                 if !needsRedraw {
                     for node in volumesGroup.children ?? []
-                    where node.url.map({ changed.contains($0.standardizedFileURL.path) }) == true && outline.row(forItem: node) >= 0 {
+                    where node.url.map({ changed.contains(FileBrowserState.id(for: $0)) }) == true && outline.row(forItem: node) >= 0 {
                         outline.reloadItem(node)
                     }
                 }
@@ -662,21 +662,17 @@ struct FileBrowserTreeView: NSViewRepresentable {
                   !saved.expandedKeys.isEmpty || saved.scrollOrigin != .zero
             else { return }
             scrollView.alphaValue = 0
-            concealGeneration += 1
-            let mine = concealGeneration
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.maximumConcealment) { [weak self] in
-                guard let self, self.concealGeneration == mine else { return }
-                self.revealTree()
-            }
+            concealment?.cancel()
+            concealment = Task.after(Self.maximumConcealment) { [weak self] in self?.revealTree() }
         }
 
-        /// 隠しておく上限(秒)。
-        private static let maximumConcealment: TimeInterval = 0.5
-        private var concealGeneration = 0
+        /// 隠しておく上限。
+        private static let maximumConcealment: Duration = .milliseconds(500)
+        private var concealment: Task<Void, Never>?
 
         /// 隠していたツリーを見せる(位置を戻している途中なら、戻した時点で `HomeWheelScrollView` が見せる)。
         private func revealTree() {
-            concealGeneration += 1
+            concealment?.cancel()
             guard let scrollView, scrollView.pendingRestoreOrigin == nil else { return }
             scrollView.alphaValue = 1
         }
@@ -725,7 +721,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         private func sortedChildren(_ nodes: [Node]) -> [Node] {
             let pairs = nodes.compactMap { node in node.listing.map { ($0, node) } }
             guard pairs.count == nodes.count else {
-                return nodes.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                return nodes.sortedByName(\.name)
             }
             let byID = Dictionary(pairs.map { ($0.0.id, $0.1) }, uniquingKeysWith: { first, _ in first })
             return childSort.sorted(pairs.map(\.0)).compactMap { byID[$0.id] }
@@ -833,9 +829,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
             guard let outline else { return }
             let target = row(forSelectionKey: folderID)
             let indexes = target >= 0 ? IndexSet(integer: target) : IndexSet()
-            guard indexes != outline.selectedRowIndexes else { return }
             isApplyingSelection = true
-            outline.selectRowIndexes(indexes, byExtendingSelection: false)
+            outline.setSelectedRows(indexes)
             isApplyingSelection = false
         }
 
@@ -847,12 +842,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
                     FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access)
                 }
                 guard let self, let outline = self.outline, self.volumeLoadGeneration == mine else { return }
-                self.unmountableMountPoints = Set(volumes.filter(\.isUnmountable).map { $0.url.standardizedFileURL.path })
-                let sorted = volumes.sorted { lhs, rhs in
-                    // 起動ボリュームを先頭に、残りは名前順(Finderのサイドバーと同じ)。
-                    if (lhs.url.path == "/") != (rhs.url.path == "/") { return lhs.url.path == "/" }
-                    return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
-                }
+                self.unmountableMountPoints = Set(volumes.filter(\.isUnmountable).map(\.id))
+                // 起動ボリュームを先頭に、残りは名前順(Finderのサイドバーと同じ)。
+                let sorted = volumes.sortedByName(\.displayName) { $0.url.path == "/" }
                 // 残っているボリュームの行は同じ Node を使い回す(着脱のたびに作り直すと、ほかのボリュームの開いていた行が閉じた。
                 // 2026-09-14 の 2 回目の監査)。名前が変わったら作り直す(行の名前は Node が持つ)。
                 let previousVolumes = self.volumesGroup.children ?? []
@@ -882,6 +874,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// - Parameter subtrees: 配下の開いている行も全部読み直すパス(あふれた FSEvents の知らせ。`FileBrowserTreeWatch`)。
         private func reloadExpandedRows(in folderIDs: Set<String>?, subtrees: [String] = []) {
             guard let outline else { return }
+            let subtrees = Set(subtrees)
             let parentIDs: Set<String> = childSort.key == .modificationDate
                 ? Set((folderIDs ?? []).map { ($0 as NSString).deletingLastPathComponent })
                 : []
@@ -889,7 +882,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             for (node, url) in folderRows {
                 let id = FileBrowserState.id(for: url)
                 let isChanged = folderIDs?.contains(id) ?? true
-                    || subtrees.contains { PlaceKey.path(id, isAtOrUnder: $0) }
+                    || PlaceKey.path(id, isAtOrUnderAnyOf: subtrees)
                 if outline.isItemExpanded(node) {
                     // 親として並びだけ変わりうる行は、開いているときだけ読み直す(閉じた行の三角の有無は変わらない)。
                     if isChanged || parentIDs.contains(id), node.children != nil { loadChildren(of: node) }
@@ -1223,13 +1216,13 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 cell.icon?.image = FileBrowserIconProvider.folderIcon
                 cell.configure(text: node.name, outlineWidth: outlineWidth)
             }
-            if node.kind == .volume, let path = node.url?.standardizedFileURL.path, unmountableMountPoints.contains(path) {
+            if node.kind == .volume, let url = node.url, unmountableMountPoints.contains(FileBrowserState.id(for: url)) {
                 cell.setAccessory(
                     symbol: "eject",
                     help: locale.text("Unmount “%@”", node.name),
                     outlineWidth: outlineWidth, target: self, action: #selector(unmountVolume(_:))
                 )
-                cell.accessoryButton?.isEnabled = !unmountingMountPoints.contains(path)
+                cell.accessoryButton?.isEnabled = !isUnmounting(node)
             } else {
                 cell.setAccessory(symbol: nil, help: "", outlineWidth: outlineWidth, target: nil, action: nil)
             }
@@ -1369,9 +1362,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 return true
             }
             guard !node.isGroup, let url = node.url else { return false }
-            let (decision, urls) = actions.dropDecision(for: info, into: url)
-            actions.performDrop(decision, urls: urls)
-            return decision.isAccepted
+            return actions.acceptDrop(info, into: url)
         }
 
         /// ドラッグのカーソルの真下にある行のノード。行の間(`intercellSpacing` の隙間)なら上の行。どの行の上でもなければ nil。
@@ -1468,8 +1459,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
         }
 
         private func isUnmounting(_ node: Node) -> Bool {
-            guard node.kind == .volume, let path = node.url?.standardizedFileURL.path else { return false }
-            return unmountingMountPoints.contains(path)
+            guard node.kind == .volume, let url = node.url else { return false }
+            return unmountingMountPoints.contains(FileBrowserState.id(for: url))
         }
 
         /// 行のクリック(`outline.action`)。サーバの行だけを扱う(ほかの行は選択の変化で右ペインが移る)。
@@ -1500,7 +1491,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
         /// (`Node.entry` は名前と URL しか持たない)。ボリュームの行でなければ nil。
         private func volumeEntry(for node: Node) -> FileBrowserEntry? {
             guard node.kind == .volume, var entry = node.entry else { return nil }
-            entry.isUnmountable = unmountableMountPoints.contains(entry.url.standardizedFileURL.path)
+            entry.isUnmountable = unmountableMountPoints.contains(entry.id)
             return entry
         }
 

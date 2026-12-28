@@ -43,100 +43,80 @@ struct LibraryImportWindow: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                // ユーザー要望: ファイル未選択時は「ファイルが選択されていません」、選択後は
-                // ファイル名を表示するが、両方とも1行ぶんの高さだけの同じ領域にすることで、
-                // ファイルを選んだ瞬間にレイアウトが縦にジャンプしないようにしたい。
-                // 「ファイルを選ぶ」ボタンと「別のファイルを選ぶ」ボタンも、状態に関わらず
-                // 同じ1個のボタン(ラベルだけ切り替え)にすることで、常に同じ位置に表示される
-                // ようにする。
-                Section {
-                    Group {
-                        if isReadingFile {
-                            HStack(spacing: 6) {
-                                DelayedProgressIndicator(controlSize: .small)
-                                Text("Loading…")
-                                    .font(.headline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        } else if let sourceFileName {
-                            Text(sourceFileName)
-                                .font(.headline)
-                                .toolTip(sourceFileName)
-                        } else {
-                            Text("No File Selected")
+        SavedDataTransferForm(
+            width: 460,
+            runningMessage: isImporting ? "Importing saved data… It continues even if you close this window." : nil,
+            title: "Import Saved Data", isDisabled: loadedFile == nil || isReadingFile, action: importButtonTapped
+        ) {
+            // ユーザー要望: ファイル未選択時は「ファイルが選択されていません」、選択後は
+            // ファイル名を表示するが、両方とも1行ぶんの高さだけの同じ領域にすることで、
+            // ファイルを選んだ瞬間にレイアウトが縦にジャンプしないようにしたい。
+            // 「ファイルを選ぶ」ボタンと「別のファイルを選ぶ」ボタンも、状態に関わらず
+            // 同じ1個のボタン(ラベルだけ切り替え)にすることで、常に同じ位置に表示される
+            // ようにする。
+            Section {
+                Group {
+                    if isReadingFile {
+                        HStack(spacing: 6) {
+                            DelayedProgressIndicator(controlSize: .small)
+                            Text("Loading…")
                                 .font(.headline)
                                 .foregroundStyle(.secondary)
                         }
+                    } else if let sourceFileName {
+                        Text(sourceFileName)
+                            .font(.headline)
+                            .toolTip(sourceFileName)
+                    } else {
+                        Text("No File Selected")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
                     }
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
 
-                    if let loadErrorMessage {
-                        Text(loadErrorMessage)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-
-                    Button(loadedFile == nil ? "Choose File…" : "Choose a Different File…") {
-                        chooseFileButtonTapped()
-                    }
-                    // 読み込みの途中でファイルを替えると、結果の欄が読み込んでいないファイルのものに見える(TW-9)。
-                    .disabled(isImporting)
+                if let loadErrorMessage {
+                    Text(loadErrorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
 
-                // ユーザー要望: コレクション/ブックマーク/ページレイアウトなどの取り込み方針は、
-                // ファイルを選ぶ前も常に表示したまま(隠さない)にし、対象カテゴリが無い間は
-                // 触れないようグレーアウトするだけにしたい。
-                Section {
-                    ForEach(LibraryImportExportService.Category.allCases, id: \.self) { category in
-                        // ユーザー要望: 「ページレイアウトの設定」から「の設定」を省き、
-                        // ブックマークなどの見出しと同じ体裁の「ページレイアウト」にしたい。
-                        Picker(category == .layouts ? "Page Layout" : category.titleKey, selection: Binding(
-                            get: { policies[category] ?? category.defaultPolicy }, set: { policies[category] = $0 }
-                        )) {
-                            ForEach(category.policyChoices) { Text($0.titleKey).tag($0) }
-                        }
-                        .pickerStyle(.segmented)
-                        .disabled(loadedFile.map(category.isContained(in:)) != true || isImporting)
-                    }
-                } footer: {
-                    Text("Overwrite replaces existing data for the books mentioned in the file. Merge only adds what's missing, without changing anything that already exists. Ignore skips that category entirely.")
-                        .secondaryNote()
+                Button(loadedFile == nil ? "Choose File…" : "Choose a Different File…") {
+                    chooseFileButtonTapped()
                 }
+                // 読み込みの途中でファイルを替えると、結果の欄が読み込んでいないファイルのものに見える(TW-9)。
+                .disabled(isImporting)
+            }
 
-                if let outcome {
-                    Section("Result") {
-                        ForEach(Array(resultLines(outcome).enumerated()), id: \.offset) { _, line in
-                            Text(line.text).font(.caption).foregroundStyle(line.style)
-                        }
+            // ユーザー要望: コレクション/ブックマーク/ページレイアウトなどの取り込み方針は、
+            // ファイルを選ぶ前も常に表示したまま(隠さない)にし、対象カテゴリが無い間は
+            // 触れないようグレーアウトするだけにしたい。
+            Section {
+                ForEach(LibraryImportExportService.Category.allCases, id: \.self) { category in
+                    // ユーザー要望: 「ページレイアウトの設定」から「の設定」を省き、
+                    // ブックマークなどの見出しと同じ体裁の「ページレイアウト」にしたい。
+                    Picker(category == .layouts ? "Page Layout" : category.titleKey, selection: Binding(
+                        get: { policies[category] ?? category.defaultPolicy }, set: { policies[category] = $0 }
+                    )) {
+                        ForEach(category.policyChoices) { Text($0.titleKey).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(loadedFile.map(category.isContained(in:)) != true || isImporting)
+                }
+            } footer: {
+                Text("Overwrite replaces existing data for the books mentioned in the file. Merge only adds what's missing, without changing anything that already exists. Ignore skips that category entirely.")
+                    .secondaryNote()
+            }
+
+            if let outcome {
+                Section("Result") {
+                    ForEach(Array(resultLines(outcome).enumerated()), id: \.offset) { _, line in
+                        Text(line.text).font(.caption).foregroundStyle(line.style)
                     }
                 }
             }
-            // ユーザー報告: LibraryExportWindowと同じ理由(コメント参照)で、素のForm
-            // (既定スタイル)に変更したところトグル・ピッカーの見た目が.formStyle(.grouped)から
-            // 変わってしまった、との指摘を受け.formStyle(.grouped)に戻した。中身とボタン行の
-            // 間の大きな空白は.fixedSize(horizontal: false, vertical: true)だけで解消する
-            // (見た目を保ったまま、縦方向だけ中身の実サイズに合わせる)。
-            //
-            // ユーザー報告(左右の余白・不要なスクロールバー): LibraryExportWindowと同じ理由
-            // (コメント参照)。.formStyle(.grouped)の内容幅600pt頭打ち中央寄せの仕様により、
-            // ウインドウの既定幅が実際に必要な幅より広いと左右に余白として見えてしまうため、
-            // idealWidth/maxWidthを明示してウインドウが不必要に広く開かないようにした。
-            // スクロールバーは.scrollIndicators(.hidden)で非表示にする(.fixedSize(vertical:
-            // true)により実際にスクロールが発生することは無いため、隠しても操作性への影響は
-            // 無い)。
-            .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
-            .scrollIndicators(.hidden)
-
-            Divider()
-            SavedDataTransferBar(
-                runningMessage: isImporting ? "Importing saved data… It continues even if you close this window." : nil,
-                title: "Import Saved Data", isDisabled: loadedFile == nil || isReadingFile, action: importButtonTapped)
         }
-        .frame(minWidth: 460, idealWidth: 460, maxWidth: 540)
         // 出た・閉じた(補助ウインドウの共通の決まり。View.auxiliaryWindowPresence のコメント)。
         .auxiliaryWindowPresence { handlePresence($0) }
     }
@@ -147,12 +127,17 @@ struct LibraryImportWindow: View {
     /// この窓は `Window` シーンで、閉じても `@State` が残る。以前は開き直すと、前回のファイル名・結果・方針(「上書き」を含む)が
     /// そのまま出て、パネルも出なかった ―― 別のバックアップを読み込むつもりで開いて「保存データを読み込む」を押すと、メモリに
     /// 持っている前回のファイルの中身で、前回の方針のまま今のデータを書き換えた。
-    /// 読み込みの途中で閉じたときは(閉じても処理は続く)、終わるまで消さず、次に開いたときに捨てる。
+    /// 読み込みの途中で閉じたときは(閉じても処理は続く)、終わるまで消さず、次に開いたときに捨てる。その回の結果だけはまだ見せて
+    /// いないので残し、パネルを重ねずに見せる(2026-12-28。以前は結果も捨てていて、何が入ったかを一度も見せなかった)。
     private func handlePresence(_ presented: Bool) {
         if presented {
-            if resetsWhenIdle, !isImporting { resetForNextOpen() }
+            if resetsWhenIdle, !isImporting {
+                let unseen = outcome
+                resetForNextOpen()
+                outcome = unseen
+            }
             resetsWhenIdle = false
-            guard !hasPromptedForFile else { return }
+            guard !hasPromptedForFile, outcome == nil else { return }
             hasPromptedForFile = true
             chooseFileButtonTapped()
         } else if isImporting {
@@ -257,12 +242,10 @@ struct LibraryImportWindow: View {
         let locale = preferences.effectiveLocale
         let panel = ChoosingPanel.open(
             .files([.json]),
-            message: locale.text("Choose a JSON file exported from qooViewer."),
-            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
+            message: locale.text("Choose a JSON file exported from qooViewer.")
         )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first, !isImporting else { return }
-            LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
+        WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
+            guard !isImporting else { return }
 
             // 読むのは FileSystem の上(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。読んでいる間は
             // 前のファイルを手放し、「保存データを読み込む」を押せなくする(下の失敗と同じ理由)。
@@ -299,11 +282,11 @@ struct LibraryImportWindow: View {
         guard let loadedFile else { return }
         isImporting = true
         // ⌘Q の確認のために数える(RunningWorkRegistry。途中で切れると保存データが半分だけ書き換わる)。
-        let workToken = RunningWorkRegistry.forCurrentProcess?.begin()
+        let work = RunningWorkRegistry.forCurrentProcess?.begin()
         // 押した時点の方針を控える(結果の欄はこれで描く。ImportOutcome のコメント)。
         let appliedPolicies = policies
         Task {
-            defer { if let workToken { RunningWorkRegistry.forCurrentProcess?.end(workToken) } }
+            defer { work?.end() }
             // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストへ書いて何も残らなかった
             // ―― 高 2。Records.required)。
             let summary = await LibraryImportExportService.apply(

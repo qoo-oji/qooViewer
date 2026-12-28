@@ -128,4 +128,11 @@ nonisolated extension HoldsFileNode {
             volumeUUID = newValue?.volumeUUID
         }
     }
+
+    /// 識別子を入れたもの。
+    func identified(by identifier: FileNodeIdentifier?) -> Self {
+        var copy = self
+        copy.fileNodeIdentifier = identifier
+        return copy
+    }
 }

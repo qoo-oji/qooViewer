@@ -617,15 +617,9 @@ enum BookWindowOpener {
     ///
     /// - Parameter existingWindowIDs: openWindowを呼ぶ**直前**のNSApp.windowsから作った集合。
     static func newlyOpenedWindow(excluding existingWindowIDs: Set<ObjectIdentifier>) async -> NSWindow? {
-        for _ in 0..<20 {
-            try? await Task.sleep(nanoseconds: 25_000_000)
-            if let found = NSApp.windows.first(where: {
-                !existingWindowIDs.contains(ObjectIdentifier($0)) && isContentWindowCandidate($0)
-            }) {
-                return found
-            }
+        await Task.poll(every: .milliseconds(25), limit: 20) {
+            NSApp.windows.first { !existingWindowIDs.contains(ObjectIdentifier($0)) && isContentWindowCandidate($0) }
         }
-        return nil
     }
 
     /// 新しく開いたウインドウ(「新しいウインドウ/タブで開く」および「新規ノーマル/シークレット
@@ -666,8 +660,8 @@ enum BookWindowOpener {
                 y: previousKeyWindow.frame.origin.y - cascadeOffset
             )
             if let visibleFrame = (previousKeyWindow.screen ?? NSScreen.main)?.visibleFrame {
-                origin.x = max(visibleFrame.minX, min(origin.x, visibleFrame.maxX - frame.size.width))
-                origin.y = max(visibleFrame.minY, min(origin.y, visibleFrame.maxY - frame.size.height))
+                origin.x = (visibleFrame.minX...max(visibleFrame.minX, visibleFrame.maxX - frame.size.width)).clamping(origin.x)
+                origin.y = (visibleFrame.minY...max(visibleFrame.minY, visibleFrame.maxY - frame.size.height)).clamping(origin.y)
             }
             frame.origin = origin
         }
@@ -732,16 +726,21 @@ enum BookWindowOpener {
                   !existing.contains(ObjectIdentifier(window)), !(window is NSPanel), window.styleMask.contains(.titled) else { return }
             applyPlacement(frame: frame, hides: hides, to: window)
         })
+        onNextContentWindowShown(besides: existing, tokens) { applyPlacement(frame: frame, hides: hides, to: $0) }
+        Task.after(.seconds(1)) { tokens.removeAll() }
+    }
+
+    /// `existing` のほかの本・ホームのウインドウが次に画面に出たその場で、1 回だけ呼ぶ(キー・メインウインドウの知らせは同期で届く)。
+    static func onNextContentWindowShown(
+        besides existing: Set<ObjectIdentifier> = [], _ tokens: NotificationObserverTokens, _ action: @escaping (NSWindow) -> Void
+    ) {
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
             tokens.add(NotificationCenter.default.onMain(name) { notification in
                 guard let window = notification.object as? NSWindow,
                       !existing.contains(ObjectIdentifier(window)), isContentWindowCandidate(window) else { return }
                 tokens.removeAll()
-                applyPlacement(frame: frame, hides: hides, to: window)
+                action(window)
             })
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            MainActor.assumeIsolated { tokens.removeAll() }
         }
     }
 
@@ -790,8 +789,8 @@ enum BookWindowOpener {
         guard hides else { return }
         window.alphaValue = 0
         // タブへ入れる側が見つけ損ねた(newlyOpenedWindow が nil を返した)ときに、透明のまま残さない。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak window] in
-            MainActor.assumeIsolated { if let window { revealIfHiddenUntilTabbed(window) } }
+        Task.after(.milliseconds(1500)) { [weak window] in
+            if let window { revealIfHiddenUntilTabbed(window) }
         }
     }
 

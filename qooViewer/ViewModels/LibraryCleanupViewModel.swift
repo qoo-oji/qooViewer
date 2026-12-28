@@ -40,7 +40,7 @@ final class LibraryCleanupViewModel: ObservableObject {
         /// MangaBook.id(フォルダ/アーカイブファイルのパス)。
         let bookID: String
         let fileName: String
-        let existence: FileExistence
+        var existence: FileExistence
         /// この本が入っているコレクションの数(改善要望5)。
         let collectionCount: Int
         let bookmarkCount: Int
@@ -128,11 +128,11 @@ final class LibraryCleanupViewModel: ObservableObject {
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore, records: records
         ), includingMetadata: false)
-        bookIDs.formUnion(metadataStore.registeredBookIDs.filter(hasUserMetadata))
+        bookIDs.formUnion(metadataStore.registeredBookIDs.filter(metadataStore.hasUserMetadata))
 
         allRows = bookIDs
             .map { bookID in
-                let fileName = URL(fileURLWithPath: bookID, isDirectory: false).lastPathComponent
+                let fileName = BookFileName.fileName(forBookID: bookID)
                 return Row(
                     bookID: bookID,
                     fileName: fileName,
@@ -144,14 +144,14 @@ final class LibraryCleanupViewModel: ObservableObject {
                     bookmarkCount: bookmarkStore.bookmarks(forBookID: bookID).count,
                     hasLayout: layoutStore.bookLayoutSettings(forBookID: bookID) != nil
                         || !layoutStore.pageOverrides(forBookID: bookID).isEmpty,
-                    hasMetadata: hasUserMetadata(bookID),
+                    hasMetadata: metadataStore.hasUserMetadata(bookID),
                     searchFields: [LibrarySearchQuery.normalized(fileName), LibrarySearchQuery.normalized(bookID)]
                 )
             }
             // 一覧に出すのはフルパス1列だけになったため、並び順もパス基準にする
             // (同じフォルダの本が固まって並ぶため、「この検証用フォルダの分は丸ごと不要」と
             // いった掃除がしやすい)。
-            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            .sortedByName(\.path)
         totalRowCount = allRows.count
         // 保存データが無くなった本(直前の削除など)のチェックは自動的に外す。残しておくと
         // 一覧のどこにも出ていない本が削除対象に数えられ続けることになる。
@@ -258,15 +258,14 @@ final class LibraryCleanupViewModel: ObservableObject {
             // 判定は**記録したパスに今あるか**(`evaluateAtRecordedPath`。メタデータの編集ウインドウと同じ。2026-09-22 の監査)。
             // 以前はブックマークが改名・ゴミ箱を追った先を見て「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
             // 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。応答しなければ「不明」。
-            let volumes = ItemStatus.Volumes.current()
-            let answers = await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access -> FileExistence in
-                switch probe.evaluateAtRecordedPath(volumes: volumes, access: access) {
-                case .exists: .exists
-                case .missing: .missing
-                case .unknown: .unknown
+            let answers = await BookExistenceProbe.evaluateAtRecordedPaths(probes)
+            let result = Dictionary(probes.map { probe -> (String, FileExistence) in
+                switch answers[probe.bookID] {
+                case .exists: (probe.bookID, .exists)
+                case .missing: (probe.bookID, .missing)
+                case .unknown, nil: (probe.bookID, .unknown)
                 }
-            }
-            let result = Dictionary(zip(probes.map(\.bookID), answers.map { $0 ?? .unknown }), uniquingKeysWith: { $1 })
+            }, uniquingKeysWith: { $1 })
             guard let self, !Task.isCancelled else { return }
             self.applyExistence(result, generation: generation)
         }
@@ -279,27 +278,8 @@ final class LibraryCleanupViewModel: ObservableObject {
         // 今回判定したぶんだけを足す(前回までの判定結果は残す。この呼び出しは一部の本しか
         // 対象にしていないため、丸ごと置き換えると判定済みの本が「確認中…」へ巻き戻る)。
         existenceByBookID.merge(result) { _, new in new }
-        let resolvedByBookID = existenceByBookID
-        allRows = allRows.map { row in
-            let resolved = resolvedByBookID[row.bookID] ?? .unknown
-            guard row.existence != resolved else { return row }
-            return Row(
-                bookID: row.bookID,
-                fileName: row.fileName,
-                existence: resolved,
-                collectionCount: row.collectionCount,
-                bookmarkCount: row.bookmarkCount,
-                hasLayout: row.hasLayout,
-                hasMetadata: row.hasMetadata,
-                searchFields: row.searchFields
-            )
-        }
+        for index in allRows.indices { allRows[index].existence = existenceByBookID[allRows[index].bookID] ?? .unknown }
         rebuildRows()
-    }
-
-    /// 利用者が手を入れたメタデータの行があるか(ロック・直した欄・ルールセット・ファイルの書誌の取り込み)。
-    private func hasUserMetadata(_ bookID: String) -> Bool {
-        metadataStore.metadata(forBookID: bookID).map { !$0.isParsedOnly } ?? false
     }
 
     // MARK: - 削除

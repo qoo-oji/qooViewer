@@ -155,7 +155,7 @@ final class FileBrowserListSystemIcons {
     /// 同時に読むのは `maxConcurrentLoads` 件まで(2026-09-14 の 2 回目の監査。以前は上限が無く、アプリケーションフォルダをリストで
     /// スクロールすると行の数だけ FileSystem のスレッドが同時に立った)。待っているものは**後から頼まれたものから**始める(画面に入ったばかりの行)。
     private static let maxConcurrentLoads = 4
-    private var runningCount = 0
+    private var slots = ConcurrencySlots(limit: maxConcurrentLoads)
     private var waiting: [(
         key: String, refusedKey: String, render: @Sendable (borrowing FileAccess) -> FileBrowserSystemIcon.AliasIconOutcome,
         completion: @MainActor (NSImage) -> Void
@@ -219,13 +219,12 @@ final class FileBrowserListSystemIcons {
     private static let waitingLimit = 256
 
     private func startWaitingLoads() {
-        while runningCount < Self.maxConcurrentLoads, let next = waiting.popLast() {
-            runningCount += 1
-            let (key, refusedKey, render, completion) = next
+        while !waiting.isEmpty, slots.takeIfFree() {
+            let (key, refusedKey, render, completion) = waiting.removeLast()
             Task { [weak self] in
                 let outcome = await FileSystem.run { access in render(access) }
                 guard let self else { return }
-                self.runningCount -= 1
+                self.slots.release()
                 self.loading.remove(key)
                 defer { self.startWaitingLoads() }
                 let image: CGImage?
@@ -236,19 +235,16 @@ final class FileBrowserListSystemIcons {
                 case .unresolved: return
                 // 場所の規則で断った(型コメント)。ボリュームの着脱まで覚えておき、行が描き直されてもリンクを読み直さない(`refused`)。
                 case .refused:
-                    if self.refused.count >= Self.countLimit { self.refused.removeAll() }
-                    self.refused.insert(refusedKey)
+                    self.refused.remember(refusedKey, limit: Self.countLimit)
                     return
                 }
                 guard let image else {
                     // 上限を超えたら忘れる(`cache`・`refused` と同じ。以前は上限が無く、起動の間ずっと増えた)。
-                    if self.failed.count >= Self.countLimit { self.failed.removeAll() }
-                    self.failed.insert(key)
+                    self.failed.remember(key, limit: Self.countLimit)
                     return
                 }
-                if self.cache.count >= Self.countLimit { self.cache.removeAll() }
                 let icon = NSImage(cgImage: image, size: NSSize(width: Self.pointSize, height: Self.pointSize))
-                self.cache[key] = icon
+                self.cache.remember(icon, forKey: key, limit: Self.countLimit)
                 completion(icon)
             }
         }

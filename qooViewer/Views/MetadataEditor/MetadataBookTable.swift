@@ -265,7 +265,7 @@ struct MetadataBookTable: NSViewRepresentable {
 
         /// ロックした行の文字の色。明るい外観の systemYellow は白い地の上で読めないので、明るい外観では暗めの黄色にする。
         static let lockedTextColor = NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            appearance.isDark
                 ? .systemYellow : NSColor(srgbRed: 0.66, green: 0.49, blue: 0.0, alpha: 1)
         }
 
@@ -354,7 +354,7 @@ struct MetadataBookTable: NSViewRepresentable {
         /// 押した位置(セルの中の座標)にある段。
         func line(at point: NSPoint) -> Int {
             let index = Int(((point.y - MetadataBookTable.verticalPadding) / MetadataBookTable.lineHeight).rounded(.down))
-            return min(max(index, 0), max(0, lineCount - 1))
+            return (0...max(0, lineCount - 1)).clamping(index)
         }
     }
 
@@ -546,8 +546,7 @@ struct MetadataBookTable: NSViewRepresentable {
         }
 
         private func select(_ ids: Set<String>, in table: NSTableView) {
-            let wanted = IndexSet(ids.compactMap(index(of:)))
-            if table.selectedRowIndexes != wanted { table.selectRowIndexes(wanted, byExtendingSelection: false) }
+            table.setSelectedRows(IndexSet(ids.compactMap(index(of:))))
         }
 
         // MARK: 中身
@@ -716,7 +715,7 @@ struct MetadataBookTable: NSViewRepresentable {
             var isInserting = false
             if let edit = editing {
                 isInserting = edit.inserting
-                let value = (edit.cell.label(at: edit.line)?.stringValue ?? "").trimmingCharacters(in: .whitespaces)
+                let value = (edit.cell.label(at: edit.line)?.stringValue ?? "").trimmed
                 changesRow = edit.inserting ? !value.isEmpty : value != edit.original
                 if changesRow || edit.inserting, let field = edit.column.lineColumn {
                     lineSpan = MetadataWorkspace.linePieces(field, value).count
@@ -742,7 +741,7 @@ struct MetadataBookTable: NSViewRepresentable {
                     let replaced = isInserting || values == 0 ? 0 : 1
                     let expected = max(1, values - replaced + lineSpan)
                     pendingTabMove = (move, expected, serial)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                    Task.after(.seconds(1)) { [weak self] in
                         guard let self, self.pendingTabMove?.serial == serial else { return }
                         self.pendingTabMove = nil
                         self.moveEditing(move)
@@ -824,7 +823,7 @@ struct MetadataBookTable: NSViewRepresentable {
             if let currentLines, let line, currentLines.indices.contains(line) {
                 // 直したばかりの段を、書いた値で見せる(著者は分けた数だけ段が増え、空にした段は消える)。
                 lines = currentLines
-                let text = (value ?? "").trimmingCharacters(in: .whitespaces)
+                let text = (value ?? "").trimmed
                 let pieces = MetadataWorkspace.linePieces(field, text)
                 lines.replaceSubrange(line...line, with: pieces)
                 at = line + pieces.count
@@ -871,7 +870,7 @@ struct MetadataBookTable: NSViewRepresentable {
             edit.cell.setEditing(nil)
             // 表に出すのは、いつも持ちものの値(入れた値は、計算し直しが済んでから行として届く)。
             label?.stringValue = edit.original
-            let trimmed = value.trimmingCharacters(in: .whitespaces)
+            let trimmed = value.trimmed
             if keeping, let row = index(of: edit.bookID) {
                 if edit.inserting {
                     if !trimmed.isEmpty { parent?.insert(edit.column, edit.line, value, book(row)) }
@@ -896,16 +895,13 @@ struct MetadataBookTable: NSViewRepresentable {
             menu.removeAllItems()
             if menu === table.menu { return fillRowMenu(menu, in: table) }
             // 列を出す・隠す(見出しの上で右クリック)。ファイル名と鍵の列は隠せない。
-            for tableColumn in table.tableColumns {
-                guard let column = Column(tableColumn.identifier), column.isHideable else { continue }
-                menu.add([.toggle(title: column.titleKey.ui, state: tableColumn.isHidden ? .off : .on) { [weak self] in
-                    guard let self else { return }
-                    tableColumn.isHidden.toggle()
-                    refreshVisibleColumns()
-                    // 隠した列の段で伸びていた行は縮み、出した列の段で伸びる。
-                    noteHeights(IndexSet(integersIn: 0..<rowCount))
-                }])
-            }
+            menu.add(table.columnMenuNodes { Column($0.identifier)?.isHideable == true ? true : nil } toggle: { [weak self] in
+                guard let self else { return }
+                $0.isHidden.toggle()
+                refreshVisibleColumns()
+                // 隠した列の段で伸びていた行は縮み、出した列の段で伸びる。
+                noteHeights(IndexSet(integersIn: 0..<rowCount))
+            })
         }
 
         /// 右クリックした行が選んだ本のうちにあれば、選んだ本すべて。なければ、その行の本だけ(Finder と同じ)。

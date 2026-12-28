@@ -1,0 +1,1780 @@
+(プロパティ)	s:9qooViewer11ContentViewV17favoriteLocations33_CA9DA13E3750C063E7D8F2DD0BAB96E8LLAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer13SidePanelViewV17smartLibraryStore33_6DBECF55C19981C558DF10BE17074859LLAA05SmartgH0Cvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer15FileBrowserPaneV15autoRenameStore33_89A6703A8D54E4CC911394B214514862LLAA04AutogH0Cvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer15FileBrowserPaneV17favoriteLocations33_89A6703A8D54E4CC911394B214514862LLAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer15FileBrowserPaneV17smartLibraryStore33_89A6703A8D54E4CC911394B214514862LLAA05SmartgH0Cvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer15SmartFacetPanel33_5D78472E0EF2B92AD42A64517C9DEAD4LLV5storeAA0C12LibraryStoreCvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer16FileBrowserStateC17favoriteLocationsAA21FavoriteLocationStoreCSgvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer16SmartLibraryPaneV5store33_5D78472E0EF2B92AD42A64517C9DEAD4LLAA0cD5StoreCvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer16UnobservedStoresV15autoRenameStoreAA04AutofG0CSgvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer16UnobservedStoresV17smartLibraryStoreAA05SmartfG0CSgvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer17AutoRenameRuleRow33_23CAFE8D2EB8A06E31B730AB1DF301C0LLV5storeAA0cD5StoreCvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer17AutoRenameServiceC5store33_F68C41A8E76E3E5118378AAA0E4BBC77LLAA0cD5StoreCvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer17AutoRenameServiceC9favorites33_F68C41A8E76E3E5118378AAA0E4BBC77LLAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer18FileBrowserActionsC15autoRenameStoreAA04AutogH0CSgvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer18FileBrowserActionsC17favoriteLocationsAA21FavoriteLocationStoreCSgvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer18FileBrowserActionsC17smartLibraryStoreAA05SmartgH0CSgvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer19AutoRenameTargetRow33_23CAFE8D2EB8A06E31B730AB1DF301C0LLV5storeAA0cD5StoreCvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer19FileBrowserTreeViewV11CoordinatorC16appliedFavorites33_2339AF59F4C0137D15B8B5E830E72BCBLLSayAA21FavoriteLocationStoreC4ItemVGvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer19FileBrowserTreeViewV11CoordinatorC17favoriteLocations33_2339AF59F4C0137D15B8B5E830E72BCBLLAA21FavoriteLocationStoreCSgvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer19FileBrowserTreeViewV17favoriteLocationsAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer19SmartLibraryCatalogC5store33_937279999B4A71065C81C6AF73163646LLAA0cD5StoreCvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer19SmartLibrarySidebarV5store33_5D78472E0EF2B92AD42A64517C9DEAD4LLAA0cD5StoreCvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer20AutoRenameRuleEditor33_23CAFE8D2EB8A06E31B730AB1DF301C0LLV5storeAA0cD5StoreCvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer20AutoRenameRuleEditor33_23CAFE8D2EB8A06E31B730AB1DF301C0LLV9favoritesAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer23FileBrowserSettingsViewV17favoriteLocations33_98BF12D08B28F98548222C71ED0CDB17LLAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer24AutoRenameSettingsWindowV5store33_23CAFE8D2EB8A06E31B730AB1DF301C0LLAA0cD5StoreCvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer26LibraryImportExportServiceO6StoresV05smartC0AA05SmartC5StoreCvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer26LibraryImportExportServiceO6StoresV10autoRenameAA04AutoI5StoreCvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer26LibraryImportExportServiceO6StoresV17favoriteLocationsAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer9AppStoresC15autoRenameStoreAA04AutofG0Cvp	call:AutoRenameStore.(型)
+(プロパティ)	s:9qooViewer9AppStoresC17favoriteLocationsAA21FavoriteLocationStoreCvp	call:FavoriteLocationStore.(型)
+(プロパティ)	s:9qooViewer9AppStoresC17smartLibraryStoreAA05SmartfG0Cvp	call:SmartLibraryStore.(型)
+(プロパティ)	s:9qooViewer9AppStoresC22folderSettingBookmarks012_2D4C3F9DFD0I19EA6396EF77937F52A32LLAA06FolderfG0CSgvp	call:FolderSettingBookmarks.(型)
+qooViewer/App/AppStores.swift	folderSettingPaths()	call:SmartLibraryStore.(型)
+qooViewer/App/AppStores.swift	followFolderSettingsMovedOutsideTheApp()	call:FolderSettingBookmarks.movedFolders(), call:FolderSettingBookmarks.sync()
+qooViewer/App/AppStores.swift	handleFileSystemChange(_:)	call:AutoRenameStore.relocateExcludedPaths(using:), call:AutoRenameStore.relocateTargets(using:mounts:), call:FavoriteLocationStore.relocate(using:), call:FolderSettingBookmarks.relocate(using:), call:SmartLibraryStore.relocate(using:)
+qooViewer/App/AppStores.swift	init(dependencies:)	call:AutoRenameStore.(型), call:AutoRenameStore.init(defaults:records:), call:FavoriteLocationStore.(型), call:FavoriteLocationStore.init(defaults:), call:FolderSettingBookmarks.(型), call:FolderSettingBookmarks.bookmark(for:), call:FolderSettingBookmarks.init(records:defaults:paths:), call:FolderSettingBookmarks.sync(), call:SmartLibraryStore.(型), call:SmartLibraryStore.init(defaults:)
+qooViewer/App/AppStores.swift	prepareItemRecords()	call:AutoRenameStore.(型), call:AutoRenameStore.adoptLegacyBookmarks(), call:AutoRenameStore.getter:targetPaths
+qooViewer/App/AppStores.swift	pruneParsedOnlyMetadata()	call:SmartLibraryStore.(型)
+qooViewer/App/AppStores.swift	receiveFoundMoves(_:)	call:FolderSettingBookmarks.relocate(using:), call:SmartLibraryStore.relocate(using:)
+qooViewer/App/AppStores.swift	startMetadataGeneration()	call:SmartLibraryStore.(型)
+qooViewer/App/DebugControlPort.swift	sidePanelOrSmartGrid(_:_:)	call:SmartLibraryStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	addTarget(folder:toRule:)	call:AutoRenameStore.add(target:anchors:toRule:), call:AutoRenameStore.rule(withID:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	applyMoveSuggestions(_:)	call:AutoRenameStore.relocate(targetIDs:to:anchors:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	confirm(targetIDs:)	call:AutoRenameStore.confirm(targetIDs:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	handle(_:)	call:AutoRenameStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	init(store:log:favorites:preferences:fileOps:hasAccess:locale:)	call:AutoRenameStore.(型), call:FavoriteLocationStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	isUnderFavorite(_:)	call:FavoriteLocationStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	makePlan(including:)	call:AutoRenameStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	performAvailabilityPass(generation:)	call:AutoRenameStore.(型), call:AutoRenameStore.markMissing(targetIDs:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	preview(plan:targetIDs:)	call:AutoRenameStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	refreshConfirmations(generation:)	call:AutoRenameStore.(型), call:AutoRenameStore.confirm(targetIDs:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	refreshMoveSuggestions(generation:)	call:AutoRenameStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	restore(entryIDs:)	call:AutoRenameStore.exclude(path:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	start(folderAccessChanges:)	call:AutoRenameStore.(型), call:FavoriteLocationStore.(型)
+qooViewer/Services/AutoRename/AutoRenameService.swift	suppressMoveSuggestions(_:)	call:AutoRenameStore.suppressMoveSuggestion(targetIDs:)
+qooViewer/Services/AutoRename/AutoRenameService.swift	updateWatcher(startingAt:)	call:AutoRenameStore.(型)
+qooViewer/Services/FileBrowserThumbnails/FileBrowserVideoThumbnailWarmer.swift	connect(favorites:preferences:)	call:FavoriteLocationStore.(型), call:FavoriteLocationStore.getter:url
+qooViewer/Services/LibraryImportExport/LibraryImportExportService.swift	apply(_:policies:stores:cachesPageList:)	call:AutoRenameStore.importBackup(rules:replacingExisting:importable:), call:FavoriteLocationStore.(型), call:FavoriteLocationStore.importBackup(paths:replacingExisting:importable:), call:FavoriteLocationStore.importPath(for:), call:FavoriteLocationStore.reconcileStartupFavorite(preferences:exportedPath:), call:SmartLibraryStore.importBackup(shelves:folderPaths:pins:replacingExisting:importable:)
+qooViewer/Services/LibraryImportExport/LibraryImportExportService.swift	buildExportFile(selection:stores:cachesPageList:)	call:AutoRenameStore.(型), call:FavoriteLocationStore.(型), call:FavoriteLocationStore.item(idString:)
+qooViewer/Services/LibraryImportExport/ReadingStatesBackup.swift	exportSmartLibrary(stores:)	call:SmartLibraryStore.(型)
+qooViewer/ViewModels/BookRecordRelocator.swift	eraseReplaced(_:)	call:BookSavedDataEraser.(型), call:BookSavedDataEraser.deleteAllData(forBookIDs:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	applyMissingBookSweep(_:books:collections:in:recordingOn:)	call:CollectionRemovalUndo.(型), call:CollectionRemovalUndo.init(store:record:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	deleteAllBookmarks(forBookID:in:recordingOn:)	call:BookmarkDeletionUndo.(型), call:BookmarkDeletionUndo.init(store:snapshots:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	deleteBookmarks(_:in:recordingOn:)	call:BookmarkDeletionUndo.(型), call:BookmarkDeletionUndo.init(store:snapshots:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	deleteCollections(_:in:recordingOn:)	call:CollectionRemovalUndo.(型), call:CollectionRemovalUndo.init(store:record:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	deleteLibrary(_:in:recordingOn:)	call:CollectionRemovalUndo.(型), call:CollectionRemovalUndo.init(store:record:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	removeAllHistory(in:recordingOn:)	call:HistoryRemovalUndo.(型), call:HistoryRemovalUndo.init(store:record:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	removeHistory(_:in:recordingOn:)	call:HistoryRemovalUndo.(型), call:HistoryRemovalUndo.init(store:record:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	removeItems(_:in:recordingOn:includesSynced:)	call:CollectionRemovalUndo.(型), call:CollectionRemovalUndo.init(store:record:)
+qooViewer/ViewModels/FileBrowserState.swift	startupLocation()	call:FavoriteLocationStore.(型), call:FavoriteLocationStore.getter:url, call:FavoriteLocationStore.item(withID:)
+qooViewer/ViewModels/LibraryCleanupViewModel.swift	deleteAllData(forBookIDs:)	call:BookSavedDataEraser.(型), call:BookSavedDataEraser.deleteAllData(forBookIDs:)
+qooViewer/ViewModels/NonBookFolderSweeper.swift	sweep(collectionStore:bookmarkStore:layoutStore:metadataStore:folderAccess:records:)	call:BookSavedDataEraser.(型), call:BookSavedDataEraser.deleteAllData(forBookIDs:)
+qooViewer/ViewModels/SmartLibraryCatalog.swift	init(metadataStore:store:rulesStore:records:catalogDocument:corpusStore:generator:secretFolderChanges:volumeChanges:)	call:SmartLibraryStore.(型)
+qooViewer/ViewModels/SmartLibraryCatalog.swift	scanRoots()	call:SmartLibraryStore.(型)
+qooViewer/ViewModels/SmartLibraryCatalog.swift	subscribe()	call:SmartLibraryStore.(型)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	binding(_:)	call:AutoRenameStore.rule(withID:), call:AutoRenameStore.update(rule:)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	consumeRequestedRule()	call:AutoRenameStore.rule(withID:)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	getter:body	call:AutoRenameStore.(型), call:AutoRenameStore.addRule(targets:), call:AutoRenameStore.removeTarget(id:fromRule:), call:AutoRenameStore.rule(withID:), call:AutoRenameStore.setTarget(id:inRule:enabled:), call:AutoRenameStore.update(rule:), call:AutoRenameStore.update(target:inRule:)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	getter:detail	call:AutoRenameStore.rule(withID:)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	getter:rule	call:AutoRenameStore.rule(withID:)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	getter:sidebar	call:AutoRenameStore.(型), call:AutoRenameStore.addRule(targets:), call:AutoRenameStore.getter:canAddRule, call:AutoRenameStore.moveRules(fromOffsets:toOffset:), call:AutoRenameStore.removeRule(id:)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	getter:statusText	call:AutoRenameStore.(型)
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	panelStartDirectory()	call:FavoriteLocationStore.(型), call:FavoriteLocationStore.getter:url
+qooViewer/Views/ContentView.swift	getter:fileBrowserMenuSelection	call:FavoriteLocationStore.(型)
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	addFavoriteLocation()	call:FavoriteLocationStore.add(_:)
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	addToFavoriteLocations(_:)	call:FavoriteLocationStore.add(_:)
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	canAddToFavoriteLocations(_:)	call:FavoriteLocationStore.contains(_:)
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	moveFavoriteLocation(id:to:)	call:FavoriteLocationStore.move(id:to:)
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	removeFavoriteLocation(id:)	call:FavoriteLocationStore.remove(id:)
+qooViewer/Views/FileBrowser/FileBrowserAutoRenameActions.swift	autoRenameMenuNodes(for:locale:)	call:AutoRenameStore.(型), call:AutoRenameStore.getter:canAddRule, call:AutoRenameStore.ruleContains(path:ruleID:)
+qooViewer/Views/FileBrowser/FileBrowserAutoRenameActions.swift	createAutoRenameRule(for:)	call:AutoRenameStore.addRule(targets:)
+qooViewer/Views/FileBrowser/FileBrowserAutoRenameActions.swift	toggleAutoRename(folder:ruleID:)	call:AutoRenameStore.removeTarget(path:fromRule:), call:AutoRenameStore.ruleContains(path:ruleID:)
+qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift	addToCollection(_:collectionID:)	call:CollectionBookAdding.(型), call:CollectionBookAdding.add(_:to:in:notResponding:collectionStore:coverExtractor:decidedNotSecret:locale:isStillEnabled:), call:CollectionBookAdding.message(locale:)
+qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift	addToSmartLibrary(_:)	call:SmartLibraryTargetAdding.(型), call:SmartLibraryTargetAdding.add(_:in:store:folderAccess:isFeatureEnabled:), call:SmartLibraryTargetAdding.addedMessage(_:locale:), call:SmartLibraryTargetAdding.refusal(locale:)
+qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift	canAddToSmartLibrary(_:)	call:SmartLibraryStore.containsFolder(_:), call:SmartLibraryTargetAdding.(型), call:SmartLibraryTargetAdding.isRefusedAsSecret(_:)
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	update(from:)	call:FavoriteLocationStore.(型), call:FavoriteLocationStore.getter:url
+qooViewer/Views/FileBrowserSettingsView.swift	getter:favoritePicker	call:FavoriteLocationStore.(型), call:FavoriteLocationStore.getter:url
+qooViewer/Views/SecretFolderSettingsView.swift	deleteData(in:)	call:BookSavedDataEraser.(型), call:BookSavedDataEraser.deleteAllData(forBookIDs:)
+qooViewer/Views/SidePanelView.swift	addToSmartLibrary(_:)	call:SmartLibraryTargetAdding.(型), call:SmartLibraryTargetAdding.add(_:in:store:folderAccess:isFeatureEnabled:), call:SmartLibraryTargetAdding.addedMessage(_:locale:), call:SmartLibraryTargetAdding.refusal(locale:)
+qooViewer/Views/SidePanelView.swift	linkedFeatureItems(for:)	call:SmartLibraryStore.containsFolder(_:)
+qooViewer/Views/Welcome/CrossFeatureActions.swift	add(_:in:store:folderAccess:isFeatureEnabled:)	call:SmartLibraryStore.(型), call:SmartLibraryStore.addFolder(_:), call:SmartLibraryStore.containsFolder(_:)
+qooViewer/Views/Welcome/CrossFeatureActions.swift	add(_:to:in:decidedNotSecret:report:)	call:CollectionBookAdding.(型), call:CollectionBookAdding.add(_:to:in:notResponding:collectionStore:coverExtractor:decidedNotSecret:locale:isStillEnabled:), call:CollectionBookAdding.message(locale:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	addDroppedFolders(_:)	call:SmartLibraryTargetAdding.(型), call:SmartLibraryTargetAdding.add(_:in:store:folderAccess:isFeatureEnabled:), call:SmartLibraryTargetAdding.refusal(locale:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	addFolder()	call:SmartLibraryStore.addFolder(_:), call:SmartLibraryTargetAdding.(型), call:SmartLibraryTargetAdding.isRefusedAsSecret(_:), call:SmartLibraryTargetAdding.secretRefusedMessage(_:locale:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	getter:body	call:SmartLibraryStore.(型), call:SmartLibraryStore.add(_:), call:SmartLibraryStore.removeShelf(id:), call:SmartLibraryStore.shelf(withID:), call:SmartLibraryStore.update(_:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	getter:foldersSection	call:SmartLibraryStore.(型), call:SmartLibraryStore.getter:url, call:SmartLibraryStore.removeFolder(id:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	getter:shelvesSection	call:SmartLibraryStore.(型), call:SmartLibraryStore.duplicate(id:copySuffix:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	getter:tagsSection	call:SmartLibraryStore.(型)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	rowView(_:isSelected:)	call:SmartLibraryStore.togglePin(_:in:)
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	rows(selected:)	call:SmartLibraryStore.(型)
+qooViewer/Views/Welcome/WelcomeView.swift	addDropped(_:toCollection:collectionStore:coverExtractor:preferences:notify:waitHost:onFinished:)	call:CollectionBookAdding.(型), call:CollectionBookAdding.add(_:to:in:notResponding:collectionStore:coverExtractor:decidedNotSecret:locale:isStillEnabled:), call:CollectionBookAdding.message(locale:)
+qooViewer/Views/Welcome/WelcomeView.swift	addKnownBooks(_:toCollection:collectionStore:coverExtractor:locale:notify:)	call:CollectionBookAdding.(型), call:CollectionBookAdding.message(locale:)
+qooViewer/App/HomeMenuCommands.swift		
+qooViewer/App/MenuBar/EditMenuCommands.swift		
+qooViewer/App/MenuBar/FileMenuCommands.swift		
+qooViewer/App/MenuBar/GoMenuCommands.swift		
+qooViewer/App/MenuBar/ViewMenuCommands.swift		
+qooViewer/App/QooViewerApp.swift		
+qooViewer/Models/AppLanguage.swift		
+qooViewer/Models/BookExportRowFilter.swift		
+qooViewer/Models/BookFileName.swift		
+qooViewer/Models/BookMetadata.swift		
+qooViewer/Models/BookSequence.swift		
+qooViewer/Models/BulkRename.swift		
+qooViewer/Models/ByteReading.swift		
+qooViewer/Models/CappedMemo.swift		
+qooViewer/Models/Clamping.swift		
+qooViewer/Models/DelayedTask.swift		
+qooViewer/Models/FileBrowserTreePath.swift		
+qooViewer/Models/FileBrowserTreeWatchPlan.swift		
+qooViewer/Models/FileDropPlan.swift		
+qooViewer/Models/FileNameValidation.swift		
+qooViewer/Models/FilmstripLayout.swift		
+qooViewer/Models/FinderAliasName.swift		
+qooViewer/Models/FinderTag.swift		
+qooViewer/Models/GridKeyboardNavigation.swift		
+qooViewer/Models/HomeMenuState.swift		
+qooViewer/Models/ItemSortOption.swift		
+qooViewer/Models/MangaBook.swift		
+qooViewer/Models/NameSorting.swift		
+qooViewer/Models/NavigationHistory.swift		
+qooViewer/Models/NonBlankText.swift		
+qooViewer/Models/PageLayoutState.swift		
+qooViewer/Models/PageRef.swift		
+qooViewer/Models/PanelContentShadow.swift		
+qooViewer/Models/PanelSurfaceStyle.swift		
+qooViewer/Models/RGBColorValue.swift		
+qooViewer/Models/RecencyOrdered.swift		
+qooViewer/Models/RegisteredType.swift		
+qooViewer/Models/ShownSelection.swift		
+qooViewer/Models/SmartGridSelection.swift		
+qooViewer/Models/SmartLibrary.swift		
+qooViewer/Models/SpreadPairing.swift		
+qooViewer/Models/ThumbnailCaptionStyle.swift		
+qooViewer/Models/ToastDuration.swift		
+qooViewer/Models/UndoHistory.swift		
+qooViewer/Models/UniquedSequence.swift		
+qooViewer/Models/ViewerAction.swift		
+qooViewer/Models/ViewerInputRouting.swift		
+qooViewer/Services/AppUpdater.swift		
+qooViewer/Services/Archives/ArchiveExtractionPlan.swift		
+qooViewer/Services/Archives/ArchiveExtractor.swift		
+qooViewer/Services/Archives/ArchiveReading.swift		
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift		
+qooViewer/Services/Archives/EntryNameDecoder.swift		
+qooViewer/Services/Archives/NestedArchiveResolver.swift		
+qooViewer/Services/Archives/RarArchiveReader.swift		
+qooViewer/Services/Archives/SevenZipArchiveReader.swift		
+qooViewer/Services/Archives/ZipArchiveReader.swift		
+qooViewer/Services/Archives/ZipCompressor.swift		
+qooViewer/Services/AutoRename/AutoRenameScanning.swift		
+qooViewer/Services/BookExportSource.swift		
+qooViewer/Services/BookInternalBrowsing.swift		
+qooViewer/Services/BookLoader.swift		
+qooViewer/Services/BookOpenRequest.swift		
+qooViewer/Services/BookWindowOpener.swift		
+qooViewer/Services/CbzExporter.swift		
+qooViewer/Services/CollectionCoverExtractor.swift		
+qooViewer/Services/CollectionCoverSourceStore.swift		
+qooViewer/Services/CollectionDropClassifier.swift		
+qooViewer/Services/CollectionTileImageStore.swift		
+qooViewer/Services/ComicInfoResolver.swift		
+qooViewer/Services/ComicInfoXML.swift		
+qooViewer/Services/ConcurrencySlots.swift		
+qooViewer/Services/ContentFingerprint.swift		
+qooViewer/Services/ContrastCorrector.swift		
+qooViewer/Services/CoverImageResolver.swift		
+qooViewer/Services/DirectoryBrowser.swift		
+qooViewer/Services/DiskCacheBudget.swift		
+qooViewer/Services/DroppedBooks.swift		
+qooViewer/Services/EpubExporter.swift		
+qooViewer/Services/EpubStructureResolver.swift		
+qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift		
+qooViewer/Services/FileBrowser/FileBrowserListing.swift		
+qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift		
+qooViewer/Services/FileBrowser/OpenWithApplications.swift		
+qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift		
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift		
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift		
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift		
+qooViewer/Services/FileBrowserThumbnails/MediaContainerSniffer.swift		
+qooViewer/Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift		
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift		
+qooViewer/Services/FileBrowserThumbnails/VideoDimensionReader.swift		
+qooViewer/Services/FileItems/FileItems.swift		
+qooViewer/Services/FileItems/FileOperationEnvironment.swift		
+qooViewer/Services/FileItems/FileOperationPreflight.swift		
+qooViewer/Services/FileNodeIdentifier.swift		
+qooViewer/Services/FileOperations/FileOperationErrorText.swift		
+qooViewer/Services/FileOperations/ReplaceBackupRecovery.swift		
+qooViewer/Services/FileSystem/FileSystem.swift		
+qooViewer/Services/FileSystem/ItemChanges.swift		
+qooViewer/Services/FileSystem/ItemInfo.swift		
+qooViewer/Services/FileSystem/Listing.swift		
+qooViewer/Services/FileSystem/MoveVerification.swift		
+qooViewer/Services/FileSystem/ReadableFile.swift		
+qooViewer/Services/FileSystem/TemporaryFileStore.swift		
+qooViewer/Services/FileSystem/Volumes.swift		
+qooViewer/Services/FileSystem/WorkFolder.swift		
+qooViewer/Services/FileSystem/Writing.swift		
+qooViewer/Services/FinderReveal.swift		
+qooViewer/Services/Identity/ItemFacts.swift		
+qooViewer/Services/Identity/ItemStatus.swift		
+qooViewer/Services/Identity/PlaceKey.swift		
+qooViewer/Services/ImageDecoder.swift		
+qooViewer/Services/ImageExporter.swift		
+qooViewer/Services/ImageIntegrityCheck.swift		
+qooViewer/Services/LastUsedFolderMemory.swift		
+qooViewer/Services/LibraryImportExport/BookLocating.swift		
+qooViewer/Services/LibraryImportExport/BookmarksBackup.swift		
+qooViewer/Services/LibraryImportExport/CollectionsBackup.swift		
+qooViewer/Services/LibraryImportExport/LayoutsBackup.swift		
+qooViewer/Services/LibraryImportExport/MetadataBackup.swift		
+qooViewer/Services/MemoryLRUCache.swift		
+qooViewer/Services/MenuBarMenuGate.swift		
+qooViewer/Services/NetworkVolumes/VolumeUnmounting.swift		
+qooViewer/Services/OrientationBaking.swift		
+qooViewer/Services/PDFCatalogAugmenter.swift		
+qooViewer/Services/PDFDictionary.swift		
+qooViewer/Services/PDFDocumentCache.swift		
+qooViewer/Services/PDFImageExtractor.swift		
+qooViewer/Services/PDFPageGeometry.swift		
+qooViewer/Services/PDFStructureResolver.swift		
+qooViewer/Services/PDFXMPMetadata.swift		
+qooViewer/Services/PageFileName.swift		
+qooViewer/Services/PageLoader.swift		
+qooViewer/Services/PagePixelBuffer.swift		
+qooViewer/Services/Persistence/BookLayoutRow.swift		
+qooViewer/Services/Persistence/BookListMigration.swift		
+qooViewer/Services/Persistence/BookMetadataRow.swift		
+qooViewer/Services/Persistence/Documents.swift		
+qooViewer/Services/Persistence/RecordStoreFiles.swift		
+qooViewer/Services/Persistence/Records.swift		
+qooViewer/Services/Persistence/SavedSettings.swift		
+qooViewer/Services/Persistence/SettingsBackup.swift		
+qooViewer/Services/Persistence/StorageUsageScanner.swift		
+qooViewer/Services/ProcessResourceSampler.swift		
+qooViewer/Services/QooMeta/BookMetadataRecord.swift		
+qooViewer/Services/QooMeta/MetadataRulesStore.swift		
+qooViewer/Services/QuickLookThumbnail.swift		
+qooViewer/Services/ResultWaiters.swift		
+qooViewer/Services/RunningWorkRegistry.swift		
+qooViewer/Services/ShelfCoverArchive.swift		
+qooViewer/Services/ShelfFolderResolver.swift		
+qooViewer/Services/SmartLibraryScanner.swift		
+qooViewer/Services/StackNest/StackNestReferenceReader.swift		
+qooViewer/Services/StackNest/StackNestRequestGate.swift		
+qooViewer/Services/StoredBookLocator.swift		
+qooViewer/Services/ThumbnailDiskCache.swift		
+qooViewer/Services/WindowsMenuGrouper.swift		
+qooViewer/ViewModels/AppearanceSettings.swift		
+qooViewer/ViewModels/BookContentsBrowserState.swift		
+qooViewer/ViewModels/BookDataDeletion.swift		
+qooViewer/ViewModels/BookExportViewModel.swift		
+qooViewer/ViewModels/BookMetadataStore.swift		
+qooViewer/ViewModels/BookTitleResolver.swift		
+qooViewer/ViewModels/FileBrowserOperations.swift		
+qooViewer/ViewModels/FileCommands/FileCommand.swift		
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift		
+qooViewer/ViewModels/FileCommands/FileCommands.swift		
+qooViewer/ViewModels/HomeMenuDirectoryStore.swift		
+qooViewer/ViewModels/KnownBooks.swift		
+qooViewer/ViewModels/LastActiveBookStore.swift		
+qooViewer/ViewModels/LaunchCoordinator.swift		
+qooViewer/ViewModels/LayoutChangeRedraw.swift		
+qooViewer/ViewModels/ShelfCoverExportViewModel.swift		
+qooViewer/ViewModels/SidePanelLibraryTreeModel.swift		
+qooViewer/ViewModels/SmartLibraryViewState.swift		
+qooViewer/ViewModels/ViewerViewModel.swift		
+qooViewer/ViewModels/WelcomeLibraryState.swift		
+qooViewer/Views/AccessPermissionsSettingsView.swift		
+qooViewer/Views/AppearanceSettingsView.swift		
+qooViewer/Views/AutoRename/AutoRenameSheets.swift		
+qooViewer/Views/BookLoadingOverlay.swift		
+qooViewer/Views/ClickZoneArea.swift		
+qooViewer/Views/CustomColorPickerSheet.swift		
+qooViewer/Views/DataUndoShortfallSheet.swift		
+qooViewer/Views/DelayedProgressIndicator.swift		
+qooViewer/Views/DisplayDateFormat.swift		
+qooViewer/Views/EventMonitor.swift		
+qooViewer/Views/Export/BookExportRequest.swift		
+qooViewer/Views/Export/ExportSharedViews.swift		
+qooViewer/Views/Export/ExportWindowContent.swift		
+qooViewer/Views/Export/OpenBookExportSheet.swift		
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift		
+qooViewer/Views/FileBrowser/FileBrowserDragAndDrop.swift		
+qooViewer/Views/FileBrowser/FileBrowserGoMenu.swift		
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift		
+qooViewer/Views/FileBrowser/FileBrowserListView.swift		
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift		
+qooViewer/Views/FileBrowser/FileBrowserPane.swift		
+qooViewer/Views/FileBrowser/FileBrowserPaneKeys.swift		
+qooViewer/Views/FileBrowser/FileBrowserPaneRequests.swift		
+qooViewer/Views/FileBrowser/FileBrowserPathBar.swift		
+qooViewer/Views/FileBrowser/FileBrowserQuickLook.swift		
+qooViewer/Views/FileBrowser/FileBrowserTreeServers.swift		
+qooViewer/Views/FileBrowser/FileBrowserTreeWatch.swift		
+qooViewer/Views/FileBrowser/FileBrowserVolumeActions.swift		
+qooViewer/Views/FixedGridColumns.swift		
+qooViewer/Views/FocusReleasingField.swift		
+qooViewer/Views/FormatBadgeView.swift		
+qooViewer/Views/KeyBindingSettingsView.swift		
+qooViewer/Views/LayoutSettingsView.swift		
+qooViewer/Views/LibraryImportWindow.swift		
+qooViewer/Views/ListWindow.swift		
+qooViewer/Views/LoupeOverlayView.swift		
+qooViewer/Views/MetadataButtonWidthEstimator.swift		
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift		
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift		
+qooViewer/Views/MetadataRules/NameCheckView.swift		
+qooViewer/Views/MetadataRules/PresetEditorView.swift		
+qooViewer/Views/MetadataRules/RuleLabels.swift		
+qooViewer/Views/MetadataRules/RulesEditorView.swift		
+qooViewer/Views/PageAspectSampler.swift		
+qooViewer/Views/PageHoverPreview.swift		
+qooViewer/Views/PageInfoPanelView.swift		
+qooViewer/Views/PageMenuItems.swift		
+qooViewer/Views/PanelPartContextMenu.swift		
+qooViewer/Views/PanelSurfaceBackground.swift		
+qooViewer/Views/PanelSurfaceSettingsView.swift		
+qooViewer/Views/ProgressBarView.swift		
+qooViewer/Views/ReadingSettingsView.swift		
+qooViewer/Views/ResourceGraphView.swift		
+qooViewer/Views/ResourceMonitorView.swift		
+qooViewer/Views/ScrollViewAccessor.swift		
+qooViewer/Views/Settings/SettingsControls.swift		
+qooViewer/Views/ShelfCoverExportWindow.swift		
+qooViewer/Views/ShelfCoverImportWindow.swift		
+qooViewer/Views/SidePanelContextHighlight.swift		
+qooViewer/Views/SidePanelLibraryTreeSection.swift		
+qooViewer/Views/SidebarWidthEstimator.swift		
+qooViewer/Views/TextWidth.swift		
+qooViewer/Views/ThumbnailGridView.swift		
+qooViewer/Views/TickMarkSlider.swift		
+qooViewer/Views/ViewerHandoff.swift		
+qooViewer/Views/ViewerView.swift		
+qooViewer/Views/Welcome/BookCoverEditAreas.swift		
+qooViewer/Views/Welcome/ClassicWelcomeView.swift		
+qooViewer/Views/Welcome/CollectionAutoFolderRow.swift		
+qooViewer/Views/Welcome/CollectionCoverThumbnail.swift		
+qooViewer/Views/Welcome/CollectionDetailView.swift		
+qooViewer/Views/Welcome/CollectionGridView.swift		
+qooViewer/Views/Welcome/CollectionMenuParts.swift		
+qooViewer/Views/Welcome/CollectionSettingsPopover.swift		
+qooViewer/Views/Welcome/CollectionSidebar.swift		
+qooViewer/Views/Welcome/CollectionTile.swift		
+qooViewer/Views/Welcome/HomeGridInteraction.swift		
+qooViewer/Views/Welcome/HomeLeftPaneHeader.swift		
+qooViewer/Views/Welcome/HomeScrollMemory.swift		
+qooViewer/Views/Welcome/HomeShelfGrid.swift		
+qooViewer/Views/Welcome/HomeWheelScroll.swift		
+qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift		
+qooViewer/Views/Welcome/Inspector/HomeInspectorCoverDrop.swift		
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift		
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift		
+qooViewer/Views/Welcome/Inspector/HomeInspectorPane.swift		
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift		
+qooViewer/Views/Welcome/LibrarySettingsPopover.swift		
+qooViewer/Views/Welcome/MarqueeSelection.swift		
+qooViewer/Views/Welcome/MissingBooksCleanupSheet.swift		
+qooViewer/Views/Welcome/PaneWidthDragHandle.swift		
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift		
+qooViewer/Views/Welcome/SmartLibrary/SmartShelfEditorSheet.swift		
+qooViewer/Views/Welcome/WelcomeGridPinch.swift		
+qooViewer/Views/Welcome/WelcomeSearchField.swift		
+qooViewer/Views/WindowActivationClick.swift		
+qooViewer/Views/WindowChrome.swift		
+qooViewer/Views/WindowMouseExitAccessor.swift		
+qooViewer/Views/WindowSheet.swift		
+qooViewerTests/AppStateOpenTests.swift		
+qooViewerTests/BookLocatingTests.swift		
+qooViewerTests/CollectionStoreTests.swift		
+qooViewerTests/ExternalMoveTests.swift		
+qooViewerTests/FileBrowser/FileBrowserThumbnailTests.swift		
+qooViewerTests/FileBrowser/FileSystemChangeTests.swift		
+qooViewerTests/FileBrowser/FinderAliasNameTests.swift		
+qooViewerTests/FileBrowser/FinderTagStoreTests.swift		
+qooViewerTests/FileOperations/ArchiveOperationTests.swift		
+qooViewerTests/FileOperations/FileCommandTests.swift		
+qooViewerTests/FileOperations/FileItemsFailurePathTests.swift		
+qooViewerTests/FileOperations/ItemChangesTests.swift		
+qooViewerTests/FileOperations/WriteSideTests.swift		
+qooViewerTests/LibrarySearchTests.swift		
+qooViewerTests/MetadataWorkspaceTests.swift		
+qooViewerTests/NestedArchiveResolverTests.swift		
+qooViewerTests/SidePanelBrowserStateTests.swift		
+qooViewerTests/SmartLibraryTests.swift		
+qooViewerTests/Support/PseudoTrash.swift		
+qooViewerTests/Support/ZipArchiveReader.swift		
+qooViewerTests/WelcomeQuickOpenWidthTests.swift		
+qooViewer/App/AppStores.swift	isBumpScheduled	
+qooViewer/App/AppStores.swift	probeExistence	
+qooViewer/App/AppStores.swift	scheduleBump	
+qooViewer/App/DebugControlPort.swift	find	
+qooViewer/App/DebugControlPort.swift	perform	
+qooViewer/App/DebugControlPort.swift	window	
+qooViewer/App/HomeMenuCommands.swift	fileBrowserSelectionItems	
+qooViewer/App/HomeMenuCommands.swift	libraryItems	
+qooViewer/App/HomeMenuCommands.swift	resize	
+qooViewer/App/MenuBar/EditMenuCommands.swift	body	
+qooViewer/App/MenuBar/EditMenuCommands.swift	dataUndoTarget	
+qooViewer/App/MenuBar/EditMenuCommands.swift	isDataUndoTargetOnFileBrowser	
+qooViewer/App/MenuBar/EditMenuCommands.swift	layoutMenuItems	
+qooViewer/App/MenuBar/EditMenuCommands.swift	rotationMenuItems	
+qooViewer/App/MenuBar/FileMenuCommands.swift	clearMenuUndoTarget	
+qooViewer/App/MenuBar/GoMenuCommands.swift	viewerMoveMenuItems	
+qooViewer/App/MenuBar/ViewMenuCommands.swift	body	
+qooViewer/App/QooViewerApp.swift	defaultMainWindowPosition	
+qooViewer/App/QooViewerApp.swift	hideLaunchWindowWhenShown	
+qooViewer/App/QooViewerApp.swift	waitForWindow	
+qooViewer/Models/AppLanguage.swift	text	
+qooViewer/Models/AutoRename.swift	applying	
+qooViewer/Models/AutoRename.swift	decide	
+qooViewer/Models/AutoRename.swift	displayName	
+qooViewer/Models/AutoRename.swift	isSettled	
+qooViewer/Models/AutoRename.swift	snapshot	
+qooViewer/Models/BookExportRowFilter.swift	fileExtensions	
+qooViewer/Models/BookExportRowFilter.swift	matches	
+qooViewer/Models/BookExportRowFilter.swift	titleText	
+qooViewer/Models/BookFileName.swift	bookExtension	
+qooViewer/Models/BookFileName.swift	displayName	
+qooViewer/Models/BookFileName.swift	fileName	
+qooViewer/Models/BookFileName.swift	looksLikeFolderBook	
+qooViewer/Models/BookSequence.swift	init	
+qooViewer/Models/BulkRename.swift	avoiding	
+qooViewer/Models/BulkRename.swift	isRegisteredExtension	
+qooViewer/Models/BulkRename.swift	joined	
+qooViewer/Models/BulkRename.swift	numberSuffix	
+qooViewer/Models/BulkRename.swift	plan	
+qooViewer/Models/Clamping.swift	subscript	
+qooViewer/Models/DelayedTask.swift	(ファイルの先頭)	
+qooViewer/Models/DelayedTask.swift	after	
+qooViewer/Models/FileBrowserTreePath.swift	components	
+qooViewer/Models/FileBrowserTreePath.swift	plan	
+qooViewer/Models/FileBrowserTreeWatchPlan.swift	replacingPrefix	
+qooViewer/Models/FileBrowserTreeWatchPlan.swift	resolved	
+qooViewer/Models/FileDropPlan.swift	make	
+qooViewer/Models/FileDropPlan.swift	path	
+qooViewer/Models/FileNameValidation.swift	errorDescription	
+qooViewer/Models/FileNameValidation.swift	nextAvailableName	
+qooViewer/Models/FileNameValidation.swift	numberedName	
+qooViewer/Models/FilmstripLayout.swift	highlightSlot	
+qooViewer/Models/FilmstripLayout.swift	pageIndex	
+qooViewer/Models/FilmstripLayout.swift	visibleRange	
+qooViewer/Models/FinderAliasName.swift	finderLocalization	
+qooViewer/Models/FinderAliasName.swift	firstAvailable	
+qooViewer/Models/FinderTag.swift	applied	
+qooViewer/Models/FinderTag.swift	finderInfoColorByte	
+qooViewer/Models/FinderTag.swift	finderLocalization	
+qooViewer/Models/FinderTag.swift	subscript	
+qooViewer/Models/GridKeyboardNavigation.swift	init	
+qooViewer/Models/HomeMenuState.swift	library	
+qooViewer/Models/ItemSortOption.swift	byName	
+qooViewer/Models/NavigationHistory.swift	init	
+qooViewer/Models/PageLayoutState.swift	asEpubEquivalentSpreadPosition	
+qooViewer/Models/PageLayoutState.swift	titleKey	
+qooViewer/Models/PageRef.swift	location	
+qooViewer/Models/PageRef.swift	normalizedPath	
+qooViewer/Models/PageRef.swift	relativePath	
+qooViewer/Models/PanelContentShadow.swift	clampedLevel	
+qooViewer/Models/PanelContentShadow.swift	displayText	
+qooViewer/Models/PanelContentShadow.swift	outlineWidth	
+qooViewer/Models/PanelSurfaceStyle.swift	clampedOpacity	
+qooViewer/Models/PanelSurfaceStyle.swift	contentShadowLevel	
+qooViewer/Models/PanelSurfaceStyle.swift	init	
+qooViewer/Models/RGBColorValue.swift	blue	
+qooViewer/Models/RGBColorValue.swift	clamped	
+qooViewer/Models/RGBColorValue.swift	fromHSB	
+qooViewer/Models/RGBColorValue.swift	green	
+qooViewer/Models/RGBColorValue.swift	init	
+qooViewer/Models/RGBColorValue.swift	red	
+qooViewer/Models/ShownSelection.swift	isPresent	
+qooViewer/Models/ShownSelection.swift	subscript	
+qooViewer/Models/SmartGridSelection.swift	currentIndex	
+qooViewer/Models/SmartLibrary.swift	counts	
+qooViewer/Models/SmartLibrary.swift	date	
+qooViewer/Models/SmartLibrary.swift	fileBrowserEntry	
+qooViewer/Models/SmartLibrary.swift	isUsable	
+qooViewer/Models/SmartLibrary.swift	key	
+qooViewer/Models/SmartLibrary.swift	matches	
+qooViewer/Models/SmartLibrary.swift	matchesNonText	
+qooViewer/Models/SmartLibrary.swift	numberValue	
+qooViewer/Models/SmartLibrary.swift	text	
+qooViewer/Models/SmartLibrary.swift	toggle	
+qooViewer/Models/SmartLibrary.swift	volume	
+qooViewer/Models/SpreadPairing.swift	pageIndex	
+qooViewer/Models/ThumbnailCaptionStyle.swift	presetColor	
+qooViewer/Models/ToastDuration.swift	duration	
+qooViewer/Models/ViewerAction.swift	titleKey	
+qooViewer/Models/ViewerInputRouting.swift	verticalOneScreen	
+qooViewer/Services/AppUpdater.swift	validate	
+qooViewer/Services/Archives/ArchiveExtractionPlan.swift	checkLimits	
+qooViewer/Services/Archives/ArchiveExtractionPlan.swift	components	
+qooViewer/Services/Archives/ArchiveExtractionPlan.swift	isTaken	
+qooViewer/Services/Archives/ArchiveExtractionPlan.swift	skip	
+qooViewer/Services/Archives/ArchiveExtractor.swift	finishCurrent	
+qooViewer/Services/Archives/ArchiveReading.swift	collectPrefix	
+qooViewer/Services/Archives/ArchiveReading.swift	data	
+qooViewer/Services/Archives/ArchiveReading.swift	init	
+qooViewer/Services/Archives/ArchiveReading.swift	result	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	bytes	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	codepage437	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	data	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	dataPrefix	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	le16	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	le32	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	le64	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	readEntry	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	unicodePath	
+qooViewer/Services/Archives/CentralDirectoryZipReader.swift	zip64Values	
+qooViewer/Services/Archives/EntryNameDecoder.swift	init	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	entries	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	evictIfNeeded	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	isOverBudget	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	materialized	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	openRoot	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	openRootArchive	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	openTransient	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	purgeAll	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	statistics	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	touch	
+qooViewer/Services/Archives/NestedArchiveResolver.swift	usageOrder	
+qooViewer/Services/Archives/RarArchiveReader.swift	data	
+qooViewer/Services/Archives/RarArchiveReader.swift	dataPrefix	
+qooViewer/Services/Archives/RarArchiveReader.swift	reserveCapByteCount	
+qooViewer/Services/Archives/SevenZipArchiveReader.swift	data	
+qooViewer/Services/Archives/ZipArchiveReader.swift	(ファイルの先頭)	
+qooViewer/Services/Archives/ZipArchiveReader.swift	allEntries	
+qooViewer/Services/Archives/ZipArchiveReader.swift	archive	
+qooViewer/Services/Archives/ZipArchiveReader.swift	archiveEncoding	
+qooViewer/Services/Archives/ZipArchiveReader.swift	codepage437	
+qooViewer/Services/Archives/ZipArchiveReader.swift	codepage936	
+qooViewer/Services/Archives/ZipArchiveReader.swift	codepage949	
+qooViewer/Services/Archives/ZipArchiveReader.swift	codepage950	
+qooViewer/Services/Archives/ZipArchiveReader.swift	correctedPath	
+qooViewer/Services/Archives/ZipArchiveReader.swift	data	
+qooViewer/Services/Archives/ZipArchiveReader.swift	dataPrefix	
+qooViewer/Services/Archives/ZipArchiveReader.swift	decode	
+qooViewer/Services/Archives/ZipArchiveReader.swift	decodedAsUTF8	
+qooViewer/Services/Archives/ZipArchiveReader.swift	decodesAll	
+qooViewer/Services/Archives/ZipArchiveReader.swift	descriptors	
+qooViewer/Services/Archives/ZipArchiveReader.swift	detect	
+qooViewer/Services/Archives/ZipArchiveReader.swift	encoding	
+qooViewer/Services/Archives/ZipArchiveReader.swift	entriesInArchiveOrder	
+qooViewer/Services/Archives/ZipArchiveReader.swift	entryByCorrectedPath	
+qooViewer/Services/Archives/ZipArchiveReader.swift	entryDates	
+qooViewer/Services/Archives/ZipArchiveReader.swift	entryUncompressedSize	
+qooViewer/Services/Archives/ZipArchiveReader.swift	fallbackCandidates	
+qooViewer/Services/Archives/ZipArchiveReader.swift	fromCFStringEncoding	
+qooViewer/Services/Archives/ZipArchiveReader.swift	hasReadableEndOfCentralDirectory	
+qooViewer/Services/Archives/ZipArchiveReader.swift	indexEntries	
+qooViewer/Services/Archives/ZipArchiveReader.swift	init	
+qooViewer/Services/Archives/ZipArchiveReader.swift	listFilePaths	
+qooViewer/Services/Archives/ZipArchiveReader.swift	localDate	
+qooViewer/Services/Archives/ZipArchiveReader.swift	location	
+qooViewer/Services/Archives/ZipArchiveReader.swift	maximumReadChunk	
+qooViewer/Services/Archives/ZipArchiveReader.swift	minimumReadChunk	
+qooViewer/Services/Archives/ZipArchiveReader.swift	nameDecoder	
+qooViewer/Services/Archives/ZipArchiveReader.swift	rawBytes	
+qooViewer/Services/Archives/ZipArchiveReader.swift	readChunkSize	
+qooViewer/Services/Archives/ZipArchiveReader.swift	readEntry	
+qooViewer/Services/Archives/ZipArchiveReader.swift	reserveCapByteCount	
+qooViewer/Services/Archives/ZipArchiveReader.swift	zipFoundationDate	
+qooViewer/Services/Archives/ZipCompressor.swift	(ファイルの先頭)	
+qooViewer/Services/Archives/ZipCompressor.swift	add	
+qooViewer/Services/Archives/ZipCompressor.swift	collect	
+qooViewer/Services/Archives/ZipCompressor.swift	endOfCentralDirectoryIsPresent	
+qooViewer/Services/Archives/ZipCompressor.swift	kindAndSize	
+qooViewer/Services/Archives/ZipCompressor.swift	sourceKind	
+qooViewer/Services/Archives/ZipCompressor.swift	verifyWrittenArchive	
+qooViewer/Services/AutoRename/AutoRenameScanning.swift	enter	
+qooViewer/Services/AutoRename/AutoRenameScanning.swift	isPackage	
+qooViewer/Services/AutoRename/AutoRenameScanning.swift	maxFoldersPerExamination	
+qooViewer/Services/AutoRename/AutoRenameScanning.swift	roots	
+qooViewer/Services/BookExportSource.swift	cleaned	
+qooViewer/Services/BookExportSource.swift	init	
+qooViewer/Services/BookExportSource.swift	title	
+qooViewer/Services/BookExportSource.swift	trimmed	
+qooViewer/Services/BookInternalBrowsing.swift	folderEntries	
+qooViewer/Services/BookInternalBrowsing.swift	matchKey	
+qooViewer/Services/BookInternalBrowsing.swift	prefix	
+qooViewer/Services/BookInternalBrowsing.swift	ranksByEntryID	
+qooViewer/Services/BookLoader.swift	collectPage	
+qooViewer/Services/BookLoader.swift	isNotExistingDirectory	
+qooViewer/Services/BookLoader.swift	loadArchive	
+qooViewer/Services/BookLoader.swift	loadImageFilesSync	
+qooViewer/Services/BookLoader.swift	restoredFromStructureCache	
+qooViewer/Services/BookOpenRequest.swift	init	
+qooViewer/Services/BookRelocation.swift	current	
+qooViewer/Services/BookRelocation.swift	moves	
+qooViewer/Services/BookRelocation.swift	post	
+qooViewer/Services/BookRelocation.swift	relocated	
+qooViewer/Services/BookRelocation.swift	repairs	
+qooViewer/Services/BookWindowOpener.swift	applyPlacement	
+qooViewer/Services/BookWindowOpener.swift	newlyOpenedWindow	
+qooViewer/Services/BookWindowOpener.swift	placedFrame	
+qooViewer/Services/BookWindowOpener.swift	prepareNextNewWindowOnceShown	
+qooViewer/Services/CbzExporter.swift	applyMetadata	
+qooViewer/Services/CollectionAutoFolderScanner.swift	at	
+qooViewer/Services/CollectionAutoFolderScanner.swift	isSettled	
+qooViewer/Services/CollectionAutoFolderScanner.swift	observations	
+qooViewer/Services/CollectionAutoFolderScanner.swift	recheckDelay	
+qooViewer/Services/CollectionAutoFolderScanner.swift	recheckPendingFiles	
+qooViewer/Services/CollectionAutoFolderScanner.swift	snapshot	
+qooViewer/Services/CollectionCoverExtractor.swift	isRefillScheduled	
+qooViewer/Services/CollectionCoverExtractor.swift	refreshCoversForRetiredOrderSettingIfNeeded	
+qooViewer/Services/CollectionCoverExtractor.swift	refreshCoversOnce	
+qooViewer/Services/CollectionCoverExtractor.swift	scheduleRefill	
+qooViewer/Services/CollectionCoverSourceStore.swift	document	
+qooViewer/Services/CollectionCoverSourceStore.swift	isValidFileName	
+qooViewer/Services/CollectionDropClassifier.swift	classify	
+qooViewer/Services/CollectionTileImageStore.swift	acquireComposeSlot	
+qooViewer/Services/CollectionTileImageStore.swift	bakesBetweenTrims	
+qooViewer/Services/CollectionTileImageStore.swift	bakesSinceTrim	
+qooViewer/Services/CollectionTileImageStore.swift	claimTrim	
+qooViewer/Services/CollectionTileImageStore.swift	compose	
+qooViewer/Services/CollectionTileImageStore.swift	composeAndWrite	
+qooViewer/Services/CollectionTileImageStore.swift	hasTrimmed	
+qooViewer/Services/CollectionTileImageStore.swift	maxConcurrentComposes	
+qooViewer/Services/ComicInfoResolver.swift	bookmarks	
+qooViewer/Services/ComicInfoResolver.swift	lookup	
+qooViewer/Services/ComicInfoResolver.swift	lookupInFolder	
+qooViewer/Services/ComicInfoResolver.swift	parseFile	
+qooViewer/Services/ComicInfoXML.swift	appendText	
+qooViewer/Services/ConcurrencySlots.swift	(ファイルの先頭)	
+qooViewer/Services/ConcurrencySlots.swift	deferred	
+qooViewer/Services/ConcurrencySlots.swift	enqueue	
+qooViewer/Services/ConcurrencySlots.swift	init	
+qooViewer/Services/ConcurrencySlots.swift	limit	
+qooViewer/Services/ConcurrencySlots.swift	promote	
+qooViewer/Services/ConcurrencySlots.swift	release	
+qooViewer/Services/ConcurrencySlots.swift	takeIfFree	
+qooViewer/Services/ConcurrencySlots.swift	urgent	
+qooViewer/Services/ConcurrencySlots.swift	waiterCounts	
+qooViewer/Services/ContentFingerprint.swift	init	
+qooViewer/Services/ContentFingerprint.swift	looksReplaced	
+qooViewer/Services/ContrastCorrector.swift	downsampledRGBAPixels	
+qooViewer/Services/CoverImageResolver.swift	coverImage	
+qooViewer/Services/CoverImageResolver.swift	fittedSize	
+qooViewer/Services/DirectoryBrowser.swift	entry	
+qooViewer/Services/DiskCacheBudget.swift	trimThreshold	
+qooViewer/Services/DroppedBooks.swift	booksIn	
+qooViewer/Services/DroppedBooks.swift	kind	
+qooViewer/Services/DroppedBooks.swift	make	
+qooViewer/Services/DroppedBooks.swift	multiple	
+qooViewer/Services/DroppedBooks.swift	notice	
+qooViewer/Services/DroppedBooks.swift	prepare	
+qooViewer/Services/DroppedBooks.swift	refusal	
+qooViewer/Services/EpubExporter.swift	makePackageDocument	
+qooViewer/Services/EpubStructureResolver.swift	normalizedSeriesIndex	
+qooViewer/Services/EpubStructureResolver.swift	resolveMetadataIfReadable	
+qooViewer/Services/EpubStructureResolver.swift	resolvedPath	
+qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift	info	
+qooViewer/Services/FileBrowser/FileBrowserLinkResolver.swift	target	
+qooViewer/Services/FileBrowser/FileBrowserListing.swift	displayName	
+qooViewer/Services/FileBrowser/FileBrowserListing.swift	makeEntry	
+qooViewer/Services/FileBrowser/FileBrowserListing.swift	opensAsBook	
+qooViewer/Services/FileBrowser/FileBrowserListing.swift	volumeEntries	
+qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift	runningCount	
+qooViewer/Services/FileBrowser/FileBrowserSystemIcon.swift	startWaitingLoads	
+qooViewer/Services/FileBrowser/OpenWithApplications.swift	accept	
+qooViewer/Services/FileBrowser/OpenWithApplications.swift	arrange	
+qooViewer/Services/FileBrowser/OpenWithApplications.swift	chooseApplication	
+qooViewer/Services/FileBrowser/OpenWithApplications.swift	choosingPanel	
+qooViewer/Services/FileBrowser/OpenWithApplications.swift	icon	
+qooViewer/Services/FileBrowser/OpenWithApplications.swift	readsDetails	
+qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift	readsTooMuchBefore	
+qooViewer/Services/FileBrowserThumbnails/BookThumbnailer.swift	render	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift	contains	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift	data	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift	entryName	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift	fileName	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailDiskCache.swift	store	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	aliasTargetsLimit	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	cancelAliasWaiter	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	cancelWaiter	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	failedKeysLimit	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	finish	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	handleLayoutChange	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	pixels	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	pump	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	remember	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	resolveAliasTarget	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	resolveSource	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	runningCount	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	runningRemoteCount	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	startAliasResolutionsIfNeeded	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	waitUntilIdle	
+qooViewer/Services/FileBrowserThumbnails/FileBrowserVideoThumbnailWarmer.swift	videoFiles	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	addingClamped	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	advance	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	dimensions	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	dimensionsInSegment	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	dimensionsInTrackEntry	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	dimensionsInTracks	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	dimensionsInVideo	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	readElementID	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	readUInt	
+qooViewer/Services/FileBrowserThumbnails/MatroskaDimensionReader.swift	readVINTSize	
+qooViewer/Services/FileBrowserThumbnails/MediaContainerSniffer.swift	matches	
+qooViewer/Services/FileBrowserThumbnails/MediaContainerSniffer.swift	sniff	
+qooViewer/Services/FileBrowserThumbnails/MediaContainerSniffer.swift	starts	
+qooViewer/Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	downscale	
+qooViewer/Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	makeThumbnailWithoutDeadline	
+qooViewer/Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	store	
+qooViewer/Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	take	
+qooViewer/Services/FileBrowserThumbnails/RetaggedHEVCThumbnailLoader.swift	thumbnail	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	advance	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	asf	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	asfAspect	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	be16	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	be24	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	be32	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	be64	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	clamped	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	le16	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	le32	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	le64	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	matches	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	unsigned	
+qooViewer/Services/FileBrowserThumbnails/VideoContainerDimensionReader.swift	walkASFObjects	
+qooViewer/Services/FileBrowserThumbnails/VideoDimensionReader.swift	corrected	
+qooViewer/Services/FileBrowserThumbnails/VideoDimensionReader.swift	fitted	
+qooViewer/Services/FileItems/FileItems.swift	byteCount	
+qooViewer/Services/FileItems/FileItems.swift	checkConflict	
+qooViewer/Services/FileItems/FileItems.swift	deletePermanently	
+qooViewer/Services/FileItems/FileItems.swift	isMergeableFolder	
+qooViewer/Services/FileItems/FileItems.swift	isSameItemOrInside	
+qooViewer/Services/FileItems/FileItems.swift	lockedItems	
+qooViewer/Services/FileItems/FileItems.swift	merge	
+qooViewer/Services/FileItems/FileItems.swift	moveToTrash	
+qooViewer/Services/FileItems/FileItems.swift	namesDifferOnlyInCaseOrNormalization	
+qooViewer/Services/FileItems/FileItems.swift	unlock	
+qooViewer/Services/FileItems/FileOperationEnvironment.swift	moveIntoTrash	
+qooViewer/Services/FileItems/FileOperationEnvironment.swift	pseudoTrash	
+qooViewer/Services/FileItems/FileOperationPreflight.swift	checkFits	
+qooViewer/Services/FileItems/FileOperationPreflight.swift	checkNotInsideSource	
+qooViewer/Services/FileItems/FileOperationPreflight.swift	checkWritable	
+qooViewer/Services/FileItems/FileOperationPreflight.swift	excludeBytes	
+qooViewer/Services/FileItems/FileOperationPreflight.swift	nearestExistingFolder	
+qooViewer/Services/FileItems/FileOperationPreflight.swift	note	
+qooViewer/Services/FileItems/FileOperationPreflight.swift	walk	
+qooViewer/Services/FileOperations/FileOperationErrorText.swift	errorDescription	
+qooViewer/Services/FileOperations/FileSystemChange.swift	(ファイルの先頭)	
+qooViewer/Services/FileOperations/FileSystemChange.swift	depth	
+qooViewer/Services/FileOperations/FileSystemChange.swift	flush	
+qooViewer/Services/FileOperations/FileSystemChange.swift	isScheduled	
+qooViewer/Services/FileOperations/FileSystemChange.swift	lock	
+qooViewer/Services/FileOperations/FileSystemChange.swift	pending	
+qooViewer/Services/FileOperations/FileSystemChange.swift	relocatedPath	
+qooViewer/Services/FileOperations/FileSystemChange.swift	report	
+qooViewer/Services/FileOperations/FileSystemChange.swift	requiresReload	
+qooViewer/Services/FileOperations/FileSystemChange.swift	simultaneouslyRelocatedPath	
+qooViewer/Services/FileOperations/ReplaceBackupRecovery.swift	listing	
+qooViewer/Services/FileOperations/ReplaceBackupRecovery.swift	notices	
+qooViewer/Services/FileSystem/FileSystem.swift	arm	
+qooViewer/Services/FileSystem/FileSystem.swift	continuation	
+qooViewer/Services/FileSystem/FileSystem.swift	lock	
+qooViewer/Services/FileSystem/FileSystem.swift	race	
+qooViewer/Services/FileSystem/FileSystem.swift	resume	
+qooViewer/Services/FileSystem/FileSystem.swift	timerQueue	
+qooViewer/Services/FileSystem/ItemChanges.swift	entryNames	
+qooViewer/Services/FileSystem/ItemChanges.swift	isTransientRemovalFailure	
+qooViewer/Services/FileSystem/ItemChanges.swift	renameCheckingDestinationFirst	
+qooViewer/Services/FileSystem/ItemInfo.swift	info	
+qooViewer/Services/FileSystem/ItemInfo.swift	init	
+qooViewer/Services/FileSystem/ItemInfo.swift	isPackage	
+qooViewer/Services/FileSystem/ItemInfo.swift	kind	
+qooViewer/Services/FileSystem/Listing.swift	children	
+qooViewer/Services/FileSystem/Listing.swift	descends	
+qooViewer/Services/FileSystem/Listing.swift	directory	
+qooViewer/Services/FileSystem/Listing.swift	entries	
+qooViewer/Services/FileSystem/Listing.swift	forEachDirectoryEntry	
+qooViewer/Services/FileSystem/Listing.swift	init	
+qooViewer/Services/FileSystem/Listing.swift	kind	
+qooViewer/Services/FileSystem/Listing.swift	next	
+qooViewer/Services/FileSystem/Listing.swift	walkWithEnumerator	
+qooViewer/Services/FileSystem/MoveVerification.swift	fileSize	
+qooViewer/Services/FileSystem/MoveVerification.swift	looksIdentical	
+qooViewer/Services/FileSystem/MoveVerification.swift	sourceWasModified	
+qooViewer/Services/FileSystem/MoveVerification.swift	treeSummary	
+qooViewer/Services/FileSystem/ReadableFile.swift	fetch	
+qooViewer/Services/FileSystem/ReadableFile.swift	init	
+qooViewer/Services/FileSystem/ReadableFile.swift	read	
+qooViewer/Services/FileSystem/ReadableFile.swift	releaseHolds	
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	flush	
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	makeFileURL	
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	removeStaleSessionDirectories	
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	spillToTemporaryFile	
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	temporaryFile	
+qooViewer/Services/FileSystem/TemporaryFileStore.swift	temporaryUsage	
+qooViewer/Services/FileSystem/Volumes.swift	mayStall	
+qooViewer/Services/FileSystem/Volumes.swift	namesChangedPending	
+qooViewer/Services/FileSystem/Volumes.swift	noteNamesChanged	
+qooViewer/Services/FileSystem/WorkFolder.swift	location	
+qooViewer/Services/FileSystem/Writing.swift	move	
+qooViewer/Services/FileSystem/Writing.swift	remove	
+qooViewer/Services/FinderReveal.swift	isDirectory	
+qooViewer/Services/Identity/ItemFacts.swift	current	
+qooViewer/Services/Identity/ItemFacts.swift	lexicalComponents	
+qooViewer/Services/Identity/ItemFacts.swift	resolvingLinks	
+qooViewer/Services/Identity/ItemFacts.swift	symbolicLinkTarget	
+qooViewer/Services/Identity/ItemRecords.swift	rekey	
+qooViewer/Services/Identity/ItemStatus.swift	isDirectory	
+qooViewer/Services/Identity/ItemStatus.swift	usableURL	
+qooViewer/Services/Identity/PlaceKey.swift	components	
+qooViewer/Services/Identity/PlaceKey.swift	isAtOrUnder	
+qooViewer/Services/Identity/PlaceKey.swift	path	
+qooViewer/Services/Identity/PlaceKey.swift	respell	
+qooViewer/Services/Identity/PlaceKey.swift	selfAndAncestors	
+qooViewer/Services/Identity/PlaceKey.swift	spelling	
+qooViewer/Services/ImageDecoder.swift	decode	
+qooViewer/Services/ImageDecoder.swift	decodePixels	
+qooViewer/Services/ImageDecoder.swift	fileExtension	
+qooViewer/Services/ImageDecoder.swift	flattened	
+qooViewer/Services/ImageDecoder.swift	hasAcceptablePixelCount	
+qooViewer/Services/ImageDecoder.swift	headerInfo	
+qooViewer/Services/ImageDecoder.swift	orientedDrawing	
+qooViewer/Services/ImageDecoder.swift	pixelSize	
+qooViewer/Services/ImageDecoder.swift	source	
+qooViewer/Services/ImageDecoder.swift	sourceOptions	
+qooViewer/Services/ImageExporter.swift	canWrite	
+qooViewer/Services/ImageExporter.swift	contentType	
+qooViewer/Services/ImageIntegrityCheck.swift	inspect	
+qooViewer/Services/LastUsedFolderMemory.swift	lastFolder	
+qooViewer/Services/LibraryImportExport/BookLocating.swift	gatherHints	
+qooViewer/Services/LibraryImportExport/BookLocating.swift	loadBook	
+qooViewer/Services/LibraryImportExport/BookmarksBackup.swift	applyBookmarks	
+qooViewer/Services/LibraryImportExport/BookmarksBackup.swift	exportBookmarks	
+qooViewer/Services/LibraryImportExport/CollectionsBackup.swift	applyCollections	
+qooViewer/Services/LibraryImportExport/CollectionsBackup.swift	exportCollections	
+qooViewer/Services/LibraryImportExport/CollectionsBackup.swift	makePendingItems	
+qooViewer/Services/LibraryImportExport/CollectionsBackup.swift	resolve	
+qooViewer/Services/LibraryImportExport/LayoutsBackup.swift	applyLayouts	
+qooViewer/Services/LibraryImportExport/LayoutsBackup.swift	exportLayouts	
+qooViewer/Services/LibraryImportExport/LibraryImportExportService.swift	yieldPeriodically	
+qooViewer/Services/LibraryImportExport/MetadataBackup.swift	applyMetadata	
+qooViewer/Services/LibraryImportExport/ReadingStatesBackup.swift	applyReadingStates	
+qooViewer/Services/LibraryImportExport/ReadingStatesBackup.swift	clampedPageIndex	
+qooViewer/Services/LibraryJSONSchema.swift	init	
+qooViewer/Services/LibraryJSONSchema.swift	nonEmpty	
+qooViewer/Services/LibraryJSONSchema.swift	stableID	
+qooViewer/Services/LibraryJSONSchema.swift	state	
+qooViewer/Services/MemoryLRUCache.swift	(ファイルの先頭)	
+qooViewer/Services/MemoryLRUCache.swift	evictToFit	
+qooViewer/Services/MemoryLRUCache.swift	memoryUsage	
+qooViewer/Services/MemoryLRUCache.swift	mostRecent	
+qooViewer/Services/MemoryLRUCache.swift	object	
+qooViewer/Services/MemoryLRUCache.swift	peek	
+qooViewer/Services/MemoryLRUCache.swift	remove	
+qooViewer/Services/MemoryLRUCache.swift	removeAll	
+qooViewer/Services/MemoryLRUCache.swift	snapshot	
+qooViewer/Services/MemoryLRUCache.swift	store	
+qooViewer/Services/MemoryLRUCache.swift	touch	
+qooViewer/Services/MemoryLRUCache.swift	trim	
+qooViewer/Services/MenuBarMenuGate.swift	closeHandlerOrder	
+qooViewer/Services/MenuBarMenuGate.swift	closeHandlers	
+qooViewer/Services/MenuBarMenuGate.swift	flush	
+qooViewer/Services/MenuBarMenuGate.swift	isFlushScheduled	
+qooViewer/Services/MenuBarMenuGate.swift	onMenuBarMenuDidClose	
+qooViewer/Services/MenuBarMenuGate.swift	pending	
+qooViewer/Services/MenuBarMenuGate.swift	pendingOrder	
+qooViewer/Services/MenuBarMenuGate.swift	run	
+qooViewer/Services/MenuBarMenuGate.swift	scheduleFlush	
+qooViewer/Services/NetworkVolumes/VolumeUnmounting.swift	unmountableMountPoints	
+qooViewer/Services/OrientationBaking.swift	bakedForExport	
+qooViewer/Services/OrientationBaking.swift	losslesslyResettingOrientation	
+qooViewer/Services/OrientationBaking.swift	orientation	
+qooViewer/Services/OrientationBaking.swift	sourceOptions	
+qooViewer/Services/PDFCatalogAugmenter.swift	find	
+qooViewer/Services/PDFCatalogAugmenter.swift	indirectReference	
+qooViewer/Services/PDFCatalogAugmenter.swift	lastRange	
+qooViewer/Services/PDFCatalogAugmenter.swift	matches	
+qooViewer/Services/PDFCatalogAugmenter.swift	name	
+qooViewer/Services/PDFCatalogAugmenter.swift	objectHeaderRange	
+qooViewer/Services/PDFCatalogAugmenter.swift	parseCrossReferenceTable	
+qooViewer/Services/PDFCatalogAugmenter.swift	verify	
+qooViewer/Services/PDFDocumentCache.swift	document	
+qooViewer/Services/PDFDocumentCache.swift	documents	
+qooViewer/Services/PDFDocumentCache.swift	inMemoryKeys	
+qooViewer/Services/PDFDocumentCache.swift	removeAll	
+qooViewer/Services/PDFImageExtractor.swift	collectImageStreams	
+qooViewer/Services/PDFImageExtractor.swift	extractParts	
+qooViewer/Services/PDFImageExtractor.swift	filterNames	
+qooViewer/Services/PDFImageExtractor.swift	imageFormat	
+qooViewer/Services/PDFImageExtractor.swift	indexedColorSpace	
+qooViewer/Services/PDFImageExtractor.swift	largestEmbeddedImagePixelSize	
+qooViewer/Services/PDFImageExtractor.swift	primaryImageStream	
+qooViewer/Services/PDFImageExtractor.swift	resolveColorSpace	
+qooViewer/Services/PDFPageGeometry.swift	applyClockwiseRotation	
+qooViewer/Services/PDFPageGeometry.swift	prepare	
+qooViewer/Services/PDFStructureResolver.swift	forcedDisplayMode	
+qooViewer/Services/PDFStructureResolver.swift	readingDirection	
+qooViewer/Services/PDFXMPMetadata.swift	formattedSeriesIndex	
+qooViewer/Services/PDFXMPMetadata.swift	packet	
+qooViewer/Services/PDFXMPMetadata.swift	readPacket	
+qooViewer/Services/PDFXMPMetadata.swift	timestampFormatter	
+qooViewer/Services/PageFileName.swift	unique	
+qooViewer/Services/PageLoader.swift	acquireDecodeSlot	
+qooViewer/Services/PageLoader.swift	acquireThumbnailDecodeSlot	
+qooViewer/Services/PageLoader.swift	cacheStatistics	
+qooViewer/Services/PageLoader.swift	decodeSlots	
+qooViewer/Services/PageLoader.swift	decodeWaiterCountsForTesting	
+qooViewer/Services/PageLoader.swift	fileScanPage	
+qooViewer/Services/PageLoader.swift	memoryUsageItems	
+qooViewer/Services/PageLoader.swift	pageSizePersistenceFingerprint	
+qooViewer/Services/PageLoader.swift	pdfRenderScale	
+qooViewer/Services/PageLoader.swift	readPageFile	
+qooViewer/Services/PageLoader.swift	releaseAllResources	
+qooViewer/Services/PageLoader.swift	setContrastCorrectionEnabled	
+qooViewer/Services/PageLoader.swift	thumbnailDecodeSlots	
+qooViewer/Services/PageLoader.swift	waitForRarScan	
+qooViewer/Services/PagePixelBuffer.swift	downscaled	
+qooViewer/Services/Persistence/BookLayoutRow.swift	rewritePageOrder	
+qooViewer/Services/Persistence/BookListMigration.swift	migrateCoverRedo	
+qooViewer/Services/Persistence/BookListMigration.swift	migrateHistory	
+qooViewer/Services/Persistence/BookMetadataRow.swift	authors	
+qooViewer/Services/Persistence/BookMetadataRow.swift	exportableVolumeSort	
+qooViewer/Services/Persistence/BookMetadataRow.swift	numericSeriesIndex	
+qooViewer/Services/Persistence/BookMetadataRow.swift	numericVolume	
+qooViewer/Services/Persistence/BookMetadataRow.swift	sortableVolume	
+qooViewer/Services/Persistence/Documents.swift	browserThumbnails	
+qooViewer/Services/Persistence/Documents.swift	cachesWithBundle	
+qooViewer/Services/Persistence/Documents.swift	collectionTiles	
+qooViewer/Services/Persistence/Documents.swift	entries	
+qooViewer/Services/Persistence/Documents.swift	folder	
+qooViewer/Services/Persistence/Documents.swift	location	
+qooViewer/Services/Persistence/Documents.swift	metadataCorpus	
+qooViewer/Services/Persistence/Documents.swift	move	
+qooViewer/Services/Persistence/Documents.swift	pageLists	
+qooViewer/Services/Persistence/Documents.swift	pageThumbnails	
+qooViewer/Services/Persistence/Documents.swift	remove	
+qooViewer/Services/Persistence/Documents.swift	removeAll	
+qooViewer/Services/Persistence/Documents.swift	smartLibrary	
+qooViewer/Services/Persistence/Documents.swift	smartLibraryLegacyCache	
+qooViewer/Services/Persistence/Documents.swift	totalBytes	
+qooViewer/Services/Persistence/Documents.swift	touchIfStale	
+qooViewer/Services/Persistence/Documents.swift	trim	
+qooViewer/Services/Persistence/RecordStoreFiles.swift	cannotWrite	
+qooViewer/Services/Persistence/RecordStoreFiles.swift	deleteStoreFiles	
+qooViewer/Services/Persistence/RecordStoreFiles.swift	removeOrphanedAuxiliaryStoreFiles	
+qooViewer/Services/Persistence/RecordStoreFiles.swift	storeFolderCannotBeWritten	
+qooViewer/Services/Persistence/Records.swift	mergingMoves	
+qooViewer/Services/Persistence/SavedSettings.swift	stamp	
+qooViewer/Services/Persistence/SettingsBackup.swift	shouldImport	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	appLocations	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	bucket	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	bytes	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	comparablePath	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	databaseSize	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	directory	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	directorySize	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	isExistingDirectory	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	scan	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	sizeFields	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	total	
+qooViewer/Services/Persistence/StorageUsageScanner.swift	walkOptions	
+qooViewer/Services/ProcessResourceSampler.swift	append	
+qooViewer/Services/QooMeta/BookMetadataRecord.swift	merging	
+qooViewer/Services/QooMeta/MetadataRulesStore.swift	changes	
+qooViewer/Services/QooMeta/MetadataRulesStore.swift	importLegacyFilenameFormats	
+qooViewer/Services/QooMeta/MetadataRulesStore.swift	parsedChanges	
+qooViewer/Services/QooMeta/MetadataRulesStore.swift	readFile	
+qooViewer/Services/QooMeta/MetadataRulesStore.swift	replaceRules	
+qooViewer/Services/QooMeta/MetadataRulesStore.swift	setRulesDiff	
+qooViewer/Services/QooMeta/MetadataRulesStore.swift	unparsableDiffIssue	
+qooViewer/Services/QuickLookThumbnail.swift	(ファイルの先頭)	
+qooViewer/Services/QuickLookThumbnail.swift	install	
+qooViewer/Services/QuickLookThumbnail.swift	result	
+qooViewer/Services/QuickLookThumbnail.swift	resume	
+qooViewer/Services/RunningWorkRegistry.swift	begin	
+qooViewer/Services/RunningWorkRegistry.swift	end	
+qooViewer/Services/RunningWorkRegistry.swift	hasRunningWork	
+qooViewer/Services/RunningWorkRegistry.swift	idleWaiters	
+qooViewer/Services/RunningWorkRegistry.swift	waitUntilIdle	
+qooViewer/Services/ShelfCoverArchive.swift	lastComponent	
+qooViewer/Services/ShelfCoverArchive.swift	read	
+qooViewer/Services/ShelfCoverArchive.swift	sanitized	
+qooViewer/Services/ShelfFolderResolver.swift	isSingleBookFolder	
+qooViewer/Services/ShelfFolderResolver.swift	resolvedBookURL	
+qooViewer/Services/ShelfFolderResolver.swift	role	
+qooViewer/Services/SmartLibraryScanner.swift	scan	
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	loadThroughFileSystem	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	(ファイルの先頭)	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	acquire	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	backgroundInUse	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	backgroundLimit	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	canGrantLocked	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	grantLocked	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	inUseCount	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	lock	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	nextWaiterID	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	promote	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	pumpLocked	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	release	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	resume	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	totalInUse	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	waitStates	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	waiterCount	
+qooViewer/Services/StackNest/StackNestRequestGate.swift	waiters	
+qooViewer/Services/StoredBookLocator.swift	fileNodeIdentifier	
+qooViewer/Services/ThumbnailDiskCache.swift	store	
+qooViewer/Services/WindowsMenuGrouper.swift	isDeferredCheckScheduled	
+qooViewer/Services/WindowsMenuGrouper.swift	isScheduled	
+qooViewer/Services/WindowsMenuGrouper.swift	scheduleDeferredCheck	
+qooViewer/Services/WindowsMenuGrouper.swift	scheduleRegroup	
+qooViewer/ViewModels/AppPreferences.swift	privateWindowTitle	
+qooViewer/ViewModels/AppPreferences.swift	storedDouble	
+qooViewer/ViewModels/AppPreferences.swift	thumbnailHoverPreviewSideLength	
+qooViewer/ViewModels/AppearanceSettings.swift	defaultSmartLibrarySeriesSheet	
+qooViewer/ViewModels/AppearanceSettings.swift	effectiveCurrentPageBorderColor	
+qooViewer/ViewModels/AppearanceSettings.swift	effectiveFilmstripHighlightColor	
+qooViewer/ViewModels/AutoRenameStore.swift	adoptLegacyBookmarks	
+qooViewer/ViewModels/BookContentsBrowserState.swift	applyResolvedLevel	
+qooViewer/ViewModels/BookContentsBrowserState.swift	backStack	
+qooViewer/ViewModels/BookContentsBrowserState.swift	canGoBack	
+qooViewer/ViewModels/BookContentsBrowserState.swift	canGoForward	
+qooViewer/ViewModels/BookContentsBrowserState.swift	displayName	
+qooViewer/ViewModels/BookContentsBrowserState.swift	finishNavigate	
+qooViewer/ViewModels/BookContentsBrowserState.swift	forwardStack	
+qooViewer/ViewModels/BookContentsBrowserState.swift	goBack	
+qooViewer/ViewModels/BookContentsBrowserState.swift	goForward	
+qooViewer/ViewModels/BookContentsBrowserState.swift	isAtRootLevel	
+qooViewer/ViewModels/BookContentsBrowserState.swift	lastComponent	
+qooViewer/ViewModels/BookContentsBrowserState.swift	moveInHistory	
+qooViewer/ViewModels/BookContentsBrowserState.swift	releaseResources	
+qooViewer/ViewModels/BookDataDeletion.swift	deleteAfterExport	
+qooViewer/ViewModels/BookExportViewModel.swift	(ファイルの先頭)	
+qooViewer/ViewModels/BookExportViewModel.swift	applyEligibleBookIDs	
+qooViewer/ViewModels/BookExportViewModel.swift	followRelocation	
+qooViewer/ViewModels/BookExportViewModel.swift	followingRelocations	
+qooViewer/ViewModels/BookExportViewModel.swift	prepare	
+qooViewer/ViewModels/BookExportViewModel.swift	prepareOpenBook	
+qooViewer/ViewModels/BookExportViewModel.swift	reload	
+qooViewer/ViewModels/BookExportViewModel.swift	relocationsDuringExport	
+qooViewer/ViewModels/BookExportViewModel.swift	runExport	
+qooViewer/ViewModels/BookLayoutEditorViewModel.swift	currentOverridesByKey	
+qooViewer/ViewModels/BookLayoutEditorViewModel.swift	isWideImage	
+qooViewer/ViewModels/BookLayoutEditorViewModel.swift	load	
+qooViewer/ViewModels/BookLayoutEditorViewModel.swift	movePages	
+qooViewer/ViewModels/BookLayoutEditorViewModel.swift	pageOrderSource	
+qooViewer/ViewModels/BookLayoutEditorViewModel.swift	wideImageAspectRatios	
+qooViewer/ViewModels/BookMetadataStore.swift	applyBookRelocation	
+qooViewer/ViewModels/BookMetadataStore.swift	fillMissingFields	
+qooViewer/ViewModels/BookMetadataStore.swift	makeLocator	
+qooViewer/ViewModels/BookMetadataStore.swift	mergedLegacyValues	
+qooViewer/ViewModels/BookMetadataStore.swift	notifyChanged	
+qooViewer/ViewModels/BookMetadataStore.swift	pruneParsedOnlyRows	
+qooViewer/ViewModels/BookMetadataStore.swift	registrationBatchSize	
+qooViewer/ViewModels/BookMetadataStore.swift	upsertAllInBatches	
+qooViewer/ViewModels/BookSavedDataEraser.swift	bookResult	
+qooViewer/ViewModels/BookSavedDataEraser.swift	isNonBookFolder	
+qooViewer/ViewModels/BookSavedDataEraser.swift	names	
+qooViewer/ViewModels/BookTitleResolver.swift	searchableText	
+qooViewer/ViewModels/BookmarkStore.swift	bookSortOption	
+qooViewer/ViewModels/BookmarkStore.swift	bookSortOptionDefaultsKey	
+qooViewer/ViewModels/BookmarkStore.swift	init	
+qooViewer/ViewModels/BookmarkStore.swift	reloadSortOptionsFromDefaults	
+qooViewer/ViewModels/BookmarkStore.swift	rename	
+qooViewer/ViewModels/BookmarkStore.swift	renameBookmarks	
+qooViewer/ViewModels/BookmarkStore.swift	sortOption	
+qooViewer/ViewModels/BookmarkStore.swift	sortOptionDefaultsKey	
+qooViewer/ViewModels/CollectionStore.swift	add	
+qooViewer/ViewModels/CollectionStore.swift	clearPins	
+qooViewer/ViewModels/CollectionStore.swift	collections	
+qooViewer/ViewModels/CollectionStore.swift	createCollection	
+qooViewer/ViewModels/CollectionStore.swift	createLibrary	
+qooViewer/ViewModels/CollectionStore.swift	delete	
+qooViewer/ViewModels/CollectionStore.swift	deleteRecording	
+qooViewer/ViewModels/CollectionStore.swift	hasCollectionNamed	
+qooViewer/ViewModels/CollectionStore.swift	hasLibraryNamed	
+qooViewer/ViewModels/CollectionStore.swift	init	
+qooViewer/ViewModels/CollectionStore.swift	items	
+qooViewer/ViewModels/CollectionStore.swift	makePendingItem	
+qooViewer/ViewModels/CollectionStore.swift	makePendingItems	
+qooViewer/ViewModels/CollectionStore.swift	missingBookSweep	
+qooViewer/ViewModels/CollectionStore.swift	performDeletion	
+qooViewer/ViewModels/CollectionStore.swift	plannedItems	
+qooViewer/ViewModels/CollectionStore.swift	reapply	
+qooViewer/ViewModels/CollectionStore.swift	rename	
+qooViewer/ViewModels/CollectionStore.swift	reportBooksFoundAtNewPaths	
+qooViewer/ViewModels/CollectionStore.swift	restore	
+qooViewer/ViewModels/CollectionStore.swift	syncReviewSweep	
+qooViewer/ViewModels/CollectionStore.swift	uniqueName	
+qooViewer/ViewModels/CoverOverrideController.swift	acquireNameLoadSlot	
+qooViewer/ViewModels/CoverOverrideController.swift	activeNameLoads	
+qooViewer/ViewModels/CoverOverrideController.swift	cancelNameLoadWaiter	
+qooViewer/ViewModels/CoverOverrideController.swift	chooseCoverFile	
+qooViewer/ViewModels/CoverOverrideController.swift	coverPreviewImage	
+qooViewer/ViewModels/CoverOverrideController.swift	cropAnchor	
+qooViewer/ViewModels/CoverOverrideController.swift	loadBookForCoverName	
+qooViewer/ViewModels/CoverOverrideController.swift	nameLoadWaiters	
+qooViewer/ViewModels/CoverOverrideController.swift	releaseNameLoadSlot	
+qooViewer/ViewModels/CoverOverrideController.swift	resolveDefaultCoverName	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	body	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	depth	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	move	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	publish	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	reason	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	redo	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	redoSteps	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	removeAll	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	shared	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	undo	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	undoSteps	
+qooViewer/ViewModels/DataUndo/DataUndoStack.swift	windowKeyStateChanged	
+qooViewer/ViewModels/FavoriteLocationStore.swift	move	
+qooViewer/ViewModels/FileBrowserOperations.swift	(ファイルの先頭)	
+qooViewer/ViewModels/FileBrowserOperations.swift	activityTitle	
+qooViewer/ViewModels/FileBrowserOperations.swift	enqueue	
+qooViewer/ViewModels/FileBrowserOperations.swift	isScheduled	
+qooViewer/ViewModels/FileBrowserOperations.swift	latest	
+qooViewer/ViewModels/FileBrowserOperations.swift	listing	
+qooViewer/ViewModels/FileBrowserOperations.swift	lock	
+qooViewer/ViewModels/FileBrowserOperations.swift	names	
+qooViewer/ViewModels/FileBrowserOperations.swift	pathnames	
+qooViewer/ViewModels/FileBrowserOperations.swift	push	
+qooViewer/ViewModels/FileBrowserOperations.swift	showProblem	
+qooViewer/ViewModels/FileBrowserOperations.swift	take	
+qooViewer/ViewModels/FileBrowserOperations.swift	transferName	
+qooViewer/ViewModels/FileBrowserState.swift	anchorIndex	
+qooViewer/ViewModels/FileBrowserState.swift	apply	
+qooViewer/ViewModels/FileBrowserState.swift	clamp	
+qooViewer/ViewModels/FileBrowserState.swift	moveSelection	
+qooViewer/ViewModels/FileBrowserState.swift	requestFocus	
+qooViewer/ViewModels/FileBrowserState.swift	requestRename	
+qooViewer/ViewModels/FileBrowserState.swift	selectionRangeOrigin	
+qooViewer/ViewModels/FileBrowserState.swift	setSelectionAnchor	
+qooViewer/ViewModels/FileBrowserState.swift	sortDirection	
+qooViewer/ViewModels/FileBrowserState.swift	sortKey	
+qooViewer/ViewModels/FileBrowserState.swift	stepIconSize	
+qooViewer/ViewModels/FileBrowserState.swift	typeSelect	
+qooViewer/ViewModels/FileCommands/FileCommand.swift	execute	
+qooViewer/ViewModels/FileCommands/FileCommand.swift	from	
+qooViewer/ViewModels/FileCommands/FileCommand.swift	undo	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	depth	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	nextRedo	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	nextUndo	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	noteRecency	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	publish	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	recencies	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	redo	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	redoRecency	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	redoStack	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	run	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	undo	
+qooViewer/ViewModels/FileCommands/FileCommandStack.swift	undoStack	
+qooViewer/ViewModels/FileCommands/FileCommands.swift	didRestore	
+qooViewer/ViewModels/FileCommands/FileCommands.swift	execute	
+qooViewer/ViewModels/FileCommands/FileCommands.swift	extract	
+qooViewer/ViewModels/FileCommands/FileCommands.swift	makeAliases	
+qooViewer/ViewModels/FileCommands/FileCommands.swift	trashCreated	
+qooViewer/ViewModels/FileCommands/FileCommands.swift	undo	
+qooViewer/ViewModels/FolderAccessStore.swift	rebuildGrants	
+qooViewer/ViewModels/HomeMenuDirectoryStore.swift	isRefreshScheduled	
+qooViewer/ViewModels/HomeMenuDirectoryStore.swift	scheduleRefresh	
+qooViewer/ViewModels/KnownBooks.swift	collect	
+qooViewer/ViewModels/KnownBooks.swift	collectWithoutFeatures	
+qooViewer/ViewModels/KnownBooks.swift	matchKey	
+qooViewer/ViewModels/LastActiveBookStore.swift	resolve	
+qooViewer/ViewModels/LaunchCoordinator.swift	openAppState	
+qooViewer/ViewModels/LaunchCoordinator.swift	registerOpenAppState	
+qooViewer/ViewModels/LayoutChangeRedraw.swift	init	
+qooViewer/ViewModels/LayoutChangeRedraw.swift	subscript	
+qooViewer/ViewModels/LayoutStore.swift	checkContentReplacement	
+qooViewer/ViewModels/LayoutStore.swift	excludedPageKeys	
+qooViewer/ViewModels/LayoutStore.swift	pinPageOrderIfNeeded	
+qooViewer/ViewModels/LayoutStore.swift	resolvedExternalCoverURL	
+qooViewer/ViewModels/LayoutStore.swift	setContrastCorrectionEnabled	
+qooViewer/ViewModels/LayoutStore.swift	setPageRotation	
+qooViewer/ViewModels/LibraryCleanupViewModel.swift	(ファイルの先頭)	
+qooViewer/ViewModels/LibraryCleanupViewModel.swift	applyExistence	
+qooViewer/ViewModels/LibraryCleanupViewModel.swift	hasUserMetadata	
+qooViewer/ViewModels/LibraryCleanupViewModel.swift	reload	
+qooViewer/ViewModels/LibraryCleanupViewModel.swift	scheduleExistenceScan	
+qooViewer/ViewModels/MetadataCorpusStore.swift	dropSmartLibraryBooks	
+qooViewer/ViewModels/MetadataCorpusStore.swift	edit	
+qooViewer/ViewModels/MetadataCorpusStore.swift	isInCurrentRoots	
+qooViewer/ViewModels/MetadataCorpusStore.swift	keepSmartLibraryRoots	
+qooViewer/ViewModels/MetadataCorpusStore.swift	recordSmartLibraryScan	
+qooViewer/ViewModels/MetadataCorpusStore.swift	smartLibraryRoots	
+qooViewer/ViewModels/MetadataGenerator.swift	subscript	
+qooViewer/ViewModels/NonBookFolderSweeper.swift	candidates	
+qooViewer/ViewModels/RecentFilesStore.swift	prepareRecord	
+qooViewer/ViewModels/RecentFilesStore.swift	removeRecording	
+qooViewer/ViewModels/RecentFilesStore.swift	stored	
+qooViewer/ViewModels/RecentFilesStore.swift	trimToLimit	
+qooViewer/ViewModels/SecretFolderStore.swift	bytes	
+qooViewer/ViewModels/SecretFolderStore.swift	contains	
+qooViewer/ViewModels/SecretFolderStore.swift	currentAppWideMatcher	
+qooViewer/ViewModels/SecretFolderStore.swift	init	
+qooViewer/ViewModels/ShelfCoverExportViewModel.swift	export	
+qooViewer/ViewModels/SidePanelLibraryTreeModel.swift	isRebuildScheduled	
+qooViewer/ViewModels/SidePanelLibraryTreeModel.swift	scheduleRebuild	
+qooViewer/ViewModels/SmartLibraryCatalog.swift	handleFileSystemChange	
+qooViewer/ViewModels/SmartLibraryCatalog.swift	saveFinished	
+qooViewer/ViewModels/SmartLibraryCatalog.swift	saveWaiters	
+qooViewer/ViewModels/SmartLibraryCatalog.swift	waitForPendingSaves	
+qooViewer/ViewModels/SmartLibraryViewState.swift	isNarrowing	
+qooViewer/ViewModels/SmartLibraryViewState.swift	recomputeTask	
+qooViewer/ViewModels/SmartLibraryViewState.swift	releaseBooks	
+qooViewer/ViewModels/SmartLibraryViewState.swift	sequence	
+qooViewer/ViewModels/SmartLibraryViewState.swift	setNeedsRecompute	
+qooViewer/ViewModels/ViewerViewModel.swift	applyLayoutData	
+qooViewer/ViewModels/ViewerViewModel.swift	drainPageFlipQueue	
+qooViewer/ViewModels/ViewerViewModel.swift	isWideImage	
+qooViewer/ViewModels/ViewerViewModel.swift	jump	
+qooViewer/ViewModels/ViewerViewModel.swift	legacyOrderedKeys	
+qooViewer/ViewModels/ViewerViewModel.swift	legacyPinIfNeeded	
+qooViewer/ViewModels/ViewerViewModel.swift	pageImageWaitToken	
+qooViewer/ViewModels/ViewerViewModel.swift	pageKey	
+qooViewer/ViewModels/ViewerViewModel.swift	prepareBook	
+qooViewer/ViewModels/ViewerViewModel.swift	reloadBookmarks	
+qooViewer/ViewModels/ViewerViewModel.swift	reloadLayoutData	
+qooViewer/ViewModels/ViewerViewModel.swift	resolveLayoutReplacement	
+qooViewer/ViewModels/ViewerViewModel.swift	resolvedDisplayTitle	
+qooViewer/ViewModels/ViewerViewModel.swift	setPinchZoomFactor	
+qooViewer/ViewModels/ViewerViewModel.swift	updatePageImageWait	
+qooViewer/ViewModels/ViewerViewModel.swift	warmUpPrefetchWaitLimit	
+qooViewer/ViewModels/ViewerViewModel.swift	warmUpWideImageCacheForEntireBook	
+qooViewer/ViewModels/WelcomeLibraryState.swift	clamping	
+qooViewer/ViewModels/WelcomeLibraryState.swift	collectionsMovedAway	
+qooViewer/ViewModels/WelcomeLibraryState.swift	init	
+qooViewer/ViewModels/WelcomeLibraryState.swift	resizeCovers	
+qooViewer/ViewModels/WelcomeLibraryState.swift	resizeTiles	
+qooViewer/Views/AccessPermissionsSettingsView.swift	body	
+qooViewer/Views/AppearanceSettingsView.swift	body	
+qooViewer/Views/AppearanceSettingsView.swift	percentText	
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	closeIfFileBrowserIsOff	
+qooViewer/Views/AutoRename/AutoRenameSettingsWindow.swift	hostWindow	
+qooViewer/Views/AutoRename/AutoRenameSheets.swift	body	
+qooViewer/Views/AutoRename/AutoRenameSheets.swift	foundText	
+qooViewer/Views/BookLoadingOverlay.swift	card	
+qooViewer/Views/BookLoadingOverlay.swift	scheduleVisibility	
+qooViewer/Views/BookLoadingOverlay.swift	visibilityToken	
+qooViewer/Views/BookmarkListView.swift	body	
+qooViewer/Views/BookmarkListView.swift	columnHeaderRow	
+qooViewer/Views/BookmarkListView.swift	displayedRows	
+qooViewer/Views/BookmarkListView.swift	movePageSelection	
+qooViewer/Views/BookmarkListView.swift	nextSelectionIndex	
+qooViewer/Views/BookmarkListView.swift	pageList	
+qooViewer/Views/BookmarkListView.swift	selectableContent	
+qooViewer/Views/BookmarkListView.swift	showMenu	
+qooViewer/Views/BookmarkListView.swift	widthAtDragStart	
+qooViewer/Views/BulkRenameBookmarksSheet.swift	content	
+qooViewer/Views/BulkRenameBookmarksSheet.swift	previewOriginalColumnWidth	
+qooViewer/Views/BulkRenameBookmarksSheet.swift	resolveCoverPageKey	
+qooViewer/Views/ClickZoneArea.swift	mouseDragged	
+qooViewer/Views/ContentView.swift	applyFileDropTarget	
+qooViewer/Views/ContentView.swift	performLaunchActionsIfNeeded	
+qooViewer/Views/ContentView.swift	resolveAmbiguousNewMainWindow	
+qooViewer/Views/ContentView.swift	resolveLastActiveBookURLIfUnchanged	
+qooViewer/Views/CustomColorPickerSheet.swift	header	
+qooViewer/Views/DataUndoShortfallSheet.swift	body	
+qooViewer/Views/DelayedProgressIndicator.swift	afterDelay	
+qooViewer/Views/DelayedProgressIndicator.swift	appearance	
+qooViewer/Views/DelayedProgressIndicator.swift	body	
+qooViewer/Views/DelayedProgressIndicator.swift	delay	
+qooViewer/Views/DisplayDateFormat.swift	(ファイルの先頭)	
+qooViewer/Views/DisplayDateFormat.swift	formatter	
+qooViewer/Views/EventMonitor.swift	(ファイルの先頭)	
+qooViewer/Views/Export/BookExportRequest.swift	make	
+qooViewer/Views/Export/ExportSharedViews.swift	body	
+qooViewer/Views/Export/ExportSharedViews.swift	idealWidth	
+qooViewer/Views/Export/ExportWindowContent.swift	body	
+qooViewer/Views/Export/ExportWindowContent.swift	bookTable	
+qooViewer/Views/Export/ExportWindowContent.swift	chooseDestinationAndExport	
+qooViewer/Views/Export/OpenBookExportSheet.swift	configurationView	
+qooViewer/Views/Export/OpenBookExportSheet.swift	failureView	
+qooViewer/Views/Export/OpenBookExportSheet.swift	present	
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	compress	
+qooViewer/Views/FileBrowser/FileBrowserActions.swift	rebuild	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	aliasIcon	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	cache	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	cached	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	draw	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	drawInterior	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	fileBrowserOutlineColor	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	fillRoundedRow	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	folderIcon	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	holdsFocus	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	icon	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	isFileBrowserReturnKey	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	keyDown	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	networkNoticeIcon	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	networkServerIcon	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	outlined	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	viewDidMoveToWindow	
+qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift	volumeIcon	
+qooViewer/Views/FileBrowser/FileBrowserDragAndDrop.swift	current	
+qooViewer/Views/FileBrowser/FileBrowserGoMenu.swift	(ファイルの先頭)	
+qooViewer/Views/FileBrowser/FileBrowserGoMenu.swift	body	
+qooViewer/Views/FileBrowser/FileBrowserGoMenu.swift	go	
+qooViewer/Views/FileBrowser/FileBrowserGoMenu.swift	updateSuggestions	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	autoscrollDuringDrag	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	characterWidth	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	clampedRow	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	collectionView	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	dragOperation	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	draw	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	drawName	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	drawThumbnail	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	dropFolderURL	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	fits	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	folderIndex	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	keyDown	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	magnify	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	openSelection	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	performDrop	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	prepare	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	refreshSelectionEmphasis	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	rowCount	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	strokeOutline	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	typeSelectCharacters	
+qooViewer/Views/FileBrowser/FileBrowserIconView.swift	writeSelection	
+qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift	isBookFile	
+qooViewer/Views/FileBrowser/FileBrowserLibraryActions.swift	noBooksProblem	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	applySelection	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	dropFolder	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	handleDoubleClick	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	menuNeedsUpdate	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	openSelection	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	rebuildHeaderMenu	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	syncWithState	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	tableView	
+qooViewer/Views/FileBrowser/FileBrowserListView.swift	tableViewSelectionDidChange	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	body	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	chooseDestinationFolder	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	confirmImmediateDeletion	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	confirmLockedItems	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	icon	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	note	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	resolveConflict	
+qooViewer/Views/FileBrowser/FileBrowserOperationViews.swift	trashIcon	
+qooViewer/Views/FileBrowser/FileBrowserPane.swift	body	
+qooViewer/Views/FileBrowser/FileBrowserPane.swift	content	
+qooViewer/Views/FileBrowser/FileBrowserPane.swift	header	
+qooViewer/Views/FileBrowser/FileBrowserPaneKeys.swift	handleKey	
+qooViewer/Views/FileBrowser/FileBrowserPathBar.swift	components	
+qooViewer/Views/FileBrowser/FileBrowserPathBar.swift	dropDecision	
+qooViewer/Views/FileBrowser/FileBrowserQuickLook.swift	previewPanel	
+qooViewer/Views/FileBrowser/FileBrowserTreeServers.swift	connect	
+qooViewer/Views/FileBrowser/FileBrowserTreeServers.swift	showProblem	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	applySelection	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	concealUntilRestored	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	isUnmounting	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	outlineView	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	reloadExpandedRows	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	reloadVolumes	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	revealTree	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	sortedChildren	
+qooViewer/Views/FileBrowser/FileBrowserTreeView.swift	volumeEntry	
+qooViewer/Views/FileBrowser/FileBrowserTreeWatch.swift	isUpdateScheduled	
+qooViewer/Views/FileBrowser/FileBrowserTreeWatch.swift	setNeedsUpdate	
+qooViewer/Views/FileBrowser/FileBrowserVolumeActions.swift	canEject	
+qooViewer/Views/FileBrowser/FileBrowserVolumeActions.swift	ejectVolume	
+qooViewer/Views/FileBrowser/FileBrowserVolumeActions.swift	showEjectProblem	
+qooViewer/Views/FixedGridColumns.swift	init	
+qooViewer/Views/FocusReleasingField.swift	releaseFocusIfNeeded	
+qooViewer/Views/FormatBadgeView.swift	estimatedWidth	
+qooViewer/Views/HistoryCleanupWindow.swift	entryTable	
+qooViewer/Views/KeyBindingSettingsView.swift	body	
+qooViewer/Views/LayoutSettingsView.swift	spreadSection	
+qooViewer/Views/LibraryCleanupWindow.swift	bookTable	
+qooViewer/Views/LibraryExportWindow.swift	exportButtonTapped	
+qooViewer/Views/LibraryImportWindow.swift	body	
+qooViewer/Views/LibraryImportWindow.swift	chooseFileButtonTapped	
+qooViewer/Views/LibraryImportWindow.swift	importButtonTapped	
+qooViewer/Views/ListWindow.swift	body	
+qooViewer/Views/ListWindow.swift	didSucceed	
+qooViewer/Views/ListWindow.swift	message	
+qooViewer/Views/ListWindow.swift	secondaryNote	
+qooViewer/Views/LoupeOverlayView.swift	dismantleNSView	
+qooViewer/Views/LoupeOverlayView.swift	removeMouseTracking	
+qooViewer/Views/LoupeOverlayView.swift	trackingArea	
+qooViewer/Views/LoupeOverlayView.swift	updateTrackingAreas	
+qooViewer/Views/LoupeOverlayView.swift	viewDidMoveToWindow	
+qooViewer/Views/MetadataButtonWidthEstimator.swift	body	
+qooViewer/Views/MetadataButtonWidthEstimator.swift	equalWidth	
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift	controlTextDidEndEditing	
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift	dismantleNSView	
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift	line	
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift	menuNeedsUpdate	
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift	select	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	apply	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	body	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	canApply	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	close	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	closeWindow	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	contextMenu	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	items	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	openBook	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	shared	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	buildRows	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	canRedo	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	canUndo	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	commit	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	current	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	finishEdit	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	forgetUndo	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	init	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	linePieces	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	lineToReplace	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	previewSetSeries	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	redo	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	redoName	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	redoSteps	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	set	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	setSeries	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	undo	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	undoLimit	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	undoName	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	undoSteps	
+qooViewer/Views/MetadataEditor/MetadataWorkspace.swift	volumeSortNumber	
+qooViewer/Views/MetadataRules/NameCheckView.swift	referenceNotice	
+qooViewer/Views/MetadataRules/NameCheckView.swift	unregistered	
+qooViewer/Views/MetadataRules/NameCheckView.swift	update	
+qooViewer/Views/MetadataRules/PresetEditorView.swift	body	
+qooViewer/Views/MetadataRules/PresetEditorView.swift	text	
+qooViewer/Views/MetadataRules/PresetEditorView.swift	tryout	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	add	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	apply	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	body	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	choose	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	existing	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	items	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	move	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	name	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	picker	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	restore	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	set	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	shift	
+qooViewer/Views/MetadataRules/RulesEditorView.swift	sidebarWidth	
+qooViewer/Views/PageAspectSampler.swift	aspect	
+qooViewer/Views/PageHoverPreview.swift	balloon	
+qooViewer/Views/PageHoverPreview.swift	body	
+qooViewer/Views/PageHoverPreview.swift	pixelSize	
+qooViewer/Views/PageInfoPanelView.swift	body	
+qooViewer/Views/PageInfoPanelView.swift	dateFormatStyle	
+qooViewer/Views/PageInfoPanelView.swift	pageKey	
+qooViewer/Views/PanelPartContextMenu.swift	hideBinding	
+qooViewer/Views/PanelSurfaceBackground.swift	blendingMode	
+qooViewer/Views/PanelSurfaceBackground.swift	body	
+qooViewer/Views/PanelSurfaceBackground.swift	makeNSView	
+qooViewer/Views/PanelSurfaceBackground.swift	panelSurfaceBackground	
+qooViewer/Views/PanelSurfaceBackground.swift	updateNSView	
+qooViewer/Views/PanelSurfaceSettingsView.swift	backgroundSection	
+qooViewer/Views/PanelSurfaceSettingsView.swift	homeScrollingSection	
+qooViewer/Views/PanelSurfaceSettingsView.swift	thumbnailGridSection	
+qooViewer/Views/ProgressBarView.swift	clampedBadgeX	
+qooViewer/Views/ProgressBarView.swift	ensureThumbnailsLoaded	
+qooViewer/Views/ProgressBarView.swift	filmstripCell	
+qooViewer/Views/ProgressBarView.swift	filmstripVisibleCount	
+qooViewer/Views/ProgressBarView.swift	pageLocation	
+qooViewer/Views/ProgressBarView.swift	progressWidth	
+qooViewer/Views/ProgressBarView.swift	recordAspectSample	
+qooViewer/Views/ReadingSettingsView.swift	body	
+qooViewer/Views/ResourceGraphView.swift	draw	
+qooViewer/Views/ResourceMonitorView.swift	body	
+qooViewer/Views/ResourceMonitorView.swift	toggleGroup	
+qooViewer/Views/ScrollViewAccessor.swift	enclosingScrollView	
+qooViewer/Views/ScrollViewAccessor.swift	makeNSView	
+qooViewer/Views/ScrollViewAccessor.swift	scroll	
+qooViewer/Views/ScrollViewAccessor.swift	updateNSView	
+qooViewer/Views/SecretFolderSettingsView.swift	row	
+qooViewer/Views/Settings/SettingsControls.swift	action	
+qooViewer/Views/Settings/SettingsControls.swift	body	
+qooViewer/Views/Settings/SettingsControls.swift	help	
+qooViewer/Views/Settings/SettingsControls.swift	init	
+qooViewer/Views/Settings/SettingsControls.swift	options	
+qooViewer/Views/ShelfCoverExportWindow.swift	body	
+qooViewer/Views/ShelfCoverExportWindow.swift	exportButtonTapped	
+qooViewer/Views/ShelfCoverExportWindow.swift	rowTable	
+qooViewer/Views/ShelfCoverImportWindow.swift	body	
+qooViewer/Views/ShelfCoverImportWindow.swift	chooseFile	
+qooViewer/Views/ShelfCoverImportWindow.swift	rowTable	
+qooViewer/Views/SidePanelContextHighlight.swift	body	
+qooViewer/Views/SidePanelContextHighlight.swift	contextMenuHover	
+qooViewer/Views/SidePanelContextHighlight.swift	init	
+qooViewer/Views/SidePanelContextHighlight.swift	isMainMenuDescendant	
+qooViewer/Views/SidePanelLibraryTreeSection.swift	iconName	
+qooViewer/Views/SidePanelView.swift	blendingMode	
+qooViewer/Views/SidePanelView.swift	body	
+qooViewer/Views/SidePanelView.swift	clampWidth	
+qooViewer/Views/SidePanelView.swift	clamped	
+qooViewer/Views/SidePanelView.swift	debugScroll	
+qooViewer/Views/SidePanelView.swift	folderSection	
+qooViewer/Views/SidePanelView.swift	font	
+qooViewer/Views/SidePanelView.swift	init	
+qooViewer/Views/SidePanelView.swift	isSelected	
+qooViewer/Views/SidePanelView.swift	makeNSView	
+qooViewer/Views/SidePanelView.swift	moveAndShowImages	
+qooViewer/Views/SidePanelView.swift	moved	
+qooViewer/Views/SidePanelView.swift	offsetToReveal	
+qooViewer/Views/SidePanelView.swift	panelIconMenu	
+qooViewer/Views/SidePanelView.swift	panelSections	
+qooViewer/Views/SidePanelView.swift	revealCurrentPageIfNeeded	
+qooViewer/Views/SidePanelView.swift	rowsPerPage	
+qooViewer/Views/SidePanelView.swift	scrollToHighlightedFolder	
+qooViewer/Views/SidePanelView.swift	state	
+qooViewer/Views/SidePanelView.swift	text	
+qooViewer/Views/SidePanelView.swift	updateNSView	
+qooViewer/Views/SidePanelView.swift	width	
+qooViewer/Views/SidebarWidthEstimator.swift	(ファイルの先頭)	
+qooViewer/Views/SidebarWidthEstimator.swift	baseChromeWidth	
+qooViewer/Views/SidebarWidthEstimator.swift	idealWidth	
+qooViewer/Views/SidebarWidthEstimator.swift	indentPerDepth	
+qooViewer/Views/TextWidth.swift	init	
+qooViewer/Views/ThumbnailGridView.swift	body	
+qooViewer/Views/ThumbnailGridView.swift	cellSize	
+qooViewer/Views/ThumbnailGridView.swift	columnCount	
+qooViewer/Views/ThumbnailGridView.swift	eventMonitor	
+qooViewer/Views/ThumbnailGridView.swift	gridRowHeight	
+qooViewer/Views/ThumbnailGridView.swift	handleMagnify	
+qooViewer/Views/ThumbnailGridView.swift	handleWheel	
+qooViewer/Views/ThumbnailGridView.swift	horizontalSpacing	
+qooViewer/Views/ThumbnailGridView.swift	installGridEventMonitor	
+qooViewer/Views/ThumbnailGridView.swift	isWheelOriginated	
+qooViewer/Views/ThumbnailGridView.swift	location	
+qooViewer/Views/ThumbnailGridView.swift	recordAspectSample	
+qooViewer/Views/ThumbnailGridView.swift	reveal	
+qooViewer/Views/ThumbnailGridView.swift	revealInitially	
+qooViewer/Views/ThumbnailGridView.swift	rowPitch	
+qooViewer/Views/TickMarkSlider.swift	quantized	
+qooViewer/Views/TickMarkSlider.swift	tickValues	
+qooViewer/Views/ViewerHandoff.swift	stopWaiting	
+qooViewer/Views/ViewerHandoff.swift	timeoutGeneration	
+qooViewer/Views/ViewerHandoff.swift	update	
+qooViewer/Views/ViewerView.swift	contextMenuContent	
+qooViewer/Views/ViewerView.swift	installContextClickMonitor	
+qooViewer/Views/ViewerView.swift	isCurrentPageBookmarked	
+qooViewer/Views/ViewerView.swift	isRightToLeft	
+qooViewer/Views/ViewerView.swift	layoutStateMenuItems	
+qooViewer/Views/ViewerView.swift	mainZStack	
+qooViewer/Views/ViewerView.swift	menuToggle	
+qooViewer/Views/ViewerView.swift	moveThumbnailGridCursor	
+qooViewer/Views/ViewerView.swift	orderedCurrentImages	
+qooViewer/Views/ViewerView.swift	orderedHighResolutionSlots	
+qooViewer/Views/ViewerView.swift	perform	
+qooViewer/Views/ViewerView.swift	removeEventMonitors	
+qooViewer/Views/ViewerView.swift	spreadLeftPageIndex	
+qooViewer/Views/ViewerView.swift	spreadRightPageIndex	
+qooViewer/Views/ViewerView.swift	syncMenuCheckmarkState	
+qooViewer/Views/ViewerView.swift	thumbnailGridEventMonitor	
+qooViewer/Views/ViewerView.swift	toggleBookmark	
+qooViewer/Views/ViewerView.swift	toggleCurrentPageBookmark	
+qooViewer/Views/ViewerView.swift	toolbar	
+qooViewer/Views/ViewerView.swift	toolbarBottomReader	
+qooViewer/Views/Welcome/AddBooksPanel.swift	body	
+qooViewer/Views/Welcome/BookCoverEditAreas.swift	aspect	
+qooViewer/Views/Welcome/BookCoverEditAreas.swift	body	
+qooViewer/Views/Welcome/BookCoverEditAreas.swift	frameSize	
+qooViewer/Views/Welcome/BookCoverEditAreas.swift	thumbnailWithMenu	
+qooViewer/Views/Welcome/ClassicWelcomeView.swift	body	
+qooViewer/Views/Welcome/ClassicWelcomeView.swift	columnSpacing	
+qooViewer/Views/Welcome/ClassicWelcomeView.swift	destructiveAction	
+qooViewer/Views/Welcome/ClassicWelcomeView.swift	id	
+qooViewer/Views/Welcome/ClassicWelcomeView.swift	ideal	
+qooViewer/Views/Welcome/ClassicWelcomeView.swift	resolved	
+qooViewer/Views/Welcome/CollectionAutoFolderRow.swift	adoptDroppedFolder	
+qooViewer/Views/Welcome/CollectionAutoFolderRow.swift	body	
+qooViewer/Views/Welcome/CollectionAutoFolderRow.swift	derivedPath	
+qooViewer/Views/Welcome/CollectionCoverThumbnail.swift	body	
+qooViewer/Views/Welcome/CollectionDetailView.swift	beginDrag	
+qooViewer/Views/Welcome/CollectionDetailView.swift	body	
+qooViewer/Views/Welcome/CollectionDetailView.swift	captionHeight	
+qooViewer/Views/Welcome/CollectionDetailView.swift	cell	
+qooViewer/Views/Welcome/CollectionDetailView.swift	cropAnchor	
+qooViewer/Views/Welcome/CollectionDetailView.swift	grid	
+qooViewer/Views/Welcome/CollectionDetailView.swift	header	
+qooViewer/Views/Welcome/CollectionDetailView.swift	layoutRevision	
+qooViewer/Views/Welcome/CollectionDetailView.swift	openItem	
+qooViewer/Views/Welcome/CollectionDetailView.swift	startExport	
+qooViewer/Views/Welcome/CollectionGridView.swift	appearance	
+qooViewer/Views/Welcome/CollectionGridView.swift	body	
+qooViewer/Views/Welcome/CollectionGridView.swift	cropAnchor	
+qooViewer/Views/Welcome/CollectionGridView.swift	deletionTitle	
+qooViewer/Views/Welcome/CollectionGridView.swift	grid	
+qooViewer/Views/Welcome/CollectionGridView.swift	layoutRevision	
+qooViewer/Views/Welcome/CollectionGridView.swift	nameLineHeight	
+qooViewer/Views/Welcome/CollectionGridView.swift	tile	
+qooViewer/Views/Welcome/CollectionMenuParts.swift	(ファイルの先頭)	
+qooViewer/Views/Welcome/CollectionMenuParts.swift	allowsEditing	
+qooViewer/Views/Welcome/CollectionMenuParts.swift	body	
+qooViewer/Views/Welcome/CollectionMenuParts.swift	canMove	
+qooViewer/Views/Welcome/CollectionMenuParts.swift	collection	
+qooViewer/Views/Welcome/CollectionMenuParts.swift	library	
+qooViewer/Views/Welcome/CollectionMenuParts.swift	targets	
+qooViewer/Views/Welcome/CollectionSettingsPopover.swift	body	
+qooViewer/Views/Welcome/CollectionSettingsPopover.swift	commitDraft	
+qooViewer/Views/Welcome/CollectionSidebar.swift	body	
+qooViewer/Views/Welcome/CollectionSidebar.swift	collectionsSection	
+qooViewer/Views/Welcome/CollectionSidebar.swift	groupButton	
+qooViewer/Views/Welcome/CollectionSidebar.swift	groupRow	
+qooViewer/Views/Welcome/CollectionSidebar.swift	groupSettingsButton	
+qooViewer/Views/Welcome/CollectionSidebar.swift	handleKey	
+qooViewer/Views/Welcome/CollectionSidebar.swift	listRowButton	
+qooViewer/Views/Welcome/CollectionSidebar.swift	newCollectionButton	
+qooViewer/Views/Welcome/CollectionSidebar.swift	revealOpened	
+qooViewer/Views/Welcome/CollectionSidebar.swift	row	
+qooViewer/Views/Welcome/CollectionTile.swift	adopt	
+qooViewer/Views/Welcome/CollectionTile.swift	artwork	
+qooViewer/Views/Welcome/CollectionTile.swift	bakedCell	
+qooViewer/Views/Welcome/CollectionTile.swift	body	
+qooViewer/Views/Welcome/CollectionTile.swift	size	
+qooViewer/Views/Welcome/CrossFeatureActions.swift	menuNode	
+qooViewer/Views/Welcome/CrossFeatureActions.swift	open	
+qooViewer/Views/Welcome/HomeGridInteraction.swift	keyCommand	
+qooViewer/Views/Welcome/HomeLeftPaneHeader.swift	appState	
+qooViewer/Views/Welcome/HomeLeftPaneHeader.swift	historyButton	
+qooViewer/Views/Welcome/HomeLeftPaneHeader.swift	iconButton	
+qooViewer/Views/Welcome/HomeLeftPaneHeader.swift	openButton	
+qooViewer/Views/Welcome/HomeScrollMemory.swift	begin	
+qooViewer/Views/Welcome/HomeScrollMemory.swift	land	
+qooViewer/Views/Welcome/HomeShelfGrid.swift	body	
+qooViewer/Views/Welcome/HomeShelfGrid.swift	columns	
+qooViewer/Views/Welcome/HomeShelfGrid.swift	itemWidth	
+qooViewer/Views/Welcome/HomeShelfGrid.swift	resize	
+qooViewer/Views/Welcome/HomeShelfGrid.swift	reveal	
+qooViewer/Views/Welcome/HomeShelfGrid.swift	rowsPerPage	
+qooViewer/Views/Welcome/HomeWheelScroll.swift	apply	
+qooViewer/Views/Welcome/HomeWheelScroll.swift	applyPendingRestoreOrigin	
+qooViewer/Views/Welcome/HomeWheelScroll.swift	centerWhenLaidOut	
+qooViewer/Views/Welcome/HomeWheelScroll.swift	pendingCenterSerial	
+qooViewer/Views/Welcome/HomeWheelScroll.swift	scrollToCenterVertically	
+qooViewer/Views/Welcome/HomeWheelScroll.swift	tickPendingCenter	
+qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift	body	
+qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift	name	
+qooViewer/Views/Welcome/Inspector/HomeInspectorBookView.swift	sourceURL	
+qooViewer/Views/Welcome/Inspector/HomeInspectorCoverDrop.swift	body	
+qooViewer/Views/Welcome/Inspector/HomeInspectorCoverDrop.swift	homeInspectorDropTarget	
+qooViewer/Views/Welcome/Inspector/HomeInspectorCoverDrop.swift	performDrop	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	abbreviated	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	body	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	frameSize	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	init	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	kind	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	mayReadUnentered	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	sum	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	systemImage	
+qooViewer/Views/Welcome/Inspector/HomeInspectorInfo.swift	text	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	addLine	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	authors	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	body	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	editedValues	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	fillLocatorIfNeeded	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	hasSeries	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	hostWindow	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	init	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	isVolumeSortInvalid	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	key	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	pruneEmptyLines	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	secretFolders	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	valueCount	
+qooViewer/Views/Welcome/Inspector/HomeInspectorPane.swift	body	
+qooViewer/Views/Welcome/Inspector/HomeInspectorPane.swift	content	
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift	apply	
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift	body	
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift	chip	
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift	commitNewTag	
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift	isSameItem	
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift	nsColor	
+qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift	withAccess	
+qooViewer/Views/Welcome/LibrarySettingsPopover.swift	body	
+qooViewer/Views/Welcome/LibrarySettingsPopover.swift	sortedCollections	
+qooViewer/Views/Welcome/MarqueeSelection.swift	begin	
+qooViewer/Views/Welcome/MarqueeSelection.swift	isCommandDown	
+qooViewer/Views/Welcome/MarqueeSelection.swift	isExtendingSelection	
+qooViewer/Views/Welcome/MarqueeSelection.swift	startTicking	
+qooViewer/Views/Welcome/MissingBooksCleanupSheet.swift	body	
+qooViewer/Views/Welcome/MissingBooksCleanupSheet.swift	emptiedCollectionNames	
+qooViewer/Views/Welcome/MissingBooksCleanupSheet.swift	list	
+qooViewer/Views/Welcome/PaneWidthDragHandle.swift	body	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift	applySelection	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift	doubleClicked	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift	keyDown	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift	menuNeedsUpdate	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift	outlineView	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryListView.swift	text	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	action	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	beginDrag	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	columnCount	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	columns	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	count	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	countBadge	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	cropAnchor	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	fittedSize	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	grid	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	gridRowPitch	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	handleKey	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	isSelected	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	layoutRevision	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	pageStep	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	reveal	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	rowCount	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	startExport	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	systemImage	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	thumbnailKind	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	title	
+qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift	updateNSView	
+qooViewer/Views/Welcome/SmartLibrary/SmartShelfEditorSheet.swift	canSave	
+qooViewer/Views/Welcome/WelcomeGridPinch.swift	welcomeGridPinch	
+qooViewer/Views/Welcome/WelcomeSearchField.swift	body	
+qooViewer/Views/Welcome/WelcomeSearchField.swift	focus	
+qooViewer/Views/Welcome/WelcomeSearchField.swift	onEscape	
+qooViewer/Views/Welcome/WelcomeSearchField.swift	prompt	
+qooViewer/Views/Welcome/WelcomeSearchField.swift	text	
+qooViewer/Views/Welcome/WelcomeView.swift	body	
+qooViewer/Views/Welcome/WelcomeView.swift	commonParentFolder	
+qooViewer/Views/Welcome/WelcomeView.swift	finishCreation	
+qooViewer/Views/Welcome/WelcomeView.swift	skippedMessage	
+qooViewer/Views/WindowActivationClick.swift	scheduleStrandedShieldCheck	
+qooViewer/Views/WindowChrome.swift	apply	
+qooViewer/Views/WindowMouseExitAccessor.swift	hitTest	
+qooViewer/Views/WindowMouseExitAccessor.swift	updateTrackingAreas	
+qooViewer/Views/WindowMouseExitAccessor.swift	viewDidMoveToWindow	
+qooViewer/Views/WindowSheet.swift	begin	
+qooViewer/Views/WindowSheet.swift	beginChoosing	
+qooViewer/Views/WindowSheet.swift	chooseURLsAppModally	
+qooViewer/Views/WindowSheet.swift	chosenURLs	
+qooViewer/Views/WindowSheet.swift	run	
+qooViewer/Models/FolderBrowserSort.swift		
+qooViewer/Services/Persistence/CollectionRows.swift		
+qooViewer/Views/Welcome/CollectionNameSheet.swift		
+qooViewerTests/FileBrowser/AutoRenameTests.swift		
+qooViewer/Models/AutoRename.swift	bareExtension	
+qooViewer/Models/BookMetadata.swift	t	
+qooViewer/Models/FileNameValidation.swift	validated	
+qooViewer/Models/FolderBrowserSort.swift	compare	
+qooViewer/Models/FolderBrowserSort.swift	compareOptional	
+qooViewer/Models/SmartLibrary.swift	matcher	
+qooViewer/Services/ComicInfoXML.swift	text	
+qooViewer/Services/EpubStructureResolver.swift	parser	
+qooViewer/Services/PDFStructureResolver.swift	parseSeriesKeywords	
+qooViewer/Services/PDFStructureResolver.swift	string	
+qooViewer/Services/PDFXMPMetadata.swift	trimmedText	
+qooViewer/Services/Persistence/CollectionRows.swift	importMergeNames	
+qooViewer/Services/Persistence/CollectionRows.swift	occupiedNames	
+qooViewer/ViewModels/AppPreferences.swift	defaultPrivateWindowTitlePrefix	
+qooViewer/ViewModels/BookTitleResolver.swift	title	
+qooViewer/ViewModels/CollectionStore.swift	renameGroupsClashingWithDefaultName	
+qooViewer/ViewModels/FileBrowserOperations.swift	confirmedRenameName	
+qooViewer/ViewModels/FileBrowserOperations.swift	rename	
+qooViewer/Views/CustomColorPickerSheet.swift	preview	
+qooViewer/Views/FileBrowser/FileBrowserGoMenu.swift	resolve	
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift	finishEditing	
+qooViewer/Views/MetadataEditor/MetadataBookTable.swift	startInsertion	
+qooViewer/Views/MetadataEditor/MetadataEditorView.swift	commit	
+qooViewer/Views/MetadataRules/NameCheckView.swift	body	
+qooViewer/Views/MetadataRules/PresetEditorView.swift	preset	
+qooViewer/Views/Welcome/CollectionDetailView.swift	titleArea	
+qooViewer/Views/Welcome/CollectionNameSheet.swift	trimmedName	
+qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift	commit	
+qooViewer/Views/Welcome/SmartLibrary/SmartShelfEditorSheet.swift	body	
+qooViewerTests/StackNestRequestGateTests.swift		
+qooViewer/Services/BookInternalBrowsing.swift	compareName	
+qooViewer/Services/BookInternalBrowsing.swift	isBefore	
+qooViewer/Services/CollectionTileImageStore.swift	pruneOldSheets	
+qooViewer/ViewModels/FileBrowserOperations.swift	bulkRename	

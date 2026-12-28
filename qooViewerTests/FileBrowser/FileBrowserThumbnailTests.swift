@@ -885,7 +885,7 @@ struct FileBrowserThumbnailTests {
         zip.add("1.png", PageImageFactory.png(number: 1))
         let url = temporary.file("book.cbz")
         try zip.write(to: url)
-        #expect(!BookThumbnailer.readsTooMuchBefore("1.png", in: try ZipArchiveReader(url: url), limit: 0))
+        #expect(!BookThumbnailer.readsTooMuchBefore("1.png", in: try makeArchiveReader(kind: .zip, url: url), limit: 0))
     }
 
     @Test("間引いて読めない形式の巨大な画像は一覧の絵にしない。JPEG・PNG は同じ大きさでも作る(2 回目の監査 24)")

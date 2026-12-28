@@ -65,7 +65,7 @@ nonisolated enum PDFImageExtractor {
     /// 決める必要があるため、その用途に使う。ストリームの辞書だけを読むので、画像本体の
     /// 復号・コピーは発生しない。
     static func imageFormat(of page: CGPDFPage, pageNumber: Int) throws -> ImageFormat {
-        let stream = try primaryImageStream(of: page, pageNumber: pageNumber)
+        guard let stream = largestImage(of: page)?.stream else { throw ExtractionError.noEmbeddedImage(pageNumber: pageNumber) }
         return try format(of: stream, pageNumber: pageNumber)
     }
 
@@ -103,7 +103,7 @@ nonisolated enum PDFImageExtractor {
     static func extractParts(
         from page: CGPDFPage, pageNumber: Int, rotationOverride: Int? = nil
     ) throws -> ExtractedParts {
-        let stream = try primaryImageStream(of: page, pageNumber: pageNumber)
+        guard let stream = largestImage(of: page)?.stream else { throw ExtractionError.noEmbeddedImage(pageNumber: pageNumber) }
         let imageFormat = try format(of: stream, pageNumber: pageNumber)
         let rotation = PDFPageGeometry.normalizedRotation(rotationOverride ?? Int(page.rotationAngle))
 
@@ -135,10 +135,7 @@ nonisolated enum PDFImageExtractor {
             // 反映しない場合でも、書き出される画像は元の色そのままの不透明な画像になる。
             guard dataFormat == .raw, let dictionary = CGPDFStreamGetDictionary(stream)
             else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
-            var width: CGPDFInteger = 0
-            var height: CGPDFInteger = 0
-            guard CGPDFDictionaryGetInteger(dictionary, "Width", &width),
-                  CGPDFDictionaryGetInteger(dictionary, "Height", &height),
+            guard let width = PDFDictionary.integer(dictionary, "Width"), let height = PDFDictionary.integer(dictionary, "Height"),
                   // 範囲検査(pixelCount(width:height:)参照)。ここで通した値は以下の掛け算で
                   // 溢れない(監査で指摘)。
                   pixelCount(width: width, height: height) != nil,
@@ -148,11 +145,8 @@ nonisolated enum PDFImageExtractor {
             var isImageMask: CGPDFBoolean = 0
             CGPDFDictionaryGetBoolean(dictionary, "ImageMask", &isImageMask)
 
-            var bitsPerComponent: CGPDFInteger = 0
-            if !CGPDFDictionaryGetInteger(dictionary, "BitsPerComponent", &bitsPerComponent) {
-                // ImageMaskは仕様上必ず1bit。BitsPerComponent自体が省略されていることがある。
-                bitsPerComponent = isImageMask != 0 ? 1 : 8
-            }
+            // ImageMaskは仕様上必ず1bit。BitsPerComponent自体が省略されていることがある。
+            let bitsPerComponent = PDFDictionary.integer(dictionary, "BitsPerComponent") ?? (isImageMask != 0 ? 1 : 8)
             // 仕様外の値(負・巨大)は不正なファイルとして扱う(掛け算の溢れよけでもある)。
             guard validBitsPerComponent.contains(bitsPerComponent) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
 
@@ -224,7 +218,7 @@ nonisolated enum PDFImageExtractor {
     /// このページに埋め込まれた画像のうち、いちばん画素数の多いもののピクセル寸法。
     /// 画像を1枚も持たないページ(ベクター描画だけのページ)ではnil。
     ///
-    /// primaryImageStream(of:pageNumber:)と同じ「ピクセル数が最大のものがページ本体」という
+    /// largestImage(of:)と同じ「ピクセル数が最大のものがページ本体」という
     /// 見方をそのまま使う(そちらのコメント参照)。ストリームの辞書の`/Width`・`/Height`を
     /// 読むだけで、画像データの復号・コピーは一切行わないため軽い。
     ///
@@ -232,15 +226,8 @@ nonisolated enum PDFImageExtractor {
     /// 分からないため、要求された最大ピクセル数まで無条件に引き伸ばすと、実際には中身より
     /// 高い解像度で描くことになり、得るもの無くメモリだけを消費する。
     static func largestEmbeddedImagePixelSize(of page: CGPDFPage) -> (width: Int, height: Int)? {
-        guard let pageDictionary = page.dictionary else { return nil }
-        var resources: CGPDFDictionaryRef?
-        guard CGPDFDictionaryGetDictionary(pageDictionary, "Resources", &resources), let resources else {
-            return nil
-        }
-        let collector = Collector()
-        collectImageStreams(in: resources, collector: collector)
-        guard collector.best != nil, collector.bestWidth > 0, collector.bestHeight > 0 else { return nil }
-        return (collector.bestWidth, collector.bestHeight)
+        guard let largest = largestImage(of: page), largest.width > 0, largest.height > 0 else { return nil }
+        return (largest.width, largest.height)
     }
 
     /// このページの`/Resources /XObject`から、ページ本体にあたる画像ストリームを1つ選ぶ。
@@ -253,29 +240,17 @@ nonisolated enum PDFImageExtractor {
     /// ページの内容をFormで一段包んでいることが多く、ページ直下の`/XObject`には画像ではなく
     /// そのFormしか無い。以前はページ直下しか見ていなかったため、画像が入っているのに
     /// 「埋め込み画像がありません」として書き出しを断っていた。
-    private static func primaryImageStream(of page: CGPDFPage, pageNumber: Int) throws -> CGPDFStreamRef {
-        guard let pageDictionary = page.dictionary else {
-            throw ExtractionError.noEmbeddedImage(pageNumber: pageNumber)
-        }
-        var resources: CGPDFDictionaryRef?
-        guard CGPDFDictionaryGetDictionary(pageDictionary, "Resources", &resources), let resources else {
-            throw ExtractionError.noEmbeddedImage(pageNumber: pageNumber)
-        }
-
+    private static func largestImage(of page: CGPDFPage) -> (stream: CGPDFStreamRef, width: Int, height: Int)? {
+        guard let resources = page.dictionary.flatMap({ PDFDictionary.dictionary($0, "Resources") }) else { return nil }
         let collector = Collector()
         collectImageStreams(in: resources, collector: collector)
-
-        guard let stream = collector.best else {
-            throw ExtractionError.noEmbeddedImage(pageNumber: pageNumber)
-        }
-        return stream
+        return collector.best.map { ($0, collector.bestWidth, collector.bestHeight) }
     }
 
     /// `/Resources`の`/XObject`をなめて、画像はcollectorへ、Formはその`/Resources`を再帰で辿る。
     private static func collectImageStreams(in resources: CGPDFDictionaryRef, collector: Collector) {
         guard collector.depth < maxFormNestingDepth, collector.visitedEntries < maxVisitedEntries else { return }
-        var xObjects: CGPDFDictionaryRef?
-        guard CGPDFDictionaryGetDictionary(resources, "XObject", &xObjects), let xObjects else { return }
+        guard let xObjects = PDFDictionary.dictionary(resources, "XObject") else { return }
         if let earlier = collector.shallowestVisit[xObjects], earlier <= collector.depth { return }
         collector.shallowestVisit[xObjects] = collector.depth
         collector.visitedEntries += CGPDFDictionaryGetCount(xObjects)
@@ -288,15 +263,10 @@ nonisolated enum PDFImageExtractor {
                   let dictionary = CGPDFStreamGetDictionary(stream)
             else { return true }
 
-            var subtype: UnsafePointer<Int8>?
-            guard CGPDFDictionaryGetName(dictionary, "Subtype", &subtype), let subtype else { return true }
-
-            switch String(cString: subtype) {
+            switch PDFDictionary.name(dictionary, "Subtype") {
             case "Image":
-                var width: CGPDFInteger = 0
-                var height: CGPDFInteger = 0
-                CGPDFDictionaryGetInteger(dictionary, "Width", &width)
-                CGPDFDictionaryGetInteger(dictionary, "Height", &height)
+                let width = PDFDictionary.integer(dictionary, "Width") ?? 0
+                let height = PDFDictionary.integer(dictionary, "Height") ?? 0
                 // /Width・/Heightはファイル内の任意の整数(64bit)。範囲を確かめずに掛けると
                 // 細工されたPDFで整数オーバーフローのトラップ=クラッシュになる(監査で指摘。
                 // この経路はPDFのページを表示するたびに通る)。範囲外の画像は候補に入れない。
@@ -310,10 +280,7 @@ nonisolated enum PDFImageExtractor {
                     collector.bestHeight = Int(height)
                 }
             case "Form":
-                var formResources: CGPDFDictionaryRef?
-                guard CGPDFDictionaryGetDictionary(dictionary, "Resources", &formResources),
-                      let formResources
-                else { return true }
+                guard let formResources = PDFDictionary.dictionary(dictionary, "Resources") else { return true }
                 collector.depth += 1
                 PDFImageExtractor.collectImageStreams(in: formResources, collector: collector)
                 collector.depth -= 1
@@ -379,20 +346,9 @@ nonisolated enum PDFImageExtractor {
 
     /// `/Filter`は単一の名前、または名前の配列で書かれる。両方の形に対応して名前の並びを返す。
     private static func filterNames(in dictionary: CGPDFDictionaryRef) -> [String] {
-        var name: UnsafePointer<Int8>?
-        if CGPDFDictionaryGetName(dictionary, "Filter", &name), let name {
-            return [String(cString: name)]
-        }
-        var array: CGPDFArrayRef?
-        guard CGPDFDictionaryGetArray(dictionary, "Filter", &array), let array else { return [] }
-        var names: [String] = []
-        for index in 0..<CGPDFArrayGetCount(array) {
-            var element: UnsafePointer<Int8>?
-            if CGPDFArrayGetName(array, index, &element), let element {
-                names.append(String(cString: element))
-            }
-        }
-        return names
+        if let name = PDFDictionary.name(dictionary, "Filter") { return [name] }
+        guard let array = PDFDictionary.array(dictionary, "Filter") else { return [] }
+        return (0..<CGPDFArrayGetCount(array)).compactMap { PDFDictionary.name(array, at: $0) }
     }
 
     // MARK: - 色空間
@@ -401,27 +357,16 @@ nonisolated enum PDFImageExtractor {
     private static func resolveColorSpace(
         in dictionary: CGPDFDictionaryRef
     ) -> (colorSpace: CGColorSpace, componentCount: Int)? {
-        var name: UnsafePointer<Int8>?
-        if CGPDFDictionaryGetName(dictionary, "ColorSpace", &name), let name {
-            return colorSpace(forName: String(cString: name))
-        }
-        var array: CGPDFArrayRef?
-        guard CGPDFDictionaryGetArray(dictionary, "ColorSpace", &array), let array,
-              CGPDFArrayGetCount(array) > 0
+        if let name = PDFDictionary.name(dictionary, "ColorSpace") { return colorSpace(forName: name) }
+        guard let array = PDFDictionary.array(dictionary, "ColorSpace"), CGPDFArrayGetCount(array) > 0,
+              let familyName = PDFDictionary.name(array, at: 0)
         else { return nil }
-
-        var familyName: UnsafePointer<Int8>?
-        guard CGPDFArrayGetName(array, 0, &familyName), let familyName else { return nil }
-        switch String(cString: familyName) {
+        switch familyName {
         case "ICCBased":
             // [/ICCBased ストリーム]。ストリームの`/N`が成分数(1=Gray, 3=RGB, 4=CMYK)。
-            var stream: CGPDFStreamRef?
-            guard CGPDFArrayGetStream(array, 1, &stream), let stream,
-                  let streamDictionary = CGPDFStreamGetDictionary(stream)
+            guard let stream = PDFDictionary.stream(array, at: 1), let streamDictionary = CGPDFStreamGetDictionary(stream)
             else { return nil }
-            var componentCount: CGPDFInteger = 0
-            guard CGPDFDictionaryGetInteger(streamDictionary, "N", &componentCount) else { return nil }
-            switch componentCount {
+            switch PDFDictionary.integer(streamDictionary, "N") {
             case 1: return (CGColorSpaceCreateDeviceGray(), 1)
             case 3: return (CGColorSpaceCreateDeviceRGB(), 3)
             case 4: return (CGColorSpaceCreateDeviceCMYK(), 4)
@@ -454,10 +399,7 @@ nonisolated enum PDFImageExtractor {
         guard CGPDFArrayGetCount(array) >= 4 else { return nil }
 
         // 基底色空間(名前で書かれている場合のみ対応。入れ子のICCBasedなどは扱わない)。
-        var baseName: UnsafePointer<Int8>?
-        guard CGPDFArrayGetName(array, 1, &baseName), let baseName,
-              let base = colorSpace(forName: String(cString: baseName))
-        else { return nil }
+        guard let base = PDFDictionary.name(array, at: 1).flatMap(colorSpace(forName:)) else { return nil }
 
         var lastIndex: CGPDFInteger = 0
         // 仕様上hivalは0〜255。それ以外は不正(上限を確かめないと下の掛け算が溢れうる)。
@@ -469,9 +411,8 @@ nonisolated enum PDFImageExtractor {
            let bytes = CGPDFStringGetBytePtr(paletteString) {
             paletteData = Data(bytes: bytes, count: CGPDFStringGetLength(paletteString))
         } else {
-            var paletteStream: CGPDFStreamRef?
             var streamFormat: CGPDFDataFormat = .raw
-            if CGPDFArrayGetStream(array, 3, &paletteStream), let paletteStream,
+            if let paletteStream = PDFDictionary.stream(array, at: 3),
                let copied = CGPDFStreamCopyData(paletteStream, &streamFormat), streamFormat == .raw {
                 paletteData = copied as Data
             }

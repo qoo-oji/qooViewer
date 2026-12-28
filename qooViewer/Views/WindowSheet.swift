@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// 保存パネル・フォルダ選択・確認のアラートを、**ウインドウに付くシート**として出す(2026-09-27、
@@ -90,17 +91,13 @@ enum WindowSheet {
     @MainActor
     private final class CloseWatch {
         private weak var sheet: NSWindow?
-        private var tokens: [NSObjectProtocol] = []
+        private var tokens: [AnyCancellable] = []
 
         init(sheet: NSWindow, windows: [NSWindow]) {
             self.sheet = sheet
             tokens = windows.map { window in
-                // queue: nil ―― 閉じる処理の中で(ウインドウが消える前に)同期して受ける。
-                NotificationCenter.default.addObserver(
-                    forName: NSWindow.willCloseNotification, object: window, queue: nil
-                ) { [self] _ in
-                    MainActor.assumeIsolated { endSheet() }
-                }
+                // 閉じる処理の中で(ウインドウが消える前に)同期して受ける(メインで出た知らせは、`onMain` もその場で呼ぶ)。
+                NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { [self] _ in endSheet() }
             }
         }
 
@@ -111,8 +108,25 @@ enum WindowSheet {
 
         /// 完了ハンドラから呼ぶ(見張りを外す)。
         func stop() {
-            for token in tokens { NotificationCenter.default.removeObserver(token) }
             tokens = []
+        }
+    }
+
+    /// 出す直前に、シートの下のウインドウが閉じられないかを見張り始める(アラート・自前のシートは、上に重ねさせない印も付ける)。
+    /// - Returns: シートの完了ハンドラ(見張りと印を外し、シートが下りた後に `completion` を呼ぶ)。
+    private static func handler(
+        for sheet: NSWindow, from window: NSWindow?, _ completion: @escaping (NSApplication.ModalResponse) -> Void
+    ) -> (NSApplication.ModalResponse) -> Void {
+        let id = ObjectIdentifier(sheet)
+        // パネルは型で分かるので印は要らない(placement)。
+        if !(sheet is NSSavePanel) { presentedAlertWindows.insert(id) }
+        let watch = CloseWatch(sheet: sheet, windows: chain(from: window))
+        return { response in
+            MainActor.assumeIsolated {
+                watch.stop()
+                _ = presentedAlertWindows.remove(id)
+            }
+            afterSheetIsGone { completion(response) }
         }
     }
 
@@ -133,11 +147,7 @@ enum WindowSheet {
         guard !refusesInTestHost(window) else { return completion(.cancel) }
         switch placement(for: window) {
         case .sheet(let host):
-            let watch = CloseWatch(sheet: panel, windows: chain(from: window))
-            panel.beginSheetModal(for: host) { response in
-                MainActor.assumeIsolated { watch.stop() }
-                afterSheetIsGone { completion(response) }
-            }
+            panel.beginSheetModal(for: host, completionHandler: handler(for: panel, from: window, completion))
         case .appModal:
             // テストホストの中で、答える役の無いアプリモーダルは出さない(runModal はテストを止めたままにする)。
             guard !RuntimeEnvironment.isRunningTests else { return completion(.cancel) }
@@ -155,7 +165,25 @@ enum WindowSheet {
         }
     }
 
-    /// パネルを出し、選ばれた場所(開くパネルなら選ばれたすべて、保存パネルなら保存先)を返す。キャンセルなら nil。
+    /// ファイルを 1 つ選ぶ・保存先を決めるパネルを、`memory` の覚えている場所から始めて出す。選ばれたら場所を覚えて `chosen` を呼ぶ。
+    static func beginChoosing(
+        _ panel: NSSavePanel, startingAt memory: LastUsedFolderMemory, chosen: @escaping (URL) -> Void
+    ) {
+        if let folder = memory.panelStartFolder() { panel.directoryURL = folder }
+        beginChoosing(panel) { urls in
+            guard let url = urls?.first else { return }
+            memory.remember(url.deletingLastPathComponent())
+            chosen(url)
+        }
+    }
+
+    /// 選ばれた場所(開くパネルなら選ばれたすべて、保存パネルなら保存先)。無ければ nil。
+    private static func chosenURLs(of panel: NSSavePanel) -> [URL]? {
+        let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] } ?? []
+        return urls.isEmpty ? nil : urls
+    }
+
+    /// パネルを出し、選ばれた場所を返す。キャンセルなら nil。
     static func beginChoosing(
         _ panel: NSSavePanel, for window: NSWindow? = nil, completion: @escaping ([URL]?) -> Void
     ) {
@@ -164,9 +192,7 @@ enum WindowSheet {
             return
         }
         begin(panel, for: window) { response in
-            guard response == .OK else { return completion(nil) }
-            let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] } ?? []
-            completion(urls.isEmpty ? nil : urls)
+            completion(response == .OK ? chosenURLs(of: panel) : nil)
         }
     }
 
@@ -180,8 +206,7 @@ enum WindowSheet {
             return responder.reply(to: .init(panel: panel)).chosenURLs
         }
         guard !RuntimeEnvironment.isRunningTests, panel.runModal() == .OK else { return nil }
-        let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] } ?? []
-        return urls.isEmpty ? nil : urls
+        return chosenURLs(of: panel)
     }
 
     /// `beginChoosing(_:for:completion:)`の async 版。
@@ -208,16 +233,7 @@ enum WindowSheet {
             completion(alert.runModal())
             return
         }
-        let alertWindow = ObjectIdentifier(alert.window)
-        presentedAlertWindows.insert(alertWindow)
-        let watch = CloseWatch(sheet: alert.window, windows: chain(from: window))
-        alert.beginSheetModal(for: host) { response in
-            MainActor.assumeIsolated {
-                watch.stop()
-                _ = presentedAlertWindows.remove(alertWindow)
-            }
-            afterSheetIsGone { completion(response) }
-        }
+        alert.beginSheetModal(for: host, completionHandler: handler(for: alert.window, from: window, completion))
     }
 
     static func run(_ alert: NSAlert, for window: NSWindow? = nil) async -> NSApplication.ModalResponse {
@@ -261,19 +277,9 @@ enum WindowSheet {
         guard !refusesInTestHost(window) else { return .cancel }
         switch placement(for: window) {
         case .sheet(let host):
-            let sheetID = ObjectIdentifier(sheet)
-            presentedAlertWindows.insert(sheetID)
-            let watch = CloseWatch(sheet: sheet, windows: chain(from: window))
-            let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
-                host.beginSheet(sheet) { response in
-                    MainActor.assumeIsolated {
-                        watch.stop()
-                        _ = presentedAlertWindows.remove(sheetID)
-                    }
-                    afterSheetIsGone { continuation.resume(returning: response) }
-                }
+            return await withCheckedContinuation { continuation in
+                host.beginSheet(sheet, completionHandler: handler(for: sheet, from: window) { continuation.resume(returning: $0) })
             }
-            return response
         case .appModal:
             // テストホストの中で、答える役の無いアプリモーダルは出さない(runModal はテストを止めたままにする)。
             guard !RuntimeEnvironment.isRunningTests else { return .cancel }

@@ -13,7 +13,7 @@ import SwiftUI
 struct FormatBadgeView: View {
     let bookID: String
 
-    /// 書庫・PDF・EPUB の拡張子だけ(フォルダの名前の「.3」を形式と取り違えない。BookFileName)。
+    /// 書庫・PDF・EPUB・画像の拡張子だけ(フォルダの名前の「.3」を形式と取り違えない。BookFileName)。
     private var pathExtension: String {
         BookFileName.bookExtension(forBookID: bookID)
     }
@@ -65,7 +65,7 @@ struct FormatBadgeView: View {
         let font = NSFont.systemFont(
             ofSize: NSFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold
         )
-        return (label as NSString).size(withAttributes: [.font: font]).width + capsuleChrome
+        return label.width(in: font) + capsuleChrome
     }
 
     /// NSMenuItem/プレーンテキストのButtonタイトルなど、このView自体を埋め込めない場所

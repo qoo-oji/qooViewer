@@ -1053,7 +1053,8 @@ struct MoveVerificationTests {
         let content = Data((0..<200_000).map { UInt8($0 % 251) })
         try content.write(to: source)
         try content.write(to: destination)
-        let before = MoveVerification.stamp(of: source)
+        let before = MoveVerification.stamp(
+            try FileSystem.onCurrentThread { $0.info(source, followingLinks: false, MoveVerification.stampFields) }.get())
 
         // 何も変わらない。
         #expect(!MoveVerification.sourceWasModified(before: before, source: source, destination: destination, written: .init(), trustsModificationDate: true))

@@ -71,7 +71,7 @@ struct PanelSurfaceSettingsView: View {
                 step: 0.05,
                 help: "Lowering this makes the panel more see-through. At 0% the blur is gone entirely and only the color below is left."
             ) { value in
-                "\(Int((value * 100).rounded()))%"
+                value.percentText
             }
             SettingsColorRow(
                 "Panel Color",
@@ -89,7 +89,7 @@ struct PanelSurfaceSettingsView: View {
                 step: 0.05,
                 help: "0% leaves the panel exactly as it looks by default. 100% fills it with the color, which hides the frosted glass completely."
             ) { value in
-                "\(Int((value * 100).rounded()))%"
+                value.percentText
             }
             SettingsSlider(
                 "Shadow Behind Text",
@@ -124,10 +124,9 @@ struct PanelSurfaceSettingsView: View {
                     value: revealDelay,
                     in: AppearanceSettings.autoRevealDelayRange,
                     step: 0.1,
-                    help: "How long the pointer has to stay near the window edge before this part appears while it is hidden. In full screen the toolbar and progress bar are always hidden, so it applies there too."
-                ) { value in
-                    String(format: "%.1f s", value)
-                }
+                    help: "How long the pointer has to stay near the window edge before this part appears while it is hidden. In full screen the toolbar and progress bar are always hidden, so it applies there too.",
+                    unit: " s", decimals: 1
+                )
             }
         }
     }
@@ -241,12 +240,9 @@ struct PanelSurfaceSettingsView: View {
                 in: AppearanceSettings.thumbnailGridWheelScrollRowsRange,
                 step: 0.1,
                 help: "Applies to a physical mouse wheel only. Trackpad scrolling is unchanged.",
-                showsStepper: true
-            ) { value in
-                // 0.1刻みなので、整数のときも「1.0」と書いて桁数を揃える
-                // (ドラッグ中に小数点が出たり消えたりして行が揺れるのを防ぐ)。
-                String(format: "%.1f", value)
-            }
+                showsStepper: true,
+                decimals: 1
+            )
         }
     }
 
@@ -286,21 +282,17 @@ struct PanelSurfaceSettingsView: View {
                 value: $appearance.homeListWheelScrollRows,
                 in: AppearanceSettings.homeListWheelScrollRowsRange,
                 step: 0.5,
-                help: "The file browser's list and folder tree, and the smart library's list. Applies to a physical mouse wheel only; trackpad scrolling is unchanged."
-            ) { value in
-                // 0.5刻みなので、整数のときも「3.0」と書いて桁数を揃える
-                // (ドラッグ中に小数点が出たり消えたりして行が揺れるのを防ぐ。ページ一覧と同じ)。
-                String(format: "%.1f", value)
-            }
+                help: "The file browser's list and folder tree, and the smart library's list. Applies to a physical mouse wheel only; trackpad scrolling is unchanged.",
+                decimals: 1
+            )
             SettingsSlider(
                 "Grid Rows per Wheel Notch in Icon Views",
                 value: $appearance.homeGridWheelScrollRows,
                 in: AppearanceSettings.homeGridWheelScrollRowsRange,
                 step: 0.5,
-                help: "The file browser's icon view, the collection list, the covers inside a collection, and the smart library's grid. Applies to a physical mouse wheel only; trackpad scrolling is unchanged."
-            ) { value in
-                String(format: "%.1f", value)
-            }
+                help: "The file browser's icon view, the collection list, the covers inside a collection, and the smart library's grid. Applies to a physical mouse wheel only; trackpad scrolling is unchanged.",
+                decimals: 1
+            )
         }
     }
 

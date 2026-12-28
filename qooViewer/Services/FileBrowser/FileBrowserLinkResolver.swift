@@ -154,8 +154,8 @@ nonisolated enum FileBrowserLinkResolver {
         let isPackage = info?.isPackage ?? false
         return Target(
             url: target, exists: info != nil, isDirectory: isDirectory, isPackage: isPackage,
-            isAliasFile: info?.isAlias == true && info?.kind != .symbolicLink,
-            fileSize: isDirectory && !isPackage ? nil : (info?.totalSize ?? info?.fileSize).map(Int64.init),
+            isAliasFile: info?.isAliasFile == true,
+            fileSize: isDirectory && !isPackage ? nil : info?.displaySize,
             modificationDate: info?.modified
         )
     }
@@ -170,7 +170,7 @@ nonisolated enum FileBrowserLinkResolver {
             guard case .target(let target) = once else { return once }
             // 触ってよい先(mayRead 済み)の stat 1 回。
             let info = try? access.info(target, followingLinks: false, [.alias, .kind]).get()
-            guard info?.isAlias == true, info?.kind != .symbolicLink else { return .target(target) }
+            guard info?.isAliasFile == true else { return .target(target) }
             current = target
         }
         return .unresolvable

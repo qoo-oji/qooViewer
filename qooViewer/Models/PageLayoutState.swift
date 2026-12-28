@@ -13,14 +13,14 @@ import SwiftUI
 /// 「未設定」と「明示的にレイアウトなしを選んだ」を区別できなくなり、優先順位判定
 /// (2.4節: EPUB由来 > DB > 横長画像ヒューリスティック)が複雑になるため)。
 ///
-/// rawValueはケース名(永続化・JSON書き出し用の安定した識別子)、titleKeyが画面表示用の
+/// rawValueはケース名(永続化・JSON書き出し用の安定した識別子)、title(locale:)が画面表示用の
 /// ローカライズされた名前。
 ///
 /// バグ修正(ビルド時のエラー): EffectivePageOrder.swiftと同じ理由で`nonisolated`にしている。
 /// この型自体はcase判定と変換だけの純粋な値型で、UIやアクター束縛の状態を持たないため、
 /// `nonisolated enum EpubExporter`からasEpubEquivalentSpreadPositionを同期的に参照できる
 /// 必要がある(以前はメインアクター隔離のプロパティをアクターの外から参照できないという
-/// エラーになっていた)。SwiftUI側(titleKeyなど)からの利用は、nonisolatedな値型を
+/// エラーになっていた)。SwiftUI側(titleなど)からの利用は、nonisolatedな値型を
 /// メインアクターのコードから使うことに何の問題も無いため、影響は無い。
 nonisolated enum PageLayoutState: String, CaseIterable, Identifiable, Codable, Hashable {
     /// 単独ページとして固定表示する(見開き表示中でも前後のページとは組まない)。
@@ -36,17 +36,7 @@ nonisolated enum PageLayoutState: String, CaseIterable, Identifiable, Codable, H
     /// EPUBには対応する概念が無い、qooViewer独自の状態。
     case excluded
 
-    var titleKey: LocalizedStringKey {
-        switch self {
-        case .single: return "Single Page"
-        case .spreadRight: return "Spread Right"
-        case .spreadLeft: return "Spread Left"
-        case .excluded: return "Excluded (Hidden)"
-        }
-    }
-
-    /// `NSMenuItem.title`のように、`LocalizedStringKey`を受け取れない(=SwiftUIが解決して
-    /// くれない)AppKit側の場所向けの、解決済みの表示名。titleKeyと同じ文字列を返す。
+    /// 解決済みの表示名(`NSMenuItem.title`のように、`LocalizedStringKey`を受け取れないAppKit側の場所でも使う)。
     ///
     /// localeには必ずアプリ内表示言語(AppPreferences.displayLanguage由来)を反映したものを渡す。
     /// この設定はOSのロケールとは独立しているため(QooViewerApp側が各Sceneへ
@@ -84,4 +74,9 @@ nonisolated enum PageLayoutState: String, CaseIterable, Identifiable, Codable, H
         case .excluded: return nil
         }
     }
+}
+
+nonisolated extension [String: PageLayoutState] {
+    /// 一覧から除いたページの鍵。
+    var excludedKeys: Set<String> { Set(lazy.filter { $0.value == .excluded }.map(\.key)) }
 }

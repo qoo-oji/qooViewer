@@ -1,5 +1,15 @@
 import AppKit
 
+extension NSEvent {
+    /// いま押されている修飾キー。**処理中のマウスのイベントがあれば、そのイベントのものを読む。** `modifierFlags`(キーボードの今の
+    /// 状態)は、ボタンを離した直後に ⌥ も離されていると、離した瞬間のイベントを処理している間にもう ⌥ なしを返した(ドロップが同じ
+    /// フォルダへの移動 = 何もしない、に化けた。実機 2026-09-13)。合成したイベントの修飾キーも、そちらには現れない。
+    static var modifiersOfCurrentMouseEvent: ModifierFlags {
+        let mouseTypes: Set<EventType> = [.leftMouseDragged, .leftMouseUp, .leftMouseDown]
+        return NSApp.currentEvent.flatMap { mouseTypes.contains($0.type) ? $0.modifierFlags : nil } ?? modifierFlags
+    }
+}
+
 /// NSEvent のモニタ 1 つの持ち主(取り付け・取り外し・手放されたときの取り外し)。ホームのホイールとピンチ・⌘= の見張り・
 /// ファイルブラウザの戻る/進むの手振り・名前をクリックして変える予約・欄の外のクリック・ビューアとページ一覧・サイドパネルのホバー・
 /// 編集ウインドウのダブルクリックが、同じ「token を持ち、二重に付けず、外し、deinit でも外す」をそれぞれ写していたものをまとめた(2026-12-18。
@@ -36,7 +46,7 @@ final class EventMonitor {
     }
 
     /// 出来事がこのスクロールビューの上で起きたか(同じウインドウで、上に重なっているものではなくこのビューにヒットテストが当たる。
-    /// 矩形の内外ではなくヒットテストで見るのは、上に重なっているものを横取りしないため ―― ThumbnailGridView.installGridEventMonitor)。
+    /// 矩形の内外ではなくヒットテストで見るのは、上に重なっているもの ―― ホバーで浮かせたサイドパネルなど ―― を横取りしないため)。
     static func isEvent(_ event: NSEvent, over scrollView: NSScrollView?) -> Bool {
         // hitTest(_:)は「そのビューのsuperviewの座標系」で点を受け取る。contentViewのsuperviewはウインドウのフレームビューなので、
         // event.locationInWindowをそのまま渡せる。

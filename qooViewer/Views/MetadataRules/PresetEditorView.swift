@@ -179,7 +179,7 @@ private struct PresetRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: entry.preset.displayName)
-                Text("%1$@ · %2$lld formats".ui(entry.preset.name, entry.preset.formats.count)).font(.caption2).foregroundStyle(.secondary)
+                Text("%1$@ · %2$lld formats".ui(entry.preset.name, entry.preset.formats.count)).secondaryNote(.caption2)
             }
             Spacer()
             ModifiedDot(isModified: entry.isModified)
@@ -221,7 +221,7 @@ struct PresetDraft {
     }
 
     var preset: PresetCatalog.Preset {
-        PresetCatalog.Preset(name: name, label: label.trimmingCharacters(in: .whitespaces), note: note.trimmingCharacters(in: .whitespaces),
+        PresetCatalog.Preset(name: name, label: label.trimmed, note: note.trimmed,
                              separators: separators, defaults: defaults.filter { !$0.value.isEmpty }, plain: plain,
                              ignoresBracketsInsideTitle: ignoresBracketsInsideTitle,
                              auto: PresetAutoRule(words: auto.words.filter { !$0.isEmpty },
@@ -263,7 +263,7 @@ struct PresetDraft {
 
         /// 型の番号(読めた並びの中)→ 画面に出す行の番号(1 から)。
         func line(_ index: Int?) -> Int { index.map { lines.indices.contains($0) ? lines[$0] + 1 : $0 + 1 } ?? 0 }
-        func text(_ index: Int?) -> String { index.flatMap { texts.indices.contains($0) ? texts[$0] : nil } ?? "" }
+        func text(_ index: Int?) -> String { index.flatMap { texts[safe: $0] } ?? "" }
     }
 
     /// 型の書き方の誤り(行の番号つき)。あれば保存できない。
@@ -515,7 +515,7 @@ struct AutoRuleEditor: View {
                     Text("Excluded — not books whose file name starts with one of these").font(.caption.bold()).padding(.top, 2)
                     InlineArrayEditor(items: rule.headExcluded, placeholder: "Phrase") { rule.headExcluded = $0 }
                     Text("A rule set that requires a phrase comes before one that ① alone takes. So when two rule sets share a word and one of them requires “(”, books whose names start with “(” go to that one and the rest to the other.")
-                        .font(.caption).foregroundStyle(.secondary).frame(maxWidth: helpWidth, alignment: .leading)
+                        .secondaryNote().frame(maxWidth: helpWidth, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(4)
             }
@@ -545,9 +545,8 @@ struct AutoRuleEditor: View {
         Text("Try a book").font(.headline)
         TextField("Path or file name", text: $sample, prompt: Text("For example: /Shelf/Folder/(Event) [Author] Title.zip"))
             .textFieldStyle(.roundedBorder)
-        let text = sample.trimmingCharacters(in: .whitespaces)
-        if !text.isEmpty {
-            let name = ((text as NSString).lastPathComponent as NSString).deletingPathExtension
+        if let text = sample.nonBlank {
+            let name = MetadataRulesStore.parsingName(forBookID: text)
             let result = rule.explain(path: text, name: name)
             VStack(alignment: .leading, spacing: 4) {
                 step(result.word != nil, result.word.map { "① Contains “%@”".ui($0) } ?? "① Contains none of the words".ui)
@@ -651,9 +650,10 @@ private struct FormatRowView: View {
             if let problem {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).toolTip(problem)
             }
-            Button { showsOptions = true } label: { Image(systemName: hasOptions ? "slider.horizontal.3" : "ellipsis.circle") }
+            IconOnlyButton(systemImage: hasOptions ? "slider.horizontal.3" : "ellipsis.circle", help: "Separators and default fields for this format alone") {
+                showsOptions = true
+            }
                 .buttonStyle(.borderless).foregroundStyle(hasOptions ? Color.accentColor : .secondary)
-                .toolTip("Separators and default fields for this format alone")
                 .popover(isPresented: $showsOptions, arrowEdge: .trailing) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Acts only on books read with this format").font(.headline)
@@ -670,9 +670,8 @@ private struct FormatRowView: View {
                     }
                     .padding(14).frame(width: 420)
                 }
-            Button { move(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless).disabled(index == 0).toolTip("Raise its priority")
-            Button { move(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.borderless).disabled(index == count - 1).toolTip("Lower its priority")
-            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.borderless).foregroundStyle(.secondary).toolTip("Delete this format")
+            PriorityMoveButtons(index: index, count: count, move: move)
+            IconOnlyButton(systemImage: "minus.circle", help: "Delete this format", action: remove).buttonStyle(.borderless).foregroundStyle(.secondary)
         }
     }
 }
@@ -688,8 +687,7 @@ private struct SampleReading: View {
             Text("Try a name").font(.headline)
             TextField("File name, without the extension", text: $sample, prompt: Text("For example: (Genre) [Studio] Garden of the Moon 3"))
                 .textFieldStyle(.roundedBorder)
-            let name = sample.trimmingCharacters(in: .whitespaces)
-            if !name.isEmpty {
+            if let name = sample.nonBlank {
                 let usable = draft.usable(isVolume: isVolume)
                 let reading = usable.formats.read(name)
                 if let matched = reading.formatIndex {
@@ -746,19 +744,12 @@ private struct SaveAsView: View {
     @State private var name = ""
 
     var body: some View {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        let problem: String? = trimmed.isEmpty ? nil
-            : existing.contains(trimmed) ? "A rule set of that name already exists".ui
-            : trimmed.hasPrefix("$") ? "A name cannot start with “$”".ui
-            : trimmed.count > 100 ? "That name is too long".ui : nil
         Form {
             TextField("Name of the rule set", text: $name, prompt: Text("For example: My shelf"))
             Text("Saves what you have on screen as a new rule set. The one you started from is left alone.").secondaryNote()
-            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
-            HStack {
-                Spacer()
+            RuleNameConfirmation(name: name, existing: existing, duplicate: "A rule set of that name already exists", confirm: "Save") {
                 // 見出しは名前と同じにする(あとで直せる)。元の見出しのままだと、一覧で見分けが付かない。
-                Button("Save") { save(trimmed, trimmed) }.keyboardShortcut(.defaultAction).disabled(trimmed.isEmpty || problem != nil)
+                save($0, $0)
             }
         }
         .padding(14).frame(width: 340)

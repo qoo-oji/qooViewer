@@ -276,8 +276,9 @@ final class SidePanelBrowserState: ObservableObject {
     /// アプリ自身がファイルを動かした(型コメント)。パスで覚えているもの(表示中のフォルダ・履歴・強調する行)を付け替え、
     /// 表示中のフォルダに関わるなら読み直す。
     func handleFileSystemChange(_ change: FileSystemChange) {
+        let relocator = change.relocator()  // 履歴の件数だけ組を全部なめない
         func relocated(_ url: URL?) -> URL? {
-            guard let url, let path = change.relocatedPath(for: url.path) else { return url }
+            guard let url, let path = relocator.relocatedPath(for: url.path) else { return url }
             return URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath)
         }
         // 位置は残す(名前が変わっただけで中身は同じ)。

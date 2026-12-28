@@ -83,8 +83,7 @@ nonisolated enum ImageExporter {
     /// `dyn.…`という**動的なUTIを作って返し、nilにはならない**ため、「解決できたか」では
     /// 判定できない(以前ここにあった`?? .jpeg`のフォールバックは、そのため一度も効いていなかった)。
     static func canWrite(fileExtension ext: String) -> Bool {
-        guard let type = UTType(filenameExtension: ext), !type.isDynamic else { return false }
-        return writableTypeIdentifiers.contains(type.identifier)
+        UTType.registered(forExtension: ext).map { writableTypeIdentifiers.contains($0.identifier) } ?? false
     }
 
     /// ImageIOが書き出せる形式のUTIの一覧(起動中に変わらないので1度だけ引く)。
@@ -103,8 +102,7 @@ nonisolated enum ImageExporter {
     /// `UTType(filenameExtension:)`が動的なUTIを返すため、これが効くのは
     /// **動的なUTIになった=どの形式とも結び付いていない**場合になる。
     static func contentType(forExtension ext: String) -> UTType {
-        guard let type = UTType(filenameExtension: ext), !type.isDynamic else { return .png }
-        return type
+        .registered(forExtension: ext) ?? .png
     }
 
     // MARK: - 見開きの結合

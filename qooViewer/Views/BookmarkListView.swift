@@ -247,32 +247,6 @@ private struct ListAnchorAccessor: NSViewRepresentable {
     }
 }
 
-/// カーソルキーの上下で一覧の選択を1つ動かすときの、移動先のインデックスを求める。
-/// 左ペイン(本の一覧)と右ペイン(ページの一覧)の両方から使う共通処理。
-///
-/// - 何も選択していない状態で↓なら先頭、↑なら末尾を選ぶ(macOSの一般的な一覧の挙動)。
-/// - 端に達している場合はnilを返し、呼び出し側は何もしない(反対側へは回り込まない)。
-///
-/// ユーザー要望: 左右ペインで本・ページを選択している状態から、カーソルキーの上下で選択を
-/// 移動できるようにしたい(マウスのクリック処理が遅いのか、選択の切り替え自体が遅いのかを
-/// 切り分けたいという目的も含む)。
-private func nextSelectionIndex(
-    for direction: MoveCommandDirection, currentIndex: Int?, count: Int
-) -> Int? {
-    guard count > 0 else { return nil }
-    switch direction {
-    case .up:
-        guard let currentIndex else { return count - 1 }
-        return currentIndex > 0 ? currentIndex - 1 : nil
-    case .down:
-        guard let currentIndex else { return 0 }
-        return currentIndex < count - 1 ? currentIndex + 1 : nil
-    default:
-        // 左右方向はこの一覧では使わない(将来SwiftUIが他の方向を追加した場合も無視する)。
-        return nil
-    }
-}
-
 /// 左ペインの1行分。ブックマーク・レイアウトいずれか(または両方)のデータを持つ本の和集合。
 /// 以前のBookmarkBookGroupは「ブックマークを持つ本」だけを表していたが、レイアウト情報のみ
 /// 持つ本(ブックマークは1件も無い本)も一覧に含める必要があるため、bookmarkStore.groupsと
@@ -397,7 +371,7 @@ struct BookmarkEditorView: View {
     @Environment(\.openWindow) private var openWindow
 
     /// 左ペイン(サイドバー)の幅。ウインドウを開いた時点で登録されている本の名前の長さに応じて
-    /// onAppearで一度だけ計算する(SidebarWidthEstimator参照)。既定値220は、名前が無い/短い場合の
+    /// onAppearで一度だけ計算する(ExportColumnWidthEstimator.sidebarWidth参照)。既定値220は、名前が無い/短い場合の
     /// フォールバック。
     @State private var sidebarWidth: CGFloat = 220
     @State private var hasComputedSidebarWidth = false
@@ -784,13 +758,7 @@ struct BookmarkEditorView: View {
                 // 一覧のすぐ上に置く)。
                 .safeAreaInset(edge: .top) {
                     HStack(spacing: 4) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                        TextField("Search", text: $searchText)
-                            .textFieldStyle(.plain)
-                            // 欄の外のクリック・Return・Escでフォーカスを外す(矢印キーでの
-                            // 移動が検索欄に吸われないように。FocusReleasingField参照)。
-                            .releasesFocusOnOutsideClick()
+                        SearchFieldContent(text: $searchText, prompt: "Search", showsClearButton: false)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
@@ -813,9 +781,11 @@ struct BookmarkEditorView: View {
                     installDoubleClickMonitor()
                     guard !hasComputedSidebarWidth else { return }
                     hasComputedSidebarWidth = true
-                    sidebarWidth = SidebarWidthEstimator.idealWidth(
-                        forNames: mergedRows.map(\.displayName)
-                    )
+                    // 登録されている名前が省略表示になりがちなので、開いた時点の名前の長さに合わせて広めに開く(要望)。中身は開いた後も
+                    // 増減するが、そのたびに勝手に変わると使いにくいので 1 回だけ。上限は右ペインを圧迫しすぎないため。余白は
+                    // アイコン・「Now Reading」バッジ・件数・行の左右のぶん。
+                    sidebarWidth = ExportColumnWidthEstimator.idealWidth(
+                        for: mergedRows.map(\.displayName), minWidth: 220, maxWidth: 560, extraChrome: 90)
                     applyInitialFocus(launchCoordinator.pendingEditorInitialFocus)
                     // ウインドウを初めて開いたときも、既に選択されている行(今読んでいる本)まで
                     // スクロールしておく。Listの行がまだ実際に配置される前のタイミングでは
@@ -962,7 +932,15 @@ struct BookmarkEditorView: View {
                 editorWindowBox.window = window
                 observeWindowClose(window)
             })
-            .auxiliaryWindowPresence { isEditorWindowPresented = $0 }
+            // 閉じたら、選択・検索・確認の相手を捨てる(`Window` シーンは閉じても @State が残る ―― HistoryCleanupWindow と同じ。2026-12-28。
+            // 以前は検索の語が残り、本を開いて呼び出しても、その本が一覧に無いことがあった)。
+            .auxiliaryWindowPresence { isPresented in
+                isEditorWindowPresented = isPresented
+                guard !isPresented else { return }
+                pendingDeletion = nil
+                selectedBookID = nil
+                searchText = ""
+            }
             .editorBookOpenFailureAlert($openFailure, locale: preferences.effectiveLocale)
             .pendingBookOpenIndicator(pendingOpen)
             // 編集中の本が付け替えられた(改名・移動・自動リネーム・アプリの外での移動を見つけた付け替え)。選択と出している確認の
@@ -1228,7 +1206,7 @@ private struct ResizableColumnDivider: View {
     /// タイトル行側の実測位置報告用("header:0"など。ColumnDividerLine.measurementKey参照)。
     var measurementKey: String?
 
-    @State private var widthAtDragStart: CGFloat?
+    @State private var liveWidth: CGFloat?
 
     var body: some View {
         // バグ修正(区切り線が右に行くほどヘッダー行だけずれていく件、ユーザー報告):
@@ -1249,30 +1227,21 @@ private struct ResizableColumnDivider: View {
             .overlay(
                 // 実際に掴める判定領域は、見た目の線(1pt)より広めに取っておく
                 // (細い線そのものを正確に掴むのは難しいため)。
-                Color.clear
-                    .frame(width: 8, height: Self.height)
-                    .contentShape(Rectangle())
-                    // push/popの対応はhoverCursorが取る(HoverCursor.swift参照)。
-                    .hoverCursor(.resizeLeftRight)
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                if widthAtDragStart == nil {
-                                    widthAtDragStart = width
-                                }
-                                let proposed = (widthAtDragStart ?? width) + value.translation.width
-                                width = min(max(proposed, minWidth), maxWidth)
-                            }
-                            .onEnded { _ in
-                                widthAtDragStart = nil
-                            }
-                    )
+                PaneWidthDragHandle(
+                    currentWidth: width, range: minWidth...maxWidth, growth: .trailing,
+                    coordinateSpace: Self.coordinateSpace,
+                    liveWidth: Binding(get: { liveWidth }, set: { liveWidth = $0; if let new = $0 { width = new } }),
+                    onCommit: { _ in }
+                )
+                .frame(height: Self.height)
             )
     }
 
     /// columnHeaderRowの高さ(固定値)に合わせる。columnHeaderRow側の.frame(height:)と
     /// 同じ値を共有する。
     static let height: CGFloat = 20
+    /// 見出しの行の座標空間(PaneWidthDragHandle)。
+    static let coordinateSpace = "pageListHeader"
 }
 
 /// 選択中の本1冊分のページ一覧(右ペイン、4.2節)。
@@ -1439,7 +1408,7 @@ private struct BookmarkDetailPane: View {
         }
         let included = base.filter { $0.effectiveReadingIndex != nil }
         let excluded = base.filter { $0.effectiveReadingIndex == nil }
-            .sorted { $0.location.fileName.localizedStandardCompare($1.location.fileName) == .orderedAscending }
+            .sortedByName(\.location.fileName)
         return included + excluded
     }
 
@@ -1558,14 +1527,16 @@ private struct BookmarkDetailPane: View {
         }
     }
 
-    /// カーソルキーの上下で、右ペインのページ選択を1つ動かす(nextSelectionIndexのコメント参照)。
+    /// カーソルキーの上下で、右ペインのページ選択を1つ動かす(ユーザー要望)。端では動かない(反対側へは回り込まない)。
     /// 移動先が画面外にある場合に備えてスクロールも追従させる。
     private func movePageSelection(_ direction: MoveCommandDirection, proxy: ScrollViewProxy) {
         let rows = displayedRows
         let currentIndex = selectedPageKey.flatMap { key in rows.firstIndex { $0.pageKey == key } }
-        guard let target = nextSelectionIndex(
-            for: direction, currentIndex: currentIndex, count: rows.count
-        ) else { return }
+        // 何も選んでいなければ、↓なら先頭、↑なら末尾を選ぶ(macOSの一般的な一覧の挙動)。左右方向はこの一覧では使わない。
+        guard direction == .up || direction == .down,
+              let target = currentIndex == nil && direction == .up ? rows.indices.last : GridKeyboardNavigation.target(
+                  from: currentIndex, count: rows.count, columns: 1, direction: direction == .up ? .up : .down)
+        else { return }
         selectedPageKey = rows[target].pageKey
         proxy.scrollTo(rows[target].pageKey)
     }
@@ -1767,10 +1738,7 @@ private struct BookmarkDetailPane: View {
         // 削除は今どおり使える ―― 2026-12-16、要求 Q38・例外なし)。
         .safeAreaInset(edge: .top) {
             if !viewModel.canEdit {
-                Label("This book is in a secret folder, so changes are not saved.", systemImage: "eye.slash")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                SecretFolderNote("This book is in a secret folder, so changes are not saved.")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -1786,13 +1754,9 @@ private struct BookmarkDetailPane: View {
                     Text(warning)
                         .font(.caption)
                     Spacer()
-                    Button {
-                        viewModel.dismissReorderWarning()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                    IconOnlyButton(systemImage: "xmark.circle.fill", help: "Close") { viewModel.dismissReorderWarning() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(6)
                 .background(Color.orange.opacity(0.12))
@@ -1867,6 +1831,7 @@ private struct BookmarkDetailPane: View {
         // 高さを確保してしまって、その下のList行が表示されなくなっていた。行の高さを固定して
         // タイトル行だけがコンパクトに収まるようにする。
         .frame(height: ResizableColumnDivider.height)
+        .coordinateSpace(name: ResizableColumnDivider.coordinateSpace)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.bar)
@@ -2034,9 +1999,8 @@ private struct BookmarkDetailPane: View {
     }
 
     private func moveButton(_ systemImage: String, by offset: Int, help: String.LocalizationValue) -> some View {
-        Button { moveSelectedPage(by: offset) } label: { Image(systemName: systemImage) }
+        IconOnlyButton(systemImage: systemImage, help: help) { moveSelectedPage(by: offset) }
             .disabled(!canMoveSelectedPage(by: offset))
-            .toolTip(help)
     }
 
     private func moveSelectedPage(by offset: Int) {
@@ -2077,13 +2041,10 @@ private struct BookmarkDetailPane: View {
         let records = layoutStore.records
         let targetBookID = bookID
         Task {
-            let fileNodeIdentifier = await StoredBookLocator.fileNodeIdentifier(forBookID: targetBookID, records: records)
-            // 書く瞬間の判定(要求 Q38。この画面の本の判定 ―― 本のパスと解決した場所 ―― は `viewModel.recording`)。
-            bookmarkStore.addBookmark(
-                bookID: targetBookID, pageIndex: pageIndex, pageKey: pageKey,
-                name: "\(pagePrefix) \(pageIndex + 1)",
-                anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier), recording: viewModel.recording
-            )
+            // 書く瞬間の判定(要求 Q38)。この画面の本の判定(`viewModel.recording` ―― 本のパスと解決した場所)と、書く先の本の両方で。
+            _ = await bookmarkStore.addBookmark(
+                toUnopenedBook: targetBookID, pageIndex: pageIndex, pageKey: pageKey, name: "\(pagePrefix) \(pageIndex + 1)",
+                records: records, recording: { Recording.of(bookID: $0, leavesNoRecord: viewModel.recording == .discarded) })
         }
     }
 
@@ -2135,7 +2096,7 @@ private struct PageLayoutStateMenuButton: View {
             showMenu()
         } label: {
             HStack(spacing: 3) {
-                Text(currentState?.titleKey ?? "No Layout")
+                Text(verbatim: title(of: currentState))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 2)
@@ -2150,10 +2111,14 @@ private struct PageLayoutStateMenuButton: View {
         .frame(width: width, alignment: .leading)
     }
 
+    /// nil = 「レイアウトなし」(PageLayoutStateにはこの状態を表すケースが無い。PageLayoutState.swiftのコメント参照)。
+    private func title(of state: PageLayoutState?) -> String {
+        state?.title(locale: locale) ?? locale.text("No Layout")
+    }
+
     private func showMenu() {
-        // nil = 「レイアウトなし」(PageLayoutStateにはこの状態を表すケースが無い。PageLayoutState.swiftのコメント参照)。
         let menu = NSMenu(nodes: ([nil] + PageLayoutState.allCases).map { state in
-            .toggle(title: state?.title(locale: locale) ?? locale.text("No Layout"), state: state == currentState ? .on : .off) {
+            .toggle(title: title(of: state), state: state == currentState ? .on : .off) {
                 onChange(state)
             }
         })
@@ -2306,8 +2271,7 @@ private struct PageRowView: View {
         HStack(spacing: 10) {
             // ページ番号列。除外ページは「非表示」ラベル。
             pageNumberLabel
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .monospacedDigit()
                 .frame(width: columnWidths.pageNumber, alignment: .trailing)
 
@@ -2423,25 +2387,15 @@ private struct PageRowView: View {
                                 }
                             }
                         )
-                    Button {
-                        onDeleteBookmark(bookmark)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .toolTip("Delete Bookmark")
+                    IconOnlyButton(systemImage: "trash", help: "Delete Bookmark") { onDeleteBookmark(bookmark) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if row.effectiveReadingIndex != nil {
-                Button {
-                    onAddBookmark()
-                } label: {
-                    Image(systemName: "plus.circle")
-                }
+                IconOnlyButton(systemImage: "plus.circle", help: "Add Bookmark", action: onAddBookmark)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .toolTip("Add Bookmark")
                 // 本体の読み込みが終わるまでは追加できない。
                 //
                 // 追加するブックマークのページ番号はこの行のeffectiveReadingIndex、つまり

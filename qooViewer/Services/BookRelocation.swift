@@ -45,6 +45,12 @@ nonisolated struct BookRelocationPlan: Sendable {
             guard let new = bookIDs[old], new != old, claimed.insert(new).inserted else { continue }
             moves[old] = new
         }
+        return Self.withoutBlocked(moves, present: present)
+    }
+
+    /// 行き先に行が残る組(その行がこの付け替えで出ていかない)を、止まる組が無くなるまで外す。
+    static func withoutBlocked(_ moves: [String: String], present: Set<String>) -> [String: String] {
+        var moves = moves
         var changed = true
         while changed {
             changed = false
@@ -61,14 +67,12 @@ nonisolated struct BookRelocationPlan: Sendable {
     static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> BookRelocationPlan {
         var bookIDs: [String: String] = [:]
         var locators: [String: BookRowAnchors] = [:]
-        // 移った元の祖先を持たない本は、組を 1 つずつ当てる前に外す(パスの深さぶんの辞書引き)。以前は記録のある全冊に
+        // 索引から引く(1 冊につきパスの深さぶんの辞書引き)。以前は記録のある全冊に
         // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
         // (2026-10-05 の効率の監査 A3)。
-        let displaced = change.displacedPathSet
         let relocator = change.relocator()
         for old in knownBookIDs {
-            guard FileSystemChange.mayAffect(old, displaced: displaced),
-                  let new = relocator.relocatedPath(for: old), new != old else { continue }
+            guard let new = relocator.relocatedPath(for: old), new != old else { continue }
             bookIDs[old] = new
             let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
             guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
@@ -100,8 +104,8 @@ nonisolated struct BookRelocationPlan: Sendable {
 nonisolated enum PageKeyRelocation {
     /// `old` の本の鍵を `new` の本の鍵にする。付け替えが要らない鍵(本の中で閉じた鍵・その本の配下でない鍵)は nil。
     static func relocated(_ pageKey: String, fromBookID old: String, toBookID new: String) -> String? {
-        guard old != new, PlaceKey.pointsToFile(old), pageKey.hasPrefix(old + "/") else { return nil }
-        return new + pageKey.dropFirst(old.count)
+        guard old != new, PlaceKey.pointsToFile(old) else { return nil }
+        return PlaceKey.relativePath(of: pageKey, under: old).map { new + "/" + $0 }
     }
 
     /// 付け替え漏れの鍵(2026-09-21 より前に移した本の行)を、いまの本のページから求め直す。
@@ -115,11 +119,10 @@ nonisolated enum PageKeyRelocation {
     /// - Returns: 直す鍵 → 新しい鍵。
     static func repairs(forStaleKeys keys: [String], bookID: String, currentPageKeys: [String]) -> [String: String] {
         guard PlaceKey.pointsToFile(bookID) else { return [:] }
-        let prefix = bookID + "/"
         let current = Set(currentPageKeys)
-        let relatives = Set(currentPageKeys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(bookID.count)) })
+        let relatives = Set(currentPageKeys.compactMap { PlaceKey.relativePath(of: $0, under: bookID).map { "/" + $0 } })
         guard !relatives.isEmpty else { return [:] }
-        let stale = Set(keys.filter { $0.hasPrefix("/") && !$0.hasPrefix(prefix) && !current.contains($0) })
+        let stale = Set(keys.filter { PlaceKey.pointsToFile($0) && !PlaceKey.path($0, isAtOrUnder: bookID) && !current.contains($0) })
         guard !stale.isEmpty else { return [:] }
         var rootsByKey: [String: Set<String>] = [:]
         for key in stale {
@@ -223,14 +226,22 @@ nonisolated struct BookRelocationNotice: Sendable {
 /// 書き込みの宛先は付け替えの知らせ(`.booksDidRelocate`)でだけ動かす。作ってから `current` を読むまでの間だけ知らせを受ける。
 @MainActor
 final class BookIDFollower {
-    private(set) var current: String
+    private let original: String
+    private var notices: [BookRelocationNotice] = []
     private var observer: AnyCancellable?
 
-    init(_ bookID: String) {
-        current = bookID
+    var current: String { current(of: original) }
+
+    /// 何冊もまとめて待つときは、控え 1 つで引く。
+    func current(of bookID: String) -> String { notices.reduce(bookID) { $1.current($0) } }
+
+    /// 待つ前の場所で求めたもの(手がかり)。移っていたら nil ―― 別のボリュームへ写して消した本では、消えたファイルのものになる。
+    func unlessMoved<T>(_ value: T?) -> T? { current == original ? value : nil }
+
+    init(_ bookID: String = "") {
+        original = bookID
         observer = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] note in
-            guard let self, let notice = BookRelocationNotice(note) else { return }
-            self.current = notice.current(self.current)
+            if let notice = BookRelocationNotice(note) { self?.notices.append(notice) }
         }
     }
 }

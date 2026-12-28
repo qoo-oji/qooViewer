@@ -151,9 +151,38 @@ enum LibraryImportExportService {
             file.libraries = await exportCollections(stores: stores)
         }
         if selection.contains(.readingStates) {
-            file.readingStates = await exportReadingStates(
-                stores: stores
-            )
+            // 読書位置をすべて書き出す。`BookReadingState` はファイルノード識別子を持たないので、
+            // 同じ本のレイアウト設定が覚えているものを使い、無ければその場で実ファイルから取る
+            // (`exportLayouts` と同じ手順)。識別子が取れなくても bookID(パス)で書き出す ――
+            // メタデータと同じで、実ファイルが今そこに無くても書き出せることに意味がある。
+            // 全部の行を書き出す(以前の全件フェッチと同じ)。
+            let states = stores.records.all(ReadingStateRow.self).map(\.row)
+            // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
+            var entries: [ExportedBookReadingState] = []
+            var missing: [(index: Int, bookID: String)] = []
+            // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
+            let anchors = stores.layouts.records.anchorsNow(for: states.map(\.bookID))
+            for state in states {
+                let identifier = anchors[state.bookID]?.fileNodeIdentifier
+                if identifier == nil { missing.append((entries.count, state.bookID)) }
+                entries.append(ExportedBookReadingState(
+                    bookID: state.bookID,
+                    lastPageIndex: state.lastPageIndex,
+                    lastPageKey: state.lastPageKey,
+                    displayMode: state.displayModeRaw,
+                    readingDirection: state.readingDirectionRaw,
+                    scalingMode: state.scalingModeRaw,
+                    updatedAt: state.updatedAt,
+                    recordedPageCount: state.recordedPageCount,
+                    recordedSourceModificationDate: state.recordedSourceModificationDate,
+                    recordedSourceFileSize: state.recordedSourceFileSize,
+                    isAtLastPage: state.isAtLastPage ? true : nil
+                ).identified(by: identifier))
+            }
+            for (pending, found) in zip(missing, await StoredBookLocator.identify(missing.map(\.bookID), records: stores.layouts.records)) {
+                if let identifier = found?.identifier { entries[pending.index].fileNodeIdentifier = identifier }
+            }
+            file.readingStates = entries.sorted { $0.bookID < $1.bookID }
         }
         if selection.contains(.smartLibrary) {
             file.smartLibrary = exportSmartLibrary(stores: stores)
@@ -329,7 +358,7 @@ enum LibraryImportExportService {
         }
         if let smart = file.smartLibrary, policy(.smartLibrary) != .ignore {
             // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
-            let importable = await BackupFolderPaths.importable(smart.folderPaths.map(PlaceKey.trimmingTrailingSlashes))
+            let importable = await BackupFolderPaths.importable(smart.folderPaths.map { PlaceKey.spelling(of: $0) })
             let added = stores.smartLibrary.importBackup(
                 shelves: smart.shelves, folderPaths: smart.folderPaths,
                 pins: decodePins(smart.pins), replacingExisting: policy(.smartLibrary) == .overwrite, importable: importable
@@ -342,7 +371,7 @@ enum LibraryImportExportService {
             let rules = browser.autoRenameRules.map(\.rule)
             // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
             let importable = await BackupFolderPaths.importable(
-                browser.favoriteLocationPaths.map(FavoriteLocationStore.importPath(for:))
+                browser.favoriteLocationPaths.map { PlaceKey.spelling(of: $0) }
                     + rules.flatMap { $0.targets.map(\.path) }
             )
             summary.fileBrowserImportedLocations += stores.favoriteLocations.importBackup(
@@ -371,23 +400,13 @@ enum LibraryImportExportService {
         // 「起動時のフォルダ: よく使う項目」の相手を、取り込んだ一覧の id に合わせ直す(2026-10-04 の監査 ST-12。設定の id は
         // 書き出した側の項目のもの)。よく使う項目か設定のどちらかを取り込んだときだけ。
         if (file.fileBrowser != nil && policy(.fileBrowser) != .ignore) || (file.settings != nil && policy(.settings) != .ignore) {
-            stores.favoriteLocations.reconcileStartupFavorite(
-                preferences: stores.preferences, exportedPath: file.fileBrowser?.startupFavoritePath
-            )
+            // 設定の id が今の一覧のどれでもなく、書き出した側で選んでいた項目のパスが一覧にあれば、その項目の id を入れる。
+            // パスを持たない以前の JSON では何もしない(推測で別の項目を選ばない)。
+            if stores.favoriteLocations.item(idString: stores.preferences.fileBrowserStartupFavoriteID) == nil,
+               let path = file.fileBrowser?.startupFavoritePath, let match = stores.favoriteLocations.items.folder(at: path) {
+                stores.preferences.fileBrowserStartupFavoriteID = match.id.uuidString
+            }
         }
         return summary
-    }
-
-    /// 件数ぶんのループ(保存データの読み込みの段)で、ときどきメインを譲る(2026-10-06 の応答性の点検 R4-2)。`Task.yield()` ではなく
-    /// 眠る ―― 譲った先がメインキューの同じ汲み出しの中で戻ってくると、入力・描画が挟まらない(`BookMetadataStore.upsertAllInBatches`)。
-    ///
-    /// - Returns: 譲ったか。**譲った後は、段の頭で取った行の控え(識別子の索引・行の辞書)を取り直すこと** ―― 譲っている間にほかの
-    ///   ウインドウが行を消す・作る(本を開いたビューアが読書位置の行を消し直す、など)ので、古い控えのまま使うと消えた行へ書く・
-    ///   同じ本の行を 2 つ作る(コードレビュー)。
-    @discardableResult
-    static func yieldPeriodically(_ index: Int) async -> Bool {
-        guard index > 0, index.isMultiple(of: 200) else { return false }
-        try? await Task.sleep(for: .milliseconds(1))
-        return true
     }
 }

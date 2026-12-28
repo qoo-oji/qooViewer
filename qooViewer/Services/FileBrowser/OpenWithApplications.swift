@@ -75,7 +75,7 @@ final class OpenWithApplications {
         // 覚えて種類ごとの控え(`cache`)を捨てる ―― 次にメニューを開いたときから読んだ名前になる。
         let mounts = FileSystem.volumes()
         func readsDetails(_ appURL: URL) -> Bool {
-            !mounts.traits(of: appURL).mayStall && !mounts.isOnDisconnectedVolume(appURL)
+            !mounts.mayStall(at: appURL)
         }
         loadDetails(of: all.filter(readsDetails))
         func candidate(for appURL: URL) -> Candidate {
@@ -113,7 +113,7 @@ final class OpenWithApplications {
         if let cached = iconCache[path] { return cached }
         // ネットワーク上のアプリの絵はアプリの中を読むので、種類の絵で代える(applications(for:) と同じ理由)。
         let mounts = FileSystem.volumes()
-        if mounts.traits(of: application.url).mayStall || mounts.isOnDisconnectedVolume(application.url) {
+        if mounts.mayStall(at: application.url) {
             let generic = Self.sized(NSWorkspace.shared.icon(for: .applicationBundle))
             iconCache[path] = generic
             return generic
@@ -201,7 +201,7 @@ final class OpenWithApplications {
     /// 「その他…」。アプリケーションフォルダでアプリを選んでもらい、選ばれたら`then`へ渡す。LaunchServices の候補に無いアプリは
     /// サンドボックスから開けないことがある(型コメント)。パネルは右クリックされたウインドウのシート(2026-09-27。WindowSheet)。
     /// - Parameter itemNames: 開く項目の名前(パネルの文に入れる。Finder の「書類“…”を開くアプリケーションを選択します。」と同じ文)。
-    static func chooseApplication(locale: Locale, itemNames: [String] = [], then: @escaping (URL) -> Void) {
+    static func chooseApplication(locale: Locale, itemNames: [String], then: @escaping (URL) -> Void) {
         WindowSheet.beginChoosing(choosingPanel(locale: locale, itemNames: itemNames)) { urls in
             guard let url = urls?.first else { return }
             then(url)
@@ -214,9 +214,9 @@ final class OpenWithApplications {
             prompt: locale.text("Open"),
             startingAt: URL(fileURLWithPath: "/Applications", isDirectory: true)
         )
-        panel.message = itemNames.count == 1
-            ? locale.text("Choose an application to open the document “%@”.", itemNames[0])
-            : locale.text("Choose an application to open the %lld items.", max(itemNames.count, 1))
+        panel.message = locale.text(
+            count: itemNames.count, name: itemNames[0], one: "Choose an application to open the document “%@”.",
+            many: "Choose an application to open the %lld items.")
         return panel
     }
 
@@ -240,17 +240,14 @@ final class OpenWithApplications {
         _ candidates: [Candidate], default defaultCandidate: Candidate?, excludingBundleIdentifier excluded: String?
     ) -> [Application] {
         var seenIDs = Set<String>()
-        var seenPaths = Set<String>()
+        var seenPlaces = Set<PlaceKey>()
         var result: [Application] = []
         func accept(_ candidate: Candidate) -> Bool {
             if let id = candidate.bundleIdentifier {
                 if id == excluded || seenIDs.contains(id) { return false }
                 seenIDs.insert(id)
             }
-            let path = candidate.url.standardizedFileURL.path
-            if seenPaths.contains(path) { return false }
-            seenPaths.insert(path)
-            return true
+            return seenPlaces.insert(PlaceKey(candidate.url)).inserted
         }
         if let defaultCandidate, accept(defaultCandidate) {
             result.append(Application(
@@ -258,9 +255,7 @@ final class OpenWithApplications {
                 bundleIdentifier: defaultCandidate.bundleIdentifier, isDefault: true
             ))
         }
-        let others = candidates.filter(accept).sorted {
-            $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
+        let others = candidates.filter(accept).sortedByName(\.name)
         result += others.map {
             Application(url: $0.url, name: $0.name, bundleIdentifier: $0.bundleIdentifier, isDefault: false)
         }

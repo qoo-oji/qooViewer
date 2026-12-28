@@ -34,8 +34,7 @@ extension FileOperationError: LocalizedError {
         case let .trashUnavailable(url):
             return locale.text("The volume containing “%@” doesn’t have a Trash.", url.lastPathComponent)
         case let .timedOut(seconds):
-            let shown = seconds < 1 ? String(format: "%.1f", seconds) : String(Int(seconds))
-            return locale.text("The volume didn’t respond within %@ seconds.", shown)
+            return ItemProblem.timedOut(seconds: seconds).errorDescription
         case let .invalidName(_, reason):
             return reason.errorDescription
         case let .pathTooLong(item, resultingBytes, limitBytes):

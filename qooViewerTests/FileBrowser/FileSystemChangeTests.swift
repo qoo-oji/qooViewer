@@ -29,8 +29,26 @@ struct FileSystemChangeTests {
         #expect(!change.displaces("/w/c"))
     }
 
-    @Test("索引で引く付け替え(relocator)は、組を順になめる relocatedPath と同じ答えを返す(起きた順・同じ時点の写しの両方。2026-10-05 の効率の監査)")
-    func relocatorMatchesRelocatedPath() {
+    @Test("索引で引く付け替えは、組を順になめて当てるのと同じ答えを返す(起きた順・同じ時点の写しの両方。2026-10-05 の効率の監査)")
+    func relocatorMatchesWalkingTheRelocationsInOrder() {
+        /// 組を順になめて当てる(同じ時点の写しなら、いちばん深く当たる組を 1 つだけ)。
+        func walked(_ change: FileSystemChange, _ path: String) -> String? {
+            let destination = { (relocation: FileSystemChange.Relocation) in PlaceKey.trimmingTrailingSlashes(relocation.to.path) }
+            var current = PlaceKey.trimmingTrailingSlashes(path)
+            if change.relocationsAreSimultaneous {
+                let hits = change.relocations.filter { PlaceKey(path: current).isAtOrUnder(PlaceKey($0.from)) }
+                guard let depth = hits.map({ PlaceKey($0.from).depth }).max(),
+                      let best = hits.first(where: { PlaceKey($0.from).depth == depth }) else { return nil }
+                return PlaceKey.respell(current, from: best.from.path, to: destination(best))
+            }
+            var changed = false
+            for relocation in change.relocations {
+                guard let moved = PlaceKey.respell(current, from: relocation.from.path, to: destination(relocation)) else { continue }
+                current = moved
+                changed = true
+            }
+            return changed ? current : nil
+        }
         var seed: UInt64 = 42
         func next(_ bound: Int) -> Int {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
@@ -50,13 +68,13 @@ struct FileSystemChangeTests {
             let relocator = change.relocator()
             for _ in 0..<30 {
                 let path = randomPath() + (next(3) == 0 ? "/" : "")
-                #expect(relocator.relocatedPath(for: path) == change.relocatedPath(for: path), "\(relocations) \(path)")
+                #expect(relocator.relocatedPath(for: path) == walked(change, path), "\(relocations) \(path)")
             }
-            #expect(relocator.relocatedPath(for: "/") == change.relocatedPath(for: "/"))
+            #expect(relocator.relocatedPath(for: "/") == walked(change, "/"))
         }
         // 根(/)そのものが移ったとき(起こりえないが、祖先の辿りの終わりを確かめる)。
         let root = FileSystemChange(relocations: [.init(from: URL(fileURLWithPath: "/"), to: URL(fileURLWithPath: "/x"))])
-        #expect(root.relocator().relocatedPath(for: "/a/b") == root.relocatedPath(for: "/a/b"))
+        #expect(root.relocatedPath(for: "/a/b") == walked(root, "/a/b"))
     }
 
     @Test("読み直すのは、直下が変わった・直下のフォルダの中身が変わった・自身か祖先が無くなったフォルダだけ")

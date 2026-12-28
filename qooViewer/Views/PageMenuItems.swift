@@ -16,3 +16,22 @@ struct PageRotationMenuItems: View {
             .disabled(!hasOverride)
     }
 }
+
+/// 「レイアウト」の 1 ページ分の項目(設計コンセプト 3.2 節。メニューバーと右クリックメニュー)。「レイアウト情報を削除」は、記録の
+/// あるページでだけ出す。
+struct PageLayoutMenuItems: View {
+    let hasOverride: Bool
+    let set: (PageLayoutState) -> Void
+    let clear: () -> Void
+
+    var body: some View {
+        Button("Set as Single Page") { set(.single) }
+        Button("Set as Spread Right Page") { set(.spreadRight) }
+        Button("Set as Spread Left Page") { set(.spreadLeft) }
+        Button("Set as Excluded (Hidden)") { set(.excluded) }
+        if hasOverride {
+            Divider()
+            Button("Delete Layout Info", action: clear)
+        }
+    }
+}

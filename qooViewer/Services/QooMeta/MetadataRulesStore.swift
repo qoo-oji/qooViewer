@@ -112,15 +112,18 @@ final class MetadataRulesStore {
 
     /// 画面で変えた規則(差分を、操作しやすい形で)。
     var changes: RuleChanges {
-        guard !rulesDiff.isEmpty else { return .none }
-        // 規則の窓は、描くたびに何度もこれを読む。差分の文字が同じあいだは、JSON を読み直さない。
-        if let parsed = parsedChanges, parsed.text == rulesDiff { return parsed.changes }
-        let changes = (try? RuleChanges(data: Data(rulesDiff.utf8))) ?? .none
-        parsedChanges = (rulesDiff, changes)
+        (try? parsedDiff.get()) ?? .none
+    }
+
+    /// 差分を読んだもの。規則の窓は、描くたびに何度もこれを読む。差分の文字が同じあいだは、JSON を読み直さない。
+    private var parsedDiff: Result<RuleChanges, any Error> {
+        if let lastParsed, lastParsed.text == rulesDiff { return lastParsed.changes }
+        let changes = Result { rulesDiff.isEmpty ? .none : try RuleChanges(data: Data(rulesDiff.utf8)) }
+        lastParsed = (rulesDiff, changes)
         return changes
     }
 
-    @ObservationIgnored private var parsedChanges: (text: String, changes: RuleChanges)?
+    @ObservationIgnored private var lastParsed: (text: String, changes: Result<RuleChanges, any Error>)?
 
     /// 保存してある差分が、差分としても読めない(JSON が壊れている・`base`/`kind` が違う)ときの理由。読めれば nil。
     ///
@@ -128,13 +131,8 @@ final class MetadataRulesStore {
     /// そのまま 1 か所変えると「変更なし + その 1 か所」で組み立てた差分が保存され、設定ファイルから文字のまま持ち続けていた
     /// 差分(型コメント)が写しも無く消えた。直すのは JSON の欄(差分を丸ごと書き直す)か、すべてを既定に戻すことだけにする。
     private var unparsableDiffIssue: String? {
-        guard !rulesDiff.isEmpty else { return nil }
-        do {
-            _ = try RuleChanges(data: Data(rulesDiff.utf8))
-            return nil
-        } catch {
-            return error.description
-        }
+        if case .failure(let error) = parsedDiff { return "\(error)" }
+        return nil
     }
 
     /// 差分としても読めない保存済みの差分(文字のまま)。読めれば nil。JSON の欄はこれを丸ごと見せ、丸ごと書き直させる。
@@ -152,13 +150,12 @@ final class MetadataRulesStore {
     func setRulesDiff(_ text: String, for half: RuleChanges.Half) -> [String] {
         if let refusal = refusalForUnparsableDiff { return refusal }
         var next = changes
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            next.reset(half)
+        if let diff = text.nonBlank {
+            do { try next.replace(half, with: Data(diff.utf8)) } catch { return [error.description] }
         } else {
-            do { try next.replace(half, with: Data(trimmed.utf8)) } catch { return [error.description] }
+            next.reset(half)
         }
-        return setRulesDiff(next.isEmpty ? "" : String(decoding: next.data(), as: UTF8.self))
+        return setChanges(next)
     }
 
     /// その半分で、既定から変えている所の数(窓の下の帯に出す)。
@@ -201,7 +198,7 @@ final class MetadataRulesStore {
     @discardableResult
     func setRulesDiff(_ text: String, keepingUnreadable: Bool = false, saving: Bool = true) -> [String] {
         guard isLoaded else { return ["The metadata rules are still being read. Try again in a moment.".ui] }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = text.trimmed
         let previousHash = rules.contentHash
         defer {
             if rules.contentHash != previousHash {
@@ -216,22 +213,24 @@ final class MetadataRulesStore {
             if saving { save() }
             return []
         }
-        guard let builtIn = try? BuiltInRules.bundled() else {
-            if keepingUnreadable { rulesDiff = trimmed }
-            return ["The bundled rules could not be read".ui]
-        }
-        let compiled = CompiledRules.compile(RuleSources(builtIn: builtIn, userChanges: Data(trimmed.utf8)),
-                                             dictionaries: Set(Self.dictionaryNames))
+        let compiled = Self.compile(trimmed)
+        ruleIssues = compiled.issues
         guard let compiledRules = compiled.rules else {
-            ruleIssues = compiled.errors.map(\.description)
             if keepingUnreadable { rulesDiff = trimmed }
             return ruleIssues
         }
         rulesDiff = trimmed
         rules = compiledRules
-        ruleIssues = compiled.warnings.map(\.description)
         if saving { save() }
         return []
+    }
+
+    /// 同梱の規則に差分を重ねて組み立てる。組み立てられなければ `rules` は nil で、`issues` はその理由(組み立てられたら注意)。
+    private static func compile(_ diff: String) -> (rules: CompiledRules?, issues: [String]) {
+        guard let builtIn = try? BuiltInRules.bundled() else { return (nil, ["The bundled rules could not be read".ui]) }
+        let compiled = CompiledRules.compile(RuleSources(builtIn: builtIn, userChanges: Data(diff.utf8)),
+                                             dictionaries: Set(dictionaryNames))
+        return (compiled.rules, (compiled.rules == nil ? compiled.errors : compiled.warnings).map(\.description))
     }
 
     /// 規則が名前で指せる辞書(辞書そのものは読まない ―― 組み立ては名前だけで確かめる)。
@@ -458,8 +457,7 @@ final class MetadataRulesStore {
             return .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
         }
         // 差分としても読めない差分を持ち続けるなら、書き直される前に写しを残す(`unparsableDiffIssue`)。
-        let diff = stored.rulesDiff.trimmingCharacters(in: .whitespacesAndNewlines)
-        let unparsable = !diff.isEmpty && (try? RuleChanges(data: Data(diff.utf8))) == nil
+        let unparsable = stored.rulesDiff.nonBlank.map { (try? RuleChanges(data: Data($0.utf8))) == nil } ?? false
         guard stored.skippedSomething || unparsable else { return .read(stored, copy: nil) }
         return .read(stored, copy: .some(document.folder.keepAside(document.name, using: access)))
     }
@@ -518,12 +516,9 @@ final class MetadataRulesStore {
     /// 保存データの JSON から読んだ規則の差分で置き換える。誤りがあれば置き換えずに理由を返す。
     @discardableResult
     func replaceRules(withBundle text: String) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return setRulesDiff("") }
-        guard let builtIn = try? BuiltInRules.bundled() else { return ["The bundled rules could not be read".ui] }
-        let compiled = CompiledRules.compile(RuleSources(builtIn: builtIn, userChanges: Data(trimmed.utf8)),
-                                             dictionaries: Set(Self.dictionaryNames))
-        guard compiled.rules != nil else { return compiled.errors.map(\.description) }
+        guard let trimmed = text.nonBlank else { return setRulesDiff("") }
+        let compiled = Self.compile(trimmed)
+        guard compiled.rules != nil else { return compiled.issues }
         return setRulesDiff(trimmed)
     }
 
@@ -532,7 +527,7 @@ final class MetadataRulesStore {
     /// qooMeta が読めない書式は外し、説明に書き残す(`migrateLegacyFormatsIfNeeded` と同じ扱い)。
     @discardableResult
     func importLegacyFilenameFormats(_ formats: [String]) -> [String] {
-        let cleaned = formats.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let cleaned = formats.compactMap(\.nonBlank)
         guard !cleaned.isEmpty else { return [] }
         let (usable, unusable) = Self.partitionLegacyFormats(cleaned)
         guard !usable.isEmpty else {

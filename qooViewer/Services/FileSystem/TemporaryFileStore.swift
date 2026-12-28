@@ -39,15 +39,12 @@ nonisolated enum TemporaryFileStore {
     static let sessionDirectory: URL = FileManager.default.temporaryDirectory
         .appendingPathComponent("\(sessionDirectoryPrefix)\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
 
-    /// 一時ファイルの置き場所を1つ払い出す(ファイル自体はまだ作らない)。
-    /// セッションのディレクトリが無ければここで作る。作成に失敗した場合は、呼び出し側の
-    /// `Data.write(to:)`が失敗してその入れ子の書庫が飛ばされるだけで、他には影響しない
-    /// (従来の、`tmp/`直下への書き込みに失敗した場合と同じ扱い)。
-    static func makeFileURL(extension ext: String) -> URL {
-        try? FileManager.default.createDirectory(at: sessionDirectory, withIntermediateDirectories: true)
-        return sessionDirectory
-            .appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension(ext)
+    /// 一時ファイルの置き場所を1つ払い出す(ファイル自体はまだ作らない)。`folder` が無ければここで作る。
+    /// - Parameter ext: 付ける拡張子(空なら付けない)。
+    static func makeFileURL(extension ext: String, in folder: URL = sessionDirectory) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(UUID().uuidString, isDirectory: false)
+        return ext.isEmpty ? url : url.appendingPathExtension(ext)
     }
 
     /// ネットワークボリュームの写しの拡張子(`StagedFileSource` が `makeFileURL(extension:)` へ渡す。`temporaryUsage` が写しを見分ける)。
@@ -69,17 +66,13 @@ nonisolated enum TemporaryFileStore {
     ///
     /// ディレクトリの列挙と削除を伴うため、メインスレッドで呼ばないこと
     /// (窓口の `FileSystem.prepareAtLaunch` が FileSystem の上で呼ぶ)。`root` はテストが自分の一時フォルダを渡す口。
-    static func removeStaleSessionDirectories(in root: URL = FileManager.default.temporaryDirectory) {
-        let fileManager = FileManager.default
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
-        ) else { return }
+    static func removeStaleSessionDirectories(in root: URL = FileManager.default.temporaryDirectory, using access: borrowing FileAccess) {
+        for entry in staleEntries(in: root, using: access) { try? FileManager.default.removeItem(at: entry.url) }
+    }
 
-        for entry in entries {
-            let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-            guard isStaleEntry(entry, isDirectory: isDirectory) else { continue }
-            try? fileManager.removeItem(at: entry)
-        }
+    /// `root` の直下にある、他のセッションの残骸(`isStaleEntry`)。
+    fileprivate static func staleEntries(in root: URL, using access: borrowing FileAccess) -> [ListedItem] {
+        ((try? access.list(root, ListOptions(), [.kind])) ?? []).filter { isStaleEntry($0.url, isDirectory: $0.info.kind == .folder) }
     }
 
     /// `tmp/`直下のエントリが、**他の(もう生きていない)セッションの残骸**か。
@@ -149,10 +142,7 @@ nonisolated extension FileAccess {
     /// 作らない(書くのは機能 ―― 書庫の取り出し)。持ち主が手放したら消え、終わり損ねても次の起動で片付く。
     /// - Parameter fileExtension: 付ける拡張子(空なら付けない)。
     func temporaryFile(extension fileExtension: String) throws -> TemporaryFile {
-        let folder = TemporaryFileStore.sessionDirectory
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent(UUID().uuidString, isDirectory: false)
-        return TemporaryFile(url: fileExtension.isEmpty ? url : url.appendingPathExtension(fileExtension))
+        TemporaryFile(url: try TemporaryFileStore.makeFileURL(extension: fileExtension))
     }
 
     /// この起動の一時の場所を丸ごと消す(終了の時。`QooViewerApp.cleanUpAtTermination`)。`folder` はテストが自分の一時フォルダを渡す口。
@@ -185,9 +175,7 @@ nonisolated extension FileSystem {
         extension fileExtension: String, in folder: URL = TemporaryFileStore.sessionDirectory,
         _ fill: (_ write: (Data) throws -> Void) throws -> Void
     ) throws -> TemporaryFile {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var url = folder.appendingPathComponent(UUID().uuidString, isDirectory: false)
-        if !fileExtension.isEmpty { url.appendPathExtension(fileExtension) }
+        let url = try TemporaryFileStore.makeFileURL(extension: fileExtension, in: folder)
         // 書き出しより先に持ち主を作る(この後どこで失敗しても、書きかけは手放した時点で消える)。
         let file = TemporaryFile(url: url)
         let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
@@ -195,19 +183,11 @@ nonisolated extension FileSystem {
         defer { close(descriptor) }
         let flushSize = 1 << 20
         var pending = Data()
+        var position: UInt64 = 0
         func flush() throws {
-            var offset = 0
-            while offset < pending.count {
-                let written = pending.withUnsafeBytes { raw in
-                    Darwin.write(descriptor, raw.baseAddress! + offset, raw.count - offset)
-                }
-                guard written >= 0 else {
-                    let code = errno
-                    if code == EINTR { continue }
-                    throw ItemProblem(errno: code)
-                }
-                offset += written
-            }
+            let code = pwriteFully(fd: descriptor, offset: position, pending)
+            guard code == 0 else { throw ItemProblem(errno: code) }
+            position += UInt64(pending.count)
             pending.removeAll(keepingCapacity: true)
         }
         do {
@@ -250,44 +230,38 @@ nonisolated extension FileAccess {
     ) -> TemporaryUsage? {
         var usage = TemporaryUsage()
         // 前の起動の残りは直下の一覧で決める(`removeStaleSessionDirectories` と同じ基準)。中身の量は下の 1 回の走査で数える。
-        var staleFolders: [String] = []
-        if let entries = try? FileManager.default.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
-        ) {
-            for entry in entries {
-                let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
-                guard TemporaryFileStore.isStaleEntry(entry, isDirectory: isDirectory) else { continue }
-                usage.staleEntryCount += 1
-                if isDirectory { staleFolders.append(PlaceKey(entry).value) }
-            }
-        }
-        let keys = DiskFootprint.resourceKeys.union([.isRegularFileKey, .isSymbolicLinkKey])
-        guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [])
-        else { return usage }
-        let rootPath = PlaceKey(root).value
-        let sessionPath = PlaceKey(session).value
-        for case let url as URL in enumerator {
-            if Cancellation.isRequestedInCurrentScope { return nil }
-            guard let values = try? url.resourceValues(forKeys: keys), values.isSymbolicLink != true, values.isRegularFile == true
-            else { continue }
-            let size = DiskFootprint.bytes(values)
-            usage.totalBytes += size
-            let path = PlaceKey(url).value
-            if path.hasPrefix(sessionPath + "/") {
-                if url.pathExtension == TemporaryFileStore.stagedFileExtension {
-                    usage.stagedBytes += size
-                    usage.stagedFileCount += 1
-                } else {
-                    usage.nestedBytes += size
-                    usage.nestedFileCount += 1
+        let staleEntries = TemporaryFileStore.staleEntries(in: root, using: self)
+        usage.staleEntryCount = staleEntries.count
+        let staleFolders = Set(staleEntries.filter { $0.info.kind == .folder }.map { PlaceKey($0.url) })
+        let rootKey = PlaceKey(root)
+        let sessionKey = PlaceKey(session)
+        do {
+            try forEachItem(in: root, .wholeTree, DiskFootprint.fields.union(.kind)) { item in
+                guard item.info.kind == .file else { return .continue }
+                let size = DiskFootprint.bytes(item.info)
+                usage.totalBytes += size
+                let key = PlaceKey(item.url)
+                if key.isAtOrUnder(sessionKey) {
+                    if item.url.pathExtension == TemporaryFileStore.stagedFileExtension {
+                        usage.stagedBytes += size
+                        usage.stagedFileCount += 1
+                    } else {
+                        usage.nestedBytes += size
+                        usage.nestedFileCount += 1
+                    }
+                } else if key.isAtOrUnder(anyOf: staleFolders) {
+                    usage.staleBytes += size
+                } else if key.parent == rootKey,
+                          TemporaryFileStore.isStaleEntry(item.url, isDirectory: false) {
+                    // 直下の旧形式の残骸(`<UUID>.<書庫拡張子>`)。
+                    usage.staleBytes += size
                 }
-            } else if staleFolders.contains(where: { path.hasPrefix($0 + "/") }) {
-                usage.staleBytes += size
-            } else if PlaceKey(url.deletingLastPathComponent()).value == rootPath,
-                      TemporaryFileStore.isStaleEntry(url, isDirectory: false) {
-                // 直下の旧形式の残骸(`<UUID>.<書庫拡張子>`)。
-                usage.staleBytes += size
+                return .continue
             }
+        } catch is CancellationError {
+            return nil
+        } catch {
+            // 一時フォルダを読めない(数えた分だけ)。
         }
         return usage
     }

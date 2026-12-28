@@ -165,25 +165,15 @@ jobs:
           rm -f /tmp/qooViewerTestVolumes-status.log
           scripts/test/test-volumes.sh attach
           scripts/test/test-volumes.sh status
+          timing=$(scripts/test/timing-suites.sh skip)
+          read -ra timing_args <<< "$timing"
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
             -configuration Debug \
             -destination "${{ matrix.destination }}" \
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
-            -skip-testing:qooViewerTests/RecordsTimingTests \
-            -skip-testing:qooViewerTests/RecordExecutorTimingTests \
-            -skip-testing:qooViewerTests/CollectionStageFiveTimingTests \
-            -skip-testing:qooViewerTests/CollectionStageSevenTimingTests \
-            -skip-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
-            -skip-testing:qooViewerTests/DocumentsTimingTests \
-            -skip-testing:qooViewerTests/FileSystemTimingTests \
-            -skip-testing:qooViewerTests/VolumeTimingTests \
-            -skip-testing:qooViewerTests/ReadSideTimingTests \
-            -skip-testing:qooViewerTests/WriteSideTimingTests \
-            -skip-testing:qooViewerTests/ItemChangesTimingTests \
-            -skip-testing:qooViewerTests/BookListsTimingTests \
-            -skip-testing:qooViewerTests/SavedDataWritersTimingTests \
+            "${timing_args[@]}" \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
             | xcbeautify --renderer github-actions
@@ -195,6 +185,8 @@ jobs:
         if: matrix.configuration == 'Debug'
         run: |
           set -o pipefail
+          timing=$(scripts/test/timing-suites.sh only)
+          read -ra timing_args <<< "$timing"
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
             -configuration Debug \
             -destination "${{ matrix.destination }}" \
@@ -202,19 +194,7 @@ jobs:
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/TimingTests.xcresult" \
             -parallel-testing-enabled NO \
-            -only-testing:qooViewerTests/RecordsTimingTests \
-            -only-testing:qooViewerTests/RecordExecutorTimingTests \
-            -only-testing:qooViewerTests/CollectionStageFiveTimingTests \
-            -only-testing:qooViewerTests/CollectionStageSevenTimingTests \
-            -only-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
-            -only-testing:qooViewerTests/DocumentsTimingTests \
-            -only-testing:qooViewerTests/FileSystemTimingTests \
-            -only-testing:qooViewerTests/VolumeTimingTests \
-            -only-testing:qooViewerTests/ReadSideTimingTests \
-            -only-testing:qooViewerTests/WriteSideTimingTests \
-            -only-testing:qooViewerTests/ItemChangesTimingTests \
-            -only-testing:qooViewerTests/BookListsTimingTests \
-            -only-testing:qooViewerTests/SavedDataWritersTimingTests \
+            "${timing_args[@]}" \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions
@@ -411,25 +391,15 @@ jobs:
           rm -f /tmp/qooViewerTestVolumes-status.log
           scripts/test/test-volumes.sh attach
           scripts/test/test-volumes.sh status
+          timing=$(scripts/test/timing-suites.sh skip)
+          read -ra timing_args <<< "$timing"
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
             -configuration Debug \
             -destination "platform=macOS" \
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/Tests.xcresult" \
-            -skip-testing:qooViewerTests/RecordsTimingTests \
-            -skip-testing:qooViewerTests/RecordExecutorTimingTests \
-            -skip-testing:qooViewerTests/CollectionStageFiveTimingTests \
-            -skip-testing:qooViewerTests/CollectionStageSevenTimingTests \
-            -skip-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
-            -skip-testing:qooViewerTests/DocumentsTimingTests \
-            -skip-testing:qooViewerTests/FileSystemTimingTests \
-            -skip-testing:qooViewerTests/VolumeTimingTests \
-            -skip-testing:qooViewerTests/ReadSideTimingTests \
-            -skip-testing:qooViewerTests/WriteSideTimingTests \
-            -skip-testing:qooViewerTests/ItemChangesTimingTests \
-            -skip-testing:qooViewerTests/BookListsTimingTests \
-            -skip-testing:qooViewerTests/SavedDataWritersTimingTests \
+            "${timing_args[@]}" \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-test.log" \
             | xcbeautify --renderer github-actions
@@ -440,6 +410,8 @@ jobs:
       - name: Timing tests
         run: |
           set -o pipefail
+          timing=$(scripts/test/timing-suites.sh only)
+          read -ra timing_args <<< "$timing"
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
             -configuration Debug \
             -destination "platform=macOS" \
@@ -447,19 +419,7 @@ jobs:
             -clonedSourcePackagesDirPath "$SPM_DIR" \
             -resultBundlePath "$RUNNER_TEMP/TimingTests.xcresult" \
             -parallel-testing-enabled NO \
-            -only-testing:qooViewerTests/RecordsTimingTests \
-            -only-testing:qooViewerTests/RecordExecutorTimingTests \
-            -only-testing:qooViewerTests/CollectionStageFiveTimingTests \
-            -only-testing:qooViewerTests/CollectionStageSevenTimingTests \
-            -only-testing:qooViewerTests/ItemRecordsStageSixTimingTests \
-            -only-testing:qooViewerTests/DocumentsTimingTests \
-            -only-testing:qooViewerTests/FileSystemTimingTests \
-            -only-testing:qooViewerTests/VolumeTimingTests \
-            -only-testing:qooViewerTests/ReadSideTimingTests \
-            -only-testing:qooViewerTests/WriteSideTimingTests \
-            -only-testing:qooViewerTests/ItemChangesTimingTests \
-            -only-testing:qooViewerTests/BookListsTimingTests \
-            -only-testing:qooViewerTests/SavedDataWritersTimingTests \
+            "${timing_args[@]}" \
             test-without-building \
             | tee "$RUNNER_TEMP/xcodebuild-timing-tests.log" \
             | xcbeautify --renderer github-actions

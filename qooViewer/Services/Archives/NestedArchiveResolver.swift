@@ -145,24 +145,19 @@ nonisolated final class NestedArchiveResolver {
     func openTransient(_ locator: ArchiveLocator, parentReader: ArchiveReading) throws -> OpenArchive {
         guard let entryPath = locator.entryPathInParent else {
             // 入れ子ではない = ディスク上の実ファイル。取り出しは要らない。
-            return try openRoot(locator.rootURL)
+            return try Self.openRootArchive(at: locator.rootURL)
         }
         return try materialize(entryPath: entryPath, from: parentReader)
     }
 
-    /// ディスク上の書庫をそのまま開く(LRUに載せない)。列挙の起点用。
-    func openRoot(_ url: URL) throws -> OpenArchive {
-        try Self.openRootArchive(at: url)
-    }
-
-    /// ディスク上の書庫を、解決役のインスタンスを持たずに開く。
+    /// ディスク上の書庫を、解決役のインスタンスを持たずに開く(LRUに載せない)。列挙の起点もこれ。
     ///
     /// 入れ子でない書庫にはLRUも予算も一時ファイルも関係しない ―― ただ開くだけ ―― ので、
     /// 起点となる1本のためだけにインスタンスを用意しなくて済むようにしてある
     /// (BookContentsBrowserStateが本のルート書庫を開くときに使う)。
-    static func openRootArchive(at url: URL) throws -> OpenArchive {
+    static func openRootArchive(at url: URL, stagesWholeFile: Bool = false) throws -> OpenArchive {
         OpenArchive(
-            reader: try makeArchiveReader(for: url),
+            reader: try makeArchiveReader(for: url, stagesWholeFile: stagesWholeFile),
             byteCount: 0, storage: .rootFile, temporaryFile: nil
         )
     }
@@ -207,7 +202,6 @@ nonisolated final class NestedArchiveResolver {
     /// (PageLoader.releaseAllResourcesの型コメントと同じ理由)。
     func purgeAll() {
         entries.removeAll()
-        usageOrder.removeAll()
     }
 
     /// 環境設定の変更を反映する。縮んだぶんはその場で追い出す。
@@ -218,10 +212,10 @@ nonisolated final class NestedArchiveResolver {
 
     func statistics() -> Statistics {
         var stats = Statistics(
-            openReaderCount: entries.count, inMemoryArchiveCount: 0, inMemoryBytes: 0,
+            openReaderCount: entries.values.count, inMemoryArchiveCount: 0, inMemoryBytes: 0,
             inMemoryLimitBytes: limits.maxInMemoryBytes, temporaryArchiveCount: 0, temporaryBytes: 0
         )
-        for entry in entries.values {
+        for entry in entries.values.values {
             // ライブラリ内部の展開用メモリ(7zのLZMA辞書)は置き場所を問わず数える。
             stats.decompressionBufferBytes += entry.reader.residentDecompressionBufferBytes
             switch entry.storage {
@@ -240,19 +234,15 @@ nonisolated final class NestedArchiveResolver {
 
     // MARK: - 内部
 
-    private var entries: [ArchiveLocator: OpenArchive] = [:]
-    /// 使用順(古い順)。`maxOpenReaders`と各バイト予算を超えたぶんを先頭から追い出す。
-    private var usageOrder: [ArchiveLocator] = []
+    /// 開いている書庫。`maxOpenReaders`と各バイト予算を超えたぶんを、使った順の古いほうから追い出す。
+    private var entries = RecencyOrdered<ArchiveLocator, OpenArchive>()
     /// 再帰の途中かどうか。追い出しは再帰が完全に終わってから1度だけ行う ―― 途中で行うと、
     /// たった今解決したばかりの親を消してしまい、すぐに開き直す無駄が生まれるため
     /// (正しさの問題ではない。親は上位のフレームがローカル変数で強参照している)。
     private var resolutionDepth = 0
 
     private func materialized(for locator: ArchiveLocator) throws -> OpenArchive {
-        if let existing = entries[locator] {
-            touch(locator)
-            return existing
-        }
+        if let existing = entries.use(locator) { return existing }
 
         resolutionDepth += 1
         defer {
@@ -266,13 +256,9 @@ nonisolated final class NestedArchiveResolver {
             let parent = try materialized(for: parentLocator)
             created = try materialize(entryPath: entryPath, from: parent.reader)
         } else {
-            created = OpenArchive(
-                reader: try makeArchiveReader(for: locator.rootURL, stagesWholeFile: stagesWholeFile),
-                byteCount: 0, storage: .rootFile, temporaryFile: nil
-            )
+            created = try Self.openRootArchive(at: locator.rootURL, stagesWholeFile: stagesWholeFile)
         }
-        entries[locator] = created
-        touch(locator)
+        entries.store(created, forKey: locator)
         return created
     }
 
@@ -329,27 +315,19 @@ nonisolated final class NestedArchiveResolver {
         )
     }
 
-    private func touch(_ locator: ArchiveLocator) {
-        if let existing = usageOrder.firstIndex(of: locator) {
-            usageOrder.remove(at: existing)
-        }
-        usageOrder.append(locator)
-    }
-
     /// 予算を超えているあいだ、最後に使ったもの1つを残して古い順に追い出す。
     ///
     /// 1つは必ず残すのは、1本だけで予算を超える書庫(上限より大きい章)を開いたときに、
     /// 入れた直後に自分自身を追い出して無限に開き直す状態を避けるため
     /// (PagePixelCacheが「1枚が上限より大きい場合はその1枚を残す」としているのと同じ考え方)。
     private func evictIfNeeded() {
-        while usageOrder.count > 1, isOverBudget() {
-            let victim = usageOrder.removeFirst()
-            entries[victim] = nil
+        while entries.order.count > 1, isOverBudget() {
+            entries.remove(entries.order[0])
         }
     }
 
     private func isOverBudget() -> Bool {
-        if entries.count > limits.maxOpenReaders { return true }
+        if entries.values.count > limits.maxOpenReaders { return true }
         let stats = statistics()
         return stats.inMemoryBytes > limits.maxInMemoryBytes
             || stats.temporaryBytes > limits.maxTemporaryBytes

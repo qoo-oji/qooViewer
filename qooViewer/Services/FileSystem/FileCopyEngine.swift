@@ -33,17 +33,15 @@ nonisolated enum FileCopyEngine {
     static func copy(
         from source: URL, to pending: PendingItem, allowsCloning: Bool = true, onBytesCopied: @escaping (Int64) -> Void
     ) throws(ItemProblem) -> Bool {
-        var info = stat()
-        guard lstat(source.path, &info) == 0 else { throw ItemProblem(errno: errno) }
-        let before = MoveVerification.Stamp(info)
+        let info = try FileSystem.onCurrentThread { $0.info(source, followingLinks: false, MoveVerification.stampFields.union(.kind)) }.get()
         let destination = pending.url.path
-        let isFolder = info.st_mode & S_IFMT == S_IFDIR
+        let isFolder = info.kind == .folder
         // 末尾の `/` は、作っておいたフォルダの「中へ」写させるため(付けないと `宛先/名前/…` になる)。
         let context = CallbackContext(
             pending: pending, root: isFolder ? source.path + "/" : source.path, allowsCloning: allowsCloning, onBytesCopied: onBytesCopied
         )
         let result: Int32
-        if info.st_mode & S_IFMT == S_IFREG {
+        if info.kind == .file {
             result = context.copyFile(from: source.path, to: destination) ? 0 : -1
         } else {
             if isFolder {
@@ -64,9 +62,13 @@ nonisolated enum FileCopyEngine {
         if context.didCancel { return false }
         guard result == 0 else { throw ItemProblem(errno: context.failure) }
         if MoveVerification.sourceWasModified(
-            before: before, source: source, destination: pending.url, written: context.written,
+            before: MoveVerification.stamp(info), source: source, destination: pending.url, written: context.written,
             trustsModificationDate: FileSystem.volumes().traits(of: source).trustsModificationDate
-        ) { throw .changedWhileCopying }
+        ) {
+            // 比べている途中の中止は、木を数え終えられず「変わった」に見える(2026-12-28 のレビュー)。
+            if Cancellation.isRequestedInCurrentScope { return false }
+            throw .changedWhileCopying
+        }
         // いちばん上のフォルダは、作った印と、中へ書いて変わった更新日が残っている。
         if isFolder { pending.complete(likeItemAt: source) }
         return true
@@ -195,7 +197,7 @@ nonisolated enum FileCopyEngine {
             context.pending.didCreate(String(cString: destination))
         } else if what == COPYFILE_RECURSE_DIR_CLEANUP, stage == COPYFILE_FINISH, lstat(source, &info) == 0 {
             context.pending.complete(at: URL(filePath: String(cString: destination), directoryHint: .isDirectory), like: info)
-        } else if what == COPYFILE_RECURSE_FILE, isStart, lstat(source, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
+        } else if what == COPYFILE_RECURSE_FILE, isStart, lstat(source, &info) == 0, FileAccess.kind(of: info.st_mode) == .file {
             return context.copyFile(from: String(cString: source), to: String(cString: destination)) ? COPYFILE_SKIP : COPYFILE_QUIT
         }
         return COPYFILE_CONTINUE

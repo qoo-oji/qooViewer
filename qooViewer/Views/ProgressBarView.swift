@@ -123,10 +123,6 @@ struct ProgressBarView: View {
     @State private var pageAspect = PageAspectSampler()
     private var effectiveCellAspect: CGFloat { pageAspect.aspect }
 
-    private func recordAspectSample(_ aspect: CGFloat) {
-        pageAspect.record(aspect, pageCount: viewModel.pageCount)
-    }
-
     /// セル1枚の高さ。幅はバーを均等割りして決まる(cellWidth(for:)参照)ので、
     /// 高さのほうをページの縦横比に合わせる。
     private func cellHeight(forCellWidth width: CGFloat) -> CGFloat {
@@ -137,7 +133,7 @@ struct ProgressBarView: View {
     /// UserDefaultsを直接書き換えられていた場合に備えて、ここでも範囲へ丸める。
     private var filmstripVisibleCount: Int {
         let range = AppearanceSettings.filmstripThumbnailCountRange
-        let clamped = min(max(appearance.filmstripThumbnailCount, range.lowerBound), range.upperBound)
+        let clamped = range.clamping(appearance.filmstripThumbnailCount)
         return Int(clamped.rounded())
     }
 
@@ -416,7 +412,7 @@ struct ProgressBarView: View {
         guard totalWidth > 0 else { return 0 }
         let margin: CGFloat = 24
         guard totalWidth > margin * 2 else { return totalWidth / 2 }
-        return min(max(x, margin), totalWidth - margin)
+        return (margin...(totalWidth - margin)).clamping(x)
     }
 
     /// hoverXPositionがまだ確定していない(ホバー開始直後など)ごく短い間の暫定位置として使う、
@@ -455,7 +451,7 @@ struct ProgressBarView: View {
     ) -> some View {
         let height = cellHeight(forCellWidth: cellWidth)
 
-        let location = pageLocation(at: index)
+        let location = viewModel.book.location(ofPageAt: index)
         let captionStyle = appearance.filmstripCaptionStyle
         // 「カーソル位置以外を暗くする」がOFFのときは、暗くする側の値を一切使わない
         // (=すべてのセルがカーソル直下と同じ明るさで並ぶ)。強調は枠・光彩・
@@ -566,15 +562,6 @@ struct ProgressBarView: View {
             .frame(width: width)
     }
 
-    /// ページに対応する画像の、本の中での居場所(ファイル名と、書庫内フォルダ/入れ子の書庫の
-    /// 相対パス)を返す。詳細はPageRef.location(inBookAt:)参照。
-    private func pageLocation(at index: Int) -> PageLocation {
-        guard viewModel.book.pages.indices.contains(index) else {
-            return PageLocation(fileName: "", folderPath: nil)
-        }
-        return viewModel.book.pages[index].location(inBookAt: viewModel.book.sourceURL)
-    }
-
     /// centerIndexがスロットのうち何番目(0が左端)に来るかを指定して、
     /// フィルムストリップに表示するページ範囲を求める。端に近いときは、ページ数の範囲内に
     /// 収まるようずらす(そのときはcenterIndexが必ずしもslot番目に来なくなる)。
@@ -632,9 +619,9 @@ struct ProgressBarView: View {
                     guard let content = contents[result.index] else { addNext(); continue }
                     thumbnails[result.index] = LoadedThumbnail(image: result.image, pixelSize: pixelSize, content: content)
                     // 読めた画像の実寸から、セル枠の縦横比を決めるサンプルを溜める
-                    // (recordAspectSample参照)。デコードのついでなので追加のコストは無い。
+                    // (PageAspectSampler参照)。デコードのついでなので追加のコストは無い。
                     if let image = result.image, image.height > 0 {
-                        recordAspectSample(CGFloat(image.width) / CGFloat(image.height))
+                        pageAspect.record(image.aspectRatio, pageCount: viewModel.pageCount)
                     }
                     addNext()
                 }
@@ -650,6 +637,6 @@ struct ProgressBarView: View {
     private func progressWidth(in totalWidth: CGFloat) -> CGFloat {
         guard viewModel.pageCount > 0 else { return 0 }
         let fraction = CGFloat(viewModel.currentIndex + 1) / CGFloat(viewModel.pageCount)
-        return totalWidth * min(max(fraction, 0), 1)
+        return totalWidth * (0...1).clamping(fraction)
     }
 }

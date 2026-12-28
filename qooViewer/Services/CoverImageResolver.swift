@@ -237,7 +237,7 @@ nonisolated enum CoverImageResolver {
         // スレッド単位で、`BookLoader` は別のタスクで走るので効かない。書庫・PDF の本そのものは呼び出し側が先に見ている。
         // 木を辿るのは `FileSystem` の上で(上と同じ理由。2026-10-11 の規約監査)。
         if skipsNotDownloadedPages, await FileSystem.run(urgency: .soon, { access in
-            (try? access.info(url, followingLinks: false, [.kind]).get())?.kind == .folder && access.treeContainsDataless(url)
+            access.kind(of: url, followingLinks: false) == .folder && access.treeContainsDataless(url)
         }) {
             return nil
         }
@@ -398,4 +398,9 @@ nonisolated enum CoverImageResolver {
         }
         return CGSize(width: box.height * aspect, height: box.height)
     }
+}
+
+nonisolated extension CGImage {
+    /// 縦横比(幅 ÷ 高さ)。大きさの無い絵は 0。
+    var aspectRatio: CGFloat { height > 0 ? CGFloat(width) / CGFloat(height) : 0 }
 }

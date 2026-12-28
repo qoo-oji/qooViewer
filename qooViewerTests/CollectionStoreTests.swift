@@ -163,12 +163,12 @@ struct CollectionStoreTests {
         #expect(store.createLibrary(name: "Doujinshi") != nil)
     }
 
-    @Test("ライブラリ名は全体で一意(前後の空白は無視する)")
+    @Test("ライブラリ名は全体で一意(前後の空白と改行は無視する)")
     func libraryNamesAreUniqueAcrossTheWholeApp() throws {
         let library = try InMemoryLibrary(label: "collections-library-names")
         defer { library.close() }
         #expect(library.collections.createLibrary(name: "Doujinshi") != nil)
-        #expect(library.collections.createLibrary(name: "  Doujinshi  ") == nil)
+        #expect(library.collections.createLibrary(name: "  Doujinshi \n") == nil)
         #expect(library.collections.createLibrary(name: "   ") == nil)
         #expect(library.collections.libraries.filter { $0.name == "Doujinshi" }.count == 1)
     }

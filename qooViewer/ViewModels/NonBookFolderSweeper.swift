@@ -17,7 +17,7 @@ import SwiftData
 /// - ライブラリ機能が OFF でも走る(保存データを正しく保つ仕事。`AppStores.applyLibraryFeature` の型コメントの決まり)。
 @MainActor
 enum NonBookFolderSweeper {
-    /// 消した本の数。
+    /// 本ではないと確かめたフォルダの数(ビューアで開いているものは、数に入るが消さない ―― BookSavedDataEraser)。
     @discardableResult
     static func sweep(
         collectionStore: CollectionStore, bookmarkStore: BookmarkStore,
@@ -45,8 +45,7 @@ enum NonBookFolderSweeper {
         let volumes = ItemStatus.Volumes.current()
         // ネットワークのボリュームは見ない(フォルダごとに中を全部読むので、起動のたびの往復が多すぎる)。
         let local = probes.filter {
-            let url = URL(fileURLWithPath: $0.bookID, isDirectory: false)
-            return !volumes.mounts.isOnDisconnectedVolume(url) && !volumes.mounts.traits(of: url).mayStall
+            !volumes.mounts.mayStall(at: URL(fileURLWithPath: $0.bookID, isDirectory: false))
         }
         let isNonBook = await FileSystem.each(local, at: \.bookID, urgency: .soon) { probe, access in
             var seen: [String: String?] = [:]
@@ -65,6 +64,6 @@ enum NonBookFolderSweeper {
 
     /// フォルダでありうる `bookID`(書庫・PDF・EPUB の名前のものは除く。数千冊のファイルの本に触らないため)。
     nonisolated static func candidates(in bookIDs: Set<String>) -> [String] {
-        bookIDs.filter { !isArchiveFile($0) && !isPDFFile($0) && !isEpubFile($0) }.sorted()
+        bookIDs.filter { !isBookFileName($0) }.sorted()
     }
 }

@@ -94,19 +94,15 @@ enum LastActiveBookStore {
     }
 
     /// アプリが動かした・アプリの外で見つけた移動(`FileSystemChange`)に、記録した本のパスを付いていかせる。記録の付け替え
-    /// (`BookRecordRelocator`・`FoundMoves` の受け手)と同じ知らせで呼ぶ ―― 記録は新しいパスの鍵へ移るので、パスが古いままだと
-    /// ブックマークが引けず、次の起動で開き直せない(以前はブックマークだけを持っていたので、どこへ動いても追えた)。記録の手がかりも
-    /// 新しい鍵へ写す(付け替えが来ない本 ―― 本の表にも履歴にも行の無い本 ―― でも開き直せるように。2026-12-13 のレビューの H1)。
-    /// 載っているボリューム(`mountVolume`)は写さない(別のボリュームへの移動では値が違う。最後の本は使わない)。
-    static func relocate(using change: FileSystemChange, records: ItemRecords, defaults: SavedSettings = .app) {
-        guard let path = recordedPath(defaults: defaults), let moved = change.relocatedPath(for: path), moved != path else { return }
-        if let anchors = records.anchorsNow(for: [path])[path] {
-            records.register(
-                [moved: BookRowAnchors(fileNodeIdentifier: anchors.fileNodeIdentifier, bookmarkData: anchors.bookmarkData)],
-                owner: .lastBook, recording: .kept)  // 今ある記録を動かすだけ
-        }
+    /// (`AppStores.relocateSettings`)と同じ知らせで呼ぶ ―― 記録は新しいパスの鍵へ移るので、パスが古いままだと
+    /// ブックマークが引けず、次の起動で開き直せない(以前はブックマークだけを持っていたので、どこへ動いても追えた)。
+    /// - Returns: 書き換えたパス(古い → 新しい)。記録は呼ぶ側が付け替える(本の表にも履歴にも行の無い本でも開き直せるように。
+    ///   2026-12-13 のレビューの H1)。
+    static func relocate(using change: FileSystemChange, defaults: SavedSettings = .app) -> [String: String] {
+        guard let path = recordedPath(defaults: defaults), let moved = change.relocatedPath(for: path), moved != path else { return [:] }
         defaults.set(moved, forKey: pathDefaultsKey)
         // 書き終えた記録の控え(`lastRecorded`)は古いパスのままにする ―― 次の `record` は作り直して新しいパスで書く。
+        return [path: moved]
     }
 
     /// 記録した本のパス(起動の準備で `ItemRecords.keep` へ渡す ―― 札 `.lastBook` の鍵はこれで全部)。
@@ -125,6 +121,6 @@ enum LastActiveBookStore {
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。起動時に自動で開き直すものなので、繋がっていない共有へは繋ぎに行かない
         // (既定の `.background`。NAS の電源が落ちていると起動のたびに 30 秒後にダイアログが出る)。ゴミ箱へ移した本は開き直さない
         // (ブックマークはゴミ箱の中まで追う。2026-09-22 の監査)。
-        ItemStatus.judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
+        ItemStatus.usableURL(ofBookmark: data, access: access)
     }
 }

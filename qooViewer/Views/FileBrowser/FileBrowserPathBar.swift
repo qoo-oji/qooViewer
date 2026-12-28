@@ -98,7 +98,7 @@ struct FileBrowserPathBar: NSViewRepresentable {
         /// `index` 番目の成分へのドロップの判定(コンピュータの成分は nil へ落とす = 断る)。
         func dropDecision(for info: NSDraggingInfo, at index: Int) -> (FileBrowserDropDecision, [URL]) {
             guard let actions else { return (.refuse, []) }
-            let destination = destinations.indices.contains(index) ? destinations[index] : nil
+            let destination = destinations[safe: index] ?? nil
             return actions.dropDecision(for: info, into: destination)
         }
 
@@ -118,9 +118,8 @@ struct FileBrowserPathBar: NSViewRepresentable {
             let rootTitle = volumes.all.first { $0.rootPath == rootPath }?.name
                 ?? (rootPath == "/" ? "/" : rootURL.lastPathComponent)
             var result: [(URL, String)] = [(rootURL, rootTitle)]
-            let rest = path == rootPath ? "" : String(path.dropFirst(rootPath == "/" ? 1 : rootPath.count + 1))
             var current = rootURL
-            for name in rest.split(separator: "/") where !name.isEmpty {
+            for name in (PlaceKey.relativePath(of: path, under: rootPath) ?? "").split(separator: "/") {
                 current = current.appendingPathComponent(String(name), isDirectory: true)
                 result.append((current, String(name)))
             }

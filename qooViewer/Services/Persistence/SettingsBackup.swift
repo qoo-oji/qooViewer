@@ -109,8 +109,8 @@ enum SettingsBackup {
 nonisolated enum BackupFolderPaths {
     static func shouldImport(_ path: String, mounts: VolumeTable, access: borrowing FileAccess) -> Bool {
         let url = URL(filePath: path, directoryHint: .isDirectory)
-        if mounts.isOnDisconnectedVolume(url) || mounts.traits(of: url).mayStall { return true }
-        return (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder
+        if mounts.mayStall(at: url) { return true }
+        return access.kind(of: url, followingLinks: true) == .folder
     }
 
     /// 候補のうち、取り込んでよいパス(`shouldImport`)。`FileSystem` の上で確かめて待つ。

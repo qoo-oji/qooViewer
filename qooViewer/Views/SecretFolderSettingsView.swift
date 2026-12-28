@@ -41,8 +41,7 @@ struct SecretFolderSettingsView: View {
             Section("Secret Folders") {
                 if secretFolders.folders.isEmpty {
                     Text("No secret folders yet.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote(.subheadline)
                 } else {
                     ForEach(secretFolders.folders, id: \.self) { path in
                         row(for: path)
@@ -120,71 +119,45 @@ struct SecretFolderSettingsView: View {
             Text("Delete the saved data and history of the books in this folder?"), isPresented: $deleting.isPresent,
             message: Text(verbatim: deletionMessage)
         ) {
-            if let deleting { deleteData(in: deleting) }
+            guard let deleting else { return }
+            // 保存データは「保存データの削除」ウインドウと同じ一式。開いている本は消さない(どちらも BookSavedDataEraser)。
+            BookSavedDataEraser(
+                collectionStore: collectionStore, bookmarkStore: bookmarkStore,
+                layoutStore: layoutStore, metadataStore: metadataStore, records: Records.required(records)
+            ).deleteAllData(forBookIDs: savedBookIDsByFolder[deleting] ?? [])
+            recentFiles.remove(historyEntries(in: deleting))
+            recount()
         }
     }
 
-    /// 確認の文。**開いている本は消さない**(deleteData)ので、消す冊数からは外し、外した冊数を添えて「閉じてから」と言う
+    /// 確認の文。**開いている本は消さない**(BookSavedDataEraser)ので、消す冊数からは外し、外した冊数を添えて「閉じてから」と言う
     /// (2026-10-04 の監査 ST-8。以前は開いている本も数えた冊数を出し、実際にはそれより少なく消して何も言わなかった)。
     private var deletionMessage: String {
         guard let deleting else { return "" }
-        let open = openSavedBookCount(in: deleting)
+        let open = ViewerViewModel.openBookIDs.intersection(savedBookIDsByFolder[deleting] ?? []).count
         let found = counts(in: deleting)
         let message = "The saved data of %1$lld books and %2$lld books in the history are deleted. The books themselves are not deleted. This can't be undone."
             .ui(found.saved - open, found.history)
-        guard open > 0 else { return message }
-        return message + "\n\n" + (open == 1
-            ? "1 book is open in a viewer, so its saved data is kept. Close it first to delete it.".ui
-            : "%lld books are open in a viewer, so their saved data is kept. Close them first to delete it.".ui(open))
-    }
-
-    /// 保存データのある本のうち、いまビューアで開いている冊数(deleteData が見送る本)。
-    private func openSavedBookCount(in folder: String) -> Int {
-        let openBookIDs = ViewerViewModel.openBookIDs
-        return (savedBookIDsByFolder[folder] ?? []).filter { openBookIDs.contains($0) }.count
+        return [message, BookSavedDataEraser.openBooksNote(count: open)].compactMap(\.self).joined(separator: "\n\n")
     }
 
     private func row(for path: String) -> some View {
         let found = counts(in: path)
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: (path as NSString).lastPathComponent.isEmpty ? path : (path as NSString).lastPathComponent)
-                Text(verbatim: path)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(path)
-                if found.saved > 0 || found.history > 0 {
-                    Text(verbatim: "Saved data remains for %1$lld books, and the history has %2$lld books.".ui(found.saved, found.history))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            Button {
+        let name = (path as NSString).lastPathComponent
+        let hasRecords = found.saved > 0 || found.history > 0
+        return SettingsFolderRow(
+            name: name.isEmpty ? path : name, path: path,
+            note: hasRecords
+                ? Text(verbatim: "Saved data remains for %1$lld books, and the history has %2$lld books.".ui(found.saved, found.history)) : nil
+        ) {
+            IconOnlyButton(systemImage: "trash", help: "Delete the Saved Data and History of the Books in This Folder…") {
                 // 確認の冊数は押した時点の値で(ST-8)。
                 recount()
                 deleting = path
-            } label: {
-                Image(systemName: "trash")
             }
-            .buttonStyle(.plain)
-            .disabled(found.saved == 0 && found.history == 0)
-            .toolTip("Delete the Saved Data and History of the Books in This Folder…")
-            .accessibilityLabel(Text("Delete the Saved Data and History of the Books in This Folder…"))
-
-            Button {
-                secretFolders.remove(path)
-            } label: {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.plain)
-            .toolTip("Remove from Secret Folders")
-            .accessibilityLabel(Text("Remove from Secret Folders"))
+            .disabled(!hasRecords)
+            IconOnlyButton(systemImage: "minus.circle", help: "Remove from Secret Folders") { secretFolders.remove(path) }
         }
-        .padding(.vertical, 2)
     }
 
     // MARK: - 数える・消す
@@ -229,19 +202,6 @@ struct SecretFolderSettingsView: View {
             result[folder] = known.filter { secret.contains(path: $0) }.sorted()
         }
         savedBookIDsByFolder = result
-    }
-
-    /// フォルダの中の本の保存データ(「保存データの削除」ウインドウと同じ一式。BookSavedDataEraser)と履歴を消す。
-    /// 開いている本は見送る(ビューアが行を握っている。ExternalMoveSweeper.excludingOpenBooks と同じ考え方)。
-    private func deleteData(in folder: String) {
-        let openBookIDs = ViewerViewModel.openBookIDs
-        let bookIDs = (savedBookIDsByFolder[folder] ?? []).filter { !openBookIDs.contains($0) }
-        BookSavedDataEraser(
-            collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, records: Records.required(records)
-        ).deleteAllData(forBookIDs: bookIDs)
-        recentFiles.remove(historyEntries(in: folder))
-        recount()
     }
 
     private func addFolders() {

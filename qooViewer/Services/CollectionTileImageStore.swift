@@ -172,7 +172,7 @@ actor CollectionTileImageStore {
     /// 1回の合成は6枚のカバーを復号して640px弱のビットマップ(約1.5MB)へ描き写す処理で、
     /// 一時メモリは「この数 × (カバー6枚 + 1.5MB)」で頭打ちになる。絞らないと、札が100枚
     /// 載った画面を開いた瞬間に100本の合成が同時に走る(PageLoaderのデコード枠と同じ考え方)。
-    private static let maxConcurrentComposes = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2))
+    private static let maxConcurrentComposes = (1...4).clamping(ProcessInfo.processInfo.activeProcessorCount / 2)
 
     /// 置き場(文書の窓口。段 10)。`nil`ならこの保管庫は「常にミスするだけの無害な存在」になり、表示側は
     /// これまでどおりカバーを1枚ずつ読む経路へ落ちる(ThumbnailDiskCache.folderと同じ扱い)。
@@ -192,16 +192,8 @@ actor CollectionTileImageStore {
     /// 合成中の注文(署名 → タスク)。同じ札を2枚同時に焼かない。
     private var inFlight: [String: Task<Void, Never>] = [:]
     private var composeSlots = ConcurrencySlots(limit: CollectionTileImageStore.maxConcurrentComposes)
-    /// 起動後に一度でも容量の刈り込みを行ったか。
-    private var hasTrimmed = false
-    /// 前回の刈り込み以降に焼いた枚数。点検はディレクトリの全走査なので毎回は走らせず、
-    /// 起動後の1回目と、そこから一定枚数焼いたときだけ走らせる
-    /// (ThumbnailDiskCache.bytesWrittenSinceTrimと同じ考え方。あちらはバイト数、こちらは
-    /// 1枚の大きさがほぼ揃っているので枚数で数える)。
-    private var bakesSinceTrim = 0
-    /// この枚数を焼いたらもう一度点検する。1枚おおむね100KBなので、上限128MBに対して
-    /// 超過は20MB程度で頭打ちになる。
-    private static let bakesBetweenTrims = 200
+    /// 刈り込みの帳簿(点検はディレクトリの全走査なので、起動後の1回目と、そこから一定量を書き足したときだけ走らせる)。
+    private var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: maxTotalBytes), configured: true)
 
     /// - Parameter folder: nilなら実際のアプリの置き場(`DocumentFolder.collectionTiles`。ここではフォルダを作らない ――
     ///   最初の書き込み時に作る)。**テストは必ず使い捨ての置き場を渡すこと**(既定のままだと利用者のキャッシュへテスト用の札が残る)。
@@ -301,12 +293,12 @@ actor CollectionTileImageStore {
               let data = Self.jpegData(image) else { return }
         let name = Self.entryName(for: request)
         let collectionID = request.collectionID
-        let trimsTotal = claimTrim()
+        let trimLimit = budget.claimTrim(afterWriting: data.count)
         // 書き込み・古い署名の掃除・刈り込みは FileSystem の上で(段 10)。
         await FileSystem.run(urgency: .soon) { access in
             guard (try? folder.write(data, as: name, recording: .kept, using: access)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
             Self.pruneOldSheets(in: folder, collectionID: collectionID, access: access)
-            if trimsTotal { folder.trim(toFit: Self.maxTotalBytes, using: access) }
+            if let trimLimit { folder.trim(toFit: trimLimit, using: access) }
         }
     }
 
@@ -318,16 +310,8 @@ actor CollectionTileImageStore {
         let aspectRatio = request.aspectRatio
         let sheet = CollectionTileLayout.sheetPixelSize(aspectRatio)
         let cell = CollectionTileLayout.cellPixelSize(aspectRatio)
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                data: nil, width: sheet.width, height: sheet.height, bitsPerComponent: 8,
-                bytesPerRow: 0, space: colorSpace,
-                // JPEGで保存するので透明度は持たない。空きセル(冊数が足りないぶん)は
-                // 表示側が描かないので、地は何色でもよい。
-                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-              )
-        else { return nil }
-        context.interpolationQuality = .high
+        // JPEGで保存するので透明度は持たない。空きセル(冊数が足りないぶん)は表示側が描かないので、地は何色でもよい。
+        guard let context = ImageDecoder.opaqueContext(width: sheet.width, height: sheet.height) else { return nil }
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: sheet.width, height: sheet.height))
 
@@ -363,21 +347,12 @@ actor CollectionTileImageStore {
         ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality)
     }
 
-    /// いま容量の点検を行ってよいか。走査そのものはこの外(actorの外)で行う。
-    private func claimTrim() -> Bool {
-        bakesSinceTrim += 1
-        guard !hasTrimmed || bakesSinceTrim >= Self.bakesBetweenTrims else { return false }
-        hasTrimmed = true
-        bakesSinceTrim = 0
-        return true
-    }
-
     // MARK: - 同時実行数
 
     /// 起こされた時点で枠は自分のもの(ConcurrencySlots のコメント)。
     private func acquireComposeSlot() async {
         if composeSlots.takeIfFree() { return }
-        await withCheckedContinuation { composeSlots.enqueue($0) }
+        _ = await withCheckedContinuation { composeSlots.enqueue($0) }
     }
 
     private func releaseComposeSlot() {
@@ -422,7 +397,7 @@ actor CollectionTileImageStore {
         let prefix = collectionID.uuidString + "-"
         let mine = folder.entries(using: access)
             .filter { $0.name.hasPrefix(prefix) }
-            .sorted { ($0.modified ?? .distantPast) > ($1.modified ?? .distantPast) }
+            .sorted { Date?.precedes($0.modified, $1.modified, ascending: false) ?? false }
         for entry in mine.dropFirst(sheetsPerCollection) {
             folder.remove(entry.name, using: access)
         }

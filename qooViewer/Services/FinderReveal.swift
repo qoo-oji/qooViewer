@@ -56,7 +56,7 @@ nonisolated enum FinderReveal {
             // 釣り合っていればよい。ItemStatus.judge と同じ考え方)。
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            return (try? access.info(url, followingLinks: true, [.kind]).get()).map { $0.kind == .folder }
+            return access.kind(of: url, followingLinks: true).map { $0 == .folder }
         }
         guard let found else { return .failure(.timedOut) }
         return found.map { .success($0) } ?? .failure(.missing)

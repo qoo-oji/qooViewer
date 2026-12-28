@@ -9,6 +9,11 @@ nonisolated struct NavigationHistory<Entry> {
     private var back: [Entry] = []
     private var forward: [Entry] = []
 
+    /// - Parameter path: 辿ってきた道筋(古い順)。履歴を道筋ごと置き換えるときに渡す。
+    init(path: [Entry] = []) {
+        back = path
+    }
+
     var canGoBack: Bool { !back.isEmpty }
     var canGoForward: Bool { !forward.isEmpty }
     /// 戻る先の直前(上へ移るとき、そこが上の場所なら離れたときの位置へ戻すため)。

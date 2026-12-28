@@ -46,11 +46,11 @@ nonisolated struct FileDropPlan: Equatable, Sendable {
         isOnSameVolume: (URL, URL) -> Bool
     ) -> FileDropPlan? {
         guard !items.isEmpty else { return nil }
-        let destinationPath = path(of: destination)
+        let destinationPath = PlaceKey(destination)
         var moves: [URL] = []
         var copies: [URL] = []
         for item in items {
-            let itemPath = path(of: item)
+            let itemPath = PlaceKey(item)
             // 自分自身・自分の中へは落とさせない(型コメント)。
             if destinationPath.isAtOrUnder(itemPath) { return nil }
             let forcesCopy = modifiers.contains(.option) && !modifiers.contains(.command)
@@ -58,17 +58,12 @@ nonisolated struct FileDropPlan: Equatable, Sendable {
             let wantsMove = forcesMove || (!forcesCopy && isOnSameVolume(item, destination))
             if wantsMove && allowsMove {
                 // 自分のフォルダへの移動は何もしない(エンジンの決まりと同じ)ので外す。
-                if path(of: item.deletingLastPathComponent()) != destinationPath { moves.append(item) }
+                if PlaceKey(item.deletingLastPathComponent()) != destinationPath { moves.append(item) }
             } else {
                 copies.append(item)
             }
         }
         guard !moves.isEmpty || !copies.isEmpty else { return nil }
         return FileDropPlan(moves: moves, copies: copies)
-    }
-
-    /// 比べるためのパス(`FileBrowserOperations.paths(of:)`と同じ規則)。
-    private static func path(of url: URL) -> PlaceKey {
-        PlaceKey(url)
     }
 }

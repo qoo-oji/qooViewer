@@ -9,7 +9,7 @@ final class FileBrowserTreeWatch {
     /// 変わった行の id と、配下をすべて読み直す行の id。
     private let onChange: (_ ids: Set<String>, _ subtrees: [String]) -> Void
     private var watcher: FolderWatch?
-    private var isUpdateScheduled = false
+    private let updateRequest = CoalescedWork()
     /// 見張るフォルダと、知らせのパスを行のパスへ読み替える表(`FileBrowserTreeWatchPlan`)。
     private var watchPlan = FileBrowserTreeWatchPlan.empty
     /// 開いている根の行の書き方(根の行のパス → 書き方。`setNeedsUpdate`)。
@@ -53,12 +53,8 @@ final class FileBrowserTreeWatch {
     /// スレッドが積もった。覚えた書き方は、根をたたんだとき(開き直せば調べ直す)とマウント表が変わったときに捨てる。
     /// 調べている最中の根の配下の行は、調べ終えるまで見張らない(調べ終えたらもう一度ここを通る)。
     func setNeedsUpdate() {
-        guard !isUpdateScheduled else { return }
-        isUpdateScheduled = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.isUpdateScheduled = false
-            guard let watcher = self.watcher else { return }
+        updateRequest.schedule { [weak self] in
+            guard let self, let watcher = self.watcher else { return }
             let mounts = FileSystem.volumes()
             let mountPoints = mounts.all.map(\.rootPath)
             if mountPoints != self.rootSpellingsMountPoints {

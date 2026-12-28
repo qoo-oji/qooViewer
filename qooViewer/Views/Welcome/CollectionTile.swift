@@ -164,25 +164,8 @@ struct CollectionTile: View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(backgroundColor)
             )
-            // 冊数バッジ。自前の塗り地を持つので輪郭(panelOutlinedContent)は付けない
-            // (すりガラス面の決まりごとの例外側)。
-            //
-            // **白い縁を付ける**(ユーザー要望 2026-09-13)。地は半透明の黒なので、暗いカバーの
-            // 上に載るとカプセルの形が溶けて、数字だけが浮いて見えていた。縁は地の反対色で、
-            // カバーの明暗によらず形が読める。明暗の外観で色を変えない ―― 地と文字の色が外観で
-            // 変わらない部品なので、縁も合わせて固定にする。
             .overlay(alignment: .bottomTrailing) {
-                Text("\(itemCount)")
-                    .font(.system(size: badgeSize.fontSize))
-                    .monospacedDigit()
-                    .padding(.horizontal, badgeSize.horizontalPadding)
-                    .padding(.vertical, badgeSize.verticalPadding)
-                    .background(Capsule().fill(Color.black.opacity(0.55)))
-                    .overlay(
-                        Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: badgeSize.borderWidth)
-                    )
-                    .foregroundStyle(Color.white)
-                    .padding(6)
+                BookCountBadge(count: itemCount, size: badgeSize).padding(6)
             }
             // 選択中の枠。印だけだと、札が小さいときにどれを選んだのか一目で分からない。
             .overlay {
@@ -193,7 +176,7 @@ struct CollectionTile: View {
             }
             // 右クリックの相手の枠(常に置いたまま色だけ変える ―― HomeContextMenuTarget)。
             .overlay {
-                HomeContextMenuTargetBorder(
+                TargetBorder(
                     shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), isTarget: isContextTarget
                 )
             }
@@ -257,15 +240,11 @@ struct CollectionTile: View {
                 appearance.effectiveCollectionCoverMargin
                     .aspectRatio(aspectRatio.value, contentMode: .fit)
                     .overlay {
-                        Image(decorative: slices[index], scale: 1)
-                            .resizable()
-                            .aspectRatio(CGFloat(cells[index].coverAspect), contentMode: .fit)
+                        Image.artwork(slices[index], ratio: CGFloat(cells[index].coverAspect))
                     }
                     .clipShape(shape)
             } else {
-                Image(decorative: slices[index], scale: 1)
-                    .resizable()
-                    .aspectRatio(aspectRatio.value, contentMode: .fit)
+                Image.artwork(slices[index], ratio: aspectRatio.value)
                     .clipShape(shape)
             }
         } else {
@@ -399,5 +378,27 @@ struct CollectionTile: View {
         // 中身のぶん(tileCellCount)にする ―― 1枚=1セルと数えると、下限セル数に届くまでに
         // 何画面ぶんも溜め込むことになる。
         onImageRetained?(image, aspectRatio.tileCellCount)
+    }
+}
+
+/// 冊数バッジ(コレクションの札・スマートライブラリの束)。自前の塗り地を持つので輪郭(panelOutlinedContent)は付けない
+/// (すりガラス面の決まりごとの例外側)。
+///
+/// **白い縁を付ける**(ユーザー要望 2026-09-13)。地は半透明の黒なので、暗いカバーの上に載るとカプセルの形が溶けて、数字だけが
+/// 浮いて見えていた。縁は地の反対色で、カバーの明暗によらず形が読める。明暗の外観で色を変えない ―― 地と文字の色が外観で
+/// 変わらない部品なので、縁も合わせて固定にする。
+struct BookCountBadge: View {
+    let count: Int
+    let size: CollectionTileBadgeSize
+
+    var body: some View {
+        Text(verbatim: "\(count)")
+            .font(.system(size: size.fontSize))
+            .monospacedDigit()
+            .padding(.horizontal, size.horizontalPadding)
+            .padding(.vertical, size.verticalPadding)
+            .background(Capsule().fill(Color.black.opacity(0.55)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.9), lineWidth: size.borderWidth))
+            .foregroundStyle(Color.white)
     }
 }

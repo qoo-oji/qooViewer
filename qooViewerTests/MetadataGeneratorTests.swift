@@ -89,6 +89,70 @@ struct MetadataGeneratorTests {
         #expect(probes.value == 1)
     }
 
+    @Test("場所を確かめている間に移った本は、元のパスに行を作らない")
+    func booksMovedWhileBeingProbedAreNotRegisteredAtTheOldPath() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let known = Box<Set<String>>([first])
+        let box = Box<MetadataGenerator?>(nil)
+        let (old, new) = (first, "/別の書庫/" + (first as NSString).lastPathComponent)
+        let generator = MetadataGenerator(
+            metadataStore: library.metadata, rulesStore: library.metadataRules,
+            corpusStore: MetadataCorpusStore(records: library.records), knownBooks: { known.value },
+            probe: { ids in
+                if known.value == [old] {
+                    known.value = [new]
+                    box.value?.relocate(using: FileSystemChange(relocations: [.init(from: URL(filePath: old), to: URL(filePath: new))]))
+                }
+                return ids.reduce(into: [:]) { $0[$1] = true }
+            })
+        box.value = generator
+        defer { box.value = nil }
+        await generator.update()
+        #expect(generator.listedBookIDs == [new])
+        #expect(library.metadata.registeredBookIDs == [new])
+    }
+
+    @Test("移ったと聞いてから行の付け替えが済むまでに始まった回は、済んだ知らせで読み直し、元のパスに行を作らない")
+    func runsStartedBeforeTheRekeyAreReadAgain() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let known = Box<Set<String>>([first])
+        let (old, new) = (first, "/別の書庫/" + (first as NSString).lastPathComponent)
+        let generator = MetadataGenerator(
+            metadataStore: library.metadata, rulesStore: library.metadataRules,
+            corpusStore: MetadataCorpusStore(records: library.records), knownBooks: { known.value },
+            probe: { ids in
+                if known.value == [old] {
+                    known.value = [new]
+                    BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: URL(filePath: old), to: URL(filePath: new))]))
+                }
+                return ids.reduce(into: [:]) { $0[$1] = true }
+            })
+        generator.start(initialDelay: .seconds(3600))
+        defer { generator.stop() }
+        await generator.update()
+        #expect(library.metadata.registeredBookIDs == [new])
+    }
+
+    @Test("登録の途中で移った本は、元のパスに行を作らず、残りの本は次の回で登録する")
+    func booksMovedWhileBeingWrittenAreNotRegisteredAtTheOldPath() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let count = BookMetadataStore.registrationBatchSize * 2
+        let books = (0..<count).map { String(format: "/書庫/[架空工房] 星の本 %04d.zip", $0) }
+        let last = try #require(books.last)
+        let moved = "/別の書庫/" + (last as NSString).lastPathComponent
+        let generator = library.makeMetadataGenerator(books: books)
+        let hook = NotificationCenter.default.onMain(.bookMetadataDidChange, object: library.metadata) { _ in
+            guard library.metadata.registeredBookIDs.count < count, !library.metadata.isRegistered(bookID: last) else { return }
+            generator.relocate(using: FileSystemChange(relocations: [.init(from: URL(filePath: last), to: URL(filePath: moved))]))
+        }
+        defer { hook.cancel() }
+        await generator.update()
+        #expect(library.metadata.registeredBookIDs == Set(books.dropLast() + [moved]))
+    }
+
     @Test("ロックした行・直した欄・ルールセットは書かない。ロックしていない行の値だけを読みに揃える")
     func writesOnlyUnlockedValues() async throws {
         let library = try InMemoryLibrary()

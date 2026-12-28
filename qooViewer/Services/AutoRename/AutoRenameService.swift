@@ -253,23 +253,20 @@ final class AutoRenameService: ObservableObject {
             AutoRenameScanner.examine(folder: root, recursive: true, plan: plan, takesSnapshots: false, access: access)
         }
         guard !results.contains(where: { $0 == nil }) else { return nil }
-        var seen: Set<String> = []
-        var items: [PreviewItem] = []
-        for result in results.compactMap(\.self) {
-            for candidate in result.candidates where seen.insert(candidate.path).inserted {
-                items.append(PreviewItem(
+        return results.compactMap(\.self).flatMap { result in
+            result.candidates.map { candidate in
+                PreviewItem(
                     folder: candidate.folder, name: candidate.name, newName: candidate.newName, skipMessage: nil,
                     ruleNames: candidate.ruleNames
-                ))
-            }
-            for skip in result.skips where seen.insert(skip.path).inserted {
-                items.append(PreviewItem(
+                )
+            } + result.skips.map { skip in
+                PreviewItem(
                     folder: skip.folder, name: skip.name, newName: nil, skipMessage: skip.reason.message(locale: currentLocale),
                     ruleNames: skip.ruleNames
-                ))
+                )
             }
         }
-        return items
+        .uniqued { $0.folder + "/" + $0.name }
     }
 
     /// 確認した(§8 の 2)。
@@ -406,7 +403,7 @@ final class AutoRenameService: ObservableObject {
         guard eligibility == .available else { return .ineligible(eligibility) }
         let path = PlaceKey.spelling(of: url)
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
-        if rule.targets.contains(where: { $0.path == path }) { return .alreadyAdded }
+        if rule.target(at: path) != nil { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
         guard let anchors = await FileSystem.read(at: url, { access in Self.anchors(for: path, access: access) }) else {
             return .ineligible(.notResponding)
@@ -424,8 +421,7 @@ final class AutoRenameService: ObservableObject {
     }
 
     func isUnderFavorite(_ path: String) -> Bool {
-        let path = PlaceKey.spelling(of: path)
-        return favorites.items.contains { PlaceKey.path(path, isAtOrUnder: PlaceKey.spelling(of: $0.path)) }
+        PlaceKey(path: path).isAtOrUnder(anyOf: Set(favorites.items.map { PlaceKey(path: $0.path) }))
     }
 
     // MARK: - 変化
@@ -484,7 +480,8 @@ final class AutoRenameService: ObservableObject {
         }))
         let probed = Dictionary(zip(targets, inputs).map { ($0.id, (answers[$1] ?? nil) ?? .notResponding) }, uniquingKeysWith: { $1 })
         // 待っているあいだに止められていたら、ここから先(公開する値・対象の OFF・監視・走査の予約)へ進まない。以下の await の後も同じ。
-        guard isCurrent(generation) else { return }
+        // 対象が変わっていたら(付け替え・設定の変更)、古い場所の答えを今の対象に当てない。規則の変更の知らせで調べ直す。
+        guard isCurrent(generation), targets == store.rules.flatMap(\.targets) else { return }
         if availability != probed { availability = probed }
 
         // 見つからない対象: 1 回目は時刻を控えて確かめ直しを予約し、2 回目(置いた時間の後)で OFF にする(§6.2)。
@@ -527,11 +524,13 @@ final class AutoRenameService: ObservableObject {
     private func refreshConfirmations(generation: UInt64) async {
         var awaiting: Set<UUID> = []
         var noChanges: Set<UUID> = []
-        for rule in store.rules where rule.isEnabled && rule.hasEffect {
+        let rules = store.rules
+        for rule in rules where rule.isEnabled && rule.hasEffect {
             for target in rule.targets where target.state == .enabled && availability[target.id] == .available
                 && !target.isConfirmed(for: rule) {
                 let shown = await preview(targetIDs: [target.id])
-                guard isCurrent(generation) else { return }
+                // 調べている間に規則・対象が変わったら(付け替え・OFF も)、その答えを使わない。規則の変更の知らせで調べ直す。
+                guard isCurrent(generation), rules == store.rules else { return }
                 guard let items = shown?.filter({ item in
                     PlaceKey.path(item.folder, isAtOrUnder: target.path)
                         && (item.folder == target.path || target.includesSubfolders)
@@ -751,21 +750,20 @@ final class AutoRenameService: ObservableObject {
     private func runPendingWork(generation: UInt64) async {
         guard isCurrent(generation) else { return }
         let plan = makePlan()
+        let revision = revision
         guard !isPausedForReadOnly, !preferences.fileBrowserReadOnly, !plan.isEmpty else {
             pendingShallowFolders.removeAll()
             pendingDeepFolders.removeAll()
             return
         }
         // 深く読むフォルダの配下は浅く読む必要が無い。祖先を深く読むなら子を深く読む必要も無い。
-        let deep = pendingDeepFolders.sorted { $0.count < $1.count }.reduce(into: [String]()) { kept, path in
-            if !kept.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) { kept.append(path) }
-        }
-        let shallow = pendingShallowFolders.filter { folder in !deep.contains { PlaceKey.path(folder, isAtOrUnder: $0) } }
+        let deep = PlaceKey.outermost(pendingDeepFolders)
+        let shallow = pendingShallowFolders.filter { !PlaceKey.path($0, isAtOrUnderAnyOf: deep) }
         pendingDeepFolders.removeAll()
         pendingShallowFolders.removeAll()
-        let jobs = deep.map { ($0, true) } + shallow.sorted().map { ($0, false) }
+        let jobs = deep.sorted { $0.count < $1.count }.map { ($0, true) } + shallow.sorted().map { ($0, false) }
         let inUse = fileOps.environment.openBookPaths()
-        for (folder, recursive) in jobs {
+        for (index, (folder, recursive)) in jobs.enumerated() {
             // 読み取り専用は設定の値も直に見る(`isPausedForReadOnly` は切り替えの 1 ランループ後に追いつく。2026-09-21 の監査の L4)。
             guard isCurrent(generation), !isPausedForReadOnly, !preferences.fileBrowserReadOnly else { return }
             // 書き終わりを見ている項目のうち、このフォルダの範囲のもの。走査のついでに、もう無いものを確かめる(下)。
@@ -795,8 +793,19 @@ final class AutoRenameService: ObservableObject {
             }
             // 走査のあいだに止められていたら、その結果では名前を変えない。
             guard isCurrent(generation) else { return }
-            await process(result, plan: plan, generation: generation)
+            await process(result, plan: plan, revision: revision, generation: generation)
+            // 途中で規則が変わっていたら、残りは新しい計画で読み直す。
+            if isOutdated(plan, madeAt: revision) {
+                pendingDeepFolders.formUnion(jobs[index...].filter(\.1).map(\.0))
+                pendingShallowFolders.formUnion(jobs[index...].filter { !$0.1 }.map(\.0))
+                return
+            }
         }
+    }
+
+    /// 計画を作った後で規則が変わり、中身も違うか(OFF にした規則・外した対象のまま、名前を変え続けない)。
+    private func isOutdated(_ plan: AutoRenamePlan, madeAt revision: UInt64) -> Bool {
+        revision != self.revision && plan != makePlan()
     }
 
     /// 書き終わりを見ている項目の観測を、これより長く見直していなければ捨てる(`process`)。
@@ -834,7 +843,7 @@ final class AutoRenameService: ObservableObject {
         }
     }
 
-    private func process(_ result: AutoRenameScanner.Result, plan: AutoRenamePlan, generation: UInt64) async {
+    private func process(_ result: AutoRenameScanner.Result, plan: AutoRenamePlan, revision: UInt64, generation: UInt64) async {
         let currentLocale = locale()
         var entries: [AutoRenameActivityLog.Entry] = []
         // 動いている間に増え続けないようにする(2026-10-25 のリークの点検)。観測は書き終わりを待つ項目を見直すたび(1 秒ごと)に
@@ -846,12 +855,9 @@ final class AutoRenameService: ObservableObject {
             // 書き終わりを待った回数も、観測と一緒に捨てる(観測が無い項目は、次に見たときに 1 回目から数える)。
             unsettledRechecks = unsettledRechecks.filter { observations[$0.key] != nil }
         }
-        if loggedSkips.count > Self.loggedSkipsLimit { loggedSkips.removeAll() }
-        if collisionAttempts.count > Self.loggedSkipsLimit { collisionAttempts.removeAll() }
-        if unsettledRechecks.count > Self.loggedSkipsLimit { unsettledRechecks.removeAll() }
         for skip in result.skips {
             let key = skip.path + "\u{0}" + skip.reason.result
-            guard loggedSkips.insert(key).inserted else { continue }
+            guard loggedSkips.remember(key, limit: Self.loggedSkipsLimit) else { continue }
             entries.append(.init(
                 folderPath: skip.folder, originalName: skip.name,
                 outcome: .skipped(result: skip.reason.result, reason: skip.reason.message(locale: currentLocale)),
@@ -868,7 +874,7 @@ final class AutoRenameService: ObservableObject {
         for candidate in result.candidates {
             // 止められたら残りの項目は変えない(もう変えたぶんの実行ログは下で書く)。見直しの予約も `scheduleRecheck` が断る。
             // 読み取り専用は設定の値も直に見る(上の runPendingWork と同じ)。
-            guard isCurrent(generation), !isPausedForReadOnly, !preferences.fileBrowserReadOnly else { break }
+            guard isCurrent(generation), !isPausedForReadOnly, !preferences.fileBrowserReadOnly, !isOutdated(plan, madeAt: revision) else { break }
             guard let snapshot = candidate.snapshot else { continue }
             if candidate.isDirectory, heldBack.contains(where: { PlaceKey.path($0, isAtOrUnder: candidate.path) }) {
                 scheduleRecheck(folder: candidate.folder, after: recheckDelay)
@@ -879,7 +885,7 @@ final class AutoRenameService: ObservableObject {
                 observations[candidate.path] = observation
                 heldBack.append(candidate.path)
                 let count = (unsettledRechecks[candidate.path] ?? 0) + 1
-                unsettledRechecks[candidate.path] = count
+                unsettledRechecks.remember(count, forKey: candidate.path, limit: Self.loggedSkipsLimit)
                 scheduleRecheck(folder: candidate.folder, after: unsettledRecheckDelay(afterRechecks: count))
                 continue
             }
@@ -889,7 +895,9 @@ final class AutoRenameService: ObservableObject {
             recentlyRenamed[candidate.path] = Date()
             recentlyRenamed[candidate.folder + "/" + candidate.newName] = Date()
             func recordFailure(_ error: Error) {
-                guard loggedSkips.insert(candidate.path + "\u{0}failed\u{0}" + candidate.newName).inserted else { return }
+                guard loggedSkips.remember(
+                    candidate.path + "\u{0}failed\u{0}" + candidate.newName, limit: Self.loggedSkipsLimit
+                ) else { return }
                 entries.append(.init(
                     folderPath: candidate.folder, originalName: candidate.name,
                     outcome: .failed(newName: candidate.newName, message: error.localizedDescription),
@@ -910,7 +918,7 @@ final class AutoRenameService: ObservableObject {
                 let previous = collisionAttempts[attemptKey]
                 let isRecent = previous.map { Date().timeIntervalSince($0.at) < Self.collisionAttemptWindow } ?? false
                 let attempts = (isRecent ? previous?.count ?? 0 : 0) + 1
-                collisionAttempts[attemptKey] = (attempts, Date())
+                collisionAttempts.remember((attempts, Date()), forKey: attemptKey, limit: Self.loggedSkipsLimit)
                 if attempts <= Self.maxCollisionAttempts {
                     scheduleRecheck(folder: candidate.folder, after: recheckDelay)
                     continue

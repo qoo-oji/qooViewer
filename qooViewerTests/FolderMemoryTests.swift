@@ -334,11 +334,9 @@ struct FolderMemoryTests {
         await LastActiveBookStore.record(url: fixture.alpha, records: fixture.records, defaults: fixture.suite.defaults).value
         let moved = fixture.temporary.url.appending(path: "gamma", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: fixture.alpha, to: moved)
-        // アプリと同じ順: 行のパスの付け替え(記録を写す)→ 記録の付け替え(BookRecordRelocator と同じ口。写した記録へまとまる)。
-        LastActiveBookStore.relocate(
-            using: FileSystemChange(relocations: [.init(from: fixture.alpha, to: moved)]), records: fixture.records,
-            defaults: fixture.suite.defaults)
-        fixture.records.rekey([fixture.alpha.path: moved.path])
+        // アプリと同じ順: 行のパスの付け替え → 記録の付け替え(AppStores.relocateSettings)。
+        fixture.records.rekey(LastActiveBookStore.relocate(
+            using: FileSystemChange(relocations: [.init(from: fixture.alpha, to: moved)]), defaults: fixture.suite.defaults))
         #expect(LastActiveBookStore.recordedPath(defaults: fixture.suite.defaults) == moved.path)
         #expect(resolveLastBook(fixture)?.standardizedFileURL.path == moved.standardizedFileURL.path)
     }
@@ -349,9 +347,8 @@ struct FolderMemoryTests {
         await LastActiveBookStore.record(url: fixture.alpha, records: fixture.records, defaults: fixture.suite.defaults).value
         let moved = fixture.temporary.url.appending(path: "gamma", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: fixture.alpha, to: moved)
-        LastActiveBookStore.relocate(
-            using: FileSystemChange(relocations: [.init(from: fixture.alpha, to: moved)]), records: fixture.records,
-            defaults: fixture.suite.defaults)
+        fixture.records.rekey(LastActiveBookStore.relocate(
+            using: FileSystemChange(relocations: [.init(from: fixture.alpha, to: moved)]), defaults: fixture.suite.defaults))
         #expect(LastActiveBookStore.recordedBookmarkData(records: fixture.records, defaults: fixture.suite.defaults) != nil)
         #expect(resolveLastBook(fixture)?.standardizedFileURL.path == moved.standardizedFileURL.path)
     }

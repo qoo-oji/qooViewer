@@ -134,7 +134,7 @@ struct ResourceMonitorView: View {
 
     private func toggleGroup(_ key: String) {
         var collapsed = ResourceMonitorFolding.decode(collapsedGroupsRaw)
-        if collapsed.contains(key) { collapsed.remove(key) } else { collapsed.insert(key) }
+        collapsed.formSymmetricDifference([key])
         collapsedGroupsRaw = ResourceMonitorFolding.encode(collapsed)
     }
 
@@ -267,11 +267,13 @@ private struct RecordingBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button {
+            IconOnlyButton(
+                systemImage: sampler.isRecording ? "stop.circle.fill" : "record.circle",
+                help: sampler.isRecording ? "Stop Recording" : "Start Recording"
+            ) {
                 sampler.setRecording(!sampler.isRecording)
-            } label: {
-                Image(systemName: sampler.isRecording ? "stop.circle.fill" : "record.circle")
-                    .panelIconButtonLabel(isHighlighted: sampler.isRecording)
+            } icon: {
+                $0.panelIconButtonLabel(isHighlighted: sampler.isRecording)
                     // ON中は地がColor.primary。重ね色がそれと同じ色だと地が溶けて
                     // 「計測中」であることが伝わらないので、縁を付ける。
                     .panelOutlinedAccent(
@@ -280,7 +282,6 @@ private struct RecordingBar: View {
                     )
             }
             .buttonStyle(.borderless)
-            .toolTip(sampler.isRecording ? "Stop Recording" : "Start Recording")
 
             Group {
                 if sampler.isRecording, let startedAt = sampler.recordingStartedAt {
@@ -289,8 +290,7 @@ private struct RecordingBar: View {
                     Text("Not recording")
                 }
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            .secondaryNote(.callout)
             .lineLimit(1)
             .panelOutlinedContent()
             Spacer(minLength: 0)
@@ -781,7 +781,7 @@ private struct UsageBarRow: View {
             .panelOutlinedContent()
 
             GeometryReader { geometry in
-                let fraction = min(max(usage.fraction, 0), 1)
+                let fraction = (0...1).clamping(usage.fraction)
                 let isOver = usage.usedBytes > usage.limitBytes
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.primary.opacity(0.1))
@@ -1271,8 +1271,7 @@ private struct NoteText: View {
 
     var body: some View {
         text
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .secondaryNote()
             .monospacedDigit()
             .lineLimit(1)
             .panelOutlinedContent()

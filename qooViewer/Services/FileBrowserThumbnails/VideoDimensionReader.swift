@@ -122,7 +122,7 @@ nonisolated enum VideoThumbnailAspect {
         guard image.width > 0, image.height > 0,
               let target = fitted(displaySize, longSide: CGFloat(max(image.width, image.height)))
         else { return image }
-        let actual = CGFloat(image.width) / CGFloat(image.height)
+        let actual = image.aspectRatio
         let expected = target.width / target.height
         guard abs(actual - expected) / expected > tolerance else { return image }
         return ImageDecoder.flattened(
@@ -135,10 +135,9 @@ nonisolated enum VideoThumbnailAspect {
         guard let displaySize, displaySize.width.isFinite, displaySize.height.isFinite,
               displaySize.width > 0, displaySize.height > 0, longSide > 0
         else { return nil }
-        let aspect = displaySize.width / displaySize.height
-        let size = aspect >= 1
-            ? CGSize(width: longSide, height: longSide / aspect)
-            : CGSize(width: longSide * aspect, height: longSide)
+        let size = CoverImageResolver.fittedSize(
+            aspect: displaySize.width / displaySize.height, in: CGSize(width: longSide, height: longSide)
+        )
         guard min(size.width, size.height) >= min(minimumSide, longSide) else { return nil }
         return size
     }

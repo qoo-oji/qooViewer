@@ -45,17 +45,17 @@ nonisolated enum MatroskaDimensionReader {
         var offset = 0
         guard let headerID = readElementID(bytes, &offset), headerID == ebmlHeaderID,
               let headerSize = readVINTSize(bytes, &offset), !headerSize.isUnknownSize,
-              let afterHeader = advance(offset, by: headerSize.value, limit: bytes.count)
+              let afterHeader = VideoContainerDimensionReader.advance(offset, by: Int(clamping: headerSize.value), limit: bytes.count)
         else { return nil }
         offset = afterHeader
 
         while offset < bytes.count {
             guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset) else { return nil }
             if id == segmentID {
-                let end = size.isUnknownSize ? bytes.count : min(bytes.count, offset.addingClamped(size.value))
+                let end = size.isUnknownSize ? bytes.count : min(bytes.count, offset.addingClamped(Int(clamping: size.value)))
                 return dimensionsInSegment(bytes, offset: offset, end: end)
             }
-            guard !size.isUnknownSize, let next = advance(offset, by: size.value, limit: bytes.count) else { return nil }
+            guard !size.isUnknownSize, let next = VideoContainerDimensionReader.advance(offset, by: Int(clamping: size.value), limit: bytes.count) else { return nil }
             offset = next
         }
         return nil
@@ -66,7 +66,7 @@ nonisolated enum MatroskaDimensionReader {
         while offset < end {
             guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
             else { return nil }
-            let contentEnd = min(end, offset.addingClamped(size.value))
+            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
             if id == tracksID { return dimensionsInTracks(bytes, offset: offset, end: contentEnd) }
             if id == clusterID { return nil }
             offset = contentEnd
@@ -79,7 +79,7 @@ nonisolated enum MatroskaDimensionReader {
         while offset < end {
             guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
             else { return nil }
-            let contentEnd = min(end, offset.addingClamped(size.value))
+            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
             if id == trackEntryID, let found = dimensionsInTrackEntry(bytes, offset: offset, end: contentEnd) {
                 return found
             }
@@ -95,9 +95,9 @@ nonisolated enum MatroskaDimensionReader {
         while offset < end {
             guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
             else { return nil }
-            let contentEnd = min(end, offset.addingClamped(size.value))
+            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
             if id == trackTypeID {
-                isVideo = readUInt(bytes, offset: offset, length: contentEnd - offset) == trackTypeVideo
+                isVideo = bytes.unsigned(at: offset, length: contentEnd - offset, bigEndian: true) == trackTypeVideo
             } else if id == videoID {
                 videoRange = (offset, contentEnd)
             }
@@ -118,8 +118,8 @@ nonisolated enum MatroskaDimensionReader {
         while offset < end {
             guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset), !size.isUnknownSize
             else { break }
-            let contentEnd = min(end, offset.addingClamped(size.value))
-            let value = readUInt(bytes, offset: offset, length: contentEnd - offset)
+            let contentEnd = min(end, offset.addingClamped(Int(clamping: size.value)))
+            let value = bytes.unsigned(at: offset, length: contentEnd - offset, bigEndian: true)
             switch id {
             case pixelWidthID: pixelWidth = value
             case pixelHeightID: pixelHeight = value
@@ -141,12 +141,6 @@ nonisolated enum MatroskaDimensionReader {
 
     // MARK: - EBML の基礎(VINT: 可変長の整数)
 
-    /// `offset + size` が `limit` を超えない整数なら返す(細工された巨大なサイズで Int が溢れないように)。
-    private static func advance(_ offset: Int, by size: UInt64, limit: Int) -> Int? {
-        let next = offset.addingClamped(size)
-        return next <= limit ? next : nil
-    }
-
     private static func vintLength(_ firstByte: UInt8) -> Int {
         var mask: UInt8 = 0x80
         for length in 1...8 {
@@ -160,11 +154,7 @@ nonisolated enum MatroskaDimensionReader {
     private static func readElementID(_ bytes: [UInt8], _ offset: inout Int) -> UInt64? {
         guard offset >= 0, offset < bytes.count, bytes[offset] != 0 else { return nil }
         let length = vintLength(bytes[offset])
-        guard length > 0, length <= 4, offset + length <= bytes.count else { return nil }
-        var value: UInt64 = 0
-        for index in 0..<length {
-            value = (value << 8) | UInt64(bytes[offset + index])
-        }
+        guard length <= 4, let value = bytes.unsigned(at: offset, length: length, bigEndian: true) else { return nil }
         offset += length
         return value
     }
@@ -177,37 +167,12 @@ nonisolated enum MatroskaDimensionReader {
     /// サイズの VINT は目印のビットを剥がして数にする。値のビットがすべて 1 なら「大きさ不明」(ストリーミングなど)。
     private static func readVINTSize(_ bytes: [UInt8], _ offset: inout Int) -> VINTSize? {
         guard offset >= 0, offset < bytes.count, bytes[offset] != 0 else { return nil }
-        let first = bytes[offset]
-        let length = vintLength(first)
-        guard length > 0, offset + length <= bytes.count else { return nil }
-        let marker: UInt8 = 0x80 >> (length - 1)
-        var value = UInt64(first & (marker - 1))
-        var isMaxValue = value == UInt64(marker - 1)
-        for index in 1..<length {
-            let byte = bytes[offset + index]
-            value = (value << 8) | UInt64(byte)
-            if byte != 0xFF { isMaxValue = false }
-        }
+        let length = vintLength(bytes[offset])
+        guard let raw = bytes.unsigned(at: offset, length: length, bigEndian: true) else { return nil }
+        // 目印のビットより下(1 バイトにつき 7 ビット)が値。
+        let mask: UInt64 = 1 << (7 * length) - 1
         offset += length
-        return VINTSize(value: value, isUnknownSize: isMaxValue)
+        return VINTSize(value: raw & mask, isUnknownSize: raw & mask == mask)
     }
 
-    /// EBML の符号なし整数(ビッグエンディアン、可変長)。
-    private static func readUInt(_ bytes: [UInt8], offset: Int, length: Int) -> UInt64? {
-        guard length > 0, length <= 8, offset >= 0, offset + length <= bytes.count else { return nil }
-        var value: UInt64 = 0
-        for index in 0..<length {
-            value = (value << 8) | UInt64(bytes[offset + index])
-        }
-        return value
-    }
-}
-
-private extension Int {
-    /// 符号なしの大きさを足す。溢れるなら `Int.max`(範囲の検査で必ず外れる)。
-    nonisolated func addingClamped(_ size: UInt64) -> Int {
-        guard size <= UInt64(Int.max) else { return Int.max }
-        let (sum, overflow) = addingReportingOverflow(Int(size))
-        return overflow ? Int.max : sum
-    }
 }

@@ -119,7 +119,7 @@ struct HomeInspectorDropDelegate: DropDelegate {
             let urls = await loadDroppedFileURLs(from: providers)
             if onCover {
                 // 表紙へは画像 1 枚だけ(以前のシートの表紙と同じ)。画像が無ければ何もしない。
-                if let image = urls.first(where: { isImageFile($0.lastPathComponent) }) { receive?(image) }
+                if let image = urls.firstImage { receive?(image) }
             } else {
                 appState.openDroppedFiles(urls)
             }
@@ -143,6 +143,11 @@ extension View {
                 if appState?.isInnerFileDropTargeted == true { appState?.isInnerFileDropTargeted = false }
             }
     }
+}
+
+private extension [URL] {
+    /// 表紙にする画像(最初の 1 枚)。
+    var firstImage: URL? { first { isImageFile($0.lastPathComponent) } }
 }
 
 /// 表紙の側: インスペクタの中なら列の受け口へ枠と受け取り方を登録し、外なら自分で受ける(`fileURLDropTarget`)。
@@ -171,8 +176,7 @@ struct CoverImageDropModifier: ViewModifier {
                 .onChange(of: coverDrop.isTargeted(by: id)) { _, targeted in isTargeted = targeted }
         } else {
             content.fileURLDropTarget(isTargeted: $isTargeted) { urls, _ in
-                guard let imageURL = urls.first(where: { isImageFile($0.lastPathComponent) }) else { return }
-                onDropImage(imageURL)
+                if let image = urls.firstImage { onDropImage(image) }
             }
         }
     }

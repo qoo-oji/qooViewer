@@ -24,7 +24,7 @@ struct SmartShelfEditorSheet: View {
     @State private var rules: [SmartShelfRule] = []
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty && rules.contains(where: \.isUsable)
+        name.nonBlank != nil && rules.contains(where: \.isUsable)
     }
 
     var body: some View {
@@ -63,7 +63,7 @@ struct SmartShelfEditorSheet: View {
                 dismiss()
             } onConfirm: {
                 var shelf = target.shelf
-                shelf.name = name.trimmingCharacters(in: .whitespaces)
+                shelf.name = name.trimmed
                 shelf.conditions = SmartShelfConditions(match: match, rules: rules.filter(\.isUsable))
                 onSave(shelf)
                 dismiss()
@@ -103,13 +103,10 @@ private struct SmartRuleRow: View {
             .frame(width: 150)
             valueEditor
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: onRemove) {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.borderless)
-            .opacity(canRemove ? 1 : 0)
-            .disabled(!canRemove)
-            .toolTip("Remove This Condition")
+            IconOnlyButton(systemImage: "minus.circle", help: "Remove This Condition", action: onRemove)
+                .buttonStyle(.borderless)
+                .opacity(canRemove ? 1 : 0)
+                .disabled(!canRemove)
         }
     }
 

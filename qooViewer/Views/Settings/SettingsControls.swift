@@ -122,21 +122,15 @@ struct SettingsRowLabel: View {
                 .opacity(isEnabled ? 1 : 0.4)
 
             if let help {
-                Button {
-                    isShowingHelp = true
-                } label: {
+                IconOnlyButton(systemImage: "info.circle", help: help, name: "More Information") { isShowingHelp = true } icon: {
                     // 最初は .caption + .tertiary にしていたが、暗い下地でほとんど見えず、
                     // 「補足がある行」に気づけなかった(ユーザーからの指摘)。
                     // .tertiary は本来「あってもなくてもよい装飾」の濃さで、
                     // このⓘのように**気づかれなければ意味が無い**印には弱すぎる。
                     // 項目名(13pt)より少し小さい12ptに留めつつ、濃さは .secondary まで上げてある。
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                    $0.font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .toolTip(help)
-                .accessibilityLabel(Text("More Information"))
                 // 行が無効でも押せるように(上の `isEnabled` のコメント)。薄さは無効なボタンの見た目に合わせる。
                 .opacity(isEnabled ? 1 : 0.5)
                 .environment(\.isEnabled, true)
@@ -390,31 +384,19 @@ struct SettingsPicker<Value: SettingsOption>: View {
     }
 
     var body: some View {
-        SettingRow(title, help: help) {
-            SettingsPopUp(width: nil) {
-                Picker(selection: $selection) {
-                    ForEach(Array(Value.allCases).filter(isOptionShown)) { option in
-                        Text(option.shortTitleKey).tag(option)
-                    }
-                } label: {
-                    EmptyView()
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                // **ラベルに置く`Text`は1つだけ**(理由はwidthProbeのコメント)。
-                // macOS 15 では選ぶたびにボタンの幅が動かないよう、いちばん長い選択肢の幅を下限にしておく
-                // (NSPopUpButtonと同じ振る舞い。幅を測るのはwidthProbe)。26 以降は下限を付けない
-                // (理由は reservesWidestTitleWidth のコメント)。
-                Text(selection.shortTitleKey)
-                    .lineLimit(1)
-                    .frame(minWidth: reservesWidestTitleWidth ? widestTitleWidth : nil, alignment: .leading)
+        // macOS 15 では選ぶたびにボタンの幅が動かないよう、いちばん長い選択肢の幅を下限にしておく
+        // (NSPopUpButtonと同じ振る舞い。幅を測るのはwidthProbe)。26 以降は下限を付けない
+        // (理由は reservesWidestTitleWidth のコメント)。
+        SettingsPickerRow(
+            title, selection: $selection, currentTitle: selection.shortTitleKey, help: help,
+            titleWidth: .atLeast(reservesWidestTitleWidth ? widestTitleWidth : nil)
+        ) {
+            ForEach(Array(Value.allCases).filter(isOptionShown)) { option in
+                Text(option.shortTitleKey).tag(option)
             }
-            .background(alignment: .topLeading) {
-                if reservesWidestTitleWidth { widthProbe }
-            }
-            .accessibilityLabel(Text(title))
-            .accessibilityValue(Text(selection.shortTitleKey))
+        }
+        .background(alignment: .topLeading) {
+            if reservesWidestTitleWidth { widthProbe }
         }
     }
 
@@ -492,8 +474,17 @@ struct SettingsPickerRow<Selection: Hashable, Options: View>: View {
     private let currentTitle: LocalizedStringKey
     private let help: String.LocalizationValue?
     private let controlWidth: CGFloat?
+    private let titleWidth: TitleWidth
     @Binding private var selection: Selection
     private let options: Options
+
+    /// 閉じた状態の文字に取る幅。
+    enum TitleWidth {
+        /// ボタンいっぱい。
+        case filling
+        /// 文字の幅(下限つき。`SettingsPicker`)。
+        case atLeast(CGFloat?)
+    }
 
     init(
         _ title: LocalizedStringKey,
@@ -501,6 +492,7 @@ struct SettingsPickerRow<Selection: Hashable, Options: View>: View {
         currentTitle: LocalizedStringKey,
         help: String.LocalizationValue? = nil,
         controlWidth: CGFloat? = nil,
+        titleWidth: TitleWidth = .filling,
         @ViewBuilder options: () -> Options
     ) {
         self.title = title
@@ -508,6 +500,7 @@ struct SettingsPickerRow<Selection: Hashable, Options: View>: View {
         self.currentTitle = currentTitle
         self.help = help
         self.controlWidth = controlWidth
+        self.titleWidth = titleWidth
         self.options = options()
     }
 
@@ -522,10 +515,12 @@ struct SettingsPickerRow<Selection: Hashable, Options: View>: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             } label: {
-                Text(currentTitle)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // **ラベルに置く`Text`は1つだけ**(理由は`SettingsPicker.widthProbe`のコメント)。
+                let text = Text(currentTitle).lineLimit(1).truncationMode(.tail)
+                switch titleWidth {
+                case .filling: text.frame(maxWidth: .infinity, alignment: .leading)
+                case .atLeast(let width): text.frame(minWidth: width, alignment: .leading)
+                }
             }
             .accessibilityLabel(Text(title))
             .accessibilityValue(Text(currentTitle))
@@ -590,7 +585,9 @@ struct SettingsSlider: View {
 
     /// - Parameters:
     ///   - step: 値の刻み。ステッパー(⬆⬇)はこの刻みで動く。
-    ///   - unit: 整数で出す値の後ろに付ける単位。ほかの書き方は`format`で渡す。
+    ///   - unit: 値の後ろに付ける単位。値は整数で出す(小数で出すなら`decimals`、ほかの書き方は`format`で渡す)。
+    ///   - decimals: 小数の桁数。刻みが小数の設定で渡す。整数のときも「1.0」と書いて桁数を揃える
+    ///     (ドラッグ中に小数点が出たり消えたりして行が揺れるのを防ぐ)。
     ///   - showsStepper: 現在値の右に⬆⬇のステッパーを添える。
     ///     刻みが細かい設定でだけ使うこと ―― スライダーの1ステップが1pt未満になると
     ///     ドラッグでは狙った値に止められなくなるため(スライダーの実効幅はおよそ300pt
@@ -620,6 +617,7 @@ struct SettingsSlider: View {
         sliderStep: Double? = nil,
         commitsOnRelease: Bool = false,
         unit: String = "",
+        decimals: Int = 0,
         format: ((Double) -> String)? = nil
     ) {
         self.title = title
@@ -630,7 +628,7 @@ struct SettingsSlider: View {
         self.help = help
         self.showsStepper = showsStepper
         self.commitsOnRelease = commitsOnRelease
-        self.format = format ?? { "\(Int($0))\(unit)" }
+        self.format = format ?? { (decimals == 0 ? "\(Int($0))" : String(format: "%.\(decimals)f", $0)) + unit }
     }
 
     /// 表示する値(ドラッグの途中ならその値)。
@@ -810,14 +808,58 @@ struct SettingsColorRow: View {
                 // 文字ではなくアイコンにする。「見本 + 変更… + 既定に戻す」を文字で並べると
                 // 行が長くなり、幅の足りない環境設定ウインドウでSettingRowが段替えする。
                 if let reset {
-                    Button(action: reset) {
-                        Image(systemName: "arrow.counterclockwise")
-                    }
-                    .toolTip("Reset")
-                    .accessibilityLabel(Text("Reset"))
+                    IconOnlyButton(systemImage: "arrow.counterclockwise", help: "Reset", action: reset)
                 }
             }
         }
+    }
+}
+
+// MARK: - フォルダの行
+
+/// アイコンだけのボタン。名前はツールチップと読み上げで伝える(読み上げの名前は明示する ―― 付けないと「ボタン」としか読まれない絵がある。
+/// 2026-09-22 の実機検証)。**絵だけのボタンはすべてこれで作る**。押せる範囲や輪郭など、絵に掛けるものは `icon` で渡す。
+struct IconOnlyButton<Icon: View>: View {
+    let systemImage: String
+    let help: String.LocalizationValue
+    /// 読み上げの名前(nil なら `help`)。
+    var name: String.LocalizationValue?
+    let action: () -> Void
+    @ViewBuilder let icon: (Image) -> Icon
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        Button(action: action) { icon(Image(systemName: systemImage)) }
+            .toolTip(help)
+            .accessibilityLabel(Text(verbatim: locale.text(name ?? help)))
+    }
+}
+
+extension IconOnlyButton where Icon == Image {
+    init(systemImage: String, help: String.LocalizationValue, action: @escaping () -> Void) {
+        self.init(systemImage: systemImage, help: help, action: action) { $0 }
+    }
+}
+
+/// 登録したフォルダの行(シークレットフォルダ・アクセス許可)。名前・パス・添え書きと、右端のボタン。
+struct SettingsFolderRow<Buttons: View>: View {
+    let name: String
+    let path: String
+    var isDimmed = false
+    var note: Text?
+    @ViewBuilder let buttons: Buttons
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name).foregroundStyle(isDimmed ? .secondary : .primary)
+                TruncatedText(path).secondaryNote(.subheadline)
+                note.secondaryNote(.subheadline)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            buttons.buttonStyle(.plain)
+        }
+        .padding(.vertical, 2)
     }
 }
 

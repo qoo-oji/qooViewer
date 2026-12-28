@@ -15,7 +15,7 @@ nonisolated final class RarArchiveReader: ArchiveReading {
     private let archive: Unrar.Archive
     private let entries: [Unrar.Entry]
     /// fileName -> 対応するEntry(ページ読み込みのたびにentriesを線形探索しないための索引。
-    /// ZipArchiveReaderのentryByCorrectedPathと同じ考え方。同名エントリが複数存在する場合は
+    /// CentralDirectoryZipReaderのrecordIndexByCorrectedPathと同じ考え方。同名エントリが複数存在する場合は
     /// 元の`entries.first(where:)`と同じく最初に見つかったものを優先する)。
     private var entryByFileName: [String: Unrar.Entry] = [:]
     /// 窓口の読み手から読むときだけ(メモリ上の Data から開く入れ子の rar には無い): 読み取りの失敗の記録(ReadFailureLog のコメント)。
@@ -108,9 +108,6 @@ nonisolated final class RarArchiveReader: ArchiveReading {
     /// `rar a -si` で作られる)。
     private static let unknownUncompressedSize: UInt64 = 0x7fff_ffff_7fff_ffff
 
-    /// 事前確保してよい大きさの上限(ZipArchiveReader / CentralDirectoryZipReader と同じ。申告は信用しない)。
-    private static let reserveCapByteCount: UInt64 = 64 * 1024 * 1024
-
     /// 取り出してよい項目(2026-10-25 のハング・クラッシュの監査 #5)。フォークの `extract(_:handler:)` は
     /// `Progress(totalUnitCount: Int64(uncompressedSize))` を作るので、申告が Int64 の上限を超える項目(細工・破損した見出し)は
     /// そこで trap する。読む前に断る。
@@ -126,31 +123,11 @@ nonisolated final class RarArchiveReader: ArchiveReading {
     /// `PageLoader.rawData` / `NestedArchiveResolver` の上限が断る。)
     /// ページの寸法を調べるだけの `dataPrefix` もここへ来ていたので、そういう rar は本を開いただけで落ちた。
     /// コールバック版で受け、確保は上限までにする。申告と大きさが違えば失敗にするのはフォークと同じ(「不明」なら比べない)。
-    func data(at path: String) throws -> Data {
-        try data(at: path, limit: .max)
-    }
-
-    /// 伸長した量は足すたびに `limit` と比べ、超えたら伸長を打ち切る(ArchiveReading.data(at:limit:))。
+    /// 伸長した量は足すたびに `limit` と比べ、超えたら伸長を打ち切る(`collect`)。
     func data(at path: String, limit: Int64) throws -> Data {
         let entry = try extractableEntry(at: path)
         try checkDeclaredSize(at: path, limit: limit)
-        var result = Data()
-        result.reserveCapacity(Int(min(entry.uncompressedSize, Self.reserveCapByteCount)))
-        var exceeded = false
-        do {
-            try checkingReads { try archive.extract(entry) { chunk, progress in
-                guard !exceeded else { return }
-                guard Int64(result.count) + Int64(chunk.count) <= limit else {
-                    exceeded = true
-                    progress.cancel()
-                    return
-                }
-                result.append(chunk)
-            } }
-        } catch where exceeded {
-            throw ArchiveReaderError.entryTooLarge
-        }
-        if exceeded { throw ArchiveReaderError.entryTooLarge }
+        let result = try collect(limit: limit, declaredSize: entry.uncompressedSize) { try readEntry(at: path, $0) }
         guard entry.uncompressedSize == Self.unknownUncompressedSize || UInt64(result.count) == entry.uncompressedSize else {
             throw UnrarError.unknown
         }
@@ -161,18 +138,7 @@ nonisolated final class RarArchiveReader: ArchiveReading {
     /// 以前は既定実装(`data(at:)` で全体)だった。打ち切った後に unrar が返す失敗は、要るぶんが揃っていれば無視する。
     func dataPrefix(at path: String, maxByteCount: Int) throws -> Data {
         let entry = try extractableEntry(at: path)
-        guard maxByteCount > 0 else { return Data() }
-        var result = Data()
-        result.reserveCapacity(Int(min(entry.uncompressedSize, UInt64(maxByteCount), Self.reserveCapByteCount)))
-        do {
-            try checkingReads { try archive.extract(entry) { chunk, progress in
-                guard result.count < maxByteCount else { return }
-                result.append(chunk.prefix(maxByteCount - result.count))
-                if result.count >= maxByteCount { progress.cancel() }
-            } }
-        } catch {
-            guard result.count >= maxByteCount else { throw error }
-        }
+        let result = try collectPrefix(upTo: maxByteCount, declaredSize: entry.uncompressedSize) { try readEntry(at: path, $0) }
         // 打ち切らずに終わったなら、全体読み(`data(at:)`)と同じく申告の大きさと比べる。フォークは見出しが見つからない・unrar が
         // 読めずに「書庫の終わり」と見なした場合も成功(0 バイト)で返すので、比べないと「読めなかった」を「空だった」と取り違える
         // (ComicInfo.xml が「無い」と覚えられ、ファイルが変わるまで取り込まれなくなる。直しのレビュー)。

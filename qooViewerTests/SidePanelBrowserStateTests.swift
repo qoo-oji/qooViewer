@@ -596,7 +596,7 @@ struct SidePanelBrowserStateTests {
         await fixture.settle()
         fixture.state.navigate(into: fixture.inner)
         await fixture.settle()
-        let copy = TemporaryFileStore.makeFileURL(extension: "cbz").deletingPathExtension()
+        let copy = try TemporaryFileStore.makeFileURL(extension: "cbz").deletingPathExtension()
         try FixtureFolder.make(at: copy, pages: [.init("001.png", number: 1)])
         defer { try? FileManager.default.removeItem(at: copy) }
         let book = try await FixtureBook.load(copy)

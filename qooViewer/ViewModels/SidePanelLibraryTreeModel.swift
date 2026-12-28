@@ -57,7 +57,7 @@ final class SidePanelLibraryTreeModel: ObservableObject {
     private weak var store: CollectionStore?
     private var inputs: Inputs?
     private var subscriptions: [AnyCancellable] = []
-    private var isRebuildScheduled = false
+    private let rebuildRequest = CoalescedWork()
     /// 行を作り直した回数(**テストのための口**。publish の回数とは別に、作り直しが走ったかを見る)。
     private(set) var rebuildCount = 0
 
@@ -107,27 +107,8 @@ final class SidePanelLibraryTreeModel: ObservableObject {
     /// 求める(タイトルのときは命名規則で読む)メインの仕事で、表紙の抽出 1 枚ごと・メタデータの書き込みの 1 まとまりごとに来る
     /// 知らせのたびに走ると、読んでいる間ずっと蔵書の量に比例した仕事が続いた。開閉・設定の変化(`update`)は待たない。
     private func scheduleRebuild() {
-        guard !isRebuildScheduled else { return }
-        isRebuildScheduled = true
-        let wait: Duration
-        if let lastRebuild {
-            let elapsed = ContinuousClock.now - lastRebuild
-            wait = elapsed < Self.minimumRebuildInterval ? Self.minimumRebuildInterval - elapsed : .zero
-        } else {
-            wait = .zero
-        }
-        let work: @MainActor @Sendable () -> Void = { [weak self] in
-            guard let self else { return }
-            self.isRebuildScheduled = false
-            self.rebuild()
-        }
-        if wait == .zero {
-            DispatchQueue.main.async(execute: work)
-        } else {
-            let (seconds, attoseconds) = wait.components
-            let delay = Double(seconds) + Double(attoseconds) / 1e18
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-        }
+        let wait = lastRebuild.map { Self.minimumRebuildInterval - (ContinuousClock.now - $0) } ?? .zero
+        rebuildRequest.schedule(after: wait) { [weak self] in self?.rebuild() }
     }
 
     private func rebuild() {

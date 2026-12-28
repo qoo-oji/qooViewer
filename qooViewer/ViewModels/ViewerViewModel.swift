@@ -83,7 +83,7 @@ final class ViewerViewModel: ObservableObject {
     @Published private(set) var unreadablePageIndex: Int?
     /// `currentImages` が見せているページ(読み込んだときの `currentIndex`)。
     private var displayedImagesIndex: Int?
-    private var pageImageWaitToken = 0
+    private var pageImageWait: Task<Void, Never>?
 
     /// `currentImages` に `index` のページの絵(読めなければ空)を出した。
     private func showImages(_ images: [CGImage], forIndex index: Int) {
@@ -97,15 +97,14 @@ final class ViewerViewModel: ObservableObject {
     /// 今のページの絵が出ていなければ、少し待ってから回転表示を立てる(出ていれば下ろす)。
     private func updatePageImageWait() {
         guard !book.pages.isEmpty, displayedImagesIndex != currentIndex else {
-            pageImageWaitToken &+= 1
+            pageImageWait?.cancel()
             if isWaitingForPageImage { isWaitingForPageImage = false }
             return
         }
         guard !isWaitingForPageImage else { return }
-        pageImageWaitToken &+= 1
-        let token = pageImageWaitToken
-        WaitIndicator.afterDelay { [weak self] in
-            guard let self, self.pageImageWaitToken == token, self.displayedImagesIndex != self.currentIndex else { return }
+        pageImageWait?.cancel()
+        pageImageWait = WaitIndicator.afterDelay { [weak self] in
+            guard let self, self.displayedImagesIndex != self.currentIndex else { return }
             self.isWaitingForPageImage = true
         }
     }
@@ -539,7 +538,7 @@ final class ViewerViewModel: ObservableObject {
                 || currentOrderedKeys.count > 1 {
                 keys = EffectivePageOrder.legacyOrderedPageKeys(
                     for: incomingBook, pageOrderOverride: prepared.settings?.pageOrderOverride,
-                    excludedKeys: Set(prepared.overrides.filter { $0.value == .excluded }.map(\.key))
+                    excludedKeys: prepared.overrides.excludedKeys
                 )
             } else {
                 keys = currentOrderedKeys
@@ -606,13 +605,6 @@ final class ViewerViewModel: ObservableObject {
         // recordedPageCountがnilなのは、この指紋の仕組みを導入する前に保存された古いデータ
         // (まだ比較のしようがない)ということなので、その場合は「差し替えなし」として扱う
         // (ContentFingerprint.looksReplaced内で判定)。
-        let recordedFingerprint = fetchedState.map {
-            ContentFingerprint.Recorded(
-                pageCount: $0.recordedPageCount,
-                modificationDate: $0.recordedSourceModificationDate,
-                fileSize: $0.recordedSourceFileSize
-            )
-        }
         // 1.71 までに記録された行は除外を当てた後の枚数を持っている。その枚数とも一致すれば同じ本とみなす(下で除外前の
         // 枚数に記録し直す)。これが無いと、除外のある本はこの版へ上げた直後に一度だけ同じ誤判定で消えてしまう。
         var comparableFingerprint = currentFingerprint
@@ -620,7 +612,7 @@ final class ViewerViewModel: ObservableObject {
             comparableFingerprint?.pageCount = recordedCount
         }
         let contentLooksReplaced = ContentFingerprint.looksReplaced(
-            recorded: recordedFingerprint, current: comparableFingerprint
+            recorded: fetchedState.map(ContentFingerprint.Recorded.init), current: comparableFingerprint
         )
         // 「以前から読んでいる本」として扱ってよいのは、データが見つかり、かつ中身が
         // 差し替えられていないと判断できた場合だけ。差し替えられていた場合は、古い読書状態と
@@ -731,7 +723,7 @@ final class ViewerViewModel: ObservableObject {
             } else {
                 // 鍵を持たない行(1.36 以前)のときだけ従来順を作る(legacyOrderedKeys のコメント)。
                 let legacyKeys = legacyOrderedKeys()
-                restoredKey = legacyKeys.indices.contains(state.lastPageIndex) ? legacyKeys[state.lastPageIndex] : nil
+                restoredKey = legacyKeys[safe: state.lastPageIndex]
             }
         } else {
             restoredKey = nil
@@ -921,7 +913,7 @@ final class ViewerViewModel: ObservableObject {
         }
         let sourceFileName = book.sourceURL.lastPathComponent
         let isEpub = isEpubFile(sourceFileName)
-        if isEpub || isPDFFile(sourceFileName) {
+        if isDocumentFileName(sourceFileName) {
             if !hasAnyBookmark {
                 startupTasks.append(Task { [weak self] in
                     await self?.autoImportTableOfContentsIfNeeded(isEpub: isEpub)
@@ -1279,12 +1271,10 @@ final class ViewerViewModel: ObservableObject {
         } else {
             return book.displayName(locale: preferences.effectiveLocale)
         }
-        let title = rawTitle.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else {
+        guard let title = rawTitle.nonBlank else {
             return book.displayName(locale: preferences.effectiveLocale)
         }
-        let author = rawAuthor.trimmingCharacters(in: .whitespaces)
-        return author.isEmpty ? title : "[\(author)] \(title)"
+        return rawAuthor.nonBlank.map { "[\($0)] \(title)" } ?? title
     }
 
     /// 「前回表示したページから再開しますか?」の確認ダイアログへの回答を反映する。
@@ -1467,7 +1457,7 @@ final class ViewerViewModel: ObservableObject {
                 // 範囲内へ収め直してから代入する(範囲外のcurrentIndexは、そのまま
                 // persistState()で読書位置として保存されてしまう)。
                 guard !book.pages.isEmpty else { break }
-                currentIndex = min(max(target, 0), book.pages.count - 1)
+                currentIndex = (0...(book.pages.count - 1)).clamping(target)
                 persistState()
                 await loadCurrentSpread(prefetch: true)
                 continue
@@ -1674,7 +1664,7 @@ final class ViewerViewModel: ObservableObject {
     func jump(toPageIndex index: Int) {
         guard !book.pages.isEmpty else { return }
         cancelPendingPageFlip()
-        let clamped = max(0, min(index, book.pages.count - 1))
+        let clamped = (0...(book.pages.count - 1)).clamping(index)
         let normalized = normalizedAnchorIndex(clamped)
         guard normalized != currentIndex else { return }
         currentIndex = normalized
@@ -1834,7 +1824,7 @@ final class ViewerViewModel: ObservableObject {
     /// (ぼやけ対策。PageLoader.gridThumbnail参照)。maxPixelSizeは呼び出し側で計算・量子化する。
     /// その番号のページの鍵(PageRef.sortKey)。範囲外なら nil。
     func pageKey(at index: Int) -> String? {
-        book.pages.indices.contains(index) ? book.pages[index].sortKey : nil
+        book.pages[safe: index]?.sortKey
     }
 
     /// その鍵のページの、今の並びでの番号。並びに無い(除外された・消えた)なら nil。
@@ -1935,7 +1925,7 @@ final class ViewerViewModel: ObservableObject {
             EffectivePageOrder.orderedPages(
                 for: rawPages, pageOrderSource: book.pageOrderSource,
                 pageOrderOverride: bookLayoutSettings?.pageOrderOverride,
-                excludedKeys: Set(pageLayoutStates.filter { $0.value == .excluded }.map(\.key)),
+                excludedKeys: pageLayoutStates.excludedKeys,
                 usesLegacyOrder: true
             ).map(\.sortKey)
         }
@@ -2416,7 +2406,7 @@ final class ViewerViewModel: ObservableObject {
     func setPinchZoomFactor(_ value: CGFloat) {
         // NaN/無限大が来ても壊れないようにしておく(ジェスチャーの値は外部入力のため)。
         let sanitized = value.isFinite ? value : 1
-        let clamped = min(max(sanitized, 1), maxPinchZoomFactor)
+        let clamped = (1...maxPinchZoomFactor).clamping(sanitized)
         guard clamped != pinchZoomFactor else { return }
         let didNeedHighResolutionSource = needsHighResolutionSource
         pinchZoomFactor = clamped
@@ -2798,9 +2788,7 @@ final class ViewerViewModel: ObservableObject {
     /// (現状は無いが将来のため)はnilのままでよく、その場合は単に判定結果を返すだけで
     /// キャッシュへの記録は行わない。
     private func isWideImage(width: Int, height: Int, pageIndex: Int? = nil) -> Bool {
-        guard height > 0 else { return false }
-        let ratio = Double(width) / Double(height)
-        let result = ratio >= preferences.singlePageAspectRatioThreshold
+        let result = preferences.treatsAsSinglePage(width: width, height: height)
         if let pageKey = pageIndex.flatMap(pageKey(at:)) {
             wideImageCache[pageKey] = result
         }
@@ -2970,8 +2958,8 @@ final class ViewerViewModel: ObservableObject {
         !skipsPersistence && PlaceKey.pointsToFile(book.id)
     }
 
-    /// 本全体の下調べが、最初の先読みの終わりを待つ上限(秒)。
-    private static let warmUpPrefetchWaitLimit: TimeInterval = 10
+    /// 本全体の下調べが、最初の先読みの終わりを待つ上限(50 ミリ秒おきに見る回数。約 10 秒)。
+    private static let warmUpPrefetchPollLimit = 200
 
     /// 本を開いた直後に、本全体のページについて横長判定を低優先度のバックグラウンドタスクで
     /// 先に済ませておく。
@@ -3008,12 +2996,12 @@ final class ViewerViewModel: ObservableObject {
     /// (.claude/plans/network-volume-study.md §2.1)。先読みまで待つのは、開いた直後の数ページのページ送りを先に速くするため
     /// (利用者の指摘 2026-09-25)。近傍の即時判定は primeWideImageCache が最初の見開きと一緒に済ませるので、遅らせても
     /// 高速スクロールの保険としての役目は変わらない。先読みはページを送るたびに始め直されるので、待つのは上限
-    /// (`warmUpPrefetchWaitLimit`)まで。
+    /// (`warmUpPrefetchPollLimit`)まで。
     private func warmUpWideImageCacheForEntireBook(after firstSpread: Task<Void, Never>) {
         guard Self.scansWholeBook(book) else { return }
         let total = book.pages.count
         guard total > 0 else { return }
-        let start = min(max(currentIndex, 0), total - 1)
+        let start = (0...(total - 1)).clamping(currentIndex)
 
         // currentIndexから**末尾まで書庫順**に判定し、そのあと先頭からcurrentIndexの手前までを
         // 同じく書庫順に判定する。高速スクロールで壊れやすいのは「今いる位置から少し離れた、
@@ -3037,10 +3025,7 @@ final class ViewerViewModel: ObservableObject {
         startupTasks.append(Task(priority: .utility) { [weak self] in
             await firstSpread.value
             // 最初の見開きの周りの先読み(loadCurrentSpread の終わりで始まる)が終わるまで待つ。上限あり。
-            let deadline = Date().addingTimeInterval(Self.warmUpPrefetchWaitLimit)
-            while !Task.isCancelled, Date() < deadline, await pageLoader.isPrefetching {
-                try? await Task.sleep(for: .milliseconds(50))
-            }
+            await Task.poll(every: .milliseconds(50), limit: Self.warmUpPrefetchPollLimit) { await !pageLoader.isPrefetching }
             guard !Task.isCancelled else { return }
             await pageLoader.loadPersistedPageSizes()
             await pageLoader.beginWholeBookScan()
@@ -3255,16 +3240,12 @@ final class ViewerViewModel: ObservableObject {
         for book: MangaBook, layoutStore: LayoutStore,
         replacementStatus: LayoutContentReplacementStatus, recording: Recording
     ) -> [String]? {
-        guard replacementStatus == .unaffected, book.pageOrderSource == .fileName else { return nil }
-        guard layoutStore.bookLayoutSettings(forBookID: book.id)?.pageOrderOverride == nil else { return nil }
-        guard !layoutStore.pageOverrides(forBookID: book.id).isEmpty else { return nil }
-        let rawKeys = book.pages.map(\.sortKey)
-        guard PageOrder.differsByOrderSetting(keys: rawKeys) else { return nil }
+        guard replacementStatus == .unaffected, !layoutStore.pageOverrides(forBookID: book.id).isEmpty else { return nil }
         // **必ず従来順で固定する。** 今の設定で固定すると、当時のレイアウトが前提にしていた
         // 並びとは違う並びを焼き込むことになる(Bookmark.pageKeyの変換と同じ理由)。
-        let pinned = rawKeys.sorted { $0.compare($1, options: .numeric) == .orderedAscending }
-        layoutStore.setPageOrderOverride(for: book, pinned, recording: recording)
-        return pinned
+        return layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording) {
+            $0.sorted { compareLegacyPageOrder($0, $1) == .orderedAscending }
+        }
     }
 
     private static func prepareBook(
@@ -3283,40 +3264,16 @@ final class ViewerViewModel: ObservableObject {
         }
 
         let settings = layoutStore.bookLayoutSettings(forBookID: rawBook.id)
-        var overridesByKey: [String: PageLayoutState] = [:]
-        for override in layoutStore.pageOverrides(forBookID: rawBook.id) {
-            overridesByKey[override.pageKey] = override.state
-        }
+        let overridesByKey = layoutStore.pageStates(forBookID: rawBook.id)
         let adjustedPages = applyLayoutData(
             to: rawBook.pages, pageOrderSource: rawBook.pageOrderSource,
             pageOrderOverride: settings?.pageOrderOverride ?? fallbackPageOrderOverride,
             overridesByKey: overridesByKey
         )
-        let adjustedBook = MangaBook(
-            id: rawBook.id,
-            title: rawBook.title,
-            sourceURL: rawBook.sourceURL,
-            pages: adjustedPages,
-            // 引き継ぎ必須。落とすとPDF/EPUBが名前順の本と誤認され、並び順の設定で
-            // 並べ替えられてしまう(MangaBook.pageOrderSource参照)。
-            pageOrderSource: rawBook.pageOrderSource,
-            sourceLayoutHint: rawBook.sourceLayoutHint,
-            // これも引き継ぎ必須。既定値(.fileSystem)に落ちると、画像を直接開いた
-            // 「その場限りの本」でisTransientがfalseになる。ビューア側の本からこれを読んで
-            // いるのは右クリックの「本の書き出し」の無効化判定(ViewerView)で、落としたままだと
-            // **本来グレーアウトするはずの項目が選べてしまい、1枚目だけが入った1ページの
-            // ファイルが黙って出来上がる**(sourceURLが渡された画像の1枚目でしかないため。
-            // ViewerViewの.disabled(...)のコメント参照)。
-            origin: rawBook.origin,
-            // これも引き継ぎ必須。落とすと、ページは読めても書き戻し・ディスクキャッシュの除外・下調べの省略が効かなくなる。
-            stackNestReference: rawBook.stackNestReference,
-            stackNestPageNames: rawBook.stackNestPageNames,
-            // これも引き継ぎ必須(落とすと、シークレットフォルダの本が並べ替えの後から記録の残る本に変わる)。
-            isInSecretFolder: rawBook.isInSecretFolder,
-            // これも引き継ぎ必須(落とすと、レイアウト・ブックマークの行を作るたびにメインで元ファイルへ問い合わせる ――
-            // MangaBook.sourceFacts。2026-10-11 の規約監査のレビュー)。
-            sourceFacts: rawBook.sourceFacts
-        )
+        // 写しのページだけを差し替える。1 項目ずつ作り直すと、並び順の由来・本の由来(その場限りの本か)・StackNest の参照・
+        // シークレットフォルダの印・元ファイルの控えのどれかを落としたときに黙って壊れる。
+        var adjustedBook = rawBook
+        adjustedBook.pages = adjustedPages
         return (adjustedBook, .unaffected, settings, overridesByKey, layoutStore.pageRotations(forBookID: rawBook.id))
     }
 
@@ -3334,10 +3291,9 @@ final class ViewerViewModel: ObservableObject {
         to pages: [PageRef], pageOrderSource: PageOrderSource,
         pageOrderOverride: [String]?, overridesByKey: [String: PageLayoutState]
     ) -> [PageRef] {
-        let excludedKeys = Set(overridesByKey.filter { $0.value == .excluded }.map(\.key))
-        return EffectivePageOrder.orderedPages(
+        EffectivePageOrder.orderedPages(
             for: pages, pageOrderSource: pageOrderSource,
-            pageOrderOverride: pageOrderOverride, excludedKeys: excludedKeys
+            pageOrderOverride: pageOrderOverride, excludedKeys: overridesByKey.excludedKeys
         )
     }
 
@@ -3368,8 +3324,7 @@ final class ViewerViewModel: ObservableObject {
         reloadLayoutData()
         // ComicInfo.xml の向きも、疑いがある間は見送っていた(V-13。importComicInfoIfNeeded)。EPUB/PDF 以外の本だけ読み直す
         // (取り込み済みなら中で何もしない)。
-        let fileName = book.sourceURL.lastPathComponent
-        if !skipsPersistence, !isEpubFile(fileName), !isPDFFile(fileName) {
+        if !skipsPersistence, !isDocumentFileName(book.sourceURL.lastPathComponent) {
             startupTasks.append(Task { [weak self] in await self?.importComicInfoIfNeeded() })
         }
     }
@@ -3478,10 +3433,7 @@ final class ViewerViewModel: ObservableObject {
             displayMode = forcedMode
         }
 
-        var overridesByKey: [String: PageLayoutState] = [:]
-        for override in layoutStore.pageOverrides(forBookID: book.id) {
-            overridesByKey[override.pageKey] = override.state
-        }
+        let overridesByKey = layoutStore.pageStates(forBookID: book.id)
         pageLayoutStates = overridesByKey
         layoutDataRevision &+= 1
 
@@ -3529,7 +3481,7 @@ final class ViewerViewModel: ObservableObject {
 
         // 表示の移動先を決める基準ページのsortKey。focusPageKeyが指定されていれば常にそれを
         // 優先する。指定が無ければ、以前どおり現在表示中のページを維持しようとする。
-        var anchorPageKey = focusPageKey ?? (oldPages.indices.contains(currentIndex) ? oldPages[currentIndex].sortKey : nil)
+        var anchorPageKey = focusPageKey ?? (oldPages[safe: currentIndex]?.sortKey)
 
         // focusPageKeyの目的は「直接操作したページを更新後の表示に含める」ことであって、
         // そのページを見開きの起点(1枚目)へ昇格させることではない。操作対象が「いま画面に
@@ -3571,7 +3523,7 @@ final class ViewerViewModel: ObservableObject {
         } else {
             restoredIndex = PageLanding.fallbackIndex(oldPages: oldPages, currentIndex: currentIndex, newPages: newPages)
         }
-        let clampedIndex = newPages.isEmpty ? 0 : min(max(restoredIndex, 0), newPages.count - 1)
+        let clampedIndex = newPages.isEmpty ? 0 : (0...(newPages.count - 1)).clamping(restoredIndex)
         // 見開き右ページ単独に着地してしまわないよう、他の着地経路(jump等)と同じく補正する
         // (normalizedAnchorIndexのコメント参照。この時点でbook.pagesは既に最新のnewPagesに
         // 揃っているため、安全に呼べる)。focusPageKeyが無い呼び出しは「今表示している位置の
@@ -3637,7 +3589,7 @@ final class ViewerViewModel: ObservableObject {
             // かけ直していた。しかしwarmUpWideImageCacheForEntireBookが本を開いた時点で本全体の
             // 同じ判定を済ませてキャッシュしているため、この再取得はほぼ常に「答えが手元にあるのに
             // 取り直す」二度手間になっていた。しかもpageSize(at:)はアーカイブ本(zip/rar/7z)では
-            // エントリの完全な展開を伴う(ZipArchiveReader.data(at:)参照)ため、本全体を対象にする
+            // エントリの完全な展開を伴う(CentralDirectoryZipReader.data(at:)参照)ため、本全体を対象にする
             // 自動レイアウト計算(3.1節)では、ページ数ぶんの解凍がまるごと無駄に走っていた。
             // どちらも同じしきい値(preferences.singlePageAspectRatioThreshold)による判定で、
             // しきい値が変わればその購読(init)がキャッシュを破棄するため、

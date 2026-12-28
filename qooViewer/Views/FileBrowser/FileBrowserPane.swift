@@ -120,15 +120,9 @@ struct FileBrowserPane: View {
                 )
             )
             // 受け口の強調はアクセント色の枠(ContentView のウインドウ全体の受け口と同じ描き方)。
-            // すりガラス面の上のアクセント色なので輪郭を付ける。
             .overlay {
-                if isDropTargeted || isListDropTargeted {
-                    let shape = RoundedRectangle(cornerRadius: 6)
-                    shape
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
-                        .panelOutlinedAccent(in: shape)
-                        .allowsHitTesting(false)
-                }
+                TargetBorder(
+                    shape: RoundedRectangle(cornerRadius: 6), isTarget: isDropTargeted || isListDropTargeted, lineWidth: 3)
             }
         }
         .coordinateSpace(.named(Self.coordinateSpace))
@@ -188,15 +182,7 @@ struct FileBrowserPane: View {
     private var header: some View {
         WelcomePaneHeaderLayout {
             HStack(spacing: 2) {
-                PanelIconButton(systemName: "chevron.left", isDisabled: !state.canGoBack, help: "Back") {
-                    state.goBack()
-                }
-                PanelIconButton(systemName: "chevron.right", isDisabled: !state.canGoForward, help: "Forward") {
-                    state.goForward()
-                }
-                PanelIconButton(systemName: "arrow.up", isDisabled: !state.canGoUp, help: "Enclosing Folder") {
-                    state.goUp()
-                }
+                PanelNavigationButtons(state: state)
             }
             // 行の中央は検索欄(スマートライブラリ・コレクションと同じ。いまのフォルダの名前はタイトルバーに出ている)。
             search
@@ -251,10 +237,7 @@ struct FileBrowserPane: View {
             switch error {
             case .needsAccess:
                 VStack(spacing: 12) {
-                    WelcomeMessage(
-                        systemImage: "lock",
-                        textKey: "You don’t have permission to see the contents of this folder."
-                    )
+                    PaneMessage(systemImage: "lock", text: Text("You don’t have permission to see the contents of this folder."), font: nil)
                     .fixedSize()
                     Button("Grant Access…") { actions.requestAccessToCurrentFolder() }
                         // アクセント色で塗った不透明なボタンにする。標準のベゼルに溝を敷く形
@@ -264,11 +247,11 @@ struct FileBrowserPane: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .notFound:
-                WelcomeMessage(systemImage: "questionmark.folder", textKey: "This folder can't be found.")
+                PaneMessage(systemImage: "questionmark.folder", text: Text("This folder can't be found."), font: nil)
             case .notResponding:
-                WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "The folder isn’t responding.")
+                PaneMessage(systemImage: "exclamationmark.triangle", text: Text("The folder isn’t responding."), font: nil)
             case .other(let message):
-                WelcomeMessage(systemImage: "exclamationmark.triangle", textKey: "\(message)")
+                PaneMessage(systemImage: "exclamationmark.triangle", text: Text(verbatim: message), font: nil)
             }
         } else {
             // 空のフォルダでも一覧そのものは置き、案内はその上に重ねる(クリックは一覧へ通す)。
@@ -299,9 +282,9 @@ struct FileBrowserPane: View {
                 } else if state.entries.isEmpty {
                     Group {
                         if !state.filterText.isEmpty {
-                            WelcomeMessage(textKey: "No items match your search.")
+                            PaneMessage(systemImage: "magnifyingglass", text: Text("No items match your search."), font: nil)
                         } else {
-                            WelcomeMessage(systemImage: "folder", textKey: "This folder is empty.")
+                            PaneMessage(systemImage: "folder", text: Text("This folder is empty."), font: nil)
                         }
                     }
                     .allowsHitTesting(false)
@@ -339,25 +322,19 @@ private struct FileBrowserViewModeButton: View {
 }
 
 /// 表示切替のボタン 1 つ(ファイルブラウザ・スマートライブラリの右上。2026-09-22 にスマートライブラリと共有するため切り出した)。
-/// 選択中の見た目は本棚の編集トグル(WelcomeEditToggle)と同じ。
+/// 見た目は `PanelModeIconButton`(選んでいないときは地を出さない)。
 struct PanelViewModeButton: View {
     let systemImage: String
     let helpKey: String.LocalizationValue
+    var name: String.LocalizationValue?
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .medium))
-                // 選ばれていないときは地がほぼ無いので輪郭を掛ける。選択中は不透明な地(アクセント色 / 後ろでは灰色)。
-                .panelOutlinedContent(isEnabled: !isSelected)
-                .frame(width: PanelIconButtonLabel.width, height: PanelIconButtonLabel.height)
-                .selectionFill(isSelected, cornerRadius: PanelIconButtonLabel.cornerRadius)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .toolTip(helpKey)
+        PanelModeIconButton(
+            systemImage: systemImage, isSelected: isSelected, help: helpKey, name: name,
+            height: PanelIconButtonLabel.height, width: PanelIconButtonLabel.width, idle: .clear, action: action
+        )
     }
 }
 

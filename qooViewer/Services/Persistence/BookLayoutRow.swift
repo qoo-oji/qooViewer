@@ -109,20 +109,8 @@ nonisolated struct BookLayoutRow: Equatable {
     /// 書き換えた結果が既にある鍵と重なったら、先に出てきたほうを残す(並びに同じページが 2 回出ないように)。
     mutating func rewritePageOrder(_ rewrite: (String) -> String?) {
         guard let order = pageOrderOverride else { return }
-        var changed = false
-        var seen: Set<String> = []
-        var rewritten: [String] = []
-        rewritten.reserveCapacity(order.count)
-        for key in order {
-            let new = rewrite(key) ?? key
-            if new != key { changed = true }
-            if seen.insert(new).inserted {
-                rewritten.append(new)
-            } else {
-                changed = true
-            }
-        }
-        guard changed else { return }
+        let rewritten = order.map { rewrite($0) ?? $0 }.uniqued { $0 }
+        guard rewritten != order else { return }
         pageOrderOverride = rewritten
     }
 }

@@ -125,7 +125,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         let pixelSize: CGFloat
         /// ネットワーク越しの項目(別の枠で走らせる)。
         let isRemote: Bool
-        var waiters: [UUID: CheckedContinuation<PagePixelBuffer?, Never>] = [:]
+        let waiters = ResultWaiters<PagePixelBuffer>()
         var isStarted = false
         /// 作った絵をディスクキャッシュへ書くか。待つセルのどれか 1 つでも `.kept` なら書く(型コメント「シークレットウインドウ」)。
         /// 書く直前に読むので、作っている最中に加わったセルの分も効く。書く口へそのまま渡す(要求 Q38)。
@@ -157,8 +157,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private var jobs: [String: Job] = [:]
     /// 始まっていない仕事(末尾が新しい)。
     private var queue: [Job] = []
-    private var runningCount = 0
-    private var runningRemoteCount = 0
+    /// 同時に作る枠(手元・ネットワーク越し)。待つ順は `queue` が持つ(新しいものから)ので、枠の列には並ばない。
+    private var slots = ConcurrencySlots(limit: maxConcurrentJobs)
+    private var remoteSlots = ConcurrencySlots(limit: maxConcurrentRemoteJobs)
 
     /// 実際に絵を作った回数(**テストのための口**。キャッシュに当たったら数えない)。
     private(set) var generatedCount = 0
@@ -220,17 +221,13 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     /// 絵にしたことのある本の表紙の指定が変わったら頼み直させる(`shelfSignatures`)。
     private func handleLayoutChange(bookID: String?) {
         // bookID の無い知らせ(全削除・付け替え・読み込み)では、控えのある本を全部比べる(2026-09-22 の監査。以前は捨てていた)。
-        guard let bookID else {
-            for id in shelfSignatures.keys.sorted() where shelfSignatures[id] != shelfSignature(forBookID: id) {
-                handleLayoutChange(bookID: id)
-            }
-            return
+        for id in bookID.map({ [$0] }) ?? Array(shelfSignatures.keys) {
+            guard let previous = shelfSignatures[id] else { continue }
+            let current = shelfSignature(forBookID: id)
+            guard current != previous else { continue }
+            shelfSignatures[id] = current
+            revision &+= 1
         }
-        guard let previous = shelfSignatures[bookID] else { return }
-        let current = shelfSignature(forBookID: bookID)
-        guard current != previous else { return }
-        shelfSignatures[bookID] = current
-        revision &+= 1
     }
 
     private func shelfSignature(forBookID bookID: String) -> ShelfSignature {
@@ -344,20 +341,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         if Recording.of(bookID: itemURL.path, leavesNoRecord: !savesToDisk) == .kept { job.recording = .kept }
         if let knownKey, job.knownKey == nil { job.knownKey = knownKey }
         if let currentFolder, job.currentFolder == nil { job.currentFolder = currentFolder }
-        let waiterID = UUID()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<PagePixelBuffer?, Never>) in
-                if Task.isCancelled {
-                    continuation.resume(returning: nil)
-                    dropIfUnwanted(job)
-                    return
-                }
-                job.waiters[waiterID] = continuation
-                pump()
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.cancelWaiter(waiterID, of: memoryKey) }
-        }
+        return await job.waiters.wait(joined: pump) { [weak self] in self?.dropIfUnwanted(job) }
     }
 
     // MARK: 記号リンク・エイリアス(2026-09-29)
@@ -383,8 +367,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private final class AliasResolution {
         let url: URL
         let currentFolder: URL?
-        /// 待っているセル(取り消されたものはここから外して nil で起こす。`cancelAliasWaiter`)。
-        var waiters: [UUID: CheckedContinuation<FileBrowserLinkResolver.Target?, Never>] = [:]
+        let waiters = ResultWaiters<FileBrowserLinkResolver.Target>()
 
         init(url: URL, currentFolder: URL?) {
             self.url = url
@@ -421,35 +404,20 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     ) async -> FileBrowserLinkResolver.Target? {
         let key = Self.aliasResolutionKey(for: entry, currentFolder: currentFolder)
         guard !refusedAliasKeys.contains(key) else { return nil }
-        let waiterID = UUID()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<FileBrowserLinkResolver.Target?, Never>) in
-                if Task.isCancelled {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                if let existing = aliasResolutions[key] {
-                    existing.waiters[waiterID] = continuation
-                } else {
-                    let resolution = AliasResolution(url: entry.url, currentFolder: currentFolder)
-                    resolution.waiters[waiterID] = continuation
-                    aliasResolutions[key] = resolution
-                    pendingAliasResolutionKeys.append(key)
-                }
-                startAliasResolutionsIfNeeded()
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.cancelAliasWaiter(waiterID, of: key) }
+        let resolution: AliasResolution
+        if let existing = aliasResolutions[key] {
+            resolution = existing
+        } else {
+            resolution = AliasResolution(url: entry.url, currentFolder: currentFolder)
+            aliasResolutions[key] = resolution
+            pendingAliasResolutionKeys.append(key)
         }
-    }
-
-    /// 取り消されたセルを起こし、誰も待たなくなった頼みは(まだ FileSystem に渡していなければ)捨てる(`pixels` の `cancelWaiter` と同じ形)。
-    private func cancelAliasWaiter(_ waiterID: UUID, of key: String) {
-        guard let resolution = aliasResolutions[key], let continuation = resolution.waiters.removeValue(forKey: waiterID) else { return }
-        continuation.resume(returning: nil)
-        guard resolution.waiters.isEmpty, let index = pendingAliasResolutionKeys.lastIndex(of: key) else { return }
-        pendingAliasResolutionKeys.remove(at: index)
-        aliasResolutions[key] = nil
+        return await resolution.waiters.wait(joined: startAliasResolutionsIfNeeded) { [weak self] in
+            // 誰も待たなくなった頼みは(まだ FileSystem に渡していなければ)捨てる。
+            guard let self, resolution.waiters.isEmpty, let index = pendingAliasResolutionKeys.lastIndex(of: key) else { return }
+            pendingAliasResolutionKeys.remove(at: index)
+            aliasResolutions[key] = nil
+        }
     }
 
     /// 1 回の FileSystem で解く頼みの数。少しずつにするのは、後から画面に入ったセルが前の全部を待たないように(レビュー 2026-09-29:
@@ -495,11 +463,10 @@ final class FileBrowserThumbnailProvider: ObservableObject {
                     switch outcomes[key] {
                     case .target(let info): target = info
                     case .refused:
-                        if self.refusedAliasKeys.count >= Self.aliasTargetsLimit { self.refusedAliasKeys.removeAll() }
-                        self.refusedAliasKeys.insert(key)
+                        self.refusedAliasKeys.remember(key, limit: Self.aliasTargetsLimit)
                     case .unresolvable, nil: break
                     }
-                    for waiter in resolution.waiters.values { waiter.resume(returning: target) }
+                    resolution.waiters.resumeAll(returning: target)
                 }
             }
         }
@@ -539,8 +506,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             )
             : nil
         func remember(drawsIcon: Bool) {
-            if aliasTargets.count >= Self.aliasTargetsLimit { aliasTargets.removeAll() }
-            aliasTargets[key] = AliasTarget(entry: targetEntry, kind: targetKind, drawsIcon: drawsIcon)
+            aliasTargets.remember(
+                AliasTarget(entry: targetEntry, kind: targetKind, drawsIcon: drawsIcon), forKey: key, limit: Self.aliasTargetsLimit
+            )
         }
         if let targetKind, Self.drawsTargetPicture(targetKind) {
             remember(drawsIcon: false)
@@ -621,8 +589,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         }
         if let layoutStore {
             let signature = shelfSignature(forBookID: entry.id)
-            if shelfSignatures.count >= Self.shelfSignaturesLimit { shelfSignatures.removeAll() }
-            shelfSignatures[entry.id] = signature
+            shelfSignatures.remember(signature, forKey: entry.id, limit: Self.shelfSignaturesLimit)
             if let fileName = signature.imageFileName, let document = layoutStore.coverSourceStore.document(forFileName: fileName) {
                 return ("shelfImage|\(fileName)", .cover(document))
             }
@@ -638,12 +605,6 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         return (itemKey, .item(entry.url, kind))
     }
 
-    private func cancelWaiter(_ waiterID: UUID, of memoryKey: String) {
-        guard let job = jobs[memoryKey], let continuation = job.waiters.removeValue(forKey: waiterID) else { return }
-        continuation.resume(returning: nil)
-        dropIfUnwanted(job)
-    }
-
     /// 待つセルがいなくなった、始まっていない仕事を捨てる。
     private func dropIfUnwanted(_ job: Job) {
         guard job.waiters.isEmpty, !job.isStarted else { return }
@@ -654,11 +615,10 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private func pump() {
         // 空いている枠の仕事のうち、いちばん新しく頼まれたものから。
         while let index = queue.lastIndex(where: {
-            $0.isRemote ? runningRemoteCount < Self.maxConcurrentRemoteJobs : runningCount < Self.maxConcurrentJobs
+            $0.isRemote ? remoteSlots.takeIfFree() : slots.takeIfFree()
         }) {
             let job = queue.remove(at: index)
             job.isStarted = true
-            if job.isRemote { runningRemoteCount += 1 } else { runningCount += 1 }
             Task { [weak self] in
                 guard let self else { return }
                 let result = await self.run(job)
@@ -668,16 +628,12 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     }
 
     private func finish(_ job: Job, result: PagePixelBuffer?) {
-        if job.isRemote { runningRemoteCount -= 1 } else { runningCount -= 1 }
+        if job.isRemote { remoteSlots.release() } else { slots.release() }
         jobs[job.memoryKey] = nil
         if let result {
             memory.store(result, forKey: job.memoryKey)
         }
-        let waiters = job.waiters
-        job.waiters = [:]
-        for continuation in waiters.values {
-            continuation.resume(returning: result)
-        }
+        job.waiters.resumeAll(returning: result)
         pump()
     }
 
@@ -815,8 +771,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     }
 
     private func remember(failure baseKey: String) {
-        if failedKeys.count >= Self.failedKeysLimit { failedKeys.removeAll() }
-        failedKeys.insert(baseKey)
+        failedKeys.remember(baseKey, limit: Self.failedKeysLimit)
     }
 
     /// JPEG にする。**白地に描いてから**書く(ImageDecoder.flattened)。
@@ -839,8 +794,8 @@ final class FileBrowserThumbnailProvider: ObservableObject {
 
     /// 仕事がすべて終わるまで待つ(**テストのための口**)。リンクの先を解く頼みと、解けて先の仕事を積むまでのセルも含む。
     func waitUntilIdle() async {
-        while runningCount > 0 || !queue.isEmpty || aliasResolutionTask != nil || aliasResolutionWaiterCount > 0 {
-            try? await Task.sleep(for: .milliseconds(10))
+        await Task.poll(every: .milliseconds(10)) {
+            slots.active == 0 && remoteSlots.active == 0 && queue.isEmpty && aliasResolutionTask == nil && aliasResolutionWaiterCount == 0
         }
     }
 }

@@ -47,8 +47,7 @@ nonisolated enum BookListMigration {
         // 記録の表も読めること: 履歴のブックマークは記録へ移す(読めない回に移すと行だけ移り、元を消してブックマークを失う)。
         guard stored != nil || hasLegacy, records.isReadable(ItemRecordRow.self),
               let existing = records.allIfReadable(RecentBookRow.self) else { return }
-        var seen: Set<String> = []
-        let entries = (stored ?? []).filter { !$0.path.isEmpty && seen.insert($0.path).inserted }
+        let entries = (stored ?? []).filter { !$0.path.isEmpty }.uniqued(by: \.path)
         if existing.isEmpty, !entries.isEmpty {
             insertHistory(entries, records: records)
             guard records.waitForWrites() else { return }
@@ -77,8 +76,7 @@ nonisolated enum BookListMigration {
         guard let bookIDs = settings.value(forKey: coverRedoKey) as [String]?,
               let existing = records.allIfReadable(CoverRedoRow.self) else { return }
         if existing.isEmpty, !bookIDs.isEmpty {
-            var seen: Set<String> = []
-            records.insert(bookIDs.filter { seen.insert($0).inserted }.map { CoverRedoRow(bookID: $0) }, recording: .kept)
+            records.insert(bookIDs.uniqued(by: \.self).map { CoverRedoRow(bookID: $0) }, recording: .kept)
             guard records.waitForWrites() else { return }
         }
         settings.remove(forKey: coverRedoKey)

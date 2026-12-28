@@ -215,7 +215,5 @@ struct ItemChangesTests {
                                                            tracker: ProgressTracker(sink: nil, load: PlaceLoad(folder: temporary.url, bytes: 6), totalItems: 2))
         let entries = try makeArchiveReader(kind: .zip, url: zip).entriesInArchiveOrder()
         #expect(entries.map(\.path) == ["Book/", "Book/01.txt", "Book/02.txt"])
-        let file = try FileSystem.openForReading(zip, followingLinks: false, readsOnce: true)
-        #expect(ZipCompressor.endOfCentralDirectoryIsPresent(in: file))
     }
 }

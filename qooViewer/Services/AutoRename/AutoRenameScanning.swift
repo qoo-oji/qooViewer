@@ -103,12 +103,7 @@ nonisolated struct AutoRenamePlan: Sendable, Equatable {
 
     /// 走査の出発点。ほかの対象の配下にある対象は、祖先から降りれば必ず届くので外す(`shouldDescend` が対象の祖先を通す)。
     var roots: [String] {
-        let paths = Set(targets.map(\.path)).sorted { $0.count < $1.count }
-        var kept: [String] = []
-        for path in paths where !kept.contains(where: { PlaceKey.path(path, isAtOrUnder: $0) }) {
-            kept.append(path)
-        }
-        return kept
+        PlaceKey.outermost(targets.map(\.path)).sorted { $0.count < $1.count }
     }
 }
 
@@ -175,9 +170,9 @@ nonisolated enum AutoRenameScanner {
         let folder: String
         let ruleIndices: [Int]
         let existing: Set<String>
-        let subfolders: [String]
+        /// まだ見ていない配下のフォルダ。
+        var subfolders: IndexingIterator<[String]>
         let items: [(name: String, isDirectory: Bool)]
-        var nextSubfolder = 0
     }
 
     /// `folder` から下を、**配下のフォルダを先に**(名前の順に)、その後でフォルダ自身の項目を決める。
@@ -209,7 +204,7 @@ nonisolated enum AutoRenameScanner {
                 // 読めなかった項目(フラグが無い)・記号リンク・UF_HIDDEN は扱わない。
                 guard let flags = item.info.flags, item.info.kind != .symbolicLink, !flags.contains(.hidden) else { continue }
                 var isDirectory = item.info.kind == .folder
-                if isDirectory, isPackage(path, access: access) {
+                if isDirectory, access.isPackage(FileSystem.fileURL(path: path, isFolder: true)) {
                     // パッケージ(.app など)は 1 つのファイルとして扱い、中へ降りない(ファイルブラウザの一覧と同じ)。
                     isDirectory = false
                 } else if isDirectory, recursive, plan.shouldDescend(into: path) {
@@ -219,16 +214,14 @@ nonisolated enum AutoRenameScanner {
             }
             return VisitFrame(
                 folder: folder, ruleIndices: ruleIndices, existing: Set(names),
-                subfolders: recursive ? subfolders.sorted() : [], items: items
+                subfolders: (recursive ? subfolders.sorted() : []).makeIterator(), items: items
             )
         }
 
         guard let root = enter(folder, access: access) else { return }
         var stack = [root]
         while var frame = stack.popLast() {
-            if frame.nextSubfolder < frame.subfolders.count {
-                let subfolder = frame.subfolders[frame.nextSubfolder]
-                frame.nextSubfolder += 1
+            if let subfolder = frame.subfolders.next() {
                 stack.append(frame)
                 if let child = enter(subfolder, access: access) { stack.append(child) }
                 continue
@@ -283,10 +276,6 @@ nonisolated enum AutoRenameScanner {
                 existing.insert(newName)
             }
         }
-    }
-
-    private static func isPackage(_ path: String, access: borrowing FileAccess) -> Bool {
-        (try? access.info(URL(fileURLWithPath: path, isDirectory: true), followingLinks: false, [.package]).get())?.isPackage ?? false
     }
 }
 

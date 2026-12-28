@@ -154,7 +154,8 @@ struct ExternalMoveTests {
         #expect(moved.map(\.from.path) == [path])
         #expect(moved.map { PlaceKey(path: $0.to.path).value } == [PlaceKey(path: renamed.path).value])
 
-        // 控えは設定より先に付け替える(AppStores の順)。
+        // 控えは設定より先に付け替える(AppStores の順。記録は AppStores がほかの札とまとめて動かす)。
+        records.rekey(Dictionary(uniqueKeysWithValues: moved.map { ($0.from.path, $0.to.path) }))
         bookmarks.relocate(using: FileSystemChange(relocations: moved))
         let newPath = try #require(moved.first?.to.path)
         settings.withLock { $0 = [newPath] }
@@ -291,11 +292,13 @@ struct ExternalMoveTests {
         #expect(BookFileName.displayName(forBookID: "/x/Title vol.3.CBZ") == "Title vol.3")
         #expect(BookFileName.bookExtension(forBookID: "/x/Title vol.3.CBZ") == "cbz")
         #expect(BookExportSourceFormat.folder.matches(bookID: "/x/Title vol.3"))
+        // 画像 1 枚の本はフォルダではない(ウインドウの題に拡張子が付く)。
+        #expect(FormatBadgeView.plainTextTitle(baseName: "a", bookID: "/x/a.JPG") == "a.jpg")
     }
 
     @Test("一時フォルダへ書き出した入れ子の書庫の本は、保存データに何も残さない本として扱う(2026-09-22 の監査)")
-    func temporaryCopiesLeaveNoRecord() {
-        let temporary = TemporaryFileStore.makeFileURL(extension: "cbz")
+    func temporaryCopiesLeaveNoRecord() throws {
+        let temporary = try TemporaryFileStore.makeFileURL(extension: "cbz")
         #expect(MangaBook(id: temporary.path, title: "x", sourceURL: temporary, pages: []).leavesNoRecord)
         let ordinary = URL(fileURLWithPath: "/Users/someone/book-a.cbz")
         #expect(!MangaBook(id: ordinary.path, title: "x", sourceURL: ordinary, pages: []).leavesNoRecord)

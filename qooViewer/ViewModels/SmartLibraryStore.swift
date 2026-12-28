@@ -18,20 +18,13 @@ import Foundation
 /// スマートライブラリの項目は切り替えだけ)。
 @MainActor
 final class SmartLibraryStore: ObservableObject {
-    struct Folder: Codable, Identifiable, Hashable, Sendable {
-        let id: UUID
-        /// 末尾の`/`を持たないパス(FavoriteLocationStore.Item と同じ規則)。
-        let path: String
-        var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
-    }
-
     private struct Stored: Codable {
         var shelves: [SmartShelf] = []
-        var folders: [Folder] = []
+        var folders: [SavedFolder] = []
         /// 欄(`SmartFacetField.rawValue`)→ ピン留めした値。
         var pins: [String: [SmartFacetValue]] = [:]
 
-        init(shelves: [SmartShelf], folders: [Folder], pins: [String: [SmartFacetValue]]) {
+        init(shelves: [SmartShelf], folders: [SavedFolder], pins: [String: [SmartFacetValue]]) {
             self.shelves = shelves
             self.folders = folders
             self.pins = pins
@@ -41,7 +34,7 @@ final class SmartLibraryStore: ObservableObject {
         init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             shelves = (try? c.decode([Lossy<SmartShelf>].self, forKey: .shelves))?.compactMap(\.value) ?? []
-            folders = (try? c.decode([Folder].self, forKey: .folders)) ?? []
+            folders = (try? c.decode([SavedFolder].self, forKey: .folders)) ?? []
             pins = (try? c.decode([String: [SmartFacetValue]].self, forKey: .pins)) ?? [:]
         }
 
@@ -56,7 +49,7 @@ final class SmartLibraryStore: ObservableObject {
     static let defaultsKey = "qooViewer.smartLibrary.store"
 
     @Published private(set) var shelves: [SmartShelf] = []
-    @Published private(set) var folders: [Folder] = []
+    @Published private(set) var folders: [SavedFolder] = []
     @Published private(set) var pins: [SmartFacetField: [SmartFacetValue]] = [:]
 
     private let defaults: SavedSettings
@@ -90,7 +83,6 @@ final class SmartLibraryStore: ObservableObject {
     ) -> (shelves: Int, folders: Int) {
         if replacingExisting {
             shelves = []
-            folders = []
             pins = [:]
         }
         var addedShelves = 0
@@ -98,16 +90,11 @@ final class SmartLibraryStore: ObservableObject {
             shelves.append(shelf)
             addedShelves += 1
         }
-        var addedFolders = 0
-        for path in folderPaths {
-            let normalized = PlaceKey.trimmingTrailingSlashes(path)
-            guard !folders.contains(where: { $0.path == normalized }) else { continue }
-            // 繋がっているローカルのボリュームで無いフォルダだけ落とす(繋がっていないボリュームの上のものは残す。
-            // BackupFolderPaths。2026-09-23 の 3 回目の監査の中 5)。
-            guard importable.contains(normalized) else { continue }
-            folders.append(Folder(id: UUID(), path: normalized))
-            addedFolders += 1
-        }
+        // 繋がっているローカルのボリュームで無いフォルダだけ落とす(繋がっていないボリュームの上のものは残す。
+        // BackupFolderPaths。2026-09-23 の 3 回目の監査の中 5)。
+        var updated = folders
+        let addedFolders = updated.importBackup(paths: folderPaths, replacing: replacingExisting, importable: importable)
+        if updated != folders { folders = updated }
         for (field, values) in importedPins {
             var merged = pins[field] ?? []
             for value in values where !merged.contains(value) { merged.append(value) }
@@ -168,17 +155,14 @@ final class SmartLibraryStore: ObservableObject {
 
     /// そのフォルダがもう対象フォルダか(パスの比べ方は `addFolder` と同じ)。
     func containsFolder(_ url: URL) -> Bool {
-        let key = PlaceKey(url)
-        return folders.contains { PlaceKey(path: $0.path) == key }
+        folders.folder(at: url.path(percentEncoded: false)) != nil
     }
 
     @discardableResult
-    func addFolder(_ url: URL) -> Folder {
-        let path = PlaceKey.spelling(of: url)  // 登録する綴りは窓口 A(SecretFolderStore.add と同じ)
-        if let existing = folders.first(where: { PlaceKey(path: $0.path) == PlaceKey(path: path) }) { return existing }
-        let folder = Folder(id: UUID(), path: path)
-        folders.append(folder)
-        save()
+    func addFolder(_ url: URL) -> SavedFolder {
+        var updated = folders
+        let folder = updated.add(url.path(percentEncoded: false))
+        if updated != folders { folders = updated; save() }
         return folder
     }
 
@@ -187,10 +171,10 @@ final class SmartLibraryStore: ObservableObject {
         save()
     }
 
-    /// アプリ自身が名前を変えた・移したフォルダの登録を新しいパスへ付け替える(規則は FileSystemChange.relocating)。
+    /// 名前が変わった・移ったフォルダの登録を新しいパスへ付け替える(規則は `[SavedFolder].relocated(using:)`)。
     @discardableResult
     func relocate(using change: FileSystemChange) -> Bool {
-        guard let relocated = change.relocating(folders, path: \.path, rebuild: { Folder(id: $0.id, path: $1) }) else { return false }
+        guard let relocated = folders.relocated(using: change) else { return false }
         folders = relocated
         save()
         return true

@@ -35,7 +35,7 @@ struct DataUndoTests {
 
     /// 積み場所を深さいっぱいまで埋めて、先に積んだものを捨てさせる。
     private func overflow(_ stack: DataUndoStack) {
-        for _ in 0..<DataUndoStack.depth { stack.push(NoOpStep()) }
+        for _ in 0..<UndoHistory<Int>.depth { stack.push(NoOpStep()) }
     }
 
     // MARK: - 積み場所
@@ -473,6 +473,101 @@ struct DataUndoTests {
         #expect(store.bookmarks(forBookID: newID).isEmpty)
     }
 
+    /// 本が動いた知らせ(保存データの付け替えの後に届くのと同じもの)。
+    private func postMove(_ from: URL, _ to: URL) throws {
+        try FileManager.default.moveItem(at: from, to: to)
+        BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: from, to: to)]))
+    }
+
+    @Test("履歴の削除も、取り消しを待つ間に動いた本は新しい場所で戻り、手がかりの記録も引ける")
+    func undoingAHistoryRemovalFollowsARelocation() async throws {
+        let suite = PreferencesSuite(label: "undo-history-moved")
+        let temporary = try TemporaryDirectory("undo-history-moved")
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+        let (old, new) = (temporary.file("a.cbz"), temporary.file("b.cbz"))
+        try Data().write(to: old)
+        await store.recordInBackground(url: old).value
+        let bookmark = records.anchorsNow(for: [old.path])[old.path]?.bookmarkData
+        let stack = DataUndoStack()
+
+        DataUndoStack.removeAllHistory(in: store, recordingOn: stack)
+        try postMove(old, new)
+        stack.undo()
+        #expect(store.entries.map(\.path) == [new.path])
+        #expect(bookmark != nil && records.anchorsNow(for: [new.path])[new.path]?.bookmarkData == bookmark)
+        stack.redo()
+        #expect(store.entries.isEmpty)
+    }
+
+    @Test("コレクション・コレクションの本・まとめた削除も、取り消しを待つ間に動いた本と自動登録フォルダは新しい場所で戻る",
+          arguments: ["collection", "group", "items", "composite"])
+    func undoingFollowsARelocationForEveryKind(kind: String) async throws {
+        let library = try InMemoryLibrary(label: "undo-moved-\(kind)")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("undo-moved-\(kind)")
+        let store = library.collections
+        let group = try #require(store.createLibrary(name: "棚"))
+        let shelf = try temporary.directory("shelf")
+        let book = try makeBookFolder(temporary, named: "shelf/book-a")
+        let collection = try #require(store.createCollection(name: "S", in: group, items: pendingItems([book])))
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(shelf), for: collection)
+        let folder = try #require(store.current(collection)?.autoFolderPath)
+        let itemID = try #require(store.items(in: collection).first).id
+        await store.settleExistenceRefresh()
+        #expect(store.cachedLocation(for: try #require(store.item(withID: itemID)))?.exists == true)
+        let bookmark = store.records.anchorsNow(for: [book.path])[book.path]?.bookmarkData
+        let stack = DataUndoStack()
+
+        switch kind {
+        case "collection": DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
+        case "group": DataUndoStack.deleteLibrary(group, in: store, recordingOn: stack)
+        case "items": DataUndoStack.removeItems(store.items(in: collection), in: store, recordingOn: stack)
+        default:
+            let items = try #require(store.removeRecording(store.items(in: collection)))
+            let deleted = try #require(store.deleteRecording([collection]))
+            stack.push(CompositeDataUndo(steps: [
+                CollectionRemovalUndo(store: store, record: items), CollectionRemovalUndo(store: store, record: deleted),
+            ]))
+        }
+        let movedShelf = temporary.file("shelf-2")
+        try postMove(shelf, movedShelf)
+        let movedBook = movedShelf.appendingPathComponent("book-b")
+        try postMove(movedShelf.appendingPathComponent("book-a"), movedBook)
+        stack.undo()
+
+        let restored = try #require(store.item(withID: itemID))
+        #expect(restored.bookID == movedBook.path)
+        #expect(restored.title == "book-b")
+        // 手がかりの記録も引ける。覚えていた古い場所は戻さない(同期の確認が「フォルダの外」と読む)。
+        #expect(bookmark != nil && store.records.anchorsNow(for: [movedBook.path])[movedBook.path]?.bookmarkData == bookmark)
+        #expect(store.cachedLocation(for: restored) == nil)
+        if kind != "items" {
+            #expect(PlaceKey(path: try #require(store.collection(withID: collection.id)?.autoFolderPath)) == PlaceKey(movedShelf))
+            #expect(PlaceKey(path: folder) != PlaceKey(movedShelf))
+        }
+        stack.redo()
+        #expect(store.item(withID: itemID) == nil)
+    }
+
+    @Test("取り消しを待つ間に「置き換える」でゴミ箱へ行った自動登録フォルダには、付いていかない")
+    func undoingKeepsAnAutoFolderReplacedIntoTheTrash() async throws {
+        let library = try InMemoryLibrary(label: "undo-replaced")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("undo-replaced")
+        let store = library.collections
+        let home = try #require(store.libraries.first)
+        let folder = try temporary.directory("New")
+        let collection = try #require(store.createCollection(name: "S", in: home, items: [], allowsEmpty: true))
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(folder), for: collection)
+        let path = store.current(collection)?.autoFolderPath
+        let stack = DataUndoStack()
+        DataUndoStack.deleteCollections([collection], in: store, recordingOn: stack)
+        BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: folder, to: temporary.file(".Trash/New"))]))
+        stack.undo()
+        #expect(path != nil && store.collection(withID: collection.id)?.autoFolderPath == path)
+    }
+
     @Test("コレクションから外した本を取り消すと、「見つからない」の淡色もすぐ戻る(2026-10-04 の監査 H-8)")
     func undoingARemovalKeepsTheMissingState() async throws {
         let library = try InMemoryLibrary(label: "undo-removal-missing")
@@ -572,5 +667,6 @@ private final class NoOpStep: DataUndoStep {
         return undoSucceeds ? .done : .failed
     }
     func redo() -> DataUndoOutcome { .done }
+    func follow(_ notice: BookRelocationNotice) {}
     func discard() { discardCount += 1 }
 }

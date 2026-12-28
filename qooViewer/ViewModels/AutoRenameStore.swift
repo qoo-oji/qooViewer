@@ -74,7 +74,7 @@ final class AutoRenameStore: ObservableObject {
         let created = zip(folders, await FileSystem.each(folders, at: \.0, urgency: .soon) { folder, access -> Data? in
             let url = URL(fileURLWithPath: folder.0, isDirectory: true)
             var source: URL?
-            if (try? access.info(url, followingLinks: true, [.kind]).get())?.kind == .folder {
+            if access.kind(of: url, followingLinks: true) == .folder {
                 source = url
             } else {
                 // 以前のスコープの無いブックマークはスコープ付きでは解かない(`.diagnosis` ―― 指す場所だけを知る)。繋がっていない
@@ -100,65 +100,61 @@ final class AutoRenameStore: ObservableObject {
         defaults.set(excludedPaths, forKey: Self.excludedPathsKey)
     }
 
-    /// アプリの中での移動・名前の変更に、除外したパスを付いていかせる(2026-09-22 の監査)。**名前がそのままのもの**だけ ――
+    /// 移動・名前の変更に、除外したパスを付いていかせる(2026-09-22 の監査)。**名前がそのままのもの**だけ ――
     /// 親のフォルダの名前を変えた・その項目を別のフォルダへ移した。以前は付いていかず、利用者が明示的に戻した項目が、親の名前を
     /// 変えただけでまた自動で改名された。項目自身の名前が変わったもの(利用者が名前を変えた)は、今までどおり自然に外れる。
     /// - Returns: 書き換えたか。
     @discardableResult
     func relocateExcludedPaths(using change: FileSystemChange) -> Bool {
         guard !change.relocations.isEmpty, !excludedPaths.isEmpty else { return false }
-        var changed = false
         var relocated: [String] = []
+        let relocator = change.relocator()  // 外で見つけた移動は本の数だけ組が来る
         for path in excludedPaths {
-            guard let moved = change.relocatedPath(for: path).map({ PlaceKey.spelling(of: $0) }), moved != path,
-                  (moved as NSString).lastPathComponent == (path as NSString).lastPathComponent else {
-                relocated.append(path)
-                continue
-            }
-            changed = true
-            if !relocated.contains(moved) { relocated.append(moved) }
+            let moved = relocator.relocatedPath(for: path).map { PlaceKey.spelling(of: $0) } ?? path
+            let kept = (moved as NSString).lastPathComponent == (path as NSString).lastPathComponent ? moved : path
+            if kept == path || !relocated.contains(kept) { relocated.append(kept) }
         }
-        guard changed else { return false }
+        guard relocated != excludedPaths else { return false }
         excludedPaths = relocated
         defaults.set(excludedPaths, forKey: Self.excludedPathsKey)
         return true
     }
 
-    /// アプリの中での移動・名前の変更に、対象フォルダを付いていかせる(2026-09-22 の監査。以前はファイルブラウザで対象フォルダの
+    /// 移動・名前の変更に、対象フォルダを付いていかせる(2026-09-22 の監査。以前はファイルブラウザで対象フォルダの
     /// 名前を変えると、対象が「見つからない」→ OFF → 移動の提案 →「更新」待ちになった。よく使う項目のほうは自動で付いていく)。
     /// 同じボリュームの中での移動だけ(ボリュームをまたぐと記録したボリュームの UUID が合わなくなるので、今までどおり移動の提案に任せる)。
     /// 確認の印は、付け替える前に確認済みだったなら新しいパスで付け直す(中身は同じなので、確認し直させない)。
-    /// - Returns: 書き換えたか。
+    /// - Parameter foundOutside: アプリの外で動いたのを見つけた(2026-12-27。よく使う項目が付いていくので、対象も付いていく)。移動の提案の
+    ///   「更新」(`relocate(targetIDs:to:anchors:)`)と同じ扱い: 確認の印は外し、「見つからない」にしていた対象は前の ON/OFF に戻す。
+    /// - Returns: 書き換えた対象(古いパス → 新しいパス)。記録(ボリューム・ブックマーク)は呼ぶ側が付け替える(`AppStores.relocateSettings`)。
     @discardableResult
-    func relocateTargets(using change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
-        guard !change.relocations.isEmpty else { return false }
-        var changed = false
+    func relocateTargets(using change: FileSystemChange, foundOutside: Bool = false, mounts: VolumeTable = FileSystem.volumes()) -> [String: String] {
+        guard !change.relocations.isEmpty else { return [:] }
         var moves: [String: String] = [:]
+        lazy var relocator = change.relocator()
         for ruleIndex in rules.indices {
             let rule = rules[ruleIndex]
             var targets = rule.targets
             for targetIndex in targets.indices {
                 let old = targets[targetIndex]
-                guard let moved = change.relocatedPath(for: old.path).map({ PlaceKey.spelling(of: $0) }), moved != old.path,
+                guard let moved = relocator.relocatedPath(for: old.path).map({ PlaceKey.spelling(of: $0) }), moved != old.path,
                       mounts.areOnSameVolume(URL(fileURLWithPath: old.path, isDirectory: false), URL(fileURLWithPath: moved, isDirectory: false)),
-                      !targets.contains(where: { $0.id != old.id && $0.path == moved }) else { continue }
-                let wasConfirmed = old.confirmedSignature == old.signature(for: rule)
+                      // ほかの対象も同じ知らせで動くなら、動いた先と比べる(番号の振り直し 2 → 3、1 → 2)。
+                      !rule.targets.contains(where: {
+                          $0.id != old.id && PlaceKey(path: relocator.relocatedPath(for: $0.path) ?? $0.path) == PlaceKey(path: moved)
+                      }) else { continue }
                 moves[old.path] = moved
-                targets[targetIndex].path = moved
-                targets[targetIndex].confirmedSignature = wasConfirmed ? targets[targetIndex].signature(for: rule) : nil
+                if foundOutside {
+                    targets[targetIndex].follow(to: moved)
+                } else {
+                    targets[targetIndex].path = moved
+                    targets[targetIndex].confirmedSignature = old.isConfirmed(for: rule) ? targets[targetIndex].signature(for: rule) : nil
+                }
             }
-            if targets != rule.targets {
-                rules[ruleIndex].targets = targets
-                changed = true
-            }
+            if targets != rule.targets { rules[ruleIndex].targets = targets }
         }
-        // 記録(ボリューム・ブックマーク)も新しいパスへ。同じボリュームの中だけなのでボリュームの記録はそのまま残る(ItemRecords.rekey)。
-        // フォルダの設定の控えが先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
-        if !moves.isEmpty {
-            records.rekey(moves, mounts: mounts)
-        }
-        if changed { save() }
-        return changed
+        if !moves.isEmpty { save() }
+        return moves
     }
 
     var canAddRule: Bool { rules.count < AutoRename.maxRules }
@@ -256,7 +252,7 @@ final class AutoRenameStore: ObservableObject {
     func add(target: AutoRenameTarget, anchors: BookRowAnchors? = nil, toRule ruleID: UUID) -> Bool {
         guard let index = rules.firstIndex(where: { $0.id == ruleID }),
               rules[index].targets.count < AutoRename.maxTargetsPerRule,
-              !rules[index].targets.contains(where: { $0.path == target.path })
+              rules[index].target(at: target.path) == nil
         else { return false }
         rules[index].targets.append(target)
         records.register(target.path, anchors: anchors, owner: .autoRenameTarget, recording: .kept)  // 規則の対象フォルダ(本の痕跡ではない)
@@ -274,8 +270,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つ規則から、そのパスの対象を外す(右クリックのチェックを外したとき)。
     func removeTarget(path: String, fromRule ruleID: UUID) {
-        let path = PlaceKey.spelling(of: path)
-        guard let target = rule(withID: ruleID)?.targets.first(where: { $0.path == path }) else { return }
+        guard let target = rule(withID: ruleID)?.target(at: path) else { return }
         removeTarget(id: target.id, fromRule: ruleID)
     }
 
@@ -358,15 +353,11 @@ final class AutoRenameStore: ObservableObject {
             var removing: Set<UUID> = []
             for targetIndex in targets.indices where targetIDs.contains(targets[targetIndex].id) {
                 // 同じ規則に移動先のパスが既にあれば、重複させずに見つからない方を外す。
-                if targets.contains(where: { $0.id != targets[targetIndex].id && $0.path == normalized }) {
+                if targets.contains(where: { $0.id != targets[targetIndex].id && PlaceKey(path: $0.path) == PlaceKey(path: normalized) }) {
                     removing.insert(targets[targetIndex].id)
                     continue
                 }
-                targets[targetIndex].path = normalized
-                targets[targetIndex].state = targets[targetIndex].stateBeforeMissing ?? .enabled
-                targets[targetIndex].stateBeforeMissing = nil
-                targets[targetIndex].confirmedSignature = nil
-                targets[targetIndex].suppressesMoveSuggestion = false
+                targets[targetIndex].follow(to: normalized)
             }
             targets.removeAll { removing.contains($0.id) }
             if targets != rules[ruleIndex].targets {
@@ -384,8 +375,7 @@ final class AutoRenameStore: ObservableObject {
 
     /// そのパスを対象に持つか(右クリックのチェック)。
     func ruleContains(path: String, ruleID: UUID) -> Bool {
-        let path = PlaceKey.spelling(of: path)
-        return rule(withID: ruleID)?.targets.contains { $0.path == path } ?? false
+        rule(withID: ruleID)?.target(at: path) != nil
     }
 
     private func save() {
@@ -435,6 +425,18 @@ final class AutoRenameActivityLog: ObservableObject {
     func append(_ newEntries: [Entry]) {
         guard !newEntries.isEmpty else { return }
         entries = Array((newEntries.reversed() + entries).prefix(Self.maxEntries))
+        save()
+    }
+
+    /// 移った・名前の変わったフォルダに、行のフォルダを付いていかせる(2026-12-28。以前は古い場所のままで、フォルダを移すと元の名前に
+    /// 戻せなかった)。項目だけを動かした行はそのまま。
+    func relocate(using relocator: FileSystemChange.Relocator) {
+        var relocated = entries
+        for index in relocated.indices {
+            if let moved = relocator.relocatedPath(for: relocated[index].folderPath) { relocated[index].folderPath = PlaceKey.spelling(of: moved) }
+        }
+        guard relocated != entries else { return }
+        entries = relocated
         save()
     }
 

@@ -66,11 +66,10 @@ struct SeriesRulesView: View {
     /// 左の一覧が**省略されない幅**。語の長さは言語で変わるので、数を決め打ちにせず、
     /// 実際に出す文字を測って決める(2026-09-20、利用者の指摘)。
     static var sidebarWidth: CGFloat {
-        let font = NSFont.preferredFont(forTextStyle: .body)
         let texts = Goal.all.map(\.title) + Pane.allCases.map(\.title)
-        let longest = texts.map { ($0.ui as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let longest = texts.map(\.ui).widest(in: .preferredFont(forTextStyle: .body))
         // 記号(16) + 間(8) + 行の内側の余白(左右 20) + 選択の枠と余裕(24)。
-        return min(max(longest + 68, 220), 460)
+        return (220...460).clamping(longest + 68)
     }
 
     private var subtitle: String {
@@ -545,7 +544,7 @@ private struct PoliciesPane: View {
                 Text("These settle **what to do** with what qooMeta found. There is no single right answer, so choose what suits your books.")
                     .secondaryNote(.callout)
                 Label("If you know what you want to change, “What do you want to change?” at the top of the list gets you there faster.", systemImage: "arrow.up.left.circle")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .secondaryNote()
             }
             ForEach(Self.groups, id: \.title) { group in
                 // 見出しは**鍵として**渡す。`Section(String)` の口に渡すと、訳を引かずにそのまま出る
@@ -633,7 +632,7 @@ private struct CompilationPlacementRow: View {
                 ModifiedDot(isModified: policy.isModified || single.isModified)
                 Picker(selection: Binding(get: { choice(policy.current, single: single.current) }, set: { choose($0) })) {
                     ForEach(Choice.allCases) { choice in
-                        Text(verbatim: choice == defaultChoice ? "%@ (default)".ui(choice.title.ui) : choice.title.ui).tag(choice)
+                        Text(verbatim: RuleLabels.option(choice.title, isDefault: choice == defaultChoice)).tag(choice)
                     }
                 } label: {
                     TitleWithHelp(title: Text(key: label.title), help: label.help)
@@ -646,11 +645,8 @@ private struct CompilationPlacementRow: View {
 
     private func choose(_ choice: Choice) {
         editing.change { changes in
-            if choice.placement == policy.defaultChoice { changes.resetPolicy(policy.id) }
-            else { changes.setPolicy(choice.placement, for: policy.id) }
-            guard let wanted = choice.single else { return }
-            if JSONValue.bool(wanted) == single.defaultValue { changes.resetValue(rule: rule.id, parameter: single.name) }
-            else { _ = changes.setValue(.bool(wanted), rule: rule.id, parameter: single.name) }
+            changes.choose(choice.placement, for: policy)
+            if let wanted = choice.single { changes.set(.bool(wanted), rule: rule, parameter: single) }
         }
     }
 }
@@ -675,13 +671,11 @@ private struct PolicyRow: View {
         HStack {
             ModifiedDot(isModified: policy.isModified)
             Picker(selection: Binding(get: { policy.current }, set: { choice in
-                editing.change { choice == policy.defaultChoice ? $0.resetPolicy(policy.id) : $0.setPolicy(choice, for: policy.id) }
+                editing.change { $0.choose(choice, for: policy) }
             })) {
                 ForEach(policy.choices, id: \.self) { choice in
-                    Text(verbatim: {
-                        let text = (RuleLabels.choices[policy.id]?[choice] ?? choice).ui
-                        return choice == policy.defaultChoice ? "%@ (default)".ui(text) : text
-                    }()).tag(choice)
+                    Text(verbatim: RuleLabels.option(
+                        RuleLabels.choices[policy.id]?[choice] ?? choice, isDefault: choice == policy.defaultChoice)).tag(choice)
                 }
             } label: {
                 TitleWithHelp(title: Text(key: label.title), help: label.help)
@@ -691,6 +685,21 @@ private struct PolicyRow: View {
 }
 
 // MARK: - パラメータ 1 つ
+
+/// 選んだ値を差分へ書く。**既定の値に戻したら、差分からも消す**(「変えた所」の数え方が、見た目と合うように)。
+extension RuleChanges {
+    fileprivate mutating func choose(_ choice: String, for policy: RuleCatalog.Policy) {
+        if choice == policy.defaultChoice { resetPolicy(policy.id) } else { setPolicy(choice, for: policy.id) }
+    }
+
+    fileprivate mutating func set(_ value: JSONValue, rule: RuleCatalog.Entry, parameter: RuleCatalog.Parameter) {
+        if value == parameter.defaultValue, !rule.isUserAdded {
+            resetValue(rule: rule.id, parameter: parameter.name)
+        } else {
+            _ = setValue(value, rule: rule.id, parameter: parameter.name)
+        }
+    }
+}
 
 /// 規則のパラメータ 1 つを、値の種類に合った部品で直す。
 private struct ParameterRow: View {
@@ -744,14 +753,7 @@ private struct ParameterRow: View {
     }
 
     private func set(_ value: JSONValue) {
-        editing.change { changes in
-            // 既定の値に戻したら、差分からも消す(「変えた所」の数え方が、見た目と合うように)。
-            if value == parameter.defaultValue, !entry.isUserAdded {
-                changes.resetValue(rule: entry.id, parameter: parameter.name)
-            } else {
-                changes.setValue(value, rule: entry.id, parameter: parameter.name)
-            }
-        }
+        editing.change { $0.set(value, rule: entry, parameter: parameter) }
     }
 }
 
@@ -777,7 +779,7 @@ private struct IntField: View {
                     .onChange(of: isFocused) { _, focused in
                         if !focused { apply() }
                     }
-                Stepper("", value: Binding(get: { value }, set: { commit(min(max($0, range.lowerBound), range.upperBound)) }), in: range)
+                Stepper("", value: Binding(get: { value }, set: { commit(range.clamping($0)) }), in: range)
                     .labelsHidden()
                 Text("%1$lld to %2$lld".ui(range.lowerBound, range.upperBound)).font(.caption).foregroundStyle(.tertiary)
             }
@@ -788,8 +790,8 @@ private struct IntField: View {
     }
 
     private func apply() {
-        guard let number = Int(text.trimmingCharacters(in: .whitespaces)) else { text = String(value); return }
-        let clamped = min(max(number, range.lowerBound), range.upperBound)
+        guard let number = Int(text.trimmed) else { text = String(value); return }
+        let clamped = range.clamping(number)
         if clamped != value { commit(clamped) }
         text = String(clamped)
     }
@@ -889,11 +891,11 @@ private struct OrderedRuleList: View {
                     Spacer()
                     if rule.isUserAdded { Text("Added rule").font(.caption2).padding(.horizontal, 5).background(.tint.opacity(0.18), in: .capsule) }
                     ModifiedDot(isModified: rule.isModified && !rule.isUserAdded)
-                    // ドラッグのほかに、ボタンでも動かせる(キーボードと読み上げのため)。
-                    Button { shift(index, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .buttonStyle(.borderless).disabled(index == 0).toolTip("Raise its priority")
-                    Button { shift(index, by: 1) } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.borderless).disabled(index == rules.count - 1).toolTip("Lower its priority")
+                    PriorityMoveButtons(index: index, count: rules.count) { offset in
+                        var ids = rules.map(\.id)
+                        ids.swapAt(index, index + offset)
+                        move(ids)
+                    }
                 }
                 .tag(rule.id)
             }
@@ -904,11 +906,42 @@ private struct OrderedRuleList: View {
             }
         }
     }
+}
 
-    private func shift(_ index: Int, by offset: Int) {
-        var ids = rules.map(\.id)
-        ids.swapAt(index, index + offset)
-        move(ids)
+/// 規則・ルールセットに付ける名前の確定ボタンと、使えない理由(空はまだ打っていないだけなので、理由は出さずに押せなくする)。
+struct RuleNameConfirmation: View {
+    let name: String
+    let existing: Set<String>
+    /// 同じ名前があるときの文。
+    let duplicate: String
+    let confirm: LocalizedStringKey
+    let action: (String) -> Void
+
+    var body: some View {
+        let trimmed = name.trimmed
+        let problem: String? = trimmed.isEmpty ? nil
+            : existing.contains(trimmed) ? duplicate.ui
+            : trimmed.hasPrefix("$") ? "A name cannot start with “$”".ui
+            : trimmed.count > 100 ? "That name is too long".ui : nil
+        if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
+        HStack {
+            Spacer()
+            Button(confirm) { action(trimmed) }.keyboardShortcut(.defaultAction).disabled(trimmed.isEmpty || problem != nil)
+        }
+    }
+}
+
+/// 上にあるほど優先される並びの、1 つ上 / 下へ動かすボタン(ドラッグのほかに、キーボードと読み上げのため)。
+struct PriorityMoveButtons: View {
+    let index: Int
+    let count: Int
+    let move: (Int) -> Void
+
+    var body: some View {
+        IconOnlyButton(systemImage: "chevron.up", help: "Raise its priority") { move(-1) }
+            .buttonStyle(.borderless).disabled(index == 0)
+        IconOnlyButton(systemImage: "chevron.down", help: "Lower its priority") { move(1) }
+            .buttonStyle(.borderless).disabled(index == count - 1)
     }
 }
 
@@ -919,11 +952,6 @@ private struct AddMarkerView: View {
     @State private var treat = "keep"
 
     var body: some View {
-        let trimmed = name.trimmingCharacters(in: .whitespaces)
-        let problem: String? = trimmed.isEmpty ? nil
-            : existing.contains(trimmed) ? "A rule of that name already exists".ui
-            : trimmed.hasPrefix("$") ? "A name cannot start with “$”".ui
-            : trimmed.count > 100 ? "That name is too long".ui : nil
         Form {
             // **名前は札で、語ではない。** ここへ除きたい語そのものを書いてしまうのを防ぐため、何を書く欄なのかと、
             // 語は次の画面で足すことを先に言う(2026-09-20、設計の見直し)。
@@ -935,11 +963,9 @@ private struct AddMarkerView: View {
             }
             Text(key: RuleLabels.treatment(treat).help).secondaryNote()
             Label("A new rule goes to the top of the list, where it is looked at before the others.", systemImage: "arrow.up")
-                .font(.caption).foregroundStyle(.secondary)
-            if let problem { Text(problem).font(.caption).foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button("Add") { add(trimmed, treat) }.keyboardShortcut(.defaultAction).disabled(trimmed.isEmpty || problem != nil)
+                .secondaryNote()
+            RuleNameConfirmation(name: name, existing: existing, duplicate: "A rule of that name already exists", confirm: "Add") {
+                add($0, treat)
             }
         }
         .padding(14).frame(width: 380)
@@ -1173,13 +1199,8 @@ private struct RuleListEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if list.items.isEmpty {
-                Text("Nothing in here yet.").foregroundStyle(.secondary)
-            }
-            FlowLayout(spacing: 6) {
-                ForEach(list.items, id: \.self) { item in
-                    Chip(text: RuleLabels.visible(item), isAdded: list.added.contains(item)) { remove(item) }
-                }
+            ChipList(items: list.items) { item in
+                Chip(text: RuleLabels.visible(item), isAdded: list.added.contains(item)) { remove(item) }
             }
             HStack {
                 TextField(isWordPairs ? "Word".ui : isPairs ? "Left character".ui
@@ -1211,7 +1232,7 @@ private struct RuleListEditor: View {
 
     private func add() {
         // 空白そのものを足したいことがある(無視する文字)ので、語の前後の空白は、語の一覧のときだけ落とす。
-        let item = list.kind == "words" ? newItem.trimmingCharacters(in: .whitespaces) : newItem
+        let item = list.kind == "words" ? newItem.trimmed : newItem
         guard !item.isEmpty else { return }
         editing.change { changes in
             if isPairs { changes.setPair(item, newValue, in: list.id) } else { changes.add([item], to: list.id) }
@@ -1233,6 +1254,17 @@ private struct RuleListEditor: View {
     }
 }
 
+/// 語の札の並び(空なら、その旨)。
+private struct ChipList<Content: View>: View {
+    var items: [String]
+    @ViewBuilder var chip: (String) -> Content
+
+    var body: some View {
+        if items.isEmpty { Text("Nothing in here yet.").foregroundStyle(.secondary) }
+        FlowLayout(spacing: 6) { ForEach(items, id: \.self) { chip($0) } }
+    }
+}
+
 /// その場に書いた値の並び(正規表現、足した規則の語)。
 struct InlineArrayEditor: View {
     var items: [String]
@@ -1242,22 +1274,16 @@ struct InlineArrayEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if items.isEmpty { Text("Nothing in here yet.").foregroundStyle(.secondary) }
-            FlowLayout(spacing: 6) {
-                ForEach(items, id: \.self) { item in
-                    Chip(text: item, isAdded: false) { commit(items.filter { $0 != item }) }
-                }
-            }
+            ChipList(items: items) { item in Chip(text: item, isAdded: false) { commit(items.filter { $0 != item }) } }
             HStack {
                 TextField(placeholder, text: $newItem).frame(maxWidth: 280).onSubmit(add)
-                Button("Add", action: add).disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Add", action: add).disabled(newItem.nonBlank == nil)
             }
         }
     }
 
     private func add() {
-        let item = newItem.trimmingCharacters(in: .whitespaces)
-        guard !item.isEmpty, !items.contains(item) else { return }
+        guard let item = newItem.nonBlank, !items.contains(item) else { return }
         commit(items + [item])
         newItem = ""
     }
@@ -1295,8 +1321,8 @@ struct Chip: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(text).textSelection(.enabled)
-            Button(action: remove) { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(.borderless).foregroundStyle(.secondary).toolTip("Remove")
+            IconOnlyButton(systemImage: "xmark.circle.fill", help: "Remove", action: remove)
+                .buttonStyle(.borderless).foregroundStyle(.secondary)
         }
         .padding(.leading, 9).padding(.trailing, 5).padding(.vertical, 3)
         .background(isAdded ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.quaternary), in: .capsule)

@@ -236,7 +236,7 @@ final class SmartLibraryViewState: ObservableObject {
             facetMemo = nil
         }
     }
-    private var recomputeTask: Task<Void, Never>?
+    private let recomputeRequest = CoalescedWork()
 
     // MARK: 作り直しの控え(`recompute`)
     //
@@ -310,8 +310,6 @@ final class SmartLibraryViewState: ObservableObject {
     /// は使わない ―― 空のシェルフの一覧は「消されたシェルフ」として選んだ棚を「すべての本」へ戻してしまう。グリッドの選択は並びに
     /// 合わせて外れる(`recompute` → `pruneSelection`。選択は並んでいるものだけ)。
     func releaseBooks() {
-        recomputeTask?.cancel()
-        recomputeTask = nil
         guard !sourceBooks.isEmpty || !books.isEmpty else { return }
         sourceBooks = []
         books = []
@@ -322,7 +320,7 @@ final class SmartLibraryViewState: ObservableObject {
 
     /// 絞り込み・ブラウザ・検索のどれかが効いているか(「すべて解除」を出すか)。
     var isNarrowing: Bool {
-        quickFilter.isActive || facetSelection.isActive || !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+        quickFilter.isActive || facetSelection.isActive || searchText.nonBlank != nil
     }
 
     func clearNarrowing() {
@@ -509,7 +507,7 @@ final class SmartLibraryViewState: ObservableObject {
             }
         }
         guard let position = paths.firstIndex(of: book.id) else { return nil }
-        return BookSequence(entries: paths.map { .file(path: $0) }, position: position)
+        return BookSequence(files: paths, position: position)
     }
 
     /// 右クリックした枠を相手にする操作の対象。**右クリックした枠が選択に入っていれば選択の全部、入っていなければ
@@ -545,11 +543,7 @@ final class SmartLibraryViewState: ObservableObject {
     }
 
     private func setNeedsRecompute() {
-        guard recomputeTask == nil else { return }
-        recomputeTask = Task { @MainActor [weak self] in
-            self?.recomputeTask = nil
-            self?.recompute()
-        }
+        recomputeRequest.schedule { [weak self] in self?.recompute() }
     }
 
     /// 検索に当てる、この本の文字列(ファイル名と主な欄を畳んで改行でつないだもの)。

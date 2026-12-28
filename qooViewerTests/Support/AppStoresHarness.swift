@@ -20,6 +20,7 @@ final class AppStoresHarness {
     let fileOperations: FileItems
     let stores: AppStores
     private let suite: TestDefaultsPool.Lease
+    var defaults: SavedSettings { suite.defaults }
 
     /// - Parameter configure: 既定の選択(知らせの箱は購読する。起動時の掃除・メタデータ生成・裏の仕事は始めない)を変える。
     init(
@@ -60,7 +61,7 @@ final class AppStoresHarness {
         stores = AppStores(dependencies: dependencies)
     }
 
-    /// 知らせを箱へ入れ、その場で配る。戻った時点で、受け手(AppStores.handleFileSystemChange)は走り終えている。
+    /// 知らせを箱へ入れ、その場で配る。戻った時点で、受け手(AppStores.fileSystemChangeSubscription)は走り終えている。
     /// まとめる間隔(`FileSystemChangeCenter.coalescingInterval`)を待つ形だと、全体のテストでメインが混んだときに届く前に待ちの期限が
     /// 切れ、付け替え前の値を確かめて落ちた(2026-12-20)。
     func report(_ change: FileSystemChange) async {

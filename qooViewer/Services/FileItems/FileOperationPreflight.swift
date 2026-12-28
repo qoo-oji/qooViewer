@@ -37,8 +37,7 @@ nonisolated struct PlaceLoad: Sendable {
     }
 
     mutating func note(size: Int64, item: URL) {
-        let (sum, overflow) = (bytes ?? 0).addingReportingOverflow(size)
-        bytes = overflow ? .max : sum
+        bytes = (bytes ?? 0).addingClamped(size)
         if size > (largestFile?.size ?? -1) { largestFile = (size, item) }
     }
 }
@@ -121,10 +120,10 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
         return progress.totalBytes > 0
     }
 
-    /// 前段で数えたが運ばないことにしたバイト数を、総量から外す(結合で宛先の方が新しいので残した項目。2026-10-24 のレビュー:
+    /// 前段で数えたが運ばないことにした項目のバイト数を、総量から外す(結合で宛先の方が新しいので残した項目。2026-10-24 のレビュー:
     /// 運んだことにして足すと、残り時間の見積もり ―― 運んだバイト数 ÷ 経過時間 ―― が、運んでいないバイトまで速さに数えた)。
-    func excludeBytes(_ bytes: Int64) {
-        guard bytes > 0 else { return }
+    func exclude(_ item: URL, access: borrowing FileAccess) {
+        guard countsBytes, let bytes = Self.walk([item], PlaceLoad(folder: item), access: access).bytes else { return }
         mutate(force: false, countsAsBytes: false) { $0.totalBytes = max($0.completedBytes, $0.totalBytes - bytes) }
     }
 
@@ -181,20 +180,19 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
                 load.note(size: Int64(info?.fileSize ?? 0), item: item)
                 continue
             }
-            let rootPath = item.standardizedFileURL.path
+            let rootPath = PlaceKey.spelling(of: item)
             var cancelled = false
             // 隠し項目・パッケージの中も(今までの `enumerator(options: [])` と同じ)。
             try? access.forEachItem(
-                in: item, ListOptions(descends: true, includesHidden: true, descendsIntoPackages: true), [.kind, .fileSize]
+                in: item, .wholeTree, [.kind, .fileSize]
             ) { child in
                 if Cancellation.isRequestedInCurrentScope {
                     cancelled = true
                     return .stop
                 }
                 // 一覧は相対パスを公開しないので、起点のパスを前から削る。
-                let childPath = child.url.standardizedFileURL.path
-                if childPath.hasPrefix(rootPath + "/") {
-                    load.note(relativePath: name + "/" + childPath.dropFirst(rootPath.count + 1), item: child.url)
+                if let relative = PlaceKey.relativePath(of: PlaceKey.spelling(of: child.url), under: rootPath) {
+                    load.note(relativePath: name + "/" + relative, item: child.url)
                 }
                 if child.info.kind == .file { load.note(size: Int64(child.info.fileSize ?? 0), item: child.url) }
                 return .continue
@@ -233,8 +231,7 @@ nonisolated enum FileOperationPreflight {
         // 見せる「必要な量」は余裕を足した値(比べた値と同じ)。足さずに見せると「1.5 GB 必要ですが、空きは 1.5 GB です」と
         // 足りているように読めた(2026-09-14、圧縮の実機検証)。
         guard let bytes = load.bytes, let available = availableCapacity(at: folder, access: access) else { return }
-        let (sum, overflow) = bytes.addingReportingOverflow(freeSpaceMargin(at: folder, access: access))
-        let needed = overflow ? .max : sum
+        let needed = bytes.addingClamped(freeSpaceMargin(at: folder, access: access))
         guard available >= needed else {
             throw FileOperationError.insufficientFreeSpace(required: needed, available: available, destination: folder)
         }
@@ -308,17 +305,17 @@ nonisolated enum FileOperationPreflight {
             throw FileOperationError.destinationIsReadOnly(folder)
         }
         // 無ければ見ない(今までの `fileExists` ―― リンクを辿る)。書けるかは access(2)(`ItemInfo.isWritable`)。
-        guard let info = try? access.info(folder, followingLinks: true, [.accessibility]).get(), info.isWritable == false else { return }
+        guard access.isKnownUnwritable(folder) else { return }
         throw FileOperationError.destinationNotWritable(folder, errnoCode: EACCES)
     }
 
     /// 宛先が、運ぶフォルダ自身かその配下でないこと。
     static func checkNotInsideSource(_ item: URL, destination: URL, access: borrowing FileAccess) throws {
-        guard (try? access.info(item, followingLinks: false, [.kind]).get())?.kind == .folder else { return }
+        guard access.kind(of: item, followingLinks: false) == .folder else { return }
         // リンクは窓口 B で解き、場所の鍵で比べる(`/private` の有無を同じとみなす。2026-12-13 までは Foundation の
         // `resolvingSymlinksInPath` で両側の `/private` を外して文字列で比べていた)。
-        let source = PlaceKey(ItemFacts.resolvingLinks(item.standardizedFileURL, access: access).reached)
-        let target = PlaceKey(ItemFacts.resolvingLinks(destination.standardizedFileURL, access: access).reached)
+        let source = PlaceKey(ItemFacts.resolvingLinks(item, access: access).reached)
+        let target = PlaceKey(ItemFacts.resolvingLinks(destination, access: access).reached)
         if target.isAtOrUnder(source) {
             throw FileOperationError.destinationInsideSource(source: item, destination: destination)
         }
@@ -330,7 +327,7 @@ nonisolated enum FileOperationPreflight {
     static func nearestExistingFolder(atOrAbove url: URL, access: borrowing FileAccess) -> URL {
         var target = url
         while target.pathComponents.count > 1 {
-            if case .success(let info) = access.info(target, followingLinks: true, [.kind]), info.kind == .folder { return target }
+            if access.kind(of: target, followingLinks: true) == .folder { return target }
             target = target.deletingLastPathComponent()
         }
         return target

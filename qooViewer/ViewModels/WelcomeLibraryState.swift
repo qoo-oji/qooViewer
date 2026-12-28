@@ -242,7 +242,7 @@ final class WelcomeLibraryState: ObservableObject {
 
     /// コレクションのタイルの大きさ。**札はこの幅ちょうどで並ぶ**(2026-09-13まではLazyVGridの
     /// `.adaptive(minimum:)`に渡す下限で、列数が変わる瞬間にしか大きさが変わらなかった。
-    /// WelcomeGridColumns参照)。
+    /// FixedGridColumns参照)。
     static let tileSizeRange: ClosedRange<CGFloat> = 120...320
     static let defaultTileSize: CGFloat = 180
     /// コレクションの中に並ぶカバーの大きさ。
@@ -415,21 +415,6 @@ final class WelcomeLibraryState: ObservableObject {
     @Setting("qooViewer.welcome.coverSize", range: WelcomeLibraryState.coverSizeRange)
     var coverSize: CGFloat = WelcomeLibraryState.defaultCoverSize
 
-    /// トラックパッドのピンチで札の大きさを変える(ユーザー要望 2026-09-13)。`magnification`は
-    /// 1イベントぶんの変化量なので、いまの大きさに`(1 + magnification)`を掛けて積み上げる
-    /// (ThumbnailGridView.handleMagnifyと同じ扱い。刻みへ丸めない理由もあちら)。
-    func resizeTiles(byMagnification magnification: CGFloat) {
-        let next = Self.tileSizeRange.clamping(tileSize * (1 + magnification))
-        // 上限・下限に張り付いている間、同じ値を書き続けない(UserDefaultsへの空振りの書き込み)。
-        if next != tileSize { tileSize = next }
-    }
-
-    /// コレクションの中のカバーの大きさ版(resizeTiles(byMagnification:)と同じ)。
-    func resizeCovers(byMagnification magnification: CGFloat) {
-        let next = Self.coverSizeRange.clamping(coverSize * (1 + magnification))
-        if next != coverSize { coverSize = next }
-    }
-
     /// 名前の入力を待っている「これから作るコレクション」の待ち行列。
     ///
     /// 編集モード中に棚(本が並んだフォルダ)を複数まとめてドロップできるため、名前を訊く
@@ -508,6 +493,11 @@ final class WelcomeLibraryState: ObservableObject {
         /// 行がまだ無い状態を跨いで運ぶために持つ ―― 1冊目が入って`createCollection`が行を
         /// 作った直後に、このパネルがコレクションへ書き込む。実体のパスにしたもの(CollectionStore.AutoFolder)。
         var autoFolder: CollectionStore.AutoFolder?
+    }
+
+    /// 本を入れずに名前から作り始める(「＋」と「ホーム」メニューの「新規コレクション…」)。
+    func requestEmptyCollection() {
+        pendingCreations.append(.init(defaultName: "", books: [], fromShelf: false, fromDrop: false))
     }
 
     struct PendingCollectionCreation: Identifiable {
@@ -639,18 +629,17 @@ final class WelcomeLibraryState: ObservableObject {
     }
 }
 
-private extension ClosedRange where Bound == CGFloat {
-    /// 保存されていた値が範囲外(将来スライダーの上限を変えた場合など)でもそのまま使えるように、
-    /// 読み出した時点で丸める。
-    func clamping(_ value: CGFloat) -> CGFloat {
-        Swift.min(upperBound, Swift.max(lowerBound, value))
-    }
-}
-
 /// ホームのインスペクタに出すもの(`WelcomeLibraryState.inspectorMode`)。
 enum HomeInspectorMode: String, CaseIterable {
     /// 選んでいるもの(本・項目・コレクション)。
     case info
     /// リソースモニタ。
     case resources
+}
+
+extension WelcomeLibraryState.AddBooksTarget {
+    /// もうあるコレクションへ足す。
+    init(_ collection: CollectionRow, libraryID: UUID) {
+        self.init(collectionID: collection.id, name: collection.name, libraryID: libraryID)
+    }
 }

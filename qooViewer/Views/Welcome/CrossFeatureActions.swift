@@ -130,7 +130,7 @@ struct AddToCollectionMenu: View {
     }
 }
 
-// MARK: - 「スマートライブラリの対象に追加」(ファイルブラウザ・サイドパネル・スマートライブラリへのドロップ)
+// MARK: - 「スマートライブラリの対象に追加」(ファイルブラウザ・サイドパネル・スマートライブラリへのドロップと「フォルダを追加…」)
 
 @MainActor
 enum SmartLibraryTargetAdding {
@@ -146,13 +146,36 @@ enum SmartLibraryTargetAdding {
         /// 無い・読めないので、足さなかったもの。
         var unusable: [(URL, BookOpenFailure)] = []
 
-        /// 足さなかったフォルダの知らせ(本だったものは入り口が言う)。無ければ nil。
+        /// もう対象フォルダだったもの(読む許可は付け直した)。
+        var alreadyListed: [URL] = []
+
+        // 知らせの名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― メインで、応答しない共有の上のフォルダなら止まる。
+        // 2026-10-05 の監査 A1-5)。違いは、「書類」「ピクチャ」など Finder の訳した名前ではなくフォルダの実名を出すこと。
+
+        /// 足さなかったフォルダの知らせ(理由ごとに 1 行)。無ければ nil。もう対象だったことは、ほかに言うことが無いときだけ言う。
+        /// 本のフォルダを足さないのは、対象フォルダが「本が並んでいる場所」だから(ShelfFolderResolver.isSingleBookFolder)。
         func refusal(locale: Locale) -> String? {
             let parts = [
-                refusedSecret.isEmpty ? nil : secretRefusedMessage(refusedSecret, locale: locale),
+                refusedBooks.isEmpty ? nil : locale.text(
+                    refusedBooks, one: "“%@” is a book, so it can’t be a target folder.",
+                    many: "%lld folders are books, so they can’t be target folders."),
+                refusedSecret.isEmpty ? nil : locale.text(
+                    refusedSecret, one: "“%@” is in a secret folder, so it wasn’t added to the smart library.",
+                    many: "%lld folders are in secret folders, so they weren’t added to the smart library."),
                 BookOpenFailure.notRespondingMessage(notResponding, locale: locale),
             ].compactMap(\.self) + unusable.map { $1.message(name: $0.lastPathComponent, locale: locale) }
-            return parts.isEmpty ? nil : parts.joined(separator: "\n")
+            guard parts.isEmpty else { return parts.joined(separator: "\n") }
+            return added.isEmpty && !alreadyListed.isEmpty
+                ? locale.text("Already in the smart library’s target folders.") : nil
+        }
+
+        /// 足したフォルダと、足さなかったフォルダの知らせ(対象フォルダの欄が見えていない入り口が出す)。無ければ nil。
+        func message(locale: Locale) -> String? {
+            guard !added.isEmpty else { return refusal(locale: locale) }
+            let done = locale.text(
+                added, one: "Added “%@” to the smart library’s target folders",
+                many: "Added %lld folders to the smart library’s target folders")
+            return [done, refusal(locale: locale)].compactMap(\.self).joined(separator: "\n")
         }
     }
 
@@ -163,36 +186,36 @@ enum SmartLibraryTargetAdding {
         SecretFolderStore.isSecretAppWide(folder)
     }
 
-    /// シークレットフォルダなので足さなかったときの知らせの文。
-    static func secretRefusedMessage(_ refused: [URL], locale: Locale) -> String {
-        refused.count == 1
-            ? locale.text(
-                "“%@” is in a secret folder, so it wasn’t added to the smart library.",
-                // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― メインで、応答しない共有の上の
-                     // シークレットフォルダなら止まる。2026-10-05 の監査 A1-5。フォルダの名前なので拡張子を隠す違いも無い)。
-                     refused[0].lastPathComponent
-            )
-            : locale.text("%lld folders are in secret folders, so they weren’t added to the smart library.", refused.count)
-    }
-
     /// 本(画像フォルダ・章のフォルダ)でないフォルダだけを対象フォルダに足す。本かどうかは `FileSystem` の上で調べる
     /// (ShelfFolderResolver.isSingleBookFolder)。調べている間にスマートライブラリ機能を OFF にされたら足さない(nil)。
-    /// 読む権限は FolderAccessStore に一本化(スマートライブラリの「フォルダを追加…」と同じ)。フォルダでないものは黙って外す。
+    /// 読む権限は FolderAccessStore に一本化。もう対象のフォルダにも許可は付け直す(保存データの読み込みで入った、許可の無い対象
+    /// フォルダを「フォルダを追加…」で選び直して読めるようにする道)。フォルダでないものは黙って外す。
+    /// **対象フォルダを足す入り口はすべてここを通る**(右クリック・サイドパネル・ドロップ・「フォルダを追加…」。2026-12-27)。
+    /// - Parameter isChosenInPanel: 「フォルダを追加…」で選んだ。画像フォルダの本が並ぶ本棚は章ごとに分けた 1 冊と見分けが付かないので、
+    ///   利用者がパネルで選んだフォルダは、足しても 1 冊も並ばないときだけ断る(数えるのは一覧と同じ `SmartLibraryScanner`)。
     static func add(
         _ folders: [URL], in opening: @autoclosure () -> BookOpening?, store: SmartLibraryStore, folderAccess: FolderAccessStore?,
-        isFeatureEnabled: @escaping @MainActor () -> Bool
+        isChosenInPanel: Bool = false, isFeatureEnabled: @escaping @MainActor () -> Bool
     ) async -> Result? {
-        let unlisted = folders.filter { !store.containsFolder($0) }
-        let refusedSecret = unlisted.filter(isRefusedAsSecret)
-        let candidates = unlisted.filter { !isRefusedAsSecret($0) }
+        let refusedSecret = folders.filter(isRefusedAsSecret)
+        let candidates = folders.filter { !isRefusedAsSecret($0) }
         guard let isBook = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isFeatureEnabled, {
-            await FileSystem.each(candidates, at: \.path) { url, access in
+            var answers = await FileSystem.each(candidates, at: \.path) { url, access in
                 access.info(url, followingLinks: true, [.kind]).map { info -> Bool? in
                     info.kind == .folder ? ShelfFolderResolver.isSingleBookFolder(url, access: access) : nil
                 }
             }
+            if isChosenInPanel {
+                for (index, url) in candidates.enumerated() {
+                    guard case .success(true?) = answers[index], !store.containsFolder(url) else { continue }
+                    let found = await SmartLibraryScanner.scan(roots: [url.path(percentEncoded: false)])
+                    answers[index] = found.unansweredRoots.isEmpty ? .success(found.books.isEmpty) : nil
+                }
+            }
+            return answers
         }) else { return nil }
         var added: [URL] = []
+        var listed: [URL] = []
         var refused: [URL] = []
         var notResponding: [URL] = []
         var unusable: [(URL, BookOpenFailure)] = []
@@ -201,28 +224,17 @@ enum SmartLibraryTargetAdding {
             case nil: notResponding.append(url)
             case .failure(let problem): unusable.append((url, problem == .notFound ? .missing : .unreadable))
             case .success(nil): break
-            case .success(true?): refused.append(url)
-            case .success(false?):
+            case .success(true?) where !store.containsFolder(url): refused.append(url)
+            case .success(.some):
                 await folderAccess?.add(url: url)
-                added.append(url)
+                if store.containsFolder(url) { listed.append(url) } else { added.append(url) }
             }
         }
         // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
         guard isFeatureEnabled() else { return nil }
         added.forEach { store.addFolder($0) }
-        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret, notResponding: notResponding, unusable: unusable)
-    }
-
-    /// 足したときの知らせの文。
-    static func addedMessage(_ added: [URL], locale: Locale) -> String {
-        added.count == 1
-            ? locale.text(
-                "Added “%@” to the smart library’s target folders",
-                // 名前はパスの文字列から(`displayName(atPath:)` はファイルに触る ―― 上の `secretRefusedMessage` と同じ理由。
-                     // 2026-10-11 の規約監査)。違いは、「書類」「ピクチャ」など Finder の訳した名前ではなくフォルダの実名を出すこと。
-                     added[0].lastPathComponent
-            )
-            : locale.text("Added %lld folders to the smart library’s target folders", added.count)
+        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret, notResponding: notResponding, unusable: unusable,
+                      alreadyListed: listed)
     }
 }
 
@@ -230,13 +242,13 @@ enum SmartLibraryTargetAdding {
 
 @MainActor
 enum HomeBookOpenWith {
-    /// 選んだアプリで本を開く。`scoped` なら(コレクションの本はブックマークで許可を持つ)スコープを開けたまま渡し、
+    /// 選んだアプリで本を開く。スコープを開けたまま渡し(本の許可はブックマークが持つことがある)、
     /// アプリが受け取り終えてから閉じる。失敗はアラートで知らせる(アプリの起動を待つ間に画面が消えていてもよいように、
     /// ビューの状態は使わない)。
-    static func open(_ url: URL, withApplicationAt application: URL, scoped: Bool, locale: Locale) {
-        let scope = scoped ? FileSystem.beginAccess(url) : nil
+    static func open(_ url: URL, withApplicationAt application: URL, locale: Locale) {
+        let scope = FileSystem.beginAccess(url)
         Task { @MainActor in
-            defer { scope?.end() }
+            defer { scope.end() }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = true
             do {
@@ -254,20 +266,19 @@ enum HomeBookOpenWith {
     /// 場所を `open` へ渡す。複数選んでいる間は淡色にする(`isEnabled`。ほかの 1 冊向けの項目と同じ)。
     ///
     /// **候補は本のパスの名前だけで引く**(SwiftUI の `.contextMenu` の中身はセルの本体評価の一部として組まれるので、ここでディスクに
-    /// 触らない。BookOpenContextMenuItems の型コメント)。本は書庫・PDF・EPUB のファイルか、画像のフォルダのどちらか。
+    /// 触らない。BookOpenContextMenuItems の型コメント)。種別は名前から決める(`BookFileName.looksLikeFolderBook`)。
     static func menuNode(
         forBookAt path: String, isEnabled: Bool, locale: Locale, open: @escaping @MainActor (URL) -> Void
     ) -> MenuNode {
         guard isEnabled else { return .submenu(title: locale.text("Open With"), isEnabled: false, children: []) }
-        let name = (path as NSString).lastPathComponent
-        let isFile = isArchiveFile(name) || isPDFFile(name) || isEpubFile(name)
+        let isFolder = BookFileName.looksLikeFolderBook(path)
         // `URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する(2026-10-11 の規約監査)。向きは名前で決めたものを渡す。
         let applications = OpenWithApplications.shared.applications(
-            for: URL(filePath: path, directoryHint: isFile ? .notDirectory : .isDirectory), isDirectory: !isFile, isPackage: false
+            for: URL(filePath: path, directoryHint: isFolder ? .isDirectory : .notDirectory), isDirectory: isFolder, isPackage: false
         )
         return .submenu(title: locale.text("Open With"), children: OpenWithApplications.shared.menuNodes(
             for: applications, locale: locale, open: open,
-            chooseOther: { OpenWithApplications.chooseApplication(locale: locale, itemNames: [name], then: open) }
+            chooseOther: { OpenWithApplications.chooseApplication(locale: locale, itemNames: [BookFileName.fileName(forBookID: path)], then: open) }
         ))
     }
 }

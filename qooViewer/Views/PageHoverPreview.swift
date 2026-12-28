@@ -135,9 +135,7 @@ private struct PageHoverPreview: ViewModifier {
         return VStack(spacing: 8) {
             Group {
                 if let image = preview.image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
+                    Image.artwork(image)
                 } else {
                     DelayedProgressIndicator()
                 }
@@ -163,6 +161,13 @@ private struct PageHoverPreview: ViewModifier {
     }
 }
 
+extension Image {
+    /// 表紙・サムネイルを枠に合わせて描く(縮めても粗く見えない補間で)。`ratio` は絵の比と違う比で描くとき。
+    static func artwork(_ image: CGImage, _ mode: ContentMode = .fit, ratio: CGFloat? = nil) -> some View {
+        Image(decorative: image, scale: 1).resizable().interpolation(.high).aspectRatio(ratio, contentMode: mode)
+    }
+}
+
 /// ページの小さな絵。下地は、読み込み中と枠に比率の合わないページ(横長の見開きなど)のときにだけ見える。
 /// 大きさと角の切り抜きは呼び出し側が付ける。
 struct PageThumbnailImage: View {
@@ -177,16 +182,14 @@ struct PageThumbnailImage: View {
     /// 別解像度で再デコード・キャッシュが断片化するのを防ぐ)。下限240px(小さいサムネイルと同等)、
     /// 上限720px(ページ一覧の最大セル320pt×2倍=640pxを1段上へ丸めた値)。
     static func pixelSize(forCellHeight height: CGFloat, scale: CGFloat = NSScreen.main?.backingScaleFactor ?? 2) -> CGFloat {
-        min(max((height * scale / 120).rounded(.up) * 120, 240), 720)
+        (240...720).clamping((height * scale / 120).rounded(.up) * 120)
     }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius).fill(base)
             if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
+                Image.artwork(image)
                     .padding(margin)
             } else {
                 DelayedProgressIndicator(controlSize: .small)

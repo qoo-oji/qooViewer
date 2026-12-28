@@ -299,16 +299,13 @@ struct FileBrowserListView: NSViewRepresentable {
 
         /// 編集中の名前の欄(この表の中の欄をフィールドエディタが編集しているとき)。
         private var editingNameField: NSTextField? {
-            guard let table, let editor = table.window?.firstResponder as? NSTextView, editor.isFieldEditor,
-                  let field = editor.delegate as? NSTextField, field.isDescendant(of: table)
-            else { return nil }
-            return field
+            table?.editedField as? NSTextField
         }
 
         var nameEditing: (id: String?, view: NSView)? {
             guard let table, let field = editingNameField else { return nil }
             let row = table.row(for: field)
-            return (entries.indices.contains(row) ? entries[row].id : nil, field)
+            return (entries[safe: row]?.id, field)
         }
 
         let nameEditCheck = FileBrowserNameEditCheck()
@@ -411,9 +408,8 @@ struct FileBrowserListView: NSViewRepresentable {
             for (row, entry) in entries.enumerated() where state.selection.contains(entry.id) {
                 indexes.insert(row)
             }
-            guard indexes != table.selectedRowIndexes else { return }
             isApplyingSelection = true
-            table.selectRowIndexes(indexes, byExtendingSelection: false)
+            table.setSelectedRows(indexes)
             isApplyingSelection = false
         }
 
@@ -529,9 +525,7 @@ struct FileBrowserListView: NSViewRepresentable {
         ) {
             // 名前のクリックから編集を始める予約を取りやめる(押し下げの後で届くので、押し下げだけでは取りやめられない)。
             nameClickRename.cancel()
-            FileBrowserDragTracker.begin(rowIndexes.compactMap { row in
-                entries.indices.contains(row) && !entries[row].isVolume ? entries[row].url : nil
-            })
+            beginDragOfEntries(at: rowIndexes)
         }
 
         func tableView(
@@ -546,7 +540,7 @@ struct FileBrowserListView: NSViewRepresentable {
             proposedDropOperation dropOperation: NSTableView.DropOperation
         ) -> NSDragOperation {
             guard let actions else { return [] }
-            var folder = dropFolder(row: row, operation: dropOperation)
+            var folder = dropOperation == .on ? dropFolder(at: row) : nil
             let (decision, _) = actions.dropDecision(for: info, into: folder ?? displayedFolder)
             // 「ビューアで開く」の設定では、フォルダの行の上でもそのフォルダへは入れない(開く)ので、行を強調しない
             // (2026-09-27、ホームの操作の統一 ―― 以前は行が強調されるのに、落とすと開いていた)。
@@ -565,29 +559,14 @@ struct FileBrowserListView: NSViewRepresentable {
             dropOperation: NSTableView.DropOperation
         ) -> Bool {
             (tableView as? FileBrowserTableView)?.isWholeTableDropTarget = false
-            guard let actions else { return false }
-            let destination = dropFolder(row: row, operation: dropOperation) ?? displayedFolder
-            let (decision, urls) = actions.dropDecision(for: info, into: destination)
-            actions.performDrop(decision, urls: urls)
-            return decision.isAccepted
-        }
-
-        /// 行の上へのドロップで、その行がフォルダ(パッケージでない)ならそのフォルダ。フォルダへの記号リンク・エイリアスなら先の
-        /// フォルダ(Finder と同じ。2026-09-29)。
-        private func dropFolder(row: Int, operation: NSTableView.DropOperation) -> URL? {
-            guard operation == .on, entries.indices.contains(row) else { return nil }
-            let entry = state?.effective(entries[row]) ?? entries[row]
-            return entry.isNavigableFolder ? entry.url : nil
+            return actions?.acceptDrop(info, into: (dropOperation == .on ? dropFolder(at: row) : nil) ?? displayedFolder) ?? false
         }
 
         // MARK: 操作
 
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !isApplyingSelection, let table, let state else { return }
-            let ids = Set(table.selectedRowIndexes.compactMap { entries.indices.contains($0) ? entries[$0].id : nil })
-            if ids != state.selection { state.selection = ids }
-            // 表が選んだものを状態へ書いた(表はもうその選択を見せている)。
-            appliedSelectionRevision = state.selectionRevision
+            guard !isApplyingSelection, let table, let revision = writeSelection(of: table.selectedRowIndexes) else { return }
+            appliedSelectionRevision = revision
         }
 
         /// 名前の列は先頭から動かさず、ほかの列も名前の列より前へは入れない(Finder と同じ)。
@@ -606,54 +585,26 @@ struct FileBrowserListView: NSViewRepresentable {
         }
 
         /// ダブルクリックした行を開く(選択に含まれる行なら選択の全部。Finder と同じ)。
-        ///
-        /// **ダブルクリックした行が選択の外なら、その行を選んでから開く**(2026-09-27、利用者の報告)。後ろにあるウインドウの一覧を
-        /// ダブルクリックすると、1 回目のクリックはウインドウを前に出すのに使われて表へ届かず、2 回目(clickCount == 2)だけが届く。
-        /// 表はそのクリックで選択を変えずに doubleAction を送るので、選択のまま開くと**前に選んでいた別の行が開いた**。
         @objc func handleDoubleClick(_ sender: Any?) {
-            guard let table, table.clickedRow >= 0 else { return }
-            let row = table.clickedRow
-            if !table.selectedRowIndexes.contains(row) {
-                // 選択の通知(tableViewSelectionDidChange)で状態の選択も揃う。
-                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            }
-            openSelection()
-        }
-
-        func openSelection() {
-            guard let table, let actions else { return }
-            let targets = table.selectedRowIndexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
-            guard !targets.isEmpty else { return }
-            actions.open(targets)
+            if table?.doubleClickedRow() != nil { openSelection() }
         }
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             guard let table else { return }
             if menu === headerMenu {
-                rebuildHeaderMenu(menu)
+                menu.removeAllItems()
+                // 名前の列は淡色(隠せない)。
+                menu.add(table.columnMenuNodes { Column(rawValue: $0.identifier.rawValue)?.isHideable } toggle: { [weak self] in
+                    guard let self, let state else { return }
+                    state.hiddenListColumns.formSymmetricDifference([$0.identifier.rawValue])
+                    applyHiddenColumns(from: state)
+                })
                 return
             }
             FileBrowserMenuBuilder.rebuild(
                 menu, entries: entries, clicked: table.clickedRow, selected: table.selectedRowIndexes, folder: displayedFolder,
                 actions: actions, locale: locale
             )
-        }
-
-        /// 見出しの右クリック: 列を並んでいる順に、表示中はチェック付きで。名前の列は淡色(隠せない)。
-        private func rebuildHeaderMenu(_ menu: NSMenu) {
-            guard let table else { return }
-            menu.removeAllItems()
-            for tableColumn in table.tableColumns {
-                let raw = tableColumn.identifier.rawValue
-                guard let column = Column(rawValue: raw) else { continue }
-                menu.add([.toggle(
-                    title: locale.text(column.title), state: tableColumn.isHidden ? .off : .on, isEnabled: column.isHideable
-                ) { [weak self] in
-                    guard let self, let state else { return }
-                    state.hiddenListColumns.formSymmetricDifference([raw])
-                    applyHiddenColumns(from: state)
-                }])
-            }
         }
     }
 }

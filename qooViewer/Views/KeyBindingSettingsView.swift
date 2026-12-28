@@ -199,13 +199,8 @@ struct BindingRow<Input: RemappableInput, AddMenu: View>: View {
                     HStack(spacing: 3) {
                         label(input)
                             .font(.callout)
-                        Button { remove(input) } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .toolTip(removeHelp)
+                        IconOnlyButton(systemImage: "xmark.circle.fill", help: removeHelp) { remove(input) } icon: { $0.secondaryNote(.caption2) }
+                            .buttonStyle(.borderless)
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)

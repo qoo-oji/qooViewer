@@ -51,12 +51,7 @@ struct DataUndoShortfallSheet: View {
 
             HStack {
                 Spacer(minLength: 0)
-                Button {
-                    dismiss()
-                } label: {
-                    Text(locale.text("OK")).frame(minWidth: 60)
-                }
-                .keyboardShortcut(.defaultAction)
+                SheetCloseButton { dismiss() }
             }
         }
         .padding(20)

@@ -125,8 +125,7 @@ nonisolated enum ArchiveExtractor {
                 current = (file, target, item.modified)
                 return { chunk in
                     if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
-                    let (sum, overflow) = written.addingReportingOverflow(UInt64(chunk.count))
-                    written = overflow ? .max : sum
+                    written = written.addingClamped(UInt64(chunk.count))
                     guard written <= limits.maxTotalBytes else {
                         throw ArchiveOperationError.tooLarge(archive: archive, limit: limits.maxTotalBytes)
                     }
@@ -146,7 +145,7 @@ nonisolated enum ArchiveExtractor {
             let (name, relative) = split(destinationPath(item.relativePath, of: archive, placement: placement))
             tops[name]?.complete(relative, modified: item.modified)
         }
-        return try tops.values.sorted { $0.target.lastPathComponent.localizedStandardCompare($1.target.lastPathComponent) == .orderedAscending }
+        return try tops.values.sortedByName(\.target.lastPathComponent)
             .map { top in
                 top.complete()
                 return try FileItems.finishPlacing(top, .new, from: archive, written: .wholeItem, environment: environment, access: access)

@@ -75,7 +75,7 @@ struct HomeInspectorBookView: View {
     private var sourceURL: URL {
         switch book {
         case .fileBrowser(let entry, _, _): entry.url
-        case .smart(let smartBook): URL(fileURLWithPath: smartBook.id, isDirectory: smartBook.kind == .folder)
+        case .smart(let smartBook): smartBook.url
         // `URL(fileURLWithPath:)`(isDirectory 無し)は lstat するので、body から呼ぶここではパスから作るだけ(2026-10-06 の応答性の点検 R3-13)。
         case .collectionItem(_, let bookID): resolvedURL ?? URL(filePath: bookID)
         }
@@ -94,10 +94,7 @@ struct HomeInspectorBookView: View {
             // 理由が見えなかったので、メタデータの欄と同じ注意書きを表紙の下にも出す(2026-10-04 の監査 X-5・決定 11 の (b))。
             // シークレットウインドウ(allowsEditing が false)は窓ごと見るだけなので出さない(docs/14「インスペクタ」)。
             if allowsEditing, !allowsCoverEditing {
-                Label("This book is in a secret folder, so its cover can’t be changed.", systemImage: "eye.slash")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                SecretFolderNote("This book is in a secret folder, so its cover can’t be changed.")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .panelOutlinedContent()
             }
@@ -247,7 +244,7 @@ struct HomeInspectorBookView: View {
         switch book {
         case .fileBrowser(_, let displayed, _): displayed.displayName
         case .smart(let smartBook): smartBook.fileName
-        case .collectionItem(_, let bookID): URL(filePath: bookID).lastPathComponent
+        case .collectionItem(_, let bookID): BookFileName.fileName(forBookID: bookID)
         }
     }
 

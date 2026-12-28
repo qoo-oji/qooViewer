@@ -96,12 +96,8 @@ struct OpenBookExportSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(preferences.effectiveLocale.text(format.menuTitle))
                     .font(.headline)
-                Text(displayName)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(displayName)
+                TruncatedText(displayName)
+                    .secondaryNote(.subheadline)
             }
 
             Divider()
@@ -199,10 +195,7 @@ struct OpenBookExportSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button("OK") {
-                    onFinish(false)
-                }
-                .keyboardShortcut(.defaultAction)
+                SheetCloseButton { onFinish(false) }
             }
         }
         .padding(24)
@@ -263,12 +256,14 @@ enum ExportDestinationPanel {
     ///
     /// パネルはウインドウのシート(2026-09-27。監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 10)なので async。
     static func present(
-        for format: BookExportFormat, startingAt: URL?, locale: Locale, window: NSWindow? = nil
+        for format: BookExportFormat, startingAt: URL? = nil,
+        message: String.LocalizationValue = "Choose a destination folder for the exported book.",
+        locale: Locale, window: NSWindow? = nil
     ) async -> URL? {
         let panel = ChoosingPanel.open(
             .folders,
             prompt: locale.text("Choose"),
-            message: locale.text("Choose a destination folder for the exported book."),
+            message: locale.text(message),
             startingAt: format.lastUsedFolder.folderPanelStartDirectory(current: startingAt)
         )
         guard let folder = await WindowSheet.chooseURLs(panel, for: window)?.first else { return nil }

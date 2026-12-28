@@ -15,13 +15,22 @@ import SwiftUI
 /// ■ 対象は物理ホイールだけ
 /// トラックパッド(とMagic Mouseの指でなぞる操作)は1回の操作が細かいイベントの連なりとして
 /// 届くため「1回ぶん」に意味が無い。判定はこのアプリの他の箇所と同じ`phase`/`momentumPhase`で、
-/// 実測値と以前の誤りの経緯は`ThumbnailGridView.isWheelOriginated`のコメントにある。
+/// 実測値と以前の誤りの経緯は`isWheelOriginated`のコメントにある。ビューアのページ一覧も同じ部品を使う。
 ///
 /// ■ 横方向は素通しする
 /// ⇧を押しながらのホイール・チルトホイールは`deltaX`に載って届く。こちらは縦しか面倒を見ない
 /// ので、横が載っているイベントはAppKitの標準の処理へ渡す(横を取りこぼさないため)。
 enum HomeWheelScroll {
-    /// このスクロールイベントが、トラックパッドではなく物理マウスホイールのノッチによるものか。
+    /// このスクロールイベントが、トラックパッド(や Magic Mouse の指でなぞる操作)ではなく物理マウスホイールのノッチによるものか。
+    ///
+    /// 判定は`phase`/`momentumPhase`で行う(ViewerView.installScrollMonitorの`isTrackpadOriginated`と同じ式)。指でなぞる操作だけが
+    /// phaseを伴い、ホイールのノッチは解像度に関わらず常に空になる。
+    ///
+    /// バグ修正(ユーザー報告): ページ一覧は当初`!event.hasPreciseScrollingDeltas`で見ていて、「ホイール1ノッチのスクロール行数」が
+    /// 一度も適用されていなかった。高解像度スクロールに対応した最近のマウス(報告者の環境はLogitech MX Anywhere 3S)は、
+    /// 物理ホイールであっても`hasPreciseScrollingDeltas == true`で届くためである。統合ログで実測した1ノッチぶんの値:
+    ///
+    ///     precise=YES phase=0 momentum=0 scrollingDeltaY=-13.0 deltaY=-1.0
     static func isWheelOriginated(_ event: NSEvent) -> Bool {
         event.phase.isEmpty && event.momentumPhase.isEmpty
     }
@@ -42,7 +51,7 @@ enum HomeWheelScroll {
             if insets.top != 0 || insets.bottom != 0 {
                 let minY = -insets.top
                 let maxY = max(documentView.frame.height - clip.bounds.height + insets.bottom, minY)
-                let y = min(max(clip.bounds.origin.y - event.deltaY * distance, minY), maxY)
+                let y = (minY...maxY).clamping(clip.bounds.origin.y - event.deltaY * distance)
                 clip.scroll(to: CGPoint(x: clip.bounds.origin.x, y: y))
                 scrollView.reflectScrolledClipView(clip)
                 return true
@@ -50,8 +59,8 @@ enum HomeWheelScroll {
         }
         guard let bounds = ScrollViewBounds(scrollView) else { return false }
         var position = bounds.position
-        // ノッチ数は`scrollingDeltaY`ではなく`deltaY`から取る(機器によらず1ノッチ=±1に
-        // 正規化されている。理由と実測値はThumbnailGridView.handleWheelのコメント)。
+        // ノッチ数は`scrollingDeltaY`ではなく`deltaY`から取る。`scrollingDeltaY`の単位は機器によって変わり(従来のホイールは
+        // 「行」、高解像度ホイールは「ポイント」)、行の高さを掛けると1ノッチで13行ぶん飛ぶ。`deltaY`はどちらでも1ノッチ=±1。
         // 符号: deltaYは「ナチュラルなスクロール」を反映済みで、上へ回すと正。positionは下へ
         // 進むほど増える向きなので反転させる。速く回したときにAppKitがまとめてくる複数ノッチ分
         // (実測で-3〜-6)は、そのまま掛けて加速を活かす。
@@ -97,8 +106,8 @@ final class HomeWheelScrollView: NSScrollView {
     private var pendingCenterDeadline: Date?
     /// `pendingCenterRect` の行が、最初に測ったときに見えていなかった(= 中央へ寄せ続ける)か。nil はまだ測っていない。
     private var pendingCenterKeepsCentering: Bool?
-    /// 見回り(`tickPendingCenter`)の世代。新しく頼み直したら古い見回りは止まる。
-    private var pendingCenterSerial = 0
+    /// 見回り(`tickPendingCenter`)。新しく頼み直したら古い見回りは止める。
+    private var pendingCenterTick: Task<Void, Never>?
 
     /// 枠が変わったら、戻す途中の位置を次のレイアウトで試す(`restoreScrollOrigin` の「最初のフレームより前に戻す」)。
     override func setFrameSize(_ newSize: NSSize) {
@@ -142,18 +151,18 @@ final class HomeWheelScrollView: NSScrollView {
         pendingCenterRect = rect
         pendingCenterDeadline = Date().addingTimeInterval(0.5)
         pendingCenterKeepsCentering = nil
-        pendingCenterSerial &+= 1
+        pendingCenterTick?.cancel()
         needsLayout = true
         applyPendingCenter()
-        tickPendingCenter(serial: pendingCenterSerial)
+        tickPendingCenter()
     }
 
-    private func tickPendingCenter(serial: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-            guard let self, self.pendingCenterSerial == serial, self.pendingCenterRect != nil else { return }
+    private func tickPendingCenter() {
+        pendingCenterTick = Task.after(.milliseconds(30)) { [weak self] in
+            guard let self, self.pendingCenterRect != nil else { return }
             self.documentView?.layoutSubtreeIfNeeded()
             self.applyPendingCenter()
-            self.tickPendingCenter(serial: serial)
+            self.tickPendingCenter()
         }
     }
 
@@ -185,7 +194,7 @@ final class HomeWheelScrollView: NSScrollView {
 }
 
 extension View {
-    /// SwiftUIのグリッド(ライブラリのコレクション一覧・コレクションの中・スマートライブラリ)で、
+    /// SwiftUIのグリッド(ライブラリのコレクション一覧・コレクションの中・スマートライブラリ・ビューアのページ一覧)で、
     /// 物理マウスホイール1ノッチぶんのスクロール量を設定に従わせる。
     ///
     /// `NSScrollView`を自分で作れないので、`welcomeGridPinch`と同じくNSEventのローカルモニタで
@@ -197,7 +206,7 @@ extension View {
     ///     **閉包ではなく値で渡す** ―― モニタは最初に現れたときの1回だけ取り付けるので、閉包にすると
     ///     グリッドの大きさや設定が変わっても古い値のままになる。また、閉包が`View`の値(= その先の
     ///     `SwiftData`のモデルや状態)を捕まえると、モニタの取り外しに一度でも失敗しただけで
-    ///     プロセスの生存期間ずっと解放されない(`ThumbnailGridView.installGridEventMonitor`のコメント)。
+    ///     プロセスの生存期間ずっと解放されない(ページ一覧なら、本ごとのPageLoaderと画像キャッシュまで)。
     ///     値なら、`body`が組み直されるたびに小さな箱へ入れ直すだけで済む。
     func homeGridWheelScroll(scrollBox: ScrollGeometryBox, distancePerNotch: CGFloat) -> some View {
         modifier(HomeGridWheelScroll(scrollBox: scrollBox, distancePerNotch: distancePerNotch))
@@ -308,7 +317,7 @@ extension HomeWheelScrollView {
             if isFinalAttempt { finishRestore() }
             return isFinalAttempt
         }
-        let target = clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin
+        let target = constrained(origin)
         let reaches = abs(target.y - origin.y) < 0.5 && abs(target.x - origin.x) < 0.5
         guard reaches || isFinalAttempt else { return false }
         clip.scroll(to: target)
@@ -367,11 +376,17 @@ extension NSScrollView {
         let insets = clip.contentInsets
         let visibleHeight = clip.bounds.height - insets.top - insets.bottom
         guard visibleHeight > 0 else { return }
-        let y = rect.midY - visibleHeight / 2 - insets.top
-        let target = clip.constrainBoundsRect(
-            NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)
-        ).origin
-        clip.scroll(to: target)
-        reflectScrolledClipView(clip)
+        scrollConstrained(toY: rect.midY - visibleHeight / 2 - insets.top)
+    }
+
+    /// クリップビューの原点を `y` へ(届く所まで)。
+    func scrollConstrained(toY y: CGFloat) {
+        contentView.scroll(to: constrained(CGPoint(x: contentView.bounds.origin.x, y: y)))
+        reflectScrolledClipView(contentView)
+    }
+
+    /// クリップビューの制約(見出しの上の余白を含む)に通した原点。
+    func constrained(_ origin: CGPoint) -> CGPoint {
+        contentView.constrainBoundsRect(NSRect(origin: origin, size: contentView.bounds.size)).origin
     }
 }

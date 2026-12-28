@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import UniformTypeIdentifiers
 
 // ファイルブラウザのAppKit部品(リスト = NSTableView、ツリー = NSOutlineView、アイコン = NSCollectionView)が共有する小物
@@ -17,7 +18,32 @@ import UniformTypeIdentifiers
 /// 輪郭の色。文字色の反対色(ダークなら黒、ライトなら白)。PanelContentOutline.outlineColorと同じ。
 @MainActor
 func fileBrowserOutlineColor(for view: NSView) -> NSColor {
-    view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .black : .white
+    view.effectiveAppearance.isDark ? .black : .white
+}
+
+extension NSAppearance {
+    /// 暗い外観か(高コントラストなどの派生も、近いほうで決める)。
+    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+
+extension NSView {
+    /// 面の色に溶けないよう、角丸の地の内側に反対色の縁を付ける(輪郭の太さが 0 なら付けない)。
+    func strokeFileBrowserOutline(around rect: NSRect, radius: CGFloat, width: CGFloat) {
+        guard width > 0 else { return }
+        fileBrowserOutlineColor(for: self).setStroke()
+        let border = NSBezierPath(
+            roundedRect: rect.insetBy(dx: width / 2, dy: width / 2), xRadius: radius, yRadius: radius
+        )
+        border.lineWidth = width
+        border.stroke()
+    }
+}
+
+extension CGRect {
+    /// 形の後ろに敷く輪郭を描く枠(`PanelContentShadow.outlineDirections` の向きに `width` だけずらしたもの)。
+    func outlineRects(width: CGFloat) -> [CGRect] {
+        PanelContentShadow.outlineDirections.map { offsetBy(dx: $0.x * width, dy: $0.y * width) }
+    }
 }
 
 /// 輪郭を持つ文字のセル。
@@ -48,11 +74,8 @@ final class FileBrowserOutlinedTextFieldCell: NSTextFieldCell {
             paragraph.alignment = alignment
             outlined.addAttribute(.paragraphStyle, value: paragraph, range: whole)
             let rect = drawingRect(forBounds: cellFrame)
-            for direction in PanelContentShadow.outlineDirections {
-                outlined.draw(
-                    with: rect.offsetBy(dx: direction.x * outlineWidth, dy: direction.y * outlineWidth),
-                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
-                )
+            for back in rect.outlineRects(width: outlineWidth) {
+                outlined.draw(with: back, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             }
         }
         super.drawInterior(withFrame: cellFrame, in: controlView)
@@ -102,15 +125,7 @@ final class FileBrowserRowView: NSTableRowView {
         let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
         color.setFill()
         path.fill()
-        if outlineWidth > 0 {
-            fileBrowserOutlineColor(for: self).setStroke()
-            let border = NSBezierPath(
-                roundedRect: rect.insetBy(dx: outlineWidth / 2, dy: outlineWidth / 2),
-                xRadius: 5, yRadius: 5
-            )
-            border.lineWidth = outlineWidth
-            border.stroke()
-        }
+        strokeFileBrowserOutline(around: rect, radius: 5, width: outlineWidth)
     }
 
     // 文字の強調(`interiorBackgroundStyle`)は AppKit の既定に任せる: 選択中かつ強調中(キーウインドウで一覧が
@@ -296,9 +311,7 @@ final class FileBrowserCellView: NSTableCellView {
 enum FileBrowserIconProvider {
     /// 鍵は種類(拡張子)ごと。**上限を超えたら丸ごと忘れる**(2026-10-25 のリークの点検。拡張子の無い名前に点があると ――
     /// 「… Vol.12 (2019)」の形 ―― 名前ごとに別の鍵になり、上限が無いので起動の間ずっと増えた。引き直すだけで害は無い)。
-    private static var cache: [String: NSImage] = [:] {
-        didSet { if cache.count > cacheLimit { cache.removeAll() } }
-    }
+    private static var cache: [String: NSImage] = [:]
     private static let cacheLimit = 1000
 
     static func icon(for entry: FileBrowserEntry) -> NSImage {
@@ -311,18 +324,29 @@ enum FileBrowserIconProvider {
             key = "folder"
             type = { .folder }
         } else {
-            let ext = entry.url.pathExtension.lowercased()
-            let isPackage = entry.isPackage
-            key = (isPackage ? "package." : "file.") + ext
-            // 種類は控えに無いときだけ引く(鍵は拡張子だけで決まる。2026-10-05 の効率の監査 C15 ―― 以前は行を出すたびに引いていた)。
-            type = {
-                UTType(filenameExtension: ext).flatMap { $0.isDynamic ? nil : $0 } ?? (isPackage ? .package : .data)
-            }
+            (key, type) = fileKind(entry.url, isPackage: entry.isPackage)
         }
         if entry.isLink { return aliasIcon(key: key, type: type) }
+        return cached(key) { NSWorkspace.shared.icon(for: type()) }
+    }
+
+    /// 項目の種類のアイコン(ファイルに触らない)。
+    static func icon(for url: URL, isDirectory: Bool, isPackage: Bool) -> NSImage {
+        if isDirectory, !isPackage { return folderIcon }
+        let (key, type) = fileKind(url, isPackage: isDirectory)
+        return cached(key) { NSWorkspace.shared.icon(for: type()) }
+    }
+
+    /// 種類は控えに無いときだけ引く(鍵は拡張子だけで決まる。2026-10-05 の効率の監査 C15 ―― 以前は行を出すたびに引いていた)。
+    private static func fileKind(_ url: URL, isPackage: Bool) -> (key: String, type: () -> UTType) {
+        let ext = url.pathExtension.lowercased()
+        return ((isPackage ? "package." : "file.") + ext, { .registered(forExtension: ext) ?? (isPackage ? .package : .data) })
+    }
+
+    private static func cached(_ key: String, make: () -> NSImage) -> NSImage {
         if let cached = cache[key] { return cached }
-        let image = NSWorkspace.shared.icon(for: type())
-        cache[key] = image
+        let image = make()
+        cache.remember(image, forKey: key, limit: cacheLimit)
         return image
     }
 
@@ -338,7 +362,7 @@ enum FileBrowserIconProvider {
             return true
         }
         // バッジを読み終える前(起動の直後)の絵は覚えない ―― 読み終えた後に引き直すとバッジ付きになる。
-        if FileBrowserSystemIcon.loadedAliasBadgeData != nil { cache[aliasKey] = image }
+        if FileBrowserSystemIcon.loadedAliasBadgeData != nil { cache.remember(image, forKey: aliasKey, limit: cacheLimit) }
         return image
     }
 
@@ -362,35 +386,17 @@ enum FileBrowserIconProvider {
         return nil
     }
 
-    static var folderIcon: NSImage {
-        if let cached = cache["folder"] { return cached }
-        let image = NSWorkspace.shared.icon(for: .folder)
-        cache["folder"] = image
-        return image
-    }
+    static var folderIcon: NSImage { cached("folder") { NSWorkspace.shared.icon(for: .folder) } }
 
-    static var volumeIcon: NSImage {
-        if let cached = cache["volume"] { return cached }
-        let image = NSWorkspace.shared.icon(for: .volume)
-        cache["volume"] = image
-        return image
-    }
+    static var volumeIcon: NSImage { cached("volume") { NSWorkspace.shared.icon(for: .volume) } }
 
     /// ツリーの「ネットワーク」の「ローカルネットワークへのアクセスが許可されていません」(テンプレート画像なので文字色で描かれる)。
-    static var networkNoticeIcon: NSImage? {
-        if let cached = cache["networkNotice"] { return cached }
-        let image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
-        if let image { cache["networkNotice"] = image }
-        return image
-    }
+    static let networkNoticeIcon = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular))
 
     /// ツリーの「ネットワーク」のサーバ(Finder のサイドバーが SMB のサーバに使う汎用の機器の絵)。
     static var networkServerIcon: NSImage {
-        if let cached = cache["networkServer"] { return cached }
-        let image = UTType("public.generic-pc").map { NSWorkspace.shared.icon(for: $0) } ?? NSWorkspace.shared.icon(for: .volume)
-        cache["networkServer"] = image
-        return image
+        cached("networkServer") { NSWorkspace.shared.icon(for: UTType("public.generic-pc") ?? .volume) }
     }
 }
 
@@ -412,20 +418,19 @@ final class FileBrowserOutlinedIconButton: NSButton {
     // 後ろのウインドウでは薄くする(InactiveWindowDimming)。`.sourceList` の一覧は、後ろのウインドウでセルの
     // `textField` / `imageView`(行の名前とアイコン、見出しの文字)を自分で 50% にするが、セルに足したボタンには
     // 手を出さないので、見出しの「＋」だけが濃いまま残った(実機 2026-09-30)。AppKit が薄くする契機はキーウインドウの出入り。
-    // セレクタ形式の購読にする(解放時に自動で外れる。閉包形式だと、ウインドウごと捨てられたセルの購読が残る)。
+    private var observers: [AnyCancellable] = []
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let center = NotificationCenter.default
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            center.removeObserver(self, name: name, object: nil)
-            if let window {
-                center.addObserver(self, selector: #selector(applyWindowDimming), name: name, object: window)
+        observers = window.map { window in
+            [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
+                NotificationCenter.default.onMain($0, object: window) { [weak self] _ in self?.applyWindowDimming() }
             }
-        }
+        } ?? []
         applyWindowDimming()
     }
 
-    @objc private func applyWindowDimming() {
+    private func applyWindowDimming() {
         alphaValue = window?.isKeyWindow ?? true ? 1 : InactiveWindowDimming.opacity
     }
 
@@ -435,11 +440,8 @@ final class FileBrowserOutlinedIconButton: NSButton {
             let size = image.size
             let origin = NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
             let base = NSRect(origin: origin, size: size)
-            for direction in PanelContentShadow.outlineDirections {
-                tinted.draw(
-                    in: base.offsetBy(dx: direction.x * outlineWidth, dy: direction.y * outlineWidth),
-                    from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.5
-                )
+            for back in base.outlineRects(width: outlineWidth) {
+                tinted.draw(in: back, from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.5)
             }
         }
         super.draw(dirtyRect)
@@ -504,6 +506,33 @@ extension NSTableView {
         selectedRowIndexes.contains(clickedRow) ? selectedRowIndexes : IndexSet(integer: clickedRow)
     }
 
+    /// 行の選択を `rows` に揃える。同じなら触らない(選択の知らせを起こさない)。
+    func setSelectedRows(_ rows: IndexSet) {
+        if selectedRowIndexes != rows { selectRowIndexes(rows, byExtendingSelection: false) }
+    }
+
+    /// ダブルクリックした行(行の外なら nil)。**選択の外なら、先にその行を選ぶ**(2026-09-27、利用者の報告)。後ろにあるウインドウの一覧を
+    /// ダブルクリックすると、1 回目のクリックはウインドウを前に出すのに使われて表へ届かず、2 回目(clickCount == 2)だけが届く。
+    /// 表はそのクリックで選択を変えずに doubleAction を送るので、選択のまま開くと**前に選んでいた別の行が開いた**(行から開いても、
+    /// 選択が前の行に残り、ホームへ戻ると前の行へ寄せた)。選択の知らせで、画面の側の選択も揃う。
+    func doubleClickedRow() -> Int? {
+        guard clickedRow >= 0 else { return nil }
+        if !selectedRowIndexes.contains(clickedRow) { setSelectedRows(IndexSet(integer: clickedRow)) }
+        return clickedRow
+    }
+
+    /// 見出しの右クリック: 列を並んでいる順に、表示中はチェック付きで。
+    /// - Parameter isHideable: その列を隠せるか(false なら淡色)。nil の列は並べない。
+    func columnMenuNodes(
+        isHideable: (NSTableColumn) -> Bool?, toggle: @escaping @MainActor (NSTableColumn) -> Void
+    ) -> [MenuNode] {
+        tableColumns.compactMap { column in
+            isHideable(column).map { isEnabled in
+                .toggle(title: column.title, state: column.isHidden ? .off : .on, isEnabled: isEnabled) { toggle(column) }
+            }
+        }
+    }
+
     /// 捨てる前に、相手(Coordinator)への参照をまとめて切る。
     func disconnect() {
         dataSource = nil
@@ -532,7 +561,7 @@ class FileBrowserOutlineView: NSOutlineView {
     /// Tab / ⇧Tab を押した(ファイルブラウザのツリーでは右ペインへ焦点を移す。`isFileBrowserPaneSwitchKey`)。
     /// nil なら `NSOutlineView` の標準のまま(スマートライブラリのリスト表示)。
     var onTabKey: (() -> Void)?
-    /// Return / Enter を押した(ファイルブラウザのツリーでは行の開閉。`isFileBrowserReturnKey`)。nil なら標準のまま。
+    /// Return / Enter を押した(ファイルブラウザのツリーでは行の開閉。`NSEvent.isReturnKey`)。nil なら標準のまま。
     var onReturnKey: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
@@ -540,7 +569,7 @@ class FileBrowserOutlineView: NSOutlineView {
             onTabKey()
             return
         }
-        if let onReturnKey, isFileBrowserReturnKey(event) {
+        if let onReturnKey, event.isReturnKey {
             onReturnKey()
             return
         }
@@ -635,9 +664,7 @@ class FileBrowserOutlineView: NSOutlineView {
     private static func outlined(_ image: NSImage, width: CGFloat, outline: NSColor) -> NSImage {
         let result = NSImage(size: image.size, flipped: false) { rect in
             let back = image.filled(with: outline)
-            for direction in PanelContentShadow.outlineDirections {
-                back.draw(in: rect.offsetBy(dx: direction.x * width, dy: direction.y * width))
-            }
+            for shifted in rect.outlineRects(width: width) { back.draw(in: shifted) }
             image.filled(with: .secondaryLabelColor).draw(in: rect)
             return true
         }
@@ -743,27 +770,42 @@ final class FileBrowserPaneFocusKeeper {
         DispatchQueue.main.async { [weak self, weak view] in
             guard let self, let view, let window = view.window, let state = self.state,
                   state.takeFocusToRestore(for: self.pane) else { return }
-            if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor { return }
+            guard window.editedField == nil else { return }
             window.makeFirstResponder(view)
         }
     }
 
     /// ビューか、その中の欄(名前の編集中のフィールドエディタ)が焦点を持っているか。
     static func holdsFocus(_ view: NSView, in window: NSWindow) -> Bool {
-        if window.firstResponder === view { return true }
-        if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-           let field = editor.delegate as? NSView, field.isDescendant(of: view) {
-            return true
-        }
-        return false
+        window.firstResponder === view || window.editedField?.isDescendant(of: view) == true
     }
 }
 
-/// Return / Enter(修飾キー無し。テンキーの Enter の `numericPad` / `function` は修飾と見ない)か。リスト・アイコン表示の
-/// `keyDown` と同じ判定(そちらは ⌘↓ も「開く」にするが、ツリーの Return は行の開閉なので ⌘↓ は含めない)。
-nonisolated func isFileBrowserReturnKey(_ event: NSEvent) -> Bool {
-    guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76 else { return false }
-    return event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function]).isEmpty
+extension NSWindow {
+    /// フィールドエディタが編集している欄。
+    var editedField: NSView? {
+        guard let editor = firstResponder as? NSTextView, editor.isFieldEditor else { return nil }
+        return editor.delegate as? NSView
+    }
+}
+
+extension NSView {
+    /// このビューの中の、フィールドエディタが編集している欄。
+    var editedField: NSView? {
+        guard let field = window?.editedField, field.isDescendant(of: self) else { return nil }
+        return field
+    }
+}
+
+nonisolated extension NSEvent {
+    /// Return / Enter(修飾キー無し。テンキーの Enter の `numericPad` / `function` は修飾と見ない)か。
+    var isReturnKey: Bool {
+        type == .keyDown && (keyCode == 36 || keyCode == 76)
+            && modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function]).isEmpty
+    }
+
+    /// 一覧の選択を開くキー(Return / Enter と、Finder の「開く」の ⌘↓)か。ツリーの Return は行の開閉なので、そちらは `isReturnKey`。
+    var isOpenSelectionKey: Bool { isReturnKey || type == .keyDown && keyCode == 125 && modifierFlags.contains(.command) }
 }
 
 /// 名前の欄。`editingName`を入れると編集できる欄になり、編集を始めた瞬間に**表示名ではなく実際の名前**へ

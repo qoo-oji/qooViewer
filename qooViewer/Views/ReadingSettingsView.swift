@@ -47,10 +47,9 @@ struct ReadingSettingsView: View {
                     "Delay Before Hiding",
                     value: $preferences.cursorAutoHideDelay,
                     in: 0.5...10,
-                    step: 0.5
-                ) { value in
-                    String(format: "%.1f s", value)
-                }
+                    step: 0.5,
+                    unit: " s", decimals: 1
+                )
                 .disabled(!preferences.autoHideCursor)
             }
 
@@ -71,10 +70,9 @@ struct ReadingSettingsView: View {
                     in: 0.5...30,
                     step: 0.1,
                     showsStepper: true,
-                    sliderStep: 0.5
-                ) { value in
-                    String(format: "%.1f s", value)
-                }
+                    sliderStep: 0.5,
+                    unit: " s", decimals: 1
+                )
             }
 
             // ユーザー報告: 見開き表示中にツールバー/メニューバー/キーボードショートカットから
@@ -115,10 +113,9 @@ struct ReadingSettingsView: View {
                     value: $preferences.thumbnailHoverPreviewDelay,
                     in: AppPreferences.thumbnailHoverPreviewDelayRange,
                     step: 0.05,
-                    help: "Applies to thumbnails in the page list, the side panel's page mode, the bookmark editor, and the export windows."
-                ) { value in
-                    String(format: "%.2f s", value)
-                }
+                    help: "Applies to thumbnails in the page list, the side panel's page mode, the bookmark editor, and the export windows.",
+                    unit: " s", decimals: 2
+                )
                 // 大きさも遅延と同じく4箇所すべてで共通(ユーザーの指示)。既定値は、設定に
                 // する前から各所に書かれていた440ptをそのまま引き継いでいる。
                 SettingsSlider(

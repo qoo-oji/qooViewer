@@ -53,7 +53,7 @@ struct BookLocatingTests {
         }
     }
 
-    private static func bookmark(_ url: URL) throws -> Data {
+    fileprivate static func bookmark(_ url: URL) throws -> Data {
         try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
@@ -307,9 +307,9 @@ struct BookLocatingTests {
         #expect(await history.resolveForOpening(entry) == .failure(.missing))
         #expect(history.entries == [entry])
 
-        work.end(token)
+        token.end()
         #expect(work.hasRunningWork)
-        work.end(other)
+        other.end()
         #expect(await eventuallyHere { history.entries.isEmpty })
     }
 
@@ -359,28 +359,32 @@ struct BookLocatingTests {
         }
         #expect(await harness.open(archive, initialPageKey: "3.png").currentIndex == 3)
     }
+}
 
-    // MARK: - 計測(手元。結果は添付で見る。時間は合否にしない)
-
+/// 本の場所を探す速さ(結果は添付で見る。時間は合否にしない)。ブックマークの解決を 5 万回続けて macOS の係を占めるので、本体の組と
+/// 一緒に流すと、並んで走るテストの読み取りが 30 秒待たされて「応答しない」に落ちる(2026-12-28 の CI。保存データの読み込みの 2 件)。
+@MainActor
+struct BookLocatingTimingTests {
     @Test("1 万冊の材料作りと確かめの時間")
     func locatingManyBooks() async throws {
-        let env = try Environment()
-        defer { env.library.close() }
-        let folder = try env.temporary.directory("many")
+        let library = try InMemoryLibrary(label: "locating-many")
+        defer { library.close() }
+        let records = library.metadata.records
+        let temporary = try TemporaryDirectory("locating-many")
         var anchors: [String: BookRowAnchors?] = [:]
         for index in 0..<10_000 {
-            let url = folder.appendingPathComponent("\(index).cbz")
+            let url = temporary.file("\(index).cbz")
             try Data().write(to: url)
-            anchors[url.path] = BookRowAnchors(bookmarkData: try Self.bookmark(url))
+            anchors[url.path] = BookRowAnchors(bookmarkData: try BookLocatingTests.bookmark(url))
         }
-        env.records.register(anchors, owner: .layout, recording: .kept)
+        records.register(anchors, owner: .layout, recording: .kept)
         let paths = Array(anchors.keys)
         let clock = ContinuousClock()
         var lines: [String] = []
         for _ in 0..<5 {
             var found = 0
             let time = await clock.measure {
-                let materials = await StoredBookLocator.materials(forBookIDs: paths, records: env.records)
+                let materials = await StoredBookLocator.materials(forBookIDs: paths, records: records)
                 found = await StoredBookLocator.check(materials, purpose: .background).count { $0.usableURL != nil }
             }
             #expect(found == paths.count)

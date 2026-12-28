@@ -171,10 +171,9 @@ final class CreateItemsCommand: FileCommand {
                 )
             }
             let failures = outcome.failures + rejected
-            guard !failures.isEmpty || outcome.wasCancelled else { return (outcome.receipts, .success) }
             return (
                 outcome.receipts,
-                .partial(succeeded: outcome.receipts.count, failures: failures, wasCancelled: outcome.wasCancelled)
+                .of(succeeded: outcome.receipts.count, failures: failures, wasCancelled: outcome.wasCancelled)
             )
         }
     }
@@ -189,13 +188,14 @@ final class CreateItemsCommand: FileCommand {
             name: { $0.text("Make Alias (operation name)") }, sound: nil, fileOps: fileOps
         ) { _ in
             let outcome = await fileOps.makeAliases(of: items) { shownName, isTaken in
-                FinderAliasName.firstAvailable(
-                    base: FinderAliasName.baseName(displayName: shownName, localization: localization), isTaken: isTaken
-                )
+                // `isTaken` はディスクを見る(大文字小文字・正規化の違いはボリュームが判断する)。
+                let base = FinderAliasName.baseName(displayName: shownName, localization: localization)
+                return FileNameValidation.firstAvailable(
+                    from: 1, { FinderAliasName.candidate(base: base, number: $0) }, isTaken: isTaken
+                ).name
             }
-            if outcome.failures.isEmpty { return (outcome.receipts, .success) }
             // 1 つも作れなければ積まない(`hasEffect`)。失敗は「一部だけ済んだ」の知らせに並ぶ。
-            return (outcome.receipts, .partial(succeeded: outcome.receipts.count, failures: outcome.failures, wasCancelled: false))
+            return (outcome.receipts, .of(succeeded: outcome.receipts.count, failures: outcome.failures))
         }
     }
 }
@@ -234,10 +234,7 @@ enum TransferUndo {
             }
         }
         failures += await fileOps.restoreFromTrash(replaced).failures
-        if failures.isEmpty { return .complete }
-        return trashed.receipts.isEmpty
-            ? .impossible(reason: failures[0].reason, canRetry: isUnchanged)
-            : .partial(succeeded: trashed.receipts.count, failures: failures)
+        return .of(succeeded: trashed.receipts.count, failures: failures, canRetry: isUnchanged)
     }
 
     /// ゴミ箱へ送れなかった取り消しを、履歴に残して試し直させてよいか。**ゴミ箱の無い場所(`trashUnavailable`)は何度試しても
@@ -384,6 +381,11 @@ enum TransferUndo {
             }
         }
 
+        func halves(of batch: [Int]) -> [[Int]] {
+            let half = batch.count / 2
+            return [Array(batch[..<half]), Array(batch[half...])]
+        }
+
         var stopped = false
         groupLoop: for group in groups {
             /// これから運ぶまとまりの列(先頭から順に)。
@@ -411,8 +413,7 @@ enum TransferUndo {
                     // 空き容量の不足のように「まとまり全体」で決まる断りでは、1 件進むごとに残り全部の木を事前検査で歩き直し、項目数の 2 乗になった。
                     // 割れば、断られたまとまりの大きさの合計は項目数 × 割る段数で済む。
                     if batch.count > 1 {
-                        let half = batch.count / 2
-                        batches.insert(contentsOf: [Array(batch[..<half]), Array(batch[half...])], at: 0)
+                        batches.insert(contentsOf: halves(of: batch), at: 0)
                         continue
                     }
                     failures.append(FailedItem(url: urls[0], reason: error.localizedDescription))
@@ -446,8 +447,7 @@ enum TransferUndo {
                 // 1 件も片付かなかったのに中止でもない(エンジンの約束では起きない)なら、割って確かめて必ず進める。
                 if next.count == batch.count {
                     if batch.count > 1 {
-                        let half = batch.count / 2
-                        batches.insert(contentsOf: [Array(batch[..<half]), Array(batch[half...])], at: 0)
+                        batches.insert(contentsOf: halves(of: batch), at: 0)
                     } else {
                         failures.append(FailedItem(url: urls[0], reason: nothingToRestore))
                         pendingCount -= 1
@@ -461,13 +461,10 @@ enum TransferUndo {
             itemsBefore += group.indices.count
         }
         if stopped { return Undone(result: .stopped(succeeded: succeeded, failures: failures), resolvedIndices: resolved) }
-        if failures.isEmpty { return Undone(result: .complete, resolvedIndices: resolved) }
         // 1 件も動かせなかったなら「取り消せなかった」。名前を変えて戻せた項目があれば「部分的に戻した」。
         // 動かせなかった理由が全部「動かそうとして断られた」(権限など。項目は運んだ先にそのまま)なら試し直せる。
         return Undone(
-            result: moved == 0
-                ? .impossible(reason: failures[0].reason, canRetry: !hasPermanentFailure)
-                : .partial(succeeded: succeeded, failures: failures),
+            result: .of(succeeded: succeeded, moved: moved, failures: failures, canRetry: !hasPermanentFailure),
             resolvedIndices: resolved
         )
     }
@@ -559,7 +556,7 @@ final class BulkRenameFileCommand: FileCommand {
             report.currentItemName = rename.item.lastPathComponent
             context.progress?.report(report)
             if context.cancellation.isRequested {
-                let notProcessed = AppLanguage.currentLocale.text("Not processed.")
+                let notProcessed = FileCommandStack.notProcessedReason
                 failures += renames[index...].map { FailedItem(url: $0.item, reason: notProcessed) }
                 return .partial(succeeded: receipts.count, failures: failures, wasCancelled: true)
             }
@@ -571,7 +568,7 @@ final class BulkRenameFileCommand: FileCommand {
                 failures.append(FailedItem(url: rename.item, reason: error.localizedDescription))
             }
         }
-        return failures.isEmpty ? .success : .partial(succeeded: receipts.count, failures: failures, wasCancelled: false)
+        return .of(succeeded: receipts.count, failures: failures)
     }
 
     /// 後に変えたものから元の名前へ戻す。変えたそのものでなくなった項目(FileIdentity の型コメント)には触らない。
@@ -595,10 +592,7 @@ final class BulkRenameFileCommand: FileCommand {
                 failures.append(FailedItem(url: receipt.renamed, reason: error.localizedDescription))
             }
         }
-        if failures.isEmpty { return .complete }
-        return restored == 0
-            ? .impossible(reason: failures[0].reason, canRetry: !hasPermanentFailure)
-            : .partial(succeeded: restored, failures: failures)
+        return .of(succeeded: restored, failures: failures, canRetry: !hasPermanentFailure)
     }
 }
 
@@ -677,9 +671,7 @@ final class DeleteFilesImmediatelyCommand: FileCommand {
 
     func execute(in context: FileCommandContext?) async throws -> FileCommandResult {
         outcome = await fileOps.deletePermanently(items, unlockingLocked: unlockingLocked)
-        return outcome.failures.isEmpty
-            ? .success
-            : .partial(succeeded: outcome.deleted.count, failures: outcome.failures, wasCancelled: false)
+        return .of(succeeded: outcome.deleted.count, failures: outcome.failures)
     }
 
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {

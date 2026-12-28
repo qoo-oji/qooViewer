@@ -1,4 +1,3 @@
-import Combine
 import Foundation
 
 // 取り消せる削除の 1 回分(DataUndoStep)。どれも「消す前に控えた値」をストアへ渡して書き戻す・もう一度消すだけで、
@@ -11,27 +10,16 @@ final class BookmarkDeletionUndo: DataUndoStep {
     private weak var store: BookmarkStore?
     private var snapshots: [BookmarkRow]
     let title: String
-    /// 本の付け替えの知らせ(`followRelocation`)。
-    private var relocationSubscription: AnyCancellable?
 
     init(store: BookmarkStore, snapshots: [BookmarkRow]) {
         self.store = store
         self.snapshots = snapshots
         title = AppLanguage.menuBarLocale.text("Bookmark Deletion")
-        relocationSubscription = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] notification in
-            guard let notice = BookRelocationNotice(notification) else { return }
-            self?.followRelocation(notice)
-        }
     }
 
-    /// 積んでいる間に本が付け替えられたら、控えも新しい bookID・ページの鍵へ移す(2026-10-04 の監査 BE-13)。以前は消した時点の値の
-    /// まま書き戻し、その間に改名した本では古いパスに行ができた(左ペインに古い名前の行が現れ、開くと「見つかりません」)。
-    /// 控えに `bookmarkData` があれば次の起動の外の移動の追従が拾ったが、編集ウインドウの＋・一括リネームの表紙のように持たない控えは
-    /// そのまま残った。
-    func followRelocation(_ notice: BookRelocationNotice) {
-        snapshots = snapshots.map { snapshot in
-            notice.newBookID(for: snapshot.bookID).map(snapshot.relocated(to:)) ?? snapshot
-        }
+    func follow(_ notice: BookRelocationNotice) {
+        guard let store else { return }
+        snapshots = notice.following(snapshots, in: store.itemRecords)
     }
 
     func undo() -> DataUndoOutcome {
@@ -52,7 +40,7 @@ final class BookmarkDeletionUndo: DataUndoStep {
 @MainActor
 final class HistoryRemovalUndo: DataUndoStep {
     private weak var store: RecentFilesStore?
-    private let record: RecentFilesStore.RemovalRecord
+    private var record: RecentFilesStore.RemovalRecord
     let title: String
 
     init(store: RecentFilesStore, record: RecentFilesStore.RemovalRecord) {
@@ -73,6 +61,11 @@ final class HistoryRemovalUndo: DataUndoStep {
         return .done
     }
 
+    func follow(_ notice: BookRelocationNotice) {
+        guard let store else { return }
+        for (index, row) in notice.following(record.removed.map(\.row), in: store.records).enumerated() { record.removed[index].row = row }
+    }
+
     func discard() {}
 }
 
@@ -81,9 +74,13 @@ final class HistoryRemovalUndo: DataUndoStep {
 @MainActor
 final class CollectionRemovalUndo: DataUndoStep {
     private weak var store: CollectionStore?
+    // 下の 4 つは同じ控え(init の `record`)を握る。`relocate` が控えを新しい場所へ書き換えると、残りの 3 つもそれを使う。
+    // 「ある」と分かっていた本の場所は古いので捨て、戻した後の確かめ直しに任せる(古いままだと、同期しているコレクションで
+    // 「フォルダの外」に見える ―― `CollectionStore.relocateFoundLocations` と同じ理由)。
     private let restore: (CollectionStore) -> DataUndoOutcome
     private let reapply: (CollectionStore) -> DataUndoOutcome
     private let finalize: (CollectionStore) -> Void
+    private let relocate: (BookRelocationNotice, CollectionStore) -> Void
     /// いま削除した状態か(取り消した後に捨てられたなら、表紙は消さない)。
     private var isRemoved = true
     let title: String
@@ -91,17 +88,34 @@ final class CollectionRemovalUndo: DataUndoStep {
     init(store: CollectionStore, record: CollectionStore.CollectionDeletionRecord) {
         self.store = store
         title = AppLanguage.menuBarLocale.text(record.library == nil ? "Collection Deletion" : "Collection Group Deletion")
+        var record = record
         restore = { $0.restore(record) }
         reapply = { $0.reapply(record) ? .done : .failed }
         finalize = { $0.finalizeDeletion(record) }
+        relocate = { notice, store in
+            for index in record.collections.indices {
+                record.collections[index].items.follow(notice, in: store.records)
+                // 「置き換える」でゴミ箱へ行ったフォルダには付いていかない(消していないコレクションと同じ ―― `FileSystemChange.replacedIntoTrash`)。
+                if let folder = record.collections[index].row.autoFolderPath.flatMap(notice.newBookID),
+                   !ItemStatus.isInTrash(URL(filePath: folder)) {
+                    record.collections[index].row.autoFolderPath = folder
+                }
+            }
+            record.locations = record.locations.filter { !$1.exists }
+        }
     }
 
     init(store: CollectionStore, record: CollectionStore.ItemRemovalRecord) {
         self.store = store
         title = AppLanguage.menuBarLocale.text("Removal from Collection")
+        var record = record
         restore = { $0.restore(record) }
         reapply = { $0.reapply(record) }
         finalize = { $0.finalizeRemoval(record) }
+        relocate = { notice, store in
+            record.items.follow(notice, in: store.records)
+            record.locations = record.locations.filter { !$1.exists }
+        }
     }
 
     func undo() -> DataUndoOutcome {
@@ -116,8 +130,39 @@ final class CollectionRemovalUndo: DataUndoStep {
         return outcome
     }
 
+    func follow(_ notice: BookRelocationNotice) {
+        if let store { relocate(notice, store) }
+    }
+
     func discard() {
         if isRemoved { store.map(finalize) }
+    }
+}
+
+extension BookRelocationNotice {
+    /// 消した行の控えを、動いた先の行にする(本の鍵・ページの鍵・題。`RecordRow.relocated`)。
+    ///
+    /// 消した本は保存データの付け替え(`BookRecordRelocator`)の相手に入らず、手がかりの記録は古い鍵に残っている。同じボリュームの中で
+    /// 動いたなら、新しい鍵へ写す(記録がもうあれば触らない。古い鍵の記録は、そこへ来た別の本が使っているかもしれないので消さない)。
+    @MainActor
+    func following<Row: OwnedRow>(_ rows: [Row], in records: ItemRecords) -> [Row] {
+        let moves = Dictionary(
+            rows.compactMap { row in newBookID(for: row.bookID).map { (row.bookID, $0) } }, uniquingKeysWith: { $1 })
+        guard !moves.isEmpty else { return rows }
+        let anchors = records.anchorsNow(for: moves.flatMap { [$0, $1] })
+        let mounts = FileSystem.volumes()
+        var sameVolume: [[String]: Bool] = [:]  // 答えはフォルダの組ごとに 1 つ(1 冊ずつ調べると 1 万冊で 0.9 秒メインを止めた)
+        let copied = moves.filter { old, new in
+            guard anchors[old] != nil && anchors[new] == nil && Recording.of(bookID: new, leavesNoRecord: false) == .kept else { return false }
+            let folders = [old, new].map { ($0 as NSString).deletingLastPathComponent }
+            if let known = sameVolume[folders] { return known }
+            let answer = mounts.areOnSameVolume(
+                URL(fileURLWithPath: folders[0], isDirectory: true), URL(fileURLWithPath: folders[1], isDirectory: true))
+            sameVolume[folders] = answer
+            return answer
+        }
+        records.register(Dictionary(copied.map { ($1, anchors[$0]) }, uniquingKeysWith: { $1 }), owner: Row.owner, recording: .kept)
+        return rows.map { row in moves[row.bookID].map(row.relocated(to:)) ?? row }
     }
 }
 
@@ -243,6 +288,10 @@ final class CompositeDataUndo: DataUndoStep {
             shortfalls: shortfalls.filter {
                 !($0.reason == .collectionGone && $0.collectionID.map(unrestoredCollections.contains) == true)
             })
+    }
+
+    func follow(_ notice: BookRelocationNotice) {
+        steps.forEach { $0.follow(notice) }
     }
 
     func discard() {

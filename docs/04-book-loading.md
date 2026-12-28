@@ -110,7 +110,7 @@
   (置き換える入口は開く意図で捨てる)。窓が閉じた(`appState` が無い)ときは打ち切らない ―― 新しいタブで開く頼みは以前どおり開く。
 - 札の文言は `BookOpening.Wait.Purpose`: 開く(既定)/場所を確かめるだけ(スマートライブラリ・コレクション・履歴・開いている本の「Finder に表示」など。「本を探して
   います…」)/コレクションへ足す(ホームへのドロップ。「本を追加しています…」)。
-- 札の時限は `DispatchQueue.main.asyncAfter`(`Task.sleep` はプールが塞がると発火しない ―― 待ちが長いのはまさにその場面)。
+- 札の時限は `Task.after`(中身は `DispatchQueue.main.asyncAfter`。`Task.sleep` はプールが塞がると発火しない ―― 待ちが長いのはまさにその場面)。
 - 窓に属さない編集ウインドウ(ブックマーク・レイアウト、メタデータ)は `PendingBookOpens.isShowingWait` で「本を探しています…」を出し、
   期限切れは理由を出す(以前はビープだけ)。
 5. 成功したら `reconcileBookIDIfMoved(book:)` を `BookmarkStore` /

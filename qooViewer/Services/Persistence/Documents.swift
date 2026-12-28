@@ -60,18 +60,18 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     /// メタデータ生成の母体の記録(corpus.json。消えても機能が記録し直す写し)。
     static var metadataCorpus: DocumentFolder? {
-        applicationSupport.map { DocumentFolder($0.appendingPathComponent("MetadataCorpus", isDirectory: true)) }
+        folder("MetadataCorpus", in: applicationSupport)
     }
 
     /// スマートライブラリの前回の一覧(catalog.json)。**Caches には置かない** ―― 空きが足りないと macOS が消し、その回は
     /// 保存した一覧が無いまま探すことになる(ネットワークの対象フォルダでは長く待たされる)。
     static var smartLibrary: DocumentFolder? {
-        applicationSupport.map { DocumentFolder($0.appendingPathComponent("SmartLibrary", isDirectory: true)) }
+        folder("SmartLibrary", in: applicationSupport)
     }
 
     /// スマートライブラリの一覧の以前の置き場(Caches。2026-09-22 の 1 日だけ)。消すだけ。
     static var smartLibraryLegacyCache: DocumentFolder? {
-        caches.map { DocumentFolder($0.appendingPathComponent("SmartLibrary", isDirectory: true)) }
+        folder("SmartLibrary", in: caches)
     }
 
     /// 「置き換える」の退避の記録。テストのホストではプロセスごとの一時フォルダ(テストが実物の記録に触らない)。
@@ -90,16 +90,16 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     static var collectionCoverSources: DocumentFolder { applicationSupportWithBundle("CollectionCoverSources") }
 
     /// コレクションのタイル(作り直せる)。
-    static var collectionTiles: DocumentFolder? { cachesWithBundle("CollectionTiles") }
+    static var collectionTiles: DocumentFolder? { folder("\(bundleID)/CollectionTiles", in: caches) }
 
     /// ページのサムネイル(作り直せる)。
-    static var pageThumbnails: DocumentFolder? { cachesWithBundle("PageThumbnails") }
+    static var pageThumbnails: DocumentFolder? { folder("\(bundleID)/PageThumbnails", in: caches) }
 
     /// ファイルブラウザのサムネイル(作り直せる)。
-    static var browserThumbnails: DocumentFolder? { cachesWithBundle("FileBrowserThumbnails") }
+    static var browserThumbnails: DocumentFolder? { folder("\(bundleID)/FileBrowserThumbnails", in: caches) }
 
     /// ページ一覧(作り直せる)。
-    static var pageLists: DocumentFolder? { cachesWithBundle("BookPageLists") }
+    static var pageLists: DocumentFolder? { folder("\(bundleID)/BookPageLists", in: caches) }
 
     /// 全削除(環境設定「リセット」の「すべて」)で消す置き場。並びは以前の `performPendingStoreResetIfNeeded` の既定値と同じ。
     static var resetTargets: [DocumentFolder] {
@@ -114,11 +114,8 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
             .appendingPathComponent(name, isDirectory: true))
     }
 
-    private static func cachesWithBundle(_ name: String) -> DocumentFolder? {
-        caches.map {
-            DocumentFolder($0.appendingPathComponent(bundleID, isDirectory: true)
-                .appendingPathComponent(name, isDirectory: true))
-        }
+    private static func folder(_ path: String, in base: URL?) -> DocumentFolder? {
+        base.map { DocumentFolder($0.appendingPathComponent(path, isDirectory: true)) }
     }
 
     /// 下の置き場(`BookDiskCaches(directory:)` の 2 つの置き場)。
@@ -131,10 +128,8 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// 文書の場所。名前は置き場の中の相対の名前(`ab/abcdef.png` のように 1 段下まで)。`..`・空の段・絶対の名前は受けない。
     private func location(_ name: String) -> URL? {
         Self.requireOffMain()
-        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
-        guard !name.isEmpty, !name.hasPrefix("/"),
-              !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
-        return url.appendingPathComponent(name, isDirectory: false)
+        guard !name.isEmpty, !name.hasSuffix("/"), !name.contains("//") else { return nil }
+        return try? FileSystem.location(name, in: url)
     }
 
     func read(_ name: String, mapped: Bool = false, using access: borrowing FileAccess) -> Data? {
@@ -155,13 +150,13 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     func remove(_ name: String, using access: borrowing FileAccess) {
         guard let file = location(name) else { return }
-        try? access.remove(file)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
+        try? access.remove(file, .recursively)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
     }
 
     /// 置き場のフォルダごと消す。
     func removeAll(using access: borrowing FileAccess) {
         Self.requireOffMain()
-        try? access.remove(url)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
+        try? access.remove(url, .recursively)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
     }
 
     /// 置き場のフォルダを作る。
@@ -178,12 +173,11 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// 置き場の中身。`recursive` が偽なら直下だけ。隠し項目もパッケージの中も(以前の `enumerator`・`contentsOfDirectory` の既定と同じ)。
     func entries(recursive: Bool = false, using access: borrowing FileAccess) -> [DocumentEntry] {
         Self.requireOffMain()
-        let root = url.resolvingSymlinksInPath().path + "/"
+        let root = url.resolvingSymlinksInPath().path
         return listing(recursive: recursive, DiskFootprint.fields.union([.kind, .dates]), using: access).compactMap { item in
             // 種類を読めなかった項目は以前の `resourceValues` の失敗と同じく落とす。
             guard let kind = item.info.kind else { return nil }
-            let path = item.url.resolvingSymlinksInPath().path
-            let name = path.hasPrefix(root) ? String(path.dropFirst(root.count)) : item.url.lastPathComponent
+            let name = PlaceKey.relativePath(of: item.url.resolvingSymlinksInPath().path, under: root) ?? item.url.lastPathComponent
             return DocumentEntry(name: name, bytes: kind == .file ? DiskFootprint.bytes(item.info) : 0,
                                  modified: item.info.modified, isFolder: kind == .folder)
         }
@@ -198,7 +192,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     func move(_ name: String, to newName: String, using access: borrowing FileAccess) throws {
         guard let from = location(name), let to = location(newName) else { throw CocoaError(.fileWriteInvalidFileName) }
         try access.createFolder(to.deletingLastPathComponent())
-        try access.move(from, to: to)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
+        try access.move(from, to: to, replacing: .never)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
     }
 
     /// 読めなかった文書の写しを隣に `<名前>.unreadable-<日時>.<拡張子>` で残し、その名前を返す。同じ中身の写しが既にあれば
@@ -238,10 +232,8 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// ときだけ付ける(刈り込み `trim` が日時の古いものから捨てる。以前の `DiskCacheAccessStamp`)。
     func touchIfStale(_ name: String, now: Date = Date(), using access: borrowing FileAccess) {
         guard let file = location(name) else { return }
-        if let stamp = (try? access.info(file, followingLinks: true, [.timestamps]).get())?.modifiedStamp {
-            let modified = TimeInterval(stamp.seconds) + TimeInterval(stamp.nanoseconds) / 1_000_000_000
-            guard now.timeIntervalSince1970 - modified >= Self.accessStampRefreshInterval else { return }
-        }
+        if let modified = (try? access.info(file, followingLinks: true, [.timestamps]).get())?.modifiedStamp?.date,
+           now.timeIntervalSince(modified) < Self.accessStampRefreshInterval { return }
         try? access.setInfo(file, ItemInfoChange(modified: now))
     }
 
@@ -251,8 +243,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// 置き場のファイルがディスクの上で確保している量(`DiskFootprint`)。
     func totalBytes(recursive: Bool = true, using access: borrowing FileAccess) -> Int {
         Self.requireOffMain()
-        return listing(recursive: recursive, DiskFootprint.fields.union(.kind), using: access)
-            .reduce(0) { total, item in item.info.kind == .file ? total + DiskFootprint.bytes(item.info) : total }
+        return (try? DiskFootprint.total(in: url, recursive: recursive, access: access))?.bytes ?? 0
     }
 
     /// 行の残っていない絵を消す(直下の `<拡張子>` のファイルのうち、名前から読めた持ち主の id が `keeping` に無いもの)。名前から
@@ -271,18 +262,18 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// 大きさはディスクの上で確保されている量で数える(上限は「ディスクをどれだけ使ってよいか」)。
     func trim(toFit maxTotalBytes: Int, recursive: Bool = true, using access: borrowing FileAccess) {
         Self.requireOffMain()
-        var files: [(url: URL, size: Int, date: Date)] = []
+        var files: [(url: URL, size: Int, date: Date?)] = []
         var total = 0
         for item in listing(recursive: recursive, DiskFootprint.fields.union([.kind, .dates]), using: access) where item.info.kind == .file {
             let size = DiskFootprint.bytes(item.info)
-            files.append((item.url, size, item.info.modified ?? .distantPast))
+            files.append((item.url, size, item.info.modified))
             total += size
         }
         guard total > maxTotalBytes else { return }
         let target = maxTotalBytes * 8 / 10
-        for file in files.sorted(by: { $0.date < $1.date }) {
+        for file in files.sorted(by: { Date?.compare($0.date, $1.date) == .orderedAscending }) {
             guard total > target else { break }
-            try? access.remove(file.url)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
+            try? access.remove(file.url, .recursively)  // アプリの置き場の中の文書だけを扱う窓口(利用者のファイルには触れない。docs/06「文書の窓口」)
             total -= file.size
         }
     }

@@ -164,13 +164,12 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
     /// 通らない。`.high`補間はImageIOのサムネイル縮小と同じ結果になる(ImageDecoder.decodePixelsの
     /// コメント参照)ので、見た目も元ファイルから作った場合と変わらない。
     func downscaled(toFit maxPixelSize: CGFloat) -> PagePixelBuffer? {
-        let longest = CGFloat(max(width, height))
-        guard longest > maxPixelSize, longest > 0 else { return self }
-        let scale = maxPixelSize / longest
+        guard CGFloat(max(width, height)) > maxPixelSize else { return self }
         // 端数は切り捨てる(ImageIOのサムネイル生成と同じ丸め方。元ファイルから作った場合と
         // 寸法を揃え、同じページのサムネイルが経路によって1px違うことのないようにする)。
-        let targetWidth = max(1, Int((CGFloat(width) * scale).rounded(.down)))
-        let targetHeight = max(1, Int((CGFloat(height) * scale).rounded(.down)))
+        let (targetWidth, targetHeight) = ImageDecoder.pixelSize(
+            width: width, height: height, longSide: maxPixelSize, rounding: .down
+        )
         guard let source = makeImage() else { return nil }
         defer { Self.didReadPixels(of: source) }
         return PagePixelBuffer(

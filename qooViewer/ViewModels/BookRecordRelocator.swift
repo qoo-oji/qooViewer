@@ -31,8 +31,9 @@ final class BookRecordRelocator {
     }
 
     /// 付け替える。返す Task は付け替えが済むまで(呼び出し側はその後で実体確認をやり直す。テストも待つ)。
+    /// - Parameter settled: 同じ知らせでもう動かした記録(`ItemRecords.rekey`)。
     @discardableResult
-    func apply(_ change: FileSystemChange) -> Task<Void, Never> {
+    func apply(_ change: FileSystemChange, settled: Set<RecordID> = []) -> Task<Void, Never> {
         // メタデータ生成が覚えている本のパスも付け替える(MetadataGenerator.relocate。テストの中ではアプリの 1 つが無い)。
         MetadataGenerator.appWide?.relocate(using: change)
         let previous = tail
@@ -52,14 +53,10 @@ final class BookRecordRelocator {
             // - ゴミ箱へ行かなかった(ゴミ箱の無い場所ですぐに消した・隠し項目として残した)ものだけ、ここで消す。
             let trashed = Set(change.replacedIntoTrash.map { PlaceKey($0.from) })
             self.eraseReplaced(change.replaced.filter { !trashed.contains(PlaceKey($0)) })
-            // 置き換えられた本が先にゴミ箱へ出て、そこへ移してきた本が入る(起きた順につなぐ。FileSystemChange.relocatedPath)。
-            let relocations = change.replacedIntoTrash + change.relocations + change.returnedFromTrash
-            guard !relocations.isEmpty else { return }
-            var ordered = FileSystemChange(relocations: relocations)
-            ordered.relocationsAreSimultaneous = change.relocationsAreSimultaneous
+            let planned = change.includingTrash
+            guard !planned.relocations.isEmpty else { return }
             // 付け替え終えた(または付け替える行が無かった)ことを、画面の側の bookID のために知らせる(BookRelocationNotice の
             // 型コメント。2026-10-04 の監査 §1-7)。行の無い本にも出す ―― インスペクタで初めて打っている本も付いていく。
-            let planned = ordered
             defer { BookRelocationNotice.post(planned) }
             var known = self.knownBookIDs()
             guard !known.isEmpty else { return }
@@ -79,7 +76,7 @@ final class BookRecordRelocator {
             }
             guard !plan.isEmpty else { return }
             Self.relocate(plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
-                          metadataStore: self.metadataStore, collectionStore: self.collectionStore, records: self.records)
+                          metadataStore: self.metadataStore, collectionStore: self.collectionStore, records: self.records, settled: settled)
             // 本ごとの 3 つの一覧(履歴・ライブラリ機能が OFF の間に表紙の指定が変わった本・メタデータ生成の母体の記録)も同じ計画で
             // (2026-12-16、DB 段 11。以前は 3 つのストアが自分でパスを付け替えていた)。動かす組は表ごとに決める(どれも保存データの
             // 4 つの表とは別の一覧で、移った先に行があるかは一覧ごとに違う)。履歴の手がかりは上の `ItemRecords.rekey` が動かす。
@@ -96,7 +93,7 @@ final class BookRecordRelocator {
     /// まとめて送る。
     static func relocate(
         _ plan: BookRelocationPlan, bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
-        metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, records: Records?
+        metadataStore: BookMetadataStore?, collectionStore: CollectionStore?, records: Records?, settled: Set<RecordID> = []
     ) {
         bookmarkStore?.applyBookRelocation(plan)
         layoutStore?.applyBookRelocation(plan)
@@ -105,7 +102,7 @@ final class BookRecordRelocator {
         // 窓口が無い(AppState の窓口が設定されていない ―― アプリでは ContentView の connectWindowState が必ず設定する)なら、読書位置と記録は動かさない。
         guard let records else { return }
         records.rekeyBooks(plan.bookIDs, in: [ReadingStateRow.self])
-        ItemRecords(records: records).rekey(plan.bookIDs, locators: plan.locators)
+        ItemRecords(records: records).rekey(plan.bookIDs, locators: plan.locators, settled: settled)
     }
 
     /// 付け替えの計画を作る(手がかりの取り直しはファイルに触るので、メインアクターの外で)。

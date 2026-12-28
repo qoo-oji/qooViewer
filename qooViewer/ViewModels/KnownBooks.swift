@@ -25,18 +25,9 @@ enum KnownBooks {
     ///   行を入れると、行があるから一覧に出て、一覧に出るから行が残る、の輪になる。
     static func collect(from sources: Sources, includingMetadata: Bool = true) -> Set<String> {
         var bookIDs = includingMetadata ? sources.metadataStore.registeredBookIDs : []
-        bookIDs.formUnion(sources.layoutStore.layoutBookIDs)
-        bookIDs.formUnion(sources.layoutStore.coverOverrideBookIDs())
-        bookIDs.formUnion(sources.layoutStore.shelfCoverBookIDs())
-        bookIDs.formUnion(sources.bookmarkStore.groups.map(\.bookID))
         bookIDs.formUnion(sources.collectionStore.allRegisteredBookIDs())
-        // 読書位置。一度でも開いた本はすべてここに含まれるため、実質的にこれが母体になる
-        // (BookReadingStateはReadingStates.pruneによって上限件数まで自動的に間引かれる。
-        // 環境設定「一般」の「データを保持する本の数」参照)。
-        bookIDs.formUnion(sources.records.all(ReadingStateRow.self).map(\.row.bookID))
-        // ファイルの本だけ(鍵がファイルを指さない本 ―― StackNest から渡された本 ―― は、掃除・移動の追従・表紙の照合・書き出しの
-        // 相手にならない。行を消すのはブックマーク・レイアウトの編集ウインドウから。2026-12-21)。
-        return bookIDs.filter(PlaceKey.pointsToFile)
+        return bookIDs.filter(PlaceKey.pointsToFile).union(collectWithoutFeatures(
+            bookmarkStore: sources.bookmarkStore, layoutStore: sources.layoutStore, records: sources.records))
     }
 
     /// 機能に属さない保存データを持つ本(レイアウト・カバーの指定・ブックマーク・読書位置)。メタデータの行と
@@ -48,8 +39,13 @@ enum KnownBooks {
         bookIDs.formUnion(layoutStore.coverOverrideBookIDs())
         bookIDs.formUnion(layoutStore.shelfCoverBookIDs())
         bookIDs.formUnion(bookmarkStore.groups.map(\.bookID))
+        // 読書位置。一度でも開いた本はすべてここに含まれるため、実質的にこれが母体になる
+        // (BookReadingStateはReadingStates.pruneによって上限件数まで自動的に間引かれる。
+        // 環境設定「一般」の「データを保持する本の数」参照)。
         bookIDs.formUnion(records.all(ReadingStateRow.self).map(\.row.bookID))
-        return bookIDs.filter(PlaceKey.pointsToFile)  // ファイルの本だけ(`collect` と同じ)
+        // ファイルの本だけ(鍵がファイルを指さない本 ―― StackNest から渡された本 ―― は、掃除・移動の追従・表紙の照合・書き出しの
+        // 相手にならない。行を消すのはブックマーク・レイアウトの編集ウインドウから。2026-12-21)。
+        return bookIDs.filter(PlaceKey.pointsToFile)
     }
 
     /// 照合用の鍵 → その名前を持つ本(複数ありうる)。
@@ -66,7 +62,7 @@ enum KnownBooks {
     /// 大文字小文字も畳む ―― macOSのファイルシステムは既定で区別しないので、`第1巻.jpg`と
     /// `第1巻.JPG`が別の本を指すことは実際には無い。
     static func matchKey(_ name: String) -> String {
-        name.precomposedStringWithCanonicalMapping.lowercased()
+        FileNameValidation.foldedForComparison(name)
     }
 
     /// bookIDの集合から「名前 → 本」の索引を作る。

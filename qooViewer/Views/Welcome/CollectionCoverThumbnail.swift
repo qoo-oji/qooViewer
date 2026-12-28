@@ -96,13 +96,9 @@ struct CollectionCoverThumbnail: View {
                         // 余白の色で枠いっぱいを塗る(これが枠の大きさも決める ―― 画像だけだと、ZStackが収めた画像の大きさに
                         // 縮み、セルの大きさがばらつく)。
                         appearance.effectiveCollectionCoverMargin
-                        Image(decorative: image, scale: 1)
-                            .resizable()
-                            .scaledToFit()
+                        Image.artwork(image)
                     } else {
-                        Image(decorative: image, scale: 1)
-                            .resizable()
-                            .scaledToFill()
+                        Image.artwork(image, .fill)
                     }
                 } else {
                     placeholder(Color.primary.opacity(0.06))

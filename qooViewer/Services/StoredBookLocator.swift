@@ -27,11 +27,36 @@ nonisolated enum StoredBookLocator {
     static func fileNodeIdentifier(forBookID bookID: String, records: ItemRecords) async -> FileNodeIdentifier? {
         let materials = await materials(forBookIDs: [bookID], records: records)
         return await FileSystem.read(at: URL(filePath: bookID)) { access -> FileNodeIdentifier? in
-            guard let url = ItemStatus.judge(materials[0], volumes: .current(), access: access).trackedURL else { return nil }
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            return FileNodeIdentifier.current(for: url, access: access)
+            identifier(at: ItemStatus.judge(materials[0], volumes: .current(), access: access).trackedURL, access: access)
         } ?? nil
+    }
+
+    /// 保存データの書き出しで、記録している本が今在るか(ゴミ箱の中も追う ―― `trackedURL`)と、**識別子の記録が無い本だけ**今の識別子。
+    /// 求めた識別子は記録へも補う(次の書き出しで同じ手間をかけない)。並びは `bookIDs` と同じ。応答しない場所の本は nil。
+    @MainActor
+    static func identify(_ bookIDs: [String], records: ItemRecords) async -> [(isFound: Bool, identifier: FileNodeIdentifier?)?] {
+        let anchors = records.anchorsNow(for: bookIDs)
+        let materials = bookIDs.map { bookID in
+            let known = anchors[bookID]?.fileNodeIdentifier
+            return (.init(recordedPath: bookID, bookmark: anchors[bookID]?.bookmarkData, volumeUUID: known?.volumeUUID), known == nil)
+                as (material: ItemStatus.Material, needsIdentifier: Bool)
+        }
+        let volumes = ItemStatus.Volumes.current()
+        let found = await FileSystem.each(materials, at: { $0.material.recordedPath ?? "" }) { item, access in
+            let url = ItemStatus.judge(item.material, volumes: volumes, access: access).trackedURL
+            return (isFound: url != nil, identifier: item.needsIdentifier ? identifier(at: url, access: access) : nil)
+        }
+        for (bookID, answer) in zip(bookIDs, found) {
+            if let identifier = answer?.identifier { records.backfill(bookID, identifier: identifier, recording: .kept) }  // 記録のある本を補うだけ
+        }
+        return found
+    }
+
+    private static func identifier(at url: URL?, access: borrowing FileAccess) -> FileNodeIdentifier? {
+        guard let url else { return nil }
+        let scope = FileSystem.beginAccess(url)
+        defer { scope.end() }
+        return FileNodeIdentifier.current(for: url, access: access)
     }
 
     /// 記録の手がかりから 1 冊を確かめる。

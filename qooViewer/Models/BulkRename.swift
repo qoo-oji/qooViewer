@@ -119,25 +119,22 @@ nonisolated enum BulkRename {
                 let candidate = replacingText(in: name, find: find, with: replaceWith, caseSensitive: false, isRegistered: isRegistered)
                 newName = avoiding(candidate, isTaken: isTaken, isRegistered: isRegistered, own: own, nextNumbers: &nextNumbers)
             case let .addText(text, placement):
-                let candidate = placement == .beforeName ? text + name : joined(stem + text, ext)
+                let candidate = placement == .beforeName ? text + name : FileNameValidation.joined(stem + text, ext)
                 newName = avoiding(candidate, isTaken: isTaken, isRegistered: isRegistered, own: own, nextNumbers: &nextNumbers)
             case let .format(style, customFormat, placement, _):
                 let base = customFormat.isEmpty ? stem : customFormat
                 let separator = customFormat.isEmpty ? " " : ""
                 let compose = { (value: String) -> String in
-                    joined(placement == .beforeName ? value + separator + base : base + separator + value, ext)
+                    FileNameValidation.joined(placement == .beforeName ? value + separator + base : base + separator + value, ext)
                 }
                 switch style {
                 case .nameAndIndex, .nameAndCounter:
                     // 番号を進めて避ける(Finder)。進めた分だけ後ろの項目の番号もずれる。
-                    var number = counter
-                    var candidate = compose(numberString(number, style: style))
-                    while isTaken(candidate) {
-                        number += 1
-                        candidate = compose(numberString(number, style: style))
-                    }
-                    counter = number + 1
-                    newName = candidate
+                    let found = FileNameValidation.firstAvailable(
+                        from: counter, { compose(numberString($0, style: style)) }, isTaken: isTaken
+                    )
+                    counter = found.number + 1
+                    newName = found.name
                 case .nameAndDate:
                     newName = avoiding(compose(dateText), isTaken: isTaken, isRegistered: isRegistered, own: own, nextNumbers: &nextNumbers)
                 }
@@ -193,8 +190,7 @@ nonisolated enum BulkRename {
 
     /// 登録済みの拡張子か(`UTType` が動的な型を返さない)。
     static func isRegisteredExtension(_ ext: String) -> Bool {
-        guard let type = UTType(filenameExtension: ext) else { return false }
-        return !type.isDynamic
+        UTType.registered(forExtension: ext) != nil
     }
 
     /// 名前を「基部」と「後ろから続く登録済みの拡張子」(先頭のドットを除く。無ければ空)に分ける。
@@ -209,10 +205,6 @@ nonisolated enum BulkRename {
             parts.removeLast()
         }
         return (parts.joined(separator: "."), extensions.joined(separator: "."))
-    }
-
-    private static func joined(_ stem: String, _ ext: String) -> String {
-        ext.isEmpty ? stem : "\(stem).\(ext)"
     }
 
     /// 置き換えで最後の拡張子が登録済みでなくなったら、元の最後の拡張子を付け直す(型コメント)。
@@ -235,19 +227,14 @@ nonisolated enum BulkRename {
         guard isTaken(candidate) else { return candidate }
         let (stem, ext) = splitExtension(candidate, isRegistered: isRegistered)
         let memo = FileNameValidation.foldedForComparison(stem) + "\u{0}" + FileNameValidation.foldedForComparison(ext)
-        var number = nextNumbers[memo] ?? 2
-        if number > 2, let ownNumber = numberSuffix(of: own, stem: stem, ext: ext), ownNumber >= 2, ownNumber < number {
-            let ownCandidate = joined("\(stem) \(ownNumber)", ext)
+        let start = nextNumbers[memo] ?? 2
+        if start > 2, let ownNumber = numberSuffix(of: own, stem: stem, ext: ext), ownNumber >= 2, ownNumber < start {
+            let ownCandidate = FileNameValidation.joined("\(stem) \(ownNumber)", ext)
             if !isTaken(ownCandidate) { return ownCandidate }
         }
-        while true {
-            let next = joined("\(stem) \(number)", ext)
-            if !isTaken(next) {
-                nextNumbers[memo] = number + 1
-                return next
-            }
-            number += 1
-        }
+        let found = FileNameValidation.firstAvailable(from: start, { FileNameValidation.joined("\(stem) \($0)", ext) }, isTaken: isTaken)
+        nextNumbers[memo] = found.number + 1
+        return found.name
     }
 
     /// 畳んだ名前 `foldedName` が `stem N.ext`(N は 0 で始まらない数字)の形ならその N。
@@ -258,7 +245,7 @@ nonisolated enum BulkRename {
         let digits = foldedName.dropFirst(prefix.count).dropLast(suffix.count)
         guard digits.first != "0", digits.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(digits) else { return nil }
         // 畳み方の違いで形だけ合って別の名前になっていないか、組み立て直して確かめる。
-        return FileNameValidation.foldedForComparison(joined("\(stem) \(number)", ext)) == foldedName ? number : nil
+        return FileNameValidation.foldedForComparison(FileNameValidation.joined("\(stem) \(number)", ext)) == foldedName ? number : nil
     }
 
     private static func numberString(_ number: Int, style: FormatStyle) -> String {

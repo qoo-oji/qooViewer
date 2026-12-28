@@ -90,9 +90,9 @@ struct WriteSideTests {
         try Data("a".utf8).write(to: a)
         try Data("b".utf8).write(to: b)
         try FileSystem.onCurrentThread { access in
-            #expect(throws: (any Error).self) { try access.move(a, to: b) }
+            #expect(throws: (any Error).self) { try access.move(a, to: b, replacing: .never) }
             #expect(text(a) == "a" && text(b) == "b", "置き換えないはずの移動で中身が変わった")
-            try access.move(a, to: folder.appendingPathComponent("c.txt"))
+            try access.move(a, to: folder.appendingPathComponent("c.txt"), replacing: .never)
         }
         #expect(names(in: folder) == ["b.txt", "c.txt"])
         #expect(text(folder.appendingPathComponent("c.txt")) == "a")
@@ -130,9 +130,10 @@ struct WriteSideTests {
         let file = temporary.file("file.txt")
         try Data("x".utf8).write(to: file)
         try FileSystem.onCurrentThread { access in
-            try access.remove(file)
-            try access.remove(full)
-            #expect(throws: (any Error).self) { try access.remove(file) }
+            try access.remove(file, .recursively)
+            try access.remove(full, .recursively)
+            // もう無いものは成功。
+            try access.remove(file, .recursively)
         }
         #expect(Self.names(in: temporary.url).isEmpty)
     }
@@ -189,7 +190,7 @@ struct WriteSideTests {
         _ = try temporary.directory("qooViewer-\(ProcessInfo.processInfo.processIdentifier)")
         try Data("x".utf8).write(to: temporary.file("\(UUID().uuidString).cbz"))
         try Data("x".utf8).write(to: temporary.file("other.txt"))
-        TemporaryFileStore.removeStaleSessionDirectories(in: temporary.url)
+        FileSystem.onCurrentThread { TemporaryFileStore.removeStaleSessionDirectories(in: temporary.url, using: $0) }
         #expect(Self.names(in: temporary.url) == ["other.txt", "qooViewer-\(ProcessInfo.processInfo.processIdentifier)"])
     }
 

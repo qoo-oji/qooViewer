@@ -5,7 +5,7 @@ struct HomeShelfCellContext {
     let isSelected: Bool
     /// グリッドがキーの行き先か(選択の枠の色)。
     let isFocused: Bool
-    /// 右クリックの相手か(枠を描く ―― HomeContextMenuTargetBorder)。
+    /// 右クリックの相手か(枠を描く ―― TargetBorder)。
     let isContextTarget: Bool
     let contextHighlight: SidePanelContextMenuHighlight
     let onClick: () -> Void
@@ -24,8 +24,10 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
     /// いま出ているもの(検索で絞り込んだ後)。全選択・帯・キーの対象はすべてこれ ―― 見えていないものに手を出さない決まり。
     let rows: [Row]
     @Binding var selection: GridSelection<UUID>
-    /// 1 項目の幅(スライダーの値)と、おおよその高さ(下の文字を含み、行間を含まない)。
-    let itemWidth: CGFloat
+    /// 1 項目の幅(スライダーの値。ピンチでも変わる)とその範囲。
+    let size: ReferenceWritableKeyPath<WelcomeLibraryState, CGFloat>
+    let sizeRange: ClosedRange<CGFloat>
+    /// 1 項目のおおよその高さ(下の文字を含み、行間を含まない)。
     let itemHeight: CGFloat
     /// 項目の間隔。
     let spacing: CGFloat
@@ -37,8 +39,6 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
     let scrollKey: String
     /// 頭文字(type-select)で見る名前。
     let name: (Row) -> String
-    /// ピンチ 1 回ぶんの変化。**View の値を捕まえない**(`welcomeGridPinch`)。
-    let resize: (CGFloat) -> Void
     let open: (Row) -> Void
     /// Delete(⌫ / ⌦)。断るときは呼ばれた側が鳴らす。
     let delete: () -> Void
@@ -56,7 +56,7 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
     @State private var marquee = MarqueeSelection()
     /// 一覧がキーの行き先か(矢印キー・⌘A・⌘C・Return を受ける。2026-09-27、ホームの操作の統一)。セル・余白を押すと入る。
     @FocusState private var isFocused: Bool
-    /// 右クリックの相手の枠(HomeContextMenuTargetBorder)。
+    /// 右クリックの相手の枠(TargetBorder)。
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
     /// 頭文字で選ぶ(type-select)の入力の控え。
     @State private var typeSelect = TypeSelect()
@@ -67,13 +67,15 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
     /// グリッドの作り直しの鍵(下の`.id`とマーキーの控えの捨て方の両方が使う)。
     private var gridID: String { "\(scrollKey)-\(cellImageBudget.epoch)" }
 
-    private func columns(in width: CGFloat) -> WelcomeGridColumns {
-        WelcomeGridColumns(availableWidth: width, itemWidth: itemWidth, spacing: spacing, padding: padding)
+    private var itemWidth: CGFloat { state[keyPath: size] }
+
+    private func columns(in width: CGFloat) -> FixedGridColumns {
+        FixedGridColumns(availableWidth: width, itemWidth: itemWidth, spacing: spacing, padding: padding)
     }
 
     var body: some View {
         // 列は**スライダーの値ちょうどの幅**で並べる(ユーザー要望 2026-09-13。
-        // WelcomeGridColumns参照)。幅はGeometryReaderで取る ―― onGeometryChangeで測った
+        // FixedGridColumns参照)。幅はGeometryReaderで取る ―― onGeometryChangeで測った
         // gridSizeは最初のフレームでは0で、1列で描いてから並び直すのが見えてしまう。
         GeometryReader { proxy in
             let columns = columns(in: proxy.size.width)
@@ -81,8 +83,8 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
                 LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: spacing) {
                     ForEach(rows) { row in
                         cell(row, context(for: row))
-                            // 帯の当たり判定に使う矩形を知らせる(MarqueeSelection参照)。
-                            .marqueeCell(row.id, in: marquee)
+                            // 帯の当たり判定に使う高さを知らせる(MarqueeSelection参照)。
+                            .marqueeCell(in: marquee)
                     }
                 }
                 // 固定幅の列はLazyVGridの左から詰められるので、グリッドの幅を列数ぶんに
@@ -99,7 +101,7 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
                     isEnabled: true,
                     minimumHeight: gridSize.height,
                     selection: $selection.members,
-                    shownIDs: { Set(rows.map(\.id)) },
+                    order: { rows.map(\.id) }, columns: columns, padding: padding,
                     mode: .replacing,
                     onBackgroundClick: {
                         selection.clear()
@@ -120,7 +122,7 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
             .homeScrollRestoration(state.scrollMemory, key: scrollKey)
         }
         // ピンチで大きさを変える(ユーザー要望 2026-09-13。ページ一覧パネルと同じ操作)。
-        .welcomeGridPinch(scrollBox: marquee.scrollBox, onMagnify: resize)
+        .welcomeGridPinch(scrollBox: marquee.scrollBox, resizing: state, size, in: sizeRange)
         // 物理マウスホイール1ノッチで「設定したグリッドの行数」ぶん動かす(ユーザー要望 2026-09-23。
         // HomeWheelScroll)。裏の NSScrollView はマーキーが控えているものをそのまま使う。
         .homeGridWheelScroll(
@@ -132,10 +134,6 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
         } action: { size in
             gridSize = size
         }
-        // 並ぶものが総入れ替えになったら、帯が覚えている矩形を捨てる(ライブラリの切り替え・
-        // グリッドの作り直し)。**`.id`より外に付けること** ―― 中に付けるとビューごと
-        // 作り直されて、変化に気づく前に消える。
-        .onChange(of: gridID) { marquee.forgetFrames() }
         // キーは動かない外枠で受ける(セルに焦点を持たせると、Lazy なセルが手放されたときに行き先が消える ――
         // SmartLibraryPane.grid と同じ)。焦点の枠は描かない(選択の枠がある)。
         .focusable()
@@ -252,36 +250,27 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
     /// 実際のセルの高さと、裏の `NSScrollView`(帯の `MarqueeSelection` が控えているもの)。
     ///
     /// **どのセルも同じ高さ**(タイルは札 + 名前 1 行、コレクションの中はカバー + 文字 0〜1 行で、1 つの画面の中では揃う)なので、
-    /// 行の位置は「外周の余白 + 行 × (セルの高さ + 行間)」で決まる。セルの高さは作られているセルの矩形から取る(Lazy なので、
+    /// 行の位置は「外周の余白 + 行 × (セルの高さ + 行間)」で決まる。セルの高さは作られたセルが知らせたもの(Lazy なので、
     /// 行き先のセルはまだ作られていないことがある)。
     private var measuredRows: (cellHeight: CGFloat, bounds: ScrollViewBounds)? {
-        guard let cellHeight = marquee.anyFrame?.height, cellHeight > 0,
-              let bounds = ScrollViewBounds(marquee.scrollBox.scrollView)
-        else { return nil }
-        return (cellHeight, bounds)
+        guard marquee.cellHeight > 0, let bounds = ScrollViewBounds(marquee.scrollBox.scrollView) else { return nil }
+        return (marquee.cellHeight, bounds)
     }
 
     /// 選んだ枠を見える位置へ送る。見えていれば動かさず、はみ出したぶんだけ動かす(スマートライブラリと同じ)。
     private func reveal(row: Int) {
         guard let (cellHeight, bounds) = measuredRows else { return }
-        let top = padding + CGFloat(row) * (cellHeight + spacing)
-        let bottom = top + cellHeight
-        let visibleTop = bounds.position.y
-        let visibleBottom = visibleTop + bounds.visibleSize.height
-        let target: CGFloat
-        if top - padding < visibleTop {
-            target = max(0, top - padding)
-        } else if bottom + padding > visibleBottom {
-            target = bottom + padding - bounds.visibleSize.height
-        } else {
-            return
+        // 上下の余白ごと見せる。
+        let top = CGFloat(row) * (cellHeight + spacing)
+        if let y = PanelListScrollTracker.Metrics(bounds)
+            .offsetToReveal(top: top, bottom: top + cellHeight + padding * 2, mode: .minimal) {
+            bounds.scroll(to: CGPoint(x: bounds.position.x, y: y))
         }
-        bounds.scroll(to: CGPoint(x: bounds.position.x, y: target))
     }
 
     /// 1 画面に収まる行の数(PageUp / PageDown)。
     private var rowsPerPage: Int {
         guard let (cellHeight, bounds) = measuredRows else { return 1 }
-        return max(1, Int(bounds.visibleSize.height / (cellHeight + spacing)))
+        return PanelListScrollTracker.Metrics(bounds).rowsPerPage(pitch: cellHeight + spacing, spacing: spacing)
     }
 }

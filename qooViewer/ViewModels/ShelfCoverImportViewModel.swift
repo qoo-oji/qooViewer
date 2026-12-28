@@ -110,12 +110,17 @@ final class ShelfCoverImportViewModel: ObservableObject {
     /// 以前は取り込まずに閉じた一覧が次に開いたときもそのまま出ていた。行の行き先(`selectedBookID`)は読み込んだ時点の本の bookID
     /// なので、その間に本が移動・改名されると、「取り込む」が**古いパスに表紙の行を新しく作った**(今の本には付かない)。
     /// 読み込み・取り込みの途中で閉じたときは、その処理が一覧を使い終わるまで待ち、次に出たときに捨てる(途中で開き直したなら、
-    /// 続いている処理の結果を見せる)。
+    /// 続いている処理の結果を見せる)。その回の結果の文だけはまだ見せていないので残す(2026-12-28。以前は一覧といっしょに捨てていて、取り込めた
+    /// 数・失敗を一度も見せなかった)。
     func setPresented(_ presented: Bool) {
         guard presented != isPresented else { return }
         isPresented = presented
         if presented {
-            if resetsWhenIdle, !isLoading, !isApplying { reset() }
+            if resetsWhenIdle, !isLoading, !isApplying {
+                let unseen = (resultMessage, didSucceed)
+                reset()
+                (resultMessage, didSucceed) = unseen
+            }
             resetsWhenIdle = false
         } else if isLoading || isApplying {
             resetsWhenIdle = true
@@ -227,10 +232,10 @@ final class ShelfCoverImportViewModel: ObservableObject {
         isApplying = true
         // ⌘Q の確認のために数える(RunningWorkRegistry。2026-10-04 の監査 TW-18・決定 9 ―― 書き出しと保存データの読み込みは数えて
         // いたのに、こちらは数えていなかった。1 枚ずつ保存するので途中で切れても整うが、選んだ表紙の一部しか入らない)。
-        let workToken = RunningWorkRegistry.forCurrentProcess?.begin()
+        let work = RunningWorkRegistry.forCurrentProcess?.begin()
         defer {
             isApplying = false
-            if let workToken { RunningWorkRegistry.forCurrentProcess?.end(workToken) }
+            work?.end()
         }
         let locale = preferences.effectiveLocale
         var imported = 0
@@ -241,16 +246,15 @@ final class ShelfCoverImportViewModel: ObservableObject {
         // なので、その後で本が移動・改名される(保存データは新しいパスへ付け替わる)と、古いパスに表紙だけの行を作っていた。
         // 読み込み直せば今の本と照合し直せる。
         // シークレットフォルダの本も取り込まない(`matchableBooks` のコメント。読み込んだ後でシークレットにした本は、ここで外れて別に知らせる)。
-        let (known, secretBooks) = matchableBooks()
-        let importable = rows.filter(\.isImportable)
-        let targets = importable.filter { $0.selectedBookID.map(known.contains) ?? false }
-        let secret = importable.filter { $0.selectedBookID.map(secretBooks.contains) ?? false }.count
-        let stale = importable.count - targets.count - secret
+        // **確かめるのは画像を読んだ後、書く前**(2026-12-28。以前は始めに 1 度だけで、読んでいる間に移った本の古いパスに書いた)。
+        var secret = 0
+        var stale = 0
         // 画像はここで**少しずつ**読み直す(ShelfCoverArchive.readEntriesのコメント参照)。
         // 読んだぶんを取り込み終えてから次を読むので、メモリに載るのは1回ぶんだけ。
+        var readFailure: (any Error)?
         var batches: [[Row]] = []
         var batchBytes = 0
-        for row in targets {
+        for row in rows where row.isImportable {
             if batches.isEmpty || batchBytes + row.byteCount > ShelfCoverArchive.maxBatchBytes {
                 batches.append([])
                 batchBytes = 0
@@ -265,23 +269,46 @@ final class ShelfCoverImportViewModel: ObservableObject {
                 let scope = FileSystem.beginAccess(zipURL)
                 // ブロッキングする読み出しは FileSystem の上で(CLAUDE.md の FileSystem の約束。以前は Task.detached で協調スレッドを塞いだ ――
                 // 決定 18 と同じ根で、監査 TW-18・TW-19 を直したときに一緒に移した)。
-                dataByPath = (try? await FileSystem.run { _ in
-                    try ShelfCoverArchive.readEntries(zipAt: zipURL, paths: paths)
-                }) ?? [:]
+                do {
+                    dataByPath = try await FileSystem.run { _ in try ShelfCoverArchive.readEntries(zipAt: zipURL, paths: paths) }
+                } catch {
+                    readFailure = error
+                }
                 scope.end()
             }
-            for row in batch {
+            let (known, secretBooks) = matchableBooks()
+            let followers = batch.map { BookIDFollower($0.selectedBookID ?? "") }  // 書き終えるまでに移った本は、移った先へ
+            for (row, follower) in zip(batch, followers) {
+                if let bookID = row.selectedBookID, !known.contains(bookID) {
+                    if secretBooks.contains(bookID) { secret += 1 } else { stale += 1 }
+                    continue
+                }
                 // 読み込んだ後にzipが消された・差し替えられた場合は読めない(失敗として数える)。
-                guard let bookID = row.selectedBookID, let data = dataByPath[row.entryPath] else {
+                guard row.selectedBookID != nil, let data = dataByPath[row.entryPath] else {
                     failed += 1
                     continue
                 }
                 do {
-                    let wasReencoded = try await sources.layoutStore.setShelfCoverImage(
-                        forBookID: bookID, anchors: await anchorsForNewRow(forBookID: bookID), data: data,
-                        // 候補からは `matchableBooks` で外してあるが、書く口へは書く瞬間の判定を渡す(要求 Q38)。
+                    // 行を作るときの手がかり(BookLayoutSettingsの行がまだ無い本のため。行があれば使われないので解かない)。
+                    // 手がかりの並び(ブックマーク → レイアウト → メタデータ)は以前と同じで、**解くのは FileSystem の上で期限つき**
+                    // (`StoredBookLocator`。2026-10-05 の監査の範囲外の指摘 ―― 以前は表紙 1 枚ごとにメインでブックマークを解き、応答しない共有の
+                    // 上の本が多いと読み込みの間メインが止まった)。解けた場所から作る行の手がかり(ブックマークと識別子)も FileSystem の上で
+                    // (`BookRowAnchors`。2026-10-11 の規約監査 ―― 以前はストアがメインで作っていた)。解けなければ nil(行は手がかり無しで作る)。
+                    var anchors: BookRowAnchors?
+                    if sources.layoutStore.bookLayoutSettings(forBookID: follower.current) == nil {
+                        anchors = await BookRowAnchors.gather(await StoredBookLocator.status(
+                            forBookID: follower.current, records: sources.layoutStore.records, purpose: .background).usableURL)
+                    }
+                    let bookID = follower.current
+                    // 候補からは `matchableBooks` で外してあるが、書く瞬間にも判定する(要求 Q38。待つ間にシークレットフォルダへ移った本)。
+                    // 画像を保存している間に移った本も、書かれなければ nil で返る。
+                    guard let wasReencoded = try await sources.layoutStore.setShelfCoverImage(
+                        forBookID: bookID, anchors: follower.unlessMoved(anchors), data: data,
                         recording: Recording.of(bookID: bookID, leavesNoRecord: false)
-                    )
+                    ) else {
+                        secret += 1
+                        continue
+                    }
                     imported += 1
                     importedRowIDs.insert(row.id)
                     if wasReencoded { reencoded += 1 }
@@ -297,6 +324,9 @@ final class ShelfCoverImportViewModel: ObservableObject {
         if failed > 0 {
             message += " " + locale.text("%lld couldn't be imported.", Int64(failed))
         }
+        if let readFailure {
+            message += " " + locale.text("Couldn't read the zip file: %@", readFailure.localizedDescription)
+        }
         if stale > 0 {
             message += " " + locale.text(
                 "%lld weren't imported because their books have moved since the zip was loaded. Choose the zip again to match them anew.",
@@ -311,18 +341,6 @@ final class ShelfCoverImportViewModel: ObservableObject {
         // 取り込んだ行は選択を外す(同じzipを二度当てて同じ絵を書き直さないため)。**取り込めた行だけ**(監査 TW-19 ―― 以前は全行を
         // 外し、失敗した行・取り込まなかった行の選び直しまで消えた。失敗した行はそのままもう一度押せる)。
         for index in rows.indices where importedRowIDs.contains(rows[index].id) { rows[index].selectedBookID = nil }
-    }
-
-    /// 行を作るときの手がかり(BookLayoutSettingsの行がまだ無い本のため。行があれば使われないので解かない)。
-    /// 手がかりの並び(ブックマーク → レイアウト → メタデータ)は以前と同じで、**解くのは FileSystem の上で期限つき**
-    /// (`StoredBookLocator`。2026-10-05 の監査の範囲外の指摘 ―― 以前は表紙 1 枚ごとにメインでブックマークを解き、応答しない共有の
-    /// 上の本が多いと読み込みの間メインが止まった)。解けた場所から作る行の手がかり(ブックマークと識別子)も FileSystem の上で
-    /// (`BookRowAnchors`。2026-10-11 の規約監査 ―― 以前はストアがメインで作っていた)。解けなければ nil(行は手がかり無しで作る)。
-    private func anchorsForNewRow(forBookID bookID: String) async -> BookRowAnchors? {
-        guard sources.layoutStore.bookLayoutSettings(forBookID: bookID) == nil else { return nil }
-        guard let url = await StoredBookLocator.status(
-            forBookID: bookID, records: sources.layoutStore.records, purpose: .background).usableURL else { return nil }
-        return await BookRowAnchors.gather(url)
     }
 
     // MARK: - 表示用

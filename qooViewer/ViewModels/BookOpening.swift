@@ -640,10 +640,14 @@ final class BookOpening: ObservableObject {
                                 plan, bookmarkStore: self.appState?.bookmarkStore, layoutStore: self.appState?.layoutStore,
                                 metadataStore: self.appState?.metadataStore, collectionStore: self.appState?.collectionStore, records: self.appState?.records
                             )
-                            let found = FileSystemChange.foundOutsideTheApp([
-                                // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
-                                .init(from: URL(filePath: oldBookID, directoryHint: hint), to: URL(filePath: book.id, directoryHint: hint)),
-                            ])
+                            // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。向きは上でメインの外で求めたもの。
+                            let move = FileSystemChange.Relocation(
+                                from: URL(filePath: oldBookID, directoryHint: hint), to: URL(filePath: book.id, directoryHint: hint))
+                            let found = FileSystemChange.foundOutsideTheApp([move])
+                            // 同じフォルダを覚えているフォルダの設定も付いていかせる(2026-12-28)。記録は項目に 1 つなので、ここで本の側だけを
+                            // 動かすと、よく使う項目・固定の保存先などが古いパスのまま手がかりを失い、後の追従でも見つからなかった。
+                            // (知らせはコレクションの実在確認が渡すものと同じ 1 本 ―― AppStores が繋ぐ。)
+                            self.appState?.collectionStore?.foundMoves?.report([move])
                             // メタデータ生成が古いパスを「確かめ済み」のまま持たないように(MetadataGenerator.relocate)。
                             MetadataGenerator.appWide?.relocate(using: found)
                             // 画面の側が握っている bookID も付いていかせる(BookRelocationNotice。2026-10-04 の監査 §1-7 ――

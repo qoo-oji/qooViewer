@@ -14,6 +14,17 @@ import Foundation
 nonisolated enum GridKeyboardNavigation {
     enum Direction: Sendable {
         case up, down, left, right
+
+        /// 矢印キーの仮想キーコードから(矢印でなければ nil)。
+        init?(keyCode: UInt16) {
+            switch keyCode {
+            case 123: self = .left
+            case 124: self = .right
+            case 125: self = .down
+            case 126: self = .up
+            default: return nil
+            }
+        }
     }
 
     /// - Parameters:

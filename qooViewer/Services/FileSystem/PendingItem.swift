@@ -41,7 +41,7 @@ nonisolated final class PendingItem: @unchecked Sendable {
         var info = stat()
         guard lstat(path, &info) == 0 else { return 0 }
         made.withLock {
-            $0?.append((path: path, inode: UInt64(info.st_ino), device: info.st_dev, isFolder: info.st_mode & S_IFMT == S_IFDIR))
+            $0?.append((path: path, inode: UInt64(info.st_ino), device: info.st_dev, isFolder: FileAccess.kind(of: info.st_mode) == .folder))
         }
         if marking {
             let date = mark.withLock { held in
@@ -72,7 +72,7 @@ nonisolated final class PendingItem: @unchecked Sendable {
         }
         let code = errno
         var info = stat()
-        guard code == EEXIST, !relative.isEmpty, lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+        guard code == EEXIST, !relative.isEmpty, lstat(path, &info) == 0, FileAccess.kind(of: info.st_mode) == .folder else {
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
     }
@@ -91,7 +91,8 @@ nonisolated final class PendingItem: @unchecked Sendable {
         var info = stat()
         guard lstat(place.path, &info) == 0 else { return }
         // FAT・exFAT では、最初に中身を書いた時に番号が変わる。印を外す前に取り直す(`discard` が見分けられるように)。
-        if info.st_mode & S_IFMT != S_IFDIR {
+        let isFolder = FileAccess.kind(of: info.st_mode) == .folder
+        if !isFolder {
             made.withLock { items in
                 if let index = items?.lastIndex(where: { $0.path == place.path }) { items?[index].inode = UInt64(info.st_ino) }
             }
@@ -101,7 +102,7 @@ nonisolated final class PendingItem: @unchecked Sendable {
         let created = source.map { ItemTimestamp($0.st_birthtimespec) } ?? ItemTimestamp(min(date, now))
         let stamp = source.map { ItemTimestamp($0.st_mtimespec) } ?? modified.map { ItemTimestamp($0) }
         // 作ったフォルダは、書き終えるまで他人に見せない権限になっている(`createFolder`)。
-        if place == url, info.st_mode & S_IFMT == S_IFDIR { chmod(place.path, source.map { $0.st_mode & 0o7777 } ?? 0o755) }
+        if place == url, isFolder { chmod(place.path, source.map { $0.st_mode & 0o7777 } ?? 0o755) }
         // 写ったロック・追記のみの印は、日時の変更も断る。属性の書き込みを拒む ACL も断るので、その間だけ外す(印が残ると、写し終えた項目が
         // 書きかけとして扱われる。2026-12-27 のレビュー)。
         _ = FileSystem.liftingProtection(of: place) {

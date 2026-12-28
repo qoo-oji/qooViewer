@@ -32,6 +32,36 @@ protocol FileBrowserPaneDisplay: FileBrowserListScrollReporting {
 }
 
 extension FileBrowserPaneDisplay {
+    // MARK: 選択とドラッグ(2 つの表示で同じ)
+
+    /// 一覧が選んだものを状態へ書く。
+    /// - Returns: 書いた後の選択の版(一覧はもうその選択を見せているので、表示の側は当てた版として控える)。
+    func writeSelection(of indexes: IndexSet) -> Int? {
+        guard let state else { return nil }
+        let ids = Set(indexes.compactMap { requests.entries[safe: $0]?.id })
+        if ids != state.selection { state.selection = ids }
+        return state.selectionRevision
+    }
+
+    /// 選んでいる項目を開く。
+    func openSelection() {
+        guard let targets = state?.selectedEntries, !targets.isEmpty else { return }
+        actions?.open(targets)
+    }
+
+    /// その項目がドロップの受け口になるフォルダ(パッケージでない)なら、そのフォルダ。フォルダへの記号リンク・エイリアスなら先の
+    /// フォルダ(Finder と同じ。2026-09-29)。
+    func dropFolder(at index: Int) -> URL? {
+        guard let entry = requests.entries[safe: index] else { return nil }
+        let effective = state?.effective(entry) ?? entry
+        return effective.isNavigableFolder ? effective.url : nil
+    }
+
+    /// 項目のドラッグが始まった(ボリュームそのものは運ばない)。
+    func beginDragOfEntries(at indexes: IndexSet) {
+        FileBrowserDragTracker.begin(indexes.compactMap { requests.entries[safe: $0] }.filter { !$0.isVolume }.map(\.url))
+    }
+
     /// 一覧のスクロールビュー。
     var paneScrollView: HomeWheelScrollView? { paneListView?.enclosingScrollView as? HomeWheelScrollView }
 

@@ -25,6 +25,7 @@ struct CollectionGridView: View {
     @EnvironmentObject private var appState: AppState
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
+    @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
     let library: LibraryRow
     let allowsEditing: Bool
@@ -38,15 +39,8 @@ struct CollectionGridView: View {
     /// 2つ重ねると片方しか出ないことがあるため(WelcomeLibraryPaneの`.sheet`と同じ癖)。
     @State private var deletingCollectionIDs: [UUID] = []
 
-    /// `.layoutDataDidChange` が届くたびに増やすだけの数。`body` で読んで、描き直しの契機にだけ使う。
-    ///
-    /// カバーの切り出し位置は本ごとの上書き(BookLayoutSettings)から読んでいるが、LayoutStoreは
-    /// その変更で`objectWillChange`を出さない ―― レイアウトの読み取りは頻繁なので、published を
-    /// 「レイアウト情報を持つ本の集合が変わったとき」だけに絞ってある(LayoutStore.
-    /// refreshLayoutBookID のコメント)。そのため、通知を自分で拾って body を組み直す必要がある。
-    /// 拾わないと、メタデータ編集で位置を変えても**次に何かをクリックするまで絵が変わらない**
-    /// (ユーザー指摘 2026-09-09)。
-    @State private var layoutRevision = 0
+    /// 表紙の切り出し位置が変わったら描き直す。
+    @StateObject private var layoutChange = LayoutChangeRedraw()
 
     /// 検索欄の焦点(メニューバーの「検索」⌘Fで入れる)。
     @FocusState private var isSearchFocused: Bool
@@ -63,8 +57,6 @@ struct CollectionGridView: View {
     }
 
     var body: some View {
-        // 表紙の切り出し位置が変わったら描き直す(layoutRevision のコメント)。
-        let _ = layoutRevision
         VStack(spacing: 0) {
             WelcomePaneHeaderLayout {
                 Color.clear.frame(width: 0, height: 0)
@@ -91,7 +83,7 @@ struct CollectionGridView: View {
 
             if collections.isEmpty {
                 if searchQuery != nil, !collectionStore.collections(in: library).isEmpty {
-                    WelcomeMessage(textKey: "No collections match the search.")
+                    PaneMessage(systemImage: "magnifyingglass", text: Text("No collections match the search."), font: nil)
                 } else {
                     emptyMessage
                 }
@@ -118,9 +110,6 @@ struct CollectionGridView: View {
             deletionTitle,
             isPresented: Binding(get: { !deletingCollectionIDs.isEmpty }, set: { if !$0 { deletingCollectionIDs = [] } }),
             message: Text("Book files aren’t deleted."), action: confirmDeletion)
-        .onReceive(NotificationCenter.default.publisher(for: .layoutDataDidChange)) { _ in
-            layoutRevision &+= 1
-        }
         // メニューバーの「ホーム」メニューから(WelcomeLibraryState.menuRequestのコメント)。右クリック・ゴミ箱と同じ状態を立てる。
         .onChange(of: state.menuRequest) { _, _ in
             guard let kind = state.takeMenuRequest(where: {
@@ -150,11 +139,10 @@ struct CollectionGridView: View {
     /// 「1 collections」になってしまうので、単数・複数で鍵を分けている。
     /// 題は消す相手を名指しする(Finder の「タグ“…”を削除しますか?」と同じ形。ダイアログの作法 ―― docs/09)。
     private var deletionTitle: Text {
-        if deletingCollectionIDs.count == 1 {
-            let name = deletingCollectionIDs.first.flatMap { collectionStore.collection(withID: $0)?.name } ?? ""
-            return Text("Delete the collection “\(name)”?")
-        }
-        return Text("Delete \(deletingCollectionIDs.count) collections?")
+        Text(verbatim: locale.text(
+            count: deletingCollectionIDs.count,
+            name: deletingCollectionIDs.first.flatMap { collectionStore.collection(withID: $0)?.name } ?? "",
+            one: "Delete the collection “%@”?", many: "Delete %lld collections?"))
     }
 
     /// ゴミ箱の相手 = いま出ているもののうち選んでいるもの(表示順。WelcomeLibraryState.targetCollectionIDs と同じ交わり)。
@@ -175,23 +163,21 @@ struct CollectionGridView: View {
     }
 
     /// 札の下の名前1行ぶんの高さ(概算)+ 絵との間隔(CollectionTileのVStackの6pt)。
-    /// 既定の13ptでは23ptで、この見積もりが定数24だった頃とほぼ同じ
-    /// (CollectionDetailView.captionHeightと同じ式)。
+    /// 既定の13ptでは23ptで、この見積もりが定数24だった頃とほぼ同じ。
     private var nameLineHeight: CGFloat {
-        (appearance.collectionTileNameFontSize * 1.3).rounded(.up) + 6
+        appearance.collectionTileNameFontSize.estimatedLineHeight + 6
     }
 
     private var grid: some View {
         HomeShelfGrid(
             state: state, rows: collections, selection: $state.collectionSelection,
-            itemWidth: state.tileSize,
+            size: \.tileSize, sizeRange: WelcomeLibraryState.tileSizeRange,
             // 札の高さ = 絵(ほぼ正方形。CoverAspectRatio.tileColumnsの計算)+ 名前の1行。
             itemHeight: state.tileSize + nameLineHeight,
             spacing: 24, cellsPerItem: library.coverAspectRatio.tileCellCount,
             cellImageBudget: .init(byteBudget: 64 * 1024 * 1024, memoryUsageRole: .collectionGridCells),
             scrollKey: WelcomeLibraryState.scrollKey(library: library.id),
             name: \.name,
-            resize: { [weak state] in state?.resizeTiles(byMagnification: $0) },
             open: open,
             // Delete は、選んでいるコレクションの削除(確認を出す。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
             delete: {
@@ -213,7 +199,7 @@ struct CollectionGridView: View {
             ),
             exists: { collectionStore.cachedFileExists(for: $0) },
             isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
-            cropAnchor: { cropAnchor(for: $0) },
+            cropAnchor: { layoutStore.coverCropAnchor(for: $0, in: library) },
             coverRevision: { collectionStore.coverRevision(for: $0) },
             coverStore: collectionStore.coverStore,
             tileStore: collectionStore.tileStore,
@@ -231,10 +217,6 @@ struct CollectionGridView: View {
             onClick: context.onClick
         )
         let targets = state.collectionSelection.contextTargets(clicked: collection, among: collections)
-        // 1つを相手にする操作は、複数選んでいる間は**選べないようにする**(ユーザー指摘
-        // 2026-09-09)。押せてしまうと、右クリックした1つだけに効くのか選んだ全部に効くのかが
-        // 画面から読めない。
-        let isSingle = targets.count == 1
         // 右クリックのメニューは**いつでも付ける**(2026-09-27、ホームの操作の統一。監査 #30)。「削除…」もいつでも出す
         // (2026-12-05 に編集モードを無くした。確認を出し、⌘Z で取り消せる)。シークレットウインドウでは書き込む項目を淡色にする
         // (消さない ―― 利用者の決定 2026-09-23)。
@@ -243,30 +225,10 @@ struct CollectionGridView: View {
             // 札の上に落とした本は、ほかの場所と同じく「開く」(中央へのドロップはいつでも開く。コレクションへ足すのは左ペインの行へ ――
             // 2026-12-05 に編集モードを無くした。それまでは編集モードの間だけ、札の上に落とすとその札のコレクションへ足していた)。
             .contextMenu {
-                Button("Open") { open(collection) }
-                    .disabled(!isSingle)
-                Divider()
-                Button("Add Books…") {
-                    state.addingBooks = .init(
-                        collectionID: collection.id, name: collection.name, libraryID: library.id
-                    )
-                }
-                // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
-                .disabled(!isSingle || !allowsEditing || collection.isSynced)
-                Divider()
-                // 移したものは今見えていないので選択から外す(見えていないものをゴミ箱が消さないための決まり)。
-                // 選択の外のタイルを右クリックして移したときは、関係ない選択を残す(2026-10-04 の監査 H-13。以前は
-                // 選択を丸ごと捨てていた。ホーム ▸ 別のライブラリへ移動と共通の WelcomeLibraryState.collectionsMovedAway)。
-                CollectionMoveMenu(targets: targets, library: library, allowsEditing: allowsEditing) {
-                    state.collectionsMovedAway($0)
-                }
-                Divider()
-                Button("Rename…") { renamingCollectionID = collection.id }
-                    .disabled(!isSingle || !allowsEditing)
-                Button("Delete…", role: .destructive) {
-                    deletingCollectionIDs = targets.map(\.id)
-                }
-                .disabled(!allowsEditing)
+                CollectionMenuItems(
+                    collection: collection, targets: targets, library: library, state: state, allowsEditing: allowsEditing,
+                    open: { open(collection) }, rename: { renamingCollectionID = collection.id },
+                    delete: { deletingCollectionIDs = targets.map(\.id) })
             }
     }
 
@@ -278,14 +240,6 @@ struct CollectionGridView: View {
             collectionStore.containsItem(in: collection, matching: $0)
         } ?? false
         state.openCollection(collection.id, keepingSearch: keepsSearch)
-    }
-
-    /// このカバーで残す位置。本ごとの上書き(BookLayoutSettings)があればそれ、無ければ
-    /// ライブラリの既定。`bookLayoutSettings`はbookIDの辞書引きなのでセル単位で呼んでよい
-    /// (行の窓口 `Records` の写しを引くだけ)。
-    private func cropAnchor(for item: CollectionItemRow) -> CoverCropAnchor {
-        layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor
-            ?? library.coverCropAnchor
     }
 
     private var emptyMessage: some View {

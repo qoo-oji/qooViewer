@@ -195,13 +195,12 @@ nonisolated enum BookThumbnailer {
     /// エントリごとに直接読めるので見ない。一覧が引けなければ超えない扱い(読んでみて失敗するだけ)。
     static func readsTooMuchBefore(_ path: String, in reader: ArchiveReading, limit: Int64 = maxBytesBeforeFirstImage) -> Bool {
         // zip の reader は 2026-10-25 から `CentralDirectoryZipReader`(ネットワーク上もローカルも)。
-        guard !(reader is CentralDirectoryZipReader), !(reader is ZipArchiveReader),
+        guard !(reader is CentralDirectoryZipReader),
               let entries = try? reader.entriesInArchiveOrder() else { return false }
         var total: Int64 = 0
         for entry in entries where entry.kind == .file {
             if entry.path == path { return false }
-            let (sum, overflow) = total.addingReportingOverflow(Int64(clamping: entry.uncompressedSize))
-            total = overflow ? .max : sum
+            total = total.addingClamped(Int64(clamping: entry.uncompressedSize))
             if total > limit { return true }
         }
         return false
@@ -216,12 +215,7 @@ nonisolated enum BookThumbnailer {
         guard let geometry = PDFPageGeometry(page: page) else { return nil }
         let scale = geometry.scale(fittingLongSide: maxPixelSize)
         let (pixelWidth, pixelHeight) = geometry.pixelSize(scale: scale)
-        guard let context = CGContext(
-            data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ) else { return nil }
-        context.interpolationQuality = .high
+        guard let context = ImageDecoder.opaqueContext(width: pixelWidth, height: pixelHeight) else { return nil }
         geometry.draw(page, in: context, scale: scale)
         return context.makeImage()
     }

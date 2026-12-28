@@ -14,17 +14,15 @@ import SwiftUI
 nonisolated struct RGBColorValue: Equatable, Hashable {
     /// 0〜255の範囲に丸められる(範囲外の値を代入しても安全)。
     /// didSet内での再代入はdidSetを再帰的に呼ばないため、無限ループにはならない。
-    var red: Int { didSet { red = Self.clamped(red) } }
-    var green: Int { didSet { green = Self.clamped(green) } }
-    var blue: Int { didSet { blue = Self.clamped(blue) } }
+    var red: Int { didSet { red = (0...255).clamping(red) } }
+    var green: Int { didSet { green = (0...255).clamping(green) } }
+    var blue: Int { didSet { blue = (0...255).clamping(blue) } }
 
     init(red: Int, green: Int, blue: Int) {
-        self.red = Self.clamped(red)
-        self.green = Self.clamped(green)
-        self.blue = Self.clamped(blue)
+        self.red = (0...255).clamping(red)
+        self.green = (0...255).clamping(green)
+        self.blue = (0...255).clamping(blue)
     }
-
-    private static func clamped(_ value: Int) -> Int { min(255, max(0, value)) }
 
     /// SwiftUIで実際に描画に使う色。色空間を明示しないと、同じ数値でも表示環境によって
     /// 見え方が変わりうるため、必ずsRGBとして解釈させる。
@@ -45,7 +43,7 @@ nonisolated struct RGBColorValue: Equatable, Hashable {
     /// `hexString`の逆。先頭の`#`は省略可。6桁の16進数として解釈できない場合はnil
     /// (保存値が壊れていた場合に既定色へフォールバックさせるため、失敗可能イニシャライザにしてある)。
     init?(hexString: String) {
-        var digits = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
+        var digits = hexString.trimmed
         if digits.hasPrefix("#") { digits.removeFirst() }
         guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
         self.init(
@@ -70,8 +68,8 @@ nonisolated struct RGBColorValue: Equatable, Hashable {
     static func fromHSB(hue: Double, saturation: Double, brightness: Double) -> RGBColorValue {
         let normalizedHue = (hue.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)
         let sector = normalizedHue * 6
-        let saturation = min(1, max(0, saturation))
-        let brightness = min(1, max(0, brightness))
+        let saturation = (0...1).clamping(saturation)
+        let brightness = (0...1).clamping(brightness)
 
         let sectorIndex = Int(sector.rounded(.down)) % 6
         let fraction = sector - sector.rounded(.down)

@@ -7,7 +7,7 @@ paths:
 
 - **User-started work that quitting would cut short is counted in `RunningWorkRegistry`** (2026-09-26): `applicationShouldTerminate`
   asks before quitting while anything is counted (file-browser operations incl. queued ones, book / cover / saved-data export, saved-data
-  import); the default button and Esc keep the app running. New long user-started work calls `begin()`/`end(_:)`; tests never touch the
+  import); the default button and Esc keep the app running. New long user-started work keeps the `Work` returned by `begin()` and calls its `end()`; tests never touch the
   shared registry (`forCurrentProcess` is nil under tests). Destructive choices are never the default button, and a SwiftUI `.alert`
   without a `role: .cancel` button gets an automatic no-op "Cancel" — give the safe choice that role (docs/09「その他の小さな約束」).
   **File-browser operation questions and reports are the exception** (2026-10-24, user decision "match Finder"): conflicts, locked
@@ -44,8 +44,8 @@ paths:
   `StoredBookLocator.check` (off-main; gives up on a place only after 30 s without progress, `FileSystem.stallLimit`) and the reason it failed is `BookOpenFailure` (six reasons since 2026-12-21's `opensFromItsApp`, same words everywhere) — new entry points must too; tool windows use `PendingBookOpens` + `.pendingBookOpenIndicator`,
   lists that load use `DelayedProgressIndicator` (boxed on a paintable surface), the viewer shows its own page-wait spinner
   (`ViewerViewModel.isWaitingForPageImage`) and "This page can't be displayed." File-browser work queued per window shows its preparing
-  stage and the queued count in the bar (`FileBrowserOperations.enqueue(title:)`). **Indicator delays are one value and one part, `WaitIndicator` (0.4 s), on `DispatchQueue.main.asyncAfter`,
-  never `Task.sleep`** (it does not fire while the cooperative pool is saturated — exactly when the wait is long). **SwiftData to-many
+  stage and the queued count in the bar (`FileBrowserOperations.enqueue(title:)`). **Indicator delays are one value and one part, `WaitIndicator` (0.4 s), on `Task.after`
+  (`DispatchQueue.main.asyncAfter` inside), never `Task.sleep`** (it does not fire while the cooperative pool is saturated — exactly when the wait is long). **SwiftData to-many
   relationships are attached/detached in bulk** (the row window does it per parent for `ChildRow` tables since 2026-12-15;
   `collection.items.append(contentsOf:)` / `removeAll(where:)` before deleting): setting
   `item.collection` or deleting one by one rewrote the inverse array each time (10k items: 7.9 s vs 0.8 s; ⌘Z of 1000/10k removals took
@@ -62,7 +62,7 @@ paths:
 - **Deleting saved data the user made is undoable** (2026-09-27): bookmarks, history, collections/libraries and removal from a
   collection go through `DataUndoStack` (per book window, `\.dataUndoStack`; tool windows use `ownsDataUndoStack()`), which snapshots
   the values before deleting and re-creates identical rows on ⌘Z — restoring what it can and listing what it could not, with the reason,
-  in a sheet (`DataUndoOutcome.shortfalls` → `DataUndoShortfallSheet`; 2026-12-06). New user-facing deletions of saved data should do the same; files
+  in a sheet (`DataUndoOutcome.shortfalls` → `DataUndoShortfallSheet`; 2026-12-06), and follows books moved while it waits (`DataUndoStep.follow`; 2026-12-27). New user-facing deletions of saved data should do the same; files
   that cannot be rebuilt (collection covers) are removed only when the step leaves the stack (docs/09「その他の小さな約束」).
 - **Private windows record nothing; their write items are dimmed, never removed** (user decision 2026-09-23 — an item
   disappears only when the feature it uses is switched off). What a private window must not write is listed on

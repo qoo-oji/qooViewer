@@ -201,9 +201,12 @@ nonisolated enum BookInternalBrowsing {
     /// (補わずに単純な前方一致だけで判定すると、"chapter1"と"chapter10"のように片方が
     /// 他方の文字列prefixになっている兄弟同士を誤って混同してしまう)。
     static func matchKey(_ matchKey: String, isContainedIn containerMatchKey: String) -> Bool {
-        containerMatchKey.hasSuffix("/")
-            ? matchKey.hasPrefix(containerMatchKey)
-            : matchKey.hasPrefix(containerMatchKey + "/")
+        matchKey.hasPrefix(prefix(ofContainer: containerMatchKey))
+    }
+
+    /// 配下の項目の matchKey の頭(末尾は必ず "/")。
+    private static func prefix(ofContainer matchKey: String) -> String {
+        matchKey.hasSuffix("/") ? matchKey : matchKey + "/"
     }
 
     /// PDF/EPUBの中身(ページ)の一覧。踏み込む先を持たない画像行だけが並ぶ。
@@ -257,15 +260,8 @@ nonisolated enum BookInternalBrowsing {
     private static func sortedEntries(_ entries: [Entry], pageOrder: [String: Int]) -> [Entry] {
         let ranks = ranksByEntryID(entries, pageOrder: pageOrder)
         func isBefore(_ lhs: Entry, _ rhs: Entry) -> Bool {
-            switch (ranks[lhs.id], ranks[rhs.id]) {
-            case let (l?, r?): return l != r ? l < r : compareName(lhs, rhs)
-            case (nil, _?): return false
-            case (_?, nil): return true
-            case (nil, nil): return compareName(lhs, rhs)
-            }
-        }
-        func compareName(_ lhs: Entry, _ rhs: Entry) -> Bool {
-            compareCanonicalPageOrder(lhs.displayName, rhs.displayName) == .orderedAscending
+            Int?.precedes(ranks[lhs.id], ranks[rhs.id], ascending: true)
+                ?? (compareCanonicalPageOrder(lhs.displayName, rhs.displayName) == .orderedAscending)
         }
         return entries.sorted(by: isBefore)
     }
@@ -282,7 +278,7 @@ nonisolated enum BookInternalBrowsing {
         var containers: [(id: String, prefix: String)] = []
         for entry in entries {
             if entry.isContainer {
-                containers.append((entry.id, entry.matchKey.hasSuffix("/") ? entry.matchKey : entry.matchKey + "/"))
+                containers.append((entry.id, prefix(ofContainer: entry.matchKey)))
             } else if let index = pageOrder[entry.matchKey] {
                 ranks[entry.id] = index
             }
@@ -324,7 +320,7 @@ nonisolated enum BookInternalBrowsing {
                     matchKey: child.path, navigateTarget: .archiveFileOnDisk(child)
                 )
             }
-            if isPDFFile(name) || isEpubFile(name) {
+            if isDocumentFileName(name) {
                 return Entry(
                     id: child.path, displayName: name, isContainer: true, isImage: false,
                     matchKey: child.path, navigateTarget: .documentFileOnDisk(child)
@@ -379,7 +375,7 @@ nonisolated enum BookInternalBrowsing {
                         id: path, displayName: name, isContainer: true, isImage: false,
                         matchKey: matchKey(for: path), navigateTarget: .nestedArchiveEntry(entryPath: path)
                     ))
-                } else if isPDFFile(name) || isEpubFile(name) {
+                } else if isDocumentFileName(name) {
                     fileEntries.append(Entry(
                         id: path, displayName: name, isContainer: true, isImage: false,
                         matchKey: matchKey(for: path), navigateTarget: .documentEntry(entryPath: path)

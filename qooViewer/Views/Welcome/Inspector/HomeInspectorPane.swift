@@ -130,12 +130,9 @@ struct HomeInspectorPane: View {
     private func content(for subject: HomeInspectorSubject, width: CGFloat) -> some View {
         switch subject {
         case .none:
-            HomeInspectorMessage(systemImage: nil, text: locale.text("No Selection"))
+            PaneMessage(text: Text("No Selection"))
         case .multiple(let count):
-            HomeInspectorMessage(
-                systemImage: "square.on.square",
-                text: locale.text("%lld items", count)
-            )
+            PaneMessage(systemImage: "square.on.square", text: Text(verbatim: locale.text("%lld items", count)))
         case .fileBrowserEntry(let entry, let effective, let currentFolder):
             HomeInspectorScroll {
                 HomeInspectorFileBrowserItem(
@@ -178,7 +175,7 @@ struct HomeInspectorPane: View {
                 }
                 .id(id)
             } else {
-                HomeInspectorMessage(systemImage: nil, text: locale.text("No Selection"))
+                PaneMessage(text: Text("No Selection"))
             }
         case .collection(let id):
             if let collection = collectionStore.collection(withID: id),
@@ -188,7 +185,7 @@ struct HomeInspectorPane: View {
                 }
                 .id(id)
             } else {
-                HomeInspectorMessage(systemImage: nil, text: locale.text("No Selection"))
+                PaneMessage(text: Text("No Selection"))
             }
         }
     }
@@ -367,6 +364,8 @@ private struct HomeInspectorCollectionView: View {
     let width: CGFloat
     let home: WelcomeLibraryState
 
+    /// 表紙の切り出し位置が変わったら描き直す。
+    @StateObject private var layoutChange = LayoutChangeRedraw()
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
     @EnvironmentObject private var layoutStore: LayoutStore
@@ -384,9 +383,7 @@ private struct HomeInspectorCollectionView: View {
                 ),
                 exists: { collectionStore.cachedFileExists(for: $0) },
                 isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
-                cropAnchor: { item in
-                    layoutStore.bookLayoutSettings(forBookID: item.bookID)?.coverCropAnchor ?? library.coverCropAnchor
-                },
+                cropAnchor: { layoutStore.coverCropAnchor(for: $0, in: library) },
                 coverRevision: { collectionStore.coverRevision(for: $0) },
                 coverStore: collectionStore.coverStore,
                 tileStore: collectionStore.tileStore,

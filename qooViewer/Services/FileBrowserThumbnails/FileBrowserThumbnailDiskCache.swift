@@ -40,11 +40,11 @@ nonisolated struct FileBrowserThumbnailKey: Hashable, Sendable, Codable {
         return key
     }
 
-    /// ディスクの上のファイル名。ボリュームの識別子には `/` や `:` が入りうるので、ハッシュにする。
+    /// ディスクの上のファイル名(先頭 2 文字の下の段)。ボリュームの識別子には `/` や `:` が入りうるので、ハッシュにする。
     var fileName: String {
         var text = "\(Self.generation)|\(volume)|\(inode)|\(modified)|\(size)"
         if let variant { text += "|\(variant)" }
-        return DiskCacheBudget.entryName(hashing: text, extension: "jpg", sharded: false)
+        return DiskCacheBudget.entryName(hashing: text, extension: "jpg", sharded: true)
     }
 }
 
@@ -81,12 +81,6 @@ actor FileBrowserThumbnailDiskCache: DiskCache {
         budget = DiskCacheBudget(configuration, configured: true)
     }
 
-    /// 置き場の中の名前(先頭 2 文字の下の段)。
-    private nonisolated static func entryName(for key: FileBrowserThumbnailKey) -> String {
-        let name = key.fileName
-        return "\(name.prefix(2))/\(name)"
-    }
-
     // MARK: - 読み書き
 
     /// 保存してある JPEG。無ければ nil。読めたら最終アクセスとして更新日時を触る(刈り込みの基準。古くなったときだけ ――
@@ -94,7 +88,7 @@ actor FileBrowserThumbnailDiskCache: DiskCache {
     /// `@concurrent`: 呼び出し側(メインアクター)の上でファイルを読まない(ThumbnailDiskCache.thumbnail のコメント)。読むのは FileSystem の決まった実行先の上(段 10。`FileSystem.run(touching: .appContainerOnly)` のコメント)。
     @concurrent nonisolated func data(for key: FileBrowserThumbnailKey) async -> Data? {
         guard await isEnabled, let folder else { return nil }
-        let name = Self.entryName(for: key)
+        let name = key.fileName
         return await FileSystem.run(touching: .appContainerOnly) { access in
             guard let data = folder.read(name, using: access) else { return nil }
             folder.touchIfStale(name, using: access)
@@ -106,27 +100,15 @@ actor FileBrowserThumbnailDiskCache: DiskCache {
     /// 動画を飛ばすのに使う ―― 数千本を見て回るたびに JPEG を読んだり刈り込みの順番を動かしたりしない。
     @concurrent nonisolated func contains(_ key: FileBrowserThumbnailKey) async -> Bool {
         guard await isEnabled, let folder else { return false }
-        let name = Self.entryName(for: key)
+        let name = key.fileName
         return await FileSystem.run(touching: .appContainerOnly) { access in folder.exists(name, using: access) }
     }
 
     /// `recording` が `.discarded`(シークレットウインドウのセルだけが待つ絵・シークレットフォルダの中の項目)なら書かない
     /// (決めるのは呼ぶ側 ―― 要求 Q38)。
     @concurrent nonisolated func store(_ data: Data, for key: FileBrowserThumbnailKey, recording: Recording) async {
-        guard recording == .kept, await isEnabled, let folder else { return }
-        let name = Self.entryName(for: key)
-        // 書き込み途中のファイルを読み手に見せない(窓口の `write` は原子的)。
-        let written = await FileSystem.run(urgency: .soon) { access in
-            (try? folder.write(data, as: name, recording: recording, using: access)) != nil
-        }
-        guard written else { return }
-        // 書いている間に OFF になった(その場で消した後に書いた)なら、書いたものも消す(2026-09-14 の 2 回目の監査。以前は OFF にした
-        // 瞬間に走っていた書き込みが、空にしたはずのキャッシュに残った)。
-        guard await isEnabled else {
-            await FileSystem.run(urgency: .soon) { access in folder.remove(name, using: access) }
-            return
-        }
-        await trimIfNeeded(afterWriting: data.count)
+        guard recording == .kept, await isEnabled else { return }
+        await store(data, as: key.fileName, recording: recording)
     }
 
     /// 先に作っておく役(FileBrowserVideoThumbnailWarmer)が、1 回の掃引で書いてよいバイト数。**上限の半分から、いまの使用量を引いた残り**

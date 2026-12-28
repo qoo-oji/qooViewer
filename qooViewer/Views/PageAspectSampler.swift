@@ -15,7 +15,7 @@ struct PageAspectSampler {
 
     /// 実際に使う縦横比。確定前は初期値。
     var aspect: CGFloat {
-        min(max(measured ?? 0.66, 0.35), 2.0)
+        (0.35...2.0).clamping(measured ?? 0.66)
     }
 
     /// サンプルを1つ受け取り、目標数(9。短い本では総ページ数)に達したら中央値を確定する。

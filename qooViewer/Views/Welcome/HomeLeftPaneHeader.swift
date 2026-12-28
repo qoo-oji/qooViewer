@@ -27,7 +27,6 @@ import SwiftUI
 /// `.panelOutlinedAccent(in:)`(`PanelModeIconButton` が持つ)。
 struct HomeLeftPaneHeader: View {
     @EnvironmentObject private var appState: AppState
-    @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
 
     /// 「履歴から開く」のポップオーバー。
@@ -77,7 +76,9 @@ struct HomeLeftPaneHeader: View {
     /// 淡色(`AppState.isPrivateWindow` のコメント)。
     private var historyButton: some View {
         let isEnabled = !appState.isPrivateWindow
-        return iconButton(systemImage: "clock.arrow.circlepath", help: "Open from History") {
+        return PanelModeIconButton(
+            systemImage: "clock.arrow.circlepath", help: "Open from History", height: Self.buttonHeight, width: Self.buttonHeight
+        ) {
             isShowingRecentBooks = true
         }
         .disabled(!isEnabled)
@@ -89,28 +90,11 @@ struct HomeLeftPaneHeader: View {
 
     /// 「本を開く…」(型コメント。ファイルブラウザ OFF の間だけ)。
     private var openButton: some View {
-        iconButton(systemImage: "plus.rectangle.on.folder", help: "Open Book…") {
+        PanelModeIconButton(
+            systemImage: "plus.rectangle.on.folder", help: "Open Book…", height: Self.buttonHeight, width: Self.buttonHeight
+        ) {
             appState.opening.openWithPanel()
         }
-    }
-
-    /// 切り替えではないボタン(正方形。選択状態にならない)。見た目はサイドパネルの「ホームへ戻る」と同じ。
-    private func iconButton(
-        systemImage: String, help: String.LocalizationValue, action: @escaping () -> Void
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        return Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .medium))
-                .panelOutlinedContent()
-                .frame(width: Self.buttonHeight, height: Self.buttonHeight)
-                .background(shape.fill(Color.primary.opacity(0.07)))
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .toolTip(help)
-        // 輪郭が絵を重ねて描くので、読み上げの名前は明示する(付けないと「ボタン」としか読まれなかった。2026-09-22 の実機検証)。
-        .accessibilityLabel(Text(verbatim: locale.text(help)))
     }
 }
 

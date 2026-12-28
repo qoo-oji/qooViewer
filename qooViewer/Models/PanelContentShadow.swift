@@ -28,13 +28,8 @@ import SwiftUI
 ///
 /// 既定は0(なし)。設定を触っていない人の画面は1ピクセルも変わらない。
 enum PanelContentShadow {
-    /// スライダーが取りうる段階。0がなし。
+    /// スライダーが取りうる段階。0がなし。UserDefaultsを直接書き換えられていた場合に備えて、使う所で丸める。
     static let range: ClosedRange<Int> = 0...5
-
-    /// 範囲外の値(UserDefaultsを直接書き換えられていた場合)を丸める。
-    static func clampedLevel(_ level: Int) -> Int {
-        min(range.upperBound, max(range.lowerBound, level))
-    }
 
     /// 段階に対応する輪郭の太さ(pt)。0なら輪郭なし。**0.25pt刻みの5段階**(ユーザーの指定)。
     ///
@@ -51,7 +46,7 @@ enum PanelContentShadow {
     /// そのため下の段階ほど細い線画(SF Symbolsの`chevron`など)向き、上の段階ほど本文向き。
     static func outlineWidth(forLevel level: Int) -> CGFloat {
         // 0.25pt刻み。段階を増やすときもこの刻みを保つこと。
-        CGFloat(clampedLevel(level)) * 0.25
+        CGFloat(range.clamping(level)) * 0.25
     }
 
     /// 輪郭を作るためにグリフをずらす方向(単位ベクトル)。**上下左右の4方向だけ**。
@@ -70,7 +65,7 @@ enum PanelContentShadow {
     /// スライダーの現在値として表示する文字列。0だけ「なし」と言葉で示す
     /// (「0」だと、影の強さが0なのか段階の名前なのかが紛らわしいため)。
     static func displayText(forLevel level: Int, locale: Locale) -> String {
-        let level = clampedLevel(level)
+        let level = range.clamping(level)
         guard level > 0 else { return locale.text("None") }
         return "\(level)"
     }

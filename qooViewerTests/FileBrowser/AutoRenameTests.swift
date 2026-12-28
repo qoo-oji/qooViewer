@@ -263,6 +263,12 @@ struct AutoRenameTests {
         #expect(AutoRename.isSettled(folder(["": old, "big.bin": fresh], at: now.addingTimeInterval(0.6)), previous: writing))
         let grew = folder(["": old, "big.bin": .init(size: 99, modified: fresh.modified)], at: now.addingTimeInterval(0.6))
         #expect(!AutoRename.isSettled(grew, previous: writing))
+        // 未来の日付の項目が入っているだけでは通さない(ほかの項目をコピーしている途中かもしれない)。変わらなければ 2 回目で通す。
+        let ahead = CollectionAutoFolderScan.Snapshot(size: 10, modified: now.addingTimeInterval(3600))
+        let future = folder(["": old, "a.jpg": ahead], at: now)
+        #expect(!AutoRename.isSettled(future, previous: nil))
+        #expect(AutoRename.isSettled(folder(["": old, "a.jpg": ahead], at: now.addingTimeInterval(0.6)), previous: future))
+        #expect(!AutoRename.isSettled(folder(["": old, "a.jpg": ahead], truncated: true, at: now), previous: nil))
         let truncated = folder(["": old, "big.bin": fresh], truncated: true, at: now)
         #expect(!AutoRename.isSettled(folder(["": old, "big.bin": fresh], truncated: true, at: now.addingTimeInterval(1)), previous: truncated))
     }

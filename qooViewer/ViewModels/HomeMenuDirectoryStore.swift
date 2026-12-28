@@ -16,7 +16,7 @@ final class HomeMenuDirectoryStore: ObservableObject {
 
     private weak var collectionStore: CollectionStore?
     private var subscriptions: [AnyCancellable] = []
-    private var isRefreshScheduled = false
+    private let refreshRequest = CoalescedWork()
     /// 最後に写しを作ったときの、並びと名前を決める材料(`Fingerprint`)。
     private var lastFingerprint: Fingerprint?
     /// 写しを作り直した回数(**テストのための口**。名前に関わらない変化で並べ替えないことを確かめる)。
@@ -60,11 +60,8 @@ final class HomeMenuDirectoryStore: ObservableObject {
 
     private func scheduleRefresh() {
         guard isLibraryFeatureEnabled else { return }
-        guard !isRefreshScheduled else { return }
-        isRefreshScheduled = true
-        DispatchQueue.main.async { [weak self] in
+        refreshRequest.schedule { [weak self] in
             guard let self else { return }
-            self.isRefreshScheduled = false
             guard self.isLibraryFeatureEnabled, let collectionStore = self.collectionStore else { return }
             // **並べ替える前に、並びと名前を決める材料が変わったかを見る**(2026-09-15 の 4 回目の監査)。`revision` は表紙の抽出
             // 1 枚ごとにも進むので、以前はそのたびに全ライブラリのコレクションを `localizedStandardCompare` で並べ替えていた。

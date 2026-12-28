@@ -33,9 +33,9 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let alert = NSAlert(
             locale.text(
                 urls, one: "Are you sure you want to delete “%@”?", many: "Are you sure you want to delete the %lld selected items?"),
-            urls.count == 1
-                ? locale.text("This item will be deleted immediately. You can’t undo this action.")
-                : locale.text("%lld items will be deleted immediately. You can’t undo this action.", urls.count),
+            locale.text(
+                urls, one: "This item will be deleted immediately. You can’t undo this action.",
+                many: "%lld items will be deleted immediately. You can’t undo this action."),
             .destructive(locale.text("Delete")), .escape(locale.text("Cancel")))
         return WindowSheet.runAsFinderDialog(alert) == .alertFirstButtonReturn
     }
@@ -44,31 +44,29 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     /// 並びは左から「(ロックされた項目をスキップ)/ 中止 / 続ける」。一部だけがロックされているときは「ロックされた項目をスキップ」も出す
     /// (2026-09-14。以前は「続ける / 中止」の 2 択で、ロックされていない項目だけを送る手が無かった ―― 計画 §4.11)。
     func confirmLockedItems(_ urls: [URL], totalCount: Int, action: LockedItemAction) async -> LockedItemsDecision {
-        let single = urls.count == 1
-        let name = urls.first?.lastPathComponent ?? ""
         let message: String
         // 文言は 1 つずつ String(localized:) に書く(String Catalog が文字列リテラルから拾えるように)。問いの 1 文だけにする(以前は
         // 「移動するあいだだけロックを外し…」などの説明を続けていたが、Finder のロックの確認も問いだけ ―― 2026-10-24、ダイアログの作法)。
         switch action {
         case .trash:
-            message = single
-                ? locale.text("Item “%@” is locked. Do you want to move it to the Trash anyway?", name)
-                : locale.text("%lld items are locked. Do you want to move them to the Trash anyway?", urls.count)
+            message = locale.text(
+                urls, one: "Item “%@” is locked. Do you want to move it to the Trash anyway?",
+                many: "%lld items are locked. Do you want to move them to the Trash anyway?")
         case .deleteImmediately:
-            message = single
-                ? locale.text("“%@” is locked. Do you want to delete it anyway?", name)
-                : locale.text("%lld items are locked. Do you want to delete them anyway?", urls.count)
+            message = locale.text(
+                urls, one: "“%@” is locked. Do you want to delete it anyway?",
+                many: "%lld items are locked. Do you want to delete them anyway?")
         case .move:
-            message = single
-                ? locale.text("“%@” is locked. Do you want to move it anyway?", name)
-                : locale.text("%lld items are locked. Do you want to move them anyway?", urls.count)
+            message = locale.text(
+                urls, one: "“%@” is locked. Do you want to move it anyway?",
+                many: "%lld items are locked. Do you want to move them anyway?")
         case .rename:
             // 複数は一括リネーム(段階 5)。
-            message = single
-                ? locale.text("“%@” is locked. Do you want to rename it anyway?", name)
-                : locale.text("%lld items are locked. Do you want to rename them anyway?", urls.count)
+            message = locale.text(
+                urls, one: "“%@” is locked. Do you want to rename it anyway?",
+                many: "%lld items are locked. Do you want to rename them anyway?")
         case .replace:
-            message = locale.text("“%@” is locked. Do you want to replace it anyway?", name)
+            message = locale.text("“%@” is locked. Do you want to replace it anyway?", urls.first?.lastPathComponent ?? "")
         }
         let offersSkip = urls.count < totalCount
         var buttons: [String] = []
@@ -166,7 +164,7 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         }
         let stopIndex = buttons.firstIndex(of: stop) ?? 0
         let answer = await prompts.ask(FileOperationPrompt(
-            icon: Self.icon(for: conflict.source, isDirectory: facts.sourceIsDirectory, isPackage: facts.sourceIsPackage),
+            icon: FileBrowserIconProvider.icon(for: conflict.source, isDirectory: facts.sourceIsDirectory, isPackage: facts.sourceIsPackage),
             message: message, buttons: buttons,
             checkboxTitle: conflict.hasMoreItems ? locale.text("Apply to All") : nil,
             answerWhenOwnerCloses: stopIndex,
@@ -270,9 +268,8 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
             panel.message = locale.text("Choose where to save the compressed file.")
         case let .extract(count):
             panel.prompt = locale.text("Extract")
-            panel.message = count == 1
-                ? locale.text("Choose where to extract the archive.")
-                : locale.text("Choose where to extract the %lld archives.", count)
+            panel.message = locale.text(
+                count: count, one: "Choose where to extract the archive.", many: "Choose where to extract the %lld archives.")
         }
         return await WindowSheet.chooseURLs(panel, for: appState?.hostWindow)?.first
     }
@@ -318,27 +315,17 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
 
     /// ゴミ箱(中身あり)のアイコン ―― Finder の「ゴミ箱」ウインドウの行と同じ。
     static var trashIcon: NSImage {
-        NSImage(named: NSImage.trashFullName) ?? NSWorkspace.shared.icon(for: .folder)
+        NSImage(named: NSImage.trashFullName) ?? FileBrowserIconProvider.folderIcon
     }
 
-    /// 項目のアイコン。フォルダかどうかだけ FileSystem で確かめる(**メインで stat しない** ―― 応答しない共有で止まる。CLAUDE.md)。
+    /// 項目のアイコン。型から引く(Finder の行は項目そのもののアイコンだが、テキスト・フォルダでは型のアイコンと同じ絵になる。画素で
+    /// 確かめた。独自のアイコンを付けた項目だけが違う)。フォルダかどうかだけ FileSystem で確かめる(**メインで stat しない** ―― 応答しない共有で止まる。CLAUDE.md)。
     static func icon(for url: URL?) async -> NSImage {
         guard let url else { return NSWorkspace.shared.icon(for: .data) }
         let info = await FileSystem.run { access in
             try? access.info(url, followingLinks: false, [.kind, .package]).get()
         }
-        return icon(for: url, isDirectory: info?.kind == .folder, isPackage: info?.isPackage == true)
-    }
-
-    /// 型から引くアイコン(ファイルに触らない)。Finder の行は項目そのもののアイコンだが、テキスト・フォルダでは型のアイコンと
-    /// 同じ絵になる(画素で確かめた)。独自のアイコンを付けた項目だけが違う。
-    static func icon(for url: URL, isDirectory: Bool, isPackage: Bool) -> NSImage {
-        let pathExtension = url.pathExtension
-        if isDirectory, !isPackage { return NSWorkspace.shared.icon(for: .folder) }
-        if !pathExtension.isEmpty, let type = UTType(filenameExtension: pathExtension) {
-            return NSWorkspace.shared.icon(for: type)
-        }
-        return NSWorkspace.shared.icon(for: isDirectory ? .package : .data)
+        return FileBrowserIconProvider.icon(for: url, isDirectory: info?.kind == .folder, isPackage: info?.isPackage == true)
     }
 }
 
@@ -379,7 +366,7 @@ nonisolated struct ConflictFacts: Sendable {
     /// 数える上限(大きなフォルダで尋ねるのを待たせない)。
     static let visitLimit = 10_000
 
-    /// 結合で運ぶ側から残る項目(`FileItems.merge` と同じ決め方)。
+    /// 結合で運ぶ側から残る項目(`FileItems.mergeStep`)。
     static func keptItems(merging source: URL, into destination: URL, access: borrowing FileAccess) -> KeptItems {
         var kept = KeptItems()
         var visited = 0
@@ -400,12 +387,11 @@ nonisolated struct ConflictFacts: Sendable {
             guard visited <= visitLimit else { return kept }
             let child = frame.from.appendingPathComponent(name)
             let target = frame.to.appendingPathComponent(name)
-            if !access.exists(target, followingLinks: false) {
-                note(name)
-            } else if FileItems.isMergeableFolder(child, access: access), FileItems.isMergeableFolder(target, access: access) {
+            switch FileItems.mergeStep(child, onto: target, access: access) {
+            case .new, .replace: note(name)
+            case .keep: break
+            case .descend:
                 if let names = try? FileItems.directoryEntryNames(child, access: access) { stack.append((child, target, names.sorted(), 0)) }
-            } else if FileItems.isNewer(child, than: target, access: access) {
-                note(name)
             }
         }
         return kept
@@ -427,12 +413,8 @@ struct FileBrowserProgressBar: View {
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(activity.title)
+                            TruncatedText(activity.title)
                                 .font(.system(size: 11, weight: .medium))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                // 題には項目の名前が入り、中間が省略されうる(2026-10-12)。
-                                .toolTip(activity.title)
                             // 後ろに並んでいる操作(2026-10-06 の応答性の点検 R6-1)。
                             if operations.queuedOperationCount > 0 {
                                 Text(locale.text("%lld more waiting", operations.queuedOperationCount))
@@ -459,15 +441,10 @@ struct FileBrowserProgressBar: View {
                         }
                     }
                     if activity.isCancellable {
-                        Button {
-                            operations.cancelActivity()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .toolTip("Stop")
+                        IconOnlyButton(systemImage: "xmark.circle.fill", help: "Stop") { operations.cancelActivity() }
+                            .font(.system(size: 14))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.horizontal, 10)

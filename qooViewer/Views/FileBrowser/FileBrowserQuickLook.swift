@@ -154,7 +154,7 @@ extension FileBrowserQuickLook: @preconcurrency QLPreviewPanelDataSource, @preco
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        items.indices.contains(index) ? items[index] : nil
+        items[safe: index]
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {

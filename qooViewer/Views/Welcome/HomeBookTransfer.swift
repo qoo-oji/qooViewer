@@ -237,10 +237,12 @@ enum CollectionBookAdding {
         let addedTitles: [String]
         let requestedCount: Int
         let collectionName: String
-        /// 入れなかった本の知らせ(シークレットフォルダの本・応答しない場所の本。`PendingItems.refusal`)。
+        /// 入れなかった本の知らせ(シークレットフォルダの本・応答しない場所の本 ―― `PendingItems.refusal`。足す先が消えていた)。
         var refusal: String?
         /// フォルダと同期しているコレクションなので足さなかった(CollectionRow.isSynced。2026-12-05)。
         var refusedAsSynced = false
+        /// 足した行。
+        var addedItemIDs: [UUID] = []
 
         /// 「コレクションに登録」の後の知らせの文。1 冊なら本の名前、複数なら冊数。既に入っていて足さなかった本
         /// (CollectionStore.add が弾いたもの)があれば、それも分かるようにする。
@@ -273,7 +275,7 @@ enum CollectionBookAdding {
         }
     }
 
-    /// - Returns: 登録した結果。コレクションが待っている間に消された・待つのを中止した・入れる本が無ければ nil。
+    /// - Returns: 登録した結果(`place`)。待つのを中止した・入れる本が無ければ nil。
     ///
     /// - Parameter isStillEnabled: ブックマークを作り終えた後で訊く「ライブラリ機能はまだ ON か」。OFF にされていたら登録しない
     ///   (OFF の間はコレクションの行に触らない。AppStores.applyLibraryFeature)。
@@ -293,13 +295,43 @@ enum CollectionBookAdding {
             await CollectionStore.makePendingItems(for: books, decidedNotSecret: decidedNotSecret)
         }) else { return nil }
         pending.notResponding += notResponding
-        let refusal = pending.refusal(locale: locale)
-        // 待っている間に消されたコレクションには足さない(idで引き直す。WelcomeDropHandling.handle と同じ)。
-        guard let collectionStore, let collection = collectionStore.collection(withID: collectionID) else { return nil }
-        // フォルダと同期しているコレクションへは、手では足さない(理由を知らせる。CollectionRow.isSynced)。
+        guard let collectionStore else { return nil }
+        return place(pending, in: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale)
+    }
+
+    /// 新しいコレクションを作って最初の本を入れ、表紙の抽出を頼む(「＋」とドロップの作成・「本を追加」パネルの 1 冊目)。
+    ///
+    /// - Parameter autoFolder: 名前を決めるときに選ばれていた自動登録フォルダ。行ができたこの時点で書き込む。
+    /// - Returns: 作ったコレクションと、入った本。作れなければ nil(`CollectionStore.createCollection`)。
+    static func create(
+        name: String, in library: LibraryRow, items: [CollectionStore.PendingItem], autoFolder: CollectionStore.AutoFolder?,
+        collectionStore: CollectionStore, coverExtractor: CollectionCoverExtractor
+    ) -> (collection: CollectionRow, items: [CollectionItemRow])? {
+        guard let created = collectionStore.createCollection(name: name, in: library, items: items) else { return nil }
+        if let autoFolder { collectionStore.setAutoFolder(autoFolder, for: created) }
+        let added = collectionStore.items(in: created, sort: .dateAddedAscending)
+        coverExtractor.enqueue(added)
+        return (created, added)
+    }
+
+    /// 用意のできた本を、今あるコレクションへ入れて表紙の抽出を頼む(メインで一息に済む)。**今あるコレクションへ手で足す道は、
+    /// すべてここを通る**(右クリック・左ペインへのドロップ・ホームの中のドラッグ・「本を追加」パネル。2026-12-27)。
+    ///
+    /// - 待っている間に消されたコレクションには足さない(id で引き直す。**同じ名前で作り直さない** ―― 監査 H-9)。
+    /// - フォルダと同期しているコレクションへは、手では足さない(CollectionRow.isSynced)。
+    /// - Returns: 結果。入れる本も、入れなかった理由も無ければ nil。
+    static func place(
+        _ pending: CollectionStore.PendingItems, in collectionID: UUID, collectionStore: CollectionStore,
+        coverExtractor: CollectionCoverExtractor?, locale: Locale
+    ) -> Result? {
+        guard let collection = collectionStore.collection(withID: collectionID) else {
+            return Result(addedTitles: [], requestedCount: 0, collectionName: "",
+                          refusal: WelcomeDropHandling.collectionGoneMessage(locale: locale))
+        }
         guard !collection.isSynced else {
             return Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusedAsSynced: true)
         }
+        let refusal = pending.refusal(locale: locale)
         guard !pending.items.isEmpty else {
             // 全部シークレットフォルダの本・応答しない場所の本だった(何も足さなかったことを知らせる)。
             return refusal.map { Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusal: $0) }
@@ -309,6 +341,6 @@ enum CollectionBookAdding {
         let added = collectionStore.add(pending.items, to: collection)
         coverExtractor?.enqueue(added)
         return Result(addedTitles: added.map(\.title), requestedCount: pending.items.count, collectionName: collection.name,
-                      refusal: refusal)
+                      refusal: refusal, addedItemIDs: added.map(\.id))
     }
 }

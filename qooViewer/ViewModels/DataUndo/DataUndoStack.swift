@@ -1,3 +1,4 @@
+import Combine
 import Observation
 import SwiftUI
 
@@ -9,7 +10,7 @@ import SwiftUI
 ///
 /// **本のウインドウ(ホームとビューア)ごとに 1 つ**(`AppState.dataUndo`)。見えていない所の変更を ⌘Z で戻さないため
 /// (`FileCommandStack` と同じ考え方)。ブックマーク・レイアウトの編集と履歴の削除のウインドウは、それぞれ自分のものを持つ
-/// (`DataUndoRouter`)。どの画面からも環境値 `\.dataUndoStack` で受け取る。
+/// (`UndoRouter.tool`)。どの画面からも環境値 `\.dataUndoStack` で受け取る。
 ///
 /// ウインドウを閉じると積んだものは消える。本のウインドウでは ContentView の willClose が `removeAll()` で空にし、削除したまま
 /// になっていたコレクションの表紙のファイルもそこで消す(2026-10-25。以前は積み場所ごと `AppState` と一緒に手放し、表紙は次の起動の
@@ -17,9 +18,6 @@ import SwiftUI
 /// 閉じたときに `removeAll()` で空にする(2026-10-04 の監査 BE-11)。
 @MainActor @Observable
 final class DataUndoStack {
-    /// 積む深さ。超えたら古いものから捨てる(`FileCommandStack.depth` と同じ)。
-    static let depth = 50
-
     /// 一番上の操作(編集メニューが読む)。
     struct Top: Equatable {
         /// 編集メニューに出す名前(「コレクションの削除」など。メニューは「%@を取り消す」で包む)。
@@ -66,33 +64,40 @@ final class DataUndoStack {
         @MainActor var top: Top { Top(title: step.title, isFromFileBrowserScreen: isFromFileBrowserScreen, recency: recency) }
     }
 
-    @ObservationIgnored private var undoSteps: [Entry] = []
-    @ObservationIgnored private var redoSteps: [Entry] = []
+    @ObservationIgnored private var history = UndoHistory<Entry>()
+
+    /// 積んでいる間に本が付け替えられたら、控えを新しい場所へ移すための知らせの購読(2026-10-04 の監査 BE-13)。以前は消した時点の値の
+    /// まま書き戻し、その間に改名した本では古いパスに行ができた。受けるのはここ 1 か所(2026-12-27。以前はブックマークの控えだけが
+    /// 自分で受けていた)。最初に積んだときに受け始める(`@State` の初期値として作っては捨てる分では受けない)。
+    @ObservationIgnored private var relocationSubscription: AnyCancellable?
 
     /// 削除を済ませた後に積む。新しい操作をしたらやり直し先は捨てる。
     func push(_ step: any DataUndoStep) {
-        for dropped in redoSteps { dropped.step.discard() }
-        redoSteps.removeAll()
-        undoSteps.append(Entry(step: step, isFromFileBrowserScreen: recordsOnFileBrowserScreen()))
-        if undoSteps.count > Self.depth { undoSteps.removeFirst().step.discard() }
+        if relocationSubscription == nil {
+            relocationSubscription = NotificationCenter.default.onMain(.booksDidRelocate) { [weak self] notification in
+                guard let self, let notice = BookRelocationNotice(notification) else { return }
+                for entry in history.undo + history.redo { entry.step.follow(notice) }
+            }
+        }
+        for dropped in history.push(Entry(step: step, isFromFileBrowserScreen: recordsOnFileBrowserScreen())) { dropped.step.discard() }
         publish()
     }
 
     /// ⌘Z。戻せるものは戻し、戻せなかったものは理由と一緒に知らせる(`shortfallReport`)。1 つも戻せなかった(相手が別の操作で
     /// 消えていた等)ときは、その操作を捨てる。
-    func undo() { move(from: \.undoSteps, to: \.redoSteps, isRedo: false) }
+    func undo() { move(from: \.undo, to: \.redo, isRedo: false) }
 
     /// ⇧⌘Z。扱いは `undo()` と同じ。
-    func redo() { move(from: \.redoSteps, to: \.undoSteps, isRedo: true) }
+    func redo() { move(from: \.redo, to: \.undo, isRedo: true) }
 
     private func move(
-        from: ReferenceWritableKeyPath<DataUndoStack, [Entry]>, to: ReferenceWritableKeyPath<DataUndoStack, [Entry]>, isRedo: Bool
+        from: WritableKeyPath<UndoHistory<Entry>, [Entry]>, to: WritableKeyPath<UndoHistory<Entry>, [Entry]>, isRedo: Bool
     ) {
-        guard let entry = self[keyPath: from].popLast() else { return }
+        guard let entry = history[keyPath: from].popLast() else { return }
         let outcome = isRedo ? entry.step.redo() : entry.step.undo()
         if outcome.applied {
             // 戻したことが「いちばん新しい操作」(⇧⌘Z でファイル操作のやり直しと比べるとき)。積んだ画面はそのまま。
-            self[keyPath: to].append(Entry(step: entry.step, isFromFileBrowserScreen: entry.isFromFileBrowserScreen))
+            history[keyPath: to].append(Entry(step: entry.step, isFromFileBrowserScreen: entry.isFromFileBrowserScreen))
         } else {
             entry.step.discard()
         }
@@ -112,16 +117,15 @@ final class DataUndoStack {
     /// 積んだものをすべて捨てる(道具のウインドウを閉じたとき。`OwnsDataUndoStack`)。捨てる操作の後片付け(`discard`)も済ませる
     /// ―― 深さを超えて落ちたときと同じ扱い。
     func removeAll() {
-        guard !undoSteps.isEmpty || !redoSteps.isEmpty else { return }
-        let dropped = undoSteps + redoSteps
-        undoSteps.removeAll()
-        redoSteps.removeAll()
+        let dropped = history.undo + history.redo
+        guard !dropped.isEmpty else { return }
+        history = UndoHistory()
         for entry in dropped { entry.step.discard() }
         publish()
     }
 
     private func publish() {
-        let (undo, redo) = (undoSteps.last?.top, redoSteps.last?.top)
+        let (undo, redo) = (history.undo.last?.top, history.redo.last?.top)
         if undo != undoTop { undoTop = undo }
         if redo != redoTop { redoTop = redo }
     }
@@ -177,6 +181,8 @@ protocol DataUndoStep: AnyObject {
     func undo() -> DataUndoOutcome
     /// もう一度消す(扱いは `undo()` と同じ)。
     func redo() -> DataUndoOutcome
+    /// 控えの本が付け替えられた。控えを新しい場所へ移す(`BookRelocationNotice.following`)。
+    func follow(_ notice: BookRelocationNotice)
     /// 積み場所から捨てられる(深さを超えた・やり直し先が捨てられた)。削除したままなら、後回しにしていた後片付け
     /// (コレクションの表紙のファイルを消す)をここで済ませる。
     func discard()
@@ -217,19 +223,26 @@ struct DataUndoShortfall: Identifiable, Equatable {
     }
 }
 
-/// 本のウインドウに属さない道具のウインドウ(ブックマーク・レイアウトの編集、履歴の削除)の取り消しを、編集メニューへ
-/// 渡すための仲立ち。窓がキーになったときに自分の積み場所を入れ、キーでなくなったら外す(`MetadataEditorUndoRouter` と同じ形)。
-@MainActor @Observable
-final class DataUndoRouter {
-    static let shared = DataUndoRouter()
-    weak var stack: DataUndoStack?
+/// 本のウインドウに属さないウインドウの取り消しを、編集メニューへ渡すための仲立ち。窓がキーになったときに自分の積み場所を入れ、
+/// キーでなくなったら外す。
+@MainActor
+enum UndoRouter {
+    /// 道具のウインドウ(ブックマーク・レイアウトの編集、履歴の削除)。
+    static let tool = Slot<DataUndoStack>()
+    /// メタデータの編集ウインドウ。
+    static let metadataEditor = Slot<MetadataWorkspace>()
 
-    /// 窓の `controlActiveState` の変化で呼ぶ。
-    func windowKeyStateChanged(_ state: ControlActiveState, stack: DataUndoStack) {
-        if state == .key {
-            self.stack = stack
-        } else if self.stack === stack {
-            self.stack = nil
+    @MainActor @Observable
+    final class Slot<Target: AnyObject> {
+        private(set) weak var current: Target?
+
+        /// 窓の `controlActiveState` の変化で呼ぶ。
+        func windowKeyStateChanged(_ state: ControlActiveState, _ target: Target) {
+            if state == .key { current = target } else { release(target) }
+        }
+
+        func release(_ target: Target) {
+            if current === target { current = nil }
         }
     }
 }
@@ -242,7 +255,7 @@ extension EnvironmentValues {
 
 extension View {
     /// 本のウインドウに属さない道具のウインドウに、自分の削除の取り消しの積み場所を持たせる(ブックマーク・レイアウトの編集、
-    /// 履歴の削除)。窓がキーの間だけ `DataUndoRouter` から編集メニューへつながる。
+    /// 履歴の削除)。窓がキーの間だけ `UndoRouter.tool` から編集メニューへつながる。
     func ownsDataUndoStack() -> some View {
         modifier(OwnsDataUndoStack())
     }
@@ -257,17 +270,17 @@ private struct OwnsDataUndoStack: ViewModifier {
             .environment(\.dataUndoStack, stack)
             .dataUndoShortfallSheet(stack)
             .onChange(of: controlActiveState, initial: true) { _, state in
-                DataUndoRouter.shared.windowKeyStateChanged(state, stack: stack)
+                UndoRouter.tool.windowKeyStateChanged(state, stack)
             }
             .onDisappear {
-                if DataUndoRouter.shared.stack === stack { DataUndoRouter.shared.stack = nil }
+                UndoRouter.tool.release(stack)
             }
             // **閉じたら積んだものを捨てる**(2026-10-04 の監査 BE-11。docs/09「ウインドウを閉じると消える」)。`Window` シーンは閉じても
             // `@State` を保つので、以前はこの積み場所が残り、閉じて開き直した窓で ⌘Z を押すと以前の削除が戻った(実測)。閉じたことは
             // onDisappear だけでなく窓の willClose でも受ける(View.auxiliaryWindowPresence)。
             .auxiliaryWindowPresence { presented in
                 guard !presented else { return }
-                if DataUndoRouter.shared.stack === stack { DataUndoRouter.shared.stack = nil }
+                UndoRouter.tool.release(stack)
                 stack.removeAll()
             }
     }

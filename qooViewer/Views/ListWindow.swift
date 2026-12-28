@@ -46,6 +46,15 @@ struct ListWindow<Content: View, Status: View, Tools: View>: View {
     }
 }
 
+/// 検索(と絞り込み)に合う行が無いとき。
+struct ListWindowNoMatches: View {
+    var description: LocalizedStringKey = "No book matches the current search text."
+
+    var body: some View {
+        ContentUnavailableView("No Matching Books", systemImage: "magnifyingglass", description: Text(description))
+    }
+}
+
 /// 一覧ウインドウの下部ステータスバー。
 ///
 /// 形はFinderのステータスバーに揃えてある ―― 中央寄せの小さい二次色の文字、`.bar`素材、
@@ -60,8 +69,7 @@ struct ListWindowStatusBar<Content: View>: View {
         HStack(spacing: 6) {
             content
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .secondaryNote()
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -101,9 +109,34 @@ struct ListWindowResult: View {
     var body: some View {
         if let message {
             ListWindowStatusSeparator()
-            Label(message, systemImage: didSucceed ? "checkmark.circle" : "exclamationmark.triangle")
-                .foregroundStyle(didSucceed ? Color.primary : Color.orange)
+            ResultLabel(message: message, didSucceed: didSucceed)
         }
+    }
+}
+
+/// 終わった作業の結果(成功ならチェック、失敗なら注意の三角とオレンジ)。
+struct ResultLabel: View {
+    let message: String
+    let didSucceed: Bool
+
+    var body: some View {
+        Label(message, systemImage: didSucceed ? "checkmark.circle" : "exclamationmark.triangle")
+            .foregroundStyle(didSucceed ? Color.primary : Color.orange)
+    }
+}
+
+/// ツールバーの「選択した項目を削除…」。
+struct DeleteSelectedButton: View {
+    let selected: Set<String>
+    @Binding var pendingDeletion: PendingListDeletion?
+
+    var body: some View {
+        Button("Delete Selected…", systemImage: "trash", role: .destructive) {
+            pendingDeletion = PendingListDeletion(name: nil, ids: Array(selected))
+        }
+        .labelStyle(.titleAndIcon)
+        .toolTip("Delete Selected…")
+        .disabled(selected.isEmpty)
     }
 }
 
@@ -150,6 +183,47 @@ struct SelectAllToggle: View {
         .toggleStyle(.button)
         .labelStyle(.titleAndIcon)
         .toolTip("Select All / Deselect All")
+    }
+}
+
+/// 見出しの無い列(チェックボックス・行ごとの削除ボタン)。幅の変更・並べ替え・非表示のいずれもさせない。
+/// 空のLocalizedStringKeyを文字列カタログへ登録させたくないため、見出しはText(verbatim:)で書く。
+@MainActor
+func listControlColumn<Row: Identifiable>(
+    width: CGFloat, @ViewBuilder cell: @escaping (Row) -> some View
+) -> some TableColumnContent<Row, Never> {
+    TableColumn(Text(verbatim: "")) { (row: Row) in cell(row) }
+        .fixedListColumn(width: width)
+}
+
+extension TableColumn {
+    /// 幅を変えられる一覧の列。並べ替え・非表示はさせない。
+    func listColumn(_ id: String, min: CGFloat, ideal: CGFloat) -> some TableColumnContent<RowValue, Sort> {
+        width(min: min, ideal: ideal)
+            .customizationID(id)
+            .disabledCustomizationBehavior([.reorder, .visibility])
+    }
+
+    /// 幅の決まった一覧の列。
+    func fixedListColumn(width: CGFloat) -> some TableColumnContent<RowValue, Sort> {
+        self.width(width).disabledCustomizationBehavior(.all)
+    }
+}
+
+/// 本のパスと形式のバッジのセル。長いパスは中央を省く(先頭 ―― どのフォルダの下か ―― と末尾のファイル名は、どちらも見分けるのに要る)。
+struct BookPathCell: View {
+    let bookID: String
+    /// パスの前のアイコン。
+    var systemImage: String?
+    /// ドラッグで選んでコピーできるか。
+    var isSelectable = true
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let systemImage { Image(systemName: systemImage).foregroundStyle(.secondary) }
+            if isSelectable { TruncatedText(bookID).textSelection(.enabled) } else { TruncatedText(bookID) }
+            FormatBadgeView(bookID: bookID)
+        }
     }
 }
 
@@ -217,6 +291,13 @@ extension View {
 extension Text {
     /// 説明・補足の文字の見た目。
     func secondaryNote(_ font: Font = .caption) -> Text {
+        self.font(font).foregroundStyle(.secondary)
+    }
+}
+
+extension View {
+    /// 同じ見た目を、文字だけでないもの(記号つきの説明・全体を出すツールチップつきの文字)に。
+    func secondaryNote(_ font: Font? = .caption) -> some View {
         self.font(font).foregroundStyle(.secondary)
     }
 }

@@ -44,23 +44,22 @@ nonisolated enum PageFileName {
     }
 
     /// `used` に無い名前を決めて `used` へ加える。名前が空なら `fallback`。
-    /// 大文字小文字だけが違う名前もぶつかったとみなす(大文字小文字を区別しないファイルシステムへ展開するとぶつかる。表紙の zip が
+    /// 大文字小文字だけが違う名前もぶつかったとみなす(`used` は `FileNameValidation.foldedForComparison` で畳んだ名前。大文字小文字を区別しないファイルシステムへ展開するとぶつかる。表紙の zip が
     /// 先に畳んで比べていたのに、CBZ・EPUB は比べていなかった)。
     static func unique(
         base: String, extension ext: String, numbering: Numbering, fallback: String = "page", used: inout Set<String>
     ) -> String {
         let base = base.isEmpty ? fallback : base
-        var candidate = "\(base).\(ext)"
-        var suffix = 2
-        while used.contains(candidate.lowercased()) {
+        // 番号 1 は番号の無い名前。
+        let name = FileNameValidation.firstAvailable(from: 1, { number in
             switch numbering {
-            case .hyphen: candidate = "\(base)-\(suffix).\(ext)"
-            case .parenthesized: candidate = "\(base) (\(suffix)).\(ext)"
+            case _ where number == 1: "\(base).\(ext)"
+            case .hyphen: "\(base)-\(number).\(ext)"
+            case .parenthesized: "\(base) (\(number)).\(ext)"
             }
-            suffix += 1
-        }
-        used.insert(candidate.lowercased())
-        return candidate
+        }, isTaken: { used.contains(FileNameValidation.foldedForComparison($0)) }).name
+        used.insert(FileNameValidation.foldedForComparison(name))
+        return name
     }
 }
 

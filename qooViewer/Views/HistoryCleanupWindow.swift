@@ -55,16 +55,12 @@ struct HistoryCleanupWindow: View {
 
     var body: some View {
         ListWindow(searchText: $searchText) {
-            if shownEntries.isEmpty {
+            if recentFiles.entries.isEmpty {
                 ContentUnavailableView(
-                    recentFiles.entries.isEmpty ? "No History Entries" : "No Matching Books",
-                    systemImage: recentFiles.entries.isEmpty ? "clock" : "magnifyingglass",
-                    description: Text(
-                        recentFiles.entries.isEmpty
-                            ? "qooViewer hasn't recorded any book you opened yet."
-                            : "No book matches the current search text."
-                    )
+                    "No History Entries", systemImage: "clock", description: Text("qooViewer hasn't recorded any book you opened yet.")
                 )
+            } else if shownEntries.isEmpty {
+                ListWindowNoMatches()
             } else {
                 entryTable
             }
@@ -80,12 +76,7 @@ struct HistoryCleanupWindow: View {
             SelectAllToggle(isOn: $selectedPaths[containsEvery: shownEntries.map(\.id)])
                 .disabled(shownEntries.isEmpty)
 
-            Button("Delete Selected…", systemImage: "trash", role: .destructive) {
-                pendingDeletion = PendingListDeletion(name: nil, ids: Array(selectedPaths))
-            }
-            .labelStyle(.titleAndIcon)
-            .toolTip("Delete Selected…")
-            .disabled(selectedPaths.isEmpty)
+            DeleteSelectedButton(selected: selectedPaths, pendingDeletion: $pendingDeletion)
         }
         .autoSizesColumns(rowCount: recentFiles.entries.count, isDone: $didAutoSizeColumns) {
             pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: recentFiles.entries.map(\.path))
@@ -95,6 +86,13 @@ struct HistoryCleanupWindow: View {
         // チェックが付いた状態で現れることになる。
         .onChange(of: recentFiles.entries) { _, entries in
             selectedPaths.formIntersection(entries.map(\.id))
+        }
+        // 閉じたら、確認の相手・選択・検索を捨てる(`Window` シーンは閉じても @State が残る ―― LibraryCleanupWindow と同じ)。
+        .auxiliaryWindowPresence { isPresented in
+            guard !isPresented else { return }
+            pendingDeletion = nil
+            selectedPaths = []
+            searchText = ""
         }
         .alert(item: $pendingDeletion) { deletion in
             Alert(
@@ -124,44 +122,24 @@ struct HistoryCleanupWindow: View {
     /// (チェックボックス → 内容 → 行ごとの削除ボタン)もあちらと揃えてある。
     private var entryTable: some View {
         Table(shownEntries, columnCustomization: $columnCustomization) {
-            // 見出しの無いチェックボックス列。空のLocalizedStringKeyを文字列カタログへ
-            // 登録させたくないためText(verbatim:)で書く(LibraryCleanupWindow/
-            // ExportWindowContentの同じ列と同じ書き方)。
-            TableColumn(Text(verbatim: "")) { entry in
+            listControlColumn(width: ListSelectionCell.width) { entry in
                 ListSelectionCell(name: entry.displayName, isOn: $selectedPaths[contains: entry.id])
             }
-            .width(ListSelectionCell.width)
-            .disabledCustomizationBehavior(.all)
 
             // 表示するのはフルパス1列だけ(「本ごとの保存データの削除」でファイル名の列が
             // パスの末尾と重複していたという指摘を受けた形に揃える)。
-            // 長いパスは中央を省略する。先頭(どのフォルダの下か)と末尾(ファイル名)は
-            // どちらも項目を見分けるのに必要なため、両端を残す。
             TableColumn("Path") { entry in
-                HStack(spacing: 4) {
-                    // フォルダとファイルの区別。entry.isDirectoryはキャッシュ済みの値で、
-                    // 参照してもファイルアクセスは発生しない(RecentFilesStore.Entry参照)。
-                    Image(systemName: entry.isDirectory ? "folder" : "doc")
-                        .foregroundStyle(.secondary)
-                    Text(entry.path)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .toolTip(entry.path)
-                    FormatBadgeView(bookID: entry.path)
-                }
+                // フォルダとファイルの区別。entry.isDirectoryはキャッシュ済みの値で、
+                // 参照してもファイルアクセスは発生しない(RecentFilesStore.Entry参照)。
+                BookPathCell(bookID: entry.path, systemImage: entry.isDirectory ? "folder" : "doc")
             }
-            .width(min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
-            .customizationID("path")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("path", min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
 
-            TableColumn(Text(verbatim: "")) { entry in
+            listControlColumn(width: ListRowDeleteButton.columnWidth(locale)) { entry in
                 ListRowDeleteButton {
                     pendingDeletion = PendingListDeletion(name: entry.displayName, ids: [entry.id])
                 }
             }
-            .width(ListRowDeleteButton.columnWidth(locale))
-            .disabledCustomizationBehavior(.all)
         }
         .id(didAutoSizeColumns)
     }

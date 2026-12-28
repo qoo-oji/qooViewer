@@ -282,11 +282,9 @@ final class MetadataEditorModel {
                 // 並ぶと、古い写しが後から当たり、元のパスへ戻った保存データを実在しない先へ ―― 入れ替えでは別の本へ ―― 移した。
                 // 灰色だけを合わせる。この変更で移った本は灰色にしない(行は付け替えの知らせで新しいパスへ移る ―― 灰色にすると、
                 // 移した先の行まで灰色で運ばれる)。アプリの外で動いていた本は灰色のまま残る(窓を開き直したときの全冊の確かめが付け替える)。
-                let displaced = change.displacedPathSet
                 let relocator = change.relocator()
                 let missing = Set(located.filter { bookID, location in
-                    location.result == .missing
-                        && !(FileSystemChange.mayAffect(bookID, displaced: displaced) && relocator.relocatedPath(for: bookID) != nil)
+                    location.result == .missing && relocator.relocatedPath(for: bookID) == nil
                 }.map(\.0))
                 guard let workspace else { return }
                 workspace.setMissing(missing.filter(workspace.contains), among: Set(located.map(\.0)))
@@ -412,7 +410,7 @@ final class MetadataEditorModel {
         observers = []
         goneAwaitingRelocation = []
         cancelExistenceChecks()
-        if MetadataEditorUndoRouter.shared.workspace === workspace { MetadataEditorUndoRouter.shared.workspace = nil }
+        if let workspace { UndoRouter.metadataEditor.release(workspace) }
         workspace = nil
     }
 
@@ -424,14 +422,6 @@ final class MetadataEditorModel {
         close()
         rulesPicked.set([])
     }
-}
-
-/// 編集メニューの「取り消す」「やり直す」を、メタデータの編集ウインドウが前にあるときはこの窓の操作へ流すための仲立ち。
-/// 窓がキーになったときに自分の中身を入れ、キーでなくなったら外す(QooViewerApp の undoRedo の置き換え)。
-@MainActor @Observable
-final class MetadataEditorUndoRouter {
-    static let shared = MetadataEditorUndoRouter()
-    weak var workspace: MetadataWorkspace?
 }
 
 /// 編集メニューの「メタデータの編集…」から、窓を開くときに「この本を選んで見せて」と頼むための置き場
@@ -482,10 +472,7 @@ struct MetadataEditorContent: View {
             ListWindowStatusBar {
                 Text(verbatim: "%1$lld / %2$lld books".ui(workspace.visibleCount, workspace.books.count))
                 // 数えるのは操作が効く本(見えている行のうち選んでいるもの。監査 MD-4)。
-                if !workspace.selectedBooks.isEmpty {
-                    ListWindowStatusSeparator()
-                    Text(verbatim: "%lld selected".ui(workspace.selectedBooks.count))
-                }
+                ListWindowSelectedCount(count: workspace.selectedBooks.count)
             }
         }
         .hardTopScrollEdgeEffect()
@@ -523,12 +510,7 @@ struct MetadataEditorContent: View {
         }
         // 規則の窓で変えた内容は、メタデータ生成が読み直して届ける(MetadataWorkspace.generatorDidUpdate)。
         .onChange(of: controlActiveState, initial: true) { _, state in
-            let router = MetadataEditorUndoRouter.shared
-            if state == .key {
-                router.workspace = workspace
-            } else if router.workspace === workspace {
-                router.workspace = nil
-            }
+            UndoRouter.metadataEditor.windowKeyStateChanged(state, workspace)
         }
         .alert(isPresented: Binding(get: { rulesStore.storageIssueText != nil },
                                     set: { if !$0 { rulesStore.dismissStorageIssue() } })) {
@@ -575,14 +557,9 @@ enum MetadataEditorToolbarItems {
         }
         // 並びは利用者の指示(2026-09-21): すべて選択・メタデータを再生成・ロック・解析の設定・抽出の設定・対象外のフォルダ。
         ToolbarItem {
-            Button { workspace?.toggleSelectAll() } label: {
-                Label(workspace?.isEveryVisibleBookSelected == true ? "Deselect All" : "Select All",
-                      systemImage: "checkmark.rectangle.stack")
-            }
-            // ほかのボタンと同じく文字も出す(絵だけでは何のボタンか分からない)。
-            .labelStyle(.titleAndIcon)
-            .disabled((workspace?.visibleCount ?? 0) == 0)
-            .toolTip("Select All / Deselect All")
+            SelectAllToggle(isOn: Binding(
+                get: { workspace?.isEveryVisibleBookSelected == true }, set: { _ in workspace?.toggleSelectAll() }))
+                .disabled((workspace?.visibleCount ?? 0) == 0)
         }
         ToolbarItem {
             Button("Regenerate Metadata", systemImage: "arrow.triangle.2.circlepath") { requestRegenerate() }
@@ -878,7 +855,7 @@ struct MetadataBookTableView: View {
     /// 直した値の入れ先は、右クリックと同じ口(取り消しも同じ 1 手)。**押した 1 冊だけ**に入る。
     private func commit(_ column: MetadataBookTable.Column, _ line: Int, _ value: String, original: String,
                         for book: MetadataBookRow) {
-        let text = value.trimmingCharacters(in: .whitespaces)
+        let text = value.trimmed
         switch column {
         case .lock, .fileName, .cover:
             return
@@ -1039,7 +1016,7 @@ struct MetadataBookTableView: View {
                 if !urls.isEmpty {
                     if let (path, failure) = zip(paths, located).lazy.compactMap({ path, status in BookOpenFailure(status).map { (path, $0) } })
                         .first(where: { $0.1 != .unreadable }) {
-                        toast.show(failure.toast(name: URL(filePath: path).lastPathComponent, locale: locale))
+                        toast.show(failure.toast(name: BookFileName.fileName(forBookID: path), locale: locale))
                     }
                     // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
                     // スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
@@ -1048,15 +1025,12 @@ struct MetadataBookTableView: View {
                 // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
                 // 2026-10-11 の規約監査)。
                 let found = await FileSystem.each(paths, at: \.self) { path, access -> URL? in
-                    var folder = URL(filePath: path).deletingLastPathComponent()
-                    while folder.path != "/" && !access.exists(folder, followingLinks: true) {
-                        folder = folder.deletingLastPathComponent()
-                    }
+                    let folder = FileOperationPreflight.nearestExistingFolder(
+                        atOrAbove: URL(filePath: path).deletingLastPathComponent(), access: access)
                     return folder.path == "/" ? nil : folder
                 }
                 guard !Task.isCancelled else { return }
-                var folders: [URL] = []
-                for case let folder?? in found where !folders.contains(folder) { folders.append(folder) }
+                let folders = found.compactMap { $0 ?? nil }.uniqued(by: \.self)
                 let stalled = zip(paths, found).filter { $1 == nil }.map { URL(filePath: $0.0) }
                 if let message = BookOpenFailure.notRespondingMessage(stalled, locale: locale) {
                     toast.show(message.quotedForToast(locale: locale))
@@ -1067,7 +1041,7 @@ struct MetadataBookTableView: View {
             }
         })
         items.append(.item(title: "Copy File Name".ui) {
-            let names = ids.sorted().map { URL(fileURLWithPath: $0, isDirectory: false).lastPathComponent }
+            let names = ids.sorted().map(BookFileName.fileName)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
         })
@@ -1081,7 +1055,7 @@ extension MetadataBookTableView {
     /// 編集ウインドウと同じ StoredBookLocator。以前は解決できないと素のパスで新しい窓を開き、窓の中でエラーにした)。
     fileprivate func openBook(_ book: MetadataBookRow) {
         let records = model.metadataStore.records
-        let name = URL(fileURLWithPath: book.id, isDirectory: false).lastPathComponent
+        let name = BookFileName.fileName(forBookID: book.id)
         let locale = preferences.effectiveLocale
         pendingOpen.startInNewWindow { @MainActor in
             // 利用者が頼んだ「開く」なので `.userOpen`(繋がっていないボリュームへも繋ぎに行く)。
@@ -1179,7 +1153,7 @@ struct MetadataEditorSheetView: View {
 
     private var canApply: Bool {
         switch sheet {
-        case .series(let ids): !text.trimmingCharacters(in: .whitespaces).isEmpty || workspace.suggestedSeriesName(for: ids) != nil
+        case .series(let ids): text.nonBlank != nil || workspace.suggestedSeriesName(for: ids) != nil
         default: true
         }
     }
@@ -1192,11 +1166,10 @@ struct MetadataEditorSheetView: View {
     }
 
     private func apply() {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let trimmed = text.trimmed
         switch sheet {
         case .series(let ids):
-            let name = trimmed.isEmpty ? (workspace.suggestedSeriesName(for: ids) ?? "") : trimmed
-            if !name.isEmpty { applySeries(name, ids) }
+            if let name = text.nonBlank ?? workspace.suggestedSeriesName(for: ids)?.nonBlank { applySeries(name, ids) }
         case .numbering(let ids):
             workspace.numberSequentially(ids, start: start, width: width)
         case .field(.series, let ids):

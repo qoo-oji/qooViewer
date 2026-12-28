@@ -94,15 +94,26 @@ nonisolated extension FileAccess {
                 throw ItemProblem(foundationError: error)
             }
         }
-        guard let range else {
-            do {
-                let source = try LocalFileSource(url: url)
-                return try source.read(at: 0, count: Int(clamping: source.size))
-            } catch {
-                throw ItemProblem(errno: error.errnoCode)
-            }
+        guard let range else { return try read(url, limit: .max) ?? Data() }
+        return try FileSystem.read(url, range: range)
+    }
+
+    /// `url` の中身全体。`limit` バイトより大きければ読まずに nil(巨大なファイルをメモリへ載せない)。
+    func read(_ url: URL, limit: Int) throws(ItemProblem) -> Data? {
+        do {
+            let source = try LocalFileSource(url: url)
+            guard source.size <= limit else { return nil }
+            return try source.read(at: 0, count: Int(clamping: source.size))
+        } catch {
+            throw ItemProblem(errno: error.errnoCode)
         }
-        let file = try FileSystem.openForReading(url)
+    }
+}
+
+nonisolated extension FileSystem {
+    /// `url` の範囲を読む(`FileAccess.read(_:range:)` の本体。取っ手の届かない所 ―― ブロックしてよいスレッドで同期に動く部品の中 ―― も使う)。
+    static func read(_ url: URL, range: Range<UInt64>) throws(ItemProblem) -> Data {
+        let file = try openForReading(url)
         guard !range.isEmpty, range.lowerBound < UInt64(file.size) else { return Data() }
         var data = Data(count: Int(min(UInt64(range.count), UInt64(file.size) - range.lowerBound)))
         let read = data.withUnsafeMutableBytes { file.read(at: Int64(range.lowerBound), into: $0) }
@@ -314,6 +325,22 @@ nonisolated func preadFully(fd: Int32, offset: UInt64, count: Int, size: UInt64)
     return data
 }
 
+/// `data` を `offset` から、短い書き込みを繰り返して書き切る。成功なら 0、失敗ならその errno。
+nonisolated func pwriteFully(fd: Int32, offset: UInt64, _ data: Data) -> Int32 {
+    data.withUnsafeBytes { buffer in
+        var done = 0
+        while done < buffer.count {
+            let n = pwrite(fd, buffer.baseAddress! + done, buffer.count - done, off_t(offset) + off_t(done))
+            if n < 0 {
+                if errno == EINTR { continue }
+                return errno
+            }
+            done += n
+        }
+        return 0
+    }
+}
+
 /// ネットワークボリューム上のファイルを、手元の一時ファイルへ写しながら読む「読み込み層」。
 ///
 /// ■ なぜ要るのか(.claude/plans/network-volume-study.md)
@@ -404,12 +431,8 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
         self.blockSize = blockSize
         self.readAhead = readAhead
         self.backgroundChunk = max(blockSize, backgroundChunk)
-        if let cacheDirectory {
-            try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-            cacheURL = cacheDirectory.appendingPathComponent(UUID().uuidString + ".staged")
-        } else {
-            cacheURL = TemporaryFileStore.makeFileURL(extension: TemporaryFileStore.stagedFileExtension)
-        }
+        cacheURL = try TemporaryFileStore.makeFileURL(
+            extension: TemporaryFileStore.stagedFileExtension, in: cacheDirectory ?? TemporaryFileStore.sessionDirectory)
         let blocks = Int((size + UInt64(blockSize) - 1) / UInt64(blockSize))
         present = Array(repeating: false, count: blocks)
     }
@@ -613,18 +636,8 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
         let data = try remote.read(at: start, count: length)
         // 読んでいる間にファイルが短くなった(サーバ側で書き換えられた)。中途半端なブロックを手元に置かない。
         guard data.count == length else { throw RandomAccessSourceError.readFailed(EIO) }
-        try data.withUnsafeBytes { buffer in
-            guard let base = buffer.baseAddress else { return }
-            var done = 0
-            while done < length {
-                let n = pwrite(cfd, base + done, length - done, off_t(start) + off_t(done))
-                if n < 0 {
-                    if errno == EINTR { continue }
-                    throw RandomAccessSourceError.cacheWriteFailed(errno)
-                }
-                done += n
-            }
-        }
+        let code = pwriteFully(fd: cfd, offset: start, data)
+        guard code == 0 else { throw RandomAccessSourceError.cacheWriteFailed(code) }
     }
 
     // MARK: - 裏の取り寄せ
@@ -782,8 +795,7 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
     /// 本を閉じた直後は、ここが猶予の間その書庫の記述子を持っているので、アンマウントが「使用中」で失敗した)。使っている
     /// 読み手がいるもの(開いている本)は、読み手が持つので残る。
     func releaseHolds(onVolume mountPoint: String) {
-        let prefix = mountPoint.hasSuffix("/") ? mountPoint : mountPoint + "/"
-        releaseHolds { key, _ in key.split(separator: "|", maxSplits: 1).first?.hasPrefix(prefix) == true }
+        releaseHolds { key, _ in PlaceKey.path(String(key.prefix { $0 != "|" }), isAtOrUnder: mountPoint) }
     }
 
     /// `lock` を持って呼ぶ。

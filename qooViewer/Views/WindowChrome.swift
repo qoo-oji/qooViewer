@@ -31,13 +31,8 @@ enum WindowTitleBarColor {
     /// (WindowAccessor と設定の変化の両方から呼ばれる)。
     static func apply(_ color: RGBColorValue?, to window: NSWindow) {
         if let color {
-            // RGBColorValue は sRGB の値(型コメント参照)なので、sRGB として組み立てる。
-            window.backgroundColor = NSColor(
-                srgbRed: CGFloat(color.red) / 255,
-                green: CGFloat(color.green) / 255,
-                blue: CGFloat(color.blue) / 255,
-                alpha: 1
-            )
+            // RGBColorValue は sRGB の値(型コメント参照)。
+            window.backgroundColor = NSColor(color.color)
         } else {
             window.backgroundColor = .windowBackgroundColor
         }

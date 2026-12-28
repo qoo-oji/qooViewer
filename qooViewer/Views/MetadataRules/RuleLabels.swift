@@ -9,6 +9,9 @@ enum RuleLabels {
         var help: String = ""
     }
 
+    /// 選択肢の表示名。既定の選択肢にはその印を添える。
+    static func option(_ title: String, isDefault: Bool) -> String { isDefault ? "%@ (default)".ui(title.ui) : title.ui }
+
     // MARK: - 方針
 
     static let policies: [String: Item] = [

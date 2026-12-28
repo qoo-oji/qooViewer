@@ -14,7 +14,6 @@ extension LibraryImportExportService {
     static func exportLayouts(stores: Stores) async -> ([ExportedBookLayoutEntry], [String]) {
         // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
         var entries: [ExportedBookLayoutEntry] = []
-        var probes: [(bookmarkData: Data?, bookID: String, volumeUUID: String?, needsIdentifier: Bool)] = []
         // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
         let anchors = stores.layouts.records.anchorsNow(for: Array(stores.layouts.layoutBookIDs))
         for bookID in stores.layouts.layoutBookIDs {
@@ -23,9 +22,6 @@ extension LibraryImportExportService {
             let rotations = stores.layouts.pageRotations(forBookID: bookID)
             guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
 
-            let fileNodeIdentifier = anchors[bookID]?.fileNodeIdentifier
-            probes.append((anchors[bookID]?.bookmarkData, bookID, fileNodeIdentifier?.volumeUUID, fileNodeIdentifier == nil))
-
             var pages: [String: ExportedPageState] = [:]
             for override in overrides {
                 pages[override.pageKey] = ExportedPageState(state: override.state.rawValue)
@@ -33,9 +29,6 @@ extension LibraryImportExportService {
             entries.append(
                 ExportedBookLayoutEntry(
                     bookID: bookID,
-                    inodeNumber: fileNodeIdentifier?.inodeNumber,
-                    volumeDeviceNumber: fileNodeIdentifier?.volumeDeviceNumber,
-                    volumeUUID: fileNodeIdentifier?.volumeUUID,
                     name: anchors[bookID]?.name,
                     layout: ExportedBookLayout(
                         readingDirection: settings?.readingDirectionOverride?.stableID,
@@ -44,38 +37,18 @@ extension LibraryImportExportService {
                         pages: pages.isEmpty ? nil : pages,
                         rotations: rotations.isEmpty ? nil : rotations
                     )
-                )
+                ).identified(by: anchors[bookID]?.fileNodeIdentifier)
             )
-        }
-
-        // (見つかったか, 今の識別子)。識別子は記録に無い本だけ求める。
-        let volumes = ItemStatus.Volumes.current()
-        let probed = await FileSystem.each(probes, at: \.bookID) { probe, access -> (found: Bool, identifier: FileNodeIdentifier?) in
-            guard let url = ItemStatus.judge(
-                .init(recordedPath: probe.bookID, bookmark: probe.bookmarkData, volumeUUID: probe.volumeUUID), volumes: volumes,
-                access: access).trackedURL else {
-                return (false, nil)
-            }
-            guard probe.needsIdentifier else { return (true, nil) }
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            return (true, FileNodeIdentifier.current(for: url, access: access))
         }
 
         // ユーザー要望: ファイルが見つからなかった本のパスを、書き出しの画面の下にまとめて出すために
         // 集めておく(レイアウト設定自体は従来通り、実ファイルの有無に関わらずエクスポートする)。
         var skipped: [String] = []
         // 応答しない場所の本は「見つからなかった」に並べない。
-        for case (let index, let result?) in probed.enumerated() {
-            let bookID = probes[index].bookID
-            if let identifier = result.identifier {
-                entries[index].fileNodeIdentifier = identifier
-                stores.layouts.records.backfill(bookID, identifier: identifier, recording: .kept)  // 行のある本の記録を補うだけ
-            }
+        for case (let index, let result?) in await StoredBookLocator.identify(entries.map(\.bookID), records: stores.layouts.records).enumerated() {
+            if let identifier = result.identifier { entries[index].fileNodeIdentifier = identifier }
             // 「見つからなかったファイル」に並べるのは鍵がファイルを指す本だけ(StackNest から渡された本は置き場所を持たない)。
-            if !result.found, PlaceKey.pointsToFile(bookID) {
-                skipped.append(bookID)
-            }
+            if !result.isFound, PlaceKey.pointsToFile(entries[index].bookID) { skipped.append(entries[index].bookID) }
         }
         return (entries, skipped)
     }
@@ -85,17 +58,17 @@ extension LibraryImportExportService {
         stores: Stores,
         cachesPageList: Bool, summary: inout ImportSummary
     ) async {
+        let follower = BookIDFollower()  // ほかの本を読み込んでいる間に移った本は、移った先へ
         for entry in layouts {
             // 本を読み込めないとき(見つからない本・ファイルでない本)は、JSON の鍵のまま足す(読書状態と同じ形。2026-12-21 ―― 以前は
             // 飛ばしていた)。指紋は記録せず、ブックマークの振り直しもしない(本を開いたときに既存の経路が埋める)。
-            let book = await loadBook(
-                bookID: entry.bookID, fileNodeIdentifier: entry.fileNodeIdentifier,
+            let (bookID, book) = await loadBook(
+                bookID: follower.current(of: entry.bookID), fileNodeIdentifier: entry.fileNodeIdentifier,
                 stores: stores,
                 cachesPageList: cachesPageList, makesBookmark: true
             )
             // ファイルノード識別子による解決の結果、実際のbookID(book.id)がJSON上のbookIDと
-            // 異なることがある(リネーム・移動後)。以降はすべてbook.id(実際の現在のパス)を使う。
-            let bookID = book?.id ?? entry.bookID
+            // 異なることがある(リネーム・移動後)。以降はすべてbookID(実際の現在のパス)を使う。
             // シークレットフォルダの本は、上書きで消す前に飛ばす(ブックマークと同じ)。
             let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
             guard recording == .kept else {

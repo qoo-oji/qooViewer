@@ -122,7 +122,7 @@ struct BulkRenameBookmarksSheet: View {
         // キャッシュのEntryはpageOrderSourceを持たないため、bookID(パス)の拡張子から判定する
         // (BookExportViewModel.resolveDefaultCoverNameと同じ)。
         let pageOrderSource: PageOrderSource =
-            (isPDFFile(bookID) || isEpubFile(bookID)) ? .document : .fileName
+            .assumed(forBookID: bookID)
         return EffectivePageOrder.orderedPages(
             for: cached.pages, pageOrderSource: pageOrderSource,
             pageOrderOverride: settings?.pageOrderOverride, excludedKeys: excludedKeys
@@ -268,15 +268,11 @@ struct BulkRenameBookmarksSheet: View {
                     let originalColumnWidth = Self.previewOriginalColumnWidth(for: items.map(\.originalName))
                     ForEach(items, id: \.id) { item in
                         HStack(spacing: 6) {
-                            Text(item.originalName)
+                            TruncatedText(item.originalName)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .toolTip(item.originalName)
                                 .frame(width: originalColumnWidth, alignment: .leading)
                             Image(systemName: "arrow.right")
-                                .foregroundStyle(.secondary)
-                                .font(.caption2)
+                                .secondaryNote(.caption2)
                             Text(item.newName)
                                 .lineLimit(1)
                                 .toolTip(item.newName)
@@ -293,9 +289,7 @@ struct BulkRenameBookmarksSheet: View {
     /// プレビューの「変更前の名前」列の幅。いちばん長い名前に合わせつつ、極端に長い名前が
     /// 1件あるだけでシートが横に広がらないよう上限を設ける(超えた名前は中略表示)。
     private static func previewOriginalColumnWidth(for names: [String]) -> CGFloat {
-        let font = NSFont.preferredFont(forTextStyle: .caption1)
-        let widest = names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        return min(220, max(80, widest.rounded(.up)))
+        (80...220).clamping(names.widest(in: .preferredFont(forTextStyle: .caption1)).rounded(.up))
     }
 
     /// 前後の文字列ボタンの幅。全角文字5文字ぶんを切り詰めずに表示できる余裕を持たせてある
@@ -437,25 +431,15 @@ struct BulkRenameBookmarksSheet: View {
         // 2026-10-06 に移してあった)。DB を読む部分だけをここで済ませ、Sendable な値だけを渡す。
         //
         // 応答しない場所の本は識別子なしで作る(以前もそうだったように、識別子は無くてよい)。待っている間に本が移ったら、
-        // 移った先の bookID へ書く(`BookIDFollower`。2026-10-11 のレビュー)。
+        // 移った先の bookID へ書く(`BookmarkStore.addBookmark(toUnopenedBook:…)`。2026-10-11 のレビュー)。
         let records = layoutStore.records
-        let follower = BookIDFollower(bookID)
         Task {
-            let lookup = await StoredBookLocator.fileNodeIdentifier(forBookID: bookID, records: records)
-            let target = follower.current
-            // 移っていたら、古い場所で求めた識別子は使わない(別のボリュームへ写して消した本では消えたファイルのもの)。
-            let fileNodeIdentifier = target == bookID ? lookup : nil
             // pageKey: 鍵なしで作ると「1.36以前の番号だけの行」と区別が付かず、次に本を
             // 開いたときに番号0が従来順として解釈される(並びが入れ替わる命名の本では、
             // 実効順の1ページ目=表紙とは別のページに化ける。coverPageKeyのコメント参照)。
-            // フォルダの本は表紙のページの鍵も絶対パス(PageKeyRelocation)。
-            let targetCoverKey = coverPageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: target) ?? $0 }
-            store.addBookmark(
-                bookID: target, pageIndex: 0, pageKey: targetCoverKey,
-                name: options.coverName,
-                anchors: BookRowAnchors(fileNodeIdentifier: fileNodeIdentifier),
-                recording: Recording.of(bookID: target, leavesNoRecord: false)
-            )
+            let (target, targetCoverKey) = await store.addBookmark(
+                toUnopenedBook: bookID, pageIndex: 0, pageKey: coverPageKey, name: options.coverName, records: records,
+                recording: { Recording.of(bookID: $0, leavesNoRecord: false) })
             let sorted = store.bookmarks(forBookID: target).sorted { $0.pageIndex < $1.pageIndex }
             Self.rename(sorted, bookID: target, coverPageKey: targetCoverKey, options: options, store: store)
         }

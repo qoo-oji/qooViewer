@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// ファイルブラウザを表示している間の「移動」メニューの中身(改善要望7 段階4 の追加要望、2026-09-13)。
 ///
@@ -135,18 +134,7 @@ struct FileBrowserGoToFolderSheet: View {
                     .font(.system(size: 17))
                     .onSubmit(go)
                     .onChange(of: path) { _, _ in errorKey = nil }
-                if !path.isEmpty {
-                    Button {
-                        path = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .toolTip("Clear")
-                    .accessibilityLabel(Text("Clear"))
-                }
+                ClearTextButton(text: $path, iconSize: 16)
             }
             .padding(.horizontal, 14)
             .frame(height: 46)
@@ -165,7 +153,7 @@ struct FileBrowserGoToFolderSheet: View {
                                     go()
                                 } label: {
                                     HStack(spacing: 6) {
-                                        Image(nsImage: NSWorkspace.shared.icon(for: .folder))
+                                        Image(nsImage: FileBrowserIconProvider.folderIcon)
                                             .resizable()
                                             .frame(width: 16, height: 16)
                                         Text(verbatim: folder.lastPathComponent)
@@ -218,16 +206,16 @@ struct FileBrowserGoToFolderSheet: View {
         }
         let endsWithSlash = typed.hasSuffix("/")
         let parent = endsWithSlash ? target : target.deletingLastPathComponent()
-        let prefix = endsWithSlash ? "" : target.lastPathComponent
+        let prefix = endsWithSlash ? "" : FileNameValidation.foldedForComparison(target.lastPathComponent)
         let found = await FileSystem.read(at: parent, urgency: .soon) { access -> [URL] in
             guard !DirectoryProbe.isPrivacyProtected(parent), !FileSystem.volumes().traits(of: parent).mayStall else { return [] }
             guard let items = try? access.list(parent, ListOptions(), [.kind, .package]) else { return [] }
             return items.filter { item in
                 item.info.kind == .folder && item.info.isPackage != true
-                    && (prefix.isEmpty || item.name.lowercased().hasPrefix(prefix.lowercased()))
+                    && (prefix.isEmpty || FileNameValidation.foldedForComparison(item.name).hasPrefix(prefix))
             }
             .map(\.url)
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .sortedByName(\.lastPathComponent)
             .prefix(50).map { $0 }
         } ?? []
         guard !Task.isCancelled, typed == path else { return }
@@ -247,7 +235,7 @@ struct FileBrowserGoToFolderSheet: View {
             // 移る先は**ディスク上の名前の書き方**に直す(2026-10-10。大小文字・正規化が違う書き方のままだと、同じフォルダの
             // ツリーの行と別物になる ―― `FileBrowserListing.onDiskSpelling` のコメント)。
             let answer = await FileSystem.read(at: target) { access -> URL? in
-                guard (try? access.info(target, followingLinks: true, [.kind]).get())?.kind == .folder else { return nil }
+                guard access.kind(of: target, followingLinks: true) == .folder else { return nil }
                 return ItemFacts.onDiskSpelling(target, access: access)
             }
             isChecking = false
@@ -265,7 +253,7 @@ struct FileBrowserGoToFolderSheet: View {
 
     /// 入力をフォルダの URL にする。`/` か `~` で始まらなければ nil(相対パスは受け付けない)。
     nonisolated static func resolve(_ raw: String, home: URL = FileBrowserListing.realHomeDirectory()) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = raw.trimmed
         if trimmed == "~" { return home }
         // 綴りの揃え(`.`・`..`・末尾の `/`・`/private`・データ側の頭)は窓口 A(`PlaceKey.spelling`。2026-12-13 まで `standardizedFileURL`)。
         if trimmed.hasPrefix("~/") {

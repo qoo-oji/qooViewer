@@ -40,20 +40,15 @@ struct AutoRenameConfirmationSheet: View {
                 if let items {
                     Table(items) {
                         TableColumn("Folder") { item in
-                            Text(verbatim: item.folder)
-                                .lineLimit(1)
-                                .truncationMode(.head)
-                                .toolTip(item.folder)
+                            TruncatedText(item.folder, .head)
                         }
                         // 名前・規則は列の幅で省略されるので、指したときに全体を出す(2026-10-12)。
                         TableColumn("Current Name") { item in
-                            Text(verbatim: item.name).lineLimit(1).truncationMode(.middle)
-                                .toolTip(item.name)
+                            TruncatedText(item.name)
                         }
                         TableColumn("New Name") { item in
                             if let newName = item.newName {
-                                Text(verbatim: newName).lineLimit(1).truncationMode(.middle)
-                                    .toolTip(newName)
+                                TruncatedText(newName)
                             } else if let message = item.skipMessage {
                                 Label(message, systemImage: "exclamationmark.triangle")
                                     .foregroundStyle(.secondary)
@@ -144,10 +139,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
                 }
                 .width(52)
                 TableColumn("Original Location") { suggestion in
-                    Text(verbatim: suggestion.originalPath)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                        .toolTip(suggestion.originalPath)
+                    TruncatedText(suggestion.originalPath, .head)
                 }
                 TableColumn("Found At") { suggestion in
                     foundText(suggestion)
@@ -200,10 +192,7 @@ struct AutoRenameMoveSuggestionsSheet: View {
     private func foundText(_ suggestion: AutoRenameService.MoveSuggestion) -> some View {
         switch suggestion.status {
         case .updatable:
-            Text(verbatim: suggestion.foundPath ?? "")
-                .lineLimit(1)
-                .truncationMode(.head)
-                .toolTip(suggestion.foundPath ?? "")
+            TruncatedText(suggestion.foundPath ?? "", .head)
         case .inTrash:
             reason(locale.text("In the Trash"))
         case .outsideFavorites:
@@ -241,19 +230,15 @@ struct AutoRenameActivityLogSheet: View {
                 .font(.headline)
             Table(log.entries, selection: $selection) {
                 TableColumn("Date") { entry in
-                    Text(entry.date, format: .dateTime.year().month().day().hour().minute().second())
+                    Text(verbatim: DisplayDateFormat.string(entry.date, locale: locale, style: .log))
                         .foregroundStyle(.secondary)
                 }
                 .width(min: 120, ideal: 150)
                 TableColumn("Folder") { entry in
-                    Text(verbatim: entry.folderPath)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                        .toolTip(entry.folderPath)
+                    TruncatedText(entry.folderPath, .head)
                 }
                 TableColumn("Name") { entry in
-                    Text(verbatim: entry.originalName).lineLimit(1).truncationMode(.middle)
-                        .toolTip(entry.originalName)
+                    TruncatedText(entry.originalName)
                 }
                 TableColumn("Result") { entry in
                     resultText(entry)
@@ -282,8 +267,7 @@ struct AutoRenameActivityLogSheet: View {
                 .toolTip("Puts the selected renamed items back to their original names. The rules won’t rename them again.")
                 Button("Delete Log…") { confirmsClear = true }
                     .disabled(log.entries.isEmpty)
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                SheetCloseButton(title: "Done") { dismiss() }
             }
         }
         .padding(20)

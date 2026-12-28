@@ -24,11 +24,7 @@ struct AutoRenameSettingsWindow: View {
     /// 作り直す(`.id(selection)`)ので、ウインドウの側で持つ(AutoRenameRuleEditor.panelStartDirectory)。
     @State private var lastAddedTarget: AutoRenameRuleEditor.AddedTarget?
     /// このウインドウ自身の NSWindow(シートが下り切ったかを見る。`closeIfFileBrowserIsOff`)。body からは読まない。
-    @State private var hostWindow = HostWindowBox()
-
-    private final class HostWindowBox {
-        weak var window: NSWindow?
-    }
+    @State private var hostWindow = WeakWindowBox()
 
     enum SheetKind: Identifiable {
         /// 開いた時点の確認待ちの対象を**値で**持つ(2026-10-04 の監査 TW-11)。以前はシートの中身を作るたびに
@@ -118,11 +114,7 @@ struct AutoRenameSettingsWindow: View {
             window.endSheet(panel, returnCode: .cancel)
         }
         Task { @MainActor in
-            var waits = 0
-            while box.window?.attachedSheet != nil, waits < 100 {
-                try? await Task.sleep(for: .milliseconds(50))
-                waits += 1
-            }
+            await Task.poll(every: .milliseconds(50), limit: 100) { box.window?.attachedSheet == nil }
             // 待っているあいだに ON へ戻されていたら閉じない。
             guard !preferences.fileBrowserFeatureEnabled else { return }
             dismissWindow(id: Self.windowID)
@@ -149,27 +141,23 @@ struct AutoRenameSettingsWindow: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: 4) {
-                Button {
+                IconOnlyButton(systemImage: "plus", help: "Add Rule") {
                     if let rule = store.addRule() { selection = rule.id }
-                } label: {
-                    Image(systemName: "plus")
-                        .frame(width: 16, height: 16)
+                } icon: {
+                    $0.frame(width: 16, height: 16)
                 }
                 .buttonStyle(.borderless)
                 .disabled(!store.canAddRule)
-                .toolTip("Add Rule")
-                Button {
+                IconOnlyButton(systemImage: "minus", help: "Delete Rule") {
                     guard let selected = selection else { return }
                     let index = store.rules.firstIndex { $0.id == selected } ?? 0
                     store.removeRule(id: selected)
                     selection = store.rules.indices.contains(index) ? store.rules[index].id : store.rules.last?.id
-                } label: {
-                    Image(systemName: "minus")
-                        .frame(width: 16, height: 16)
+                } icon: {
+                    $0.frame(width: 16, height: 16)
                 }
                 .buttonStyle(.borderless)
                 .disabled(selection == nil)
-                .toolTip("Delete Rule")
                 Spacer()
                 Text("Applied from top to bottom")
                     .secondaryNote()
@@ -253,6 +241,20 @@ struct AutoRenameSettingsWindow: View {
     }
 }
 
+private extension AutoRenameStore {
+    /// 規則の 1 つの値(書くのは今ある規則へ。消えていれば何もしない)。
+    func binding<Value>(_ keyPath: WritableKeyPath<AutoRenameRule, Value>, of rule: AutoRenameRule) -> Binding<Value> {
+        Binding(
+            get: { (self.rule(withID: rule.id) ?? rule)[keyPath: keyPath] },
+            set: { newValue in
+                guard var current = self.rule(withID: rule.id) else { return }
+                current[keyPath: keyPath] = newValue
+                self.update(rule: current)
+            }
+        )
+    }
+}
+
 /// 左の一覧の 1 行。
 private struct AutoRenameRuleRow: View {
     @EnvironmentObject private var store: AutoRenameStore
@@ -262,24 +264,13 @@ private struct AutoRenameRuleRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Toggle(isOn: Binding(
-                get: { rule.isEnabled },
-                set: { newValue in
-                    guard var current = store.rule(withID: rule.id) else { return }
-                    current.isEnabled = newValue
-                    store.update(rule: current)
-                }
-            )) {
+            Toggle(isOn: store.binding(\.isEnabled, of: rule)) {
                 EmptyView()
             }
             .toggleStyle(.checkbox)
             .labelsHidden()
-            Text(verbatim: rule.displayName(locale: locale))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            TruncatedText(rule.displayName(locale: locale))
                 .foregroundStyle(rule.isEnabled ? .primary : .secondary)
-                // 省略された名前の全体(2026-10-12)。
-                .toolTip(rule.displayName(locale: locale))
             Spacer(minLength: 0)
             if hasProblem {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -340,14 +331,7 @@ private struct AutoRenameRuleEditor: View {
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<AutoRenameRule, Value>) -> Binding<Value> {
-        Binding(
-            get: { rule[keyPath: keyPath] },
-            set: { newValue in
-                guard var current = store.rule(withID: ruleID) else { return }
-                current[keyPath: keyPath] = newValue
-                store.update(rule: current)
-            }
-        )
+        store.binding(keyPath, of: rule)
     }
 
     var body: some View {
@@ -397,8 +381,7 @@ private struct AutoRenameRuleEditor: View {
                             .foregroundStyle(.orange)
                     }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .secondaryNote()
             }
 
             Section {
@@ -548,19 +531,15 @@ private struct AutoRenameTargetRow: View {
             .toggleStyle(.checkbox)
             .labelsHidden()
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: target.path)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                TruncatedText(target.path)
                     .foregroundStyle(isDimmed ? .secondary : .primary)
-                    .toolTip(target.path)
                 if let problem {
                     Label(problem.message, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(problem.isMissing ? .orange : .secondary)
                 } else if service.targetsAwaitingConfirmation.contains(target.id) {
                     Label("Waiting for you to check the changes", systemImage: "checkmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .secondaryNote()
                 }
             }
             Spacer(minLength: 8)
@@ -579,13 +558,8 @@ private struct AutoRenameTargetRow: View {
                 }
             ))
             .toggleStyle(.checkbox)
-            Button {
-                store.removeTarget(id: target.id, fromRule: ruleID)
-            } label: {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.borderless)
-            .toolTip("Remove")
+            IconOnlyButton(systemImage: "minus.circle", help: "Remove") { store.removeTarget(id: target.id, fromRule: ruleID) }
+                .buttonStyle(.borderless)
         }
     }
 }

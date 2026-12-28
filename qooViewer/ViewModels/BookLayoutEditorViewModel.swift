@@ -299,12 +299,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // サムネイルのディスクキャッシュは PageLoader が本の場所で決める(要求 Q38)。ここで渡すのは本のパスの側だけ。
         // リソースモニタに題を出さないのは書き込みではないので、2 つの材料のどちらかで今どおり決める。
         let hidesTitle = isSecret || SecretFolderStore.isSecretAppWide(url)
-        pageLoader = PageLoader(book: loaded, usesThumbnailDiskCache: !isSecret, diskCaches: diskCaches,
-                                imageCacheLimitBytes: preferences.pageImageCacheLimitBytes, stagesWholeFile: true,
-                                memoryUsageRole: .bookmarkEditor(title: hidesTitle ? nil : loaded.title),
-                                rotationOverrides: loadedRotations())
-        pageLoaderGeneration &+= 1
-        isBookReady = true
+        startPageLoader(for: loaded, usesDiskCaches: !isSecret, title: hidesTitle ? nil : loaded.title)
 
         let descriptors = Self.descriptors(of: loaded)
         // キャッシュから描いた内容と同じなら組み立て直さない(無駄な再描画とちらつきを避ける)。
@@ -330,16 +325,19 @@ final class BookLayoutEditorViewModel: ObservableObject {
     func load(book loaded: MangaBook, usesDiskCaches: Bool = true) {
         reloadLastShownReadingDirection()
         book = loaded
+        startPageLoader(for: loaded, usesDiskCaches: usesDiskCaches, title: usesDiskCaches ? loaded.title : nil)
+        rebuildRows(from: Self.descriptors(of: loaded))
+        loadState = .loaded
+    }
+
+    private func startPageLoader(for loaded: MangaBook, usesDiskCaches: Bool, title: String?) {
         pageLoader = PageLoader(
             book: loaded, usesThumbnailDiskCache: usesDiskCaches, diskCaches: diskCaches,
             imageCacheLimitBytes: preferences.pageImageCacheLimitBytes, stagesWholeFile: true,
-            memoryUsageRole: .bookmarkEditor(title: usesDiskCaches ? loaded.title : nil),
-            rotationOverrides: loadedRotations()
+            memoryUsageRole: .bookmarkEditor(title: title), rotationOverrides: loadedRotations()
         )
         pageLoaderGeneration &+= 1
         isBookReady = true
-        rebuildRows(from: Self.descriptors(of: loaded))
-        loadState = .loaded
     }
 
     private static func descriptors(of book: MangaBook) -> [PageDescriptor] {
@@ -350,7 +348,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 行を組み立てる段階では本体が無いため、bookID(パス)の拡張子から推定する
     /// (PDF/EPUBは.document。BookExportViewModel.resolveDefaultCoverNameと同じ判定)。
     private var pageOrderSource: PageOrderSource {
-        book?.pageOrderSource ?? ((isPDFFile(bookID) || isEpubFile(bookID)) ? .document : .fileName)
+        book?.pageOrderSource ?? (.assumed(forBookID: bookID))
     }
 
     /// 最後に行を組んだページの材料(自然順)。他所でページ順が変わったときに組み直すため(`refreshEffectiveIndices`)。
@@ -403,11 +401,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 使い回す形に統一する(setPageLayout実行中に個々のページの除外状態の判定がぶれる余地を
     /// なくす副次的な効果もある)。
     private func currentOverridesByKey() -> [String: PageLayoutState] {
-        var result: [String: PageLayoutState] = [:]
-        for override in layoutStore.pageOverrides(forBookID: bookID) {
-            result[override.pageKey] = override.state
-        }
-        return result
+        layoutStore.pageStates(forBookID: bookID)
     }
 
     /// 除外ページにnilを割り当てながら、順にeffectiveReadingIndexを振り直す。
@@ -470,7 +464,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // ドラッグでつまんだ(=ユーザーが直接操作した)ページを、更新後のビューア画面の表示に
         // 含めるための対象として通知する(ユーザー要望。LayoutStore.noteEditedPage参照)。
         // 複数選択のドラッグは現状のUIでは起こらない想定だが、念のため最初の1件を使う。
-        let focusPageKey = source.first.flatMap { displayedPageKeys.indices.contains($0) ? displayedPageKeys[$0] : nil }
+        let focusPageKey = source.first.flatMap { displayedPageKeys[safe: $0] }
 
         var displayedOrder = displayedPageKeys
         displayedOrder.move(fromOffsets: source, toOffset: destination)
@@ -645,12 +639,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
         }
     }
 
-    private func isWideImage(width: Int, height: Int) -> Bool {
-        guard height > 0 else { return false }
-        let ratio = Double(width) / Double(height)
-        return ratio >= preferences.singlePageAspectRatioThreshold
-    }
-
     /// 対象ページが「横長画像(見開き表示中でも単ページ扱いにすべき)」かどうかを判定する。
     ///
     /// 以前はthumbnail(rawIndex:)で1ページずつサムネイルを実際にデコードして幅・高さを見て
@@ -665,7 +653,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         var result: [String: Bool] = [:]
         for row in rows where keySet.contains(row.pageKey) {
             guard let size = await pageLoader?.pageSize(at: row.rawIndex) else { continue }
-            result[row.pageKey] = isWideImage(width: size.width, height: size.height)
+            result[row.pageKey] = preferences.treatsAsSinglePage(width: size.width, height: size.height)
         }
         return result
     }
@@ -695,7 +683,10 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // (3.3節・要望)。まとめて1回のトランザクションとして書き込む(setPageLayoutStatesのコメント参照)。
         let readable = scope == .thisPageOnly ? []
             : readableKeys(currentPageKey: pageKey, newState: state, overridesByKey: overridesByKey)
+        let follower = BookIDFollower(bookID)
         let wideness = await wideImageAspectRatios(for: readable)
+        // 調べている間に本が移っていたら書かない(この画面の本とページの鍵は元のパスのもの。画面は移った先で作り直される)。
+        guard follower.current == bookID else { return }
         let states = LayoutAutoCalculator.states(
             setting: pageKey, to: state, in: readable, scope: scope,
             isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft

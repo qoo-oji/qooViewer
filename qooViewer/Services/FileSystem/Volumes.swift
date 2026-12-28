@@ -243,6 +243,11 @@ nonisolated struct VolumeTable: Sendable, Equatable {
         return !isMountPoint(volumeRoot)
     }
 
+    /// `url` に触ると待たされうるか(ネットワーク越し、または繋がっていないボリュームの上)。
+    func mayStall(at url: URL) -> Bool {
+        traits(of: url).mayStall || isOnDisconnectedVolume(url)
+    }
+
     /// ボリュームを同定する文字列。止まりえないボリュームは `volumeUUIDString`(マウント順で変わらない ―― FileNodeIdentifier の
     /// 型コメント)、UUID を持たないボリューム(SMB など)はマウント元のハッシュ。
     ///
@@ -327,7 +332,7 @@ nonisolated extension FileSystem {
     static func prepareAtLaunch() async {
         _ = VolumeNotices.shared
         // 待たない(表示名の読み出しを遅らせない。以前も別々の Task だった)。
-        submit(urgency: .soon) { _ in TemporaryFileStore.removeStaleSessionDirectories() }
+        submit(urgency: .soon) { access in TemporaryFileStore.removeStaleSessionDirectories(using: access) }
         await readVolumeNames()
     }
 
@@ -394,7 +399,7 @@ nonisolated final class VolumeNotices: @unchecked Sendable {
     /// 流すのはメインの上だけ。
     private let subject = PassthroughSubject<VolumeChange, Never>()
     private var subscription: AnyCancellable?
-    private let namesChangedPending = Mutex(false)
+    private let namesChanged = CoalescedWork()
 
     init(center: NotificationCenter, readsNames: Bool) {
         let notices: [(Notification.Name, VolumeChange)] = [
@@ -423,13 +428,6 @@ nonisolated final class VolumeNotices: @unchecked Sendable {
 
     /// 表示名が変わった。続けて読み終えた分をまとめて 1 回の `.renamed` にする(起動の直後はボリュームの数だけ読み終える)。
     func noteNamesChanged() {
-        guard namesChangedPending.withLock({ pending in
-            defer { pending = true }
-            return !pending
-        }) else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [self] in
-            namesChangedPending.withLock { $0 = false }
-            subject.send(.renamed)
-        }
+        namesChanged.schedule(after: .milliseconds(100)) { [self] in subject.send(.renamed) }
     }
 }

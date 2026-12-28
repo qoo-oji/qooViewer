@@ -190,6 +190,15 @@ struct ShelfCoverArchiveTests {
         #expect(try manifest(in: contents).items.map(\.bookID) == ["/books/生きている.cbz"])
     }
 
+    @Test("大文字小文字・組み方だけが違う名前も、ボリュームと同じ比べ方でぶつかったとみなす")
+    func namesTheVolumeTreatsAsEqualGetNumbers() {
+        var used: Set<String> = []
+        let names = ["Straße", "STRASSE", "a", "A"].map {
+            PageFileName.unique(base: $0, extension: "jpg", numbering: .hyphen, used: &used)
+        }
+        #expect(names == ["Straße.jpg", "STRASSE-2.jpg", "a.jpg", "A-2.jpg"])
+    }
+
     @Test("ファイル名に使えない文字と、隠しファイルになる先頭のドットは落とす")
     func fileNamesAreSanitized() {
         var used: Set<String> = []

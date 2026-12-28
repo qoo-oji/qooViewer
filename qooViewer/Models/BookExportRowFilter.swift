@@ -18,42 +18,14 @@ enum BookExportSourceFormat: String, CaseIterable, Identifiable {
     case epub
     case folder
 
-    /// この選択肢に含まれる拡張子(小文字)。フォルダは拡張子を持たないため空
-    /// (判定はmatches(bookID:)側で行う)。
-    private var fileExtensions: Set<String> {
-        switch self {
-        case .all, .folder: []
-        case .zip: ["zip", "cbz"]
-        case .rar: ["rar", "cbr"]
-        case .sevenZip: ["7z", "cb7"]
-        case .pdf: ["pdf"]
-        case .epub: ["epub"]
-        }
-    }
-
     /// ドロップダウンに出す名前。
-    ///
-    /// 拡張子そのもの(ZIP/CBZなど)は表示言語で変わらないため文字列カタログには載せず、
-    /// `Text(verbatim:)`で出す(FormatBadgeViewのバッジと同じ考え方)。翻訳が要るのは
-    /// 「すべて」と「フォルダ」の2つだけ。
-    var titleText: Text {
-        switch self {
-        case .all: Text("All")
-        case .zip: Text(verbatim: "ZIP / CBZ")
-        case .rar: Text(verbatim: "RAR / CBR")
-        case .sevenZip: Text(verbatim: "7Z / CB7")
-        case .pdf: Text(verbatim: "PDF")
-        case .epub: Text(verbatim: "EPUB")
-        case .folder: Text("Folder")
-        }
-    }
+    var titleText: Text { SmartBookKind(rawValue: rawValue).map { Text(key: $0.titleKey) } ?? Text("All") }
 
     func matches(bookID: String) -> Bool {
         guard self != .all else { return true }
-        // 書庫・PDF・EPUB の拡張子だけ(「作品名 vol.3」のフォルダをフォルダとして数える。BookFileName)。
-        let fileExtension = BookFileName.bookExtension(forBookID: bookID)
-        guard self != .folder else { return fileExtension.isEmpty }
-        return fileExtensions.contains(fileExtension)
+        // 書庫・PDF・EPUB・画像の拡張子だけ(「作品名 vol.3」のフォルダをフォルダとして数える。BookFileName)。
+        let isFolder = BookFileName.bookExtension(forBookID: bookID).isEmpty
+        return SmartBookKind(fileName: bookID, isFolder: isFolder).rawValue == rawValue
     }
 }
 

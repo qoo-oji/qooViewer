@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Synchronization
 
 /// **アプリ自身が**ファイルシステムを変えた、という知らせ 1 回ぶん(2026-09-19 の監査。.claude/plans/fs-ui-consistency-audit.md)。
 ///
@@ -63,6 +64,14 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         return change
     }
 
+    /// ゴミ箱との出入りも移動に数えた変更(`BookRecordRelocator` と記録の付け替えが使う。一覧・設定には渡さない ―― `replacedIntoTrash` の
+    /// コメント)。置き換えられた本が先にゴミ箱へ出て、そこへ移してきた本が入る(起きた順につなぐ。`relocatedPath`)。
+    var includingTrash: FileSystemChange {
+        var change = FileSystemChange(relocations: replacedIntoTrash + relocations + returnedFromTrash)
+        change.relocationsAreSimultaneous = relocationsAreSimultaneous
+        return change
+    }
+
     mutating func merge(_ other: FileSystemChange) {
         relocations += other.relocations
         removed += other.removed
@@ -81,66 +90,16 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         return paths
     }
 
-    /// パスで覚えたフォルダの一覧(よく使う項目・スマートライブラリのフォルダ・シークレットフォルダ)を付け替えた一覧。
-    /// 移った先がすでに一覧にあれば、重なったほうを外す(先にあるものを残す)。1 つも移っていなければ nil。
-    /// 3 つのストアが「FavoriteLocationStore.relocate と同じ規則」で写していたものをここへまとめた(2026-12-18、
-    /// .claude/plans/duplicate-implementations-audit-2026-12-18.md の B6)。
-    func relocating<Item>(_ items: [Item], path: (Item) -> String, rebuild: (Item, String) -> Item) -> [Item]? {
-        guard !relocations.isEmpty else { return nil }
-        var relocated: [Item] = []
-        var seen = Set<String>()
-        var changed = false
-        for item in items {
-            let old = path(item)
-            let new = relocatedPath(for: old).map(PlaceKey.trimmingTrailingSlashes) ?? old
-            if new != old { changed = true }
-            guard seen.insert(new).inserted else { continue }
-            relocated.append(new == old ? item : rebuild(item, new))
-        }
-        return changed ? relocated : nil
-    }
-
     /// `path`(またはその祖先)が移っていたら、移った先のパス。移っていなければ nil。
     ///
     /// **比べるのは場所の鍵(`PlaceKey`)、返す綴りは元の綴り**(同定の共通部品の段 A-2、.claude/plans/identity-complete-plan-2026-12-13.md)。
     /// `/private/var/…` と `/var/…`、データ側の頭の付いた綴りで届いた知らせも同じ場所に当たる。返すパスは、移った先(`to`)の綴りに、
     /// `path` の元より下の成分を元の綴りのまま付けたもの(`PlaceKey.respell`)。
-    func relocatedPath(for path: String) -> String? {
-        if relocationsAreSimultaneous { return simultaneouslyRelocatedPath(for: path) }
-        var current = PlaceKey.trimmingTrailingSlashes(path)
-        var changed = false
-        for relocation in relocations {
-            guard let moved = PlaceKey.respell(current, from: relocation.from.path, to: Self.path(of: relocation.to)) else { continue }
-            current = moved
-            changed = true
-        }
-        return changed ? current : nil
-    }
+    func relocatedPath(for path: String) -> String? { relocator().relocatedPath(for: path) }
 
-    /// 同じ時点の写しの付け替え(`relocationsAreSimultaneous`): `path` にいちばん深く当たる組を 1 つだけ当てる(入れ子の
-    /// フォルダと中の本の両方が見つかったら、本自身の組が勝つ)。
-    private func simultaneouslyRelocatedPath(for path: String) -> String? {
-        let key = PlaceKey(path: path)
-        var best: (from: Relocation, depth: Int)?
-        for relocation in relocations {
-            let from = PlaceKey(relocation.from)
-            let depth = Self.depth(of: from)
-            guard key.isAtOrUnder(from), depth > (best?.depth ?? -1) else { continue }
-            best = (relocation, depth)
-        }
-        guard let best else { return nil }
-        return PlaceKey.respell(path, from: best.from.from.path, to: Self.path(of: best.from.to))
-    }
-
-    /// 鍵の成分の数(`/` は 0)。
-    fileprivate static func depth(of key: PlaceKey) -> Int {
-        key.value == "/" ? 0 : key.value.split(separator: "/").count
-    }
-
-    /// 多くのパスを付け替えるときの口(2026-10-05 の効率の監査 A3)。`relocatedPath(for:)` は呼ぶたびに組を全部なめるので、選択の全部・
-    /// 記録のある全冊に当てると「パスの数 × 組の数」になった(一括リネームの 2000 件で、選択の付け替えだけでメイン 2〜4 秒)。
-    /// 移った元の鍵 → 組の番号の索引を 1 度だけ作り、1 つのパスにはその祖先(パスの深さぶん)を引いて答える。答えは
-    /// `relocatedPath(for:)` と同じ(テスト `relocatorMatchesRelocatedPath`)。
+    /// 多くのパスを付け替えるときの口(2026-10-05 の効率の監査 A3)。`relocatedPath(for:)` は呼ぶたびに索引を作るので、選択の全部・
+    /// 記録のある全冊に当てると「パスの数 × 組の数」になる(一括リネームの 2000 件で、選択の付け替えだけでメイン 2〜4 秒だった)。
+    /// 移った元の鍵 → 組の番号の索引を 1 度だけ作り、1 つのパスにはその祖先(パスの深さぶん)を引いて答える。
     func relocator() -> Relocator { Relocator(self) }
 
     nonisolated struct Relocator: Sendable {
@@ -159,17 +118,17 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
             indicesByFrom = index
         }
 
-        /// `FileSystemChange.relocatedPath(for:)` と同じ答え。
         func relocatedPath(for path: String) -> String? {
             guard !indicesByFrom.isEmpty else { return nil }
             var current = PlaceKey.trimmingTrailingSlashes(path)
             if isSimultaneous {
-                // いちばん深く当たる組(同じ元が並べば先のもの)を 1 つだけ。祖先を深い方から見るので、最初に当たったものがそれ。
+                // いちばん深く当たる組(同じ元が並べば先のもの)を 1 つだけ(入れ子のフォルダと中の本の両方が見つかったら、本自身の組が勝つ)。
+                // 祖先を深い方から見るので、最初に当たったものがそれ。
                 guard let position = firstMatch(for: current, after: -1) else { return nil }
                 return PlaceKey.respell(current, from: froms[position], to: tos[position])
             }
             // 起きた順に当てる: 今のパスの祖先が元である組のうち、前に当てた組より後のいちばん前のものを、無くなるまで繰り返す
-            // (組を順になめて当てていく `relocatedPath(for:)` と同じ ―― 次に当たる組は、その時点のパスの祖先が元のものだけ)。
+            // (次に当たる組は、その時点のパスの祖先が元のものだけなので、組を順になめて当てていくのと同じ)。
             var last = -1
             var changed = false
             while let position = firstMatch(for: current, after: last, earliest: true),
@@ -248,7 +207,7 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         let key = PlaceKey(path: path)
         let affected = Set(affectedFolderPaths.map { PlaceKey(path: $0) })
         return affected.contains(key)
-            || affected.contains { PlaceKey(path: ($0.value as NSString).deletingLastPathComponent) == key }
+            || affected.contains { $0.parent == key }
             || displaces(path)
     }
 
@@ -270,9 +229,8 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     /// まとめる間隔。人の目には即時で、一括リネームの数千件が 1 回になる。
     static let coalescingInterval: Duration = .milliseconds(80)
 
-    private let lock = NSLock()
-    private var pending = FileSystemChange()
-    private var isScheduled = false
+    private let pending = Mutex(FileSystemChange())
+    private let delivery = CoalescedWork()
     private let subject = PassthroughSubject<FileSystemChange, Never>()
 
     init() {}
@@ -287,25 +245,17 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
 
     func report(_ change: FileSystemChange) {
         guard !change.isEmpty else { return }
-        lock.lock()
-        pending.merge(change)
-        let schedules = !isScheduled
-        isScheduled = true
-        lock.unlock()
-        guard schedules else { return }
-        Task.after(Self.coalescingInterval) {
-            self.flush()
-        }
+        pending.withLock { $0.merge(change) }
+        delivery.schedule(after: Self.coalescingInterval) { self.flush() }
     }
 
     /// 溜まっている知らせを今すぐ配る(操作を終えた直後。テストもこれで待たずに確かめる)。
     @MainActor
     func flush() {
-        lock.lock()
-        let change = pending
-        pending = FileSystemChange()
-        isScheduled = false
-        lock.unlock()
+        let change = pending.withLock { pending in
+            defer { pending = FileSystemChange() }
+            return pending
+        }
         guard !change.isEmpty else { return }
         subject.send(change)
     }

@@ -36,7 +36,7 @@ nonisolated enum FileNameValidation {
     /// 入力を整えて返す。使えない名前なら `Failure` を投げる。
     /// 整えるのは前後の空白と改行を落とすことだけ(Finder も落とす)。文字の置き換えはしない。
     static func validated(_ raw: String) throws -> String {
-        try validatedExactly(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        try validatedExactly(raw.trimmed)
     }
 
     /// 前後の空白も落とさずに検査する(一括リネーム ―― 段階 5)。Finder の一括リネームは、カスタムフォーマットの
@@ -64,10 +64,18 @@ nonisolated enum FileNameValidation {
     /// 拡張子の扱いは Finder に合わせる: 先頭のドットだけの名前(`.hidden`)とフォルダは全体を基部にする。
     static func nextAvailableName(for name: String, isDirectory: Bool = false, isTaken: (String) -> Bool) -> String {
         guard isTaken(name) else { return name }
-        var number = 2
+        return firstAvailable({ numberedName(name, number: $0, isDirectory: isDirectory) }, isTaken: isTaken).name
+    }
+
+    /// 番号を `start` から 1 つずつ進めて、`candidate(番号)` が空いている最初の名前とその番号。番号を付けて避ける所はどこもこれを使う
+    /// (番号の付け方は `candidate` が決める。続きから探す所は、返った番号を覚えて次の `start` にする)。
+    static func firstAvailable(
+        from start: Int = 2, _ candidate: (Int) -> String, isTaken: (String) -> Bool
+    ) -> (name: String, number: Int) {
+        var number = start
         while true {
-            let candidate = numberedName(name, number: number, isDirectory: isDirectory)
-            if !isTaken(candidate) { return candidate }
+            let name = candidate(number)
+            if !isTaken(name) { return (name, number) }
             number += 1
         }
     }
@@ -75,7 +83,12 @@ nonisolated enum FileNameValidation {
     /// `name` に番号を付けた名前(`name 2.ext`)。`nextAvailableName` と同じ分け方。
     static func numberedName(_ name: String, number: Int, isDirectory: Bool = false) -> String {
         let (base, ext) = split(name, isDirectory: isDirectory)
-        return ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)"
+        return joined("\(base) \(number)", ext)
+    }
+
+    /// 基部と拡張子(無ければ空)から名前を組む(`split` の逆)。
+    static func joined(_ base: String, _ ext: String) -> String {
+        ext.isEmpty ? base : "\(base).\(ext)"
     }
 
     /// 既にある名前の集合から選ぶ版(純粋関数。テストと一括リネームの計画用)。
@@ -132,4 +145,9 @@ extension FileNameValidation.Failure: LocalizedError {
             return locale.text("The name is too long (%1$lld characters; the limit is %2$lld).", units, FileNameValidation.maxNameUnits)
         }
     }
+}
+
+nonisolated extension Unicode.Scalar {
+    /// ASCII の制御文字(名前に入っていれば、受け付けない・落とす)。
+    var isASCIIControl: Bool { value < 0x20 || value == 0x7F }
 }

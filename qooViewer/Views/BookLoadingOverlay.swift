@@ -30,8 +30,7 @@ struct BookLoadingOverlay: View {
     let onCancel: () -> Void
 
     @State private var isVisible = false
-    /// 待ち始めた回の番号(前の回の時限が、次の回の待ちを縮めないように)。
-    @State private var visibilityToken = 0
+    @State private var visibilityWait: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -52,15 +51,12 @@ struct BookLoadingOverlay: View {
     }
 
     private func scheduleVisibility(isLoading: Bool) {
-        visibilityToken &+= 1
+        visibilityWait?.cancel()
         guard isLoading else {
             isVisible = false
             return
         }
-        let token = visibilityToken
-        WaitIndicator.afterDelay {
-            if visibilityToken == token { isVisible = true }
-        }
+        visibilityWait = WaitIndicator.afterDelay { isVisible = true }
     }
 
     private var title: LocalizedStringKey {
@@ -83,16 +79,12 @@ struct BookLoadingOverlay: View {
                 // 意味が無いので省く。
                 if progress.discoveredArchiveCount > 1 {
                     Text("Read \(progress.completedArchiveCount) of \(progress.discoveredArchiveCount) archives")
-                        .font(.callout)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .secondaryNote(.callout)
                 }
                 if let name = progress.currentArchiveName {
-                    Text(name)
+                    TruncatedText(name)
                         .secondaryNote()
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .toolTip(name)
                 }
             }
             Button("Cancel", role: .cancel) { onCancel() }

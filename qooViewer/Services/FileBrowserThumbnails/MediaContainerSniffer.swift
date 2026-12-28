@@ -83,16 +83,16 @@ nonisolated enum MediaContainerSniffer {
     /// 純粋関数。見分けられなければ nil。
     static func sniff(_ bytes: [UInt8]) -> MediaContainer? {
         // EBML(Matroska / WebM)。
-        if starts(bytes, with: [0x1A, 0x45, 0xDF, 0xA3]) { return .matroska }
+        if bytes.starts(with: [0x1A, 0x45, 0xDF, 0xA3]) { return .matroska }
         // ISO BMFF は先頭が箱の大きさなので、種類はオフセット 4 から。
-        if matches(bytes, at: 4, ascii: "ftyp") { return .isoBMFF }
+        if bytes.hasBytes("ftyp".utf8, at: 4) { return .isoBMFF }
         // RIFF は音声(WAVE)も同じ署名なので、フォームタイプまで見る。
-        if matches(bytes, at: 0, ascii: "RIFF"), matches(bytes, at: 8, ascii: "AVI ") { return .avi }
+        if bytes.hasBytes("RIFF".utf8, at: 0), bytes.hasBytes("AVI ".utf8, at: 8) { return .avi }
         // ASF ヘッダオブジェクトの GUID の先頭 4 バイト。
-        if starts(bytes, with: [0x30, 0x26, 0xB2, 0x75]) { return .asf }
-        if matches(bytes, at: 0, ascii: "FLV") { return .flv }
-        if matches(bytes, at: 0, ascii: "OggS") { return .ogg }
-        if matches(bytes, at: 0, ascii: ".RMF") { return .realMedia }
+        if bytes.starts(with: [0x30, 0x26, 0xB2, 0x75]) { return .asf }
+        if bytes.hasBytes("FLV".utf8, at: 0) { return .flv }
+        if bytes.hasBytes("OggS".utf8, at: 0) { return .ogg }
+        if bytes.hasBytes(".RMF".utf8, at: 0) { return .realMedia }
         return nil
     }
 
@@ -101,15 +101,5 @@ nonisolated enum MediaContainerSniffer {
         // 先頭 `probeBytes` を読む(窓口の範囲の読み。ネットワーク上なら読み込み層 ―― 表 2 の 9)。
         guard let data = try? access.read(url, range: 0..<UInt64(probeBytes)) else { return nil }
         return sniff([UInt8](data))
-    }
-
-    private static func starts(_ bytes: [UInt8], with signature: [UInt8]) -> Bool {
-        bytes.count >= signature.count && Array(bytes[0..<signature.count]) == signature
-    }
-
-    private static func matches(_ bytes: [UInt8], at offset: Int, ascii: String) -> Bool {
-        let signature = Array(ascii.utf8)
-        guard bytes.count >= offset + signature.count else { return false }
-        return Array(bytes[offset..<(offset + signature.count)]) == signature
     }
 }

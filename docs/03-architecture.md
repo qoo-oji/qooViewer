@@ -56,7 +56,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `MetadataRulesStore` | Application Support/qooMeta/settings.json | ファイル名からメタデータを読む規則(qooMeta の同梱の規則との差分)。以前の除外フォルダは読むだけ(`SecretFolderStore` へ移す) |
 | `SecretFolderStore` | UserDefaults(`qooViewer.secretFolders`) | シークレットフォルダ(その中の本は保存データに何も残さない。→ [06](06-persistence.md#シークレットフォルダ2026-10-03)) |
 | `MetadataDraftStore` | Application Support/qooMeta/drafts.json | メタデータの編集ウインドウで直したがロックしていない値 |
-| `SmartLibraryStore` | UserDefaults(JSON) | スマートライブラリの対象フォルダ・スマートコレクション・ピン留め |
+| `SmartLibraryStore` | UserDefaults(JSON) | スマートライブラリの対象フォルダ(`SavedFolder` → [06](06-persistence.md#移動リネームへの追従))・スマートコレクション・ピン留め |
 | `KeyBindingStore` | UserDefaults(JSON) | キー・マウスの割り当て(基本+表示モード別) |
 | `LaunchCoordinator` | メモリ | 最初のウインドウ、開いている全 AppState の弱参照一覧、編集ウインドウへの値渡し |
 | `ProcessResourceSampler` | メモリ | リソースモニタの CPU/メモリ/ディスクの計測 |
@@ -68,7 +68,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `ReplaceBackupJournal.shared` / `ReplaceBackupRecovery` | ディスク(Application Support の JSON) | 1.94 までの版が残した「置き換える」の退避の記録と、起動時の 1 回の復旧(今の版は記録を作らない。段階 4b。`FolderAccessStore` が許可を開いた後に走る。テスト中は動かさない) |
 | `SettingsNavigator` / `AppAppearanceApplier` | メモリ | 環境設定の行き先、外観の適用 |
 | `FileItems.shared`(`Services/FileItems/`) | なし(状態を持たない actor) | ファイルブラウザのコピー・移動・名前の変更・ゴミ箱・完全削除と、書き出し・保存の「1 ファイルを置く」(置く手順は全部で 1 つ ―― [15](15-file-browser.md)。改善要望7 段階 2。画面からは段階 4 の `FileBrowserOperations` が呼ぶ。ペースト・ドラッグ&ドロップも同じ窓口)。取り消し・やり直しの `FileCommandStack` は**ウインドウごと**(`FileBrowserState` が持つ) |
-| `FavoriteLocationStore` | UserDefaults | ファイルブラウザの「よく使う項目」(パスだけ。改善要望7 段階 3)。メニューバーに出ないので `allObjectWillChangePublishers` には足さない(→ [15](15-file-browser.md)) |
+| `FavoriteLocationStore` | UserDefaults | ファイルブラウザの「よく使う項目」(パスだけ。改善要望7 段階 3。対象フォルダと同じ `SavedFolder`)。メニューバーに出ないので `allObjectWillChangePublishers` には足さない(→ [15](15-file-browser.md)) |
 
 **SwiftData のストアは全部が同じ1つの行の窓口 `Records` を共有します。** `ModelContext` は窓口の実行者
 (`RecordExecutor`、専用の直列キュー)だけが 1 つ持ち、ストアと画面は値の行だけを扱います。コンテキストをストアごとに分けた設計は過去に「一方のコンテキストの更新がもう一方に反映されず静かに失敗する」不具合を
@@ -190,7 +190,8 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 - **出たら**、一覧と控え(実在の判定のキャッシュなど)を作り直し、環境設定から取る「開いた直後の値」を入れ直す。
 - **閉じたら**、一時的な状態 ―― 読み込んだファイル・方針・結果・初回のパネルの番人・選択・取り消しの積み場所・View の `@State` に
   持つ確認の相手(保存データの削除の `pendingDeletion`。レビュー R1-5) ―― を捨てる。
-  読み込み・書き出しの途中で閉じたとき(処理は続く)は、その処理が使い終わるまで消さず、次に出たときに捨てる。
+  読み込み・書き出しの途中で閉じたとき(処理は続く)は、その処理が使い終わるまで消さず、次に出たときに捨てる。**その回の結果だけはまだ
+  見せていないので残し、次に出たときに見せる**(2026-12-28。以前は開いたときに結果も捨てていて、失敗・飛ばした本を一度も見せない窓が 4 つあった)。
 - 開いている間の変化は、変更通知を購読して読み直す(`BookExportViewModel` / メタデータの編集の `MetadataEditorView`)。ただし**閉じている間は
   読み直さない**: 印だけ付け、次に出たときに 1 回読む(`BookExportViewModel.setPresented`、2026-09-25 の監査。以前は一度開くと、
   閉じた後も知らせのたびに対象全冊のブックマークを解決して実在を確かめていた)。
@@ -198,7 +199,8 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 使っている窓: 書き出し 3 種(`BookExportViewModel.setPresented`。開いた直後の値は `resetOptionsToDefaults`、CBZ の Volume も)、
 保存データの削除(`LibraryCleanupViewModel.setPresented` ―― 実在の判定も捨てて判定し直す)、保存データの読み込み
 (`LibraryImportWindow.handlePresence`)、コレクション表紙の書き出し・読み込み(`ShelfCoverExportViewModel` /
-`ShelfCoverImportViewModel.setPresented`)、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
+`ShelfCoverImportViewModel.setPresented`)、履歴の削除(選択・検索・確認の相手)、保存データの書き出し(前回の結果。選んだ種類は残す。書き出しの途中で閉じた回の結果は、次に開いたときに見せる)
+―― この 2 つは ViewModel を持たないので `.auxiliaryWindowPresence` の中で直に捨てる(2026-12-27) ――、ブックマーク・レイアウトの編集(選択・検索・確認の相手。2026-12-28)、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
 `DataUndoStack.removeAll()`)。**新しい補助ウインドウも同じ形にします。** 開くたびに中身を作り直すわけではない(列幅など、
 残っていて困らないものはそのまま)ので、何を捨てるかは窓ごとに `setPresented` のコメントに書きます。
 
@@ -332,6 +334,26 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 
 **待っている印は、どれも 0.4 秒を過ぎてから出す**(`WaitIndicator.delay`。以前はすぐ・0.25・0.3・0.4 秒と所ごとに違った)。本のウインドウは札
 (`BookOpening.waitToOpen`)、道具のウインドウは帯(`PendingBookOpens`)、一覧は `DelayedProgressIndicator`、ほかの見た目は `.shownAfterWaitDelay()`。
+
+### 小さな共通部品
+
+どの機能にも属さない処理は、次の部品にあります(2026-12-28 に全ソースを読み、独自に書いていた所を置き換えました)。**新しいコードを
+書く前に、ここと各章の窓口を見て、同じ処理が無いことを確かめてください。**
+
+| 部品 | 受け持つこと |
+|---|---|
+| `Models/Clamping.swift` | 範囲に収める(`ClosedRange.clamping`)・範囲の外なら nil の添字(`[safe:]`)・あふれない足し算(`addingClamped`) |
+| `Models/NameSorting.swift` | Finder と同じ名前順(`sortedByName`)・値が無いことのある 2 つの前後(`Optional.compare` / `precedes`) |
+| `Models/NonBlankText.swift` | 前後の空白と改行を落とす(`trimmed`)・空なら nil(`nonBlank`)・名前の重複(`isSameName`) |
+| `Models/UniquedSequence.swift` | 先のものを残して重複を除く(`uniqued(by:)`) |
+| `Models/DelayedTask.swift` | 遅らせる(`Task.after`)・取り消しの伝わるメインの外の計算(`Task.offMain`)・見に行って待つ(`Task.poll`)・区切ってメインを譲る(`forEachBatch`)・まとめて 1 回(`CoalescedWork`) |
+| `Services/ResultWaiters.swift`・`Services/ConcurrencySlots.swift` | 同じ結果を待つ人の束・同時に走らせる数の枠(待ちの取り消しは待ちごとの id で) |
+| `Models/RecencyOrdered.swift`・`Models/CappedMemo.swift` | 使った順に手放す入れ物・上限で丸ごと忘れる控え |
+| `Models/UndoHistory.swift`・`Models/NavigationHistory.swift` | 取り消し / やり直しの積み場所・戻る / 進む |
+| `Models/ByteReading.swift`・`Services/PDFDictionary.swift`・`Models/RegisteredType.swift` | バイト列から整数を読む・PDF の辞書から値を取る・拡張子に登録された種類 |
+| `Models/SavedFolder.swift` | パスで覚えるフォルダの一覧(→ [06](06-persistence.md#移動リネームへの追従)) |
+| `Views/TextWidth.swift`・`Views/ListWindow.swift`・`Views/Settings/SettingsControls.swift` | 文字の幅の実測・一覧ウインドウの部品・環境設定の行 |
+| `ViewModels/LayoutChangeRedraw.swift` | カバーの切り出し位置が変わったら描き直す(`@StateObject` で持つだけ) |
 
 ## データの流れ(本を1冊開くとき)
 

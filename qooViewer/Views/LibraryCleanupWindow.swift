@@ -51,16 +51,12 @@ private struct LibraryCleanupContentView: View {
 
     var body: some View {
         ListWindow(searchText: $viewModel.searchText) {
-            if viewModel.rows.isEmpty {
+            if viewModel.totalRowCount == 0 {
                 ContentUnavailableView(
-                    viewModel.totalRowCount == 0 ? "No Saved Book Data" : "No Matching Books",
-                    systemImage: viewModel.totalRowCount == 0 ? "internaldrive" : "magnifyingglass",
-                    description: Text(
-                        viewModel.totalRowCount == 0
-                            ? "qooViewer isn't storing data for any book yet."
-                            : "No book matches the current filter or search text."
-                    )
+                    "No Saved Book Data", systemImage: "internaldrive", description: Text("qooViewer isn't storing data for any book yet.")
                 )
+            } else if viewModel.rows.isEmpty {
+                ListWindowNoMatches(description: "No book matches the current filter or search text.")
             } else {
                 bookTable
             }
@@ -85,12 +81,7 @@ private struct LibraryCleanupContentView: View {
             SelectAllToggle(isOn: $viewModel.isEveryShownRowSelected)
                 .disabled(viewModel.rows.isEmpty)
 
-            Button("Delete Selected…", systemImage: "trash", role: .destructive) {
-                pendingDeletion = PendingListDeletion(name: nil, ids: Array(viewModel.selectedBookIDs))
-            }
-            .labelStyle(.titleAndIcon)
-            .toolTip("Delete Selected…")
-            .disabled(viewModel.selectedBookIDs.isEmpty)
+            DeleteSelectedButton(selected: viewModel.selectedBookIDs, pendingDeletion: $pendingDeletion)
         }
         .autoSizesColumns(rowCount: viewModel.totalRowCount, isDone: $didAutoSizeColumns) {
             pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: viewModel.rows.map(\.path))
@@ -103,15 +94,22 @@ private struct LibraryCleanupContentView: View {
             if !isPresented { pendingDeletion = nil }
         }
         .alert(item: $pendingDeletion) { deletion in
-            Alert(
+            // 開いている本は残る(BookSavedDataEraser)。数から外して、残すことを言う。全部が開いていれば、それだけを言う。
+            let open = ViewerViewModel.openBookIDs.intersection(deletion.ids).count
+            let note = BookSavedDataEraser.openBooksNote(count: open)
+            if let note, open == deletion.ids.count {
+                return Alert(title: Text(verbatim: note), dismissButton: .default(Text("OK")))
+            }
+            return Alert(
                 title: Text(
                     deletion.name == nil
-                        ? "Delete saved data for \(deletion.ids.count) books?"
+                        ? "Delete saved data for \(deletion.ids.count - open) books?"
                         : "Delete saved data for “\(deletion.name ?? "")”?"
                 ),
                 // 説明は結果が予想と違う所だけ(ダイアログの作法 ―― docs/09。以前は消すものの一覧と「ファイル自体には触れません」
                 // 「この操作は取り消せません」の 3 文だった。2026-10-24 の実機確認)。
-                message: Text("The book file isn’t deleted. You can’t undo this action."),
+                message: Text(verbatim: [locale.text("The book file isn’t deleted. You can’t undo this action."), note]
+                    .compactMap(\.self).joined(separator: "\n\n")),
                 primaryButton: .destructive(Text("Delete")) {
                     viewModel.deleteAllData(forBookIDs: deletion.ids)
                 },
@@ -126,35 +124,20 @@ private struct LibraryCleanupContentView: View {
     /// 共有するため、区切り線がずれない。列幅のドラッグ変更も標準で効く)。
     private var bookTable: some View {
         Table(viewModel.rows, columnCustomization: $columnCustomization) {
-            // 見出しの無いチェックボックス列(ユーザー要望: 複数の本を選んで一括削除したい)。
-            // 空のLocalizedStringKeyを文字列カタログへ登録させたくないためText(verbatim:)で
-            // 書く ―― EPUB/CBZ/PDF出力ウインドウの同じ列と同じ書き方(ExportWindowContent参照)。
+            // チェックボックス列(ユーザー要望: 複数の本を選んで一括削除したい)。
             // TableColumnの見出しはTextしか置けないため、「すべて選択」はこの列の頭ではなく
             // ツールバーのトグルボタンにある(SelectAllToggle)。
-            TableColumn(Text(verbatim: "")) { row in
+            listControlColumn(width: ListSelectionCell.width) { row in
                 ListSelectionCell(name: row.fileName, isOn: $viewModel.selectedBookIDs[contains: row.bookID])
             }
-            .width(ListSelectionCell.width)
-            .disabledCustomizationBehavior(.all)
 
             // ユーザー指摘: パスの末尾はファイル名そのものなので、ファイル名の列は重複していた。
             // 列を1つに統合し、フルパスだけを見せる(形式バッジはこの列に残す)。
             TableColumn("Path") { row in
-                HStack(spacing: 4) {
-                    // 長いパスは中央を省略する。先頭(どのフォルダの下か)と末尾(ファイル名)は
-                    // どちらも本を見分けるのに必要な情報のため、両端を残す。
-                    // 全体はツールチップと、ドラッグ選択によるコピーで取れる。
-                    Text(row.path)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                        .toolTip(row.path)
-                    FormatBadgeView(bookID: row.bookID)
-                }
+                // 全体はツールチップと、ドラッグ選択によるコピーで取れる。
+                BookPathCell(bookID: row.bookID)
             }
-            .width(min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
-            .customizationID("path")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("path", min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
 
             // ユーザー指摘: この2列と削除ボタン列だけ幅が決め打ちで、中身に対して無駄に広く、
             // ウインドウを広げると一緒に間延びしていた(他のウインドウは表示する文字列を
@@ -163,22 +146,18 @@ private struct LibraryCleanupContentView: View {
             TableColumn("File") { row in
                 existenceLabel(row.existence)
             }
-            .width(existenceColumnWidth)
-            .disabledCustomizationBehavior(.all)
+            .fixedListColumn(width: existenceColumnWidth)
 
             TableColumn("Saved Data") { row in
                 savedDataIndicators(row)
             }
-            .width(savedDataColumnWidth)
-            .disabledCustomizationBehavior(.all)
+            .fixedListColumn(width: savedDataColumnWidth)
 
-            TableColumn(Text(verbatim: "")) { row in
+            listControlColumn(width: ListRowDeleteButton.columnWidth(locale)) { row in
                 ListRowDeleteButton {
                     pendingDeletion = PendingListDeletion(name: row.fileName, ids: [row.bookID])
                 }
             }
-            .width(ListRowDeleteButton.columnWidth(locale))
-            .disabledCustomizationBehavior(.all)
         }
         .id(didAutoSizeColumns)
     }

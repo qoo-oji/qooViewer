@@ -49,12 +49,8 @@ struct LibrarySettingsPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Collection Group Settings")
                     .font(.headline)
-                Text(current.displayName(language: locale))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(current.displayName(language: locale))
+                TruncatedText(current.displayName(language: locale))
+                    .secondaryNote(.subheadline)
                     .frame(maxWidth: 240, alignment: .leading)
             }
 
@@ -152,7 +148,7 @@ struct LibrarySettingsPopover: View {
     /// ―― あちらは指定したコレクションを端へ出す(それがこの設定の効果そのもの)ので、
     /// 選ぶための一覧としては読みにくくなる。ここは常に名前順のまま。
     private var sortedCollections: [CollectionRow] {
-        collectionStore.collections(in: library).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        collectionStore.collections(in: library).sortedByName(\.name)
     }
 
     /// 見出しを**上に**置いた設定1つぶん。

@@ -47,6 +47,12 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         }
     }
 
+    /// 記録したパスを持たず、ブックマークだけで指すもの(前回の本・覚えたフォルダ・外部の表紙・タグの相手)の使える場所。**ブロッキングする**。
+    /// 裏の解決なので、繋がっていない共有へは繋ぎに行かない。
+    static func usableURL(ofBookmark data: Data, access: borrowing FileAccess) -> URL? {
+        judge(.init(recordedPath: nil, bookmark: data), volumes: .current(), access: access).usableURL
+    }
+
     /// **保存データのために同じ本を見分ける**所(識別子を求める・保存データの書き出しと読み込み)の場所。ゴミ箱の中も追う
     /// (ゴミ箱から戻したときに辿れるように。保存データの JSON はバックアップ)。利用者に見せる・開く所には使わない。
     var trackedURL: URL? {
@@ -306,7 +312,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
 
     private static func isDirectory(atPath path: String, followsLink: Bool, files: FileProbe?, access: borrowing FileAccess) -> Bool {
         if let isDirectoryAt = files?.isDirectoryAt { return isDirectoryAt(path, followsLink) }
-        return (try? access.info(URL(filePath: path), followingLinks: followsLink, [.kind]).get())?.kind == .folder
+        return access.kind(of: URL(filePath: path), followingLinks: followsLink) == .folder
     }
 
     /// その項目があったボリュームが、いま付いているか。**ブックマークの解決結果からは判断しない**(未接続のボリュームを指すパスに

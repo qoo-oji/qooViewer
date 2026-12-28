@@ -199,6 +199,6 @@ nonisolated enum PageLanding {
     /// 数字キー(0〜9)のページジャンプ。全体に対する割合(0〜100)からページ番号を出す。
     static func pageIndex(forPercentile percentile: Int, pageCount: Int) -> Int {
         guard pageCount > 0 else { return 0 }
-        return max(0, min(pageCount - 1, pageCount * percentile / 100))
+        return (0...(pageCount - 1)).clamping(pageCount * percentile / 100)
     }
 }

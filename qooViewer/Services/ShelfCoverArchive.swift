@@ -115,9 +115,9 @@ nonisolated enum ShelfCoverArchive {
     private static func sanitized(_ baseName: String) -> String {
         var value = nfcNormalizedForExport(baseName)
         value = String(value.unicodeScalars.filter { scalar in
-            scalar.value >= 0x20 && scalar.value != 0x7F && scalar != "/" && scalar != "\\"
+            !scalar.isASCIIControl && scalar != "/" && scalar != "\\"
         })
-        value = value.trimmingCharacters(in: .whitespaces)
+        value = value.trimmed
         while value.hasPrefix(".") { value.removeFirst() }
         // 長すぎる名前はファイルシステムが受け取れない(255バイト)。拡張子と連番のぶんを残す。
         while value.utf8.count > 200, !value.isEmpty { value.removeLast() }
@@ -168,7 +168,7 @@ nonisolated enum ShelfCoverArchive {
     ///
     /// 展開はすべてメモリ上で行う(一時ファイルを作らない)。取り込むかどうかの判断と
     /// 保管庫への書き込みは呼び出し側(画面)が行う ―― ここは「何が入っていたか」を返すだけ。
-    static func read(zipAt url: URL, maxPixelSize: CGFloat) throws -> ReadResult {
+    static func read(zipAt url: URL, maxPixelSize: CGFloat, maxTotalBytes: Int64 = maxTotalBytes) throws -> ReadResult {
         let reader = try makeArchiveReader(for: url)
         let paths = try reader.listFilePaths()
         var result = ReadResult()
@@ -176,7 +176,7 @@ nonisolated enum ShelfCoverArchive {
         var manifestByEntryName: [String: String] = [:]
 
         // manifestを先に読む(あれば、名前ではなくこちらで正確に照合できる)。
-        if let manifestPath = paths.first(where: { lastComponent($0) == manifestFileName }),
+        if let manifestPath = paths.first(where: { ($0 as NSString).lastPathComponent == manifestFileName }),
            let data = try? reader.data(at: manifestPath, limit: maxEntryBytes) {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
@@ -185,17 +185,24 @@ nonisolated enum ShelfCoverArchive {
             }
         }
 
-        for path in paths.prefix(maxEntryCount) {
-            let name = lastComponent(path)
+        for (index, path) in paths.enumerated() {
+            // 最後の要素だけを取る。**フォルダに入ったzipも受け取れるようにする**ため ―― Finderの「圧縮」はフォルダごと固めると
+            // `表紙/第1巻.jpg`のような名前になる。パス部分はここで完全に捨てるので、以降どこにも渡らない。
+            let name = (path as NSString).lastPathComponent
             // manifest自身・Finderの残骸・隠しファイルは表紙ではない。
             guard name != manifestFileName, !isAppleDoubleEntry(path), !isHiddenArchiveEntry(path)
             else { continue }
-            guard let data = try? reader.data(at: path, limit: maxEntryBytes), !data.isEmpty else {
+            // 件数・合計の大きさの上限を超えた分は、読まずに「読まなかった」に数える。
+            guard index < maxEntryCount, total <= maxTotalBytes,
+                  let data = try? reader.data(at: path, limit: maxEntryBytes), !data.isEmpty else {
                 result.ignored.append(name)
                 continue
             }
             total += Int64(data.count)
-            guard total <= maxTotalBytes else { break }
+            guard total <= maxTotalBytes else {
+                result.ignored.append(name)
+                continue
+            }
             result.entries.append(
                 ImportedEntry(
                     path: path,
@@ -206,9 +213,6 @@ nonisolated enum ShelfCoverArchive {
                     bookIDFromManifest: manifestByEntryName[name]
                 )
             )
-        }
-        if paths.count > maxEntryCount {
-            result.ignored.append(contentsOf: paths.dropFirst(maxEntryCount).map(lastComponent))
         }
         return result
     }
@@ -232,11 +236,4 @@ nonisolated enum ShelfCoverArchive {
 
     /// 取り込むときに一度に読み直す量の目安。
     static let maxBatchBytes = 64 * 1024 * 1024
-
-    /// zipのエントリ名から最後の要素だけを取る。**フォルダに入ったzipも受け取れるようにする**
-    /// ため ―― Finderの「圧縮」はフォルダごと固めると`表紙/第1巻.jpg`のような名前になる。
-    /// パス部分はここで完全に捨てるので、以降どこにも渡らない。
-    private static func lastComponent(_ path: String) -> String {
-        (path as NSString).lastPathComponent
-    }
 }

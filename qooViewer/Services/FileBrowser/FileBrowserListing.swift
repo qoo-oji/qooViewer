@@ -66,7 +66,7 @@ nonisolated struct FileBrowserEntry: Identifiable, Hashable, Sendable, FolderBro
     var opensAsBook: Bool {
         guard !isDirectory else { return false }
         let name = url.lastPathComponent
-        return isArchiveFile(name) || isPDFFile(name) || isEpubFile(name) || isImageFile(name)
+        return isBookFileName(name) || isImageFile(name)
     }
 
     /// ファイルブラウザで展開できる書庫(zip / cbz / epub / rar / cbr / 7z / cb7。段階 6)。判定は拡張子だけ
@@ -167,7 +167,7 @@ nonisolated enum FileBrowserListing {
     /// ネットワークボリュームの上と、繋がっていないボリュームの上では問い合わせずに綴りの名前を使う(応答しない共有で止まらない ――
     /// 2026-10-04 の監査 ST-16。共有のルートはマウントポイントの名前 = 共有の名前で足りる)。
     static func displayName(of url: URL, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> String {
-        guard !mounts.traits(of: url).mayStall, !mounts.isOnDisconnectedVolume(url) else {
+        guard !mounts.mayStall(at: url) else {
             return displayName(localizedName: nil, of: url)
         }
         return displayName(localizedName: (try? access.info(url, followingLinks: false, [.localizedName]).get())?.localizedName, of: url)
@@ -186,7 +186,7 @@ nonisolated enum FileBrowserListing {
             isPackage: isPackage,
             isSymbolicLink: info?.kind == .symbolicLink,
             isVolume: false,
-            fileSize: isDirectory && !isPackage ? nil : (info?.totalSize ?? info?.fileSize).map(Int64.init),
+            fileSize: isDirectory && !isPackage ? nil : info?.displaySize,
             typeDescription: typeDescription(
                 for: url, isDirectory: isDirectory, isPackage: isPackage, isLink: info?.isAlias ?? false,
                 cache: &kindCache, access: access
@@ -237,7 +237,7 @@ nonisolated enum FileBrowserListing {
         guard !unmountable.isEmpty else { return entries }
         return entries.map { entry in
             var entry = entry
-            entry.isUnmountable = unmountable.contains(entry.url.standardizedFileURL.path)
+            entry.isUnmountable = unmountable.contains(entry.id)
             return entry
         }
     }

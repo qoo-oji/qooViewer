@@ -21,7 +21,7 @@ import SwiftUI
 ///   ・すりガラスをやめたい    → 色の濃さを100%にする(背後が完全に隠れる)
 ///
 /// ■ サイドパネルはこれを使わない
-/// サイドパネルだけはAppKitの`NSVisualEffectView`で描いており(SidebarVisualEffectView参照)、
+/// サイドパネルだけはAppKitの`NSVisualEffectView`で描いており(VisualEffectView参照)、
 /// SwiftUIの`Material`を渡せない。同じ2層構成を、そちらは`SidePanelSurfaceBackground`が
 /// 受け持つ。
 extension View {
@@ -39,11 +39,36 @@ extension View {
         material: Material,
         in shape: S
     ) -> some View {
-        panelContentOutline(width: PanelContentShadow.outlineWidth(forLevel: style.contentShadowLevel))
+        panelSurfaceLayers(style, in: shape) { shape.fill(material) }
+    }
+
+    /// ビューアの上下の帯(ツールバー・プログレスバー)の面と、右クリックの「◯◯を隠す」。
+    ///
+    /// 画像に重ねて出す帯(自動隠し)は SwiftUI の Material。常時表示の帯(`isDocked`)の背後(ウインドウ内)には何も描かれていないので、
+    /// 環境設定「外観」の「ウインドウの背後を透かす」が ON のときだけ、ウインドウの背後を透かすすりガラスを敷く(`dockedGlass`。
+    /// 下の `behindWindowMaterial:` 版)。`.titlebar` はすぐ上のタイトルバーと同系の控えめなマテリアルで、タイトルバーから帯まで質感が
+    /// 途切れずつながって見える。右クリックは背景を敷いた後に付ける ―― ボタンの無い余白も含めた帯全体が対象になる。
+    @ViewBuilder
+    func panelBand(_ style: PanelSurfaceStyle, isDocked: Bool, dockedGlass: Bool, part: ViewerPanelPart) -> some View {
+        Group {
+            if isDocked {
+                panelSurfaceBackground(style, behindWindowMaterial: dockedGlass ? .titlebar : nil, in: Rectangle())
+            } else {
+                panelSurfaceBackground(style, material: .ultraThinMaterial, in: Rectangle())
+            }
+        }
+        .panelPartContextMenu(for: part)
+    }
+
+    /// 2 層(すりガラス・重ね色)と、載る中身の輪郭の太さ。
+    private func panelSurfaceLayers<S: Shape>(
+        _ style: PanelSurfaceStyle, in shape: S, @ViewBuilder glass: () -> some View
+    ) -> some View {
+        let glass = glass()
+        return panelContentOutline(width: PanelContentShadow.outlineWidth(forLevel: style.contentShadowLevel))
             .background {
                 ZStack {
-                    shape.fill(material)
-                        .opacity(style.materialOpacity)
+                    glass.opacity(style.materialOpacity)
                     shape.fill(style.resolvedTint)
                 }
             }
@@ -70,17 +95,9 @@ extension View {
         behindWindowMaterial material: NSVisualEffectView.Material?,
         in shape: S
     ) -> some View {
-        panelContentOutline(width: PanelContentShadow.outlineWidth(forLevel: style.contentShadowLevel))
-            .background {
-                ZStack {
-                    if let material {
-                        BehindWindowVisualEffectView(material: material)
-                            .clipShape(shape)
-                            .opacity(style.materialOpacity)
-                    }
-                    shape.fill(style.resolvedTint)
-                }
-            }
+        panelSurfaceLayers(style, in: shape) {
+            if let material { VisualEffectView(material: material).clipShape(shape) }
+        }
     }
 
     /// この面に載る文字・アイコンへ掛ける輪郭の太さを、子孫へ配る。
@@ -258,22 +275,22 @@ private struct PanelContentOutline: ViewModifier {
 
 /// サイドパネルの背景。上の`panelSurfaceBackground`のAppKit版で、層の構成も意味も同じ。
 ///
-/// すりガラス本体が`NSVisualEffectView`(SidebarVisualEffectView)である点だけが違う。
+/// すりガラス本体が`NSVisualEffectView`(VisualEffectView)である点だけが違う。
 /// SwiftUIの`.regularMaterial`へ置き換えてしまうと、フル高さでタイトルバー直下から続く
 /// サイドバー配置のときにウインドウがキーだと境界へ青い線が描かれる不具合が再発するため、
-/// **マテリアルの実体は差し替えないこと**(SidebarVisualEffectViewのコメント参照)。
+/// **マテリアルの実体は差し替えないこと**(VisualEffectViewのコメント参照)。
 ///
 /// `blendingMode`は、常時表示(HStackへの組み込み)かつ「ウインドウの背後を透かす」
 /// (AppPreferences.sidePanelDockedGlass。既定OFF)がONなら`.behindWindow`、それ以外
 /// (ホバーによる一時表示、またはスイッチOFF)は従来どおり`.withinWindow`を渡す ――
-/// 使い分けの理由はSidebarVisualEffectViewのコメント参照。
+/// 使い分けの理由はVisualEffectViewのコメント参照。
 struct SidePanelSurfaceBackground: View {
     let style: PanelSurfaceStyle
     let blendingMode: NSVisualEffectView.BlendingMode
 
     var body: some View {
         ZStack {
-            SidebarVisualEffectView(blendingMode: blendingMode)
+            VisualEffectView(material: .sidebar, blendingMode: blendingMode)
                 .opacity(style.materialOpacity)
             style.resolvedTint
         }
@@ -286,24 +303,46 @@ struct SidePanelSurfaceBackground: View {
 /// (`panelSurfaceBackground(_:behindWindowMaterial:in:)`)とウェルカム画面(WelcomeView) ――
 /// ではこちらを使う。
 ///
-/// サイドパネルのホバー表示で確認された震えの不具合(SidebarVisualEffectViewのコメント参照)が
+/// サイドパネルのホバー表示で確認された震えの不具合(VisualEffectViewのコメント参照)が
 /// ここで問題にならないのは、この面はウインドウ内の不透明な描画(ViewerViewの画像)と
 /// 重なる場所には敷かれないため。
-struct BehindWindowVisualEffectView: NSViewRepresentable {
+///
+/// サイドパネルの地は `.sidebar`: AppKit本来の「サイドバー」用マテリアル
+/// (NSVisualEffectView.Material.sidebar)。SwiftUIの.background(.regularMaterial)は
+/// 汎用のマテリアルのため、フル高さでタイトルバー直下から続くサイドバー配置だと、
+/// ウインドウがキーのときだけ境界に沿って青いアクセントカラーの線が描画されてしまう
+/// 不具合が実機で確認された(SidePanelView.bodyのコメント参照)。実際のFinder等のサイドバーと
+/// 同じ.sidebarマテリアルを直接指定することでこれを回避する。
+///
+/// ぼかしの基準をどちらにするか。
+///   ・.behindWindow ―― ウインドウの「背後」(デスクトップ/他のウインドウ)を透過して
+///     見せる方式。**常時表示(hideSidePanelがOFF、HStackへの組み込み)のときに使う**
+///     (ユーザー要望: 隠していない状態のサイドパネルがのっぺりして見えるので、背後が
+///     少しだけ透けて見えるようにしたい)。組み込み時のパネルはViewerViewと並んで置かれ、
+///     ウインドウ内の不透明な描画と重ならないため、下記の震えの不具合は起きない
+///     (幅のドラッグもHStackの再レイアウトとして同期的に行われ、はみ出しは生じない)。
+///   ・.withinWindow ―― 同じウインドウ内の背後の描画をぼかす方式。**ホバーによる
+///     一時表示(hideSidePanelがON、画像の上に浮かべる)のときに使う**。こちらを
+///     .behindWindowにしてしまうと、パネルの背後に描画され続けているViewerViewの
+///     不透明な内容と.behindWindowのサンプリング対象(ウインドウの背後)が競合し、
+///     ドラッグでパネルを拡大する方向だけ震えて見える不具合が実機で確認された
+///     (縮小方向は単に隠れていた領域を再び見せるだけのため問題が起きなかった)。
+///     また浮かべているパネル越しに見えるべきなのは背後のページ画像であって
+///     デスクトップではないので、見た目の意味としてもこちらが正しい。
+struct VisualEffectView: NSViewRepresentable {
     var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = .behindWindow
         // ウインドウが非アクティブのときも質感を保つ。既定の.followsWindowActiveStateだと
         // 非アクティブになった瞬間にただの灰色の板へ戻り、「のっぺりして見える」が再発する。
-        // サイドパネル(SidebarVisualEffectView)と同じ判断。
         view.state = .active
         return view
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
         nsView.material = material
+        nsView.blendingMode = blendingMode
     }
 }

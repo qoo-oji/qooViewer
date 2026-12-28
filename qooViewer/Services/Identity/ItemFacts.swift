@@ -87,7 +87,7 @@ nonisolated struct ItemFacts: Sendable, Equatable {
         _ path: URL, maxHops: Int = maxLinkHops, access: borrowing FileAccess, mayRead: (URL) -> Bool = { _ in true }
     ) -> (outcome: LinkOutcome, reached: URL)
     {
-        var components = lexicalComponents(of: path.path(percentEncoded: false))
+        var components = PlaceKey.components(of: path.path(percentEncoded: false)).map(String.init)
         // 返す URL は前身(`FileBrowserLinkResolver.walk`)と同じ形(在るフォルダなら末尾に `/` が付く。呼び出し元は URL のまま比べる)。
         func current() -> URL { access.fileURL(path: "/" + components.joined(separator: "/")) }
         var hops = 0
@@ -98,13 +98,13 @@ nonisolated struct ItemFacts: Sendable, Equatable {
             guard mayRead(prefix) else {
                 return (.refused, FileSystem.fileURL(path: "/" + components.joined(separator: "/"), isFolder: false))
             }
-            guard let status = try? access.info(prefix, followingLinks: false, [.kind]).get() else { break }
-            if status.kind == .symbolicLink {
+            guard let kind = access.kind(of: prefix, followingLinks: false) else { break }
+            if kind == .symbolicLink {
                 hops += 1
                 guard hops <= maxHops,
                       let destination = try? access.linkTarget(of: prefix)
                 else { return (.unresolvable, current()) }
-                let replaced = lexicalComponents(of: symbolicLinkTarget(destination, linkAt: prefix, access: access).path(percentEncoded: false))
+                let replaced = PlaceKey.components(of: symbolicLinkTarget(destination, linkAt: prefix, access: access).path(percentEncoded: false)).map(String.init)
                 components = replaced + components[(index + 1)...]
                 index = 0
                 continue
@@ -127,20 +127,7 @@ nonisolated struct ItemFacts: Sendable, Equatable {
         let absolute = destination.hasPrefix("/")
             ? destination
             : link.deletingLastPathComponent().path(percentEncoded: false) + "/" + destination
-        return access.fileURL(path: "/" + lexicalComponents(of: absolute).joined(separator: "/"))  // 前身と同じ URL の形
-    }
-
-    /// パスの段(`.`・`..` を字面で畳んだもの)。
-    private static func lexicalComponents(of path: String) -> [String] {
-        var components: [String] = []
-        for component in path.split(separator: "/", omittingEmptySubsequences: true) {
-            switch component {
-            case ".": continue
-            case "..": _ = components.popLast()
-            default: components.append(String(component))
-            }
-        }
-        return components
+        return access.fileURL(path: "/" + PlaceKey.components(of: absolute).joined(separator: "/"))  // 前身と同じ URL の形
     }
 
     // MARK: - ディスク上の綴り

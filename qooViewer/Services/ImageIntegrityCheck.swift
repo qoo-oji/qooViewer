@@ -73,7 +73,7 @@ nonisolated enum ImageIntegrityCheck {
     private static let allowedTypes: [UTType] = [.jpeg, .png, .heic, .heif, .webP, .tiff]
 
     static func inspect(_ data: Data, maxPixelSize: CGFloat) -> Verdict {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+        guard let source = ImageDecoder.source(of: data) else {
             return .rejected(.unreadable)
         }
         // 形式そのものが分からないもの(画像ではないバイト列)は「読めない」。
@@ -88,11 +88,7 @@ nonisolated enum ImageIntegrityCheck {
 
         guard CGImageSourceGetCount(source) == 1 else { return .rejected(.multipleFrames) }
 
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Int,
-              let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0
-        else { return .rejected(.unreadable) }
+        guard let (_, width, height) = ImageDecoder.header(of: source), width > 0, height > 0 else { return .rejected(.unreadable) }
 
         // 上限を超えるものはどのみち焼き直すので、重い全復号まで進めない。
         guard CGFloat(max(width, height)) <= maxPixelSize else { return .reencode(.tooLarge) }
@@ -107,7 +103,7 @@ nonisolated enum ImageIntegrityCheck {
         // **ShouldCacheImmediatelyで全復号させる**(型コメント「4が実際に言えること」参照。
         // 付けないと遅延デコードで、画素に触れないまま寸法だけが返る)。
         guard let decoded = CGImageSourceCreateImageAtIndex(
-            source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            source, 0, [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         ) else {
             return .rejected(.unreadable)
         }

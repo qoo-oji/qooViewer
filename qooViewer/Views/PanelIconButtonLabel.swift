@@ -71,12 +71,8 @@ struct PanelIconButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .panelIconButtonLabel(isHighlighted: isHighlighted)
-        }
-        .buttonStyle(.borderless)
-        .disabled(isDisabled)
-        .toolTip(help)
+        IconOnlyButton(systemImage: systemName, help: help, action: action) { $0.panelIconButtonLabel(isHighlighted: isHighlighted) }
+            .buttonStyle(.borderless)
+            .disabled(isDisabled)
     }
 }

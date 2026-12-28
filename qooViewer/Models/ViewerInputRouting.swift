@@ -579,15 +579,9 @@ enum ViewerScrollPlanner {
     /// 縦方向にだけ1画面分スクロールした位置(cooViewerの「1画面分下へ/上へ」相当)。動けなければ nil
     /// (横への回り込み・ページ送りは行わない)。
     static func verticalOneScreen(down: Bool, metrics: ViewerScrollMetrics) -> CGPoint? {
-        let epsilon = ViewerScrollMetrics.edgeEpsilon
-        let position = metrics.position
-        if down, position.y < metrics.maxY - epsilon {
-            return CGPoint(x: position.x, y: position.y + metrics.visibleSize.height)
-        }
-        if !down, position.y > epsilon {
-            return CGPoint(x: position.x, y: position.y - metrics.visibleSize.height)
-        }
-        return nil
+        guard metrics.canScrollVertically(forward: down) else { return nil }
+        let step = metrics.visibleSize.height
+        return CGPoint(x: metrics.position.x, y: metrics.position.y + (down ? step : -step))
     }
 
     /// ページを表示し始めるときのスクロール位置(cooViewerのfirstScroll相当)。

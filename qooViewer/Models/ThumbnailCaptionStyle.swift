@@ -136,15 +136,12 @@ enum PageBorderColorOption: String, CaseIterable, Identifiable, Codable, Hashabl
         }
     }
 
-    /// プリセットが表す色。`.accent`(システム追従のため固定値を持たない)と
-    /// `.custom`(実際のRGB値はAppPreferences側にある)だけはnilを返す。
-    ///
-    /// `BackgroundColorOption.presetColor`と同じく、呼び出し側がうっかり適当な色へ
-    /// フォールバックしてしまわないようOptionalにしてある。実際に枠を描くときは、
-    /// 3つとも解決済みの`AppPreferences.effectiveCurrentPageBorderColor`を使うこと。
-    var presetColor: Color? {
+    /// 実際に枠を描く色。`.accent`は固定値を持たない(システム設定に追従する)ので、ここで初めてColorに解決する。
+    /// - Parameter custom: `.custom`のときの色(実際のRGB値はAppearanceSettings側にある)。
+    func color(custom: RGBColorValue) -> Color {
         switch self {
-        case .accent, .custom: return nil
+        case .accent: return .accentColor
+        case .custom: return custom.color
         case .red: return .red
         case .yellow: return .yellow
         case .green: return .green

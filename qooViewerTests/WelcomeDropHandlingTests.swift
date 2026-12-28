@@ -314,6 +314,11 @@ extension WelcomeDropHandlingTests {
         #expect(harness.state.pendingCreations.isEmpty)
         #expect(harness.library.collections.collections(in: shelfLibrary, sort: .nameAscending, matching: nil).isEmpty)
         #expect(received.messages == [WelcomeDropHandling.collectionGoneMessage(locale: locale)])
+
+        // 右クリックの「コレクションに登録」(どの入口も同じ `CollectionBookAdding`)も、黙らずに同じ文で言う。
+        let result = await CollectionBookAdding.add(
+            [book], to: collectionID, in: nil, collectionStore: harness.library.collections, coverExtractor: nil, locale: locale)
+        #expect(result?.message(locale: locale) == WelcomeDropHandling.collectionGoneMessage(locale: locale))
     }
 }
 

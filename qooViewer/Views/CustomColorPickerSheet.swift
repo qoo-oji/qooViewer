@@ -114,8 +114,7 @@ struct CustomColorPickerSheet: View {
             Text(picking.titleKey)
                 .font(.headline)
             Text("Pick a color from the palette, then fine-tune it with the RGB sliders.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .secondaryNote(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -232,9 +231,8 @@ struct CustomColorPickerSheet: View {
                 .accessibilityValue(Text(workingColor.hexString))
 
             Text(workingColor.hexString)
-                .font(.caption)
                 .monospaced()
-                .foregroundStyle(.secondary)
+                .secondaryNote()
                 .textSelection(.enabled)
         }
     }

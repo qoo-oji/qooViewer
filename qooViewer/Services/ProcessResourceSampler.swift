@@ -105,17 +105,11 @@ nonisolated struct ResourceHistory: Equatable, Sendable {
     private var pendingCoarse: [ResourceSample] = []
 
     mutating func append(_ sample: ResourceSample) {
-        fine.append(sample)
-        if fine.count > Self.fineCapacity {
-            fine.removeFirst(fine.count - Self.fineCapacity)
-        }
+        fine = (fine + [sample]).suffix(Self.fineCapacity)
         pendingCoarse.append(sample)
         if pendingCoarse.count >= Self.coarseBucketSize {
-            coarse.append(Self.average(of: pendingCoarse))
+            coarse = (coarse + [Self.average(of: pendingCoarse)]).suffix(Self.coarseCapacity)
             pendingCoarse.removeAll(keepingCapacity: true)
-            if coarse.count > Self.coarseCapacity {
-                coarse.removeFirst(coarse.count - Self.coarseCapacity)
-            }
         }
     }
 

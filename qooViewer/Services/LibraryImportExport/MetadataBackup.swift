@@ -31,8 +31,8 @@ extension LibraryImportExportService {
     /// ■ メインを長く止めない(2026-10-06 の応答性の点検 R4-2)
     /// 以前は 1 件ごとの場所の照合と、行ごとのブックマークの作成・識別子の stat(`upsertAll` の `sourceURL`)を、await を挟まずに
     /// メインで回していた。メタデータ生成が作った行はブックマークを持たないので、同じ Mac への復元でも行の数だけ作り、実在する本
-    /// 5000 件で 8.6 秒止まった(実測。読み込み中の回転表示も止まる)。いまは照合を区切ってメインを譲り(`yieldPeriodically`)、書き込みも
-    /// 区切り(`upsertAllInBatches`)、手がかり(ブックマークと識別子)は FileSystem の上でまとめて作ってから入れる(`fillLocators` ――
+    /// 5000 件で 8.6 秒止まった(実測。読み込み中の回転表示も止まる)。いまは照合も書き込みも
+    /// 区切ってメインを譲り(`forEachBatch`)、手がかり(ブックマークと識別子)は FileSystem の上でまとめて作ってから入れる(`fillLocators` ――
     /// メタデータの編集ウインドウの一括の操作と同じ)。
     static func applyMetadata(
         _ entries: [ExportedBookMetadataEntry], policy: ImportPolicy,
@@ -41,57 +41,48 @@ extension LibraryImportExportService {
         // 1件ずつupsertせず、まとめてupsertAllへ渡す。1件ごとにsave()と変更通知が出ると、
         // 通知を購読しているウインドウのreload()が件数ぶん走り、件数の二乗に比例した
         // ディスクI/Oになる(BookMetadataStore.upsertAll(_:)のコメント参照)。
-        var batch: [BookMetadataStore.BatchEntry] = []
-        batch.reserveCapacity(entries.count)
-        var sourceImported = Set<String>()
         // 他のカテゴリと同じく、ファイルノード識別子による照合を優先し、解決できた場合は
-        // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め
-        // (書き込みはループの後の upsertAll だけなので、識別子の索引を作って使う)、解決はまとめて FileSystem の上で(`locateAll`)。
+        // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め、
+        // 解決はまとめて FileSystem の上で(`locateAll`)。
+        let follower = BookIDFollower()  // 書くまでに移った本は、移った先へ
         let located = await locateAll(await gatherHints(
             entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: stores.layouts.records
         ), identifies: false)
         // 手がかりを後から作る本(bookID → 見つかった場所)。
         var locatorTargets: [String: URL] = [:]
-        for (index, entry) in entries.enumerated() {
-            await yieldPeriodically(index)
-            let resolvedURL = located[index]?.url
-            let bookID = resolvedURL?.path ?? entry.bookID
-            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-            guard recording == .kept else {
-                summary.secretFolderSkippedBookIDs.insert(bookID)
-                continue
+        // 「足す」で変えない行・記録するかは、書く直前に決める(合間にメインを譲るので、その間に利用者が手を入れうる)。
+        await Array(zip(entries, located)).forEachBatch(of: BookMetadataStore.registrationBatchSize) { batch in
+            var rows: [BookMetadataStore.BatchEntry] = []
+            var sourceImported = Set<String>()
+            for (entry, found) in batch {
+                let bookID = follower.current(of: found?.url.path ?? entry.bookID)
+                let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
+                guard recording == .kept else {
+                    summary.secretFolderSkippedBookIDs.insert(bookID)
+                    continue
+                }
+                // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
+                // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
+                // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
+                if policy == .merge, stores.metadata.hasUserMetadata(bookID) { continue }
+                // 書き出した版の欄の版のまま入れる。版の無い以前のファイル(formatVersion 4 以前・qooMeta の書き出し)の行は、
+                // qooMeta の欄が無ければ以前の版の欄の登録として入れる(空の欄を埋めるかを尋ねる。importedFieldsVersion)。
+                rows.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
+                                                          fieldsVersion: entry.importedFieldsVersion,
+                                                          state: entry.importedState, recording: recording))
+                if let url = found?.url, url.path == bookID { locatorTargets[bookID] = url }
+                if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
             }
-            // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
-            // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
-            // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
-            if policy == .merge, let existing = stores.metadata.metadata(forBookID: bookID), !existing.isParsedOnly { continue }
-            // 書き出した版の欄の版のまま入れる。版の無い以前のファイル(formatVersion 4 以前・qooMeta の書き出し)の行は、
-            // qooMeta の欄が無ければ以前の版の欄の登録として入れる(空の欄を埋めるかを尋ねる。importedFieldsVersion)。
-            batch.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
-                                                      fieldsVersion: entry.importedFieldsVersion,
-                                                      state: entry.importedState, recording: recording))
-            if let resolvedURL { locatorTargets[bookID] = resolvedURL }
-            if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
-        }
-        // 「足す」は、照合の間(メインを譲っている間)に利用者が手を入れた行を変えない ―― 書く直前に確かめ直す(コードレビュー)。
-        if policy == .merge {
-            batch.removeAll { stores.metadata.metadata(forBookID: $0.bookID).map { !$0.isParsedOnly } ?? false }
-        }
-        // ファイルの書誌を取り込み済みの印(行の値とは別に持つので、書いた後で立てる)は、区切りごとに立てる ―― 最後にまとめて立てると、
-        // 区切りの間にその本を開いたとき、ファイルの書誌を取り込み直してしまう(コードレビュー)。
-        summary.metadataImportedBooks += await stores.metadata.upsertAllInBatches(batch) { written in
-            stores.metadata.markSourceMetadataImported(Set(written.map(\.bookID)).intersection(sourceImported))
+            // ファイルの書誌を取り込み済みの印(行の値とは別に持つので、書いた後で立てる)は、区切りごとに立てる ―― 最後にまとめて
+            // 立てると、区切りの間にその本を開いたとき、ファイルの書誌を取り込み直してしまう(コードレビュー)。
+            summary.metadataImportedBooks += stores.metadata.upsertAll(rows)
+            stores.metadata.markSourceMetadataImported(sourceImported)
         }
         // 手がかりはファイルに触るので FileSystem の上でまとめて作る(上の型コメント)。書いた行のうち、まだ無いものにだけ入る。
-        let written = Set(batch.map(\.bookID))
-        let targets = locatorTargets.filter { written.contains($0.key) }
-        if !targets.isEmpty {
-            let bookIDs = Array(targets.keys)
-            let locators = await FileSystem.each(bookIDs, at: \.self) { BookMetadataStore.makeLocator(for: targets[$0]!, access: $1) }
-            stores.metadata.fillLocators(Dictionary(uniqueKeysWithValues: zip(bookIDs, locators).compactMap { id, locator in
-                locator.map { (id, $0) }
-            }))
-        }
-
+        let targets = Array(locatorTargets)
+        let locators = await FileSystem.each(targets, at: \.key) { BookRowAnchors.probe($0.value, access: $1) }
+        stores.metadata.fillLocators(Dictionary(uniqueKeysWithValues: zip(targets, locators).compactMap { target, locator in
+            follower.current(of: target.key) == target.key ? locator.map { (target.key, $0) } : nil
+        }))
     }
 }

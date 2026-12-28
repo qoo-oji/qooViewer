@@ -68,6 +68,25 @@ struct BookExportRequest: Identifiable {
             format: format, viewModel: viewModel, book: book, destination: destination, asksBeforeExporting: asks
         )
     }
+
+    /// ホーム(コレクション・スマートライブラリ)の右クリックから 1 冊を書き出す。待つ間に別の頼みが出ていたら重ねない。
+    @MainActor
+    static func presentFromHome(
+        _ shown: Binding<BookExportRequest?>, at url: URL, bookID: String, format: BookExportFormat, preferences: AppPreferences,
+        bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore, in appState: AppState
+    ) {
+        guard shown.wrappedValue == nil else { return }
+        Task { [weak appState, usesPageListCache = !appState.isPrivateWindow] in
+            guard let request = await make(
+                book: unopenedBook(at: url, bookID: bookID), format: format, preferences: preferences,
+                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
+                usesPageListCache: usesPageListCache, in: appState?.opening
+            ), shown.wrappedValue == nil else { return }
+            // ウインドウを閉じたら取り消す(TW-6。AppState.trackHomeBookExport)。
+            appState?.trackHomeBookExport(request.viewModel)
+            shown.wrappedValue = request
+        }
+    }
 }
 
 extension View {

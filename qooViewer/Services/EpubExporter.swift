@@ -7,7 +7,7 @@ import ImageIO
 ///
 /// 画像を直接spineに置く簡易方式ではなく、ページごとに画像を全画面表示する最小限のXHTML
 /// ラッパー(+インラインCSS)を生成する(7.4節、他の一般的なEPUBリーダーでも正しく開けるように
-/// するため)。zip の書き込みは書庫の共通部品の `ZipWriter`(中は ZIPFoundation ―― 読み込みの `ZipArchiveReader` と同じ
+/// するため)。zip の書き込みは書庫の共通部品の `ZipWriter`(中は ZIPFoundation ―― 読み込みの突き合わせの基準と同じ
 /// パッケージ)。
 ///
 /// nonisolated: BookLoader/PageLoaderと同じくメインスレッド外(書き出しのViewModelが管理する
@@ -116,7 +116,7 @@ nonisolated enum EpubExporter {
             let ext = epubImageFileExtension(forSource: standaloneCover.fileExtension)
             guard let data = epubImageData(standaloneCover.data, sourceExtension: standaloneCover.fileExtension)
             else { throw BookExportError.coverImageUnavailable }
-            var used = Set(prepared.map { $0.xhtmlFileName.lowercased() })
+            var used = Set(prepared.map { FileNameValidation.foldedForComparison($0.xhtmlFileName) })
             coverXHTMLFileName = PageFileName.unique(base: "cover", extension: "xhtml", numbering: .hyphen, used: &used)
             cover = .file(
                 name: (coverXHTMLFileName as NSString).deletingPathExtension + "." + ext, data: data,
@@ -301,15 +301,11 @@ nonisolated enum EpubExporter {
         _ input: BookExportInput, title: String, pages: [PreparedPage], cover: ResolvedCover, coverHref: String,
         originalResolution: PixelSize?
     ) -> String {
-        let modifiedFormatter = DateFormatter()
-        modifiedFormatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        modifiedFormatter.timeZone = TimeZone(identifier: "UTC")
-        modifiedFormatter.locale = Locale(identifier: "en_US_POSIX")
-        let modified = modifiedFormatter.string(from: Date())
+        let modified = Date().formatted(.iso8601)
 
         // dc:languageはEPUB3の必須要素のため、値が渡ってこなかった場合も省略はせず"en"にする
         // (BookExportInput.languageのコメント参照)。
-        let language = ExportText.trimmed(input.language) ?? "en"
+        let language = input.language?.nonBlank ?? "en"
         var metadataLines = [
             "    <dc:identifier id=\"book-id\">urn:uuid:\(UUID().uuidString)</dc:identifier>",
             "    <dc:title>\(title.escapedForXML())</dc:title>",

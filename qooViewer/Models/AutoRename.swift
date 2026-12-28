@@ -46,10 +46,15 @@ nonisolated struct AutoRenameRule: Codable, Identifiable, Equatable, Sendable {
     var includesFolders = false
     var targets: [AutoRenameTarget] = []
 
+    /// その場所の対象(同じ場所かは `PlaceKey`)。
+    func target(at path: String) -> AutoRenameTarget? {
+        let key = PlaceKey(path: path)
+        return targets.first { PlaceKey(path: $0.path) == key }
+    }
+
     /// 一覧に出す名前。名前が空なら中身から(「“foo” → “bar”」「“.zip” → “.cbz”」「“[tag] ” + 名前」)、中身も空なら「名称未設定の規則」。
     func displayName(locale: Locale) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { return trimmed }
+        if let name = name.nonBlank { return name }
         guard hasEffect else { return locale.text("Untitled Rule") }
         switch operation {
         case .replaceText:
@@ -175,6 +180,16 @@ nonisolated struct AutoRenameTarget: Codable, Identifiable, Equatable, Sendable 
 
     var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
 
+    /// アプリの外で動いた先へ付いていく(見つけた移動・移動の提案の「更新」)。確認の印は外し、「見つからない」にしていたら前の ON/OFF に戻す。
+    mutating func follow(to path: String) {
+        self.path = path
+        confirmedSignature = nil
+        guard state == .disabledMissing else { return }
+        state = stateBeforeMissing ?? .enabled
+        stateBeforeMissing = nil
+        suppressesMoveSuggestion = false
+    }
+
     /// その規則のもとで、この対象が今ある項目に掛けてよいと確認済みか。
     func isConfirmed(for rule: AutoRenameRule) -> Bool {
         confirmedSignature == signature(for: rule)
@@ -216,7 +231,7 @@ nonisolated enum AutoRename {
 
     /// 拡張子の欄の入力から先頭のドットと前後の空白を落とす(`.zip` と `zip` を同じに扱う)。
     static func bareExtension(_ text: String) -> String {
-        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = text.trimmed
         while trimmed.hasPrefix(".") { trimmed.removeFirst() }
         return trimmed
     }
@@ -253,7 +268,7 @@ nonisolated enum AutoRename {
                 guard !find.isEmpty else { return current }
                 let (stem, ext) = BulkRename.splitExtension(current, isRegistered: isRegistered)
                 let replaced = stem.replacingOccurrences(of: find, with: replaceWith, options: options)
-                return ext.isEmpty ? replaced : replaced + "." + ext
+                return FileNameValidation.joined(replaced, ext)
             case let .replace(find, replaceWith, .fileExtension):
                 let from = bareExtension(find)
                 let to = bareExtension(replaceWith)
@@ -275,7 +290,7 @@ nonisolated enum AutoRename {
                     guard stem.range(of: text, options: options.union([.anchored, .backwards])) == nil else { return current }
                     added = stem + text
                 }
-                return ext.isEmpty ? added : added + "." + ext
+                return FileNameValidation.joined(added, ext)
             }
         }
     }
@@ -350,45 +365,23 @@ nonisolated enum AutoRename {
         case folder(FolderSnapshot)
     }
 
-    struct Observation: Equatable, Sendable {
-        var snapshot: ItemSnapshot
-        var at: Date
-    }
+    typealias Observation = SettlingObservation<ItemSnapshot>
 
     /// もう書き込みが終わっているとみなせるか。
     ///
-    /// - ファイル: Finder のコピー中の印が無く、`CollectionAutoFolderScan.isSettled`(更新時刻が十分古い、または間を空けた 2 回の観測で
+    /// - ファイル: Finder のコピー中の印が無く、`SettlingObservation.isSettled`(更新時刻が十分古い、または間を空けた 2 回の観測で
     ///   大きさも更新時刻も同じ)を通る。印を見るのは、遅い元から Finder が読んでいて書き込みが止まったのを「書き終わった」と
     ///   取り違えないため。
     /// - フォルダ: 配下に Finder のコピー中の印が無く、配下全部の更新時刻が十分古いか、間を空けた 2 回の観測で配下全部が同じ。
-    static func isSettled(
-        _ observation: Observation, previous: Observation?,
-        quietFor quietInterval: TimeInterval = CollectionAutoFolderScan.quietInterval,
-        minimumGap: TimeInterval = CollectionAutoFolderScan.recheckDelay
-    ) -> Bool {
+    static func isSettled(_ observation: Observation, previous: Observation?) -> Bool {
         switch observation.snapshot {
         case .file(let file):
-            guard !file.isBeingCopiedByFinder else { return false }
-            var previousFile: CollectionAutoFolderScan.Observation?
-            if let previous, case .file(let earlier) = previous.snapshot, !earlier.isBeingCopiedByFinder {
-                previousFile = .init(snapshot: .init(size: earlier.size, modified: earlier.modified), at: previous.at)
-            }
-            return CollectionAutoFolderScan.isSettled(
-                .init(snapshot: .init(size: file.size, modified: file.modified), at: observation.at),
-                previous: previousFile, quietFor: quietInterval, minimumGap: minimumGap
-            )
+            return !file.isBeingCopiedByFinder && observation.isSettled(newestModification: file.modified, previous: previous)
         case .folder(let folder):
             guard !folder.containsItemBeingCopiedByFinder else { return false }
-            if let newest = folder.newestModification {
-                let age = observation.at.timeIntervalSince(newest)
-                if age >= quietInterval { return true }
-            } else {
-                return true
-            }
-            guard !folder.isTruncated, let previous, case .folder(let earlier) = previous.snapshot, earlier == folder else {
-                return false
-            }
-            return observation.at.timeIntervalSince(previous.at) >= minimumGap
+            guard let newest = folder.newestModification else { return true }
+            // 中に未来の日付の項目があるだけでは通さない(配下をコピーしている途中かもしれない。2 回の観測で比べる)。
+            return observation.isSettled(newestModification: min(newest, observation.at), previous: folder.isTruncated ? nil : previous)
         }
     }
 }
@@ -427,8 +420,7 @@ nonisolated enum AutoRenameFileSystem {
                 return .stop
             }
             let path = PlaceKey.trimmingTrailingSlashes(item.url.path)
-            let childRelative = String(path.dropFirst(rootPath.count + 1))
-            entries[childRelative] = .init(size: size, modified: stamp.date)
+            entries[PlaceKey.relativePath(of: path, under: rootPath) ?? path] = .init(size: size, modified: stamp.date)
             if item.info.kind == .file, isBeingCopiedByFinder(path, access: access) {
                 busy = true
             }

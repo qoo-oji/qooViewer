@@ -74,8 +74,8 @@ struct CollectionAutoFolderScanTests {
 
     private func observation(
         size: Int64, modifiedAgo: TimeInterval, atAgo: TimeInterval = 0, now: Date
-    ) -> CollectionAutoFolderScan.Observation {
-        CollectionAutoFolderScan.Observation(
+    ) -> SettlingObservation<CollectionAutoFolderScan.Snapshot> {
+        SettlingObservation<CollectionAutoFolderScan.Snapshot>(
             snapshot: .init(size: size, modified: now.addingTimeInterval(-modifiedAgo)),
             at: now.addingTimeInterval(-atAgo)
         )
@@ -86,14 +86,14 @@ struct CollectionAutoFolderScanTests {
         let now = Date()
         // 同じボリューム内の移動・リネームは元の更新時刻を引き継ぐので、ここで即座に通る。
         let old = observation(size: 100, modifiedAgo: 60, now: now)
-        #expect(CollectionAutoFolderScan.isSettled(old, previous: nil))
+        #expect(old.isSettled(newestModification: old.snapshot.modified, previous: nil))
     }
 
     @Test("書かれたばかりのファイルは、1回目の観測では通さない")
     func afreshlyWrittenFileIsNotSettledOnTheFirstLook() {
         let now = Date()
         let fresh = observation(size: 100, modifiedAgo: 0.1, now: now)
-        #expect(CollectionAutoFolderScan.isSettled(fresh, previous: nil) == false)
+        #expect(fresh.isSettled(newestModification: fresh.snapshot.modified, previous: nil) == false)
     }
 
     @Test("間隔を空けた2回の観測で変わっていなければ通す")
@@ -104,7 +104,7 @@ struct CollectionAutoFolderScanTests {
             atAgo: CollectionAutoFolderScan.recheckDelay, now: now
         )
         let current = observation(size: 100, modifiedAgo: 0.6, now: now)
-        #expect(CollectionAutoFolderScan.isSettled(current, previous: previous))
+        #expect(current.isSettled(newestModification: current.snapshot.modified, previous: previous))
     }
 
     @Test("まだ大きさが増えている間は通さない")
@@ -115,7 +115,7 @@ struct CollectionAutoFolderScanTests {
             atAgo: CollectionAutoFolderScan.recheckDelay, now: now
         )
         let current = observation(size: 200, modifiedAgo: 0.1, now: now)
-        #expect(CollectionAutoFolderScan.isSettled(current, previous: previous) == false)
+        #expect(current.isSettled(newestModification: current.snapshot.modified, previous: previous) == false)
     }
 
     @Test("2回の観測が近すぎるときは通さない(一瞬止まっただけを拾わない)")
@@ -123,16 +123,16 @@ struct CollectionAutoFolderScanTests {
         let now = Date()
         let previous = observation(size: 100, modifiedAgo: 0.2, atAgo: 0.01, now: now)
         let current = observation(size: 100, modifiedAgo: 0.2, now: now)
-        #expect(CollectionAutoFolderScan.isSettled(current, previous: previous) == false)
+        #expect(current.isSettled(newestModification: current.snapshot.modified, previous: previous) == false)
     }
 
     @Test("更新時刻が未来のファイルも通す(通さないと永久に登録されない)")
     func afileDatedInTheFutureIsSettled() {
         let now = Date()
-        let future = CollectionAutoFolderScan.Observation(
+        let future = SettlingObservation<CollectionAutoFolderScan.Snapshot>(
             snapshot: .init(size: 100, modified: now.addingTimeInterval(3600)), at: now
         )
-        #expect(CollectionAutoFolderScan.isSettled(future, previous: nil))
+        #expect(future.isSettled(newestModification: future.snapshot.modified, previous: nil))
     }
 
     // MARK: - 走査役(端から端まで)
@@ -222,6 +222,35 @@ struct CollectionAutoFolderScanTests {
         harness.scanner.folderDidChange()
         await harness.settle()
         #expect(harness.library.collections.items(in: collection).count == 3)
+    }
+
+    @Test("走査している間に自動登録フォルダを別のフォルダへ変えたら、前のフォルダの本は入らない(親のフォルダへ変えたときも)", arguments: ["former", "next/former"])
+    @MainActor
+    func booksOfTheFormerAutoFolderAreNotAdded(formerName: String) async throws {
+        let harness = try ScannerHarness("auto-folder-changed", watches: false)
+        defer { harness.close() }
+        let store = harness.library.collections
+        let temporary = try TemporaryDirectory("auto-folder-changed")
+        let next = try temporary.directory("next"), former = try temporary.directory(formerName)
+        try writeArchive(former.appendingPathComponent("01.cbz"), number: 1, modifiedAgo: 60)
+        try writeArchive(next.appendingPathComponent("02.cbz"), number: 2, modifiedAgo: 60)
+        let home = try #require(store.libraries.first)
+        let collection = try #require(store.createCollection(name: "Shelf", in: home, items: [], allowsEmpty: true))
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(former), for: collection)
+        #expect(await harness.folderAccess.add(url: temporary.url))
+        let changed = await CollectionStore.AutoFolder.canonical(next)
+
+        let stall = StallTesting(holding: former)
+        defer { stall.release() }
+        FileSystem.$stalling.withValue(stall) { harness.scanner.scheduleScan() }
+        #expect(await eventuallyHere { stall.waitingCount > 0 })
+        store.setAutoFolder(changed, for: collection)
+        stall.release()
+        await harness.settle()
+        #expect(store.items(in: collection).map(\.title) == [])
+        harness.scanner.scheduleScan()
+        await harness.settle()
+        #expect(store.items(in: collection).map { ($0.bookID as NSString).lastPathComponent } == ["02.cbz"])
     }
 
     @Test("列挙する権限の無いフォルダは黙って見送る")

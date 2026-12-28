@@ -90,25 +90,11 @@ struct ViewMenuCommands: MenuBarCommands {
                 // Toggleにして、実行中は左にチェックマークが表示されるようにしている
                 // (isOnの値自体はAppState側の状態から取るだけで、setクロージャでは
                 // クリックのたびにトグル用のアクションを呼ぶだけでよい)。
-                Toggle(
-                    "Slideshow",
-                    isOn: Binding(
-                        get: { menuCheckmarkState?.viewer.isSlideshowActive ?? false },
-                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleSlideshow) }
-                    )
-                )
-                .disabled(!hasBook)
+                viewerToggle("Slideshow", isOn: \.isSlideshowActive, .toggleSlideshow).disabled(!hasBook)
 
                 // ルーペ(qooViewer独自の追加機能)。スライドショーと同じ、実行中かどうかを
                 // チェックマークで表すToggle形式(ユーザー要望: スライドショーと同じ並びに配置)。
-                Toggle(
-                    "Loupe",
-                    isOn: Binding(
-                        get: { menuCheckmarkState?.viewer.isLoupeActive ?? false },
-                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleLoupe) }
-                    )
-                )
-                .disabled(!hasBook)
+                viewerToggle("Loupe", isOn: \.isLoupeActive, .toggleLoupe).disabled(!hasBook)
 
                 Divider()
 
@@ -117,40 +103,19 @@ struct ViewMenuCommands: MenuBarCommands {
                 // 以前はEPUB/PDFのファイル側が見開きを強制している間グレーアウトしていたが、
                 // ユーザー要望によりそのロック自体を廃止したため、本を開いてさえいれば常に
                 // 操作できる(LayoutStore.importSourceLayoutIfNeeded参照)。
-                Toggle(
-                    "Spread",
-                    isOn: Binding(
-                        get: { menuCheckmarkState?.viewer.isSpreadMode ?? false },
-                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleDisplayMode) }
-                    )
-                )
-                .disabled(!hasBook)
+                viewerToggle("Spread", isOn: \.isSpreadMode, .toggleDisplayMode).disabled(!hasBook)
 
                 // 読み方向も同様に、現在右から左かどうかというON/OFF状態をチェックマークで表す
                 // (ONのとき右から左=マンガの標準的な読み方向。「移動」メニューの各項目の
                 // 左右の意味も、この値によって切り替わる)。
                 // EPUBがpage-progression-directionで読み方向を明示している間は同様にグレーアウトする。
-                Toggle(
-                    "Right-to-Left",
-                    isOn: Binding(
-                        get: { menuCheckmarkState?.viewer.isRightToLeft ?? false },
-                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleReadingDirection) }
-                    )
-                )
-                .disabled(!hasBook)
+                viewerToggle("Right-to-Left", isOn: \.isRightToLeft, .toggleReadingDirection).disabled(!hasBook)
 
                 // 古いスキャン本(紙の黄ばみ等)を、きっちりした白黒に見えるよう補正する機能
                 // (ユーザー要望)。本単位で記憶するON/OFFのため、見開き/読み方向と同じ
                 // チェックマーク付きToggle形式にする。EPUB/PDF由来のロックに相当するものが
                 // 無いため、hasBook以外の無効化条件は無い。
-                Toggle(
-                    "Contrast Correction",
-                    isOn: Binding(
-                        get: { menuCheckmarkState?.viewer.isContrastCorrectionEnabled ?? false },
-                        set: { _ in focusedAppState?.viewer?.performViewerAction(.toggleContrastCorrection) }
-                    )
-                )
-                .disabled(!hasBook)
+                viewerToggle("Contrast Correction", isOn: \.isContrastCorrectionEnabled, .toggleContrastCorrection).disabled(!hasBook)
 
                 // 表示モードの切り替えは複数から選ぶものなので、単純なON/OFFのToggleではなく
                 // 直接選べるサブメニューにし、現在選ばれているモードにチェックマークを表示する。
@@ -211,5 +176,15 @@ struct ViewMenuCommands: MenuBarCommands {
             focusedAppState?.hideSidePanel.toggle()
         }
         .keyboardShortcut("s", modifiers: [.command, .control])
+    }
+
+    /// ビューアの ON/OFF をチェックマークで表す項目(選ぶたびに切り替える操作を呼ぶだけ)。
+    private func viewerToggle(
+        _ title: LocalizedStringKey, isOn: KeyPath<ViewerMenuState, Bool>, _ action: ViewerAction
+    ) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { menuCheckmarkState?.viewer[keyPath: isOn] ?? false },
+            set: { _ in focusedAppState?.viewer?.performViewerAction(action) }
+        ))
     }
 }

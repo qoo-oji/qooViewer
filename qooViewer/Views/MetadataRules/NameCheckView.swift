@@ -150,10 +150,10 @@ final class NameCheck {
         let known = newBeforeKey == beforeKey && beforeOutcomes.count == names.count ? beforeOutcomes : nil
         task = Task.after(.milliseconds(300)) { [weak self] in
             // 打っている途中の型で何度も読み直さない(1 文字ごとに蔵書ぜんぶを読むことになる)。
-            // 外側の Task を取り消しても `Task.detached` には伝わらない。以前は打ち直すたびに、取り消された回の判定も全冊ぶん
+            // 以前は打ち直すたびに、取り消された回の判定も全冊ぶん
             // 最後まで走り(規則が遅いと 1 冊あたり qooMeta の予算 20ms)、協調スレッドを占める回が積み上がった(2026-10-25 の
-            // ハング・クラッシュの監査 #9)。取り消しを中へ伝え、中でも 64 冊ごとに見て打ち切る。
-            let work = Task.detached(priority: .userInitiated) { () -> (rows: [Row], now: Counts, before: Counts)? in
+            // ハング・クラッシュの監査 #9)。中でも 64 冊ごとに見て打ち切る。
+            let finished = await Task.offMain(priority: .userInitiated) { () -> (rows: [Row], now: Counts, before: Counts)? in
                 var rows: [Row] = []
                 rows.reserveCapacity(names.count)
                 var nowCounts = Counts(), beforeCounts = Counts()
@@ -167,7 +167,6 @@ final class NameCheck {
                 }
                 return (rows, nowCounts, beforeCounts)
             }
-            let finished = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
             guard !Task.isCancelled, let result = finished else { return }
             self?.rows = result.0
             self?.beforeKey = newBeforeKey
@@ -221,12 +220,8 @@ struct NameCheckPane: View {
 
     /// まだ除外していない読み残しの括弧(出てきた順、重なりは 1 つ)。
     private var unregistered: [String] {
-        var seen = Set(draft.plain.words)
-        var result: [String] = []
-        for row in check.rows {
-            for text in row.leftoverBrackets where seen.insert(text).inserted { result.append(text) }
-        }
-        return result
+        let registered = Set(draft.plain.words)
+        return check.rows.flatMap(\.leftoverBrackets).filter { !registered.contains($0) }.uniqued(by: \.self)
     }
 
     private var rows: [NameCheck.Row] {
@@ -295,8 +290,7 @@ struct NameCheckPane: View {
         } icon: {
             Image(systemName: "info.circle")
         }
-        .font(.callout)
-        .foregroundStyle(.secondary)
+        .secondaryNote(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12).padding(.vertical, 6)
     }
@@ -375,7 +369,7 @@ private struct CountDelta: View {
             HStack(spacing: 4) {
                 if before != now {
                     Text(verbatim: "\(before)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                    Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.secondary)
+                    Image(systemName: "arrow.right").secondaryNote(.caption2)
                 }
                 Text(verbatim: "\(now)").font(.title3.monospacedDigit().weight(.semibold))
                 if before != now {
@@ -411,9 +405,8 @@ private struct NameCheckRow: View {
             // 読み残しの行だけ、その括弧を除外する文字列へ足す釦を出す。
             let brackets = row.leftoverBrackets
             if !brackets.isEmpty {
-                Button { exclude(brackets) } label: { Image(systemName: "eye.slash") }
+                IconOnlyButton(systemImage: "eye.slash", help: "Adds the marked bracket to the excluded text, so it stays in the title") { exclude(brackets) }
                     .buttonStyle(.borderless)
-                    .toolTip("Adds the marked bracket to the excluded text, so it stays in the title".ui)
             }
             switch row.change {
             case .same: EmptyView()

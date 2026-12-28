@@ -89,6 +89,11 @@ final class BookMetadataStore: ObservableObject {
         registeredBookIDs.contains(bookID)
     }
 
+    /// 利用者が手を入れたメタデータの行があるか(ロック・直した欄・ルールセット・ファイルの書誌の取り込み)。一覧の「メタデータあり」の印。
+    func hasUserMetadata(_ bookID: String) -> Bool {
+        metadata(forBookID: bookID).map { !$0.isParsedOnly } ?? false
+    }
+
     // MARK: - 書き込み
 
     /// メタデータを登録(既に登録済みなら上書き)する。
@@ -146,16 +151,15 @@ final class BookMetadataStore: ObservableObject {
                                     seriesIndex: String, volumeSort: Double?) -> BookMetadataValues {
         var values = metadata(forBookID: bookID)?.values ?? BookMetadataValues()
         var authors = values.authors
-        let trimmedAuthor = author.trimmingCharacters(in: .whitespaces)
-        if trimmedAuthor.isEmpty {
+        if let author = author.nonBlank {
+            if authors.first != author { authors = [author] + authors.dropFirst() }
+        } else {
             authors = []
-        } else if authors.first != trimmedAuthor {
-            authors = [trimmedAuthor] + authors.dropFirst()
         }
         values.authors = authors
         values.title = title
         values.series = series
-        if values.volume != seriesIndex.trimmingCharacters(in: .whitespaces) { values.volumeSort = nil }
+        if values.volume != seriesIndex.trimmed { values.volumeSort = nil }
         values.volume = seriesIndex
         if let volumeSort { values.volumeSort = volumeSort }
         return values
@@ -218,34 +222,12 @@ final class BookMetadataStore: ObservableObject {
         return importedCount
     }
 
-    /// 画面を持たない自動の登録(スマートライブラリ・メタデータの編集ウインドウを開いたとき)を区切る件数
-    /// (`upsertAllInBatches`)。
-    nonisolated static let registrationBatchSize = 500
-
-    /// `upsertAll` を `batchSize` 件ずつ、合間にメインを譲りながら書く(2026-09-22 の 2 回目の監査の 2)。
+    /// 大量の登録(メタデータ生成・保存データの読み込み)を区切る件数(`forEachBatch`。2026-09-22 の 2 回目の監査の 2)。
     ///
-    /// 解析した本はすべて行を持つので、スマートライブラリを初めて出したとき・メタデータの編集ウインドウを初めて開いたときに、
-    /// 数千冊を一度に登録する。実測(本番の写し、2,207 行): 1 回の `upsertAll` で 362 ms(適用 88 / save 191 /
-    /// `registeredBookIDs` 76)、その間メインが止まった(最大 506 ms)。区切れば 1 回の止まりは 1 区切りぶんになる。
-    /// 知らせは区切りごとに出る(受け手は bookID の無い知らせとして読み直す)。取り消されたら残りは書かない(次に解析された
-    /// ときに書かれる ―― 登録は何度やっても同じ結果になる)。
-    /// - Parameter didWrite: 1 区切りを書き終えるたびに、その区切りの件を渡す(どこまで書けたかを控える側のため)。
-    @discardableResult
-    func upsertAllInBatches(_ entries: [BatchEntry], batchSize: Int = registrationBatchSize,
-                            didWrite: ([BatchEntry]) -> Void = { _ in }) async -> Int {
-        var total = 0
-        var start = 0
-        while start < entries.count, !Task.isCancelled {
-            let end = min(start + max(1, batchSize), entries.count)
-            let batch = Array(entries[start..<end])
-            total += upsertAll(batch)
-            didWrite(batch)
-            start = end
-            // `Task.yield()` ではなく眠る: 譲った先がメインキューの同じ汲み出しの中で戻ってくると、入力の処理が挟まらない。
-            if start < entries.count { try? await Task.sleep(for: .milliseconds(1)) }
-        }
-        return total
-    }
+    /// 解析した本はすべて行を持つので、数千冊を一度に登録する。実測(本番の写し、2,207 行): 1 回の `upsertAll` で 362 ms(適用 88 /
+    /// save 191 / `registeredBookIDs` 76)、その間メインが止まった(最大 506 ms)。区切れば 1 回の止まりは 1 区切りぶんになる。
+    /// 知らせは区切りごとに出る(受け手は bookID の無い知らせとして読み直す)。
+    nonisolated static let registrationBatchSize = 500
 
     /// upsertAll(_:)へ渡す1件分。
     struct BatchEntry {
@@ -373,17 +355,17 @@ final class BookMetadataStore: ObservableObject {
     ///   古いパスの行がメタデータの編集ウインドウに灰色で残り続けた)。nil(一覧が無い・探しきれていない)なら今までどおり残す。
     func pruneParsedOnlyRows(keeping known: Set<String>, keepingFolders folders: [String],
                              folderBooks: Set<String>? = nil) -> Int {
+        let folders = Set(folders)
         let targets = allEntries().filter { target in
             let row = target.row
             guard row.isParsedOnly, !known.contains(row.bookID) else { return false }
-            guard folders.contains(where: { PlaceKey.path(row.bookID, isAtOrUnder: $0) }) else { return true }
+            guard PlaceKey.path(row.bookID, isAtOrUnderAnyOf: folders) else { return true }
             return folderBooks.map { !$0.contains(row.bookID) } ?? false
         }
         guard !targets.isEmpty else { return 0 }
         rows.delete(targets.map(\.id))
         registeredBookIDs.subtract(targets.map(\.row.bookID))
-        revision &+= 1
-        SavedDataChange().post(.bookMetadataDidChange, from: self)
+        notifyChanged()
         return targets.count
     }
 
@@ -422,8 +404,7 @@ final class BookMetadataStore: ObservableObject {
             count += 1
         }
         guard count > 0 else { return 0 }
-        revision &+= 1
-        SavedDataChange().post(.bookMetadataDidChange, from: self)
+        notifyChanged()
         return count
     }
 
@@ -490,8 +471,7 @@ final class BookMetadataStore: ObservableObject {
         guard !moved.isEmpty else { return 0 }
         let relocatedUnlocked = moved.values.contains { metadata(forBookID: $0)?.isLocked == false }
         registeredBookIDs = knownBookIDs
-        revision &+= 1
-        SavedDataChange().post(.bookMetadataDidChange, from: self)
+        notifyChanged()
         if relocatedUnlocked { NotificationCenter.default.post(name: .bookMetadataUnlockedRowsRelocated, object: self) }
         return moved.count
     }
@@ -509,11 +489,16 @@ final class BookMetadataStore: ObservableObject {
 
     // MARK: - 内部処理
 
-    /// 本の場所の手がかり(ブックマークと識別子)。**ファイルに触る**ので、多くの本をまとめて作るときはメインの外で
-    /// (`fillLocators`。2026-09-23 の 3 回目の監査の低: メタデータの編集ウインドウの一括の操作で、数千冊ぶんをメインで作っていた)。
-    /// 作るのは記録の共通の手順(`BookRowAnchors.probe`)。
-    nonisolated static func makeLocator(for url: URL, access: borrowing FileAccess) -> BookRowAnchors {
-        BookRowAnchors.probe(url, access: access)
+    /// 手がかり(ブックマークと識別子)の足りない行へ、メインの外で作って入れる(作るのは記録の共通の手順 `BookRowAnchors.probe`)。
+    /// 足りているかは項目ごとの記録(窓口 C)で確かめる。繋がっていないボリュームの本は渡さない(呼び出し側が除く)。
+    func fillMissingLocators(for bookIDs: [String]) async {
+        let recorded = await records.anchors(for: bookIDs)
+        let ids = bookIDs.filter { BookRowAnchors.isIncomplete(recorded[$0]) }
+        guard !ids.isEmpty else { return }
+        let locators = await FileSystem.each(ids, at: { $0 }, urgency: .soon) { id, access in
+            BookRowAnchors.probe(access.fileURL(path: id), access: access)
+        }
+        fillLocators(Dictionary(zip(ids, locators).compactMap { id, made in made.map { (id, $0) } }, uniquingKeysWith: { a, _ in a }))
     }
 
     /// 手がかり(窓口 C の記録)。
@@ -527,6 +512,12 @@ final class BookMetadataStore: ObservableObject {
         for (bookID, locator) in locators where known.contains(bookID) { entries[bookID] = locator }
         // 書くのは同定の記録だけ(行のある本だけ ―― 上の known)。
         records.register(entries, owner: .metadata, recording: .kept)
+    }
+
+    /// 何冊も変わったことを知らせる(受け手は bookID の無い知らせとして読み直す)。
+    private func notifyChanged() {
+        revision &+= 1
+        SavedDataChange().post(.bookMetadataDidChange, from: self)
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。

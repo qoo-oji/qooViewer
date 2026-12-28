@@ -71,7 +71,7 @@ nonisolated struct LibraryRow: Hashable, Identifiable {
     /// 既定名(2026-12-05 までは「ライブラリ」)が保存されたままで、表示には使っていない。それを塞ぐと、画面のどこにも無い
     /// 「ライブラリ」という名前でグループを作れない。
     var occupiedNames: Set<String> {
-        usesDefaultName ? Self.allDefaultNames : [name.trimmingCharacters(in: .whitespacesAndNewlines)]
+        usesDefaultName ? Self.allDefaultNames : [name.trimmed]
     }
 
     /// 保存データの読み込みが、同じグループとして合流させる名前(LibraryImportExportService)。`occupiedNames` に、既定の
@@ -80,7 +80,7 @@ nonisolated struct LibraryRow: Hashable, Identifiable {
     /// (7 回目のコードレビュー: 足していた間、画面に無い「ライブラリ」という名前が「既にあります」と断られた)。
     var importMergeNames: Set<String> {
         usesDefaultName
-            ? occupiedNames.union(Self.legacyDefaultNames).union([name.trimmingCharacters(in: .whitespacesAndNewlines)])
+            ? occupiedNames.union(Self.legacyDefaultNames).union([name.trimmed])
             : occupiedNames
     }
 }

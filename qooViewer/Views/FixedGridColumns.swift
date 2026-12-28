@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// ウェルカム画面の2つのグリッド(コレクションの札・コレクションの中のカバー)の列の割り付け。
+/// 固定幅の列のグリッド(コレクションの札・コレクションの中のカバー・スマートライブラリ・ページ一覧・ファイルブラウザのアイコン)の列の割り付け。
 ///
 /// ■ なぜ`.adaptive(minimum:)`をやめたのか(ユーザー要望 2026-09-13)
 /// 以前はスライダーの値を`GridItem(.adaptive(minimum:))`の下限として渡していた。adaptiveは
@@ -12,7 +12,7 @@ import SwiftUI
 /// 列に収まらない余りはグリッドの左右に均等に空く。
 ///
 /// 純粋な値の計算なので、テストから直接確かめられる。
-struct WelcomeGridColumns: Equatable {
+struct FixedGridColumns: Equatable {
     /// 列の数(1以上)。
     let count: Int
     /// 1列の幅(= スライダーの値)。
@@ -41,6 +41,9 @@ struct WelcomeGridColumns: Equatable {
         CGFloat(count) * itemWidth + CGFloat(count - 1) * spacing
     }
 
+    /// `itemCount` 個を並べたときの行の数。
+    func rows(forItemCount itemCount: Int) -> Int { (itemCount + count - 1) / count }
+
     func gridItems(alignment: Alignment) -> [GridItem] {
         Array(repeating: GridItem(.fixed(itemWidth), spacing: spacing, alignment: alignment), count: count)
     }
@@ -53,22 +56,26 @@ struct WelcomeGridColumns: Equatable {
     }
 }
 
-/// 一覧の代わりに出す案内(空・読めない・検索に一致するものが無い)。すりガラス面に直に置く文字なので輪郭を掛ける(CLAUDE.mdの表)。
-struct WelcomeMessage: View {
-    var systemImage = "magnifyingglass"
-    let textKey: LocalizedStringKey
+/// 一覧の代わりに出す案内(空・読めない・検索に一致するものが無い・何も選んでいない)。領域いっぱいに広げて中央に置く。
+/// すりガラス面に直に置く文字なので輪郭を掛ける(CLAUDE.mdの表)。
+struct PaneMessage: View {
+    var systemImage: String?
+    let text: Text
+    var font: Font? = .callout
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 40))
-                .foregroundStyle(.secondary)
-            Text(textKey)
-                .foregroundStyle(.secondary)
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 40))
+            }
+            text
+                .font(font)
                 .multilineTextAlignment(.center)
         }
+        .foregroundStyle(.secondary)
         .panelOutlinedContent()
-        .padding(24)
+        .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

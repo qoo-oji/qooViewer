@@ -56,11 +56,14 @@ nonisolated struct SmartBook: Identifiable, Hashable, Sendable, Codable {
 }
 
 nonisolated extension SmartBook {
+    /// 記録した場所(ファイルには触らない)。
+    var url: URL { URL(fileURLWithPath: id, isDirectory: kind == .folder) }
+
     /// ファイルブラウザの項目の形(表紙の絵をアイコン表示と同じ提供役から引く・種類のアイコンを引くため)。記録した値だけで組み、
     /// ファイルには触らない。グリッドのセル・リストの行・インスペクタが同じものを使う(2026-09-30 に 3 か所の写しをまとめた)。
     var fileBrowserEntry: FileBrowserEntry {
         FileBrowserEntry(
-            url: URL(fileURLWithPath: id, isDirectory: kind == .folder), displayName: fileName,
+            url: url, displayName: fileName,
             isDirectory: kind == .folder, isPackage: false, isSymbolicLink: false, isVolume: false,
             fileSize: fileSize, typeDescription: nil, creationDate: creationDate, modificationDate: modificationDate
         )
@@ -171,7 +174,7 @@ nonisolated struct SmartShelfRule: Codable, Hashable, Identifiable, Sendable {
     var isUsable: Bool {
         switch field.valueType {
         case .text:
-            return op == .isEmpty || op == .isNotEmpty || !text.trimmingCharacters(in: .whitespaces).isEmpty
+            return op == .isEmpty || op == .isNotEmpty || text.nonBlank != nil
         case .choice:
             return !text.isEmpty
         case .number, .days:
@@ -184,7 +187,7 @@ nonisolated struct SmartShelfRule: Codable, Hashable, Identifiable, Sendable {
         guard field.valueType == .text else { return { book in self.matchesNonText(book, now: now) } }
         let field = field
         let op = op
-        let query = LibrarySearchQuery.normalized(text.trimmingCharacters(in: .whitespaces))
+        let query = LibrarySearchQuery.normalized(text.trimmed)
         return { book in
             // タグを読めていない本は「タグ無し」でも「含まない」でもない(FinderTagStore の型コメント)。
             if field == .tags, book.tags == nil { return false }
@@ -218,10 +221,9 @@ nonisolated struct SmartShelfRule: Codable, Hashable, Identifiable, Sendable {
             }
         case .days:
             guard let date = field.dateValue(of: book) else { return op == .olderThan && field == .lastRead }
-            let border = now.addingTimeInterval(-Double(max(0, number)) * 86_400)
             switch op {
-            case .within: return date >= border
-            case .olderThan: return date < border
+            case .within: return date.isWithin(days: number, of: now)
+            case .olderThan: return !date.isWithin(days: number, of: now)
             default: return false
             }
         case .choice:
@@ -318,7 +320,7 @@ nonisolated enum SmartField: String, Codable, CaseIterable, Hashable, Sendable {
 
     func numberValue(of book: SmartBook) -> Double? {
         switch self {
-        case .volume: return book.metadata.volumeSort ?? Double(book.metadata.volume.trimmingCharacters(in: .whitespaces))
+        case .volume: return book.metadata.sortableVolume
         case .progress: return book.progress.map { $0 * 100 }
         default: return nil
         }
@@ -392,12 +394,8 @@ nonisolated struct SmartQuickFilter: Codable, Hashable, Sendable {
     func matches(_ book: SmartBook, now: Date = Date()) -> Bool {
         if !kinds.isEmpty, !kinds.contains(book.kind) { return false }
         if let readState, book.readState != readState { return false }
-        if let days = addedWithinDays {
-            guard let date = book.dateAdded, date >= now.addingTimeInterval(-Double(days) * 86_400) else { return false }
-        }
-        if let days = readWithinDays {
-            guard let date = book.lastRead, date >= now.addingTimeInterval(-Double(days) * 86_400) else { return false }
-        }
+        if let days = addedWithinDays, book.dateAdded?.isWithin(days: days, of: now) != true { return false }
+        if let days = readWithinDays, book.lastRead?.isWithin(days: days, of: now) != true { return false }
         return true
     }
 }
@@ -472,9 +470,7 @@ nonisolated struct SmartFacetSelection: Hashable, Sendable {
     var isActive: Bool { values.values.contains { !$0.isEmpty } }
 
     mutating func toggle(_ value: SmartFacetValue, in field: SmartFacetField) {
-        var current = self[field]
-        if current.remove(value) == nil { current.insert(value) }
-        self[field] = current
+        self[field].formSymmetricDifference([value])
     }
 
     /// その本が、`except` 以外の欄の選択すべてに合うか(`except` は候補の冊数を数える欄 ―― 自分の欄の選択で
@@ -498,7 +494,7 @@ nonisolated enum SmartFacets {
             if values.isEmpty { empty += 1; continue }
             for value in Set(values) { counts[value, default: 0] += 1 }
         }
-        var result = counts.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+        var result = counts.sortedByName(\.key)
             .map { (value: SmartFacetValue.value($0.key), count: $0.value) }
         if empty > 0 { result.append((.empty, empty)) }
         return result
@@ -537,8 +533,7 @@ nonisolated enum SmartGrouping: String, Codable, CaseIterable, Hashable, Sendabl
         case .series: raw = book.metadata.series
         case .author: raw = book.metadata.authors.first ?? ""
         }
-        let name = raw.trimmingCharacters(in: .whitespaces)
-        return name.isEmpty ? nil : name
+        return raw.nonBlank
     }
 
     /// 並べた本を束ねる。**束の位置は、その束の本がいちばん最初に出てきた所**(並べ替えの結果を崩さない ―― 題の順なら
@@ -644,7 +639,7 @@ nonisolated enum SmartSort {
             // "nan" と書かれた巻は NaN になり、どれと比べても「後ろ」になって並べ方の前提(厳密な順序)を崩す。全冊を 1 度並べてから
             // 絞る形(`SmartLibraryViewState.recompute`)では、絞ってから並べたときと順が変わりうるので、数でない巻と同じく末尾へ
             // (2026-10-05 のコードレビュー)。
-            let value = book.metadata.volumeSort ?? Double(book.metadata.volume) ?? .greatestFiniteMagnitude
+            let value = book.metadata.sortableVolume ?? .greatestFiniteMagnitude
             return value.isNaN ? .greatestFiniteMagnitude : value
         }
         let keys = books.map { book -> Key in
@@ -663,26 +658,18 @@ nonisolated enum SmartSort {
             return k
         }
         func text(_ a: String, _ b: String) -> ComparisonResult { a.localizedStandardCompare(b) }
-        func date(_ a: Date?, _ b: Date?) -> ComparisonResult {
-            switch (a, b) {
-            case let (a?, b?): return a == b ? .orderedSame : (a < b ? .orderedAscending : .orderedDescending)
-            case (nil, nil): return .orderedSame
-            // 日付の無い本は、向きに関わらず後ろ(下の反転の前に向きを見て入れ替える)。
-            case (nil, _): return ascending ? .orderedDescending : .orderedAscending
-            case (_, nil): return ascending ? .orderedAscending : .orderedDescending
-            }
-        }
         return Array(books.indices).sorted { i, j in
             let a = keys[i], b = keys[j]
-            var result: ComparisonResult
+            let result: ComparisonResult
             switch key {
             case .title, .fileName, .authors: result = text(a.text, b.text)
             case .series:
-                result = text(a.text, b.text)
-                if result == .orderedSame {
-                    result = a.volume == b.volume ? .orderedSame : (a.volume < b.volume ? .orderedAscending : .orderedDescending)
-                }
-            case .dateAdded, .lastRead, .dateModified: result = date(a.date, b.date)
+                let byText = text(a.text, b.text)
+                if byText == .orderedSame, let precedes = Double?.precedes(a.volume, b.volume, ascending: ascending) { return precedes }
+                result = byText
+            // 日付の無い本は、向きに関わらず後ろ。
+            case .dateAdded, .lastRead, .dateModified:
+                return Date?.precedes(a.date, b.date, ascending: ascending) ?? (text(a.fileName, b.fileName) == .orderedAscending)
             }
             if result == .orderedSame { return text(a.fileName, b.fileName) == .orderedAscending }
             return ascending ? result == .orderedAscending : result == .orderedDescending

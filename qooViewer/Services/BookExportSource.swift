@@ -108,7 +108,7 @@ nonisolated struct BookExportSource {
         book = input.book
         let excludedKeys: Set<String> = options.includeExcludedPages
             ? []
-            : Set(input.pageOverrides.filter { $0.value == .excluded }.map(\.key))
+            : input.pageOverrides.excludedKeys
         orderedPages = EffectivePageOrder.orderedPages(
             for: book, pageOrderOverride: input.pageOrderOverride, excludedKeys: excludedKeys
         )
@@ -202,20 +202,14 @@ extension ZipWriter {
 /// 書き出す書誌の値の整え方。前後の空白を落とし、空なら無いものとし、NFC へ揃える(元のファイル・フォルダ名から来る文字列が NFD のまま
 /// 出ると Windows で濁点が分離して見える ―― `nfcNormalizedForExport` のコメント)。
 nonisolated enum ExportText {
-    /// 空白を落として空なら nil。
-    static func trimmed(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        return trimmed
-    }
-
     /// 空白を落として空なら nil、あれば NFC。
     static func cleaned(_ value: String?) -> String? {
-        trimmed(value).map(nfcNormalizedForExport)
+        value?.nonBlank.map(nfcNormalizedForExport)
     }
 
     /// 題。上書きが空なら元の本の名前。
     static func title(override: String?, book: MangaBook) -> String {
-        nfcNormalizedForExport(trimmed(override) ?? book.title)
+        nfcNormalizedForExport(override?.nonBlank ?? book.title)
     }
 
     /// 著者の並び(1 人目と 2 人目以降)。1 人目が無ければ空(2 人目以降だけは書かない)。

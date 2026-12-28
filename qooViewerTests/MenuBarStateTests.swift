@@ -129,5 +129,6 @@ private final class MenuBarTestStep: DataUndoStep {
     init(title: String) { self.title = title }
     func undo() -> DataUndoOutcome { .done }
     func redo() -> DataUndoOutcome { .done }
+    func follow(_ notice: BookRelocationNotice) {}
     func discard() {}
 }

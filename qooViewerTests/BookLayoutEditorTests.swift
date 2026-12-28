@@ -111,6 +111,25 @@ struct BookLayoutEditorTests {
         #expect(editor.rows.map(\.effectiveReadingIndex) == [0, nil, 1, 2])
     }
 
+    @Test("ページの寸法を調べている間に本が移ったら、元のパスにレイアウトを書かない")
+    func aBookMovedWhileMeasuringGetsNoLayoutAtTheOldPath() async throws {
+        let harness = try ViewerHarness()
+        defer { harness.close() }
+        let book = try await harness.makeBook(pageCount: 4)
+        let editor = makeEditor(harness, book)
+        var started = false
+        let setting = Task {
+            started = true
+            await editor.setPageLayout(pageKey: book.pages[0].sortKey, to: .single, scope: .afterThisPage)
+        }
+        while !started { await Task.yield() }  // 待ち: 最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
+        BookRelocationNotice.post(FileSystemChange(relocations: [
+            .init(from: URL(filePath: book.id), to: URL(filePath: book.id + "-moved")),
+        ]))
+        await setting.value
+        #expect(harness.library.layouts.bookLayoutSettings(forBookID: book.id) == nil)
+    }
+
     @Test("並べ替えで、除外ページは直前の読めるページに付いて動く")
     func excludedPagesFollowThePageTheyHangFrom() async throws {
         let harness = try ViewerHarness()

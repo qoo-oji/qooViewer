@@ -381,18 +381,17 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   まとめ待ち ―― `ViewerHarness.stackNestProgressTiming` / `neverBatches`)。部品の見張り(StackNest の `waitLimit`)は、テストが
   応答を止めうる最長(見立ての門の 60 秒の自動の解放 + `TestPatience.condition`)より短くしません。速さそのものを確かめるテスト
   (2 乗にならない など)は別の区分で、遅い CI でも越えない上限で見ます。
-- **メインを何秒もふさぐ計測は `*TimingTests` の組に置き、CI では分けて流す**(2026-12-16)。大きな表(1 万〜5 万行)の前後を量るテストは、
+- **メインを何秒もふさぐ計測は `*TimingTests` の組に置き、本体と分けて流す**(2026-12-16)。大きな表(1 万〜5 万行)の前後を量るテストは、
   量る読み・書きそのものがメインを使う(以前の形はメインのコンテキスト、窓口の最初の読みは実行者を待つ)ので、CI の遅い VM ではメインが
   20 秒前後ふさがり、並んで走るほかのテストの期限が切れる(run 49731578492: 5 万行の読みの間に `FinderTagStoreTests` の 10 秒の期限が
-  切れた)。行を作る所はメインの外で(`fillOffMain`)、量る所は `RecordsTimingTests`・`RecordExecutorTimingTests`・
-  `CollectionStageFiveTimingTests`・`CollectionStageSevenTimingTests`・`ItemRecordsStageSixTimingTests`、ファイルシステムの窓口の計測は
-  `DocumentsTimingTests`・`FileSystemTimingTests`・`VolumeTimingTests`・`ReadSideTimingTests`・`WriteSideTimingTests`・`ItemChangesTimingTests`、
-  保存データの書き手の計測は `BookListsTimingTests`・`SavedDataWritersTimingTests`
-  に置き、build.yml の Test はこれらを `-skip-testing` で外して、後の「Timing tests」で 1 本ずつ流す。**計測のテストを足したら build.yml の両方の
-  一覧に足す。**(`BookListsTimingTests` と `SavedDataWritersTimingTests` が漏れていたのを 2026-12-24 に足した。)
-  手元の全体のテストでは今まで通りほかと一緒に走る。2026-12-18 には、そのせいと見られる期限切れが手元(M4)でも出た: 3 回の全体のテストのうち
-  2 回で、無関係な `FinderTagStoreTests`(タグ読みの 60 秒の期限)・`StackNestReferenceReaderTests`(取り消し)が落ち、計測の組を外すと同じ変更で
-  すべて通った(235 秒 → 49 秒)。仕組みは確かめていない。手元で全体を流して無関係な期限切れが出たら、CI と同じく計測の組を外して流し直す。
+  切れた)。行を作る所はメインの外で(`fillOffMain`)、量る所は名前が `TimingTests` で終わる組に置く。CI も手元も、本体はその組を外して流し、
+  その後で計測の組だけを 1 本ずつ流す。どの組かは `scripts/test/timing-suites.sh` がテストのコードから作る(一覧を build.yml に手で書いていた間は、
+  足した組が 2 度漏れた ―― 2026-12-24 に 2 組、12-28 に 1 組)。
+  名前で選ぶので、本体の組の中に 1 件だけ書いた計測は漏れる: 1 万冊の場所を探す計測が `BookLocatingTests` にあり、CI でほかのテストの読み取りを
+  30 秒待たせて落とした(2026-12-28。`BookLocatingTimingTests` へ移した)。**大量の実物のファイル・ブックマークを扱うテストも計測の組に置く。**
+  手元でも分ける(2026-12-28)。それまでは一緒に流していて、無関係なテストの期限切れが出た(2026-12-18 に 3 回のうち 2 回、12-28 に 1 回。
+  12-28 の回は 28.6 秒のあいだどのテストも終わらず、StackNest の書き出しが失敗した)。M4 での実測は、一緒に流すと 248 秒、分けると本体が
+  69 秒・計測が 240 秒(どちらも合格)。合計は延びるが、本体の合否が先に出て、計測の負荷を受けない。
 
 ### テストのウインドウ(2026-10-25)
 

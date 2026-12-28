@@ -47,7 +47,7 @@ nonisolated extension FileSystem {
         guard !relative.hasPrefix("/"), !components.contains(where: { $0 == ".." || $0 == "." }) else {
             throw POSIXError(.EPERM)
         }
-        return components.isEmpty ? folder : folder.appendingPathComponent(components.joined(separator: "/"))
+        return components.isEmpty ? folder : folder.appendingPathComponent(components.joined(separator: "/"), isDirectory: false)
     }
 
     /// 置き場をほかのプログラムと取り決めたフォルダ(表 3 の agreedFolder。今使うのは Debug の制御口だけ ―― 外のスクリプトと決めた

@@ -7,9 +7,10 @@ import CoreGraphics
 /// 持っておく本数に上限を設けて、使っていないものから手放す。次にそのページへ戻ってきたときに取り出し直されるだけで、
 /// 動作は変わらない(NestedArchiveResolverのLRUと同じ考え方)。
 nonisolated struct PDFDocumentCache {
-    private var documents: [String: CGPDFDocument] = [:]
-    /// メモリ上のPDF(書庫の中のPDF)の鍵を、使った順に並べたもの(末尾が直近)。ディスク上のPDFは追い出しの対象ではないので入れない。
-    private var inMemoryKeys: [String] = []
+    /// ディスク上のPDF(追い出しの対象ではない)。
+    private var onDisk: [String: CGPDFDocument] = [:]
+    /// メモリ上のPDF(書庫の中のPDF)。
+    private var inMemory = RecencyOrdered<String, CGPDFDocument>()
     /// 1本あたりPDFファイルのバイト列を丸ごと抱えるため、入れ子の書庫(NestedArchiveResolver.Limits.maxOpenReaders)より
     /// 更に絞ってある。見開き2ページが別々のPDFにまたがっても取り出し直しが起きない数。
     static let maxInMemoryDocuments = 3
@@ -17,21 +18,19 @@ nonisolated struct PDFDocumentCache {
     /// 開いてあればそれを、無ければ `open` で開いて覚える(開けなければ覚えない)。
     mutating func document(for container: PDFContainer, open: () -> CGPDFDocument?) -> CGPDFDocument? {
         let key = container.cacheKey
-        let cached = documents[key]
-        guard let document = cached ?? open() else { return nil }
-        documents[key] = document
-        if case .entry = container {
-            inMemoryKeys.removeAll { $0 == key }
-            inMemoryKeys.append(key)
-            while inMemoryKeys.count > Self.maxInMemoryDocuments {
-                documents[inMemoryKeys.removeFirst()] = nil
-            }
+        guard case .entry = container else {
+            let document = onDisk[key] ?? open()
+            onDisk[key] = document
+            return document
         }
+        guard let document = inMemory.use(key) ?? open() else { return nil }
+        inMemory.store(document, forKey: key)
+        while inMemory.order.count > Self.maxInMemoryDocuments { inMemory.remove(inMemory.order[0]) }
         return document
     }
 
     mutating func removeAll() {
-        documents.removeAll()
-        inMemoryKeys.removeAll()
+        onDisk.removeAll()
+        inMemory.removeAll()
     }
 }

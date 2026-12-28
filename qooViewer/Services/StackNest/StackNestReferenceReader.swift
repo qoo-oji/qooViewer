@@ -23,12 +23,8 @@ nonisolated extension StackNestBookReference {
     /// は自分で `FileHandle` を開くので、ファイルへ触る所を窓口に揃えるためにこちらを使う(計画 fs-commonization の表 1 の 8)。
     static func loadThroughFileSystem(_ url: URL) throws -> StackNestBookReference {
         let invalid = StackNestViewerError(.invalidReference)
-        guard let file = try? FileSystem.openForReading(url) else { throw invalid }
         let limit = StackNestFormat.maxFileBytes
-        var data = Data(count: Int(min(file.size, Int64(limit + 1))))
-        let read = data.withUnsafeMutableBytes { file.read(at: 0, into: $0) }
-        guard read >= 0, read <= limit else { throw invalid }
-        data.removeSubrange(read...)
+        guard let data = try? FileSystem.read(url, range: 0..<UInt64(limit + 1)), data.count <= limit else { throw invalid }
         return try parse(data)
     }
 }

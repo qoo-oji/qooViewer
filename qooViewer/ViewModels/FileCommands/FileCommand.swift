@@ -80,12 +80,18 @@ nonisolated enum FileCommandResult: Sendable, Equatable {
     /// (「29 件成功・1 件失敗」だけだと残り 70 件の行方が分からない)。
     static func from(_ outcome: TransferOutcome) -> FileCommandResult {
         guard !outcome.isCompleteSuccess || !outcome.skipped.isEmpty else { return .success }
-        let notProcessed = AppLanguage.currentLocale.text("Not processed.")
+        let notProcessed = FileCommandStack.notProcessedReason
         return .partial(
             succeeded: outcome.receipts.count,
             failures: outcome.failures + outcome.unprocessed.map { FailedItem(url: $0, reason: notProcessed) },
             wasCancelled: outcome.wasCancelled
         )
+    }
+
+    /// 失敗も中止も無ければ全部済んだ、あれば一部だけ済んだ。
+    static func of(succeeded: Int, failures: [FailedItem], wasCancelled: Bool = false) -> FileCommandResult {
+        failures.isEmpty && !wasCancelled
+            ? .success : .partial(succeeded: succeeded, failures: failures, wasCancelled: wasCancelled)
     }
 }
 
@@ -101,6 +107,14 @@ nonisolated enum FileUndoResult: Sendable, Equatable {
     /// (FileCommandStack は取り消しの履歴へ戻す)。以前は `.partial` として履歴から外したので、100 件の移動の取り消しを 10 件で止めると
     /// 残りの 90 件を戻す手段が無くなった。`failures` には「処理されませんでした」を含めない(名前を変えて戻した項目などだけ)。
     case stopped(succeeded: Int, failures: [FailedItem])
+
+    /// 失敗が無ければ全部戻した、何も動いていなければ取り消せなかった、それ以外は一部だけ戻した。
+    /// - Parameter moved: 動いた件数(戻せたが名前が変わった、のように `succeeded` に数えないものがあるとき)。
+    static func of(succeeded: Int, moved: Int? = nil, failures: [FailedItem], canRetry: Bool) -> FileUndoResult {
+        guard let first = failures.first else { return .complete }
+        return (moved ?? succeeded) == 0
+            ? .impossible(reason: first.reason, canRetry: canRetry) : .partial(succeeded: succeeded, failures: failures)
+    }
 }
 
 /// 取り消し・やり直しの結果。**見せるのは呼び出し側(段階 4 の帯とアラート)**。
@@ -168,7 +182,7 @@ final class CompositeFileCommand: FileCommand {
                 // FileCommandStack が積まず、済んだ移動を ⌘Z で戻せず、報告にも出なかった(投げた子は 1 件も動かしていない ――
                 // 移動・コピーは 1 件も動かなかったときだけ投げる)。
                 guard executed.contains(where: \.hasEffect) else { throw error }
-                let notProcessed = AppLanguage.currentLocale.text("Not processed.")
+                let notProcessed = FileCommandStack.notProcessedReason
                 failures.append(FailedItem(name: child.displayName, reason: error.localizedDescription))
                 failures += children[(index + 1)...].map { FailedItem(name: $0.displayName, reason: notProcessed) }
                 return .partial(succeeded: succeeded, failures: failures, wasCancelled: false)
@@ -186,7 +200,7 @@ final class CompositeFileCommand: FileCommand {
                 failures += childFailures
             }
         }
-        return failures.isEmpty ? .success : .partial(succeeded: succeeded, failures: failures, wasCancelled: false)
+        return .of(succeeded: succeeded, failures: failures)
     }
 
     /// 子を逆順に取り消す。戻せなかった子は失敗として集める。
@@ -197,7 +211,7 @@ final class CompositeFileCommand: FileCommand {
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
         var succeeded = 0
         var failures: [FailedItem] = []
-        var changedAnything = false
+        var moved = 0
         var allRetryable = true
         // **中止で止めたら、戻し終えた子を外して残りを取り消せるようにする**(`FileUndoResult.stopped`。2026-09-15 の 3 回目の監査)。
         // 戻し終えた子は `hasEffect` を落とす(もう一度取り消しても二重に戻さない)。止まった子は自分の残りを持っている。
@@ -210,12 +224,12 @@ final class CompositeFileCommand: FileCommand {
                 switch try await child.undo(in: context) {
                 case .complete:
                     succeeded += 1
-                    changedAnything = true
+                    moved += 1
                     executed[index].hasEffect = false
                 case let .partial(childSucceeded, childFailures):
                     succeeded += childSucceeded
                     failures += childFailures
-                    changedAnything = true
+                    moved += 1
                 case let .impossible(reason, canRetry):
                     failures.append(FailedItem(name: child.displayName, reason: reason))
                     allRetryable = allRetryable && canRetry
@@ -228,9 +242,7 @@ final class CompositeFileCommand: FileCommand {
                 allRetryable = false
             }
         }
-        if failures.isEmpty { return .complete }
-        if !changedAnything { return .impossible(reason: failures[0].reason, canRetry: allRetryable) }
-        return .partial(succeeded: succeeded, failures: failures)
+        return .of(succeeded: succeeded, moved: moved, failures: failures, canRetry: allRetryable)
     }
 
     /// 中止のときの巻き戻し。**取り消せない子(元のフォルダへ書けない移動)は戻そうとしない** ―― 以前は `try?` で

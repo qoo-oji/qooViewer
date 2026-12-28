@@ -214,7 +214,7 @@ extension LayoutStore {
     }
 
     @discardableResult
-    func setShelfCoverImage(forBookID bookID: String, anchors: BookRowAnchors?, data: Data) async throws -> Bool {
+    func setShelfCoverImage(forBookID bookID: String, anchors: BookRowAnchors?, data: Data) async throws -> Bool? {
         try await setShelfCoverImage(forBookID: bookID, anchors: anchors, data: data, recording: .kept)
     }
 

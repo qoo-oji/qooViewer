@@ -112,7 +112,7 @@ actor PageLoader {
     ///
     /// pageSize(at:)はピクセルデコードこそ伴わないが、ヘッダーを読むためにrawData(for:)で
     /// 画像の生データを取り出す必要があり、アーカイブ本(zip/rar/7z)ではこれがエントリの
-    /// 完全な展開になる(ZipArchiveReader.data(at:)参照)。一方、呼び出し元である
+    /// 完全な展開になる(CentralDirectoryZipReader.data(at:)参照)。一方、呼び出し元である
     /// ViewerViewModelの横長判定は、本を開いた直後の全ページ先読み判定
     /// (warmUpWideImageCacheForEntireBook)・表示のたびの周辺ページ判定(primeWideImageCache)・
     /// 自動レイアウト計算(wideImageAspectRatios)と、同じページへ複数の経路から到達しうる。
@@ -300,32 +300,34 @@ actor PageLoader {
     /// リソースモニタ向けに、3つのメモリキャッシュの中身と先読みの状態をまとめて返す。
     /// キャッシュの中身を数えるだけで、画像には触れない。
     func cacheStatistics() -> PageCacheStatistics {
-        var nestedArchives = resolver.statistics()
-        // 下調べ専用の reader も 7z のデコーダ(LZMA 辞書)を抱える。resolver の外に持っているので、ここで足す
-        // (2026-10-11 のリソースモニタの点検。以前は下調べの間、辞書 1 つぶんがどの行にも載っていなかった)。
-        nestedArchives.decompressionBufferBytes += scanReaderDecoderBytes
-        return PageCacheStatistics(
+        PageCacheStatistics(
             pageImages: imageCache.snapshot(),
             pageImageLimitBytes: imageCache.totalCostLimit,
             thumbnails: thumbnailCache.snapshot(),
             thumbnailLimitBytes: thumbnailCache.totalCostLimit,
             gridThumbnails: gridThumbnailCache.snapshot(),
             gridThumbnailLimitBytes: gridThumbnailCache.totalCostLimit,
-            nestedArchives: nestedArchives,
+            nestedArchives: nestedArchiveStatistics,
             prefetchingIndices: Set(prefetchTasks.keys)
         )
+    }
+
+    /// 下調べ専用の reader も 7z のデコーダ(LZMA 辞書)を抱える。resolver の外に持っているので、ここで足す
+    /// (2026-10-11 のリソースモニタの点検。以前は下調べの間、辞書 1 つぶんがどの行にも載っていなかった)。
+    private var nestedArchiveStatistics: NestedArchiveResolver.Statistics {
+        var statistics = resolver.statistics()
+        statistics.decompressionBufferBytes += scanReaderDecoderBytes
+        return statistics
     }
 
     /// リソースモニタの「メモリ」の内訳(MemoryUsageRegistry)へ届ける項目。`MemoryUsageItem.items(from: cacheStatistics())` と同じ値だが、
     /// 毎秒・モニタの数だけ呼ばれるので、キャッシュの鍵の一覧と先読みのページは写さない(2026-10-11 のレビュー。PagePixelCache.memoryUsage)。
     func memoryUsageItems() -> [MemoryUsageItem] {
-        var nestedArchives = resolver.statistics()
-        nestedArchives.decompressionBufferBytes += scanReaderDecoderBytes
-        return [
+        [
             imageCache.memoryUsage(.pageImages),
             thumbnailCache.memoryUsage(.thumbnails),
             gridThumbnailCache.memoryUsage(.gridThumbnails),
-        ] + MemoryUsageItem.items(nestedArchives: nestedArchives)
+        ] + MemoryUsageItem.items(nestedArchives: nestedArchiveStatistics)
             // StackNest の本: 部品が持つ直近のページ(同じセッションを使う PageLoader のうち 1 つだけが届ける。StackNestSessions.Book)。
             + (cachedStackNestReader?.book.memoryUsageItems(for: memoryOwnerID) ?? [])
     }
@@ -430,9 +432,7 @@ actor PageLoader {
         for task in inFlightPageSizeTasks.values {
             task.cancel()
         }
-        imageCache.removeAll()
-        thumbnailCache.removeAll()
-        gridThumbnailCache.removeAll()
+        removeCachedImages()
         // 入れ子の書庫のために書き出した一時ファイルも、ここで確実に消える
         // (NestedArchiveResolver.purgeAll参照)。ARCのdeinit任せにしないのは、
         // SwiftUIが旧世代を抱えているあいだ残り続けてしまうため ―― この型コメントに
@@ -449,6 +449,12 @@ actor PageLoader {
         Task { await self.persistPageSizesIfNeeded() }
     }
 
+    private func removeCachedImages() {
+        imageCache.removeAll()
+        thumbnailCache.removeAll()
+        gridThumbnailCache.removeAll()
+    }
+
     /// releaseAllResources()が呼ばれた後か。trueなら読み込み・先読みの入口はすべて何もせず
     /// nilを返す(上のコメント参照)。
     private var isReleased = false
@@ -462,9 +468,7 @@ actor PageLoader {
     func setContrastCorrectionEnabled(_ enabled: Bool) {
         guard contrastCorrectionEnabled != enabled else { return }
         contrastCorrectionEnabled = enabled
-        imageCache.removeAll()
-        thumbnailCache.removeAll()
-        gridThumbnailCache.removeAll()
+        removeCachedImages()
         // 永続キャッシュ側は補正の有無をキーに含めているため、消す必要はない。キーを
         // 作り直すだけで、補正あり/なしそれぞれのサムネイルが別々に貯まる。
         cachedThumbnailDiskKeys.removeAll()
@@ -1096,9 +1100,7 @@ actor PageLoader {
     /// 読み通しが走っていて、このページがその相手なら、寸法が届くまで(読み通しが終わるまで)待つ。届いた寸法を返す。
     private func waitForRarScan(_ page: PageRef) async -> (width: Int, height: Int)? {
         guard isRarScanRunning, rarScanPageIDs.contains(page.id) else { return nil }
-        while isRarScanRunning, pageSizes[page.id] == nil, !isReleased, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
+        await Task.poll(every: .milliseconds(50)) { !isRarScanRunning || pageSizes[page.id] != nil || isReleased }
         return pageSizes[page.id]
     }
 
@@ -1176,9 +1178,7 @@ actor PageLoader {
         // `isScanReadInFlight = true` までの間に await を挟むと、2 つの下調べが両方抜けて同じ reader を同時に使いうる(2026-10-11 のレビュー)。
         let diskKey = makesThumbnail
             ? await thumbnailDiskKey(maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize) : nil
-        while isScanReadInFlight, !isReleased, !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        await Task.poll(every: .milliseconds(10)) { !isScanReadInFlight || isReleased }
         guard !isReleased, !Task.isCancelled else { return nil }
         isScanReadInFlight = true
         let handoff = ScanReaderHandoff(reader: reader)
@@ -1251,8 +1251,7 @@ actor PageLoader {
     /// 指紋の問い合わせ(stat)は `FileSystem` の上で(2026-10-11 の規約監査。以前は actor の上 = 協調スレッドプールで問い合わせていた)。
     private func pageSizePersistenceFingerprint() async -> BookPageListCache.Entry.Fingerprint? {
         let url = book.sourceURL
-        let name = url.lastPathComponent
-        guard isArchiveFile(name), !isPDFFile(name), !isEpubFile(name) else { return nil }
+        guard isArchiveFile(url.lastPathComponent) else { return nil }
         return await FileSystem.run(urgency: .soon) { access in BookPageListCache.Entry.Fingerprint.current(for: url, access: access) }
     }
 
@@ -1760,18 +1759,18 @@ actor PageLoader {
     ///
     /// 2は「メモリの頭打ち(2×3倍≒200MB)」と「コアを遊ばせない」の折衷。コア数の半分を
     /// 上限にし、コアが少ないマシンではそれに合わせて減らす(最低1)。
-    private var decodeSlots = ConcurrencySlots(limit: max(1, min(2, ProcessInfo.processInfo.activeProcessorCount / 2)))
+    private var decodeSlots = ConcurrencySlots(limit: (1...2).clamping(ProcessInfo.processInfo.activeProcessorCount / 2))
 
     /// `waiterKey` は pixels(at:) の inFlightKey(合流の突き合わせ用。無い経路は nil)。
     private func acquireDecodeSlot(isPrefetch: Bool, waiterKey: String?) async {
         if decodeSlots.takeIfFree() { return }
         // 空きが無ければ待つ(起こされた時点で枠は自分のもの。ConcurrencySlots のコメント)。
-        await withCheckedContinuation { continuation in
+        _ = await withCheckedContinuation { continuation in
             // 先読みとして始まった読み込みでも、網越しのページを取り寄せている間(decodedPixels が枠の前に取る)に表示要求が
             // 合流していれば、先読みの列には並ばない: その合流の時点では列にまだいない(promoteDecodeWaiter は何もできない)ので、
             // ここで見る。合流した表示要求は pixels(at:) が cancellableInFlightKeys から外している。
             let queuesAsPrefetch = isPrefetch && (waiterKey.map { cancellableInFlightKeys.contains($0) } ?? true)
-            decodeSlots.enqueue(continuation, key: waiterKey, isDeferred: queuesAsPrefetch)
+            decodeSlots.enqueue(continuation, key: waiterKey, lane: queuesAsPrefetch ? .background : .display)
         }
     }
 
@@ -1804,7 +1803,7 @@ actor PageLoader {
 
     /// テスト用: デコードの空き待ちの数(表示要求の列・先読みの列)。
     var decodeWaiterCountsForTesting: (urgent: Int, prefetch: Int) {
-        (decodeSlots.waiterCounts.urgent, decodeSlots.waiterCounts.deferred)
+        (decodeSlots.waiterCounts.display, decodeSlots.waiterCounts.background)
     }
 
     /// テスト用: まだ表示要求が合流していない読み込み(先読みだけが握っているもの)の数。表示要求が先読みの読み込みへ
@@ -1830,11 +1829,11 @@ actor PageLoader {
     /// (上限8・下限2)で頭打ちにすれば、体感の読み込み時間は変わらずに一時メモリだけが
     /// 「この数 × 元画像1枚」で止まる。ディスクキャッシュから戻る経路は
     /// 小さなPNGを読むだけなので、この枠を通らない。
-    private var thumbnailDecodeSlots = ConcurrencySlots(limit: max(2, min(8, ProcessInfo.processInfo.activeProcessorCount)))
+    private var thumbnailDecodeSlots = ConcurrencySlots(limit: (2...8).clamping(ProcessInfo.processInfo.activeProcessorCount))
 
     private func acquireThumbnailDecodeSlot() async {
         if thumbnailDecodeSlots.takeIfFree() { return }
-        await withCheckedContinuation { thumbnailDecodeSlots.enqueue($0) }
+        _ = await withCheckedContinuation { thumbnailDecodeSlots.enqueue($0) }
     }
 
     /// CGImage → PagePixelBufferの描き写しをバックグラウンドタスクで行う(メモリコピー相当とはいえ
@@ -1967,11 +1966,7 @@ actor PageLoader {
     /// ファイルを丸ごとメモリへ読んでいた)。サイズの問い合わせはstat 1回で、
     /// 読み込み本体に比べれば無視できる。
     nonisolated private static func readPageFile(at url: URL, access: borrowing FileAccess) -> Data? {
-        if let fileSize = (try? access.info(url, followingLinks: false, [.fileSize]).get())?.fileSize,
-           Int64(fileSize) > maxDecodableEntryBytes {
-            return nil
-        }
-        return try? access.read(url)
+        try? access.read(url, limit: Int(maxDecodableEntryBytes))
     }
 
     /// 網越しの reader(StackNest の参照ファイルの本)のページなら、その reader。ほかの本では書庫の reader に触れずに nil
@@ -2095,12 +2090,10 @@ actor PageLoader {
     /// renderPDFPixelsと、highResolutionImage(at:)の「表示用と同じ倍率になるか」の判定が共用する。
     private func pdfRenderScale(for page: CGPDFPage, maxPixelSize: CGFloat) -> CGFloat? {
         guard let geometry = PDFPageGeometry(page: page) else { return nil }
-        // 回転前の枠で計算してよい: 長辺で決まる倍率(下の min)は 90° 回しても変わらない。
-        let box = geometry.box
         // 埋め込み画像の解像度と比べるのは MediaBox(スキャンの画像はふつう紙全体 = MediaBox を覆う。CropBox で比べると、
         // 切り取ったぶん要らない高さの倍率になる)。画像はページの回転前の座標に置かれるので、画像の幅は箱の幅に対応する。
         let mediaBox = page.getBoxRect(.mediaBox)
-        let imageFrame = mediaBox.hasUsablePDFPageSize ? mediaBox : box
+        let imageFrame = mediaBox.hasUsablePDFPageSize ? mediaBox : geometry.box
 
         // PDFのページ寸法はpt(72dpi基準)でしか分からないため、要求された最大ピクセル数まで
         // 無条件に引き伸ばすと、中身より高い解像度で描くことになる。画像ファイルの側は
@@ -2115,11 +2108,8 @@ actor PageLoader {
         // ページで、たまたま小さな画像(ロゴ等)しか埋め込まれていない場合に、その小ささへ
         // 引きずられて粗くなるのを防ぐため。画像を1枚も持たないページでは従来どおり
         // 要求どおりの解像度で描く。
-        let requestedScale = min(maxPixelSize / box.width, maxPixelSize / box.height)
-        let baselineScale = min(
-            ImageDecoder.pageMaxPixelSize / box.width,
-            ImageDecoder.pageMaxPixelSize / box.height
-        )
+        let requestedScale = geometry.scale(fittingLongSide: maxPixelSize)
+        let baselineScale = geometry.scale(fittingLongSide: ImageDecoder.pageMaxPixelSize)
         var scale = requestedScale
         if let embedded = PDFImageExtractor.largestEmbeddedImagePixelSize(of: page) {
             let naturalScale = max(

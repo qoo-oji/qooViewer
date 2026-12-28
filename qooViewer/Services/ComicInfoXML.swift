@@ -83,8 +83,7 @@ nonisolated enum ComicInfoXML {
     }
 
     private static func appendText(_ lines: inout [String], _ name: String, _ value: String) {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard let trimmed = value.nonBlank else { return }
         lines.append("  <\(name)>\(trimmed.escapedForXML())</\(name)>")
     }
 
@@ -176,7 +175,7 @@ nonisolated enum ComicInfoXML {
         }
 
         func text(_ name: String) -> String {
-            (textByName[name.lowercased()] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            (textByName[name.lowercased()] ?? "").trimmed
         }
         /// XSDが「未設定」を表す既定値として-1(PageCountは0)を定めているため、その値は
         /// 「書かれていない」ものとして扱う。
@@ -226,7 +225,7 @@ nonisolated enum ComicInfoXML {
         // XSDはminInclusive=0 / maxInclusive=5。範囲外の値と、Double(_: String)が受け付けて
         // しまう"nan"/"inf"という綴りは捨てる。取り込んでしまうと、この本をCBZとして書き出す
         // ときにString(format: "%.2f")がそのまま"nan"を出力し、こちらの出力まで不正になる
-        // (BookMetadata.numericSeriesIndexで同じ理由の対処をしている)。
+        // (BookMetadataRow.numericVolumeで同じ理由の対処をしている)。
         if let rating = Double(text("CommunityRating")), rating.isFinite, (0...5).contains(rating) {
             info.communityRating = rating
         }

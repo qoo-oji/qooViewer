@@ -58,8 +58,10 @@ private struct ShelfCoverImportContentView: View {
 
     var body: some View {
         ListWindow(searchText: $viewModel.searchText) {
-            if !viewModel.rows.isEmpty {
+            if !viewModel.shownRows.isEmpty {
                 rowTable
+            } else if !viewModel.rows.isEmpty {
+                ListWindowNoMatches()
             } else if viewModel.isLoading {
                 DelayedProgressIndicator()
             } else {
@@ -126,14 +128,9 @@ private struct ShelfCoverImportContentView: View {
     private var rowTable: some View {
         Table(viewModel.shownRows, columnCustomization: $columnCustomization) {
             TableColumn("Image in the Zip") { row in
-                Text(row.entryName)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(row.entryName)
+                TruncatedText(row.entryName)
             }
-            .width(min: Self.entryColumnMin, ideal: entryColumnWidth)
-            .customizationID("entry")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("entry", min: Self.entryColumnMin, ideal: entryColumnWidth)
 
             TableColumn("Status") { row in
                 Text(viewModel.statusText(for: row))
@@ -141,15 +138,12 @@ private struct ShelfCoverImportContentView: View {
                     .truncationMode(.tail)
                     .foregroundStyle(statusColor(for: row))
             }
-            .width(Self.statusColumnWidth)
-            .disabledCustomizationBehavior(.all)
+            .fixedListColumn(width: Self.statusColumnWidth)
 
             TableColumn("Book") { row in
                 ShelfCoverImportBookCell(row: row, viewModel: viewModel)
             }
-            .width(min: Self.bookColumnMin, ideal: bookColumnWidth)
-            .customizationID("book")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("book", min: Self.bookColumnMin, ideal: bookColumnWidth)
         }
         .id(didAutoSizeColumns)
     }
@@ -166,12 +160,9 @@ private struct ShelfCoverImportContentView: View {
     private func chooseFile() {
         let panel = ChoosingPanel.open(
             .files([.zip]),
-            message: locale.text("Choose a zip file of collection covers to import."),
-            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
+            message: locale.text("Choose a zip file of collection covers to import.")
         )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
+        WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
             Task {
                 await viewModel.load(zipAt: url)
                 // 選び直した zip の名前で測り直す。

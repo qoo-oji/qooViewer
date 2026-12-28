@@ -15,7 +15,9 @@ It supports folders, zip/cbz, rar/cbr, 7z/cb7, PDF, and EPUB (fixed-layout, imag
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug build
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Release build
 # Test (hosted in the app; run in the main repo with normal signing — an unsigned test host raises a macOS permission dialog)
-xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug -destination 'platform=macOS' test
+# Two runs, one after the other: the timing suites block the main thread for seconds and time out unrelated tests when mixed in
+xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug -destination 'platform=macOS' $(scripts/test/timing-suites.sh skip) test
+xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug -destination 'platform=macOS' -parallel-testing-enabled NO $(scripts/test/timing-suites.sh only) test-without-building
 # Repository checks — the same script CI runs; run it before committing
 scripts/ci/check-all.sh
 ```

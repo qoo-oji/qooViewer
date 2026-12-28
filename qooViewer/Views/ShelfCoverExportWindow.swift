@@ -56,10 +56,7 @@ private struct ShelfCoverExportContentView: View {
                     )
                 )
             } else if viewModel.shownRows.isEmpty {
-                ContentUnavailableView(
-                    "No Matching Books", systemImage: "magnifyingglass",
-                    description: Text("No book matches the current search text.")
-                )
+                ListWindowNoMatches()
             } else {
                 rowTable
             }
@@ -105,36 +102,19 @@ private struct ShelfCoverExportContentView: View {
 
     private var rowTable: some View {
         Table(viewModel.shownRows, columnCustomization: $columnCustomization) {
-            // 見出しの無いチェックボックス列。空のLocalizedStringKeyを文字列カタログへ
-            // 登録させたくないためText(verbatim:)で書く(他の一覧ウインドウと同じ書き方)。
-            TableColumn(Text(verbatim: "")) { row in
+            listControlColumn(width: ListSelectionCell.width) { row in
                 ListSelectionCell(name: row.fileName, isOn: $viewModel.selectedBookIDs[contains: row.bookID])
             }
-            .width(ListSelectionCell.width)
-            .disabledCustomizationBehavior(.all)
 
             TableColumn("Image in the Zip") { row in
-                Text(row.fileName)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .toolTip(row.fileName)
+                TruncatedText(row.fileName)
             }
-            .width(min: Self.fileNameColumnMin, ideal: fileNameColumnWidth)
-            .customizationID("fileName")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("fileName", min: Self.fileNameColumnMin, ideal: fileNameColumnWidth)
 
             TableColumn("Book") { row in
-                HStack(spacing: 4) {
-                    Text(row.bookID)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .toolTip(row.bookID)
-                    FormatBadgeView(bookID: row.bookID)
-                }
+                BookPathCell(bookID: row.bookID, isSelectable: false)
             }
-            .width(min: Self.bookColumnMin, ideal: bookColumnWidth)
-            .customizationID("book")
-            .disabledCustomizationBehavior([.reorder, .visibility])
+            .listColumn("book", min: Self.bookColumnMin, ideal: bookColumnWidth)
         }
         .id(didAutoSizeColumns)
     }
@@ -145,12 +125,9 @@ private struct ShelfCoverExportContentView: View {
         let panel = ChoosingPanel.save(
             [.zip],
             name: locale.text("qooViewer Collection Covers.zip"),
-            message: locale.text("Choose where to save the exported zip file."),
-            startingAt: LastUsedFolderMemory.libraryIO.panelStartFolder()
+            message: locale.text("Choose where to save the exported zip file.")
         )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            LastUsedFolderMemory.libraryIO.remember(url.deletingLastPathComponent())
+        WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
             Task { await viewModel.export(to: url) }
         }
     }

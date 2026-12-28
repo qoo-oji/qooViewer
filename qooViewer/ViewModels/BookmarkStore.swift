@@ -74,36 +74,20 @@ final class BookmarkStore: ObservableObject {
     /// 左ペイン(本一覧)の並び替え基準はbookSortOptionとして別に持つ(要望: 左ペインも右ペインと
     /// 同じルールでソートしたいが、「本を選び替えるたびにブックマークの並びまで変わる」体験は
     /// 避けたいため、2つのペインで独立に切り替えられるようにした)。
-    @Published var sortOption: ItemSortOption {
-        didSet {
-            guard sortOption != oldValue else { return }
-            SavedSettings.app.set(sortOption.rawValue, forKey: Self.sortOptionDefaultsKey)
-            // groups自体の並びには関与しないためreload()は不要。bookmarks(forBookID:)は
-            // 呼び出しの都度この値を見て並べ替えるだけなので、@Publishedによる再描画だけで
-            // 画面には反映される。
-        }
-    }
+    ///
+    /// groups自体の並びには関与しないためreload()は不要。bookmarks(forBookID:)は
+    /// 呼び出しの都度この値を見て並べ替えるだけなので、変更の知らせによる再描画だけで画面には反映される。
+    @Setting("qooViewer.pref.bookmarkSortOption") var sortOption: ItemSortOption = .nameAscending
 
     /// 左ペイン(本一覧)を並べる基準。sortOptionと同じItemSortOptionを使うが、値は独立に
     /// 保持・永続化する(上記sortOptionのコメント参照)。
-    @Published var bookSortOption: ItemSortOption {
-        didSet {
-            guard bookSortOption != oldValue else { return }
-            SavedSettings.app.set(bookSortOption.rawValue, forKey: Self.bookSortOptionDefaultsKey)
-            // 以前はここでgroups自体も並べ替え直していた(groupsは既にearliestCreatedAt/
-            // latestUpdatedAtを持っているため再フェッチは不要、という理由)。しかしgroupsの
-            // 並び順を利用している箇所は実際には無く(左ペインのBookmarkEditorView.mergedRowsは
-            // bookIDをキーにした辞書へ詰め替えたうえでfilteredSortedRows側で並べ直す。
-            // EPUB/PDF出力ウインドウとJSON書き出しはいずれもbookIDの集合としてしか使わない)、
-            // ここでの並べ替えは表示に何ら影響しないまま、@Publishedの発火(=このストアを
-            // 参照している画面の再評価)を1回余計に起こしていただけだった。
-            // 並び替えのドロップダウンを操作するたびに、この余計な更新と左ペイン自身の
-            // 並べ替えとで2回ぶんの更新が走る形になっていたため、こちらは取りやめる。
-        }
-    }
-
-    private static let sortOptionDefaultsKey = "qooViewer.pref.bookmarkSortOption"
-    private static let bookSortOptionDefaultsKey = "qooViewer.pref.bookmarkBookSortOption"
+    ///
+    /// 変えてもgroups自体は並べ替え直さない。以前はここで並べ替えていたが、groupsの
+    /// 並び順を利用している箇所は実際には無く(左ペインのBookmarkEditorView.mergedRowsは
+    /// bookIDをキーにした辞書へ詰め替えたうえでfilteredSortedRows側で並べ直す。
+    /// EPUB/PDF出力ウインドウとJSON書き出しはいずれもbookIDの集合としてしか使わない)、
+    /// 表示に何ら影響しないまま、@Publishedの発火(=このストアを参照している画面の再評価)を1回余計に起こしていただけだった。
+    @Setting("qooViewer.pref.bookmarkBookSortOption") var bookSortOption: ItemSortOption = .nameAscending
 
     /// 保存データの行の窓口(アプリに 1 つ)。ブックマークの行の写しは窓口だけが持つ(2026-12-14 の段 2 で、このストアが持っていた
     /// `cachedBookmarksByBookID` の写しと差分の直し・取り直しは窓口へ移った ―― 書くたびに全件を取り直さない考え方は窓口の写しが引き継ぐ)。
@@ -111,25 +95,17 @@ final class BookmarkStore: ObservableObject {
 
     /// 並べ方を保存先から読み直す(保存データの JSON から環境設定を取り込んだ後)。
     func reloadSortOptionsFromDefaults() {
-        let sort = ItemSortOption(rawValue: (SavedSettings.app.value(forKey: Self.sortOptionDefaultsKey) as String?) ?? "")
-            ?? .nameAscending
-        if sort != sortOption { sortOption = sort }
-        let bookSort = ItemSortOption(rawValue: (SavedSettings.app.value(forKey: Self.bookSortOptionDefaultsKey) as String?) ?? "")
-            ?? .nameAscending
-        if bookSort != bookSortOption { bookSortOption = bookSort }
+        settings.forEach { $0.reload() }
     }
+
+    private var settings: [AnySetting] = []
 
     /// 手がかり(窓口 C の記録)。2026-12-14 に `records` から改名(行の窓口 `Records` と同じ名前で別の物を指さないため)。
     var itemRecords: ItemRecords { ItemRecords(records: records) }
 
     init(records: Records) {
         self.records = records
-        self.sortOption = ItemSortOption(
-            rawValue: (SavedSettings.app.value(forKey: Self.sortOptionDefaultsKey) as String?) ?? ""
-        ) ?? .nameAscending
-        self.bookSortOption = ItemSortOption(
-            rawValue: (SavedSettings.app.value(forKey: Self.bookSortOptionDefaultsKey) as String?) ?? ""
-        ) ?? .nameAscending
+        settings = AnySetting.connect(self, to: .app, willChange: objectWillChange)
         reload()
 
         // メニューバーのメニューの内容(ブックマーク一覧)を最新に保つための再読み込み。
@@ -436,6 +412,20 @@ final class BookmarkStore: ObservableObject {
                      forBookID: bookID, anchors: anchors, recording: recording) > 0
     }
 
+    /// 開いているとは限らない本に足す。ファイルノード識別子は `FileSystem` の上で求め(解けなければ無し)、待っている間に本が移ったら
+    /// 移った先へ書く(ページの鍵も ―― フォルダの本の鍵は絶対パス)。`recording` は書く瞬間に、書く先の本で決める(要求 Q38)。
+    /// - Returns: 書いた先の本とページの鍵。
+    func addBookmark(toUnopenedBook bookID: String, pageIndex: Int, pageKey: String?, name: String, records: ItemRecords,
+                     recording: (String) -> Recording) async -> (bookID: String, pageKey: String?) {
+        let follower = BookIDFollower(bookID)
+        let identifier = await StoredBookLocator.fileNodeIdentifier(forBookID: bookID, records: records)
+        let target = follower.current
+        let targetKey = pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: target) ?? $0 }
+        addBookmark(bookID: target, pageIndex: pageIndex, pageKey: targetKey, name: name,
+                    anchors: BookRowAnchors(fileNodeIdentifier: follower.unlessMoved(identifier)), recording: recording(target))
+        return (target, targetKey)
+    }
+
     /// 1 冊に複数のブックマークをまとめて追加する(目次の取り込み・保存データの読み込み)。組み直しと知らせはこの本につき 1 回
     /// (以前は 1 件ずつ保存・全件の取り直し・知らせをしていて、JSON の読み込みが非常に遅かった ―― ユーザー報告)。
     /// 同じページに既にあるもの・渡した中で同じページのものは、先のものだけを残す(`BookmarkedPages`)。
@@ -475,8 +465,7 @@ final class BookmarkStore: ObservableObject {
     @discardableResult
     func rename(bookmarkID: UUID, to newName: String, recording: Recording) -> Bool {
         guard let current = currentEntries(ids: [bookmarkID])[bookmarkID] else { return false }
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard recording == .kept, !trimmed.isEmpty else { return true }
+        guard recording == .kept, let trimmed = newName.nonBlank else { return true }
         records.update(BookmarkRow.self, id: current.id, recording: recording) { row in
             row.name = trimmed
             row.updatedAt = Date()
@@ -514,8 +503,7 @@ final class BookmarkStore: ObservableObject {
         let current = currentEntries(ids: Set(renames.map(\.bookmark.id)))
         var changedCount = 0
         for (bookmark, newName) in renames {
-            let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, let entry = current[bookmark.id] else { continue }
+            guard let trimmed = newName.nonBlank, let entry = current[bookmark.id] else { continue }
             records.update(BookmarkRow.self, id: entry.id, recording: recording) { row in
                 row.name = trimmed
                 row.updatedAt = now
