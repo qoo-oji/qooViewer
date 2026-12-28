@@ -108,11 +108,9 @@ struct SidePanelView: View {
     @GestureState private var dragOffset: CGFloat = 0
     /// 幅を変えるドラッグの間の幅(PaneWidthDragHandle)。
     @State private var liveWidth: CGFloat?
-    /// ドラッグしていない間に、実際に取れた幅(掴みどころの位置)。
-    @State private var restingWidth: CGFloat?
 
     /// ドラッグ中、ContentView.body(HStack)がこのパネルのために確保する幅・パネル自身の
-    /// 中身(panelBody)の幅とも、ライブな値(effectiveWidth)に追随させている。以前は
+    /// 中身(panelBody)の幅とも、ドラッグ中の値(resizablePane の liveWidth)に追随させている。以前は
     /// どちらも確定値(width)のまま固定し、ドラッグ中はマテリアル背景だけを伸縮させていた
     /// (HStackの再レイアウトを通じてViewerView側のGeometryReaderによる画像再スケーリングや、
     /// panelBody自身のGeometryReader+ScrollView+LazyVStackが毎フレーム再計算されると
@@ -123,10 +121,6 @@ struct SidePanelView: View {
     /// 戻せば以前の(背景だけライブな)方式に戻せる。
     var body: some View {
         Color.clear
-            // ウインドウが狭ければ、パネルのほうを `widthRange` の下限まで縮める(ContentView の HStack は、ツールバーに要る幅を
-            // 先に取り置いてから、優先するパネルへ残りを渡す)。幅を固定していたら、ツールバーの最小の幅との合計が入りきらず、
-            // 中身が左右へはみ出した(2026-12-28 の実機: 幅 900 で 480 まで広げたとき)。
-            .frame(minWidth: Self.widthRange.lowerBound, maxWidth: effectiveWidth)
             .frame(maxHeight: .infinity)
             .transaction { $0.animation = nil }
             .overlay(alignment: .leading) {
@@ -159,26 +153,13 @@ struct SidePanelView: View {
                     // ここが受け持つのは行の無い余白・見出し・モード切り替えの帯だけになる。
                     .panelPartContextMenu(for: .sidePanel)
             }
-            // パネルのビューア側の端(左配置なら右端、右配置なら左端)の、幅の掴みどころ。**確定した幅の位置から動かさない**
-            // (ドラッグ中の幅に合わせて動かすと震えた。PaneWidthDragHandle の型コメント)。動く線は別のビューが描く。
-            .overlay(alignment: .leading) {
-                GeometryReader { proxy in
-                    PaneWidthDragHandle(
-                        currentWidth: proxy.size.width, range: Self.widthRange,
-                        growth: preferences.sidePanelPosition == .left ? .trailing : .leading,
-                        liveWidth: $liveWidth, onCommit: { width = $0 }
-                    )
-                    .offset(x: preferences.sidePanelPosition == .left ? (restingWidth ?? proxy.size.width) - 4 : -4)
-                    .onChange(of: liveWidth == nil ? proxy.size.width : nil, initial: true) { _, resting in
-                        if let resting { restingWidth = resting }
-                    }
-                }
-            }
             .overlay(alignment: preferences.sidePanelPosition == .left ? .trailing : .leading) {
                 widthDragIndicator
             }
-            .layoutPriority(1)
-            .zIndex(1)
+            // 動く線(上)は掴みどころを持たない別のビュー。掴みどころ(ビューア側の端)と幅は resizablePane が持つ。
+            .resizablePane(
+                width: $width, liveWidth: $liveWidth, range: Self.widthRange,
+                growth: preferences.sidePanelPosition == .left ? .trailing : .leading)
     }
 
     private var panelBody: some View {
@@ -291,10 +272,6 @@ struct SidePanelView: View {
             request, to: destination, from: appState,
             launchCoordinator: UnobservedStores.required(unobservedStores.launchCoordinator), openWindow: openWindow
         )
-    }
-
-    private var effectiveWidth: CGFloat {
-        Self.widthRange.clamping(liveWidth ?? width)
     }
 
     /// ドラッグ中、現在の確定予定位置を示す見た目だけの縦線(ジェスチャーを持たない)。

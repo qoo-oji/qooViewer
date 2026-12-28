@@ -40,7 +40,7 @@ so margins are never baked. "Keep When Cropping"
 that sets it offers the same four choices, "No Setting" (nil — follow whichever view's own setting) / Top-Left / Center /
 Bottom-Right, always enabled (`coverCropAnchorMenuItems` in BookCoverEditAreas.swift — the Home inspector's cover —, the Edit Metadata window's cover picker). The cover grid has Finder-style selection and keys
 (2026-09-22; click selects, double-click / Return opens, rules in `SmartGridSelection`, keys taken on the grid's outer frame
-outside `.id(gridID)`); scrolling a selection into view computes the row from measured geometry (`PanelListScrollTracker`), so
+outside the per-scene `.id` of the `ScrollView`); scrolling a selection into view computes the row from measured geometry (`PanelListScrollTracker`), so
 **every cell must keep the same height** — captions always reserve two lines (`SmartCaptionLines`). The list view
 (`SmartLibraryListView`) is an AppKit `NSOutlineView` built from the file browser's parts, with groups as folder-like
 expandable rows; it shares the grid's selection/sort state. Design in docs/14「スマートライブラリ」.
@@ -63,8 +63,8 @@ until the row reaches the middle (user decision; an earlier report against "scro
 exceptions: a click in the list itself (0.5 s, `PanelListScrollTracker.noteClick` / `noteBookOpenedFromList`), a change of the list's content only
 (`pages` / `entries`) and, for the folder browser's book row, once the user scrolls (`consumeUserScroll` → `userDidScroll`) use
 "center if hidden"; arrow keys in other lists keep the minimal scroll. New lists follow this; the Debug port's
-`scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must not save before restoring starts (the first
-geometry report, offset 0, can arrive before `onAppear`).
+`scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must be given its starting offset when it is
+built (the first geometry report arrives before `onAppear` and is saved, so a list that starts at 0 and scrolls later loses the saved offset).
 **Finder tags in the Home inspector (2026-11-03; `HomeInspectorTagsSection`, `Services/FileBrowser/FinderTagStore.swift`, `Models/FinderTag.swift`; measurements in docs/14「インスペクタ」)**:
 read with `getxattr`, never by trusting `URL.tagNames` — outside the granted scope it returns one colour from `FinderInfo` or nil **without an error**, and Spotlight
 returns an empty success (only `getxattr`'s `EPERM` tells "denied" from "no tags"; Debug and the test host cannot measure this because Xcode adds a `/` read exception, docs/12

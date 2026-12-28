@@ -16,6 +16,7 @@
 | R10 | 同じ形の遅い所 5 つ(本の配置の取り込み・付け替え・鍵の直し・中身の一覧・スマートライブラリの右クリックの相手)を直す(2026-12-28 の追加の合意)。1 万ページで 1.5〜6.8 秒、全選択の 1 万冊で 0.21 秒かかっている。ふつうの大きさ(500 ページ)でも遅くしない |
 | R11 | 実機で見つけた前からの不具合 3 つ(少ない束の中が空に見える・狭いウインドウでサイドパネルの端が欠ける・帯の後の矢印の起点が不定)を直す(2026-12-28 の追加の指示) |
 | R12 | ホームのグリッドを切り替える瞬間に、前後どちらでもない表示が出るのを直す(2026-12-28 の利用者の報告) |
+| R13 | 直した不具合と同じ形を、アプリ全体で探して直す(2026-12-28 の指示) |
 
 ## 表 2 見える振る舞い・保存データの変化
 
@@ -27,11 +28,12 @@
 | B4 | コレクションの一覧・中は、覚えている位置が無いまま出たとき(左の一覧からコレクションを開いて戻ったときなど)、選んでいるものが画面の外でも先頭から見せる | スマートライブラリと同じく、選んでいるものが見えていなければ中央へ寄せる | 画面 | コレクションの一覧・中 | docs/14-library-collections.md:1756-1760 |
 | B5 | インスペクタの表紙は、切らずに出すとき角が四角い | 一覧の表紙と同じく角を丸める | 画面 | ホームのインスペクタ(ファイルブラウザ・スマートライブラリの本) | docs/14-library-collections.md:809 |
 | B6 | サイドパネルの幅を変える掴みどころは幅 6pt | ほかのペインと同じ 8pt(1pt 動かしてから幅が変わり始める) | 画面 | サイドパネル | docs/09-ui-and-windows.md(掴みどころの記述は無い) |
-| B7 | 下へ送った所から本の少ない束を開くと、中が空に見える。束から出ると、ときどき先頭が出る | 先頭から見える。出たときは元の位置 | 画面 | スマートライブラリのグリッド | docs/14 |
-| B8 | 幅 900 のウインドウでサイドパネルを 480 にすると、両端がはみ出す | 入る幅までパネルが縮む(選んだ幅は保存したまま) | 画面 | サイドパネルの常時表示 | docs/09 |
+| B12 | 下へ送った所から本の少ない束を開くと、中が空に見える。束から出ると、ときどき先頭が出る | 先頭から見える。出たときは元の位置 | 画面 | スマートライブラリのグリッド | docs/14 |
+| B13 | 幅 900 のウインドウでサイドパネルを 480 にすると、両端がはみ出す | 入る幅までパネルが縮む(選んだ幅は保存したまま) | 画面 | サイドパネルの常時表示 | docs/09 |
 | B9 | 帯で選んだ後の矢印・頭文字・⇧ の起点が、選んだもののどれか 1 つ | 前の位置が残っていればそこ、無ければ並びで最初に選ばれたもの | 画面 | ホームのグリッド | 記述は無い |
 | B10 | 棚・束・コレクション・一覧を切り替えると、空か、前の一覧・先頭のコマが 1〜4 つ見える | 前の一覧から、目当ての位置の新しい一覧へ 1 回で替わる | 画面 | ホームのグリッド | docs/14 |
 | B11 | コレクションを開き直すと、ときどき前に見ていた位置から出る | いつも先頭から(決まりどおり) | 画面 | コレクション | docs/14 |
+| B14 | 幅 900 のウインドウでホームの左ペインとインスペクタを広げると、両端がはみ出し、中央が潰れて隣に重なる | 入る幅まで左右が縮む(選んだ幅は保存したまま) | 画面 | ホームの 3 画面 | docs/14 |
 | B7 | コレクションで、最後に触った表紙が選択から外れているとき(Cmd+クリックで外した後など)に文字を打つと、外した表紙の次から探す | スマートライブラリ・ファイルブラウザと同じく、選んでいる最初の表紙の次から探す | 画面 | コレクションの一覧・中 | docs/14-library-collections.md:1579-1581 |
 | B8 | 名前の前後に空白がある項目の名前を 1 件だけ変えて Cmd+Z で戻すと、前後の空白が落ちた名前になる | まとめて変えたときと同じく、元の名前のとおりに戻る | ユーザーのファイルの名前 | ファイルブラウザ | docs/15-file-browser.md(記述は無い) |
 
@@ -388,7 +390,20 @@
 | qooViewerTests/HomeScrollMemoryTests.swift | 隠して待つ仕組みの 3 つの試験を、今の形の 2 つに替える(R12) | テスト |
 | qooViewerTests/HomeShelfGridTests.swift | グリッドの最初の位置の試験 | テスト |
 | qooViewer/ViewModels/SmartLibraryViewState.swift | pruneSelection | `set` の新しい形に合わせる(R11) |
-| qooViewer/Views/SidePanelView.swift | restingWidth | ドラッグしていない間の幅(掴みどころの位置。R11・B8) |
+| qooViewer/Views/Welcome/PaneWidthDragHandle.swift | resizablePane | 幅・掴みどころ・縮み方を 1 つにする(呼ぶのはサイドパネル・ホームの左ペイン・インスペクタ。R13・B14) |
+| qooViewer/Views/Welcome/PaneWidthDragHandle.swift | ResizablePane | 上の中身(R13) |
+| qooViewer/Views/Welcome/HomeLeftPaneHeader.swift | body | 3 画面が別々に付けていた幅と掴みどころを持つ(R13) |
+| qooViewer/Views/Welcome/HomeLeftPaneHeader.swift | liveWidth | 3 画面が別々に付けていた幅と掴みどころを持つ(R13) |
+| qooViewer/Views/Welcome/PaneWidthDragHandle.swift | width | `ResizablePane` の値(R13) |
+| qooViewer/Views/Welcome/PaneWidthDragHandle.swift | liveWidth | `ResizablePane` の値(R13) |
+| qooViewer/Views/Welcome/PaneWidthDragHandle.swift | range | `ResizablePane` の値(R13) |
+| qooViewer/Views/Welcome/PaneWidthDragHandle.swift | growth | `ResizablePane` の値(R13) |
+| qooViewer/Views/Welcome/PaneWidthDragHandle.swift | restingWidth | `ResizablePane` の値(R13) |
+| qooViewer/Views/FileBrowser/FileBrowserPane.swift | liveTreeWidth | `HomeLeftPane` へ移す(R13) |
+| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | liveSidebarWidth | 同上 |
+| qooViewer/Views/Welcome/WelcomeLibraryPane.swift | liveSidebarWidth | 同上 |
+| qooViewer/Views/Welcome/WelcomeSearchField.swift | sizeThatFits | 要る幅を答える(R13・B14) |
+| qooViewerTests/ResizablePaneTests.swift | 縮み方の試験 | テスト |
 | qooViewerTests/LibrarySearchTests.swift | `members` を使わない形へ(R11) | テスト |
 | qooViewerTests/WelcomeLibraryStateTests.swift | `members` を使わない形へ(R11) | テスト |
 | qooViewerTests/BookInternalBrowsingTests.swift | 一覧の並びの試験 | テスト |
@@ -416,9 +431,10 @@
 | writePageRows | writesOnlyChangedPages(新。向き・ページの状態の差し込みと更新)と、前後の計測(1 万ページ) | CI |
 | R9 | batchInsertKeepsOneRowPerPage(新)・insertKeepsOneRowPerBook(今の試験)と、前後の計測(まとめて 1 万ページ・1 ページずつ 20 冊 × 300・更新) | CI |
 | R10 | rekeyBooksSwapsPageRows(新)・containersFollowTheirFirstPage(新)・containersAreRankedForAnySpelling(新)・existingPageStatesWin(今の試験)・右クリックの相手の試験(今の試験に足す)・PageKeyRelocationTests(今の試験)と、前後の計測(PagesPerBookTimingTests。500 ページと 1 万ページ) | CI |
-| R11・B7・R12・B10 | changingTheSceneReplacesTheListAtOnce(新)・aNewSceneStartsAtItsSavedPosition(新)・aNewSceneStartsAtTheSelection(新)・aSavedPositionBeyondTheEndIsBroughtBack(新)・savesTheOffset(新)・fallsBackToTheReachableEnd(新)・ignoresEmptyGeometry(今の試験) | CI。見え方は実機の録画 |
+| R11・B12・R12・B10 | changingTheSceneReplacesTheListAtOnce(新)・aNewSceneStartsAtItsSavedPosition(新)・aNewSceneStartsAtTheSelection(新)・aSavedPositionBeyondTheEndIsBroughtBack(新)・aShelfStartsAtTheTopUnlessLeavingAGroup(新)・aRevealWaitingForGeometryIsDroppedWithTheSelection(新)・savesTheOffset(新)・fallsBackToTheReachableEnd(新)・ignoresEmptyGeometry(今の試験) | CI。見え方は実機の録画 |
 | B11 | 無し(閉じる途中の実測は実機でしか届かない) | 実機の録画 |
-| B8 | 無し(配置は実機) | 実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
+| R13・B14・resizablePane | panesYieldToTheCenter(新) | CI。見え方とドラッグは実機 |
+| B13 | 無し(配置は実機) | 実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
 | B9 | replacingTheSelectionKeepsOrPicksTheStart(新) | CI |
 | forEachElement | readsMatroskaDimensions(今の試験)・rejectsBrokenMatroska(今の試験)・keepsValuesReadBeforeABrokenElement(新) | CI |
 | B8・renameBack・名前の変更の取り消し | undoRestoresSurroundingSpaces(新)・renameAndTrashUndo(今の試験)・renameUndoIsRetryableWhenTheNameIsTaken(今の試験)・bulkRenameStopsAndUndoChecksIdentity(今の試験) | CI |

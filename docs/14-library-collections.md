@@ -474,11 +474,11 @@ WelcomeView(PanelSurface.welcome)
  │   ├─ FileBrowserPane       ← mode == .browser(→ 15)
  │   ├─ SmartLibraryPane      ← mode == .smart(→ 下の「スマートライブラリ」)
  │   └─ WelcomeLibraryPane    ← mode == .shelf(コレクションの画面)
- │       ├─ HomeLeftPane(幅は 3 つの画面で共通の leftPaneWidth)
+ │       ├─ HomeLeftPane(幅は 3 つの画面で共通の leftPaneWidth。変える掴みどころも持つ ―― resizablePane)
  │       │    ├─ HomeLeftPaneHeader: [◀ 直前の本へ戻る][履歴から開く][本を開く…] | [ファイルブラウザ][スマートライブラリ][コレクション]
  │       │    ├─ WelcomeSeparator(標準の Divider より濃い線。→ 15)
  │       │    └─ CollectionSidebar: コレクショングループのボタン / 区切り線 / コレクションの行
- │       ├─ WelcomeSeparator(縦)+ PaneWidthDragHandle(左ペインの幅)
+ │       ├─ WelcomeSeparator(縦)
  │       └─ 右側
  │           ├─ WelcomePaneHeaderLayout: [‹(中のみ)] | 検索欄(中央) | LibraryPaneControls
  │           │    LibraryPaneControls(右): ＋(中のみ) スライダー 並べ替え 歯車(中のみ) インスペクタ
@@ -517,7 +517,10 @@ WelcomeView(PanelSurface.welcome)
   (`SmartLibraryViewState.sidebarWidth`)が別々に持っていたが、切り替えのボタンが左ペインの最上部に来たので、別々のままだと
   画面を切り替えるたびにそのボタンの幅と位置が動く。この 2 つの値は削除し、**最初の値はファイルブラウザの頃の保存値
   (`qooViewer.fileBrowser.treeWidth`)を引き継ぐ**。下限 200pt は、ボタン列(左の 3 つ + 切り替え 3 つ)が潰れない幅。
-  ドラッグ中の幅は各ペインの `@State`(`PaneWidthDragHandle` の決まり)で、離したときだけ保存する。
+  ドラッグ中の幅は `HomeLeftPane` の `@State`(`PaneWidthDragHandle` の決まり)で、離したときだけ保存する。
+- **左ペインとインスペクタは、ウインドウが狭ければ下限まで縮む**(`resizablePane`。サイドパネルと同じ部品。2026-12-28)。中央は操作列に
+  要る幅(右の列 + 検索欄の最小の幅。`WelcomePaneHeaderLayout.sizeThatFits` が答える)を先に取る。選んだ幅の設定は変えない。
+  それまでは幅を固定していて、幅 900 のウインドウで両方を 480 にすると、両端がウインドウの外へ出て、中央は 30pt ほどに潰れた。
 - **インスペクタ(右ペイン)の出し入れのボタンは、3 つの画面とも中央の操作列(検索欄やボタンが並ぶ行)の右端**
   (`HomeInspectorToggleButton`。帯の頃は帯の右端で、帯の無いファイルブラウザだけのホームでだけ操作列に置いていた)。
 - **ファイルブラウザだけのホームの特例の廃止**: 帯はライブラリかスマートライブラリが ON のときだけ出していた
@@ -1579,7 +1582,7 @@ StackNest では画面の上にある絞り込み(フィルタのポップオー
   余白のクリックで外す、**ダブルクリックで開く**(本は開き、束は中へ。それまでは 1 回のクリックで開いていた ―― Finder・ファイル
   ブラウザのアイコン表示に揃えた)。矢印キー(⇧ で範囲)・Home / End・PageUp / PageDown・⌘A、Return / Enter / ⌘↓ で開く
   (複数選んでいるときは鳴らすだけ)、⌘↑ で束から出る(出た束を選んだ状態に戻る)。規則は `SmartGridSelection`(純粋な値。
-  矢印の行き先はファイルブラウザと同じ `GridKeyboardNavigation`)。**キーはグリッドの外枠で受ける**(`.id(gridID)` の外。
+  矢印の行き先はファイルブラウザと同じ `GridKeyboardNavigation`)。**キーはグリッドの外枠で受ける**(場面ごとに作り直す `ScrollView` の外。
   ShelfRow が踏んだ罠 ―― 使い回されるセルに焦点を持たせると、矢印キーを押し続けたときに行き先が消えて止まる)。
   選んだ枠を見せるスクロールは `PanelListScrollTracker` で行の位置を実測から割り出して pt で渡す(Lazy コンテナの
   `scrollTo(id:anchor:)` は遠い行へ届かない)。そのため**表紙の下の文字はいつも 2 行ぶんの高さを取り**、行の高さを揃えてある
@@ -1770,7 +1773,8 @@ StackNest では画面の上にある絞り込み(フィルタのポップオー
 **戻す途中は見せない**(2026-09-27、表示の切り替えの監査の 10): 以前は先頭で描いてから控えの位置へ跳んでいた。AppKit の一覧は、着くまで
 透明にしておく。SwiftUI の一覧(`HomeShelfGrid`)も 2026-12-28 まではそうしていたが、切り替えのたびに 1〜4 コマ、空か先頭の一覧が見えた
 (利用者の報告。録画で確かめた)。今は、場面が変わったら `ScrollView` ごと作り直し、**最初の `ScrollPosition` に目当ての位置を渡す**
-(`startingY`: 控え → 出てきた束の元の位置 → 選んでいる枠が見える所 → 先頭)。後から `scrollTo` で動かすより確かで、隠す必要も無い。
+(`startingY`: 控え → 選んでいる枠が見える所 → 先頭。スマートライブラリの中で棚・束・束ね方を変えたときは、選んでいるものが残っていても先頭で、
+束から出たときだけ、入る前の位置 → そこで束が見えなければ中央)。後から `scrollTo` で動かすより確かで、隠す必要も無い。
 同じ `ScrollView` のまま中身が短くなると、SwiftUI の覚えている位置だけが中身の下端より下に残り、`scrollTo` しても何も描かれないことがある
 (裏の `NSScrollView` は 0 に居る)。控えの位置に中身が届かないときも同じなので、届く所を控え直してもう一度作り直す
 (`HomeScrollRestorer.observe` が届く所を返す)。

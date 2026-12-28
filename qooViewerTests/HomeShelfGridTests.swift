@@ -19,6 +19,9 @@ final class HomeGridHost {
     final class Model: ObservableObject {
         @Published var items: [Item]
         @Published var scrollKey = "a"
+        /// スマートライブラリの渡し方(先頭から見せる合図と、束から出たときの「見せて」)。
+        @Published var scrollResetSerial: Int?
+        @Published var revealRequest: GridRevealRequest<UUID>?
 
         init(itemCount: Int) { items = (0..<itemCount).map { _ in Item() } }
     }
@@ -34,7 +37,8 @@ final class HomeGridHost {
                 state: state, home: state, rows: model.items, order: { model.items.map(\.id) }, selection: $state.itemSelection,
                 size: \.coverSize, sizeRange: WelcomeLibraryState.coverSizeRange, itemHeight: 100, scrollTracker: tracker,
                 cellImageBudget: .init(byteBudget: 96 * 1024 * 1024, memoryUsageRole: .collectionItemCells),
-                scrollMemory: state.scrollMemory, scrollKey: model.scrollKey, name: { _ in "a" }, open: { _ in },
+                scrollMemory: state.scrollMemory, scrollKey: model.scrollKey,
+                revealRequest: model.revealRequest, scrollResetSerial: model.scrollResetSerial, name: { _ in "a" }, open: { _ in },
                 rowID: UUID.init(uuidString:)
             ) { _, _ in
                 let _ = counter.cells += 1
@@ -116,5 +120,49 @@ struct HomeShelfGridTests {
         defer { grid.close() }
         _ = firstOffset(grid, items: 3) { _ in grid.state.scrollMemory.save(CGPoint(x: 0, y: 1_000), for: "b") }
         #expect(await eventuallyHere { grid.tracker.currentOffsetY == 0 })
+    }
+
+    @Test("先頭から見せる画面では、選んでいるものが残っていても先頭から出る。束から出たときだけ、元の位置か、見えなければ中央")
+    func aShelfStartsAtTheTopUnlessLeavingAGroup() throws {
+        let grid = try HomeGridHost(itemCount: 3)
+        defer { grid.close() }
+        grid.model.scrollResetSerial = 0
+        grid.settle()
+        #expect(firstOffset(grid, items: 200) { grid.state.itemSelection.select($0[150].id) } == 0)
+
+        let columns = grid.tracker.columns
+        let ids = grid.model.items.map(\.id)
+        func leave(to key: String, selecting row: Int) -> CGFloat? {
+            grid.state.itemSelection.select(ids[row * columns])
+            grid.model.revealRequest = GridRevealRequest(id: ids[row * columns], serial: row, restoringY: 1_000)
+            grid.model.scrollKey = key
+            grid.settle()
+            return grid.tracker.currentOffsetY
+        }
+        #expect(leave(to: "c", selecting: 10) == 1_000)
+        let offset = try #require(leave(to: "d", selecting: 1))
+        #expect(offset <= 24 + 116)
+    }
+
+    @Test("寸法を待っている間に選択が外れた「見せて」は、後から効かない(検索を消した一覧が跳ばない)")
+    func aRevealWaitingForGeometryIsDroppedWithTheSelection() async throws {
+        let grid = try HomeGridHost(itemCount: 300)
+        defer { grid.close() }
+        let all = grid.model.items
+        // 全部が収まる 2 つの長さは高さが同じなので、行の数の控えが古いままになる。
+        for count in [grid.tracker.columns * 3, 1] {
+            grid.model.items = Array(all.suffix(count))
+            grid.settle()
+        }
+        grid.state.itemSelection.select(all[299].id)
+        grid.model.revealRequest = GridRevealRequest(id: all[299].id)
+        grid.settle()
+        grid.state.itemSelection.clear()
+        grid.model.items = all
+        for _ in 0..<10 {
+            grid.settle()
+            await Task.yield()  // 待ち: 保留のやり直しは次の周回で走る。起きないことを見るので、待つ相手が無い
+        }
+        #expect(grid.tracker.currentOffsetY == 0)
     }
 }

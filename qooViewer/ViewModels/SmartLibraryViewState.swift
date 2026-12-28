@@ -60,7 +60,7 @@ final class SmartLibraryViewState: ObservableObject {
                 }
             }
             // 棚を替えて束から出るのは「束から出る」ではない: 出てきた束を選ばず、束へ入る前の位置も戻さない(新しい棚は先頭から ――
-            // `narrowingChanged`)。以前は `openedGroup` の didSet が新しい棚の鍵で控えを取り出し、新しい棚を前に見ていた位置で開いて
+            // `pendingScrollReset`)。以前は `openedGroup` の didSet が新しい棚の鍵で控えを取り出し、新しい棚を前に見ていた位置で開いて
             // いた(2026-11-29 のレビュー)。
             isLeavingGroupForShelfChange = true
             openedGroup = nil

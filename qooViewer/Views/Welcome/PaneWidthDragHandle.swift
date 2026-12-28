@@ -41,3 +41,49 @@ struct PaneWidthDragHandle: View {
             )
     }
 }
+
+extension View {
+    /// 端を引いて幅を変えられるペイン(ホームの左右のペイン・サイドパネル)。`width` は選んだ幅、`liveWidth` はドラッグの間の幅。
+    ///
+    /// ウインドウが狭ければ、選んだ幅は変えずに `range` の下限まで縮める(並べる HStack は、隣に要る幅を先に取り置いてから、
+    /// 優先するペインへ残りを渡す)。幅を固定していたら、隣の最小の幅との合計が入りきらず、中身が左右へはみ出した
+    /// (2026-12-28 の実機: 幅 900 で 480 まで広げたサイドパネルと、左右とも 480 にしたホーム)。
+    ///
+    /// 縮んでいる間に引いたら、見えている幅から測り、離した所を新しく選んだ幅にする(引くのは選び直し。縮む前の幅は残さない)。
+    func resizablePane(
+        width: Binding<CGFloat>, liveWidth: Binding<CGFloat?>, range: ClosedRange<CGFloat>, growth: PaneWidthDragHandle.GrowthDirection
+    ) -> some View {
+        modifier(ResizablePane(width: width, liveWidth: liveWidth, range: range, growth: growth))
+    }
+}
+
+private struct ResizablePane: ViewModifier {
+    @Binding var width: CGFloat
+    @Binding var liveWidth: CGFloat?
+    let range: ClosedRange<CGFloat>
+    let growth: PaneWidthDragHandle.GrowthDirection
+
+    /// ドラッグしていない間に、実際に取れた幅(掴みどころの位置)。
+    @State private var restingWidth: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .frame(minWidth: range.lowerBound, maxWidth: range.clamping(liveWidth ?? width))
+            // 隣との境目の掴みどころ。**確定した幅の位置から動かさない**(ドラッグ中の幅に合わせて動かすと震えた。
+            // PaneWidthDragHandle の型コメント)。
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    PaneWidthDragHandle(
+                        currentWidth: proxy.size.width, range: range, growth: growth,
+                        liveWidth: $liveWidth, onCommit: { width = $0 }
+                    )
+                    .offset(x: growth == .trailing ? (restingWidth ?? proxy.size.width) - 4 : -4)
+                    .onChange(of: liveWidth == nil ? proxy.size.width : nil, initial: true) { _, resting in
+                        if let resting { restingWidth = resting }
+                    }
+                }
+            }
+            .layoutPriority(1)
+            .zIndex(1)
+    }
+}

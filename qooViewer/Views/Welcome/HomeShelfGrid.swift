@@ -245,19 +245,27 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
         return !home.isInspectorTakingFocus() && (isMarqueeing || !home.isCollectionSidebarFocused && !isTyping)
     }
 
-    /// 作り直した一覧を、最初のコマから見せる位置。離れたときの位置(本を開いて戻った・リストから切り替えた・一覧や束から出た)。控えが
+    /// 作り直した一覧を、最初のコマから見せる位置。離れたときの位置(本を開いて戻った・リストから切り替えた・一覧へ戻った)。控えが
     /// 無ければ先頭から。先頭では選んでいる枠が見えないなら、その枠が中央に来る所(行の高さは見積もりでよい ―― 見えれば足りる)。
+    ///
+    /// 先頭から見せる画面(`scrollResetSerial`)の中で場面が変わったときは、選んでいるものが残っていても先頭から。束から出たとき
+    /// (`revealRequest`)だけ、入る前の位置から測って同じように見せる。
     private func startingY(in size: CGSize) -> CGFloat {
-        let saved = placedKey == nil || scrollResetSerial == nil ? scrollMemory.peek(for: scrollKey)?.y : revealRequest?.restoringY
-        if let saved, saved > 0.5 { return saved }
-        guard let index = selection.isEmpty ? nil : selection.currentIndex(in: order()) else { return 0 }
+        var base: CGFloat = 0
+        if placedKey != nil, scrollResetSerial != nil {
+            guard let revealRequest else { return 0 }
+            base = revealRequest.restoringY ?? 0
+        } else if let saved = scrollMemory.peek(for: scrollKey)?.y, saved > 0.5 {
+            return saved
+        }
+        guard let index = selection.isEmpty ? nil : selection.currentIndex(in: order()) else { return base }
         let columns = columns(in: size.width)
         let pitch = itemHeight + spacing
         let top = padding + CGFloat(index / columns.count) * pitch
         return PanelListScrollTracker.Metrics(
-            offsetY: 0, visibleHeight: size.height,
+            offsetY: base, visibleHeight: size.height,
             contentHeight: padding * 2 - spacing + CGFloat(columns.rows(forItemCount: rows.count)) * pitch
-        ).offsetToReveal(top: top, bottom: top + itemHeight, mode: .centerIfHidden) ?? 0
+        ).offsetToReveal(top: top, bottom: top + itemHeight, mode: .centerIfHidden) ?? base
     }
 
     private func context(for row: Row, highlighted: Row.ID?) -> HomeShelfCellContext {
@@ -353,7 +361,8 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
     /// 束から出たときは、`restoringY` があれば先にその位置へ置いたとして測り、見えていなければ中央へ寄せる(1 回の scrollTo で。
     /// 2026-11-29 ―― 以前は束の中の位置のまま最小限に動かしたので、出てきた束がグリッドの一番下に来ていた)。
     private func reveal(_ request: GridRevealRequest<Row.ID>) {
-        guard let index = order().firstIndex(of: request.id) else {
+        // 保留している間に選択が外れていたら見せない(検索を消した一覧が、前に選んだ枠の所へ跳んだ。2026-12-28 のレビュー)。
+        guard selection.contains(request.id), let index = order().firstIndex(of: request.id) else {
             pendingReveal = nil
             return
         }

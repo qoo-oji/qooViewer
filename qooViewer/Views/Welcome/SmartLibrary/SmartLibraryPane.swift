@@ -27,20 +27,14 @@ struct SmartLibraryPane: View {
     @EnvironmentObject private var store: SmartLibraryStore
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var preferences: AppPreferences
-    @State private var liveSidebarWidth: CGFloat?
-
 
     var body: some View {
-        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
-        let width = liveSidebarWidth ?? home.leftPaneWidth
         HStack(spacing: 0) {
             // 最上部は 3 つの画面で共通のボタン列(HomeLeftPaneHeader)。
             HomeLeftPane(home: home) {
                 SmartLibrarySidebar(state: state, allowsEditing: allowsEditing)
             }
-            .frame(width: width)
             WelcomeSeparator(axis: .vertical)
-                .overlay { widthDragHandle(currentWidth: width) }
             SmartLibraryContent(home: home, state: state, allowsEditing: allowsEditing)
         }
         // シークレットウインドウに出している間は、並べた本を DB へ登録しない(SmartLibraryCatalog.persistingCount)。
@@ -69,15 +63,6 @@ struct SmartLibraryPane: View {
         .onChange(of: store.shelves) { state.update(books: catalog.books, shelves: store.shelves) }
         // 環境設定「スマートライブラリ」→「先頭の著者だけを使う」(SmartLibraryViewState.usesFirstAuthorOnly)。
         .onChange(of: preferences.smartLibraryUsesFirstAuthorOnly) { _, value in state.usesFirstAuthorOnly = value }
-    }
-
-    /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle)。
-    private func widthDragHandle(currentWidth: CGFloat) -> some View {
-        PaneWidthDragHandle(
-            currentWidth: currentWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
-            liveWidth: $liveSidebarWidth,
-            onCommit: { [home] width in home.leftPaneWidth = width }
-        )
     }
 }
 

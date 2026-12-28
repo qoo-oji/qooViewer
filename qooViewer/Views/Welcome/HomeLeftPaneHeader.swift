@@ -105,6 +105,9 @@ struct HomeLeftPane<Content: View>: View {
     let home: WelcomeLibraryState
     @ViewBuilder let content: Content
 
+    /// 幅をドラッグしている間の幅(離したときに状態へ書く。毎フレーム保存しない)。
+    @State private var liveWidth: CGFloat?
+
     var body: some View {
         VStack(spacing: 0) {
             HomeLeftPaneHeader(state: home)
@@ -113,5 +116,9 @@ struct HomeLeftPane<Content: View>: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // 幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
+        .resizablePane(
+            width: Binding { home.leftPaneWidth } set: { home.leftPaneWidth = $0 }, liveWidth: $liveWidth,
+            range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing)
     }
 }
