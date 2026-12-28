@@ -23,7 +23,7 @@ enum BookExportSourceFormat: String, CaseIterable, Identifiable {
 
     func matches(bookID: String) -> Bool {
         guard self != .all else { return true }
-        // 書庫・PDF・EPUB の拡張子だけ(「作品名 vol.3」のフォルダをフォルダとして数える。BookFileName)。
+        // 書庫・PDF・EPUB・画像の拡張子だけ(「作品名 vol.3」のフォルダをフォルダとして数える。BookFileName)。
         let isFolder = BookFileName.bookExtension(forBookID: bookID).isEmpty
         return SmartBookKind(fileName: bookID, isFolder: isFolder).rawValue == rawValue
     }

@@ -450,7 +450,7 @@ struct ShelfCoverImportTests {
         #expect(viewModel.importableCount == 1)
 
         let applying = Task { await viewModel.apply() }
-        while !viewModel.isApplying { await Task.yield() }  // 待ち: 押した処理が始まるまで  // 待ち: 最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
+        while !viewModel.isApplying { await Task.yield() }  // 待ち: 押した処理が始まるまで
         library.metadata.delete(forBookID: book)
         await applying.value
         #expect(library.layouts.shelfCoverImageFileName(forBookID: book) == nil)

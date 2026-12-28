@@ -2,7 +2,7 @@ import Foundation
 
 /// 本の bookID(パス)から、表示名と形式の拡張子を取り出す。
 ///
-/// **拡張子として扱うのは書庫・PDF・EPUB の拡張子だけ**(2026-09-22 の監査)。フォルダの本の名前にはふつうに「.」が入る
+/// **拡張子として扱うのは書庫・PDF・EPUB・画像の拡張子だけ**(2026-09-22 の監査)。フォルダの本の名前にはふつうに「.」が入る
 /// (「作品名 vol.3」)ので、`pathExtension` / `deletingPathExtension` で決めると、名前が「作品名 vol」に切れ、形式のバッジに「3」と
 /// 出て、書き出しの「フォルダ」の絞り込みから落ちた。メタデータの読み(`MetadataRulesStore.baseName`)と同じ決まり。
 nonisolated enum BookFileName {
