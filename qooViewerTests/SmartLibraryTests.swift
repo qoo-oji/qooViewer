@@ -856,6 +856,45 @@ struct SmartLibraryTests {
         #expect(typeSelect.match("a", names: ["a1", "a2", "a3", "a4"], current: selection.currentIndex(in: order)) == 2)
     }
 
+    @Test("帯で選び直した後の起点は、前の位置が残っていればそこ、残っていなければ並びで最初に選ばれたもの")
+    func replacingTheSelectionKeepsOrPicksTheStart() {
+        let order = Array(0..<100)
+        var selection = GridSelection<Int>()
+        selection.select(3)
+        selection.set(Set(40..<60), cursor: selection.cursor, order: order)
+        #expect(selection.cursor == 40)
+        selection.set(Set(20..<60), cursor: selection.cursor, order: order)
+        #expect(selection.cursor == 40)
+        #expect(selection.move(.right, extending: true, order: order, columns: 5) == 41)
+        #expect(selection.ids == [40, 41])
+        selection.set([], cursor: selection.cursor, order: order)
+        #expect(selection.cursor == nil)
+    }
+
+    @Test("棚・束・束ね方を変えたら、並びも同じ回に入れ替わる(後から入れ替えると、どちらでもない一覧が見える)")
+    func changingTheSceneReplacesTheListAtOnce() {
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let state = SmartLibraryViewState(defaults: suite.defaults)
+        let shelf = SmartShelf(name: "空", conditions: SmartShelfConditions())
+        state.update(books: [
+            book("/b/1.zip", series: "月の庭", volume: "1"), book("/b/2.zip", series: "月の庭", volume: "2"), book("/b/3.zip", title: "星の庭"),
+        ], shelves: [shelf])
+        #expect(state.gridItems.count == 3)
+        state.grouping = .series
+        #expect(state.gridItems.count == 2)
+        state.openedGroup = "月の庭"
+        #expect(state.gridItems.count == 2)
+        #expect(state.revealRequest == nil)
+        state.openedGroup = nil
+        #expect(state.revealRequest?.id == SmartGridItem.groupID(.series, name: "月の庭"))
+        // 棚を替えると、前の「この枠を見せて」は残らない(新しい棚の最初の位置に使われるため)。
+        let before = state.scrollResetSerial
+        state.selectedShelfID = shelf.id
+        #expect(state.scrollResetSerial == before + 1)
+        #expect(state.revealRequest == nil)
+    }
+
     @Test("絞り込み・並べ替えを変えると先頭へ戻す合図が進み、本の一覧が届いただけでは進まない")
     func narrowingResetsTheScroll() {
         let suite = TestDefaultsPool.checkout()

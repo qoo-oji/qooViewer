@@ -108,6 +108,8 @@ struct SidePanelView: View {
     @GestureState private var dragOffset: CGFloat = 0
     /// 幅を変えるドラッグの間の幅(PaneWidthDragHandle)。
     @State private var liveWidth: CGFloat?
+    /// ドラッグしていない間に、実際に取れた幅(掴みどころの位置)。
+    @State private var restingWidth: CGFloat?
 
     /// ドラッグ中、ContentView.body(HStack)がこのパネルのために確保する幅・パネル自身の
     /// 中身(panelBody)の幅とも、ライブな値(effectiveWidth)に追随させている。以前は
@@ -121,7 +123,10 @@ struct SidePanelView: View {
     /// 戻せば以前の(背景だけライブな)方式に戻せる。
     var body: some View {
         Color.clear
-            .frame(width: effectiveWidth)
+            // ウインドウが狭ければ、パネルのほうを `widthRange` の下限まで縮める(ContentView の HStack は、ツールバーに要る幅を
+            // 先に取り置いてから、優先するパネルへ残りを渡す)。幅を固定していたら、ツールバーの最小の幅との合計が入りきらず、
+            // 中身が左右へはみ出した(2026-12-28 の実機: 幅 900 で 480 まで広げたとき)。
+            .frame(minWidth: Self.widthRange.lowerBound, maxWidth: effectiveWidth)
             .frame(maxHeight: .infinity)
             .transaction { $0.animation = nil }
             .overlay(alignment: .leading) {
@@ -134,14 +139,11 @@ struct SidePanelView: View {
                     blendingMode: isDocked && appearance.sidePanelDockedGlass
                         ? .behindWindow : .withinWindow
                 )
-                    .frame(width: effectiveWidth)
-                    .frame(maxHeight: .infinity)
                     .transaction { $0.animation = nil }
             }
             .overlay(alignment: .leading) {
                 panelBody
-                    .frame(width: effectiveWidth)
-                    .frame(maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transaction { $0.animation = nil }
                     // 文字・アイコンの輪郭の太さを配る。他の4面はpanelSurfaceBackgroundが
                     // 背景と一緒に面倒を見てくれるが、この面だけは背景がbackgroundではなく
@@ -160,16 +162,22 @@ struct SidePanelView: View {
             // パネルのビューア側の端(左配置なら右端、右配置なら左端)の、幅の掴みどころ。**確定した幅の位置から動かさない**
             // (ドラッグ中の幅に合わせて動かすと震えた。PaneWidthDragHandle の型コメント)。動く線は別のビューが描く。
             .overlay(alignment: .leading) {
-                PaneWidthDragHandle(
-                    currentWidth: effectiveWidth, range: Self.widthRange,
-                    growth: preferences.sidePanelPosition == .left ? .trailing : .leading,
-                    liveWidth: $liveWidth, onCommit: { width = $0 }
-                )
-                .offset(x: preferences.sidePanelPosition == .left ? width - 4 : -4)
+                GeometryReader { proxy in
+                    PaneWidthDragHandle(
+                        currentWidth: proxy.size.width, range: Self.widthRange,
+                        growth: preferences.sidePanelPosition == .left ? .trailing : .leading,
+                        liveWidth: $liveWidth, onCommit: { width = $0 }
+                    )
+                    .offset(x: preferences.sidePanelPosition == .left ? (restingWidth ?? proxy.size.width) - 4 : -4)
+                    .onChange(of: liveWidth == nil ? proxy.size.width : nil, initial: true) { _, resting in
+                        if let resting { restingWidth = resting }
+                    }
+                }
             }
-            .overlay(alignment: .leading) {
+            .overlay(alignment: preferences.sidePanelPosition == .left ? .trailing : .leading) {
                 widthDragIndicator
             }
+            .layoutPriority(1)
             .zIndex(1)
     }
 
@@ -301,7 +309,7 @@ struct SidePanelView: View {
                 .fill(Color.secondary.opacity(0.5))
                 .frame(width: 2)
                 .frame(maxHeight: .infinity)
-                .offset(x: preferences.sidePanelPosition == .left ? effectiveWidth - 1 : -1)
+                .offset(x: preferences.sidePanelPosition == .left ? 1 : -1)
                 .allowsHitTesting(false)
                 .transaction { $0.animation = nil }
         }

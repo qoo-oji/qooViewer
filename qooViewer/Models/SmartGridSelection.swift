@@ -27,12 +27,6 @@ nonisolated struct GridSelection<ID: Hashable & Sendable>: Equatable, Sendable {
 
     func contains(_ id: ID) -> Bool { ids.contains(id) }
 
-    /// 帯がまとめて選び直す口(矢印キーの位置は、選びに残っていれば保つ)。
-    var members: Set<ID> {
-        get { ids }
-        set { set(newValue, cursor: cursor) }
-    }
-
     /// 右クリックした `clicked` の相手。**選んである項目を右クリックしたなら、選んだぶん全部。選択の外を右クリックしたなら、
     /// その1つだけ**(選択は変えない)。こうしておくと、Delete で消せるものと右クリックで消せるものが食い違わない ―― 以前は右クリックの
     /// 「削除」だけが常に1つきりで、3つ選んだ状態から右クリックしても1つしか消えなかった。
@@ -61,12 +55,12 @@ nonisolated struct GridSelection<ID: Hashable & Sendable>: Equatable, Sendable {
         cursor = id
     }
 
-    /// 選択をそのまま置き換える(リスト表示の `NSOutlineView` が選んだもの。起点と位置は `cursor`、無ければどれか 1 つ)。
-    mutating func set(_ ids: Set<ID>, cursor: ID?) {
+    /// 選択をそのまま置き換える(帯・リスト表示が選んだもの)。起点と位置は `cursor`、選びに無ければ並び `order` で最初に選ばれたもの
+    /// (集合の `first` は起動のたびに違うものになる。2026-12-28)。
+    mutating func set(_ ids: Set<ID>, cursor: ID?, order: @autoclosure () -> [ID]) {
         self.ids = ids
-        let cursor = cursor.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
-        self.cursor = cursor
-        anchor = cursor
+        self.cursor = cursor.flatMap { ids.contains($0) ? $0 : nil } ?? (ids.isEmpty ? nil : order().first(where: ids.contains))
+        anchor = self.cursor
     }
 
     mutating func clear() {

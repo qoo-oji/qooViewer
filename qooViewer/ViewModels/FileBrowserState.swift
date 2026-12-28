@@ -611,8 +611,7 @@ final class FileBrowserState: ObservableObject {
         get {
             if keptGridSelection.ids == selection { return keptGridSelection }
             var grid = GridSelection<String>()
-            grid.set(selection, cursor: selectionAnchor.flatMap { selection.contains($0) ? $0 : nil }
-                ?? entries.first { selection.contains($0.id) }?.id)
+            grid.set(selection, cursor: selectionAnchor, order: entries.map(\.id))
             return grid
         }
         set {
@@ -1107,7 +1106,7 @@ final class FileBrowserState: ObservableObject {
             pendingHistorySelection = nil
             applyFilter()
             let present = entries.filter { wanted.contains($0.id) }
-            gridSelection.set(Set(present.map(\.id)), cursor: present.first?.id)
+            gridSelection.set(Set(present.map(\.id)), cursor: nil, order: present.map(\.id))
             if let first = present.first {
                 requests.scroll = .init(id: first.id, placement: .centeredIfHidden)
             }
@@ -1126,7 +1125,7 @@ final class FileBrowserState: ObservableObject {
             applyFilter()
             let visible = entries.filter { present.contains($0.id) }
             if !visible.isEmpty {
-                gridSelection.set(Set(visible.map(\.id)), cursor: visible[0].id)
+                gridSelection.set(Set(visible.map(\.id)), cursor: nil, order: visible.map(\.id))
                 requests.scroll = .init(id: visible[0].id)
             }
         } else {

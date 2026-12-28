@@ -14,6 +14,8 @@
 | R8 | コードを増やさない(P27)。機能と速さを落とさない(Q51)。保存データの形式と読み書きの回数は変えない。段は 1 つ(量の見込み: 表 5 の関数。消す行 約 550、足す行 約 250) |
 | R9 | 1 冊にページごとの行を 1 万件まとめて足すと 9.7 秒かかるのを直す(2026-12-28 の追加の合意)。1 行ずつ足す場合と更新は遅くしない |
 | R10 | 同じ形の遅い所 5 つ(本の配置の取り込み・付け替え・鍵の直し・中身の一覧・スマートライブラリの右クリックの相手)を直す(2026-12-28 の追加の合意)。1 万ページで 1.5〜6.8 秒、全選択の 1 万冊で 0.21 秒かかっている。ふつうの大きさ(500 ページ)でも遅くしない |
+| R11 | 実機で見つけた前からの不具合 3 つ(少ない束の中が空に見える・狭いウインドウでサイドパネルの端が欠ける・帯の後の矢印の起点が不定)を直す(2026-12-28 の追加の指示) |
+| R12 | ホームのグリッドを切り替える瞬間に、前後どちらでもない表示が出るのを直す(2026-12-28 の利用者の報告) |
 
 ## 表 2 見える振る舞い・保存データの変化
 
@@ -25,6 +27,11 @@
 | B4 | コレクションの一覧・中は、覚えている位置が無いまま出たとき(左の一覧からコレクションを開いて戻ったときなど)、選んでいるものが画面の外でも先頭から見せる | スマートライブラリと同じく、選んでいるものが見えていなければ中央へ寄せる | 画面 | コレクションの一覧・中 | docs/14-library-collections.md:1756-1760 |
 | B5 | インスペクタの表紙は、切らずに出すとき角が四角い | 一覧の表紙と同じく角を丸める | 画面 | ホームのインスペクタ(ファイルブラウザ・スマートライブラリの本) | docs/14-library-collections.md:809 |
 | B6 | サイドパネルの幅を変える掴みどころは幅 6pt | ほかのペインと同じ 8pt(1pt 動かしてから幅が変わり始める) | 画面 | サイドパネル | docs/09-ui-and-windows.md(掴みどころの記述は無い) |
+| B7 | 下へ送った所から本の少ない束を開くと、中が空に見える。束から出ると、ときどき先頭が出る | 先頭から見える。出たときは元の位置 | 画面 | スマートライブラリのグリッド | docs/14 |
+| B8 | 幅 900 のウインドウでサイドパネルを 480 にすると、両端がはみ出す | 入る幅までパネルが縮む(選んだ幅は保存したまま) | 画面 | サイドパネルの常時表示 | docs/09 |
+| B9 | 帯で選んだ後の矢印・頭文字・⇧ の起点が、選んだもののどれか 1 つ | 前の位置が残っていればそこ、無ければ並びで最初に選ばれたもの | 画面 | ホームのグリッド | 記述は無い |
+| B10 | 棚・束・コレクション・一覧を切り替えると、空か、前の一覧・先頭のコマが 1〜4 つ見える | 前の一覧から、目当ての位置の新しい一覧へ 1 回で替わる | 画面 | ホームのグリッド | docs/14 |
+| B11 | コレクションを開き直すと、ときどき前に見ていた位置から出る | いつも先頭から(決まりどおり) | 画面 | コレクション | docs/14 |
 | B7 | コレクションで、最後に触った表紙が選択から外れているとき(Cmd+クリックで外した後など)に文字を打つと、外した表紙の次から探す | スマートライブラリ・ファイルブラウザと同じく、選んでいる最初の表紙の次から探す | 画面 | コレクションの一覧・中 | docs/14-library-collections.md:1579-1581 |
 | B8 | 名前の前後に空白がある項目の名前を 1 件だけ変えて Cmd+Z で戻すと、前後の空白が落ちた名前になる | まとめて変えたときと同じく、元の名前のとおりに戻る | ユーザーのファイルの名前 | ファイルブラウザ | docs/15-file-browser.md(記述は無い) |
 
@@ -359,6 +366,31 @@
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | title | `contextMenu` の中の関数。中身は今のもの |
 | qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | list | `contextMenu` の新しい形に合わせて渡す(R10) |
 | qooViewerTests/PagesPerBookTimingTests.swift | R10 の前後の計測 | テスト |
+| qooViewer/Models/SmartGridSelection.swift | members | 消す。帯は `set` を使う(R11・B9) |
+| qooViewer/Models/SmartGridSelection.swift | set | 並びを受け、起点を決める(R11・B9) |
+| qooViewer/ViewModels/FileBrowserState.swift | apply | `set` の新しい形に合わせる(R11) |
+| qooViewer/ViewModels/FileBrowserState.swift | gridSelection | 自前の起点の決め方を `set` に任せる(R11) |
+| qooViewer/ViewModels/SmartLibraryViewState.swift | selectedShelfID・grouping・openedGroup | その場で `recompute()` する(R12・B10) |
+| qooViewer/ViewModels/SmartLibraryViewState.swift | recompute | 先頭へ戻すとき、前の「この枠を見せて」を消す(R12) |
+| qooViewer/ViewModels/WelcomeLibraryState.swift | openedCollectionID | 控えを、入るときに捨てる(B11) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | begin | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | hasBegun | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | isPlaced | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | land | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | landingY | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | lastReachableY | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | pendingY | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | serial | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeShelfGrid.swift | placedKey | 最初の位置を渡し終えた場面(R12) |
+| qooViewer/Views/Welcome/HomeShelfGrid.swift | replacements | 届かない位置から作り直した回数(R12) |
+| qooViewer/Views/Welcome/HomeShelfGrid.swift | startingY | 最初の位置を決める(R12) |
+| qooViewer/ViewModels/SmartLibraryViewState.swift | grouping | その場で `recompute()` する(R12) |
+| qooViewerTests/HomeScrollMemoryTests.swift | 隠して待つ仕組みの 3 つの試験を、今の形の 2 つに替える(R12) | テスト |
+| qooViewerTests/HomeShelfGridTests.swift | グリッドの最初の位置の試験 | テスト |
+| qooViewer/ViewModels/SmartLibraryViewState.swift | pruneSelection | `set` の新しい形に合わせる(R11) |
+| qooViewer/Views/SidePanelView.swift | restingWidth | ドラッグしていない間の幅(掴みどころの位置。R11・B8) |
+| qooViewerTests/LibrarySearchTests.swift | `members` を使わない形へ(R11) | テスト |
+| qooViewerTests/WelcomeLibraryStateTests.swift | `members` を使わない形へ(R11) | テスト |
 | qooViewerTests/BookInternalBrowsingTests.swift | 一覧の並びの試験 | テスト |
 | qooViewerTests/SmartLibraryTests.swift | 右クリックの相手が 1 つかの試験 | テスト |
 | qooViewerTests/SettingsAndBadgeWidthTests.swift | 幅の試験 | テスト |
@@ -369,7 +401,7 @@
 | 対象(表 2 の番号・表 3 の口・表 4 の組) | テスト | CI か実機(実機なら理由と声かけ) |
 |---|---|---|
 | B1・reveal・選んだ枠を見せる位置 | revealsTheOuterMargin(新。先頭の行は 0、下の行は余白ごと) | CI |
-| B2・B3・B4・表紙のグリッド | waitsUntilTheContentReachesThePosition(今の試験。位置の復元の側だけ。戻す途中かは `conceals` で見る) | 実機(焦点とグリッドの描画は CI の試験に無い。Debug の制御口で操作し、始める前に声をかける) |
+| B2・B3・B4・表紙のグリッド | aNewSceneStartsAtItsSavedPosition(新。位置の復元の側だけ) | 実機(焦点とグリッドの描画は CI の試験に無い。Debug の制御口で操作し、始める前に声をかける) |
 | B7・表紙のグリッド | typeSelectStartsAtTheFirstSelection(新)・typeSelectFindsByDisplayName(今の試験。期待値はそのまま、呼び方だけ変える) | CI |
 | B5・init・loadThumbnail・artwork・表紙の絵 | awiderImageIsCroppedHorizontally(今の試験。切り方だけ) | 実機(角の丸みと札の見た目、表紙の読み込み。同じ回でまとめて見る) |
 | B6・幅の掴みどころ | 無し(ドラッグは CI で動かせない) | 実機(左右どちらの置き方でも、震えずに付いてくるか。同じ回でまとめて見る) |
@@ -384,6 +416,10 @@
 | writePageRows | writesOnlyChangedPages(新。向き・ページの状態の差し込みと更新)と、前後の計測(1 万ページ) | CI |
 | R9 | batchInsertKeepsOneRowPerPage(新)・insertKeepsOneRowPerBook(今の試験)と、前後の計測(まとめて 1 万ページ・1 ページずつ 20 冊 × 300・更新) | CI |
 | R10 | rekeyBooksSwapsPageRows(新)・containersFollowTheirFirstPage(新)・containersAreRankedForAnySpelling(新)・existingPageStatesWin(今の試験)・右クリックの相手の試験(今の試験に足す)・PageKeyRelocationTests(今の試験)と、前後の計測(PagesPerBookTimingTests。500 ページと 1 万ページ) | CI |
+| R11・B7・R12・B10 | changingTheSceneReplacesTheListAtOnce(新)・aNewSceneStartsAtItsSavedPosition(新)・aNewSceneStartsAtTheSelection(新)・aSavedPositionBeyondTheEndIsBroughtBack(新)・savesTheOffset(新)・fallsBackToTheReachableEnd(新)・ignoresEmptyGeometry(今の試験) | CI。見え方は実機の録画 |
+| B11 | 無し(閉じる途中の実測は実機でしか届かない) | 実機の録画 |
+| B8 | 無し(配置は実機) | 実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
+| B9 | replacingTheSelectionKeepsOrPicksTheStart(新) | CI |
 | forEachElement | readsMatroskaDimensions(今の試験)・rejectsBrokenMatroska(今の試験)・keepsValuesReadBeforeABrokenElement(新) | CI |
 | B8・renameBack・名前の変更の取り消し | undoRestoresSurroundingSpaces(新)・renameAndTrashUndo(今の試験)・renameUndoIsRetryableWhenTheNameIsTaken(今の試験)・bulkRenameStopsAndUndoChecksIdentity(今の試験) | CI |
 | body | settingsWindowButtonsShareTheWidth(新) | CI |
@@ -403,11 +439,9 @@
 | 根拠を求められた判断 | 壊れた文書を読むところ 3 つ(メタデータの規則・下書き、置き換えの記録)は変えない | 写しを残す処理は `DocumentFolder.keepAside` で共通化済み。残る差は「在るのに読めない」の扱い(規則だけは保存を止める)で、店ごとに意味が違う。取り出すと行が増える |
 | 根拠を求められた判断 | 監査が挙げた、注意書きで守る 8 か所のうち 5 つは対象にしない | 今のコードを検索した。残っている注意書きは 3 つ(R7)と、設定の宣言(`AppPreferences`。画面の名前は宣言 1 か所だけで、二重ではない) |
 | 根拠を求められた判断 | `--consumed` が「期待値が消えた」と出す 2 つの試験 | `samePathComparesStringsOnly` の 3 つの期待値は、口の名前を変えて panelStartsWhereTheLastOneClosed に全部ある。`aMissingFileGivesNil` は、消した口(`pixelSize(ofFileAt:)`)の 1 行だけ外した。同じ試験の `headerInfo(ofFileAt:)` の期待値は残る |
+| 根拠を求められた判断 | 消した `HomeScrollMemoryTests` の 3 つの試験(waitsUntilTheContentReachesThePosition・savesAfterRestoring・ignoresGeometryBeforeBegin) | 「隠して待つ」仕組みの試験。仕組みを無くした(R12)。位置へ戻ることは `HomeShelfGridTests` の 3 つが実物のグリッドで見る |
 | 範囲外 | `CollectionGridView.tile` の右クリックの相手は、セルを組むときに求めるまま | 絞る相手は本ではなくコレクションの数だけ |
 | 範囲外 | 2 冊の場所を入れ替える付け替えは、ページ数の 2 乗のまま(main も同じ) | 行き先の本に行が残っている間だけ起きる。1 冊を空いた場所へ動かすときは起きない |
-| 別の課題 | スマートライブラリで、下へスクロールした状態から冊数の少ない束を開くと、中が空に見える(main も同じ。実機で確かめた) | 先頭へ戻した後の位置が、中身の高さより下に残る(中身 627pt・位置 759pt)。表 2 に無い振る舞いなので、この差分では変えない |
-| 別の課題 | 幅 900 のウインドウでサイドパネルを 480 まで広げると、左が欠ける(main も同じ配置) | パネルとツールバーの最小の幅の合計が、ウインドウに入りきらない |
-| 別の課題 | 帯で選び直した後の矢印キー・頭文字の起点が、選んだもののうちのどれか 1 つになる(main も同じ) | `GridSelection.set` が、前の目印が選びに残らないとき集合の `first` を取る。集合の並びは起動ごとに変わる。この差分では変えない |
 
 ## 引き継ぎ
 

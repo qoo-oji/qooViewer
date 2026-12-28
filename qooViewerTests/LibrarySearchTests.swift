@@ -129,7 +129,7 @@ struct LibrarySearchTests {
         }
         state.showItems(shown().map(\.id))
         let firstItem = try #require(shown().first { $0.bookID == first.path })
-        state.itemSelection.members = [firstItem.id]
+        state.itemSelection.select(firstItem.id)
 
         // 欄に焦点が入り、題を直した(検索に当たらなくなった)。
         state.keepWhileEditing(first.path)

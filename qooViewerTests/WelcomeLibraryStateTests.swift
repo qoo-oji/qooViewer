@@ -125,7 +125,7 @@ struct WelcomeLibraryStateTests {
         defer { withExtendedLifetime(suite) {} }
         let (a, b, c) = (UUID(), UUID(), UUID())
         state.showCollections([a, b, c])
-        state.collectionSelection.members = [a, c]
+        state.collectionSelection.set([a, c], cursor: nil, order: [a, c])
         #expect(state.targetCollectionIDs == [a, c])
 
         // c が見えなくなった(検索から外れた・別のウインドウが別のライブラリへ移した)。ゴミ箱とメニューの相手から外れる。
@@ -144,7 +144,7 @@ struct WelcomeLibraryStateTests {
         defer { withExtendedLifetime(suite) {} }
         let (a, b) = (UUID(), UUID())
         state.showItems([a, b])
-        state.itemSelection.members = [a, b]
+        state.itemSelection.set([a, b], cursor: nil, order: [a, b])
         state.showItems([b])
         #expect(state.itemSelection.ids == [b])
         #expect(state.targetItemIDs == [b])

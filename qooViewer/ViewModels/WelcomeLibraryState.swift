@@ -276,8 +276,9 @@ final class WelcomeLibraryState: ObservableObject {
     @Published var openedCollectionID: UUID? {
         didSet {
             guard openedCollectionID != oldValue else { return }
-            // 出たコレクションの位置の控えは捨てる(入り直したら先頭から。一覧へ戻ったときは一覧の控えから ―― HomeScrollMemory)。
-            if let oldValue { scrollMemory.forget(Self.scrollKey(collection: oldValue)) }
+            // 入るコレクションの位置の控えを捨てる(入り直したら先頭から)。出たときに捨てると、閉じる途中の一覧が後から控えを書き直す
+            // ことがあり、先頭になったり前の位置になったりした(2026-12-28 の実機)。
+            if let openedCollectionID { scrollMemory.forget(Self.scrollKey(collection: openedCollectionID)) }
             // 画面が移ったら選択を捨てる(collectionSelectionのコメント参照)。
             clearSelection()
             // 検索はここでは触らない。一覧へ戻るときは残し、中へ入るときに残すかどうかは

@@ -65,7 +65,8 @@ final class SmartLibraryViewState: ObservableObject {
             isLeavingGroupForShelfChange = true
             openedGroup = nil
             isLeavingGroupForShelfChange = false
-            narrowingChanged()
+            pendingScrollReset = true
+            recompute()
         }
     }
     @Published var quickFilter = SmartQuickFilter() { didSet { if quickFilter != oldValue { narrowingChanged() } } }
@@ -92,10 +93,11 @@ final class SmartLibraryViewState: ObservableObject {
         didSet {
             guard grouping != oldValue else { return }
             // 束ね方を変えたら、開いていた束からは出る(その束はもう無い。出た束を選び直すこともしない)。
+            isLeavingGroupForShelfChange = true
             openedGroup = nil
-            pendingSelectionID = nil
-            pendingRevealRestoreY = nil
-            narrowingChanged()
+            isLeavingGroupForShelfChange = false
+            pendingScrollReset = true
+            recompute()
         }
     }
     /// 開いている束の名前(シリーズ名 / 著者名。nil なら束の一覧)。束を押すと入り、見出しの戻るで出る。保存しない。
@@ -115,11 +117,11 @@ final class SmartLibraryViewState: ObservableObject {
                 // リスト表示は束をその場で開くだけなので、グリッドのときだけ。
                 pendingRevealRestoreY = viewMode == .grid
                     ? scrollMemory.take(for: Self.scrollKey(mode: .grid, shelf: selectedShelfID, group: nil))?.y : nil
-                setNeedsRecompute()
             } else {
                 // 束へ入ったら先頭から(出たときは、出てきた束が見える位置へ ―― `revealRequest`)。
-                narrowingChanged()
+                pendingScrollReset = true
             }
+            if !isLeavingGroupForShelfChange { recompute() }
         }
     }
     /// リスト表示でその場に開いている束(`SmartGridItem.groupID`)。保存しないが、状態はウインドウが持つので、本を開いて
@@ -391,7 +393,7 @@ final class SmartLibraryViewState: ObservableObject {
         var pruned = selection
         pruned.prune(to: selectable)
         if !replacements.isEmpty {
-            pruned.set(pruned.ids.union(replacements), cursor: pruned.cursor ?? replacements.first)
+            pruned.set(pruned.ids.union(replacements), cursor: pruned.cursor ?? replacements.first, order: selectable)
         }
         if pruned != selection { selection = pruned }
     }
@@ -432,7 +434,7 @@ final class SmartLibraryViewState: ObservableObject {
     /// その束の選択に置き換わる。`pruneSelection`)。
     func setSelection(_ ids: Set<String>, cursor: String?) {
         guard ids != selection.ids || cursor != selection.cursor else { return }
-        selection.set(ids, cursor: cursor)
+        selection.set(ids, cursor: cursor, order: gridItemIDs)
     }
 
     /// 著者でまとめている一覧では、本も束と同じく著者名だけを出す(2026-09-22、利用者の指示)。
@@ -491,6 +493,9 @@ final class SmartLibraryViewState: ObservableObject {
     }
 
     /// 利用者が絞り込み・並べ方を変えた(並べ直しと、一覧を先頭へ戻す合図)。
+    ///
+    /// 棚・束・束ね方はここを通さず、**その場で `recompute()` する**: グリッドは場面が変わった回に作り直すので、並びを後から入れ替えると、
+    /// 前の並びで作り直した一覧が 1〜2 コマ見えた(2026-12-28、利用者の報告)。
     private func narrowingChanged() {
         pendingScrollReset = true
         setNeedsRecompute()
@@ -610,6 +615,7 @@ final class SmartLibraryViewState: ObservableObject {
         if pendingScrollReset {
             pendingScrollReset = false
             scrollResetSerial += 1
+            revealRequest = nil
         }
         // 上の `selection` は絞り込みの写し(ローカル)。グリッドの選択は self の。
         pruneSelection()
