@@ -38,7 +38,11 @@ respond and the clock that gives up on them with `StallTesting` (`FileSystem.$st
 are created invisible with `TestWindows`** (`qooViewerTests/Support/TestWindows.swift`: alpha 0, no mouse events; 2026-10-25, docs/02
 「テストのウインドウ」) — a window a test orders front shows on the user's screen for as long as the parallel run keeps it, and the local
 dialog watcher mistook one for a real dialog; `scripts/ci/check-test-windows.sh` refuses `NSWindow(`/`NSPanel(`/`NSAlert(`/`orderFront`
-elsewhere in tests. Before calling a CI failure "slow", look
+elsewhere in tests. **What a screen shows is tested on the real screen** (2026-12-28; docs/02「画面を組み立てる試験」): `WindowHarness`
+builds the real `ContentView` or a tool window's content in an invisible window and reads its accessibility tree
+(`screen()`, `waitForTexts`, `press`; on main only). A part's own tests never see how a screen uses it (a condition in `ContentView` hid the side panel's
+lower half for StackNest books while every part test passed): when a change touches a screen's condition, a new kind of book or a new
+surface, add the case to `BookWindowSurfaceTests` / `BookWindowBehaviorTests` / `HomeSurfaceTests` / `ToolSurfaceTests` / `ViewerActionSurfaceTests`. Before calling a CI failure "slow", look
 for a product race or a deterministic environment difference first; reruns that passed are listed by `scripts/dev/ci-flaky-runs.py`. Run tests locally with normal signing (no `CODE_SIGNING_ALLOWED=NO`: an unsigned test
 host triggers a macOS removable-volume permission dialog on every launch). Fixture regeneration is
 `scripts/fixtures/build-fixtures.sh` (local only; needs `7zz` and `rar`); details in

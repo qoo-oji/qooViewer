@@ -623,7 +623,26 @@ struct SmartLibraryTests {
         #expect(state.revealRequest?.restoringY == nil)
     }
 
-    @Test("束の中から棚を替えたら、束から出た扱いにしない(新しい棚の位置の控えは使わず残し、出てきた束も選ばない。2026-11-29 のレビュー)")
+    @Test("検索・絞り込み・並べ替え・棚・束ね方を変えたら、0 件を挟んでも一覧は先頭から(控えの位置を捨てる。2026-12-28)", arguments: SmartLibraryViewMode.allCases)
+    func narrowingForgetsTheSavedPosition(mode: SmartLibraryViewMode) {
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let state = SmartLibraryViewState(defaults: suite.defaults)
+        let shelf = SmartShelf(name: "空の棚", conditions: SmartShelfConditions(rules: [SmartShelfRule(field: .title, op: .contains, text: "無い")]))
+        state.update(books: [book("/b/a.zip", title: "月の庭")], shelves: [shelf])
+        let changes: [(SmartLibraryViewState) -> Void] = [
+            { $0.searchText = "無い名前" }, { $0.searchText = "" }, { $0.sortAscending.toggle() }, { $0.quickFilter.addedWithinDays = 7 },
+            { $0.selectedShelfID = shelf.id }, { $0.selectedShelfID = nil }, { $0.grouping = .series },
+        ]
+        for change in changes {
+            state.scrollMemory.save(CGPoint(x: 0, y: 2_000), for: state.scrollKey(for: mode))
+            change(state)
+            state.recompute(now: now)
+            #expect(state.scrollMemory.peek(for: state.scrollKey(for: mode)) == nil)
+        }
+    }
+
+    @Test("束の中から棚を替えたら、束から出た扱いにしない(新しい棚は先頭から。控えの位置は使わず捨て、出てきた束も選ばない。2026-11-29 のレビュー)")
     func switchingShelvesInsideAGroupIsNotAGroupExit() {
         let suite = TestDefaultsPool.checkout()
         defer { suite.release() }
@@ -655,7 +674,7 @@ struct SmartLibraryTests {
         #expect(state.openedGroup == nil)
         #expect(state.revealRequest == before)
         #expect(state.scrollResetSerial != resetBefore)
-        #expect(state.scrollMemory.peek(for: shelf2Key)?.y == 1200)
+        #expect(state.scrollMemory.peek(for: shelf2Key) == nil)
     }
 
     @Test("リストで開いた束の中の本は選べたまま。グリッドへ移る・束を閉じると、その束の選択に置き換わる(2026-10-04、監査 SL-2)")

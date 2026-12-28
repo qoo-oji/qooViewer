@@ -616,6 +616,8 @@ final class SmartLibraryViewState: ObservableObject {
             pendingScrollReset = false
             scrollResetSerial += 1
             revealRequest = nil
+            // 0 件を挟むと一覧ごと作り直され、上の合図は届かない。前に送った位置から始まらないよう、控えも捨てる(2026-12-28)。
+            for mode in SmartLibraryViewMode.allCases { scrollMemory.forget(scrollKey(for: mode)) }
         }
         // 上の `selection` は絞り込みの写し(ローカル)。グリッドの選択は self の。
         pruneSelection()

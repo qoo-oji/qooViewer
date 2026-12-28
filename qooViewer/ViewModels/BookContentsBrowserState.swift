@@ -149,8 +149,10 @@ final class BookContentsBrowserState: ObservableObject {
     /// reader を使う仕事(書庫・PDF/EPUB を開く・入れ子の書庫を書き出す)が裏で走っている間(型コメント)。
     private var readerWorkTask: Task<Void, Never>?
     /// `releaseResources` が呼ばれた。裏で reader を使う仕事が走っていれば、その結果は捨て、解決役はそれが終わってから手放す。
-    /// 一覧(`entries`)は残す ―― 次の本の一覧ができるまで、押せないままパネルに出しておく(ContentView.updateBookContentsBrowserForCurrentBook)。
+    /// 一覧(`entries`)と見出し(`currentLocationName`)は残す ―― 次の本の一覧ができるまで、押せないままパネルに出しておく(ContentView.updateBookContentsBrowserForCurrentBook)。
     private var isReleased = false
+    /// 手放した時点の `currentLocationName`(残した一覧の見出し)。
+    private var releasedLocationName: String?
     /// 戻る・進むの回数。裏で踏み込んでいる間に利用者が戻る・進むを押したら、踏み込んだ結果は当てない(`finishNavigate`)。
     private var historyMoveSerial = 0
     /// 今のページを含む階層を裏で探している最中の仕事(`revealCurrentPage`)。
@@ -179,7 +181,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// nilならボタン下の名前表示を省略する)。ユーザー要望: 本の中の階層を移動しているときは、
     /// 今どこにいるか分かるようボタンの下にファイル名を表示したい。
     var currentLocationName: String? {
-        guard !isAtRootLevel else { return nil }
+        guard !isAtRootLevel else { return releasedLocationName }
         return Self.displayName(for: current.level)
     }
 
@@ -246,6 +248,10 @@ final class BookContentsBrowserState: ObservableObject {
         return nil
     }
 
+    /// 下段で中身を見せる本か(PDF・EPUB は見せない)。StackNest の本も並びはファイルが決める(`.document`)が、ページの一覧を見せる。
+    /// 書庫が開けるかまでは見ない(`make` が nil を返す)。
+    static func hasContents(_ book: MangaBook) -> Bool { book.pageOrderSource != .document || book.fetchesPagesOnDemand }
+
     /// 本の最上位の階層を、**メインスレッドを塞がずに**用意してから作る(ContentView はこちらを使う)。
     ///
     /// 書庫の本では最上位を作るのに書庫の一覧が要る。ZIPFoundation の一覧はエントリごとにローカルヘッダーを読むので、
@@ -254,6 +260,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 遅れた。.claude/plans/network-volume-study.md §2.1)。一覧までを裏で済ませ、状態オブジェクトはメインで組み立てる。
     /// 階層を 1 段ずつ辿る以後の操作は、型コメントのとおりメインのまま(最上位の一覧に比べて軽い)。
     static func make(book: MangaBook) async -> BookContentsBrowserState? {
+        guard hasContents(book) else { return nil }
         if let root = rootWithoutFiles(of: book) { return BookContentsBrowserState(book: book, root: root) }
         // FileSystem で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
         let prepared = await FileSystem.run { access in
@@ -293,6 +300,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// その間ずっと入れ子の書庫の一時ファイルとファイルハンドルが残るため
     /// (PageLoader.releaseAllResources / ViewerViewModel.releaseResourcesと同じ理由)。
     func releaseResources() {
+        releasedLocationName = currentLocationName
         // 階層のスタックが握っているOpenArchiveも手放す(これが最後の持ち主なら、
         // その場で一時ファイルが消える)。
         history = NavigationHistory()

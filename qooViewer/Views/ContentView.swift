@@ -141,14 +141,14 @@ struct ContentView: View {
     /// 「ウェルカム画面へ戻る」で帰ってきたときは同じライブラリ・同じコレクションの中に戻る。
     /// テストホストのウインドウは本棚で始める(ファイルブラウザで始めると実際のホームを読みに行く。
     /// WelcomeLibraryState.init(restoresMode:) のコメント)。
-    @StateObject private var welcomeLibrary = WelcomeLibraryState(restoresMode: !RuntimeEnvironment.isRunningTests)
+    @StateObject private var welcomeLibrary: WelcomeLibraryState
     /// ウェルカム画面のファイルブラウザの閲覧状態(改善要望7 段階3)。本を開いている間もこの
     /// ウインドウの中に残り、戻ってきたときは離れたときのフォルダのまま(FileBrowserState参照)。
     @StateObject private var fileBrowser: FileBrowserState
     /// ホームのスマートライブラリの表示の状態(開いている束・絞り込み・検索・選択)。**ウインドウに1つ**で、本を開いている間も
     /// ここに残る ―― 束(著者・シリーズの疑似フォルダ)の中の本を開いて「ホーム」へ戻ったとき、束の一覧ではなく同じ束の中へ
     /// 戻るため(2026-09-24、利用者の報告。それまではペインが `@StateObject` で持っていて、本を開くたびに作り直されていた)。
-    @StateObject private var smartLibrary = SmartLibraryViewState()
+    @StateObject private var smartLibrary: SmartLibraryViewState
     /// ビューアに出す本の受け渡し(新しい本の最初の見開きが揃うまで、前の中身を出しておく。ViewerHandoff の型コメント)。
     @StateObject private var viewerHandoff = ViewerHandoff()
     /// メニューバーへ出す「選んだ項目で押せるか」の覚え書き(`fileBrowserMenuSelection`)。
@@ -166,8 +166,11 @@ struct ContentView: View {
     ///   (残すとinitのたびに読み直されてAppStateと食い違う。`isPrivateWindow`のコメント参照)。
     ///   `@StateObject`のwrappedValueはウインドウにつき一度しか評価されないため、
     ///   `AppState.isPrivateWindow`はウインドウが閉じるまで変わらない。
+    /// - Parameter defaults: ホームの 3 つの画面の状態の保存先。変えるのはテストだけ(窓を丸ごと組み立てる `WindowHarness`)。
     init(initialRequest: WindowContentRequest? = nil, isPrivateWindow: Bool? = nil,
-         windowValue: Binding<WindowContentRequest?>? = nil) {
+         windowValue: Binding<WindowContentRequest?>? = nil, defaults: SavedSettings = .app) {
+        let isTestHostWindow = RuntimeEnvironment.isRunningTests && defaults == .app
+        self.isTestHostWindow = isTestHostWindow
         self.initialRequest = initialRequest
         self.windowValue = windowValue
         _awaitsInitialBook = State(initialValue: initialRequest?.bookRequest != nil)
@@ -176,8 +179,10 @@ struct ContentView: View {
         self.isMainWindowGroup = (isPrivateWindow == nil)
         let resolvedIsPrivate = isPrivateWindow ?? AppPreferences.isPrivateModeDefault
         // ファイルブラウザにもここで渡す(FileBrowserState.isPrivateのコメント ―― つなぐより先に動き始めることがある)。
+        _welcomeLibrary = StateObject(wrappedValue: WelcomeLibraryState(defaults: defaults, restoresMode: !isTestHostWindow))
+        _smartLibrary = StateObject(wrappedValue: SmartLibraryViewState(defaults: defaults))
         _fileBrowser = StateObject(wrappedValue: {
-            let state = FileBrowserState()
+            let state = FileBrowserState(defaults: defaults)
             state.isPrivate = resolvedIsPrivate
             return state
         }())
@@ -201,6 +206,8 @@ struct ContentView: View {
     /// 原因不明のまま勝手に作ってしまう空ウインドウ(resolveAmbiguousNewMainWindow参照)の
     /// 区別が付かない ―― その判定が要るのはこのグループだけである。
     private let isMainWindowGroup: Bool
+    /// テストのために起動したアプリ自身のウインドウか(利用者の設定とホームに触らないよう、本棚だけを出す)。
+    private let isTestHostWindow: Bool
 
     /// ウインドウ/タブのタイトル(bodyの.navigationTitle参照)。シークレットウインドウは、
     /// 通常ウインドウと見分けがつくよう先頭に「(シークレット)」を付ける(文字は環境設定「外観」で変えられ、空なら付けない。
@@ -388,7 +395,7 @@ struct ContentView: View {
             // 本棚の出しかけのシート・編集モードも畳む。テストホストのウインドウは設定に関わらず本棚のまま
             // (ファイルブラウザにすると実際のホームフォルダを読みに行く。WelcomeLibraryState.init のコメント)。
             .onChange(of: preferences.libraryFeatureEnabled, initial: true) { _, isEnabled in
-                let isEnabled = isEnabled || RuntimeEnvironment.isRunningTests
+                let isEnabled = isEnabled || isTestHostWindow
                 if !isEnabled, welcomeLibrary.isLibraryFeatureEnabled { welcomeLibrary.endEditing() }
                 // 起動時の「見つからなくなった本をコレクションから外しますか」も畳む(ライブラリの行を消すシート。
                 // offerRemovingMissingCollectionBooksIfNeeded)。
@@ -397,14 +404,14 @@ struct ContentView: View {
             }
             // 「ファイルブラウザを有効にする」も同じ。
             .onChange(of: preferences.fileBrowserFeatureEnabled, initial: true) { _, isEnabled in
-                welcomeLibrary.isFileBrowserFeatureEnabled = isEnabled || RuntimeEnvironment.isRunningTests
+                welcomeLibrary.isFileBrowserFeatureEnabled = isEnabled || isTestHostWindow
             }
             // 「スマートライブラリを有効にする」も同じ(2026-09-22)。
             .onChange(of: preferences.smartLibraryFeatureEnabled, initial: true) { _, isEnabled in
-                welcomeLibrary.isSmartLibraryFeatureEnabled = isEnabled || RuntimeEnvironment.isRunningTests
+                welcomeLibrary.isSmartLibraryFeatureEnabled = isEnabled || isTestHostWindow
                 // OFF の間は、このウインドウが持つ本の一覧の写しを手放す(SmartLibraryViewState.releaseBooks。ペインを出していない
                 // ウインドウ ―― 本を開いている・別のモード ―― にも届くのはここだけ)。
-                if !isEnabled, !RuntimeEnvironment.isRunningTests { smartLibrary.releaseBooks() }
+                if !isEnabled, !isTestHostWindow { smartLibrary.releaseBooks() }
             }
             // ホームのモードが変わって、本を開いていないのにサイドパネルを出さない側へ移ったら(3つともOFFの画面から、どれかの機能を
             // ONにした)、ホバーで浮いていたパネルを下ろす(isSidePanelSuppressedForWelcome参照。本を閉じたときの後始末と同じ理由)。
@@ -1441,8 +1448,8 @@ struct ContentView: View {
         preferences.sidePanelFeatureEnabled && !appState.hideSidePanel && !isSidePanelSuppressedForWelcome
     }
 
-    /// サイドパネルのブラウザモード(上段 = フォルダブラウザ、下段 = 本の中身ブラウザ)が今画面に出ているか。常時表示か、隠す設定で
-    /// ホバーで浮いているか(body の 2 つの分岐と同じ条件)で、モードがブラウザのとき。
+    /// サイドパネルのブラウザモード(上段 = フォルダブラウザ、下段 = 本の中身ブラウザ)が今画面に出ているか(本が決まって
+    /// これから出る間も含む)。常時表示か、隠す設定でホバーで浮いているかで、モードがブラウザのとき。
     ///
     /// 見えていない間は、2 つのブラウザの読み込み・追従を止める(2026-09-25 の監査)。どちらもファイルシステムを読む
     /// (フォルダブラウザは直下のフォルダごとに中を覗く、本の中身ブラウザは章の境界をまたぐたびに書庫を開き直し、入れ子の書庫を
@@ -1616,8 +1623,7 @@ struct ContentView: View {
         bookContentsBrowserBookID = nil
         // 下段が見えていなければ作らない(書庫の本なら書庫をもう 1 度開いて一覧を取り、本を読んでいる間ずっと開いたままにする)。
         // 見えたときに syncBookContentsBrowserWithScreen が作る(isSidePanelBrowserModeOnScreen のコメント)。
-        // PDF/EPUB の本には下段が無い(BookContentsBrowserState.init)。
-        guard isBookContentsPaneOnScreen, let book = appState.currentBook, book.pageOrderSource != .document else {
+        guard isBookContentsPaneOnScreen, let book = appState.currentBook, BookContentsBrowserState.hasContents(book) else {
             bookContentsBrowser = nil
             return
         }

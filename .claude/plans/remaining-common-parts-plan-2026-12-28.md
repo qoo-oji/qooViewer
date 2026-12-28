@@ -37,6 +37,7 @@
 | B15 | サイドパネルを出したまま本を開いて戻ると、ホームのグリッドが別の位置で出る。本を開く瞬間、ホームの横にパネルが 1 コマ割り込む | 離れた位置へ戻る。パネルはビューアと一緒に出る | 画面 | ホームから本を開くとき | docs/09 |
 | B16 | 本を替えるたびに、サイドパネルの下段が数コマ消えて上段が全高へ広がる | 上下の分かれ目は動かず、下段は次の本の最上位の一覧ができた時に替わる(今のページが章の中なら、今までどおり続けて章の一覧へ。遅い本では前の一覧の上に回転表示) | 画面 | サイドパネルのブラウザモード | docs/09 |
 | B17 | ファイルブラウザへ替えるたびに、ツリーの「ボリューム」が遅れて出て下の行がずれる | 前に読んだボリュームが最初から並ぶ | 画面 | ファイルブラウザのツリー(2 回目以降) | docs/15 |
+| B18 | スマートライブラリを下へ送り、0 件になる検索・絞り込み・棚を挟んで戻すと、一覧が前に送った位置で出る | 先頭から出る | 画面 | スマートライブラリのグリッド・リスト | docs/14 |
 | B7 | コレクションで、最後に触った表紙が選択から外れているとき(Cmd+クリックで外した後など)に文字を打つと、外した表紙の次から探す | スマートライブラリ・ファイルブラウザと同じく、選んでいる最初の表紙の次から探す | 画面 | コレクションの一覧・中 | docs/14-library-collections.md:1579-1581 |
 | B8 | 名前の前後に空白がある項目の名前を 1 件だけ変えて Cmd+Z で戻すと、前後の空白が落ちた名前になる | まとめて変えたときと同じく、元の名前のとおりに戻る | ユーザーのファイルの名前 | ファイルブラウザ | docs/15-file-browser.md(記述は無い) |
 
@@ -411,6 +412,28 @@
 | qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | reloadVolumes | 並べる所を applyVolumes へ(B17) |
 | qooViewerTests/BookContentsBrowserStateTests.swift | aReleasedListingStaysVisible | 新。B16 |
 | qooViewer/ViewModels/FileBrowserState.swift | treeVolumes | ツリーが最後に読んだボリューム(B17) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | currentLocationName | 手放した後は、その時点の名前(B16) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | releasedLocationName | 新。手放した時点の見出し(B16) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | hasContents | 新。下段を出す本か。呼ぶのは make と ContentView(B16) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | make | 同上(B16) |
+| qooViewer/ViewModels/SmartLibraryViewState.swift | recompute | 先頭から見せるときは、控えの位置も捨てる(B18) |
+| qooViewerTests/SmartLibraryTests.swift | switchingShelvesInsideAGroupIsNotAGroupExit | 控えは残さず捨てる(B18) |
+| qooViewerTests/StackNestOpeningTests.swift | bookContentsListsThePages | 画面の判定も見る(B16) |
+| qooViewerTests/SmartLibraryTests.swift | narrowingForgetsTheSavedPosition | 新。B18 |
+| qooViewer/Views/ContentView.swift | init | ホームの状態の保存先を渡せるようにする(変えるのは画面を組み立てる試験だけ) |
+| qooViewer/Views/ContentView.swift | smartLibrary | init で作る |
+| qooViewer/Views/ContentView.swift | welcomeLibrary | init で作る |
+| qooViewer/Views/ContentView.swift | applyPreferenceChangeHandlers | 判定を isTestHostWindow へ |
+| qooViewer/Views/ContentView.swift | isTestHostWindow | 新。テストホスト自身のウインドウか(4 か所で同じ判定をしていたもの) |
+| qooViewerTests/Support/WindowHarness.swift | WindowHarness | 新。本物の画面を透明なウインドウに組み立てて読む |
+| qooViewerTests/BookWindowSurfaceTests.swift | 本の種類ごとの下段・ほかのモード・ツールバー・ページ一覧・題 | テスト |
+| qooViewerTests/BookWindowBehaviorTests.swift | 章の追従・本を替える間・パネルの隠し方・開けないファイル・シークレット | テスト |
+| qooViewerTests/HomeSurfaceTests.swift | ホームの 3 画面・インスペクタ・機能の ON/OFF・小さい窓・戻った位置 | テスト |
+| qooViewerTests/ToolSurfaceTests.swift | 設定の全画面・道具のウインドウ・シートと吹き出し・1 冊の書き出し | テスト |
+| qooViewerTests/ViewerActionSurfaceTests.swift | 割り当てられる操作の結果 | テスト |
+| qooViewerTests/CoverOverrideControllerTests.swift | 表紙の指定・既定へ戻す・切り取るときに残す位置 | テスト |
+| qooViewerTests/SmallDecisionTableTests.swift | 新しいウインドウの種類・自動リネームの並べ替え・規則の JSON | テスト |
+| qooViewerTests/LibraryJSONSchemaTests.swift | theCurrentShapeRoundTrips | どの種類が入っているかの判定も見る |
 | qooViewer/Views/Welcome/PaneWidthDragHandle.swift | resizablePane | 幅・掴みどころ・縮み方を 1 つにする(呼ぶのはサイドパネル・ホームの左ペイン・インスペクタ。R13・B14) |
 | qooViewer/Views/Welcome/PaneWidthDragHandle.swift | ResizablePane | 上の中身(R13) |
 | qooViewer/Views/Welcome/HomeLeftPaneHeader.swift | body | 3 画面が別々に付けていた幅と掴みどころを持つ(R13) |
@@ -455,10 +478,12 @@
 | R11・B12・R12・B10 | changingTheSceneReplacesTheListAtOnce(新)・aNewSceneStartsAtItsSavedPosition(新)・aNewSceneStartsAtTheSelection(新)・aSavedPositionBeyondTheEndIsBroughtBack(新)・aShelfStartsAtTheTopUnlessLeavingAGroup(新)・aRevealWaitingForGeometryIsDroppedWithTheSelection(新)・aRestoredListThatShrinksIsBroughtBack(新)・anOverestimatedRowHeightDoesNotRebuildForever(新) | CI。見え方は実機の録画 |
 | B11 | 無し(閉じる途中の実測は実機でしか届かない) | 実機の録画 |
 | R13・B14・resizablePane | panesYieldToTheCenter(新) | CI。見え方とドラッグは実機 |
-| B15 | 無し(本を開く瞬間のコマと位置は実機) | 実機(録画と制御口。main と今を同じ手順で比べた) |
+| B15 | scrollPositionOfTheSmartLibrary(新。戻った位置) | CI。本を開く瞬間のコマは実機(録画。main と今を同じ手順で比べた) |
 | B16・isReleased | aReleasedListingStaysVisible(新)・releasingWhileOpeningDiscardsTheResult(空ではなく、手放した時点の一覧のまま) | CI。コマの並びは実機(録画) |
-| B17・treeVolumes | 無し(ツリーの最初のコマは実機) | 実機(録画) |
-| B13 | 無し(配置は実機) | 実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
+| B17・treeVolumes | fileBrowser(新。作り直したツリーに最初に並んだ行) | CI。コマの並びは実機(録画) |
+| B16・hasContents | documentBooksHaveNoContents(新)・bookContentsListsThePages | CI |
+| B18 | narrowingForgetsTheSavedPosition(新)・switchingShelvesInsideAGroupIsNotAGroupExit(控えは残さず捨てる) | CI |
+| B13 | smallWindowKeepsPanesInside(新) | CI。ドラッグと置き方は実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
 | B9 | replacingTheSelectionKeepsOrPicksTheStart(新) | CI |
 | forEachElement | readsMatroskaDimensions(今の試験)・rejectsBrokenMatroska(今の試験)・keepsValuesReadBeforeABrokenElement(新) | CI |
 | B8・renameBack・名前の変更の取り消し | undoRestoresSurroundingSpaces(新)・renameAndTrashUndo(今の試験)・renameUndoIsRetryableWhenTheNameIsTaken(今の試験)・bulkRenameStopsAndUndoChecksIdentity(今の試験) | CI |

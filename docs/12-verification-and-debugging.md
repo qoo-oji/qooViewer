@@ -528,6 +528,9 @@ Info.plist の Sparkle の設定や `AppUpdater` を変えたときは、これ�
 StackNest の本(→ [10「StackNest の本と通信」](10-sandbox-and-security.md#stacknest-の本と通信))の扱いを変えたら、**本が出る場所をすべて**目で
 確かめる(2026-10-18: 記録を残さない扱いへ変えたとき、サイドパネルの下段の本の中身ブラウザが出ない状態を、テストも制御口の確認も
 通ったまま見過ごし、利用者に実機を見せて初めて分かった。変えたつもりの所だけでなく、「そのまま動くはず」の所も見る)。
+2026-12-28 に、同じ場所が `ContentView` の条件の書き換えでもう一度出なくなった(部品の試験は通っていた)。いまは 1〜3 の並ぶもの・題・
+ツールバーの淡色を、本の種類ごとに `BookWindowSurfaceTests` が本物の画面で見る([02「画面を組み立てる試験」](02-project-and-build.md#画面を組み立てる試験))。
+見た目(外観・色・配置)、メニューバー、右クリック、通信は、いまも目で見る。
 
 - **道具**: `scripts/dev/fake-stacknest.py`(本の API の作り物。`serve` で待ち受け、`reference` で参照ファイルを書く。`--progress-status 401` で
   書き戻しの失敗、`--hang` で応答しない StackNest、`reference --expired` で期限切れ)。参照ファイルは Debug のコンテナの `tmp/` の下に置き
