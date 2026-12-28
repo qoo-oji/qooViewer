@@ -7,7 +7,8 @@
 # 作り、出すのもそこ(`isShown:`)で行う。ここでは、それ以外の場所でウインドウ・アラートを作る・前へ出す書き方を断る。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-found=$(git ls-files 'qooViewerTests/*.swift' | grep -v '^qooViewerTests/Support/TestWindows\.swift$' | while read -r file; do
+# まだ git add していない新しいファイルも見る(2026-12-29。登録したものだけを見ていて、コミットの前の検査を新しい試験が素通りした)。
+found=$(git ls-files --cached --others --exclude-standard 'qooViewerTests/*.swift' | grep -v '^qooViewerTests/Support/TestWindows\.swift$' | while read -r file; do
     awk -v file="$file" '
         { code = $0; sub(/^[ \t]+/, "", code) }
         code !~ /^\/\// && $0 ~ /(NSWindow|NSPanel|NSAlert)\(|\.orderFront(Regardless)?\(|\.makeKeyAndOrderFront\(/ {

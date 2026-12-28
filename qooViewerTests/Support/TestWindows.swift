@@ -27,9 +27,13 @@ enum TestWindows {
             contentRect: NSRect(origin: .zero, size: size), styleMask: styleMask, backing: .buffered, defer: flag
         )
         makeInvisible(window)
-        if isShown { window.orderFront(nil) }
+        if isShown { show(window) }
         return window
     }
+
+    /// 前へ出す。中身を載せてから出すウインドウ(`WindowHarness.show`。アプリの画面と同じ順)は、作った後にこれを呼ぶ。
+    @MainActor
+    static func show(_ window: NSWindow) { window.orderFront(nil) }
 
     /// シートとして出すパネル(自前のシートのウインドウ ―― 一括リネームの形)。
     @MainActor

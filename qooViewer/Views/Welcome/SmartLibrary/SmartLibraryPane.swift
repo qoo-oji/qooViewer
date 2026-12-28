@@ -979,7 +979,6 @@ struct SmartLibraryContent: View {
     /// 本ごとの「切り取るときに残す位置」が変わったら描き直す(`cropAnchor(for:)`)。
     @StateObject private var layoutChange = LayoutChangeRedraw()
 
-
     var body: some View {
         VStack(spacing: 0) {
             header

@@ -11,6 +11,8 @@ struct ViewerActionSurfaceTests {
     private enum Effect {
         /// 5 ページ目(全 10 ページ・単ページ表示・左から右)から、このページへ移る。
         case page(Int)
+        /// ページは替わらない(何も起きないことは待てないので、続けて 1 ページ進めて 6 ページ目になることで見る)。
+        case stays
         /// メニューの写しが、こう変わる。
         case menu((ViewerMenuState) -> Bool)
         /// 画面がこう変わる。
@@ -38,7 +40,7 @@ struct ViewerActionSurfaceTests {
         case .scrollAndMoveNext, .scrollAndMoveSpatialRight: .page(6)
         case .scrollAndMovePrevious, .scrollAndMoveSpatialLeft: .page(4)
         case .scrollScreenDown, .scrollScreenUp, .scrollToPageStart, .scrollToPageEnd, .scrollUp, .scrollDown, .scrollLeft, .scrollRight:
-            .page(5)
+            .stays
         case .nextBookmark: .page(9)
         case .previousBookmark: .page(2)
         case .toggleDisplayMode: .menu { $0.isSpreadMode }
@@ -90,6 +92,10 @@ struct ViewerActionSurfaceTests {
             case .page(let page):
                 window.state.viewer?.performViewerAction(action)
                 try await window.waitForScreen("\(name): \(page) ページ目にならない") { $0.texts.contains("(\(page) / 10)") }
+            case .stays:
+                window.state.viewer?.performViewerAction(action)
+                window.state.viewer?.performViewerAction(.moveNext)
+                try await window.waitForScreen("\(name): ページが替わった") { $0.texts.contains("(6 / 10)") }
             case .menu(let isDone):
                 #expect(!isDone(before), "\(name)")
                 window.state.viewer?.performViewerAction(action)

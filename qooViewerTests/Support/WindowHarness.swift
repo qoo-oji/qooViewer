@@ -51,7 +51,7 @@ final class WindowHarness {
         let size = window.contentLayoutRect.size
         window.contentView = NSHostingView(rootView: content.appEnvironment(app.stores, locale: Locale(identifier: "en")))
         window.setContentSize(size)
-        window.orderFront(nil)
+        TestWindows.show(window)
     }
 
     func close() {

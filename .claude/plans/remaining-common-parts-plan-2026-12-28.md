@@ -454,6 +454,8 @@
 | qooViewerTests/SmartLibraryTests.swift | 右クリックの相手が 1 つかの試験 | テスト |
 | qooViewerTests/SettingsAndBadgeWidthTests.swift | 幅の試験 | テスト |
 | qooViewerTests/SidePanelBrowserStateTests.swift | 余白ごと見せる試験 | テスト |
+| qooViewerTests/Support/TestWindows.swift | show | 中身を載せてから出すウインドウを前へ出す |
+| qooViewerTests/ViewerViewModelTests.swift | returningBeforeTheNextSpreadShowsKeepsThePair | テスト(振り分け 38) |
 
 ## 表 6 確かめ
 

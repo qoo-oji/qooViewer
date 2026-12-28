@@ -23,7 +23,7 @@ struct ToolSurfaceTests {
             "Recent Files to Keep", "Updates", "Check for Updates Automatically", "Download and Install Updates Automatically"
         ],
         .appearance: [
-            "Windows", "Use a Separate Appearance for Private Windows", "Private Window Title Prefix", "Emoji & Symbols", "Reset",
+            "Windows", "Use a Separate Appearance for Private Windows", "Private Window Title Prefix", "Emoji & Symbols",
             "App", "Appearance Mode", "Title Bar Color", "Viewer", "Background Color", "Panels",
             "Page List Panel, Frosted Glass 100% · Color 0%", "Toolbar, Frosted Glass 100% · Color 0%",
             "Progress Bar, Frosted Glass 100% · Color 0%", "Side Panel, Frosted Glass 100% · Color 0%",
@@ -92,8 +92,8 @@ struct ToolSurfaceTests {
         ],
     ]
 
-    /// 名前が同じものがいくつも並ぶだけのボタン。
-    private static let repeatedNames: Set<String> = ["More Information", "Add", "Remove This Key", "Remove This Trigger", "Reset to Defaults", ""]
+    /// 名前が同じものがいくつも並ぶだけのボタンと、値を変えるまで隠してある矢印(Reset。隠したものが木に出るかは、組み立ての時機で変わる)。
+    private static let repeatedNames: Set<String> = ["More Information", "Add", "Remove This Key", "Remove This Trigger", "Reset to Defaults", "Reset", ""]
 
     @Test("設定の全画面: 見出しと操作できるものが、決めたとおりに並ぶ", arguments: SettingsPane.allCases)
     func settingsPane(pane: SettingsPane) async throws {
@@ -233,8 +233,9 @@ struct ToolSurfaceTests {
             }, "\(page) の行が無い")
             sidebar.selectRowIndexes([row], byExtendingSelection: false)
             #expect(await eventuallyHere { window.window.subtitle == page || window.window.title.contains(page) }, "\(page)")
-            let texts = window.screen().texts
-            #expect(seen.insert(Array(texts.drop { $0 != "series-rules.json" })).inserted, "\(page) の中身が、ほかの項目と同じ")
+            try await window.waitForScreen("\(page) の中身が、ほかの項目と同じ") { screen in
+                seen.insert(Array(screen.texts.drop { $0 != "series-rules.json" })).inserted
+            }
         }
     }
 

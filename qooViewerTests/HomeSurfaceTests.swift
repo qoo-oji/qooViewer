@@ -99,7 +99,7 @@ struct HomeSurfaceTests {
             Self.names.allSatisfy(screen.texts.contains)
                 && ["Back to Collections", "Add Books…", "Collection Settings"].allSatisfy { screen.button($0)?.isEnabled == true }
         }
-        #expect(window.window.title == "Shelf A")
+        #expect(await eventuallyHere { window.window.title == "Shelf A" })
         window.state.welcomeLibrary?.searchText = "nothing"
         try await window.waitForTexts("No books match the search.")
         window.state.welcomeLibrary?.searchText = "beta"
@@ -113,7 +113,7 @@ struct HomeSurfaceTests {
 
     // MARK: - スマートライブラリ
 
-    @Test("スマートライブラリ: 対象フォルダの本、検索の 0 件と解除、リスト表示、作品でまとめる")
+    @Test("スマートライブラリ: 対象フォルダの本、検索の 0 件と解除、リスト表示、シリーズでまとめた束の出入り")
     func smartLibrary() async throws {
         let window = try await openHome()
         defer { window.close() }
@@ -134,6 +134,21 @@ struct HomeSurfaceTests {
         try await window.waitForScreen("グリッドに戻らない") { screen in
             !screen.contains { $0.role == kAXOutlineRole } && Self.names.allSatisfy(screen.texts.contains)
         }
+        for number in ["1", "2"] {
+            window.stores.metadataStore.upsert(
+                bookID: shelfFolder(window).appendingPathComponent("Alpha \(number)").path, author: "", title: "Alpha \(number)",
+                series: "Alpha", seriesIndex: number, recording: .kept)
+        }
+        smart.grouping = .series
+        try await window.waitForScreen("束にまとまらない") { screen in
+            ["Alpha", "Beta"].allSatisfy(screen.texts.contains) && !screen.texts.contains("Alpha 1")
+        }
+        smart.openedGroup = "Alpha"
+        try await window.waitForScreen("束の中の本が並ばない") { screen in
+            ["Alpha 1", "Alpha 2"].allSatisfy(screen.texts.contains) && !screen.texts.contains("Beta")
+        }
+        try await window.press("Back to All Books")
+        try await window.waitForScreen("束の一覧へ戻らない") { $0.texts.contains("Beta") && !$0.texts.contains("Alpha 1") }
     }
 
     // MARK: - ファイルブラウザ
@@ -162,7 +177,7 @@ struct HomeSurfaceTests {
         #expect(first.contains(volume), "最初に並んだ行: \(first)")
         browser.navigate(to: shelfFolder(window).appendingPathComponent("Alpha 1", isDirectory: true))
         try await window.waitForScreen("中へ入らない") { $0.texts.contains("1.png") && $0.texts.contains("2.png") && !$0.texts.contains("Beta") }
-        #expect(window.window.title == "Alpha 1")
+        #expect(await eventuallyHere { window.window.title == "Alpha 1" })
         try await window.press("Back")
         try await window.waitForTexts("Beta")
         try await window.press("Forward")
@@ -232,11 +247,12 @@ struct HomeSurfaceTests {
         home.selectMode(mode)
         home.leftPaneWidth = WelcomeLibraryState.leftPaneWidthRange.upperBound
         home.isInspectorShown = true
-        let screen = try await window.waitForTexts("No Selection")
-        let frame = try #require(screen.first { $0.role == kAXWindowRole }).frame
-        for name in ["Return to Last Book", "Collections", "Sort", "Inspector", "Info", "Resources"] {
-            let button = try #require(screen.button(name), "\(name)")
-            #expect(button.frame.minX >= frame.minX - 1 && button.frame.maxX <= frame.maxX + 1, "\(name)")
+        try await window.waitForTexts("No Selection")
+        try await window.waitForScreen("ウインドウの中に収まらない") { screen in
+            guard let frame = screen.first(where: { $0.role == kAXWindowRole })?.frame.insetBy(dx: -1, dy: 0) else { return false }
+            return ["Return to Last Book", "Collections", "Sort", "Inspector", "Info", "Resources"].allSatisfy { name in
+                screen.button(name).map { $0.frame.minX >= frame.minX && $0.frame.maxX <= frame.maxX } == true
+            }
         }
     }
 
@@ -251,24 +267,28 @@ struct HomeSurfaceTests {
         window.stores.smartLibraryStore.addFolder(shelfFolder(window))
         try await window.press("Smart Library")
         try await window.waitForTexts("90 books", "Book 001")
-        let scroller = try #require(window.largestScrollView)
         /// 本の名前と、画面の上での位置。
         func places(_ screen: [WindowHarness.Element]) -> [String] {
             screen.filter { $0.text.hasPrefix("Book 0") }.map { "\($0.text) \($0.frame.minY)" }
         }
         let top = places(window.screen())
-        // 現れた一覧は、次の回に最初の位置を置き直す(HomeShelfGrid の onAppear)ので、動くまで動かす。
-        try #require(await eventuallyHere {
-            if scroller.contentView.bounds.origin.y == 700 { return true }
-            scroller.scrollConstrained(toY: 700)
-            return false
-        })
+        // 現れた一覧は、次の回に最初の位置を置き直す(HomeShelfGrid の onAppear)ので、動いた先の本が出るまで動かす。
+        // 本を開くのは、画面がその位置を受け取って控えてから(描き直す前に開くと、控えに入らない)。
+        let smart = try #require(window.state.smartLibrary)
         let shown = places(try await window.waitForScreen("下へ動かない") { screen in
+            // グリッドができるまでは左ペインの一覧がいちばん広いので、毎回取り直す。
+            let scroller = window.largestScrollView
+            guard scroller?.contentView.bounds.origin.y == 700 else {
+                scroller?.scrollConstrained(toY: 700)
+                return false
+            }
             let now = places(screen)
             return now.contains { $0.hasPrefix("Book 03") } && now.first != top.first
+                && smart.scrollMemory.peek(for: smart.scrollKey(for: .grid))?.y == 700
         }).filter { $0.hasPrefix("Book 03") }
+        let scroller = try #require(window.largestScrollView)
         let (offset, width) = (scroller.contentView.bounds.origin.y, scroller.frame.width)
-        #expect(offset > 0)
+        #expect(offset == 700)
 
         try await window.open(shelfFolder(window).appendingPathComponent("Book 030"))
         try await window.waitForScreen("ビューアにならない") { $0.button("Next Image") != nil && $0.button("Inspector") == nil }
@@ -286,11 +306,11 @@ struct HomeSurfaceTests {
         #expect(isBack)
         #expect(offsets == [offset])
 
-        let smart = try #require(window.state.smartLibrary)
         smart.searchText = "nothing"
         try await window.waitForTexts("No books match")
         smart.searchText = ""
         try await window.waitForTexts("Book 001")
+        try #require(await eventuallyHere { window.largestScrollView?.frame.width == width })
         #expect(window.largestScrollView?.contentView.bounds.origin.y == 0)
     }
 }

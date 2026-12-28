@@ -121,19 +121,22 @@ struct BookWindowSurfaceTests {
             // 記録を残さないのは、StackNest の本と、画像だけを開いた本。
             #expect(isRecorded == ![.stackNest, .imageFile].contains(kind))
             // ツールバー。書き込む項目は、記録を残す本でだけ押せる。
-            let screen = try await window.waitForTexts("(1 / \(kind.pageCount))", "1 / \(kind.pageCount)")
-            #expect(screen.button("Add This Page to Bookmarks")?.isEnabled == isRecorded)
-            #expect(screen.button("Next Book")?.isEnabled == kind.hasLocation)
-            #expect(screen.button("Previous Book")?.isEnabled == kind.hasLocation)
-            #expect(window.window.title == (kind == .stackNest ? "(StackNest) Reference Title" : book.sourceURL.lastPathComponent))
+            try await window.waitForTexts("(1 / \(kind.pageCount))", "1 / \(kind.pageCount)")
+            try await window.waitForScreen("ツールバーの押せるものが違う") { screen in
+                // EPUB は、目次が取り込まれると 1 ページ目がブックマーク済みになる。
+                (screen.button("Add This Page to Bookmarks") ?? screen.button("Remove This Page from Bookmarks"))?.isEnabled == isRecorded
+                    && ["Next Book", "Previous Book"].allSatisfy { screen.button($0)?.isEnabled == kind.hasLocation }
+            }
+            #expect(await eventuallyHere { window.window.title == (kind == .stackNest ? "(StackNest) Reference Title" : book.sourceURL.lastPathComponent) })
             // ページのモード: 全ページの番号が並ぶ。
             try await window.waitForScreen("ページが並ばない") { screen in
                 (1...kind.pageCount).allSatisfy { number in screen.contains { $0.role == kAXStaticTextRole && $0.text == "\(number)" } }
             }
             // 履歴のモード: 記録を残す本だけが載る(空なら空の文)。
-            window.preferences.sidePanelMode = .history
-            try await window.waitForScreen("履歴が合わない") { $0.texts.contains("(No Recent Files)") == (window.stores.recentFiles.entries.isEmpty) }
+            await window.stores.recentFiles.waitForPendingRecords()
             #expect(window.stores.recentFiles.entries.isEmpty == !isRecorded)
+            window.preferences.sidePanelMode = .history
+            try await window.waitForScreen("履歴が合わない") { $0.texts.contains("(No Recent Files)") == !isRecorded }
             // ブックマークのモード(この EPUB の目次は、開いたときにブックマークへ取り込まれる)。
             window.preferences.sidePanelMode = .bookmarks
             try await window.waitForTexts(kind == .epub ? "第1章" : "(No Bookmarks)")

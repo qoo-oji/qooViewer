@@ -81,12 +81,14 @@ struct BookWindowBehaviorTests {
             guard let panel = screen.button("Browser"), let page = screen.button("Next Image") else { return nil }
             return panel.frame.minX < page.frame.minX
         }
-        #expect(panelIsLeft(window.screen()) == true)
+        try await window.waitForScreen("左に無い") { panelIsLeft($0) == true }
         window.preferences.sidePanelPosition = .right
         try await window.waitForScreen("右へ移らない") { panelIsLeft($0) == false }
         // 右のパネルもウインドウからはみ出さない(B13)。
-        let frame = try #require(window.screen().first { $0.role == kAXWindowRole }).frame
-        #expect(window.screen().filter { !$0.frame.isEmpty && $0.role != kAXMenuItemRole }.allSatisfy { $0.frame.maxX <= frame.maxX + 1 })
+        try await window.waitForScreen("ウインドウからはみ出す") { screen in
+            guard let frame = screen.first(where: { $0.role == kAXWindowRole })?.frame else { return false }
+            return screen.filter { !$0.frame.isEmpty && $0.role != kAXMenuItemRole }.allSatisfy { $0.frame.maxX <= frame.maxX + 1 }
+        }
     }
 
     @Test("ツールバーから: ページ送り・ブックマークの追加と削除・次の本・ホームへ戻る・直前の本へ戻る")
@@ -122,24 +124,27 @@ struct BookWindowBehaviorTests {
         window.state.opening.open(request: BookOpenRequest(Fixtures.url("zip/zip-not-a-zip.cbz")))
         try #require(await eventuallyHere { window.state.viewerNotice != nil })
         try await window.waitForTexts("(1 / 3)", "p1.png", try #require(window.state.viewerNotice).message)
-        #expect(window.window.title == "Plain Folder")
+        #expect(await eventuallyHere { window.window.title == "Plain Folder" })
     }
 
-    @Test("シークレットウインドウは題に印が付き、履歴・読書位置を残さず、書き込むボタンは淡色")
-    func aPrivateWindowRecordsNothing() async throws {
-        let window = try await WindowHarness.openBookWindow(isPrivate: true)
+    @Test("シークレットウインドウは題に印が付き、履歴・読書位置・ブックマークを残さず、書き込むボタンは淡色。ふつうのウインドウは全部残す",
+          arguments: [true, false])
+    func onlyNormalWindowsRecord(isPrivate: Bool) async throws {
+        let window = try await WindowHarness.openBookWindow(isPrivate: isPrivate)
         defer { window.close() }
         let book = try Book(.folder, in: window.app.temporary)
         try await window.open(book.url)
-        let screen = try await window.waitForTexts("(1 / 3)")
-        #expect(window.window.title == window.preferences.privateWindowTitle(for: "Plain Folder"))
-        #expect(screen.button("Add This Page to Bookmarks")?.isEnabled == false)
+        try await window.waitForScreen("書き込むボタンの濃さが違う") {
+            $0.texts.contains("(1 / 3)") && $0.button("Add This Page to Bookmarks")?.isEnabled == !isPrivate
+        }
+        #expect(await eventuallyHere { window.window.title == (isPrivate ? window.preferences.privateWindowTitle(for: "Plain Folder") : "Plain Folder") })
         window.state.viewer?.performViewerAction(.lastPage)
         window.state.viewer?.performViewerAction(.toggleBookmark)
-        window.state.viewer?.performViewerAction(.toggleReadingDirection)
         window.state.opening.closeBook()
         try await window.waitForScreen("ホームへ戻らない") { $0.button("Next Image") == nil }
-        #expect(window.stores.recentFiles.entries.isEmpty)
-        #expect(window.stores.bookmarkStore.knownBookIDs.isEmpty)
+        await window.stores.recentFiles.waitForPendingRecords()
+        #expect(window.stores.recentFiles.entries.isEmpty == isPrivate)
+        #expect(window.stores.bookmarkStore.knownBookIDs.isEmpty == isPrivate)
+        #expect((ReadingStates(records: window.stores.records).entry(forBookID: book.url.path) == nil) == isPrivate)
     }
 }
