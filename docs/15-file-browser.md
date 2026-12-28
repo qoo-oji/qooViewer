@@ -1673,6 +1673,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
   **帯が 2 本出るとウインドウの中身がはみ出して左の一覧まで見えなくなる**(帯の文の高さの固定をやめ、フォームの上に差し込む形にした)。
 - 移動の提案のシートは、「更新できる」でなくなった行のチェックを外し、更新できる行が 1 つも選ばれていなければ「更新」を淡色にする
   (2026-10-04 の監査 TW-17。以前は消えた行だけを外していて、押せるのに何もしないことがあった)。
+- 実行ログの行のフォルダは、フォルダの移動・名前の変更に付いていく(アプリの中・外とも。2026-12-28 ―― 以前は古い場所のままで、フォルダを移すと「元の名前に戻す」が断った)。項目だけを別の場所へ動かした行は、今までどおり戻せないと言う。
 - 既知の制限: 実行ログから戻した項目の除外はパスで持つので、対象フォルダを移動の提案で更新すると外れ、確認の一覧にまた出る。戻した行は日時が変わるが並びは元の位置のまま。
 
 ## 圧縮・展開(段階 6、2026-09-14)
@@ -2112,7 +2113,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | モード | `qooViewer.welcome.mode` | |
 | 表示形式・アイコンの大きさ・隠したリストの列・隠しファイルを表示 | `qooViewer.fileBrowser.*` | 環境設定の画面に並ばないので `qooViewer.pref.*` にしない(「初期設定に戻す」の対象外) |
 | 左ペインの幅 | `qooViewer.welcome.leftPaneWidth`(`WelcomeLibraryState.leftPaneWidth`) | 2026-12-05 から、ファイルブラウザ・スマートライブラリ・コレクションで共通の 1 つの値(200〜480pt、既定 220pt)。それまでは `qooViewer.fileBrowser.treeWidth`(`FileBrowserState.treeWidth`)で、今はこの鍵を共通の値の最初の値として 1 度読むだけ |
-| 最後に表示したフォルダ | `qooViewer.fileBrowser.lastFolderPath` | **パスだけ**(空文字はコンピュータ。2026-12-05 までの `<recents>` = 最近の項目は、ホームフォルダへ読み替える)。読む権限は `FolderAccessStore` だけが持つ。**シークレットウインドウでは書かない** |
+| 最後に表示したフォルダ | `qooViewer.fileBrowser.lastFolderPath` | **パスだけ**(空文字はコンピュータ。2026-12-05 までの `<recents>` = 最近の項目は、ホームフォルダへ読み替える)。読む権限は `FolderAccessStore` だけが持つ。フォルダの移動・名前の変更に付いていく(`AppStores.relocateSettings`。2026-12-28)。**シークレットウインドウでは書かない** |
 | 一括リネームの前回の入力 | `qooViewer.fileBrowser.bulkRename`(JSON) | 方式ごとの欄を別々に覚える(Finder の `BulkRename*` と同じ)。**シークレットウインドウでは書かない**(そのウインドウの間は覚える) |
 | よく使う項目 | `qooViewer.fileBrowser.favoriteLocations`(JSON) | パスだけ。「＋」は `NSOpenPanel` → `FolderAccessStore.add` → 登録。「＋」のパネルは一覧のいまのフォルダから始めるが、**直前の「＋」で足したフォルダにいる間は、そのとき閉じたパネルの `directoryURL` から始める**(`FileBrowserState.lastAddedFavoriteLocation`、2026-09-15、ユーザー要望。足すと一覧がその中へ移動し、次のパネルが中に入った状態で開いていた)。覚えるのはウインドウの間だけ。「足したフォルダの親」から始める案もあり、要望次第で戻す可能性がある(`addFavoriteLocation` のコメント)。右クリックの「よく使う項目に登録」は権限を足さない。シークレットウインドウでは登録・削除させない |
 | 並べ替えの基準と向き | `qooViewer.pref.folderBrowserSortKey` / `…Direction` | サイドパネルのフォルダブラウザと共通(`AppPreferences`) |

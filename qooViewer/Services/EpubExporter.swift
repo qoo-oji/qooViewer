@@ -116,7 +116,7 @@ nonisolated enum EpubExporter {
             let ext = epubImageFileExtension(forSource: standaloneCover.fileExtension)
             guard let data = epubImageData(standaloneCover.data, sourceExtension: standaloneCover.fileExtension)
             else { throw BookExportError.coverImageUnavailable }
-            var used = Set(prepared.map { $0.xhtmlFileName.lowercased() })
+            var used = Set(prepared.map { FileNameValidation.foldedForComparison($0.xhtmlFileName) })
             coverXHTMLFileName = PageFileName.unique(base: "cover", extension: "xhtml", numbering: .hyphen, used: &used)
             cover = .file(
                 name: (coverXHTMLFileName as NSString).deletingPathExtension + "." + ext, data: data,

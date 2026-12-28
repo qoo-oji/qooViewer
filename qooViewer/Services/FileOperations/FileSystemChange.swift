@@ -64,6 +64,14 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
         return change
     }
 
+    /// ゴミ箱との出入りも移動に数えた変更(`BookRecordRelocator` と記録の付け替えが使う。一覧・設定には渡さない ―― `replacedIntoTrash` の
+    /// コメント)。置き換えられた本が先にゴミ箱へ出て、そこへ移してきた本が入る(起きた順につなぐ。`relocatedPath`)。
+    var includingTrash: FileSystemChange {
+        var change = FileSystemChange(relocations: replacedIntoTrash + relocations + returnedFromTrash)
+        change.relocationsAreSimultaneous = relocationsAreSimultaneous
+        return change
+    }
+
     mutating func merge(_ other: FileSystemChange) {
         relocations += other.relocations
         removed += other.removed

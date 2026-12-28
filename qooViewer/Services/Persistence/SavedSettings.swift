@@ -47,6 +47,15 @@ nonisolated struct SavedSettings: Hashable, @unchecked Sendable {
         store.set(value, forKey: key)
     }
 
+    /// パスを持つ設定を、動いた先へ書き換える(どの設定も同じ形。呼ぶのは `AppStores.relocateSettings` の並び)。
+    /// - Returns: 書き換えたか。
+    @discardableResult
+    func relocatePath(forKey key: String, using relocator: FileSystemChange.Relocator) -> Bool {
+        guard let path = value(forKey: key) as String?, let moved = relocator.relocatedPath(for: path) else { return false }
+        set(moved, forKey: key)
+        return true
+    }
+
     func remove(forKey key: String) {
         store.removeObject(forKey: key)
     }

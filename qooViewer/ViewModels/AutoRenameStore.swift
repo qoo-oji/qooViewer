@@ -126,10 +126,10 @@ final class AutoRenameStore: ObservableObject {
     /// 確認の印は、付け替える前に確認済みだったなら新しいパスで付け直す(中身は同じなので、確認し直させない)。
     /// - Parameter foundOutside: アプリの外で動いたのを見つけた(2026-12-27。よく使う項目が付いていくので、対象も付いていく)。移動の提案の
     ///   「更新」(`relocate(targetIDs:to:anchors:)`)と同じ扱い: 確認の印は外し、「見つからない」にしていた対象は前の ON/OFF に戻す。
-    /// - Returns: 書き換えたか。
+    /// - Returns: 書き換えた対象(古いパス → 新しいパス)。記録(ボリューム・ブックマーク)は呼ぶ側が付け替える(`AppStores.relocateSettings`)。
     @discardableResult
-    func relocateTargets(using change: FileSystemChange, foundOutside: Bool = false, mounts: VolumeTable = FileSystem.volumes()) -> Bool {
-        guard !change.relocations.isEmpty else { return false }
+    func relocateTargets(using change: FileSystemChange, foundOutside: Bool = false, mounts: VolumeTable = FileSystem.volumes()) -> [String: String] {
+        guard !change.relocations.isEmpty else { return [:] }
         var moves: [String: String] = [:]
         lazy var relocator = change.relocator()
         for ruleIndex in rules.indices {
@@ -153,12 +153,8 @@ final class AutoRenameStore: ObservableObject {
             }
             if targets != rule.targets { rules[ruleIndex].targets = targets }
         }
-        guard !moves.isEmpty else { return false }
-        // 記録(ボリューム・ブックマーク)も新しいパスへ。同じボリュームの中だけなのでボリュームの記録はそのまま残る(ItemRecords.rekey)。
-        // フォルダの設定の控えが先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
-        records.rekey(moves, mounts: mounts)
-        save()
-        return true
+        if !moves.isEmpty { save() }
+        return moves
     }
 
     var canAddRule: Bool { rules.count < AutoRename.maxRules }
@@ -429,6 +425,18 @@ final class AutoRenameActivityLog: ObservableObject {
     func append(_ newEntries: [Entry]) {
         guard !newEntries.isEmpty else { return }
         entries = Array((newEntries.reversed() + entries).prefix(Self.maxEntries))
+        save()
+    }
+
+    /// 移った・名前の変わったフォルダに、行のフォルダを付いていかせる(2026-12-28。以前は古い場所のままで、フォルダを移すと元の名前に
+    /// 戻せなかった)。項目だけを動かした行はそのまま。
+    func relocate(using relocator: FileSystemChange.Relocator) {
+        var relocated = entries
+        for index in relocated.indices {
+            if let moved = relocator.relocatedPath(for: relocated[index].folderPath) { relocated[index].folderPath = PlaceKey.spelling(of: moved) }
+        }
+        guard relocated != entries else { return }
+        entries = relocated
         save()
     }
 

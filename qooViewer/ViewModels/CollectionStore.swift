@@ -1226,19 +1226,17 @@ final class CollectionStore: ObservableObject {
     func relocateAutoFolders(using change: FileSystemChange) -> Bool {
         guard !change.relocations.isEmpty else { return false }
         relocateFoundLocations(using: change)
-        var moves: [String: String] = [:]
+        var didMove = false
         lazy var relocator = change.relocator()
         for collection in allCollections() {
             guard let path = collection.autoFolderPath,
                   let moved = relocator.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes), moved != path else { continue }
             updateCollection(collection.id) { $0.autoFolderPath = moved }
-            moves[path] = moved
+            didMove = true
         }
-        guard !moves.isEmpty else { return false }
-        // フォルダの記録(ボリュームの記録を持つ)も付け替える。別のボリュームへ移したら、ボリュームの記録は記録の側で消え、次に在るのを
-        // 見たときに取り直す(recordSyncFolderVolumes。状況の表の「フォルダの指定を変えたら取り直す」)。フォルダの設定の控え
-        // (FolderSettingBookmarks.relocate)が先に付け替えていれば、古い鍵にはもう記録が無く何もしない。
-        records.rekey(moves)
+        guard didMove else { return false }
+        // フォルダの記録(ボリュームの記録を持つ)は呼ぶ側が付け替える(`AppStores.relocateSettings`)。別のボリュームへ移したら、ボリュームの
+        // 記録は記録の側で消え、次に在るのを見たときに取り直す(recordSyncFolderVolumes。状況の表の「フォルダの指定を変えたら取り直す」)。
         notifyChanged()
         reload()
         return true

@@ -332,10 +332,7 @@ final class AppStores: ObservableObject {
                 // ゴミ箱へ送った・消した本(移った先の無い本)はメタデータ生成の母体から外す(付け替えは `BookRecordRelocator.apply`。
                 // 対象フォルダの印は残す ―― 以前の対象フォルダの鍵と同じ)。
                 removeDisplacedBooksFromCorpus(change)
-                relocateSettings(using: change)
-                autoRenameStore.relocateTargets(using: change)
-                LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
-                let relocation = bookRecordRelocator.apply(change)
+                let relocation = bookRecordRelocator.apply(change, settled: relocateSettings(using: change, books: change))
                 lastFileSystemChangeHandling = Task { @MainActor [weak self] in
                     await relocation.value
                     guard let self else { return }
@@ -568,7 +565,13 @@ final class AppStores: ObservableObject {
         paths.formUnion(smartLibraryStore.folders.map(\.path))
         paths.formUnion(favoriteLocations.items.map(\.path))
         paths.formUnion(collectionStore.autoFolderTargets().map { PlaceKey.trimmingTrailingSlashes($0.folder.path) })
+        paths.formUnion(fixedExportFolders.compactMap { $0.lastFolderPath().map(PlaceKey.trimmingTrailingSlashes) })
         return paths
+    }
+
+    /// 書き出しの固定の保存先(形式ごと)。
+    private var fixedExportFolders: [LastUsedFolderMemory] {
+        BookExportFormat.allCases.map { .fixedExportFolder($0, defaults: dependencies.defaults) }
     }
 
     private var folderSettingFollowTask: Task<Void, Never>?
@@ -603,9 +606,9 @@ final class AppStores: ObservableObject {
         records.keep(recentFiles.recordedPaths, owner: .history)
         records.keep(Set([LastActiveBookStore.recordedPath(defaults: dependencies.defaults)].compactMap { $0 }), owner: .lastBook)
         // 書き出しの固定の保存先のブックマークを記録へ、パネルの場所だけの記憶からは読む所の無かったブックマークを消す(LastUsedFolderMemory)。
-        for memory in [LastUsedFolderMemory.libraryIO, .epubExport, .pdfExport, .cbzExport] { memory.adoptLegacyBookmark(into: nil) }
-        for format in BookExportFormat.allCases { format.fixedFolder.adoptLegacyBookmark(into: records) }
-        records.keep(Set(BookExportFormat.allCases.compactMap { $0.fixedFolder.lastFolderPath() }), owner: .exportFolder)
+        for memory in LastUsedFolderMemory.panelFolders { memory.adoptLegacyBookmark(into: nil) }
+        for folder in fixedExportFolders { folder.adoptLegacyBookmark(into: records) }
+        records.keep(Set(fixedExportFolders.compactMap { $0.lastFolderPath() }), owner: .exportFolder)
         records.keep(layoutStore.knownBookIDs, owner: .layout)
         records.keep(bookmarkStore.knownBookIDs, owner: .bookmark)
         records.keep(metadataStore.knownBookIDs, owner: .metadata)
@@ -622,7 +625,7 @@ final class AppStores: ObservableObject {
     }
 
     /// 窓口 C の知らせ(`FoundMoves`)の受け手。見つけた所(コレクションの実在確認・起動後の掃き出し・フォルダの設定の控え・メタデータの
-    /// 編集ウインドウ)はどれもこれへ渡す。テストでは繋がない(`dependencies.changeCenter` が nil の組み立てでは、コレクションへ渡さない)。
+    /// 編集ウインドウ・本を開いたとき)はどれもこれへ渡す。テストでは繋がない(`dependencies.changeCenter` が nil の組み立てでは、コレクションへ渡さない)。
     var foundMoves: FoundMoves {
         FoundMoves { [weak self] relocations in self?.receiveFoundMoves(relocations) ?? .init() }
     }
@@ -630,7 +633,27 @@ final class AppStores: ObservableObject {
     /// パスだけで覚えているものを、動いた先へ付け替える。アプリの中の移動(`fileSystemChangeSubscription`)と外で見つけた移動
     /// (`receiveFoundMoves`)の**どちらもここを通る**(2026-12-27。以前は並びが 2 本あり、外の移動ではよく使う項目・自動リネームの
     /// 除外・フォルダのアクセス権が付いていかなかった)。フォルダを覚える設定を足したら、ここと `folderSettingPaths` へ足す。
-    private func relocateSettings(using change: FileSystemChange) {
+    ///
+    /// 手がかりの記録(窓口 C)は、どの設定のものも**ここで 1 度に**付け替える(2026-12-28。以前は設定ごとに同じ組を当て、番号の振り直しで
+    /// 別のフォルダの手がかりと混ざった。`ItemRecords.rekey`)。
+    /// - Parameter books: 前回の本と、いっしょに動かす記録に当てる変更(外で見つけた移動では、開いている本を除いたもの)。
+    /// - Returns: 動かした記録(続く本の付け替えに渡す)。
+    private func relocateSettings(using change: FileSystemChange, books: FileSystemChange, foundOutside: Bool = false) -> Set<RecordID> {
+        let relocator = change.relocator()
+        // 自動リネームの対象も、よく使う項目と一緒に付いていく(元の場所に残すと「よく使う項目の外」になって止まる)。名前を自動で変える機能
+        // なので、外で見つけた移動では確認の印を外して、変わる項目があれば尋ねる(docs/15)。
+        var moves = autoRenameStore.relocateTargets(using: change, foundOutside: foundOutside)
+        moves.merge(LastActiveBookStore.relocate(using: books, defaults: dependencies.defaults)) { first, _ in first }
+        for path in folderSettingPaths() {
+            if let moved = relocator.relocatedPath(for: path), moved != path { moves[path] = moved }
+        }
+        // いっしょに動かす記録は `books` から引く ―― 見送る本(開いている本)の記録は、保存データと一緒に元の場所に残す。
+        let settled = metadataStore.records.rekey(moves, using: books.includingTrash)
+        for memory in LastUsedFolderMemory.panelFolders { memory.relocate(using: relocator) }
+        // 固定の保存先は環境設定に出ているので、動いたら描き直させる(設定の値そのものは `AppPreferences` が持たない)。
+        if !fixedExportFolders.filter({ $0.relocate(using: relocator) }).isEmpty { preferences.objectWillChange.send() }
+        dependencies.defaults.relocatePath(forKey: FileBrowserState.lastFolderPathKey, using: relocator)
+        autoRenameLog.relocate(using: relocator)
         // 控えは設定より先に(今の設定 ―― 古いパス ―― から引く。FolderSettingBookmarks.relocate)。
         folderSettingBookmarks?.relocate(using: change)
         favoriteLocations.relocate(using: change)
@@ -643,6 +666,7 @@ final class AppStores: ObservableObject {
         // スマートライブラリの前の走査結果も捨てる(古いパスのまま組み直して、付け替えた本の古いパスへ行を書き直さないように。
         // 2026-09-22 の監査)。
         smartLibraryCatalog.handleFileSystemChange(change)
+        return settled
     }
 
     /// アプリの外で名前を変えた・移した項目を、アプリの中での移動と同じ付け替えに通す。
@@ -652,18 +676,12 @@ final class AppStores: ObservableObject {
     @discardableResult
     func receiveFoundMoves(_ relocations: [FileSystemChange.Relocation]) -> FoundMoves.Outcome {
         guard !relocations.isEmpty else { return .init() }
-        let all = FileSystemChange.foundOutsideTheApp(relocations)
-        relocateSettings(using: all)
-        // 自動リネームの対象も、よく使う項目と一緒に付いていく(元の場所に残すと「よく使う項目の外」になって止まる)。名前を自動で変える機能
-        // なので、確認の印は外して、変わる項目があれば尋ねる(docs/15)。
-        autoRenameStore.relocateTargets(using: all, foundOutside: true)
-
         let allowed = ExternalMoveSweeper.excludingOpenBooks(relocations, openBookIDs: ViewerViewModel.openBookIDs)
         let fresh = allowed.filter { outsideMoveAttempted.insert($0.from.path).inserted }
-        guard !fresh.isEmpty else { return .init() }
         let change = FileSystemChange.foundOutsideTheApp(fresh)
-        LastActiveBookStore.relocate(using: change, records: metadataStore.records, defaults: dependencies.defaults)
-        return .init(accepted: Set(fresh.map(\.from.path)), done: bookRecordRelocator.apply(change))
+        let settled = relocateSettings(using: .foundOutsideTheApp(relocations), books: change, foundOutside: true)
+        guard !fresh.isEmpty else { return .init() }
+        return .init(accepted: Set(fresh.map(\.from.path)), done: bookRecordRelocator.apply(change, settled: settled))
     }
 
     /// 起動時に、ほかに覚えている理由の無いファイル名の読みだけのメタデータの行を消す(`BookMetadataStore.pruneParsedOnlyRows`)。

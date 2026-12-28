@@ -149,12 +149,37 @@ struct ItemRecords {
     /// 同期フォルダは付け替えのたびに消し、自動リネームの対象は同じボリュームの中でだけ付け替えて値を保っていた ―― どちらも
     /// 「同じボリュームなら同じ値、違えば分からない」の決まりで、ここに 1 つにした。
     /// - Parameter locators: 付け替え先で求め直した手がかり(あれば置き換える。`BookRelocationPlan.locators`)。
+    ///
+    /// **1 回の知らせで動く記録は 1 度だけ動かす**(2026-12-28)。設定の付け替えと本の付け替えが同じ組を続けて当てるので、番号の振り直し
+    /// (1 → 2、2 → 3)では、2 へ来たばかりの記録を 2 度目が 3 へ運び、別の項目の手がかりとまとめた。先に当てる側は `change` を渡し
+    /// (移った先にいる、これから動く記録もいっしょに動かす)、答えの id を後に当てる側が `settled` に渡す。
+    /// - Parameter change: `moves` の元の知らせ。
+    /// - Parameter settled: 同じ知らせでもう動かした記録。ここでは動かさない。
     /// - Parameter mounts: ボリュームの判定に使うマウントの表(`getmntinfo` の写しを読むだけで、ファイルには触れない)。
-    func rekey(_ moves: [String: String], locators: [String: BookRowAnchors] = [:], mounts: VolumeTable = FileSystem.volumes()) {
-        guard !moves.isEmpty else { return }
+    /// - Returns: 付け替えた先にある記録。
+    @discardableResult
+    func rekey(
+        _ moves: [String: String], locators: [String: BookRowAnchors] = [:], using change: FileSystemChange? = nil,
+        settled: Set<RecordID> = [], mounts: VolumeTable = FileSystem.volumes()
+    ) -> Set<RecordID> {
+        guard !moves.isEmpty else { return [] }
+        var moves = moves
+        if let relocator = change?.relocator() {
+            var moving = Set(moves.keys.map { PlaceKey(path: $0) })
+            var destinations = Array(moves.values)
+            while !destinations.isEmpty {
+                let spellings = records(forKeys: destinations).values.map(\.row.spelling)
+                destinations = []
+                for spelling in spellings {
+                    guard let new = relocator.relocatedPath(for: spelling), moving.insert(PlaceKey(path: spelling)).inserted else { continue }
+                    moves[spelling] = new
+                    destinations.append(new)
+                }
+            }
+        }
         // 先に全部を引いてから書き換える(入れ替え `A→B, B→A` で、書き換えた行を引き直さないように)。引くのは窓口の鍵の索引で、
         // 古い鍵と新しい鍵の 2 回だけ(フォルダの移動で千冊が動いても、1 冊ごとに表をなめない)。
-        let byOldKey = records(forKeys: Array(moves.keys))
+        let byOldKey = records(forKeys: Array(moves.keys)).filter { !settled.contains($0.value.id) }
         let byNewKey = records(forKeys: Array(moves.values))
         // 書き換える記録の今の値(id → 行)。最後に変わったものだけを窓口へ書く。
         var working: [RecordID: ItemRecordRow] = [:]
@@ -206,6 +231,7 @@ struct ItemRecords {
             records.update(ItemRecordRow.self, id: id, recording: .kept) { $0 = row }
         }
         records.delete(removed)
+        return Set(landed.values)
     }
 
     /// 「この札の鍵はこれで全部」。ここに無い鍵の記録から札を外し、どの札にも残っていない記録を消す

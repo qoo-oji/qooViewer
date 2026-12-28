@@ -383,7 +383,7 @@ private struct HomeInspectorCollectionView: View {
                 ),
                 exists: { collectionStore.cachedFileExists(for: $0) },
                 isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
-                cropAnchor: { layoutStore.coverCropAnchor(forBookID: $0.bookID) ?? library.coverCropAnchor },
+                cropAnchor: { layoutStore.coverCropAnchor(for: $0, in: library) },
                 coverRevision: { collectionStore.coverRevision(for: $0) },
                 coverStore: collectionStore.coverStore,
                 tileStore: collectionStore.tileStore,

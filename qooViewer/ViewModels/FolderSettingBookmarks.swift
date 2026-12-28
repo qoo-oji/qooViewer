@@ -97,7 +97,8 @@ final class FolderSettingBookmarks {
         }.compactMap { $0 ?? nil }
     }
 
-    /// 付け替えたパスへ控えの鍵を移す(アプリの中での移動・アプリの外での移動の両方)。ブックマークはすぐ後の `sync` で作り直す。
+    /// 付け替えたパスの控えに印を付け、作り直しを頼む(アプリの中での移動・アプリの外での移動の両方)。記録は呼ぶ側が付け替える
+    /// (`AppStores.relocateSettings` ―― ほかの札の記録と 1 度に。`ItemRecords.rekey`)。ブックマークはすぐ後の `sync` で作り直す。
     /// **設定を付け替える前に呼ぶ**(今の設定 ―― 古いパス ―― から引く)。
     func relocate(using change: FileSystemChange) {
         guard !change.relocations.isEmpty else { return }
@@ -107,7 +108,6 @@ final class FolderSettingBookmarks {
             if let moved = relocator.relocatedPath(for: path).map(PlaceKey.trimmingTrailingSlashes), moved != path { moves[path] = moved }
         }
         guard !moves.isEmpty else { return }
-        records.rekey(moves)
         let madeAt = relocated
         for (path, moved) in moves { relocated[moved] = madeAt[path] ?? path }
         Task { await sync() }  // 呼んだ側が設定を付け替え終えてから走る

@@ -962,7 +962,10 @@ struct AutoRenameServiceTests {
         // `/private/var/…` のまま知らせると当たらなかった(サンドボックスの無い CI でだけ落ちた。2026-09-23)。
         let spelledFolder = URL(fileURLWithPath: PlaceKey.spelling(of: folder.path), isDirectory: true)
 
-        #expect(store.relocateTargets(using: FileSystemChange(relocations: [.init(from: spelledFolder, to: renamed)])))
+        // 記録は呼ぶ側が、答えの組で付け替える(AppStores.relocateSettings)。
+        let moves = store.relocateTargets(using: FileSystemChange(relocations: [.init(from: spelledFolder, to: renamed)]))
+        #expect(moves == [target.path: PlaceKey.spelling(of: renamed.path)])
+        records.rekey(moves)
 
         let relocated = try #require(store.rules.first?.targets.first)
         #expect(relocated.path == PlaceKey.spelling(of: renamed.path))

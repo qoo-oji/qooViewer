@@ -589,9 +589,8 @@ struct FileBrowserIconView: NSViewRepresentable {
 
         func magnify(by magnification: CGFloat) {
             guard let state else { return }
-            let range = FileBrowserState.iconSizeRange
-            let next = range.clamping(state.iconSize * (1 + magnification))
-            if next != state.iconSize { state.iconSize = next }
+            // 計算はコレクションのグリッドと同じ部品(WelcomeGridPinch.swift)。同じ名前のこのメソッドに隠れるので、モジュール名を付けて呼ぶ。
+            qooViewer.magnify(state, \.iconSize, in: FileBrowserState.iconSizeRange, by: magnification)
         }
 
         func isNameHit(at point: NSPoint, index: Int) -> Bool {

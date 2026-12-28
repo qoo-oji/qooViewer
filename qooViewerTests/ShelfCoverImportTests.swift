@@ -362,6 +362,36 @@ struct ShelfCoverImportTests {
         #expect(viewModel.rows.isEmpty)
     }
 
+    @Test("取り込みの途中で閉じても、その回の結果は次に開いたときに見える(一覧と zip は捨てる)")
+    func theResultOfAnImportFinishedWhileClosedIsShown() async throws {
+        let library = try InMemoryLibrary(label: "cover-import-closed")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "cover-import-closed")
+        defer { withExtendedLifetime(suite) {} }
+        let temporary = try TemporaryDirectory("cover-import-closed")
+        _ = library.metadata.upsert(bookID: "/books/第1巻.cbz", author: "", title: "第1巻", series: "", seriesIndex: "")
+        var builder = ZipFixtureBuilder()
+        builder.add("第1巻.jpg", PageImageFactory.jpeg(number: 1))
+        let zipURL = temporary.file("closed.zip")
+        try builder.write(to: zipURL)
+        let viewModel = ShelfCoverImportViewModel(sources: library.knownBookSources, preferences: suite.makePreferences())
+        await viewModel.load(zipAt: zipURL)
+
+        async let applying: Void = viewModel.apply()
+        while !viewModel.isApplying { await Task.yield() }  // 待ち: 押した処理が始まるまで
+        viewModel.setPresented(false)
+        await applying
+        let message = try #require(viewModel.resultMessage)
+        viewModel.setPresented(true)
+        #expect(viewModel.resultMessage == message)
+        #expect(viewModel.didSucceed)
+        #expect(viewModel.rows.isEmpty)
+        #expect(viewModel.loadedFileName == nil)
+        // 見せた後で閉じたら捨てる。
+        viewModel.setPresented(false)
+        #expect(viewModel.resultMessage == nil)
+    }
+
     @Test("取り込んだ後に選択を外すのは取り込めた行だけ。取り込めなかった行の選びはそのまま残る(2026-10-04 の監査 TW-19)")
     func onlyImportedRowsAreDeselected() async throws {
         let library = try InMemoryLibrary(label: "cover-import-deselect")
@@ -420,7 +450,7 @@ struct ShelfCoverImportTests {
         #expect(viewModel.importableCount == 1)
 
         let applying = Task { await viewModel.apply() }
-        while !viewModel.isApplying { await Task.yield() }  // 待ち: 最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
+        while !viewModel.isApplying { await Task.yield() }  // 待ち: 押した処理が始まるまで  // 待ち: 最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
         library.metadata.delete(forBookID: book)
         await applying.value
         #expect(library.layouts.shelfCoverImageFileName(forBookID: book) == nil)
@@ -482,6 +512,28 @@ struct ShelfCoverImportTests {
         // 以前は最初に開いたときの一覧のままで、新しい表紙は zip に入らなかった。
         #expect(viewModel.rows.map(\.bookID) == ["/books/第1巻.cbz", "/books/第2巻.cbz"])
         #expect(viewModel.selectedBookIDs == ["/books/第1巻.cbz", "/books/第2巻.cbz"])
+    }
+
+    @Test("書き出しの途中で閉じても、その回の結果は次に開いたときに見え、見せた後で閉じたら消える")
+    func theResultOfAnExportFinishedWhileClosedIsShown() async throws {
+        let temporary = try TemporaryDirectory("cover-export-closed")
+        let (library, _) = try await makeLibraryWithCovers("cover-export-closed", books: ["/books/第1巻.cbz"], temporary: temporary)
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "cover-export-closed")
+        defer { withExtendedLifetime(suite) {} }
+        let viewModel = ShelfCoverExportViewModel(layoutStore: library.layouts, preferences: suite.makePreferences())
+
+        async let exporting: Void = viewModel.export(to: temporary.file("covers.zip"))
+        while !viewModel.isExporting { await Task.yield() }  // 待ち: 押した処理が始まるまで
+        viewModel.setPresented(false)
+        await exporting
+        let message = try #require(viewModel.resultMessage)
+        viewModel.setPresented(true)
+        #expect(viewModel.resultMessage == message)
+        #expect(viewModel.didSucceed)
+        viewModel.setPresented(false)
+        #expect(viewModel.resultMessage == nil)
+        #expect(!viewModel.didSucceed)
     }
 
     @Test("表紙を書き出した後もチェックはそのまま。書き出している間に現れた表紙だけ既定どおり選ぶ(2026-10-04 のレビューの R1-3)")

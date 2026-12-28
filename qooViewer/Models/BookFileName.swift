@@ -9,11 +9,9 @@ nonisolated enum BookFileName {
     /// 名前(拡張子つき)。文字列だけで取り、ファイルには触れない。
     static func fileName(forBookID bookID: String) -> String { (bookID as NSString).lastPathComponent }
 
-    /// 書庫・PDF・EPUB の本なら、その拡張子(小文字)。フォルダの本など、それ以外は空文字列。
+    /// ファイルの本(書庫・PDF・EPUB・画像 1 枚)なら、その拡張子(小文字)。フォルダの本など、それ以外は空文字列。
     static func bookExtension(forBookID bookID: String) -> String {
-        let fileName = Self.fileName(forBookID: bookID)
-        guard isBookFileName(fileName) else { return "" }
-        return (fileName as NSString).pathExtension.lowercased()
+        looksLikeFolderBook(bookID) ? "" : (bookID as NSString).pathExtension.lowercased()
     }
 
     /// 表示名(書庫・PDF・EPUB・画像の拡張子だけを外したもの)。本の名前をパスから作るのはこれだけ(2026-12-18 に 3 通りの作り方を

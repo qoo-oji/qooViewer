@@ -932,7 +932,15 @@ struct BookmarkEditorView: View {
                 editorWindowBox.window = window
                 observeWindowClose(window)
             })
-            .auxiliaryWindowPresence { isEditorWindowPresented = $0 }
+            // 閉じたら、選択・検索・確認の相手を捨てる(`Window` シーンは閉じても @State が残る ―― HistoryCleanupWindow と同じ。2026-12-28。
+            // 以前は検索の語が残り、本を開いて呼び出しても、その本が一覧に無いことがあった)。
+            .auxiliaryWindowPresence { isPresented in
+                isEditorWindowPresented = isPresented
+                guard !isPresented else { return }
+                pendingDeletion = nil
+                selectedBookID = nil
+                searchText = ""
+            }
             .editorBookOpenFailureAlert($openFailure, locale: preferences.effectiveLocale)
             .pendingBookOpenIndicator(pendingOpen)
             // 編集中の本が付け替えられた(改名・移動・自動リネーム・アプリの外での移動を見つけた付け替え)。選択と出している確認の

@@ -138,6 +138,16 @@ struct LastUsedFolderMemory {
         (defaults.value(forKey: pathDefaultsKey) as String?)
     }
 
+    /// 動いたフォルダに、覚えたパスを付いていかせる(2026-12-28)。固定の保存先のブックマークは項目の記録がパスの鍵で持つので、記録だけが
+    /// 新しいパスへ移る(同じフォルダがよく使う項目などでもある)と引けなくなり、固定の保存先が黙って効かなくなった。記録は呼ぶ側
+    /// (`AppStores.relocateSettings`)が付け替える。
+    /// - Returns: 覚えたフォルダが動いたか。
+    @discardableResult
+    func relocate(using relocator: FileSystemChange.Relocator) -> Bool {
+        defaults.relocatePath(forKey: panelDirectoryDefaultsKey, using: relocator)
+        return defaults.relocatePath(forKey: pathDefaultsKey, using: relocator)
+    }
+
     /// 以前 UserDefaults に書いていたブックマークを片付ける(起動の準備 ―― `AppStores.prepareItemRecords` ―― で、本の表からの移行の後に)。
     /// `records` を渡す(固定の保存先)なら、記録がまだブックマークを持たないときだけ記録へ移す。渡さない(パネルの場所だけの用途)
     /// なら、読む所の無かったブックマークを消すだけ。値の写しだけでファイルに触れない。
@@ -163,6 +173,8 @@ extension LastUsedFolderMemory {
     static let pdfExport = LastUsedFolderMemory(defaultsKey: "qooViewer.pref.lastPdfExportFolderBookmark")
     /// CBZ出力先フォルダパネル用。
     static let cbzExport = LastUsedFolderMemory(defaultsKey: "qooViewer.pref.lastCbzExportFolderBookmark")
+    /// パネルの場所だけの用途(固定の保存先でないもの全部)。
+    static let panelFolders = [libraryIO, epubExport, pdfExport, cbzExport]
 
     // MARK: - 固定の保存先(環境設定「レイアウト」)
 
@@ -173,7 +185,7 @@ extension LastUsedFolderMemory {
     /// 「次にパネルを開いたときの初期位置」でしかなく、ユーザーが別のフォルダを選べば
     /// 黙って上書きされる。固定の保存先は明示的に設定したものなので、パネルの操作で
     /// 変わってしまってはいけない。
-    static func fixedExportFolder(_ format: BookExportFormat) -> LastUsedFolderMemory {
-        LastUsedFolderMemory(defaultsKey: "qooViewer.pref.fixedExportFolderBookmark.\(format.rawValue)")
+    static func fixedExportFolder(_ format: BookExportFormat, defaults: SavedSettings = .app) -> LastUsedFolderMemory {
+        LastUsedFolderMemory(defaultsKey: "qooViewer.pref.fixedExportFolderBookmark.\(format.rawValue)", defaults: defaults)
     }
 }

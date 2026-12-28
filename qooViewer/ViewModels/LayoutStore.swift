@@ -221,6 +221,11 @@ final class LayoutStore: ObservableObject {
         bookLayoutSettings(forBookID: bookID)?.coverCropAnchor
     }
 
+    /// コレクションの本の表紙で残す位置(本ごとの上書き ?? ライブラリの既定)。描く側は `LayoutChangeRedraw` も持つ。
+    func coverCropAnchor(for item: CollectionItemRow, in library: LibraryRow) -> CoverCropAnchor {
+        coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
+    }
+
     /// bookIDに対応するBookLayoutSettingsを取得し、無ければ新規作成して返す(挿入済み、
     /// 未保存)。新規作成時は、現在のbookの指紋を記録しておく(以後の差し替え検知の基準になる)。
     /// 実際に何らかのレイアウトデータを書き込む直前にだけ呼ぶ(単に「参照したいだけ」の場合は

@@ -32,8 +32,10 @@ protocol FileBrowserListScrollReporting: AnyObject {
 /// 検索欄の文字列は保存せず、フォルダを移ったら空にする。
 @MainActor
 final class FileBrowserState: ObservableObject {
+    /// 最後に表示したフォルダ(`startupLocation`)。フォルダが動いたら `AppStores.relocateSettings` が書き換える。
+    static let lastFolderPathKey = "qooViewer.fileBrowser.lastFolderPath"
+
     private enum Keys {
-        static let lastFolderPath = "qooViewer.fileBrowser.lastFolderPath"
         static let bulkRename = "qooViewer.fileBrowser.bulkRename"
     }
 
@@ -1288,7 +1290,7 @@ final class FileBrowserState: ObservableObject {
             else { return .folder(home) }
             return .folder(item.url)
         case .lastFolder:
-            guard let path = (defaults.value(forKey: Keys.lastFolderPath) as String?) else { return .folder(home) }
+            guard let path = (defaults.value(forKey: Self.lastFolderPathKey) as String?) else { return .folder(home) }
             // 空文字はコンピュータにいた、の記録。
             if path.isEmpty { return .computer }
             // 2026-12-05 まであった「最近の項目」に居た記録(`<recents>`)は、ホームフォルダへ読み替える(パスは必ず `/` で始まる)。
@@ -1318,7 +1320,7 @@ final class FileBrowserState: ObservableObject {
     private func rememberLastFolder() {
         guard !isPrivate else { return }
         // 空文字はコンピュータ。
-        defaults.set(currentFolder?.path ?? "", forKey: Keys.lastFolderPath)
+        defaults.set(currentFolder?.path ?? "", forKey: Self.lastFolderPathKey)
     }
 
     // MARK: - 変更の追従

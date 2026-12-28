@@ -20,6 +20,7 @@ final class AppStoresHarness {
     let fileOperations: FileItems
     let stores: AppStores
     private let suite: TestDefaultsPool.Lease
+    var defaults: SavedSettings { suite.defaults }
 
     /// - Parameter configure: 既定の選択(知らせの箱は購読する。起動時の掃除・メタデータ生成・裏の仕事は始めない)を変える。
     init(

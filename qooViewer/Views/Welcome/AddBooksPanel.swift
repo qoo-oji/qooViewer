@@ -28,7 +28,10 @@ import SwiftUI
 struct AddBooksPanel: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var preferences: AppPreferences
+    /// 表紙の切り出し位置が変わったら描き直す。
+    @StateObject private var layoutChange = LayoutChangeRedraw()
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
 
@@ -161,11 +164,12 @@ struct AddBooksPanel: View {
                 item: item,
                 coverStore: collectionStore.coverStore,
                 aspectRatio: library?.coverAspectRatio ?? .portrait,
-                anchor: library?.coverCropAnchor ?? .center,
+                anchor: library.map { layoutStore.coverCropAnchor(for: item, in: $0) } ?? .center,
                 fit: library?.coverFit ?? .crop,
                 displayWidth: 22,
                 exists: collectionStore.cachedFileExists(for: item),
-                isExtracting: coverExtractor.inFlightItemIDs.contains(item.id)
+                isExtracting: coverExtractor.inFlightItemIDs.contains(item.id),
+                coverRevision: collectionStore.coverRevision(for: item)
             )
             .frame(width: 22)
             Text(item.title)

@@ -127,12 +127,17 @@ struct LibraryImportWindow: View {
     /// この窓は `Window` シーンで、閉じても `@State` が残る。以前は開き直すと、前回のファイル名・結果・方針(「上書き」を含む)が
     /// そのまま出て、パネルも出なかった ―― 別のバックアップを読み込むつもりで開いて「保存データを読み込む」を押すと、メモリに
     /// 持っている前回のファイルの中身で、前回の方針のまま今のデータを書き換えた。
-    /// 読み込みの途中で閉じたときは(閉じても処理は続く)、終わるまで消さず、次に開いたときに捨てる。
+    /// 読み込みの途中で閉じたときは(閉じても処理は続く)、終わるまで消さず、次に開いたときに捨てる。その回の結果だけはまだ見せて
+    /// いないので残し、パネルを重ねずに見せる(2026-12-28。以前は結果も捨てていて、何が入ったかを一度も見せなかった)。
     private func handlePresence(_ presented: Bool) {
         if presented {
-            if resetsWhenIdle, !isImporting { resetForNextOpen() }
+            if resetsWhenIdle, !isImporting {
+                let unseen = outcome
+                resetForNextOpen()
+                outcome = unseen
+            }
             resetsWhenIdle = false
-            guard !hasPromptedForFile else { return }
+            guard !hasPromptedForFile, outcome == nil else { return }
             hasPromptedForFile = true
             chooseFileButtonTapped()
         } else if isImporting {

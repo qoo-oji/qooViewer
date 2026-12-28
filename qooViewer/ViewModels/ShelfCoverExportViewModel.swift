@@ -75,17 +75,21 @@ final class ShelfCoverExportViewModel: ObservableObject {
     private var isPresented = true
 
     /// ウインドウが出た・閉じた(ShelfCoverExportWindow の `auxiliaryWindowPresence` ―― 補助ウインドウの共通の決まり)。
-    /// 出たら一覧を作り直し(選択も既定の「全部」へ)、前回の結果を消す。書き出しの途中で閉じて開き直したときは、
-    /// 終わるまで一覧に触らない(終わったら `export` が読み直す)。
+    /// 出たら一覧を作り直し(選択も既定の「全部」へ)、閉じたら結果を消す。書き出しの途中で閉じて開き直したときは、
+    /// 終わるまで一覧に触らない(終わったら `export` が読み直す)。途中で閉じた回の結果はまだ見せていないので残し、次に開いたときに
+    /// 見せる(2026-12-28。以前は開いたときに消していて、失敗・飛ばした本を一度も見せなかった)。
     func setPresented(_ presented: Bool) {
         guard presented != isPresented else { return }
         isPresented = presented
-        guard presented, !isExporting else { return }
-        resultMessage = nil
-        didSucceed = false
-        skippedBookIDs = []
-        searchText = ""
-        reload()
+        guard !isExporting else { return }
+        if presented {
+            searchText = ""
+            reload()
+        } else {
+            resultMessage = nil
+            didSucceed = false
+            skippedBookIDs = []
+        }
     }
 
     var shownRows: [Row] {

@@ -110,12 +110,17 @@ final class ShelfCoverImportViewModel: ObservableObject {
     /// 以前は取り込まずに閉じた一覧が次に開いたときもそのまま出ていた。行の行き先(`selectedBookID`)は読み込んだ時点の本の bookID
     /// なので、その間に本が移動・改名されると、「取り込む」が**古いパスに表紙の行を新しく作った**(今の本には付かない)。
     /// 読み込み・取り込みの途中で閉じたときは、その処理が一覧を使い終わるまで待ち、次に出たときに捨てる(途中で開き直したなら、
-    /// 続いている処理の結果を見せる)。
+    /// 続いている処理の結果を見せる)。その回の結果の文だけはまだ見せていないので残す(2026-12-28。以前は一覧といっしょに捨てていて、取り込めた
+    /// 数・失敗を一度も見せなかった)。
     func setPresented(_ presented: Bool) {
         guard presented != isPresented else { return }
         isPresented = presented
         if presented {
-            if resetsWhenIdle, !isLoading, !isApplying { reset() }
+            if resetsWhenIdle, !isLoading, !isApplying {
+                let unseen = (resultMessage, didSucceed)
+                reset()
+                (resultMessage, didSucceed) = unseen
+            }
             resetsWhenIdle = false
         } else if isLoading || isApplying {
             resetsWhenIdle = true

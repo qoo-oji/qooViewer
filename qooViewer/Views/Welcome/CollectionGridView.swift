@@ -199,7 +199,7 @@ struct CollectionGridView: View {
             ),
             exists: { collectionStore.cachedFileExists(for: $0) },
             isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
-            cropAnchor: { cropAnchor(for: $0) },
+            cropAnchor: { layoutStore.coverCropAnchor(for: $0, in: library) },
             coverRevision: { collectionStore.coverRevision(for: $0) },
             coverStore: collectionStore.coverStore,
             tileStore: collectionStore.tileStore,
@@ -240,12 +240,6 @@ struct CollectionGridView: View {
             collectionStore.containsItem(in: collection, matching: $0)
         } ?? false
         state.openCollection(collection.id, keepingSearch: keepsSearch)
-    }
-
-    /// このカバーで残す位置。本ごとの上書き(BookLayoutSettings)があればそれ、無ければ
-    /// ライブラリの既定。
-    private func cropAnchor(for item: CollectionItemRow) -> CoverCropAnchor {
-        layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
     }
 
     private var emptyMessage: some View {

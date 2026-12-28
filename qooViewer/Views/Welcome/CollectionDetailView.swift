@@ -131,11 +131,6 @@ struct CollectionDetailView: View {
                               keeping: state.bookKeptWhileEditing)
     }
 
-    /// このカバーで残す位置(本ごとの上書き ?? ライブラリの既定。CollectionGridViewと同じ)。
-    private func cropAnchor(for item: CollectionItemRow) -> CoverCropAnchor {
-        layoutStore.coverCropAnchor(forBookID: item.bookID) ?? library.coverCropAnchor
-    }
-
     var body: some View {
         // 規則が変わったら描き直す(未登録の本のタイトルは規則で決まる。上の rulesStore のコメント)。
         let _ = rulesStore.rules.contentHash
@@ -437,7 +432,7 @@ struct CollectionDetailView: View {
                 item: item,
                 coverStore: collectionStore.coverStore,
                 aspectRatio: library.coverAspectRatio,
-                anchor: cropAnchor(for: item),
+                anchor: layoutStore.coverCropAnchor(for: item, in: library),
                 fit: library.coverFit,
                 displayWidth: state.coverSize,
                 exists: collectionStore.cachedFileExists(for: item),

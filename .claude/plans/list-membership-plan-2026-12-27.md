@@ -44,7 +44,14 @@
 | B24 | 「情報を見る」と自動リネームの記録は、日時の形がほかの画面と違う | ほかと同じ形(情報は長い日付、記録は一覧の形に秒まで。今日・昨日は言葉) | 画面 | 情報を見る、自動リネームの記録 | docs/09-ui-and-windows.md |
 | B25 | 並べ替え用の数の無い巻は、前後に空白があると末尾に並び、メタデータの編集では 10 が 2 の前に来る | 絞り込みと同じ読み方で、数として並ぶ | 画面 | スマートライブラリ、メタデータの編集 | docs/14-library-collections.md |
 | B26 | 表紙の大きさを変えた後、帯で余白だけを囲んでも、見えていない本が選ばれることがある(続けて削除すると、その本もコレクションから外れる)。矢印キーで選んだ表紙の下が切れることがある(2026-12-28 の実機。main から) | 帯に触れた本だけが選ばれる。選んだ表紙の全体が見える | 画面 | コレクションの一覧、コレクションの中、スマートライブラリ | docs/14-library-collections.md |
-| B26 | コードの量 | アプリの Swift は 1,994 行減る。1 か所にまとめた部品のぶん、型の宣言は 20、func は 27 増える | 無し(コードだけ) | 無し | 無し |
+| B27 | 「コレクション表紙の書き出し」「コレクション表紙の読み込み」「保存データの読み込み」の途中でウインドウを閉じると、その回の結果(件数・失敗)は一度も見えない | 次に開いたときに見える(「保存データの書き出し」と同じ)。一覧と読み込んだファイルは今のとおり捨てる。読み込みの結果があるときは、ファイルを選ぶパネルを自動では出さない | 画面 | 3 つのウインドウ | docs/03-architecture.md:194-201 |
+| B28 | 書き出しの固定の保存先は、フォルダを移す・名前を変えても古いパスのまま。同じフォルダがよく使う項目などでもあると保存先が効かなくなり、書き出しのたびに選ぶパネルが出る | 付いていく(アプリの中・外とも)。環境設定の表示も新しい場所になる。パネルの前回の場所と、ファイルブラウザの「最後に表示したフォルダ」(起動時に出す設定のとき)も付いていく。フォルダを本として開いて移動が見つかったときも、同じフォルダを覚えている設定(よく使う項目など)が付いていく | 画面・保存データ(保存先のパス) | 書き出し、環境設定「レイアウト」 | docs/06-persistence.md:576-580 |
+| B29 | フォルダや本の番号を振り直す(2 → 3、1 → 2)と、移動を追うための控えが別のフォルダのものと混ざり、前回開いていた本の控えも別の本のものになりうる | 混ざらない | 保存データ(項目の記録) | 無し(次に Finder で動かしたときに、違う場所へ付いていかない) | docs/06-persistence.md:371 |
+| B30 | 自動リネームの実行ログの「元の名前に戻す」は、フォルダを移す・名前を変えた後は断る | 戻せる。ログの場所も新しい場所になる | 画面・保存データ(実行ログ) | 自動リネームの設定 | docs/15-file-browser.md「自動リネーム」 |
+| B31 | 本と表紙を書き出すとき、「ß」と「SS」のように、ボリュームが同じとみなす名前に番号が付かない | 番号が付く(「-2」) | 書き出したファイルの中の名前 | EPUB・CBZ・表紙の書き出し | 無し |
+| B32 | 「ブックマーク・レイアウトの編集」を閉じて開き直すと、前の検索の語が残り、開いている本が一覧に無いことがある | 選択・検索は残らない(「履歴の削除」と同じ) | 画面 | ブックマーク・レイアウトの編集 | docs/03-architecture.md:203-210 |
+| B33 | 「本を追加」パネルの小さな表紙は、本ごとの切り出し位置を使わず、差し替えた絵も出し直さない。画像 1 枚で開いた本のウインドウの題に拡張子が付かない | 本棚と同じ位置・同じ絵。題に拡張子が付く(書庫の本と同じ) | 画面 | 「本を追加」パネル、本のウインドウの題 | docs/14-library-collections.md |
+| B26 | コードの量 | アプリの Swift は 1,936 行減る。1 か所にまとめた部品のぶん、型の宣言は 20、func は 29 増える | 無し(コードだけ) | 無し | 無し |
 
 ## 表 3 窓口の形
 
@@ -422,7 +429,7 @@
 | qooViewer/ViewModels/HomeMenuDirectoryStore.swift | refreshRequest | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 1: HomeMenuDirectoryStore.scheduleRefresh |
 | qooViewer/ViewModels/LayoutChangeRedraw.swift | (ファイルの先頭) | 足した共通部品のファイル |
 | qooViewer/ViewModels/LayoutChangeRedraw.swift | subscription | 足した。上の部品の欄・値(呼び出しは型を通す) |
-| qooViewer/ViewModels/LayoutStore.swift | coverCropAnchor | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 5: CollectionDetailView.cropAnchor・CollectionGridView.cropAnchor・CoverOverrideController.cropAnchor・HomeInspectorPane.body ほか |
+| qooViewer/ViewModels/LayoutStore.swift | coverCropAnchor | 足した。同じ仕事を写していた所をまとめた形で、行から引く形(`for:in:`)の呼び出し元 4: CollectionDetailView・CollectionGridView・HomeInspectorPane・AddBooksPanel。鍵から引く形は CoverOverrideController も使う |
 | qooViewer/ViewModels/LayoutStore.swift | pageStates | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 4: BookLayoutEditorViewModel.currentOverridesByKey・LayoutStore.excludedPageKeys・ViewerViewModel.prepareBook・ViewerViewModel.reloadLayoutData |
 | qooViewer/ViewModels/RecentFilesStore.swift | newestFirst | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 3: RecentFilesStore.removeRecording・RecentFilesStore.stored・RecentFilesStore.trimToLimit |
 | qooViewer/ViewModels/SidePanelLibraryTreeModel.swift | rebuildRequest | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 1: SidePanelLibraryTreeModel.scheduleRebuild |
@@ -617,6 +624,38 @@
 | qooViewer/Views/WindowActivationClick.swift | noteResignedMain | 消す(`onMain` を使う) |
 | qooViewer/Views/WindowActivationClick.swift | observers | 使う: `NotificationCenter.onMain` |
 | qooViewer/Views/WindowActivationClick.swift | viewWillMove | 使う: `NotificationCenter.onMain` |
+| qooViewer/App/AppStores.swift | fixedExportFolders | 足した。固定の保存先の並び。使う所 3: folderSettingPaths・prepareItemRecords・relocateSettings(B28) |
+| qooViewer/Services/EpubExporter.swift | export | 表紙の名前の重なりを共通の比べ方で(B31) |
+| qooViewer/Services/PageFileName.swift | unique | 同上(B31) |
+| qooViewer/Services/FileOperations/FileSystemChange.swift | includingTrash | 足した。`BookRecordRelocator.apply` の中の組み立てを移した。使う所 2: apply・relocateSettings(B29) |
+| qooViewer/Services/Identity/ItemRecords.swift | rekey | 1 回の知らせで動かした記録を答え、渡された記録は動かさない(B29) |
+| qooViewer/Services/Identity/ItemRecords.swift | backfill | 触れない(差分の見出しだけ) |
+| qooViewer/Services/LastUsedFolderMemory.swift | fixedExportFolder | 保存先を渡せるようにした(試験のため) |
+| qooViewer/Services/LastUsedFolderMemory.swift | panelFolders | 足した。使う所 2: prepareItemRecords・relocateSettings(B28) |
+| qooViewer/Services/LastUsedFolderMemory.swift | relocate | 足した。鍵が非公開なので型の中に置く。使う所 1: relocateSettings(B28) |
+| qooViewer/Models/BookFileName.swift | bookExtension | 画像 1 枚の本の拡張子も答える(B33) |
+| qooViewer/ViewModels/AutoRenameStore.swift | relocate | `AutoRenameActivityLog` に足した。`entries` が外から書けないので型の中に置く。使う所 1: relocateSettings(B30) |
+| qooViewer/ViewModels/BookRecordRelocator.swift | apply | 動かした記録を受け取る(B29) |
+| qooViewer/ViewModels/BookRecordRelocator.swift | relocate | 同上(B29) |
+| qooViewer/ViewModels/LastActiveBookStore.swift | relocate | パスだけを書き換え、組を答える(B29) |
+| qooViewer/ViewModels/ShelfCoverExportViewModel.swift | setPresented | 結果は閉じたときに捨てる(B27) |
+| qooViewer/ViewModels/ShelfCoverImportViewModel.swift | setPresented | 途中で閉じた回の結果を残す(B27) |
+| qooViewer/Views/LibraryImportWindow.swift | handlePresence | 同上(B27) |
+| qooViewer/Views/Welcome/AddBooksPanel.swift | row | 本ごとの切り出し位置と、差し替えの回数を渡す(B33) |
+| qooViewer/Views/Welcome/AddBooksPanel.swift | layoutStore | 足した(B33) |
+| qooViewer/Views/Welcome/AddBooksPanel.swift | layoutChange | 足した(B33) |
+| qooViewerTests/FolderMemoryTests.swift | theLastBookFollowsInAppMoves・theLastBookFollowsMovesWithoutARekey | 記録を呼ぶ側が動かす形に(B29) |
+| qooViewerTests/ShelfCoverArchiveTests.swift | namesTheVolumeTreatsAsEqualGetNumbers | 足した(B31) |
+| qooViewer/Views/FileBrowser/FileBrowserIconView.swift | magnify | 共通の `magnify` を呼ぶ(動きは同じ) |
+| qooViewer/Services/Persistence/SavedSettings.swift | relocatePath | 足した。パスを持つ設定の書き換え。使う所 2: LastUsedFolderMemory.relocate・AppStores.relocateSettings(B28) |
+| qooViewer/ViewModels/BookOpening.swift | open | 開いて見つけた移動を、フォルダの設定へも伝える(B28) |
+| qooViewer/ViewModels/FileBrowserState.swift | lastFolderPathKey | 鍵の置き場所を `Keys` から出した(B28) |
+| qooViewer/ViewModels/FileBrowserState.swift | startupLocation | 同上(B28) |
+| qooViewer/ViewModels/FileBrowserState.swift | rememberLastFolder | 同上(B28) |
+| qooViewer/ViewModels/FileBrowserState.swift | listScrollSnapshot | 触れない(差分の見出しだけ) |
+| qooViewer/Services/LastUsedFolderMemory.swift | lastFolderPath | 同上 |
+| qooViewer/Services/Persistence/SavedSettings.swift | set | 同上 |
+| qooViewer/Services/Identity/FoundMoves.swift | FoundMoves | コメントだけ |
 
 ## 表 6 確かめ
 
@@ -650,6 +689,13 @@
 | B23 | namesMatchTheWayTheVolumeCompares(「ß」と「SS」、濁点の組み方) | CI |
 | B25 | paddedVolumesSortAsNumbers(スマートライブラリ)、volumesWithoutASortNumberSortAsNumbers(巻の数の読み) | CI |
 | B26 | bandCoversOnlyItemsUnderIt(帯)。矢印キーの位置は実機 | CI と実機 |
+| B27 | theResultOfAnExportFinishedWhileClosedIsShown(書き出し)、theResultOfAnImportFinishedWhileClosedIsShown(読み込み。どちらも直す前のコードで落ちる)。保存データの読み込みは実機(状態が View の `@State` にある) | CI と実機 |
+| B28 | theLastShownFolderAndTheSettingsPageFollowMoves(最後に表示したフォルダと環境設定の描き直し)、settingsFollowAMoveFoundByOpeningTheBook(本として開いて見つけた移動)、theFixedExportFolderFollowsMoves(よく使う項目でもあるフォルダを中で移す・外で移す。3 つとも直す前のコードで落ちる) | CI |
+| B29 | anOpenBookKeepsItsRecordInPlace(開いている本の控えは本の保存データと一緒に残る)、renumberingMovesEachRecordOnce(中・外の 2 通り。前回の本も。直す前のコードで落ちる)、theLastBookFollowsInAppMoves・theLastBookFollowsMovesWithoutARekey・targetsFollowInAppRenames・folderSettingBookmarksFollowMoves(記録は呼ぶ側が動かす形に直した) | CI |
+| B30 | theRenameLogFollowsMovedFolders(直す前のコードで落ちる) | CI |
+| B31 | namesTheVolumeTreatsAsEqualGetNumbers(直す前のコードで落ちる) | CI |
+| B32 | (自動のテストは無い。状態が View の `@State` にある。B4 と同じ理由) | 実機 |
+| B33 | bookNamesKeepDotsInFolderNames(題の拡張子。直す前のコードで落ちる)。パネルの表紙は実機 | CI と実機 |
 | B26 | (自動のテストは無い。`--count` で数える) | 手元 |
 | B12・B26 | byteCountOfFolders(と transientOpenIsNotCached・relocatorMatchesRelocatedPath。消した関数の代わりに新しい部品を呼ぶ形にした)。ホームの一覧の幅は列が 1 つだけになったので、2 列のときの noColumnsYieldNoWidths・oneWidthPerColumn・theColumnWithLongerNamesGetsMoreRoom・aPinnedColumnGivesItsSlackToTheOther を消し、shortNamesStillGetTheMinimumWidth・veryLongNamesAreCappedAtTheMaximum・anOverflowingLayoutIsScaledDownToFit・theMinimumWinsOverAVeryNarrowWindow を 1 列の形にした | CI |
 | B10・place・コレクションに足す | droppingIntoAVanishedCollectionCreatesNothing(右クリックの入口も「もう無い」と言う)。syncedCollectionsRefuseManualAdds(今ある試験) | CI |
