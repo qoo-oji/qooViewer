@@ -101,10 +101,11 @@ struct WelcomePaneHeaderLayout: Layout {
         let height = sizes.map(\.height).max() ?? 0
         // 右の列と欄の最小の幅より狭くはしない。左右のペインが、これを残して縮む(`resizablePane`。2026-12-28 の実機: 渡された幅を
         // そのまま答えていたので、左右を広げると中央が 30pt ほどまで潰れ、操作列と表紙が隣のペインに重なった)。
-        let width = max(
-            proposal.width ?? (sizes.map(\.width).reduce(0, +) + spacing * CGFloat(max(subviews.count - 1, 0))),
-            (sizes.last?.width ?? 0) + spacing + centerMinWidth)
-        return CGSize(width: width, height: height)
+        // 1 つの式にまとめない(Xcode 26.3 は型を決めきれず、CI の macOS 15 がビルドで落ちた。2026-12-29)。
+        let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
+        let idealWidth: CGFloat = sizes.map(\.width).reduce(gaps, +)
+        let trailingWidth: CGFloat = sizes.last?.width ?? 0
+        return CGSize(width: max(proposal.width ?? idealWidth, trailingWidth + spacing + centerMinWidth), height: height)
     }
 
     func placeSubviews(
