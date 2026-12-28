@@ -14,6 +14,8 @@ final class HomeGridHost {
 
     final class Counter {
         var cells = 0
+        /// セルの実際の高さ(グリッドへ渡す見積もりは 100)。
+        var height: CGFloat = 100
     }
 
     final class Model: ObservableObject {
@@ -42,7 +44,7 @@ final class HomeGridHost {
                 rowID: UUID.init(uuidString:)
             ) { _, _ in
                 let _ = counter.cells += 1
-                Color.gray.frame(height: 100)
+                Color.gray.frame(height: counter.height)
             }
         }
     }
@@ -93,6 +95,14 @@ struct HomeShelfGridTests {
         return grid.tracker.currentOffsetY
     }
 
+    /// 画面の側が次の周回へ回した仕事まで済ませる。
+    private func turn(_ grid: HomeGridHost) async {
+        for _ in 0..<10 {
+            grid.settle()
+            await Task.yield()  // 待ち: 次の周回へ回した仕事。起きないことも見るので、待つ相手が無い
+        }
+    }
+
     @Test("場面を替えると、最初から控えの位置で出る(先頭のコマを見せない)。控えが無ければ先頭から")
     func aNewSceneStartsAtItsSavedPosition() throws {
         let grid = try HomeGridHost(itemCount: 300)
@@ -120,6 +130,32 @@ struct HomeShelfGridTests {
         defer { grid.close() }
         _ = firstOffset(grid, items: 3) { _ in grid.state.scrollMemory.save(CGPoint(x: 0, y: 1_000), for: "b") }
         #expect(await eventuallyHere { grid.tracker.currentOffsetY == 0 })
+    }
+
+    @Test("控えの位置から出した一覧が、触らないうちに短くなっても(検索)、位置が中身より下に残らない")
+    func aRestoredListThatShrinksIsBroughtBack() async throws {
+        let grid = try HomeGridHost(itemCount: 300)
+        defer { grid.close() }
+        #expect(firstOffset(grid, items: 600) { _ in grid.state.scrollMemory.save(CGPoint(x: 0, y: 5_000), for: "b") } == 5_000)
+        await turn(grid)
+        #expect(grid.tracker.currentOffsetY == 5_000)
+        grid.model.items = Array(grid.model.items.prefix(3))
+        await turn(grid)
+        #expect(grid.tracker.currentOffsetY == 0)
+    }
+
+    @Test("見積もりの行の高さが実際より高く、全部がちょうど収まる一覧で最後の行を選んでいても、作り直しを繰り返さない")
+    func anOverestimatedRowHeightDoesNotRebuildForever() async throws {
+        let grid = try HomeGridHost(itemCount: 3)
+        defer { grid.close() }
+        grid.counter.height = 94
+        // 6 行: 実際は 692pt で画面(700pt)に収まり、見積もりでは 728pt で収まらない。
+        _ = firstOffset(grid, items: grid.tracker.columns * 6) { grid.state.itemSelection.select($0.last!.id) }
+        await turn(grid)
+        let settled = grid.counter.cells
+        await turn(grid)
+        #expect(grid.counter.cells == settled)
+        #expect(grid.tracker.currentOffsetY == 0)
     }
 
     @Test("先頭から見せる画面では、選んでいるものが残っていても先頭から出る。束から出たときだけ、元の位置か、見えなければ中央")
@@ -159,10 +195,7 @@ struct HomeShelfGridTests {
         grid.settle()
         grid.state.itemSelection.clear()
         grid.model.items = all
-        for _ in 0..<10 {
-            grid.settle()
-            await Task.yield()  // 待ち: 保留のやり直しは次の周回で走る。起きないことを見るので、待つ相手が無い
-        }
+        await turn(grid)
         #expect(grid.tracker.currentOffsetY == 0)
     }
 }

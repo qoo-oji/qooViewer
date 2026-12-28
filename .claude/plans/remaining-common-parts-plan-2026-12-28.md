@@ -56,6 +56,7 @@
 | writePageRows | `LayoutStore.writePageRows(_ changes:, forBookID:, recording:, make:, update:) -> Bool` private | `writePageStates`(875)・`writeRotations`(980) |
 | forEachElement | `MatroskaDimensionReader.forEachElement(in:from:to:_ body: (id, 範囲) -> 続けるか) -> Bool` private(読めない要素に当たったら false。映像の所だけは、そこまでの値で答える今の動きを保つ) | 同じファイルのループ 4 つ(62-150) |
 | renameBack | `TransferUndo.renameBack(_ receipts: [RenameReceipt], fileOps: FileItems) async -> FileUndoResult`(名前の空白を落とさない側に揃える) | `FileCommands.swift` の `undo` 2 つ(502・575) |
+| resizablePane | `View.resizablePane(width:liveWidth:range:growth:)`(幅・掴みどころ・狭いウインドウでの縮み) | `SidePanelView` の `widthDragHitArea`・`effectiveWidth`、`FileBrowserPane`・`SmartLibraryPane`・`WelcomeLibraryPane`・`WelcomeView` の `widthDragHandle` と幅の固定。掴みどころは今の `PaneWidthDragHandle` を使う |
 | body | `SettingsWindowButtons`(`body`。ボタンの並び。幅は渡した相手の長い文に揃える) | `DataTransferSettingsView.body` の 2 節と `buttonWidth`、`ResetDataSettingsView.body` の「Clean Up」の節と `cleanUpButtonWidth` |
 
 ## 表 4 統一の組
@@ -80,7 +81,7 @@
 | qooViewer/Views/Welcome/HomeShelfGrid.swift | (ファイルの先頭) | 型の引数と欄を足す。表 3 の reveal |
 | qooViewer/Views/Welcome/HomeShelfGrid.swift | padding | 引数にする |
 | qooViewer/ViewModels/WelcomeLibraryState.swift | hasFocusedShelfGrid | グリッドが一度でも焦点を持ったか(起動直後の検索欄の焦点を「入力中」と見なさないため) |
-| qooViewer/Views/Welcome/HomeShelfGrid.swift | gridID | 今のもの |
+| qooViewer/Views/Welcome/HomeShelfGrid.swift | gridID | 消す(作り直しの鍵は `scrollKey`) |
 | qooViewer/Views/Welcome/HomeShelfGrid.swift | itemWidth | 大きさの持ち主を型の引数にする |
 | qooViewer/Views/Welcome/HomeShelfGrid.swift | columns | 今のもの |
 | qooViewer/Views/Welcome/HomeShelfGrid.swift | body | `SmartLibraryPane.grid` から位置の復元・見せる頼み・先頭へ戻すを移す |
@@ -375,19 +376,19 @@
 | qooViewer/ViewModels/SmartLibraryViewState.swift | selectedShelfID・grouping・openedGroup | その場で `recompute()` する(R12・B10) |
 | qooViewer/ViewModels/SmartLibraryViewState.swift | recompute | 先頭へ戻すとき、前の「この枠を見せて」を消す(R12) |
 | qooViewer/ViewModels/WelcomeLibraryState.swift | openedCollectionID | 控えを、入るときに捨てる(B11) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | begin | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | hasBegun | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | isPlaced | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | land | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | landingY | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | lastReachableY | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | pendingY | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
-| qooViewer/Views/Welcome/HomeScrollMemory.swift | serial | 隠して待つ仕組みを、置けたかの印 1 つに替える(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | init | 消す(`HomeScrollRestorer.Metrics`。`PanelListScrollTracker.Metrics` で足りる) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | begin | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | hasBegun | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | isPlaced | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | land | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | landingY | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | lastReachableY | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | pendingY | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
+| qooViewer/Views/Welcome/HomeScrollMemory.swift | serial | 消す。最初の位置を渡してすぐ動かし直すので、待つ仕組みは要らない(R12) |
 | qooViewer/Views/Welcome/HomeShelfGrid.swift | placedKey | 最初の位置を渡し終えた場面(R12) |
-| qooViewer/Views/Welcome/HomeShelfGrid.swift | replacements | 届かない位置から作り直した回数(R12) |
 | qooViewer/Views/Welcome/HomeShelfGrid.swift | startingY | 最初の位置を決める(R12) |
 | qooViewer/ViewModels/SmartLibraryViewState.swift | grouping | その場で `recompute()` する(R12) |
-| qooViewerTests/HomeScrollMemoryTests.swift | 隠して待つ仕組みの 3 つの試験を、今の形の 2 つに替える(R12) | テスト |
+| qooViewerTests/HomeScrollMemoryTests.swift | 隠して待つ仕組みの試験を消す(R12。`HomeShelfGridTests` が実物のグリッドで見る) | テスト |
 | qooViewerTests/HomeShelfGridTests.swift | グリッドの最初の位置の試験 | テスト |
 | qooViewer/ViewModels/SmartLibraryViewState.swift | pruneSelection | `set` の新しい形に合わせる(R11) |
 | qooViewer/Views/Welcome/PaneWidthDragHandle.swift | resizablePane | 幅・掴みどころ・縮み方を 1 つにする(呼ぶのはサイドパネル・ホームの左ペイン・インスペクタ。R13・B14) |
@@ -431,7 +432,7 @@
 | writePageRows | writesOnlyChangedPages(新。向き・ページの状態の差し込みと更新)と、前後の計測(1 万ページ) | CI |
 | R9 | batchInsertKeepsOneRowPerPage(新)・insertKeepsOneRowPerBook(今の試験)と、前後の計測(まとめて 1 万ページ・1 ページずつ 20 冊 × 300・更新) | CI |
 | R10 | rekeyBooksSwapsPageRows(新)・containersFollowTheirFirstPage(新)・containersAreRankedForAnySpelling(新)・existingPageStatesWin(今の試験)・右クリックの相手の試験(今の試験に足す)・PageKeyRelocationTests(今の試験)と、前後の計測(PagesPerBookTimingTests。500 ページと 1 万ページ) | CI |
-| R11・B12・R12・B10 | changingTheSceneReplacesTheListAtOnce(新)・aNewSceneStartsAtItsSavedPosition(新)・aNewSceneStartsAtTheSelection(新)・aSavedPositionBeyondTheEndIsBroughtBack(新)・aShelfStartsAtTheTopUnlessLeavingAGroup(新)・aRevealWaitingForGeometryIsDroppedWithTheSelection(新)・savesTheOffset(新)・fallsBackToTheReachableEnd(新)・ignoresEmptyGeometry(今の試験) | CI。見え方は実機の録画 |
+| R11・B12・R12・B10 | changingTheSceneReplacesTheListAtOnce(新)・aNewSceneStartsAtItsSavedPosition(新)・aNewSceneStartsAtTheSelection(新)・aSavedPositionBeyondTheEndIsBroughtBack(新)・aShelfStartsAtTheTopUnlessLeavingAGroup(新)・aRevealWaitingForGeometryIsDroppedWithTheSelection(新)・aRestoredListThatShrinksIsBroughtBack(新)・anOverestimatedRowHeightDoesNotRebuildForever(新) | CI。見え方は実機の録画 |
 | B11 | 無し(閉じる途中の実測は実機でしか届かない) | 実機の録画 |
 | R13・B14・resizablePane | panesYieldToTheCenter(新) | CI。見え方とドラッグは実機 |
 | B13 | 無し(配置は実機) | 実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
@@ -455,7 +456,7 @@
 | 根拠を求められた判断 | 壊れた文書を読むところ 3 つ(メタデータの規則・下書き、置き換えの記録)は変えない | 写しを残す処理は `DocumentFolder.keepAside` で共通化済み。残る差は「在るのに読めない」の扱い(規則だけは保存を止める)で、店ごとに意味が違う。取り出すと行が増える |
 | 根拠を求められた判断 | 監査が挙げた、注意書きで守る 8 か所のうち 5 つは対象にしない | 今のコードを検索した。残っている注意書きは 3 つ(R7)と、設定の宣言(`AppPreferences`。画面の名前は宣言 1 か所だけで、二重ではない) |
 | 根拠を求められた判断 | `--consumed` が「期待値が消えた」と出す 2 つの試験 | `samePathComparesStringsOnly` の 3 つの期待値は、口の名前を変えて panelStartsWhereTheLastOneClosed に全部ある。`aMissingFileGivesNil` は、消した口(`pixelSize(ofFileAt:)`)の 1 行だけ外した。同じ試験の `headerInfo(ofFileAt:)` の期待値は残る |
-| 根拠を求められた判断 | 消した `HomeScrollMemoryTests` の 3 つの試験(waitsUntilTheContentReachesThePosition・savesAfterRestoring・ignoresGeometryBeforeBegin) | 「隠して待つ」仕組みの試験。仕組みを無くした(R12)。位置へ戻ることは `HomeShelfGridTests` の 3 つが実物のグリッドで見る |
+| 根拠を求められた判断 | 消した `HomeScrollMemoryTests` の 4 つの試験(waitsUntilTheContentReachesThePosition・savesAfterRestoring・ignoresGeometryBeforeBegin・ignoresEmptyGeometry) | 「隠して待つ」仕組みの試験。仕組みを無くした(R12)。位置へ戻ることは `HomeShelfGridTests` の 3 つが実物のグリッドで見る |
 | 範囲外 | `CollectionGridView.tile` の右クリックの相手は、セルを組むときに求めるまま | 絞る相手は本ではなくコレクションの数だけ |
 | 範囲外 | 2 冊の場所を入れ替える付け替えは、ページ数の 2 乗のまま(main も同じ) | 行き先の本に行が残っている間だけ起きる。1 冊を空いた場所へ動かすときは起きない |
 

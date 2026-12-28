@@ -32,11 +32,11 @@ WelcomeView(PanelSurface.welcome)                    ← いちばん上の帯(W
  └─ mode == .shelf   → WelcomeLibraryPane(コレクションの画面。→ 14)
     mode == .smart   → SmartLibraryPane(→ 14)
     mode == .browser → FileBrowserPane
-        ├─ HomeLeftPane(幅は 3 つの画面で共通の WelcomeLibraryState.leftPaneWidth)
+        ├─ HomeLeftPane(幅は 3 つの画面で共通の WelcomeLibraryState.leftPaneWidth。幅のドラッグも持つ ―― resizablePane)
         │    ├─ HomeLeftPaneHeader: [◀ 直前の本へ戻る][履歴から開く] | [ファイルブラウザ][スマートライブラリ][コレクション]
         │    ├─ WelcomeSeparator(横)
         │    └─ FileBrowserTreeView(NSOutlineView): ボリューム / ホームフォルダ / よく使う項目 ＋
-        ├─ WelcomeSeparator(縦。幅のドラッグ ―― PaneWidthDragHandle)
+        ├─ WelcomeSeparator(縦)
         └─ 右: 操作列 [‹ › ↑] | 検索欄(中央) | [大きさ(アイコン表示のみ)][アイコン][リスト][並べ替え][インスペクタ]
                FileBrowserListView(NSTableView) / FileBrowserIconView(NSCollectionView)
                FileBrowserPathBar(NSPathControl)

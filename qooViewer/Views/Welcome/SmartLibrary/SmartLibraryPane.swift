@@ -1607,8 +1607,7 @@ private struct SmartCaptionLines<Content: View>: View {
 /// ので、描くのは表紙と同じ `SmartBookThumbnail`(`stack`)。下の文字はシリーズ名と著者(冊数はバッジにあるので書かない。
 /// 2026-09-22、利用者の指示)。押すと束の中の本が並ぶ(SmartLibraryViewState.openedGroup)。
 ///
-/// 著者の束(2026-09-22)も同じ形。下の文字は著者名と、2 行目にその著者のシリーズ(1 つならその名前、複数なら
-/// 「N シリーズ」、シリーズの無い本だけなら出さない)。
+/// 著者の束(2026-09-22)も同じ形。下の文字は著者名だけ(`subtitle`)。
 private struct SmartGroupCell: View {
     let grouping: SmartGrouping
     let name: String

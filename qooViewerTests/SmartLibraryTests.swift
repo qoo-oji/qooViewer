@@ -605,7 +605,7 @@ struct SmartLibraryTests {
         ], shelves: [])
         state.grouping = .series
         state.recompute(now: now)
-        // グリッドはスクロールのたびに、いまの場面の鍵へ位置を控える(HomeScrollRestorer.observe)。
+        // グリッドはスクロールのたびに、いまの場面の鍵へ位置を控える(HomeShelfGrid)。
         state.scrollMemory.save(CGPoint(x: 0, y: 480), for: state.scrollKey(for: .grid))
         state.openedGroup = "月の庭"
         state.recompute(now: now)

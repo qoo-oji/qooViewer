@@ -82,12 +82,8 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
     @State private var scrollPosition = ScrollPosition()
     /// いまの一覧に最初の位置を渡し終えた場面(`startingY`)。
     @State private var placedKey: String?
-    /// 場面は同じまま、最初の位置を渡し直すために作り直した回数。
-    @State private var replacements = 0
     /// 寸法を実測する前に頼まれた「見せる」相手(実測が届いたらやり直す)。
     @State private var pendingReveal: GridRevealRequest<Row.ID>?
-    /// 位置を控える役(HomeScrollMemory)。
-    @State private var scrollRestorer = HomeScrollRestorer()
 
     private var itemWidth: CGFloat { state[keyPath: size] }
     private var spacing: CGFloat { scrollTracker.rowSpacing }
@@ -141,6 +137,8 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
             } set: { scrollPosition = $0 })
             // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker)。
             .onPanelListScroll { newValue in
+                // 位置を控える(HomeScrollMemory)。中身の高さが 0 の実測(捨てる途中)は見ない。
+                if newValue.contentHeight > 0 { scrollMemory.save(CGPoint(x: 0, y: newValue.offsetY), for: scrollKey) }
                 #if DEBUG
                 scrollTracker.columns = columns.count
                 scrollMemory.debugGridTracker = scrollTracker
@@ -154,30 +152,20 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
                     DispatchQueue.main.async { if let pendingReveal { reveal(pendingReveal) } }
                 }
             }
-            // 位置を控える(HomeScrollRestorer)。
-            .onScrollGeometryChange(for: HomeScrollRestorer.Metrics.self) { geometry in
-                HomeScrollRestorer.Metrics(geometry)
-            } action: { [scrollMemory, scrollKey] _, metrics in
-                if let y = scrollRestorer.observe(metrics, key: scrollKey, memory: scrollMemory) {
-                    // 中身より下を指した ScrollView は、後から動かしても直らない。届く所を控えて作り直す。
-                    DispatchQueue.main.async {
-                        scrollMemory.save(CGPoint(x: 0, y: y), for: scrollKey)
-                        placedKey = nil
-                        replacements += 1
-                    }
-                }
-            }
             .onAppear {
-                scrollPosition = ScrollPosition(y: startingY(in: proxy.size))
-                scrollRestorer.begin()
+                let y = startingY(in: proxy.size)
+                scrollPosition = ScrollPosition(y: y)
                 placedKey = scrollKey
                 pendingReveal = nil
+                // 作った時に渡した位置は、SwiftUI が持ち続ける: 中身がそこまで届かなくても・後から短くなっても直らず、何も描かれない
+                // ことがあった。置いた後に同じ位置へ動かし直すと手放し、届く所に収まる(2026-12-28 のレビュー。試験で測った)。
+                DispatchQueue.main.async { scrollPosition.scrollTo(y: y) }
             }
             // 場面(ライブラリ・コレクション・棚・束)が変わったら ScrollView ごと作り直す(2026-12-28、利用者の報告と実機)。
             // - 最初の位置(`startingY`)を渡せるのは作った時だけ。後から動かすと、先頭のコマが見える
             // - 同じ ScrollView のまま中身が短くなると、SwiftUI の覚えている位置だけが中身の下端より下に残り、何も描かれないことがあった
             // - Lazy コンテナは中身が総入れ替えになっても前に作ったセルを手放さないので、前の場面のカバーもここで手放す
-            .id("\(scrollKey)-\(replacements)")
+            .id(scrollKey)
         }
         // ピンチで大きさを変える(ユーザー要望 2026-09-13。ページ一覧パネルと同じ操作)。
         .welcomeGridPinch(scrollBox: marquee.scrollBox, resizing: state, size, in: sizeRange)
