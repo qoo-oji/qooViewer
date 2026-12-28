@@ -51,6 +51,8 @@ struct SidePanelView: View {
     @Environment(\.windowNotice) private var windowNotice
     @ObservedObject var folderState: SidePanelBrowserState
     var bookContentsState: BookContentsBrowserState?
+    /// 下段の一覧を用意している間(最初の 1 冊では `bookContentsState` がまだ無い)。上下の分かれ目を先に決めておく。
+    var isPreparingBookContents = false
     /// パネルの幅。ContentViewが@Stateとして保持し、Bindingで渡す(ドッキング表示・
     /// ホバーオーバーレイ表示のどちらでも同じ幅を共有するため)。ビューア側の端にある
     /// ドラッグハンドルでユーザーが調整できる。
@@ -205,11 +207,16 @@ struct SidePanelView: View {
     /// ブラウザモード(従来のサイドパネル)の中身。
     @ViewBuilder
     private var browserModeBody: some View {
-        if let bookContentsState {
-            splitSections(
-                $topSectionFraction, top: folderSection,
-                bottom: BookContentsSectionView(state: bookContentsState, onOpen: open, dismiss: dismiss)
-            )
+        if bookContentsState != nil || isPreparingBookContents {
+            splitSections($topSectionFraction, top: folderSection, bottom: ZStack {
+                if let bookContentsState {
+                    BookContentsSectionView(state: bookContentsState, onOpen: open, dismiss: dismiss)
+                        // 用意している間は前の本の行なので、押しても右クリックしても何も起きない(書庫の鍵は中のパスで、今の本に一致しうる)。
+                        .allowsHitTesting(!isPreparingBookContents)
+                        .id(ObjectIdentifier(bookContentsState))
+                }
+                if isPreparingBookContents { DelayedProgressIndicator(boxed: true) }
+            })
         } else {
             folderSection
         }

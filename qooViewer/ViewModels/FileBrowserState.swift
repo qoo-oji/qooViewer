@@ -163,6 +163,8 @@ final class FileBrowserState: ObservableObject {
     }
 
     private var savedTreeState: SavedTreeState?
+    /// ツリーが最後に読んだボリューム(並べた後)。作り直したツリーはここから始める ―― 読み終えるまで無いと、出てから下の行がずれる。
+    var treeVolumes: [FileBrowserEntry] = []
 
     /// 捨てるツリーの開き具合と位置を控える。
     func saveTreeState(_ saved: SavedTreeState) {

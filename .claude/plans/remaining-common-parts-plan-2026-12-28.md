@@ -35,6 +35,8 @@
 | B11 | コレクションを開き直すと、ときどき前に見ていた位置から出る | いつも先頭から(決まりどおり) | 画面 | コレクション | docs/14 |
 | B14 | 幅 900 のウインドウでホームの左ペインとインスペクタを広げると、両端がはみ出し、中央が潰れて隣に重なる | 入る幅まで左右が縮む(選んだ幅は保存したまま) | 画面 | ホームの 3 画面 | docs/14 |
 | B15 | サイドパネルを出したまま本を開いて戻ると、ホームのグリッドが別の位置で出る。本を開く瞬間、ホームの横にパネルが 1 コマ割り込む | 離れた位置へ戻る。パネルはビューアと一緒に出る | 画面 | ホームから本を開くとき | docs/09 |
+| B16 | 本を替えるたびに、サイドパネルの下段が数コマ消えて上段が全高へ広がる | 上下の分かれ目は動かず、下段は次の本の最上位の一覧ができた時に替わる(今のページが章の中なら、今までどおり続けて章の一覧へ。遅い本では前の一覧の上に回転表示) | 画面 | サイドパネルのブラウザモード | docs/09 |
+| B17 | ファイルブラウザへ替えるたびに、ツリーの「ボリューム」が遅れて出て下の行がずれる | 前に読んだボリュームが最初から並ぶ | 画面 | ファイルブラウザのツリー(2 回目以降) | docs/15 |
 | B7 | コレクションで、最後に触った表紙が選択から外れているとき(Cmd+クリックで外した後など)に文字を打つと、外した表紙の次から探す | スマートライブラリ・ファイルブラウザと同じく、選んでいる最初の表紙の次から探す | 画面 | コレクションの一覧・中 | docs/14-library-collections.md:1579-1581 |
 | B8 | 名前の前後に空白がある項目の名前を 1 件だけ変えて Cmd+Z で戻すと、前後の空白が落ちた名前になる | まとめて変えたときと同じく、元の名前のとおりに戻る | ユーザーのファイルの名前 | ファイルブラウザ | docs/15-file-browser.md(記述は無い) |
 
@@ -393,6 +395,22 @@
 | qooViewerTests/HomeShelfGridTests.swift | グリッドの最初の位置の試験 | テスト |
 | qooViewer/ViewModels/SmartLibraryViewState.swift | pruneSelection | `set` の新しい形に合わせる(R11) |
 | qooViewer/Views/ContentView.swift | isSidePanelSuppressedForWelcome | ビューアに替わるまで抑える(B15) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | isReleased | 手放した後も一覧は残す(B16) |
+| qooViewer/Views/SidePanelView.swift | isPreparingBookContents | 下段を用意している間も上下の分かれ目を保ち、前の一覧は押せなくする(B16) |
+| qooViewer/Views/SidePanelView.swift | browserModeBody | 同上(B16) |
+| qooViewer/Views/ContentView.swift | updateBookContentsBrowserForCurrentBook | 前の一覧を残し、次の一覧ができてから替える(B16) |
+| qooViewer/Views/ContentView.swift | isSidePanelBrowserModeOnScreen | 本が決まった時点から読み始める(B16) |
+| qooViewer/Views/ContentView.swift | installBookContentsBrowser | 設定は用意の前に入れる(B16) |
+| qooViewer/Views/ContentView.swift | sidePanelView | 用意中かを渡す(B16) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | releaseResources | 一覧を残す(B16) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | reload | 手放した後は動かない(B16) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | revealCurrentPage | 手放した後は動かない(B16) |
+| qooViewer/ViewModels/BookContentsBrowserState.swift | isExcludedPage | 手放した後は淡くしない(B16) |
+| qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | applyVolumes | 新。読んであるボリュームを根に並べる。呼ぶのは start と reloadVolumes(B17) |
+| qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | start | 前に読んだボリュームから始める(B17) |
+| qooViewer/Views/FileBrowser/FileBrowserTreeView.swift | reloadVolumes | 並べる所を applyVolumes へ(B17) |
+| qooViewerTests/BookContentsBrowserStateTests.swift | aReleasedListingStaysVisible | 新。B16 |
+| qooViewer/ViewModels/FileBrowserState.swift | treeVolumes | ツリーが最後に読んだボリューム(B17) |
 | qooViewer/Views/Welcome/PaneWidthDragHandle.swift | resizablePane | 幅・掴みどころ・縮み方を 1 つにする(呼ぶのはサイドパネル・ホームの左ペイン・インスペクタ。R13・B14) |
 | qooViewer/Views/Welcome/PaneWidthDragHandle.swift | ResizablePane | 上の中身(R13) |
 | qooViewer/Views/Welcome/HomeLeftPaneHeader.swift | body | 3 画面が別々に付けていた幅と掴みどころを持つ(R13) |
@@ -438,6 +456,8 @@
 | B11 | 無し(閉じる途中の実測は実機でしか届かない) | 実機の録画 |
 | R13・B14・resizablePane | panesYieldToTheCenter(新) | CI。見え方とドラッグは実機 |
 | B15 | 無し(本を開く瞬間のコマと位置は実機) | 実機(録画と制御口。main と今を同じ手順で比べた) |
+| B16・isReleased | aReleasedListingStaysVisible(新)・releasingWhileOpeningDiscardsTheResult(空ではなく、手放した時点の一覧のまま) | CI。コマの並びは実機(録画) |
+| B17・treeVolumes | 無し(ツリーの最初のコマは実機) | 実機(録画) |
 | B13 | 無し(配置は実機) | 実機(幅 900・1300、左右の置き方、ドラッグ、隠す設定) |
 | B9 | replacingTheSelectionKeepsOrPicksTheStart(新) | CI |
 | forEachElement | readsMatroskaDimensions(今の試験)・rejectsBrokenMatroska(今の試験)・keepsValuesReadBeforeABrokenElement(新) | CI |

@@ -100,7 +100,7 @@ struct ContentView: View {
     /// 本の中身ブラウザを裏で用意している最中の作業(BookContentsBrowserState.make(book:))。本が替わったら取り消す。
     @State private var bookContentsBrowserTask: Task<Void, Never>?
     /// `bookContentsBrowser`(と作っている最中の`bookContentsBrowserTask`)がどの本のものか。下段が見えていない間は作らないので、
-    /// 見えたときに「この本のぶんをもう作ったか」を確かめるのに使う(PDF・EPUB は作っても nil なので、nil かどうかでは分からない)。
+    /// 見えたときに「この本のぶんをもう作ったか」を確かめるのに使う(開けない書庫は作っても nil なので、nil かどうかでは分からない)。
     @State private var bookContentsBrowserBookID: String?
 
     // MARK: - サイドパネルの行の右クリックからのリネーム・削除(ユーザー要望)
@@ -1450,7 +1450,8 @@ struct ContentView: View {
     /// たび・ページ送りのたびに走っていた。出たときに追いつく(`SidePanelBrowserState.setVisible` /
     /// `syncBookContentsBrowserWithScreen`)。
     private var isSidePanelBrowserModeOnScreen: Bool {
-        guard preferences.sidePanelFeatureEnabled, !isSidePanelSuppressedForWelcome,
+        // 本が決まったら、ビューアに替わる前(パネルはまだ出ない。isSidePanelSuppressedForWelcome)から読み始める。
+        guard preferences.sidePanelFeatureEnabled, appState.currentBook != nil || welcomeLibrary.mode == .classic,
               preferences.sidePanelMode == .browser else { return false }
         return !appState.hideSidePanel || appState.edgeReveal.isShown(.sidePanel)
     }
@@ -1500,6 +1501,7 @@ struct ContentView: View {
         SidePanelView(
             folderState: sidePanelBrowser,
             bookContentsState: bookContentsBrowser,
+            isPreparingBookContents: bookContentsBrowserTask != nil,
             width: $sidePanelWidth,
             // 背景のすりガラスのぼかし方の使い分け(SidePanelView.isDockedのコメント参照)。
             isDocked: isDocked,
@@ -1611,23 +1613,30 @@ struct ContentView: View {
         bookContentsBrowser?.releaseResources()
         bookContentsBrowserTask?.cancel()
         bookContentsBrowserTask = nil
-        bookContentsBrowser = nil
         bookContentsBrowserBookID = nil
-        guard let book = appState.currentBook else { return }
         // 下段が見えていなければ作らない(書庫の本なら書庫をもう 1 度開いて一覧を取り、本を読んでいる間ずっと開いたままにする)。
         // 見えたときに syncBookContentsBrowserWithScreen が作る(isSidePanelBrowserModeOnScreen のコメント)。
-        guard isBookContentsPaneOnScreen else { return }
+        // PDF/EPUB の本には下段が無い(BookContentsBrowserState.init)。
+        guard isBookContentsPaneOnScreen, let book = appState.currentBook, book.pageOrderSource != .document else {
+            bookContentsBrowser = nil
+            return
+        }
         bookContentsBrowserBookID = book.id
         // 最上位の一覧(書庫の本)は裏で取る(BookContentsBrowserState.make(book:) のコメント。ネットワークボリューム上の本で
-        // メインスレッドが数秒止まった)。用意ができるまで下段は出さない ―― 前の本の一覧を残すと、別の本の行を押せてしまう。
+        // メインスレッドが数秒止まった)。用意ができるまでは手放した前の一覧を出しておく(押せない)。外すと、上段が全高へ広がって戻る
+        // のが本を替えるたびに見えた(2026-12-28 の実機)。
         let bookID = book.id
         bookContentsBrowserTask = Task { @MainActor in
             let newBrowser = await BookContentsBrowserState.make(book: book)
+            newBrowser?.preferences = preferences
+            newBrowser?.pageOrder = pageOrderMap()
+            await newBrowser?.waitUntilListed()
             // 用意している間に本が替わった・閉じた(同じ本を開き直した場合も、そちらの作業が作り直す)。
             guard !Task.isCancelled, appState.currentBook?.id == bookID else {
                 newBrowser?.releaseResources()
                 return
             }
+            bookContentsBrowserTask = nil
             installBookContentsBrowser(newBrowser)
         }
     }
@@ -1647,7 +1656,6 @@ struct ContentView: View {
 
     /// 用意できた本の中身ブラウザを据える(updateBookContentsBrowserForCurrentBook の続き)。
     private func installBookContentsBrowser(_ newBrowser: BookContentsBrowserState?) {
-        newBrowser?.preferences = preferences
         // 一覧の並びを本のページ順に合わせる(BookContentsBrowserState.pageOrder参照)。
         newBrowser?.pageOrder = pageOrderMap()
         bookContentsBrowser = newBrowser

@@ -53,6 +53,26 @@ struct BookContentsBrowserStateTests {
         #expect(nestedBrowser.resolveImageClick(on: nestedKept, bookPages: nestedShown) == .jumpToPage(1))
     }
 
+    /// 本を替える間、手放した前の一覧をパネルに出しておく(2026-12-28)。押せなくするのは画面の側(SidePanelView)。
+    @Test("手放した後も一覧の行は残り、並び・今のページを渡しても動かない")
+    func aReleasedListingStaysVisible() async throws {
+        let temporary = try TemporaryDirectory("contents-released")
+        let directory = temporary.file("book")
+        try FixtureFolder.make(at: directory, pages: [.init("001.png", number: 1), .init("002.png", number: 2)])
+        let book = try await FixtureBook.load(directory)
+        let browser = try #require(await BookContentsBrowserState.make(book: book))
+        await browser.waitUntilListed()
+        let rows = browser.entries
+        #expect(rows.map(\.displayName) == ["001.png", "002.png"])
+        browser.releaseResources()
+        browser.pageOrder = [book.pages[1].sortKey: 0]
+        browser.revealCurrentPage(sortKeys: [book.pages[1].sortKey])
+        await browser.waitUntilListed()
+        #expect(browser.entries == rows)
+        #expect(browser.highlightedMatchKeys.isEmpty)
+        #expect(!browser.isExcludedPage(rows[0], bookPages: []))
+    }
+
     /// 2026-10-04 の監査 SP-6。以前は踏み込みの失敗も一覧の代わりに出すエラー文にしていて、階層は動いていないのに一覧が消え、
     /// ルートでは戻る手段が無かった。
     @Test("踏み込めない行(読めない EPUB)を押しても、一覧はそのまま残り、知らせだけが出る")
@@ -242,7 +262,7 @@ struct BookContentsBrowserStateTests {
         browser.navigate(chapter)
         browser.releaseResources()
         await browser.waitUntilListed()
-        #expect(browser.entries.isEmpty)
+        #expect(browser.entries.map(\.displayName) == ["ch01.cbz", "ch02.cbz"], "手放した時点の一覧のまま")
         #expect(!browser.canGoBack)
     }
 }
