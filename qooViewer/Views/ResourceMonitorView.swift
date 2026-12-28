@@ -267,11 +267,13 @@ private struct RecordingBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button {
+            IconOnlyButton(
+                systemImage: sampler.isRecording ? "stop.circle.fill" : "record.circle",
+                help: sampler.isRecording ? "Stop Recording" : "Start Recording"
+            ) {
                 sampler.setRecording(!sampler.isRecording)
-            } label: {
-                Image(systemName: sampler.isRecording ? "stop.circle.fill" : "record.circle")
-                    .panelIconButtonLabel(isHighlighted: sampler.isRecording)
+            } icon: {
+                $0.panelIconButtonLabel(isHighlighted: sampler.isRecording)
                     // ON中は地がColor.primary。重ね色がそれと同じ色だと地が溶けて
                     // 「計測中」であることが伝わらないので、縁を付ける。
                     .panelOutlinedAccent(
@@ -280,7 +282,6 @@ private struct RecordingBar: View {
                     )
             }
             .buttonStyle(.borderless)
-            .toolTip(sampler.isRecording ? "Stop Recording" : "Start Recording")
 
             Group {
                 if sampler.isRecording, let startedAt = sampler.recordingStartedAt {

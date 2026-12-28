@@ -1317,18 +1317,21 @@ struct PanelNavigationButtons: View {
 /// 同じアイコン・同じ形にする)。名前はツールチップで出す。切り替えではないボタン(「ホームへ戻る」・ホームの左ペインの「履歴から開く」
 /// 「本を開く…」)も同じ見た目で、`isSelected` を渡さず `width` で正方形にする。
 struct PanelModeIconButton: View {
-    @Environment(\.locale) private var locale
     let systemImage: String
     var isSelected = false
     let help: String.LocalizationValue
+    /// 読み上げの名前(nil なら `help`)。
+    var name: String.LocalizationValue?
     var height: CGFloat = 30
     /// 幅(nil なら並びの幅を等分する)。
     var width: CGFloat?
+    /// 選んでいないときの地。
+    var idle = Color.primary.opacity(0.07)
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
+        IconOnlyButton(systemImage: systemImage, help: help, name: name, action: action) {
+            $0
                 // アイコンだけになったぶん、以前(13pt)より一回り大きくして
                 // 何のモードか判別しやすくする。
                 .font(.system(size: 15, weight: .medium))
@@ -1338,13 +1341,10 @@ struct PanelModeIconButton: View {
                 .panelOutlinedContent(isEnabled: !isSelected)
                 .frame(minWidth: width, maxWidth: width ?? .infinity)
                 .frame(height: height)
-                .selectionFill(isSelected, idle: Color.primary.opacity(0.07))
+                .selectionFill(isSelected, idle: idle)
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .toolTip(help)
-        // 輪郭が絵を重ねて描くので、読み上げの名前は明示する(付けないと「ボタン」としか読まれなかった。2026-09-22 の実機検証)。
-        .accessibilityLabel(Text(verbatim: locale.text(help)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

@@ -190,7 +190,7 @@ struct WriteSideTests {
         _ = try temporary.directory("qooViewer-\(ProcessInfo.processInfo.processIdentifier)")
         try Data("x".utf8).write(to: temporary.file("\(UUID().uuidString).cbz"))
         try Data("x".utf8).write(to: temporary.file("other.txt"))
-        TemporaryFileStore.removeStaleSessionDirectories(in: temporary.url)
+        FileSystem.onCurrentThread { TemporaryFileStore.removeStaleSessionDirectories(in: temporary.url, using: $0) }
         #expect(Self.names(in: temporary.url) == ["other.txt", "qooViewer-\(ProcessInfo.processInfo.processIdentifier)"])
     }
 

@@ -22,7 +22,7 @@
 | B2 | フォルダが Finder で動いたと分かっても、自動リネームの「元の名前に戻した項目」とフォルダのアクセス権の一覧は古い場所のまま。戻した項目はまた名前を変えられうる。アクセス権は、起動かボリュームの着脱まで「許可なし」と答える | どちらもその場で付いていく。自動リネームの対象フォルダも付いていき、名前が変わる項目があれば確認してから動く(2026-12-27 に利用者の合意で改めた。よく使う項目の中の対象フォルダだけが動いたときは、今のまま移動の提案で尋ねる) | 保存データ(除外の一覧)・画面 | 自動リネーム、環境設定「フォルダのアクセス権」 | docs/06-persistence.md:323-326。docs/15-file-browser.md:1672 |
 | B3 | 「保存データの削除」は、ビューアで開いている本の保存データも消す。その本は、閉じるまで読書位置を保存できない | 開いている本は残し、確認の文に「1 冊はビューアで開いているため、保存データを残します。…」を添える(シークレットフォルダの設定と同じ文)。選んだ本がすべて開いているときは、その文だけを出して消さない。消す口の中で残すので、自動の片付け(本ではないフォルダの掃除・置き換えられた本)でも、開いている本は残る | 画面・保存データ | 環境設定「リセット」の「保存データの削除」、自動の片付け | docs/08-export-and-import.md:429。MANUAL.md:2754 の節 |
 | B4 | 「履歴の削除」のウインドウを閉じて開き直すと、前の選択・検索・削除の確認が残る | 残らない(「保存データの削除」と同じ) | 画面 | 環境設定「リセット」の「履歴の削除」 | docs/03-architecture.md:198-201。docs/08-export-and-import.md:432 |
-| B5 | 「保存データの書き出し」のウインドウを開き直すと、前回の「書き出しました」やエラーが残る | 残らない(読み込みのウインドウと同じ)。チェックした種類は今のまま残る | 画面 | 保存データの書き出し | docs/03-architecture.md:198-201 |
+| B5 | 「保存データの書き出し」のウインドウを開き直すと、前回の「書き出しました」やエラーが残る | 残らない(読み込みのウインドウと同じ)。書き出しの途中で閉じた回の結果は、次に開いたときに見える。チェックした種類は今のまま残る | 画面 | 保存データの書き出し | docs/03-architecture.md:198-201 |
 | B6 | スマートライブラリの対象に本のフォルダを足そうとしたとき: 「フォルダを追加…」は何でも足す(直下が画像だけのフォルダでは何も並ばない)。ドロップは音だけ。サイドパネルは下に短く言う。ファイルブラウザは、全部が本ならダイアログ、ほかに足せたものがあれば何も言わない | どの入口も足さず、画面の下に「「〈名前〉」は本なので、対象フォルダにできません。」と出す。「フォルダを追加…」だけは、足せば本が 1 冊でも並ぶフォルダ(画像フォルダの本の本棚など)は今のとおり足す(2026-12-27 のレビューで改めた)。ファイルブラウザのダイアログは無くなる。「フォルダを追加…」で選んだ応答しない場所のフォルダも、足さずに言う。すでに対象のフォルダだけを選んだ・落としたときは「すでに対象フォルダです」と言う(今はパネルが無言、ドロップが音だけ)。パネルで選び直すと読む許可が付くのは今のまま。ファイルだけを落としたときの音も今のまま | 画面・保存データ(対象フォルダ) | スマートライブラリ、ファイルブラウザ、サイドパネル | docs/14-library-collections.md:1612-1618。docs/15-file-browser.md:1015-1019。MANUAL.md:1145・1342 |
 | B7 | 保存データの読み込みで、スマートライブラリの対象は、同じ場所でも書き方が違うと(`/private/var/…` と `/var/…` など)別のフォルダとして 2 行になる。よく使う項目と自動リネームの対象は、以前の書き方の行が手元に残っているときだけ同じことが起きる | 1 行のまま。ふつうのフォルダでは今と変わらない | 保存データ | 保存データの読み込み、自動リネームの設定 | docs/08-export-and-import.md:355-366 |
 | B8 | 履歴・コレクション・グループの削除を取り消すまでの間に、その本や自動登録フォルダを移す・名前を変えると、古い場所で戻る | 新しい場所で戻る(ブックマークの取り消しと同じ)。コレクションの本の題も、ファイル名のままのものは新しい名前になる | 保存データ | 編集メニューの「取り消す」 | docs/09-ui-and-windows.md:969-976。MANUAL.md:989 の節 |
@@ -33,7 +33,7 @@
 | B13 | コレクションの札の絵の控えは、枚数で刈り込む | 使っている量で刈り込む(ほかのディスクのキャッシュと同じ) | 作り直せるデータ | 無し(見た目は同じ) | docs/14-library-collections.md |
 | B14 | 本棚の PageUp / PageDown は、画面にちょうど収まる行数のとき 1 行少なく動く。選んだ行が画面より高いとき、下端に合わせる。落とす先の枠は、面によって輪郭の無いものがある | ファイルブラウザと同じ(収まる行数だけ動く・上端に合わせる・どの面でも輪郭が付く)。ページ一覧の行も同じ | 画面 | 本棚、ページ一覧、落とす先 | docs/14-library-collections.md。docs/09-ui-and-windows.md |
 | B15 | カバーの切り出し位置を変えても、インスペクタのコレクションの札だけは次に作り直すまで古い絵 | すぐ描き直す(本棚の札と同じ) | 画面 | インスペクタ | docs/14-library-collections.md |
-| B16 | 細かな見た目が同じ部品の間で違う: 形式の名前「7z」と「CB7」が別に並ぶ・閉じるだけのシートの一部が Esc で閉じない・何も選んでいないインスペクタの案内のアイコンと余白・拡大率の表示の地・スマートコレクションの左の列の省略(末尾)・検索欄の × に読み上げ名の無いものがある・一覧の「一致なし」が表紙の読み込みに無い | 1 つの形にそろえる(「7z / CB7」・Esc で閉じる・40pt と 16pt・知らせと同じ地・中央で省略・読み上げ名あり・「一致する本がありません」を出す) | 画面 | 書き出し、シート、インスペクタ、ビューア、スマートライブラリ、検索欄、表紙の読み込み | docs/09-ui-and-windows.md |
+| B16 | 細かな見た目が同じ部品の間で違う: 形式の名前「7z」と「CB7」が別に並ぶ・閉じるだけのシートの一部が Esc で閉じない・何も選んでいないインスペクタの案内のアイコンと余白・拡大率の表示の地・スマートコレクションの左の列の省略(末尾)・検索欄の × やアイコンだけのボタンに読み上げ名の無いものがある・一覧の「一致なし」が表紙の読み込みに無い | 1 つの形にそろえる(「7z / CB7」・Esc で閉じる・40pt と 16pt・知らせと同じ地・中央で省略・読み上げ名あり・「一致する本がありません」を出す) | 画面 | 書き出し、シート、インスペクタ、ビューア、スマートライブラリ、検索欄、表紙の読み込み | docs/09-ui-and-windows.md |
 | B17 | メタデータの編集の「すべて選択」は、全部選ぶと「選択を解除」に変わる | チェックのトグルになる(ほかの一覧のウインドウと同じ) | 画面 | メタデータの編集 | docs/09-ui-and-windows.md |
 | B18 | 画像 1 枚の本を「このアプリケーションで開く」・ドラッグで渡すと、フォルダとして扱う。規則の試し読みは「vol.3」の 3 を拡張子とみなして落とす。表紙の読み込みで待つ間にシークレットフォルダへ移った本は「取り込めなかった」に数える | ファイルとして扱う。落とさない。シークレットフォルダの本として別に数える | 画面 | ホーム、メタデータの規則、表紙の読み込み | docs/14-library-collections.md |
 | B19 | フォルダの本を最後に開いていたとき、Finder でそのフォルダを見ただけで(更新日時が変わる)、次の起動で前回の本が開かない | 開く。フォルダの本は更新日時を比べない(本を開くときの確かめと同じ部品) | 画面 | 起動時に前回の本を開く設定 | docs/06-persistence.md |
@@ -44,7 +44,7 @@
 | B24 | 「情報を見る」と自動リネームの記録は、日時の形がほかの画面と違う | ほかと同じ形(情報は長い日付、記録は一覧の形に秒まで。今日・昨日は言葉) | 画面 | 情報を見る、自動リネームの記録 | docs/09-ui-and-windows.md |
 | B25 | 並べ替え用の数の無い巻は、前後に空白があると末尾に並び、メタデータの編集では 10 が 2 の前に来る | 絞り込みと同じ読み方で、数として並ぶ | 画面 | スマートライブラリ、メタデータの編集 | docs/14-library-collections.md |
 | B26 | 表紙の大きさを変えた後、帯で余白だけを囲んでも、見えていない本が選ばれることがある(続けて削除すると、その本もコレクションから外れる)。矢印キーで選んだ表紙の下が切れることがある(2026-12-28 の実機。main から) | 帯に触れた本だけが選ばれる。選んだ表紙の全体が見える | 画面 | コレクションの一覧、コレクションの中、スマートライブラリ | docs/14-library-collections.md |
-| B26 | コードの量 | アプリの Swift は 1,886 行減る。1 か所にまとめた部品のぶん、型の宣言は 20、func は 36 増える | 無し(コードだけ) | 無し | 無し |
+| B26 | コードの量 | アプリの Swift は 1,994 行減る。1 か所にまとめた部品のぶん、型の宣言は 20、func は 27 増える | 無し(コードだけ) | 無し | 無し |
 
 ## 表 3 窓口の形
 
@@ -573,6 +573,50 @@
 | qooViewer/Views/Welcome/WelcomeSearchField.swift | showsClearButton | 足した。上の部品の欄・値(呼び出しは型を通す) |
 | qooViewer/Views/WindowMouseExitAccessor.swift | trackMouse | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 5: LoupeOverlayView.dismantleNSView・LoupeOverlayView.updateTrackingAreas・LoupeOverlayView.viewDidMoveToWindow・WindowMouseExitAccessor.updateTrackingAreas ほか |
 | qooViewer/Views/WindowSheet.swift | handler | 足した。同じ仕事を写していた所をまとめた形で、呼び出し元 2: WindowSheet.begin・WindowSheet.run |
+| qooViewer/Services/FileSystem/FileCopyEngine.swift | copy | 使う: `FileAccess.info`。3 回目のレビューの 3(写し終えた後の確かめで中止したら、中止として返す) |
+| qooViewer/Services/FileSystem/FileCopyEngine.swift | statusCallback | 使う: `FileAccess.kind(of:)` |
+| qooViewer/Services/FileSystem/PendingItem.swift | complete | 使う: `FileAccess.kind(of:)` |
+| qooViewer/Services/FileSystem/PendingItem.swift | createFolder | 使う: `FileAccess.kind(of:)` |
+| qooViewer/Services/FileSystem/PendingItem.swift | didCreate | 使う: `FileAccess.kind(of:)` |
+| qooViewer/Services/Archives/CentralDirectoryZipReader.swift | kind | 使う: `FileAccess.kind(of:)` |
+| qooViewer/Services/Archives/ZipCompressor.swift | stampFields | 使う: `MoveVerification.stampFields`(自分で並べた項目を消した) |
+| qooViewer/Services/FileSystem/Listing.swift | requireFolder | 使う: `FileAccess.kind(of:)` |
+| qooViewer/Services/FileSystem/MoveVerification.swift | init | 使う: `FileAccess.info`(`lstat` から作る口を消す) |
+| qooViewer/Services/FileSystem/MoveVerification.swift | stamp | 使う: `FileAccess.info`(`lstat` から作る口を消す) |
+| qooViewer/Services/FileSystem/MoveVerification.swift | stampFields | 姿を比べるのに要る項目。`FileCopyEngine` と `ZipCompressor` が使う。同じ並びは他に無し |
+| qooViewer/Services/FileSystem/Volumes.swift | prepareAtLaunch | 使う: `FileAccess.list`・`forEachItem`(窓口を渡す) |
+| qooViewer/Services/Persistence/StorageUsageScanner.swift | resourceKeys | 消す(`DiskFootprint.bytes(_ info:)` を使う) |
+| qooViewer/ViewModels/LayoutStore.swift | clearShelfCover | 触れない(`--consumed` が、すぐ上の関数の変更をこの名前で数える) |
+| qooViewer/ViewModels/LayoutStore.swift | replaceShelfCover | 3 回目のレビューの 1(書けない本なら元の画像に触れない) |
+| qooViewer/ViewModels/LayoutStore.swift | setShelfCoverPageKey | 3 回目のレビューの 1(判定を `replaceShelfCover` へ移す) |
+| qooViewer/Views/BookmarkListView.swift | moveButton | 使う: `IconOnlyButton` |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorTagsSection.swift | removeTitle | 消す(`IconOnlyButton` を使う) |
+| qooViewer/Views/WindowSheet.swift | (ファイルの先頭) | 使う: `NotificationCenter.onMain` |
+| qooViewer/Views/WindowSheet.swift | chain | 触れない(`--consumed` が、近くの変更をこの名前で数える) |
+| qooViewer/Views/WindowSheet.swift | init | 使う: `NotificationCenter.onMain` |
+| qooViewer/Views/WindowSheet.swift | stop | 使う: `NotificationCenter.onMain`(購読の解除は持ち主の解放に任せる) |
+| qooViewerTests/FileOperations/FileOperationServiceTests.swift | (ファイルの先頭) | テスト |
+| qooViewerTests/Support/RecordsKeptForTesting.swift | (ファイルの先頭) | テスト |
+| qooViewer/Views/PanelIconButtonLabel.swift | body | 使う: `IconOnlyButton` |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorToggleButton.swift | body | 使う: `PanelViewModeButton` の `name` |
+| qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift | (ファイルの先頭) | 使う: `NotificationCenter.onMain` |
+| qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift | applyWindowDimming | 使う: `NotificationCenter.onMain` |
+| qooViewer/Views/FileBrowser/FileBrowserAppKitParts.swift | observers | 使う: `NotificationCenter.onMain` |
+| qooViewer/Views/FileBrowser/FileBrowserPane.swift | name | `PanelViewModeButton` の読み上げの名前(`PanelModeIconButton` へ渡す) |
+| qooViewer/Views/Settings/SettingsControls.swift | icon | `IconOnlyButton` の絵に掛けるもの(輪郭・枠)。使う側の差を部品の中で受ける |
+| qooViewer/Views/SidePanelView.swift | idle | `PanelViewModeButton` の中身を `PanelModeIconButton` にまとめる |
+| qooViewer/Views/SidePanelView.swift | name | 読み上げの名前(`IconOnlyButton` へ渡す) |
+| qooViewer/Views/Welcome/CollectionDetailView.swift | backButton | 使う: `IconOnlyButton` |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift | addButton | 消す(`iconButton` を直に呼ぶ) |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift | header | 使う: `IconOnlyButton` |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift | iconButton | 使う: `IconOnlyButton` |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift | lineField | 使う: `IconOnlyButton` |
+| qooViewer/Views/Welcome/Inspector/HomeInspectorMetadataSection.swift | moveButtons | 使う: `IconOnlyButton` |
+| qooViewer/Views/Welcome/SmartLibrary/SmartLibraryPane.swift | header | 使う: `PanelIconButton` |
+| qooViewer/Views/WindowActivationClick.swift | noteBecameMain | 消す(`onMain` を使う) |
+| qooViewer/Views/WindowActivationClick.swift | noteResignedMain | 消す(`onMain` を使う) |
+| qooViewer/Views/WindowActivationClick.swift | observers | 使う: `NotificationCenter.onMain` |
+| qooViewer/Views/WindowActivationClick.swift | viewWillMove | 使う: `NotificationCenter.onMain` |
 
 ## 表 6 確かめ
 
@@ -596,6 +640,7 @@
 | B11 | booksMovedWhileBeingProbedAreNotRegisteredAtTheOldPath(メタデータの自動の登録。調べている間)、booksMovedWhileBeingWrittenAreNotRegisteredAtTheOldPath(同。書いている間)、booksMovedWhileReadingGetNoCover(表紙の読み込み)、coversFollowABookMovedWhileSaving(カバーの指定 3 つ)、aBookMovedWhileMeasuringGetsNoLayoutAtTheOldPath(レイアウトの範囲の適用)、collectionAddsFollowAMove(コレクションへの追加)、bookmarksForUnopenedBooksFollowAMove(ブックマークの追加)、importsFollowAMove(保存データの読み込み 4 種)。コレクション・ブックマークの追加と保存データの読み込みのほかは、直す前のコードで落ちた | CI |
 | B12 | libraryNamesAreUniqueAcrossTheWholeApp(名前の前後の空白と改行) | CI |
 | B13 | trimmingDropsTheOldestFilesFirst(どのキャッシュも使う刈り込み) | CI |
+| 3 回目のレビューの 1 | aCoverThatIsNotWrittenLeavesTheCurrentImage(取り込みの間に本がシークレットフォルダへ移ったら、今の表紙の画像が残り、作った複製は消える) | CI |
 | B14・B15・B16・B17 | (自動のテストは無い。理由は表 7) | 実機。見た目と操作は動かさないと確かめられない。始める前に声をかける |
 | B18 | bookFileNameRules(「vol.3」を落とさない)、revealPlanForBooks(画像 1 枚の本はファイル)、secretFolderBooksGetNoCover(シークレットフォルダへ移った本) | CI |
 | B19 | aFolderIsComparedByPageCountOnly(フォルダの本は更新日時を比べない)。起動し直して開くことは実機 | CI と実機 |

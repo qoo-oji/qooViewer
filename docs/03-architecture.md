@@ -198,7 +198,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 使っている窓: 書き出し 3 種(`BookExportViewModel.setPresented`。開いた直後の値は `resetOptionsToDefaults`、CBZ の Volume も)、
 保存データの削除(`LibraryCleanupViewModel.setPresented` ―― 実在の判定も捨てて判定し直す)、保存データの読み込み
 (`LibraryImportWindow.handlePresence`)、コレクション表紙の書き出し・読み込み(`ShelfCoverExportViewModel` /
-`ShelfCoverImportViewModel.setPresented`)、履歴の削除(選択・検索・確認の相手)、保存データの書き出し(前回の結果。選んだ種類は残す)
+`ShelfCoverImportViewModel.setPresented`)、履歴の削除(選択・検索・確認の相手)、保存データの書き出し(前回の結果。選んだ種類は残す。書き出しの途中で閉じた回の結果は、次に開いたときに見せる)
 ―― この 2 つは ViewModel を持たないので `.auxiliaryWindowPresence` の中で直に捨てる(2026-12-27) ――、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
 `DataUndoStack.removeAll()`)。**新しい補助ウインドウも同じ形にします。** 開くたびに中身を作り直すわけではない(列幅など、
 残っていて困らないものはそのまま)ので、何を捨てるかは窓ごとに `setPresented` のコメントに書きます。

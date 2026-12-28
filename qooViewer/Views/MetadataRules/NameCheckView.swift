@@ -405,9 +405,8 @@ private struct NameCheckRow: View {
             // 読み残しの行だけ、その括弧を除外する文字列へ足す釦を出す。
             let brackets = row.leftoverBrackets
             if !brackets.isEmpty {
-                Button { exclude(brackets) } label: { Image(systemName: "eye.slash") }
+                IconOnlyButton(systemImage: "eye.slash", help: "Adds the marked bracket to the excluded text, so it stays in the title") { exclude(brackets) }
                     .buttonStyle(.borderless)
-                    .toolTip("Adds the marked bracket to the excluded text, so it stays in the title".ui)
             }
             switch row.change {
             case .same: EmptyView()

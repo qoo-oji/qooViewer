@@ -323,12 +323,11 @@ struct CollectionDetailView: View {
     /// 左と上下の余白を持たず、このボタンがその余白ぶん大きくなっている(header参照)。
     /// ホバーの淡い地は出さない ―― 他のアイコンボタンと同じく、押せることは形とツールチップで伝える。
     private var backButton: some View {
-        Button {
+        IconOnlyButton(systemImage: "chevron.backward", help: "Back to Collections") {
             // 出てきたコレクションを一覧で選んだ状態にする(⌘↑・Esc と同じ。WelcomeLibraryState.leaveCollection)。
             state.leaveCollection()
-        } label: {
-            Image(systemName: "chevron.backward")
-                .panelIconButtonLabel()
+        } icon: {
+            $0.panelIconButtonLabel()
                 .padding(.vertical, Self.backButtonHitSlop.height)
                 .padding(.leading, Self.backButtonHitSlop.width)
                 .padding(.trailing, 4)
@@ -338,7 +337,6 @@ struct CollectionDetailView: View {
         // 外へ広げても効かない)。SwiftUI側で判定させるため、押している間だけ淡くする自前の
         // スタイルにする。
         .buttonStyle(PressDimmingButtonStyle())
-        .toolTip("Back to Collections")
     }
 
     /// 戻るボタンの当たり判定を外へ広げる量(一覧側の見出しの余白 横16・縦8 と同じ)。

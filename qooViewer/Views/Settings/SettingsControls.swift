@@ -122,21 +122,15 @@ struct SettingsRowLabel: View {
                 .opacity(isEnabled ? 1 : 0.4)
 
             if let help {
-                Button {
-                    isShowingHelp = true
-                } label: {
+                IconOnlyButton(systemImage: "info.circle", help: help, name: "More Information") { isShowingHelp = true } icon: {
                     // 最初は .caption + .tertiary にしていたが、暗い下地でほとんど見えず、
                     // 「補足がある行」に気づけなかった(ユーザーからの指摘)。
                     // .tertiary は本来「あってもなくてもよい装飾」の濃さで、
                     // このⓘのように**気づかれなければ意味が無い**印には弱すぎる。
                     // 項目名(13pt)より少し小さい12ptに留めつつ、濃さは .secondary まで上げてある。
-                    Image(systemName: "info.circle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                    $0.font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .toolTip(help)
-                .accessibilityLabel(Text("More Information"))
                 // 行が無効でも押せるように(上の `isEnabled` のコメント)。薄さは無効なボタンの見た目に合わせる。
                 .opacity(isEnabled ? 1 : 0.5)
                 .environment(\.isEnabled, true)
@@ -823,17 +817,27 @@ struct SettingsColorRow: View {
 
 // MARK: - フォルダの行
 
-/// アイコンだけのボタン。名前はツールチップと読み上げで伝える。
-struct IconOnlyButton: View {
+/// アイコンだけのボタン。名前はツールチップと読み上げで伝える(読み上げの名前は明示する ―― 付けないと「ボタン」としか読まれない絵がある。
+/// 2026-09-22 の実機検証)。**絵だけのボタンはすべてこれで作る**。押せる範囲や輪郭など、絵に掛けるものは `icon` で渡す。
+struct IconOnlyButton<Icon: View>: View {
     let systemImage: String
     let help: String.LocalizationValue
+    /// 読み上げの名前(nil なら `help`)。
+    var name: String.LocalizationValue?
     let action: () -> Void
+    @ViewBuilder let icon: (Image) -> Icon
     @Environment(\.locale) private var locale
 
     var body: some View {
-        Button(action: action) { Image(systemName: systemImage) }
+        Button(action: action) { icon(Image(systemName: systemImage)) }
             .toolTip(help)
-            .accessibilityLabel(Text(verbatim: locale.text(help)))
+            .accessibilityLabel(Text(verbatim: locale.text(name ?? help)))
+    }
+}
+
+extension IconOnlyButton where Icon == Image {
+    init(systemImage: String, help: String.LocalizationValue, action: @escaping () -> Void) {
+        self.init(systemImage: systemImage, help: help, action: action) { $0 }
     }
 }
 

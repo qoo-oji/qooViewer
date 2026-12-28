@@ -256,10 +256,8 @@ struct CollectionSidebar: View {
     /// **編集モードは条件にしない**(閲覧しているだけのときにも触れてよい)。書き込みなので、シークレットウインドウでは淡色。
     /// - Parameter isOnSelection: 選んでいるグループのボタン(不透明な選択の地)の上か。文字と同じ色にし、輪郭は掛けない。
     private func groupSettingsButton(for group: LibraryRow, isOnSelection: Bool) -> some View {
-        Button {
-            settingsGroupID = group.id
-        } label: {
-            Image(systemName: "gearshape")
+        IconOnlyButton(systemImage: "gearshape", help: "Collection Group Settings") { settingsGroupID = group.id } icon: {
+            $0
                 // 地の薄いボタンの上では輪郭を掛ける(すりガラス面の決まりごと)。選択の地の上では掛けない(グループの名前と同じ)。
                 .panelOutlinedContent(isEnabled: !isOnSelection)
                 .foregroundStyle(isOnSelection ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
@@ -268,8 +266,6 @@ struct CollectionSidebar: View {
         }
         .buttonStyle(.plain)
         .disabled(!allowsEditing)
-        .toolTip("Collection Group Settings")
-        .accessibilityLabel(Text("Collection Group Settings"))
         .popover(
             isPresented: $settingsGroupID[is: group.id],
             arrowEdge: .trailing

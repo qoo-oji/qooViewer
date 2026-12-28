@@ -271,7 +271,7 @@ nonisolated extension FileAccess {
             _ = ItemProblem(errno: errno, at: folder.path)  // 場所の失敗なら `FileSystem.each` に伝わる
             throw ItemProblem.notFound
         }
-        guard status.st_mode & S_IFMT == S_IFDIR else { throw ItemProblem.notFound }
+        guard Self.kind(of: status.st_mode) == .folder else { throw ItemProblem.notFound }
     }
 
     /// Foundation の一覧の失敗の写し。機能が分ける「無い」「許可が無い」だけを名前の付いた場合にし、ほかは Foundation の文のまま

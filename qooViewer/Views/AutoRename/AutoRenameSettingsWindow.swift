@@ -141,27 +141,23 @@ struct AutoRenameSettingsWindow: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: 4) {
-                Button {
+                IconOnlyButton(systemImage: "plus", help: "Add Rule") {
                     if let rule = store.addRule() { selection = rule.id }
-                } label: {
-                    Image(systemName: "plus")
-                        .frame(width: 16, height: 16)
+                } icon: {
+                    $0.frame(width: 16, height: 16)
                 }
                 .buttonStyle(.borderless)
                 .disabled(!store.canAddRule)
-                .toolTip("Add Rule")
-                Button {
+                IconOnlyButton(systemImage: "minus", help: "Delete Rule") {
                     guard let selected = selection else { return }
                     let index = store.rules.firstIndex { $0.id == selected } ?? 0
                     store.removeRule(id: selected)
                     selection = store.rules.indices.contains(index) ? store.rules[index].id : store.rules.last?.id
-                } label: {
-                    Image(systemName: "minus")
-                        .frame(width: 16, height: 16)
+                } icon: {
+                    $0.frame(width: 16, height: 16)
                 }
                 .buttonStyle(.borderless)
                 .disabled(selection == nil)
-                .toolTip("Delete Rule")
                 Spacer()
                 Text("Applied from top to bottom")
                     .secondaryNote()
@@ -562,13 +558,8 @@ private struct AutoRenameTargetRow: View {
                 }
             ))
             .toggleStyle(.checkbox)
-            Button {
-                store.removeTarget(id: target.id, fromRule: ruleID)
-            } label: {
-                Image(systemName: "minus.circle")
-            }
-            .buttonStyle(.borderless)
-            .toolTip("Remove")
+            IconOnlyButton(systemImage: "minus.circle", help: "Remove") { store.removeTarget(id: target.id, fromRule: ruleID) }
+                .buttonStyle(.borderless)
         }
     }
 }

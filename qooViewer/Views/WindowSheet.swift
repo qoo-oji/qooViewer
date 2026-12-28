@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// 保存パネル・フォルダ選択・確認のアラートを、**ウインドウに付くシート**として出す(2026-09-27、
@@ -90,17 +91,13 @@ enum WindowSheet {
     @MainActor
     private final class CloseWatch {
         private weak var sheet: NSWindow?
-        private var tokens: [NSObjectProtocol] = []
+        private var tokens: [AnyCancellable] = []
 
         init(sheet: NSWindow, windows: [NSWindow]) {
             self.sheet = sheet
             tokens = windows.map { window in
-                // queue: nil ―― 閉じる処理の中で(ウインドウが消える前に)同期して受ける。
-                NotificationCenter.default.addObserver(
-                    forName: NSWindow.willCloseNotification, object: window, queue: nil
-                ) { [self] _ in
-                    MainActor.assumeIsolated { endSheet() }
-                }
+                // 閉じる処理の中で(ウインドウが消える前に)同期して受ける(メインで出た知らせは、`onMain` もその場で呼ぶ)。
+                NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { [self] _ in endSheet() }
             }
         }
 
@@ -111,7 +108,6 @@ enum WindowSheet {
 
         /// 完了ハンドラから呼ぶ(見張りを外す)。
         func stop() {
-            for token in tokens { NotificationCenter.default.removeObserver(token) }
             tokens = []
         }
     }

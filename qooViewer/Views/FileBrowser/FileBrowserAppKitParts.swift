@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import UniformTypeIdentifiers
 
 // ファイルブラウザのAppKit部品(リスト = NSTableView、ツリー = NSOutlineView、アイコン = NSCollectionView)が共有する小物
@@ -417,20 +418,19 @@ final class FileBrowserOutlinedIconButton: NSButton {
     // 後ろのウインドウでは薄くする(InactiveWindowDimming)。`.sourceList` の一覧は、後ろのウインドウでセルの
     // `textField` / `imageView`(行の名前とアイコン、見出しの文字)を自分で 50% にするが、セルに足したボタンには
     // 手を出さないので、見出しの「＋」だけが濃いまま残った(実機 2026-09-30)。AppKit が薄くする契機はキーウインドウの出入り。
-    // セレクタ形式の購読にする(解放時に自動で外れる。閉包形式だと、ウインドウごと捨てられたセルの購読が残る)。
+    private var observers: [AnyCancellable] = []
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let center = NotificationCenter.default
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            center.removeObserver(self, name: name, object: nil)
-            if let window {
-                center.addObserver(self, selector: #selector(applyWindowDimming), name: name, object: window)
+        observers = window.map { window in
+            [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map {
+                NotificationCenter.default.onMain($0, object: window) { [weak self] _ in self?.applyWindowDimming() }
             }
-        }
+        } ?? []
         applyWindowDimming()
     }
 
-    @objc private func applyWindowDimming() {
+    private func applyWindowDimming() {
         alphaValue = window?.isKeyWindow ?? true ? 1 : InactiveWindowDimming.opacity
     }
 

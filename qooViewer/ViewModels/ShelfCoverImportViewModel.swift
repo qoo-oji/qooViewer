@@ -296,15 +296,14 @@ final class ShelfCoverImportViewModel: ObservableObject {
                     }
                     let bookID = follower.current
                     // 候補からは `matchableBooks` で外してあるが、書く瞬間にも判定する(要求 Q38。待つ間にシークレットフォルダへ移った本)。
-                    let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-                    guard recording == .kept else {
+                    // 画像を保存している間に移った本も、書かれなければ nil で返る。
+                    guard let wasReencoded = try await sources.layoutStore.setShelfCoverImage(
+                        forBookID: bookID, anchors: follower.unlessMoved(anchors), data: data,
+                        recording: Recording.of(bookID: bookID, leavesNoRecord: false)
+                    ) else {
                         secret += 1
                         continue
                     }
-                    let wasReencoded = try await sources.layoutStore.setShelfCoverImage(
-                        forBookID: bookID, anchors: follower.unlessMoved(anchors), data: data,
-                        recording: recording
-                    )
                     imported += 1
                     importedRowIDs.insert(row.id)
                     if wasReencoded { reencoded += 1 }

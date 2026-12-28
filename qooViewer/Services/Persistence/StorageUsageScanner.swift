@@ -9,18 +9,10 @@ import SwiftData
 /// (サムネイルの JPEG で数 %)。モニタの容量・ディスクキャッシュの上限・環境設定「キャッシュ」の使用量は、すべてこちらで数える ――
 /// 上限(「最大サイズ」)は、利用者から見ればディスクをどれだけ使ってよいかなので。
 nonisolated enum DiskFootprint {
-    /// 列挙・`resourceValues` で前もって読んでおく鍵。
-    static let resourceKeys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey]
-
-    /// 確保されている大きさ(取れなければ見かけの長さ)。
-    static func bytes(_ values: URLResourceValues) -> Int {
-        values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0
-    }
-
     /// 窓口の情報で頼む欄(段 6 ―― 文書の窓口・容量の走査は窓口の一覧と情報で読む)。
     static let fields: ItemFields = [.allocatedSize, .fileSize]
 
-    /// 確保されている大きさ(取れなければ見かけの長さ。上と同じ決め方)。
+    /// 確保されている大きさ(取れなければ見かけの長さ)。
     static func bytes(_ info: ItemInfo) -> Int {
         info.allocatedSize ?? info.fileSize ?? 0
     }

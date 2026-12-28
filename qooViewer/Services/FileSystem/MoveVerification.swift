@@ -20,16 +20,13 @@ nonisolated enum MoveVerification {
         let modifiedNanoseconds: Int
     }
 
-    /// 窓口の外の部品(`ZipCompressor`)が、読む前後の `info`(`[.node, .size, .timestamps]`、リンクを辿らない)から作る姿。欄が欠ければ nil。
+    /// `stamp` に要る欄。
+    static let stampFields: ItemFields = [.node, .size, .timestamps]
+
+    /// 運ぶ前後の `info`(`stampFields`、リンクを辿らない)から作る姿。欄が欠ければ nil。
     static func stamp(_ info: ItemInfo) -> Stamp? {
         guard let inode = info.inode, let device = info.device, let size = info.size, let modified = info.modifiedStamp else { return nil }
         return Stamp(inode: inode, device: device, size: size, modifiedSeconds: modified.seconds, modifiedNanoseconds: modified.nanoseconds)
-    }
-
-    static func stamp(of url: URL) -> Stamp? {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { return nil }
-        return Stamp(info)
     }
 
     /// 運ぶ前の姿 `before` と比べて、元が書き換えられたとみなすか。
@@ -40,7 +37,8 @@ nonisolated enum MoveVerification {
         before: Stamp?, source: URL, destination: URL, written: TreeSummary, trustsModificationDate: Bool
     ) -> Bool {
         // 元が既に無い、または前の姿を取れていないなら比べようがない。断らない側に倒す。
-        guard let before, let after = stamp(of: source) else { return false }
+        guard let before, let now = try? FileSystem.onCurrentThread({ $0.info(source, followingLinks: false, stampFields) }).get(),
+              let after = stamp(now) else { return false }
         if before.size != after.size || before.inode != after.inode || before.device != after.device { return true }
         if trustsModificationDate,
            before.modifiedSeconds != after.modifiedSeconds || before.modifiedNanoseconds != after.modifiedNanoseconds {
@@ -102,15 +100,5 @@ nonisolated enum MoveVerification {
         } catch {
             return nil
         }
-    }
-}
-
-extension MoveVerification.Stamp {
-    /// lstat の結果から(呼び出し側が既に lstat していれば、もう 1 回問い合わせない。ZipCompressor.add)。
-    nonisolated init(_ info: stat) {
-        self.init(
-            inode: UInt64(info.st_ino), device: info.st_dev, size: Int64(info.st_size),
-            modifiedSeconds: info.st_mtimespec.tv_sec, modifiedNanoseconds: info.st_mtimespec.tv_nsec
-        )
     }
 }

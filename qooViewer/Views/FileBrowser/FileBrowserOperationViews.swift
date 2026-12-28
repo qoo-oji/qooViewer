@@ -441,15 +441,10 @@ struct FileBrowserProgressBar: View {
                         }
                     }
                     if activity.isCancellable {
-                        Button {
-                            operations.cancelActivity()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.secondary)
-                        .toolTip("Stop")
+                        IconOnlyButton(systemImage: "xmark.circle.fill", help: "Stop") { operations.cancelActivity() }
+                            .font(.system(size: 14))
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(.horizontal, 10)

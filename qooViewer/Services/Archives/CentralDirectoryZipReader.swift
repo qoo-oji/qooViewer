@@ -310,11 +310,11 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         let isDirectoryByName = path.hasSuffix("/")
         switch versionMadeBy >> 8 {
         case 3, 19: // unix, osx
-            switch mode_t(UInt16(truncatingIfNeeded: external >> 16)) & S_IFMT {
-            case S_IFREG: return .file
-            case S_IFDIR: return .directory
-            case S_IFLNK: return .symbolicLink
-            default: return isDirectoryByName ? .directory : .file
+            switch FileAccess.kind(of: mode_t(UInt16(truncatingIfNeeded: external >> 16))) {
+            case .file: return .file
+            case .folder: return .directory
+            case .symbolicLink: return .symbolicLink
+            case .other: return isDirectoryByName ? .directory : .file
             }
         case 0: // msdos
             return isDirectoryByName || (external >> 4) == 0x01 ? .directory : .file

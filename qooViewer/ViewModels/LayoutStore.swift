@@ -539,7 +539,6 @@ final class LayoutStore: ObservableObject {
     func setShelfCoverPageKey(
         forBookID bookID: String, anchors: BookRowAnchors?, pageKey: String, displayName: String, recording: Recording
     ) {
-        guard recording == .kept else { return }  // 記録しないなら、下で表紙の複製を消す仕事もしない
         replaceShelfCover(forBookID: bookID, anchors: anchors, recording: recording) {
             $0.setShelfCover(pageKey: pageKey, pageDisplayName: displayName)
         }
@@ -558,7 +557,9 @@ final class LayoutStore: ObservableObject {
         let follower = BookIDFollower(bookID)
         let storedName = try await coverSourceStore.store(imageAt: fileURL)
         let recording = Recording.of(bookID: follower.current, leavesNoRecord: recording == .discarded)  // 書く先の本で決める(要求 Q38)
-        replaceShelfCover(forBookID: follower.current, anchors: follower.unlessMoved(anchors), recording: recording) { $0.setShelfCover(imageFileName: storedName) }
+        replaceShelfCover(forBookID: follower.current, anchors: follower.unlessMoved(anchors), recording: recording, storedImage: storedName) {
+            $0.setShelfCover(imageFileName: storedName)
+        }
     }
 
     /// zipから読み込んだ画像を表紙にする(ShelfCoverImportViewModel)。
@@ -568,12 +569,12 @@ final class LayoutStore: ObservableObject {
     /// 理由を一覧に出す。
     ///
     /// - Returns: こちらで焼き直したか(上限より大きい・終端を確かめられない形式だった)。
-    ///   呼び出し側はこれを結果の一覧に出して、どれが無劣化で入ったのかを分かるようにする。
+    ///   呼び出し側はこれを結果の一覧に出して、どれが無劣化で入ったのかを分かるようにする。記録しない本で書かなかったら nil。
     @discardableResult
     func setShelfCoverImage(
         forBookID bookID: String, anchors: BookRowAnchors?, data: Data, recording: Recording
-    ) async throws -> Bool {
-        guard recording == .kept else { return false }  // 記録しないなら画像の複製も作らない(上と同じ)
+    ) async throws -> Bool? {
+        guard recording == .kept else { return nil }  // 記録しないなら画像の複製も作らない(上と同じ)
         let follower = BookIDFollower(bookID)
         // **同じ絵をもう一度読み込んだときは何もしない。**
         //
@@ -596,10 +597,10 @@ final class LayoutStore: ObservableObject {
         )
         let stored = try outcome.get()
         let recording = Recording.of(bookID: follower.current, leavesNoRecord: recording == .discarded)  // 書く先の本で決める(要求 Q38)
-        replaceShelfCover(forBookID: follower.current, anchors: follower.unlessMoved(anchors), recording: recording) {
-            $0.setShelfCover(imageFileName: stored.fileName)
-        }
-        return stored.wasReencoded
+        let isWritten = replaceShelfCover(
+            forBookID: follower.current, anchors: follower.unlessMoved(anchors), recording: recording, storedImage: stored.fileName
+        ) { $0.setShelfCover(imageFileName: stored.fileName) }
+        return isWritten ? stored.wasReencoded : nil
     }
 
     /// 表紙の上書きを解除して既定(実質的な先頭ページ)に戻す。切り出し位置は消さない
@@ -614,14 +615,24 @@ final class LayoutStore: ObservableObject {
     }
 
     /// 表紙の指定を替える。参照が外れる前の画像の複製は、差し替えを保存した後で消す(残すと二度と参照されない画像が保管庫に溜まる)。
+    /// 記録しないなら行を替えないので、今の画像には触らず、新しく作った複製 `storedImage` を消す(画像を作っている間に本がシークレット
+    /// フォルダへ移ったとき。2026-12-28 のレビュー ―― 行はそのままで、今の画像だけが消えた)。
+    /// - Returns: 替えたか。
+    @discardableResult
     private func replaceShelfCover(
-        forBookID bookID: String, anchors: BookRowAnchors?, recording: Recording, _ change: (inout BookLayoutRow) -> Void
-    ) {
+        forBookID bookID: String, anchors: BookRowAnchors?, recording: Recording, storedImage: String? = nil,
+        _ change: (inout BookLayoutRow) -> Void
+    ) -> Bool {
+        guard recording == .kept else {
+            coverSourceStore.remove(fileName: storedImage)
+            return false
+        }
         let settingsID = existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording)
         let replaced = rows.row(BookLayoutRow.self, id: settingsID)?.shelfCoverImageFileName
         rows.update(BookLayoutRow.self, id: settingsID, recording: recording, change)
         removeShelfCoverImageAfterSaving(replaced)
         notifyChanged(bookID: bookID, recording: recording)
+        return true
     }
 
     /// 行が参照をやめた表紙の元画像を、行の保存が済んでから消す(2026-12-17 のレビュー。以前は保存より先に消していて、その間に

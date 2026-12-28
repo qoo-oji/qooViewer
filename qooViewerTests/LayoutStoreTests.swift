@@ -642,6 +642,38 @@ struct LayoutStoreTests {
             }
         }
     }
+
+    @Test("表紙の画像を保存している間に本がシークレットフォルダへ移ったら、今の表紙の画像を残し、作った複製を消す(2026-12-28 のレビュー)")
+    func aCoverThatIsNotWrittenLeavesTheCurrentImage() async throws {
+        let library = try InMemoryLibrary(label: "cover-not-written")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("cover-not-written")
+        let image = temporary.file("cover.png")
+        try PageImageFactory.png(number: 1).write(to: image)
+        let layouts = library.layouts
+        let writes: [@MainActor (String) async throws -> Bool] = [
+            { try await layouts.setShelfCoverImage(forBookID: $0, anchors: nil, fileURL: image); return false },
+            { try await layouts.setShelfCoverImage(forBookID: $0, anchors: nil, data: PageImageFactory.jpeg(number: 2)) != nil },
+        ]
+        for (index, write) in writes.enumerated() {
+            let (old, new) = ("/架空/follow/\(index).cbz", "/架空/秘密/\(index).cbz")
+            // シークレットフォルダにする前に付けた表紙(移った先の本の行)。
+            _ = try await layouts.setShelfCoverImage(forBookID: new, anchors: nil, data: PageImageFactory.jpeg(number: 1))
+            #expect(library.records.waitForWrites())
+            let name = try #require(layouts.shelfCoverImageFileName(forBookID: new))
+            let current = try #require(layouts.coverSourceStore.document(forFileName: name)).fileURLForTesting
+            let folder = current.deletingLastPathComponent()
+            let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+            var isWritten = true
+            try await Recording.$secretFoldersForTesting.withValue(SecretFolderStore.Matcher(["/架空/秘密"])) {
+                try await moving(old, to: new) { isWritten = try await write(old) }
+            }
+            #expect(!isWritten)
+            #expect(layouts.shelfCoverImageFileName(forBookID: new) == name)
+            #expect(library.records.waitForWrites())
+            #expect(await eventually { (try? FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()) == before })
+        }
+    }
 }
 
 /// 通知の回数を数えるだけの箱。`NotificationCenter` のクロージャは `@Sendable` なので、

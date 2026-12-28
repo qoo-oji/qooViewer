@@ -650,9 +650,10 @@ private struct FormatRowView: View {
             if let problem {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).toolTip(problem)
             }
-            Button { showsOptions = true } label: { Image(systemName: hasOptions ? "slider.horizontal.3" : "ellipsis.circle") }
+            IconOnlyButton(systemImage: hasOptions ? "slider.horizontal.3" : "ellipsis.circle", help: "Separators and default fields for this format alone") {
+                showsOptions = true
+            }
                 .buttonStyle(.borderless).foregroundStyle(hasOptions ? Color.accentColor : .secondary)
-                .toolTip("Separators and default fields for this format alone")
                 .popover(isPresented: $showsOptions, arrowEdge: .trailing) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Acts only on books read with this format").font(.headline)
@@ -670,7 +671,7 @@ private struct FormatRowView: View {
                     .padding(14).frame(width: 420)
                 }
             PriorityMoveButtons(index: index, count: count, move: move)
-            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.borderless).foregroundStyle(.secondary).toolTip("Delete this format")
+            IconOnlyButton(systemImage: "minus.circle", help: "Delete this format", action: remove).buttonStyle(.borderless).foregroundStyle(.secondary)
         }
     }
 }

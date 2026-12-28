@@ -13,11 +13,10 @@ struct HomeInspectorToggleButton: View {
         PanelViewModeButton(
             systemImage: "sidebar.right",
             helpKey: state.isInspectorShown ? "Hide Inspector" : "Show Inspector",
+            name: "Inspector",
             isSelected: state.isInspectorShown
         ) {
             state.isInspectorShown.toggle()
         }
-        .accessibilityLabel(Text("Inspector"))
-        .accessibilityAddTraits(state.isInspectorShown ? .isSelected : [])
     }
 }

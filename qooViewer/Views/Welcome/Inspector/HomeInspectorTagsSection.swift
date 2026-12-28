@@ -382,17 +382,11 @@ struct HomeInspectorTagsSection: View {
             TruncatedText(tag.name)
                 .font(.callout)
             // 変更できない間も消さず淡色(シークレットウインドウの約束。切り替わってもチップの幅が変わらない)。
-            Button {
-                apply(.remove(name: tag.name))
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(refusal == nil ? HierarchicalShapeStyle.secondary : .quaternary)
-            }
-            .buttonStyle(.plain)
-            .disabled(refusal != nil)
-            .toolTip(removeTitle(tag.name))
-            .accessibilityLabel(removeTitle(tag.name))
+            IconOnlyButton(systemImage: "xmark", help: "Remove Tag “\(tag.name)”") { apply(.remove(name: tag.name)) }
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(refusal == nil ? HierarchicalShapeStyle.secondary : .quaternary)
+                .buttonStyle(.plain)
+                .disabled(refusal != nil)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 2)
@@ -400,10 +394,6 @@ struct HomeInspectorTagsSection: View {
         .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
         .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
         .frame(maxWidth: width, alignment: .leading)
-    }
-
-    private func removeTitle(_ name: String) -> String {
-        locale.text("Remove Tag “%@”", name)
     }
 
     // MARK: - 足す

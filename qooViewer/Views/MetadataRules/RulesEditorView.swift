@@ -938,10 +938,10 @@ struct PriorityMoveButtons: View {
     let move: (Int) -> Void
 
     var body: some View {
-        Button { move(-1) } label: { Image(systemName: "chevron.up") }
-            .buttonStyle(.borderless).disabled(index == 0).toolTip("Raise its priority")
-        Button { move(1) } label: { Image(systemName: "chevron.down") }
-            .buttonStyle(.borderless).disabled(index == count - 1).toolTip("Lower its priority")
+        IconOnlyButton(systemImage: "chevron.up", help: "Raise its priority") { move(-1) }
+            .buttonStyle(.borderless).disabled(index == 0)
+        IconOnlyButton(systemImage: "chevron.down", help: "Lower its priority") { move(1) }
+            .buttonStyle(.borderless).disabled(index == count - 1)
     }
 }
 
@@ -1321,8 +1321,8 @@ struct Chip: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(text).textSelection(.enabled)
-            Button(action: remove) { Image(systemName: "xmark.circle.fill") }
-                .buttonStyle(.borderless).foregroundStyle(.secondary).toolTip("Remove")
+            IconOnlyButton(systemImage: "xmark.circle.fill", help: "Remove", action: remove)
+                .buttonStyle(.borderless).foregroundStyle(.secondary)
         }
         .padding(.leading, 9).padding(.trailing, 5).padding(.vertical, 3)
         .background(isAdded ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.quaternary), in: .capsule)

@@ -192,14 +192,9 @@ struct SmartLibrarySidebar: View {
                         .truncationMode(.middle)
                         .toolTip(folder.path)
                     Spacer(minLength: 0)
-                    Button {
-                        store.removeFolder(id: folder.id)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(!allowsEditing)
-                    .toolTip("Remove This Folder")
+                    IconOnlyButton(systemImage: "minus.circle", help: "Remove This Folder") { store.removeFolder(id: folder.id) }
+                        .buttonStyle(.borderless)
+                        .disabled(!allowsEditing)
                 }
                 .font(.callout)
                 .panelOutlinedContent()
@@ -558,12 +553,9 @@ private struct SmartSelectedValueChip: View {
             Text(verbatim: title)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Button(action: onRemove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-            }
-            .buttonStyle(.borderless)
-            .toolTip("Remove")
+            IconOnlyButton(systemImage: "xmark", help: "Remove", action: onRemove)
+                .font(.system(size: 8, weight: .bold))
+                .buttonStyle(.borderless)
         }
         .font(.caption)
         .panelOutlinedContent()
@@ -704,6 +696,7 @@ private struct SmartFacetPanelRow: View {
     @State private var isHovering = false
 
     var body: some View {
+        let pinHelp: String.LocalizationValue = isPinned ? "Unpin" : "Pin"
         HStack(spacing: 6) {
             // 標準のチェックボックス(2026-10-24。それまでは SF Symbols の四角を自前で描いていた)。押すと行を押したのと同じ。
             Toggle("", isOn: Binding(get: { isSelected }, set: { _ in onToggle() }))
@@ -716,9 +709,8 @@ private struct SmartFacetPanelRow: View {
             Text(verbatim: "\(count)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-            Button(action: onPin) {
-                Image(systemName: "pin.fill")
-                    .foregroundStyle(isPinned ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary))
+            IconOnlyButton(systemImage: "pin.fill", help: pinHelp, action: onPin) {
+                $0.foregroundStyle(isPinned ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary))
             }
             .buttonStyle(.borderless)
             .disabled(!allowsPinning)
@@ -726,10 +718,10 @@ private struct SmartFacetPanelRow: View {
             // シークレットウインドウ)。淡色の間はピンの上の押下を受け止めて捨てる。
             .overlay {
                 if !allowsPinning {
-                    Color.clear.contentShape(Rectangle()).onTapGesture {}
+                    // 覆いの下のボタンにはカーソルも届かないので、説明は覆いからも出す。
+                    Color.clear.contentShape(Rectangle()).onTapGesture {}.toolTip(pinHelp)
                 }
             }
-            .toolTip(isPinned ? "Unpin" : "Pin")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 3)
@@ -1089,17 +1081,12 @@ struct SmartLibraryContent: View {
             HStack(spacing: 8) {
                 // シリーズの束を開いている間は、戻るボタンとシリーズ名(束の一覧へ戻る)。
                 if let series = state.openedGroup {
-                    Button {
-                        state.openedGroup = nil
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .panelIconButtonLabel()
-                    }
-                    .buttonStyle(.borderless)
+                    PanelIconButton(
+                        systemName: "chevron.left", help: "Back to \(state.selectedShelf?.name ?? locale.text("All Books"))"
+                    ) { state.openedGroup = nil }
                     // Esc はここ(キー等価)では受けない(2026-10-04 の監査 SL-5)。キー等価は焦点のある欄の keyDown より先に
                     // 処理されるので、インスペクタの題名欄で Esc を押すと束から出た(実測)。グリッドの `handleKey` とリストの
                     // keyDown が、一覧に焦点があるときだけ受ける(ライブラリのグリッド ―― HomeGridInteraction ―― と同じ)。
-                    .toolTip(locale.text("Back to %@", state.selectedShelf?.name ?? locale.text("All Books")))
                     Text(verbatim: series)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)

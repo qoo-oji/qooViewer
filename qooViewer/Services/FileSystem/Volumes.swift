@@ -332,7 +332,7 @@ nonisolated extension FileSystem {
     static func prepareAtLaunch() async {
         _ = VolumeNotices.shared
         // 待たない(表示名の読み出しを遅らせない。以前も別々の Task だった)。
-        submit(urgency: .soon) { _ in TemporaryFileStore.removeStaleSessionDirectories() }
+        submit(urgency: .soon) { access in TemporaryFileStore.removeStaleSessionDirectories(using: access) }
         await readVolumeNames()
     }
 

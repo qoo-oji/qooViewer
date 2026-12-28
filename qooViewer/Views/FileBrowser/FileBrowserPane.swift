@@ -322,25 +322,19 @@ private struct FileBrowserViewModeButton: View {
 }
 
 /// 表示切替のボタン 1 つ(ファイルブラウザ・スマートライブラリの右上。2026-09-22 にスマートライブラリと共有するため切り出した)。
-/// 選択中の見た目は本棚の編集トグル(WelcomeEditToggle)と同じ。
+/// 見た目は `PanelModeIconButton`(選んでいないときは地を出さない)。
 struct PanelViewModeButton: View {
     let systemImage: String
     let helpKey: String.LocalizationValue
+    var name: String.LocalizationValue?
     let isSelected: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .medium))
-                // 選ばれていないときは地がほぼ無いので輪郭を掛ける。選択中は不透明な地(アクセント色 / 後ろでは灰色)。
-                .panelOutlinedContent(isEnabled: !isSelected)
-                .frame(width: PanelIconButtonLabel.width, height: PanelIconButtonLabel.height)
-                .selectionFill(isSelected, cornerRadius: PanelIconButtonLabel.cornerRadius)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .toolTip(helpKey)
+        PanelModeIconButton(
+            systemImage: systemImage, isSelected: isSelected, help: helpKey, name: name,
+            height: PanelIconButtonLabel.height, width: PanelIconButtonLabel.width, idle: .clear, action: action
+        )
     }
 }
 

@@ -190,6 +190,7 @@ final class WindowActivationClickShieldView: NSView {
     /// 前のウインドウのクリックが捨てられ続けないように)。
     private(set) var becameMainAt: TimeInterval = 0
     private(set) var resignedMainAt: TimeInterval = 0
+    private var observers: [AnyCancellable] = []
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         isRaised ? super.hitTest(point) : nil
@@ -213,13 +214,17 @@ final class WindowActivationClickShieldView: NSView {
     override func isAccessibilityElement() -> Bool { false }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        let center = NotificationCenter.default
-        center.removeObserver(self, name: NSWindow.didBecomeMainNotification, object: nil)
-        center.removeObserver(self, name: NSWindow.didResignMainNotification, object: nil)
+        observers = []
         if let newWindow {
-            // セレクタ形式の購読(解放時に自動で外れる)。
-            center.addObserver(self, selector: #selector(noteBecameMain), name: NSWindow.didBecomeMainNotification, object: newWindow)
-            center.addObserver(self, selector: #selector(noteResignedMain), name: NSWindow.didResignMainNotification, object: newWindow)
+            let center = NotificationCenter.default
+            observers = [
+                center.onMain(NSWindow.didBecomeMainNotification, object: newWindow) { [weak self] _ in
+                    self?.becameMainAt = ProcessInfo.processInfo.systemUptime
+                },
+                center.onMain(NSWindow.didResignMainNotification, object: newWindow) { [weak self] _ in
+                    self?.resignedMainAt = ProcessInfo.processInfo.systemUptime
+                },
+            ]
             becameMainAt = newWindow.isMainWindow ? ProcessInfo.processInfo.systemUptime : 0
             resignedMainAt = 0
         }
@@ -230,9 +235,6 @@ final class WindowActivationClickShieldView: NSView {
         super.viewDidMoveToWindow()
         if window != nil { WindowActivationClickFilter.shared.register(self) }
     }
-
-    @objc private func noteBecameMain() { becameMainAt = ProcessInfo.processInfo.systemUptime }
-    @objc private func noteResignedMain() { resignedMainAt = ProcessInfo.processInfo.systemUptime }
 }
 
 /// そのマウスのイベントが、ウインドウを前に出したクリック(後ろのウインドウ・前面でないアプリのウインドウへのクリック)か

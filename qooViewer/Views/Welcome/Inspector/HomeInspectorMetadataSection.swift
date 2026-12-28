@@ -219,16 +219,14 @@ struct HomeInspectorMetadataSection: View {
             // 鍵(メタデータの編集ウインドウの鍵の列と同じ意味)。押したときに書く(型コメント)。シークレットフォルダの本・シークレット
             // ウインドウでは出さない(どちらも書かない ―― 状態は欄の淡色で分かる)。
             if !isExcluded, allowsEditing {
-                Button { toggleLock() } label: {
-                    Image(systemName: isLocked ? "lock.fill" : "lock.open")
-                        .panelIconButtonLabel()
-                }
+                IconOnlyButton(
+                    systemImage: isLocked ? "lock.fill" : "lock.open",
+                    help: isLocked ? "Locked: the fields can’t be changed. Unlock to edit them."
+                        : canLock ? "Lock the values in the fields." : "There is nothing to lock",
+                    name: isLocked ? "Unlock" : "Lock", action: toggleLock
+                ) { $0.panelIconButtonLabel() }
                 .buttonStyle(.borderless)
                 .disabled(!isLocked && !canLock)
-                .toolTip(isLocked ? "Locked: the fields can’t be changed. Unlock to edit them.".ui
-                      : canLock ? "Lock the values in the fields.".ui
-                      : "There is nothing to lock".ui)
-                .accessibilityLabel(Text(isLocked ? "Unlock" : "Lock"))
             } else if isLocked {
                 Image(systemName: "lock.fill")
                     .foregroundStyle(.secondary)
@@ -285,33 +283,27 @@ struct HomeInspectorMetadataSection: View {
     }
 
     /// 欄の名前の右の小さなアイコンのボタン(「＋」「上へ」「下へ」)。面に直に置くので輪郭を掛ける。
-    private func iconButton(_ systemImage: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.caption.weight(.semibold))
+    private func iconButton(
+        _ systemImage: String, help: String.LocalizationValue, name: String.LocalizationValue? = nil, action: @escaping () -> Void
+    ) -> some View {
+        IconOnlyButton(systemImage: systemImage, help: help, name: name, action: action) {
+            $0.font(.caption.weight(.semibold))
                 .frame(width: 16, height: 14)
                 .contentShape(Rectangle())
                 .panelOutlinedContent()
         }
         .buttonStyle(.borderless)
-        .toolTip(help)
-    }
-
-    private func addButton(help: String, action: @escaping () -> Void) -> some View {
-        iconButton("plus", help: help, action: action).accessibilityLabel(Text(verbatim: help))
     }
 
     /// 焦点のある入力欄を上 / 下へ動かすボタン(⌥⌘↑ / ⌥⌘↓。焦点のある欄の名前の行にだけ出すので、同じ鍵が 2 つ出ることはない)。
     @ViewBuilder
     private func moveButtons(canMoveUp: Bool, canMoveDown: Bool, move: @escaping (Bool) -> Void) -> some View {
-        iconButton("chevron.up", help: "Moves the value up (Option-Command-Up Arrow)".ui) { move(true) }
+        iconButton("chevron.up", help: "Moves the value up (Option-Command-Up Arrow)", name: "Move Up") { move(true) }
             .keyboardShortcut(.upArrow, modifiers: [.option, .command])
             .disabled(!canMoveUp)
-            .accessibilityLabel(Text("Move Up"))
-        iconButton("chevron.down", help: "Moves the value down (Option-Command-Down Arrow)".ui) { move(false) }
+        iconButton("chevron.down", help: "Moves the value down (Option-Command-Down Arrow)", name: "Move Down") { move(false) }
             .keyboardShortcut(.downArrow, modifiers: [.option, .command])
             .disabled(!canMoveDown)
-            .accessibilityLabel(Text("Move Down"))
     }
 
     /// 値をいくつも持てる欄: 名前の行(「＋」と、焦点があれば「上へ」「下へ」)と、値ごとの入力欄。
@@ -325,7 +317,7 @@ struct HomeInspectorMetadataSection: View {
                         moveLine(key, from: focusedIndex, up: up)
                     }
                 }
-                addButton(help: "Add a value".ui) { addLine(key) }
+                iconButton("plus", help: "Add a value") { addLine(key) }
             }
             ForEach(shown.indices, id: \.self) { index in
                 TextField("", text: lineBinding(key, index),

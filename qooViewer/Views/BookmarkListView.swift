@@ -1746,13 +1746,9 @@ private struct BookmarkDetailPane: View {
                     Text(warning)
                         .font(.caption)
                     Spacer()
-                    Button {
-                        viewModel.dismissReorderWarning()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
+                    IconOnlyButton(systemImage: "xmark.circle.fill", help: "Close") { viewModel.dismissReorderWarning() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(6)
                 .background(Color.orange.opacity(0.12))
@@ -1995,9 +1991,8 @@ private struct BookmarkDetailPane: View {
     }
 
     private func moveButton(_ systemImage: String, by offset: Int, help: String.LocalizationValue) -> some View {
-        Button { moveSelectedPage(by: offset) } label: { Image(systemName: systemImage) }
+        IconOnlyButton(systemImage: systemImage, help: help) { moveSelectedPage(by: offset) }
             .disabled(!canMoveSelectedPage(by: offset))
-            .toolTip(help)
     }
 
     private func moveSelectedPage(by offset: Int) {
@@ -2384,25 +2379,15 @@ private struct PageRowView: View {
                                 }
                             }
                         )
-                    Button {
-                        onDeleteBookmark(bookmark)
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .toolTip("Delete Bookmark")
+                    IconOnlyButton(systemImage: "trash", help: "Delete Bookmark") { onDeleteBookmark(bookmark) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if row.effectiveReadingIndex != nil {
-                Button {
-                    onAddBookmark()
-                } label: {
-                    Image(systemName: "plus.circle")
-                }
+                IconOnlyButton(systemImage: "plus.circle", help: "Add Bookmark", action: onAddBookmark)
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .toolTip("Add Bookmark")
                 // 本体の読み込みが終わるまでは追加できない。
                 //
                 // 追加するブックマークのページ番号はこの行のeffectiveReadingIndex、つまり

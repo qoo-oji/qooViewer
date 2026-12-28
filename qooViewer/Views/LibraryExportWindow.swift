@@ -61,10 +61,10 @@ struct LibraryExportWindow: View {
                 }
             }
         }
-        // 前回の結果を捨てる(`Window` シーンは閉じても @State が残る)。開いたときにも捨てるのは、書き出しの途中で閉じた回の結果のため
-        // (読み込みの窓と同じ)。選んだ種類は残す。
-        .auxiliaryWindowPresence { _ in
-            guard !isExporting else { return }
+        // 閉じたら結果を捨てる(`Window` シーンは閉じても @State が残る)。選んだ種類は残す。書き出しの途中で閉じた回の結果(失敗・飛ばした本)は
+        // まだ見せていないので残し、次に開いたときに見せる(2026-12-28 のレビュー ―― 開いたときにも捨てていて、一度も見えなかった)。
+        .auxiliaryWindowPresence { isPresented in
+            guard !isPresented, !isExporting else { return }
             resultMessage = nil
             skippedFilePaths = []
         }

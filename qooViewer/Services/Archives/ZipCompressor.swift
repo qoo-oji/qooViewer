@@ -225,7 +225,7 @@ nonisolated enum ZipCompressor {
     }
 
     /// 日時・権限・読む前後の姿(`MoveVerification.Stamp`)に使う欄。
-    private static let stampFields: ItemFields = [.kind, .size, .node, .timestamps, .permissions]
+    private static let stampFields = MoveVerification.stampFields.union([.kind, .permissions])
 
     /// 入れる種類。ソケット・FIFO・デバイスなどは nil。
     private static func sourceKind(of info: ItemInfo) -> ArchiveEntryDescriptor.Kind? {
