@@ -44,13 +44,12 @@ final class MetadataDraftStore {
     @discardableResult
     func migrate(into metadataStore: BookMetadataStore, records: Records, rules: CompiledRules) async -> Int {
         let document = document
-        // `switch` の主語に複数の文の閉包を直接書くと、Xcode 26.3 が型を決められずビルドできない(CI の macOS 15)。先に変数へ受ける。
         let fileRead = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> FileRead in
             // 下書きを読み、読めなかったら写しを隣に残す(drafts.unreadable-<日時>.json。同じ中身の写しがあれば足さない)。規則の settings.json と
             // 同じ形(文書の窓口の `keepAside`。段 10、計画の表 2 の 2 ―― 以前は写しへ移し、元のファイルは無くなった)。ファイルに触るので実行の場の上で。
             let readFile: FileRead
             if let data = document.read(using: access) {
-                if let decoded = try? JSONDecoder().decode([String: Self.Draft].self, from: data) {
+                if let decoded = try? JSONDecoder().decode([String: Draft].self, from: data) {
                     readFile = .drafts(decoded)
                 } else {
                     readFile = .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
