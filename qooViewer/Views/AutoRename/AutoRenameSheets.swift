@@ -99,9 +99,7 @@ struct AutoRenameConfirmationSheet: View {
         .padding(20)
         .frame(minWidth: 760, minHeight: 440)
         .task(id: previewRevision) {
-            let made = await service.previewForConfirmation(targetIDs: targetIDs)
-            guard !Task.isCancelled else { return }
-            preview = made
+            preview = await service.previewForConfirmation(targetIDs: targetIDs)
             isNotResponding = preview == nil
         }
     }

@@ -2057,7 +2057,7 @@ final class ViewerViewModel: ObservableObject {
     /// そちらへ委譲する。書き出す拡張子も一緒に返るため、呼び出し側は
     /// PDFのときだけ拡張子を読み替える、といった場合分けを持たずに済む。
     func exportableImage(at index: Int) async throws -> (data: Data, fileExtension: String)? {
-        // 途中で応答しなくなったら、書き出しが知らせも出さずに終わらないままにならないよう見切る(下の 2 つも)。
+        // 応答しなくなったら見切る(下の 2 つも)。待ち続けると、書き出しが何も知らせないまま終わらない。
         try await FileSystem.withDeadline { [pageLoader] in try await pageLoader.exportableImage(at: index) }
     }
 
