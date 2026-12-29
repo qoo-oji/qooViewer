@@ -7,7 +7,10 @@ import SwiftUI
 /// **3箇所で内容と挙動を必ず揃える**(要望の明示的な指示)ため、項目の並びも有効条件も
 /// このビュー1つに集約している。どこかに項目を足すときは、ここへ足せば3箇所に同時に出る。
 ///
-/// 判断そのもの(何をFinderで示すのか/書き出しの導線が要るのか)は`PageFileAccess`が持つ。
+/// 何をFinderで示すのか・書き出しの導線が要るのかの判断も、ここ(`body`)にある。ユーザー要望の要点は次の2つ。
+///   ・アーカイブの中の画像を右クリックしたときの「Finderで開く」は、**アーカイブ自体**を指す
+///     (中の画像はFinderからは見えないため)
+///   ・その代わり、中の画像には「画像をエクスポート」を出す
 struct PageContextMenuItems: View {
     let page: PageRef
     /// 本そのものの場所。入れ子のアーカイブのページで、一時ファイルではなく本を指すために使う
@@ -81,7 +84,7 @@ struct PageContextMenuItems: View {
         }
         // 書庫やPDFの中の画像は、Finderで示せるのが入れ物のファイルだけなので、
         // 代わりに1枚を取り出す導線を置く(逆に、フォルダの本の画像はFinderで実物を
-        // 選択できるので、この項目は出さない。PageFileAccess.isInsideContainer参照)。
+        // 選択できるので、この項目は出さない)。
         // このページの画像が、Finderからは直接取り出せない場所にあるかどうか
         // (= 右クリックメニューに「画像をエクスポート」を出すべきか)。
         //
@@ -90,7 +93,6 @@ struct PageContextMenuItems: View {
         // 1枚の画像として存在せず、「Finderで開く」がPDFファイル自体を指す点まで含めて
         // アーカイブとまったく同じ状況にあるため。フォルダの本の画像だけがfalseで、
         // そちらはFinderで実物を選択できるので書き出しの導線は要らない。
-        let page = self.page
         let isInsideContainer = !page.source.isFile
         if isInsideContainer, let onExport {
             Button("Export Image…") {

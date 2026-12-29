@@ -143,7 +143,7 @@ final class RecentFilesStore: ObservableObject {
         guard recording == .kept else { return Task {} }
         let previous = pendingRecord
         let task = Task { @MainActor [weak self] in
-            let prepared = await FileSystem.run { access in
+            let prepared = await FileSystem.run { (access: borrowing FileAccess) -> (anchors: BookRowAnchors, isDirectory: Bool)? in
                 // 記録 1 件ぶんのファイルへの問い合わせ(手がかりの作成 ―― 記録の共通の手順 `BookRowAnchors.probeRequiringBookmark` ―― と種別)。
                 // **ブロッキングする**。ブックマークを作れなければ記録しない(以前どおり)。
                 let prepareRecord: (anchors: BookRowAnchors, isDirectory: Bool)?

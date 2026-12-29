@@ -79,7 +79,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
             }
             // AVURLAsset / AVAssetTrack は Sendable ではない。借りたスレッド 1 本へ渡して、そこだけで触る。
             let box = AssetBox(asset: asset, track: track)
-            return await FileSystem.run { _ in
+            return await FileSystem.run { (_: borrowing FileAccess) -> DecodedImage? in
                 // **ブロッキング。FileSystem の上で呼ぶ**(`copyNextSampleBuffer()` は実際に読む)。
                 let thumbnail: DecodedImage?
                 let asset = box.asset

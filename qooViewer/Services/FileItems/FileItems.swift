@@ -388,7 +388,7 @@ actor FileItems {
             let items = remaining
             let allowsCloning = allowsCloning
             let environment = environment
-            let tracker = try await FileSystem.run(cancellation: options.cancellation) { access in
+            let tracker = try await FileSystem.run(cancellation: options.cancellation) { (access: borrowing FileAccess) -> ProgressTracker in
                 // **1 バイトも書く前に、分かる失敗はここで全部断る。** 一括処理の途中で失敗すると、そこまでの分と
                 // それ以降の分で状態が割れる。そもそも始めないのがいちばん安全。
                 //

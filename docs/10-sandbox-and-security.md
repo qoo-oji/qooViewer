@@ -181,7 +181,7 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 
 ## Finder で表示
 
-`FinderReveal` / `PageFileAccess`。フォルダの本のページは実物を選択、書庫や PDF の中のページは
+`FinderReveal` / `PageContextMenuItems`。フォルダの本のページは実物を選択、書庫や PDF の中のページは
 入れ物のファイルを選択(代わりに「画像を書き出す」の導線を出す)。入れ子書庫のページは
 一時ファイルではなく本を指す。開いている本は、Finder で動かされていても今の場所を探して示す(`AppState.locateCurrentBook`。2026-12-27)。
 サイドパネルのフォルダブラウザは `NSWorkspace.shared.open`。
