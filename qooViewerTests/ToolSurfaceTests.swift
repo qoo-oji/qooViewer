@@ -496,12 +496,19 @@ struct ToolSurfaceTests {
         window.show(CustomColorPickerSheet(ColorPicking(titleKey: "Custom Panel Color", initialColor: start, onCommit: { chosen = $0 })))
         try await window.waitForTexts("Custom Panel Color", "Palette", "Red", "Green", "Blue", start.hexString)
         let swatch = try #require(window.screen().first { $0.isButton && $0.text.hasPrefix("#") && $0.text != start.hexString }).text
+        // 選べる文字(`.textSelection`)には AppKit の部品が重なり、その読み上げの値だけが前の文字のまま残ることがある(CI の macOS 27.0.1)。
+        // 前の色が消えたことではなく、今の色が文字で出たことと「元に戻す」の淡色で見る。
+        func waitForColor(_ hex: String, canRevert: Bool) async throws {
+            try await window.waitForScreen("\(hex) にならない") { screen in
+                screen.contains { !$0.isButton && $0.text == hex } && screen.button("Revert")?.isEnabled == canRevert
+            }
+        }
         try await window.press(swatch)
-        try await window.waitForScreen("見本の色にならない") { !$0.texts.contains(start.hexString) }
+        try await waitForColor(swatch, canRevert: true)
         try await window.press("Revert")
-        try await window.waitForTexts(start.hexString)
+        try await waitForColor(start.hexString, canRevert: false)
         try await window.press(swatch)
-        try await window.waitForScreen("見本の色にならない") { !$0.texts.contains(start.hexString) }
+        try await waitForColor(swatch, canRevert: true)
         try await window.press("Choose")
         #expect(await eventuallyHere { chosen?.hexString == swatch })
     }
