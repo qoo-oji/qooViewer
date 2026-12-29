@@ -1658,6 +1658,11 @@ struct ContentView: View {
                 return
             }
             bookContentsBrowserTask = nil
+            // 場所が応答しない・触れなくなった。黙って下段を消さない(中身を見せない本は、上で帰っている)。
+            if newBrowser == nil {
+                appState.postViewerNotice(preferences.effectiveLocale.text(
+                    "The contents of “%@” couldn’t be read, so they aren’t shown in the side panel.", book.sourceURL.lastPathComponent))
+            }
             // 用意できた本の中身ブラウザを据える(updateBookContentsBrowserForCurrentBook の続き)。
             // 一覧の並びを本のページ順に合わせる(BookContentsBrowserState.pageOrder参照)。
             newBrowser?.pageOrder = pageOrderMap()

@@ -195,8 +195,9 @@ nonisolated struct StalledReadsTests {
         }
     }
 
-    @Test("`FileSystem.run` の外で読む仕事(`PageLoader` が書庫のページを読む)も、進んでいる間は切らない")
-    func movingWorkOutsideTheWindowIsNotCutOff() async throws {
+    @Test("`FileSystem.run` の外で読む仕事(`PageLoader` が書庫のページを読む)も、進んでいる間は切らない。待つ合計を決めた期限なら切る",
+          arguments: [true, false])
+    func movingWorkOutsideTheWindowIsNotCutOff(countsProgress: Bool) async throws {
         let places = try Places()
         let file = places.local.appendingPathComponent("moving.bin")
         try Data([1]).write(to: file)
@@ -206,7 +207,7 @@ nonisolated struct StalledReadsTests {
         let taken = Mutex(0)
         try await FileSystem.$stalling.withValue(places.stall) {
             let reading = Task {
-                try await FileSystem.withDeadline {
+                try await FileSystem.withDeadline(countsProgress: countsProgress) {
                     for await _ in steps {
                         _ = try preadFully(fd: descriptor, offset: 0, count: 1, size: 1)
                         taken.withLock { $0 += 1 }
@@ -214,14 +215,18 @@ nonisolated struct StalledReadsTests {
                     return true
                 }
             }
-            for count in 1...3 {
+            for count in 1...(countsProgress ? 3 : 2) {
                 step.yield()
                 #expect(await eventually { taken.withLock { $0 } == count })
                 places.stall.passMostOfStallLimit()
             }
             step.finish()
-            let finished = try await reading.value
-            #expect(finished)
+            if countsProgress {
+                let finished = try await reading.value
+                #expect(finished)
+            } else {
+                await #expect(throws: ItemProblem.self) { try await reading.value }
+            }
         }
     }
 

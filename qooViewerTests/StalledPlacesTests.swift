@@ -190,8 +190,8 @@ struct StalledPlacesTests {
         #expect(!model.isExporting && model.successCount == 0)
     }
 
-    @Test("書き出し: 本を読み込んだ後、ページを読む途中で応答しなくなっても失敗にして終わる")
-    func exportingAPageThatStopsFails() async throws {
+    @Test("書き出し: 本を読み込んだ後、ページを読む途中で応答しなくなっても、読めなかったページを言って終わる", arguments: BookExportFormat.allCases)
+    func exportingAPageThatStopsFails(_ format: BookExportFormat) async throws {
         let places = try Places("stopped-page")
         let folder = try places.temporary.directory("book")
         let page = folder.appendingPathComponent("001.png")
@@ -199,16 +199,47 @@ struct StalledPlacesTests {
         let book = try await FixtureBook.load(folder)
         try FileManager.default.removeItem(at: page)
         #expect(mkfifo(page.path, 0o644) == 0)
-        let source = try BookExportSource(
-            BookExportInput(book: book, pageOrderOverride: nil, pageOverrides: [:], readingDirection: .rightToLeft, bookmarks: [],
-                            titleOverride: nil, author: nil, series: nil, seriesIndex: nil),
-            options: BookExportOptions())
-        var problem: ItemProblem?
+        let input = BookExportInput(
+            book: book, pageOrderOverride: nil, pageOverrides: [:], readingDirection: .rightToLeft, bookmarks: [],
+            titleOverride: nil, author: nil, series: nil, seriesIndex: nil)
+        let output = places.temporary.file("out")
+        var problem: (any Error)?
         await finishes(places.stall, while: { true }) {
-            do { _ = try await source.image(of: book.pages[0]) } catch { problem = error as? ItemProblem }
+            do {
+                switch format {
+                case .cbz: try await CbzExporter.export(input, options: BookExportOptions(), to: output)
+                case .epub: try await EpubExporter.export(input, options: BookExportOptions(), to: output)
+                case .pdf: try await PDFExporter.export(input, options: BookExportOptions(), to: output)
+                }
+            } catch { problem = error }
         }
         await release(page)
-        #expect(problem == .timedOut(seconds: FileSystem.stallLimit.fileIOSeconds))
+        let expected = BookExportError.pageImageUnavailable(pageName: book.pages[0].location(inBookAt: folder).fullPath)
+        #expect(problem?.localizedDescription == expected.localizedDescription)
+    }
+
+    @Test("ビューアからの画像の書き出し: ページを読む途中で応答しなくなったら、理由を知らせて終わる", arguments: [false, true])
+    func exportingAnImageThatStopsIsReported(mergesSpread: Bool) async throws {
+        let harness = try ViewerHarness(label: "stopped-image")
+        defer { harness.close() }
+        harness.preferences.prefetchPageCount = 0
+        let places = try Places("stopped-image")
+        let book = try await harness.makeBook(pageCount: 10)
+        let viewer = await harness.open(book)
+        guard case .file(let page) = book.pages[8].source else { return #expect(Bool(false)) }
+        try FileManager.default.removeItem(at: page)
+        #expect(mkfifo(page.path, 0o644) == 0)
+        let export = ViewerExport()
+        await finishes(places.stall, while: { true }) {
+            SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [.choose([places.temporary.file("out.png")])])) {
+                export.exportImage(
+                    mergesSpread ? .mergedSpread(leftIndex: 8, rightIndex: 7) : .singlePage(index: 8),
+                    from: viewer, preferences: harness.preferences, window: WeakWindowBox())
+            }
+            _ = await eventuallyHere { !export.isExportingImage }
+        }
+        #expect(!export.isExportingImage && export.imageErrorMessage != nil)
+        await release(page)
     }
 
     @Test("保存データの読み込み: 読んでいる途中で応答しなくなった本は、鍵のまま足して終わる")

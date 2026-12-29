@@ -34682,6 +34682,22 @@
         }
       }
     },
+    "The contents of “%@” couldn’t be read, so they aren’t shown in the side panel." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The contents of “%@” couldn’t be read, so they aren’t shown in the side panel."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”の中身を読めなかったため、サイドパネルに表示していません。"
+          }
+        }
+      }
+    },
     "The contents of this book may have changed." : {
       "localizations" : {
         "en" : {

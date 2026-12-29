@@ -129,15 +129,19 @@ nonisolated struct BookExportSource {
     /// (書き込みのループで初めて気付くと、途中まで書いたファイルが残る)。
     func imageFileExtension(of page: PageRef) async throws -> String {
         guard let index = originalIndexByKey[page.sortKey] else { throw unavailable(page) }
-        return try await FileSystem.withDeadline { [pageLoader] in try await pageLoader.exportableImageFileExtension(at: index) }
+        return try await read(page) { [pageLoader] in try await pageLoader.exportableImageFileExtension(at: index) }
     }
 
     func image(of page: PageRef) async throws -> (data: Data, fileExtension: String) {
-        // 途中で応答しなくなった場所の本は失敗にする(待ち続けると残りの本を書き出せず、中止も効かない)。
-        guard let index = originalIndexByKey[page.sortKey] else { throw unavailable(page) }
-        let read = try await FileSystem.withDeadline { [pageLoader] in try await pageLoader.exportableImage(at: index) }
-        guard let image = read else { throw unavailable(page) }
+        guard let index = originalIndexByKey[page.sortKey],
+              let image = try await read(page, { [pageLoader] in try await pageLoader.exportableImage(at: index) })
+        else { throw unavailable(page) }
         return image
+    }
+
+    /// `page` を読む。途中で応答しなくなったら、読めなかったページとして投げる(待ち続けると残りの本を書き出せず、中止も効かない)。
+    func read<Value: Sendable>(_ page: PageRef, _ body: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        do { return try await FileSystem.withDeadline { try await body() } } catch is ItemProblem { throw unavailable(page) }
     }
 
     /// カバーに選んだが書き出すページに無い(除外した)ページの画像。読めない・本からもう無くなっているなら投げる
