@@ -176,15 +176,4 @@ extension FileBrowserQuickLook {
         else { return }
         panel.orderOut(nil)
     }
-
-    /// スペースキー(修飾キー無し)か、⌘Y か。
-    ///
-    /// ⌘Y はメニューバーの「クイックルック」のキー(2026-10-01)で、ふつうはメニューが先に受ける。メニューの項目が受けなかった
-    /// とき(パネルがキーウインドウでメニューバーがこのウインドウの選択を読めないなど)は、キーがパネルから一覧へ回ってくる
-    /// (`previewPanel(_:handle:)`)ので、ここでも開け閉めする(Finder と同じく ⌘Y で閉じる)。
-    static func isToggleKey(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        if event.keyCode == 49 && flags.isEmpty { return true }
-        return flags == .command && event.charactersIgnoringModifiers?.lowercased() == "y"
-    }
 }

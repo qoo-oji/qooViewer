@@ -55,7 +55,7 @@ enum FileBrowserStartupLocation: String, CaseIterable, Identifiable, Hashable {
 /// (環境設定「ファイルブラウザ」。改善要望7 段階4b、2026-09-13)。
 ///
 /// **既定は「ビューアで開く」**: ファイルブラウザが入る前から、ウインドウへのドロップは本を開く操作だった
-/// (ContentView.applyFileDropTarget)。ファイルブラウザを出しているときだけ黙ってコピーに変わると、
+/// (ContentView.windowBody)。ファイルブラウザを出しているときだけ黙ってコピーに変わると、
 /// 本を開くつもりで落とした人の書庫が今のフォルダに複製される。アプリの中からのドラッグには効かない
 /// (そちらは常にコピー・移動)。
 enum FileBrowserExternalDropAction: String, CaseIterable, Identifiable, Hashable {

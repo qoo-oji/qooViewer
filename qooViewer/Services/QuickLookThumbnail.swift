@@ -19,24 +19,23 @@ nonisolated enum QuickLookThumbnail {
         // `contentType` は null_resettable。拡張子任せのままにするときは代入自体をしない。
         if let contentType { request.contentType = contentType }
         let box = RequestBox(request: request)
-        return try? await FileSystem.withDeadline(.seconds(VideoThumbnailer.timeoutSeconds)) { await result(of: box) }
-    }
-
-    /// 期限のない版。期限が来ると、`withDeadline` がこの仕事を取り消す。
-    private static func result(of box: RequestBox) async -> (image: CGImage, isIcon: Bool)? {
-        let waiter = SingleResume<(image: CGImage, isIcon: Bool)?, Never>()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                // 取り消しが先に来ていたら、要求を出さない(2026-09-15 の 3 回目の監査。以前は出した要求を誰も取り消さなかった)。
-                guard waiter.arm(continuation) else { return }
-                QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) { thumbnail, _ in
-                    waiter.resume(.success(thumbnail.map { ($0.cgImage, $0.type == .icon) }))
+        return try? await FileSystem.withDeadline(.seconds(VideoThumbnailer.timeoutSeconds)) {
+            // 期限のない版。期限が来ると、`withDeadline` がこの仕事を取り消す。
+            let waiter = SingleResume<(image: CGImage, isIcon: Bool)?, Never>()
+            let result: (image: CGImage, isIcon: Bool)? = await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    // 取り消しが先に来ていたら、要求を出さない(2026-09-15 の 3 回目の監査。以前は出した要求を誰も取り消さなかった)。
+                    guard waiter.arm(continuation) else { return }
+                    QLThumbnailGenerator.shared.generateBestRepresentation(for: box.request) { thumbnail, _ in
+                        waiter.resume(.success(thumbnail.map { ($0.cgImage, $0.type == .icon) }))
+                    }
+                    // 確かめてから出すまでの間に取り消しが来ていたら(その取り消しは出す前の要求へ向いていた)、出した要求をここで取り消す。
+                    if waiter.isFinished { QLThumbnailGenerator.shared.cancel(box.request) }
                 }
-                // 確かめてから出すまでの間に取り消しが来ていたら(その取り消しは出す前の要求へ向いていた)、出した要求をここで取り消す。
-                if waiter.isFinished { QLThumbnailGenerator.shared.cancel(box.request) }
+            } onCancel: {
+                if waiter.resume(.success(nil)) { QLThumbnailGenerator.shared.cancel(box.request) }
             }
-        } onCancel: {
-            if waiter.resume(.success(nil)) { QLThumbnailGenerator.shared.cancel(box.request) }
+            return result
         }
     }
 

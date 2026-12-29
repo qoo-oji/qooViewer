@@ -142,7 +142,20 @@ struct AutoRenameMoveSuggestionsSheet: View {
                     TruncatedText(suggestion.originalPath, .head)
                 }
                 TableColumn("Found At") { suggestion in
-                    foundText(suggestion)
+                    switch suggestion.status {
+                    case .updatable:
+                        TruncatedText(suggestion.foundPath ?? "", .head)
+                    case .inTrash:
+                        reason(locale.text("In the Trash"))
+                    case .outsideFavorites:
+                        reason(locale.text("Not in Favorite Locations"))
+                    case .networkVolume:
+                        reason(locale.text("On a network volume"))
+                    case .noAccess:
+                        reason(locale.text("No access"))
+                    case .notFound:
+                        reason(locale.text("Couldn’t be found"))
+                    }
                 }
                 TableColumn("Rules") { suggestion in
                     Text(verbatim: suggestion.ruleNames.joined(separator: ", "))
@@ -188,24 +201,6 @@ struct AutoRenameMoveSuggestionsSheet: View {
         }
     }
 
-    @ViewBuilder
-    private func foundText(_ suggestion: AutoRenameService.MoveSuggestion) -> some View {
-        switch suggestion.status {
-        case .updatable:
-            TruncatedText(suggestion.foundPath ?? "", .head)
-        case .inTrash:
-            reason(locale.text("In the Trash"))
-        case .outsideFavorites:
-            reason(locale.text("Not in Favorite Locations"))
-        case .networkVolume:
-            reason(locale.text("On a network volume"))
-        case .noAccess:
-            reason(locale.text("No access"))
-        case .notFound:
-            reason(locale.text("Couldn’t be found"))
-        }
-    }
-
     private func reason(_ text: String) -> some View {
         Text(verbatim: text).foregroundStyle(.secondary)
     }
@@ -241,7 +236,29 @@ struct AutoRenameActivityLogSheet: View {
                     TruncatedText(entry.originalName)
                 }
                 TableColumn("Result") { entry in
-                    resultText(entry)
+                    switch entry.outcome {
+                    case .renamed(let newName):
+                        Label { Text(verbatim: newName) } icon: { Image(systemName: "arrow.right") }
+                            .lineLimit(1)
+                            .toolTip(newName)
+                    case .skipped(let result, let reason):
+                        Label(locale.text("Left as it is: %@", reason), systemImage: "minus.circle")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .toolTip(result + "\n" + reason)
+                    case .failed(let newName, let message):
+                        Label(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message),
+                              systemImage: "xmark.octagon")
+                            .foregroundStyle(.red)
+                            .lineLimit(1)
+                            // 新しい名前も省略されうるので、文の全体を出す(2026-10-12 ―― 以前は理由だけだった)。
+                            .toolTip(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message))
+                    case .restored(let fromName):
+                        Label(locale.text("Restored from “%@”", fromName), systemImage: "arrow.uturn.backward")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .toolTip(locale.text("Restored from “%@”", fromName))
+                    }
                 }
                 TableColumn("Rules") { entry in
                     Text(verbatim: entry.ruleNames.joined(separator: ", "))
@@ -276,33 +293,6 @@ struct AutoRenameActivityLogSheet: View {
             Button("Delete", role: .destructive) { log.removeAll() }
         } message: {
             Text("This action can’t be undone.")
-        }
-    }
-
-    @ViewBuilder
-    private func resultText(_ entry: AutoRenameActivityLog.Entry) -> some View {
-        switch entry.outcome {
-        case .renamed(let newName):
-            Label { Text(verbatim: newName) } icon: { Image(systemName: "arrow.right") }
-                .lineLimit(1)
-                .toolTip(newName)
-        case .skipped(let result, let reason):
-            Label(locale.text("Left as it is: %@", reason), systemImage: "minus.circle")
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .toolTip(result + "\n" + reason)
-        case .failed(let newName, let message):
-            Label(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message),
-                  systemImage: "xmark.octagon")
-                .foregroundStyle(.red)
-                .lineLimit(1)
-                // 新しい名前も省略されうるので、文の全体を出す(2026-10-12 ―― 以前は理由だけだった)。
-                .toolTip(locale.text("Couldn’t rename to “%1$@”: %2$@", newName, message))
-        case .restored(let fromName):
-            Label(locale.text("Restored from “%@”", fromName), systemImage: "arrow.uturn.backward")
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .toolTip(locale.text("Restored from “%@”", fromName))
         }
     }
 }

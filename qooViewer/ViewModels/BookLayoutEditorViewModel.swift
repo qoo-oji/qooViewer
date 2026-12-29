@@ -56,7 +56,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 追従させる。renumberBookmarks参照。ユーザー報告・監査 BE-1)。
     private let bookmarkStore: BookmarkStore
 
-    @Published private(set) var loadState: LoadState = .loading
+    @Published var loadState: LoadState = .loading
     /// 開けなかった理由が「渡したアプリから開く」(`BookOpenFailure.opensFromItsApp`)なら、その案内の文(右ペイン。ほかの理由は今の
     /// 「見つからない」の文のまま。2026-12-21)。`loadState` を `.failed` にする前に入れる(知らせはそちらの 1 回)。
     private(set) var handedOverMessage: String?
@@ -92,7 +92,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// この値を見て該当する操作を明示的に無効化する。
     @Published private(set) var isBookReady = false
 
-    private var book: MangaBook?
+    var book: MangaBook?
     private var pageLoader: PageLoader?
 
     /// この本へ書くときに窓口へ渡す値(2026-12-16、要求 Q38・例外なし)。本のパスか、読み込みで解決した場所のどちらかが**書く瞬間に**
@@ -221,7 +221,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         Task { await loader?.releaseAllResources() }
     }
 
-    private func reloadLastShownReadingDirection() {
+    func reloadLastShownReadingDirection() {
         lastShownReadingDirection = ReadingStates(records: layoutStore.rows).lastShownDisplaySettings(forBookID: bookID)?.readingDirection
     }
 
@@ -314,33 +314,19 @@ final class BookLayoutEditorViewModel: ObservableObject {
         loadState = .loaded
     }
 
-    /// 読み込み済みの本から行を組む。**テストのための口**で、通常の経路は上の`load()`。
-    ///
-    /// `load()` はディスクキャッシュを読み、その先の `BookLoader.load(from:)` はそこへ書き戻す。`load()` を通すテストは
-    /// init の `diskCaches` に一時フォルダのものを渡す(2026-10-11)。こちらは本を自分で用意したいテストのためのもので、
-    /// 行の組み立てと `PageLoader` の用意は `load()` と同じ。
-    ///
-    /// - Parameter usesDiskCaches: `PageLoader` が共有のディスクキャッシュ(サムネイル・
-    ///   ページ寸法)を使うか。既定はこれまでどおり使う。
-    func load(book loaded: MangaBook, usesDiskCaches: Bool = true) {
-        reloadLastShownReadingDirection()
-        book = loaded
-        startPageLoader(for: loaded, usesDiskCaches: usesDiskCaches, title: usesDiskCaches ? loaded.title : nil)
-        rebuildRows(from: Self.descriptors(of: loaded))
-        loadState = .loaded
-    }
-
-    private func startPageLoader(for loaded: MangaBook, usesDiskCaches: Bool, title: String?) {
+    func startPageLoader(for loaded: MangaBook, usesDiskCaches: Bool, title: String?) {
+        shownRotations = layoutStore.pageRotations(forBookID: bookID)
+        let loadedRotations = shownRotations
         pageLoader = PageLoader(
             book: loaded, usesThumbnailDiskCache: usesDiskCaches, diskCaches: diskCaches,
             imageCacheLimitBytes: preferences.pageImageCacheLimitBytes, stagesWholeFile: true,
-            memoryUsageRole: .bookmarkEditor(title: title), rotationOverrides: loadedRotations()
+            memoryUsageRole: .bookmarkEditor(title: title), rotationOverrides: loadedRotations
         )
         pageLoaderGeneration &+= 1
         isBookReady = true
     }
 
-    private static func descriptors(of book: MangaBook) -> [PageDescriptor] {
+    static func descriptors(of book: MangaBook) -> [PageDescriptor] {
         book.pages.map { PageDescriptor(sortKey: $0.sortKey, location: $0.location(inBookAt: book.sourceURL)) }
     }
 
@@ -354,16 +340,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 最後に行を組んだページの材料(自然順)。他所でページ順が変わったときに組み直すため(`refreshEffectiveIndices`)。
     private var pageDescriptors: [PageDescriptor] = []
 
-    /// 保存されているページ順で並べたときの鍵の並び(除外ページを含む。`rebuildRows` と同じ式)。
-    private func storedOrderKeys(for pages: [PageDescriptor]) -> [String] {
-        EffectivePageOrder.orderedPages(
-            for: pages, pageOrderSource: pageOrderSource,
-            pageOrderOverride: layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride, excludedKeys: []
-        ).map(\.sortKey)
-    }
-
     /// pageOrderOverride(2.3節)を反映した表示順でrowsを組み立て直す。
-    private func rebuildRows(from pages: [PageDescriptor]) {
+    func rebuildRows(from pages: [PageDescriptor]) {
         pageDescriptors = pages
         let overrideOrder = layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride
         // ビューアと同じ実効順で並べる(EffectivePageOrderが唯一の適用点)。以前はpageOrderOverrideの
@@ -497,7 +475,68 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // rebuildRowsと同じ理由で「最初の1件を採る」形にする(Row.pageKeyはPageRef.sortKeyそのもの)。
         let rowsByKey = Dictionary(rows.map { ($0.pageKey, $0) }, uniquingKeysWith: { first, _ in first })
         let reordered = newOrder.compactMap { rowsByKey[$0] }
-        applyNewOrder(reordered, focusPageKey: focusPageKey)
+        // 並べ替え結果を確定し、隣接関係が変わった「見開き右」「見開き左」の設定を削除する(2.3節)。
+        // 「単一ページ」「除外」は隣接関係に依存しないページ自体の性質のため保持する。
+        //
+        // - Parameter focusPageKey: ユーザーが直接動かしたページ(ドラッグでつまんだ行、または
+        //   上下ボタンで動かした選択中の行)。指定があれば、この本を今開いている他のウインドウ/
+        //   タブへ「更新後の表示にこのページを含めてほしい」と伝える(ユーザー要望。
+        //   LayoutStore.noteEditedPage参照)。resetOrder(本全体の並び順初期化)には単一の対象ページが
+        //   無いため、呼び出し元では渡さない。
+        do {
+            let newRows = reordered
+            guard let book else { return }
+            let oldNeighbors = neighborMaps(for: rows)
+            // 並べ替え開始時点のスナップショットを1回だけ取得する(以前は下のループ内で行ごとに
+            // layoutStore.pageOverride(forBookID:pageKey:)を個別にフェッチしていたが、pageLayoutStates
+            // のコメントで説明している不具合と同じ理由で、書き込みの合間の状態を拾う余地があった)。
+            let overridesByKey = currentOverridesByKey()
+            let reordered = recomputeEffectiveIndices(for: newRows, overridesByKey: overridesByKey)
+            let newNeighbors = neighborMaps(for: reordered)
+
+            // 経緯(ユーザー報告): JSONインポートで見つかったのと同じ「1件ごとにSQLiteへコミット」の
+            // 問題が、ここ(ページ並べ替え確定時に隣接関係が変わった見開き左/右の設定を削除する処理)
+            // にも残っていた。以前はここでlayoutStore.setPageLayoutState(state: nil)を対象ページ数
+            // ぶんループで個別に呼んでおり、そのたびに同期save()+reloadLayoutBookIDs()(全件
+            // フェッチ)+通知が発生していた。見開きページを多く手動指定している本を大きく並べ替える
+            // (先頭のページを末尾近くへ動かす等)と、隣接関係が変わる見開きページの数だけこれが
+            // 起きていた。対象ページをいったんpageKeysToClearへ集計し、
+            // clearPageLayoutStates(for:pageKeys:)へまとめて渡すことで、この並べ替え1回につき
+            // 保存・再フェッチ・通知を1回にまとめる。
+            var pageKeysToClear: Set<String> = []
+            for row in rows {
+                guard let state = overridesByKey[row.pageKey] else { continue }
+                switch state {
+                case .spreadLeft:
+                    if oldNeighbors.next[row.pageKey] != newNeighbors.next[row.pageKey] {
+                        pageKeysToClear.insert(row.pageKey)
+                    }
+                case .spreadRight:
+                    if oldNeighbors.previous[row.pageKey] != newNeighbors.previous[row.pageKey] {
+                        pageKeysToClear.insert(row.pageKey)
+                    }
+                case .single, .excluded:
+                    break
+                }
+            }
+            layoutStore.clearPageLayoutStates(for: book, pageKeys: pageKeysToClear)
+            let didClearAny = !pageKeysToClear.isEmpty
+            rows = reordered
+            layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
+            // 上で見開きの設定を削除した可能性があるため、公開用スナップショットを取り直す。
+            pageLayoutStates = currentOverridesByKey()
+            // ブックマークをページ番号(スロット)ではなくファイルに追従させる(ユーザー報告: 「ブックマークがあるページの順番を
+            // 入れ替えると、ブックマークが追従しない(画像は入れ替わったのに元のページ順に居座る)」)。鍵から番号を振り直す
+            // (renumberBookmarks。以前は並べ替え前後の番号の対応表で書き換えていたが、除外ページのブックマークの古い番号まで
+            // 動かしえた ―― 2026-10-04、監査 BE-1)。
+            renumberBookmarks()
+            if let focusPageKey {
+                layoutStore.noteEditedPage(focusPageKey, ofBookID: bookID)
+            }
+            if didClearAny {
+                reorderWarningMessage = preferences.effectiveLocale.text("Pages were reordered. Some layout settings need to be redone.")
+            }
+        }
     }
 
     /// 上へ(`offset` が -1)/下へ(+1)で、このページを動かせるか: 読めるページで、読めるページの並びの端でないとき(2026-10-04 の
@@ -554,109 +593,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         return (next, previous)
     }
 
-    /// 並べ替え結果を確定し、隣接関係が変わった「見開き右」「見開き左」の設定を削除する(2.3節)。
-    /// 「単一ページ」「除外」は隣接関係に依存しないページ自体の性質のため保持する。
-    ///
-    /// - Parameter focusPageKey: ユーザーが直接動かしたページ(ドラッグでつまんだ行、または
-    ///   上下ボタンで動かした選択中の行)。指定があれば、この本を今開いている他のウインドウ/
-    ///   タブへ「更新後の表示にこのページを含めてほしい」と伝える(ユーザー要望。
-    ///   LayoutStore.noteEditedPage参照)。resetOrder(本全体の並び順初期化)には単一の対象ページが
-    ///   無いため、呼び出し元では渡さない。
-    private func applyNewOrder(_ newRows: [Row], focusPageKey: String? = nil) {
-        guard let book else { return }
-        let oldNeighbors = neighborMaps(for: rows)
-        // 並べ替え開始時点のスナップショットを1回だけ取得する(以前は下のループ内で行ごとに
-        // layoutStore.pageOverride(forBookID:pageKey:)を個別にフェッチしていたが、pageLayoutStates
-        // のコメントで説明している不具合と同じ理由で、書き込みの合間の状態を拾う余地があった)。
-        let overridesByKey = currentOverridesByKey()
-        let reordered = recomputeEffectiveIndices(for: newRows, overridesByKey: overridesByKey)
-        let newNeighbors = neighborMaps(for: reordered)
-
-        // 経緯(ユーザー報告): JSONインポートで見つかったのと同じ「1件ごとにSQLiteへコミット」の
-        // 問題が、ここ(ページ並べ替え確定時に隣接関係が変わった見開き左/右の設定を削除する処理)
-        // にも残っていた。以前はここでlayoutStore.setPageLayoutState(state: nil)を対象ページ数
-        // ぶんループで個別に呼んでおり、そのたびに同期save()+reloadLayoutBookIDs()(全件
-        // フェッチ)+通知が発生していた。見開きページを多く手動指定している本を大きく並べ替える
-        // (先頭のページを末尾近くへ動かす等)と、隣接関係が変わる見開きページの数だけこれが
-        // 起きていた。対象ページをいったんpageKeysToClearへ集計し、
-        // clearPageLayoutStates(for:pageKeys:)へまとめて渡すことで、この並べ替え1回につき
-        // 保存・再フェッチ・通知を1回にまとめる。
-        var pageKeysToClear: Set<String> = []
-        for row in rows {
-            guard let state = overridesByKey[row.pageKey] else { continue }
-            switch state {
-            case .spreadLeft:
-                if oldNeighbors.next[row.pageKey] != newNeighbors.next[row.pageKey] {
-                    pageKeysToClear.insert(row.pageKey)
-                }
-            case .spreadRight:
-                if oldNeighbors.previous[row.pageKey] != newNeighbors.previous[row.pageKey] {
-                    pageKeysToClear.insert(row.pageKey)
-                }
-            case .single, .excluded:
-                break
-            }
-        }
-        layoutStore.clearPageLayoutStates(for: book, pageKeys: pageKeysToClear)
-        let didClearAny = !pageKeysToClear.isEmpty
-        rows = reordered
-        layoutStore.setPageOrderOverride(for: book, rows.map(\.pageKey), recording: recording)
-        // 上で見開きの設定を削除した可能性があるため、公開用スナップショットを取り直す。
-        pageLayoutStates = currentOverridesByKey()
-        // ブックマークをページ番号(スロット)ではなくファイルに追従させる(ユーザー報告: 「ブックマークがあるページの順番を
-        // 入れ替えると、ブックマークが追従しない(画像は入れ替わったのに元のページ順に居座る)」)。鍵から番号を振り直す
-        // (renumberBookmarks。以前は並べ替え前後の番号の対応表で書き換えていたが、除外ページのブックマークの古い番号まで
-        // 動かしえた ―― 2026-10-04、監査 BE-1)。
-        renumberBookmarks()
-        if let focusPageKey {
-            layoutStore.noteEditedPage(focusPageKey, ofBookID: bookID)
-        }
-        if didClearAny {
-            reorderWarningMessage = preferences.effectiveLocale.text("Pages were reordered. Some layout settings need to be redone.")
-        }
-    }
-
     // MARK: - レイアウト変更(3.2節・3.3節。ビューアと同じ仕組みをこの編集ウインドウ用に再構成)
-
-    /// pageKey自身が新たに除外される場合を除いた、除外ページ抜きの読書順キー列
-    /// (ViewerViewModel.book.pagesに相当する空間)。伝播範囲(3.3節。「本全体」「このページより
-    /// 前/後」)を伴う一括更新は、常にこの戻り値(readable)だけを対象に計算する
-    /// (LayoutAutoCalculator.recalculateへそのままorderedPageKeysとして渡す)ため、既に
-    /// 「除外(非表示)」設定済みのページはここで確実に取り除かれ、一括更新の対象からも
-    /// レイアウト計算(パリティ判定)からも除外される。
-    ///
-    /// overridesByKeyは呼び出し元(setPageLayout)がcurrentOverridesByKey()で一括取得したものを
-    /// そのまま渡す(以前はこの関数の中で1ページずつlayoutStore.pageOverviewを呼んでいたが、
-    /// ページ数が多い本では1回のレイアウト変更につき数百回のSwiftDataフェッチが発生していた)。
-    private func readableKeys(
-        currentPageKey: String, newState: PageLayoutState, overridesByKey: [String: PageLayoutState]
-    ) -> [String] {
-        rows.compactMap { row -> String? in
-            if row.pageKey == currentPageKey {
-                return newState == .excluded ? nil : row.pageKey
-            }
-            return overridesByKey[row.pageKey] == .excluded ? nil : row.pageKey
-        }
-    }
-
-    /// 対象ページが「横長画像(見開き表示中でも単ページ扱いにすべき)」かどうかを判定する。
-    ///
-    /// 以前はthumbnail(rawIndex:)で1ページずつサムネイルを実際にデコードして幅・高さを見て
-    /// いたが、判定に必要なのは縦横比だけで、デコードしたピクセルは一切使っていなかった。
-    /// 伝播範囲が「本全体」の場合はこれを全ページに対して行うため、ページ数の多い本では
-    /// レイアウトの変更操作そのものが目に見えて遅くなっていた。ビューア側の同名メソッド
-    /// (ViewerViewModel.wideImageAspectRatios)は既に、ピクセルデコードを伴わない
-    /// PageLoader.pageSize(at:)(フォーマットのヘッダーだけを読む)へ置き換え済みで、
-    /// この編集ウインドウ側だけが古いままだった。同じ方式に揃える。
-    private func wideImageAspectRatios(for pageKeys: [String]) async -> [String: Bool] {
-        let keySet = Set(pageKeys)
-        var result: [String: Bool] = [:]
-        for row in rows where keySet.contains(row.pageKey) {
-            guard let size = await pageLoader?.pageSize(at: row.rawIndex) else { continue }
-            result[row.pageKey] = preferences.treatsAsSinglePage(width: size.width, height: size.height)
-        }
-        return result
-    }
 
     /// 4.2節の「レイアウト」ドロップダウンで、レイアウトなし以外に変更した際に呼ぶ。
     /// ビューアのViewerViewModel.setPageLayout(atIndex:to:scope:)と同じアルゴリズムを、
@@ -682,9 +619,39 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 書くのはreadable(除外ページを取り除いた読書順キー列)の範囲だけなので、「除外」設定済みのページに触れることは無い
         // (3.3節・要望)。まとめて1回のトランザクションとして書き込む(setPageLayoutStatesのコメント参照)。
         let readable = scope == .thisPageOnly ? []
-            : readableKeys(currentPageKey: pageKey, newState: state, overridesByKey: overridesByKey)
+            // pageKey自身が新たに除外される場合を除いた、除外ページ抜きの読書順キー列
+            // (ViewerViewModel.book.pagesに相当する空間)。伝播範囲(3.3節。「本全体」「このページより
+            // 前/後」)を伴う一括更新は、常にこの戻り値(readable)だけを対象に計算する
+            // (LayoutAutoCalculator.recalculateへそのままorderedPageKeysとして渡す)ため、既に
+            // 「除外(非表示)」設定済みのページはここで確実に取り除かれ、一括更新の対象からも
+            // レイアウト計算(パリティ判定)からも除外される。
+            //
+            // overridesByKeyは呼び出し元(setPageLayout)がcurrentOverridesByKey()で一括取得したものを
+            // そのまま渡す(以前はこの関数の中で1ページずつlayoutStore.pageOverviewを呼んでいたが、
+            // ページ数が多い本では1回のレイアウト変更につき数百回のSwiftDataフェッチが発生していた)。
+            : rows.compactMap { row -> String? in
+                if row.pageKey == pageKey {
+                    return state == .excluded ? nil : row.pageKey
+                }
+                return overridesByKey[row.pageKey] == .excluded ? nil : row.pageKey
+            }
         let follower = BookIDFollower(bookID)
-        let wideness = await wideImageAspectRatios(for: readable)
+        // 対象ページが「横長画像(見開き表示中でも単ページ扱いにすべき)」かどうかを判定する。
+        //
+        // 以前はthumbnail(rawIndex:)で1ページずつサムネイルを実際にデコードして幅・高さを見て
+        // いたが、判定に必要なのは縦横比だけで、デコードしたピクセルは一切使っていなかった。
+        // 伝播範囲が「本全体」の場合はこれを全ページに対して行うため、ページ数の多い本では
+        // レイアウトの変更操作そのものが目に見えて遅くなっていた。ビューア側の同名メソッド
+        // (ViewerViewModel.wideImageAspectRatios)は既に、ピクセルデコードを伴わない
+        // PageLoader.pageSize(at:)(フォーマットのヘッダーだけを読む)へ置き換え済みで、
+        // この編集ウインドウ側だけが古いままだった。同じ方式に揃える。
+        let keySet = Set(readable)
+        var result: [String: Bool] = [:]
+        for row in rows where keySet.contains(row.pageKey) {
+            guard let size = await pageLoader?.pageSize(at: row.rawIndex) else { continue }
+            result[row.pageKey] = preferences.treatsAsSinglePage(width: size.width, height: size.height)
+        }
+        let wideness = result
         // 調べている間に本が移っていたら書かない(この画面の本とページの鍵は元のパスのもの。画面は移った先で作り直される)。
         guard follower.current == bookID else { return }
         let states = LayoutAutoCalculator.states(
@@ -765,22 +732,6 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// ページごとの画像の向き(PageRotationOverride。2026-11-23)。サムネイルをビューアで見たとおりの向きにする。
     private var shownRotations: [String: Int] = [:]
 
-    private func loadedRotations() -> [String: Int] {
-        shownRotations = layoutStore.pageRotations(forBookID: bookID)
-        return shownRotations
-    }
-
-    /// 向きの記録が変わっていたら PageLoader へ渡し、サムネイルを読み直させる(行のタスクは pageLoaderGeneration を見る)。
-    private func refreshRotations() {
-        let rotations = layoutStore.pageRotations(forBookID: bookID)
-        guard rotations != shownRotations, let pageLoader else { return }
-        shownRotations = rotations
-        Task { [weak self] in
-            await pageLoader.setRotationOverrides(rotations)
-            self?.pageLoaderGeneration &+= 1
-        }
-    }
-
     /// レイアウト変更の書き込みがすべて完了した後に1回だけ呼ぶ。pageLayoutStates
     /// (Picker表示用の公開スナップショット)とrows[].effectiveReadingIndexの両方を、
     /// この時点のSwiftDataの状態から同時に更新する。
@@ -790,8 +741,20 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 古いまま残り、その状態で上へ/下へを押すと、消したはずの並びが新しいページ順として保存された。
     /// 最後にブックマークの番号を今の並びへ振り直す(`renumberBookmarks`。監査 BE-1)。
     private func refreshEffectiveIndices() {
-        refreshRotations()
-        if !pageDescriptors.isEmpty, storedOrderKeys(for: pageDescriptors) != rows.map(\.pageKey) {
+        // 向きの記録が変わっていたら PageLoader へ渡し、サムネイルを読み直させる(行のタスクは pageLoaderGeneration を見る)。
+        let rotations = layoutStore.pageRotations(forBookID: bookID)
+        if rotations != shownRotations, let pageLoader {
+            shownRotations = rotations
+            Task { [weak self] in
+                await pageLoader.setRotationOverrides(rotations)
+                self?.pageLoaderGeneration &+= 1
+            }
+        }
+        // 保存されているページ順で並べたときの鍵の並び(除外ページを含む。`rebuildRows` と同じ式)。
+        if !pageDescriptors.isEmpty, EffectivePageOrder.orderedPages(
+            for: pageDescriptors, pageOrderSource: pageOrderSource,
+            pageOrderOverride: layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride, excludedKeys: []
+        ).map(\.sortKey) != rows.map(\.pageKey) {
             rebuildRows(from: pageDescriptors)
             return
         }

@@ -109,7 +109,17 @@ struct CollectionGridView: View {
         .confirmationAlert(
             deletionTitle,
             isPresented: Binding(get: { !deletingCollectionIDs.isEmpty }, set: { if !$0 { deletingCollectionIDs = [] } }),
-            message: Text("Book files aren’t deleted."), action: confirmDeletion)
+            message: Text("Book files aren’t deleted.")
+        ) {
+            // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。**いま一覧に出ているものだけ**
+            // (確認の間に別のウインドウが別のライブラリへ移した棚を、見えないまま消さない。監査 H-1)。
+            let shown = Set(collections.map(\.id))
+            let targets = deletingCollectionIDs.filter(shown.contains).compactMap { collectionStore.collection(withID: $0) }
+            deletingCollectionIDs = []
+            guard !targets.isEmpty else { return }
+            DataUndoStack.deleteCollections(targets, in: collectionStore, recordingOn: dataUndo)
+            state.clearSelection()
+        }
         // メニューバーの「ホーム」メニューから(WelcomeLibraryState.menuRequestのコメント)。右クリック・ゴミ箱と同じ状態を立てる。
         .onChange(of: state.menuRequest) { _, _ in
             guard let kind = state.takeMenuRequest(where: {
@@ -151,17 +161,6 @@ struct CollectionGridView: View {
     }
 
     /// 名前を変えるシートの相手。この一覧のライブラリにある棚だけ(別のウインドウが消した・移したら nil ―― シートを閉じる)。
-    private func confirmDeletion() {
-        // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。**いま一覧に出ているものだけ**
-        // (確認の間に別のウインドウが別のライブラリへ移した棚を、見えないまま消さない。監査 H-1)。
-        let shown = Set(collections.map(\.id))
-        let targets = deletingCollectionIDs.filter(shown.contains).compactMap { collectionStore.collection(withID: $0) }
-        deletingCollectionIDs = []
-        guard !targets.isEmpty else { return }
-        DataUndoStack.deleteCollections(targets, in: collectionStore, recordingOn: dataUndo)
-        state.clearSelection()
-    }
-
     /// 札の下の名前1行ぶんの高さ(概算)+ 絵との間隔(CollectionTileのVStackの6pt)。
     /// 既定の13ptでは23ptで、この見積もりが定数24だった頃とほぼ同じ。
     private var nameLineHeight: CGFloat {
@@ -176,7 +175,7 @@ struct CollectionGridView: View {
             itemHeight: state.tileSize + nameLineHeight,
             scrollTracker: .init(verticalPadding: 24, rowSpacing: 24), cellsPerItem: library.coverAspectRatio.tileCellCount,
             cellImageBudget: .init(byteBudget: 64 * 1024 * 1024, memoryUsageRole: .collectionGridCells),
-            scrollMemory: state.scrollMemory, scrollKey: WelcomeLibraryState.scrollKey(library: library.id),
+            scrollMemory: state.scrollMemory, scrollKey: "library|\(library.id.uuidString)",
             name: \.name,
             open: open, rowID: UUID.init(uuidString:),
             // Delete は、選んでいるコレクションの削除(確認を出す。2026-12-05 ―― 編集モードのゴミ箱の代わり)。

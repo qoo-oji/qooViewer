@@ -27,9 +27,16 @@ struct AccessPermissionsSettingsView: View {
                         .secondaryNote(.subheadline)
                 } else {
                     ForEach(folderAccess.grants) { grant in
+                        // 開いていない許可の状態(開いている許可は何も添えない)。
+                        let status: LocalizedStringKey? = switch grant.status {
+                        case .active: nil
+                        case .notConnected: "The volume isn’t connected. Access returns when you connect it."
+                        case .resolving: "Checking…"
+                        case .unresolvable: "The folder can’t be found."
+                        }
                         SettingsFolderRow(
                             name: grant.displayName, path: grant.path, isDimmed: grant.status != .active,
-                            note: statusText(grant.status).map { Text($0) }
+                            note: status.map { Text($0) }
                         ) {
                             IconOnlyButton(systemImage: "minus.circle", help: "Revoke Access to This Folder") {
                                 folderAccess.remove(grant)
@@ -39,7 +46,16 @@ struct AccessPermissionsSettingsView: View {
                 }
 
                 Button("Add Folder…") {
-                    addFolder()
+                    let locale = preferences.effectiveLocale
+                    Task {
+                        _ = await folderAccess.requestAccess(
+                            toFolder: nil,
+                            message: locale.text(
+                                "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder)."
+                            ),
+                            locale: locale
+                        )
+                    }
                 }
                 // 「なぜ許可が必要なのか」はボタンのホバーで出す。
                 // 以前はSectionのfooterに常時表示していたが、環境設定全体で説明文を
@@ -48,29 +64,6 @@ struct AccessPermissionsSettingsView: View {
                 // (NSOpenPanelのmessageは開いた後にしか見えない)。
                 .toolTip("qooViewer can only reach files you opened yourself. Granting a folder lets “Previous Book” and “Next Book” find the other files next to a book you opened directly. Access is remembered after you quit.")
             }
-        }
-    }
-
-    /// 開いていない許可の状態(開いている許可は何も添えない)。
-    private func statusText(_ status: FolderAccessStore.Grant.Status) -> LocalizedStringKey? {
-        switch status {
-        case .active: nil
-        case .notConnected: "The volume isn’t connected. Access returns when you connect it."
-        case .resolving: "Checking…"
-        case .unresolvable: "The folder can’t be found."
-        }
-    }
-
-    private func addFolder() {
-        let locale = preferences.effectiveLocale
-        Task {
-            _ = await folderAccess.requestAccess(
-                toFolder: nil,
-                message: locale.text(
-                    "Select a folder to grant qooViewer access to (e.g. your home folder, an external volume, or a drive's root folder)."
-                ),
-                locale: locale
-            )
         }
     }
 }

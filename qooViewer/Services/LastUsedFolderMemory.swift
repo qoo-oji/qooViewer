@@ -96,7 +96,7 @@ struct LastUsedFolderMemory {
     /// フォルダを選ぶパネル(`remember(_:panelDirectory:)` で覚えた用途)をどこから始めるか。
     ///
     /// 以前は覚えたフォルダそのものから始めていたので、FolderA の中で FolderB を選ぶと、次のパネルが FolderB の**中に入った状態**で
-    /// 開いた(2026-09-17、ユーザー指摘)。よく使う項目の「＋」(FileBrowserActions.addFavoriteLocation)に揃えて、
+    /// 開いた(2026-09-17、ユーザー指摘)。よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、
     /// **前回パネルを閉じた時点で見ていた場所**から始める。FolderB の中まで入って何も選ばずに決めたなら FolderB の中から。
     ///
     /// - Parameter current: 呼び出し側がいま選ばれているとして持っているフォルダ(書き出しシートの保存先など)。前回このパネルで
@@ -138,7 +138,7 @@ struct LastUsedFolderMemory {
         return defaults.relocatePath(forKey: pathDefaultsKey, using: relocator)
     }
 
-    /// 以前 UserDefaults に書いていたブックマークを片付ける(起動の準備 ―― `AppStores.prepareItemRecords` ―― で、本の表からの移行の後に)。
+    /// 以前 UserDefaults に書いていたブックマークを片付ける(起動の準備 ―― `AppStores.init` ―― で、本の表からの移行の後に)。
     /// `records` を渡す(固定の保存先)なら、記録がまだブックマークを持たないときだけ記録へ移す。渡さない(パネルの場所だけの用途)
     /// なら、読む所の無かったブックマークを消すだけ。値の写しだけでファイルに触れない。
     func adoptLegacyBookmark(into records: ItemRecords?) {

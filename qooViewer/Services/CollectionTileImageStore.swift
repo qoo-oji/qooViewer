@@ -93,7 +93,7 @@ nonisolated struct CollectionTileImageRequest: Sendable, Equatable {
     /// 切って埋めるか、余白を付けて収めるか(ライブラリの設定。CoverFit)。
     ///
     /// `.pad`のセルは**切らない画像を、セルいっぱいに引き伸ばして**焼く(余白は焼かない)。表示側が、そのセルを
-    /// 元の比(`Cell.coverAspect`)へ戻して枠の中央に描く(CollectionTile.bakedCell)。余白を絵に焼くと、その色が
+    /// 元の比(`Cell.coverAspect`)へ戻して枠の中央に描く(CollectionTile.artwork)。余白を絵に焼くと、その色が
     /// 札の地の色(明暗の外観・利用者の指定で変わる)と合わないうえ、縮めて復号したときに縁へ余白の色がにじむ。
     /// 引き伸ばした軸は元の画素数以上あるので、表示で縮めて戻しても粗くならない。
     let fit: CoverFit
@@ -106,7 +106,7 @@ nonisolated struct CollectionTileImageRequest: Sendable, Equatable {
     ///
     /// **カバー画像の中身は指紋に入らない**(入れるには表示のたびに6ファイルをstatすることに
     /// なる)。カバーが差し替わったときは、抽出した側から明示的に捨てる
-    /// (CollectionStore.invalidateTileImages(forItemID:))。
+    /// (CollectionCoverExtractor.extract)。
     let signature: String
 
     init(collectionID: UUID, aspectRatio: CoverAspectRatio, fit: CoverFit = .crop, cells: [Cell]) {
@@ -154,7 +154,7 @@ nonisolated struct CollectionTileImageRequest: Sendable, Equatable {
 /// ■ 作り直しの契機
 /// - 中身・並び・切り出す位置・比が変わった → **署名が変わる**ので自動的に別ファイルになる
 /// - カバー画像そのものが差し替わった → 署名が変わらないので、抽出した側が明示的に捨てる
-///   (CollectionStore.invalidateTileImages(forItemID:))
+///   (CollectionCoverExtractor.extract)
 ///
 /// actorそのものは(このプロジェクトの既定のMainActor隔離とは無関係に)固有の隔離を持つため、
 /// `nonisolated`の指定は不要かつ書けない。
@@ -210,10 +210,6 @@ actor CollectionTileImageStore {
         "\(request.collectionID.uuidString)|\(request.signature)|\(pixelSize)"
     }
 
-    nonisolated static func cacheKeyPrefix(collectionID: UUID) -> String {
-        "\(collectionID.uuidString)|"
-    }
-
     /// 復号サイズを除いた鍵(`cacheKey`から末尾の画素数を落としたもの)。同じ絵の大きさ違いを
     /// まとめて指す(cachedImage(anySizeFor:)参照)。
     nonisolated static func sheetKeyPrefix(_ request: CollectionTileImageRequest) -> String {
@@ -232,12 +228,6 @@ actor CollectionTileImageStore {
         memoryCache.object(forKey: key)
     }
 
-    /// 同じ絵の、**大きさを問わない**復号済みの1枚(メモリにあるぶんだけ、同期で)。
-    /// ちょうどの大きさが届くまでのつなぎに使う(MemoryLRUCache.mostRecentのコメント)。
-    nonisolated func cachedImage(anySizeFor request: CollectionTileImageRequest) -> CGImage? {
-        memoryCache.mostRecent(withPrefix: Self.sheetKeyPrefix(request))
-    }
-
     /// 焼いた絵を返す。まだ無ければ焼いてから返す。焼けなければnil(表示側はカバーを
     /// 1枚ずつ読む経路へ落ちる)。
     ///
@@ -253,7 +243,52 @@ actor CollectionTileImageStore {
             memoryCache.store(decoded, forKey: key)
             return decoded
         }
-        await bake(request)
+        // 焼く。同じ署名の合成が既に走っていればそれに合流する。
+        if let existing = inFlight[request.signature] {
+            await existing.value
+        } else {
+            // 非構造化Taskは呼び出し側のキャンセルを継承しない。ここでは**それが要る** ――
+            // 画面外へ流れた札の`.task`が取り消されても、同じ絵を待っている他の札のために
+            // 合成そのものは走り切ってほしい(次に現れたときにはディスクから戻る)。
+            let task = Task {
+                do {
+                    guard let folder = self.folder else { return }
+                    // 起こされた時点で枠は自分のもの(ConcurrencySlots のコメント)。
+                    if !self.composeSlots.takeIfFree() {
+                        _ = await withCheckedContinuation { self.composeSlots.enqueue($0) }
+                    }
+                    defer {
+                        self.composeSlots.release()
+                    }
+                    guard let image = await Self.compose(request, coverStore: self.coverStore),
+                          // 一度メモリ上でJPEGにしてから窓口の `write`(原子的)で書き出す。直接ファイルへ
+                          // 書くと、書き込み途中のファイルを表示側(decode)が読みうる(CollectionCoverStore.writeと
+                          // 同じ理由)。
+                          let data = ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality) else { return }
+                    let name = Self.entryName(for: request)
+                    let collectionID = request.collectionID
+                    let trimLimit = self.budget.claimTrim(afterWriting: data.count)
+                    // 書き込み・古い署名の掃除・刈り込みは FileSystem の上で(段 10)。
+                    await FileSystem.run(urgency: .soon) { access in
+                        guard (try? folder.write(data, as: name, recording: .kept, using: access)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
+                        // 1つのコレクションについて、新しいものから`sheetsPerCollection`枚だけ残す。
+                        // 本を1冊足すたびに署名が変わるので、これが無いと古い札が延々と積もる。
+                        // 容量の刈り込みは窓口の `trim`(上限は固定なので世代管理は持たない)。
+                        let prefix = collectionID.uuidString + "-"
+                        let mine = folder.entries(using: access)
+                            .filter { $0.name.hasPrefix(prefix) }
+                            .sorted { Date?.precedes($0.modified, $1.modified, ascending: false) ?? false }
+                        for entry in mine.dropFirst(Self.sheetsPerCollection) {
+                            folder.remove(entry.name, using: access)
+                        }
+                        if let trimLimit { folder.trim(toFit: trimLimit, using: access) }
+                    }
+                }
+            }
+            inFlight[request.signature] = task
+            await task.value
+            inFlight[request.signature] = nil
+        }
         guard let decoded = await Self.decode(name, in: folder, maxPixelSize: pixelSize) else { return nil }
         memoryCache.store(decoded, forKey: key)
         return decoded
@@ -267,40 +302,6 @@ actor CollectionTileImageStore {
     }
 
     // MARK: - 合成
-
-    /// 焼く。同じ署名の合成が既に走っていればそれに合流する。
-    private func bake(_ request: CollectionTileImageRequest) async {
-        if let existing = inFlight[request.signature] {
-            await existing.value
-            return
-        }
-        // 非構造化Taskは呼び出し側のキャンセルを継承しない。ここでは**それが要る** ――
-        // 画面外へ流れた札の`.task`が取り消されても、同じ絵を待っている他の札のために
-        // 合成そのものは走り切ってほしい(次に現れたときにはディスクから戻る)。
-        let task = Task {
-            await self.composeAndWrite(request)
-        }
-        inFlight[request.signature] = task
-        await task.value
-        inFlight[request.signature] = nil
-    }
-
-    private func composeAndWrite(_ request: CollectionTileImageRequest) async {
-        guard let folder else { return }
-        await acquireComposeSlot()
-        defer { releaseComposeSlot() }
-        guard let image = await Self.compose(request, coverStore: coverStore),
-              let data = Self.jpegData(image) else { return }
-        let name = Self.entryName(for: request)
-        let collectionID = request.collectionID
-        let trimLimit = budget.claimTrim(afterWriting: data.count)
-        // 書き込み・古い署名の掃除・刈り込みは FileSystem の上で(段 10)。
-        await FileSystem.run(urgency: .soon) { access in
-            guard (try? folder.write(data, as: name, recording: .kept, using: access)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
-            Self.pruneOldSheets(in: folder, collectionID: collectionID, access: access)
-            if let trimLimit { folder.trim(toFit: trimLimit, using: access) }
-        }
-    }
 
     /// 6枚のカバーを、隙間なく並べた1枚のビットマップへ描く。
     /// 1枚でも読めなければnil ―― 穴の空いた絵を焼いて残すより、表示側の経路へ落とすほうがよい。
@@ -316,7 +317,7 @@ actor CollectionTileImageStore {
         context.fill(CGRect(x: 0, y: 0, width: sheet.width, height: sheet.height))
 
         for (index, item) in request.cells.enumerated() {
-            // 「向きで切り替える」はこの表紙の比で解決する(表示側の CollectionTile.bakedCell と同じ判定)。
+            // 「向きで切り替える」はこの表紙の比で解決する(表示側の CollectionTile.artwork と同じ判定)。
             let fit = request.fit.resolved(imageAspect: CGFloat(item.coverAspect), frameAspect: aspectRatio.value)
             let decodeSize = CoverImageResolver.decodePixelSize(
                 croppedWidth: CGFloat(cell.width), targetAspect: aspectRatio.value,
@@ -340,25 +341,6 @@ actor CollectionTileImageStore {
         return context.makeImage()
     }
 
-    /// 一度メモリ上でJPEGにしてから窓口の `write`(原子的)で書き出す。直接ファイルへ
-    /// 書くと、書き込み途中のファイルを表示側(decode)が読みうる(CollectionCoverStore.writeと
-    /// 同じ理由)。
-    private nonisolated static func jpegData(_ image: CGImage) -> Data? {
-        ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality)
-    }
-
-    // MARK: - 同時実行数
-
-    /// 起こされた時点で枠は自分のもの(ConcurrencySlots のコメント)。
-    private func acquireComposeSlot() async {
-        if composeSlots.takeIfFree() { return }
-        _ = await withCheckedContinuation { composeSlots.enqueue($0) }
-    }
-
-    private func releaseComposeSlot() {
-        composeSlots.release()
-    }
-
     // MARK: - 後始末
 
     /// このコレクションの焼いた絵を捨てる。カバー画像そのものが差し替わったとき
@@ -366,7 +348,7 @@ actor CollectionTileImageStore {
     @concurrent nonisolated func invalidate(collectionIDs: [UUID]) async {
         guard !collectionIDs.isEmpty else { return }
         for id in collectionIDs {
-            memoryCache.removeAll(withPrefix: Self.cacheKeyPrefix(collectionID: id))
+            memoryCache.removeAll(withPrefix: "\(id.uuidString)|")
         }
         guard let folder else { return }
         let prefixes = Set(collectionIDs.map { $0.uuidString + "-" })
@@ -387,19 +369,6 @@ actor CollectionTileImageStore {
                 base.lastIndex(of: "-").flatMap { UUID(uuidString: String(base[..<$0])) }
             }, using: access)
             folder.trim(toFit: Self.maxTotalBytes, using: access)
-        }
-    }
-
-    /// 1つのコレクションについて、新しいものから`sheetsPerCollection`枚だけ残す。
-    /// 本を1冊足すたびに署名が変わるので、これが無いと古い札が延々と積もる。
-    /// 容量の刈り込みは窓口の `trim`(上限は固定なので世代管理は持たない)。
-    private nonisolated static func pruneOldSheets(in folder: DocumentFolder, collectionID: UUID, access: borrowing FileAccess) {
-        let prefix = collectionID.uuidString + "-"
-        let mine = folder.entries(using: access)
-            .filter { $0.name.hasPrefix(prefix) }
-            .sorted { Date?.precedes($0.modified, $1.modified, ascending: false) ?? false }
-        for entry in mine.dropFirst(sheetsPerCollection) {
-            folder.remove(entry.name, using: access)
         }
     }
 }

@@ -108,7 +108,7 @@
   これはウインドウごとの見え方ではなく棚そのものの決めごとなので、
   DB(`BookLibrary` の `pinnedFirstCollectionID` / `pinnedLastCollectionID`)に持ち、
   全ウインドウ共通になる。
-  `collections(in:sort:)` が並べ替えたあとに端へ出す(`pinned(_:in:)`。並び順の向きを変えても
+  `collections(in:sort:)` が並べ替えたあとに端へ出す(同じ関数の中。並び順の向きを変えても
   端の2つは動かない)。指定できるのは**それぞれ1つずつ**で、既定はどちらも指定なし = 全部が
   並び順に従う。動機は「未分類の本をまとめておく棚」が並び替えのたびに移動して探しにくい、
   というもの(複数固定できる形・右クリックからの指定は、要ると分かってからにする)。
@@ -251,7 +251,7 @@ start / center / end。切る軸は画像と枠の比から決まるので軸に
   使った値と比べる)と、下の「撤去した並び順の設定」の一度きりの後始末だけ。比・位置・読み方向では作り直さない。表紙を指定していない本(1 ページ目が表紙)は、ページの並べ替えと除外も控えに入れて比べる(2026-09-22 の監査。以前は 1 ページ目を除外しても、除外したページが表紙に残り続けた)。同じパスのまま本の中身を差し替えた場合は、今も作り直さない。
   **書き出し用のカバー画像の変更でも作り直さない**(控えは `shelfCover*` の2列だけを見る)。
 - **撤去した「並び順をFinderに揃える」を OFF で使っていた人は、起動時に一度だけ、実効1ページ目が
-  変わる本を作り直す**(`refreshCoversForRetiredOrderSettingIfNeeded`。済み印は
+  変わる本を作り直す**(`CollectionCoverExtractor.finishPreparing`。済み印は
   `qooViewer.collections.retiredOrderSettingCovers`)。設定があった間は切り替えのたびに同じ判定をしていた
   (ユーザー要望 2026-09-13)が、同じ日の改善要望7で設定ごと撤去したので、OFF → 正準順への切り替えを
   1 回だけ行う形に変えた。表紙を指定していない `.ready` の本のうち、ページ一覧のキャッシュ
@@ -263,7 +263,7 @@ start / center / end。切る軸は画像と枠の比から決まるので軸に
   待ち行列へ積むだけにして、書き終えたら `CollectionStore.setCoverReady` が差し替えの合図
   (`coverRevisionByItemID`。保存しない回数)を出す。状態が `.ready` のまま変わらないので、表示側は
   読み直しの鍵にこの回数を入れている。札の古い絵は、合図を出す**前に**捨て終える
-  (`invalidateTileImages` を await する)。抽出中に頼まれた作り直しは、終わってからもう一度積む。
+  (`CollectionCoverExtractor.extract` を await する)。抽出中に頼まれた作り直しは、終わってからもう一度積む。
   済み印は待ち行列へ積んだ時点で立てる(抽出の途中で終了すると、その本は古い表紙のまま残る)。
 
 **画像指定の表紙は本を開かずに作れる**ので、本体が未接続でも抽出する(`CoverImageResolver.coverImage`
@@ -332,7 +332,7 @@ ViewModel)はアプリ終了まで生きるので、以前の「開いたアク�
 
 ### 移行(起動時に一度きり)
 
-`CollectionCoverExtractor.migrateShelfCoverSeparation` → `LayoutStore.migrateCoverSeparation`。
+`CollectionCoverExtractor.prepareIfNeeded` → `LayoutStore.migrateCoverSeparation`。
 
 - **外部ファイル指定** → 表紙側へ引き取り、書き出し側の4列をクリアする。元画像として渡すのは
   その本の `CollectionCovers/<itemID>.jpg` ―― 元ファイルが全滅している以上、**その絵の最後の1枚**。
@@ -407,7 +407,7 @@ ViewModel)はアプリ終了まで生きるので、以前の「開いたアク�
 `Grid` に並べる ―― 部分画像を作るだけで画素のコピーは起きない。
 
 **余白を付けるコレクショングループの札**(`CoverFit.pad`)は、セルに**切らない画像をセルいっぱいへ引き伸ばして**焼き、描く側がその
-セルを元の比(`CollectionTileImageRequest.Cell.coverAspect`)へ戻して枠の中央に置き、周りを余白の色で塗る(`CollectionTile.bakedCell`)。
+セルを元の比(`CollectionTileImageRequest.Cell.coverAspect`)へ戻して枠の中央に置き、周りを余白の色で塗る(`CollectionTile.artwork`)。
 余白を絵に焼くと、余白の色を変えるたびに全札が作り直しになるうえ、縮めて復号したときに縁がにじむ。引き伸ばした軸は
 元の画素数以上あるので、戻しても粗くならない。比の分からない本(`coverAspect` が 0)が混じる札はセル方式に落とす。指紋は
 余白を付けるときだけ `|pad` を足す(切る札の指紋は変わらず、この設定を足す前に焼いた札がそのまま使える)。
@@ -421,7 +421,7 @@ ViewModel)はアプリ終了まで生きるので、以前の「開いたアク�
 位置 + カバーの比)で、中身・並び・位置・比が変われば自動的に別ファイルになる。**カバー画像そのものが
 差し替わったときだけは指紋が変わらない**(指紋に画像の中身は入っていない ―― 入れると札を描くたびに
 6ファイルを stat することになる)ので、抽出した側が明示的に捨てる
-(`CollectionCoverExtractor` → `CollectionStore.invalidateTileImages(forItemID:)`)。
+(`CollectionCoverExtractor.extract`)。
 古い指紋のファイルは、焼くたびにそのコレクションの新しい2枚だけ残して刈る(並び替えの設定が違う
 2つのウインドウで署名が2つできるので1では足りない)。起動時に行の無いコレクションの札を掃除し、
 128MB を超えたら古いものから捨てる(`DiskCacheBudget`)。合成は同時4件までに絞る(`PageLoader` のデコード枠と同じ考え方)。
@@ -437,7 +437,7 @@ ViewModel)はアプリ終了まで生きるので、以前の「開いたアク�
 **大きさを変えている間は、同じ絵の別の大きさでつなぐ**(ユーザー報告 2026-09-13「スライダーで
 大きさを変えると表紙が一瞬消えて点滅して見える」)。札の復号サイズは段に丸めてあり、段をまたぐと
 鍵が変わる。以前はその瞬間に焼いた絵が見つからず、札が**生のセル**(空の `@State` から始まる)へ
-落ちて下地が見えていた。いまは `sheetImage(forKey:request:)` が、ちょうどの大きさが無ければ
+落ちて下地が見えていた。いまは `CollectionTile.artwork` が、ちょうどの大きさが無ければ
 手元の絵(`LoadedSheet.sheetPrefix` が同じもの)かメモリ LRU の同じ絵の別の大きさ
 (`cachedImage(anySizeFor:)`)を返し、ちょうどの大きさが届いたら差し替える。段は 32px から 128px
 刻みへ粗くした ―― 細かいとドラッグ1回で十数回の読み直しになり、帳簿へ積まれてグリッドの作り直し
@@ -646,7 +646,7 @@ WelcomeView(PanelSurface.welcome)
 見出しの ‹ で一覧へ戻る(出てきたコレクションを選んだ状態に ―― `WelcomeLibraryState.leaveCollection`)、矢印(⇧ で範囲)・
 Home / End・PageUp / PageDown・⌘A・頭文字(type-select。中では表紙の下の文字、出していなければファイル名)。規則は
 `GridSelection`(スマートライブラリの `SmartGridSelection` の識別子を型の引数にしたもの)と `HomeGridInteraction`。PageUp / PageDown の行数と、選んだ行を
-見せる位置は `PanelListScrollTracker`(`Metrics.rowsPerPage` / `offsetToReveal`。サイドパネル・ページ一覧と同じ。2026-12-28)。
+見せる位置は `PanelListScrollTracker`(`Metrics.visibleRect` / `offsetToReveal`。サイドパネル・ページ一覧と同じ。2026-12-28)。
 **Delete(⌫ / ⌦)は、一覧では選んでいるコレクションの削除(確認を出す)、コレクションの中では選んでいる本をコレクションから外す**
 (確認なし、⌘Z で戻せる。2026-12-05 ―― 編集モードのゴミ箱の代わり。断る場合 ―― シークレットウインドウ・フォルダと同期している
 コレクション・何も選んでいない ―― は鳴らして理由を知らせる)。**Tab は左ペインの一覧へ焦点を移す**(上の「左ペイン」)。
@@ -767,7 +767,7 @@ Finder などへドラッグしてアプリの外へ渡せる(`Views/Welcome/Hom
 - グリッドは SwiftUI なので、`.onDrag`(1 つの `NSItemProvider` しか運べず、許す操作も指定できない)ではなく、セルの
   `DragGesture` が動き出した時点の出来事から AppKit の `beginDraggingSession` を始める。選んだ本を掴めば選んだ本の全部を運ぶ
   (右クリックと同じ `contextTargets`)。束(シリーズ・著者)は運ばない。
-- **同じウインドウへ落としたときは受け取らない**(`HomeBookDragTracker.isDragging(from:)` を `bookFileDropTarget` の `refusesDrop` で
+- **同じウインドウへ落としたときは受け取らない**(`HomeBookDragTracker.isDragging(from:)` を `ContentView.windowBody` の `refusesDrop` で
   訊く)。少し引きずって離しただけで本が開く、を防ぐ。URL の取り出しは非同期で、
   終わる頃には出し口の記録が下りているので、ドロップの瞬間に訊く。**左ペインのコレクションの行は、同じウインドウから運んだ本も
   受け取る**(2026-12-05。その行のコレクションへ足す。元のコレクションからは外さない ―― ミュージックのプレイリストと同じ)。
@@ -853,7 +853,7 @@ Finder などへドラッグしてアプリの外へ渡せる(`Views/Welcome/Hom
   ページを選ぶポップオーバーは**表紙の左に**出す(インスペクタはウインドウの右端にあり、既定の向きでは画面の右端からはみ出して
   「選択」ボタンが押せなかった。2026-09-30 の実機検証)。
 - **表紙への画像のドロップは、インスペクタの列の受け口 1 つで受ける**(`HomeInspectorCoverDrop`。2026-09-30 の実機検証で見つけた):
-  インスペクタのスクロールの**内側**に付けた `.onDrop` は、ウインドウ全体の受け口(本を開く。ContentView.applyFileDropTarget)に負けて
+  インスペクタのスクロールの**内側**に付けた `.onDrop` は、ウインドウ全体の受け口(本を開く。ContentView.windowBody)に負けて
   一度も呼ばれず、表紙に落とした画像が本として開いた。表紙の修飾の並び(`.popover`・`.id`・一番外側)、`GeometryReader`・
   `DropDelegate` への置き換え、スクロールを外すのはどれも効かず、**列そのもの(スクロールの外)に付けた受け口は効いた**(同じ入れ子でも
   コレクションの札の受け口は効く ―― あちらのスクロールの中身には AppKit のマーキーの面が入っている。原因は突き止めていない)。
@@ -909,7 +909,7 @@ Finder などへドラッグしてアプリの外へ渡せる(`Views/Welcome/Hom
   - **欄から欄へ移ると、移った先を書いたあとの並びで指し直す**(`LineAnchor`。2026-10-01 のレビュー): 書くと DB から読み直し、空にした
     入力欄が詰まり、著者が「、」で分かれるので、番号のままでは別の値に焦点が乗っていた(著者 [A, B, C, D] の B を空にして C を押すと D)。
     移った先より上の値の数で数え直し、移った先が空の入力欄なら同じ位置に残す。
-  - **インスペクタの余白のクリックでも入力欄を離れる**(`releasesFieldFocusOnBackgroundClick`。FocusReleasingField.swift。2026-10-01、
+  - **インスペクタの余白のクリックでも入力欄を離れる**(`HomeInspectorPane.body` の `ClickWatch`。FocusReleasingField.swift。2026-10-01、
     利用者の指摘: 足したまま空の入力欄が、余白をクリックしても消えなかった ―― AppKit はファーストレスポンダを受け取れるビューへの
     クリックでしかフォーカスを移さない)。ペインに 1 つ付けたローカルモニタが、ペインの中の入力欄を編集中に、ペインの中の `NSControl`
     でも `NSText` でもない所(余白・文字・絵)が押されたらファーストレスポンダを外す。SwiftUI のボタンは `NSButton`(実測)なので、
@@ -985,7 +985,7 @@ Finder などへドラッグしてアプリの外へ渡せる(`Views/Welcome/Hom
 
 | 落とした場所 | 扱い |
 |---|---|
-| 中央(コレクション一覧の札の上・余白、コレクションの中を含む)と、ホームのそれ以外の場所 | **本を開く**。ウインドウ全体に 1 つの受け口(`ContentView.applyFileDropTarget` → `AppState.openDroppedFiles`)がいつでも開く |
+| 中央(コレクション一覧の札の上・余白、コレクションの中を含む)と、ホームのそれ以外の場所 | **本を開く**。ウインドウ全体に 1 つの受け口(`ContentView.windowBody` → `AppState.openDroppedFiles`)がいつでも開く |
 | 左ペインのコレクションの行の上 | **そのコレクションへ足す**(`WelcomeDropHandling.addDropped(_:toCollection:…)`)。中央から運んだ本も、Finder などから運んだファイルも。中央から運んだ本は、元のコレクションからは外れない。行を縁取って強調する |
 | 左ペインの「コレクション」の見出し・一覧の余白・「すべてのコレクション」の上 | **新しいコレクションを作る**(`WelcomeDropHandling.createCollections(fromDropped:)`。名前を訊くシート。ばらの本はまとめて 1 つ、棚のフォルダはフォルダごとに 1 つ)。節全体を縁取って強調する |
 
@@ -1121,7 +1121,7 @@ open が EMFILE で落ちた ―― カバーが全部空になり、ドロッ�
 2 秒より古ければその場で通す(同じボリューム内の移動・リネームは元の更新時刻を引き継ぐので即座に
 入る)。そうでなければ 0.5 秒以上空けた2回の観測で大きさも更新時刻も同じときだけ通し、どちらでも
 なければ 0.5 秒後に見直す。このアプリが書いている途中の項目(作成日の印 → [15](15-file-browser.md)「項目を置く手順」)は、
-フォルダの本も含めてそもそも本と数えない(`ShelfFolderResolver`、2026-12-26。書き終わりは変更の知らせで届く)。**見直すのは見送ったファイルだけ**(`recheckPendingFiles`。そのファイルを
+フォルダの本も含めてそもそも本と数えない(`ShelfFolderResolver`、2026-12-26。書き終わりは変更の知らせで届く)。**見直すのは見送ったファイルだけ**(`CollectionAutoFolderScanner.finishScan`。そのファイルを
 stat し直すだけで、フォルダは列挙し直さない ―― 以前は全自動登録フォルダを 0.5 秒ごとに列挙し直して
 いて、FSEvents が飛ばないネットワークボリュームへ大きな書庫をコピーしている間ずっと SMB 越しに一覧を
 取り続けていた。監査で指摘 2026-09-13)。判定は純粋関数なので実時間を待たずにテストできる。未来の時刻・読めない
@@ -1174,7 +1174,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 **同期フォルダの状況**(`CollectionStore.syncFolderStatus`。2026-12-06、利用者と合意)。上から順に見て、最初に当てはまった行で決める。
 2026-12-17 からこの順番は窓口 C の `ItemStatus.judgeFolder` 1 つが持ち(自動リネームの対象フォルダの切り分け・設定の面の有無の確かめも同じ関数)、
 同期は答えを下の処置へ写すだけ ―― 以前は同期が自前でボリューム・有無を確かめていた。
-順番は既存の自動リネームの対象フォルダの切り分け(`AutoRenameTargetProbe.availability`)と同じ ―― 消えていないのに消えたと判定しないよう、
+順番は既存の自動リネームの対象フォルダの切り分け(`AutoRenameService.refreshAvailability`)と同じ ―― 消えていないのに消えたと判定しないよう、
 ボリュームの接続を同定まで確かめてから、はじめてフォルダの有無を見る:
 
 | 順 | 状況 | 見分け方(既存の仕組み) | 処置 |
@@ -1332,7 +1332,7 @@ FSEvents のコールバックが解放済みの `ModelContext` に触った ―
 
 環境設定「コレクション」の `offersRemovingMissingCollectionBooks`(**既定OFF**)がONのとき、起動時に1度だけ
 `CollectionStore.missingBookSweep()` を数え、`MissingBooksCleanupSheet` で一覧を出して
-「外す」か「キャンセル」を尋ねる(`ContentView.offerRemovingMissingCollectionBooksIfNeeded`)。**行ごとにチェックボックス**があり
+「外す」か「キャンセル」を尋ねる(`ContentView.applyWindowLifecycle`)。**行ごとにチェックボックス**があり
 (既定は全部チェック)、チェックした本だけを外す。外した本と削除したコレクションは ⌘Z で戻る(`DataUndoStack`。2026-12-06、同期の
 シートと部品を共通にしたときに揃えた ―― それまでは全部か何もしないかで、取り消せなかった)。同期しているコレクションの本は
 ここには出さない(同期のシートで尋ねる。上の「同期」)。
@@ -1381,7 +1381,7 @@ ON へ戻せば棚は元のまま見える。実行時に切り替わる(以前�
   その後は `ContentView` が `preferences.libraryFeatureEnabled` を写す。テストホストのウインドウ(`restoresMode == false`)は設定に関わらず
   本棚のまま(ファイルブラウザにすると実際のホームフォルダを読みに行く)。
 
-### OFF の間に止まる仕事・止めない仕事(`AppStores.applyLibraryFeature`)
+### OFF の間に止まる仕事・止めない仕事(`AppStores.init`)
 
 起動時の値は各オブジェクトの init に渡し(`isLibraryFeatureEnabled:`)、実行中の切り替えは `AppStores` が `preferences.$libraryFeatureEnabled` を
 購読して伝える。
@@ -1394,7 +1394,7 @@ ON へ戻せば棚は元のまま見える。実行時に切り替わる(以前�
 | 起動時の掃除(行の無い表紙・元画像・札の絵) | `AppStores.sweepLibraryOrphansIfNeeded`(最初に ON になるまで先送り) |
 | 「ホーム」メニューの名前の写し | `HomeMenuDirectoryStore`(写しは空) |
 | ファイルブラウザのアイコンの、コレクションの表紙の照会 | `FileBrowserThumbnailProvider.resolveSource`(本に指定したコレクション表紙は LayoutStore の側なのでそのまま使う) |
-| 起動時の「見つからない本」の確認 | `ContentView.offerRemovingMissingCollectionBooksIfNeeded` |
+| 起動時の「見つからない本」の確認 | `ContentView.applyWindowLifecycle` |
 
 どれも `CollectionItem` の全件フェッチを伴う。OFF で起動すれば、下の「止めないもの」のどれかが要るまで、その行(ブックマークの Data を含む)は
 メモリに載らない。`CollectionStore` の init が引くのはコレクショングループ(`BookLibrary`)の行だけ。ON → OFF の後は、引いてあった行と存在確認の結果がメモリに残る

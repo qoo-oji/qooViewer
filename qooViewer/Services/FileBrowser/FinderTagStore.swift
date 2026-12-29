@@ -149,48 +149,43 @@ nonisolated enum FinderTagStore {
         case let other: throw WriteError.unreadable(other)
         }
         guard let updated = edit.applied(to: current, localization: localization) else { return current }
-        try write(updated, to: target, access: access)
+        // 一覧を丸ごと書く。
+        write: do {
+            let tags = updated
+            if tags.isEmpty {
+                do {
+                    try access.setInfo(target, ItemInfoChange(finderTagNames: []))
+                } catch {
+                    throw WriteError.failed(ItemProblem(foundationError: error).representativeErrno)
+                }
+                break write
+            }
+            let data: Data
+            do {
+                data = try PropertyListSerialization.data(fromPropertyList: tags.map(\.rawValue), format: .binary, options: 0)
+            } catch {
+                throw WriteError.failed(EINVAL)
+            }
+            try setAttribute(tagsAttribute, data, of: target, access: access)
+            // `FinderInfo` の色を、Finder と同じ「最後の色付きのタグの色」に揃える(レッド → ブルーの順で付けると 4 = ブルー。実測)。
+            let color = tags.last(where: { $0.color != nil })?.color
+            var info = [UInt8](repeating: 0, count: 32)
+            switch access.extendedAttribute(finderInfoAttribute, of: target) {
+            case .success(let bytes?) where bytes.count == 32:
+                info = [UInt8](bytes)
+            case .success:
+                // 色を付けないなら、無い属性をわざわざ作らない。
+                if color == nil { break write }
+            case .failure(let problem):
+                throw WriteError.failed(problem.representativeErrno)
+            }
+            let updated = FinderTagColor.settingFinderInfo(info, to: color)
+            if updated != info { try setAttribute(finderInfoAttribute, Data(updated), of: target, access: access) }
+        }
         // 成功を返しても効いていないことがある(型コメント)。
         guard case .tags(let reread) = read(at: target, localization: localization, access: access),
               reread.map(\.name) == updated.map(\.name) else { throw WriteError.notApplied }
         return reread
-    }
-
-    /// 一覧を丸ごと書く。
-    private static func write(_ tags: [FinderTag], to url: URL, access: borrowing FileAccess) throws {
-        if tags.isEmpty {
-            do {
-                try access.setInfo(url, ItemInfoChange(finderTagNames: []))
-            } catch {
-                throw WriteError.failed(ItemProblem(foundationError: error).representativeErrno)
-            }
-            return
-        }
-        let data: Data
-        do {
-            data = try PropertyListSerialization.data(fromPropertyList: tags.map(\.rawValue), format: .binary, options: 0)
-        } catch {
-            throw WriteError.failed(EINVAL)
-        }
-        try setAttribute(tagsAttribute, data, of: url, access: access)
-        try syncFinderInfo(with: tags, of: url, access: access)
-    }
-
-    /// `FinderInfo` の色を、Finder と同じ「最後の色付きのタグの色」に揃える(レッド → ブルーの順で付けると 4 = ブルー。実測)。
-    private static func syncFinderInfo(with tags: [FinderTag], of url: URL, access: borrowing FileAccess) throws {
-        let color = tags.last(where: { $0.color != nil })?.color
-        var info = [UInt8](repeating: 0, count: 32)
-        switch access.extendedAttribute(finderInfoAttribute, of: url) {
-        case .success(let bytes?) where bytes.count == 32:
-            info = [UInt8](bytes)
-        case .success:
-            // 色を付けないなら、無い属性をわざわざ作らない。
-            if color == nil { return }
-        case .failure(let problem):
-            throw WriteError.failed(problem.representativeErrno)
-        }
-        let updated = FinderTagColor.settingFinderInfo(info, to: color)
-        if updated != info { try setAttribute(finderInfoAttribute, Data(updated), of: url, access: access) }
     }
 
     // MARK: - 拡張属性

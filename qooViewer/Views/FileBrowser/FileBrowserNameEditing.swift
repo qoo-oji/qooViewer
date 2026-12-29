@@ -13,7 +13,7 @@ import AppKit
 /// - 編集中にその項目が消えても(ドラッグでの移動・Finder・自動リネーム・他のウインドウ)、編集は残り続けた
 /// そこで、(1) 名前の欄は**アプリが編集を始めるときだけ**編集できる欄にし(AppKit には始めさせない)、クリックからの予約は
 /// `FileBrowserNameClickRename` が持つ、(2) 始める直前に `canBegin` で確かめる、(3) 編集中に届いた一覧から項目が消えていたら
-/// `editedItemVanished` で編集を取りやめる、の 3 つをリスト・アイコンの両方に入れた。ツリーは名前を編集しない。
+/// `FileBrowserPaneDisplay.holdsSyncWhileEditing` で編集を取りやめる、の 3 つをリスト・アイコンの両方に入れた。ツリーは名前を編集しない。
 enum FileBrowserNameEditing {
     /// 名前の編集を始めてよいか(ディスクのほかの条件)。ディスクにまだあるかは `itemExists(at:)` で、メインの外で確かめる ―― 両方の
     /// 一覧は、この判定を通った後に確かめを待ち、答えが来てからもう一度この判定を通して始める(答えの前に一覧が変わった・ほかの操作が
@@ -36,12 +36,6 @@ enum FileBrowserNameEditing {
     /// (壊れたリンクもリンクとしてはある)。**メインの外で**確かめる(応答しない共有では答えが来ず、編集が始まらないだけ)。
     nonisolated static func itemExists(at url: URL) async -> Bool {
         await FileSystem.run { access in access.exists(url, followingLinks: false) }
-    }
-
-    /// 編集中に届いた一覧から、編集している項目が消えたか。**表示するフォルダが同じまま**のときだけ ―― フォルダが変わったときは
-    /// 打った名前で確定する(それぞれの一覧の `update` のコメント)。消えていたら編集を取りやめる(打った名前で変えようとしても元が無い)。
-    static func editedItemVanished(id: String, displayedFolder: URL?, state: FileBrowserState) -> Bool {
-        state.currentFolder == displayedFolder && state.entry(withID: id) == nil
     }
 }
 

@@ -353,7 +353,19 @@ private struct GoalPane: View {
                     Button("Put this back to the default") { confirmsReset = true }
                         .disabled(!isModified)
                         .confirmationDialog("Put “%@” back to the default?".ui(goal.title.ui), isPresented: $confirmsReset) {
-                            Button("Put it back", role: .destructive) { reset() }
+                            Button("Put it back", role: .destructive) {
+                                // **この画面の分だけ**既定に戻す。窓ぜんぶを戻すのは重すぎて、試した設定を捨てるのに使えなかった。
+                                editing.change { changes in
+                                    for control in goal.everything {
+                                        switch control {
+                                        case .policy(let id): changes.resetPolicy(id)
+                                        case .ruleToggle(let id): changes.reset(rule: id)
+                                        case .parameter(let ruleID, let name): changes.resetValue(rule: ruleID, parameter: name)
+                                        case .list(let id): changes.resetList(id)
+                                        }
+                                    }
+                                }
+                            }
                         } message: {
                             Text("Only the settings on this screen go back. Everything else you changed stays.")
                         }
@@ -373,20 +385,6 @@ private struct GoalPane: View {
                 catalog.entries.first { $0.id == ruleID }?.parameters.first { $0.name == name }?.isModified ?? false
             case .list(let id):
                 catalog.lists.first { $0.id == id }?.isModified ?? false
-            }
-        }
-    }
-
-    /// **この画面の分だけ**既定に戻す。窓ぜんぶを戻すのは重すぎて、試した設定を捨てるのに使えなかった。
-    private func reset() {
-        editing.change { changes in
-            for control in goal.everything {
-                switch control {
-                case .policy(let id): changes.resetPolicy(id)
-                case .ruleToggle(let id): changes.reset(rule: id)
-                case .parameter(let ruleID, let name): changes.resetValue(rule: ruleID, parameter: name)
-                case .list(let id): changes.resetList(id)
-                }
             }
         }
     }
@@ -630,7 +628,13 @@ private struct CompilationPlacementRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 ModifiedDot(isModified: policy.isModified || single.isModified)
-                Picker(selection: Binding(get: { choice(policy.current, single: single.current) }, set: { choose($0) })) {
+                Picker(selection: Binding(get: { choice(policy.current, single: single.current) }, set: {
+                    let choice = $0
+                    editing.change { changes in
+                        changes.choose(choice.placement, for: policy)
+                        if let wanted = choice.single { changes.set(.bool(wanted), rule: rule, parameter: single) }
+                    }
+                })) {
                     ForEach(Choice.allCases) { choice in
                         Text(verbatim: RuleLabels.option(choice.title, isDefault: choice == defaultChoice)).tag(choice)
                     }
@@ -640,13 +644,6 @@ private struct CompilationPlacementRow: View {
             }
             Text("A book put in the main series falls back to “X Compilation” when no main series was found — with one compilation enough to make it.")
                 .secondaryNote()
-        }
-    }
-
-    private func choose(_ choice: Choice) {
-        editing.change { changes in
-            changes.choose(choice.placement, for: policy)
-            if let wanted = choice.single { changes.set(.bool(wanted), rule: rule, parameter: single) }
         }
     }
 }
@@ -709,12 +706,25 @@ private struct ParameterRow: View {
     var catalog: RuleCatalog?
 
     var body: some View {
-        let title = LocalizedStringKey(RuleLabels.parameter(parameter.name))
+        let title = LocalizedStringKey((RuleLabels.parameters[parameter.name] ?? parameter.name as String))
         switch parameter.kind {
         case .bool, .int, .choice:
             HStack {
                 ModifiedDot(isModified: parameter.isModified)
-                field(title)
+                // 1 行に収まる値の欄。
+                switch parameter.kind {
+                case .bool:
+                    Toggle(title, isOn: Binding(get: { parameter.current.boolValue ?? false }, set: { set(.bool($0)) }))
+                case .int(let range):
+                    IntField(title: title, value: parameter.current.intValue ?? range.lowerBound, range: range) { set(.number(Double($0))) }
+                case .choice(let choices):
+                    Picker(title, selection: Binding(get: { parameter.current.stringValue ?? "" }, set: { set(.string($0)) })) {
+                        ForEach(choices, id: \.self) { Text(key: parameter.name == "treat" ? RuleLabels.treatment($0).title : $0).tag($0) }
+                    }
+                    // 同梱の規則の扱いは変えない(変えると、規則の名前と中身が食い違う)。足した規則だけ選べる。
+                    .disabled(parameter.name == "treat" && !entry.isUserAdded)
+                case .list, .patterns: EmptyView()
+                }
             }
         case .list, .patterns:
             VStack(alignment: .leading, spacing: 6) {
@@ -732,23 +742,6 @@ private struct ParameterRow: View {
                                       placeholder: parameter.kind == .patterns ? "Regular expression (ICU)".ui : "Word".ui) { set(.array($0.map(JSONValue.string))) }
                 }
             }
-        }
-    }
-
-    /// 1 行に収まる値の欄。
-    @ViewBuilder private func field(_ title: LocalizedStringKey) -> some View {
-        switch parameter.kind {
-        case .bool:
-            Toggle(title, isOn: Binding(get: { parameter.current.boolValue ?? false }, set: { set(.bool($0)) }))
-        case .int(let range):
-            IntField(title: title, value: parameter.current.intValue ?? range.lowerBound, range: range) { set(.number(Double($0))) }
-        case .choice(let choices):
-            Picker(title, selection: Binding(get: { parameter.current.stringValue ?? "" }, set: { set(.string($0)) })) {
-                ForEach(choices, id: \.self) { Text(key: parameter.name == "treat" ? RuleLabels.treatment($0).title : $0).tag($0) }
-            }
-            // 同梱の規則の扱いは変えない(変えると、規則の名前と中身が食い違う)。足した規則だけ選べる。
-            .disabled(parameter.name == "treat" && !entry.isUserAdded)
-        case .list, .patterns: EmptyView()
         }
     }
 
@@ -1200,7 +1193,11 @@ private struct RuleListEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ChipList(items: list.items) { item in
-                Chip(text: RuleLabels.visible(item), isAdded: list.added.contains(item)) { remove(item) }
+                Chip(text: RuleLabels.visible(item), isAdded: list.added.contains(item)) {
+                    editing.change { changes in
+                        if isPairs { changes.removePair(key(of: item), from: list.id) } else { changes.remove([item], from: list.id) }
+                    }
+                }
             }
             HStack {
                 TextField(isWordPairs ? "Word".ui : isPairs ? "Left character".ui
@@ -1220,7 +1217,12 @@ private struct RuleListEditor: View {
                 Text("Bundled words you removed. Click one to put it back").secondaryNote()
                 FlowLayout(spacing: 6) {
                     ForEach(list.removed, id: \.self) { item in
-                        Button { restore(item) } label: { Text(RuleLabels.visible(item)).strikethrough() }
+                        Button {
+                            editing.change { changes in
+                                if isPairs, let value = item.split(separator: "→").last { changes.setPair(key(of: item), String(value), in: list.id) }
+                                else { changes.add([item], to: list.id) }
+                            }
+                        } label: { Text(RuleLabels.visible(item)).strikethrough() }
                             .buttonStyle(.bordered).controlSize(.small)
                     }
                 }
@@ -1238,19 +1240,6 @@ private struct RuleListEditor: View {
             if isPairs { changes.setPair(item, newValue, in: list.id) } else { changes.add([item], to: list.id) }
         }
         if editing.errors.isEmpty { newItem = ""; newValue = "" }
-    }
-
-    private func remove(_ item: String) {
-        editing.change { changes in
-            if isPairs { changes.removePair(key(of: item), from: list.id) } else { changes.remove([item], from: list.id) }
-        }
-    }
-
-    private func restore(_ item: String) {
-        editing.change { changes in
-            if isPairs, let value = item.split(separator: "→").last { changes.setPair(key(of: item), String(value), in: list.id) }
-            else { changes.add([item], to: list.id) }
-        }
     }
 }
 
@@ -1383,13 +1372,61 @@ struct DiffPane: View {
                 Button("Back to the current settings") { reload() }
                 Text(message).secondaryNote()
                 Spacer()
-                Button("Load…") { importFile() }
-                Button("Write…") { exportFile() }.disabled(editing.settings.changes.isEmpty(half))
+                Button("Load…") {
+                    let panel = ChoosingPanel.open(.files([.json]))
+                    WindowSheet.beginChoosing(panel) { urls in
+                        guard let url = urls?.first else { return }
+                        // 読むのは FileSystem の上で(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。
+                        Task { @MainActor in
+                            do {
+                                let data = try await FileSystem.run { access in try access.read(url) }
+                                text = String(decoding: data, as: UTF8.self)
+                                message = "Loaded. Press “Apply” to put it to work".ui
+                            } catch {
+                                // 読めないファイルを選んだことを黙っていない(以前は `try?` で何も起きなかった。監査 MD-8)。
+                                editing.errors = [error.localizedDescription]
+                            }
+                        }
+                    }
+                }
+                Button("Write…") {
+                    let panel = ChoosingPanel.save([.json], name: "qooMeta rule changes.json".ui)
+                    WindowSheet.beginChoosing(panel) { urls in
+                        guard let url = urls?.first else { return }
+                        // 中身はここ(メイン)で作り、書き込みは`FileItems.place` で置く(FileSystem の上で。計画 fs-commonization の表 2 の 14 ――
+                        // 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
+                        let data = editing.settings.changes.data(half)
+                        Task { @MainActor in
+                            do {
+                                try await FileItems.shared.place(data, at: url)
+                                message = "Written".ui
+                            } catch {
+                                // 書けなかったことを黙っていない(持っていくつもりのファイルが、実は無いことになる)。
+                                editing.errors = [error.localizedDescription]
+                            }
+                        }
+                    }
+                }.disabled(editing.settings.changes.isEmpty(half))
             }
         }
         .padding(14)
         .onAppear(perform: reload)
-        .onChange(of: editing.settings.rulesDiff) { settingsDidChange() }
+        .onChange(of: editing.settings.rulesDiff) {
+            // 差分が変わった(どちらの窓の変更でも `rulesDiff` は 1 つの値)。
+            //
+            // 読み直すのは**自分の半分が変わり、かつ適用していない文字が無いとき**だけ(2026-10-04 の監査 MD-8 ―― 以前は変わるたびに
+            // 読み直したので、もう片方の窓で語を 1 つ足しただけで、ここに打ちかけた・読み込んだ文字と「読み込みました」の知らせが黙って消えた)。
+            // 自分の半分が変わったのに打ちかけがあるときは、文字は残して、変わったことだけを知らせる(「現在の設定に戻す」で見られ、
+            // 「適用」はこの文字で置き換える)。
+            let now = currentText()
+            guard now != shownText else { return }
+            if text == shownText {
+                reload()
+            } else {
+                shownText = now
+                message = "The settings were changed elsewhere. “Back to the current settings” shows them; “Apply” replaces them with this text.".ui
+            }
+        }
     }
 
     /// 設定に入っているこの窓の半分を、欄に出す文字にしたもの。
@@ -1404,60 +1441,6 @@ struct DiffPane: View {
         text = currentText()
         shownText = text
         message = ""
-    }
-
-    /// 差分が変わった(どちらの窓の変更でも `rulesDiff` は 1 つの値)。
-    ///
-    /// 読み直すのは**自分の半分が変わり、かつ適用していない文字が無いとき**だけ(2026-10-04 の監査 MD-8 ―― 以前は変わるたびに
-    /// 読み直したので、もう片方の窓で語を 1 つ足しただけで、ここに打ちかけた・読み込んだ文字と「読み込みました」の知らせが黙って消えた)。
-    /// 自分の半分が変わったのに打ちかけがあるときは、文字は残して、変わったことだけを知らせる(「現在の設定に戻す」で見られ、
-    /// 「適用」はこの文字で置き換える)。
-    private func settingsDidChange() {
-        let now = currentText()
-        guard now != shownText else { return }
-        if text == shownText {
-            reload()
-        } else {
-            shownText = now
-            message = "The settings were changed elsewhere. “Back to the current settings” shows them; “Apply” replaces them with this text.".ui
-        }
-    }
-
-    private func importFile() {
-        let panel = ChoosingPanel.open(.files([.json]))
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            // 読むのは FileSystem の上で(選んだファイルが応答しない共有の上でもメインを止めない。2026-10-11 の規約監査)。
-            Task { @MainActor in
-                do {
-                    let data = try await FileSystem.run { access in try access.read(url) }
-                    text = String(decoding: data, as: UTF8.self)
-                    message = "Loaded. Press “Apply” to put it to work".ui
-                } catch {
-                    // 読めないファイルを選んだことを黙っていない(以前は `try?` で何も起きなかった。監査 MD-8)。
-                    editing.errors = [error.localizedDescription]
-                }
-            }
-        }
-    }
-
-    private func exportFile() {
-        let panel = ChoosingPanel.save([.json], name: "qooMeta rule changes.json".ui)
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            // 中身はここ(メイン)で作り、書き込みは`FileItems.place` で置く(FileSystem の上で。計画 fs-commonization の表 2 の 14 ――
-            // 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
-            let data = editing.settings.changes.data(half)
-            Task { @MainActor in
-                do {
-                    try await FileItems.shared.place(data, at: url)
-                    message = "Written".ui
-                } catch {
-                    // 書けなかったことを黙っていない(持っていくつもりのファイルが、実は無いことになる)。
-                    editing.errors = [error.localizedDescription]
-                }
-            }
-        }
     }
 }
 

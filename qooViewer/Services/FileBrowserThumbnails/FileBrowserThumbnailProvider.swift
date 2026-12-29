@@ -47,7 +47,7 @@ import UniformTypeIdentifiers
 ///
 /// ■ アプリケーション(2026-09-14、ユーザー要望)
 /// `.app` は中の絵ではなく**アプリのアイコン**を `FileBrowserSystemIcon` で段の大きさに描く。ディスクキャッシュには入れない。記号リンク・
-/// エイリアスは**先の項目そのものと同じ絵**(`aliasThumbnail`。本なら本棚の表紙か 1 ページ目、アプリなどは先のアイコン。2026-09-29)、
+/// エイリアスは**先の項目そのものと同じ絵**(`thumbnail`。本なら本棚の表紙か 1 ページ目、アプリなどは先のアイコン。2026-09-29)、
 /// 矢印のバッジはセルが重ねる。
 /// 読む場所の判断(ネットワーク・TCC)はフォルダと同じ。
 ///
@@ -117,7 +117,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private static let failedKeysLimit = 5000
 
     /// 1 件の仕事。同じ絵を待つセル(`waiters`)を束ねる。
-    private final class Job {
+    final class Job {
         /// 段を含まない鍵(作れなかったことを覚える単位)。
         let baseKey: String
         let memoryKey: String
@@ -145,7 +145,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         }
     }
 
-    private enum Source {
+    enum Source {
         /// コレクションの表紙の JPEG・表紙に指定した画像(保管庫の中。文書の窓口の参照 ―― 段 10)。
         case cover(DocumentRef)
         /// 表紙に指定した本の中のページ(型コメント「どこから」の 2)。
@@ -156,14 +156,14 @@ final class FileBrowserThumbnailProvider: ObservableObject {
 
     private var jobs: [String: Job] = [:]
     /// 始まっていない仕事(末尾が新しい)。
-    private var queue: [Job] = []
+    private(set) var queue: [Job] = []
     /// 同時に作る枠(手元・ネットワーク越し)。待つ順は `queue` が持つ(新しいものから)ので、枠の列には並ばない。
-    private var slots = ConcurrencySlots(limit: maxConcurrentJobs)
-    private var remoteSlots = ConcurrencySlots(limit: maxConcurrentRemoteJobs)
+    private(set) var slots = ConcurrencySlots(limit: maxConcurrentJobs)
+    private(set) var remoteSlots = ConcurrencySlots(limit: maxConcurrentRemoteJobs)
 
     /// 実際に絵を作った回数(**テストのための口**。キャッシュに当たったら数えない)。
     private(set) var generatedCount = 0
-    /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.applyLibraryFeature)。OFFの間は**コレクションの表紙を照会しない**
+    /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.init)。OFFの間は**コレクションの表紙を照会しない**
     /// ―― 照会は登録した本の全件フェッチを引き起こす。本に指定したコレクション表紙(LayoutStore の側)はそのまま使う。
     private var isLibraryFeatureEnabled = true
 
@@ -213,20 +213,18 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         if layoutStore != nil {
             layoutObserver = NotificationCenter.default.onMain(.layoutDataDidChange) { [weak self] notification in
                 let bookID = SavedDataChange(notification)?.onlyBookID
-                self?.handleLayoutChange(bookID: bookID)
+                // 絵にしたことのある本の表紙の指定が変わったら頼み直させる(`shelfSignatures`)。
+                if let self {
+                    // bookID の無い知らせ(全削除・付け替え・読み込み)では、控えのある本を全部比べる(2026-09-22 の監査。以前は捨てていた)。
+                    for id in bookID.map({ [$0] }) ?? Array(shelfSignatures.keys) {
+                        guard let previous = shelfSignatures[id] else { continue }
+                        let current = shelfSignature(forBookID: id)
+                        guard current != previous else { continue }
+                        shelfSignatures[id] = current
+                        revision &+= 1
+                    }
+                }
             }
-        }
-    }
-
-    /// 絵にしたことのある本の表紙の指定が変わったら頼み直させる(`shelfSignatures`)。
-    private func handleLayoutChange(bookID: String?) {
-        // bookID の無い知らせ(全削除・付け替え・読み込み)では、控えのある本を全部比べる(2026-09-22 の監査。以前は捨てていた)。
-        for id in bookID.map({ [$0] }) ?? Array(shelfSignatures.keys) {
-            guard let previous = shelfSignatures[id] else { continue }
-            let current = shelfSignature(forBookID: id)
-            guard current != previous else { continue }
-            shelfSignatures[id] = current
-            revision &+= 1
         }
     }
 
@@ -303,7 +301,120 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         knownKey: FileBrowserThumbnailKey? = nil, currentFolder: URL? = nil
     ) async -> PagePixelBuffer? {
         if kind == .alias {
-            return await aliasThumbnail(for: entry, pixelSize: pixelSize, savesToDisk: savesToDisk, currentFolder: currentFolder)
+            // 記号リンク・エイリアスの先の絵。**先の項目そのものと同じ経路**で作る(ユーザーの要望 2026-09-29: 登録済みの本なら本棚と同じ表紙、
+            // 未登録なら 1 ページ目、画像・画像フォルダ・動画も直接置かれたときと同じ)。
+            //
+            // 1. 先を決める(`thumbnail` → `FileBrowserLinkResolver.backgroundTargetInfo`。触ってよい場所か段ごとに確かめる。FileSystem の上、
+            //    仕事の枠の外 ―― 枠の中で先の仕事を待つと、枠がリンクの仕事で埋まったとき先の仕事が始まれず止まる。セルごとに 1 本ではなく、
+            //    溜まった頼みをまとめて 1 本で解く)。断られたら nil で、失敗とは覚えない。
+            // 2. 先の種類を、先の項目が直接並んでいるときと同じ規則で決める(`kind(for:)`。先がデスクトップの中なら見ているフォルダ次第)。
+            // 3. 中の絵になる種類なら、先の項目として `thumbnail(for:)` を頼む ―― 出どころ(コレクションの表紙・表紙の指定・1 ページ目)、
+            //    メモリとディスクのキャッシュ、失敗の記憶、同じ絵の束ねが**先の項目と共有**される(同じ本が直接並ぶ場所と作り直さない)。
+            //    それ以外はリンク自身の鍵で先のアイコン(LaunchServices。アプリと同じ `.item(_, .application)`)。
+            // 矢印のバッジはどちらも**セルが重ねる**(`FileBrowserIconCellView`。絵に焼き込むと先と共有できない)。
+            let key = Self.itemKey(for: entry)
+            aliasResolutionWaiterCount += 1
+            // 記号リンク・エイリアス `entry` の先(触ってよい場所だけ。断られたら nil)。同じ頼みは束ね、溜まった分を 1 本の FileSystem で解く
+            // (`AliasResolution` のコメント)。頼んだセルが取り消されたら、その分は待たずに nil(仕事も要らなくなれば頼みごと捨てる)。
+            let resolvedInfo: FileBrowserLinkResolver.Target?
+            do {
+                let key = Self.itemKey(for: entry) + "|" + (currentFolder?.path ?? "")
+                if !refusedAliasKeys.contains(key) {
+                    let resolution: AliasResolution
+                    if let existing = aliasResolutions[key] {
+                        resolution = existing
+                    } else {
+                        resolution = AliasResolution(url: entry.url, currentFolder: currentFolder)
+                        aliasResolutions[key] = resolution
+                        pendingAliasResolutionKeys.append(key)
+                    }
+                    resolvedInfo = await resolution.waiters.wait(joined: {
+                        // 溜まった頼みを、後から頼まれたもの(画面に入ったばかりのセル)から `aliasResolutionBatchSize` 件ずつ 1 本の FileSystem で解き、
+                        // 待っているセルに配る。解いている間に届いた頼みは次の回で(同じ鍵の頼みは解いている回の結果を受け取る ―― `aliasResolutions`
+                        // から外すのは配るとき)。**待っているセルには必ず答える**: 提供役が解放されていても、解き終えた回の分は nil で起こす
+                        // (CheckedContinuation を捨てると待つ側が永遠に止まる)。
+                        guard aliasResolutionTask == nil, !pendingAliasResolutionKeys.isEmpty else { return }
+                        aliasResolutionTask = Task { [weak self] in
+                            while true {
+                                guard let self else { return }
+                                let count = min(Self.aliasResolutionBatchSize, self.pendingAliasResolutionKeys.count)
+                                guard count > 0 else {
+                                    self.aliasResolutionTask = nil
+                                    return
+                                }
+                                let keys = Array(self.pendingAliasResolutionKeys.suffix(count).reversed())
+                                self.pendingAliasResolutionKeys.removeLast(count)
+                                let batch: [(key: String, resolution: AliasResolution)] = keys.compactMap { key in
+                                    self.aliasResolutions[key].map { (key, $0) }
+                                }
+                                let items = batch.map { (key: $0.key, url: $0.resolution.url, currentFolder: $0.resolution.currentFolder) }
+                                self.aliasResolutionCount += items.count
+                                let mountTable = FileSystem.volumes()
+                                let (protectedPrefixes, categoryPrefixes) = (self.protectedPrefixes, self.categoryPrefixes)
+                                let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [(key: String, outcome: FileBrowserLinkResolver.InfoOutcome)] in
+                                    items.map { item in
+                                        (item.key, FileBrowserLinkResolver.backgroundInfo(
+                                            of: item.url, currentFolder: item.currentFolder, mountTable: mountTable,
+                                            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
+                                        ))
+                                    }
+                                }
+                                let outcomes = Dictionary(uniqueKeysWithValues: resolved.map { ($0.key, $0.outcome) })
+                                for (key, resolution) in batch {
+                                    // 提供役が生きていれば台帳から外す(その後に届く同じ鍵の頼みは次の回へ)。解放されていても、待っている側は起こす。
+                                    self.aliasResolutions.removeValue(forKey: key)
+                                    var target: FileBrowserLinkResolver.Target?
+                                    switch outcomes[key] {
+                                    case .target(let info): target = info
+                                    case .refused:
+                                        self.refusedAliasKeys.remember(key, limit: Self.aliasTargetsLimit)
+                                    case .unresolvable, nil: break
+                                    }
+                                    resolution.waiters.resumeAll(returning: target)
+                                }
+                            }
+                        }
+                    }) { [weak self] in
+                        // 誰も待たなくなった頼みは(まだ FileSystem に渡していなければ)捨てる。
+                        guard let self, resolution.waiters.isEmpty, let index = pendingAliasResolutionKeys.lastIndex(of: key) else { return }
+                        pendingAliasResolutionKeys.remove(at: index)
+                        aliasResolutions[key] = nil
+                    }
+                } else {
+                    resolvedInfo = nil
+                }
+            }
+            aliasResolutionWaiterCount -= 1
+            guard let info = resolvedInfo else { return nil }
+            let mountTable = FileSystem.volumes()
+            let targetEntry = info.entry
+            let targetKind = info.exists
+                ? Self.kind(
+                    for: targetEntry, currentFolder: currentFolder, mountTable: mountTable, includesVideo: includesVideo,
+                    protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
+                )
+                : nil
+            func remember(drawsIcon: Bool) {
+                aliasTargets.remember(
+                    AliasTarget(entry: targetEntry, kind: targetKind, drawsIcon: drawsIcon), forKey: key, limit: Self.aliasTargetsLimit
+                )
+            }
+            // 先の絵が「中の絵」(本・画像・画像フォルダ・動画)か。それ以外(アプリ・その他・無い先・エイリアスのエイリアス)は先のアイコン。
+            if let targetKind, targetKind != .application, targetKind != .alias {
+                remember(drawsIcon: false)
+                if let picture = await self.thumbnail(
+                    for: targetEntry, kind: targetKind, pixelSize: pixelSize, savesToDisk: savesToDisk, currentFolder: currentFolder
+                ) {
+                    return picture
+                }
+                // 中の絵が無い(画像の無いフォルダ・壊れた本 ―― 先の項目の失敗として覚えられている)。先のアイコンで出す。
+            }
+            remember(drawsIcon: true)
+            // 先のアイコン。ディスクには入れない(アプリのアイコンと同じ)ので savesToDisk は要らない。
+            return await pixels(
+                baseKey: key, source: .item(info.url, .application), itemURL: entry.url, pixelSize: pixelSize, savesToDisk: false,
+                knownKey: nil, currentFolder: currentFolder
+            )
         }
         let (baseKey, source) = resolveSource(for: entry, kind: kind)
         return await pixels(
@@ -341,12 +452,19 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         if Recording.of(bookID: itemURL.path, leavesNoRecord: !savesToDisk) == .kept { job.recording = .kept }
         if let knownKey, job.knownKey == nil { job.knownKey = knownKey }
         if let currentFolder, job.currentFolder == nil { job.currentFolder = currentFolder }
-        return await job.waiters.wait(joined: pump) { [weak self] in self?.dropIfUnwanted(job) }
+        return await job.waiters.wait(joined: pump) { [weak self] in
+            // 待つセルがいなくなった、始まっていない仕事を捨てる。
+            if let self {
+                guard job.waiters.isEmpty, !job.isStarted else { return }
+                jobs[job.memoryKey] = nil
+                queue.removeAll { $0 === job }
+            }
+        }
     }
 
     // MARK: 記号リンク・エイリアス(2026-09-29)
 
-    /// 記号リンク・エイリアスの先(絵にしたときのもの)。`aliasThumbnail` が先を解くたびに書き、`cachedThumbnail` / `sourceKey` /
+    /// 記号リンク・エイリアスの先(絵にしたときのもの)。`thumbnail` が先を解くたびに書き、`cachedThumbnail` / `sourceKey` /
     /// セルの描き方(`aliasTargetKind`)が読む。鍵はリンク自身の項目の鍵(`itemKey`)。上限を超えたら丸ごと忘れる。
     private struct AliasTarget {
         let entry: FileBrowserEntry
@@ -361,9 +479,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     private var aliasTargets: [String: AliasTarget] = [:]
     private static let aliasTargetsLimit = 2000
 
-    /// 先を解く頼み(`resolveAliasTarget`)。同じリンク(と見ているフォルダ)を待つセルを束ね、溜まった頼みを **1 本の FileSystem で
+    /// 先を解く頼み(`thumbnail`)。同じリンク(と見ているフォルダ)を待つセルを束ね、溜まった頼みを **1 本の FileSystem で
     /// まとめて**解く(2026-09-29 の監査: 以前はセルごとに `FileSystem.run` を呼び、エイリアスが数百並ぶフォルダでは見えているセルの
-    /// 数だけスレッドが同時に立ち、一覧を読み直すたびに繰り返した)。仕事の枠(`Job`)の外に置く理由は `aliasThumbnail` のコメント。
+    /// 数だけスレッドが同時に立ち、一覧を読み直すたびに繰り返した)。仕事の枠(`Job`)の外に置く理由は `thumbnail` のコメント。
     private final class AliasResolution {
         let url: URL
         let currentFolder: URL?
@@ -374,17 +492,14 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             self.currentFolder = currentFolder
         }
     }
-    /// 鍵はリンクの項目の鍵と見ているフォルダ(先を読んでよいかの判断が変わる。`aliasResolutionKey`)。
+    /// 鍵はリンクの項目の鍵と見ているフォルダ(先を読んでよいかの判断が変わる。`thumbnail`)。
     private var aliasResolutions: [String: AliasResolution] = [:]
-    private static func aliasResolutionKey(for entry: FileBrowserEntry, currentFolder: URL?) -> String {
-        itemKey(for: entry) + "|" + (currentFolder?.path ?? "")
-    }
     /// まだ FileSystem に渡していない頼みの鍵(頼まれた順)。
     private var pendingAliasResolutionKeys: [String] = []
-    private var aliasResolutionTask: Task<Void, Never>?
-    /// 先を解くのを待っている `aliasThumbnail` の数(`waitUntilIdle` が見る ―― 起こされたセルが先の仕事を積むまでの間も「仕事中」)。
-    private var aliasResolutionWaiterCount = 0
-    /// 場所の規則で断られたリンク(`InfoOutcome.refused`。鍵は `aliasResolutionKey`)。リストのアイコン(`FileBrowserListSystemIcons.refused`)
+    private(set) var aliasResolutionTask: Task<Void, Never>?
+    /// 先を解くのを待っている `thumbnail` の数(`waitUntilIdle` が見る ―― 起こされたセルが先の仕事を積むまでの間も「仕事中」)。
+    private(set) var aliasResolutionWaiterCount = 0
+    /// 場所の規則で断られたリンク(`InfoOutcome.refused`。鍵は `thumbnail`)。リストのアイコン(`FileBrowserListSystemIcons.refused`)
     /// と同じ約束: **ボリュームの着脱まで覚え**、決められないだけのもの(壊れたエイリアス)は覚えない(レビュー 2026-09-29 ―― 以前は
     /// セルが作り直されるたびに、共有を指すリンクを FileSystem で解き直していた)。上限を超えたら丸ごと忘れる。
     private var refusedAliasKeys: Set<String> = []
@@ -397,135 +512,9 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         refusedAliasKeys.removeAll()
     }
 
-    /// 記号リンク・エイリアス `entry` の先(触ってよい場所だけ。断られたら nil)。同じ頼みは束ね、溜まった分を 1 本の FileSystem で解く
-    /// (`AliasResolution` のコメント)。頼んだセルが取り消されたら、その分は待たずに nil(仕事も要らなくなれば頼みごと捨てる)。
-    private func resolveAliasTarget(
-        of entry: FileBrowserEntry, currentFolder: URL?
-    ) async -> FileBrowserLinkResolver.Target? {
-        let key = Self.aliasResolutionKey(for: entry, currentFolder: currentFolder)
-        guard !refusedAliasKeys.contains(key) else { return nil }
-        let resolution: AliasResolution
-        if let existing = aliasResolutions[key] {
-            resolution = existing
-        } else {
-            resolution = AliasResolution(url: entry.url, currentFolder: currentFolder)
-            aliasResolutions[key] = resolution
-            pendingAliasResolutionKeys.append(key)
-        }
-        return await resolution.waiters.wait(joined: startAliasResolutionsIfNeeded) { [weak self] in
-            // 誰も待たなくなった頼みは(まだ FileSystem に渡していなければ)捨てる。
-            guard let self, resolution.waiters.isEmpty, let index = pendingAliasResolutionKeys.lastIndex(of: key) else { return }
-            pendingAliasResolutionKeys.remove(at: index)
-            aliasResolutions[key] = nil
-        }
-    }
-
     /// 1 回の FileSystem で解く頼みの数。少しずつにするのは、後から画面に入ったセルが前の全部を待たないように(レビュー 2026-09-29:
     /// 溜まった全部を 1 回で解くと、記録されたパスに無いエイリアス 1 つの解決(ボリュームのファイル ID の探索)で全セルの絵が遅れた)。
     private static let aliasResolutionBatchSize = 8
-
-    /// 溜まった頼みを、後から頼まれたもの(画面に入ったばかりのセル)から `aliasResolutionBatchSize` 件ずつ 1 本の FileSystem で解き、
-    /// 待っているセルに配る。解いている間に届いた頼みは次の回で(同じ鍵の頼みは解いている回の結果を受け取る ―― `aliasResolutions`
-    /// から外すのは配るとき)。**待っているセルには必ず答える**: 提供役が解放されていても、解き終えた回の分は nil で起こす
-    /// (CheckedContinuation を捨てると待つ側が永遠に止まる)。
-    private func startAliasResolutionsIfNeeded() {
-        guard aliasResolutionTask == nil, !pendingAliasResolutionKeys.isEmpty else { return }
-        aliasResolutionTask = Task { [weak self] in
-            while true {
-                guard let self else { return }
-                let count = min(Self.aliasResolutionBatchSize, self.pendingAliasResolutionKeys.count)
-                guard count > 0 else {
-                    self.aliasResolutionTask = nil
-                    return
-                }
-                let keys = Array(self.pendingAliasResolutionKeys.suffix(count).reversed())
-                self.pendingAliasResolutionKeys.removeLast(count)
-                let batch: [(key: String, resolution: AliasResolution)] = keys.compactMap { key in
-                    self.aliasResolutions[key].map { (key, $0) }
-                }
-                let items = batch.map { (key: $0.key, url: $0.resolution.url, currentFolder: $0.resolution.currentFolder) }
-                self.aliasResolutionCount += items.count
-                let mountTable = FileSystem.volumes()
-                let (protectedPrefixes, categoryPrefixes) = (self.protectedPrefixes, self.categoryPrefixes)
-                let resolved = await FileSystem.run { (access: borrowing FileAccess) -> [(key: String, outcome: FileBrowserLinkResolver.InfoOutcome)] in
-                    items.map { item in
-                        (item.key, FileBrowserLinkResolver.backgroundInfo(
-                            of: item.url, currentFolder: item.currentFolder, mountTable: mountTable,
-                            protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes, access: access
-                        ))
-                    }
-                }
-                let outcomes = Dictionary(uniqueKeysWithValues: resolved.map { ($0.key, $0.outcome) })
-                for (key, resolution) in batch {
-                    // 提供役が生きていれば台帳から外す(その後に届く同じ鍵の頼みは次の回へ)。解放されていても、待っている側は起こす。
-                    self.aliasResolutions.removeValue(forKey: key)
-                    var target: FileBrowserLinkResolver.Target?
-                    switch outcomes[key] {
-                    case .target(let info): target = info
-                    case .refused:
-                        self.refusedAliasKeys.remember(key, limit: Self.aliasTargetsLimit)
-                    case .unresolvable, nil: break
-                    }
-                    resolution.waiters.resumeAll(returning: target)
-                }
-            }
-        }
-    }
-
-    /// 先の絵が「中の絵」(本・画像・画像フォルダ・動画)か。それ以外(アプリ・その他・無い先・エイリアスのエイリアス)は先のアイコン。
-    private static func drawsTargetPicture(_ kind: BookThumbnailer.Kind?) -> Bool {
-        guard let kind else { return false }
-        return kind != .application && kind != .alias
-    }
-
-    /// 記号リンク・エイリアスの先の絵。**先の項目そのものと同じ経路**で作る(ユーザーの要望 2026-09-29: 登録済みの本なら本棚と同じ表紙、
-    /// 未登録なら 1 ページ目、画像・画像フォルダ・動画も直接置かれたときと同じ)。
-    ///
-    /// 1. 先を決める(`resolveAliasTarget` → `FileBrowserLinkResolver.backgroundTargetInfo`。触ってよい場所か段ごとに確かめる。FileSystem の上、
-    ///    仕事の枠の外 ―― 枠の中で先の仕事を待つと、枠がリンクの仕事で埋まったとき先の仕事が始まれず止まる。セルごとに 1 本ではなく、
-    ///    溜まった頼みをまとめて 1 本で解く)。断られたら nil で、失敗とは覚えない。
-    /// 2. 先の種類を、先の項目が直接並んでいるときと同じ規則で決める(`kind(for:)`。先がデスクトップの中なら見ているフォルダ次第)。
-    /// 3. 中の絵になる種類なら、先の項目として `thumbnail(for:)` を頼む ―― 出どころ(コレクションの表紙・表紙の指定・1 ページ目)、
-    ///    メモリとディスクのキャッシュ、失敗の記憶、同じ絵の束ねが**先の項目と共有**される(同じ本が直接並ぶ場所と作り直さない)。
-    ///    それ以外はリンク自身の鍵で先のアイコン(LaunchServices。アプリと同じ `.item(_, .application)`)。
-    /// 矢印のバッジはどちらも**セルが重ねる**(`FileBrowserIconCellView`。絵に焼き込むと先と共有できない)。
-    private func aliasThumbnail(
-        for entry: FileBrowserEntry, pixelSize: CGFloat, savesToDisk: Bool, currentFolder: URL?
-    ) async -> PagePixelBuffer? {
-        let key = Self.itemKey(for: entry)
-        aliasResolutionWaiterCount += 1
-        let resolvedInfo = await resolveAliasTarget(of: entry, currentFolder: currentFolder)
-        aliasResolutionWaiterCount -= 1
-        guard let info = resolvedInfo else { return nil }
-        let mountTable = FileSystem.volumes()
-        let targetEntry = info.entry
-        let targetKind = info.exists
-            ? Self.kind(
-                for: targetEntry, currentFolder: currentFolder, mountTable: mountTable, includesVideo: includesVideo,
-                protectedPrefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
-            )
-            : nil
-        func remember(drawsIcon: Bool) {
-            aliasTargets.remember(
-                AliasTarget(entry: targetEntry, kind: targetKind, drawsIcon: drawsIcon), forKey: key, limit: Self.aliasTargetsLimit
-            )
-        }
-        if let targetKind, Self.drawsTargetPicture(targetKind) {
-            remember(drawsIcon: false)
-            if let picture = await thumbnail(
-                for: targetEntry, kind: targetKind, pixelSize: pixelSize, savesToDisk: savesToDisk, currentFolder: currentFolder
-            ) {
-                return picture
-            }
-            // 中の絵が無い(画像の無いフォルダ・壊れた本 ―― 先の項目の失敗として覚えられている)。先のアイコンで出す。
-        }
-        remember(drawsIcon: true)
-        // 先のアイコン。ディスクには入れない(アプリのアイコンと同じ)ので savesToDisk は要らない。
-        return await pixels(
-            baseKey: key, source: .item(info.url, .application), itemURL: entry.url, pixelSize: pixelSize, savesToDisk: false,
-            knownKey: nil, currentFolder: currentFolder
-        )
-    }
 
     /// 記号リンク・エイリアスの先の種類(絵にしたときのもの。セルが絵の描き方 ―― ページの影・フォルダの上に重ねる ―― を決める)。
     /// まだ解いていなければ nil。先のアイコンで出すもの(アプリ・その他)は `.application`。
@@ -605,13 +594,6 @@ final class FileBrowserThumbnailProvider: ObservableObject {
         return (itemKey, .item(entry.url, kind))
     }
 
-    /// 待つセルがいなくなった、始まっていない仕事を捨てる。
-    private func dropIfUnwanted(_ job: Job) {
-        guard job.waiters.isEmpty, !job.isStarted else { return }
-        jobs[job.memoryKey] = nil
-        queue.removeAll { $0 === job }
-    }
-
     private func pump() {
         // 空いている枠の仕事のうち、いちばん新しく頼まれたものから。
         while let index = queue.lastIndex(where: {
@@ -621,106 +603,97 @@ final class FileBrowserThumbnailProvider: ObservableObject {
             job.isStarted = true
             Task { [weak self] in
                 guard let self else { return }
-                let result = await self.run(job)
-                self.finish(job, result: result)
+                let result: PagePixelBuffer?
+                let pixelSize = job.pixelSize
+                let baseKey = job.baseKey
+                switch job.source {
+                case .cover(let document):
+                    let pixels = await FileSystem.run { (access: borrowing FileAccess) -> PagePixelBuffer? in
+                        guard let data = document.read(using: access) else { return nil }
+                        return ImageDecoder.decodePixels(data, maxPixelSize: pixelSize)
+                    }
+                    if pixels == nil { self.remember(failure: baseKey) }
+                    result = pixels
+                case .shelfPage(let url, let snapshot):
+                    // 表紙に指定したページ(型コメント「どこから」の 2)。本を丸ごと読むので重いが、指定した本だけ。
+                    if let pageKey = snapshot.coverPageKey {
+                        let mountTable = FileSystem.volumes()
+                        let (fileKey, isDataless) = await FileSystem.run { access in
+                            (FileBrowserThumbnailKey.of(url, mountTable: mountTable, access: access), access.isDataless(url))
+                        }
+                        var key = fileKey
+                        // ディスクの鍵には、指定したページの向き(利用者の記録)と PDF の描き方の世代も入れる(2026-11-23)。この絵は
+                        // PageLoader が描く(CoverImageResolver)ので、`/Rotate` を反映する前(世代 1)に作った PDF の絵は天地逆のことがある ――
+                        // 鍵が変われば作り直され、古い絵は容量の上限で追い出される(ThumbnailDiskCache.pdfRenderingGeneration と同じ考え方。
+                        // 本が PDF を含むかはここでは分からないので、表紙のページを指定したすべての本で 1 度作り直す)。
+                        let rotation = snapshot.pageRotations[pageKey].map(String.init) ?? "-"
+                        key?.variant = "shelfPage:\(pageKey)|rot\(rotation)|pdf\(ThumbnailDiskCache.pdfRenderingGeneration)"
+                        result = await self.cachedOnDisk(job, key: key, isDataless: isDataless) {
+                            guard let image = await CoverImageResolver.coverImage(
+                                bookAt: url, snapshot: snapshot, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize,
+                                // 読んだ本のページ一覧もディスクに残るので、シークレットウインドウだけの頼みでは書かない。
+                                cachesPageList: job.recording == .kept,
+                                // 表紙のページが追い出されていたら落としてこない。見分けが付かないので「作れなかった」として覚える(落としてきた後は次の起動で出る)。
+                                skipsNotDownloadedPages: true
+                            ) else { return .failed }
+                            return await FileSystem.run { _ in Self.encoded(image, maxPixelSize: pixelSize) }
+                        }
+                    } else {
+                        result = nil
+                    }
+                case .item(let url, .application):
+                    // アプリのアイコン(FileBrowserSystemIcon)。LaunchServices がアイコンを覚えているので速く、
+                    // ディスクキャッシュには入れない(アプリを入れ替えたときに古い絵が残らないように)。
+                    self.generatedCount += 1
+                    let size = Int(pixelSize)
+                    let pixels = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: size) }
+                    if pixels == nil { self.remember(failure: baseKey) }
+                    result = pixels
+                case .item(_, .alias):
+                    // ここには来ない: 記号リンク・エイリアスは `thumbnail` が先を解き、先の項目の出どころか `.item(先, .application)` で頼む。
+                    result = nil
+                case .item(let url, .video):
+                    let mountTable = FileSystem.volumes()
+                    let (key, isDataless) = await FileSystem.run { access in
+                        (FileBrowserThumbnailKey.ofVideo(url, mountTable: mountTable, access: access), access.isDataless(url))
+                    }
+                    result = await self.cachedOnDisk(job, key: key, isDataless: isDataless) {
+                        guard let jpeg = await Self.videoThumbnailJPEG(of: url, loader: self.videoLoader),
+                              let pixels = await Self.decode(jpeg, maxPixelSize: pixelSize)
+                        else { return .failed }
+                        return .made(jpeg: jpeg, pixels: pixels)
+                    }
+                case .item(let url, let kind):
+                    let key: FileBrowserThumbnailKey?
+                    if let knownKey = job.knownKey {
+                        key = knownKey
+                    } else {
+                        let mountTable = FileSystem.volumes()
+                        key = await FileSystem.run { access in FileBrowserThumbnailKey.of(url, mountTable: mountTable, access: access) }
+                    }
+                    // 追い出されたファイルかは、作る手順(BookThumbnailer)が中で見る。
+                    result = await self.cachedOnDisk(job, key: key, isDataless: false) {
+                        await FileSystem.run { (access: borrowing FileAccess) -> MadeThumbnail in
+                            switch BookThumbnailer.make(of: url, kind: kind, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize, access: access) {
+                            case .image(let image): Self.encoded(image, maxPixelSize: pixelSize)
+                            case .unavailable: .failed
+                            case .notDownloaded: .notDownloaded
+                            }
+                        }
+                    }
+                }
+                if job.isRemote { self.remoteSlots.release() } else { self.slots.release() }
+                self.jobs[job.memoryKey] = nil
+                if let result {
+                    self.memory.store(result, forKey: job.memoryKey)
+                }
+                job.waiters.resumeAll(returning: result)
+                self.pump()
             }
         }
-    }
-
-    private func finish(_ job: Job, result: PagePixelBuffer?) {
-        if job.isRemote { remoteSlots.release() } else { slots.release() }
-        jobs[job.memoryKey] = nil
-        if let result {
-            memory.store(result, forKey: job.memoryKey)
-        }
-        job.waiters.resumeAll(returning: result)
-        pump()
     }
 
     // MARK: - 作る
-
-    private func run(_ job: Job) async -> PagePixelBuffer? {
-        let pixelSize = job.pixelSize
-        let baseKey = job.baseKey
-        switch job.source {
-        case .cover(let document):
-            let pixels = await FileSystem.run { (access: borrowing FileAccess) -> PagePixelBuffer? in
-                guard let data = document.read(using: access) else { return nil }
-                return ImageDecoder.decodePixels(data, maxPixelSize: pixelSize)
-            }
-            if pixels == nil { remember(failure: baseKey) }
-            return pixels
-
-        case .shelfPage(let url, let snapshot):
-            // 表紙に指定したページ(型コメント「どこから」の 2)。本を丸ごと読むので重いが、指定した本だけ。
-            guard let pageKey = snapshot.coverPageKey else { return nil }
-            let mountTable = FileSystem.volumes()
-            let (fileKey, isDataless) = await FileSystem.run { access in
-                (FileBrowserThumbnailKey.of(url, mountTable: mountTable, access: access), access.isDataless(url))
-            }
-            var key = fileKey
-            // ディスクの鍵には、指定したページの向き(利用者の記録)と PDF の描き方の世代も入れる(2026-11-23)。この絵は
-            // PageLoader が描く(CoverImageResolver)ので、`/Rotate` を反映する前(世代 1)に作った PDF の絵は天地逆のことがある ――
-            // 鍵が変われば作り直され、古い絵は容量の上限で追い出される(ThumbnailDiskCache.pdfRenderingGeneration と同じ考え方。
-            // 本が PDF を含むかはここでは分からないので、表紙のページを指定したすべての本で 1 度作り直す)。
-            let rotation = snapshot.pageRotations[pageKey].map(String.init) ?? "-"
-            key?.variant = "shelfPage:\(pageKey)|rot\(rotation)|pdf\(ThumbnailDiskCache.pdfRenderingGeneration)"
-            return await cachedOnDisk(job, key: key, isDataless: isDataless) {
-                guard let image = await CoverImageResolver.coverImage(
-                    bookAt: url, snapshot: snapshot, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize,
-                    // 読んだ本のページ一覧もディスクに残るので、シークレットウインドウだけの頼みでは書かない。
-                    cachesPageList: job.recording == .kept,
-                    // 表紙のページが追い出されていたら落としてこない。見分けが付かないので「作れなかった」として覚える(落としてきた後は次の起動で出る)。
-                    skipsNotDownloadedPages: true
-                ) else { return .failed }
-                return await FileSystem.run { _ in Self.encoded(image, maxPixelSize: pixelSize) }
-            }
-
-        case .item(let url, .application):
-            // アプリのアイコン(FileBrowserSystemIcon)。LaunchServices がアイコンを覚えているので速く、
-            // ディスクキャッシュには入れない(アプリを入れ替えたときに古い絵が残らないように)。
-            generatedCount += 1
-            let size = Int(pixelSize)
-            let pixels = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: size) }
-            if pixels == nil { remember(failure: baseKey) }
-            return pixels
-
-        case .item(_, .alias):
-            // ここには来ない: 記号リンク・エイリアスは `aliasThumbnail` が先を解き、先の項目の出どころか `.item(先, .application)` で頼む。
-            return nil
-
-        case .item(let url, .video):
-            let mountTable = FileSystem.volumes()
-            let (key, isDataless) = await FileSystem.run { access in
-                (FileBrowserThumbnailKey.ofVideo(url, mountTable: mountTable, access: access), access.isDataless(url))
-            }
-            return await cachedOnDisk(job, key: key, isDataless: isDataless) {
-                guard let jpeg = await Self.videoThumbnailJPEG(of: url, loader: videoLoader),
-                      let pixels = await Self.decode(jpeg, maxPixelSize: pixelSize)
-                else { return .failed }
-                return .made(jpeg: jpeg, pixels: pixels)
-            }
-
-        case .item(let url, let kind):
-            let key: FileBrowserThumbnailKey?
-            if let knownKey = job.knownKey {
-                key = knownKey
-            } else {
-                let mountTable = FileSystem.volumes()
-                key = await FileSystem.run { access in FileBrowserThumbnailKey.of(url, mountTable: mountTable, access: access) }
-            }
-            // 追い出されたファイルかは、作る手順(BookThumbnailer)が中で見る。
-            return await cachedOnDisk(job, key: key, isDataless: false) {
-                await FileSystem.run { (access: borrowing FileAccess) -> MadeThumbnail in
-                    switch BookThumbnailer.make(of: url, kind: kind, maxPixelSize: FileBrowserThumbnailDiskCache.maxPixelSize, access: access) {
-                    case .image(let image): Self.encoded(image, maxPixelSize: pixelSize)
-                    case .unavailable: .failed
-                    case .notDownloaded: .notDownloaded
-                    }
-                }
-            }
-        }
-    }
 
     /// ディスクの控えにあれば使い、無ければ `make` で作って控える。作れなければ覚える。
     ///
@@ -790,12 +763,5 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     func releaseMemory() {
         memory.removeAll()
         aliasTargets.removeAll()
-    }
-
-    /// 仕事がすべて終わるまで待つ(**テストのための口**)。リンクの先を解く頼みと、解けて先の仕事を積むまでのセルも含む。
-    func waitUntilIdle() async {
-        await Task.poll(every: .milliseconds(10)) {
-            slots.active == 0 && remoteSlots.active == 0 && queue.isEmpty && aliasResolutionTask == nil && aliasResolutionWaiterCount == 0
-        }
     }
 }

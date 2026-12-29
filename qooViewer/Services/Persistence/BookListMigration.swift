@@ -34,45 +34,36 @@ nonisolated enum BookListMigration {
 
     @MainActor
     static func migrateIfNeeded(records: Records, settings: SavedSettings) {
-        migrateHistory(records: records, settings: settings)
-        migrateCoverRedo(records: records, settings: settings)
-    }
-
-    /// 履歴。ブックマークは記録(`ItemRecords`)がまだブックマークを持たない鍵にだけ移す(先に移した 4 つの表の記録のほうが新しい ――
-    /// 以前の `RecentFilesStore.adoptLegacyBookmarks` と同じ決まり)。並びは今から 1 秒ずつ前の時刻にして保つ。
-    @MainActor
-    private static func migrateHistory(records: Records, settings: SavedSettings) {
+        // 履歴。ブックマークは記録(`ItemRecords`)がまだブックマークを持たない鍵にだけ移す(先に移した 4 つの表の記録のほうが新しい ――
+        // 以前の `RecentFilesStore.adoptLegacyBookmarks` と同じ決まり)。並びは今から 1 秒ずつ前の時刻にして保つ。
         let stored = settings.decoded([StoredHistoryEntry].self, forKey: historyKey)
         let hasLegacy = (settings.value(forKey: legacyHistoryKey) as [Data]?) != nil
         // 記録の表も読めること: 履歴のブックマークは記録へ移す(読めない回に移すと行だけ移り、元を消してブックマークを失う)。
-        guard stored != nil || hasLegacy, records.isReadable(ItemRecordRow.self),
-              let existing = records.allIfReadable(RecentBookRow.self) else { return }
-        let entries = (stored ?? []).filter { !$0.path.isEmpty }.uniqued(by: \.path)
-        if existing.isEmpty, !entries.isEmpty {
-            insertHistory(entries, records: records)
-            guard records.waitForWrites() else { return }
+        if stored != nil || hasLegacy, records.isReadable(ItemRecordRow.self),
+           let existing = records.allIfReadable(RecentBookRow.self) {
+            let entries = (stored ?? []).filter { !$0.path.isEmpty }.uniqued(by: \.path)
+            var isSaved = true
+            if existing.isEmpty, !entries.isEmpty {
+                let known = ItemRecords(records: records).anchorsNow(for: entries.map(\.path))
+                let now = Date()
+                var rows: [RecentBookRow] = []
+                var anchors: [String: BookRowAnchors?] = [:]
+                for (index, entry) in entries.enumerated() {
+                    rows.append(RecentBookRow(bookID: entry.path, openedAt: now.addingTimeInterval(-Double(index)), isDirectory: entry.isDirectory))
+                    let lacks = known[entry.path]?.bookmarkData == nil
+                    anchors.updateValue(lacks ? entry.bookmark.map { BookRowAnchors(bookmarkData: $0) } : nil, forKey: entry.path)
+                }
+                // 移し替えは既にある記録の置き場所を変えるだけ(新しい痕跡ではない。常に `.kept` ―― 要求 Q38)。
+                records.insert(rows, anchors: anchors, recording: .kept)
+                isSaved = records.waitForWrites()
+            }
+            if isSaved {
+                settings.remove(forKey: historyKey)
+                settings.remove(forKey: legacyHistoryKey)
+            }
         }
-        settings.remove(forKey: historyKey)
-        settings.remove(forKey: legacyHistoryKey)
-    }
 
-    @MainActor
-    private static func insertHistory(_ entries: [StoredHistoryEntry], records: Records) {
-        let known = ItemRecords(records: records).anchorsNow(for: entries.map(\.path))
-        let now = Date()
-        var rows: [RecentBookRow] = []
-        var anchors: [String: BookRowAnchors?] = [:]
-        for (index, entry) in entries.enumerated() {
-            rows.append(RecentBookRow(bookID: entry.path, openedAt: now.addingTimeInterval(-Double(index)), isDirectory: entry.isDirectory))
-            let lacks = known[entry.path]?.bookmarkData == nil
-            anchors.updateValue(lacks ? entry.bookmark.map { BookRowAnchors(bookmarkData: $0) } : nil, forKey: entry.path)
-        }
-        // 移し替えは既にある記録の置き場所を変えるだけ(新しい痕跡ではない。常に `.kept` ―― 要求 Q38)。
-        records.insert(rows, anchors: anchors, recording: .kept)
-    }
-
-    @MainActor
-    private static func migrateCoverRedo(records: Records, settings: SavedSettings) {
+        // 表紙の作り直し。
         guard let bookIDs = settings.value(forKey: coverRedoKey) as [String]?,
               let existing = records.allIfReadable(CoverRedoRow.self) else { return }
         if existing.isEmpty, !bookIDs.isEmpty {

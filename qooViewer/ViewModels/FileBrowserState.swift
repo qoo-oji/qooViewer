@@ -212,7 +212,7 @@ final class FileBrowserState: ObservableObject {
     /// 並べ替えの基準。**サイドパネルのフォルダブラウザと同じ 1 つの設定**(`AppPreferences.folderBrowserSortKey`)を
     /// 読み書きする(2026-09-14、ユーザー要望)。以前は`qooViewer.fileBrowser.sortKey`に別に持っていて、片方で変えても
     /// もう片方は変わらなかった。すべてのウインドウのファイルブラウザとサイドパネルが同じ値を見るので、どこで変えても
-    /// 全部が並べ替わる(`observePreferences`)。「フォルダを上に」は別の設定のまま(`fileBrowserFoldersFirst`のコメント)。
+    /// 全部が並べ替わる(`preferences`)。「フォルダを上に」は別の設定のまま(`fileBrowserFoldersFirst`のコメント)。
     ///
     /// `preferences` が無い間(つながる前・テスト)は手元の値を使う。
     var sortKey: FolderBrowserSortKey {
@@ -350,7 +350,7 @@ final class FileBrowserState: ObservableObject {
     /// 中身が変わると、そのフォルダの変更日だけが片方で新しくなり、変更日順の並びが食い違った(名前順では変更日を見ないので起きない)。
     ///
     /// そこで**表示中のフォルダの行は、右ペインが読んだ値に揃える**: 右ペインが読み終えるたびにここへ出し、ツリーの同じフォルダの行は
-    /// 自分で読み直さずにこの値で子を組み直す(`FileBrowserTreeView.Coordinator.adoptPaneListing`)。ツリーが自分で読んだ子がこれと
+    /// 自分で読み直さずにこの値で子を組み直す(`FileBrowserTreeView.Coordinator.update`)。ツリーが自分で読んだ子がこれと
     /// 食い違ったら(ツリーだけが変化を知った)、右ペインに読み直してもらい(`reloadForTree`)、その結果でまた揃える。揃えるのは一方向
     /// (右ペインの値 → ツリー)だけなので、行き来が止まらなくなることは無い。
     ///
@@ -418,35 +418,65 @@ final class FileBrowserState: ObservableObject {
     weak var preferences: AppPreferences? {
         didSet {
             guard preferences !== oldValue else { return }
-            observePreferences()
+            // 「フォルダを上に」と、並べ替えの基準・向き(サイドパネルや他のウインドウで変わる。`sortKey`のコメント)を購読する。
+            do {
+                if let preferences = self.preferences {
+                    // ファイルを変えられなくなった瞬間(`FileBrowserOperations.isReadOnly` と同じ条件)に、名前の編集を取りやめてもらう。
+                    fileChangePermissionObservation = Publishers.CombineLatest(
+                        preferences.$fileBrowserReadOnly, preferences.$fileBrowserFeatureEnabled
+                    )
+                    .map { readOnly, enabled in readOnly || !enabled }
+                    .removeDuplicates()
+                    .dropFirst()
+                    .filter { $0 }
+                    .sink { [weak self] _ in
+                        self?.requests.nameEditingCancelSerial += 1
+                    }
+                    preferenceObservation = Publishers.Merge3(
+                        preferences.$fileBrowserFoldersFirst.dropFirst().removeDuplicates().map { _ in () },
+                        preferences.$folderBrowserSortKey.dropFirst().removeDuplicates().map { _ in () },
+                        preferences.$folderBrowserSortDirection.dropFirst().removeDuplicates().map { _ in () }
+                    )
+                    // @Published は値が入る前に流れるので、1回待ってから読む(sort が新しい値を見るように)。
+                    .receive(on: DispatchQueue.main)
+                    .sink { [weak self] _ in
+                        // メニューのチェックと列の見出しの矢印を描き直してもらう(並べ替わる項目が無くても)。
+                        self?.objectWillChange.send()
+                        self?.resort()
+                    }
+                    // つながった時点の設定で並べ直す(つながる前に読み込んだ一覧があれば)。
+                    resort()
+                } else {
+                    preferenceObservation = nil
+                    fileChangePermissionObservation = nil
+                }
+            }
             // 画面に出たのがつながる前だった(activate のコメント)。ここで始める。
             if isAwaitingConnection, preferences != nil { activate() }
         }
     }
     /// 起動時のフォルダが「よく使う項目」のときに引く。
     weak var favoriteLocations: FavoriteLocationStore?
-    /// フォルダの許可(ContentView がつなぐ)。付与・取り消しを受けて「アクセスを許可…」の案内を読み直す(`handleFolderAccessChange`)。
+    /// フォルダの許可(ContentView がつなぐ)。付与・取り消しを受けて「アクセスを許可…」の案内を読み直す(`folderAccess`)。
     weak var folderAccess: FolderAccessStore? {
         didSet {
             guard folderAccess !== oldValue else { return }
             folderAccessObservation = folderAccess?.accessChanged.sink { [weak self] in
-                self?.handleFolderAccessChange()
+                // フォルダの許可が付いた・外れた(どのウインドウ・環境設定・よく使う項目の「＋」からでも。2026-10-04 の監査 FBU-5)。
+                //
+                // 以前はどの状態も許可の一覧を購読せず、鍵窓の切り替えではペーストボードしか確かめなかったので、ほかの窓で許可を付けても
+                // 「アクセスを許可…」の案内がフォルダを移り直すまで残り、ツリーの開いた行は空のままだった(アプリは前面のままなので、
+                // アクティブ化の読み直しも起きない)。案内を出している(読めなかった)ときだけ読み直す。
+                if let self {
+                    folderAccessRevision &+= 1
+                    if loadError == .needsAccess { reload() }
+                }
             }
         }
     }
     private var folderAccessObservation: AnyCancellable?
     /// フォルダの許可が変わった回数。ツリー(FileBrowserTreeView)がこれを見て、開いているのに空の行を読み直す。
     @Published private(set) var folderAccessRevision = 0
-
-    /// フォルダの許可が付いた・外れた(どのウインドウ・環境設定・よく使う項目の「＋」からでも。2026-10-04 の監査 FBU-5)。
-    ///
-    /// 以前はどの状態も許可の一覧を購読せず、鍵窓の切り替えではペーストボードしか確かめなかったので、ほかの窓で許可を付けても
-    /// 「アクセスを許可…」の案内がフォルダを移り直すまで残り、ツリーの開いた行は空のままだった(アプリは前面のままなので、
-    /// アクティブ化の読み直しも起きない)。案内を出している(読めなかった)ときだけ読み直す。
-    func handleFolderAccessChange() {
-        folderAccessRevision &+= 1
-        if loadError == .needsAccess { reload() }
-    }
     /// シークレットウインドウか(最後に表示したフォルダ・一括リネームの前回の入力を書かない。アイコン表示の絵をディスクへ書かない)。
     /// **ContentView が `@StateObject` を作る時点で渡す**(2026-09-23 の監査): ContentView が店や環境設定をつなぐより先に
     /// ペインが出て動き始めることがあり(タブバーの「＋」のタブは、つなぐのが正当なタブと分かった後)、つないだ時点で
@@ -487,7 +517,7 @@ final class FileBrowserState: ObservableObject {
     /// `fileBrowserMenuSelection`)。控えは publish しないので、以前はフォルダへ入った直後(先を解く前)に作った覚え書きが残り、
     /// Finder エイリアスを選ぶとメニューバーの「展開」が淡色のままだった(2026-10-04 の監査 X-2、実測)。
     @Published private(set) var linkTargetsRevision = 0
-    private var linkTargetsTask: Task<Void, Never>?
+    private(set) var linkTargetsTask: Task<Void, Never>?
     private static let linkTargetsLimit = 2000
     /// 先を読んでよいかの規則(`DirectoryProbe`)。**テストは空を渡す**(テストホストの一時フォルダはコンテナ = `~/Library/Containers` の中で、
     /// 既定の一覧では保護下)。
@@ -562,11 +592,6 @@ final class FileBrowserState: ObservableObject {
         }
     }
 
-    /// リンクの先を解き終わるまで待つ(**テストのための口**)。
-    func waitForLinkTargets() async {
-        await linkTargetsTask?.value
-    }
-
     private var allEntries: [FileBrowserEntry] = [] {
         didSet {
             normalizedNamesCache = nil
@@ -584,14 +609,20 @@ final class FileBrowserState: ObservableObject {
         guard LibrarySearchQuery(filterText) != nil else { return allEntries }
         let names = normalizedNamesCache ?? allEntries.map { LibrarySearchQuery.normalized($0.displayName) }
         normalizedNamesCache = names
-        return FileBrowserListing.filtered(allEntries, normalizedNames: names, by: filterText)
+        // 上と同じ絞り込みを、照合用に畳んだ名前(`entries` と同じ並び)を受け取って行う(FileBrowserState が 1 度だけ畳んで使い回す ――
+        // 畳むのは 1 件数マイクロ秒で、数万件のフォルダでは 1 文字打つたびに数十ミリ秒になった。2026-09-25 の監査)。
+        let entries = allEntries
+        let text = filterText
+        guard let query = LibrarySearchQuery(text) else { return entries }
+        guard names.count == entries.count else { return FileBrowserListing.filtered(entries, by: text) }
+        return zip(entries, names).compactMap { query.matches(normalized: $1) ? $0 : nil }
     }
     /// 戻る/進むの履歴(上限 NavigationHistory.depth。古いものから捨てる)。
     private var history = NavigationHistory<HistoryEntry>()
     private var hasStarted = false
     /// 次に画面に出たときの行き先(prepare / show)。
     private var pendingDestination: Destination?
-    private(set) var isVisible = false
+    var isVisible = false
     /// 読み込みが終わったら選んでスクロールする項目(上へ・戻る・reveal)。
     private var pendingReveal: String?
     /// 読み込みが終わったら一覧を戻す位置(戻る・進む。`requests.scrollRestore`)。
@@ -654,15 +685,83 @@ final class FileBrowserState: ObservableObject {
     init(defaults: SavedSettings = .app, changeCenter: FileSystemChangeCenter? = nil, cutClipboard: FileCutClipboard? = nil) {
         self.defaults = defaults
         self.changeCenter = changeCenter ?? .defaultForState()
-        self.cutClipboard = cutClipboard ?? .defaultForState()
+        // 状態ごとの既定。テストの中で走るアプリでは、状態ごとに別のもの(`FileSystemChangeCenter.defaultForState` と同じ理由)。
+        self.cutClipboard = cutClipboard ?? (RuntimeEnvironment.isRunningTests ? FileCutClipboard() : FileCutClipboard.shared as FileCutClipboard)
         watcher = FileSystem.makeFolderWatch(onEvents: { [weak self] events in
             // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
-            Task { @MainActor [weak self] in self?.handleChangedPaths(events) }
+            Task { @MainActor [weak self] in
+                // FSEvents が知らせたパス(ファイル単位)。**表示中のフォルダ自身か、その直下の項目が変わったときだけ**読み直す
+                // (2026-09-14 の監査の 4)。
+                //
+                // FSEvents は渡したパスの**階層全体**のイベントを返す。以前はパスを見ずに読み直していたので、ホーム(既定の起動フォルダ)や
+                // `/` を表示している間は `~/Library` の下の書き込みで 0.3 秒ごとに再列挙が走り続けた。しかも `reload()` は前の列挙を
+                // 取り消すので、列挙に 0.3 秒以上かかるフォルダの配下でダウンロードやコピーが続く間は**一覧が永遠に出なかった**。
+                // そこで (1) 直下だけを見る(ツリーの `FileBrowserTreeWatch.start` と同じ形)、(2) 読み込み中に届いたら取り消さずに
+                // 読み終えてからもう 1 回だけ読む。
+                //
+                // 2026-09-19 の監査で 2 つ足した(`eventsRequireReload`): **直下のフォルダの中で項目が増えた・減った・名前が変わった**ときも読み直す
+                // (そのフォルダの変更日が変わる。以前は日付と変更日順の並びが古いままだった ―― 実測。ツリーは 2026-09-17 に同じ件を直してある)。
+                // 中身の書き換えだけ(ダウンロードの途中など)では読み直さない。**イベントがあふれた知らせ**(`MustScanSubDirs`・取りこぼし)は、
+                // 表示中のフォルダの上でも下でも読み直す(個別のイベントが省かれているので、直下が変わっていないとは言えない)。
+                if let self {
+                    guard isVisible, Self.eventsRequireReload(events, ofFolderSpelledAs: watchedFolderIDs) else { return }
+                    reload()
+                }
+            }
         })
         AnySetting.connect(self, to: defaults, willChange: objectWillChange)
-        observeSystem()
+        // FSEvents はネットワークボリュームでは飛ばず、アプリが止められている間の変更も取りこぼしうる
+        // (FolderWatch の型コメント)。アクティブになったときと、ボリュームの着脱でも読み直す。
+        systemObservations = [
+            NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
+                self?.handleFolderChanged()
+                self?.refreshPasteboardState()
+            },
+            // ペーストボードの中身は購読できないので、ほかのアプリ・ほかのウインドウから戻ってきたときに確かめ直す
+            // (`pasteboardHasFiles` のコメント)。
+            NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification) { [weak self] _ in self?.refreshPasteboardState() },
+            FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in self?.handleFolderChanged() },
+        ]
+        refreshPasteboardState()
         changeObservation = self.changeCenter.changes.sink { [weak self] change in
-            self?.handleFileSystemChange(change)
+            // アプリ自身がファイルを動かした(このウインドウの操作・別のウインドウの操作・取り消し・自動リネーム)。
+            //
+            // 1. **パスで覚えているものを付け替える**: 表示中のフォルダ(自身か祖先の名前が変わった・移ったなら、退避せずに付いていく ――
+            //    FSEvents は祖先の変化を知らせないので、以前はもう無いフォルダの一覧を出し続けた)、戻る/進むの履歴、選択。
+            // 2. 表示中のフォルダの中身が変わっていたら読み直し、ツリーにも知らせる。**ネットワーク上のフォルダはこれが唯一の知らせ**。
+            //    このウインドウの操作が走っている最中は読み直さない(操作が済んだ時点で `didChangeFileSystem` が読み直す)。
+            if let self {
+                // 履歴の場所も選択も、数だけ組を全部なめない(索引は 1 度だけ作る。2026-10-05 の効率の監査 A3・PR #4 のレビュー。履歴の場所は
+                // 2026-12-28 まで 1 件ごとになめていて、1 万件の移動で履歴の件数だけメインが止まった)。
+                let relocator = change.relocator()
+                func relocated(_ location: FileBrowserLocation) -> FileBrowserLocation {
+                    guard let folder = location.folder, let path = relocator.relocatedPath(for: folder.path) else { return location }
+                    return .folder(Self.folderURL(URL(fileURLWithPath: path, isDirectory: true)))
+                }
+                func relocatedSelection(_ paths: Set<String>) -> Set<String> {
+                    change.relocations.isEmpty ? paths : Set(paths.map { relocator.relocatedPath(for: $0) ?? $0 })
+                }
+                // 位置は残す(名前が変わっただけで中身は同じ)。
+                func relocatedEntry(_ entry: HistoryEntry) -> HistoryEntry {
+                    HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: relocatedSelection(entry.selection))
+                }
+                history.relocate(relocatedEntry)
+                let moved = relocatedSelection(selection)
+                if moved != selection { selection = moved }
+                if let request = requests.rename, change.displaces(request.id) { requests.rename = nil }
+                self.cutClipboard.forget(displacedBy: change)
+
+                if let folder = currentFolder, let path = relocator.relocatedPath(for: folder.path) {
+                    let kept = selection
+                    move(to: .folder(URL(fileURLWithPath: path, isDirectory: true)), selecting: nil)
+                    selection = kept
+                } else if let folder = currentFolder, change.requiresReload(ofFolderAt: folder.path), isVisible, !operations.isBusy {
+                    reload()
+                }
+                if isVisible {
+                    noteFileSystemChange(in: change.affectedFolderPaths.map { URL(fileURLWithPath: $0, isDirectory: true) })
+                }
+            }
         }
         cutObservation = self.cutClipboard.$paths.sink { [weak self] paths in
             guard let self, self.cutPaths != paths else { return }
@@ -680,7 +779,7 @@ final class FileBrowserState: ObservableObject {
     ///
     /// - Parameter folder: 「新規タブで開く」などで渡されたフォルダ。あれば起動時のフォルダより優先。
     func activate(showing folder: URL? = nil) {
-        // 環境設定がまだ届いていない(タブバーの「＋」のタブは、正当なタブと分かるまでつながない ―― ContentView.resolveAmbiguousNewMainWindow)。
+        // 環境設定がまだ届いていない(タブバーの「＋」のタブは、正当なタブと分かるまでつながない ―― ContentView.applyWindowLifecycle)。
         // この時点で始めると、起動時のフォルダの設定を読めずにホームから始まり、それを「最後に表示したフォルダ」として書いていた
         // (2026-09-23 の監査)。画面に出ていない扱いのまま待つ(その間の「ファイルブラウザで表示」は予約に回る)。
         guard preferences != nil else {
@@ -743,12 +842,6 @@ final class FileBrowserState: ObservableObject {
         }
     }
 
-    /// 見えていることにする(FSEvents は張らない)。**テストのための口** ―― アプリ自身の変更の知らせ(`handleFileSystemChange`)だけで
-    /// 読み直すことを確かめる。
-    func makeVisibleWithoutWatching() {
-        isVisible = true
-    }
-
     /// ファイルブラウザが画面から消えたとき(本を開いた・本棚へ切り替えた)。監視を止める。
     /// `pasteboardHasFiles` を確かめ直す(変わっていなければ何もしない)。
     func refreshPasteboardState() {
@@ -805,15 +898,12 @@ final class FileBrowserState: ObservableObject {
 
     /// フォルダへ移動する(nil はコンピュータ)。戻るの履歴に積む。
     func navigate(to folder: URL?) {
-        navigate(to: Self.location(of: folder))
-    }
-
-    /// 場所へ移動する。戻るの履歴に積む。
-    ///
-    /// **今いる場所へ移動し直したときは読み直すだけ**(選択・ペーストした項目を選ぶ依頼は残す。2026-10-04 の監査 FBU-7)。パスバーの
-    /// 末尾・移動メニューの今の場所・「ファイルブラウザで表示」で今のフォルダを指したときに、以前は `move` を通って選択が消えた。
-    /// 読み直しは残す(再読み込みのつもりで押す人がいる)。許可を付けた直後にも通るので、監視も張り直す(`activate` の読み直しと同じ)。
-    func navigate(to location: FileBrowserLocation) {
+        // 場所へ移動する。戻るの履歴に積む。
+        //
+        // **今いる場所へ移動し直したときは読み直すだけ**(選択・ペーストした項目を選ぶ依頼は残す。2026-10-04 の監査 FBU-7)。パスバーの
+        // 末尾・移動メニューの今の場所・「ファイルブラウザで表示」で今のフォルダを指したときに、以前は `move` を通って選択が消えた。
+        // 読み直しは残す(再読み込みのつもりで押す人がいる)。許可を付けた直後にも通るので、監視も張り直す(`activate` の読み直しと同じ)。
+        let location = Self.location(of: folder)
         let target = Self.normalized(location)
         guard target.selectionKey != self.location.selectionKey else {
             reload()
@@ -938,7 +1028,17 @@ final class FileBrowserState: ObservableObject {
                 do {
                     let listed = try await FileBrowserListing.read(folder, urgency: urgency) { access -> ([FileBrowserEntry], Bool) in
                         let read = try FileBrowserListing.entries(in: folder, includesHidden: includesHidden, access: access)
-                        let entries = Self.sameEntries(read, as: previousSorted) ?? sort.sorted(read)
+                        // 読んだ項目 `read` が、前の一覧 `previous` と同じ項目の集まり(値もすべて同じ)なら `previous`(その並び)を返す。違えば nil。
+                        // 並べ方が全順序(名前 → パスで必ず決まる。FolderBrowserSort.compare)なので、同じ集まりを並べた答えは前の並びと同じ。
+                        let sameEntries: [FileBrowserEntry]?
+                        sameEntries: do {
+                            guard let previous = previousSorted, previous.count == read.count else { sameEntries = nil; break sameEntries }
+                            let byID = Dictionary(read.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                            guard byID.count == read.count else { sameEntries = nil; break sameEntries }
+                            for entry in previous where byID[entry.id] != entry { sameEntries = nil; break sameEntries }
+                            sameEntries = previous
+                        }
+                        let entries = sameEntries ?? sort.sorted(read)
                         return (entries, (try? FileOperationPreflight.checkWritable(folder, access: access)) != nil)
                     }
                     outcome = .success(listed.0)
@@ -957,9 +1057,103 @@ final class FileBrowserState: ObservableObject {
             switch outcome {
             case .success(let list):
                 if self.isCurrentFolderWritable != isWritable { self.isCurrentFolderWritable = isWritable }
-                self.apply(list, sortedWith: sort)
+                // - Parameter sortedWith: `list` を並べた設定(`reload` が読み込みと一緒に並べる)。今の設定と違えば並べ直す。
+                if self.isLoading { self.isLoading = false }
+                if self.loadError != nil { self.loadError = nil }
+                let sorted = sort == self.sort ? list : self.sort.sorted(list)
+                // 読み直しても中身が同じ(アクティブ化・ホームへ戻る・関係の無い FSEvents のほとんど)なら差し替えない。差し替えは
+                // `applyFilter` の比較で一覧の作り直し(reloadData と見えているセルの絵の頼み直し)を呼ばない。
+                if sorted != self.allEntries {
+                    self.allEntries = sorted
+                    self.resolveLinkTargets()
+                } else if self.allEntries.contains(where: \.isLink) {
+                    // 一覧は同じでも、リンクの先は動いたかもしれない(resolveLinkTargets のコメント。監査 FBU-2)。
+                    self.resolveLinkTargets()
+                }
+                self.allEntriesOrder = self.allEntries.isEmpty ? nil : (self.currentFolder, self.sort)
+                // 名前の編集の依頼に終わりを付ける(2026-09-19 の監査の M3)。読み終えた一覧に相手が無ければ依頼を捨て、絞り込みで隠れているなら
+                // 絞り込みを解く(reveal と同じ)。以前は「その id が一覧に現れるまで」残り続けたので、絞り込み中に新規フォルダを作ると、
+                // **後で絞り込みを解いた時点で名前の編集が始まった**(実測)。読み直しが控えている間は待つ(作った項目がまだ無い一覧かもしれない)。
+                if let request = self.requests.rename, !self.loadTurns.isAskedAgain(location.selectionKey) {
+                    if self.allEntries.contains(where: { $0.id == request.id }) {
+                        if !self.filterText.isEmpty, !self.filteredAllEntries().contains(where: { $0.id == request.id }) {
+                            self.filterText = ""
+                        }
+                    } else {
+                        self.requests.rename = nil
+                    }
+                }
+                // 読んでいる最中に読み直しを頼まれていたら(`reload` のコメント)、この一覧は頼まれる前の姿かもしれない。選ぶ・見せる項目の依頼は
+                // 次の読み直しまで取っておく(操作で作った項目がまだ無い一覧で依頼を使い切らない)。
+                if self.loadTurns.isAskedAgain(location.selectionKey), !self.didDeferPendingRequests,
+                   self.pendingReveal != nil || self.pendingSelection != nil || self.pendingScrollRestore != nil || self.pendingHistorySelection != nil {
+                    self.didDeferPendingRequests = true
+                    self.applyFilter()
+                } else {
+                    self.didDeferPendingRequests = false
+                    // 戻る・進むで着いた一覧の位置(`requests.scrollRestore`)。元いたフォルダを見せる依頼より先に出す(一覧は位置を戻してから見せる)。
+                    // - 下で選ぶ依頼(ペースト)のほうが使われるなら、そちらの項目を見せるほうを取る。**見せる依頼があればそちらが先に使われ、選ぶ依頼は
+                    //   残る**ので、そのときは位置を戻す(レビュー 2026-11-29: 以前は選ぶ依頼があるだけで位置を捨て、どちらも約束どおりにならなかった。
+                    //   戻るの読み込み中に別のフォルダへのペーストが済むと、`reload(selecting:)` が選ぶ依頼を置く)。
+                    // - 位置を測ったときと並び・表示形式が違えば使わない(`ListArrangement`)。
+                    if let restore = self.pendingScrollRestore {
+                        self.pendingScrollRestore = nil
+                        let selectionWins = self.pendingReveal == nil && self.pendingHistorySelection == nil && self.pendingSelection != nil
+                        if !selectionWins, restore.mode == self.viewMode, restore.arrangement == self.currentArrangement(for: restore.mode) {
+                            self.requests.scrollRestore = .init(mode: restore.mode, origin: restore.origin, width: restore.width)
+                        }
+                    }
+                    if let reveal = self.pendingReveal {
+                        self.pendingReveal = nil
+                        // 絞り込みで隠れていたら出す(選んだのに見えない、を作らない)。移動の直後は空なので、
+                        // ここで効くのは同じフォルダの中の項目を reveal したときだけ。
+                        if !self.filteredAllEntries().contains(where: { $0.id == reveal }) {
+                            self.filterText = ""
+                        }
+                        self.selection = [reveal]
+                        self.applyFilter()
+                        self.requests.scroll = .init(id: reveal, placement: .centeredIfHidden)
+                    } else if let wanted = self.pendingHistorySelection {
+                        // 戻る・進む: 離れたときに選んでいた項目のうち、まだあるものを選び直す(絞り込みは移動で解けている)。一覧で最初のものを、
+                        // 戻した位置で見えていなければ中央へ(`requests.scrollRestore` と同じ読み終わりで出す ―― 一覧は位置を戻してから見る)。
+                        self.pendingHistorySelection = nil
+                        self.applyFilter()
+                        let present = self.entries.filter { wanted.contains($0.id) }
+                        self.gridSelection.set(Set(present.map(\.id)), cursor: nil, order: present.map(\.id))
+                        if let first = present.first {
+                            self.requests.scroll = .init(id: first.id, placement: .centeredIfHidden)
+                        }
+                    } else if let wanted = self.pendingSelection {
+                        self.pendingSelection = nil
+                        // 集合で引く(2026-09-14 の 2 回目の監査 16。以前は選ぶ項目ごとに一覧を端から探し、2 万件のフォルダへ 1000 件を
+                        // 貼ると 3.4 秒メインを止めた)。
+                        let presentIDs = Set(self.allEntries.map(\.id))
+                        let present = wanted.filter(presentIDs.contains)
+                        // 置いた項目が絞り込みで 1 つも見えないなら、絞り込みを解く(reveal と同じ「選んだのに見えない、を作らない」。2026-09-19 の
+                        // 監査の L5: 以前は効果音だけ鳴って一覧が何も変わらなかった)。
+                        if !present.isEmpty, !self.filterText.isEmpty,
+                           !self.filteredAllEntries().contains(where: { present.contains($0.id) }) {
+                            self.filterText = ""
+                        }
+                        self.applyFilter()
+                        let visible = self.entries.filter { present.contains($0.id) }
+                        if !visible.isEmpty {
+                            self.gridSelection.set(Set(visible.map(\.id)), cursor: nil, order: visible.map(\.id))
+                            self.requests.scroll = .init(id: visible[0].id)
+                        }
+                    } else {
+                        self.applyFilter()
+                    }
+                }
                 if let folder {
-                    self.publishLoadedFolderListing(of: folder, includesHidden: includesHidden, readTicket: readTicket)
+                    // 読み終えたフォルダの一覧をツリーへ出す(`LoadedFolderListing` の型コメント)。中身が前と同じでも出す ―― ツリーの行が
+                    // 自分で読んだ値と食い違って読み直しを頼んだ回は、同じ値でも揃えてもらう必要がある。
+                    self.loadedFolderListingSerial &+= 1
+                    self.loadedFolderListing = LoadedFolderListing(
+                        serial: self.loadedFolderListingSerial, readTicket: readTicket, folderID: Self.id(for: folder),
+                        includesHidden: includesHidden,
+                        folders: self.allEntries.filter(\.isNavigableFolder)
+                    )
                 }
             case .failure(var error):
                 if let folder, error == .notFound {
@@ -1042,113 +1236,6 @@ final class FileBrowserState: ObservableObject {
         entries.first { $0.id == id }
     }
 
-    // MARK: - 読み込み結果の適用
-
-    /// 読み終えたフォルダの一覧をツリーへ出す(`LoadedFolderListing` の型コメント)。中身が前と同じでも出す ―― ツリーの行が
-    /// 自分で読んだ値と食い違って読み直しを頼んだ回は、同じ値でも揃えてもらう必要がある。
-    private func publishLoadedFolderListing(of folder: URL, includesHidden: Bool, readTicket: UInt64) {
-        loadedFolderListingSerial &+= 1
-        loadedFolderListing = LoadedFolderListing(
-            serial: loadedFolderListingSerial, readTicket: readTicket, folderID: Self.id(for: folder),
-            includesHidden: includesHidden,
-            folders: allEntries.filter(\.isNavigableFolder)
-        )
-    }
-
-    /// - Parameter sortedWith: `list` を並べた設定(`reload` が読み込みと一緒に並べる)。今の設定と違えば並べ直す。
-    private func apply(_ list: [FileBrowserEntry], sortedWith: FolderBrowserSort) {
-        if isLoading { isLoading = false }
-        if loadError != nil { loadError = nil }
-        let sorted = sortedWith == sort ? list : sort.sorted(list)
-        // 読み直しても中身が同じ(アクティブ化・ホームへ戻る・関係の無い FSEvents のほとんど)なら差し替えない。差し替えは
-        // `applyFilter` の比較で一覧の作り直し(reloadData と見えているセルの絵の頼み直し)を呼ばない。
-        if sorted != allEntries {
-            allEntries = sorted
-            resolveLinkTargets()
-        } else if allEntries.contains(where: \.isLink) {
-            // 一覧は同じでも、リンクの先は動いたかもしれない(resolveLinkTargets のコメント。監査 FBU-2)。
-            resolveLinkTargets()
-        }
-        allEntriesOrder = allEntries.isEmpty ? nil : (currentFolder, sort)
-        settleRenameRequest()
-        // 読んでいる最中に読み直しを頼まれていたら(`reload` のコメント)、この一覧は頼まれる前の姿かもしれない。選ぶ・見せる項目の依頼は
-        // 次の読み直しまで取っておく(操作で作った項目がまだ無い一覧で依頼を使い切らない)。
-        if loadTurns.isAskedAgain(location.selectionKey), !didDeferPendingRequests,
-           pendingReveal != nil || pendingSelection != nil || pendingScrollRestore != nil || pendingHistorySelection != nil {
-            didDeferPendingRequests = true
-            applyFilter()
-            return
-        }
-        didDeferPendingRequests = false
-        // 戻る・進むで着いた一覧の位置(`requests.scrollRestore`)。元いたフォルダを見せる依頼より先に出す(一覧は位置を戻してから見せる)。
-        // - 下で選ぶ依頼(ペースト)のほうが使われるなら、そちらの項目を見せるほうを取る。**見せる依頼があればそちらが先に使われ、選ぶ依頼は
-        //   残る**ので、そのときは位置を戻す(レビュー 2026-11-29: 以前は選ぶ依頼があるだけで位置を捨て、どちらも約束どおりにならなかった。
-        //   戻るの読み込み中に別のフォルダへのペーストが済むと、`reload(selecting:)` が選ぶ依頼を置く)。
-        // - 位置を測ったときと並び・表示形式が違えば使わない(`ListArrangement`)。
-        if let restore = pendingScrollRestore {
-            pendingScrollRestore = nil
-            let selectionWins = pendingReveal == nil && pendingHistorySelection == nil && pendingSelection != nil
-            if !selectionWins, restore.mode == viewMode, restore.arrangement == currentArrangement(for: restore.mode) {
-                requests.scrollRestore = .init(mode: restore.mode, origin: restore.origin, width: restore.width)
-            }
-        }
-        if let reveal = pendingReveal {
-            pendingReveal = nil
-            // 絞り込みで隠れていたら出す(選んだのに見えない、を作らない)。移動の直後は空なので、
-            // ここで効くのは同じフォルダの中の項目を reveal したときだけ。
-            if !filteredAllEntries().contains(where: { $0.id == reveal }) {
-                filterText = ""
-            }
-            selection = [reveal]
-            applyFilter()
-            requests.scroll = .init(id: reveal, placement: .centeredIfHidden)
-        } else if let wanted = pendingHistorySelection {
-            // 戻る・進む: 離れたときに選んでいた項目のうち、まだあるものを選び直す(絞り込みは移動で解けている)。一覧で最初のものを、
-            // 戻した位置で見えていなければ中央へ(`requests.scrollRestore` と同じ読み終わりで出す ―― 一覧は位置を戻してから見る)。
-            pendingHistorySelection = nil
-            applyFilter()
-            let present = entries.filter { wanted.contains($0.id) }
-            gridSelection.set(Set(present.map(\.id)), cursor: nil, order: present.map(\.id))
-            if let first = present.first {
-                requests.scroll = .init(id: first.id, placement: .centeredIfHidden)
-            }
-        } else if let wanted = pendingSelection {
-            pendingSelection = nil
-            // 集合で引く(2026-09-14 の 2 回目の監査 16。以前は選ぶ項目ごとに一覧を端から探し、2 万件のフォルダへ 1000 件を
-            // 貼ると 3.4 秒メインを止めた)。
-            let presentIDs = Set(allEntries.map(\.id))
-            let present = wanted.filter(presentIDs.contains)
-            // 置いた項目が絞り込みで 1 つも見えないなら、絞り込みを解く(reveal と同じ「選んだのに見えない、を作らない」。2026-09-19 の
-            // 監査の L5: 以前は効果音だけ鳴って一覧が何も変わらなかった)。
-            if !present.isEmpty, !filterText.isEmpty,
-               !filteredAllEntries().contains(where: { present.contains($0.id) }) {
-                filterText = ""
-            }
-            applyFilter()
-            let visible = entries.filter { present.contains($0.id) }
-            if !visible.isEmpty {
-                gridSelection.set(Set(visible.map(\.id)), cursor: nil, order: visible.map(\.id))
-                requests.scroll = .init(id: visible[0].id)
-            }
-        } else {
-            applyFilter()
-        }
-    }
-
-    /// 名前の編集の依頼に終わりを付ける(2026-09-19 の監査の M3)。読み終えた一覧に相手が無ければ依頼を捨て、絞り込みで隠れているなら
-    /// 絞り込みを解く(reveal と同じ)。以前は「その id が一覧に現れるまで」残り続けたので、絞り込み中に新規フォルダを作ると、
-    /// **後で絞り込みを解いた時点で名前の編集が始まった**(実測)。読み直しが控えている間は待つ(作った項目がまだ無い一覧かもしれない)。
-    private func settleRenameRequest() {
-        guard let request = requests.rename, !loadTurns.isAskedAgain(location.selectionKey) else { return }
-        guard allEntries.contains(where: { $0.id == request.id }) else {
-            requests.rename = nil
-            return
-        }
-        if !filterText.isEmpty, !filteredAllEntries().contains(where: { $0.id == request.id }) {
-            filterText = ""
-        }
-    }
-
     // MARK: - 書く操作の補助(段階4)
 
 
@@ -1168,7 +1255,7 @@ final class FileBrowserState: ObservableObject {
 
     func requestRename(_ id: String) {
         // 絞り込みで隠れている項目なら、絞り込みを解いてから頼む。一覧にまだ無い項目(作った直後)は、読み直して確かめる
-        // (`settleRenameRequest` が、無ければ捨てる)。
+        // (`apply` が、無ければ捨てる)。
         if allEntries.contains(where: { $0.id == id }) {
             if !filterText.isEmpty, !entries.contains(where: { $0.id == id }) { filterText = "" }
         } else if !isLoading {
@@ -1220,16 +1307,6 @@ final class FileBrowserState: ObservableObject {
         if isReordered { applyFilter() }
     }
 
-    /// 読んだ項目 `read` が、前の一覧 `previous` と同じ項目の集まり(値もすべて同じ)なら `previous`(その並び)を返す。違えば nil。
-    /// 並べ方が全順序(名前 → パスで必ず決まる。FolderBrowserSort.compare)なので、同じ集まりを並べた答えは前の並びと同じ。
-    nonisolated static func sameEntries(_ read: [FileBrowserEntry], as previous: [FileBrowserEntry]?) -> [FileBrowserEntry]? {
-        guard let previous, previous.count == read.count else { return nil }
-        let byID = Dictionary(read.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard byID.count == read.count else { return nil }
-        for entry in previous where byID[entry.id] != entry { return nil }
-        return previous
-    }
-
     private func applyFilter() {
         // 同じ一覧なら差し替えない(2026-09-25 の監査)。`entriesRevision` はリスト・アイコン表示の `reloadData`(と見えているセルの
         // 絵の頼み直し)の合図なので、読み直しても何も変わっていない回に進めると、見た目の変わらない作り直しが走っていた。
@@ -1272,7 +1349,10 @@ final class FileBrowserState: ObservableObject {
         pendingScrollRestore = restoring
         pendingHistorySelection = reveal == nil && !reselecting.isEmpty ? reselecting : nil
         didDeferPendingRequests = false
-        rememberLastFolder()
+        if !isPrivate {
+            // 空文字はコンピュータ。
+            defaults.set(currentFolder?.path ?? "", forKey: Self.lastFolderPathKey)
+        }
         reload()
         updateWatcher()
     }
@@ -1318,52 +1398,7 @@ final class FileBrowserState: ObservableObject {
         }
     }
 
-    private func rememberLastFolder() {
-        guard !isPrivate else { return }
-        // 空文字はコンピュータ。
-        defaults.set(currentFolder?.path ?? "", forKey: Self.lastFolderPathKey)
-    }
-
     // MARK: - 変更の追従
-
-    /// アプリ自身がファイルを動かした(このウインドウの操作・別のウインドウの操作・取り消し・自動リネーム)。
-    ///
-    /// 1. **パスで覚えているものを付け替える**: 表示中のフォルダ(自身か祖先の名前が変わった・移ったなら、退避せずに付いていく ――
-    ///    FSEvents は祖先の変化を知らせないので、以前はもう無いフォルダの一覧を出し続けた)、戻る/進むの履歴、選択。
-    /// 2. 表示中のフォルダの中身が変わっていたら読み直し、ツリーにも知らせる。**ネットワーク上のフォルダはこれが唯一の知らせ**。
-    ///    このウインドウの操作が走っている最中は読み直さない(操作が済んだ時点で `didChangeFileSystem` が読み直す)。
-    func handleFileSystemChange(_ change: FileSystemChange) {
-        // 履歴の場所も選択も、数だけ組を全部なめない(索引は 1 度だけ作る。2026-10-05 の効率の監査 A3・PR #4 のレビュー。履歴の場所は
-        // 2026-12-28 まで 1 件ごとになめていて、1 万件の移動で履歴の件数だけメインが止まった)。
-        let relocator = change.relocator()
-        func relocated(_ location: FileBrowserLocation) -> FileBrowserLocation {
-            guard let folder = location.folder, let path = relocator.relocatedPath(for: folder.path) else { return location }
-            return .folder(Self.folderURL(URL(fileURLWithPath: path, isDirectory: true)))
-        }
-        func relocatedSelection(_ paths: Set<String>) -> Set<String> {
-            change.relocations.isEmpty ? paths : Set(paths.map { relocator.relocatedPath(for: $0) ?? $0 })
-        }
-        // 位置は残す(名前が変わっただけで中身は同じ)。
-        func relocatedEntry(_ entry: HistoryEntry) -> HistoryEntry {
-            HistoryEntry(location: relocated(entry.location), scroll: entry.scroll, selection: relocatedSelection(entry.selection))
-        }
-        history.relocate(relocatedEntry)
-        let moved = relocatedSelection(selection)
-        if moved != selection { selection = moved }
-        if let request = requests.rename, change.displaces(request.id) { requests.rename = nil }
-        cutClipboard.forget(displacedBy: change)
-
-        if let folder = currentFolder, let path = relocator.relocatedPath(for: folder.path) {
-            let kept = selection
-            move(to: .folder(URL(fileURLWithPath: path, isDirectory: true)), selecting: nil)
-            selection = kept
-        } else if let folder = currentFolder, change.requiresReload(ofFolderAt: folder.path), isVisible, !operations.isBusy {
-            reload()
-        }
-        if isVisible {
-            noteFileSystemChange(in: change.affectedFolderPaths.map { URL(fileURLWithPath: $0, isDirectory: true) })
-        }
-    }
 
     private func handleFolderChanged() {
         // ほかのアプリでコピーしてペーストボードが替わっていたら、カットの淡色を下ろす(FileCutClipboard の型コメント)。
@@ -1372,25 +1407,7 @@ final class FileBrowserState: ObservableObject {
         reload()
     }
 
-    /// FSEvents が知らせたパス(ファイル単位)。**表示中のフォルダ自身か、その直下の項目が変わったときだけ**読み直す
-    /// (2026-09-14 の監査の 4)。
-    ///
-    /// FSEvents は渡したパスの**階層全体**のイベントを返す。以前はパスを見ずに読み直していたので、ホーム(既定の起動フォルダ)や
-    /// `/` を表示している間は `~/Library` の下の書き込みで 0.3 秒ごとに再列挙が走り続けた。しかも `reload()` は前の列挙を
-    /// 取り消すので、列挙に 0.3 秒以上かかるフォルダの配下でダウンロードやコピーが続く間は**一覧が永遠に出なかった**。
-    /// そこで (1) 直下だけを見る(ツリーの `FileBrowserTreeWatch.handleEvents` と同じ形)、(2) 読み込み中に届いたら取り消さずに
-    /// 読み終えてからもう 1 回だけ読む。
-    ///
-    /// 2026-09-19 の監査で 2 つ足した(`eventsRequireReload`): **直下のフォルダの中で項目が増えた・減った・名前が変わった**ときも読み直す
-    /// (そのフォルダの変更日が変わる。以前は日付と変更日順の並びが古いままだった ―― 実測。ツリーは 2026-09-17 に同じ件を直してある)。
-    /// 中身の書き換えだけ(ダウンロードの途中など)では読み直さない。**イベントがあふれた知らせ**(`MustScanSubDirs`・取りこぼし)は、
-    /// 表示中のフォルダの上でも下でも読み直す(個別のイベントが省かれているので、直下が変わっていないとは言えない)。
-    private func handleChangedPaths(_ events: [FolderEvent]) {
-        guard isVisible, Self.eventsRequireReload(events, ofFolderSpelledAs: watchedFolderIDs) else { return }
-        reload()
-    }
-
-    /// FSEvents の知らせが、そのフォルダの一覧の読み直しを要るものか(`handleChangedPaths` のコメント)。
+    /// FSEvents の知らせが、そのフォルダの一覧の読み直しを要るものか(`FileBrowserState.init` のコメント)。
     nonisolated static func eventsRequireReload(_ events: [FolderEvent], ofFolderSpelledAs spellings: Set<PlaceKey>) -> Bool {
         guard !spellings.isEmpty else { return false }
         return events.contains { event in
@@ -1418,10 +1435,6 @@ final class FileBrowserState: ObservableObject {
         [PlaceKey(folder)]
     }
 
-    nonisolated static func watchedFolderSpellings(of folder: URL, access: borrowing FileAccess) -> Set<PlaceKey> {
-        watchedFolderSpellings(of: folder).union([PlaceKey(ItemFacts.resolvingLinks(folder, access: access).reached)])
-    }
-
     /// FSEvents で今のフォルダを見張る。**見えている間だけ**(本を読んでいる間に見張っても、
     /// 戻ってきたときに読み直すので要らない)。
     ///
@@ -1438,7 +1451,9 @@ final class FileBrowserState: ObservableObject {
             watchedFolderIDs = Self.watchedFolderSpellings(of: currentFolder)
             let folder = currentFolder
             Task { [weak self] in
-                let answer = await FileSystem.read(at: folder, urgency: .soon) { Self.watchedFolderSpellings(of: folder, access: $0) }
+                let answer = await FileSystem.read(at: folder, urgency: .soon) { access in
+                    Self.watchedFolderSpellings(of: folder).union([PlaceKey(ItemFacts.resolvingLinks(folder, access: access).reached)])
+                }
                 guard let spellings = answer, let self, self.isVisible, self.currentFolder == folder else { return }
                 self.watchedFolderIDs = spellings
             }
@@ -1450,56 +1465,6 @@ final class FileBrowserState: ObservableObject {
         // 同じ流れの中でここを呼ぶので、列挙はまだ始まっていない)。
         let startingAt = paths.isEmpty ? nil : FileSystem.currentWatchPosition()
         Task { await watcher.watch(paths, startingAt: startingAt) }
-    }
-
-    /// FSEvents はネットワークボリュームでは飛ばず、アプリが止められている間の変更も取りこぼしうる
-    /// (FolderWatch の型コメント)。アクティブになったときと、ボリュームの着脱でも読み直す。
-    private func observeSystem() {
-        systemObservations = [
-            NotificationCenter.default.onMain(NSApplication.didBecomeActiveNotification) { [weak self] _ in
-                self?.handleFolderChanged()
-                self?.refreshPasteboardState()
-            },
-            // ペーストボードの中身は購読できないので、ほかのアプリ・ほかのウインドウから戻ってきたときに確かめ直す
-            // (`pasteboardHasFiles` のコメント)。
-            NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification) { [weak self] _ in self?.refreshPasteboardState() },
-            FileSystem.volumeChanges([.mounted, .unmounted, .renamed]).sink { [weak self] _ in self?.handleFolderChanged() },
-        ]
-        refreshPasteboardState()
-    }
-
-    /// 「フォルダを上に」と、並べ替えの基準・向き(サイドパネルや他のウインドウで変わる。`sortKey`のコメント)を購読する。
-    private func observePreferences() {
-        guard let preferences else {
-            preferenceObservation = nil
-            fileChangePermissionObservation = nil
-            return
-        }
-        // ファイルを変えられなくなった瞬間(`FileBrowserOperations.isReadOnly` と同じ条件)に、名前の編集を取りやめてもらう。
-        fileChangePermissionObservation = Publishers.CombineLatest(
-            preferences.$fileBrowserReadOnly, preferences.$fileBrowserFeatureEnabled
-        )
-        .map { readOnly, enabled in readOnly || !enabled }
-        .removeDuplicates()
-        .dropFirst()
-        .filter { $0 }
-        .sink { [weak self] _ in
-            self?.requests.nameEditingCancelSerial += 1
-        }
-        preferenceObservation = Publishers.Merge3(
-            preferences.$fileBrowserFoldersFirst.dropFirst().removeDuplicates().map { _ in () },
-            preferences.$folderBrowserSortKey.dropFirst().removeDuplicates().map { _ in () },
-            preferences.$folderBrowserSortDirection.dropFirst().removeDuplicates().map { _ in () }
-        )
-        // @Published は値が入る前に流れるので、1回待ってから読む(sort が新しい値を見るように)。
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] _ in
-            // メニューのチェックと列の見出しの矢印を描き直してもらう(並べ替わる項目が無くても)。
-            self?.objectWillChange.send()
-            self?.resort()
-        }
-        // つながった時点の設定で並べ直す(つながる前に読み込んだ一覧があれば)。
-        resort()
     }
 
     // MARK: - パスの扱い

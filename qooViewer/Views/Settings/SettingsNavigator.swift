@@ -61,20 +61,6 @@ final class SettingsNavigator: ObservableObject {
 
     // MARK: - 子ページ(タイトルバーの「戻る」用)
 
-    /// その画面が、いま子ページを開いているか。
-    ///
-    /// ウインドウのタイトルバーの「戻る」は全画面で共通の1つ(SettingsView.backButton参照)
-    /// なので、押せるかどうかの判定もここに集約してある。子ページを持たない画面は
-    /// 常にfalse ―― 画面を増やしてもここを触らずに済むよう`default`にしてある
-    /// (`SettingsPane`側の網羅性チェックとは目的が違う)。
-    func hasOpenedSubpage(in pane: SettingsPane) -> Bool {
-        switch pane {
-        case .appearance: openedAppearanceSurface != nil
-        case .layout: openedLayoutFormat != nil
-        default: false
-        }
-    }
-
     /// その画面の子ページを閉じて一覧へ戻す。
     func closeSubpage(in pane: SettingsPane) {
         switch pane {

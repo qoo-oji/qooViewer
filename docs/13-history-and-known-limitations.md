@@ -291,7 +291,7 @@
   (`qooViewerTests/Support/TemporaryDirectory.swift`)。
   - 2026-09-23 の追記: **macOS 27 の `FileManager.enumerator` は、起点の途中のシンボリックリンクを解決したパスを返す**
     (`/var/…` を起点にすると `/private/var/…`。最後の成分がリンクなら中へ入らない)。スマートライブラリの走査は起点と
-    「配下か」を比べるので、列挙のパスを起点の綴りへ戻す(`SmartLibraryScanner.pathRespeller`)。main へ入れた最初の CI で、
+    「配下か」を比べるので、列挙のパスを起点の綴りへ戻す(`SmartLibraryScanner.scan`)。main へ入れた最初の CI で、
     サンドボックス無しのテストホストが `temporaryDirectory`(`/var/…`)を起点にして落ちて分かった。手元はコンテナの `tmp/` で
     素通りするので、テストは作業フォルダの中にリンクを作って確かめる(`scannerKeepsTheRootSpellingThroughSymlinks`)。
     同じ日に、よく使う項目(`standardizedFileURL`)・自動リネーム(`AutoRename.canonicalPath`)が `/private` を外して持つのに
@@ -350,7 +350,7 @@ suite の一覧は [02](02-project-and-build.md#テストターゲットqooviewe
 - **EPUBCheck は 5.3.0**(計画時の最新は 5.2.1)。zip の sha256 で固定して `actions/cache` に載せる。
 - **`PDFCatalogAugmenter` の 2 回 apply は「成功する」ではなく「断られる」が正解だった**。
   追記済みの Catalog には `/Metadata`・`/PageLayout`・`/ViewerPreferences` が既にあり、単純に足すと
-  項目が重複するため、`readLayout` が意図的に `unsupportedStructure` を投げる。テストは
+  項目が重複するため、`PDFCatalogAugmenter.apply` が意図的に `unsupportedStructure` を投げる。テストは
   **ファイルが 1 バイトも変わらないこと**(壊れた PDF だけが残らないこと)を見る形にした。
 
 **段階 3 で分かったこと**
@@ -446,7 +446,7 @@ rar 7.2x は `-ma4` が無く RAR4 を作れない。
 | A2 | `AppPreferences` | `init(defaults: UserDefaults = .standard)`、`.standard` 91 か所を `defaults` へ、`defaults !== .standard` なら 3 つの副作用(ディスクキャッシュ・外観・`AppleLanguages`)を呼ばない。`resetToDefaults` の中の `AppPreferences()` も `defaults` を渡す | `migrateLoopBehaviorIfNeeded` の 4 分岐と「読んだその場で旧キーを消す」こと、初回起動の既定読み方向、**面ごとの「初期設定に戻す」の網羅**(`Keys` 82 個が `keys(for:)` と `apply(_:for:)` の両方にあるか。コメント自身が足し忘れを警告している) |
 | A3 | `ViewerViewModel` 全体 | `usesDiskCaches: Bool? = nil`(既定 `!skipsPersistence`)、起動時の `Task` と `pageFlipTask` をまとめて `await` する `settle()` | 開始ページの決定(`reopenBehavior` × 前回位置 × `initialEdge` × `initialPageKey`)、差し替え検知と古い行の削除、鍵の解決、`advance` の着地と境界、`addBookmark` の重複除去、`toggleDisplayMode` の書き戻し先、`reloadLayoutData(focusPageKey:)`、`skipsPersistence` の契約。テストは必ず `releaseResources()` で静的な登録簿から外す |
 | A4 | `KeyBindingStore` | `init(defaults:)`、`fillingMissingDefaults` / `migratedLegacyMouseBindings` を `nonisolated static`(internal)に | 旧 4 択の読み替え、既定の補完の 2 条件(モード別には適用しない)、`resolvedClickAction` の優先順位(位置 > 全体、モード別 > 基本)、保存 → 読み直し |
-| B1 | `BookLayoutEditorViewModel` | 読み込み済みの本から行を組む `load(book:)`(`BookPageListCache.shared` と `BookLoader.load(from:)` の既定 `cachesPageList` を避ける) | `movePages` で除外ページが直前の読めるページに付いて動くこと、`applyNewOrder` が隣の変わった見開き左右だけ解除すること、ブックマーク番号の移行、伝播範囲 |
+| B1 | `BookLayoutEditorViewModel` | 読み込み済みの本から行を組む `load(book:)`(`BookPageListCache.shared` と `BookLoader.load(from:)` の既定 `cachesPageList` を避ける) | `movePages` で除外ページが直前の読めるページに付いて動き、隣の変わった見開き左右だけ解除すること、ブックマーク番号の移行、伝播範囲 |
 | B2 | `BookExportViewModel` | `exportOne` から「材料集め」を `prepare(row:book:) -> PreparedBook` として分離。書き込みはテスト用サブクラスの `export` で差し替え | 読み方向の優先順位(DB > 開いている本 > 既定)、鍵なしブックマーク、出力先が元ファイルと同じでも元が消えないこと(一時ファイル → `replaceItemAt`) |
 | B3 | `LibraryCleanupViewModel` | `FolderAccessStore.init(defaults:)`(B5 と共通) | 6 つの保存先の合算、`deleteAllData(forBookIDs:)` が 6 つすべてから消すこと(段階 4 の `deleteAllFavorites` と同じ性質の経路) |
 | B4 | `AppState.open(request:)` | `openTask` を `private(set)` にして待てるように | `isPrivateWindow` のコメントに列挙された「何を書かないか」の契約(reconcile × 4・backfill・履歴・`cachesPageList`)、`recordsInHistory`、上限超過、失敗時 |
@@ -473,7 +473,7 @@ rar 7.2x は `-ma4` が無く RAR4 を作れない。
 利用可否は 2 つの View の `private func` に閉じていたこと。どちらも段階 5 と同じ作法で開けた
 (下の「段階 6」)。
 
-**実機に残すもの**: `QooViewerApp.performExternalOpen` / `BookWindowOpener`(タブ化・配置・状態復元)、
+**実機に残すもの**: `AppDelegate.runExternalOpen` / `BookWindowOpener`(タブ化・配置・状態復元)、
 `MenuBarMenuGate` と `FocusedValue` 経由のメニュー状態、`ViewerView` のイベントモニタ・クロームの
 自動非表示・ルーペ、すりガラスの面の文字の縁取り。
 

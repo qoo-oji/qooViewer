@@ -25,7 +25,7 @@ final class TemporaryCopyRegistry {
     /// 渡したまま引き受けられなかった一時コピーを消すまでの時間(`handOff`)。
     static let unclaimedLifetime: Duration = .seconds(10 * 60)
     /// 引き受けた窓の数。
-    private var ownerCounts: [String: Int] = [:]
+    private(set) var ownerCounts: [String: Int] = [:]
 
     init() {}
 
@@ -72,7 +72,4 @@ final class TemporaryCopyRegistry {
         }
         ownerCounts[key] = count - 1
     }
-
-    /// 持ち主の数(テストのための口)。
-    func ownerCountForTesting(_ key: String) -> Int { ownerCounts[key] ?? 0 }
 }

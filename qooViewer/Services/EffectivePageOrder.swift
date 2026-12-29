@@ -52,15 +52,8 @@ nonisolated enum EffectivePageOrder {
         pageOrderOverride: [String]?, excludedKeys: Set<String>,
         usesLegacyOrder: Bool = false
     ) -> [Page] {
-        order(of: pages.map(\.sortKey), pageOrderSource: pageOrderSource, pageOrderOverride: pageOrderOverride,
-              excludedKeys: excludedKeys, usesLegacyOrder: usesLegacyOrder).map { pages[$0] }
-    }
-
-    /// 並べた順の番号(ページの型の数だけ複製されないよう、鍵だけで決める)。
-    private static func order(
-        of keys: [String], pageOrderSource: PageOrderSource, pageOrderOverride: [String]?, excludedKeys: Set<String>,
-        usesLegacyOrder: Bool
-    ) -> [Int] {
+        // 並べた順の番号(ページの型の数だけ複製されないよう、鍵だけで決める)。
+        let keys = pages.map(\.sortKey)
         // 渡ってくるpagesは必ず**正準順**(BookLoader/構造キャッシュが持つ順。
         // PageOrder.swift冒頭の「並び順の全体設計」参照)。すでに並べ替え済みの一覧を渡すと、
         // ユーザーの並べ替え(pageOrderOverride)を名前順で踏み潰すため**渡してはならない**。
@@ -103,7 +96,8 @@ nonisolated enum EffectivePageOrder {
             }
             ordered = reordered
         }
-        return ordered.filter { !excludedKeys.contains(keys[$0]) }
+        let order = ordered.filter { !excludedKeys.contains(keys[$0]) }
+        return order.map { pages[$0] }
     }
 
     /// MangaBookを受け取る版(呼び出し側の大半はこちら)。並べ替えの可否は本の

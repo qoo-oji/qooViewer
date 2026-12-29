@@ -79,7 +79,36 @@ nonisolated extension FileAccess {
         }
         switch outcome {
         case .success(let resolved): return resolved
-        case .failure(let error): throw Self.problem(error as NSError, data: data, purpose: purpose)
+        case .failure(let failure):
+            // 失敗の NSError を意味へ写す(以前の `ItemStatus.saysNoSuchFile`)。
+            //
+            // ■ なぜ解き直すのか(実測 2026-09-10。アプリ本体の中=サンドボックス下で測った)
+            // エラーコードは**ブックマークの種類ではなく解決時のオプションで決まる**。
+            //
+            // ```
+            //                         .withSecurityScope      オプション無し
+            // 実体を消したブックマーク   259 (フォーマット違い)   4 (ファイルが存在しません)
+            // 壊れたデータ              259                    259
+            // 生きているファイル         成功                    成功
+            // ```
+            //
+            // つまり`.withSecurityScope`を付けた解決は、**実体が消えただけでも「壊れたデータ」と同じ259で失敗する**ので、それだけでは
+            // 区別できない。オプション無しで解き直すと 4 と 259 に分かれる。権限は付かないが、ここで欲しいのは失敗の理由だけなので構わない。
+            // 解き直して**成功した**場合は「データは生きている(場所は分かる)が、スコープ付きでは開けなかった」状態。実体の有無は言えないので、
+            // `.other`(消せない側)に倒す。繋がっていないボリュームでは、実体が無いときと同じ `NSFileNoSuchFileError`(4)になる(実測 2026-09-24)。
+            let error = failure as NSError
+            guard error.domain == NSCocoaErrorDomain else { throw .other }
+            if error.code == NSFileNoSuchFileError { throw .noSuchFile }
+            guard error.code == NSFileReadCorruptFileError else { throw .other }
+            if purpose == .diagnosis { throw .unreadable }
+            // ここも繋ぎに行かない(上の型コメント)。
+            let retried = Result { () throws in
+                var isStale = false
+                _ = try URL(resolvingBookmarkData: data, options: Self.options(for: .diagnosis), relativeTo: nil,
+                            bookmarkDataIsStale: &isStale)
+            }
+            guard case .failure(let reason as NSError) = retried else { throw .other }
+            throw reason.domain == NSCocoaErrorDomain && reason.code == NSFileNoSuchFileError ? .noSuchFile : .unreadable
         }
     }
 
@@ -89,38 +118,6 @@ nonisolated extension FileAccess {
         case .background: [.withSecurityScope, .withoutUI, .withoutMounting]
         case .userOpen: [.withSecurityScope]
         case .diagnosis: [.withoutUI, .withoutMounting]
-        }
-    }
-
-    /// 失敗の NSError を意味へ写す(以前の `ItemStatus.saysNoSuchFile`)。
-    ///
-    /// ■ なぜ解き直すのか(実測 2026-09-10。アプリ本体の中=サンドボックス下で測った)
-    /// エラーコードは**ブックマークの種類ではなく解決時のオプションで決まる**。
-    ///
-    /// ```
-    ///                         .withSecurityScope      オプション無し
-    /// 実体を消したブックマーク   259 (フォーマット違い)   4 (ファイルが存在しません)
-    /// 壊れたデータ              259                    259
-    /// 生きているファイル         成功                    成功
-    /// ```
-    ///
-    /// つまり`.withSecurityScope`を付けた解決は、**実体が消えただけでも「壊れたデータ」と同じ259で失敗する**ので、それだけでは
-    /// 区別できない。オプション無しで解き直すと 4 と 259 に分かれる。権限は付かないが、ここで欲しいのは失敗の理由だけなので構わない。
-    /// 解き直して**成功した**場合は「データは生きている(場所は分かる)が、スコープ付きでは開けなかった」状態。実体の有無は言えないので、
-    /// `.other`(消せない側)に倒す。繋がっていないボリュームでは、実体が無いときと同じ `NSFileNoSuchFileError`(4)になる(実測 2026-09-24)。
-    private static func problem(_ error: NSError, data: Data, purpose: BookmarkPurpose) -> BookmarkProblem {
-        guard error.domain == NSCocoaErrorDomain else { return .other }
-        if error.code == NSFileNoSuchFileError { return .noSuchFile }
-        guard error.code == NSFileReadCorruptFileError else { return .other }
-        if purpose == .diagnosis { return .unreadable }
-        do {
-            var isStale = false
-            // ここも繋ぎに行かない(上の型コメント)。
-            _ = try URL(resolvingBookmarkData: data, options: options(for: .diagnosis), relativeTo: nil,
-                        bookmarkDataIsStale: &isStale)
-            return .other
-        } catch let error as NSError {
-            return error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError ? .noSuchFile : .unreadable
         }
     }
 }

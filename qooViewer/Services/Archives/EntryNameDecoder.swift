@@ -75,7 +75,28 @@ nonisolated struct EntryNameDecoder {
         // CP932のエントリが同居する書庫」で両方に化ける文字コードが選ばれてしまう。
         let samples = mangledPaths.compactMap { Self.rawBytes(of: $0) }
             .filter { $0.contains { $0 >= 0x80 } && Self.decodedAsUTF8($0) == nil }
-        self.archiveEncoding = Self.encoding(decodingAll: samples)
+        // 標本すべてを読み切れる文字コードを1つ選ぶ。
+        //
+        // 自動判定の結果であっても、標本の中に1つでも読めないものがあれば採用しない。
+        // 「その文字コードなら全エントリが破綻なく読める」という一致は、1件だけ読めた
+        // ことよりはるかに強い根拠になる。
+        if !samples.isEmpty {
+            var joined = Data()
+            for sample in samples {
+                if !joined.isEmpty { joined.append(0x0A) }
+                joined.append(sample)
+            }
+            func decodesAll(_ encoding: String.Encoding) -> Bool {
+                samples.allSatisfy { Self.decode($0, as: encoding) != nil }
+            }
+            if let detected = Self.detect(joined), decodesAll(detected) {
+                self.archiveEncoding = detected
+            } else {
+                self.archiveEncoding = Self.fallbackCandidates.first(where: decodesAll)
+            }
+        } else {
+            self.archiveEncoding = nil
+        }
     }
 
     /// 補正後のパスを返す。補正できない/する必要がないものは元のパスをそのまま返す。
@@ -113,28 +134,6 @@ nonisolated struct EntryNameDecoder {
     ///  正しくUTF-8デコードされたパスは基本的にこの変換に失敗する)
     private static func rawBytes(of mangledPath: String) -> Data? {
         mangledPath.data(using: .codepage437)
-    }
-
-    /// 標本すべてを読み切れる文字コードを1つ選ぶ。
-    ///
-    /// 自動判定の結果であっても、標本の中に1つでも読めないものがあれば採用しない。
-    /// 「その文字コードなら全エントリが破綻なく読める」という一致は、1件だけ読めた
-    /// ことよりはるかに強い根拠になる。
-    private static func encoding(decodingAll samples: [Data]) -> String.Encoding? {
-        guard !samples.isEmpty else { return nil }
-
-        var joined = Data()
-        for sample in samples {
-            if !joined.isEmpty { joined.append(0x0A) }
-            joined.append(sample)
-        }
-        func decodesAll(_ encoding: String.Encoding) -> Bool {
-            samples.allSatisfy { decode($0, as: encoding) != nil }
-        }
-        if let detected = detect(joined), decodesAll(detected) {
-            return detected
-        }
-        return fallbackCandidates.first(where: decodesAll)
     }
 
     /// Foundationによる文字コードの自動判定。

@@ -74,8 +74,16 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
         self.sink = sink
         var load = PlaceLoad(folder: destination)
         for item in items { load.note(relativePath: item.lastPathComponent, item: item) }
-        if !writesNoBytes, !(mayClone && Self.willBeCloned(items: items, destination: destination, access: access)) {
-            load = Self.walk(items, load, access: access)
+        // クローンで済む(バイトを運ばない)と分かるか。同じボリュームでも exFAT のようにクローンできない
+        // 形式があるので `volumeSupportsFileCloning` まで見る。
+        // ボリュームの UUID は窓口 B(`ItemFacts.volumeUUID`)で読む(2026-12-13 のレビューの L6c。複製に対応するかはボリュームの性質なので、ここで読む)。
+        if !writesNoBytes {
+            var willBeCloned = false
+            if mayClone, access.volumeDetails(of: destination)?.supportsCloning == true,
+               let volume = ItemFacts.volumeUUID(of: destination, access: access) {
+                willBeCloned = items.allSatisfy { ItemFacts.volumeUUID(of: $0, access: access) == volume }
+            }
+            if !willBeCloned { load = Self.walk(items, load, access: access) }
         }
         self.load = load
         progress = FileOperationProgress(totalBytes: load.bytes ?? 0, totalItems: items.count)
@@ -157,16 +165,6 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
         sink.report(snapshot)
     }
 
-    /// クローンで済む(バイトを運ばない)と分かるか。同じボリュームでも exFAT のようにクローンできない
-    /// 形式があるので `volumeSupportsFileCloning` まで見る。
-    /// ボリュームの UUID は窓口 B(`ItemFacts.volumeUUID`)で読む(2026-12-13 のレビューの L6c。複製に対応するかはボリュームの性質なので、ここで読む)。
-    private static func willBeCloned(items: [URL], destination: URL, access: borrowing FileAccess) -> Bool {
-        guard access.volumeDetails(of: destination)?.supportsCloning == true,
-              let volume = ItemFacts.volumeUUID(of: destination, access: access)
-        else { return false }
-        return items.allSatisfy { ItemFacts.volumeUUID(of: $0, access: access) == volume }
-    }
-
     /// 対象を 1 度だけ歩いて、`names`(名前だけ)に合計バイト数・いちばん深い相対パス・いちばん大きいファイル・いちばん長い名前を足す。
     /// 中止されたら `names` のまま返す(待たせ続けるより不定の進捗のほうがよい)。
     static func walk(_ items: [URL], _ names: PlaceLoad, access: borrowing FileAccess) -> PlaceLoad {
@@ -219,7 +217,9 @@ nonisolated enum FileOperationPreflight {
     static func checkFits(_ load: PlaceLoad, access: borrowing FileAccess) throws {
         let folder = load.folder
         if let deepest = load.deepestPath {
-            let limit = maxPathBytes(at: folder, access: access)
+            // パス全体の上限バイト数(終端の NUL を除く)。全形式で 1024(PATH_MAX)。exFAT/FAT は pathconf が
+            // -1 を返すので PATH_MAX へ落とす(実測で同値、qooLibrary)。
+            let limit: Int = (access.pathLimit(at: folder) ?? Int(PATH_MAX)) - 1
             let bytes = resultingPathBytes(destination: folder, relativePath: deepest.path)
             guard bytes <= limit else { throw FileOperationError.pathTooLong(item: deepest.item, resultingBytes: bytes, limitBytes: limit) }
         }
@@ -235,12 +235,6 @@ nonisolated enum FileOperationPreflight {
         guard available >= needed else {
             throw FileOperationError.insufficientFreeSpace(required: needed, available: available, destination: folder)
         }
-    }
-
-    /// パス全体の上限バイト数(終端の NUL を除く)。全形式で 1024(PATH_MAX)。exFAT/FAT は pathconf が
-    /// -1 を返すので PATH_MAX へ落とす(実測で同値、qooLibrary)。
-    static func maxPathBytes(at url: URL, access: borrowing FileAccess) -> Int {
-        (access.pathLimit(at: url) ?? Int(PATH_MAX)) - 1
     }
 
     static func resultingPathBytes(destination: URL, relativePath: String) -> Int {
@@ -307,18 +301,6 @@ nonisolated enum FileOperationPreflight {
         // 無ければ見ない(今までの `fileExists` ―― リンクを辿る)。書けるかは access(2)(`ItemInfo.isWritable`)。
         guard access.isKnownUnwritable(folder) else { return }
         throw FileOperationError.destinationNotWritable(folder, errnoCode: EACCES)
-    }
-
-    /// 宛先が、運ぶフォルダ自身かその配下でないこと。
-    static func checkNotInsideSource(_ item: URL, destination: URL, access: borrowing FileAccess) throws {
-        guard access.kind(of: item, followingLinks: false) == .folder else { return }
-        // リンクは窓口 B で解き、場所の鍵で比べる(`/private` の有無を同じとみなす。2026-12-13 までは Foundation の
-        // `resolvingSymlinksInPath` で両側の `/private` を外して文字列で比べていた)。
-        let source = PlaceKey(ItemFacts.resolvingLinks(item, access: access).reached)
-        let target = PlaceKey(ItemFacts.resolvingLinks(destination, access: access).reached)
-        if target.isAtOrUnder(source) {
-            throw FileOperationError.destinationInsideSource(source: item, destination: destination)
-        }
     }
 
     /// `url` かその祖先のうち、最初に実在するフォルダ。ルートで止める(`/..` で無限ループしない)。

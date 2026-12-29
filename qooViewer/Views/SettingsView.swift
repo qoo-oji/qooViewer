@@ -179,13 +179,20 @@ struct SettingsView: View {
     /// 全画面で共通の場所(ここ)に1つだけ置く。戻る先の状態と、どの画面が子ページを持つかは
     /// `SettingsNavigator`にある(AppearanceSettingsView / LayoutSettingsView参照)。
     private var backButton: some View {
-        Button("Back", systemImage: "chevron.left") {
+        // 画面を増やしてもここを触らずに済むよう`default`にしてある
+        // (`SettingsPane`側の網羅性チェックとは目的が違う)。
+        let hasOpenedSubpage = switch selectedPane {
+        case .appearance: navigator.openedAppearanceSurface != nil
+        case .layout: navigator.openedLayoutFormat != nil
+        default: false
+        }
+        return Button("Back", systemImage: "chevron.left") {
             navigator.closeSubpage(in: selectedPane)
         }
         .toolTip("Back")
         // Finder/Safariの「戻る」と同じキー。
         .keyboardShortcut("[", modifiers: .command)
-        .disabled(!navigator.hasOpenedSubpage(in: selectedPane))
+        .disabled(!hasOpenedSubpage)
     }
 }
 

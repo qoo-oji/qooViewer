@@ -131,7 +131,26 @@ final class HomeInspectorTagsModel: ObservableObject {
         let (prefixes, categories) = (protectedPrefixes, categoryPrefixes)
         let outcome = await reads.read(at: target.url, isStillWanted: { generation == readGeneration }) { access -> ReadOutcome in
             beforeRead(target)
-            return Self.read(target, protectedPrefixes: prefixes, categoryPrefixes: categories, access: access)
+            // **ブロッキングする。** ファイルブラウザの項目は、リンク(途中の段も)を**段ごとにパスの字面で確かめてから** lstat する
+            // (`FileBrowserLinkResolver.followSymbolicLinks`)。先に `access`・`getxattr` で触ると、触ること自体が TCC の問い合わせになりうる。
+            return Self.withAccess(target, access: access) { url in
+                let followed = FileBrowserLinkResolver.followSymbolicLinks(url, access: access) { candidate in
+                    guard let browsed = target.browsed else { return true }
+                    return !DirectoryProbe.isOffLimitsUnentered(
+                        candidate, from: browsed.currentFolder, prefixes: prefixes, categoryPrefixes: categories
+                    )
+                }
+                switch followed {
+                case .target(let real):
+                    return Self.ReadOutcome(
+                        reading: FinderTagStore.read(at: real, access: access), location: FinderTagStore.location(of: real, access: access)
+                    )
+                case .refused:
+                    return Self.ReadOutcome(reading: nil, location: nil)
+                case .unresolvable:
+                    return Self.ReadOutcome(reading: .failed(.tooManyLinks), location: nil)
+                }
+            }
         }
         guard !Task.isCancelled, generation == readGeneration, self.target == target else { return }
         guard let outcome else {
@@ -156,12 +175,6 @@ final class HomeInspectorTagsModel: ObservableObject {
         await load(target)
     }
 
-    /// `target` の読めている場所(読めていなければ nil)。
-    func location(for target: HomeInspectorTagTarget) -> FinderTagStore.Location? {
-        guard let lastRead, lastRead.target.isSameItem(as: target) else { return nil }
-        return lastRead.location
-    }
-
     /// 変更する。断る条件は入口で見て、順番が来たときにも見直す(待っている間に読み取り専用へ切り替わりうる)。
     ///
     /// **`refusal` に渡す場所は受け付けたときの `to` のもの**。順番を待つ間に別の項目を選ぶと `location` は次の項目のもの(読み終わるまでは nil)になるので、
@@ -177,7 +190,13 @@ final class HomeInspectorTagsModel: ObservableObject {
         onLateFailure: @escaping @MainActor (HomeInspectorTagTarget) -> Void = { _ in }
     ) -> Task<Void, Never>? {
         guard let target = explicitTarget ?? self.target else { return nil }
-        let location = self.location(for: target)
+        // `target` の読めている場所(読めていなければ nil)。
+        let location: FinderTagStore.Location?
+        if let lastRead, lastRead.target.isSameItem(as: target) {
+            location = lastRead.location
+        } else {
+            location = nil
+        }
         guard refusal(location) == nil else {
             // 古い画面から押された(描き直しの前に切り替わった)。何も起きないまま黙らない。
             UserFeedback.beep()
@@ -192,7 +211,8 @@ final class HomeInspectorTagsModel: ObservableObject {
                 return
             }
             do {
-                let tags = try await FileSystem.run { access in try Self.write(edit, target: target, access: access) }
+                // **ブロッキングする。**
+                let tags = try await FileSystem.run { access in try Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) } }
                 NotificationCenter.default.post(name: .finderTagsDidChange, object: PlaceKey(target.url))
                 guard self.target?.isSameItem(as: target) == true else { return }
                 self.readGeneration &+= 1
@@ -235,38 +255,6 @@ final class HomeInspectorTagsModel: ObservableObject {
         var location: FinderTagStore.Location?
     }
 
-    /// **ブロッキングする。** ファイルブラウザの項目は、リンク(途中の段も)を**段ごとにパスの字面で確かめてから** lstat する
-    /// (`FileBrowserLinkResolver.followSymbolicLinks`)。先に `access`・`getxattr` で触ると、触ること自体が TCC の問い合わせになりうる。
-    nonisolated private static func read(
-        _ target: HomeInspectorTagTarget, protectedPrefixes: [String], categoryPrefixes: Set<String>, access: borrowing FileAccess
-    ) -> ReadOutcome {
-        withAccess(target, access: access) { url in
-            let followed = FileBrowserLinkResolver.followSymbolicLinks(url, access: access) { candidate in
-                guard let browsed = target.browsed else { return true }
-                return !DirectoryProbe.isOffLimitsUnentered(
-                    candidate, from: browsed.currentFolder, prefixes: protectedPrefixes, categoryPrefixes: categoryPrefixes
-                )
-            }
-            switch followed {
-            case .target(let real):
-                return ReadOutcome(
-                    reading: FinderTagStore.read(at: real, access: access), location: FinderTagStore.location(of: real, access: access)
-                )
-            case .refused:
-                return ReadOutcome(reading: nil, location: nil)
-            case .unresolvable:
-                return ReadOutcome(reading: .failed(.tooManyLinks), location: nil)
-            }
-        }
-    }
-
-    /// **ブロッキングする。**
-    nonisolated private static func write(
-        _ edit: FinderTagEdit, target: HomeInspectorTagTarget, access: borrowing FileAccess
-    ) throws -> [FinderTag] {
-        try withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
-    }
-
     /// ブックマークのスコープを開けている間に読み書きする(解けなければ記録したパスのまま。裏の解決なので繋がっていない共有へ繋ぎに行かない)。
     nonisolated private static func withAccess<T>(
         _ target: HomeInspectorTagTarget, access: borrowing FileAccess, _ body: (URL) throws -> T
@@ -307,13 +295,9 @@ struct HomeInspectorTagsSection: View {
     @FocusState private var isFieldFocused: Bool
 
     private var refusal: HomeInspectorTagsModel.EditRefusal? {
-        refusal(at: model.location)
-    }
-
-    private func refusal(at location: FinderTagStore.Location?) -> HomeInspectorTagsModel.EditRefusal? {
         HomeInspectorTagsModel.refusal(
             allowsEditing: allowsEditing, refusesFileChanges: preferences.refusesFileChanges,
-            fileBrowserEnabled: preferences.fileBrowserFeatureEnabled, location: location
+            fileBrowserEnabled: preferences.fileBrowserFeatureEnabled, location: model.location
         )
     }
 
@@ -326,11 +310,74 @@ struct HomeInspectorTagsSection: View {
                 case .loading:
                     DelayedProgressIndicator(controlSize: .small)
                 case .tags(let tags):
-                    tagList(tags)
-                    addRow(tags)
+                    if tags.isEmpty {
+                        message(locale.text("No Tags"))
+                    } else {
+                        FlowLayout(spacing: 4) {
+                            // ファイルの値なので同じ名前が 2 つあることも、名前が空のこともありうる(位置を識別子にする)。
+                            ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
+                                if !tag.name.isEmpty { HStack(spacing: 4) {
+                                    HomeInspectorTagDot(color: tag.color)
+                                    TruncatedText(tag.name)
+                                        .font(.callout)
+                                    // 変更できない間も消さず淡色(シークレットウインドウの約束。切り替わってもチップの幅が変わらない)。
+                                    IconOnlyButton(systemImage: "xmark", help: "Remove Tag “\(tag.name)”") { apply(.remove(name: tag.name)) }
+                                        .font(.system(size: 8, weight: .bold))
+                                        .foregroundStyle(refusal == nil ? HierarchicalShapeStyle.secondary : .quaternary)
+                                        .buttonStyle(.plain)
+                                        .disabled(refusal != nil)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                // 不透明な地(すりガラスの色と同じになっても消えない)。
+                                .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
+                                .frame(maxWidth: width, alignment: .leading) }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    HStack(spacing: 4) {
+                        TextField("", text: $newTagName, prompt: Text("Add Tag"))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.callout)
+                            .focused($isFieldFocused)
+                            .onSubmit { commitNewTag() }
+                        // 標準の 7 色のタグを足すメニュー。**`Menu` の label に `Text` を入れない**(CLAUDE.md)。名前はタグの実体なので Finder の言語で出す。
+                        let localization = model.finderLocalization
+                        Menu {
+                            ForEach(FinderTagColor.menuOrder, id: \.self) { color in
+                                let name = color.name(localization: localization)
+                                Button {
+                                    apply(.add(name: name))
+                                } label: {
+                                    Label {
+                                        Text(verbatim: name)
+                                    } icon: {
+                                        Image(nsImage: HomeInspectorTagDot.menuImage(for: color))
+                                    }
+                                    .labelStyle(.titleAndIcon)
+                                }
+                                .disabled(tags.contains { $0.hasName(name) })
+                            }
+                        } label: {
+                            Image(systemName: "tag")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .toolTip("Add Standard Tag")
+                            .panelOutlinedContent()
+                    }
+                    // 項目は消さず淡色(シークレットウインドウの約束)。
+                    .disabled(refusal != nil)
                     note
                 case .unavailable(let reason):
-                    message(unavailableText(reason))
+                    switch reason {
+                    case .denied: message(locale.text("qooViewer doesn’t have access to this item’s tags."))
+                    case .protectedLocation: message(locale.text("Tags aren’t read for items in this protected location."))
+                    case .corrupted: message(locale.text("This item’s tag data is damaged, so it can’t be shown."))
+                    case .notFound, .failed: message(locale.text("This item’s tags couldn’t be read."))
+                    }
                 }
             }
         }
@@ -359,84 +406,7 @@ struct HomeInspectorTagsSection: View {
         .onDisappear { commitNewTag() }
     }
 
-    // MARK: - チップ
-
-    @ViewBuilder
-    private func tagList(_ tags: [FinderTag]) -> some View {
-        if tags.isEmpty {
-            message(locale.text("No Tags"))
-        } else {
-            FlowLayout(spacing: 4) {
-                // ファイルの値なので同じ名前が 2 つあることも、名前が空のこともありうる(位置を識別子にする)。
-                ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
-                    if !tag.name.isEmpty { chip(tag) }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func chip(_ tag: FinderTag) -> some View {
-        HStack(spacing: 4) {
-            HomeInspectorTagDot(color: tag.color)
-            TruncatedText(tag.name)
-                .font(.callout)
-            // 変更できない間も消さず淡色(シークレットウインドウの約束。切り替わってもチップの幅が変わらない)。
-            IconOnlyButton(systemImage: "xmark", help: "Remove Tag “\(tag.name)”") { apply(.remove(name: tag.name)) }
-                .font(.system(size: 8, weight: .bold))
-                .foregroundStyle(refusal == nil ? HierarchicalShapeStyle.secondary : .quaternary)
-                .buttonStyle(.plain)
-                .disabled(refusal != nil)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
-        // 不透明な地(すりガラスの色と同じになっても消えない)。
-        .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor)))
-        .frame(maxWidth: width, alignment: .leading)
-    }
-
     // MARK: - 足す
-
-    private func addRow(_ tags: [FinderTag]) -> some View {
-        HStack(spacing: 4) {
-            TextField("", text: $newTagName, prompt: Text("Add Tag"))
-                .textFieldStyle(.roundedBorder)
-                .font(.callout)
-                .focused($isFieldFocused)
-                .onSubmit { commitNewTag() }
-            standardTagMenu(tags)
-                .panelOutlinedContent()
-        }
-        // 項目は消さず淡色(シークレットウインドウの約束)。
-        .disabled(refusal != nil)
-    }
-
-    /// 標準の 7 色のタグを足すメニュー。**`Menu` の label に `Text` を入れない**(CLAUDE.md)。名前はタグの実体なので Finder の言語で出す。
-    private func standardTagMenu(_ tags: [FinderTag]) -> some View {
-        let localization = model.finderLocalization
-        return Menu {
-            ForEach(FinderTagColor.menuOrder, id: \.self) { color in
-                let name = color.name(localization: localization)
-                Button {
-                    apply(.add(name: name))
-                } label: {
-                    Label {
-                        Text(verbatim: name)
-                    } icon: {
-                        Image(nsImage: HomeInspectorTagDot.menuImage(for: color))
-                    }
-                    .labelStyle(.titleAndIcon)
-                }
-                .disabled(tags.contains { $0.hasName(name) })
-            }
-        } label: {
-            Image(systemName: "tag")
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .toolTip("Add Standard Tag")
-    }
 
     /// - Parameter target: 確定する相手(nil なら画面が見せている相手。焦点が外れるのと選び直しが同じ更新で届いても、`self.target` はもう次の項目なので使わない)。
     private func commitNewTag(to target: HomeInspectorTagTarget? = nil) {
@@ -464,9 +434,21 @@ struct HomeInspectorTagsSection: View {
     @ViewBuilder
     private var note: some View {
         if let failure = model.applyError {
-            message(applyErrorText(failure))
-        } else if let refusal, let text = refusalText(refusal) {
-            message(text)
+            let summary = locale.text("The tags couldn’t be changed.")
+            if case .failed(let code) = failure {
+                message("\(summary) \(String(cString: strerror(code)))")
+            } else {
+                message(summary)
+            }
+        } else if let refusal {
+            switch refusal {
+            // 窓ごと見るだけなので、欄ごとに理由を出さない(docs/14「インスペクタ」)。
+            case .privateWindow: EmptyView()
+            case .readOnlyMode: message(locale.text("Tags can’t be changed in read-only mode."))
+            case .fileBrowserOff: message(locale.text("Tags can’t be changed while the file browser is turned off."))
+            case .networkVolume: message(locale.text("Tags on network volumes can only be viewed."))
+            case .notWritable: message(locale.text("This item’s tags can’t be changed."))
+            }
         }
     }
 
@@ -476,34 +458,6 @@ struct HomeInspectorTagsSection: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .panelOutlinedContent()
-    }
-
-    private func refusalText(_ refusal: HomeInspectorTagsModel.EditRefusal) -> String? {
-        switch refusal {
-        // 窓ごと見るだけなので、欄ごとに理由を出さない(docs/14「インスペクタ」)。
-        case .privateWindow: nil
-        case .readOnlyMode: locale.text("Tags can’t be changed in read-only mode.")
-        case .fileBrowserOff: locale.text("Tags can’t be changed while the file browser is turned off.")
-        case .networkVolume: locale.text("Tags on network volumes can only be viewed.")
-        case .notWritable: locale.text("This item’s tags can’t be changed.")
-        }
-    }
-
-    private func unavailableText(_ reason: HomeInspectorTagsModel.Unavailable) -> String {
-        switch reason {
-        case .denied: locale.text("qooViewer doesn’t have access to this item’s tags.")
-        case .protectedLocation: locale.text("Tags aren’t read for items in this protected location.")
-        case .corrupted: locale.text("This item’s tag data is damaged, so it can’t be shown.")
-        case .notFound, .failed: locale.text("This item’s tags couldn’t be read.")
-        }
-    }
-
-    private func applyErrorText(_ failure: FinderTagStore.WriteError) -> String {
-        let summary = locale.text("The tags couldn’t be changed.")
-        if case .failed(let code) = failure {
-            return "\(summary) \(String(cString: strerror(code)))"
-        }
-        return summary
     }
 }
 

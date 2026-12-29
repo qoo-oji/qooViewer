@@ -39,7 +39,7 @@ items leave the Home menu, the file browser context menu and the side panel, and
 existence refresh, cover extraction and its launch preparation, auto-folder scanning and FSEvents, launch sweeps, the Home
 menu directory, collection reconciliation on book open. What stops and what deliberately does not (`BookRecordRelocator`,
 saved-data import/export/cleanup, following a moved book on open — `reconcileBookIDIfMoved` on all four stores together —
-and the "books this app knows" lookups behind Edit Metadata / Export / cleanup) is listed on `AppStores.applyLibraryFeature`;
+and the "books this app knows" lookups behind Edit Metadata / Export / cleanup) is listed on `AppStores.init`;
 **new library-only work must check the flag there too**, and must not fetch `CollectionItem`s while it is off — what stays on
 is only work that keeps saved data correct or a user action from failing. Work already running when a flag goes off re-checks it after
 every await before writing or prompting (`CollectionAutoFolderScanner.finishScan`, the launch "remove missing books" offer), and per-window
@@ -52,7 +52,7 @@ while off are remembered in the row window (`CoverRedoRow`, stage 11) and get th
 「ライブラリ機能の ON/OFF」). **The file browser has the same kind of switch** ("Enable File Browser",
 `AppPreferences.fileBrowserFeatureEnabled`): its items leave Home, the menu bar and every context menu — including all
 "Show in File Browser" items, which read `RevealInFileBrowserAction.isFeatureEnabled` — and `AutoRenameService` and the
-video thumbnail warmer stop (`AppStores.applyFileBrowserFeature`). **The smart library is the third switch** ("Enable
+video thumbnail warmer stop (`AppStores.init`). **The smart library is the third switch** ("Enable
 Smart Library", `AppPreferences.smartLibraryFeatureEnabled`, 2026-09-22; see the smart library paragraph below). The three flags
 together pick the Home layout in one place, `WelcomeLibraryState.constrained(_:library:fileBrowser:smart:)`: a disabled
 feature's mode is never shown (fallback order shelf → browser → smart), all three off = `WelcomeMode.classic`, the

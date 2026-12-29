@@ -14,7 +14,7 @@ struct ViewerView: View {
     @EnvironmentObject private var keyBindingStore: KeyBindingStore
     /// 「ブックマークの編集」ウインドウの「現在の本を追加」から
     /// 「今読んでいる本」を特定するために、このウインドウがキーウインドウになったことを
-    /// 通知する(setUpWindowObservers参照)。
+    /// 通知する(mainZStack参照)。
     ///
     /// この 5 つ(と下の 4 つ)は操作の中で使うだけで、body では読まない。**購読しない**(UnobservedStores。2026-10-05 の効率の
     /// 監査 B9 ―― `@EnvironmentObject` で持っていたので、どこかで本を開くたびの履歴の記録・メタデータの書き込み・ウインドウの
@@ -93,13 +93,13 @@ struct ViewerView: View {
     @State private var thumbnailGridCursor: Int?
     /// ページ一覧(サムネイルグリッド)パネル自身の、スクリーン座標系での現在のフレーム
     /// (ViewFrameReporter参照)。クリックがパネルの内側か外側かの判定に使う
-    /// (installThumbnailGridDismissMonitorIfNeeded参照)。
+    /// (applyLifecycleHandlers参照)。
     @State private var thumbnailPanelScreenFrame: CGRect = .zero
     /// ページ一覧パネルの上で始まったマウス操作の押し始めを覚えておく入れ物
-    /// (dismissThumbnailGridIfGestureAssigned参照)。
+    /// (applyLifecycleHandlers参照)。
     @State private var thumbnailGridGesturePressBox = ThumbnailGridGesturePressBox()
     /// ページ一覧パネルを閉じるクリックを拾うNSEventローカルモニタ
-    /// (installThumbnailGridDismissMonitorIfNeeded参照)。
+    /// (applyLifecycleHandlers参照)。
     @State private var thumbnailGridDismissMonitor = EventMonitor()
     /// 画像と本の書き出し(流れと、待ち・失敗・シートの状態)。
     @StateObject private var export = ViewerExport()
@@ -121,7 +121,7 @@ struct ViewerView: View {
     /// 現在フルスクリーン表示中かどうか。
     ///
     /// 初期値は ContentView が渡す(`startsInFullScreen`。2026-09-27、表示の切り替えの監査)。以前は false から始め、ウインドウが
-    /// 決まった後(setUpWindowObservers)で true にしていたので、フルスクリーンで本を開く・次の本へ進むたびに(本ごとに ViewerView を
+    /// 決まった後(mainZStack)で true にしていたので、フルスクリーンで本を開く・次の本へ進むたびに(本ごとに ViewerView を
     /// 作り直す)、最初のフレームだけツールバーとプログレスバーが自動で隠れない配置で出ていた(画面の取り込みで実測)。
     @State private var isFullScreen: Bool
     /// このウインドウに複数のタブがあるか。右クリックの「タブを閉じる」を、タブが1枚だけのときに
@@ -146,7 +146,7 @@ struct ViewerView: View {
     @State private var windowObservers: [AnyCancellable] = []
     /// Fileメニューの「閉じる」(Cmd+W)を「本を閉じる」動作に変更するためのウインドウデリゲート。
     /// NSWindow.delegateは弱参照のため、強参照をどこかで保持しておかないと解放されてしまう。
-    /// **所有者はウインドウ自身**(BookClosingWindowDelegate.retain(by:)。本を閉じたあとも
+    /// **所有者はウインドウ自身**(BookClosingWindowDelegate.install。本を閉じたあとも
     /// 生かしておく必要がある ―― そのコメント参照)。ここにあるのは、このViewerViewが被せた
     /// ものへの手元の参照だけ。
     @State private var bookClosingDelegate: BookClosingWindowDelegate?
@@ -185,7 +185,7 @@ struct ViewerView: View {
     /// 追加しようとした際、環境設定(preferences.spreadBookmarkTargetBehavior == .askEachTime)に
     /// より左右どちらのページを対象にするか尋ねる確認ダイアログの表示状態。コンテキストメニュー
     /// (右クリック)からの追加はクリック位置で一意に決まるため、この仕組みは使わない
-    /// (toggleCurrentPageBookmark/contextMenuContent参照)。
+    /// (perform/contextMenuContent参照)。
     @State private var isShowingBookmarkSideDialog = false
 
     /// コンテキストメニュー「情報を見る」(ユーザー要望)の、ビューアウインドウ内オーバーレイ
@@ -214,159 +214,11 @@ struct ViewerView: View {
     @State private var contextClickMonitor = EventMonitor()
 
     /// - Parameter viewModel: ContentView の ViewerHandoff が先に作って最初の見開きを読ませたもの(本が出る前の黒いフレームを
-    ///   無くすため。ViewerHandoff の型コメント。作り方は ContentView.makeViewerModel)。
+    ///   無くすため。ViewerHandoff の型コメント。作り方は ContentView.bookOrHome)。
     init(viewModel: ViewerViewModel, preferences: AppPreferences, startsInFullScreen: Bool) {
         _isFullScreen = State(initialValue: startsInFullScreen)
         _viewModel = StateObject(wrappedValue: viewModel)
         _preferences = ObservedObject(wrappedValue: preferences)
-    }
-
-    /// .onAppear{}の中身をprivateメソッドへ切り出したもの(bodyのコメント参照。型チェックが
-    /// 長くかかりすぎる不具合対策)。処理内容自体は以前と同じ(橋渡し処理の登録・
-    /// 各種ローカルモニタの起動)。
-    private func handleOnAppear() {
-        // ボタン・メニューの閉包が届く先(ViewerActionRelayの型コメント参照)。
-        actionRelay.target = self
-        isFocused = true
-        // クリックでのページ送りは、ウェルカム画面からのダブルクリックの2回目のクリックを
-        // 読み捨てるため、一定時間経ってから有効にする(詳細はisClickZoneArmedのコメント参照)。
-        isClickZoneArmed = false
-        clickZoneArmTask?.cancel()
-        clickZoneArmTask = Task.after(.seconds(clickZoneArmDelay)) {
-            isClickZoneArmed = true
-        }
-        // 以下でappStateへ書き込むより前に、まず自分自身のトークンを登録する
-        // (AppState.activeViewerTokenのコメント参照。同じウインドウ内で本を切り替えた際、
-        // 古いViewerViewのonDisappearが今から行う登録を誤って後始末してしまわないため)。
-        appState.activeViewerToken = viewerToken
-        // バグ修正: 以前は`{ forward in ... }`とだけ書いていた。ViewerViewはstructのため、
-        // クロージャの中でappState/viewModelに触れると「このViewer View自身のコピー」が丸ごと
-        // キャプチャされる。そのコピーは@StateObjectのviewModel(同じViewerViewModelを強参照
-        // する箱)を含むため、
-        //   ViewerViewModel → onPageBoundaryRequest → ViewerViewのコピー → ViewerViewModel
-        // という循環参照になり、しかもこの代入はどこでもnilに戻していなかったため、
-        // ViewerViewModelが永久に解放されなくなっていた。巻き添えでPageLoader(actor。
-        // 画像キャッシュ・開いたままの書庫ハンドル)、ViewerViewModelのdeinitで解除するはずの
-        // 通知購読(bookmarksDidChange/layoutDataDidChange)、weak selfで止まる前提の
-        // warmUpWideImageCacheForEntireBookまで、本を1冊開くごとに積み上がっていた。
-        //
-        // キャプチャリストで必要な2つだけを、どちらもweakで捕まえることで循環を断つ
-        // (合わせてhandleOnDisappearでnilへ戻す。二重の対策)。appStateもweakにしているのは、
-        // appState側の橋渡しクロージャがこのViewerViewのコピー(=viewModel)をキャプチャして
-        // いるため、こちらがappStateを強参照すると
-        //   ViewerViewModel → このクロージャ → AppState → 橋渡し → ViewerViewのコピー → ViewerViewModel
-        // という遠回りの循環が、両者の後始末が済むまでの間だけとはいえ成立してしまうため。
-        // どちらも既に解放されているなら、そもそも次の本を開く先が無いので何もしなくてよい。
-        // メニューバーのメニューが開いている間に境界動作が届いた場合(スライドショーは
-        // メニューを開いたままでも進み続けるため、末尾に達すればここが呼ばれる)は、閉じる
-        // まで保留する。「次の本へ」はcurrentBookの変更(=ウインドウタイトルの変更→開いて
-        // いる最中のウインドウメニューの作り直し)、「タブを閉じる」「ウインドウを閉じる」「ホームへ戻る」は
-        // ウインドウ/タブそのものやFocusedValueの変化を伴い、いずれも開いている最中の
-        // メニューの再構築を引き起こすため(MenuBarMenuGateの型コメント参照)。
-        // キーはウインドウ(viewModel)ごとに分ける ―― 複数ウインドウのスライドショーが
-        // 同時に末尾へ達しても、互いの保留をつぶさないように。
-        let boundaryGateKey = "ViewerView.pageBoundary-\(ObjectIdentifier(viewModel))"
-        viewModel.onPageBoundaryRequest = { [weak appState = self.appState, weak viewModel = self.viewModel] request in
-            MenuBarMenuGate.shared.run(boundaryGateKey) { [weak appState, weak viewModel] in
-                guard let appState, let viewModel else { return }
-                switch request {
-                case .openSiblingBook(let forward, let landsOnEdge, let continuesSlideshow):
-                    appState.opening.openSibling(of: viewModel.book.sourceURL, forward: forward, landsOnEdge: landsOnEdge,
-                                                 startsSlideshow: continuesSlideshow)
-                case .closeTab:
-                    // 「タブを閉じる」はViewerAction.closeTabと同じ経路(タブが1枚ならウインドウごと)。
-                    // 実体はperform(_:)にあり、ホストウインドウ(@State)を実行時に読む必要があるため、
-                    // ここで直接呼ばずappStateに登録済みの橋渡しを経由する ―― このクロージャが
-                    // ViewerView自身を強くキャプチャしてしまうのを避けるため(上のコメント参照)。
-                    appState.viewer?.performViewerAction(.closeTab)
-                case .closeWindow:
-                    // 「ウインドウを閉じる」はViewerAction.closeWindowと同じ経路(タブもすべて。複数タブの確認は
-                    // 環境設定に従う)。橋渡し経由にする理由は上の「タブを閉じる」と同じ。
-                    appState.viewer?.performViewerAction(.closeWindow)
-                case .returnToWelcome:
-                    // 「ホームへ戻る」も、上の2つと同じく橋渡し経由で
-                    // perform(_:)へ渡す ―― 実体(returnToWelcome())をここで直接呼ぶと、
-                    // このクロージャがViewerView自身のコピーをキャプチャして循環参照が戻って
-                    // しまうため(上のコメント参照)。
-                    appState.viewer?.performViewerAction(.returnToWelcome)
-                }
-            }
-        }
-        appState.viewer = makeBridge()
-        // 隠す設定のツールバー/プログレスバーを、端に近づけたときに出すための規則(EdgeReveal)。ウインドウが決まった後の
-        // setUpWindowObservers でも合わせるが、どちらが先に来ても効くように、ここでも合わせておく。
-        appState.edgeReveal.setRule({ location, _ in chromeAnswer(at: location) }, for: .chrome)
-        appState.edgeReveal.settle(.chrome)
-        registerPageThumbnails()
-        appState.updateCurrentBookmarks(viewModel.bookmarks)
-        appState.updateCurrentPageIndex(viewModel.currentIndex)
-        appState.updateCurrentBookPages(viewModel.book.pages)
-        syncShownSpread()
-        // スライドショーが前の本の最後のページに達して、この本へ来た場合は続きを流す(BookOpening.pendingStartsSlideshow。
-        // 下の clearPendingInitialPage で一緒に捨てるので、その前に読む)。
-        if appState.opening.pendingStartsSlideshow {
-            viewModel.startSlideshow()
-        }
-        // 「同じフォルダの画像をすべて開く」の着地ページ指定は一度きり。ViewerViewModelの生成時に
-        // 受け取り済みなので、ここで捨てて次に同じ本を開き直したときに再適用されないようにする
-        // (BookOpening.pendingInitialPage参照)。
-        appState.opening.clearPendingInitialPage()
-
-        // メニューバーの「スライドショー」「見開き」「右から左へ」「表示モード切替」の
-        // 左に表示するチェックマーク、およびEPUBによるグレーアウト状態の、現在値の初期反映。
-        syncMenuCheckmarkState()
-        installScrollMonitor()
-        installContextClickMonitor()
-    }
-
-    /// メニューバー・サイドパネル・編集ウインドウからの操作の橋渡し(各項目の意味は ViewerBridge)。
-    private func makeBridge() -> ViewerBridge {
-        // 対象の決め方(レイアウト・画像の回転で共通): 相方が無ければ現在のページ。
-        let pageIndex = { (target: LayoutMenuTarget) in
-            target == .partner ? (partnerPageIndex ?? viewModel.currentIndex) : viewModel.currentIndex
-        }
-        // DBへ書かない本(シークレットウインドウ、またはその場限りの本)では、書き込みを伴う
-        // 橋渡し(ブックマークの追加・レイアウト変更)は登録しない。メニュー側は
-        // MenuCheckmarkStateのisPrivateWindow/shownBook.leavesNoRecordで
-        // グレーアウトしているが、「ブックマーク・レイアウトの編集」ウインドウのように
-        // activeBookAppState経由でこれらを呼ぶ経路もあるため、クロージャ自体を空けておく。
-        let saves = !viewModel.skipsPersistence
-        return ViewerBridge(
-            performViewerAction: perform,
-            performViewerZoom: performZoomStep,
-            jumpToBookmark: { bookmark in
-                // 別の本のブックマーク(メニューの一覧が古いまま残った)なら飛ばずに鳴らす(ViewerViewModel.jump(to:)。監査 M-1)。
-                if !viewModel.jump(to: bookmark) { UserFeedback.beep() }
-            },
-            // onPageBoundaryRequestと同じ理由でweakにする(ViewerViewのコピーごとviewModelを強くキャプチャしない)。
-            fetchResourceSnapshot: { [weak viewModel = self.viewModel] in await viewModel?.resourceSnapshot() },
-            jumpToPageIndex: { viewModel.jump(toPageIndex: $0) },
-            // ツールバー・メニュー・キーと同じ追加(見開きでは「見開きでブックマークを追加するとき」に従い、トーストで知らせる)。
-            // 以前は viewModel.addBookmark() 直通で、「毎回尋ねる」でも起点のページへ黙って足していた(2026-10-04 の監査 V-16。
-            // docs/07「クリック位置の無い経路は SpreadBookmarkTargetBehavior に従う」)。
-            addBookmarkAction: saves ? { addCurrentPageBookmark() } : nil,
-            toggleBookmarkAtIndex: saves ? { toggleBookmark(atIndex: $0) } : nil,
-            setScalingMode: { viewModel.setScalingMode($0) },
-            performLayoutStateChange: saves ? { target, state in
-                pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex(target), state: state, in: viewModel)
-            } : nil,
-            performLayoutClear: saves ? { target in
-                viewModel.clearPageLayout(atIndex: pageIndex(target))
-                syncMenuCheckmarkState()
-            } : nil,
-            performAutoLayout: saves ? { isShowingAutoLayoutConfirmation = true } : nil,
-            performPageRotation: { target, command in rotatePage(atIndex: pageIndex(target), command) },
-            performImageExport: { kind in
-                switch kind {
-                case .currentPage: exportImage(.singlePage(index: viewModel.currentIndex))
-                case .leftPage: exportImage(.singlePage(index: spreadLeftPageIndex))
-                case .rightPage: exportImage(.singlePage(index: spreadRightPageIndex))
-                case .mergedSpread:
-                    exportImage(.mergedSpread(leftIndex: spreadLeftPageIndex, rightIndex: spreadRightPageIndex))
-                }
-            },
-            exportPageImage: { exportImage(.singlePage(index: $0)) }
-        )
     }
 
     /// サイドパネル(ページモード)のサムネイルと、ホバー時の拡大プレビューの取得の橋渡し(AppState.loadPageThumbnail)。ページ一覧
@@ -385,214 +237,6 @@ struct ViewerView: View {
         appState.updateCurrentPartnerPageIndex(partnerPageIndex)
     }
 
-    /// スクロール/スワイプ/マウス移動/キー入力を監視するローカルモニタを作る
-    /// (handleOnAppearのコメント参照。以前はonAppear内に直接書いていた)。
-    private func installScrollMonitor() {
-        scrollMonitor.install(
-            matching: [.scrollWheel, .swipe, .magnify, .smartMagnify, .mouseMoved, .keyDown]
-        ) { event in
-            // NSEvent.addLocalMonitorForEventsは「このアプリのどのウインドウ宛てのイベントか」に
-            // 関わらず、アプリ全体のイベントを受け取ってしまう。複数のウインドウ(タブ)を
-            // 開けるようになったため、ここでイベント自身の宛先ウインドウ(event.window)が
-            // 自分自身のウインドウ(hostWindow)と一致するときだけ処理するようにする。
-            // これがないと、スクロール操作が他のqooViewerウインドウはもちろん、
-            // 環境設定ウインドウやファイル選択パネルにまで影響してしまう
-            // (キー入力も同様。ブックマーク名の変更などシート内のテキストフィールドは
-            // 別のNSWindowとして表示されるため、event.windowがhostWindowと一致せず、
-            // ここでの処理には影響しない)。
-            guard let hostWindow, event.window === hostWindow else { return event }
-            let resolvedKeyAction = event.type == .keyDown
-                ? RemappableKey.from(nsEvent: event).flatMap {
-                    keyBindingStore.resolvedAction(for: $0, in: viewModel.scalingMode)
-                }
-                : nil
-            let input = ViewerInputEvent(
-                event, resolvedKeyAction: resolvedKeyAction,
-                isPointerInDockedSidePanel: event.type != .keyDown
-                    && appState.dockedSidePanelScreenFrame.contains(NSEvent.mouseLocation)
-            )
-            // どのイベントを何に使うかの判定は ViewerInputRouter(Models/ViewerInputRouting.swift。理由のコメントもそちら。
-            // 2026-10-11 にテストできる形へ移した)。ここは判定を実行するだけ。
-            switch ViewerInputRouter.route(input, in: inputContext(hostWindow: hostWindow)) {
-            case .pass:
-                return event
-            case .consume:
-                return nil
-            case .mouseMoved:
-                registerMouseActivity()
-                return event
-            case .perform(let action):
-                perform(action)
-                return nil
-            case .closeThumbnailGrid:
-                showThumbnailGrid = false
-                return nil
-            case .moveThumbnailGridCursor(let keyCode):
-                moveThumbnailGridCursor(keyCode)
-                return nil
-            case .closePageInfoPanel:
-                isShowingPageInfoPanel = false
-                return nil
-            case .trackpadGesture(let invertsScroll):
-                handleTrackpadScrollGesture(
-                    phase: event.phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY
-                )
-                // このぶんの素のスクロールは、通常はイベントをそのまま通してScrollViewに任せる。反転が有効なときだけ肩代わりする
-                // (performInvertedScrollのコメント参照)。
-                if invertsScroll,
-                   performInvertedScroll(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY) {
-                    return nil
-                }
-                return event
-            case .wheel(let isInverted, let modifiers, let invertsScroll):
-                let handled = handleScroll(deltaY: event.scrollingDeltaY, isInverted: isInverted, modifiers: modifiers)
-                guard invertsScroll else { return event }
-                // 端でのページ送り判定を先に済ませてから動かす(順番を入れ替えられない。ViewerInputRouter のコメント)。
-                if !handled { performInvertedScroll(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY) }
-                return nil
-            case .magnify:
-                handleMagnify(event)
-                return nil
-            case .smartMagnify:
-                handleSmartMagnify(event)
-                return nil
-            case .swipe:
-                handleSwipe(deltaX: event.deltaX)
-                return event
-            case .zoomIn:
-                performZoomStep(.zoomIn)
-                return nil
-            case .beep:
-                UserFeedback.beep()
-                return nil
-            case .closeLoupe:
-                viewModel.toggleLoupe()
-                return nil
-            case .resetPinchZoom:
-                resetPinchZoom()
-                return nil
-            }
-        }
-    }
-
-    /// 振り分け(ViewerInputRouter)に渡す、いまのビューアの状態。
-    private func inputContext(hostWindow: NSWindow) -> ViewerInputContext {
-        ViewerInputContext(
-            isThumbnailGridShown: showThumbnailGrid,
-            isSidePanelFloatingOverlay: appState.isSidePanelFloatingOverlay,
-            isPageInfoPanelShown: isShowingPageInfoPanel,
-            isEditingText: hostWindow.firstResponder is NSTextView,
-            isLoupeActive: viewModel.isLoupeActive,
-            pinchZoomFactor: viewModel.pinchZoomFactor,
-            maxPinchZoomFactor: viewModel.maxPinchZoomFactor,
-            isPageAreaScrollable: isPageAreaScrollable,
-            treatsTrackpadFlickAsWheel: preferences.treatTrackpadFlickAsWheel,
-            invertsTwoFingerScrolling: preferences.invertTwoFingerScrolling
-        )
-    }
-
-    /// コンテキストメニュー(右クリック、またはControl+左クリック)を起動したクリックの
-    /// 位置を検知する専用のローカルモニタ(設計コンセプト8.4節。handleOnAppearのコメント参照)。
-    ///
-    /// SwiftUIの.contextMenu(menuItems:)は、そのメニューを表示させたクリックの位置を
-    /// クロージャへ渡してくれない。pageAreaは見開き中でも左右のページ画像をまとめて
-    /// 1枚のHStackとして描画している(pageArea参照)ため、左右のページを別々の
-    /// SwiftUIビューに分けてそれぞれへ.contextMenuを付ける、という手も使えない。
-    /// そのため、素のNSEventでクリック自体を(消費せず、通過させたまま)監視し、
-    /// pageAreaFrameInWindow(ViewFrameReporterが報告する、pageAreaの
-    /// ウインドウ座標系でのフレーム)と突き合わせて、クリックがその左半分・右半分の
-    /// どちらで起きたかを覚えておく。実際にメニューが開かれる少し前(mouseDown時点)に
-    /// 判定しておき、contextMenuContentが呼ばれる時点ではこの保存済みの値を参照するだけ、
-    /// という構成にしている。
-    private func installContextClickMonitor() {
-        contextClickMonitor.install(
-            matching: [.rightMouseDown, .leftMouseDown]
-        ) { (event: NSEvent) -> NSEvent? in
-            guard let hostWindow, event.window === hostWindow else { return event }
-            guard !showThumbnailGrid, !appState.isSidePanelFloatingOverlay else { return event }
-            guard !isShowingPageInfoPanel else { return event }
-            let isRightMouseDown: Bool = event.type == .rightMouseDown
-            let isControlClick: Bool = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
-            let isContextMenuClick: Bool = isRightMouseDown || isControlClick
-            guard isContextMenuClick, pageAreaFrameInWindow.width > 0 else { return event }
-            let localX: CGFloat = event.locationInWindow.x - pageAreaFrameInWindow.minX
-            let halfWidth: CGFloat = pageAreaFrameInWindow.width / 2
-            isLastContextClickOnLeftHalf = localX < halfWidth
-            return event
-        }
-    }
-
-    /// ページ一覧(サムネイルグリッド)パネルを閉じるクリックを拾うNSEventローカルモニタを
-    /// 取り付ける。showThumbnailGridがtrueになるたびに呼ばれる。
-    ///
-    /// ■ 閉じる条件を「画像表示領域のクリック」だけに絞ってある(方針転換。戻さないこと)
-    /// 以前は逆で、「パネルの外側でありさえすれば、タイトルバー・メニューバー・他の
-    /// qooViewerウインドウ・**他のアプリ**を含めどこをクリックしても閉じる」実装だった
-    /// (そのために、ここのローカルモニタに加えてグローバルモニタと、メニューの追跡開始を
-    /// 見る監視〈setUpWindowObservers〉まで置いていた)。これは当時のユーザー要望どおり
-    /// だったが、実際に使うと「閉じたくない場面」で必ず閉じてしまうという指摘を受けた:
-    ///   ・サイドパネルでフォルダやページを選ぼうとしてクリックした
-    ///   ・環境設定ウインドウでサムネイルの大きさを調整しようとした
-    ///   ・別のアプリへ切り替えて戻ってきた
-    /// そこで、閉じる操作を次の3つだけに限定する(ユーザー要望):
-    ///   1. サムネイルのクリック(そのページへジャンプして閉じる。ThumbnailGridViewのButton)
-    ///   2. パネル内の余白のクリック(何もせず閉じる。ThumbnailGridViewの.onTapGesture)
-    ///   3. **画像表示領域**のクリック(このモニタが担当)
-    /// ツールバー・プログレスバー・タイトルバー・メニューバー・サイドパネル・他ウインドウ・
-    /// 他アプリは、どれも閉じる条件にならない(ホバーで画像表示エリアの上に浮かせている
-    /// サイドパネルも含む。下のsidePanelScreenFrameの除外を参照)。
-    ///
-    /// ■ このモニタが担当するのは3番だけ
-    /// 1・2はパネル自身のSwiftUIのジェスチャーで完結している。3を透明な背景レイヤー
-    /// (ThumbnailGridBackdropView)側で判定しないのは、あのレイヤーがツールバー/
-    /// プログレスバーも含むビューア全体を覆っており、SwiftUIのタップジェスチャーだけでは
-    /// 「画像表示領域の上かどうか」を区別できないため。スクリーン座標同士の比較にすれば、
-    /// ウインドウ座標系の向きの違いを気にせず一箇所で書ける。
-    ///
-    /// 中ボタン(.otherMouseDown)も対象にしている。中ボタンに「ページ一覧を表示/非表示」を
-    /// 割り当てた場合、それで開いたパネルを同じ操作で閉じられるようにするため。
-    /// ボタンを離す側(.leftMouseUp/.otherMouseUp)を見ているのは、パネルの**上での**
-    /// ドラッグジェスチャーを拾うため(dismissThumbnailGridIfGestureAssigned参照)。
-    private func installThumbnailGridDismissMonitorIfNeeded() {
-        thumbnailGridDismissMonitor.install(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .otherMouseUp]
-        ) { event in
-            switch event.type {
-            case .leftMouseUp, .otherMouseUp:
-                dismissThumbnailGridIfGestureAssigned(event)
-            default:
-                // 自分のウインドウ宛て以外(他のqooViewerウインドウ、環境設定ウインドウ、
-                // ファイル選択パネルなど)は一切見ない。
-                guard let hostWindow, event.window === hostWindow else { return event }
-                // ウインドウを前に出すだけのクリックでは閉じない(WindowActivationClickFilter。2026-10-07)。
-                guard !WindowActivationClickFilter.shared.isActivationClick(event) else { return event }
-                let location = NSEvent.mouseLocation
-                guard !thumbnailPanelScreenFrame.contains(location) else {
-                    // パネルの上での押下は、ドラッグジェスチャーの起点として覚えておく。
-                    thumbnailGridGesturePressBox.press = MouseTrigger.Button.allCases
-                        .first { $0.eventButtonNumber == event.buttonNumber }
-                        .map { (location, event.timestamp, $0) }
-                    return event
-                }
-                thumbnailGridGesturePressBox.press = nil
-                guard pageAreaScreenFrame.contains(location) else { return event }
-                // ホバーで浮かせたサイドパネルは、画像表示エリアの**上に重なって**描かれる
-                // (ContentView.windowContent参照)。座標だけで判定すると、そのパネルの行を
-                // クリックしただけでページ一覧が閉じてしまう ―― この関数のコメントで
-                // 「閉じてほしくない」と明記した場面そのものになる。浮いている間だけ、
-                // パネルの矩形を除外する(常時表示のときはそもそも画像表示エリアの外にある)。
-                if appState.isSidePanelFloatingOverlay,
-                   appState.sidePanelScreenFrame.contains(location) {
-                    return event
-                }
-                showThumbnailGrid = false
-            }
-            // イベント自体は消費しない。閉じるかどうかと、そのクリックが本来届くべき先へ
-            // 届くかどうかは別の話であるため(タイトルバーのボタン操作などを妨げない)。
-            return event
-        }
-    }
-
     /// 画像表示エリア(pageArea)の、スクリーン座標系での現在のフレーム。
     /// まだ実測できていない場合は空の矩形を返す(`contains`が常にfalseになり、
     /// 「閉じない」側へ倒れる)。
@@ -602,68 +246,9 @@ struct ViewerView: View {
         return hostWindow.convertToScreen(pageAreaFrameInWindow)
     }
 
-    /// ページ一覧パネルの**上で**行われたドラッグジェスチャーが「ページ一覧を表示/非表示」に
-    /// 割り当てられていれば、パネルを閉じる。
-    ///
-    /// パネルはビューアのほぼ全面を覆うため、「パネルの外側を押したら閉じる」経路だけでは、
-    /// ジェスチャーで開いた人が同じジェスチャーで閉じられる余地がほとんど残らない
-    /// (ユーザー要望: 設定したマウスジェスチャーで閉じられるようにしたい)。パネルの上を
-    /// なぞる操作は他に意味を持たないため、ここで拾う。
-    ///
-    /// 割り当てられている操作がページ一覧でなければ何もしない ― 別の操作(ページ送りなど)を
-    /// 割り当てたジェスチャーが、パネルを閉じるだけの操作に化けてしまわないようにするため。
-    /// 30ポイントに満たない動き(=クリック)も対象外で、サムネイルを選ぶ操作は妨げない。
-    private func dismissThumbnailGridIfGestureAssigned(_ event: NSEvent) {
-        guard let press = thumbnailGridGesturePressBox.press else { return }
-        thumbnailGridGesturePressBox.press = nil
-        guard press.button.eventButtonNumber == event.buttonNumber else { return }
-        let location = NSEvent.mouseLocation
-        guard let direction = MouseTrigger.DragDirection.from(
-            dx: location.x - press.location.x,
-            dy: location.y - press.location.y,
-            duration: event.timestamp - press.timestamp
-        ) else { return }
-        guard let modifiers = MouseTrigger.Modifiers.from(event.modifierFlags, allowsShift: true)
-        else { return }
-        let action = keyBindingStore.resolvedDragAction(
-            button: press.button, direction: direction, modifiers: modifiers,
-            in: viewModel.scalingMode
-        )
-        guard action == .showThumbnailGrid else { return }
-        showThumbnailGrid = false
-    }
-
-    /// .onDisappear{}の中身をprivateメソッドへ切り出したもの(handleOnAppearのコメント参照)。
-    /// 処理内容自体は以前と同じ(各種モニタ・タスクの後始末、appStateへの後始末)。
-    private func handleOnDisappear() {
-        clickZoneArmTask?.cancel()
-        clickZoneArmTask = nil
-        // ボタン・メニューの閉包の届く先を空にする(ViewerActionRelayの型コメント参照)。
-        actionRelay.target = nil
-        removeEventMonitors()
-        clearAppStateBridgesIfStillOwner()
-        // 自分の@StateObjectであるviewModelへ登録した橋渡しも、ここで確実に外す
-        // (handleOnAppearのonPageBoundaryRequestのコメント参照。appState側と違い、この
-        // viewModelはこのViewerView専用なのでトークンによる持ち主判定は不要)。
-        viewModel.onPageBoundaryRequest = nil
-        viewModel.stopSlideshow()
-        viewModel.closeReadingSync()
-        export.cancelBookExport()
-        // このViewerViewはもう画面に無いので、本1冊ぶんのメモリキャッシュと走っている
-        // 読み込みを明示的に手放す(ViewerViewModel.releaseResourcesのコメント参照)。
-        // clearAppStateBridgesIfStillOwnerと違いトークンで持ち主を判定しないのは、
-        // このviewModelがこのViewerView専用だからで、上のonPageBoundaryRequest等と同じ理由。
-        viewModel.releaseResources()
-        stopCursorAutoHide()
-        toast.dismiss()
-        zoomIndicatorTimer.cancel()
-        windowObservers = []
-        tabGroupObserver.detach()
-    }
-
-    /// このビューアが付けた NSEvent のローカルモニタを外す(handleOnDisappear と、ウインドウが閉じるときの willClose の両方から)。
+    /// このビューアが付けた NSEvent のローカルモニタを外す(applyLifecycleHandlers と、ウインドウが閉じるときの willClose の両方から)。
     /// モニタの閉包はこの ViewerView の写し(= viewModel・appState)を掴むので、外し損ねると閉じた本が丸ごと残る。onDisappear が
-    /// 閉じた後まで来ないことがある(setUpWindowObservers 末尾のコメント)ので、ContentView の willClose と同じく窓の側からも外す
+    /// 閉じた後まで来ないことがある(mainZStack 末尾のコメント)ので、ContentView の willClose と同じく窓の側からも外す
     /// (2026-10-25 のリークの点検。実測した閉じ方 ―― 閉じるボタン・後ろのタブ ―― ではどれも onDisappear が来ていたので保険)。
     /// 2 度呼んでも何もしない。
     private func removeEventMonitors() {
@@ -672,7 +257,7 @@ struct ViewerView: View {
         thumbnailGridDismissMonitor.remove()
     }
 
-    /// handleOnAppearでappStateへ登録した橋渡し(メニューバー・サイドパネル・編集ウインドウ
+    /// applyLifecycleHandlersでappStateへ登録した橋渡し(メニューバー・サイドパネル・編集ウインドウ
     /// からこのビューアを操作するためのクロージャ群)と、そこへ push しておいた表示状態を
     /// まとめて元に戻す。
     ///
@@ -683,11 +268,11 @@ struct ViewerView: View {
     ///
     /// これらのクロージャはいずれもViewerView(struct)のコピーを丸ごとキャプチャしており、
     /// そのコピーは@EnvironmentObjectのappState自身を強参照しているため、AppStateから見ると
-    /// 循環参照になっている(handleOnAppearのonPageBoundaryRequestのコメント参照)。つまり
+    /// 循環参照になっている(applyLifecycleHandlersのonPageBoundaryRequestのコメント参照)。つまり
     /// 「この後始末が確実に走ること」がAppStateの解放条件そのものになっている。そのため
-    /// onDisappearだけに頼らず、ウインドウが閉じるタイミング(setUpWindowObservers内の
+    /// onDisappearだけに頼らず、ウインドウが閉じるタイミング(mainZStack内の
     /// willCloseNotification)からも呼ぶ。SwiftUIの.onDisappearは、実際にNSWindowが破棄される
-    /// タイミングより後になることがある(同ファイルのsetUpWindowObservers末尾のコメント参照)。
+    /// タイミングより後になることがある(同ファイルのmainZStack末尾のコメント参照)。
     private func clearAppStateBridgesIfStillOwner() {
         guard appState.activeViewerToken == viewerToken else { return }
         appState.viewer = nil
@@ -708,22 +293,6 @@ struct ViewerView: View {
     }
 
     // MARK: - 本の書き出し(右クリックの「本の書き出し」。ユーザー要望)
-
-    /// 1冊の書き出しが成功したあとの後始末(環境設定「レイアウト」)。
-    /// 保存データ・履歴を設定に従って片付けてから、「書き出したあとの動作」へ進む。
-    private func finishOpenBookExport(format: BookExportFormat) {
-        export.cleanUpExportedBook(
-            format: format, of: viewModel, preferences: preferences, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, recentFilesStore: recentFilesStore
-        )
-
-        let behavior = preferences.bookExportCompletionBehavior
-        if behavior == .ask {
-            export.isShowingCompletionPrompt = true
-        } else {
-            performExportCompletionBehavior(behavior)
-        }
-    }
 
     /// 「書き出したあとの動作」の実行。
     ///
@@ -747,7 +316,7 @@ struct ViewerView: View {
     private func performExportCompletionBehavior(_ behavior: BookExportCompletionBehavior, chosenByUser: Bool = false) {
         switch behavior {
         case .none, .ask:
-            // .askがここへ来ることは無い(finishOpenBookExportがシートへ回す)が、シートで
+            // .askがここへ来ることは無い(書き出しの完了の処理がシートへ回す)が、シートで
             // 何も選ばずに閉じられた場合と同じく「何もしない」で受ける。
             break
         // 設定どおりに書き出しの後で動くときは、利用者がその場で頼んだのではない(開く意図を控えるだけ。BookOpening.openSibling の
@@ -764,14 +333,6 @@ struct ViewerView: View {
         case .closeWindow:
             perform(.closeWindow)
         }
-    }
-
-    /// pending.pageIndexを基準に、伝播範囲選択ダイアログ(applyLayoutAlerts参照)へ渡す選択肢を
-    /// 絞り込む。規則そのものは`LayoutPropagationScope.available(forIndex:lastIndex:)`にあり、
-    /// ここが決めるのは「どの空間の位置で見るか」だけ ―― この画面は**今開いている本の
-    /// ページ番号**で見る(BookmarkListView.availableScopes(forPageKey:)は読書順で見る)。
-    private func availableScopes(forPageIndex pageIndex: Int) -> [LayoutPropagationScope] {
-        LayoutPropagationScope.available(forIndex: pageIndex, lastIndex: viewModel.book.pages.count - 1)
     }
 
     // 以前はbody全体が「巨大なZStack + そこへ10個以上のモディファイア(.onAppear/.onDisappear/
@@ -818,13 +379,17 @@ struct ViewerView: View {
     /// 同じく、プログレスバーの帯。
     private var progressBarBand: some View {
         ProgressBarView(viewModel: viewModel)
-            .measuringHeight(into: $progressBarHeight)
+            // このビューが実際に描画された高さを、渡されたBindingへ書き込み続ける。自動隠し中の
+            // プログレスバーで、「マウスが近づいたら表示する」判定の反応領域(しきい値)を、
+            // 固定値ではなく実際の表示サイズに追従させるために使う(progressBarHeightの
+            // コメント、chromeAnswer参照)。
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [height = $progressBarHeight] in height.wrappedValue = $0 }
             .panelBand(
                 appearance.progressBarSurfaceStyle, isDocked: !progressBarAutoHides,
                 dockedGlass: appearance.progressBarDockedGlass, part: .progressBar)
     }
 
-    /// bodyから切り出したZStack本体(handleOnAppearのコメント参照)。
+    /// bodyから切り出したZStack本体(applyLifecycleHandlersのコメント参照)。
     private var mainZStack: some View {
         // 自動隠しかどうかの判定(toolbarAutoHides/progressBarAutoHides)は、マウス位置に
         // よる自動表示の側(chromeAnswer)と条件を1箇所で共有するため、
@@ -874,7 +439,7 @@ struct ViewerView: View {
             }
 
             // ブックマークの追加/削除トグルなどを操作したときのフィードバック表示(ユーザー要望)。ツールバー・プログレスバーの自動隠し
-            // 状態に関わらず、常に画面中央下部に一時的に浮かせる(toggleCurrentPageBookmark()などからshowToast(_:)を呼ぶだけでよい形)。
+            // 状態に関わらず、常に画面中央下部に一時的に浮かせる(performなどからshowToast(_:)を呼ぶだけでよい形)。
             // ページ一覧のパネル(zIndex 2)より下。
             ToastLayer(toast: toast, horizontalPadding: 0, bottomPadding: 48)
                 .zIndex(1)
@@ -902,15 +467,15 @@ struct ViewerView: View {
             // プログレスバー・pageAreaを含むビューア画面全体を覆う透明な背景レイヤー
             // (ThumbnailGridBackdropView)をこのZStackの最前面(トースト表示より上、zIndex参照)へ
             // 重ね、その上にパネル本体を中央揃えで置く2段構成にしている。表示中はスクロール/
-            // スワイプ/キーボードショートカットが背後の本へ影響しないよう、installScrollMonitor/
-            // installContextClickMonitor側でもshowThumbnailGridを見て無視している。
+            // スワイプ/キーボードショートカットが背後の本へ影響しないよう、
+            // applyLifecycleHandlers のモニタの側でもshowThumbnailGridを見て無視している。
             if showThumbnailGrid {
                 ZStack {
                     ThumbnailGridBackdropView()
                     // クリックがパネルの内側か外側かを判定するために、パネル自身の現在の
                     // スクリーン座標系でのフレームを常に把握しておく必要があり、パネル本体の
                     // .backgroundに重ねたViewFrameReporterから報告を受け取る
-                    // (thumbnailPanelScreenFrame/installThumbnailGridDismissMonitorIfNeeded参照)。
+                    // (thumbnailPanelScreenFrame/applyLifecycleHandlers参照)。
                     // 以前はここでThumbnailGridView全体の.backgroundとして取っていたが、
                     // パネルの大きさが環境設定の余白から決まる構成(ThumbnailGridView.body参照)に
                     // なり、このビューの外形は画像表示領域いっぱいになったため、パネル本体側へ移した。
@@ -983,7 +548,127 @@ struct ViewerView: View {
         .background(WindowAccessor { window in
             guard hostWindow !== window else { return }
             hostWindowBox.window = window
-            setUpWindowObservers(for: window)
+            // このビューを表示しているウインドウのフルスクリーン入退場・キーウインドウからの離脱を
+            // 監視し、あわせてマウス移動イベントを受け取れるようにする。WindowAccessor経由で
+            // ウインドウを取得できた時点(1回だけ)で呼ばれる。
+            do {
+                windowObservers = []
+                guard let window else { return }
+                let center = NotificationCenter.default
+                // まとめてから 1 回だけ@Stateへ渡す(手放した購読はその場で解けるので、途中の値に頼らない)。
+                var observers: [AnyCancellable] = []
+
+                // 既定では、ウインドウはマウスのドラッグを伴わない単純な移動(.mouseMoved)の
+                // イベントを受け取らない設定になっている。これが無効なままだと、カーソル自動非表示
+                // 機能で「隠れたあとウインドウ内でマウスを動かしても再表示されない」不具合が起きる
+                // (ウインドウの外に出て初めて、OS側の別の仕組みで再表示されたように見えてしまう)。
+                window.acceptsMouseMovedEvents = true
+
+                isFullScreen = window.styleMask.contains(.fullScreen)
+                tabGroupObserver.attach(to: window)
+                // 隠す設定なら、カーソルが上端・下端の帯に無い限り隠したまま始める(EdgeReveal.settleのコメント)。
+                appState.edgeReveal.settle(.chrome)
+
+                // 「ブックマークの編集」ウインドウの「現在の本を追加」が
+                // 「今読んでいる本」を特定できるように、このウインドウが(本を表示しているウインドウとして)
+                // キーウインドウになるたびにLaunchCoordinatorへ通知しておく。この時点で既にキーウインドウに
+                // なっている可能性がある(mainZStack自体がonAppear経由で呼ばれるため)ので、
+                // 通知を待たずにここでも一度呼んでおく。
+                launchCoordinator.setActiveBookAppState(appState)
+
+                // 閉じる経路の差し替え(赤い閉じるボタン・Cmd+W)。ウインドウができた時点で ContentView が付けてある
+                // (2026-09-27)ので、ここでは参照先だけ今の本のものへ差し替える(BookClosingWindowDelegate.install)。
+                bookClosingDelegate = BookClosingWindowDelegate.install(on: window, appState: appState, preferences: preferences)
+
+                observers.append(center.onMain(NSWindow.didEnterFullScreenNotification, object: window) { _ in
+                    isFullScreen = true
+                    // 本を開いたときと同じ(カーソルが帯に無ければ隠したまま。EdgeReveal.settleのコメント)。
+                    appState.edgeReveal.settle(.chrome)
+                })
+                observers.append(center.onMain(NSWindow.didExitFullScreenNotification, object: window) { _ in
+                    isFullScreen = false
+                    appState.edgeReveal.settle(.chrome)
+                })
+                // NSCursor.hide()/unhide()はウインドウ単位ではなくアプリ全体に効く。そのため、
+                // このウインドウがアクティブでなくなった(環境設定ウインドウや他のqooViewer
+                // ウインドウに切り替わった)ときは、予約済みの「しばらくしたら隠す」タイマーを
+                // 直ちにキャンセルし、隠れていたら再表示しておく。これがないと、バックグラウンドに
+                // 回ったこのウインドウのタイマーが後から発火し、今操作している別のウインドウの
+                // カーソルまで隠してしまう不具合が起きる。
+                observers.append(center.onMain(NSWindow.didResignKeyNotification, object: window) { _ in stopCursorAutoHide() })
+                // メニューバーのメニュー(このアプリのもの)が開いている間は、マウスを動かさなくても
+                // カーソルを隠さないようにする。object: nilなので、このアプリ内のどのメニュー
+                // (メニューバーだけでなく右クリックメニュー等も含む)が開いても反応する。
+                observers.append(center.onMain(NSMenu.didBeginTrackingNotification) { _ in
+                    isMenuTracking = true
+                    stopCursorAutoHide()
+                    // ここには以前、「メニューが開いたらページ一覧(サムネイルグリッド)を閉じる」
+                    // 予約(pendingThumbnailGridDismissAfterMenu)を置いていた。メニューバーを
+                    // クリックしても閉じたい、という当時の要望に対して、メニューを開くクリックだけは
+                    // NSEventのモニタに届かないため、ここで補っていたもの。
+                    //
+                    // その要望は撤回され、閉じる条件は「画像表示領域のクリック」等に限定された
+                    // (applyLifecycleHandlersのコメント参照)。加えて、
+                    // サムネイルの右クリックにコンテキストメニューを付けた以上、
+                    // 「メニューが開いたら閉じる」を残すとパネル自身のメニューを出した瞬間に
+                    // パネルが消えてしまう。そのため予約ごと削除してある。
+                })
+                observers.append(center.onMain(NSMenu.didEndTrackingNotification) { _ in
+                    isMenuTracking = false
+                    registerMouseActivity()
+                })
+                // 「ブックマークの編集」ウインドウの「現在の本を追加」用
+                // (上のlaunchCoordinator.setActiveBookAppState(appState)の初回呼び出しと同じ理由。
+                // このウインドウが後から再びキーウインドウになるたびに更新し直す)。
+                observers.append(center.onMain(NSWindow.didBecomeKeyNotification, object: window) { _ in
+                    // 知らせの中では書かず、1 拍おいて記録する。
+                    Task { launchCoordinator.setActiveBookAppState(appState) }
+                })
+
+                // バグ修正(ユーザー報告): 上のウインドウの知らせはobject: windowで
+                // 登録しており、この購読はapplyLifecycleHandlersでも解除されるが、そちらはSwiftUIの
+                // .onDisappearで駆動されるため、実際にこのウインドウが閉じる(NSWindowが破棄される)
+                // タイミングより後になることがある(SwiftUIの状態変化→再描画は非同期で、
+                // windowShouldCloseの中でappState.closeBook()を呼んでcurrentBookをnilにしても、
+                // ViewerViewのonDisappearが実際に走ってこの購読を解除し終える前に、ウインドウ自体は
+                // 閉じてしまいうる)。NotificationCenterのobject:によるフィルタはポインタ一致で
+                // 行われるため、解除し損ねた購読が残っている間に、閉じたウインドウとたまたま同じ
+                // メモリアドレスに新しいNSWindowが確保されると、その新しいウインドウ宛ての通知
+                // (didBecomeKeyNotificationなど)にこの古い(本来ならもう無効な)購読が誤って反応して
+                // しまう。実機で、これが原因と見られる「unrecognized selector」例外(ウインドウを
+                // 閉じてすぐ外部から本を開き直すと発生)が確認された。
+                // ここでウインドウが閉じる(NSWindow.willCloseNotification、実際に閉じる直前に
+                // 同期的に発火する)タイミングで、自分自身を含めて確実に解除する。
+                //
+                // この購読自身もwindowObserversへ加えてから登録を終える。こうしておけば、下の
+                // クロージャがwindowObserversを丸ごと解除する時点で自分自身も含まれるため、
+                // 「自分のトークンを覚えておいて後で解除する」ためのローカル変数が要らなくなる
+                // (NotificationObserverTokensの型コメント参照)。
+                observers.append(center.onMain(NSWindow.willCloseNotification, object: window) { _ in
+                    windowObservers = []
+                    // 予防: appState/viewModelへ登録した橋渡しクロージャの解除も、ここで行っておく。
+                    // これらのクロージャはViewerView(struct)のコピーごとappState・viewModelを
+                    // 強参照しており、解除されるまでAppState/ViewerViewModelは解放されない
+                    // (clearAppStateBridgesIfStillOwnerのコメント参照)。通常は.onDisappearが
+                    // 解除するが、そちらは上の購読と同じ理由で、実際にウインドウが閉じるより後に
+                    // なることがある。ここで先に解除しておいても、後から走る.onDisappear側は
+                    // 同じ処理を繰り返すだけで副作用は無い。
+
+                    // ボタン・メニューの閉包の届く先を空にする(ViewerActionRelayの型コメント参照)。
+                    // onDisappearはウインドウが閉じた後に来ることがあるので、ここでも。
+                    actionRelay.target = nil
+                    removeEventMonitors()
+                    tabGroupObserver.detach()
+                    clearAppStateBridgesIfStillOwner()
+                    viewModel.onPageBoundaryRequest = nil
+                    // applyLifecycleHandlersと同じ理由で、資源の解放もここから先に行っておく
+                    // (releaseResourcesは二度呼んでも何もしない)。
+                    viewModel.releaseResources()
+                    // 進行中の「本の書き出し」も止める(ViewerExport.cancelBookExportのコメント参照)。
+                    export.cancelBookExport()
+                })
+                windowObservers = observers
+            }
         })
         .focusable()
         .focused($isFocused)
@@ -999,35 +684,401 @@ struct ViewerView: View {
     /// onChangeをまとめたグループ(mainZStackのコメント参照。型チェックが長くかかりすぎる
     /// 不具合対策で、body全体を複数の独立した式に分割するうちの1段階)。
     ///
-    /// 以前はこのクロージャの中に橋渡し処理・2つのNSEventローカルモニタ(スクロール/
-    /// スワイプ/キー入力の監視、コンテキストメニュー起動クリックの位置監視)の実装を
-    /// すべて直接書いていたが、body全体が1つの巨大な式としてSwiftUIの型推論に
-    /// 掛かるため、Xcodeが「The compiler is unable to type-check this expression in
-    /// reasonable time」を出すようになった(ユーザー報告)。個々のクロージャ内の式を
-    /// 型注釈で分割しても改善しなかったため、この処理全体をprivateメソッド
-    /// (handleOnAppear/installScrollMonitor/installContextClickMonitor)へ切り出し、
-    /// ここからは`handleOnAppear()`という1つの関数呼び出しだけが見えるようにした。
+    /// onAppear/onDisappear の中身は、型推論が時間切れになった(ユーザー報告)ので一度privateメソッドへ切り出していた。
+    /// 2026-12-29 に戻した: 複数の文から成るクロージャの中身は文ごとに型検査され、連鎖の式の重さに加わらない
+    /// (`-warn-long-expression-type-checking` で実測。この連鎖の式はどれも 40ms 未満)。
     ///
     /// **さらに 3 つに分けてある**(2026-10-04): 監査の修正で onChange が 17 個まで増え、CI の Xcode 26.6 が
     /// この 1 つの連鎖(`content` から始まる式)で「unable to type-check this expression in reasonable time」を出した
     /// (手元の Xcode 27 では通る)。連鎖が長いほど型推論の組み合わせが増えるので、ジェネリックな関数で区切って
     /// 1 つの式に載る modifier を 6 個前後に抑える。onChange を足すときは、増えた側の関数をさらに分けること。
     private func applyLifecycleHandlers<Content: View>(to content: Content) -> some View {
-        applyPageChangeHandlers(to: applyMenuSyncHandlers(to: applyAppearanceAndDataHandlers(to: content)))
-    }
-
-    /// 出入り(onAppear/onDisappear)と、AppState へ写すデータ(ブックマーク・ページ)・ページ一覧の出し入れ。
-    @ViewBuilder
-    private func applyAppearanceAndDataHandlers<Content: View>(to content: Content) -> some View {
-        content
+        // 出入り(onAppear/onDisappear)と、AppState へ写すデータ(ブックマーク・ページ)・ページ一覧の出し入れ。
+        applyPageChangeHandlers(to: applyMenuSyncHandlers(to: content
             .onAppear {
-                handleOnAppear()
+                // 橋渡し処理の登録と、各種ローカルモニタの起動。
+                // ボタン・メニューの閉包が届く先(ViewerActionRelayの型コメント参照)。
+                actionRelay.target = self
+                isFocused = true
+                // クリックでのページ送りは、ウェルカム画面からのダブルクリックの2回目のクリックを
+                // 読み捨てるため、一定時間経ってから有効にする(詳細はisClickZoneArmedのコメント参照)。
+                isClickZoneArmed = false
+                clickZoneArmTask?.cancel()
+                clickZoneArmTask = Task.after(.seconds(clickZoneArmDelay)) {
+                    isClickZoneArmed = true
+                }
+                // 以下でappStateへ書き込むより前に、まず自分自身のトークンを登録する
+                // (AppState.activeViewerTokenのコメント参照。同じウインドウ内で本を切り替えた際、
+                // 古いViewerViewのonDisappearが今から行う登録を誤って後始末してしまわないため)。
+                appState.activeViewerToken = viewerToken
+                // バグ修正: 以前は`{ forward in ... }`とだけ書いていた。ViewerViewはstructのため、
+                // クロージャの中でappState/viewModelに触れると「このViewer View自身のコピー」が丸ごと
+                // キャプチャされる。そのコピーは@StateObjectのviewModel(同じViewerViewModelを強参照
+                // する箱)を含むため、
+                //   ViewerViewModel → onPageBoundaryRequest → ViewerViewのコピー → ViewerViewModel
+                // という循環参照になり、しかもこの代入はどこでもnilに戻していなかったため、
+                // ViewerViewModelが永久に解放されなくなっていた。巻き添えでPageLoader(actor。
+                // 画像キャッシュ・開いたままの書庫ハンドル)、ViewerViewModelのdeinitで解除するはずの
+                // 通知購読(bookmarksDidChange/layoutDataDidChange)、weak selfで止まる前提の
+                // ViewerViewModel.initまで、本を1冊開くごとに積み上がっていた。
+                //
+                // キャプチャリストで必要な2つだけを、どちらもweakで捕まえることで循環を断つ
+                // (合わせてapplyLifecycleHandlersでnilへ戻す。二重の対策)。appStateもweakにしているのは、
+                // appState側の橋渡しクロージャがこのViewerViewのコピー(=viewModel)をキャプチャして
+                // いるため、こちらがappStateを強参照すると
+                //   ViewerViewModel → このクロージャ → AppState → 橋渡し → ViewerViewのコピー → ViewerViewModel
+                // という遠回りの循環が、両者の後始末が済むまでの間だけとはいえ成立してしまうため。
+                // どちらも既に解放されているなら、そもそも次の本を開く先が無いので何もしなくてよい。
+                // メニューバーのメニューが開いている間に境界動作が届いた場合(スライドショーは
+                // メニューを開いたままでも進み続けるため、末尾に達すればここが呼ばれる)は、閉じる
+                // まで保留する。「次の本へ」はcurrentBookの変更(=ウインドウタイトルの変更→開いて
+                // いる最中のウインドウメニューの作り直し)、「タブを閉じる」「ウインドウを閉じる」「ホームへ戻る」は
+                // ウインドウ/タブそのものやFocusedValueの変化を伴い、いずれも開いている最中の
+                // メニューの再構築を引き起こすため(MenuBarMenuGateの型コメント参照)。
+                // キーはウインドウ(viewModel)ごとに分ける ―― 複数ウインドウのスライドショーが
+                // 同時に末尾へ達しても、互いの保留をつぶさないように。
+                let boundaryGateKey = "ViewerView.pageBoundary-\(ObjectIdentifier(viewModel))"
+                viewModel.onPageBoundaryRequest = { [weak appState = self.appState, weak viewModel = self.viewModel] request in
+                    MenuBarMenuGate.shared.run(boundaryGateKey) { [weak appState, weak viewModel] in
+                        guard let appState, let viewModel else { return }
+                        switch request {
+                        case .openSiblingBook(let forward, let landsOnEdge, let continuesSlideshow):
+                            appState.opening.openSibling(of: viewModel.book.sourceURL, forward: forward, landsOnEdge: landsOnEdge,
+                                                         startsSlideshow: continuesSlideshow)
+                        case .closeTab:
+                            // 「タブを閉じる」はViewerAction.closeTabと同じ経路(タブが1枚ならウインドウごと)。
+                            // 実体はperform(_:)にあり、ホストウインドウ(@State)を実行時に読む必要があるため、
+                            // ここで直接呼ばずappStateに登録済みの橋渡しを経由する ―― このクロージャが
+                            // ViewerView自身を強くキャプチャしてしまうのを避けるため(上のコメント参照)。
+                            appState.viewer?.performViewerAction(.closeTab)
+                        case .closeWindow:
+                            // 「ウインドウを閉じる」はViewerAction.closeWindowと同じ経路(タブもすべて。複数タブの確認は
+                            // 環境設定に従う)。橋渡し経由にする理由は上の「タブを閉じる」と同じ。
+                            appState.viewer?.performViewerAction(.closeWindow)
+                        case .returnToWelcome:
+                            // 「ホームへ戻る」も、上の2つと同じく橋渡し経由で
+                            // perform(_:)へ渡す ―― 実体(returnToWelcome())をここで直接呼ぶと、
+                            // このクロージャがViewerView自身のコピーをキャプチャして循環参照が戻って
+                            // しまうため(上のコメント参照)。
+                            appState.viewer?.performViewerAction(.returnToWelcome)
+                        }
+                    }
+                }
+                // メニューバー・サイドパネル・編集ウインドウからの操作の橋渡し(各項目の意味は ViewerBridge)。
+                // 対象の決め方(レイアウト・画像の回転で共通): 相方が無ければ現在のページ。
+                let pageIndex = { (target: LayoutMenuTarget) in
+                    target == .partner ? (partnerPageIndex ?? self.viewModel.currentIndex) : self.viewModel.currentIndex
+                }
+                // DBへ書かない本(シークレットウインドウ、またはその場限りの本)では、書き込みを伴う
+                // 橋渡し(ブックマークの追加・レイアウト変更)は登録しない。メニュー側は
+                // MenuCheckmarkStateのisPrivateWindow/shownBook.leavesNoRecordで
+                // グレーアウトしているが、「ブックマーク・レイアウトの編集」ウインドウのように
+                // activeBookAppState経由でこれらを呼ぶ経路もあるため、クロージャ自体を空けておく。
+                let saves = !self.viewModel.skipsPersistence
+                appState.viewer = ViewerBridge(
+                    performViewerAction: perform,
+                    performViewerZoom: performZoomStep,
+                    jumpToBookmark: { bookmark in
+                        // 別の本のブックマーク(メニューの一覧が古いまま残った)なら飛ばずに鳴らす(ViewerViewModel.jump(to:)。監査 M-1)。
+                        if !self.viewModel.jump(to: bookmark) { UserFeedback.beep() }
+                    },
+                    // onPageBoundaryRequestと同じ理由でweakにする(ViewerViewのコピーごとviewModelを強くキャプチャしない)。
+                    fetchResourceSnapshot: { [weak viewModel = self.viewModel] in await viewModel?.resourceSnapshot() },
+                    jumpToPageIndex: { self.viewModel.jump(toPageIndex: $0) },
+                    // ツールバー・メニュー・キーと同じ追加(見開きでは「見開きでブックマークを追加するとき」に従い、トーストで知らせる)。
+                    // 以前は viewModel.addBookmark() 直通で、「毎回尋ねる」でも起点のページへ黙って足していた(2026-10-04 の監査 V-16。
+                    // docs/07「クリック位置の無い経路は SpreadBookmarkTargetBehavior に従う」)。
+                    addBookmarkAction: saves ? { addCurrentPageBookmark() } : nil,
+                    toggleBookmarkAtIndex: saves ? { toggleBookmark(atIndex: $0) } : nil,
+                    setScalingMode: { self.viewModel.setScalingMode($0) },
+                    performLayoutStateChange: saves ? { target, state in
+                        pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex(target), state: state, in: self.viewModel)
+                    } : nil,
+                    performLayoutClear: saves ? { target in
+                        self.viewModel.clearPageLayout(atIndex: pageIndex(target))
+                        syncMenuCheckmarkState()
+                    } : nil,
+                    performAutoLayout: saves ? { isShowingAutoLayoutConfirmation = true } : nil,
+                    performPageRotation: { target, command in rotatePage(atIndex: pageIndex(target), command) },
+                    performImageExport: { kind in
+                        switch kind {
+                        case .currentPage: exportImage(.singlePage(index: self.viewModel.currentIndex))
+                        case .leftPage: exportImage(.singlePage(index: spreadLeftPageIndex))
+                        case .rightPage: exportImage(.singlePage(index: spreadRightPageIndex))
+                        case .mergedSpread:
+                            exportImage(.mergedSpread(leftIndex: spreadLeftPageIndex, rightIndex: spreadRightPageIndex))
+                        }
+                    },
+                    exportPageImage: { exportImage(.singlePage(index: $0)) }
+                )
+                // 隠す設定のツールバー/プログレスバーを、端に近づけたときに出すための規則(EdgeReveal)。ウインドウが決まった後の
+                // mainZStack でも合わせるが、どちらが先に来ても効くように、ここでも合わせておく。
+                appState.edgeReveal.setRule({ location, _ in
+                    // ツールバーとプログレスバーを、カーソルがこの位置にあるときに出すか(EdgeReveal.Rule。`location` はウインドウ座標)。
+                    // フルスクリーン表示中、または表示メニューの「ツールバーを隠す」「プログレスバーを隠す」のどちらかがONのときだけ意味を持つ。
+                    // 上端・下端のどちらに入っても、隠しているもの両方が対象。
+                    //
+                    // 上端の判定に、ウインドウの高さからツールバーの高さを引いて逆算する方式は使わない。タイトルバーの実装の都合で実際の表示位置と
+                    // 微妙にズレることがあり、ツールバーの上のほうにカーソルがあるうちは表示されるのに、少し下(ボタンの下半分など)に動かすと隠れて
+                    // しまう不具合があった。代わりに、ツールバーの下端を AppKit から直接もらった toolbarBottomYInWindow(ViewFrameReporter)と
+                    // 比べる。まだ測れていない(0)間は「どこでも上端の中」になってしまうので、下端だけで決める。
+                    // 下端は、ウインドウ座標の原点がそのままウインドウの最下端なので、実測したプログレスバーの高さと比べればよい。
+                    let chromeAnswer: EdgeReveal.Answer
+                    // 拡大鏡(ルーペ)表示中は、カーソルを画面の上下端に近づけても自動表示させない(ユーザー要望: 拡大鏡での閲覧を妨げないため)。
+                    if !self.appState.menu.viewer.isLoupeActive,
+                       Self.isInChromeBand(y: location.y, toolbarBottom: toolbarBottomYInWindow, progressBarHeight: progressBarHeight) {
+                        var delays: [EdgeReveal.Part: UInt64] = [:]
+                        if toolbarAutoHides { delays[.toolbar] = appearance.toolbarRevealDelayNanoseconds }
+                        if progressBarAutoHides { delays[.progressBar] = appearance.progressBarRevealDelayNanoseconds }
+                        chromeAnswer = delays.isEmpty ? .outside : .inside(delays)
+                    } else {
+                        chromeAnswer = .outside
+                    }
+                    return chromeAnswer
+                }, for: .chrome)
+                appState.edgeReveal.settle(.chrome)
+                registerPageThumbnails()
+                appState.updateCurrentBookmarks(viewModel.bookmarks)
+                appState.updateCurrentPageIndex(viewModel.currentIndex)
+                appState.updateCurrentBookPages(viewModel.book.pages)
+                syncShownSpread()
+                // スライドショーが前の本の最後のページに達して、この本へ来た場合は続きを流す(BookOpening.pendingStartsSlideshow。
+                // 下の clearPendingInitialPage で一緒に捨てるので、その前に読む)。
+                if appState.opening.pendingStartsSlideshow {
+                    viewModel.startSlideshow()
+                }
+                // 「同じフォルダの画像をすべて開く」の着地ページ指定は一度きり。ViewerViewModelの生成時に
+                // 受け取り済みなので、ここで捨てて次に同じ本を開き直したときに再適用されないようにする
+                // (BookOpening.pendingInitialPage参照)。
+                appState.opening.clearPendingInitialPage()
+
+                // メニューバーの「スライドショー」「見開き」「右から左へ」「表示モード切替」の
+                // 左に表示するチェックマーク、およびEPUBによるグレーアウト状態の、現在値の初期反映。
+                syncMenuCheckmarkState()
+                // スクロール/スワイプ/マウス移動/キー入力を監視するローカルモニタを作る
+                // (applyLifecycleHandlersのコメント参照。以前はonAppear内に直接書いていた)。
+                scrollMonitor.install(
+                    matching: [.scrollWheel, .swipe, .magnify, .smartMagnify, .mouseMoved, .keyDown]
+                ) { event in
+                    // NSEvent.addLocalMonitorForEventsは「このアプリのどのウインドウ宛てのイベントか」に
+                    // 関わらず、アプリ全体のイベントを受け取ってしまう。複数のウインドウ(タブ)を
+                    // 開けるようになったため、ここでイベント自身の宛先ウインドウ(event.window)が
+                    // 自分自身のウインドウ(hostWindow)と一致するときだけ処理するようにする。
+                    // これがないと、スクロール操作が他のqooViewerウインドウはもちろん、
+                    // 環境設定ウインドウやファイル選択パネルにまで影響してしまう
+                    // (キー入力も同様。ブックマーク名の変更などシート内のテキストフィールドは
+                    // 別のNSWindowとして表示されるため、event.windowがhostWindowと一致せず、
+                    // ここでの処理には影響しない)。
+                    guard let hostWindow = self.hostWindow, event.window === hostWindow else { return event }
+                    let resolvedKeyAction = event.type == .keyDown
+                        ? RemappableKey.from(nsEvent: event).flatMap {
+                            keyBindingStore.resolvedAction(for: $0, in: self.viewModel.scalingMode)
+                        }
+                        : nil
+                    let input = ViewerInputEvent(
+                        event, resolvedKeyAction: resolvedKeyAction,
+                        isPointerInDockedSidePanel: event.type != .keyDown
+                            && self.appState.dockedSidePanelScreenFrame.contains(NSEvent.mouseLocation)
+                    )
+                    // どのイベントを何に使うかの判定は ViewerInputRouter(Models/ViewerInputRouting.swift。理由のコメントもそちら。
+                    // 2026-10-11 にテストできる形へ移した)。ここは判定を実行するだけ。
+                    // 振り分け(ViewerInputRouter)に渡す、いまのビューアの状態。
+                    switch ViewerInputRouter.route(input, in: ViewerInputContext(
+                        isThumbnailGridShown: showThumbnailGrid,
+                        isSidePanelFloatingOverlay: self.appState.isSidePanelFloatingOverlay,
+                        isPageInfoPanelShown: isShowingPageInfoPanel,
+                        isEditingText: hostWindow.firstResponder is NSTextView,
+                        isLoupeActive: self.viewModel.isLoupeActive,
+                        pinchZoomFactor: self.viewModel.pinchZoomFactor,
+                        maxPinchZoomFactor: self.viewModel.maxPinchZoomFactor,
+                        isPageAreaScrollable: isPageAreaScrollable,
+                        treatsTrackpadFlickAsWheel: preferences.treatTrackpadFlickAsWheel,
+                        invertsTwoFingerScrolling: preferences.invertTwoFingerScrolling
+                    )) {
+                    case .pass:
+                        return event
+                    case .consume:
+                        return nil
+                    case .mouseMoved:
+                        registerMouseActivity()
+                        return event
+                    case .perform(let action):
+                        perform(action)
+                        return nil
+                    case .closeThumbnailGrid:
+                        showThumbnailGrid = false
+                        return nil
+                    case .moveThumbnailGridCursor(let keyCode):
+                        // ページ一覧の矢印キー。グリッドの並び(左上から右へ)どおりに動かし、そのページを表示する(`GridKeyboardNavigation`)。
+                        if let direction = GridKeyboardNavigation.Direction(keyCode: keyCode), let target = GridKeyboardNavigation.target(
+                           from: thumbnailGridCursor ?? self.viewModel.currentIndex, count: self.viewModel.pageCount,
+                           columns: thumbnailGridColumns, direction: direction
+                           ) {
+                            thumbnailGridCursor = target
+                            self.viewModel.jump(toPageIndex: target)
+                        }
+                        return nil
+                    case .closePageInfoPanel:
+                        isShowingPageInfoPanel = false
+                        return nil
+                    case .trackpadGesture(let invertsScroll):
+                        // トラックパッドの「ページ間をスワイプ」が2本指設定のときの.scrollWheelイベントの並び。ジェスチャー全体で横方向優位だったときだけ、
+                        // 指を離した時点で1回だけホイールの割り当てを実行する(判定は ViewerWheelInput.trackpadGesture。理由のコメントもそちら)。
+                        let phase = event.phase
+                        let deltaX = event.scrollingDeltaX
+                        let deltaY = event.scrollingDeltaY
+                        if let direction = wheelInput.trackpadGesture(phase: phase, deltaX: deltaX, deltaY: deltaY) {
+                            perform(wheelAction(direction))
+                        }
+                        // このぶんの素のスクロールは、通常はイベントをそのまま通してScrollViewに任せる。反転が有効なときだけ肩代わりする
+                        // (performInvertedScrollのコメント参照)。
+                        if invertsScroll,
+                           performInvertedScroll(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY) {
+                            return nil
+                        }
+                        return event
+                    case .wheel(let isInverted, let modifiers, let invertsScroll):
+                        // ホイールのイベント 1 つ。何に使うか(割り当ての実行・1画面送り・ScrollView に任せる)と連続発火の間引きは
+                        // ViewerWheelInput.wheel(理由のコメントもそちら。2026-10-11 にテストできる形へ移した)。
+                        // - Parameter isInverted: 環境設定「2本指スクロールを反転」が、このイベントに効いているか
+                        //   (AppPreferences.invertTwoFingerScrolling参照)。
+                        // - Parameter modifiers: このイベントの修飾キー。nilは「割り当ての対象外」(MouseTrigger.Modifiers.from参照)。
+                        // - Returns: 実際に何か操作を行った(=このイベントをスクロールに使わなかった)かどうか。
+                        //   反転が有効なときの呼び出し側が、「操作したのでスクロールはしない」を判断するために使う。
+                        let handled: Bool
+                        handleScroll: do {
+                            let deltaY = event.scrollingDeltaY
+                            let outcome = wheelInput.wheel(
+                                deltaY: deltaY, isInverted: isInverted, modifiers: modifiers,
+                                isPageAreaScrollable: isPageAreaScrollable, pinchZoomFactor: self.viewModel.pinchZoomFactor,
+                                configuredBehavior: keyBindingStore.wheelBehavior(in: self.viewModel.scalingMode),
+                                metrics: scrollMetrics, now: Date(), action: { wheelAction($0, modifiers: $1) }
+                            )
+                            switch outcome {
+                            case .unhandled:
+                                handled = false
+                                break handleScroll
+                            case .perform(let action):
+                                perform(action)
+                            case .scrollByOneScreen(let forward, let allowPageChange):
+                                scrollByOneScreen(forward: forward, allowPageChange: allowPageChange)
+                            }
+                            handled = true
+                        }
+                        guard invertsScroll else { return event }
+                        // 端でのページ送り判定を先に済ませてから動かす(順番を入れ替えられない。ViewerInputRouter のコメント)。
+                        if !handled { performInvertedScroll(deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY) }
+                        return nil
+                    case .magnify:
+                        // トラックパッドのピンチイン・ピンチアウト(NSEventの.magnify)。
+                        //
+                        // SwiftUIのMagnifyGestureではなくNSEventを直接扱うのは、ページ表示領域がScrollViewと
+                        // ClickZoneArea(素のNSView)を重ねた構成になっており、SwiftUIのジェスチャーだと
+                        // それらとの取り合いになるため。ホイール・スワイプ・キー入力と同じローカルモニタで
+                        // 受けることで、「宛先ウインドウが自分か」「サムネイル一覧/サイドパネル表示中は無視」と
+                        // いった前処理もそのまま共有できる(applyLifecycleHandlers参照)。
+                        //
+                        // event.magnificationは1イベントぶんの**変化量**で、現在の倍率に(1 + magnification)を
+                        // 掛けて積み上げるのが正しい(AppKitのNSScrollView.magnificationも同じ扱い)。倍率へ
+                        // そのまま足し込むと、倍率が上がるほど同じ指の動きに対する変化が相対的に小さくなり、
+                        // 指の動きに表示が付いてこなくなる。
+                        // 拡大鏡(ルーペ)表示中は拡大を拡大鏡に任せ、こちらは何もしない(役割を分ける)。
+                        if !self.viewModel.isLoupeActive,
+                           event.magnification != 0 {
+                            applyPinchZoom(
+                                to: self.viewModel.pinchZoomFactor * (1 + CGFloat(event.magnification)),
+                                anchorInWindow: event.locationInWindow
+                            )
+                        }
+                        return nil
+                    case .smartMagnify:
+                        // トラックパッドの2本指ダブルタップ(スマートズーム、NSEventの.smartMagnify)。
+                        // 等倍なら既定の倍率まで拡大し、拡大中なら等倍へ戻す、というmacOS標準のトグル動作にならう。
+                        //
+                        // 拡大の途中経過をアニメーションさせていないのは、拡大に伴うスクロール位置の確定が
+                        // ScrollViewの中身の大きさの確定を待つ必要がある(PendingZoomAnchor参照)ため、
+                        // アニメーションの各フレームで正しい位置を保証できないからである。
+                        if !self.viewModel.isLoupeActive {
+                            let target: CGFloat = self.viewModel.pinchZoomFactor > 1 ? 1 : Self.smartZoomFactor
+                            applyPinchZoom(to: target, anchorInWindow: event.locationInWindow)
+                        }
+                        return nil
+                    case .swipe:
+                        // トラックパッドの「ページ間をスワイプ」が3本指/4本指設定のときの.swipeイベント。設定がONのときだけ、ホイールと同じ割り当て
+                        // (既定はページ送り)として扱う(間引きと向きの判定は ViewerWheelInput.swipe。理由のコメントもそちら)。
+                        let deltaX = event.deltaX
+                        if let direction = wheelInput.swipe(deltaX: deltaX, isEnabled: preferences.treatTrackpadFlickAsWheel, now: Date()) {
+                            perform(wheelAction(direction))
+                        }
+                        return event
+                    case .zoomIn:
+                        performZoomStep(.zoomIn)
+                        return nil
+                    case .beep:
+                        UserFeedback.beep()
+                        return nil
+                    case .closeLoupe:
+                        self.viewModel.toggleLoupe()
+                        return nil
+                    case .resetPinchZoom:
+                        resetPinchZoom()
+                        return nil
+                    }
+                }
+                // コンテキストメニュー(右クリック、またはControl+左クリック)を起動したクリックの
+                // 位置を検知する専用のローカルモニタ(設計コンセプト8.4節。applyLifecycleHandlersのコメント参照)。
+                //
+                // SwiftUIの.contextMenu(menuItems:)は、そのメニューを表示させたクリックの位置を
+                // クロージャへ渡してくれない。pageAreaは見開き中でも左右のページ画像をまとめて
+                // 1枚のHStackとして描画している(pageArea参照)ため、左右のページを別々の
+                // SwiftUIビューに分けてそれぞれへ.contextMenuを付ける、という手も使えない。
+                // そのため、素のNSEventでクリック自体を(消費せず、通過させたまま)監視し、
+                // pageAreaFrameInWindow(ViewFrameReporterが報告する、pageAreaの
+                // ウインドウ座標系でのフレーム)と突き合わせて、クリックがその左半分・右半分の
+                // どちらで起きたかを覚えておく。実際にメニューが開かれる少し前(mouseDown時点)に
+                // 判定しておき、contextMenuContentが呼ばれる時点ではこの保存済みの値を参照するだけ、
+                // という構成にしている。
+                contextClickMonitor.install(
+                    matching: [.rightMouseDown, .leftMouseDown]
+                ) { (event: NSEvent) -> NSEvent? in
+                    guard let hostWindow = self.hostWindow, event.window === hostWindow else { return event }
+                    guard !showThumbnailGrid, !self.appState.isSidePanelFloatingOverlay else { return event }
+                    guard !isShowingPageInfoPanel else { return event }
+                    let isRightMouseDown: Bool = event.type == .rightMouseDown
+                    let isControlClick: Bool = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
+                    let isContextMenuClick: Bool = isRightMouseDown || isControlClick
+                    guard isContextMenuClick, pageAreaFrameInWindow.width > 0 else { return event }
+                    let localX: CGFloat = event.locationInWindow.x - pageAreaFrameInWindow.minX
+                    let halfWidth: CGFloat = pageAreaFrameInWindow.width / 2
+                    isLastContextClickOnLeftHalf = localX < halfWidth
+                    return event
+                }
             }
-            // handleOnAppear/installScrollMonitor/installContextClickMonitorと同じ理由
-            // (型チェックが長くかかりすぎる不具合対策)で、こちらもprivateメソッドへ
-            // 切り出している。
             .onDisappear {
-                handleOnDisappear()
+                // 各種モニタ・タスクの後始末と、appStateへの後始末。
+                clickZoneArmTask?.cancel()
+                clickZoneArmTask = nil
+                // ボタン・メニューの閉包の届く先を空にする(ViewerActionRelayの型コメント参照)。
+                actionRelay.target = nil
+                removeEventMonitors()
+                clearAppStateBridgesIfStillOwner()
+                // 自分の@StateObjectであるviewModelへ登録した橋渡しも、ここで確実に外す
+                // (applyLifecycleHandlersのonPageBoundaryRequestのコメント参照。appState側と違い、この
+                // viewModelはこのViewerView専用なのでトークンによる持ち主判定は不要)。
+                viewModel.onPageBoundaryRequest = nil
+                viewModel.stopSlideshow()
+                viewModel.closeReadingSync()
+                export.cancelBookExport()
+                // このViewerViewはもう画面に無いので、本1冊ぶんのメモリキャッシュと走っている
+                // 読み込みを明示的に手放す(ViewerViewModel.releaseResourcesのコメント参照)。
+                // clearAppStateBridgesIfStillOwnerと違いトークンで持ち主を判定しないのは、
+                // このviewModelがこのViewerView専用だからで、上のonPageBoundaryRequest等と同じ理由。
+                viewModel.releaseResources()
+                stopCursorAutoHide()
+                toast.dismiss()
+                zoomIndicatorTimer.cancel()
+                windowObservers = []
+                tabGroupObserver.detach()
             }
         // キー入力の検知はonAppear内のNSEventローカルモニタ(.keyDownケース)に統合したため、
         // 以前ここにあった.onKeyPressは削除した(矢印キーがそちらまで届かない不具合があり、
@@ -1050,11 +1101,108 @@ struct ViewerView: View {
         .onChange(of: showThumbnailGrid) { _, newValue in
             thumbnailGridCursor = nil
             if newValue {
-                installThumbnailGridDismissMonitorIfNeeded()
+                // ページ一覧(サムネイルグリッド)パネルを閉じるクリックを拾うNSEventローカルモニタを
+                // 取り付ける。showThumbnailGridがtrueになるたびに呼ばれる。
+                //
+                // ■ 閉じる条件を「画像表示領域のクリック」だけに絞ってある(方針転換。戻さないこと)
+                // 以前は逆で、「パネルの外側でありさえすれば、タイトルバー・メニューバー・他の
+                // qooViewerウインドウ・**他のアプリ**を含めどこをクリックしても閉じる」実装だった
+                // (そのために、ここのローカルモニタに加えてグローバルモニタと、メニューの追跡開始を
+                // 見る監視〈mainZStack〉まで置いていた)。これは当時のユーザー要望どおり
+                // だったが、実際に使うと「閉じたくない場面」で必ず閉じてしまうという指摘を受けた:
+                //   ・サイドパネルでフォルダやページを選ぼうとしてクリックした
+                //   ・環境設定ウインドウでサムネイルの大きさを調整しようとした
+                //   ・別のアプリへ切り替えて戻ってきた
+                // そこで、閉じる操作を次の3つだけに限定する(ユーザー要望):
+                //   1. サムネイルのクリック(そのページへジャンプして閉じる。ThumbnailGridViewのButton)
+                //   2. パネル内の余白のクリック(何もせず閉じる。ThumbnailGridViewの.onTapGesture)
+                //   3. **画像表示領域**のクリック(このモニタが担当)
+                // ツールバー・プログレスバー・タイトルバー・メニューバー・サイドパネル・他ウインドウ・
+                // 他アプリは、どれも閉じる条件にならない(ホバーで画像表示エリアの上に浮かせている
+                // サイドパネルも含む。下のsidePanelScreenFrameの除外を参照)。
+                //
+                // ■ このモニタが担当するのは3番だけ
+                // 1・2はパネル自身のSwiftUIのジェスチャーで完結している。3を透明な背景レイヤー
+                // (ThumbnailGridBackdropView)側で判定しないのは、あのレイヤーがツールバー/
+                // プログレスバーも含むビューア全体を覆っており、SwiftUIのタップジェスチャーだけでは
+                // 「画像表示領域の上かどうか」を区別できないため。スクリーン座標同士の比較にすれば、
+                // ウインドウ座標系の向きの違いを気にせず一箇所で書ける。
+                //
+                // 中ボタン(.otherMouseDown)も対象にしている。中ボタンに「ページ一覧を表示/非表示」を
+                // 割り当てた場合、それで開いたパネルを同じ操作で閉じられるようにするため。
+                // ボタンを離す側(.leftMouseUp/.otherMouseUp)を見ているのは、パネルの**上での**
+                // ドラッグジェスチャーを拾うため(applyLifecycleHandlers参照)。
+                thumbnailGridDismissMonitor.install(
+                    matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .otherMouseUp]
+                ) { event in
+                    switch event.type {
+                    case .leftMouseUp, .otherMouseUp:
+                        // ページ一覧パネルの**上で**行われたドラッグジェスチャーが「ページ一覧を表示/非表示」に
+                        // 割り当てられていれば、パネルを閉じる。
+                        //
+                        // パネルはビューアのほぼ全面を覆うため、「パネルの外側を押したら閉じる」経路だけでは、
+                        // ジェスチャーで開いた人が同じジェスチャーで閉じられる余地がほとんど残らない
+                        // (ユーザー要望: 設定したマウスジェスチャーで閉じられるようにしたい)。パネルの上を
+                        // なぞる操作は他に意味を持たないため、ここで拾う。
+                        //
+                        // 割り当てられている操作がページ一覧でなければ何もしない ― 別の操作(ページ送りなど)を
+                        // 割り当てたジェスチャーが、パネルを閉じるだけの操作に化けてしまわないようにするため。
+                        // 30ポイントに満たない動き(=クリック)も対象外で、サムネイルを選ぶ操作は妨げない。
+                        if let press = thumbnailGridGesturePressBox.press {
+                            thumbnailGridGesturePressBox.press = nil
+                            if press.button.eventButtonNumber == event.buttonNumber {
+                                let location = NSEvent.mouseLocation
+                                if let direction = MouseTrigger.DragDirection.from(
+                                   dx: location.x - press.location.x,
+                                   dy: location.y - press.location.y,
+                                   duration: event.timestamp - press.timestamp
+                                   ),
+                                   let modifiers = MouseTrigger.Modifiers.from(event.modifierFlags, allowsShift: true) {
+                                    let action = keyBindingStore.resolvedDragAction(
+                                        button: press.button, direction: direction, modifiers: modifiers,
+                                        in: viewModel.scalingMode
+                                    )
+                                    if action == .showThumbnailGrid {
+                                        showThumbnailGrid = false
+                                    }
+                                }
+                            }
+                        }
+                    default:
+                        // 自分のウインドウ宛て以外(他のqooViewerウインドウ、環境設定ウインドウ、
+                        // ファイル選択パネルなど)は一切見ない。
+                        guard let hostWindow, event.window === hostWindow else { return event }
+                        // ウインドウを前に出すだけのクリックでは閉じない(WindowActivationClickFilter。2026-10-07)。
+                        guard !WindowActivationClickFilter.shared.isActivationClick(event) else { return event }
+                        let location = NSEvent.mouseLocation
+                        guard !thumbnailPanelScreenFrame.contains(location) else {
+                            // パネルの上での押下は、ドラッグジェスチャーの起点として覚えておく。
+                            thumbnailGridGesturePressBox.press = MouseTrigger.Button.allCases
+                                .first { $0.eventButtonNumber == event.buttonNumber }
+                                .map { (location, event.timestamp, $0) }
+                            return event
+                        }
+                        thumbnailGridGesturePressBox.press = nil
+                        guard pageAreaScreenFrame.contains(location) else { return event }
+                        // ホバーで浮かせたサイドパネルは、画像表示エリアの**上に重なって**描かれる
+                        // (ContentView.windowContent参照)。座標だけで判定すると、そのパネルの行を
+                        // クリックしただけでページ一覧が閉じてしまう ―― この関数のコメントで
+                        // 「閉じてほしくない」と明記した場面そのものになる。浮いている間だけ、
+                        // パネルの矩形を除外する(常時表示のときはそもそも画像表示エリアの外にある)。
+                        if appState.isSidePanelFloatingOverlay,
+                           appState.sidePanelScreenFrame.contains(location) {
+                            return event
+                        }
+                        showThumbnailGrid = false
+                    }
+                    // イベント自体は消費しない。閉じるかどうかと、そのクリックが本来届くべき先へ
+                    // 届くかどうかは別の話であるため(タイトルバーのボタン操作などを妨げない)。
+                    return event
+                }
             } else {
                 thumbnailGridDismissMonitor.remove()
             }
-        }
+        }))
     }
 
     /// スライドショー実行中/ルーペ表示中/表示モード/読み方向/拡大縮小モードが変わるたびに、
@@ -1113,8 +1261,27 @@ struct ViewerView: View {
             appState.updateCurrentPageIndex(newValue)
             syncShownSpread()
             syncMenuCheckmarkState()
-            // 新しいページは必ず読み始め側の隅から表示する(beginPageEntryScroll参照)。
-            beginPageEntryScroll()
+            // 新しいページは必ず読み始め側の隅から表示する(applyPageChangeHandlers参照)。
+            // ページが変わった瞬間に、読み始め側の隅へスクロールする(cooViewerのfirstScroll相当)。
+            //
+            // バグ修正(実機で確認): これは**2段構え**にする必要がある。ページ番号が変わった時点では、
+            // まだ新しいページの画像がレイアウトへ反映されておらず、NSScrollViewのdocumentViewは
+            // 前のページの大きさのままだからである。右開きの本で縦長ページ(横の可動量ゼロ)から
+            // 横長ページ(単ページ幅に合わせると可動量=画面幅)へ進むと、ここでの「右端へ」という指示が
+            // 可動量ゼロでクランプされてx=0になり、左半分から表示が始まってしまっていた。
+            // DispatchQueue.main.asyncで1回遅らせるだけでは足りないことも実機で確認している。
+            //
+            // そこで、ここでの即時の位置合わせ(前後のページで大きさが同じならこれで確定)に加えて、
+            // documentViewの大きさが実際に変わった通知(ScrollViewAccessor.onDocumentFrameChange)を
+            // 受けてから、pageAreaで確定させる。
+            pageEntryAtEnd = pendingPageEntryAtEnd
+            pendingPageEntryAtEnd = false
+            // ページが変わるとピンチ拡大は解除される(ViewerViewModel.currentIndexのdidSet)ため、
+            // 拡大の位置合わせの予約も一緒に捨てる。
+            pendingZoomAnchor = nil
+            // 可動範囲が確定したら改めて合わせ直すため、このページの「済み」印を外す。
+            lastPageEntryScrollIndex = nil
+            scrollToPageCorner(atEnd: pageEntryAtEnd)
         }
         // hasPartnerPageDisplayed(Layoutメニューの「見開き表示中は左右2ページ分の項目に分ける」
         // 判定)はcurrentImages.count(実際に表示中の枚数)にも依存するが、以前はcurrentIndexの
@@ -1136,7 +1303,9 @@ struct ViewerView: View {
         }
         // 本を開いたまま環境設定でピンチ拡大の上限が引き下げられたら、今の拡大率もそこまで下げる。
         .onChange(of: preferences.maxPinchZoomPercent) { _, _ in
-            viewModel.clampPinchZoomToCurrentLimit()
+            // 環境設定の上限が拡大中に引き下げられた場合に、現在の倍率をその上限まで下げる
+            // (ViewerViewが環境設定の変更を受けて呼ぶ)。
+            viewModel.setPinchZoomFactor(viewModel.pinchZoomFactor)
         }
         // 範囲を尋ねている対象のページが並びから消えたら、保留も捨てる(2026-10-04 のレビュー R2-3)。ダイアログは
         // `isPresented` の get が false になって閉じるが、SwiftUI は set を呼ばないので保留が残り、ページが並びに戻ると
@@ -1164,7 +1333,7 @@ struct ViewerView: View {
             // 「ブックマークの編集」は、以前はここに.sheetとして表示していたが、
             // 当時の「お気に入りの整理」ウインドウと見た目・操作感を揃えるため、独立ウインドウ
             // (Window("Edit Bookmarks", id: "editBookmarks"))へ変更した。表示自体は
-            // showBookmarkEditor()がopenWindowで行う(BookmarkEditorWindow.swift参照)。
+            // performがopenWindowで行う(BookmarkEditorWindow.swift参照)。
             // 環境設定「閲覧中の動作」の「最初のページで」「最後のページで」が「毎回確認」の
             // ときに、境界に達したその場で残りの選択肢を選ばせるシート
             // (ViewerViewModel.pendingBoundaryPrompt / PageBoundaryChoiceSheet参照)。
@@ -1218,7 +1387,48 @@ struct ViewerView: View {
                         MenuBarMenuGate.shared.run(
                             "ViewerView.exportCompletion-\(ObjectIdentifier(view.viewModel))"
                         ) {
-                            relay.send { $0.finishOpenBookExport(format: format) }
+                            relay.send { view in
+                                // 1冊の書き出しが成功したあとの後始末(環境設定「レイアウト」)。
+                                // 保存データ・履歴を設定に従って片付けてから、「書き出したあとの動作」へ進む。
+                                // 書き出した本についてアプリが保存しているものを、環境設定「レイアウト」に従って片付ける。
+                                // DBへ書かない本(シークレットウインドウ・その場限りの本)では、そもそも消すものが無いので何もしない。
+                                let viewModel = view.viewModel
+                                let preferences = view.preferences
+                                let bookmarkStore = view.bookmarkStore
+                                let layoutStore = view.layoutStore
+                                let metadataStore = view.metadataStore
+                                let recentFilesStore = view.recentFilesStore
+                                if !viewModel.skipsPersistence {
+                                    let book = viewModel.book
+                                    if preferences.bookExportDataCleanup(for: format) == .delete {
+                                        // レイアウトは狭義のものだけ。コレクション表紙・切り出し位置は残す(コレクションの所属を残すのと揃える。2026-10-04 の
+                                        // 監査 BE-2 / §3 の決定 7。以前は行ごと消していた。BookDataDeletion)。
+                                        BookDataDeletion.deleteAfterExport(
+                                            forBookID: book.id, bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore
+                                        )
+                                        // 読書位置(BookReadingState)の行はビューアに消させる(以後そのビューアが書かないように。
+                                        // ViewerViewModel.discardReadingState()参照)。
+                                        viewModel.discardReadingState()
+                                    }
+                                    if preferences.bookExportHistoryCleanup(for: format) == .delete {
+                                        // 履歴の項目はブックマークとパスで照合する(RecentFilesStore.remove(_:)参照)。
+                                        // 同じ実体を指す項目が複数入っていることがあるので、一致するものをまとめて渡す。
+                                        // 比べるのは窓口 A の鍵(文字列だけ。`standardizedFileURL` は `/private` の扱いが実在に依り、ファイルに触る ―― 2026-12-13 の
+                                        // レビューの L6a。それより前は、`URL(fileURLWithPath:)` が項目ごとに lstat して応答しない共有の項目で止まった ―― 2026-10-06 の
+                                        // 応答性の点検 R3-8)。
+                                        let key = PlaceKey(book.sourceURL)
+                                        let matches = recentFilesStore.entries.filter { PlaceKey(path: $0.path) == key }
+                                        recentFilesStore.remove(matches)
+                                    }
+                                }
+
+                                let behavior = preferences.bookExportCompletionBehavior
+                                if behavior == .ask {
+                                    view.export.isShowingCompletionPrompt = true
+                                } else {
+                                    view.performExportCompletionBehavior(behavior)
+                                }
+                            }
                         }
                     }
                 }
@@ -1288,7 +1498,11 @@ struct ViewerView: View {
             if let pending = pendingLayoutStateChange, let pageIndex = pendingLayoutPageIndex {
                 ChoiceListSheet<LayoutPropagationScope?>(
                     titleKey: "Apply Layout Change To…",
-                    choices: availableScopes(forPageIndex: pageIndex).map { .init(id: $0, titleKey: $0.titleKey) }
+                    // pending.pageIndexを基準に、伝播範囲選択ダイアログ(applyLayoutAlerts参照)へ渡す選択肢を
+                    // 絞り込む。規則そのものは`LayoutPropagationScope.available(forIndex:lastIndex:)`にあり、
+                    // ここが決めるのは「どの空間の位置で見るか」だけ ―― この画面は**今開いている本の
+                    // ページ番号**で見る(BookmarkListViewの同じ選択肢は読書順で見る)。
+                    choices: LayoutPropagationScope.available(forIndex: pageIndex, lastIndex: self.viewModel.book.pages.count - 1).map { .init(id: $0, titleKey: $0.titleKey) }
                         + [.init(id: nil, titleKey: "Cancel")],
                     cancelID: nil
                 ) { chosen in
@@ -1658,8 +1872,16 @@ struct ViewerView: View {
         let clickedPageIndex = infoContextPageIndex
         if partnerPageIndex != nil {
             let isClickedPageBookmarked = viewModel.bookmarks.contains { $0.pageIndex == clickedPageIndex }
+            // コンテキストメニューのブックマーク項目(見開き表示中)のラベル文言。クリックした側
+            // と、そのページが既にブックマーク済みかどうかで4通りに切り替える。
+            let title: LocalizedStringKey = switch (isClickedPageBookmarked, isLastContextClickOnLeftHalf) {
+            case (true, true): "Remove Left Page from Bookmarks"
+            case (true, false): "Remove Right Page from Bookmarks"
+            case (false, true): "Add Left Page to Bookmarks"
+            case (false, false): "Add Right Page to Bookmarks"
+            }
             Button(
-                bookmarkContextMenuTitle(isLeft: isLastContextClickOnLeftHalf, isBookmarked: isClickedPageBookmarked),
+                title,
                 action: relayed { $0.toggleBookmark(atIndex: clickedPageIndex) })
             .disabled(viewModel.recording == .discarded)
         } else {
@@ -1702,7 +1924,18 @@ struct ViewerView: View {
 
                 Divider()
 
-                layoutStateMenuItems(forPageIndex: clickedPageIndex)
+                // レイアウトサブメニュー(コンテキストメニュー・メニューバー共通の構成)の、1ページ分の
+                // 項目群(設計コンセプト3.2節)。「レイアウト情報を削除する」は、既にそのページへ
+                // レイアウト上書きが設定されている場合のみ表示する。
+                let relay = actionRelay
+                PageLayoutMenuItems(hasOverride: viewModel.hasPageLayoutOverride(atIndex: clickedPageIndex), set: { state in
+                    relay.send {
+                        $0.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: clickedPageIndex, state: state, in: $0.viewModel)
+                    }
+                }, clear: relayed {
+                    $0.viewModel.clearPageLayout(atIndex: clickedPageIndex)
+                    $0.syncMenuCheckmarkState()
+                })
             }
         }
 
@@ -1712,7 +1945,11 @@ struct ViewerView: View {
         if !viewModel.canRotatePages {
             DisabledSubmenu("Rotate Image")
         } else {
-            Menu("Rotate Image") { rotationMenuItems(forPageIndex: clickedPageIndex) }
+            Menu("Rotate Image") {
+                PageRotationMenuItems(hasOverride: viewModel.hasPageRotationOverride(atIndex: clickedPageIndex)) { [relay = actionRelay] command in
+                    relay.send { $0.rotatePage(atIndex: clickedPageIndex, command) }
+                }
+            }
         }
 
         Divider()
@@ -1847,27 +2084,6 @@ struct ViewerView: View {
         return Toggle(title, isOn: Binding(get: { [weak viewModel] in viewModel.map(isOn) ?? false }, set: { _ in toggle() }))
     }
 
-    /// レイアウトサブメニュー(コンテキストメニュー・メニューバー共通の構成)の、1ページ分の
-    /// 項目群(設計コンセプト3.2節)。「レイアウト情報を削除する」は、既にそのページへ
-    /// レイアウト上書きが設定されている場合のみ表示する。
-    private func layoutStateMenuItems(forPageIndex pageIndex: Int) -> some View {
-        let relay = actionRelay
-        return PageLayoutMenuItems(hasOverride: viewModel.hasPageLayoutOverride(atIndex: pageIndex), set: { state in
-            relay.send { $0.pendingLayoutStateChange = PendingLayoutStateChange(pageIndex: pageIndex, state: state, in: $0.viewModel) }
-        }, clear: relayed {
-            $0.viewModel.clearPageLayout(atIndex: pageIndex)
-            $0.syncMenuCheckmarkState()
-        })
-    }
-
-    /// 「画像を回転」サブメニュー(右クリックメニュー)の、1ページ分の項目(PageRotationMenuItems。メニューバーと同じ)。
-    private func rotationMenuItems(forPageIndex pageIndex: Int) -> some View {
-        let relay = actionRelay
-        return PageRotationMenuItems(hasOverride: viewModel.hasPageRotationOverride(atIndex: pageIndex)) { command in
-            relay.send { $0.rotatePage(atIndex: pageIndex, command) }
-        }
-    }
-
     /// ページを回す(右クリックメニュー・メニューバー共通の入口)。
     fileprivate func rotatePage(atIndex pageIndex: Int, _ command: PageRotationCommand) {
         let viewModel = viewModel
@@ -1940,33 +2156,6 @@ struct ViewerView: View {
         return highResolution
     }
 
-    /// 拡大鏡(ルーペ)が実際に使う「スロット列」と「各スロットの表示幅」の組。見開き中に実画像が
-    /// 2枚とも表示されている場合は、境目をまたいだ拡大ができるよう、2枚を結合した1枚の高解像度
-    /// 画像(viewModel.loupeCombinedSourceImage、ViewerViewModel.scheduleHighResolutionSourceLoad参照)を
-    /// 単一のスロットとして返す(ユーザー報告: 拡大鏡が見開きの境目をまたげない)。単ページ表示中・
-    /// EPUB由来の空白スロットを含む見開き中(displaySlots.count != 2相当、currentImages.count != 2
-    /// で判定)は、従来通りページごとに別々のスロットとして扱う。
-    ///
-    /// pageArea(GeometryReader)のローカル変数に依存する値(orderedSlots・スケール後の表示幅)を
-    /// 引数で受け取る通常のSwift関数にしてある。同じ処理をpageArea内のSwiftUI ViewBuilder
-    /// クロージャに直接(if/elseの代入文として)書くと、SwiftUIの結果ビルダーがView生成の
-    /// buildEitherとして解釈しようとしてコンパイルエラーになるため、分岐そのものをViewBuilder
-    /// コンテキストの外に出す必要がある。
-    private func loupeLayout(
-        for orderedSlots: [SpreadPageSlot],
-        referenceHeight: CGFloat,
-        scale: CGFloat,
-        mirrorAspectRatio: CGFloat
-    ) -> (slots: [SpreadPageSlot], slotWidths: [CGFloat]) {
-        let displaySlotWidths = orderedSlots.map {
-            displayWidth(for: $0, atHeight: referenceHeight, mirrorAspectRatio: mirrorAspectRatio) * scale
-        }
-        if viewModel.currentImages.count == 2, let combined = viewModel.loupeCombinedSourceImage {
-            return ([.image(combined)], [displaySlotWidths.reduce(0, +)])
-        }
-        return (orderedHighResolutionSlots, displaySlotWidths)
-    }
-
     /// 表示順(画面上の左→右)に並んだ画像配列から、見開きスロット列を組み立てる共通ロジック。
     /// orderedCurrentSlots/orderedHighResolutionSlotsの両方で使う(orderedCurrentSlotsのコメント
     /// 参照。空白スロットの挿入条件はどちらも同じ画像枚数・同じcurrentSoleImageForcedSpreadPosition
@@ -2024,21 +2213,29 @@ struct ViewerView: View {
             // 実画像のアスペクト比をそのまま流用する(相方が実在すればこのくらいの幅になる
             // はず、という近似。実際の本の見開きで白紙ページが対向ページと同じ判型になるのに
             // 近い見た目にするため)。
-            let mirrorAspectRatio = referenceAspectRatio(for: orderedSlots)
+            // スロット列の中に含まれる実画像のうち、最初に見つかったもののアスペクト比(幅/高さ)。
+            // 空白スロットの幅を決めるための近似値として使う(orderedCurrentSlots参照)。
+            // 実画像が1枚も無い場合は1(正方形)を返すが、この関数はorderedCurrentSlotsが空白を
+            // 生成する条件(必ず実画像が1枚存在する)の下でしか意味を持たないため、実際には
+            // 起こらない。
+            let mirrorAspectRatio = PageAreaLayout.referenceAspectRatio(for: orderedSlots.map(\.layoutSlot))
 
-            // 拡大鏡(ルーペ)が実際に使うスロット列・各スロットの表示幅。GeometryReaderの
-            // ローカル変数(orderedSlots/referenceHeight/scale/mirrorAspectRatio)に依存するため
-            // pageArea外の独立したcomputed varには切り出せず、ここで計算する。if/elseの分岐を
-            // 素の代入文としてViewBuilderのクロージャ内に直接書くと、SwiftUIの結果ビルダーが
-            // これをView生成のbuildEitherとして解釈しようとしてコンパイルエラーになるため、
-            // 分岐自体は通常のSwift関数(loupeLayout(for:referenceHeight:scale:mirrorAspectRatio:))
-            // に切り出し、ここでは単純な関数呼び出しの代入文として扱う。
-            let loupeLayout = loupeLayout(
-                for: orderedSlots,
-                referenceHeight: referenceHeight,
-                scale: scale,
-                mirrorAspectRatio: mirrorAspectRatio
-            )
+            // 拡大鏡(ルーペ)が実際に使う「スロット列」と「各スロットの表示幅」の組。見開き中に実画像が
+            // 2枚とも表示されている場合は、境目をまたいだ拡大ができるよう、2枚を結合した1枚の高解像度
+            // 画像(viewModel.loupeCombinedSourceImage、ViewerViewModel.scheduleHighResolutionSourceLoad参照)を
+            // 単一のスロットとして返す(ユーザー報告: 拡大鏡が見開きの境目をまたげない)。単ページ表示中・
+            // EPUB由来の空白スロットを含む見開き中(displaySlots.count != 2相当、currentImages.count != 2
+            // で判定)は、従来通りページごとに別々のスロットとして扱う。
+            //
+            let displaySlotWidths = orderedSlots.map {
+                displayWidth(for: $0, atHeight: referenceHeight, mirrorAspectRatio: mirrorAspectRatio) * scale
+            }
+            let loupeLayout: (slots: [SpreadPageSlot], slotWidths: [CGFloat]) =
+                if viewModel.currentImages.count == 2, let combined = viewModel.loupeCombinedSourceImage {
+                    ([.image(combined)], [displaySlotWidths.reduce(0, +)])
+                } else {
+                    (orderedHighResolutionSlots, displaySlotWidths)
+                }
 
             // 描画にだけ使うスロット列(ピンチ拡大中は高解像度版に差し替わる。renderSlots(for:)
             // 参照)。幅・高さの計算には引き続き表示用のorderedSlotsを使う。
@@ -2113,7 +2310,26 @@ struct ViewerView: View {
                                         // 呼ばれても害はない)。
                                         applyPendingZoomAnchorIfNeeded()
                                     },
-                                    onDocumentFrameChange: { handleDocumentFrameChange() }
+                                    onDocumentFrameChange: {
+                                        // ScrollViewの中身(documentView)の大きさが変わったときの処理。
+                                        // 「ページを表示し始めるときの位置合わせ」と「ピンチ拡大に伴う位置合わせ」は、どちらも
+                                        // この通知(=可動範囲が確定した瞬間)を待たなければ正しく決まらない
+                                        // (applyPageChangeHandlers/applyPinchZoom参照)。
+                                        //
+                                        // ピンチ拡大側を先に見る。拡大した直後に読み始めの隅へ飛ばされては、拡大した意味が
+                                        // 無くなってしまうため。
+                                        if applyPendingZoomAnchorIfNeeded() { return }
+                                        // documentViewの大きさが変わり、可動範囲が確定したあとの位置合わせ
+                                        // (applyPageChangeHandlersのコメント参照)。本を開いた直後(まだ1枚も表示していない状態から
+                                        // 最初のページが出た瞬間)も、ページ番号が変化しないためこちらが受け持つ。
+                                        //
+                                        // lastPageEntryScrollIndexにより、同じページについて2回は行わない。これにより、
+                                        // ウインドウのリサイズでdocumentViewの大きさが変わっても、読者のスクロール位置を
+                                        // 勝手に先頭へ戻してしまうことはない。
+                                        guard lastPageEntryScrollIndex != viewModel.currentIndex else { return }
+                                        lastPageEntryScrollIndex = viewModel.currentIndex
+                                        scrollToPageCorner(atEnd: pageEntryAtEnd)
+                                    }
                                 )
                             )
                     }
@@ -2145,10 +2361,19 @@ struct ViewerView: View {
                     ForEach([MouseTrigger.Zone.leftHalf, .rightHalf], id: \.self) { zone in
                         ClickZoneArea(
                             onClick: { button, modifiers in
-                                perform(clickAction(button: button, zone: zone, modifiers: modifiers))
+                                // 今の表示モードで、このボタン・位置・修飾キーの組み合わせに割り当てられている操作。
+                                // 位置指定が「全体」より優先される(KeyBindingStore.resolvedClickAction参照)。
+                                perform(keyBindingStore.resolvedClickAction(
+                                    button: button, zone: zone, modifiers: modifiers, in: viewModel.scalingMode
+                                ))
                             },
                             onGesture: { button, direction, modifiers in
-                                perform(dragAction(button: button, direction: direction, modifiers: modifiers))
+                                // 今の表示モードで、このボタン・向き・修飾キーのドラッグジェスチャーに
+                                // 割り当てられている操作。ジェスチャーは位置(画面の左右)を区別しない
+                                // (MouseTrigger のコメント参照)。
+                                perform(keyBindingStore.resolvedDragAction(
+                                    button: button, direction: direction, modifiers: modifiers, in: viewModel.scalingMode
+                                ))
                             },
                             isDragScrollEnabled: isPageAreaScrollable
                         )
@@ -2209,15 +2434,6 @@ struct ViewerView: View {
         PageAreaLayout.displayWidth(
             for: slot.layoutSlot, atHeight: height, mirrorAspectRatio: mirrorAspectRatio
         )
-    }
-
-    /// スロット列の中に含まれる実画像のうち、最初に見つかったもののアスペクト比(幅/高さ)。
-    /// 空白スロットの幅を決めるための近似値として使う(orderedCurrentSlots参照)。
-    /// 実画像が1枚も無い場合は1(正方形)を返すが、この関数はorderedCurrentSlotsが空白を
-    /// 生成する条件(必ず実画像が1枚存在する)の下でしか意味を持たないため、実際には
-    /// 起こらない。
-    private func referenceAspectRatio(for slots: [SpreadPageSlot]) -> CGFloat {
-        PageAreaLayout.referenceAspectRatio(for: slots.map(\.layoutSlot))
     }
 
     private func totalContentSize(for slots: [SpreadPageSlot], referenceHeight: CGFloat) -> CGSize {
@@ -2364,9 +2580,9 @@ struct ViewerView: View {
     /// ピンチ拡大の前後で「カーソルの下にあった画像上の点」を動かさないための予約。
     ///
     /// 拡大率を変えた直後の時点では、ScrollViewの中身(documentView)はまだ拡大前の大きさの
-    /// ままで、可動範囲も広がっていない。そのため位置合わせは、beginPageEntryScrollと同じ
+    /// ままで、可動範囲も広がっていない。そのため位置合わせは、applyPageChangeHandlersと同じ
     /// 2段構え ― その場で1回(前後で大きさが変わらないならこれで確定)+ 中身の大きさが実際に
-    /// 変わった通知を受けてからもう1回(handleDocumentFrameChange)― で行う必要がある。
+    /// 変わった通知を受けてからもう1回(pageArea)― で行う必要がある。
     private struct PendingZoomAnchor {
         /// 拡大の中心にしたい点。倍率1のときの画像上の座標(画素単位、左上が原点)で持つ。
         let contentPoint: CGPoint
@@ -2407,63 +2623,27 @@ struct ViewerView: View {
         return PageLayoutMetrics(contentSize: contentSize, baseScale: baseScale, viewportSize: viewport)
     }
 
-    /// ウインドウ座標系の点を、ページ表示領域の左上を原点とする座標へ変換する。
-    /// 表示領域の外(ツールバーの上など)、または位置が分からない場合はnil。
-    /// AppKitのウインドウ座標はウインドウ最下端が原点でY軸が上向きのため、上下を反転させる。
-    private func viewportPoint(forWindowPoint point: CGPoint?) -> CGPoint? {
-        guard let point, pageAreaFrameInWindow.contains(point) else { return nil }
-        return CGPoint(
-            x: point.x - pageAreaFrameInWindow.minX,
-            y: pageAreaFrameInWindow.maxY - point.y
-        )
-    }
-
-    /// ページ表示領域の中の点(左上が原点)を、倍率1のときの画像上の点へ変換する。
-    private func contentPoint(
-        forViewportPoint viewportPoint: CGPoint,
-        metrics: PageLayoutMetrics,
-        zoomFactor: CGFloat
-    ) -> CGPoint {
-        let scale = metrics.scale(zoomFactor: zoomFactor)
-        guard scale > 0 else { return .zero }
-        let scrollContent = scrollContentSize(
-            contentSize: metrics.contentSize, scale: scale, viewport: metrics.viewportSize
-        )
-        // ScrollViewを使っていない(=「画面内に収める」で等倍)ときは、スクロール位置は常に原点。
-        // このときのweak参照(scrollGeometryBox.scrollView)は当てにしない。
-        let scrollPosition = isPageAreaScrollable
-            ? (ScrollViewBounds(scrollGeometryBox.scrollView)?.position ?? .zero)
-            : .zero
-        return PageAreaLayout.contentPoint(
-            atViewportPoint: viewportPoint, scrollPosition: scrollPosition, contentSize: metrics.contentSize,
-            scale: scale, scrollContentSize: scrollContent
-        )
-    }
-
-    /// 予約(PendingZoomAnchor)を満たすスクロール位置。実際の可動範囲へのクランプは
-    /// ScrollViewBounds.scroll(to:)が行うため、ここでは範囲外の値になっても構わない。
-    private func scrollTarget(for anchor: PendingZoomAnchor, metrics: PageLayoutMetrics) -> CGPoint {
-        let scale = metrics.scale(zoomFactor: viewModel.pinchZoomFactor)
-        let scrollContent = scrollContentSize(
-            contentSize: metrics.contentSize, scale: scale, viewport: metrics.viewportSize
-        )
-        return PageAreaLayout.scrollTarget(
-            showing: anchor.contentPoint, atViewportPoint: anchor.viewportPoint, contentSize: metrics.contentSize,
-            scale: scale, scrollContentSize: scrollContent
-        )
-    }
-
     /// 予約どおりの位置へスクロールする。まだScrollViewが存在しない(「画面内に収める」から
     /// 拡大し始めた直後)場合はfalseを返し、呼び出し側は次の機会を待つ。
     @discardableResult
     private func applyZoomAnchor(_ anchor: PendingZoomAnchor) -> Bool {
         guard let metrics = currentPageLayoutMetrics,
               let bounds = ScrollViewBounds(scrollGeometryBox.scrollView) else { return false }
-        bounds.scroll(to: scrollTarget(for: anchor, metrics: metrics))
+        // 予約(PendingZoomAnchor)を満たすスクロール位置。実際の可動範囲へのクランプは
+        // ScrollViewBounds.scroll(to:)が行うため、ここでは範囲外の値になっても構わない。
+        let scale = metrics.scale(zoomFactor: viewModel.pinchZoomFactor)
+        let scrollContent = scrollContentSize(
+            contentSize: metrics.contentSize, scale: scale, viewport: metrics.viewportSize
+        )
+        let scrollTarget = PageAreaLayout.scrollTarget(
+            showing: anchor.contentPoint, atViewportPoint: anchor.viewportPoint, contentSize: metrics.contentSize,
+            scale: scale, scrollContentSize: scrollContent
+        )
+        bounds.scroll(to: scrollTarget)
         return true
     }
 
-    /// ScrollViewの中身の大きさが確定したあとの位置合わせ(handleDocumentFrameChangeと、
+    /// ScrollViewの中身の大きさが確定したあとの位置合わせ(pageAreaと、
     /// ScrollViewAccessorのonResolveから呼ばれる)。実際に位置を合わせたらtrueを返す。
     @discardableResult
     private func applyPendingZoomAnchorIfNeeded() -> Bool {
@@ -2475,7 +2655,7 @@ struct ViewerView: View {
         guard applyZoomAnchor(anchor) else { return false }
         pendingZoomAnchor = nil
         // 「画面内に収める」を拡大したことでScrollViewが初めて現れた場合、このページについては
-        // まだ読み始め位置合わせ(finishPageEntryScrollIfNeeded)が済んでいない扱いになっている。
+        // まだ読み始め位置合わせ(pageArea)が済んでいない扱いになっている。
         // 済んだことにしておかないと、この後ウインドウをリサイズしたときなどに、拡大して見て
         // いた場所から読み始めの隅へ引き戻されてしまう。
         lastPageEntryScrollIndex = viewModel.currentIndex
@@ -2490,18 +2670,46 @@ struct ViewerView: View {
     private func applyPinchZoom(to rawFactor: CGFloat, anchorInWindow: CGPoint?) {
         guard let metrics = currentPageLayoutMetrics else { return }
         let previousZoomFactor = viewModel.pinchZoomFactor
-        let viewportPoint = viewportPoint(forWindowPoint: anchorInWindow)
-            ?? CGPoint(x: metrics.viewportSize.width / 2, y: metrics.viewportSize.height / 2)
+        // 中心にする点を、ページ表示領域の左上を原点とする座標へ変換する。表示領域の外(ツールバーの上など)、または位置が分からない場合は
+        // 表示領域の中央。AppKitのウインドウ座標はウインドウ最下端が原点でY軸が上向きのため、上下を反転させる。
+        var viewportPoint = CGPoint(x: metrics.viewportSize.width / 2, y: metrics.viewportSize.height / 2)
+        if let anchorInWindow, pageAreaFrameInWindow.contains(anchorInWindow) {
+            viewportPoint = CGPoint(
+                x: anchorInWindow.x - pageAreaFrameInWindow.minX, y: pageAreaFrameInWindow.maxY - anchorInWindow.y)
+        }
         // 中心にしたい点は、必ず「拡大する前」の状態で求めておく。
-        let contentPoint = contentPoint(
-            forViewportPoint: viewportPoint, metrics: metrics, zoomFactor: previousZoomFactor
-        )
+        // ページ表示領域の中の点(左上が原点)を、倍率1のときの画像上の点へ変換する。
+        let contentPoint: CGPoint
+        let scale = metrics.scale(zoomFactor: previousZoomFactor)
+        if scale > 0 {
+            let scrollContent = scrollContentSize(
+                contentSize: metrics.contentSize, scale: scale, viewport: metrics.viewportSize
+            )
+            // ScrollViewを使っていない(=「画面内に収める」で等倍)ときは、スクロール位置は常に原点。
+            // このときのweak参照(scrollGeometryBox.scrollView)は当てにしない。
+            let scrollPosition = isPageAreaScrollable
+                ? (ScrollViewBounds(scrollGeometryBox.scrollView)?.position ?? .zero)
+                : .zero
+            contentPoint = PageAreaLayout.contentPoint(
+                atViewportPoint: viewportPoint, scrollPosition: scrollPosition, contentSize: metrics.contentSize,
+                scale: scale, scrollContentSize: scrollContent
+            )
+        } else {
+            contentPoint = .zero
+        }
 
         viewModel.setPinchZoomFactor(rawFactor)
         let zoomFactor = viewModel.pinchZoomFactor
         guard zoomFactor != previousZoomFactor else { return }
 
-        showZoomIndicator(percent: Int((zoomFactor * 100).rounded()))
+        // 拡大率を短時間だけ画面に表示する(showToastと同じ考え方の、拡大操作専用の軽い版)。
+        // ピンチ操作中は指を動かすたびに呼ばれるため、表示中の再表示は時間を延長するだけになる。
+        //
+        // ピンチのイベント(毎秒 60〜120 回)ごとに Task を作り直して `@State` に書かない(2026-10-05 の効率の監査 C15。カーソルの
+        // 自動非表示と同じ `IdleTimer`)。拡大率が同じなら書かない。
+        let percent = Int((zoomFactor * 100).rounded())
+        if zoomIndicatorPercent != percent { zoomIndicatorPercent = percent }
+        zoomIndicatorTimer.noteActivity(idleFor: Self.zoomIndicatorDuration) { zoomIndicatorPercent = nil }
 
         let anchor = PendingZoomAnchor(
             contentPoint: contentPoint, viewportPoint: viewportPoint, zoomFactor: zoomFactor
@@ -2509,7 +2717,7 @@ struct ViewerView: View {
         pendingZoomAnchor = anchor
         // 1段目(その場で1回)。この時点ではScrollViewの中身がまだ拡大前の大きさのため、
         // 拡大した場合は可動範囲でクランプされて途中までしか効かない。2段目は
-        // handleDocumentFrameChangeが受け持つ(PendingZoomAnchor参照)。
+        // pageAreaが受け持つ(PendingZoomAnchor参照)。
         applyZoomAnchor(anchor)
     }
 
@@ -2539,50 +2747,6 @@ struct ViewerView: View {
         }
     }
 
-    /// トラックパッドのピンチイン・ピンチアウト(NSEventの.magnify)。
-    ///
-    /// SwiftUIのMagnifyGestureではなくNSEventを直接扱うのは、ページ表示領域がScrollViewと
-    /// ClickZoneArea(素のNSView)を重ねた構成になっており、SwiftUIのジェスチャーだと
-    /// それらとの取り合いになるため。ホイール・スワイプ・キー入力と同じローカルモニタで
-    /// 受けることで、「宛先ウインドウが自分か」「サムネイル一覧/サイドパネル表示中は無視」と
-    /// いった前処理もそのまま共有できる(installScrollMonitor参照)。
-    ///
-    /// event.magnificationは1イベントぶんの**変化量**で、現在の倍率に(1 + magnification)を
-    /// 掛けて積み上げるのが正しい(AppKitのNSScrollView.magnificationも同じ扱い)。倍率へ
-    /// そのまま足し込むと、倍率が上がるほど同じ指の動きに対する変化が相対的に小さくなり、
-    /// 指の動きに表示が付いてこなくなる。
-    private func handleMagnify(_ event: NSEvent) {
-        // 拡大鏡(ルーペ)表示中は拡大を拡大鏡に任せ、こちらは何もしない(役割を分ける)。
-        guard !viewModel.isLoupeActive else { return }
-        guard event.magnification != 0 else { return }
-        applyPinchZoom(
-            to: viewModel.pinchZoomFactor * (1 + CGFloat(event.magnification)),
-            anchorInWindow: event.locationInWindow
-        )
-    }
-
-    /// トラックパッドの2本指ダブルタップ(スマートズーム、NSEventの.smartMagnify)。
-    /// 等倍なら既定の倍率まで拡大し、拡大中なら等倍へ戻す、というmacOS標準のトグル動作にならう。
-    ///
-    /// 拡大の途中経過をアニメーションさせていないのは、拡大に伴うスクロール位置の確定が
-    /// ScrollViewの中身の大きさの確定を待つ必要がある(PendingZoomAnchor参照)ため、
-    /// アニメーションの各フレームで正しい位置を保証できないからである。
-    private func handleSmartMagnify(_ event: NSEvent) {
-        guard !viewModel.isLoupeActive else { return }
-        let target: CGFloat = viewModel.pinchZoomFactor > 1 ? 1 : Self.smartZoomFactor
-        applyPinchZoom(to: target, anchorInWindow: event.locationInWindow)
-    }
-
-    /// 拡大率を短時間だけ画面に表示する(showToastと同じ考え方の、拡大操作専用の軽い版)。
-    /// ピンチ操作中は指を動かすたびに呼ばれるため、表示中の再表示は時間を延長するだけになる。
-    ///
-    /// ピンチのイベント(毎秒 60〜120 回)ごとに Task を作り直して `@State` に書かない(2026-10-05 の効率の監査 C15。カーソルの
-    /// 自動非表示と同じ `IdleTimer`)。拡大率が同じなら書かない。
-    private func showZoomIndicator(percent: Int) {
-        if zoomIndicatorPercent != percent { zoomIndicatorPercent = percent }
-        zoomIndicatorTimer.noteActivity(idleFor: Self.zoomIndicatorDuration) { zoomIndicatorPercent = nil }
-    }
-
     /// 今の表示モードで、この向き・修飾キーのホイール操作に割り当てられている操作。
     private func wheelAction(
         _ direction: MouseTrigger.WheelDirection,
@@ -2594,31 +2758,6 @@ struct ViewerView: View {
         )
     }
 
-    /// 今の表示モードで、このボタン・位置・修飾キーの組み合わせに割り当てられている操作。
-    /// 位置指定が「全体」より優先される(KeyBindingStore.resolvedClickAction参照)。
-    private func clickAction(
-        button: MouseTrigger.Button,
-        zone: MouseTrigger.Zone,
-        modifiers: MouseTrigger.Modifiers
-    ) -> ViewerAction? {
-        keyBindingStore.resolvedClickAction(
-            button: button, zone: zone, modifiers: modifiers, in: viewModel.scalingMode
-        )
-    }
-
-    /// 今の表示モードで、このボタン・向き・修飾キーのドラッグジェスチャーに
-    /// 割り当てられている操作。ジェスチャーは位置(画面の左右)を区別しない
-    /// (MouseTrigger のコメント参照)。
-    private func dragAction(
-        button: MouseTrigger.Button,
-        direction: MouseTrigger.DragDirection,
-        modifiers: MouseTrigger.Modifiers
-    ) -> ViewerAction? {
-        keyBindingStore.resolvedDragAction(
-            button: button, direction: direction, modifiers: modifiers, in: viewModel.scalingMode
-        )
-    }
-
     /// 今の表示モードで、クリックに何か1つでも操作が割り当てられているか。
     /// 割り当てが無いのにヒットテストを有効にしてしまうと、下にあるScrollViewへクリックが
     /// 届かなくなるだけで何の利点も無いため、その場合は無効にする。
@@ -2626,83 +2765,21 @@ struct ViewerView: View {
     /// 左右のクリックゾーンだけでなく、中ボタンや修飾キー付きの割り当ても数える
     /// (中ボタンにだけ割り当てた場合も当たり判定は必要なため)。
     private var hasClickZoneAction: Bool {
-        keyBindingStore.hasAnyPointerAction(in: viewModel.scalingMode)
-    }
-
-    /// ページが変わった瞬間に、読み始め側の隅へスクロールする(cooViewerのfirstScroll相当)。
-    ///
-    /// バグ修正(実機で確認): これは**2段構え**にする必要がある。ページ番号が変わった時点では、
-    /// まだ新しいページの画像がレイアウトへ反映されておらず、NSScrollViewのdocumentViewは
-    /// 前のページの大きさのままだからである。右開きの本で縦長ページ(横の可動量ゼロ)から
-    /// 横長ページ(単ページ幅に合わせると可動量=画面幅)へ進むと、ここでの「右端へ」という指示が
-    /// 可動量ゼロでクランプされてx=0になり、左半分から表示が始まってしまっていた。
-    /// DispatchQueue.main.asyncで1回遅らせるだけでは足りないことも実機で確認している。
-    ///
-    /// そこで、ここでの即時の位置合わせ(前後のページで大きさが同じならこれで確定)に加えて、
-    /// documentViewの大きさが実際に変わった通知(ScrollViewAccessor.onDocumentFrameChange)を
-    /// 受けてから、finishPageEntryScrollIfNeededで確定させる。
-    private func beginPageEntryScroll() {
-        pageEntryAtEnd = pendingPageEntryAtEnd
-        pendingPageEntryAtEnd = false
-        // ページが変わるとピンチ拡大は解除される(ViewerViewModel.currentIndexのdidSet)ため、
-        // 拡大の位置合わせの予約も一緒に捨てる。
-        pendingZoomAnchor = nil
-        // 可動範囲が確定したら改めて合わせ直すため、このページの「済み」印を外す。
-        lastPageEntryScrollIndex = nil
-        scrollToPageCorner(atEnd: pageEntryAtEnd)
-    }
-
-    /// documentViewの大きさが変わり、可動範囲が確定したあとの位置合わせ
-    /// (beginPageEntryScrollのコメント参照)。本を開いた直後(まだ1枚も表示していない状態から
-    /// 最初のページが出た瞬間)も、ページ番号が変化しないためこちらが受け持つ。
-    ///
-    /// lastPageEntryScrollIndexにより、同じページについて2回は行わない。これにより、
-    /// ウインドウのリサイズでdocumentViewの大きさが変わっても、読者のスクロール位置を
-    /// 勝手に先頭へ戻してしまうことはない。
-    private func finishPageEntryScrollIfNeeded() {
-        guard lastPageEntryScrollIndex != viewModel.currentIndex else { return }
-        lastPageEntryScrollIndex = viewModel.currentIndex
-        scrollToPageCorner(atEnd: pageEntryAtEnd)
-    }
-
-    /// ScrollViewの中身(documentView)の大きさが変わったときの処理。
-    /// 「ページを表示し始めるときの位置合わせ」と「ピンチ拡大に伴う位置合わせ」は、どちらも
-    /// この通知(=可動範囲が確定した瞬間)を待たなければ正しく決まらない
-    /// (beginPageEntryScroll/applyPinchZoom参照)。
-    ///
-    /// ピンチ拡大側を先に見る。拡大した直後に読み始めの隅へ飛ばされては、拡大した意味が
-    /// 無くなってしまうため。
-    private func handleDocumentFrameChange() {
-        if applyPendingZoomAnchorIfNeeded() { return }
-        finishPageEntryScrollIfNeeded()
-    }
-
-    /// ホイールのイベント 1 つ。何に使うか(割り当ての実行・1画面送り・ScrollView に任せる)と連続発火の間引きは
-    /// ViewerWheelInput.wheel(理由のコメントもそちら。2026-10-11 にテストできる形へ移した)。
-    /// - Parameter isInverted: 環境設定「2本指スクロールを反転」が、このイベントに効いているか
-    ///   (AppPreferences.invertTwoFingerScrolling参照)。
-    /// - Parameter modifiers: このイベントの修飾キー。nilは「割り当ての対象外」(MouseTrigger.Modifiers.from参照)。
-    /// - Returns: 実際に何か操作を行った(=このイベントをスクロールに使わなかった)かどうか。
-    ///   反転が有効なときの呼び出し側が、「操作したのでスクロールはしない」を判断するために使う。
-    @discardableResult
-    private func handleScroll(
-        deltaY: CGFloat, isInverted: Bool = false, modifiers: MouseTrigger.Modifiers?
-    ) -> Bool {
-        let outcome = wheelInput.wheel(
-            deltaY: deltaY, isInverted: isInverted, modifiers: modifiers,
-            isPageAreaScrollable: isPageAreaScrollable, pinchZoomFactor: viewModel.pinchZoomFactor,
-            configuredBehavior: keyBindingStore.wheelBehavior(in: viewModel.scalingMode),
-            metrics: scrollMetrics, now: Date(), action: { wheelAction($0, modifiers: $1) }
-        )
-        switch outcome {
-        case .unhandled:
-            return false
-        case .perform(let action):
-            perform(action)
-        case .scrollByOneScreen(let forward, let allowPageChange):
-            scrollByOneScreen(forward: forward, allowPageChange: allowPageChange)
+        // そのモードで、ボタンを押す操作(クリックまたはドラッグジェスチャー)に何か1つでも
+        // 操作が割り当てられているか。
+        //
+        // ビューア側は、割り当てが1つも無ければ当たり判定そのものを無効にして、下にある
+        // ScrollViewへクリックを通す(ViewerView.hasPointerAction参照)。中ボタンにだけ、
+        // あるいはドラッグジェスチャーにだけ割り当てた場合も当たり判定は必要なので、
+        // 位置・方向・修飾キー・ボタンを問わず横断して調べる。
+        MouseTrigger.selectable.contains { trigger in
+            switch trigger.input {
+            case .click, .drag: break
+            case .wheel: return false
+            }
+            guard let action = keyBindingStore.resolvedAction(for: trigger, in: viewModel.scalingMode) else { return false }
+            return action != .none
         }
-        return true
     }
 
     /// 環境設定「2本指スクロールを反転」が有効なときに、ScrollView標準のスクロールを
@@ -2738,22 +2815,6 @@ struct ViewerView: View {
         return true
     }
 
-    /// トラックパッドの「ページ間をスワイプ」が3本指/4本指設定のときの.swipeイベント。設定がONのときだけ、ホイールと同じ割り当て
-    /// (既定はページ送り)として扱う(間引きと向きの判定は ViewerWheelInput.swipe。理由のコメントもそちら)。
-    private func handleSwipe(deltaX: CGFloat) {
-        if let direction = wheelInput.swipe(deltaX: deltaX, isEnabled: preferences.treatTrackpadFlickAsWheel, now: Date()) {
-            perform(wheelAction(direction))
-        }
-    }
-
-    /// トラックパッドの「ページ間をスワイプ」が2本指設定のときの.scrollWheelイベントの並び。ジェスチャー全体で横方向優位だったときだけ、
-    /// 指を離した時点で1回だけホイールの割り当てを実行する(判定は ViewerWheelInput.trackpadGesture。理由のコメントもそちら)。
-    private func handleTrackpadScrollGesture(phase: NSEvent.Phase, deltaX: CGFloat, deltaY: CGFloat) {
-        if let direction = wheelInput.trackpadGesture(phase: phase, deltaX: deltaX, deltaY: deltaY) {
-            perform(wheelAction(direction))
-        }
-    }
-
     private func registerMouseActivity() {
         showCursor()
         guard preferences.autoHideCursor else {
@@ -2763,12 +2824,30 @@ struct ViewerView: View {
         cursorAutoHide.noteActivity(idleFor: max(preferences.cursorAutoHideDelay, 0.1)) {
             // 念のための保険: このウインドウが今アクティブでなければ隠さない。
             // 通常はウインドウが非アクティブになった時点でdidResignKeyNotification
-            // (setUpWindowObservers参照)によりこのタスク自体がキャンセルされるはずだが、
+            // (mainZStack参照)によりこのタスク自体がキャンセルされるはずだが、
             // タイミングによっては間に合わない可能性があるため、発火時にも再確認する。
             guard hostWindow?.isKeyWindow == true else { return }
             // メニューバーのメニューを開いている間、またはカーソルがメニューバー上に
             // ある間は、マウスを動かさなくても隠さない。
-            guard !isMenuTracking, !isCursorOverMenuBar() else { return }
+            guard !isMenuTracking else { return }
+            // 現在のマウスカーソルの位置(スクリーン座標)が、メニューバーの帯の中にあるかどうか。
+            // メニューバーはメニューが開いていなくてもカーソルを乗せて操作する対象なので、
+            // 自動非表示のタイマーが発火する瞬間にここにカーソルがあれば隠さないようにする。
+            let isCursorOverMenuBar: Bool
+            if let screen = NSScreen.main {
+                let mouseLocation = NSEvent.mouseLocation
+                if screen.frame.contains(mouseLocation) {
+                    // メニューバーの帯は、画面全体のframeのうち、Dock/メニューバーを除いたvisibleFrameの
+                    // 上端からframeの上端までの部分(Dockが画面上部にある設定の場合は理論上ズレるが、
+                    // メニューバー自体は常に画面最上部にあるため、実用上はこれで十分)。
+                    isCursorOverMenuBar = mouseLocation.y >= screen.visibleFrame.maxY
+                } else {
+                    isCursorOverMenuBar = false
+                }
+            } else {
+                isCursorOverMenuBar = false
+            }
+            guard !isCursorOverMenuBar else { return }
             NSCursor.hide()
             isCursorHidden = true
         }
@@ -2785,161 +2864,6 @@ struct ViewerView: View {
     private func stopCursorAutoHide() {
         cursorAutoHide.cancel()
         showCursor()
-    }
-
-    /// 現在のマウスカーソルの位置(スクリーン座標)が、メニューバーの帯の中にあるかどうか。
-    /// メニューバーはメニューが開いていなくてもカーソルを乗せて操作する対象なので、
-    /// 自動非表示のタイマーが発火する瞬間にここにカーソルがあれば隠さないようにする。
-    private func isCursorOverMenuBar() -> Bool {
-        guard let screen = NSScreen.main else { return false }
-        let mouseLocation = NSEvent.mouseLocation
-        guard screen.frame.contains(mouseLocation) else { return false }
-        // メニューバーの帯は、画面全体のframeのうち、Dock/メニューバーを除いたvisibleFrameの
-        // 上端からframeの上端までの部分(Dockが画面上部にある設定の場合は理論上ズレるが、
-        // メニューバー自体は常に画面最上部にあるため、実用上はこれで十分)。
-        return mouseLocation.y >= screen.visibleFrame.maxY
-    }
-
-    /// このビューを表示しているウインドウのフルスクリーン入退場・キーウインドウからの離脱を
-    /// 監視し、あわせてマウス移動イベントを受け取れるようにする。WindowAccessor経由で
-    /// ウインドウを取得できた時点(1回だけ)で呼ばれる。
-    private func setUpWindowObservers(for window: NSWindow?) {
-        windowObservers = []
-        guard let window else { return }
-        let center = NotificationCenter.default
-        // まとめてから 1 回だけ@Stateへ渡す(手放した購読はその場で解けるので、途中の値に頼らない)。
-        var observers: [AnyCancellable] = []
-
-        // 既定では、ウインドウはマウスのドラッグを伴わない単純な移動(.mouseMoved)の
-        // イベントを受け取らない設定になっている。これが無効なままだと、カーソル自動非表示
-        // 機能で「隠れたあとウインドウ内でマウスを動かしても再表示されない」不具合が起きる
-        // (ウインドウの外に出て初めて、OS側の別の仕組みで再表示されたように見えてしまう)。
-        window.acceptsMouseMovedEvents = true
-
-        isFullScreen = window.styleMask.contains(.fullScreen)
-        tabGroupObserver.attach(to: window)
-        // 隠す設定なら、カーソルが上端・下端の帯に無い限り隠したまま始める(EdgeReveal.settleのコメント)。
-        appState.edgeReveal.settle(.chrome)
-
-        // 「ブックマークの編集」ウインドウの「現在の本を追加」が
-        // 「今読んでいる本」を特定できるように、このウインドウが(本を表示しているウインドウとして)
-        // キーウインドウになるたびにLaunchCoordinatorへ通知しておく。この時点で既にキーウインドウに
-        // なっている可能性がある(setUpWindowObservers自体がonAppear経由で呼ばれるため)ので、
-        // 通知を待たずにここでも一度呼んでおく。
-        launchCoordinator.setActiveBookAppState(appState)
-
-        // 閉じる経路の差し替え(赤い閉じるボタン・Cmd+W)。ウインドウができた時点で ContentView が付けてある
-        // (2026-09-27)ので、ここでは参照先だけ今の本のものへ差し替える(BookClosingWindowDelegate.install)。
-        bookClosingDelegate = BookClosingWindowDelegate.install(on: window, appState: appState, preferences: preferences)
-
-        observers.append(center.onMain(NSWindow.didEnterFullScreenNotification, object: window) { _ in
-            isFullScreen = true
-            // 本を開いたときと同じ(カーソルが帯に無ければ隠したまま。EdgeReveal.settleのコメント)。
-            appState.edgeReveal.settle(.chrome)
-        })
-        observers.append(center.onMain(NSWindow.didExitFullScreenNotification, object: window) { _ in
-            isFullScreen = false
-            appState.edgeReveal.settle(.chrome)
-        })
-        // NSCursor.hide()/unhide()はウインドウ単位ではなくアプリ全体に効く。そのため、
-        // このウインドウがアクティブでなくなった(環境設定ウインドウや他のqooViewer
-        // ウインドウに切り替わった)ときは、予約済みの「しばらくしたら隠す」タイマーを
-        // 直ちにキャンセルし、隠れていたら再表示しておく。これがないと、バックグラウンドに
-        // 回ったこのウインドウのタイマーが後から発火し、今操作している別のウインドウの
-        // カーソルまで隠してしまう不具合が起きる。
-        observers.append(center.onMain(NSWindow.didResignKeyNotification, object: window) { _ in stopCursorAutoHide() })
-        // メニューバーのメニュー(このアプリのもの)が開いている間は、マウスを動かさなくても
-        // カーソルを隠さないようにする。object: nilなので、このアプリ内のどのメニュー
-        // (メニューバーだけでなく右クリックメニュー等も含む)が開いても反応する。
-        observers.append(center.onMain(NSMenu.didBeginTrackingNotification) { _ in
-            isMenuTracking = true
-            stopCursorAutoHide()
-            // ここには以前、「メニューが開いたらページ一覧(サムネイルグリッド)を閉じる」
-            // 予約(pendingThumbnailGridDismissAfterMenu)を置いていた。メニューバーを
-            // クリックしても閉じたい、という当時の要望に対して、メニューを開くクリックだけは
-            // NSEventのモニタに届かないため、ここで補っていたもの。
-            //
-            // その要望は撤回され、閉じる条件は「画像表示領域のクリック」等に限定された
-            // (installThumbnailGridDismissMonitorIfNeededのコメント参照)。加えて、
-            // サムネイルの右クリックにコンテキストメニューを付けた以上、
-            // 「メニューが開いたら閉じる」を残すとパネル自身のメニューを出した瞬間に
-            // パネルが消えてしまう。そのため予約ごと削除してある。
-        })
-        observers.append(center.onMain(NSMenu.didEndTrackingNotification) { _ in
-            isMenuTracking = false
-            registerMouseActivity()
-        })
-        // 「ブックマークの編集」ウインドウの「現在の本を追加」用
-        // (上のlaunchCoordinator.setActiveBookAppState(appState)の初回呼び出しと同じ理由。
-        // このウインドウが後から再びキーウインドウになるたびに更新し直す)。
-        observers.append(center.onMain(NSWindow.didBecomeKeyNotification, object: window) { _ in
-            // 知らせの中では書かず、1 拍おいて記録する。
-            Task { launchCoordinator.setActiveBookAppState(appState) }
-        })
-
-        // バグ修正(ユーザー報告): 上のウインドウの知らせはobject: windowで
-        // 登録しており、この購読はhandleOnDisappear()でも解除されるが、そちらはSwiftUIの
-        // .onDisappearで駆動されるため、実際にこのウインドウが閉じる(NSWindowが破棄される)
-        // タイミングより後になることがある(SwiftUIの状態変化→再描画は非同期で、
-        // windowShouldCloseの中でappState.closeBook()を呼んでcurrentBookをnilにしても、
-        // ViewerViewのonDisappearが実際に走ってこの購読を解除し終える前に、ウインドウ自体は
-        // 閉じてしまいうる)。NotificationCenterのobject:によるフィルタはポインタ一致で
-        // 行われるため、解除し損ねた購読が残っている間に、閉じたウインドウとたまたま同じ
-        // メモリアドレスに新しいNSWindowが確保されると、その新しいウインドウ宛ての通知
-        // (didBecomeKeyNotificationなど)にこの古い(本来ならもう無効な)購読が誤って反応して
-        // しまう。実機で、これが原因と見られる「unrecognized selector」例外(ウインドウを
-        // 閉じてすぐ外部から本を開き直すと発生)が確認された。
-        // ここでウインドウが閉じる(NSWindow.willCloseNotification、実際に閉じる直前に
-        // 同期的に発火する)タイミングで、自分自身を含めて確実に解除する。
-        //
-        // この購読自身もwindowObserversへ加えてから登録を終える。こうしておけば、下の
-        // クロージャがwindowObserversを丸ごと解除する時点で自分自身も含まれるため、
-        // 「自分のトークンを覚えておいて後で解除する」ためのローカル変数が要らなくなる
-        // (NotificationObserverTokensの型コメント参照)。
-        observers.append(center.onMain(NSWindow.willCloseNotification, object: window) { _ in
-            windowObservers = []
-            // 予防: appState/viewModelへ登録した橋渡しクロージャの解除も、ここで行っておく。
-            // これらのクロージャはViewerView(struct)のコピーごとappState・viewModelを
-            // 強参照しており、解除されるまでAppState/ViewerViewModelは解放されない
-            // (clearAppStateBridgesIfStillOwnerのコメント参照)。通常は.onDisappearが
-            // 解除するが、そちらは上の購読と同じ理由で、実際にウインドウが閉じるより後に
-            // なることがある。ここで先に解除しておいても、後から走る.onDisappear側は
-            // 同じ処理を繰り返すだけで副作用は無い。
-
-            // ボタン・メニューの閉包の届く先を空にする(ViewerActionRelayの型コメント参照)。
-            // onDisappearはウインドウが閉じた後に来ることがあるので、ここでも。
-            actionRelay.target = nil
-            removeEventMonitors()
-            tabGroupObserver.detach()
-            clearAppStateBridgesIfStillOwner()
-            viewModel.onPageBoundaryRequest = nil
-            // handleOnDisappearと同じ理由で、資源の解放もここから先に行っておく
-            // (releaseResourcesは二度呼んでも何もしない)。
-            viewModel.releaseResources()
-            // 進行中の「本の書き出し」も止める(ViewerExport.cancelBookExportのコメント参照)。
-            export.cancelBookExport()
-        })
-        windowObservers = observers
-    }
-
-    /// ツールバーとプログレスバーを、カーソルがこの位置にあるときに出すか(EdgeReveal.Rule。`location` はウインドウ座標)。
-    /// フルスクリーン表示中、または表示メニューの「ツールバーを隠す」「プログレスバーを隠す」のどちらかがONのときだけ意味を持つ。
-    /// 上端・下端のどちらに入っても、隠しているもの両方が対象。
-    ///
-    /// 上端の判定に、ウインドウの高さからツールバーの高さを引いて逆算する方式は使わない。タイトルバーの実装の都合で実際の表示位置と
-    /// 微妙にズレることがあり、ツールバーの上のほうにカーソルがあるうちは表示されるのに、少し下(ボタンの下半分など)に動かすと隠れて
-    /// しまう不具合があった。代わりに、ツールバーの下端を AppKit から直接もらった toolbarBottomYInWindow(ViewFrameReporter)と
-    /// 比べる。まだ測れていない(0)間は「どこでも上端の中」になってしまうので、下端だけで決める。
-    /// 下端は、ウインドウ座標の原点がそのままウインドウの最下端なので、実測したプログレスバーの高さと比べればよい。
-    private func chromeAnswer(at location: CGPoint) -> EdgeReveal.Answer {
-        // 拡大鏡(ルーペ)表示中は、カーソルを画面の上下端に近づけても自動表示させない(ユーザー要望: 拡大鏡での閲覧を妨げないため)。
-        guard !appState.menu.viewer.isLoupeActive else { return .outside }
-        guard Self.isInChromeBand(y: location.y, toolbarBottom: toolbarBottomYInWindow, progressBarHeight: progressBarHeight)
-        else { return .outside }
-        var delays: [EdgeReveal.Part: UInt64] = [:]
-        if toolbarAutoHides { delays[.toolbar] = appearance.toolbarRevealDelayNanoseconds }
-        if progressBarAutoHides { delays[.progressBar] = appearance.progressBarRevealDelayNanoseconds }
-        return delays.isEmpty ? .outside : .inside(delays)
     }
 
     static func isInChromeBand(y: CGFloat, toolbarBottom: CGFloat, progressBarHeight: CGFloat) -> Bool {
@@ -3002,7 +2926,11 @@ struct ViewerView: View {
              .jumpToPercentile40, .jumpToPercentile50, .jumpToPercentile60, .jumpToPercentile70,
              .jumpToPercentile80, .jumpToPercentile90:
             if let percentile = action.jumpPercentile {
-                viewModel.jump(toPercentile: percentile)
+                // 数字キー(0〜9)によるページジャンプ用。全ページ数に対する割合(0〜100)を指定し、
+                // 対応するページへジャンプする(0なら先頭ページ、90なら全ページ数の90%に相当するページ)。
+                // 実際の着地先の補正・境界チェックはjump(toPageIndex:)にそのまま委譲する。
+                let pageCount = viewModel.book.pages.count
+                if pageCount > 0 { viewModel.jump(toPageIndex: PageLanding.pageIndex(forPercentile: percentile, pageCount: pageCount)) }
             }
         case .scrollAndMoveNext:
             scrollByOneScreen(forward: true)
@@ -3051,14 +2979,53 @@ struct ViewerView: View {
             returnToWelcome()
         case .toggleBookmark:
             guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
-            toggleCurrentPageBookmark()
+            // 現在の見開きのブックマークを追加/削除する(トグル)。すでにどちらかのページに
+            // 付いていれば削除、どちらにも付いていなければ追加する(isCurrentPageBookmarked参照)。
+            // 削除は、見開きの起点ページ(currentIndex)・相方ページ(partnerPageIndex)の両方を対象に
+            // 探し、付いているものをすべて削除する(両方に付いていれば両方削除する。ユーザー要望)。
+            // 追加はViewerViewModel.addBookmark(atIndex:)(重複チェック込み)で常にcurrentIndex側に1件だけ
+            // 追加する(相方ページへは追加しない。追加の対象を2ページに広げてほしいという要望では
+            // なかったため)。削除はすべての本を横断するBookmarkStore.delete(_:)を直接呼ぶ
+            // (ViewerViewModelは削除処理自体を持たない。理由はViewerViewModel.addBookmark(atIndex:)直後の
+            // コメント参照)。削除後はNotification.Name.bookmarksDidChange経由でviewModel.bookmarksが
+            // 自動的に読み直される(ViewerViewModel.changeSubscriptions)。
+            //
+            // 【重要】削除は必ずbookmarkStore.bookmarks(forBookID:)で取得し直したBookmarkに対して
+            // bookmarkStore.delete(_:)を呼ぶ形にする(viewModel.bookmarksの要素をそのまま渡す実装には
+            // しない)。
+            //
+            // 以前はBookmarkStoreがViewerViewModelとは別のModelContextインスタンスを持っており
+            // (本を開いていなくても操作できるようにするため)、SwiftDataのモデルはフェッチ元の
+            // ModelContextに紐づく関係で、別コンテキストのオブジェクトをdelete(_:)へ渡しても実際には
+            // 削除されない(エラーにもならず、静かに何も起きない)という制約があった。現在は
+            // 保存データの行は窓口(`Records`)の値で、どちらも同じ窓口を通すため、この制約自体はもう無い。
+            // それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
+            // のは、bookmarkStore.delete(_:)がこのストア自身のキャッシュ無効化・bookmarksDidChange通知
+            // までまとめて行う唯一の削除口だからで(ViewerViewModel側に独自の削除処理を重複して持たせ
+            // ない設計。ViewerViewModel.addBookmark(atIndex:)直後のコメント参照)、コンテキストの分裂とは無関係に
+            // 引き続きこの経路を使う。
+            toggleBookmark(atPageIndices: [viewModel.currentIndex, partnerPageIndex].compactMap { $0 }) { addCurrentPageBookmark() }
         case .nextBookmark:
             viewModel.jumpToNextBookmark()
         case .previousBookmark:
-            viewModel.jumpToPreviousBookmark()
+            if let previous = viewModel.bookmarks.last(where: { $0.pageIndex < viewModel.currentIndex }) {
+                viewModel.jump(toPageIndex: previous.pageIndex)
+            }
         case .showBookmarkList:
             guard viewModel.recording == .kept else { return noteNothingIsRecorded() }
-            showBookmarkEditor()
+            // 「ブックマークの編集」ウインドウ(独立ウインドウ)を開く。ツールバーのブックマークアイコン
+            // (枠線)・メニューバー「Edit」→「Edit Bookmarks…」・bキーのどこから呼んでも、
+            // このメソッドを経由する。launchCoordinator.setActiveBookAppState(appState)を明示的に
+            // 呼んでおくことで、mainZStack側のdidBecomeKeyNotification通知を待たずに
+            // (念のため)確実にこの本を対象にしてからウインドウを開く。
+            launchCoordinator.setActiveBookAppState(appState)
+            // メニューバー「Edit Bookmarks…」(EditMenuCommands.swift)と同じく、開く直前に
+            // .bookmarksを設定しておく。これが無いと、ウインドウが既に開いている状態で
+            // 別の本を表示中にこのメソッドを呼び直しても、BookmarkEditorView側の選択中の本
+            // (selectedBookID)が新しく表示している本へ再同期されない
+            // (applyInitialFocusのコメント参照。ユーザー報告)。
+            launchCoordinator.pendingEditorInitialFocus = .bookmarks
+            openWindow(id: "editBookmarks")
         case .showThumbnailGrid:
             // トグル。開いたときと同じキー/マウス操作でそのまま閉じられるようにするため
             // (ユーザー要望)。以前はtrueを代入するだけで、閉じる手段はパネルの外側を
@@ -3075,7 +3042,7 @@ struct ViewerView: View {
         // ウインドウを閉じる: 赤い閉じるボタン・メニューバーの「ウインドウを閉じる」と
         // **同じ経路**を通す(複数タブの確認ダイアログもそちらの設定に従って出る)。
         // 差し替えた専用のデリゲートが見つからない場合だけ、素のperformCloseへ落とす
-        // (BookClosingWindowDelegate.closeWindowWithAllTabsと同じ書き方)。
+        // (TabbedWindowCloseMenuRouter.performCloseTabbedWindowGroupと同じ書き方)。
         case .closeWindow:
             guard let hostWindow else { return }
             if let delegate = hostWindow.delegate as? BookClosingWindowDelegate {
@@ -3086,7 +3053,7 @@ struct ViewerView: View {
         // タブを閉じる: このタブ(=このNSWindow)1枚だけを、確認なしで閉じる。
         //
         // **NSWindow.performClose(_:)は使わない。** このアプリはウインドウの赤い閉じるボタンの
-        // target/actionを差し替えており(setUpWindowObservers参照)、performCloseは「その閉じるボタンを
+        // target/actionを差し替えており(mainZStack参照)、performCloseは「その閉じるボタンを
         // 押したのと同じ」振る舞いになる ―― 実機で、タブを2枚開いた状態でこの操作を行うと**複数タブの
         // 確認ダイアログが出て、タブグループごと閉じられる**ことを確認した。2026-09-26 からは差し替え先
         // (BookClosingWindowDelegate.closeButtonClicked)が本物のクリックかを見分けてタブ1枚にするが、
@@ -3108,51 +3075,6 @@ struct ViewerView: View {
         }
     }
 
-    /// 「ブックマークの編集」ウインドウ(独立ウインドウ)を開く。ツールバーのブックマークアイコン
-    /// (枠線)・メニューバー「Edit」→「Edit Bookmarks…」・bキーのどこから呼んでも、
-    /// このメソッドを経由する。launchCoordinator.setActiveBookAppState(appState)を明示的に
-    /// 呼んでおくことで、setUpWindowObservers側のdidBecomeKeyNotification通知を待たずに
-    /// (念のため)確実にこの本を対象にしてからウインドウを開く。
-    private func showBookmarkEditor() {
-        launchCoordinator.setActiveBookAppState(appState)
-        // メニューバー「Edit Bookmarks…」(EditMenuCommands.swift)と同じく、開く直前に
-        // .bookmarksを設定しておく。これが無いと、ウインドウが既に開いている状態で
-        // 別の本を表示中にこのメソッドを呼び直しても、BookmarkEditorView側の選択中の本
-        // (selectedBookID)が新しく表示している本へ再同期されない
-        // (applyInitialFocusのコメント参照。ユーザー報告)。
-        launchCoordinator.pendingEditorInitialFocus = .bookmarks
-        openWindow(id: "editBookmarks")
-    }
-
-    /// 現在の見開きのブックマークを追加/削除する(トグル)。すでにどちらかのページに
-    /// 付いていれば削除、どちらにも付いていなければ追加する(isCurrentPageBookmarked参照)。
-    /// 削除は、見開きの起点ページ(currentIndex)・相方ページ(partnerPageIndex)の両方を対象に
-    /// 探し、付いているものをすべて削除する(両方に付いていれば両方削除する。ユーザー要望)。
-    /// 追加はViewerViewModel.addBookmark(atIndex:)(重複チェック込み)で常にcurrentIndex側に1件だけ
-    /// 追加する(相方ページへは追加しない。追加の対象を2ページに広げてほしいという要望では
-    /// なかったため)。削除はすべての本を横断するBookmarkStore.delete(_:)を直接呼ぶ
-    /// (ViewerViewModelは削除処理自体を持たない。理由はViewerViewModel.addBookmark(atIndex:)直後の
-    /// コメント参照)。削除後はNotification.Name.bookmarksDidChange経由でviewModel.bookmarksが
-    /// 自動的に読み直される(ViewerViewModel.changeSubscriptions)。
-    ///
-    /// 【重要】削除は必ずbookmarkStore.bookmarks(forBookID:)で取得し直したBookmarkに対して
-    /// bookmarkStore.delete(_:)を呼ぶ形にする(viewModel.bookmarksの要素をそのまま渡す実装には
-    /// しない)。
-    ///
-    /// 以前はBookmarkStoreがViewerViewModelとは別のModelContextインスタンスを持っており
-    /// (本を開いていなくても操作できるようにするため)、SwiftDataのモデルはフェッチ元の
-    /// ModelContextに紐づく関係で、別コンテキストのオブジェクトをdelete(_:)へ渡しても実際には
-    /// 削除されない(エラーにもならず、静かに何も起きない)という制約があった。現在は
-    /// 保存データの行は窓口(`Records`)の値で、どちらも同じ窓口を通すため、この制約自体はもう無い。
-    /// それでもbookmarkStore.bookmarks(forBookID:)経由で取得し直す形を維持している
-    /// のは、bookmarkStore.delete(_:)がこのストア自身のキャッシュ無効化・bookmarksDidChange通知
-    /// までまとめて行う唯一の削除口だからで(ViewerViewModel側に独自の削除処理を重複して持たせ
-    /// ない設計。ViewerViewModel.addBookmark(atIndex:)直後のコメント参照)、コンテキストの分裂とは無関係に
-    /// 引き続きこの経路を使う。
-    private func toggleCurrentPageBookmark() {
-        toggleBookmark(atPageIndices: [viewModel.currentIndex, partnerPageIndex].compactMap { $0 }) { addCurrentPageBookmark() }
-    }
-
     /// `indices` のページに付いているブックマークをすべて削除する(取り消せる。⌘Z。DataUndoStack)。1 つも無ければ `add`。
     private func toggleBookmark(atPageIndices indices: [Int], add: () -> Void) {
         guard let bookmarkStore = appState.bookmarkStore else { return }
@@ -3160,10 +3082,22 @@ struct ViewerView: View {
             .sorted { $0.pageIndex < $1.pageIndex }
         guard !toDelete.isEmpty else { return add() }
         DataUndoStack.deleteBookmarks(toDelete, in: bookmarkStore, recordingOn: appState.dataUndo)
-        showToast(bookmarkRemovalToastMessage(for: toDelete.map(\.name)))
+        // ブックマーク削除時のトースト文言を組み立てる。見開きの両ページにブックマークが付いていて
+        // 2件同時に削除した場合は、両方の名前を含む専用の文言(ユーザー要望: 「削除メッセージは
+        // 2ページ分」)を使う。1件だけ削除した場合は、従来通り1件用の文言を使う。
+        // (namesはperform側でpageIndex昇順にソート済みのため、見開き中は
+        // 常に「起点ページ→相方ページ」の順で名前が並ぶ)
+        let bookmarkRemovalToastMessage: String
+        let names = toDelete.map(\.name)
+        if names.count >= 2 {
+            bookmarkRemovalToastMessage = preferences.effectiveLocale.text("Removed “%@” and “%@” from Bookmarks", names[0], names[1])
+        } else {
+            bookmarkRemovalToastMessage = preferences.effectiveLocale.text("Removed “%@” from Bookmarks", names.first ?? "")
+        }
+        showToast(bookmarkRemovalToastMessage)
     }
 
-    /// クリック位置の無い経路の「今のページを追加」。toggleCurrentPageBookmark(ツールバー・メニュー・キー)の追加側と、
+    /// クリック位置の無い経路の「今のページを追加」。perform(ツールバー・メニュー・キー)の追加側と、
     /// サイドパネルのブックマークの「+」(appState.addBookmarkAction)が共通して使う(2026-10-04 の監査 V-16)。
     ///
     /// 足しうるページの決め方は `SpreadBookmarkTargetBehavior.pagesAddableFromCurrentPage` ―― サイドパネルの「+」の淡色も同じ式で
@@ -3188,7 +3122,7 @@ struct ViewerView: View {
     }
 
     /// 指定したページにブックマークを追加し、追加できた場合はトーストで知らせる。
-    /// toggleCurrentPageBookmark・見開き左右選択ダイアログ・コンテキストメニューの片側専用
+    /// perform・見開き左右選択ダイアログ・コンテキストメニューの片側専用
     /// トグル(toggleBookmark(atIndex:))が共通して使う、実際の追加処理本体。
     ///
     /// 足せなかった(そのページに既にある・記録しない本)ときは鳴らすだけで、トーストは出さない(2026-10-04 のレビュー R5-1。以前は
@@ -3209,42 +3143,11 @@ struct ViewerView: View {
 
     /// コンテキストメニューから、見開きの片側(クリックした側)のページ単体を対象に
     /// ブックマークを追加/削除する(contextMenuContent参照)。ツールバー等の経路
-    /// (toggleCurrentPageBookmark)と異なり、常にクリックした1ページだけを対象にする
+    /// (perform)と異なり、常にクリックした1ページだけを対象にする
     /// (相方ページには触れない。ユーザー報告: 見開き左の画像を右クリックしても見開き右が
     /// ブックマークされてしまう不具合の修正)。
     private func toggleBookmark(atIndex index: Int) {
         toggleBookmark(atPageIndices: [index]) { addBookmarkWithToast(atIndex: index) }
-    }
-
-    /// コンテキストメニューのブックマーク項目(見開き表示中)のラベル文言。クリックした側
-    /// (isLeft)と、そのページが既にブックマーク済みかどうかで4通りに切り替える。
-    private func bookmarkContextMenuTitle(isLeft: Bool, isBookmarked: Bool) -> LocalizedStringKey {
-        if isBookmarked {
-            return isLeft ? "Remove Left Page from Bookmarks" : "Remove Right Page from Bookmarks"
-        }
-        return isLeft ? "Add Left Page to Bookmarks" : "Add Right Page to Bookmarks"
-    }
-
-    /// ブックマーク削除時のトースト文言を組み立てる。見開きの両ページにブックマークが付いていて
-    /// 2件同時に削除した場合は、両方の名前を含む専用の文言(ユーザー要望: 「削除メッセージは
-    /// 2ページ分」)を使う。1件だけ削除した場合は、従来通り1件用の文言を使う。
-    /// (namesはtoggleCurrentPageBookmark()側でpageIndex昇順にソート済みのため、見開き中は
-    /// 常に「起点ページ→相方ページ」の順で名前が並ぶ)
-    private func bookmarkRemovalToastMessage(for names: [String]) -> String {
-        if names.count >= 2 {
-            return preferences.effectiveLocale.text("Removed “%@” and “%@” from Bookmarks", names[0], names[1])
-        }
-        return preferences.effectiveLocale.text("Removed “%@” from Bookmarks", names.first ?? "")
-    }
-
-    /// ページ一覧の矢印キー。グリッドの並び(左上から右へ)どおりに動かし、そのページを表示する(`GridKeyboardNavigation`)。
-    private func moveThumbnailGridCursor(_ keyCode: UInt16) {
-        guard let direction = GridKeyboardNavigation.Direction(keyCode: keyCode), let target = GridKeyboardNavigation.target(
-            from: thumbnailGridCursor ?? viewModel.currentIndex, count: viewModel.pageCount,
-            columns: thumbnailGridColumns, direction: direction
-        ) else { return }
-        thumbnailGridCursor = target
-        viewModel.jump(toPageIndex: target)
     }
 
     /// ブックマークの追加/削除トグルボタンなどを操作したときの結果を、画面中央下部に
@@ -3379,18 +3282,6 @@ private extension View {
             .allowsHitTesting(isShown)
             .offset(y: isShown ? 0 : y)
             .animation(.easeInOut(duration: 0.15), value: isShown)
-    }
-
-    /// このビューが実際に描画された高さを、渡されたBindingへ書き込み続ける。自動隠し中の
-    /// プログレスバーで、「マウスが近づいたら表示する」判定の反応領域(しきい値)を、
-    /// 固定値ではなく実際の表示サイズに追従させるために使う(progressBarHeightの
-    /// コメント、chromeAnswer参照)。
-    func measuringHeight(into height: Binding<CGFloat>) -> some View {
-        onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-        } action: { newHeight in
-            height.wrappedValue = newHeight
-        }
     }
 }
 

@@ -44,10 +44,36 @@ struct SecretFolderSettingsView: View {
                         .secondaryNote(.subheadline)
                 } else {
                     ForEach(secretFolders.folders, id: \.self) { path in
-                        row(for: path)
+                        let found = counts(in: path)
+                        let name = (path as NSString).lastPathComponent
+                        let hasRecords = found.saved > 0 || found.history > 0
+                        SettingsFolderRow(
+                            name: name.isEmpty ? path : name, path: path,
+                            note: hasRecords
+                                ? Text(verbatim: "Saved data remains for %1$lld books, and the history has %2$lld books.".ui(found.saved, found.history)) : nil
+                        ) {
+                            IconOnlyButton(systemImage: "trash", help: "Delete the Saved Data and History of the Books in This Folder…") {
+                                // 確認の冊数は押した時点の値で(ST-8)。
+                                recount()
+                                self.deleting = path
+                            }
+                            .disabled(!hasRecords)
+                            IconOnlyButton(systemImage: "minus.circle", help: "Remove from Secret Folders") { secretFolders.remove(path) }
+                        }
                     }
                 }
-                Button("Add Folder…") { addFolders() }
+                Button("Add Folder…") {
+                    let panel = ChoosingPanel.open(
+                        .folders, allowsMultiple: true, canCreateFolders: false,
+                        prompt: locale.text("Add"),
+                        message: locale.text("Choose folders whose books should leave no history, saved data or metadata.")
+                    )
+                    // 読む権限は要らない(パスで比べるだけ)ので、FolderAccessStore には足さない。
+                    WindowSheet.beginChoosing(panel) { urls in
+                        guard let urls else { return }
+                        secretFolders.add(paths: urls.map { $0.path(percentEncoded: false) })
+                    }
+                }
                     .toolTip("Books in a secret folder and its subfolders leave no history, saved data or metadata, wherever they are opened from. While such a book is shown, its window looks like a private window.")
             }
 
@@ -141,25 +167,6 @@ struct SecretFolderSettingsView: View {
         return [message, BookSavedDataEraser.openBooksNote(count: open)].compactMap(\.self).joined(separator: "\n\n")
     }
 
-    private func row(for path: String) -> some View {
-        let found = counts(in: path)
-        let name = (path as NSString).lastPathComponent
-        let hasRecords = found.saved > 0 || found.history > 0
-        return SettingsFolderRow(
-            name: name.isEmpty ? path : name, path: path,
-            note: hasRecords
-                ? Text(verbatim: "Saved data remains for %1$lld books, and the history has %2$lld books.".ui(found.saved, found.history)) : nil
-        ) {
-            IconOnlyButton(systemImage: "trash", help: "Delete the Saved Data and History of the Books in This Folder…") {
-                // 確認の冊数は押した時点の値で(ST-8)。
-                recount()
-                deleting = path
-            }
-            .disabled(!hasRecords)
-            IconOnlyButton(systemImage: "minus.circle", help: "Remove from Secret Folders") { secretFolders.remove(path) }
-        }
-    }
-
     // MARK: - 数える・消す
 
     private func counts(in folder: String) -> (saved: Int, history: Int) {
@@ -202,18 +209,5 @@ struct SecretFolderSettingsView: View {
             result[folder] = known.filter { secret.contains(path: $0) }.sorted()
         }
         savedBookIDsByFolder = result
-    }
-
-    private func addFolders() {
-        let panel = ChoosingPanel.open(
-            .folders, allowsMultiple: true, canCreateFolders: false,
-            prompt: locale.text("Add"),
-            message: locale.text("Choose folders whose books should leave no history, saved data or metadata.")
-        )
-        // 読む権限は要らない(パスで比べるだけ)ので、FolderAccessStore には足さない。
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let urls else { return }
-            secretFolders.add(paths: urls.map { $0.path(percentEncoded: false) })
-        }
     }
 }

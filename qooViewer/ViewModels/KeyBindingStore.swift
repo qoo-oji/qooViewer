@@ -92,7 +92,7 @@ final class KeyBindingStore: ObservableObject {
     // 「右ページを本来のサイズで表示」= w なので、それぞれ q / w を割り当てている。
     // 数字キー(0〜9)は、qooViewer独自の追加として全ページ数に対する割合でのページジャンプに
     // 割り当てている(0キー=先頭ページ[0%]、9キー=全ページ数の90%に相当するページ、
-    // 以降10%刻み。ViewerAction.jumpToPercentileNN / ViewerViewModel.jump(toPercentile:)参照)。
+    // 以降10%刻み。ViewerAction.jumpToPercentileNN参照)。
     static let defaultKeyBindings: [String: ViewerAction] = [
         RemappableKey.leftArrow.id: .spatialLeft,
         RemappableKey.rightArrow.id: .spatialRight,
@@ -274,24 +274,6 @@ final class KeyBindingStore: ObservableObject {
         guard zone != .anywhere else { return nil }
         let anywhere = MouseTrigger(input: .click(button, .anywhere), modifiers: modifiers)
         return resolvedAction(for: anywhere, in: mode)
-    }
-
-    /// そのモードで、ボタンを押す操作(クリックまたはドラッグジェスチャー)に何か1つでも
-    /// 操作が割り当てられているか。
-    ///
-    /// ビューア側は、割り当てが1つも無ければ当たり判定そのものを無効にして、下にある
-    /// ScrollViewへクリックを通す(ViewerView.hasPointerAction参照)。中ボタンにだけ、
-    /// あるいはドラッグジェスチャーにだけ割り当てた場合も当たり判定は必要なので、
-    /// 位置・方向・修飾キー・ボタンを問わず横断して調べる。
-    func hasAnyPointerAction(in mode: ScalingMode) -> Bool {
-        MouseTrigger.selectable.contains { trigger in
-            switch trigger.input {
-            case .click, .drag: break
-            case .wheel: return false
-            }
-            guard let action = resolvedAction(for: trigger, in: mode) else { return false }
-            return action != .none
-        }
     }
 
     /// ドラッグジェスチャーに対して、実際に実行すべき操作を解決する。

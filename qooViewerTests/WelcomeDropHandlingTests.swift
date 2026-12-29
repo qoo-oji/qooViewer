@@ -143,7 +143,7 @@ struct WelcomeDropHandlingTests {
         #expect(creation.fromShelf == false)
         #expect(creation.autoFolder?.path == folder.path)
         // ドロップ由来なので、名前を決めたあとに「本を追加」パネルは出さない
-        // (WelcomeView.finishCreation参照)。
+        // (WelcomeView.creationSheet参照)。
         #expect(creation.fromDrop)
     }
 

@@ -110,28 +110,34 @@ nonisolated enum ImageIntegrityCheck {
         guard decoded.width == width, decoded.height == height else {
             return .rejected(.dimensionMismatch)
         }
-        guard endsAtTerminator(data, isJPEG: type.conforms(to: .jpeg)) else {
+        // バイト列がその形式自身の終端で終わっているか。
+        //
+        // - JPEG: 最後の2バイトが EOI マーカー(FF D9)
+        // - PNG: 最後の12バイトが IEND チャンク(長さ0 + "IEND" + CRC)
+        //
+        // 「画像 + 後ろに別のファイル」という形は、両形式とも復号側が黙って無視するので、
+        // 復号できたことだけでは気づけない。ここで直接見る。
+        let endsAtTerminator: Bool
+        let isJPEG = type.conforms(to: .jpeg)
+        if isJPEG {
+            if data.count >= 2 {
+                endsAtTerminator = data[data.index(data.endIndex, offsetBy: -2)] == 0xFF
+                    && data[data.index(data.endIndex, offsetBy: -1)] == 0xD9
+            } else {
+                endsAtTerminator = false
+            }
+        } else {
+            if data.count >= 12 {
+                let tail = data[data.index(data.endIndex, offsetBy: -12)...]
+                let expected: [UInt8] = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44]
+                endsAtTerminator = Array(tail.prefix(8)) == expected
+            } else {
+                endsAtTerminator = false
+            }
+        }
+        guard endsAtTerminator else {
             return .rejected(.trailingData)
         }
         return .verbatim(fileExtension: type.conforms(to: .jpeg) ? "jpg" : "png")
-    }
-
-    /// バイト列がその形式自身の終端で終わっているか。
-    ///
-    /// - JPEG: 最後の2バイトが EOI マーカー(FF D9)
-    /// - PNG: 最後の12バイトが IEND チャンク(長さ0 + "IEND" + CRC)
-    ///
-    /// 「画像 + 後ろに別のファイル」という形は、両形式とも復号側が黙って無視するので、
-    /// 復号できたことだけでは気づけない。ここで直接見る。
-    private static func endsAtTerminator(_ data: Data, isJPEG: Bool) -> Bool {
-        if isJPEG {
-            guard data.count >= 2 else { return false }
-            return data[data.index(data.endIndex, offsetBy: -2)] == 0xFF
-                && data[data.index(data.endIndex, offsetBy: -1)] == 0xD9
-        }
-        guard data.count >= 12 else { return false }
-        let tail = data[data.index(data.endIndex, offsetBy: -12)...]
-        let expected: [UInt8] = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44]
-        return Array(tail.prefix(8)) == expected
     }
 }

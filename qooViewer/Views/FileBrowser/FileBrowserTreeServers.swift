@@ -60,22 +60,6 @@ final class FileBrowserTreeServers {
         onServersChange([], false)
     }
 
-    /// ローカルネットワークの許可の戻し方を案内し、望めばシステム設定を開く。「ローカルネットワーク」の画面を直接開く URL は
-    /// 無い(2026-10-25 実測: どの書き方でも「プライバシーとセキュリティ」の最初の画面まで)ので、その先は文で案内する。
-    /// 戻して qooViewer へ戻れば、探し直して並ぶ(`NetworkServerDirectory.refreshOnActivation`)。
-    func explainLocalNetworkAccess(in window: NSWindow?) {
-        let alert = NSAlert(
-            locale.text("qooViewer can’t look for devices on your local network."),
-            locale.text("To allow it, open System Settings, choose Privacy & Security, then Local Network, and turn on qooViewer."),
-            .plain(locale.text("Open System Settings")), .plain(locale.text("Cancel")))
-        Task {
-            guard await WindowSheet.run(alert, for: window) == .alertFirstButtonReturn,
-                  let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension")
-            else { return }
-            NSWorkspace.shared.open(url)
-        }
-    }
-
     /// サーバに繋ぐ(macOS が認証と共有の選択のダイアログを出す)。マウントされたら右ペインをそのボリュームへ移す。
     /// 取り消したら何もしない。繋げなかったら理由を出す(CLAUDE.md「断る・失敗した入口は言う」)。
     func connect(to server: String) {
@@ -100,9 +84,11 @@ final class FileBrowserTreeServers {
                 }
             case .failed(let status) where status == NetworkVolumeConnectorPolicy.refusedStatus:
                 // サービスが送らずに断った(一覧に無い名前など)。macOS は何も出していないので、ここで知らせる。
+                // NetFS の値(正 = errno、負 = OSStatus)を文にする(OS の言語。システムの文言)。
+                let domain = status > 0 ? NSPOSIXErrorDomain : NSOSStatusErrorDomain
                 self.state?.operations.showProblem(
                     title: self.locale.text("Couldn’t connect to “%@”.", server),
-                    message: Self.message(forNetFSStatus: status)
+                    message: NSError(domain: domain, code: Int(status)).localizedDescription
                 )
             case .failed:
                 // 認証・共有の選択のダイアログを許して頼んだ(`kNAUIOptionAllowUI`)ので、接続・マウントの失敗は macOS の
@@ -116,11 +102,5 @@ final class FileBrowserTreeServers {
                 )
             }
         }
-    }
-
-    /// NetFS の値(正 = errno、負 = OSStatus)を文にする(OS の言語。システムの文言)。
-    private static func message(forNetFSStatus status: Int32) -> String {
-        let domain = status > 0 ? NSPOSIXErrorDomain : NSOSStatusErrorDomain
-        return NSError(domain: domain, code: Int(status)).localizedDescription
     }
 }

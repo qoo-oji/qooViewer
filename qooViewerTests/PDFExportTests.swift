@@ -204,7 +204,7 @@ struct PDFExportTests {
 
     /// 増分更新は「追記」なので原理的には重ねられるが、Catalog に `/Metadata`・`/PageLayout`・
     /// `/ViewerPreferences` が既にあると項目が重複してしまうため、**追記済みの PDF は想定外として
-    /// 断る**(readLayout の該当箇所)。断る側のふるまいで大事なのは「ファイルに手を付けないこと」
+    /// 断る**(PDFCatalogAugmenter.apply の該当箇所)。断る側のふるまいで大事なのは「ファイルに手を付けないこと」
     /// ―― 追記に失敗して壊れた PDF だけが残る、が起きないこと。
     @Test("追記済みの PDF へもう一度追記しようとしても、ファイルには手を付けずに断る")
     func augmentingTwiceIsRefusedWithoutTouchingTheFile() async throws {

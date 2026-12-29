@@ -78,11 +78,146 @@ nonisolated extension FileAccess {
     ) throws {
         var counter = 0
         if options.includesSystemCompanions || options.kinds != nil {
-            try walkWithReaddir(folder, options, fields, &counter, visit)
+            // `readdir` で。種類はディレクトリの項目の `d_type`(分からないファイルシステムの `DT_UNKNOWN` だけ `lstat`)。
+            // 隠し項目を出さないときは、点で始まる名前を先に落とし、`kinds` に入った項目だけ `lstat` で UF_HIDDEN を見る
+            // (引けなければ隠れていない側 ―― 今のツリーの三角の確かめと同じ)。
+            //
+            // **再帰しない**(2026-12-18 のレビュー。ハング・クラッシュの監査 A3-3 と同じ明示の積み上げ ―― 段 4 で 1 段ごとに自分を呼び直す形に
+            // なり、深い木で FileSystem のスレッドのスタックと、開いたままのフォルダ(深さの数)を使い切りえた。以前の `DatalessFiles` と
+            // 自動リネームの控えは自前のスタックで歩いていた)。降りるときは、フォルダの名前と種類を読み終えて閉じてから 1 つずつ出すので、
+            // 開いているのは読む間の 1 つだけ。出す順は再帰のときと同じ(項目を出し、降りるならその中を出し終えてから次の項目)。
+            // **降りない一覧は読みながら出す**(ツリーの三角・フォルダの表紙の確かめは最初に当たった項目で `.stop` する ―― 大きなフォルダ・
+            // 共有の上で残りの名前を読まない)。
+            // 1 つの項目を絞り込んで出す。出さなかったら nil。
+            func offer(_ url: URL, _ entryKind: ItemKind?, _ counter: inout Int) throws -> (ListVisit, ItemKind?)? {
+                var kind = entryKind
+                var status = stat()
+                var statusRead = false
+                if kind == nil {
+                    guard lstat(url.path, &status) == 0 else { return nil }
+                    statusRead = true
+                    kind = Self.kind(of: status.st_mode)
+                }
+                if let kinds = options.kinds, let kind, !kinds.contains(kind) { return nil }
+                if !options.includesHidden {
+                    if !statusRead, lstat(url.path, &status) == 0 { statusRead = true }
+                    if statusRead, status.st_flags & UInt32(UF_HIDDEN) != 0 { return nil }
+                }
+                try checkCancellation(&counter)
+                // 一覧の項目の欄。種類は一覧が読んだもの、残りは `info`(リンクを辿らない。読めなければ欠けたまま)。何も頼まれなければ問い合わせない。
+                let listedInfo: ItemInfo
+                do {
+                    let kind: ItemKind? = kind
+                    let rest = fields.subtracting(.kind)
+                    var info = ItemInfo()
+                    if !rest.isEmpty, case .success(let read) = self.info(url, followingLinks: false, rest) { info = read }
+                    if fields.contains(.kind) { info.kind = kind }
+                    listedInfo = info
+                }
+                return (try visit(ListedItem(url: url, info: listedInfo)), kind)
+            }
+            guard options.descends else {
+                try Self.forEachDirectoryEntry(folder, options) { url, kind in
+                    try offer(url, kind, &counter)?.0 != .stop
+                }
+                return
+            }
+            func entries(of folder: URL) throws -> [(URL, ItemKind?)] {
+                var entries: [(URL, ItemKind?)] = []
+                try Self.forEachDirectoryEntry(folder, options) { url, kind in
+                    entries.append((url, kind))
+                    return true
+                }
+                return entries
+            }
+            var stack = [try entries(of: folder).makeIterator()]
+            while !stack.isEmpty {
+                guard let (url, entryKind) = stack[stack.count - 1].next() else {
+                    stack.removeLast()
+                    continue
+                }
+                guard let (answer, kind) = try offer(url, entryKind, &counter) else { continue }
+                if answer == .stop { return }
+                if answer == .continue, kind == .folder, descends(into: url, options) {
+                    // 降りた先が読めないときは、`.skip` なら飛ばす(根ではない)。
+                    do {
+                        stack.append(try entries(of: url).makeIterator())
+                    } catch let problem as ItemProblem where options.childFailure == .skip {
+                        _ = problem
+                    }
+                }
+            }
         } else if options.childFailure == .fail {
-            try walkWithContents(folder, options, fields, &counter, visit)
+            // 1 階層ずつ `contentsOfDirectory(at:)` で。`descends` なら自分で降りる(パッケージは `descendsIntoPackages` のときだけ)。
+            // 降りるのは明示の積み上げで(上と同じ。再帰しない)。
+            let reading = PrefetchedReading(fields)
+            let keys = Array(reading.keys.union(options.descends ? [.isPackageKey] : []))
+            func children(of folder: URL) throws -> [URL] {
+                do {
+                    return try FileManager.default.contentsOfDirectory(
+                        at: folder, includingPropertiesForKeys: keys, options: options.includesHidden ? [] : [.skipsHiddenFiles]
+                    )
+                } catch {
+                    throw Self.listingProblem(from: error)
+                }
+            }
+            var stack = [try children(of: folder).makeIterator()]
+            while !stack.isEmpty {
+                guard let url = stack[stack.count - 1].next() else {
+                    stack.removeLast()
+                    continue
+                }
+                try checkCancellation(&counter)
+                var kind: ItemKind?
+                let item = ListedItem(url: url, info: reading.info(of: url, access: self, kind: &kind))
+                let answer = try visit(item)
+                if answer == .stop { return }
+                if answer == .continue, options.descends, kind == .folder, descends(into: url, options) {
+                    stack.append(try children(of: url).makeIterator())
+                }
+            }
         } else {
-            try walkWithEnumerator(folder, options, fields, &counter, visit)
+            var rootError: (any Error)?
+            var enumeratorOptions: FileManager.DirectoryEnumerationOptions = []
+            if !options.descends { enumeratorOptions.insert(.skipsSubdirectoryDescendants) }
+            if !options.includesHidden { enumeratorOptions.insert(.skipsHiddenFiles) }
+            if !options.descendsIntoPackages { enumeratorOptions.insert(.skipsPackageDescendants) }
+            let reading = PrefetchedReading(fields)
+            guard let enumerator = FileManager.default.enumerator(
+                at: folder, includingPropertiesForKeys: Array(reading.keys), options: enumeratorOptions,
+                errorHandler: { url, error in
+                    // 子の 1 件が読めないだけなら続ける(その項目は欄の欠けた項目になる)。
+                    if PlaceKey(url) == PlaceKey(folder) { rootError = error }
+                    _ = ItemProblem(foundationError: error)  // 場所の失敗なら `FileSystem.each` に伝わる(途中までの一覧を全部と思わない)
+                    return true
+                }
+            ) else {
+                // 以前の一覧(FileBrowserListing.entries)と同じ文(`CocoaError(.fileReadUnknown)`)。
+                throw ItemProblem.other(message: CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: folder.path]).localizedDescription)
+            }
+            var visited = 0
+            while let url = enumerator.nextObject() as? URL {
+                try checkCancellation(&counter)
+                visited += 1
+                var kind: ItemKind?
+                let item = ListedItem(url: url, info: reading.info(of: url, access: self, kind: &kind))
+                switch try visit(item) {
+                case .continue: break
+                case .skipDescendants: enumerator.skipDescendants()
+                case .stop: return
+                }
+            }
+            if let rootError { throw Self.listingProblem(from: rootError) }
+            // 列挙器は無いフォルダでも空の列挙を返すことがあるので、空のときだけ確かめる(中身があるなら在る。1 回の stat)。
+            if visited == 0 {
+                // 根が無い・フォルダでない。stat の失敗はどの番号でも「無い」(以前の一覧の `fileExists(atPath:isDirectory:)` と同じ)。
+                var status = stat()
+                guard stat(folder.path, &status) == 0 else {
+                    _ = ItemProblem(errno: errno, at: folder.path)  // 場所の失敗なら `FileSystem.each` に伝わる
+                    throw ItemProblem.notFound
+                }
+                guard Self.kind(of: status.st_mode) == .folder else { throw ItemProblem.notFound }
+            }
         }
     }
 
@@ -90,144 +225,7 @@ nonisolated extension FileAccess {
 
     private static let enumeratorKeys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
 
-    private func walkWithEnumerator(
-        _ folder: URL, _ options: ListOptions, _ fields: ItemFields, _ counter: inout Int,
-        _ visit: (ListedItem) throws -> ListVisit
-    ) throws {
-        var rootError: (any Error)?
-        var enumeratorOptions: FileManager.DirectoryEnumerationOptions = []
-        if !options.descends { enumeratorOptions.insert(.skipsSubdirectoryDescendants) }
-        if !options.includesHidden { enumeratorOptions.insert(.skipsHiddenFiles) }
-        if !options.descendsIntoPackages { enumeratorOptions.insert(.skipsPackageDescendants) }
-        let reading = PrefetchedReading(fields)
-        guard let enumerator = FileManager.default.enumerator(
-            at: folder, includingPropertiesForKeys: Array(reading.keys), options: enumeratorOptions,
-            errorHandler: { url, error in
-                // 子の 1 件が読めないだけなら続ける(その項目は欄の欠けた項目になる)。
-                if PlaceKey(url) == PlaceKey(folder) { rootError = error }
-                _ = ItemProblem(foundationError: error)  // 場所の失敗なら `FileSystem.each` に伝わる(途中までの一覧を全部と思わない)
-                return true
-            }
-        ) else {
-            // 以前の一覧(FileBrowserListing.entries)と同じ文(`CocoaError(.fileReadUnknown)`)。
-            throw ItemProblem.other(message: CocoaError(.fileReadUnknown, userInfo: [NSFilePathErrorKey: folder.path]).localizedDescription)
-        }
-        var visited = 0
-        while let url = enumerator.nextObject() as? URL {
-            try checkCancellation(&counter)
-            visited += 1
-            let item = ListedItem(url: url, info: reading.info(of: url, access: self))
-            switch try visit(item) {
-            case .continue: break
-            case .skipDescendants: enumerator.skipDescendants()
-            case .stop: return
-            }
-        }
-        if let rootError { throw Self.listingProblem(from: rootError) }
-        // 列挙器は無いフォルダでも空の列挙を返すことがあるので、空のときだけ確かめる(中身があるなら在る。1 回の stat)。
-        if visited == 0 { try requireFolder(folder) }
-    }
-
-    /// 1 階層ずつ `contentsOfDirectory(at:)` で。`descends` なら自分で降りる(パッケージは `descendsIntoPackages` のときだけ)。
-    /// 降りるのは明示の積み上げで(下の `walkWithReaddir` と同じ。再帰しない)。
-    private func walkWithContents(
-        _ folder: URL, _ options: ListOptions, _ fields: ItemFields, _ counter: inout Int,
-        _ visit: (ListedItem) throws -> ListVisit
-    ) throws {
-        let reading = PrefetchedReading(fields)
-        let keys = Array(reading.keys.union(options.descends ? [.isPackageKey] : []))
-        func children(of folder: URL) throws -> [URL] {
-            do {
-                return try FileManager.default.contentsOfDirectory(
-                    at: folder, includingPropertiesForKeys: keys, options: options.includesHidden ? [] : [.skipsHiddenFiles]
-                )
-            } catch {
-                throw Self.listingProblem(from: error)
-            }
-        }
-        var stack = [try children(of: folder).makeIterator()]
-        while !stack.isEmpty {
-            guard let url = stack[stack.count - 1].next() else {
-                stack.removeLast()
-                continue
-            }
-            try checkCancellation(&counter)
-            var kind: ItemKind?
-            let item = ListedItem(url: url, info: reading.info(of: url, access: self, kind: &kind))
-            let answer = try visit(item)
-            if answer == .stop { return }
-            if answer == .continue, options.descends, kind == .folder, descends(into: url, options) {
-                stack.append(try children(of: url).makeIterator())
-            }
-        }
-    }
-
-    /// `readdir` で。種類はディレクトリの項目の `d_type`(分からないファイルシステムの `DT_UNKNOWN` だけ `lstat`)。
-    /// 隠し項目を出さないときは、点で始まる名前を先に落とし、`kinds` に入った項目だけ `lstat` で UF_HIDDEN を見る
-    /// (引けなければ隠れていない側 ―― 今のツリーの三角の確かめと同じ)。
-    ///
-    /// **再帰しない**(2026-12-18 のレビュー。ハング・クラッシュの監査 A3-3 と同じ明示の積み上げ ―― 段 4 で 1 段ごとに自分を呼び直す形に
-    /// なり、深い木で FileSystem のスレッドのスタックと、開いたままのフォルダ(深さの数)を使い切りえた。以前の `DatalessFiles` と
-    /// 自動リネームの控えは自前のスタックで歩いていた)。降りるときは、フォルダの名前と種類を読み終えて閉じてから 1 つずつ出すので、
-    /// 開いているのは読む間の 1 つだけ。出す順は再帰のときと同じ(項目を出し、降りるならその中を出し終えてから次の項目)。
-    /// **降りない一覧は読みながら出す**(ツリーの三角・フォルダの表紙の確かめは最初に当たった項目で `.stop` する ―― 大きなフォルダ・
-    /// 共有の上で残りの名前を読まない)。
-    private func walkWithReaddir(
-        _ folder: URL, _ options: ListOptions, _ fields: ItemFields, _ counter: inout Int,
-        _ visit: (ListedItem) throws -> ListVisit
-    ) throws {
-        // 1 つの項目を絞り込んで出す。出さなかったら nil。
-        func offer(_ url: URL, _ entryKind: ItemKind?, _ counter: inout Int) throws -> (ListVisit, ItemKind?)? {
-            var kind = entryKind
-            var status = stat()
-            var statusRead = false
-            if kind == nil {
-                guard lstat(url.path, &status) == 0 else { return nil }
-                statusRead = true
-                kind = Self.kind(of: status.st_mode)
-            }
-            if let kinds = options.kinds, let kind, !kinds.contains(kind) { return nil }
-            if !options.includesHidden {
-                if !statusRead, lstat(url.path, &status) == 0 { statusRead = true }
-                if statusRead, status.st_flags & UInt32(UF_HIDDEN) != 0 { return nil }
-            }
-            try checkCancellation(&counter)
-            return (try visit(ListedItem(url: url, info: listedInfo(url, kind: kind, fields))), kind)
-        }
-        guard options.descends else {
-            try Self.forEachDirectoryEntry(folder, options) { url, kind in
-                try offer(url, kind, &counter)?.0 != .stop
-            }
-            return
-        }
-        func entries(of folder: URL) throws -> [(URL, ItemKind?)] {
-            var entries: [(URL, ItemKind?)] = []
-            try Self.forEachDirectoryEntry(folder, options) { url, kind in
-                entries.append((url, kind))
-                return true
-            }
-            return entries
-        }
-        var stack = [try entries(of: folder).makeIterator()]
-        while !stack.isEmpty {
-            guard let (url, entryKind) = stack[stack.count - 1].next() else {
-                stack.removeLast()
-                continue
-            }
-            guard let (answer, kind) = try offer(url, entryKind, &counter) else { continue }
-            if answer == .stop { return }
-            if answer == .continue, kind == .folder, descends(into: url, options) {
-                // 降りた先が読めないときは、`.skip` なら飛ばす(根ではない)。
-                do {
-                    stack.append(try entries(of: url).makeIterator())
-                } catch let problem as ItemProblem where options.childFailure == .skip {
-                    _ = problem
-                }
-            }
-        }
-    }
-
-    /// フォルダの項目の URL と `d_type` の種類(`DT_UNKNOWN` は nil)を読みながら渡す(`walkWithReaddir`)。`body` が false を返したら
+    /// フォルダの項目の URL と `d_type` の種類(`DT_UNKNOWN` は nil)を読みながら渡す(`forEachItem`)。`body` が false を返したら
     /// やめる。名前による絞り込み(点で始まる名前・付属の項目 `._*`)はここで。開けなければ `ItemProblem` を投げる。
     private static func forEachDirectoryEntry(
         _ folder: URL, _ options: ListOptions, _ body: (URL, ItemKind?) throws -> Bool
@@ -264,16 +262,6 @@ nonisolated extension FileAccess {
         if counter % 256 == 0, Cancellation.isRequestedInCurrentScope { throw CancellationError() }
     }
 
-    /// 根が無い・フォルダでない。stat の失敗はどの番号でも「無い」(以前の一覧の `fileExists(atPath:isDirectory:)` と同じ)。
-    private func requireFolder(_ folder: URL) throws {
-        var status = stat()
-        guard stat(folder.path, &status) == 0 else {
-            _ = ItemProblem(errno: errno, at: folder.path)  // 場所の失敗なら `FileSystem.each` に伝わる
-            throw ItemProblem.notFound
-        }
-        guard Self.kind(of: status.st_mode) == .folder else { throw ItemProblem.notFound }
-    }
-
     /// Foundation の一覧の失敗の写し。機能が分ける「無い」「許可が無い」だけを名前の付いた場合にし、ほかは Foundation の文のまま
     /// (`other`)。以前の一覧は Foundation の失敗をそのまま投げ、画面はその `localizedDescription` を出していた(ファイルブラウザ・
     /// サイドパネルの「読めない」の文)ので、文を変えない。
@@ -283,15 +271,6 @@ nonisolated extension FileAccess {
         case .notFound, .notPermitted: return problem
         default: return .other(message: (error as NSError).localizedDescription)
         }
-    }
-
-    /// 一覧の項目の欄。種類は一覧が読んだもの、残りは `info`(リンクを辿らない。読めなければ欠けたまま)。何も頼まれなければ問い合わせない。
-    private func listedInfo(_ url: URL, kind: ItemKind?, _ fields: ItemFields) -> ItemInfo {
-        let rest = fields.subtracting(.kind)
-        var info = ItemInfo()
-        if !rest.isEmpty, case .success(let read) = self.info(url, followingLinks: false, rest) { info = read }
-        if fields.contains(.kind) { info.kind = kind }
-        return info
     }
 
     /// 列挙器・`contentsOfDirectory` が先読みした値から項目の欄を作る(項目ごとに `resourceValues` を 1 回 ―― 種類も `resourceValues` の欄も
@@ -309,11 +288,6 @@ nonisolated extension FileAccess {
             resourceFields = fields.intersection(.fromResourceValues)
             statusFields = fields.subtracting(.kind).subtracting(.fromResourceValues)
             keys = Set(FileAccess.enumeratorKeys).union(FileAccess.resourceKeys(for: resourceFields))
-        }
-
-        func info(of url: URL, access: borrowing FileAccess) -> ItemInfo {
-            var kind: ItemKind?
-            return info(of: url, access: access, kind: &kind)
         }
 
         func info(of url: URL, access: borrowing FileAccess, kind: inout ItemKind?) -> ItemInfo {

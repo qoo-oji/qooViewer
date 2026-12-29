@@ -26,7 +26,14 @@ final class FileCommandStack: ObservableObject {
     }
 
     private var history = UndoHistory<Entry>() {
-        didSet { publish() }
+        didSet {
+            canUndo = nextUndo != nil
+            canRedo = nextRedo != nil
+            undoTitle = nextUndo?.displayName
+            redoTitle = nextRedo?.displayName
+            undoRecency = self.history.undo.last?.recency
+            redoRecency = self.history.redo.last?.recency
+        }
     }
 
     private let soundPlayer: any SystemSoundPlaying
@@ -154,14 +161,5 @@ final class FileCommandStack: ObservableObject {
     private func playCompletionSound(for command: any FileCommand, result: FileCommandResult) async {
         guard case .success = result, let effect = command.completionSound else { return }
         await soundPlayer.play(effect)
-    }
-
-    private func publish() {
-        canUndo = nextUndo != nil
-        canRedo = nextRedo != nil
-        undoTitle = nextUndo?.displayName
-        redoTitle = nextRedo?.displayName
-        undoRecency = history.undo.last?.recency
-        redoRecency = history.redo.last?.recency
     }
 }

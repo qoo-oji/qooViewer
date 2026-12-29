@@ -47,7 +47,25 @@ nonisolated final class StackNestConnectorClient: StackNestConnectorTransport, @
         let id = request.id
         let admitted: Result<NSXPCConnection, StackNestConnectorFailure> = lock.withLock {
             guard pending[id] == nil else { return .failure(.refused) }
-            guard let connection = connectionLocked() else { return .failure(.unavailable) }
+            let connectionLocked: NSXPCConnection?
+            do {
+                if let connection = self.connection {
+                    connectionLocked = connection
+                } else {
+                    if let serviceName {
+                        let connection = NSXPCConnection(serviceName: serviceName)
+                        connection.remoteObjectInterface = NSXPCInterface(with: StackNestConnecting.self)
+                        connection.interruptionHandler = { [weak self] in self?.failAllPending(invalidated: false) }
+                        connection.invalidationHandler = { [weak self] in self?.failAllPending(invalidated: true) }
+                        connection.resume()
+                        self.connection = connection
+                        connectionLocked = connection
+                    } else {
+                        connectionLocked = nil
+                    }
+                }
+            }
+            guard let connection = connectionLocked else { return .failure(.unavailable) }
             pending[id] = completion
             return .success(connection)
         }
@@ -101,18 +119,6 @@ nonisolated final class StackNestConnectorClient: StackNestConnectorTransport, @
         if !all.isEmpty { Self.log.error("connector \(invalidated ? "invalidated" : "interrupted", privacy: .public); failing \(all.count) request(s)") }
         for completion in all { completion(.failure(.unavailable)) }
     }
-
-    private func connectionLocked() -> NSXPCConnection? {
-        if let connection { return connection }
-        guard let serviceName else { return nil }
-        let connection = NSXPCConnection(serviceName: serviceName)
-        connection.remoteObjectInterface = NSXPCInterface(with: StackNestConnecting.self)
-        connection.interruptionHandler = { [weak self] in self?.failAllPending(invalidated: false) }
-        connection.invalidationHandler = { [weak self] in self?.failAllPending(invalidated: true) }
-        connection.resume()
-        self.connection = connection
-        return connection
-    }
 }
 
 /// StackNestViewerKit のセッションの要求を、`StackNestConnectorTransport` へ回す `URLProtocol`。
@@ -147,13 +153,6 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
     private var clientRunLoop: CFRunLoop?
     private var clientModes: [CFString] = []
 
-    /// `body` を、この読み込みを始めたスレッドの run loop で走らせる。
-    private func performOnClientThread(_ body: @escaping () -> Void) {
-        guard let runLoop = clientRunLoop else { return body() }
-        CFRunLoopPerformBlock(runLoop, clientModes as CFArray, body)
-        CFRunLoopWakeUp(runLoop)
-    }
-
     override func startLoading() {
         clientRunLoop = CFRunLoopGetCurrent()
         let mode = RunLoop.current.currentMode ?? .default
@@ -165,7 +164,20 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
         where StackNestConnectorPolicy.forwardedRequestHeaders.contains(name.lowercased()) {
             headers[name] = value
         }
-        let body = Self.body(of: request)
+        // POST の本文(URLSession は `httpBody` をストリームに移して渡してくる)。上限+1 バイトまでしか読まない。
+        var body = request.httpBody
+        if body == nil, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable, data.count <= StackNestConnectorPolicy.maxRequestBodyBytes {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+            body = data
+        }
         guard body.map({ $0.count <= StackNestConnectorPolicy.maxRequestBodyBytes }) ?? true else { return fail(.refused) }
         let outgoing = StackNestConnectorRequest(
             id: UUID().uuidString, method: request.httpMethod ?? "GET", url: url.absoluteString, headers: headers,
@@ -179,7 +191,7 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
         }
         guard proceeds else { return }
         type(of: self).transport.send(outgoing) { [self] result in
-            performOnClientThread { [self] in
+            let deliver = { [self] in
                 // 止めた後は client に触れない(stopLoading も同じスレッドで呼ばれるので、ここで見れば食い違わない)。
                 let delivers = stateLock.withLock { () -> Bool in
                     guard !isStopped else { return false }
@@ -189,11 +201,22 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
                 guard delivers else { return }
                 switch result {
                 case .success(let (meta, body)):
-                    deliver(meta, body: body, for: url)
+                    var headers = meta.headers
+                    // 上限を超えた本文は届かない。上限を超える長さを申告する応答として渡すと、部品は自分の上限で `.responseTooLarge` にする。
+                    headers["Content-Length"] = String(meta.exceededLimit ? StackNestConnectorPolicy.maxResponseBytes + 1 : body.count)
+                    guard let response = HTTPURLResponse(url: url, statusCode: meta.statusCode, httpVersion: "HTTP/1.1", headerFields: headers)
+                    else { return fail(.cannotConnect) }
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+                    client?.urlProtocolDidFinishLoading(self)
                 case .failure(let failure):
                     fail(failure)
                 }
             }
+            // 読み込みを始めたスレッドの run loop で走らせる。
+            guard let runLoop = clientRunLoop else { return deliver() }
+            CFRunLoopPerformBlock(runLoop, clientModes as CFArray, deliver)
+            CFRunLoopWakeUp(runLoop)
         }
     }
 
@@ -206,17 +229,6 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
         if let id { type(of: self).transport.cancel(id) }
     }
 
-    private func deliver(_ meta: StackNestConnectorResponse, body: Data, for url: URL) {
-        var headers = meta.headers
-        // 上限を超えた本文は届かない。上限を超える長さを申告する応答として渡すと、部品は自分の上限で `.responseTooLarge` にする。
-        headers["Content-Length"] = String(meta.exceededLimit ? StackNestConnectorPolicy.maxResponseBytes + 1 : body.count)
-        guard let response = HTTPURLResponse(url: url, statusCode: meta.statusCode, httpVersion: "HTTP/1.1", headerFields: headers)
-        else { return fail(.cannotConnect) }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
     private func fail(_ failure: StackNestConnectorFailure) {
         let code: URLError.Code
         switch failure {
@@ -226,21 +238,5 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
         case .cannotConnect, .unavailable: code = .cannotConnectToHost
         }
         client?.urlProtocol(self, didFailWithError: URLError(code))
-    }
-
-    /// POST の本文(URLSession は `httpBody` をストリームに移して渡してくる)。上限+1 バイトまでしか読まない。
-    static func body(of request: URLRequest) -> Data? {
-        if let body = request.httpBody { return body }
-        guard let stream = request.httpBodyStream else { return nil }
-        stream.open()
-        defer { stream.close() }
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 4096)
-        while stream.hasBytesAvailable, data.count <= StackNestConnectorPolicy.maxRequestBodyBytes {
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            if count <= 0 { break }
-            data.append(buffer, count: count)
-        }
-        return data
     }
 }

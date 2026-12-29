@@ -47,7 +47,7 @@ import AppKit
 /// 「壊れているデータも正常なデータも一切合切消える」ことが保証できる。
 struct ResetDataSettingsView: View {
     /// 「最近開いたファイル」の履歴。この画面では、履歴が空のときに「開いたファイルの履歴の
-    /// 削除…」を無効にするためと、performReset()で明示的に消すために参照する。
+    /// 削除…」を無効にするためと、ResetDataSettingsView.bodyで明示的に消すために参照する。
     /// SwiftDataではなくUserDefaultsに保存されているため、下の「すべて削除」が行う
     /// ストアファイルの削除では**消えない**。
     @EnvironmentObject private var recentFiles: RecentFilesStore
@@ -159,7 +159,57 @@ struct ResetDataSettingsView: View {
         .confirmationAlert(
             Text("Delete All Data?"), isPresented: $isShowingConfirmation,
             message: Text("This deletes all saved data except folder access permissions and quits qooViewer. You can’t undo this action."),
-            action: performReset)
+            action: {
+                // ModelContext経由の個別delete()ではなく、ストアの実ファイルを直接削除する
+                // (このView自体のコメント参照。壊れているデータも含めて確実に一切合切消すため)。
+                //
+                // ただし**その場では消さず、終了時に消す**(QooViewerApp.scheduleStoreReset参照。
+                // 監査で指摘)。以前はここで即座にファイルを消していたが、ModelContainerはまだ
+                // 開いたままで、「Quit Now」を押すまでの間に他のウインドウの読書位置の保存
+                // (ViewerViewModel.persistStateの400msデバウンス)や各ストアが同じ接続へ書き込める。
+                // 消した直後の書き込みはSQLiteが`-wal`を作り直すため、次回起動時に本体の無い
+                // WALだけが残る、という中途半端な状態を作りうる。終了時(applicationWillTerminate)
+                // まで遅らせれば、書き込みが起こりうる時間そのものが無くなる。
+                // 万一終了前に落ちても、次回起動時にModelContainerを作る前に同じ削除を行う。
+                // 対象は「フォルダのアクセス権を除く、このアプリが保存したすべて」: ストアに加えて
+                // 2つのディスクキャッシュとUserDefaults(環境設定・割り当て・履歴・ウインドウの位置)。
+                // UserDefaultsはストアと同じ理由で終了時に消す(QooViewerApp.pendingFullResetDefaultsKey参照)。
+                // 「すべてのデータを削除」を予約する(ResetDataSettingsView.body参照)。
+                SavedSettings.app.set(true, forKey: QooViewerApp.pendingStoreResetDefaultsKey)
+                SavedSettings.app.set(true, forKey: QooViewerApp.pendingFullResetDefaultsKey)
+                // ページサムネイル(ThumbnailDiskCache)とページ一覧(BookPageListCache)の永続
+                // キャッシュはその場でも捨てる(終了時にもう一度消える)。完了は待たない(このあと
+                // ユーザーが「Quit Now」を押すまでの間に終わればよい)。
+                Task { await ThumbnailDiskCache.shared.removeAll() }
+                Task { await FileBrowserThumbnailDiskCache.shared.removeAll() }
+                Task { await BookPageListCache.shared.removeAll() }
+                // 下のフォルダの削除も、キャッシュと同じく完了は待たず FileSystem の上で(画像の枚数ぶんの削除がメインで走っていた。
+                // 2026-10-11 の規約監査。終了時の予約済み削除がもう一度消す)。
+                // コレクションのカバー画像も同じ扱い(こちらはキャッシュではなくApplication Support配下
+                // だが、「このアプリが保存したすべて」に含まれる。CollectionCoverStoreの型コメント参照)。
+                // コレクション表紙の元画像(利用者が指定した画像の複製)も同じ扱い。こちらは作り直せない
+                // ―― 元ファイルは利用者が既に捨てているかもしれない(CollectionCoverSourceStore参照)。
+                // 焼いた札の絵(CollectionTileImageStore)はカバーから作り直せるキャッシュだが、
+                // 消し残すと「削除したはずのコレクションの絵」がディスクに残る。
+                // qooMeta の設定とスマートライブラリの一覧(QooViewerApp.metadataAndSmartLibraryFolders のコメント)。
+                let folders = [DocumentFolder.collectionCovers, .collectionCoverSources]
+                    + [DocumentFolder.collectionTiles].compactMap { $0 } + QooViewerApp.metadataAndSmartLibraryFolders
+                Task {
+                    await FileSystem.run { access in
+                        for folder in folders { folder.removeAll(using: access) }
+                    }
+                }
+                // 履歴と「前回開いていた本」は終了時のUserDefaultsの削除で消えるが、その場でも消しておく
+                // (「Quit Now」までの間に画面に残っていると、消えていないように見えるため)。
+                recentFiles.removeAll()
+                LastActiveBookStore.clear()
+                didReset = true
+                isShowingCompletion = true
+                // 放っておかれても終える(ST-4)。この Task はウインドウが閉じても走り続ける。
+                Task.after(Self.quitDelayAfterReset) {
+                    Self.quitAfterReset()
+                }
+            })
         // 削除はすでに完了しているため、ここでの選択肢は「Quit Now」の1つだけにしてある
         // (「キャンセルして使い続ける」という選択肢を出すと、削除済みのモデルを参照したままの
         // 状態でアプリを使い続けられるかのように誤解させてしまうため)。
@@ -207,54 +257,4 @@ struct ResetDataSettingsView: View {
 
     /// 断られた終了を頼み直すのを待っているか(`quitAfterReset`)。
     private static var isWaitingToRetryQuit = false
-
-    private func performReset() {
-        // ModelContext経由の個別delete()ではなく、ストアの実ファイルを直接削除する
-        // (このView自体のコメント参照。壊れているデータも含めて確実に一切合切消すため)。
-        //
-        // ただし**その場では消さず、終了時に消す**(QooViewerApp.scheduleStoreReset参照。
-        // 監査で指摘)。以前はここで即座にファイルを消していたが、ModelContainerはまだ
-        // 開いたままで、「Quit Now」を押すまでの間に他のウインドウの読書位置の保存
-        // (ViewerViewModel.persistStateの400msデバウンス)や各ストアが同じ接続へ書き込める。
-        // 消した直後の書き込みはSQLiteが`-wal`を作り直すため、次回起動時に本体の無い
-        // WALだけが残る、という中途半端な状態を作りうる。終了時(applicationWillTerminate)
-        // まで遅らせれば、書き込みが起こりうる時間そのものが無くなる。
-        // 万一終了前に落ちても、次回起動時にModelContainerを作る前に同じ削除を行う。
-        // 対象は「フォルダのアクセス権を除く、このアプリが保存したすべて」: ストアに加えて
-        // 2つのディスクキャッシュとUserDefaults(環境設定・割り当て・履歴・ウインドウの位置)。
-        // UserDefaultsはストアと同じ理由で終了時に消す(QooViewerApp.pendingFullResetDefaultsKey参照)。
-        QooViewerApp.scheduleFullReset()
-        // ページサムネイル(ThumbnailDiskCache)とページ一覧(BookPageListCache)の永続
-        // キャッシュはその場でも捨てる(終了時にもう一度消える)。完了は待たない(このあと
-        // ユーザーが「Quit Now」を押すまでの間に終わればよい)。
-        Task { await ThumbnailDiskCache.shared.removeAll() }
-        Task { await FileBrowserThumbnailDiskCache.shared.removeAll() }
-        Task { await BookPageListCache.shared.removeAll() }
-        // 下のフォルダの削除も、キャッシュと同じく完了は待たず FileSystem の上で(画像の枚数ぶんの削除がメインで走っていた。
-        // 2026-10-11 の規約監査。終了時の予約済み削除がもう一度消す)。
-        // コレクションのカバー画像も同じ扱い(こちらはキャッシュではなくApplication Support配下
-        // だが、「このアプリが保存したすべて」に含まれる。CollectionCoverStoreの型コメント参照)。
-        // コレクション表紙の元画像(利用者が指定した画像の複製)も同じ扱い。こちらは作り直せない
-        // ―― 元ファイルは利用者が既に捨てているかもしれない(CollectionCoverSourceStore参照)。
-        // 焼いた札の絵(CollectionTileImageStore)はカバーから作り直せるキャッシュだが、
-        // 消し残すと「削除したはずのコレクションの絵」がディスクに残る。
-        // qooMeta の設定とスマートライブラリの一覧(QooViewerApp.metadataAndSmartLibraryFolders のコメント)。
-        let folders = [DocumentFolder.collectionCovers, .collectionCoverSources]
-            + [DocumentFolder.collectionTiles].compactMap { $0 } + QooViewerApp.metadataAndSmartLibraryFolders
-        Task {
-            await FileSystem.run { access in
-                for folder in folders { folder.removeAll(using: access) }
-            }
-        }
-        // 履歴と「前回開いていた本」は終了時のUserDefaultsの削除で消えるが、その場でも消しておく
-        // (「Quit Now」までの間に画面に残っていると、消えていないように見えるため)。
-        recentFiles.removeAll()
-        LastActiveBookStore.clear()
-        didReset = true
-        isShowingCompletion = true
-        // 放っておかれても終える(ST-4)。この Task はウインドウが閉じても走り続ける。
-        Task.after(Self.quitDelayAfterReset) {
-            Self.quitAfterReset()
-        }
-    }
 }

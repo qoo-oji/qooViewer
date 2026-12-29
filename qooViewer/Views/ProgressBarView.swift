@@ -18,7 +18,7 @@ import AppKit
 /// 対策として以下の点に注意して実装している。
 /// (1) カーソルのx座標そのものは@Stateに保持しない(表示上意味のある「ホバー中のページ番号」
 /// だけを保持し、値が変わったときだけ更新する)
-/// (2) サムネイル読み込みはデバウンス後に始め、同時に走らせる数を絞る(ensureThumbnailsLoaded参照)
+/// (2) サムネイル読み込みはデバウンス後に始め、同時に走らせる数を絞る(scheduleThumbnailLoad参照)
 /// (3) フィルムストリップのコンテナに実際の描画サイズと一致する明示的なframeを与え、
 /// バー本体と表示位置が重なるバグを防ぐ
 /// フィルムストリップの各セルはウインドウの横幅いっぱいを使って均等割りした同じ大きさで
@@ -31,7 +31,7 @@ import AppKit
 ///
 /// 環境設定「閲覧中の動作」の「カーソルを合わせたページをプレビュー」がOFFのときは、この
 /// フィルムストリップの代わりに、カーソル位置に対応するページ番号だけを表示するシンプルな
-/// 表示になる(hoverPageNumberBadge参照。サムネイルの読み込み自体も行わない)。
+/// 表示になる(progressBar参照。サムネイルの読み込み自体も行わない)。
 struct ProgressBarView: View {
     @ObservedObject var viewModel: ViewerViewModel
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
@@ -45,7 +45,7 @@ struct ProgressBarView: View {
     /// 自体が変わったときだけ更新する(過去の不具合の反省を踏まえた安全策)。
     @State private var hoverSlot: Int = 0
     /// ホバー中のカーソルのx座標(バー内のローカル座標、ホバーしていないときはnil)。
-    /// サムネイルプレビューがOFFのとき(hoverPageNumberBadge参照)だけ使う値で、その場合は
+    /// サムネイルプレビューがOFFのとき(progressBar参照)だけ使う値で、その場合は
     /// サムネイルのデコード・フィルムストリップの再描画コストが一切発生しないため、
     /// hoverSlotのようにスロットの段数へ間引かず、カーソルの動きにそのまま追従させる
     /// (サムネイルプレビューがONのときは、この値は更新しない。理由はファイル冒頭のコメント参照)。
@@ -53,7 +53,7 @@ struct ProgressBarView: View {
     /// フィルムストリップに表示中のサムネイル(ページ番号→画像)。
     @State private var thumbnails: [Int: LoadedThumbnail] = [:]
     /// サムネイル読み込み中のタスク。表示範囲1回ぶんの読み込みをまとめて1つのタスクで
-    /// 行う(中で同時数を絞って並列に読む。詳細はensureThumbnailsLoadedのコメント参照)ため、
+    /// 行う(中で同時数を絞って並列に読む。詳細はscheduleThumbnailLoadのコメント参照)ため、
     /// Dictionaryではなく1つだけ持つ。
     @State private var thumbnailLoadTask: Task<Void, Never>?
 
@@ -91,11 +91,6 @@ struct ProgressBarView: View {
         )
     }
 
-    /// 出してよい控えの絵: 今のそのページ・今の補正のものだけ(解像度違いは読み直しの間も出す ―― LoadedThumbnail のコメント)。
-    private func shownThumbnail(at index: Int) -> CGImage? {
-        guard let loaded = thumbnails[index], loaded.content == currentContent(at: index) else { return nil }
-        return loaded.image
-    }
     /// ページ数が多い本ではバーの1pxごとに対応ページが変わるため、カーソルの位置が短時間
     /// 落ち着いてから初めてサムネイル読み込みを開始する(マウスを素早く動かしただけで
     /// 大量の読み込み要求が発生するのを防ぐため)。
@@ -112,7 +107,7 @@ struct ProgressBarView: View {
     /// 枚数を減らすと1枚が大きくなる仕組み(cellWidth(for:)参照)なので、上限を設けないと
     /// 広いウインドウで3枚にしたときにサムネイルがウインドウの高さを突き抜けてしまう。
     /// 上限に達した場合は、余った幅をセルの間隔へ回して、スロットの位置(=カーソルの
-    /// x座標との対応)がずれないようにする(cellSpacing(for:)参照)。
+    /// x座標との対応)がずれないようにする(bodyのspacing参照)。
     ///
     /// **幅ではなく高さで頭打ちにする。** セルの形はページの縦横比に合わせて変わる
     /// (effectiveCellAspect参照)ので、幅で抑えても縦長の本では高さが伸び続けてしまう。
@@ -216,7 +211,11 @@ struct ProgressBarView: View {
 
                 RoundedRectangle(cornerRadius: barHeight / 2)
                     .fill(Color.white.opacity(0.85))
-                    .frame(width: progressWidth(in: geo.size.width), height: barHeight)
+                    .frame(
+                        width: viewModel.pageCount > 0
+                            ? geo.size.width * (0...1).clamping(CGFloat(viewModel.currentIndex + 1) / CGFloat(viewModel.pageCount)) : 0,
+                        height: barHeight
+                    )
                     .panelOutlinedContent(color: .black)
 
                 // クリックしたページへジャンプする。
@@ -243,16 +242,195 @@ struct ProgressBarView: View {
 
                 if let hoverIndex {
                     if appearance.showProgressBarThumbnailPreview {
-                        filmstrip(centeredOn: hoverIndex, slot: hoverSlot, totalWidth: geo.size.width)
+                        // カーソル位置付近を中心に、前後合わせて最大 filmstripVisibleCount 枚のサムネイルを
+                        // 並べたフィルムストリップを表示する。スロットの位置は固定で、ホバー位置に応じて
+                        // 各スロットに表示するページを差し替えるだけ(位置のスライドは行わない)。カーソル
+                        // 直下のページは`hoverSlot`番目(カーソルの実際のx座標に近い位置)に表示され、
+                        // 枠線の色とページ番号表示で区別する(サイズは他のセルと変えない)。
+                        // hoverIndexがスロットのうち何番目(0が左端)に来るかを指定して、
+                        // フィルムストリップに表示するページ範囲を求める。端に近いときは、ページ数の範囲内に
+                        // 収まるようずらす(そのときはhoverIndexが必ずしもslot番目に来なくなる)。
+                        // 規則の本体はFilmstripLayout(Models/FilmstripLayout.swift)。
+                        let range = FilmstripLayout.visibleRange(
+                            centeredOn: hoverIndex, slot: hoverSlot, pageCount: viewModel.pageCount,
+                            visibleCount: filmstripVisibleCount, isRightToLeft: isRightToLeft
+                        )
+                        let indices = isRightToLeft ? Array(range).reversed() : Array(range)
+                        let width = cellWidth(for: geo.size.width)
+                        // セル同士の間隔。上限(maxCellHeight)に達していないあいだは minCellSpacing のままで、
+                        // 達したときだけ余った幅をここへ回す ―― こうしておくと、セルは常にバーの左端から
+                        // 右端までを等間隔で埋めるので、「カーソルのx座標 → スロット番号」の対応
+                        // (highlightSlot(atX:width:))と実際のセルの位置がずれない。
+                        let gapCount = CGFloat(filmstripVisibleCount) - 1
+                        let spacing = gapCount > 0
+                            ? max(minCellSpacing, (geo.size.width - CGFloat(filmstripVisibleCount) * width) / gapCount) : 0
+                        let pixelSize = PageThumbnailImage.pixelSize(forCellHeight: cellHeight(forCellWidth: width))
+
+                        HStack(alignment: .bottom, spacing: spacing) {
+                            ForEach(indices, id: \.self) { index in
+                                // フィルムストリップの1セル。全セル同じ大きさで表示し、サムネイル画像の下に
+                                // ファイル名・ページ番号の2行を表示する(書庫の中のフォルダ・入れ子の書庫の中にある画像は、
+                                // さらにサムネイルの**上**へ相対パスの行が加わる。位置の理由はその行のコメント参照)。
+                                // 何を出すかは環境設定「サムネイルの下の表示」で変えられる(FilmstripCaptionStyle参照)。
+                                // カーソル直下のセルだけ、サイズは変えずに次の3点で強調する。(1) 枠線を太く・強調色に
+                                // する (2) 強調色の光彩(shadow)を付ける (3) 他のセルの画像を少し暗くして
+                                // 相対的に目立たせる。
+                                // これとは別に、**いま開いているページ**のセルには白い破線の枠を重ねる(isCurrentPage)。
+                                // いずれも見た目だけの調整で、サムネイルのデコードや読み込み処理には一切影響しない
+                                // (表示速度は変わらない)。
+                                let isHighlighted = index == hoverIndex
+                                // 見開きで2ページとも表示しているときは、2枚とも印を付ける
+                                // (ViewerViewModel.partnerPageIndex参照)。
+                                let isCurrentPage = index == viewModel.currentIndex || index == viewModel.partnerPageIndex
+                                let height = cellHeight(forCellWidth: width)
+
+                                let location = viewModel.book.location(ofPageAt: index)
+                                let captionStyle = appearance.filmstripCaptionStyle
+                                // 「カーソル位置以外を暗くする」がOFFのときは、暗くする側の値を一切使わない
+                                // (=すべてのセルがカーソル直下と同じ明るさで並ぶ)。強調は枠・光彩・
+                                // ページ番号バッジの色だけが担う。
+                                let isDimmed = dimsOtherPages && !isHighlighted
+
+                                VStack(spacing: 3) {
+                                    // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけではどの章の
+                                    // ページか分からない(章ごとに001.jpgから振り直されている本では同じ名前が並ぶ)。
+                                    // 本の直下からの相対パスを、ファイル名より一段弱い見た目で添える(ユーザー要望)。
+                                    //
+                                    // **この行はサムネイルの上に置く。** フィルムストリップはHStack(alignment: .bottom)
+                                    // で並んでおり、下から積み上がる ―― 相対パスの行を持つセルと持たないセル
+                                    // (本の直下の画像)が混在しても、サムネイル・ファイル名・ページ番号の高さは
+                                    // 揃ったままで、増えた1行だけが上へ伸びる。ファイル名の上に置くと、その1枚だけ
+                                    // サムネイルが持ち上がってしまう。はみ出すぶんはfilmstripHeightのsafetyMarginが
+                                    // 吸収する(枠を切り詰めていないので、超えても描画は欠けない)。
+                                    // ファイル名を出さない設定のときは、この行も出さない(ファイル名を補うための
+                                    // 行なので、単独で残しても手掛かりにならない。FilmstripCaptionStyle参照)。
+                                    if captionStyle.showsFileName, let folderPath = location.folderPath {
+                                        nameLabel(folderPath, opacity: isDimmed ? 0.5 : 0.7, width: width)
+                                    }
+
+                                    // 枠が実測の縦横比(effectiveCellAspect)に合っているので、通常のページでは画像が枠いっぱいに収まり、下地は見えない。
+                                    // 画像に余白を付けていないのも、そのぶんの帯を残さないため(ページ一覧のセルと同じ作り。ThumbnailGridViewのbody参照)。
+                                    // 出してよい控えの絵: 今のそのページ・今の補正のものだけ(解像度違いは読み直しの間も出す ―― LoadedThumbnail のコメント)。
+                                    PageThumbnailImage(
+                                        image: thumbnails[index]?.content == currentContent(at: index) ? thumbnails[index]?.image : nil, cornerRadius: 5, base: .black.opacity(0.75))
+                                    // ハイライトされていないセルの画像だけを少し暗くすることで、カーソル直下の
+                                    // セルが相対的に明るく目立つようにする(画像そのものの再デコードは発生しない)。
+                                    // 暗くされたページの中身を読み取りたい場合のために、環境設定でOFFにできる。
+                                    .opacity(isDimmed ? 0.55 : 1)
+                                    .frame(width: width, height: height)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    // 枠の太さと色は環境設定に従う(既定は3pt・アクセントカラーで、従来と同じ)。
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .strokeBorder(
+                                                isHighlighted ? highlightColor : Color.white.opacity(0.25),
+                                                lineWidth: isHighlighted ? appearance.filmstripHighlightBorderWidth : 1
+                                            )
+                                    )
+                                    // いま開いているページ(ビューアに表示中のページ)の印。フィルムストリップには
+                                    // これまで「カーソルがどこを指しているか」の印しか無く、**そこから何ページ動くのか**
+                                    // を測る基準が画面に出ていなかった(ユーザー要望)。
+                                    //
+                                    // カーソル位置の強調と混同しないよう、印の付け方を変えてある ―― あちらは実線・
+                                    // 強調色・光彩付きで、こちらは白い**破線**。強調色に白を選んでいても、実線と破線なら
+                                    // 見分けが付く(色だけで区別すると、その組み合わせで見分けられなくなる)。
+                                    // 枠で示すこと自体はページ一覧と同じ語彙で、見開き表示のときに2枚とも印が付くのも
+                                    // ページ一覧・サイドパネルと同じ(ユーザー報告: 2枚表示しているのに印が1枚にしか
+                                    // 付かないのは違和感がある。判定はViewerViewModel.partnerPageIndexに集約)。
+                                    //
+                                    // 枠線の**内側**へ入れているので、同じセルがカーソル位置でもあるときは
+                                    // 外の実線と内の破線が両方見える(どちらの情報も失わない)。
+                                    .overlay {
+                                        if isCurrentPage {
+                                            RoundedRectangle(cornerRadius: 4)
+                                                .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                                                // 白いページの上でも破線が消えないように、輪郭代わりの薄い影を敷く。
+                                                .shadow(color: .black.opacity(0.8), radius: 1)
+                                                .padding(isHighlighted ? appearance.filmstripHighlightBorderWidth : 1)
+                                        }
+                                    }
+                                    .shadow(
+                                        color: isHighlighted ? highlightColor.opacity(0.75) : .black.opacity(0.2),
+                                        radius: isHighlighted ? 8 : 2
+                                    )
+
+                                    if captionStyle.showsFileName {
+                                        nameLabel(location.fileName, opacity: isDimmed ? 0.7 : 0.95, width: width)
+                                    }
+
+                                    if isHighlighted {
+                                        Text("\(index + 1) / \(viewModel.pageCount)")
+                                            .font(labelFont)
+                                            .fontWeight(.semibold)
+                                            // 白固定にしない理由はhighlightTextColorのコメント参照。
+                                            .foregroundStyle(highlightTextColor)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(highlightColor, in: Capsule())
+                                    } else {
+                                        Text("\(index + 1)")
+                                            .font(labelFont)
+                                            .foregroundStyle(.white.opacity(isDimmed ? 0.6 : 0.85))
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 1)
+                                            .background(Color.black.opacity(0.5), in: Capsule())
+                                            // ページ番号を出さない設定でも、場所だけは空けたまま隠す。
+                                            // セルはHStack(alignment: .bottom)で下から積むので、カーソル位置のセルにだけ
+                                            // 残るページ番号(上の分岐)のぶん、そのセルのサムネイルだけが1行ぶん
+                                            // 持ち上がってしまうため(相対パスの行と同じ理屈。そちらのコメント参照)。
+                                            .opacity(captionStyle.showsPageNumber ? 1 : 0)
+                                    }
+                                }
+                                .frame(width: width)
+                            }
+                        }
+                        .frame(width: geo.size.width, height: filmstripHeight(for: geo.size.width), alignment: .bottom)
+                        .onAppear { scheduleThumbnailLoad(for: range, centeredOn: hoverIndex, pixelSize: pixelSize) }
+                        .onChange(of: range) { _, newRange in
+                            scheduleThumbnailLoad(for: newRange, centeredOn: hoverIndex, pixelSize: pixelSize)
+                        }
+                        // 枚数の設定を変えた・ウインドウの幅が変わったときは、セルの大きさに合う解像度で
+                        // 読み直す(ページ一覧がセルの大きさをidに含めて読み直すのと同じ理由)。
+                        .onChange(of: pixelSize) { _, newSize in
+                            scheduleThumbnailLoad(for: range, centeredOn: hoverIndex, pixelSize: newSize)
+                        }
+                        // 範囲は同じでも、そこに並ぶページや補正が変わったら読み直す(2026-10-04 のレビュー R2-4)。V-8 で古い絵は出さなく
+                        // なった(progressBar)が、読み直すきっかけが範囲・解像度・出たときだけだったので、カーソルを止めたまま別のウインドウで
+                        // 除外・並べ替え・補正の切り替えをすると、セルが空白のまま残った。
+                        // 範囲の各ページの今の中身(ページの識別子と補正の有無)。読み直しのきっかけに使う(filmstrip の onChange)。
+                        .onChange(of: range.map { currentContent(at: $0) }) { _, _ in
+                            scheduleThumbnailLoad(for: range, centeredOn: hoverIndex, pixelSize: pixelSize)
+                        }
                             .position(x: geo.size.width / 2, y: -(filmstripHeight(for: geo.size.width) / 2 + filmstripBottomGap))
                             .allowsHitTesting(false)
                     } else {
-                        hoverPageNumberBadge(
-                            pageIndex: hoverIndex,
-                            rawX: hoverXPosition ?? badgeXPosition(forSlot: hoverSlot, totalWidth: geo.size.width),
-                            totalWidth: geo.size.width
-                        )
-                        .allowsHitTesting(false)
+                        // 環境設定「閲覧中の動作」の「カーソルを合わせたページをプレビュー」がOFFのときに表示する、
+                        // フィルムストリップの代替のシンプルな表示。サムネイル・ファイル名は表示せず、カーソル位置に
+                        // 対応するページ番号(「現在 / 総ページ数」)だけを吹き出し状のバッジで表示する。サムネイルの読み込みは一切行わないため、scheduleThumbnailLoad等は
+                        // 呼ばない。
+                        //
+                        // filmstrip表示と違いサムネイルの幅を考慮する必要がないため、スロットの段数には
+                        // 間引かず、hoverXPosition(カーソルの実際のx座標)にそのまま追従させる
+                        // (hoverXPositionのコメント参照)。
+                        let width: CGFloat = geo.size.width
+                        // hoverXPositionがまだ確定していない(ホバー開始直後など)ごく短い間は、
+                        // hoverSlot(0〜filmstripVisibleCount-1)からのおおよそのx座標を使う。
+                        let slotX: CGFloat = filmstripVisibleCount > 1 && width > 0
+                            ? CGFloat(hoverSlot) / CGFloat(filmstripVisibleCount - 1) * width : width / 2
+                        // バーの両端ぎりぎりに表示されて見切れないよう、左右にわずかな余白の範囲内へ収める
+                        // (値自体はカーソルの実際のx座標そのまま)。
+                        let margin: CGFloat = 24
+                        let badgeX: CGFloat = width > margin * 2
+                            ? (margin...(width - margin)).clamping(hoverXPosition ?? slotX) : max(0, width / 2)
+                        Text("\(hoverIndex + 1) / \(viewModel.pageCount)")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.75), in: Capsule())
+                            .position(x: badgeX, y: -18)
+                            .allowsHitTesting(false)
                     }
                 }
             }
@@ -308,17 +486,6 @@ struct ProgressBarView: View {
         return min(max(24, evenlyDivided), maxCellHeight * effectiveCellAspect)
     }
 
-    /// セル同士の間隔。上限(maxCellHeight)に達していないあいだは minCellSpacing のままで、
-    /// 達したときだけ余った幅をここへ回す ―― こうしておくと、セルは常にバーの左端から
-    /// 右端までを等間隔で埋めるので、「カーソルのx座標 → スロット番号」の対応
-    /// (highlightSlot(atX:width:))と実際のセルの位置がずれない。
-    private func cellSpacing(for totalWidth: CGFloat) -> CGFloat {
-        let count = CGFloat(filmstripVisibleCount)
-        guard count > 1 else { return 0 }
-        let leftover = (totalWidth - count * cellWidth(for: totalWidth)) / (count - 1)
-        return max(minCellSpacing, leftover)
-    }
-
     /// フィルムストリップ全体の高さ(ファイル名ラベル・ページ番号ラベル分を含む)。
     /// 全セル同じ大きさなので、拡大セル分の計算は不要。この値を使ってコンテナに明示的な
     /// frameを与えるため、セルの黒背景がバー本体に重なって隠してしまう(以前の不具合の
@@ -338,91 +505,6 @@ struct ProgressBarView: View {
         return height + (labelSpacing + labelHeight) * 2 + safetyMargin
     }
 
-    /// カーソル位置付近を中心に、前後合わせて最大 filmstripVisibleCount 枚のサムネイルを
-    /// 並べたフィルムストリップを表示する。スロットの位置は固定で、ホバー位置に応じて
-    /// 各スロットに表示するページを差し替えるだけ(位置のスライドは行わない)。カーソル
-    /// 直下のページは`slot`番目(カーソルの実際のx座標に近い位置)に表示され、
-    /// 枠線の色とページ番号表示で区別する(サイズは他のセルと変えない)。
-    @ViewBuilder
-    private func filmstrip(centeredOn centerIndex: Int, slot: Int, totalWidth: CGFloat) -> some View {
-        let range = visibleRange(centeredOn: centerIndex, slot: slot)
-        let indices = isRightToLeft ? Array(range).reversed() : Array(range)
-        let width = cellWidth(for: totalWidth)
-        let pixelSize = PageThumbnailImage.pixelSize(forCellHeight: cellHeight(forCellWidth: width))
-
-        HStack(alignment: .bottom, spacing: cellSpacing(for: totalWidth)) {
-            ForEach(indices, id: \.self) { index in
-                filmstripCell(
-                    index: index,
-                    isHighlighted: index == centerIndex,
-                    // 見開きで2ページとも表示しているときは、2枚とも印を付ける
-                    // (ViewerViewModel.partnerPageIndex参照)。
-                    isCurrentPage: index == viewModel.currentIndex
-                        || index == viewModel.partnerPageIndex,
-                    cellWidth: width
-                )
-            }
-        }
-        .frame(width: totalWidth, height: filmstripHeight(for: totalWidth), alignment: .bottom)
-        .onAppear { scheduleThumbnailLoad(for: range, centeredOn: centerIndex, pixelSize: pixelSize) }
-        .onChange(of: range) { _, newRange in
-            scheduleThumbnailLoad(for: newRange, centeredOn: centerIndex, pixelSize: pixelSize)
-        }
-        // 枚数の設定を変えた・ウインドウの幅が変わったときは、セルの大きさに合う解像度で
-        // 読み直す(ページ一覧がセルの大きさをidに含めて読み直すのと同じ理由)。
-        .onChange(of: pixelSize) { _, newSize in
-            scheduleThumbnailLoad(for: range, centeredOn: centerIndex, pixelSize: newSize)
-        }
-        // 範囲は同じでも、そこに並ぶページや補正が変わったら読み直す(2026-10-04 のレビュー R2-4)。V-8 で古い絵は出さなく
-        // なった(shownThumbnail)が、読み直すきっかけが範囲・解像度・出たときだけだったので、カーソルを止めたまま別のウインドウで
-        // 除外・並べ替え・補正の切り替えをすると、セルが空白のまま残った。
-        .onChange(of: contentKey(for: range)) { _, _ in
-            scheduleThumbnailLoad(for: range, centeredOn: centerIndex, pixelSize: pixelSize)
-        }
-    }
-
-    /// 範囲の各ページの今の中身(ページの識別子と補正の有無)。読み直しのきっかけに使う(filmstrip の onChange)。
-    private func contentKey(for range: ClosedRange<Int>) -> [ThumbnailContent?] {
-        range.map { currentContent(at: $0) }
-    }
-
-    /// 環境設定「閲覧中の動作」の「カーソルを合わせたページをプレビュー」がOFFのときに表示する、
-    /// フィルムストリップの代替のシンプルな表示。サムネイル・ファイル名は表示せず、カーソル位置に
-    /// 対応するページ番号(「現在 / 総ページ数」)だけを吹き出し状のバッジで表示する。サムネイルの読み込みは一切行わないため、ensureThumbnailsLoaded等は
-    /// 呼ばない。
-    ///
-    /// filmstrip表示と違いサムネイルの幅を考慮する必要がないため、スロットの段数には
-    /// 間引かず、hoverXPosition(カーソルの実際のx座標)にそのまま追従させる
-    /// (hoverXPositionのコメント参照)。
-    @ViewBuilder
-    private func hoverPageNumberBadge(pageIndex: Int, rawX: CGFloat, totalWidth: CGFloat) -> some View {
-        Text("\(pageIndex + 1) / \(viewModel.pageCount)")
-            .font(.caption)
-            .fontWeight(.semibold)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.black.opacity(0.75), in: Capsule())
-            .position(x: clampedBadgeX(forRawX: rawX, totalWidth: totalWidth), y: -18)
-    }
-
-    /// バッジの中心座標として使うx座標を、バーの両端ぎりぎりに表示されて見切れないよう
-    /// 左右にわずかな余白の範囲内へ収める(値自体はカーソルの実際のx座標そのまま)。
-    private func clampedBadgeX(forRawX x: CGFloat, totalWidth: CGFloat) -> CGFloat {
-        guard totalWidth > 0 else { return 0 }
-        let margin: CGFloat = 24
-        guard totalWidth > margin * 2 else { return totalWidth / 2 }
-        return (margin...(totalWidth - margin)).clamping(x)
-    }
-
-    /// hoverXPositionがまだ確定していない(ホバー開始直後など)ごく短い間の暫定位置として使う、
-    /// hoverSlot(0〜filmstripVisibleCount-1)からのおおよそのx座標。
-    private func badgeXPosition(forSlot slot: Int, totalWidth: CGFloat) -> CGFloat {
-        guard filmstripVisibleCount > 1, totalWidth > 0 else { return totalWidth / 2 }
-        let fraction = CGFloat(slot) / CGFloat(filmstripVisibleCount - 1)
-        return fraction * totalWidth
-    }
-
     /// カーソル位置が短時間落ち着いてから初めてサムネイル読み込みを開始する(理由は
     /// thumbnailLoadDebounceTaskのコメント参照)。範囲が変わるたびに呼ばれる想定で、
     /// 呼ばれるたびに前回分のタイマーはキャンセルして最新の範囲だけを予約し直す。
@@ -431,122 +513,58 @@ struct ProgressBarView: View {
     ) {
         thumbnailLoadDebounceTask?.cancel()
         thumbnailLoadDebounceTask = Task.after(.milliseconds(90)) {
-            ensureThumbnailsLoaded(for: range, centeredOn: centerIndex, pixelSize: pixelSize)
-        }
-    }
-
-    /// フィルムストリップの1セル。全セル同じ大きさで表示し、サムネイル画像の下に
-    /// ファイル名・ページ番号の2行を表示する(書庫の中のフォルダ・入れ子の書庫の中にある画像は、
-    /// さらにサムネイルの**上**へ相対パスの行が加わる。位置の理由はその行のコメント参照)。
-    /// 何を出すかは環境設定「サムネイルの下の表示」で変えられる(FilmstripCaptionStyle参照)。
-    /// カーソル直下のセルだけ、サイズは変えずに次の3点で強調する。(1) 枠線を太く・強調色に
-    /// する (2) 強調色の光彩(shadow)を付ける (3) 他のセルの画像を少し暗くして
-    /// 相対的に目立たせる。
-    /// これとは別に、**いま開いているページ**のセルには白い破線の枠を重ねる(isCurrentPage)。
-    /// いずれも見た目だけの調整で、サムネイルのデコードや読み込み処理には一切影響しない
-    /// (表示速度は変わらない)。
-    @ViewBuilder
-    private func filmstripCell(
-        index: Int, isHighlighted: Bool, isCurrentPage: Bool, cellWidth: CGFloat
-    ) -> some View {
-        let height = cellHeight(forCellWidth: cellWidth)
-
-        let location = viewModel.book.location(ofPageAt: index)
-        let captionStyle = appearance.filmstripCaptionStyle
-        // 「カーソル位置以外を暗くする」がOFFのときは、暗くする側の値を一切使わない
-        // (=すべてのセルがカーソル直下と同じ明るさで並ぶ)。強調は枠・光彩・
-        // ページ番号バッジの色だけが担う。
-        let isDimmed = dimsOtherPages && !isHighlighted
-
-        VStack(spacing: 3) {
-            // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけではどの章の
-            // ページか分からない(章ごとに001.jpgから振り直されている本では同じ名前が並ぶ)。
-            // 本の直下からの相対パスを、ファイル名より一段弱い見た目で添える(ユーザー要望)。
+            // 表示範囲内でまだ読み込んでいないページのサムネイルを、カーソル直下のページに近い順に、
+            // 同時に最大maxConcurrentThumbnailLoads件ずつ読み込む。
             //
-            // **この行はサムネイルの上に置く。** フィルムストリップはHStack(alignment: .bottom)
-            // で並んでおり、下から積み上がる ―― 相対パスの行を持つセルと持たないセル
-            // (本の直下の画像)が混在しても、サムネイル・ファイル名・ページ番号の高さは
-            // 揃ったままで、増えた1行だけが上へ伸びる。ファイル名の上に置くと、その1枚だけ
-            // サムネイルが持ち上がってしまう。はみ出すぶんはfilmstripHeightのsafetyMarginが
-            // 吸収する(枠を切り詰めていないので、超えても描画は欠けない)。
-            // ファイル名を出さない設定のときは、この行も出さない(ファイル名を補うための
-            // 行なので、単独で残しても手掛かりにならない。FilmstripCaptionStyle参照)。
-            if captionStyle.showsFileName, let folderPath = location.folderPath {
-                nameLabel(folderPath, opacity: isDimmed ? 0.5 : 0.7, width: cellWidth)
-            }
+            // 以前は「1件ずつ順番に」だった(ホバー中にメインスレッドが固まった不具合への対策の
+            // 一つとして)。しかし固まっていた原因はカーソル座標の@State更新の積み重ねで、
+            // サムネイルのデコード自体はPageLoaderがactorの外で行い、同時数もPageLoader側で
+            // コア数に絞っている。直列にする理由は無く、既定9枚・最大15枚を1枚ずつ待つと
+            // 元ファイルからのデコード(JPEGで20ms、PNGで30〜50ms)がそのまま積み上がって
+            // 出揃うまで数百msかかっていた。結果は届いた順に1枚ずつ反映する(読み終えた順は
+            // 開始順とほぼ同じで、近いページから埋まる)。
+            thumbnailLoadTask?.cancel()
+            // メモリを無駄に膨らませないよう、表示範囲から離れたキャッシュ済みサムネイルは間引く
+            thumbnails = thumbnails.filter { range.contains($0.key) }
 
-            // 枠が実測の縦横比(effectiveCellAspect)に合っているので、通常のページでは画像が枠いっぱいに収まり、下地は見えない。
-            // 画像に余白を付けていないのも、そのぶんの帯を残さないため(ページ一覧のセルと同じ作り。ThumbnailGridViewのbody参照)。
-            PageThumbnailImage(image: shownThumbnail(at: index), cornerRadius: 5, base: .black.opacity(0.75))
-            // ハイライトされていないセルの画像だけを少し暗くすることで、カーソル直下の
-            // セルが相対的に明るく目立つようにする(画像そのものの再デコードは発生しない)。
-            // 暗くされたページの中身を読み取りたい場合のために、環境設定でOFFにできる。
-            .opacity(isDimmed ? 0.55 : 1)
-            .frame(width: cellWidth, height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            // 枠の太さと色は環境設定に従う(既定は3pt・アクセントカラーで、従来と同じ)。
-            .overlay(
-                RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(
-                        isHighlighted ? highlightColor : Color.white.opacity(0.25),
-                        lineWidth: isHighlighted ? appearance.filmstripHighlightBorderWidth : 1
-                    )
-            )
-            // いま開いているページ(ビューアに表示中のページ)の印。フィルムストリップには
-            // これまで「カーソルがどこを指しているか」の印しか無く、**そこから何ページ動くのか**
-            // を測る基準が画面に出ていなかった(ユーザー要望)。
-            //
-            // カーソル位置の強調と混同しないよう、印の付け方を変えてある ―― あちらは実線・
-            // 強調色・光彩付きで、こちらは白い**破線**。強調色に白を選んでいても、実線と破線なら
-            // 見分けが付く(色だけで区別すると、その組み合わせで見分けられなくなる)。
-            // 枠で示すこと自体はページ一覧と同じ語彙で、見開き表示のときに2枚とも印が付くのも
-            // ページ一覧・サイドパネルと同じ(ユーザー報告: 2枚表示しているのに印が1枚にしか
-            // 付かないのは違和感がある。判定はViewerViewModel.partnerPageIndexに集約)。
-            //
-            // 枠線の**内側**へ入れているので、同じセルがカーソル位置でもあるときは
-            // 外の実線と内の破線が両方見える(どちらの情報も失わない)。
-            .overlay {
-                if isCurrentPage {
-                    RoundedRectangle(cornerRadius: 4)
-                        .strokeBorder(Color.white, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
-                        // 白いページの上でも破線が消えないように、輪郭代わりの薄い影を敷く。
-                        .shadow(color: .black.opacity(0.8), radius: 1)
-                        .padding(isHighlighted ? appearance.filmstripHighlightBorderWidth : 1)
+            // まだ無いページと、**別の解像度で読んであるページ**、**別のページ・別の補正の絵**(除外・並べ替え・補正の切り替えの後。
+            // 監査 V-8)が読み直しの対象(LoadedThumbnail参照)。解像度違いだけなら、読み直しのあいだも古い画像を出したままにする。
+            let contents = Dictionary(uniqueKeysWithValues: range.compactMap { index in currentContent(at: index).map { (index, $0) } })
+            let missing = range
+                .filter { thumbnails[$0]?.pixelSize != pixelSize || thumbnails[$0]?.content != contents[$0] }
+                .sorted { abs($0 - centerIndex) < abs($1 - centerIndex) }
+            guard !missing.isEmpty else { return }
+
+            let viewModel = viewModel
+            thumbnailLoadTask = Task {
+                await withTaskGroup(of: (index: Int, image: CGImage?).self) { group in
+                    var pending = missing[...]
+                    // 近い順に、枠が空くたびに次を1件足す(常に最大maxConcurrentThumbnailLoads件が走る)。
+                    func addNext() {
+                        guard let index = pending.popFirst() else { return }
+                        group.addTask {
+                            // セルの大きさに合わせた解像度で読む(PageThumbnailImage.pixelSize参照)。
+                            // デコード済みのものはPageLoader側のキャッシュから即座に返るので、
+                            // 同じ解像度で見ている限り読み直しは起きない。
+                            (index, await viewModel.loadGridThumbnail(at: index, maxPixelSize: pixelSize))
+                        }
+                    }
+                    for _ in 0..<Self.maxConcurrentThumbnailLoads { addNext() }
+                    for await result in group {
+                        guard !Task.isCancelled else { return }
+                        // 頼んだ時点の中身で記録する(読む間に並びが変わっていれば、次に範囲を見たとき読み直される)。
+                        guard let content = contents[result.index] else { addNext(); continue }
+                        thumbnails[result.index] = LoadedThumbnail(image: result.image, pixelSize: pixelSize, content: content)
+                        // 読めた画像の実寸から、セル枠の縦横比を決めるサンプルを溜める
+                        // (PageAspectSampler参照)。デコードのついでなので追加のコストは無い。
+                        if let image = result.image, image.height > 0 {
+                            pageAspect.record(image.aspectRatio, pageCount: viewModel.pageCount)
+                        }
+                        addNext()
+                    }
                 }
             }
-            .shadow(
-                color: isHighlighted ? highlightColor.opacity(0.75) : .black.opacity(0.2),
-                radius: isHighlighted ? 8 : 2
-            )
-
-            if captionStyle.showsFileName {
-                nameLabel(location.fileName, opacity: isDimmed ? 0.7 : 0.95, width: cellWidth)
-            }
-
-            if isHighlighted {
-                Text("\(index + 1) / \(viewModel.pageCount)")
-                    .font(labelFont)
-                    .fontWeight(.semibold)
-                    // 白固定にしない理由はhighlightTextColorのコメント参照。
-                    .foregroundStyle(highlightTextColor)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(highlightColor, in: Capsule())
-            } else {
-                Text("\(index + 1)")
-                    .font(labelFont)
-                    .foregroundStyle(.white.opacity(isDimmed ? 0.6 : 0.85))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Color.black.opacity(0.5), in: Capsule())
-                    // ページ番号を出さない設定でも、場所だけは空けたまま隠す。
-                    // セルはHStack(alignment: .bottom)で下から積むので、カーソル位置のセルにだけ
-                    // 残るページ番号(上の分岐)のぶん、そのセルのサムネイルだけが1行ぶん
-                    // 持ち上がってしまうため(相対パスの行と同じ理屈。そちらのコメント参照)。
-                    .opacity(captionStyle.showsPageNumber ? 1 : 0)
-            }
         }
-        .frame(width: cellWidth)
     }
 
     /// セルに添える名前の 1 行(暗い地の上の白い文字)。
@@ -562,81 +580,8 @@ struct ProgressBarView: View {
             .frame(width: width)
     }
 
-    /// centerIndexがスロットのうち何番目(0が左端)に来るかを指定して、
-    /// フィルムストリップに表示するページ範囲を求める。端に近いときは、ページ数の範囲内に
-    /// 収まるようずらす(そのときはcenterIndexが必ずしもslot番目に来なくなる)。
-    private func visibleRange(centeredOn centerIndex: Int, slot: Int) -> ClosedRange<Int> {
-        // 規則の本体はFilmstripLayout(Models/FilmstripLayout.swift)。
-        FilmstripLayout.visibleRange(
-            centeredOn: centerIndex, slot: slot, pageCount: viewModel.pageCount,
-            visibleCount: filmstripVisibleCount, isRightToLeft: isRightToLeft
-        )
-    }
-
-    /// 表示範囲内でまだ読み込んでいないページのサムネイルを、カーソル直下のページに近い順に、
-    /// 同時に最大maxConcurrentThumbnailLoads件ずつ読み込む。
-    ///
-    /// 以前は「1件ずつ順番に」だった(ホバー中にメインスレッドが固まった不具合への対策の
-    /// 一つとして)。しかし固まっていた原因はカーソル座標の@State更新の積み重ねで、
-    /// サムネイルのデコード自体はPageLoaderがactorの外で行い、同時数もPageLoader側で
-    /// コア数に絞っている。直列にする理由は無く、既定9枚・最大15枚を1枚ずつ待つと
-    /// 元ファイルからのデコード(JPEGで20ms、PNGで30〜50ms)がそのまま積み上がって
-    /// 出揃うまで数百msかかっていた。結果は届いた順に1枚ずつ反映する(読み終えた順は
-    /// 開始順とほぼ同じで、近いページから埋まる)。
-    private func ensureThumbnailsLoaded(
-        for range: ClosedRange<Int>, centeredOn centerIndex: Int, pixelSize: CGFloat
-    ) {
-        thumbnailLoadTask?.cancel()
-        // メモリを無駄に膨らませないよう、表示範囲から離れたキャッシュ済みサムネイルは間引く
-        thumbnails = thumbnails.filter { range.contains($0.key) }
-
-        // まだ無いページと、**別の解像度で読んであるページ**、**別のページ・別の補正の絵**(除外・並べ替え・補正の切り替えの後。
-        // 監査 V-8)が読み直しの対象(LoadedThumbnail参照)。解像度違いだけなら、読み直しのあいだも古い画像を出したままにする。
-        let contents = Dictionary(uniqueKeysWithValues: range.compactMap { index in currentContent(at: index).map { (index, $0) } })
-        let missing = range
-            .filter { thumbnails[$0]?.pixelSize != pixelSize || thumbnails[$0]?.content != contents[$0] }
-            .sorted { abs($0 - centerIndex) < abs($1 - centerIndex) }
-        guard !missing.isEmpty else { return }
-
-        let viewModel = viewModel
-        thumbnailLoadTask = Task {
-            await withTaskGroup(of: (index: Int, image: CGImage?).self) { group in
-                var pending = missing[...]
-                // 近い順に、枠が空くたびに次を1件足す(常に最大maxConcurrentThumbnailLoads件が走る)。
-                func addNext() {
-                    guard let index = pending.popFirst() else { return }
-                    group.addTask {
-                        // セルの大きさに合わせた解像度で読む(PageThumbnailImage.pixelSize参照)。
-                        // デコード済みのものはPageLoader側のキャッシュから即座に返るので、
-                        // 同じ解像度で見ている限り読み直しは起きない。
-                        (index, await viewModel.loadGridThumbnail(at: index, maxPixelSize: pixelSize))
-                    }
-                }
-                for _ in 0..<Self.maxConcurrentThumbnailLoads { addNext() }
-                for await result in group {
-                    guard !Task.isCancelled else { return }
-                    // 頼んだ時点の中身で記録する(読む間に並びが変わっていれば、次に範囲を見たとき読み直される)。
-                    guard let content = contents[result.index] else { addNext(); continue }
-                    thumbnails[result.index] = LoadedThumbnail(image: result.image, pixelSize: pixelSize, content: content)
-                    // 読めた画像の実寸から、セル枠の縦横比を決めるサンプルを溜める
-                    // (PageAspectSampler参照)。デコードのついでなので追加のコストは無い。
-                    if let image = result.image, image.height > 0 {
-                        pageAspect.record(image.aspectRatio, pageCount: viewModel.pageCount)
-                    }
-                    addNext()
-                }
-            }
-        }
-    }
-
     /// フィルムストリップのサムネイルを同時に読み込む数。PageLoader側もデコードの同時数を
     /// コア数で絞っているので大きくしても速くはならず、ここは「届いた順に1枚ずつ反映する
     /// 再描画の回数を積み上げない」程度の控えめな値にしてある。
     private static let maxConcurrentThumbnailLoads = 4
-
-    private func progressWidth(in totalWidth: CGFloat) -> CGFloat {
-        guard viewModel.pageCount > 0 else { return 0 }
-        let fraction = CGFloat(viewModel.currentIndex + 1) / CGFloat(viewModel.pageCount)
-        return totalWidth * (0...1).clamping(fraction)
-    }
 }

@@ -175,7 +175,6 @@ enum RuleLabels {
     /// (名前が鍵とたまたま同じでも訳さない)。
     static func title(ofRule id: String) -> String { rules[id].map { $0.title.ui } ?? id }
     static func list(_ id: String) -> Item { lists[id] ?? Item(title: id) }
-    static func parameter(_ name: String) -> String { parameters[name] ?? name }
     static func treatment(_ id: String) -> Item { treatments[id] ?? Item(title: id) }
 
     /// 目に見えない文字(空白・タブ)を、見える形にする。

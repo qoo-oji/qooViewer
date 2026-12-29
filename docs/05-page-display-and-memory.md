@@ -99,10 +99,10 @@ radius:displayedPageCount:direction:)` に「表示中の2ページの前後 rad
 アニメーションのループは世代番号で中断できるようにしてあります(以前、目的地を追い越す形で
 `currentIndex` が外から書き換わると無限ループになった)。
 
-本全体の横長判定の下調べ(`warmUpWideImageCacheForEntireBook`)は、**最初の見開きとその周りの先読みを読み終えてから**始めます
+本全体の横長判定の下調べ(`ViewerViewModel.init`)は、**最初の見開きとその周りの先読みを読み終えてから**始めます
 (待つのは最大 10 秒。2026-09-25)。下調べも PageLoader の actor の上で書庫を読むので、同時に始めると表示と先読みがその後ろで待たされる
 ―― ネットワークボリューム上の本で、最初の見開きが数秒遅れた([.claude/plans/network-volume-study.md](../.claude/plans/network-volume-study.md))。近傍の判定は
-`primeWideImageCache` が最初の見開きと一緒に済ませます。
+`ViewerViewModel.loadCurrentSpread` が最初の見開きと一緒に済ませます。
 
 **ページの絵を待っている間は見せる**(2026-10-06 の応答性の点検 R1-1・R1-14)。`currentIndex` は押した瞬間に新しいページになるが、絵は
 読み終えるまで前のページのまま残る。`ViewerViewModel` は `currentImages` がどのページのものかを `displayedImagesIndex` で控え
@@ -127,7 +127,7 @@ radius:displayedPageCount:direction:)` に「表示中の2ページの前後 rad
 3. **ホバー拡大プレビュー**: 4箇所(ページ一覧・サイドパネル・編集ウインドウ・書き出しウインドウ)
    共通の大きさと遅延。ディスクキャッシュには載せない。
 
-本を開いた直後の下調べ(`warmUpWideImageCacheForEntireBook` → `PageLoader.scanPage`)は、寸法の
+本を開いた直後の下調べ(`ViewerViewModel.init` → `PageLoader.scanPage`)は、寸法の
 取得と**サムネイル生成を同時に**行います(飛ばすと近傍だけサムネイルが無い状態になる)。
 
 ## ソリッド 7z の読み方

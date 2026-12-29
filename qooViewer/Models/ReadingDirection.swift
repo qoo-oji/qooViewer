@@ -21,16 +21,4 @@ enum DefaultReadingDirection: String, CaseIterable, Identifiable {
     case followLanguage
     case rightToLeft
     case leftToRight
-
-    /// この設定が、表示言語 `locale` のときに実際に使う読み方向。
-    func resolved(for locale: Locale) -> ReadingDirection {
-        switch self {
-        case .followLanguage:
-            return locale.language.languageCode?.identifier == "ja" ? .rightToLeft : .leftToRight
-        case .rightToLeft:
-            return .rightToLeft
-        case .leftToRight:
-            return .leftToRight
-        }
-    }
 }

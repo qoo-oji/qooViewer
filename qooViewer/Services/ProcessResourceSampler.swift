@@ -108,21 +108,19 @@ nonisolated struct ResourceHistory: Equatable, Sendable {
         fine = (fine + [sample]).suffix(Self.fineCapacity)
         pendingCoarse.append(sample)
         if pendingCoarse.count >= Self.coarseBucketSize {
-            coarse = (coarse + [Self.average(of: pendingCoarse)]).suffix(Self.coarseCapacity)
+            // 速度は平均、メモリは区間末の値(量なので平均する意味が無い)、時刻は区間末。
+            let samples = pendingCoarse
+            let n = Double(samples.count)
+            let average = ResourceSample(
+                timestamp: samples.last!.timestamp,
+                cpuPercent: samples.reduce(0) { $0 + $1.cpuPercent } / n,
+                memoryInUse: samples.last!.memoryInUse,
+                diskReadBytesPerSecond: samples.reduce(0) { $0 + $1.diskReadBytesPerSecond } / n,
+                diskWriteBytesPerSecond: samples.reduce(0) { $0 + $1.diskWriteBytesPerSecond } / n
+            )
+            coarse = (coarse + [average]).suffix(Self.coarseCapacity)
             pendingCoarse.removeAll(keepingCapacity: true)
         }
-    }
-
-    /// 速度は平均、メモリは区間末の値(量なので平均する意味が無い)、時刻は区間末。
-    private static func average(of samples: [ResourceSample]) -> ResourceSample {
-        let n = Double(samples.count)
-        return ResourceSample(
-            timestamp: samples.last!.timestamp,
-            cpuPercent: samples.reduce(0) { $0 + $1.cpuPercent } / n,
-            memoryInUse: samples.last!.memoryInUse,
-            diskReadBytesPerSecond: samples.reduce(0) { $0 + $1.diskReadBytesPerSecond } / n,
-            diskWriteBytesPerSecond: samples.reduce(0) { $0 + $1.diskWriteBytesPerSecond } / n
-        )
     }
 }
 
@@ -168,7 +166,46 @@ final class ProcessResourceSampler: ObservableObject {
 
     func setRecording(_ enabled: Bool) {
         guard enabled != isRecording else { return }
-        if enabled { start() } else { stop() }
+        if enabled {
+            isRecording = true
+            recordingStartedAt = Date()
+            history = ResourceHistory()
+            latestSample = nil
+            previousReading = read()
+            latest = previousReading
+            // RunLoop.commonにするのは、メニューやスライダーのドラッグ中(トラッキングモード)に
+            // サンプリングと(ウインドウ内の)グラフの更新が止まらないようにするため。
+            //
+            // かつてこの毎秒の@Publishedの発火は、QooViewerAppのbody(全Scene+.commands)を
+            // 毎回再評価させ、**開いている最中のメニューバーのメニューを毎秒作り直させていた**
+            // (表示メニューの描画崩れの一因として実測で確認)。現在はQooViewerAppがストアを
+            // 直接観測しない構造(AppStores/MenuBarMenuRefresher参照)になったうえ、どのメニューも
+            // 計測値を読まないので、この型は MenuBarMenuRefresher の購読からも外してある
+            // (AppStores.allObjectWillChangePublishers。2026-09-25) ―― 毎秒の発火が届くのは
+            // ウインドウ内のグラフだけ。
+            let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let current = self.read() else { return }
+                    if let previous = self.previousReading {
+                        let sample = ResourceSample(from: previous, to: current)
+                        self.history.append(sample)
+                        self.latestSample = sample
+                    }
+                    self.previousReading = current
+                    self.latest = current
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        } else {
+            timer?.invalidate()
+            timer = nil
+            isRecording = false
+            recordingStartedAt = nil
+            previousReading = nil
+            latestSample = nil
+            history = ResourceHistory()
+        }
     }
 
     /// OFF中にパネルが現在値だけを更新したいときに呼ぶ。計測中は何もしない(タイマーが担う)。
@@ -193,50 +230,5 @@ final class ProcessResourceSampler: ObservableObject {
         guard var reading = ProcessResourceReading.current() else { return nil }
         reading.lifetimeMaxMemory = max(reading.lifetimeMaxMemory, latest?.lifetimeMaxMemory ?? 0)
         return reading
-    }
-
-    private func start() {
-        isRecording = true
-        recordingStartedAt = Date()
-        history = ResourceHistory()
-        latestSample = nil
-        previousReading = read()
-        latest = previousReading
-        // RunLoop.commonにするのは、メニューやスライダーのドラッグ中(トラッキングモード)に
-        // サンプリングと(ウインドウ内の)グラフの更新が止まらないようにするため。
-        //
-        // かつてこの毎秒の@Publishedの発火は、QooViewerAppのbody(全Scene+.commands)を
-        // 毎回再評価させ、**開いている最中のメニューバーのメニューを毎秒作り直させていた**
-        // (表示メニューの描画崩れの一因として実測で確認)。現在はQooViewerAppがストアを
-        // 直接観測しない構造(AppStores/MenuBarMenuRefresher参照)になったうえ、どのメニューも
-        // 計測値を読まないので、この型は MenuBarMenuRefresher の購読からも外してある
-        // (AppStores.allObjectWillChangePublishers。2026-09-25) ―― 毎秒の発火が届くのは
-        // ウインドウ内のグラフだけ。
-        let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-    }
-
-    private func stop() {
-        timer?.invalidate()
-        timer = nil
-        isRecording = false
-        recordingStartedAt = nil
-        previousReading = nil
-        latestSample = nil
-        history = ResourceHistory()
-    }
-
-    private func tick() {
-        guard let current = read() else { return }
-        if let previous = previousReading {
-            let sample = ResourceSample(from: previous, to: current)
-            history.append(sample)
-            latestSample = sample
-        }
-        previousReading = current
-        latest = current
     }
 }

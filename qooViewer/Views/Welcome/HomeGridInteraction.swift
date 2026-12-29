@@ -28,26 +28,6 @@ nonisolated enum HomeGridInteraction {
         return opensWithSingleClick ? .open : .select(.plain)
     }
 
-    /// いま処理しているクリックの意味(`NSApp.currentEvent` から)。
-    ///
-    /// 「クリック 1 回で開く」のとき、ダブルクリックの 1 回目がウインドウを前に出すだけのクリック(`WindowActivationClickFilter`
-    /// が受けて、グリッドへ届いていない)なら、2 回目を 1 回目として読む ―― 2 回目を捨てる決まりのせいで、後ろのウインドウの
-    /// タイルをダブルクリックしても何も起きなかった(2026-10-07 のレビュー)。ふだんの設定では 2 回目はそのまま「開く」。
-    @MainActor
-    static func currentClickAction(opensWithSingleClick: Bool) -> ClickAction {
-        let event = NSApp.currentEvent
-        var clickCount = event?.clickCount ?? 1
-        if opensWithSingleClick, clickCount == 2, let event,
-           WindowActivationClickFilter.shared.firstClickWasActivation(of: event) {
-            clickCount = 1
-        }
-        return clickAction(
-            clickCount: clickCount,
-            modifiers: event?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [],
-            opensWithSingleClick: opensWithSingleClick
-        )
-    }
-
     enum KeyCommand: Equatable, Sendable {
         /// Return・Enter・⌘↓。
         case open
@@ -60,16 +40,6 @@ nonisolated enum HomeGridInteraction {
 
     enum JumpKind: Equatable, Sendable {
         case first, last, pageUp, pageDown
-
-        /// `GridSelection.jump` に渡す形。`step` は 1 画面ぶんの件数(PageUp / PageDown)。
-        func gridJump(step: Int) -> GridSelectionJump {
-            switch self {
-            case .first: .first
-            case .last: .last
-            case .pageUp: .pageUp(step)
-            case .pageDown: .pageDown(step)
-            }
-        }
     }
 
     /// ⌫・⌦。**⌫ は U+007F で届く**(2026-12-20 実測)。`KeyEquivalent.delete` は U+0008 なので一致せず、それまで ⌫ は効いていなかった。

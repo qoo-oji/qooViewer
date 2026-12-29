@@ -140,7 +140,7 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
 
 /// ファイルパスの自然順(数字を数値として比較する順)で並べる。
 ///
-/// `BookLoader.loadFolder`が使っているのと同じ**正準順**(compareCanonicalPageOrder)で、
+/// `BookLoader.load`が使っているのと同じ**正準順**(compareCanonicalPageOrder)で、
 /// キーもフルパス(PageOrder.swift冒頭の「並び順の全体設計」参照)。
 /// フォルダをまたいで選択された場合でも、フォルダごとにまとまった上で各フォルダ内が名前順になる。
 ///

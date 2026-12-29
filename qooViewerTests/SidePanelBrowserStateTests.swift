@@ -8,7 +8,7 @@ import Testing
 ///
 /// 見るのは**状態機械の部分** ―― 履歴スタック、上へ移動、本を開いたときの再アンカー、
 /// そして読み込みの結果(一覧・「直下に画像があるか」・アクセス権が要るか)。
-/// `NSOpenPanel` を出す `requestFolderAccess()` と `NSWorkspace` を叩く `openInFinder()` は
+/// `NSOpenPanel` を出す `requestFolderAccess()` と `NSWorkspace` を叩く `SidePanelView.folderSection` は
 /// 実機側(docs/13 の「実機に残すもの」)。
 ///
 /// 読み込みの待ち合わせは `reloadTask`(テストのための口)。**時間で待たないこと。**

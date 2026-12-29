@@ -51,6 +51,20 @@ struct HomeLastBookButton: View {
         let last = appState.lastOpenedBook
         let canReopen = appState.canReopenLastBook
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        // ツールチップ。戻る先が分かるよう題名を添える(無ければボタンの名前だけ)。戻れないときは、その理由を言う。
+        let help = if let last {
+            if !last.canBeReopened, let app = last.handedOverBy {
+                locale.text("“%@” came from %@. Open it again from %@.", last.title, app, app)
+            } else {
+                switch appState.lastBookAvailability {
+                case .available: locale.text("Return to “%@”", last.title)
+                case .missing: locale.text("“%@” can’t be found", last.title)
+                case .failedToOpen: locale.text("“%@” couldn’t be opened", last.title)
+                }
+            }
+        } else {
+            locale.text("Return to Last Book")
+        }
         Button {
             appState.reopenLastBook()
         } label: {
@@ -64,7 +78,7 @@ struct HomeLastBookButton: View {
         .buttonStyle(.plain)
         .disabled(!canReopen)
         .opacity(canReopen ? 1 : 0.4)
-        .toolTip(helpText(for: last, availability: appState.lastBookAvailability))
+        .toolTip(help)
         .accessibilityLabel(Text("Return to Last Book"))
         // ホームは本を開いている間は畳まれているので、本を閉じて戻るたびにここを通る(読んでいる間に消えた本)。
         .onAppear { appState.refreshLastBookAvailability() }
@@ -75,20 +89,6 @@ struct HomeLastBookButton: View {
                 appState.refreshLastBookAvailability()
             }
         }
-    }
-
-    /// ツールチップ。戻る先が分かるよう題名を添える(無ければボタンの名前だけ)。戻れないときは、その理由を言う。
-    private func helpText(for last: AppState.LastOpenedBook?, availability: AppState.LastBookAvailability) -> String {
-        guard let last else { return locale.text("Return to Last Book") }
-        if !last.canBeReopened, let app = last.handedOverBy {
-            return locale.text("“%@” came from %@. Open it again from %@.", last.title, app, app)
-        }
-        let format = switch availability {
-        case .available: locale.text("Return to “%@”")
-        case .missing: locale.text("“%@” can’t be found")
-        case .failedToOpen: locale.text("“%@” couldn’t be opened")
-        }
-        return String(format: format, last.title)
     }
 }
 

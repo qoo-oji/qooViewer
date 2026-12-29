@@ -54,16 +54,6 @@ nonisolated enum ShelfFolderResolver {
         return firstBook(in: url, order: order, depth: 0, access: access) ?? url
     }
 
-    /// `resolvedBookURL(for:order:)`をメインスレッド外で行う版(本を開く経路が使う)。
-    ///
-    /// 走らせるのは `FileSystem` の上(2026-10-04 の監査 §2-4。以前は Task.detached で、棚を何段も列挙する間 ―― 応答しない共有なら
-    /// 30 秒 ―― 協調スレッドを 1 本塞いだ。サイドパネル・ホームのすべての「開く」がここを通る)。
-    static func resolvedBookURLAsync(for url: URL, order: SiblingBookOrder) async -> URL {
-        await FileSystem.run { access in
-            resolvedBookURL(for: url, order: order, access: access)
-        }
-    }
-
     /// このフォルダが**それ自体で1冊**かどうか(型コメントの規則1・2)。
     /// `firstBook`と`role(of:order:)`が同じ判定を使うために切り出してある。
     private static func isSingleBook(_ listing: DirectoryBrowser.Listing) -> Bool {
@@ -124,7 +114,7 @@ nonisolated enum ShelfFolderResolver {
         var holdsBookFiles = false
         var hasImage = false
         do {
-            // 種類は一覧が先読みしたもの(1 件ごとの stat が要らない。DirectoryBrowser.directContents と同じ)。
+            // 種類は一覧が先読みしたもの(1 件ごとの stat が要らない。DirectoryBrowser.entry と同じ)。
             try access.forEachItem(in: url, ListOptions(), [.kind]) { child in
                 if child.info.kind == .folder {
                     // パッケージ(.app など)は章のフォルダにしない(中を読まない。2026-09-22 の監査)。

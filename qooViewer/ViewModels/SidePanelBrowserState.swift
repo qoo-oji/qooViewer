@@ -35,7 +35,17 @@ final class SidePanelBrowserState: ObservableObject {
     @Published private(set) var currentDirectory: URL? {
         didSet {
             guard currentDirectory != oldValue else { return }
-            refreshCurrentDirectoryName()
+            directoryNameTask?.cancel()
+            if let directory = self.currentDirectory {
+                currentDirectoryName = FileBrowserListing.displayName(localizedName: nil, of: directory)
+                directoryNameTask = Task { [weak self] in
+                    let answer = await FileSystem.read(at: directory, urgency: .soon) { FileBrowserListing.displayName(of: directory, access: $0) }
+                    guard let name = answer, !Task.isCancelled, let self, self.currentDirectory == directory, self.currentDirectoryName != name else { return }
+                    self.currentDirectoryName = name
+                }
+            } else {
+                currentDirectoryName = nil
+            }
             isListingStale = true
             // 前の場所の案内(アクセスの許可・読めなかった文・画像だけのフォルダ)は下ろし、移った先を読む間は一覧(と回転表示)を出す
             // (コードレビュー。残すと、見出しだけ新しくなって前の文が回転表示なしで残った)。
@@ -81,7 +91,7 @@ final class SidePanelBrowserState: ObservableObject {
     ///
     /// ユーザー報告: 画像を直接開いた状態で、その画像が入っているフォルダをクリックすると、
     /// フォルダ移動はするが何も起きない。上段は画像の本のとき1階層上を表示する仕様
-    /// (browserAnchor参照)なので、いちばん押したくなる行がまさにこれにあたる。
+    /// (handlePanelRevealed参照)なので、いちばん押したくなる行がまさにこれにあたる。
     ///
     /// 今は移動した時点でそのフォルダの画像を表示する(SidePanelView.moveAndShowImages)ので、「このフォルダの画像を開く」導線は
     /// 出さない。パネル側はこの値を、一覧が空である理由(画像だけのフォルダ)を伝える文を出すのに使う(SidePanelView の
@@ -91,17 +101,17 @@ final class SidePanelBrowserState: ObservableObject {
     /// 表示枠内へスクロール+ハイライトする対象。handlePanelRevealed/goUpが設定する。
     /// 「上へ」で出てきたフォルダの強調はこれ。今の本の行の強調は下の currentBookRowURL で別に持つ(2026-10-04 の監査 SP-13・決定 12)。
     @Published private(set) var highlightedURL: URL?
-    /// 今の本の行(本の親フォルダの一覧での本自身。画像を直接開いた本は画像の入ったフォルダ ―― browserAnchor の highlighted)。
+    /// 今の本の行(本の親フォルダの一覧での本自身。画像を直接開いた本は画像の入ったフォルダ ―― handlePanelRevealed の highlighted)。
     /// **どこへ移動しても**、その行が一覧にあれば今の本として強調する(SP-13・決定 12)。以前は強調が highlightedURL 1 つだけで、
     /// 戻る/進むで本のフォルダへ戻っても今の本の行が強調されず、「上へ」で出てきたフォルダと同じ見た目だった。
     @Published private(set) var currentBookRowURL: URL?
     /// 規則 2(直下に画像が無く、章ごとの画像フォルダに分けた本)と分かったフォルダの行のパス(2026-10-04 の監査 SP-3・決定 14)。
     /// サイドパネルは今のまま規則 1 だけで「本」を数える(「開く」系は直下に画像がある行だけ。MANUAL)が、規則 2 の行の
     /// 「スマートライブラリの対象に追加」は押しても断られる(本のフォルダは対象にしない)ので、淡色にするためにこれを見る。
-    /// 一覧を読んだ後に、直下に画像が無くサブフォルダがある行だけを FileSystem の上で調べる(probeChapterBooks)。分かるまでは空 ――
+    /// 一覧を読んだ後に、直下に画像が無くサブフォルダがある行だけを FileSystem の上で調べる(reload)。分かるまでは空 ――
     /// その間は押せて、押せば従来どおり断って知らせる。
     @Published private(set) var chapterBookFolderPaths: Set<String> = []
-    private var chapterProbeTask: Task<Void, Never>?
+    private(set) var chapterProbeTask: Task<Void, Never>?
 
     weak var folderAccess: FolderAccessStore?
     weak var preferences: AppPreferences?
@@ -199,7 +209,21 @@ final class SidePanelBrowserState: ObservableObject {
 
     /// 1 つ上の場所(ボリュームのルートの上はボリューム一覧 = nil)。
     private static func parentPlace(of url: URL) -> URL? {
-        DirectoryBrowser.isVolumeRoot(url) ? nil : url.deletingLastPathComponent()
+        // goUp()で「ボリューム一覧へ戻る」べきタイミングの判定に使う。対象がボリュームのルート
+        // 自身(またはファイルシステムのルート"/")であるかどうか。
+        //
+        // **マウント表だけで答える**(`VolumeTable`。ファイルシステムに触れない ―― 2026-10-05 の監査の範囲外の指摘)。以前は
+        // `mountedVolumeURLs(includingResourceValuesForKeys:)` をメインで呼んでいて、ボリュームの名前を問い合わせるので、応答しない
+        // 共有がマウントされていると「1 階層上へ」で止まった。Finder に出さないマウント(`MNT_DONTBROWSE`)はボリューム一覧に並ばない
+        // (`mountedVolumeEntries` と同じ `browsable`)ので、その上はボリューム一覧でなく親フォルダへ上がる。
+        let isVolumeRoot: Bool
+        let key = PlaceKey(url)
+        if key.value == "/" {
+            isVolumeRoot = true
+        } else {
+            isVolumeRoot = FileSystem.volumes().browsable.contains { PlaceKey(path: $0.rootPath) == key }
+        }
+        return isVolumeRoot ? nil : url.deletingLastPathComponent()
     }
     /// 一覧の読み込み。`private(set)`なのは**テストが待ち合わせるため**で、アプリ側は
     /// 触らない(BookOpening.openTaskと同じ口)。**時間で待つ形は書かないこと。**
@@ -234,7 +258,27 @@ final class SidePanelBrowserState: ObservableObject {
             reload()
         }
         changeObservation = (changeCenter ?? .defaultForState()).changes.sink { [weak self] change in
-            self?.handleFileSystemChange(change)
+            // アプリ自身がファイルを動かした(型コメント)。パスで覚えているもの(表示中のフォルダ・履歴・強調する行)を付け替え、
+            // 表示中のフォルダに関わるなら読み直す。
+            if let self {
+                let relocator = change.relocator()  // 履歴の件数だけ組を全部なめない
+                func relocated(_ url: URL?) -> URL? {
+                    guard let url, let path = relocator.relocatedPath(for: url.path) else { return url }
+                    return URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath)
+                }
+                // 位置は残す(名前が変わっただけで中身は同じ)。
+                history.relocate {
+                    HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll, highlighted: relocated($0.highlighted))
+                }
+                if let highlightedURL, let moved = relocated(highlightedURL), moved != highlightedURL { self.highlightedURL = moved }
+                guard let directory = currentDirectory else { return }
+                if let moved = relocated(directory), moved != directory {
+                    currentDirectory = moved
+                    reloadWhenVisible(directoryChanged: true)
+                } else if change.requiresReload(ofFolderAt: directory.path) {
+                    reloadWhenVisible()
+                }
+            }
         }
         guard observesSystem else { return }
         systemObservations = [
@@ -273,28 +317,6 @@ final class SidePanelBrowserState: ObservableObject {
         reload()
     }
 
-    /// アプリ自身がファイルを動かした(型コメント)。パスで覚えているもの(表示中のフォルダ・履歴・強調する行)を付け替え、
-    /// 表示中のフォルダに関わるなら読み直す。
-    func handleFileSystemChange(_ change: FileSystemChange) {
-        let relocator = change.relocator()  // 履歴の件数だけ組を全部なめない
-        func relocated(_ url: URL?) -> URL? {
-            guard let url, let path = relocator.relocatedPath(for: url.path) else { return url }
-            return URL(fileURLWithPath: path, isDirectory: url.hasDirectoryPath)
-        }
-        // 位置は残す(名前が変わっただけで中身は同じ)。
-        history.relocate {
-            HistoryEntry(directory: relocated($0.directory), scroll: $0.scroll, highlighted: relocated($0.highlighted))
-        }
-        if let highlightedURL, let moved = relocated(highlightedURL), moved != highlightedURL { self.highlightedURL = moved }
-        guard let directory = currentDirectory else { return }
-        if let moved = relocated(directory), moved != directory {
-            currentDirectory = moved
-            reloadWhenVisible(directoryChanged: true)
-        } else if change.requiresReload(ofFolderAt: directory.path) {
-            reloadWhenVisible()
-        }
-    }
-
     /// 開いている本が切り替わるたびに呼ぶ(ContentViewの.onChange(of: appState.currentBook?.id))。
     /// 本を開いていれば必ずその親フォルダへ再アンカーし、本自身をハイライト+スクロール対象に
     /// する(ユーザー要望: 開いた本が必ずフォーカスされた状態で見えるようにしたい)。
@@ -327,7 +349,28 @@ final class SidePanelBrowserState: ObservableObject {
             skipsNextAnchorFor = nil
             return
         }
-        let anchor = Self.browserAnchor(for: currentBook)
+        // 本を開いたときに、フォルダブラウザのどこを表示してどれをハイライトするか。
+        //
+        // 通常の本(フォルダ・書庫・PDF・EPUB)は、その本の親フォルダを表示して本自身をハイライトする。
+        //
+        // 直接渡された画像ファイルの本(MangaBook.BookOrigin.imageFiles)だけは**もう1階層上**を表示し、
+        // 画像が入っているフォルダのほうをハイライトする(ユーザー要望)。画像が入っているフォルダを
+        // そのまま表示しても、フォルダブラウザは画像ファイルを一覧に出さない仕様
+        // (DirectoryBrowser.makeEntry。一覧の目的は「本を探すこと」で、画像を並べるとノイズになる)
+        // のため、中身が1件も無い空のフォルダに見えてしまい役に立たないため。
+        // 1階層上なら、その画像フォルダ自体が「1冊の本」として行に並ぶ — つまりクリックすれば
+        // フォルダ全体を本として開ける状態になり、Fileメニューの「このフォルダの画像をすべて開く」と
+        // 同じ着地点への導線になる。
+        //
+        // 複数枚が複数フォルダにまたがって選択されている場合は、sourceURL(=先頭ページの画像)が
+        // 入っているフォルダが対象になる。
+        let anchor: (directory: URL, highlighted: URL)
+        let parent = currentBook.sourceURL.deletingLastPathComponent()
+        if currentBook.origin == .imageFiles {
+            anchor = (parent.deletingLastPathComponent(), parent)
+        } else {
+            anchor = (parent, currentBook.sourceURL)
+        }
         currentBookRowURL = anchor.highlighted
         // このパネルの中のクリックで開いた本なら、今いる場所をそのまま保つ
         // (skipsNextAnchorForのコメント参照)。一覧はnavigate側で読み込み済み。印は相手に関わらずここで下ろす(SP-1)。
@@ -354,27 +397,6 @@ final class SidePanelBrowserState: ObservableObject {
         }
         highlightedURL = anchor.highlighted
         reloadWhenVisible(directoryChanged: directoryChanged)
-    }
-
-    /// 本を開いたときに、フォルダブラウザのどこを表示してどれをハイライトするか。
-    ///
-    /// 通常の本(フォルダ・書庫・PDF・EPUB)は、その本の親フォルダを表示して本自身をハイライトする。
-    ///
-    /// 直接渡された画像ファイルの本(MangaBook.BookOrigin.imageFiles)だけは**もう1階層上**を表示し、
-    /// 画像が入っているフォルダのほうをハイライトする(ユーザー要望)。画像が入っているフォルダを
-    /// そのまま表示しても、フォルダブラウザは画像ファイルを一覧に出さない仕様
-    /// (DirectoryBrowser.makeEntry。一覧の目的は「本を探すこと」で、画像を並べるとノイズになる)
-    /// のため、中身が1件も無い空のフォルダに見えてしまい役に立たないため。
-    /// 1階層上なら、その画像フォルダ自体が「1冊の本」として行に並ぶ — つまりクリックすれば
-    /// フォルダ全体を本として開ける状態になり、Fileメニューの「このフォルダの画像をすべて開く」と
-    /// 同じ着地点への導線になる。
-    ///
-    /// 複数枚が複数フォルダにまたがって選択されている場合は、sourceURL(=先頭ページの画像)が
-    /// 入っているフォルダが対象になる。
-    private static func browserAnchor(for book: MangaBook) -> (directory: URL, highlighted: URL) {
-        let parent = book.sourceURL.deletingLastPathComponent()
-        guard book.origin == .imageFiles else { return (parent, book.sourceURL) }
-        return (parent.deletingLastPathComponent(), parent)
     }
 
     /// 上記を1回だけ見送らせる。フォルダ行のクリックで本を開く直前に、開こうとする本(フォルダ)を渡して呼ぶ。
@@ -459,33 +481,6 @@ final class SidePanelBrowserState: ObservableObject {
         reload()
     }
 
-    /// 読み込みが(消えたフォルダからの退避による読み直しを含めて)片付くまで待つ。**テストのための口。**
-    func settle() async {
-        while let task = reloadTask {
-            await task.value
-            if reloadTask == task { break }
-        }
-        // 規則 2 の下調べ(probeChapterBooks)も待つ。
-        while let task = chapterProbeTask {
-            await task.value
-            if chapterProbeTask == task { return }
-        }
-    }
-
-    private func refreshCurrentDirectoryName() {
-        directoryNameTask?.cancel()
-        guard let directory = currentDirectory else {
-            currentDirectoryName = nil
-            return
-        }
-        currentDirectoryName = FileBrowserListing.displayName(localizedName: nil, of: directory)
-        directoryNameTask = Task { [weak self] in
-            let answer = await FileSystem.read(at: directory, urgency: .soon) { FileBrowserListing.displayName(of: directory, access: $0) }
-            guard let name = answer, !Task.isCancelled, let self, self.currentDirectory == directory, self.currentDirectoryName != name else { return }
-            self.currentDirectoryName = name
-        }
-    }
-
     func reload() {
         reloadTask?.cancel()
         let directory = currentDirectory
@@ -508,7 +503,10 @@ final class SidePanelBrowserState: ObservableObject {
                     result = listing.entries
                     hasImages = listing.containsImageFile
                 } else {
-                    result = await DirectoryBrowser.mountedVolumeEntriesAsync(sort: sort)
+                    // FileSystem で(listingAsync のコメント。ボリュームの属性の読みも、応答しない共有では戻らない)。
+                    result = await FileSystem.run(urgency: .soon) { access in
+                        DirectoryBrowser.mountedVolumeEntries(sort: sort, access: access)
+                    }
                 }
                 guard let self, !Task.isCancelled else { return }
                 // 一覧が前と同じ(空から空など)だと画面は差し替えの知らせを受けず、移動の後の位置の頼みが使われないまま残る ―― 残すと、
@@ -521,7 +519,40 @@ final class SidePanelBrowserState: ObservableObject {
                 self.needsFolderAccessGrant = false
                 self.listingErrorMessage = nil
                 self.isNotResponding = false
-                if let directory { self.probeChapterBooks(in: result, directory: directory) } else { self.clearChapterBooks() }
+                if let directory {
+                    // 一覧のうち、直下に画像が無くサブフォルダがある行が規則 2 の本か(ShelfFolderResolver.isSingleBookFolder)を調べ、
+                    // chapterBookFolderPaths に入れる(SP-3・決定 14)。子フォルダの中を読むので一覧より I/O が増える ―― 調べるのはその形の行だけ、
+                    // FileSystem の上で 1 行ずつ(応答しない共有で協調スレッドを止めない。CLAUDE.md)。ネットワークのボリュームでは調べない(行ごとに
+                    // 往復が増える。淡色にならないだけで、押せば従来どおり断る)。TCC の保護下の場所は、表示中のフォルダと同じ保護下でなければ
+                    // 読まない(DirectoryProbe.mayReadChild。読むこと自体が許可のダイアログを出す)。
+                    self.clearChapterBooks()
+                    let candidates = result
+                        .filter { $0.isDirectory && !$0.containsImageFile && $0.containsSubdirectory }
+                        .map(\.url)
+                        .filter { DirectoryProbe.mayReadChild($0, of: directory) }
+                    let mounts = FileSystem.volumes()
+                    if !candidates.isEmpty, !mounts.traits(of: directory).mayStall {
+                        // 行ごとにも見る(2026-10-05 の監査 A7-3): ローカルのフォルダの中の行がネットワークのマウントポイント(autofs・自前のマウント先)
+                        // のこともある。表示中のフォルダだけ見ていたので、その中を読みに行き、応答しない hard の NFS では FileSystem の糸が戻らなかった。
+                        let localCandidates = candidates.filter { !mounts.traits(of: $0).mayStall }
+                        if !localCandidates.isEmpty {
+                            self.chapterProbeTask = Task { [weak self] in
+                                var found: Set<String> = []
+                                for url in localCandidates {
+                                    // 窓が閉じた(この状態が解放された)・別のフォルダへ移ったら、残りは調べない(以前は self を見ず、閉じた窓のぶんも最後まで
+                                    // 調べた。A7-3)。
+                                    // 強参照にしない(調べている間も窓を放せるように)。
+                                    guard !Task.isCancelled, self?.currentDirectory == directory else { return }
+                                    if await FileSystem.read(at: url, urgency: .soon, { ShelfFolderResolver.isSingleBookFolder(url, access: $0) }) == true {
+                                        found.insert(url.path)
+                                    }
+                                }
+                                guard !Task.isCancelled, let self, self.currentDirectory == directory else { return }
+                                self.chapterBookFolderPaths = found
+                            }
+                        }
+                    }
+                } else { self.clearChapterBooks() }
                 // 読み込んでいる間に並べ替え設定が変わっていた場合の取りこぼしを拾う
                 // (変わっていなければ何もしない)。
                 self.applySortSettings()
@@ -571,39 +602,6 @@ final class SidePanelBrowserState: ObservableObject {
         }
     }
 
-    /// 一覧のうち、直下に画像が無くサブフォルダがある行が規則 2 の本か(ShelfFolderResolver.isSingleBookFolder)を調べ、
-    /// chapterBookFolderPaths に入れる(SP-3・決定 14)。子フォルダの中を読むので一覧より I/O が増える ―― 調べるのはその形の行だけ、
-    /// FileSystem の上で 1 行ずつ(応答しない共有で協調スレッドを止めない。CLAUDE.md)。ネットワークのボリュームでは調べない(行ごとに
-    /// 往復が増える。淡色にならないだけで、押せば従来どおり断る)。TCC の保護下の場所は、表示中のフォルダと同じ保護下でなければ
-    /// 読まない(DirectoryProbe.mayReadChild。読むこと自体が許可のダイアログを出す)。
-    private func probeChapterBooks(in entries: [DirectoryBrowser.Entry], directory: URL) {
-        clearChapterBooks()
-        let candidates = entries
-            .filter { $0.isDirectory && !$0.containsImageFile && $0.containsSubdirectory }
-            .map(\.url)
-            .filter { DirectoryProbe.mayReadChild($0, of: directory) }
-        let mounts = FileSystem.volumes()
-        guard !candidates.isEmpty, !mounts.traits(of: directory).mayStall else { return }
-        // 行ごとにも見る(2026-10-05 の監査 A7-3): ローカルのフォルダの中の行がネットワークのマウントポイント(autofs・自前のマウント先)
-        // のこともある。表示中のフォルダだけ見ていたので、その中を読みに行き、応答しない hard の NFS では FileSystem の糸が戻らなかった。
-        let localCandidates = candidates.filter { !mounts.traits(of: $0).mayStall }
-        guard !localCandidates.isEmpty else { return }
-        chapterProbeTask = Task { [weak self] in
-            var found: Set<String> = []
-            for url in localCandidates {
-                // 窓が閉じた(この状態が解放された)・別のフォルダへ移ったら、残りは調べない(以前は self を見ず、閉じた窓のぶんも最後まで
-                // 調べた。A7-3)。
-                // 強参照にしない(調べている間も窓を放せるように)。
-                guard !Task.isCancelled, self?.currentDirectory == directory else { return }
-                if await FileSystem.read(at: url, urgency: .soon, { ShelfFolderResolver.isSingleBookFolder(url, access: $0) }) == true {
-                    found.insert(url.path)
-                }
-            }
-            guard !Task.isCancelled, let self, self.currentDirectory == directory else { return }
-            self.chapterBookFolderPaths = found
-        }
-    }
-
     private func clearChapterBooks() {
         chapterProbeTask?.cancel()
         chapterProbeTask = nil
@@ -635,14 +633,5 @@ final class SidePanelBrowserState: ObservableObject {
         folderAccess?.requestAccess(
             toShow: directory, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, in: opening
         ) { [weak self] in self?.reload() }
-    }
-
-    /// 今表示中のフォルダをFinderで開く(ユーザー要望)。AppState.revealCurrentBookInFinder()の
-    /// フォルダ側の分岐(NSWorkspace.shared.open(url))と同じ考え方だが、こちらは常にフォルダ
-    /// そのものが対象(選択状態にする対象のファイルが無い)なので単純にopen(url:)でよい。
-    /// ボリューム一覧(currentDirectory == nil)のときは対象が無いため何もしない。
-    func openInFinder() {
-        guard let directory = currentDirectory else { return }
-        NSWorkspace.shared.openWithoutWaiting(directory)
     }
 }

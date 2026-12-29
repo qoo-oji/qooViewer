@@ -41,9 +41,12 @@ final class WindowsMenuGrouper {
             // 並べ替えは、マウスを離したとき・メニューやキーの操作で終わるので、その後のイベントで拾える。
             // ただしドラッグで結合・切り離したタブは、AppKit のドラッグの中で終わり、最後のイベントがドラッグのまま届きうる
             // (その後マウスを動かすだけでは拾えず、次にクリックした「ウインドウ」メニューが古い並びで開いた ―― 2026-10-05 の
-            // コードレビュー)。続けざまのイベントの後は、少し後に 1 回だけ確かめる(`scheduleDeferredCheck`)。
+            // コードレビュー)。続けざまのイベントの後は、少し後に 1 回だけ確かめる(`WindowsMenuGrouper.init`)。
             if let type = NSApp.currentEvent?.type, Self.continuousEventTypes.contains(type) {
-                self?.scheduleDeferredCheck()
+                // 続けざまのイベントの後の確かめ。間隔を空けて 1 回だけ(イベント 1 つごとには確かめない)。
+                if let self {
+                    deferredCheck.schedule(after: .milliseconds(250)) { [weak self] in self?.regroupIfNeeded() }
+                }
                 return
             }
             self?.regroupIfNeeded()
@@ -53,7 +56,7 @@ final class WindowsMenuGrouper {
                 guard let self, !self.isReordering, let menu = notification.object as? NSMenu,
                       menu === NSApp.windowsMenu
                 else { return }
-                self.scheduleRegroup()
+                self.regroupRequest.schedule { [weak self] in self?.regroupIfNeeded() }
             })
         }
     }
@@ -65,15 +68,6 @@ final class WindowsMenuGrouper {
     ]
 
     private let deferredCheck = CoalescedWork()
-
-    /// 続けざまのイベントの後の確かめ。間隔を空けて 1 回だけ(イベント 1 つごとには確かめない)。
-    private func scheduleDeferredCheck() {
-        deferredCheck.schedule(after: .milliseconds(250)) { [weak self] in self?.regroupIfNeeded() }
-    }
-
-    private func scheduleRegroup() {
-        regroupRequest.schedule { [weak self] in self?.regroupIfNeeded() }
-    }
 
     private func regroupIfNeeded() {
         guard !isReordering, !MenuBarMenuGate.shared.isTracking, let menu = NSApp.windowsMenu else { return }

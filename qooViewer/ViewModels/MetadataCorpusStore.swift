@@ -65,18 +65,16 @@ final class MetadataCorpusStore {
 
     /// 記録したスマートライブラリの本(今の対象フォルダの中だけ)。
     var smartLibraryBookIDs: Set<String> {
-        Set(rowsByBook.values.filter { $0.inSmartLibrary && isInCurrentRoots($0.bookID) }.map(\.bookID))
+        let roots = smartLibraryRoots
+        return Set(rowsByBook.values.filter { row in
+            row.inSmartLibrary && (roots.map { PlaceKey.path(row.bookID, isAtOrUnderAnyOf: $0) } ?? true)
+        }.map(\.bookID))
     }
 
-    /// 一度でも探した対象フォルダ(今の対象フォルダだけ)。起動時の片付け(`AppStores.pruneParsedOnlyMetadata`)が、まだ探していない
+    /// 一度でも探した対象フォルダ(今の対象フォルダだけ)。起動時の片付け(`AppStores.init`)が、まだ探していない
     /// 対象フォルダの中の行を残すのに使う。
     func scannedSmartLibraryRoots() -> Set<String> {
         Set(rowsByBook.values.filter { $0.isScannedSmartLibraryRoot && (smartLibraryRoots?.contains($0.bookID) ?? true) }.map(\.bookID))
-    }
-
-    private func isInCurrentRoots(_ bookID: String) -> Bool {
-        guard let smartLibraryRoots else { return true }
-        return PlaceKey.path(bookID, isAtOrUnderAnyOf: smartLibraryRoots)
     }
 
     /// コレクションの本の一覧を記録する(ライブラリが ON の間だけ呼ぶ)。
@@ -115,7 +113,7 @@ final class MetadataCorpusStore {
         write(next.values.filter { rowsByBook[$0.bookID] != $0 })
     }
 
-    /// 条件に合う本を記録から外す(シークレットフォルダの本 ―― AppStores.startMetadataGeneration。ゴミ箱へ送った・消した本 ――
+    /// 条件に合う本を記録から外す(シークレットフォルダの本 ―― AppStores.init。ゴミ箱へ送った・消した本 ――
     /// AppStores.fileSystemChangeSubscription)。対象フォルダの印は残す(以前の対象フォルダの鍵と同じ)。
     func removeBooks(where isRemoved: (String) -> Bool) {
         var changes: [CorpusBookRow] = []
@@ -137,7 +135,7 @@ final class MetadataCorpusStore {
         if (smartLibraryBookIDs, scannedSmartLibraryRoots()) != before { changes.send() }
     }
 
-    /// 外れた対象フォルダの本と印の行を消す(起動の片付け ―― `AppStores.pruneParsedOnlyMetadata` だけが、今の対象フォルダで呼ぶ)。
+    /// 外れた対象フォルダの本と印の行を消す(起動の片付け ―― `AppStores.init` だけが、今の対象フォルダで呼ぶ)。
     func dropSmartLibraryBooks(outside roots: [String]) {
         let roots = Set(roots)
         var changes: [CorpusBookRow] = []

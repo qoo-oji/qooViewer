@@ -128,23 +128,19 @@ struct CollectionCoverThumbnail: View {
         // 含めない。復号サイズの段は、スライダー・ピンチで大きくしたときに粗いまま引き伸ばさないため
         // (decodePixelSizeのコメント参照)。
         .task(id: "\(contentKey)-\(item.coverState.rawValue)-\(decodePixelSize)") {
-            await loadImage()
+            guard item.coverState == .ready else { return held.discard() }
+            let pixelSize = decodePixelSize
+            // アプリで 1 つのメモリキャッシュを通す(CollectionCoverStore.memoryCache のコメント)。戻ってきた・作り直した一覧は
+            // ディスクを読まずに埋まる。
+            let isLoaded = await held.load(contentKey, tier: pixelSize, onRetained: { onImageRetained?($0) }) {
+                await coverStore.cachedImage(for: item.id, revision: coverRevision, maxPixelSize: pixelSize)
+            }
+            if !isLoaded { held.discard() }
         }
     }
 
     private func placeholder(_ color: Color) -> some View {
         Rectangle().fill(color)
-    }
-
-    private func loadImage() async {
-        guard item.coverState == .ready else { return held.discard() }
-        let pixelSize = decodePixelSize
-        // アプリで 1 つのメモリキャッシュを通す(CollectionCoverStore.memoryCache のコメント)。戻ってきた・作り直した一覧は
-        // ディスクを読まずに埋まる。
-        let isLoaded = await held.load(contentKey, tier: pixelSize, onRetained: { onImageRetained?($0) }) {
-            await coverStore.cachedImage(for: item.id, revision: coverRevision, maxPixelSize: pixelSize)
-        }
-        if !isLoaded { held.discard() }
     }
 
     /// 大きさ以外で読む絵が変わる要素。

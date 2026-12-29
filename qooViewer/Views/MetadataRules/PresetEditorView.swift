@@ -84,7 +84,52 @@ struct FormatsPane: View {
                                 .frame(minHeight: 220, idealHeight: 300)
                         }
                         Divider()
-                        actions(entry)
+                        let problems = draft.problems
+                        HStack {
+                            if entry.isBuiltIn {
+                                Button("Reset…") { confirmsReset = true }
+                                    .disabled(!entry.isModified)
+                                    .toolTip("Puts the bundled contents back")
+                                    .confirmationDialog("Reset “%@” to the bundled contents?".ui(entry.preset.displayName), isPresented: $confirmsReset) {
+                                        Button("Reset it", role: .destructive) {
+                                            editing.change { $0.removePreset(entry.id) }
+                                            if editing.errors.isEmpty, let original = entry.original { saved = PresetDraft(original); draft = saved }
+                                        }
+                                    } message: { Text("The changes you saved to this rule set are lost. The ones you saved under a name of your own stay.") }
+                            } else {
+                                Button("Delete…", role: .destructive) { confirmsDelete = true }
+                                    .confirmationDialog("Delete “%@”?".ui(entry.preset.name), isPresented: $confirmsDelete) {
+                                        Button("Delete it", role: .destructive) {
+                                            editing.change { $0.removePreset(entry.id) }
+                                            if editing.errors.isEmpty { load(catalog.builtInDefaultPreset) }
+                                        }
+                                    // qooViewer ではルールセットは本ごとに選ぶ(右クリックの「ファイル名の解析ルール」)。文言は qooMeta 本体の「フォルダに
+                                    // 割り当てる」のままだった(2026-10-04 の監査 MD-13)。
+                                    } message: { Text("Books this rule set was chosen for are read with the default rule set from now on.") }
+                            }
+                            if let first = problems.first { Label(first, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red) }
+                            else if isDirty { Text("There are unsaved changes").secondaryNote() }
+                            Spacer()
+                            Button("Discard changes") { draft = saved }.disabled(!isDirty)
+                            Button("Save As New Rule Set…") { showsSaveAs = true }
+                                .disabled(!problems.isEmpty)
+                                .popover(isPresented: $showsSaveAs, arrowEdge: .top) {
+                                    SaveAsView(existing: catalog.names) { name, label in
+                                        showsSaveAs = false
+                                        var copy = draft.preset
+                                        copy.name = name
+                                        copy.label = label
+                                        editing.change { $0.setPreset(copy, original: nil) }
+                                        if editing.errors.isEmpty { saved = PresetDraft(copy); draft = saved; selection = name }
+                                    }
+                                }
+                            Button("Save") {
+                                editing.change { $0.setPreset(draft.preset, original: entry.original) }
+                                if editing.errors.isEmpty { saved = draft }
+                            }
+                            .disabled(!isDirty || !problems.isEmpty)
+                        }
+                        .padding(10)
                     }
                 } else {
                     ContentUnavailableView("Select a rule set", systemImage: "textformat.abc")
@@ -107,55 +152,6 @@ struct FormatsPane: View {
         } message: {
             Text("The changes you made to “%@” take effect only once you save them.".ui(draft.preset.displayName))
         }
-    }
-
-    @ViewBuilder private func actions(_ entry: PresetCatalog.Entry) -> some View {
-        let problems = draft.problems
-        HStack {
-            if entry.isBuiltIn {
-                Button("Reset…") { confirmsReset = true }
-                    .disabled(!entry.isModified)
-                    .toolTip("Puts the bundled contents back")
-                    .confirmationDialog("Reset “%@” to the bundled contents?".ui(entry.preset.displayName), isPresented: $confirmsReset) {
-                        Button("Reset it", role: .destructive) {
-                            editing.change { $0.removePreset(entry.id) }
-                            if editing.errors.isEmpty, let original = entry.original { saved = PresetDraft(original); draft = saved }
-                        }
-                    } message: { Text("The changes you saved to this rule set are lost. The ones you saved under a name of your own stay.") }
-            } else {
-                Button("Delete…", role: .destructive) { confirmsDelete = true }
-                    .confirmationDialog("Delete “%@”?".ui(entry.preset.name), isPresented: $confirmsDelete) {
-                        Button("Delete it", role: .destructive) {
-                            editing.change { $0.removePreset(entry.id) }
-                            if editing.errors.isEmpty { load(catalog.builtInDefaultPreset) }
-                        }
-                    // qooViewer ではルールセットは本ごとに選ぶ(右クリックの「ファイル名の解析ルール」)。文言は qooMeta 本体の「フォルダに
-                    // 割り当てる」のままだった(2026-10-04 の監査 MD-13)。
-                    } message: { Text("Books this rule set was chosen for are read with the default rule set from now on.") }
-            }
-            if let first = problems.first { Label(first, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red) }
-            else if isDirty { Text("There are unsaved changes").secondaryNote() }
-            Spacer()
-            Button("Discard changes") { draft = saved }.disabled(!isDirty)
-            Button("Save As New Rule Set…") { showsSaveAs = true }
-                .disabled(!problems.isEmpty)
-                .popover(isPresented: $showsSaveAs, arrowEdge: .top) {
-                    SaveAsView(existing: catalog.names) { name, label in
-                        showsSaveAs = false
-                        var copy = draft.preset
-                        copy.name = name
-                        copy.label = label
-                        editing.change { $0.setPreset(copy, original: nil) }
-                        if editing.errors.isEmpty { saved = PresetDraft(copy); draft = saved; selection = name }
-                    }
-                }
-            Button("Save") {
-                editing.change { $0.setPreset(draft.preset, original: entry.original) }
-                if editing.errors.isEmpty { saved = draft }
-            }
-            .disabled(!isDirty || !problems.isEmpty)
-        }
-        .padding(10)
     }
 
     private func select(_ name: String?) {
@@ -319,17 +315,6 @@ private enum EditorGroup: String, CaseIterable, Identifiable {
         case .auto: "wand.and.stars"
         }
     }
-
-    /// 中央ペインの行に出す数(その組にいま何が入っているか)。
-    func count(in draft: PresetDraft) -> Int {
-        switch self {
-        case .formats: draft.rows.count
-        case .separators: (draft.separators ?? FilenameFormats.defaultSeparators).count
-        case .defaults: draft.defaults.filter { !$0.value.isEmpty }.count
-        case .plain: draft.plain.words.count + draft.plain.patterns.count
-        case .auto: draft.auto.words.count
-        }
-    }
 }
 
 /// 中央ペイン: このプリセットの見出しと説明、そして右ペインに出す組の一覧。
@@ -356,8 +341,16 @@ private struct PresetGroupList: View {
             Divider()
             List(selection: Binding(get: { Optional(group) }, set: { if let picked = $0 { group = picked } })) {
                 ForEach(EditorGroup.allCases) { item in
+                    // 中央ペインの行に出す数(その組にいま何が入っているか)。
+                    let count: Int = switch item {
+                    case .formats: draft.rows.count
+                    case .separators: (draft.separators ?? FilenameFormats.defaultSeparators).count
+                    case .defaults: draft.defaults.filter { !$0.value.isEmpty }.count
+                    case .plain: draft.plain.words.count + draft.plain.patterns.count
+                    case .auto: draft.auto.words.count
+                    }
                     Label(key: item.title, systemImage: item.symbol)
-                        .badge(item.count(in: draft))
+                        .badge(count)
                         .tag(item)
                 }
             }
@@ -595,14 +588,6 @@ private struct PreviewPane: View {
     var saved: PresetDraft
     var isVolume: VolumeTest
 
-    /// 読み残した括弧を、除外する文字列へ足す。すでに入っているものは足さない(並びの順は変えない)。
-    private func exclude(_ texts: [String]) {
-        var words = draft.plain.words
-        for text in texts where !text.isEmpty && !words.contains(text) { words.append(text) }
-        guard words.count != draft.plain.words.count else { return }
-        draft.plain = PlainText(words: words, patterns: draft.plain.patterns)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             // 試し読みは打った名前の分だけ背が伸びる。伸びた分は一覧から取らず、自分の高さのまま置く
@@ -611,7 +596,13 @@ private struct PreviewPane: View {
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
-            NameCheckPane(presetName: presetName, draft: draft, saved: saved, isVolume: isVolume, exclude: exclude)
+            NameCheckPane(presetName: presetName, draft: draft, saved: saved, isVolume: isVolume) { texts in
+                // 読み残した括弧を、除外する文字列へ足す。すでに入っているものは足さない(並びの順は変えない)。
+                var words = draft.plain.words
+                for text in texts where !text.isEmpty && !words.contains(text) { words.append(text) }
+                guard words.count != draft.plain.words.count else { return }
+                draft.plain = PlainText(words: words, patterns: draft.plain.patterns)
+            }
                 .frame(maxHeight: .infinity)
         }
     }
@@ -766,12 +757,4 @@ extension PresetDraft {
     /// 見出しと説明を空にしたときに、代わりに出る言葉の鍵(同梱のプリセットだけが持つ)。
     var bundledName: String { RuleLabels.preset(name).title }
     var bundledNote: String { RuleLabels.preset(name).help }
-}
-
-extension FormatPresets {
-    /// 画面に出す名前。`title(of:)` は見出しか名前を返すので、同梱のプリセットはここで訳す。
-    func displayName(of name: String) -> String {
-        let label = presets[name]?.label ?? ""
-        return label.isEmpty ? RuleLabels.preset(name).title.ui : label
-    }
 }

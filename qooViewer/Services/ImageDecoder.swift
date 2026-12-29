@@ -306,7 +306,7 @@ nonisolated enum ImageDecoder {
     /// 読み手(`fileSource(at:)`)から逐次読むため、ヘッダーの解析に必要な先頭の数KBしか実際には触らない。
     ///
     /// 経緯: 以前はフォルダの本でも、ページの縦横比を知りたいだけの場面(横長判定。
-    /// ViewerViewModel.warmUpWideImageCacheForEntireBookが本を開いた直後に全ページへ行う)で
+    /// ViewerViewModel.initが本を開いた直後に全ページへ行う)で
     /// PageLoader.rawData経由のData(contentsOf:)を使っており、幅と高さを得るためだけに画像
     /// ファイルを丸ごと読み込んでいた。1冊あたりの総読み込み量がページ数×ファイルサイズに
     /// なるため、高解像度スキャンのフォルダ本を開いた直後に大量のディスクI/Oが発生していた。

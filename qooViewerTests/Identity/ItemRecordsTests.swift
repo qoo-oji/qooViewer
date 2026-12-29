@@ -321,7 +321,7 @@ struct ItemRecordsTests {
         #expect(memory.lastFolderPath() == exports.path)
         #expect(library.layouts.bookLayoutSettings(forBookID: bookPath)?.externalCoverPath == cover.path)
 
-        // 起動の片付け(AppStores.prepareItemRecords)が渡す一覧では残る。
+        // 起動の片付け(AppStores.init)が渡す一覧では残る。
         records.keep(Set([memory.lastFolderPath()].compactMap { $0 }), owner: .exportFolder)
         records.keep(library.layouts.externalCoverPaths, owner: .externalCover)
         #expect(Self.owners(library, exports.path) != nil)
@@ -353,7 +353,7 @@ struct ItemRecordsTests {
         records.register("/gone/metadata.cbz", anchors: nil, owner: .metadata)
         records.register("/gone/target", anchors: nil, owner: .autoRenameTarget)
 
-        // AppStores.prepareItemRecords と同じ一覧を渡す。
+        // AppStores.init と同じ一覧を渡す。
         records.keep(Set([LastActiveBookStore.recordedPath(defaults: suite.defaults)].compactMap { $0 }), owner: .lastBook)
         records.keep(library.metadata.knownBookIDs, owner: .metadata)
         records.keep(library.autoRename.targetPaths, owner: .autoRenameTarget)

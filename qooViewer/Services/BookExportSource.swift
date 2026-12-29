@@ -57,7 +57,7 @@ struct BookExportInput {
     /// (`Tags` は v2.1 草案)ので書かない。
     var notes: String? = nil
     /// 巻数(並べ替え用。qooMeta の `volumeSort`)を書き出す文字列にしたもの(BookMetadataRow.exportableVolumeText)。CBZ は、あれば
-    /// `seriesIndex` の代わりに `Number` へ書く(CbzExporter.applyMetadata のコメント)。
+    /// `seriesIndex` の代わりに `Number` へ書く(CbzExporter.export のコメント)。
     var volumeSort: String? = nil
     /// ページごとの画像の向き(PageRotationOverride。pageKey → 元の画素から見た時計回りの回転。2026-11-23)。書き出す画像はこの向きの
     /// 画素にする(ユーザー要望: 書き出しはアプリが記録した向きに従う。ファイルの向きの指定と食い違えばアプリの記録が勝つ)。

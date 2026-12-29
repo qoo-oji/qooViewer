@@ -24,7 +24,7 @@ import Synchronization
 /// 2. 起動時に`removeStaleSessionDirectories()`で、**生きていないプロセスのサブディレクトリ**を
 ///    まとめて削除する。クラッシュ・強制終了・停電など、どんな終わり方をしても次の起動で
 ///    片付く。以前の版が`tmp/`直下へ直接書いていた`<UUID>.<書庫拡張子>`も同時に片付ける。
-/// 3. 正常終了時は`removeSessionDirectory()`(AppDelegate.applicationWillTerminate から `QooViewerApp.cleanUpAtTermination` がメインの外で)で自分の
+/// 3. 正常終了時は`removeTemporaryItemsOfThisLaunch`(AppDelegate.applicationWillTerminate から `QooViewerApp.cleanUpAtTermination` がメインの外で)で自分の
 ///    ぶんをその場で消す。次回起動を待たずに空く。
 ///
 /// 本を閉じたときの個別削除(NestedArchiveResolver.purgeAll → TemporaryArchiveFile.deinit)は
@@ -49,11 +49,6 @@ nonisolated enum TemporaryFileStore {
 
     /// ネットワークボリュームの写しの拡張子(`StagedFileSource` が `makeFileURL(extension:)` へ渡す。`temporaryUsage` が写しを見分ける)。
     static let stagedFileExtension = "staged"
-
-    /// 自分のセッションのディレクトリを丸ごと消す(正常終了時)。`directory` はテストが自分の一時フォルダを渡すための口(既定は自分のセッション)。
-    static func removeSessionDirectory(_ directory: URL = sessionDirectory) {
-        try? FileManager.default.removeItem(at: directory)
-    }
 
     /// 他のセッションが残した一時ファイルを消す(起動時)。
     ///
@@ -84,21 +79,14 @@ nonisolated enum TemporaryFileStore {
         let name = url.lastPathComponent
         if isDirectory, name.hasPrefix(sessionDirectoryPrefix) {
             guard let pid = pid_t(name.dropFirst(sessionDirectoryPrefix.count)) else { return false }
-            return pid != ProcessInfo.processInfo.processIdentifier && !isProcessAlive(pid)
+            // 生きているプロセスのものは残す(`EPERM` = 在るが触れない)。
+            let isAlive = pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
+            return pid != ProcessInfo.processInfo.processIdentifier && !isAlive
         }
-        return !isDirectory && isLegacyTemporaryArchive(name)
-    }
-
-    private static func isProcessAlive(_ pid: pid_t) -> Bool {
-        guard pid > 0 else { return false }
-        if kill(pid, 0) == 0 { return true }
-        return errno == EPERM
-    }
-
-    /// 以前の版が`tmp/`直下へ書いていた一時ファイルの名前か(`<UUID>.<書庫拡張子>`)。
-    /// UUIDの形を厳密に見るのは、このディレクトリにある他のもの(OSの`TemporaryItems`、
-    /// 状態復元の`savedState`、診断ログ等)を巻き込まないため。
-    private static func isLegacyTemporaryArchive(_ name: String) -> Bool {
+        // 以前の版が`tmp/`直下へ書いていた一時ファイルの名前か(`<UUID>.<書庫拡張子>`)。
+        // UUIDの形を厳密に見るのは、このディレクトリにある他のもの(OSの`TemporaryItems`、
+        // 状態復元の`savedState`、診断ログ等)を巻き込まないため。
+        guard !isDirectory else { return false }
         let stem = (name as NSString).deletingPathExtension
         return isArchiveFile(name) && UUID(uuidString: stem) != nil
     }
@@ -117,7 +105,7 @@ nonisolated final class TemporaryFile: @unchecked Sendable {
     /// 捨てた(`discard`)後は、手放しても何もしない。
     private let finished = Mutex(false)
 
-    fileprivate init(url: URL) {
+    init(url: URL) {
         self.url = url
     }
 
@@ -138,16 +126,10 @@ nonisolated final class TemporaryFile: @unchecked Sendable {
 }
 
 nonisolated extension FileAccess {
-    /// この起動の一時の場所(`TemporaryFileStore.sessionDirectory`)に、項目の場所を 1 つ払い出す(表 3 の temporaryFile)。項目そのものは
-    /// 作らない(書くのは機能 ―― 書庫の取り出し)。持ち主が手放したら消え、終わり損ねても次の起動で片付く。
-    /// - Parameter fileExtension: 付ける拡張子(空なら付けない)。
-    func temporaryFile(extension fileExtension: String) throws -> TemporaryFile {
-        TemporaryFile(url: try TemporaryFileStore.makeFileURL(extension: fileExtension))
-    }
-
     /// この起動の一時の場所を丸ごと消す(終了の時。`QooViewerApp.cleanUpAtTermination`)。`folder` はテストが自分の一時フォルダを渡す口。
     func removeTemporaryItemsOfThisLaunch(_ folder: URL = TemporaryFileStore.sessionDirectory) {
-        TemporaryFileStore.removeSessionDirectory(folder)
+        // 自分のセッションのディレクトリを丸ごと消す(正常終了時)。`directory` はテストが自分の一時フォルダを渡すための口(既定は自分のセッション)。
+        try? FileManager.default.removeItem(at: folder)
     }
 }
 

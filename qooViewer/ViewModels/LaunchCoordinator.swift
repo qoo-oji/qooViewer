@@ -59,7 +59,7 @@ final class LaunchCoordinator: ObservableObject {
     ///
     /// 「ブックマークの編集」自身がキーウインドウになってもこの値は
     /// 変わらない(本を表示しているウインドウ(ContentView)がキーウインドウになったときだけ
-    /// ViewerView.setUpWindowObserversから更新されるため)。そのため、「ブックマークの編集」を
+    /// ViewerView.mainZStackから更新されるため)。そのため、「ブックマークの編集」を
     /// 開いた後にそのウインドウを操作していても、直前まで読んでいた本の内容を表示し続けられる。
     private(set) weak var activeBookAppState: AppState?
 

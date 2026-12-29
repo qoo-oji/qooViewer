@@ -67,7 +67,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         let extraLength: Int
         /// ZIPFoundation の `Entry.path` と同じ文字列(補正前)。
         let mangledPath: String
-        /// Info-ZIP Unicode Path 拡張欄の名前(確かめたものだけ。`unicodePath(extra:rawName:)`)。あれば推定より優先する。
+        /// Info-ZIP Unicode Path 拡張欄の名前(確かめたものだけ。下の`init`の中)。あれば推定より優先する。
         let unicodePath: String?
         let kind: ArchiveEntryDescriptor.Kind
     }
@@ -100,24 +100,6 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
 
     init(file: ReadableFile) throws {
         self.file = file
-        try readCentralDirectory()
-    }
-
-    private var fileSize: UInt64 { UInt64(file.size) }
-
-    /// `offset` から最大 `count` バイト(ファイルの終わりで短くなる。終わりより後ろなら空)。読めなければ投げる。
-    private func read(_ offset: UInt64, _ count: Int) throws -> Data {
-        guard count > 0, offset < fileSize else { return Data() }
-        var data = Data(count: Int(min(UInt64(count), fileSize - offset)))
-        let read = data.withUnsafeMutableBytes { file.read(at: Int64(offset), into: $0) }
-        guard read >= 0 else { throw ArchiveReaderError.readFailed }
-        if read < data.count { data.removeSubrange(read...) }
-        return data
-    }
-
-    // MARK: - 中央ディレクトリ
-
-    private func readCentralDirectory() throws {
         // 末尾をまとめて読む(tailWindow)。
         let tailLength = Int(min(fileSize, Self.tailWindow))
         let tailStart = fileSize - UInt64(tailLength)
@@ -205,11 +187,31 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             var localOffset = UInt64(cd.le32(cursor + 42))
             let uncompressedInZIP64 = uncompressedSize == 0xFFFF_FFFF, compressedInZIP64 = compressedSize == 0xFFFF_FFFF
             let offsetInZIP64 = localOffset == 0xFFFF_FFFF
-            if let zip64 = Self.zip64Values(
-                extra: extra,
-                uncompressed: uncompressedInZIP64, compressed: compressedInZIP64,
-                offset: offsetInZIP64, disk: cd.le16(cursor + 34) == 0xFFFF
-            ) {
+            // ZIPFoundation の `ZIP64ExtendedInformation.scanForZIP64Field` と同じ読み方。値は「0xFFFF… だった欄の順」に並び、
+            // 欄の数と拡張欄の大きさが合わなければ無いものとする。
+            let zip64Values: (uncompressed: UInt64, compressed: UInt64, offset: UInt64)?
+            let disk: Bool = cd.le16(cursor + 34) == 0xFFFF
+            if let field = Self.extraField(0x0001, in: extra) {
+                // 型を決めて 1 つずつ足す(リテラルと三項演算子を 1 つの式に重ねると、古いコンパイラの型推論が重い)。
+                var expected: Int = 0
+                if uncompressedInZIP64 { expected += 8 }
+                if compressedInZIP64 { expected += 8 }
+                if offsetInZIP64 { expected += 8 }
+                if disk { expected += 4 }
+                if expected == field.count {
+                    var r = field.lowerBound
+                    var values: (uncompressed: UInt64, compressed: UInt64, offset: UInt64) = (0, 0, 0)
+                    if uncompressedInZIP64 { values.uncompressed = extra.le64(r); r += 8 }
+                    if compressedInZIP64 { values.compressed = extra.le64(r); r += 8 }
+                    if offsetInZIP64 { values.offset = extra.le64(r) }
+                    zip64Values = values
+                } else {
+                    zip64Values = nil
+                }
+            } else {
+                zip64Values = nil
+            }
+            if let zip64 = zip64Values {
                 // 0xFFFFFFFF だった欄だけ拡張欄の値に替える(0 でも。ZIPFoundation 0.9.21、上流の #378)。
                 if uncompressedInZIP64 { uncompressedSize = zip64.uncompressed }
                 if compressedInZIP64 { compressedSize = zip64.compressed }
@@ -227,14 +229,47 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             let hasUTF8Flag = flags & (1 << 11) != 0
             let mangled = String(data: nameData, encoding: hasUTF8Flag ? .utf8 : .codepage437) ?? ""
             // UTF-8 フラグがあれば名前そのものが UTF-8 なので、拡張欄は見ない。
-            let unicodePath = hasUTF8Flag ? nil : Self.unicodePath(extra: extra, rawName: nameData)
-                .flatMap { $0.hasSuffix("/") == mangled.hasSuffix("/") ? $0 : nil }
+            // Info-ZIP Unicode Path 拡張欄(ヘッダー ID 0x7075。APPNOTE.TXT 4.6.9)の UTF-8 名。
+            //
+            // 欄の形は「版(1 バイト、1 だけが定義済み)・元のファイル名の CRC-32(4 バイト)・UTF-8 名」。CRC は、名前を書き換える道具が
+            // 欄を残したまま元の名前だけを変えた書庫で、古い欄を信じないためのもの(仕様もそう求める)。版が違う・CRC が合わない・
+            // UTF-8 として読めない・空・NUL を含む欄は無いものとする(推定へ落ちる)。値は書庫の中のものなので、長さは拡張欄の範囲で確かめる。
+            var unicodePath: String?
+            // 版 1 バイト + CRC 4 バイト + 名前 1 バイト以上。
+            if !hasUTF8Flag, let field = Self.extraField(0x7075, in: extra), field.count > 5,
+               extra[extra.startIndex + field.lowerBound] == 1,
+               extra.le32(field.lowerBound + 1) == nameData.crc32(checksum: 0),
+               let name = String(
+                data: extra.subdata(in: (extra.startIndex + field.lowerBound + 5)..<(extra.startIndex + field.upperBound)), encoding: .utf8
+               ), !name.isEmpty, !name.contains("\0"), name.hasSuffix("/") == mangled.hasSuffix("/") {
+                unicodePath = name
+            }
+            // ZIPFoundation の `Entry.type` と同じ判定。
+            let kind: ArchiveEntryDescriptor.Kind
+            let isDirectoryByName = mangled.hasSuffix("/")
+            switch versionMadeBy >> 8 {
+            case 3, 19:
+                switch FileAccess.kind(of: mode_t(UInt16(truncatingIfNeeded: external >> 16))) {
+                case .file:
+                    kind = .file
+                case .folder:
+                    kind = .directory
+                case .symbolicLink:
+                    kind = .symbolicLink
+                case .other:
+                    kind = isDirectoryByName ? .directory : .file
+                }
+            case 0:
+                kind = isDirectoryByName || (external >> 4) == 0x01 ? .directory : .file
+            default:
+                kind = isDirectoryByName ? .directory : .file
+            }
             all.append(Record(
                 versionMadeBy: versionMadeBy, dosTime: cd.le16(cursor + 12), dosDate: cd.le16(cursor + 14),
                 cdCompressionMethod: cd.le16(cursor + 10),
                 compressedSize: compressedSize, uncompressedSize: uncompressedSize, localHeaderOffset: localOffset,
                 nameLength: nameLength, extraLength: extraLength, mangledPath: mangled, unicodePath: unicodePath,
-                kind: Self.kind(path: mangled, versionMadeBy: versionMadeBy, external: external)
+                kind: kind
             ))
             cursor = nameStart + nameLength + extraLength + fileCommentLength
             index += 1
@@ -252,25 +287,19 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         nameDecoder = decoder
     }
 
-    /// ZIPFoundation の `ZIP64ExtendedInformation.scanForZIP64Field` と同じ読み方。値は「0xFFFF… だった欄の順」に並び、
-    /// 欄の数と拡張欄の大きさが合わなければ無いものとする。
-    private static func zip64Values(extra: Data, uncompressed: Bool, compressed: Bool, offset: Bool, disk: Bool)
-        -> (uncompressed: UInt64, compressed: UInt64, offset: UInt64)? {
-        guard let field = extraField(0x0001, in: extra) else { return nil }
-        // 型を決めて 1 つずつ足す(リテラルと三項演算子を 1 つの式に重ねると、古いコンパイラの型推論が重い)。
-        var expected: Int = 0
-        if uncompressed { expected += 8 }
-        if compressed { expected += 8 }
-        if offset { expected += 8 }
-        if disk { expected += 4 }
-        guard expected == field.count else { return nil }
-        var r = field.lowerBound
-        var values: (uncompressed: UInt64, compressed: UInt64, offset: UInt64) = (0, 0, 0)
-        if uncompressed { values.uncompressed = extra.le64(r); r += 8 }
-        if compressed { values.compressed = extra.le64(r); r += 8 }
-        if offset { values.offset = extra.le64(r) }
-        return values
+    private var fileSize: UInt64 { UInt64(file.size) }
+
+    /// `offset` から最大 `count` バイト(ファイルの終わりで短くなる。終わりより後ろなら空)。読めなければ投げる。
+    private func read(_ offset: UInt64, _ count: Int) throws -> Data {
+        guard count > 0, offset < fileSize else { return Data() }
+        var data = Data(count: Int(min(UInt64(count), fileSize - offset)))
+        let read = data.withUnsafeMutableBytes { file.read(at: Int64(offset), into: $0) }
+        guard read >= 0 else { throw ArchiveReaderError.readFailed }
+        if read < data.count { data.removeSubrange(read...) }
+        return data
     }
+
+    // MARK: - 中央ディレクトリ
 
     /// 拡張欄の並び `extra` から、ヘッダー ID が `id` の最初の欄の中身の範囲(先頭からの位置)。無い・壊れていれば nil。
     /// 長さは書庫の中の値なので、`extra` の範囲で確かめる。
@@ -288,39 +317,6 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
     /// 一覧に出すパス。Unicode Path 拡張欄の名前があればそれ、無ければ書庫単位の推定で補正したもの。
     private static func path(of record: Record, decoder: EntryNameDecoder) -> String {
         record.unicodePath ?? decoder.correctedPath(for: record.mangledPath)
-    }
-
-    /// Info-ZIP Unicode Path 拡張欄(ヘッダー ID 0x7075。APPNOTE.TXT 4.6.9)の UTF-8 名。
-    ///
-    /// 欄の形は「版(1 バイト、1 だけが定義済み)・元のファイル名の CRC-32(4 バイト)・UTF-8 名」。CRC は、名前を書き換える道具が
-    /// 欄を残したまま元の名前だけを変えた書庫で、古い欄を信じないためのもの(仕様もそう求める)。版が違う・CRC が合わない・
-    /// UTF-8 として読めない・空・NUL を含む欄は無いものとする(推定へ落ちる)。値は書庫の中のものなので、長さは拡張欄の範囲で確かめる。
-    private static func unicodePath(extra: Data, rawName: Data) -> String? {
-        // 版 1 バイト + CRC 4 バイト + 名前 1 バイト以上。
-        guard let field = extraField(0x7075, in: extra), field.count > 5,
-              extra[extra.startIndex + field.lowerBound] == 1,
-              extra.le32(field.lowerBound + 1) == rawName.crc32(checksum: 0) else { return nil }
-        let utf8 = extra.subdata(in: (extra.startIndex + field.lowerBound + 5)..<(extra.startIndex + field.upperBound))
-        guard let name = String(data: utf8, encoding: .utf8), !name.isEmpty, !name.contains("\0") else { return nil }
-        return name
-    }
-
-    /// ZIPFoundation の `Entry.type` と同じ判定。
-    private static func kind(path: String, versionMadeBy: UInt16, external: UInt32) -> ArchiveEntryDescriptor.Kind {
-        let isDirectoryByName = path.hasSuffix("/")
-        switch versionMadeBy >> 8 {
-        case 3, 19: // unix, osx
-            switch FileAccess.kind(of: mode_t(UInt16(truncatingIfNeeded: external >> 16))) {
-            case .file: return .file
-            case .folder: return .directory
-            case .symbolicLink: return .symbolicLink
-            case .other: return isDirectoryByName ? .directory : .file
-            }
-        case 0: // msdos
-            return isDirectoryByName || (external >> 4) == 0x01 ? .directory : .file
-        default:
-            return isDirectoryByName ? .directory : .file
-        }
     }
 
     /// ZIPFoundation の `Date(dateTime:)` と同じ変換(MS-DOS の日時を UTC として組み立てる。現地時刻への直しは

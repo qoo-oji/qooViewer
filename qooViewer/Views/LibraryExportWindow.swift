@@ -26,7 +26,45 @@ struct LibraryExportWindow: View {
         SavedDataTransferForm(
             width: 440,
             runningMessage: isExporting ? "Exporting saved data… It continues even if you close this window." : nil,
-            title: "Export Saved Data", isDisabled: selection.isEmpty, action: exportButtonTapped
+            title: "Export Saved Data", isDisabled: selection.isEmpty, action: {
+                let locale = preferences.effectiveLocale
+                let panel = ChoosingPanel.save(
+                    [.json],
+                    name: locale.text("qooViewer Library.json"),
+                    message: locale.text("Choose where to save the exported JSON file.")
+                )
+                WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
+                    isExporting = true
+                    resultMessage = nil
+                    skippedFilePaths = []
+                    // ⌘Q の確認のために数える(RunningWorkRegistry)。
+                    let work = RunningWorkRegistry.forCurrentProcess?.begin()
+                    Task {
+                        defer { work?.end() }
+                        let (file, result) = await LibraryImportExportService.buildExportFile(
+                            selection: selection, stores: stores
+                        )
+                        do {
+                            // 符号化はここ(メイン。JSON の型の `Codable` はメインに分離されている)、書き込みは FileSystem の上で(保存先が応答しない共有でも
+                            // メインを止めない。2026-10-05 の効率の監査 A4)。`FileItems.place` で置く(計画 fs-commonization の表 2 の 14 ――
+                            // 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
+                            // - Parameter fileItems: 置く窓口(アプリは `.shared`。テストは自前のもの)。
+                            let fileItems: FileItems = .shared
+                            let encoder = JSONEncoder()
+                            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                            let data = try encoder.encode(file)
+                            try await fileItems.place(data, at: url)
+                            didSucceed = true
+                            resultMessage = locale.text("Export complete.")
+                            skippedFilePaths = result.allSkippedFilePaths
+                        } catch {
+                            didSucceed = false
+                            resultMessage = locale.text("Export failed: %@", error.localizedDescription)
+                        }
+                        isExporting = false
+                    }
+                }
+            }
         ) {
             Section {
                 ForEach(LibraryImportExportService.Category.allCases, id: \.self) { category in
@@ -67,38 +105,6 @@ struct LibraryExportWindow: View {
             guard !isPresented, !isExporting else { return }
             resultMessage = nil
             skippedFilePaths = []
-        }
-    }
-
-    private func exportButtonTapped() {
-        let locale = preferences.effectiveLocale
-        let panel = ChoosingPanel.save(
-            [.json],
-            name: locale.text("qooViewer Library.json"),
-            message: locale.text("Choose where to save the exported JSON file.")
-        )
-        WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
-            isExporting = true
-            resultMessage = nil
-            skippedFilePaths = []
-            // ⌘Q の確認のために数える(RunningWorkRegistry)。
-            let work = RunningWorkRegistry.forCurrentProcess?.begin()
-            Task {
-                defer { work?.end() }
-                let (file, result) = await LibraryImportExportService.buildExportFile(
-                    selection: selection, stores: stores
-                )
-                do {
-                    try await LibraryImportExportService.write(file, to: url, placingWith: .shared)
-                    didSucceed = true
-                    resultMessage = locale.text("Export complete.")
-                    skippedFilePaths = result.allSkippedFilePaths
-                } catch {
-                    didSucceed = false
-                    resultMessage = locale.text("Export failed: %@", error.localizedDescription)
-                }
-                isExporting = false
-            }
         }
     }
 }

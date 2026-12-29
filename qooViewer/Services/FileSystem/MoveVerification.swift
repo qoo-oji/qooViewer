@@ -47,9 +47,19 @@ nonisolated enum MoveVerification {
         // フォルダは中身を読み直さず、構成(件数と合計バイト数)を突き合わせる。孫以下が同じ大きさのまま
         // 書き換わった場合は見分けられない(既知の限界)。
         return FileSystem.onCurrentThread { access in
-            access.kind(of: source, followingLinks: false) == .folder
-                ? treeSummary(of: source, access: access) != written
-                : looksIdentical(source: source, destination: destination, access: access) == false
+            guard access.kind(of: source, followingLinks: false) == .folder else {
+                return looksIdentical(source: source, destination: destination, access: access) == false
+            }
+            var summary = TreeSummary()
+            do {
+                try access.forEachItem(in: source, .wholeTree, [.kind, .fileSize]) { child in
+                    if child.info.kind == .file { summary.add(name: child.name, size: Int64(child.info.fileSize ?? 0)) }
+                    return .continue
+                }
+                return summary != written
+            } catch {
+                return true
+            }
         }
     }
 
@@ -86,19 +96,6 @@ nonisolated enum MoveVerification {
             guard !(path as NSString).lastPathComponent.hasPrefix("._") else { return }
             count += 1
             bytes += size
-        }
-    }
-
-    private static func treeSummary(of url: URL, access: borrowing FileAccess) -> TreeSummary? {
-        var summary = TreeSummary()
-        do {
-            try access.forEachItem(in: url, .wholeTree, [.kind, .fileSize]) { child in
-                if child.info.kind == .file { summary.add(name: child.name, size: Int64(child.info.fileSize ?? 0)) }
-                return .continue
-            }
-            return summary
-        } catch {
-            return nil
         }
     }
 }

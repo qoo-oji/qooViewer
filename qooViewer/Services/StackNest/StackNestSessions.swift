@@ -131,13 +131,13 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
         weak var book: Book?
     }
 
-    private let lock = NSLock()
+    let lock = NSLock()
     /// 参照ファイルのパス(`PlaceKey.trimmingTrailingSlashes`)→ 本。`lock` の中でだけ読み書きする。
     private var books: [String: WeakBook] = [:]
     /// 接続先(`scheme://host:port`)→ 要求の門。`lock` の中でだけ読み書きする(接続先の数は StackNest の起動の回数ほどで、小さい)。
     private var gates: [String: StackNestRequestGate] = [:]
     /// 試験の差し込み: フォルダ(`PlaceKey.trimmingTrailingSlashes`)→ そのフォルダの下の参照ファイルから作るセッションの設定。
-    private var testConfigurations: [String: StackNestBookSession.Configuration] = [:]
+    var testConfigurations: [String: StackNestBookSession.Configuration] = [:]
 
     init() {}
 
@@ -160,7 +160,15 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     func book(for reference: StackNestBookReference, at url: URL) throws -> Book {
         let key = PlaceKey.trimmingTrailingSlashes(url.path)
         return try lock.withLock {
-            var (configuration, testFolder) = configurationLocked(forPath: key)
+            // その参照ファイルのセッションの設定と、試験の差し込みに当たったならそのフォルダ。
+            let configurationLocked: (StackNestBookSession.Configuration, String?)
+            if !testConfigurations.isEmpty,
+               let match = testConfigurations.first(where: { PlaceKey.path(key, isAtOrUnder: $0.key) }) {
+                configurationLocked = (match.value, match.key)
+            } else {
+                configurationLocked = (Self.productionConfiguration, nil)
+            }
+            var (configuration, testFolder) = configurationLocked
             // ページの名前(書庫の中のパス・フォルダの本のファイル名)を manifest に頼む(部品 0.3.0。2026-12-21)。名前を返さない古い
             // StackNest・PDF などでは nil で、ページは番号の名前のまま(`Book.notePageNames`)。
             configuration.requestsPageNames = true
@@ -173,7 +181,8 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
                 return existing
             }
             // 試験はフォルダごとに別の門(見立ての宛先はどの試験も同じなので、共有すると並行して走る試験が混ざる)。
-            let origin = (testFolder.map { "test:\($0)|" } ?? "") + Self.origin(of: reference.bookURL)
+            // 門を分ける単位(接続先)。
+            let origin = (testFolder.map { "test:\($0)|" } ?? "") + "\(reference.bookURL.scheme?.lowercased() ?? "")://\(reference.bookURL.host(percentEncoded: false)?.lowercased() ?? ""):\(reference.bookURL.port ?? -1)"
             let gate = gates[origin] ?? StackNestRequestGate()
             gates[origin] = gate
             let book = Book(
@@ -185,32 +194,7 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
         }
     }
 
-    /// 門を分ける単位(接続先)。
-    static func origin(of url: URL) -> String {
-        "\(url.scheme?.lowercased() ?? "")://\(url.host(percentEncoded: false)?.lowercased() ?? ""):\(url.port ?? -1)"
-    }
-
     // MARK: - 試験の差し込み
-
-    /// `folder` の下の参照ファイルから作るセッションに、`configuration`(部品の `StackNestStubServer.configuration()`)を使う。
-    /// フォルダごとの登録なので、並行して走るほかの試験には効かない。**必ず `endUsingConfigurationForTesting(under:)` で外す。**
-    func useConfigurationForTesting(_ configuration: StackNestBookSession.Configuration, under folder: URL) {
-        lock.withLock { testConfigurations[PlaceKey.trimmingTrailingSlashes(folder.path)] = configuration }
-    }
-
-    func endUsingConfigurationForTesting(under folder: URL) {
-        lock.withLock { testConfigurations[PlaceKey.trimmingTrailingSlashes(folder.path)] = nil }
-    }
-
-    /// その参照ファイルのセッションの設定と、試験の差し込みに当たったならそのフォルダ。
-    private func configurationLocked(forPath path: String) -> (StackNestBookSession.Configuration, String?) {
-        if !testConfigurations.isEmpty,
-           let match = testConfigurations.first(where: { PlaceKey.path(path, isAtOrUnder: $0.key) })
-        {
-            return (match.value, match.key)
-        }
-        return (Self.productionConfiguration, nil)
-    }
 
     /// 本番の設定: 要求は XPC サービスへ回す(StackNestConnectorURLProtocol)。
     static var productionConfiguration: StackNestBookSession.Configuration {

@@ -55,24 +55,4 @@ extension LibraryImportExportService {
     static func clampedPageIndex(_ index: Int, pageCount: Int?) -> Int {
         (0...(pageCount.flatMap { $0 > 0 ? $0 - 1 : nil } ?? .max)).clamping(index)
     }
-
-    static func exportSmartLibrary(stores: Stores) -> ExportedSmartLibrary {
-        var pins: [String: [SmartFacetValue]] = [:]
-        for (field, values) in stores.smartLibrary.pins where !values.isEmpty {
-            pins[field.rawValue] = values
-        }
-        return ExportedSmartLibrary(
-            shelves: stores.smartLibrary.shelves, folderPaths: stores.smartLibrary.folders.map(\.path), pins: pins
-        )
-    }
-
-    /// 書き出した形(欄の `rawValue` → 値)を、ストアの形へ。知らない欄は捨てる。
-    static func decodePins(_ pins: [String: [SmartFacetValue]]) -> [SmartFacetField: [SmartFacetValue]] {
-        var result: [SmartFacetField: [SmartFacetValue]] = [:]
-        for (key, values) in pins {
-            guard let field = SmartFacetField(rawValue: key) else { continue }
-            result[field] = values
-        }
-        return result
-    }
 }

@@ -256,7 +256,25 @@ nonisolated extension FileAccess {
                 info.statusChangedStamp = ItemTimestamp(status.st_ctimespec)
             }
             if fields.contains(.permissions) {
-                info.permissionsAllowWriting = Self.modeAllowsWriting(status)
+                // モードビットだけで見た、このプロセスが書けるか(所有者ならその桁、グループの一員ならその桁、ほかはその他の桁。root は書ける)。
+                // ACL は見ない(今の `FileBrowserOperations.posixModeAllowsWrite` と同じ)。
+                let uid = geteuid()
+                if uid == 0 {
+                    info.permissionsAllowWriting = true
+                } else {
+                    if status.st_uid == uid {
+                        info.permissionsAllowWriting = status.st_mode & S_IWUSR != 0
+                    } else {
+                        var groups = [gid_t](repeating: 0, count: Int(NGROUPS_MAX))
+                        let count = getgroups(Int32(groups.count), &groups)
+                        let isMember = status.st_gid == getegid() || (count > 0 && groups.prefix(Int(count)).contains(status.st_gid))
+                        if isMember {
+                            info.permissionsAllowWriting = status.st_mode & S_IWGRP != 0
+                        } else {
+                            info.permissionsAllowWriting = status.st_mode & S_IWOTH != 0
+                        }
+                    }
+                }
                 info.mode = UInt16(status.st_mode & 0o7777)
             }
         }
@@ -294,19 +312,6 @@ nonisolated extension FileAccess {
     func exists(_ url: URL, followingLinks: Bool) -> Bool {
         if case .success = info(url, followingLinks: followingLinks) { return true }
         return false
-    }
-
-    /// モードビットだけで見た、このプロセスが書けるか(所有者ならその桁、グループの一員ならその桁、ほかはその他の桁。root は書ける)。
-    /// ACL は見ない(今の `FileBrowserOperations.posixModeAllowsWrite` と同じ)。
-    private static func modeAllowsWriting(_ status: stat) -> Bool {
-        let uid = geteuid()
-        if uid == 0 { return true }
-        if status.st_uid == uid { return status.st_mode & S_IWUSR != 0 }
-        var groups = [gid_t](repeating: 0, count: Int(NGROUPS_MAX))
-        let count = getgroups(Int32(groups.count), &groups)
-        let isMember = status.st_gid == getegid() || (count > 0 && groups.prefix(Int(count)).contains(status.st_gid))
-        if isMember { return status.st_mode & S_IWGRP != 0 }
-        return status.st_mode & S_IWOTH != 0
     }
 
     static func resourceKeys(for fields: ItemFields) -> Set<URLResourceKey> {

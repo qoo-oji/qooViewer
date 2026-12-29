@@ -42,9 +42,72 @@ nonisolated enum BookLoader {
         // 実ファイルかどうかの確かめ(stat)は FileSystem の上で行う: この関数は呼び出し側の actor(MainActor のことがある)で走るので、
         // 応答しないボリュームの上の参照ファイルで stat が長く待つと、メインが塞がる。
         if isHandoffFile(url.lastPathComponent), !url.hasDirectoryPath,
-           await FileSystem.run({ access in isNotExistingDirectory(url, access: access) })
+           await FileSystem.run({ access in
+               // ブロックしうる(stat)ので `FileSystem` の上で呼ぶこと。
+               let probe: (@Sendable (URL) -> Void)? = routingProbeLock.withLock {
+                   guard !routingProbes.isEmpty else { return nil }
+                   let key = PlaceKey(url)
+                   return routingProbes.first { key.isAtOrUnder($0.key) }?.value
+               }
+               probe?(url)
+               return access.kind(of: url, followingLinks: true) != .folder
+           })
         {
-            return try await loadStackNestReference(at: url)
+            // StackNest の参照ファイルの本を開く。manifest を問い合わせ、そのページ数ぶんの仮の名前でページを作る(ページはまだ取らない)。
+            // 通信は `FileSystem` で待つ ―― `Task.detached` は協調スレッドで、応答しない StackNest がスレッドを塞ぐ(FileSystem の型コメント)。
+            // 期限切れ・つないでよい宛先でないときは、通信せずに投げる(StackNestViewerKit)。
+            let book = try await FileSystem.run { access in
+                guard access.exists(url, followingLinks: true) else { throw BookLoaderError.notFound }
+                let started = ContinuousClock.now
+                do {
+                    // 本の開く位置・題名は、**いま読んだ参照ファイル**から取る(2026-10-25)。reader の `reference` はセッションが持つ参照で、
+                    // 同じ参照ファイルのセッションがまだ生きていて接続先・鍵・版が同じなら使い回される(StackNestSessions.book(for:at:))ので、
+                    // 開く位置・題名だけを書き直した参照ファイルでは古い値になる。今の StackNest は渡すたびに新しい鍵を出すので本番では
+                    // 起きないが、試験が同じ鍵で書き直し、閉じたビューアの解放が遅れた CI で古い開始ページから開いた(v1.85 のリリースの CI)。
+                    let reference = try StackNestBookReference.loadThroughFileSystem(url)
+                    let reader = try StackNestReferenceReader(reference: reference, at: url)
+                    // manifest がページ数と読み方向の正(参照ファイルの値は開いた時点のもの)。開くたびに問い合わせる: 覚えた manifest を
+                    // 使うと要求が出ず、StackNest が「読み込まれた」と知る合図にならない。
+                    let manifest = try reader.manifest(refresh: true)
+                    // ページの名前は StackNest が返した本の中の名前(書庫の中のパス・フォルダの本のファイル名。2026-12-21)、返さない本(PDF・画像の
+                    // EPUB・古い StackNest、崩れた一覧)は番号の仮の名前。名前は信頼できない文字列で、ページの鍵と表示だけに使い、ファイルの
+                    // パスにしない(部品の約束)。StackNest の番号は名前から引く(StackNestSessions.Book.pageNumber(ofEntry:))。
+                    let names = manifest.pageNames ?? StackNestPageNaming.entryNames(pageCount: manifest.pageCount)
+                    guard !names.isEmpty else { throw BookLoaderError.noPages }
+                    let locator = ArchiveLocator(rootURL: url)
+                    // id・sortKey の組み立ては書庫の本(collectPages の最上位)と同じ式。sortKey はブックマーク・レイアウト・読書位置の鍵。
+                    let pages = names.map { name in
+                        PageRef(id: "\(url.path)#\(name)", sortKey: name, source: .archive(locator: locator, entryPath: name))
+                    }
+                    let title = reference.title
+                    return MangaBook(
+                        // 記録の鍵: StackNest が本の同一性を付けたら `stacknest:<同一性>`(改題・移動・再起動・中継を通して同じ。値の形は部品が
+                        // 確かめている ―― 英数字と `-._~:` だけで `/` を含まないので、ファイルを指す鍵と重ならない)。付かない本(古い StackNest)は
+                        // 参照ファイルのパスのまま、記録を残さない(MangaBook.hasRecordKey)。
+                        id: manifest.bookIdentity.map { "stacknest:\($0)" } ?? url.path,
+                        title: title.isEmpty ? url.deletingPathExtension().lastPathComponent : title,
+                        sourceURL: url,
+                        pages: pages,
+                        // 並びは StackNest の番号順のまま(名前順に並べ直さない。本の中の名前になると、名前順は StackNest の順とずれうる)。
+                        pageOrderSource: .document,
+                        // StackNest の読み方向。初めて開いたときに取り込み、以後は qooViewer で切り替えた向きを覚える(記録を残す本。EPUB・PDF と
+                        // 同じ ―― ViewerViewModel の importSourceLayoutIfNeeded)。記録を残さない本は DB へは取り込まず、開くたびにこの向きで始める
+                        // (ViewerViewModel の unimportedSourceHint)。
+                        sourceLayoutHint: layoutHint(forStackNestDirection: manifest.direction ?? reference.direction),
+                        stackNestReference: reference,
+                        stackNestPageNames: manifest.pageNames
+                    )
+                } catch let error as StackNestViewerError {
+                    // アラートは errorDescription を出す。部品のエラーのままだと qooViewer の表示言語にならない(StackNestOpenError)。
+                    // つながらないときはすぐ(拒否)に返り、応答しないときは部品の待ちの上限まで待ってから同じ `.cannotConnect` で返る。
+                    // 長く待った失敗は「応答しない」として伝える(StackNestOpenError.notResponding)。
+                    let waited = ContinuousClock.now - started
+                    throw StackNestOpenError(error: error, notResponding: error.code == .cannotConnect && waited >= stackNestNotRespondingAfter)
+                }
+            }
+            // 中止が間に合わなかった場合も本を返さない(load(from:) と同じ)。
+            try Task.checkCancellation()
+            return book
         }
         // 入れ子の書庫を含む本は、ページを数え上げるだけでも中の書庫を1つずつ取り出す必要が
         // ある。2回目以降はその走査ごと飛ばす(BookPageListCache.Entryの構造キャッシュの
@@ -62,7 +125,194 @@ nonisolated enum BookLoader {
         // 中止は FileSystem が中の `Cancellation` へ橋渡しし、走査は区切りごとに `checkLoadCancellation()` で見る(以前の `Task.detached` は
         // 中止を継承しないので、手で中へ伝えていた)。
         let book = try await FileSystem.run { access in
-            try loadSync(from: url, limits: limits, onProgress: onProgress, access: access)
+            let loadSync: MangaBook
+            do {
+                guard let info = try? access.info(url, followingLinks: true, [.kind]).get() else {
+                    throw BookLoaderError.notFound
+                }
+                let context = LoadContext(
+                    resolver: NestedArchiveResolver(limits: limits),
+                    progress: LoadProgressReporter(callback: onProgress)
+                )
+                // 失敗しても中止されても、この読み込みが作った一時ファイルはここで消える。
+                defer { context.resolver.purgeAll() }
+                if info.kind == .folder {
+                    // フォルダの場合は、直下だけでなくサブフォルダ(章分けなど)の画像も
+                    // 再帰的にすべて集めて1冊のページ一覧にする。
+                    //
+                    // ユーザー要望: フォルダの中(サブフォルダを含むどの階層でも)に、画像ファイルだけでなく
+                    // zip/cbz・rar/cbr・7z/cb7形式の書庫ファイルが直接置かれているケース(章ごとに書庫化されて
+                    // いる、書庫の中に書庫が入っているなど)も、1冊の本として画像と同じページ一覧に統合して
+                    // 開けるようにする。実際の統合処理はcollectPages(fromArchiveURL:...)に委譲する
+                    // (書庫の中の書庫、そのまた中の書庫…という再帰にも対応する。maxNestedArchiveDepth参照)。
+                    // loadの実処理。フォルダを再帰的に辿り、画像ファイルはそのままページ化し、
+                    // 書庫ファイルが見つかった場合はcollectPages(at:...)でその中身も統合する。
+                    // ここで見つかる書庫はディスク上に実在するファイルなので、そのままArchiveLocatorの
+                    // ルートになる(取り出しは一切要らない)。
+                    //
+                    // ユーザー報告 2026-09-06: PDF/EPUBの入ったフォルダをドロップしても中身を認識しない
+                    // (zip/rar/7zはまとめて1冊になるのに、という指摘)。PDFとEPUBも同じように統合する。
+                    // 1ファイルの中に複数ページを持つ形式なので、書庫のように「中のエントリを名前順に
+                    // 並べる」のではなく、そのファイル自身が決めた順(PDFはページ番号、EPUBはspine)を
+                    // ゼロ埋めの連番にしたsortKeyで、そのファイルが置かれていた位置へそのまま差し込む
+                    // (pdfPages/epubPages参照)。
+                    var pages: [PageRef] = []
+                    // パッケージ(.app・.rtfd など)の中へは降りない(2026-09-22 の監査。中の画像がページに混ざり、スマートライブラリや
+                    // ファイルブラウザ ―― どちらもパッケージを 1 つのファイルとして扱う ―― と食い違った)。既定の ListOptions がそれ。
+                    do {
+                        try access.forEachItem(in: url, ListOptions(descends: true), [.kind]) { item in
+                            guard item.info.kind != .folder else { return .continue }
+                            // フォルダの中の 1 項目をページ一覧へ足す(画像はそのまま、書庫・PDF・EPUB はその中身)。
+                            let fileURL = item.url
+                            let name = item.name
+                            if isImageFile(name) {
+                                pages.append(PageRef(id: fileURL.path, sortKey: fileURL.path, source: .file(fileURL)))
+                            } else if isArchiveFile(name) {
+                                try checkLoadCancellation()
+                                context.progress.didDiscoverArchive()
+                                // 開けない・壊れている書庫は読み飛ばす(その書庫のページが無いだけで本は開く)。
+                                // ただし**中止(CancellationError)だけは飲み込まずに投げ直す** ―― 以前は
+                                // `try?`でまとめて握り潰していたため、入れ子の列挙の途中で中止しても、
+                                // その書庫の残りを最後まで処理してから次のcheckCancellationで止まっていた
+                                // (監査で指摘)。
+                                let nestedPages: [PageRef]
+                                do {
+                                    nestedPages = try Self.collectPages(
+                                        at: ArchiveLocator(rootURL: fileURL),
+                                        archive: NestedArchiveResolver.openRootArchive(at: fileURL),
+                                        idPrefix: fileURL.path,
+                                        sortKeyPrefix: fileURL.path,
+                                        context: context
+                                    )
+                                } catch is CancellationError {
+                                    throw CancellationError()
+                                } catch {
+                                    nestedPages = []
+                                }
+                                pages.append(contentsOf: nestedPages)
+                            } else if isPDFFile(name) {
+                                try checkLoadCancellation()
+                                // 開けないPDFは読み飛ばす(書庫と同じ扱い。そのぶんのページが無いだけ)。
+                                pages.append(contentsOf: pdfPages(
+                                    of: openPDFDocument(at: fileURL),
+                                    container: .file(fileURL),
+                                    idPrefix: fileURL.path,
+                                    sortKeyPrefix: fileURL.path
+                                ))
+                            } else if isEpubFile(name) {
+                                try checkLoadCancellation()
+                                context.progress.didDiscoverArchive()
+                                // EPUBはzipコンテナなので、ディスク上のファイルをそのまま開ける
+                                // (フォルダの中の書庫と同じく取り出しは要らない)。固定レイアウトの
+                                // 画像ベースでないEPUB(リフロー型の小説など)はページを1枚も返さず、
+                                // 結果として一覧に現れないだけになる。
+                                if let reader = try? makeArchiveReader(for: fileURL),
+                                   let structure = try? EpubStructureResolver.resolve(reader: reader) {
+                                    pages.append(contentsOf: epubPages(
+                                        of: structure,
+                                        locator: ArchiveLocator(rootURL: fileURL),
+                                        idPrefix: fileURL.path,
+                                        sortKeyPrefix: fileURL.path
+                                    ))
+                                }
+                                context.progress.didFinishArchive(named: name)
+                            }
+                            return .continue
+                        }
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // 根が読めない(以前の列挙器も何も返さなかった)。ページが無いだけ。
+                    }
+                    guard !pages.isEmpty else { throw BookLoaderError.noPages }
+                    // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
+                    // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
+                    loadSync = Self.book(at: url, pages: PageOrder.canonicallySorted(pages))
+                } else {
+                    if isPDFFile(url.lastPathComponent) {
+                        // PDFファイルを1冊の本として読み込む。zip/7z/rarのような「中身を展開するアーカイブ」とは
+                        // 違い、PDFは1ファイルの中に複数ページを直接持つ形式のため、専用の読み込み経路になる。
+                        // ページ数の取得だけを行い(軽量)、実際に各ページを画像として描画する処理は
+                        // PageLoader.decodedImageで、表示に必要になったタイミングで都度行う。
+                        //
+                        // 併せて、Document Catalogから読み方向/見開き強制のヒント(EPUBのpage-progression-direction/
+                        // rendition:spreadに相当)を読み取り、sourceLayoutHintとして持たせる(詳細は
+                        // PDFStructureResolver.resolveLayoutHintのコメント参照)。目次(アウトライン)の読み取りは
+                        // ここでは行わない。EPUBの目次と同じく、ブックマークが1件も無い場合にのみ意味を持つ処理の
+                        // ため、本を開くたびに毎回コストをかける必要が無く、ViewerViewModelが必要になったタイミングで
+                        // 都度読み込む(ViewerViewModel.init参照)。
+                        // 窓口の読み手で読む(ネットワークボリューム上なら読み込み層。openPDFDocument のコメント)。
+                        guard let document = openPDFDocument(at: url) else { throw BookLoaderError.notFound }
+                        let pageCount = document.numberOfPages
+                        guard pageCount > 0 else { throw BookLoaderError.noPages }
+                        let pages = pdfPages(
+                            of: document, container: .file(url), idPrefix: url.path, sortKeyPrefix: nil
+                        )
+                        loadSync = Self.book(
+                            at: url,
+                            pages: pages,
+                            // PDFのページ順はファイル自身のもの。名前順ではないので並べ替えない。
+                            pageOrderSource: .document,
+                            sourceLayoutHint: PDFStructureResolver.resolveLayoutHint(document: document)
+                        )
+                    } else {
+                        if isEpubFile(url.lastPathComponent) {
+                            // EPUBファイルを1冊の本として読み込む。EPUB自体はzipコンテナのため、内部の読み出しは
+                            // zip の reader(`makeArchiveReader` が選ぶ `CentralDirectoryZipReader`)をそのまま使う。ただしcbz(load)のように「zip内の画像を名前順に
+                            // 並べる」のではなく、container.xml/package documentが定義する正しい読み順(spine)を
+                            // 解決してからページを組み立てる必要があるため、専用の読み込み経路にしている
+                            // (詳細はEpubStructureResolver.swift参照)。
+                            //
+                            // 対象は「固定レイアウトの画像ベースのコミックEPUB」のみで、文章主体のリフロー型EPUBの
+                            // 本文レンダリングやDRM付きEPUBには対応していない。spineのどの項目からも画像を
+                            // 1枚も特定できなかった場合は、通常のnoPagesとは区別してepubNotPictureBookを返し、
+                            // ユーザーに理由が伝わるようにする。
+                            // EPUB は zip コンテナ。makeArchiveReader を通す(ネットワークボリューム上なら読み込み層を通る)。
+                            let reader = try makeArchiveReader(kind: .zip, url: url)
+                            let structure: EpubStructure
+                            do {
+                                structure = try EpubStructureResolver.resolve(reader: reader)
+                            } catch {
+                                throw BookLoaderError.epubNotPictureBook
+                            }
+                            guard !structure.pages.isEmpty else { throw BookLoaderError.epubNotPictureBook }
+                            let pages = epubPages(
+                                of: structure, locator: ArchiveLocator(rootURL: url), idPrefix: url.path, sortKeyPrefix: nil
+                            )
+                            loadSync = Self.book(
+                                at: url,
+                                pages: pages,
+                                // EPUBのページ順はspineが決める。名前順ではないので並べ替えない。
+                                pageOrderSource: .document,
+                                sourceLayoutHint: SourceLayoutHint(
+                                    pageProgressionDirection: structure.pageProgressionDirection,
+                                    forcedDisplayMode: structure.forcedDisplayMode
+                                )
+                            )
+                        } else {
+                            // 画像ファイル1枚。書庫として開こうとすると必ず失敗するため、loadより先に分岐する。
+                            if isImageFile(url.lastPathComponent) {
+                                loadSync = loadSingleImage(url)
+                            } else {
+                                // ユーザー要望: アーカイブの直下(またはその中でさらに見つかった、入れ子になった
+                                // アーカイブの中)に画像が無く、書庫ファイルしか無いケースでも開けるようにする。
+                                // 書庫の直下に見つかった書庫ファイルは、その中身(画像・さらに入れ子の書庫)も
+                                // 再帰的に統合して1冊の本のページ一覧に含める。
+                                context.progress.didDiscoverArchive()
+                                let pages = try collectPages(
+                                    at: ArchiveLocator(rootURL: url), archive: NestedArchiveResolver.openRootArchive(at: url),
+                                    idPrefix: url.path, sortKeyPrefix: nil, context: context
+                                )
+                                guard !pages.isEmpty else { throw BookLoaderError.noPages }
+                                // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
+                                // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
+                                loadSync = Self.book(at: url, pages: PageOrder.canonicallySorted(pages))
+                            }
+                        }
+                    }
+                }
+            }
+            return loadSync
         }
         // 中止が**間に合わなかった**場合も、結果は返さず中止として扱う。走査は投入した瞬間に別のスレッドで走り出すので、
         // 小さな本なら中止が届く前に読み終わりうる。中止した読み込みが本を返すと、呼び出し側は「中止したのに開いた」形になる。
@@ -91,7 +341,55 @@ nonisolated enum BookLoader {
         let pageListCache = caches.pageLists
         Task.detached(priority: .utility) {
             // 指紋の stat を含むので FileSystem の上で(R7)。
-            let entry = await FileSystem.run(urgency: .soon) { access in structureCacheEntry(for: book, access: access) }
+            let entry = await FileSystem.run(urgency: .soon) { access in
+                // 読み込んだ本を、次回の高速経路のために保存できる形へ畳む
+                // (BookPageListCache.Entryの構造キャッシュのコメント参照)。
+                //
+                // ページの並び順とファイル名しか要らない画面(レイアウト編集ウインドウの右ペイン等)は
+                // 従来どおりsortKey/displayNameだけを見るので、この追加項目には影響されない。
+                let rootPath = book.sourceURL.path
+                var hasNestedArchives = false
+                let pages = book.pages.map { page -> BookPageListCache.Entry.Page in
+                    var idSuffix: String?
+                    var nestedPath: [String]?
+                    var entryPath: String?
+                    // 本そのものの書庫を起点とするページだけを復元可能な形で残す。フォルダの本
+                    // (locator.rootURLが章の書庫ファイルで、本のパスとは別)はここで弾かれ、
+                    // 結果としてhasNestedArchivesもfalseのまま=高速経路の対象外になる。
+                    // フォルダの更新日時は孫ファイルの変更を拾わず、指紋として信用できないため。
+                    //
+                    // 書庫の中のPDFのページ(.pdf)もここを通らないので、復元に要るページ番号を持たない。
+                    // そのため、そうしたページを含む本はrestoredFromStructureCacheが丸ごと諦めて
+                    // 通常の読み込みへ落ちる(中途半端な本を作らないための、あちらのguardがそのまま効く)。
+                    // ページの並びとファイル名しか要らない画面(レイアウト編集ウインドウの右ペイン等)は
+                    // このEntryをそのまま使えるので、書き戻し自体は続ける。
+                    if case .archive(let locator, let path) = page.source,
+                       locator.rootURL.path == rootPath,
+                       page.id.hasPrefix(rootPath) {
+                        idSuffix = String(page.id.dropFirst(rootPath.count))
+                        nestedPath = locator.nestedPath
+                        entryPath = path
+                        if locator.isNested { hasNestedArchives = true }
+                    }
+                    return BookPageListCache.Entry.Page(
+                        sortKey: page.sortKey,
+                        displayName: page.displayName,
+                        folderPath: page.location(inBookAt: book.sourceURL).folderPath,
+                        idSuffix: idSuffix,
+                        nestedPath: nestedPath,
+                        entryPath: entryPath,
+                        spreadPosition: page.epubSpreadPosition
+                    )
+                }
+                let structureCacheEntry = BookPageListCache.Entry(
+                    pages: pages,
+                    schemaVersion: BookPageListCache.Entry.currentSchemaVersion,
+                    rootPath: rootPath,
+                    fingerprint: BookPageListCache.Entry.Fingerprint.current(for: book.sourceURL, access: access),
+                    hasNestedArchives: hasNestedArchives
+                )
+                return structureCacheEntry
+            }
             await pageListCache.store(entry, forBookID: bookID, recording: pageListRecording)
             onPageListStored?()
         }
@@ -108,103 +406,14 @@ nonisolated enum BookLoader {
     // 参照ファイルの経路へ振り分ける確かめが走ったことを、テストが見るための覗き窓(どのスレッドで走ったかを見る)。
     // 自分の作業フォルダの下の参照ファイルにだけ効く登録で、鍵で守る(StackNestSessions.useConfigurationForTesting と同じ形)。
     // 並行して走るほかのテストにも、データ競合にも影響しない。
-    private static let routingProbeLock = NSLock()
-    nonisolated(unsafe) private static var routingProbes: [PlaceKey: @Sendable (URL) -> Void] = [:]
-
-    static func observeReferenceRoutingForTesting(under folder: URL, _ probe: @escaping @Sendable (URL) -> Void) {
-        routingProbeLock.withLock { routingProbes[PlaceKey(folder)] = probe }
-    }
-
-    static func endObservingReferenceRoutingForTesting(under folder: URL) {
-        routingProbeLock.withLock { routingProbes[PlaceKey(folder)] = nil }
-    }
-
-    private static func notifyReferenceRoutingProbe(for url: URL) {
-        let probe: (@Sendable (URL) -> Void)? = routingProbeLock.withLock {
-            guard !routingProbes.isEmpty else { return nil }
-            let key = PlaceKey(url)
-            return routingProbes.first { key.isAtOrUnder($0.key) }?.value
-        }
-        probe?(url)
-    }
-
-    /// ブロックしうる(stat)ので `FileSystem` の上で呼ぶこと。
-    private static func isNotExistingDirectory(_ url: URL, access: borrowing FileAccess) -> Bool {
-        notifyReferenceRoutingProbe(for: url)
-        return access.kind(of: url, followingLinks: true) != .folder
-    }
-
-    /// StackNest の参照ファイルの本を開く。manifest を問い合わせ、そのページ数ぶんの仮の名前でページを作る(ページはまだ取らない)。
-    /// 通信は `FileSystem` で待つ ―― `Task.detached` は協調スレッドで、応答しない StackNest がスレッドを塞ぐ(FileSystem の型コメント)。
-    /// 期限切れ・つないでよい宛先でないときは、通信せずに投げる(StackNestViewerKit)。
-    static func loadStackNestReference(at url: URL) async throws -> MangaBook {
-        let book = try await FileSystem.run { access in try stackNestReferenceBook(at: url, access: access) }
-        // 中止が間に合わなかった場合も本を返さない(load(from:) と同じ)。
-        try Task.checkCancellation()
-        return book
-    }
-
-    private static func stackNestReferenceBook(at url: URL, access: borrowing FileAccess) throws -> MangaBook {
-        guard access.exists(url, followingLinks: true) else { throw BookLoaderError.notFound }
-        let started = ContinuousClock.now
-        do {
-            // 本の開く位置・題名は、**いま読んだ参照ファイル**から取る(2026-10-25)。reader の `reference` はセッションが持つ参照で、
-            // 同じ参照ファイルのセッションがまだ生きていて接続先・鍵・版が同じなら使い回される(StackNestSessions.book(for:at:))ので、
-            // 開く位置・題名だけを書き直した参照ファイルでは古い値になる。今の StackNest は渡すたびに新しい鍵を出すので本番では
-            // 起きないが、試験が同じ鍵で書き直し、閉じたビューアの解放が遅れた CI で古い開始ページから開いた(v1.85 のリリースの CI)。
-            let reference = try StackNestBookReference.loadThroughFileSystem(url)
-            let reader = try StackNestReferenceReader(reference: reference, at: url)
-            // manifest がページ数と読み方向の正(参照ファイルの値は開いた時点のもの)。開くたびに問い合わせる: 覚えた manifest を
-            // 使うと要求が出ず、StackNest が「読み込まれた」と知る合図にならない。
-            let manifest = try reader.manifest(refresh: true)
-            return try stackNestReferenceBook(reference: reference, manifest: manifest, at: url)
-        } catch let error as StackNestViewerError {
-            // アラートは errorDescription を出す。部品のエラーのままだと qooViewer の表示言語にならない(StackNestOpenError)。
-            // つながらないときはすぐ(拒否)に返り、応答しないときは部品の待ちの上限まで待ってから同じ `.cannotConnect` で返る。
-            // 長く待った失敗は「応答しない」として伝える(StackNestOpenError.notResponding)。
-            let waited = ContinuousClock.now - started
-            throw StackNestOpenError(error: error, notResponding: error.code == .cannotConnect && waited >= stackNestNotRespondingAfter)
-        }
-    }
+    static let routingProbeLock = NSLock()
+    nonisolated(unsafe) static var routingProbes: [PlaceKey: @Sendable (URL) -> Void] = [:]
 
     /// これより長く待ってから `.cannotConnect` で失敗したら「応答しない」とみなす。拒否(StackNest が動いていない)は数 ms で返り、
     /// 部品の待ちの上限(`StackNestBookSession.Configuration.waitLimit`、既定 25 秒。実機では約 22 秒で返った)で返るものが応答しない。
     /// 補助プロセスの起動や門(StackNestRequestGate)の待ちで拒否が遅れても取り違えないよう、上限寄りで切る。部品が時間切れを
     /// 別のコードで返すようになれば、この見積もりは要らない(部品は StackNest の作者のもの ―― docs/10「StackNest の本と通信」)。
     static let stackNestNotRespondingAfter: Duration = .seconds(15)
-
-    private static func stackNestReferenceBook(
-        reference: StackNestBookReference, manifest: StackNestBookManifest, at url: URL
-    ) throws -> MangaBook {
-        // ページの名前は StackNest が返した本の中の名前(書庫の中のパス・フォルダの本のファイル名。2026-12-21)、返さない本(PDF・画像の
-        // EPUB・古い StackNest、崩れた一覧)は番号の仮の名前。名前は信頼できない文字列で、ページの鍵と表示だけに使い、ファイルの
-        // パスにしない(部品の約束)。StackNest の番号は名前から引く(StackNestSessions.Book.pageNumber(ofEntry:))。
-        let names = manifest.pageNames ?? StackNestPageNaming.entryNames(pageCount: manifest.pageCount)
-        guard !names.isEmpty else { throw BookLoaderError.noPages }
-        let locator = ArchiveLocator(rootURL: url)
-        // id・sortKey の組み立ては書庫の本(collectPages の最上位)と同じ式。sortKey はブックマーク・レイアウト・読書位置の鍵。
-        let pages = names.map { name in
-            PageRef(id: "\(url.path)#\(name)", sortKey: name, source: .archive(locator: locator, entryPath: name))
-        }
-        let title = reference.title
-        return MangaBook(
-            // 記録の鍵: StackNest が本の同一性を付けたら `stacknest:<同一性>`(改題・移動・再起動・中継を通して同じ。値の形は部品が
-            // 確かめている ―― 英数字と `-._~:` だけで `/` を含まないので、ファイルを指す鍵と重ならない)。付かない本(古い StackNest)は
-            // 参照ファイルのパスのまま、記録を残さない(MangaBook.hasRecordKey)。
-            id: manifest.bookIdentity.map { "stacknest:\($0)" } ?? url.path,
-            title: title.isEmpty ? url.deletingPathExtension().lastPathComponent : title,
-            sourceURL: url,
-            pages: pages,
-            // 並びは StackNest の番号順のまま(名前順に並べ直さない。本の中の名前になると、名前順は StackNest の順とずれうる)。
-            pageOrderSource: .document,
-            // StackNest の読み方向。初めて開いたときに取り込み、以後は qooViewer で切り替えた向きを覚える(記録を残す本。EPUB・PDF と
-            // 同じ ―― ViewerViewModel の importSourceLayoutIfNeeded)。記録を残さない本は DB へは取り込まず、開くたびにこの向きで始める
-            // (ViewerViewModel の unimportedSourceHint)。
-            sourceLayoutHint: layoutHint(forStackNestDirection: manifest.direction ?? reference.direction),
-            stackNestReference: reference,
-            stackNestPageNames: manifest.pageNames
-        )
-    }
 
     /// StackNest の読み方向を、本のソースのヒントにする。知らない値は使わない(既定の向きのまま)。
     static func layoutHint(forStackNestDirection direction: StackNestReadingDirection?) -> SourceLayoutHint? {
@@ -231,55 +440,6 @@ nonisolated enum BookLoader {
         final class Counter {
             var value = 0
         }
-    }
-
-    /// 読み込んだ本を、次回の高速経路のために保存できる形へ畳む
-    /// (BookPageListCache.Entryの構造キャッシュのコメント参照)。
-    ///
-    /// ページの並び順とファイル名しか要らない画面(レイアウト編集ウインドウの右ペイン等)は
-    /// 従来どおりsortKey/displayNameだけを見るので、この追加項目には影響されない。
-    private static func structureCacheEntry(for book: MangaBook, access: borrowing FileAccess) -> BookPageListCache.Entry {
-        let rootPath = book.sourceURL.path
-        var hasNestedArchives = false
-        let pages = book.pages.map { page -> BookPageListCache.Entry.Page in
-            var idSuffix: String?
-            var nestedPath: [String]?
-            var entryPath: String?
-            // 本そのものの書庫を起点とするページだけを復元可能な形で残す。フォルダの本
-            // (locator.rootURLが章の書庫ファイルで、本のパスとは別)はここで弾かれ、
-            // 結果としてhasNestedArchivesもfalseのまま=高速経路の対象外になる。
-            // フォルダの更新日時は孫ファイルの変更を拾わず、指紋として信用できないため。
-            //
-            // 書庫の中のPDFのページ(.pdf)もここを通らないので、復元に要るページ番号を持たない。
-            // そのため、そうしたページを含む本はrestoredFromStructureCacheが丸ごと諦めて
-            // 通常の読み込みへ落ちる(中途半端な本を作らないための、あちらのguardがそのまま効く)。
-            // ページの並びとファイル名しか要らない画面(レイアウト編集ウインドウの右ペイン等)は
-            // このEntryをそのまま使えるので、書き戻し自体は続ける。
-            if case .archive(let locator, let path) = page.source,
-               locator.rootURL.path == rootPath,
-               page.id.hasPrefix(rootPath) {
-                idSuffix = String(page.id.dropFirst(rootPath.count))
-                nestedPath = locator.nestedPath
-                entryPath = path
-                if locator.isNested { hasNestedArchives = true }
-            }
-            return BookPageListCache.Entry.Page(
-                sortKey: page.sortKey,
-                displayName: page.displayName,
-                folderPath: page.location(inBookAt: book.sourceURL).folderPath,
-                idSuffix: idSuffix,
-                nestedPath: nestedPath,
-                entryPath: entryPath,
-                spreadPosition: page.epubSpreadPosition
-            )
-        }
-        return BookPageListCache.Entry(
-            pages: pages,
-            schemaVersion: BookPageListCache.Entry.currentSchemaVersion,
-            rootPath: rootPath,
-            fingerprint: BookPageListCache.Entry.Fingerprint.current(for: book.sourceURL, access: access),
-            hasNestedArchives: hasNestedArchives
-        )
     }
 
     /// 構造キャッシュから本を組み立て直す。使えない条件が1つでもあればnilを返し、
@@ -325,38 +485,6 @@ nonisolated enum BookLoader {
         return book(at: url, pages: pages)
     }
 
-    private static func loadSync(
-        from url: URL,
-        limits: NestedArchiveResolver.Limits,
-        onProgress: (@Sendable (BookLoadProgress) -> Void)?,
-        access: borrowing FileAccess
-    ) throws -> MangaBook {
-        guard let info = try? access.info(url, followingLinks: true, [.kind]).get() else {
-            throw BookLoaderError.notFound
-        }
-        let context = LoadContext(
-            resolver: NestedArchiveResolver(limits: limits),
-            progress: LoadProgressReporter(callback: onProgress)
-        )
-        // 失敗しても中止されても、この読み込みが作った一時ファイルはここで消える。
-        defer { context.resolver.purgeAll() }
-
-        if info.kind == .folder {
-            return try loadFolder(url, context: context, access: access)
-        }
-        if isPDFFile(url.lastPathComponent) {
-            return try loadPDF(url)
-        }
-        if isEpubFile(url.lastPathComponent) {
-            return try loadEpub(url)
-        }
-        // 画像ファイル1枚。書庫として開こうとすると必ず失敗するため、loadArchiveより先に分岐する。
-        if isImageFile(url.lastPathComponent) {
-            return loadSingleImage(url)
-        }
-        return try loadArchive(url, context: context)
-    }
-
     /// 進み具合を数えて、間引きながら呼び出し側へ知らせる。
     ///
     /// 読み込みは1本のタスクの中で同期的に進むため、排他制御は要らない。
@@ -394,125 +522,6 @@ nonisolated enum BookLoader {
             lastReportedAt = now
             callback(state)
         }
-    }
-
-    /// フォルダの場合は、直下だけでなくサブフォルダ(章分けなど)の画像も
-    /// 再帰的にすべて集めて1冊のページ一覧にする。
-    ///
-    /// ユーザー要望: フォルダの中(サブフォルダを含むどの階層でも)に、画像ファイルだけでなく
-    /// zip/cbz・rar/cbr・7z/cb7形式の書庫ファイルが直接置かれているケース(章ごとに書庫化されて
-    /// いる、書庫の中に書庫が入っているなど)も、1冊の本として画像と同じページ一覧に統合して
-    /// 開けるようにする。実際の統合処理はcollectPages(fromArchiveURL:...)に委譲する
-    /// (書庫の中の書庫、そのまた中の書庫…という再帰にも対応する。maxNestedArchiveDepth参照)。
-    private static func loadFolder(_ url: URL, context: LoadContext, access: borrowing FileAccess) throws -> MangaBook {
-        let pages = try collectPages(inFolder: url, context: context, access: access)
-        guard !pages.isEmpty else { throw BookLoaderError.noPages }
-
-        // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
-        // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
-        return book(at: url, pages: PageOrder.canonicallySorted(pages))
-    }
-
-    /// loadFolderの実処理。フォルダを再帰的に辿り、画像ファイルはそのままページ化し、
-    /// 書庫ファイルが見つかった場合はcollectPages(at:...)でその中身も統合する。
-    /// ここで見つかる書庫はディスク上に実在するファイルなので、そのままArchiveLocatorの
-    /// ルートになる(取り出しは一切要らない)。
-    ///
-    /// ユーザー報告 2026-09-06: PDF/EPUBの入ったフォルダをドロップしても中身を認識しない
-    /// (zip/rar/7zはまとめて1冊になるのに、という指摘)。PDFとEPUBも同じように統合する。
-    /// 1ファイルの中に複数ページを持つ形式なので、書庫のように「中のエントリを名前順に
-    /// 並べる」のではなく、そのファイル自身が決めた順(PDFはページ番号、EPUBはspine)を
-    /// ゼロ埋めの連番にしたsortKeyで、そのファイルが置かれていた位置へそのまま差し込む
-    /// (pdfPages/epubPages参照)。
-    private static func collectPages(inFolder url: URL, context: LoadContext, access: borrowing FileAccess) throws -> [PageRef] {
-        var pages: [PageRef] = []
-        // パッケージ(.app・.rtfd など)の中へは降りない(2026-09-22 の監査。中の画像がページに混ざり、スマートライブラリや
-        // ファイルブラウザ ―― どちらもパッケージを 1 つのファイルとして扱う ―― と食い違った)。既定の ListOptions がそれ。
-        do {
-            try access.forEachItem(in: url, ListOptions(descends: true), [.kind]) { item in
-                guard item.info.kind != .folder else { return .continue }
-                try collectPage(item.url, name: item.name, into: &pages, context: context)
-                return .continue
-            }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // 根が読めない(以前の列挙器も何も返さなかった)。ページが無いだけ。
-        }
-        return pages
-    }
-
-    /// フォルダの中の 1 項目をページ一覧へ足す(画像はそのまま、書庫・PDF・EPUB はその中身)。
-    private static func collectPage(_ fileURL: URL, name: String, into pages: inout [PageRef], context: LoadContext) throws {
-        if isImageFile(name) {
-            pages.append(PageRef(id: fileURL.path, sortKey: fileURL.path, source: .file(fileURL)))
-        } else if isArchiveFile(name) {
-            try checkLoadCancellation()
-            context.progress.didDiscoverArchive()
-            // 開けない・壊れている書庫は読み飛ばす(その書庫のページが無いだけで本は開く)。
-            // ただし**中止(CancellationError)だけは飲み込まずに投げ直す** ―― 以前は
-            // `try?`でまとめて握り潰していたため、入れ子の列挙の途中で中止しても、
-            // その書庫の残りを最後まで処理してから次のcheckCancellationで止まっていた
-            // (監査で指摘)。
-            let nestedPages: [PageRef]
-            do {
-                nestedPages = try collectPages(
-                    at: ArchiveLocator(rootURL: fileURL),
-                    archive: NestedArchiveResolver.openRootArchive(at: fileURL),
-                    idPrefix: fileURL.path,
-                    sortKeyPrefix: fileURL.path,
-                    context: context
-                )
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                nestedPages = []
-            }
-            pages.append(contentsOf: nestedPages)
-        } else if isPDFFile(name) {
-            try checkLoadCancellation()
-            // 開けないPDFは読み飛ばす(書庫と同じ扱い。そのぶんのページが無いだけ)。
-            pages.append(contentsOf: pdfPages(
-                of: openPDFDocument(at: fileURL),
-                container: .file(fileURL),
-                idPrefix: fileURL.path,
-                sortKeyPrefix: fileURL.path
-            ))
-        } else if isEpubFile(name) {
-            try checkLoadCancellation()
-            context.progress.didDiscoverArchive()
-            // EPUBはzipコンテナなので、ディスク上のファイルをそのまま開ける
-            // (フォルダの中の書庫と同じく取り出しは要らない)。固定レイアウトの
-            // 画像ベースでないEPUB(リフロー型の小説など)はページを1枚も返さず、
-            // 結果として一覧に現れないだけになる。
-            if let reader = try? makeArchiveReader(for: fileURL),
-               let structure = try? EpubStructureResolver.resolve(reader: reader) {
-                pages.append(contentsOf: epubPages(
-                    of: structure,
-                    locator: ArchiveLocator(rootURL: fileURL),
-                    idPrefix: fileURL.path,
-                    sortKeyPrefix: fileURL.path
-                ))
-            }
-            context.progress.didFinishArchive(named: name)
-        }
-    }
-
-    /// ユーザー要望: アーカイブの直下(またはその中でさらに見つかった、入れ子になった
-    /// アーカイブの中)に画像が無く、書庫ファイルしか無いケースでも開けるようにする。
-    /// 書庫の直下に見つかった書庫ファイルは、その中身(画像・さらに入れ子の書庫)も
-    /// 再帰的に統合して1冊の本のページ一覧に含める。
-    private static func loadArchive(_ url: URL, context: LoadContext) throws -> MangaBook {
-        context.progress.didDiscoverArchive()
-        let pages = try collectPages(
-            at: ArchiveLocator(rootURL: url), archive: NestedArchiveResolver.openRootArchive(at: url),
-            idPrefix: url.path, sortKeyPrefix: nil, context: context
-        )
-        guard !pages.isEmpty else { throw BookLoaderError.noPages }
-
-        // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
-        // (PageOrder.swift冒頭の「並び順の全体設計」参照)。
-        return book(at: url, pages: PageOrder.canonicallySorted(pages))
     }
 
     /// 書庫の中に書庫が何重に入れ子になっていても壊れたアーカイブなどで無限に再帰しないための
@@ -709,71 +718,6 @@ nonisolated enum BookLoader {
         }
     }
 
-    /// PDFファイルを1冊の本として読み込む。zip/7z/rarのような「中身を展開するアーカイブ」とは
-    /// 違い、PDFは1ファイルの中に複数ページを直接持つ形式のため、専用の読み込み経路になる。
-    /// ページ数の取得だけを行い(軽量)、実際に各ページを画像として描画する処理は
-    /// PageLoader.renderPDFPageで、表示に必要になったタイミングで都度行う。
-    ///
-    /// 併せて、Document Catalogから読み方向/見開き強制のヒント(EPUBのpage-progression-direction/
-    /// rendition:spreadに相当)を読み取り、sourceLayoutHintとして持たせる(詳細は
-    /// PDFStructureResolver.resolveLayoutHintのコメント参照)。目次(アウトライン)の読み取りは
-    /// ここでは行わない。EPUBの目次と同じく、ブックマークが1件も無い場合にのみ意味を持つ処理の
-    /// ため、本を開くたびに毎回コストをかける必要が無く、ViewerViewModelが必要になったタイミングで
-    /// 都度読み込む(autoImportTableOfContentsIfNeeded参照)。
-    private static func loadPDF(_ url: URL) throws -> MangaBook {
-        // 窓口の読み手で読む(ネットワークボリューム上なら読み込み層。openPDFDocument のコメント)。
-        guard let document = openPDFDocument(at: url) else { throw BookLoaderError.notFound }
-        let pageCount = document.numberOfPages
-        guard pageCount > 0 else { throw BookLoaderError.noPages }
-
-        let pages = pdfPages(
-            of: document, container: .file(url), idPrefix: url.path, sortKeyPrefix: nil
-        )
-        return book(
-            at: url,
-            pages: pages,
-            // PDFのページ順はファイル自身のもの。名前順ではないので並べ替えない。
-            pageOrderSource: .document,
-            sourceLayoutHint: PDFStructureResolver.resolveLayoutHint(document: document)
-        )
-    }
-
-    /// EPUBファイルを1冊の本として読み込む。EPUB自体はzipコンテナのため、内部の読み出しは
-    /// zip の reader(`makeArchiveReader` が選ぶ `CentralDirectoryZipReader`)をそのまま使う。ただしcbz(loadArchive)のように「zip内の画像を名前順に
-    /// 並べる」のではなく、container.xml/package documentが定義する正しい読み順(spine)を
-    /// 解決してからページを組み立てる必要があるため、専用の読み込み経路にしている
-    /// (詳細はEpubStructureResolver.swift参照)。
-    ///
-    /// 対象は「固定レイアウトの画像ベースのコミックEPUB」のみで、文章主体のリフロー型EPUBの
-    /// 本文レンダリングやDRM付きEPUBには対応していない。spineのどの項目からも画像を
-    /// 1枚も特定できなかった場合は、通常のnoPagesとは区別してepubNotPictureBookを返し、
-    /// ユーザーに理由が伝わるようにする。
-    private static func loadEpub(_ url: URL) throws -> MangaBook {
-        // EPUB は zip コンテナ。makeArchiveReader を通す(ネットワークボリューム上なら読み込み層を通る)。
-        let reader = try makeArchiveReader(kind: .zip, url: url)
-        let structure: EpubStructure
-        do {
-            structure = try EpubStructureResolver.resolve(reader: reader)
-        } catch {
-            throw BookLoaderError.epubNotPictureBook
-        }
-        guard !structure.pages.isEmpty else { throw BookLoaderError.epubNotPictureBook }
-
-        let pages = epubPages(
-            of: structure, locator: ArchiveLocator(rootURL: url), idPrefix: url.path, sortKeyPrefix: nil
-        )
-        return book(
-            at: url,
-            pages: pages,
-            // EPUBのページ順はspineが決める。名前順ではないので並べ替えない。
-            pageOrderSource: .document,
-            sourceLayoutHint: SourceLayoutHint(
-                pageProgressionDirection: structure.pageProgressionDirection,
-                forcedDisplayMode: structure.forcedDisplayMode
-            )
-        )
-    }
-
     /// ユーザーが直接渡した画像ファイルを、1冊の「その場限りの本」として読み込む
     /// (ユーザー要望: 画像をウェルカム画面やDockアイコンへドロップして開けるようにする)。
     ///
@@ -796,41 +740,37 @@ nonisolated enum BookLoader {
     static func load(imageFiles urls: [URL]) async throws -> MangaBook {
         // 実在確認(stat)を含むので FileSystem の上で(R7)。
         try await FileSystem.run { access in
-            try loadImageFilesSync(urls, access: access)
+            // 重複除去はBookOpenRequestが済ませているが、このメソッドは公開APIなので単体でも
+            // 破綻しないよう自前でも行う(重複したままだとPageRef.idが衝突する)。
+            // 実在確認はここで行う。メインスレッド外で走るこのメソッドが担うべき仕事で、
+            // 未接続のボリューム上のファイルが混ざっていてもUIを止めずに済む。
+            let existingImageURLs = urls.filter { isImageFile($0.lastPathComponent) }.uniqued(by: \.path)
+                .filter { access.exists($0, followingLinks: true) }
+            guard let firstURL = existingImageURLs.first else { throw BookLoaderError.notFound }
+            // 1枚だけ(重複や存在しないファイルを除いた結果を含む)ならloadSingleImageへ。
+            // どちらもその場限りの本だが、1枚なら実在パスをidに使えるほうが、ウインドウタイトルの
+            // 拡張子表示や「Finderで表示」が自然に動く。
+            guard existingImageURLs.count > 1 else { return loadSingleImage(firstURL) }
+
+            let sortedURLs = naturalOrderSortedByPath(existingImageURLs)
+            let pages = sortedURLs.map { PageRef(id: $0.path, sortKey: $0.path, source: .file($0)) }
+            return MangaBook(
+                // 複数枚をまとめた1冊に対応する実在パスは存在しないため、毎回新しいUUIDにする。
+                // 安定した内容ハッシュ等にしてはいけない理由(ページ一覧・サムネイルのキャッシュ衝突)、
+                // および空文字列やドットを含めてはいけない理由は、MangaBook.BookOriginのコメント参照。
+                id: "qooviewer-image-files:\(UUID().uuidString)",
+                // 先頭ページのファイル名。枚数を添えた表示名の組み立ては、アプリ内の表示言語設定を
+                // 参照できる表示層が行う(MangaBook.displayName(locale:)参照)。
+                title: BookFileName.displayName(forBookID: sortedURLs[0].path),
+                // 「Finderで表示」やサイドパネルのフォルダアンカーが自然に動くよう、先頭ページの
+                // URLを入れておく。これが実在ファイルを指すため、本を開くときのiノードによる移動追従
+                // (BookOpening.open内のreconcileBookIDIfMoved)を通すと**既存のDB行のbookIDが破壊される**。
+                // 同メソッドのskipsPersistenceガードが唯一の防御になっている点に注意。
+                sourceURL: sortedURLs[0],
+                pages: pages,
+                origin: .imageFiles
+            )
         }
-    }
-
-    private static func loadImageFilesSync(_ urls: [URL], access: borrowing FileAccess) throws -> MangaBook {
-        // 重複除去はBookOpenRequestが済ませているが、このメソッドは公開APIなので単体でも
-        // 破綻しないよう自前でも行う(重複したままだとPageRef.idが衝突する)。
-        // 実在確認はここで行う。メインスレッド外で走るこのメソッドが担うべき仕事で、
-        // 未接続のボリューム上のファイルが混ざっていてもUIを止めずに済む。
-        let existingImageURLs = urls.filter { isImageFile($0.lastPathComponent) }.uniqued(by: \.path)
-            .filter { access.exists($0, followingLinks: true) }
-        guard let firstURL = existingImageURLs.first else { throw BookLoaderError.notFound }
-        // 1枚だけ(重複や存在しないファイルを除いた結果を含む)ならloadSingleImageへ。
-        // どちらもその場限りの本だが、1枚なら実在パスをidに使えるほうが、ウインドウタイトルの
-        // 拡張子表示や「Finderで表示」が自然に動く。
-        guard existingImageURLs.count > 1 else { return loadSingleImage(firstURL) }
-
-        let sortedURLs = naturalOrderSortedByPath(existingImageURLs)
-        let pages = sortedURLs.map { PageRef(id: $0.path, sortKey: $0.path, source: .file($0)) }
-        return MangaBook(
-            // 複数枚をまとめた1冊に対応する実在パスは存在しないため、毎回新しいUUIDにする。
-            // 安定した内容ハッシュ等にしてはいけない理由(ページ一覧・サムネイルのキャッシュ衝突)、
-            // および空文字列やドットを含めてはいけない理由は、MangaBook.BookOriginのコメント参照。
-            id: "qooviewer-image-files:\(UUID().uuidString)",
-            // 先頭ページのファイル名。枚数を添えた表示名の組み立ては、アプリ内の表示言語設定を
-            // 参照できる表示層が行う(MangaBook.displayName(locale:)参照)。
-            title: BookFileName.displayName(forBookID: sortedURLs[0].path),
-            // 「Finderで表示」やサイドパネルのフォルダアンカーが自然に動くよう、先頭ページの
-            // URLを入れておく。これが実在ファイルを指すため、本を開くときのiノードによる移動追従
-            // (BookOpening.open内のreconcileBookIDIfMoved)を通すと**既存のDB行のbookIDが破壊される**。
-            // 同メソッドのskipsPersistenceガードが唯一の防御になっている点に注意。
-            sourceURL: sortedURLs[0],
-            pages: pages,
-            origin: .imageFiles
-        )
     }
 
     /// 画像ファイル1枚を、1ページのその場限りの本として読み込む(load(imageFiles:)のコメント参照)。
@@ -839,7 +779,7 @@ nonisolated enum BookLoader {
     private static func loadSingleImage(_ url: URL) -> MangaBook {
         book(
             at: url,
-            // sortKeyにフルパスを使うのはloadFolderと同じ(collectPages(inFolder:)参照)。
+            // sortKeyにフルパスを使うのはloadと同じ(collectPages(inFolder:)参照)。
             pages: [PageRef(id: url.path, sortKey: url.path, source: .file(url))],
             origin: .imageFiles
         )

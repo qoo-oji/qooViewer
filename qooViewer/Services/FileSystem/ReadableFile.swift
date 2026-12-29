@@ -67,8 +67,34 @@ nonisolated extension FileSystem {
         assert(!Thread.isMainThread || RuntimeEnvironment.isRunningTests || FileSystem.isInsideOnCurrentThreadOnMain,
                "FileSystem.openForReading was called on the main thread; see ReadableFile")
         #endif
-        if !readsOnce, followingLinks, let staged = NetworkVolumeReading.stagedSource(for: url, startsBackgroundFill: expectsToReadAll) {
-            return ReadableFile(source: staged)
+        // 読み込み層(同じファイルなら共有)。使わない・作れないなら nil(`FileSystem.openForReading` が pread で読む)。
+        //
+        // 作れないのは、一時ファイルを置く場所の空きが本の大きさに足りないとき(裏の取り寄せで本 1 冊ぶんを書くため)と、
+        // ファイルを開けないとき。
+        //
+        //   包んで返す ―― 読み手(`ReadableFile`)を持つ reader・PDF の提供役が手放すと、裏の取り寄せも止まる(2026-09-27 の監査)。
+        if !readsOnce, followingLinks, NetworkVolumeReading.usesStagedReading(for: url) {
+            // 一時ファイルの置き場所に、本の大きさ+余裕(1GB)の空きがあるか。分からなければ「ある」とみなす
+            // (大きさの問い合わせに失敗する書庫は、どのみち開く段階で失敗する)。空き容量は窓口の 2 つの値の大きい方(計画の表 2 の 12。
+            // 1 冊を開くときに 1 回 ―― 約 15 ms。裏の取り寄せの確かめ `beginBackgroundFill` は statfs のまま ―― 依頼者の判断 2026-12-18)。
+            let hasRoomForStaging: Bool
+            var st = stat()
+            if stat(url.path, &st) == 0,
+               let available = FileAccess.availableCapacity(of: FileManager.default.temporaryDirectory) {
+                let margin: Int64 = 1 << 30
+                // 大きさはサーバーの答え(macFUSE などでは任意の値)。`st_size + margin` と足さない(Int64 の上限近くで溢れて trap した。
+                // 2026-10-25 のハング・クラッシュの監査 A2-5)。負の大きさは読み込み層では読めないので「空きが無い」側(直接開く)へ。
+                if st.st_size >= 0 {
+                    hasRoomForStaging = Int64(available) - margin >= Int64(st.st_size)
+                } else {
+                    hasRoomForStaging = false
+                }
+            } else {
+                hasRoomForStaging = true
+            }
+            if hasRoomForStaging, let source = try? StagedFileRegistry.shared.source(for: url) {
+                return ReadableFile(source: expectsToReadAll ? StagedFillLease(source) : source)
+            }
         }
         do {
             return ReadableFile(source: try LocalFileSource(url: url, followingLinks: followingLinks))
@@ -142,8 +168,8 @@ nonisolated extension FileSystem {
 nonisolated enum NetworkVolumeReading {
     static let preferenceKey = "qooViewer.pref.networkVolumeStagedReading"
 
-    private static let testLock = NSLock()
-    nonisolated(unsafe) private static var testRemoteFolders: Set<PlaceKey> = []
+    static let testLock = NSLock()
+    nonisolated(unsafe) static var testRemoteFolders: Set<PlaceKey> = []
 
     /// `url` の書庫を読み込み層で読むか。
     static func usesStagedReading(for url: URL) -> Bool {
@@ -158,44 +184,7 @@ nonisolated enum NetworkVolumeReading {
         isTreatedAsRemoteForTesting(url) || mounts.traits(of: url).mayStall
     }
 
-    /// 読み込み層(同じファイルなら共有)。使わない・作れないなら nil(`FileSystem.openForReading` が pread で読む)。
-    ///
-    /// 作れないのは、一時ファイルを置く場所の空きが本の大きさに足りないとき(裏の取り寄せで本 1 冊ぶんを書くため)と、
-    /// ファイルを開けないとき。
-    ///
-    /// - Parameter startsBackgroundFill: 残りを裏で取り寄せる(本をめくる画面だけ)。そのときは頼み(`StagedFillLease`)に
-    ///   包んで返す ―― 読み手(`ReadableFile`)を持つ reader・PDF の提供役が手放すと、裏の取り寄せも止まる(2026-09-27 の監査)。
-    fileprivate static func stagedSource(for url: URL, startsBackgroundFill: Bool) -> RandomAccessSource? {
-        guard usesStagedReading(for: url) else { return nil }
-        guard hasRoomForStaging(url) else { return nil }
-        guard let source = try? StagedFileRegistry.shared.source(for: url) else { return nil }
-        return startsBackgroundFill ? StagedFillLease(source) : source
-    }
-
-    /// 一時ファイルの置き場所に、本の大きさ+余裕(1GB)の空きがあるか。分からなければ「ある」とみなす
-    /// (大きさの問い合わせに失敗する書庫は、どのみち開く段階で失敗する)。空き容量は窓口の 2 つの値の大きい方(計画の表 2 の 12。
-    /// 1 冊を開くときに 1 回 ―― 約 15 ms。裏の取り寄せの確かめ `hasFreeSpaceForFill` は statfs のまま ―― 依頼者の判断 2026-12-18)。
-    private static func hasRoomForStaging(_ url: URL) -> Bool {
-        var st = stat()
-        guard stat(url.path, &st) == 0 else { return true }
-        guard let available = FileAccess.availableCapacity(of: FileManager.default.temporaryDirectory) else { return true }
-        let margin: Int64 = 1 << 30
-        // 大きさはサーバーの答え(macFUSE などでは任意の値)。`st_size + margin` と足さない(Int64 の上限近くで溢れて trap した。
-        // 2026-10-25 のハング・クラッシュの監査 A2-5)。負の大きさは読み込み層では読めないので「空きが無い」側(直接開く)へ。
-        guard st.st_size >= 0 else { return false }
-        return Int64(available) - margin >= Int64(st.st_size)
-    }
-
     // MARK: - テスト
-
-    /// `folder` の下の書庫を「ネットワーク上」とみなす(テスト専用)。終わったら `endTreatingAsRemoteForTesting`。
-    static func treatAsRemoteForTesting(_ folder: URL) {
-        _ = testLock.withLock { testRemoteFolders.insert(PlaceKey(folder)) }
-    }
-
-    static func endTreatingAsRemoteForTesting(_ folder: URL) {
-        _ = testLock.withLock { testRemoteFolders.remove(PlaceKey(folder)) }
-    }
 
     private static func isTreatedAsRemoteForTesting(_ url: URL) -> Bool {
         testLock.lock()
@@ -390,7 +379,7 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
     let cacheURL: URL
 
     /// 以下は `lock` で守る。
-    private let lock = NSCondition()
+    let lock = NSCondition()
     private var remote: LocalFileSource?
     private var present: [Bool]
     private var presentCount = 0
@@ -405,7 +394,7 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
     private var foregroundWaiting = 0
     private var lastForegroundFetchEnd = Date.distantPast
     private var hasForegroundRead = false
-    private var stopped = false
+    var stopped = false
     /// 裏の取り寄せを頼んでいる数(`beginBackgroundFill` / `endBackgroundFill`)。0 になったら裏は止まる。
     private var fillRequests = 0
     /// 裏の取り寄せのスレッドが動いているか(止まった後にまた頼まれたら、作り直す)。
@@ -444,28 +433,9 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
         }
     }
 
-    /// 手元の一時ファイル(無ければ作る)。`lock` を持って呼ぶ。
-    private func cacheDescriptor() throws -> Int32 {
-        if cacheFD >= 0 { return cacheFD }
-        let fd = open(cacheURL.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw RandomAccessSourceError.cacheWriteFailed(errno) }
-        // 大きさだけ先に決める(APFS ではスパースになり、書いたブロックの分しか場所を取らない)。
-        ftruncate(fd, off_t(size))
-        cacheFD = fd
-        return fd
-    }
-
     var isComplete: Bool {
         lock.lock(); defer { lock.unlock() }
         return presentCount == present.count
-    }
-
-    /// 取り寄せをやめる。以後、手元に無い部分の読みは失敗する(本を閉じた後など)。
-    func stop() {
-        lock.withLock {
-            stopped = true
-            lock.broadcast()
-        }
     }
 
     /// 裏の取り寄せを頼む(`endBackgroundFill` と対にする)。揃っている・空のファイルでは何もしない(待つスレッドを作らない ――
@@ -479,7 +449,66 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
         guard starts else { return }
         let thread = Thread { [weak self] in
             // 1 回の取り寄せの間だけ強参照する(利用者が全員手放したら、次の区切りで止まる)。
-            while let source = self, source.backgroundStep() {}
+            while let self {
+                self.lock.lock()
+                while !self.stopped && self.fillRequests > 0 {
+                    if !self.hasForegroundRead {
+                        self.lock.wait()
+                        continue
+                    }
+                    // 前景が順に流れている間は、その先を取りに行く(伸長と転送を重ねる)。
+                    if self.sequentialWindow >= self.readAhead { break }
+                    // 飛び飛びの読みの間は譲る。
+                    if self.foregroundFetching > 0 || self.foregroundWaiting > 0 {
+                        self.lock.wait()
+                        continue
+                    }
+                    let quiet = Date().timeIntervalSince(self.lastForegroundFetchEnd)
+                    if quiet >= Self.idleGap { break }
+                    _ = self.lock.wait(until: Date().addingTimeInterval(Self.idleGap - quiet))
+                }
+                // 一時ファイルの置き場所に、裏の取り寄せを続けてよいだけの空きがあるか(`statfs` 1 回。分からなければ「ある」)。
+                // 2 つの値の大きい方(表 2 の 12)にしないのは、2 MB ごとに錠の中で呼ぶため(大きい方の問い合わせは 1 回 約 15 ms で、その間
+                // 前景の読みを待たせる。statfs は 0.0025 ms ―― 2026-12-18 の実測、依頼者の判断「A」)。
+                var fs = statfs()
+                if self.stopped || self.fillRequests == 0 || self.presentCount == self.present.count
+                    || (statfs(self.cacheURL.deletingLastPathComponent().path, &fs) == 0
+                        && UInt64(fs.f_bavail) * UInt64(fs.f_bsize) < Self.minimumFreeBytesForFill) {
+                    // 止まる(また頼まれたら beginBackgroundFill がスレッドを作り直す)。
+                    self.backgroundRunning = false
+                    self.lock.unlock()
+                    return
+                }
+                // 前景が最後に読んだ位置の先から、最初の「無く、取り寄せ中でもない」ブロック。
+                let cursor = self.lastForegroundEnd < self.size ? self.block(containing: self.lastForegroundEnd) : 0
+                var start: Int?
+                for k in 0..<self.present.count {
+                    let b = (cursor + k) % self.present.count
+                    if !self.present[b] && !self.fetching.contains(b) {
+                        start = b
+                        break
+                    }
+                }
+                guard let start else {
+                    // 残りは他のスレッドが取り寄せ中。終わるのを待つ。
+                    self.lock.wait()
+                    self.lock.unlock()
+                    continue
+                }
+                let blocksPerChunk = max(1, self.backgroundChunk / self.blockSize)
+                var end = start
+                while end + 1 < self.present.count, end + 1 - start < blocksPerChunk, !self.present[end + 1], !self.fetching.contains(end + 1) {
+                    end += 1
+                }
+                self.lock.unlock()
+                do {
+                    try self.ensure(blocks: start...end, required: start...start, isForeground: false)
+                } catch {
+                    // 読めなかった(切断など)・手元へ書けなかった。裏の取り寄せはやめる(前景の読みは、それぞれの読みで失敗を受け取る)。
+                    self.lock.withLock { self.backgroundRunning = false }
+                    return
+                }
+            }
         }
         thread.name = "qooViewer.StagedFileSource"
         thread.qualityOfService = .utility
@@ -531,18 +560,13 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
             try ensure(blocks: firstBlock...fetchLast, required: firstBlock...lastBlock, isForeground: true)
         } catch RandomAccessSourceError.cacheWriteFailed {
             // 手元へ書けなかった(空きが無いなど)。ネットワークから直接読んで返す(ページが読めなくならないように)。
-            return try readRemoteDirectly(offset: offset, count: Int(end - offset))
+            // 記述子が閉じるのは全部揃ったときだけで、そのときは手元へ書けているのでここへは来ない。
+            guard let remote = lock.withLock({ remote }) else { throw RandomAccessSourceError.stopped }
+            return try remote.read(at: offset, count: Int(end - offset))
         }
         let fd = lock.withLock { cacheFD }
         // 揃ったブロックがあるなら一時ファイルはある(作ってから取り寄せる)。
         return try preadFully(fd: fd, offset: offset, count: Int(end - offset), size: size)
-    }
-
-    /// 手元へ置かずに、ネットワーク上のファイルから直接読む(一時ファイルへ書けなかったとき)。記述子が閉じるのは全部揃った
-    /// ときだけで、そのときは手元へ書けているのでここへは来ない。
-    private func readRemoteDirectly(offset: UInt64, count: Int) throws -> Data {
-        guard let remote = lock.withLock({ remote }) else { throw RandomAccessSourceError.stopped }
-        return try remote.read(at: offset, count: count)
     }
 
     private func block(containing offset: UInt64) -> Int {
@@ -582,7 +606,30 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
                 lock.unlock()
                 var fetchError: Error?
                 do {
-                    try fetch(run)
+                    let start = UInt64(run.lowerBound) * UInt64(blockSize)
+                    let length = Int(min(size - start, UInt64(run.count) * UInt64(blockSize)))
+                    let (remote, cfd) = try lock.withLock {
+                        // 手元の一時ファイル(無ければ作る)。`lock` を持って呼ぶ。
+                        let cacheDescriptor: Int32
+                        if cacheFD >= 0 {
+                            cacheDescriptor = cacheFD
+                        } else {
+                            let fd = open(cacheURL.path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+                            guard fd >= 0 else { throw RandomAccessSourceError.cacheWriteFailed(errno) }
+                            // 大きさだけ先に決める(APFS ではスパースになり、書いたブロックの分しか場所を取らない)。
+                            ftruncate(fd, off_t(size))
+                            cacheFD = fd
+                            cacheDescriptor = fd
+                        }
+                        return (self.remote, cacheDescriptor)
+                    }
+                    // 取り寄せ中のブロックがある間は全部揃わないので、ここで記述子が閉じられることは無い。
+                    guard let remote else { throw RandomAccessSourceError.stopped }
+                    let data = try remote.read(at: start, count: length)
+                    // 読んでいる間にファイルが短くなった(サーバ側で書き換えられた)。中途半端なブロックを手元に置かない。
+                    guard data.count == length else { throw RandomAccessSourceError.readFailed(EIO) }
+                    let code = pwriteFully(fd: cfd, offset: start, data)
+                    guard code == 0 else { throw RandomAccessSourceError.cacheWriteFailed(code) }
                 } catch {
                     fetchError = error
                 }
@@ -600,7 +647,8 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
                         present[b] = true
                         presentCount += 1
                     }
-                    closeRemoteIfComplete()
+                    // 全部揃ったら、ネットワーク上のファイルの記述子を閉じる(`lock` を持って呼ぶ)。
+                    if presentCount == present.count { remote = nil }
                 }
                 lock.broadcast()
                 lock.unlock()
@@ -620,92 +668,6 @@ nonisolated final class StagedFileSource: RandomAccessSource, @unchecked Sendabl
             }
             lock.unlock()
         }
-    }
-
-    /// 全部揃ったら、ネットワーク上のファイルの記述子を閉じる(`lock` を持って呼ぶ)。
-    private func closeRemoteIfComplete() {
-        if presentCount == present.count { remote = nil }
-    }
-
-    private func fetch(_ run: ClosedRange<Int>) throws {
-        let start = UInt64(run.lowerBound) * UInt64(blockSize)
-        let length = Int(min(size - start, UInt64(run.count) * UInt64(blockSize)))
-        let (remote, cfd) = try lock.withLock { (self.remote, try cacheDescriptor()) }
-        // 取り寄せ中のブロックがある間は全部揃わないので、ここで記述子が閉じられることは無い。
-        guard let remote else { throw RandomAccessSourceError.stopped }
-        let data = try remote.read(at: start, count: length)
-        // 読んでいる間にファイルが短くなった(サーバ側で書き換えられた)。中途半端なブロックを手元に置かない。
-        guard data.count == length else { throw RandomAccessSourceError.readFailed(EIO) }
-        let code = pwriteFully(fd: cfd, offset: start, data)
-        guard code == 0 else { throw RandomAccessSourceError.cacheWriteFailed(code) }
-    }
-
-    // MARK: - 裏の取り寄せ
-
-    /// 裏の取り寄せを 1 回ぶん進める。続けるなら true。
-    private func backgroundStep() -> Bool {
-        lock.lock()
-        while !stopped && fillRequests > 0 {
-            if !hasForegroundRead {
-                lock.wait()
-                continue
-            }
-            // 前景が順に流れている間は、その先を取りに行く(伸長と転送を重ねる)。
-            if sequentialWindow >= readAhead { break }
-            // 飛び飛びの読みの間は譲る。
-            if foregroundFetching > 0 || foregroundWaiting > 0 {
-                lock.wait()
-                continue
-            }
-            let quiet = Date().timeIntervalSince(lastForegroundFetchEnd)
-            if quiet >= Self.idleGap { break }
-            _ = lock.wait(until: Date().addingTimeInterval(Self.idleGap - quiet))
-        }
-        if stopped || fillRequests == 0 || presentCount == present.count || !Self.hasFreeSpaceForFill(cacheURL) {
-            // 止まる(また頼まれたら beginBackgroundFill がスレッドを作り直す)。
-            backgroundRunning = false
-            lock.unlock()
-            return false
-        }
-        // 前景が最後に読んだ位置の先から、最初の「無く、取り寄せ中でもない」ブロック。
-        let cursor = lastForegroundEnd < size ? block(containing: lastForegroundEnd) : 0
-        var start: Int?
-        for k in 0..<present.count {
-            let b = (cursor + k) % present.count
-            if !present[b] && !fetching.contains(b) {
-                start = b
-                break
-            }
-        }
-        guard let start else {
-            // 残りは他のスレッドが取り寄せ中。終わるのを待つ。
-            lock.wait()
-            lock.unlock()
-            return true
-        }
-        let blocksPerChunk = max(1, backgroundChunk / blockSize)
-        var end = start
-        while end + 1 < present.count, end + 1 - start < blocksPerChunk, !present[end + 1], !fetching.contains(end + 1) {
-            end += 1
-        }
-        lock.unlock()
-        do {
-            try ensure(blocks: start...end, required: start...start, isForeground: false)
-        } catch {
-            // 読めなかった(切断など)・手元へ書けなかった。裏の取り寄せはやめる(前景の読みは、それぞれの読みで失敗を受け取る)。
-            lock.withLock { backgroundRunning = false }
-            return false
-        }
-        return true
-    }
-
-    /// 一時ファイルの置き場所に、裏の取り寄せを続けてよいだけの空きがあるか(`statfs` 1 回。分からなければ「ある」)。
-    /// 2 つの値の大きい方(表 2 の 12)にしないのは、2 MB ごとに錠の中で呼ぶため(大きい方の問い合わせは 1 回 約 15 ms で、その間
-    /// 前景の読みを待たせる。statfs は 0.0025 ms ―― 2026-12-18 の実測、依頼者の判断「A」)。
-    private static func hasFreeSpaceForFill(_ cacheURL: URL) -> Bool {
-        var fs = statfs()
-        guard statfs(cacheURL.deletingLastPathComponent().path, &fs) == 0 else { return true }
-        return UInt64(fs.f_bavail) * UInt64(fs.f_bsize) >= minimumFreeBytesForFill
     }
 }
 
@@ -748,21 +710,17 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
         self.maxHeld = maxHeld
     }
 
-    /// ファイルの同一性の鍵。取れなければ nil(呼び出し側は読み込み層を使わずに開く)。
-    /// 窓口の中の読み込み層なので、取っ手を通さずにここで stat する(同定の `ItemFacts` は窓口の上の層 ―― 下から上を呼ばない)。
-    static func key(for url: URL) -> String? {
-        var status = stat()
-        guard stat(url.path, &status) == 0 else { return nil }
-        return "\(url.path)|\(status.st_dev)|\(status.st_ino)|\(status.st_size)|\(status.st_mtimespec.tv_sec).\(status.st_mtimespec.tv_nsec)"
-    }
-
     /// `url` の読み込み層(あれば共有、無ければ作る)。裏の取り寄せは頼まない(`StagedFillLease` が頼む)。
     ///
     /// **ネットワーク上のファイルを開く(`open`・`fstat`)のはロックの外で**(2026-09-27 の監査)。応答しない共有のファイルを
     /// 開くと SMB の時間切れ(約 30 秒)まで戻らないので、ロックを持ったままだと、ほかの(健全な共有の)本を開くすべての読みが
     /// その後ろで待たされた。同じファイルを 2 つのスレッドが同時に開いたら、先に登録したほうを使い、後のものは捨てる。
     func source(for url: URL) throws -> StagedFileSource {
-        guard let key = Self.key(for: url) else { throw RandomAccessSourceError.cannotOpen }
+        // ファイルの同一性の鍵。取れなければ nil(呼び出し側は読み込み層を使わずに開く)。
+        // 窓口の中の読み込み層なので、取っ手を通さずにここで stat する(同定の `ItemFacts` は窓口の上の層 ―― 下から上を呼ばない)。
+        var status = stat()
+        guard stat(url.path, &status) == 0 else { throw RandomAccessSourceError.cannotOpen }
+        let key = "\(url.path)|\(status.st_dev)|\(status.st_ino)|\(status.st_size)|\(status.st_mtimespec.tv_sec).\(status.st_mtimespec.tv_nsec)"
         let opened = try lock.withLock { live[key]?.source } ?? StagedFileSource(url: url)
         let source: StagedFileSource
         lock.lock()
@@ -779,7 +737,14 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
             released.append(oldest.value.source)
             holds[oldest.key] = nil
         }
-        scheduleSweepIfNeeded()
+        // `lock` を持って呼ぶ。
+        if sweepTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + gracePeriod, repeating: gracePeriod / 2)
+            timer.setEventHandler { [weak self] in self?.releaseHolds { $1 <= Date() } }
+            sweepTimer = timer
+            timer.resume()
+        }
         lock.unlock()
         released.removeAll()  // 強参照はロックの外で手放す
         return source
@@ -796,16 +761,6 @@ nonisolated final class StagedFileRegistry: @unchecked Sendable {
     /// 読み手がいるもの(開いている本)は、読み手が持つので残る。
     func releaseHolds(onVolume mountPoint: String) {
         releaseHolds { key, _ in PlaceKey.path(String(key.prefix { $0 != "|" }), isAtOrUnder: mountPoint) }
-    }
-
-    /// `lock` を持って呼ぶ。
-    private func scheduleSweepIfNeeded() {
-        guard sweepTimer == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + gracePeriod, repeating: gracePeriod / 2)
-        timer.setEventHandler { [weak self] in self?.releaseHolds { $1 <= Date() } }
-        sweepTimer = timer
-        timer.resume()
     }
 
     /// 当てはまる猶予(鍵・期限)を切る。猶予が無くなれば見回りも止める。

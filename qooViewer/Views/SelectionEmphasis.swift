@@ -24,11 +24,6 @@ enum SelectionEmphasis {
         isActive ? Color.accentColor : Color(nsColor: .systemGray)
     }
 
-    /// 塗りつぶしの地(選択中のチップ・モードボタン)。後ろでは標準の「強調されていない選択」の地。
-    static func fill(isActive: Bool) -> Color {
-        isActive ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
-    }
-
     /// `fill(isActive:)` の上の文字・アイコンの色。
     static func foreground(isActive: Bool) -> Color {
         isActive ? Color.white : Color.primary
@@ -95,7 +90,8 @@ private struct SelectionFill: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background(shape.fill(isSelected ? SelectionEmphasis.fill(isActive: appearsActive) : idle))
+            // 塗りつぶしの地(選択中のチップ・モードボタン)。後ろでは標準の「強調されていない選択」の地。
+            .background(shape.fill(isSelected ? (appearsActive ? Color.accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor) as Color) : idle))
             .panelOutlinedAccent(in: shape, isEnabled: isSelected)
             .foregroundStyle(isSelected ? SelectionEmphasis.foreground(isActive: appearsActive) : Color.primary)
     }

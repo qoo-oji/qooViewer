@@ -52,89 +52,82 @@ final class ViewerExport: ObservableObject {
                 isPreparingImage = false
             }
             do {
-                try await writeImage(request, pages: pages, from: viewModel, preferences: preferences, window: window)
+                // 形式(拡張子)は保存パネルを出す**前に**決める。PDFのページは中の画像の形式を読むまでjpg/pngが決まらず、決め打ちにすると
+                // 中身と名前が食い違う(ViewerViewModel.exportableImageFileExtension(at:))。画像の本体はまだ読まないので待ちはごく短い。
+                //
+                // ページの名前が形式を表さない本(StackNest の本 ―― `MangaBook.pageNamesShowFormat`)だけは、形式は中身からでないと決まらないので、パネルの前にページを
+                // 取り寄せ、1 ページの書き出しはそのバイト列をそのまま書く(2026-10-18 のレビュー: 以前は形式のためとパネルの後の 2 回取り、
+                // 見開きは名前の jpg のまま PNG のページも JPEG で書き出していた)。
+                let formatFromContent = !viewModel.book.pageNamesShowFormat
+                WaitIndicator.afterDelay { [weak self = self] in self?.isPreparingImage = self?.isFetchingImage == true }
+                isFetchingImage = formatFromContent
+                defer { isFetchingImage = false }
+                let fileName: String
+                let fileExtension: String
+                var fetched: Data?
+                switch request {
+                case .singlePage(let index):
+                    if formatFromContent {
+                        guard let image = try await viewModel.exportableImage(at: index) else { throw UnreadableImage() }
+                        fetched = image.data
+                        fileExtension = image.fileExtension
+                    } else {
+                        guard let ext = try await viewModel.exportableImageFileExtension(at: index) else { return }
+                        fileExtension = ext
+                    }
+                    fileName = ImageExporter.defaultFileName(for: pages[index], fileExtension: fileExtension)
+                case .mergedSpread(let left, let right):
+                    // 「前・後」(ファイル名の決定・形式が異なる場合の優先側)は画面上の左右ではなく、
+                    // 常に読み順(ページ番号が若い方)を基準にする(ImageExporterのコメント参照)。
+                    let leading = min(left, right), trailing = max(left, right)
+                    if formatFromContent {
+                        guard let source = try? await viewModel.exportableImageFileExtension(at: leading) else { throw UnreadableImage() }
+                        fileExtension = ImageExporter.mergedFileExtension(leadingSourceExtension: source)
+                    } else {
+                        fileExtension = ImageExporter.mergedFileExtension(leadingPage: pages[leading], trailingPage: pages[trailing])
+                    }
+                    fileName = ImageExporter.defaultMergedFileName(
+                        leadingPage: pages[leading], trailingPage: pages[trailing], fileExtension: fileExtension)
+                }
+                isFetchingImage = false
+                isPreparingImage = false
+
+                let panel = ChoosingPanel.save(
+                    [ImageExporter.contentType(forExtension: fileExtension)], name: fileName,
+                    message: preferences.effectiveLocale.text("Choose where to save the exported image.")
+                )
+                guard let url = await WindowSheet.chooseURLs(panel, for: window.window)?.first else { return }
+
+                // パネルを待つ間に別のウインドウでページの並びが変わっていれば、番号は別のページを指す。控えた鍵から番号を
+                // 引き直し、並びから消えていれば書き出さない(2026-10-04、監査 V-12。以前は別のページを元の名前で保存した)。
+                @MainActor func currentIndex(of index: Int) throws -> Int {
+                    guard let current = viewModel.pageIndex(forPageKey: pages[index].sortKey) else { throw UnreadableImage() }
+                    return current
+                }
+                let data: Data
+                switch request {
+                case .singlePage(let index):
+                    if let fetched {
+                        data = fetched
+                    } else {
+                        // PDFの本でも書き出せるよう、生データではなくexportableImage(at:)を使う(そちらのコメント参照)。
+                        guard let image = try await viewModel.exportableImage(at: currentIndex(of: index)) else { throw UnreadableImage() }
+                        data = image.data
+                    }
+                case .mergedSpread(let left, let right):
+                    let leftIndex = try currentIndex(of: left), rightIndex = try currentIndex(of: right)
+                    guard let leftImage = await viewModel.fullResolutionImage(at: leftIndex),
+                          let rightImage = await viewModel.fullResolutionImage(at: rightIndex)
+                    else { throw UnreadableImage() }
+                    data = try await ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: fileExtension)
+                }
+                try await ImageExporter.write(data, to: url, placingWith: .shared)
             } catch is UnreadableImage {
                 imageErrorMessage = preferences.effectiveLocale.text("Couldn't read the image to export.")
             } catch {
                 imageErrorMessage = error.localizedDescription
             }
         }
-    }
-
-    private func writeImage(
-        _ request: ImageRequest, pages: [PageRef], from viewModel: ViewerViewModel, preferences: AppPreferences,
-        window: WeakWindowBox
-    ) async throws {
-        // 形式(拡張子)は保存パネルを出す**前に**決める。PDFのページは中の画像の形式を読むまでjpg/pngが決まらず、決め打ちにすると
-        // 中身と名前が食い違う(ViewerViewModel.exportableImageFileExtension(at:))。画像の本体はまだ読まないので待ちはごく短い。
-        //
-        // ページの名前が形式を表さない本(StackNest の本 ―― `MangaBook.pageNamesShowFormat`)だけは、形式は中身からでないと決まらないので、パネルの前にページを
-        // 取り寄せ、1 ページの書き出しはそのバイト列をそのまま書く(2026-10-18 のレビュー: 以前は形式のためとパネルの後の 2 回取り、
-        // 見開きは名前の jpg のまま PNG のページも JPEG で書き出していた)。
-        let formatFromContent = !viewModel.book.pageNamesShowFormat
-        WaitIndicator.afterDelay { [weak self] in self?.isPreparingImage = self?.isFetchingImage == true }
-        isFetchingImage = formatFromContent
-        defer { isFetchingImage = false }
-        let fileName: String
-        let fileExtension: String
-        var fetched: Data?
-        switch request {
-        case .singlePage(let index):
-            if formatFromContent {
-                guard let image = try await viewModel.exportableImage(at: index) else { throw UnreadableImage() }
-                fetched = image.data
-                fileExtension = image.fileExtension
-            } else {
-                guard let ext = try await viewModel.exportableImageFileExtension(at: index) else { return }
-                fileExtension = ext
-            }
-            fileName = ImageExporter.defaultFileName(for: pages[index], fileExtension: fileExtension)
-        case .mergedSpread(let left, let right):
-            // 「前・後」(ファイル名の決定・形式が異なる場合の優先側)は画面上の左右ではなく、
-            // 常に読み順(ページ番号が若い方)を基準にする(ImageExporterのコメント参照)。
-            let leading = min(left, right), trailing = max(left, right)
-            if formatFromContent {
-                guard let source = try? await viewModel.exportableImageFileExtension(at: leading) else { throw UnreadableImage() }
-                fileExtension = ImageExporter.mergedFileExtension(leadingSourceExtension: source)
-            } else {
-                fileExtension = ImageExporter.mergedFileExtension(leadingPage: pages[leading], trailingPage: pages[trailing])
-            }
-            fileName = ImageExporter.defaultMergedFileName(
-                leadingPage: pages[leading], trailingPage: pages[trailing], fileExtension: fileExtension)
-        }
-        isFetchingImage = false
-        isPreparingImage = false
-
-        let panel = ChoosingPanel.save(
-            [ImageExporter.contentType(forExtension: fileExtension)], name: fileName,
-            message: preferences.effectiveLocale.text("Choose where to save the exported image.")
-        )
-        guard let url = await WindowSheet.chooseURLs(panel, for: window.window)?.first else { return }
-
-        // パネルを待つ間に別のウインドウでページの並びが変わっていれば、番号は別のページを指す。控えた鍵から番号を
-        // 引き直し、並びから消えていれば書き出さない(2026-10-04、監査 V-12。以前は別のページを元の名前で保存した)。
-        func currentIndex(of index: Int) throws -> Int {
-            guard let current = viewModel.pageIndex(forPageKey: pages[index].sortKey) else { throw UnreadableImage() }
-            return current
-        }
-        let data: Data
-        switch request {
-        case .singlePage(let index):
-            if let fetched {
-                data = fetched
-            } else {
-                // PDFの本でも書き出せるよう、生データではなくexportableImage(at:)を使う(そちらのコメント参照)。
-                guard let image = try await viewModel.exportableImage(at: currentIndex(of: index)) else { throw UnreadableImage() }
-                data = image.data
-            }
-        case .mergedSpread(let left, let right):
-            let leftIndex = try currentIndex(of: left), rightIndex = try currentIndex(of: right)
-            guard let leftImage = await viewModel.fullResolutionImage(at: leftIndex),
-                  let rightImage = await viewModel.fullResolutionImage(at: rightIndex)
-            else { throw UnreadableImage() }
-            data = try await ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: fileExtension)
-        }
-        try await ImageExporter.write(data, to: url, placingWith: .shared)
     }
 
     // MARK: - 本の書き出し
@@ -167,37 +160,5 @@ final class ViewerExport: ObservableObject {
     func cancelBookExport() {
         bookExport?.viewModel.cancel()
         if bookExport != nil { bookExport = nil }
-    }
-
-    /// 書き出した本についてアプリが保存しているものを、環境設定「レイアウト」に従って片付ける。
-    /// DBへ書かない本(シークレットウインドウ・その場限りの本)では、そもそも消すものが無いので何もしない。
-    func cleanUpExportedBook(
-        format: BookExportFormat, of viewModel: ViewerViewModel, preferences: AppPreferences,
-        bookmarkStore: BookmarkStore, layoutStore: LayoutStore, metadataStore: BookMetadataStore, recentFilesStore: RecentFilesStore
-    ) {
-        guard !viewModel.skipsPersistence else { return }
-        let book = viewModel.book
-
-        if preferences.bookExportDataCleanup(for: format) == .delete {
-            // レイアウトは狭義のものだけ。コレクション表紙・切り出し位置は残す(コレクションの所属を残すのと揃える。2026-10-04 の
-            // 監査 BE-2 / §3 の決定 7。以前は行ごと消していた。BookDataDeletion)。
-            BookDataDeletion.deleteAfterExport(
-                forBookID: book.id, bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore
-            )
-            // 読書位置(BookReadingState)の行はビューアに消させる(以後そのビューアが書かないように。
-            // ViewerViewModel.discardReadingState()参照)。
-            viewModel.discardReadingState()
-        }
-
-        if preferences.bookExportHistoryCleanup(for: format) == .delete {
-            // 履歴の項目はブックマークとパスで照合する(RecentFilesStore.remove(_:)参照)。
-            // 同じ実体を指す項目が複数入っていることがあるので、一致するものをまとめて渡す。
-            // 比べるのは窓口 A の鍵(文字列だけ。`standardizedFileURL` は `/private` の扱いが実在に依り、ファイルに触る ―― 2026-12-13 の
-            // レビューの L6a。それより前は、`URL(fileURLWithPath:)` が項目ごとに lstat して応答しない共有の項目で止まった ―― 2026-10-06 の
-            // 応答性の点検 R3-8)。
-            let key = PlaceKey(book.sourceURL)
-            let matches = recentFilesStore.entries.filter { PlaceKey(path: $0.path) == key }
-            recentFilesStore.remove(matches)
-        }
     }
 }

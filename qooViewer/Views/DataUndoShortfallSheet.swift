@@ -16,19 +16,6 @@ struct DataUndoShortfallSheet: View {
     @Environment(\.locale) private var locale
     @Environment(\.dismiss) private var dismiss
 
-    private func reasonText(_ reason: DataUndoShortfall.Reason) -> String {
-        switch reason {
-        case .collectionGone:
-            locale.text("The collection no longer exists")
-        case .collectionSynced:
-            report.isRedo
-                ? locale.text("The collection is synced with a folder, so it can’t be removed by hand")
-                : locale.text("The collection is synced with a folder, so it can’t be added by hand")
-        case .groupGone:
-            locale.text("The collection group no longer exists")
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // 題は 1 文(ダイアログの作法 ―― docs/09)。理由は行ごとに出るので、説明の文は置かない。
@@ -39,9 +26,19 @@ struct DataUndoShortfallSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(report.shortfalls) { shortfall in
+                        let reason: String = switch shortfall.reason {
+                        case .collectionGone:
+                            locale.text("The collection no longer exists")
+                        case .collectionSynced:
+                            report.isRedo
+                                ? locale.text("The collection is synced with a folder, so it can’t be removed by hand")
+                                : locale.text("The collection is synced with a folder, so it can’t be added by hand")
+                        case .groupGone:
+                            locale.text("The collection group no longer exists")
+                        }
                         CollectionBookListRow(
                             title: shortfall.title, path: shortfall.path,
-                            details: [shortfall.place, reasonText(shortfall.reason)]
+                            details: [shortfall.place, reason]
                         )
                     }
                 }

@@ -17,8 +17,8 @@ extension View {
     /// - 最初に出たときも `true` が来る。ViewModel を作った直後なら、作ったときに読んでいるので何もしなくてよい(各 `setPresented` は
     ///   「出ている」から始めて、変化したときだけ動く)。
     /// - 閉じたことは `onDisappear` と、載っている `NSWindow` の `willCloseNotification` の**両方**で受け、先に来たほうで 1 回だけ知らせる。
-    ///   ウインドウごと閉じられたときに `onDisappear` が呼ばれないことがある(BookmarkListView.observeWindowClose・ViewerView の
-    ///   setUpWindowObservers のコメント)ので、onDisappear だけでは「閉じた」を落としうる。
+    ///   ウインドウごと閉じられたときに `onDisappear` が呼ばれないことがある(BookmarkEditorView.body・ViewerView の
+    ///   ViewerView.mainZStack のコメント)ので、onDisappear だけでは「閉じた」を落としうる。
     /// - 出たことは `onAppear` と、覚えている `NSWindow` の `didBecomeKeyNotification` の**両方**で受ける(2026-10-04 のレビューの R1-5)。
     ///   閉じても `onDisappear` が来ない窓(上)では、開き直しても `onAppear` が来ない恐れがあるため。書き出しの 3 窓は onAppear だけで
     ///   動いているので実際に落ちるかは確かめていない(実機で確かめていない予防の受け口)。閉じた窓はキーにならないので、キーになった

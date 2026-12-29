@@ -137,7 +137,7 @@ nonisolated struct CollectionCoverSourceStore: Sendable {
     }
 
     /// **このアプリが焼いたJPEGをそのまま引き取る**移行専用の入り口
-    /// (CollectionCoverExtractor.migrateShelfCoverSeparation)。
+    /// (CollectionCoverExtractor.prepareIfNeeded)。
     ///
     /// 復号し直さないのは、移行元が`CollectionCovers/<itemID>.jpg` ―― 既に長辺768pxまで
     /// 縮めてこのアプリがエンコードしたJPEG ―― だから。ここで焼き直すとJPEGの世代がもう1つ

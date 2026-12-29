@@ -258,7 +258,18 @@ struct FileBrowserListView: NSViewRepresentable {
                 outlineWidth = view.outlineWidth
                 needsReload = true
             }
-            applySortDescriptors(from: view.state)
+            do {
+                let state = view.state
+                if let table = self.table {
+                    let wanted = [NSSortDescriptor(key: state.sortKey.rawValue, ascending: state.sortDirection == .ascending)]
+                    if table.sortDescriptors.first?.key != wanted.first?.key
+                       || table.sortDescriptors.first?.ascending != wanted.first?.ascending {
+                        isApplyingSort = true
+                        table.sortDescriptors = wanted
+                        isApplyingSort = false
+                    }
+                }
+            }
             applyHiddenColumns(from: view.state)
             if holdsSyncWhileEditing(view.state, needsRedraw: needsReload) { return }
             syncWithState(view.state, forcingReload: needsReload)
@@ -281,7 +292,16 @@ struct FileBrowserListView: NSViewRepresentable {
                 isApplyingSelection = false
             }
             if needsReload || state.selectionRevision != appliedSelectionRevision {
-                applySelection(from: state)
+                if let table = self.table {
+                    appliedSelectionRevision = state.selectionRevision
+                    var indexes = IndexSet()
+                    for (row, entry) in entries.enumerated() where state.selection.contains(entry.id) {
+                        indexes.insert(row)
+                    }
+                    isApplyingSelection = true
+                    table.setSelectedRows(indexes)
+                    isApplyingSelection = false
+                }
             }
             // 戻る/進むで着いた位置・見せる項目(アイコン表示と共通。FileBrowserPaneRequests.applyScroll)。
             requests.applyScroll(from: state, to: self)
@@ -395,29 +415,6 @@ struct FileBrowserListView: NSViewRepresentable {
             }
         }
 
-        private func applySelection(from state: FileBrowserState) {
-            guard let table else { return }
-            appliedSelectionRevision = state.selectionRevision
-            var indexes = IndexSet()
-            for (row, entry) in entries.enumerated() where state.selection.contains(entry.id) {
-                indexes.insert(row)
-            }
-            isApplyingSelection = true
-            table.setSelectedRows(indexes)
-            isApplyingSelection = false
-        }
-
-        private func applySortDescriptors(from state: FileBrowserState) {
-            guard let table else { return }
-            let wanted = [NSSortDescriptor(key: state.sortKey.rawValue, ascending: state.sortDirection == .ascending)]
-            guard table.sortDescriptors.first?.key != wanted.first?.key
-                    || table.sortDescriptors.first?.ascending != wanted.first?.ascending
-            else { return }
-            isApplyingSort = true
-            table.sortDescriptors = wanted
-            isApplyingSort = false
-        }
-
         private func applyHiddenColumns(from state: FileBrowserState) {
             guard let table else { return }
             for column in Column.allCases where column.isHideable {
@@ -447,7 +444,40 @@ struct FileBrowserListView: NSViewRepresentable {
             cell.alphaValue = state?.isCut(entry) == true || entry.isHidden ? 0.5 : 1
             switch column {
             case .name:
-                cell.icon?.image = icon(for: entry)
+                // 名前の列のアイコン。アプリケーション(と記号リンク・エイリアス)は、読めていればそのアプリ(先の項目)のアイコン、まだなら
+                // 種類のアイコンを出して読み終わったら差し替える(FileBrowserSystemIcon。2026-09-14、ユーザー要望。リンクは 2026-09-29)。
+                // 読む場所の判断はアイコン表示と同じ。
+                let typeIcon = FileBrowserIconProvider.icon(for: entry)
+                // 名前だけの判定を先に(マウント表を取るのはアプリ・リンクの行だけ)。
+                if let kind = BookThumbnailer.kind(
+                   forName: entry.url.lastPathComponent, isNavigableFolder: entry.isNavigableFolder, isPackage: entry.isPackage,
+                   isSymbolicLink: entry.isSymbolicLink, isAliasFile: entry.isAliasFile
+                   ), kind == .application || kind == .alias {
+                    let icons = FileBrowserListSystemIcons.shared
+                    if let cached = icons.cachedIcon(for: entry) {
+                        cell.icon?.image = cached
+                    } else {
+                        if FileBrowserThumbnailProvider.kind(
+                           for: entry, currentFolder: displayedFolder, mountTable: FileSystem.volumes()
+                           ) == kind {
+                            let id = entry.id
+                            icons.load(entry, currentFolder: displayedFolder) { [weak self] image in
+                                // 読んでいる間に一覧が変わっていてもよいように、行はパスで引き直す。見えていない行は作らない。
+                                guard let self, let table = self.table, let row = self.entries.firstIndex(where: { $0.id == id }) else { return }
+                                let column = table.column(withIdentifier: Column.name.identifier)
+                                guard column >= 0,
+                                      let cell = table.view(atColumn: column, row: row, makeIfNecessary: false) as? FileBrowserCellView
+                                else { return }
+                                cell.icon?.image = image
+                            }
+                            cell.icon?.image = typeIcon
+                        } else {
+                            cell.icon?.image = typeIcon
+                        }
+                    }
+                } else {
+                    cell.icon?.image = typeIcon
+                }
                 cell.configure(text: entry.displayName, outlineWidth: outlineWidth)
                 // ふだんは編集できない欄(型コメント「名前の変更」。編集できる欄にするのは startNameEditing だけ)。
                 cell.nameField.editingName = nil
@@ -467,34 +497,6 @@ struct FileBrowserListView: NSViewRepresentable {
                                outlineWidth: outlineWidth)
             }
             return cell
-        }
-
-        /// 名前の列のアイコン。アプリケーション(と記号リンク・エイリアス)は、読めていればそのアプリ(先の項目)のアイコン、まだなら
-        /// 種類のアイコンを出して読み終わったら差し替える(FileBrowserSystemIcon。2026-09-14、ユーザー要望。リンクは 2026-09-29)。
-        /// 読む場所の判断はアイコン表示と同じ。
-        private func icon(for entry: FileBrowserEntry) -> NSImage {
-            let typeIcon = FileBrowserIconProvider.icon(for: entry)
-            // 名前だけの判定を先に(マウント表を取るのはアプリ・リンクの行だけ)。
-            guard let kind = BookThumbnailer.kind(
-                forName: entry.url.lastPathComponent, isNavigableFolder: entry.isNavigableFolder, isPackage: entry.isPackage,
-                isSymbolicLink: entry.isSymbolicLink, isAliasFile: entry.isAliasFile
-            ), kind == .application || kind == .alias else { return typeIcon }
-            let icons = FileBrowserListSystemIcons.shared
-            if let cached = icons.cachedIcon(for: entry) { return cached }
-            guard FileBrowserThumbnailProvider.kind(
-                for: entry, currentFolder: displayedFolder, mountTable: FileSystem.volumes()
-            ) == kind else { return typeIcon }
-            let id = entry.id
-            icons.load(entry, currentFolder: displayedFolder) { [weak self] image in
-                // 読んでいる間に一覧が変わっていてもよいように、行はパスで引き直す。見えていない行は作らない。
-                guard let self, let table = self.table, let row = self.entries.firstIndex(where: { $0.id == id }) else { return }
-                let column = table.column(withIdentifier: Column.name.identifier)
-                guard column >= 0,
-                      let cell = table.view(atColumn: column, row: row, makeIfNecessary: false) as? FileBrowserCellView
-                else { return }
-                cell.icon?.image = image
-            }
-            return typeIcon
         }
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -656,8 +658,15 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
         let point = convert(event.locationInWindow, from: nil)
         let clickedRow = row(at: point)
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        let isNameClick = event.clickCount == 1 && flags.isEmpty && clickedRow >= 0
-            && selectedRowIndexes == IndexSet(integer: clickedRow) && isNameTextHit(point, row: clickedRow)
+        // 名前の文字の上か(Finder と同じく、名前の列の余白では始めない)。
+        var isNameClick = false
+        let nameColumn = column(withIdentifier: FileBrowserListView.Column.name.identifier)
+        if event.clickCount == 1, flags.isEmpty, clickedRow >= 0, selectedRowIndexes == IndexSet(integer: clickedRow), nameColumn >= 0,
+           let cell = view(atColumn: nameColumn, row: clickedRow, makeIfNecessary: false) as? FileBrowserCellView {
+            let field = cell.label
+            let textWidth = min(field.bounds.width, ceil(field.cell?.cellSize(forBounds: field.bounds).width ?? field.bounds.width))
+            isNameClick = NSRect(x: 0, y: 0, width: textWidth, height: field.bounds.height).contains(field.convert(point, from: self))
+        }
         super.mouseDown(with: event)
         if isNameClick { onNameClick?(clickedRow) }
     }
@@ -665,15 +674,6 @@ final class FileBrowserTableView: NSTableView, NSMenuItemValidation {
     override func menu(for event: NSEvent) -> NSMenu? {
         onInteraction?()
         return super.menu(for: event)
-    }
-
-    /// 名前の文字の上か(Finder と同じく、名前の列の余白では始めない)。
-    private func isNameTextHit(_ point: NSPoint, row: Int) -> Bool {
-        let column = column(withIdentifier: FileBrowserListView.Column.name.identifier)
-        guard column >= 0, let cell = view(atColumn: column, row: row, makeIfNecessary: false) as? FileBrowserCellView else { return false }
-        let field = cell.label
-        let textWidth = min(field.bounds.width, ceil(field.cell?.cellSize(forBounds: field.bounds).width ?? field.bounds.width))
-        return NSRect(x: 0, y: 0, width: textWidth, height: field.bounds.height).contains(field.convert(point, from: self))
     }
 
     override func keyDown(with event: NSEvent) {

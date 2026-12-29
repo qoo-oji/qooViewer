@@ -88,13 +88,6 @@ nonisolated struct ConcurrencySlots {
         while !background.isEmpty, takeIfFree(.background) { background.removeFirst().continuation.resume(returning: .background) }
     }
 
-    /// テスト用: 空いているぶんすべてを塞ぐ(塞いだ数を返す)。
-    mutating func occupyAllForTesting() -> Int {
-        let free = max(limit - active, 0)
-        active += free
-        return free
-    }
-
     /// テスト用: 待ちの数(表示要求の列・後回しの列)。
     var waiterCounts: (display: Int, background: Int) {
         (display.count, background.count)

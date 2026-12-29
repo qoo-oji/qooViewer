@@ -21,11 +21,6 @@ final class FileCutClipboard: ObservableObject {
 
     init() {}
 
-    /// 状態ごとの既定。テストの中で走るアプリでは、状態ごとに別のもの(`FileSystemChangeCenter.defaultForState` と同じ理由)。
-    static func defaultForState() -> FileCutClipboard {
-        RuntimeEnvironment.isRunningTests ? FileCutClipboard() : shared
-    }
-
     /// ⌘X(`paths` が空なら ⌘C: 記憶を下ろす)。ペーストボードへ書いた**後で**呼ぶ。
     func set(_ paths: Set<String>, on pasteboard: NSPasteboard) {
         changeCount = paths.isEmpty ? nil : pasteboard.changeCount
@@ -35,13 +30,6 @@ final class FileCutClipboard: ObservableObject {
     func clear() {
         changeCount = nil
         if !paths.isEmpty { paths = [] }
-    }
-
-    /// 記憶がまだ `expected` のままなら下ろす(ペーストの移動を実際に始める時点。`FileBrowserOperations.paste` のコメント)。
-    /// 確認を待っている間に別の項目をカットし直していたら、その新しい記憶は残す。
-    func clear(ifHolding expected: Set<String>) {
-        guard !expected.isEmpty, paths == expected else { return }
-        clear()
     }
 
     /// ペーストボードがカットの後で書き換えられていたら、記憶を下ろす(アクティブ化・ペーストの前に呼ぶ)。

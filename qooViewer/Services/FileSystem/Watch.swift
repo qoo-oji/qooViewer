@@ -117,11 +117,57 @@ final class FolderWatch {
 
         // ストリームの生成は応答しない共有の上のパスで約 30 秒ブロックする(qooLibrary の実測)ので FileSystem の上で(2026-10-06 の応答性の
         // 点検 R7。以前は `Task.detached` で、協調スレッドプールのスレッドを塞いだ)。
-        let created = await FileSystem.run(urgency: .soon) { _ in
-            makeFolderChangeStream(
-                roots: requested, sinceWhen: sinceWhen, latency: latency,
-                queue: queue, onChange: handle
+        // 状態には一切触らず、材料はすべて上で取り出しておく。
+        let created = await FileSystem.run(urgency: .soon) { (_: borrowing FileAccess) -> FolderChangeStreamBox? in
+            let progress = FolderChangeStreamProgress(sinceWhen: sinceWhen)
+            let box = FolderChangeCallbackBox(handle, progress: progress)
+            var context = FSEventStreamContext(
+                version: 0,
+                // **passUnretained で渡す。** retain を指定した context は CF が自分で+1するので、
+                // ここで+1すると作り直すたびに箱が1つずつ漏れる。
+                info: Unmanaged.passUnretained(box).toOpaque(),
+                retain: folderChangeRetain,
+                release: folderChangeRelease,
+                copyDescription: nil
             )
+
+            // FileEvents: フォルダ単位ではなくファイル単位で拾う(書庫を1つ置いただけでも飛ぶ)。
+            // NoDefer: 最初のイベントを latency ぶん待たせない(待つのは続けて起きた変更をまとめるとき)。
+            // FullHistory: 異常終了の直前に起きた変更を取りこぼさない。走査は何度やっても同じ結果
+            //   (重複はinsertItemsが弾く)なので、余分に届いても害が無い。
+            //   → **害はあった**(2026-09-29。型コメント「履歴の再生は受け取り側へ流さない」)。フラグは残し、起点より前の再生は
+            //   コールバックで捨てる(フラグを外すと、起点の近くの変更が「保存のされ方の都合で飛ばされうる」―― FSEvents.h)。
+            //
+            // **WatchRoot は付けない**(実機で発覚 2026-09-09)。このフラグは見張っているフォルダ自身の
+            // 改名・移動を知らせるために、**ルートとその祖先ディレクトリを1階層ごとに open して握り続ける**
+            // (`/Volumes/X/A/B/C` なら5個。実測: ルート1本・深さ13で DIR fd が13個、2本で26個、
+            // 無しなら0個)。自動登録フォルダはコレクションの数だけルートになるので、49個 × 5 = 245 で
+            // GUI アプリの soft limit(256)を起動直後に使い切り、以後のあらゆる open が EMFILE で落ちた
+            // ―― カバー画像が全部空になり、ドロップした本のブックマークも黙って作れなくなった。
+            // 改名・削除は走査側がフォルダを列挙して「見つかりません」に落ちるので、失うのは
+            // 「改名した瞬間に気づく」ことだけ(次の契機で追いつく)。
+            //
+            // **IgnoreSelf は付けない。** このアプリ自身が自動登録フォルダへ本を書き出すことがあり
+            // (CBZ/EPUB/PDFの書き出し先に選べる)、それを抑止する理由が無い。
+            let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)
+                | FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer)
+                | FSEventStreamCreateFlags(kFSEventStreamCreateFlagFullHistory)
+
+            guard let created = FSEventStreamCreate(
+                kCFAllocatorDefault, folderChangeCallback, &context,
+                requested as CFArray, sinceWhen, latency, flags
+            ) else {
+                // 生成に失敗しても致命的ではない(人の操作を契機にする走査は生きている)。
+                // 失敗した場合 FSEvents は retain を呼んでいないので、ここで解放してはならない。
+                return nil
+            }
+            FSEventStreamSetDispatchQueue(created, queue)
+            guard FSEventStreamStart(created) else {
+                FSEventStreamInvalidate(created)
+                FSEventStreamRelease(created)
+                return nil
+            }
+            return FolderChangeStreamBox(created, progress: progress)
         }
 
         // 待っている間にパスがまた変わっていたら、作ったものは捨てる
@@ -320,66 +366,6 @@ private nonisolated let folderChangeCallback: FSEventStreamCallback = { _, info,
             isFileModificationOnly: eventFlags[$0] & fileFlag != 0 && eventFlags[$0] & notOnlyFileModification == 0
         )
     })
-}
-
-/// ストリームを1本作って開始する。**メインアクターの外で走る**(生成はブロックしうる)。
-/// 状態には一切触らず、材料はすべて引数で受け取る。
-private nonisolated func makeFolderChangeStream(
-    roots: [String],
-    sinceWhen: FSEventStreamEventId,
-    latency: CFTimeInterval,
-    queue: DispatchQueue,
-    onChange: @escaping @Sendable ([FolderEvent]) -> Void
-) -> FolderChangeStreamBox? {
-    let progress = FolderChangeStreamProgress(sinceWhen: sinceWhen)
-    let box = FolderChangeCallbackBox(onChange, progress: progress)
-    var context = FSEventStreamContext(
-        version: 0,
-        // **passUnretained で渡す。** retain を指定した context は CF が自分で+1するので、
-        // ここで+1すると作り直すたびに箱が1つずつ漏れる。
-        info: Unmanaged.passUnretained(box).toOpaque(),
-        retain: folderChangeRetain,
-        release: folderChangeRelease,
-        copyDescription: nil
-    )
-
-    // FileEvents: フォルダ単位ではなくファイル単位で拾う(書庫を1つ置いただけでも飛ぶ)。
-    // NoDefer: 最初のイベントを latency ぶん待たせない(待つのは続けて起きた変更をまとめるとき)。
-    // FullHistory: 異常終了の直前に起きた変更を取りこぼさない。走査は何度やっても同じ結果
-    //   (重複はinsertItemsが弾く)なので、余分に届いても害が無い。
-    //   → **害はあった**(2026-09-29。型コメント「履歴の再生は受け取り側へ流さない」)。フラグは残し、起点より前の再生は
-    //   コールバックで捨てる(フラグを外すと、起点の近くの変更が「保存のされ方の都合で飛ばされうる」―― FSEvents.h)。
-    //
-    // **WatchRoot は付けない**(実機で発覚 2026-09-09)。このフラグは見張っているフォルダ自身の
-    // 改名・移動を知らせるために、**ルートとその祖先ディレクトリを1階層ごとに open して握り続ける**
-    // (`/Volumes/X/A/B/C` なら5個。実測: ルート1本・深さ13で DIR fd が13個、2本で26個、
-    // 無しなら0個)。自動登録フォルダはコレクションの数だけルートになるので、49個 × 5 = 245 で
-    // GUI アプリの soft limit(256)を起動直後に使い切り、以後のあらゆる open が EMFILE で落ちた
-    // ―― カバー画像が全部空になり、ドロップした本のブックマークも黙って作れなくなった。
-    // 改名・削除は走査側がフォルダを列挙して「見つかりません」に落ちるので、失うのは
-    // 「改名した瞬間に気づく」ことだけ(次の契機で追いつく)。
-    //
-    // **IgnoreSelf は付けない。** このアプリ自身が自動登録フォルダへ本を書き出すことがあり
-    // (CBZ/EPUB/PDFの書き出し先に選べる)、それを抑止する理由が無い。
-    let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents)
-        | FSEventStreamCreateFlags(kFSEventStreamCreateFlagNoDefer)
-        | FSEventStreamCreateFlags(kFSEventStreamCreateFlagFullHistory)
-
-    guard let created = FSEventStreamCreate(
-        kCFAllocatorDefault, folderChangeCallback, &context,
-        roots as CFArray, sinceWhen, latency, flags
-    ) else {
-        // 生成に失敗しても致命的ではない(人の操作を契機にする走査は生きている)。
-        // 失敗した場合 FSEvents は retain を呼んでいないので、ここで解放してはならない。
-        return nil
-    }
-    FSEventStreamSetDispatchQueue(created, queue)
-    guard FSEventStreamStart(created) else {
-        FSEventStreamInvalidate(created)
-        FSEventStreamRelease(created)
-        return nil
-    }
-    return FolderChangeStreamBox(created, progress: progress)
 }
 
 /// 変わったパス 1 件と、FSEvents が「この下は全部見直せ」と言ってきたか(`FileSystem.makeFolderWatch(onEvents:)`)。

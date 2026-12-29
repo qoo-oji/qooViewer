@@ -22,7 +22,7 @@ final class HomeMenuDirectoryStore: ObservableObject {
     /// 写しを作り直した回数(**テストのための口**。名前に関わらない変化で並べ替えないことを確かめる)。
     private(set) var rebuildCount = 0
 
-    /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.applyLibraryFeature)。OFFの間は写しを作らない ―― 「ホーム」メニューに
+    /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.init)。OFFの間は写しを作らない ―― 「ホーム」メニューに
     /// ライブラリの項目が出ないので読む相手が居ない(写しを作るにはコレクションの行を全部引く)。写しは空にしておく。
     private var isLibraryFeatureEnabled: Bool
 

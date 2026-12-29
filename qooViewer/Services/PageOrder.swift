@@ -19,7 +19,7 @@ import Foundation
 /// (`compareLegacyPageOrder`)で並べていた(2026-09-06から既定ON)。設定の整理で撤去し、
 /// 表示順は常に正準順になった。UserDefaultsの値(`retiredSettingKey`)は消していない ――
 /// 古い版を起動した人の設定を壊さないためと、OFFで使っていた人のコレクション表紙を一度だけ
-/// 作り直す判定に使うため(CollectionCoverExtractor.refreshCoversForRetiredOrderSettingIfNeeded)。
+/// 作り直す判定に使うため(CollectionCoverExtractor.finishPreparing)。
 ///
 /// 従来順が残っているのは次の2つの用途だけ。
 /// - 鍵を持たない古いBookmark.pageIndex等を鍵へ変換する(EffectivePageOrder.legacyOrderedPageKeys)

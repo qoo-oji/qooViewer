@@ -15,7 +15,7 @@
 - **表示順の切り替えは無い**(2026-09-13 に撤去、改善要望7)。以前は環境設定「並び順を Finder に揃える」
   (1.37 で追加、既定 OFF → 2026-09-06 に既定 ON)が OFF のとき、実効順の名前順だけを従来順にしていた。
   UserDefaults の値(`PageOrder.retiredSettingKey`)は消していない。読むのは
-  `CollectionCoverExtractor.refreshCoversForRetiredOrderSettingIfNeeded` だけで、OFF で使っていた人の
+  `CollectionCoverExtractor.finishPreparing` だけで、OFF で使っていた人の
   コレクション表紙を起動時に一度だけ正準順の先頭へ合わせる(→ [14](14-library-collections.md))。
 - **`EffectivePageOrder.orderedPages(for:pageOrderSource:pageOrderOverride:excludedKeys:)` が
   唯一の適用点**です。以前は `ViewerViewModel` と編集ウインドウに写しがあり、片方だけずれる
@@ -206,7 +206,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
 `advance` は同期 API なので画像を読めません。明示指定だけで判定できる範囲は正しく計算し、
 できない範囲は `wideImageCache`(一度でも横長判定したページの結果。鍵で持つ)を見て、
 それも無ければ「今表示中の枚数」に近似します。`wideImageCache` は表示・通過・自動レイアウト・
-下調べ(`primeWideImageCache` は近傍、`warmUpWideImageCacheForEntireBook` は本全体を
+下調べ(`ViewerViewModel.loadCurrentSpread` は近傍、`ViewerViewModel.init` は本全体を
 ヘッダー読み取りだけで)で埋まり、閾値の変更で捨てます。この仕組みは「前のページへ戻ると
 単独ページを飛ばす」報告を何度か経て今の形になりました。`baseIndex` は待ち行列の末尾
 (まだ表示していない目的地)を使います。
@@ -239,7 +239,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
 自動レイアウトを掛ける前に `pinPageOrderIfNeeded` で並びを固定します(ページごとのレイアウトは
 隣との関係で定義されるため、名前の照合が変わっても組が壊れないように。設定を撤去した後も残しているのは、
 正準順の `localizedStandardCompare` がロケール・OS の版に左右されうるため。OFF の時代に焼いた固定もそのまま効く)。
-1.36 以前のレイアウトを持つ本は `legacyPinIfNeeded` で**従来順**に固定します。
+1.36 以前のレイアウトを持つ本は `ViewerViewModel.init` で**従来順**に固定します。
 
 ## レイアウト変更の反映(reloadLayoutData)
 
@@ -456,7 +456,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
     変えない。`importSourceMetadata`、`didImportSourceMetadata`)。以前は「行が無い本だけ」でした。
   - 2026-09-21〜22 の下書き(drafts.json、`MetadataDraftStore`)は、起動時に 1 度だけ DB へ移してファイルを消します
     (ロックした行は変えない。読めないファイルは写しを残す。DB への保存が失敗したら消さない)。
-  - **読みだけの行は起動時に間引く**(`BookMetadataStore.pruneParsedOnlyRows`、`AppStores.pruneParsedOnlyMetadata`。2026-09-22 の
+  - **読みだけの行は起動時に間引く**(`BookMetadataStore.pruneParsedOnlyRows`、`AppStores.init`。2026-09-22 の
     2 回目の監査): ロックも直した欄もルールセットも取り込みの印も無い行(`BookMetadataRow.isParsedOnly` ―― 消しても同じ行がまたできる)
     のうち、行のほかに本を覚えている理由(`KnownBooks.collect(…, includingMetadata: false)` と、機能が記録した本の一覧
     `MetadataCorpusStore`。機能が OFF でも)が無い本の行を消す(まだ一度も探していない対象フォルダの中は残す。外した対象フォルダの母体の記録も
@@ -464,7 +464,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
     一覧に出るから行が残る」の輪になり、読書位置を間引かれた本・対象から外したフォルダの本の行が増え続けた。
   - 外で行が消えた知らせで一覧から外すのは、DB に行があると分かっている本だけ(窓が行の形を持っている本。全欄が空の本は
     行を作れないので、以前は bookID の無い知らせのたびに一覧から消えた)。並ぶ本そのものが変わったら(メタデータ生成の並びが
-    変わった・規則が変わった)、一覧を作り直す(`MetadataWorkspace.generatorDidUpdate`)。
+    変わった・規則が変わった)、一覧を作り直す(`MetadataWorkspace.open`)。
   - 取り消し(⌘Z。編集メニューの「取り消す」が `UndoRouter.metadataEditor` 経由でこの窓へ流れる)は、ロックしていない本の直しだけ。
   - ホームのインスペクタの欄(2026-09-30 までは 1 冊ぶんのシート)は、変えた欄だけを直した欄にして書きます。ロックした本の欄は変えさせません。
   - 保存データの JSON は、行ごとにロック・直した欄・ルールセット・ファイルの書誌の取り込み済みの印を書きます(`locked` が無い
@@ -525,7 +525,7 @@ ComicInfo.xml だけは開いた後に非同期で読むので、読み終える
   たびに中身を作り直し、書き換え中のセル・絞り込み・検索・並べ替え・選択・取り消しが黙って消え、「以前の版の欄…」の問いもまた出た。
   付け替えでない理由で行が消えたとき(保存データの読み込みの上書きなど)は、これまでどおり作り直す。
 - **「本が見つからない」は窓を開いた後の変化にも付いていく**(MD-3)。アプリの中でゴミ箱へ入れた・戻した・動かした本(`FileSystemChangeCenter`)は
-  その本だけを、ボリュームの着脱では全冊を、画面の外で確かめ直す(`MetadataEditorModel.handleFileSystemChange`。確かめなかった本の灰色は残す ――
+  その本だけを、ボリュームの着脱では全冊を、画面の外で確かめ直す(`MetadataEditorModel.open`。確かめなかった本の灰色は残す ――
   `setMissing(_:among:)`)。以前は開いたときにしか確かめず、一覧にある本をファイルブラウザでゴミ箱へ入れても灰色にならなかった。Finder で
   消した本は、窓を開き直すまで分からない(全冊の確かめをアクティブ化のたびには走らせない)。アプリの中の変更が契機の確かめは**灰色だけを
   合わせ、保存データは付け替えない**(付け替えは `AppStores` が起きた順に当てる。ここで「外での移動」として当て直すと、⌘Z などの次の操作の

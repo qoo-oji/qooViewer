@@ -36,5 +36,5 @@ folder (`MangaBook.hasBrowsableLocation` = false): previous/next book, same-fold
 "Return to Last Book" are dimmed, and the side panel's folder browser keeps its layout but shows the reason in its list area — new
 folder-based UI must check it. StackNest hands over a multi-selection one `NSWorkspace.open` per book and checks 15 s later that each token
 was used, so reference files are never merged into a "next book" sequence: each opens at once, the 2nd and later as tabs
-(`AppDelegate.openStackNestReferences`). The saved-data JSON carries bookmark and layout rows of books it cannot load under their
+(`AppDelegate.application(_:open:)`). The saved-data JSON carries bookmark and layout rows of books it cannot load under their
 record key (with `name` for non-file keys only).

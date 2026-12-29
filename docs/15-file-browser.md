@@ -163,7 +163,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 
 トラックパッドの左右フリックとマウスのサイドボタンで、履歴の前後のフォルダへ移る。判定は `FileBrowserNavigationGesture` /
 `FileBrowserSwipeTracker`(画面に依らない。テストあり)、イベントを受けるのは `FileBrowserNavigationGestureMonitor`
-(`FileBrowserPane` に `.fileBrowserNavigationGestures` で 1 つ)。操作は一覧のキー(⌘[ / ⌘])と同じ口
+(`FileBrowserPane` に `.modifier(FileBrowserNavigationGestures(…))` で 1 つ)。操作は一覧のキー(⌘[ / ⌘])と同じ口
 (`FileBrowserEditResponding.perform`)へ渡すので、戻り先が無ければ何も起きない。
 
 - **向きはブラウザ(Safari・Chromium)と同じ: 中身が右へ動く向き = 戻る。**
@@ -285,13 +285,13 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 - **「自動リネームの設定」ウインドウ**: 「ウインドウ」メニューに自動で並ぶ項目を `.commandsRemoved()` で落とし(`Window` シーンは宣言するだけで
   並ぶ。`SceneBuilder` は条件分岐できないので ON の間も並べない ―― 入り口は「ホーム」メニュー・右クリック・環境設定にある)、OFF にした時点で
   開いていたウインドウは自分で閉じる(`AutoRenameSettingsWindow` の `onChange(of: fileBrowserFeatureEnabled, initial: true)` →
-  `closeIfFileBrowserIsOff`)。**シートが付いている間の `dismissWindow` は何も起こさない**(`.sheet` の `onDismiss` から呼んでもまだ早い。どちらも
+  `AutoRenameSettingsWindow.body`)。**シートが付いている間の `dismissWindow` は何も起こさない**(`.sheet` の `onDismiss` から呼んでもまだ早い。どちらも
   2026-09-21 の実機)ので、先にシートを下ろし、`NSWindow.attachedSheet` が nil になるのを待ってから閉じる。`.commandsRemoved()` は開いている間のメニュー下端のウインドウの一覧からも外してしまうので、ウインドウの側で
   `isExcludedFromWindowsMenu = false` に戻す(載るのは開いている間だけ。2026-09-21 の実機)。最初の版はこの 3 つが抜けていて、OFF の間もウインドウへ届き、そこの「アクセスを許可」や移動の提案の「更新」から
   自動リネームが動き出した(2026-09-21 の監査の F1)。
 - 淡色ではなく消すのは、コレクションの機能と同じ理由 ―― 機能そのものが無く、設定は環境設定ウインドウでしか変わらない(メニューを開いている最中に項目の数は変わらない)。
 
-### OFF の間に止まる仕事・止めない仕事(`AppStores.applyFileBrowserFeature`)
+### OFF の間に止まる仕事・止めない仕事(`AppStores.init`)
 
 | 止まる | どこで |
 |---|---|
@@ -306,7 +306,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
 終了時にしか呼ばれず、次の 3 つが抜けていた:
 - **止まっている間に外から呼ばれる口が `isStarted` を見ていなかった。** `refreshAvailability()` は設定ウインドウからも直に呼ばれ、パスの末尾が
   監視を張り直して走査を予約した。いまは `refreshAvailability` / `refreshAvailabilitySoon` / `updateWatcher` / `handle` / `scheduleRun` /
-  `startRunIfNeeded` / `scheduleRecheck` / `readOnlyDidChange` の入口がどれも `isStarted` を見る。
+  `AutoRenameService.scheduleRun` / `scheduleRecheck` / `AutoRenameService.start` の入口がどれも `isStarted` を見る。
 - **取り消した Task の変数を nil に戻していなかった。** 取り消された Task は自分の後始末(`self.runScheduled = nil`)を通らずに抜けるので、
   走査の予約から 0.3 秒のあいだに OFF にすると、`scheduleRun` の `guard runScheduled == nil` が弾き続け、ON へ戻してもアプリを終えるまで走査しなかった。
 - **走っている最中の Task が止まらなかった。** `FileSystem.run` や名前の変更の await から戻ってきた側が、下ろした監視を張り直し、見直しを予約し直した。
@@ -367,7 +367,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
 - 並べ替えの比較はサイドパネルと**同じ実装**(`FolderBrowserSort.sorted`、`FolderBrowserSortable`)。
   「フォルダを上に」だけは環境設定「ファイルブラウザ」の独立した設定(サイドパネルの「並び順」とは別)。
 - **並べ替えの基準と向きはサイドパネルのフォルダブラウザと同じ 1 つの設定**(`AppPreferences.folderBrowserSortKey` / `folderBrowserSortDirection`。
-  2026-09-14、ユーザー要望)。`FileBrowserState.sortKey` / `sortDirection` はそれを読み書きする計算プロパティで、`observePreferences` が
+  2026-09-14、ユーザー要望)。`FileBrowserState.sortKey` / `sortDirection` はそれを読み書きする計算プロパティで、`FileBrowserState.preferences` が
   変更を購読して並べ直す(サイドパネル・他のウインドウで変えたとき)。`resort` は並びが変わらなければ一覧を差し替えない(自分で書いた変更を
   購読からもう一度受けるため)。以前の `qooViewer.fileBrowser.sortKey` / `sortDirection` は読まない(サイドパネルの値にそろう)。
 - 左のツリーのサブフォルダも、設定でこの並びに合わせられる(下の「ツリーのサブフォルダの並び」)。
@@ -375,7 +375,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
 - 絞り込み(検索欄)は現フォルダの中だけ。照合はホームの検索と同じ `LibrarySearchQuery`。
   変わったら見えなくなった項目を選択から外す。フォルダを移ったら空にする。
 - **世代番号で古い結果を捨てる**(速く移動したとき)。選択は残っている項目のぶんだけ保つ。
-- **並べ替えは `FileSystem` の上で**、読み直した結果が前と同じなら一覧を差し替えない(`FileBrowserState.apply(_:sortedWith:)`、2026-09-25 の監査。
+- **並べ替えは `FileSystem` の上で**、読み直した結果が前と同じなら一覧を差し替えない(`FileBrowserState.reload`、2026-09-25 の監査。
   以前はメインで並べ替え、FSEvents・アクティブ化のたびに中身が同じでも `entriesRevision` を進めて表を作り直した ―― 数千項目のフォルダで
   書き込みが続くと、そのたびに `reloadData`)。絞り込みの照合に使う名前の畳み(`LibrarySearchQuery` の正規化)は項目ごとに 1 度だけ
   (`normalizedNamesCache`、`FileBrowserListing.filtered`)。
@@ -383,7 +383,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
   (外れたボリュームならコンピュータへ)。
 - **フォルダの許可が変わったら読み直す**(2026-10-04 の監査 FBU-5)。`FileBrowserState.folderAccess`(ContentView がつなぐ)の
   `accessChanged` を受け、案内(`needsAccess`)を出しているなら読み直し、ツリーは開いているのに子が空の行を読み直して、三角の有無が
-  分からなかった閉じた行を調べ直す(`folderAccessRevision` → `reloadRowsAfterAccessChange`)。以前はどの状態も許可の一覧を購読せず、
+  分からなかった閉じた行を調べ直す(`folderAccessRevision` → `FileBrowserTreeView.Coordinator.update`)。以前はどの状態も許可の一覧を購読せず、
   ほかの窓・環境設定・よく使う項目の「＋」で許可を付けても、フォルダを移り直すまで案内が残り、ツリーの行はたたんで開き直すまで空だった
   (アプリは前面のままなので、アクティブ化の読み直しも起きない)。
 - 「コンピュータ」(`currentFolder == nil`)は `VolumeTable` から作る。`/` と `/Volumes/` 直下のうち `MNT_DONTBROWSE` でないものだけ
@@ -493,7 +493,7 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
 
 - ダブルクリック / Return(リストは ⌘↓ も)= フォルダなら中へ移動、本と画像は qooViewer で開く
   (`BookOpening.open(urls:)`。複数選択は `BookOpenRequest` の規則。画像 1 つは下の「画像ファイルを開くとき」)、それ以外は既定のアプリ。
-  記号リンク・エイリアスは**先の項目を開いたのと同じ**(`FileBrowserActions.openLink` → `openResolved`: 先がフォルダなら中へ ―― 画像フォルダの
+  記号リンク・エイリアスは**先の項目を開いたのと同じ**(`FileBrowserActions.openLink`: 先がフォルダなら中へ ―― 画像フォルダの
   開き方の設定に従う、本なら qooViewer、アプリなら起動。→「記号リンクとエイリアスの先」)。
   メニューバーの「開く」をクリックしたときは右クリックの「開く」と同じ(下)。⌘↓ はダブルクリックと同じ。
 - 画像フォルダ(**直下に画像があるフォルダ**。規則 1、`DirectoryBrowser.directlyContainsImageFile`)だけは、環境設定「ファイルブラウザ」の
@@ -558,7 +558,7 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
   離れた後にウインドウを縮めて見えなくなった項目も中央へ寄る(実機: 150 件の一覧で、縮めて見えなくなった項目が 0.5、縮めても見えて
   いる項目は位置のまま)。履歴の選択はパスなので、移動・名前の変更で付け替える。サイドパネルの上段・下段とスマートライブラリのグリッド(束から
   出たとき)も同じ決まり(docs/09「フォルダブラウザ」「本の中身ブラウザ」、docs/14「本を開いて戻ったとき」)。
-  **左のツリーが今のフォルダの行を見せるとき**(Tab でツリーへ移る・「現在のフォルダまで展開」。`FileBrowserTreeView.reveal`)も、
+  **左のツリーが今のフォルダの行を見せるとき**(Tab でツリーへ移る・「現在のフォルダまで展開」。`FileBrowserTreeView.Coordinator.startPendingRevealIfReady`)も、
   見えていなければ中央へ(2026-11-29。修正前は `scrollRowToVisible` で端 ―― 実機で 0.98)。作り直した一覧が選択を見せるとき
   (`takeSavedScrollRestoration` の `.reveal`。表示形式の切り替え・ホームへ戻る)も中央へ寄せるが、作った直後の一覧は大きさがまだ決まって
   いない(見える高さ 0、その後も途中の大きさ)ので、`HomeWheelScrollView.centerWhenLaidOut` が 0.5 秒の間、レイアウトと 30ms ごとの
@@ -775,7 +775,7 @@ ON なら右ペインで移動するたびに、現在のフォルダを含む�
 ## ツリーの Return(2026-09-30、ユーザー要望)
 
 ツリーの選ばれている行で Return / Enter を押すと、行を開閉する(開いていればたたみ、閉じていれば開く。三角の無い行では何もしない)。
-それまで Return は何もしなかった(`NSOutlineView` の標準)。`FileBrowserOutlineView.onReturnKey` → `Coordinator.handleReturn`。
+それまで Return は何もしなかった(`NSOutlineView` の標準)。`FileBrowserOutlineView.onReturnKey` → `FileBrowserTreeView.makeNSView`。
 グループの見出しでは何もしない。⌘↓ は含めない(右ペインでは「開く」だが、ツリーの Return は開閉なので)。
 
 - **画像フォルダ**(それまで未定義)は、右ペインの Return と同じ設定「画像フォルダを開くとき」に従う(`FileBrowserActions.openTreeRow`):
@@ -824,7 +824,7 @@ ON なら、ツリーで開いた行の子を右ペインと同じ `FileBrowserS
 
   1 つずつ直しても、きっかけを足すたびにまた片寄る。そこで**同じフォルダは 1 か所で読む**: 右ペインが読み終えるたびに、ツリーへ出る子
   (`isNavigableFolder`)を `FileBrowserState.loadedFolderListing` に出し(中身が同じでも通し番号を進める)、ツリーは同じフォルダの開いている行を
-  自分で読まずにその値で組み直す(`adoptPaneListing`。いる子は三角をそのまま、新しい子だけ調べ直す)。ツリーが自分で読んだ子(行を開いた・
+  自分で読まずにその値で組み直す(`FileBrowserTreeView.Coordinator.update`。いる子は三角をそのまま、新しい子だけ調べ直す)。ツリーが自分で読んだ子(行を開いた・
   FSEvents で読み直した)が右ペインの値と違えば、右ペインに読み直してもらい(`reloadForTree`、読んでいる最中なら読み終えてからもう 1 回)、その
   結果でまた揃える。揃えるのは「右ペイン → ツリー」の一方向だけで、揃えるときツリーは読まないので、行き来が止まらなくなることは無い。
   隠しファイルの扱いが違う一覧(切り替えの直後)は揃えない。右ペインに出ていないフォルダの行は今までどおり自分で読む(比べる相手が無い)。
@@ -855,7 +855,7 @@ ON なら、ツリーで開いた行の子を右ペインと同じ `FileBrowserS
     `FileBrowserTreeWatchPlan.resolvedWithoutTouchingRemoteVolumes` が 1 階層ずつ解く: 次に `lstat` するパスがマウント表(文字列で引く)で
     ネットワーク上のボリュームに入るなら、その手前でやめる。そういう根(とリンクが循環している根)は `isWatchable == false` で、配下の行は見張らない
     (FSEvents はネットワーク上では飛ばず、ストリームの生成も塞がる)。調べている最中の根の配下の行も、調べ終えるまで見張らない。
-    既知の制限: リンクの先がネットワーク上の根の配下の行は、アクティブ化の読み直し(`reloadRemoteExpandedRows`、行のパスで判定)にも入らない
+    既知の制限: リンクの先がネットワーク上の根の配下の行は、アクティブ化の読み直し(`FileBrowserTreeView.Coordinator.start`、行のパスで判定)にも入らない
     (この修正の前から同じ。入れると、子を読むたびの三角の問い合わせ ―― これも行のパスで判定 ―― が共有へ飛ぶ)。
   - **あふれた知らせ**(`mustScanSubdirectories`)は、そのパスの配下の開いている行を全部読み直す(右ペインの `eventsRequireReload` と同じ扱い。
     以前はそのパスと親の行だけだった)。
@@ -1030,7 +1030,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   `FileBrowserMenuBuilder` が足す(キーはどちらも無し)。押す・離すでその場で入れ替わり、**見えている項目の数は変わらない**。
   `groups(for:)` には載せない。3 つの一覧(リスト・アイコン・ツリー)は同じ組み手なので同じに効く。コレクションの中の右クリックは
   SwiftUI の `.contextMenu` で、代わりの項目を作れないので付けていない。
-- **パス名をコピー**(`FileBrowserOperations.copyPathnames`): パスを文字列で載せる(複数なら 1 行に 1 つ、フォルダの末尾の `/` は無し)。
+- **パス名をコピー**(`FileBrowserActions.copyPathnames`): パスを文字列で載せる(複数なら 1 行に 1 つ、フォルダの末尾の `/` は無し)。
   ファイルに触らないので読み取り専用でもボリュームでも使える。ファイルの参照は載せないのでペーストは淡色になり、カットの覚えも捨てる。
   一覧のキーは Finder と同じ ⌥⌘C(`FileBrowserEditCommand.copyPathname`)。メニューバーには置いていない。
 - **すぐに削除…**(`FileBrowserOperations.deleteImmediately`): ゴミ箱があっても使わずに完全に削除する。取り消せないので
@@ -1146,7 +1146,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   いまは `FileBrowserIntegrationTests` がメニューを組んで action が NSObject のメソッドでないことを確かめる)。
 - **`MenuNode.item` の画像(このアプリケーションで開くのアプリアイコン)は表示を指定してある**(2026-09-18)。macOS 27 SDK で
   リンクすると、AppKit・SwiftUI どちらのメニューでも項目の画像は既定で隠れ、普通の画像(アプリアイコン)まで消えていた(実機で確認)。
-  Finder は 27 でもアイコンを出すので、AppKit は `NSMenuItem.showsImageOnMacOS27()`(`preferredImageVisibility = .visible`。
+  Finder は 27 でもアイコンを出すので、AppKit は `MenuNode.swift` の `NSMenu.add`(`preferredImageVisibility = .visible`。
   26 SDK には無い API なので `#if compiler(>=6.4)` で包む)、SwiftUI は `.labelStyle(.titleAndIcon)` で揃えた。SF Symbols の項目は OS の既定に任せる。
 - **「情報を見る」(2026-09-18、ユーザー要望)** は「Finder で表示」の下。ファイル・フォルダ・ツリーの行で、1 件以上選んでいれば押せる
   (読み取り専用モード・シークレットウインドウでも押せる)。情報ウインドウは Finder の一部で公開 API が無いので、Finder が公開している
@@ -1279,7 +1279,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
     `place(at:)` は「書けるか」だけを省き、実際に作って決める。
   - 同じ失敗は、どの操作でも同じ文になる(`FileItems.failure`)。
 - **置き換え**(2026-12-26 に作り直した): 新しいものを隣の**見える名前「元の名前.part」**(塞がっていれば番号付き)へ書き、書き終えて確かめるまで
-  **元の項目には触らない**。それから元をゴミ箱へ入れ、すぐに改名する(`exchange`。直後の ⌘Z で元の項目も戻る)。改名できなければゴミ箱から戻して失敗にし、
+  **元の項目には触らない**。それから元をゴミ箱へ入れ、すぐに改名する(`FileItems.finishPlacing`。直後の ⌘Z で元の項目も戻る)。改名できなければゴミ箱から戻して失敗にし、
   戻せもしなければ両方を残して、元(ゴミ箱の中の名前)と新しいもの(`.part`)の場所を伝える(`replaceInterrupted`)。同じボリュームの移動での置き換えは
   何も書かないので `.part` を作らない。入れ替える直前に、相手が確認のときと同じ項目か・動かしてよいかをもう一度見る。
   - **元をゴミ箱へ送れなかったら、置き換えない**(`replacedItemKept`。元はそのまま、新しいものは片付ける)。2026-09-14 までは確認なしに完全削除へ
@@ -1400,7 +1400,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
   名前の変更が済んだあとに変えた項目を選び直すのは、**その項目がまだ選ばれているときだけ**(余白をクリックして確定したら選択は外れたまま)。
 - 名前の編集の依頼(`requests.rename`)は、一覧が編集を始めたら `finishRenameRequest` で下ろし、フォルダを移ったら捨てる。
   残しておくと、表示形式を切り替えて作り直された一覧が古い依頼を拾い直して、頼んでいない編集を始める。**読み終えた一覧に相手が無ければ捨て、
-  絞り込みで隠れているなら絞り込みを解く**(`settleRenameRequest`。2026-09-19 ―― 絞り込み中に新規フォルダを作ると依頼が残り、後で絞り込みを
+  絞り込みで隠れているなら絞り込みを解く**(`FileBrowserState.reload`。2026-09-19 ―― 絞り込み中に新規フォルダを作ると依頼が残り、後で絞り込みを
   解いた時点で編集が始まった)。ペースト・展開などで置いた項目が絞り込みで 1 つも見えないときも絞り込みを解く(reveal と同じ)。
 - **ビューアで開いている本は、名前の変更・移動・ゴミ箱を断る**(`FileItems.changeRefusal`。2026-09-19、ユーザー決定。自動リネームが
   開いている本を避けるのと同じ)。当たるのは、開いている本そのもの・その祖先(フォルダごと)・その中身(フォルダの本の中の画像)。
@@ -1437,7 +1437,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
     数えていたので、ツリーで押した操作を見落としえた。`FileBrowserTableView.hitTest` は編集中でない名前の欄を当たり先にしない(判定を単純にした)。
   - 始める直前に `canBegin`: 書ける状態・画面が状態に追いついている(`displayedFolder` と今の一覧)・**ディスクにある**(`lstat`)。依頼
     (右クリック・新規フォルダ)もクリックも同じ関門を通る。
-  - 編集中に届いた一覧から編集中の項目が消えたら(同じフォルダのまま。ドラッグでの移動・Finder・自動リネーム・他のウインドウ)、`editedItemVanished` で
+  - 編集中に届いた一覧から編集中の項目が消えたら(同じフォルダのまま。ドラッグでの移動・Finder・自動リネーム・他のウインドウ)、`FileBrowserPaneDisplay.holdsSyncWhileEditing` で
     **編集を取りやめて取り込む**(打った名前は捨てる ―― 元が無いので変えられない)。表示するフォルダが変わったときは今までどおり打った名前で確定する。
   - 実機で確かめたこと(Debug・使い捨てボリュームに合成名): リスト・アイコンとも再クリックで編集が始まる、名前の右の余白では始まらない、クリック直後に
     押し直してドラッグすると移動だけで編集は始まらない、ダブルクリック扱いの押し直しでも始まらない、編集中にシェルから移すと編集が消えて一覧から外れる。
@@ -1636,7 +1636,7 @@ Finder と同じ 143pt では「テキストを置き換える」が切れた)�
 - 書き終わりを待つ見直しは 10 回までは 1 秒、その後は倍々に最大 60 秒(`unsettledRecheckDelay`。中断したコピーの印が残った項目で、配下の写しを
   取り直す見直しが 1 秒ごとに止まらなかった。同じ監査の A3-2)。見直しの予約はフォルダごとに 1 つで、**早い方の頼みが勝つ**
   (`scheduleRecheck`。長い待ちの予約が、同じフォルダの新しい項目の 1 秒後の見直しを締め出さないように)。
-- 配下を辿る走査(`AutoRenameScanner.visit`)とフォルダの結合(`FileItems.merge`)は再帰しない(明示の積み上げ。辿る順は
+- 配下を辿る走査(`AutoRenameScanner.examine`)とフォルダの結合(`FileItems.merge`)は再帰しない(明示の積み上げ。辿る順は
   再帰のときと同じ。深い木で FileSystem のスレッドのスタックを使い切らないように。同じ監査の A3-3)。
 - 契機: 起動時の走査、規則の変更(変わった対象だけ)、FSEvents(`FolderWatch`。フォルダが作られた・移ってきたら配下を読む ―― 同じボリュームの中の移動は
   中身のイベントが来ない。`MustScanSubDirs` なら配下を全部読む)、ボリュームのマウント、よく使う項目・フォルダの許可・読み取り専用モードの変更、見送った項目の見直し。
@@ -1843,7 +1843,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
 2026-09-29: 登録済みの本なら本棚と同じ表紙、未登録なら 1 ページ目、画像・画像フォルダ・動画も直接置かれたときと同じ。アプリ・その他の
 ファイル・無い先は先のアイコン)。
 
-- **提供役の流れ**(`FileBrowserThumbnailProvider.aliasThumbnail`): 先を決める(`FileBrowserLinkResolver.backgroundTargetInfo`。下の規則。
+- **提供役の流れ**(`FileBrowserThumbnailProvider.thumbnail`): 先を決める(`FileBrowserLinkResolver.backgroundTargetInfo`。下の規則。
   仕事の枠の**外**で ―― 枠の中で先の仕事を待つと、枠がリンクの仕事で埋まったとき先の仕事が始まれず止まる)→ 先の種類を、先が直接並んで
   いるときと同じ規則で決める(`kind(for:)`)→ 中の絵になる種類なら**先の項目として** `thumbnail(for:)` を頼む。出どころ(コレクションの
   表紙・表紙の指定・1 ページ目)、メモリとディスクのキャッシュ、失敗の記憶、同じ絵の束ねが先の項目と共有され、同じ本が直接並ぶ場所と
@@ -1881,9 +1881,9 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
   `FileBrowserThumbnailProvider.refusedAliasKeys`。2026-09-29 の監査: 覚えないと共有を指すリンクの行・セルが作り直されるたびにリンクを
   読み直した)。**先が決められない**もの(壊れたエイリアス・記号リンクの輪。`FileBrowserLinkResolver.Outcome.unresolvable`)は覚えない
   ―― 先が戻れば決まる(レビュー 2026-09-29)。
-- **セルの絵の先の解決は束ねる**(`FileBrowserThumbnailProvider.resolveAliasTarget`。2026-09-29 の監査): 同じリンクを待つセルは 1 つの
+- **セルの絵の先の解決は束ねる**(`FileBrowserThumbnailProvider.thumbnail`。2026-09-29 の監査): 同じリンクを待つセルは 1 つの
   頼みにまとめ、溜まった頼みを新しいものから 8 件ずつ 1 本の FileSystem で解く(以前はセルごとに FileSystem のスレッドが立った)。取り消された
-  セルは待たずに nil で戻り、誰も待たない頼みは渡さない。仕事の枠(`Job`)の外に置く理由は `aliasThumbnail` のコメント。バッジの icns は
+  セルは待たずに nil で戻り、誰も待たない頼みは渡さない。仕事の枠(`Job`)の外に置く理由は `FileBrowserThumbnailProvider.thumbnail` のコメント。バッジの icns は
   1 度だけ読む(`aliasBadgeData`)。
 - **バッジ**は公開 API に無いので CoreTypes の `AliasBadgeIcon.icns`(システムのバンドルの中の 1 ファイル)を読む
   (`FileBrowserSystemIcon.aliasBadge`。Icon Services の `kAliasBadgeIcon` を `icon(forFileType:)` で引くと、バッジではなく矢印だけの
@@ -2046,7 +2046,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
   アイコン表示はフォルダのセルならそのフォルダ、それ以外(ファイルのセル・余白)は表示中のフォルダで、全体のときはリストと同じペインの枠
   (`FileBrowserCollectionView` の受け口。2026-09-15)。**一覧の外(操作列など)は `FileBrowserPane` の受け口**が表示中のフォルダへ。
 - **右ペインを全部受け口で覆い、断るときも受け口として断る**: SwiftUI の内側の受け口が断ると、ウインドウ全体の「本を開く」受け口
-  (`ContentView.applyFileDropTarget`)が拾う(フォルダを自分の上に落とすと本として開く、になる)。
+  (`ContentView.windowBody`)が拾う(フォルダを自分の上に落とすと本として開く、になる)。
 - SwiftUI の受け口は **`performDrop` の直後にもう 1 回 `dropUpdated` が届き**、消した強調が付き直って残った(ログで確認)。
   落とした後 0.5 秒は強調を付け直さない。
 - **ツリーはドラッグ中に行を開かない**(`shouldExpandItem`)。`NSOutlineView` の標準では静止した行が開くが、開いた直後はその行が
@@ -2068,7 +2068,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 
 | 約束 | どこで守っているか |
 |---|---|
-| 読めるのは `FolderAccessStore` の許可の下だけ。読めなければ `needsAccess` で中央に「アクセスを許可…」(`NSOpenPanel` → `FolderAccessStore.add` → 読み直し) | `FileBrowserListing` / `FileBrowserActions.requestAccessToCurrentFolder`。よく使う項目の「＋」も同じ経路で許可を足す。右クリックの「よく使う項目に登録」は足さない |
+| 読めるのは `FolderAccessStore` の許可の下だけ。読めなければ `needsAccess` で中央に「アクセスを許可…」(`NSOpenPanel` → `FolderAccessStore.add` → 読み直し) | `FileBrowserListing` / `FileBrowserPane.content`。よく使う項目の「＋」も同じ経路で許可を足す。右クリックの「よく使う項目に登録」は足さない |
 | ホームフォルダは実際のホームフォルダ(`getpwuid`)。`homeDirectoryForCurrentUser` はサンドボックスではコンテナを返す | `FileBrowserListing.realHomeDirectory` |
 | **開く前に触って確かめない**(触ること自体が確認の引き金) | 「移動」メニューの標準の場所・「フォルダへ移動…」(`FileBrowserStandardLocation` / `FileBrowserGoToFolderSheet`) |
 | 一覧は子フォルダの中を見ない。パッケージの中へは降りない(写真ライブラリの確認も出ない) | `FileBrowserListing`(→「一覧の読み込み」) |
@@ -2117,7 +2117,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | 左ペインの幅 | `qooViewer.welcome.leftPaneWidth`(`WelcomeLibraryState.leftPaneWidth`) | 2026-12-05 から、ファイルブラウザ・スマートライブラリ・コレクションで共通の 1 つの値(200〜480pt、既定 220pt)。それまでは `qooViewer.fileBrowser.treeWidth`(`FileBrowserState.treeWidth`)で、今はこの鍵を共通の値の最初の値として 1 度読むだけ |
 | 最後に表示したフォルダ | `qooViewer.fileBrowser.lastFolderPath` | **パスだけ**(空文字はコンピュータ。2026-12-05 までの `<recents>` = 最近の項目は、ホームフォルダへ読み替える)。読む権限は `FolderAccessStore` だけが持つ。フォルダの移動・名前の変更に付いていく(`AppStores.relocateSettings`。2026-12-28)。**シークレットウインドウでは書かない** |
 | 一括リネームの前回の入力 | `qooViewer.fileBrowser.bulkRename`(JSON) | 方式ごとの欄を別々に覚える(Finder の `BulkRename*` と同じ)。**シークレットウインドウでは書かない**(そのウインドウの間は覚える) |
-| よく使う項目 | `qooViewer.fileBrowser.favoriteLocations`(JSON) | パスだけ。「＋」は `NSOpenPanel` → `FolderAccessStore.add` → 登録。「＋」のパネルは一覧のいまのフォルダから始めるが、**直前の「＋」で足したフォルダにいる間は、そのとき閉じたパネルの `directoryURL` から始める**(`FileBrowserState.lastAddedFavoriteLocation`、2026-09-15、ユーザー要望。足すと一覧がその中へ移動し、次のパネルが中に入った状態で開いていた)。覚えるのはウインドウの間だけ。「足したフォルダの親」から始める案もあり、要望次第で戻す可能性がある(`addFavoriteLocation` のコメント)。右クリックの「よく使う項目に登録」は権限を足さない。シークレットウインドウでは登録・削除させない |
+| よく使う項目 | `qooViewer.fileBrowser.favoriteLocations`(JSON) | パスだけ。「＋」は `NSOpenPanel` → `FolderAccessStore.add` → 登録。「＋」のパネルは一覧のいまのフォルダから始めるが、**直前の「＋」で足したフォルダにいる間は、そのとき閉じたパネルの `directoryURL` から始める**(`FileBrowserState.lastAddedFavoriteLocation`、2026-09-15、ユーザー要望。足すと一覧がその中へ移動し、次のパネルが中に入った状態で開いていた)。覚えるのはウインドウの間だけ。「足したフォルダの親」から始める案もあり、要望次第で戻す可能性がある(`FileBrowserTreeView.Coordinator.addFavorite` のコメント)。右クリックの「よく使う項目に登録」は権限を足さない。シークレットウインドウでは登録・削除させない |
 | 並べ替えの基準と向き | `qooViewer.pref.folderBrowserSortKey` / `…Direction` | サイドパネルのフォルダブラウザと共通(`AppPreferences`) |
 | リストの列幅・並び | `NSTableView Columns v3 qooViewer.fileBrowser.list` など | `autosaveName` |
 | 読み取り専用・起動時のフォルダ・フォルダを上に・現在のフォルダまでツリーを展開・ツリーのサブフォルダを右と同じ順に並べる・動画のサムネイルを生成・他のアプリからドロップしたとき・圧縮ファイルの形式・「ファイルブラウザで表示」の行き先・画像フォルダを開くとき・画像ファイルを開くとき | `qooViewer.pref.fileBrowser.*` | 環境設定「ファイルブラウザ」(`SettingsPane.fileBrowser`) |

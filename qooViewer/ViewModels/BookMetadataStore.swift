@@ -96,78 +96,9 @@ final class BookMetadataStore: ObservableObject {
 
     // MARK: - 書き込み
 
-    /// メタデータを登録(既に登録済みなら上書き)する。
-    ///
-    /// 4項目すべてが空の内容で登録しようとした場合は、行を作らず(既にあれば削除して)
-    /// 未登録状態へ戻す。「登録済みだが中身が何も無い」行は、一覧の色分け上は登録済みに
-    /// 見えるのに実際には何の情報も持たないという分かりにくい状態になるため。
-    ///
-    /// - Parameter anchors: 分かる場合は本の場所の手がかり(セキュリティスコープ付きブックマークとファイルノード識別子)。
-    ///   **メインの外で作ってから渡す**(`BookRowAnchors.gather` / `MangaBook.recordAnchors`。2026-10-11 の規約監査 ―― 以前は
-    ///   本の URL を受け取り、ここでメインで作っていた)。一覧から登録する場合など、手元に無い場合はnilでよい。
-    @discardableResult
-    func upsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors? = nil,
-                fieldsVersion: Int = BookMetadataRow.currentFieldsVersion, recording: Recording) -> BookMetadataRow? {
-        switch applyUpsert(bookID: bookID, values: values, anchors: anchors, fieldsVersion: fieldsVersion, recording: recording) {
-        case .updated(let metadata):
-            notifyChanged(bookID: bookID)
-            return metadata
-        case .removed:
-            notifyChanged(bookID: bookID)
-            return nil
-        case .noChange:
-            return nil
-        }
-    }
-
-    /// 従来の 4 つの欄だけを登録する入り口(EPUB/PDF/ComicInfo からの取り込みなど、4 つの欄しか持たない経路)。
-    /// **ほかの欄(ジャンル・原作・2 人目以降の著者など)は、既にある行の値を保つ**(4 つの欄の取り込みで消さない)。
-    ///
-    /// `volumeSort` は巻数(並べ替え用)。EPUB/PDF/ComicInfo からの取り込みは、ファイルに書かれた巻数が
-    /// 「シリーズの中の位置」の数なので、それを渡す(書き出しは並べ替え用の数を書くため、書き出したファイルを
-    /// 読み込み直したときに並べ替え用の数として戻す。BookMetadataRow.exportableVolumeSort)。nil なら、巻数が
-    /// 変わったときに捨てるだけ。
-    @discardableResult
-    func upsert(
-        bookID: String,
-        author: String,
-        title: String,
-        series: String,
-        seriesIndex: String,
-        volumeSort: Double? = nil,
-        anchors: BookRowAnchors? = nil,
-        recording: Recording
-    ) -> BookMetadataRow? {
-        // 4 つの欄だけの登録は、以前の版の欄の登録と同じ扱い(空の欄を埋めるかを、メタデータの編集ウインドウで尋ねる)。
-        // 既にいまの版の行なら、その版のまま。
-        upsert(bookID: bookID, values: mergedLegacyValues(bookID: bookID, author: author, title: title,
-                                                         series: series, seriesIndex: seriesIndex,
-                                                         volumeSort: volumeSort),
-               anchors: anchors, fieldsVersion: metadata(forBookID: bookID)?.fieldsVersion ?? 0, recording: recording)
-    }
-
-    /// 4 つの欄を、既にある行のほかの欄に重ねたもの。
-    private func mergedLegacyValues(bookID: String, author: String, title: String, series: String,
-                                    seriesIndex: String, volumeSort: Double?) -> BookMetadataValues {
-        var values = metadata(forBookID: bookID)?.values ?? BookMetadataValues()
-        var authors = values.authors
-        if let author = author.nonBlank {
-            if authors.first != author { authors = [author] + authors.dropFirst() }
-        } else {
-            authors = []
-        }
-        values.authors = authors
-        values.title = title
-        values.series = series
-        if values.volume != seriesIndex.trimmed { values.volumeSort = nil }
-        values.volume = seriesIndex
-        if let volumeSort { values.volumeSort = volumeSort }
-        return values
-    }
-
     /// まとめて登録するための入り口(JSONインポート用)。取り込んだ件数を返す。
     ///
-    /// upsert(...)を1件ずつ呼ぶと、そのたびにsave()とbookMetadataDidChange通知が出る。
+    /// 1件ずつ登録すると、そのたびにsave()とbookMetadataDidChange通知が出る。
     /// 通知1件につき、それを購読しているウインドウ(「メタデータの編集」「EPUB出力」「PDF出力」・
     /// 開いている本のビューア)のreload()が1回走り、EPUB/PDF出力のreload()は対象の本ごとに
     /// セキュリティスコープ付きブックマークの解決まで行うため、件数の二乗に比例したディスクI/Oに
@@ -234,7 +165,7 @@ final class BookMetadataStore: ObservableObject {
         let bookID: String
         /// 登録する値。nil なら登録を外す。
         let values: BookMetadataValues?
-        /// 分かる場合は本の場所の手がかり(upsert(...)のanchorsと同じ意味。メインの外で作ったもの)。
+        /// 分かる場合は本の場所の手がかり(applyUpsert(...)のanchorsと同じ意味。メインの外で作ったもの)。
         var anchors: BookRowAnchors?
         /// 欄の版(BookMetadataRow.fieldsVersion)。以前の保存データの JSON から読んだ行は 0。
         var fieldsVersion = BookMetadataRow.currentFieldsVersion
@@ -249,7 +180,7 @@ final class BookMetadataStore: ObservableObject {
     }
 
     /// 1件ぶんの登録内容を反映する。**save()も通知も行わない**(呼び出し側がまとめて行う)。
-    private enum UpsertOutcome {
+    enum UpsertOutcome {
         case updated(BookMetadataRow)
         /// すべての欄が空だったため、既存の行を削除した。
         case removed
@@ -257,7 +188,7 @@ final class BookMetadataStore: ObservableObject {
         case noChange
     }
 
-    private func applyUpsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors?,
+    func applyUpsert(bookID: String, values: BookMetadataValues, anchors: BookRowAnchors?,
                              fieldsVersion: Int, state: BookMetadataRowState? = nil,
                              onlyIfUnlocked: Bool = false, recording: Recording) -> UpsertOutcome {
         // 記録しない本では何も変えない(空の値での削除も ―― 登録を外す操作は upsertAll の nil の件と delete が受け持つ)。
@@ -313,7 +244,23 @@ final class BookMetadataStore: ObservableObject {
         guard row?.isLocked != true, row?.didImportSourceMetadata != true else { return false }
         let current = row?.rowState ?? BookMetadataRowState(isLocked: false)
         var state = current
-        state.edits = MetadataParsing.merging(source, into: current.edits)
+        // ファイル(EPUB/PDF/ComicInfo.xml)の書誌情報を、直した欄へ重ねる。**利用者が直した欄は変えない**
+        // (利用者の指示 2026-09-22: ロックしていない本はファイル内の値で上書きし、手で直した欄は残す)。
+        let edits = current.edits
+        var fields = edits.fields
+        if let title = source.title.nonBlank, fields[.title] == nil { fields[.title] = [title] }
+        if let author = source.author.nonBlank, fields[.authors] == nil { fields[.authors] = [author] }
+        switch edits {
+        case .series, .notInSeries:
+            // シリーズを利用者が決めている。
+            state.edits = edits.withFields(fields)
+        case .none, .fields:
+            if let series = source.series.nonBlank {
+                state.edits = .series(name: series, volume: source.seriesIndex.nonBlank, fields: fields)
+            } else {
+                state.edits = edits.withFields(fields)
+            }
+        }
         let values = MetadataParsing.values(forBookID: bookID, edits: state.edits, ruleSet: state.ruleSet, rules: rules)
         let outcome = applyUpsert(bookID: bookID, values: values, anchors: anchors,
                                   fieldsVersion: BookMetadataRow.currentFieldsVersion, state: state, recording: recording)
@@ -521,7 +468,7 @@ final class BookMetadataStore: ObservableObject {
     }
 
     /// - Parameter alsoChanging: `bookID` のほかに行が消えた・移った本(`allRecords()` の控えの差し替えの相手。通知は `bookID` だけ)。
-    private func notifyChanged(bookID: String, alsoChanging otherBookIDs: [String] = []) {
+    func notifyChanged(bookID: String, alsoChanging otherBookIDs: [String] = []) {
         if metadata(forBookID: bookID) != nil {
             registeredBookIDs.insert(bookID)
         } else {

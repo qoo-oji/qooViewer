@@ -56,19 +56,15 @@ nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
         let displaySize: CGSize?
     }
 
-    /// 要求の大きさと宣言する型を決める。先頭 16 バイトの判定が「型の宣言し直し」と「縦横の読み方の選択」を兼ねる
-    /// (拡張子で選ぶと、`.mp4` を名乗る mkv で補正が効かず正方形に潰れた ―― qooLibrary 実測)。
-    private static func prepare(for url: URL, maxPixelSize: Int) async -> Preparation {
+    @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
+        // 要求の大きさと宣言する型を決める。先頭 16 バイトの判定が「型の宣言し直し」と「縦横の読み方の選択」を兼ねる
+        // (拡張子で選ぶと、`.mp4` を名乗る mkv で補正が効かず正方形に潰れた ―― qooLibrary 実測)。
         let probe = await VideoDimensionReader.probe(url)
-        return Preparation(
+        let preparation = Self.Preparation(
             size: VideoThumbnailAspect.requestSize(displaySize: probe.displaySize, maxPixelSize: maxPixelSize),
             contentType: probe.container?.contentTypeToDeclare(forFileNamed: url.lastPathComponent),
             displaySize: probe.displaySize
         )
-    }
-
-    @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
-        let preparation = await Self.prepare(for: url, maxPixelSize: maxPixelSize)
         if Task.isCancelled { return nil }
         guard let thumbnail = await QuickLookThumbnail.generate(
             for: url, size: preparation.size, types: .thumbnail, contentType: preparation.contentType

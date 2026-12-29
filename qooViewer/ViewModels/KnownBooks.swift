@@ -21,7 +21,7 @@ enum KnownBooks {
     /// bookID(本のパス)を重複なく集める。
     ///
     /// - Parameter includingMetadata: メタデータの行を持つ本も入れるか。**false は、メタデータの行のほかに本を覚えている
-    ///   理由があるかを見るとき**(`AppStores.pruneParsedOnlyMetadata`)。2026-09-22 から解析した本はすべて行を持つので、
+    ///   理由があるかを見るとき**(`AppStores.init`)。2026-09-22 から解析した本はすべて行を持つので、
     ///   行を入れると、行があるから一覧に出て、一覧に出るから行が残る、の輪になる。
     static func collect(from sources: Sources, includingMetadata: Bool = true) -> Set<String> {
         var bookIDs = includingMetadata ? sources.metadataStore.registeredBookIDs : []
@@ -63,15 +63,5 @@ enum KnownBooks {
     /// `第1巻.JPG`が別の本を指すことは実際には無い。
     static func matchKey(_ name: String) -> String {
         FileNameValidation.foldedForComparison(name)
-    }
-
-    /// bookIDの集合から「名前 → 本」の索引を作る。
-    static func index(of bookIDs: Set<String>) -> [String: [String]] {
-        var result: [String: [String]] = [:]
-        for bookID in bookIDs.sorted() {
-            let key = matchKey(MetadataRulesStore.baseName(forBookID: bookID))
-            result[key, default: []].append(bookID)
-        }
-        return result
     }
 }

@@ -111,7 +111,7 @@ struct KeyBindingRow: View {
     /// チップとして表示されているため、ここでは除外する(重複表示を避けるため)。
     /// 他の操作に割り当て済みのキーは、以前はここで非表示にして選べないようにしていたが、
     /// 「どのキーが既に使われているか分からない」という分かりにくさがあったため、あえて
-    /// 一覧には残しておき、選んだ時点でaddKeyBindingIfAvailableが競合を検出して警告を出し、
+    /// 一覧には残しておき、選んだ時点でKeyBindingRow.bodyが競合を検出して警告を出し、
     /// 割り当てを拒否する(元の操作から無言で奪うことはない)。
     private var availableKeysToAdd: [RemappableKey] {
         RemappableKey.selectable.filter { store.assignedAction(for: $0, in: mode) != action }
@@ -120,15 +120,6 @@ struct KeyBindingRow: View {
     /// 追加しようとしたが、既に別の操作に割り当てられていたキー。
     @State private var conflictingKey: RemappableKey?
 
-    /// 選んだキーを実際にこの操作へ割り当てる前に、既に別の操作へ割り当て済みでないか
-    /// 確認する。割り当て済みの場合は追加を行わず(拒否)、どの操作に割り当てられているかを
-    /// 示す警告アラートを表示するだけにする。同じ操作への割り当てなら(通常この一覧には
-    /// 出てこないが)上と同じ扱いになる。
-    private func addKeyBindingIfAvailable(_ key: RemappableKey) {
-        guard store.assignedAction(for: key, in: mode) == nil else { return conflictingKey = key }
-        store.assign(action, to: key, in: mode)
-    }
-
     var body: some View {
         BindingRow(
             action: action, inputs: RemappableKey.selectable.filter { store.assignedAction(for: $0, in: mode) == action },
@@ -136,7 +127,14 @@ struct KeyBindingRow: View {
             label: { Text($0.displayName) }, remove: { store.assign(nil, to: $0, in: mode) }
         ) {
             ForEach(availableKeysToAdd) { key in
-                Button(key.displayName) { addKeyBindingIfAvailable(key) }
+                Button(key.displayName) {
+                    // 選んだキーを実際にこの操作へ割り当てる前に、既に別の操作へ割り当て済みでないか
+                    // 確認する。割り当て済みの場合は追加を行わず(拒否)、どの操作に割り当てられているかを
+                    // 示す警告アラートを表示するだけにする。同じ操作への割り当てなら(通常この一覧には
+                    // 出てこないが)上と同じ扱いになる。
+                    guard store.assignedAction(for: key, in: mode) == nil else { return conflictingKey = key }
+                    store.assign(action, to: key, in: mode)
+                }
             }
         }
         // 選んだキーが既に別の操作へ割り当て済みだった場合の警告。どのキーがどの操作に

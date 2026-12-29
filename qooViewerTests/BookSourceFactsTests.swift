@@ -51,7 +51,7 @@ struct BookSourceFactsTests {
         let harness = try ViewerHarness(label: "source-facts-viewer")
         defer { harness.close() }
         let book = Self.withSentinelFacts(try await harness.makeBook(pageCount: 3))
-        // レイアウトの行がある本にする(ビューアは本を組み直す ―― ViewerViewModel.prepareBook)。
+        // レイアウトの行がある本にする(ビューアは本を組み直す ―― ViewerViewModel.init)。
         harness.library.layouts.setPageLayoutState(for: book, pageKey: book.pages[1].sortKey, state: .excluded)
 
         let viewer = await harness.open(book)

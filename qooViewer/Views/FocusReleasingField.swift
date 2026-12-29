@@ -21,13 +21,7 @@ import AppKit
 /// ■ 文字は消さない
 /// 消したければ各欄の×ボタン。フォーカスを外すだけなら絞り込み結果はそのまま残り、
 /// 「絞り込んでおいて矢印キーで選ぶ」という使い方ができる。
-extension View {
-    func releasesFocusOnOutsideClick() -> some View {
-        modifier(FocusReleasingField())
-    }
-}
-
-private struct FocusReleasingField: ViewModifier {
+struct FocusReleasingField: ViewModifier {
     @FocusState private var isFocused: Bool
 
     func body(content: Content) -> some View {
@@ -48,7 +42,7 @@ private struct FocusReleasingField: ViewModifier {
 /// フォーカス移動に追随しないことがあり、実機でクリックが拾えなかった)、自分の範囲の中の欄が編集中で `releases` が true なら
 /// フォーカスを外す。判定はAppKitのファーストレスポンダ(編集中はフィールドエディタのNSTextView。その`delegate`が実体の欄)を
 /// 直接見るので、SwiftUI側の状態に依存しない。イベントは消費しない。
-private struct ClickWatch: NSViewRepresentable {
+struct ClickWatch: NSViewRepresentable {
     let events: NSEvent.EventTypeMask
     /// フォーカスを外すクリックか(自分の範囲 ―― ウインドウの座標 ―― ・ウインドウ・クリック)。
     let releases: @MainActor (NSRect, NSWindow, NSEvent) -> Bool
@@ -58,7 +52,7 @@ private struct ClickWatch: NSViewRepresentable {
     func updateNSView(_ nsView: ClickWatchNSView, context: Context) {}
 }
 
-private final class ClickWatchNSView: NSView {
+final class ClickWatchNSView: NSView {
     private let events: NSEvent.EventTypeMask
     private let releases: @MainActor (NSRect, NSWindow, NSEvent) -> Bool
     /// ビューが外れた知らせの来ないまま手放されても、持ち主と一緒に外れる(2026-10-25 のリークの点検)。
@@ -79,51 +73,19 @@ private final class ClickWatchNSView: NSView {
         super.viewDidMoveToWindow()
         guard window != nil else { return clickMonitor.remove() }
         clickMonitor.install(matching: events) { [weak self] event in
-            self?.releaseFocusIfNeeded(for: event)
+            // ウインドウを前に出すだけのクリックでは焦点を外さない(WindowActivationClickFilter。2026-10-07)。
+            if let self, let window, event.window === window, let field = window.editedField,
+               !WindowActivationClickFilter.shared.isActivationClick(event) {
+                let area = convert(bounds, to: nil)
+                if area.intersects(field.convert(field.bounds, to: nil)), releases(area, window, event) {
+                    window.makeFirstResponder(nil)
+                }
+            }
             return event
         }
-    }
-
-    private func releaseFocusIfNeeded(for event: NSEvent) {
-        guard let window, event.window === window,
-              let field = window.editedField,
-              // ウインドウを前に出すだけのクリックでは焦点を外さない(WindowActivationClickFilter。2026-10-07)。
-              !WindowActivationClickFilter.shared.isActivationClick(event)
-        else { return }
-        let area = convert(bounds, to: nil)
-        guard area.intersects(field.convert(field.bounds, to: nil)), releases(area, window, event) else { return }
-        window.makeFirstResponder(nil)
     }
 
     /// 背景として敷くだけのビューなので、クリックなどの操作は一切受け取らない
     /// (WindowMouseExitAccessorのhitTestと同じ理由)。
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-// MARK: - 領域の余白のクリックで外す(ホームのインスペクタ。2026-10-01)
-
-extension View {
-    /// この領域の中の**入力を受けない所**(余白・文字・絵)をクリックしたら、この領域の中で編集中の入力欄のフォーカスを外す。
-    ///
-    /// ホームのインスペクタのメタデータの欄は、欄を離れたときに書き、「＋」で足したまま空の入力欄は離れたときに消す
-    /// (HomeInspectorMetadataSection)。ところが AppKit は、クリックされたビューがファーストレスポンダを受け取れるときしか
-    /// フォーカスを移さないので、インスペクタの余白をクリックしても入力欄のフォーカスは残り、空の入力欄も消えなかった
-    /// (利用者の指摘)。`releasesFocusOnOutsideClick` は 1 つの欄に付けてウインドウのどこのクリックでも外すが、こちらは
-    /// 領域に 1 つ付け、**その領域の中のクリックだけ**を見る(一覧のクリックなどは AppKit のふつうのフォーカス移動に任せる)。
-    ///
-    /// ボタン・ほかの入力欄・スクロールバー(`NSControl`)と、編集中の入力欄そのもの(フィールドエディタ `NSText`)へのクリックでは
-    /// 外さない ―― 「上へ」「下へ」はフォーカスのある入力欄を動かすボタンで、押す前に外すと動かす相手が無くなる。
-    /// イベントは消費しない。
-    func releasesFieldFocusOnBackgroundClick() -> some View {
-        background(ClickWatch(events: [.leftMouseDown]) { area, window, event in
-            guard area.contains(event.locationInWindow) else { return false }
-            guard let content = window.contentView, let frameView = content.superview else { return true }
-            var hit = content.hitTest(frameView.convert(event.locationInWindow, from: nil))
-            while let view = hit {
-                if view is NSControl || view is NSText { return false }
-                hit = view.superview
-            }
-            return true
-        })
-    }
 }

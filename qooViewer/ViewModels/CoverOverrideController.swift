@@ -74,7 +74,7 @@ final class CoverOverrideController: ObservableObject {
     @Published private(set) var revision: UInt64 = 0
 
     /// カバーの見え方が変わったことを知らせる(このクラスの書き込み口と、外から届く
-    /// `.layoutDataDidChange`の受け口 ―― `invalidateCoverNames` ―― が呼ぶ)。
+    /// `.layoutDataDidChange`の受け口 ―― `CoverOverrideController.init` ―― が呼ぶ)。
     func noteCoverDidChange() {
         revision &+= 1
     }
@@ -93,34 +93,13 @@ final class CoverOverrideController: ObservableObject {
         allCoverNamesGeneration &+ (coverNameGenerations[bookID] ?? 0)
     }
 
-    /// カバー名の控えを捨てる(2026-10-04 の監査 TW-2)。`bookIDs` が nil なら全部。
-    ///
-    /// 控えは自分の書き込み口とセルの `.task(id: bookID)` でしか作り直していなかったので、**ほかのウインドウ**(もう 1 つの
-    /// 書き出しウインドウ・1 冊書き出しシート)でカバーを変えても、ビューアで並べ替え・先頭ページを除外しても(既定のカバー =
-    /// 実効の 1 ページ目が変わる)、保存データの読み込みでレイアウトを上書きしても、開いたままの列は古い名前を出し続けた
-    /// (書き出しは DB を読むので最新で、画面だけが古い。実測で確認)。`.layoutDataDidChange` を受けて捨てる(`init`)。
-    func invalidateCoverNames(forBookIDs bookIDs: Set<String>?) {
-        if let bookIDs {
-            for bookID in bookIDs {
-                resolvedCoverNames.removeValue(forKey: bookID)
-                coverNameGenerations[bookID, default: 0] &+= 1
-            }
-        } else {
-            resolvedCoverNames = [:]
-            allCoverNamesGeneration &+= 1
-            // 全冊の世代は @Published でないので、本ごとの辞書を書いて描き直させる。
-            coverNameGenerations = coverNameGenerations
-        }
-        noteCoverDidChange()
-    }
-
     /// 求めた名前を控える。求め始めた後に控えを捨てていたら書かない。
     private func storeCoverName(_ name: String, forBookID bookID: String, generation: Int) {
         guard coverNameGeneration(forBookID: bookID) == generation else { return }
         resolvedCoverNames[bookID] = name
     }
 
-    /// `.layoutDataDidChange` の購読(`invalidateCoverNames`)。
+    /// `.layoutDataDidChange` の購読(`CoverOverrideController.init`)。
     private var layoutChangeSubscription: AnyCancellable?
     /// `.booksDidRelocate` の購読(`pendingCropAnchors` を付いていかせる)。
     private var relocationSubscription: AnyCancellable?
@@ -167,12 +146,31 @@ final class CoverOverrideController: ObservableObject {
         self.layoutStore = layoutStore
         self.preferences = preferences
         self.resolveURL = resolveURL
-        // ほかの画面でのカバーの指定・並べ替え・除外で控えを捨てる(invalidateCoverNames)。知らせに本があればその本だけ、
+        // ほかの画面でのカバーの指定・並べ替え・除外で控えを捨てる(CoverOverrideController.init)。知らせに本があればその本だけ、
         // 無ければ全部。
         layoutChangeSubscription = NotificationCenter.default.publisher(for: .layoutDataDidChange)
             .sink { [weak self] notification in
                 guard let change = SavedDataChange(notification) else { return }
-                self?.invalidateCoverNames(forBookIDs: change.bookIDs)
+                // カバー名の控えを捨てる(2026-10-04 の監査 TW-2)。`bookIDs` が nil なら全部。
+                //
+                // 控えは自分の書き込み口とセルの `.task(id: bookID)` でしか作り直していなかったので、**ほかのウインドウ**(もう 1 つの
+                // 書き出しウインドウ・1 冊書き出しシート)でカバーを変えても、ビューアで並べ替え・先頭ページを除外しても(既定のカバー =
+                // 実効の 1 ページ目が変わる)、保存データの読み込みでレイアウトを上書きしても、開いたままの列は古い名前を出し続けた
+                // (書き出しは DB を読むので最新で、画面だけが古い。実測で確認)。`.layoutDataDidChange` を受けて捨てる(`init`)。
+                if let self {
+                    if let bookIDs = change.bookIDs {
+                        for bookID in bookIDs {
+                            resolvedCoverNames.removeValue(forKey: bookID)
+                            coverNameGenerations[bookID, default: 0] &+= 1
+                        }
+                    } else {
+                        resolvedCoverNames = [:]
+                        allCoverNamesGeneration &+= 1
+                        // 全冊の世代は @Published でないので、本ごとの辞書を書いて描き直させる。
+                        coverNameGenerations = coverNameGenerations
+                    }
+                    noteCoverDidChange()
+                }
             }
         relocationSubscription = NotificationCenter.default.publisher(for: .booksDidRelocate)
             .sink { [weak self] notification in
@@ -250,7 +248,9 @@ final class CoverOverrideController: ObservableObject {
         // 行の値は待つ前に写し取る(待っている間に行が消えうる。本の場所の解決が非同期になって待ちが増えた ―― 2026-10-11 の規約監査)。
         let snapshot = layoutStore.pageOrderSnapshot(forBookID: bookID)
 
-        if cachesPageList(forBookID: bookID),
+        // その本でページ一覧のキャッシュを読むか。シークレットフォルダの本は使わない(書き込みの可否と同じ `Recording.of` ―― 要求 Q38。
+        // 本を読み込む経路の書き込みは BookLoader.load が同じ判定で止める)。
+        if (Recording.of(bookID: bookID, leavesNoRecord: !usesPageListCache) == .kept),
            let cached = await diskCaches.pageLists.pageList(forBookID: bookID), !cached.pages.isEmpty {
             // キャッシュのEntryはpageOrderSourceを持たないため、本体を読まずに分かる情報
             // (bookID=パスの拡張子)から判定する。PDF/EPUBはファイル自身が持つページ順
@@ -277,7 +277,28 @@ final class CoverOverrideController: ObservableObject {
             }
         }
 
-        guard let book = await loadBookForCoverName(bookID: bookID) else { return }
+        // 表示名を求めるためだけに本を読む。**読み終えたらアクセスを閉じる**(使うのはページの
+        // 並びと名前だけで、読み込んだ後に元のファイルへは触らない)。同時に走る数は絞る
+        // (maxConcurrentNameLoadsのコメント参照)。
+        let loadBookForCoverName: MangaBook?
+        if await acquireNameLoadSlot() {
+            defer { nameLoadSlots.release() }
+            // 順番を待っている間に行が画面外へ流れていたら、読まずに戻る(場所を解いている間に流れたときも)。
+            if !Task.isCancelled, let url = await resolveURL(bookID), !Task.isCancelled {
+                let scope = FileSystem.beginAccess(url)
+                defer { scope.end() }
+                let cachesPageList = usesPageListCache
+                let caches = diskCaches
+                loadBookForCoverName = try? await FileSystem.withDeadline {
+                    try await BookLoader.load(from: url, cachesPageList: cachesPageList, caches: caches)
+                }
+            } else {
+                loadBookForCoverName = nil
+            }
+        } else {
+            loadBookForCoverName = nil
+        }
+        guard let book = loadBookForCoverName else { return }
         guard let first = CoverImageResolver.firstPage(of: book.pages, pageOrderSource: book.pageOrderSource, snapshot: snapshot)
         else { return }
         storeCoverName(first.location(inBookAt: book.sourceURL).fullPath, forBookID: bookID, generation: generation)
@@ -370,29 +391,6 @@ final class CoverOverrideController: ObservableObject {
     /// ピッカーが閉じた。開いていたアクセスを閉じる。
     func endCoverPicker(bookID: String) {
         pickerScopedURLByBookID.removeValue(forKey: bookID)?.end()
-    }
-
-    /// 表示名を求めるためだけに本を読む。**読み終えたらアクセスを閉じる**(使うのはページの
-    /// 並びと名前だけで、読み込んだ後に元のファイルへは触らない)。同時に走る数は絞る
-    /// (maxConcurrentNameLoadsのコメント参照)。
-    private func loadBookForCoverName(bookID: String) async -> MangaBook? {
-        guard await acquireNameLoadSlot() else { return nil }
-        defer { nameLoadSlots.release() }
-        // 順番を待っている間に行が画面外へ流れていたら、読まずに戻る(場所を解いている間に流れたときも)。
-        guard !Task.isCancelled, let url = await resolveURL(bookID), !Task.isCancelled else { return nil }
-        let scope = FileSystem.beginAccess(url)
-        defer { scope.end() }
-        let cachesPageList = usesPageListCache
-        let caches = diskCaches
-        return try? await FileSystem.withDeadline {
-            try await BookLoader.load(from: url, cachesPageList: cachesPageList, caches: caches)
-        }
-    }
-
-    /// その本でページ一覧のキャッシュを読むか。シークレットフォルダの本は使わない(書き込みの可否と同じ `Recording.of` ―― 要求 Q38。
-    /// 本を読み込む経路の書き込みは BookLoader.load が同じ判定で止める)。
-    private func cachesPageList(forBookID bookID: String) -> Bool {
-        Recording.of(bookID: bookID, leavesNoRecord: !usesPageListCache) == .kept
     }
 
     /// - Returns: 枠を取れたか。**待っている間に取り消されたら false**(枠は取っていないので返さない)。
@@ -509,20 +507,16 @@ final class CoverOverrideController: ObservableObject {
                 resolvedCoverNames[target] = preferences.effectiveLocale.text("Selected Image")
             }
         } catch {
-            reportCoverFileFailure(fileURL, error: error)
+            // 画像をカバーにできなかったことの知らせ(setCoverFile)。テストの中では、答える役(SheetScripting)が無ければ WindowSheet が
+            // 出さずに終える(以前はここで `isRunningTests` を見て出さなかったので、知らせることをテストで確かめられなかった)。
+            let locale = preferences.effectiveLocale
+            WindowSheet.begin(NSAlert(
+                locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent), error.localizedDescription,
+                .plain(locale.text("OK")))) { _ in }
             return false
         }
         noteCoverDidChange()
         return true
-    }
-
-    /// 画像をカバーにできなかったことの知らせ(setCoverFile)。テストの中では、答える役(SheetScripting)が無ければ WindowSheet が
-    /// 出さずに終える(以前はここで `isRunningTests` を見て出さなかったので、知らせることをテストで確かめられなかった)。
-    private func reportCoverFileFailure(_ fileURL: URL, error: Error) {
-        let locale = preferences.effectiveLocale
-        WindowSheet.begin(NSAlert(
-            locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent), error.localizedDescription,
-            .plain(locale.text("OK")))) { _ in }
     }
 
     /// カバーの上書きを解除し、既定(先頭ページ)に戻す。

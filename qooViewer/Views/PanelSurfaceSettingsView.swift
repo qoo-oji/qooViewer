@@ -11,7 +11,7 @@ import SwiftUI
 ///    `PanelSurface`から機械的に組み立てる(面を足してもここは触らなくてよい)。
 ///    隠していない状態を持つ3面とウェルカム画面には「ウインドウの背後を透かす」、
 ///    自動的に隠れる3面には「表示までの時間」が末尾に加わる(面ごとの分岐は
-///    behindWindowGlassBinding(for:) / revealDelayBinding(for:) が持つ)。
+///    backgroundSection が持つ)。
 /// 2. その面だけが持つもの:
 ///    ・ページ一覧パネル → サムネイルの大きさ・間隔・余白・キャプション・枠の色・
 ///      ホバー拡大・ホイールのスクロール量(thumbnailGridSection)
@@ -38,7 +38,7 @@ struct PanelSurfaceSettingsView: View {
     /// 開いている色の指定ダイアログ。
     @State private var colorPicking: ColorPicking?
 
-    /// 濃さが0%のまま色を選んだときに、代わりに設定する濃さ(setSurfaceTintのコメント参照)。
+    /// 濃さが0%のまま色を選んだときに、代わりに設定する濃さ(backgroundSectionのコメント参照)。
     /// 選んだ色がはっきり分かり、かつすりガラスの質感も残る程度。
     private static let tintOpacityWhenFirstColored: Double = 0.25
 
@@ -62,7 +62,12 @@ struct PanelSurfaceSettingsView: View {
     // MARK: - 背景(すりガラス)
 
     private var backgroundSection: some View {
-        let style = appearance.surfaceStyleBinding(for: surface)
+        // 面を指定したBinding。`ForEach(PanelSurface.allCases)`の中からスライダー等へ直接渡せる。
+        let surface = self.surface
+        let style = Binding(
+            get: { appearance.surfaceStyle(for: surface) },
+            set: { appearance.setSurfaceStyle($0, for: surface) }
+        )
         return Section("Background") {
             SettingsSlider(
                 "Frosted Glass",
@@ -79,7 +84,24 @@ struct PanelSurfaceSettingsView: View {
                 help: "The color only shows once Color Strength is above 0%. Picking a color while it is 0% raises it for you, so you can see what you chose."
             ) {
                 colorPicking = ColorPicking(
-                    titleKey: "Custom Panel Color", initialColor: style.wrappedValue.tintColor, onCommit: setSurfaceTint
+                    titleKey: "Custom Panel Color", initialColor: style.wrappedValue.tintColor, onCommit: { color in
+                        var style = appearance.surfaceStyle(for: surface)
+                        style.tintColor = color
+                        // ユーザー報告: 色を変えても見た目が変わらない。
+                        //
+                        // 原因は不具合ではなく、この2段構えの分かりにくさだった。既定の「背景色の濃さ」は
+                        // 0%(=完全に透明)なので、**色を選んでも1ピクセルも変わらない**。保存も描画も
+                        // 正しく動いているのに、操作の結果が画面のどこにも現れないため、壊れているように見える。
+                        //
+                        // 色をわざわざ選ぶのは「その色にしたい」という明確な意思表示なので、濃さが
+                        // まだ0のときだけ、見える濃さまで上げる。すでに自分で濃さを決めている場合
+                        // (0より大きい)は、その値を尊重して触らない。上げすぎると今度は
+                        // すりガラスが完全に潰れてしまうため、控えめな値にしてある。
+                        if style.tintOpacity == 0 {
+                            style.tintOpacity = Self.tintOpacityWhenFirstColored
+                        }
+                        appearance.setSurfaceStyle(style, for: surface)
+                    }
                 )
             }
             SettingsSlider(
@@ -93,19 +115,37 @@ struct PanelSurfaceSettingsView: View {
             }
             SettingsSlider(
                 "Shadow Behind Text",
-                value: contentShadowLevelBinding(style),
+                // 影の段階(Int)を`SettingsSlider`が扱う`Double`に橋渡しする。段階そのものは整数で
+                // 持っている(`PanelSurfaceStyle.contentShadowLevel`)ので、ここで丸めて往復させる。
+                value: Binding(
+                    get: { Double(style.wrappedValue.contentShadowLevel) },
+                    set: { style.wrappedValue.contentShadowLevel = Int($0.rounded()) }
+                ),
                 in: Double(PanelContentShadow.range.lowerBound)...Double(PanelContentShadow.range.upperBound),
                 step: 1,
                 help: "Outlines the text and icons so they stay readable whatever is behind them — a dark panel color, or a page showing through. 1 is the tightest outline and 5 spreads the most."
             ) { value in
-                PanelContentShadow.displayText(forLevel: Int(value.rounded()), locale: preferences.effectiveLocale)
+                // スライダーの現在値として表示する文字列。0だけ「なし」と言葉で示す
+                // (「0」だと、影の強さが0なのか段階の名前なのかが紛らわしいため)。
+                let level = PanelContentShadow.range.clamping(Int(value.rounded()))
+                return level > 0 ? "\(level)" : preferences.effectiveLocale.text("None")
             }
             // ウインドウの背後(デスクトップ/他のウインドウ)を透かすすりガラスのスイッチ
             // (ユーザー要望)。持つのは、隠していない状態を持つ3面とウェルカム画面だけ
-            // (behindWindowGlassBinding(for:)参照)。**既定はOFF** ―― 従来からのユーザーが
+            // (下)。**既定はOFF** ―― 従来からのユーザーが
             // 設定を変更しなければ見た目が変わらないようにするため(ユーザーの指定。
             // AppPreferences.toolbarDockedGlassのコメント参照)。
-            if let glassEnabled = behindWindowGlassBinding(for: surface) {
+            // 「ウインドウの背後を透かす」スイッチのBinding。隠していない(常に表示の)状態を
+            // 持つ3面と、ウェルカム画面だけが持つ。ページ一覧と浮かぶ表示は常にウインドウ内の
+            // 内容(ページ画像)の上に重なる面なので、背後のウインドウを透かす形は持たない。
+            let glassBinding: Binding<Bool>? = switch surface {
+            case .toolbar: $appearance.toolbarDockedGlass
+            case .progressBar: $appearance.progressBarDockedGlass
+            case .sidePanel: $appearance.sidePanelDockedGlass
+            case .welcome: $appearance.welcomeGlass
+            case .pageList, .overlays: nil
+            }
+            if let glassEnabled = glassBinding {
                 SettingsToggle(
                     "Show What’s Behind the Window",
                     isOn: glassEnabled,
@@ -117,8 +157,17 @@ struct PanelSurfaceSettingsView: View {
             // 自動的に隠れる3面(ツールバー・プログレスバー・サイドパネル)にだけ、
             // 「隠しているとき、端にカーソルを近づけてから表示されるまでの待ち時間」を添える
             // (ユーザーの指示で、面ごとの設定へ統合した)。すりガラスの4項目と
-            // 違って全面に共通ではないので、面ごとの分岐はrevealDelayBinding(for:)が持つ。
-            if let revealDelay = revealDelayBinding(for: surface) {
+            // 違って全面に共通ではないので、面ごとに分ける。
+            // 「表示までの時間」のBinding。自動的に隠れる面だけが持ち、それ以外はnil
+            // (ページ一覧パネルはキー/メニューで開閉するもので、浮かぶ表示は操作の結果として出る
+            // ものなので、どちらもカーソルを端へ近づけて出す仕組みを持たない)。
+            let delayBinding: Binding<Double>? = switch surface {
+            case .toolbar: $appearance.toolbarRevealDelay
+            case .progressBar: $appearance.progressBarRevealDelay
+            case .sidePanel: $appearance.sidePanelRevealDelay
+            case .pageList, .welcome, .overlays: nil
+            }
+            if let revealDelay = delayBinding {
                 SettingsSlider(
                     "Delay Before Showing",
                     value: revealDelay,
@@ -129,40 +178,6 @@ struct PanelSurfaceSettingsView: View {
                 )
             }
         }
-    }
-
-    /// 「表示までの時間」のBinding。自動的に隠れる面だけが持ち、それ以外はnil
-    /// (ページ一覧パネルはキー/メニューで開閉するもので、浮かぶ表示は操作の結果として出る
-    /// ものなので、どちらもカーソルを端へ近づけて出す仕組みを持たない)。
-    private func revealDelayBinding(for surface: PanelSurface) -> Binding<Double>? {
-        switch surface {
-        case .toolbar: $appearance.toolbarRevealDelay
-        case .progressBar: $appearance.progressBarRevealDelay
-        case .sidePanel: $appearance.sidePanelRevealDelay
-        case .pageList, .welcome, .overlays: nil
-        }
-    }
-
-    /// 「ウインドウの背後を透かす」スイッチのBinding。隠していない(常に表示の)状態を
-    /// 持つ3面と、ウェルカム画面だけが持つ。ページ一覧と浮かぶ表示は常にウインドウ内の
-    /// 内容(ページ画像)の上に重なる面なので、背後のウインドウを透かす形は持たない。
-    private func behindWindowGlassBinding(for surface: PanelSurface) -> Binding<Bool>? {
-        switch surface {
-        case .toolbar: $appearance.toolbarDockedGlass
-        case .progressBar: $appearance.progressBarDockedGlass
-        case .sidePanel: $appearance.sidePanelDockedGlass
-        case .welcome: $appearance.welcomeGlass
-        case .pageList, .overlays: nil
-        }
-    }
-
-    /// 影の段階(Int)を`SettingsSlider`が扱う`Double`に橋渡しする。段階そのものは整数で
-    /// 持っている(`PanelSurfaceStyle.contentShadowLevel`)ので、ここで丸めて往復させる。
-    private func contentShadowLevelBinding(_ style: Binding<PanelSurfaceStyle>) -> Binding<Double> {
-        Binding(
-            get: { Double(style.wrappedValue.contentShadowLevel) },
-            set: { style.wrappedValue.contentShadowLevel = Int($0.rounded()) }
-        )
     }
 
     // MARK: - ページ一覧のサムネイル
@@ -470,24 +485,5 @@ struct PanelSurfaceSettingsView: View {
             // (ページ一覧パネルのページのサムネイルのセクションと同じ見出し)。
             Text("Thumbnails")
         }
-    }
-
-    private func setSurfaceTint(_ color: RGBColorValue) {
-        var style = appearance.surfaceStyle(for: surface)
-        style.tintColor = color
-        // ユーザー報告: 色を変えても見た目が変わらない。
-        //
-        // 原因は不具合ではなく、この2段構えの分かりにくさだった。既定の「背景色の濃さ」は
-        // 0%(=完全に透明)なので、**色を選んでも1ピクセルも変わらない**。保存も描画も
-        // 正しく動いているのに、操作の結果が画面のどこにも現れないため、壊れているように見える。
-        //
-        // 色をわざわざ選ぶのは「その色にしたい」という明確な意思表示なので、濃さが
-        // まだ0のときだけ、見える濃さまで上げる。すでに自分で濃さを決めている場合
-        // (0より大きい)は、その値を尊重して触らない。上げすぎると今度は
-        // すりガラスが完全に潰れてしまうため、控えめな値にしてある。
-        if style.tintOpacity == 0 {
-            style.tintOpacity = Self.tintOpacityWhenFirstColored
-        }
-        appearance.setSurfaceStyle(style, for: surface)
     }
 }

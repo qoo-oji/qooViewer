@@ -34,7 +34,14 @@ nonisolated extension FileAccess {
     func move(_ source: URL, to target: URL, replacing: Replacing) throws {
         switch replacing {
         case .never:
-            let code = FileSystem.exclusiveRename(from: source, to: target)
+            // **宛先があれば失敗する改名。** 成功なら 0、失敗ならその errno。
+            //
+            // 素の rename(2) は宛先を黙って上書きする。`renamex_np(RENAME_EXCL)` を使い、**SMB では宛先が無いときに
+            // ENOTSUP が返る**(宛先があるときは EEXIST なので、衝突のケースしか測らないと「動く」と誤認する ――
+            // qooLibrary では共有の中の移動がすべて壊れていた)ので、そのときだけ lstat で確かめてから rename(2)。
+            // 縮退で失うのはアトミック性だけ(lstat と rename の間のマイクロ秒の窓)。
+            var code = renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
+            if code == ENOTSUP || code == EOPNOTSUPP { code = FileSystem.renameCheckingDestinationFirst(from: source, to: target) }
             if code != 0 { throw ItemProblem(errno: code) }
         case .overwriting:
             guard Darwin.rename(source.path, target.path) == 0 else { throw ItemProblem(errno: errno) }
@@ -175,21 +182,8 @@ nonisolated extension FileSystem {
         return lstat(url.path, &info) == 0
     }
 
-    /// **宛先があれば失敗する改名。** 成功なら 0、失敗ならその errno。
-    ///
-    /// 素の rename(2) は宛先を黙って上書きする。`renamex_np(RENAME_EXCL)` を使い、**SMB では宛先が無いときに
-    /// ENOTSUP が返る**(宛先があるときは EEXIST なので、衝突のケースしか測らないと「動く」と誤認する ――
-    /// qooLibrary では共有の中の移動がすべて壊れていた)ので、そのときだけ lstat で確かめてから rename(2)。
-    /// 縮退で失うのはアトミック性だけ(lstat と rename の間のマイクロ秒の窓)。
-    static func exclusiveRename(from source: URL, to target: URL) -> Int32 {
-        if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 { return 0 }
-        let code = errno
-        guard code == ENOTSUP || code == EOPNOTSUPP else { return code }
-        return renameCheckingDestinationFirst(from: source, to: target)
-    }
-
-    /// `exclusiveRename` の縮退経路。**この経路だけを切り離して確かめられるよう internal**
-    /// (非対応のボリュームは衝突時に EEXIST を返すので、exclusiveRename 越しの衝突テストは縮退経路へ入らない)。
+    /// `move` の縮退経路。**この経路だけを切り離して確かめられるよう internal**
+    /// (非対応のボリュームは衝突時に EEXIST を返すので、move 越しの衝突テストは縮退経路へ入らない)。
     static func renameCheckingDestinationFirst(from source: URL, to target: URL) -> Int32 {
         if itemExists(at: target) { return EEXIST }
         return Darwin.rename(source.path, target.path) == 0 ? 0 : errno
@@ -223,7 +217,7 @@ nonisolated extension FileSystem {
 
 nonisolated extension FileAccess {
     /// `url` のあるファイルシステムのパス全体の上限バイト数(`pathconf(_PC_PATH_MAX)`、終端の NUL を含む)。答えないファイルシステム
-    /// (exFAT/FAT は -1)では nil。利用者の項目の操作の下調べ(`FileOperationPreflight.maxPathBytes`)が使う(段 6)。
+    /// (exFAT/FAT は -1)では nil。利用者の項目の操作の下調べ(`FileOperationPreflight.checkFits`)が使う(段 6)。
     func pathLimit(at url: URL) -> Int? {
         let reported = url.withUnsafeFileSystemRepresentation { pointer -> Int in
             guard let pointer else { return -1 }

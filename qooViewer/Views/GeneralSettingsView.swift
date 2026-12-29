@@ -74,7 +74,7 @@ struct GeneralSettingsView: View {
                     help: "Not available while Start in Private Mode is on: nothing is recorded then, so there is no last book to reopen."
                 )
                 // シークレットで起動する設定では、そもそも「前回読んでいた本」が記録されず、
-                // 記録済みのものも意図的に無視する(ContentView.performLaunchActionsIfNeeded
+                // 記録済みのものも意図的に無視する(ContentView.applyWindowLifecycle
                 // 参照)。効かない設定を触れるままにしておくと「壊れている」と受け取られるため、
                 // ここでグレーアウトして理由を吹き出しに置く(吹き出しは 2026-10-04 の監査 ST-15 で足した ―― このコメントだけがあり、
                 // `help:` が無かった)。

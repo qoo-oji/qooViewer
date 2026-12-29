@@ -102,10 +102,6 @@ struct FileBrowserPathBar: NSViewRepresentable {
             return actions.dropDecision(for: info, into: destination)
         }
 
-        func performDrop(_ decision: FileBrowserDropDecision, urls: [URL]) {
-            actions?.performDrop(decision, urls: urls)
-        }
-
         /// ボリュームの入口から今のフォルダまでの成分。起動ボリューム上なら`/`から、
         /// `/Volumes/<名前>/…`ならそのボリュームから始める(Finderのパスバーと同じ)。
         static func components(of folder: URL?, volumes: VolumeTable = FileSystem.volumes()) -> [(url: URL, title: String)] {
@@ -157,7 +153,7 @@ final class FileBrowserPathControl: NSPathControl {
         defer { targetIndex = nil }
         guard let dropCoordinator, let index = componentIndex(at: sender.draggingLocation) else { return false }
         let (decision, urls) = dropCoordinator.dropDecision(for: sender, at: index)
-        dropCoordinator.performDrop(decision, urls: urls)
+        dropCoordinator.actions?.performDrop(decision, urls: urls)
         return decision.isAccepted
     }
 

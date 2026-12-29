@@ -61,35 +61,6 @@ nonisolated struct BookRelocationPlan: Sendable {
         }
         return moves
     }
-
-    /// `knownBookIDs`(どれかのストアに行のある本)のうち、`change` で移ったものの付け替えを組む。
-    /// 手がかりの取り直しはファイルに触るので、**メインアクターの外で呼ぶ**。
-    static func make(knownBookIDs: Set<String>, change: FileSystemChange, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess) -> BookRelocationPlan {
-        var bookIDs: [String: String] = [:]
-        var locators: [String: BookRowAnchors] = [:]
-        // 索引から引く(1 冊につきパスの深さぶんの辞書引き)。以前は記録のある全冊に
-        // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
-        // (2026-10-05 の効率の監査 A3)。
-        let relocator = change.relocator()
-        for old in knownBookIDs {
-            guard let new = relocator.relocatedPath(for: old), new != old else { continue }
-            bookIDs[old] = new
-            let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
-            guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
-            // 付け替え先の手がかりは記録の共通の手順で作る。
-            locators[new] = BookRowAnchors.probe(newURL, access: access)
-        }
-        return BookRelocationPlan(bookIDs: bookIDs, locators: locators)
-    }
-
-    /// 2 つの計画を合わせる(`BookRecordRelocator.apply` が、計画を作っている間に増えた行のぶんを足す。2026-10-04 のレビューの R4-1)。
-    /// 同じ古い bookID が両方にあれば、こちらのものを残す(同じ変更から作るので行き先は同じ)。
-    func merging(_ other: BookRelocationPlan) -> BookRelocationPlan {
-        BookRelocationPlan(
-            bookIDs: bookIDs.merging(other.bookIDs) { mine, _ in mine },
-            locators: locators.merging(other.locators) { mine, _ in mine }
-        )
-    }
 }
 
 /// **フォルダの本のページの鍵は絶対パス**(`PageRef.sortKey`。BookLoader.collectPages ―― 中の書庫・PDF のページも、その書庫の絶対パスが頭に付く)。

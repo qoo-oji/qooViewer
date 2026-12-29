@@ -129,26 +129,215 @@ enum LibraryImportExportService {
         await stores.metadataRules.waitUntilLoaded()
 
         if selection.contains(.bookmarks) {
-            let (bookmarks, skipped) = await exportBookmarks(
-                stores: stores,
-                cachesPageList: cachesPageList
-            )
+            let exportBookmarks: ([ExportedBookmarkEntry], [String])
+            do {
+                var result: [ExportedBookmarkEntry] = []
+                var skipped: [String] = []
+                for group in stores.bookmarks.groups {
+                    // 行(SwiftData のモデル)は**待つ前に値へ写す**(2026-10-25 のハング・クラッシュの監査 A6-4)。下の loadBook は本を
+                    // 読み込むので数秒待ちうる。その間にこの本のブックマークが消される(ビューアのトグル・編集ウインドウ・「差し替わった本」の
+                    // 片付け)と、待った後に消えた行を読んで落ちうる。ほかの書き出し(読書位置・レイアウト・コレクション)は先に写していた。
+                    let bookmarks = stores.bookmarks.bookmarks(forBookID: group.bookID)
+                        .sorted { $0.pageIndex < $1.pageIndex }
+                        .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
+                    guard !bookmarks.isEmpty else { continue }
+                    // この本の識別子と名前は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
+                    let anchors = stores.bookmarks.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]
+                    var fileNodeIdentifier = anchors?.fileNodeIdentifier
+                    guard let book = await loadBook(
+                        bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
+                        stores: stores,
+                        cachesPageList: cachesPageList, makesBookmark: false
+                    ).book else {
+                        // 本を読み込めない(見つからない・ボリュームが繋がっていない・ファイルでない本)ときも、鍵を持つ行は記録の鍵のまま運ぶ
+                        // (読書状態と同じ形。2026-12-21 ―― 以前は外していた)。鍵の無い古い行(1.36 以前)は本が無いと鍵へ直せないので落とし、
+                        // その本を「見つからなかったファイル」に並べる。
+                        if bookmarks.contains(where: { $0.pageKey == nil }) { skipped.append(group.bookID) }
+                        let entries = bookmarks.compactMap { bookmark in
+                            bookmark.pageKey.map { ExportedBookmark(page: $0, name: bookmark.name) }
+                        }
+                        guard !entries.isEmpty else { continue }
+                        result.append(ExportedBookmarkEntry(
+                            bookID: group.bookID, name: anchors?.name, bookmarks: entries).identified(by: fileNodeIdentifier))
+                        continue
+                    }
+                    // ユーザー要望(後方互換性): この本のブックマークに1件も識別子が無かった場合でも、
+                    // 本自体は(パスなどを手がかりに)実際に読み込めている=実在が確認できているため、
+                    // 今読み込めたbook.sourceURLから識別子を取得し直し、書き出すJSONに含める。
+                    // ついでにDB側の該当行にも補完しておく(ItemRecords.backfill 参照。
+                    // 次回以降のエクスポートで再び同じ手間をかけずに済む)。
+                    // 識別子は読み込みと一緒に FileSystem の上で求めてある(`loadBook` の `sourceFacts`)。
+                    if fileNodeIdentifier == nil {
+                        fileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
+                        if let fileNodeIdentifier {
+                            stores.bookmarks.itemRecords.backfill(group.bookID, identifier: fileNodeIdentifier, recording: .kept)  // 行のある本の記録を補うだけ
+                        }
+                    }
+                    let settings = stores.layouts.bookLayoutSettings(forBookID: group.bookID)
+                    let excludedKeys = stores.layouts.excludedPageKeys(forBookID: group.bookID)
+                    // 鍵を持っていればそれが権威(Bookmark.pageKey参照)。持っていない古い行だけ、
+                    // 番号から引く ―― ただしその番号は**従来順**で記録されているため、今の実効順で
+                    // 引くと別のページの鍵を書き出してしまう(BookExportViewModel.prepareの
+                    // 同種の変換と同じ規則。あちらに施した修正がここだけ漏れていた)。
+                    let legacyOrderedKeys = EffectivePageOrder.legacyOrderedPageKeys(
+                        for: book, pageOrderOverride: settings?.pageOrderOverride, excludedKeys: excludedKeys
+                    )
+                    var entries: [ExportedBookmark] = []
+                    for bookmark in bookmarks {
+                        if let key = bookmark.pageKey {
+                            entries.append(ExportedBookmark(page: key, name: bookmark.name))
+                            continue
+                        }
+                        guard legacyOrderedKeys.indices.contains(bookmark.pageIndex) else { continue }
+                        entries.append(ExportedBookmark(page: legacyOrderedKeys[bookmark.pageIndex], name: bookmark.name))
+                    }
+                    guard !entries.isEmpty else { continue }
+                    result.append(
+                        ExportedBookmarkEntry(
+                            bookID: group.bookID,
+                            name: anchors?.name,
+                            bookmarks: entries
+                        ).identified(by: fileNodeIdentifier)
+                    )
+                }
+                exportBookmarks = (result, skipped)
+            }
+            let (bookmarks, skipped) = exportBookmarks
             file.bookmarks = bookmarks
             result.skippedBookmarkBookIDs = skipped
         }
         if selection.contains(.layouts) {
-            let (layouts, skipped) = await exportLayouts(stores: stores)
+            // レイアウト設定はpageKeyをそのまま使うため、本を読み込み直す必要が無く軽量に書き出せる。
+            //
+            // ユーザー要望(後方互換性): 識別子を持たない古いBookLayoutSettings行についても、
+            // 記録の手がかり(`ItemStatus.trackedURL`。FileSystem の上)でファイルの実在が確認できる場合は、そこから
+            // 改めて識別子を取得してJSONに含める(ついでにDB側にも補完しておく。exportBookmarksの
+            // 同種の処理と同じ理由)。返るのは在ると確かめた場所だけなので、ここで本自体を読み込み直す(BookLoader)必要は無い。
+            //
+            // 存在の確かめと識別子の取得は、まとめて `FileSystem` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで解いていた)。
+            let exportLayouts: ([ExportedBookLayoutEntry], [String])
+            do {
+                // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
+                var entries: [ExportedBookLayoutEntry] = []
+                // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
+                let anchors = stores.layouts.records.anchorsNow(for: Array(stores.layouts.layoutBookIDs))
+                for bookID in stores.layouts.layoutBookIDs {
+                    let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
+                    let overrides = stores.layouts.pageOverrides(forBookID: bookID)
+                    let rotations = stores.layouts.pageRotations(forBookID: bookID)
+                    guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
+
+                    var pages: [String: ExportedPageState] = [:]
+                    for override in overrides {
+                        pages[override.pageKey] = ExportedPageState(state: override.state.rawValue)
+                    }
+                    entries.append(
+                        ExportedBookLayoutEntry(
+                            bookID: bookID,
+                            name: anchors[bookID]?.name,
+                            layout: ExportedBookLayout(
+                                readingDirection: settings?.readingDirectionOverride?.stableID,
+                                forcedDisplayMode: settings?.forcedDisplayMode?.stableID,
+                                pageOrder: settings?.pageOrderOverride,
+                                pages: pages.isEmpty ? nil : pages,
+                                rotations: rotations.isEmpty ? nil : rotations
+                            )
+                        ).identified(by: anchors[bookID]?.fileNodeIdentifier)
+                    )
+                }
+                // ユーザー要望: ファイルが見つからなかった本のパスを、書き出しの画面の下にまとめて出すために
+                // 集めておく(レイアウト設定自体は従来通り、実ファイルの有無に関わらずエクスポートする)。
+                var skipped: [String] = []
+                // 応答しない場所の本は「見つからなかった」に並べない。
+                for case (let index, let result?) in await StoredBookLocator.identify(entries.map(\.bookID), records: stores.layouts.records).enumerated() {
+                    if let identifier = result.identifier { entries[index].fileNodeIdentifier = identifier }
+                    // 「見つからなかったファイル」に並べるのは鍵がファイルを指す本だけ(StackNest から渡された本は置き場所を持たない)。
+                    if !result.isFound, PlaceKey.pointsToFile(entries[index].bookID) { skipped.append(entries[index].bookID) }
+                }
+                exportLayouts = (entries, skipped)
+            }
+            let (layouts, skipped) = exportLayouts
             file.layouts = layouts
             result.skippedLayoutsBookIDs = skipped
         }
         if selection.contains(.metadata) {
-            file.metadata = exportMetadata(stores: stores)
+            // 登録済みのメタデータをすべて書き出す。
+            //
+            // 他のカテゴリと違い「ファイルが見つからなかった本」を集めていない(ExportResultへも
+            // 積まない)。メタデータは本の中身に一切依存しない情報で、書き出すために実ファイルを
+            // 開く必要が無く、ファイルが今そこにあるかどうかは書き出せるかどうかに影響しないため。
+            let rows = stores.metadata.allMetadata()
+            // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで(読書位置・ブックマーク・レイアウトと同じ)。
+            let anchors = stores.metadata.records.anchorsNow(for: rows.map(\.bookID))
+            file.metadata = rows
+                .map { ExportedBookMetadataEntry($0, identifier: anchors[$0.bookID]?.fileNodeIdentifier) }
+                // 出力の並びを安定させる(allMetadata()は辞書の値のため順不同)。同じ内容の
+                // ライブラリから書き出したJSONが毎回同じ並びになり、差分を取りやすい。
+                .sorted { $0.bookID < $1.bookID }
         }
         if selection.contains(.metadataRules) {
             file.metadataRules = stores.metadataRules.exportableRulesBundle
         }
         if selection.contains(.collections) {
-            file.libraries = await exportCollections(stores: stores)
+            // ライブラリ → コレクション → 本を、ストアの公開APIだけを経由して書き出す。
+            //
+            // レイアウトと違い「ファイルが見つからなかった本」を`ExportResult`へ積まない ―― 参考情報
+            // (パス・タイトル・追加日時)だけで書き出せるうえ、書き出しのたびに全冊ぶんのブックマーク
+            // 解決を走らせると、未接続のボリューム上の本があるだけで1件あたり秒単位ブロックしうる。
+            // 識別子を持たない古い行についてだけ、実体を1回探して補完する(exportLayoutsの同種の
+            // 処理と同じ理由)。
+            //
+            // 並びは追加日時の昇順で固定する。同じ内容のライブラリから書き出したJSONが毎回同じ並びに
+            // なり、差分を取りやすい(buildExportFileがbookID順に揃えているのと同じ理由)。
+            //
+            // 識別子を持たない行の実体探しと識別子の取得は、まとめて `FileSystem` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで
+            // 解いていた)。
+            // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。識別子の欄は後から埋める。
+            var missing: [(path: [Int], bookID: String)] = []
+            var libraries: [ExportedLibrary] = []
+            // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
+            let anchors = stores.collections.records.anchorsNow(for: Array(stores.collections.knownBookIDs))
+            for library in stores.collections.libraries {
+                var collections: [ExportedCollection] = []
+                // 並びそのものには指定を効かせない(applyingPins: false)。ここは差分を取りやすく
+                // するための固定の並びで、画面の見え方とは別物。
+                for collection in stores.collections.collections(in: library, sort: .dateAddedAscending, applyingPins: false) {
+                    var books: [ExportedCollectionBook] = []
+                    for item in stores.collections.items(in: collection, sort: .dateAddedAscending) {
+                        let identifier = anchors[item.bookID]?.fileNodeIdentifier
+                        if identifier == nil, anchors[item.bookID]?.bookmarkData != nil {
+                            missing.append(([libraries.count, collections.count, books.count], item.bookID))
+                        }
+                        books.append(ExportedCollectionBook(bookID: item.bookID, title: item.title, addedAt: item.addedAt).identified(by: identifier))
+                    }
+                    collections.append(ExportedCollection(
+                        name: collection.name,
+                        createdAt: collection.createdAt,
+                        autoFolderPath: collection.autoFolderPath,
+                        autoFolderSyncs: collection.isSynced ? true : nil,
+                        books: books
+                    ))
+                }
+                libraries.append(ExportedLibrary(
+                    // 既定のライブラリは表示言語の見出しで書き出す(DBの文字列は表示に使って
+                    // いないため。LibraryRow.displayName参照)。
+                    name: library.displayName(language: AppLanguage.currentLocale),
+                    usesDefaultName: library.usesDefaultName,
+                    coverAspectRatio: library.coverAspectRatio.rawValue,
+                    coverCropAnchor: library.coverCropAnchor.rawValue,
+                    coverFit: library.coverFit.rawValue,
+                    // 常に先頭/末尾の指定は**名前で**書き出す(ExportedLibrary.pinnedFirstCollection)。
+                    pinnedFirstCollection: stores.collections.pinnedFirstCollection(in: library)?.name,
+                    pinnedLastCollection: stores.collections.pinnedLastCollection(in: library)?.name,
+                    collections: collections
+                ))
+            }
+            for (pending, found) in zip(missing, await StoredBookLocator.identify(missing.map(\.bookID), records: stores.collections.records)) {
+                guard let identifier = found?.identifier else { continue }
+                let (l, c, b) = (pending.path[0], pending.path[1], pending.path[2])
+                libraries[l].collections[c].books[b].fileNodeIdentifier = identifier
+            }
+            file.libraries = libraries
         }
         if selection.contains(.readingStates) {
             // 読書位置をすべて書き出す。`BookReadingState` はファイルノード識別子を持たないので、
@@ -185,7 +374,13 @@ enum LibraryImportExportService {
             file.readingStates = entries.sorted { $0.bookID < $1.bookID }
         }
         if selection.contains(.smartLibrary) {
-            file.smartLibrary = exportSmartLibrary(stores: stores)
+            var pins: [String: [SmartFacetValue]] = [:]
+            for (field, values) in stores.smartLibrary.pins where !values.isEmpty {
+                pins[field.rawValue] = values
+            }
+            file.smartLibrary = ExportedSmartLibrary(
+                shelves: stores.smartLibrary.shelves, folderPaths: stores.smartLibrary.folders.map(\.path), pins: pins
+            )
         }
         if selection.contains(.fileBrowser) {
             file.fileBrowser = ExportedFileBrowser(
@@ -200,26 +395,6 @@ enum LibraryImportExportService {
             file.secretFolders = stores.secretFolders?.folders
         }
         return (file, result)
-    }
-
-    // MARK: - JSONの読み書き
-
-    /// 符号化はここ(メイン。JSON の型の `Codable` はメインに分離されている)、書き込みは FileSystem の上で(保存先が応答しない共有でも
-    /// メインを止めない。2026-10-05 の効率の監査 A4)。`FileItems.place` で置く(計画 fs-commonization の表 2 の 14 ――
-    /// 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
-    /// - Parameter fileItems: 置く窓口(アプリは `.shared`。テストは自前のもの)。
-    static func write(_ file: QooLibraryExportFile, to url: URL, placingWith fileItems: FileItems) async throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(file)
-        try await fileItems.place(data, at: url)
-    }
-
-    /// 読み込みは FileSystem の上で、復号はここ(メイン)で(`write` と同じ分け方。2026-10-11 の規約監査 ―― 以前はパネルの完了ハンドラ
-    /// から同期で読み、選んだファイルが応答しない共有の上だとメインが止まった)。
-    static func read(from url: URL) async throws -> QooLibraryExportFile {
-        let data = try await FileSystem.run { access in try access.read(url) }
-        return try JSONDecoder().decode(QooLibraryExportFile.self, from: data)
     }
 
     // MARK: - インポート: 方針・結果
@@ -301,12 +476,224 @@ enum LibraryImportExportService {
             summary.importedSecretFolderCount = store.importBackup(paths: secretFolders, replacingExisting: false)
         }
 
-        if let libraries = file.libraries, policy(.collections) != .ignore {
-            await applyCollections(
-                libraries, policy: policy(.collections),
-                stores: stores,
-                summary: &summary
-            )
+        // ライブラリ → コレクション → 本を取り込む。
+        //
+        // - overwrite: 既存のライブラリ・コレクション・登録をすべて消してから入れ直す
+        //   (カバー画像のファイルも消える)。
+        // - merge: 同じ名前のライブラリ/コレクションがあればそこへ合流し、無ければ作る。
+        //   同じコレクションに同じ本は入らない(CollectionStore.addがパス・iノードで弾く)。
+        //
+        // 取り込んだ本のカバーは`CollectionCoverStatus.pending`のまま置く。実際の抽出は
+        // ウェルカム画面の`CollectionCoverExtractor.refill()`が行う ―― 取り込みの最中に
+        // 全冊ぶんの本を開き始めると、件数によっては終わりが見えなくなるため。
+        //
+        // ■ 本の場所の解決は、先にまとめてメインアクターの外で行う(監査で指摘 2026-09-13)
+        // 以前は本1冊ごとに、メインアクター上で各ストアのブックマークを解決して存在を確かめ、
+        // さらにブックマークを作り直していた。数千冊のJSONで、到達できないボリュームを指す
+        // ブックマークが混ざると、1冊あたり秒単位でメインが止まり、取り込み中の表示すら出ない。
+        // いまは(1)メインで各ストアから**ブックマークのバイト列だけ**を集め(bookLocatorHints)、
+        // (2)解決・存在確認・ブックマークの生成を外で済ませ(makePendingItems)、(3)メインへ
+        // 戻って行を作る。
+        //
+        // 手がかりは**上書きで消す前に**集める。以前は消してから探していたので、コレクション自身の
+        // 登録の手がかりが上書きのときには必ず空振りしていた(いまは項目ごとの記録 ―― 窓口 C ―― で、行を消しても残る)。
+        //
+        // **`libraries`が空なら何もしない**(上書きでも消さない)。アプリ自身は必ずライブラリを
+        // 1つ以上書き出す(CollectionStore.reload)ので、空の配列は手で編集した
+        // ファイルにしか現れない。そこへ前のファイルで選んだ「上書き」が残っていると、何も
+        // 取り込まれないまま全コレクションと表紙が消えていた(監査で指摘 2026-09-13)。
+        let collectionsPolicy = policy(.collections)
+        collections: if let libraries = file.libraries, collectionsPolicy != .ignore, !libraries.isEmpty {
+            // (1) 手がかりを集める(メイン。DBを読むだけ)。本はJSONの並びどおりに平らに並べ、
+            //     どのコレクションの何冊目からかを控えておく ―― 下のループはライブラリを作れずに
+            //     飛ばすことがあるので、順に読み出す形にするとそこから先が1冊ずつずれる。
+            var hints: [BookLocatorHints] = []
+            var startIndexByCollection: [CollectionPosition: Int] = [:]
+            // 手がかりは項目ごとの記録(窓口 C。コレクションの本の手がかりも同じ記録)。
+            let records = stores.collections.records
+            for (libraryIndex, exportedLibrary) in libraries.enumerated() {
+                for (collectionIndex, exportedCollection) in exportedLibrary.collections.enumerated() {
+                    startIndexByCollection[CollectionPosition(library: libraryIndex, collection: collectionIndex)] = hints.count
+                    for book in exportedCollection.books {
+                        hints.append(bookLocatorHints(
+                            bookID: book.bookID, fileNodeIdentifier: book.fileNodeIdentifier, records: records
+                        ))
+                    }
+                }
+            }
+            // (2) 解決と登録の材料づくり(外)。本は最後に(作り終えてから (3) まで待たない)。
+            // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
+            // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
+            // マウントの一覧は MNT_NOWAIT で、応答しない共有でも止まらない。
+            let mounts = FileSystem.volumes()
+            let candidates = Array(Set(libraries.flatMap { $0.collections.compactMap(\.autoFolderPath) }.filter { !$0.isEmpty }))
+            // 有無の確かめも外で(表 2 の 5)。
+            let folders = await FileSystem.each(candidates, at: \.self) { path, access -> CollectionStore.AutoFolder? in
+                guard BackupFolderPaths.shouldImport(path, mounts: mounts, access: access) else { return nil }
+                return .canonicalBlocking(URL(fileURLWithPath: path, isDirectory: true), mounts: mounts, access: access)
+            }
+            var autoFolders: [String: CollectionStore.AutoFolder] = [:]
+            for case (let path, let folder??) in zip(candidates, folders) { autoFolders[path] = folder }
+            let resolved = await makePendingItems(for: hints)
+
+            // 応答しない場所の本は「見つからない」と区別する。**上書きでは、1 冊でもあれば何もしない** ―― 消してから入れ直すので、入れられない本の
+            // 分だけコレクションが減る(応答が戻ってから読み込み直せばよい)。
+            summary.collectionsNotRespondingPaths = zip(hints, resolved).filter { $1 == nil }.map(\.0.bookID)
+                + zip(candidates, folders).filter { $1 == nil }.map(\.0)
+            if collectionsPolicy == .overwrite, !summary.collectionsNotRespondingPaths.isEmpty {
+                summary.didKeepCollections = true
+                break collections
+            }
+
+            // (3) ここからメイン。
+            if collectionsPolicy == .overwrite {
+                stores.collections.deleteAll()
+            }
+            // 上書きの後始末に使う(下の「空のライブラリを片付ける」参照)。
+            var touchedLibraryIDs: Set<UUID> = []
+
+            for (libraryIndex, exportedLibrary) in libraries.enumerated() {
+                guard let name = exportedLibrary.name.nonBlank else { continue }
+                // 同名のライブラリがあれば合流する。JSON側に同名のライブラリが2つあった場合も、
+                // 2つ目は1つ目へ合流する(createLibraryが重複を作らないため)。
+                let library: LibraryRow
+                // その名前そのもののグループがあれば、そちらへ(利用者が「ライブラリ」と名付けたグループがあるなら、古い JSON の
+                // 「ライブラリ」は既定のグループではなくそこへ入る)。無ければ、既定のグループは全言語の既定名と以前の既定名で
+                // 合流させる ―― 英語環境で書き出した既定のグループが、日本語環境の既定のグループへ入るように
+                // (LibraryRow.importMergeNames)。
+                let exact = stores.collections.libraries.first {
+                    !$0.usesDefaultName && $0.name.nonBlank == name
+                }
+                // 既定のグループかどうかが JSON に書いてあれば(2026-12-05 から。ExportedLibrary.usesDefaultName)、それで決める:
+                // 既定のグループなら手元の既定のグループへ、そうでなければ名前そのもののグループにだけ合流する。書いていない
+                // 古い JSON は、名前で決める。
+                let merged: LibraryRow? = switch exportedLibrary.usesDefaultName {
+                case true?: stores.collections.libraries.first(where: \.usesDefaultName) ?? exact
+                case false?: exact
+                case nil: exact ?? stores.collections.libraries.first(where: { $0.importMergeNames.contains(name) })
+                }
+                if let existing = merged {
+                    library = existing
+                } else if let created = stores.collections.createLibrary(name: name) {
+                    library = created
+                    summary.collectionsImportedLibraries += 1
+                } else if let occupant = stores.collections.libraries.first(where: { $0.occupiedNames.contains(name) }) {
+                    // その名前では作れない = 既定のグループが塞いでいる名前(利用者が「コレクショングループ」と名付けていたグループ。
+                    // 11 回目のコードレビュー: 黙って読み飛ばし、そのグループのコレクションが全部落ちた)。塞いでいるグループへ入れる。
+                    library = occupant
+                } else {
+                    continue
+                }
+                touchedLibraryIDs.insert(library.id)
+                // カバーの見せ方はJSONにあるときだけ上書きする(古いJSON・未知の値では触らない)。
+                // 合流先が既存のライブラリでも書き替える ―― 保存データの取り込みは「向こうの状態を
+                // 再現する」ものなので、名前だけ合流させて見た目が元のまま、では復元にならない。
+                let importedAspect = exportedLibrary.coverAspectRatio
+                    .flatMap(CoverAspectRatio.init(rawValue:))
+                let importedAnchor = CoverCropAnchor.stored(exportedLibrary.coverCropAnchor)
+                let importedFit = exportedLibrary.coverFit.flatMap(CoverFit.init(rawValue:))
+                if importedAspect != nil || importedAnchor != nil || importedFit != nil {
+                    stores.collections.setCoverAppearance(
+                        library, aspectRatio: importedAspect, anchor: importedAnchor, fit: importedFit
+                    )
+                }
+
+                for (collectionIndex, exportedCollection) in exportedLibrary.collections.enumerated() {
+                    guard let collectionName = exportedCollection.name.nonBlank,
+                          let startIndex = startIndexByCollection[
+                              CollectionPosition(library: libraryIndex, collection: collectionIndex)
+                          ]
+                    else { continue }
+
+                    var pending: [CollectionStore.PendingItem] = []
+                    var resolvedPaths: Set<String> = []
+                    for (offset, book) in exportedCollection.books.enumerated() {
+                        // (2)で解決済み。
+                        //
+                        // ユーザー要望: JSONのファイルパスは参考情報。まずファイルノード識別子を
+                        // 手がかりに、ローカルに保存済みのセキュリティスコープ付きブックマークから
+                        // 現在のURLを解決する(bookLocatorHints参照)。
+                        guard let answer = resolved[startIndex + offset] else { continue }
+                        guard let item = answer else {
+                            summary.collectionsSkippedBookIDs.append(book.bookID)
+                            continue
+                        }
+                        guard !resolvedPaths.contains(item.url.path) else { continue }
+                        pending.append(item)
+                        resolvedPaths.insert(item.url.path)
+                    }
+                    // 1冊も見つからなかったコレクションは作らない(空のコレクションは作らない
+                    // というアプリ全体の方針。CollectionStore.createCollection参照)。**フォルダと同期するコレクションは別**
+                    // (4 回目のコードレビュー): フォルダが空でも在るコレクションなので、読み込めるフォルダがあれば本が無くても
+                    // 作る(中身は同期が入れる。作らないと、空のフォルダと同期していたコレクションが復元されない)。
+                    let restoresEmptySynced = exportedCollection.autoFolderSyncs == true
+                        && exportedCollection.autoFolderPath.map { autoFolders[$0] != nil } == true
+                    guard !pending.isEmpty || restoresEmptySynced else { continue }
+
+                    if let existing = stores.collections.collections(in: library, sort: .nameAscending)
+                        .first(where: {
+                            $0.name.nonBlank == collectionName
+                        }) {
+                        // フォルダと同期している既存のコレクションへは足さない(ほかの入口と同じ。足しても、フォルダに無い本は
+                        // 同期がすぐ外す ―― 2 回目のコードレビュー: 「N 冊読み込みました」と食い違った)。数にも入れない。
+                        if !existing.isSynced, !pending.isEmpty {
+                            summary.collectionsImportedBooks += stores.collections.add(pending, to: existing).count
+                        }
+                        // 既にあるコレクションへ混ぜる場合は、**こちらの設定を上書きしない**
+                        // (まだ設定されていないときだけ入れる)。JSONを追加で取り込んだだけで、
+                        // 手元で決めた自動登録フォルダが差し替わるのは筋が通らない。
+                        if existing.autoFolderPath == nil {
+                            // 既にあるコレクションへは、同期の印は入れない(手元で集めた本が、読み込んだだけで外れる。
+                            // 2026-12-05 のコードレビュー)。フォルダだけ入れる(足すだけ)。
+                            applyAutoFolder(
+                                exportedCollection, to: existing, stores: stores, autoFolders: autoFolders, allowsSync: false)
+                        }
+                    } else if let created = stores.collections.createCollection(
+                        // 同期するコレクションにも、見つかった本はそのまま入れる(フォルダの外の本は、同期の確認の一覧で尋ねる ――
+                        // ここで絞ると、リンク越しのフォルダ・読み込まれなかったフォルダで本が落ちる。docs/08)。
+                        name: collectionName, in: library, items: pending,
+                        allowsEmpty: restoresEmptySynced
+                    ) {
+                        summary.collectionsImportedCollections += 1
+                        summary.collectionsImportedBooks += stores.collections.items(in: created).count
+                        applyAutoFolder(
+                            exportedCollection, to: created, stores: stores, autoFolders: autoFolders, allowsSync: true)
+                    }
+                }
+
+                // 常に先頭/末尾の指定は、そのライブラリのコレクションを作り終えてから名前で
+                // 引き直して設定する(apply参照)。
+                // JSONに書かれていた「常に先頭/末尾に表示するコレクション」を設定する
+                // (ExportedLibrary.pinnedFirstCollection参照。ユーザー要望 2026-09-10)。
+                //
+                // **名前で引き直す** ―― 取り込み側ではコレクションのidが作り直されるため。書かれていない、
+                // あるいはその名前のコレクションが取り込み先に無い(本が1冊も見つからず作られなかった等)
+                // ときは何もしない。「JSONにあるときだけ上書きする」というライブラリの設定の扱いに揃えて
+                // あり(カバーの見せ方と同じ)、手元の指定を黙って消すことはない。
+                func resolve(_ name: String?) -> CollectionRow? {
+                    guard let trimmed = name?.nonBlank
+                    else { return nil }
+                    return stores.collections.collections(in: library).first {
+                        $0.name.nonBlank == trimmed
+                    }
+                }
+                if let first = resolve(exportedLibrary.pinnedFirstCollection) {
+                    stores.collections.setPinnedCollection(first, atStart: true, in: library)
+                }
+                if let last = resolve(exportedLibrary.pinnedLastCollection) {
+                    stores.collections.setPinnedCollection(last, atStart: false, in: library)
+                }
+            }
+
+            // 上書きのときだけ: 取り込み先にならなかった空のライブラリを片付ける。
+            // deleteAll()の直後にCollectionStore.reload()が「ライブラリは必ず1つ以上」を保つため
+            // 既定の「Library」を作り直しており、JSON側にその名前が無いと空のまま残ってしまう。
+            if collectionsPolicy == .overwrite {
+                for library in stores.collections.libraries
+                where !touchedLibraryIDs.contains(library.id) && stores.collections.collections(in: library).isEmpty {
+                    stores.collections.delete(library)
+                }
+            }
         }
         // レイアウト(除外・並べ替え)を必ずブックマークより先に取り込む。
         //
@@ -359,9 +746,17 @@ enum LibraryImportExportService {
         if let smart = file.smartLibrary, policy(.smartLibrary) != .ignore {
             // フォルダの有無はメインの外で(BackupFolderPaths。表 2 の 5)。
             let importable = await BackupFolderPaths.importable(smart.folderPaths.map { PlaceKey.spelling(of: $0) })
+            // 書き出した形(欄の `rawValue` → 値)を、ストアの形へ。知らない欄は捨てる。
+            let pins = smart.pins
+            var result: [SmartFacetField: [SmartFacetValue]] = [:]
+            for (key, values) in pins {
+                guard let field = SmartFacetField(rawValue: key) else { continue }
+                result[field] = values
+            }
+            let decodePins = result
             let added = stores.smartLibrary.importBackup(
                 shelves: smart.shelves, folderPaths: smart.folderPaths,
-                pins: decodePins(smart.pins), replacingExisting: policy(.smartLibrary) == .overwrite, importable: importable
+                pins: decodePins, replacingExisting: policy(.smartLibrary) == .overwrite, importable: importable
             )
             summary.smartLibraryImportedShelves += added.shelves
             summary.smartLibraryImportedFolders += added.folders

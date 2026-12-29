@@ -58,6 +58,9 @@ extension AppStores {
         /// アプリ本体が使う値。テストホストとして起動したときは、共有の状態に触る配線を外す(以前の `init()` と同じ)。
         static func live() -> Dependencies {
             let isRunningTests = RuntimeEnvironment.isRunningTests
+            // アプリの Info.plist から(キーが無ければ nil)。
+            let connectorServiceName = (Bundle.main.object(
+                forInfoDictionaryKey: NetworkVolumeConnectorClient.serviceNameInfoKey) as? String).flatMap { $0.isEmpty ? nil : $0 }
             return Dependencies(
                 modelContainer: QooViewerApp.modelContainer,
                 defaults: .app,
@@ -93,7 +96,7 @@ extension AppStores {
                 // テストの中で走る実物のアプリでは動かさない(開発機の本物のよく使う項目を読み、名前を変え、本物のキャッシュに書くため)。
                 startsBackgroundServices: !isRunningTests,
                 // テストの中で走る実物のアプリでは LAN を探さない(ローカルネットワークの許可の確認を出さない)。
-                networkVolumeConnector: isRunningTests ? nil : NetworkVolumeConnectorClient.fromMainBundle()
+                networkVolumeConnector: isRunningTests ? nil : connectorServiceName.map(NetworkVolumeConnectorClient.init(serviceName:))
             )
         }
     }

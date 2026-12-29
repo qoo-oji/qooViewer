@@ -54,7 +54,7 @@ nonisolated enum DirectoryBrowser {
         /// `containsImageFile && !containsSubdirectory`が「行き止まりの本」(画像しか入って
         /// いないフォルダ)を表す。サイドパネルのフォルダ行をクリックしたとき、中へ移動する
         /// (先にサブフォルダがある)か、移動せずその場で本として開く(行き止まり)かを
-        /// この組み合わせで決める(SidePanelView.handleFolderClickのコメント参照)。
+        /// この組み合わせで決める(SidePanelView.folderSectionのコメント参照)。
         /// containsImageFileと同じ1回の列挙で確定させる(I/Oは増えない)。
         let containsSubdirectory: Bool
 
@@ -93,7 +93,24 @@ nonisolated enum DirectoryBrowser {
     static func listing(in directory: URL, sort: FolderBrowserSort, access: borrowing FileAccess) throws -> Listing {
         let children = try access.list(directory, ListOptions(childFailure: .fail), FileBrowserListing.listedFields)
         var kindCache: [String: String] = [:]
-        let entries = children.compactMap { makeEntry(for: $0.url, info: $0.info, in: directory, kindCache: &kindCache, access: access) }
+        let entries = children.compactMap {
+            // 1件ぶんのEntryを組み立てる。開けない形式のファイルはここでnilを返して一覧から落とす
+            // (フォルダは中身に関わらず常に残す。この型の冒頭のコメント参照)。表示名・大きさ・種類・日付はファイルブラウザの行と同じ組み立て
+            // (`FileBrowserListing.makeEntry`。2026-12-18 にまとめた ―― .claude/plans/duplicate-implementations-audit-2026-12-18.md の B13)で、
+            // ここで足すのは「直下に画像・サブフォルダがあるか」と絞り込みの鍵だけ。
+            let makeEntry: Entry?
+            let url = $0.url
+            let values: ItemInfo? = $0.info
+            // パッケージ(.app・.rtfd など)は本でも本棚でもないので並べない(2026-09-22 の監査。フォルダとして並べていたので、棚を開くと
+            // 中へ降りて .app の中の画像を本として開くことがあった ―― ShelfFolderResolver.firstBook)。
+            if values?.isPackage == true {
+                makeEntry = nil
+            } else {
+                let base = FileBrowserListing.makeEntry(url, info: values, kindCache: &kindCache, access: access)
+                makeEntry = entry(from: base, in: directory, access: access)
+            }
+            return makeEntry
+        }
         let containsImageFile = children.contains { isImageFile($0.name) }
         return Listing(entries: sortedEntries(entries, sort: sort), containsImageFile: containsImageFile)
     }
@@ -108,20 +125,6 @@ nonisolated enum DirectoryBrowser {
         try await FileBrowserListing.read(directory, urgency: urgency) { try listing(in: directory, sort: sort, access: $0) }
     }
 
-    /// 1件ぶんのEntryを組み立てる。開けない形式のファイルはここでnilを返して一覧から落とす
-    /// (フォルダは中身に関わらず常に残す。この型の冒頭のコメント参照)。表示名・大きさ・種類・日付はファイルブラウザの行と同じ組み立て
-    /// (`FileBrowserListing.makeEntry`。2026-12-18 にまとめた ―― .claude/plans/duplicate-implementations-audit-2026-12-18.md の B13)で、
-    /// ここで足すのは「直下に画像・サブフォルダがあるか」と絞り込みの鍵だけ。
-    private static func makeEntry(
-        for url: URL, info values: ItemInfo?, in directory: URL, kindCache: inout [String: String], access: borrowing FileAccess
-    ) -> Entry? {
-        // パッケージ(.app・.rtfd など)は本でも本棚でもないので並べない(2026-09-22 の監査。フォルダとして並べていたので、棚を開くと
-        // 中へ降りて .app の中の画像を本として開くことがあった ―― ShelfFolderResolver.firstBook)。
-        if values?.isPackage == true { return nil }
-        let base = FileBrowserListing.makeEntry(url, info: values, kindCache: &kindCache, access: access)
-        return entry(from: base, in: directory, access: access)
-    }
-
     /// ファイルブラウザの行(`FileBrowserEntry`)からこの一覧の行を作る(開けない形式のファイルは nil)。
     private static func entry(from base: FileBrowserEntry, in directory: URL, access: borrowing FileAccess) -> Entry? {
         let url = base.url
@@ -131,13 +134,31 @@ nonisolated enum DirectoryBrowser {
             guard isBookFileName(name) else { return nil }
         }
         // ファイルは中身を持たないので調べない。フォルダは1件につき1回の列挙が増える
-        // (directContentsのコメント参照)。この関数はもともとlistingAsync/entriesAsync/
-        // mountedVolumeEntriesAsync経由でメインスレッド外から呼ばれる。
+        // (entryのコメント参照)。この関数はもともとlistingAsync/entriesAsync/
+        // SidePanelBrowserState.reload経由でメインスレッド外から呼ばれる。
         // **TCC の保護下のフォルダは、一覧しているフォルダが同じ保護下の場所でなければ中を読まない**(2026-09-14 の 2 回目の監査 15。
         // ホームの一覧を作るだけで「書類」「デスクトップ」などの中を読み、許可のダイアログが次々に出た ―― ファイルブラウザの右クリックの
         // 「コレクションを作成」、本棚へホームをドロップ、など)。読まなかったフォルダは「画像もサブフォルダも無い」扱い。
         let readsContents = isDirectory && DirectoryProbe.mayReadChild(url, of: directory)
-        let directContents = readsContents ? directContents(of: url, access: access) : (hasImageFile: false, hasSubdirectory: false)
+        // directory直下に画像ファイルがあるか・サブフォルダがあるかを、1回の列挙で調べる
+        // (Entry.containsImageFile / Entry.containsSubdirectory)。
+        //
+        // 両方が見つかった時点で打ち切る。画像とサブフォルダが同居するフォルダなら早々に
+        // 終わり、画像だけのフォルダは(サブフォルダが無いと言い切るために)最後まで読む
+        // ことになるが、1階層ぶんのファイル名を読むだけなので、画像1枚のヘッダーを読むより軽い。
+        // 読み取れない場合は両方false。
+        var hasImageFile = false
+        var hasSubdirectory = false
+        if readsContents { try? access.forEachItem(in: url, ListOptions(), [.kind]) { item in
+            // 種類は一覧が先読みしたもの(1件ごとの属性問い合わせ ―― stat ―― はしない。ネットワークボリュームではこの問い合わせが
+            // 1件ごとの往復になる)。
+            if !hasSubdirectory, item.info.kind == .folder {
+                hasSubdirectory = true
+            } else if !hasImageFile, isImageFile(item.name) {
+                hasImageFile = true
+            }
+            return hasImageFile && hasSubdirectory ? .stop : .continue
+        } }
         return Entry(
             url: url,
             isDirectory: isDirectory,
@@ -147,8 +168,8 @@ nonisolated enum DirectoryBrowser {
             typeDescription: base.typeDescription,
             creationDate: base.creationDate,
             modificationDate: base.modificationDate,
-            containsImageFile: directContents.hasImageFile,
-            containsSubdirectory: directContents.hasSubdirectory
+            containsImageFile: hasImageFile,
+            containsSubdirectory: hasSubdirectory
         )
     }
 
@@ -178,7 +199,7 @@ nonisolated enum DirectoryBrowser {
     /// URLの生成は毎回全件ぶん走っていた。`enumerator`は必要になるまで次を読まないので、
     /// 画像フォルダなら最初の数件で終わる。
     ///
-    /// **directContents(of:)へ委譲してはいけない。** あちらは「サブフォルダが無い」と言い切る
+    /// **`entry` の子の列挙を使ってはいけない。** あちらは「サブフォルダが無い」と言い切る
     /// ために画像だけのフォルダを最後まで読むが、この関数はSidePanelView.moveAndShowImages
     /// (戻る/進む/1階層上)が移るたびに呼ぶ。数千枚の画像があるフォルダをネットワークボリューム上で
     /// 全走査すると秒単位で待たされる(監査で検出。当時はメインで同期に呼んでいてUIが固まった ――
@@ -191,29 +212,6 @@ nonisolated enum DirectoryBrowser {
             return .stop
         }
         return found
-    }
-
-    /// directory直下に画像ファイルがあるか・サブフォルダがあるかを、1回の列挙で調べる
-    /// (Entry.containsImageFile / Entry.containsSubdirectory)。
-    ///
-    /// 両方が見つかった時点で打ち切る。画像とサブフォルダが同居するフォルダなら早々に
-    /// 終わり、画像だけのフォルダは(サブフォルダが無いと言い切るために)最後まで読む
-    /// ことになるが、1階層ぶんのファイル名を読むだけなので、画像1枚のヘッダーを読むより軽い。
-    /// 読み取れない場合は両方false。
-    static func directContents(of directory: URL, access: borrowing FileAccess) -> (hasImageFile: Bool, hasSubdirectory: Bool) {
-        var hasImageFile = false
-        var hasSubdirectory = false
-        try? access.forEachItem(in: directory, ListOptions(), [.kind]) { item in
-            // 種類は一覧が先読みしたもの(1件ごとの属性問い合わせ ―― stat ―― はしない。ネットワークボリュームではこの問い合わせが
-            // 1件ごとの往復になる)。
-            if !hasSubdirectory, item.info.kind == .folder {
-                hasSubdirectory = true
-            } else if !hasImageFile, isImageFile(item.name) {
-                hasImageFile = true
-            }
-            return hasImageFile && hasSubdirectory ? .stop : .continue
-        }
-        return (hasImageFile, hasSubdirectory)
     }
 
     /// ウェルカム画面でパネルを開いたときの最上位階層として使う、マウント中のボリューム一覧。
@@ -230,26 +228,6 @@ nonisolated enum DirectoryBrowser {
             entry(from: $0, in: root, access: access)
         }
         return sortedEntries(entries, sort: sort)
-    }
-
-    static func mountedVolumeEntriesAsync(sort: FolderBrowserSort) async -> [Entry] {
-        // FileSystem で(listingAsync のコメント。ボリュームの属性の読みも、応答しない共有では戻らない)。
-        await FileSystem.run(urgency: .soon) { access in
-            mountedVolumeEntries(sort: sort, access: access)
-        }
-    }
-
-    /// goUp()で「ボリューム一覧へ戻る」べきタイミングの判定に使う。対象がボリュームのルート
-    /// 自身(またはファイルシステムのルート"/")であるかどうか。
-    ///
-    /// **マウント表だけで答える**(`VolumeTable`。ファイルシステムに触れない ―― 2026-10-05 の監査の範囲外の指摘)。以前は
-    /// `mountedVolumeURLs(includingResourceValuesForKeys:)` をメインで呼んでいて、ボリュームの名前を問い合わせるので、応答しない
-    /// 共有がマウントされていると「1 階層上へ」で止まった。Finder に出さないマウント(`MNT_DONTBROWSE`)はボリューム一覧に並ばない
-    /// (`mountedVolumeEntries` と同じ `browsable`)ので、その上はボリューム一覧でなく親フォルダへ上がる。
-    static func isVolumeRoot(_ url: URL) -> Bool {
-        let key = PlaceKey(url)
-        if key.value == "/" { return true }
-        return FileSystem.volumes().browsable.contains { PlaceKey(path: $0.rootPath) == key }
     }
 }
 

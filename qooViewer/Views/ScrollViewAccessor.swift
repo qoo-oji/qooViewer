@@ -42,7 +42,7 @@ struct ScrollViewAccessor: NSViewRepresentable {
     /// 位置合わせを必要としない使い方(ページ一覧パネルのホイールスクロール)では省略できる。
     /// = 新しいページの画像がレイアウトに反映され、可動範囲が確定した瞬間。
     /// ページ切り替え直後の位置合わせは、この通知を待ってから行う必要がある
-    /// (ViewerView.beginPageEntryScrollのコメント参照)。
+    /// (ViewerView.applyPageChangeHandlersのコメント参照)。
     var onDocumentFrameChange: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }

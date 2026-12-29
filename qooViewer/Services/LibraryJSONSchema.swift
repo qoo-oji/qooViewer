@@ -1,4 +1,5 @@
 import Foundation
+import QooMetaKit
 
 /// JSON入出力(設計コンセプト6節)のファイル形式。ブックマーク・ページレイアウト設定などを
 /// 1つのファイルにまとめて書き出し/読み込みする。トップレベルのキーはすべてOptionalで、
@@ -214,7 +215,7 @@ struct ExportedBookMetadataEntry: ExportedBookEntry {
     /// 取り込む行のロックと直した欄。
     var importedState: BookMetadataRowState {
         guard locked == false else { return BookMetadataRowState(isLocked: true, ruleSet: ruleSet) }
-        return .unlocked(edits: edits, ruleSet: ruleSet)
+        return BookMetadataRowState(isLocked: false, edits: edits?.confirmation ?? .none, ruleSet: ruleSet)
     }
 
     /// qooMeta の欄を 1 つでも書いてある行か(formatVersion 5 で書いた行)。
@@ -251,7 +252,8 @@ extension ExportedBookMetadataEntry {
             genre: nonEmpty(values.genre), event: nonEmpty(values.event), source: nonEmpty(values.source),
             info: nonEmpty(values.info), volumeSort: values.volumeSort, fieldsVersion: metadata.fieldsVersion,
             locked: metadata.isLocked,
-            edits: .exporting(metadata),
+            // 書き出す直した欄(ロックした行・直した欄の無い行は nil)。
+            edits: metadata.isLocked || metadata.edits == .none ? nil : MetadataEdits(metadata.edits),
             ruleSet: metadata.ruleSet,
             importedSourceMetadata: metadata.didImportSourceMetadata ? true : nil,
             moreValues: values.moreValues.isEmpty ? nil : values.moreValues
@@ -540,15 +542,6 @@ enum ExportedDefaultsValue: Codable, Equatable, Sendable {
         if let data = value as? Data { self = .data(data); return }
         if let array = value as? [String] { self = .stringArray(array); return }
         return nil
-    }
-
-    /// 同じ種類の値か(整数と小数はどちらも数として同じ。`SettingsBackup.apply` が、手元の値と種類の違う値を書かないために使う)。
-    func isSameKind(as other: ExportedDefaultsValue) -> Bool {
-        switch (self, other) {
-        case (.bool, .bool), (.string, .string), (.data, .data), (.stringArray, .stringArray): true
-        case (.int, .int), (.int, .double), (.double, .int), (.double, .double): true
-        default: false
-        }
     }
 
     /// `UserDefaults` へ書ける値へ戻す。

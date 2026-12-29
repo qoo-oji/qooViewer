@@ -67,38 +67,36 @@ nonisolated enum ShelfCoverArchive {
     static func write(entries: [Entry], to destination: URL, placingWith fileItems: FileItems) async throws -> ExportResult {
         var result = ExportResult(written: 0, skipped: [])
         try await fileItems.place(at: destination) { item in
-            let (written, entryCount) = try await FileSystem.run { access in try writeArchive(entries: entries, at: item, access: access) }
+            let (written, entryCount) = try await FileSystem.run { access in
+                // `item` へzipを書いて閉じる(書庫の共通部品の `ZipWriter`)。取っ手の上で呼ぶ。
+                let writeArchive: (result: ExportResult, entryCount: Int)
+                do {
+                    let archive = try ZipWriter.create(at: item, access: access)
+                    defer { archive.close(access: access) }
+                    var written: [Manifest.Item] = []
+                    var skipped: [String] = []
+                    for entry in entries {
+                        guard let data = entry.source.read(mapped: true, using: access) else {
+                            // 保管庫のファイルが消えている(ストアを作り直した等)。1件で全体を止めない。
+                            skipped.append(entry.bookID)
+                            continue
+                        }
+                        try archive.addEntry(path: entry.fileName, data: data, compressed: false, access: access)
+                        written.append(Manifest.Item(fileName: entry.fileName, bookID: entry.bookID))
+                    }
+                    let manifest = Manifest(exportedAt: Date(), items: written)
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    encoder.dateEncodingStrategy = .iso8601
+                    try archive.addEntry(path: manifestFileName, data: try encoder.encode(manifest), compressed: true, access: access)
+                    writeArchive = (ExportResult(written: written.count, skipped: skipped), archive.entryCount)
+                }
+                return writeArchive
+            }
             result = written
             return .zip(entryCount: entryCount)
         }
         return result
-    }
-
-    /// `item` へzipを書いて閉じる(書庫の共通部品の `ZipWriter`)。取っ手の上で呼ぶ。
-    private static func writeArchive(
-        entries: [Entry], at item: PendingItem, access: borrowing FileAccess
-    ) throws -> (result: ExportResult, entryCount: Int) {
-        let archive = try ZipWriter.create(at: item, access: access)
-        defer { archive.close(access: access) }
-        var written: [Manifest.Item] = []
-        var skipped: [String] = []
-        for entry in entries {
-            guard let data = entry.source.read(mapped: true, using: access) else {
-                // 保管庫のファイルが消えている(ストアを作り直した等)。1件で全体を止めない。
-                skipped.append(entry.bookID)
-                continue
-            }
-            try archive.addEntry(path: entry.fileName, data: data, compressed: false, access: access)
-            written.append(Manifest.Item(fileName: entry.fileName, bookID: entry.bookID))
-        }
-
-        let manifest = Manifest(exportedAt: Date(), items: written)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        try archive.addEntry(path: manifestFileName, data: try encoder.encode(manifest), compressed: true, access: access)
-
-        return (ExportResult(written: written.count, skipped: skipped), archive.entryCount)
     }
 
     /// 本の名前から、zipの中で使うファイル名を決める。同じ名前が既にあれば` (2)`と足す。
@@ -109,10 +107,6 @@ nonisolated enum ShelfCoverArchive {
     static func uniqueFileName(
         forBaseName baseName: String, extension ext: String, used: inout Set<String>
     ) -> String {
-        PageFileName.unique(base: sanitized(baseName), extension: ext, numbering: .parenthesized, used: &used)
-    }
-
-    private static func sanitized(_ baseName: String) -> String {
         var value = nfcNormalizedForExport(baseName)
         value = String(value.unicodeScalars.filter { scalar in
             !scalar.isASCIIControl && scalar != "/" && scalar != "\\"
@@ -121,7 +115,8 @@ nonisolated enum ShelfCoverArchive {
         while value.hasPrefix(".") { value.removeFirst() }
         // 長すぎる名前はファイルシステムが受け取れない(255バイト)。拡張子と連番のぶんを残す。
         while value.utf8.count > 200, !value.isEmpty { value.removeLast() }
-        return value.isEmpty ? "book" : value
+        let sanitized: String = value.isEmpty ? "book" : value
+        return PageFileName.unique(base: sanitized, extension: ext, numbering: .parenthesized, used: &used)
     }
 
     // MARK: - 読み込み

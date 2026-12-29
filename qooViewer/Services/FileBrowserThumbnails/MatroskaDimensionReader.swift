@@ -53,7 +53,60 @@ nonisolated enum MatroskaDimensionReader {
             guard let id = readElementID(bytes, &offset), let size = readVINTSize(bytes, &offset) else { return nil }
             if id == segmentID {
                 let end = size.isUnknownSize ? bytes.count : min(bytes.count, offset.addingClamped(Int(clamping: size.value)))
-                return dimensionsInSegment(bytes, offset: offset, end: end)
+                let start = offset
+                var found: CGSize?
+                forEachElement(in: bytes, from: start, to: end) { id, content in
+                    if id == tracksID {
+                        let dimensionsInTracks: CGSize?
+                        do {
+                            let start = content.lowerBound
+                            let end = content.upperBound
+                            var found: CGSize?
+                            forEachElement(in: bytes, from: start, to: end) { id, content in
+                                if id == trackEntryID {
+                                    var isVideo = false
+                                    var video: Range<Int>?
+                                    let isReadable = forEachElement(in: bytes, from: content.lowerBound, to: content.upperBound) { id, content in
+                                        if id == trackTypeID {
+                                            isVideo = bytes.unsigned(at: content.lowerBound, length: content.count, bigEndian: true) == trackTypeVideo
+                                        } else if id == videoID {
+                                            video = content
+                                        }
+                                        return true
+                                    }
+                                    if isReadable, isVideo, let video {
+                                        var pixelWidth: UInt64?
+                                        var pixelHeight: UInt64?
+                                        var displayWidth: UInt64?
+                                        var displayHeight: UInt64?
+                                        var displayUnit: UInt64 = 0
+                                        // `DisplayWidth` は `PixelWidth` の後ろに来るので、見つけた所で止めずに Video の終わりまで読む。
+                                        // 途中に読めない要素があっても、そこまでの値で答える。
+                                        forEachElement(in: bytes, from: video.lowerBound, to: video.upperBound) { id, content in
+                                            let value = bytes.unsigned(at: content.lowerBound, length: content.count, bigEndian: true)
+                                            switch id {
+                                            case pixelWidthID: pixelWidth = value
+                                            case pixelHeightID: pixelHeight = value
+                                            case displayWidthID: displayWidth = value
+                                            case displayHeightID: displayHeight = value
+                                            case displayUnitID: displayUnit = value ?? displayUnitUnknown
+                                            default: break
+                                            }
+                                            return true
+                                        }
+                                        if displayUnit != displayUnitUnknown { found = validated(width: displayWidth, height: displayHeight) }
+                                        if found == nil { found = validated(width: pixelWidth, height: pixelHeight) }
+                                    }
+                                }
+                                return found == nil
+                            }
+                            dimensionsInTracks = found
+                        }
+                        found = dimensionsInTracks
+                    }
+                    return id != tracksID && id != clusterID
+                }
+                return found
             }
             guard !size.isUnknownSize, let next = VideoContainerDimensionReader.advance(offset, by: Int(clamping: size.value), limit: bytes.count) else { return nil }
             offset = next
@@ -76,63 +129,6 @@ nonisolated enum MatroskaDimensionReader {
             offset = contentEnd
         }
         return true
-    }
-
-    private static func dimensionsInSegment(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
-        var found: CGSize?
-        forEachElement(in: bytes, from: start, to: end) { id, content in
-            if id == tracksID { found = dimensionsInTracks(bytes, offset: content.lowerBound, end: content.upperBound) }
-            return id != tracksID && id != clusterID
-        }
-        return found
-    }
-
-    private static func dimensionsInTracks(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
-        var found: CGSize?
-        forEachElement(in: bytes, from: start, to: end) { id, content in
-            if id == trackEntryID { found = dimensionsInTrackEntry(bytes, offset: content.lowerBound, end: content.upperBound) }
-            return found == nil
-        }
-        return found
-    }
-
-    private static func dimensionsInTrackEntry(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
-        var isVideo = false
-        var video: Range<Int>?
-        let isReadable = forEachElement(in: bytes, from: start, to: end) { id, content in
-            if id == trackTypeID {
-                isVideo = bytes.unsigned(at: content.lowerBound, length: content.count, bigEndian: true) == trackTypeVideo
-            } else if id == videoID {
-                video = content
-            }
-            return true
-        }
-        guard isReadable, isVideo, let video else { return nil }
-        return dimensionsInVideo(bytes, offset: video.lowerBound, end: video.upperBound)
-    }
-
-    private static func dimensionsInVideo(_ bytes: [UInt8], offset start: Int, end: Int) -> CGSize? {
-        var pixelWidth: UInt64?
-        var pixelHeight: UInt64?
-        var displayWidth: UInt64?
-        var displayHeight: UInt64?
-        var displayUnit: UInt64 = 0
-        // `DisplayWidth` は `PixelWidth` の後ろに来るので、見つけた所で止めずに Video の終わりまで読む。
-        // 途中に読めない要素があっても、そこまでの値で答える。
-        forEachElement(in: bytes, from: start, to: end) { id, content in
-            let value = bytes.unsigned(at: content.lowerBound, length: content.count, bigEndian: true)
-            switch id {
-            case pixelWidthID: pixelWidth = value
-            case pixelHeightID: pixelHeight = value
-            case displayWidthID: displayWidth = value
-            case displayHeightID: displayHeight = value
-            case displayUnitID: displayUnit = value ?? displayUnitUnknown
-            default: break
-            }
-            return true
-        }
-        if displayUnit != displayUnitUnknown, let size = validated(width: displayWidth, height: displayHeight) { return size }
-        return validated(width: pixelWidth, height: pixelHeight)
     }
 
     private static func validated(width: UInt64?, height: UInt64?) -> CGSize? {

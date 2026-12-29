@@ -133,11 +133,6 @@ nonisolated struct SmartShelfConditions: Codable, Hashable, Sendable {
     var match: Match = .all
     var rules: [SmartShelfRule] = []
 
-    /// その本が条件に合うか。条件が 1 つも無ければ全部が合う(「すべての本」と同じ)。
-    func matches(_ book: SmartBook, now: Date = Date()) -> Bool {
-        matcher(now: now)(book)
-    }
-
     /// `matches` を多くの本に当てるための形(2026-10-05 の効率の監査 A2)。使える条件の選り分けと、条件の文字の畳み込みを 1 回だけ
     /// して、本ごとには本の値だけを見る(以前は本ごとに両方をやり直していた)。答えは `matches` と同じ(`matches` もこれを使う)。
     func matcher(now: Date) -> (SmartBook) -> Bool {
@@ -184,14 +179,93 @@ nonisolated struct SmartShelfRule: Codable, Hashable, Identifiable, Sendable {
 
     /// 多くの本に当てるための形(`SmartShelfConditions.matcher`)。文字の条件は、条件の文字を 1 回だけ畳む。
     func matcher(now: Date) -> (SmartBook) -> Bool {
-        guard field.valueType == .text else { return { book in self.matchesNonText(book, now: now) } }
+        guard field.valueType == .text else {
+            return { book in
+                switch self.field.valueType {
+                case .text:
+                    return false
+                case .number:
+                    let numberValue: Double?
+                    switch self.field {
+                    case .volume:
+                        numberValue = book.metadata.sortableVolume
+                    case .progress:
+                        numberValue = book.progress.map { $0 * 100 }
+                    default:
+                        numberValue = nil
+                    }
+                    guard let value = numberValue else { return false }
+                    let n = Double(self.number)
+                    switch self.op {
+                    case .atLeast: return value >= n
+                    case .atMost: return value <= n
+                    case .equalTo: return value == n
+                    default: return false
+                    }
+                case .days:
+                    let dateValue: Date?
+                    switch self.field {
+                    case .dateAdded:
+                        dateValue = book.dateAdded
+                    case .lastRead:
+                        dateValue = book.lastRead
+                    default:
+                        dateValue = nil
+                    }
+                    guard let date = dateValue else { return self.op == .olderThan && self.field == .lastRead }
+                    switch self.op {
+                    case .within: return date.isWithin(days: self.number, of: now)
+                    case .olderThan: return !date.isWithin(days: self.number, of: now)
+                    default: return false
+                    }
+                case .choice:
+                    let current: String
+                    switch self.field {
+                    case .kind:
+                        current = book.kind.rawValue
+                    case .readState:
+                        current = book.readState.rawValue
+                    default:
+                        current = ""
+                    }
+                    switch self.op {
+                    case .is: return current == self.text
+                    case .isNot: return current != self.text
+                    default: return false
+                    }
+                }
+            }
+        }
         let field = field
         let op = op
         let query = LibrarySearchQuery.normalized(text.trimmed)
         return { book in
             // タグを読めていない本は「タグ無し」でも「含まない」でもない(FinderTagStore の型コメント)。
             if field == .tags, book.tags == nil { return false }
-            let values = field.textValues(of: book)
+            let values: [String]
+            let m = book.metadata
+            switch field {
+            case .title:
+                values = [book.displayTitle]
+            case .authors:
+                values = m.authors
+            case .genre:
+                values = [m.genre]
+            case .series:
+                values = [m.series]
+            case .source:
+                values = [m.source]
+            case .event:
+                values = [m.event]
+            case .info:
+                values = [m.info]
+            case .tags:
+                values = book.tags ?? []
+            case .fileName:
+                values = [book.fileName]
+            default:
+                values = []
+            }
             switch op {
             case .contains: return values.contains { LibrarySearchQuery.normalized($0).contains(query) }
             case .notContains: return !values.contains { LibrarySearchQuery.normalized($0).contains(query) }
@@ -201,36 +275,6 @@ nonisolated struct SmartShelfRule: Codable, Hashable, Identifiable, Sendable {
             case .endsWith: return values.contains { LibrarySearchQuery.normalized($0).hasSuffix(query) }
             case .isEmpty: return values.allSatisfy(\.isEmpty)
             case .isNotEmpty: return values.contains { !$0.isEmpty }
-            default: return false
-            }
-        }
-    }
-
-    private func matchesNonText(_ book: SmartBook, now: Date) -> Bool {
-        switch field.valueType {
-        case .text:
-            return false
-        case .number:
-            guard let value = field.numberValue(of: book) else { return false }
-            let n = Double(number)
-            switch op {
-            case .atLeast: return value >= n
-            case .atMost: return value <= n
-            case .equalTo: return value == n
-            default: return false
-            }
-        case .days:
-            guard let date = field.dateValue(of: book) else { return op == .olderThan && field == .lastRead }
-            switch op {
-            case .within: return date.isWithin(days: number, of: now)
-            case .olderThan: return !date.isWithin(days: number, of: now)
-            default: return false
-            }
-        case .choice:
-            let current = field.choiceValue(of: book)
-            switch op {
-            case .is: return current == text
-            case .isNot: return current != text
             default: return false
             }
         }
@@ -299,46 +343,6 @@ nonisolated enum SmartField: String, Codable, CaseIterable, Hashable, Sendable {
         case .kind: SmartBookKind.allCases.map { ($0.rawValue, $0.titleKey) }
         case .readState: SmartReadState.allCases.map { ($0.rawValue, $0.titleKey) }
         default: []
-        }
-    }
-
-    func textValues(of book: SmartBook) -> [String] {
-        let m = book.metadata
-        switch self {
-        case .title: return [book.displayTitle]
-        case .authors: return m.authors
-        case .genre: return [m.genre]
-        case .series: return [m.series]
-        case .source: return [m.source]
-        case .event: return [m.event]
-        case .info: return [m.info]
-        case .tags: return book.tags ?? []
-        case .fileName: return [book.fileName]
-        default: return []
-        }
-    }
-
-    func numberValue(of book: SmartBook) -> Double? {
-        switch self {
-        case .volume: return book.metadata.sortableVolume
-        case .progress: return book.progress.map { $0 * 100 }
-        default: return nil
-        }
-    }
-
-    func dateValue(of book: SmartBook) -> Date? {
-        switch self {
-        case .dateAdded: return book.dateAdded
-        case .lastRead: return book.lastRead
-        default: return nil
-        }
-    }
-
-    func choiceValue(of book: SmartBook) -> String {
-        switch self {
-        case .kind: return book.kind.rawValue
-        case .readState: return book.readState.rawValue
-        default: return ""
         }
     }
 

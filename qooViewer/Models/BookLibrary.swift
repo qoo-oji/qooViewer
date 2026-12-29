@@ -119,7 +119,7 @@ nonisolated final class BookLibrary {
 
 
     /// - Parameter usesDefaultName: アプリが自分で作った既定のライブラリならtrue
-    ///   (CollectionStore.ensureDefaultLibraryだけが渡す)。`name`にはそのときの表示言語の
+    ///   (CollectionStore.reloadだけが渡す)。`name`にはそのときの表示言語の
     ///   既定名を入れておく ―― 表示には使わないが、列を空にしないため、また古いビルドや
     ///   書き出しJSONから読んだときに名前が消えて見えないようにするため。
     init(name: String, sortOrder: Int = 0, usesDefaultName: Bool = false) {

@@ -40,7 +40,32 @@ struct BookLoadingOverlay: View {
                 Rectangle()
                     .fill(.black.opacity(0.18))
                     .contentShape(Rectangle())
-                card(for: progress)
+                VStack(spacing: 14) {
+                    ProgressView()
+                        .controlSize(.large)
+                    VStack(spacing: 4) {
+                        Text(title)
+                            .font(.headline)
+                        // 入れ子の書庫が1本も無い本(=本そのものだけ)では件数を出しても
+                        // 意味が無いので省く。
+                        if progress.discoveredArchiveCount > 1 {
+                            Text("Read \(progress.completedArchiveCount) of \(progress.discoveredArchiveCount) archives")
+                                .monospacedDigit()
+                                .secondaryNote(.callout)
+                        }
+                        if let name = progress.currentArchiveName {
+                            TruncatedText(name)
+                                .secondaryNote()
+                        }
+                    }
+                    Button("Cancel", role: .cancel) { onCancel() }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .padding(24)
+                .frame(minWidth: 240, maxWidth: 380)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(radius: 20)
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
         .animation(.easeInOut(duration: 0.15), value: isVisible)
@@ -66,34 +91,5 @@ struct BookLoadingOverlay: View {
         case .checking: "Checking…"
         case .opening, nil: "Opening the book…"
         }
-    }
-
-    private func card(for progress: BookLoadProgress) -> some View {
-        VStack(spacing: 14) {
-            ProgressView()
-                .controlSize(.large)
-            VStack(spacing: 4) {
-                Text(title)
-                    .font(.headline)
-                // 入れ子の書庫が1本も無い本(=本そのものだけ)では件数を出しても
-                // 意味が無いので省く。
-                if progress.discoveredArchiveCount > 1 {
-                    Text("Read \(progress.completedArchiveCount) of \(progress.discoveredArchiveCount) archives")
-                        .monospacedDigit()
-                        .secondaryNote(.callout)
-                }
-                if let name = progress.currentArchiveName {
-                    TruncatedText(name)
-                        .secondaryNote()
-                }
-            }
-            Button("Cancel", role: .cancel) { onCancel() }
-                .keyboardShortcut(.cancelAction)
-        }
-        .padding(24)
-        .frame(minWidth: 240, maxWidth: 380)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .shadow(radius: 20)
-        .transition(.opacity.combined(with: .scale(scale: 0.97)))
     }
 }

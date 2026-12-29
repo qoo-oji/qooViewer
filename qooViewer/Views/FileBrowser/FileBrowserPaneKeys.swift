@@ -31,7 +31,19 @@ final class FileBrowserPaneKeys {
     /// - Tab / ⇧Tab(左のツリーへ焦点を移す。`isFileBrowserPaneSwitchKey`)。
     /// - 編集のキー(`FileBrowserEditCommand.forKey`)。
     func handleKey(_ event: NSEvent, open: () -> Void, switchPane: () -> Void) -> Bool {
-        if FileBrowserQuickLook.isToggleKey(event) {
+        // スペースキー(修飾キー無し)か、⌘Y か。
+        //
+        // ⌘Y はメニューバーの「クイックルック」のキー(2026-10-01)で、ふつうはメニューが先に受ける。メニューの項目が受けなかった
+        // とき(パネルがキーウインドウでメニューバーがこのウインドウの選択を読めないなど)は、キーがパネルから一覧へ回ってくる
+        // (`previewPanel(_:handle:)`)ので、ここでも開け閉めする(Finder と同じく ⌘Y で閉じる)。
+        let isToggleKey: Bool
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 49 && flags.isEmpty {
+            isToggleKey = true
+        } else {
+            isToggleKey = flags == .command && event.charactersIgnoringModifiers?.lowercased() == "y"
+        }
+        if isToggleKey {
             currentQuickLook.toggle()
             return true
         }

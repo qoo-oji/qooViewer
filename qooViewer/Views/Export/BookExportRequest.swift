@@ -14,15 +14,6 @@ struct BookExportRequest: Identifiable {
     /// falseなら、シートは何も尋ねずに開いた瞬間から書き出しを始める。
     let asksBeforeExporting: Bool
 
-    /// 本を開かずに書き出すときの `book`。**ページは読まない**(`pages` は空): シートが使うのは id と場所だけで、書き出しは
-    /// `BookLoader.load` で読み直す(BookExportViewModel.runExport)。先に読むと大きな書庫を 2 回読むことになる。
-    /// - Parameters:
-    ///   - url: 本の実体(コレクションの本ならブックマークから解決した URL ―― 書き出しがスコープを開けて読む)。
-    ///   - bookID: 保存データの鍵(本のパス)。
-    static func unopenedBook(at url: URL, bookID: String) -> MangaBook {
-        MangaBook(id: bookID, title: BookFileName.displayName(forBookID: url.path), sourceURL: url, pages: [])
-    }
-
     /// 保存先を**シートを出すより先に**決めて、頼みを作る(ユーザー要望)。
     /// - 環境設定「レイアウト」でこの形式の保存先を決めてあれば、それを使って何も尋ねない。決めてあってもブックマークがもう
     ///   解決できない(フォルダが消された・外付けが外れている)ことはあるので、そのときは下のパネルへ落とす ―― 黙って何もしないよりよい。
@@ -78,7 +69,12 @@ struct BookExportRequest: Identifiable {
         guard shown.wrappedValue == nil else { return }
         Task { [weak appState, usesPageListCache = !appState.isPrivateWindow] in
             guard let request = await make(
-                book: unopenedBook(at: url, bookID: bookID), format: format, preferences: preferences,
+                // 本を開かずに書き出すときの `book`。**ページは読まない**(`pages` は空): シートが使うのは id と場所だけで、書き出しは
+                // `BookLoader.load` で読み直す(BookExportViewModel.runExport)。先に読むと大きな書庫を 2 回読むことになる。
+                // - Parameters:
+                //   - url: 本の実体(コレクションの本ならブックマークから解決した URL ―― 書き出しがスコープを開けて読む)。
+                //   - bookID: 保存データの鍵(本のパス)。
+                book: MangaBook(id: bookID, title: BookFileName.displayName(forBookID: url.path), sourceURL: url, pages: []), format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore,
                 usesPageListCache: usesPageListCache, in: appState?.opening
             ), shown.wrappedValue == nil else { return }

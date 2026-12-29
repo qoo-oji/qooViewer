@@ -51,7 +51,11 @@ nonisolated enum FinderTagEdit: Hashable, Sendable {
             // `\R` = CRLF を 1 つとして、CR・LF・U+2028 など改行の全部(LF だけ置き換えると、貼り付けた CR が名前の中に残った)。
             guard let name = rawName.replacingOccurrences(of: "\\R", with: " ", options: .regularExpression).nonBlank,
                   !tags.contains(where: { $0.hasName(name) }) else { return nil }
-            return tags + [FinderTag(name: name, color: FinderTagColor.color(forTagNamed: name, localization: localization))]
+            // 打った名前が標準の色の名前なら、その色(Finder で「レッド」を打つと赤いタグになるのと同じ)。
+            let color = FinderTagColor.allCases.first {
+                $0.name(localization: localization).compare(name, options: .caseInsensitive) == .orderedSame
+            }
+            return tags + [FinderTag(name: name, color: color)]
         case .remove(let name):
             let remaining = tags.filter { !$0.hasName(name) }
             return remaining.count == tags.count ? nil : remaining
@@ -125,11 +129,6 @@ nonisolated enum FinderTagColor: Int, CaseIterable, Sendable {
     /// その言語での名前。
     func name(localization: String) -> String {
         (FinderTagColor.names[localization] ?? FinderTagColor.names["en"] ?? [])[safe: rawValue - 1] ?? ""
-    }
-
-    /// 打った名前が標準の色の名前なら、その色(Finder で「レッド」を打つと赤いタグになるのと同じ)。
-    static func color(forTagNamed name: String, localization: String) -> FinderTagColor? {
-        allCases.first { $0.name(localization: localization).compare(name, options: .caseInsensitive) == .orderedSame }
     }
 
     /// `com.apple.FinderInfo`(32 バイト)の色。Finder は 10 バイト目の 3 ビットに持つ(実測: ブルー = 4 で 0x08)。

@@ -76,7 +76,64 @@ struct SidePanelLibraryTreeSection: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.rows) { row in
-                        rowView(row)
+                        switch row.kind {
+                        case .library(let isExpanded, let count):
+                            disclosureRow(
+                                id: row.objectID, depth: row.depth, isExpanded: isExpanded, expanded: $expandedLibraryIDs,
+                                icon: "books.vertical", title: row.title, count: count
+                            )
+                        case .collection(let isExpanded, let count):
+                            disclosureRow(
+                                id: row.objectID, depth: row.depth, isExpanded: isExpanded, expanded: $expandedCollectionIDs,
+                                icon: "rectangle.stack", title: row.title, count: count
+                            )
+                        case .book(let bookID, _, let exists):
+                            let isCurrent = appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: bookID)
+                            let itemID = row.objectID
+                            HStack(spacing: 6) {
+                                // 開閉の三角ぶんの幅を空けて、同じ深さの行と名前の開始位置を揃える。
+                                Color.clear.frame(width: Self.chevronWidth, height: 1)
+                                // 本の行のアイコン。コレクションに入るのは書庫・PDF・EPUB・フォルダだけなので、
+                                // 本のファイルと分からないものはフォルダとして描く(拡張子の有無では決めない ――
+                                // 「Vol.1」のようなフォルダ名は拡張子を持っているように見える)。
+                                SidePanelRowTitle(icon: (BookFileName.looksLikeFolderBook(bookID)
+                                    ? "folder" : sidePanelFileIconName(fileName: BookFileName.fileName(forBookID: bookID)) as String), title: row.title, isCurrent: isCurrent)
+                            }
+                            .panelOutlinedContent()
+                            // 実体が見つからない本は、ウェルカム画面のカバーと同じく淡く描く(開こうとすると鳴るだけ)。
+                            .opacity(exists ? 1 : 0.45)
+                            .sidePanelRow(
+                                leading: Self.leadingInset(depth: row.depth), isCurrent: isCurrent,
+                                // パス。行に出しているのがメタデータの題(パスに入っていない名前)なら、省略されたその全体も先頭に添える(2026-10-12)。
+                                help: bookID.contains(row.title) ? bookID : row.title + "\n" + bookID
+                            )
+                            .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { open(itemID) }
+                            .sidePanelContextHighlight(rowID: "libraryTreeBook:\(itemID.uuidString)")
+                            .contextMenu {
+                                // 履歴モードの行と同じ並び(ユーザー指定)。ブックマークの解決は選ばれた時点で行う
+                                // (行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
+                                BookOpenContextMenuItems(
+                                    onOpen: { open(itemID) },
+                                    onOpenIn: { destination in
+                                        guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
+                                        let makeRequest = requestMaker(opening: item)
+                                        withResolvedURL(item, purpose: .opening) { url in onOpenInNewWindow(makeRequest(url), destination) }
+                                    }
+                                )
+                                Divider()
+                                RevealMenuItems { reveal in
+                                    guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
+                                    withResolvedURL(item) { reveal($0, nil) }
+                                }
+                            }
+                        case .empty:
+                            // 親の深さに合わせて字下げする(ライブラリの下なら1段、コレクションの下なら2段)。
+                            Text("(Empty)")
+                                .secondaryNote(.callout)
+                                .panelOutlinedContent()
+                                .padding(.leading, Self.leadingInset(depth: row.depth) + Self.chevronWidth + 6)
+                                .padding(.vertical, 4)
+                        }
                     }
                 }
             }
@@ -85,64 +142,6 @@ struct SidePanelLibraryTreeSection: View {
         }
         .onAppear { model.attach(to: collectionStore, inputs: modelInputs) }
         .onChange(of: modelInputs) { _, inputs in model.update(inputs) }
-    }
-
-    @ViewBuilder
-    private func rowView(_ row: Row) -> some View {
-        switch row.kind {
-        case .library(let isExpanded, let count):
-            disclosureRow(
-                id: row.objectID, depth: row.depth, isExpanded: isExpanded, expanded: $expandedLibraryIDs,
-                icon: "books.vertical", title: row.title, count: count
-            )
-        case .collection(let isExpanded, let count):
-            disclosureRow(
-                id: row.objectID, depth: row.depth, isExpanded: isExpanded, expanded: $expandedCollectionIDs,
-                icon: "rectangle.stack", title: row.title, count: count
-            )
-        case .book(let bookID, _, let exists):
-            let isCurrent = appState.currentBook.map { PlaceKey(path: $0.id) } == PlaceKey(path: bookID)
-            let itemID = row.objectID
-            HStack(spacing: 6) {
-                // 開閉の三角ぶんの幅を空けて、同じ深さの行と名前の開始位置を揃える。
-                Color.clear.frame(width: Self.chevronWidth, height: 1)
-                SidePanelRowTitle(icon: Self.iconName(forBookID: bookID), title: row.title, isCurrent: isCurrent)
-            }
-            .panelOutlinedContent()
-            // 実体が見つからない本は、ウェルカム画面のカバーと同じく淡く描く(開こうとすると鳴るだけ)。
-            .opacity(exists ? 1 : 0.45)
-            .sidePanelRow(
-                leading: Self.leadingInset(depth: row.depth), isCurrent: isCurrent,
-                // パス。行に出しているのがメタデータの題(パスに入っていない名前)なら、省略されたその全体も先頭に添える(2026-10-12)。
-                help: bookID.contains(row.title) ? bookID : row.title + "\n" + bookID
-            )
-            .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { open(itemID) }
-            .sidePanelContextHighlight(rowID: "libraryTreeBook:\(itemID.uuidString)")
-            .contextMenu {
-                // 履歴モードの行と同じ並び(ユーザー指定)。ブックマークの解決は選ばれた時点で行う
-                // (行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
-                BookOpenContextMenuItems(
-                    onOpen: { open(itemID) },
-                    onOpenIn: { destination in
-                        guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
-                        let makeRequest = requestMaker(opening: item)
-                        withResolvedURL(item, purpose: .opening) { url in onOpenInNewWindow(makeRequest(url), destination) }
-                    }
-                )
-                Divider()
-                RevealMenuItems { reveal in
-                    guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
-                    withResolvedURL(item) { reveal($0, nil) }
-                }
-            }
-        case .empty:
-            // 親の深さに合わせて字下げする(ライブラリの下なら1段、コレクションの下なら2段)。
-            Text("(Empty)")
-                .secondaryNote(.callout)
-                .panelOutlinedContent()
-                .padding(.leading, Self.leadingInset(depth: row.depth) + Self.chevronWidth + 6)
-                .padding(.vertical, 4)
-        }
     }
 
     private static let chevronWidth: CGFloat = 10
@@ -205,13 +204,5 @@ struct SidePanelLibraryTreeSection: View {
         BookOpening.locate(
             [(item.bookID, item.title)], records: records, for: appState, purpose: purpose, intent: intent,
             isEnabled: { [preferences] in preferences.libraryFeatureEnabled }, perform: { body($0[0]) })
-    }
-
-    /// 本の行のアイコン。コレクションに入るのは書庫・PDF・EPUB・フォルダだけなので、
-    /// 本のファイルと分からないものはフォルダとして描く(拡張子の有無では決めない ――
-    /// 「Vol.1」のようなフォルダ名は拡張子を持っているように見える)。
-    private static func iconName(forBookID bookID: String) -> String {
-        BookFileName.looksLikeFolderBook(bookID)
-            ? "folder" : sidePanelFileIconName(fileName: BookFileName.fileName(forBookID: bookID))
     }
 }

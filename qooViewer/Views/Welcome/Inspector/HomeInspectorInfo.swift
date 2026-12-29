@@ -94,7 +94,8 @@ struct HomeInspectorFileFacts: Equatable {
     init(url: URL, isFolder: Bool, kind: String?, size: Int64?, created: Date?, modified: Date?) {
         self.url = url
         self.isFolder = isFolder
-        self.kind = kind ?? Self.kind(forName: url.lastPathComponent, isFolder: isFolder)
+        // 種類を渡されなければ名前(拡張子)から引く。ファイルに触らない(FileBrowserIconProvider と同じ考え)。
+        self.kind = kind ?? (isFolder ? UTType.folder : UTType.registered(forExtension: url.pathExtension))?.localizedDescription
         self.size = size
         self.created = created
         self.modified = modified
@@ -113,12 +114,6 @@ struct HomeInspectorFileFacts: Equatable {
             url: book.url, isFolder: book.kind == .folder,
             kind: nil, size: book.fileSize, created: book.creationDate, modified: book.modificationDate
         )
-    }
-
-    /// 名前(拡張子)から引いた種類。ファイルに触らない(FileBrowserIconProvider と同じ考え)。
-    static func kind(forName name: String, isFolder: Bool) -> String? {
-        if isFolder { return UTType.folder.localizedDescription }
-        return UTType.registered(forExtension: (name as NSString).pathExtension)?.localizedDescription
     }
 }
 
@@ -175,7 +170,8 @@ struct HomeInspectorFileInfoSection: View {
                 let folder = URL(fileURLWithPath: measuringKey, isDirectory: true)
                 guard DirectoryProbe.mayReadUnentered(folder, from: currentFolder, mountTable: FileSystem.volumes()) else { return }
                 folderSize = .measuring
-                folderSize = await HomeInspectorFolderSize.measure(folder)
+                // FileSystem の上で数える(選び直したら取り消す)。
+                folderSize = await FileSystem.read(at: folder) { access in HomeInspectorFolderSize.sum(folder, access: access) } ?? .unavailable
             }
     }
 
@@ -226,11 +222,6 @@ nonisolated enum HomeInspectorFolderSize {
 
     /// 数える件数の上限(巨大なフォルダで延々と回さない)。
     static let itemLimit = 200_000
-
-    /// FileSystem の上で数える(選び直したら取り消す)。
-    static func measure(_ folder: URL) async -> Outcome {
-        await FileSystem.read(at: folder) { access in sum(folder, access: access) } ?? .unavailable
-    }
 
     /// **ブロッキングする。** 取り消し(`Cancellation`)を 256 件ごとに見る。
     static func sum(_ folder: URL, access: borrowing FileAccess) -> Outcome {
@@ -309,7 +300,43 @@ struct HomeInspectorItemPreview: View {
             }
         }
         .frame(width: frameSize.width, height: frameSize.height)
-        .task(id: loadKey) { await load() }
+        .task(id: loadKey) {
+            do {
+                isLoading = true
+                defer { isLoading = false }
+                let pixelSize = FileBrowserThumbnailProvider.pixelTier(forDisplaySize: max(width, maxHeight))
+                if let kind = providerKind {
+                    let buffer = await thumbnails.thumbnail(
+                        for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: savesToDisk, currentFolder: currentFolder
+                    )
+                    guard !Task.isCancelled else { return }
+                    if let made = buffer?.makeImage() {
+                        isIcon = kind == .application || kind == .alias
+                        self.image = made
+                        return
+                    }
+                }
+                if !entry.isDirectory || entry.isPackage, !entry.isLink {
+                    let side = pixelSize * 2
+                    let made = await QuickLookThumbnail.generate(for: entry.url, size: CGSize(width: side, height: side), types: .all)
+                    let pixels = await Self.pixels(of: made?.image)
+                    guard !Task.isCancelled else { return }
+                    if let made, let pixels {
+                        isIcon = made.isIcon
+                        self.image = pixels.makeImage()
+                        return
+                    }
+                }
+                // フォルダ・ボリューム(と QuickLook が作れなかったもの)はシステムのアイコン。読んでよい場所だけ(読まないなら種類のアイコンのまま)。
+                guard mayReadUnentered else { return }
+                let url = entry.url
+                let side = Int(pixelSize * 2)
+                let buffer = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: side) }
+                guard !Task.isCancelled, let made = buffer?.makeImage() else { return }
+                isIcon = true
+                self.image = made
+            }
+        }
         .accessibilityHidden(true)
     }
 
@@ -331,42 +358,6 @@ struct HomeInspectorItemPreview: View {
     private var loadKey: String {
         let source = providerKind.map { thumbnails.sourceKey(for: entry, kind: $0) } ?? ""
         return "\(entry.identityKey)|\(source)"
-    }
-
-    private func load() async {
-        isLoading = true
-        defer { isLoading = false }
-        let pixelSize = FileBrowserThumbnailProvider.pixelTier(forDisplaySize: max(width, maxHeight))
-        if let kind = providerKind {
-            let buffer = await thumbnails.thumbnail(
-                for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: savesToDisk, currentFolder: currentFolder
-            )
-            guard !Task.isCancelled else { return }
-            if let made = buffer?.makeImage() {
-                isIcon = kind == .application || kind == .alias
-                image = made
-                return
-            }
-        }
-        if !entry.isDirectory || entry.isPackage, !entry.isLink {
-            let side = pixelSize * 2
-            let made = await QuickLookThumbnail.generate(for: entry.url, size: CGSize(width: side, height: side), types: .all)
-            let pixels = await Self.pixels(of: made?.image)
-            guard !Task.isCancelled else { return }
-            if let made, let pixels {
-                isIcon = made.isIcon
-                image = pixels.makeImage()
-                return
-            }
-        }
-        // フォルダ・ボリューム(と QuickLook が作れなかったもの)はシステムのアイコン。読んでよい場所だけ(読まないなら種類のアイコンのまま)。
-        guard mayReadUnentered else { return }
-        let url = entry.url
-        let side = Int(pixelSize * 2)
-        let buffer = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: side) }
-        guard !Task.isCancelled, let made = buffer?.makeImage() else { return }
-        isIcon = true
-        image = made
     }
 
     /// 画面に出す形に写す(メインの外で)。

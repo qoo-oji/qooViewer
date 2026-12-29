@@ -135,34 +135,30 @@ struct CustomColorPickerSheet: View {
                 ForEach(Array(Self.palette.enumerated()), id: \.offset) { _, row in
                     HStack(spacing: Self.swatchSpacing) {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, entry in
-                            swatchButton(for: entry)
+                            let isSelected = entry == workingColor
+                            Button {
+                                workingColor = entry
+                            } label: {
+                                ColorSwatch(color: entry.color, width: Self.swatchSize, height: Self.swatchSize)
+                                    .overlay {
+                                        if isSelected {
+                                            // チェックマークの色は下地の明るさで反転させる(暗いマスの上の黒い
+                                            // チェックマークは見えないため。RGBColorValue.isLight参照)。
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundStyle(entry.isLight ? Color.black : Color.white)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .toolTip(entry.hexString)
+                            .accessibilityLabel(Text(entry.hexString))
+                            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                         }
                     }
                 }
             }
         }
-    }
-
-    private func swatchButton(for entry: RGBColorValue) -> some View {
-        let isSelected = entry == workingColor
-        return Button {
-            workingColor = entry
-        } label: {
-            ColorSwatch(color: entry.color, width: Self.swatchSize, height: Self.swatchSize)
-                .overlay {
-                    if isSelected {
-                        // チェックマークの色は下地の明るさで反転させる(暗いマスの上の黒い
-                        // チェックマークは見えないため。RGBColorValue.isLight参照)。
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(entry.isLight ? Color.black : Color.white)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .toolTip(entry.hexString)
-        .accessibilityLabel(Text(entry.hexString))
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     // MARK: - 下段: RGB調整とプレビュー

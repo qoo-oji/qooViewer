@@ -99,7 +99,23 @@ nonisolated enum PDFXMPMetadata {
             """)
 
         var seriesChildren = ["    <rdf:value>\(series.escapedForXML())</rdf:value>"]
-        if let index = formattedSeriesIndex(seriesIndex) {
+        // `calibreSI:series_index`へ書く文字列。数値として解釈できなければnil。
+        //
+        // Calibreは常に小数第2位まで(`f'{series_index:.2f}'`)で書き出すため、まずそれに合わせる。
+        // ただし2桁では表せない値(「3.125」のような手入力)ではそこで丸めると往復で値が変わって
+        // しまうので、その場合だけ元の表記をそのまま使う(読み取り側はCalibreも含めて`float()`
+        // 相当の解釈をするため、桁数は問われない)。
+        let formattedSeriesIndex: String?
+        if let trimmed = seriesIndex?.nonBlank,
+           let value = BookMetadataRow.numericVolume(trimmed) {
+            // String(format:)はロケール非依存(小数点は必ず".")。ロケールを見るのは
+            // localizedStringWithFormatのほうで、こちらではない。
+            let twoDecimals = String(format: "%.2f", value)
+            formattedSeriesIndex = Double(twoDecimals) == value ? twoDecimals : trimmed
+        } else {
+            formattedSeriesIndex = nil
+        }
+        if let index = formattedSeriesIndex {
             seriesChildren.append("    <calibreSI:series_index>\(index)</calibreSI:series_index>")
         }
         descriptions.append("""
@@ -132,22 +148,6 @@ nonisolated enum PDFXMPMetadata {
     /// Adobeの仕様がローカル時刻を推奨しており、Calibreも`isoformat(now(), as_utc=False)`で
     /// ローカル時刻を書いている。
     private static let timestampStyle = Date.ISO8601FormatStyle(timeZoneSeparator: .colon, timeZone: .current)
-
-    /// `calibreSI:series_index`へ書く文字列。数値として解釈できなければnil。
-    ///
-    /// Calibreは常に小数第2位まで(`f'{series_index:.2f}'`)で書き出すため、まずそれに合わせる。
-    /// ただし2桁では表せない値(「3.125」のような手入力)ではそこで丸めると往復で値が変わって
-    /// しまうので、その場合だけ元の表記をそのまま使う(読み取り側はCalibreも含めて`float()`
-    /// 相当の解釈をするため、桁数は問われない)。
-    private static func formattedSeriesIndex(_ rawValue: String?) -> String? {
-        guard let trimmed = rawValue?.nonBlank,
-              let value = BookMetadataRow.numericVolume(trimmed)
-        else { return nil }
-        // String(format:)はロケール非依存(小数点は必ず".")。ロケールを見るのは
-        // localizedStringWithFormatのほうで、こちらではない。
-        let twoDecimals = String(format: "%.2f", value)
-        return Double(twoDecimals) == value ? twoDecimals : trimmed
-    }
 
     // MARK: - 読み取り
 

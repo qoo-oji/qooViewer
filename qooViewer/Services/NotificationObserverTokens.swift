@@ -22,8 +22,8 @@ extension NotificationCenter {
 ///
 /// ■ なぜ参照型を挟むのか(重要。ローカルのvarに戻さないこと)
 /// このアプリには「ウインドウが閉じたら、その閉じるイベントの購読自身も含めて全部
-/// removeObserverする」という後始末が何箇所かある(ContentView.observeMainWindowFrameChanges /
-/// observeWindowBecameKey、ViewerView.setUpWindowObserversの末尾、AppDelegateの
+/// removeObserverする」という後始末が何箇所かある(ContentView.applyWindowLifecycle /
+/// ContentView.applyWindowLifecycle、ViewerView.mainZStackの末尾、AppDelegateの
 /// 主ウインドウのフレーム記憶)。これを素直に書くと、
 ///
 /// ```swift

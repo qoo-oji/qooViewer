@@ -35,7 +35,7 @@ struct FileBrowserSettingsView: View {
                     help: "When you rename a file and change its extension, qooViewer asks first, as the Finder does."
                 )
                 // 自動リネーム(2026-09-15)。ファイルを変える機能なので、読み取り専用の隣に置く(読み取り専用の間は止まる)。
-                // ファイルブラウザ機能が OFF の間は自動リネームも止まっている(AppStores.applyFileBrowserFeature)ので、押せない。
+                // ファイルブラウザ機能が OFF の間は自動リネームも止まっている(AppStores.init)ので、押せない。
                 // 「ホーム」メニューの同じ項目は OFF の間は消える ―― ここだけ設定を見ずに開けていた(2026-09-21 の監査の F1)。
                 Button("Auto Rename Settings…") {
                     openWindow(id: AutoRenameSettingsWindow.windowID)

@@ -58,12 +58,12 @@ final class FileBrowserOperations: ObservableObject {
     /// 走っている・並んでいる操作を数える先(⌘Q の確認。`RunningWorkRegistry`)。テストでは既定が nil。
     var runningWork: RunningWorkRegistry? = .forCurrentProcess
 
-    private var queueTail: Task<Void, Never>?
+    private(set) var queueTail: Task<Void, Never>?
     private var activityCancellation: Cancellation?
     /// 走っている・並んでいる操作の数。
     private var pendingWorkCount = 0
 
-    /// 操作が走っているか(並んでいるものを含む)。`FileBrowserState.handleFileSystemChange` が、自分の操作の途中の知らせで一覧を
+    /// 操作が走っているか(並んでいるものを含む)。`FileBrowserState`(init で張る変更の知らせ)が、自分の操作の途中の知らせで一覧を
     /// 読み直さないために見る。
     var isBusy: Bool { pendingWorkCount > 0 }
 
@@ -106,20 +106,15 @@ final class FileBrowserOperations: ObservableObject {
         changing: (items: [URL], change: ItemChange)? = nil, _ ask: (any FileBrowserOperationPresenting) async -> Answer
     ) async -> Answer? {
         guard let presenter, !isReadOnly else { return nil }
-        let hiddenPreparing = hidePreparing()
+        // 尋ねている間は前段の帯(「準備しています…」)を下げる ―― 確認の後ろで「準備しています」が出続けないように。答えを
+        // もらったら出し直す(`enqueue` の title)。
+        let hiddenPreparing = pendingActivity.flatMap { $0.id == preparingActivityID ? $0 : nil }
+        if let hiddenPreparing { endActivity(hiddenPreparing.id) }
         let answer = await ask(presenter)
         return await acceptsAnswer(restoring: hiddenPreparing, changing: changing) ? answer : nil
     }
 
     // `asking` の前後。答えの型が要らない所を分けてある(中に書くと、答えの型の数だけ複製される)。
-
-    private func hidePreparing() -> FileBrowserActivity? {
-        // 尋ねている間は前段の帯(「準備しています…」)を下げる ―― 確認の後ろで「準備しています」が出続けないように。答えを
-        // もらったら出し直す(`enqueue` の title)。
-        let hiddenPreparing = pendingActivity.flatMap { $0.id == preparingActivityID ? $0 : nil }
-        if let hiddenPreparing { endActivity(hiddenPreparing.id) }
-        return hiddenPreparing
-    }
 
     private func acceptsAnswer(restoring hiddenPreparing: FileBrowserActivity?, changing: (items: [URL], change: ItemChange)?) async -> Bool {
         if let hiddenPreparing, pendingActivity == nil {
@@ -214,29 +209,76 @@ final class FileBrowserOperations: ObservableObject {
     private func undoOrRedo(isRedo: Bool, shownTitle: String?) -> Task<Void, Never> {
         guard let expected = isRedo ? commandStack?.nextRedo : commandStack?.nextUndo else { return Task {} }
         if let shownTitle, expected.displayName != shownTitle { return Task {} }
-        return enqueue { [weak self] in await self?.runUndoOrRedo(expected, isRedo: isRedo) }
-    }
-
-    private func runUndoOrRedo(_ command: any FileCommand, isRedo: Bool) async {
-        guard let stack = commandStack, await !refuses(command.itemsToChange(isRedo: isRedo), .rename) else { return }
-        let cancellation = Cancellation()
-        let locale = AppLanguage.currentLocale
-        let title = String(
-            format: isRedo ? locale.text("Redoing %@…") : locale.text("Undoing %@…"),
-            command.displayName
-        )
-        let token = beginActivity(title: title, cancellation: cancellation)
-        // やり直しの衝突は、このときの中止の旗に繋いだ口で尋ねる(実行時の口は実行時の旗を立てる)。
-        let options = transferOptions(policy: .ask, cancellation: cancellation)
-        let context = FileCommandContext(
-            progress: options.progress, cancellation: cancellation, conflictResolver: options.conflictResolver
-        )
-        let outcome = isRedo ? await stack.redo(in: context, expecting: command) : await stack.undo(in: context, expecting: command)
-        endActivity(token)
-        didChangeFileSystem(inUnknownScope: true)
-        // 中止は FileCommandStack が `.cancelled` にして返す(知らせることが無ければ黙る)。**中止ボタンを押していても `.failed` は見せる**
-        // (2026-09-15 の 3 回目の監査。以前はここで黙ったので、中止を見ないコマンドの本当の失敗や、まとめた操作の巻き戻しの失敗が消えた)。
-        presentIfNeeded(outcome, isRedo: isRedo)
+        return enqueue { [weak self] in
+            if let self {
+                guard let stack = commandStack, await !refuses(expected.itemsToChange(isRedo: isRedo), .rename) else { return }
+                let cancellation = Cancellation()
+                let locale = AppLanguage.currentLocale
+                let title = String(
+                    format: isRedo ? locale.text("Redoing %@…") : locale.text("Undoing %@…"),
+                    expected.displayName
+                )
+                let token = beginActivity(title: title, cancellation: cancellation)
+                // やり直しの衝突は、このときの中止の旗に繋いだ口で尋ねる(実行時の口は実行時の旗を立てる)。
+                let options = transferOptions(policy: .ask, cancellation: cancellation)
+                let context = FileCommandContext(
+                    progress: options.progress, cancellation: cancellation, conflictResolver: options.conflictResolver
+                )
+                let outcome = isRedo ? await stack.redo(in: context, expecting: expected) : await stack.undo(in: context, expecting: expected)
+                endActivity(token)
+                didChangeFileSystem(inUnknownScope: true)
+                // 中止は FileCommandStack が `.cancelled` にして返す(知らせることが無ければ黙る)。**中止ボタンを押していても `.failed` は見せる**
+                // (2026-09-15 の 3 回目の監査。以前はここで黙ったので、中止を見ないコマンドの本当の失敗や、まとめた操作の巻き戻しの失敗が消えた)。
+                // 走っている操作の後ろに並んでいる間に一番上が変わって、何もしなかった(`FileCommandStack.undo` の `expecting`)。待たせた末に
+                // 黙らない(2026-10-06 の応答性の点検 R6-4)。
+                if outcome == .nothingToDo {
+                    // テストの間は UserFeedback が鳴らさない(記録先があれば数える。CLAUDE.md「file-operation sounds are silent」)。
+                    UserFeedback.beep()
+                    return
+                }
+                guard outcome.needsAttention else { return }
+                let undo: FileBrowserProblem?
+                do {
+                    let locale = AppLanguage.currentLocale
+                    switch outcome {
+                    case .nothingToDo, .complete:
+                        undo = nil
+                    case let .cancelled(_, failures) where failures.isEmpty:
+                        undo = nil
+                    case let .partial(name, _, failures), let .cancelled(name, failures):
+                        undo = FileBrowserProblem(
+                            title: String(
+                                format: isRedo
+                                    ? locale.text("%@ could only be partly redone.")
+                                    : locale.text("%@ could only be partly undone."),
+                                // 操作の名前はメニュー(「取り消す」の項目)と同じ「」括りなので、行の題では “…” にする(docs/09 の括りの決まり。
+                                // 2026-10-24 の実機確認で「「動かす.zip」の移動は…」と出ていた)。
+                                name.quotedForDialog(locale: locale)
+                            ),
+                            message: FileBrowserProblem.listing(failures, locale: locale),
+                            presentation: .row(item: nil)
+                        )
+                    case let .failed(name, reason, canRetry):
+                        var message = reason
+                        if canRetry {
+                            message += "\n\n" + locale.text("It’s still in the Undo history, so you can try again after fixing the problem.")
+                        }
+                        undo = FileBrowserProblem(
+                            title: String(
+                                format: isRedo
+                                    ? locale.text("%@ couldn’t be redone.")
+                                    : locale.text("%@ couldn’t be undone."),
+                                name.quotedForDialog(locale: locale)
+                            ),
+                            message: message,
+                            presentation: .row(item: nil)
+                        )
+                    }
+                }
+                guard let problem = undo else { return }
+                presenter?.showProblem(problem)
+            }
+        }
     }
 
     // MARK: - コピー・カット・ペースト
@@ -244,17 +286,6 @@ final class FileBrowserOperations: ObservableObject {
     /// ⌘C。ペーストボードへファイルの URL を書く(Finder へ貼ればコピーになる)。
     func copy(_ entries: [FileBrowserEntry]) {
         write(entries, cut: false)
-    }
-
-    /// ⌥⌘C / 右クリックで ⌥ を押している間の「パス名をコピー」(Finder と同じ。2026-09-21)。パスを文字列で載せる ――
-    /// 複数なら 1 行に 1 つ。ファイルには触らないので読み取り専用の間も使え、ボリュームのパスも載せる。ファイルの参照は
-    /// 載せない(ペーストは淡色になる)ので、前のカットの覚えも捨てる。
-    func copyPathnames(_ entries: [FileBrowserEntry]) {
-        guard !entries.isEmpty else { return }
-        pasteboard.clearContents()
-        pasteboard.setString(Self.pathnames(of: entries.map(\.url)), forType: .string)
-        state?.cutClipboard.set([], on: pasteboard)
-        state?.refreshPasteboardState()
     }
 
     /// 「パス名をコピー」で載せる文字列。フォルダの末尾の `/` は付けない(Finder と同じ)。
@@ -290,7 +321,7 @@ final class FileBrowserOperations: ObservableObject {
     @discardableResult
     func paste(into folder: URL, forceMove: Bool = false) -> Task<Void, Never> {
         guard !isReadOnly else { return Task {} }
-        let urls = readPasteboardURLs()
+        let urls = FileURLTransfer.fileURLs(in: pasteboard)
         guard !urls.isEmpty else { return Task {} }
         // カットの記憶はアプリで 1 つ(別のウインドウでカットしたものも移動になる。FileCutClipboard の型コメント)。
         let clipboard = state?.cutClipboard
@@ -396,7 +427,9 @@ final class FileBrowserOperations: ObservableObject {
                 : CompositeFileCommand(displayName: Self.transferName(count: count, kind: kind), children: commands)
             let title = Self.activityTitle(count: count, kind: kind)
             // ここから先は運ぶ(途中で中止しても、運び終えたぶんはもう移っている)。
-            releasingCut?.clipboard.clear(ifHolding: releasingCut?.paths ?? [])
+            // 記憶がまだ `expected` のままなら下ろす(ペーストの移動を実際に始める時点。`FileBrowserOperations.paste` のコメント)。
+            // 確認を待っている間に別の項目をカットし直していたら、その新しい記憶は残す。
+            if let releasingCut, !releasingCut.paths.isEmpty, releasingCut.clipboard.paths == releasingCut.paths { releasingCut.clipboard.clear() }
             await self.run(command, title: title, cancellation: cancellation, affected: [folder] + urls.map { $0.deletingLastPathComponent() })
         }
     }
@@ -498,12 +531,55 @@ final class FileBrowserOperations: ObservableObject {
             guard await !self.refuses([url], .rename) else { return }
             // Finder と同じ確認(2026-10-24、ユーザー決定): ドットで始まる名前・拡張子の変更・同じ名前。断ったら打った名前のまま
             // 編集へ戻す(Finder も戻す)。
-            guard let newName = await self.confirmedRenameName(for: entry, typed: newName) else { return }
+            // インラインの名前の変更で Finder が出す確認を出し、変える名前を返す。やめたら nil(打った名前のまま編集へ戻してある)。
+            //
+            // - ドットで始まる名前(元はドットで始まらない): 隠しファイルを出していなければ「“.”(ドット)で始まる名前はシステムだけが
+            //   使用できます。」(OK)で断り、出していれば「…使ってもよろしいですか?」(キャンセル / ドットを使用)で尋ねる(Finder と同じ ――
+            //   隠しファイルを出していない Finder は断った。2026-10-24 に実測)。
+            // - 拡張子を変える・消す(フォルダは除く): 「拡張子を“.zip”から“.cbz”に変更してもよろしいですか?」(“.zip”を保持 / “.cbz”を使用)。
+            //   保持なら、打った名前の後ろに元の拡張子を足す(Finder と同じ)。
+            // - 同じ名前の項目がある: 「名前“…”はすでに使用されています。別の名前を選んでください。」(OK)のあと編集へ戻す。以前は名前の変更を
+            //   走らせてから操作ウインドウの行で「同じ名前の項目がすでにあります」と知らせ、編集には戻らなかった。
+            let original = url.lastPathComponent
+            // 確かめるのは**実際に付く名前**(前後の空白を落とした名前 ―― RenameFileCommand は FileNameValidation.validated で落としてから
+            // 変える)。打ったままの名前で確かめると、末尾に空白を足しただけの「別の本.zip␣」が拡張子を消す確認になり、「保持」で
+            // 「別の本.zip .zip」という名前になった(2026-10-24 のレビューで指摘、実機で再現)。編集へ戻すときだけ打ったままの文字を使う。
+            var name = newName.trimmed
+            @MainActor func backToEditing() { self.state?.requestRename(entry.id, text: newName) }
+            // 空の名前は確かめずに渡す(名前の変更が「使えない名前」として断る。拡張子を消す確認を出さない)。
+            if !name.isEmpty {
+                if name.hasPrefix("."), !original.hasPrefix(".") {
+                    let allowsUse = self.state?.showsHiddenFiles ?? false
+                    guard await self.asking({ await $0.confirmLeadingDot(allowsUse: allowsUse) }) == true else { return backToEditing() }
+                }
+                if !entry.isNavigableFolder, self.state?.preferences?.fileBrowserWarnsBeforeChangingExtension ?? true {
+                    let oldExtension = (original as NSString).pathExtension
+                    let newExtension = (name as NSString).pathExtension
+                    if !oldExtension.isEmpty, oldExtension != newExtension {
+                        switch await self.asking({ await $0.confirmExtensionChange(from: oldExtension, to: newExtension) }) {
+                        case .use?: break
+                        case .keep?: name += "." + oldExtension
+                        case nil: return
+                        }
+                    }
+                }
+                // 「保持」で元の名前に戻った(拡張子を消して保持した)。何も変わらないので変えない ―― 以前はそのまま名前の変更を走らせ、
+                // 何も変えていない「名前の変更」が取り消しに積まれた(2026-10-24 のレビュー、実機で再現)。
+                if name == original { return }
+                let target = url.deletingLastPathComponent().appendingPathComponent(name)
+                let taken = await FileSystem.run { access in
+                    access.exists(target, followingLinks: false) && !FileItems.isSameEntry(url, target, access: access)
+                }
+                if taken {
+                    await self.presenter?.reportNameTaken(name)
+                    return backToEditing()
+                }
+            }
             // ロックされた項目は尋ねてから(移動と同じ。2026-09-14)。
             guard let confirmed = await self.confirmingLocks(
                 on: [url], action: .rename, totalCount: 1, changing: ([url], .rename), isBlocked: { FileItems.isLocked($0, access: $1) }
             ), !confirmed.urls.isEmpty else { return }
-            let command = RenameFileCommand(item: url, newName: newName, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
+            let command = RenameFileCommand(item: url, newName: name, unlockingLocked: confirmed.unlocks, fileOps: self.fileOps)
             await self.run(command, title: nil, cancellation: nil, affected: [url.deletingLastPathComponent()]) {
                 // **名前を変えた項目がまだ選ばれているときだけ**選び直す(2026-09-14)。アイコン表示で編集中に余白をクリックすると、
                 // 焦点が外れて確定する間に余白のクリックが選択を外すが、確定した名前の変更が済んでから選び直していたので、
@@ -511,57 +587,6 @@ final class FileBrowserOperations: ObservableObject {
                 self.state?.selection.contains(FileBrowserState.id(for: url)) == true
             }
         }
-    }
-
-    /// インラインの名前の変更で Finder が出す確認を出し、変える名前を返す。やめたら nil(打った名前のまま編集へ戻してある)。
-    ///
-    /// - ドットで始まる名前(元はドットで始まらない): 隠しファイルを出していなければ「“.”(ドット)で始まる名前はシステムだけが
-    ///   使用できます。」(OK)で断り、出していれば「…使ってもよろしいですか?」(キャンセル / ドットを使用)で尋ねる(Finder と同じ ――
-    ///   隠しファイルを出していない Finder は断った。2026-10-24 に実測)。
-    /// - 拡張子を変える・消す(フォルダは除く): 「拡張子を“.zip”から“.cbz”に変更してもよろしいですか?」(“.zip”を保持 / “.cbz”を使用)。
-    ///   保持なら、打った名前の後ろに元の拡張子を足す(Finder と同じ)。
-    /// - 同じ名前の項目がある: 「名前“…”はすでに使用されています。別の名前を選んでください。」(OK)のあと編集へ戻す。以前は名前の変更を
-    ///   走らせてから操作ウインドウの行で「同じ名前の項目がすでにあります」と知らせ、編集には戻らなかった。
-    private func confirmedRenameName(for entry: FileBrowserEntry, typed: String) async -> String? {
-        let url = entry.url
-        let original = url.lastPathComponent
-        // 確かめるのは**実際に付く名前**(前後の空白を落とした名前 ―― RenameFileCommand は FileNameValidation.validated で落としてから
-        // 変える)。打ったままの名前で確かめると、末尾に空白を足しただけの「別の本.zip␣」が拡張子を消す確認になり、「保持」で
-        // 「別の本.zip .zip」という名前になった(2026-10-24 のレビューで指摘、実機で再現)。編集へ戻すときだけ打ったままの文字を使う。
-        var name = typed.trimmed
-        func backToEditing() -> String? {
-            state?.requestRename(entry.id, text: typed)
-            return nil
-        }
-        // 空の名前は確かめずに渡す(名前の変更が「使えない名前」として断る。拡張子を消す確認を出さない)。
-        if name.isEmpty { return name }
-        if name.hasPrefix("."), !original.hasPrefix(".") {
-            let allowsUse = state?.showsHiddenFiles ?? false
-            guard await asking({ await $0.confirmLeadingDot(allowsUse: allowsUse) }) == true else { return backToEditing() }
-        }
-        if !entry.isNavigableFolder, state?.preferences?.fileBrowserWarnsBeforeChangingExtension ?? true {
-            let oldExtension = (original as NSString).pathExtension
-            let newExtension = (name as NSString).pathExtension
-            if !oldExtension.isEmpty, oldExtension != newExtension {
-                switch await asking({ await $0.confirmExtensionChange(from: oldExtension, to: newExtension) }) {
-                case .use?: break
-                case .keep?: name += "." + oldExtension
-                case nil: return nil
-                }
-            }
-        }
-        // 「保持」で元の名前に戻った(拡張子を消して保持した)。何も変わらないので変えない ―― 以前はそのまま名前の変更を走らせ、
-        // 何も変えていない「名前の変更」が取り消しに積まれた(2026-10-24 のレビュー、実機で再現)。
-        if name == original { return nil }
-        let target = url.deletingLastPathComponent().appendingPathComponent(name)
-        let taken = await FileSystem.run { access in
-            access.exists(target, followingLinks: false) && !FileItems.isSameEntry(url, target, access: access)
-        }
-        if taken {
-            await presenter?.reportNameTaken(name)
-            return backToEditing()
-        }
-        return name
     }
 
     // MARK: - 一括リネーム(段階 5)
@@ -693,7 +718,19 @@ final class FileBrowserOperations: ObservableObject {
     private func progressSink() -> ProgressSink {
         let relay = ProgressRelay()
         return ProgressSink { [weak self] progress in
-            relay.push(progress) { [weak self] latest in self?.report(latest, from: relay) }
+            relay.push(progress) { [weak self] latest in
+                // - Parameter relay: 報告を運んだ中継。**最初に届けた帯の操作に結び付け、別の操作の帯へは入れない**(2026-09-15 の 4 回目の監査)。
+                //   中継は 50ms 空けて渡すので、終わった操作の最後の報告が、すぐ後に始まった次の操作の帯へ入り、その数字を上書きしえた。
+                if let self {
+                    // 前段の帯(「準備しています…」)は進み具合を受けない ―― 前の操作の最後の報告が、次の操作の前段の帯に入らないように(コードレビュー)。
+                    guard var pending = pendingActivity, pending.id != preparingActivityID else { return }
+                    if let bound = relay.activityID, bound != pending.id { return }
+                    relay.activityID = pending.id
+                    if pending.bytesStartedAt == nil, latest.completedBytes > 0 { pending.bytesStartedAt = Date() }
+                    pending.progress = latest
+                    pendingActivity = pending
+                }
+            }
         }
     }
 
@@ -707,14 +744,6 @@ final class FileBrowserOperations: ObservableObject {
     /// 帯の中止ボタン。次の区切り(項目の境目・copyfile の callback)で止まる。
     func cancelActivity() {
         activityCancellation?.request()
-    }
-
-    /// 走っている(または待っている)操作が全部終わるまで待つ。**テストのための口。**
-    func settle() async {
-        while let task = queueTail {
-            await task.value
-            if queueTail == task { return }
-        }
     }
 
     // MARK: - 下請け
@@ -825,18 +854,6 @@ final class FileBrowserOperations: ObservableObject {
         activityCancellation = nil
     }
 
-    /// - Parameter relay: 報告を運んだ中継。**最初に届けた帯の操作に結び付け、別の操作の帯へは入れない**(2026-09-15 の 4 回目の監査)。
-    ///   中継は 50ms 空けて渡すので、終わった操作の最後の報告が、すぐ後に始まった次の操作の帯へ入り、その数字を上書きしえた。
-    private func report(_ progress: FileOperationProgress, from relay: ProgressRelay) {
-        // 前段の帯(「準備しています…」)は進み具合を受けない ―― 前の操作の最後の報告が、次の操作の前段の帯に入らないように(コードレビュー)。
-        guard var pending = pendingActivity, pending.id != preparingActivityID else { return }
-        if let bound = relay.activityID, bound != pending.id { return }
-        relay.activityID = pending.id
-        if pending.bytesStartedAt == nil, progress.completedBytes > 0 { pending.bytesStartedAt = Date() }
-        pending.progress = progress
-        pendingActivity = pending
-    }
-
     private func transferOptions(policy: ConflictPolicy, cancellation: Cancellation) -> TransferOptions {
         let sink = progressSink()
         return TransferOptions(
@@ -897,18 +914,6 @@ final class FileBrowserOperations: ObservableObject {
         }
     }
 
-    private func presentIfNeeded(_ outcome: FileUndoOutcome, isRedo: Bool) {
-        // 走っている操作の後ろに並んでいる間に一番上が変わって、何もしなかった(`FileCommandStack.undo` の `expecting`)。待たせた末に
-        // 黙らない(2026-10-06 の応答性の点検 R6-4)。
-        if outcome == .nothingToDo {
-            // テストの間は UserFeedback が鳴らさない(記録先があれば数える。CLAUDE.md「file-operation sounds are silent」)。
-            UserFeedback.beep()
-            return
-        }
-        guard outcome.needsAttention, let problem = FileBrowserProblem.undo(outcome, isRedo: isRedo) else { return }
-        presenter?.showProblem(problem)
-    }
-
     private func write(_ entries: [FileBrowserEntry], cut: Bool) {
         let urls = entries.filter { !$0.isVolume }.map(\.url)
         guard !urls.isEmpty else { return }
@@ -916,10 +921,6 @@ final class FileBrowserOperations: ObservableObject {
         pasteboard.writeObjects(urls.map { $0 as NSURL })
         state?.cutClipboard.set(cut ? Self.paths(of: urls) : [], on: pasteboard)
         state?.refreshPasteboardState()
-    }
-
-    private func readPasteboardURLs() -> [URL] {
-        FileURLTransfer.fileURLs(in: pasteboard)
     }
 
     /// `item` を移動したあと、取り消しで元のフォルダへ戻せるか = 元のフォルダへ書けるか。
@@ -992,7 +993,7 @@ nonisolated final class ProgressRelay: @unchecked Sendable {
     /// 渡す間隔。帯の更新はこれで足りる(ProgressTracker の間引きと同じ桁)。
     static let interval: Duration = .milliseconds(50)
 
-    /// 届け先の帯の操作(`FileBrowserOperations.report`)。メインアクターだけが読み書きする。
+    /// 届け先の帯の操作(`FileBrowserOperations.progressSink`)。メインアクターだけが読み書きする。
     @MainActor var activityID: UUID?
 
     private let latest = Mutex<FileOperationProgress?>(nil)
@@ -1093,44 +1094,6 @@ struct FileBrowserProblem: Equatable {
         guard case let .partial(_, failures, wasCancelled) = result else { return nil }
         let shown = wasCancelled ? failures.filter { $0.reason != FileCommandStack.notProcessedReason } : failures
         return shown.isEmpty ? nil : partialFailure(operationName: operationName, failures: shown)
-    }
-
-    static func undo(_ outcome: FileUndoOutcome, isRedo: Bool) -> FileBrowserProblem? {
-        let locale = AppLanguage.currentLocale
-        switch outcome {
-        case .nothingToDo, .complete:
-            return nil
-        case let .cancelled(_, failures) where failures.isEmpty:
-            return nil
-        case let .partial(name, _, failures), let .cancelled(name, failures):
-            return FileBrowserProblem(
-                title: String(
-                    format: isRedo
-                        ? locale.text("%@ could only be partly redone.")
-                        : locale.text("%@ could only be partly undone."),
-                    // 操作の名前はメニュー(「取り消す」の項目)と同じ「」括りなので、行の題では “…” にする(docs/09 の括りの決まり。
-                    // 2026-10-24 の実機確認で「「動かす.zip」の移動は…」と出ていた)。
-                    name.quotedForDialog(locale: locale)
-                ),
-                message: listing(failures, locale: locale),
-                presentation: .row(item: nil)
-            )
-        case let .failed(name, reason, canRetry):
-            var message = reason
-            if canRetry {
-                message += "\n\n" + locale.text("It’s still in the Undo history, so you can try again after fixing the problem.")
-            }
-            return FileBrowserProblem(
-                title: String(
-                    format: isRedo
-                        ? locale.text("%@ couldn’t be redone.")
-                        : locale.text("%@ couldn’t be undone."),
-                    name.quotedForDialog(locale: locale)
-                ),
-                message: message,
-                presentation: .row(item: nil)
-            )
-        }
     }
 
     static func listing(_ failures: [FailedItem], locale: Locale = AppLanguage.currentLocale) -> String {

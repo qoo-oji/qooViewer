@@ -109,7 +109,19 @@ nonisolated extension FileSystem {
                     await FileSystem.run(urgency: self.urgency) { access in
                         let progress = Cancellation.currentProgress
                         var stalledShares = self.stalledShares(access)
-                        while !Cancellation.isRequestedInCurrentScope, let index = self.take(turn, stalledShares, access) {
+                        // 次に読む 1 件。共有は、止まったら残りを読まない。この Mac のボリュームは止まった 1 件だけを飛ばす(ほかのアプリが中身を出すクラウドの
+                        // フォルダも同じボリュームの上にある ―― 1 件でこの Mac の全部を「応答しない」にしない)が、リンクの先が止まった共有なら読まない。
+                        while !Cancellation.isRequestedInCurrentScope {
+                            guard let index = self.state.withLock({ state -> Int? in
+                                guard state.next < self.indices.count, !self.key.isNetwork || state.stalled.isEmpty else { return nil }
+                                defer { state.next += 1 }
+                                return self.indices[state.next]
+                            }) else { break }
+                            let place = self.key.isNetwork ? self.key.root : self.paths[index]
+                            if self.urgency == .soon, Turn.stuck.withLock({ $0.values.contains(place) }) { continue }
+                            if !stalledShares.isEmpty, let share = self.share(of: self.paths[index], access),
+                               stalledShares.contains(share) { continue }
+                            turn.state.withLock { $0.index = index }
                             progress?.reading.withLock { $0 = (self.paths[index], self.mounts, .none) }
                             self.testing?.wait(at: self.paths[index])
                             let answer = body(index, access)
@@ -136,22 +148,6 @@ nonisolated extension FileSystem {
                 // 止まった。残りは新しいスレッドで続ける(止まったスレッドは、戻ったときに自分の答えを捨てて終わる)。
                 guard let index = turn.giveUp(as: key.isNetwork ? key.root : paths[turn.index]) else { continue }
                 state.withLock { $0.stalled.append(paths[index]) }
-            }
-        }
-
-        /// 次に読む 1 件。共有は、止まったら残りを読まない。この Mac のボリュームは止まった 1 件だけを飛ばす(ほかのアプリが中身を出すクラウドの
-        /// フォルダも同じボリュームの上にある ―― 1 件でこの Mac の全部を「応答しない」にしない)が、リンクの先が止まった共有なら読まない。
-        private func take(_ turn: Turn, _ stalledShares: Set<String>, _ access: borrowing FileAccess) -> Int? {
-            while true {
-                guard let index = state.withLock({ state -> Int? in
-                    guard state.next < indices.count, !key.isNetwork || state.stalled.isEmpty else { return nil }
-                    defer { state.next += 1 }
-                    return indices[state.next]
-                }) else { return nil }
-                if urgency == .soon, Turn.stuck.withLock({ $0.values.contains(key.isNetwork ? key.root : paths[index]) }) { continue }
-                if !stalledShares.isEmpty, let share = share(of: paths[index], access), stalledShares.contains(share) { continue }
-                turn.state.withLock { $0.index = index }
-                return index
             }
         }
 

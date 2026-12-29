@@ -94,7 +94,7 @@ final class ViewerHarness {
         return viewer
     }
 
-    /// ウインドウで開くのと同じ記録の決まり(ContentView.makeViewerModel が使う `ViewerViewModel.recordingRule`)でビューアを
+    /// ウインドウで開くのと同じ記録の決まり(ContentView.bookOrHome が使う `ViewerViewModel.recordingRule`)でビューアを
     /// 開き、落ち着くまで待つ。記録を残さない本(シークレットフォルダ・StackNest など)の試験はこちらを使う。
     func openInWindow(_ book: MangaBook, isPrivateWindow: Bool = false) async -> ViewerViewModel {
         let rule = ViewerViewModel.recordingRule(bookLeavesNoRecord: book.leavesNoRecord, isPrivateWindow: isPrivateWindow)

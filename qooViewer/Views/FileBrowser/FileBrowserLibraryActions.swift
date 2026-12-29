@@ -66,7 +66,7 @@ extension FileBrowserActions {
         let order = preferences?.siblingBookOrder ?? .byName
         return Task { [weak self] in
             // 分類を待っているあいだにライブラリ機能を OFF にされていたら渡さない(2026-09-21 の監査の §4。OFF の間はコレクションの
-            // 行に触らない ―― AppStores.applyLibraryFeature)。
+            // 行に触らない ―― AppStores.init)。
             guard let classified = await BookOpening.waitToOpen(
                 in: self?.appState?.opening, .adding, isEnabled: { self?.isLibraryFeatureEnabled == true },
                 { await CollectionDropClassifier.classify(urls, order: order) }
@@ -186,7 +186,7 @@ extension FileBrowserActions {
             } catch {
                 // 失敗の報告は presenter(ウインドウごと)へ。アプリの起動を待つ間にウインドウが閉じていれば何もしない。
                 self?.state?.operations.presenter?.showProblem(
-                    Self.openWithFailure(message: error.localizedDescription, application: application, locale: locale)
+                    FileBrowserProblem(title: OpenWithApplications.failureTitle(application: application, locale: locale), message: error.localizedDescription)
                 )
             }
         }
@@ -251,17 +251,6 @@ extension FileBrowserActions {
             }
             guard !updated.isEmpty else { return }
             if let thenOpen { thenOpen(updated) } else { self.open(updated, withApplicationAt: application) }
-        }
-    }
-
-    func chooseApplicationAndAlwaysOpen(_ entries: [FileBrowserEntry]) {
-        guard canAlwaysOpenWith(entries) else { return }
-        OpenWithApplications.chooseApplication(
-            locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, itemNames: entries.map(\.url.lastPathComponent)
-        ) { [weak self] application in
-            // パネルはシートなので、選んでいる間に読み取り専用へ切り替わりうる。
-            guard let self, canAlwaysOpenWith(entries) else { return }
-            alwaysOpen(entries, withApplicationAt: application)
         }
     }
 
@@ -351,10 +340,6 @@ extension FileBrowserActions {
         let message = locale.text("Archives, PDF and EPUB files, and folders of images can be books.")
         return FileBrowserProblem(title: title, message: message)
     }
-
-    private static func openWithFailure(message: String, application: URL, locale: Locale) -> FileBrowserProblem {
-        FileBrowserProblem(title: OpenWithApplications.failureTitle(application: application, locale: locale), message: message)
-    }
 }
 
 /// 「コレクションに登録」のサブメニューの 1 ライブラリぶん。
@@ -411,7 +396,16 @@ extension FileBrowserMenuCommand {
             return OpenWithApplications.shared.menuNodes(
                 for: actions.openWithApplications(for: entries), locale: locale,
                 open: { [weak actions] application in actions?.alwaysOpen(entries, withApplicationAt: application) },
-                chooseOther: { [weak actions] in actions?.chooseApplicationAndAlwaysOpen(entries) }
+                chooseOther: { [weak actions] in
+                    guard let actions, actions.canAlwaysOpenWith(entries) else { return }
+                    OpenWithApplications.chooseApplication(
+                        locale: actions.preferences?.effectiveLocale ?? .autoupdatingCurrent, itemNames: entries.map(\.url.lastPathComponent)
+                    ) { [weak actions] application in
+                        // パネルはシートなので、選んでいる間に読み取り専用へ切り替わりうる。
+                        guard let actions, actions.canAlwaysOpenWith(entries) else { return }
+                        actions.alwaysOpen(entries, withApplicationAt: application)
+                    }
+                }
             )
         case .createCollection:
             // ライブラリが 1 つなら選ぶものが無いので、サブメニューにしない(押すとそのまま名前を訊く)。
@@ -423,7 +417,31 @@ extension FileBrowserMenuCommand {
                 [weak actions] collectionID in actions?.addToCollection(entries, collectionID: collectionID)
             }
         case .autoRename:
-            return actions.autoRenameMenuNodes(for: entries, locale: locale)
+            guard let store = actions.autoRenameStore, let entry = entries.first else { return [] }
+            let canShow = actions.canShowAutoRenameMenu(entries)
+            let isEnabled = actions.canConfigureAutoRename(entries)
+            let folder = entry.url
+            let path = PlaceKey.spelling(of: folder)
+            var nodes: [MenuNode] = store.rules.map { rule in
+                let contains = store.ruleContains(path: path, ruleID: rule.id)
+                // 外すのはいつでも(対象から外れたフォルダの後始末)。入れるのは入れられるフォルダで、規則に空きがあるときだけ。
+                return .toggle(
+                    title: rule.displayName(locale: locale), state: contains ? .on : .off,
+                    isEnabled: canShow && (contains || (isEnabled && rule.targets.count < AutoRename.maxTargetsPerRule)),
+                    action: { [weak actions] in actions?.toggleAutoRename(folder: folder, ruleID: rule.id) }
+                )
+            }
+            if !nodes.isEmpty { nodes.append(.separator) }
+            nodes.append(.item(
+                title: locale.text("New Rule for This Folder…"), image: nil,
+                isEnabled: isEnabled && store.canAddRule,
+                action: { [weak actions] in actions?.createAutoRenameRule(for: folder) }
+            ))
+            nodes.append(.item(
+                title: locale.text("Auto Rename Settings…"),
+                action: { [weak actions] in actions?.openAutoRenameSettings(selecting: nil) }
+            ))
+            return nodes
         case .exportBook:
             return BookExportFormat.menuNodes(locale: locale) { [weak actions] format in actions?.exportBook(entries, format: format) }
         default:

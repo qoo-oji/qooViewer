@@ -99,7 +99,14 @@ final class RecentFilesStore: ObservableObject {
 
         // 保持件数を減らしたときに、次に本を開くまで古い履歴が残り続けないよう、その場で
         // 切り詰める。これはキャッシュを切るだけなのでファイルアクセスは発生しない。
-        subscriptions.append(NotificationCenter.default.onMain(.recentFilesLimitDidChange) { [weak self] _ in self?.applyLimit() })
+        subscriptions.append(NotificationCenter.default.onMain(.recentFilesLimitDidChange) { [weak self] _ in
+            // 保持件数が減らされたときの切り詰め。キャッシュを切るだけでファイルアクセスは不要。
+            if let self {
+                guard rows.all(RecentBookRow.self).count > maxCount else { return }
+                trimToLimit()
+                publish(stored())
+            }
+        })
 
         // 再検証のきっかけ。以前はメニューを開くたびに行っていたが、それがメニュー描画を
         // 止める原因だった(型のコメント参照)。代わりに、一覧が古くなっている可能性が
@@ -136,51 +143,43 @@ final class RecentFilesStore: ObservableObject {
         guard recording == .kept else { return Task {} }
         let previous = pendingRecord
         let task = Task { @MainActor [weak self] in
-            let prepared = await FileSystem.run { access in Self.prepareRecord(url: url, access: access) }
+            let prepared = await FileSystem.run { (access: borrowing FileAccess) -> (anchors: BookRowAnchors, isDirectory: Bool)? in
+                // 記録 1 件ぶんのファイルへの問い合わせ(手がかりの作成 ―― 記録の共通の手順 `BookRowAnchors.probeRequiringBookmark` ―― と種別)。
+                // **ブロッキングする**。ブックマークを作れなければ記録しない(以前どおり)。
+                let prepareRecord: (anchors: BookRowAnchors, isDirectory: Bool)?
+                if let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access) {
+                    // isDirectoryはアイコンの出し分けにしか使わないが、URLの末尾スラッシュの有無に
+                    // 頼ると渡され方によって揺れるため、ここで1回だけ実体に問い合わせて確定させる。
+                    let isDirectory = access.kind(of: url, followingLinks: false).map { $0 == .folder }
+                        ?? url.hasDirectoryPath
+                    prepareRecord = (anchors, isDirectory)
+                } else {
+                    prepareRecord = nil
+                }
+                return prepareRecord
+            }
             await previous?.value
-            self?.insert(url: url, prepared: prepared, recording: recording)
+            if let self {
+                if let prepared {
+                    // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(窓口が札 `.history` で登録する)。同じ本の行は
+                    // 窓口が書き換えて 1 行に保つ(開いた時刻が新しくなるので先頭へ上がる)。
+                    rows.insert(
+                        RecentBookRow(bookID: url.path, openedAt: Date(), isDirectory: prepared.isDirectory), anchors: prepared.anchors,
+                        recording: recording
+                    )
+                } else {
+                    rows.delete(rows.rows(RecentBookRow.self, bookID: url.path).map(\.id))
+                }
+                trimToLimit()
+                publish(stored())
+            }
         }
         pendingRecord = task
         return task
     }
 
     /// 最後に頼まれた `recordInBackground` の仕事(次の記録はこれの後に書く)。
-    private var pendingRecord: Task<Void, Never>?
-
-    /// 頼まれた記録がすべて書き終わるまで待つ。**テストのための口**(本を開き終えた直後に履歴を確かめるテストが、裏で書いている
-    /// 記録を待つ)。通常の経路からは呼ばない。
-    func waitForPendingRecords() async {
-        while let task = pendingRecord {
-            await task.value
-            if pendingRecord == task { return }
-        }
-    }
-
-    /// 記録 1 件ぶんのファイルへの問い合わせ(手がかりの作成 ―― 記録の共通の手順 `BookRowAnchors.probeRequiringBookmark` ―― と種別)。
-    /// **ブロッキングする**。ブックマークを作れなければ記録しない(以前どおり)。
-    private nonisolated static func prepareRecord(url: URL, access: borrowing FileAccess) -> (anchors: BookRowAnchors, isDirectory: Bool)? {
-        guard let anchors = try? BookRowAnchors.probeRequiringBookmark(url, access: access) else { return nil }
-        // isDirectoryはアイコンの出し分けにしか使わないが、URLの末尾スラッシュの有無に
-        // 頼ると渡され方によって揺れるため、ここで1回だけ実体に問い合わせて確定させる。
-        let isDirectory = access.kind(of: url, followingLinks: false).map { $0 == .folder }
-            ?? url.hasDirectoryPath
-        return (anchors, isDirectory)
-    }
-
-    private func insert(url: URL, prepared: (anchors: BookRowAnchors, isDirectory: Bool)?, recording: Recording) {
-        if let prepared {
-            // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(窓口が札 `.history` で登録する)。同じ本の行は
-            // 窓口が書き換えて 1 行に保つ(開いた時刻が新しくなるので先頭へ上がる)。
-            rows.insert(
-                RecentBookRow(bookID: url.path, openedAt: Date(), isDirectory: prepared.isDirectory), anchors: prepared.anchors,
-                recording: recording
-            )
-        } else {
-            rows.delete(rows.rows(RecentBookRow.self, bookID: url.path).map(\.id))
-        }
-        trimToLimit()
-        publish(stored())
-    }
+    private(set) var pendingRecord: Task<Void, Never>?
 
     /// 履歴の項目を実際に開くためのURLを解決する。**ここでだけ**セキュリティスコープ付き
     /// ブックマークの解決(重いディスクI/O)を行う。一覧の表示からは絶対に呼ばないこと。
@@ -416,13 +415,6 @@ final class RecentFilesStore: ObservableObject {
             guard let self, newEntries != self.entries else { return }
             self.entries = newEntries
         }
-    }
-
-    /// 保持件数が減らされたときの切り詰め。キャッシュを切るだけでファイルアクセスは不要。
-    private func applyLimit() {
-        guard rows.all(RecentBookRow.self).count > maxCount else { return }
-        trimToLimit()
-        publish(stored())
     }
 
     // MARK: - 再検証(非同期)

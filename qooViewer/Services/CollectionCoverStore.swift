@@ -110,7 +110,7 @@ actor CollectionCoverStore {
     /// 2026-09-27、表示の切り替えの監査: ホームは本を開いている間は捨てられ、戻ると一覧のセル(CollectionCoverThumbnail)が
     /// `@State` の空から作り直される。絵がメモリに残っていても、非同期の `.task` が届くまでの数フレームは下地だけが見え、
     /// 戻るたびに表紙が一斉に「空 → 絵」と点滅していた。セルの body がこれで最初のフレームから絵を描く(棚の札の
-    /// `CollectionTile.sheetImage(forKey:request:)` と同じ手)。ロック 1 回の辞書引きなのでメインから呼んでよい。
+    /// `CollectionTile.artwork` と同じ手)。ロック 1 回の辞書引きなのでメインから呼んでよい。
     nonisolated func memoryCachedImage(for itemID: UUID, revision: Int, maxPixelSize: CGFloat) -> CGImage? {
         memoryCache.object(forKey: Self.memoryKey(for: itemID, revision: revision, maxPixelSize: maxPixelSize))
     }

@@ -77,7 +77,30 @@ final class OpenWithApplications {
         func readsDetails(_ appURL: URL) -> Bool {
             !mounts.mayStall(at: appURL)
         }
-        loadDetails(of: all.filter(readsDetails))
+        // 手元のアプリの名前(Finder に見えている名前)と bundle id を FileSystem の上でまとめて読み、メインで覚える。読み終えたら
+        // 種類ごとの控えを捨てる(名前だけで組んだ一覧を次に使わないように)。
+        let appURLs = all.filter(readsDetails)
+        let pending = appURLs.filter { self.details[$0.path] == nil && detailsLoading.insert($0.path).inserted }
+        if !pending.isEmpty {
+            Task { @MainActor [weak self] in
+                let read = await FileSystem.run { access in
+                    pending.map { appURL in
+                        let name = (try? access.info(appURL, followingLinks: true, [.localizedName]).get())?.localizedName
+                        return Candidate(
+                            url: appURL,
+                            name: name.flatMap { $0.isEmpty ? nil : $0 } ?? Self.nameFromFileName(appURL),
+                            bundleIdentifier: Bundle(url: appURL)?.bundleIdentifier
+                        )
+                    }
+                }
+                guard let self else { return }
+                for candidate in read {
+                    self.detailsLoading.remove(candidate.url.path)
+                    self.details[candidate.url.path] = candidate
+                }
+                self.cache.removeAll()
+            }
+        }
         func candidate(for appURL: URL) -> Candidate {
             if readsDetails(appURL), let details = details[appURL.path] { return details }
             return Candidate(url: appURL, name: Self.nameFromFileName(appURL), bundleIdentifier: nil)
@@ -118,52 +141,27 @@ final class OpenWithApplications {
             iconCache[path] = generic
             return generic
         }
-        loadIcon(at: application.url)
+        // アプリの絵を FileSystem の上で 32 画素四方(16pt の 2 倍)に描き、メインで覚える。
+        do {
+            let url = application.url
+            let path = url.path
+            if iconsLoading.insert(path).inserted {
+                Task { @MainActor [weak self] in
+                    let pixels = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: 32) }
+                    guard let self else { return }
+                    self.iconsLoading.remove(path)
+                    guard let image = pixels?.makeImage() else { return }
+                    self.iconCache[path] = NSImage(cgImage: image, size: NSSize(width: 16, height: 16))
+                    self.staleIcons[path] = nil
+                }
+            }
+        }
         return staleIcons[path] ?? Self.sized(NSWorkspace.shared.icon(for: .applicationBundle))
     }
 
     /// ファイル名から作る名前(拡張子を外す)。アプリの中を読まない。
     nonisolated static func nameFromFileName(_ appURL: URL) -> String {
         appURL.deletingPathExtension().lastPathComponent
-    }
-
-    /// 手元のアプリの名前(Finder に見えている名前)と bundle id を FileSystem の上でまとめて読み、メインで覚える。読み終えたら
-    /// 種類ごとの控えを捨てる(名前だけで組んだ一覧を次に使わないように)。
-    private func loadDetails(of appURLs: [URL]) {
-        let pending = appURLs.filter { details[$0.path] == nil && detailsLoading.insert($0.path).inserted }
-        guard !pending.isEmpty else { return }
-        Task { @MainActor [weak self] in
-            let read = await FileSystem.run { access in
-                pending.map { appURL in
-                    let name = (try? access.info(appURL, followingLinks: true, [.localizedName]).get())?.localizedName
-                    return Candidate(
-                        url: appURL,
-                        name: name.flatMap { $0.isEmpty ? nil : $0 } ?? Self.nameFromFileName(appURL),
-                        bundleIdentifier: Bundle(url: appURL)?.bundleIdentifier
-                    )
-                }
-            }
-            guard let self else { return }
-            for candidate in read {
-                self.detailsLoading.remove(candidate.url.path)
-                self.details[candidate.url.path] = candidate
-            }
-            self.cache.removeAll()
-        }
-    }
-
-    /// アプリの絵を FileSystem の上で 32 画素四方(16pt の 2 倍)に描き、メインで覚える。
-    private func loadIcon(at url: URL) {
-        let path = url.path
-        guard iconsLoading.insert(path).inserted else { return }
-        Task { @MainActor [weak self] in
-            let pixels = await FileSystem.run { _ in FileBrowserSystemIcon.render(at: url, pixelSize: 32) }
-            guard let self else { return }
-            self.iconsLoading.remove(path)
-            guard let image = pixels?.makeImage() else { return }
-            self.iconCache[path] = NSImage(cgImage: image, size: NSSize(width: 16, height: 16))
-            self.staleIcons[path] = nil
-        }
     }
 
     private static func sized(_ icon: NSImage) -> NSImage {
@@ -202,13 +200,6 @@ final class OpenWithApplications {
     /// サンドボックスから開けないことがある(型コメント)。パネルは右クリックされたウインドウのシート(2026-09-27。WindowSheet)。
     /// - Parameter itemNames: 開く項目の名前(パネルの文に入れる。Finder の「書類“…”を開くアプリケーションを選択します。」と同じ文)。
     static func chooseApplication(locale: Locale, itemNames: [String], then: @escaping (URL) -> Void) {
-        WindowSheet.beginChoosing(choosingPanel(locale: locale, itemNames: itemNames)) { urls in
-            guard let url = urls?.first else { return }
-            then(url)
-        }
-    }
-
-    private static func choosingPanel(locale: Locale, itemNames: [String]) -> NSOpenPanel {
         let panel = ChoosingPanel.open(
             .files([.applicationBundle]),
             prompt: locale.text("Open"),
@@ -217,7 +208,11 @@ final class OpenWithApplications {
         panel.message = locale.text(
             count: itemNames.count, name: itemNames[0], one: "Choose an application to open the document “%@”.",
             many: "Choose an application to open the %lld items.")
-        return panel
+        let choosingPanel = panel
+        WindowSheet.beginChoosing(choosingPanel) { urls in
+            guard let url = urls?.first else { return }
+            then(url)
+        }
     }
 
     /// 失敗を知らせる題(「“%@”で開けませんでした」)。名前はメインの外で読んで覚えたもの、無ければファイル名から(アプリの中を

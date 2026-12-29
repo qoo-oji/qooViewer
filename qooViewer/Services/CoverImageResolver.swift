@@ -181,7 +181,7 @@ nonisolated enum CoverImageResolver {
         var excludedKeys: Set<String> = []
         /// 従来順(PageOrder.swift冒頭)で先頭ページを選ぶか。**抽出では常にfalse。** 真にするのは
         /// 撤去した環境設定がOFFだった頃の表紙と比べる判定だけ
-        /// (CollectionCoverExtractor.refreshCoversForRetiredOrderSettingIfNeeded)。
+        /// (CollectionCoverExtractor.finishPreparing)。
         var usesLegacyOrder = false
         /// ページごとの画像の向き(PageRotationOverride。pageKey → 回転、2026-11-23)。表紙の絵もビューアで見たとおりの向きにする。
         var pageRotations: [String: Int] = [:]
@@ -244,7 +244,20 @@ nonisolated enum CoverImageResolver {
         guard let book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList, caches: caches),
               !book.pages.isEmpty
         else { return nil }
-        guard let target = targetPage(in: book, snapshot: snapshot),
+        // カバーにするページ。上書き指定があればそのページ、無ければ実効1ページ目
+        // (除外・並べ替えを反映した後の先頭)。
+        let targetPage: PageRef?
+        if let key = snapshot.coverPageKey,
+           let page = book.pages.first(where: { $0.sortKey == key }) {
+            targetPage = page
+        } else {
+            // 指定されたページが本から消えている場合(中身が差し替わった等)は、既定と同じ
+            // 「実効1ページ目」へ落とす ―― カバーが空になるより、先頭ページが出るほうがよい。
+            targetPage = firstPage(
+                of: book.pages, pageOrderSource: book.pageOrderSource, snapshot: snapshot
+            )
+        }
+        guard let target = targetPage,
               let index = book.pages.firstIndex(where: { $0.sortKey == target.sortKey })
         else { return nil }
         if skipsNotDownloadedPages {
@@ -268,25 +281,11 @@ nonisolated enum CoverImageResolver {
         return image
     }
 
-    /// カバーにするページ。上書き指定があればそのページ、無ければ実効1ページ目
-    /// (除外・並べ替えを反映した後の先頭)。
-    private static func targetPage(in book: MangaBook, snapshot: OverrideSnapshot) -> PageRef? {
-        if let key = snapshot.coverPageKey,
-           let page = book.pages.first(where: { $0.sortKey == key }) {
-            return page
-        }
-        // 指定されたページが本から消えている場合(中身が差し替わった等)は、既定と同じ
-        // 「実効1ページ目」へ落とす ―― カバーが空になるより、先頭ページが出るほうがよい。
-        return firstPage(
-            of: book.pages, pageOrderSource: book.pageOrderSource, snapshot: snapshot
-        )
-    }
-
     /// 上書きが無いときの表紙 = 実効1ページ目(除外・並べ替えを反映した先頭)。
     ///
     /// 本を読み込んだ結果(PageRef)とページ一覧のキャッシュ(BookPageListCache.Entry.Page)の
     /// どちらでも引ける ―― 本を開かずに「表紙が変わる本か」を判定するのに使う
-    /// (CollectionCoverExtractor.refreshCoversForRetiredOrderSettingIfNeeded)。抽出と
+    /// (CollectionCoverExtractor.finishPreparing)。抽出と
     /// 判定が別の式を通ると、「変わると判定したのに同じ絵ができる」が起きる。
     static func firstPage<Page: PageOrderSortable>(
         of pages: [Page], pageOrderSource: PageOrderSource, snapshot: OverrideSnapshot

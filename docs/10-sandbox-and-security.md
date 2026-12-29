@@ -181,7 +181,7 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 
 ## Finder で表示
 
-`FinderReveal` / `PageFileAccess`。フォルダの本のページは実物を選択、書庫や PDF の中のページは
+`FinderReveal` / `PageContextMenuItems`。フォルダの本のページは実物を選択、書庫や PDF の中のページは
 入れ物のファイルを選択(代わりに「画像を書き出す」の導線を出す)。入れ子書庫のページは
 一時ファイルではなく本を指す。開いている本は、Finder で動かされていても今の場所を探して示す(`AppState.locateCurrentBook`。2026-12-27)。
 サイドパネルのフォルダブラウザは `NSWorkspace.shared.open`。
@@ -444,9 +444,9 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   - 取り消した読み込みには、表示も先読みも合流しません(`inFlightTasks` に残っていても読み直す。2026-10-24 のレビュー: 先読みが合流すると
     nil を受け取り、すぐ戻って来たページが表示されるまで取り寄せられなかった)。そのため同じ鍵の読み込みが一時的に 2 つありうるので、
     待つ人の札は読み込みごとに数え(`awaitRemote` の鍵に Task を足す)、門とデコードの待ちの格上げは新しい方(後ろ)を移します
-    (`StackNestRequestGate.promote`・`promoteDecodeWaiter`)。表示の読み込みを新しく始めたら、残った先読みの印(`cancellableInFlightKeys`)を外します。
+    (`StackNestRequestGate.promote`・`PageLoader.pixels`)。表示の読み込みを新しく始めたら、残った先読みの印(`cancellableInFlightKeys`)を外します。
   - 続けて送ったときの通過コマは、手元に届いている絵だけを出し(相方が無いコマは出さない)、取り寄せは着地する先を頼みます
-    (`loadTransitFrame`・`drainPageFlipQueue`)。以前は通過する全ページを 1 枚ずつ待ち、キーを 30 回押すと最後のキーから着地まで 12.6 秒
+    (`loadTransitFrame`・`ViewerViewModel.enqueuePageFlip`)。以前は通過する全ページを 1 枚ずつ待ち、キーを 30 回押すと最後のキーから着地まで 12.6 秒
     (60 回で 33 秒)かかっていました(今は 0.5 秒)。
   - **ネットワークボリュームの上の本**(マウント表で `MNT_LOCAL` の無いボリューム。読み込み層の隠し設定とは関わらせない)の通過コマは、手元に
     無ければ 1 枚 100 ms(`ViewerViewModel.transitDecodeBudget`)だけ伸長を待ち、過ぎたらそのコマを飛ばします(`TransitFrameSource.decodesBriefly`。
@@ -492,7 +492,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   古い開始ページから開いた)。StackNest は渡すたびに新しい鍵を出すので(`ExternalViewerHandoff` の `openLocal` / `openRemote` が書く直前に
   `ViewerTokenStore.issue` ―― 本家 main `1b616bc` で確認)、本番では鍵が変わってセッションも作り直されます。
 - **記録は同一性の鍵で**(2026-12-21。部品 0.3.0 の manifest の `bookIdentity` ―― StackNest がライブラリ・本の番号・取り込みの印から作る、
-  改題・移動・再起動・中継を通して変わらない値): 同一性の付く本は記録の鍵を `stacknest:<同一性>` にし(`BookLoader.stackNestReferenceBook`)、
+  改題・移動・再起動・中継を通して変わらない値): 同一性の付く本は記録の鍵を `stacknest:<同一性>` にし(`BookLoader.load`)、
   ブックマーク・レイアウト・回転・読書状態を、ファイルの本と同じ窓口(`Recording`・同定の記録 `ItemRecords`)で残します。鍵はファイルを
   指さないので(`PlaceKey.pointsToFile`)、同定の記録の答えは「渡したアプリから開く」(`ItemStatus.opensFromItsApp`。ファイルには触れない)、
   一覧に出す名前は最後に開いたときの題名を記録に持ちます(`ItemRecord.name`、`ItemRecords.names(for:)`)。差し替えの確かめ(`ContentFingerprint`)は
@@ -525,7 +525,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   `openInExternalViewerSyncing`。`NSWorkspace.open` を 1 冊に 1 回)。ほかの「開く」のように 1 秒の間に届いた回をまとめて「次の本へ」の
   並びにすると、2 冊目以降は開かれず、StackNest が 15 秒後に「qooViewer が本を読み込んでいません」と知らせていた(鍵が使われたかを
   確かめる。`viewerUseCheckDelay`)。参照ファイルはまとめず、届いたものをどれもすぐ開く: 続けて届いたうち最初の 1 冊は環境設定「Finder
-  から開いたとき」に従い、2 冊目以降は直前の本のタブの右に新しいタブで開く(渡された順に並ぶ。`AppDelegate.openStackNestReferences`)。
+  から開いたとき」に従い、2 冊目以降は直前の本のタブの右に新しいタブで開く(渡された順に並ぶ。`AppDelegate.application(_:open:)`)。
 - **止め方**: 期限切れ・認証失敗・本が無い・ライブラリのロック・宛先の制限は、StackNest から開き直すまで直らない。その後は、
   その本のページも manifest も StackNest へ問い合わせず(`StackNestSessions.Book.permanentFailure`)、表示できないページでは
   理由を 1 度だけ知らせます。書き戻しもその本については送りません(部品)。それ以外の失敗(StackNest が応答しない・リモートの

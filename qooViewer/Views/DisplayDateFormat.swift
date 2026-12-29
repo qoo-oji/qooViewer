@@ -17,12 +17,8 @@ enum DisplayDateFormat {
     private static var formatters: [String: DateFormatter] = [:]
 
     static func string(_ date: Date, locale: Locale, style: Style) -> String {
-        formatter(locale: locale, style: style).string(from: date)
-    }
-
-    private static func formatter(locale: Locale, style: Style) -> DateFormatter {
         let key = "\(style)|\(locale.identifier)"
-        if let cached = formatters[key] { return cached }
+        if let cached = formatters[key] { return cached.string(from: date) }
         let formatter = DateFormatter()
         formatter.locale = locale
         switch style {
@@ -34,6 +30,6 @@ enum DisplayDateFormat {
         }
         formatter.timeStyle = style == .log ? .medium : .short
         formatters[key] = formatter
-        return formatter
+        return formatter.string(from: date)
     }
 }

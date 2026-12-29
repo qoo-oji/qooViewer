@@ -56,7 +56,9 @@ nonisolated enum BookThumbnailer {
         includesVideo: Bool = true
     ) -> Kind? {
         if isSymbolicLink || isAliasFile { return .alias }
-        if FileBrowserSystemIcon.isApplication(name: name, isPackage: isPackage, isSymbolicLink: isSymbolicLink) {
+        // アプリケーションのバンドルか。**名前だけで決める**(ファイルに触らない)。記号リンクは先が別の場所なので除く
+        // (記号リンクの `.app` は `.alias` として先のアイコンになる)。
+        if (isPackage && !isSymbolicLink && (name as NSString).pathExtension.lowercased() == "app") {
             return .application
         }
         guard !isPackage else { return nil }
@@ -93,14 +95,6 @@ nonisolated enum BookThumbnailer {
         /// 使う絵の実体が手元に無い(iCloud などに追い出されている)ので作らなかった。落としてくれば作れる
         /// (呼び出し側は「作れなかった」とは覚えない)。
         case notDownloaded
-    }
-
-    /// 絵を作る。作れなければ nil(画像が無い・読めない・壊れている・実体が手元に無い)。
-    ///
-    /// - Parameter maxPixelSize: 長辺の上限(画素)。これより小さい画像は拡大しない。
-    static func thumbnail(of url: URL, kind: Kind, maxPixelSize: CGFloat, access: borrowing FileAccess) -> CGImage? {
-        if case .image(let image) = make(of: url, kind: kind, maxPixelSize: maxPixelSize, access: access) { return image }
-        return nil
     }
 
     /// 絵を作る(`thumbnail(of:kind:maxPixelSize:)` の、作らなかった理由を返す版)。

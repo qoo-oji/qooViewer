@@ -77,7 +77,7 @@ struct CollectionCoverEditArea: View {
         .overlay {
             TargetBorder(shape: RoundedRectangle(cornerRadius: 6, style: .continuous), isTarget: isCoverDropTargeted, lineWidth: 3)
         }
-        // ウインドウ全体の受け口(本を開く)より手前で、画像 1 枚だけを受ける ―― 本ではないので bookFileDropTarget は通さない
+        // ウインドウ全体の受け口(本を開く)より手前で、画像 1 枚だけを受ける ―― 本ではないので ContentView.windowBody は通さない
         // (BookFileDropTarget参照。シートの頃は別の NSWindow だったので自前で受ける必要があった。インスペクタでも、落とした画像を
         // 「本として開く」へ流さないために同じく自前で受ける)。
         .coverEditing(
@@ -95,7 +95,9 @@ struct CollectionCoverEditArea: View {
         // 「Reset to Default (First Page)」も入っているが、要望どおりここにも並べておく
         // ―― カバーを1枚だけ差し替えるのに、いちいちページ一覧を開かせない。
         Button("Choose Page in This Book…") { isPickingPage = true }
-        Button("Choose File…") { chooseExternalFile() }
+        Button("Choose File…") {
+            controller.chooseCoverFile(forBookID: item.bookID, locale: locale)
+        }
         Button("Reset to Default (First Page)") {
             controller.resetCover(forBookID: item.bookID)
         }
@@ -109,10 +111,6 @@ struct CollectionCoverEditArea: View {
         }
     }
 
-
-    private func chooseExternalFile() {
-        controller.chooseCoverFile(forBookID: item.bookID, locale: locale)
-    }
 }
 
 /// 表紙の右クリックの「切り取るときに残す位置」の 4 択(CollectionCoverEditArea と FileBrowserCoverArea が使う)。
@@ -211,17 +209,20 @@ struct FileBrowserCoverArea: View {
 
     /// 描く枠の大きさ(`maxHeight` のコメント)。
     private var frameSize: CGSize {
-        let ratioFrame = Self.shrunk(CGSize(width: width, height: width * frameHeightRatio), toMaxHeight: maxHeight)
+        // 高さが上限を超えるなら、比を保って縮める。
+        let ratioFrame: CGSize
+        do {
+            let size = CGSize(width: width, height: width * frameHeightRatio)
+            if let maxHeight, size.height > maxHeight, size.height > 0 {
+                ratioFrame = CGSize(width: size.width * maxHeight / size.height, height: maxHeight)
+            } else {
+                ratioFrame = size
+            }
+        }
         guard let maxHeight, cropAspect == nil else { return ratioFrame }
         // 切らずに出す表紙: 絵が来たら絵の比で幅 × 上限の箱に収める(来るまでは 2:3 の場所取り)。
         guard let image = held.image, image.aspectRatio > 0 else { return ratioFrame }
         return CoverImageResolver.fittedSize(aspect: image.aspectRatio, in: CGSize(width: width, height: maxHeight))
-    }
-
-    /// 高さが上限を超えるなら、比を保って縮める。
-    private static func shrunk(_ size: CGSize, toMaxHeight maxHeight: CGFloat?) -> CGSize {
-        guard let maxHeight, size.height > maxHeight, size.height > 0 else { return size }
-        return CGSize(width: size.width * maxHeight / size.height, height: maxHeight)
     }
 
     var body: some View {
@@ -261,7 +262,9 @@ struct FileBrowserCoverArea: View {
             },
             menu: {
                 Button("Choose Page in This Book…") { isPickingPage = true }
-                Button("Choose File…") { chooseExternalFile() }
+                Button("Choose File…") {
+                    controller.chooseCoverFile(forBookID: bookID, locale: locale)
+                }
                 Button("Reset to Default (First Page)") { controller.resetCover(forBookID: bookID) }
                 Divider()
                 // ライブラリの版(CollectionCoverEditArea)と同じ 4 択(`coverCropAnchorMenuItems`)。切らずに出している面でも出す ――
@@ -291,10 +294,6 @@ struct FileBrowserCoverArea: View {
         let source = kind.map { thumbnails.sourceKey(for: entry, kind: $0) } ?? ""
         let known = knownKey.map { "\($0.volume)-\($0.inode)-\($0.modified)-\($0.size)" } ?? ""
         return "\(source)|\(known)|\(controller.revision)"
-    }
-
-    private func chooseExternalFile() {
-        controller.chooseCoverFile(forBookID: bookID, locale: locale)
     }
 }
 

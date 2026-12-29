@@ -120,7 +120,7 @@ final class BookOpening: ObservableObject {
     ///
     /// 2026-10-04 の監査 SP-4(実測): 本の中身ブラウザの「新しい本として開く」で書き出した一時コピーは、書き出したブラウザの状態(古い本の
     /// もの)が持っていたので、新しい本が開いた直後にその状態が解放されて消え、開いたばかりの本のページが真っ黒になった。寿命は**その本を
-    /// 表示している側**が持つ: 開く要求に一時コピーが入っていれば引き受け(`adoptTemporaryCopies`)、表示中の本・直前の本(「直前の本へ戻る」
+    /// 表示している側**が持つ: 開く要求に一時コピーが入っていれば引き受け(`open`)、表示中の本・直前の本(「直前の本へ戻る」
     /// の行き先)・読み込み中の本のどれでもなくなったら消す(`releaseUnusedTemporaryCopies`)。ウインドウを閉じたら残りも消す(deinit)。
     /// どれも消し損ねても、一時フォルダはアプリの終了時(と次の起動)に片付く(`TemporaryFileStore`)。
     ///
@@ -142,16 +142,6 @@ final class BookOpening: ObservableObject {
         Task { @MainActor in
             for key in owned { registry.release(key) }
         }
-    }
-
-    /// 開く要求に入っている一時コピーを引き受け、読み込み中として控える(`ownedTemporaryCopies` のコメント)。前の要求の分は控えから外れる。
-    private func adoptTemporaryCopies(of request: BookOpenRequest) {
-        let copies = Set(request.urls.filter(FileSystem.isTemporaryItem).map(TemporaryCopyRegistry.key))
-        openingTemporaryCopies = copies
-        for copy in copies where !ownedTemporaryCopies.contains(copy) {
-            if temporaryCopies.adopt(copy) { ownedTemporaryCopies.insert(copy) }
-        }
-        releaseUnusedTemporaryCopies()
     }
 
     /// 引き受けた一時コピーのうち、表示中の本・直前の本・読み込み中の本のどれでもないものを消す。
@@ -205,13 +195,6 @@ final class BookOpening: ObservableObject {
             reusesExistingWindow: reusesExistingWindow,
             initialEdge: initialEdge, startsSlideshow: startsSlideshow, intent: intent
         )
-    }
-
-    /// ファイルブラウザで画像を開いたとき、その画像のフォルダを本として、その画像のページから開く(環境設定「画像ファイルを開くとき」、
-    /// 2026-10-24。FileBrowserImageFileOpening)。フォルダは直下に画像があるので必ず本になる ―― 下調べ(`open(urls:)`)は要らない。
-    /// 同じフォルダの本を別のウインドウで開いていれば、そちらを前へ出す(ページはそのまま。`open(request:)` の重複の判定)。
-    func open(folder: URL, landingOn page: URL, intent: Intent? = nil) {
-        open(request: BookOpenRequest(folder, initialPagePath: page.path), intent: intent)
     }
 
     /// ウインドウへのドロップ・「開く…」のパネル・ファイルブラウザ(複数を選んで開く/外から落とす)から URL が渡された場合の入口。
@@ -305,7 +288,7 @@ final class BookOpening: ObservableObject {
         // 後から頼んだ本を置き換えないように。R6-1)。
         if let intent, !isStillWanted(intent) { return }
         // この要求を「開く意図」として数える(後から終わった、先に頼まれていた入口の結果を捨てさせる)。窓を作った要求そのものは、
-        // 窓を作ると頼んだ時点の番号だけを引き取る(`noteInitialRequest`。開いた回数は数えない)。
+        // 窓を作ると頼んだ時点の番号だけを引き取る(`open`。開いた回数は数えない)。
         // 2026-10-04 のレビューの RC-2: 以前は窓を作った要求を何も数えず、新しい窓の番号が 0 のままだったので、窓を作る**前**に
         // 取られた窓をまたぐ意図(編集ウインドウの「開く」が NAS の本の解決を待つ間に、本 B の新しい窓を作った)がその窓で照合に
         // 通り、B が黙って置き換わった。番号を窓が出た時点で新しく振らないのは、窓を作ると頼んだ後・窓が出る前に取られた意図
@@ -313,7 +296,11 @@ final class BookOpening: ObservableObject {
         // (BookWindowOpener の onOpened は、この窓が開いている窓の一覧に載った後 ―― 載るのと最初の要求を開くのは ContentView の
         // 同じ onAppear)、ここで番号が進んでも外れない。
         if isInitialRequest {
-            noteInitialRequest(request)
+            // 窓を作った要求を開く(`open(request:isInitialRequest: true)`)。頼んだ時点の番号を引き取る。控えが無ければ(窓を作る所を
+            // 通らずに作られた窓)今の時計で新しく振る ―― 少なくとも、窓が出る前に取られた意図は通さない側へ倒す。開いた回数は数えない。
+            let noted = Self.windowCreatingIntentSerials.removeValue(forKey: request)
+            let serial = noted?.serial ?? Self.beginOpenIntentForAnyWindow().serial
+            latestOpenIntentSerial = max(latestOpenIntentSerial, serial)
         } else {
             noteOpenRequest(fulfilling: intent)
         }
@@ -357,7 +344,13 @@ final class BookOpening: ObservableObject {
         // 越えた本の控えは、この窓で次の読み込みを始めたら要らない(passedOverBook のコメント)。
         passedOverBook = nil
         // 一時コピーの本(本の中身ブラウザの「新しい本として開く」)なら、このウインドウが寿命を引き受ける(ownedTemporaryCopies のコメント)。
-        adoptTemporaryCopies(of: request)
+        // 開く要求に入っている一時コピーを引き受け、読み込み中として控える(`ownedTemporaryCopies` のコメント)。前の要求の分は控えから外れる。
+        let copies = Set(request.urls.filter(FileSystem.isTemporaryItem).map(TemporaryCopyRegistry.key))
+        openingTemporaryCopies = copies
+        for copy in copies where !ownedTemporaryCopies.contains(copy) {
+            if temporaryCopies.adopt(copy) { ownedTemporaryCopies.insert(copy) }
+        }
+        releaseUnusedTemporaryCopies()
         // 棚を読み替えた先の本が別のウインドウで開いていて読み込みをやめるとき(下の Task)に、今の本のぶんへ戻すための控え
         // (2026-09-23 の 3 回目の監査の低: 以前はセキュリティスコープ・一覧の並び・着地指定を新しい本のものへ替えた後でやめるので、
         // 表示中の本のスコープが閉じ、「次の本」も今の本の一覧をたどれなくなった)。
@@ -446,7 +439,13 @@ final class BookOpening: ObservableObject {
                     // 棚でなければurlがそのまま返る。セキュリティスコープは要求どおり
                     // **フォルダのほうで**開いてあるので(上のnewlyAccessedURLs)、その中の
                     // ファイルへはそのまま到達できる。
-                    let target = await ShelfFolderResolver.resolvedBookURLAsync(for: url, order: shelfOrder)
+                    // `resolvedBookURL(for:order:)`をメインスレッド外で行う版(本を開く経路が使う)。
+                    //
+                    // 走らせるのは `FileSystem` の上(2026-10-04 の監査 §2-4。以前は Task.detached で、棚を何段も列挙する間 ―― 応答しない共有なら
+                    // 30 秒 ―― 協調スレッドを 1 本塞いだ。サイドパネル・ホームのすべての「開く」がここを通る)。
+                    let target = await FileSystem.run { access in
+                        ShelfFolderResolver.resolvedBookURL(for: url, order: shelfOrder, access: access)
+                    }
                     // 棚を読み替えた先がシークレットフォルダの本なら、この窓では開かずにシークレットウインドウへ回す(上の早期 return は
                     // 棚のフォルダのパスで見るので、棚の外にシークレットフォルダの本だけがある形はここで分かる)。下の「別のウインドウで
                     // 開いていた」より先に見る(関数の頭と同じ順 ―― 回すかどうかが先で、同じ本の窓探しは回した先がする)。
@@ -495,7 +494,7 @@ final class BookOpening: ObservableObject {
                                     where (candidate != url || step != nil) && skipped < 50 && !Task.isCancelled {
                             let next: URL
                             if var steps = sequenceSteps {
-                                // 一覧の並び: 残りの位置を近い順に確かめる(openInSequence と同じ確かめ・期限)。
+                                // 一覧の並び: 残りの位置を近い順に確かめる(openSibling と同じ確かめ・期限)。
                                 guard let self else { return }
                                 let result = await self.nextReachable(in: &steps, stillWanted: { [weak self] in
                                     self?.openToken == token
@@ -506,7 +505,7 @@ final class BookOpening: ObservableObject {
                                     landedSequence = steps.sequence.moved(to: position)
                                     next = foundURL
                                 case .timedOut:
-                                    // 期限切れは先へ進まずに止める(openInSequence のコメント)。
+                                    // 期限切れは先へ進まずに止める(openSibling のコメント)。
                                     UserFeedback.beep()
                                     throw BookLoaderError.epubNotPictureBook
                                 case .end, .abandoned:
@@ -527,7 +526,15 @@ final class BookOpening: ObservableObject {
                             // コレクションの項目のブックマークから解いた URL で(`nextReachable`)、確かめ終えたところでスコープを
                             // 閉じて返ってくる。上で開いたのは要求の URL(飛ばした EPUB)のぶんだけなので、ブックマークが唯一の
                             // 許可の本だと読めなかった。
-                            if let self { candidateScope = self.adoptCandidateScope(next, replacing: candidateScope, token: token) }
+                            // 読み込みが既に別の要求に替わっていれば何もしない(スコープの一覧はその要求のもの)。失敗したときは `restoreState` が
+                            // 一覧ごと表示中の本のぶんへ戻す。
+                            if let self, self.openToken == token {
+                                // 先に開いてから閉じる(同じ URL でも途切れないように。securityScopedBookURLs のコメント)。
+                                let scope = FileSystem.beginAccess(next)
+                                if let candidateScope { self.releaseScopes(of: [candidateScope]) }
+                                if scope.isOpen { self.securityScopedBookURLs.append(scope) }
+                                candidateScope = scope.isOpen ? next : nil
+                            }
                             landedScope = candidateScope
                         }
                     }
@@ -611,7 +618,7 @@ final class BookOpening: ObservableObject {
                     // **ゴミ箱の中の本では、付け替え・ページの鍵の修理・識別子の補完をしない**(2026-10-04 の監査 O-11)。ブックマークも iノードも
                     // ゴミ箱へ送った本に付いていくので、Finder・ドロップ・編集ウインドウからゴミ箱の中の本を開くと、5 つのストアと読書位置が
                     // ゴミ箱の中のパスへ移っていた ―― 元へ戻しても次に開くまで付いてこず、ゴミ箱を空にすると取り残された。外での移動の追従
-                    // (ExternalMoveSweeper・メタデータの編集の relocateMovedBooks)がゴミ箱を飛ばすのと同じ決まり(ItemStatus.isInTrash)。
+                    // (ExternalMoveSweeper・メタデータの編集の MetadataEditorModel.checkExistence)がゴミ箱を飛ばすのと同じ決まり(ItemStatus.isInTrash)。
                     // 開くこと自体は止めない(利用者がゴミ箱の中を名指しした)。読書位置・履歴などの記録は、ほかの本と同じくそのパスで残る。
                     let isInTrash = ItemStatus.isInTrash(book.sourceURL)
                     if !skipsPersistence, !isInTrash {
@@ -620,7 +627,7 @@ final class BookOpening: ObservableObject {
                             self.appState?.bookmarkStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
                             self.appState?.metadataStore?.reconcileBookIDIfMoved(book: book, candidates: movedCandidates),
                             // **ライブラリ機能がOFFの間もコレクションの行を追従させる**(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md の D2。
-                            // 「止めないもの」の側 ―― AppStores.applyLibraryFeature)。いったんは「登録した本の全件フェッチを伴うので触らない。
+                            // 「止めないもの」の側 ―― AppStores.init)。いったんは「登録した本の全件フェッチを伴うので触らない。
                             // ONへ戻したときの存在確認がブックマークで追う」としたが、存在確認が埋めるのは場所の辞書だけで`bookID`は直さない。
                             // 上の3つだけを付け替えると、コレクションの行だけが古いパスに残り、その行から`bookID`で引くもの(表紙の指定・
                             // メタデータ)が、ONへ戻してその本をもう一度開くまで外れたままになった。4つは必ず揃えて付け替える(2026-10-24 にお気に入りを削除するまでは5つ)。
@@ -807,7 +814,7 @@ final class BookOpening: ObservableObject {
         // 開く前の確かめの札も下ろし、新しいタブ・ウインドウへ開く確かめの結果も捨てさせる(2026-10-06 の応答性の点検 R2)。
         openWaitsCancelledThrough = openWaitCounter
         activeOpenWaits = []
-        // 中止した探索が期限まで残っていても、次の「次の本へ」を受け付ける(`stepToSibling` の重ね防止。コードレビュー)。
+        // 中止した探索が期限まで残っていても、次の「次の本へ」を受け付ける(`openSibling` の重ね防止。コードレビュー)。
         siblingProbeKey = nil
         // 本を表示している窓なら、スコープ・並び・着地の指定も表示中の本のぶんへ戻す(2026-10-05 の監査 A2-1。以前は読み込みをやめる
         // だけで、表示中の本のスコープは新しい本を読み始めたときに閉じたままになった)。
@@ -850,7 +857,7 @@ final class BookOpening: ObservableObject {
     ) {
         let claims = claimsOpenIntent && !startsSlideshow
         // 置き場所の無い本(StackNest の本)には次の本も前の本も無い(MangaBook.hasBrowsableLocation)。利用者が頼んだ一歩なら理由を
-        // 知らせ、スライドショーの末尾・書き出しの後の動作なら黙る(兄弟が見つからなかったときと同じ使い分け ―― stepToSibling)。
+        // 知らせ、スライドショーの末尾・書き出しの後の動作なら黙る(兄弟が見つからなかったときと同じ使い分け ―― 下)。
         if appState?.lacksBrowsableLocation(currentURL) == true {
             if claims { appState?.noteNoBrowsableLocation() }
             return
@@ -859,35 +866,76 @@ final class BookOpening: ObservableObject {
         // シークレットウインドウへ回した本を越えたことにする(passedOverBook のコメント。同じ向きのときだけ)。
         let passed = passedOverBook?.forward == forward ? passedOverBook : nil
         if let bookSequence {
-            openInSequence(
-                passed?.sequence ?? bookSequence, forward: forward, initialEdge: initialEdge,
-                startsSlideshow: startsSlideshow, origin: bookSequence, claimsOpenIntent: claims
-            )
+            // 一覧の並び(`bookSequence`)の次/前の本を開く。**見つからない本は飛ばして**その先を試し、端まで無ければ何もしない
+            // (同じフォルダの本へは戻らない ―― 一覧で絞り込んだ範囲の外へ出ないため。利用者の指示 2026-09-22)。
+            // 開く本の URL の決め方は一覧から開いたときと同じ(記録のブックマークから、無ければパスから)。
+            //
+            // ■ 確かめはすべてメインの外で、1 冊ごとに期限つき(2026-09-22 の 2 回目の監査で指摘)
+            // 以前はコレクションの本をメインで解決・存在確認し(`CollectionStore.resolvedExistingURL`)、見つからない本を飛ばして
+            // **残りの候補すべて**を順に試していた。1 クリックで 1 冊を確かめる一覧と違い、ボリュームが応答しないと「候補の数 ×
+            // ネットワークの待ち(SMB で 30 秒)」ぶんメインが止まる。いまは `FileSystem` の上で確かめ、応答しなければ
+            // **先へ進まずに止める**(鳴らす)。飛ばして先へ進むと、眠っていたディスクが起きるのを待てば開けた本を、黙って越えて
+            // しまう ―― 止めておけば、もう一度押したときにはディスクが起きている。繋がっていないボリューム上のパス(スマート
+            // ライブラリの本)は、マウント表の綴りだけで分かるので触らずに飛ばす。
+            //
+            //   違うのは、シークレットウインドウへ回した本を越えて探すとき(`passedOverBook`)だけ。
+            let sequence = passed?.sequence ?? bookSequence
+            let candidates = sequence.candidatePositions(forward: forward)
+            guard !candidates.isEmpty else {
+                // 並びの端(2026-10-06 の応答性の点検 R2-2。以前は黙って何もしなかった)。頼まれていない一歩(スライドショーの末尾)は黙る。
+                if claims { UserFeedback.beep() }
+                return
+            }
+            sequenceTask?.cancel()
+            // 確かめを待つ間に別の本を頼んだら(開く意図。R6-1。利用者が頼んでいない進み方なら控えるだけ)・並びが変わったらやめる。
+            let intent = claims ? beginOpenIntent() : openIntentWithoutClaiming()
+            // 確かめの間は札を出す(R2-2。見つからない本を飛ばす間も)。
+            let wait = claims ? beginOpenWait(intent: intent) : nil
+            let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
+            sequenceTask = Task { [weak self] in
+                defer { if let wait { self?.endOpenWait(wait) } }
+                guard let self else { return }
+                var steps = SequenceSteps(sequence: sequence, remaining: candidates)
+                let result = await self.nextReachable(in: &steps, stillWanted: { [weak self] in
+                    guard let self else { return false }
+                    return self.bookSequence == bookSequence && self.isStillWanted(intent)
+                })
+                guard !Task.isCancelled, self.bookSequence == bookSequence, self.isStillWanted(intent) else { return }
+                if let wait, self.isOpenWaitCancelled(wait) { return }
+                switch result {
+                case .found(let position, let url):
+                    // ページ送りの延長なので、別のウインドウへ譲らない(下と同じ)。開いた本が画像の本でない EPUB なら、
+                    // 残りの位置から続きを試す(step)。
+                    self.open(
+                        request: BookOpenRequest(url, sequence: sequence.moved(to: position)),
+                        reusesExistingWindow: false, initialEdge: initialEdge, startsSlideshow: startsSlideshow,
+                        step: BookStep(forward: forward, sequence: steps), intent: intent
+                    )
+                case .timedOut(let name):
+                    // 期限切れ(応答しないボリューム・眠っていたディスク)。上の「先へ進まずに止める」。以前はビープだけで、待たせた理由が
+                    // 分からなかった(R2-2)。
+                    guard claims else { return }
+                    self.appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: name, locale: locale))
+                case .end:
+                    // 残りに開ける本が無かった(見つからない本ばかり)。
+                    if claims { UserFeedback.beep() }
+                case .abandoned:
+                    return
+                }
+            }
             return
         }
-        stepToSibling(from: passed?.url ?? currentURL, forward: forward, claims: claims) { [weak self] found, intent in
-            // ページ送りの延長なので、別のウインドウへ譲らない
-            // (open(request:reusesExistingWindow:)のコメント参照)。
-            self?.open(
-                request: BookOpenRequest(found), reusesExistingWindow: false,
-                initialEdge: initialEdge, startsSlideshow: startsSlideshow, step: BookStep(forward: forward), intent: intent
-            )
-        }
-    }
-
-    /// 同じフォルダの次/前の本を探す(`openSibling`)。
-    ///
-    /// ■ 探す間は札を出し、期限を付け、見つからなければ言う(2026-10-06 の応答性の点検 R2-1)
-    /// 探すのは親フォルダの一覧で、子フォルダごとに中まで読む(本かどうかの判定)。画像フォルダの本が並ぶ NAS の棚では数秒〜数十秒
-    /// かかるのに、以前は何も出ず・期限も無く(応答しない共有では戻らない)、端の本・読めないフォルダでは黙って何もしなかった。
-    /// いまは利用者が頼んだ一歩(`claims`)なら、探す間は読み込み中の札を出し(`beginOpenWait`。札の「中止」で打ち切れる)、
-    /// 応答しなければ(`FileSystem.stallLimit`)そう知らせ、端ならビープ、読めないフォルダなら理由を知らせる。スライドショーの末尾など
-    /// 頼まれていない一歩は今までどおり黙る。
-    ///
-    /// 同じ本から同じ向きの探索が走っている間は、重ねて探さない(押すたびに FileSystem の糸が増え、応答しない共有では 1 本ずつ残った)。
-    private func stepToSibling(
-        from currentURL: URL, forward: Bool, claims: Bool, open: @escaping @MainActor (URL, Intent) -> Void
-    ) {
+        // 同じフォルダの次/前の本を探す(`openSibling`)。
+        //
+        // ■ 探す間は札を出し、期限を付け、見つからなければ言う(2026-10-06 の応答性の点検 R2-1)
+        // 探すのは親フォルダの一覧で、子フォルダごとに中まで読む(本かどうかの判定)。画像フォルダの本が並ぶ NAS の棚では数秒〜数十秒
+        // かかるのに、以前は何も出ず・期限も無く(応答しない共有では戻らない)、端の本・読めないフォルダでは黙って何もしなかった。
+        // いまは利用者が頼んだ一歩(`claims`)なら、探す間は読み込み中の札を出し(`beginOpenWait`。札の「中止」で打ち切れる)、
+        // 応答しなければ(`FileSystem.stallLimit`)そう知らせ、端ならビープ、読めないフォルダなら理由を知らせる。スライドショーの末尾など
+        // 頼まれていない一歩は今までどおり黙る。
+        //
+        // 同じ本から同じ向きの探索が走っている間は、重ねて探さない(押すたびに FileSystem の糸が増え、応答しない共有では 1 本ずつ残った)。
+        let currentURL = passed?.url ?? currentURL
         let probeKey = SiblingProbeKey(path: currentURL.path, forward: forward)
         // 利用者が頼んだ探索だけを重ねない(頼まれていない一歩 ―― スライドショーの末尾 ―― の探索は、利用者の「次の本へ」を止めない)。
         if claims, siblingProbeKey == probeKey { return }
@@ -908,9 +956,7 @@ final class BookOpening: ObservableObject {
             let step: SiblingFinder.Step?
             do {
                 step = try await FileSystem.withDeadline {
-                    forward
-                        ? await SiblingFinder.step(after: currentURL, order: order)
-                        : await SiblingFinder.step(before: currentURL, order: order)
+                    await SiblingFinder.step(steppingBy: forward ? 1 : -1, from: currentURL, order: order)
                 }
             } catch {
                 step = nil
@@ -920,7 +966,12 @@ final class BookOpening: ObservableObject {
             let folderName = currentURL.deletingLastPathComponent().lastPathComponent
             switch step {
             case .found(let url):
-                open(url, intent)
+                // ページ送りの延長なので、別のウインドウへ譲らない
+                // (open(request:reusesExistingWindow:)のコメント参照)。
+                self.open(
+                    request: BookOpenRequest(url), reusesExistingWindow: false,
+                    initialEdge: initialEdge, startsSlideshow: startsSlideshow, step: BookStep(forward: forward), intent: intent
+                )
             case .atEnd:
                 if claims { UserFeedback.beep() }
             case .notListed:
@@ -945,7 +996,7 @@ final class BookOpening: ObservableObject {
         let path: String
         let forward: Bool
     }
-    /// いま走っている同じフォルダの探索(`stepToSibling`)。
+    /// いま走っている同じフォルダの探索(`openSibling`)。
     private var siblingProbeKey: SiblingProbeKey?
 
     /// 次の本・前の本(一覧の並びを含む)として開くときの向きと、一覧の並びならその残り(`open(request:step:)`)。
@@ -965,14 +1016,14 @@ final class BookOpening: ObservableObject {
         case found(position: Int, url: URL)
         /// 端まで開ける本が無い。
         case end
-        /// この本の場所が応答しない(先へ進まずに止める。openInSequence のコメント)。
+        /// この本の場所が応答しない(先へ進まずに止める。openSibling のコメント)。
         case timedOut(name: String)
         /// 待つ間に取り消された・もう要らなくなった。
         case abandoned
     }
 
     /// 並びの残りを近い順に確かめ、最初に開ける本の位置と URL を返す(見つからない本は飛ばす)。確かめは FileSystem の上で、応答しない
-    /// 本で止まる。繋がっていないボリューム上のパスは触らずに飛ばす。openInSequence と、開いた本が画像の本でない EPUB だったときの
+    /// 本で止まる。繋がっていないボリューム上のパスは触らずに飛ばす。openSibling と、開いた本が画像の本でない EPUB だったときの
     /// 続き(open(request:step:))が使う。
     private func nextReachable(in steps: inout SequenceSteps, stillWanted: () -> Bool) async -> SequenceProbeResult {
         let mounts = FileSystem.volumes()
@@ -1007,71 +1058,6 @@ final class BookOpening: ObservableObject {
     }
     private(set) var passedOverBook: PassedOverBook?
 
-    /// 一覧の並び(`bookSequence`)の次/前の本を開く。**見つからない本は飛ばして**その先を試し、端まで無ければ何もしない
-    /// (同じフォルダの本へは戻らない ―― 一覧で絞り込んだ範囲の外へ出ないため。利用者の指示 2026-09-22)。
-    /// 開く本の URL の決め方は一覧から開いたときと同じ(記録のブックマークから、無ければパスから)。
-    ///
-    /// ■ 確かめはすべてメインの外で、1 冊ごとに期限つき(2026-09-22 の 2 回目の監査で指摘)
-    /// 以前はコレクションの本をメインで解決・存在確認し(`CollectionStore.resolvedExistingURL`)、見つからない本を飛ばして
-    /// **残りの候補すべて**を順に試していた。1 クリックで 1 冊を確かめる一覧と違い、ボリュームが応答しないと「候補の数 ×
-    /// ネットワークの待ち(SMB で 30 秒)」ぶんメインが止まる。いまは `FileSystem` の上で確かめ、応答しなければ
-    /// **先へ進まずに止める**(鳴らす)。飛ばして先へ進むと、眠っていたディスクが起きるのを待てば開けた本を、黙って越えて
-    /// しまう ―― 止めておけば、もう一度押したときにはディスクが起きている。繋がっていないボリューム上のパス(スマート
-    /// ライブラリの本)は、マウント表の綴りだけで分かるので触らずに飛ばす。
-    ///
-    /// - Parameter origin: いま表示中の本の並び(`bookSequence`)。待つ間にこれが変わったら(別の本を開いた)やめる。`sequence` と
-    ///   違うのは、シークレットウインドウへ回した本を越えて探すとき(`passedOverBook`)だけ。
-    private func openInSequence(
-        _ sequence: BookSequence, forward: Bool, initialEdge: InitialPageEdge?, startsSlideshow: Bool = false,
-        origin: BookSequence? = nil, claimsOpenIntent: Bool = true
-    ) {
-        let origin = origin ?? sequence
-        let candidates = sequence.candidatePositions(forward: forward)
-        guard !candidates.isEmpty else {
-            // 並びの端(2026-10-06 の応答性の点検 R2-2。以前は黙って何もしなかった)。頼まれていない一歩(スライドショーの末尾)は黙る。
-            if claimsOpenIntent { UserFeedback.beep() }
-            return
-        }
-        sequenceTask?.cancel()
-        // 確かめを待つ間に別の本を頼んだら(開く意図。R6-1。利用者が頼んでいない進み方なら控えるだけ ―― openSibling の
-        // claimsOpenIntent)・並びが変わったらやめる。
-        let intent = claimsOpenIntent ? beginOpenIntent() : openIntentWithoutClaiming()
-        // 確かめの間は札を出す(R2-2。見つからない本を飛ばす間も)。
-        let wait = claimsOpenIntent ? beginOpenWait(intent: intent) : nil
-        let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
-        sequenceTask = Task { [weak self] in
-            defer { if let wait { self?.endOpenWait(wait) } }
-            guard let self else { return }
-            var steps = SequenceSteps(sequence: sequence, remaining: candidates)
-            let result = await self.nextReachable(in: &steps, stillWanted: { [weak self] in
-                guard let self else { return false }
-                return self.bookSequence == origin && self.isStillWanted(intent)
-            })
-            guard !Task.isCancelled, self.bookSequence == origin, self.isStillWanted(intent) else { return }
-            if let wait, self.isOpenWaitCancelled(wait) { return }
-            switch result {
-            case .found(let position, let url):
-                // ページ送りの延長なので、別のウインドウへ譲らない(openSibling と同じ)。開いた本が画像の本でない EPUB なら、
-                // 残りの位置から続きを試す(step)。
-                self.open(
-                    request: BookOpenRequest(url, sequence: sequence.moved(to: position)),
-                    reusesExistingWindow: false, initialEdge: initialEdge, startsSlideshow: startsSlideshow,
-                    step: BookStep(forward: forward, sequence: steps), intent: intent
-                )
-            case .timedOut(let name):
-                // 期限切れ(応答しないボリューム・眠っていたディスク)。上の「先へ進まずに止める」。以前はビープだけで、待たせた理由が
-                // 分からなかった(R2-2)。
-                guard claimsOpenIntent else { return }
-                self.appState?.postViewerNotice(BookOpenFailure.timedOut.toast(name: name, locale: locale))
-            case .end:
-                // 残りに開ける本が無かった(見つからない本ばかり)。
-                if claimsOpenIntent { UserFeedback.beep() }
-            case .abandoned:
-                return
-            }
-        }
-    }
-
     /// 一覧の並びをたどって次の本を探している最中の仕事(テストが終わりを待つ。続けて押されたら前のものは取り消す)。
     private(set) var sequenceTask: Task<Void, Never>?
 
@@ -1099,7 +1085,7 @@ final class BookOpening: ObservableObject {
     ///   時計から振るので、窓をまたいでも「どちらが後に頼まれたか」が比べられる。焦点の無いメニューの「最近使った項目」は、開く先の
     ///   窓を押した時点で決めるので、その窓の `beginOpenIntent()`(置き換えるときだけ。`RecentFilesStore.resolveForOpening`)。
     /// - 窓を作った要求は、窓を作ると頼んだ時点で時計から番号を取り(`noteWindowCreatingRequest`。窓を作る所が `openWindow` の
-    ///   直前に呼ぶ)、作られた窓が最初の要求を開くときにそれを引き取る(`noteInitialRequest`)。それより前に取られた窓をまたぐ
+    ///   直前に呼ぶ)、作られた窓が最初の要求を開くときにそれを引き取る(`open`)。それより前に取られた窓をまたぐ
     ///   意図は、その窓では通らない(レビューの RC-2)。
     /// - 自分では何も頼んでいない入口(サイドパネルのフォルダブラウザの通り抜けで画像を映す、起動時に前回の本を開き直す、
     ///   スライドショーの末尾・書き出しの後の動作で次の本へ進む ―― `openSibling(claimsOpenIntent: false)`)は
@@ -1147,14 +1133,6 @@ final class BookOpening: ObservableObject {
         let now = ContinuousClock.now
         windowCreatingIntentSerials = windowCreatingIntentSerials.filter { now - $0.value.notedAt < windowCreatingIntentLifetime }
         windowCreatingIntentSerials[request] = (beginOpenIntentForAnyWindow().serial, now)
-    }
-
-    /// 窓を作った要求を開く(`open(request:isInitialRequest: true)`)。頼んだ時点の番号を引き取る。控えが無ければ(窓を作る所を
-    /// 通らずに作られた窓)今の時計で新しく振る ―― 少なくとも、窓が出る前に取られた意図は通さない側へ倒す。開いた回数は数えない。
-    private func noteInitialRequest(_ request: BookOpenRequest) {
-        let noted = Self.windowCreatingIntentSerials.removeValue(forKey: request)
-        let serial = noted?.serial ?? Self.beginOpenIntentForAnyWindow().serial
-        latestOpenIntentSerial = max(latestOpenIntentSerial, serial)
     }
 
     /// 自分では何も頼んでいない入口の控え(上の決まりの最後)。
@@ -1369,7 +1347,7 @@ final class BookOpening: ObservableObject {
     /// そこで開く。以前はこの間にも新しいタブを足していた。
     private var passThroughPrivatePendingSince: Date?
     private var passThroughPrivatePendingRequest: BookOpenRequest?
-    /// 初回の窓が分かるのを待つ上限(BookWindowOpener.newlyOpenedWindow が探すのは 0.5 秒ほど)。過ぎたら見失ったものとして、
+    /// 初回の窓が分かるのを待つ上限(BookWindowOpener.presentNewWindow が探すのは 0.5 秒ほど)。過ぎたら見失ったものとして、
     /// 次の通り抜けはまた新しく開く。控えた要求は、過ぎた時点で回し直す(`takeExpiredPassThroughPending`。レビューの RC-6)。
     static let passThroughPendingLimit: TimeInterval = 3
 
@@ -1452,19 +1430,6 @@ final class BookOpening: ObservableObject {
         pendingInitialEdge = beforeOpen.initialEdge
         pendingStartsSlideshow = beforeOpen.startsSlideshow
         abandonLoad()
-    }
-
-    /// 次の本・前の本で画像の本でない EPUB を飛ばした先の本のスコープを開き、前に飛ばした先のぶんを閉じる(2026-10-04 のレビューの
-    /// R7-1)。開けたら(`securityScopedBookURLs` へ足したら)その URL を返す。読み込みが既に別の要求に替わっていれば何もしない
-    /// (スコープの一覧はその要求のもの)。失敗したときは `restoreState` が一覧ごと表示中の本のぶんへ戻す。
-    private func adoptCandidateScope(_ url: URL, replacing previous: URL?, token: UUID) -> URL? {
-        guard openToken == token else { return previous }
-        // 先に開いてから閉じる(同じ URL でも途切れないように。securityScopedBookURLs のコメント)。
-        let scope = FileSystem.beginAccess(url)
-        if let previous { releaseScopes(of: [previous]) }
-        guard scope.isOpen else { return nil }
-        securityScopedBookURLs.append(scope)
-        return url
     }
 
     /// `securityScopedBookURLs` のうち `urls` のぶんを閉じて外す。

@@ -18,7 +18,7 @@ import SwiftUI
 // `beginDraggingSession` を始める。
 //
 // ■ 同じウインドウへ落としたときは何もしない
-// ウインドウ全体に「本を開く」受け口がある(ContentView.applyFileDropTarget)。少し引きずって同じ一覧の上で離しただけで
+// ウインドウ全体に「本を開く」受け口がある(ContentView.windowBody)。少し引きずって同じ一覧の上で離しただけで
 // 本が開いたり、編集モードで同じコレクションへ登録し直したりしないよう、受け口はこのドラッグ元のウインドウからのものを断る
 // (`HomeBookDragTracker.isDragging(from:)`)。ほかのウインドウ(ビューア・別のウインドウのファイルブラウザ)へは落とせる。
 // アプリの中のファイルブラウザへ落としたときも、許しているのはコピーだけなのでコピーになる(`FileBrowserDragTracker` に載せる)。
@@ -114,7 +114,12 @@ final class HomeBookDragSource: NSObject, NSDraggingSource {
             item.setDraggingFrame(
                 NSRect(x: location.x - iconSize / 2 + shift, y: location.y - iconSize / 2 + shift,
                        width: iconSize, height: iconSize),
-                contents: icon(for: book.url, isDirectory: book.isDirectory)
+                // 種類のアイコン(名前だけで引く。ディスクに触らない ―― ネットワークのボリュームでドラッグの出だしが止まらないように)。
+                contents: FileBrowserIconProvider.icon(for: FileBrowserEntry(
+                    url: book.url, displayName: book.url.lastPathComponent, isDirectory: book.isDirectory, isPackage: false,
+                    isSymbolicLink: false, isVolume: false, fileSize: nil, typeDescription: nil,
+                    creationDate: nil, modificationDate: nil
+                ))
             )
             return item
         }
@@ -135,15 +140,6 @@ final class HomeBookDragSource: NSObject, NSDraggingSource {
         scope.end()
         HomeBookDragTracker.end()
         if Self.active === self { Self.active = nil }
-    }
-
-    /// 種類のアイコン(名前だけで引く。ディスクに触らない ―― ネットワークのボリュームでドラッグの出だしが止まらないように)。
-    static func icon(for url: URL, isDirectory: Bool) -> NSImage {
-        FileBrowserIconProvider.icon(for: FileBrowserEntry(
-            url: url, displayName: url.lastPathComponent, isDirectory: isDirectory, isPackage: false,
-            isSymbolicLink: false, isVolume: false, fileSize: nil, typeDescription: nil,
-            creationDate: nil, modificationDate: nil
-        ))
     }
 }
 
@@ -271,7 +267,7 @@ enum CollectionBookAdding {
     /// - Returns: 登録した結果(`place`)。待つのを中止した・入れる本が無ければ nil。
     ///
     /// - Parameter isStillEnabled: ブックマークを作り終えた後で訊く「ライブラリ機能はまだ ON か」。OFF にされていたら登録しない
-    ///   (OFF の間はコレクションの行に触らない。AppStores.applyLibraryFeature)。
+    ///   (OFF の間はコレクションの行に触らない。AppStores.init)。
     /// - Parameter decidedNotSecret: 開いた時点でシークレットフォルダの外と決まっている本(表示中の本。CollectionStore.makePendingItems)。
     /// - Parameter opening: 待つ間の札を出す窓(`BookOpening.waitToOpen`)。
     /// - Parameter notResponding: 本かどうかを確かめる段で、場所が応答しなかったもの(知らせに入れる)。

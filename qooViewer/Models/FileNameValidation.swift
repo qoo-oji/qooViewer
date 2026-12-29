@@ -82,7 +82,19 @@ nonisolated enum FileNameValidation {
 
     /// `name` に番号を付けた名前(`name 2.ext`)。`nextAvailableName` と同じ分け方。
     static func numberedName(_ name: String, number: Int, isDirectory: Bool = false) -> String {
-        let (base, ext) = split(name, isDirectory: isDirectory)
+        let split: (base: String, ext: String)
+        if !isDirectory,
+           let dot = name.lastIndex(of: "."), dot != name.startIndex {
+            let ext = String(name[name.index(after: dot)...])
+            if !ext.isEmpty, !ext.contains(" ") {
+                split = (String(name[..<dot]), ext)
+            } else {
+                split = (name, "")
+            }
+        } else {
+            split = (name, "")
+        }
+        let (base, ext) = split
         return joined("\(base) \(number)", ext)
     }
 
@@ -120,14 +132,6 @@ nonisolated enum FileNameValidation {
     /// 広めに畳むので、外れても「空いている名前を塞がっているとみなして番号を付ける」側に倒れる。
     static func foldedForComparison(_ name: String) -> String {
         name.precomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
-    }
-
-    private static func split(_ name: String, isDirectory: Bool) -> (base: String, ext: String) {
-        guard !isDirectory else { return (name, "") }
-        guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return (name, "") }
-        let ext = String(name[name.index(after: dot)...])
-        guard !ext.isEmpty, !ext.contains(" ") else { return (name, "") }
-        return (String(name[..<dot]), ext)
     }
 }
 

@@ -30,7 +30,7 @@ struct LibraryImportWindow: View {
     @State private var outcome: ImportOutcome?
     @State private var loadErrorMessage: String?
     @State private var hasPromptedForFile = false
-    /// 閉じたときに読み込みの途中だったので、次に開いたときに捨てる(`handlePresence`)。
+    /// 閉じたときに読み込みの途中だったので、次に開いたときに捨てる(`LibraryImportWindow.body`)。
     @State private var resetsWhenIdle = false
 
     /// 結果の欄に出すもの。**読み込んだ時点の**ファイルと方針を控える(2026-10-04 の監査 TW-9)。以前は結果の各行を「いまのピッカー」と
@@ -46,7 +46,30 @@ struct LibraryImportWindow: View {
         SavedDataTransferForm(
             width: 460,
             runningMessage: isImporting ? "Importing saved data… It continues even if you close this window." : nil,
-            title: "Import Saved Data", isDisabled: loadedFile == nil || isReadingFile, action: importButtonTapped
+            title: "Import Saved Data", isDisabled: loadedFile == nil || isReadingFile, action: {
+                guard let loadedFile else { return }
+                isImporting = true
+                // ⌘Q の確認のために数える(RunningWorkRegistry。途中で切れると保存データが半分だけ書き換わる)。
+                let work = RunningWorkRegistry.forCurrentProcess?.begin()
+                // 押した時点の方針を控える(結果の欄はこれで描く。ImportOutcome のコメント)。
+                let appliedPolicies = policies
+                Task {
+                    defer { work?.end() }
+                    // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストへ書いて何も残らなかった
+                    // ―― 高 2。Records.required)。
+                    let summary = await LibraryImportExportService.apply(
+                        loadedFile, policies: appliedPolicies,
+                        stores: stores
+                    )
+                    outcome = ImportOutcome(summary: summary, imported: Set(LibraryImportExportService.Category.allCases.filter {
+                        $0.isContained(in: loadedFile) && appliedPolicies[$0] ?? $0.defaultPolicy != .ignore
+                    }))
+                    // 取り込んだ本のカバーはpendingのまま置いてある(LibraryImportExportService.apply参照)。
+                    // ここで待ち行列へ入れておくと、ウェルカム画面を開いた時点で埋まり始める。
+                    collectionCoverExtractor.refill()
+                    isImporting = false
+                }
+            }
         ) {
             // ユーザー要望: ファイル未選択時は「ファイルが選択されていません」、選択後は
             // ファイル名を表示するが、両方とも1行ぶんの高さだけの同じ領域にすることで、
@@ -118,32 +141,31 @@ struct LibraryImportWindow: View {
             }
         }
         // 出た・閉じた(補助ウインドウの共通の決まり。View.auxiliaryWindowPresence のコメント)。
-        .auxiliaryWindowPresence { handlePresence($0) }
-    }
-
-    /// 出たら(最初に開いたときと、まっさらに戻した後に開き直したとき)ファイル選択のパネルを出す。閉じたら、読み込んだファイル・
-    /// 方針・結果・パネルの番人を捨てる(2026-10-04 の監査 TW-8)。
-    ///
-    /// この窓は `Window` シーンで、閉じても `@State` が残る。以前は開き直すと、前回のファイル名・結果・方針(「上書き」を含む)が
-    /// そのまま出て、パネルも出なかった ―― 別のバックアップを読み込むつもりで開いて「保存データを読み込む」を押すと、メモリに
-    /// 持っている前回のファイルの中身で、前回の方針のまま今のデータを書き換えた。
-    /// 読み込みの途中で閉じたときは(閉じても処理は続く)、終わるまで消さず、次に開いたときに捨てる。その回の結果だけはまだ見せて
-    /// いないので残し、パネルを重ねずに見せる(2026-12-28。以前は結果も捨てていて、何が入ったかを一度も見せなかった)。
-    private func handlePresence(_ presented: Bool) {
-        if presented {
-            if resetsWhenIdle, !isImporting {
-                let unseen = outcome
+        .auxiliaryWindowPresence {
+            // 出たら(最初に開いたときと、まっさらに戻した後に開き直したとき)ファイル選択のパネルを出す。閉じたら、読み込んだファイル・
+            // 方針・結果・パネルの番人を捨てる(2026-10-04 の監査 TW-8)。
+            //
+            // この窓は `Window` シーンで、閉じても `@State` が残る。以前は開き直すと、前回のファイル名・結果・方針(「上書き」を含む)が
+            // そのまま出て、パネルも出なかった ―― 別のバックアップを読み込むつもりで開いて「保存データを読み込む」を押すと、メモリに
+            // 持っている前回のファイルの中身で、前回の方針のまま今のデータを書き換えた。
+            // 読み込みの途中で閉じたときは(閉じても処理は続く)、終わるまで消さず、次に開いたときに捨てる。その回の結果だけはまだ見せて
+            // いないので残し、パネルを重ねずに見せる(2026-12-28。以前は結果も捨てていて、何が入ったかを一度も見せなかった)。
+            let presented = $0
+            if presented {
+                if resetsWhenIdle, !isImporting {
+                    let unseen = self.outcome
+                    resetForNextOpen()
+                    self.outcome = unseen
+                }
+                resetsWhenIdle = false
+                guard !hasPromptedForFile, self.outcome == nil else { return }
+                hasPromptedForFile = true
+                chooseFileButtonTapped()
+            } else if isImporting {
+                resetsWhenIdle = true
+            } else {
                 resetForNextOpen()
-                outcome = unseen
             }
-            resetsWhenIdle = false
-            guard !hasPromptedForFile, outcome == nil else { return }
-            hasPromptedForFile = true
-            chooseFileButtonTapped()
-        } else if isImporting {
-            resetsWhenIdle = true
-        } else {
-            resetForNextOpen()
         }
     }
 
@@ -259,7 +281,11 @@ struct LibraryImportWindow: View {
             Task {
                 let result: Result<QooLibraryExportFile, Error>
                 do {
-                    result = .success(try await LibraryImportExportService.read(from: url))
+                    // 読み込みは FileSystem の上で、復号はここ(メイン)で(`write` と同じ分け方。2026-10-11 の規約監査 ―― 以前はパネルの完了ハンドラ
+                    // から同期で読み、選んだファイルが応答しない共有の上だとメインが止まった)。
+                    let data = try await FileSystem.run { access in try access.read(url) }
+                    let read = try JSONDecoder().decode(QooLibraryExportFile.self, from: data)
+                    result = .success(read)
                 } catch {
                     result = .failure(error)
                 }
@@ -275,31 +301,6 @@ struct LibraryImportWindow: View {
                     loadErrorMessage = locale.text("This file couldn't be read: %@", error.localizedDescription)
                 }
             }
-        }
-    }
-
-    private func importButtonTapped() {
-        guard let loadedFile else { return }
-        isImporting = true
-        // ⌘Q の確認のために数える(RunningWorkRegistry。途中で切れると保存データが半分だけ書き換わる)。
-        let work = RunningWorkRegistry.forCurrentProcess?.begin()
-        // 押した時点の方針を控える(結果の欄はこれで描く。ImportOutcome のコメント)。
-        let appliedPolicies = policies
-        Task {
-            defer { work?.end() }
-            // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストへ書いて何も残らなかった
-            // ―― 高 2。Records.required)。
-            let summary = await LibraryImportExportService.apply(
-                loadedFile, policies: appliedPolicies,
-                stores: stores
-            )
-            outcome = ImportOutcome(summary: summary, imported: Set(LibraryImportExportService.Category.allCases.filter {
-                $0.isContained(in: loadedFile) && appliedPolicies[$0] ?? $0.defaultPolicy != .ignore
-            }))
-            // 取り込んだ本のカバーはpendingのまま置いてある(applyCollections参照)。
-            // ここで待ち行列へ入れておくと、ウェルカム画面を開いた時点で埋まり始める。
-            collectionCoverExtractor.refill()
-            isImporting = false
         }
     }
 }

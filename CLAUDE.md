@@ -109,7 +109,7 @@ file is read or edited. When planning work before opening code, read the files f
   needs, propose extending it; never add per-feature handling. (A first attempt, PR #5, was discarded on 2026-12-08 and main
   was rebuilt from v1.90 + the Home UI and collection sync commits; on 2026-12-17 the sync's own path handling was absorbed — the
   `autoFolderVolume` column removed (the volume is the folder's item record), `AutoFolder.canonical` → `ItemFacts.realPath`,
-  `syncFolderStatus`'s presence and volume checks → `ItemStatus.judgeFolder`; `relocateFoundLocations` stays because it already uses the
+  `syncFolderStatus`'s presence and volume checks → `ItemStatus.judgeFolder`; `CollectionStore.relocateAutoFolders` stays because it already uses the
   shared `FileSystemChange.relocator`.)
 - **Commonizing parts always comes with an abstract window** (2026-12-08, user decision). Design the window — one entry point per
   operation and the value types features see — together with the shared parts, and agree on it before implementing. Where things

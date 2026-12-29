@@ -64,30 +64,32 @@ final class FileBrowserOutlinedTextFieldCell: NSTextFieldCell {
     override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
         // 選択中の行(アクセント色・灰色の不透明な地の上)には掛けない ―― 不透明な地を持つ部品と同じ扱い。
         // 灰色の地のときは文字の強調(`backgroundStyle`)が .normal なので、行が選ばれているかを見る。
-        if outlineWidth > 0, !isDrawingExpansion, backgroundStyle != .emphasized, !isInSelectedRow(controlView),
-           !attributedStringValue.string.isEmpty {
-            let outlined = NSMutableAttributedString(attributedString: attributedStringValue)
-            let whole = NSRange(location: 0, length: outlined.length)
-            outlined.addAttribute(.foregroundColor, value: fileBrowserOutlineColor(for: controlView), range: whole)
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = lineBreakMode
-            paragraph.alignment = alignment
-            outlined.addAttribute(.paragraphStyle, value: paragraph, range: whole)
-            let rect = drawingRect(forBounds: cellFrame)
-            for back in rect.outlineRects(width: outlineWidth) {
-                outlined.draw(with: back, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if outlineWidth > 0, !isDrawingExpansion, backgroundStyle != .emphasized {
+            let isInSelectedRow: Bool
+            isInSelectedRow: do {
+                var current = controlView.superview
+                while let candidate = current {
+                    if let row = candidate as? NSTableRowView { isInSelectedRow = row.isSelected; break isInSelectedRow }
+                    current = candidate.superview
+                }
+                isInSelectedRow = false
+            }
+            if !isInSelectedRow,
+               !attributedStringValue.string.isEmpty {
+                let outlined = NSMutableAttributedString(attributedString: attributedStringValue)
+                let whole = NSRange(location: 0, length: outlined.length)
+                outlined.addAttribute(.foregroundColor, value: fileBrowserOutlineColor(for: controlView), range: whole)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineBreakMode = lineBreakMode
+                paragraph.alignment = alignment
+                outlined.addAttribute(.paragraphStyle, value: paragraph, range: whole)
+                let rect = drawingRect(forBounds: cellFrame)
+                for back in rect.outlineRects(width: outlineWidth) {
+                    outlined.draw(with: back, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+                }
             }
         }
         super.drawInterior(withFrame: cellFrame, in: controlView)
-    }
-
-    private func isInSelectedRow(_ view: NSView) -> Bool {
-        var current = view.superview
-        while let candidate = current {
-            if let row = candidate as? NSTableRowView { return row.isSelected }
-            current = candidate.superview
-        }
-        return false
     }
 }
 
@@ -326,7 +328,26 @@ enum FileBrowserIconProvider {
         } else {
             (key, type) = fileKind(entry.url, isPackage: entry.isPackage)
         }
-        if entry.isLink { return aliasIcon(key: key, type: type) }
+        if entry.isLink {
+            // 種類のアイコンに矢印のバッジを重ねたもの(型コメント)。バッジが読めなければ種類のアイコンのまま。
+            let aliasIcon: NSImage
+            let aliasKey = "alias." + key
+            if let cached = cache[aliasKey] {
+                aliasIcon = cached
+            } else {
+                let base = NSWorkspace.shared.icon(for: type())
+                let badge = aliasBadgeImage
+                let image = NSImage(size: base.size, flipped: false) { rect in
+                    base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+                    badge?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+                    return true
+                }
+                // バッジを読み終える前(起動の直後)の絵は覚えない ―― 読み終えた後に引き直すとバッジ付きになる。
+                if FileBrowserSystemIcon.loadedAliasBadgeData != nil { cache.remember(image, forKey: aliasKey, limit: cacheLimit) }
+                aliasIcon = image
+            }
+            return aliasIcon
+        }
         return cached(key) { NSWorkspace.shared.icon(for: type()) }
     }
 
@@ -347,22 +368,6 @@ enum FileBrowserIconProvider {
         if let cached = cache[key] { return cached }
         let image = make()
         cache.remember(image, forKey: key, limit: cacheLimit)
-        return image
-    }
-
-    /// 種類のアイコンに矢印のバッジを重ねたもの(型コメント)。バッジが読めなければ種類のアイコンのまま。
-    private static func aliasIcon(key: String, type: () -> UTType) -> NSImage {
-        let aliasKey = "alias." + key
-        if let cached = cache[aliasKey] { return cached }
-        let base = NSWorkspace.shared.icon(for: type())
-        let badge = aliasBadgeImage
-        let image = NSImage(size: base.size, flipped: false) { rect in
-            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            badge?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            return true
-        }
-        // バッジを読み終える前(起動の直後)の絵は覚えない ―― 読み終えた後に引き直すとバッジ付きになる。
-        if FileBrowserSystemIcon.loadedAliasBadgeData != nil { cache.remember(image, forKey: aliasKey, limit: cacheLimit) }
         return image
     }
 
@@ -761,7 +766,8 @@ final class FileBrowserPaneFocusKeeper {
     /// `viewWillMove(toWindow:)` から呼ぶ。
     func viewWillMove(_ view: NSView, toWindow newWindow: NSWindow?) {
         guard newWindow == nil, let window = view.window, let state else { return }
-        state.notePaneLeavingWindow(pane, heldFocus: Self.holdsFocus(view, in: window))
+        // ビューか、その中の欄(名前の編集中のフィールドエディタ)が焦点を持っているか。
+        state.notePaneLeavingWindow(pane, heldFocus: window.firstResponder === view || window.editedField?.isDescendant(of: view) == true)
     }
 
     /// `viewDidMoveToWindow()` から呼ぶ。
@@ -773,11 +779,6 @@ final class FileBrowserPaneFocusKeeper {
             guard window.editedField == nil else { return }
             window.makeFirstResponder(view)
         }
-    }
-
-    /// ビューか、その中の欄(名前の編集中のフィールドエディタ)が焦点を持っているか。
-    static func holdsFocus(_ view: NSView, in window: NSWindow) -> Bool {
-        window.firstResponder === view || window.editedField?.isDescendant(of: view) == true
     }
 }
 

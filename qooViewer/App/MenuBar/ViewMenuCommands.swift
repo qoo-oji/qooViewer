@@ -16,7 +16,7 @@ struct ViewMenuCommands: MenuBarCommands {
         // 項目は「ブックマーク」(Bookmark)メニューへ、それぞれ分離してある。
         // 「閉じる」は、Fileメニューの標準「閉じる」(Cmd+W)がこの役割を兼ねるように
         // したため、ここからは削除した(QooViewerApp.swift下部のBookClosingWindowDelegate、
-        // およびViewerView.swiftのsetUpWindowObserversでの委譲設定を参照)。
+        // およびViewerView.mainZStackでの委譲設定を参照)。
         CommandGroup(after: .toolbar) {
             // ホーム画面を出している間は、ホーム画面の見せ方の項目に入れ替える(2026-09-15。HomeViewMenuItems)。
             // 入れ替わるのは本を開く・閉じるときだけで、メニューを開いている最中には起きない(「移動」メニューと同じ)。

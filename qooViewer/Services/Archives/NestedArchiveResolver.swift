@@ -321,16 +321,13 @@ nonisolated final class NestedArchiveResolver {
     /// 入れた直後に自分自身を追い出して無限に開き直す状態を避けるため
     /// (PagePixelCacheが「1枚が上限より大きい場合はその1枚を残す」としているのと同じ考え方)。
     private func evictIfNeeded() {
-        while entries.order.count > 1, isOverBudget() {
+        while entries.order.count > 1 {
+            if entries.values.count <= limits.maxOpenReaders {
+                let stats = statistics()
+                guard stats.inMemoryBytes > limits.maxInMemoryBytes || stats.temporaryBytes > limits.maxTemporaryBytes else { return }
+            }
             entries.remove(entries.order[0])
         }
-    }
-
-    private func isOverBudget() -> Bool {
-        if entries.values.count > limits.maxOpenReaders { return true }
-        let stats = statistics()
-        return stats.inMemoryBytes > limits.maxInMemoryBytes
-            || stats.temporaryBytes > limits.maxTemporaryBytes
     }
 }
 

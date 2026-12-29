@@ -56,13 +56,6 @@ nonisolated struct BookExistenceProbe: Sendable {
         return body()
     }
 
-    /// 記録したパスが、いま繋がっていないボリュームの上か。そこでは許可済みのフォルダの中でも「無い」と言えない ――
-    /// ブックマークは繋ぎに行かずに失敗する(窓口の `resolveBookmark`)し、以前は繋ぎに行って失敗していた(NAS の電源が落ちて
-    /// いると、許可済みの共有の本が「実体の無い本」に数えられた)。マウントの一覧だけを見て、パスには触らない。
-    private func isOnAnUnmountedVolume(_ volumes: ItemStatus.Volumes) -> Bool {
-        volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: bookID, isDirectory: false))
-    }
-
     /// **記録したパス(`bookID`)に今**、本があるか。メタデータの編集ウインドウが使う(本をパスで並べ、パスで登録するため)。
     ///
     /// **ブロッキングする**(ブックマークの解決は、未接続のボリュームを指していると秒単位で止まる)ので、メインアクターの外で呼ぶ。
@@ -116,7 +109,10 @@ nonisolated struct BookExistenceProbe: Sendable {
         if result != .missing { return (result, nil) }
         // 見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別できない(区別できなければ `.unknown`
         // ―― 誤って「消えた」と表示して削除を促さない)。
-        return (access.exists(URL(filePath: bookID), followingLinks: true) || (isPathCovered && !isOnAnUnmountedVolume(volumes)) ? .missing : .unknown, nil)
+        // 記録したパスが、いま繋がっていないボリュームの上か。そこでは許可済みのフォルダの中でも「無い」と言えない ――
+        // ブックマークは繋ぎに行かずに失敗する(窓口の `resolveBookmark`)し、以前は繋ぎに行って失敗していた(NAS の電源が落ちて
+        // いると、許可済みの共有の本が「実体の無い本」に数えられた)。マウントの一覧だけを見て、パスには触らない。
+        return (access.exists(URL(filePath: bookID), followingLinks: true) || (isPathCovered && !volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: bookID, isDirectory: false))) ? .missing : .unknown, nil)
     }
 
     /// `locateAtRecordedPath().movedTo` だけを求める(起動後のアプリの外での移動の追従。ExternalMoveSweeper)。

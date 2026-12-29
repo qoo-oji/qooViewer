@@ -22,7 +22,7 @@ import UniformTypeIdentifiers
 //   **何をするかの判定は `FileBrowserDropDecision` の 1 か所**で、実行は `FileBrowserOperations`。
 //
 // ■ ウインドウ全体のドロップ先との関係
-// ウインドウには本を開くドロップ先が 1 つ付いている(ContentView.applyFileDropTarget)。右ペインは
+// ウインドウには本を開くドロップ先が 1 つ付いている(ContentView.windowBody)。右ペインは
 // 全体を受け口で覆い、**断るときも受け口として断る**(SwiftUI の内側の受け口が断ると外側が拾い、
 // 「フォルダを自分の上に落としたら本として開いた」になる)。
 

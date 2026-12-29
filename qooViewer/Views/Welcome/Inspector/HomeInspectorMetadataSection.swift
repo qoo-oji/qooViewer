@@ -137,7 +137,38 @@ struct HomeInspectorMetadataSection: View {
     var body: some View {
         let isExcluded = secretFolders.contains(path: bookID)
         VStack(alignment: .leading, spacing: 8) {
-            header(isExcluded: isExcluded)
+            HStack(spacing: 6) {
+                HomeInspectorSectionTitle("Metadata")
+                Spacer(minLength: 0)
+                // 鍵(メタデータの編集ウインドウの鍵の列と同じ意味)。押したときに書く(型コメント)。シークレットフォルダの本・シークレット
+                // ウインドウでは出さない(どちらも書かない ―― 状態は欄の淡色で分かる)。
+                if !isExcluded, allowsEditing {
+                    IconOnlyButton(
+                        systemImage: isLocked ? "lock.fill" : "lock.open",
+                        help: isLocked ? "Locked: the fields can’t be changed. Unlock to edit them."
+                            : canLock ? "Lock the values in the fields." : "There is nothing to lock",
+                        name: isLocked ? "Unlock" : "Lock",
+                        // 鍵の掛け外し。押したときに書く(型コメント)。
+                        action: {
+                            guard allowsEditing else { return }
+                            if isLocked {
+                                isLocked = false
+                            } else {
+                                guard canLock else { return }
+                                isLocked = true
+                            }
+                            commit()
+                        }
+                    ) { $0.panelIconButtonLabel() }
+                    .buttonStyle(.borderless)
+                    .disabled(!isLocked && !canLock)
+                } else if isLocked {
+                    Image(systemName: "lock.fill")
+                        .foregroundStyle(.secondary)
+                        .panelOutlinedContent()
+                        .toolTip("Locked".ui)
+                }
+            }
             if isExcluded {
                 // シークレットフォルダの本(2026-10-03。以前の「メタデータの登録の対象外のフォルダ」を作り直したもの)。
                 VStack(alignment: .leading, spacing: 4) {
@@ -174,9 +205,38 @@ struct HomeInspectorMetadataSection: View {
         .onChange(of: focusedField) { old, new in
             updateKeptBook(isFocused: new != nil)
             guard old != nil else { return }
-            let anchor = lineAnchor(new)
+            let anchor: LineAnchor?
+            if case .line(let key, let index)? = new {
+                let shown = shownLines(key)
+                let above = shown.prefix(index).reduce(0) { $0 + valueCount(key, $1) }
+                let isEmpty = !shown.indices.contains(index) || valueCount(key, shown[index]) == 0
+                anchor = LineAnchor(key: key, index: index, valuesAbove: above, isEmpty: isEmpty)
+            } else {
+                anchor = nil
+            }
             commit()
-            if let anchor { refocus(anchor) }
+            if let anchor {
+                // 書いたあとの並びで、移った先の入力欄を指し直す(2026-10-01 のレビュー: 著者 [A, B, C, D] の B を空にして C を押すと、
+                // 書いて詰まった [A, C, D] の 3 番目 ―― D ―― に焦点が残り、C を直すつもりで D を書き換えていた。末尾なら焦点が消えていた)。
+                // 書いているあいだに焦点がほかへ移っていたら触らない。
+                guard focusedField == .line(anchor.key, anchor.index) else { return }
+                var list = lines[anchor.key] ?? []
+                let target: Int
+                if anchor.isEmpty {
+                    target = min(anchor.valuesAbove, list.count)
+                    // 値の無い欄は空の入力欄を 1 つ出している(`shownLines`)。それ以外で空の入力欄が消えていたら、同じ位置に戻す
+                    // (足しただけの空の入力欄は打ちかけ ―― `isDirty`)。
+                    let isShownEmpty = list.isEmpty && target == 0
+                    let isKept = list.indices.contains(target) && valueCount(anchor.key, list[target]) == 0
+                    if !isShownEmpty, !isKept {
+                        list.insert("", at: target)
+                        lines[anchor.key] = list
+                    }
+                } else {
+                    target = min(anchor.valuesAbove, max(list.count - 1, 0))
+                }
+                if target != anchor.index { focusedField = .line(anchor.key, target) }
+            }
         }
         .onChange(of: metadataStore.revision) { _, _ in
             guard didLoad, !isDirty, LoadedRow(metadataStore.metadata(forBookID: targetBookID)) != loadedRow else { return }
@@ -198,41 +258,11 @@ struct HomeInspectorMetadataSection: View {
         // (`FileSystemChangeCenter`)では移さない ―― ストアの付け替えより先に届くので、その間の書き込みが新しいパスへ行き、
         // 古い行を取り残した(2026-10-04 のレビューの R4-1)。
         .onReceive(NotificationCenter.default.publisher(for: .booksDidRelocate)) { note in
-            followMove(to: BookRelocationNotice(note)?.newBookID(for: targetBookID))
-        }
-    }
-
-    private func followMove(to newBookID: String?) {
-        guard let newBookID, newBookID != targetBookID else { return }
-        movedBookID = newBookID
-        // 打ちかけが無ければ、移った先の行で見せ直す(付け替えで DB の revision も進むが、その `onChange` が引き直しより先に
-        // 古い bookID で引くと、行が無いとして提案を出したままになる)。打ちかけは残す(書くときに移った先の行へ書く)。
-        if didLoad, !isDirty, LoadedRow(metadataStore.metadata(forBookID: targetBookID)) != loadedRow { load() }
-    }
-
-    // MARK: - 見出し
-
-    private func header(isExcluded: Bool) -> some View {
-        HStack(spacing: 6) {
-            HomeInspectorSectionTitle("Metadata")
-            Spacer(minLength: 0)
-            // 鍵(メタデータの編集ウインドウの鍵の列と同じ意味)。押したときに書く(型コメント)。シークレットフォルダの本・シークレット
-            // ウインドウでは出さない(どちらも書かない ―― 状態は欄の淡色で分かる)。
-            if !isExcluded, allowsEditing {
-                IconOnlyButton(
-                    systemImage: isLocked ? "lock.fill" : "lock.open",
-                    help: isLocked ? "Locked: the fields can’t be changed. Unlock to edit them."
-                        : canLock ? "Lock the values in the fields." : "There is nothing to lock",
-                    name: isLocked ? "Unlock" : "Lock", action: toggleLock
-                ) { $0.panelIconButtonLabel() }
-                .buttonStyle(.borderless)
-                .disabled(!isLocked && !canLock)
-            } else if isLocked {
-                Image(systemName: "lock.fill")
-                    .foregroundStyle(.secondary)
-                    .panelOutlinedContent()
-                    .toolTip("Locked".ui)
-            }
+            guard let newBookID = BookRelocationNotice(note)?.newBookID(for: targetBookID), newBookID != targetBookID else { return }
+            movedBookID = newBookID
+            // 打ちかけが無ければ、移った先の行で見せ直す(付け替えで DB の revision も進むが、その `onChange` が引き直しより先に
+            // 古い bookID で引くと、行が無いとして提案を出したままになる)。打ちかけは残す(書くときに移った先の行へ書く)。
+            if didLoad, !isDirty, LoadedRow(metadataStore.metadata(forBookID: targetBookID)) != loadedRow { load() }
         }
     }
 
@@ -295,17 +325,6 @@ struct HomeInspectorMetadataSection: View {
         .buttonStyle(.borderless)
     }
 
-    /// 焦点のある入力欄を上 / 下へ動かすボタン(⌥⌘↑ / ⌥⌘↓。焦点のある欄の名前の行にだけ出すので、同じ鍵が 2 つ出ることはない)。
-    @ViewBuilder
-    private func moveButtons(canMoveUp: Bool, canMoveDown: Bool, move: @escaping (Bool) -> Void) -> some View {
-        iconButton("chevron.up", help: "Moves the value up (Option-Command-Up Arrow)", name: "Move Up") { move(true) }
-            .keyboardShortcut(.upArrow, modifiers: [.option, .command])
-            .disabled(!canMoveUp)
-        iconButton("chevron.down", help: "Moves the value down (Option-Command-Down Arrow)", name: "Move Down") { move(false) }
-            .keyboardShortcut(.downArrow, modifiers: [.option, .command])
-            .disabled(!canMoveDown)
-    }
-
     /// 値をいくつも持てる欄: 名前の行(「＋」と、焦点があれば「上へ」「下へ」)と、値ごとの入力欄。
     private func lineField(_ key: LineKey) -> some View {
         let shown = shownLines(key)
@@ -313,11 +332,44 @@ struct HomeInspectorMetadataSection: View {
         return VStack(alignment: .leading, spacing: 3) {
             labelRow(key.label) {
                 if let focusedIndex, shown.count > 1 {
-                    moveButtons(canMoveUp: focusedIndex > 0, canMoveDown: focusedIndex < shown.count - 1) { up in
-                        moveLine(key, from: focusedIndex, up: up)
+                    // 焦点のある入力欄を上 / 下へ動かすボタン(⌥⌘↑ / ⌥⌘↓。焦点のある欄の名前の行にだけ出すので、同じ鍵が 2 つ出ることはない)。
+                    let move: (Bool) -> Void = { up in
+                        // 入力欄を 1 つ上 / 下へ動かし、焦点も付いていく(焦点が動くので、`onChange(of: focusedField)` が書く)。
+                        var list = shownLines(key)
+                        let target = focusedIndex + (up ? -1 : 1)
+                        guard list.indices.contains(focusedIndex), list.indices.contains(target) else { return }
+                        list.swapAt(focusedIndex, target)
+                        lines[key] = list
+                        focusedField = .line(key, target)
+                    }
+                    iconButton("chevron.up", help: "Moves the value up (Option-Command-Up Arrow)", name: "Move Up") { move(true) }
+                        .keyboardShortcut(.upArrow, modifiers: [.option, .command])
+                        .disabled(focusedIndex == 0)
+                    iconButton("chevron.down", help: "Moves the value down (Option-Command-Down Arrow)", name: "Move Down") { move(false) }
+                        .keyboardShortcut(.downArrow, modifiers: [.option, .command])
+                        .disabled(focusedIndex >= shown.count - 1)
+                }
+                iconButton("plus", help: "Add a value") {
+                    // 入力欄を一番下に足して焦点を入れる。先に今の打ちかけを書く(書くと読み直すので、足した入力欄が消えないように)。
+                    // 値の無い欄なら、出ている空の入力欄へ焦点を入れるだけ。
+                    commit()
+                    var list = lines[key] ?? []
+                    if list.isEmpty || list.contains(where: { $0.nonBlank == nil }) {
+                        // 空の入力欄が既にあれば、そこへ入れる(空の入力欄を重ねない)。
+                        let index = list.firstIndex { $0.nonBlank == nil } ?? 0
+                        return focusedField = .line(key, index)
+                    }
+                    list.append("")
+                    lines[key] = list
+                    // 焦点は次の周回で入れる ―― 足した入力欄は、この更新ではまだ画面に無く、焦点を受けられない(使い捨てボリュームでの実機検証
+                    // 2026-10-01: 値のある欄で「＋」を押すと、入力欄は増えたが焦点が入らず、打った文字がどこにも入らなかった)。その間に欄が
+                    // 消えていたら何もしない。
+                    let target = Field.line(key, list.count - 1)
+                    DispatchQueue.main.async {
+                        guard isVisible, (lines[key]?.count ?? 0) > list.count - 1 else { return }
+                        focusedField = target
                     }
                 }
-                iconButton("plus", help: "Add a value") { addLine(key) }
             }
             ForEach(shown.indices, id: \.self) { index in
                 TextField("", text: lineBinding(key, index),
@@ -405,38 +457,6 @@ struct HomeInspectorMetadataSection: View {
         )
     }
 
-    /// 入力欄を一番下に足して焦点を入れる。先に今の打ちかけを書く(書くと読み直すので、足した入力欄が消えないように)。
-    /// 値の無い欄なら、出ている空の入力欄へ焦点を入れるだけ。
-    private func addLine(_ key: LineKey) {
-        commit()
-        var list = lines[key] ?? []
-        if list.isEmpty || list.contains(where: { $0.nonBlank == nil }) {
-            // 空の入力欄が既にあれば、そこへ入れる(空の入力欄を重ねない)。
-            let index = list.firstIndex { $0.nonBlank == nil } ?? 0
-            return focusedField = .line(key, index)
-        }
-        list.append("")
-        lines[key] = list
-        // 焦点は次の周回で入れる ―― 足した入力欄は、この更新ではまだ画面に無く、焦点を受けられない(使い捨てボリュームでの実機検証
-        // 2026-10-01: 値のある欄で「＋」を押すと、入力欄は増えたが焦点が入らず、打った文字がどこにも入らなかった)。その間に欄が
-        // 消えていたら何もしない。
-        let target = Field.line(key, list.count - 1)
-        DispatchQueue.main.async {
-            guard isVisible, (lines[key]?.count ?? 0) > list.count - 1 else { return }
-            focusedField = target
-        }
-    }
-
-    /// 入力欄を 1 つ上 / 下へ動かし、焦点も付いていく(焦点が動くので、`onChange(of: focusedField)` が書く)。
-    private func moveLine(_ key: LineKey, from index: Int, up: Bool) {
-        var list = shownLines(key)
-        let target = index + (up ? -1 : 1)
-        guard list.indices.contains(index), list.indices.contains(target) else { return }
-        list.swapAt(index, target)
-        lines[key] = list
-        focusedField = .line(key, target)
-    }
-
     /// 焦点が移った先の入力欄の目印: 欄と、その入力欄より上にある値の数(書いたあとの並びでの位置)。
     private struct LineAnchor {
         let key: LineKey
@@ -448,51 +468,9 @@ struct HomeInspectorMetadataSection: View {
         let isEmpty: Bool
     }
 
-    private func lineAnchor(_ field: Field?) -> LineAnchor? {
-        guard case .line(let key, let index)? = field else { return nil }
-        let shown = shownLines(key)
-        let above = shown.prefix(index).reduce(0) { $0 + valueCount(key, $1) }
-        let isEmpty = !shown.indices.contains(index) || valueCount(key, shown[index]) == 0
-        return LineAnchor(key: key, index: index, valuesAbove: above, isEmpty: isEmpty)
-    }
-
     /// 1 つの入力欄が書く値の数(`editedValues` と同じ分け方)。
     private func valueCount(_ key: LineKey, _ text: String) -> Int {
         MetadataWorkspace.linePieces(key.field, text).count
-    }
-
-    /// 書いたあとの並びで、移った先の入力欄を指し直す(2026-10-01 のレビュー: 著者 [A, B, C, D] の B を空にして C を押すと、
-    /// 書いて詰まった [A, C, D] の 3 番目 ―― D ―― に焦点が残り、C を直すつもりで D を書き換えていた。末尾なら焦点が消えていた)。
-    private func refocus(_ anchor: LineAnchor) {
-        // 書いているあいだに焦点がほかへ移っていたら触らない。
-        guard focusedField == .line(anchor.key, anchor.index) else { return }
-        var list = lines[anchor.key] ?? []
-        let target: Int
-        if anchor.isEmpty {
-            target = min(anchor.valuesAbove, list.count)
-            // 値の無い欄は空の入力欄を 1 つ出している(`shownLines`)。それ以外で空の入力欄が消えていたら、同じ位置に戻す
-            // (足しただけの空の入力欄は打ちかけ ―― `isDirty`)。
-            let isShownEmpty = list.isEmpty && target == 0
-            let isKept = list.indices.contains(target) && valueCount(anchor.key, list[target]) == 0
-            if !isShownEmpty, !isKept {
-                list.insert("", at: target)
-                lines[anchor.key] = list
-            }
-        } else {
-            target = min(anchor.valuesAbove, max(list.count - 1, 0))
-        }
-        if target != anchor.index { focusedField = .line(anchor.key, target) }
-    }
-
-    /// 空の入力欄を片付ける(焦点のある所は残す ―― 足したばかりで、これから書く所なので)。
-    private func pruneEmptyLines() {
-        for key in LineKey.allCases {
-            guard let list = lines[key] else { continue }
-            let kept = list.indices.filter { index in
-                list[index].nonBlank != nil || focusedField == .line(key, index)
-            }.map { list[$0] }
-            if kept != list { lines[key] = kept }
-        }
     }
 
     // MARK: - 読み込み
@@ -529,18 +507,6 @@ struct HomeInspectorMetadataSection: View {
 
     // MARK: - 書く
 
-    /// 鍵の掛け外し。押したときに書く(型コメント)。
-    private func toggleLock() {
-        guard allowsEditing else { return }
-        if isLocked {
-            isLocked = false
-        } else {
-            guard canLock else { return }
-            isLocked = true
-        }
-        commit()
-    }
-
     /// スマートライブラリで選んでいる本を直している間は、絞り込みから外れても並びに残させる(2026-10-04 の監査 SL-3・決定 5)。
     /// 本棚(コレクションの中)も同じ ―― 直した題で検索から外れても残させる(2026-10-04 のレビューの R2-2。
     /// `WelcomeLibraryState.bookKeptWhileEditing`)。焦点が離れたら戻す(書いた値で絞り直されるのはその後)。ファイルブラウザの欄では
@@ -571,7 +537,7 @@ struct HomeInspectorMetadataSection: View {
     /// 欄を DB へ書く。**変えた欄だけを「直した欄」にする**(ほかの欄はファイル名の読みに付いていく。メタデータの編集
     /// ウインドウで直したときと同じ。利用者の指示 2026-09-22)。行が無ければロックせずに作る。
     /// 鍵: 掛けたら欄の値をすべて確定してロックする。外したら、ファイル名の読みと違う欄だけを直した欄にする(ウインドウの
-    /// `MetadataWorkspace.unlock` と同じ考え)。
+    /// `MetadataWorkspace.setLocked` と同じ考え)。
     /// すべての欄が空のまま書くと、既存仕様どおり行そのものを消す。
     /// 1 冊ぶんのシート(`BookMetadataSheet.register`、2026-09-30 に廃止)の規則そのまま。
     ///
@@ -592,7 +558,17 @@ struct HomeInspectorMetadataSection: View {
         // 読めない巻数のほかに変えたものが無ければ書かない(行の無い本に、提案の値そのままの行を作らない)。足しただけの空の
         // 入力欄・入れ替えて戻しただけの並びも「変えていない」(値の並びで比べる)。その片付けだけをする。
         guard values.trimmed != openedValues.trimmed || volumeSortText != openedVolumeSortText
-                || isLocked != openedIsLocked else { return pruneEmptyLines() }
+                || isLocked != openedIsLocked else {
+            // 空の入力欄を片付ける(焦点のある所は残す ―― 足したばかりで、これから書く所なので)。
+            for key in LineKey.allCases {
+                guard let list = lines[key] else { continue }
+                let kept = list.indices.filter { index in
+                    list[index].nonBlank != nil || focusedField == .line(key, index)
+                }.map { list[$0] }
+                if kept != list { lines[key] = kept }
+            }
+            return
+        }
         let storedLocked = metadataStore.metadata(forBookID: bookID)?.isLocked == true
         // 読み込んだあとにほかの画面で鍵が変わっていたら書かない(その画面の操作を上書きしない)。読み直して合わせる。
         guard storedLocked == openedIsLocked else { return load() }
@@ -600,7 +576,7 @@ struct HomeInspectorMetadataSection: View {
         // シリーズ名を空にしたら、巻も外す(シリーズの無い巻は持たせない。欄は入れられなくなっているが値は残っているので)。
         // シリーズ名を別の名前に変えたら、巻は新しいシリーズ名で読み直す(巻はシリーズの中の番号。2026-09-22、利用者の指示。
         // 表記だけを直したときは残す ―― `MetadataWorkspace.sameSeriesName`)。同じ書き込みで巻も入れ直していたら、入れた巻を使う。
-        // 読み直しはメタデータ生成が行う(直した欄の巻の確定を外す。下の `reproposingVolume`)。
+        // 読み直しはメタデータ生成が行う(直した欄の巻の確定を外す。下の `commit`)。
         let newSeries = values.series.trimmed
         let oldSeries = openedValues.series.trimmed
         let openedVolume = openedValues.volume
@@ -626,13 +602,23 @@ struct HomeInspectorMetadataSection: View {
             // 外す: まず全部の欄を直した欄にして値を変えず、メタデータ生成の読み(ほかの本と見比べた読み)と同じ欄だけを後で外す
             // (`narrowEditsAfterUnlock`。メタデータの編集ウインドウの `unlock` と同じ ―― この本だけを読んだ値と比べると、シリーズや
             // 巻数(並べ替え用)のように見比べで決まる欄が「読みと同じ」として外れ、鍵を外しただけで値が変わる。2026-09-23 の監査)。
-            state = MetadataWorkspace.unlockedStateKeepingValues(values, ruleSet: current.ruleSet)
+            // 鍵を外した直後の形: 全部の欄を直した欄にして、値を変えない(`narrowEditsAfterUnlock` が後で絞る)。
+            state = BookMetadataRowState(isLocked: false, edits: values.confirmation, ruleSet: current.ruleSet)
             narrowsEditsAfterUnlock = true
         } else {
             state.edits = MetadataParsing.edits(changing: openedValues.trimmed, to: values, in: current.edits)
         }
         if reproposesVolume, !state.isLocked {
-            state.edits = MetadataParsing.reproposingVolume(state.edits)
+            // 巻の確定を外した直した欄(シリーズ名は確定したまま。巻数(表示)・並べ替え用の巻数とも qooMeta の提案に戻す ――
+            // シリーズ名を別の名前に変えたとき。1 冊ぶんのシート)。
+            let edits = state.edits
+            if case .series(let name, _, var fields) = edits {
+                fields.volumeSort = nil
+                fields[.volume] = nil
+                state.edits = .series(name: name, volume: nil, fields: fields)
+            } else {
+                state.edits = edits
+            }
             // 書く値の巻は、この本だけを読んだ提案で埋めておく(ほかの本と見比べた読みは、メタデータ生成がすぐ書き直す)。
             let proposed = MetadataParsing.values(forBookID: bookID, edits: state.edits, ruleSet: state.ruleSet,
                                                   rules: rulesStore.rules)
@@ -641,7 +627,13 @@ struct HomeInspectorMetadataSection: View {
             values = values.trimmed
         }
         metadataStore.upsertAll([BookMetadataStore.BatchEntry(bookID: bookID, values: values, state: state, recording: recording)])
-        fillLocatorIfNeeded(bookID: bookID, url: targetSourceURL)
+        // 行に本の場所の手がかり(ブックマークと識別子)が無ければ、メインの外で作って後から入れる(`BookMetadataStore.fillMissingLocators`。
+        // メタデータの編集ウインドウの `commit` と同じ)。以前は書き込みに本の URL を渡し、ストアがメインで作っていた ―― ネットワークの本でも
+        // 欄を確定するたびにメインでブックマークの作成と stat が走った(2026-10-11 の規約監査)。繋がっていないボリュームの本には触らない。
+        let url = targetSourceURL
+        if metadataStore.metadata(forBookID: bookID) != nil, !FileSystem.volumes().isOnDisconnectedVolume(url) {
+            Task { [metadataStore] in await metadataStore.fillMissingLocators(for: [bookID]) }
+        }
         if narrowsEditsAfterUnlock {
             MetadataWorkspace.narrowEditsAfterUnlock(bookID: bookID, values: values, written: state, store: metadataStore)
         }
@@ -649,14 +641,6 @@ struct HomeInspectorMetadataSection: View {
         load()
         // 書かなかった読めない巻数(並べ替え用)は欄に戻す(打ちかけとして残り、案内も出たまま)。
         if let invalidVolumeSortText { self.volumeSortText = invalidVolumeSortText }
-    }
-
-    /// 行に本の場所の手がかり(ブックマークと識別子)が無ければ、メインの外で作って後から入れる(`BookMetadataStore.fillMissingLocators`。
-    /// メタデータの編集ウインドウの `commit` と同じ)。以前は書き込みに本の URL を渡し、ストアがメインで作っていた ―― ネットワークの本でも
-    /// 欄を確定するたびにメインでブックマークの作成と stat が走った(2026-10-11 の規約監査)。繋がっていないボリュームの本には触らない。
-    private func fillLocatorIfNeeded(bookID: String, url: URL) {
-        guard metadataStore.metadata(forBookID: bookID) != nil, !FileSystem.volumes().isOnDisconnectedVolume(url) else { return }
-        Task { [metadataStore] in await metadataStore.fillMissingLocators(for: [bookID]) }
     }
 }
 

@@ -103,9 +103,55 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
             ScrollView {
                 LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: spacing) {
                     ForEach(rows) { row in
-                        cell(row, context(for: row, highlighted: highlighted))
+                        cell(row, HomeShelfCellContext(
+                            isSelected: selection.contains(row.id),
+                            isFocused: isFocused,
+                            isContextTarget: highlighted.map {
+                                // 右クリックした項目(`highlighted`)が選択の中なら、選んだ項目の全部。
+                                $0 == row.id || selection.ids.count > 1 && selection.contains(row.id) && selection.contains($0)
+                            } ?? false,
+                            contextHighlight: contextHighlight,
+                            onClick: {
+                                // セルのクリック。ふつうは選び、ダブルクリックで開く(環境設定「クリック 1 回で開く」なら 1 回で開く)。
+                                isFocused = true
+                                // いま処理しているクリックの意味(`NSApp.currentEvent` から)。
+                                //
+                                // 「クリック 1 回で開く」のとき、ダブルクリックの 1 回目がウインドウを前に出すだけのクリック(`WindowActivationClickFilter`
+                                // が受けて、グリッドへ届いていない)なら、2 回目を 1 回目として読む ―― 2 回目を捨てる決まりのせいで、後ろのウインドウの
+                                // タイルをダブルクリックしても何も起きなかった(2026-10-07 のレビュー)。ふだんの設定では 2 回目はそのまま「開く」。
+                                let event = NSApp.currentEvent
+                                let opensWithSingleClick = preferences.homeOpensWithSingleClick
+                                var clickCount = event?.clickCount ?? 1
+                                if opensWithSingleClick, clickCount == 2, let event,
+                                   WindowActivationClickFilter.shared.firstClickWasActivation(of: event) {
+                                    clickCount = 1
+                                }
+                                switch HomeGridInteraction.clickAction(
+                                    clickCount: clickCount,
+                                    modifiers: event?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [],
+                                    opensWithSingleClick: opensWithSingleClick
+                                ) {
+                                case .open: open(row)
+                                case .select(let click): selection.click(row.id, click, order: order())
+                                case .ignore: break
+                                }
+                            },
+                            onImageRetained: { image, count in
+                                // 帳簿の下限セル数: 画面内に収まりうるカバーの数(列数 × 見えている行数 + 先読み分、× 1 項目のセル数)の 3 倍。これ未満で
+                                // 作り直すと、画面内ぶんの読み直しだけで再び予算へ達して作り直しがループしかねない(LazyCellImageBudgetの型コメント参照)。
+                                // 以前は定数(48 と 24)だった(監査で指摘 2026-09-09)。どのウインドウでも1画面に収まる数より少なく下限として効いて
+                                // おらず、27インチ5Kで札を最大・横長画像中心のライブラリでは、画面内の168セルだけで64MBを超えてループする計算だった。
+                                cellImageBudget.note(
+                                    retaining: image, cellCount: count,
+                                    minimumCellCount: LazyCellImageBudget.minimumCellCount(
+                                        visibleSize: gridSize, cellWidth: itemWidth, cellHeight: itemHeight,
+                                        spacing: spacing, padding: padding, cellsPerItem: cellsPerItem
+                                    )
+                                )
+                            }
+                        ))
                             // 帯の当たり判定に使う高さを知らせる(MarqueeSelection参照)。
-                            .marqueeCell(in: marquee)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { marquee.cellHeight = $0 }
                     }
                 }
                 // 固定幅の列はLazyVGridの左から詰められるので、グリッドの幅を列数ぶんに
@@ -117,8 +163,8 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
                 // 余白(セルの隙間・外周・最後の行より下)から帯を引いてまとめて選べる。セルの上で押し始めたドラッグはセルのもの
                 // (本の運び出し)。2026-09-27 からは編集モードに関係なくいつでも、Finder と同じく ⌘ / ⇧ を押していなければ選び直し
                 // (それまでは編集モードの中だけで、選択に足す向きだった)。余白のクリックは選択を外す。
-                .marqueeSelectable(
-                    marquee,
+                .modifier(MarqueeSelectable(
+                    marquee: marquee,
                     isEnabled: true,
                     minimumHeight: gridSize.height,
                     selection: Binding { selection.ids } set: { selection.set($0, cursor: selection.cursor, order: order()) },
@@ -128,7 +174,7 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
                         selection.clear()
                         isFocused = true
                     }
-                )
+                ))
                 // 画面外セルの保持物をまとめて手放すための作り直しの鍵(LazyCellImageBudgetの型コメント参照)。
                 .id(cellImageBudget.epoch)
             }
@@ -190,7 +236,64 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
             if focused { home.hasFocusedShelfGrid = true }
         }
         .onKeyPress(phases: [.down, .repeat]) { press in
-            handleKey(press)
+            let plain = press.modifiers.isDisjoint(with: [.command, .option, .control, .shift])
+            // ⇧Tab は受けない(標準のキーの
+            // 巡回へ渡す。Tab を全部ここで取ると、検索欄やインスペクタの欄へキーで行けなくなる ―― 8 回目のコードレビュー)。
+            if tabMovesToSidebar, press.key == .tab, plain {
+                home.requestCollectionSidebarFocus()
+                return .handled
+            }
+            if let delete, HomeGridInteraction.isDelete(press.key), plain {
+                delete()
+                return .handled
+            }
+            guard let command = HomeGridInteraction.keyCommand(
+                key: press.key, characters: press.characters, modifiers: press.modifiers
+            ) else { return .ignored }
+            let order = order()
+            let columnCount = self.columns(in: gridSize.width).count
+            var target: Row.ID?
+            switch command {
+            case .open:
+                let selected = rows.filter { selection.contains($0.id) }
+                guard let only = selected.first else { return .handled }
+                // 複数を選んでいるときに 1 つだけ開くと、どれが開いたのか読めない(スマートライブラリと同じ)。
+                guard selected.count == 1 else {
+                    UserFeedback.beep()
+                    return .handled
+                }
+                open(only)
+            case .leave:
+                guard let leave else { return .ignored }
+                leave()
+            case .move(let direction, let extending):
+                target = selection.move(direction, extending: extending, order: order, columns: columnCount)
+            case .jump(let kind, let extending):
+                // 裏の `NSScrollView` とセルの高さから、いまの値で測る(`scrollTracker` は寸法が変わったときしか測り直さないので、全部が
+                // 画面に収まる一覧の行が増えただけでは古いまま)。
+                let rowsPerPage = ScrollViewBounds(marquee.scrollBox.scrollView).map {
+                    // 1 画面に収まる行の数(行の高さ + 行間で割る)。
+                    max(1, Int(((PanelListScrollTracker.Metrics($0).visibleRect.height + spacing)
+                        / max(1, marquee.cellHeight + spacing)).rounded(.down)))
+                }
+                let step = (rowsPerPage ?? 1) * columnCount
+                // `GridSelection.jump` に渡す形。`step` は 1 画面ぶんの件数(PageUp / PageDown)。
+                let gridJump: GridSelectionJump = switch kind {
+                case .first: .first
+                case .last: .last
+                case .pageUp: .pageUp(step)
+                case .pageDown: .pageDown(step)
+                }
+                target = selection.jump(gridJump, extending: extending, order: order)
+            case .typeSelect(let characters):
+                if let index = typeSelect.match(characters, count: rows.count, current: selection.currentIndex(in: order),
+                                                name: { name(rows[$0]) }) {
+                    selection.select(order[index])
+                    target = order[index]
+                }
+            }
+            if let target { reveal(GridRevealRequest(id: target, centersIfHidden: false)) }
+            return .handled
         }
         // 「編集」▸「すべてを選択」(⌘A)。いま出ているぶんだけ。
         .onCommand(#selector(NSResponder.selectAll(_:))) {
@@ -256,92 +359,7 @@ struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: Vi
         ).offsetToReveal(top: top, bottom: top + itemHeight, mode: .centerIfHidden) ?? base
     }
 
-    private func context(for row: Row, highlighted: Row.ID?) -> HomeShelfCellContext {
-        HomeShelfCellContext(
-            isSelected: selection.contains(row.id),
-            isFocused: isFocused,
-            isContextTarget: selection.isContextTarget(row.id, highlighted: highlighted),
-            contextHighlight: contextHighlight,
-            onClick: { clicked(row) },
-            onImageRetained: { image, count in
-                // 帳簿の下限セル数: 画面内に収まりうるカバーの数(列数 × 見えている行数 + 先読み分、× 1 項目のセル数)の 3 倍。これ未満で
-                // 作り直すと、画面内ぶんの読み直しだけで再び予算へ達して作り直しがループしかねない(LazyCellImageBudgetの型コメント参照)。
-                // 以前は定数(48 と 24)だった(監査で指摘 2026-09-09)。どのウインドウでも1画面に収まる数より少なく下限として効いて
-                // おらず、27インチ5Kで札を最大・横長画像中心のライブラリでは、画面内の168セルだけで64MBを超えてループする計算だった。
-                cellImageBudget.note(
-                    retaining: image, cellCount: count,
-                    minimumCellCount: LazyCellImageBudget.minimumCellCount(
-                        visibleSize: gridSize, cellWidth: itemWidth, cellHeight: itemHeight,
-                        spacing: spacing, padding: padding, cellsPerItem: cellsPerItem
-                    )
-                )
-            }
-        )
-    }
-
     // MARK: - クリックとキー(2026-09-27、ホームの操作の統一。HomeGridInteraction)
-
-    /// セルのクリック。ふつうは選び、ダブルクリックで開く(環境設定「クリック 1 回で開く」なら 1 回で開く)。
-    private func clicked(_ row: Row) {
-        isFocused = true
-        switch HomeGridInteraction.currentClickAction(opensWithSingleClick: preferences.homeOpensWithSingleClick) {
-        case .open: open(row)
-        case .select(let click): selection.click(row.id, click, order: order())
-        case .ignore: break
-        }
-    }
-
-    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        let plain = press.modifiers.isDisjoint(with: [.command, .option, .control, .shift])
-        // ⇧Tab は受けない(標準のキーの
-        // 巡回へ渡す。Tab を全部ここで取ると、検索欄やインスペクタの欄へキーで行けなくなる ―― 8 回目のコードレビュー)。
-        if tabMovesToSidebar, press.key == .tab, plain {
-            home.requestCollectionSidebarFocus()
-            return .handled
-        }
-        if let delete, HomeGridInteraction.isDelete(press.key), plain {
-            delete()
-            return .handled
-        }
-        guard let command = HomeGridInteraction.keyCommand(
-            key: press.key, characters: press.characters, modifiers: press.modifiers
-        ) else { return .ignored }
-        let order = order()
-        let columnCount = columns(in: gridSize.width).count
-        var target: Row.ID?
-        switch command {
-        case .open:
-            let selected = rows.filter { selection.contains($0.id) }
-            guard let only = selected.first else { return .handled }
-            // 複数を選んでいるときに 1 つだけ開くと、どれが開いたのか読めない(スマートライブラリと同じ)。
-            guard selected.count == 1 else {
-                UserFeedback.beep()
-                return .handled
-            }
-            open(only)
-        case .leave:
-            guard let leave else { return .ignored }
-            leave()
-        case .move(let direction, let extending):
-            target = selection.move(direction, extending: extending, order: order, columns: columnCount)
-        case .jump(let kind, let extending):
-            // 裏の `NSScrollView` とセルの高さから、いまの値で測る(`scrollTracker` は寸法が変わったときしか測り直さないので、全部が
-            // 画面に収まる一覧の行が増えただけでは古いまま)。
-            let rowsPerPage = ScrollViewBounds(marquee.scrollBox.scrollView).map {
-                PanelListScrollTracker.Metrics($0).rowsPerPage(pitch: max(1, marquee.cellHeight + spacing), spacing: spacing)
-            }
-            let step = (rowsPerPage ?? 1) * columnCount
-            target = selection.jump(kind.gridJump(step: step), extending: extending, order: order)
-        case .typeSelect(let characters):
-            if let index = typeSelect.match(characters, count: rows.count, current: selection.currentIndex(in: order),
-                                            name: { name(rows[$0]) }) {
-                selection.select(order[index])
-                target = order[index]
-            }
-        }
-        if let target { reveal(GridRevealRequest(id: target, centersIfHidden: false)) }
-        return .handled
-    }
 
     /// 枠を見える位置へ(見えていれば動かさない。アニメーションはしない ―― 矢印キーを押し続けたときに追いつかない)。寸法をまだ
     /// 実測していなければ、届いたときにやり直す。

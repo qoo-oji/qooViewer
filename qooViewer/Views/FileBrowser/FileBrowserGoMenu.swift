@@ -190,36 +190,34 @@ struct FileBrowserGoToFolderSheet: View {
         .onAppear {
             path = state.currentFolder?.path ?? ""
         }
-        .task(id: path) { await updateSuggestions() }
+        .task(id: path) {
+            // 打った名前で始まる、親のフォルダの中のフォルダ(最大 50)。打ち終えるまで少し待つ(1 文字ごとに読まない)。
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let typed = path
+            guard let target = Self.resolve(typed) else {
+                suggestions = []
+                return
+            }
+            let endsWithSlash = typed.hasSuffix("/")
+            let parent = endsWithSlash ? target : target.deletingLastPathComponent()
+            let prefix = endsWithSlash ? "" : FileNameValidation.foldedForComparison(target.lastPathComponent)
+            let found = await FileSystem.read(at: parent, urgency: .soon) { access -> [URL] in
+                guard !DirectoryProbe.isPrivacyProtected(parent), !FileSystem.volumes().traits(of: parent).mayStall else { return [] }
+                guard let items = try? access.list(parent, ListOptions(), [.kind, .package]) else { return [] }
+                return items.filter { item in
+                    item.info.kind == .folder && item.info.isPackage != true
+                        && (prefix.isEmpty || FileNameValidation.foldedForComparison(item.name).hasPrefix(prefix))
+                }
+                .map(\.url)
+                .sortedByName(\.lastPathComponent)
+                .prefix(50).map { $0 }
+            } ?? []
+            guard !Task.isCancelled, typed == path else { return }
+            suggestions = found
+        }
         // ウインドウごと閉じた・シートが下りたら、確かめ終わっても移動しない(FBU-6)。
         .onDisappear { checkTask?.cancel() }
-    }
-
-    /// 打った名前で始まる、親のフォルダの中のフォルダ(最大 50)。打ち終えるまで少し待つ(1 文字ごとに読まない)。
-    private func updateSuggestions() async {
-        try? await Task.sleep(for: .milliseconds(150))
-        guard !Task.isCancelled else { return }
-        let typed = path
-        guard let target = Self.resolve(typed) else {
-            suggestions = []
-            return
-        }
-        let endsWithSlash = typed.hasSuffix("/")
-        let parent = endsWithSlash ? target : target.deletingLastPathComponent()
-        let prefix = endsWithSlash ? "" : FileNameValidation.foldedForComparison(target.lastPathComponent)
-        let found = await FileSystem.read(at: parent, urgency: .soon) { access -> [URL] in
-            guard !DirectoryProbe.isPrivacyProtected(parent), !FileSystem.volumes().traits(of: parent).mayStall else { return [] }
-            guard let items = try? access.list(parent, ListOptions(), [.kind, .package]) else { return [] }
-            return items.filter { item in
-                item.info.kind == .folder && item.info.isPackage != true
-                    && (prefix.isEmpty || FileNameValidation.foldedForComparison(item.name).hasPrefix(prefix))
-            }
-            .map(\.url)
-            .sortedByName(\.lastPathComponent)
-            .prefix(50).map { $0 }
-        } ?? []
-        guard !Task.isCancelled, typed == path else { return }
-        suggestions = found
     }
 
     private func go() {

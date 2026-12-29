@@ -258,7 +258,21 @@ struct ThumbnailGridView: View {
             .onChange(of: count, initial: true) { _, newValue in
                 onColumnCountChange(newValue)
                 #if DEBUG
-                registerDebugProbe(columns: newValue)
+                // 制御口へ、今のページの行の見え方を答える(DebugScrollProbes)。行の高さは並んだ中身の高さから割り出す。
+                let padding = Self.contentPadding
+                DebugScrollProbes.register("pageListPanel") { [weak viewModel = self.viewModel, weak box = self.scrollGeometryBox, weak appearance = self.appearance] in
+                    guard let viewModel, let appearance, let scrollView = box?.scrollView, scrollView.window != nil,
+                          let bounds = ScrollViewBounds(scrollView) else { return nil }
+                    let columns = max(1, newValue)
+                    let rows = max(1, (viewModel.pageCount + columns - 1) / columns)
+                    let spacing = CGFloat(appearance.thumbnailGridVerticalSpacing)
+                    let pitch = (bounds.contentSize.height - padding * 2 + spacing) / CGFloat(rows)
+                    let top = padding + CGFloat(viewModel.currentIndex / columns) * pitch
+                    var result = DebugScrollProbes.geometry(scrollView, target: (top, top + pitch - spacing)) ?? [:]
+                    result["currentIndex"] = viewModel.currentIndex
+                    result["columns"] = columns
+                    return result
+                }
                 #endif
             }
             // 矢印キーで表示中のページが動いたら、そのページの行を中央に保つ(2026-09-27、監査 32 ―― ViewerView のキーのモニタが動かす。
@@ -290,7 +304,7 @@ struct ThumbnailGridView: View {
                 DispatchQueue.main.async { revealInitially(columns: count) }
             }
             // ホイール1ノッチで「設定した行数」ぶん動かし、ピンチでサムネイルの大きさ(環境設定・上のスライダーと同じ値)を変える。どちらも
-            // ホームのグリッドと同じ部品。ビューアの側のモニタは、ページ一覧の表示中は素通しする(ViewerView.installScrollMonitor)。
+            // ホームのグリッドと同じ部品。ビューアの側のモニタは、ページ一覧の表示中は素通しする(ViewerView.applyLifecycleHandlers)。
             .homeGridWheelScroll(
                 scrollBox: scrollGeometryBox, distancePerNotch: gridRowHeight * CGFloat(appearance.thumbnailGridWheelScrollRows)
             )
@@ -300,18 +314,14 @@ struct ThumbnailGridView: View {
         }
     }
 
-    /// 行の高さ(行間込み)。並んだ中身の高さから割り出す(列数・行数とパディングから。行はどれも同じ高さ)。中身がまだ並んで
-    /// いなければ見積もり(gridRowHeight)。
-    private func rowPitch(bounds: ScrollViewBounds, columns: Int) -> CGFloat {
+    /// 今のページの行の、並んだ中身の中での上端・下端と、行の間隔。
+    private func currentRow(bounds: ScrollViewBounds, columns: Int) -> (top: CGFloat, bottom: CGFloat, pitch: CGFloat) {
+        // 行の高さ(行間込み)。並んだ中身の高さから割り出す(列数・行数とパディングから。行はどれも同じ高さ)。中身がまだ並んで
+        // いなければ見積もり(gridRowHeight)。
         let rows = (viewModel.pageCount + max(1, columns) - 1) / max(1, columns)
         let spacing = CGFloat(appearance.thumbnailGridVerticalSpacing)
         let measured = (bounds.contentSize.height - Self.contentPadding * 2 + spacing) / CGFloat(max(rows, 1))
-        return rows > 0 && measured > spacing ? measured : gridRowHeight
-    }
-
-    /// 今のページの行の、並んだ中身の中での上端・下端と、行の間隔。
-    private func currentRow(bounds: ScrollViewBounds, columns: Int) -> (top: CGFloat, bottom: CGFloat, pitch: CGFloat) {
-        let pitch = rowPitch(bounds: bounds, columns: columns)
+        let pitch: CGFloat = rows > 0 && measured > spacing ? measured : gridRowHeight
         let top = Self.contentPadding + CGFloat(viewModel.currentIndex / max(1, columns)) * pitch
         return (top, top + pitch - CGFloat(appearance.thumbnailGridVerticalSpacing), pitch)
     }
@@ -382,23 +392,6 @@ struct ThumbnailGridView: View {
     }
 
     #if DEBUG
-    /// 制御口へ、今のページの行の見え方を答える(DebugScrollProbes)。行の高さは並んだ中身の高さから割り出す。
-    private func registerDebugProbe(columns: Int) {
-        let padding = Self.contentPadding
-        DebugScrollProbes.register("pageListPanel") { [weak viewModel, weak box = scrollGeometryBox, weak appearance] in
-            guard let viewModel, let appearance, let scrollView = box?.scrollView, scrollView.window != nil,
-                  let bounds = ScrollViewBounds(scrollView) else { return nil }
-            let columns = max(1, columns)
-            let rows = max(1, (viewModel.pageCount + columns - 1) / columns)
-            let spacing = CGFloat(appearance.thumbnailGridVerticalSpacing)
-            let pitch = (bounds.contentSize.height - padding * 2 + spacing) / CGFloat(rows)
-            let top = padding + CGFloat(viewModel.currentIndex / columns) * pitch
-            var result = DebugScrollProbes.geometry(scrollView, target: (top, top + pitch - spacing)) ?? [:]
-            result["currentIndex"] = viewModel.currentIndex
-            result["columns"] = columns
-            return result
-        }
-    }
     #endif
 
     // MARK: - ホイール1ノッチあたりのスクロール量(ユーザー要望)
@@ -431,7 +424,7 @@ struct ThumbnailGridView: View {
 /// ページ一覧は後者を使う。閉じる条件が「画像表示領域のクリックだけ」に限定された
 /// (ツールバー・プログレスバーのクリックでは閉じない)ため、このレイヤーのタップ
 /// ジェスチャーでは条件を表現できないためである。ページ一覧を閉じる判定は
-/// ViewerView.installThumbnailGridDismissMonitorIfNeededがスクリーン座標で行う。
+/// ViewerView.applyLifecycleHandlersがスクリーン座標で行う。
 ///
 /// なお、ページ一覧の表示中にツールバーをクリックしても何も起きない(このレイヤーが
 /// 受け止めて終わる)のは意図した挙動である。パネルを出したまま背後のページを送れて

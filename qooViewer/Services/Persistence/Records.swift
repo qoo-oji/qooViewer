@@ -24,7 +24,7 @@ import SwiftData
 ///   `waitForWrites()` で待つ。
 @MainActor
 final class Records {
-    private let executor: RecordExecutor
+    let executor: RecordExecutor
     private var tables: [ObjectIdentifier: Table] = [:]
     /// 保存を予約してまだ送っていない(`saveAtEndOfTurn`)。
     private var saveIsQueued = false
@@ -139,12 +139,15 @@ final class Records {
         var added: [(id: RecordID, row: any StoredRow)] = []
         let ids = rows.map { row in
             let keyed = keepsOneRowPerKey ? row as? any RecordRow : nil
-            let page = rows.count > 1 ? keyed?.uniquePageKey : nil
+            let wantedPage = keyed?.uniquePageKey
+            let page = rows.count > 1 ? wantedPage : nil
             if let keyed, page != nil, idsByPage[keyed.bookID] == nil {
                 let pages = (table.idsByBook[keyed.bookID] ?? []).compactMap { id in table.rows[id]?.uniquePageKey.map { ($0, id) } }
                 idsByPage[keyed.bookID] = Dictionary(pages) { first, _ in first }
             }
-            if let keyed, let id = page.map({ idsByPage[keyed.bookID]?[$0] }) ?? table.id(sameKeyAs: keyed) {
+            // 本ごと・ページごとに 1 行の表で、同じ鍵の行の id。
+            if let keyed, let id = page.map({ idsByPage[keyed.bookID]?[$0] })
+                ?? table.idsByBook[keyed.bookID]?.first(where: { wantedPage == nil || table.rows[$0]?.uniquePageKey == wantedPage }) {
                 replace([(id, row)], in: table)
                 // 値が同じで書かなくても、保存は以前どおり送る。
                 saveAtEndOfTurn()
@@ -261,11 +264,25 @@ final class Records {
         }
         let mergesSources = kinds.allSatisfy { $0.holdsManyRowsPerBook }
         let actual = mergesSources
-            ? Self.mergingMoves(moves, present: present)
+            // `.many` の表だけのまとまりで動かす組: 元に行があり、行き先に行が無いか行き先の行もこの付け替えで出ていくなら、同じ行き先へ
+            // 向かう元をすべて動かす。出ていくはずの行き先が止められたら、そこへ向かう組も止める(`BookRelocationPlan.moves` と同じ繰り返し)。
+            ? BookRelocationPlan.withoutBlocked(moves.filter { present.contains($0.key) && $0.key != $0.value }, present: present)
             : BookRelocationPlan(bookIDs: moves, locators: [:]).moves(present: present)
         var changed = !yielded.isEmpty
         for kind in kinds where !actual.isEmpty {
-            changed = rekey(actual, in: kind) || changed
+            // 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。
+            let table = self.table(kind)
+            // 動かす本の行だけ(本の索引から。表の全行を回らない ―― 段 7)。書き換えで索引が変わるので、先に全部の本の id を索引から取り出す
+            // (残したまま 1 行ずつ動かすと、動かすたびに前の本の id を全部なめて 1 つを外す ―― 1 冊 1 万ページで 6.4 秒だった。2026-12-28)。
+            let ids = actual.keys.flatMap { table.idsByBook.removeValue(forKey: $0) ?? [] }
+            for id in ids {
+                guard let old = table.rows[id] as? any RecordRow, let newBookID = actual[old.bookID] else { continue }
+                let new = old.relocated(to: newBookID)
+                table.replace(id: id, old: old, new: new)
+                executor.update(kind, id: id, old: old, new: new)
+            }
+            let rekey: Bool = !ids.isEmpty
+            changed = rekey || changed
         }
         if changed { saveAtEndOfTurn() }
         return actual
@@ -299,12 +316,6 @@ final class Records {
     func finishWritesBeforeTermination(center: NotificationCenter = .default) -> Bool {
         center.post(name: Self.willFinishWritesNotification, object: self)
         return waitForWrites()
-    }
-
-    /// テストだけが使う: 実行者の上で、窓口と同じコンテキストを渡す(テストが SwiftData のモデルを直に組み・読むため。別のコンテキストで
-    /// 読むと、そのコンテキストが前に読んだモデルの古い値を返しうる)。アプリのコードからは呼ばない(台帳で確かめる)。
-    func withStoreContextForTesting<T>(_ body: (ModelContext) throws -> T) rethrows -> T {
-        try executor.withContext(body)
     }
 
     // MARK: 中
@@ -343,27 +354,6 @@ final class Records {
             executor.forget(table.rowType, ids: removed.map(\.id))
             dropChildren(of: Set(removed.map(\.id.value)), parentType: table.rowType)
         }
-    }
-
-    /// `.many` の表だけのまとまりで動かす組: 元に行があり、行き先に行が無いか行き先の行もこの付け替えで出ていくなら、同じ行き先へ
-    /// 向かう元をすべて動かす。出ていくはずの行き先が止められたら、そこへ向かう組も止める(`BookRelocationPlan.moves` と同じ繰り返し)。
-    private static func mergingMoves(_ moves: [String: String], present: Set<String>) -> [String: String] {
-        BookRelocationPlan.withoutBlocked(moves.filter { present.contains($0.key) && $0.key != $0.value }, present: present)
-    }
-
-    /// 決まった組(`rekeyBooks` が付け替えの後の姿で決めたもの)で、この表の行を付け替える。
-    private func rekey(_ actual: [String: String], in type: any RecordRow.Type) -> Bool {
-        let table = table(type)
-        // 動かす本の行だけ(本の索引から。表の全行を回らない ―― 段 7)。書き換えで索引が変わるので、先に全部の本の id を索引から取り出す
-        // (残したまま 1 行ずつ動かすと、動かすたびに前の本の id を全部なめて 1 つを外す ―― 1 冊 1 万ページで 6.4 秒だった。2026-12-28)。
-        let ids = actual.keys.flatMap { table.idsByBook.removeValue(forKey: $0) ?? [] }
-        for id in ids {
-            guard let old = table.rows[id] as? any RecordRow, let newBookID = actual[old.bookID] else { continue }
-            let new = old.relocated(to: newBookID)
-            table.replace(id: id, old: old, new: new)
-            executor.update(type, id: id, old: old, new: new)
-        }
-        return !ids.isEmpty
     }
 
     /// 書いたメインの処理の 1 回が終わったところで保存を送るよう、メインのキューへ 1 回だけ予約する(型コメントの「保存」)。
@@ -414,29 +404,16 @@ private final class Table {
     /// `ids` の行を、読み込み・作った順で。
     func rows<R: StoredRow>(_ ids: [RecordID]?, as type: R.Type) -> [(id: RecordID, row: R)] {
         guard let ids, !ids.isEmpty else { return [] }
-        return inOrder(ids).compactMap { id in (rows[id] as? R).map { (id, $0) } }
+        // 並べるのは型を消した側で(総称の口の中で並べると、表の数だけ並べ替えの複製ができる)。
+        return (ids.count < 2 ? ids : ids.sorted { (order[$0] ?? 0) < (order[$1] ?? 0) } as [RecordID]).compactMap { id in (rows[id] as? R).map { (id, $0) } }
     }
 
     func all<R: StoredRow>(as type: R.Type) -> [(id: RecordID, row: R)] {
-        allInOrder().compactMap { id in (rows[id] as? R).map { (id, $0) } }
-    }
-
-    // 並べるのは型を消した側で(総称の口の中で並べると、表の数だけ並べ替えの複製ができる)。
-    private func inOrder(_ ids: [RecordID]) -> [RecordID] {
-        ids.count < 2 ? ids : ids.sorted { (order[$0] ?? 0) < (order[$1] ?? 0) }
-    }
-
-    /// `order` は足した順の通し番号なので、並べ替えずに番号の席へ置く。
-    private func allInOrder() -> [RecordID] {
+        // `order` は足した順の通し番号なので、並べ替えずに番号の席へ置く。
         var seats = [RecordID?](repeating: nil, count: nextOrder)
         for (id, place) in order { seats[place] = id }
-        return seats.compactMap(\.self)
-    }
-
-    /// 本ごと・ページごとに 1 行の表で、`row` と同じ鍵の行の id。
-    func id(sameKeyAs row: any RecordRow) -> RecordID? {
-        guard let page = row.uniquePageKey else { return idsByBook[row.bookID]?.first }
-        return idsByBook[row.bookID]?.first { rows[$0]?.uniquePageKey == page }
+        let allInOrder = seats.compactMap(\.self)
+        return allInOrder.compactMap { id in (rows[id] as? R).map { (id, $0) } }
     }
 
     /// その本に、譲らない行(`RecordRow.yieldsToRelocatedRow` が偽)があるか。

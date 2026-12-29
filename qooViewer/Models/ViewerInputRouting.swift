@@ -5,7 +5,7 @@ import AppKit
 // ビューア(ViewerView)のローカルのイベントモニタ・ホイール・スワイプ・トラックパッドの処理は、以前はすべてビューの中に書かれて
 // いて、テストから一度も通せなかった(「GUI 無しで確かめる口」の点検、docs/02「テストの口」)。ここに置くのは**判定だけ** ――
 // どのイベントを何に使うか・連続発火をどう間引くか・1 画面ぶんの送りがどこへ動くか。実際にスクロールさせる・操作を実行する・
-// カーソルを出すのはビューの仕事のまま(ViewerView.installScrollMonitor が判定を受けて実行する)。
+// カーソルを出すのはビューの仕事のまま(ViewerView.applyLifecycleHandlers が判定を受けて実行する)。
 //
 // どの判定も、ユーザー報告で直してきた振る舞いの集まりなので、**理由のコメントは判定と一緒にここへ移してある**。
 
@@ -128,7 +128,7 @@ enum ViewerInputRouter {
         // 閉じられる必要がある(ユーザー報告: tキーで開いたページ一覧がtキーで閉じられず、
         // パネルの外側をクリックするしかなかった)。
         // マウス側は、パネルを閉じるクリックを拾う専用のモニタ
-        // (ViewerView.installThumbnailGridDismissMonitorIfNeeded)が閉じる役目を果たしている。
+        // (ViewerView.applyLifecycleHandlers)が閉じる役目を果たしている。
         let gridTakesKeys = context.isThumbnailGridShown && !context.isSidePanelFloatingOverlay
             && event.kind == .keyDown && !context.isEditingText
         if gridTakesKeys, event.resolvedKeyAction == .showThumbnailGrid {
@@ -166,7 +166,53 @@ enum ViewerInputRouter {
 
         switch event.kind {
         case .scrollWheel:
-            return routeScrollWheel(event, in: context)
+            // 【調査で判明した重要な事実】「システム設定」>「トラックパッド」の
+            // 「ページ間をスワイプ」が2本指設定の場合、その操作は専用のイベント種別
+            // (NSEvent.swipe)としては届かず、通常の.scrollWheelイベントの並びとして
+            // 届く(ログで確認済み。横方向にスワイプしていても、deltaXが大きい
+            // .scrollWheelイベントが連続するだけで、.swipeイベントは一切発生しない)。
+            // そのため、1個ずつの.scrollWheelイベントのdeltaYだけを見てページ送りする
+            // 従来のhandleScrollのロジックのままでは、意図的な横方向スワイプの最中に
+            // 生じるわずかな縦方向のぶれ(deltaY)にまで反応してしまい、1回のつもりの
+            // スワイプで複数回・意図しないページ送りが発生する原因になっていた
+            // (これが一連の不具合報告の実際の原因だった)。
+            //
+            // 「スワイプでページ送り」がONのときは、トラックパッド由来の
+            // .scrollWheelイベントをホイールには渡さず、代わりに
+            // trackpadGestureへ渡す。そちらでは指が触れてから離れるまでの
+            // 一連のイベント(1回のジェスチャー全体)をまとめて扱い、ジェスチャー全体で
+            // 見て横方向優位だった場合にだけ、ジェスチャーの終わりに1回だけページ送りを
+            // 行う。縦方向優位だった場合(2本指の縦スクロール)は何もしない
+            // (完全に無視する)。物理マウスホイールでのページ送りはこれまでどおり
+            // 影響を受けない。
+            let isTrackpadOriginated = event.isTrackpadOriginated
+            // 環境設定「2本指スクロールを反転」(AppPreferences.invertTwoFingerScrolling)は、
+            // phaseを伴うスクロール ― トラックパッドやMagic Mouseの、指でなぞる操作 ―
+            // だけを対象にする。物理マウスホイールのノッチ(phaseが空)は対象外。
+            let isInverted = context.invertsTwoFingerScrolling && isTrackpadOriginated
+            // ホイールの割り当てを引くための修飾キー。shiftを受け付けないのは、macOSが
+            // ホイール由来のスクロールイベントについてshift押下時にdeltaXとdeltaYを
+            // 入れ替えるため、向きの判定が信用できないから(MouseTrigger参照)。
+            // nil(=control/command/shiftのいずれか)の場合、ホイールは何もしない。
+            let wheelModifiers = MouseTrigger.Modifiers.from(event.modifierFlags, allowsShift: false)
+            // ピンチ拡大中は、2本指の横方向の動きは「拡大した画像を横へ動かしたい」で
+            // あってページ送りではない。ここを通すと、拡大して読んでいる最中に画像を
+            // 横へずらしただけでページが送られ(そのうえ拡大も解除され)てしまう。
+            // 3本指/4本指の.swipeは、スクロールと取り違えようのない
+            // 明示的なページ送り操作なので、拡大中でもそのまま働かせる。
+            if context.treatsTrackpadFlickAsWheel && isTrackpadOriginated && context.pinchZoomFactor == 1 {
+                // このぶんの素のスクロールは、通常はイベントをそのまま通して
+                // ScrollViewに任せる。反転が有効なときだけ肩代わりする
+                // (ViewerView.performInvertedScrollのコメント参照)。
+                return .trackpadGesture(invertsScroll: isInverted)
+            }
+            if isInverted, context.isPageAreaScrollable {
+                // 端でのページ送り判定(ホイール)を先に済ませてから動かす。
+                // 判定は「このイベントを処理する**前**の位置」で行う必要があるため
+                // (ViewerWheelInput.wheelのコメント参照)、順番を入れ替えられない。
+                return .wheel(isInverted: true, modifiers: wheelModifiers, invertsScroll: true)
+            }
+            return .wheel(isInverted: false, modifiers: wheelModifiers, invertsScroll: false)
         case .magnify:
             // 標準の処理(SwiftUIのScrollViewは既定でmagnificationを受け付けないが、
             // 将来にわたって二重に処理されないことを保証するため)へは渡さない。
@@ -175,104 +221,48 @@ enum ViewerInputRouter {
             return .smartMagnify
         case .swipe:
             // 「ページ間をスワイプ」が3本指/4本指設定の場合は、こちらの専用イベントで
-            // 届く(2本指設定の場合の扱いはrouteScrollWheelのtrackpadGesture参照)。
+            // 届く(2本指設定の場合の扱いはrouteのtrackpadGesture参照)。
             return .swipe
         case .keyDown:
-            return routeKeyDown(event, in: context, menuModifiers: menuModifiers)
+            // サイドパネルの絞り込み検索欄など、このウインドウ内のテキストフィールドを
+            // 編集している間は、キー入力をページ送り等のショートカットとして横取りしない
+            // (横取りすると「a」と打っただけでブックマークが追加される、といった挙動に
+            // なってしまう)。AppKitではテキストフィールドの編集中、実際のファースト
+            // レスポンダはフィールド自身ではなくウインドウ共有の「フィールドエディタ」
+            // (NSTextView)になるため、それを見て判定する。ブックマーク名の変更シートなどが
+            // 別ウインドウとして開く場合は、モニタのevent.window === hostWindowのガードで
+            // 既に除外されている(ここで拾うのは同じウインドウ内の入力欄)。
+            if context.isEditingText { return .pass }
+            // ⌘= も「拡大」にする。表示メニューの「拡大」は ⌘+ で、US 配列の ⌘=(Shift 無し)はメニューに届かない
+            // (ホームの HomeZoomInEqualsKeyMonitor と同じ理由。JIS 配列の ⇧⌘- も "=" なので Shift は問わない)。
+            if menuModifiers == .command, event.charactersIgnoringModifiers == "=" {
+                // 上限では、淡色のメニュー項目のキーと同じく鳴らす(2026-10-04 の監査 V-19)。
+                if !context.isLoupeActive, context.pinchZoomFactor >= context.maxPinchZoomFactor { return .beep }
+                return .zoomIn
+            }
+            // ESCキー(keyCode 53)は、RemappableKey/keyBindingStoreによる
+            // カスタマイズ可能なキー割り当ての対象には含めず、常に固定の「閉じる」操作
+            // という慣習に合わせて別枠で扱う。拡大鏡(ルーペ)表示中に押すと、
+            // ページ送りなど他の操作には一切影響させずに拡大鏡だけを閉じる。
+            // 拡大鏡が出ていなければ、ピンチ拡大の解除に使う。どちらにも当てはまらない
+            // ときはイベントを消費せずそのまま通し、フルスクリーンの解除など
+            // macOS標準のESCの働きを妨げない。
+            if event.keyCode == 53 {
+                if context.isLoupeActive { return .closeLoupe }
+                if context.pinchZoomFactor > 1 { return .resetPinchZoom }
+            }
+            // キー入力の検知は、以前はSwiftUIの.onKeyPressで行っていたが、
+            // 環境によっては矢印キーがそちらまで届かない(ビープ音が鳴るだけで
+            // 何も起きない)不具合があったため、動作が確実なこちらのNSEventベースの
+            // 経路に統合した(詳細はRemappableKey.from(nsEvent:)のコメント参照)。
+            // 割り当てがあればイベントをここで消費し、これ以上(標準のフォーカス移動や
+            // ビープ音などへ)伝播させない。
+            if let action = event.resolvedKeyAction { return .perform(action) }
+            return .pass
         case .mouseMoved, .other:
             // .mouseMovedは上で早期リターン済みのため、ここには実質到達しない。
             return .pass
         }
-    }
-
-    private static func routeScrollWheel(_ event: ViewerInputEvent, in context: ViewerInputContext) -> ViewerInputDecision {
-        // 【調査で判明した重要な事実】「システム設定」>「トラックパッド」の
-        // 「ページ間をスワイプ」が2本指設定の場合、その操作は専用のイベント種別
-        // (NSEvent.swipe)としては届かず、通常の.scrollWheelイベントの並びとして
-        // 届く(ログで確認済み。横方向にスワイプしていても、deltaXが大きい
-        // .scrollWheelイベントが連続するだけで、.swipeイベントは一切発生しない)。
-        // そのため、1個ずつの.scrollWheelイベントのdeltaYだけを見てページ送りする
-        // 従来のhandleScrollのロジックのままでは、意図的な横方向スワイプの最中に
-        // 生じるわずかな縦方向のぶれ(deltaY)にまで反応してしまい、1回のつもりの
-        // スワイプで複数回・意図しないページ送りが発生する原因になっていた
-        // (これが一連の不具合報告の実際の原因だった)。
-        //
-        // 「スワイプでページ送り」がONのときは、トラックパッド由来の
-        // .scrollWheelイベントをホイールには渡さず、代わりに
-        // trackpadGestureへ渡す。そちらでは指が触れてから離れるまでの
-        // 一連のイベント(1回のジェスチャー全体)をまとめて扱い、ジェスチャー全体で
-        // 見て横方向優位だった場合にだけ、ジェスチャーの終わりに1回だけページ送りを
-        // 行う。縦方向優位だった場合(2本指の縦スクロール)は何もしない
-        // (完全に無視する)。物理マウスホイールでのページ送りはこれまでどおり
-        // 影響を受けない。
-        let isTrackpadOriginated = event.isTrackpadOriginated
-        // 環境設定「2本指スクロールを反転」(AppPreferences.invertTwoFingerScrolling)は、
-        // phaseを伴うスクロール ― トラックパッドやMagic Mouseの、指でなぞる操作 ―
-        // だけを対象にする。物理マウスホイールのノッチ(phaseが空)は対象外。
-        let isInverted = context.invertsTwoFingerScrolling && isTrackpadOriginated
-        // ホイールの割り当てを引くための修飾キー。shiftを受け付けないのは、macOSが
-        // ホイール由来のスクロールイベントについてshift押下時にdeltaXとdeltaYを
-        // 入れ替えるため、向きの判定が信用できないから(MouseTrigger参照)。
-        // nil(=control/command/shiftのいずれか)の場合、ホイールは何もしない。
-        let wheelModifiers = MouseTrigger.Modifiers.from(event.modifierFlags, allowsShift: false)
-        // ピンチ拡大中は、2本指の横方向の動きは「拡大した画像を横へ動かしたい」で
-        // あってページ送りではない。ここを通すと、拡大して読んでいる最中に画像を
-        // 横へずらしただけでページが送られ(そのうえ拡大も解除され)てしまう。
-        // 3本指/4本指の.swipeは、スクロールと取り違えようのない
-        // 明示的なページ送り操作なので、拡大中でもそのまま働かせる。
-        if context.treatsTrackpadFlickAsWheel && isTrackpadOriginated && context.pinchZoomFactor == 1 {
-            // このぶんの素のスクロールは、通常はイベントをそのまま通して
-            // ScrollViewに任せる。反転が有効なときだけ肩代わりする
-            // (ViewerView.performInvertedScrollのコメント参照)。
-            return .trackpadGesture(invertsScroll: isInverted)
-        }
-        if isInverted, context.isPageAreaScrollable {
-            // 端でのページ送り判定(ホイール)を先に済ませてから動かす。
-            // 判定は「このイベントを処理する**前**の位置」で行う必要があるため
-            // (ViewerWheelInput.wheelのコメント参照)、順番を入れ替えられない。
-            return .wheel(isInverted: true, modifiers: wheelModifiers, invertsScroll: true)
-        }
-        return .wheel(isInverted: false, modifiers: wheelModifiers, invertsScroll: false)
-    }
-
-    private static func routeKeyDown(
-        _ event: ViewerInputEvent, in context: ViewerInputContext, menuModifiers: NSEvent.ModifierFlags
-    ) -> ViewerInputDecision {
-        // サイドパネルの絞り込み検索欄など、このウインドウ内のテキストフィールドを
-        // 編集している間は、キー入力をページ送り等のショートカットとして横取りしない
-        // (横取りすると「a」と打っただけでブックマークが追加される、といった挙動に
-        // なってしまう)。AppKitではテキストフィールドの編集中、実際のファースト
-        // レスポンダはフィールド自身ではなくウインドウ共有の「フィールドエディタ」
-        // (NSTextView)になるため、それを見て判定する。ブックマーク名の変更シートなどが
-        // 別ウインドウとして開く場合は、モニタのevent.window === hostWindowのガードで
-        // 既に除外されている(ここで拾うのは同じウインドウ内の入力欄)。
-        if context.isEditingText { return .pass }
-        // ⌘= も「拡大」にする。表示メニューの「拡大」は ⌘+ で、US 配列の ⌘=(Shift 無し)はメニューに届かない
-        // (ホームの HomeZoomInEqualsKeyMonitor と同じ理由。JIS 配列の ⇧⌘- も "=" なので Shift は問わない)。
-        if menuModifiers == .command, event.charactersIgnoringModifiers == "=" {
-            // 上限では、淡色のメニュー項目のキーと同じく鳴らす(2026-10-04 の監査 V-19)。
-            if !context.isLoupeActive, context.pinchZoomFactor >= context.maxPinchZoomFactor { return .beep }
-            return .zoomIn
-        }
-        // ESCキー(keyCode 53)は、RemappableKey/keyBindingStoreによる
-        // カスタマイズ可能なキー割り当ての対象には含めず、常に固定の「閉じる」操作
-        // という慣習に合わせて別枠で扱う。拡大鏡(ルーペ)表示中に押すと、
-        // ページ送りなど他の操作には一切影響させずに拡大鏡だけを閉じる。
-        // 拡大鏡が出ていなければ、ピンチ拡大の解除に使う。どちらにも当てはまらない
-        // ときはイベントを消費せずそのまま通し、フルスクリーンの解除など
-        // macOS標準のESCの働きを妨げない。
-        if event.keyCode == 53 {
-            if context.isLoupeActive { return .closeLoupe }
-            if context.pinchZoomFactor > 1 { return .resetPinchZoom }
-        }
-        // キー入力の検知は、以前はSwiftUIの.onKeyPressで行っていたが、
-        // 環境によっては矢印キーがそちらまで届かない(ビープ音が鳴るだけで
-        // 何も起きない)不具合があったため、動作が確実なこちらのNSEventベースの
-        // 経路に統合した(詳細はRemappableKey.from(nsEvent:)のコメント参照)。
-        // 割り当てがあればイベントをここで消費し、これ以上(標準のフォーカス移動や
-        // ビープ音などへ)伝播させない。
-        if let action = event.resolvedKeyAction { return .perform(action) }
-        return .pass
     }
 }
 
@@ -330,10 +320,76 @@ struct ViewerWheelInput: Equatable {
         // それ以外のモードでは、環境設定「スクロールできるとき」に従う。
         // 「画面内に収める」でもピンチ拡大中はスクロールできる余地があるため、そちらの経路に乗せる。
         if isPageAreaScrollable {
-            return wheelInScrollableMode(
-                deltaY: deltaY, isInverted: isInverted, modifiers: modifiers, pinchZoomFactor: pinchZoomFactor,
-                configuredBehavior: configuredBehavior, metrics: metrics, now: now, action: action
-            )
+            // スクロールできるモード(横幅に合わせる/同(単ページ)/拡大縮小しない)でホイールを回したときの処理。
+            // cooViewerの`wheelAction:`の`canScrollMode`による分岐をそのまま移植したもの
+            // (WheelScrollBehavior参照)。
+            //
+            // 「まだスクロールできるか」は、ScrollViewがこのイベントを処理する**前**の位置で判定する。
+            // そのため、端に着くまでは普通にスクロールし、端に着いた状態でもう一度回したときに初めて
+            // 横への回り込みやページ送りが起きる ― cooViewerと同じ操作感になる。
+            // 割り当ての対象外の修飾キー(control/command/shift)が押されている場合は、何もせず
+            // ScrollView標準のスクロールに任せる(`wheel`のmodifiers引数のコメント参照)。
+            guard let modifiers else { return .unhandled }
+
+            // 修飾キー付きのホイールは、スクロール操作ではなく**明示的な指示**なので、
+            // 「スクロールできるとき」(WheelScrollBehavior)の判定を通さず、割り当てられた操作を
+            // そのまま実行する。素のホイールでスクロールしたいモードでも、option+ホイールには
+            // 別の操作を割り当てておける、という使い分けのため。割り当てが無ければ従来どおり
+            // ScrollViewに任せる。
+            if !modifiers.isEmpty {
+                let direction: MouseTrigger.WheelDirection = deltaY > 0 ? .up : .down
+                guard deltaY > 2 || deltaY < -2 else { return .unhandled }
+                guard let assigned = action(direction, modifiers), assigned != .none else { return .unhandled }
+                guard !isCoolingDown(since: lastWheelActionAt, now: now, cooldown: Self.wheelActionCooldown) else {
+                    return .unhandled
+                }
+                lastWheelActionAt = now
+                return .perform(assigned)
+            }
+
+            // ピンチ拡大中は、どのモードでもホイールをスクロール専用にする(ユーザーの判断)。
+            // 拡大して細部を読んでいる最中に端まで来たからといってページが送られると、
+            // 拡大も一緒に解除されて読んでいた場所を見失う。拡大を解除すれば、そのモード本来の
+            // 設定(WheelScrollBehavior)にそのまま戻る。
+            let behavior: WheelScrollBehavior = pinchZoomFactor > 1 ? .scrollOnly : configuredBehavior
+            // スクロールのみ: ScrollViewに任せる(何もしない)。
+            guard behavior != .scrollOnly else { return .unhandled }
+
+            guard deltaY > 2 || deltaY < -2 else { return .unhandled }
+            guard !isCoolingDown(since: lastWheelActionAt, now: now, cooldown: Self.wheelActionCooldown) else { return .unhandled }
+
+            // NSEvent.scrollingDeltaYは、ホイールを上へ回すと正になる(`wheel`のコメント参照)。
+            //
+            // 向きの意味が2種類あることに注意。
+            // - assignedForward: 「ホイール上/下」への**割り当て**を引くための向き。反転設定の
+            //   影響を受けない(反転は画像が動く向きだけを変える設定であり、割り当ての上下まで
+            //   入れ替えると「キー・マウス」設定側の入れ替えと二重になるため。
+            //   AppPreferences.invertTwoFingerScrolling参照)。
+            // - scrollForward: 実際にページの**内容が進む**向き。端まで来たときのスクロール送り
+            //   /ページ送りは、いま行っているスクロールの延長なので、こちらを使う。
+            let assignedForward = deltaY < 0
+            let scrollForward = isInverted ? deltaY > 0 : deltaY < 0
+
+            if behavior == .turnPage {
+                // スクロールには使わず、常に割り当てられた操作を行う。
+                lastWheelActionAt = now
+                return .perform(action(assignedForward ? .down : .up, []))
+            }
+
+            // まだ縦に動ける間はScrollViewに任せ、端に着いてから初めてこちらが引き取る。
+            guard let metrics else { return .unhandled }
+            guard !metrics.canScrollVertically(forward: scrollForward) else { return .unhandled }
+
+            lastWheelActionAt = now
+            switch behavior {
+            case .scrollAndTurnPage:
+                return .scrollByOneScreen(forward: scrollForward, allowPageChange: true)
+            case .scrollAndWrap:
+                // 横へは回り込むが、ページはめくらない(cooViewerのcanScrollMode == 1)。
+                return .scrollByOneScreen(forward: scrollForward, allowPageChange: false)
+            case .scrollOnly, .turnPage:
+                return .unhandled  // 上で処理済み
+            }
         }
         guard let modifiers else { return .unhandled }
 
@@ -355,83 +411,6 @@ struct ViewerWheelInput: Equatable {
         // (AppPreferences.invertTwoFingerScrolling参照)。そもそもこの分岐に来るのは
         // スクロールする余地が無いときだけで、反転させる対象のスクロールが存在しない。
         return .perform(action(deltaY > 0 ? .up : .down, modifiers))
-    }
-
-    /// スクロールできるモード(横幅に合わせる/同(単ページ)/拡大縮小しない)でホイールを回したときの処理。
-    /// cooViewerの`wheelAction:`の`canScrollMode`による分岐をそのまま移植したもの
-    /// (WheelScrollBehavior参照)。
-    ///
-    /// 「まだスクロールできるか」は、ScrollViewがこのイベントを処理する**前**の位置で判定する。
-    /// そのため、端に着くまでは普通にスクロールし、端に着いた状態でもう一度回したときに初めて
-    /// 横への回り込みやページ送りが起きる ― cooViewerと同じ操作感になる。
-    private mutating func wheelInScrollableMode(
-        deltaY: CGFloat, isInverted: Bool, modifiers: MouseTrigger.Modifiers?, pinchZoomFactor: CGFloat,
-        configuredBehavior: WheelScrollBehavior, metrics: ViewerScrollMetrics?, now: Date,
-        action: ViewerWheelActionResolver
-    ) -> WheelOutcome {
-        // 割り当ての対象外の修飾キー(control/command/shift)が押されている場合は、何もせず
-        // ScrollView標準のスクロールに任せる(`wheel`のmodifiers引数のコメント参照)。
-        guard let modifiers else { return .unhandled }
-
-        // 修飾キー付きのホイールは、スクロール操作ではなく**明示的な指示**なので、
-        // 「スクロールできるとき」(WheelScrollBehavior)の判定を通さず、割り当てられた操作を
-        // そのまま実行する。素のホイールでスクロールしたいモードでも、option+ホイールには
-        // 別の操作を割り当てておける、という使い分けのため。割り当てが無ければ従来どおり
-        // ScrollViewに任せる。
-        if !modifiers.isEmpty {
-            let direction: MouseTrigger.WheelDirection = deltaY > 0 ? .up : .down
-            guard deltaY > 2 || deltaY < -2 else { return .unhandled }
-            guard let assigned = action(direction, modifiers), assigned != .none else { return .unhandled }
-            guard !isCoolingDown(since: lastWheelActionAt, now: now, cooldown: Self.wheelActionCooldown) else {
-                return .unhandled
-            }
-            lastWheelActionAt = now
-            return .perform(assigned)
-        }
-
-        // ピンチ拡大中は、どのモードでもホイールをスクロール専用にする(ユーザーの判断)。
-        // 拡大して細部を読んでいる最中に端まで来たからといってページが送られると、
-        // 拡大も一緒に解除されて読んでいた場所を見失う。拡大を解除すれば、そのモード本来の
-        // 設定(WheelScrollBehavior)にそのまま戻る。
-        let behavior: WheelScrollBehavior = pinchZoomFactor > 1 ? .scrollOnly : configuredBehavior
-        // スクロールのみ: ScrollViewに任せる(何もしない)。
-        guard behavior != .scrollOnly else { return .unhandled }
-
-        guard deltaY > 2 || deltaY < -2 else { return .unhandled }
-        guard !isCoolingDown(since: lastWheelActionAt, now: now, cooldown: Self.wheelActionCooldown) else { return .unhandled }
-
-        // NSEvent.scrollingDeltaYは、ホイールを上へ回すと正になる(`wheel`のコメント参照)。
-        //
-        // 向きの意味が2種類あることに注意。
-        // - assignedForward: 「ホイール上/下」への**割り当て**を引くための向き。反転設定の
-        //   影響を受けない(反転は画像が動く向きだけを変える設定であり、割り当ての上下まで
-        //   入れ替えると「キー・マウス」設定側の入れ替えと二重になるため。
-        //   AppPreferences.invertTwoFingerScrolling参照)。
-        // - scrollForward: 実際にページの**内容が進む**向き。端まで来たときのスクロール送り
-        //   /ページ送りは、いま行っているスクロールの延長なので、こちらを使う。
-        let assignedForward = deltaY < 0
-        let scrollForward = isInverted ? deltaY > 0 : deltaY < 0
-
-        if behavior == .turnPage {
-            // スクロールには使わず、常に割り当てられた操作を行う。
-            lastWheelActionAt = now
-            return .perform(action(assignedForward ? .down : .up, []))
-        }
-
-        // まだ縦に動ける間はScrollViewに任せ、端に着いてから初めてこちらが引き取る。
-        guard let metrics else { return .unhandled }
-        guard !metrics.canScrollVertically(forward: scrollForward) else { return .unhandled }
-
-        lastWheelActionAt = now
-        switch behavior {
-        case .scrollAndTurnPage:
-            return .scrollByOneScreen(forward: scrollForward, allowPageChange: true)
-        case .scrollAndWrap:
-            // 横へは回り込むが、ページはめくらない(cooViewerのcanScrollMode == 1)。
-            return .scrollByOneScreen(forward: scrollForward, allowPageChange: false)
-        case .scrollOnly, .turnPage:
-            return .unhandled  // 上で処理済み
-        }
     }
 
     /// トラックパッドの「ページ間をスワイプ」ジェスチャーが3本指/4本指設定になっている
