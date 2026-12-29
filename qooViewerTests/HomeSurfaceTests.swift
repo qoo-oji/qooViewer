@@ -277,28 +277,38 @@ struct HomeSurfaceTests {
         // 現れた一覧は、次の回に最初の位置を置き直す(HomeShelfGrid の onAppear)ので、動いた先の本が出るまで動かす。
         // 本を開くのは、画面がその位置を受け取って控えてから(描き直す前に開くと、控えに入らない)。
         let smart = try #require(window.state.smartLibrary)
-        // 全体の並行実行でときどきここが時間切れになる(2026-12-29 に 11 回中 2 回。単独では出ない)。落ちたときの値を残す。
+        // 全体の並行実行でときどきここが時間切れになった(2026-12-29。下の置き直しとの重なり)。また落ちたときのために値を残す。
         var isPlaced = false
+        /// 変わるたびの「実際の位置 / 控え / 作られている最後の本」(控えに届かなかったのか、後から 0 で上書きされたのかを見分ける)。
+        var history: [String] = []
         defer {
             if !isPlaced {
                 let scroller = window.largestScrollView
                 Issue.record("""
                     位置 \(String(describing: scroller?.contentView.bounds)) 中身 \(String(describing: scroller?.documentView?.frame)) \
                     控え \(String(describing: smart.scrollMemory.peek(for: smart.scrollKey(for: .grid)))) \
-                    はじめ \(top.first ?? "無し") いま \(places(window.screen()).first ?? "無し")
+                    はじめ \(top.first ?? "無し") いま \(places(window.screen()).first ?? "無し") \
+                    経過 \(history)
                     """)
             }
         }
         let shown = places(try await window.waitForScreen("下へ動かない") { screen in
             // グリッドができるまでは左ペインの一覧がいちばん広いので、毎回取り直す。
             let scroller = window.largestScrollView
-            guard scroller?.contentView.bounds.origin.y == 700 else {
-                scroller?.scrollConstrained(toY: 700)
+            let state = """
+                \(scroller?.contentView.bounds.origin.y ?? -1) / \(smart.scrollMemory.peek(for: smart.scrollKey(for: .grid))?.y ?? -1) / \
+                \(screen.map(\.text).filter { $0.hasPrefix("Book 0") }.max() ?? "無し")
+                """
+            if history.last != state { history.append(state) }
+            // SwiftUI の側から動かす。裏の NSScrollView を直に動かすと、置き直しと重なったとき、位置は 700 なのに SwiftUI は 0 と
+            // 思っているまま止まった(控えも 0 のまま)。
+            guard scroller?.contentView.bounds.origin.y == 700,
+                  smart.scrollMemory.peek(for: smart.scrollKey(for: .grid))?.y == 700 else {
+                smart.scrollMemory.debugGridTracker?.debugScroll(toY: 700)
                 return false
             }
             let now = places(screen)
             return now.contains { $0.hasPrefix("Book 03") } && now.first != top.first
-                && smart.scrollMemory.peek(for: smart.scrollKey(for: .grid))?.y == 700
         }).filter { $0.hasPrefix("Book 03") }
         isPlaced = true
         let scroller = try #require(window.largestScrollView)

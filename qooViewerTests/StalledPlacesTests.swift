@@ -215,7 +215,10 @@ struct StalledPlacesTests {
         }
         await release(page)
         let expected = BookExportError.pageImageUnavailable(pageName: book.pages[0].location(inBookAt: folder).fullPath)
-        #expect(problem?.localizedDescription == expected.localizedDescription)
+        // CBZ はページより先に ComicInfo.xml を探す。混んでいると、進めた時計でそちらが先に見切られる(どちらも正しい知らせ)。
+        let whileLookingForComicInfo = ItemProblem.timedOut(seconds: FileSystem.stallLimit.fileIOSeconds)
+        #expect(problem?.localizedDescription == expected.localizedDescription
+            || (format == .cbz && problem?.localizedDescription == whileLookingForComicInfo.localizedDescription))
     }
 
     @Test("ビューアからの画像の書き出し: ページを読む途中で応答しなくなったら、理由を知らせて終わる", arguments: [false, true])

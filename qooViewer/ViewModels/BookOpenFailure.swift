@@ -57,11 +57,11 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     /// `message` をトーストの括りで。
     func toast(name: String, locale: Locale) -> String { message(name: name, locale: locale).quotedForToast(locale: locale) }
 
-    /// 場所が応答しなかったもの(いくつかをまとめて足す・開くときの知らせ)。無ければ nil。
+    /// 場所が応答しなかったもの(いくつかをまとめて足す・開くときの知らせ)。無ければ nil。出し先はトーストと画面の中の文なので、括りは「」。
     static func notRespondingMessage(_ urls: [URL], locale: Locale) -> String? {
         guard let first = urls.first else { return nil }
         return urls.count == 1
-            ? timedOut.message(name: first.lastPathComponent, locale: locale)
+            ? timedOut.toast(name: first.lastPathComponent, locale: locale)
             : locale.text("The locations of %lld items aren’t responding.", urls.count)
     }
 
@@ -70,7 +70,7 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     static func alertNotResponding(_ urls: [URL]) {
         let locale = AppLanguage.currentLocale
         guard let message = notRespondingMessage(urls, locale: locale) else { return }
-        WindowSheet.begin(NSAlert(message, "", .plain(locale.text("OK")))) { _ in }
+        WindowSheet.begin(NSAlert(message.quotedForDialog(locale: locale), "", .plain(locale.text("OK")))) { _ in }
     }
 
     /// ホームの本(コレクション・スマートライブラリ)が開けないときのアラートの題(2026-10-24、Finder に揃えた)。Finder のエイリアスの元が
