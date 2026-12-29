@@ -425,7 +425,9 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   書庫の書き出しは裏で**(`FileSystem`。2026-10-05 の監査の範囲外の指摘 ―― 以前はメインで同期に行い、数百 MB の入れ子の書庫の書き出しや
   ネットワークボリュームの上の本の往復の間、アプリごと止まった)。reader はスレッド安全ではないので、reader を使う仕事は一度に 1 つ
   (`readerWorkTask`)で、走っている間は入口が断る(一覧を作っている最中と同じ `isListingPending`)。受け渡しは `ReaderHandoff`
-  (`@unchecked Sendable`。渡した側は返るまで触らない)。走っている間に `releaseResources` が来たら、結果は捨て、解決役はそれが終わって
+  (`@unchecked Sendable`。渡した側は返るまで触らない)。応答しない場所でも見切らずに待ち続け(見切って次の仕事を始めると、
+  同じ reader を 2 つの仕事が触る)、30 秒進まなければ応答しないことだけを知らせる(`runReaderWork`。2026-12-29)。reader を使わない一覧と
+  ページ送りの追従は、ほかの読み取りと同じく見切る。走っている間に `releaseResources` が来たら、結果は捨て、解決役はそれが終わって
   から手放す。書き出しを待つ間に別の本が頼まれていたら開かない(`resolveImageClick` の `.materializingNewBook` で開く意図を取る)。
   ブラウザモードの下段が出ている間だけ作り・追従する(`ContentView.isBookContentsPaneOnScreen`、2026-09-25)。出たときに今の本・
   今のページへ追いつき、同じ本なら作り直さない。下段を出す本かは `BookContentsBrowserState.hasContents` だけが決める(一覧を作る `make` と、

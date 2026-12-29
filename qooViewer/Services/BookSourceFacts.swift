@@ -109,7 +109,7 @@ nonisolated struct BookRowAnchors: Sendable {
     /// `FileSystem` の上で求める。`url` が nil なら nil。
     static func gather(_ url: URL?) async -> BookRowAnchors? {
         guard let url else { return nil }
-        return await FileSystem.run(urgency: .soon) { access in probe(url, access: access) }
+        return await FileSystem.read(at: url, urgency: .soon) { access in probe(url, access: access) }
     }
 }
 

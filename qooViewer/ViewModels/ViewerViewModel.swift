@@ -1080,7 +1080,7 @@ final class ViewerViewModel: ObservableObject {
         if Self.registersMetadata(for: book, skipsPersistence: skipsPersistence) {
             MetadataGenerator.appWide?.noteBookOpened(book.id, anchors: book.recordAnchors)
         }
-        let sourceFileName = book.sourceURL.lastPathComponent
+        let sourceFileName = book.sourceFileName ?? ""
         let isEpub = isEpubFile(sourceFileName)
         if isDocumentFileName(sourceFileName) {
             if !hasAnyBookmark {
@@ -2249,7 +2249,7 @@ final class ViewerViewModel: ObservableObject {
         // 伸長器が末尾へ進むので次のページが「後方読み」になってブロックの先頭からやり直す。7z だけは従来どおり、actor の外で
         // 別の reader(書庫順に読む)で読む。一覧の読み直しは、ネットワーク上なら読み込み層の共有で手元から済む。
         let lookup: ComicInfoResolver.Lookup
-        if isArchiveFile(sourceURL.lastPathComponent), archiveKind(forFileName: sourceURL.lastPathComponent) != .sevenZip {
+        if let name = book.sourceFileName, isArchiveFile(name), archiveKind(forFileName: name) != .sevenZip {
             lookup = await pageLoader.bookArchiveComicInfo()
         } else {
             lookup = await FileSystem.run(urgency: .soon) { access -> ComicInfoResolver.Lookup in
@@ -3277,7 +3277,7 @@ final class ViewerViewModel: ObservableObject {
         reloadLayoutData()
         // ComicInfo.xml の向きも、疑いがある間は見送っていた(V-13。importComicInfoIfNeeded)。EPUB/PDF 以外の本だけ読み直す
         // (取り込み済みなら中で何もしない)。
-        if !skipsPersistence, !isDocumentFileName(book.sourceURL.lastPathComponent) {
+        if !skipsPersistence, !isDocumentFileName(book.sourceFileName ?? "") {
             startupTasks.append(Task { [weak self] in await self?.importComicInfoIfNeeded() })
         }
     }

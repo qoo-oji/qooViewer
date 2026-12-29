@@ -307,7 +307,9 @@ nonisolated final class Cancellation: @unchecked Sendable {
     static func noteProgress() { currentProgress?.note() }
 
     static var currentProgress: ReadProgress? {
-        pthread_getspecific(key).flatMap { Unmanaged<Cancellation>.fromOpaque($0).takeUnretainedValue().progress }
+        // `run` の外で読む仕事(`PageLoader` は書庫のページを actor の上で読む)の進みは、タスクの値から数える。
+        guard let raw = pthread_getspecific(key) else { return ReadProgress.current }
+        return Unmanaged<Cancellation>.fromOpaque(raw).takeUnretainedValue().progress
     }
 
     /// 取り消しを要求する。何度呼んでもよい。

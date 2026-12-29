@@ -807,9 +807,12 @@ class BookExportViewModel: ObservableObject {
                 defer { scope.end() }
 
                 // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
-                let book = try await BookLoader.load(
-                    from: sourceURL, cachesPageList: usesPageListCache,
-                    caches: diskCaches)
+                // 応答しなくなった本は失敗にして次へ進む(待ち続けると残りの本を書き出せず、中止も効かない)。
+                let (cachesPageList, caches) = (usesPageListCache, diskCaches)
+                let book = try await FileSystem.withDeadline {
+                    try await BookLoader.load(from: sourceURL, cachesPageList: cachesPageList, caches: caches)
+                }
+                guard !book.isIncomplete else { throw BookExportError.bookIncomplete }
                 // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
                 try await write(prepare(row: target.at(follower.current), book: book, displayState: openBookDisplayState), to: destinationFolder)
             }
@@ -898,13 +901,15 @@ class BookExportViewModel: ObservableObject {
             if let pageKey = settings.coverPageKey {
                 coverOverride = .existingPage(pageKey: currentKey(pageKey))
             } else if settings.externalCoverPath != nil || settings.externalCoverBookmarkData != nil {
-                guard let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID),
-                      let data = await FileSystem.run({ access -> Data? in
-                          let scope = FileSystem.beginAccess(url)
-                          defer { scope.end() }
-                          return try? access.read(url)
-                      })
-                else { throw BookExportError.coverImageUnavailable }
+                let external = try? await FileSystem.withDeadline { @MainActor [layoutStore] () -> (url: URL, data: Data)? in
+                    guard let url = await layoutStore.resolvedExternalCoverURL(forBookID: settings.bookID) else { return nil }
+                    return await FileSystem.run { access in
+                        let scope = FileSystem.beginAccess(url)
+                        defer { scope.end() }
+                        return (try? access.read(url)).map { (url, $0) }
+                    }
+                }
+                guard let (url, data) = external else { throw BookExportError.coverImageUnavailable }
                 coverOverride = .externalFile(data: data, fileExtension: url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased())
             }
         }

@@ -171,7 +171,9 @@ struct HomeInspectorFileInfoSection: View {
                 guard DirectoryProbe.mayReadUnentered(folder, from: currentFolder, mountTable: FileSystem.volumes()) else { return }
                 folderSize = .measuring
                 // FileSystem の上で数える(選び直したら取り消す)。
-                folderSize = await FileSystem.read(at: folder) { access in HomeInspectorFolderSize.sum(folder, access: access) } ?? .unavailable
+                let size = await FileSystem.read(at: folder) { access in HomeInspectorFolderSize.sum(folder, access: access) } ?? .unavailable
+                guard !Task.isCancelled else { return }
+                folderSize = size
             }
     }
 

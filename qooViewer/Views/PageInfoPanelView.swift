@@ -101,7 +101,9 @@ struct PageInfoPanelView: View {
         .frame(width: 320, alignment: .leading)
         .textSelection(.enabled)
         .task(id: pageIndex) {
-            thumbnail = await viewModel.loadThumbnail(at: pageIndex)
+            let loaded = await viewModel.loadThumbnail(at: pageIndex)
+            guard !Task.isCancelled else { return }
+            thumbnail = loaded
         }
     }
 

@@ -183,17 +183,9 @@ nonisolated enum PageLanding {
     static func fallbackIndex(oldPages: [PageRef], currentIndex: Int, newPages: [PageRef]) -> Int {
         guard !newPages.isEmpty else { return 0 }
         guard oldPages.indices.contains(currentIndex) else { return 0 }
-        for oldPage in oldPages[currentIndex...] {
-            if let index = newPages.firstIndex(where: { $0.sortKey == oldPage.sortKey }) {
-                return index
-            }
-        }
-        for oldPage in oldPages[..<currentIndex].reversed() {
-            if let index = newPages.firstIndex(where: { $0.sortKey == oldPage.sortKey }) {
-                return index
-            }
-        }
-        return 0
+        let indexByKey = Dictionary(newPages.enumerated().map { ($1.sortKey, $0) }, uniquingKeysWith: { first, _ in first })
+        return oldPages[currentIndex...].lazy.compactMap { indexByKey[$0.sortKey] }.first
+            ?? oldPages[..<currentIndex].reversed().lazy.compactMap { indexByKey[$0.sortKey] }.first ?? 0
     }
 
     /// 数字キー(0〜9)のページジャンプ。全体に対する割合(0〜100)からページ番号を出す。

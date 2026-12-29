@@ -277,6 +277,18 @@ struct HomeSurfaceTests {
         // 現れた一覧は、次の回に最初の位置を置き直す(HomeShelfGrid の onAppear)ので、動いた先の本が出るまで動かす。
         // 本を開くのは、画面がその位置を受け取って控えてから(描き直す前に開くと、控えに入らない)。
         let smart = try #require(window.state.smartLibrary)
+        // 全体の並行実行でときどきここが時間切れになる(2026-12-29 に 11 回中 2 回。単独では出ない)。落ちたときの値を残す。
+        var isPlaced = false
+        defer {
+            if !isPlaced {
+                let scroller = window.largestScrollView
+                Issue.record("""
+                    位置 \(String(describing: scroller?.contentView.bounds)) 中身 \(String(describing: scroller?.documentView?.frame)) \
+                    控え \(String(describing: smart.scrollMemory.peek(for: smart.scrollKey(for: .grid)))) \
+                    はじめ \(top.first ?? "無し") いま \(places(window.screen()).first ?? "無し")
+                    """)
+            }
+        }
         let shown = places(try await window.waitForScreen("下へ動かない") { screen in
             // グリッドができるまでは左ペインの一覧がいちばん広いので、毎回取り直す。
             let scroller = window.largestScrollView
@@ -288,6 +300,7 @@ struct HomeSurfaceTests {
             return now.contains { $0.hasPrefix("Book 03") } && now.first != top.first
                 && smart.scrollMemory.peek(for: smart.scrollKey(for: .grid))?.y == 700
         }).filter { $0.hasPrefix("Book 03") }
+        isPlaced = true
         let scroller = try #require(window.largestScrollView)
         let (offset, width) = (scroller.contentView.bounds.origin.y, scroller.frame.width)
         #expect(offset == 700)

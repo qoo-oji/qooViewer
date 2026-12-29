@@ -2253,9 +2253,11 @@ private struct PageRowView: View {
             // ときにgenerationが進み、このタスクが走り直してサムネイルが後から埋まる
             // (BookLayoutEditorViewModel.load()/pageLoaderGeneration参照)。
             .task(id: "\(row.pageKey)#\(viewModel.pageLoaderGeneration)") {
-                thumbnail = await viewModel.thumbnail(rawIndex: row.rawIndex)
-                if let thumbnail {
-                    onRetainedImage(thumbnail)
+                let loaded = await viewModel.thumbnail(rawIndex: row.rawIndex)
+                guard !Task.isCancelled else { return }
+                thumbnail = loaded
+                if let loaded {
+                    onRetainedImage(loaded)
                 }
             }
             // 小さいサムネイル(44x60、進捗バー用の軽量な解像度)だけではファイル名も絵柄も確かめづらいための補助。出すまでの遅延は、

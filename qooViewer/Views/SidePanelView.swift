@@ -2070,9 +2070,11 @@ private struct SidePanelPageCell: View {
         // 本を切り替えると同じindexでも中身が変わるため、世代番号も識別子に含めて
         // 読み込み直させる(AppState.loadPageThumbnailのコメント参照)。
         .task(id: "\(thumbnailGeneration)#\(index)") {
-            image = await loadThumbnail?(index)
-            if let image {
-                onRetainedImage(image)
+            let loaded = await loadThumbnail?(index)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            if let loaded {
+                onRetainedImage(loaded)
             }
         }
     }

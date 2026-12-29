@@ -127,6 +127,10 @@ struct MangaBook: Identifiable, Hashable {
     /// この本がどこから来たか。既定値付きなので、従来のBookLoaderの生成箇所は変更不要。
     /// 詳細はBookOrigin参照。
     var origin: BookOrigin = .fileSystem
+    /// 中の書庫・PDF・EPUB・子フォルダのどれかを読めず、そのぶんのページが欠けている(`BookLoader` が付ける)。欠けたまま開いてよいが、
+    /// 「無いページ」と「読めなかったページ」は違う: 書き出さない・ページ一覧を控えない・中身の差し替えとみなさない(2026-12-29。
+    /// 章が一時的に読めない間に開いただけでブックマークが消えていた)。
+    var isIncomplete = false
 
     /// StackNest の本の参照ファイル(`.stacknestbook`)から開いた本なら、その中身(StackNestViewerKit の型。`pageCount` は
     /// 参照ファイルに書かれた値で、ページ数の正は開いたときの manifest ―― `pages` の数)。ページは StackNest の API から読み
@@ -159,6 +163,10 @@ struct MangaBook: Identifiable, Hashable {
     /// ページの絵をディスク(サムネイルのキャッシュ)に残さないか。渡したアプリのライブラリは施錠でき、施錠した本の絵を qooViewer の
     /// キャッシュに残さない(PageLoader の init のコメント)。
     nonisolated var leavesPageImagesOffDisk: Bool { stackNestReference != nil }
+
+    /// 本そのものが 1 つのファイルなら、その名前(形式を拡張子で決める所が使う)。フォルダの本は nil ―― `.pdf`・`.zip` という名の
+    /// フォルダもある。
+    nonisolated var sourceFileName: String? { sourceFacts?.isDirectory == true ? nil : sourceURL.lastPathComponent }
 
     /// ページの名前(拡張子)が画像の形式を表すか(ページ画像の書き出し ―― ViewerExport)。渡された本のページの名前は番号の仮の名前か、
     /// 渡したアプリが返した本の中の名前で、返ってくるバイト列が元のファイルのままかは確かめていないので、形式は中身から決める。

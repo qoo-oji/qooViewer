@@ -3,7 +3,7 @@ import Foundation
 /// **ブックマークの一括リネームの命名規則**。「表紙」「最後のブックマーク」「連番」の
 /// 決め方だけを取り出した型。
 ///
-/// `BulkRenameBookmarksSheet` の中で、プレビュー(`previewNames`)と実行(`applyRenaming`)に
+/// `BulkRenameBookmarksSheet` の中で、プレビューと実行に
 /// **同じ規則が二重に書かれていた** ―― プレビューと結果がずれるのは、この形が生む典型的な
 /// 不具合なので、規則をここ 1 つにまとめて両方から呼ぶ。
 nonisolated enum BulkBookmarkRenaming {

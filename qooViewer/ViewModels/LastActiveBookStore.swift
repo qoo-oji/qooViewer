@@ -53,11 +53,13 @@ enum LastActiveBookStore {
         let generation = recordGenerations[key]
         return Task { @MainActor in
             if let recorded, recorded.path == url.path {
-                let node = await FileSystem.run { access in FileNodeIdentifier.current(for: url, access: access) }
+                let node = await FileSystem.read(at: url, urgency: .soon) { access in FileNodeIdentifier.current(for: url, access: access) } ?? nil
                 if node != nil, node == recorded.node { return }
             }
             // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`。作れなければ記録しない ―― 以前どおり)。
-            let made = await FileSystem.run { access in try? BookRowAnchors.probeRequiringBookmark(url, access: access) }
+            let made = await FileSystem.read(at: url, urgency: .soon) { access in
+                try? BookRowAnchors.probeRequiringBookmark(url, access: access)
+            } ?? nil
             guard let made, made.bookmarkData != nil, generation == recordGenerations[key] else { return }
             // いま作ったブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
             records.register(url.path, anchors: made, owner: .lastBook, recording: recording)

@@ -694,6 +694,9 @@ final class BookOpening: ObservableObject {
                         )
                     }
                     self.appState?.currentBook = book
+                    if book.isIncomplete {
+                        self.appState?.postViewerNotice(locale.text("Some of the files or folders in this book couldn't be read, so their pages aren't shown."))
+                    }
                     self.loadRestorePoint = nil
                     self.appState?.errorMessage = nil
                     // 次の本・一覧の並びで EPUB を飛ばして開いたなら、控える要求も実際に開いた本(と並びの位置)にする ―― 元の要求は

@@ -40,7 +40,10 @@ enum ContentFingerprint {
     /// いた(計画 fs-commonization の表 2 の 2、依頼者の決定 ―― 表 2 の 16・19 と同じ形)。nil は「比べようがない」で、記録しない・
     /// 照合は差し替えなし(指紋の仕組みを入れる前の行と同じ扱い。日時の無い指紋を記録すると、次に事実を持って開いたときに「日時が
     /// 違う」と誤って差し替えと判定する)。
+    ///
+    /// 読めなかった所のある本(`isIncomplete`)も作らない ―― ページ数が減ったのは差し替えではない(2026-12-29)。
     static func current(for book: MangaBook) -> Snapshot? {
+        guard !book.isIncomplete else { return nil }
         // ファイルでない本(StackNest から渡された本)は置き場所の事実を持たない。同じ本であることは同一性の鍵が保証するので比べない
         // (指紋の無い本の今の扱い ―― 2026-12-21)。
         guard PlaceKey.pointsToFile(book.id) else { return nil }

@@ -282,7 +282,11 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 例外なし)。材料は本のパスと解決した場所の 2 つ: 解決した場所は BookLoader.load と PageLoader が、本のパスはここで
         // `Recording.of` に通す。
         let isSecret = Recording.of(bookID: bookID, leavesNoRecord: false) == .discarded
-        guard var loaded = try? await BookLoader.load(from: url, cachesPageList: !isSecret, caches: diskCaches) else {
+        let caches = diskCaches
+        let read = try? await FileSystem.withDeadline {
+            try await BookLoader.load(from: url, cachesPageList: !isSecret, caches: caches)
+        }
+        guard var loaded = read else {
             loadState = .failed
             return
         }

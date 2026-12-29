@@ -123,12 +123,11 @@ final class BookRecordRelocator {
 
     /// 付け替えの計画を作る(手がかりの取り直しはファイルに触るので、メインアクターの外で)。
     private static func makePlan(knownBookIDs: Set<String>, change: FileSystemChange) async -> BookRelocationPlan {
-        // 手がかりの取り直しはボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-        await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> BookRelocationPlan in
+        let (bookIDs, crossing) = await FileSystem.run(urgency: .soon) { _ -> ([String: String], [String]) in
             // どれかのストアに行のある本のうち、`change` で移ったものの付け替えを組む。
             let mounts = FileSystem.volumes()
             var bookIDs: [String: String] = [:]
-            var locators: [String: BookRowAnchors] = [:]
+            var crossing: [String] = []
             // 索引から引く(1 冊につきパスの深さぶんの辞書引き)。以前は記録のある全冊に
             // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
             // (2026-10-05 の効率の監査 A3)。
@@ -136,13 +135,19 @@ final class BookRecordRelocator {
             for old in knownBookIDs {
                 guard let new = relocator.relocatedPath(for: old), new != old else { continue }
                 bookIDs[old] = new
-                let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
-                guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
-                // 付け替え先の手がかりは記録の共通の手順で作る。
-                locators[new] = BookRowAnchors.probe(newURL, access: access)
+                let oldURL = FileSystem.fileURL(path: old, isFolder: false), newURL = FileSystem.fileURL(path: new, isFolder: false)
+                if !mounts.areOnSameVolume(oldURL, newURL) { crossing.append(new) }
             }
-            return BookRelocationPlan(bookIDs: bookIDs, locators: locators)
+            return (bookIDs, crossing)
         }
+        // 付け替え先の手がかりは記録の共通の手順で作る。応答しない場所の本は、作れなかった本と同じ空の手がかりで付け替える(待ち続けると、
+        // 以後の付け替えと起動の準備がすべて止まる)。
+        let probed = await FileSystem.each(crossing, at: { $0 }, urgency: .soon) { path, access in
+            BookRowAnchors.probe(access.fileURL(path: path), access: access)
+        }
+        let locators = Dictionary(  // 2 つの古いパスが同じ行き先を持つことがある(`BookRelocationPlan.moves` が 1 つに絞る)
+            zip(crossing, probed.map { $0 ?? BookRowAnchors() }), uniquingKeysWith: { first, _ in first })
+        return BookRelocationPlan(bookIDs: bookIDs, locators: locators)
     }
 
     /// テスト用: 計画を作り終えた直後(ストアへ当てる前)に呼ぶ。計画を作っている間にほかの画面が古い bookID へ書いた、を

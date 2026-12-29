@@ -195,6 +195,36 @@ nonisolated struct StalledReadsTests {
         }
     }
 
+    @Test("`FileSystem.run` の外で読む仕事(`PageLoader` が書庫のページを読む)も、進んでいる間は切らない")
+    func movingWorkOutsideTheWindowIsNotCutOff() async throws {
+        let places = try Places()
+        let file = places.local.appendingPathComponent("moving.bin")
+        try Data([1]).write(to: file)
+        let descriptor = open(file.path, O_RDONLY)
+        defer { close(descriptor) }
+        let (steps, step) = AsyncStream.makeStream(of: Void.self)
+        let taken = Mutex(0)
+        try await FileSystem.$stalling.withValue(places.stall) {
+            let reading = Task {
+                try await FileSystem.withDeadline {
+                    for await _ in steps {
+                        _ = try preadFully(fd: descriptor, offset: 0, count: 1, size: 1)
+                        taken.withLock { $0 += 1 }
+                    }
+                    return true
+                }
+            }
+            for count in 1...3 {
+                step.yield()
+                #expect(await eventually { taken.withLock { $0 } == count })
+                places.stall.passMostOfStallLimit()
+            }
+            step.finish()
+            let finished = try await reading.value
+            #expect(finished)
+        }
+    }
+
     @Test("同じ鍵の読み取りは 1 本だけ。戻ったら、いちばん新しい頼みだけを読む", .timeLimit(.minutes(2)))
     @MainActor func oneReadPerKeyWhileItRuns() async {
         let turns = ReadTurns<String>()

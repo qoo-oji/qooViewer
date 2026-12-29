@@ -125,7 +125,7 @@ nonisolated enum BookLoader {
         // 中止は FileSystem が中の `Cancellation` へ橋渡しし、走査は区切りごとに `checkLoadCancellation()` で見る(以前の `Task.detached` は
         // 中止を継承しないので、手で中へ伝えていた)。
         let book = try await FileSystem.run { access in
-            let loadSync: MangaBook
+            var loadSync: MangaBook
             do {
                 guard let info = try? access.info(url, followingLinks: true, [.kind]).get() else {
                     throw BookLoaderError.notFound
@@ -160,7 +160,9 @@ nonisolated enum BookLoader {
                     // パッケージ(.app・.rtfd など)の中へは降りない(2026-09-22 の監査。中の画像がページに混ざり、スマートライブラリや
                     // ファイルブラウザ ―― どちらもパッケージを 1 つのファイルとして扱う ―― と食い違った)。既定の ListOptions がそれ。
                     do {
-                        try access.forEachItem(in: url, ListOptions(descends: true), [.kind]) { item in
+                        try access.forEachItem(
+                            in: url, ListOptions(descends: true), [.kind], childFailed: { context.tally.hasUnreadablePart = true }
+                        ) { item in
                             guard item.info.kind != .folder else { return .continue }
                             // フォルダの中の 1 項目をページ一覧へ足す(画像はそのまま、書庫・PDF・EPUB はその中身)。
                             let fileURL = item.url
@@ -187,14 +189,17 @@ nonisolated enum BookLoader {
                                 } catch is CancellationError {
                                     throw CancellationError()
                                 } catch {
+                                    context.tally.hasUnreadablePart = true
                                     nestedPages = []
                                 }
                                 pages.append(contentsOf: nestedPages)
                             } else if isPDFFile(name) {
                                 try checkLoadCancellation()
                                 // 開けないPDFは読み飛ばす(書庫と同じ扱い。そのぶんのページが無いだけ)。
+                                let document = openPDFDocument(at: fileURL)
+                                if document == nil { context.tally.hasUnreadablePart = true }
                                 pages.append(contentsOf: pdfPages(
-                                    of: openPDFDocument(at: fileURL),
+                                    of: document,
                                     container: .file(fileURL),
                                     idPrefix: fileURL.path,
                                     sortKeyPrefix: fileURL.path
@@ -214,6 +219,8 @@ nonisolated enum BookLoader {
                                         idPrefix: fileURL.path,
                                         sortKeyPrefix: fileURL.path
                                     ))
+                                } else {
+                                    context.tally.hasUnreadablePart = true
                                 }
                                 context.progress.didFinishArchive(named: name)
                             }
@@ -222,7 +229,8 @@ nonisolated enum BookLoader {
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
-                        // 根が読めない(以前の列挙器も何も返さなかった)。ページが無いだけ。
+                        // 根が読めない(以前の列挙器も何も返さなかった)。途中まで読めたページがあれば、それだけの欠けた本。
+                        context.tally.hasUnreadablePart = true
                     }
                     guard !pages.isEmpty else { throw BookLoaderError.noPages }
                     // 保存物は常に正準順。並べ替え・除外の適用は表示直前にEffectivePageOrderが行う
@@ -311,6 +319,7 @@ nonisolated enum BookLoader {
                         }
                     }
                 }
+                loadSync.isIncomplete = context.tally.hasUnreadablePart
             }
             return loadSync
         }
@@ -319,7 +328,8 @@ nonisolated enum BookLoader {
         // CIの並行実行で実際に踏んだ(BookLoaderBehaviorTests の中止のテストが、走査が走り切って本を返してしまい落ちた。
         // 2026-09-09。当時は Task.detached)。
         try Task.checkCancellation()
-        guard cachesPageList else { return book }
+        // 欠けた本の一覧は控えない(控えると、読めるようになった後もファイルが変わるまで欠けたまま開く)。
+        guard cachesPageList, !book.isIncomplete else { return book }
         // 読み込みに成功したページ一覧は、ここで一括してキャッシュへ書き戻す。
         //
         // この読み込み自体は書庫の全走査を伴い、本体が未接続の外付け/ネットワークボリューム上に
@@ -434,11 +444,14 @@ nonisolated enum BookLoader {
     private struct LoadContext {
         let resolver: NestedArchiveResolver
         let progress: LoadProgressReporter
-        /// この読み込みで開いた入れ子の書庫の数(`maxNestedArchivesPerLoad`)。読み込みは 1 本のスレッドで進むので鍵は要らない。
-        let nestedArchiveCount = Counter()
+        /// この読み込みで数えたもの。読み込みは 1 本のスレッドで進むので鍵は要らない。
+        let tally = Tally()
 
-        final class Counter {
-            var value = 0
+        final class Tally {
+            /// 開いた入れ子の書庫の数(`maxNestedArchivesPerLoad`)。
+            var nestedArchives = 0
+            /// 読めずに飛ばしたものがある(`MangaBook.isIncomplete`)。
+            var hasUnreadablePart = false
         }
     }
 
@@ -589,8 +602,8 @@ nonisolated enum BookLoader {
                     source: .archive(locator: locator, entryPath: path)
                 ))
             } else if isArchiveFile(path), locator.depth < maxNestedArchiveDepth {
-                guard context.nestedArchiveCount.value < maxNestedArchivesPerLoad else { continue }
-                context.nestedArchiveCount.value += 1
+                guard context.tally.nestedArchives < maxNestedArchivesPerLoad else { continue }
+                context.tally.nestedArchives += 1
                 context.progress.didDiscoverArchive()
                 // 壊れた入れ子・上限超え(NestedArchiveResolver.ResolveError.archiveTooLarge)は
                 // その1本を飛ばすだけで、本全体の読み込みは続ける(従来と同じ扱い)。
@@ -614,7 +627,7 @@ nonisolated enum BookLoader {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    continue
+                    context.tally.hasUnreadablePart = true
                 }
             } else if isPDFFile(path) {
                 // 書庫の中のPDF(ユーザー要望。collectPages(inFolder:)のコメント参照)。
@@ -624,6 +637,7 @@ nonisolated enum BookLoader {
                 try checkLoadCancellation()
                 context.progress.didDiscoverArchive()
                 let document = Self.pdfDocument(atEntry: path, in: archive.reader)
+                if document == nil { context.tally.hasUnreadablePart = true }
                 context.progress.didFinishArchive(named: (path as NSString).lastPathComponent)
                 pages.append(contentsOf: pdfPages(
                     of: document,
@@ -641,7 +655,7 @@ nonisolated enum BookLoader {
                     let nested = locator.appending(path)
                     let child = try context.resolver.openTransient(nested, parentReader: archive.reader)
                     context.progress.didFinishArchive(named: (path as NSString).lastPathComponent)
-                    guard let structure = try? EpubStructureResolver.resolve(reader: child.reader) else { continue }
+                    let structure = try EpubStructureResolver.resolve(reader: child.reader)
                     pages.append(contentsOf: epubPages(
                         of: structure,
                         locator: nested,
@@ -651,7 +665,7 @@ nonisolated enum BookLoader {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    continue
+                    context.tally.hasUnreadablePart = true
                 }
             }
         }

@@ -22,6 +22,12 @@ itself rather than filename sort). All of this runs off the main actor via `Task
 scanning/extracting can be slow. The result is a `MangaBook` (Models/MangaBook.swift), whose `pages: [PageRef]`
 array is mutable so the viewer can reorder/exclude pages live without reopening the book.
 
+**A part that can't be read is skipped but not silent** (2026-12-29): when a nested archive, PDF, EPUB or subfolder can't be read, the book
+opens with the pages it has, `MangaBook.isIncomplete` is set and the viewer says so. Such a book is never a whole one: no page-list cache, no
+fingerprint (so not "replaced"), no export, and saved-data import treats it as unreadable. Nothing else special-cases it (user decision: warn and
+stay safe, no per-feature handling of rare cases) — a new skip in `BookLoader` sets `context.tally.hasUnreadablePart`. Decide a book's format by
+name only through `MangaBook.sourceFileName` (nil for folders; a folder may be called `x.pdf`).
+
 **Network volumes (2026-09-24/25)**: archives and PDFs on a volume without `MNT_LOCAL` (`NetworkVolumeReading`, via
 `VolumeTable`) are read through `StagedFileSource` — 64 KB blocks copied into a temp file (`TemporaryFileStore`), one large read
 per missing run, read-ahead scaled by bytes actually read sequentially, and (for books opened in a page-turning screen — the viewer
