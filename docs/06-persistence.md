@@ -230,7 +230,7 @@
 
 | 対策 | どこ | 何を防ぐか |
 |---|---|---|
-| 開く前の番人 | `StoreSchemaGuard` / `QooViewerApp.confirmOpeningNewerStoreIfNeeded` | 新しいアプリが使ったストアを古いアプリが開こうとしたら、開かずに尋ねる(既定は終了) |
+| 開く前の番人 | `StoreSchemaGuard` / `QooViewerApp.init` | 新しいアプリが使ったストアを古いアプリが開こうとしたら、開かずに尋ねる(既定は終了) |
 | スキーマの世代の表 | `StoreSchemaGuard.generations` + `StoreSchemaGuardTests` | 世代の上げ忘れ(番人の判定材料が古くなる) |
 | 使い捨てストアのテスト | `DisposableStore` / `StorePersistenceTests` | 足した列が開き直しで残らない・前のバージョンのストアから移行できない |
 | 前のバージョンのスキーマの写し | `SchemaSnapshot_1_54`(指紋を 1.54 時代の実物と照合) | 古いアプリを実際に走らせずに「前のバージョンのストア」を作る(テストホストはアプリそのもので、起動した瞬間に本物のストアを開くため、古いビルドを走らせること自体が事故になる) |
@@ -577,7 +577,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 いずれもパスと、セキュリティスコープ付きブックマークを使う小さな仕組みで、
 `AppPreferences` の「単純な値を1キーに」というパターンに合わないため分離してあります。
 **ブックマークは 2026-12-13 から項目の記録(`ItemRecords`)に置く**(同じ本・フォルダの手がかりを機能ごとに持たない ―― 履歴も同じ)。
-UserDefaults に残すのは鍵になるパス。古い形のブックマークは、起動の準備(`AppStores.prepareItemRecords`)で記録へ移す(固定の保存先。
+UserDefaults に残すのは鍵になるパス。古い形のブックマークは、起動の準備(`AppStores.init`)で記録へ移す(固定の保存先。
 履歴は段 11 から行ごと表へ移すので、ストアを作る前の `BookListMigration` が、本の表からの記録の移行の後に記録へ移す。最後に開いていた本は
 パスを持っていなかったので、次に記録するまで古いブックマークを読む)。
 記録の鍵はパスなので、記録が付け替わる移動(アプリの中の移動・`FoundMoves`)には履歴と最後に開いていた本のパスも付いていく(以前は
@@ -733,10 +733,10 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
     ブックマーク・レイアウトの編集ウインドウの「開く」(本の窓が 1 つも無いとき)も `BookWindowOpener.open` を通す(2026-10-04 の監査 O-3。
     以前は `openWindow` を直に呼んで、ノーマルの窓が一瞬できてから閉じ、ページへのジャンプは回した先を見つけられずに黙って消えた ――
     今は開いた先を性質を問わずに探して飛ぶ)。
-    Finder から本を渡されての起動では、透明にしてある主ウインドウ(`hideLaunchWindowWhenShown`)は回した先の窓が出た後の後始末で
+    Finder から本を渡されての起動では、透明にしてある主ウインドウ(`AppDelegate.applicationWillFinishLaunching`)は回した先の窓が出た後の後始末で
     閉じる(CGWindowList で、透明のまま閉じることを実測)。新しいシークレットウインドウは**回さなければ出ていた位置**に出す
     (主ウインドウの代わりなら前回終了時の位置。ずらすと意味も無くずれたように見える ―― 利用者の指摘。今の画面に載らない位置なら
-    使わない `visibleFrameOrNil`。タブで開くつもりだった要求は、元の窓に重ならないようずらした位置)。`onOpened` は回した先が開き
+    使わない。`BookWindowOpener.openSecretBookPrivately`。タブで開くつもりだった要求は、元の窓に重ならないようずらした位置)。`onOpened` は回した先が開き
     終えてから呼ぶ(編集ウインドウが本も出ないまま閉じないように)。
   - 今の窓で開く所(`BookOpening.open`。次/前の本・サイドパネル・ホーム・ドロップ・履歴・Finder からの使い回し)は窓を作らないので、
     `BookOpening.privateRedirect` を出し、`ContentView` が受けて `BookWindowOpener.openSecretBookPrivately` を呼ぶ(`OpenWindowAction`

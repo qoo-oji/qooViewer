@@ -115,7 +115,7 @@ struct ClassicWelcomeView: View {
             containerWidth = newWidth
         }
         // ファイル/フォルダのドロップは、ウェルカム画面だけでなくビューア画面・サイドパネルも
-        // 含めたウインドウ全体で受ける(ContentView.applyFileDropTarget参照)。
+        // 含めたウインドウ全体で受ける(ContentView.windowBody参照)。
     }
 }
 
@@ -174,12 +174,8 @@ enum WelcomeQuickOpenWidth {
     /// (その場合だけ横にはみ出すのを許す。名前が1文字も読めない列を並べるよりはましなため)。
     static func resolved(for column: WelcomeQuickOpenColumn, availableWidth: CGFloat, locale: Locale) -> CGFloat {
         let outerWidth = availableWidth > 0 ? availableWidth - windowMargin * 2 : assumedWidth
-        return min(ideal(for: column, locale: locale), max(minColumn, outerWidth.rounded(.down)))
-    }
-
-    /// 1列が「省略なしで全部読める」ために欲しい幅。見出し(headline)と、各行の
-    /// 「ファイル名(body)+間隔+形式バッジ」のいちばん長いものの、どちらも収まる幅。
-    private static func ideal(for column: WelcomeQuickOpenColumn, locale: Locale) -> CGFloat {
+        // 1列が「省略なしで全部読める」ために欲しい幅。見出し(headline)と、各行の
+        // 「ファイル名(body)+間隔+形式バッジ」のいちばん長いものの、どちらも収まる幅。
         let headerWidth = column.title.width(in: .preferredFont(forTextStyle: .headline))
         let rowsWidth = ExportColumnWidthEstimator.idealWidth(
             for: column.items.map { item in
@@ -192,7 +188,8 @@ enum WelcomeQuickOpenWidth {
             minWidth: minColumn,
             maxWidth: maxColumn
         )
-        return (rowsWidth...maxColumn).clamping(headerWidth.rounded(.up))
+        let ideal = (rowsWidth...maxColumn).clamping(headerWidth.rounded(.up))
+        return min(ideal, max(minColumn, outerWidth.rounded(.down)))
     }
 }
 
@@ -211,47 +208,42 @@ private struct WelcomeQuickOpenList: View {
                 .foregroundStyle(.secondary)
                 .panelOutlinedContent()
             ForEach(column.items) { item in
-                row(for: item)
+                // 1行分。破壊的な項目を持つ項目にだけ右クリックメニューを付ける。
+                //
+                // **.contextMenuを付けたうえで中身をifで空にする書き方は避ける。** 項目が1つも無い
+                // コンテキストメニューは、macOSでは空の枠が一瞬出るだけの当たり所になり、右クリックが
+                // 「何も起きない」のか「壊れている」のか分からない。付けるか付けないかで分岐する。
+                let button = Button {
+                    item.action()
+                } label: {
+                    HStack(spacing: WelcomeQuickOpenWidth.rowBadgeSpacing) {
+                        // 輪郭は文字だけに掛ける。拡張子バッジ(FormatBadgeView)は自前の
+                        // 塗り地を持つので付けない(すりガラス面の決まりごとの例外側)。
+                        Text(item.title)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .panelOutlinedContent()
+                        FormatBadgeView(bookID: item.bookID)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+                // 名前は中間を省略するので、指したときにパスごと出す(履歴の吹き出し・サイドパネルの履歴と同じ。2026-10-12)。
+                .toolTip(item.bookID)
+
+                if let titleKey = item.destructiveActionTitleKey,
+                   let destructiveAction = item.destructiveAction {
+                    // コンテキストメニューの中身はmacOSが不透明に描くので、すりガラス面の
+                    // 決まりごと(輪郭)は不要(CLAUDE.md参照)。
+                    button.contextMenu {
+                        Button(titleKey, role: .destructive) { destructiveAction() }
+                    }
+                } else {
+                    button
+                }
             }
         }
         .frame(width: width, alignment: .leading)
-    }
-
-    /// 1行分。破壊的な項目を持つ項目にだけ右クリックメニューを付ける。
-    ///
-    /// **.contextMenuを付けたうえで中身をifで空にする書き方は避ける。** 項目が1つも無い
-    /// コンテキストメニューは、macOSでは空の枠が一瞬出るだけの当たり所になり、右クリックが
-    /// 「何も起きない」のか「壊れている」のか分からない。付けるか付けないかで分岐する。
-    @ViewBuilder
-    private func row(for item: WelcomeQuickOpenItem) -> some View {
-        let button = Button {
-            item.action()
-        } label: {
-            HStack(spacing: WelcomeQuickOpenWidth.rowBadgeSpacing) {
-                // 輪郭は文字だけに掛ける。拡張子バッジ(FormatBadgeView)は自前の
-                // 塗り地を持つので付けない(すりガラス面の決まりごとの例外側)。
-                Text(item.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .panelOutlinedContent()
-                FormatBadgeView(bookID: item.bookID)
-            }
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-        // 名前は中間を省略するので、指したときにパスごと出す(履歴の吹き出し・サイドパネルの履歴と同じ。2026-10-12)。
-        .toolTip(item.bookID)
-
-        if let titleKey = item.destructiveActionTitleKey,
-           let destructiveAction = item.destructiveAction {
-            // コンテキストメニューの中身はmacOSが不透明に描くので、すりガラス面の
-            // 決まりごと(輪郭)は不要(CLAUDE.md参照)。
-            button.contextMenu {
-                Button(titleKey, role: .destructive) { destructiveAction() }
-            }
-        } else {
-            button
-        }
     }
 }
 

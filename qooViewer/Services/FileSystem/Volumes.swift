@@ -135,11 +135,22 @@ nonisolated struct VolumeTable: Sendable, Equatable {
 
     init(mounts: [Mount], names: [String: String] = [:]) {
         all = mounts.map { mount in
-            VolumeInfo(
+            // ファイルシステムの種類と性質の対応(窓口の中の 1 つの表)。分からない種類は MNT_LOCAL だけで決める。
+            let fileSystemType = mount.fileSystemType
+            let isLocal = mount.isLocal
+            let type = fileSystemType.lowercased()
+            let traits = VolumeTraits(
+                mayStall: !isLocal,
+                // SMB は名前を 255 バイトで断る(UTF-8 の日本語は 85 文字前後。以前の `FileOperationPreflight.nameByteLimit`)。
+                maxNameLength: type == "smbfs" ? 255 : nil,
+                trustsModificationDate: isLocal,
+                // FAT・exFAT の ctime は更新日時そのもので、時刻と比べられない(以前の `FileItems.fileSystemsWithoutChangeTime`)。
+                tracksStatusChange: !["msdos", "exfat"].contains(type))
+            return VolumeInfo(
                 rootPath: mount.mountPoint, name: names[mount.mountPoint], isHiddenFromBrowsing: mount.isHiddenFromBrowsing,
                 location: mount.isLocal ? .thisMac : .network,
                 server: mount.fileSystemType == "smbfs" ? Self.host(ofMountedFrom: mount.mountedFrom) : nil,
-                traits: Self.traits(fileSystemType: mount.fileSystemType, isLocal: mount.isLocal),
+                traits: traits,
                 mountedFrom: mount.mountedFrom)
         }
         keys = mounts.map { PlaceKey(path: $0.mountPoint) }
@@ -262,18 +273,6 @@ nonisolated struct VolumeTable: Sendable, Equatable {
     }
 
     // MARK: - 種類の表
-
-    /// ファイルシステムの種類と性質の対応(窓口の中の 1 つの表)。分からない種類は MNT_LOCAL だけで決める。
-    private static func traits(fileSystemType: String, isLocal: Bool) -> VolumeTraits {
-        let type = fileSystemType.lowercased()
-        return VolumeTraits(
-            mayStall: !isLocal,
-            // SMB は名前を 255 バイトで断る(UTF-8 の日本語は 85 文字前後。以前の `FileOperationPreflight.nameByteLimit`)。
-            maxNameLength: type == "smbfs" ? 255 : nil,
-            trustsModificationDate: isLocal,
-            // FAT・exFAT の ctime は更新日時そのもので、時刻と比べられない(以前の `FileItems.fileSystemsWithoutChangeTime`)。
-            tracksStatusChange: !["msdos", "exfat"].contains(type))
-    }
 
     /// `//[利用者@]ホスト[:ポート]/共有` のホスト(百分率符号化を解いたもの)。形が違えば nil。
     static func host(ofMountedFrom mountedFrom: String) -> String? {

@@ -20,8 +20,6 @@ final class WelcomeLibraryState: ObservableObject {
     /// コレクションの一覧と中身のスクロール位置の控え(本を開いて戻ってきても同じ所から。HomeScrollMemory)。
     let scrollMemory = HomeScrollMemory()
 
-    /// ライブラリのコレクションの一覧の位置の鍵。
-    static func scrollKey(library: UUID) -> String { "library|\(library.uuidString)" }
     /// コレクションの中身の位置の鍵。
     static func scrollKey(collection: UUID) -> String { "collection|\(collection.uuidString)" }
     /// コレクションの画面の左ペインの一覧(CollectionSidebar)。グループごと。
@@ -515,10 +513,10 @@ final class WelcomeLibraryState: ObservableObject {
         ///
         /// 名前を決めたあとに「本を追加」パネルを出すかどうかがこれで決まる ――
         /// ドロップで作ったコレクションには入れたい本がもう渡っているので、パネルは出さない
-        /// (WelcomeView.finishCreation参照)。「＋」から作った場合だけ、本を入れる場が要る。
+        /// (WelcomeView.creationSheet参照)。「＋」から作った場合だけ、本を入れる場が要る。
         ///
         /// `books`が空かどうかでは代用しない ―― 「＋」から自動登録フォルダだけを選んだ場合も
-        /// 作成の途中で本が入る(finishCreation)ので、由来は由来として持つ。
+        /// 作成の途中で本が入る(WelcomeView.creationSheet)ので、由来は由来として持つ。
         let fromDrop: Bool
         /// 自動登録フォルダの欄の初期値(ユーザー要望 2026-09-09)。
         ///
@@ -534,7 +532,7 @@ final class WelcomeLibraryState: ObservableObject {
         /// 選び直す手段も無かった)。idで持つのは、名前を訊いている間に別のウインドウが消しうるため(消えていれば選んでいるライブラリへ)。
         var libraryID: UUID?
         /// ブックマークを作れなかった本について、ほかのコレクションの登録のブックマークを引き継いでよいか。**ホームから
-        /// 運んできた本で始めた作成だけ**(WelcomeView.finishCreation。運び出しの間だけ開けていた許可は落とし終えた時点で閉じる)。
+        /// 運んできた本で始めた作成だけ**(WelcomeView.creationSheet。運び出しの間だけ開けていた許可は落とし終えた時点で閉じる)。
         var reusesRegisteredRows = false
     }
 

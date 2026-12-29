@@ -61,7 +61,18 @@ struct FileMenuCommands: MenuBarCommands {
             // シークレットかどうかはそのウインドウから引き継ぐ(記録の残るタブと残らないタブを同じタブバーに並べない。
             // BookOpenDestination.newTab のコメント)。本のウインドウが手前に無ければ、新しいウインドウを開く(Safari と同じ)。
             Button("New Tab") {
-                openNewTab()
+                // File ›「新規タブ」⌘T(2026-09-27)。手前の本のウインドウに、ホームから始まる空のタブを足す。
+                //
+                // タブバーの「＋」(SwiftUI が"main"の WindowGroup で作り、ContentView.applyWindowLifecycle が見分ける)とは
+                // 別の経路で、こちらは自分で開いて自分でタブへ入れるので、見分けの推測を通らない。
+                // 本のウインドウが手前に無い(ウインドウが 1 枚も無い・補助ウインドウや環境設定が手前)ときは、Safari と同じく新しいウインドウを
+                // 開く。性質は環境設定「シークレットモードで起動」に従う(⌘N と違って性質を名前で選ぶ項目ではないので、起動時のウインドウと同じ)。
+                // 手前の本のウインドウ。FocusedValue はキーウインドウのものしか届かないので、補助ウインドウや環境設定が手前のときは
+                // メインウインドウ(本のウインドウのまま残る)から引く(Safari も、環境設定が手前でも ⌘T はブラウザのウインドウへタブを足す)。
+                let source = self.focusedAppState
+                    ?? launchCoordinator.allOpenAppStates.first { $0.hostWindow != nil && $0.hostWindow === NSApp.mainWindow }
+                guard let source, source.hostWindow != nil else { return context.openNewWindow(isPrivate: AppPreferences.isPrivateModeDefault) }
+                BookWindowOpener.openHome(to: .newTab, from: source, openWindow: openWindow)
             }
             .keyboardShortcut("t", modifiers: .command)
 
@@ -218,7 +229,15 @@ struct FileMenuCommands: MenuBarCommands {
                         ),
                         locale: AppLanguage.menuBarLocale
                     ) { [weak focusedAppState, collectionAddingContext = stores.collectionAddingContext] collectionID in
-                        focusedAppState?.addCurrentBook(toCollection: collectionID, using: collectionAddingContext)
+                        // 開いている本をコレクションへ登録し、結果をビューアのトーストに出す(2026-09-23、利用者の指示)。
+                        guard let appState = focusedAppState, appState.canAddCurrentBookToCollection,
+                              let url = appState.currentBook?.sourceURL else { return }
+                        // シークレットフォルダかどうかは、淡色の判定(`canAddCurrentBookToCollection`)で決めた値を渡す(2026-10-04 の監査
+                        // X-8・決定 10 の (a) ―― 淡色と登録の判定を食い違わせない)。2026-12-16(要求 Q38・決定 A)から淡色も書く瞬間の
+                        // 一覧で決めるので、開いた後にそのフォルダをシークレットフォルダへ足すと、その時から淡色になる。
+                        collectionAddingContext.add([url], to: collectionID, in: appState.opening, decidedNotSecret: [url.path]) {
+                            [weak appState] message in appState?.postViewerNotice(message)
+                        }
                     })
                 }
             }
@@ -259,7 +278,31 @@ struct FileMenuCommands: MenuBarCommands {
                                 } ?? false
                             ) { [weak target] url, intent in
                                 FileSystem.beginAccess(url).handOff()
-                                openRecentAccordingToPreference(url, in: target, intent: intent)
+                                // 「最近使った項目を開く」から選んだ本を、環境設定「本を開く」の「履歴から」に従って開く(2026-09-28。
+                                // 分岐は `BookWindowOpener.openFollowing`)。内容ウインドウが 1 枚も無ければ、主ウインドウの代わりの新しいウインドウで開く。
+                                //
+                                // 焦点が無いときの相手は、新しい窓と同じ性質の手前の窓(2026-10-04 の監査 M-8 = O-2。
+                                // `LaunchCoordinator.frontmostContentAppStateForUnfocusedOpen`。以前は手前のシークレットウインドウで開いた)。
+                                //
+                                // - Parameter chosenTarget: 押した時点で決めた相手の窓(解決を待つ間に閉じられていれば、今の焦点から選び直す)。
+                                // - Parameter intent: 相手の窓の本を置き換えるときに、押した時点で進めた開く意図(BookOpening.Intent)。
+                                let chosenTarget: AppState? = target
+                                let isChosenOpen = chosenTarget?.hostWindow != nil
+                                guard let target = isChosenOpen
+                                    ? chosenTarget : self.focusedAppState ?? launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
+                                else {
+                                    BookWindowOpener.open(
+                                        BookOpenRequest(url), to: .newWindow, from: nil, launchCoordinator: launchCoordinator, openWindow: openWindow,
+                                        actsAsPrimaryWindow: true
+                                    )
+                                    return
+                                }
+                                BookWindowOpener.openFollowing(
+                                    preferences.historyOpenBehavior, BookOpenRequest(url), in: target, intent: isChosenOpen ? intent : nil
+                                ) { destination in
+                                    BookWindowOpener.open(
+                                        BookOpenRequest(url), to: destination, from: target, launchCoordinator: launchCoordinator, openWindow: openWindow)
+                                }
                             }
                         }
                     }
@@ -345,48 +388,6 @@ struct FileMenuCommands: MenuBarCommands {
                 exportFromMenu(.cbz)
             }
         }
-    }
-
-    /// 「最近使った項目を開く」から選んだ本を、環境設定「本を開く」の「履歴から」に従って開く(2026-09-28。
-    /// 分岐は `BookWindowOpener.openFollowing`)。内容ウインドウが 1 枚も無ければ、主ウインドウの代わりの新しいウインドウで開く。
-    ///
-    /// 焦点が無いときの相手は、新しい窓と同じ性質の手前の窓(2026-10-04 の監査 M-8 = O-2。
-    /// `LaunchCoordinator.frontmostContentAppStateForUnfocusedOpen`。以前は手前のシークレットウインドウで開いた)。
-    ///
-    /// - Parameter chosenTarget: 押した時点で決めた相手の窓(解決を待つ間に閉じられていれば、今の焦点から選び直す)。
-    /// - Parameter intent: 相手の窓の本を置き換えるときに、押した時点で進めた開く意図(BookOpening.Intent)。
-    private func openRecentAccordingToPreference(_ url: URL, in chosenTarget: AppState?, intent: BookOpening.Intent?) {
-        let isChosenOpen = chosenTarget?.hostWindow != nil
-        guard let target = isChosenOpen
-            ? chosenTarget : focusedAppState ?? launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
-        else {
-            BookWindowOpener.open(
-                BookOpenRequest(url), to: .newWindow, from: nil, launchCoordinator: launchCoordinator, openWindow: openWindow,
-                actsAsPrimaryWindow: true
-            )
-            return
-        }
-        BookWindowOpener.openFollowing(
-            preferences.historyOpenBehavior, BookOpenRequest(url), in: target, intent: isChosenOpen ? intent : nil
-        ) { destination in
-            BookWindowOpener.open(
-                BookOpenRequest(url), to: destination, from: target, launchCoordinator: launchCoordinator, openWindow: openWindow)
-        }
-    }
-
-    /// File ›「新規タブ」⌘T(2026-09-27)。手前の本のウインドウに、ホームから始まる空のタブを足す。
-    ///
-    /// タブバーの「＋」(SwiftUI が"main"の WindowGroup で作り、ContentView.resolveAmbiguousNewMainWindow が見分ける)とは
-    /// 別の経路で、こちらは自分で開いて自分でタブへ入れるので、見分けの推測を通らない。
-    /// 本のウインドウが手前に無い(ウインドウが 1 枚も無い・補助ウインドウや環境設定が手前)ときは、Safari と同じく新しいウインドウを
-    /// 開く。性質は環境設定「シークレットモードで起動」に従う(⌘N と違って性質を名前で選ぶ項目ではないので、起動時のウインドウと同じ)。
-    private func openNewTab() {
-        // 手前の本のウインドウ。FocusedValue はキーウインドウのものしか届かないので、補助ウインドウや環境設定が手前のときは
-        // メインウインドウ(本のウインドウのまま残る)から引く(Safari も、環境設定が手前でも ⌘T はブラウザのウインドウへタブを足す)。
-        let source = focusedAppState
-            ?? launchCoordinator.allOpenAppStates.first { $0.hostWindow != nil && $0.hostWindow === NSApp.mainWindow }
-        guard let source, source.hostWindow != nil else { return context.openNewWindow(isPrivate: AppPreferences.isPrivateModeDefault) }
-        BookWindowOpener.openHome(to: .newTab, from: source, openWindow: openWindow)
     }
 
     /// ファイルメニューの「EPUB/PDF/CBZとして書き出す…」。ファイルブラウザで本を1冊選んでいればその本を書き出し

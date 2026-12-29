@@ -71,7 +71,18 @@ struct OpenBookExportSheet: View {
                     fileExtension: format.fileExtension
                 )
             } else if let failureMessage {
-                failureView(failureMessage)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Couldn’t Export the Book")
+                        .font(.headline)
+                    Text(failureMessage)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        SheetCloseButton { onFinish(false) }
+                    }
+                }
+                .padding(24)
+                .frame(width: 420)
             } else if didStart || !asksBeforeExporting {
                 // 書き出しを始めた直後・終えた直後の一瞬。すぐ次の状態へ移る。
                 // 何も尋ねない設定のときは、下の.taskが走るまでの1フレームもここへ入れる
@@ -117,7 +128,13 @@ struct OpenBookExportSheet: View {
                         // 選ぶのはこの画面より前に済んでいるので、ここは「変更…」
                         // (環境設定「レイアウト」のフォルダの行と同じ言葉)。
                         Button("Change…") {
-                            chooseDestination()
+                            Task {
+                                guard let folder = await ExportDestinationPanel.present(
+                                    for: format, startingAt: self.destination?.url, locale: preferences.effectiveLocale
+                                ) else { return }
+                                // パネルで今まさに選んだフォルダには既に権限が付いている。
+                                self.destination = Destination(url: folder, isSecurityScoped: false)
+                            }
                         }
                     }
                 }
@@ -187,35 +204,10 @@ struct OpenBookExportSheet: View {
         }
     }
 
-    private func failureView(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Couldn’t Export the Book")
-                .font(.headline)
-            Text(message)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                SheetCloseButton { onFinish(false) }
-            }
-        }
-        .padding(24)
-        .frame(width: 420)
-    }
-
     // MARK: - 実行
 
     private var displayName: String {
         BookFileName.displayName(forBookID: book.sourceURL.path)
-    }
-
-    private func chooseDestination() {
-        Task {
-            guard let folder = await ExportDestinationPanel.present(
-                for: format, startingAt: destination?.url, locale: preferences.effectiveLocale
-            ) else { return }
-            // パネルで今まさに選んだフォルダには既に権限が付いている。
-            destination = Destination(url: folder, isSecurityScoped: false)
-        }
     }
 
     private func run(_ destination: Destination) async {

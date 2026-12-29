@@ -130,7 +130,10 @@ nonisolated enum FileSystem {
             // 実行先は直列(overcommit を得る)で、使い回さない(待ち合いを作らない。型コメント)。
             DispatchQueue(label: "jp.qooViewer.fileSystem", qos: urgency.qos).async(execute: work)
         case .appContainerOnly:
-            nextContainerLane().async(execute: work)
+            containerLanes[containerLaneTurn.withLock { turn in
+                defer { turn = (turn + 1) % containerLanes.count }
+                return turn
+            }].async(execute: work)
         }
     }
 
@@ -145,13 +148,6 @@ nonisolated enum FileSystem {
         DispatchQueue(label: "jp.qooViewer.fileSystem.container\($0)", qos: .userInitiated)
     }
     private static let containerLaneTurn = Mutex(0)
-
-    private static func nextContainerLane() -> DispatchQueue {
-        containerLanes[containerLaneTurn.withLock { turn in
-            defer { turn = (turn + 1) % containerLanes.count }
-            return turn
-        }]
-    }
 
     // MARK: - 期限
 

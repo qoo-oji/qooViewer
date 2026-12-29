@@ -76,9 +76,16 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         let stopIndex = buttons.count - 2
         // ゴミ箱へ入れる確認は Finder と同じくゴミ箱のアイコン、ほかは項目のアイコン。
         let icon = action == .trash ? Self.trashIcon : await Self.icon(for: urls.first)
+        let windowTitle: String = switch action {
+        case .trash: locale.text("Move to Trash")
+        case .deleteImmediately: locale.text("Delete")
+        case .move: locale.text("Move")
+        case .rename: locale.text("Rename")
+        case .replace: locale.text("Replace")
+        }
         let answer = await prompts.ask(FileOperationPrompt(
             icon: icon, message: message, buttons: buttons, checkboxTitle: nil,
-            answerWhenOwnerCloses: stopIndex, windowTitle: windowTitle(for: action)
+            answerWhenOwnerCloses: stopIndex, windowTitle: windowTitle
         ), owner: appState?.hostWindow)
         switch answer.button {
         case buttons.count - 1: return .proceed
@@ -297,16 +304,6 @@ final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
         }
     }
 
-    private func windowTitle(for action: LockedItemAction) -> String {
-        switch action {
-        case .trash: locale.text("Move to Trash")
-        case .deleteImmediately: locale.text("Delete")
-        case .move: locale.text("Move")
-        case .rename: locale.text("Rename")
-        case .replace: locale.text("Replace")
-        }
-    }
-
     /// 行の本文。題と説明を空行で分ける(Finder の結合の行と同じ形)。空のほうは付けない。
     static func joined(_ title: String, _ message: String?) -> String {
         guard let message, !message.isEmpty else { return title }
@@ -359,43 +356,43 @@ nonisolated struct ConflictFacts: Sendable {
             age = .same
         }
         if isFolderPair, !conflict.isMove {
-            keptByMerge = Self.keptItems(merging: conflict.source, into: conflict.destination, access: access)
+            // 結合で運ぶ側から残る項目(`FileItems.mergeStep`)。
+            keptItems: do {
+                let source = conflict.source
+                let destination = conflict.destination
+                var kept = Self.KeptItems()
+                var visited = 0
+                func note(_ name: String) {
+                    if kept.count == 0 { kept.firstName = name }
+                    kept.count += 1
+                }
+                // 再帰しない(以前は入れ子の関数の再帰。取っ手を入れ子の関数に持ち込まず、積み上げで同じ順に辿る ―― 各フォルダの中は名前の順、
+                // 両方にあるフォルダはその場で中へ。`FileItems.merge` と同じ形)。読めないフォルダは以前と同じく飛ばす。
+                var stack: [(from: URL, to: URL, names: [String], next: Int)] = []
+                if let names = try? FileItems.directoryEntryNames(source, access: access) { stack.append((source, destination, names.sorted(), 0)) }
+                while var frame = stack.popLast() {
+                    guard frame.next < frame.names.count else { continue }
+                    let name = frame.names[frame.next]
+                    frame.next += 1
+                    stack.append(frame)
+                    visited += 1
+                    guard visited <= Self.visitLimit else { keptByMerge = kept; break keptItems }
+                    let child = frame.from.appendingPathComponent(name)
+                    let target = frame.to.appendingPathComponent(name)
+                    switch FileItems.mergeStep(child, onto: target, access: access) {
+                    case .new, .replace: note(name)
+                    case .keep: break
+                    case .descend:
+                        if let names = try? FileItems.directoryEntryNames(child, access: access) { stack.append((child, target, names.sorted(), 0)) }
+                    }
+                }
+                keptByMerge = kept
+            }
         }
     }
 
     /// 数える上限(大きなフォルダで尋ねるのを待たせない)。
     static let visitLimit = 10_000
-
-    /// 結合で運ぶ側から残る項目(`FileItems.mergeStep`)。
-    static func keptItems(merging source: URL, into destination: URL, access: borrowing FileAccess) -> KeptItems {
-        var kept = KeptItems()
-        var visited = 0
-        func note(_ name: String) {
-            if kept.count == 0 { kept.firstName = name }
-            kept.count += 1
-        }
-        // 再帰しない(以前は入れ子の関数の再帰。取っ手を入れ子の関数に持ち込まず、積み上げで同じ順に辿る ―― 各フォルダの中は名前の順、
-        // 両方にあるフォルダはその場で中へ。`FileItems.merge` と同じ形)。読めないフォルダは以前と同じく飛ばす。
-        var stack: [(from: URL, to: URL, names: [String], next: Int)] = []
-        if let names = try? FileItems.directoryEntryNames(source, access: access) { stack.append((source, destination, names.sorted(), 0)) }
-        while var frame = stack.popLast() {
-            guard frame.next < frame.names.count else { continue }
-            let name = frame.names[frame.next]
-            frame.next += 1
-            stack.append(frame)
-            visited += 1
-            guard visited <= visitLimit else { return kept }
-            let child = frame.from.appendingPathComponent(name)
-            let target = frame.to.appendingPathComponent(name)
-            switch FileItems.mergeStep(child, onto: target, access: access) {
-            case .new, .replace: note(name)
-            case .keep: break
-            case .descend:
-                if let names = try? FileItems.directoryEntryNames(child, access: access) { stack.append((child, target, names.sorted(), 0)) }
-            }
-        }
-        return kept
-    }
 }
 
 /// 進捗の帯(決定事項 Q10。右ペインの下、パスバーの上)。

@@ -131,15 +131,126 @@ nonisolated enum BookInternalBrowsing {
     static func entries(from source: ListingSource, pageOrder: [String: Int], access: borrowing FileAccess) throws -> [Entry] {
         switch source {
         case .folder(let url):
-            return try folderEntries(in: url, pageOrder: pageOrder, access: access)
+            let children = try access.list(url, ListOptions(childFailure: .fail), [.kind])
+            let entries: [Entry] = children.compactMap { item in
+                let child = item.url
+                let isDir = item.info.kind == .folder
+                let name = item.name
+                if isDir {
+                    return Entry(
+                        id: child.path, displayName: name, isContainer: true, isImage: false,
+                        matchKey: child.path, navigateTarget: .realFolder(child)
+                    )
+                }
+                if isImageFile(name) {
+                    return Entry(
+                        id: child.path, displayName: name, isContainer: false, isImage: true,
+                        matchKey: child.path, navigateTarget: nil
+                    )
+                }
+                if isArchiveFile(name) {
+                    return Entry(
+                        id: child.path, displayName: name, isContainer: true, isImage: false,
+                        matchKey: child.path, navigateTarget: .archiveFileOnDisk(child)
+                    )
+                }
+                if isDocumentFileName(name) {
+                    return Entry(
+                        id: child.path, displayName: name, isContainer: true, isImage: false,
+                        matchKey: child.path, navigateTarget: .documentFileOnDisk(child)
+                    )
+                }
+                return nil
+            }
+            return sortedEntries(entries, pageOrder: pageOrder)
         case .archive(let allPaths, let prefix, let matchKeyPrefix):
-            return archiveEntries(
-                allPaths: allPaths, prefix: prefix, matchKeyPrefix: matchKeyPrefix, pageOrder: pageOrder
-            )
+            // フラットなパス一覧(ZIPFoundation/Unrar/SevenZipのlistFilePaths()はディレクトリ
+            // エントリを持たず、ファイルの完全パスだけを返す)から、prefix直下の1階層分だけを
+            // 切り出す。prefix以降の残りを最初の"/"で分割し、"/"が見つかればそこまでがフォルダ名、
+            // 見つからなければそれ自体がこの階層のファイル。
+            var folderNames = Set<String>()
+            var fileEntries: [Entry] = []
+
+            // BookLoader.collectPages(fromArchiveURL:...)と全く同じ組み立て方
+            // (matchKeyPrefix.map { "\($0)/\(path)" } ?? path)。仮想フォルダのprefixは
+            // UI上の階層分けにしか使わず、matchKeyは常にreader内の完全なパス(path)から
+            // 組み立てる(BookLoader側も「今どの仮想フォルダにいるか」という概念を持たず、
+            // reader全体を1回でフラットに処理しているため)。
+            func matchKey(for path: String) -> String {
+                matchKeyPrefix.map { "\($0)/\(path)" } ?? path
+            }
+
+            for path in allPaths {
+                // ページの数え上げ(BookLoader.collectPages)と同じ除外。ここを揃えないと、
+                // ブラウザにだけ`__MACOSX`フォルダや`._001.jpg`、`.hidden/`が並んでしまう
+                // (isExcludedArchiveEntryのコメント参照)。
+                guard !isExcludedArchiveEntry(path) else { continue }
+                guard path.hasPrefix(prefix) else { continue }
+                let remainder = String(path.dropFirst(prefix.count))
+                guard !remainder.isEmpty else { continue }
+
+                if let slashIndex = remainder.firstIndex(of: "/") {
+                    let folderName = String(remainder[remainder.startIndex..<slashIndex])
+                    guard !folderName.isEmpty else { continue }
+                    folderNames.insert(folderName)
+                } else {
+                    let name = remainder
+                    if isImageFile(name) {
+                        fileEntries.append(Entry(
+                            id: path, displayName: name, isContainer: false, isImage: true,
+                            matchKey: matchKey(for: path), navigateTarget: nil
+                        ))
+                    } else if isArchiveFile(name) {
+                        fileEntries.append(Entry(
+                            id: path, displayName: name, isContainer: true, isImage: false,
+                            matchKey: matchKey(for: path), navigateTarget: .nestedArchiveEntry(entryPath: path)
+                        ))
+                    } else if isDocumentFileName(name) {
+                        fileEntries.append(Entry(
+                            id: path, displayName: name, isContainer: true, isImage: false,
+                            matchKey: matchKey(for: path), navigateTarget: .documentEntry(entryPath: path)
+                        ))
+                    }
+                }
+            }
+
+            let folderEntries = folderNames.map { name -> Entry in
+                let childPrefix = prefix + name + "/"
+                return Entry(
+                    id: childPrefix, displayName: name, isContainer: true, isImage: false,
+                    matchKey: matchKey(for: childPrefix), navigateTarget: .archiveVirtualFolder(prefix: childPrefix)
+                )
+            }
+            return sortedEntries(folderEntries + fileEntries, pageOrder: pageOrder)
         case .documentPages(let pages):
-            return documentEntries(pages, pageOrder: pageOrder)
+            // PDF/EPUBの中身(ページ)の一覧。踏み込む先を持たない画像行だけが並ぶ。
+            return sortedEntries(
+                pages.map { page in
+                    Entry(
+                        id: page.matchKey, displayName: page.displayName, isContainer: false,
+                        isImage: true, matchKey: page.matchKey, navigateTarget: nil
+                    )
+                },
+                pageOrder: pageOrder
+            )
         case .imageFileList(let urls):
-            return imageFileEntries(urls)
+            // 直接渡された画像ファイルの一覧。
+            //
+            // **渡された順(=本のページ順)のまま返す。** この階層に並ぶのは
+            // 「今開いている本のページそのもの」であり、ビューアに表示されている順と一覧の順が
+            // 食い違うほうが分かりにくいため。フォルダをまたいで選択された場合、ファイル名だけで
+            // 並べ直すとページ順と一致しなくなる(本のページ順はフルパスの自然順。
+            // BookOpenRequest.init(openingCandidates:)参照)。
+            //
+            // matchKeyはフルパス。BookLoaderが画像の本のPageRefへ入れるsortKeyと同じもので、
+            // これが一致することでクリック時にそのページへジャンプできる
+            // (BookContentsBrowserState.resolveImageClick参照)。
+            return urls.map { url in
+                Entry(
+                    id: url.path, displayName: url.lastPathComponent, isContainer: false, isImage: true,
+                    matchKey: url.path, navigateTarget: nil
+                )
+            }
         }
     }
 
@@ -162,7 +273,7 @@ nonisolated enum BookInternalBrowsing {
     }
 
     /// `matchKey`(ページの sortKey)を含む階層まで、**reader の要らない容器だけ**を 1 段ずつ辿る(実在するフォルダ、書庫の中の
-    /// 仮想フォルダ)。辿り方は BookContentsBrowserState.resolveLevel と同じ(一覧の中から、目的のページを配下に含む容器を探して
+    /// 仮想フォルダ)。辿り方は BookContentsBrowserState.revealCurrentPage と同じ(一覧の中から、目的のページを配下に含む容器を探して
     /// 踏み込む)。**ブロッキングする**(フォルダの一覧)ので `FileSystem` の上で呼ぶ(2026-09-27、表示の切り替えの監査の 11)。
     static func walk(
         from start: ListingSource, toward matchKey: String, pageOrder: [String: Int], maxDepth: Int,
@@ -196,7 +307,7 @@ nonisolated enum BookInternalBrowsing {
     }
 
     /// containerMatchKeyが表すフォルダ/ネストした書庫の配下にmatchKeyがあるかどうか。
-    /// 仮想フォルダのmatchKeyは末尾"/"付き(archiveEntries参照)、
+    /// 仮想フォルダのmatchKeyは末尾"/"付き(entries参照)、
     /// 実フォルダ/書庫ファイルのmatchKeyは付いていないため、後者は"/"を補ってから比較する
     /// (補わずに単純な前方一致だけで判定すると、"chapter1"と"chapter10"のように片方が
     /// 他方の文字列prefixになっている兄弟同士を誤って混同してしまう)。
@@ -207,39 +318,6 @@ nonisolated enum BookInternalBrowsing {
     /// 配下の項目の matchKey の頭(末尾は必ず "/")。
     private static func prefix(ofContainer matchKey: String) -> String {
         matchKey.hasSuffix("/") ? matchKey : matchKey + "/"
-    }
-
-    /// PDF/EPUBの中身(ページ)の一覧。踏み込む先を持たない画像行だけが並ぶ。
-    private static func documentEntries(_ pages: [BookDocumentPage], pageOrder: [String: Int]) -> [Entry] {
-        sortedEntries(
-            pages.map { page in
-                Entry(
-                    id: page.matchKey, displayName: page.displayName, isContainer: false,
-                    isImage: true, matchKey: page.matchKey, navigateTarget: nil
-                )
-            },
-            pageOrder: pageOrder
-        )
-    }
-
-    /// 直接渡された画像ファイルの一覧。
-    ///
-    /// **渡された順(=本のページ順)のまま返す。** この階層に並ぶのは
-    /// 「今開いている本のページそのもの」であり、ビューアに表示されている順と一覧の順が
-    /// 食い違うほうが分かりにくいため。フォルダをまたいで選択された場合、ファイル名だけで
-    /// 並べ直すとページ順と一致しなくなる(本のページ順はフルパスの自然順。
-    /// BookOpenRequest.init(openingCandidates:)参照)。
-    ///
-    /// matchKeyはフルパス。BookLoaderが画像の本のPageRefへ入れるsortKeyと同じもので、
-    /// これが一致することでクリック時にそのページへジャンプできる
-    /// (BookContentsBrowserState.resolveImageClick参照)。
-    private static func imageFileEntries(_ urls: [URL]) -> [Entry] {
-        urls.map { url in
-            Entry(
-                id: url.path, displayName: url.lastPathComponent, isContainer: false, isImage: true,
-                matchKey: url.path, navigateTarget: nil
-            )
-        }
     }
 
     /// 一覧を並べ替える。
@@ -258,23 +336,14 @@ nonisolated enum BookInternalBrowsing {
     /// という本で、1ページ目の表紙が章フォルダの列の下へ沈んでいた(監査で指摘)。
     /// コンテナは「中に含まれる最初のページ」の位置に、画像と混ざって並ぶ。
     private static func sortedEntries(_ entries: [Entry], pageOrder: [String: Int]) -> [Entry] {
-        let ranks = ranksByEntryID(entries, pageOrder: pageOrder)
-        // 順位は先に 1 度だけ引く(比べるたびに引かない)。
-        return entries.map { (entry: $0, rank: ranks[$0.id]) }.sorted { lhs, rhs in
-            Int?.precedes(lhs.rank, rhs.rank, ascending: true)
-                ?? (compareCanonicalPageOrder(lhs.entry.displayName, rhs.entry.displayName) == .orderedAscending)
-        }.map(\.entry)
-    }
-
-    /// 各項目の「本の中での位置」。画像はそのページの位置、コンテナ(フォルダ・入れ子の書庫)は
-    /// **中に含まれるページのうち最も早いものの位置**。
-    ///
-    /// コンテナのmatchKeyは、その中のページのsortKeyの接頭辞になっている
-    /// (どちらもBookLoaderと同じ組み立て方。archiveEntriesのmatchKey(for:)のコメント参照)。
-    /// ページを読書順に1回だけ走査し、まだ順位が決まっていないコンテナに最初に当たったところで
-    /// 確定させる(最小値になる)。コンテナはどれも同じ階層の直下なので、ページの鍵の「階層 + 次の区切りまで」で引く(コンテナを 1 つずつ
-    /// 比べると、ページの無いフォルダの数 × ページ数になる。2026-12-28)。
-    private static func ranksByEntryID(_ entries: [Entry], pageOrder: [String: Int]) -> [String: Int] {
+        // 各項目の「本の中での位置」。画像はそのページの位置、コンテナ(フォルダ・入れ子の書庫)は
+        // **中に含まれるページのうち最も早いものの位置**。
+        //
+        // コンテナのmatchKeyは、その中のページのsortKeyの接頭辞になっている
+        // (どちらもBookLoaderと同じ組み立て方。entriesのmatchKey(for:)のコメント参照)。
+        // ページを読書順に1回だけ走査し、まだ順位が決まっていないコンテナに最初に当たったところで
+        // 確定させる(最小値になる)。コンテナはどれも同じ階層の直下なので、ページの鍵の「階層 + 次の区切りまで」で引く(コンテナを 1 つずつ
+        // 比べると、ページの無いフォルダの数 × ページ数になる。2026-12-28)。
         var ranks: [String: Int] = [:]
         var containers: [String: [String]] = [:]
         for entry in entries {
@@ -285,126 +354,30 @@ nonisolated enum BookInternalBrowsing {
             }
         }
         // 全ページがこの階層の画像なら、ページのあるコンテナは無い。
-        guard ranks.count < pageOrder.count, let level = containers.keys.first.map({ String($0[..<($0.dropLast().lastIndex(of: "/").map($0.index(after:)) ?? $0.startIndex)]) })
-        else { return ranks }
-        // 階層の終わりは区切りの数で決める(長さで決めると、濁点の綴り〔NFC / NFD〕が違う鍵で位置がずれる)。
-        let separator = UInt8(ascii: "/"), depth = level.utf8.count { $0 == separator }
-        // 済んだコンテナ。続くページはたいてい同じ中なので、引かずに飛ばす。
-        var settled: String?
-        for (key, _) in pageOrder.sorted(by: { $0.value < $1.value }) {
-            guard !containers.isEmpty else { break }
-            if let settled, key.hasPrefix(settled) { continue }
-            var remaining = depth
-            guard key.hasPrefix(level), let slash = key.utf8.firstIndex(where: {
-                if $0 == separator { remaining -= 1 }
-                return remaining < 0
-            }) else { continue }
-            let prefix = String(key[...slash])
-            var ids = containers.removeValue(forKey: prefix) ?? []
-            if !ids.isEmpty { ranks[ids.removeFirst()] = pageOrder[key] }
-            // 同じ接頭辞の項目がまだあれば、次のページで残りの順位を決める。
-            if ids.isEmpty { settled = prefix } else { containers[prefix] = ids }
-        }
-        return ranks
-    }
-
-    private static func folderEntries(
-        in url: URL, pageOrder: [String: Int], access: borrowing FileAccess
-    ) throws -> [Entry] {
-        let children = try access.list(url, ListOptions(childFailure: .fail), [.kind])
-        let entries: [Entry] = children.compactMap { item in
-            let child = item.url
-            let isDir = item.info.kind == .folder
-            let name = item.name
-            if isDir {
-                return Entry(
-                    id: child.path, displayName: name, isContainer: true, isImage: false,
-                    matchKey: child.path, navigateTarget: .realFolder(child)
-                )
-            }
-            if isImageFile(name) {
-                return Entry(
-                    id: child.path, displayName: name, isContainer: false, isImage: true,
-                    matchKey: child.path, navigateTarget: nil
-                )
-            }
-            if isArchiveFile(name) {
-                return Entry(
-                    id: child.path, displayName: name, isContainer: true, isImage: false,
-                    matchKey: child.path, navigateTarget: .archiveFileOnDisk(child)
-                )
-            }
-            if isDocumentFileName(name) {
-                return Entry(
-                    id: child.path, displayName: name, isContainer: true, isImage: false,
-                    matchKey: child.path, navigateTarget: .documentFileOnDisk(child)
-                )
-            }
-            return nil
-        }
-        return sortedEntries(entries, pageOrder: pageOrder)
-    }
-
-    /// フラットなパス一覧(ZIPFoundation/Unrar/SevenZipのlistFilePaths()はディレクトリ
-    /// エントリを持たず、ファイルの完全パスだけを返す)から、prefix直下の1階層分だけを
-    /// 切り出す。prefix以降の残りを最初の"/"で分割し、"/"が見つかればそこまでがフォルダ名、
-    /// 見つからなければそれ自体がこの階層のファイル。
-    private static func archiveEntries(
-        allPaths: [String], prefix: String, matchKeyPrefix: String?, pageOrder: [String: Int]
-    ) -> [Entry] {
-        var folderNames = Set<String>()
-        var fileEntries: [Entry] = []
-
-        // BookLoader.collectPages(fromArchiveURL:...)と全く同じ組み立て方
-        // (matchKeyPrefix.map { "\($0)/\(path)" } ?? path)。仮想フォルダのprefixは
-        // UI上の階層分けにしか使わず、matchKeyは常にreader内の完全なパス(path)から
-        // 組み立てる(BookLoader側も「今どの仮想フォルダにいるか」という概念を持たず、
-        // reader全体を1回でフラットに処理しているため)。
-        func matchKey(for path: String) -> String {
-            matchKeyPrefix.map { "\($0)/\(path)" } ?? path
-        }
-
-        for path in allPaths {
-            // ページの数え上げ(BookLoader.collectPages)と同じ除外。ここを揃えないと、
-            // ブラウザにだけ`__MACOSX`フォルダや`._001.jpg`、`.hidden/`が並んでしまう
-            // (isExcludedArchiveEntryのコメント参照)。
-            guard !isExcludedArchiveEntry(path) else { continue }
-            guard path.hasPrefix(prefix) else { continue }
-            let remainder = String(path.dropFirst(prefix.count))
-            guard !remainder.isEmpty else { continue }
-
-            if let slashIndex = remainder.firstIndex(of: "/") {
-                let folderName = String(remainder[remainder.startIndex..<slashIndex])
-                guard !folderName.isEmpty else { continue }
-                folderNames.insert(folderName)
-            } else {
-                let name = remainder
-                if isImageFile(name) {
-                    fileEntries.append(Entry(
-                        id: path, displayName: name, isContainer: false, isImage: true,
-                        matchKey: matchKey(for: path), navigateTarget: nil
-                    ))
-                } else if isArchiveFile(name) {
-                    fileEntries.append(Entry(
-                        id: path, displayName: name, isContainer: true, isImage: false,
-                        matchKey: matchKey(for: path), navigateTarget: .nestedArchiveEntry(entryPath: path)
-                    ))
-                } else if isDocumentFileName(name) {
-                    fileEntries.append(Entry(
-                        id: path, displayName: name, isContainer: true, isImage: false,
-                        matchKey: matchKey(for: path), navigateTarget: .documentEntry(entryPath: path)
-                    ))
-                }
+        if ranks.count < pageOrder.count, let level = containers.keys.first.map({ String($0[..<($0.dropLast().lastIndex(of: "/").map($0.index(after:)) ?? $0.startIndex)]) }) {
+            // 階層の終わりは区切りの数で決める(長さで決めると、濁点の綴り〔NFC / NFD〕が違う鍵で位置がずれる)。
+            let separator = UInt8(ascii: "/"), depth = level.utf8.count { $0 == separator }
+            // 済んだコンテナ。続くページはたいてい同じ中なので、引かずに飛ばす。
+            var settled: String?
+            for (key, _) in pageOrder.sorted(by: { $0.value < $1.value }) {
+                guard !containers.isEmpty else { break }
+                if let settled, key.hasPrefix(settled) { continue }
+                var remaining = depth
+                guard key.hasPrefix(level), let slash = key.utf8.firstIndex(where: {
+                    if $0 == separator { remaining -= 1 }
+                    return remaining < 0
+                }) else { continue }
+                let prefix = String(key[...slash])
+                var ids = containers.removeValue(forKey: prefix) ?? []
+                if !ids.isEmpty { ranks[ids.removeFirst()] = pageOrder[key] }
+                // 同じ接頭辞の項目がまだあれば、次のページで残りの順位を決める。
+                if ids.isEmpty { settled = prefix } else { containers[prefix] = ids }
             }
         }
-
-        let folderEntries = folderNames.map { name -> Entry in
-            let childPrefix = prefix + name + "/"
-            return Entry(
-                id: childPrefix, displayName: name, isContainer: true, isImage: false,
-                matchKey: matchKey(for: childPrefix), navigateTarget: .archiveVirtualFolder(prefix: childPrefix)
-            )
-        }
-        return sortedEntries(folderEntries + fileEntries, pageOrder: pageOrder)
+        // 順位は先に 1 度だけ引く(比べるたびに引かない)。
+        return entries.map { (entry: $0, rank: ranks[$0.id]) }.sorted { lhs, rhs in
+            Int?.precedes(lhs.rank, rhs.rank, ascending: true)
+                ?? (compareCanonicalPageOrder(lhs.entry.displayName, rhs.entry.displayName) == .orderedAscending)
+        }.map(\.entry)
     }
 }

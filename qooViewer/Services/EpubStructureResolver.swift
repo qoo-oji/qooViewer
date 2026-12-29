@@ -71,7 +71,7 @@ enum EpubStructureError: Error {
 /// 対象を「固定レイアウトの画像ベースのコミックEPUB」に絞っているため、リフロー型
 /// (文章主体)のEPUBの本文レンダリングは行わない。各spine項目からちょうど1枚の画像を
 /// 特定できるページだけをページとして採用し、画像を特定できない項目は読み飛ばす
-/// (詳細はresolveImagePath参照)。1枚も画像が見つからなければ、呼び出し元(BookLoader)が
+/// (詳細はresolve参照)。1枚も画像が見つからなければ、呼び出し元(BookLoader)が
 /// 「絵本形式のEPUBではない」と判断してエラーにする。
 ///
 /// nonisolated: PageLoader/BookLoaderと同じくメインスレッド外(Task.detached)から呼ばれるため、
@@ -121,43 +121,121 @@ nonisolated enum EpubStructureResolver {
             if let known = imagePathByItem[itemKey] {
                 resolvedImagePath = known
             } else {
-                resolvedImagePath = resolveImagePath(
-                    for: manifestItem,
-                    baseDirectory: opfDirectory,
-                    reader: reader,
-                    allPaths: allPaths
-                )
+                // manifest上の1項目(spineから参照されている)から、実際に表示する画像のエントリパスを求める。
+                // - 画像そのもの(media-typeがimage/*)ならそのパスをそのまま使う。
+                // - XHTML/HTMLなら、その文書の中身から最初の<img>/<image>参照を1つだけ取り出し、
+                //   その文書自身の場所を基準に相対パスを解決する(固定レイアウトのコミックEPUBは、
+                //   1ページ=1つのXHTML+1枚の画像という構成がほとんどのため、これで十分カバーできる)。
+                // - media-typeが省略されている(一部の簡易な生成ツールで見られる)場合は、拡張子から
+                //   画像かXHTML/HTMLかを推測するフォールバックを行う。
+                // - どの方法でも画像が見つからない場合はnil(そのspine項目はページとして採用しない)。
+                let itemPath = resolvedPath(base: opfDirectory, relative: manifestItem.href)
+                let mediaType = manifestItem.mediaType
+                let looksLikeImage = mediaType.hasPrefix("image/")
+                    || (mediaType.isEmpty && isImageFile(manifestItem.href))
+                if looksLikeImage {
+                    resolvedImagePath = matchExistingPath(itemPath, in: allPaths)
+                } else {
+                    let looksLikeMarkup = mediaType.contains("html") || mediaType.contains("xml")
+                        || (mediaType.isEmpty && ["xhtml", "html", "htm", "xml"].contains(
+                            (manifestItem.href as NSString).pathExtension.lowercased()))
+                    if looksLikeMarkup,
+                       let resolvedItemPath = matchExistingPath(itemPath, in: allPaths),
+                       let contentData = try? markupData(reader: reader, at: resolvedItemPath) {
+                        // XHTML/HTMLの中身から、最初の<img src="...">、またはSVGの<image xlink:href="...">/
+                        // <image href="...">を1つだけ取り出す。
+                        // 一部のEPUB生成ツールは厳密なXHTMLとして解釈できない(閉じタグ漏れ等の)HTMLを出力する
+                        // ことがあるため、まずXMLParserで試み、失敗した場合は正規表現によるゆるい抽出にフォールバック
+                        // する(EntryNameDecoderの文字コード自動判定と同じく、実用上のロバストさを優先する方針)。
+                        let firstImageReference: String?
+                        let delegate = FirstImageReferenceParserDelegate()
+                        if delegate.parse(contentData), let href = delegate.imageHref {
+                            firstImageReference = href
+                        } else {
+                            // XML として読めなかった文書から、最初の画像の参照を拾う。答えは正規表現
+                            // `<img[^>]+src=["']([^"']+)["']` → `<image[^>]+(?:xlink:href|href)=["']([^"']+)["']`(大文字小文字を区別しない)の
+                            // 最初の一致と同じ(`firstTagAttributeValue`)。ただし大文字小文字は ASCII だけで畳む(ICU は `ſ`(U+017F)を `s` と、
+                            // `K`(U+212A)を `k` と同じに見る。そういう綴りのタグ・属性は拾わない)。
+                            //
+                            // 以前は NSRegularExpression をそのまま使っていて、`>` の無い `<img` を繰り返した文書(最大 8MB)で `[^>]+` の後戻りが
+                            // 2 乗になり、EPUB を開く・一覧の絵を作るだけで止まった(2026-10-25 のハング・クラッシュの監査 #16)。後戻りしない走査に替えた。
+                            if let text = String(data: contentData, encoding: .utf8) ?? String(data: contentData, encoding: .isoLatin1) {
+                                let bytes = Array(text.utf8)
+                                firstImageReference = firstTagAttributeValue(in: bytes, tag: Array("<img".utf8), attribute: Array("src=".utf8))
+                                    ?? firstTagAttributeValue(in: bytes, tag: Array("<image".utf8), attribute: Array("href=".utf8))
+                            } else {
+                                firstImageReference = nil
+                            }
+                        }
+                        if let imageHref = firstImageReference {
+                            let contentDirectory = directory(of: resolvedItemPath)
+                            let imagePath = resolvedPath(base: contentDirectory, relative: imageHref)
+                            resolvedImagePath = matchExistingPath(imagePath, in: allPaths)
+                        } else {
+                            resolvedImagePath = nil
+                        }
+                    } else {
+                        resolvedImagePath = nil
+                    }
+                }
                 imagePathByItem[itemKey] = .some(resolvedImagePath)
             }
             guard let entryPath = resolvedImagePath else { continue }
 
             let itemPath = resolvedPath(base: opfDirectory, relative: manifestItem.href)
             let sourceHref = matchExistingPath(itemPath, in: allPaths) ?? itemPath
+            let spreadPosition: PageSpreadPosition?
+            let properties = itemRef.properties
+            if properties.contains("page-spread-left") {
+                spreadPosition = .left
+            } else {
+                if properties.contains("page-spread-right") {
+                    spreadPosition = .right
+                } else {
+                    if properties.contains("rendition:page-spread-center") {
+                        spreadPosition = .center
+                    } else {
+                        spreadPosition = nil
+                    }
+                }
+            }
             pages.append(
                 EpubPageEntry(
-                    entryPath: entryPath, spreadPosition: spreadPosition(from: itemRef.properties), sourceHref: sourceHref
+                    entryPath: entryPath, spreadPosition: spreadPosition, sourceHref: sourceHref
                 )
             )
         }
 
+        let readingDirection: ReadingDirection?
+        let rawValue: String? = packageDocument.pageProgressionDirection
+        switch rawValue?.lowercased() {
+        case "rtl":
+            readingDirection = .rightToLeft
+        case "ltr":
+            readingDirection = .leftToRight
+        default:
+            readingDirection = nil
+        }
+        // rendition:spreadは none/both/landscape/portrait/auto の5値を取り得るが、macOSの
+        // ウインドウ表示には「端末の向き」という概念が無いため、noneとbothだけを強制値として扱う
+        // (詳細はMangaBook.swiftのSourceLayoutHintのコメント参照)。
+        let displayMode: DisplayMode?
+        do {
+            let rawValue: String? = packageDocument.renditionSpread
+            switch rawValue?.lowercased() {
+            case "none":
+                displayMode = .single
+            case "both":
+                displayMode = .spread
+            default:
+                displayMode = nil
+            }
+        }
         return EpubStructure(
             pages: pages,
-            pageProgressionDirection: readingDirection(from: packageDocument.pageProgressionDirection),
-            forcedDisplayMode: displayMode(from: packageDocument.renditionSpread)
+            pageProgressionDirection: readingDirection,
+            forcedDisplayMode: displayMode
         )
-    }
-
-    // MARK: - container.xml
-
-    private static func resolveOPFPath(reader: ArchiveReading) throws -> String {
-        guard let data = try? markupData(reader: reader, at: containerPath) else {
-            throw EpubStructureError.containerNotReadable
-        }
-        let delegate = ContainerDocumentParserDelegate()
-        guard delegate.parse(data), let opfPath = delegate.opfPath, !opfPath.isEmpty else {
-            throw EpubStructureError.containerNotReadable
-        }
-        return opfPath
     }
 
     // MARK: - package document (OPF)
@@ -166,7 +244,13 @@ nonisolated enum EpubStructureResolver {
     private static func packageDocument(
         reader: ArchiveReading
     ) throws -> (document: PackageDocumentParserDelegate, directory: String) {
-        let opfPath = try resolveOPFPath(reader: reader)
+        guard let container = try? markupData(reader: reader, at: containerPath) else {
+            throw EpubStructureError.containerNotReadable
+        }
+        let containerDelegate = ContainerDocumentParserDelegate()
+        guard containerDelegate.parse(container), let opfPath = containerDelegate.opfPath, !opfPath.isEmpty else {
+            throw EpubStructureError.containerNotReadable
+        }
         let delegate = PackageDocumentParserDelegate()
         guard delegate.parse(try markupData(reader: reader, at: opfPath)), !delegate.spineItemRefs.isEmpty else {
             throw EpubStructureError.packageDocumentNotReadable
@@ -175,78 +259,6 @@ nonisolated enum EpubStructureResolver {
     }
 
     // MARK: - 各spine項目 → 実際の画像パスの解決
-
-    /// manifest上の1項目(spineから参照されている)から、実際に表示する画像のエントリパスを求める。
-    /// - 画像そのもの(media-typeがimage/*)ならそのパスをそのまま使う。
-    /// - XHTML/HTMLなら、その文書の中身から最初の<img>/<image>参照を1つだけ取り出し、
-    ///   その文書自身の場所を基準に相対パスを解決する(固定レイアウトのコミックEPUBは、
-    ///   1ページ=1つのXHTML+1枚の画像という構成がほとんどのため、これで十分カバーできる)。
-    /// - media-typeが省略されている(一部の簡易な生成ツールで見られる)場合は、拡張子から
-    ///   画像かXHTML/HTMLかを推測するフォールバックを行う。
-    /// - どの方法でも画像が見つからない場合はnil(そのspine項目はページとして採用しない)。
-    private static func resolveImagePath(
-        for manifestItem: PackageDocumentParserDelegate.ManifestItem,
-        baseDirectory: String,
-        reader: ArchiveReading,
-        allPaths: ExistingPaths
-    ) -> String? {
-        let itemPath = resolvedPath(base: baseDirectory, relative: manifestItem.href)
-        let mediaType = manifestItem.mediaType
-
-        let looksLikeImage = mediaType.hasPrefix("image/")
-            || (mediaType.isEmpty && isImageFile(manifestItem.href))
-        if looksLikeImage {
-            return matchExistingPath(itemPath, in: allPaths)
-        }
-
-        let looksLikeMarkup = mediaType.contains("html") || mediaType.contains("xml")
-            || (mediaType.isEmpty && looksLikeMarkupExtension(manifestItem.href))
-        guard looksLikeMarkup else { return nil }
-
-        guard let resolvedItemPath = matchExistingPath(itemPath, in: allPaths),
-              let contentData = try? markupData(reader: reader, at: resolvedItemPath) else {
-            return nil
-        }
-
-        guard let imageHref = firstImageReference(in: contentData) else { return nil }
-        let contentDirectory = directory(of: resolvedItemPath)
-        let imagePath = resolvedPath(base: contentDirectory, relative: imageHref)
-        return matchExistingPath(imagePath, in: allPaths)
-    }
-
-    private static func looksLikeMarkupExtension(_ path: String) -> Bool {
-        let ext = (path as NSString).pathExtension.lowercased()
-        return ext == "xhtml" || ext == "html" || ext == "htm" || ext == "xml"
-    }
-
-    /// XHTML/HTMLの中身から、最初の<img src="...">、またはSVGの<image xlink:href="...">/
-    /// <image href="...">を1つだけ取り出す。
-    /// 一部のEPUB生成ツールは厳密なXHTMLとして解釈できない(閉じタグ漏れ等の)HTMLを出力する
-    /// ことがあるため、まずXMLParserで試み、失敗した場合は正規表現によるゆるい抽出にフォールバック
-    /// する(EntryNameDecoderの文字コード自動判定と同じく、実用上のロバストさを優先する方針)。
-    private static func firstImageReference(in data: Data) -> String? {
-        let delegate = FirstImageReferenceParserDelegate()
-        if delegate.parse(data), let href = delegate.imageHref {
-            return href
-        }
-        return firstImageReferenceUsingRegex(in: data)
-    }
-
-    /// XML として読めなかった文書から、最初の画像の参照を拾う。答えは正規表現
-    /// `<img[^>]+src=["']([^"']+)["']` → `<image[^>]+(?:xlink:href|href)=["']([^"']+)["']`(大文字小文字を区別しない)の
-    /// 最初の一致と同じ(`firstTagAttributeValue`)。ただし大文字小文字は ASCII だけで畳む(ICU は `ſ`(U+017F)を `s` と、
-    /// `K`(U+212A)を `k` と同じに見る。そういう綴りのタグ・属性は拾わない)。
-    ///
-    /// 以前は NSRegularExpression をそのまま使っていて、`>` の無い `<img` を繰り返した文書(最大 8MB)で `[^>]+` の後戻りが
-    /// 2 乗になり、EPUB を開く・一覧の絵を作るだけで止まった(2026-10-25 のハング・クラッシュの監査 #16)。後戻りしない走査に替えた。
-    private static func firstImageReferenceUsingRegex(in data: Data) -> String? {
-        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-            return nil
-        }
-        let bytes = Array(text.utf8)
-        return firstTagAttributeValue(in: bytes, tag: Array("<img".utf8), attribute: Array("src=".utf8))
-            ?? firstTagAttributeValue(in: bytes, tag: Array("<image".utf8), attribute: Array("href=".utf8))
-    }
 
     /// 正規表現 `TAG[^>]+ATTR["']([^"']+)["']`(ASCII の大文字小文字を区別しない。TAG・ATTR は小文字で渡す)の最初の一致の
     /// 1 番目の組を、**後戻りせずに**(長さに比例する手間で)求める。
@@ -310,36 +322,6 @@ nonisolated enum EpubStructureResolver {
         return nil
     }
 
-    // MARK: - spine itemrefのproperties → PageSpreadPosition
-
-    private static func spreadPosition(from properties: Set<String>) -> PageSpreadPosition? {
-        if properties.contains("page-spread-left") { return .left }
-        if properties.contains("page-spread-right") { return .right }
-        if properties.contains("rendition:page-spread-center") { return .center }
-        return nil
-    }
-
-    // MARK: - package document metadata → 読み方向/見開き強制
-
-    private static func readingDirection(from rawValue: String?) -> ReadingDirection? {
-        switch rawValue?.lowercased() {
-        case "rtl": return .rightToLeft
-        case "ltr": return .leftToRight
-        default: return nil
-        }
-    }
-
-    /// rendition:spreadは none/both/landscape/portrait/auto の5値を取り得るが、macOSの
-    /// ウインドウ表示には「端末の向き」という概念が無いため、noneとbothだけを強制値として扱う
-    /// (詳細はMangaBook.swiftのSourceLayoutHintのコメント参照)。
-    private static func displayMode(from rawValue: String?) -> DisplayMode? {
-        switch rawValue?.lowercased() {
-        case "none": return .single
-        case "both": return .spread
-        default: return nil
-        }
-    }
-
     // MARK: - package document metadata → 書誌メタデータ
 
     /// package document(OPF)のmetadataから、タイトル・著者・シリーズ名・巻数を読み取る。
@@ -375,37 +357,35 @@ nonisolated enum EpubStructureResolver {
             return metadata
         }
 
-        guard let collection = preferredCollection(in: packageDocument) else { return metadata }
+        // belongs-to-collectionのうち、シリーズとして採用すべきものを1つ選ぶ
+        // (collection-typeが"series"のものを優先し、無ければtype未指定のものを使う)。
+        let preferredCollection: PackageDocumentParserDelegate.PropertyMeta?
+        let collections = packageDocument.propertyMetas.filter {
+            $0.property == "belongs-to-collection" && !$0.text.isEmpty
+        }
+        if !collections.isEmpty {
+            /// このcollectionに紐づくcollection-typeの値(未指定ならnil)。
+            func collectionType(of collection: PackageDocumentParserDelegate.PropertyMeta) -> String? {
+                guard let id = collection.id else { return nil }
+                return packageDocument.propertyMetas.first {
+                    $0.property == "collection-type" && $0.refines == id
+                }?.text.lowercased()
+            }
+            if let series = collections.first(where: { collectionType(of: $0) == "series" }) {
+                preferredCollection = series
+            } else {
+                preferredCollection = collections.first { collectionType(of: $0) == nil }
+            }
+        } else {
+            preferredCollection = nil
+        }
+        guard let collection = preferredCollection else { return metadata }
         metadata.series = collection.text
         let position = packageDocument.propertyMetas.first {
             $0.property == "group-position" && $0.refines != nil && $0.refines == collection.id
         }
         metadata.seriesIndex = normalizedSeriesIndex(position?.text)
         return metadata
-    }
-
-    /// belongs-to-collectionのうち、シリーズとして採用すべきものを1つ選ぶ
-    /// (collection-typeが"series"のものを優先し、無ければtype未指定のものを使う)。
-    private static func preferredCollection(
-        in packageDocument: PackageDocumentParserDelegate
-    ) -> PackageDocumentParserDelegate.PropertyMeta? {
-        let collections = packageDocument.propertyMetas.filter {
-            $0.property == "belongs-to-collection" && !$0.text.isEmpty
-        }
-        guard !collections.isEmpty else { return nil }
-
-        /// このcollectionに紐づくcollection-typeの値(未指定ならnil)。
-        func collectionType(of collection: PackageDocumentParserDelegate.PropertyMeta) -> String? {
-            guard let id = collection.id else { return nil }
-            return packageDocument.propertyMetas.first {
-                $0.property == "collection-type" && $0.refines == id
-            }?.text.lowercased()
-        }
-
-        if let series = collections.first(where: { collectionType(of: $0) == "series" }) {
-            return series
-        }
-        return collections.first { collectionType(of: $0) == nil }
     }
 
     /// 巻数として使える形に整える。Calibreは巻数を常に小数第2位まで("3.00"、"3.50")で

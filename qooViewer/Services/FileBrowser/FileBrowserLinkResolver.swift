@@ -136,14 +136,10 @@ nonisolated enum FileBrowserLinkResolver {
 
     // MARK: - 利用者の操作(どこへでも)
 
-    /// 記号リンク・エイリアス `url` の先。場所は選ばない(Finder と同じ)。記号リンク・エイリアスでなければ nil。
-    static func openingTarget(of url: URL, access: borrowing FileAccess) -> URL? {
-        target(of: url, purpose: .userOpen, access: access) { _ in true }.target
-    }
-
-    /// `openingTarget` に先の stat 1 回を足したもの。
+    /// 利用者が開いたリンクの先と、その項目の情報(先の stat 1 回を足す)。
     static func openingTargetInfo(of url: URL, access: borrowing FileAccess) -> Target? {
-        openingTarget(of: url, access: access).map { info(of: $0, access: access) }
+        // 記号リンク・エイリアス `url` の先。場所は選ばない(Finder と同じ)。記号リンク・エイリアスでなければ nil。
+        target(of: url, purpose: .userOpen, access: access) { _ in true }.target.map { info(of: $0, access: access) }
     }
 
     // MARK: - 下請け
@@ -166,7 +162,30 @@ nonisolated enum FileBrowserLinkResolver {
     ) -> Outcome {
         var current = url
         for _ in 0..<maxAliasHops {
-            let once = targetOnce(of: current, purpose: purpose, mayRead: mayRead, access: access)
+            let once: Outcome
+            let url = current
+            if let destination = try? access.linkTarget(of: url) {
+                once = followSymbolicLinks(symbolicLinkTarget(destination, linkAt: url, access: access), access: access, mayRead: mayRead)
+            } else {
+                if let recorded = access.aliasRecordedPath(url) {
+                    let recordedOutcome = followSymbolicLinks(access.fileURL(path: recorded), access: access, mayRead: mayRead)
+                    if case .target(let recordedTarget) = recordedOutcome {
+                        if access.exists(recordedTarget, followingLinks: true) {
+                            once = .target(recordedTarget)
+                        } else {
+                            if let resolved = try? access.resolveAlias(url, purpose: purpose) {
+                                once = followSymbolicLinks(resolved, access: access, mayRead: mayRead)
+                            } else {
+                                once = .unresolvable
+                            }
+                        }
+                    } else {
+                        once = recordedOutcome
+                    }
+                } else {
+                    once = .unresolvable
+                }
+            }
             guard case .target(let target) = once else { return once }
             // 触ってよい先(mayRead 済み)の stat 1 回。
             let info = try? access.info(target, followingLinks: false, [.alias, .kind]).get()
@@ -174,20 +193,6 @@ nonisolated enum FileBrowserLinkResolver {
             current = target
         }
         return .unresolvable
-    }
-
-    private static func targetOnce(
-        of url: URL, purpose: BookmarkPurpose, mayRead: (URL) -> Bool, access: borrowing FileAccess
-    ) -> Outcome {
-        if let destination = try? access.linkTarget(of: url) {
-            return followSymbolicLinks(symbolicLinkTarget(destination, linkAt: url, access: access), access: access, mayRead: mayRead)
-        }
-        guard let recorded = access.aliasRecordedPath(url) else { return .unresolvable }
-        let recordedOutcome = followSymbolicLinks(access.fileURL(path: recorded), access: access, mayRead: mayRead)
-        guard case .target(let recordedTarget) = recordedOutcome else { return recordedOutcome }
-        if access.exists(recordedTarget, followingLinks: true) { return .target(recordedTarget) }
-        guard let resolved = try? access.resolveAlias(url, purpose: purpose) else { return .unresolvable }
-        return followSymbolicLinks(resolved, access: access, mayRead: mayRead)
     }
 
     /// `path` の記号リンクを辿る(窓口 B の `ItemFacts.resolvingLinks`)。途中で `mayRead` が断れば `.refused`、段の上限を超える

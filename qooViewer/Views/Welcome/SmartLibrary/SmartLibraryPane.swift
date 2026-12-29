@@ -42,7 +42,7 @@ struct SmartLibraryPane: View {
         .onAppear { [catalog, state] in
             catalog.activate(client: state, persistsMetadata: !appState.isPrivateWindow)
             // ウインドウごと閉じたときに onDisappear が来ないことがあるので、ContentView の willClose からも外せるようにする
-            // (SmartLibraryViewState.releaseCatalogActivation)。
+            // (ContentView.applyWindowLifecycle)。
             state.catalogActivationRelease = { [weak catalog, weak state] in
                 guard let catalog, let state else { return }
                 catalog.deactivate(client: state)
@@ -1017,7 +1017,23 @@ struct SmartLibraryContent: View {
         .bookExportSheet($exportRequest, allowsCoverSelection: !appState.isPrivateWindow)
         // メニューバーの「Finder で表示」「ファイルブラウザで表示」(2026-09-23。選んでいる 1 冊。HomeMenuState.singleSmartBookTarget)。
         .onChange(of: home.menuRequest) { _, _ in
-            handleBookMenuRequest()
+            // メニューバーから、選んでいる本を Finder / ファイルブラウザで表示する。在るかの確かめは右クリックと同じ(withResolvedURL)。
+            guard let kind = home.takeMenuRequest(where: {
+                switch $0 {
+                case .showSmartBookInFinder, .showSmartBookInFileBrowser: true
+                default: false
+                }
+            }) else { return }
+            switch kind {
+            case .showSmartBookInFinder(let path):
+                guard let book = catalog.books.first(where: { $0.id == path }) else { return }
+                showInFinder([book])
+            case .showSmartBookInFileBrowser(let path):
+                guard revealInFileBrowser.isFeatureEnabled, let book = catalog.books.first(where: { $0.id == path }) else { return }
+                showInFileBrowser(book)
+            default:
+                break
+            }
         }
     }
 
@@ -1134,13 +1150,6 @@ struct SmartLibraryContent: View {
         }
     }
 
-    /// その本の表紙を切るときに残す位置(2026-09-23、利用者の要望)。ライブラリと同じく**本ごとの指定
-    /// (`BookLayoutSettings.coverCropAnchor`)があればそれ、無ければ環境設定の既定**(ライブラリでは既定がライブラリの設定)。
-    /// 本ごとの指定の列はライブラリと共有 ―― 1 冊の表紙の見せ方は、どこに並べても同じ所を残す。
-    private func cropAnchor(for book: SmartBook) -> CoverCropAnchor {
-        layoutStore.coverCropAnchor(forBookID: book.id) ?? preferences.smartLibraryCoverCropAnchor
-    }
-
     /// 1 枠のおおよその高さ(表紙の高さ + 下の文字2行)。ホイール1ノッチのスクロール量と帳簿の下限セル数が使う。
     ///
     /// 実測ではなく見積もりである(`ThumbnailGridView.gridRowHeight` と同じ理由: 行の高さは LazyVGrid が
@@ -1183,7 +1192,12 @@ struct SmartLibraryContent: View {
         let style = { (first: SmartBook?, isContextTarget: Bool) in
             SmartCoverStyle(
                 shape: preferences.smartLibraryCoverShape, fit: preferences.smartLibraryCoverFit,
-                cropAnchor: first.map(cropAnchor(for:)) ?? .center,
+                // その本の表紙を切るときに残す位置(2026-09-23、利用者の要望)。ライブラリと同じく**本ごとの指定
+                // (`BookLayoutSettings.coverCropAnchor`)があればそれ、無ければ環境設定の既定**(ライブラリでは既定がライブラリの設定)。
+                // 本ごとの指定の列はライブラリと共有 ―― 1 冊の表紙の見せ方は、どこに並べても同じ所を残す。
+                cropAnchor: first.map {
+                    layoutStore.coverCropAnchor(forBookID: $0.id) ?? preferences.smartLibraryCoverCropAnchor
+                } ?? .center,
                 isSelected: context.isSelected, isFocused: context.isFocused, isContextTarget: isContextTarget,
                 savesToDisk: !appState.isPrivateWindow, onImageRetained: { context.onImageRetained($0, 1) }
             )
@@ -1196,7 +1210,15 @@ struct SmartLibraryContent: View {
                 .onTapGesture(perform: context.onClick)
                 .contextMenuHover(id: item.id, in: context.contextHighlight)
                 // Finder などへ運ぶと本がコピーされる(2026-09-23。HomeBookTransfer.swift の冒頭)。
-                .homeBookDragSource { beginDrag(from: item) }
+                .homeBookDragSource {
+                    // 表紙を引きずり始めた。右クリックと同じく、選んでいる本を掴んだなら選んだ本の全部を運ぶ(束は運ばない)。
+                    // 在るかは確かめない ―― ドラッグは出来事の中で始めるので待てない(無ければ落とした先が断る)。
+                    let books = Self.books(in: state.contextTargets(for: item))
+                    HomeBookDragSource.begin(
+                        books: books.map { ($0.url, $0.kind == .folder) },
+                        appState: appState
+                    )
+                }
                 .contextMenu {
                     MenuNodeItems(nodes: contextMenu(
                         clicked: item, isSingle: state.selection.isSingleContextTarget(clicked: item, among: state.gridItems),
@@ -1219,17 +1241,6 @@ struct SmartLibraryContent: View {
         switch item {
         case .book(let book): open(book)
         case .group(_, let name, _): state.openedGroup = name
-        }
-    }
-
-    /// 「本の書き出し」▸ 形式。
-    private func startExport(_ book: SmartBook, format: BookExportFormat) {
-        guard exportRequest == nil else { return }
-        withResolvedURL(for: book) { [weak appState] url in
-            guard let appState else { return }
-            BookExportRequest.present(
-                $exportRequest, at: url, bookID: book.id, format: format, preferences: preferences,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
         }
     }
 
@@ -1311,38 +1322,35 @@ struct SmartLibraryContent: View {
             nodes.append(.item(title: title("Show in File Browser"), isEnabled: isSingle) { showInFileBrowser(book) })
         }
         nodes += [
-            .item(title: title("Get Info")) { getInfo(books()) },
+            .item(title: title("Get Info")) { withResolvedURLs(for: books()) { FinderReveal.showInfo($0) } },
             .separator,
             // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
-            .item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle) { editMetadata(book) },
+            .item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle) {
+                // 「メタデータの編集…」: その本を選んでインスペクタ(右ペイン)を出し、題の欄へ焦点を入れる(2026-09-30、利用者の指示。以前は
+                // 1 冊ぶんのシートを出していた)。表紙の面はインスペクタがスマートライブラリの形・残す位置で出す(本ごとの「切り取るときに
+                // 残す位置」をそこで選ぶ)。
+                // シークレットウインドウでは淡色(右クリック)。入口でも断る。
+                guard allowsEditing else { return }
+                let id = SmartGridItem.bookIDPrefix + book.id
+                state.setSelection([id], cursor: id)
+                home.revealInspector(editingMetadataOf: book.id)
+            },
             // 「本の書き出し」(2026-09-23。ファイルブラウザの右クリックと同じ。書き出し自体は保存データを書かないので、シークレット
             // ウインドウでも使える ―― カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
             .submenu(
                 title: title("Export Book"), isEnabled: isSingle && exportRequest == nil,
-                children: BookExportFormat.menuNodes(locale: locale) { startExport(book, format: $0) }
+                children: BookExportFormat.menuNodes(locale: locale) { format in
+                    guard exportRequest == nil else { return }
+                    withResolvedURL(for: book) { [weak appState = self.appState] url in
+                        guard let appState else { return }
+                        BookExportRequest.present(
+                            $exportRequest, at: url, bookID: book.id, format: format, preferences: preferences,
+                            bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
+                    }
+                }
             ),
         ]
         return nodes
-    }
-
-    /// メニューバーから、選んでいる本を Finder / ファイルブラウザで表示する。在るかの確かめは右クリックと同じ(withResolvedURL)。
-    private func handleBookMenuRequest() {
-        guard let kind = home.takeMenuRequest(where: {
-            switch $0 {
-            case .showSmartBookInFinder, .showSmartBookInFileBrowser: true
-            default: false
-            }
-        }) else { return }
-        switch kind {
-        case .showSmartBookInFinder(let path):
-            guard let book = catalog.books.first(where: { $0.id == path }) else { return }
-            showInFinder([book])
-        case .showSmartBookInFileBrowser(let path):
-            guard revealInFileBrowser.isFeatureEnabled, let book = catalog.books.first(where: { $0.id == path }) else { return }
-            showInFileBrowser(book)
-        default:
-            break
-        }
     }
 
     // MARK: コレクション・コピー・ドラッグ(2026-09-23、利用者の指示)
@@ -1385,16 +1393,6 @@ struct SmartLibraryContent: View {
         }
     }
 
-    /// 表紙を引きずり始めた。右クリックと同じく、選んでいる本を掴んだなら選んだ本の全部を運ぶ(束は運ばない)。
-    /// 在るかは確かめない ―― ドラッグは出来事の中で始めるので待てない(無ければ落とした先が断る)。
-    private func beginDrag(from item: SmartGridItem) {
-        let books = Self.books(in: state.contextTargets(for: item))
-        HomeBookDragSource.begin(
-            books: books.map { ($0.url, $0.kind == .folder) },
-            appState: appState
-        )
-    }
-
     private static func books(in items: [SmartGridItem]) -> [SmartBook] {
         items.compactMap { item in
             if case .book(let book) = item { return book }
@@ -1418,21 +1416,6 @@ struct SmartLibraryContent: View {
 
     private func showInFileBrowser(_ book: SmartBook) {
         withResolvedURL(for: book) { revealInFileBrowser($0) }
-    }
-
-    private func getInfo(_ books: [SmartBook]) {
-        withResolvedURLs(for: books) { FinderReveal.showInfo($0) }
-    }
-
-    /// 「メタデータの編集…」: その本を選んでインスペクタ(右ペイン)を出し、題の欄へ焦点を入れる(2026-09-30、利用者の指示。以前は
-    /// 1 冊ぶんのシートを出していた)。表紙の面はインスペクタがスマートライブラリの形・残す位置で出す(本ごとの「切り取るときに
-    /// 残す位置」をそこで選ぶ)。
-    private func editMetadata(_ book: SmartBook) {
-        // シークレットウインドウでは淡色(右クリック)。入口でも断る。
-        guard allowsEditing else { return }
-        let id = SmartGridItem.bookIDPrefix + book.id
-        state.setSelection([id], cursor: id)
-        home.revealInspector(editingMetadataOf: book.id)
     }
 
     /// リスト表示(`SmartLibraryListView`。束は疑似的なフォルダ)。選択・並べ替え・束の出入りはグリッドと同じ状態を使う。

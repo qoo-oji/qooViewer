@@ -25,12 +25,12 @@ nonisolated struct RecordFaults: Sendable {
 }
 
 nonisolated final class RecordExecutor: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "qooViewer.records", qos: .userInitiated)
+    let queue = DispatchQueue(label: "qooViewer.records", qos: .userInitiated)
     /// 保存の後に容れ物が解放されないよう、実行者と同じだけ生かしておく(ViewerViewModel.releaseResources の経緯)。
     private let container: ModelContainer
     private let faults: RecordFaults
     // ここから下は `queue` の上でだけ触る。
-    private var context: ModelContext!
+    private(set) var context: ModelContext!
     /// 表(行の型)ごとの、窓口の id → モデル。窓口の写し(`Table`)と同じ行を指す。
     private var models: [ObjectIdentifier: [RecordID: any PersistentModel]] = [:]
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "qooViewer", category: "Records")
@@ -86,11 +86,6 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
     /// 送った仕事が済むのを待ち、残った変更を保存する。保存できたか(保存するものが無ければ true)。
     func waitForWrites() -> Bool {
         queue.sync { saveIfChanged() }
-    }
-
-    /// テストだけが使う: このキューの上でコンテキストを渡す(`Records.withStoreContextForTesting`)。
-    func withContext<T>(_ body: (ModelContext) throws -> T) rethrows -> T {
-        try queue.sync { try body(context) }
     }
 
     // MARK: 送る口(メインは待たない)

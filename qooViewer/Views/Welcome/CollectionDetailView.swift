@@ -89,34 +89,6 @@ struct CollectionDetailView: View {
         let reason: BookOpenFailure
     }
 
-    private func presentMissingBook() {
-        guard let missing = missingBook else { return }
-        // Finder のエイリアスの元が見つからないときのアラートと同じく、題 1 文で本の名前と理由を言い、本文は付けない(docs/09)。
-        let alert = NSAlert(missing.reason.dialogTitle(name: missing.title, locale: locale), "", .plain(locale.text("OK")))
-        // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
-        // (当時のお気に入りが見つからないときのアラートと同じ判断)。
-        // フォルダと同期しているコレクションでも出さない(手では外せない。見つからない本は同期の確認の一覧で尋ねる)。
-        let canRemove = allowsEditing && !collection.isSynced
-        if canRemove {
-            let remove = alert.addButton(withTitle: locale.text("Remove from Collection"))
-            remove.hasDestructiveAction = true
-        }
-        let response = WindowSheet.runAsFinderDialog(alert)
-        if response == .alertSecondButtonReturn, canRemove,
-           let item = collectionStore.item(withID: missing.id) {
-            // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。その間に同期を始めたコレクションからは
-            // 外さない(手では外せない ―― 理由を知らせる)。
-            let owner = item.collectionID.flatMap { collectionStore.collection(withID: $0) }
-            if owner?.isSynced == true {
-                appState.postViewerNotice(
-                    CollectionStore.syncedRemoveRefusal(collectionName: owner?.name ?? "", locale: locale))
-            } else {
-                DataUndoStack.removeItems([item], in: collectionStore, recordingOn: dataUndo)
-            }
-        }
-        missingBook = nil
-    }
-
     /// 検索欄の文字列を照合できる形にしたもの。空欄ならnil(絞り込まない)。
     private var searchQuery: LibrarySearchQuery? {
         LibrarySearchQuery(state.searchText)
@@ -154,7 +126,33 @@ struct CollectionDetailView: View {
         }
         // Finder のエイリアスの元が見つからないときと同じ、ウインドウから切り離したダイアログ(右の「OK」が既定、左に赤い
         // 「コレクションから削除」。docs/09「ダイアログとシートの作法」)。
-        .task(id: missingBook?.id) { presentMissingBook() }
+        .task(id: missingBook?.id) {
+            guard let missing = missingBook else { return }
+            // Finder のエイリアスの元が見つからないときのアラートと同じく、題 1 文で本の名前と理由を言い、本文は付けない(docs/09)。
+            let alert = NSAlert(missing.reason.dialogTitle(name: missing.title, locale: locale), "", .plain(locale.text("OK")))
+            // 削除はDBへの書き込みなので、シークレットウインドウでは出さない
+            // (当時のお気に入りが見つからないときのアラートと同じ判断)。
+            // フォルダと同期しているコレクションでも出さない(手では外せない。見つからない本は同期の確認の一覧で尋ねる)。
+            let canRemove = allowsEditing && !collection.isSynced
+            if canRemove {
+                let remove = alert.addButton(withTitle: locale.text("Remove from Collection"))
+                remove.hasDestructiveAction = true
+            }
+            let response = WindowSheet.runAsFinderDialog(alert)
+            if response == .alertSecondButtonReturn, canRemove,
+               let item = collectionStore.item(withID: missing.id) {
+                // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。その間に同期を始めたコレクションからは
+                // 外さない(手では外せない ―― 理由を知らせる)。
+                let owner = item.collectionID.flatMap { collectionStore.collection(withID: $0) }
+                if owner?.isSynced == true {
+                    appState.postViewerNotice(
+                        CollectionStore.syncedRemoveRefusal(collectionName: owner?.name ?? "", locale: locale))
+                } else {
+                    DataUndoStack.removeItems([item], in: collectionStore, recordingOn: dataUndo)
+                }
+            }
+            missingBook = nil
+        }
         // 並びが変わったら選択を並びに絞る(WelcomeLibraryState.showItems。監査 H-1)。本を開いて戻ったときも一度通す(initial)。
         .onChange(of: items.map(\.id), initial: true) { _, order in
             state.showItems(order)
@@ -165,36 +163,32 @@ struct CollectionDetailView: View {
         .onAppear { autoFolderScanner.scheduleScan() }
         // メニューバーの「ホーム」メニューから(WelcomeLibraryState.menuRequestのコメント)。右クリック・ゴミ箱と同じ経路で開く。
         .onChange(of: state.menuRequest) { _, _ in
-            handleMenuRequest()
-        }
-    }
-
-    private func handleMenuRequest() {
-        guard let kind = state.takeMenuRequest(where: {
-            switch $0 {
-            case .renameCollection(let id): id == collection.id
-            case .deleteCollections(let ids): ids == [collection.id]
-            case .removeItems, .focusSearch, .showSettings, .showItemInFinder, .showItemInFileBrowser: true
-            default: false
+            guard let kind = state.takeMenuRequest(where: {
+                switch $0 {
+                case .renameCollection(let id): id == collection.id
+                case .deleteCollections(let ids): ids == [collection.id]
+                case .removeItems, .focusSearch, .showSettings, .showItemInFinder, .showItemInFileBrowser: true
+                default: false
+                }
+            }) else { return }
+            switch kind {
+            case .showSettings where allowsEditing:
+                isShowingSettings = true
+            case .renameCollection where allowsEditing:
+                isRenaming = true
+            case .deleteCollections where allowsEditing:
+                isDeletingCollection = true
+            case .removeItems(let ids) where allowsEditing:
+                removeItems(ids)
+            case .focusSearch:
+                isSearchFocused = true
+            case .showItemInFinder(let id):
+                withExistingURL(ofItemWithID: id) { FinderReveal.reveal($0) }
+            case .showItemInFileBrowser(let id):
+                withExistingURL(ofItemWithID: id) { revealInFileBrowser($0) }
+            default:
+                break
             }
-        }) else { return }
-        switch kind {
-        case .showSettings where allowsEditing:
-            isShowingSettings = true
-        case .renameCollection where allowsEditing:
-            isRenaming = true
-        case .deleteCollections where allowsEditing:
-            isDeletingCollection = true
-        case .removeItems(let ids) where allowsEditing:
-            removeItems(ids)
-        case .focusSearch:
-            isSearchFocused = true
-        case .showItemInFinder(let id):
-            withExistingURL(ofItemWithID: id) { FinderReveal.reveal($0) }
-        case .showItemInFileBrowser(let id):
-            withExistingURL(ofItemWithID: id) { revealInFileBrowser($0) }
-        default:
-            break
         }
     }
 
@@ -390,7 +384,13 @@ struct CollectionDetailView: View {
         )
         // 「編集」▸「コピー」(⌘C。2026-09-23、利用者の指示)。選んでいる本をコピーする(2026-09-27 からは編集モードに関係なく)。
         .onCommand(#selector(NSText.copy(_:))) {
-            copySelectedItems()
+            // 「編集」▸「コピー」(⌘C)。選んでいる本(いま出ているぶん)。選んでいなければ鳴らす。
+            let targets = items.filter { state.itemSelection.contains($0.id) }
+            guard !targets.isEmpty else {
+                UserFeedback.beep()
+                return
+            }
+            copy(targets)
         }
         // 右クリックの「本の書き出し」(2026-09-23)。ほかのシートとは別の階層に付ける ―― 同じビューに2つの.sheetを重ねると、
         // 片方しか出ないことがある(SwiftUIの既知の癖)。
@@ -428,6 +428,10 @@ struct CollectionDetailView: View {
             cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: state.coverSize),
             style: .continuous
         )
+        let caption = caption(for: item)
+        // セルを指したときの説明。ファイル名に加え、カバーの下にタイトルを出していればその全体も(1 行で中間を省略しているので、
+        // 省略されたタイトルの全体を見る手段がほかに無い。2026-10-12 ―― 以前はファイル名だけだった)。
+        let help = if let caption, caption != item.title { caption + "\n" + item.title } else { item.title }
         return VStack(spacing: 4) {
             CollectionCoverThumbnail(
                 item: item,
@@ -456,7 +460,7 @@ struct CollectionDetailView: View {
 
             // カバーの下の文字(設定が「表示しない」なら行ごと出さない)。すりガラス面に
             // 直接置く文字なので輪郭が要る(CLAUDE.mdの表)。
-            if let caption = caption(for: item) {
+            if let caption {
                 Text(caption)
                     .font(.system(size: appearance.collectionCoverCaptionFontSize))
                     .lineLimit(1)
@@ -465,12 +469,31 @@ struct CollectionDetailView: View {
             }
         }
         .contentShape(Rectangle())
-        .toolTip(help(for: item))
+        .toolTip(help)
         // クリックで選び、ダブルクリックで開く(HomeGridInteraction。編集モードでも同じ)。
         .onTapGesture(perform: context.onClick)
         .contextMenuHover(id: item.id.uuidString, in: context.contextHighlight)
         // Finder などへ運ぶと本がコピーされる(2026-09-23、利用者の指示。HomeBookTransfer.swift の冒頭)。
-        .homeBookDragSource { beginDrag(from: item) }
+        .homeBookDragSource {
+            // カバーを引きずり始めた。右クリックと同じく、選んでいる本を掴んだなら選んだ本の全部を運ぶ(contextTargets)。
+            //
+            // **ここではファイルに触らない**(2026-09-23 の 3 回目の監査の中 8)。ドラッグは出来事の中で始めるので待てず、以前はここで
+            // 選んだ全冊のブックマークの解決と実在確認をメインで行い、1 冊も見つからないとマウスが動くたびにやり直した(寝ている NAS の
+            // 本を選んで引きずると固まった)。いまは実在確認(`CollectionStore.scheduleExistenceRefresh`。メインの外)が控えた場所を使う:
+            // 見つかっている本はその URL(ブックマークを解いた URL なので、スコープを開ける)、まだ確かめていない本は記録したパス、
+            // 見つからない・繋がっていないボリュームの本は運ばない。
+            guard !HomeBookDragSource.isDragging else { return }
+            let urls = contextTargets(for: item).compactMap { target -> URL? in
+                // まだ確かめていない本は記録したパスから作るだけ ―― `URL(fileURLWithPath:)`(isDirectory 無し)はここで lstat していた
+                // (2026-10-06 の応答性の点検 R3-13)。
+                guard let location = collectionStore.cachedLocation(for: target) else { return URL(filePath: target.bookID) }
+                return location.url
+            }
+            HomeBookDragSource.begin(
+                books: urls.map { ($0, BookFileName.looksLikeFolderBook($0.path)) },
+                scopedURLs: urls, appState: appState
+            )
+        }
         .contextMenu {
             // 相手(表示中 ∩ 選択)は押したときに求める。メニューの中身はセルの body と一緒に組まれるので、ここで求めると
             // すべて選択の後は見えているセルの数 × 全冊の絞り込みになった(2026-10-05 の効率の監査 B8)。
@@ -494,7 +517,14 @@ struct CollectionDetailView: View {
             )
             .disabled(!isSingle)
             MenuNodeItems(nodes: [HomeBookOpenWith.menuNode(forBookAt: item.bookID, isEnabled: isSingle, locale: locale) { [id = item.id] in
-                openItem(id, withApplicationAt: $0)
+                // 選んだアプリで本を開く。コレクションが持つのはセキュリティスコープ付きのブックマークなので、スコープを開けたまま
+                // 渡し、アプリが受け取り終えてから閉じる(開けていないと、サンドボックスが相手のアプリへ読み取りの許可を渡せない)。
+                // 失敗はアラートで知らせる(HomeBookOpenWith.open。スマートライブラリの右クリックと共有)。
+                let application = $0
+                guard let item = collectionStore.item(withID: id) else { return }
+                withExistingURL(of: item) { url in
+                    HomeBookOpenWith.open(url, withApplicationAt: application, locale: locale)
+                }
             }])
             Divider()
             // 「コピー」(2026-09-23、利用者の指示)。選んだ本をまとめてコピーできる(Finder へ貼るとコピーになる)。
@@ -528,7 +558,18 @@ struct CollectionDetailView: View {
             .disabled(!allowsEditing || !isSingle)
             // 「本の書き出し」(2026-09-23、ファイルブラウザ・ビューアの右クリックと同じ)。書き出し自体は保存データを書かないので、
             // シークレットウインドウでも使える(カバーの選択は淡色、ページ一覧のディスクキャッシュも読み書きしない)。
-            BookExportMenu(isEnabled: isSingle && exportRequest == nil) { format in startExport(item.id, format: format) }
+            BookExportMenu(isEnabled: isSingle && exportRequest == nil) { format in
+                // 「本の書き出し」▸ 形式。
+                // 本はブックマークから解決した URL で渡す(書き出しがスコープを開けて読む。BookExportViewModel.runExport)。
+                let itemID = item.id
+                guard exportRequest == nil, let item = collectionStore.item(withID: itemID) else { return }
+                let bookID = item.bookID
+                withExistingURL(of: item) { url in
+                    BookExportRequest.present(
+                        $exportRequest, at: url, bookID: bookID, format: format, preferences: preferences,
+                        bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
+                }
+            }
             // コレクションから外す操作は、いつでも出す(2026-12-05 に編集モードを無くした。確認は出さず、⌘Z で取り消せる)。
             // 書き込みなので、シークレットウインドウでは淡色。フォルダと同期しているコレクションでも淡色(手では外せない)。
             //
@@ -544,41 +585,7 @@ struct CollectionDetailView: View {
         }
     }
 
-    // MARK: - このアプリケーションで開く
-
-    /// 選んだアプリで本を開く。コレクションが持つのはセキュリティスコープ付きのブックマークなので、スコープを開けたまま
-    /// 渡し、アプリが受け取り終えてから閉じる(開けていないと、サンドボックスが相手のアプリへ読み取りの許可を渡せない)。
-    /// 失敗はアラートで知らせる(HomeBookOpenWith.open。スマートライブラリの右クリックと共有)。
-    private func openItem(_ itemID: UUID, withApplicationAt application: URL) {
-        guard let item = collectionStore.item(withID: itemID) else { return }
-        withExistingURL(of: item) { url in
-            HomeBookOpenWith.open(url, withApplicationAt: application, locale: locale)
-        }
-    }
-
-    /// 「本の書き出し」▸ 形式。
-    /// 本はブックマークから解決した URL で渡す(書き出しがスコープを開けて読む。BookExportViewModel.runExport)。
-    private func startExport(_ itemID: UUID, format: BookExportFormat) {
-        guard exportRequest == nil, let item = collectionStore.item(withID: itemID) else { return }
-        let bookID = item.bookID
-        withExistingURL(of: item) { url in
-            BookExportRequest.present(
-                $exportRequest, at: url, bookID: bookID, format: format, preferences: preferences,
-                bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
-        }
-    }
-
     // MARK: - コピー・ドラッグ(2026-09-23)
-
-    /// 「編集」▸「コピー」(⌘C)。選んでいる本(いま出ているぶん)。選んでいなければ鳴らす。
-    private func copySelectedItems() {
-        let targets = items.filter { state.itemSelection.contains($0.id) }
-        guard !targets.isEmpty else {
-            UserFeedback.beep()
-            return
-        }
-        copy(targets)
-    }
 
     /// 本の実体をペーストボードへ(HomeBookPasteboard)。見つかった本だけを載せる。
     private func copy(_ targets: [CollectionItemRow]) {
@@ -586,52 +593,20 @@ struct CollectionDetailView: View {
         locate(targets) { [weak appState] in HomeBookPasteboard.copy($0, scopedURLs: $0, fileBrowser: appState?.fileBrowser) }
     }
 
-    /// カバーを引きずり始めた。右クリックと同じく、選んでいる本を掴んだなら選んだ本の全部を運ぶ(contextTargets)。
-    ///
-    /// **ここではファイルに触らない**(2026-09-23 の 3 回目の監査の中 8)。ドラッグは出来事の中で始めるので待てず、以前はここで
-    /// 選んだ全冊のブックマークの解決と実在確認をメインで行い、1 冊も見つからないとマウスが動くたびにやり直した(寝ている NAS の
-    /// 本を選んで引きずると固まった)。いまは実在確認(`CollectionStore.scheduleExistenceRefresh`。メインの外)が控えた場所を使う:
-    /// 見つかっている本はその URL(ブックマークを解いた URL なので、スコープを開ける)、まだ確かめていない本は記録したパス、
-    /// 見つからない・繋がっていないボリュームの本は運ばない。
-    private func beginDrag(from item: CollectionItemRow) {
-        guard !HomeBookDragSource.isDragging else { return }
-        let urls = contextTargets(for: item).compactMap { target -> URL? in
-            // まだ確かめていない本は記録したパスから作るだけ ―― `URL(fileURLWithPath:)`(isDirectory 無し)はここで lstat していた
-            // (2026-10-06 の応答性の点検 R3-13)。
-            guard let location = collectionStore.cachedLocation(for: target) else { return URL(filePath: target.bookID) }
-            return location.url
-        }
-        HomeBookDragSource.begin(
-            books: urls.map { ($0, BookFileName.looksLikeFolderBook($0.path)) },
-            scopedURLs: urls, appState: appState
-        )
-    }
-
     /// カバーの下に出す文字。設定が「表示しない」(既定)ならnilで、行そのものを出さない。
     private func caption(for item: CollectionItemRow) -> String? {
         switch appearance.collectionCoverCaptionStyle {
         case .none: return nil
         case .fileName: return item.title
-        case .title: return metadataTitle(for: item)
+        // 「メタデータの編集」がこの本に出すのと同じタイトル(登録済みならDBの値、未登録なら
+        // ファイル名からの推測値。決め方はBookTitleResolverの型コメント参照)。
+        //
+        // 以前はここで毎回その場で推測していた ―― 1冊ぶんならメインアクター上でも一瞬で終わり、
+        // LazyVGridが組み立てるのは見えているセルだけだったため。並び順に「タイトル」が増えて
+        // (ユーザー要望 2026-09-10)、見えていない本ぶんも要るようになったので、覚えておく役を
+        // BookTitleResolverへ移した。**表示と並べ替えが同じ関数を通る**ようにもなる。
+        case .title: return collectionStore.titleResolver.title(forBookID: item.bookID)
         }
-    }
-
-    /// セルを指したときの説明。ファイル名に加え、カバーの下にタイトルを出していればその全体も(1 行で中間を省略しているので、
-    /// 省略されたタイトルの全体を見る手段がほかに無い。2026-10-12 ―― 以前はファイル名だけだった)。
-    private func help(for item: CollectionItemRow) -> String {
-        guard let caption = caption(for: item), caption != item.title else { return item.title }
-        return caption + "\n" + item.title
-    }
-
-    /// 「メタデータの編集」がこの本に出すのと同じタイトル(登録済みならDBの値、未登録なら
-    /// ファイル名からの推測値。決め方はBookTitleResolverの型コメント参照)。
-    ///
-    /// 以前はここで毎回その場で推測していた ―― 1冊ぶんならメインアクター上でも一瞬で終わり、
-    /// LazyVGridが組み立てるのは見えているセルだけだったため。並び順に「タイトル」が増えて
-    /// (ユーザー要望 2026-09-10)、見えていない本ぶんも要るようになったので、覚えておく役を
-    /// BookTitleResolverへ移した。**表示と並べ替えが同じ関数を通る**ようにもなる。
-    private func metadataTitle(for item: CollectionItemRow) -> String {
-        collectionStore.titleResolver.title(forBookID: item.bookID)
     }
 
     private func contextTargets(for item: CollectionItemRow) -> [CollectionItemRow] {

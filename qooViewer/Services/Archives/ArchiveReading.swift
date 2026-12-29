@@ -60,7 +60,7 @@ protocol ArchiveReading {
     /// 用途(PageLoader.pageSize/pageImageInfo)向け。
     ///
     /// 画像1枚を丸ごと伸長するコストは、ページ数ぶん積み上がると無視できない
-    /// (ViewerViewModel.warmUpWideImageCacheForEntireBookは本を開いた直後に全ページの
+    /// (ViewerViewModel.initは本を開いた直後に全ページの
     /// 縦横比を調べる)。実際に必要なのは先頭のごく一部だけなので、途中で打ち切れる形式では
     /// 打ち切る。
     ///
@@ -231,8 +231,8 @@ nonisolated func isExcludedArchiveEntry(_ path: String) -> Bool {
 }
 
 /// PDFファイルかどうか。PDFは中身を展開するアーカイブではなく、1ファイルの中に複数ページを
-/// 直接持つ形式のため、アーカイブ(archiveExtensions)とは別に扱う(BookLoader.loadPDF、
-/// PageLoader.renderPDFPage参照)。
+/// 直接持つ形式のため、アーカイブ(archiveExtensions)とは別に扱う(BookLoader.load、
+/// PageLoader.decodedImage参照)。
 nonisolated func isPDFFile(_ path: String) -> Bool {
     (path as NSString).pathExtension.lowercased() == "pdf"
 }
@@ -240,7 +240,7 @@ nonisolated func isPDFFile(_ path: String) -> Bool {
 /// EPUBファイルかどうか。EPUB自体はzipコンテナ(=archiveExtensionsのzip/cbzと読み出し方法は
 /// 共通)だが、「zip内の画像ファイルを名前順に並べる」だけのcbz/cbrとは異なり、
 /// container.xml/package documentが定義する正しい読み順(spine)を解決する必要があるため、
-/// archiveExtensionsには含めず、BookLoader.loadEpubという専用の読み込み経路にしている
+/// archiveExtensionsには含めず、BookLoader.loadという専用の読み込み経路にしている
 /// (詳細はEpubStructureResolver.swift参照)。
 nonisolated func isEpubFile(_ path: String) -> Bool {
     (path as NSString).pathExtension.lowercased() == "epub"
@@ -275,7 +275,7 @@ nonisolated enum ArchiveKind {
 /// ファイル名の拡張子から書庫の形式を返す。書庫ではない(対応していない)ならnil。
 ///
 /// EPUBをzip扱いにしているのは、EPUB自体がzipコンテナで読み出し方法が同じだから
-/// (ページの読み順の解決はBookLoader.loadEpub/EpubStructureResolver側の責務で、
+/// (ページの読み順の解決はBookLoader.load/EpubStructureResolver側の責務で、
 /// ここでは単なるzip展開として扱ってよい)。
 nonisolated func archiveKind(forFileName fileName: String) -> ArchiveKind? {
     switch (fileName as NSString).pathExtension.lowercased() {
@@ -328,7 +328,15 @@ nonisolated func makeArchiveReader(for url: URL, stagesWholeFile: Bool = false) 
 /// 書庫ではページが増えて読めないページになる・末尾に 64KB を超えるゴミが付いた zip は開けない・Info-ZIP Unicode Path 拡張欄の
 /// 名前を推定より優先する)だけ。
 nonisolated func makeArchiveReader(kind: ArchiveKind, url: URL, stagesWholeFile: Bool = false) throws -> ArchiveReading {
-    try makeArchiveReader(kind: kind, file: FileSystem.openForReading(url, expectsToReadAll: stagesWholeFile))
+    let file = try FileSystem.openForReading(url, expectsToReadAll: stagesWholeFile)
+    switch kind {
+    case .zip:
+        return try CentralDirectoryZipReader(file: file)
+    case .sevenZip:
+        return try SevenZipArchiveReader(file: file)
+    case .rar:
+        return try RarArchiveReader(file: file)
+    }
 }
 
 /// メモリ上のDataから書庫を開く(入れ子の書庫用。NestedArchiveResolver.materialize参照)。
@@ -347,18 +355,6 @@ nonisolated func makeArchiveReader(kind: ArchiveKind, data: Data) throws -> Arch
         return try SevenZipArchiveReader(data: data)
     case .rar:
         return try RarArchiveReader(data: data)
-    }
-}
-
-/// 窓口の読み手から書庫を開く(ディスク上の書庫は上の `makeArchiveReader(kind:url:stagesWholeFile:)` から)。
-private nonisolated func makeArchiveReader(kind: ArchiveKind, file: ReadableFile) throws -> ArchiveReading {
-    switch kind {
-    case .zip:
-        return try CentralDirectoryZipReader(file: file)
-    case .sevenZip:
-        return try SevenZipArchiveReader(file: file)
-    case .rar:
-        return try RarArchiveReader(file: file)
     }
 }
 

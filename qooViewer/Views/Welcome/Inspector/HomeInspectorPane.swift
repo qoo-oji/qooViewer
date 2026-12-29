@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// ホームの右ペイン「インスペクタ」(2026-09-30、利用者の要望)。Finder のプレビュー(右ペイン)と同じ位置付けで、中央の一覧で
 /// 選んでいるものを見せる。
@@ -60,7 +61,69 @@ struct HomeInspectorPane: View {
             WelcomeSeparator(axis: .horizontal)
             switch home.inspectorMode {
             case .info:
-                content(for: subject, width: max(0, paneWidth - Self.horizontalPadding * 2))
+                let width = max(0, paneWidth - Self.horizontalPadding * 2)
+                Group {
+                    switch subject {
+                    case .none:
+                        PaneMessage(text: Text("No Selection"))
+                    case .multiple(let count):
+                        PaneMessage(systemImage: "square.on.square", text: Text(verbatim: locale.text("%lld items", count)))
+                    case .fileBrowserEntry(let entry, let effective, let currentFolder):
+                        HomeInspectorScroll {
+                            HomeInspectorFileBrowserItem(
+                                entry: entry, effective: effective, currentFolder: currentFolder, width: width,
+                                allowsEditing: allowsEditing, home: home
+                            )
+                        }
+                        .id(entry.id)
+                    case .smartBook(let book):
+                        HomeInspectorScroll {
+                            HomeInspectorBookView(
+                                book: .smart(book), width: width, allowsEditing: allowsEditing, home: home
+                            )
+                        }
+                        .id(book.id)
+                    case .smartGroup(let name, let bookCount):
+                        HomeInspectorScroll {
+                            VStack(spacing: 12) {
+                                Image(systemName: "books.vertical")
+                                    .font(.system(size: 56, weight: .light))
+                                    .foregroundStyle(.secondary)
+                                    .panelOutlinedContent()
+                                    .frame(height: 110)
+                                HomeInspectorTitle(
+                                    name: name,
+                                    subtitle: locale.text("%lld books", bookCount)
+                                )
+                            }
+                        }
+                        .id(name)
+                    case .collectionItem(let id):
+                        // モデルは渡さず id と本の id だけ(別のウインドウが外すと、持っていたモデルを読んで落ちる ―― 以前のシートの
+                        // 監査 2026-09-09。本の面は描くたびに id から引き直す)。
+                        if let item = collectionStore.item(withID: id) {
+                            HomeInspectorScroll {
+                                HomeInspectorBookView(
+                                    book: .collectionItem(id: id, bookID: item.bookID), width: width, allowsEditing: allowsEditing,
+                                    home: home
+                                )
+                            }
+                            .id(id)
+                        } else {
+                            PaneMessage(text: Text("No Selection"))
+                        }
+                    case .collection(let id):
+                        if let collection = collectionStore.collection(withID: id),
+                           let library = collection.libraryID.flatMap({ collectionStore.library(withID: $0) }) {
+                            HomeInspectorScroll {
+                                HomeInspectorCollectionView(collection: collection, library: library, width: width, home: home)
+                            }
+                            .id(id)
+                        } else {
+                            PaneMessage(text: Text("No Selection"))
+                        }
+                    }
+                }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .resources:
                 // ホームの画面にはこのウインドウの本が無いので、「この本」の詳しい行は出ない(ほかのウインドウの本は
@@ -71,10 +134,35 @@ struct HomeInspectorPane: View {
         }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
-            // 余白のクリックで入力欄を離れる(欄を離れたときに書き、足したまま空の入力欄を消すため。
-            // releasesFieldFocusOnBackgroundClick のコメント)。
-            .releasesFieldFocusOnBackgroundClick()
-            .homeInspectorDropTarget(coverDrop, appState: appState)
+            // この領域の中の**入力を受けない所**(余白・文字・絵)をクリックしたら、この領域の中で編集中の入力欄のフォーカスを外す。
+            //
+            // ホームのインスペクタのメタデータの欄は、欄を離れたときに書き、「＋」で足したまま空の入力欄は離れたときに消す
+            // (HomeInspectorMetadataSection)。ところが AppKit は、クリックされたビューがファーストレスポンダを受け取れるときしか
+            // フォーカスを移さないので、インスペクタの余白をクリックしても入力欄のフォーカスは残り、空の入力欄も消えなかった
+            // (利用者の指摘)。`FocusReleasingField` は 1 つの欄に付けてウインドウのどこのクリックでも外すが、こちらは
+            // 領域に 1 つ付け、**その領域の中のクリックだけ**を見る(一覧のクリックなどは AppKit のふつうのフォーカス移動に任せる)。
+            //
+            // ボタン・ほかの入力欄・スクロールバー(`NSControl`)と、編集中の入力欄そのもの(フィールドエディタ `NSText`)へのクリックでは
+            // 外さない ―― 「上へ」「下へ」はフォーカスのある入力欄を動かすボタンで、押す前に外すと動かす相手が無くなる。
+            // イベントは消費しない。
+            .background(ClickWatch(events: [.leftMouseDown]) { area, window, event in
+                guard area.contains(event.locationInWindow) else { return false }
+                guard let content = window.contentView, let frameView = content.superview else { return true }
+                var hit = content.hitTest(frameView.convert(event.locationInWindow, from: nil))
+                while let view = hit {
+                    if view is NSControl || view is NSText { return false }
+                    hit = view.superview
+                }
+                return true
+            })
+            // 列に付ける受け口と、表紙の枠を測る座標空間。
+            .environment(\.homeInspectorCoverDrop, coverDrop)
+            .coordinateSpace(.named(HomeInspectorCoverDrop.coordinateSpace))
+            .onDrop(of: [.fileURL], delegate: HomeInspectorDropDelegate(coverDrop: coverDrop, appState: appState))
+            // ドラッグの最中に列が消えたら(本を開いた・インスペクタを隠した)、離れた知らせが来ないことがあるので、縁の強調を下ろす。
+            .onDisappear { [weak appState] in
+                if appState?.isInnerFileDropTargeted == true { appState?.isInnerFileDropTargeted = false }
+            }
     }
 
     static let horizontalPadding: CGFloat = 14
@@ -123,70 +211,6 @@ struct HomeInspectorPane: View {
             return ids.count == 1 ? .collection(first) : .multiple(ids.count)
         case .classic:
             return .none
-        }
-    }
-
-    @ViewBuilder
-    private func content(for subject: HomeInspectorSubject, width: CGFloat) -> some View {
-        switch subject {
-        case .none:
-            PaneMessage(text: Text("No Selection"))
-        case .multiple(let count):
-            PaneMessage(systemImage: "square.on.square", text: Text(verbatim: locale.text("%lld items", count)))
-        case .fileBrowserEntry(let entry, let effective, let currentFolder):
-            HomeInspectorScroll {
-                HomeInspectorFileBrowserItem(
-                    entry: entry, effective: effective, currentFolder: currentFolder, width: width,
-                    allowsEditing: allowsEditing, home: home
-                )
-            }
-            .id(entry.id)
-        case .smartBook(let book):
-            HomeInspectorScroll {
-                HomeInspectorBookView(
-                    book: .smart(book), width: width, allowsEditing: allowsEditing, home: home
-                )
-            }
-            .id(book.id)
-        case .smartGroup(let name, let bookCount):
-            HomeInspectorScroll {
-                VStack(spacing: 12) {
-                    Image(systemName: "books.vertical")
-                        .font(.system(size: 56, weight: .light))
-                        .foregroundStyle(.secondary)
-                        .panelOutlinedContent()
-                        .frame(height: 110)
-                    HomeInspectorTitle(
-                        name: name,
-                        subtitle: locale.text("%lld books", bookCount)
-                    )
-                }
-            }
-            .id(name)
-        case .collectionItem(let id):
-            // モデルは渡さず id と本の id だけ(別のウインドウが外すと、持っていたモデルを読んで落ちる ―― 以前のシートの
-            // 監査 2026-09-09。本の面は描くたびに id から引き直す)。
-            if let item = collectionStore.item(withID: id) {
-                HomeInspectorScroll {
-                    HomeInspectorBookView(
-                        book: .collectionItem(id: id, bookID: item.bookID), width: width, allowsEditing: allowsEditing,
-                        home: home
-                    )
-                }
-                .id(id)
-            } else {
-                PaneMessage(text: Text("No Selection"))
-            }
-        case .collection(let id):
-            if let collection = collectionStore.collection(withID: id),
-               let library = collection.libraryID.flatMap({ collectionStore.library(withID: $0) }) {
-                HomeInspectorScroll {
-                    HomeInspectorCollectionView(collection: collection, library: library, width: width, home: home)
-                }
-                .id(id)
-            } else {
-                PaneMessage(text: Text("No Selection"))
-            }
         }
     }
 }
@@ -275,47 +299,43 @@ private struct HomeInspectorFileBrowserItem: View {
             }
         }
         // リンクの先が後から解けて `effective` が変わったら決め直す(一覧はリンクの先を読み込みの後で解く ―― FileBrowserState.resolveLinkTargets)。
-        .task(id: effective) { await decide() }
+        .task(id: effective) {
+            if effective.isVolume || effective.isPackage {
+                isBook = false
+            } else if !effective.isDirectory {
+                isBook = effective.isBookFile
+            } else if home.hasInspectorFocusRequest(for: effective.url.path) || bookPathConfirmedByRequest == effective.url.path {
+                // 右クリックの「メタデータの編集…」から来た: その入り口が画像フォルダであることを確かめてから頼みを置いている
+                // (FileBrowserActions.editMetadata)。読み直さない(ネットワーク越しのフォルダでも本として出せる)。
+                isBook = true
+            } else {
+                // 利用者が入っていないフォルダの中を自分から読むので、ファイルブラウザの約束に従う(docs/15「サンドボックスと TCC の約束」):
+                // ネットワーク越しのボリュームは読まない(矢印キーで選ぶたびに共有へ取りに行き、眠っている NAS では 1 つごとに 30 秒
+                // FileSystem を塞ぐ)、TCC の保護下の場所は見ているフォルダと同じ場所のときだけ(読むと許可のダイアログが出る)。
+                // 読まなかったフォルダは本でないものとして出す(右クリックの「メタデータの編集…」なら、確かめたうえで本として出る)。
+                // 判定そのものは子フォルダの中を全部読まない `ShelfFolderResolver.isSingleBookFolder`(右クリックと同じ)。
+                let url = effective.url
+                guard DirectoryProbe.mayReadUnentered(url, from: currentFolder, mountTable: FileSystem.volumes()) else {
+                    isBook = false
+                    return
+                }
+                isBook = nil
+                let result = await FileSystem.read(at: url, urgency: .soon) { ShelfFolderResolver.isSingleBookFolder(url, access: $0) } ?? false
+                guard !Task.isCancelled else { return }
+                // 調べている間に「メタデータの編集…」で本と分かっていたら、そちらを残す(欄が出て頼みを拾ったあとで消さない)。
+                isBook = result || bookPathConfirmedByRequest == url.path
+            }
+        }
         // 選んだままのフォルダに「メタデータの編集…」の頼みだけが置かれたときも本として出し直す。選択が変わらないので
         // `effective` も変わらず、上の決め直しは走らない(2026-10-01 のレビュー: ネットワーク越し・TCC の保護下の画像フォルダを
         // 選んだまま右クリックの「メタデータの編集…」を押すと、本でない形のまま欄が出ず、頼みも拾われずに残っていた)。
         // `home` は購読しない(ほかの値の変化でこの面を描き直さない)ので、頼みだけを受け取る。
-        .onReceive(home.$inspectorFocusRequest) { _ in noteFocusRequest() }
-    }
-
-    /// 選んでいるフォルダへの頼みが来ていたら、本として出す(頼みを置いた入り口が、本であることを確かめている ―― `decide`)。
-    private func noteFocusRequest() {
-        guard effective.isDirectory, !effective.isVolume, !effective.isPackage,
-              home.hasInspectorFocusRequest(for: effective.url.path) else { return }
-        bookPathConfirmedByRequest = effective.url.path
-        if isBook != true { isBook = true }
-    }
-
-    private func decide() async {
-        if effective.isVolume || effective.isPackage {
-            isBook = false
-        } else if !effective.isDirectory {
-            isBook = effective.isBookFile
-        } else if home.hasInspectorFocusRequest(for: effective.url.path) || bookPathConfirmedByRequest == effective.url.path {
-            // 右クリックの「メタデータの編集…」から来た: その入り口が画像フォルダであることを確かめてから頼みを置いている
-            // (FileBrowserActions.editMetadata)。読み直さない(ネットワーク越しのフォルダでも本として出せる)。
-            isBook = true
-        } else {
-            // 利用者が入っていないフォルダの中を自分から読むので、ファイルブラウザの約束に従う(docs/15「サンドボックスと TCC の約束」):
-            // ネットワーク越しのボリュームは読まない(矢印キーで選ぶたびに共有へ取りに行き、眠っている NAS では 1 つごとに 30 秒
-            // FileSystem を塞ぐ)、TCC の保護下の場所は見ているフォルダと同じ場所のときだけ(読むと許可のダイアログが出る)。
-            // 読まなかったフォルダは本でないものとして出す(右クリックの「メタデータの編集…」なら、確かめたうえで本として出る)。
-            // 判定そのものは子フォルダの中を全部読まない `ShelfFolderResolver.isSingleBookFolder`(右クリックと同じ)。
-            let url = effective.url
-            guard DirectoryProbe.mayReadUnentered(url, from: currentFolder, mountTable: FileSystem.volumes()) else {
-                isBook = false
-                return
-            }
-            isBook = nil
-            let result = await FileSystem.read(at: url, urgency: .soon) { ShelfFolderResolver.isSingleBookFolder(url, access: $0) } ?? false
-            guard !Task.isCancelled else { return }
-            // 調べている間に「メタデータの編集…」で本と分かっていたら、そちらを残す(欄が出て頼みを拾ったあとで消さない)。
-            isBook = result || bookPathConfirmedByRequest == url.path
+        .onReceive(home.$inspectorFocusRequest) { _ in
+            // 選んでいるフォルダへの頼みが来ていたら、本として出す(頼みを置いた入り口が、本であることを確かめている ―― `decide`)。
+            guard effective.isDirectory, !effective.isVolume, !effective.isPackage,
+                  home.hasInspectorFocusRequest(for: effective.url.path) else { return }
+            bookPathConfirmedByRequest = effective.url.path
+            if isBook != true { isBook = true }
         }
     }
 }

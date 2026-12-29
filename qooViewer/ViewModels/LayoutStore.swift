@@ -55,7 +55,12 @@ final class LayoutStore: ObservableObject {
     init(rows: Records, coverSourceStore: CollectionCoverSourceStore = .init()) {
         self.rows = rows
         self.coverSourceStore = coverSourceStore
-        rebuildLayoutBookIDs()
+        // 起動時(init)と全件削除後にだけ使う、layoutBookIDsの全件再構築。通常の書き込み経路は
+        // refreshLayoutBookID(_:)で変更のあった1冊分だけを更新する。
+        var ids = Set(allBookLayoutSettings().filter { !$0.isBookLevelSettingEmpty }.map(\.bookID))
+        ids.formUnion(self.rows.all(PageLayoutRow.self).map(\.row.bookID))
+        ids.formUnion(self.rows.all(PageRotationRow.self).map(\.row.bookID))
+        layoutBookIDs = ids
     }
 
     /// 一緒に付け替える 3 つの表(移った先に 1 つの表でも行があれば、どれも動かさない ―― 窓口の `rekeyBooks`)。
@@ -72,15 +77,6 @@ final class LayoutStore: ObservableObject {
     /// bookLayoutSettings(forBookID:)を使うこと。
     private func allBookLayoutSettings() -> [BookLayoutRow] {
         rows.all(BookLayoutRow.self).map(\.row)
-    }
-
-    /// 起動時(init)と全件削除後にだけ使う、layoutBookIDsの全件再構築。通常の書き込み経路は
-    /// refreshLayoutBookID(_:)で変更のあった1冊分だけを更新する。
-    private func rebuildLayoutBookIDs() {
-        var ids = Set(allBookLayoutSettings().filter { !$0.isBookLevelSettingEmpty }.map(\.bookID))
-        ids.formUnion(rows.all(PageLayoutRow.self).map(\.row.bookID))
-        ids.formUnion(rows.all(PageRotationRow.self).map(\.row.bookID))
-        layoutBookIDs = ids
     }
 
     /// 1冊分のlayoutBookIDsへの所属を更新する。実際に所属が変わったときだけ代入することで、
@@ -209,7 +205,7 @@ final class LayoutStore: ObservableObject {
     /// この関数のような#Predicateでの絞り込みフェッチだけが空を返す)。#Predicateのクロージャ内で
     /// キャプチャしたローカル変数(bookID)が、比較対象のモデル側プロパティ名($0.bookID)と
     /// 同名であることが関係している可能性が高い。原因の詳細な特定はできていないが、
-    /// rebuildLayoutBookIDsと同じ「絞り込み無しで全件取得し、Swift側で振り分ける」方式に
+    /// LayoutStore.initと同じ「絞り込み無しで全件取得し、Swift側で振り分ける」方式に
     /// 統一することで確実に回避する(全件読んだ結果を bookID で引ける写しにしてあるだけで、
     /// SwiftDataへ絞り込みを任せていない点は変わらない。2026-12-14 から写しは行の窓口 `Records` が持つ)。
     func bookLayoutSettings(forBookID bookID: String) -> BookLayoutRow? {
@@ -281,11 +277,6 @@ final class LayoutStore: ObservableObject {
         return rows.insert(BookLayoutRow(bookID: bookID), anchors: anchors, recording: recording)
     }
 
-    /// その本の設定の行(無ければ作る)へ `change` を当てる(保存は窓口が書いた回の終わりに 1 回)。
-    private func updateSettings(for book: MangaBook, recording: Recording, _ change: (inout BookLayoutRow) -> Void) {
-        rows.update(BookLayoutRow.self, id: existingOrNewSettings(for: book, recording: recording), recording: recording, change)
-    }
-
     /// カバーの切り出し位置(始端/中央/終端、nil = そのライブラリの設定に従う)を本ごとに
     /// 記録する(ユーザー要望 2026-09-09。BookLayoutSettings.coverCropAnchorRawのコメント参照)。
     ///
@@ -332,7 +323,9 @@ final class LayoutStore: ObservableObject {
 
     /// 利用者が変えた本の設定を 1 つ書き、更新日を進めて知らせる。
     private func changeSettings(for book: MangaBook, recording: Recording, _ change: (inout BookLayoutRow) -> Void) {
-        updateSettings(for: book, recording: recording) {
+        rows.update(
+            BookLayoutRow.self, id: existingOrNewSettings(for: book, recording: recording), recording: recording
+        ) {
             change(&$0)
             $0.updatedAt = Date()
         }
@@ -696,7 +689,7 @@ final class LayoutStore: ObservableObject {
     // MARK: - カバー画像と表紙の分離(2026-09-11の一度きりの移行)
 
     /// 分離の移行で、絵を引き取る本(外部ファイルのカバーの指定があり、まだ棚側の指定が無い)。行を読めなければ nil。
-    /// 移行は絵をメインの外で写してから `migrateCoverSeparation` を呼ぶ(CollectionCoverExtractor.migrateShelfCoverSeparation)。
+    /// 移行は絵をメインの外で写してから `migrateCoverSeparation` を呼ぶ(CollectionCoverExtractor.prepareIfNeeded)。
     func booksAwaitingShelfCoverSeparation() -> [String]? {
         rows.allIfReadable(BookLayoutRow.self)?
             .filter { !$0.row.hasShelfCoverOverride && $0.row.externalCoverBookmarkData != nil }
@@ -1006,7 +999,7 @@ final class LayoutStore: ObservableObject {
     }
 
     /// 複数ページのページ単位設定をまとめて削除する(1回のトランザクション)。
-    /// BookLayoutEditorViewModel.applyNewOrder(ページ並べ替え確定時、隣接関係が変わった
+    /// BookLayoutEditorViewModel.movePages(ページ並べ替え確定時、隣接関係が変わった
     /// 見開き左/右の設定を削除する処理)向け。
     ///
     /// 経緯(ユーザー報告): JSONインポートで見つかったのと同じ「1件ごとにSQLiteへコミット」の
@@ -1137,7 +1130,7 @@ final class LayoutStore: ObservableObject {
     /// エラーを黙って握りつぶしていた。「あるページのレイアウトを変更すると無関係な既存のページの設定まで消えて見える」という不具合
     /// (ユーザー報告)の調査の過程で、save()自体が実は失敗しているのにtry?がそれを隠している可能性を切り分けるため、失敗時に
     /// ログを残すようにした。最終的にこの不具合の真因は、PageLayoutOverride.compositeKey/BookLayoutSettings.bookIDに付けていた
-    /// @Attribute(.unique)にあったと判明した(詳細はPageLayoutOverride.swift/BookLayoutSettings.swiftのコメント参照)。調査の途中で
+    /// @Attribute(.unique)にあったと判明した(詳細はPageLayoutOverride.swiftのコメント参照)。調査の途中で
     /// 疑った複数ウインドウ間の通知の再入(reentrancy)や複数ModelContextへの分裂は、いずれも無関係だったことが確認済み。
     /// 失敗の文言を持っていた `lastSaveErrorMessage` は、読む所が無かったので段 3 で外した(窓口のログに替えた)。
     /// 記録しなかった書き込み(`.discarded`)では何も変わっていないので知らせない(知らせを受けて書く所 ―― 表紙の作り直しの記録など ――

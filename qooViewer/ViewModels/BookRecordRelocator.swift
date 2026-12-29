@@ -52,7 +52,17 @@ final class BookRecordRelocator {
             //   フォルダを置き換えると配下の全冊のデータが戻らなかった。
             // - ゴミ箱へ行かなかった(ゴミ箱の無い場所ですぐに消した・隠し項目として残した)ものだけ、ここで消す。
             let trashed = Set(change.replacedIntoTrash.map { PlaceKey($0.from) })
-            self.eraseReplaced(change.replaced.filter { !trashed.contains(PlaceKey($0)) })
+            let replaced = change.replaced.filter { !trashed.contains(PlaceKey($0)) }
+            if !replaced.isEmpty, let collectionStore, let bookmarkStore, let layoutStore, let metadataStore {
+                let replacedKeys = Set(replaced.map { PlaceKey($0) })
+                let targets = self.knownBookIDs().filter { PlaceKey(path: $0).isAtOrUnder(anyOf: replacedKeys) }
+                if !targets.isEmpty {
+                    BookSavedDataEraser(
+                        collectionStore: collectionStore, bookmarkStore: bookmarkStore,
+                        layoutStore: layoutStore, metadataStore: metadataStore, records: self.records
+                    ).deleteAllData(forBookIDs: targets.sorted())
+                }
+            }
             let planned = change.includingTrash
             guard !planned.relocations.isEmpty else { return }
             // 付け替え終えた(または付け替える行が無かった)ことを、画面の側の bookID のために知らせる(BookRelocationNotice の
@@ -72,7 +82,13 @@ final class BookRecordRelocator {
                 known.formUnion(added)
                 let moving = added.filter { planned.relocatedPath(for: $0) != nil }
                 guard !moving.isEmpty else { break }
-                plan = plan.merging(await Self.makePlan(knownBookIDs: moving, change: planned))
+                // 2 つの計画を合わせる(`BookRecordRelocator.apply` が、計画を作っている間に増えた行のぶんを足す。2026-10-04 のレビューの R4-1)。
+                // 同じ古い bookID が両方にあれば、こちらのものを残す(同じ変更から作るので行き先は同じ)。
+                let other = await Self.makePlan(knownBookIDs: moving, change: planned)
+                plan = BookRelocationPlan(
+                    bookIDs: plan.bookIDs.merging(other.bookIDs) { mine, _ in mine },
+                    locators: plan.locators.merging(other.locators) { mine, _ in mine }
+                )
             }
             guard !plan.isEmpty else { return }
             Self.relocate(plan, bookmarkStore: self.bookmarkStore, layoutStore: self.layoutStore,
@@ -108,26 +124,30 @@ final class BookRecordRelocator {
     /// 付け替えの計画を作る(手がかりの取り直しはファイルに触るので、メインアクターの外で)。
     private static func makePlan(knownBookIDs: Set<String>, change: FileSystemChange) async -> BookRelocationPlan {
         // 手がかりの取り直しはボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
-        await FileSystem.run(urgency: .soon) { access in
-            BookRelocationPlan.make(knownBookIDs: knownBookIDs, change: change, access: access)
+        await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> BookRelocationPlan in
+            // どれかのストアに行のある本のうち、`change` で移ったものの付け替えを組む。
+            let mounts = FileSystem.volumes()
+            var bookIDs: [String: String] = [:]
+            var locators: [String: BookRowAnchors] = [:]
+            // 索引から引く(1 冊につきパスの深さぶんの辞書引き)。以前は記録のある全冊に
+            // `relocatedPath`(組の数ぶん回る)を当てていたので、2 万冊 × 2000 件の一括リネームで数十秒ぶんの CPU を使った
+            // (2026-10-05 の効率の監査 A3)。
+            let relocator = change.relocator()
+            for old in knownBookIDs {
+                guard let new = relocator.relocatedPath(for: old), new != old else { continue }
+                bookIDs[old] = new
+                let oldURL = access.fileURL(path: old), newURL = access.fileURL(path: new)
+                guard !mounts.areOnSameVolume(oldURL, newURL) else { continue }
+                // 付け替え先の手がかりは記録の共通の手順で作る。
+                locators[new] = BookRowAnchors.probe(newURL, access: access)
+            }
+            return BookRelocationPlan(bookIDs: bookIDs, locators: locators)
         }
     }
 
     /// テスト用: 計画を作り終えた直後(ストアへ当てる前)に呼ぶ。計画を作っている間にほかの画面が古い bookID へ書いた、を
     /// 起こすため(`BookRecordRelocatorTests`)。アプリでは nil。
     var afterPlanningForTesting: (@MainActor () async -> Void)?
-
-    private func eraseReplaced(_ replaced: [URL]) {
-        guard !replaced.isEmpty, let collectionStore, let bookmarkStore, let layoutStore, let metadataStore
-        else { return }
-        let replacedKeys = Set(replaced.map { PlaceKey($0) })
-        let targets = knownBookIDs().filter { PlaceKey(path: $0).isAtOrUnder(anyOf: replacedKeys) }
-        guard !targets.isEmpty else { return }
-        BookSavedDataEraser(
-            collectionStore: collectionStore, bookmarkStore: bookmarkStore,
-            layoutStore: layoutStore, metadataStore: metadataStore, records: records
-        ).deleteAllData(forBookIDs: targets.sorted())
-    }
 
     /// 本ごとの 3 つの一覧の表(`apply` が付け替える。段 11)。
     private static let bookListKinds: [any RecordRow.Type] = [RecentBookRow.self, CoverRedoRow.self, CorpusBookRow.self]

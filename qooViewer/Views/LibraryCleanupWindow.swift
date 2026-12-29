@@ -144,12 +144,47 @@ private struct LibraryCleanupContentView: View {
             // 実測して幅を決めている)。取りうる文言が有限で、後から長くなることもない列
             // なので、min/idealではなく**実測した固定幅**にする。余った幅はパス列が吸う。
             TableColumn("File") { row in
-                existenceLabel(row.existence)
+                // 元ファイルの実在。「見つからない」と「確認できない」を明確に描き分ける
+                // (LibraryCleanupViewModel.FileExistenceのコメント参照)。
+                let existence = row.existence
+                switch existence {
+                case .exists:
+                    Label("Found", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .labelStyle(.titleAndIcon)
+                        .toolTip("The original file or folder still exists.")
+                case .missing:
+                    Label("Missing", systemImage: "xmark.circle.fill")
+                        .foregroundStyle(.orange)
+                        .labelStyle(.titleAndIcon)
+                        .toolTip("The original file or folder could not be found.")
+                case .checking:
+                    // 非同期スキャンの結果待ち(LibraryCleanupViewModel.FileExistence.checking参照)。
+                    Label("Checking…", systemImage: "clock")
+                        .foregroundStyle(.secondary)
+                        .labelStyle(.titleAndIcon)
+                        .toolTip("qooViewer is still checking whether the original file or folder exists.")
+                case .unknown:
+                    Label("Unknown", systemImage: "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                        .labelStyle(.titleAndIcon)
+                        .toolTip(
+                            "qooViewer doesn't have permission to check this location, so it can't tell whether the file still exists. Granting access to the folder in Settings › Access, or connecting the volume, will let it check."
+                        )
+                }
             }
             .fixedListColumn(width: existenceColumnWidth)
 
             TableColumn("Saved Data") { row in
-                savedDataIndicators(row)
+                // この本について、どの種類のデータが保存されているかのインジケータ。
+                // 登録があるものだけを濃く描き、無いものは薄いままにする(EPUB出力ウインドウの
+                // レイアウト/ブックマークインジケータと同じ考え方)。
+                HStack(spacing: 6) {
+                    indicator("books.vertical.fill", isOn: row.collectionCount > 0, help: "Is in a collection")
+                    indicator("bookmark.fill", isOn: row.bookmarkCount > 0, help: "Has bookmarks")
+                    indicator("rectangle.split.2x1", isOn: row.hasLayout, help: "Has page layout settings")
+                    indicator("tag.fill", isOn: row.hasMetadata, help: "Has metadata")
+                }
             }
             .fixedListColumn(width: savedDataColumnWidth)
 
@@ -190,49 +225,6 @@ private struct LibraryCleanupContentView: View {
                 minWidth: 0, maxWidth: 200
             )
         )
-    }
-
-    /// 元ファイルの実在。「見つからない」と「確認できない」を明確に描き分ける
-    /// (LibraryCleanupViewModel.FileExistenceのコメント参照)。
-    @ViewBuilder
-    private func existenceLabel(_ existence: LibraryCleanupViewModel.FileExistence) -> some View {
-        switch existence {
-        case .exists:
-            Label("Found", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-                .labelStyle(.titleAndIcon)
-                .toolTip("The original file or folder still exists.")
-        case .missing:
-            Label("Missing", systemImage: "xmark.circle.fill")
-                .foregroundStyle(.orange)
-                .labelStyle(.titleAndIcon)
-                .toolTip("The original file or folder could not be found.")
-        case .checking:
-            // 非同期スキャンの結果待ち(LibraryCleanupViewModel.FileExistence.checking参照)。
-            Label("Checking…", systemImage: "clock")
-                .foregroundStyle(.secondary)
-                .labelStyle(.titleAndIcon)
-                .toolTip("qooViewer is still checking whether the original file or folder exists.")
-        case .unknown:
-            Label("Unknown", systemImage: "questionmark.circle")
-                .foregroundStyle(.secondary)
-                .labelStyle(.titleAndIcon)
-                .toolTip(
-                    "qooViewer doesn't have permission to check this location, so it can't tell whether the file still exists. Granting access to the folder in Settings › Access, or connecting the volume, will let it check."
-                )
-        }
-    }
-
-    /// この本について、どの種類のデータが保存されているかのインジケータ。
-    /// 登録があるものだけを濃く描き、無いものは薄いままにする(EPUB出力ウインドウの
-    /// レイアウト/ブックマークインジケータと同じ考え方)。
-    private func savedDataIndicators(_ row: LibraryCleanupViewModel.Row) -> some View {
-        HStack(spacing: 6) {
-            indicator("books.vertical.fill", isOn: row.collectionCount > 0, help: "Is in a collection")
-            indicator("bookmark.fill", isOn: row.bookmarkCount > 0, help: "Has bookmarks")
-            indicator("rectangle.split.2x1", isOn: row.hasLayout, help: "Has page layout settings")
-            indicator("tag.fill", isOn: row.hasMetadata, help: "Has metadata")
-        }
     }
 
     private func indicator(_ systemName: String, isOn: Bool, help: String.LocalizationValue) -> some View {

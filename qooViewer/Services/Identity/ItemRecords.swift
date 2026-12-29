@@ -134,7 +134,9 @@ struct ItemRecords {
 
     /// 識別子だけを書き足す(`register` と同じ決まり。札は付けない ―― 記録が無ければ何もしない)。
     func backfill(_ key: String, identifier: FileNodeIdentifier, recording: Recording) {
-        guard recording == .kept, let found = record(forKey: key), FileNodeIdentifier.needsBackfill(found.row.fileNodeIdentifier),
+        guard recording == .kept,
+              let found = records.rows(ItemRecordRow.self, where: \.key, equals: PlaceKey(path: key).value).first,
+              FileNodeIdentifier.needsBackfill(found.row.fileNodeIdentifier),
               found.row.fileNodeIdentifier != identifier || identifier.volumeUUID != nil else { return }
         records.update(ItemRecordRow.self, id: found.id, recording: recording) {
             $0.fileNodeIdentifier = identifier
@@ -207,7 +209,8 @@ struct ItemRecords {
                 if existing.bookmarkData == nil { existing.bookmarkData = row.bookmarkData }
                 if existing.mountVolume == nil { existing.mountVolume = row.mountVolume }
                 if existing.fileNodeIdentifier == nil { existing.fileNodeIdentifier = row.fileNodeIdentifier }
-                for owner in Self.owners(of: row) { Self.add(owner, to: &existing) }
+                let owners: [Owner] = Self.Owner.allCases.filter { row.owners.contains(",\($0.rawValue),") }
+                for owner in owners { Self.add(owner, to: &existing) }
                 working[existingID] = existing
                 working[id] = nil
                 removed.append(id)
@@ -406,19 +409,6 @@ struct ItemRecords {
             .filter { $0.fileNodeIdentifier == identifier }
     }
 
-    /// テストだけ: 記録の今の値(アプリのコードは使わない)。
-    func recordForTesting(_ key: String) -> ItemRecordRow? { record(forKey: key)?.row }
-
-    /// テストだけ: 記録を直に書き換える(古い行・マウント順の変化を作るため。アプリのコードは使わない)。
-    func updateRecordForTesting(_ key: String, _ change: (inout ItemRecordRow) -> Void) {
-        guard let found = record(forKey: key) else { return }
-        records.update(ItemRecordRow.self, id: found.id, recording: .kept, change)
-    }
-
-    private func record(forKey key: String) -> (id: RecordID, row: ItemRecordRow)? {
-        records.rows(ItemRecordRow.self, where: \.key, equals: PlaceKey(path: key).value).first
-    }
-
     /// 鍵(`PlaceKey` の値)ごとの記録。鍵ごとに窓口の索引で引く(同じ鍵の記録が 2 つあれば先に読んだもの)。
     private func records(forKeys keys: [String]) -> [String: (id: RecordID, row: ItemRecordRow)] {
         var byKey: [String: (id: RecordID, row: ItemRecordRow)] = [:]
@@ -434,9 +424,5 @@ struct ItemRecords {
         guard !row.owners.contains(tag) else { return false }
         row.owners += "\(owner.rawValue),"
         return true
-    }
-
-    private static func owners(of row: ItemRecordRow) -> [Owner] {
-        Owner.allCases.filter { row.owners.contains(",\($0.rawValue),") }
     }
 }

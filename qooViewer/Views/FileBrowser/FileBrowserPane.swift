@@ -22,7 +22,7 @@ struct FileBrowserPane: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var favoriteLocations: FavoriteLocationStore
-    /// 操作の口(`connectActions`)へ参照を渡すだけのストア。**購読しない**(UnobservedStores。2026-10-05 の効率の監査 B9 ――
+    /// 操作の口(`FileBrowserPane.body`)へ参照を渡すだけのストア。**購読しない**(UnobservedStores。2026-10-05 の効率の監査 B9 ――
     /// `@EnvironmentObject` で持っていたので、表紙の抽出・メタデータの書き込み・ブックマークの変更のたびにペインが組み直され、
     /// ツリー・リスト・パスバーの `updateNSView` まで走っていた)。
     @Environment(\.unobservedStores) private var unobservedStores
@@ -118,14 +118,34 @@ struct FileBrowserPane: View {
             }
         }
         // トラックパッドの左右フリックとマウスのサイドボタンで戻る・進む(ユーザー要望 2026-09-21)。
-        .fileBrowserNavigationGestures(appState: appState, actions: actions)
+        .modifier(FileBrowserNavigationGestures(appState: appState, actions: actions))
         .onAppear {
-            connectActions()
+            actions.state = self.state
+            actions.appState = appState
+            actions.launchCoordinator = launchCoordinator
+            actions.folderAccess = folderAccess
+            actions.favoriteLocations = favoriteLocations
+            actions.preferences = preferences
+            actions.openWindow = openWindow
+            actions.collectionStore = collectionStore
+            actions.coverExtractor = coverExtractor
+            actions.bookmarkStore = bookmarkStore
+            actions.layoutStore = layoutStore
+            actions.metadataStore = metadataStore
+            actions.autoRenameStore = autoRenameStore
+            actions.autoRenameService = autoRenameService
+            actions.smartLibraryStore = smartLibraryStore
+            actions.secretFolderStore = secretFolderStore
+            // メニューバーのファイルブラウザの項目(ファイル・編集・表示・ホーム)が、右クリックと同じ口を使えるように。
+            appState.fileBrowserActions = actions
+            if self.state.operations.presenter == nil {
+                self.state.operations.presenter = FileBrowserSheetPresenter(appState: appState)
+            }
             state.activate()
         }
         .onDisappear {
             state.deactivate()
-            // 値で持っている口を外す(FileBrowserActions.openWindow のコメント)。現れ直したら connectActions が付け直す。
+            // 値で持っている口を外す(FileBrowserActions.openWindow のコメント)。現れ直したら FileBrowserPane.body が付け直す。
             actions.openWindow = nil
             if appState.fileBrowserActions === actions { appState.fileBrowserActions = nil }
         }
@@ -142,30 +162,6 @@ struct FileBrowserPane: View {
             Binding(get: { [weak state] in state?.bookSheet }, set: { [weak state] in state?.bookSheet = $0 }),
             allowsCoverSelection: !appState.isPrivateWindow
         )
-    }
-
-    private func connectActions() {
-        actions.state = state
-        actions.appState = appState
-        actions.launchCoordinator = launchCoordinator
-        actions.folderAccess = folderAccess
-        actions.favoriteLocations = favoriteLocations
-        actions.preferences = preferences
-        actions.openWindow = openWindow
-        actions.collectionStore = collectionStore
-        actions.coverExtractor = coverExtractor
-        actions.bookmarkStore = bookmarkStore
-        actions.layoutStore = layoutStore
-        actions.metadataStore = metadataStore
-        actions.autoRenameStore = autoRenameStore
-        actions.autoRenameService = autoRenameService
-        actions.smartLibraryStore = smartLibraryStore
-        actions.secretFolderStore = secretFolderStore
-        // メニューバーのファイルブラウザの項目(ファイル・編集・表示・ホーム)が、右クリックと同じ口を使えるように。
-        appState.fileBrowserActions = actions
-        if state.operations.presenter == nil {
-            state.operations.presenter = FileBrowserSheetPresenter(appState: appState)
-        }
     }
 
     // MARK: - 操作列
@@ -230,7 +226,13 @@ struct FileBrowserPane: View {
                 VStack(spacing: 12) {
                     PaneMessage(systemImage: "lock", text: Text("You don’t have permission to see the contents of this folder."), font: nil)
                     .fixedSize()
-                    Button("Grant Access…") { actions.requestAccessToCurrentFolder() }
+                    Button("Grant Access…") {
+                        // いま見ようとしているフォルダの読み取りを許可してもらう(FolderAccessStore.requestAccess)。
+                        guard let state = actions.state, let folder = state.currentFolder else { return }
+                        actions.folderAccess?.requestAccess(
+                            toShow: folder, locale: actions.preferences?.effectiveLocale ?? .autoupdatingCurrent, in: actions.appState?.opening
+                        ) { state.reload() }
+                    }
                         // アクセント色で塗った不透明なボタンにする。標準のベゼルに溝を敷く形
                         // (`.panelControlWell()`)では、ライト+黒100%の面で文字が地の灰色に溶けて
                         // 読めなかった(実測 2026-09-13)。

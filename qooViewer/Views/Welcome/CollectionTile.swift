@@ -189,7 +189,85 @@ struct CollectionTile: View {
         // (key)には入れない ―― 差し替えた側が古い絵を捨て終えてから知らせるので、同じ鍵で
         // 読み直せば新しい絵が焼かれる。
         let taskKey = key.map { "\($0)#\(revisionToken)" } ?? "live"
-        return cells(request: request, key: key)
+        // いま描く焼いた絵。**ちょうどの大きさが無ければ、同じ絵の別の大きさでつなぐ。**
+        //
+        // ■ なぜつなぐのか(ユーザー報告 2026-09-13「スライダーで大きさを変えると、グリッドの中の
+        // 表紙が一瞬消えて再描写される(点滅したように見える)」)
+        // 札の大きさが復号サイズの段をまたぐと鍵が変わる。以前はその瞬間にこの関数がnilを返し、
+        // 札は**生のセル**(CollectionCoverThumbnail)へ落ちていた。生のセルは自前の`@State`が
+        // 空から始まるので、`.task`が届くまで下地だけが見え、届くと焼いた絵へ戻る ―― これが
+        // 「1枚絵として持っているはずなのに消える」の正体。同じ絵を少し粗い/細かいまま拡大縮小して
+        // 描き、ちょうどの大きさが届いたら差し替えれば、何も消えない。
+        var sheet: CGImage?
+        if let request, let key {
+            if let loadedSheet, loadedSheet.key == key {
+                sheet = loadedSheet.image
+            } else if let hit = tileStore.cachedImage(forKey: key) {
+                // グリッドが作り直された直後(LazyCellImageBudget.epoch)は@Stateが空から始まる。
+                // メモリに残っていれば`.task`の到着を待たずにここで描けるので、絵がいったん消えて
+                // から出てくる、というちらつきが出ない(CollectionTileImageCacheの型コメント参照)。
+                sheet = hit
+            } else {
+                // 同じ絵の、**大きさを問わない**復号済みの1枚(メモリにあるぶんだけ、同期で)。
+                // ちょうどの大きさが届くまでのつなぎに使う(MemoryLRUCache.mostRecentのコメント)。
+                let prefix = CollectionTileImageStore.sheetKeyPrefix(request)
+                sheet = loadedSheet?.sheetPrefix == prefix ? loadedSheet?.image : tileStore.memoryCache.mostRecent(withPrefix: prefix)
+            }
+        }
+        return Group { [sheet] in
+            if let request, let key, let sheet {
+                // 切り分けは控えから取る(SliceCacheの型コメント参照)。ここで毎回切り直すと、
+                // サイドパネルの表示・非表示のたびに画面中の札が描き直しになる。
+                let slices = sliceCache.slices(forKey: key, sheet: sheet, aspectRatio: aspectRatio)
+                let cells = request.cells
+                // 焼いた絵から切り出した1セル。`CGImage.cropping(to:)`は元画像を参照する部分画像を
+                // 作るだけで、画素のコピーは起きない(CoverImageResolver.cropped(_:to:anchor:)と同じ)。
+                //
+                // 余白を付ける表紙(`fit` を表紙の比で解決して `.pad`。「向きで切り替える」なら表紙ごとに違う)では、セルには画像がセルいっぱいに引き伸ばして焼いてあるので
+                // (CollectionTileImageRequest.fit)、元の比へ戻して枠の中央に描き、周りを余白の色で塗る(CollectionCoverThumbnail と同じ見た目)。
+                grid { index in
+                    if index < cells.count, index < slices.count {
+                        let shape = RoundedRectangle(
+                            cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: cellWidth),
+                            style: .continuous
+                        )
+                        if fit.resolved(imageAspect: CGFloat(cells[index].coverAspect), frameAspect: aspectRatio.value) == .pad {
+                            appearance.effectiveCollectionCoverMargin
+                                .aspectRatio(aspectRatio.value, contentMode: .fit)
+                                .overlay {
+                                    Image.artwork(slices[index], ratio: CGFloat(cells[index].coverAspect))
+                                }
+                                .clipShape(shape)
+                        } else {
+                            Image.artwork(slices[index], ratio: aspectRatio.value)
+                                .clipShape(shape)
+                        }
+                    } else {
+                        emptyCell
+                    }
+                }
+            } else {
+                grid { index in
+                    if index < items.count {
+                        let item = items[index]
+                        CollectionCoverThumbnail(
+                            item: item,
+                            coverStore: coverStore,
+                            aspectRatio: aspectRatio,
+                            anchor: cropAnchor(item),
+                            fit: fit,
+                            displayWidth: cellWidth,
+                            exists: exists(item),
+                            isExtracting: isExtracting(item),
+                            coverRevision: coverRevision(item),
+                            onImageRetained: { onImageRetained?($0, 1) }
+                        )
+                    } else {
+                        emptyCell
+                    }
+                }
+            }
+        }
             .padding(CollectionTileLayout.padding)
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -219,7 +297,22 @@ struct CollectionTile: View {
             // 焼いた絵の読み込み。鍵が変われば(比・並び・切り出す位置・大きさが変わった)
             // 読み直す。焼いた絵を使えない札では鍵がnilで、何もしない。
             .task(id: taskKey) {
-                await loadSheet(request: request, key: key)
+                guard let request, let key else {
+                    if loadedSheet != nil { loadedSheet = nil }
+                    return
+                }
+                if let hit = tileStore.cachedImage(forKey: key) {
+                    adopt(hit, key: key, request: request)
+                    return
+                }
+                let image = await tileStore.image(for: request, pixelSize: sheetPixelSize)
+                guard !Task.isCancelled else { return }
+                guard let image else {
+                    // 焼けなかった(カバーのファイルが消えている等)。生のセルで描く。
+                    if loadedSheet != nil { loadedSheet = nil }
+                    return
+                }
+                adopt(image, key: key, request: request)
             }
     }
 
@@ -238,69 +331,6 @@ struct CollectionTile: View {
                     }
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func cells(request: CollectionTileImageRequest?, key: String?) -> some View {
-        if let request, let key, let sheet = sheetImage(forKey: key, request: request) {
-            // 切り分けは控えから取る(SliceCacheの型コメント参照)。ここで毎回切り直すと、
-            // サイドパネルの表示・非表示のたびに画面中の札が描き直しになる。
-            let slices = sliceCache.slices(forKey: key, sheet: sheet, aspectRatio: aspectRatio)
-            grid { index in bakedCell(index, slices: slices, cells: request.cells) }
-        } else {
-            grid { index in liveCell(index) }
-        }
-    }
-
-    /// 焼いた絵から切り出した1セル。`CGImage.cropping(to:)`は元画像を参照する部分画像を
-    /// 作るだけで、画素のコピーは起きない(CoverImageResolver.cropped(_:to:anchor:)と同じ)。
-    ///
-    /// 余白を付ける表紙(`fit` を表紙の比で解決して `.pad`。「向きで切り替える」なら表紙ごとに違う)では、セルには画像がセルいっぱいに引き伸ばして焼いてあるので
-    /// (CollectionTileImageRequest.fit)、元の比へ戻して枠の中央に描き、周りを余白の色で塗る(CollectionCoverThumbnail と同じ見た目)。
-    @ViewBuilder
-    private func bakedCell(
-        _ index: Int, slices: [CGImage], cells: [CollectionTileImageRequest.Cell]
-    ) -> some View {
-        if index < cells.count, index < slices.count {
-            let shape = RoundedRectangle(
-                cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: cellWidth),
-                style: .continuous
-            )
-            if fit.resolved(imageAspect: CGFloat(cells[index].coverAspect), frameAspect: aspectRatio.value) == .pad {
-                appearance.effectiveCollectionCoverMargin
-                    .aspectRatio(aspectRatio.value, contentMode: .fit)
-                    .overlay {
-                        Image.artwork(slices[index], ratio: CGFloat(cells[index].coverAspect))
-                    }
-                    .clipShape(shape)
-            } else {
-                Image.artwork(slices[index], ratio: aspectRatio.value)
-                    .clipShape(shape)
-            }
-        } else {
-            emptyCell
-        }
-    }
-
-    @ViewBuilder
-    private func liveCell(_ index: Int) -> some View {
-        if index < items.count {
-            let item = items[index]
-            CollectionCoverThumbnail(
-                item: item,
-                coverStore: coverStore,
-                aspectRatio: aspectRatio,
-                anchor: cropAnchor(item),
-                fit: fit,
-                displayWidth: cellWidth,
-                exists: exists(item),
-                isExtracting: isExtracting(item),
-                coverRevision: coverRevision(item),
-                onImageRetained: { onImageRetained?($0, 1) }
-            )
-        } else {
-            emptyCell
         }
     }
 
@@ -324,7 +354,7 @@ struct CollectionTile: View {
         cells.reserveCapacity(items.count)
         for item in items {
             guard item.coverState == .ready, exists(item) else { return nil }
-            // 余白を付けるときは、表示側が元の比へ戻して描く(bakedCell)。比が分からない本は生のセルで描く。
+            // 余白を付けるときは、表示側が元の比へ戻して描く(artwork)。比が分からない本は生のセルで描く。
             if fit.resolved(imageAspect: CGFloat(item.coverAspect), frameAspect: aspectRatio.value) == .pad,
                item.coverAspect <= 0 { return nil }
             cells.append(
@@ -359,45 +389,6 @@ struct CollectionTile: View {
     /// 中身のカバーの差し替え回数をまとめた文字列(読み直しの鍵に入れる。artwork参照)。
     private var revisionToken: String {
         items.prefix(aspectRatio.tileCellCount).map { String(coverRevision($0)) }.joined(separator: ".")
-    }
-
-    /// いま描く焼いた絵。**ちょうどの大きさが無ければ、同じ絵の別の大きさでつなぐ。**
-    ///
-    /// ■ なぜつなぐのか(ユーザー報告 2026-09-13「スライダーで大きさを変えると、グリッドの中の
-    /// 表紙が一瞬消えて再描写される(点滅したように見える)」)
-    /// 札の大きさが復号サイズの段をまたぐと鍵が変わる。以前はその瞬間にこの関数がnilを返し、
-    /// 札は**生のセル**(CollectionCoverThumbnail)へ落ちていた。生のセルは自前の`@State`が
-    /// 空から始まるので、`.task`が届くまで下地だけが見え、届くと焼いた絵へ戻る ―― これが
-    /// 「1枚絵として持っているはずなのに消える」の正体。同じ絵を少し粗い/細かいまま拡大縮小して
-    /// 描き、ちょうどの大きさが届いたら差し替えれば、何も消えない。
-    private func sheetImage(forKey key: String, request: CollectionTileImageRequest) -> CGImage? {
-        if let loadedSheet, loadedSheet.key == key { return loadedSheet.image }
-        // グリッドが作り直された直後(LazyCellImageBudget.epoch)は@Stateが空から始まる。
-        // メモリに残っていれば`.task`の到着を待たずにここで描けるので、絵がいったん消えて
-        // から出てくる、というちらつきが出ない(CollectionTileImageCacheの型コメント参照)。
-        if let hit = tileStore.cachedImage(forKey: key) { return hit }
-        let prefix = CollectionTileImageStore.sheetKeyPrefix(request)
-        if let loadedSheet, loadedSheet.sheetPrefix == prefix { return loadedSheet.image }
-        return tileStore.cachedImage(anySizeFor: request)
-    }
-
-    private func loadSheet(request: CollectionTileImageRequest?, key: String?) async {
-        guard let request, let key else {
-            if loadedSheet != nil { loadedSheet = nil }
-            return
-        }
-        if let hit = tileStore.cachedImage(forKey: key) {
-            adopt(hit, key: key, request: request)
-            return
-        }
-        let image = await tileStore.image(for: request, pixelSize: sheetPixelSize)
-        guard !Task.isCancelled else { return }
-        guard let image else {
-            // 焼けなかった(カバーのファイルが消えている等)。生のセルで描く。
-            if loadedSheet != nil { loadedSheet = nil }
-            return
-        }
-        adopt(image, key: key, request: request)
     }
 
     private func adopt(_ image: CGImage, key: String, request: CollectionTileImageRequest) {

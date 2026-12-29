@@ -76,9 +76,25 @@ final class WindowActivationClickFilter {
         monitor.install(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
             guard let self else { return event }
             if event.type == .leftMouseUp {
-                self.lowerShieldAfterDispatch()
+                // 離すイベントも覆いが受ける(押し下げを受けていない部品に、離すだけが届かないように)。下ろすのはその後。
+                if self.raisedShield != nil {
+                    DispatchQueue.main.async { [weak self] in self?.lowerShield() }
+                }
             } else {
-                self.raiseShieldIfActivationClick(event)
+                // 前の覆いが下ろし損ねて残っていても、新しい押し下げの前には必ず下ろす。
+                self.lowerShield()
+                if self.isActivationClick(event), let window = event.window, let shield = shield(of: window) {
+                    shield.isRaised = true
+                    // ほかのビューが覆いより上にあって覆いに当たらないなら、出しても意味が無い(下ろして、いつもどおり流す)。
+                    if let frameView = window.contentView?.superview,
+                       frameView.hitTest(frameView.convert(event.locationInWindow, from: nil)) === shield {
+                        self.raisedShield = shield
+                        self.lastShieldedClick = (ObjectIdentifier(window), event.timestamp)
+                        self.scheduleStrandedShieldCheck(shield)
+                    } else {
+                        shield.isRaised = false
+                    }
+                }
             }
             return event
         }
@@ -99,7 +115,13 @@ final class WindowActivationClickFilter {
                   deactivatedAt: max(shield.resignedMainAt, appDeactivatedAt)
               )
         else { return false }
-        return Self.isInsideContent(event.locationInWindow, of: window)
+        // 当たる先が内容のビューか。タイトルバー・タブバー・ツールバーと、ウインドウの縁の大きさを変える掴み所は、ウインドウの枠
+        // (テーマフレーム)か内容の外の別のビューが受けるので外れる(実測: 内容の左上の隅ぎりぎりの点はテーマフレームが受けた)。
+        let locationInWindow = event.locationInWindow
+        guard let content = window.contentView, let frameView = content.superview,
+              let hit = frameView.hitTest(frameView.convert(locationInWindow, from: nil))
+        else { return false }
+        return hit.isDescendant(of: content)
     }
 
     /// ダブルクリックの 2 回目について、1 回目が覆いで受けた「前に出すクリック」だったか(ホームのグリッドの「クリック 1 回で
@@ -120,23 +142,6 @@ final class WindowActivationClickFilter {
         shields.allObjects.first { $0.window === window }
     }
 
-    private func raiseShieldIfActivationClick(_ event: NSEvent) {
-        // 前の覆いが下ろし損ねて残っていても、新しい押し下げの前には必ず下ろす。
-        lowerShield()
-        guard isActivationClick(event), let window = event.window, let shield = shield(of: window) else { return }
-        shield.isRaised = true
-        // ほかのビューが覆いより上にあって覆いに当たらないなら、出しても意味が無い(下ろして、いつもどおり流す)。
-        guard let frameView = window.contentView?.superview,
-              frameView.hitTest(frameView.convert(event.locationInWindow, from: nil)) === shield
-        else {
-            shield.isRaised = false
-            return
-        }
-        raisedShield = shield
-        lastShieldedClick = (ObjectIdentifier(window), event.timestamp)
-        scheduleStrandedShieldCheck(shield)
-    }
-
     /// 離すイベントを見損ねても(入れ子の追跡ループが食べた・ほかのウインドウへ配られたなど)、出したまま残らないように、
     /// ボタンが離れるまで見続けて下ろす。出したままだと、ウインドウ全体のホイール・右クリックも覆いが受けてしまう。
     private func scheduleStrandedShieldCheck(_ shield: WindowActivationClickShieldView) {
@@ -150,24 +155,9 @@ final class WindowActivationClickFilter {
         }
     }
 
-    /// 離すイベントも覆いが受ける(押し下げを受けていない部品に、離すだけが届かないように)。下ろすのはその後。
-    private func lowerShieldAfterDispatch() {
-        guard raisedShield != nil else { return }
-        DispatchQueue.main.async { [weak self] in self?.lowerShield() }
-    }
-
     private func lowerShield() {
         raisedShield?.isRaised = false
         raisedShield = nil
-    }
-
-    /// 当たる先が内容のビューか。タイトルバー・タブバー・ツールバーと、ウインドウの縁の大きさを変える掴み所は、ウインドウの枠
-    /// (テーマフレーム)か内容の外の別のビューが受けるので外れる(実測: 内容の左上の隅ぎりぎりの点はテーマフレームが受けた)。
-    private static func isInsideContent(_ locationInWindow: NSPoint, of window: NSWindow) -> Bool {
-        guard let content = window.contentView, let frameView = content.superview,
-              let hit = frameView.hitTest(frameView.convert(locationInWindow, from: nil))
-        else { return false }
-        return hit.isDescendant(of: content)
     }
 }
 

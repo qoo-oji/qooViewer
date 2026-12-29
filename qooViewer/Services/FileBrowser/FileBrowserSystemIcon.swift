@@ -28,12 +28,6 @@ import Synchronization
 ///   `FileBrowserLinkResolver.backgroundTarget` が先を、同じ規則 `DirectoryProbe.mayReadUnentered` で見る)。
 /// - `NSImage` は描くときに遅れて中身を読むことがあるので、**FileSystem の上で描き終えた画素**(`PagePixelBuffer`)だけを渡す。
 nonisolated enum FileBrowserSystemIcon {
-    /// アプリケーションのバンドルか。**名前だけで決める**(ファイルに触らない)。記号リンクは先が別の場所なので除く
-    /// (記号リンクの `.app` は `.alias` として先のアイコンになる)。
-    static func isApplication(name: String, isPackage: Bool, isSymbolicLink: Bool) -> Bool {
-        isPackage && !isSymbolicLink && (name as NSString).pathExtension.lowercased() == "app"
-    }
-
     /// アプリのアイコンを `pixelSize` 四方の画素に描く。**FileSystem の上で呼ぶ**(型コメント)。
     static func render(at url: URL, pixelSize: Int) -> PagePixelBuffer? {
         let target = FileSystem.frameworkURL(for: url)
@@ -169,11 +163,6 @@ final class FileBrowserListSystemIcons {
 
     static func key(for entry: FileBrowserEntry) -> String { entry.identityKey }
 
-    /// 断った記録の鍵(`refused`)。
-    private static func refusedKey(_ key: String, currentFolder: URL?) -> String {
-        key + "|" + (currentFolder?.path ?? "")
-    }
-
     func cachedIcon(for entry: FileBrowserEntry) -> NSImage? {
         cache[Self.key(for: entry)]
     }
@@ -186,7 +175,8 @@ final class FileBrowserListSystemIcons {
             completion(cached)
             return
         }
-        let refusedKey = Self.refusedKey(key, currentFolder: currentFolder)
+        // 断った記録の鍵(`refused`)。
+        let refusedKey = key + "|" + (currentFolder?.path ?? "")
         guard !loading.contains(key), !failed.contains(key), !refused.contains(refusedKey) else { return }
         loading.insert(key)
         // 画素数は先に値で取り出す。`Self.pixelSize` はメインアクターの型の静的プロパティなので、FileSystem へ渡す閉包の中では読めない。

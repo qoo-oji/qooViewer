@@ -20,7 +20,7 @@ import Synchronization
 /// PageLoader は許可をデコードが終わるまで持つので、取り寄せたまま枠を待つバイト列も門の数で頭打ちになる。
 ///
 /// 背景の列で待っている読み込みに表示の要求が合流したら(PageLoader の先読みに表示が追いついた)、`promote(key:)` でその待ちを
-/// 表示の列へ移す(PageLoader の `promoteDecodeWaiter` と同じ考え)。
+/// 表示の列へ移す(`PageLoader.pixels` と同じ考え)。
 ///
 /// 待っている間に取り消されたら `CancellationError` で抜ける(許可は取らない)。**許可を渡された後、受け取る前に取り消されたときも
 /// 同じ**(許可は返す)。空きが出た瞬間に渡された待ちの取り消しは `onCancel` からは止められない(もう並んでいない)ので、受け取る側の
@@ -59,7 +59,7 @@ nonisolated final class StackNestRequestGate: @unchecked Sendable {
         deinit { release() }
     }
 
-    private let slots = Mutex(ConcurrencySlots(limit: totalLimit, backgroundLimit: backgroundLimit))
+    let slots = Mutex(ConcurrencySlots(limit: totalLimit, backgroundLimit: backgroundLimit))
 
     init() {}
 
@@ -97,15 +97,5 @@ nonisolated final class StackNestRequestGate: @unchecked Sendable {
     /// 背景の列で `key` の待ちがあれば表示の列へ移す(空いていればその場で許可を渡す)。
     func promote(key: String) {
         slots.withLock { $0.promote(key: key) }
-    }
-
-    /// いま使っている数(試験用)。
-    func inUseCount(_ lane: Lane) -> Int {
-        slots.withLock { lane == .background ? $0.activeInBackground : $0.active - $0.activeInBackground }
-    }
-
-    /// 待っている数(試験用)。
-    func waiterCount(_ lane: Lane) -> Int {
-        slots.withLock { lane == .background ? $0.waiterCounts.background : $0.waiterCounts.display }
     }
 }

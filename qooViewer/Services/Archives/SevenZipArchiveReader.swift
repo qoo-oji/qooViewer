@@ -30,7 +30,7 @@ import SevenZip
 ///   しかも表示用と同じデコーダで舐めるので、終わった後はデコーダが本の末尾に居座り、以後の読みが
 ///   すべて「後方」になっていた。今は書庫順に読み、ルートが 7z の本では**専用の reader**(辞書 1 つぶんの
 ///   メモリを下調べの間だけ)で読むので、表示用のデコーダの位置は動かない
-///   (PageLoader.scanPage / ViewerViewModel.warmUpWideImageCacheForEntireBook)。分かった寸法は
+///   (PageLoader.scanPage / ViewerViewModel.init)。分かった寸法は
 ///   構造キャッシュへ永続化し、2 回目以降は書庫に触らない(PageLoader.loadPersistedPageSizes)。
 ///   同じ 1 パスで進捗バー用サムネイルもディスクキャッシュへ作っておく。
 /// - 先読みは、以前は前後対称で、前方の先端から見て 6〜20 ページ後ろを常に読んでいた。今は 7z では

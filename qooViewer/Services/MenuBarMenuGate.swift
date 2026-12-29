@@ -69,16 +69,28 @@ final class MenuBarMenuGate {
             // (それらはSwiftUIの`Commands`とは無関係で、保留する理由が無い)。
             // 詳細はMenuBarTracking.isMainMenu(_:)のコメント参照。
             guard MenuBarTracking.isMainMenu(notification) else { return }
-            self?.beginTracking()
+            if let self {
+                trackingDepth += 1
+            }
         })
         tokens.add(center.onMain(NSMenu.didEndTrackingNotification) { [weak self] notification in
             guard MenuBarTracking.isMainMenu(notification) else { return }
-            self?.endTracking()
+            if let self {
+                trackingDepth = max(trackingDepth - 1, 0)
+                guard trackingDepth == 0 else { return }
+                scheduleFlush()
+            }
         })
         // 保険: 何らかの理由でdidBeginとdidEndの数が釣り合わなくなっても、保留した更新が
         // 永久に適用されないままにならないようにする。アプリが非アクティブになる時点で
         // メニューは必ず閉じているため、ここで数え直してよい。
-        tokens.add(center.onMain(NSApplication.didResignActiveNotification) { [weak self] _ in self?.resetTracking() })
+        tokens.add(center.onMain(NSApplication.didResignActiveNotification) { [weak self] _ in
+            if let self {
+                guard trackingDepth > 0 else { return }
+                trackingDepth = 0
+                scheduleFlush()
+            }
+        })
     }
 
     /// メニューバーのメニューが開いているか。
@@ -121,38 +133,22 @@ final class MenuBarMenuGate {
 
     // MARK: - 追跡状態
 
-    private func beginTracking() {
-        trackingDepth += 1
-    }
-
-    private func endTracking() {
-        trackingDepth = max(trackingDepth - 1, 0)
-        guard trackingDepth == 0 else { return }
-        scheduleFlush()
-    }
-
-    private func resetTracking() {
-        guard trackingDepth > 0 else { return }
-        trackingDepth = 0
-        scheduleFlush()
-    }
-
     private func scheduleFlush() {
         guard !pending.isEmpty || !closeHandlers.isEmpty else { return }
         // 型のコメント「なぜ閉じた直後ではなく1回ランループを跨ぐのか」参照。
-        flushRequest.schedule { [weak self] in self?.flush() }
-    }
-
-    private func flush() {
-        // 跨いでいる間に次のメニューが開かれていたら、それが閉じるまでさらに待つ
-        // (そのメニューのendTrackingが改めてscheduleFlushを呼ぶ)。
-        guard !isTracking else { return }
-        let work = pending
-        pending = KeyedWork()
-        work.runAll()
-        // 保留していた更新をすべて適用したあとで、一覧の最新化(保険)を走らせる。この順序なら、
-        // 最新化が更新の結果を上書きすることも、その逆も起こらない。
-        closeHandlers.runAll()
+        flushRequest.schedule { [weak self] in
+            if let self {
+                // 跨いでいる間に次のメニューが開かれていたら、それが閉じるまでさらに待つ
+                // (そのメニューのMenuBarMenuGate.initが改めてscheduleFlushを呼ぶ)。
+                guard !isTracking else { return }
+                let work = pending
+                pending = KeyedWork()
+                work.runAll()
+                // 保留していた更新をすべて適用したあとで、一覧の最新化(保険)を走らせる。この順序なら、
+                // 最新化が更新の結果を上書きすることも、その逆も起こらない。
+                closeHandlers.runAll()
+            }
+        }
     }
 }
 

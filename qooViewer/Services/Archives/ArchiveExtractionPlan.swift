@@ -101,7 +101,11 @@ nonisolated struct ArchiveExtractionPlan: Sendable, Equatable {
         if path.unicodeScalars.contains(where: \.isASCIIControl) {
             return .failure(.invalidCharacters)
         }
-        if path.hasPrefix("/") || path.hasPrefix("\\") || Self.hasDrivePrefix(path) {
+        // `C:` `C:\` `C:/` で始まる(Windows の絶対パス)。
+        let head = Array(path.unicodeScalars.prefix(2))
+        let hasDrivePrefix = head.count == 2 && head[1] == ":"
+            && ((0x41...0x5A).contains(head[0].value) || (0x61...0x7A).contains(head[0].value))
+        if hasDrivePrefix || path.hasPrefix("/") || path.hasPrefix("\\") {
             return .failure(.unsafePath)
         }
         // 全体の長さ(= 入れ子の段数)にも上限を置く(2026-09-14 の 2 回目の監査)。展開先の中の相対パスだけで PATH_MAX を超える
@@ -122,13 +126,6 @@ nonisolated struct ArchiveExtractionPlan: Sendable, Equatable {
 
     /// エントリのパス全体の上限(バイト)。macOS の PATH_MAX と同じ。
     static let maxPathBytes = Int(PATH_MAX)
-
-    /// `C:` `C:\` `C:/` で始まる(Windows の絶対パス)。
-    private static func hasDrivePrefix(_ path: String) -> Bool {
-        let scalars = Array(path.unicodeScalars.prefix(2))
-        guard scalars.count == 2, scalars[1] == ":" else { return false }
-        return (scalars[0].value >= 0x41 && scalars[0].value <= 0x5A) || (scalars[0].value >= 0x61 && scalars[0].value <= 0x7A)
-    }
 
     // MARK: - 限度
 
@@ -219,7 +216,8 @@ nonisolated private struct Namer {
             switch taken[parent]?[folded] {
             case true?:
                 // 大文字小文字だけ違うフォルダ(`A/` と `a/`)はまとめる。
-                actualName = existingName(in: parent, folded: folded) ?? name
+                let existingName: String? = names[parent + "/" + folded]
+                actualName = existingName ?? name
             case false?:
                 // 同じ名前のファイルが先にある。
                 actualName = availableName(for: name, in: parent, isDirectory: true)
@@ -264,9 +262,5 @@ nonisolated private struct Namer {
         )
         nextNumbers[memo] = found.number + 1
         return found.name
-    }
-
-    private func existingName(in parent: String, folded: String) -> String? {
-        names[parent + "/" + folded]
     }
 }

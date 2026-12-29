@@ -85,9 +85,16 @@ enum SettingsBackup {
         var applied = 0
         for (key, value) in settings.values where isBackupKey(key) {
             if case let .double(number) = value, !number.isFinite { continue }
-            if let object = defaults.store.object(forKey: key), let current = ExportedDefaultsValue(defaultsValue: object),
-               !current.isSameKind(as: value) {
-                continue
+            if let object = defaults.store.object(forKey: key), let current = ExportedDefaultsValue(defaultsValue: object) {
+                // 同じ種類の値か(整数と小数はどちらも数として同じ。`SettingsBackup.apply` が、手元の値と種類の違う値を書かないために使う)。
+                let isSameKind: Bool = switch (current, value) {
+                case (.bool, .bool), (.string, .string), (.data, .data), (.stringArray, .stringArray): true
+                case (.int, .int), (.int, .double), (.double, .int), (.double, .double): true
+                default: false
+                }
+                if !isSameKind {
+                    continue
+                }
             }
             defaults.store.set(value.defaultsValue, forKey: key)
             applied += 1

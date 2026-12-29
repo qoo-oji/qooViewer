@@ -48,7 +48,12 @@ final class EdgeReveal: ObservableObject {
 
     /// 今出ている部品。1 つでもある間だけ、ほかのアプリの上の動きも見張る。グローバルモニタはこのアプリの外のマウス移動すべてで呼ばれるため。
     @Published private(set) var shown: Set<Part> = [] {
-        didSet { updateOutsideMonitor() }
+        didSet {
+            // 自分宛ての移動しか見ない `mouseMonitor` には、ほかのアプリの上へ出た後の動きが届かないので、それを補う。帯の判定には使わない
+            // (重なったほかのアプリの上でも、座標だけはこのウインドウの中になりうる)。
+            guard !self.shown.isEmpty else { return outsideMonitor.remove() }
+            outsideMonitor.installGlobal(matching: [.mouseMoved]) { [weak self] _ in self?.closeIfCursorLeft() }
+        }
     }
 
     private var rules: [Edge: Rule] = [:]
@@ -89,7 +94,12 @@ final class EdgeReveal: ObservableObject {
         guard self.window == nil else { return }
         self.window = window
         mouseMonitor.install(matching: [.mouseMoved]) { [weak self] event in
-            self?.cursorMoved(event)
+            if let self {
+                // ウインドウの外へ出ていれば、帯の判定より先にすべて閉じる。このアプリのほかのウインドウ宛ての移動も、この確かめには使う。
+                if let window = self.window?(), !closeIfCursorLeft(), event.window === window {
+                    for edge in Edge.allCases { follow(edge, at: event.locationInWindow) }
+                }
+            }
             return event
         }
         menuObservers.add(NotificationCenter.default.onMain(NSMenu.didBeginTrackingNotification) { [weak self] _ in
@@ -114,12 +124,6 @@ final class EdgeReveal: ObservableObject {
 
     // MARK: - 出し入れ
 
-    private func cursorMoved(_ event: NSEvent) {
-        // ウインドウの外へ出ていれば、帯の判定より先にすべて閉じる。このアプリのほかのウインドウ宛ての移動も、この確かめには使う。
-        guard let window = window?(), !closeIfCursorLeft(), event.window === window else { return }
-        for edge in Edge.allCases { follow(edge, at: event.locationInWindow) }
-    }
-
     /// マウスが動いた先に合わせる。
     func follow(_ edge: Edge, at location: CGPoint) {
         guard !isMenuTracking, let window = window?(), let rule = rules[edge] else { return }
@@ -130,7 +134,22 @@ final class EdgeReveal: ObservableObject {
             hide(edge)
         case .inside(let delays):
             guard isFree(for: edge) else { return cancelWaits(edge.parts) }
-            reveal(delays, on: edge)
+            let hidden = delays.filter { !shown.contains($0.key) }
+            let now = Set(hidden.filter { $0.value == 0 }.keys)
+            cancelWaits(now)
+            if !now.isEmpty { shown.formUnion(now) }
+            // 既に待っているものは積み直さない。積み直すと、帯の中で動かし続けている限りいつまでも出ない。
+            for (part, delay) in hidden where delay > 0 && waits[part] == nil {
+                waits[part] = Task.after(.nanoseconds(Int64(delay))) { [weak self] in
+                    guard let self else { return }
+                    waits[part] = nil
+                    // 待つ間にウインドウの外(メニューバー・ほかのアプリ)へ抜けると移動の知らせが届かず、待ちが取り消されないまま残ることがある。
+                    // それを避けるための設定なので、出す前に今の位置で確かめ直す。
+                    guard !isMenuTracking, isFree(for: edge),
+                          case .inside(let delays) = answerAtCursor(edge), delays[part] != nil else { return }
+                    shown.insert(part)
+                }
+            }
         }
     }
 
@@ -171,25 +190,6 @@ final class EdgeReveal: ObservableObject {
         if !isTracking { DispatchQueue.main.async { [weak self] in self?.closeIfCursorLeft() } }
     }
 
-    private func reveal(_ delays: [Part: UInt64], on edge: Edge) {
-        let hidden = delays.filter { !shown.contains($0.key) }
-        let now = Set(hidden.filter { $0.value == 0 }.keys)
-        cancelWaits(now)
-        if !now.isEmpty { shown.formUnion(now) }
-        // 既に待っているものは積み直さない。積み直すと、帯の中で動かし続けている限りいつまでも出ない。
-        for (part, delay) in hidden where delay > 0 && waits[part] == nil {
-            waits[part] = Task.after(.nanoseconds(Int64(delay))) { [weak self] in
-                guard let self else { return }
-                waits[part] = nil
-                // 待つ間にウインドウの外(メニューバー・ほかのアプリ)へ抜けると移動の知らせが届かず、待ちが取り消されないまま残ることがある。
-                // それを避けるための設定なので、出す前に今の位置で確かめ直す。
-                guard !isMenuTracking, isFree(for: edge),
-                      case .inside(let delays) = answerAtCursor(edge), delays[part] != nil else { return }
-                shown.insert(part)
-            }
-        }
-    }
-
     private func cancelWaits(_ parts: Set<Part>) {
         for part in parts { waits.removeValue(forKey: part)?.cancel() }
     }
@@ -202,12 +202,5 @@ final class EdgeReveal: ObservableObject {
         let location = cursor()
         guard let window = window?(), isKeyWindow(window), window.frame.contains(location), let rule = rules[edge] else { return .outside }
         return rule(window.convertPoint(fromScreen: location), window)
-    }
-
-    /// 自分宛ての移動しか見ない `mouseMonitor` には、ほかのアプリの上へ出た後の動きが届かないので、それを補う。帯の判定には使わない
-    /// (重なったほかのアプリの上でも、座標だけはこのウインドウの中になりうる)。
-    private func updateOutsideMonitor() {
-        guard !shown.isEmpty else { return outsideMonitor.remove() }
-        outsideMonitor.installGlobal(matching: [.mouseMoved]) { [weak self] _ in self?.closeIfCursorLeft() }
     }
 }

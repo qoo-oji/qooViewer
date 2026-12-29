@@ -149,7 +149,9 @@ extension FileBrowserPaneDisplay {
             // 取り込みをする(2026-09-15 の 3 回目の監査。画面を古いフォルダのままにしない)。
             endNameEditingSoon(commit: true)
         } else if listingChanged, let id = editing.id,
-                  FileBrowserNameEditing.editedItemVanished(id: id, displayedFolder: requests.displayedFolder, state: state) {
+                  // 編集中に届いた一覧から、編集している項目が消えたか。**表示するフォルダが同じまま**のときだけ ―― フォルダが変わったときは
+                  // 打った名前で確定する(それぞれの一覧の `update` のコメント)。消えていたら編集を取りやめる(打った名前で変えようとしても元が無い)。
+                  (state.currentFolder == requests.displayedFolder && state.entry(withID: id) == nil) {
             // 編集中の項目が、同じフォルダのまま一覧から消えた(ドラッグで移した・Finder で消した・他のウインドウで名前を変えた)。
             // 打った名前では変えられないので取りやめ、待たせていた一覧を取り込む(`FileBrowserNameEditing` の型コメント)。
             endNameEditingSoon(commit: false)
@@ -273,7 +275,11 @@ final class FileBrowserPaneRequests {
             pendingRevealID = nil
             // 作り直した一覧に選択を見せる: 見えていなければ中央へ(2026-11-29 のレビュー ―― 以前は端まで最小限)。作った直後は
             // 一覧の大きさがまだ決まっていない(見える高さ 0)ので、決まるまで次の周回で試し直す(実機で、その場では何も動かなかった)。
-            Self.centerWhenLaidOut(id: id, in: display)
+            // 作り直した直後の一覧で、項目が見えていなければ中央へ ―― 一覧の大きさが決まるまで寄せ直す(`HomeWheelScrollView.centerWhenLaidOut`)。
+            display.paneScrollView?.centerWhenLaidOut { [weak display] in
+                guard let display, let index = display.requests.entries.firstIndex(where: { $0.id == id }) else { return nil }
+                return display.paneFrame(ofEntryAt: index, layingOut: false)
+            }
         }
     }
 
@@ -283,13 +289,5 @@ final class FileBrowserPaneRequests {
               let frame = display.paneFrame(ofEntryAt: index, layingOut: true)
         else { return }
         display.paneScrollView?.scrollToCenterVerticallyIfHidden(frame)
-    }
-
-    /// 作り直した直後の一覧で、項目が見えていなければ中央へ ―― 一覧の大きさが決まるまで寄せ直す(`HomeWheelScrollView.centerWhenLaidOut`)。
-    private static func centerWhenLaidOut(id: String, in display: FileBrowserPaneDisplay) {
-        display.paneScrollView?.centerWhenLaidOut { [weak display] in
-            guard let display, let index = display.requests.entries.firstIndex(where: { $0.id == id }) else { return nil }
-            return display.paneFrame(ofEntryAt: index, layingOut: false)
-        }
     }
 }

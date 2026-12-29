@@ -14,23 +14,7 @@ import Foundation
 /// バックグラウンドで行う(BookLoader.swiftと同じ理由。詳細はそちらのコメント参照)。
 /// nonisolated: Xcode 26既定のMainActor自動分離の対象外にしている。
 nonisolated enum SiblingFinder {
-    /// url と同じ階層(直下)にある本(画像を直接含むフォルダ、またはzip/rar/7z/pdf/epub
-    /// ファイル)を、orderの並びで返す。
-    ///
-    /// フォルダブラウザの一覧との違いは1点だけ ―― あちらは奥のフォルダへたどり着くための
-    /// 通り道として、本を含まない中間フォルダも並べる。ここではそれを落とし、**本として
-    /// 開けるもの**だけを残す。並べ替えたあとに絞り込んでも、絞り込んでから並べ替えても結果は
-    /// 同じ(DirectoryBrowser.compareが常に全順序になっているため)なので、DirectoryBrowserが
-    /// 並べたものをそのまま絞り込んでよい。
-    ///
-    /// アクセス権が無い場合などのエラーはここで握りつぶし、空の一覧にする(DirectoryBrowserは
-    /// throwする)。呼び出し側(AppState)は「一覧が空 = このフォルダを見られない」として
-    /// 「このフォルダへのアクセスを許可」の導線を出す作りになっているため。
-    private static func siblingBooks(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [DirectoryBrowser.Entry] {
-        readableSiblingBooks(of: url, order: order, access: access) ?? []
-    }
-
-    /// 上と同じだが、親フォルダを読めなかったら nil(「次の本へ」が、端と読めないとを言い分けるため。`step(after:order:)`)。
+    /// 上と同じだが、親フォルダを読めなかったら nil(「次の本へ」が、端と読めないとを言い分けるため。`step(steppingBy:from:order:)`)。
     private static func readableSiblingBooks(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [DirectoryBrowser.Entry]? {
         let parent = url.deletingLastPathComponent()
         guard let entries = try? DirectoryBrowser.entries(in: parent, sort: order.sort, access: access) else { return nil }
@@ -42,7 +26,19 @@ nonisolated enum SiblingFinder {
 
     /// 上記のURLだけを取り出した版。
     static func siblingBookURLs(of url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> [URL] {
-        siblingBooks(of: url, order: order, access: access).map(\.url)
+        // url と同じ階層(直下)にある本(画像を直接含むフォルダ、またはzip/rar/7z/pdf/epub
+        // ファイル)を、orderの並びで返す。
+        //
+        // フォルダブラウザの一覧との違いは1点だけ ―― あちらは奥のフォルダへたどり着くための
+        // 通り道として、本を含まない中間フォルダも並べる。ここではそれを落とし、**本として
+        // 開けるもの**だけを残す。並べ替えたあとに絞り込んでも、絞り込んでから並べ替えても結果は
+        // 同じ(DirectoryBrowser.compareが常に全順序になっているため)なので、DirectoryBrowserが
+        // 並べたものをそのまま絞り込んでよい。
+        //
+        // アクセス権が無い場合などのエラーはここで握りつぶし、空の一覧にする(DirectoryBrowserは
+        // throwする)。呼び出し側(AppState)は「一覧が空 = このフォルダを見られない」として
+        // 「このフォルダへのアクセスを許可」の導線を出す作りになっているため。
+        (readableSiblingBooks(of: url, order: order, access: access) ?? [] as [DirectoryBrowser.Entry]).map(\.url)
     }
 
     /// siblingBookURLs(of:order:)をメインスレッド外で実行する版。
@@ -86,15 +82,7 @@ nonisolated enum SiblingFinder {
 
     /// 一覧の中で、currentの1つ後ろ/手前にある本。見つからなければその理由(2026-10-06 の応答性の点検 R2-1 ―― 以前は端も読めない
     /// フォルダも nil で、「次の本へ」が黙って何もしなかった)。
-    static func step(after current: URL, order: SiblingBookOrder) async -> Step {
-        await step(steppingBy: 1, from: current, order: order)
-    }
-
-    static func step(before current: URL, order: SiblingBookOrder) async -> Step {
-        await step(steppingBy: -1, from: current, order: order)
-    }
-
-    private static func step(steppingBy offset: Int, from current: URL, order: SiblingBookOrder) async -> Step {
+    static func step(steppingBy offset: Int, from current: URL, order: SiblingBookOrder) async -> Step {
         // FileSystem で(DirectoryBrowser.listingAsync のコメント。隣のフォルダの一覧はブロッキングする I/O)。
         guard let all = await FileSystem.run(urgency: .soon, { access in
             readableSiblingBooks(of: current, order: order, access: access)

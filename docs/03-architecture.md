@@ -157,7 +157,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 
 **起動時の位置・サイズは、`.defaultSize` / `.defaultPosition` にも前回終了時の値を渡します**
 (`"main"` だけ。ユーザー報告 2026-09-09)。実際の復元は
-`ContentView.restoreMainWindowFrameIfNeeded` が行いますが、あれが走るのはウインドウが
+`ContentView.applyWindowLifecycle` が行いますが、あれが走るのはウインドウが
 **表示された後**なので、既定の 900x640 で一度出てから前回の大きさへ広がるのが見えていました。
 しかも SwiftUI の中身は 900pt 幅で一度組まれてから広い幅で組み直されるため、ホームの
 一覧の列数が変わって**中身のレイアウトまでガクッと入れ替わって**見えます(1930x1409 で終了して
@@ -198,7 +198,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 
 使っている窓: 書き出し 3 種(`BookExportViewModel.setPresented`。開いた直後の値は `resetOptionsToDefaults`、CBZ の Volume も)、
 保存データの削除(`LibraryCleanupViewModel.setPresented` ―― 実在の判定も捨てて判定し直す)、保存データの読み込み
-(`LibraryImportWindow.handlePresence`)、コレクション表紙の書き出し・読み込み(`ShelfCoverExportViewModel` /
+(`LibraryImportWindow.body`)、コレクション表紙の書き出し・読み込み(`ShelfCoverExportViewModel` /
 `ShelfCoverImportViewModel.setPresented`)、履歴の削除(選択・検索・確認の相手)、保存データの書き出し(前回の結果。選んだ種類は残す。書き出しの途中で閉じた回の結果は、次に開いたときに見せる)
 ―― この 2 つは ViewModel を持たないので `.auxiliaryWindowPresence` の中で直に捨てる(2026-12-27) ――、ブックマーク・レイアウトの編集(選択・検索・確認の相手。2026-12-28)、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
 `DataUndoStack.removeAll()`)。**新しい補助ウインドウも同じ形にします。** 開くたびに中身を作り直すわけではない(列幅など、

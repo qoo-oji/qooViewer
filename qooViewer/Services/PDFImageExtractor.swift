@@ -156,7 +156,86 @@ nonisolated enum PDFImageExtractor {
                 colorSpace = CGColorSpaceCreateDeviceGray()
                 componentCount = 1
             } else {
-                guard let resolved = resolveColorSpace(in: dictionary) else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
+                // `/ColorSpace`を解決する。名前(DeviceRGBなど)と配列(ICCBased・Indexedなど)の両方に対応する。
+                let resolveColorSpace: (colorSpace: CGColorSpace, componentCount: Int)?
+                if let name = PDFDictionary.name(dictionary, "ColorSpace") {
+                    resolveColorSpace = Self.colorSpace(forName: name)
+                } else {
+                    if let array = PDFDictionary.array(dictionary, "ColorSpace"), CGPDFArrayGetCount(array) > 0,
+                       let familyName = PDFDictionary.name(array, at: 0) {
+                        switch familyName {
+                        case "ICCBased":
+                            // [/ICCBased ストリーム]。ストリームの`/N`が成分数(1=Gray, 3=RGB, 4=CMYK)。
+                            if let stream = PDFDictionary.stream(array, at: 1), let streamDictionary = CGPDFStreamGetDictionary(stream) {
+                                switch PDFDictionary.integer(streamDictionary, "N") {
+                                case 1:
+                                    resolveColorSpace = (CGColorSpaceCreateDeviceGray(), 1)
+                                case 3:
+                                    resolveColorSpace = (CGColorSpaceCreateDeviceRGB(), 3)
+                                case 4:
+                                    resolveColorSpace = (CGColorSpaceCreateDeviceCMYK(), 4)
+                                default:
+                                    resolveColorSpace = nil
+                                }
+                            } else {
+                                resolveColorSpace = nil
+                            }
+                        case "CalRGB":
+                            resolveColorSpace = (CGColorSpaceCreateDeviceRGB(), 3)
+                        case "CalGray":
+                            resolveColorSpace = (CGColorSpaceCreateDeviceGray(), 1)
+                        case "Indexed", "I":
+                            // [/Indexed 基底色空間 最大インデックス パレット]。1サンプル=1インデックス。
+                            // `[/Indexed 基底色空間 最大インデックス パレット]`からインデックス色空間を作る。
+                            // パレットは文字列オブジェクトかストリームのどちらでも書けるため、両方に対応する。
+                            // 基底色空間(名前で書かれている場合のみ対応。入れ子のICCBasedなどは扱わない)。
+                            if CGPDFArrayGetCount(array) >= 4,
+                               let base = PDFDictionary.name(array, at: 1).flatMap(Self.colorSpace(forName:)) {
+                                var lastIndex: CGPDFInteger = 0
+                                // 仕様上hivalは0〜255。それ以外は不正(上限を確かめないと下の掛け算が溢れうる)。
+                                if CGPDFArrayGetInteger(array, 2, &lastIndex), lastIndex >= 0, lastIndex <= 255 {
+                                    var paletteData: Data?
+                                    var paletteString: CGPDFStringRef?
+                                    if CGPDFArrayGetString(array, 3, &paletteString), let paletteString,
+                                       let bytes = CGPDFStringGetBytePtr(paletteString) {
+                                        paletteData = Data(bytes: bytes, count: CGPDFStringGetLength(paletteString))
+                                    } else {
+                                        var streamFormat: CGPDFDataFormat = .raw
+                                        if let paletteStream = PDFDictionary.stream(array, at: 3),
+                                           let copied = CGPDFStreamCopyData(paletteStream, &streamFormat), streamFormat == .raw {
+                                            paletteData = copied as Data
+                                        }
+                                    }
+                                    if let paletteData,
+                                       paletteData.count >= (Int(lastIndex) + 1) * base.componentCount {
+                                        let indexed = paletteData.withUnsafeBytes { buffer -> CGColorSpace? in
+                                            guard let baseAddress = buffer.bindMemory(to: UInt8.self).baseAddress else { return nil }
+                                            return CGColorSpace(
+                                                indexedBaseSpace: base.colorSpace, last: Int(lastIndex), colorTable: baseAddress
+                                            )
+                                        }
+                                        if let indexed {
+                                            resolveColorSpace = (indexed, 1)
+                                        } else {
+                                            resolveColorSpace = nil
+                                        }
+                                    } else {
+                                        resolveColorSpace = nil
+                                    }
+                                } else {
+                                    resolveColorSpace = nil
+                                }
+                            } else {
+                                resolveColorSpace = nil
+                            }
+                        case let deviceName:
+                            resolveColorSpace = Self.colorSpace(forName: deviceName)
+                        }
+                    } else {
+                        resolveColorSpace = nil
+                    }
+                }
+                guard let resolved = resolveColorSpace else { throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber) }
                 colorSpace = resolved.colorSpace
                 componentCount = resolved.componentCount
             }
@@ -222,7 +301,7 @@ nonisolated enum PDFImageExtractor {
     /// 見方をそのまま使う(そちらのコメント参照)。ストリームの辞書の`/Width`・`/Height`を
     /// 読むだけで、画像データの復号・コピーは一切行わないため軽い。
     ///
-    /// 用途はPageLoader.renderPDFPageの解像度決め。PDFのページは寸法がpt(72dpi基準)でしか
+    /// 用途はPageLoader.decodedImageの解像度決め。PDFのページは寸法がpt(72dpi基準)でしか
     /// 分からないため、要求された最大ピクセル数まで無条件に引き伸ばすと、実際には中身より
     /// 高い解像度で描くことになり、得るもの無くメモリだけを消費する。
     static func largestEmbeddedImagePixelSize(of page: CGPDFPage) -> (width: Int, height: Int)? {
@@ -326,7 +405,18 @@ nonisolated enum PDFImageExtractor {
         guard let dictionary = CGPDFStreamGetDictionary(stream) else {
             throw ExtractionError.imageDataUnavailable(pageNumber: pageNumber)
         }
-        let filters = filterNames(in: dictionary)
+        // `/Filter`は単一の名前、または名前の配列で書かれる。両方の形に対応して名前の並びを返す。
+        let filterNames: [String]
+        if let name = PDFDictionary.name(dictionary, "Filter") {
+            filterNames = [name]
+        } else {
+            if let array = PDFDictionary.array(dictionary, "Filter") {
+                filterNames = (0..<CGPDFArrayGetCount(array)).compactMap { PDFDictionary.name(array, at: $0) }
+            } else {
+                filterNames = []
+            }
+        }
+        let filters = filterNames
             .filter { $0 != "ASCII85Decode" && $0 != "ASCIIHexDecode" }
 
         // フィルタが無い = 非圧縮のサンプル値がそのまま入っている。可逆側として扱える。
@@ -344,45 +434,7 @@ nonisolated enum PDFImageExtractor {
         }
     }
 
-    /// `/Filter`は単一の名前、または名前の配列で書かれる。両方の形に対応して名前の並びを返す。
-    private static func filterNames(in dictionary: CGPDFDictionaryRef) -> [String] {
-        if let name = PDFDictionary.name(dictionary, "Filter") { return [name] }
-        guard let array = PDFDictionary.array(dictionary, "Filter") else { return [] }
-        return (0..<CGPDFArrayGetCount(array)).compactMap { PDFDictionary.name(array, at: $0) }
-    }
-
     // MARK: - 色空間
-
-    /// `/ColorSpace`を解決する。名前(DeviceRGBなど)と配列(ICCBased・Indexedなど)の両方に対応する。
-    private static func resolveColorSpace(
-        in dictionary: CGPDFDictionaryRef
-    ) -> (colorSpace: CGColorSpace, componentCount: Int)? {
-        if let name = PDFDictionary.name(dictionary, "ColorSpace") { return colorSpace(forName: name) }
-        guard let array = PDFDictionary.array(dictionary, "ColorSpace"), CGPDFArrayGetCount(array) > 0,
-              let familyName = PDFDictionary.name(array, at: 0)
-        else { return nil }
-        switch familyName {
-        case "ICCBased":
-            // [/ICCBased ストリーム]。ストリームの`/N`が成分数(1=Gray, 3=RGB, 4=CMYK)。
-            guard let stream = PDFDictionary.stream(array, at: 1), let streamDictionary = CGPDFStreamGetDictionary(stream)
-            else { return nil }
-            switch PDFDictionary.integer(streamDictionary, "N") {
-            case 1: return (CGColorSpaceCreateDeviceGray(), 1)
-            case 3: return (CGColorSpaceCreateDeviceRGB(), 3)
-            case 4: return (CGColorSpaceCreateDeviceCMYK(), 4)
-            default: return nil
-            }
-        case "CalRGB":
-            return (CGColorSpaceCreateDeviceRGB(), 3)
-        case "CalGray":
-            return (CGColorSpaceCreateDeviceGray(), 1)
-        case "Indexed", "I":
-            // [/Indexed 基底色空間 最大インデックス パレット]。1サンプル=1インデックス。
-            return indexedColorSpace(from: array)
-        case let deviceName:
-            return colorSpace(forName: deviceName)
-        }
-    }
 
     private static func colorSpace(forName name: String) -> (colorSpace: CGColorSpace, componentCount: Int)? {
         switch name {
@@ -391,43 +443,5 @@ nonisolated enum PDFImageExtractor {
         case "DeviceCMYK", "CMYK": return (CGColorSpaceCreateDeviceCMYK(), 4)
         default: return nil
         }
-    }
-
-    /// `[/Indexed 基底色空間 最大インデックス パレット]`からインデックス色空間を作る。
-    /// パレットは文字列オブジェクトかストリームのどちらでも書けるため、両方に対応する。
-    private static func indexedColorSpace(from array: CGPDFArrayRef) -> (colorSpace: CGColorSpace, componentCount: Int)? {
-        guard CGPDFArrayGetCount(array) >= 4 else { return nil }
-
-        // 基底色空間(名前で書かれている場合のみ対応。入れ子のICCBasedなどは扱わない)。
-        guard let base = PDFDictionary.name(array, at: 1).flatMap(colorSpace(forName:)) else { return nil }
-
-        var lastIndex: CGPDFInteger = 0
-        // 仕様上hivalは0〜255。それ以外は不正(上限を確かめないと下の掛け算が溢れうる)。
-        guard CGPDFArrayGetInteger(array, 2, &lastIndex), lastIndex >= 0, lastIndex <= 255 else { return nil }
-
-        var paletteData: Data?
-        var paletteString: CGPDFStringRef?
-        if CGPDFArrayGetString(array, 3, &paletteString), let paletteString,
-           let bytes = CGPDFStringGetBytePtr(paletteString) {
-            paletteData = Data(bytes: bytes, count: CGPDFStringGetLength(paletteString))
-        } else {
-            var streamFormat: CGPDFDataFormat = .raw
-            if let paletteStream = PDFDictionary.stream(array, at: 3),
-               let copied = CGPDFStreamCopyData(paletteStream, &streamFormat), streamFormat == .raw {
-                paletteData = copied as Data
-            }
-        }
-        guard let paletteData,
-              paletteData.count >= (Int(lastIndex) + 1) * base.componentCount
-        else { return nil }
-
-        let indexed = paletteData.withUnsafeBytes { buffer -> CGColorSpace? in
-            guard let baseAddress = buffer.bindMemory(to: UInt8.self).baseAddress else { return nil }
-            return CGColorSpace(
-                indexedBaseSpace: base.colorSpace, last: Int(lastIndex), colorTable: baseAddress
-            )
-        }
-        guard let indexed else { return nil }
-        return (indexed, 1)
     }
 }

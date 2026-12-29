@@ -14,7 +14,7 @@ import SwiftData
 ///   外付けのフォルダは、記録したボリュームの UUID が今のボリュームと一致するものだけ(UUID を記録していない記録は消さない)。
 /// - 消すのは保存データ一式(`BookSavedDataEraser.deleteAllData`: コレクションの項目・ブックマーク・レイアウト・
 ///   メタデータ・読書位置)。本ではないので、どれも意味を持たない。
-/// - ライブラリ機能が OFF でも走る(保存データを正しく保つ仕事。`AppStores.applyLibraryFeature` の型コメントの決まり)。
+/// - ライブラリ機能が OFF でも走る(保存データを正しく保つ仕事。`AppStores.init` の型コメントの決まり)。
 @MainActor
 enum NonBookFolderSweeper {
     /// 本ではないと確かめたフォルダの数(ビューアで開いているものは、数に入るが消さない ―― BookSavedDataEraser)。

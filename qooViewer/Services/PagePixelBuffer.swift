@@ -120,7 +120,22 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
         let bytesPerRow = (width * bytesPerPixel + 15) / 16 * 16
 
         // mmapはゼロ埋めの領域を返す。CGContextはここへ直接描く。
-        guard let pixels = Self.makePixelStorage(byteCount: bytesPerRow * height) else { return nil }
+        // ピクセル領域を`mmap`で確保し、解放時に`munmap`される`NSData`として返す(pixelsのコメント参照)。
+        // 確保に失敗した場合(アドレス空間の枯渇など)はnil。
+        let makePixelStorage: NSData?
+        let byteCount = bytesPerRow * height
+        if byteCount > 0,
+           let raw = mmap(nil, byteCount, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0),
+           raw != MAP_FAILED {
+            Self.liveStorage.withLock { $0[UInt(bitPattern: raw)] = Self.LiveStorage(byteCount: byteCount) }
+            makePixelStorage = NSData(bytesNoCopy: raw, length: byteCount) { pointer, length in
+                _ = Self.liveStorage.withLock { $0.removeValue(forKey: UInt(bitPattern: pointer)) }
+                munmap(pointer, length)
+            }
+        } else {
+            makePixelStorage = nil
+        }
+        guard let pixels = makePixelStorage else { return nil }
         var usedColorSpace: CGColorSpace?
         for candidate in colorSpaceCandidates {
             guard let context = CGContext(
@@ -142,7 +157,32 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
                 data: UnsafeMutableRawPointer(mutating: pixels.bytes),
                 height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: bytesPerRow
             )
-            if Self.matchScreen(&buffer, bitmapInfo: bitmapInfo, from: colorSpace, to: display) { colorSpace = display }
+            // 描き終えたカラーの画素を、同じ領域の上で画面の色空間へ変換する。変換したら true。
+            //
+            // ■ カラーを画面の色空間へ変換しておく理由(2026-12-22 の実測)
+            // 画面と違う色空間の画像を出すと、CoreAnimationが表示のたびに1ページ分の複製を作って変換する。その最中に先読みの
+            // デコードが重なると、CoreGraphicsの共通のキャッシュ(32枠)に変換用の複製が残り、本を閉じても戻らなかった
+            // (1枚17MBのページで最大27枚)。画面に合わせておけばどちらも作られず、画面に届く画素の値は同じ。
+            // 広色域のページは、画面が広色域でなければ変換しない(広色域の画面へウインドウを移したとき、色が狭いまま残る)。
+            //
+            // ■ 画面の色空間のコンテキストへ直接描かない理由
+            // CoreGraphicsの描画に変換させると1スレッドで、8000pxのページに110ms掛かる(ここなら写しを含めて26ms、結果の画素は
+            // 同じ)。描き先の色空間で変わる半透明の重なり(PDF・アイコンのバッジ)も、描き終えてから変換すれば変わらない。
+            let matchScreen: Bool
+            matchScreen: do {
+                let source = colorSpace
+                guard display != source, display.model == .rgb, display.isWideGamutRGB || !source.isWideGamutRGB,
+                      let sourceFormat = vImage_CGImageFormat(
+                          bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: source, bitmapInfo: bitmapInfo),
+                      let displayFormat = vImage_CGImageFormat(
+                          bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: display, bitmapInfo: bitmapInfo),
+                      let converter = try? vImageConverter.make(sourceFormat: sourceFormat, destinationFormat: displayFormat),
+                      // 同じ領域で動けない組(画面やページのプロファイル次第)は変換せず、元の色のまま CoreAnimation に任せる。
+                      vImageConverter_MustOperateOutOfPlace(converter, &buffer, &buffer, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+                else { matchScreen = false; break matchScreen }
+                matchScreen = vImageConvert_AnyToAny(converter, &buffer, &buffer, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+            }
+            if matchScreen { colorSpace = display }
         }
 
         self.width = width
@@ -201,22 +241,6 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
             shouldInterpolate: true,
             intent: .defaultIntent
         )
-    }
-
-    // MARK: - 確保
-
-    /// ピクセル領域を`mmap`で確保し、解放時に`munmap`される`NSData`として返す(pixelsのコメント参照)。
-    /// 確保に失敗した場合(アドレス空間の枯渇など)はnil。
-    private static func makePixelStorage(byteCount: Int) -> NSData? {
-        guard byteCount > 0,
-              let raw = mmap(nil, byteCount, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0),
-              raw != MAP_FAILED
-        else { return nil }
-        liveStorage.withLock { $0[UInt(bitPattern: raw)] = LiveStorage(byteCount: byteCount) }
-        return NSData(bytesNoCopy: raw, length: byteCount) { pointer, length in
-            _ = liveStorage.withLock { $0.removeValue(forKey: UInt(bitPattern: pointer)) }
-            munmap(pointer, length)
-        }
     }
 
     // MARK: - フットプリントに数えられていない量(リソースモニタ)
@@ -291,31 +315,5 @@ nonisolated final class PagePixelBuffer: @unchecked Sendable {
             return colorSpace
         }
         return CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    }
-
-    /// 描き終えたカラーの画素を、同じ領域の上で画面の色空間へ変換する。変換したら true。
-    ///
-    /// ■ カラーを画面の色空間へ変換しておく理由(2026-12-22 の実測)
-    /// 画面と違う色空間の画像を出すと、CoreAnimationが表示のたびに1ページ分の複製を作って変換する。その最中に先読みの
-    /// デコードが重なると、CoreGraphicsの共通のキャッシュ(32枠)に変換用の複製が残り、本を閉じても戻らなかった
-    /// (1枚17MBのページで最大27枚)。画面に合わせておけばどちらも作られず、画面に届く画素の値は同じ。
-    /// 広色域のページは、画面が広色域でなければ変換しない(広色域の画面へウインドウを移したとき、色が狭いまま残る)。
-    ///
-    /// ■ 画面の色空間のコンテキストへ直接描かない理由
-    /// CoreGraphicsの描画に変換させると1スレッドで、8000pxのページに110ms掛かる(ここなら写しを含めて26ms、結果の画素は
-    /// 同じ)。描き先の色空間で変わる半透明の重なり(PDF・アイコンのバッジ)も、描き終えてから変換すれば変わらない。
-    private static func matchScreen(
-        _ buffer: inout vImage_Buffer, bitmapInfo: CGBitmapInfo, from source: CGColorSpace, to display: CGColorSpace
-    ) -> Bool {
-        guard display != source, display.model == .rgb, display.isWideGamutRGB || !source.isWideGamutRGB,
-              let sourceFormat = vImage_CGImageFormat(
-                  bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: source, bitmapInfo: bitmapInfo),
-              let displayFormat = vImage_CGImageFormat(
-                  bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: display, bitmapInfo: bitmapInfo),
-              let converter = try? vImageConverter.make(sourceFormat: sourceFormat, destinationFormat: displayFormat),
-              // 同じ領域で動けない組(画面やページのプロファイル次第)は変換せず、元の色のまま CoreAnimation に任せる。
-              vImageConverter_MustOperateOutOfPlace(converter, &buffer, &buffer, vImage_Flags(kvImageNoFlags)) == kvImageNoError
-        else { return false }
-        return vImageConvert_AnyToAny(converter, &buffer, &buffer, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError
     }
 }

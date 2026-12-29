@@ -26,7 +26,7 @@ struct BookmarkBookGroup: Identifiable, Equatable {
     /// これで十分と判断した)。
     ///
     /// 以前は計算プロパティとして参照のたびに生成していたが、この値は左ペインの並べ替え
-    /// (sortedGroups)の比較関数の中から読まれるため、1回のソートでO(N log N)回ぶんの
+    /// (rebuildGroups)の比較関数の中から読まれるため、1回のソートでO(N log N)回ぶんの
     /// URL構築+パス操作が発生していた(sampleによる実測で判明)。行を作る時点で1回だけ
     /// 計算して保持する。名前は組み立てる側が同定の記録の窓口からまとめて引いて渡す(`ItemRecords.names(for:)`。ファイルでない本 ――
     /// StackNest から渡された本 ―― はパスを持たないので記録の名前。2026-12-21)。
@@ -145,11 +145,6 @@ final class BookmarkStore: ObservableObject {
         records.rows(BookmarkRow.self, bookID: bookID)
     }
 
-    /// bookID → その本の行(順不同、EPUB自動取り込み分も含む)。
-    private func entriesByBookID() -> [String: [(id: RecordID, row: BookmarkRow)]] {
-        Dictionary(grouping: records.all(BookmarkRow.self), by: \.row.bookID)
-    }
-
     /// 機能が持つブックマークの id(`BookmarkRow.id`)から、今の行を引く。もう無いものは入らない。
     ///
     /// 本の鍵で絞らない: 名前の変更のシートなどが持つ値の本の鍵は、開いている間の本の移動で古くなりうる(以前もストアの全件から
@@ -165,7 +160,8 @@ final class BookmarkStore: ObservableObject {
 
     /// 左ペインの一覧(groups)を、窓口の行から組み直す。このストア自身の書き込みメソッドが書いた後に呼ぶ。
     private func rebuildGroups(publishOnlyWhenChanged: Bool = false) {
-        let entriesByBookID = entriesByBookID()
+        // bookID → その本の行(順不同、EPUB自動取り込み分も含む)。
+        let entriesByBookID = Dictionary(grouping: records.all(BookmarkRow.self), by: \.row.self.bookID)
         let names = itemRecords.names(for: Array(entriesByBookID.keys))
         let unsorted = entriesByBookID.compactMap { bookID, entries -> BookmarkBookGroup? in
             let visible = entries.map(\.row)
@@ -183,7 +179,14 @@ final class BookmarkStore: ObservableObject {
                 displayName: names[bookID] ?? bookID
             )
         }
-        let newGroups = Self.sortedGroups(unsorted, by: bookSortOption)
+        // 左ペインの本一覧を、指定したbookSortOptionに従って並べ替える。bookmarks(forBookID:)の
+        // switch文と同じ基準・同じ考え方だが、対象がBookmark個々ではなくBookmarkBookGroup
+        // (本単位に集約した日時)である点が異なる。
+        // 「タイトル」(書誌のタイトル)はコレクションの中でしか選べない基準で、ここには出さない(ブックマークが持つのは自分に付けた
+        // 名前だけ。ItemSortOptionの型コメント)。名前として並ぶ(`ItemSortOption.sortedItems`)。
+        let newGroups = bookSortOption.sortedItems(unsorted) {
+            ItemSortKeys(name: $0.displayName, added: $0.earliestCreatedAt, updated: $0.latestUpdatedAt, id: $0.bookID)
+        }
         // バグ修正(ユーザー報告): @Publishedは値が同じでも代入のたびにobjectWillChangeを
         // 発火する。メニューバーの追跡開始のたびに発火させると、メニューが表示されている最中に
         // SwiftUIがメニューバーを組み立て直すことになり、AppKitのメニュー更新・検証パスと
@@ -207,19 +210,6 @@ final class BookmarkStore: ObservableObject {
             guard let self else { return }
             rebuildGroups()
             SavedDataChange(bookIDs: [bookID], renumberedOnly: renumberedOnly).post(.bookmarksDidChange, from: self)
-        }
-    }
-
-    /// 左ペインの本一覧を、指定したbookSortOptionに従って並べ替える。bookmarks(forBookID:)の
-    /// switch文と同じ基準・同じ考え方だが、対象がBookmark個々ではなくBookmarkBookGroup
-    /// (本単位に集約した日時)である点が異なる。
-    private static func sortedGroups(
-        _ groups: [BookmarkBookGroup], by option: ItemSortOption
-    ) -> [BookmarkBookGroup] {
-        // 「タイトル」(書誌のタイトル)はコレクションの中でしか選べない基準で、ここには出さない(ブックマークが持つのは自分に付けた
-        // 名前だけ。ItemSortOptionの型コメント)。名前として並ぶ(`ItemSortOption.sortedItems`)。
-        option.sortedItems(groups) {
-            ItemSortKeys(name: $0.displayName, added: $0.earliestCreatedAt, updated: $0.latestUpdatedAt, id: $0.bookID)
         }
     }
 
@@ -309,13 +299,7 @@ final class BookmarkStore: ObservableObject {
         for targets: [BookmarkRow], currentOrderedKeys: [String], recording: Recording, legacyOrderedKeys: () -> [String]
     ) -> (resolved: [UUID: Int], didChange: Bool) {
         guard !targets.isEmpty else { return ([:], false) }
-        return renumber(targets, currentOrderedKeys: currentOrderedKeys, recording: recording,
-                        legacyOrderedKeys: targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : [])
-    }
-
-    private func renumber(
-        _ targets: [BookmarkRow], currentOrderedKeys: [String], recording: Recording, legacyOrderedKeys: [String]
-    ) -> (resolved: [UUID: Int], didChange: Bool) {
+        let legacyOrderedKeys = targets.contains { $0.pageKey == nil } ? legacyOrderedKeys() : []
         var indexByKey: [String: Int] = [:]
         indexByKey.reserveCapacity(currentOrderedKeys.count)
         for (index, key) in currentOrderedKeys.enumerated() where indexByKey[key] == nil {
@@ -387,7 +371,7 @@ final class BookmarkStore: ObservableObject {
     /// 行は窓口の本ごとの索引から引く(段 2。以前は #Predicate の不具合 ―― LayoutStore.pageOverrides(forBookID:) のコメント ――
     /// を避けて、全件から Swift 側で選んでいた)。
     func bookmarks(forBookID bookID: String) -> [BookmarkRow] {
-        // 「タイトル」を名前として扱う理由はsortedGroups(_:by:)と同じ。
+        // 「タイトル」を名前として扱う理由はrebuildGroupsと同じ。
         sortOption.sortedItems(entries(forBookID: bookID).map(\.row)) {
             ItemSortKeys(name: $0.name, added: $0.createdAt, updated: $0.updatedAt, id: $0.id.uuidString)
         }
@@ -482,7 +466,7 @@ final class BookmarkStore: ObservableObject {
     }
 
     /// JSONインポート・ページ並べ替えと同じ理由で見つかった、もう1つの「1件ごとにSQLiteへ
-    /// コミット」の箇所への対応。BulkRenameBookmarksWindow.applyRenaming参照。
+    /// コミット」の箇所への対応。BulkRenameBookmarksSheet.bottomBar参照。
     ///
     /// 経緯(ユーザー報告): 他にも同様の箇所がないか確認してほしい、との依頼を受けて調査した
     /// ところ、「ブックマークの一括リネーム」ウインドウの実行処理(4.4節/5節)が、対象の本の

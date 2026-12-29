@@ -17,11 +17,6 @@ nonisolated enum DiskFootprint {
         info.allocatedSize ?? info.fileSize ?? 0
     }
 
-    /// 1 つのファイルの、確保されている大きさ(読めなければ nil)。
-    static func bytes(of url: URL, access: borrowing FileAccess) -> Int? {
-        (try? access.info(url, followingLinks: false, fields).get()).map(bytes)
-    }
-
     /// ファイルの量の合計。
     struct Total {
         var bytes = 0
@@ -275,6 +270,15 @@ nonisolated enum StorageUsageScanner {
         }
         guard !Cancellation.isRequestedInCurrentScope else { return nil }
         func bytes(_ name: Name) -> Int? { buckets[name]?.size?.bytes }
+        // ストア本体が無ければnil。WAL/SHMは無いことも普通なので、あるぶんだけ足す。
+        let storeURL = locations.databaseStoreURL
+        let sizes = RecordStoreFiles.files(ofStoreAt: storeURL).map {
+            // 1 つのファイルの、確保されている大きさ(読めなければ nil)。
+            let url = $0
+            let bytes: Int? = (try? access.info(url, followingLinks: false, DiskFootprint.fields).get()).map(DiskFootprint.bytes)
+            return bytes
+        }
+        let databaseSize: Int? = sizes[0] == nil ? nil : sizes.reduce(0) { $0 + ($1 ?? 0) }
         return StorageUsage(
             containerBytes: container.map(\.bytes),
             nestedTemporaryBytes: temporary.nestedBytes,
@@ -291,15 +295,9 @@ nonisolated enum StorageUsageScanner {
             fileBrowserThumbnailCacheBytes: bytes(.fileBrowserThumbnails),
             smartLibraryCatalogBytes: bytes(.smartLibrary),
             metadataRulesBytes: bytes(.metadataRules),
-            databaseBytes: databaseSize(storeURL: locations.databaseStoreURL, access),
+            databaseBytes: databaseSize,
             preferencesBytes: bytes(.preferences),
             scannedAt: Date()
         )
-    }
-
-    /// ストア本体が無ければnil。WAL/SHMは無いことも普通なので、あるぶんだけ足す。
-    private static func databaseSize(storeURL: URL, _ access: borrowing FileAccess) -> Int? {
-        let sizes = RecordStoreFiles.files(ofStoreAt: storeURL).map { DiskFootprint.bytes(of: $0, access: access) }
-        return sizes[0] == nil ? nil : sizes.reduce(0) { $0 + ($1 ?? 0) }
     }
 }

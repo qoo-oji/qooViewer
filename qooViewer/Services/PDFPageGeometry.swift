@@ -83,20 +83,6 @@ nonisolated struct PDFPageGeometry: Sendable, Equatable {
         return min(maxPixelSize / size.width, maxPixelSize / size.height)
     }
 
-    /// 原点が左下の描き先(画素で `pixelSize(scale:)` の大きさ)へ、倍率・回転・枠の原点を掛けて枠で切る。
-    /// このあと `drawPDFPage` すれば、PDFKit で見たとおりの向きと範囲で描かれる(`draw(_:in:scale:)` の中)。
-    /// `CGPDFPage.getDrawingTransform` は拡大しない(縮小だけ)ので使わない。
-    private func prepare(_ context: CGContext, scale: CGFloat) {
-        context.scaleBy(x: scale, y: scale)
-        // 90°/270° なら描き先は高さ×幅。ページから取り出した画像を回すときも同じ向きの指定で OrientationBaking.drawn を通す
-        // (PageLoader.exportableImage(at:))。
-        ImageDecoder.applyOrientation(
-            OrientationBaking.orientation(forClockwiseRotation: rotation), to: context, width: box.width, height: box.height
-        )
-        context.translateBy(x: -box.minX, y: -box.minY)
-        context.clip(to: box)
-    }
-
     /// ページを見たとおりの向きと範囲で描く(描き先は画素で `pixelSize(scale:)` の大きさ)。本の表示(PageLoader.renderPDFPixels)・
     /// ファイルブラウザの絵(BookThumbnailer.render)・PDF の書き出し(PDFExporter)が同じ手順を写していたものをまとめた
     /// (2026-12-18、B23。2026-11-23 までは片方だけ `/Rotate` を見ていた)。描き先の状態は戻す。
@@ -110,7 +96,17 @@ nonisolated struct PDFPageGeometry: Sendable, Equatable {
             context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
             context.fill(CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight)))
         }
-        prepare(context, scale: scale)
+        // 原点が左下の描き先(画素で `pixelSize(scale:)` の大きさ)へ、倍率・回転・枠の原点を掛けて枠で切る。
+        // このあと `drawPDFPage` すれば、PDFKit で見たとおりの向きと範囲で描かれる(`draw(_:in:scale:)` の中)。
+        // `CGPDFPage.getDrawingTransform` は拡大しない(縮小だけ)ので使わない。
+        context.scaleBy(x: scale, y: scale)
+        // 90°/270° なら描き先は高さ×幅。ページから取り出した画像を回すときも同じ向きの指定で OrientationBaking.drawn を通す
+        // (PageLoader.exportableImage(at:))。
+        ImageDecoder.applyOrientation(
+            OrientationBaking.orientation(forClockwiseRotation: rotation), to: context, width: box.width, height: box.height
+        )
+        context.translateBy(x: -box.minX, y: -box.minY)
+        context.clip(to: box)
         context.drawPDFPage(page)
     }
 }

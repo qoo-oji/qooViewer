@@ -68,15 +68,14 @@ nonisolated struct SavedSettings: Hashable, @unchecked Sendable {
     func decoded<T: Decodable>(_ type: T.Type, forKey key: String, keepsUnreadable: Bool = false) -> T? {
         guard let data = store.data(forKey: key) else { return nil }
         if let value = try? JSONDecoder().decode(T.self, from: data) { return value }
-        if keepsUnreadable { keepUnreadable(data, forKey: key) }
+        if keepsUnreadable {
+            let prefix = UnreadableCopy.prefix(for: key)
+            let kept = store.dictionaryRepresentation().filter { $0.key.hasPrefix(prefix) }
+            if !kept.values.contains(where: { ($0 as? Data) == data }) {
+                store.set(data, forKey: prefix + UnreadableCopy.stamp())
+            }
+        }
         return nil
-    }
-
-    private func keepUnreadable(_ data: Data, forKey key: String) {
-        let prefix = UnreadableCopy.prefix(for: key)
-        let kept = store.dictionaryRepresentation().filter { $0.key.hasPrefix(prefix) }
-        guard !kept.values.contains(where: { ($0 as? Data) == data }) else { return }
-        store.set(data, forKey: prefix + UnreadableCopy.stamp())
     }
 
     /// JSON にして保存する。符号化できなければ何も書かない(以前の各ストアの `guard let data = try? … else { return }` と同じ)。
@@ -118,7 +117,7 @@ nonisolated extension String: SettingValue {
     }
 }
 
-/// 読めなかった保存データの写しの名前(`<名前>.unreadable-<日時>`)。設定の鍵(`SavedSettings.keepUnreadable`)と文書のファイル
+/// 読めなかった保存データの写しの名前(`<名前>.unreadable-<日時>`)。設定の鍵(`SavedSettings.decoded`)と文書のファイル
 /// (`DocumentFolder.keepAside`)が同じ形を別々に組み立てていたものをまとめた(2026-12-18、D1)。
 nonisolated enum UnreadableCopy {
     static func prefix(for name: String) -> String { "\(name).unreadable-" }

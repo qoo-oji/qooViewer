@@ -84,7 +84,7 @@
 1. 進行中の読み込みがあれば `openToken` を進めて結果を捨てる(`cancelOpen` も同じ)。
 2. 前の本の `securityScopedBookURLs` を閉じ、新しい URL を開く。開けなければ
    `ensureAccess`(フォルダのアクセス権を求めるパネル)へ。
-3. フォルダなら `ShelfFolderResolver.resolvedBookURLAsync` で**実際に開く1冊**へ解決する
+3. フォルダなら `BookOpening.open` で**実際に開く1冊**へ解決する
    (下記「棚のフォルダ」)。セキュリティスコープは要求どおりフォルダのほうで開いてあるので、
    中のファイルへはそのまま到達できる。
 4. `loadingProgress` を立てて `BookLoader.load(from:)` を待つ。`BookLoadingOverlay` は 0.4 秒(`WaitIndicator.delay`)
@@ -93,7 +93,7 @@
    `BookLoader.checkLoadCancellation()` で見る(借りたスレッドでは `Task.isCancelled` が常に false)。
 
 **開く前の確かめも同じ札で覆う**(2026-10-06 の応答性の点検 R2。[.claude/plans/responsiveness-audit-2026-10-06.md](../.claude/plans/responsiveness-audit-2026-10-06.md))。
-`loadingProgress` が立つ前の待ち ―― 次の本/前の本の探索(`stepToSibling`・`openInSequence`)、ドロップ・「開く…」の下調べ(`open(urls:)`)、
+`loadingProgress` が立つ前の待ち ―― 次の本/前の本の探索(`BookOpening.openSibling`)、ドロップ・「開く…」の下調べ(`open(urls:)`)、
 履歴(`RecentFilesStore.resolveForOpening`)・コレクション・サイドパネルのライブラリ・スマートライブラリの確かめ、「新規ウインドウで開く…」の
 下調べ(`BookWindowOpener.openPrepared`)、起動時の前回の本の確かめ ――
 は、`BookOpening.waitToOpen(in:_:intent:isEnabled:_:)`(「本を開く」の中では `beginOpenWait`〜`endOpenWait`)で `activeOpenWaits` に印を立て、`ContentView` は
@@ -153,10 +153,10 @@
 
 | 入力 | 処理 | ページ順の由来 |
 |---|---|---|
-| フォルダ | `loadFolder` → `collectPages(inFolder:)` を再帰。中に書庫・PDF・EPUB があれば中まで辿る | `.fileName`(正準順) |
-| zip/cbz/rar/cbr/7z/cb7 | `loadArchive` → `makeArchiveReader` → `collectPages(at:)`。中の書庫・PDF・EPUB も再帰 | `.fileName` |
-| PDF | `loadPDF`(`CGPDFDocument`)。ページ数ぶんの `PageRef` | `.document` |
-| EPUB | `loadEpub`(`EpubStructureResolver`)。spine の順に画像を解決 | `.document` |
+| フォルダ | `BookLoader.load` → `collectPages(inFolder:)` を再帰。中に書庫・PDF・EPUB があれば中まで辿る | `.fileName`(正準順) |
+| zip/cbz/rar/cbr/7z/cb7 | `BookLoader.load` → `makeArchiveReader` → `collectPages(at:)`。中の書庫・PDF・EPUB も再帰 | `.fileName` |
+| PDF | `BookLoader.load`(`CGPDFDocument`)。ページ数ぶんの `PageRef` | `.document` |
+| EPUB | `BookLoader.load`(`EpubStructureResolver`)。spine の順に画像を解決 | `.document` |
 | 画像ファイル群 | `load(imageFiles:)` | `.fileName` |
 
 **`pageOrderSource` は `MangaBook` を作り直すとき必ず引き継いでください。** `.document` の本
@@ -412,7 +412,7 @@ Unicode 名を持たない古い RAR4 は文字化けします。unrar ライブ
 
 ## PDF と EPUB
 
-- **PDF**: 表示は `CGPDFDocument`(`PageLoader.renderPDFPage`、描画倍率あり)。アウトライン・
+- **PDF**: 表示は `CGPDFDocument`(`PageLoader.decodedImage`、描画倍率あり)。アウトライン・
   書誌情報・`/ViewerPreferences/Direction`・`/PageLayout` は `PDFStructureResolver`(PDFKit)で
   読み、初回オープン時に取り込む。中の画像の取り出し(書き出し用)は `PDFImageExtractor`。
 - **PDF のページは Finder(PDFKit)で見たとおりの向き・範囲で扱う**(2026-11-23、`PDFPageGeometry`)。発端は「一部の PDF が
@@ -431,7 +431,7 @@ Unicode 名を持たない古い RAR4 は文字化けします。unrar ライブ
     表示は正しいが、画像を取り出す書き出しには反映されない。
   - 描き方を変えたとき: 進捗バーのサムネイルのディスクキャッシュは PDF を含む本だけ鍵に世代が入る
     (`ThumbnailDiskCache.pdfRenderingGeneration`)。コレクション表紙は保存物なので、PDF を含みうる本の表紙を起動時に一度だけ
-    作り直す(`CollectionCoverExtractor.refreshPDFCoversForRenderingFixIfNeeded`。テストホストでは走らない)。
+    作り直す(`CollectionCoverExtractor.finishPreparing`。テストホストでは走らない)。
 - **EPUB**: `EpubStructureResolver` が container.xml → package document → spine の順に画像を
   解決し、`page-spread-left/right` / `rendition:page-spread-center` を `PageRef.epubSpreadPosition`
   に、`page-progression-direction` / `rendition:spread` を `sourceLayoutHint` に入れる。
@@ -459,7 +459,7 @@ cooViewer のスライドショーは手でページを送るのと同じ処理�
 `ViewerViewModel.handleSlideshowReachedEnd` が振り分ける: ループは先頭へ戻して続ける。「次の本へ」「次の本の最初のページへ」は
 このビューアのスライドショーを止め、`PageBoundaryRequest.openSiblingBook(continuesSlideshow: true)` で頼む。次の本は同じウインドウに
 **新しいビューア**として出るので、続きは `BookOpening.pendingStartsSlideshow` に積んで引き継ぐ(`pendingInitialEdge` と同じ扱い ――
-`open(request:…)` が毎回上書きし、失敗・棚の読み替えで別のウインドウへ譲ったときは戻し、`ViewerView.handleOnAppear` が読んで
+`open(request:…)` が毎回上書きし、失敗・棚の読み替えで別のウインドウへ譲ったときは戻し、`ViewerView.applyLifecycleHandlers` が読んで
 `clearPendingInitialPage()` で捨てる)。次の本が無ければ何も開かないので、止まったまま。ホームへ戻る・タブ/ウインドウを閉じる・
 何もしないは止めてから、その動作。「毎回確認」は止めてからシートを出す(選んだ動作でスライドショーは続けない)。
 
@@ -467,7 +467,7 @@ cooViewer のスライドショーは手でページを送るのと同じ処理�
 ツリー)とスマートライブラリから開いた本は、要求に**そのとき見えていた並び**(検索・絞り込み・並べ替えの後。スマート
 ライブラリの束はその位置に中の本を巻の順に展開)を `BookSequence` として載せ(`BookOpenRequest.sequence`。新しいタブ/
 ウインドウへも渡る)、`BookOpening.bookSequence` に置く。「次の本へ」「前の本へ」(キー・メニュー・最後/最初のページでの移動)は
-これがあれば `openInSequence` でこの並びをたどり、見つからない本は飛ばし、**端では止まる**(同じフォルダの本へは戻らない ――
+これがあれば `BookOpening.openSibling` でこの並びをたどり、見つからない本は飛ばし、**端では止まる**(同じフォルダの本へは戻らない ――
 絞り込んだ範囲の外へ出ないため)。どちらの本も記録のブックマークで探し(コレクションの本は、開いた後に移した
 本も追えるように項目の id で今の bookID を引き直す)、記録の無い本はパスから開く(2026-12-27。以前はスマートライブラリの本をパスだけで探し、
 Finder で動かした直後の本を飛ばした)。繋がっていない共有へは繋ぎに行かない(候補を順に試すので、1 冊ごとに待つことになる)。**確かめはすべて FileSystem の上で、1 冊ごとに期限つき**(`StoredBookLocator.status`。
@@ -483,7 +483,7 @@ Finder で動かした直後の本を飛ばした)。繋がっていない共有
   利用者が頼んだ一歩なら札を出す。同じ本から同じ向きの探索が走っている間は重ねない(押すたびに FileSystem の糸が増えた)。中止・本を閉じると
   重ね防止の印も下ろす。
 - 見つからない理由を返す(`SiblingFinder.Step`): 端は**ビープ**、一覧に今の本が無い・フォルダを読めない・期限切れは**理由をトースト**で
-  (以前はどれも黙って何もしなかった)。スライドショーの末尾など頼まれていない一歩は今までどおり黙る。一覧の並び(`openInSequence`)の
+  (以前はどれも黙って何もしなかった)。スライドショーの末尾など頼まれていない一歩は今までどおり黙る。一覧の並び(`BookOpening.openSibling`)の
   端もビープ、期限切れはトースト(以前はビープだけ)。
 - 開いたときに作った兄弟の一覧(`siblingBooks`)は使わず、押すたびに読み直す(一覧は今の本を除いて持っていて、作った後にフォルダが
   変わりうる)。待ちは札で見せる。
@@ -492,11 +492,11 @@ Finder で動かした直後の本を飛ばした)。繋がっていない共有
 
 **次の本・前の本が開けないとき**(2026-10-04 の監査 O-1・SP-2、決定 2):
 - **画像の本でない EPUB は飛ばして、同じ向きの次を試す**(`open(request:step:)` の `BookStep`)。同じフォルダの兄弟は `SiblingFinder` で、
-  一覧の並びは残りの位置を `openInSequence` と同じ確かめ(FileSystem・1 冊ごとの期限・繋がっていないボリュームは触らずに飛ばす)で順に
+  一覧の並びは残りの位置を `BookOpening.openSibling` と同じ確かめ(FileSystem・1 冊ごとの期限・繋がっていないボリュームは触らずに飛ばす)で順に
   試し、着いた位置を `bookSequence` にする(`sequence.moved(to:)`)。飛ばした先がシークレットフォルダの本なら、そこでシークレット
   ウインドウへ回す(着いた位置の並びを渡す)。開けた本は「直前の本」とウインドウの値にも、元の要求(開けなかった EPUB)ではなく
   実際に開いた本で残る。期限切れは鳴らして止める。**飛ばした先の本のセキュリティスコープは、候補を替えるたびに開き直す**
-  (`BookOpening.adoptCandidateScope`。2026-10-04 のレビューの R7-1)。一覧の並びの本はコレクションの項目のブックマークから解いた URL で、
+  (`BookOpening.open`。2026-10-04 のレビューの R7-1)。一覧の並びの本はコレクションの項目のブックマークから解いた URL で、
   確かめ終えるとスコープを閉じて返ってくる ―― 以前は要求の URL(飛ばした EPUB)のぶんしか開かず、ブックマークが唯一の許可の本だと
   読めなかった。開けたら飛ばした本のぶんは閉じる(棚の読み替えは棚のフォルダのスコープで読むので残す)。閉じるのは**着いた本の
   スコープを開けたときだけ**(2026-10-05 の監査 A2-2。次の本の先が棚で、その中の本を棚のフォルダのスコープで読んでいるときに閉じて、

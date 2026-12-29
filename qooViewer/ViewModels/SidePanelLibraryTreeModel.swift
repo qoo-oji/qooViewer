@@ -116,7 +116,44 @@ final class SidePanelLibraryTreeModel: ObservableObject {
         lastRebuild = ContinuousClock.now
         let next: [Row]
         if let store, let inputs {
-            next = Self.makeRows(store: store, inputs: inputs)
+            let showsTitle = Self.showsMetadataTitle(captionStyle: inputs.captionStyle, itemSort: inputs.itemSort)
+            var rows: [Row] = []
+            for library in store.libraries {
+                let isLibraryExpanded = inputs.expandedLibraryIDs.contains(library.id)
+                rows.append(Self.Row(
+                    id: "library:\(library.id.uuidString)", objectID: library.id, depth: 0,
+                    title: library.displayName(language: inputs.language),
+                    kind: .library(isExpanded: isLibraryExpanded, count: store.collections(in: library).count)
+                ))
+                guard isLibraryExpanded else { continue }
+                let collections = store.collections(in: library, sort: inputs.collectionSort)
+                if collections.isEmpty {
+                    rows.append(Self.Row(id: "empty:\(library.id.uuidString)", objectID: library.id, depth: 1, title: "", kind: .empty))
+                }
+                for collection in collections {
+                    let isCollectionExpanded = inputs.expandedCollectionIDs.contains(collection.id)
+                    rows.append(Self.Row(
+                        id: "collection:\(collection.id.uuidString)", objectID: collection.id, depth: 1, title: collection.name,
+                        kind: .collection(isExpanded: isCollectionExpanded, count: store.itemCount(in: collection))
+                    ))
+                    guard isCollectionExpanded else { continue }
+                    // 控えを通す並べ替え(型コメント)。答えは `items(in:sort:)` と同じ。
+                    let items = store.leadingItems(in: collection, sort: inputs.itemSort, limit: .max)
+                    if items.isEmpty {
+                        rows.append(Self.Row(
+                            id: "empty:\(collection.id.uuidString)", objectID: collection.id, depth: 2, title: "", kind: .empty
+                        ))
+                    }
+                    for item in items {
+                        rows.append(Self.Row(
+                            id: "book:\(item.id.uuidString)", objectID: item.id, depth: 2,
+                            title: showsTitle ? store.titleResolver.title(forBookID: item.bookID) : item.title,
+                            kind: .book(bookID: item.bookID, collectionID: collection.id, exists: store.cachedFileExists(for: item))
+                        ))
+                    }
+                }
+            }
+            next = rows
         } else {
             next = []
         }
@@ -136,46 +173,5 @@ final class SidePanelLibraryTreeModel: ObservableObject {
             default: return false
             }
         }
-    }
-
-    static func makeRows(store: CollectionStore, inputs: Inputs) -> [Row] {
-        let showsTitle = showsMetadataTitle(captionStyle: inputs.captionStyle, itemSort: inputs.itemSort)
-        var rows: [Row] = []
-        for library in store.libraries {
-            let isLibraryExpanded = inputs.expandedLibraryIDs.contains(library.id)
-            rows.append(Row(
-                id: "library:\(library.id.uuidString)", objectID: library.id, depth: 0,
-                title: library.displayName(language: inputs.language),
-                kind: .library(isExpanded: isLibraryExpanded, count: store.collections(in: library).count)
-            ))
-            guard isLibraryExpanded else { continue }
-            let collections = store.collections(in: library, sort: inputs.collectionSort)
-            if collections.isEmpty {
-                rows.append(Row(id: "empty:\(library.id.uuidString)", objectID: library.id, depth: 1, title: "", kind: .empty))
-            }
-            for collection in collections {
-                let isCollectionExpanded = inputs.expandedCollectionIDs.contains(collection.id)
-                rows.append(Row(
-                    id: "collection:\(collection.id.uuidString)", objectID: collection.id, depth: 1, title: collection.name,
-                    kind: .collection(isExpanded: isCollectionExpanded, count: store.itemCount(in: collection))
-                ))
-                guard isCollectionExpanded else { continue }
-                // 控えを通す並べ替え(型コメント)。答えは `items(in:sort:)` と同じ。
-                let items = store.leadingItems(in: collection, sort: inputs.itemSort, limit: .max)
-                if items.isEmpty {
-                    rows.append(Row(
-                        id: "empty:\(collection.id.uuidString)", objectID: collection.id, depth: 2, title: "", kind: .empty
-                    ))
-                }
-                for item in items {
-                    rows.append(Row(
-                        id: "book:\(item.id.uuidString)", objectID: item.id, depth: 2,
-                        title: showsTitle ? store.titleResolver.title(forBookID: item.bookID) : item.title,
-                        kind: .book(bookID: item.bookID, collectionID: collection.id, exists: store.cachedFileExists(for: item))
-                    ))
-                }
-            }
-        }
-        return rows
     }
 }

@@ -183,7 +183,7 @@ struct FileBrowserIconView: NSViewRepresentable {
     /// はみ出す、が常には成り立たず、二分探索では「Sample Bo…k」のように短く詰めすぎた(2026-09-15 の実機検証)。
     /// 結果は名前と幅ごとに覚える(セルを使い回すたびに測り直さない)。
     ///
-    /// 測り方は**セルが名前を描く方法と同じ**(`nameAttributes` で `NSString` の描画。`FileBrowserIconCellView.drawName`)。最初は名前を
+    /// 測り方は**セルが名前を描く方法と同じ**(`nameAttributes` で `NSString` の描画。`FileBrowserIconCellView.draw`)。最初は名前を
     /// `NSTextField` に描かせていて、欄の折り返しと測った結果が食い違い、収まるはずの文字が 3 行になって下が欠けた(2026-09-15 の実機検証)。
     static func twoLineName(_ name: String, width: CGFloat) -> String {
         let key = "\(width)|\(name)"
@@ -820,7 +820,16 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
                 return
             }
         }
-        if let characters = Self.typeSelectCharacters(of: event) {
+        // type-select に使う文字。⌘・⌃・⌥ 付き、制御文字(Return / Tab / Esc / Delete)、矢印などの機能キー(U+F700〜U+F8FF)は受けない。
+        let typeSelectCharacters: String?
+        if event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+           let characters = event.characters,
+           characters.isTypeSelectText {
+            typeSelectCharacters = characters
+        } else {
+            typeSelectCharacters = nil
+        }
+        if let characters = typeSelectCharacters {
             handler?.typeSelect(characters)
             return
         }
@@ -846,15 +855,6 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
         paneKeys.currentQuickLook.show(toggles: toggles)
     }
 
-    /// type-select に使う文字。⌘・⌃・⌥ 付き、制御文字(Return / Tab / Esc / Delete)、矢印などの機能キー(U+F700〜U+F8FF)は受けない。
-    static func typeSelectCharacters(of event: NSEvent) -> String? {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
-              let characters = event.characters,
-              characters.isTypeSelectText
-        else { return nil }
-        return characters
-    }
-
     @objc func copy(_ sender: Any?) { paneKeys.performEdit(.copy) }
     @objc func cut(_ sender: Any?) { paneKeys.performEdit(.cut) }
     @objc func paste(_ sender: Any?) { paneKeys.performEdit(.paste) }
@@ -878,7 +878,18 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        autoscrollDuringDrag(to: convert(sender.draggingLocation, from: nil))
+        // ドラッグを端へ寄せたらスクロールする(標準の受け口を呼ばないので、自分で行う)。
+        let point = convert(sender.draggingLocation, from: nil)
+        if let scrollView = enclosingScrollView {
+            let visible = visibleRect
+            let margin: CGFloat = 24
+            let y = scrollView.contentView.bounds.origin.y
+            if point.y < visible.minY + margin {
+                scrollView.scrollConstrained(toY: y - 12)
+            } else if point.y > visible.maxY - margin {
+                scrollView.scrollConstrained(toY: y + 12)
+            }
+        }
         return updateDrop(sender)
     }
 
@@ -896,19 +907,6 @@ final class FileBrowserCollectionView: NSCollectionView, NSMenuItemValidation {
 
     private func updateDrop(_ sender: NSDraggingInfo) -> NSDragOperation {
         handler?.dragOperation(for: sender, at: convert(sender.draggingLocation, from: nil)) ?? []
-    }
-
-    /// ドラッグを端へ寄せたらスクロールする(標準の受け口を呼ばないので、自分で行う)。
-    private func autoscrollDuringDrag(to point: NSPoint) {
-        guard let scrollView = enclosingScrollView else { return }
-        let visible = visibleRect
-        let margin: CGFloat = 24
-        let y = scrollView.contentView.bounds.origin.y
-        if point.y < visible.minY + margin {
-            scrollView.scrollConstrained(toY: y - 12)
-        } else if point.y > visible.maxY - margin {
-            scrollView.scrollConstrained(toY: y + 12)
-        }
     }
 }
 
@@ -1324,25 +1322,23 @@ final class FileBrowserIconCellView: NSView {
             NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
             strokeFileBrowserOutline(around: pill, radius: 4, width: outlineWidth)
         }
-        drawName()
-    }
-
-    /// 名前を描く。未選択なら反対色の文字を上下左右にずらして後ろへ敷く(`FileBrowserOutlinedTextFieldCell` と同じ輪郭)。
-    /// 選択中は不透明な地(アクセント色 / 灰色)の上なので輪郭は掛けない。
-    private func drawName() {
-        let rect = NSRect(
-            x: 4, y: nameTop + 1, width: bounds.width - 8, height: FileBrowserIconView.nameLineHeight * 2 + 1
-        )
-        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
-        let name = displayName as NSString
-        if !isSelected, outlineWidth > 0 {
-            let outline = FileBrowserIconView.nameAttributes(color: fileBrowserOutlineColor(for: self))
-            for back in rect.outlineRects(width: outlineWidth) {
-                name.draw(with: back, options: options, attributes: outline)
+        // 名前を描く。未選択なら反対色の文字を上下左右にずらして後ろへ敷く(`FileBrowserOutlinedTextFieldCell` と同じ輪郭)。
+        // 選択中は不透明な地(アクセント色 / 灰色)の上なので輪郭は掛けない。
+        do {
+            let rect = NSRect(
+                x: 4, y: nameTop + 1, width: bounds.width - 8, height: FileBrowserIconView.nameLineHeight * 2 + 1
+            )
+            let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
+            let name = displayName as NSString
+            if !isSelected, outlineWidth > 0 {
+                let outline = FileBrowserIconView.nameAttributes(color: fileBrowserOutlineColor(for: self))
+                for back in rect.outlineRects(width: outlineWidth) {
+                    name.draw(with: back, options: options, attributes: outline)
+                }
             }
+            let color: NSColor = isSelected && isSelectionEmphasized ? .white : .labelColor
+            name.draw(with: rect, options: options, attributes: FileBrowserIconView.nameAttributes(color: color))
         }
-        let color: NSColor = isSelected && isSelectionEmphasized ? .white : .labelColor
-        name.draw(with: rect, options: options, attributes: FileBrowserIconView.nameAttributes(color: color))
     }
 
     /// 選択をアクセント色で描くか。一覧(`FileBrowserCollectionView.isSelectionEmphasized`)が決める ―― ウインドウが後ろ・

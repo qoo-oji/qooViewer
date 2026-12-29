@@ -34,8 +34,4 @@ struct TypeSelect {
         }
         return nil
     }
-
-    mutating func match(_ characters: String, names: [String], current: Int?, now: Date = Date()) -> Int? {
-        match(characters, count: names.count, current: current, now: now) { names[$0] }
-    }
 }

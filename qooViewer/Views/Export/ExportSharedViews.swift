@@ -94,34 +94,30 @@ struct ExportProgressSheet: View {
         // 待ちが変わったら(答えた・中止した)前の行は片付く(`FileOperationPromptCenter.ask` は取り消されると「中止」で答える)。
         .task(id: viewModel.pendingOverwriteBookDisplayName) {
             guard let displayName = viewModel.pendingOverwriteBookDisplayName else { return }
-            await askOverwrite(displayName)
-        }
-    }
-
-    private func askOverwrite(_ displayName: String) async {
-        let fileName = displayName + "." + fileExtension
-        let skip = locale.text("Skip")
-        let stop = locale.text("Stop")
-        let replace = locale.text("Replace")
-        let hasMore = viewModel.totalCount - viewModel.completedCount > 1
-        let icon = UTType(filenameExtension: fileExtension).map { NSWorkspace.shared.icon(for: $0) } ?? NSWorkspace.shared.icon(for: .data)
-        // 持ち主は書き出しのシートを出しているウインドウ(シートそのものではない ―― シートは書き終えると閉じる)。
-        let owner = NSApp.keyWindow.map { $0.sheetParent ?? $0 }
-        let answer = await FileOperationPromptCenter.shared.ask(FileOperationPrompt(
-            icon: icon,
-            message: locale.text(
-                "An item named “%@” already exists in this location. Do you want to replace it with the one you’re exporting?", fileName
-            ),
-            buttons: [skip, stop, replace],
-            checkboxTitle: hasMore ? locale.text("Apply to All") : nil,
-            answerWhenOwnerCloses: 1,
-            windowTitle: locale.text("Export")
-        ), owner: owner)
-        guard viewModel.pendingOverwriteBookDisplayName == displayName else { return }
-        switch answer.button {
-        case 0: viewModel.resolveOverwrite(.skip, applyToRemaining: answer.checkboxIsOn)
-        case 2: viewModel.resolveOverwrite(.overwrite, applyToRemaining: answer.checkboxIsOn)
-        default: viewModel.cancel()
+            let fileName = displayName + "." + fileExtension
+            let skip = locale.text("Skip")
+            let stop = locale.text("Stop")
+            let replace = locale.text("Replace")
+            let hasMore = viewModel.totalCount - viewModel.completedCount > 1
+            let icon = UTType(filenameExtension: fileExtension).map { NSWorkspace.shared.icon(for: $0) } ?? NSWorkspace.shared.icon(for: .data)
+            // 持ち主は書き出しのシートを出しているウインドウ(シートそのものではない ―― シートは書き終えると閉じる)。
+            let owner = NSApp.keyWindow.map { $0.sheetParent ?? $0 }
+            let answer = await FileOperationPromptCenter.shared.ask(FileOperationPrompt(
+                icon: icon,
+                message: locale.text(
+                    "An item named “%@” already exists in this location. Do you want to replace it with the one you’re exporting?", fileName
+                ),
+                buttons: [skip, stop, replace],
+                checkboxTitle: hasMore ? locale.text("Apply to All") : nil,
+                answerWhenOwnerCloses: 1,
+                windowTitle: locale.text("Export")
+            ), owner: owner)
+            guard viewModel.pendingOverwriteBookDisplayName == displayName else { return }
+            switch answer.button {
+            case 0: viewModel.resolveOverwrite(.skip, applyToRemaining: answer.checkboxIsOn)
+            case 2: viewModel.resolveOverwrite(.overwrite, applyToRemaining: answer.checkboxIsOn)
+            default: viewModel.cancel()
+            }
         }
     }
 }

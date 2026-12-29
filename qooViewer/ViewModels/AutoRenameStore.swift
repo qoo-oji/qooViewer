@@ -41,24 +41,20 @@ final class AutoRenameStore: ObservableObject {
         self.records = records
         rules = defaults.decoded([AutoRenameRule].self, forKey: Self.defaultsKey, keepsUnreadable: true) ?? []
         excludedPaths = (defaults.value(forKey: Self.excludedPathsKey) as [String]?) ?? []
-        adoptLegacyVolumes()
-    }
-
-    /// 以前の JSON の対象ごとのボリュームを記録へ移す(値の写しだけ。記録が値を持っていれば記録を採る)。実行役が最初に対象を
-    /// 確かめるより前に済ませるため、作った直後に同期で。
-    private func adoptLegacyVolumes() {
+        // 以前の JSON の対象ごとのボリュームを記録へ移す(値の写しだけ。記録が値を持っていれば記録を採る)。実行役が最初に対象を
+        // 確かめるより前に済ませるため、作った直後に同期で。
         let legacy = rules.flatMap(\.targets).filter { $0.volumeUUID != nil }
         guard !legacy.isEmpty else { return }
-        let known = records.anchorsNow(for: legacy.map(\.path))
+        let known = self.records.anchorsNow(for: legacy.map(\.path))
         var entries: [String: BookRowAnchors?] = [:]
         for target in legacy where known[target.path]?.mountVolume == nil {
             entries[target.path] = BookRowAnchors(mountVolume: target.volumeUUID)
         }
-        records.register(entries, owner: .autoRenameTarget, recording: .kept)
+        self.records.register(entries, owner: .autoRenameTarget, recording: .kept)
         changeTargets(.forgetVolume)
     }
 
-    /// 以前の JSON の対象ごとのブックマーク(**セキュリティスコープの無い**もの)を記録へ移す(起動の後に 1 回。AppStores.prepareItemRecords)。
+    /// 以前の JSON の対象ごとのブックマーク(**セキュリティスコープの無い**もの)を記録へ移す(起動の後に 1 回。AppStores.init)。
     ///
     /// 記録のブックマークはどれもセキュリティスコープ付き(窓口の `resolveBookmark` がスコープ付きで解く)なので、古いデータを
     /// そのまま入れず、**作り直す**: フォルダがパスに在ればそこから、無ければ古いブックマークの指す先(移った先)から。権限の無い場所では

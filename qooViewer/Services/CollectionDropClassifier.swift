@@ -39,7 +39,29 @@ nonisolated enum CollectionDropClassifier {
     /// - Parameter order: 棚の中の本を並べる順(サイドパネルのフォルダブラウザと同じもの)。
     ///   コレクションへ入る順が、フォルダを開いたときに見える並びと一致するようにするため。
     static func classify(_ urls: [URL], order: SiblingBookOrder) async -> [Item] {
-        let items = await FileSystem.each(urls, at: \.path) { classify($0, order: order, access: $1) }
+        let items = await FileSystem.each(urls, at: \.path) { (url: URL, access: borrowing FileAccess) -> Item in
+            guard let kind = access.kind(of: url, followingLinks: true) else {
+                return .ignored(url)
+            }
+            guard kind == .folder else {
+                // ファイル。開ける形式(DirectoryBrowserが一覧に残すのと同じ3種)だけを本として扱う。
+                // 画像ファイル1枚は本にしない ―― ビューアは「その場限りの本」として開けるが、
+                // それは開いている間だけのもので、登録して開き直せる対象ではない
+                // (MangaBook.isTransient / AppState.skipsPersistenceの扱いと揃える)。
+                let name = url.lastPathComponent
+                return isBookFileName(name)
+                    ? .book(url) : .ignored(url)
+            }
+            switch ShelfFolderResolver.role(of: url, order: order, access: access) {
+            case .book:
+                return .book(url)
+            case .shelf(let books):
+                // 本が1冊も無い棚は作らせない(空のコレクションは作らないという方針)。
+                return books.isEmpty ? .ignored(url) : .shelf(folder: url, books: books)
+            case .neither:
+                return .ignored(url)
+            }
+        }
         return zip(urls, items).map { $1 ?? .notResponding($0) }
     }
 
@@ -64,29 +86,5 @@ nonisolated enum CollectionDropClassifier {
     /// 場所が応答しなかったもの。
     static func notResponding(in items: [Item]) -> [URL] {
         items.compactMap { if case .notResponding(let url) = $0 { url } else { nil } }
-    }
-
-    static func classify(_ url: URL, order: SiblingBookOrder, access: borrowing FileAccess) -> Item {
-        guard let kind = access.kind(of: url, followingLinks: true) else {
-            return .ignored(url)
-        }
-        guard kind == .folder else {
-            // ファイル。開ける形式(DirectoryBrowserが一覧に残すのと同じ3種)だけを本として扱う。
-            // 画像ファイル1枚は本にしない ―― ビューアは「その場限りの本」として開けるが、
-            // それは開いている間だけのもので、登録して開き直せる対象ではない
-            // (MangaBook.isTransient / AppState.skipsPersistenceの扱いと揃える)。
-            let name = url.lastPathComponent
-            return isBookFileName(name)
-                ? .book(url) : .ignored(url)
-        }
-        switch ShelfFolderResolver.role(of: url, order: order, access: access) {
-        case .book:
-            return .book(url)
-        case .shelf(let books):
-            // 本が1冊も無い棚は作らせない(空のコレクションは作らないという方針)。
-            return books.isEmpty ? .ignored(url) : .shelf(folder: url, books: books)
-        case .neither:
-            return .ignored(url)
-        }
     }
 }

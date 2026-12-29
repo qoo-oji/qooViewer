@@ -84,7 +84,32 @@ nonisolated final class MemoryUsageRegistry: @unchecked Sendable {
             for (index, pair) in pairs.enumerated() {
                 let id = pair.id
                 let provider = pair.entry.provider
-                group.addTask { (index, await self.answer(id: id, provider: provider)) }
+                group.addTask {
+                    // 1 人に尋ねる。**待つのは `answerLimit` まで**、前の問いにまだ答えていなければ尋ねずに最後の答えを使う
+                    // (2026-10-25 のハング・クラッシュの監査 A2-7)。持ち主の多くは actor(PageLoader)で、ネットワーク上の書庫を読んで止まって
+                    // いると答えが返らず、以前はリソースモニタの毎秒の計測がそこで止まった。尋ね直さないのは、止まった actor へ毎秒 1 件ずつ
+                    // 問いを積まないため。
+                    let answer: [MemoryUsageItem]
+                    let isFree = self.state.withLock { $0.inFlight.insert(id).inserted }
+                    if isFree {
+                        let asking = Task { () -> [MemoryUsageItem] in
+                            let items = await provider()
+                            self.state.withLock { state in
+                                state.inFlight.remove(id)
+                                if state.entries[id] != nil { state.lastAnswers[id] = items }
+                            }
+                            return items
+                        }
+                        if let items = try? await FileSystem.withDeadline(Self.answerLimit, { await asking.value }) {
+                            answer = items
+                        } else {
+                            answer = self.state.withLock { $0.lastAnswers[id] ?? [] }
+                        }
+                    } else {
+                        answer = self.state.withLock { $0.lastAnswers[id] ?? [] }
+                    }
+                    return (index, answer)
+                }
             }
             var answers = [[MemoryUsageItem]](repeating: [], count: entries.count)
             for await (index, items) in group { answers[index] = items }
@@ -106,25 +131,6 @@ nonisolated final class MemoryUsageRegistry: @unchecked Sendable {
             owner.items.append(contentsOf: extras[id] ?? [])
             return owner
         }
-    }
-
-    /// 1 人に尋ねる。**待つのは `answerLimit` まで**、前の問いにまだ答えていなければ尋ねずに最後の答えを使う
-    /// (2026-10-25 のハング・クラッシュの監査 A2-7)。持ち主の多くは actor(PageLoader)で、ネットワーク上の書庫を読んで止まって
-    /// いると答えが返らず、以前はリソースモニタの毎秒の計測がそこで止まった。尋ね直さないのは、止まった actor へ毎秒 1 件ずつ
-    /// 問いを積まないため。
-    private func answer(id: UUID, provider: @escaping Provider) async -> [MemoryUsageItem] {
-        let isFree = state.withLock { $0.inFlight.insert(id).inserted }
-        guard isFree else { return state.withLock { $0.lastAnswers[id] ?? [] } }
-        let asking = Task { () -> [MemoryUsageItem] in
-            let items = await provider()
-            state.withLock { state in
-                state.inFlight.remove(id)
-                if state.entries[id] != nil { state.lastAnswers[id] = items }
-            }
-            return items
-        }
-        if let items = try? await FileSystem.withDeadline(Self.answerLimit, { await asking.value }) { return items }
-        return state.withLock { $0.lastAnswers[id] ?? [] }
     }
 }
 

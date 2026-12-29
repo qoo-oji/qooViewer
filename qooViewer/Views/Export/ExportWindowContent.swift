@@ -65,7 +65,7 @@ private struct ExportWindowContent: View {
     /// 同じくEnvironmentのdismissアクションでウインドウを閉じる。
     @Environment(\.dismiss) private var dismiss
     @State private var refusalMessage: String?
-    /// 固定の保存先のブックマークを解いている間(`startExportButtonTapped`)。ボタンを淡色にし、長引けば回転表示を出す。
+    /// 固定の保存先のブックマークを解いている間(`bottomBar`)。ボタンを淡色にし、長引けば回転表示を出す。
     @State private var isResolvingDestination = false
     /// 形式ごとの出力オプションを出すポップオーバーの表示状態
     /// (ユーザー要望: チェックボックス類は常時表示ではなく、ボタンを押したときだけ出す)。
@@ -99,22 +99,6 @@ private struct ExportWindowContent: View {
 
     /// 形式ごとの、ウインドウの最小幅の下限(列幅から計算した値とのmaxを取る)。
     static func minimumWidth(for format: BookExportFormat) -> CGFloat { format == .pdf ? 700 : 820 }
-
-    /// ユーザー要望: 一覧に並ぶ内容(ファイル名・タイトル・著者名)を基に、省略表示("…")にならずに済む列幅を決める。
-    private func measureColumns() {
-        columnWidths.fileName = ExportColumnWidthEstimator.idealWidth(
-            for: viewModel.rows.map(\.displayName), minWidth: ExportColumnWidths.fileNameMin, maxWidth: 420,
-            extraChrome: 44 // フォーマットバッジぶんの余白
-        )
-        columnWidths.title = ExportColumnWidthEstimator.idealWidth(
-            for: viewModel.rows.map { viewModel.titleOverrides[$0.bookID] ?? $0.displayName },
-            minWidth: ExportColumnWidths.titleMin, maxWidth: 420
-        )
-        columnWidths.author = ExportColumnWidthEstimator.idealWidth(
-            for: viewModel.rows.map { viewModel.authorOverrides[$0.bookID] ?? "" },
-            minWidth: ExportColumnWidths.authorMin, maxWidth: 260
-        )
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -157,7 +141,21 @@ private struct ExportWindowContent: View {
             }
         }
         .frame(minWidth: max(Self.minimumWidth(for: viewModel.format), contentMinWidth), minHeight: 480)
-        .autoSizesColumns(rowCount: viewModel.rows.count, isDone: $didAutoSizeColumns, measure: measureColumns)
+        .autoSizesColumns(rowCount: viewModel.rows.count, isDone: $didAutoSizeColumns, measure: {
+            // ユーザー要望: 一覧に並ぶ内容(ファイル名・タイトル・著者名)を基に、省略表示("…")にならずに済む列幅を決める。
+            columnWidths.fileName = ExportColumnWidthEstimator.idealWidth(
+                for: viewModel.rows.map(\.displayName), minWidth: ExportColumnWidths.fileNameMin, maxWidth: 420,
+                extraChrome: 44 // フォーマットバッジぶんの余白
+            )
+            columnWidths.title = ExportColumnWidthEstimator.idealWidth(
+                for: viewModel.rows.map { viewModel.titleOverrides[$0.bookID] ?? $0.displayName },
+                minWidth: ExportColumnWidths.titleMin, maxWidth: 420
+            )
+            columnWidths.author = ExportColumnWidthEstimator.idealWidth(
+                for: viewModel.rows.map { viewModel.authorOverrides[$0.bookID] ?? "" },
+                minWidth: ExportColumnWidths.authorMin, maxWidth: 260
+            )
+        })
         // 出た・閉じた(補助ウインドウの共通の決まり。View.auxiliaryWindowPresence のコメント)。
         .auxiliaryWindowPresence { presented in
             if presented {
@@ -398,7 +396,30 @@ private struct ExportWindowContent: View {
                     ? viewModel.format.startExportWithoutPanelTitleKey
                     : viewModel.format.startExportTitleKey
             ) {
-                startExportButtonTapped()
+                let locale = preferences.effectiveLocale
+
+                if usesFixedDestination {
+                    // 解いている間に窓を閉じられたら、続けない(閉じた窓へパネルを出さない。2026-10-11 のレビュー)。
+                    let token = viewModel.presentationToken
+                    isResolvingDestination = true
+                    Task {
+                        // 決めてあってもブックマークが解決できない(フォルダが消された・外付けが外れている)
+                        // ことはある。その場合はパネルへ落とし、その場で選び直せるようにする
+                        // (BookExportRequest.makeと同じ考え方)。解決はメインの外で。
+                        let fixed = await viewModel.format.fixedFolder.lastFolder(records: viewModel.metadataStore.records)
+                        isResolvingDestination = false
+                        guard (token != nil && viewModel.presentationToken == token) else { return }
+                        if let fixedDestination = fixed {
+                            // 保存済みのブックマークから解決したフォルダなので、書き出しのあいだ
+                            // セキュリティスコープを開いておく(OpenBookExportSheet.runと同じ理由)。
+                            startExport(to: fixedDestination, isSecurityScoped: true, locale: locale)
+                        } else {
+                            chooseDestinationAndExport(locale: locale)
+                        }
+                    }
+                    return
+                }
+                chooseDestinationAndExport(locale: locale)
             }
             .disabled(viewModel.selectedBookIDs.isEmpty || viewModel.isBusy || isResolvingDestination)
             .keyboardShortcut(.defaultAction)
@@ -423,37 +444,10 @@ private struct ExportWindowContent: View {
     /// 設定は両方の経路に等しく効かせる。
     ///
     /// ボタンの題を決めるために描くたびに読むので、**ブックマークは解かない**(記憶があるかだけ。2026-10-11 の規約監査 ―― 以前は
-    /// 描くたびにメインで解き、保存先が応答しない共有の上だと窓の描画ごと止まった)。解くのは押したとき(`startExportButtonTapped`)。
+    /// 描くたびにメインで解き、保存先が応答しない共有の上だと窓の描画ごと止まった)。解くのは押したとき(`bottomBar`)。
     private var usesFixedDestination: Bool {
         preferences.bookExportDestinationMode(for: viewModel.format) == .fixedFolder
             && viewModel.format.fixedFolder.hasRememberedFolder
-    }
-
-    private func startExportButtonTapped() {
-        let locale = preferences.effectiveLocale
-
-        if usesFixedDestination {
-            // 解いている間に窓を閉じられたら、続けない(閉じた窓へパネルを出さない。2026-10-11 のレビュー)。
-            let token = viewModel.presentationToken
-            isResolvingDestination = true
-            Task {
-                // 決めてあってもブックマークが解決できない(フォルダが消された・外付けが外れている)
-                // ことはある。その場合はパネルへ落とし、その場で選び直せるようにする
-                // (BookExportRequest.makeと同じ考え方)。解決はメインの外で。
-                let fixed = await viewModel.format.fixedFolder.lastFolder(records: viewModel.metadataStore.records)
-                isResolvingDestination = false
-                guard viewModel.isStillPresented(token) else { return }
-                if let fixedDestination = fixed {
-                    // 保存済みのブックマークから解決したフォルダなので、書き出しのあいだ
-                    // セキュリティスコープを開いておく(OpenBookExportSheet.runと同じ理由)。
-                    startExport(to: fixedDestination, isSecurityScoped: true, locale: locale)
-                } else {
-                    chooseDestinationAndExport(locale: locale)
-                }
-            }
-            return
-        }
-        chooseDestinationAndExport(locale: locale)
     }
 
     /// 保存先をパネルで選んでもらってから書き出す。
@@ -559,7 +553,7 @@ struct ExportCoverCell: View {
         // カバー列の表示名は、上書き設定が無い場合(既定=先頭ページ)は本を読み込んで確認する
         // 必要があるため非同期で解決する(BookmarkListView.PageRowViewのサムネイル読み込みと
         // 同じ考え方)。id に控えの世代を入れる ―― ほかの画面でカバー・並び・除外が変わって控えを捨てたら、出たままの
-        // セルも求め直す(2026-10-04 の監査 TW-2。CoverOverrideController.invalidateCoverNames)。
+        // セルも求め直す(2026-10-04 の監査 TW-2。CoverOverrideController.init)。
         .task(id: controller.coverNameTaskID(forBookID: bookID)) {
             await controller.refreshCoverName(forBookID: bookID)
         }
@@ -719,7 +713,7 @@ struct ExportCoverPickerContent: View {
             Divider()
 
             Button("Choose File…", systemImage: "doc.badge.plus") {
-                chooseExternalFile()
+                controller.chooseCoverFile(forBookID: bookID, locale: preferences.effectiveLocale, onChosen: { dismiss() })
             }
             .buttonStyle(.plain)
             .padding(8)
@@ -821,10 +815,6 @@ struct ExportCoverPickerContent: View {
             get: { controller.cropAnchor(forBookID: bookID) },
             set: { controller.setCropAnchor(forBookID: bookID, $0) }
         )
-    }
-
-    private func chooseExternalFile() {
-        controller.chooseCoverFile(forBookID: bookID, locale: preferences.effectiveLocale, onChosen: { dismiss() })
     }
 }
 

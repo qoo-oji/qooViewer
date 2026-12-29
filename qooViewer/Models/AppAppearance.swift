@@ -18,24 +18,6 @@ enum AppAppearance: String, CaseIterable, Identifiable, Codable, Hashable {
         case .dark: return "Dark"
         }
     }
-
-    /// この設定が実際に対応するNSAppearance。「システムに従う」の場合はnil
-    /// (`NSApp.appearance`にnilを入れると、macOS側のシステム外観をそのまま継承する)。
-    ///
-    /// - Parameter increasesContrast: システム設定「アクセシビリティ ▸ ディスプレイ ▸
-    ///   コントラストを上げる」がONかどうか。ONのときに素の`.aqua`/`.darkAqua`を渡すと、
-    ///   **このアプリだけが高コントラストの外観から外れてしまう**ため、対応する
-    ///   高コントラスト版の外観を選ぶ。
-    func nsAppearance(increasesContrast: Bool) -> NSAppearance? {
-        switch self {
-        case .system:
-            return nil
-        case .light:
-            return NSAppearance(named: increasesContrast ? .accessibilityHighContrastAqua : .aqua)
-        case .dark:
-            return NSAppearance(named: increasesContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
-        }
-    }
 }
 
 /// 選ばれた外観をアプリ全体へ適用する役。
@@ -65,16 +47,25 @@ final class AppAppearanceApplier {
         // 起動のごく初期 ―― 最初のウインドウが出るより前 ―― に呼んでも安全。最初の1フレーム目から
         // 選んだ外観で描かれるよう、AppPreferences.init()の最後で一度呼んでいる
         // (ウインドウが出てから切り替えると、既定の外観が一瞬見えてしまう)。
-        NSApplication.shared.appearance = appearance.nsAppearance(
-            increasesContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        )
-        installContrastObserverIfNeeded()
-    }
-
-    /// 「コントラストを上げる」の切り替えに追従するための購読。システム外観に任せている間は
-    /// macOS自身が面倒を見てくれるので不要で、一度でも明示指定になったときだけ必要になる
-    /// (アプリの生存期間中に1回だけ張り、以後は外さない ―― この型はsharedしか無い)。
-    private func installContrastObserverIfNeeded() {
+        // この設定が実際に対応するNSAppearance。「システムに従う」の場合はnil
+        // (`NSApp.appearance`にnilを入れると、macOS側のシステム外観をそのまま継承する)。
+        //
+        // - Parameter increasesContrast: システム設定「アクセシビリティ ▸ ディスプレイ ▸
+        //   コントラストを上げる」がONかどうか。ONのときに素の`.aqua`/`.darkAqua`を渡すと、
+        //   **このアプリだけが高コントラストの外観から外れてしまう**ため、対応する
+        //   高コントラスト版の外観を選ぶ。
+        let increasesContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        switch appearance {
+        case .system:
+            NSApplication.shared.appearance = nil
+        case .light:
+            NSApplication.shared.appearance = NSAppearance(named: increasesContrast ? .accessibilityHighContrastAqua : .aqua)
+        case .dark:
+            NSApplication.shared.appearance = NSAppearance(named: increasesContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
+        }
+        // 「コントラストを上げる」の切り替えに追従するための購読。システム外観に任せている間は
+        // macOS自身が面倒を見てくれるので不要で、一度でも明示指定になったときだけ必要になる
+        // (アプリの生存期間中に1回だけ張り、以後は外さない ―― この型はsharedしか無い)。
         guard contrastObserver == nil, current != .system else { return }
         contrastObserver = NSWorkspace.shared.notificationCenter.onMain(NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { [weak self] _ in
             // queue: .mainで届くが、クロージャ自体はメインアクター隔離ではないため、

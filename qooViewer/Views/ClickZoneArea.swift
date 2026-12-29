@@ -105,20 +105,20 @@ final class ClickZoneView: NSView {
     /// 端にカーソルを寄せたときだけ現れる。見えていないときは従来どおりクリックゾーンとして
     /// 働き、見えているときだけ譲る形になるため、ページ送りの操作感は損なわれない。
     override func hitTest(_ point: NSPoint) -> NSView? {
-        if isPointOverVisibleScroller(point) { return nil }
-        return super.hitTest(point)
-    }
-
-    /// hitTestに渡される座標は**親ビューの座標系**である点に注意(自身のboundsではない)。
-    private func isPointOverVisibleScroller(_ pointInSuperview: NSPoint) -> Bool {
-        guard let superview else { return false }
-        let pointInWindow = superview.convert(pointInSuperview, to: nil)
-        guard let scrollView = siblingScrollView(covering: pointInWindow) else { return false }
-        for scroller in [scrollView.verticalScroller, scrollView.horizontalScroller] {
-            guard let scroller, !scroller.isHidden, scroller.alphaValue > 0 else { continue }
-            if scroller.convert(scroller.bounds, to: nil).contains(pointInWindow) { return true }
+        // hitTestに渡される座標は**親ビューの座標系**である点に注意(自身のboundsではない)。
+        let isPointOverVisibleScroller: Bool
+        isPointOverVisibleScroller: do {
+            guard let superview else { isPointOverVisibleScroller = false; break isPointOverVisibleScroller }
+            let pointInWindow = superview.convert(point, to: nil)
+            guard let scrollView = siblingScrollView(covering: pointInWindow) else { isPointOverVisibleScroller = false; break isPointOverVisibleScroller }
+            for scroller in [scrollView.verticalScroller, scrollView.horizontalScroller] {
+                guard let scroller, !scroller.isHidden, scroller.alphaValue > 0 else { continue }
+                if scroller.convert(scroller.bounds, to: nil).contains(pointInWindow) { isPointOverVisibleScroller = true; break isPointOverVisibleScroller }
+            }
+            isPointOverVisibleScroller = false
         }
-        return false
+        if isPointOverVisibleScroller { return nil }
+        return super.hitTest(point)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -153,18 +153,6 @@ final class ClickZoneView: NSView {
         lastDragLocationInWindow = event.locationInWindow
         pressLocationInWindow = event.locationInWindow
         pressTimestamp = event.timestamp
-    }
-
-    /// 押した点から離した点までの移動量が、ドラッグジェスチャーとして成立するか調べる。
-    /// 判定そのものは MouseTrigger.DragDirection.from が持つ(ページ一覧パネルの上での
-    /// ジェスチャーを拾う側とまったく同じ規則にするため)。
-    private func gestureDirection(for event: NSEvent) -> MouseTrigger.DragDirection? {
-        guard let press = pressLocationInWindow else { return nil }
-        return MouseTrigger.DragDirection.from(
-            dx: event.locationInWindow.x - press.x,
-            dy: event.locationInWindow.y - press.y,
-            duration: event.timestamp - pressTimestamp
-        )
     }
 
     /// ドラッグで画像を掴んで動かす(cooViewerのCustomImageView.dragScroll:相当)。
@@ -239,7 +227,20 @@ final class ClickZoneView: NSView {
         // ジェスチャーの判定が先。成立した時点でクリックではないので、離した位置が
         // この領域の中かどうかは問わない(画面を大きく横切るストロークは、始めた側の
         // 領域から出て終わるのが普通のため)。
-        if let direction = gestureDirection(for: event) {
+        // 押した点から離した点までの移動量が、ドラッグジェスチャーとして成立するか調べる。
+        // 判定そのものは MouseTrigger.DragDirection.from が持つ(ページ一覧パネルの上での
+        // ジェスチャーを拾う側とまったく同じ規則にするため)。
+        let gestureDirection: MouseTrigger.DragDirection?
+        if let press = pressLocationInWindow {
+            gestureDirection = MouseTrigger.DragDirection.from(
+                dx: event.locationInWindow.x - press.x,
+                dy: event.locationInWindow.y - press.y,
+                duration: event.timestamp - pressTimestamp
+            )
+        } else {
+            gestureDirection = nil
+        }
+        if let direction = gestureDirection {
             onGesture?(button, direction, modifiers)
             return
         }

@@ -45,7 +45,60 @@ struct ResourceGraphView: View {
 
     var body: some View {
         Canvas(rendersAsynchronously: false) { context, size in
-            draw(in: &context, size: size)
+            let inset: CGFloat = 1
+            let plot = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+            guard plot.width > 0, plot.height > 0 else { return }
+
+            // 目盛り線(薄く)。
+            if gridLineCount > 0 {
+                var grid = Path()
+                for i in 1...gridLineCount {
+                    let y = plot.minY + plot.height * CGFloat(i) / CGFloat(gridLineCount + 1)
+                    grid.move(to: CGPoint(x: plot.minX, y: y))
+                    grid.addLine(to: CGPoint(x: plot.maxX, y: y))
+                }
+                context.stroke(grid, with: .color(Color.primary.opacity(0.12)), lineWidth: 1)
+            }
+
+            let scale = maxValue > 0 ? maxValue : 1
+            let stepX = plot.width / CGFloat(max(capacity - 1, 1))
+
+            for s in series where !s.values.isEmpty {
+                let count = min(s.values.count, capacity)
+                let values = s.values.suffix(count)
+                // 右詰め: 最新の点がplot.maxXに来る。
+                let startX = plot.maxX - stepX * CGFloat(count - 1)
+                var line = Path()
+                var area = Path()
+                for (i, value) in values.enumerated() {
+                    let x = startX + stepX * CGFloat(i)
+                    let clamped = (0...1).clamping(value / scale)
+                    let y = plot.maxY - plot.height * CGFloat(clamped)
+                    let point = CGPoint(x: x, y: y)
+                    if i == 0 {
+                        line.move(to: point)
+                        area.move(to: CGPoint(x: x, y: plot.maxY))
+                        area.addLine(to: point)
+                    } else {
+                        line.addLine(to: point)
+                        area.addLine(to: point)
+                    }
+                }
+                area.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
+                area.closeSubpath()
+
+                context.fill(area, with: .color(s.color.opacity(0.18)))
+                if outlineWidth > 0 {
+                    context.stroke(
+                        line, with: .color(oppositeColor),
+                        style: StrokeStyle(lineWidth: 1.5 + outlineWidth * 2, lineCap: .round, lineJoin: .round)
+                    )
+                }
+                context.stroke(
+                    line, with: .color(s.color),
+                    style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+                )
+            }
         }
         .background(
             RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -63,63 +116,6 @@ struct ResourceGraphView: View {
 
     private var oppositeColor: Color {
         colorScheme == .dark ? .black : .white
-    }
-
-    private func draw(in context: inout GraphicsContext, size: CGSize) {
-        let inset: CGFloat = 1
-        let plot = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
-        guard plot.width > 0, plot.height > 0 else { return }
-
-        // 目盛り線(薄く)。
-        if gridLineCount > 0 {
-            var grid = Path()
-            for i in 1...gridLineCount {
-                let y = plot.minY + plot.height * CGFloat(i) / CGFloat(gridLineCount + 1)
-                grid.move(to: CGPoint(x: plot.minX, y: y))
-                grid.addLine(to: CGPoint(x: plot.maxX, y: y))
-            }
-            context.stroke(grid, with: .color(Color.primary.opacity(0.12)), lineWidth: 1)
-        }
-
-        let scale = maxValue > 0 ? maxValue : 1
-        let stepX = plot.width / CGFloat(max(capacity - 1, 1))
-
-        for s in series where !s.values.isEmpty {
-            let count = min(s.values.count, capacity)
-            let values = s.values.suffix(count)
-            // 右詰め: 最新の点がplot.maxXに来る。
-            let startX = plot.maxX - stepX * CGFloat(count - 1)
-            var line = Path()
-            var area = Path()
-            for (i, value) in values.enumerated() {
-                let x = startX + stepX * CGFloat(i)
-                let clamped = (0...1).clamping(value / scale)
-                let y = plot.maxY - plot.height * CGFloat(clamped)
-                let point = CGPoint(x: x, y: y)
-                if i == 0 {
-                    line.move(to: point)
-                    area.move(to: CGPoint(x: x, y: plot.maxY))
-                    area.addLine(to: point)
-                } else {
-                    line.addLine(to: point)
-                    area.addLine(to: point)
-                }
-            }
-            area.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
-            area.closeSubpath()
-
-            context.fill(area, with: .color(s.color.opacity(0.18)))
-            if outlineWidth > 0 {
-                context.stroke(
-                    line, with: .color(oppositeColor),
-                    style: StrokeStyle(lineWidth: 1.5 + outlineWidth * 2, lineCap: .round, lineJoin: .round)
-                )
-            }
-            context.stroke(
-                line, with: .color(s.color),
-                style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
-            )
-        }
     }
 }
 

@@ -1,17 +1,11 @@
 import AppKit
 import SwiftUI
 
-extension View {
-    /// トラックパッドの左右フリックとマウスのサイドボタンで、ファイルブラウザの「戻る」「進む」を行う(ユーザー要望 2026-09-21)。
-    /// 何をどちら向きに読むかは FileBrowserNavigationGesture.swift。ファイルブラウザのペインに 1 つ付ける。
-    ///
-    /// 操作は一覧のキー(⌘[ / ⌘])と同じ口(`FileBrowserEditResponding`)へ渡すので、戻り先が無いときは何も起きない。
-    func fileBrowserNavigationGestures(appState: AppState, actions: FileBrowserActions) -> some View {
-        modifier(FileBrowserNavigationGestures(appState: appState, actions: actions))
-    }
-}
-
-private struct FileBrowserNavigationGestures: ViewModifier {
+/// トラックパッドの左右フリックとマウスのサイドボタンで、ファイルブラウザの「戻る」「進む」を行う(ユーザー要望 2026-09-21)。
+/// 何をどちら向きに読むかは FileBrowserNavigationGesture.swift。ファイルブラウザのペインに 1 つ付ける。
+///
+/// 操作は一覧のキー(⌘[ / ⌘])と同じ口(`FileBrowserEditResponding`)へ渡すので、戻り先が無いときは何も起きない。
+struct FileBrowserNavigationGestures: ViewModifier {
     let appState: AppState
     let actions: FileBrowserActions
 
@@ -49,7 +43,54 @@ final class FileBrowserNavigationGestureMonitor {
             guard let self, let window = appState?.hostWindow, event.window === window,
                   window.attachedSheet == nil
             else { return event }
-            return self.handle(event, in: window, responder: actions)
+            switch event.type {
+            case .scrollWheel:
+                if !event.phase.isEmpty { self.isSwallowingMomentum = false }
+                if self.isSwallowingMomentum, !event.momentumPhase.isEmpty {
+                    if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+                        self.isSwallowingMomentum = false
+                    }
+                    return nil
+                }
+                let command = self.tracker.feed(
+                    phase: event.phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
+                    horizontalRoom: {
+                        // ポインタの下の一覧が、いま左・右へまだスクロールできるか(FileBrowserSwipeTracker のコメント)。
+                        let horizontalRoom: (towardLeft: Bool, towardRight: Bool)
+                        let locationInWindow = event.locationInWindow
+                        var view = window.contentView?.hitTest(locationInWindow)
+                        while let current = view, !(current is NSScrollView) { view = current.superview }
+                        if let scrollView = view as? NSScrollView, let document = scrollView.documentView {
+                            let visible = scrollView.documentVisibleRect
+                            // 0.5pt 未満の端数は「端にいる」とみなす。
+                            horizontalRoom = (visible.minX > document.bounds.minX + 0.5, visible.maxX < document.bounds.maxX - 0.5)
+                        } else {
+                            horizontalRoom = (false, false)
+                        }
+                        return horizontalRoom
+                    }
+                )
+                if let command, actions?.canPerform(command) == true {
+                    actions?.perform(command)
+                    self.isSwallowingMomentum = true
+                }
+            case .swipe:
+                // 「ページ間をスワイプ」が3本指/4本指のときの専用イベント。1 回のスワイプにつき 1 個届く。
+                if let command = FileBrowserNavigationGesture.command(forSwipeDeltaX: event.deltaX) {
+                    actions?.perform(command)
+                }
+            case .otherMouseDown:
+                self.pressedButton = event.buttonNumber
+            case .otherMouseUp:
+                defer { self.pressedButton = nil }
+                if self.pressedButton == event.buttonNumber,
+                   let command = FileBrowserNavigationGesture.command(forMouseButton: event.buttonNumber) {
+                    actions?.perform(command)
+                }
+            default:
+                break
+            }
+            return event
         }
     }
 
@@ -59,58 +100,5 @@ final class FileBrowserNavigationGestureMonitor {
         tracker = FileBrowserSwipeTracker()
         isSwallowingMomentum = false
         pressedButton = nil
-    }
-
-    private func handle(
-        _ event: NSEvent, in window: NSWindow, responder: FileBrowserEditResponding?
-    ) -> NSEvent? {
-        switch event.type {
-        case .scrollWheel:
-            if !event.phase.isEmpty { isSwallowingMomentum = false }
-            if isSwallowingMomentum, !event.momentumPhase.isEmpty {
-                if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
-                    isSwallowingMomentum = false
-                }
-                return nil
-            }
-            let command = tracker.feed(
-                phase: event.phase, deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
-                horizontalRoom: { Self.horizontalRoom(at: event.locationInWindow, in: window) }
-            )
-            if let command, responder?.canPerform(command) == true {
-                responder?.perform(command)
-                isSwallowingMomentum = true
-            }
-        case .swipe:
-            // 「ページ間をスワイプ」が3本指/4本指のときの専用イベント。1 回のスワイプにつき 1 個届く。
-            if let command = FileBrowserNavigationGesture.command(forSwipeDeltaX: event.deltaX) {
-                responder?.perform(command)
-            }
-        case .otherMouseDown:
-            pressedButton = event.buttonNumber
-        case .otherMouseUp:
-            defer { pressedButton = nil }
-            if pressedButton == event.buttonNumber,
-               let command = FileBrowserNavigationGesture.command(forMouseButton: event.buttonNumber) {
-                responder?.perform(command)
-            }
-        default:
-            break
-        }
-        return event
-    }
-
-    /// ポインタの下の一覧が、いま左・右へまだスクロールできるか(FileBrowserSwipeTracker のコメント)。
-    private static func horizontalRoom(
-        at locationInWindow: NSPoint, in window: NSWindow
-    ) -> (towardLeft: Bool, towardRight: Bool) {
-        var view = window.contentView?.hitTest(locationInWindow)
-        while let current = view, !(current is NSScrollView) { view = current.superview }
-        guard let scrollView = view as? NSScrollView, let document = scrollView.documentView else {
-            return (false, false)
-        }
-        let visible = scrollView.documentVisibleRect
-        // 0.5pt 未満の端数は「端にいる」とみなす。
-        return (visible.minX > document.bounds.minX + 0.5, visible.maxX < document.bounds.maxX - 0.5)
     }
 }

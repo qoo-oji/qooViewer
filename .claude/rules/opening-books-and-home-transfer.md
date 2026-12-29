@@ -22,8 +22,8 @@ open" compares places with `PlaceKey`, never path strings.
 the pasteboard gets the real file URLs; drags allow **copy only** (unlike the file browser, dropping on the same volume in Finder
 must not move a shelved book). SwiftUI grids start an AppKit `beginDraggingSession` from a cell's `DragGesture` (`.onDrag`
 carries one provider and cannot set the operation mask); collection books keep their bookmark's security scope open while
-writing/dragging. A drop back onto the source window is refused (`HomeBookDragTracker`, asked through
-`bookFileDropTarget(refusesDrop:)` at drop time — the URLs load asynchronously, after the source has ended). Items in one
+writing/dragging. A drop back onto the source window is refused (`HomeBookDragTracker`, asked by the
+`fileURLDropTarget` in `ContentView.windowBody` at drop time — the URLs load asynchronously, after the source has ended). Items in one
 feature that operate another (collections from the smart library/file browser, "Add to Smart Library Targets", "Show in File
 Browser", Add to Collection from the viewer/side panel/menu bar/Edit Metadata window) disappear when the target feature is off
 and re-check the flag after every await (.claude/plans/feature-toggle-audit.md, 2026-09-23 table; shared parts in

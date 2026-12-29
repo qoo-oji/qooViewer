@@ -67,19 +67,6 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             }
             return
         }
-        start()
-    }
-
-    /// メニューの「アップデートを確認…」。押せない状態(淡色のはず)で呼ばれたら鳴らす(CLAUDE.md「拒むときは知らせる」)。
-    func checkForUpdates() {
-        guard let controller, controller.updater.canCheckForUpdates else {
-            UserFeedback.beep()
-            return
-        }
-        controller.checkForUpdates(nil)
-    }
-
-    private func start() {
         let controller = SPUStandardUpdaterController(
             startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil
         )
@@ -87,7 +74,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
         // Sparkle は defaults に書かれた SUFeedURL を Info.plist より優先する(古い API の名残)。誰かが書いた値で
         // 別の配信元へ向けられないよう、起動のたびに消す(配信元はデリゲートの feedURLString でも固定している)。
         updater.clearFeedURLFromUserDefaults()
-        applyPreferences(to: updater)
+        apply(checks: self.preferences.checksForUpdatesAutomatically,
+              installs: self.preferences.installsUpdatesAutomatically, to: updater)
         do {
             try updater.start()
         } catch {
@@ -123,8 +111,8 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             }
             .store(in: &subscriptions)
         // 環境設定 → Sparkle。@Published は値が入る前に流れるので、受け取った値で組み立てる。
-        preferences.$checksForUpdatesAutomatically
-            .combineLatest(preferences.$installsUpdatesAutomatically)
+        self.preferences.$checksForUpdatesAutomatically
+            .combineLatest(self.preferences.$installsUpdatesAutomatically)
             .dropFirst()
             .removeDuplicates { $0 == $1 }
             .sink { [weak self, weak updater] checks, installs in
@@ -134,9 +122,13 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             .store(in: &subscriptions)
     }
 
-    private func applyPreferences(to updater: SPUUpdater) {
-        apply(checks: preferences.checksForUpdatesAutomatically,
-              installs: preferences.installsUpdatesAutomatically, to: updater)
+    /// メニューの「アップデートを確認…」。押せない状態(淡色のはず)で呼ばれたら鳴らす(CLAUDE.md「拒むときは知らせる」)。
+    func checkForUpdates() {
+        guard let controller, controller.updater.canCheckForUpdates else {
+            UserFeedback.beep()
+            return
+        }
+        controller.checkForUpdates(nil)
     }
 
     private func apply(checks: Bool, installs: Bool, to updater: SPUUpdater) {

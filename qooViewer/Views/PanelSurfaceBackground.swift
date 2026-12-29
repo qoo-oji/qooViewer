@@ -32,7 +32,7 @@ extension View {
     ///     SwiftUIの`Material`は**同じウインドウ内の、背後に描かれている内容**をぼかす方式。
     ///     画像の上へ浮かべる帯やパネルはこれでよいが、常時表示(自動的に隠さない設定)の
     ///     ツールバー・プログレスバーのように**背後(ウインドウ内)に何も描かれていない面**では
-    ///     ぼかす対象が無く、単なる灰色の板になる。そちらは下の`behindWindowMaterial:`版を使う。
+    ///     ぼかす対象が無く、単なる灰色の板になる。そちらは`panelBand`がウインドウの背後を透かす。
     ///   - shape: 面の輪郭(ツールバー等は`Rectangle`、ページ一覧パネルは角丸)。
     func panelSurfaceBackground<S: Shape>(
         _ style: PanelSurfaceStyle,
@@ -45,14 +45,20 @@ extension View {
     /// ビューアの上下の帯(ツールバー・プログレスバー)の面と、右クリックの「◯◯を隠す」。
     ///
     /// 画像に重ねて出す帯(自動隠し)は SwiftUI の Material。常時表示の帯(`isDocked`)の背後(ウインドウ内)には何も描かれていないので、
-    /// 環境設定「外観」の「ウインドウの背後を透かす」が ON のときだけ、ウインドウの背後を透かすすりガラスを敷く(`dockedGlass`。
-    /// 下の `behindWindowMaterial:` 版)。`.titlebar` はすぐ上のタイトルバーと同系の控えめなマテリアルで、タイトルバーから帯まで質感が
+    /// 環境設定「外観」の「ウインドウの背後を透かす」が ON のときだけ、ウインドウの背後を透かすすりガラスを敷く(`dockedGlass`)。`.titlebar` はすぐ上のタイトルバーと同系の控えめなマテリアルで、タイトルバーから帯まで質感が
     /// 途切れずつながって見える。右クリックは背景を敷いた後に付ける ―― ボタンの無い余白も含めた帯全体が対象になる。
     @ViewBuilder
     func panelBand(_ style: PanelSurfaceStyle, isDocked: Bool, dockedGlass: Bool, part: ViewerPanelPart) -> some View {
         Group {
             if isDocked {
-                panelSurfaceBackground(style, behindWindowMaterial: dockedGlass ? .titlebar : nil, in: Rectangle())
+                // SwiftUI `Material`版と同じ2層構成を、ウインドウの**背後**(デスクトップ/他のウインドウ)を透かして見せる
+                // AppKitのすりガラス(`.behindWindow`)で敷く。帯は`VStack`の一員としてウインドウの端に置かれ、SwiftUIの
+                // `Material`では何もぼかせず単なる灰色の板になってしまう(ユーザー要望: のっぺりして見える)。
+                // OFF(既定)なら色の層だけ ―― 従来からのユーザーが設定を変更しなければ以前と同じ(重ね色の設定は従来から
+                // 常時表示にも効いていた)。ONのときだけすりガラスの層が加わり、濃さ(materialOpacity)の設定も帯に効く。
+                panelSurfaceLayers(style, in: Rectangle()) {
+                    if dockedGlass { VisualEffectView(material: .titlebar).clipShape(Rectangle()) }
+                }
             } else {
                 panelSurfaceBackground(style, material: .ultraThinMaterial, in: Rectangle())
             }
@@ -72,32 +78,6 @@ extension View {
                     shape.fill(style.resolvedTint)
                 }
             }
-    }
-
-    /// 上のSwiftUI `Material`版と同じ2層構成を、ウインドウの**背後**(デスクトップ/
-    /// 他のウインドウ)を透かして見せるAppKitのすりガラス(`.behindWindow`)で敷く版。
-    ///
-    /// 常時表示(自動的に隠さない設定)のツールバー・プログレスバーが使う。あの帯は
-    /// `VStack`の一員としてウインドウの端に置かれ、帯の背後(ウインドウ内)には何も
-    /// 描かれていないため、SwiftUIの`Material`では何もぼかせず単なる灰色の板になって
-    /// しまう(ユーザー要望: ウェルカム画面と、隠していない状態のツールバー・
-    /// プログレスバー・サイドパネルがのっぺりして見える。背後のウインドウやデスクトップが
-    /// 少しだけ透けて見えるようにしたい)。
-    ///
-    /// - Parameter material: **`nil`なら色の層だけを敷く**(すりガラス無し)。
-    ///   環境設定「外観」の「ウインドウの背後を透かす」スイッチ
-    ///   (AppPreferences.toolbarDockedGlassなど)がOFFのときの、従来どおりの描画。
-    ///   既定はOFF ―― 従来からのユーザーが設定を変更しなければ、常時表示の帯は
-    ///   以前と同じく色の層だけになる(重ね色の設定は従来から常時表示にも効いていた)。
-    ///   ONのときだけすりガラスの層が加わり、濃さ(materialOpacity)の設定も帯に効く。
-    func panelSurfaceBackground<S: Shape>(
-        _ style: PanelSurfaceStyle,
-        behindWindowMaterial material: NSVisualEffectView.Material?,
-        in shape: S
-    ) -> some View {
-        panelSurfaceLayers(style, in: shape) {
-            if let material { VisualEffectView(material: material).clipShape(shape) }
-        }
     }
 
     /// この面に載る文字・アイコンへ掛ける輪郭の太さを、子孫へ配る。

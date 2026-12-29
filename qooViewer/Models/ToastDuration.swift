@@ -22,14 +22,10 @@ nonisolated enum ToastDuration {
     static func duration(for message: String) -> Duration {
         var seconds = noticeLead
         for character in message where !character.isWhitespace {
-            seconds += 1 / (isNarrow(character) ? narrowCharactersPerSecond : wideCharactersPerSecond)
+            // 幅の狭い文字か(ラテン文字とその記号 ―― U+02FF まで)。
+            seconds += 1 / ((character.unicodeScalars.first.map { $0.value <= 0x02FF } ?? true) ? narrowCharactersPerSecond : wideCharactersPerSecond)
         }
         let duration = Duration.milliseconds(Int((seconds * 1000).rounded()))
         return (minimum...maximum).clamping(duration)
-    }
-
-    /// 幅の狭い文字か(ラテン文字とその記号 ―― U+02FF まで)。
-    private static func isNarrow(_ character: Character) -> Bool {
-        character.unicodeScalars.first.map { $0.value <= 0x02FF } ?? true
     }
 }

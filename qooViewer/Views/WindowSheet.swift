@@ -50,32 +50,10 @@ enum WindowSheet {
         guard var host = window ?? NSApp.keyWindow else { return .appModal }
         while let sheet = host.attachedSheet { host = sheet }
         if host is NSSavePanel || presentedAlertWindows.contains(ObjectIdentifier(host)) { return .busy }
-        guard host.isVisible, !host.isMiniaturized, !isPopoverWindow(host) else { return .appModal }
+        // ポップオーバーの中のボタン(表紙を選ぶ画面・コレクションの設定)から頼まれたとき、キーウインドウはポップオーバーの
+        // ウインドウ(`_NSPopoverWindow`)。そこへシートは付けられないので、以前どおりアプリモーダルで出す。公開の型が無いので名前で見る。
+        guard host.isVisible, !host.isMiniaturized, !NSStringFromClass(type(of: host)).contains("Popover") else { return .appModal }
         return .sheet(host)
-    }
-
-    /// ポップオーバーの中のボタン(表紙を選ぶ画面・コレクションの設定)から頼まれたとき、キーウインドウはポップオーバーの
-    /// ウインドウ(`_NSPopoverWindow`)。そこへシートは付けられないので、以前どおりアプリモーダルで出す。公開の型が無いので名前で見る。
-    private static func isPopoverWindow(_ window: NSWindow) -> Bool {
-        NSStringFromClass(type(of: window)).contains("Popover")
-    }
-
-    /// シートの完了ハンドラの中では、シートはまだウインドウに付いている(AppKit は完了ハンドラが返ってから下ろす。10.9 の
-    /// AppKit リリースノート)。そこでウインドウを閉じると`performClose`が断られる(2026-09-27、実機: 複数タブを閉じる確認で
-    /// 「ウインドウを閉じる」を押しても、シートの付いたタブだけが残った)。続きはシートが下りた後の回へ回す。
-    private static func afterSheetIsGone(_ work: @escaping @MainActor () -> Void) {
-        Task { @MainActor in work() }
-    }
-
-    /// 出す先を決めたときに辿ったウインドウ(渡されたウインドウ、またはキーウインドウから、いちばん上のシートまで)。
-    private static func chain(from window: NSWindow?) -> [NSWindow] {
-        guard var current = window ?? NSApp.keyWindow else { return [] }
-        var windows = [current]
-        while let sheet = current.attachedSheet {
-            windows.append(sheet)
-            current = sheet
-        }
-        return windows
     }
 
     /// **シートを出したまま、その下のウインドウが閉じられたら、シートを Cancel で終わらせる**(2026-09-27 の監査)。
@@ -97,13 +75,11 @@ enum WindowSheet {
             self.sheet = sheet
             tokens = windows.map { window in
                 // 閉じる処理の中で(ウインドウが消える前に)同期して受ける(メインで出た知らせは、`onMain` もその場で呼ぶ)。
-                NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { [self] _ in endSheet() }
+                NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { [self] _ in
+                    guard let sheet = self.sheet, let parent = sheet.sheetParent else { return }
+                    parent.endSheet(sheet, returnCode: .cancel)
+                }
             }
-        }
-
-        private func endSheet() {
-            guard let sheet, let parent = sheet.sheetParent else { return }
-            parent.endSheet(sheet, returnCode: .cancel)
         }
 
         /// 完了ハンドラから呼ぶ(見張りを外す)。
@@ -120,13 +96,28 @@ enum WindowSheet {
         let id = ObjectIdentifier(sheet)
         // パネルは型で分かるので印は要らない(placement)。
         if !(sheet is NSSavePanel) { presentedAlertWindows.insert(id) }
-        let watch = CloseWatch(sheet: sheet, windows: chain(from: window))
+        // 出す先を決めたときに辿ったウインドウ(渡されたウインドウ、またはキーウインドウから、いちばん上のシートまで)。
+        let chain: [NSWindow]
+        if var current = window ?? NSApp.keyWindow {
+            var windows = [current]
+            while let sheet = current.attachedSheet {
+                windows.append(sheet)
+                current = sheet
+            }
+            chain = windows
+        } else {
+            chain = []
+        }
+        let watch = CloseWatch(sheet: sheet, windows: chain)
         return { response in
             MainActor.assumeIsolated {
                 watch.stop()
                 _ = presentedAlertWindows.remove(id)
             }
-            afterSheetIsGone { completion(response) }
+            // シートの完了ハンドラの中では、シートはまだウインドウに付いている(AppKit は完了ハンドラが返ってから下ろす。10.9 の
+            // AppKit リリースノート)。そこでウインドウを閉じると`performClose`が断られる(2026-09-27、実機: 複数タブを閉じる確認で
+            // 「ウインドウを閉じる」を押しても、シートの付いたタブだけが残った)。続きはシートが下りた後の回へ回す。
+            Task { @MainActor in completion(response) }
         }
     }
 
@@ -155,13 +146,6 @@ enum WindowSheet {
         case .busy:
             UserFeedback.beep()
             completion(.cancel)
-        }
-    }
-
-    /// `begin(_:for:completion:)`の async 版。
-    static func run(_ panel: NSSavePanel, for window: NSWindow? = nil) async -> NSApplication.ModalResponse {
-        await withCheckedContinuation { continuation in
-            begin(panel, for: window) { continuation.resume(returning: $0) }
         }
     }
 

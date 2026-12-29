@@ -68,21 +68,29 @@ actor SystemSoundPlayer: SystemSoundPlaying {
     }
 
     func play(_ effect: SystemSoundEffect) {
-        guard isEnabled, let id = soundID(for: effect) else { return }
+        guard isEnabled else { return }
+        let soundID: SystemSoundID?
+        do {
+            if let id = registered[effect] {
+                soundID = id
+            } else {
+                if !unavailable.contains(effect) {
+                    var id: SystemSoundID = 0
+                    if AudioServicesCreateSystemSoundID(effect.fileURL as CFURL, &id) == noErr {
+                        registered[effect] = id
+                        soundID = id
+                    } else {
+                        unavailable.insert(effect)
+                        soundID = nil
+                    }
+                } else {
+                    soundID = nil
+                }
+            }
+        }
+        guard let id = soundID else { return }
         // 完了は待たない。素の AudioServicesPlaySystemSound はヘッダで「将来非推奨」とされているので、
         // Finder と同じ WithCompletion 版を使う。
         AudioServicesPlaySystemSoundWithCompletion(id, nil)
-    }
-
-    private func soundID(for effect: SystemSoundEffect) -> SystemSoundID? {
-        if let id = registered[effect] { return id }
-        guard !unavailable.contains(effect) else { return nil }
-        var id: SystemSoundID = 0
-        guard AudioServicesCreateSystemSoundID(effect.fileURL as CFURL, &id) == noErr else {
-            unavailable.insert(effect)
-            return nil
-        }
-        registered[effect] = id
-        return id
     }
 }

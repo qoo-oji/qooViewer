@@ -25,19 +25,6 @@ struct ReadingStates {
         entry(forBookID: bookID).map { ($0.row.readingDirection, $0.row.displayMode) }
     }
 
-    /// 本を開いた。前からの行(`id`)なら今回の指紋だけを書き、無ければ `row` を足す。
-    /// - Returns: 以後の書き込みに使う行の id。記録しない本は nil(読書位置の書き込みが引く行が無い)。
-    func open(_ row: ReadingStateRow, id: RecordID?, recording: Recording) -> RecordID? {
-        guard recording == .kept else { return nil }
-        guard let id else { return records.insert(row, recording: recording) }
-        records.update(ReadingStateRow.self, id: id, recording: recording) {
-            $0.recordedPageCount = row.recordedPageCount
-            $0.recordedSourceModificationDate = row.recordedSourceModificationDate
-            $0.recordedSourceFileSize = row.recordedSourceFileSize
-        }
-        return id
-    }
-
     /// 読んでいる位置・表示の設定を書く。`displayChanged`(読み方向・見開き/単ページが変わった)のときだけ知らせる ―― ページ送りでは
     /// 出さない。
     func recordPosition(

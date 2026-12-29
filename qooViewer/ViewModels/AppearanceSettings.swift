@@ -13,14 +13,6 @@ import SwiftUI
 enum AppearanceProfile: String, CaseIterable, Hashable, Sendable {
     case normal
     case privateWindow
-
-    /// この揃いの保存キー。ノーマルは従来のキーそのもの(既存の利用者の設定をそのまま読むため)。
-    func key(_ base: String) -> String {
-        switch self {
-        case .normal: base
-        case .privateWindow: base + ".privateWindow"
-        }
-    }
 }
 
 /// 環境設定「外観」タブの設定一式(2026-09-22 に AppPreferences から切り出した)。
@@ -452,14 +444,6 @@ final class AppearanceSettings: ObservableObject {
 
     func setSurfaceStyle(_ style: PanelSurfaceStyle, for surface: PanelSurface) { surfaceSetting(surface).wrappedValue = style }
 
-    /// 面を指定したBinding。`ForEach(PanelSurface.allCases)`の中からスライダー等へ直接渡せる。
-    func surfaceStyleBinding(for surface: PanelSurface) -> Binding<PanelSurfaceStyle> {
-        Binding(
-            get: { self.surfaceStyle(for: surface) },
-            set: { self.setSurfaceStyle($0, for: surface) }
-        )
-    }
-
     /// ページ一覧のサムネイルにカーソルを合わせたとき拡大プレビュー(ポップオーバー)を出すか。
     /// OFFにしたい、というユーザー要望。**ページ一覧だけ**に効く。サイドパネルのページモード・
     /// ブックマーク編集・書き出しウインドウの同種のプレビューには効かせない(それらのサムネイルは
@@ -468,7 +452,10 @@ final class AppearanceSettings: ObservableObject {
 
     init(profile: AppearanceProfile, defaults: SavedSettings) {
         self.profile = profile
-        settings = AnySetting.connect(self, to: defaults, willChange: objectWillChange, key: profile.key)
+        // この揃いの保存キー。ノーマルは従来のキーそのもの(既存の利用者の設定をそのまま読むため)。
+        settings = AnySetting.connect(self, to: defaults, willChange: objectWillChange) { base in
+            profile == .normal ? base : base + ".privateWindow"
+        }
         guard profile == .normal, defaults.isApp else { return }
         _appAppearance.onChange = { [unowned self] in AppAppearanceApplier.shared.apply(appAppearance) }
         // onChange は初期化では走らないので、ライト/ダークはここから1回。最初のウインドウが作られるより前

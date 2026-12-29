@@ -130,54 +130,6 @@ nonisolated enum FinderReveal {
 /// サイドパネルの本の中身ブラウザ・ページモードと、ページ一覧パネルの3箇所で判断を揃える
 /// ため、ここ1箇所に集約している。
 nonisolated enum PageFileAccess {
-    /// このページを「Finderで開く」ときに指す実体。
-    ///
-    /// - Parameter bookSourceURL: 本そのものの場所。入れ子になったアーカイブのページで
-    ///   フォールバック先として使う(下記)。分からない場合はnilでよく、そのときは
-    ///   一時ファイルであってもそのまま指す(何も示さないよりはまし、という程度の意味)。
-    ///
-    /// ■ 入れ子のアーカイブについて
-    /// `ArchiveLocator.rootURL`は常に「ユーザーが選んだ実在のファイル」なので、入れ子の
-    /// 何段目のページであっても、素直に本そのもの(またはフォルダの中の章の書庫)を指す。
-    ///
-    /// それでも一時ディレクトリの判定を残してあるのは、サイドパネルの本の中身ブラウザから
-    /// 「新しい本として開く」で開いた本があるため ―― あの経路だけは、入れ子の書庫を独立した
-    /// 一時ファイルへ書き出したうえで、そのURLを本のsourceURLにする
-    /// (BookContentsBrowserState.resolveImageClick参照)。その一時ファイルをFinderで示しても
-    /// ユーザーには何の意味も無いので、代わりに本そのものを指す。
-    static func revealTargetURL(for page: PageRef, bookSourceURL: URL?) -> URL {
-        let candidate: URL
-        switch page.source {
-        case .file(let url):
-            candidate = url
-        case .archive(let locator, _):
-            candidate = locator.rootURL
-        case .pdf(let container, _):
-            // 書庫の中のPDFはその書庫ファイルを指す(PDFContainer.revealURL参照)。
-            candidate = container.revealURL
-        }
-        if isInTemporaryDirectory(candidate), let bookSourceURL { return bookSourceURL }
-        return candidate
-    }
-
-    /// このページの画像が、Finderからは直接取り出せない場所にあるかどうか
-    /// (= 右クリックメニューに「画像をエクスポート」を出すべきか)。
-    ///
-    /// アーカイブ(zip/cbz・rar/cbr・7z/cb7、およびEPUBの中身)に加えて、PDFのページも
-    /// trueにしてある。要望の文面はアーカイブだけを挙げていたが、PDFのページもFinderには
-    /// 1枚の画像として存在せず、「Finderで開く」がPDFファイル自体を指す点まで含めて
-    /// アーカイブとまったく同じ状況にあるため。フォルダの本の画像だけがfalseで、
-    /// そちらはFinderで実物を選択できるので書き出しの導線は要らない。
-    static func isInsideContainer(_ page: PageRef) -> Bool {
-        !page.source.isFile
-    }
-
-    /// パスの文字列だけで決める(2026-10-25 のハング・クラッシュの監査 A8-7)。以前は `standardizedFileURL` で揃えていて、これは
-    /// 先頭の `/private` を外すかどうかを決めるためにファイルに触る(docs/13)ので、ネットワーク上のページの「Finder で表示」で
-    /// メインが待たされえた。`/private` は両方の側で揃えて比べる(共通部品の `PlaceKey`。2026-12-13)。
-    private static func isInTemporaryDirectory(_ url: URL) -> Bool {
-        PlaceKey(url).isAtOrUnder(PlaceKey(FileManager.default.temporaryDirectory))
-    }
 }
 
 extension NSWorkspace {

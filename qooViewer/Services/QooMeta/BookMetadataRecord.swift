@@ -81,34 +81,9 @@ nonisolated enum MetadataParsing {
         return .series(name: new.series, volume: new.volume, fields: fields)
     }
 
-    /// 巻の確定を外した直した欄(シリーズ名は確定したまま。巻数(表示)・並べ替え用の巻数とも qooMeta の提案に戻す ――
-    /// シリーズ名を別の名前に変えたとき。1 冊ぶんのシート)。
-    static func reproposingVolume(_ edits: Confirmation) -> Confirmation {
-        guard case .series(let name, _, var fields) = edits else { return edits }
-        fields.volumeSort = nil
-        fields[.volume] = nil
-        return .series(name: name, volume: nil, fields: fields)
-    }
-
     /// 読み(`parsed`)と違う欄だけを直した欄にしたもの(鍵を外したとき。`MetadataWorkspace.unlock`・1 冊ぶんのシート)。
     static func edits(from parsed: BookMetadataValues, to values: BookMetadataValues) -> Confirmation {
         edits(changing: parsed, to: values, in: .none)
-    }
-
-    /// ファイル(EPUB/PDF/ComicInfo.xml)の書誌情報を、直した欄へ重ねる。**利用者が直した欄は変えない**
-    /// (利用者の指示 2026-09-22: ロックしていない本はファイル内の値で上書きし、手で直した欄は残す)。
-    static func merging(_ source: SourceBookMetadata, into edits: Confirmation) -> Confirmation {
-        var fields = edits.fields
-        if let title = source.title.nonBlank, fields[.title] == nil { fields[.title] = [title] }
-        if let author = source.author.nonBlank, fields[.authors] == nil { fields[.authors] = [author] }
-        switch edits {
-        case .series, .notInSeries:
-            // シリーズを利用者が決めている。
-            return edits.withFields(fields)
-        case .none, .fields:
-            guard let series = source.series.nonBlank else { return edits.withFields(fields) }
-            return .series(name: series, volume: source.seriesIndex.nonBlank, fields: fields)
-        }
     }
 }
 
@@ -126,18 +101,4 @@ nonisolated struct MetadataEdits: Codable, Hashable, Sendable {
     }
 
     func encode(to encoder: any Encoder) throws { try confirmation.encode(to: encoder) }
-}
-
-extension MetadataEdits {
-    /// 書き出す直した欄(ロックした行・直した欄の無い行は nil)。
-    static func exporting(_ metadata: BookMetadataRow) -> MetadataEdits? {
-        metadata.isLocked || metadata.edits == .none ? nil : MetadataEdits(metadata.edits)
-    }
-}
-
-nonisolated extension BookMetadataRowState {
-    /// 保存データの JSON から読んだ、ロックしていない行。
-    static func unlocked(edits: MetadataEdits?, ruleSet: String?) -> BookMetadataRowState {
-        BookMetadataRowState(isLocked: false, edits: edits?.confirmation ?? .none, ruleSet: ruleSet)
-    }
 }

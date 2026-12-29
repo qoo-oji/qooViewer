@@ -48,13 +48,6 @@ struct HomeMenuDirectory: Equatable {
         guard let collectionID else { return false }
         return libraries.contains { $0.collections.contains { $0.id == collectionID && $0.isSynced } }
     }
-
-    /// そのライブラリに、この名前のコレクションがあるか(移動の可否。CollectionStore.hasCollectionNamed と同じ
-    /// 比較 ―― `isSameName`)。**淡色にするかどうかの見た目だけに使う**: 押された時点で
-    /// CollectionStore.canMove が改めて確かめる。
-    func library(withID id: UUID, hasCollectionNamed name: String) -> Bool {
-        library(withID: id)?.collections.contains { $0.name.isSameName(as: name) } ?? false
-    }
 }
 
 /// 1 つのウインドウのホーム画面が、メニューバーへ出す値(2026-09-15)。ContentView が詰め、AppState が
@@ -174,7 +167,10 @@ struct HomeMenuState: Equatable {
         else { return false }
         return targets.allSatisfy { id in
             guard let name = current.collections.first(where: { $0.id == id })?.name else { return false }
-            return !directory.library(withID: libraryID, hasCollectionNamed: name)
+            // そのライブラリに、この名前のコレクションがあるか(移動の可否。CollectionStore.hasCollectionNamed と同じ
+            // 比較 ―― `isSameName`)。**淡色にするかどうかの見た目だけに使う**: 押された時点で
+            // CollectionStore.canMove が改めて確かめる。
+            return !(directory.library(withID: libraryID)?.collections.contains { $0.name.isSameName(as: name) } ?? false)
         }
     }
 }

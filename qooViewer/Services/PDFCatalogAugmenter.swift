@@ -87,12 +87,245 @@ nonisolated enum PDFCatalogAugmenter {
             defer { try? handle.close() }
 
             originalLength = try handle.length()
-            let layout = try readLayout(handle: handle, fileLength: originalLength)
+            let layout: FileLayout
+            do {
+                guard originalLength > headerVersionOffset + 3 else { throw AugmentError.unsupportedStructure }
+                let header = try read(handle: handle, at: 0, count: Int(headerVersionOffset) + 3)
+                guard Array(header.prefix(5)) == Array("%PDF-".utf8) else {
+                    throw AugmentError.unsupportedStructure
+                }
+                let headerVersionBytes = Array(header.suffix(3))
+                // 1. 末尾のstartxrefから、最後の相互参照表の位置を得る。
+                let tailLength = Int(min(originalLength, UInt64(trailerSearchLength)))
+                let tail = try read(handle: handle, at: originalLength - UInt64(tailLength), count: tailLength)
+                let lastRange: Range<Int>?
+                lastRange: do {
+                    let needle = Array("startxref".utf8)
+                    guard !needle.isEmpty, tail.count >= needle.count else { lastRange = nil; break lastRange }
+                    for start in stride(from: tail.count - needle.count, through: 0, by: -1)
+                    where tail.hasBytes(needle, at: start) {
+                        lastRange = start..<(start + needle.count)
+                        break lastRange
+                    }
+                    lastRange = nil
+                }
+                guard let startxrefRange = lastRange,
+                      let crossReferenceOffset = integer(in: tail, from: startxrefRange.upperBound)?.value,
+                      crossReferenceOffset >= 0, UInt64(crossReferenceOffset) < originalLength
+                else { throw AugmentError.unsupportedStructure }
+                // 2. 相互参照表とトレーラを読む。オブジェクトストリーム/相互参照ストリームを使うPDFでは
+                //    ここが`xref`で始まらないため、そこで諦める(型のコメント参照)。
+                let crossReferenceLength = Int(min(
+                    originalLength - UInt64(crossReferenceOffset), UInt64(maximumCrossReferenceLength)
+                ))
+                let crossReference = try read(
+                    handle: handle, at: UInt64(crossReferenceOffset), count: crossReferenceLength
+                )
+                // 古典的な相互参照表を読み、オブジェクト番号 -> オフセットの対応と、`trailer`の位置を返す。
+                //
+                // 項目は仕様上ちょうど20バイト固定だが、19バイトで書く実装も実在するため、
+                // 桁数ではなく「数・数・n/f」というトークンの並びとして読む。
+                let parseCrossReferenceTable: (offsets: [Int: UInt64], trailerStart: Int)
+                parseCrossReferenceTable: do {
+                    guard crossReference.starts(with: Array("xref".utf8)) else { throw AugmentError.unsupportedStructure }
+
+                    var offsets: [Int: UInt64] = [:]
+                    var position = skipWhitespace(in: crossReference, from: 4)
+                    let trailerKeyword = Array("trailer".utf8)
+
+                    while position < crossReference.count {
+                        if crossReference.hasBytes(trailerKeyword, at: position) {
+                            parseCrossReferenceTable = (offsets, position)
+                            break parseCrossReferenceTable
+                        }
+                        guard let first = integer(in: crossReference, from: position),
+                              let count = integer(in: crossReference, from: first.end), count.value >= 0
+                        else { throw AugmentError.unsupportedStructure }
+
+                        position = count.end
+                        for index in 0..<count.value {
+                            guard let offset = integer(in: crossReference, from: position),
+                                  let generation = integer(in: crossReference, from: offset.end)
+                            else { throw AugmentError.unsupportedStructure }
+                            position = skipWhitespace(in: crossReference, from: generation.end)
+                            guard position < crossReference.count else { throw AugmentError.unsupportedStructure }
+                            let kind = crossReference[position]
+                            position += 1
+                            guard kind == UInt8(ascii: "n") || kind == UInt8(ascii: "f") else {
+                                throw AugmentError.unsupportedStructure
+                            }
+                            if kind == UInt8(ascii: "n"), offset.value >= 0 {
+                                offsets[first.value + index] = UInt64(offset.value)
+                            }
+                        }
+                        position = skipWhitespace(in: crossReference, from: position)
+                    }
+                    throw AugmentError.unsupportedStructure
+                }
+                let (objectOffsets, trailerStart) = parseCrossReferenceTable
+                guard let trailerBody = dictionaryBody(in: crossReference, searchingFrom: trailerStart) else {
+                    throw AugmentError.unsupportedStructure
+                }
+                // 3. トレーラから、Catalog(/Root)・Info・/ID・/Sizeを取り出す。
+                //    暗号化されたPDFは文字列・ストリームの暗号化まで面倒を見る必要があるため扱わない
+                //    (PDFExporterはパスワードを設定しないので、自前の出力がこうなることはない)。
+                guard find(key: "Encrypt", in: trailerBody) == nil else { throw AugmentError.unsupportedStructure }
+                guard let catalogObjectNumber = indirectReference(forKey: "Root", in: trailerBody) else { throw AugmentError.unsupportedStructure }
+                let integerValue: Int?
+                do {
+                    let key: String = "Size"
+                    if let valueStart = find(key: key, in: trailerBody) {
+                        integerValue = integer(in: trailerBody, from: valueStart)?.value
+                    } else {
+                        integerValue = nil
+                    }
+                }
+                guard let size = integerValue,
+                      let catalogOffset = objectOffsets[catalogObjectNumber]
+                else { throw AugmentError.unsupportedStructure }
+                // 4. Catalog辞書の中身をバイト列のまま取り出す。
+                guard catalogOffset < originalLength else { throw AugmentError.unsupportedStructure }
+                let catalogLength = Int(min(originalLength - catalogOffset, UInt64(maximumCatalogLength)))
+                let catalogChunk = try read(handle: handle, at: catalogOffset, count: catalogLength)
+                // `N G obj`という並びを読み飛ばす。オブジェクト番号が期待と違えばnil
+                // (相互参照表のオフセットが正しくCatalogを指していることの確認になる)。
+                let objectHeaderRange: Range<Int>?
+                if let number = integer(in: catalogChunk, from: 0), number.value == catalogObjectNumber,
+                   let generation = integer(in: catalogChunk, from: number.end) {
+                    let keywordStart = skipWhitespace(in: catalogChunk, from: generation.end)
+                    if catalogChunk.hasBytes(Array("obj".utf8), at: keywordStart) {
+                        objectHeaderRange = 0..<(keywordStart + 3)
+                    } else {
+                        objectHeaderRange = nil
+                    }
+                } else {
+                    objectHeaderRange = nil
+                }
+                guard let objectHeader = objectHeaderRange,
+                      let catalogBody = dictionaryBody(in: catalogChunk, searchingFrom: objectHeader.upperBound)
+                else { throw AugmentError.unsupportedStructure }
+                // 既にこれらの項目を持つCatalogは、単純に足すと重複した項目になってしまう。
+                // CoreGraphicsの出力には決して現れないため、現れたら想定外として扱う
+                // (Catalogは名前と間接参照しか含まない小さな辞書なので、この単純な検査で誤検出しない)。
+                for key in ["Metadata", "PageLayout", "ViewerPreferences"] where find(key: key, in: catalogBody) != nil {
+                    throw AugmentError.unsupportedStructure
+                }
+                // 新しいトレーラへ書く`/ID`の配列。
+                //
+                // `/ID`は2つの文字列の配列で、1つ目は「そのファイルが最初に作られたときの識別子」、
+                // 2つ目は「最後に更新したときの識別子」と定められている(ISO 32000-1 §14.4)。
+                // 増分更新はまさに「更新」なので、1つ目はそのまま引き継ぎ、2つ目だけを作り直す。
+                // 解析できない書かれ方をしていた場合は、元の配列をそのまま書き写す。
+                let updatedIdentifier: String?
+                if let valueStart = find(key: "ID", in: trailerBody) {
+                    var position = skipWhitespace(in: trailerBody, from: valueStart)
+                    if position < trailerBody.count, trailerBody[position] == UInt8(ascii: "[") {
+                        let arrayStart = position
+                        position += 1
+                        var hexStrings: [String] = []
+                        while position < trailerBody.count, trailerBody[position] != UInt8(ascii: "]") {
+                            if trailerBody[position] == UInt8(ascii: "<") {
+                                let start = position
+                                position += 1
+                                while position < trailerBody.count, trailerBody[position] != UInt8(ascii: ">") { position += 1 }
+                                position += 1
+                                hexStrings.append(String(decoding: trailerBody[start..<min(position, trailerBody.count)], as: UTF8.self))
+                            } else {
+                                position += 1
+                            }
+                        }
+                        if position < trailerBody.count {
+                            if hexStrings.count == 2 {
+                                updatedIdentifier = "[ \(hexStrings[0]) <\((0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined())> ]"
+                            } else {
+                                updatedIdentifier = String(decoding: trailerBody[arrayStart...position], as: UTF8.self)
+                            }
+                        } else {
+                            updatedIdentifier = nil
+                        }
+                    } else {
+                        updatedIdentifier = nil
+                    }
+                } else {
+                    updatedIdentifier = nil
+                }
+                layout = FileLayout(
+                    previousCrossReferenceOffset: UInt64(crossReferenceOffset),
+                    catalogObjectNumber: catalogObjectNumber,
+                    catalogBody: Data(catalogBody),
+                    infoObjectNumber: indirectReference(forKey: "Info", in: trailerBody),
+                    updatedIdentifier: updatedIdentifier,
+                    nextObjectNumber: max(size, (objectOffsets.keys.max() ?? 0) + 1),
+                    headerVersionBytes: headerVersionBytes,
+                    needsVersionBump: headerVersionBytes.lexicographicallyPrecedes(minimumVersionBytes),
+                    lastByte: tail.last ?? 0x0A
+                )
+            }
             originalHeaderVersionBytes = layout.headerVersionBytes
 
-            let update = try makeIncrementalUpdate(
-                augmentation, layout: layout, appendingAt: originalLength
-            )
+            var update = Data()
+            // 直前が改行で終わっていなければ、追記するオブジェクトの前を区切る。
+            if layout.lastByte != 0x0A, layout.lastByte != 0x0D {
+                update.append(0x0A)
+            }
+            /// これから足すオブジェクト番号 -> ファイル先頭からのオフセット。相互参照表に載せる。
+            var newObjectOffsets: [Int: UInt64] = [:]
+            var catalogEntries: [String] = []
+            if let packet = augmentation.xmpPacket {
+                let metadataObjectNumber = layout.nextObjectNumber
+                newObjectOffsets[metadataObjectNumber] = originalLength + UInt64(update.count)
+                // `/Filter`は付けない。XMPパケットはPDFを解釈しないツールからも素のXMLとして
+                // 拾えるよう、非圧縮で置くことがXMP仕様で推奨されている。
+                update.append(ascii("""
+                    \(metadataObjectNumber) 0 obj
+                    << /Type /Metadata /Subtype /XML /Length \(packet.count) >>
+                    stream
+
+                    """))
+                update.append(packet)
+                update.append(ascii("\nendstream\nendobj\n"))
+                catalogEntries.append("/Metadata \(metadataObjectNumber) 0 R")
+            }
+            if let pageLayout = augmentation.pageLayout {
+                catalogEntries.append("/PageLayout /\(pageLayout)")
+            }
+            if let direction = augmentation.viewerPreferencesDirection {
+                catalogEntries.append("/ViewerPreferences << /Direction /\(direction) >>")
+            }
+            // Catalogは「元の内容 + 足す項目」で作り直す。元の内容をバイト列のまま持ち回るので、
+            // qooViewerが解釈しない項目(/Outlines等)も確実にそのまま引き継がれる。
+            newObjectOffsets[layout.catalogObjectNumber] = originalLength + UInt64(update.count)
+            update.append(ascii("\(layout.catalogObjectNumber) 0 obj\n<<"))
+            update.append(layout.catalogBody)
+            update.append(ascii(" \(catalogEntries.joined(separator: " ")) >>\nendobj\n"))
+            let xrefOffset = originalLength + UInt64(update.count)
+            // 追記したオブジェクトだけを載せた相互参照表。
+            //
+            // 先頭の`0 1`(解放オブジェクトの連結リストの先頭)は増分更新でも慣例的に必ず載せる。
+            // 残りはオブジェクト番号ごとに独立した小節にする(番号が連続していなくても構わない)。
+            var section = "xref\n0 1\n0000000000 65535 f \n"
+            for objectNumber in newObjectOffsets.keys.sorted() {
+                let offset = String(format: "%010llu", newObjectOffsets[objectNumber]!)
+                section += "\(objectNumber) 1\n\(offset) 00000 n \n"
+            }
+            let makeCrossReferenceSection: String = section
+            update.append(ascii(makeCrossReferenceSection))
+            // 追記した相互参照表に付けるトレーラ。`/Prev`で元の相互参照表へ繋ぐ。
+            let makeTrailer: String
+            do {
+                let size = max(layout.nextObjectNumber, (newObjectOffsets.keys.max() ?? 0) + 1)
+                var trailer = "trailer\n<< /Size \(size) /Root \(layout.catalogObjectNumber) 0 R"
+                if let info = layout.infoObjectNumber {
+                    trailer += " /Info \(info) 0 R"
+                }
+                if let identifier = layout.updatedIdentifier {
+                    trailer += " /ID \(identifier)"
+                }
+                trailer += " /Prev \(layout.previousCrossReferenceOffset) >>\n"
+                makeTrailer = trailer
+            }
+            update.append(ascii(makeTrailer))
+            update.append(ascii("startxref\n\(xrefOffset)\n%%EOF\n"))
             try handle.write(update, at: originalLength)
             // `/Metadata`はPDF 1.4で追加された項目。CoreGraphicsは`%PDF-1.3`と宣言するため、
             // 追記した内容に見合うようヘッダも引き上げる(桁数が同じなので既存のオフセットは
@@ -111,119 +344,38 @@ nonisolated enum PDFCatalogAugmenter {
 
         // 追記した結果を読み戻して確かめる。ここを通ってはじめて成功とみなす
         // (万一CoreGraphicsの出力形式が変わって解析を誤っても、壊れたPDFを利用者へ
-        //  渡さないため。想定外の構造は上のreadLayoutで弾いているので、通常ここは必ず通る)。
-        if !verify(augmentation, at: url) {
-            restore(target, toLength: originalLength, headerVersionBytes: originalHeaderVersionBytes, access: access)
+        //  渡さないため。想定外の構造は上のapplyで弾いているので、通常ここは必ず通る)。
+        let verify: Bool
+        verify: do {
+            guard let document = openPDFDocument(at: url), document.numberOfPages > 0,
+                  let catalog = document.catalog
+            else { verify = false; break verify }
+
+            if augmentation.xmpPacket != nil, PDFDictionary.stream(catalog, "Metadata") == nil { verify = false; break verify }
+            if let expected = augmentation.pageLayout {
+                guard PDFDictionary.name(catalog, "PageLayout") == expected else { verify = false; break verify }
+            }
+            if let expected = augmentation.viewerPreferencesDirection {
+                guard let preferences = PDFDictionary.dictionary(catalog, "ViewerPreferences"),
+                      PDFDictionary.name(preferences, "Direction") == expected
+                else { verify = false; break verify }
+            }
+            verify = true
+        }
+        if !verify {
+            // 追記前の状態へ戻す。ここでの失敗はもう報告しようがない(呼び出し元は元のエラーを投げる)。
+            if let handle = try? access.openForWriting(target, .update) {
+                defer { try? handle.close() }
+                try? handle.truncate(at: originalLength)
+                if originalHeaderVersionBytes.count == minimumVersionBytes.count {
+                    try? handle.write(Data(originalHeaderVersionBytes), at: headerVersionOffset)
+                }
+            }
             throw AugmentError.verificationFailed
         }
     }
 
-    /// 追記前の状態へ戻す。ここでの失敗はもう報告しようがない(呼び出し元は元のエラーを投げる)。
-    private static func restore(
-        _ target: WriteTarget, toLength length: UInt64, headerVersionBytes: [UInt8], access: borrowing FileAccess
-    ) {
-        guard let handle = try? access.openForWriting(target, .update) else { return }
-        defer { try? handle.close() }
-        try? handle.truncate(at: length)
-        if headerVersionBytes.count == minimumVersionBytes.count {
-            try? handle.write(Data(headerVersionBytes), at: headerVersionOffset)
-        }
-    }
-
-    private static func verify(_ augmentation: Augmentation, at url: URL) -> Bool {
-        guard let document = openPDFDocument(at: url), document.numberOfPages > 0,
-              let catalog = document.catalog
-        else { return false }
-
-        if augmentation.xmpPacket != nil, PDFDictionary.stream(catalog, "Metadata") == nil { return false }
-        if let expected = augmentation.pageLayout {
-            guard PDFDictionary.name(catalog, "PageLayout") == expected else { return false }
-        }
-        if let expected = augmentation.viewerPreferencesDirection {
-            guard let preferences = PDFDictionary.dictionary(catalog, "ViewerPreferences"),
-                  PDFDictionary.name(preferences, "Direction") == expected
-            else { return false }
-        }
-        return true
-    }
-
     // MARK: - 追記するバイト列の組み立て
-
-    private static func makeIncrementalUpdate(
-        _ augmentation: Augmentation, layout: FileLayout, appendingAt fileOffset: UInt64
-    ) throws -> Data {
-        var update = Data()
-        // 直前が改行で終わっていなければ、追記するオブジェクトの前を区切る。
-        if layout.lastByte != 0x0A, layout.lastByte != 0x0D {
-            update.append(0x0A)
-        }
-
-        /// これから足すオブジェクト番号 -> ファイル先頭からのオフセット。相互参照表に載せる。
-        var newObjectOffsets: [Int: UInt64] = [:]
-
-        var catalogEntries: [String] = []
-        if let packet = augmentation.xmpPacket {
-            let metadataObjectNumber = layout.nextObjectNumber
-            newObjectOffsets[metadataObjectNumber] = fileOffset + UInt64(update.count)
-            // `/Filter`は付けない。XMPパケットはPDFを解釈しないツールからも素のXMLとして
-            // 拾えるよう、非圧縮で置くことがXMP仕様で推奨されている。
-            update.append(ascii("""
-                \(metadataObjectNumber) 0 obj
-                << /Type /Metadata /Subtype /XML /Length \(packet.count) >>
-                stream
-
-                """))
-            update.append(packet)
-            update.append(ascii("\nendstream\nendobj\n"))
-            catalogEntries.append("/Metadata \(metadataObjectNumber) 0 R")
-        }
-        if let pageLayout = augmentation.pageLayout {
-            catalogEntries.append("/PageLayout /\(pageLayout)")
-        }
-        if let direction = augmentation.viewerPreferencesDirection {
-            catalogEntries.append("/ViewerPreferences << /Direction /\(direction) >>")
-        }
-
-        // Catalogは「元の内容 + 足す項目」で作り直す。元の内容をバイト列のまま持ち回るので、
-        // qooViewerが解釈しない項目(/Outlines等)も確実にそのまま引き継がれる。
-        newObjectOffsets[layout.catalogObjectNumber] = fileOffset + UInt64(update.count)
-        update.append(ascii("\(layout.catalogObjectNumber) 0 obj\n<<"))
-        update.append(layout.catalogBody)
-        update.append(ascii(" \(catalogEntries.joined(separator: " ")) >>\nendobj\n"))
-
-        let xrefOffset = fileOffset + UInt64(update.count)
-        update.append(ascii(makeCrossReferenceSection(newObjectOffsets: newObjectOffsets)))
-        update.append(ascii(makeTrailer(layout: layout, newObjectOffsets: newObjectOffsets)))
-        update.append(ascii("startxref\n\(xrefOffset)\n%%EOF\n"))
-        return update
-    }
-
-    /// 追記したオブジェクトだけを載せた相互参照表。
-    ///
-    /// 先頭の`0 1`(解放オブジェクトの連結リストの先頭)は増分更新でも慣例的に必ず載せる。
-    /// 残りはオブジェクト番号ごとに独立した小節にする(番号が連続していなくても構わない)。
-    private static func makeCrossReferenceSection(newObjectOffsets: [Int: UInt64]) -> String {
-        var section = "xref\n0 1\n0000000000 65535 f \n"
-        for objectNumber in newObjectOffsets.keys.sorted() {
-            let offset = String(format: "%010llu", newObjectOffsets[objectNumber]!)
-            section += "\(objectNumber) 1\n\(offset) 00000 n \n"
-        }
-        return section
-    }
-
-    /// 追記した相互参照表に付けるトレーラ。`/Prev`で元の相互参照表へ繋ぐ。
-    private static func makeTrailer(layout: FileLayout, newObjectOffsets: [Int: UInt64]) -> String {
-        let size = max(layout.nextObjectNumber, (newObjectOffsets.keys.max() ?? 0) + 1)
-        var trailer = "trailer\n<< /Size \(size) /Root \(layout.catalogObjectNumber) 0 R"
-        if let info = layout.infoObjectNumber {
-            trailer += " /Info \(info) 0 R"
-        }
-        if let identifier = layout.updatedIdentifier {
-            trailer += " /ID \(identifier)"
-        }
-        trailer += " /Prev \(layout.previousCrossReferenceOffset) >>\n"
-        return trailer
-    }
 
     private static func ascii(_ text: String) -> Data {
         Data(text.utf8)
@@ -264,121 +416,12 @@ nonisolated enum PDFCatalogAugmenter {
     /// 末尾の`startxref`を探すために読む量。
     private static let trailerSearchLength = 2048
 
-    private static func readLayout(handle: WritableFile, fileLength: UInt64) throws -> FileLayout {
-        guard fileLength > headerVersionOffset + 3 else { throw AugmentError.unsupportedStructure }
-
-        let header = try read(handle: handle, at: 0, count: Int(headerVersionOffset) + 3)
-        guard Array(header.prefix(5)) == Array("%PDF-".utf8) else {
-            throw AugmentError.unsupportedStructure
-        }
-        let headerVersionBytes = Array(header.suffix(3))
-
-        // 1. 末尾のstartxrefから、最後の相互参照表の位置を得る。
-        let tailLength = Int(min(fileLength, UInt64(trailerSearchLength)))
-        let tail = try read(handle: handle, at: fileLength - UInt64(tailLength), count: tailLength)
-        guard let startxrefRange = lastRange(of: Array("startxref".utf8), in: tail),
-              let crossReferenceOffset = integer(in: tail, from: startxrefRange.upperBound)?.value,
-              crossReferenceOffset >= 0, UInt64(crossReferenceOffset) < fileLength
-        else { throw AugmentError.unsupportedStructure }
-
-        // 2. 相互参照表とトレーラを読む。オブジェクトストリーム/相互参照ストリームを使うPDFでは
-        //    ここが`xref`で始まらないため、そこで諦める(型のコメント参照)。
-        let crossReferenceLength = Int(min(
-            fileLength - UInt64(crossReferenceOffset), UInt64(maximumCrossReferenceLength)
-        ))
-        let crossReference = try read(
-            handle: handle, at: UInt64(crossReferenceOffset), count: crossReferenceLength
-        )
-        let (objectOffsets, trailerStart) = try parseCrossReferenceTable(crossReference)
-        guard let trailerBody = dictionaryBody(in: crossReference, searchingFrom: trailerStart) else {
-            throw AugmentError.unsupportedStructure
-        }
-
-        // 3. トレーラから、Catalog(/Root)・Info・/ID・/Sizeを取り出す。
-        //    暗号化されたPDFは文字列・ストリームの暗号化まで面倒を見る必要があるため扱わない
-        //    (PDFExporterはパスワードを設定しないので、自前の出力がこうなることはない)。
-        guard find(key: "Encrypt", in: trailerBody) == nil else { throw AugmentError.unsupportedStructure }
-        guard let catalogObjectNumber = indirectReference(forKey: "Root", in: trailerBody),
-              let size = integerValue(forKey: "Size", in: trailerBody),
-              let catalogOffset = objectOffsets[catalogObjectNumber]
-        else { throw AugmentError.unsupportedStructure }
-
-        // 4. Catalog辞書の中身をバイト列のまま取り出す。
-        guard catalogOffset < fileLength else { throw AugmentError.unsupportedStructure }
-        let catalogLength = Int(min(fileLength - catalogOffset, UInt64(maximumCatalogLength)))
-        let catalogChunk = try read(handle: handle, at: catalogOffset, count: catalogLength)
-        guard let objectHeader = objectHeaderRange(in: catalogChunk, expecting: catalogObjectNumber),
-              let catalogBody = dictionaryBody(in: catalogChunk, searchingFrom: objectHeader.upperBound)
-        else { throw AugmentError.unsupportedStructure }
-
-        // 既にこれらの項目を持つCatalogは、単純に足すと重複した項目になってしまう。
-        // CoreGraphicsの出力には決して現れないため、現れたら想定外として扱う
-        // (Catalogは名前と間接参照しか含まない小さな辞書なので、この単純な検査で誤検出しない)。
-        for key in ["Metadata", "PageLayout", "ViewerPreferences"] where find(key: key, in: catalogBody) != nil {
-            throw AugmentError.unsupportedStructure
-        }
-
-        return FileLayout(
-            previousCrossReferenceOffset: UInt64(crossReferenceOffset),
-            catalogObjectNumber: catalogObjectNumber,
-            catalogBody: Data(catalogBody),
-            infoObjectNumber: indirectReference(forKey: "Info", in: trailerBody),
-            updatedIdentifier: updatedIdentifier(in: trailerBody),
-            nextObjectNumber: max(size, (objectOffsets.keys.max() ?? 0) + 1),
-            headerVersionBytes: headerVersionBytes,
-            needsVersionBump: headerVersionBytes.lexicographicallyPrecedes(minimumVersionBytes),
-            lastByte: tail.last ?? 0x0A
-        )
-    }
-
     private static func read(handle: WritableFile, at offset: UInt64, count: Int) throws -> [UInt8] {
         let data = try handle.read(at: offset, count: count)
         guard data.count == count else {
             throw AugmentError.unsupportedStructure
         }
         return Array(data)
-    }
-
-    /// 古典的な相互参照表を読み、オブジェクト番号 -> オフセットの対応と、`trailer`の位置を返す。
-    ///
-    /// 項目は仕様上ちょうど20バイト固定だが、19バイトで書く実装も実在するため、
-    /// 桁数ではなく「数・数・n/f」というトークンの並びとして読む。
-    private static func parseCrossReferenceTable(
-        _ bytes: [UInt8]
-    ) throws -> (offsets: [Int: UInt64], trailerStart: Int) {
-        guard bytes.starts(with: Array("xref".utf8)) else { throw AugmentError.unsupportedStructure }
-
-        var offsets: [Int: UInt64] = [:]
-        var position = skipWhitespace(in: bytes, from: 4)
-        let trailerKeyword = Array("trailer".utf8)
-
-        while position < bytes.count {
-            if bytes.hasBytes(trailerKeyword, at: position) {
-                return (offsets, position)
-            }
-            guard let first = integer(in: bytes, from: position),
-                  let count = integer(in: bytes, from: first.end), count.value >= 0
-            else { throw AugmentError.unsupportedStructure }
-
-            position = count.end
-            for index in 0..<count.value {
-                guard let offset = integer(in: bytes, from: position),
-                      let generation = integer(in: bytes, from: offset.end)
-                else { throw AugmentError.unsupportedStructure }
-                position = skipWhitespace(in: bytes, from: generation.end)
-                guard position < bytes.count else { throw AugmentError.unsupportedStructure }
-                let kind = bytes[position]
-                position += 1
-                guard kind == UInt8(ascii: "n") || kind == UInt8(ascii: "f") else {
-                    throw AugmentError.unsupportedStructure
-                }
-                if kind == UInt8(ascii: "n"), offset.value >= 0 {
-                    offsets[first.value + index] = UInt64(offset.value)
-                }
-            }
-            position = skipWhitespace(in: bytes, from: position)
-        }
-        throw AugmentError.unsupportedStructure
     }
 
     // MARK: - PDFのバイト列を読むための小道具
@@ -405,26 +448,6 @@ nonisolated enum PDFCatalogAugmenter {
             position += 1
         }
         return position > start ? (value, position) : nil
-    }
-
-    private static func lastRange(of needle: [UInt8], in haystack: [UInt8]) -> Range<Int>? {
-        guard !needle.isEmpty, haystack.count >= needle.count else { return nil }
-        for start in stride(from: haystack.count - needle.count, through: 0, by: -1)
-        where haystack.hasBytes(needle, at: start) {
-            return start..<(start + needle.count)
-        }
-        return nil
-    }
-
-    /// `N G obj`という並びを読み飛ばす。オブジェクト番号が期待と違えばnil
-    /// (相互参照表のオフセットが正しくCatalogを指していることの確認になる)。
-    private static func objectHeaderRange(in bytes: [UInt8], expecting objectNumber: Int) -> Range<Int>? {
-        guard let number = integer(in: bytes, from: 0), number.value == objectNumber,
-              let generation = integer(in: bytes, from: number.end)
-        else { return nil }
-        let keywordStart = skipWhitespace(in: bytes, from: generation.end)
-        guard bytes.hasBytes(Array("obj".utf8), at: keywordStart) else { return nil }
-        return 0..<(keywordStart + 3)
     }
 
     /// `index`以降の最初の辞書(`<<` … `>>`)を探し、その**中身**(`<<`と`>>`の間)を返す。
@@ -458,7 +481,17 @@ nonisolated enum PDFCatalogAugmenter {
                 while position < bytes.count, bytes[position] != UInt8(ascii: ">") { position += 1 }
                 position += 1
             } else if byte == UInt8(ascii: "(") {
-                position = skipLiteralString(in: bytes, from: position + 1)
+                // 文字列リテラル。閉じる`)`まで読み飛ばす。
+                position += 1
+                var depth = 1
+                while position < bytes.count, depth > 0 {
+                    switch bytes[position] {
+                    case UInt8(ascii: "\\"): position += 2
+                    case UInt8(ascii: "("): depth += 1; position += 1
+                    case UInt8(ascii: ")"): depth -= 1; position += 1
+                    default: position += 1
+                    }
+                }
             } else if byte == UInt8(ascii: "%") {
                 while position < bytes.count, bytes[position] != 0x0A, bytes[position] != 0x0D { position += 1 }
             } else {
@@ -466,24 +499,6 @@ nonisolated enum PDFCatalogAugmenter {
             }
         }
         return nil
-    }
-
-    /// `(`の次から始まる文字列リテラルを読み飛ばし、閉じる`)`の次の位置を返す。
-    private static func skipLiteralString(in bytes: [UInt8], from index: Int) -> Int {
-        var position = index
-        var depth = 1
-        while position < bytes.count {
-            switch bytes[position] {
-            case UInt8(ascii: "\\"): position += 2
-            case UInt8(ascii: "("): depth += 1; position += 1
-            case UInt8(ascii: ")"):
-                depth -= 1
-                position += 1
-                if depth == 0 { return position }
-            default: position += 1
-            }
-        }
-        return position
     }
 
     /// 辞書の中身から`/Key`という名前の位置を探す。値そのものは呼び出し側が読む。
@@ -496,21 +511,20 @@ nonisolated enum PDFCatalogAugmenter {
         for start in 0...(bytes.count - needle.count) where bytes.hasBytes(needle, at: start) {
             // "/Size"が"/SizeExtra"のような別の名前の先頭に一致してしまわないようにする。
             let next = start + needle.count
-            if next < bytes.count, isRegularCharacter(bytes[next]) { continue }
+            if next < bytes.count {
+                // PDFの名前を構成しうる文字(区切り文字でも空白でもない文字)か。
+                let isRegularCharacter: Bool
+                let byte = bytes[next]
+                if isWhitespace(byte) {
+                    isRegularCharacter = false
+                } else {
+                    isRegularCharacter = !"()<>[]{}/%".utf8.contains(byte)
+                }
+                if isRegularCharacter { continue }
+            }
             return next
         }
         return nil
-    }
-
-    /// PDFの名前を構成しうる文字(区切り文字でも空白でもない文字)か。
-    private static func isRegularCharacter(_ byte: UInt8) -> Bool {
-        if isWhitespace(byte) { return false }
-        return !"()<>[]{}/%".utf8.contains(byte)
-    }
-
-    private static func integerValue(forKey key: String, in bytes: [UInt8]) -> Int? {
-        guard let valueStart = find(key: key, in: bytes) else { return nil }
-        return integer(in: bytes, from: valueStart)?.value
     }
 
     /// `/Key N G R`という間接参照の、オブジェクト番号Nを返す。
@@ -522,42 +536,5 @@ nonisolated enum PDFCatalogAugmenter {
         let keywordStart = skipWhitespace(in: bytes, from: generation.end)
         guard bytes.hasBytes([UInt8(ascii: "R")], at: keywordStart) else { return nil }
         return number.value
-    }
-
-    /// 新しいトレーラへ書く`/ID`の配列。
-    ///
-    /// `/ID`は2つの文字列の配列で、1つ目は「そのファイルが最初に作られたときの識別子」、
-    /// 2つ目は「最後に更新したときの識別子」と定められている(ISO 32000-1 §14.4)。
-    /// 増分更新はまさに「更新」なので、1つ目はそのまま引き継ぎ、2つ目だけを作り直す。
-    /// 解析できない書かれ方をしていた場合は、元の配列をそのまま書き写す。
-    private static func updatedIdentifier(in trailerBody: [UInt8]) -> String? {
-        guard let valueStart = find(key: "ID", in: trailerBody) else { return nil }
-        var position = skipWhitespace(in: trailerBody, from: valueStart)
-        guard position < trailerBody.count, trailerBody[position] == UInt8(ascii: "[") else { return nil }
-        let arrayStart = position
-        position += 1
-
-        var hexStrings: [String] = []
-        while position < trailerBody.count, trailerBody[position] != UInt8(ascii: "]") {
-            if trailerBody[position] == UInt8(ascii: "<") {
-                let start = position
-                position += 1
-                while position < trailerBody.count, trailerBody[position] != UInt8(ascii: ">") { position += 1 }
-                position += 1
-                hexStrings.append(String(decoding: trailerBody[start..<min(position, trailerBody.count)], as: UTF8.self))
-            } else {
-                position += 1
-            }
-        }
-        guard position < trailerBody.count else { return nil }
-
-        guard hexStrings.count == 2 else {
-            return String(decoding: trailerBody[arrayStart...position], as: UTF8.self)
-        }
-        return "[ \(hexStrings[0]) <\(randomIdentifier())> ]"
-    }
-
-    private static func randomIdentifier() -> String {
-        (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 }

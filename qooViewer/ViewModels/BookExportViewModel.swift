@@ -8,7 +8,7 @@ import Combine
 /// 材料を書き出し側へ渡す`export(_:to:)`だけ(形式ごとのサブクラスは2026-12-20になくした)。
 ///
 /// ここに集約したもの:
-/// - 対象一覧の組み立てと実在確認(reload / applyEligibleBookIDs)
+/// - 対象一覧の組み立てと実在確認(reload)
 /// - タイトル・著者名の編集欄(titleOverrides / authorOverrides)
 /// - カバー画像の選択(supportsCoverSelectionがtrueの形式のみ使う)
 /// - 出力先の空き容量チェック
@@ -151,12 +151,12 @@ class BookExportViewModel: ObservableObject {
         }
     }
 
-    /// 絞り込みの世代番号。applyEligibleBookIDs(_:generation:)が「自分が最新の結果か」を
+    /// 絞り込みの世代番号。reload の絞り込みが「自分が最新の結果か」を
     /// 単体で判断できるようにするためのもの。
     ///
     /// 下のisReloadingによる間引きが入った今、絞り込みは同時に1本しか走らないため、この
     /// 照合が実際に食い違うことは無い。それでも残してあるのは、結果を反映してよいかどうかの
-    /// 判断をapplyEligibleBookIDs自身の中で完結させておくためで、将来この経路が増えたときに
+    /// 判断をreload自身の中で完結させておくためで、将来この経路が増えたときに
     /// 古い結果が紛れ込むのを防ぐ。
     private(set) var reloadGeneration = 0
     private let reloadTurns = ReadTurns<Bool>()
@@ -304,7 +304,15 @@ class BookExportViewModel: ObservableObject {
         for name in [
             Notification.Name.bookmarksDidChange, .layoutDataDidChange, .bookMetadataDidChange,
         ] {
-            let observer = NotificationCenter.default.onMain(name) { [weak self] _ in self?.reloadWhenPresented() }
+            let observer = NotificationCenter.default.onMain(name) { [weak self] _ in
+                if let self {
+                    guard isPresented else {
+                        needsReloadWhenPresented = true
+                        return
+                    }
+                    reload()
+                }
+            }
             changeObservers.append(observer)
         }
         // 本の付け替え(アプリの中の移動・改名・自動リネームと、アプリの外での移動を見つけたもの。BookRelocationNotice)。
@@ -352,12 +360,8 @@ class BookExportViewModel: ObservableObject {
         // 自分のdeinitで閉じる(CoverOverrideController.securityScopedURLsのコメント参照)。
     }
 
-    /// いま出ている回の印(待つ前に取り、待った後に `isStillPresented` で確かめる。閉じた・開き直した後に、待っていた操作を続けない)。
+    /// いま出ている回の印(待つ前に取り、待った後に `ExportWindowContent.bottomBar` で確かめる。閉じた・開き直した後に、待っていた操作を続けない)。
     final var presentationToken: Int? { isPresented ? presentationSerial : nil }
-
-    final func isStillPresented(_ token: Int?) -> Bool {
-        token != nil && presentationToken == token
-    }
 
     /// 書き出しウインドウが出た・閉じた(ExportWindowContent の `auxiliaryWindowPresence` ―― 補助ウインドウの共通の決まり)。
     /// 出たとき、閉じている間に変更があれば読み直す(`isPresented` のコメント)。
@@ -372,14 +376,6 @@ class BookExportViewModel: ObservableObject {
         if !presented, isExporting { cancel() }
         guard presented, needsReloadWhenPresented else { return }
         needsReloadWhenPresented = false
-        reload()
-    }
-
-    private func reloadWhenPresented() {
-        guard isPresented else {
-            needsReloadWhenPresented = true
-            return
-        }
         reload()
     }
 
@@ -480,45 +476,55 @@ class BookExportViewModel: ObservableObject {
             let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
             let statuses = await StoredBookLocator.check(materials, purpose: .background)
             let eligible = Set(zip(candidates, statuses).filter { $1.usableURL != nil || $1 == .notResponding }.map(\.0))
-            applyEligibleBookIDs(eligible, generation: generation)
-        }
-    }
+            // reload()の絞り込み結果を反映して、一覧を組み立てる。
+            // 自分より新しいreload()が既に走っている場合は、古い結果を捨てる。
+            guard generation == reloadGeneration else { return }
+            isLoadingRows = reloadTurns.isAskedAgain(true)
 
-    /// reload()の絞り込み結果を反映して、一覧を組み立てる。
-    func applyEligibleBookIDs(_ eligibleIDs: Set<String>, generation: Int) {
-        // 自分より新しいreload()が既に走っている場合は、古い結果を捨てる。
-        guard generation == reloadGeneration else { return }
-        isLoadingRows = reloadTurns.isAskedAgain(true)
+            // bookmarkStore.groupsはArrayなので、mapの中で毎回containsを呼ぶとO(件数^2)になる。
+            // 事前にSet化して1回のO(1)ルックアップにする(結果は従来と同一)。
+            let bookIDsWithBookmarks = Set(bookmarkStore.groups.map(\.bookID))
+            rows = eligible
+                .map { bookID in
+                    Row(
+                        bookID: bookID,
+                        hasLayout: self.layoutStore.layoutBookIDs.contains(bookID),
+                        hasBookmarks: bookIDsWithBookmarks.contains(bookID),
+                        hasMetadata: self.metadataStore.hasUserMetadata(bookID)
+                    )
+                }
+                .sortedByName(\.displayName)
+            selectedBookIDs.formIntersection(Set(rows.map(\.bookID)))
 
-        // bookmarkStore.groupsはArrayなので、mapの中で毎回containsを呼ぶとO(件数^2)になる。
-        // 事前にSet化して1回のO(1)ルックアップにする(結果は従来と同一)。
-        let bookIDsWithBookmarks = Set(bookmarkStore.groups.map(\.bookID))
-        rows = eligibleIDs
-            .map { bookID in
-                Row(
-                    bookID: bookID,
-                    hasLayout: layoutStore.layoutBookIDs.contains(bookID),
-                    hasBookmarks: bookIDsWithBookmarks.contains(bookID),
-                    hasMetadata: metadataStore.hasUserMetadata(bookID)
-                )
+            // タイトル・著者名の初期値。ユーザー要望により、メタデータDBに登録がある本は
+            // そちらを優先し、無い本だけファイル名/フォルダ名から推測する。
+            // 既にユーザーがこの画面で編集済みの値は上書きしない(種のままの欄は新しい種へ入れ替える。titleOverrides のコメント)。
+            for row in rows {
+                seedTitleAndAuthor(for: row)
             }
-            .sortedByName(\.displayName)
-        selectedBookIDs.formIntersection(Set(rows.map(\.bookID)))
-
-        // タイトル・著者名の初期値。ユーザー要望により、メタデータDBに登録がある本は
-        // そちらを優先し、無い本だけファイル名/フォルダ名から推測する。
-        // 既にユーザーがこの画面で編集済みの値は上書きしない(種のままの欄は新しい種へ入れ替える。titleOverrides のコメント)。
-        for row in rows {
-            seedTitleAndAuthor(for: row)
         }
     }
 
     /// 1冊ぶんのタイトル・著者名の初期値(種)を入れる。欄が空か前の種のままなら今の種へ入れ替え、利用者が書き換えた欄は
     /// そのまま(titleOverrides のコメント。題と著者は別々に判定する)。
     /// 一覧を持たない書き出し(exportOpenBook(_:to:))からも同じ規則で使うため、
-    /// applyEligibleBookIDsのループから切り出してある。
+    /// reloadのループから切り出してある。
     private func seedTitleAndAuthor(for row: Row) {
-        let seed = titleAndAuthorSeed(for: row)
+        // 種の値。メタデータDBに行があればその題と先頭の著者(題が空ならファイル名)、行が無ければファイル名を qooMeta で読んだ値。
+        //
+        // 行があるのに題が空の本は、棚のキャプション・ビューアの題(`BookTitleResolver`)と同じくファイル名にし、著者は行の値を使う
+        // (2026-10-04 の監査 MD-15(a) ―― 以前はファイル名を自動のルールセットで読み直した題と著者にして、行の著者も行で選んだ
+        // ルールセットも見なかった)。
+        let seed: (title: String, author: String)
+        if let metadata = metadataStore.metadata(forBookID: row.bookID) {
+            seed = (metadata.title.isEmpty ? row.displayName : metadata.title, metadata.author)
+        } else {
+            // ファイル名を qooMeta で読む(メタデータの編集と同じ規則・同じルールセットの選び方。2026-09-21 までは
+            // 書き出しだけの別の推測 TitleAuthorFilenameParser を使っていた)。
+            let rules = MetadataRulesStore.appWideRules.withLock { $0 }
+            let parsed = MetadataRulesStore.reading(forBookID: row.bookID, rules: rules).metadata
+            seed = (parsed.title.isEmpty ? row.displayName : parsed.title, parsed.authors.first ?? "")
+        }
         let bookID = row.bookID
         // 値が変わるときだけ書く(2026-10-04 のレビューの R4-5)。`@Published` の辞書は書くたびに知らせが飛び、写しが作られるので、
         // 種のままの欄まで読み直しのたびに書き直すと、行の数だけ辞書の写しと知らせが重なった(読み直しごとに冊数の 2 乗)。
@@ -532,22 +538,6 @@ class BookExportViewModel: ObservableObject {
         }
         if seededTitles[bookID] != seed.title { seededTitles[bookID] = seed.title }
         if seededAuthors[bookID] != seed.author { seededAuthors[bookID] = seed.author }
-    }
-
-    /// 種の値。メタデータDBに行があればその題と先頭の著者(題が空ならファイル名)、行が無ければファイル名を qooMeta で読んだ値。
-    ///
-    /// 行があるのに題が空の本は、棚のキャプション・ビューアの題(`BookTitleResolver`)と同じくファイル名にし、著者は行の値を使う
-    /// (2026-10-04 の監査 MD-15(a) ―― 以前はファイル名を自動のルールセットで読み直した題と著者にして、行の著者も行で選んだ
-    /// ルールセットも見なかった)。
-    private func titleAndAuthorSeed(for row: Row) -> (title: String, author: String) {
-        if let metadata = metadataStore.metadata(forBookID: row.bookID) {
-            return (metadata.title.isEmpty ? row.displayName : metadata.title, metadata.author)
-        }
-        // ファイル名を qooMeta で読む(メタデータの編集と同じ規則・同じルールセットの選び方。2026-09-21 までは
-        // 書き出しだけの別の推測 TitleAuthorFilenameParser を使っていた)。
-        let rules = MetadataRulesStore.appWideRules.withLock { $0 }
-        let parsed = MetadataRulesStore.reading(forBookID: row.bookID, rules: rules).metadata
-        return (parsed.title.isEmpty ? row.displayName : parsed.title, parsed.authors.first ?? "")
     }
 
     // MARK: - 一括選択
@@ -650,7 +640,14 @@ class BookExportViewModel: ObservableObject {
         let refusal = await exportRefusal(for: selectedTargets.map(\.bookID), to: destinationFolder)
         guard isPresented, presentationSerial == serial else { return .abandoned }
         if let refusal { return .refused(refusal) }
-        await startExport(destinationFolder: destinationFolder)
+        let targets = selectedTargets
+        if !targets.isEmpty,
+           await runExport(targets: targets, destinationFolder: destinationFolder) {
+            // 結果シート(「N冊中N冊を書き出しました」)を出す。1冊だけを書き出す経路
+            // (exportOpenBook)はこれを立てない ―― そちらは書き出しの後に「次の本へ」等が
+            // 続く流れの途中なので、毎回OKを押させるとその流れが途切れる(ユーザーの指示)。
+            didFinish = true
+        }
         return .exported
     }
 
@@ -681,7 +678,7 @@ class BookExportViewModel: ObservableObject {
         // 書いている本も止める(TW-4)。書き出し中でなければ(シートを閉じただけなら)取り消した印は付けない。
         if isExporting { wasCancelled = true }
         currentBookTask?.cancel()
-        // 同名ファイルの確認(askOverwriteDecision)を待っている最中なら、その待ちも
+        // 同名ファイルの確認(write)を待っている最中なら、その待ちも
         // 「スキップ」で解く(監査で指摘)。以前はフラグを立てるだけで、待ちの
         // continuationはそのままだった。確認ダイアログは4つのボタンのどれかで必ず
         // 答えが返る作りだが、ビューアの右クリックから書き出している最中に
@@ -712,30 +709,7 @@ class BookExportViewModel: ObservableObject {
         overwriteDecisionContinuation = nil
     }
 
-    private func askOverwriteDecision(for displayName: String) async -> OverwriteDecision {
-        if let remembered = rememberedOverwriteDecision {
-            return remembered
-        }
-        pendingOverwriteBookDisplayName = displayName
-        return await withCheckedContinuation { continuation in
-            // 書き出しは 1 本ずつ(runExport が 2 本目を断る)なので前の待ちは残っていないはずだが、残っていたら「スキップ」で
-            // 解いてから置き換える(上書きすると前の待ちは二度と再開されない)。
-            overwriteDecisionContinuation?.resume(returning: .skip)
-            overwriteDecisionContinuation = continuation
-        }
-    }
-
     private var selectedTargets: [Row] { rows.filter { selectedBookIDs.contains($0.bookID) } }
-
-    final func startExport(destinationFolder: URL) async {
-        let targets = selectedTargets
-        guard !targets.isEmpty else { return }
-        guard await runExport(targets: targets, destinationFolder: destinationFolder) else { return }
-        // 結果シート(「N冊中N冊を書き出しました」)を出す。1冊だけを書き出す経路
-        // (exportOpenBook)はこれを立てない ―― そちらは書き出しの後に「次の本へ」等が
-        // 続く流れの途中なので、毎回OKを押させるとその流れが途切れる(ユーザーの指示)。
-        didFinish = true
-    }
 
     /// ビューアの右クリックから、**いま開いている1冊**を書き出す(ユーザー要望)。
     ///
@@ -973,7 +947,19 @@ class BookExportViewModel: ObservableObject {
         // 出力先への問い合わせ・置き換えは FileSystem の上で(2026-10-05 の監査の範囲外の指摘。以前はメインで、保存先が応答しない共有だと
         // その間アプリごと止まった)。
         if await Self.fileExists(destinationFileURL) {
-            let decision = await askOverwriteDecision(for: row.displayName)
+            let decision: OverwriteDecision
+            let displayName = row.displayName
+            if let remembered = rememberedOverwriteDecision {
+                decision = remembered
+            } else {
+                pendingOverwriteBookDisplayName = displayName
+                decision = await withCheckedContinuation { continuation in
+                    // 書き出しは 1 本ずつ(runExport が 2 本目を断る)なので前の待ちは残っていないはずだが、残っていたら「スキップ」で
+                    // 解いてから置き換える(上書きすると前の待ちは二度と再開されない)。
+                    overwriteDecisionContinuation?.resume(returning: .skip)
+                    overwriteDecisionContinuation = continuation
+                }
+            }
             guard decision == .overwrite else { throw ExportSkippedByUser() }
         }
 

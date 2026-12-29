@@ -61,7 +61,7 @@ enum FilmstripCaptionStyle: String, CaseIterable, Identifiable, Codable, Hashabl
     /// 書庫の中のフォルダ・入れ子の書庫にある画像でサムネイルの**上**に出る「本の中での場所」の
     /// 行も、これに従う ―― ファイル名を出さないのに場所だけ出しても、どのページかを
     /// 突き止める手掛かりにはならないため(あの行はファイル名を補うためのもの。
-    /// ProgressBarView.filmstripCellのコメント参照)。
+    /// ProgressBarView.progressBarのコメント参照)。
     var showsFileName: Bool {
         self == .fileNameAndPageNumber || self == .fileName
     }

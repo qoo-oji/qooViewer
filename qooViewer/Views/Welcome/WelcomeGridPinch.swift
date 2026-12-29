@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 大きさを、ピンチ1イベントぶんの変化量(`magnification`)で変える(メニューの「拡大」「縮小」も同じ積み上げ方)。
 ///
-/// 変化量なので、いまの大きさに`(1 + magnification)`を掛けて積み上げる(足し込みではいけない理由はViewerView.handleMagnify)。
+/// 変化量なので、いまの大きさに`(1 + magnification)`を掛けて積み上げる(足し込みではいけない理由はViewerView.applyLifecycleHandlers)。
 /// 刻みへ丸めない ―― 丸めると、指をゆっくり動かしている間の1イベントぶんの変化が刻みより小さくなり、現在値から計算し直すたびに
 /// 同じ値へ戻って一切動かなくなる。
 func magnify<Owner: AnyObject, Size: BinaryFloatingPoint>(

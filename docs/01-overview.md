@@ -68,7 +68,7 @@ cooViewer のどの設定・どの action 番号に相当するかが書いて�
 - 環境設定の `.confirmationDialog` はボタンが3つまでしか出ないことを実機で確認し、自前のシートに
   置き換えました(`PageBoundaryChoiceSheet`)。
 - ソリッド 7z を「前後交互に」読むと 10 秒が 230 秒になることを計測し、書庫順に読む規約を
-  作りました(`ViewerViewModel.warmUpWideImageCacheForEntireBook`)。
+  作りました(`ViewerViewModel.init`)。
 
 計測のやり方は [12](12-verification-and-debugging.md) にまとめてあります。
 
@@ -131,7 +131,7 @@ UI の文言には用語表があり(下記)、補助ウインドウ(メタデ�
 | ページ1枚/本1冊の右クリックメニューの中身 | `PageContextMenuItems` / `BookOpenContextMenuItems` |
 | 環境設定の画面一覧 | `SettingsPane` |
 | 書庫のファイル名の文字コード判定 | `EntryNameDecoder`(書庫単位) |
-| ファイルのドロップの受け口 | `fileURLDropTarget` / `bookFileDropTarget`(`Views/BookFileDropTarget.swift`) |
+| ファイルのドロップの受け口 | `fileURLDropTarget`(`Views/BookFileDropTarget.swift`)。本のファイルを受けるのは `ContentView.windowBody` |
 
 ### 8. プラットフォームの癖には「検索 → 実測 → 堅牢側」
 

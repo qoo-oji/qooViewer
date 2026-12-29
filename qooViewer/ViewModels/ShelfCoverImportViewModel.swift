@@ -170,7 +170,13 @@ final class ShelfCoverImportViewModel: ObservableObject {
             resultMessage = preferences.effectiveLocale.text("Couldn't read the zip file: %@", error.localizedDescription)
         case .success(let read):
             let known = matchableBooks().books
-            let index = KnownBooks.index(of: known)
+            // bookIDの集合から「名前 → 本」の索引を作る。
+            var result: [String: [String]] = [:]
+            for bookID in known.sorted() {
+                let key = KnownBooks.matchKey(MetadataRulesStore.baseName(forBookID: bookID))
+                result[key, default: []].append(bookID)
+            }
+            let index = result
             rows = read.entries.map { entry in
                 // manifestが指す本が、この環境にも居るときだけ採用する
                 // (別の環境で作られたzipなら、名前での照合へ落ちる)。

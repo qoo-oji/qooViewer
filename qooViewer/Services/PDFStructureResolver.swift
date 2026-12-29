@@ -6,7 +6,7 @@ import PDFKit
 /// (本全体の読み方向・見開き強制ヒント、目次=アウトライン)を読み取るための処理をまとめたもの。
 /// EpubStructureResolverのPDF版に相当する。
 ///
-/// ページ描画自体は引き続きCGPDFDocument(PageLoader.renderPDFPage)で行い、ここでは触れない。
+/// ページ描画自体は引き続きCGPDFDocument(PageLoader.decodedImage)で行い、ここでは触れない。
 /// アウトラインの読み取りだけはPDFKitのPDFOutline/PDFDestinationを使う。CGPDFDocumentの生の
 /// アウトライン辞書(カタログの`/Outlines`)を`/First`・`/Next`・`/Down`で手繰る実装は、木構造の
 /// 走査に加えてPDF文字列(PDFDocEncoding/UTF-16BE)のデコードや、宛先ページの辞書参照から
@@ -22,7 +22,7 @@ nonisolated enum PDFStructureResolver {
     // MARK: - Document Catalog(/ViewerPreferences/Direction, /PageLayout) → SourceLayoutHint
 
     /// PDFのDocument Catalogから、EPUBのspine `page-progression-direction`/`rendition:spread`に
-    /// 相当する、本全体のレイアウトヒントを読み取る。BookLoader.loadPDFが既に開いている
+    /// 相当する、本全体のレイアウトヒントを読み取る。BookLoader.loadが既に開いている
     /// CGPDFDocumentをそのまま受け取り、二重にファイルを開かない。
     ///
     /// - `/ViewerPreferences/Direction`(`L2R`/`R2L`): 読み方向。ISO 32000上は「複数ページを
@@ -40,26 +40,28 @@ nonisolated enum PDFStructureResolver {
     /// この戻り値を使わない。ViewerViewModelの自動インポート判定はisPDFFileで直接判定する)。
     static func resolveLayoutHint(document: CGPDFDocument) -> SourceLayoutHint? {
         guard let catalog = document.catalog else { return nil }
-        let direction = readingDirection(fromCatalog: catalog)
-        let forcedMode = forcedDisplayMode(fromCatalog: catalog)
+        let direction: ReadingDirection?
+        if let viewerPreferences = PDFDictionary.dictionary(catalog, "ViewerPreferences") {
+            switch PDFDictionary.name(viewerPreferences, "Direction") {
+            case "R2L":
+                direction = .rightToLeft
+            case "L2R":
+                direction = .leftToRight
+            default:
+                direction = nil
+            }
+        } else {
+            direction = nil
+        }
+        let forcedMode: DisplayMode?
+        switch PDFDictionary.name(catalog, "PageLayout") {
+        case "TwoPageLeft", "TwoPageRight":
+            forcedMode = .spread
+        default:
+            forcedMode = nil
+        }
         guard direction != nil || forcedMode != nil else { return nil }
         return SourceLayoutHint(pageProgressionDirection: direction, forcedDisplayMode: forcedMode)
-    }
-
-    private static func readingDirection(fromCatalog catalog: CGPDFDictionaryRef) -> ReadingDirection? {
-        guard let viewerPreferences = PDFDictionary.dictionary(catalog, "ViewerPreferences") else { return nil }
-        switch PDFDictionary.name(viewerPreferences, "Direction") {
-        case "R2L": return .rightToLeft
-        case "L2R": return .leftToRight
-        default: return nil
-        }
-    }
-
-    private static func forcedDisplayMode(fromCatalog catalog: CGPDFDictionaryRef) -> DisplayMode? {
-        switch PDFDictionary.name(catalog, "PageLayout") {
-        case "TwoPageLeft", "TwoPageRight": return .spread
-        default: return nil
-        }
     }
 
     // MARK: - SourceLayoutHint → Document Catalog(書き出し側)

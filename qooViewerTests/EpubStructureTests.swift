@@ -6,7 +6,7 @@ import Testing
 /// EPUB の構造解決(`EpubStructureResolver`)。**EPUB はページ順が spine で決まる唯一の形式**
 /// (名前順ではない)なので、ここが動くと本の並びがそのまま変わる。
 ///
-/// 本として開いた結果(`BookLoader.loadEpub` 経由の sortKey / epubSpreadPosition)は
+/// 本として開いた結果(`BookLoader.load` 経由の sortKey / epubSpreadPosition)は
 /// `GeneratedFixtureTests` が押さえているので、こちらは解決役そのものを直接呼んで、
 /// 書き方の揺れ(名前空間の接頭辞、media-type の省略、画像を直に指す spine、svg、画像欠け)と
 /// 書誌メタデータ・目次を見る。

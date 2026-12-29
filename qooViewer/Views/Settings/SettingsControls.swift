@@ -640,12 +640,6 @@ struct SettingsSlider: View {
         return Binding(get: { draft ?? value }, set: { draft = $0 })
     }
 
-    private func commitDraft() {
-        guard let pending = draft else { return }
-        draft = nil
-        if pending != value { value = pending }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -692,7 +686,11 @@ struct SettingsSlider: View {
                 // 目盛りが潰れて1本の直線に見えていた。
                 TickMarkSlider(
                     value: sliderValue, in: range, step: sliderStep,
-                    onEditingEnded: commitsOnRelease ? { commitDraft() } : nil
+                    onEditingEnded: commitsOnRelease ? {
+                        guard let pending = draft else { return }
+                        draft = nil
+                        if pending != value { value = pending }
+                    } : nil
                 )
                     .accessibilityLabel(Text(title))
                     .accessibilityValue(Text(format(shownValue)))

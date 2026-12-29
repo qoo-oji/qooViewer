@@ -1,13 +1,13 @@
 import Foundation
 
-/// rar の書庫を 1 回だけ読み通してページの寸法を求める(下調べ。呼ぶのは `PageLoader.startRarScanIfNeeded`)。
+/// rar の書庫を 1 回だけ読み通してページの寸法を求める(下調べ。呼ぶのは `PageLoader.beginWholeBookScan`)。
 extension PageLoader {
     nonisolated struct RarPageSize: Sendable {
         let width: Int
         let height: Int
     }
 
-    /// `url` の rar を書庫順に 1 回だけ読み通し、`wanted` のエントリの寸法を求める(`startRarScanIfNeeded`)。**ブロッキングする**
+    /// `url` の rar を書庫順に 1 回だけ読み通し、`wanted` のエントリの寸法を求める(`beginWholeBookScan`)。**ブロッキングする**
     /// (FileSystem の上で)。分かった寸法は `report` へ 16 件ずつも渡す。止めるのは `Cancellation`(FileSystem の旗)。
     nonisolated static func readRarPageSizes(
         url: URL, wanted: Set<String>, report: @escaping @Sendable ([String: RarPageSize]) -> Void

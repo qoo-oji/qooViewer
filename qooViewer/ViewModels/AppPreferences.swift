@@ -64,7 +64,7 @@ final class AppPreferences: ObservableObject {
     /// 表示していた本を自動的に開く。すべてのウインドウ・タブを復元するわけではなく、
     /// その1冊だけが対象。復元前に、そのファイルが削除されていないか、前回開いたときから
     /// 中身が変わっていないかを確認し、どちらかに該当する場合は復元しない
-    /// (詳細はContentView.swiftのresolveLastActiveBookURLIfUnchanged参照)。
+    /// (詳細はContentView.applyWindowLifecycle参照)。
     @Setting("qooViewer.pref.launchOpensLastBook", .general) var launchOpensLastBook = false
     /// 起動時にフルスクリーンにする
     @Setting("qooViewer.pref.launchFullScreen", .general) var launchFullScreen = false
@@ -118,7 +118,7 @@ final class AppPreferences: ObservableObject {
     /// トラックパッドでのページ送りに、Macの「ページ間をスワイプ」ジェスチャー(フリック)を
     /// 使用する。ONにすると、トラックパッドの2本指の縦スクロールによるページ送りは行われなく
     /// なり(完全に無視される)、代わりに左右へのフリックでページ送りするようになる
-    /// (詳細はViewerView.swiftのhandleTrackpadScrollGesture/handleSwipeのコメント参照)。
+    /// (詳細はViewerView.applyLifecycleHandlersのコメント参照)。
     /// 物理的なマウスホイールでのページ送りには影響しない。
     @Setting("qooViewer.pref.treatTrackpadFlickAsWheel", .reading) var treatTrackpadFlickAsWheel = true
     /// トラックパッド(およびMagic Mouseなど、phaseを伴う「なめらかな」スクロールを送ってくる
@@ -644,7 +644,7 @@ final class AppPreferences: ObservableObject {
     /// 消え、**ライブラリのためだけの仕事が止まる**(登録した本の実体確認・表紙の抽出・自動登録フォルダの監視と走査・起動時の掃除)。
     /// サイドパネル機能のON/OFF(sidePanelFeatureEnabled)と同じ位置づけで、ファイルビューアとしてだけ使う人向け。
     /// **保存データは消さない** ―― ONへ戻せば棚は元のまま見える(止めていた仕事はその時点で動き出す)。何が止まり何が
-    /// 止まらないかの一覧は `AppStores.applyLibraryFeature` のコメント。
+    /// 止まらないかの一覧は `AppStores.init` のコメント。
     @Setting(Keys.libraryFeatureEnabled, .general) var libraryFeatureEnabled = true
     /// 保存されている値(無ければON)。環境設定のオブジェクトが届く前に要る場所のための口 ―― ウインドウの最初の1コマを
     /// 本棚で描かないために、WelcomeLibraryState が init で読む。
@@ -662,7 +662,7 @@ final class AppPreferences: ObservableObject {
     /// - ライブラリOFF・ファイルブラウザON: ファイルブラウザだけ(帯なし)
     /// - 3つともOFF: 本棚を足す前のウェルカム画面(「開く…」と最近開いた本。ClassicWelcomeView)
     /// 規則・よく使う項目・サムネイルのキャッシュなどの**保存したものは消さない**。何が止まり何が止まらないかの一覧は
-    /// `AppStores.applyFileBrowserFeature` のコメント。
+    /// `AppStores.init` のコメント。
     @Setting(Keys.fileBrowserFeatureEnabled, .general) var fileBrowserFeatureEnabled = true
     /// 保存されている値(無ければON)。`storedLibraryFeatureEnabled` と同じ理由の口。
     static func storedFileBrowserFeatureEnabled(in defaults: SavedSettings) -> Bool {
@@ -953,7 +953,16 @@ final class AppPreferences: ObservableObject {
     /// 既に開いたことのある本は自分の読み方向(`BookReadingState.readingDirection`)を持つので、
     /// ここが変わっても変わらない。
     var defaultReadingDirection: ReadingDirection {
-        defaultReadingDirectionSetting.resolved(for: effectiveLocale)
+        // この設定が、表示言語 `locale` のときに実際に使う読み方向。
+        let locale = effectiveLocale
+        switch defaultReadingDirectionSetting {
+        case .followLanguage:
+            return locale.language.languageCode?.identifier == "ja" ? .rightToLeft : .leftToRight
+        case .rightToLeft:
+            return .rightToLeft
+        case .leftToRight:
+            return .leftToRight
+        }
     }
 
     // ブックマークの並べ替え基準は、以前はここ(AppPreferences.bookmarkSortOption)に

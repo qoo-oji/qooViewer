@@ -14,7 +14,7 @@ again only when their `FileBrowserThumbnailProvider.sourceKey` changes, never on
 `FolderChangeWatcher` drops FSEvents' history replay and its `HistoryDone` sentinel (2026-09-29: `FullHistory` replays events older than
 `sinceWhen`, so every swap of watched folders — each expand/collapse in the file browser tree — reloaded the other open rows), and a tree
 row reload calls `reloadItem` only when what its child rows show has changed (`ShownChild`). The tree row of the folder shown on the right is filled from the right pane's listing
-(`FileBrowserState.loadedFolderListing` → `adoptPaneListing`), and a tree read that disagrees asks the pane to reload (`reloadForTree`) —
+(`FileBrowserState.loadedFolderListing` → `FileBrowserTreeView.Coordinator.update`), and a tree read that disagrees asks the pane to reload (`reloadForTree`) —
 two independent reads with different refresh triggers put "Sort Subfolders Like the List" out of step by date (2026-10-10); which side is newer is
 decided by read-start order (`takeReadTicket`, `LoadedFolderListing.treeAction`), never by which read finished first. FSEvents reports
 symlink-resolved paths, so the tree maps them back to rows under linked roots through `FileBrowserTreeWatchPlan` (and dedupes watched folders by
@@ -34,7 +34,7 @@ stores a big view only hands on or uses inside actions come from `\.unobservedSt
 ContentView drives the menu's open-book dimming; removing it was a regression caught in review; docs/09「その他の小さな約束」). Lazy image
 lists hold `LazyCellImageBudget.ViewState` (only the epoch is `@State`). Memos patched per written row (`BookMetadataStore.advanceRevision(changing:)`)
 must be told every ID a write touched, old IDs of a rekeyed row included. A rar book's whole-book scan reads each root rar once in archive
-order (`PageLoader.startRarScanIfNeeded`); per-entry rar extraction is quadratic on solid archives. Every image shown on
+order (`PageLoader.beginWholeBookScan`); per-entry rar extraction is quadratic on solid archives. Every image shown on
 screen is a `PagePixelBuffer`, which matches the screen's color space by itself (`ScreenColorSpace`; callers never pass a screen); images that
 are saved, exported or computed on stay `ImageDecoder.decode`'s `CGImage` (2026-12-22, docs/05; it replaced "Zoom/Actual Size stay plain
 `CGImage`s", measured before colors were matched).

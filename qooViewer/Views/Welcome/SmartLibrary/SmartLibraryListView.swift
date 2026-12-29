@@ -265,7 +265,25 @@ struct SmartLibraryListView: NSViewRepresentable {
             }
             if items != parent.items {
                 items = parent.items
-                rebuildNodes()
+                // 並びから行を作り直す(同じ識別子の行は使い回す)。
+                var next: [String: Node] = [:]
+                func node(for item: SmartGridItem) -> Node {
+                    let made = nodeByID[item.id] ?? Node(item: item)
+                    made.item = item
+                    next[item.id] = made
+                    return made
+                }
+                roots = items.map { item in
+                    let root = node(for: item)
+                    if case .group(_, _, let books) = item {
+                        root.children = books.map { node(for: .book($0)) }
+                    } else {
+                        root.children = []
+                    }
+                    return root
+                }
+                nodeByID = next
+                expandedIDs.formIntersection(next.keys)
                 needsReload = true
             }
             if needsReload {
@@ -274,8 +292,18 @@ struct SmartLibraryListView: NSViewRepresentable {
                     outline.expandItem(node)
                 }
             }
-            applySortDescriptor(parent, to: outline)
-            applySelection(parent.selection, to: outline)
+            let hasColumn = Column.allCases.contains { $0.sortKey == parent.sortKey }
+            let wanted = hasColumn ? [NSSortDescriptor(key: parent.sortKey.rawValue, ascending: parent.sortAscending)] : []
+            if outline.sortDescriptors != wanted { outline.sortDescriptors = wanted }
+            do {
+                let selection = parent.selection
+                let wanted = IndexSet(selection.ids.compactMap { id -> Int? in
+                    guard let node = nodeByID[id] else { return nil }
+                    let row = outline.row(forItem: node)
+                    return row >= 0 ? row : nil
+                })
+                outline.setSelectedRows(wanted)
+            }
             // 作ったとき(本を開いて戻ってきた・グリッドから切り替えた)は、離れたときの位置へ戻す(makeNSView)。控えが無ければ、
             // 選んでいる行が見える所から。作った直後の表はまだ寸法が 0 なので、SwiftUI が大きさを決めた後(次の周回)で動かす。
             if initial, !restoringScroll, !outline.selectedRowIndexes.isEmpty {
@@ -298,43 +326,6 @@ struct SmartLibraryListView: NSViewRepresentable {
                     outline.enclosingScrollView?.scrollToCenterVerticallyIfHidden(outline.rect(ofRow: row))
                 }
             }
-        }
-
-        /// 並びから行を作り直す(同じ識別子の行は使い回す)。
-        private func rebuildNodes() {
-            var next: [String: Node] = [:]
-            func node(for item: SmartGridItem) -> Node {
-                let made = nodeByID[item.id] ?? Node(item: item)
-                made.item = item
-                next[item.id] = made
-                return made
-            }
-            roots = items.map { item in
-                let root = node(for: item)
-                if case .group(_, _, let books) = item {
-                    root.children = books.map { node(for: .book($0)) }
-                } else {
-                    root.children = []
-                }
-                return root
-            }
-            nodeByID = next
-            expandedIDs.formIntersection(next.keys)
-        }
-
-        private func applySortDescriptor(_ parent: SmartLibraryListView, to outline: NSOutlineView) {
-            let hasColumn = Column.allCases.contains { $0.sortKey == parent.sortKey }
-            let wanted = hasColumn ? [NSSortDescriptor(key: parent.sortKey.rawValue, ascending: parent.sortAscending)] : []
-            if outline.sortDescriptors != wanted { outline.sortDescriptors = wanted }
-        }
-
-        private func applySelection(_ selection: SmartGridSelection, to outline: NSOutlineView) {
-            let wanted = IndexSet(selection.ids.compactMap { id -> Int? in
-                guard let node = nodeByID[id] else { return nil }
-                let row = outline.row(forItem: node)
-                return row >= 0 ? row : nil
-            })
-            outline.setSelectedRows(wanted)
         }
 
         private func node(atRow row: Int) -> Node? {
@@ -368,8 +359,25 @@ struct SmartLibraryListView: NSViewRepresentable {
                 outlineWidth: outlineWidth
             )
             if column == .title {
-                cell.icon?.image = icon(of: node.item)
-                cell.toolTip = toolTip(of: node.item)
+                do {
+                    let item = node.item
+                    switch item {
+                    case .group:
+                        // 束は疑似的なフォルダ(型コメント)。
+                        cell.icon?.image = FileBrowserIconProvider.folderIcon
+                    case .book(let book):
+                        cell.icon?.image = FileBrowserIconProvider.icon(for: book.fileBrowserEntry)
+                    }
+                }
+                do {
+                    let item = node.item
+                    switch item {
+                    case .book(let book):
+                        cell.toolTip = book.id
+                    case .group(_, let name, _):
+                        cell.toolTip = name
+                    }
+                }
             }
             return cell
         }
@@ -409,7 +417,25 @@ struct SmartLibraryListView: NSViewRepresentable {
         private func text(of item: SmartGridItem, column: Column) -> String {
             switch item {
             case .book(let book):
-                return text(of: book, column: column)
+                let locale = locale ?? .current
+                let metadata = book.metadata
+                let listDate = { (date: Date) in DisplayDateFormat.string(date, locale: locale, style: .list) }
+                switch column {
+                case .title: return book.displayTitle
+                case .authors: return metadata.authors.joined(separator: ", ")
+                case .series: return metadata.series
+                case .volume: return metadata.volume
+                case .genre: return metadata.genre
+                case .source: return metadata.source
+                case .event: return metadata.event
+                case .kind: return locale.text(String.LocalizationValue(book.kind.titleKey))
+                case .progress: return book.progress?.percentText ?? ""
+                case .readState: return locale.text(String.LocalizationValue(book.readState.titleKey))
+                case .dateAdded: return book.dateAdded.map(listDate) ?? ""
+                case .lastRead: return book.lastRead.map(listDate) ?? ""
+                case .dateModified: return book.modificationDate.map(listDate) ?? ""
+                case .fileName: return book.fileName
+                }
             case .group(let grouping, let name, let books):
                 switch column {
                 case .title: return "\(name) (\(books.count))"
@@ -424,45 +450,6 @@ struct SmartLibraryListView: NSViewRepresentable {
                     return ""
                 default: return ""
                 }
-            }
-        }
-
-        private func text(of book: SmartBook, column: Column) -> String {
-            let locale = locale ?? .current
-            let metadata = book.metadata
-            let listDate = { (date: Date) in DisplayDateFormat.string(date, locale: locale, style: .list) }
-            switch column {
-            case .title: return book.displayTitle
-            case .authors: return metadata.authors.joined(separator: ", ")
-            case .series: return metadata.series
-            case .volume: return metadata.volume
-            case .genre: return metadata.genre
-            case .source: return metadata.source
-            case .event: return metadata.event
-            case .kind: return locale.text(String.LocalizationValue(book.kind.titleKey))
-            case .progress: return book.progress?.percentText ?? ""
-            case .readState: return locale.text(String.LocalizationValue(book.readState.titleKey))
-            case .dateAdded: return book.dateAdded.map(listDate) ?? ""
-            case .lastRead: return book.lastRead.map(listDate) ?? ""
-            case .dateModified: return book.modificationDate.map(listDate) ?? ""
-            case .fileName: return book.fileName
-            }
-        }
-
-        private func icon(of item: SmartGridItem) -> NSImage {
-            switch item {
-            case .group:
-                // 束は疑似的なフォルダ(型コメント)。
-                return FileBrowserIconProvider.folderIcon
-            case .book(let book):
-                return FileBrowserIconProvider.icon(for: book.fileBrowserEntry)
-            }
-        }
-
-        private func toolTip(of item: SmartGridItem) -> String {
-            switch item {
-            case .book(let book): return book.id
-            case .group(_, let name, _): return name
             }
         }
 

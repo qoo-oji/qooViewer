@@ -46,50 +46,45 @@ nonisolated enum VideoDimensionReader {
         }) else { return Probe(container: nil, displaySize: nil) }  // 応答しない
         switch header.container {
         case .isoBMFF, nil:
-            return Probe(container: header.container, displaySize: await assetDisplaySize(of: url, container: header.container))
+            // AVFoundation で読む。AVFoundation は形式を**拡張子から**決めるので、実体が mp4 なのに別の拡張子を名乗るファイルは
+            // MIME 型を渡して読ませる。
+            let assetDisplaySize: CGSize?
+            do {
+                let container: MediaContainer? = header.container
+                var options: [String: Any] = [:]
+                if container == .isoBMFF, !MediaContainer.isoBMFF.matchingExtensions.contains(url.pathExtension.lowercased()) {
+                    options[AVURLAssetOverrideMIMETypeKey] = "video/mp4"
+                }
+                let box = OptionsBox(options: options)
+                let target = FileSystem.frameworkURL(for: url)
+                defer { withExtendedLifetime(target) {} } // 枠組みが読み終えるまで許可を握る
+                let size = try? await FileSystem.withDeadline { () -> CGSize? in
+                    // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
+                    let asset = AVURLAsset(url: target.url, options: box.options)
+                    guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+                          let (natural, transform, descriptions) = try? await track.load(.naturalSize, .preferredTransform, .formatDescriptions)
+                    else { return nil }
+                    // トラックの値から表示の縦横を決める。画素の縦横比は format description の側にだけ出ることがある(MPEG-2 の ts:
+                    // `naturalSize` は 720×480、表示は 872×480)ので、そちらを先に使う。回転は最後に掛ける。
+                    var base = natural
+                    if let description = descriptions.first {
+                        let presentation = CMVideoFormatDescriptionGetPresentationDimensions(
+                            description, usePixelAspectRatio: true, useCleanAperture: true
+                        )
+                        if presentation.width >= 1, presentation.height >= 1 { base = presentation }
+                    }
+                    let shown = CGRect(origin: .zero, size: base).applying(transform).standardized.size
+                    guard shown.width.isFinite, shown.height.isFinite, shown.width >= 1, shown.height >= 1,
+                          shown.width < 100_000, shown.height < 100_000
+                    else { return nil }
+                    return shown
+                }
+                assetDisplaySize = size ?? nil
+            }
+            return Probe(container: header.container, displaySize: assetDisplaySize)
         default:
             return header
         }
-    }
-
-    /// AVFoundation で読む。AVFoundation は形式を**拡張子から**決めるので、実体が mp4 なのに別の拡張子を名乗るファイルは
-    /// MIME 型を渡して読ませる。
-    static func assetDisplaySize(
-        of url: URL, container: MediaContainer?
-    ) async -> CGSize? {
-        var options: [String: Any] = [:]
-        if container == .isoBMFF, !MediaContainer.isoBMFF.matchingExtensions.contains(url.pathExtension.lowercased()) {
-            options[AVURLAssetOverrideMIMETypeKey] = "video/mp4"
-        }
-        let box = OptionsBox(options: options)
-        let target = FileSystem.frameworkURL(for: url)
-        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
-        let size = try? await FileSystem.withDeadline { () -> CGSize? in
-            // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
-            let asset = AVURLAsset(url: target.url, options: box.options)
-            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-                  let (natural, transform, descriptions) = try? await track.load(.naturalSize, .preferredTransform, .formatDescriptions)
-            else { return nil }
-            return displaySize(natural: natural, transform: transform, description: descriptions.first)
-        }
-        return size ?? nil
-    }
-
-    /// トラックの値から表示の縦横を決める。画素の縦横比は format description の側にだけ出ることがある(MPEG-2 の ts:
-    /// `naturalSize` は 720×480、表示は 872×480)ので、そちらを先に使う。回転は最後に掛ける。
-    static func displaySize(natural: CGSize, transform: CGAffineTransform, description: CMFormatDescription?) -> CGSize? {
-        var base = natural
-        if let description {
-            let presentation = CMVideoFormatDescriptionGetPresentationDimensions(
-                description, usePixelAspectRatio: true, useCleanAperture: true
-            )
-            if presentation.width >= 1, presentation.height >= 1 { base = presentation }
-        }
-        let shown = CGRect(origin: .zero, size: base).applying(transform).standardized.size
-        guard shown.width.isFinite, shown.height.isFinite, shown.width >= 1, shown.height >= 1,
-              shown.width < 100_000, shown.height < 100_000
-        else { return nil }
-        return shown
     }
 
     /// `AVURLAsset` のオプション(値は文字列だけ)を期限付きの閉包へ渡す箱。

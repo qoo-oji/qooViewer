@@ -187,81 +187,73 @@ nonisolated enum CbzExporter {
 
             // 全要素が必ず埋まる(imageIndexByPlannedIndexは0..<countの並べ替えのため)ので、
             // compactMapで落ちる要素は無い。
-            applyMetadata(to: &comicInfo, input: input, options: options, pages: comicInfoPages.compactMap { $0 })
+            // 元ファイルから引き継いだComicInfo(または空のComicInfo)へ、qooViewerが管理している
+            // 情報を上書きする。**qooViewerが値を持たない項目には触れない** — 引き継いだ内容を
+            // 消さないため(型コメント参照)。
+            let pages = comicInfoPages.compactMap { $0 }
+            // book.titleは元のファイル/フォルダ名なので、ファイル名と同じ理由でNFCへ揃える
+            // (nfcNormalizedForExportのコメント参照)。ユーザーが入力した値も同じ扱いで通す。
+            let title = ExportText.title(override: input.titleOverride, book: input.book)
+            comicInfo.title = title
+            // シリーズ名が未登録の本では、タイトルをそのままSeriesにも入れる(ユーザー選択)。
+            // Komgaはフォルダからシリーズを決めるためSeriesが空でも困らないが、Kavitaは
+            // ファイル名のパースに戻ってしまうため、単巻の本が意図せず分裂することがある。
+            comicInfo.series = ExportText.cleaned(input.series) ?? title
+
+            // 巻数。**並べ替え用の数があればそれを書く**(2026-09-22、利用者の判断)。ComicInfo v2.0 には表示用と
+            // 並べ替え用を分けて持つ要素が無く、読み手は Number から並び順を作る(Komga は
+            // `numberSort = number.toFloatOrNull()` ―― 「上」「総集編2」は並び順を持たない本になる)。表記は
+            // タイトルに残るので、並び順のほうを取る。
+            // 並べ替え用の数が無ければ、これまでどおり表示用の巻数をそのまま書く。Number は xs:string のため、
+            // 「上」「下」のような値もそのまま書ける(EPUBのgroup-positionやPDFのcalibreSI:series_indexと違い、
+            // 数値へ丸める必要が無い)。
+            let number = input.volumeSort?.nonBlank ?? ExportText.cleaned(input.seriesIndex)
+            if let number {
+                comicInfo.number = number
+                // Volumeはxs:intのため、整数として解釈できる場合だけ書ける(並べ替え用の 4.5 も書かない)。
+                if options.writesVolumeElement, let volume = Int(number) {
+                    comicInfo.volume = volume
+                }
+            }
+
+            // 著者は原作(Writer)と作画(Penciller)の両方へ入れる(ユーザー選択)。日本の漫画は
+            // 同一人物であることが多く、Komga/Kavitaはどちらも役割ごとに著者を表示するため、
+            // 片方だけだと「作画者不明」のように見えてしまう。
+            // 2 人目以降の著者(qooMeta の欄)は「, 」でつなぐ(ComicInfo の人名の欄はカンマ区切りの並び)。
+            let authors = ExportText.authors(input.author, additional: input.additionalAuthors)
+            if !authors.isEmpty {
+                comicInfo.writer = authors.joined(separator: ", ")
+                comicInfo.penciller = authors.joined(separator: ", ")
+            }
+            if let genre = ExportText.cleaned(input.genre) { comicInfo.genre = genre }
+            if let notes = ExportText.cleaned(input.notes) { comicInfo.notes = notes }
+
+            comicInfo.pageCount = pages.count
+            // 言語は、本の内容ではなくアプリの表示言語設定から決めた推定値にすぎない
+            // (BookExportViewModel.exportLanguageCode参照)。元ファイルに明示的な値が書かれて
+            // いた場合はそちらのほうが確かなので、空のときだけ埋める。
+            if comicInfo.languageISO.isEmpty, let language = input.language?.nonBlank {
+                comicInfo.languageISO = language
+            }
+            // 右開きを表せるのはYesAndRightToLeftだけ(ComicInfoMangaのコメント参照)。
+            if input.readingDirection == .rightToLeft {
+                comicInfo.manga = .yesAndRightToLeft
+            } else if comicInfo.manga == nil || comicInfo.manga == .unknown || comicInfo.manga == .yesAndRightToLeft {
+                // 左開き。Yesは「漫画である」という意味しか持たず方向は未指定だが、読み手は既定の
+                // 左開きで開くため結果として正しく表示される。
+                // 元ファイルがNo(西洋コミックである、という明示)だった場合だけは触らない —
+                // qooViewer側の読み方向は「左開き」としか言っておらず、Noという申告を
+                // Yesへ書き換えるだけの根拠が無いため。
+                comicInfo.manga = .yes
+            }
+            // ページ構成そのものが変わっている(並べ替え・除外・カバーの差し込み)ため、
+            // 引き継いだ<Pages>は必ず作り直したもので置き換える。
+            comicInfo.pages = pages
             if !comicInfo.isEmpty {
                 try await archive.add(ComicInfoXML.fileName, Data(ComicInfoXML.makeDocument(comicInfo).utf8))
             }
         }
     }
-
-    // MARK: - ComicInfo.xmlの組み立て
-
-    /// 元ファイルから引き継いだComicInfo(または空のComicInfo)へ、qooViewerが管理している
-    /// 情報を上書きする。**qooViewerが値を持たない項目には触れない** — 引き継いだ内容を
-    /// 消さないため(型コメント参照)。
-    private static func applyMetadata(
-        to info: inout ComicInfo, input: BookExportInput, options: BookExportOptions, pages: [ComicInfoPage]
-    ) {
-        // book.titleは元のファイル/フォルダ名なので、ファイル名と同じ理由でNFCへ揃える
-        // (nfcNormalizedForExportのコメント参照)。ユーザーが入力した値も同じ扱いで通す。
-        let title = ExportText.title(override: input.titleOverride, book: input.book)
-        info.title = title
-        // シリーズ名が未登録の本では、タイトルをそのままSeriesにも入れる(ユーザー選択)。
-        // Komgaはフォルダからシリーズを決めるためSeriesが空でも困らないが、Kavitaは
-        // ファイル名のパースに戻ってしまうため、単巻の本が意図せず分裂することがある。
-        info.series = ExportText.cleaned(input.series) ?? title
-
-        // 巻数。**並べ替え用の数があればそれを書く**(2026-09-22、利用者の判断)。ComicInfo v2.0 には表示用と
-        // 並べ替え用を分けて持つ要素が無く、読み手は Number から並び順を作る(Komga は
-        // `numberSort = number.toFloatOrNull()` ―― 「上」「総集編2」は並び順を持たない本になる)。表記は
-        // タイトルに残るので、並び順のほうを取る。
-        // 並べ替え用の数が無ければ、これまでどおり表示用の巻数をそのまま書く。Number は xs:string のため、
-        // 「上」「下」のような値もそのまま書ける(EPUBのgroup-positionやPDFのcalibreSI:series_indexと違い、
-        // 数値へ丸める必要が無い)。
-        let number = input.volumeSort?.nonBlank ?? ExportText.cleaned(input.seriesIndex)
-        if let number {
-            info.number = number
-            // Volumeはxs:intのため、整数として解釈できる場合だけ書ける(並べ替え用の 4.5 も書かない)。
-            if options.writesVolumeElement, let volume = Int(number) {
-                info.volume = volume
-            }
-        }
-
-        // 著者は原作(Writer)と作画(Penciller)の両方へ入れる(ユーザー選択)。日本の漫画は
-        // 同一人物であることが多く、Komga/Kavitaはどちらも役割ごとに著者を表示するため、
-        // 片方だけだと「作画者不明」のように見えてしまう。
-        // 2 人目以降の著者(qooMeta の欄)は「, 」でつなぐ(ComicInfo の人名の欄はカンマ区切りの並び)。
-        let authors = ExportText.authors(input.author, additional: input.additionalAuthors)
-        if !authors.isEmpty {
-            info.writer = authors.joined(separator: ", ")
-            info.penciller = authors.joined(separator: ", ")
-        }
-        if let genre = ExportText.cleaned(input.genre) { info.genre = genre }
-        if let notes = ExportText.cleaned(input.notes) { info.notes = notes }
-
-        info.pageCount = pages.count
-        // 言語は、本の内容ではなくアプリの表示言語設定から決めた推定値にすぎない
-        // (BookExportViewModel.exportLanguageCode参照)。元ファイルに明示的な値が書かれて
-        // いた場合はそちらのほうが確かなので、空のときだけ埋める。
-        if info.languageISO.isEmpty, let language = input.language?.nonBlank {
-            info.languageISO = language
-        }
-        // 右開きを表せるのはYesAndRightToLeftだけ(ComicInfoMangaのコメント参照)。
-        if input.readingDirection == .rightToLeft {
-            info.manga = .yesAndRightToLeft
-        } else if info.manga == nil || info.manga == .unknown || info.manga == .yesAndRightToLeft {
-            // 左開き。Yesは「漫画である」という意味しか持たず方向は未指定だが、読み手は既定の
-            // 左開きで開くため結果として正しく表示される。
-            // 元ファイルがNo(西洋コミックである、という明示)だった場合だけは触らない —
-            // qooViewer側の読み方向は「左開き」としか言っておらず、Noという申告を
-            // Yesへ書き換えるだけの根拠が無いため。
-            info.manga = .yes
-        }
-        // ページ構成そのものが変わっている(並べ替え・除外・カバーの差し込み)ため、
-        // 引き継いだ<Pages>は必ず作り直したもので置き換える。
-        info.pages = pages
-    }
-
 
     // MARK: - zip への書き込み
 }

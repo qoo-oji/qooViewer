@@ -81,46 +81,35 @@ final class FileOperationPromptCenter {
     private func add(_ row: PromptRowView) {
         row.onAnswer = { [weak self, weak row] in
             guard let self, let row else { return }
-            self.remove(row)
+            self.rows.removeAll { $0 === row }
+            guard let window = self.window else { return }
+            if self.rows.isEmpty {
+                window.orderOut(nil)
+            } else {
+                window.show(rows: self.rows, title: self.rows[0].prompt.windowTitle, isNew: false)
+            }
+            // 閉じるのを見張る相手を、行の残っている持ち主だけにする。
+            let owners = Set(self.rows.compactMap { $0.owner.map(ObjectIdentifier.init) })
+            self.ownerObservers = self.ownerObservers.filter { owners.contains($0.key) }
         }
         rows.insert(row, at: 0)
-        if let owner = row.owner { watch(owner) }
+        if let owner = row.owner {
+            let id = ObjectIdentifier(owner)
+            if ownerObservers[id] == nil {
+                ownerObservers[id] = NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: owner) { [weak self] _ in
+                    if let self {
+                        for row in rows where row.owner.map(ObjectIdentifier.init) == id {
+                            guard let answer = row.prompt.answerWhenOwnerCloses else { continue }
+                            row.answer(answer)
+                        }
+                    }
+                }
+            }
+        }
         guard showsWindow else { return }
-        let window = window ?? makeWindow()
+        let window = window ?? FileOperationPromptWindow()
         self.window = window
         window.show(rows: rows, title: row.prompt.windowTitle, isNew: true)
-    }
-
-    private func remove(_ row: PromptRowView) {
-        rows.removeAll { $0 === row }
-        guard let window else { return }
-        if rows.isEmpty {
-            window.orderOut(nil)
-        } else {
-            window.show(rows: rows, title: rows[0].prompt.windowTitle, isNew: false)
-        }
-        // 閉じるのを見張る相手を、行の残っている持ち主だけにする。
-        let owners = Set(rows.compactMap { $0.owner.map(ObjectIdentifier.init) })
-        ownerObservers = ownerObservers.filter { owners.contains($0.key) }
-    }
-
-    private func watch(_ owner: NSWindow) {
-        let id = ObjectIdentifier(owner)
-        guard ownerObservers[id] == nil else { return }
-        ownerObservers[id] = NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: owner) { [weak self] _ in
-            self?.ownerWillClose(id)
-        }
-    }
-
-    private func ownerWillClose(_ id: ObjectIdentifier) {
-        for row in rows where row.owner.map(ObjectIdentifier.init) == id {
-            guard let answer = row.prompt.answerWhenOwnerCloses else { continue }
-            row.answer(answer)
-        }
-    }
-
-    private func makeWindow() -> FileOperationPromptWindow {
-        FileOperationPromptWindow()
     }
 }
 
@@ -341,7 +330,12 @@ final class PromptRowView: NSView {
             let range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
             guard range.length > 1 else { continue }
             let word = string.substring(with: NSRange(location: range.location, length: range.length))
-            guard word.unicodeScalars.contains(where: isHanOrKatakana) else { continue }
+            guard word.unicodeScalars.contains(where: { scalar in
+                switch scalar.value {
+                case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x3005, 0x30A0...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F: true
+                default: false
+                }
+            }) else { continue }
             // 語の最後の字の後ろは挟まない(語の間では今までどおり折り返せる)。
             var index = range.location
             while index < range.location + range.length {
@@ -359,13 +353,6 @@ final class PromptRowView: NSView {
             start = index
         }
         return result + string.substring(from: start)
-    }
-
-    private nonisolated static func isHanOrKatakana(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x3005, 0x30A0...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F: true
-        default: false
-        }
     }
 
     /// Finder の行の注意のバッジ。システムの警告のアイコンを 16pt で描くと画素まで同じになった(CoreTypes の AlertCautionBadgeIcon は

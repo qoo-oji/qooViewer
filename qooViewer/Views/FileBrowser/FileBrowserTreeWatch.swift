@@ -36,7 +36,28 @@ final class FileBrowserTreeWatch {
             let events = events.filter { !$0.isFileModificationOnly }
             guard !events.isEmpty else { return }
             // FSEvents 自身のキューから呼ばれる(FolderWatch.init のコメント)。
-            Task { @MainActor [weak self] in self?.handleEvents(events) }
+            Task { @MainActor [weak self] in
+                // FSEvents が知らせたパス(ファイル単位)の親と、そのもの(フォルダ自身の中身の変化)の行を読み直す。知らせのパスは
+                // 記号リンクを解いた書き方なので、リンクを含む根の下の行の書き方へも読み替えて当てる(`FileBrowserTreeWatchPlan`)。
+                // **あふれた知らせ**(`mustScanSubdirectories`。個別の変更が省かれている)は、そのパスの配下の開いている行を全部読み直す
+                // (右ペインの `eventsRequireReload` と同じ扱い。以前はそのパスと親の行しか読み直さなかった)。
+                if let self {
+                    var ids = Set<String>()
+                    var subtrees: [String] = []
+                    for event in events {
+                        // **URL を作らずに文字列で親を求める**(2026-09-14 の 2 回目の監査 17)。`URL(fileURLWithPath:)` は `isDirectory:` を
+                        // 渡さないとパスを stat するので、ダウンロードが続くフォルダでは FSEvents のパスごとにメインの上で stat が走っていた。
+                        // 行の id は末尾の / を持たないパス(FileBrowserState.id(for:))なので、揃えて比べられる。
+                        let path = PlaceKey.trimmingTrailingSlashes(event.path)
+                        for spelling in watchPlan.rowPaths(forEventPath: path) {
+                            ids.insert(spelling)
+                            ids.insert((spelling as NSString).deletingLastPathComponent)
+                            if event.mustScanSubdirectories { subtrees.append(spelling) }
+                        }
+                    }
+                    onChange(ids, subtrees)
+                }
+            }
         })
     }
 
@@ -68,7 +89,21 @@ final class FileBrowserTreeWatch {
             let openRoots = Set(rootPaths)
             self.rootSpellings = self.rootSpellings.filter { openRoots.contains($0.key) }
             let unknown = rootPaths.filter { self.rootSpellings[$0] == nil && !self.rootsBeingResolved.contains($0) }
-            if !unknown.isEmpty { self.resolveRootSpellings(unknown, mounts: mounts) }
+            if !unknown.isEmpty {
+                // 根の書き方を FileSystem の上で調べ、覚えてから見張りを作り直す(`setNeedsUpdate`)。同じ根を重ねて調べない。
+                self.rootsBeingResolved.formUnion(unknown)
+                let generation = self.rootSpellingsGeneration
+                Task { @MainActor [weak self] in
+                    let resolved = await FileSystem.each(unknown, at: \.self, urgency: .soon) {
+                        FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: $0, mountTable: mounts, access: $1)
+                    }.compactMap(\.self)
+                    guard let self, self.rootSpellingsGeneration == generation else { return }
+                    self.rootsBeingResolved.subtract(unknown)
+                    for spellings in resolved { self.rootSpellings[spellings.rowPath] = spellings }
+                    // 応答しなかった根は、次の変化のときに調べ直す(すぐに頼むと繰り返し続ける)。
+                    if !resolved.isEmpty { self.setNeedsUpdate() }
+                }
+            }
             let plan = FileBrowserTreeWatchPlan.make(
                 rows: rows, roots: rootPaths.compactMap { self.rootSpellings[$0] },
                 pendingRoots: openRoots.subtracting(self.rootSpellings.keys), mountTable: mounts
@@ -76,42 +111,5 @@ final class FileBrowserTreeWatch {
             self.watchPlan = plan
             await watcher.watch(plan.watchedPaths)
         }
-    }
-
-    /// 根の書き方を FileSystem の上で調べ、覚えてから見張りを作り直す(`setNeedsUpdate`)。同じ根を重ねて調べない。
-    private func resolveRootSpellings(_ rootPaths: [String], mounts: VolumeTable) {
-        rootsBeingResolved.formUnion(rootPaths)
-        let generation = rootSpellingsGeneration
-        Task { @MainActor [weak self] in
-            let resolved = await FileSystem.each(rootPaths, at: \.self, urgency: .soon) {
-                FileBrowserTreeWatchPlan.RootSpellings.make(rowPath: $0, mountTable: mounts, access: $1)
-            }.compactMap(\.self)
-            guard let self, self.rootSpellingsGeneration == generation else { return }
-            self.rootsBeingResolved.subtract(rootPaths)
-            for spellings in resolved { self.rootSpellings[spellings.rowPath] = spellings }
-            // 応答しなかった根は、次の変化のときに調べ直す(すぐに頼むと繰り返し続ける)。
-            if !resolved.isEmpty { self.setNeedsUpdate() }
-        }
-    }
-
-    /// FSEvents が知らせたパス(ファイル単位)の親と、そのもの(フォルダ自身の中身の変化)の行を読み直す。知らせのパスは
-    /// 記号リンクを解いた書き方なので、リンクを含む根の下の行の書き方へも読み替えて当てる(`FileBrowserTreeWatchPlan`)。
-    /// **あふれた知らせ**(`mustScanSubdirectories`。個別の変更が省かれている)は、そのパスの配下の開いている行を全部読み直す
-    /// (右ペインの `eventsRequireReload` と同じ扱い。以前はそのパスと親の行しか読み直さなかった)。
-    private func handleEvents(_ events: [FolderEvent]) {
-        var ids = Set<String>()
-        var subtrees: [String] = []
-        for event in events {
-            // **URL を作らずに文字列で親を求める**(2026-09-14 の 2 回目の監査 17)。`URL(fileURLWithPath:)` は `isDirectory:` を
-            // 渡さないとパスを stat するので、ダウンロードが続くフォルダでは FSEvents のパスごとにメインの上で stat が走っていた。
-            // 行の id は末尾の / を持たないパス(FileBrowserState.id(for:))なので、揃えて比べられる。
-            let path = PlaceKey.trimmingTrailingSlashes(event.path)
-            for spelling in watchPlan.rowPaths(forEventPath: path) {
-                ids.insert(spelling)
-                ids.insert((spelling as NSString).deletingLastPathComponent)
-                if event.mustScanSubdirectories { subtrees.append(spelling) }
-            }
-        }
-        onChange(ids, subtrees)
     }
 }

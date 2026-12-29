@@ -49,7 +49,12 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     /// **元の場所に何も無いときだけ戻す。** 何かあるなら「書き込みは実は済んでいた(新しい内容)」か
     /// 「利用者が後から別のものを置いた」で、どちらも上書きしてはならない。退避を残したまま `orphaned` で報告する。
     func recoverAll(access: borrowing FileAccess) -> [Outcome] {
-        let entries = load(access: access)
+        let entries: [Entry]
+        do {
+            lock.lock()
+            defer { lock.unlock() }
+            entries = loadLocked(access: access)
+        }
         guard !entries.isEmpty else { return [] }
         let locale = AppLanguage.currentLocale
         let mounts = FileSystem.volumes()
@@ -66,7 +71,18 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
             // lstat は ENOENT を返すので、以前はここで「片付いていた」として記録を捨てていた。繋ぎ直しても元の項目は
             // `.qooViewer-replace-<UUID>/` に隠れたまま二度と知らされない。サンドボックスの許可を取り消したときの
             // EPERM / EACCES も同じく「見えない」側。
-            switch Self.presence(of: backup, mounts: mounts, access: access) {
+            // 退避があるか。**確かに無いと言えるときだけ `.absent`**(記録を捨ててよいのはそのときだけ)。
+            let presence: Presence
+            presence: do {
+                // lstat の ENOENT・ENOTDIR は窓口の答えでは `.notFound`。
+                switch access.info(backup, followingLinks: false) {
+                case .success: presence = .present; break presence
+                case .failure(.notFound): break
+                case .failure: presence = .unreachable; break presence
+                }
+                presence = mounts.isOnDisconnectedVolume(backup) ? .unreachable : .absent
+            }
+            switch presence {
             case .present:
                 break
             case .unreachable:
@@ -113,17 +129,6 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
         case unreachable
     }
 
-    /// 退避があるか。**確かに無いと言えるときだけ `.absent`**(記録を捨ててよいのはそのときだけ)。
-    static func presence(of backup: URL, mounts: VolumeTable, access: borrowing FileAccess) -> Presence {
-        // lstat の ENOENT・ENOTDIR は窓口の答えでは `.notFound`。
-        switch access.info(backup, followingLinks: false) {
-        case .success: return .present
-        case .failure(.notFound): break
-        case .failure: return .unreachable
-        }
-        return mounts.isOnDisconnectedVolume(backup) ? .unreachable : .absent
-    }
-
     /// 退避用の隠しフォルダ(`.qooViewer-replace-<UUID>`)が空なら消す。rmdir は中身があれば失敗するので、
     /// 利用者のファイルを巻き込むことはない。
     static func removeHolderIfEmpty(_ holder: URL, access: borrowing FileAccess) {
@@ -134,12 +139,6 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
     // MARK: - 永続化
     //
     // 壊れていたら空として扱い、**元のファイルは退避して残す**(中身は利用者のファイルの居場所そのもの)。
-
-    private func load(access: borrowing FileAccess) -> [Entry] {
-        lock.lock()
-        defer { lock.unlock() }
-        return loadLocked(access: access)
-    }
 
     private func loadLocked(access: borrowing FileAccess) -> [Entry] {
         guard let data = document.read(using: access) else { return [] }
@@ -157,10 +156,6 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
         defer { lock.unlock() }
         var entries = loadLocked(access: access)
         change(&entries)
-        saveLocked(entries, access: access)
-    }
-
-    private func saveLocked(_ entries: [Entry], access: borrowing FileAccess) {
         // 空になったらファイルごと消す(起動時の読み込みが「無い」で終わる)。
         guard !entries.isEmpty else {
             document.folder.remove(document.name, using: access)

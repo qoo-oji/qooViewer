@@ -3,56 +3,6 @@ import SwiftData
 
 /// 保存データのレイアウト設定(書き出しと読み込み)。
 extension LibraryImportExportService {
-    /// レイアウト設定はpageKeyをそのまま使うため、本を読み込み直す必要が無く軽量に書き出せる。
-    ///
-    /// ユーザー要望(後方互換性): 識別子を持たない古いBookLayoutSettings行についても、
-    /// 記録の手がかり(`ItemStatus.trackedURL`。FileSystem の上)でファイルの実在が確認できる場合は、そこから
-    /// 改めて識別子を取得してJSONに含める(ついでにDB側にも補完しておく。exportBookmarksの
-    /// 同種の処理と同じ理由)。返るのは在ると確かめた場所だけなので、ここで本自体を読み込み直す(BookLoader)必要は無い。
-    ///
-    /// 存在の確かめと識別子の取得は、まとめて `FileSystem` の上で(2026-10-11 の規約監査。以前は 1 冊ごとにメインで解いていた)。
-    static func exportLayouts(stores: Stores) async -> ([ExportedBookLayoutEntry], [String]) {
-        // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
-        var entries: [ExportedBookLayoutEntry] = []
-        // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-        let anchors = stores.layouts.records.anchorsNow(for: Array(stores.layouts.layoutBookIDs))
-        for bookID in stores.layouts.layoutBookIDs {
-            let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
-            let overrides = stores.layouts.pageOverrides(forBookID: bookID)
-            let rotations = stores.layouts.pageRotations(forBookID: bookID)
-            guard settings != nil || !overrides.isEmpty || !rotations.isEmpty else { continue }
-
-            var pages: [String: ExportedPageState] = [:]
-            for override in overrides {
-                pages[override.pageKey] = ExportedPageState(state: override.state.rawValue)
-            }
-            entries.append(
-                ExportedBookLayoutEntry(
-                    bookID: bookID,
-                    name: anchors[bookID]?.name,
-                    layout: ExportedBookLayout(
-                        readingDirection: settings?.readingDirectionOverride?.stableID,
-                        forcedDisplayMode: settings?.forcedDisplayMode?.stableID,
-                        pageOrder: settings?.pageOrderOverride,
-                        pages: pages.isEmpty ? nil : pages,
-                        rotations: rotations.isEmpty ? nil : rotations
-                    )
-                ).identified(by: anchors[bookID]?.fileNodeIdentifier)
-            )
-        }
-
-        // ユーザー要望: ファイルが見つからなかった本のパスを、書き出しの画面の下にまとめて出すために
-        // 集めておく(レイアウト設定自体は従来通り、実ファイルの有無に関わらずエクスポートする)。
-        var skipped: [String] = []
-        // 応答しない場所の本は「見つからなかった」に並べない。
-        for case (let index, let result?) in await StoredBookLocator.identify(entries.map(\.bookID), records: stores.layouts.records).enumerated() {
-            if let identifier = result.identifier { entries[index].fileNodeIdentifier = identifier }
-            // 「見つからなかったファイル」に並べるのは鍵がファイルを指す本だけ(StackNest から渡された本は置き場所を持たない)。
-            if !result.isFound, PlaceKey.pointsToFile(entries[index].bookID) { skipped.append(entries[index].bookID) }
-        }
-        return (entries, skipped)
-    }
-
     static func applyLayouts(
         _ layouts: [ExportedBookLayoutEntry], policy: ImportPolicy,
         stores: Stores,

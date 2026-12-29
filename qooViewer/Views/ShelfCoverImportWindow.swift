@@ -89,7 +89,17 @@ private struct ShelfCoverImportContentView: View {
             ListWindowResult(message: viewModel.resultMessage, didSucceed: viewModel.didSucceed)
         } tools: {
             Button("Choose File…", systemImage: "doc.badge.plus") {
-                chooseFile()
+                let panel = ChoosingPanel.open(
+                    .files([.zip]),
+                    message: locale.text("Choose a zip file of collection covers to import.")
+                )
+                WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
+                    Task {
+                        await viewModel.load(zipAt: url)
+                        // 選び直した zip の名前で測り直す。
+                        didAutoSizeColumns = false
+                    }
+                }
             }
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.isLoading || viewModel.isApplying)
@@ -133,10 +143,17 @@ private struct ShelfCoverImportContentView: View {
             .listColumn("entry", min: Self.entryColumnMin, ideal: entryColumnWidth)
 
             TableColumn("Status") { row in
+                let color: Color = if case .rejected = row.verdict {
+                    .orange
+                } else if row.candidates.isEmpty {
+                    .secondary
+                } else {
+                    row.selectedBookID == nil ? .orange : .primary
+                }
                 Text(viewModel.statusText(for: row))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .foregroundStyle(statusColor(for: row))
+                    .foregroundStyle(color)
             }
             .fixedListColumn(width: Self.statusColumnWidth)
 
@@ -146,29 +163,6 @@ private struct ShelfCoverImportContentView: View {
             .listColumn("book", min: Self.bookColumnMin, ideal: bookColumnWidth)
         }
         .id(didAutoSizeColumns)
-    }
-
-    private func statusColor(for row: ShelfCoverImportViewModel.Row) -> Color {
-        if case .rejected = row.verdict { return .orange }
-        if row.candidates.isEmpty { return .secondary }
-        if row.selectedBookID == nil { return .orange }
-        return .primary
-    }
-
-    // MARK: - ファイルを選ぶ
-
-    private func chooseFile() {
-        let panel = ChoosingPanel.open(
-            .files([.zip]),
-            message: locale.text("Choose a zip file of collection covers to import.")
-        )
-        WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
-            Task {
-                await viewModel.load(zipAt: url)
-                // 選び直した zip の名前で測り直す。
-                didAutoSizeColumns = false
-            }
-        }
     }
 }
 

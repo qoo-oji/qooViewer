@@ -26,8 +26,8 @@ ViewerView(本1冊)
 ```
 
 `ViewerView.swift` は約 3600 行あります。`body` は型チェックが時間内に終わらない不具合を避ける
-ために、`windowContent` / `applyFileDropTarget` / `applyPreferenceChangeHandlers` /
-`handleOnAppear` / `handleOnDisappear` などへ切り出してあります。1つ `onChange` を足しただけで
+ために、`mainZStack` と、修飾をまとめた `applyLifecycleHandlers` / `applyMenuSyncHandlers` / `applyPageChangeHandlers` /
+`applySheets` / `applyLayoutAlerts` へ分けてあります(`ContentView` の `applyWindowLifecycle` なども同じ)。1つ `onChange` を足しただけで
 「reasonable time」の限界を超えた経緯があるので、モディファイアを足すときは切り出し先へ。
 
 `ContentView` が `isPrivateWindow` を自分で持たず `appState` から読むのは、`struct` の init が
@@ -93,7 +93,7 @@ ViewerView(本1冊)
   前面だと、赤いボタンが AppKit の既定のまま確認なしにタブ 1 枚だけを閉じていた ―― 同じウインドウでも前面のタブ次第で結果が
   変わった。今は `ContentView` の WindowAccessor が付け、ViewerView は本を開くたびに参照先を差し替える。
   差し替えの付いていないウインドウ(予備)では、その項目は同じ確認(`confirmCloseIfMultipleTabs`、
-  static。確認はそのウインドウのシート ―― 下の「その他の小さな約束」)の後でタブグループの全ウインドウへ `performClose` を送る(`BookClosingWindowDelegate.closeWindowWithAllTabs`。以前は
+  static。確認はそのウインドウのシート ―― 下の「その他の小さな約束」)の後でタブグループの全ウインドウへ `performClose` を送る(`TabbedWindowCloseMenuRouter.performCloseTabbedWindowGroup`。以前は
   `performClose` 1回 = タブ1枚だった)。後者が `closeBook()` を呼んでいなかった間、本のセキュリティスコープ付きアクセスの解放は
   `AppState.deinit` 任せで、その deinit は SwiftUI の `focusedValues` に掴まれて来ない
   (→ [13](13-history-and-known-limitations.md#既知の制限))ため、赤いボタンで閉じるたびに
@@ -109,7 +109,7 @@ ViewerView(本1冊)
   - AppKit の「ウインドウを閉じる」は確認を出さずにタブをすべて閉じる(実測)。そのままだと環境設定「複数のタブが開いている
     ウインドウを閉じるときに確認する」が効かない(自前の項目があった頃も、メニューの並びで先に来る AppKit の項目が ⇧⌘W を
     受けていたはず)。そこで AppKit がこの項目を足したとき(`NSMenu.didAddItemNotification`、同期)に送り先だけを
-    `TabbedWindowCloseMenuRouter` へ替え、`closeWindowWithAllTabs` を通す。action・名前・並び・⌥ の項目は AppKit のまま。
+    `TabbedWindowCloseMenuRouter` へ替え、`TabbedWindowCloseMenuRouter.performCloseTabbedWindowGroup` を通す。action・名前・並び・⌥ の項目は AppKit のまま。
     キー操作・メニューのクリックの両方で確認が出ることを実機で確かめた。
   - SwiftUI の `CommandGroup(replacing: .saveItem)` / `after: .saveItem` に書いた項目はメニューに出なかった(標準の「閉じる」は
     SwiftUI の置き場所のどれにも入っていない)。⌘W の名前を自分で書き換える案も、AppKit がメニューを開くたびに項目を作り直すので
@@ -124,7 +124,7 @@ ViewerView(本1冊)
   WindowAccessor で付け直す。結合できること、シークレットのウインドウは結合されないこと(キーウインドウがシークレットなら
   「すべてのウインドウを結合」は淡色)を実機で確かめた。
 - **新しいウインドウは、画面に出る前に行き先を当てる**(2026-09-27、利用者の指摘「一瞬小さいウインドウが出る」)。以前は
-  `openWindow` のあと `newlyOpenedWindow` で見つけてから `place` で位置・大きさを決めていて、それまでの約 70ms、WindowGroup の既定の
+  `openWindow` のあと `BookWindowOpener.presentNewWindow` で見つけてから `place` で位置・大きさを決めていて、それまでの約 70ms、WindowGroup の既定の
   大きさ(900×640)で画面の中ほどに出ていた(CGWindowList を 4ms おきに読んで実測)。今は開く側が `BookWindowOpener.expectNewWindow`
   で行き先を控え、画面に出る前の `didMove` の知らせと、SwiftUI が前に出したときのキーウインドウの知らせ(どちらも同期。アプリが裏にいると後者は
   出た後になる)の場で当てる。**`.defaultWindowPlacement` は使わない**
@@ -145,7 +145,7 @@ ViewerView(本1冊)
   **透明にすること自体は残す**: タブは AppKit では別の `NSWindow` で、SwiftUI の `openWindow` は必ず 1 枚のウインドウとして画面に出す
   (タブとして生まれさせる公式の手段が無い)。透明にしなければ、タブへ入るまでの間(ふつう数十 ms、中身が重いとそれ以上)、
   開くアニメーション付きの 1 枚のウインドウが元のウインドウに重なって見え、タブへ入った瞬間にタブバーのぶん中身が下へずれる。
-  同じ知らせの場で位置・大きさも当て、`.fullSizeContentView` を外す(`prepareNextNewWindowOnceShown`): **本を指定して開く
+  同じ知らせの場で位置・大きさも当て、`.fullSizeContentView` を外す(`BookWindowOpener.expectNewWindow`): **本を指定して開く
   ウインドウ(`openWindow(id:value:)`)は、渡した位置・大きさよりタイトルバーの高さ(32pt)だけ上端が下がって短く作られ**、
   WindowAccessor が当て直した瞬間に開くアニメーションの途中で 32pt 跳んでいた(値を渡さない ⌘N では起きない。実測)。
 - **本を開くために作ったウインドウは、最初の本が出るまでホームを描かない**(`ContentView.awaitsInitialBook`、2026-09-27)。
@@ -159,7 +159,7 @@ ViewerView(本1冊)
 - **Dock で開き直す主ウインドウも、画面に出る前に今の保存値を当てる**(`applicationShouldHandleReopen` → `expectNewWindow`)。
   "main" の `.defaultSize` / `.defaultPosition` は起動時に 1 度読んだ値なので、その起動の間に動かしていると古い位置に出てから
   飛んでいた(AppleScript の `reopen` で、動かした後の位置に開くアニメーション付きで直接出ることを実測)。
-- **本を渡されての起動では、SwiftUI が作る主ウインドウを見せない**(`AppDelegate.hideLaunchWindowWhenShown`、2026-09-27)。
+- **本を渡されての起動では、SwiftUI が作る主ウインドウを見せない**(`AppDelegate.applicationWillFinishLaunching`、2026-09-27)。
   本はその主ウインドウではなく新しい本のウインドウで開く(docs/04)ので、以前はホームのウインドウが出て、約 0.35 秒後に本の
   ウインドウが重なり、さらに約 1.2 秒後に後ろのホームがフェードして消えていた。本を渡されての起動かは主ウインドウが画面に
   出た後でしか分からない(`applicationWillFinishLaunching` では起動の Apple Event がまだ取れない。実測)ので、**どの起動でも**
@@ -198,7 +198,7 @@ ViewerView(本1冊)
   ドラッグ = ボタン × 4方向 × 修飾キー、ホイール = 上/下 × 修飾キー(shift 不可: macOS が
   shift+ホイールで軸を入れ替えるため)。右ボタンと control+クリックはコンテキストメニュー固定。
 - 解決は「位置指定 > 全体」「モード別 > 基本」(`resolvedClickAction`)。割り当てが1つも無ければ
-  当たり判定を無効にして下の ScrollView へ通す(`hasAnyPointerAction`)。設定画面で位置指定と「全体」が重なったときの知らせは、
+  当たり判定を無効にして下の ScrollView へ通す(`ViewerView.hasClickZoneAction`)。設定画面で位置指定と「全体」が重なったときの知らせは、
   **実際に効く割り当て**(表示モード別の画面では、上書きが無ければ基本の割り当て)を相手に探す(2026-10-04 の監査 ST-7。以前はその画面の
   表の中だけを見て、表示モード別の「全体」が基本の「左半分/右半分」に負けることを知らせなかった)。
 - ドラッグジェスチャーは 30pt 以上・1秒以内・優勢な軸(cooViewer と同じ)。位置(Zone)を
@@ -209,7 +209,7 @@ ViewerView(本1冊)
 - ビューアのイベントモニタは**判定と実行を分けてある**(2026-10-11)。どのイベントを何に使うか(ページ一覧・情報パネル・サイドパネルの
   上での扱い、⌘=、Esc の順)は `ViewerInputRouter`、ホイール・スワイプ・2本指のジェスチャーの間引きと「端まで来たら」は
   `ViewerWheelInput`、1 画面送り・ページの入りの隅の行き先は `ViewerScrollPlanner`(Models/ViewerInputRouting.swift。理由のコメントも
-  そちら)。`ViewerView.installScrollMonitor`(`EventMonitor` で付ける)は判定を受けて実行するだけ。入力の扱いを変えるときは判定の側を直し、
+  そちら)。`ViewerView.applyLifecycleHandlers`(`EventMonitor` で付ける)は判定を受けて実行するだけ。入力の扱いを変えるときは判定の側を直し、
   `ViewerInputRoutingTests` に場合を足す。
 
 ### ウインドウを前に出すクリック(WindowActivationClickFilter、2026-10-07、ユーザー要望)
@@ -238,7 +238,7 @@ ViewerView(本1冊)
   `WindowActivationClickFilter.shared.isActivationClick(_:)` で見送る。**新しくそういうモニタを足すときも同じ**。
 - ダブルクリック: 1 回目が覆いで受けたクリックなら、2 回目はダブルクリックとして届く(ファイルブラウザ・ホームで開く)。ホームの
   「クリック 1 回で開く」は 2 回目を捨てる決まりなので、1 回目が覆いで受けたものなら 2 回目を 1 回目として読む
-  (`HomeGridInteraction.currentClickAction` → `firstClickWasActivation(of:)`)。
+  (`HomeShelfGrid.clicked` → `firstClickWasActivation(of:)`)。
 - 決めたこと: 後ろのウインドウの内容からのドラッグ(ファイルブラウザの項目・ホームの本を Finder へ)は、ウインドウを前に出してから
   (覆いが押し下げからドラッグまで受けるため。Finder は後ろのウインドウからもドラッグできるが、多くのアプリと同じ側に倒した)。
 - 実測で外れた案(型コメントに詳細): 押し下げをモニタで捨てて自分で前面・キーにする(キーにならないことがあった)、位置を付け替えた
@@ -348,7 +348,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   共有がマウントされていると止まった)。単一クリック設定の行は、**クリック回数の違う `.onTapGesture` を重ねない**(2026-10-06 の応答性の
   点検 R8-1。監査 SP-2 で count: 2 と count: 1 を重ねたら、シングルクリックがダブルクリックの間隔(約 0.5 秒)だけ遅れた ―― 同じ不具合を
   当時のお気に入りの編集ウインドウ・BookmarkListView で利用者の報告から直している)。クリックはその場で処理し、ダブルクリックの 2 回目は読み捨てる
-  (`handleSingleClick(rowID:)`。読み捨てるのは間隔の内の同じ行への 2 回目か、1 回目で中へ移った後の 2 回目だけ)。そのため単一クリック
+  (`SidePanelView.folderSection`。読み捨てるのは間隔の内の同じ行への 2 回目か、1 回目で中へ移った後の 2 回目だけ)。そのため単一クリック
   設定でのダブルクリックはシングルクリックと同じ動きになる(違いが出るのは画像と子フォルダの両方を持つフォルダだけ)。
   **見出しの名前は body で問い合わせない**(R3-1。`currentDirectoryName` を移ったときに FileSystem で求める。パネルの body はページ送りの
   たびに評価され、URL の属性値の控えはランループ 1 周で捨てられる(実測)ので、以前はページ送りごとにファイルシステムへ問い合わせ、本の

@@ -47,7 +47,7 @@ struct WelcomeView: View {
 
     /// いま見ているライブラリ。保存されていたidの実体が無ければ先頭へ読み替える
     /// (別のウインドウで削除された場合。ライブラリは必ず1つ以上ある ――
-    /// CollectionStore.ensureDefaultLibrary)。
+    /// CollectionStore.reload)。
     private var library: LibraryRow? {
         // ライブラリ機能がOFFの間は引かない(名前を訊くシートも出さない)。
         guard state.isLibraryFeatureEnabled else { return nil }
@@ -84,7 +84,7 @@ struct WelcomeView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // ⌘= でも「拡大」(表示メニューの ⌘+ は US 配列の ⌘= で届かない。HomeZoomInEqualsKeyMonitor)。
-        .homeZoomInEqualsKey(appState: appState)
+        .modifier(HomeZoomInEqualsKey(appState: appState))
         // 環境設定「外観」の「ウェルカム画面」に従う背景。「ウインドウの背後を透かす」
         // (welcomeGlass。既定OFF)がONのときだけ、背後のウインドウ/デスクトップが
         // わずかに透けるすりガラス+重ね色を敷く(ユーザー要望: のっぺりして見える。
@@ -199,7 +199,95 @@ struct WelcomeView: View {
                 isDuplicate: { collectionStore.hasCollectionNamed($0, in: library) },
                 autoFolder: .init(initial: creation.autoFolder),
                 onCommit: { name, autoFolder in
-                    finishCreation(creation, name: name, autoFolder: autoFolder, in: library)
+                    // - Parameter autoFolder: シートで選ばれた自動登録フォルダ(未選択ならnil)。
+                    dropFirstPendingCreation()
+                    let order = preferences.siblingBookOrder
+                    // 自動登録フォルダの走査・ブックマークの作成を待つ間は札を出す(2026-10-06 の応答性の点検 R2-10)。
+                    let appState = appState
+                    let wait = appState.opening.beginOpenWait(.adding)
+                    Task { [weak appState] in
+                        defer { appState?.opening.endOpenWait(wait) }
+                        var books = creation.books
+                        // 自動登録フォルダは実体のパスにしてから使う(CollectionStore.AutoFolder。走査で拾う本のパスも実体のパスになる)。
+                        var canonicalFolder: CollectionStore.AutoFolder?
+                        if let autoFolder { canonicalFolder = await CollectionStore.AutoFolder.canonical(autoFolder) }
+                        // 「＋」から作って自動登録フォルダだけを選んだ場合は、そのフォルダに並んでいる本で
+                        // 棚を作る ―― 指定した瞬間に中身が入るほうが素直で、そうしないと「空の棚は作らない」
+                        // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
+                        // 「本を追加」パネルだけが開くことになる。
+                        if books.isEmpty, let folder = canonicalFolder?.url, folderAccess.isPathCovered(folder) {
+                            // フォルダを列挙するので FileSystem の上で(R7)。応答しなければ空のまま、「本を追加」パネルへ進む。
+                            books = await FileSystem.read(at: folder) { CollectionAutoFolderScan.books(in: folder, order: order, access: $0) } ?? []
+                        }
+                        // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
+                        let made = await CollectionStore.makePendingItems(for: books)
+                        var pending = made.items
+                        // ブックマークを作れなかった本のうち、ほかのコレクションに登録済みのものは、その登録のブックマークを引き継ぐ
+                        // (中央から運んできた本を一覧の余白へ落として新しいコレクションを作るとき。運び出しの間だけ開けていた許可は
+                        // 落とし終えた時点で閉じるので、フォルダの許可が無い場所の本はここで作り直せない ―― 9 回目のコードレビュー:
+                        // 名前を入れても何も作られず、知らせも出なかった)。
+                        // **ホームから運んできた本で始めた作成だけ**(PendingCollectionCreation.reusesRegisteredRows。11 回目のコードレビュー):
+                        // Finder から落としたファイルが、名前を訊いている間に置き換わった・消えた場合に、同じパスの古い行のブックマークと
+                        // 同一性(前の実体を指す)を写さない。
+                        let madeKeys = Set(pending.map { PlaceKey($0.url) })
+                        let missed = creation.reusesRegisteredRows
+                            ? books.filter { !madeKeys.contains(PlaceKey($0)) }.compactMap { collectionStore.items(forBookID: $0.path).first }
+                            : []
+                        pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
+                        // 札の「中止」で打ち切ったら作らない。
+                        guard appState?.opening.isOpenWaitCancelled(wait) == false else { return }
+                        // 入れなかった本(シークレットフォルダの本・応答しない場所の本)を知らせる。
+                        let refusal = made.refusal(locale: preferences.effectiveLocale)
+                        if let refusal { appState?.postViewerNotice(refusal) }
+                        // 本の入っていない作成(「＋」から)は、行を作らずに「本を追加」パネルへ進む。
+                        // 1冊目が入った時点でCollectionStore.createCollectionが行を作る ―― 選ばれていた
+                        // 自動登録フォルダも、そのときに書き込めるようパネルへ持たせる。
+                        //
+                        // ドロップから来た作成では、ここへ来るのは落とされたものが1つも本にならなかった
+                        // ときだけ。空のパネルを出しても入れるものが無いので、何もせず終わる。
+                        guard !pending.isEmpty else {
+                            guard !creation.fromDrop else {
+                                // 名前まで入れたのに何も起きない、にしない(入れなかった本があれば、上でもう知らせてある)。
+                                if refusal == nil {
+                                    appState?.postViewerNotice(WelcomeDropHandling.noBooksMessage(locale: preferences.effectiveLocale))
+                                }
+                                return
+                            }
+                            presentAddBooks(
+                                .init(
+                                    collectionID: nil, name: name, libraryID: library.id,
+                                    autoFolder: canonicalFolder
+                                )
+                            )
+                            return
+                        }
+                        // 棚のフォルダを落として作ったときは、そのフォルダの許可も預ける(2026-09-27)。落としたフォルダにはドロップの
+                        // 許可が付いているが、自動登録フォルダを走査するのは FolderAccessStore が覆う場所だけなので、預けないと
+                        // 「アクセスを許可」待ちのまま止まっていた(docs/14 の「フォルダをドロップ → 権限も付いてくる」はこれで本当になる)。
+                        // シートで別のフォルダへ変えたときは、そのフォルダの許可は付いてこないので預けない。
+                        // 預けるのはメインの外でブックマークを作るので待つ(以前は同じ周回で預けていた)。待つのは行を作る**前** ―― 作った
+                        // コレクションと自動登録フォルダの書き込みの間に待ちを挟まない(計画 fs-commonization の段 3 の照合)。
+                        if let autoFolder, canonicalFolder != nil, creation.fromDrop, creation.fromShelf,
+                           autoFolder == creation.autoFolder, !folderAccess.isPathCovered(autoFolder) {
+                            await folderAccess.add(url: autoFolder)
+                        }
+                        guard let (created, _) = CollectionBookAdding.create(
+                            name: name, in: library, items: pending, autoFolder: canonicalFolder,
+                            collectionStore: collectionStore, coverExtractor: coverExtractor
+                        ) else { return }
+                        // **ドロップで作ったときはパネルを出さない**(ユーザー指示 2026-09-09)。
+                        // 入れたい本はドロップで渡し終えているので、そのうえで空の「本を追加」パネルが
+                        // 出るのは、棚を1つ作るたびに閉じるだけの手間が増えるということでしかない。
+                        // 「＋」から作ったときだけは、本を入れる場がそこにしか無いので開く
+                        // (作成の直後は本が入った状態で開き、そのまま足せる)。
+                        guard !creation.fromDrop else { return }
+                        presentAddBooks(
+                            .init(
+                                collectionID: created.id, name: created.name, libraryID: library.id,
+                                autoFolder: canonicalFolder
+                            )
+                        )
+                    }
                 },
                 onCancel: { dropFirstPendingCreation() },
                 dismissesOnFinish: false
@@ -210,101 +298,6 @@ struct WelcomeView: View {
     }
 
     // MARK: - 作成
-
-    /// - Parameter autoFolder: シートで選ばれた自動登録フォルダ(未選択ならnil)。
-    private func finishCreation(
-        _ creation: WelcomeLibraryState.PendingCollectionCreation, name: String,
-        autoFolder: URL?, in library: LibraryRow
-    ) {
-        dropFirstPendingCreation()
-        let order = preferences.siblingBookOrder
-        // 自動登録フォルダの走査・ブックマークの作成を待つ間は札を出す(2026-10-06 の応答性の点検 R2-10)。
-        let appState = appState
-        let wait = appState.opening.beginOpenWait(.adding)
-        Task { [weak appState] in
-            defer { appState?.opening.endOpenWait(wait) }
-            var books = creation.books
-            // 自動登録フォルダは実体のパスにしてから使う(CollectionStore.AutoFolder。走査で拾う本のパスも実体のパスになる)。
-            var canonicalFolder: CollectionStore.AutoFolder?
-            if let autoFolder { canonicalFolder = await CollectionStore.AutoFolder.canonical(autoFolder) }
-            // 「＋」から作って自動登録フォルダだけを選んだ場合は、そのフォルダに並んでいる本で
-            // 棚を作る ―― 指定した瞬間に中身が入るほうが素直で、そうしないと「空の棚は作らない」
-            // 方針(CollectionStore.createCollection)に阻まれて、行が作られないまま
-            // 「本を追加」パネルだけが開くことになる。
-            if books.isEmpty, let folder = canonicalFolder?.url, folderAccess.isPathCovered(folder) {
-                // フォルダを列挙するので FileSystem の上で(R7)。応答しなければ空のまま、「本を追加」パネルへ進む。
-                books = await FileSystem.read(at: folder) { CollectionAutoFolderScan.books(in: folder, order: order, access: $0) } ?? []
-            }
-            // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
-            let made = await CollectionStore.makePendingItems(for: books)
-            var pending = made.items
-            // ブックマークを作れなかった本のうち、ほかのコレクションに登録済みのものは、その登録のブックマークを引き継ぐ
-            // (中央から運んできた本を一覧の余白へ落として新しいコレクションを作るとき。運び出しの間だけ開けていた許可は
-            // 落とし終えた時点で閉じるので、フォルダの許可が無い場所の本はここで作り直せない ―― 9 回目のコードレビュー:
-            // 名前を入れても何も作られず、知らせも出なかった)。
-            // **ホームから運んできた本で始めた作成だけ**(PendingCollectionCreation.reusesRegisteredRows。11 回目のコードレビュー):
-            // Finder から落としたファイルが、名前を訊いている間に置き換わった・消えた場合に、同じパスの古い行のブックマークと
-            // 同一性(前の実体を指す)を写さない。
-            let madeKeys = Set(pending.map { PlaceKey($0.url) })
-            let missed = creation.reusesRegisteredRows
-                ? books.filter { !madeKeys.contains(PlaceKey($0)) }.compactMap { collectionStore.items(forBookID: $0.path).first }
-                : []
-            pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
-            // 札の「中止」で打ち切ったら作らない。
-            guard appState?.opening.isOpenWaitCancelled(wait) == false else { return }
-            // 入れなかった本(シークレットフォルダの本・応答しない場所の本)を知らせる。
-            let refusal = made.refusal(locale: preferences.effectiveLocale)
-            if let refusal { appState?.postViewerNotice(refusal) }
-            // 本の入っていない作成(「＋」から)は、行を作らずに「本を追加」パネルへ進む。
-            // 1冊目が入った時点でCollectionStore.createCollectionが行を作る ―― 選ばれていた
-            // 自動登録フォルダも、そのときに書き込めるようパネルへ持たせる。
-            //
-            // ドロップから来た作成では、ここへ来るのは落とされたものが1つも本にならなかった
-            // ときだけ。空のパネルを出しても入れるものが無いので、何もせず終わる。
-            guard !pending.isEmpty else {
-                guard !creation.fromDrop else {
-                    // 名前まで入れたのに何も起きない、にしない(入れなかった本があれば、上でもう知らせてある)。
-                    if refusal == nil {
-                        appState?.postViewerNotice(WelcomeDropHandling.noBooksMessage(locale: preferences.effectiveLocale))
-                    }
-                    return
-                }
-                presentAddBooks(
-                    .init(
-                        collectionID: nil, name: name, libraryID: library.id,
-                        autoFolder: canonicalFolder
-                    )
-                )
-                return
-            }
-            // 棚のフォルダを落として作ったときは、そのフォルダの許可も預ける(2026-09-27)。落としたフォルダにはドロップの
-            // 許可が付いているが、自動登録フォルダを走査するのは FolderAccessStore が覆う場所だけなので、預けないと
-            // 「アクセスを許可」待ちのまま止まっていた(docs/14 の「フォルダをドロップ → 権限も付いてくる」はこれで本当になる)。
-            // シートで別のフォルダへ変えたときは、そのフォルダの許可は付いてこないので預けない。
-            // 預けるのはメインの外でブックマークを作るので待つ(以前は同じ周回で預けていた)。待つのは行を作る**前** ―― 作った
-            // コレクションと自動登録フォルダの書き込みの間に待ちを挟まない(計画 fs-commonization の段 3 の照合)。
-            if let autoFolder, canonicalFolder != nil, creation.fromDrop, creation.fromShelf,
-               autoFolder == creation.autoFolder, !folderAccess.isPathCovered(autoFolder) {
-                await folderAccess.add(url: autoFolder)
-            }
-            guard let (created, _) = CollectionBookAdding.create(
-                name: name, in: library, items: pending, autoFolder: canonicalFolder,
-                collectionStore: collectionStore, coverExtractor: coverExtractor
-            ) else { return }
-            // **ドロップで作ったときはパネルを出さない**(ユーザー指示 2026-09-09)。
-            // 入れたい本はドロップで渡し終えているので、そのうえで空の「本を追加」パネルが
-            // 出るのは、棚を1つ作るたびに閉じるだけの手間が増えるということでしかない。
-            // 「＋」から作ったときだけは、本を入れる場がそこにしか無いので開く
-            // (作成の直後は本が入った状態で開き、そのまま足せる)。
-            guard !creation.fromDrop else { return }
-            presentAddBooks(
-                .init(
-                    collectionID: created.id, name: created.name, libraryID: library.id,
-                    autoFolder: canonicalFolder
-                )
-            )
-        }
-    }
 
     private func dropFirstPendingCreation() {
         guard !state.pendingCreations.isEmpty else { return }
@@ -326,7 +319,7 @@ struct WelcomeView: View {
 enum WelcomeDropHandling {
     /// いま見ているライブラリ。保存されていたidの実体が無ければ先頭へ読み替える
     /// (別のウインドウで削除された場合。ライブラリは必ず1つ以上ある ――
-    /// CollectionStore.ensureDefaultLibrary)。
+    /// CollectionStore.reload)。
     static func resolvedLibrary(
         state: WelcomeLibraryState, collectionStore: CollectionStore
     ) -> LibraryRow? {
@@ -361,7 +354,7 @@ enum WelcomeDropHandling {
         else { return false }
         // ホームから運んできた本(どれもコレクションに登録済み)は、ファイルを調べずに 1 つのコレクションの作成として積む
         // (15 回目のコードレビュー): 運び出しの間だけ開けていた許可は落とし終えた時点で閉じるので、フォルダの許可が無い場所の本は
-        // 振り分けで「本ではない」になり、名前を訊く前に「本がありません」で終わった。ブックマークは finishCreation が登録から引き継ぐ。
+        // 振り分けで「本ではない」になり、名前を訊く前に「本がありません」で終わった。ブックマークは creationSheet が登録から引き継ぐ。
         if isFromHome, urls.allSatisfy({ !collectionStore.items(forBookID: $0.path).isEmpty }) {
             queueCreations(from: urls.map { .book($0) }, into: state, reusesRegisteredRows: true)
             onFinished?()
@@ -508,12 +501,18 @@ enum WelcomeDropHandling {
             return nil
         }
         if !looseBooks.isEmpty {
+            // 落とされた本が全部同じフォルダに入っていたなら、そのフォルダを自動登録フォルダに提案する。**1つに定まらないときはnil**(空欄)――
+            // 別々の場所から集めた本で棚を作ったときに、そのうちの1つのフォルダだけが選ばれていると、なぜそこなのかが画面から読めない。
+            //
+            // このフォルダには**列挙する権限が付いてこない**(サンドボックスが許すのは落とされたファイルそのものだけ。CLAUDE.md)。
+            // 初期値としてパスを出すだけで、実際に走査が始まるのはユーザーがアクセスを許可してから(CollectionAutoFolderRow参照)。
+            let parents = looseBooks.map { $0.deletingLastPathComponent() }
             queued.append(
                 .init(
                     defaultName: "", books: looseBooks, fromShelf: false, fromDrop: true,
                     // ホームから運んできた本では、その本が入っていたフォルダを自動登録フォルダに提案しない(15 回目のコード
                     // レビュー: 3 冊を運んで作ったコレクションに、そのフォルダの 200 冊が全部入った)。
-                    autoFolder: reusesRegisteredRows ? nil : commonParentFolder(of: looseBooks), libraryID: libraryID,
+                    autoFolder: !reusesRegisteredRows && Set(parents.map { PlaceKey($0) }).count == 1 ? parents.first : nil, libraryID: libraryID,
                     reusesRegisteredRows: reusesRegisteredRows
                 )
             )
@@ -531,19 +530,5 @@ enum WelcomeDropHandling {
         guard !queued.isEmpty else { return false }
         state.pendingCreations.append(contentsOf: queued)
         return true
-    }
-
-    /// 落とされた本が全部同じフォルダに入っていたなら、そのフォルダ。
-    ///
-    /// **1つに定まらないときはnil**(空欄)にする ―― 別々の場所から集めた本で棚を作ったときに、
-    /// そのうちの1つのフォルダだけが自動登録フォルダとして選ばれていると、なぜそこなのかが
-    /// 画面から読めない。
-    ///
-    /// ここで返るフォルダには**列挙する権限が付いてこない**(サンドボックスが許すのは落とされた
-    /// ファイルそのものだけ。CLAUDE.md)。初期値としてパスを出すだけで、実際に走査が始まるのは
-    /// ユーザーがアクセスを許可してから(CollectionAutoFolderRow参照)。
-    private static func commonParentFolder(of books: [URL]) -> URL? {
-        let parents = books.map { $0.deletingLastPathComponent() }
-        return Set(parents.map { PlaceKey($0) }).count == 1 ? parents.first : nil
     }
 }

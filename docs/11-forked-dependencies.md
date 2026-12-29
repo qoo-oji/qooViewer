@@ -270,7 +270,7 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
 `init(data:)` 相当の入口があります。入れ子の rar も 7z と同じく、予算内ならメモリから、
 超えれば一時ファイルから開きます(`NestedArchiveResolver`)。展開(`ArchiveReading.readEntriesInArchiveOrder`)は
 `forEachEntry` を使います。ビューアの本全体の下調べ(ページの寸法)も、ルートが rar の本は専用の reader で `forEachEntry` を
-書庫順に 1 回だけ読み通します(`PageLoader.startRarScanIfNeeded`、2026-10-05 の効率の監査 A1。1 件ずつの取り出しはソリッドで書庫の
+書庫順に 1 回だけ読み通します(`PageLoader.beginWholeBookScan`、2026-10-05 の効率の監査 A1。1 件ずつの取り出しはソリッドで書庫の
 大きさの 2 乗の伸長になり、合成した 80 ページのソリッドの cbr で 79.8 秒 → 2.1 秒)。rar がいくつも入ったフォルダの本は書庫ごとに順に。
 ネットワークボリューム上の rar は `init(source:)`(`Source.reader`)で読み込み層を通します
 (`makeArchiveReader(kind:url:)` が選ぶ)。7z も同じく `SevenZipArchiveReader.init(source:)`(`Archive(reader:)`)。
@@ -307,7 +307,7 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
   「Update to Latest Package Versions」か `xcodebuild -resolvePackageDependencies` の後、`Package.resolved` の版を確かめる。
 - 画面(`Views/MetadataEditor/`・`Views/MetadataRules/`)は qooMeta のアプリのコードを**移植したもの**で、自動では追従しない。
   言葉の鍵(英語)と訳は `Localizable.xcstrings` に合流させてある(`"…".ui` は表示言語の `.lproj` から引く。QooMetaLocalization.swift)。
-- 英単語の辞書(`/usr/share/dict/words`)はサンドボックスの中からも読める。起動直後に画面の外で読んでおく(`MetadataRulesStore.warmUp`)。
+- 英単語の辞書(`/usr/share/dict/words`)はサンドボックスの中からも読める。起動直後に画面の外で読んでおく(`AppStores.init`)。
 - qooMeta の型 `BookMetadata` は qooViewer の同名の @Model と重なるので、`QMBookMetadata` と呼ぶ。
 
 ## Sparkle(2026-10-10)

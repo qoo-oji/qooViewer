@@ -111,7 +111,10 @@ final class FileBrowserActions {
     private func openBookFile(_ entry: FileBrowserEntry, intent: BookOpening.Intent?) {
         guard let appState else { return }
         if case .folder(let folder, let page)? = imageFileTarget(for: entry) {
-            appState.opening.open(folder: folder, landingOn: page, intent: intent)
+            // ファイルブラウザで画像を開いたとき、その画像のフォルダを本として、その画像のページから開く(環境設定「画像ファイルを開くとき」、
+            // 2026-10-24。FileBrowserImageFileOpening)。フォルダは直下に画像があるので必ず本になる ―― 下調べ(`open(urls:)`)は要らない。
+            // 同じフォルダの本を別のウインドウで開いていれば、そちらを前へ出す(ページはそのまま。`open(request:)` の重複の判定)。
+            appState.opening.open(request: BookOpenRequest(folder, initialPagePath: page.path), intent: intent)
         } else if let intent {
             appState.opening.open(url: entry.url, intent: intent)
         } else {
@@ -131,14 +134,6 @@ final class FileBrowserActions {
         )
     }
 
-    /// 本・画像のファイル 1 つを開く要求(新しいタブ・ウインドウへ渡す。画像は `imageFileTarget` のとおり)。
-    private func bookRequest(forFile entry: FileBrowserEntry) -> BookOpenRequest {
-        if case .folder(let folder, let page)? = imageFileTarget(for: entry) {
-            return BookOpenRequest(folder, initialPagePath: page.path)
-        }
-        return BookOpenRequest(entry.url)
-    }
-
     /// 記号リンク・エイリアスなら解けている先の項目、それ以外はそのまま(`FileBrowserState.effective`)。淡色の判定と操作の相手はこれで見る
     /// (Finder と同じく、リンクは先の項目として扱う。docs/15「記号リンクとエイリアスの先」)。
     func effective(_ entry: FileBrowserEntry) -> FileBrowserEntry {
@@ -148,7 +143,7 @@ final class FileBrowserActions {
     /// フォルダを開く。画像フォルダを本として開く側のときだけ、画像フォルダかどうかをここで1回だけ調べる
     /// (一覧の読み込みでは子フォルダの中を見ない。FileBrowserEntryの型コメント)。中へ移動する側なら調べずにすぐ移動する
     /// (既定のダブルクリックに待ちを足さない)。
-    /// - Parameter inheritedIntent: リンクの先として開くとき、リンクを解き始めたときに進めた開く意図(`openLink` → `openResolved`)。
+    /// - Parameter inheritedIntent: リンクの先として開くとき、リンクを解き始めたときに進めた開く意図(`openLink`)。
     ///   渡されたらそれを引き継ぎ、新しく進めない(2026-10-04 のレビューの RC-1 ―― 以前はここで新しい意図を取ったので、リンクを
     ///   解く間に後から頼まれた本に勝ち、画像フォルダがその本を置き換える・確かめを待っているその本を捨てさせていた)。
     ///
@@ -179,8 +174,15 @@ final class FileBrowserActions {
         if entry.isNavigableFolder {
             BookWindowOpener.openFolder(entry.url, to: destination, from: appState, openWindow: openWindow)
         } else if entry.opensAsBook {
+            // 本・画像のファイル 1 つを開く要求(新しいタブ・ウインドウへ渡す。画像は `imageFileTarget` のとおり)。
+            let bookRequest: BookOpenRequest
+            if case .folder(let folder, let page)? = imageFileTarget(for: entry) {
+                bookRequest = BookOpenRequest(folder, initialPagePath: page.path)
+            } else {
+                bookRequest = BookOpenRequest(entry.url)
+            }
             BookWindowOpener.open(
-                bookRequest(forFile: entry), to: destination, from: appState,
+                bookRequest, to: destination, from: appState,
                 launchCoordinator: launchCoordinator, openWindow: openWindow
             )
         }
@@ -280,34 +282,24 @@ final class FileBrowserActions {
     /// 読んだときに一緒に求めた値(`FileBrowserState.isCurrentFolderWritable`)だけを見る ―― ここではファイルに触らない。ほかのフォルダの
     /// 項目(ツリーの行・最近の項目)は淡色にしないが、入口とエンジンが断る。
     func canChange(_ entries: [FileBrowserEntry]) -> Bool {
-        canWrite(entries) && !isOpenInViewer(entries) && !containsMountPoint(entries)
-            && !entries.contains { FileItems.isProtectedLocation($0.url) } && !isInUnwritableFolder(entries)
-    }
-
-    /// どれかが、中身を変えられない表示中のフォルダの中の項目か(`canChange`)。
-    func isInUnwritableFolder(_ entries: [FileBrowserEntry]) -> Bool {
-        guard let state, !state.isCurrentFolderWritable, let folder = state.currentFolder else { return false }
-        let folderID = FileBrowserState.id(for: folder)
-        return entries.contains { FileBrowserState.id(for: $0.url.deletingLastPathComponent()) == folderID }
-    }
-
-    /// どれかがマウントポイントそのものか、配下にマウントポイントを含むか(`canChange`)。
-    func containsMountPoint(_ entries: [FileBrowserEntry]) -> Bool {
+        guard canWrite(entries) else { return false }
+        // どれかがビューアで開いている本(またはそれを含む・その中にある)か。`FileBrowserOperations.openBookConflict` と同じ判定。
+        if let operations = state?.operations,
+           FileBrowserOperations.openBookConflict(among: entries.map(\.url), openBookPaths: operations.openBookPaths) != nil { return false }
+        // どれかがマウントポイントそのものか、配下にマウントポイントを含むか。
         let mounts = FileSystem.volumes()
-        return entries.contains { FileItems.containsMountPoint(path: $0.url.path, mounts: mounts) }
+        if entries.contains(where: {
+            FileItems.containsMountPoint(path: $0.url.path, mounts: mounts) || FileItems.isProtectedLocation($0.url)
+        }) { return false }
+        // どれかが、中身を変えられない表示中のフォルダの中の項目か。
+        guard let state, !state.isCurrentFolderWritable, let folder = state.currentFolder else { return true }
+        let folderID = FileBrowserState.id(for: folder)
+        return !entries.contains { FileBrowserState.id(for: $0.url.deletingLastPathComponent()) == folderID }
     }
 
     /// 読み取り専用モードでなく、運べる項目か(圧縮・展開の前提。元のファイルは変えないので、開いている本でもよい)。
     private func canWrite(_ entries: [FileBrowserEntry]) -> Bool {
         allowsFileChanges && canModify(entries)
-    }
-
-    /// どれかがビューアで開いている本(またはそれを含む・その中にある)か。`FileBrowserOperations.openBookConflict` と同じ判定。
-    func isOpenInViewer(_ entries: [FileBrowserEntry]) -> Bool {
-        guard let operations = state?.operations else { return false }
-        return FileBrowserOperations.openBookConflict(
-            among: entries.map(\.url), openBookPaths: operations.openBookPaths
-        ) != nil
     }
 
     func copy(_ entries: [FileBrowserEntry]) {
@@ -324,7 +316,15 @@ final class FileBrowserActions {
     }
 
     func copyPathnames(_ entries: [FileBrowserEntry]) {
-        state?.operations.copyPathnames(entries)
+        // ⌥⌘C / 右クリックで ⌥ を押している間の「パス名をコピー」(Finder と同じ。2026-09-21)。パスを文字列で載せる ――
+        // 複数なら 1 行に 1 つ。ファイルには触らないので読み取り専用の間も使え、ボリュームのパスも載せる。ファイルの参照は
+        // 載せない(ペーストは淡色になる)ので、前のカットの覚えも捨てる。
+        guard let state, !entries.isEmpty else { return }
+        let pasteboard = state.operations.pasteboard
+        pasteboard.clearContents()
+        pasteboard.setString(FileBrowserOperations.pathnames(of: entries.map(\.url)), forType: .string)
+        state.cutClipboard.set([], on: pasteboard)
+        state.refreshPasteboardState()
     }
 
     func canPaste(into folder: URL?) -> Bool {
@@ -359,11 +359,6 @@ final class FileBrowserActions {
     func deleteImmediately(_ entries: [FileBrowserEntry]) {
         guard canChange(entries) else { return }
         state?.operations.deleteImmediately(entries)
-    }
-
-    func newFolder(in folder: URL?) {
-        guard canCreateFolder(in: folder), let folder else { return }
-        state?.operations.newFolder(in: folder)
     }
 
     /// 「エイリアスを作成」できるか(2026-10-01)。作る場所は項目の隣なので、圧縮と同じく同じフォルダの項目だけ・ボリュームそのものは
@@ -445,53 +440,6 @@ final class FileBrowserActions {
 
     // MARK: - アクセス権・よく使う項目
 
-    /// いま見ようとしているフォルダの読み取りを許可してもらう(FolderAccessStore.requestAccess)。
-    func requestAccessToCurrentFolder() {
-        guard let state, let folder = state.currentFolder else { return }
-        folderAccess?.requestAccess(
-            toShow: folder, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, in: appState?.opening
-        ) { state.reload() }
-    }
-
-    /// よく使う項目に足す(「＋」)。選んだフォルダの読み取りも同時に許可される
-    /// (FavoriteLocationStoreの型コメント)。
-    func addFavoriteLocation() {
-        guard allowsSaving else { return }
-        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        let panel = ChoosingPanel.open(
-            .folders,
-            prompt: locale.text("Add"),
-            message: locale.text("Choose a folder to add to Favorite Locations."),
-            startingAt: favoriteLocationPanelStartDirectory()
-        )
-        // 操作されたウインドウのシート(2026-09-27。WindowSheet)。その間にファイルブラウザ機能が切られていたら足さない。
-        WindowSheet.beginChoosing(panel) { [self] urls in
-            guard let granted = urls?.first,
-                  preferences?.fileBrowserFeatureEnabled ?? true else { return }
-            let panelDirectory = panel.directoryURL
-            Task {
-                await folderAccess?.add(url: granted)
-                // 許可の追加を待つ間にファイルブラウザ機能が切られていたら足さない(許可は機能のものではないので残す)。
-                guard preferences?.fileBrowserFeatureEnabled ?? true else { return }
-                favoriteLocations?.add(granted)
-                state?.navigate(to: granted)
-                // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
-                // 何も選ばずに「追加」したなら FolderB の中から。
-                // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
-                // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
-                state?.lastAddedFavoriteLocation = PanelPlace(chosen: granted, seen: panelDirectory)
-            }
-        }
-    }
-
-    /// 「＋」のパネルをどこから始めるか。基本は一覧で見ているフォルダ。ただし直前の「＋」で足したフォルダへ移動したまま
-    /// なら、そのときパネルを閉じた場所から始める ―― FolderA の中で FolderB を選んで足した後、次の「＋」が FolderB の
-    /// 中で開かないように(FileBrowserState.lastAddedFavoriteLocation)。一覧を別の場所へ動かしたら今のフォルダに戻る。
-    private func favoriteLocationPanelStartDirectory() -> URL? {
-        guard let folder = state?.currentFolder else { return nil }
-        return state?.lastAddedFavoriteLocation?.startDirectory(for: folder) ?? folder
-    }
-
     /// 右クリックの「よく使う項目に登録」(2026-09-14、ユーザー要望)。まだ登録していないフォルダがあるときだけ押せる
     /// (全部登録済みなら淡色)。フォルダだけ(ファイルが混ざったら淡色)。
     func canAddToFavoriteLocations(_ entries: [FileBrowserEntry]) -> Bool {
@@ -506,18 +454,6 @@ final class FileBrowserActions {
     func addToFavoriteLocations(_ entries: [FileBrowserEntry]) {
         guard canAddToFavoriteLocations(entries) else { return }
         for entry in entries { favoriteLocations?.add(entry.url) }
-    }
-
-    func removeFavoriteLocation(id: UUID) {
-        guard allowsSaving else { return }
-        favoriteLocations?.remove(id: id)
-    }
-
-    /// ツリーのドラッグでよく使う項目を並べ替える(2026-09-14、ユーザー要望)。登録・削除と同じく、並びも保存されるので
-    /// シークレットウインドウでは断る。読み取り専用モードとは関係しない(ファイルは変わらない)。
-    func moveFavoriteLocation(id: UUID, to destination: Int) {
-        guard allowsSaving else { return }
-        favoriteLocations?.move(id: id, to: destination)
     }
 
     // MARK: - 下請け
@@ -549,26 +485,20 @@ final class FileBrowserActions {
                 NSWorkspace.shared.openWithoutWaiting(link)
                 return
             }
-            await self.openResolved(target.entry, fromMenu: fromMenu, intent: intent)?.value
+            // 解けた先を、その項目を選んで開いたのと同じ場合分けで開く(フォルダは中へ ―― 画像フォルダの開き方の設定に従う、本と画像は
+            // qooViewer、アプリなどそれ以外は既定のアプリ = アプリは起動)。
+            //   (フォルダの中へ移る・既定のアプリで開くのはこの窓の本と競わないので見ない)。先がフォルダなら `openFolder` へ引き継ぐ ――
+            //   そこで新しく取ると、リンクを解く間に後から頼まれた本に勝ってしまう(2026-10-04 のレビューの RC-1)。
+            let resolved = target.entry
+            if resolved.isNavigableFolder {
+                await self.openFolder(resolved, fromMenu: fromMenu, inheritedIntent: intent)?.value
+            } else if resolved.opensAsBook {
+                guard let appState = self.appState, let intent, appState.opening.isStillWanted(intent) else { return }
+                self.openBookFile(resolved, intent: intent)
+            } else {
+                NSWorkspace.shared.openWithoutWaiting(resolved.url)
+            }
         }
-    }
-
-    /// 解けた先を、その項目を選んで開いたのと同じ場合分けで開く(フォルダは中へ ―― 画像フォルダの開き方の設定に従う、本と画像は
-    /// qooViewer、アプリなどそれ以外は既定のアプリ = アプリは起動)。
-    /// - Parameter intent: リンクを解き始めたときの開く意図。本を開くとき(先が本・画像、先が画像フォルダで本として開く側)に照合する
-    ///   (フォルダの中へ移る・既定のアプリで開くのはこの窓の本と競わないので見ない)。先がフォルダなら `openFolder` へ引き継ぐ ――
-    ///   そこで新しく取ると、リンクを解く間に後から頼まれた本に勝ってしまう(2026-10-04 のレビューの RC-1)。
-    private func openResolved(_ target: FileBrowserEntry, fromMenu: Bool, intent: BookOpening.Intent?) -> Task<Void, Never>? {
-        if target.isNavigableFolder {
-            return openFolder(target, fromMenu: fromMenu, inheritedIntent: intent)
-        }
-        if target.opensAsBook {
-            guard let appState, let intent, appState.opening.isStillWanted(intent) else { return nil }
-            openBookFile(target, intent: intent)
-        } else {
-            NSWorkspace.shared.openWithoutWaiting(target.url)
-        }
-        return nil
     }
 
     /// ツリーの行の Return(2026-09-30、ユーザー要望。docs/15「ツリーの Return」)。右ペインの Return と同じ設定
@@ -885,23 +815,7 @@ enum FileBrowserMenuCommand {
     static func groups(
         for kind: FileBrowserMenuKind, includesLibrary: Bool = true, includesSmartLibrary: Bool = true
     ) -> [[FileBrowserMenuCommand]] {
-        let groups = allGroups(for: kind)
-        guard !includesLibrary || !includesSmartLibrary else { return groups }
-        return groups
-            .map { group in
-                group.filter { command in
-                    switch command {
-                    case .createCollection, .addToCollection: includesLibrary
-                    case .addToSmartLibrary: includesSmartLibrary
-                    default: true
-                    }
-                }
-            }
-            .filter { !$0.isEmpty }
-    }
-
-    private static func allGroups(for kind: FileBrowserMenuKind) -> [[FileBrowserMenuCommand]] {
-        switch kind {
+        let groups: [[FileBrowserMenuCommand]] = switch kind {
         case .folder, .tree:
             // ツリーの行も、同じフォルダなら右ペインのフォルダと同じメニューにする(2026-10-04、ユーザー要望)。コピー・カットはツリーの
             // キー ⌘C / ⌘X と揃えた。根の行はカット・ゴミ箱に入れる(⌥ ですぐに削除)・名前を変更・クイックルック・メタデータの編集を淡色に
@@ -930,6 +844,18 @@ enum FileBrowserMenuCommand {
             // 「表示」「表示順序」のサブメニューは組む側が足す(FileBrowserMenuBuilder)。
             [[.paste, .newFolder]]
         }
+        guard !includesLibrary || !includesSmartLibrary else { return groups }
+        return groups
+            .map { group in
+                group.filter { command in
+                    switch command {
+                    case .createCollection, .addToCollection: includesLibrary
+                    case .addToSmartLibrary: includesSmartLibrary
+                    default: true
+                    }
+                }
+            }
+            .filter { !$0.isEmpty }
     }
 
     /// 右クリックメニューを開いたまま ⌥ を押している間、この項目と入れ替わる項目(Finder と同じ。2026-09-21)。
@@ -1094,7 +1020,7 @@ enum FileBrowserMenuCommand {
         case .addToSmartLibrary:
             return actions.canAddToSmartLibrary(entries)
         case .autoRename:
-            // 親はフォルダ 1 つ・保存できるウインドウなら開ける。中の項目は autoRenameMenuNodes が 1 つずつ決める(2026-09-19)。
+            // 親はフォルダ 1 つ・保存できるウインドウなら開ける。中の項目は dynamicChildren が 1 つずつ決める(2026-09-19)。
             return actions.canShowAutoRenameMenu(entries)
         case .showInFinder, .getInfo:
             return !entries.isEmpty
@@ -1141,7 +1067,8 @@ enum FileBrowserMenuCommand {
         case .copyPathname: actions.copyPathnames(entries)
         case .cut: actions.cut(entries)
         case .paste: actions.paste(into: context.folder)
-        case .newFolder: actions.newFolder(in: context.folder)
+        case .newFolder:
+            if let folder = context.folder, actions.canCreateFolder(in: folder) { actions.state?.operations.newFolder(in: folder) }
         case .moveToTrash: actions.moveToTrash(entries)
         case .deleteImmediately: actions.deleteImmediately(entries)
         case .addToFavoriteLocations: actions.addToFavoriteLocations(entries)

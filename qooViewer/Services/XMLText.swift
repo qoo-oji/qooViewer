@@ -19,21 +19,24 @@ nonisolated extension String {
             case "\"": result += "&quot;"
             case "'": result += "&apos;"
             default:
-                guard Self.isAllowedInXML(scalar) else { continue }
+                // XML 1.0のChar生成規則で許される文字かどうか。
+                let isAllowedInXML: Bool
+                switch scalar.value {
+                case 0x9, 0xA, 0xD:
+                    isAllowedInXML = true
+                case 0x20...0xD7FF:
+                    isAllowedInXML = true
+                case 0xE000...0xFFFD:
+                    isAllowedInXML = true
+                case 0x10000...0x10FFFF:
+                    isAllowedInXML = true
+                default:
+                    isAllowedInXML = false
+                }
+                guard isAllowedInXML else { continue }
                 result.unicodeScalars.append(scalar)
             }
         }
         return result
-    }
-
-    /// XML 1.0のChar生成規則で許される文字かどうか。
-    private static func isAllowedInXML(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
-        case 0x9, 0xA, 0xD: return true
-        case 0x20...0xD7FF: return true
-        case 0xE000...0xFFFD: return true
-        case 0x10000...0x10FFFF: return true
-        default: return false
-        }
     }
 }

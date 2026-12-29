@@ -76,7 +76,14 @@ struct TickMarkSlider: NSViewRepresentable {
         slider.trackFillColor = trackFillColor
         slider.tickValues = tickValues
         slider.quantize = { [range, step] raw in
-            Self.quantized(raw, in: range, step: step)
+            let quantized: Double
+            if step > 0 {
+                let snapped = (((raw - range.lowerBound) / step).rounded() * step) + range.lowerBound
+                quantized = range.clamping(snapped)
+            } else {
+                quantized = range.clamping(raw)
+            }
+            return quantized
         }
 
         let binding = _value
@@ -139,34 +146,13 @@ struct TickMarkSlider: NSViewRepresentable {
         guard range.lowerBound.isFinite, range.upperBound.isFinite, span.isFinite, span > 0, maximum >= 2 else { return [] }
         let step = step > 0 && step.isFinite ? step : span / 1000
 
-        guard let spacing = tickSpacing(span: span, step: step, maximum: maximum) else { return [] }
-
-        // 端の値が浮動小数の誤差で1本落ちないよう、刻みの1/1000だけ余裕を見る。
-        let slack = step / 1000
-        var values: [Double] = []
-        var index = (range.lowerBound / spacing).rounded(.up)
-        // 本数は多くても maximum(+ 端の余裕)。index が大きすぎて 1 を足しても変わらない値でも回り続けないよう、回数で止める。
-        for _ in 0..<(maximum + 2) {
-            let value = index * spacing
-            // 1 を足しても値が進まない(桁が足りない)なら、同じ値を並べずに止める。
-            if value > range.upperBound + slack || values.last.map({ value <= $0 }) == true { break }
-            if value >= range.lowerBound - slack {
-                values.append(range.clamping(value))
-            }
-            index += 1
-        }
-        return values.count >= 2 ? values : []
-    }
-
-    /// 目盛りの間隔。丸い数の候補を細かい方から見て、本数が収まる最初のものを採る。
-    private static func tickSpacing(span: Double, step: Double, maximum: Int) -> Double? {
+        // 目盛りの間隔。丸い数の候補を細かい方から見て、本数が収まる最初のものを採る。
         func fits(_ spacing: Double) -> Bool {
             // Int へ変える前に大きさを見る(巨大な範囲で Int の変換がトラップしないように)。
             let intervals = (span / spacing).rounded(.down)
             guard intervals.isFinite, intervals + 1 <= Double(maximum) else { return false }
             return Int(intervals) + 1 >= 2
         }
-
         // 1・2・5の10の冪倍。2.5系(0.25や25)は入れない ―― 間隔は「きりのいい数字」である
         // ことが目盛りらしさそのものなので、候補を丸い数だけに絞る(ユーザーの指摘)。
         // 刻みの整数倍でないものも、目盛りが止まれない値の上に載ってしまうので捨てる
@@ -189,16 +175,24 @@ struct TickMarkSlider: NSViewRepresentable {
                 .map { step * pow(2.0, Double($0)) }
                 .filter { $0 <= span }
         }
+        let tickSpacing: Double? = candidates.sorted().first(where: fits)
+        guard let spacing = tickSpacing else { return [] }
 
-        return candidates.sorted().first(where: fits)
-    }
-
-    private static func quantized(_ raw: Double, in range: ClosedRange<Double>, step: Double) -> Double {
-        guard step > 0 else {
-            return range.clamping(raw)
+        // 端の値が浮動小数の誤差で1本落ちないよう、刻みの1/1000だけ余裕を見る。
+        let slack = step / 1000
+        var values: [Double] = []
+        var index = (range.lowerBound / spacing).rounded(.up)
+        // 本数は多くても maximum(+ 端の余裕)。index が大きすぎて 1 を足しても変わらない値でも回り続けないよう、回数で止める。
+        for _ in 0..<(maximum + 2) {
+            let value = index * spacing
+            // 1 を足しても値が進まない(桁が足りない)なら、同じ値を並べずに止める。
+            if value > range.upperBound + slack || values.last.map({ value <= $0 }) == true { break }
+            if value >= range.lowerBound - slack {
+                values.append(range.clamping(value))
+            }
+            index += 1
         }
-        let snapped = (((raw - range.lowerBound) / step).rounded() * step) + range.lowerBound
-        return range.clamping(snapped)
+        return values.count >= 2 ? values : []
     }
 }
 
@@ -238,17 +232,13 @@ final class TickMarkSliderView: NSSlider {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        drawTickMarks()
-    }
-
-    /// 目盛りを描く。位置と見た目は`NSSlider`自身の目盛り(`numberOfTickMarks`)を実測して
-    /// 合わせてある ―― 本数だけが違う同じ物に見えるようにするため。
-    ///
-    /// 実測値(macOS 27、太さ`.regular`、幅300ptのスライダー):
-    /// - つまみの中心は`barRect.minX + つまみの幅/2`から`barRect.maxX - つまみの幅/2`まで動く
-    /// - 目盛りはその範囲を等分した位置に、直径2ptの丸で描かれる
-    /// - 縦はバーの下端から3pt下(スライダー本来の高さ16ptの、下2pt)
-    private func drawTickMarks() {
+        // 目盛りを描く。位置と見た目は`NSSlider`自身の目盛り(`numberOfTickMarks`)を実測して
+        // 合わせてある ―― 本数だけが違う同じ物に見えるようにするため。
+        //
+        // 実測値(macOS 27、太さ`.regular`、幅300ptのスライダー):
+        // - つまみの中心は`barRect.minX + つまみの幅/2`から`barRect.maxX - つまみの幅/2`まで動く
+        // - 目盛りはその範囲を等分した位置に、直径2ptの丸で描かれる
+        // - 縦はバーの下端から3pt下(スライダー本来の高さ16ptの、下2pt)
         guard tickValues.count >= 2,
               let cell = cell as? NSSliderCell,
               maxValue > minValue

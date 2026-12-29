@@ -83,8 +83,8 @@ final class MetadataGenerator {
     private var tail: Task<Void, Never>?
     /// まだ始まっていない回が並んでいる(続けて頼まれても 1 回)。
     private var isQueued = false
-    private var scheduled: Task<Void, Never>?
-    private var subscriptions: Set<AnyCancellable> = []
+    var scheduled: Task<Void, Never>?
+    var subscriptions: Set<AnyCancellable> = []
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, corpusStore: MetadataCorpusStore,
          secretFolders: SecretFolderStore? = nil,
@@ -129,12 +129,6 @@ final class MetadataGenerator {
         schedule(delay: initialDelay)
     }
 
-    func stop() {
-        subscriptions = []
-        scheduled?.cancel()
-        scheduled = nil
-    }
-
     /// 本を開いた(記録の残るウインドウで)。その本は記録どおりの場所にある。行を作るときは、その URL から本の場所の手がかり
     /// (ブックマークと識別子)も持たせる(アプリの外で名前を変えても行が付いていけるように。以前の `registerParsed` と同じ)。
     ///
@@ -143,7 +137,21 @@ final class MetadataGenerator {
     func noteBookOpened(_ bookID: String, anchors: BookRowAnchors? = nil) {
         verified.insert(bookID)
         absent.remove(bookID)
-        if let anchors { rememberSourceAnchors(anchors, for: bookID) }
+        if let anchors {
+            // 開いた本の手がかりを覚える。**数に上限を設ける**(2026-10-25 のリークの点検。以前は開いた本ごとに、起動の間ずっと増えた ――
+            // 1 冊につきセキュリティスコープ付きのブックマーク 0.5〜2KB)。手がかりは行が無い本の行を作るときに使い、行のある本でも
+            // 「メタデータを削除」の後にメタデータの編集ウインドウから作り直すときに使う(レビューで指摘 ―― 行のある本の分を持たないと、
+            // 作り直した行が手がかり無しになり、次に開くまで外での改名に付いていけない)ので、上限を超えたら、まず行のある本の分から捨てる。
+            sourceAnchors[bookID] = anchors
+            if sourceAnchors.count > Self.sourceAnchorsLimit {
+                let registered = sourceAnchors.keys.filter { $0 != bookID && metadataStore.isRegistered(bookID: $0) }
+                for id in registered.prefix(sourceAnchors.count - Self.sourceAnchorsLimit) { sourceAnchors.removeValue(forKey: id) }
+                while sourceAnchors.count > Self.sourceAnchorsLimit,
+                      let id = sourceAnchors.keys.first(where: { $0 != bookID }) {
+                    sourceAnchors.removeValue(forKey: id)
+                }
+            }
+        }
         // もう並べていて行もある本(2 度目以降に開いた本のほとんど)なら、回を頼まない(2026-09-25 の監査)。この本が加わっても
         // 母体・並び・入力・書くものは変わらない(並べている本は「確かめた」かどうかに関わらず並ぶ。行の中身が変われば
         // `bookMetadataDidChange` が回を頼む)のに、1 回ぶん(DB の全行の読み出し 2〜3 回・知っている本の収集・書く前の全冊の
@@ -189,23 +197,8 @@ final class MetadataGenerator {
 
     /// 開いた本の場所の手がかり(行を作るときに渡す)。
     private var sourceAnchors: [String: BookRowAnchors] = [:]
-    /// 持っておく手がかりの数の上限(`rememberSourceAnchors`)。
+    /// 持っておく手がかりの数の上限(`noteBookOpened`)。
     static let sourceAnchorsLimit = 256
-
-    /// 開いた本の手がかりを覚える。**数に上限を設ける**(2026-10-25 のリークの点検。以前は開いた本ごとに、起動の間ずっと増えた ――
-    /// 1 冊につきセキュリティスコープ付きのブックマーク 0.5〜2KB)。手がかりは行が無い本の行を作るときに使い、行のある本でも
-    /// 「メタデータを削除」の後にメタデータの編集ウインドウから作り直すときに使う(レビューで指摘 ―― 行のある本の分を持たないと、
-    /// 作り直した行が手がかり無しになり、次に開くまで外での改名に付いていけない)ので、上限を超えたら、まず行のある本の分から捨てる。
-    private func rememberSourceAnchors(_ anchors: BookRowAnchors, for bookID: String) {
-        sourceAnchors[bookID] = anchors
-        guard sourceAnchors.count > Self.sourceAnchorsLimit else { return }
-        let registered = sourceAnchors.keys.filter { $0 != bookID && metadataStore.isRegistered(bookID: $0) }
-        for id in registered.prefix(sourceAnchors.count - Self.sourceAnchorsLimit) { sourceAnchors.removeValue(forKey: id) }
-        while sourceAnchors.count > Self.sourceAnchorsLimit,
-              let id = sourceAnchors.keys.first(where: { $0 != bookID }) {
-            sourceAnchors.removeValue(forKey: id)
-        }
-    }
     /// この起動で利用者が消した本のうち、次の回で登録し直す本(開き直した・メタデータの編集ウインドウを開き直した)。
     /// ほかの契機(知らせ・規則の変更)では、消した本を作り直さない(消したそばから戻らないように)。
     private var reregistering: Set<String> = []
@@ -259,137 +252,127 @@ final class MetadataGenerator {
             await previous?.value
             guard let self else { return }
             self.isQueued = false
-            await self.run()
-        }
-    }
+            let relocations = relocations
+            let rules = self.rulesStore.rules
+            let sameRules = index != nil && self.indexRulesHash == rules.contentHash
+            var records = self.metadataStore.allRecords()
+            let smart = self.corpusStore.smartLibraryBookIDs
+            var corpus = self.knownBooks()
+            corpus.formUnion(self.corpusStore.collectionBookIDs)
+            corpus.formUnion(smart)
+            corpus.formUnion(records.keys)
+            corpus.formUnion(self.verified)
+            if let secretFolders { corpus = corpus.filter { !secretFolders.contains(path: $0) } }
 
-    // MARK: - 1 回ぶん
-
-    private func run() async {
-        let relocations = relocations
-        let rules = rulesStore.rules
-        let sameRules = index != nil && indexRulesHash == rules.contentHash
-        var records = metadataStore.allRecords()
-        let smart = corpusStore.smartLibraryBookIDs
-        var corpus = knownBooks()
-        corpus.formUnion(corpusStore.collectionBookIDs)
-        corpus.formUnion(smart)
-        corpus.formUnion(records.keys)
-        corpus.formUnion(verified)
-        if let secretFolders { corpus = corpus.filter { !secretFolders.contains(path: $0) } }
-
-        // 行の無い本は、記録どおりの場所にあるかを確かめてから(1 冊につき起動中に 1 度)。
-        let toProbe = corpus.filter {
-            records[$0] == nil && !smart.contains($0) && !verified.contains($0) && !absent.contains($0)
-        }
-        if !toProbe.isEmpty {
-            // 応答しなかった本は答えに無い(次の契機でもう一度確かめる)。
-            let found = await probe(toProbe.sorted())
-            guard relocations == self.relocations else { return enqueue() }
-            for (bookID, exists) in found {
-                if exists { verified.insert(bookID) } else { absent.insert(bookID) }
+            // 行の無い本は、記録どおりの場所にあるかを確かめてから(1 冊につき起動中に 1 度)。
+            let toProbe = corpus.filter {
+                records[$0] == nil && !smart.contains($0) && !self.verified.contains($0) && !self.absent.contains($0)
             }
-            records = metadataStore.allRecords()
-        }
-        // 登録し直す本は、この回の始めの分だけを片付ける(読んでいる間に頼まれた分は次の回へ残す。同じ監査の低 ――
-        // 以前は回の終わりに全部消していて、読んでいる間に開いた・編集ウインドウを開いた分の頼みが消えた)。
-        let reregisteringNow = reregistering
-        let deleted = metadataStore.deletedThisSession.subtracting(reregisteringNow)
-        let listed = corpus.filter { id in
-            records[id] != nil || ((smart.contains(id) || verified.contains(id)) && !deleted.contains(id))
-        }.sorted()
-
-        let previousInputs = sameRules ? inputs : [:]
-        let previousOverridden = sameRules ? overridden : []
-        let next = await Task.detached(priority: .userInitiated) {
-            Self.inputs(for: listed, records: records, reusing: previousInputs,
-                        previouslyOverridden: previousOverridden, rules: rules)
-        }.value
-
-        var nextProposals = sameRules ? proposals : [:]
-        var changed = Set<String>()
-        var isFull = false
-        do {
-            if sameRules, let index {
-                let changes = Self.changes(from: previousInputs, to: next)
-                if !changes.isEmpty {
-                    let delta = try await index.apply(changes)
-                    for proposal in delta.changed {
-                        nextProposals[proposal.id] = proposal
-                        changed.insert(proposal.id)
-                    }
-                    for id in delta.removedBooks {
-                        nextProposals[id] = nil
-                        changed.insert(id)
-                    }
+            if !toProbe.isEmpty {
+                // 応答しなかった本は答えに無い(次の契機でもう一度確かめる)。
+                let found = await self.probe(toProbe.sorted())
+                guard relocations == self.relocations else { return self.enqueue() }
+                for (bookID, exists) in found {
+                    if exists { self.verified.insert(bookID) } else { self.absent.insert(bookID) }
                 }
-            } else {
-                let index = ProposalIndex(rules: rules, dictionaries: MetadataRulesStore.dictionaries)
-                try await index.load(next.ordered)
-                nextProposals = Dictionary(await index.snapshot().proposals.map { ($0.id, $0) },
-                                           uniquingKeysWith: { _, b in b })
-                self.index = index
-                indexRulesHash = rules.contentHash
-                isFull = true
+                records = self.metadataStore.allRecords()
             }
-        } catch {
-            return
-        }
-        let previousListed = listedBookIDSet
-        let listedSet = Set(listed)
-        changed.formUnion(listedSet.symmetricDifference(previousListed))
-        inputs = next.byID
-        overridden = Set(next.byID.keys.filter { records[$0]?.ruleSet != nil })
-        // 書く形の控えは、読みが変わらなかった本のぶんを残す(全部を作り直した回は残さない)。
-        var keptValues = isFull ? [:] : proposalValues
-        for id in changed { keptValues[id] = nil }
-        proposals = nextProposals
-        proposalValues = keptValues
-        self.rules = rules
-        listedBookIDs = listed
-        listedBookIDSet = listedSet
+            // 登録し直す本は、この回の始めの分だけを片付ける(読んでいる間に頼まれた分は次の回へ残す。同じ監査の低 ――
+            // 以前は回の終わりに全部消していて、読んでいる間に開いた・編集ウインドウを開いた分の頼みが消えた)。
+            let reregisteringNow = self.reregistering
+            let deleted = self.metadataStore.deletedThisSession.subtracting(reregisteringNow)
+            let listed = corpus.filter { id in
+                records[id] != nil || ((smart.contains(id) || self.verified.contains(id)) && !deleted.contains(id))
+            }.sorted()
 
-        await write(listed: listed, snapshot: records, deleted: deleted, relocations: relocations)
-        if relocations == self.relocations { reregistering.subtract(reregisteringNow) } else { enqueue() }
-        hasCompletedRun = true
-        if isFull || !changed.isEmpty { updates.send(Update(changedIDs: changed, isFull: isFull)) }
-    }
+            let previousInputs = sameRules ? inputs : [:]
+            let previousOverridden = sameRules ? self.overridden : []
+            let next = await Task.detached(priority: .userInitiated) {
+                Self.inputs(for: listed, records: records, reusing: previousInputs,
+                            previouslyOverridden: previousOverridden, rules: rules)
+            }.value
 
-    /// 読みを DB へ書く。行の無い本は作り、ロックしていない行は値が違えば書き直す。**読んでいる間に行の形(ロック・直した欄・
-    /// ルールセット)が変わった本は書かない**(その変化で次の回が走り、新しい形で読み直す)。
-    private func write(listed: [String], snapshot: [String: BookMetadataRecord], deleted: Set<String>,
-                       relocations: UInt64) async {
-        let current = metadataStore.allRecords()
-        var entries: [BookMetadataStore.BatchEntry] = []
-        for id in listed {
-            guard let proposal = proposals[id] else { continue }
-            let values: BookMetadataValues
-            if let cached = proposalValues[id] {
-                values = cached
-            } else {
-                values = BookMetadataValues(proposal.metadata).trimmed
-                proposalValues[id] = values
+            var nextProposals = sameRules ? self.proposals : [:]
+            var changed = Set<String>()
+            var isFull = false
+            do {
+                if sameRules, let index {
+                    let changes = Self.changes(from: previousInputs, to: next)
+                    if !changes.isEmpty {
+                        let delta = try await index.apply(changes)
+                        for proposal in delta.changed {
+                            nextProposals[proposal.id] = proposal
+                            changed.insert(proposal.id)
+                        }
+                        for id in delta.removedBooks {
+                            nextProposals[id] = nil
+                            changed.insert(id)
+                        }
+                    }
+                } else {
+                    let index = ProposalIndex(rules: rules, dictionaries: MetadataRulesStore.dictionaries)
+                    try await index.load(next.ordered)
+                    nextProposals = Dictionary(await index.snapshot().proposals.map { ($0.id, $0) },
+                                               uniquingKeysWith: { _, b in b })
+                    self.index = index
+                    self.indexRulesHash = rules.contentHash
+                    isFull = true
+                }
+            } catch {
+                return
             }
-            // 書く瞬間にシークレットフォルダの中の本は記録しない(母体は記録の前に絞っているが、表示中の本は開いた後に入りうる)。
-            let recording = Recording.of(bookID: id, leavesNoRecord: false)
-            switch (snapshot[id], current[id]) {
-            case (nil, nil):
-                guard !values.isEmpty, !deleted.contains(id) else { continue }
-                entries.append(.init(bookID: id, values: values, anchors: sourceAnchors[id],
-                                     state: BookMetadataRowState(isLocked: false), recording: recording))
-            case let (before?, now?):
-                // 読みが空になっても行は消さない(空の値の書き込みは行の削除になり、直した欄・ルールセット・取り込みの印まで消えた。
-                // 2026-09-23 の 3 回目の監査の低)。
-                guard !values.isEmpty, !now.isLocked, now.rowState == before.rowState, now.values != values else { continue }
-                entries.append(.init(bookID: id, values: values, onlyIfUnlocked: true, recording: recording))
-            default:
-                continue
+            let previousListed = self.listedBookIDSet
+            let listedSet = Set(listed)
+            changed.formUnion(listedSet.symmetricDifference(previousListed))
+            inputs = next.byID
+            self.overridden = Set(next.byID.keys.filter { records[$0]?.ruleSet != nil })
+            // 書く形の控えは、読みが変わらなかった本のぶんを残す(全部を作り直した回は残さない)。
+            var keptValues = isFull ? [:] : self.proposalValues
+            for id in changed { keptValues[id] = nil }
+            self.proposals = nextProposals
+            self.proposalValues = keptValues
+            self.rules = rules
+            self.listedBookIDs = listed
+            self.listedBookIDSet = listedSet
+
+            // 読みを DB へ書く。行の無い本は作り、ロックしていない行は値が違えば書き直す。**読んでいる間に行の形(ロック・直した欄・
+            // ルールセット)が変わった本は書かない**(その変化で次の回が走り、新しい形で読み直す)。
+            let snapshot = records
+            let current = self.metadataStore.allRecords()
+            var entries: [BookMetadataStore.BatchEntry] = []
+            for id in listed {
+                guard let proposal = self.proposals[id] else { continue }
+                let values: BookMetadataValues
+                if let cached = self.proposalValues[id] {
+                    values = cached
+                } else {
+                    values = BookMetadataValues(proposal.metadata).trimmed
+                    self.proposalValues[id] = values
+                }
+                // 書く瞬間にシークレットフォルダの中の本は記録しない(母体は記録の前に絞っているが、表示中の本は開いた後に入りうる)。
+                let recording = Recording.of(bookID: id, leavesNoRecord: false)
+                switch (snapshot[id], current[id]) {
+                case (nil, nil):
+                    guard !values.isEmpty, !deleted.contains(id) else { continue }
+                    entries.append(.init(bookID: id, values: values, anchors: self.sourceAnchors[id],
+                                         state: BookMetadataRowState(isLocked: false), recording: recording))
+                case let (before?, now?):
+                    // 読みが空になっても行は消さない(空の値の書き込みは行の削除になり、直した欄・ルールセット・取り込みの印まで消えた。
+                    // 2026-09-23 の 3 回目の監査の低)。
+                    guard !values.isEmpty, !now.isLocked, now.rowState == before.rowState, now.values != values else { continue }
+                    entries.append(.init(bookID: id, values: values, onlyIfUnlocked: true, recording: recording))
+                default:
+                    continue
+                }
             }
-        }
-        await entries.forEachBatch(of: BookMetadataStore.registrationBatchSize, while: { relocations == self.relocations }) { batch in
-            isWriting = true
-            metadataStore.upsertAll(batch)
-            isWriting = false
+            await entries.forEachBatch(of: BookMetadataStore.registrationBatchSize, while: { relocations == self.relocations }) { batch in
+                self.isWriting = true
+                self.metadataStore.upsertAll(batch)
+                self.isWriting = false
+            }
+            if relocations == self.relocations { self.reregistering.subtract(reregisteringNow) } else { self.enqueue() }
+            self.hasCompletedRun = true
+            if isFull || !changed.isEmpty { self.updates.send(Update(changedIDs: changed, isFull: isFull)) }
         }
     }
 

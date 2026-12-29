@@ -78,7 +78,14 @@ private struct ShelfCoverExportContentView: View {
             }
 
             Button("Export Collection Covers…", systemImage: "square.and.arrow.up") {
-                exportButtonTapped()
+                let panel = ChoosingPanel.save(
+                    [.zip],
+                    name: locale.text("qooViewer Collection Covers.zip"),
+                    message: locale.text("Choose where to save the exported zip file.")
+                )
+                WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
+                    Task { await viewModel.export(to: url) }
+                }
             }
             .labelStyle(.titleAndIcon)
             .disabled(viewModel.selectedBookIDs.isEmpty || viewModel.isExporting)
@@ -117,18 +124,5 @@ private struct ShelfCoverExportContentView: View {
             .listColumn("book", min: Self.bookColumnMin, ideal: bookColumnWidth)
         }
         .id(didAutoSizeColumns)
-    }
-
-    // MARK: - 保存先を選ぶ
-
-    private func exportButtonTapped() {
-        let panel = ChoosingPanel.save(
-            [.zip],
-            name: locale.text("qooViewer Collection Covers.zip"),
-            message: locale.text("Choose where to save the exported zip file.")
-        )
-        WindowSheet.beginChoosing(panel, startingAt: .libraryIO) { url in
-            Task { await viewModel.export(to: url) }
-        }
     }
 }

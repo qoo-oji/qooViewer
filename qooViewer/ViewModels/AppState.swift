@@ -309,7 +309,7 @@ final class AppState: ObservableObject {
     /// 画面へは ContentView が環境値 `\.dataUndoStack` で配る。
     let dataUndo = DataUndoStack()
 
-    /// このウインドウへ落とされたファイル/フォルダの扱い(ウインドウ全体の受け口 ContentView.applyFileDropTarget と、ホームの
+    /// このウインドウへ落とされたファイル/フォルダの扱い(ウインドウ全体の受け口 ContentView.windowBody と、ホームの
     /// インスペクタの列の受け口 HomeInspectorDropDelegate が共有する。2026-09-30)。**いつでも開く**。
     ///
     /// 2026-12-05 までは、ホームが「編集モードの本棚」の間だけドロップを横取りしてコレクションへ登録していた
@@ -342,7 +342,7 @@ final class AppState: ObservableObject {
     /// どうか。常時表示中(hideSidePanel == false)はパネルが専用の領域を占めているだけで
     /// 本の上には重ならないため、この値はfalseになる。ViewerViewはtrueの間だけ、背後の本の
     /// ページ送り(スクロール/スワイプ/キーボード/コンテキストクリック)を無視する
-    /// (showThumbnailGridと同じ扱い。ViewerView.installScrollMonitor/installContextClickMonitor参照)。
+    /// (showThumbnailGridと同じ扱い。ViewerView.applyLifecycleHandlers参照)。
     var isSidePanelFloatingOverlay: Bool { hideSidePanel && edgeReveal.isShown(.sidePanel) }
 
     /// ホバーで浮かせているサイドパネルの、スクリーン座標系での現在のフレーム
@@ -350,7 +350,7 @@ final class AppState: ObservableObject {
     ///
     /// ページ一覧パネルを閉じるクリックの判定が、「画像表示エリアの上のクリック」から
     /// **その上に浮いているサイドパネルへのクリック**を除くために使う
-    /// (ViewerView.installThumbnailGridDismissMonitorIfNeeded参照)。浮かせている間は
+    /// (ViewerView.applyLifecycleHandlers参照)。浮かせている間は
     /// パネルが画像表示エリアに重なるので、座標だけではどちらへのクリックか区別できない。
     ///
     /// `@Published`にしていないのは、この値を読むのがNSEventモニタのクロージャだけで、
@@ -363,7 +363,7 @@ final class AppState: ObservableObject {
     /// 表示していない間は`.zero`(ContentViewが表示中だけ報告し、消えるときに戻す)。
     ///
     /// ビューアのスクロール/スワイプによるページ送りから、**パネルの上での操作**を除くために
-    /// 使う(ViewerView.installScrollMonitor参照。ユーザー報告: 一覧の上でホイールを回すと、
+    /// 使う(ViewerView.applyLifecycleHandlers参照。ユーザー報告: 一覧の上でホイールを回すと、
     /// 一覧のスクロールと同時にページ送りまで起きてしまう)。浮かせているパネル
     /// (sidePanelScreenFrame)の側は、isSidePanelFloatingOverlayによる全体のガードで既に
     /// 除かれているため、ここで見るのは常時表示のときだけでよい。
@@ -554,10 +554,6 @@ final class AppState: ObservableObject {
     /// 無条件に代入するとこの AppState を購読している ContentView を何度も再評価させる。
     func updateMenu(_ change: (inout MenuCheckmarkState) -> Void) {
         change(&liveMenu)
-        publishMenu()
-    }
-
-    private func publishMenu() {
         MenuBarMenuGate.shared.run(menuGateKey("menu")) { [weak self] in
             guard let self, self.menu != self.liveMenu else { return }
             self.menu = self.liveMenu
@@ -802,7 +798,7 @@ final class AppState: ObservableObject {
     ///
     /// ■ アクセス権
     /// サンドボックスでは、画像を直接渡されてもその1枚ぶんの権限しか無く、親フォルダの列挙は
-    /// できない。権限が無いまま開くとBookLoader.loadFolderが1枚も見つけられずnoPages
+    /// できない。権限が無いまま開くとBookLoader.loadが1枚も見つけられずnoPages
     /// (=「対応する画像が見つかりません」)になり、原因が分からないエラーになってしまうため、
     /// **開く前に**許可を確認し、無ければパネルを出す。キャンセルされたら何もしない。
     func openAllImagesInCurrentFolder() {
@@ -818,7 +814,7 @@ final class AppState: ObservableObject {
             guard await ensureAccess(toFolder: folderURL, message: accessMessage) else { return }
             // パネルはシートなので、その間にメニューバーから別の本へ移っていれば何もしない(置き換える先が違う)。
             guard currentBook?.id == bookID, opening.isStillWanted(intent) else { return }
-            // フォルダの本のidはフォルダのパスそのもの(BookLoader.loadFolder)なので、
+            // フォルダの本のidはフォルダのパスそのもの(BookLoader.load)なので、
             // 開く前に着地先(pendingInitialPage)の宛先を確定できる。要求に載せ、読み込みを始めるところで積む
             // (BookOpenRequest.initialPagePath。2026-10-24 まではここで直接積んでいた)。
             // 今見ているページへ着地させるpendingInitialPageはこのAppStateに積むので、
@@ -930,18 +926,6 @@ final class AppState: ObservableObject {
         return (preferences?.libraryFeatureEnabled ?? false) && book.canBeReopened && recording(forBookID: book.id) == .kept
     }
 
-    /// 開いている本をコレクションへ登録し、結果をビューアのトーストに出す(2026-09-23、利用者の指示)。
-    @discardableResult
-    func addCurrentBook(toCollection collectionID: UUID, using adding: CollectionAddingContext) -> Task<Void, Never>? {
-        guard canAddCurrentBookToCollection, let url = currentBook?.sourceURL else { return nil }
-        // シークレットフォルダかどうかは、淡色の判定(上の canAddCurrentBookToCollection)で決めた値を渡す(2026-10-04 の監査 X-8・
-        // 決定 10 の (a) ―― 淡色と登録の判定を食い違わせない)。2026-12-16(要求 Q38・決定 A)から淡色も書く瞬間の一覧で決めるので、
-        // 開いた後にそのフォルダをシークレットフォルダへ足すと、その時から淡色になる。
-        return adding.add([url], to: collectionID, in: opening, decidedNotSecret: [url.path]) { [weak self] message in
-            self?.postViewerNotice(message)
-        }
-    }
-
     /// - Parameter shownURL: 相手にする本の場所。メニューバーは画面に出ている本(`menu.shownBook.sourceURL`)を渡す(レビュー R5-3)。
     ///   nil なら `currentBook`。
     func revealCurrentBookInFinder(_ shownURL: URL? = nil) {
@@ -1028,7 +1012,7 @@ struct MenuCheckmarkState: Equatable {
     var shownBook = MenuShownBook()
     var viewer = ViewerMenuState()
     /// 表示中の見開き(起点のページと相方のページ)のどちらかにブックマークがあるか。編集メニューの「このページをブックマークに
-    /// 追加/から削除」の文言はこちら ―― 押したときの動き(`ViewerView.toggleCurrentPageBookmark`)とツールバー・右クリックは
+    /// 追加/から削除」の文言はこちら ―― 押したときの動き(`ViewerView.perform`)とツールバー・右クリックは
     /// 相方も数える(利用者の要望)。以前はメニューの写しだけ起点のページしか見ず、相方だけにブックマークがあると「追加」と
     /// 出したまま相方のブックマークを消した(2026-10-04 の監査 V-3)。
     ///

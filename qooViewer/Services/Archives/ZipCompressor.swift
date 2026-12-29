@@ -92,7 +92,8 @@ nonisolated enum ZipCompressor {
                 for name in names {
                     if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
                     // 隠しファイル・隠しフォルダは中へも入らない。
-                    if isExcluded(name) { continue }
+                    // 入れない名前(型コメント)。
+                    if (name.hasPrefix(".") || name == "Icon\r") { continue }
                     let relative = folder.isEmpty ? name : folder + "/" + name
                     let child = item.appendingPathComponent(relative)
                     let info: ItemInfo
@@ -113,11 +114,6 @@ nonisolated enum ZipCompressor {
         return sources
     }
 
-    /// 入れない名前(型コメント)。
-    static func isExcluded(_ name: String) -> Bool {
-        name.hasPrefix(".") || name == "Icon\r"
-    }
-
     /// `sources` を `zip` に固める。中止なら `CancellationError`。
     static func compress(
         _ sources: [Source], into zip: PendingItem, tracker: ProgressTracker, access: borrowing FileAccess
@@ -127,7 +123,65 @@ nonisolated enum ZipCompressor {
             if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
             // 件数はファイルだけ数える(総数もファイルの数。FileItems.compress)。
             if source.kind == .file { tracker.startEntry(named: source.url.lastPathComponent) }
-            try ZipWriter.namingWriteFailure { try add(source, to: archive, tracker: tracker, access: access) }
+            try ZipWriter.namingWriteFailure {
+                // 日時と権限は lstat 1 回で(以前は `attributesOfItem` ―― 属性の辞書を作り、持ち主の名前の引き当てまでする ―― と、ファイルでは
+                // 下の `MoveVerification.stamp` の lstat の 2 回。2026-10-05 の効率の監査 C15)。どちらもリンクを辿らない。値は同じ
+                // (日時は秒 + ナノ秒、権限は `st_mode` の下位 12 ビット。zip の日時は 2 秒刻み)。段 6 から窓口の `info`(欄はどれも lstat 1 回から)。
+                let info = try? access.info(source.url, followingLinks: false, Self.stampFields).get()
+                let modifiedDate = info?.modifiedStamp?.date ?? Date()
+                // ZIPFoundation は日時を UTC として書くので、現地時刻になるようにずらして渡す(ZipDOSTime)。
+                let modified = ZipDOSTime.zipFoundationDate(forLocal: modifiedDate)
+                let permissions: UInt16? = info?.mode
+                switch source.kind {
+                case .directory:
+                    try archive.addEntry(
+                        with: source.entryPath + "/", type: .directory, uncompressedSize: Int64(0), modificationDate: modified,
+                        permissions: permissions, provider: { _, _ in Data() }
+                    )
+                case .symbolicLink:
+                    let target = Data(try access.linkTarget(of: source.url).utf8)
+                    try archive.addEntry(
+                        with: source.entryPath, type: .symlink, uncompressedSize: Int64(target.count), modificationDate: modified,
+                        permissions: permissions, provider: { _, _ in target }
+                    )
+                case .file:
+                    let before = info.flatMap(MoveVerification.stamp)
+                    // 並べた(`collect`)後に伸びた・縮んだ。宣言する大きさ(数えた大きさ)と今の大きさが違えば、読む前に断る(2026-10-05 の
+                    // 効率の監査で見つけた不具合。以前は読んでいる間の変化しか見ておらず、並べた後で**伸びた**ファイルは、数えた大きさで
+                    // 切れたまま成功として zip に入った ―― 縮んだものは短いチャンクで捕まっていた)。
+                    if let before, before.size != source.size {
+                        throw FileOperationError.sourceChangedDuringOperation(source.url)
+                    }
+                    // リンクは開かない(並べた時はファイルだった)。始めから終わりまで 1 回だけ読む(ネットワーク上でも写しを作らない)。
+                    let file: ReadableFile
+                    do {
+                        file = try FileSystem.openForReading(source.url, followingLinks: false, readsOnce: true)
+                    } catch {
+                        throw FileItems.failure(error, item: source.url)
+                    }
+                    var position: Int64 = 0
+                    try archive.addEntry(
+                        with: source.entryPath, type: .file, uncompressedSize: source.size, modificationDate: modified,
+                        permissions: permissions, compressionMethod: ZipWriter.compressionMethod(for: source.entryPath),
+                        bufferSize: 1 << 20
+                    ) { _, size in
+                        if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
+                        var chunk = Data(count: size)
+                        let read = chunk.withUnsafeMutableBytes { file.read(at: position, into: $0) }
+                        guard read >= 0 else { throw FileOperationError.posixFailure(item: source.url, errnoCode: EIO) }
+                        position += Int64(read)
+                        // 数えた大きさより短い = 読んでいる間に縮んだ。ZIPFoundation は短いチャンクを知らずに先へ進み、壊れた zip になる。
+                        guard read == size else { throw FileOperationError.sourceChangedDuringOperation(source.url) }
+                        tracker.addBytes(Int64(chunk.count))
+                        return chunk
+                    }
+                    // 読んでいる間に伸びた・書き換わった(宣言した大きさまでしか入っていない)。
+                    let after = (try? access.info(source.url, followingLinks: false, Self.stampFields).get()).flatMap(MoveVerification.stamp)
+                    if after != before {
+                        throw FileOperationError.sourceChangedDuringOperation(source.url)
+                    }
+                }
+            }
             if source.kind == .file { tracker.finishEntry() }
         }
         // ここで `archive` の寿命が終わり、ZIPFoundation が閉じる(最後のセントラルディレクトリと EOCD はそこで書かれる)。
@@ -161,66 +215,6 @@ nonisolated enum ZipCompressor {
             let margin = FileOperationPreflight.freeSpaceMargin(at: folder, access: access)
             let isFull = FileOperationPreflight.availableCapacity(at: folder, access: access).map { $0 < margin } ?? false
             throw FileOperationError.posixFailure(item: reportedItem, errnoCode: isFull ? ENOSPC : EIO)
-        }
-    }
-
-    private static func add(_ source: Source, to archive: Archive, tracker: ProgressTracker, access: borrowing FileAccess) throws {
-        // 日時と権限は lstat 1 回で(以前は `attributesOfItem` ―― 属性の辞書を作り、持ち主の名前の引き当てまでする ―― と、ファイルでは
-        // 下の `MoveVerification.stamp` の lstat の 2 回。2026-10-05 の効率の監査 C15)。どちらもリンクを辿らない。値は同じ
-        // (日時は秒 + ナノ秒、権限は `st_mode` の下位 12 ビット。zip の日時は 2 秒刻み)。段 6 から窓口の `info`(欄はどれも lstat 1 回から)。
-        let info = try? access.info(source.url, followingLinks: false, Self.stampFields).get()
-        let modifiedDate = info?.modifiedStamp?.date ?? Date()
-        // ZIPFoundation は日時を UTC として書くので、現地時刻になるようにずらして渡す(ZipDOSTime)。
-        let modified = ZipDOSTime.zipFoundationDate(forLocal: modifiedDate)
-        let permissions: UInt16? = info?.mode
-        switch source.kind {
-        case .directory:
-            try archive.addEntry(
-                with: source.entryPath + "/", type: .directory, uncompressedSize: Int64(0), modificationDate: modified,
-                permissions: permissions, provider: { _, _ in Data() }
-            )
-        case .symbolicLink:
-            let target = Data(try access.linkTarget(of: source.url).utf8)
-            try archive.addEntry(
-                with: source.entryPath, type: .symlink, uncompressedSize: Int64(target.count), modificationDate: modified,
-                permissions: permissions, provider: { _, _ in target }
-            )
-        case .file:
-            let before = info.flatMap(MoveVerification.stamp)
-            // 並べた(`collect`)後に伸びた・縮んだ。宣言する大きさ(数えた大きさ)と今の大きさが違えば、読む前に断る(2026-10-05 の
-            // 効率の監査で見つけた不具合。以前は読んでいる間の変化しか見ておらず、並べた後で**伸びた**ファイルは、数えた大きさで
-            // 切れたまま成功として zip に入った ―― 縮んだものは短いチャンクで捕まっていた)。
-            if let before, before.size != source.size {
-                throw FileOperationError.sourceChangedDuringOperation(source.url)
-            }
-            // リンクは開かない(並べた時はファイルだった)。始めから終わりまで 1 回だけ読む(ネットワーク上でも写しを作らない)。
-            let file: ReadableFile
-            do {
-                file = try FileSystem.openForReading(source.url, followingLinks: false, readsOnce: true)
-            } catch {
-                throw FileItems.failure(error, item: source.url)
-            }
-            var position: Int64 = 0
-            try archive.addEntry(
-                with: source.entryPath, type: .file, uncompressedSize: source.size, modificationDate: modified,
-                permissions: permissions, compressionMethod: ZipWriter.compressionMethod(for: source.entryPath),
-                bufferSize: 1 << 20
-            ) { _, size in
-                if Cancellation.isRequestedInCurrentScope { throw CancellationError() }
-                var chunk = Data(count: size)
-                let read = chunk.withUnsafeMutableBytes { file.read(at: position, into: $0) }
-                guard read >= 0 else { throw FileOperationError.posixFailure(item: source.url, errnoCode: EIO) }
-                position += Int64(read)
-                // 数えた大きさより短い = 読んでいる間に縮んだ。ZIPFoundation は短いチャンクを知らずに先へ進み、壊れた zip になる。
-                guard read == size else { throw FileOperationError.sourceChangedDuringOperation(source.url) }
-                tracker.addBytes(Int64(chunk.count))
-                return chunk
-            }
-            // 読んでいる間に伸びた・書き換わった(宣言した大きさまでしか入っていない)。
-            let after = (try? access.info(source.url, followingLinks: false, Self.stampFields).get()).flatMap(MoveVerification.stamp)
-            if after != before {
-                throw FileOperationError.sourceChangedDuringOperation(source.url)
-            }
         }
     }
 

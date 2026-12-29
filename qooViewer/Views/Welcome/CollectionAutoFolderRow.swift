@@ -73,7 +73,36 @@ struct CollectionAutoFolderRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 pathField
-                Button("Choose…") { choose() }
+                Button("Choose…") {
+                    // 「選択…」のパネルをどこから始めるか。
+                    //
+                    // 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
+                    // よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、この欄のフォルダが直前にパネルで選んだままなら
+                    // そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
+                    let panelStartDirectory: URL?
+                    if let folder {
+                        panelStartDirectory = lastChoice?.startDirectory(for: folder) ?? folder.deletingLastPathComponent()
+                    } else {
+                        panelStartDirectory = nil
+                    }
+                    let panel = ChoosingPanel.open(
+                        .folders,
+                        prompt: locale.text("Choose"),
+                        message: locale.text("Choose a folder whose new books are added to this collection."),
+                        startingAt: panelStartDirectory
+                    )
+                    WindowSheet.beginChoosing(panel) { urls in
+                        guard let chosen = urls?.first else { return }
+                        // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
+                        // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
+                        let seen = panel.directoryURL
+                        Task {
+                            await folderAccess.add(url: chosen)
+                            folder = chosen
+                            lastChoice = PanelPlace(chosen: chosen, seen: seen)
+                        }
+                    }
+                }
                     .fixedSize()
             }
 
@@ -138,7 +167,20 @@ struct CollectionAutoFolderRow: View {
             folder = derived.isEmpty ? nil : URL(fileURLWithPath: derived, isDirectory: true)
         }
         .fileURLDropTarget(isTargeted: $isDropTargeted) { urls, _ in
-            adoptDroppedFolder(urls)
+            // 落とされたものからフォルダを1つだけ採る(ファイルは無視する ―― ここが受けるのは
+            // 「どのフォルダを見張るか」であって、本ではない)。
+            //
+            // フォルダかどうかは `FileSystem` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
+            Task<Void, Never> { @MainActor in
+                let areFolders: [Bool?] = await FileSystem.each(urls, at: \.path) { url, access in
+                    access.kind(of: url, followingLinks: true) == .folder
+                }
+                guard let dropped = zip(urls, areFolders).first(where: { $1 == true })?.0 else {
+                    return BookOpenFailure.alertNotResponding(zip(urls, areFolders).filter { $1 == nil }.map(\.0))
+                }
+                await folderAccess.add(url: dropped)
+                folder = dropped
+            }
         }
     }
 
@@ -175,53 +217,6 @@ struct CollectionAutoFolderRow: View {
     /// 書き戻しの判定を同じ経路で行うために切り出してある(上のonChangeのコメント参照)。
     private func derivedPath(from text: String) -> String {
         text.nonBlank.map { URL(fileURLWithPath: $0, isDirectory: true).path } ?? ""
-    }
-
-    private func choose() {
-        let panel = ChoosingPanel.open(
-            .folders,
-            prompt: locale.text("Choose"),
-            message: locale.text("Choose a folder whose new books are added to this collection."),
-            startingAt: panelStartDirectory()
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let chosen = urls?.first else { return }
-            // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
-            // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
-            let seen = panel.directoryURL
-            Task {
-                await folderAccess.add(url: chosen)
-                folder = chosen
-                lastChoice = PanelPlace(chosen: chosen, seen: seen)
-            }
-        }
-    }
-
-    /// 「選択…」のパネルをどこから始めるか。
-    ///
-    /// 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
-    /// よく使う項目の「＋」(FileBrowserActions.addFavoriteLocation)に揃えて、この欄のフォルダが直前にパネルで選んだままなら
-    /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
-    private func panelStartDirectory() -> URL? {
-        guard let folder else { return nil }
-        return lastChoice?.startDirectory(for: folder) ?? folder.deletingLastPathComponent()
-    }
-
-    /// 落とされたものからフォルダを1つだけ採る(ファイルは無視する ―― ここが受けるのは
-    /// 「どのフォルダを見張るか」であって、本ではない)。
-    ///
-    /// フォルダかどうかは `FileSystem` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
-    private func adoptDroppedFolder(_ urls: [URL]) {
-        Task { @MainActor in
-            let areFolders = await FileSystem.each(urls, at: \.path) { url, access in
-                access.kind(of: url, followingLinks: true) == .folder
-            }
-            guard let dropped = zip(urls, areFolders).first(where: { $1 == true })?.0 else {
-                return BookOpenFailure.alertNotResponding(zip(urls, areFolders).filter { $1 == nil }.map(\.0))
-            }
-            await folderAccess.add(url: dropped)
-            folder = dropped
-        }
     }
 }
 

@@ -48,22 +48,20 @@ final class TextEditingMenuState: ObservableObject {
             observers.append(center.onMain(name) { [weak self] _ in
                 // 編集の終わり・キーの入れ替わりの通知の時点では、ファーストレスポンダがまだ移っていない。
                 DispatchQueue.main.async { [weak self] in
-                    self?.refresh()
+                    if let self {
+                        let editing = QooViewerApp.isEditingText
+                        if editing != isEditingText { isEditingText = editing }
+                        var undo = TextUndoState()
+                        if editing, let manager = (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager {
+                            undo = TextUndoState(
+                                undoTitle: manager.undoMenuItemTitle, redoTitle: manager.redoMenuItemTitle,
+                                canUndo: manager.canUndo, canRedo: manager.canRedo
+                            )
+                        }
+                        if undo != textUndo { textUndo = undo }
+                    }
                 }
             })
         }
-    }
-
-    private func refresh() {
-        let editing = QooViewerApp.isEditingText
-        if editing != isEditingText { isEditingText = editing }
-        var undo = TextUndoState()
-        if editing, let manager = (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager {
-            undo = TextUndoState(
-                undoTitle: manager.undoMenuItemTitle, redoTitle: manager.redoMenuItemTitle,
-                canUndo: manager.canUndo, canRedo: manager.canRedo
-            )
-        }
-        if undo != textUndo { textUndo = undo }
     }
 }

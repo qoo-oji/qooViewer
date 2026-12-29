@@ -132,7 +132,12 @@ nonisolated enum ImageExporter {
         guard let combinedImage = combinedCGImage(leftImage: leftImage, rightImage: rightImage) else {
             throw ExportError.combineFailed
         }
-        guard let data = encode(combinedImage, extension: outputExtension) else { throw ExportError.combineFailed }
+        let type = contentType(forExtension: outputExtension)
+        // 元がJPEGの場合、画質劣化をできるだけ抑えつつ現実的なファイルサイズに収める。
+        // (EPUB書き出しは生データをそのまま複製するため圧縮設定を持たないが、こちらは
+        // 結合のため再エンコードが避けられず、初めて圧縮率の指定が必要になる箇所)
+        let encode: Data? = ImageDecoder.encodedData(combinedImage, type: type.identifier, lossyQuality: type == .jpeg ? 0.92 : nil)
+        guard let data = encode else { throw ExportError.combineFailed }
         return data
     }
 
@@ -171,14 +176,6 @@ nonisolated enum ImageExporter {
             )
         }
         return combined?.makeImage()
-    }
-
-    private static func encode(_ image: CGImage, extension ext: String) -> Data? {
-        let type = contentType(forExtension: ext)
-        // 元がJPEGの場合、画質劣化をできるだけ抑えつつ現実的なファイルサイズに収める。
-        // (EPUB書き出しは生データをそのまま複製するため圧縮設定を持たないが、こちらは
-        // 結合のため再エンコードが避けられず、初めて圧縮率の指定が必要になる箇所)
-        return ImageDecoder.encodedData(image, type: type.identifier, lossyQuality: type == .jpeg ? 0.92 : nil)
     }
 
     // MARK: - 書き出し

@@ -21,7 +21,7 @@ import SwiftUI
 ///
 /// ■ ドロップを自前で受ける理由
 /// シートは別のNSWindowなので、ウインドウ本体に付けた唯一のドロップ受け口
-/// (ContentView.applyFileDropTarget)には届かない。URLの取り出しだけは共通の
+/// (ContentView.windowBody)には届かない。URLの取り出しだけは共通の
 /// `fileURLDropTarget`を通す(BookFileDropTarget.swiftのコメント参照)。
 ///
 /// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
@@ -91,7 +91,18 @@ struct AddBooksPanel: View {
                     .secondaryNote()
                     .fixedSize()
                 Spacer(minLength: 8)
-                Button("Add Books…") { chooseWithPanel() }
+                Button("Add Books…") {
+                    let panel = ChoosingPanel.open(
+                        .filesAndFolders, allowsMultiple: true,
+                        prompt: locale.text("Add"),
+                        message: locale.text("Choose books to add to this collection.")
+                    )
+                    // このウインドウのシート(2026-09-27。WindowSheet)。その間にライブラリ機能が切られていたら足さない。
+                    WindowSheet.beginChoosing(panel) { urls in
+                        guard let urls, preferences.libraryFeatureEnabled else { return }
+                        add(urls)
+                    }
+                }
                     .disabled(isAdding)
                     .fixedSize()
             }
@@ -125,7 +136,28 @@ struct AddBooksPanel: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(items, id: \.id) { item in
-                    row(for: item)
+                    HStack(spacing: 8) {
+                        CollectionCoverThumbnail(
+                            item: item,
+                            coverStore: collectionStore.coverStore,
+                            aspectRatio: library?.coverAspectRatio ?? .portrait,
+                            anchor: library.map { layoutStore.coverCropAnchor(for: item, in: $0) } ?? .center,
+                            fit: library?.coverFit ?? .crop,
+                            displayWidth: 22,
+                            exists: collectionStore.cachedFileExists(for: item),
+                            isExtracting: coverExtractor.inFlightItemIDs.contains(item.id),
+                            coverRevision: collectionStore.coverRevision(for: item)
+                        )
+                        .frame(width: 22)
+                        Text(item.title)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        FormatBadgeView(bookID: item.bookID)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .toolTip(item.bookID)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,45 +190,7 @@ struct AddBooksPanel: View {
         }
     }
 
-    private func row(for item: CollectionItemRow) -> some View {
-        HStack(spacing: 8) {
-            CollectionCoverThumbnail(
-                item: item,
-                coverStore: collectionStore.coverStore,
-                aspectRatio: library?.coverAspectRatio ?? .portrait,
-                anchor: library.map { layoutStore.coverCropAnchor(for: item, in: $0) } ?? .center,
-                fit: library?.coverFit ?? .crop,
-                displayWidth: 22,
-                exists: collectionStore.cachedFileExists(for: item),
-                isExtracting: coverExtractor.inFlightItemIDs.contains(item.id),
-                coverRevision: collectionStore.coverRevision(for: item)
-            )
-            .frame(width: 22)
-            Text(item.title)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-            FormatBadgeView(bookID: item.bookID)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
-        .toolTip(item.bookID)
-    }
-
     // MARK: - 追加
-
-    private func chooseWithPanel() {
-        let panel = ChoosingPanel.open(
-            .filesAndFolders, allowsMultiple: true,
-            prompt: locale.text("Add"),
-            message: locale.text("Choose books to add to this collection.")
-        )
-        // このウインドウのシート(2026-09-27。WindowSheet)。その間にライブラリ機能が切られていたら足さない。
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let urls, preferences.libraryFeatureEnabled else { return }
-            add(urls)
-        }
-    }
 
     /// 落とされた/選ばれたURLから本だけを拾って登録する。棚(本の並んだフォルダ)は中の本へ
     /// 展開する(CollectionDropClassifier.booksToAdd参照)。

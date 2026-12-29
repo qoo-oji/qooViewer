@@ -207,7 +207,7 @@ struct FileBrowserStateTests {
         #expect(fixture.names() == ["b-folder", "a-folder", "c.txt", "B.cbz"])
 
         fixture.preferences.fileBrowserFoldersFirst = false
-        // 設定の変更は次のランループで反映される(FileBrowserState.observePreferences)。
+        // 設定の変更は次のランループで反映される(FileBrowserState.preferences)。
         _ = await eventuallyHere { fixture.names().first == "c.txt" }
         #expect(fixture.names() == ["c.txt", "B.cbz", "b-folder", "a-folder"])
     }

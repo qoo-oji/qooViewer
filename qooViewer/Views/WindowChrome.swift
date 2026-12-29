@@ -39,35 +39,6 @@ enum WindowTitleBarColor {
     }
 }
 
-/// 本のウインドウのライト/ダーク(2026-09-22、ユーザー要望)。
-///
-/// ノーマルの揃いの外観モードはアプリ全体(`NSApp.appearance`。AppAppearanceApplier)に効き、ウインドウはそれを継ぐ。
-/// シークレットウインドウが自分の揃いを使っている間だけ、そのウインドウに自分のライト/ダークを掛ける。
-/// シートやポップオーバー、右クリックのメニュー、そのウインドウから開く原寸表示のウインドウ(ViewerView.showActualSizeWindow)は
-/// このウインドウの外観を継ぐ。環境設定・補助ウインドウ・メニューバーはノーマルのまま(ユーザーの決定)。
-///
-/// ■ `NSWindow.appearance` ではなく `.preferredColorScheme` で掛ける
-/// AppKit で `NSWindow.appearance` を入れても、SwiftUI が更新のたびに(AppKitWindowController.hostingView(_:willUpdate:))
-/// 環境の「好みの配色」から書き戻して nil に戻す(2026-09-22 に KVO で呼び出し元まで実測 ―― タイトルバーの透明と同じ話)。
-/// SwiftUI の設定として渡せば、SwiftUI 自身がそのウインドウの外観を保つ。nil は「好み無し」= アプリ全体の外観を継ぐ。
-/// なお「コントラストを上げる」の高コントラスト版は `ColorScheme` では指定できない(明示指定のときは素のライト/ダークになる)。
-enum WindowAppearance {
-    static func colorScheme(for settings: AppearanceSettings) -> ColorScheme? {
-        guard settings.profile == .privateWindow else { return nil }
-        switch settings.appAppearance {
-        case .light:
-            return .light
-        case .dark:
-            return .dark
-        case .system:
-            // アプリ全体もシステムに従っているなら、継ぐだけでシステムの外観になる。アプリ全体がライト/ダークに
-            // 決め打ちされているときは継げないので、システムの外観を自分で引く(SystemAppearanceObserver)。
-            guard NSApp.appearance != nil else { return nil }
-            return SystemAppearanceObserver.isDark ? .dark : .light
-        }
-    }
-}
-
 /// システムのライト/ダークの切り替わりを知らせる(WindowAppearance の「システムに従う」用)。
 ///
 /// アプリ全体をライト/ダークに決め打ちしていると、アプリの中からはシステムの外観が見えない(`NSApp.effectiveAppearance` は
@@ -96,20 +67,14 @@ final class SystemAppearanceObserver: ObservableObject {
     }
 }
 
-extension View {
-    /// ContentView の最下層に付ける。そのウインドウの外観の揃い(環境の AppearanceSettings)に合わせて、ライト/ダークを掛け、
-    /// タイトルバーの色を塗り直し、タイトルバーの色を指定している間は内容領域に標準の地の色を敷く。
-    func windowChrome(window: NSWindow?) -> some View {
-        modifier(WindowChromeModifier(window: window))
-    }
-}
-
-private struct WindowChromeModifier: ViewModifier {
+/// ContentView の最下層に付ける。そのウインドウの外観の揃い(環境の AppearanceSettings)に合わせて、ライト/ダークを掛け、
+/// タイトルバーの色を塗り直し、タイトルバーの色を指定している間は内容領域に標準の地の色を敷く。
+struct WindowChromeModifier: ViewModifier {
     @EnvironmentObject private var appearance: AppearanceSettings
     /// システムのライト/ダークの切り替わりで colorScheme を引き直すため(値は読まないが、観察して描き直させる)。
     @ObservedObject private var systemAppearance = SystemAppearanceObserver.shared
     /// ノーマルの揃いのライト/ダーク(= アプリ全体の外観)。シークレットの揃いが「システムに従う」のとき、アプリ全体が
-    /// 決め打ちかどうかで答えが変わる(WindowAppearance.colorScheme)ので、変わったら引き直す。
+    /// 決め打ちかどうかで答えが変わる(下の scheme)ので、変わったら引き直す。
     @EnvironmentObject private var preferences: AppPreferences
     @State private var appAppearanceRevision = 0
     /// 弱く持つ ―― View の値が閉じたウインドウを生かし続けないように(CLAUDE.md「Menu bar ↔ viewer bridging」の
@@ -119,9 +84,32 @@ private struct WindowChromeModifier: ViewModifier {
     func body(content: Content) -> some View {
         let color = appearance.titleBarColor
         let _ = appAppearanceRevision
+        // 本のウインドウのライト/ダーク(2026-09-22、ユーザー要望)。
+        //
+        // ノーマルの揃いの外観モードはアプリ全体(`NSApp.appearance`。AppAppearanceApplier)に効き、ウインドウはそれを継ぐ。
+        // シークレットウインドウが自分の揃いを使っている間だけ、そのウインドウに自分のライト/ダークを掛ける。
+        // シートやポップオーバー、右クリックのメニュー、そのウインドウから開く原寸表示のウインドウ(ViewerView.showActualSizeWindow)は
+        // このウインドウの外観を継ぐ。環境設定・補助ウインドウ・メニューバーはノーマルのまま(ユーザーの決定)。
+        //
+        // ■ `NSWindow.appearance` ではなく `.preferredColorScheme` で掛ける
+        // AppKit で `NSWindow.appearance` を入れても、SwiftUI が更新のたびに(AppKitWindowController.hostingView(_:willUpdate:))
+        // 環境の「好みの配色」から書き戻して nil に戻す(2026-09-22 に KVO で呼び出し元まで実測 ―― タイトルバーの透明と同じ話)。
+        // SwiftUI の設定として渡せば、SwiftUI 自身がそのウインドウの外観を保つ。nil は「好み無し」= アプリ全体の外観を継ぐ。
+        // なお「コントラストを上げる」の高コントラスト版は `ColorScheme` では指定できない(明示指定のときは素のライト/ダークになる)。
+        let scheme: ColorScheme? = if appearance.profile == .privateWindow {
+            switch appearance.appAppearance {
+            case .light: .light
+            case .dark: .dark
+            // アプリ全体もシステムに従っているなら、継ぐだけでシステムの外観になる。アプリ全体がライト/ダークに
+            // 決め打ちされているときは継げないので、システムの外観を自分で引く(SystemAppearanceObserver)。
+            case .system: NSApp.appearance == nil ? nil : SystemAppearanceObserver.isDark ? .dark : .light
+            }
+        } else {
+            nil
+        }
         content
-            // シークレットウインドウが自分の揃いを使っている間のライト/ダーク(WindowAppearance)。
-            .preferredColorScheme(WindowAppearance.colorScheme(for: appearance))
+            // シークレットウインドウが自分の揃いを使っている間のライト/ダーク(下の scheme)。
+            .preferredColorScheme(scheme)
             // タイトルバーを透明にする(WindowTitleBarColor の型コメント「塗り方」。AppKit で立てても SwiftUI が書き戻す)。
             .toolbarBackgroundVisibility(color != nil ? .hidden : .automatic, for: .windowToolbar)
             // 色を指定している間は、ウインドウの地の色がその色になり、内容が何も塗っていない場所

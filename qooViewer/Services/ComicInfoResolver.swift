@@ -54,7 +54,14 @@ nonisolated enum ComicInfoResolver {
     static func lookup(bookAt url: URL, access: borrowing FileAccess) -> Lookup {
         guard let kind = access.kind(of: url, followingLinks: true) else { return .unreadable }
         if kind == .folder {
-            return lookupInFolder(url, access: access)
+            let fileURL = url.appendingPathComponent(ComicInfoXML.fileName)
+            // 大文字小文字を区別しないファイルシステム(macOSの既定)ではこれで"comicinfo.xml"も
+            // 拾えるが、区別する設定のボリュームもあるため、見つからなければ直下を走査する。
+            if access.exists(fileURL, followingLinks: true) { return parseFile(at: fileURL, access: access) }
+            guard let names = try? access.allNames(in: url) else { return .unreadable }
+            guard let match = names.first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame })
+            else { return .absent }
+            return parseFile(at: url.appendingPathComponent(match), access: access)
         }
         guard isArchiveFile(url.lastPathComponent) else { return .absent }
         guard let reader = try? makeArchiveReader(for: url) else { return .unreadable }
@@ -70,20 +77,23 @@ nonisolated enum ComicInfoResolver {
     /// `resolve(reader:)` の、無いのか読めなかったのかも答える版(`Lookup`)。
     static func lookup(reader: ArchiveReading) -> Lookup {
         guard let paths = try? reader.listFilePaths() else { return .unreadable }
-        guard let path = comicInfoPath(in: paths) else { return .absent }
+        // アーカイブ内のエントリ一覧からComicInfo.xmlを選ぶ。
+        //
+        // Komga・Kavitaはどちらも「ルート直下」しか見ないため、まずルート直下を探す。それでも
+        // 見つからない場合に限りサブフォルダ内のものを拾う — 書庫全体をもう1階層フォルダで
+        // 包んでしまっている本(この種のファイルは実際によくある)からも、読み取りのときだけは
+        // 情報を拾えるようにするため(書き出すときは必ずルート直下に置く)。
+        let comicInfoPath: String?
+        if let root = paths.first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame }) {
+            comicInfoPath = root
+        } else {
+            comicInfoPath = paths.first {
+                ($0 as NSString).lastPathComponent.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame
+            }
+        }
+        guard let path = comicInfoPath else { return .absent }
         guard let data = try? reader.dataPrefix(at: path, maxByteCount: maxByteCount) else { return .unreadable }
         return ComicInfoXML.parse(data).map(Lookup.found) ?? .absent
-    }
-
-    private static func lookupInFolder(_ url: URL, access: borrowing FileAccess) -> Lookup {
-        let fileURL = url.appendingPathComponent(ComicInfoXML.fileName)
-        // 大文字小文字を区別しないファイルシステム(macOSの既定)ではこれで"comicinfo.xml"も
-        // 拾えるが、区別する設定のボリュームもあるため、見つからなければ直下を走査する。
-        if access.exists(fileURL, followingLinks: true) { return parseFile(at: fileURL, access: access) }
-        guard let names = try? access.allNames(in: url) else { return .unreadable }
-        guard let match = names.first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame })
-        else { return .absent }
-        return parseFile(at: url.appendingPathComponent(match), access: access)
     }
 
     /// 上限を超える大きさのファイルは読まずに諦める(maxByteCountのコメント参照)。
@@ -94,21 +104,6 @@ nonisolated enum ComicInfoResolver {
             return try access.read(url, limit: maxByteCount).flatMap(ComicInfoXML.parse).map(Lookup.found) ?? .absent
         } catch {
             return .unreadable
-        }
-    }
-
-    /// アーカイブ内のエントリ一覧からComicInfo.xmlを選ぶ。
-    ///
-    /// Komga・Kavitaはどちらも「ルート直下」しか見ないため、まずルート直下を探す。それでも
-    /// 見つからない場合に限りサブフォルダ内のものを拾う — 書庫全体をもう1階層フォルダで
-    /// 包んでしまっている本(この種のファイルは実際によくある)からも、読み取りのときだけは
-    /// 情報を拾えるようにするため(書き出すときは必ずルート直下に置く)。
-    private static func comicInfoPath(in paths: [String]) -> String? {
-        if let root = paths.first(where: { $0.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame }) {
-            return root
-        }
-        return paths.first {
-            ($0 as NSString).lastPathComponent.caseInsensitiveCompare(ComicInfoXML.fileName) == .orderedSame
         }
     }
 }

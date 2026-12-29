@@ -59,7 +59,7 @@ actor BookPageListCache: DiskCache {
         /// 各ページの画像の寸法(ピクセル)。キーはsortKey、値は[幅, 高さ]。
         ///
         /// ■ なぜここに持つのか(監査 2026-09-04)
-        /// 本を開くたびに全ページの横長判定(ViewerViewModel.warmUpWideImageCacheForEntireBook)が
+        /// 本を開くたびに全ページの横長判定(ViewerViewModel.init)が
         /// 走り、書庫の本ではそのために全ページの先頭を読んでいた。ソリッド7zではこれが本1冊ぶんの
         /// 伸長になるうえ、下調べの後に表示用のデコーダが本の末尾に居座り、以後のページ読みが
         /// すべて「後方読み=ブロック先頭からのやり直し」になっていた。寸法は本体が変わらない限り
@@ -253,39 +253,35 @@ actor BookPageListCache: DiskCache {
         guard recording == .kept, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
         // 読み比べ・符号化・書き込みは FileSystem の上で(段 10)。
-        let written = await FileSystem.run(urgency: .soon) { access in Self.store(entry, as: name, in: folder, recording: recording, access: access) }
+        let written = await FileSystem.run(urgency: .soon) { access in
+            // 書いたバイト数を返す(同じ中身で書かなかったら 0)。
+            var entry = entry
+            let previousData = folder.read(name, using: access)
+            // 本を開くたびに書き直すが、ページ寸法は読み込みでは分からない(Entry.pageSizesの
+            // コメント参照)。同じ本体なら前回のぶんを引き継ぐ。
+            if entry.fingerprint != nil, entry.pageSizes == nil || entry.sourceProbe == nil, let previousData,
+               let previous = try? JSONDecoder().decode(Self.Entry.self, from: previousData),
+               previous.fingerprint == entry.fingerprint {
+                if entry.pageSizes == nil, previous.pageSizesVersion == Self.Entry.currentPageSizesVersion {
+                    entry.pageSizes = previous.pageSizes
+                    entry.pageSizesVersion = previous.pageSizesVersion
+                }
+                // 取り込むものが無かった記録も同じ本体のあいだ引き継ぐ(Entry.sourceProbe)。
+                if entry.sourceProbe == nil { entry.sourceProbe = previous.sourceProbe }
+            }
+            guard let data = try? Self.encode(entry) else { return 0 }
+            // 中身が前と同じなら書き直さない(2026-09-25 の監査。本を開くたび・隣の本へ移るたびに、同じ中身の数十 KB を
+            // 書き直していた)。刈り込み(窓口の `trim`)は更新日時で古いものから捨てるので、触った印だけ付ける(古いときだけ ――
+            // 窓口の `touchIfStale`)。
+            if data == previousData {
+                folder.touchIfStale(name, using: access)
+                return 0
+            }
+            Self.write(data, as: name, in: folder, recording: recording, access: access)
+            return data.count
+        }
         // 1冊あたり数十KB程度と小さいが、二度と開かない本のぶんが際限なく積もらないようにしておく。
         await trimIfNeeded(afterWriting: written)
-    }
-
-    /// 書いたバイト数を返す(同じ中身で書かなかったら 0)。
-    private nonisolated static func store(
-        _ entry: Entry, as name: String, in folder: DocumentFolder, recording: Recording, access: borrowing FileAccess
-    ) -> Int {
-        var entry = entry
-        let previousData = folder.read(name, using: access)
-        // 本を開くたびに書き直すが、ページ寸法は読み込みでは分からない(Entry.pageSizesの
-        // コメント参照)。同じ本体なら前回のぶんを引き継ぐ。
-        if entry.fingerprint != nil, entry.pageSizes == nil || entry.sourceProbe == nil, let previousData,
-           let previous = try? JSONDecoder().decode(Entry.self, from: previousData),
-           previous.fingerprint == entry.fingerprint {
-            if entry.pageSizes == nil, previous.pageSizesVersion == Entry.currentPageSizesVersion {
-                entry.pageSizes = previous.pageSizes
-                entry.pageSizesVersion = previous.pageSizesVersion
-            }
-            // 取り込むものが無かった記録も同じ本体のあいだ引き継ぐ(Entry.sourceProbe)。
-            if entry.sourceProbe == nil { entry.sourceProbe = previous.sourceProbe }
-        }
-        guard let data = try? Self.encode(entry) else { return 0 }
-        // 中身が前と同じなら書き直さない(2026-09-25 の監査。本を開くたび・隣の本へ移るたびに、同じ中身の数十 KB を
-        // 書き直していた)。刈り込み(窓口の `trim`)は更新日時で古いものから捨てるので、触った印だけ付ける(古いときだけ ――
-        // 窓口の `touchIfStale`)。
-        if data == previousData {
-            folder.touchIfStale(name, using: access)
-            return 0
-        }
-        write(data, as: name, in: folder, recording: recording, access: access)
-        return data.count
     }
 
     /// 保存済みのページ寸法(Entry.pageSizes)。本体の指紋が一致するときだけ返す。
@@ -308,24 +304,17 @@ actor BookPageListCache: DiskCache {
         guard recording == .kept, !sizes.isEmpty, let folder else { return }
         let name = Self.entryName(forBookID: bookID)
         await FileSystem.run(urgency: .soon) { access in
-            Self.storePageSizes(sizes, as: name, fingerprint: fingerprint, in: folder, recording: recording, access: access)
+            guard var entry = Self.read(name, in: folder, access: access), entry.fingerprint == fingerprint else { return }
+            // 測り方の版が違う古い寸法は混ぜない(捨てて、今の測り方の寸法だけにする)。
+            let isCurrent = entry.pageSizesVersion == Self.Entry.currentPageSizesVersion
+            var merged = isCurrent ? entry.pageSizes ?? [:] : [:]
+            for (key, value) in sizes { merged[key] = value }
+            guard !isCurrent || merged != entry.pageSizes else { return }
+            entry.pageSizes = merged
+            entry.pageSizesVersion = Self.Entry.currentPageSizesVersion
+            guard let encoded = try? Self.encode(entry) else { return }
+            Self.write(encoded, as: name, in: folder, recording: recording, access: access)
         }
-    }
-
-    private nonisolated static func storePageSizes(
-        _ sizes: [String: [Int]], as name: String, fingerprint: Entry.Fingerprint, in folder: DocumentFolder,
-        recording: Recording, access: borrowing FileAccess
-    ) {
-        guard var entry = read(name, in: folder, access: access), entry.fingerprint == fingerprint else { return }
-        // 測り方の版が違う古い寸法は混ぜない(捨てて、今の測り方の寸法だけにする)。
-        let isCurrent = entry.pageSizesVersion == Entry.currentPageSizesVersion
-        var merged = isCurrent ? entry.pageSizes ?? [:] : [:]
-        for (key, value) in sizes { merged[key] = value }
-        guard !isCurrent || merged != entry.pageSizes else { return }
-        entry.pageSizes = merged
-        entry.pageSizesVersion = Entry.currentPageSizesVersion
-        guard let encoded = try? encode(entry) else { return }
-        write(encoded, as: name, in: folder, recording: recording, access: access)
     }
 
     /// 書き出す形。**鍵を並べて**書く(`pageSizes` は辞書なので、並べないと書くたびに順が変わり、中身が同じでもバイト列が

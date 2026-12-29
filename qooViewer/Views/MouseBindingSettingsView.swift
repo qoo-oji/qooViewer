@@ -136,45 +136,6 @@ struct MouseBindingRow: View {
         }
     }
 
-    /// 追加したトリガーと「同じボタン・同じ修飾キーで、位置だけが違う」割り当てのうち、
-    /// 実際に隠す/隠される関係になるものを探す。
-    ///
-    /// 位置指定(画面の左側/右側)は「全体」より優先されるため、両方に別々の操作を
-    /// 割り当てても破綻はしない(KeyBindingStore.resolvedClickAction参照)。拒否するのは
-    /// やりすぎなので、追加は通したうえで、そうなっていることだけ知らせる。
-    ///
-    /// 相手は**実際に効く割り当て**(`resolvedAction`。表示モード別の画面では、上書きが無ければ基本の割り当て)で探す
-    /// (2026-10-04 の監査 ST-7)。以前はこの画面の表の中(`assignedAction`)だけを見ていたので、表示モード別に「クリック(どこでも)」を
-    /// 割り当てても、基本の「画面の左側/右側」に負けることを知らせなかった(解決の順「位置指定 > 全体」「モード別 > 基本」は仕様のまま)。
-    private func overlappingAssignment(with trigger: MouseTrigger) -> (MouseTrigger, ViewerAction, fromBase: Bool)? {
-        guard case .click(let button, let zone) = trigger.input else { return nil }
-        let counterparts: [MouseTrigger.Zone] =
-            zone == .anywhere ? [.leftHalf, .rightHalf] : [.anywhere]
-        for counterpart in counterparts {
-            let candidate = MouseTrigger(
-                input: .click(button, counterpart), modifiers: trigger.modifiers
-            )
-            // 「割り当てなし」(.none)の上書きは何も隠さない(KeyBindingStore.resolvedClickAction と同じ扱い)。
-            if let existing = store.resolvedAction(for: candidate, in: mode), existing != action, existing != .none {
-                return (candidate, existing, store.assignedAction(for: candidate, in: mode) == nil)
-            }
-        }
-        return nil
-    }
-
-    private func addTriggerIfAvailable(_ trigger: MouseTrigger) {
-        if let existing = store.assignedAction(for: trigger, in: mode), existing != action {
-            alert = TriggerAlert(trigger: trigger, kind: .conflict(existing: existing))
-            return
-        }
-        store.assign(action, to: trigger, in: mode)
-        if let (other, otherAction, fromBase) = overlappingAssignment(with: trigger) {
-            alert = TriggerAlert(
-                trigger: trigger, kind: .overlap(other: other, otherAction: otherAction, fromBase: fromBase)
-            )
-        }
-    }
-
     var body: some View {
         BindingRow(
             action: action, inputs: MouseTrigger.selectable.filter { store.assignedAction(for: $0, in: mode) == action },
@@ -185,9 +146,41 @@ struct MouseBindingRow: View {
                 Menu {
                     ForEach(availableTriggers(in: group)) { trigger in
                         Button {
-                            addTriggerIfAvailable(trigger)
+                            if let existing = store.assignedAction(for: trigger, in: mode), existing != action {
+                                self.alert = TriggerAlert(trigger: trigger, kind: .conflict(existing: existing))
+                                return
+                            }
+                            store.assign(action, to: trigger, in: mode)
+                            // 追加したトリガーと「同じボタン・同じ修飾キーで、位置だけが違う」割り当てのうち、
+                            // 実際に隠す/隠される関係になるものを探す。
+                            //
+                            // 位置指定(画面の左側/右側)は「全体」より優先されるため、両方に別々の操作を
+                            // 割り当てても破綻はしない(KeyBindingStore.resolvedClickAction参照)。拒否するのは
+                            // やりすぎなので、追加は通したうえで、そうなっていることだけ知らせる。
+                            //
+                            // 相手は**実際に効く割り当て**(`resolvedAction`。表示モード別の画面では、上書きが無ければ基本の割り当て)で探す
+                            // (2026-10-04 の監査 ST-7)。以前はこの画面の表の中(`assignedAction`)だけを見ていたので、表示モード別に「クリック(どこでも)」を
+                            // 割り当てても、基本の「画面の左側/右側」に負けることを知らせなかった(解決の順「位置指定 > 全体」「モード別 > 基本」は仕様のまま)。
+                            guard case .click(let button, let zone) = trigger.input else { return }
+                            let counterparts: [MouseTrigger.Zone] = zone == .anywhere ? [.leftHalf, .rightHalf] : [.anywhere]
+                            for counterpart in counterparts {
+                                let candidate = MouseTrigger(input: .click(button, counterpart), modifiers: trigger.modifiers)
+                                // 「割り当てなし」(.none)の上書きは何も隠さない(KeyBindingStore.resolvedClickAction と同じ扱い)。
+                                if let other = store.resolvedAction(for: candidate, in: mode), other != action, other != .none {
+                                    self.alert = TriggerAlert(trigger: trigger, kind: .overlap(
+                                        other: candidate, otherAction: other,
+                                        fromBase: store.assignedAction(for: candidate, in: mode) == nil
+                                    ))
+                                    return
+                                }
+                            }
                         } label: {
-                            modifierLabel(for: trigger)
+                            // ＋メニューの第2階層に出す、修飾キーだけの名前。
+                            if let name = trigger.modifiers.displayName {
+                                Text(verbatim: name)
+                            } else {
+                                Text("No Modifier")
+                            }
                         }
                     }
                 } label: {
@@ -210,16 +203,6 @@ struct MouseBindingRow: View {
                     dismissButton: .default(Text("OK"))
                 )
             }
-        }
-    }
-
-    /// ＋メニューの第2階層に出す、修飾キーだけの名前。
-    @ViewBuilder
-    private func modifierLabel(for trigger: MouseTrigger) -> some View {
-        if let name = trigger.modifiers.displayName {
-            Text(verbatim: name)
-        } else {
-            Text("No Modifier")
         }
     }
 }

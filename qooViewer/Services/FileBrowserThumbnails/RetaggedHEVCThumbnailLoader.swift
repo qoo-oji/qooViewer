@@ -38,73 +38,131 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
     /// AVFoundation が入口で断るタグ → VideoToolbox が受け付けるタグ。**実測で確かめた組み合わせだけ**
     /// (Dolby Vision の `dvhe`/`dvh1` も同じ関係だが、確かめるファイルが無いので入れていない)。
     private static let retagTable: [FourCharCode: CMVideoCodecType] = [
-        fourCharCode("hev1"): kCMVideoCodecType_HEVC,
+        Array("hev1".utf8).reduce(FourCharCode(0)) { ($0 << 8) | FourCharCode($1) }: kCMVideoCodecType_HEVC,
     ]
 
     @concurrent func makeThumbnail(for url: URL, maxPixelSize: Int) async -> CGImage? {
         // 1 本の異常なファイルで同時実行の枠をふさがないよう、QuickLook の経路と同じ上限を付ける。
-        try? await FileSystem.withDeadline(.seconds(timeoutSeconds)) {
-            await Self.makeThumbnailWithoutDeadline(for: url, maxPixelSize: maxPixelSize, scanLimit: keyframeScanLimit)
+        try? await FileSystem.withDeadline(.seconds(timeoutSeconds)) { () async -> DecodedImage? in
+            let target = FileSystem.frameworkURL(for: url)
+            defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
+            let asset = AVURLAsset(url: target.url)
+            // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+                  let original = (try? await track.load(.formatDescriptions))?.first else { return nil }
+            // subtype だけを差し替えた format description。対象外のタグなら nil。
+            let retaggedFormatDescription: CMFormatDescription?
+            if let replacement = Self.retagTable[CMFormatDescriptionGetMediaSubType(original)] {
+                let dimensions = CMVideoFormatDescriptionGetDimensions(original)
+                // **extensions をそのまま引き継ぐのが要点**(`hvcC` がここにあるので VideoToolbox が復号器を組める)。
+                var retagged: CMVideoFormatDescription?
+                let status = CMVideoFormatDescriptionCreate(
+                    allocator: kCFAllocatorDefault, codecType: replacement, width: dimensions.width, height: dimensions.height,
+                    extensions: CMFormatDescriptionGetExtensions(original), formatDescriptionOut: &retagged
+                )
+                retaggedFormatDescription = status == noErr ? retagged : nil
+            } else {
+                retaggedFormatDescription = nil
+            }
+            guard let retagged = retaggedFormatDescription
+            else { return nil }
+            let start: Double
+            if let duration = try? await asset.load(.duration), duration.isNumeric {
+                let seconds = CMTimeGetSeconds(duration)
+                if seconds.isFinite, seconds > 0 {
+                    start = min(seconds * Self.seekFraction, Self.seekCapSeconds)
+                } else {
+                    start = 0
+                }
+            } else {
+                start = 0
+            }
+            // AVURLAsset / AVAssetTrack は Sendable ではない。借りたスレッド 1 本へ渡して、そこだけで触る。
+            let box = AssetBox(asset: asset, track: track)
+            return await FileSystem.run { _ in
+                // **ブロッキング。FileSystem の上で呼ぶ**(`copyNextSampleBuffer()` は実際に読む)。
+                let thumbnail: DecodedImage?
+                let asset = box.asset
+                let track = box.track
+                // 少し進んだ位置で同期サンプルが見つからなければ先頭から取り直す。
+                var sample = Self.copyKeyframe(asset: asset, track: track, startSeconds: start, scanLimit: keyframeScanLimit)
+                if sample == nil, start > 0 {
+                    sample = Self.copyKeyframe(asset: asset, track: track, startSeconds: 0, scanLimit: keyframeScanLimit)
+                }
+                // 同じデータに、差し替えた format description を付けたサンプル。
+                var retaggedSample: CMSampleBuffer?
+                if let sample, let dataBuffer = CMSampleBufferGetDataBuffer(sample) {
+                    var timing = CMSampleTimingInfo(
+                        duration: CMSampleBufferGetDuration(sample),
+                        presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sample),
+                        decodeTimeStamp: CMSampleBufferGetDecodeTimeStamp(sample)
+                    )
+                    let count = CMSampleBufferGetNumSamples(sample)
+                    var sizes = (0..<count).map { CMSampleBufferGetSampleSize(sample, at: $0) }
+                    // 個々の大きさが取れない構成では、合計を 1 件として渡す。
+                    if sizes.isEmpty || sizes.contains(0) {
+                        sizes = [CMSampleBufferGetTotalSampleSize(sample)]
+                    }
+                    if sizes.allSatisfy({ $0 > 0 }) {
+                        let status = CMSampleBufferCreateReady(
+                            allocator: kCFAllocatorDefault, dataBuffer: dataBuffer, formatDescription: retagged,
+                            sampleCount: CMItemCount(sizes.count), sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                            sampleSizeEntryCount: CMItemCount(sizes.count), sampleSizeArray: &sizes, sampleBufferOut: &retaggedSample
+                        )
+                        if status != noErr { retaggedSample = nil }
+                    }
+                }
+                var image: CGImage?
+                if let retaggedSample {
+                    var session: VTDecompressionSession?
+                    let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA]
+                    let created = VTDecompressionSessionCreate(
+                        allocator: kCFAllocatorDefault, formatDescription: retagged, decoderSpecification: nil,
+                        imageBufferAttributes: attributes as CFDictionary, outputCallback: nil, decompressionSessionOut: &session
+                    )
+                    // 失敗するのは `hvcC` にパラメータセットが無いなど、差し替えても復号器を組めないとき。
+                    if created == noErr, let session {
+                        defer { VTDecompressionSessionInvalidate(session) }
+
+                        // 出力のハンドラは VideoToolbox のスレッドから呼ばれうるので、受け取り口は錠で守る。借りたスレッドの上に
+                        // いるので、待ち合わせは `WaitForAsynchronousFrames` に任せる(継続を使わないので、期限で見捨てられても
+                        // 継続が取り残されない)。
+                        let sink = ImageSink()
+                        let submitted = VTDecompressionSessionDecodeFrame(
+                            session, sampleBuffer: retaggedSample, flags: [], infoFlagsOut: nil
+                        ) { status, _, imageBuffer, _, _ in
+                            guard status == noErr, let imageBuffer else { return }
+                            var decoded: CGImage?
+                            VTCreateCGImageFromCVPixelBuffer(imageBuffer, options: nil, imageOut: &decoded)
+                            sink.store(decoded)
+                        }
+                        if submitted == noErr {
+                            VTDecompressionSessionWaitForAsynchronousFrames(session)
+                            image = sink.take()
+                        }
+                    }
+                }
+                if let image {
+                    // 復号は元の解像度(1920×1080 など)で行われるので、ほかの経路と同じ大きさに収める。
+                    let downscale: CGImage?
+                    if max(image.width, image.height) > maxPixelSize {
+                        let (width, height) = ImageDecoder.pixelSize(
+                            width: image.width, height: image.height, longSide: CGFloat(maxPixelSize)
+                        )
+                        downscale = ImageDecoder.flattened(image, width: width, height: height)
+                    } else {
+                        downscale = image
+                    }
+                    thumbnail = DecodedImage(image: downscale ?? image)
+                } else {
+                    thumbnail = nil
+                }
+                return thumbnail
+            }
         }?.image
     }
 
-    private static func makeThumbnailWithoutDeadline(for url: URL, maxPixelSize: Int, scanLimit: Int) async -> DecodedImage? {
-        let target = FileSystem.frameworkURL(for: url)
-        defer { withExtendedLifetime(target) {} }  // 枠組みが読み終えるまで許可を握る
-        let asset = AVURLAsset(url: target.url)
-        // `loadTracks` / `load` は AVFoundation 自身のキューで走るので、FileSystem は要らない。
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let original = (try? await track.load(.formatDescriptions))?.first,
-              let retagged = retaggedFormatDescription(for: original)
-        else { return nil }
-        let start = await keyframeSearchStart(of: asset)
-        // AVURLAsset / AVAssetTrack は Sendable ではない。借りたスレッド 1 本へ渡して、そこだけで触る。
-        let box = AssetBox(asset: asset, track: track)
-        return await FileSystem.run { _ in
-            thumbnail(asset: box.asset, track: box.track, retagged: retagged, startSeconds: start,
-                      maxPixelSize: maxPixelSize, scanLimit: scanLimit)
-        }
-    }
-
-    // MARK: - タグの差し替え
-
-    /// subtype だけを差し替えた format description。対象外のタグなら nil。
-    private static func retaggedFormatDescription(for original: CMFormatDescription) -> CMFormatDescription? {
-        guard let replacement = retagTable[CMFormatDescriptionGetMediaSubType(original)] else { return nil }
-        let dimensions = CMVideoFormatDescriptionGetDimensions(original)
-        // **extensions をそのまま引き継ぐのが要点**(`hvcC` がここにあるので VideoToolbox が復号器を組める)。
-        var retagged: CMVideoFormatDescription?
-        let status = CMVideoFormatDescriptionCreate(
-            allocator: kCFAllocatorDefault, codecType: replacement, width: dimensions.width, height: dimensions.height,
-            extensions: CMFormatDescriptionGetExtensions(original), formatDescriptionOut: &retagged
-        )
-        return status == noErr ? retagged : nil
-    }
-
     // MARK: - キーフレームの取り出しと復号(ブロッキング)
-
-    private static func keyframeSearchStart(of asset: AVURLAsset) async -> Double {
-        guard let duration = try? await asset.load(.duration), duration.isNumeric else { return 0 }
-        let seconds = CMTimeGetSeconds(duration)
-        guard seconds.isFinite, seconds > 0 else { return 0 }
-        return min(seconds * seekFraction, seekCapSeconds)
-    }
-
-    /// **ブロッキング。FileSystem の上で呼ぶ**(`copyNextSampleBuffer()` は実際に読む)。
-    private static func thumbnail(
-        asset: AVURLAsset, track: AVAssetTrack, retagged: CMFormatDescription, startSeconds: Double,
-        maxPixelSize: Int, scanLimit: Int
-    ) -> DecodedImage? {
-        // 少し進んだ位置で同期サンプルが見つからなければ先頭から取り直す。
-        var sample = copyKeyframe(asset: asset, track: track, startSeconds: startSeconds, scanLimit: scanLimit)
-        if sample == nil, startSeconds > 0 {
-            sample = copyKeyframe(asset: asset, track: track, startSeconds: 0, scanLimit: scanLimit)
-        }
-        guard let sample, let retaggedSample = retag(sample, with: retagged),
-              let image = decode(retaggedSample, formatDescription: retagged)
-        else { return nil }
-        return DecodedImage(image: downscale(image, maxPixelSize: maxPixelSize) ?? image)
-    }
 
     private static func copyKeyframe(
         asset: AVURLAsset, track: AVAssetTrack, startSeconds: Double, scanLimit: Int
@@ -133,76 +191,12 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
             // キーフレームと取り違える(qooLibrary の実装中に踏んだ)。
             guard CMSampleBufferGetNumSamples(candidate) > 0, CMSampleBufferGetDataBuffer(candidate) != nil
             else { continue }
-            if isSyncSample(candidate) { return candidate }
+            // 同期サンプル(キーフレーム)か。添付が無ければ同期扱い(「同期でない」という指定が無い)。
+            let attachments = CMSampleBufferGetSampleAttachmentsArray(candidate, createIfNecessary: false) as? [[CFString: Any]]
+            let isSyncSample = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
+            if isSyncSample { return candidate }
         }
         return nil
-    }
-
-    /// 同期サンプル(キーフレーム)か。添付が無ければ同期扱い(「同期でない」という指定が無い)。
-    private static func isSyncSample(_ sample: CMSampleBuffer) -> Bool {
-        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
-        return !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
-    }
-
-    /// 同じデータに、差し替えた format description を付けたサンプル。
-    private static func retag(_ sample: CMSampleBuffer, with formatDescription: CMFormatDescription) -> CMSampleBuffer? {
-        guard let dataBuffer = CMSampleBufferGetDataBuffer(sample) else { return nil }
-        var timing = CMSampleTimingInfo(
-            duration: CMSampleBufferGetDuration(sample),
-            presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sample),
-            decodeTimeStamp: CMSampleBufferGetDecodeTimeStamp(sample)
-        )
-        let count = CMSampleBufferGetNumSamples(sample)
-        var sizes = (0..<count).map { CMSampleBufferGetSampleSize(sample, at: $0) }
-        // 個々の大きさが取れない構成では、合計を 1 件として渡す。
-        if sizes.isEmpty || sizes.contains(0) {
-            sizes = [CMSampleBufferGetTotalSampleSize(sample)]
-        }
-        guard sizes.allSatisfy({ $0 > 0 }) else { return nil }
-        var retagged: CMSampleBuffer?
-        let status = CMSampleBufferCreateReady(
-            allocator: kCFAllocatorDefault, dataBuffer: dataBuffer, formatDescription: formatDescription,
-            sampleCount: CMItemCount(sizes.count), sampleTimingEntryCount: 1, sampleTimingArray: &timing,
-            sampleSizeEntryCount: CMItemCount(sizes.count), sampleSizeArray: &sizes, sampleBufferOut: &retagged
-        )
-        return status == noErr ? retagged : nil
-    }
-
-    private static func decode(_ sample: CMSampleBuffer, formatDescription: CMFormatDescription) -> CGImage? {
-        var session: VTDecompressionSession?
-        let attributes: [CFString: Any] = [kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA]
-        let created = VTDecompressionSessionCreate(
-            allocator: kCFAllocatorDefault, formatDescription: formatDescription, decoderSpecification: nil,
-            imageBufferAttributes: attributes as CFDictionary, outputCallback: nil, decompressionSessionOut: &session
-        )
-        // 失敗するのは `hvcC` にパラメータセットが無いなど、差し替えても復号器を組めないとき。
-        guard created == noErr, let session else { return nil }
-        defer { VTDecompressionSessionInvalidate(session) }
-
-        // 出力のハンドラは VideoToolbox のスレッドから呼ばれうるので、受け取り口は錠で守る。借りたスレッドの上に
-        // いるので、待ち合わせは `WaitForAsynchronousFrames` に任せる(継続を使わないので、期限で見捨てられても
-        // 継続が取り残されない)。
-        let sink = ImageSink()
-        let submitted = VTDecompressionSessionDecodeFrame(
-            session, sampleBuffer: sample, flags: [], infoFlagsOut: nil
-        ) { status, _, imageBuffer, _, _ in
-            guard status == noErr, let imageBuffer else { return }
-            var image: CGImage?
-            VTCreateCGImageFromCVPixelBuffer(imageBuffer, options: nil, imageOut: &image)
-            sink.store(image)
-        }
-        guard submitted == noErr else { return nil }
-        VTDecompressionSessionWaitForAsynchronousFrames(session)
-        return sink.take()
-    }
-
-    /// 復号は元の解像度(1920×1080 など)で行われるので、ほかの経路と同じ大きさに収める。
-    private static func downscale(_ image: CGImage, maxPixelSize: Int) -> CGImage? {
-        guard max(image.width, image.height) > maxPixelSize else { return image }
-        let (width, height) = ImageDecoder.pixelSize(
-            width: image.width, height: image.height, longSide: CGFloat(maxPixelSize)
-        )
-        return ImageDecoder.flattened(image, width: width, height: height)
     }
 
     // MARK: - Sendable でない型の受け渡し
@@ -221,9 +215,5 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
         func store(_ newValue: CGImage?) { lock.withLock { image = image ?? newValue } }
 
         func take() -> CGImage? { lock.withLock { image } }
-    }
-
-    private static func fourCharCode(_ string: String) -> FourCharCode {
-        Array(string.utf8).reduce(FourCharCode(0)) { ($0 << 8) | FourCharCode($1) }
     }
 }

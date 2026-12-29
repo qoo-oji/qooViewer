@@ -90,7 +90,7 @@ nonisolated enum BulkRename {
         isRegisteredExtension: (String) -> Bool = BulkRename.isRegisteredExtension
     ) -> [Rename] {
         var cache: [String: Bool] = [:]
-        let isRegistered = { (ext: String) -> Bool in
+        func isRegistered(_ ext: String) -> Bool {
             if let known = cache[ext] { return known }
             let known = !ext.isEmpty && isRegisteredExtension(ext)
             cache[ext] = known
@@ -116,7 +116,14 @@ nonisolated enum BulkRename {
             let newName: String
             switch mode {
             case let .replaceText(find, replaceWith):
-                let candidate = replacingText(in: name, find: find, with: replaceWith, caseSensitive: false, isRegistered: isRegistered)
+                // 全部の出現を、拡張子を含む名前全体で、大文字小文字を区別せずに(Finder)置き換え、最後の拡張子が登録済みでなくなったら
+                // 元の最後の拡張子を付け直す(型コメント)。検索文字列が空なら何もしない。
+                var candidate = name
+                if !find.isEmpty {
+                    candidate = name.replacingOccurrences(of: find, with: replaceWith, options: .caseInsensitive)
+                    let originalExt = (name as NSString).pathExtension
+                    if isRegistered(originalExt), !isRegistered((candidate as NSString).pathExtension) { candidate += ".\(originalExt)" }
+                }
                 newName = avoiding(candidate, isTaken: isTaken, isRegistered: isRegistered, own: own, nextNumbers: &nextNumbers)
             case let .addText(text, placement):
                 let candidate = placement == .beforeName ? text + name : FileNameValidation.joined(stem + text, ext)
@@ -131,7 +138,11 @@ nonisolated enum BulkRename {
                 case .nameAndIndex, .nameAndCounter:
                     // 番号を進めて避ける(Finder)。進めた分だけ後ろの項目の番号もずれる。
                     let found = FileNameValidation.firstAvailable(
-                        from: counter, { compose(numberString($0, style: style)) }, isTaken: isTaken
+                        from: counter, {
+                            let number = $0
+                            let numberString: String = style == .nameAndCounter ? String(format: "%0\(counterDigits)ld", number) : String(number)
+                            return compose(numberString)
+                        }, isTaken: isTaken
                     )
                     counter = found.number + 1
                     newName = found.name
@@ -151,17 +162,6 @@ nonisolated enum BulkRename {
     }
 
     // MARK: - 自動リネームと共有する部品(2026-09-15)
-
-    /// 「テキストを置き換える」の芯: 全部の出現を、拡張子を含む名前全体で置き換え、最後の拡張子が登録済みでなくなったら
-    /// 元の最後の拡張子を付け直す(型コメント)。一括リネームは常に大文字小文字を区別しない(Finder)。自動リネームは規則ごとに選ぶ
-    /// (AutoRenameRule.isCaseSensitive)ので、区別の有無だけを引数にしてある。検索文字列が空なら何もしない。
-    static func replacingText(
-        in name: String, find: String, with replaceWith: String, caseSensitive: Bool, isRegistered: (String) -> Bool
-    ) -> String {
-        guard !find.isEmpty else { return name }
-        let replaced = name.replacingOccurrences(of: find, with: replaceWith, options: caseSensitive ? [] : .caseInsensitive)
-        return keepingRegisteredExtension(of: name, in: replaced, isRegistered: isRegistered)
-    }
 
     /// `candidate` がフォルダの名前(`existingNames`。自分の元の名前 `ownName` は塞がっていない扱い)と重なれば、一括リネームと同じ
     /// `name 2.ext` の形で避けた名前(自動リネーム。1 件ずつ決めるので、番号の続きを覚える必要が無い)。
@@ -207,13 +207,6 @@ nonisolated enum BulkRename {
         return (parts.joined(separator: "."), extensions.joined(separator: "."))
     }
 
-    /// 置き換えで最後の拡張子が登録済みでなくなったら、元の最後の拡張子を付け直す(型コメント)。
-    private static func keepingRegisteredExtension(of original: String, in replaced: String, isRegistered: (String) -> Bool) -> String {
-        let originalExt = (original as NSString).pathExtension
-        guard isRegistered(originalExt) else { return replaced }
-        return isRegistered((replaced as NSString).pathExtension) ? replaced : "\(replaced).\(originalExt)"
-    }
-
     /// 塞がっていれば `name 2.ext` …(拡張子は登録済みの規則で分ける ―― `c 2.zip.cbz`)。
     ///
     /// **前に同じ基部で避けたときの番号の続きから探す**(2026-09-14 の 2 回目の監査 16。以前は項目ごとに 2 から数え直したので、
@@ -228,28 +221,30 @@ nonisolated enum BulkRename {
         let (stem, ext) = splitExtension(candidate, isRegistered: isRegistered)
         let memo = FileNameValidation.foldedForComparison(stem) + "\u{0}" + FileNameValidation.foldedForComparison(ext)
         let start = nextNumbers[memo] ?? 2
-        if start > 2, let ownNumber = numberSuffix(of: own, stem: stem, ext: ext), ownNumber >= 2, ownNumber < start {
-            let ownCandidate = FileNameValidation.joined("\(stem) \(ownNumber)", ext)
-            if !isTaken(ownCandidate) { return ownCandidate }
+        if start > 2 {
+            // 畳んだ名前 `foldedName` が `stem N.ext`(N は 0 で始まらない数字)の形ならその N。
+            let numberSuffix: Int?
+            let prefix = FileNameValidation.foldedForComparison(stem + " ")
+            let suffix = ext.isEmpty ? "" : FileNameValidation.foldedForComparison("." + ext)
+            if own.hasPrefix(prefix), own.hasSuffix(suffix), own.count > prefix.count + suffix.count {
+                let digits = own.dropFirst(prefix.count).dropLast(suffix.count)
+                if digits.first != "0", digits.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(digits) {
+                    // 畳み方の違いで形だけ合って別の名前になっていないか、組み立て直して確かめる。
+                    numberSuffix = FileNameValidation.foldedForComparison(FileNameValidation.joined("\(stem) \(number)", ext)) == own ? number : nil
+                } else {
+                    numberSuffix = nil
+                }
+            } else {
+                numberSuffix = nil
+            }
+            if let ownNumber = numberSuffix, ownNumber >= 2, ownNumber < start {
+                let ownCandidate = FileNameValidation.joined("\(stem) \(ownNumber)", ext)
+                if !isTaken(ownCandidate) { return ownCandidate }
+            }
         }
         let found = FileNameValidation.firstAvailable(from: start, { FileNameValidation.joined("\(stem) \($0)", ext) }, isTaken: isTaken)
         nextNumbers[memo] = found.number + 1
         return found.name
-    }
-
-    /// 畳んだ名前 `foldedName` が `stem N.ext`(N は 0 で始まらない数字)の形ならその N。
-    private static func numberSuffix(of foldedName: String, stem: String, ext: String) -> Int? {
-        let prefix = FileNameValidation.foldedForComparison(stem + " ")
-        let suffix = ext.isEmpty ? "" : FileNameValidation.foldedForComparison("." + ext)
-        guard foldedName.hasPrefix(prefix), foldedName.hasSuffix(suffix), foldedName.count > prefix.count + suffix.count else { return nil }
-        let digits = foldedName.dropFirst(prefix.count).dropLast(suffix.count)
-        guard digits.first != "0", digits.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(digits) else { return nil }
-        // 畳み方の違いで形だけ合って別の名前になっていないか、組み立て直して確かめる。
-        return FileNameValidation.foldedForComparison(FileNameValidation.joined("\(stem) \(number)", ext)) == foldedName ? number : nil
-    }
-
-    private static func numberString(_ number: Int, style: FormatStyle) -> String {
-        style == .nameAndCounter ? String(format: "%0\(counterDigits)ld", number) : String(number)
     }
 
     /// 日付の部分。書式は表示言語の文言表から引く(Finder の `DATE_FORMATTER1` と同じ中身)。暦はグレゴリオ暦に固定する

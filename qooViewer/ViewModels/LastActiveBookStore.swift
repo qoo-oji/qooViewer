@@ -6,7 +6,7 @@ import Foundation
 /// すべてのウインドウ・タブを復元するわけではなく、終了時にアクティブだった1つの本だけを
 /// 対象にする。そのため、キーウインドウになった/本を切り替えた、といったタイミングの
 /// たびに記録を更新しておき、「最後にアクティブだった状態」が常にここに反映されるようにする
-/// (ContentView.swiftのobserveWindowBecameKey/onChange(of: appState.currentBook)参照)。
+/// (ContentView.applyWindowLifecycle/onChange(of: appState.currentBook)参照)。
 /// アプリの終了時に何か特別な処理をする必要はない(終了時点で最後に記録された内容が
 /// そのまま使われる)。
 ///
@@ -112,7 +112,7 @@ enum LastActiveBookStore {
 
     /// 記録のブックマークから URL を解決する。指しているファイル/フォルダが実際にはもう存在しない(削除・移動された)場合は nil を返す。
     /// 内容が変わっていないかどうかまではここでは確認しない(呼び出し元のContentView.swift
-    /// resolveLastActiveBookURLIfUnchanged参照。BookReadingStateの指紋と比較する必要があり、
+    /// ContentView.applyWindowLifecycle参照。BookReadingStateの指紋と比較する必要があり、
     /// SwiftDataのModelContextを使うため、ここでは行わない)。
     ///
     /// ブックマークの解決と存在確認でファイルシステムに触れるので、メインの外(FileSystem)から呼ぶ(2026-09-27、表示の切り替えの

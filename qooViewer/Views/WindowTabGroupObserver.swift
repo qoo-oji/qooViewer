@@ -24,7 +24,7 @@ final class WindowTabGroupObserver: ObservableObject {
     private var groupObservation: NSKeyValueObservation?
     private var becomeKeyObserver: AnyCancellable?
 
-    /// 見張るウインドウを決める(nilなら見張りをやめる)。ViewerViewのsetUpWindowObserversから呼ぶ。
+    /// 見張るウインドウを決める(nilなら見張りをやめる)。ViewerView.mainZStackから呼ぶ。
     func attach(to window: NSWindow?) {
         detach()
         self.window = window
@@ -35,7 +35,7 @@ final class WindowTabGroupObserver: ObservableObject {
         refresh()
     }
 
-    /// 見張りをやめる。ViewerViewが消えるとき(handleOnDisappear)に呼ぶ。
+    /// 見張りをやめる。ViewerViewが消えるとき(ViewerView.applyLifecycleHandlers)に呼ぶ。
     func detach() {
         becomeKeyObserver = nil
         groupObservation?.invalidate()

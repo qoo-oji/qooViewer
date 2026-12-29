@@ -198,12 +198,6 @@ final class SmartLibraryViewState: ObservableObject {
     /// 本を集める役(SmartLibraryCatalog)に付けた「出ている」印を外す口。ペインが出たときに置く(SmartLibraryPane)。
     var catalogActivationRelease: (() -> Void)?
 
-    /// 本を集める役に付けた印を外す(ウインドウを閉じたとき。ContentView の willClose ―― onDisappear が来ないことがある)。
-    /// 付けていなければ何もしない。
-    func releaseCatalogActivation() {
-        catalogActivationRelease?()
-    }
-
     /// 画面から渡された本の一覧(集めたまま)。
     private var sourceBooks: [SmartBook] = []
     /// 絞り込み・並べ替えに使う本(`sourceBooks` に著者の設定を当てたもの。`usesFirstAuthorOnly`)。
@@ -505,15 +499,6 @@ final class SmartLibraryViewState: ObservableObject {
         recomputeRequest.schedule { [weak self] in self?.recompute() }
     }
 
-    /// 検索に当てる、この本の文字列(ファイル名と主な欄を畳んで改行でつないだもの)。
-    private static func searchHaystack(of book: SmartBook) -> String {
-        LibrarySearchQuery.normalized(
-            ([book.fileName, book.metadata.title] + book.metadata.authors
-                + [book.metadata.series, book.metadata.genre, book.metadata.source, book.metadata.event,
-                   book.metadata.info])
-                .filter { !$0.isEmpty }.joined(separator: "\n"))
-    }
-
     /// 著者の設定を当てた本の一覧(`usesFirstAuthorOnly`)。OFF なら渡されたまま、ON なら著者が 2 人以上の本だけ先頭の 1 人にする。
     nonisolated static func applyingAuthorSetting(_ books: [SmartBook], firstAuthorOnly: Bool) -> [SmartBook] {
         guard firstAuthorOnly else { return books }
@@ -571,7 +556,12 @@ final class SmartLibraryViewState: ObservableObject {
             var haystacks = searchHaystacks ?? [:]
             current = current.filter { index in
                 let book = books[index]
-                let haystack = haystacks[book.id] ?? Self.searchHaystack(of: book)
+                // 検索に当てる、この本の文字列(ファイル名と主な欄を畳んで改行でつないだもの)。
+                let haystack = haystacks[book.id] ?? LibrarySearchQuery.normalized(
+                    ([book.fileName, book.metadata.title] + book.metadata.authors
+                        + [book.metadata.series, book.metadata.genre, book.metadata.source, book.metadata.event,
+                           book.metadata.info])
+                        .filter { !$0.isEmpty }.joined(separator: "\n"))
                 haystacks[book.id] = haystack
                 return query.matches(normalized: haystack)
             }

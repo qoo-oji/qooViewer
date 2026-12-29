@@ -45,42 +45,40 @@ final class DebugControlPort {
                 .appendingPathComponent("qooViewer-debug-control", isDirectory: true)
         let port = DebugControlPort(directory: directory, stores: stores)
         shared = port
-        Task { await port.start() }
+        Task { [port] in
+            let inbox = port.inbox, folder = port.folder
+            // 頼みの受け口を窓口の 1 つの項目の見張り(`watchForWrites`)で見張る(2026-12-17 の段 4。以前は O_EVTONLY の vnode を自前で)。
+            let onWrite: @MainActor () -> Void = { [weak port] in port?.scanInbox() }
+            let watch = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> ItemWriteWatch? in
+                do {
+                    try folder.createFolder("inbox", using: access)
+                    try folder.createFolder("outbox", using: access)
+                } catch {
+                    NSLog("DebugControlPort: could not create %@: %@", directory.path, String(describing: error))
+                    return nil
+                }
+                // 前の起動の残りは捨てる(古い頼みを今の状態で実行しない)。
+                for stale in (try? folder.entryNames("inbox", using: access)) ?? [] {
+                    try? folder.remove("inbox/\(stale)", using: access)
+                }
+                return access.watchForWrites(inbox, onWrite: onWrite)
+            }
+            guard let watch else { return }
+            port.inboxWatch = watch
+            await port.write(["pid": ProcessInfo.processInfo.processIdentifier,
+                              "bundleIdentifier": Bundle.main.bundleIdentifier ?? "",
+                              "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""],
+                             to: "ready.json")
+            NSLog("DebugControlPort: listening at %@", directory.path)
+            // 聞き始める前に置かれていた頼み。
+            port.scanInbox()
+        }
     }
 
-    /// 作るだけで聞き始めない(`start` しない)。テストは `perform(_:arguments:)` を直に呼ぶ。
+    /// 作るだけで聞き始めない(聞き始めるのは `startIfNeeded`)。テストは `perform(_:arguments:)` を直に呼ぶ。
     init(directory: URL, stores: AppStores) {
         self.directory = directory
         self.stores = stores
-    }
-
-    private func start() async {
-        let inbox = inbox, folder = folder, directory = directory
-        // 頼みの受け口を窓口の 1 つの項目の見張り(`watchForWrites`)で見張る(2026-12-17 の段 4。以前は O_EVTONLY の vnode を自前で)。
-        let onWrite: @MainActor () -> Void = { [weak self] in self?.scanInbox() }
-        let watch = await FileSystem.run(urgency: .soon) { (access: borrowing FileAccess) -> ItemWriteWatch? in
-            do {
-                try folder.createFolder("inbox", using: access)
-                try folder.createFolder("outbox", using: access)
-            } catch {
-                NSLog("DebugControlPort: could not create %@: %@", directory.path, String(describing: error))
-                return nil
-            }
-            // 前の起動の残りは捨てる(古い頼みを今の状態で実行しない)。
-            for stale in (try? folder.entryNames("inbox", using: access)) ?? [] {
-                try? folder.remove("inbox/\(stale)", using: access)
-            }
-            return access.watchForWrites(inbox, onWrite: onWrite)
-        }
-        guard let watch else { return }
-        inboxWatch = watch
-        await write(["pid": ProcessInfo.processInfo.processIdentifier,
-                          "bundleIdentifier": Bundle.main.bundleIdentifier ?? "",
-                          "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""],
-                         to: "ready.json")
-        NSLog("DebugControlPort: listening at %@", directory.path)
-        // 聞き始める前に置かれていた頼み。
-        scanInbox()
     }
 
     // MARK: - 受け取り
@@ -105,8 +103,25 @@ final class DebugControlPort {
                     }
             }
             for request in requests where self.processing.insert(request.name).inserted {
-                await self.handle(data: request.data, replyName: request.name)
-                self.processing.remove(request.name)
+                defer { self.processing.remove(request.name) }
+                let replyName = request.name
+                guard Self.isSafeReplyName(replyName) else { continue }
+                let replyPath = "outbox/\(replyName).json"
+                guard let content = (try? JSONSerialization.jsonObject(with: request.data)) as? [String: Any] else {
+                    await self.write(["id": replyName, "ok": false, "error": "the request is not a JSON object"], to: replyPath)
+                    continue
+                }
+                // `id` は返事の中に写すだけ(ファイル名には使わない)。
+                let id = content["id"] as? String ?? replyName
+                let command = content["command"] as? String ?? ""
+                let arguments = content["arguments"] as? [String: Any] ?? [:]
+                let reply: [String: Any]
+                do {
+                    reply = ["id": id, "ok": true, "result": try await self.perform(command, arguments: arguments)]
+                } catch {
+                    reply = ["id": id, "ok": false, "error": String(describing: error)]
+                }
+                await self.write(reply, to: replyPath)
             }
             self.isScanning = false
             if self.needsRescan {
@@ -121,26 +136,6 @@ final class DebugControlPort {
         guard !name.isEmpty, !name.hasPrefix("."), name.count <= 128 else { return false }
         return name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) }
             && name.unicodeScalars.allSatisfy(\.isASCII)
-    }
-
-    private func handle(data: Data?, replyName: String) async {
-        guard Self.isSafeReplyName(replyName) else { return }
-        let replyPath = "outbox/\(replyName).json"
-        guard let data, let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            await write(["id": replyName, "ok": false, "error": "the request is not a JSON object"], to: replyPath)
-            return
-        }
-        // `id` は返事の中に写すだけ(ファイル名には使わない)。
-        let id = request["id"] as? String ?? replyName
-        let command = request["command"] as? String ?? ""
-        let arguments = request["arguments"] as? [String: Any] ?? [:]
-        let reply: [String: Any]
-        do {
-            reply = ["id": id, "ok": true, "result": try await perform(command, arguments: arguments)]
-        } catch {
-            reply = ["id": id, "ok": false, "error": String(describing: error)]
-        }
-        await write(reply, to: replyPath)
     }
 
     /// 読む側が書きかけを読まないよう、一時ファイルから置き換える(FileSystem の上で。置き場の中の `relative` へ)。
@@ -165,11 +160,124 @@ final class DebugControlPort {
         case "ping":
             return ["pid": ProcessInfo.processInfo.processIdentifier]
         case "state":
-            return DebugStateDump.state(stores: stores)
+            let coordinator = stores.launchCoordinator
+            let appStates = coordinator.allOpenAppStates
+            let frontmost = coordinator.frontmostContentAppState()
+            // 見えている窓と、本を出す窓(アプリを隠して起動したときは見えていなくても数える)。
+            let windows: [[String: Any]] = NSApp.windows.filter { window in
+                window.isVisible || appStates.contains { $0.hostWindow === window }
+            }.map { window in
+                var entry: [String: Any] = [
+                    "windowNumber": window.windowNumber,
+                    "isVisible": window.isVisible,
+                    "title": window.title,
+                    "frame": (["x": window.frame.origin.x, "y": window.frame.origin.y, "width": window.frame.width, "height": window.frame.height] as [String: Double]),
+                    "isKey": window.isKeyWindow,
+                    "isMain": window.isMainWindow,
+                    "isSheet": window.isSheet,
+                    "isMiniaturized": window.isMiniaturized,
+                    "isOcclusionVisible": window.occlusionState.contains(.visible),
+                    "attachedSheet": window.attachedSheet.map { $0.title } ?? NSNull(),
+                    "tabbingIdentifier": window.tabbingIdentifier,
+                    "tabbedWindows": window.tabbedWindows?.map(\.windowNumber) ?? [],
+                    "className": NSStringFromClass(type(of: window)),
+                ]
+                if let appState = appStates.first(where: { $0.hostWindow === window }) {
+                    let content: [String: Any]
+                    do {
+                        let isFrontmost = appState === frontmost
+                        var entry: [String: Any] = [
+                            "isFrontmost": isFrontmost,
+                            "isPrivateWindow": appState.isPrivateWindow,
+                            "isWaitingToOpen": appState.opening.isWaitingToOpen,
+                            "isLoading": appState.opening.loadingProgress != nil,
+                            "errorMessage": appState.errorMessage ?? NSNull(),
+                            // 画面の下の知らせ(「本として開けません」など。実機で、開かなかった理由が出たかを読むため)。
+                            "viewerNotice": appState.viewerNotice?.message ?? NSNull(),
+                            "homeMode": appState.currentBook == nil ? (appState.welcomeLibrary?.mode.rawValue ?? NSNull()) : NSNull(),
+                            "fileBrowserFolder": appState.fileBrowser?.currentFolder?.path ?? NSNull(),
+                            // ファイルブラウザのペインが出ている(FileBrowserState.activate 済み)か。
+                            "isFileBrowserPaneActive": appState.fileBrowser?.isVisible ?? false,
+                            "isSidePanelRevealed": appState.edgeReveal.isShown(.sidePanel),
+                            "hideToolbar": appState.hideToolbar,
+                            "hideProgressBar": appState.hideProgressBar,
+                            "hideSidePanel": appState.hideSidePanel,
+                        ]
+                        if let book = appState.currentBook {
+                            entry["book"] = [
+                                "id": book.id,
+                                "title": book.title,
+                                // 読み込んだ本のページ数(除外の前)と、ビューアが並べているページ数(ビューアが出るまでは 0)。
+                                "pageCount": book.pages.count,
+                                "shownPageCount": appState.currentBookPages.count,
+                                "currentPageIndex": appState.currentPageIndex,
+                                "partnerPageIndex": appState.currentPartnerPageIndex ?? NSNull(),
+                                "isSpreadMode": appState.menu.viewer.isSpreadMode,
+                                "isRightToLeft": appState.menu.viewer.isRightToLeft,
+                                "scalingMode": appState.menu.viewer.scalingMode.rawValue,
+                                "isSlideshowActive": appState.menu.viewer.isSlideshowActive,
+                                "isLoupeActive": appState.menu.viewer.isLoupeActive,
+                                "isPinchZoomed": appState.menu.viewer.isPinchZoomed,
+                                "bookmarkCount": appState.currentBookmarks.count,
+                                "leavesNoRecord": book.leavesNoRecord,
+                                // 今この本へ書くか(書き込みの項目の淡色と同じ値 `AppState.recording(forBookID:)`。シークレットフォルダは書く瞬間の一覧で
+                                // 決まる)。メニューの淡色は `menu` では今の状態を映さないことがある(docs/12)ので、確かめはこの値で読む。
+                                "isRecorded": appState.recording(forBookID: book.id) == .kept,
+                            ] as [String: Any]
+                        }
+                        content = entry
+                    }
+                    entry["content"] = content
+                }
+                return entry
+            }
+            let preferences = stores.preferences
+            return [
+                "isAppActive": NSApp.isActive,
+                "isAppHidden": NSApp.isHidden,
+                "windows": windows,
+                "contentWindowCount": appStates.count,
+                "openBookIDs": ViewerViewModel.openBookIDs.sorted(),
+                "hasRunningWork": RunningWorkRegistry.forCurrentProcess?.hasRunningWork ?? false,
+                "liveInstances": DebugLiveInstances.snapshot,
+                "features": [
+                    "library": preferences.libraryFeatureEnabled,
+                    "fileBrowser": preferences.fileBrowserFeatureEnabled,
+                    "smartLibrary": preferences.smartLibraryFeatureEnabled,
+                    "fileBrowserReadOnly": preferences.fileBrowserReadOnly,
+                    "fileBrowserShowsNetwork": preferences.fileBrowserShowsNetwork,
+                ],
+                // ツリーの「ネットワーク」に並んでいるサーバ(探していなければ空)。
+                "networkServers": stores.networkServers.servers,
+                // ツリーのどれかが「ネットワーク」を探させているか(画面に出ているツリーが 1 つでもあれば true)。
+                "isBrowsingNetwork": stores.networkServers.isBrowsing,
+            ] as [String: Any]
         case "menu":
             return DebugStateDump.menuTree(NSApp.mainMenu)
         case "open":
-            return try await open(arguments)
+            // 本を開く。`via: "finder"` は Finder から渡したのと同じ経路(環境設定の「Finder から」の開き方に従う)、
+            // `via: "windowNumber"` は `windowNumber` の窓で開く。既定はいちばん前の
+            // 窓のうち、焦点の外から開くときの相手(`frontmostContentAppStateForUnfocusedOpen`)で開く。
+            guard let path = arguments["path"] as? String else { throw Failure("missing path") }
+            let url = await FileSystem.run(urgency: .soon) { access in access.fileURL(path: path) }
+            switch arguments["via"] as? String ?? "window" {
+            case "finder":
+                guard let delegate = appDelegate else { throw Failure("the app delegate is not ready") }
+                delegate.application(NSApp, open: [url])
+            case "windowNumber":
+                // 窓を名指しで(実機の検証で、シークレットの窓にだけ本を開くため)。
+                guard let number = arguments["windowNumber"] as? Int,
+                      let state = stores.launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow?.windowNumber == number })
+                else { throw Failure("no content window \(arguments["windowNumber"] ?? "nil")") }
+                state.opening.open(url: url)
+            default:
+                // 外からの頼みなので、メニューが焦点の外から開くときと同じ相手(シークレットかどうかを新しい窓と揃える。CLAUDE.md)。
+                guard let state = stores.launchCoordinator.frontmostContentAppStateForUnfocusedOpen() else {
+                    throw Failure("no content window")
+                }
+                state.opening.open(url: url)
+            }
+            return ["path": url.path]
         case "closeBook":
             // `windowNumber` があればその窓(実機で、シークレットの窓の本だけを閉じるため)。
             try appState(arguments).opening.closeBook()
@@ -196,9 +304,48 @@ final class DebugControlPort {
             library.selectMode(mode)
             return ["mode": library.mode.rawValue]
         case "setPreference":
-            return try setPreference(arguments)
+            // 実行中に切り替えてよい設定(機能の ON/OFF と読み取り専用)。設定の画面と同じ `@Published` を書くので、購読している側
+            // (AppStores.init など)まで同じ経路で届く。
+            guard let key = arguments["key"] as? String, let value = arguments["value"] as? Bool else {
+                throw Failure("setPreference needs key and a Bool value")
+            }
+            let preferences = stores.preferences
+            switch key {
+            case "libraryFeatureEnabled": preferences.libraryFeatureEnabled = value
+            case "fileBrowserFeatureEnabled": preferences.fileBrowserFeatureEnabled = value
+            case "smartLibraryFeatureEnabled": preferences.smartLibraryFeatureEnabled = value
+            case "fileBrowserReadOnly": preferences.fileBrowserReadOnly = value
+            case "fileBrowserShowsNetwork": preferences.fileBrowserShowsNetwork = value
+            default: throw Failure("not a switchable preference: \(key)")
+            }
+            return [key: value]
         case "performMenuItem":
-            return try performMenuItem(arguments)
+            // メニューバーの項目を押す(`path` は題の並び。例 ["File", "Close Window"]、表示言語の題でもよい)。押す前に項目を検証し、
+            // 淡色なら押さずに断る(利用者が押せない項目を押した形にしない)。
+            guard let path = arguments["path"] as? [String], !path.isEmpty, var menu = NSApp.mainMenu else {
+                throw Failure("missing path")
+            }
+            // `occurrence`: 最後の項目と同じ題が 1 つのメニューにいくつも並ぶとき(見出しで分けた「画像を回転」の左のページ・右のページ。
+            // 2026-11-23)、何番目(0 始まり)を押すか。省けば最初。
+            let occurrence = arguments["occurrence"] as? Int ?? 0
+            for (depth, title) in path.enumerated() {
+                menu.update()
+                let matches = menu.items.indices.filter { menu.items[$0].title == title }
+                let wanted = depth == path.count - 1 ? occurrence : 0
+                guard matches.indices.contains(wanted) else {
+                    throw Failure("no menu item “\(title)” (#\(wanted)) in \(path.prefix(depth))")
+                }
+                let index = matches[wanted]
+                let item = menu.items[index]
+                if depth == path.count - 1 {
+                    guard item.isEnabled, !item.isHidden else { throw Failure("the menu item “\(title)” is disabled") }
+                    menu.performActionForItem(at: index)
+                    return ["performed": path]
+                }
+                guard let submenu = item.submenu else { throw Failure("“\(title)” has no submenu") }
+                menu = submenu
+            }
+            throw Failure("missing path")
         case "setSidePanel":
             // サイドパネルのモード(アプリ全体で 1 つ)と、前面の窓の「サイドパネルを隠す」(実機の検証で、全モードを順に見るため)。
             if let raw = arguments["mode"] as? String {
@@ -391,11 +538,145 @@ final class DebugControlPort {
         case "sidePanelFolder", "bookContents", "smartLibraryGrid":
             // サイドパネルの上段(フォルダブラウザ)・下段(本の中身ブラウザ)・スマートライブラリのグリッドの移動と、一覧の寸法
             // (戻る/進む/上へ・束から出たときの位置の検証。2026-11-29)。
-            return try sidePanelOrSmartGrid(command, arguments)
+            // `sidePanelFolder` / `bookContents` / `smartLibraryGrid` の中身。`action`(back / forward / up / into)・`path`(上段の into)・
+            // `index`(下段の into: 一覧の何行目へ踏み込むか)・`grouping` / `openGroup` / `exitGroup`(グリッド)・`scrollToY` を受け、
+            // 動かした後の状態を返す(寸法は次の実測で更新されるので、動かした直後の値は古いことがある ―― 読む側が待って読み直す)。
+            let app = try appState(arguments)
+            let action = arguments["action"] as? String
+            switch command {
+            case "sidePanelFolder":
+                guard let browser = app.debugSidePanelBrowser else { throw Failure("no side panel folder browser") }
+                switch action {
+                case "back": browser.goBack()
+                case "forward": browser.goForward()
+                case "up": browser.goUp()
+                case "into":
+                    guard let path = arguments["path"] as? String else { throw Failure("into needs path") }
+                    browser.navigate(into: URL(filePath: path, directoryHint: .isDirectory))
+                case "reload":
+                    browser.reload()
+                case nil: break
+                default: throw Failure("unknown action: \(action ?? "")")
+                }
+                let tracker = browser.listScrollReporter as? PanelListScrollTracker
+                if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+                let entries = browser.entries
+                let highlighted = browser.highlightedURL.flatMap { url in entries.firstIndex { PlaceKey($0.url) == PlaceKey(url) } }
+                let bookRow = browser.currentBookRowURL.flatMap { url in entries.firstIndex { PlaceKey($0.url) == PlaceKey(url) } }
+                return [
+                    "directory": browser.currentDirectory?.path ?? NSNull(), "isListingStale": browser.isListingStale,
+                    "entryCount": entries.count, "highlighted": highlighted ?? NSNull(), "bookRow": bookRow ?? NSNull(),
+                    "placement": "\(browser.highlightPlacement)", "hasPendingArrival": browser.hasPendingArrival,
+                    "geometry": tracker?.debugGeometry(highlightedRows: highlighted.map { [$0] } ?? []) ?? NSNull(),
+                ] as [String: Any]
+            case "bookContents":
+                guard let contents = app.debugBookContentsBrowser else { throw Failure("no book contents browser") }
+                switch action {
+                case "back": contents.goBack()
+                case "forward": contents.goForward()
+                case "up": contents.goUp()
+                case "into":
+                    guard let index = arguments["index"] as? Int, contents.entries.indices.contains(index) else {
+                        throw Failure("into needs a valid index")
+                    }
+                    contents.navigate(contents.entries[index])
+                case nil: break
+                default: throw Failure("unknown action: \(action ?? "")")
+                }
+                let tracker = contents.listScrollReporter as? PanelListScrollTracker
+                if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+                let entries = contents.entries
+                let highlighted = entries.indices.filter { contents.highlightedMatchKeys.contains(entries[$0].matchKey) }
+                return [
+                    "locationName": contents.currentLocationName ?? NSNull(), "canGoBack": contents.canGoBack,
+                    "entryCount": entries.count, "highlighted": highlighted,
+                    "geometry": tracker?.debugGeometry(highlightedRows: highlighted) ?? NSNull(),
+                ] as [String: Any]
+            default:
+                guard let smart = app.smartLibrary else { throw Failure("no smart library") }
+                if let raw = arguments["grouping"] as? String {
+                    guard let grouping = SmartGrouping(rawValue: raw) else { throw Failure("unknown grouping: \(raw)") }
+                    smart.grouping = grouping
+                }
+                if let raw = arguments["viewMode"] as? String {
+                    guard let mode = SmartLibraryViewMode(rawValue: raw) else { throw Failure("unknown viewMode: \(raw)") }
+                    smart.viewMode = mode
+                }
+                // `shelf`: スマートシェルフの何番目か(-1 は「すべての本」)。
+                if let index = arguments["shelf"] as? Int {
+                    let shelves = stores.smartLibraryStore.shelves
+                    guard index < shelves.count else { throw Failure("no shelf #\(index)") }
+                    smart.selectedShelfID = index < 0 ? nil : shelves[index].id
+                }
+                if let id = arguments["click"] as? String { smart.click(id, .plain) }
+                if let name = arguments["openGroup"] as? String { smart.openedGroup = name }
+                if arguments["exitGroup"] as? Bool == true { smart.openedGroup = nil }
+                let tracker = smart.scrollMemory.debugGridTracker
+                if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
+                let items = smart.gridItems
+                let selected = items.indices.filter { smart.selection.contains(items[$0].id) }
+                let columns = max(tracker?.columns ?? 1, 1)
+                let itemIDs = items.map(\.id)
+                let groupNames: [String] = items.compactMap { item in
+                    if case .group(_, let name, _) = item { return name }
+                    return nil
+                }
+                return [
+                    "openedGroup": smart.openedGroup ?? NSNull(), "itemCount": items.count, "groupNames": groupNames,
+                    "itemIDs": itemIDs, "viewMode": smart.viewMode.rawValue,
+                    "selected": selected, "columns": columns,
+                    "geometry": tracker?.debugGeometry(highlightedRows: selected.map { $0 / columns }) ?? NSNull(),
+                ] as [String: Any]
+            }
         case "fileBrowserListGeometry":
             // 右の一覧(リスト・アイコン)のスクロール位置と、縦に見えきっている項目の範囲・選んでいる項目の位置(2026-11-29)。
             // `scrollToY` があれば先にその位置へ動かす(利用者がスクロールしたのと同じく、クリップビューを動かす)。
-            return try fileBrowserListGeometry(arguments)
+            // `fileBrowserListGeometry` の中身。窓の中の出ている一覧(FileBrowserTableView / FileBrowserCollectionView)を探して測る。
+            let state = try appState(arguments)
+            guard let window = state.hostWindow, let content = window.contentView else { throw Failure("no host window") }
+            func find(_ view: NSView) -> NSView? {
+                if (view is FileBrowserTableView || view is FileBrowserCollectionView), !view.isHiddenOrHasHiddenAncestor { return view }
+                for sub in view.subviews { if let found = find(sub) { return found } }
+                return nil
+            }
+            guard let list = find(content), let scroll = list.enclosingScrollView else { throw Failure("no file browser list on screen") }
+            let clip = scroll.contentView
+            if let y = arguments["scrollToY"] as? Double {
+                scroll.scrollConstrained(toY: y)
+                list.layoutSubtreeIfNeeded()
+            }
+            let insets = clip.contentInsets
+            let visibleTop = clip.bounds.minY + insets.top
+            let visibleBottom = clip.bounds.maxY - insets.bottom
+            var frames: [NSRect] = []
+            var selected: [Int] = []
+            var mode = "list"
+            if let table = list as? NSTableView {
+                frames = (0..<table.numberOfRows).map { table.rect(ofRow: $0) }
+                selected = Array(table.selectedRowIndexes)
+            } else if let collection = list as? NSCollectionView {
+                mode = "icons"
+                let count = collection.numberOfItems(inSection: 0)
+                frames = (0..<count).map { collection.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame ?? .zero }
+                selected = collection.selectionIndexPaths.map(\.item).sorted()
+            }
+            let fullyVisible = frames.indices.filter { frames[$0].minY >= visibleTop - 0.5 && frames[$0].maxY <= visibleBottom + 0.5 }
+            // 選んだ項目の中心が、見える範囲の縦のどこにあるか(0 = 上端、1 = 下端)。
+            let selectedPositions = selected.map { index -> Double in
+                Double((frames[index].midY - visibleTop) / max(visibleBottom - visibleTop, 1))
+            }
+            return [
+                "mode": mode,
+                "alpha": scroll.alphaValue,
+                "originY": clip.bounds.origin.y,
+                "visibleHeight": visibleBottom - visibleTop,
+                "visibleWidth": clip.bounds.width,
+                "itemCount": frames.count,
+                "firstFullyVisible": fullyVisible.first ?? NSNull(),
+                "lastFullyVisible": fullyVisible.last ?? NSNull(),
+                "selected": selected,
+                "selectedPositions": selectedPositions,
+            ] as [String: Any]
         case "fileBrowserSelect":
             // 一覧の選択(メニューバーの「ファイル」の項目が相手にするもの)。
             guard let paths = arguments["paths"] as? [String] else { throw Failure("fileBrowserSelect needs paths") }
@@ -538,148 +819,6 @@ final class DebugControlPort {
         }
     }
 
-    /// `sidePanelFolder` / `bookContents` / `smartLibraryGrid` の中身。`action`(back / forward / up / into)・`path`(上段の into)・
-    /// `index`(下段の into: 一覧の何行目へ踏み込むか)・`grouping` / `openGroup` / `exitGroup`(グリッド)・`scrollToY` を受け、
-    /// 動かした後の状態を返す(寸法は次の実測で更新されるので、動かした直後の値は古いことがある ―― 読む側が待って読み直す)。
-    private func sidePanelOrSmartGrid(_ command: String, _ arguments: [String: Any]) throws -> Any {
-        let app = try appState(arguments)
-        let action = arguments["action"] as? String
-        switch command {
-        case "sidePanelFolder":
-            guard let browser = app.debugSidePanelBrowser else { throw Failure("no side panel folder browser") }
-            switch action {
-            case "back": browser.goBack()
-            case "forward": browser.goForward()
-            case "up": browser.goUp()
-            case "into":
-                guard let path = arguments["path"] as? String else { throw Failure("into needs path") }
-                browser.navigate(into: URL(filePath: path, directoryHint: .isDirectory))
-            case "reload":
-                browser.reload()
-            case nil: break
-            default: throw Failure("unknown action: \(action ?? "")")
-            }
-            let tracker = browser.listScrollReporter as? PanelListScrollTracker
-            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
-            let entries = browser.entries
-            let highlighted = browser.highlightedURL.flatMap { url in entries.firstIndex { PlaceKey($0.url) == PlaceKey(url) } }
-            let bookRow = browser.currentBookRowURL.flatMap { url in entries.firstIndex { PlaceKey($0.url) == PlaceKey(url) } }
-            return [
-                "directory": browser.currentDirectory?.path ?? NSNull(), "isListingStale": browser.isListingStale,
-                "entryCount": entries.count, "highlighted": highlighted ?? NSNull(), "bookRow": bookRow ?? NSNull(),
-                "placement": "\(browser.highlightPlacement)", "hasPendingArrival": browser.hasPendingArrival,
-                "geometry": tracker?.debugGeometry(highlightedRows: highlighted.map { [$0] } ?? []) ?? NSNull(),
-            ] as [String: Any]
-        case "bookContents":
-            guard let contents = app.debugBookContentsBrowser else { throw Failure("no book contents browser") }
-            switch action {
-            case "back": contents.goBack()
-            case "forward": contents.goForward()
-            case "up": contents.goUp()
-            case "into":
-                guard let index = arguments["index"] as? Int, contents.entries.indices.contains(index) else {
-                    throw Failure("into needs a valid index")
-                }
-                contents.navigate(contents.entries[index])
-            case nil: break
-            default: throw Failure("unknown action: \(action ?? "")")
-            }
-            let tracker = contents.listScrollReporter as? PanelListScrollTracker
-            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
-            let entries = contents.entries
-            let highlighted = entries.indices.filter { contents.highlightedMatchKeys.contains(entries[$0].matchKey) }
-            return [
-                "locationName": contents.currentLocationName ?? NSNull(), "canGoBack": contents.canGoBack,
-                "entryCount": entries.count, "highlighted": highlighted,
-                "geometry": tracker?.debugGeometry(highlightedRows: highlighted) ?? NSNull(),
-            ] as [String: Any]
-        default:
-            guard let smart = app.smartLibrary else { throw Failure("no smart library") }
-            if let raw = arguments["grouping"] as? String {
-                guard let grouping = SmartGrouping(rawValue: raw) else { throw Failure("unknown grouping: \(raw)") }
-                smart.grouping = grouping
-            }
-            if let raw = arguments["viewMode"] as? String {
-                guard let mode = SmartLibraryViewMode(rawValue: raw) else { throw Failure("unknown viewMode: \(raw)") }
-                smart.viewMode = mode
-            }
-            // `shelf`: スマートシェルフの何番目か(-1 は「すべての本」)。
-            if let index = arguments["shelf"] as? Int {
-                let shelves = stores.smartLibraryStore.shelves
-                guard index < shelves.count else { throw Failure("no shelf #\(index)") }
-                smart.selectedShelfID = index < 0 ? nil : shelves[index].id
-            }
-            if let id = arguments["click"] as? String { smart.click(id, .plain) }
-            if let name = arguments["openGroup"] as? String { smart.openedGroup = name }
-            if arguments["exitGroup"] as? Bool == true { smart.openedGroup = nil }
-            let tracker = smart.scrollMemory.debugGridTracker
-            if let y = arguments["scrollToY"] as? Double { tracker?.debugScroll(toY: CGFloat(y)) }
-            let items = smart.gridItems
-            let selected = items.indices.filter { smart.selection.contains(items[$0].id) }
-            let columns = max(tracker?.columns ?? 1, 1)
-            let itemIDs = items.map(\.id)
-            let groupNames: [String] = items.compactMap { item in
-                if case .group(_, let name, _) = item { return name }
-                return nil
-            }
-            return [
-                "openedGroup": smart.openedGroup ?? NSNull(), "itemCount": items.count, "groupNames": groupNames,
-                "itemIDs": itemIDs, "viewMode": smart.viewMode.rawValue,
-                "selected": selected, "columns": columns,
-                "geometry": tracker?.debugGeometry(highlightedRows: selected.map { $0 / columns }) ?? NSNull(),
-            ] as [String: Any]
-        }
-    }
-
-    /// `fileBrowserListGeometry` の中身。窓の中の出ている一覧(FileBrowserTableView / FileBrowserCollectionView)を探して測る。
-    private func fileBrowserListGeometry(_ arguments: [String: Any]) throws -> Any {
-        let state = try appState(arguments)
-        guard let window = state.hostWindow, let content = window.contentView else { throw Failure("no host window") }
-        func find(_ view: NSView) -> NSView? {
-            if (view is FileBrowserTableView || view is FileBrowserCollectionView), !view.isHiddenOrHasHiddenAncestor { return view }
-            for sub in view.subviews { if let found = find(sub) { return found } }
-            return nil
-        }
-        guard let list = find(content), let scroll = list.enclosingScrollView else { throw Failure("no file browser list on screen") }
-        let clip = scroll.contentView
-        if let y = arguments["scrollToY"] as? Double {
-            scroll.scrollConstrained(toY: y)
-            list.layoutSubtreeIfNeeded()
-        }
-        let insets = clip.contentInsets
-        let visibleTop = clip.bounds.minY + insets.top
-        let visibleBottom = clip.bounds.maxY - insets.bottom
-        var frames: [NSRect] = []
-        var selected: [Int] = []
-        var mode = "list"
-        if let table = list as? NSTableView {
-            frames = (0..<table.numberOfRows).map { table.rect(ofRow: $0) }
-            selected = Array(table.selectedRowIndexes)
-        } else if let collection = list as? NSCollectionView {
-            mode = "icons"
-            let count = collection.numberOfItems(inSection: 0)
-            frames = (0..<count).map { collection.layoutAttributesForItem(at: IndexPath(item: $0, section: 0))?.frame ?? .zero }
-            selected = collection.selectionIndexPaths.map(\.item).sorted()
-        }
-        let fullyVisible = frames.indices.filter { frames[$0].minY >= visibleTop - 0.5 && frames[$0].maxY <= visibleBottom + 0.5 }
-        // 選んだ項目の中心が、見える範囲の縦のどこにあるか(0 = 上端、1 = 下端)。
-        let selectedPositions = selected.map { index -> Double in
-            Double((frames[index].midY - visibleTop) / max(visibleBottom - visibleTop, 1))
-        }
-        return [
-            "mode": mode,
-            "alpha": scroll.alphaValue,
-            "originY": clip.bounds.origin.y,
-            "visibleHeight": visibleBottom - visibleTop,
-            "visibleWidth": clip.bounds.width,
-            "itemCount": frames.count,
-            "firstFullyVisible": fullyVisible.first ?? NSNull(),
-            "lastFullyVisible": fullyVisible.last ?? NSNull(),
-            "selected": selected,
-            "selectedPositions": selectedPositions,
-        ] as [String: Any]
-    }
-
     /// `windowNumber` の窓。
     private func window(_ arguments: [String: Any]) throws -> NSWindow {
         guard let number = arguments["windowNumber"] as? Int, let window = NSApp.windows.first(where: { $0.windowNumber == number })
@@ -746,178 +885,11 @@ final class DebugControlPort {
         guard let state = stores.launchCoordinator.frontmostContentAppState() else { throw Failure("no content window") }
         return state
     }
-
-    /// 本を開く。`via: "finder"` は Finder から渡したのと同じ経路(環境設定の「Finder から」の開き方に従う)、
-    /// `via: "windowNumber"` は `windowNumber` の窓で開く。既定はいちばん前の
-    /// 窓のうち、焦点の外から開くときの相手(`frontmostContentAppStateForUnfocusedOpen`)で開く。
-    private func open(_ arguments: [String: Any]) async throws -> Any {
-        guard let path = arguments["path"] as? String else { throw Failure("missing path") }
-        let url = await FileSystem.run(urgency: .soon) { access in access.fileURL(path: path) }
-        switch arguments["via"] as? String ?? "window" {
-        case "finder":
-            guard let delegate = appDelegate else { throw Failure("the app delegate is not ready") }
-            delegate.application(NSApp, open: [url])
-        case "windowNumber":
-            // 窓を名指しで(実機の検証で、シークレットの窓にだけ本を開くため)。
-            guard let number = arguments["windowNumber"] as? Int,
-                  let state = stores.launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow?.windowNumber == number })
-            else { throw Failure("no content window \(arguments["windowNumber"] ?? "nil")") }
-            state.opening.open(url: url)
-        default:
-            // 外からの頼みなので、メニューが焦点の外から開くときと同じ相手(シークレットかどうかを新しい窓と揃える。CLAUDE.md)。
-            guard let state = stores.launchCoordinator.frontmostContentAppStateForUnfocusedOpen() else {
-                throw Failure("no content window")
-            }
-            state.opening.open(url: url)
-        }
-        return ["path": url.path]
-    }
-
-    /// 実行中に切り替えてよい設定(機能の ON/OFF と読み取り専用)。設定の画面と同じ `@Published` を書くので、購読している側
-    /// (AppStores.applyLibraryFeature など)まで同じ経路で届く。
-    private func setPreference(_ arguments: [String: Any]) throws -> Any {
-        guard let key = arguments["key"] as? String, let value = arguments["value"] as? Bool else {
-            throw Failure("setPreference needs key and a Bool value")
-        }
-        let preferences = stores.preferences
-        switch key {
-        case "libraryFeatureEnabled": preferences.libraryFeatureEnabled = value
-        case "fileBrowserFeatureEnabled": preferences.fileBrowserFeatureEnabled = value
-        case "smartLibraryFeatureEnabled": preferences.smartLibraryFeatureEnabled = value
-        case "fileBrowserReadOnly": preferences.fileBrowserReadOnly = value
-        case "fileBrowserShowsNetwork": preferences.fileBrowserShowsNetwork = value
-        default: throw Failure("not a switchable preference: \(key)")
-        }
-        return [key: value]
-    }
-
-    /// メニューバーの項目を押す(`path` は題の並び。例 ["File", "Close Window"]、表示言語の題でもよい)。押す前に項目を検証し、
-    /// 淡色なら押さずに断る(利用者が押せない項目を押した形にしない)。
-    private func performMenuItem(_ arguments: [String: Any]) throws -> Any {
-        guard let path = arguments["path"] as? [String], !path.isEmpty, var menu = NSApp.mainMenu else {
-            throw Failure("missing path")
-        }
-        // `occurrence`: 最後の項目と同じ題が 1 つのメニューにいくつも並ぶとき(見出しで分けた「画像を回転」の左のページ・右のページ。
-        // 2026-11-23)、何番目(0 始まり)を押すか。省けば最初。
-        let occurrence = arguments["occurrence"] as? Int ?? 0
-        for (depth, title) in path.enumerated() {
-            menu.update()
-            let matches = menu.items.indices.filter { menu.items[$0].title == title }
-            let wanted = depth == path.count - 1 ? occurrence : 0
-            guard matches.indices.contains(wanted) else {
-                throw Failure("no menu item “\(title)” (#\(wanted)) in \(path.prefix(depth))")
-            }
-            let index = matches[wanted]
-            let item = menu.items[index]
-            if depth == path.count - 1 {
-                guard item.isEnabled, !item.isHidden else { throw Failure("the menu item “\(title)” is disabled") }
-                menu.performActionForItem(at: index)
-                return ["performed": path]
-            }
-            guard let submenu = item.submenu else { throw Failure("“\(title)” has no submenu") }
-            menu = submenu
-        }
-        throw Failure("missing path")
-    }
 }
 
 /// 状態の書き出し(DebugControlPort の `state` と `menu`)。値はすべて JSON にできる型。
 @MainActor
 enum DebugStateDump {
-    static func state(stores: AppStores) -> [String: Any] {
-        let coordinator = stores.launchCoordinator
-        let appStates = coordinator.allOpenAppStates
-        let frontmost = coordinator.frontmostContentAppState()
-        // 見えている窓と、本を出す窓(アプリを隠して起動したときは見えていなくても数える)。
-        let windows: [[String: Any]] = NSApp.windows.filter { window in
-            window.isVisible || appStates.contains { $0.hostWindow === window }
-        }.map { window in
-            var entry: [String: Any] = [
-                "windowNumber": window.windowNumber,
-                "isVisible": window.isVisible,
-                "title": window.title,
-                "frame": frame(window.frame),
-                "isKey": window.isKeyWindow,
-                "isMain": window.isMainWindow,
-                "isSheet": window.isSheet,
-                "isMiniaturized": window.isMiniaturized,
-                "isOcclusionVisible": window.occlusionState.contains(.visible),
-                "attachedSheet": window.attachedSheet.map { $0.title } ?? NSNull(),
-                "tabbingIdentifier": window.tabbingIdentifier,
-                "tabbedWindows": window.tabbedWindows?.map(\.windowNumber) ?? [],
-                "className": NSStringFromClass(type(of: window)),
-            ]
-            if let appState = appStates.first(where: { $0.hostWindow === window }) {
-                entry["content"] = content(appState, isFrontmost: appState === frontmost)
-            }
-            return entry
-        }
-        let preferences = stores.preferences
-        return [
-            "isAppActive": NSApp.isActive,
-            "isAppHidden": NSApp.isHidden,
-            "windows": windows,
-            "contentWindowCount": appStates.count,
-            "openBookIDs": ViewerViewModel.openBookIDs.sorted(),
-            "hasRunningWork": RunningWorkRegistry.forCurrentProcess?.hasRunningWork ?? false,
-            "liveInstances": DebugLiveInstances.snapshot,
-            "features": [
-                "library": preferences.libraryFeatureEnabled,
-                "fileBrowser": preferences.fileBrowserFeatureEnabled,
-                "smartLibrary": preferences.smartLibraryFeatureEnabled,
-                "fileBrowserReadOnly": preferences.fileBrowserReadOnly,
-                "fileBrowserShowsNetwork": preferences.fileBrowserShowsNetwork,
-            ],
-            // ツリーの「ネットワーク」に並んでいるサーバ(探していなければ空)。
-            "networkServers": stores.networkServers.servers,
-            // ツリーのどれかが「ネットワーク」を探させているか(画面に出ているツリーが 1 つでもあれば true)。
-            "isBrowsingNetwork": stores.networkServers.isBrowsing,
-        ]
-    }
-
-    private static func content(_ state: AppState, isFrontmost: Bool) -> [String: Any] {
-        var entry: [String: Any] = [
-            "isFrontmost": isFrontmost,
-            "isPrivateWindow": state.isPrivateWindow,
-            "isWaitingToOpen": state.opening.isWaitingToOpen,
-            "isLoading": state.opening.loadingProgress != nil,
-            "errorMessage": state.errorMessage ?? NSNull(),
-            // 画面の下の知らせ(「本として開けません」など。実機で、開かなかった理由が出たかを読むため)。
-            "viewerNotice": state.viewerNotice?.message ?? NSNull(),
-            "homeMode": state.currentBook == nil ? (state.welcomeLibrary?.mode.rawValue ?? NSNull()) : NSNull(),
-            "fileBrowserFolder": state.fileBrowser?.currentFolder?.path ?? NSNull(),
-            // ファイルブラウザのペインが出ている(FileBrowserState.activate 済み)か。
-            "isFileBrowserPaneActive": state.fileBrowser?.isVisible ?? false,
-            "isSidePanelRevealed": state.edgeReveal.isShown(.sidePanel),
-            "hideToolbar": state.hideToolbar,
-            "hideProgressBar": state.hideProgressBar,
-            "hideSidePanel": state.hideSidePanel,
-        ]
-        if let book = state.currentBook {
-            entry["book"] = [
-                "id": book.id,
-                "title": book.title,
-                // 読み込んだ本のページ数(除外の前)と、ビューアが並べているページ数(ビューアが出るまでは 0)。
-                "pageCount": book.pages.count,
-                "shownPageCount": state.currentBookPages.count,
-                "currentPageIndex": state.currentPageIndex,
-                "partnerPageIndex": state.currentPartnerPageIndex ?? NSNull(),
-                "isSpreadMode": state.menu.viewer.isSpreadMode,
-                "isRightToLeft": state.menu.viewer.isRightToLeft,
-                "scalingMode": state.menu.viewer.scalingMode.rawValue,
-                "isSlideshowActive": state.menu.viewer.isSlideshowActive,
-                "isLoupeActive": state.menu.viewer.isLoupeActive,
-                "isPinchZoomed": state.menu.viewer.isPinchZoomed,
-                "bookmarkCount": state.currentBookmarks.count,
-                "leavesNoRecord": book.leavesNoRecord,
-                // 今この本へ書くか(書き込みの項目の淡色と同じ値 `AppState.recording(forBookID:)`。シークレットフォルダは書く瞬間の一覧で
-                // 決まる)。メニューの淡色は `menu` では今の状態を映さないことがある(docs/12)ので、確かめはこの値で読む。
-                "isRecorded": state.recording(forBookID: book.id) == .kept,
-            ] as [String: Any]
-        }
-        return entry
-    }
-
     /// メニューバーの木(題・淡色・隠し・キー)。各メニューを `update()` してから読む(押せるかは利用者が開いたときと同じ判定)。
     static func menuTree(_ menu: NSMenu?) -> [[String: Any]] {
         guard let menu else { return [] }
@@ -938,10 +910,6 @@ enum DebugStateDump {
             if let submenu = item.submenu { entry["items"] = menuTree(submenu) }
             return entry
         }
-    }
-
-    private static func frame(_ rect: NSRect) -> [String: Double] {
-        ["x": rect.origin.x, "y": rect.origin.y, "width": rect.width, "height": rect.height]
     }
 }
 
@@ -1020,19 +988,17 @@ enum DebugScrollProbes {
     static func selectedRowGeometry(_ table: NSTableView?) -> [String: Any]? {
         guard let table, table.window != nil, let scroll = table.enclosingScrollView else { return nil }
         let row = table.selectedRow
-        let target = row >= 0 ? topBased(table.rect(ofRow: row), in: scroll) : nil
+        // 文書の座標の矩形を、上からの (top, bottom) へ。
+        var target: (top: CGFloat, bottom: CGFloat)?
+        if row >= 0, let document = scroll.documentView {
+            let rect = table.rect(ofRow: row)
+            let height = document.frame.height
+            target = document.isFlipped ? (rect.minY, rect.maxY) : (height - rect.maxY, height - rect.minY)
+        }
         var result = geometry(scroll, target: target) ?? [:]
         result["selectedRow"] = row
         result["rowCount"] = table.numberOfRows
         return result
-    }
-
-    /// 文書の座標の矩形を、上からの (top, bottom) へ。
-    static func topBased(_ rect: NSRect, in scrollView: NSScrollView?) -> (top: CGFloat, bottom: CGFloat)? {
-        guard let document = scrollView?.documentView else { return nil }
-        if document.isFlipped { return (rect.minY, rect.maxY) }
-        let height = document.frame.height
-        return (height - rect.maxY, height - rect.minY)
     }
 }
 #endif

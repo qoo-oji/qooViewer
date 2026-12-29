@@ -36,7 +36,7 @@ import SwiftUI
 ///
 /// ■ 選ぶものの鍵は`AnyHashable`(改善要望7 段階3、2026-09-13)
 /// 本棚の2画面は`UUID`、ファイルブラウザのアイコン表示はパス(`String`)で選ぶ。鍵の型の出し入れは
-/// ビュー側の修飾(`marqueeCell` / `marqueeSelectable`、どちらも型引数付き)が受け持つ。
+/// ビュー側の修飾(`marqueeSelectable`、型引数付き)が受け持つ。
 /// **このクラス自体を型引数付きにしてはいけない** ―― `MarqueeSelection<ID>`にしたところ、Release(-O)の
 /// ビルドでコンパイラが`deinit`の最適化(EarlyPerfInliner)中に落ちた(Swift 6.3.3、2026-09-13 実測)。
 /// Debug では通るので、CI の Release ジョブで初めて見つかる種類の壊れ方。
@@ -107,7 +107,33 @@ final class MarqueeSelection: ObservableObject {
         // 進むほうが、帯を戻したときの結果が読める。
         isSubtracting = mode == .additive && NSEvent.modifiersOfCurrentMouseEvent.contains(.command)
         band = Self.rect(from: anchor, to: corner)
-        startTicking()
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            await Task.poll(every: .milliseconds(16)) {
+                guard let self else { return true }
+                // 1フレームぶんの自動スクロールと数え直し。
+                guard self.band != nil, let bounds = ScrollViewBounds(self.scrollBox.scrollView) else { return false }
+                let margin = Self.autoScrollMargin
+                // 帯の先が、見えている範囲のどこにあるか(コンテンツ座標 - スクロール量)。
+                let viewportY = self.corner.y - bounds.position.y
+                let step: CGFloat
+                if viewportY < margin {
+                    step = -Self.autoScrollStep(overshoot: margin - viewportY)
+                } else if viewportY > bounds.visibleSize.height - margin {
+                    step = Self.autoScrollStep(overshoot: viewportY - (bounds.visibleSize.height - margin))
+                } else {
+                    return false
+                }
+                let before = bounds.position.y
+                bounds.scroll(to: CGPoint(x: bounds.position.x, y: before + step))
+                // 実際に動いたぶんだけ、カーソルの下にあるコンテンツ座標がずれる(指は動いていない)。
+                // 端に着いて動けなかったときは0で、帯もその場に留まる。
+                let after = ScrollViewBounds(self.scrollBox.scrollView)?.position.y ?? before
+                self.corner.y += after - before
+                self.update()
+                return false
+            }
+        }
     }
 
     func drag(to point: CGPoint) {
@@ -163,39 +189,6 @@ final class MarqueeSelection: ObservableObject {
 
     // MARK: - 自動スクロール
 
-    private func startTicking() {
-        ticker?.cancel()
-        ticker = Task { [weak self] in
-            await Task.poll(every: .milliseconds(16)) {
-                self?.tick()
-                return self == nil
-            }
-        }
-    }
-
-    /// 1フレームぶんの自動スクロールと数え直し。
-    private func tick() {
-        guard band != nil, let bounds = ScrollViewBounds(scrollBox.scrollView) else { return }
-        let margin = Self.autoScrollMargin
-        // 帯の先が、見えている範囲のどこにあるか(コンテンツ座標 - スクロール量)。
-        let viewportY = corner.y - bounds.position.y
-        let step: CGFloat
-        if viewportY < margin {
-            step = -Self.autoScrollStep(overshoot: margin - viewportY)
-        } else if viewportY > bounds.visibleSize.height - margin {
-            step = Self.autoScrollStep(overshoot: viewportY - (bounds.visibleSize.height - margin))
-        } else {
-            return
-        }
-        let before = bounds.position.y
-        bounds.scroll(to: CGPoint(x: bounds.position.x, y: before + step))
-        // 実際に動いたぶんだけ、カーソルの下にあるコンテンツ座標がずれる(指は動いていない)。
-        // 端に着いて動けなかったときは0で、帯もその場に留まる。
-        let after = ScrollViewBounds(scrollBox.scrollView)?.position.y ?? before
-        corner.y += after - before
-        update()
-    }
-
     /// 端へ食い込んだ量に応じた、1フレームあたりのスクロール量(60fpsで約120〜1440pt/秒)。
     /// ウインドウの外までカーソルを出したときにいちばん速くなる。
     private static func autoScrollStep(overshoot: CGFloat) -> CGFloat {
@@ -206,42 +199,20 @@ final class MarqueeSelection: ObservableObject {
 
 // MARK: - ビュー側
 
-extension View {
-    /// このセルの高さを帯へ知らせる(帯の当たり判定と、本棚のキー操作のスクロールに使う)。グリッドのセルに掛ける。
-    func marqueeCell(in marquee: MarqueeSelection) -> some View {
-        onGeometryChange(for: CGFloat.self) { $0.size.height } action: { marquee.cellHeight = $0 }
-    }
-
-    /// 余白から帯を引いて選べるようにする。**ScrollViewの中身**(padding済みのグリッド)に
-    /// 掛けること ―― 帯の座標空間・自動スクロールに使うNSScrollViewの取り出し・帯の描画が
-    /// すべてここに乗る。
-    ///
-    /// - Parameters:
-    ///   - minimumHeight: 中身をこの高さまで広げる(ScrollViewの見えている高さを渡す)。
-    ///     並ぶものが少なくても、**最後の行より下の余白から帯を引ける**ようにするため。
-    ///   - order: いま出ているもののidを並び順で。帯を引き始めたときに求める(2026-10-05 の効率の監査 A2。並ぶものが多い一覧で、
-    ///     描き直しのたびに作らないため)。
-    ///   - columns, padding: 列の割り付けと外周の余白。
-    ///   - mode: 帯の意味(MarqueeSelection.Mode)。
-    ///   - onBackgroundClick: 余白をクリックしたとき(帯にならなかったとき)。ファイルブラウザは
-    ///     選択を外す(Finderと同じ)。
-    func marqueeSelectable<ID: Hashable>(
-        _ marquee: MarqueeSelection, isEnabled: Bool, minimumHeight: CGFloat,
-        selection: Binding<Set<ID>>, order: @escaping () -> [ID], columns: FixedGridColumns, padding: CGFloat,
-        mode: MarqueeSelection.Mode,
-        onBackgroundClick: (() -> Void)? = nil
-    ) -> some View {
-        modifier(
-            MarqueeSelectable(
-                marquee: marquee, isEnabled: isEnabled, minimumHeight: minimumHeight,
-                selection: selection, order: order, columns: columns, padding: padding, mode: mode,
-                onBackgroundClick: onBackgroundClick
-            )
-        )
-    }
-}
-
-private struct MarqueeSelectable<ID: Hashable>: ViewModifier {
+/// 余白から帯を引いて選べるようにする。**ScrollViewの中身**(padding済みのグリッド)に
+/// 掛けること ―― 帯の座標空間・自動スクロールに使うNSScrollViewの取り出し・帯の描画が
+/// すべてここに乗る。
+///
+/// - Parameters:
+///   - minimumHeight: 中身をこの高さまで広げる(ScrollViewの見えている高さを渡す)。
+///     並ぶものが少なくても、**最後の行より下の余白から帯を引ける**ようにするため。
+///   - order: いま出ているもののidを並び順で。帯を引き始めたときに求める(2026-10-05 の効率の監査 A2。並ぶものが多い一覧で、
+///     描き直しのたびに作らないため)。
+///   - columns, padding: 列の割り付けと外周の余白。
+///   - mode: 帯の意味(MarqueeSelection.Mode)。
+///   - onBackgroundClick: 余白をクリックしたとき(帯にならなかったとき)。ファイルブラウザは
+///     選択を外す(Finderと同じ)。
+struct MarqueeSelectable<ID: Hashable>: ViewModifier {
     let marquee: MarqueeSelection
     let isEnabled: Bool
     let minimumHeight: CGFloat

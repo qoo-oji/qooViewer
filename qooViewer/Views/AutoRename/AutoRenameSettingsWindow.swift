@@ -23,7 +23,7 @@ struct AutoRenameSettingsWindow: View {
     /// 「フォルダを追加…」で最後に足した対象(揃えたパス)と、パネルを閉じた時点で見ていた場所。規則の編集欄は規則ごとに
     /// 作り直す(`.id(selection)`)ので、ウインドウの側で持つ(AutoRenameRuleEditor.panelStartDirectory)。
     @State private var lastAddedTarget: PanelPlace?
-    /// このウインドウ自身の NSWindow(シートが下り切ったかを見る。`closeIfFileBrowserIsOff`)。body からは読まない。
+    /// このウインドウ自身の NSWindow(シートが下り切ったかを見る。`AutoRenameSettingsWindow.body`)。body からは読まない。
     @State private var hostWindow = WeakWindowBox()
 
     enum SheetKind: Identifiable {
@@ -83,10 +83,30 @@ struct AutoRenameSettingsWindow: View {
         }
         .onChange(of: service.requestedRuleID) { _, _ in consumeRequestedRule() }
         // 環境設定「ファイルブラウザを有効にする」が OFF の間は、このウインドウを出しておかない(2026-09-21 の監査の F1)。実行役は止まっていて
-        // (AppStores.applyFileBrowserFeature)、ここで規則を変えても何も起きず、対象の状態も分からない。入り口はどれも OFF の間は消えるので、
+        // (AppStores.init)、ここで規則を変えても何も起きず、対象の状態も分からない。入り口はどれも OFF の間は消えるので、
         // 残るのは「OFF にした時点で開いていた」場合だけ。`initial` は、何かの拍子に OFF のまま開いたときのため。
-        .onChange(of: preferences.fileBrowserFeatureEnabled, initial: true) { _, _ in closeIfFileBrowserIsOff() }
-        // シーンの `.commandsRemoved()`(QooViewerApp.autoRenameSettingsScene ―― 「ウインドウ」メニューに常に並ぶ「開く」項目を落とす)は、
+        .onChange(of: preferences.fileBrowserFeatureEnabled, initial: true) { _, _ in
+            // ファイルブラウザ機能が OFF なら、このウインドウを閉じる。
+            //
+            // **シートが付いている間の `dismissWindow` は何も起こさない**(2026-09-21 の実機: 実行ログのシートを出したまま OFF にしたら、ウインドウも
+            // シートも残った。`.sheet` の `onDismiss` から呼んでも、その時点ではまだ付いていて閉じなかった)。先にシートを下ろし、AppKit の側で
+            // 下り切る(`attachedSheet == nil`)のを待ってから閉じる。待つのは長くて 5 秒 ―― 下りなければ諦める(害は無い。実行役は止まっている)。
+            guard !preferences.fileBrowserFeatureEnabled else { return }
+            sheet = nil
+            let box = hostWindow
+            // 「フォルダを追加…」「アクセスを許可…」のパネルもこのウインドウのシート(2026-09-27。WindowSheet)。キャンセルとして下ろす
+            // (パネルの続きは何もしない)。
+            if let window = box.window, let panel = window.attachedSheet as? NSSavePanel {
+                window.endSheet(panel, returnCode: .cancel)
+            }
+            Task { @MainActor in
+                await Task.poll(every: .milliseconds(50), limit: 100) { box.window?.attachedSheet == nil }
+                // 待っているあいだに ON へ戻されていたら閉じない。
+                guard !preferences.fileBrowserFeatureEnabled else { return }
+                dismissWindow(id: Self.windowID)
+            }
+        }
+        // シーンの `.commandsRemoved()`(QooViewerApp.body ―― 「ウインドウ」メニューに常に並ぶ「開く」項目を落とす)は、
         // **開いている間の、メニュー下端の「開いているウインドウの一覧」からもこのウインドウを外してしまう**(2026-09-21 の実機。シーンの
         // 項目がその一覧の行を兼ねていた)。一覧に載るかどうかは NSWindow の側の指定なので、自分の載っているウインドウへ直に戻す。
         // 載るのは開いている間だけで、閉じれば消える(実機で確認)ので、ファイルブラウザ機能が OFF の間の入り口にはならない。
@@ -96,28 +116,6 @@ struct AutoRenameSettingsWindow: View {
         })
         .onChange(of: store.rules.map(\.id)) { _, ids in
             if let selected = selection, !ids.contains(selected) { selection = ids.first }
-        }
-    }
-
-    /// ファイルブラウザ機能が OFF なら、このウインドウを閉じる。
-    ///
-    /// **シートが付いている間の `dismissWindow` は何も起こさない**(2026-09-21 の実機: 実行ログのシートを出したまま OFF にしたら、ウインドウも
-    /// シートも残った。`.sheet` の `onDismiss` から呼んでも、その時点ではまだ付いていて閉じなかった)。先にシートを下ろし、AppKit の側で
-    /// 下り切る(`attachedSheet == nil`)のを待ってから閉じる。待つのは長くて 5 秒 ―― 下りなければ諦める(害は無い。実行役は止まっている)。
-    private func closeIfFileBrowserIsOff() {
-        guard !preferences.fileBrowserFeatureEnabled else { return }
-        sheet = nil
-        let box = hostWindow
-        // 「フォルダを追加…」「アクセスを許可…」のパネルもこのウインドウのシート(2026-09-27。WindowSheet)。キャンセルとして下ろす
-        // (パネルの続きは何もしない)。
-        if let window = box.window, let panel = window.attachedSheet as? NSSavePanel {
-            window.endSheet(panel, returnCode: .cancel)
-        }
-        Task { @MainActor in
-            await Task.poll(every: .milliseconds(50), limit: 100) { box.window?.attachedSheet == nil }
-            // 待っているあいだに ON へ戻されていたら閉じない。
-            guard !preferences.fileBrowserFeatureEnabled else { return }
-            dismissWindow(id: Self.windowID)
         }
     }
 
@@ -132,7 +130,10 @@ struct AutoRenameSettingsWindow: View {
     private var sidebar: some View {
         List(selection: $selection) {
             ForEach(store.rules) { rule in
-                AutoRenameRuleRow(rule: rule, hasProblem: hasProblem(rule))
+                AutoRenameRuleRow(rule: rule, hasProblem: rule.targets.contains { target in
+                    target.state == .disabledMissing
+                        || (target.state == .enabled && service.availability[target.id].map { $0 != .available } == true)
+                })
                     .tag(rule.id)
             }
             .onMove { source, destination in
@@ -166,13 +167,6 @@ struct AutoRenameSettingsWindow: View {
             .padding(.vertical, 6)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
-        }
-    }
-
-    private func hasProblem(_ rule: AutoRenameRule) -> Bool {
-        rule.targets.contains { target in
-            target.state == .disabledMissing
-                || (target.state == .enabled && service.availability[target.id].map { $0 != .available } == true)
         }
     }
 
@@ -388,7 +382,47 @@ private struct AutoRenameRuleEditor: View {
                 }
                 HStack {
                     Button("Add Folder…", systemImage: "plus") {
-                        chooseFolder()
+                        self.addProblem = nil
+                        // 「フォルダを追加…」のパネルをどこから始めるか。
+                        //
+                        // 以前は最後の対象フォルダそのもの(`rule.targets.last?.url`)から始めていたので、FolderA の中で FolderB を選んで足すと、
+                        // 次のパネルが FolderB の**中に入った状態**で開いた(2026-09-17、ユーザー指摘。よく使う項目の「＋」で直したのと同じ症状)。
+                        // - この規則の最後の対象が、このウインドウで直前に足したものなら、そのときパネルを閉じた場所。
+                        // - そうでなければ(アプリを起動し直した・別の規則で足した・対象を消した)、最後の対象の親。対象が無ければ最初のよく使う項目。
+                        //   **ウインドウを閉じて開き直しても記憶は残る**(`Window` シーンは閉じてもビューの状態を保つ。2026-09-17 の実機で確認)。
+                        let panelStartDirectory: URL?
+                        if let last = rule.targets.last {
+                            panelStartDirectory = lastAddedTarget?.startDirectory(for: last.url) ?? last.url.deletingLastPathComponent()
+                        } else {
+                            panelStartDirectory = favorites.items.first?.url
+                        }
+                        let panel = ChoosingPanel.open(
+                            .folders,
+                            prompt: locale.text("Add"),
+                            message: locale.text("Choose a folder in Favorite Locations, or a folder inside one, to rename items in automatically."),
+                            startingAt: panelStartDirectory
+                        )
+                        WindowSheet.beginChoosing(panel) { urls in
+                            guard let url = urls?.first else { return }
+                            let seen = panel.directoryURL
+                            Task {
+                                let result = await service.addTarget(folder: url, toRule: ruleID)
+                                let locale = self.locale
+                                self.addProblem = switch result {
+                                case .added: nil
+                                case .alreadyAdded: locale.text("That folder is already a target of this rule.")
+                                case .limitReached: locale.text("This rule already has as many target folders as it can.")
+                                case .ineligible(.networkVolume): locale.text("Folders on network volumes can’t be targets.")
+                                case .ineligible(.notResponding): locale.text("The folder isn’t responding.")
+                                case .ineligible: locale.text("Choose a folder in Favorite Locations, or a folder inside one.")
+                                }
+                                // 次の「フォルダを追加…」は、よく使う項目の「＋」と同じく**パネルを閉じた時点で見ていた場所**から始める
+                                // (FileBrowserTreeView.Coordinator.addFavorite)。
+                                if result == .added {
+                                    lastAddedTarget = PanelPlace(chosen: url, seen: seen)
+                                }
+                            }
+                        }
                     }
                     .disabled(rule.targets.count >= AutoRename.maxTargetsPerRule)
                     Spacer()
@@ -436,52 +470,6 @@ private struct AutoRenameRuleEditor: View {
             locale.text("Enter the text to find. This rule renames nothing until then.")
         case .addText:
             locale.text("Enter the text to add. This rule renames nothing until then.")
-        }
-    }
-
-    private func chooseFolder() {
-        addProblem = nil
-        let panel = ChoosingPanel.open(
-            .folders,
-            prompt: locale.text("Add"),
-            message: locale.text("Choose a folder in Favorite Locations, or a folder inside one, to rename items in automatically."),
-            startingAt: panelStartDirectory()
-        )
-        WindowSheet.beginChoosing(panel) { urls in
-            guard let url = urls?.first else { return }
-            let seen = panel.directoryURL
-            Task {
-                let result = await service.addTarget(folder: url, toRule: ruleID)
-                addProblem = Self.message(for: result, locale: locale)
-                // 次の「フォルダを追加…」は、よく使う項目の「＋」と同じく**パネルを閉じた時点で見ていた場所**から始める
-                // (FileBrowserActions.addFavoriteLocation)。
-                if result == .added {
-                    lastAddedTarget = PanelPlace(chosen: url, seen: seen)
-                }
-            }
-        }
-    }
-
-    /// 「フォルダを追加…」のパネルをどこから始めるか。
-    ///
-    /// 以前は最後の対象フォルダそのもの(`rule.targets.last?.url`)から始めていたので、FolderA の中で FolderB を選んで足すと、
-    /// 次のパネルが FolderB の**中に入った状態**で開いた(2026-09-17、ユーザー指摘。よく使う項目の「＋」で直したのと同じ症状)。
-    /// - この規則の最後の対象が、このウインドウで直前に足したものなら、そのときパネルを閉じた場所。
-    /// - そうでなければ(アプリを起動し直した・別の規則で足した・対象を消した)、最後の対象の親。対象が無ければ最初のよく使う項目。
-    ///   **ウインドウを閉じて開き直しても記憶は残る**(`Window` シーンは閉じてもビューの状態を保つ。2026-09-17 の実機で確認)。
-    private func panelStartDirectory() -> URL? {
-        guard let last = rule.targets.last else { return favorites.items.first?.url }
-        return lastAddedTarget?.startDirectory(for: last.url) ?? last.url.deletingLastPathComponent()
-    }
-
-    static func message(for result: AutoRenameService.AddTargetResult, locale: Locale) -> String? {
-        switch result {
-        case .added: nil
-        case .alreadyAdded: locale.text("That folder is already a target of this rule.")
-        case .limitReached: locale.text("This rule already has as many target folders as it can.")
-        case .ineligible(.networkVolume): locale.text("Folders on network volumes can’t be targets.")
-        case .ineligible(.notResponding): locale.text("The folder isn’t responding.")
-        case .ineligible: locale.text("Choose a folder in Favorite Locations, or a folder inside one.")
         }
     }
 }

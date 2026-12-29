@@ -62,12 +62,6 @@ nonisolated final class NetworkVolumeConnectorClient: NSObject, NetworkVolumeCon
         self.serviceName = serviceName
     }
 
-    /// アプリの Info.plist から作る(キーが無ければ nil)。
-    static func fromMainBundle() -> NetworkVolumeConnectorClient? {
-        guard let name = Bundle.main.object(forInfoDictionaryKey: serviceNameInfoKey) as? String, !name.isEmpty else { return nil }
-        return NetworkVolumeConnectorClient(serviceName: name)
-    }
-
     // MARK: - NetworkVolumeConnectorTransport
 
     func startBrowsing(onChange: @escaping @Sendable (NetworkBrowseSnapshot) -> Void) {
@@ -119,7 +113,15 @@ nonisolated final class NetworkVolumeConnectorClient: NSObject, NetworkVolumeCon
         connection.remoteObjectInterface = NSXPCInterface(with: NetworkVolumeConnecting.self)
         connection.exportedInterface = NSXPCInterface(with: NetworkVolumeConnectorObserving.self)
         connection.exportedObject = self
-        connection.interruptionHandler = { [weak self] in self?.handleInterruption() }
+        connection.interruptionHandler = { [weak self] in
+            // サービスが落ちた(同じ接続のまま、次の要求で立ち上がり直す)。一覧を空にし、探している途中なら探し直す。
+            if let self {
+                let (handler, connection) = lock.withLock { (self.onChange, self.connection) }
+                guard let handler else { return }
+                handler(NetworkBrowseSnapshot(names: [], isLocalNetworkDenied: false))
+                if let connection { proxy(of: connection)?.startBrowsing() }
+            }
+        }
         connection.invalidationHandler = { [weak self, weak connection] in
             guard let self else { return }
             self.lock.withLock { if self.connection === connection { self.connection = nil } }
@@ -133,14 +135,6 @@ nonisolated final class NetworkVolumeConnectorClient: NSObject, NetworkVolumeCon
         connection.remoteObjectProxyWithErrorHandler { error in
             Self.log.error("browsing request did not reach the service: \(String(describing: error), privacy: .public)")
         } as? NetworkVolumeConnecting
-    }
-
-    /// サービスが落ちた(同じ接続のまま、次の要求で立ち上がり直す)。一覧を空にし、探している途中なら探し直す。
-    private func handleInterruption() {
-        let (handler, connection) = lock.withLock { (onChange, self.connection) }
-        guard let handler else { return }
-        handler(NetworkBrowseSnapshot(names: [], isLocalNetworkDenied: false))
-        if let connection { proxy(of: connection)?.startBrowsing() }
     }
 
     /// 閉包を 1 度だけ呼ぶ。

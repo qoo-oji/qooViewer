@@ -47,20 +47,6 @@ final class FileBrowserVideoThumbnailWarmer {
         let isDataless: @Sendable (URL, borrowing FileAccess) -> Bool
         let protectedPrefixes: [String]
         let formatFailureThreshold: Int
-
-        static func live(diskCache: FileBrowserThumbnailDiskCache = .shared) -> Dependencies {
-            let mounts = RecentMountTable()
-            return Dependencies(
-                diskCache: diskCache,
-                loader: CompositeVideoThumbnailLoader(),
-                // フォルダごとに呼ばれるので、マウント表は 1 秒に 1 回だけ写し直す(2026-09-14 の 2 回目の監査 23。以前はフォルダごとに
-                // `getmntinfo_r_np` で写し直していた)。
-                isRemote: { mounts.current().traits(of: $0).mayStall },
-                isDataless: { url, access in access.isDataless(url) },
-                protectedPrefixes: DirectoryProbe.protectedPrefixes,
-                formatFailureThreshold: FileBrowserVideoThumbnailWarmer.formatFailureThreshold
-            )
-        }
     }
 
     /// 少し前に写したマウント表(`live` の `isRemote`)。
@@ -93,7 +79,7 @@ final class FileBrowserVideoThumbnailWarmer {
     private let debounce: Duration
     private var roots: [URL] = []
     private var isEnabled = false
-    private var sweepTask: Task<Void, Never>?
+    private(set) var sweepTask: Task<Void, Never>?
     private(set) var lastReport: SweepReport?
     private var subscription: AnyCancellable?
 
@@ -143,15 +129,6 @@ final class FileBrowserVideoThumbnailWarmer {
             guard !Task.isCancelled else { return }
             self?.lastReport = report
         }
-    }
-
-    func stop() {
-        sweepTask?.cancel()
-    }
-
-    /// いまの(止めたものを含む)掃引が降りるまで待つ(**テストのための口**)。
-    func awaitCurrentSweep() async {
-        await sweepTask?.value
     }
 
     // MARK: - 掃引(メインアクターの外)

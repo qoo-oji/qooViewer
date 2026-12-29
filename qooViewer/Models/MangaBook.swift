@@ -14,7 +14,7 @@ import StackNestViewerKit
 /// いたが、ユーザー要望によりその扱いは廃止した。
 /// フォルダ・cbz/cbr/cb7ではMangaBook.sourceLayoutHint自体がnilになる。EPUBは常に非nil
 /// (中の2項目自体は未指定ならnilになりうる。「EPUBである」という判定にsourceLayoutHint != nilを
-/// 使っている箇所があるため、BookLoader.loadEpubは値の有無に関わらず必ずこの構造体を作る)。
+/// 使っている箇所があるため、BookLoader.loadは値の有無に関わらず必ずこの構造体を作る)。
 /// PDFは、カタログにどちらの項目も見つからなければ構造体自体がnilになる(EPUBと異なり、
 /// PDFであること自体はsourceLayoutHintの有無で判定しない。ViewerViewModelの自動インポート
 /// 判定はisEpubFile/isPDFFileで直接ファイル形式を見る)。

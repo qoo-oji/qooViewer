@@ -101,17 +101,13 @@ final class DataUndoStack {
         } else {
             entry.step.discard()
         }
-        report(outcome, isRedo: isRedo)
-        publish()
-    }
-
-    /// 戻せなかったものがあれば一覧で知らせる。1 つも戻せず、理由も無いときは鳴らすだけ(以前からの扱い)。
-    private func report(_ outcome: DataUndoOutcome, isRedo: Bool) {
+        // 戻せなかったものがあれば一覧で知らせる。1 つも戻せず、理由も無いときは鳴らすだけ(以前からの扱い)。
         if !outcome.shortfalls.isEmpty {
             shortfallReport = ShortfallReport(shortfalls: outcome.shortfalls, isRedo: isRedo)
         } else if !outcome.applied {
             UserFeedback.beep()
         }
+        publish()
     }
 
     /// 積んだものをすべて捨てる(道具のウインドウを閉じたとき。`OwnsDataUndoStack`)。捨てる操作の後片付け(`discard`)も済ませる

@@ -24,7 +24,7 @@ struct ShelfCoverSeparationTests {
     /// 抽出の司会役。**保存世代の作り直しは起こさない**ように、世代の印を先に立てておく ――
     /// あれは全件を `.pending` へ戻して焼き直すので、そのままだとここで見たい
     /// 「移行が `CollectionCovers` に触らないこと」が確かめられない
-    /// (CollectionCoverExtractor.migrateCoverStorageIfNeeded 参照)。
+    /// (CollectionCoverExtractor.finishPreparing 参照)。
     private func makeExtractor(
         _ library: InMemoryLibrary, suite: PreferencesSuite
     ) -> CollectionCoverExtractor {

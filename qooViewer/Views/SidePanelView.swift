@@ -97,7 +97,7 @@ struct SidePanelView: View {
     @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
     @State private var folderFilterText = ""
     /// 上段の行を最後にシングルクリックで処理した時刻・行・そのときのフォルダ(「開く・移動をダブルクリックにする」OFF のとき)。
-    /// ダブルクリックの 2 回目を読み捨てるため(`handleSingleClick(_:)`)。
+    /// ダブルクリックの 2 回目を読み捨てるため(`folderSection`)。
     @State private var lastRowClick: (date: Date, rowID: String, directory: URL?)?
     /// 上段(フォルダブラウザ)の一覧のスクロール位置と、今開いている本の行が見えているか
     /// どうかの判定(PanelListScrollTracker。3つの一覧で共有。行間・余白ゼロの詰めた一覧)。
@@ -187,7 +187,14 @@ struct SidePanelView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     SidePanelHistorySectionView(
-                        recentFiles: recentFiles, onOpen: openFromHistory,
+                        recentFiles: recentFiles, onOpen: { url, intent in
+                            // 「履歴」モードの行のクリック。環境設定「本を開く」の「履歴から」に従って新しいタブ/ウインドウに開いたときは、パネルを残す。
+                            let request = BookOpenRequest(url)
+                            let openedHere = BookWindowOpener.openFollowing(
+                                preferences.historyOpenBehavior, request, in: appState, intent: intent
+                            ) { openInNewWindow(request, $0) }
+                            if openedHere { dismiss() }
+                        },
                         onOpenInNewWindow: { openInNewWindow(BookOpenRequest($0), $1) }
                     )
                 }
@@ -197,7 +204,7 @@ struct SidePanelView: View {
                 // 呼ばれた時点で appState を引き直す(バグ修正)。リソースモニタは1秒ごとのループを長寿命の`.task`で回しており、
                 // `appState.viewer?.fetchResourceSnapshot`をそのまま渡すと、同じウインドウで本を切り替えても走り続けているループは
                 // 前の本のクロージャを呼び続け、モニタが前の本の値のまま固まった。
-                // AppState は弱く掴む(2026-10-25 のリークの点検): 1 秒ごとのループ(ResourceMonitorView.tickLoop)は `.task` の取り消し
+                // AppState は弱く掴む(2026-10-25 のリークの点検): 1 秒ごとのループ(ResourceMonitorView.body)は `.task` の取り消し
                 // だけで止まるので、ウインドウを閉じてもその取り消しが来なければ、強く掴んだ閉包が閉じた窓の AppState を毎秒動かし続ける。
                 ResourceMonitorView(fetchBookSnapshot: { [weak appState] in await appState?.viewer?.fetchResourceSnapshot() })
             }
@@ -263,15 +270,6 @@ struct SidePanelView: View {
         appState.opening.open(url: url)
     }
 
-    /// 「履歴」モードの行のクリック。環境設定「本を開く」の「履歴から」に従って新しいタブ/ウインドウに開いたときは、パネルを残す。
-    private func openFromHistory(_ url: URL, _ intent: BookOpening.Intent?) {
-        let request = BookOpenRequest(url)
-        let openedHere = BookWindowOpener.openFollowing(
-            preferences.historyOpenBehavior, request, in: appState, intent: intent
-        ) { openInNewWindow(request, $0) }
-        if openedHere { dismiss() }
-    }
-
     /// 行の右クリックからの「新規ノーマル/シークレットウインドウ・新規タブで開く」(ユーザー要望)。開き方の判断も手順も BookWindowOpener が
     /// 持つ。派生元(from:)はこのウインドウ ―― 新しいタブの追加先と、「新規タブで開く」がシークレットを引き継ぐかどうかがここで決まる。
     private func openInNewWindow(_ request: BookOpenRequest, _ destination: BookOpenDestination) {
@@ -309,7 +307,25 @@ struct SidePanelView: View {
                 top
                     .frame(height: max(80, height * Self.moved(fraction.wrappedValue, by: dragOffset, in: height) - 4))
                     .clipped()
-                dragHandle(totalHeight: height, fraction: fraction)
+                ZStack {
+                    Color.primary.opacity(0.0001)
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.3))
+                        .frame(height: 2)
+                }
+                .frame(height: 8)
+                .contentShape(Rectangle())
+                // push/popの対応はhoverCursorが取る(HoverCursor.swift参照)。
+                .hoverCursor(.resizeUpDown)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .updating($dragOffset) { value, state, _ in
+                            state = value.translation.height
+                        }
+                        .onEnded { value in
+                            fraction.wrappedValue = Self.moved(fraction.wrappedValue, by: value.translation.height, in: height)
+                        }
+                )
                 bottom
                     .frame(maxHeight: .infinity)
                     .clipped()
@@ -320,28 +336,6 @@ struct SidePanelView: View {
     /// 分割比をドラッグの移動量だけ動かしたもの。
     private static func moved(_ fraction: CGFloat, by offset: CGFloat, in totalHeight: CGFloat) -> CGFloat {
         totalHeight > 0 ? (0.15...0.85).clamping(fraction + offset / totalHeight) : fraction
-    }
-
-    private func dragHandle(totalHeight: CGFloat, fraction: Binding<CGFloat>) -> some View {
-        ZStack {
-            Color.primary.opacity(0.0001)
-            Rectangle()
-                .fill(Color.secondary.opacity(0.3))
-                .frame(height: 2)
-        }
-        .frame(height: 8)
-        .contentShape(Rectangle())
-        // push/popの対応はhoverCursorが取る(HoverCursor.swift参照)。
-        .hoverCursor(.resizeUpDown)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .updating($dragOffset) { value, state, _ in
-                    state = value.translation.height
-                }
-                .onEnded { value in
-                    fraction.wrappedValue = Self.moved(fraction.wrappedValue, by: value.translation.height, in: totalHeight)
-                }
-        )
     }
 
     // MARK: - 上段(フォルダブラウザ)
@@ -375,7 +369,11 @@ struct SidePanelView: View {
                     isDisabled: hidesFolder || folderState.currentDirectory == nil,
                     help: "Show in Finder"
                 ) {
-                    folderState.openInFinder()
+                    // 今表示中のフォルダをFinderで開く(ユーザー要望)。AppState.revealCurrentBookInFinder()の
+                    // フォルダ側の分岐(NSWorkspace.shared.open(url))と同じ考え方だが、こちらは常にフォルダ
+                    // そのものが対象(選択状態にする対象のファイルが無い)なので単純にopen(url:)でよい。
+                    // ボリューム一覧(currentDirectory == nil)のときは対象が無いため何もしない。
+                    if let directory = folderState.currentDirectory { NSWorkspace.shared.openWithoutWaiting(directory) }
                 }
             }
             .padding(10)
@@ -457,13 +455,67 @@ struct SidePanelView: View {
                                 // **クリック回数の違う `.onTapGesture` を重ねない**(2026-10-06 の応答性の点検 R8-1)。SP-2 の直しで count: 2 と
                                 // count: 1 を重ねたら、シングルクリックがシステムのダブルクリック間隔(既定 約 0.5 秒)だけ遅れた ―― 同じ不具合を
                                 // お気に入りの編集ウインドウ(削除済み)・BookmarkListView で利用者の報告から直している。クリックはその場で処理し、ダブルクリックの
-                                // 2 回目は読み捨てる(`handleSingleClick`)。1 回目で中へ移った後の 2 回目が、新しい一覧の別の行を開かないように。
+                                // 2 回目は読み捨てる(下)。1 回目で中へ移った後の 2 回目が、新しい一覧の別の行を開かないように。
                                 let usesDoubleClick = preferences.sidePanelUsesDoubleClick
                                 label.onTapGesture(count: usesDoubleClick ? 2 : 1) {
                                     if !usesDoubleClick {
-                                        handleSingleClick(rowID: entry.id) { entry.isDirectory ? handleFolderClick(entry) : openFromList(entry.url) }
+                                        // シングルクリックで開く・移動するときの 1 回ぶん。直前のクリックからダブルクリック間隔の内なら、ダブルクリックの 2 回目として
+                                        // 読み捨てる ―― 1 回目が既に開く・移動を済ませているので、2 回目まで処理すると、移った先の一覧の別の行を開いてしまう
+                                        // (2026-10-04 の監査 SP-2 がダブルクリックを別に受けた理由)。
+                                        //
+                                        // 読み捨てた結果、ダブルクリックはシングルクリックと同じ動きになる。違いが出るのは「画像と子フォルダの両方を持つフォルダ」だけで、
+                                        // ダブルクリックの判定(`folderSection`)ならその場で本として開き、シングルクリックなら中へ移って画像を表示する
+                                        // (どちらも同じ画像を出す)。シングルクリックを 0.5 秒待たせないことを優先した(2026-10-06 の応答性の点検 R8-1)。
+                                        //
+                                        // 読み捨てるのは、間隔の内の**同じ行への** 2 回目か、1 回目で一覧が替わった(中へ移った)後の 2 回目だけ ―― 同じ一覧の別の行を
+                                        // 素早く押したときは、それぞれ処理する(コードレビュー。最初の版はパネル全体で 1 つの時刻を見て、隣の本を素早く開けなかった)。
+                                        let now = Date()
+                                        let directory = folderState.currentDirectory
+                                        if let last = lastRowClick, now.timeIntervalSince(last.date) <= NSEvent.doubleClickInterval,
+                                           last.rowID == entry.id || last.directory != directory {
+                                            lastRowClick = nil
+                                            return
+                                        }
+                                        lastRowClick = (now, entry.id, directory)
+                                        // フォルダ行のシングルクリック(「開く・移動をダブルクリックにする」がOFFのとき)。
+                                        //
+                                        // ■ 行き止まりの本(画像しか入っていないフォルダ)は、中へ移動せずその場で開く
+                                        // 以前はどのフォルダも一律に「中へ移動し、画像があればそれを表示」だった
+                                        // (moveAndShowImages)。画像だけのフォルダに入ると、一覧は画像を並べない仕様のため
+                                        // 空になり、「このフォルダの画像を表示しています」というバナーで理由を説明していた。
+                                        // ユーザーからの提案で、こうしたフォルダは右クリック→「開く」と同じ扱い(親の一覧に
+                                        // 留まり、その行が選択色になる)に変えた ―― 空の一覧にバナーを出すより、親の一覧で
+                                        // 行が強調されているほうが「いまどのフォルダを見ているか」「隣は何か」が一目で分かる。
+                                        //
+                                        // この見え方は、履歴・コレクション・Finderから本を開いたときや、画像ファイルを直接
+                                        // 開いたときにブラウザが取る見え方(親に留まって本の行を強調。SidePanelBrowserState.
+                                        // handlePanelRevealed参照)と同じで、辿り着き方による食い違いがむしろ減る。
+                                        // 行の強調は、本が切り替わったときの再アンカー(handlePanelRevealed)がそのまま担う。
+                                        //
+                                        // 右クリック→「開く」と同じなので、履歴にも残る(moveAndShowImagesが残さないのは
+                                        // 「目的の本を探して通り抜けただけのフォルダ」を想定してのことで、行き止まりは
+                                        // 通り抜けではなく目的地)。パネルを自動で隠す設定のときに閉じる点も「開く」と同じ。
+                                        //
+                                        // ■ サブフォルダがあるフォルダは従来どおり
+                                        // 先に進める場所がある以上、中へ移動する必要がある。画像が同居していれば表示も行い、
+                                        // 一覧の先頭にバナーが出る(こちらは通り抜けなので履歴には残さない)。
+                                        if !entry.isDirectory || entry.isLeafBookFolder {
+                                            openFromList(entry.url)
+                                        } else {
+                                            moveAndShowImages { folderState.navigate(into: entry.url) }
+                                        }
                                     } else if entry.isDirectory {
-                                        handleFolderDoubleClick(entry)
+                                        // フォルダ行のダブルクリック。シングルクリックが使えないため、「移動する」「画像フォルダとして開く」の
+                                        // 2つの意味をダブルクリック1つに割り当てる必要がある。直下に画像ファイルが
+                                        // あれば開く、無ければ移動する、で判定する(ユーザー要望)。
+                                        // 一覧の読み込み時に確定させた値を読むだけ(以前はここでその都度ディスクを見ていた)。
+                                        // 右クリックメニューの出し分けと同じ値を使うので、「メニューには『開く』が出るのに
+                                        // ダブルクリックでは移動してしまう」といった食い違いが起きない。
+                                        if entry.containsImageFile {
+                                            openFromList(entry.url)
+                                        } else {
+                                            self.folderState.navigate(into: entry.url)
+                                        }
                                     } else {
                                         openFromList(entry.url)
                                     }
@@ -490,7 +542,52 @@ struct SidePanelView: View {
                                     }
                                     // 種類は一覧を読んだ時点で分かっている(渡さないとディスクで確かめる。2026-10-06 の応答性の点検 R3-4)。
                                     RevealMenuItems { $0(entry.url, entry.isDirectory) }
-                                    linkedFeatureItems(for: entry)
+                                    // ほかの機能へつなぐ項目(2026-09-23、利用者の指示)。本の行には「コレクションに登録」、本でないフォルダの行には
+                                    // 「スマートライブラリの対象に追加」。**相手の機能が OFF なら出さない**。どちらも保存データへの書き込みなので、シークレット
+                                    // ウインドウでは淡色(項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23。以前はシークレットウインドウでも
+                                    // 消していた)。結果はビューアのトーストへ(WindowNoticeAction)。
+                                    let isBook = !entry.isDirectory || entry.containsImageFile
+                                    if isBook, preferences.libraryFeatureEnabled {
+                                        Divider()
+                                        // シークレットフォルダの本はコレクションに入れない(SecretFolderStore。CollectionStore.makePendingItems が断る)。
+                                        AddToCollectionMenu(
+                                            books: [entry.url], opening: appState.opening, isEnabled: !appState.isPrivateWindow && !secretFolderStore.contains(path: entry.url.path),
+                                            report: { [windowNotice] in windowNotice($0) }
+                                        )
+                                    } else if !isBook, preferences.smartLibraryFeatureEnabled {
+                                        Divider()
+                                        // シークレットフォルダそのもの・その中は淡色(2026-10-04 の監査 X-7。足しても一冊も並ばない)。
+                                        // 章ごとの画像フォルダに分けた本(規則 2)も淡色(監査 SP-3・決定 14。本のフォルダは対象にしない ―― 押すと断っていた)。
+                                        // 規則 2 は一覧を読んだ後で分かる(SidePanelBrowserState.chapterBookFolderPaths)。
+                                        Button("Add to Smart Library Targets") { [weak appState = self.appState] in
+                                            guard let isPrivateWindow = appState?.isPrivateWindow, !isPrivateWindow else { return }
+                                            let locale = preferences.effectiveLocale
+                                            Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice, weak appState] in
+                                                guard let result = await SmartLibraryTargetAdding.add(
+                                                    [entry.url], in: appState?.opening, store: smartLibraryStore, folderAccess: folderAccess,
+                                                    isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
+                                                ) else { return }
+                                                if let message = result.message(locale: locale) { windowNotice(message) } else { UserFeedback.beep() }
+                                            }
+                                        }
+                                        .disabled(appState.isPrivateWindow || smartLibraryStore.containsFolder(entry.url)
+                                                  || secretFolderStore.contains(path: entry.url.path)
+                                                  || folderState.chapterBookFolderPaths.contains(entry.url.path))
+                                    }
+                                    if entry.isDirectory {
+                                        Divider()
+                                        // 「シークレットフォルダに追加」/「シークレットフォルダから外す」(2026-10-03。ファイルブラウザの右クリックと同じ規則 ――
+                                        // FileBrowserSecretFolderActions)。元からシークレットウインドウなら淡色、別のシークレットフォルダの中なら追加は淡色。
+                                        if secretFolderStore.isListed(entry.url) {
+                                            Button("Remove from Secret Folders") { [secretFolderStore] in
+                                                secretFolderStore.remove(entry.url.path(percentEncoded: false))
+                                            }
+                                            .disabled(self.appState.isPrivateWindow)
+                                        } else {
+                                            Button("Add to Secret Folders") { [secretFolderStore] in secretFolderStore.add(entry.url) }
+                                                .disabled(self.appState.isPrivateWindow || secretFolderStore.contains(path: entry.url.path))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -626,61 +723,6 @@ struct SidePanelView: View {
         return folderState.entries.filter { query.matches(normalized: $0.searchKey) }
     }
 
-    /// ほかの機能へつなぐ項目(2026-09-23、利用者の指示)。本の行には「コレクションに登録」、本でないフォルダの行には
-    /// 「スマートライブラリの対象に追加」。**相手の機能が OFF なら出さない**。どちらも保存データへの書き込みなので、シークレット
-    /// ウインドウでは淡色(項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23。以前はシークレットウインドウでも
-    /// 消していた)。結果はビューアのトーストへ(WindowNoticeAction)。
-    @ViewBuilder
-    private func linkedFeatureItems(for entry: DirectoryBrowser.Entry) -> some View {
-        let isBook = !entry.isDirectory || entry.containsImageFile
-        if isBook, preferences.libraryFeatureEnabled {
-            Divider()
-            // シークレットフォルダの本はコレクションに入れない(SecretFolderStore。CollectionStore.makePendingItems が断る)。
-            AddToCollectionMenu(
-                books: [entry.url], opening: appState.opening, isEnabled: !appState.isPrivateWindow && !secretFolderStore.contains(path: entry.url.path),
-                report: { [windowNotice] in windowNotice($0) }
-            )
-        } else if !isBook, preferences.smartLibraryFeatureEnabled {
-            Divider()
-            // シークレットフォルダそのもの・その中は淡色(2026-10-04 の監査 X-7。足しても一冊も並ばない)。
-            // 章ごとの画像フォルダに分けた本(規則 2)も淡色(監査 SP-3・決定 14。本のフォルダは対象にしない ―― 押すと断っていた)。
-            // 規則 2 は一覧を読んだ後で分かる(SidePanelBrowserState.chapterBookFolderPaths)。
-            Button("Add to Smart Library Targets") { [weak appState] in
-                guard let isPrivateWindow = appState?.isPrivateWindow, !isPrivateWindow else { return }
-                let locale = preferences.effectiveLocale
-                Task { @MainActor [smartLibraryStore, folderAccess, preferences, windowNotice, weak appState] in
-                    guard let result = await SmartLibraryTargetAdding.add(
-                        [entry.url], in: appState?.opening, store: smartLibraryStore, folderAccess: folderAccess,
-                        isFeatureEnabled: { [weak preferences] in (preferences?.smartLibraryFeatureEnabled ?? false) && !isPrivateWindow }
-                    ) else { return }
-                    if let message = result.message(locale: locale) { windowNotice(message) } else { UserFeedback.beep() }
-                }
-            }
-            .disabled(appState.isPrivateWindow || smartLibraryStore.containsFolder(entry.url)
-                      || secretFolderStore.contains(path: entry.url.path)
-                      || folderState.chapterBookFolderPaths.contains(entry.url.path))
-        }
-        if entry.isDirectory {
-            Divider()
-            secretFolderItem(for: entry)
-        }
-    }
-
-    /// 「シークレットフォルダに追加」/「シークレットフォルダから外す」(2026-10-03。ファイルブラウザの右クリックと同じ規則 ――
-    /// FileBrowserSecretFolderActions)。元からシークレットウインドウなら淡色、別のシークレットフォルダの中なら追加は淡色。
-    @ViewBuilder
-    private func secretFolderItem(for entry: DirectoryBrowser.Entry) -> some View {
-        if secretFolderStore.isListed(entry.url) {
-            Button("Remove from Secret Folders") { [secretFolderStore] in
-                secretFolderStore.remove(entry.url.path(percentEncoded: false))
-            }
-            .disabled(appState.isPrivateWindow)
-        } else {
-            Button("Add to Secret Folders") { [secretFolderStore] in secretFolderStore.add(entry.url) }
-                .disabled(appState.isPrivateWindow || secretFolderStore.contains(path: entry.url.path))
-        }
-    }
-
     /// `directory`が、今開いている本そのものかどうか。
     ///
     /// 画像フォルダの本ならbookSourceURLはそのフォルダを指す。画像を直接開いた本の場合は
@@ -746,72 +788,6 @@ struct SidePanelView: View {
             if appState.opening.loadingProgress == nil {
                 folderState.handleOpenEnded(currentBook: appState.currentBook)
             }
-        }
-    }
-
-    /// フォルダ行のシングルクリック(「開く・移動をダブルクリックにする」がOFFのとき)。
-    ///
-    /// ■ 行き止まりの本(画像しか入っていないフォルダ)は、中へ移動せずその場で開く
-    /// 以前はどのフォルダも一律に「中へ移動し、画像があればそれを表示」だった
-    /// (moveAndShowImages)。画像だけのフォルダに入ると、一覧は画像を並べない仕様のため
-    /// 空になり、「このフォルダの画像を表示しています」というバナーで理由を説明していた。
-    /// ユーザーからの提案で、こうしたフォルダは右クリック→「開く」と同じ扱い(親の一覧に
-    /// 留まり、その行が選択色になる)に変えた ―― 空の一覧にバナーを出すより、親の一覧で
-    /// 行が強調されているほうが「いまどのフォルダを見ているか」「隣は何か」が一目で分かる。
-    ///
-    /// この見え方は、履歴・コレクション・Finderから本を開いたときや、画像ファイルを直接
-    /// 開いたときにブラウザが取る見え方(親に留まって本の行を強調。SidePanelBrowserState.
-    /// browserAnchor参照)と同じで、辿り着き方による食い違いがむしろ減る。
-    /// 行の強調は、本が切り替わったときの再アンカー(handlePanelRevealed)がそのまま担う。
-    ///
-    /// 右クリック→「開く」と同じなので、履歴にも残る(moveAndShowImagesが残さないのは
-    /// 「目的の本を探して通り抜けただけのフォルダ」を想定してのことで、行き止まりは
-    /// 通り抜けではなく目的地)。パネルを自動で隠す設定のときに閉じる点も「開く」と同じ。
-    ///
-    /// ■ サブフォルダがあるフォルダは従来どおり
-    /// 先に進める場所がある以上、中へ移動する必要がある。画像が同居していれば表示も行い、
-    /// 一覧の先頭にバナーが出る(こちらは通り抜けなので履歴には残さない)。
-    private func handleFolderClick(_ entry: DirectoryBrowser.Entry) {
-        if entry.isLeafBookFolder {
-            openFromList(entry.url)
-        } else {
-            moveAndShowImages { folderState.navigate(into: entry.url) }
-        }
-    }
-
-    /// シングルクリックで開く・移動するときの 1 回ぶん。直前のクリックからダブルクリック間隔の内なら、ダブルクリックの 2 回目として
-    /// 読み捨てる ―― 1 回目が既に開く・移動を済ませているので、2 回目まで処理すると、移った先の一覧の別の行を開いてしまう
-    /// (2026-10-04 の監査 SP-2 がダブルクリックを別に受けた理由)。
-    ///
-    /// 読み捨てた結果、ダブルクリックはシングルクリックと同じ動きになる。違いが出るのは「画像と子フォルダの両方を持つフォルダ」だけで、
-    /// ダブルクリックの判定(`handleFolderDoubleClick`)ならその場で本として開き、シングルクリックなら中へ移って画像を表示する
-    /// (どちらも同じ画像を出す)。シングルクリックを 0.5 秒待たせないことを優先した(2026-10-06 の応答性の点検 R8-1)。
-    ///
-    /// 読み捨てるのは、間隔の内の**同じ行への** 2 回目か、1 回目で一覧が替わった(中へ移った)後の 2 回目だけ ―― 同じ一覧の別の行を
-    /// 素早く押したときは、それぞれ処理する(コードレビュー。最初の版はパネル全体で 1 つの時刻を見て、隣の本を素早く開けなかった)。
-    private func handleSingleClick(rowID: String, _ action: () -> Void) {
-        let now = Date()
-        let directory = folderState.currentDirectory
-        if let last = lastRowClick, now.timeIntervalSince(last.date) <= NSEvent.doubleClickInterval,
-           last.rowID == rowID || last.directory != directory {
-            lastRowClick = nil
-            return
-        }
-        lastRowClick = (now, rowID, directory)
-        action()
-    }
-
-    /// フォルダ行のダブルクリック。シングルクリックが使えないため、「移動する」「画像フォルダとして開く」の
-    /// 2つの意味をダブルクリック1つに割り当てる必要がある。直下に画像ファイルが
-    /// あれば開く、無ければ移動する、で判定する(ユーザー要望)。
-    private func handleFolderDoubleClick(_ entry: DirectoryBrowser.Entry) {
-        // 一覧の読み込み時に確定させた値を読むだけ(以前はここでその都度ディスクを見ていた)。
-        // 右クリックメニューの出し分けと同じ値を使うので、「メニューには『開く』が出るのに
-        // ダブルクリックでは移動してしまう」といった食い違いが起きない。
-        if entry.containsImageFile {
-            openFromList(entry.url)
-        } else {
-            folderState.navigate(into: entry.url)
         }
     }
 
@@ -896,7 +872,144 @@ private struct BookContentsSectionView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(entries) { entry in
-                                row(for: entry, bookmarkedPages: bookmarkedPages)
+                                let isHighlighted = self.state.highlightedMatchKeys.contains(entry.matchKey)
+                                // 除外したページの行は文字を淡く描く(押しても行き先が無い ―― 鳴らすだけ。2026-10-04 の監査 SP-4)。輪郭(下の panelOutlinedContent)は
+                                // 文字の色によらず掛かるので、パネルの色と同じでも消えない。
+                                let isExcluded = self.state.isExcludedPage(entry, bookPages: bookPages)
+                                let icon = if entry.isImage {
+                                    "photo"
+                                } else {
+                                    switch entry.navigateTarget {
+                                    case .realFolder, .archiveVirtualFolder:
+                                        "folder"
+                                    case .archiveFileOnDisk, .nestedArchiveEntry:
+                                        "doc.zipper"
+                                    case .documentFileOnDisk(let url):
+                                        sidePanelFileIconName(fileName: url.lastPathComponent)
+                                    case .documentEntry(let entryPath):
+                                        sidePanelFileIconName(fileName: (entryPath as NSString).lastPathComponent)
+                                    case nil:
+                                        "doc"
+                                    }
+                                }
+                                let label = HStack(spacing: 8) {
+                                    SidePanelRowTitle(icon: icon, title: entry.displayName, titleStyle: isExcluded ? .secondary : .primary)
+                                }
+                                // アイコンと文字だけのHStackなので、まとめて輪郭を掛けてよい
+                                // (**背景を敷く前に**掛けること。後ろに回すとハイライトの地まで縁取られる)。
+                                .panelOutlinedContent()
+                                .sidePanelRow(isCurrent: isHighlighted, help: entry.displayName)
+                                // 下段のコンテナ・画像はどちらも1つの意味しか持たない(上段のフォルダのような
+                                // 「移動する」「開く」の使い分けが無い)ため、設定に応じてクリック回数を
+                                // そのまま切り替えるだけでよい。
+                                let clickCount = preferences.sidePanelUsesDoubleClick ? 2 : 1
+                                Group {
+                                    if entry.isContainer {
+                                        label.onTapGesture(count: clickCount) { self.state.navigate(entry) }
+                                    } else if entry.isImage {
+                                        label.onTapGesture(count: clickCount) {
+                                            // 入れ子の書庫は裏で書き出してから開く(BookContentsBrowserState.resolveImageClick)。待つ間に別の本が頼まれていたら開かない
+                                            // (後から頼んだ方が勝つ。BookOpening.Intent)。意図は書き出しを始めたと分かってから取る(ページへ飛ぶだけのクリックで、
+                                            // 待っているほかの入口を降ろさない)。
+                                            let pendingIntent = PendingOpenIntent()
+                                            let state = self.state
+                                            let onOpen = self.onOpen
+                                            let result = state.resolveImageClick(on: entry, bookPages: bookPages) { [weak appState = self.appState] url in
+                                                guard let intent = pendingIntent.intent, appState?.opening.isStillWanted(intent) == true else { return }
+                                                // 一時コピーの寿命は開く側(AppState)へ移す(下の .openAsNewBook と同じ)。
+                                                state.handOffTemporaryFile(url)
+                                                onOpen(url)
+                                            }
+                                            switch result {
+                                            case .jumpToPage(let index):
+                                                // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(ページモードと同じ。2026-11-29 のレビュー)。強調の
+                                                // 変化はビューアを回って後から届くので、少しの間だけ効かせる。
+                                                scrollTracker.noteClick()
+                                                jumpToPage(index)
+                                            case .materializingNewBook:
+                                                pendingIntent.intent = appState.opening.beginOpenIntent()
+                                            case .openAsNewBook(let url):
+                                                // 入れ子の書庫を書き出した一時コピーなら、寿命は開く側(AppState)へ移す。この状態は本が替わった直後に解放されるので、
+                                                // 持ったままだと開いたばかりの本のファイルを消す(2026-10-04 の監査 SP-4、実測: ページが真っ黒になった)。
+                                                state.handOffTemporaryFile(url)
+                                                onOpen(url)
+                                            case .excludedPage:
+                                                // 除外したページには行き先が無い(どの階層でも同じ。BookContentsBrowserState.resolveImageClick のコメント)。
+                                                UserFeedback.beep()
+                                            case .unavailable:
+                                                break
+                                            }
+                                        }
+                                    } else {
+                                        label
+                                    }
+                                }
+                                .sidePanelContextHighlight(rowID: "contents:\(entry.id)")
+                                .contextMenu {
+                                    // 下段の1行の右クリックメニュー(ユーザー要望)。
+                                    //
+                                    // この一覧には「ディスク上に実在するもの(フォルダの本の中身、入れ子の書庫ファイル)」と
+                                    // 「書庫の中にしか存在しないもの(仮想フォルダ、書庫内の画像)」が混ざる。前者は
+                                    // そのままFinderで示せるが、後者はFinderからは見えないので、代わりに**本そのもの**を
+                                    // 示す(ユーザー要望どおりの挙動)。
+                                    //
+                                    // 画像の行は、本のページとして特定できたときだけページ用の共通メニュー
+                                    // (PageContextMenuItems)へ委ねる。こうすると「書庫内の画像には画像をエクスポートも
+                                    // 出す」という判断がページ一覧・ページモードとひとりでに揃う。
+                                    // ページとして特定できなかった行(仮想フォルダ、入れ子の書庫、レイアウトで除外された
+                                    // 画像など)を「Finderで開く」ときに指す実体があるか。
+                                    //
+                                    // 右クリックメニューの中身は行の body と一緒に組まれる(ページを送るたびに見えている行の数だけ)ので、ここではファイルに
+                                    // 触らない(2026-10-05 の効率の監査 C14。以前は除外したページの行ごとにメインで `fileExists` していた ―― ネットワーク上の
+                                    // フォルダの本では往復)。実体の確かめは押したとき(`row`)。本そのものを示せないとき(本の場所が無い)も、
+                                    // 確かめは押したときに回す(2026-10-11 の規約監査。以前はここだけメインで `fileExists` していた)。見つからなければ鳴らす。
+                                    let hasRevealTarget = switch entry.navigateTarget {
+                                    case .realFolder, .archiveFileOnDisk, .documentFileOnDisk: true
+                                    case .archiveVirtualFolder, .nestedArchiveEntry, .documentEntry: bookSourceURL != nil
+                                    case nil: bookSourceURL != nil || entry.matchKey.hasPrefix("/")
+                                    }
+                                    if entry.isImage, let index = self.state.pageIndex(ofMatchKey: entry.matchKey, in: bookPages) {
+                                        appState.pageContextMenu(at: index, isBookmarked: bookmarkedPages.contains(index))
+                                    } else if hasRevealTarget {
+                                        RevealMenuItems(isEnabled: appState.shownBookHasLocation) { reveal in
+                                            // 「Finderで開く」ときに指す実体(`hasRevealTarget` が true の行だけ)。
+                                            switch entry.navigateTarget {
+                                            case .realFolder(let url), .archiveFileOnDisk(let url), .documentFileOnDisk(let url):
+                                                // ディスク上に実在するフォルダ/書庫/PDF/EPUBファイル。そのまま示せる。
+                                                reveal(url, nil)
+                                            case .archiveVirtualFolder, .nestedArchiveEntry, .documentEntry:
+                                                // 書庫の中にしか存在しない。本そのものを示す。
+                                                if let bookSourceURL { reveal(bookSourceURL, nil) }
+                                            case nil:
+                                                // 画像(またはその他のファイル)。フォルダの本ではmatchKeyが絶対パスそのもの
+                                                // (BookInternalBrowsing.folderEntries/BookInternalBrowsing.entries参照)なので、それが実在
+                                                // すればその実体を示す。書庫の中の画像ならパスではないので本そのものを示す。
+                                                // 実在の確かめはメインの外で(FileSystem。CLAUDE.md の約束)。
+                                                let fallback = bookSourceURL
+                                                guard entry.matchKey.hasPrefix("/") else {
+                                                    if let fallback { reveal(fallback, nil) }
+                                                    return
+                                                }
+                                                let path = entry.matchKey
+                                                Task { @MainActor [weak appState = self.appState] in
+                                                    // 在るかと向きを FileSystem の上で一緒に求め、URL はパスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
+                                                    switch await FinderReveal.isDirectory(at: URL(filePath: path)) {
+                                                    case .success(let isDirectory):
+                                                        reveal(URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory), nil)
+                                                    case .failure(.missing) where fallback != nil:
+                                                        if let fallback { reveal(fallback, nil) }
+                                                    case .failure(.timedOut):
+                                                        appState?.postViewerNotice(BookOpenFailure.timedOut.toast(
+                                                            name: (path as NSString).lastPathComponent, locale: AppLanguage.currentLocale))
+                                                    case .failure:
+                                                        // 示すものが無い(押したときには消えていた)。黙らない(CLAUDE.md「断る・失敗する入口は知らせる」)。
+                                                        UserFeedback.beep()
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         #if DEBUG
@@ -951,7 +1064,7 @@ private struct BookContentsSectionView: View {
             state.listScrollReporter = scrollTracker
             #if DEBUG
             scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
-            // 画像の行のクリックと同じ処理(handleImageClick のページへ飛ぶ場合)。この一覧自身(`self`)は捕まえない(上段と同じ理由)。
+            // 画像の行のクリックと同じ処理(row のページへ飛ぶ場合)。この一覧自身(`self`)は捕まえない(上段と同じ理由)。
             let jump = jumpToPage
             let pages = bookPages
             let contents = state
@@ -966,7 +1079,7 @@ private struct BookContentsSectionView: View {
             }
             #endif
         }
-        // 踏み込んだ階層の画像をビューアに表示する(BookContentsBrowserState.requestPageOfSteppedInLevel)。ページ番号は今の並びから
+        // 踏み込んだ階層の画像をビューアに表示する(BookContentsBrowserState.reload)。ページ番号は今の並びから
         // 引く(頼みは鍵で来る。除外・並べ替えで番号はずれうる)。
         .onChange(of: state.steppedInPageRequest) { _, request in
             guard let request, let index = state.pageIndex(ofMatchKey: request.matchKey, in: bookPages) else { return }
@@ -1005,169 +1118,9 @@ private struct BookContentsSectionView: View {
         scrollTracker.reveal(rows, rowCount: entries.count, in: $scrollPosition, animated: animated, mode: requested)
     }
 
-    private func row(for entry: BookInternalBrowsing.Entry, bookmarkedPages: Set<Int>) -> some View {
-        let isHighlighted = state.highlightedMatchKeys.contains(entry.matchKey)
-        // 除外したページの行は文字を淡く描く(押しても行き先が無い ―― 鳴らすだけ。2026-10-04 の監査 SP-4)。輪郭(下の panelOutlinedContent)は
-        // 文字の色によらず掛かるので、パネルの色と同じでも消えない。
-        let isExcluded = state.isExcludedPage(entry, bookPages: bookPages)
-        let label = HStack(spacing: 8) {
-            SidePanelRowTitle(icon: icon(for: entry), title: entry.displayName, titleStyle: isExcluded ? .secondary : .primary)
-        }
-        // アイコンと文字だけのHStackなので、まとめて輪郭を掛けてよい
-        // (**背景を敷く前に**掛けること。後ろに回すとハイライトの地まで縁取られる)。
-        .panelOutlinedContent()
-        .sidePanelRow(isCurrent: isHighlighted, help: entry.displayName)
-
-        // 下段のコンテナ・画像はどちらも1つの意味しか持たない(上段のフォルダのような
-        // 「移動する」「開く」の使い分けが無い)ため、設定に応じてクリック回数を
-        // そのまま切り替えるだけでよい。
-        let clickCount = preferences.sidePanelUsesDoubleClick ? 2 : 1
-        return Group {
-            if entry.isContainer {
-                label.onTapGesture(count: clickCount) { state.navigate(entry) }
-            } else if entry.isImage {
-                label.onTapGesture(count: clickCount) { handleImageClick(entry) }
-            } else {
-                label
-            }
-        }
-        .sidePanelContextHighlight(rowID: "contents:\(entry.id)")
-        .contextMenu {
-            contextMenuItems(for: entry, bookmarkedPages: bookmarkedPages)
-        }
-    }
-
-    /// 下段の1行の右クリックメニュー(ユーザー要望)。
-    ///
-    /// この一覧には「ディスク上に実在するもの(フォルダの本の中身、入れ子の書庫ファイル)」と
-    /// 「書庫の中にしか存在しないもの(仮想フォルダ、書庫内の画像)」が混ざる。前者は
-    /// そのままFinderで示せるが、後者はFinderからは見えないので、代わりに**本そのもの**を
-    /// 示す(ユーザー要望どおりの挙動)。
-    ///
-    /// 画像の行は、本のページとして特定できたときだけページ用の共通メニュー
-    /// (PageContextMenuItems)へ委ねる。こうすると「書庫内の画像には画像をエクスポートも
-    /// 出す」という判断がページ一覧・ページモードとひとりでに揃う。
-    @ViewBuilder
-    private func contextMenuItems(for entry: BookInternalBrowsing.Entry, bookmarkedPages: Set<Int>) -> some View {
-        if entry.isImage, let index = state.pageIndex(ofMatchKey: entry.matchKey, in: bookPages) {
-            appState.pageContextMenu(at: index, isBookmarked: bookmarkedPages.contains(index))
-        } else if hasRevealTarget(entry) {
-            RevealMenuItems(isEnabled: appState.shownBookHasLocation) { reveal in
-                withRevealTarget(for: entry) { reveal($0, nil) }
-            }
-        }
-    }
-
-    /// ページとして特定できなかった行(仮想フォルダ、入れ子の書庫、レイアウトで除外された
-    /// 画像など)を「Finderで開く」ときに指す実体があるか。
-    ///
-    /// 右クリックメニューの中身は行の body と一緒に組まれる(ページを送るたびに見えている行の数だけ)ので、ここではファイルに
-    /// 触らない(2026-10-05 の効率の監査 C14。以前は除外したページの行ごとにメインで `fileExists` していた ―― ネットワーク上の
-    /// フォルダの本では往復)。実体の確かめは押したとき(`withRevealTarget`)。本そのものを示せないとき(本の場所が無い)も、
-    /// 確かめは押したときに回す(2026-10-11 の規約監査。以前はここだけメインで `fileExists` していた)。見つからなければ鳴らす。
-    private func hasRevealTarget(_ entry: BookInternalBrowsing.Entry) -> Bool {
-        switch entry.navigateTarget {
-        case .realFolder, .archiveFileOnDisk, .documentFileOnDisk:
-            return true
-        case .archiveVirtualFolder, .nestedArchiveEntry, .documentEntry:
-            return bookSourceURL != nil
-        case nil:
-            if bookSourceURL != nil { return true }
-            return entry.matchKey.hasPrefix("/")
-        }
-    }
-
-    /// 「Finderで開く」ときに指す実体を求めて `body` へ渡す(`hasRevealTarget` が true の行だけ)。
-    private func withRevealTarget(for entry: BookInternalBrowsing.Entry, _ body: @escaping @MainActor (URL) -> Void) {
-        switch entry.navigateTarget {
-        case .realFolder(let url), .archiveFileOnDisk(let url), .documentFileOnDisk(let url):
-            // ディスク上に実在するフォルダ/書庫/PDF/EPUBファイル。そのまま示せる。
-            body(url)
-        case .archiveVirtualFolder, .nestedArchiveEntry, .documentEntry:
-            // 書庫の中にしか存在しない。本そのものを示す。
-            if let bookSourceURL { body(bookSourceURL) }
-        case nil:
-            // 画像(またはその他のファイル)。フォルダの本ではmatchKeyが絶対パスそのもの
-            // (BookInternalBrowsing.folderEntries/imageFileEntries参照)なので、それが実在
-            // すればその実体を示す。書庫の中の画像ならパスではないので本そのものを示す。
-            // 実在の確かめはメインの外で(FileSystem。CLAUDE.md の約束)。
-            let fallback = bookSourceURL
-            guard entry.matchKey.hasPrefix("/") else {
-                if let fallback { body(fallback) }
-                return
-            }
-            let path = entry.matchKey
-            Task { @MainActor [weak appState] in
-                // 在るかと向きを FileSystem の上で一緒に求め、URL はパスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-                switch await FinderReveal.isDirectory(at: URL(filePath: path)) {
-                case .success(let isDirectory):
-                    body(URL(filePath: path, directoryHint: isDirectory ? .isDirectory : .notDirectory))
-                case .failure(.missing) where fallback != nil:
-                    if let fallback { body(fallback) }
-                case .failure(.timedOut):
-                    appState?.postViewerNotice(BookOpenFailure.timedOut.toast(
-                        name: (path as NSString).lastPathComponent, locale: AppLanguage.currentLocale))
-                case .failure:
-                    // 示すものが無い(押したときには消えていた)。黙らない(CLAUDE.md「断る・失敗する入口は知らせる」)。
-                    UserFeedback.beep()
-                }
-            }
-        }
-    }
-
-    private func icon(for entry: BookInternalBrowsing.Entry) -> String {
-        if entry.isImage { return "photo" }
-        switch entry.navigateTarget {
-        case .realFolder, .archiveVirtualFolder:
-            return "folder"
-        case .archiveFileOnDisk, .nestedArchiveEntry:
-            return "doc.zipper"
-        case .documentFileOnDisk(let url):
-            return sidePanelFileIconName(fileName: url.lastPathComponent)
-        case .documentEntry(let entryPath):
-            return sidePanelFileIconName(fileName: (entryPath as NSString).lastPathComponent)
-        case nil:
-            return "doc"
-        }
-    }
-
     private func jumpToPage(_ index: Int) {
         appState.viewer?.jumpToPageIndex(index)
         dismiss()
-    }
-
-    private func handleImageClick(_ entry: BookInternalBrowsing.Entry) {
-        // 入れ子の書庫は裏で書き出してから開く(BookContentsBrowserState.resolveImageClick)。待つ間に別の本が頼まれていたら開かない
-        // (後から頼んだ方が勝つ。BookOpening.Intent)。意図は書き出しを始めたと分かってから取る(ページへ飛ぶだけのクリックで、
-        // 待っているほかの入口を降ろさない)。
-        let pendingIntent = PendingOpenIntent()
-        let state = state
-        let onOpen = onOpen
-        let result = state.resolveImageClick(on: entry, bookPages: bookPages) { [weak appState] url in
-            guard let intent = pendingIntent.intent, appState?.opening.isStillWanted(intent) == true else { return }
-            // 一時コピーの寿命は開く側(AppState)へ移す(下の .openAsNewBook と同じ)。
-            state.handOffTemporaryFile(url)
-            onOpen(url)
-        }
-        switch result {
-        case .jumpToPage(let index):
-            // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(ページモードと同じ。2026-11-29 のレビュー)。強調の
-            // 変化はビューアを回って後から届くので、少しの間だけ効かせる。
-            scrollTracker.noteClick()
-            jumpToPage(index)
-        case .materializingNewBook:
-            pendingIntent.intent = appState.opening.beginOpenIntent()
-        case .openAsNewBook(let url):
-            // 入れ子の書庫を書き出した一時コピーなら、寿命は開く側(AppState)へ移す。この状態は本が替わった直後に解放されるので、
-            // 持ったままだと開いたばかりの本のファイルを消す(2026-10-04 の監査 SP-4、実測: ページが真っ黒になった)。
-            state.handOffTemporaryFile(url)
-            onOpen(url)
-        case .excludedPage:
-            // 除外したページには行き先が無い(どの階層でも同じ。BookContentsBrowserState.resolveImageClick のコメント)。
-            UserFeedback.beep()
-        case .unavailable:
-            break
-        }
     }
 }
 
@@ -1349,52 +1302,48 @@ private struct SidePanelBookmarksSectionView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(bookmarks, id: \.id) { bookmark in
-                            row(for: bookmark, allowsEditing: allowsEditing)
+                            // 見開きで2ページとも表示しているときは、相方のページに付いているブックマークも「今表示中」として印を付ける(ユーザー報告:
+                            // 2枚表示しているのに印が1枚にしか付かないのは違和感がある)。
+                            let isCurrent = bookmark.pageIndex == appState.currentPageIndex || bookmark.pageIndex == appState.currentPartnerPageIndex
+                            HStack(spacing: 8) {
+                                SidePanelRowTitle(icon: isCurrent ? "bookmark.fill" : "bookmark", title: bookmark.name, isCurrent: isCurrent)
+                                // ページ番号は1始まりで表示する(メニューバーの「ブックマーク一覧」と同じ)。
+                                Text("\(bookmark.pageIndex + 1)")
+                                    .secondaryNote()
+                                    .monospacedDigit()
+                            }
+                            .panelOutlinedContent()
+                            .sidePanelRow(isCurrent: isCurrent, help: bookmark.name)
+                            // ページへのジャンプも「開く」に準じる操作のため、環境設定に従う。
+                            .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { jump(to: bookmark) }
+                            // ユーザー要望: 無理のない範囲でコンテキストメニューを足す。
+                            // このモードの一覧は「今開いている本」のブックマークなので、行ごとに別の本を
+                            // Finderで示す、という状況は生じない。
+                            //
+                            // 名前の変更・削除もここから直接行える(ユーザーの指示。当初は編集系を編集ウインドウの担当にしていた ―― 幅の狭い
+                            // パネルの行の右クリックに置くと、掴み損ねたドラッグの直後などに誤って選ぶ危険が増えるため)。**削除に確認ダイアログは
+                            // 挟まない** ―― 「ブックマーク・レイアウトの編集」ウインドウのゴミ箱ボタンが確認なしで消す作りなので、同じものを別の
+                            // 場所から消したときに見え方が変わらないよう揃えてある(取り消しは ⌘Z。DataUndoStack)。
+                            .sidePanelContextHighlight(rowID: "bookmark:\(bookmark.id)")
+                            .contextMenu {
+                                Button("Go to This Page") { jump(to: bookmark) }
+                                Button("Edit Bookmarks…") { onEdit() }
+                                    .disabled(!allowsEditing)
+                                Divider()
+                                Button("Rename…") { onRename(bookmark) }
+                                    .disabled(!allowsEditing)
+                                Button("Delete Bookmark", role: .destructive) {
+                                    DataUndoStack.deleteBookmarks(
+                                        [bookmark], in: UnobservedStores.required(unobservedStores.bookmarkStore), recordingOn: appState.dataUndo)
+                                }
+                                .disabled(!allowsEditing)
+                            }
                         }
                     }
                 }
                 // folderSection/BookContentsSectionViewの同名の.focusable(false)と同じ理由。
                 .focusable(false)
             }
-        }
-    }
-
-    private func row(for bookmark: BookmarkRow, allowsEditing: Bool) -> some View {
-        // 見開きで2ページとも表示しているときは、相方のページに付いているブックマークも「今表示中」として印を付ける(ユーザー報告:
-        // 2枚表示しているのに印が1枚にしか付かないのは違和感がある)。
-        let isCurrent = bookmark.pageIndex == appState.currentPageIndex || bookmark.pageIndex == appState.currentPartnerPageIndex
-        return HStack(spacing: 8) {
-            SidePanelRowTitle(icon: isCurrent ? "bookmark.fill" : "bookmark", title: bookmark.name, isCurrent: isCurrent)
-            // ページ番号は1始まりで表示する(メニューバーの「ブックマーク一覧」と同じ)。
-            Text("\(bookmark.pageIndex + 1)")
-                .secondaryNote()
-                .monospacedDigit()
-        }
-        .panelOutlinedContent()
-        .sidePanelRow(isCurrent: isCurrent, help: bookmark.name)
-        // ページへのジャンプも「開く」に準じる操作のため、環境設定に従う。
-        .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) { jump(to: bookmark) }
-        // ユーザー要望: 無理のない範囲でコンテキストメニューを足す。
-        // このモードの一覧は「今開いている本」のブックマークなので、行ごとに別の本を
-        // Finderで示す、という状況は生じない。
-        //
-        // 名前の変更・削除もここから直接行える(ユーザーの指示。当初は編集系を編集ウインドウの担当にしていた ―― 幅の狭い
-        // パネルの行の右クリックに置くと、掴み損ねたドラッグの直後などに誤って選ぶ危険が増えるため)。**削除に確認ダイアログは
-        // 挟まない** ―― 「ブックマーク・レイアウトの編集」ウインドウのゴミ箱ボタンが確認なしで消す作りなので、同じものを別の
-        // 場所から消したときに見え方が変わらないよう揃えてある(取り消しは ⌘Z。DataUndoStack)。
-        .sidePanelContextHighlight(rowID: "bookmark:\(bookmark.id)")
-        .contextMenu {
-            Button("Go to This Page") { jump(to: bookmark) }
-            Button("Edit Bookmarks…") { onEdit() }
-                .disabled(!allowsEditing)
-            Divider()
-            Button("Rename…") { onRename(bookmark) }
-                .disabled(!allowsEditing)
-            Button("Delete Bookmark", role: .destructive) {
-                DataUndoStack.deleteBookmarks(
-                    [bookmark], in: UnobservedStores.required(unobservedStores.bookmarkStore), recordingOn: appState.dataUndo)
-            }
-            .disabled(!allowsEditing)
         }
     }
 
@@ -1420,7 +1369,7 @@ private struct SidePanelHistorySectionView: View {
     /// 開く前の確かめを待つ間に、この窓で別の本が頼まれたかを見る(開く意図 `BookOpening.Intent`。`open(_:)`)。
     @EnvironmentObject private var appState: AppState
     @ObservedObject var recentFiles: RecentFilesStore
-    /// 行の「開く」(SidePanelView.openFromHistory)。待ち始めたときの開く意図を添える(この窓の本を置き換えないなら nil)。
+    /// 行の「開く」(SidePanelView.panelSections)。待ち始めたときの開く意図を添える(この窓の本を置き換えないなら nil)。
     var onOpen: (URL, BookOpening.Intent?) -> Void
     /// 行の右クリックから、新しいウインドウ/タブで開く(SidePanelView.openInNewWindow)。
     var onOpenInNewWindow: (URL, BookOpenDestination) -> Void
@@ -1791,11 +1740,6 @@ extension View {
             guard abs(target - offset) > 0.5 else { return nil }
             return target
         }
-
-        /// 1 画面に収まる行の数(`pitch` = 行の高さ + 行間)。
-        func rowsPerPage(pitch: CGFloat, spacing: CGFloat) -> Int {
-            max(1, Int(((visibleRect.height + spacing) / pitch).rounded(.down)))
-        }
     }
 
     /// 一覧の上下の余白と行間(一覧ごとに違うため、生成時に受け取る)。
@@ -2141,7 +2085,7 @@ private struct SidePanelPageCell: View {
 /// 【注意】この入力欄を追加したことで、パネルにキーボードフォーカスを持つ要素が初めて存在する
 /// ようになった。ViewerViewのNSEventローカルモニタは、同じウインドウ宛ての.keyDownを
 /// ページ送り等のショートカットとして横取りするため、入力欄の編集中はそれを行わないよう
-/// ViewerView側にガードを入れてある(installScrollMonitorの.keyDownケース参照)。
+/// ViewerView側にガードを入れてある(ViewerView.applyLifecycleHandlersの.keyDownケース参照)。
 ///
 /// フォーカスの外し方(欄の外のクリック・Return・Esc)は、他のウインドウの検索欄と共通の
 /// `releasesFocusOnOutsideClick()`に任せる(FocusReleasingField.swift参照。ユーザー要望)。
@@ -2302,7 +2246,7 @@ extension View {
     }
 }
 
-/// 本の中身ブラウザで入れ子の書庫を書き出して開くときの、開く意図の入れ物(`BookContentsSectionView.handleImageClick`)。書き出しを
+/// 本の中身ブラウザで入れ子の書庫を書き出して開くときの、開く意図の入れ物(`BookContentsSectionView.row`)。書き出しを
 /// 始めたと分かってから入れ、書き出しが済んだときに読む。
 @MainActor
 private final class PendingOpenIntent {

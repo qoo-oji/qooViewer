@@ -69,7 +69,38 @@ nonisolated enum ComicInfoXML {
         appendText(&lines, "StoryArc", info.storyArc)
         appendText(&lines, "SeriesGroup", info.seriesGroup)
         appendText(&lines, "AgeRating", info.ageRating)
-        appendPages(&lines, info.pages)
+        let pages = info.pages
+        if !pages.isEmpty {
+            lines.append("  <Pages>")
+            for page in pages {
+                // 属性の順序もXSDのComicPageInfoの定義順に合わせてある。
+                var attributes = ["Image=\"\(page.image)\""]
+                if let type = page.type {
+                    attributes.append("Type=\"\(type.rawValue)\"")
+                }
+                if let doublePage = page.doublePage {
+                    // XSDはxs:boolean。ComicRackが書くのと同じ小文字の"true"/"false"にする。
+                    attributes.append("DoublePage=\"\(doublePage)\"")
+                }
+                if let imageSize = page.imageSize {
+                    attributes.append("ImageSize=\"\(imageSize)\"")
+                }
+                if let key = page.key, !key.isEmpty {
+                    attributes.append("Key=\"\(key.escapedForXML())\"")
+                }
+                if let bookmark = page.bookmark, !bookmark.isEmpty {
+                    attributes.append("Bookmark=\"\(bookmark.escapedForXML())\"")
+                }
+                if let width = page.imageWidth {
+                    attributes.append("ImageWidth=\"\(width)\"")
+                }
+                if let height = page.imageHeight {
+                    attributes.append("ImageHeight=\"\(height)\"")
+                }
+                lines.append("    <Page \(attributes.joined(separator: " ")) />")
+            }
+            lines.append("  </Pages>")
+        }
         if let rating = info.communityRating {
             // XSDはfractionDigits=2。ロケールに依らず"."を小数点にする。
             appendText(&lines, "CommunityRating", String(format: "%.2f", rating))
@@ -90,39 +121,6 @@ nonisolated enum ComicInfoXML {
     private static func appendInt(_ lines: inout [String], _ name: String, _ value: Int?) {
         guard let value else { return }
         lines.append("  <\(name)>\(value)</\(name)>")
-    }
-
-    private static func appendPages(_ lines: inout [String], _ pages: [ComicInfoPage]) {
-        guard !pages.isEmpty else { return }
-        lines.append("  <Pages>")
-        for page in pages {
-            // 属性の順序もXSDのComicPageInfoの定義順に合わせてある。
-            var attributes = ["Image=\"\(page.image)\""]
-            if let type = page.type {
-                attributes.append("Type=\"\(type.rawValue)\"")
-            }
-            if let doublePage = page.doublePage {
-                // XSDはxs:boolean。ComicRackが書くのと同じ小文字の"true"/"false"にする。
-                attributes.append("DoublePage=\"\(doublePage)\"")
-            }
-            if let imageSize = page.imageSize {
-                attributes.append("ImageSize=\"\(imageSize)\"")
-            }
-            if let key = page.key, !key.isEmpty {
-                attributes.append("Key=\"\(key.escapedForXML())\"")
-            }
-            if let bookmark = page.bookmark, !bookmark.isEmpty {
-                attributes.append("Bookmark=\"\(bookmark.escapedForXML())\"")
-            }
-            if let width = page.imageWidth {
-                attributes.append("ImageWidth=\"\(width)\"")
-            }
-            if let height = page.imageHeight {
-                attributes.append("ImageHeight=\"\(height)\"")
-            }
-            lines.append("    <Page \(attributes.joined(separator: " ")) />")
-        }
-        lines.append("  </Pages>")
     }
 
     // MARK: - 解析
@@ -231,7 +229,42 @@ nonisolated enum ComicInfoXML {
         }
         info.mainCharacterOrTeam = text("MainCharacterOrTeam")
         info.review = text("Review")
-        info.pages = parsePages(pagesElement)
+        do {
+            if let element = pagesElement {
+                var pages: [ComicInfoPage] = []
+                for child in element.children ?? [] {
+                    guard let pageElement = child as? XMLElement,
+                          pageElement.name?.caseInsensitiveCompare("Page") == .orderedSame
+                    else { continue }
+
+                    func attribute(_ name: String) -> String? {
+                        // XMLElement.attribute(forName:)は大文字小文字を区別するため、区別しない
+                        // 突き合わせを自前で行う(解析側は寛容に、の方針)。
+                        pageElement.attributes?.first {
+                            $0.name?.caseInsensitiveCompare(name) == .orderedSame
+                        }?.stringValue
+                    }
+                    // Imageはuse="required"。壊れた行はページ指定として使いようが無いので読み飛ばす。
+                    guard let imageRaw = attribute("Image"), let image = Int(imageRaw) else { continue }
+
+                    var page = ComicInfoPage(image: image)
+                    page.type = attribute("Type").flatMap { caseInsensitive(ComicInfoPageType.self, $0) }
+                    if let doublePage = attribute("DoublePage") {
+                        // ComicRack由来のファイルには"True"/"true"/"1"のいずれもありうる。
+                        page.doublePage = ["true", "yes", "1"].contains(doublePage.lowercased())
+                    }
+                    page.imageSize = attribute("ImageSize").flatMap(Int64.init)
+                    page.key = attribute("Key")
+                    page.bookmark = attribute("Bookmark")
+                    page.imageWidth = attribute("ImageWidth").flatMap(Int.init)
+                    page.imageHeight = attribute("ImageHeight").flatMap(Int.init)
+                    pages.append(page)
+                }
+                info.pages = pages
+            } else {
+                info.pages = []
+            }
+        }
         return info
     }
 
@@ -245,39 +278,5 @@ nonisolated enum ComicInfoXML {
     ) -> Value? where Value.RawValue == String {
         guard !raw.isEmpty else { return nil }
         return Value.allCases.first { $0.rawValue.caseInsensitiveCompare(raw) == .orderedSame }
-    }
-
-    private static func parsePages(_ element: XMLElement?) -> [ComicInfoPage] {
-        guard let element else { return [] }
-        var pages: [ComicInfoPage] = []
-        for child in element.children ?? [] {
-            guard let pageElement = child as? XMLElement,
-                  pageElement.name?.caseInsensitiveCompare("Page") == .orderedSame
-            else { continue }
-
-            func attribute(_ name: String) -> String? {
-                // XMLElement.attribute(forName:)は大文字小文字を区別するため、区別しない
-                // 突き合わせを自前で行う(解析側は寛容に、の方針)。
-                pageElement.attributes?.first {
-                    $0.name?.caseInsensitiveCompare(name) == .orderedSame
-                }?.stringValue
-            }
-            // Imageはuse="required"。壊れた行はページ指定として使いようが無いので読み飛ばす。
-            guard let imageRaw = attribute("Image"), let image = Int(imageRaw) else { continue }
-
-            var page = ComicInfoPage(image: image)
-            page.type = attribute("Type").flatMap { caseInsensitive(ComicInfoPageType.self, $0) }
-            if let doublePage = attribute("DoublePage") {
-                // ComicRack由来のファイルには"True"/"true"/"1"のいずれもありうる。
-                page.doublePage = ["true", "yes", "1"].contains(doublePage.lowercased())
-            }
-            page.imageSize = attribute("ImageSize").flatMap(Int64.init)
-            page.key = attribute("Key")
-            page.bookmark = attribute("Bookmark")
-            page.imageWidth = attribute("ImageWidth").flatMap(Int.init)
-            page.imageHeight = attribute("ImageHeight").flatMap(Int.init)
-            pages.append(page)
-        }
-        return pages
     }
 }

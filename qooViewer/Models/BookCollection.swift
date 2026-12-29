@@ -17,7 +17,7 @@ nonisolated final class BookCollection {
     /// リネームでも更新する ―― コレクションは名前そのものが棚の見出しであるため)。
     var updatedAt: Date
 
-    /// 所属ライブラリ。ライブラリは必ず1つ以上存在する(CollectionStore.ensureDefaultLibrary)
+    /// 所属ライブラリ。ライブラリは必ず1つ以上存在する(CollectionStore.reload)
     /// ため実質非nilだが、SwiftDataの逆リレーションはOptionalで持つ必要がある。
     var library: BookLibrary?
 

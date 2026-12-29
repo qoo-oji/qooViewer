@@ -46,7 +46,34 @@ struct RecentBooksPopover: View {
                     // (既定20・上限100)までの短い一覧なので、全部作っても差し支えない。
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(recentFiles.entries) { entry in
-                            row(for: entry)
+                            HistoryEntryLabel(entry: entry, showsFormatBadge: true)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                            .toolTip(entry.path)
+                            // 開く直前に初めてブックマークを解決する(サイドパネルの履歴の行と同じ約束。
+                            // 行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
+                            .onTapGesture {
+                                open(entry)
+                            }
+                            .contextMenu {
+                                HistoryEntryMenuItems(
+                                    entry: entry,
+                                    onOpen: { open(entry) },
+                                    onOpenIn: { destination in
+                                        dismiss()
+                                        let (appState, launchCoordinator, openWindow) = (appState, launchCoordinator, openWindow)
+                                        // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない(開く意図を進めない。BookOpening.Intent)。
+                                        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
+                                            BookWindowOpener.open(
+                                                BookOpenRequest(url), to: destination, from: appState,
+                                                launchCoordinator: launchCoordinator, openWindow: openWindow
+                                            )
+                                        }
+                                    },
+                                    beforeLeaving: { dismiss() }
+                                )
+                            }
                         }
                     }
                     .padding(.vertical, 6)
@@ -81,37 +108,6 @@ struct RecentBooksPopover: View {
     /// 事情が違いうるので、別の版で余白やスクロールバーの報告があれば、ここ(と `onGeometryChange` の実測)を疑う。
     private var rowsHeight: CGFloat {
         contentHeight > 0 ? min(560, contentHeight) : 80
-    }
-
-    private func row(for entry: RecentFilesStore.Entry) -> some View {
-        HistoryEntryLabel(entry: entry, showsFormatBadge: true)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .toolTip(entry.path)
-        // 開く直前に初めてブックマークを解決する(サイドパネルの履歴の行と同じ約束。
-        // 行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
-        .onTapGesture {
-            open(entry)
-        }
-        .contextMenu {
-            HistoryEntryMenuItems(
-                entry: entry,
-                onOpen: { open(entry) },
-                onOpenIn: { destination in
-                    dismiss()
-                    let (appState, launchCoordinator, openWindow) = (appState, launchCoordinator, openWindow)
-                    // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない(開く意図を進めない。BookOpening.Intent)。
-                    recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
-                        BookWindowOpener.open(
-                            BookOpenRequest(url), to: destination, from: appState,
-                            launchCoordinator: launchCoordinator, openWindow: openWindow
-                        )
-                    }
-                },
-                beforeLeaving: { dismiss() }
-            )
-        }
     }
 
     /// 開く直前の解決。開けなければ理由をホームの下に知らせる(2026-10-04 の監査 SP-7 = H-6。以前は黙って何もせず、吹き出しも

@@ -126,8 +126,36 @@ struct ResourceMonitorView: View {
                 .padding(.vertical, 10)
             }
         }
-        .task(id: fetchBookSnapshot == nil) { await tickLoop() }
-        .task(id: storageScanRequest) { await storageScanLoop() }
+        .task(id: fetchBookSnapshot == nil) {
+            // この節が表示されている間、1秒ごとに「この本のキャッシュ」・メモリの内訳・現在値を取り直し、異常を
+            // 判定し直す。本の切り替えでは張り直されない(張り直しに頼らず、fetchBookSnapshotの側が
+            // 呼ばれるたびに今の本を引き直す。ContentViewのコメント参照)。
+            while !Task.isCancelled {
+                let snapshot = await fetchBookSnapshot?()
+                let owners = await MemoryUsageRegistry.forCurrentProcess?.report() ?? []
+                // 内訳との差を取るので、内訳を集めた直後に読む(計測中の現在値は、タイマーの拍の値のまま)。
+                sampler.refreshLatest()
+                let inUse = ProcessResourceReading.current()?.memoryInUse
+                if !Task.isCancelled {
+                    memoryInUse = inUse
+                    if snapshot != bookSnapshot { bookSnapshot = snapshot }
+                    if owners != memoryOwners { memoryOwners = owners }
+                    evaluateAnomalies()
+                }
+                try? await Task.sleep(for: .seconds(ProcessResourceSampler.interval))
+            }
+        }
+        .task(id: storageScanRequest) {
+            // 15秒ごとにコンテナを走査する。「今すぐ更新」で`storageScanRequest`が変わるとループが
+            // 張り直され、即座に1回走る(ほかのウインドウの走査が先に始まっていても、押した後に始めた走査の結果を出す)。
+            // 15 秒より新しい結果があれば走査しない(ほかのウインドウの節が走査した。結果は `storageScan` から全部の節へ届く)。
+            var forces = storageScanRequest != 0
+            while !Task.isCancelled {
+                await storageScan.refresh(maxAge: forces ? 0 : Self.storageScanInterval, locations: StorageUsageScanner.appLocations)
+                forces = false
+                try? await Task.sleep(for: .seconds(Self.storageScanInterval))
+            }
+        }
         // どのウインドウの走査の結果でも、届いたら異常を判定し直す(以前は自分の走査の後だけ。結果がアプリで 1 つになったので)。
         .onChange(of: storageScan.usage) { evaluateAnomalies(advancingStreaks: false) }
     }
@@ -135,33 +163,10 @@ struct ResourceMonitorView: View {
     private func toggleGroup(_ key: String) {
         var collapsed = ResourceMonitorFolding.decode(collapsedGroupsRaw)
         collapsed.formSymmetricDifference([key])
-        collapsedGroupsRaw = ResourceMonitorFolding.encode(collapsed)
+        collapsedGroupsRaw = collapsed.sorted().joined(separator: ",")
     }
 
     // MARK: - 更新ループ
-
-    /// この節が表示されている間、1秒ごとに「この本のキャッシュ」・メモリの内訳・現在値を取り直し、異常を
-    /// 判定し直す。本の切り替えでは張り直されない(張り直しに頼らず、fetchBookSnapshotの側が
-    /// 呼ばれるたびに今の本を引き直す。ContentViewのコメント参照)。
-    private func tickLoop() async {
-        while !Task.isCancelled {
-            await refreshTick()
-            try? await Task.sleep(for: .seconds(ProcessResourceSampler.interval))
-        }
-    }
-
-    private func refreshTick() async {
-        let snapshot = await fetchBookSnapshot?()
-        let owners = await MemoryUsageRegistry.forCurrentProcess?.report() ?? []
-        // 内訳との差を取るので、内訳を集めた直後に読む(計測中の現在値は、タイマーの拍の値のまま)。
-        sampler.refreshLatest()
-        let inUse = ProcessResourceReading.current()?.memoryInUse
-        guard !Task.isCancelled else { return }
-        memoryInUse = inUse
-        if snapshot != bookSnapshot { bookSnapshot = snapshot }
-        if owners != memoryOwners { memoryOwners = owners }
-        evaluateAnomalies()
-    }
 
     private func evaluateAnomalies(advancingStreaks: Bool = true) {
         let found = detector.evaluate(advancingStreaks: advancingStreaks, .init(
@@ -175,18 +180,6 @@ struct ResourceMonitorView: View {
         ))
         if found != anomalies { anomalies = found }
     }
-
-    /// 15秒ごとにコンテナを走査する。「今すぐ更新」で`storageScanRequest`が変わるとループが
-    /// 張り直され、即座に1回走る(ほかのウインドウの走査が先に始まっていても、押した後に始めた走査の結果を出す)。
-    /// 15 秒より新しい結果があれば走査しない(ほかのウインドウの節が走査した。結果は `storageScan` から全部の節へ届く)。
-    private func storageScanLoop() async {
-        var forces = storageScanRequest != 0
-        while !Task.isCancelled {
-            await storageScan.refresh(maxAge: forces ? 0 : Self.storageScanInterval, locations: StorageUsageScanner.appLocations)
-            forces = false
-            try? await Task.sleep(for: .seconds(Self.storageScanInterval))
-        }
-    }
 }
 
 /// 折り畳んだまとまりの覚え方(アプリで 1 つ。UserDefaults の 1 つの文字列に、まとまりの鍵を `,` で並べる)。
@@ -198,14 +191,6 @@ enum ResourceMonitorFolding {
     static func decode(_ raw: String) -> Set<String> {
         Set(raw.split(separator: ",").map(String.init))
     }
-
-    static func encode(_ keys: Set<String>) -> String {
-        keys.sorted().joined(separator: ",")
-    }
-
-    static func memoryKey(_ feature: MemoryUsageFeature) -> String { "memory.\(feature.rawValue)" }
-    static func diskKey(_ group: StorageGroup) -> String { "disk.\(group.rawValue)" }
-
     /// ディスクのまとまり。
     enum StorageGroup: String, CaseIterable {
         case viewer, library, fileBrowser, metadata, savedData, temporary
@@ -474,35 +459,30 @@ private struct MemorySection: View, Equatable {
             ForEach(breakdown.groups) { group in
                 FoldableGroup(
                     title: group.feature.titleKey, help: locale.text(group.feature.helpKey), value: locale.memoryText(group.totalBytes), spacing: 8,
-                    key: ResourceMonitorFolding.memoryKey(group.feature), collapsed: collapsed, onToggle: onToggle
+                    key: "memory.\(group.feature.rawValue)", collapsed: collapsed, onToggle: onToggle
                 ) {
                     if group.owners.isEmpty {
                         NoteText(Text("Not in use"))
                     }
                     ForEach(group.owners) { owner in
-                        ownerView(owner)
+                        if let thisBook, owner.id == thisBook.memoryOwnerID {
+                            ThisBookBlock(snapshot: thisBook, owner: owner, locale: locale)
+                        } else if owner.role == .homeCaches {
+                            // アプリで 1 つのキャッシュは、持ち主の見出しを付けずに項目を並べる(どれも名前だけで何か分かる)。
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(owner.items, id: \.kind) { item in
+                                    MemoryItemRow(item: item, locale: locale)
+                                }
+                            }
+                        } else if owner.items.count == 1, let item = owner.items.first {
+                            // 項目が 1 つだけの持ち主(一覧のセル・原寸大)は、持ち主の名前の 1 行。
+                            MemoryItemRow(item: item, title: owner.role.titleText, help: owner.role.helpText(locale: locale), locale: locale)
+                        } else {
+                            OwnerBlock(owner: owner, locale: locale)
+                        }
                     }
                 }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func ownerView(_ owner: MemoryUsageOwner) -> some View {
-        if let thisBook, owner.id == thisBook.memoryOwnerID {
-            ThisBookBlock(snapshot: thisBook, owner: owner, locale: locale)
-        } else if owner.role == .homeCaches {
-            // アプリで 1 つのキャッシュは、持ち主の見出しを付けずに項目を並べる(どれも名前だけで何か分かる)。
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(owner.items, id: \.kind) { item in
-                    MemoryItemRow(item: item, locale: locale)
-                }
-            }
-        } else if owner.items.count == 1, let item = owner.items.first {
-            // 項目が 1 つだけの持ち主(一覧のセル・原寸大)は、持ち主の名前の 1 行。
-            MemoryItemRow(item: item, title: owner.role.titleText, help: owner.role.helpText(locale: locale), locale: locale)
-        } else {
-            OwnerBlock(owner: owner, locale: locale)
         }
     }
 }
@@ -618,8 +598,18 @@ private struct ThisBookBlock: View {
                         let exists = (0..<snapshot.pageCount).contains(index)
                         let isCurrent = (snapshot.currentIndex...lastDisplayedIndex).contains(index)
                         let isResident = snapshot.residentIndicesAroundCurrent.contains(index)
+                        // 残っているページも文字色ではなくアクセント色の薄い塗りにする。文字色だと、
+                        // 重ね色を文字色に寄せたとき(ダーク外観+白など)に「残っている/いない」の差が
+                        // 縁だけになって読めない。
+                        let color: Color = if !exists {
+                            .clear
+                        } else if isCurrent {
+                            .accentColor
+                        } else {
+                            isResident ? .accentColor.opacity(0.45) : .primary.opacity(0.12)
+                        }
                         RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(cellColor(exists: exists, isCurrent: isCurrent, isResident: isResident))
+                            .fill(color)
                             .frame(maxWidth: .infinity)
                             .frame(height: 8)
                             // マスの塗りはアクセント色(現在ページ・残っているページ)か文字色の
@@ -680,15 +670,6 @@ private struct ThisBookBlock: View {
         guard let first = parts.first else { return Text("Off") }
         // 区切りはローカライズ対象ではないのでverbatim(文字列カタログに拾わせない)。
         return parts.dropFirst().reduce(first) { $0 + Text(verbatim: " · ") + $1 }
-    }
-
-    private func cellColor(exists: Bool, isCurrent: Bool, isResident: Bool) -> Color {
-        if !exists { return Color.clear }
-        if isCurrent { return Color.accentColor }
-        // 残っているページも文字色ではなくアクセント色の薄い塗りにする。文字色だと、
-        // 重ね色を文字色に寄せたとき(ダーク外観+白など)に「残っている/いない」の差が
-        // 縁だけになって読めない。
-        return isResident ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.12)
     }
 }
 
@@ -1059,11 +1040,26 @@ private struct StorageSection: View, Equatable {
             if let storage {
                 ForEach(ResourceMonitorFolding.StorageGroup.allCases, id: \.self) { group in
                     let rows = rows(for: group, storage: storage)
+                    // まとまりの合計。どの行も測れなかったら nil(「—」)。
+                    let values = rows.compactMap(\.bytes)
+                    let sum: Int? = values.isEmpty ? nil : values.reduce(0, +)
                     FoldableGroup(
-                        title: group.titleKey, value: optionalSizeText(Self.sum(rows)), spacing: 6,
-                        key: ResourceMonitorFolding.diskKey(group), collapsed: collapsed, onToggle: onToggle
+                        title: group.titleKey, value: optionalSizeText(sum), spacing: 6,
+                        key: "disk.\(group.rawValue)", collapsed: collapsed, onToggle: onToggle
                     ) {
-                        ForEach(rows.indices, id: \.self) { rowView(rows[$0]) }
+                        ForEach(rows.indices, id: \.self) { index in
+                            let row = rows[index]
+                            HStack(spacing: 0) {
+                                DetailRow(row.title, optionalSizeText(row.bytes))
+                                row.limit?
+                                    .font(.callout)
+                                    .monospacedDigit()
+                                    .fixedSize()
+                                    .panelOutlinedContent()
+                            }
+                            .lineLimit(1)
+                            .toolTip(row.help)
+                        }
                     }
                 }
                 DetailRow("Other", optionalSizeText(storage.otherBytes))
@@ -1146,25 +1142,6 @@ private struct StorageSection: View, Equatable {
             }
             return rows
         }
-    }
-
-    private func rowView(_ row: Row) -> some View {
-        HStack(spacing: 0) {
-            DetailRow(row.title, optionalSizeText(row.bytes))
-            row.limit?
-                .font(.callout)
-                .monospacedDigit()
-                .fixedSize()
-                .panelOutlinedContent()
-        }
-        .lineLimit(1)
-        .toolTip(row.help)
-    }
-
-    /// まとまりの合計。どの行も測れなかったら nil(「—」)。
-    private static func sum(_ rows: [Row]) -> Int? {
-        let values = rows.compactMap(\.bytes)
-        return values.isEmpty ? nil : values.reduce(0, +)
     }
 
     private func optionalSizeText(_ bytes: Int?) -> String {

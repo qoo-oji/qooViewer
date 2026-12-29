@@ -16,7 +16,7 @@ import Foundation
 /// ブックマークは項目ごとの記録(`ItemRecords`、札 `.folderSetting`)に置く。以前は UserDefaults(`defaultsKey`)にパス → ブックマークの
 /// 辞書を持っていた ―― 同じフォルダが本でもあれば、手がかりが 2 か所に割れていた。辞書は最初の起動で記録へ移して消す。どのパスが
 /// フォルダの設定かは設定そのもの(`paths`。AppStores.folderSettingPaths)が答え、この型は鍵の一覧を持たない。使われなくなった記録の
-/// 片付けは、ほかの札と同じく起動時の 1 か所(`AppStores.prepareItemRecords` の `keep`)だけ。
+/// 片付けは、ほかの札と同じく起動時の 1 か所(`AppStores.init` の `keep`)だけ。
 @MainActor
 final class FolderSettingBookmarks {
     /// 以前の置き場所(移行の元だけ)。

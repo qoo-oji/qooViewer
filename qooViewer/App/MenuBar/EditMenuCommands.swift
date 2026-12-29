@@ -263,31 +263,31 @@ struct EditMenuCommands: MenuBarCommands {
             // 残し、メニューからは一覧を開く。選んでいる本が DB に登録してあれば、その行を選んで見える位置まで運ぶ
             // (`MetadataEditorReveal`。登録の無い本 ―― 棚やふつうのフォルダを選んでいるときも ―― なら、ただ開くだけ)。
             Button("Edit Metadata…") { [weak focusedAppState] in
-                MetadataEditorReveal.shared.request(bookID: metadataRevealTarget(focusedAppState))
+                // 編集メニューの「メタデータの編集…」で、ウインドウの一覧から選び出してもらう本(2026-09-23、利用者の指示)。
+                //
+                // ホーム画面で本を 1 冊だけ選んでいるときのその本 ―― ファイルブラウザの選択か、コレクションの中で選んだ 1 冊。
+                // 本の id はパス(`BookLoader` が付ける id。ファイルブラウザから開くシートと同じ引き方)。本を読んでいるウインドウ・
+                // 複数選択・選んでいないときは nil(窓を開くだけ)。**DB に登録があるかはここでは見ない** ―― 一覧に無い本なら
+                // `MetadataWorkspace.reveal` が何もしない。
+                // 本を読んでいるかは画面に出ている本の写しで見る(レビュー R5-3。ホーム → 本の受け渡しの間はホームの選択が相手)。
+                let target: String? = if let appState = focusedAppState, !appState.menu.shownBook.hasBook {
+                    if appState.menu.fileBrowser.selection?.canEditMetadata == true,
+                       let entries = appState.fileBrowserActions?.state?.selectedEntries, entries.count == 1 {
+                        entries[0].url.path
+                    } else if let itemID = appState.menu.home.singleItemTarget {
+                        collectionStore.item(withID: itemID)?.bookID
+                    } else {
+                        // スマートライブラリで 1 冊だけ選んでいる本(2026-09-23)。
+                        appState.menu.home.singleSmartBookTarget
+                    }
+                } else {
+                    nil
+                }
+                MetadataEditorReveal.shared.request(bookID: target)
                 openWindow(id: "editMetadata")
             }
             .disabled(isPrivate)
         }
-    }
-
-    /// 編集メニューの「メタデータの編集…」で、ウインドウの一覧から選び出してもらう本(2026-09-23、利用者の指示)。
-    ///
-    /// ホーム画面で本を 1 冊だけ選んでいるときのその本 ―― ファイルブラウザの選択か、コレクションの中で選んだ 1 冊。
-    /// 本の id はパス(`BookLoader` が付ける id。ファイルブラウザから開くシートと同じ引き方)。本を読んでいるウインドウ・
-    /// 複数選択・選んでいないときは nil(窓を開くだけ)。**DB に登録があるかはここでは見ない** ―― 一覧に無い本なら
-    /// `MetadataWorkspace.reveal` が何もしない。
-    private func metadataRevealTarget(_ appState: AppState?) -> String? {
-        // 本を読んでいるかは画面に出ている本の写しで見る(レビュー R5-3。ホーム → 本の受け渡しの間はホームの選択が相手)。
-        guard let appState, !appState.menu.shownBook.hasBook else { return nil }
-        if appState.menu.fileBrowser.selection?.canEditMetadata == true,
-           let entries = appState.fileBrowserActions?.state?.selectedEntries, entries.count == 1 {
-            return entries[0].url.path
-        }
-        if let itemID = appState.menu.home.singleItemTarget {
-            return collectionStore.item(withID: itemID)?.bookID
-        }
-        // スマートライブラリで 1 冊だけ選んでいる本(2026-09-23)。
-        return appState.menu.home.singleSmartBookTarget
     }
 
     /// 編集メニューの「取り消す」が相手にする、保存データの削除の積み場所(DataUndoStack)。メタデータの編集ウインドウが前に

@@ -167,8 +167,35 @@ final class LoupeNSView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let lastMouseLocation,
-              let context = NSGraphicsContext.current?.cgContext,
-              let source = sourcePixel(at: lastMouseLocation)
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        // レンズの中心(このビューのローカル座標)から、対象スロットの画像・そのスロットの
+        // 表示倍率(スロットの表示高さ ÷ 画像本来のピクセル高さ)・画像内のピクセル座標を求める。
+        // EPUBの空白スロット(SpreadPageSlot.blank)上、またはスロット列の外(見開きの外側の
+        // 余白など)の場合はnilを返す(この回はレンズを描画しない)。
+        let sourcePixel: (image: CGImage, slotDisplayScale: CGFloat, pixel: CGPoint)?
+        sourcePixel: do {
+            guard contentHeight > 0, lastMouseLocation.y >= 0, lastMouseLocation.y <= contentHeight else { sourcePixel = nil; break sourcePixel }
+            var localX = lastMouseLocation.x
+            for (index, width) in slotWidths.enumerated() {
+                guard width > 0 else { continue }
+                if localX >= 0, localX <= width {
+                    guard index < slots.count, case .image(let image) = slots[index], image.height > 0 else {
+                        sourcePixel = nil
+                        break sourcePixel
+                    }
+                    let slotDisplayScale = contentHeight / CGFloat(image.height)
+                    let pixel = CGPoint(
+                        x: (localX / width) * CGFloat(image.width),
+                        y: (lastMouseLocation.y / contentHeight) * CGFloat(image.height)
+                    )
+                    sourcePixel = (image, slotDisplayScale, pixel)
+                    break sourcePixel
+                }
+                localX -= width
+            }
+            sourcePixel = nil
+        }
+        guard let source = sourcePixel
         else { return }
 
         let lensRect = CGRect(
@@ -234,32 +261,5 @@ final class LoupeNSView: NSView {
         context.setLineWidth(2)
         context.strokeEllipse(in: lensRect.insetBy(dx: 1, dy: 1))
         context.restoreGState()
-    }
-
-    /// レンズの中心(このビューのローカル座標)から、対象スロットの画像・そのスロットの
-    /// 表示倍率(スロットの表示高さ ÷ 画像本来のピクセル高さ)・画像内のピクセル座標を求める。
-    /// EPUBの空白スロット(SpreadPageSlot.blank)上、またはスロット列の外(見開きの外側の
-    /// 余白など)の場合はnilを返す(この回はレンズを描画しない)。
-    private func sourcePixel(
-        at location: CGPoint
-    ) -> (image: CGImage, slotDisplayScale: CGFloat, pixel: CGPoint)? {
-        guard contentHeight > 0, location.y >= 0, location.y <= contentHeight else { return nil }
-        var localX = location.x
-        for (index, width) in slotWidths.enumerated() {
-            guard width > 0 else { continue }
-            if localX >= 0, localX <= width {
-                guard index < slots.count, case .image(let image) = slots[index], image.height > 0 else {
-                    return nil
-                }
-                let slotDisplayScale = contentHeight / CGFloat(image.height)
-                let pixel = CGPoint(
-                    x: (localX / width) * CGFloat(image.width),
-                    y: (location.y / contentHeight) * CGFloat(image.height)
-                )
-                return (image, slotDisplayScale, pixel)
-            }
-            localX -= width
-        }
-        return nil
     }
 }

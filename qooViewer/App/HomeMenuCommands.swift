@@ -159,7 +159,12 @@ struct HomeMenuItems: View {
                 Toggle(library.displayName(language: locale), isOn: Binding(
                     get: { [home] in home.isShelfShown && home.libraryID == library.id },
                     set: { [weak appState, home] _ in
-                        Self.selectLibrary(library.id, appState: appState, home: home)
+                        // 左ペインのコレクショングループのボタンを押したときと同じ(CollectionSidebar.groups)。
+                        // 決まりはボタンと共通(WelcomeLibraryState.showLibrary。2026-10-04 の監査 H-13 ―― 以前は見ているライブラリで
+                        // `openedCollectionID = nil` だけにし、出てきた棚を選ばなかった)。
+                        let id = library.id
+                        guard let welcome = appState?.welcomeLibrary else { return }
+                        welcome.showLibrary(id, currentLibraryID: home.libraryID)
                     }
                 ))
             }
@@ -205,7 +210,17 @@ struct HomeMenuItems: View {
                 let canMove = home.canMoveCollections(to: library.id, in: directory)
                 let name = library.displayName(language: locale)
                 Button { [weak appState, home, collectionStore] in
-                    Self.moveCollections(to: library.id, appState: appState, home: home, collectionStore: collectionStore)
+                    // 右クリックの「別のライブラリへ移動」と同じ(CollectionGridView.moveMenu)。1 つでも名前が衝突したら何もしない
+                    // (CollectionStore.move が確かめ直す)。
+                    guard let welcome = appState?.welcomeLibrary, let target = collectionStore.library(withID: library.id) else { return }
+                    // メニューの値(home)を作った後で並びが変わっていることがあるので、いまの相手(開いているコレクション、または
+                    // 表示中 ∩ 選択)と重なるものだけを動かす(2026-10-04、監査 H-1 ―― 見えていない棚を動かさない)。
+                    let live = Set(welcome.openedCollectionID.map { [$0] } ?? welcome.targetCollectionIDs)
+                    let collections = home.collectionTargets.filter(live.contains).compactMap { collectionStore.collection(withID: $0) }
+                    // 1 つも残らない・名前が衝突して断られたら鳴らす(押したのに黙って何もしない、にしない。2026-10-04 のレビューの R2-6)。
+                    guard !collections.isEmpty, collectionStore.move(collections, to: target) else { return UserFeedback.beep() }
+                    // 開いていたコレクションを移したら一覧へ戻り、移したものを選択から外す(右クリックと共通。WelcomeLibraryState.collectionsMovedAway)。
+                    welcome.collectionsMovedAway(Set(collections.map(\.id)))
                 } label: {
                     CollectionMoveTargetLabel(name: name, canMove: canMove)
                 }
@@ -270,30 +285,6 @@ struct HomeMenuItems: View {
 
     private static func request(_ kind: WelcomeLibraryState.HomeMenuRequest.Kind, _ appState: AppState?) {
         appState?.welcomeLibrary?.request(kind)
-    }
-
-    /// 左ペインのコレクショングループのボタンを押したときと同じ(CollectionSidebar.groupButton)。
-    /// 決まりはボタンと共通(WelcomeLibraryState.showLibrary。2026-10-04 の監査 H-13 ―― 以前は見ているライブラリで
-    /// `openedCollectionID = nil` だけにし、出てきた棚を選ばなかった)。
-    private static func selectLibrary(_ id: UUID, appState: AppState?, home: HomeMenuState) {
-        guard let welcome = appState?.welcomeLibrary else { return }
-        welcome.showLibrary(id, currentLibraryID: home.libraryID)
-    }
-
-    /// 右クリックの「別のライブラリへ移動」と同じ(CollectionGridView.moveMenu)。1 つでも名前が衝突したら何もしない
-    /// (CollectionStore.move が確かめ直す)。
-    private static func moveCollections(
-        to libraryID: UUID, appState: AppState?, home: HomeMenuState, collectionStore: CollectionStore
-    ) {
-        guard let welcome = appState?.welcomeLibrary, let target = collectionStore.library(withID: libraryID) else { return }
-        // メニューの値(home)を作った後で並びが変わっていることがあるので、いまの相手(開いているコレクション、または
-        // 表示中 ∩ 選択)と重なるものだけを動かす(2026-10-04、監査 H-1 ―― 見えていない棚を動かさない)。
-        let live = Set(welcome.openedCollectionID.map { [$0] } ?? welcome.targetCollectionIDs)
-        let collections = home.collectionTargets.filter(live.contains).compactMap { collectionStore.collection(withID: $0) }
-        // 1 つも残らない・名前が衝突して断られたら鳴らす(押したのに黙って何もしない、にしない。2026-10-04 のレビューの R2-6)。
-        guard !collections.isEmpty, collectionStore.move(collections, to: target) else { return UserFeedback.beep() }
-        // 開いていたコレクションを移したら一覧へ戻り、移したものを選択から外す(右クリックと共通。WelcomeLibraryState.collectionsMovedAway)。
-        welcome.collectionsMovedAway(Set(collections.map(\.id)))
     }
 }
 
@@ -707,14 +698,8 @@ extension View {
     }
 }
 
-extension View {
-    /// ホームの ⌘= を「拡大」にする(2026-09-27、監査 24)。HomeZoomInEqualsKeyMonitor の型コメント。
-    func homeZoomInEqualsKey(appState: AppState) -> some View {
-        modifier(HomeZoomInEqualsKey(appState: appState))
-    }
-}
-
-private struct HomeZoomInEqualsKey: ViewModifier {
+/// ホームの ⌘= を「拡大」にする(2026-09-27、監査 24)。HomeZoomInEqualsKeyMonitor の型コメント。
+struct HomeZoomInEqualsKey: ViewModifier {
     let appState: AppState
     @State private var monitor = HomeZoomInEqualsKeyMonitor()
 

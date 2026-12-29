@@ -167,10 +167,24 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         var bookmarkPointsSomewhereUnseen = false
         if let bookmark = material.bookmark {
             following: for isLastTry in [false, true] {
-                switch resolve(bookmark, purpose: purpose, access: access) {
+                let resolve: Resolution
+                do {
+                    // isStale は見るが失敗扱いにはしない ―― 同一ボリューム内のリネーム・移動でも立つ(ゴミ箱へ移した本は stale=true で解ける)。
+                    resolve = .located(try access.resolveBookmark(bookmark, purpose: purpose).url)
+                } catch {
+                    // 「無い」と言えるのは、窓口がオプション無しで解き直して確かめたときだけ(`FileAccess.resolveBookmark` の失敗の写し方)。
+                    resolve = error == .noSuchFile ? .saysNoSuchFile : .unusable
+                }
+                switch resolve {
                 case .located(let url):
                     if isInTrash(url) { return .inTrash(url) }
-                    switch statWithinScope(url, files: files, access: access) {
+                    let statWithinScope: Presence
+                    do {
+                        let scope = FileSystem.beginAccess(url)
+                        defer { scope.end() }
+                        statWithinScope = presence(atPath: url.path, files: files, access: access)
+                    }
+                    switch statWithinScope {
                     case .exists: return .present(url)
                     case .notResponding: return .notResponding
                     case .absent where !isLastTry: continue following
@@ -253,7 +267,15 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         if let recordedVolume, volumes.mounts.volumeIdentifier(of: url, access: access) != recordedVolume { return .volumeNotConnected }
         guard hasAccess else { return .noPermission }
         let found = presence(atPath: path, followsLink: followsLink, files: files, access: access)
-        if found == .exists, isDirectory(atPath: path, followsLink: followsLink, files: files, access: access) { return .present(url) }
+        if found == .exists {
+            let isDirectory: Bool
+            if let isDirectoryAt = files?.isDirectoryAt {
+                isDirectory = isDirectoryAt(path, followsLink)
+            } else {
+                isDirectory = access.kind(of: URL(filePath: path), followingLinks: followsLink) == .folder
+            }
+            if isDirectory { return .present(url) }
+        }
         if let bookmark { return judge(.init(recordedPath: path, bookmark: bookmark), volumes: volumes, files: files, access: access) }
         switch found {
         case .exists, .absent: return .absent
@@ -274,22 +296,6 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         case exists, absent, noPermission, notResponding
     }
 
-    private static func resolve(_ bookmark: Data, purpose: BookmarkPurpose, access: borrowing FileAccess) -> Resolution {
-        do {
-            // isStale は見るが失敗扱いにはしない ―― 同一ボリューム内のリネーム・移動でも立つ(ゴミ箱へ移した本は stale=true で解ける)。
-            return .located(try access.resolveBookmark(bookmark, purpose: purpose).url)
-        } catch {
-            // 「無い」と言えるのは、窓口がオプション無しで解き直して確かめたときだけ(`FileAccess.resolveBookmark` の失敗の写し方)。
-            return error == .noSuchFile ? .saysNoSuchFile : .unusable
-        }
-    }
-
-    private static func statWithinScope(_ url: URL, files: FileProbe?, access: borrowing FileAccess) -> Presence {
-        let scope = FileSystem.beginAccess(url)
-        defer { scope.end() }
-        return presence(atPath: url.path, files: files, access: access)
-    }
-
     private static func presence(
         atPath path: String, followsLink: Bool = true, files: FileProbe?, access: borrowing FileAccess
     ) -> Presence {
@@ -308,11 +314,6 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         case .notPermitted: return .noPermission  // EPERM・EACCES
         default: return .notResponding
         }
-    }
-
-    private static func isDirectory(atPath path: String, followsLink: Bool, files: FileProbe?, access: borrowing FileAccess) -> Bool {
-        if let isDirectoryAt = files?.isDirectoryAt { return isDirectoryAt(path, followsLink) }
-        return access.kind(of: URL(filePath: path), followingLinks: followsLink) == .folder
     }
 
     /// その項目があったボリュームが、いま付いているか。**ブックマークの解決結果からは判断しない**(未接続のボリュームを指すパスに

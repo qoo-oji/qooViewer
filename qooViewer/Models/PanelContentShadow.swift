@@ -61,12 +61,4 @@ enum PanelContentShadow {
     static let outlineDirections: [(x: CGFloat, y: CGFloat)] = [
         (1, 0), (-1, 0), (0, 1), (0, -1),
     ]
-
-    /// スライダーの現在値として表示する文字列。0だけ「なし」と言葉で示す
-    /// (「0」だと、影の強さが0なのか段階の名前なのかが紛らわしいため)。
-    static func displayText(forLevel level: Int, locale: Locale) -> String {
-        let level = range.clamping(level)
-        guard level > 0 else { return locale.text("None") }
-        return "\(level)"
-    }
 }

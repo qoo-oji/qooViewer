@@ -62,30 +62,6 @@ final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
         )
         super.init()
         panel.isReleasedWhenClosed = false
-        buildViews()
-        load(settings)
-        layoutBody(animated: false)
-        refresh()
-        // 出た時点で方式の最初の欄に焦点を置く(ウインドウに入る前の makeFirstResponder は効かないので initialFirstResponder で)。
-        panel.initialFirstResponder = firstField
-    }
-
-    /// シートで尋ねる。「名前を変更」なら入力を、「キャンセル」なら nil。出し方は`WindowSheet.run(sheetWindow:for:)`に任せる
-    /// (既にシートがあれば上に重ね、ウインドウが無ければアプリモーダル。シートの間にウインドウが`close()`されたら Cancel で
-    /// 終わる ―― 2026-10-04 の監査 FBA-2。以前はここで`beginSheet`を直に呼んでいて、閉じると操作の列が止まった)。
-    static func run(_ request: BulkRenameRequest, on host: NSWindow?, locale: Locale) async -> BulkRenameSettings? {
-        let sheet = BulkRenamePanel(request: request, locale: locale)
-        let response = await WindowSheet.run(sheetWindow: sheet.panel, for: host)
-        return response == .OK ? sheet.settings : nil
-    }
-
-    // MARK: - 組み立て
-
-    private func text(_ key: String.LocalizationValue) -> String {
-        locale.text(key)
-    }
-
-    private func buildViews() {
         titleLabel.stringValue = text("Rename Items:")
         titleLabel.textColor = .secondaryLabelColor
         titleLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
@@ -165,6 +141,35 @@ final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
             exampleLabel.trailingAnchor.constraint(lessThanOrEqualTo: cancelButton.leadingAnchor, constant: -12),
         ])
         panel.contentView = content
+        let settings = self.settings
+        modePopup.selectItem(at: BulkRenameSettings.Kind.allCases.firstIndex(of: settings.kind) ?? 0)
+        findField.stringValue = settings.find
+        replaceField.stringValue = settings.replaceWith
+        addField.stringValue = settings.addedText
+        addPlacementPopup.selectItem(at: settings.addPlacement == .afterName ? 0 : 1)
+        formatPopup.selectItem(at: BulkRename.FormatStyle.allCases.firstIndex(of: settings.formatStyle) ?? 0)
+        formatPlacementPopup.selectItem(at: settings.formatPlacement == .afterName ? 0 : 1)
+        customField.stringValue = settings.customFormat ?? BulkRenameSettings.defaultCustomFormat(locale: self.locale)
+        startField.stringValue = settings.startNumberText
+        layoutBody(animated: false)
+        refresh()
+        // 出た時点で方式の最初の欄に焦点を置く(ウインドウに入る前の makeFirstResponder は効かないので initialFirstResponder で)。
+        panel.initialFirstResponder = firstField
+    }
+
+    /// シートで尋ねる。「名前を変更」なら入力を、「キャンセル」なら nil。出し方は`WindowSheet.run(sheetWindow:for:)`に任せる
+    /// (既にシートがあれば上に重ね、ウインドウが無ければアプリモーダル。シートの間にウインドウが`close()`されたら Cancel で
+    /// 終わる ―― 2026-10-04 の監査 FBA-2。以前はここで`beginSheet`を直に呼んでいて、閉じると操作の列が止まった)。
+    static func run(_ request: BulkRenameRequest, on host: NSWindow?, locale: Locale) async -> BulkRenameSettings? {
+        let sheet = BulkRenamePanel(request: request, locale: locale)
+        let response = await WindowSheet.run(sheetWindow: sheet.panel, for: host)
+        return response == .OK ? sheet.settings : nil
+    }
+
+    // MARK: - 組み立て
+
+    private func text(_ key: String.LocalizationValue) -> String {
+        locale.text(key)
     }
 
     /// 方式に合わせて中身を並べ直し、シートの高さを合わせる。
@@ -247,10 +252,6 @@ final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
         }
         NSLayoutConstraint.activate(constraints)
         bodyConstraints = constraints
-        fitPanel(animated: animated)
-    }
-
-    private func fitPanel(animated: Bool) {
         guard let content = panel.contentView else { return }
         content.layoutSubtreeIfNeeded()
         let size = NSSize(width: Self.width, height: content.fittingSize.height)
@@ -261,18 +262,6 @@ final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
     }
 
     // MARK: - 入力と表示
-
-    private func load(_ settings: BulkRenameSettings) {
-        modePopup.selectItem(at: BulkRenameSettings.Kind.allCases.firstIndex(of: settings.kind) ?? 0)
-        findField.stringValue = settings.find
-        replaceField.stringValue = settings.replaceWith
-        addField.stringValue = settings.addedText
-        addPlacementPopup.selectItem(at: settings.addPlacement == .afterName ? 0 : 1)
-        formatPopup.selectItem(at: BulkRename.FormatStyle.allCases.firstIndex(of: settings.formatStyle) ?? 0)
-        formatPlacementPopup.selectItem(at: settings.formatPlacement == .afterName ? 0 : 1)
-        customField.stringValue = settings.customFormat ?? BulkRenameSettings.defaultCustomFormat(locale: locale)
-        startField.stringValue = settings.startNumberText
-    }
 
     private func readControls() {
         settings.kind = BulkRenameSettings.Kind.allCases[max(0, modePopup.indexOfSelectedItem)]
@@ -315,7 +304,8 @@ final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
         readControls()
         if settings.kind != previousKind {
             layoutBody(animated: true)
-            focusFirstField()
+            panel.makeFirstResponder(firstField)
+            firstField.currentEditor()?.selectAll(nil)
         }
         refresh()
     }
@@ -336,11 +326,6 @@ final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
         case .addText: addField
         case .format: customField
         }
-    }
-
-    private func focusFirstField() {
-        panel.makeFirstResponder(firstField)
-        firstField.currentEditor()?.selectAll(nil)
     }
 
     @objc private func cancel(_ sender: Any?) {

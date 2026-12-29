@@ -334,7 +334,16 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
         FileSystem.submit(urgency: .soon) { access in
             var next: SaveJob? = job
             while let current = next {
-                current.run(in: self, name: name, access: access)
+                do {
+                    switch try current.make(access) {
+                    case .write(let data): try self.write(data, as: name, recording: .kept, using: access)  // 記録するかは saveLatest が決めた
+                    case .remove: self.remove(name, using: access)
+                    case .keep: break
+                    }
+                    current.done?(nil)
+                } catch {
+                    current.done?(error)
+                }
                 next = Self.saving.withLock { table -> SaveJob? in
                     guard let waiting = table[key] ?? nil else {
                         table[key] = nil
@@ -353,19 +362,6 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     private struct SaveJob: Sendable {
         let make: @Sendable (borrowing FileAccess) throws -> DocumentSave
         let done: (@Sendable (Error?) -> Void)?
-
-        func run(in folder: DocumentFolder, name: String, access: borrowing FileAccess) {
-            do {
-                switch try make(access) {
-                case .write(let data): try folder.write(data, as: name, recording: .kept, using: access)  // 記録するかは saveLatest が決めた
-                case .remove: folder.remove(name, using: access)
-                case .keep: break
-                }
-                done?(nil)
-            } catch {
-                done?(error)
-            }
-        }
     }
 }
 

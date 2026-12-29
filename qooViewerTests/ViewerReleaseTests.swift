@@ -28,7 +28,7 @@ struct ViewerReleaseTests {
         change.post(.layoutDataDidChange, from: nil)
         change.post(.bookmarksDidChange, from: nil)
         change.post(.bookMetadataDidChange, from: nil)
-        // レイアウトの読み直しは約 1 フレームまとめてから走る(scheduleLayoutDataReload)。走ってしまえばここで落ちる。
+        // レイアウトの読み直しは約 1 フレームまとめてから走る(ViewerViewModel.init)。走ってしまえばここで落ちる。
         // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
         try await Task.sleep(for: .milliseconds(200))
 

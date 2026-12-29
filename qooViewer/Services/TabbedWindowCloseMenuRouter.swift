@@ -1,7 +1,7 @@
 import AppKit
 
 /// キーウインドウにタブがあるときに AppKit がファイルメニューへ足す「ウインドウを閉じる」⇧⌘W を、環境設定「複数のタブが開いている
-/// ウインドウを閉じるときに確認する」を通す閉じ方(BookClosingWindowDelegate.closeWindowWithAllTabs)へつなぐ。アプリ全体で 1 つ(shared)。
+/// ウインドウを閉じるときに確認する」を通す閉じ方(TabbedWindowCloseMenuRouter.performCloseTabbedWindowGroup)へつなぐ。アプリ全体で 1 つ(shared)。
 ///
 /// ■ AppKit の標準の閉じる項目(2026-09-27、アプリ内でメニューの項目を書き出して実測。macOS 27。AX で読む名前は古いまま残ることがあり、
 ///   判定に使えなかった)
@@ -46,9 +46,24 @@ final class TabbedWindowCloseMenuRouter: NSObject, NSMenuItemValidation {
     /// AppKit の「ウインドウを閉じる」の中身の差し替え。
     @objc func performCloseTabbedWindowGroup(_ sender: Any?) {
         guard let window = NSApp.keyWindow else { return }
-        BookClosingWindowDelegate.closeWindowWithAllTabs(
-            window, preferences: (NSApp.delegate as? AppDelegate)?.preferences
-        )
+        // ファイルメニューの「ウインドウを閉じる」⇧⌘W(TabbedWindowCloseMenuRouter)の中身。`window`のタブをすべて閉じる。
+        //
+        // 本のウインドウには BookClosingWindowDelegate が付いているので、赤い閉じるボタンと同じ forceCloseWindow(_:) を通す
+        // (2026-09-27 からはウインドウができた時点で付く。それまでは本を一度も開いていないタブには付いていなかった)。付いていない
+        // ウインドウ(念のための予備)でも、同じ確認のあとタブをすべて閉じる。
+        // 各タブはperformCloseで、それぞれのwindowShouldCloseを通す(デリゲートの付いたタブはcloseButtonClicked → closeTab())。
+        // (2026-09-26 までは「ウインドウ」メニューの自前の項目の中身だった。)
+        let preferences: AppPreferences? = (NSApp.delegate as? AppDelegate)?.preferences
+        if let delegate = window.delegate as? BookClosingWindowDelegate {
+            delegate.forceCloseWindow(nil)
+            return
+        }
+        BookClosingWindowDelegate.confirmCloseIfMultipleTabs(for: window, preferences: preferences) { [weak window] in
+            guard let window else { return }
+            for tab in window.tabGroup?.windows ?? [window] {
+                tab.performClose(nil)
+            }
+        }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

@@ -136,7 +136,7 @@ final class LibraryCleanupViewModel: ObservableObject {
                 return Row(
                     bookID: bookID,
                     fileName: fileName,
-                    // 実在判定はここでは行わない(下のscheduleExistenceScanが後から埋める)。
+                    // 実在判定はここでは行わない(下のreloadが後から埋める)。
                     // 既に判定済みならその結果を引き継ぎ、再スキャン中に表示が
                     // 「確認中」へ巻き戻らないようにする。
                     existence: existenceByBookID[bookID] ?? .checking,
@@ -157,7 +157,50 @@ final class LibraryCleanupViewModel: ObservableObject {
         // 一覧のどこにも出ていない本が削除対象に数えられ続けることになる。
         selectedBookIDs.formIntersection(allRows.map(\.bookID))
         rebuildRows()
-        scheduleExistenceScan(for: allRows.map(\.bookID))
+        // 実在判定を非同期に走らせる。DBから読める材料の収集だけをメインアクターで行い、
+        // 重いブックマーク解決と存在確認はメインアクターの外で実行する。
+        //
+        // 判定済みの本は対象から外す。1件あたりのブックマーク解決は、未接続の外付け/ネットワーク
+        // ボリューム上の本だと秒単位ブロックしうる。以前は削除のたびのreload()が残り全冊を
+        // 無条件に再判定していたため、1冊消すだけで全件のスキャンをやり直していた。
+        do {
+            let bookIDs = allRows.map(\.bookID)
+            let pending = bookIDs.filter { existenceByBookID[$0] == nil }
+            guard !pending.isEmpty else {
+                isCheckingExistence = false
+                return
+            }
+            let probes = BookExistenceProbe.make(bookIDs: pending, records: metadataStore.records, folderAccess: folderAccess)
+            existenceScanGeneration &+= 1
+            let generation = existenceScanGeneration
+            isCheckingExistence = true
+            // 判定は FileSystem の上で(2026-10-05 の監査 A4-F2。CLAUDE.md の FileSystem の約束)。以前は `Task.detached` で、応答しない共有の上の本の
+            // 解決が協調スレッドを塞いだうえ、開き直すたびに全件の判定を新しく始めて前のものを止めなかった ―― 開き直すたびに 1 本ずつ塞がり、
+            // コア数ほど開き直すとアプリの async 処理が止まりえた。前の判定は取り消す(結果は世代で捨てていたので、見え方は変わらない)。
+            existenceScanTask?.cancel()
+            existenceScanTask = Task { [weak self] in
+                // 判定は**記録したパスに今あるか**(`evaluateAtRecordedPath`。メタデータの編集ウインドウと同じ。2026-09-22 の監査)。
+                // 以前はブックマークが改名・ゴミ箱を追った先を見て「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
+                // 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。応答しなければ「不明」。
+                let answers = await BookExistenceProbe.evaluateAtRecordedPaths(probes)
+                let result = Dictionary(probes.map { probe -> (String, FileExistence) in
+                    switch answers[probe.bookID] {
+                    case .exists: (probe.bookID, .exists)
+                    case .missing: (probe.bookID, .missing)
+                    case .unknown, nil: (probe.bookID, .unknown)
+                    }
+                }, uniquingKeysWith: { $1 })
+                guard let self, !Task.isCancelled else { return }
+                // スキャン結果を一覧へ差し込む。自分より新しいスキャンが既に始まっている場合は破棄する。
+                guard generation == self.existenceScanGeneration else { return }
+                self.isCheckingExistence = false
+                // 今回判定したぶんだけを足す(前回までの判定結果は残す。この呼び出しは一部の本しか
+                // 対象にしていないため、丸ごと置き換えると判定済みの本が「確認中…」へ巻き戻る)。
+                self.existenceByBookID.merge(result) { _, new in new }
+                for index in self.allRows.indices { self.allRows[index].existence = self.existenceByBookID[self.allRows[index].bookID] ?? .unknown }
+                self.rebuildRows()
+            }
+        }
     }
 
     // MARK: - 開き直し
@@ -231,56 +274,8 @@ final class LibraryCleanupViewModel: ObservableObject {
     /// 世代を見ないと、先に始まった古いスキャンが後から完了して新しい結果を上書きしたり、
     /// まだ走行中なのに進捗表示だけ消えたりする。
     private var existenceScanGeneration = 0
-    /// 走っている実在判定(新しい判定を始めた・ウインドウを閉じたら取り消す。scheduleExistenceScan のコメント)。
+    /// 走っている実在判定(新しい判定を始めた・ウインドウを閉じたら取り消す。reload のコメント)。
     private var existenceScanTask: Task<Void, Never>?
-
-    /// 実在判定を非同期に走らせる。DBから読める材料の収集だけをメインアクターで行い、
-    /// 重いブックマーク解決と存在確認はメインアクターの外で実行する。
-    ///
-    /// 判定済みの本は対象から外す。1件あたりのブックマーク解決は、未接続の外付け/ネットワーク
-    /// ボリューム上の本だと秒単位ブロックしうる。以前は削除のたびのreload()が残り全冊を
-    /// 無条件に再判定していたため、1冊消すだけで全件のスキャンをやり直していた。
-    private func scheduleExistenceScan(for bookIDs: [String]) {
-        let pending = bookIDs.filter { existenceByBookID[$0] == nil }
-        guard !pending.isEmpty else {
-            isCheckingExistence = false
-            return
-        }
-        let probes = BookExistenceProbe.make(bookIDs: pending, records: metadataStore.records, folderAccess: folderAccess)
-        existenceScanGeneration &+= 1
-        let generation = existenceScanGeneration
-        isCheckingExistence = true
-        // 判定は FileSystem の上で(2026-10-05 の監査 A4-F2。CLAUDE.md の FileSystem の約束)。以前は `Task.detached` で、応答しない共有の上の本の
-        // 解決が協調スレッドを塞いだうえ、開き直すたびに全件の判定を新しく始めて前のものを止めなかった ―― 開き直すたびに 1 本ずつ塞がり、
-        // コア数ほど開き直すとアプリの async 処理が止まりえた。前の判定は取り消す(結果は世代で捨てていたので、見え方は変わらない)。
-        existenceScanTask?.cancel()
-        existenceScanTask = Task { [weak self] in
-            // 判定は**記録したパスに今あるか**(`evaluateAtRecordedPath`。メタデータの編集ウインドウと同じ。2026-09-22 の監査)。
-            // 以前はブックマークが改名・ゴミ箱を追った先を見て「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
-            // 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。応答しなければ「不明」。
-            let answers = await BookExistenceProbe.evaluateAtRecordedPaths(probes)
-            let result = Dictionary(probes.map { probe -> (String, FileExistence) in
-                switch answers[probe.bookID] {
-                case .exists: (probe.bookID, .exists)
-                case .missing: (probe.bookID, .missing)
-                case .unknown, nil: (probe.bookID, .unknown)
-                }
-            }, uniquingKeysWith: { $1 })
-            guard let self, !Task.isCancelled else { return }
-            self.applyExistence(result, generation: generation)
-        }
-    }
-
-    /// スキャン結果を一覧へ差し込む。自分より新しいスキャンが既に始まっている場合は破棄する。
-    private func applyExistence(_ result: [String: FileExistence], generation: Int) {
-        guard generation == existenceScanGeneration else { return }
-        isCheckingExistence = false
-        // 今回判定したぶんだけを足す(前回までの判定結果は残す。この呼び出しは一部の本しか
-        // 対象にしていないため、丸ごと置き換えると判定済みの本が「確認中…」へ巻き戻る)。
-        existenceByBookID.merge(result) { _, new in new }
-        for index in allRows.indices { allRows[index].existence = existenceByBookID[allRows[index].bookID] ?? .unknown }
-        rebuildRows()
-    }
 
     // MARK: - 削除
 

@@ -58,8 +58,82 @@ final class MetadataRulesStore {
         self.isAppWide = isAppWide
         if isAppWide { Self.appWideRules.withLock { $0 = rules } }
         loading = Task { [weak self] in
-            let read = await FileSystem.run { access in Self.readFile(document, access: access) }
-            self?.applyLoaded(read, legacyDefaults: legacyDefaults)
+            let read = await FileSystem.run { access in
+                // 設定ファイルを読み、読めなかった(または一部を読み落とした)なら写しを隣に残す(窓口の `keepAside`。同じ中身の写しがあれば
+                // 足さない)。ファイルに触るので実行の場の上で呼ぶ。
+                let readFile: FileRead
+                if document.folder.exists(document.name, using: access) {
+                    if let data = document.read(using: access), let stored = try? JSONDecoder().decode(Self.Stored.self, from: data) {
+                        // 差分としても読めない差分を持ち続けるなら、書き直される前に写しを残す(`unparsableDiffIssue`)。
+                        let unparsable = stored.rulesDiff.nonBlank.map { (try? RuleChanges(data: Data($0.utf8))) == nil } ?? false
+                        if stored.skippedSomething || unparsable {
+                            readFile = .read(stored, copy: .some(document.folder.keepAside(document.name, using: access)))
+                        } else {
+                            readFile = .read(stored, copy: nil)
+                        }
+                    } else {
+                        readFile = .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
+                    }
+                } else {
+                    readFile = .missing
+                }
+                return readFile
+            }
+            // 読んだ結果を効かせる(メイン)。読み込みを効かせる `setRulesDiff` が断らないよう、先に読み終えた印を立てる(同じメインの
+            // 周回の中なので、印が立ってから中身が揃うまでの間に画面は描かれない)。
+            if let self {
+                isLoaded = true
+                switch read {
+                case .missing:
+                    break
+                case .unreadable(let kept):
+                    recordCopy(kept, partly: false)
+                case .read(let stored, let copy):
+                    if let copy { recordCopy(copy, partly: true) }
+                    stamps = stored.stamps
+                    legacyExcludedFolders = stored.excludedFolders
+                    setRulesDiff(stored.rulesDiff, keepingUnreadable: true, saving: false)
+                }
+                if let legacyDefaults {
+                    // 以前の「ファイル名フォーマット」を、利用者のルールセットとして 1 度だけ引き継ぐ。
+                    //
+                    // 巻数フォーマットと除外文字列の正規表現は引き継がない ―― qooMeta はシリーズと巻をタイトルから別の規則で
+                    // 導くので、同じ意味の置き場が無い(抽出の設定の窓で、語の規則として足し直してもらう)。
+                    //
+                    // **引き継げたと確かめるまで以前の値を消さない**(2026-09-22 の監査で指摘)。以前は `defer` で必ず消していたので、
+                    // 組み立てに失敗すると以前の規則が黙って全部失われた。qooMeta の型は以前の書式より厳しい(`@title` か `@series` が
+                    // 要る・欄と欄のあいだに区切りの文字が要る)ので、以前は通った書式が 1 つ混じるだけでルールセットごと断られる。
+                    // - qooMeta が読めない書式は外して、残りを引き継ぐ。外したものはルールセットの説明に書き残す(解析の設定の窓で見える)。
+                    // - 以前の値を消すのは、全部を引き継げたときだけ。1 つでも外したら残す(引き継ぎ済みの旗は立てる ―― 同じ書式で
+                    //   毎回やり直さない)。
+                    // - 組み立てに失敗したら旗も立てない(次の起動でやり直す。qooMeta の版が上がれば通るかもしれない)。
+                    guard !(legacyDefaults.value(forKey: Self.legacyMigratedKey) as Bool? ?? false) else { return }
+                    guard let formats = legacyDefaults.decoded([LegacyFormat].self, forKey: Self.legacyFilenameFormatsKey)?.map(\.pattern),
+                          !formats.isEmpty, formats != Self.legacyDefaultFormats,
+                          !rules.presetCatalog.names.contains(Self.legacyPresetName) else {
+                        finishLegacyMigration(in: legacyDefaults, removingLegacyValues: true)
+                        return
+                    }
+                    let (usable, unusable) = Self.partitionLegacyFormats(formats)
+                    guard !usable.isEmpty else {
+                        // 1 つも読めない: 引き継ぐ先が無い。以前の値は残す(手で書き直せるように)。
+                        NSLog("qooViewer: none of the %ld legacy file name formats can be read by qooMeta; they are kept", formats.count)
+                        finishLegacyMigration(in: legacyDefaults, removingLegacyValues: false)
+                        return
+                    }
+                    let builtInDefault = rules.presetCatalog.builtInDefaultPreset
+                    let errors = update { changes in
+                        changes.setPreset(Self.legacyPreset(formats: usable, unusable: unusable), original: nil)
+                        // 自動で決まらない本は、これまでの読み方で読む。
+                        changes.setDefaultPreset(Self.legacyPresetName, builtIn: builtInDefault)
+                    }
+                    guard errors.isEmpty else {
+                        NSLog("qooViewer: migrating the legacy file name formats failed: %@", errors.joined(separator: " / "))
+                        return
+                    }
+                    finishLegacyMigration(in: legacyDefaults, removingLegacyValues: unusable.isEmpty)
+                }
+            }
         }
         if isAppWide { Self.appWideLoading = loading }
     }
@@ -99,14 +173,8 @@ final class MetadataRulesStore {
     }
 
     /// 辞書(英単語)。規則が名前で指す。初めて読むときに /usr/share/dict/words を読む(約 24 万語)ので、
-    /// 起動の直後に画面の外で読ませておく(`warmUp`)。
+    /// 起動の直後に画面の外で読ませておく(`AppStores.init`)。
     nonisolated static var dictionaries: [String: WordSet] { SystemDictionaries.all }
-
-    /// 辞書を画面の外で読んでおく(メタデータの編集ウインドウを初めて開いたときに main で待たないため)。
-    /// 読むのは FileSystem の上で(ファイルを読むので協調スレッドプールに載せない ―― CLAUDE.md の FileSystem の決まり。2026-10-11 の規約監査)。
-    nonisolated static func warmUp() {
-        Task { await FileSystem.run(urgency: .soon) { _ in _ = SystemDictionaries.all } }
-    }
 
     // MARK: - 規則の差分
 
@@ -279,11 +347,6 @@ final class MetadataRulesStore {
         return parseName(name, rules: rules, preset: autoPreset(forBookID: bookID, name: name, rules: rules))
     }
 
-    /// 1 冊を、決まったルールセットで読む(行で選んだルールセットを使う所。メタデータの編集ウインドウの「空の欄だけ埋める」)。
-    nonisolated static func reading(forBookID bookID: String, rules: CompiledRules, preset: String) -> FormatReading {
-        parseName(parsingName(forBookID: bookID), rules: rules, preset: preset)
-    }
-
     /// 1 冊だけの提案(型で読んだ欄 + その 1 冊から導けるシリーズと巻)。1 冊ぶんのシートの初期値に使う。
     /// 同じ書き手のほかの本と見比べないので、番号の無いシリーズは見つからない(一覧のウインドウなら見つかる)。
     nonisolated static func singleProposal(forBookID bookID: String, rules: CompiledRules) -> QMBookMetadata {
@@ -321,46 +384,6 @@ final class MetadataRulesStore {
 
     /// 以前の JSON の形(`MetadataFilenameFormat`)。読むだけ。
     private struct LegacyFormat: Decodable { var pattern: String }
-
-    /// 以前の「ファイル名フォーマット」を、利用者のルールセットとして 1 度だけ引き継ぐ。
-    ///
-    /// 巻数フォーマットと除外文字列の正規表現は引き継がない ―― qooMeta はシリーズと巻をタイトルから別の規則で
-    /// 導くので、同じ意味の置き場が無い(抽出の設定の窓で、語の規則として足し直してもらう)。
-    ///
-    /// **引き継げたと確かめるまで以前の値を消さない**(2026-09-22 の監査で指摘)。以前は `defer` で必ず消していたので、
-    /// 組み立てに失敗すると以前の規則が黙って全部失われた。qooMeta の型は以前の書式より厳しい(`@title` か `@series` が
-    /// 要る・欄と欄のあいだに区切りの文字が要る)ので、以前は通った書式が 1 つ混じるだけでルールセットごと断られる。
-    /// - qooMeta が読めない書式は外して、残りを引き継ぐ。外したものはルールセットの説明に書き残す(解析の設定の窓で見える)。
-    /// - 以前の値を消すのは、全部を引き継げたときだけ。1 つでも外したら残す(引き継ぎ済みの旗は立てる ―― 同じ書式で
-    ///   毎回やり直さない)。
-    /// - 組み立てに失敗したら旗も立てない(次の起動でやり直す。qooMeta の版が上がれば通るかもしれない)。
-    private func migrateLegacyFormatsIfNeeded(from defaults: SavedSettings) {
-        guard !(defaults.value(forKey: Self.legacyMigratedKey) as Bool? ?? false) else { return }
-        guard let formats = defaults.decoded([LegacyFormat].self, forKey: Self.legacyFilenameFormatsKey)?.map(\.pattern),
-              !formats.isEmpty, formats != Self.legacyDefaultFormats,
-              !rules.presetCatalog.names.contains(Self.legacyPresetName) else {
-            finishLegacyMigration(in: defaults, removingLegacyValues: true)
-            return
-        }
-        let (usable, unusable) = Self.partitionLegacyFormats(formats)
-        guard !usable.isEmpty else {
-            // 1 つも読めない: 引き継ぐ先が無い。以前の値は残す(手で書き直せるように)。
-            NSLog("qooViewer: none of the %ld legacy file name formats can be read by qooMeta; they are kept", formats.count)
-            finishLegacyMigration(in: defaults, removingLegacyValues: false)
-            return
-        }
-        let builtInDefault = rules.presetCatalog.builtInDefaultPreset
-        let errors = update { changes in
-            changes.setPreset(Self.legacyPreset(formats: usable, unusable: unusable), original: nil)
-            // 自動で決まらない本は、これまでの読み方で読む。
-            changes.setDefaultPreset(Self.legacyPresetName, builtIn: builtInDefault)
-        }
-        guard errors.isEmpty else {
-            NSLog("qooViewer: migrating the legacy file name formats failed: %@", errors.joined(separator: " / "))
-            return
-        }
-        finishLegacyMigration(in: defaults, removingLegacyValues: unusable.isEmpty)
-    }
 
     private func finishLegacyMigration(in defaults: SavedSettings, removingLegacyValues: Bool) {
         defaults.set(true, forKey: Self.legacyMigratedKey)
@@ -449,37 +472,6 @@ final class MetadataRulesStore {
         case unreadable(keptAs: String?)
     }
 
-    /// 設定ファイルを読み、読めなかった(または一部を読み落とした)なら写しを隣に残す(窓口の `keepAside`。同じ中身の写しがあれば
-    /// 足さない)。ファイルに触るので実行の場の上で呼ぶ。
-    nonisolated private static func readFile(_ document: DocumentRef, access: borrowing FileAccess) -> FileRead {
-        guard document.folder.exists(document.name, using: access) else { return .missing }
-        guard let data = document.read(using: access), let stored = try? JSONDecoder().decode(Stored.self, from: data) else {
-            return .unreadable(keptAs: document.folder.keepAside(document.name, using: access))
-        }
-        // 差分としても読めない差分を持ち続けるなら、書き直される前に写しを残す(`unparsableDiffIssue`)。
-        let unparsable = stored.rulesDiff.nonBlank.map { (try? RuleChanges(data: Data($0.utf8))) == nil } ?? false
-        guard stored.skippedSomething || unparsable else { return .read(stored, copy: nil) }
-        return .read(stored, copy: .some(document.folder.keepAside(document.name, using: access)))
-    }
-
-    /// 読んだ結果を効かせる(メイン)。読み込みを効かせる `setRulesDiff` が断らないよう、先に読み終えた印を立てる(同じメインの
-    /// 周回の中なので、印が立ってから中身が揃うまでの間に画面は描かれない)。
-    private func applyLoaded(_ read: FileRead, legacyDefaults: SavedSettings?) {
-        isLoaded = true
-        switch read {
-        case .missing:
-            break
-        case .unreadable(let kept):
-            recordCopy(kept, partly: false)
-        case .read(let stored, let copy):
-            if let copy { recordCopy(copy, partly: true) }
-            stamps = stored.stamps
-            legacyExcludedFolders = stored.excludedFolders
-            setRulesDiff(stored.rulesDiff, keepingUnreadable: true, saving: false)
-        }
-        if let legacyDefaults { migrateLegacyFormatsIfNeeded(from: legacyDefaults) }
-    }
-
     /// 読めなかった(または一部を読み落とした)設定ファイルの写しを残した結果を持つ。残せなければ、上書きを止める。
     private func recordCopy(_ kept: String?, partly: Bool) {
         guard let kept else {
@@ -524,7 +516,7 @@ final class MetadataRulesStore {
 
     /// 以前の保存データ(formatVersion 3・4 の `metadataFormats`)のファイル名フォーマットを、
     /// 利用者のルールセット「qooViewer(以前の設定)」として取り込む(すでにあれば置き換える)。
-    /// qooMeta が読めない書式は外し、説明に書き残す(`migrateLegacyFormatsIfNeeded` と同じ扱い)。
+    /// qooMeta が読めない書式は外し、説明に書き残す(`MetadataRulesStore.init` と同じ扱い)。
     @discardableResult
     func importLegacyFilenameFormats(_ formats: [String]) -> [String] {
         let cleaned = formats.compactMap(\.nonBlank)

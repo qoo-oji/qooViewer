@@ -38,18 +38,6 @@ extension LibraryImportExportService {
         let identifier: FileNodeIdentifier?
     }
 
-    /// 手がかりから本の場所を探す。**ブロッキングする**(ボリュームへの問い合わせ)ので、`FileSystem` の上で呼ぶ。
-    ///
-    /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
-    nonisolated static func locate(_ hints: BookLocatorHints, identifies: Bool, access: borrowing FileAccess) -> LocatedBook? {
-        var found: LocatedBook?
-        firstLocated(hints, volumes: .current(), access: access) { url, access in
-            found = LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
-            return true
-        }
-        return found
-    }
-
     /// 手がかりを順に試し、見つけた場所を `use` が使えた所で止まる(false なら次の手がかりへ)。`use` はスコープを開いている間に呼ぶ。
     /// `locate` と `makePendingItems` が使う(2026-12-19 まで、同じ順番を 2 か所に書いていた)。
     nonisolated static func firstLocated(
@@ -70,9 +58,18 @@ extension LibraryImportExportService {
         if access.exists(recorded, followingLinks: true) { _ = use(recorded, access) }
     }
 
-    /// 何冊ぶんもまとめて探す(並びは `hints` のまま)。見つからない・応答しない本は nil。
+    /// 手がかりから本の場所を、何冊ぶんもまとめて探す(並びは `hints` のまま)。見つからない・応答しない本は nil。
+    ///
+    /// - Parameter identifies: 見つけた場所の識別子も求めるか(スコープを開いている間に求める)。
     static func locateAll(_ hints: [BookLocatorHints], identifies: Bool, urgency: Urgency = .userIsWaiting) async -> [LocatedBook?] {
-        await FileSystem.each(hints, at: \.bookID, urgency: urgency) { locate($0, identifies: identifies, access: $1) }.map { $0 ?? nil }
+        await FileSystem.each(hints, at: \.bookID, urgency: urgency) { (hints: BookLocatorHints, access: borrowing FileAccess) -> LocatedBook? in
+            var found: LocatedBook?
+            firstLocated(hints, volumes: .current(), access: access) { url, access in
+                found = LocatedBook(url: url, identifier: identifies ? FileNodeIdentifier.current(for: url, access: access) : nil)
+                return true
+            }
+            return found
+        }.map { $0 ?? nil }
     }
 
     /// 1 冊ぶんの手がかりを集める(解決はしない。メインで DB を読むだけ)。

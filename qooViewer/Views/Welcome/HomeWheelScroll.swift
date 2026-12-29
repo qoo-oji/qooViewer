@@ -23,7 +23,7 @@ import SwiftUI
 enum HomeWheelScroll {
     /// このスクロールイベントが、トラックパッド(や Magic Mouse の指でなぞる操作)ではなく物理マウスホイールのノッチによるものか。
     ///
-    /// 判定は`phase`/`momentumPhase`で行う(ViewerView.installScrollMonitorの`isTrackpadOriginated`と同じ式)。指でなぞる操作だけが
+    /// 判定は`phase`/`momentumPhase`で行う(ViewerView.applyLifecycleHandlersの`isTrackpadOriginated`と同じ式)。指でなぞる操作だけが
     /// phaseを伴い、ホイールのノッチは解像度に関わらず常に空になる。
     ///
     /// バグ修正(ユーザー報告): ページ一覧は当初`!event.hasPreciseScrollingDeltas`で見ていて、「ホイール1ノッチのスクロール行数」が

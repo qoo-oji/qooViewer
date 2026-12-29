@@ -31,7 +31,7 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
     private let authorsKey: String
     private let volumeKey: String
     private let seriesKey: String
-    private let searchText: String
+    let searchText: String
     /// ファイル名順での順位(小さいほうが先)。開いたときに 1 度だけ決める。
     let fileRank: Int
     /// 中身の見分け(1 冊につき 1 度だけ作る)。
@@ -68,7 +68,13 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
         searchText = LibrarySearchQuery.normalized(
             ([proposal.name] + QMBookMetadata.Field.allCases.flatMap { proposal.metadata.values($0) }).joined(separator: "\u{1}")
         )
-        tallFields = Self.tallFields(of: proposal.metadata)
+        let metadata = proposal.metadata
+        var tall: [QMBookMetadata.Field: Int] = [:]
+        for field in QMBookMetadata.Field.allCases where field.holdsSeveralInQooViewer {
+            let count = metadata.values(field).count
+            if count > 1 { tall[field] = count }
+        }
+        tallFields = tall
         var hasher = Hasher()
         hasher.combine(proposal.metadata)
         hasher.combine(confirmation)
@@ -93,17 +99,6 @@ nonisolated struct MetadataBookRow: Identifiable, Hashable, Sendable {
         hasher.combine(isMissing)
         row.contentID = hasher.finalize()
         return row
-    }
-
-    func matches(_ query: LibrarySearchQuery) -> Bool { query.matches(normalized: searchText) }
-
-    nonisolated private static func tallFields(of metadata: QMBookMetadata) -> [QMBookMetadata.Field: Int] {
-        var tall: [QMBookMetadata.Field: Int] = [:]
-        for field in QMBookMetadata.Field.allCases where field.holdsSeveralInQooViewer {
-            let count = metadata.values(field).count
-            if count > 1 { tall[field] = count }
-        }
-        return tall
     }
 
     /// 利用者が直した(確定した)欄。
@@ -194,10 +189,10 @@ final class MetadataWorkspace {
     private var isBatching = false
     private var pendingSearch: Task<Void, Never>?
     /// ロック・鍵を外したあとの絞り込みなど、順に流す仕事。
-    private var tail: Task<Void, Never>?
+    private(set) var tail: Task<Void, Never>?
     /// 行の手がかり(ブックマークと識別子)を外で作って入れる仕事(`commit`)。頼んだ順に 1 つずつ。`settle` が待つ。
-    @ObservationIgnored private var locatorWork: Task<Void, Never>?
-    @ObservationIgnored private let generator: MetadataGenerator
+    @ObservationIgnored private(set) var locatorWork: Task<Void, Never>?
+    @ObservationIgnored let generator: MetadataGenerator
     @ObservationIgnored private let store: BookMetadataStore
     @ObservationIgnored private var subscription: AnyCancellable?
     /// いま DB へ書いている最中(その知らせで、自分の行を読み直さない)。
@@ -206,7 +201,16 @@ final class MetadataWorkspace {
     var genreFilter: MetadataValueKey? { didSet { if genreFilter != oldValue { filtersChanged(countsToo: true) } } }
     var authorFilter: MetadataValueKey? { didSet { if authorFilter != oldValue { filtersChanged() } } }
     var stateFilter: StateFilter = .all { didSet { if stateFilter != oldValue { filtersChanged() } } }
-    var searchText = "" { didSet { if searchText != oldValue { searchChanged() } } }
+    var searchText = "" {
+        didSet {
+            guard searchText != oldValue else { return }
+            pendingSearch?.cancel()
+            guard !searchText.isEmpty else { return applyFilters() }
+            pendingSearch = Task.after(.milliseconds(150)) { [weak self] in
+                self?.applyFilters()
+            }
+        }
+    }
     var selection: Set<MetadataBookRow.ID> = [] { didSet { if selection != oldValue { selectionChanged() } } }
     var sortOrder: [KeyPathComparator<MetadataBookRow>] = [KeyPathComparator(\MetadataBookRow.fileRank)] {
         didSet { if sortOrder != oldValue { sortAll(); applyFilters() } }
@@ -268,18 +272,6 @@ final class MetadataWorkspace {
             case .edited: "Edited but not locked".ui
             }
         }
-        func contains(_ book: MetadataBookRow) -> Bool {
-            switch self {
-            case .all: true
-            case .unmatched: !book.matchedFormat
-            case .missing: book.isMissing
-            case .notLocked: !book.isLocked
-            case .locked: book.isLocked
-            case .notInSeries: book.seriesID == nil && book.metadata.series.isEmpty
-            case .noVolume: book.metadata.volume.isEmpty
-            case .edited: book.hasUnlockedEdits
-            }
-        }
     }
 
     // MARK: - 開く
@@ -317,7 +309,26 @@ final class MetadataWorkspace {
                 workspace.missedUpdateWhileBuilding = true
                 return
             }
-            workspace.generatorDidUpdate(update)
+            // 2 つの並びが同じ本の集まりか。並びまで同じ(ほとんどの更新)なら Set を作らずに答える(2026-10-05 の効率の監査 C15。以前は
+            // 更新のたびに 5 万件の Set を 2 つ作っていた)。
+            if update.isFull || !(workspace.generator.listedBookIDs == workspace.order || Set(workspace.generator.listedBookIDs) == Set(workspace.order)) {
+                // 付け替えた本の歩みは、捨てる前に新しい bookID へ移す(followRelocation)。
+                workspace.carryRelocations(listed: Set(workspace.generator.listedBookIDs))
+                workspace.forgetUndo(for: Set(workspace.order).subtracting(workspace.generator.listedBookIDs))
+                workspace.reloadAll()
+                return
+            }
+            var changed: [Int] = []
+            var books = workspace.books
+            workspace.books = []
+            for id in update.changedIDs {
+                guard let position = workspace.positionByID[id], let proposal = workspace.generator.proposal(for: id) else { continue }
+                books[position] = MetadataWorkspace.makeRow(proposal, state: workspace.states[id], isMissing: workspace.missing.contains(id), fileRank: workspace.fileRanks[id] ?? 0)
+                changed.append(position)
+            }
+            workspace.books = books
+            workspace.resort(changed)
+            workspace.booksChanged()
         }
         let built = await Task.detached(priority: .userInitiated) { Self.buildRows(input) }.value
         workspace.isBuildingInitialRows = false
@@ -398,27 +409,6 @@ final class MetadataWorkspace {
         selection.formIntersection(listed)
         // 並べ替えは組んだときの sortOrder で済ませてある。入れるまでに変わっていたら(メインの外で組んだ間)並べ直す。
         replaceBooks(built.rows, sortedPositions: sortOrder == input.sortOrder ? built.sortedPositions : nil)
-    }
-
-    private func generatorDidUpdate(_ update: MetadataGenerator.Update) {
-        if update.isFull || !Self.sameMembers(generator.listedBookIDs, order) {
-            // 付け替えた本の歩みは、捨てる前に新しい bookID へ移す(followRelocation)。
-            carryRelocations(listed: Set(generator.listedBookIDs))
-            forgetUndo(for: Set(order).subtracting(generator.listedBookIDs))
-            reloadAll()
-            return
-        }
-        var changed: [Int] = []
-        var books = self.books
-        self.books = []
-        for id in update.changedIDs {
-            guard let position = positionByID[id], let proposal = generator.proposal(for: id) else { continue }
-            books[position] = Self.makeRow(proposal, state: states[id], isMissing: missing.contains(id), fileRank: fileRanks[id] ?? 0)
-            changed.append(position)
-        }
-        self.books = books
-        resort(changed)
-        booksChanged()
     }
 
     /// 行を作る本体(画面の外で最初の行を組む `buildRows` と共有するため、持ちものを引数で受ける)。
@@ -583,7 +573,7 @@ final class MetadataWorkspace {
     /// 次の回が新しい bookID の行を並べたときに、選択・灰色・段の選択・取り消しの歩みをそちらへ移す(`carryRelocations`)。
     ///
     /// 以前は付け替えのたびに窓の中身を作り直していた(`MetadataEditorModel.reopen`)ので、書き換えていたセル・絞り込み・検索・
-    /// 並べ替え・選択・取り消しが黙って消えた。行の入れ替えはメタデータ生成の回(`generatorDidUpdate` → `reloadAll`。行の形は DB から
+    /// 並べ替え・選択・取り消しが黙って消えた。行の入れ替えはメタデータ生成の回(`open` → `reloadAll`。行の形は DB から
     /// 読み直す)に任せ、絞り込み・検索・並べ替えはそのまま残る。
     func followRelocation(_ notice: BookRelocationNotice) {
         for (old, new) in pendingRelocations {
@@ -606,7 +596,8 @@ final class MetadataWorkspace {
         func current(_ id: String) -> String { ready[id] ?? id }
         missing = Set(missing.map(current))
         pendingLockIDs = Set(pendingLockIDs.map(current))
-        history.compactMap { $0.rekeyed(current) }
+        // 本が付け替えられた後の歩み(MD-2)。
+        history.compactMap { Step(name: $0.name, states: Dictionary($0.states.map { (current($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })) }
         if let line = lineSelection, let new = ready[line.id] {
             lineSelection = LineSelection(id: new, column: line.column, index: line.index)
         }
@@ -632,21 +623,6 @@ final class MetadataWorkspace {
     private func writeID(_ id: String) -> String {
         guard let new = pendingRelocations[id], store.metadata(forBookID: id) == nil else { return id }
         return new
-    }
-
-    /// 流している変更(DB への書き込みとメタデータ生成の読み直し)がすべて終わるまで待つ(テストと、書き出す前の確かめ用)。
-    func settle() async {
-        while let current = tail {
-            await current.value
-            if tail == current { break }
-        }
-        // 手がかりの書き込みも済ませる(以前は 20 冊まではその場で書いていた ―― `commit`。テストと窓を閉じる前の待ち合わせのため)。
-        while let current = locatorWork {
-            await current.value
-            if locatorWork == current { break }
-        }
-        // 外の書き込みでメタデータ生成が待っている回(少し待ってから読む)も、ここで読ませる。
-        await generator.update()
     }
 
     /// その本が一覧にあるか。
@@ -690,7 +666,17 @@ final class MetadataWorkspace {
     /// 表記だけを直した本(空白・記号・全角半角・大文字小文字の違いだけ。`sameSeriesName`)は、巻をそのまま残す。
     static func seriesConfirmation(_ name: String, for row: MetadataBookRow, edits: Confirmation) -> Confirmation {
         guard !sameSeriesName(name, currentSeriesName(row)) else {
-            return .series(name: name, volume: confirmedVolume(row), fields: edits.fields)
+            let confirmedVolume: String?
+            if case .series(_, let volume?, _) = row.confirmation {
+                confirmedVolume = volume
+            } else {
+                if !row.metadata.volume.isEmpty, !row.flags.contains(.inferredVolume) {
+                    confirmedVolume = row.metadata.volume
+                } else {
+                    confirmedVolume = nil
+                }
+            }
+            return .series(name: name, volume: confirmedVolume, fields: edits.fields)
         }
         var fields = fieldsForNewVolume(edits)
         fields[.volume] = nil
@@ -867,11 +853,6 @@ final class MetadataWorkspace {
         return true
     }
 
-    /// 一覧に出ている本をすべて選ぶ。すでに全部選ばれていれば、選択を外す。
-    func toggleSelectAll() {
-        selection = isEveryVisibleBookSelected ? [] : Set(visiblePositions.map { books[$0].id })
-    }
-
     func previewSetSeries(_ name: String, for ids: Set<MetadataBookRow.ID>) async -> SeriesChangePreview {
         guard let trimmed = name.nonBlank else { return SeriesChangePreview() }
         let changes = ids.sorted().compactMap { id -> BookChange? in
@@ -915,12 +896,6 @@ final class MetadataWorkspace {
         return book.metadata.series
     }
 
-    static func confirmedVolume(_ book: MetadataBookRow) -> String? {
-        if case .series(_, let volume?, _) = book.confirmation { return volume }
-        guard !book.metadata.volume.isEmpty, !book.flags.contains(.inferredVolume) else { return nil }
-        return book.metadata.volume
-    }
-
     // MARK: - ルールセット
 
     /// その本を読んでいるルールセットの名前(割り当てが無ければ既定のもの)。
@@ -939,7 +914,11 @@ final class MetadataWorkspace {
     /// **変更した値は捨てない** ―― 切り替えで変わるのは、変更していない欄の提案だけ。変更した値ごと読み直すのは
     /// 「メタデータを再生成」(利用者の指示 2026-09-21: 切り替えと再解析を分ける)。ロックした本は変えない。
     func setRuleSet(_ ids: Set<MetadataBookRow.ID>, to name: String?) {
-        let title = name.map { "Use the rule set “%@”".ui(formats.displayName(of: $0)) } ?? "Choose the rule set automatically".ui
+        // 名前は、見出しが無ければ同梱のプリセットの名前をここで訳す(`title(of:)` は見出しか名前を返す)。
+        let title = name.map {
+            let label = formats.presets[$0]?.label ?? ""
+            return "Use the rule set “%@”".ui(label.isEmpty ? RuleLabels.preset($0).title.ui : label)
+        } ?? "Choose the rule set automatically".ui
         edit(title, ids, ruleSet: .some(name))
     }
 
@@ -966,7 +945,53 @@ final class MetadataWorkspace {
             return !lock || row(id)?.values.isEmpty == false
         }
         guard !targets.isEmpty else { return }
-        guard lock else { return unlock(targets) }
+        guard lock else {
+            // 鍵を外す。**その場で外し**、見えていた値をいったんすべて直した欄にする(外しただけで値が変わらないように。すぐに
+            // 直せるように)。続けて、直した欄を「見えていた値」と「確定を外して読んだ提案」(メタデータ生成の `preview`。ほかの本を
+            // 錨にした読みも含む)の違いだけに絞る ―― 同じ欄は提案のまま(青く出ない。2026-09-22、利用者の報告: 何も変えていないのに
+            // 全部の欄が青く出た)。絞る前に利用者がその本を直していたら(直した欄が外したときのものと違えば)、絞らない。
+            pendingLockIDs.subtract(targets)
+            var full: [String: Confirmation] = [:]
+            for id in targets {
+                guard let row = row(id) else { continue }
+                let confirmation = row.values.confirmation
+                states[id] = BookMetadataRowState(isLocked: false, edits: confirmation, ruleSet: states[id]?.ruleSet)
+                full[id] = confirmation
+            }
+            forgetUndo(for: targets)
+            refreshRegistration(Array(targets))
+            commit(Array(full.keys))
+
+            enqueue { [generator] in
+                await generator.settle()
+                // 待つ間に付け替えで行が移っていたら、移った先の行を絞る(`currentID`。R4-2)。
+                let shownFull = Dictionary(full.map { (self.currentID($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+                let changes = shownFull.keys.sorted().compactMap { id -> BookChange? in
+                    guard var input = generator.input(for: id), self.states[id]?.edits == shownFull[id] else { return nil }
+                    input.confirmation = .none
+                    return .upsert(input)
+                }
+                let delta = changes.isEmpty ? nil : await generator.preview(changes)
+                // 提案が変わらなかった本は delta に入らない(見えている値がそのまま読みと同じ)。
+                let proposed = Dictionary((delta?.changed ?? []).map { ($0.id, BookMetadataValues($0.metadata)) },
+                                          uniquingKeysWith: { a, _ in a })
+                var narrowed: [String] = []
+                for case .upsert(let input) in changes {
+                    let id = input.id
+                    guard delta != nil, let state = self.states[id], !state.isLocked, state.edits == shownFull[id],
+                          let row = self.row(id) else { continue }
+                    let shown = row.values.trimmed
+                    let edits = MetadataParsing.edits(from: proposed[id]?.trimmed ?? shown, to: shown)
+                    guard edits != shownFull[id] else { continue }
+                    self.states[id]?.edits = edits
+                    narrowed.append(id)
+                }
+                guard !narrowed.isEmpty else { return }
+                self.refreshRegistration(narrowed)
+                self.commit(narrowed)
+            }
+            return
+        }
         // 鍵の印はその場で付け(以後は直させない)、確定する値は、先に書いた直しをメタデータ生成が読み終えてから行の値を読む
         // (2026-09-22。欄を書き換えている途中で鍵を押すと、書き換えの確定と鍵が同じ操作で届き、以前はまだ届いていない
         // 古い行の値でロックして、直した値が消えた)。DB へは値と一緒に書く(ロックした行は直した欄を持たない)。
@@ -1002,55 +1027,8 @@ final class MetadataWorkspace {
     }
 
     /// 鍵を押して、直しの読みが届くのを待っている本(`setLocked` の待つ道)。待っている間に `states` が DB の形で上書きされても
-    /// 鍵を掛け直すために覚える。利用者が外したら(`unlock`)除く。
+    /// 鍵を掛け直すために覚える。利用者が外したら(`setLocked`)除く。
     @ObservationIgnored private var pendingLockIDs: Set<String> = []
-
-    /// 鍵を外す。**その場で外し**、見えていた値をいったんすべて直した欄にする(外しただけで値が変わらないように。すぐに
-    /// 直せるように)。続けて、直した欄を「見えていた値」と「確定を外して読んだ提案」(メタデータ生成の `preview`。ほかの本を
-    /// 錨にした読みも含む)の違いだけに絞る ―― 同じ欄は提案のまま(青く出ない。2026-09-22、利用者の報告: 何も変えていないのに
-    /// 全部の欄が青く出た)。絞る前に利用者がその本を直していたら(直した欄が外したときのものと違えば)、絞らない。
-    private func unlock(_ targets: Set<String>) {
-        pendingLockIDs.subtract(targets)
-        var full: [String: Confirmation] = [:]
-        for id in targets {
-            guard let row = row(id) else { continue }
-            let confirmation = row.values.confirmation
-            states[id] = BookMetadataRowState(isLocked: false, edits: confirmation, ruleSet: states[id]?.ruleSet)
-            full[id] = confirmation
-        }
-        forgetUndo(for: targets)
-        refreshRegistration(Array(targets))
-        commit(Array(full.keys))
-
-        enqueue { [generator] in
-            await generator.settle()
-            // 待つ間に付け替えで行が移っていたら、移った先の行を絞る(`currentID`。R4-2)。
-            let shownFull = Dictionary(full.map { (self.currentID($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
-            let changes = shownFull.keys.sorted().compactMap { id -> BookChange? in
-                guard var input = generator.input(for: id), self.states[id]?.edits == shownFull[id] else { return nil }
-                input.confirmation = .none
-                return .upsert(input)
-            }
-            let delta = changes.isEmpty ? nil : await generator.preview(changes)
-            // 提案が変わらなかった本は delta に入らない(見えている値がそのまま読みと同じ)。
-            let proposed = Dictionary((delta?.changed ?? []).map { ($0.id, BookMetadataValues($0.metadata)) },
-                                      uniquingKeysWith: { a, _ in a })
-            var narrowed: [String] = []
-            for case .upsert(let input) in changes {
-                let id = input.id
-                guard delta != nil, let state = self.states[id], !state.isLocked, state.edits == shownFull[id],
-                      let row = self.row(id) else { continue }
-                let shown = row.values.trimmed
-                let edits = MetadataParsing.edits(from: proposed[id]?.trimmed ?? shown, to: shown)
-                guard edits != shownFull[id] else { continue }
-                self.states[id]?.edits = edits
-                narrowed.append(id)
-            }
-            guard !narrowed.isEmpty else { return }
-            self.refreshRegistration(narrowed)
-            self.commit(narrowed)
-        }
-    }
 
     /// 実体が見つからなかった本を知らせる(窓の持ち主が画面の外で確かめた結果)。
     /// - Parameter checked: 確かめた本(nil なら全冊 ―― `ids` 以外は見つかった)。一部だけを確かめ直したとき(窓を開いた後のファイルの
@@ -1098,23 +1076,12 @@ final class MetadataWorkspace {
 
     // MARK: - 絞り込みと一覧
 
-    static func keys(_ values: [String]) -> Set<MetadataValueKey> {
-        values.isEmpty ? [.empty] : Set(values.map(MetadataValueKey.value))
-    }
-
-    static func matches(_ values: [String], _ key: MetadataValueKey) -> Bool {
-        switch key {
-        case .empty: values.isEmpty
-        case .value(let value): values.contains(value)
-        }
-    }
-
     static func counts(_ books: [MetadataBookRow], _ values: (MetadataBookRow) -> [String]) -> [(key: MetadataValueKey, count: Int)] {
         var counts: [MetadataValueKey: Int] = [:]
         for book in books {
             let values = values(book)
             if values.count <= 1 { counts[values.first.map(MetadataValueKey.value) ?? .empty, default: 0] += 1 }
-            else { for key in keys(values) { counts[key, default: 0] += 1 } }
+            else { for key in (values.isEmpty ? [.empty] : Set(values.map(MetadataValueKey.value)) as Set<MetadataValueKey>) { counts[key, default: 0] += 1 } }
         }
         return counts.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
@@ -1162,24 +1129,10 @@ final class MetadataWorkspace {
         lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.key == $1.key && $0.count == $1.count }
     }
 
-    /// 2 つの並びが同じ本の集まりか。並びまで同じ(ほとんどの更新)なら Set を作らずに答える(2026-10-05 の効率の監査 C15。以前は
-    /// 更新のたびに 5 万件の Set を 2 つ作っていた)。
-    private static func sameMembers(_ lhs: [String], _ rhs: [String]) -> Bool {
-        lhs == rhs || Set(lhs) == Set(rhs)
-    }
-
     private func filtersChanged(countsToo: Bool = false) {
         guard !isBatching else { return }
         if countsToo { rebuildCounts() }
         applyFilters()
-    }
-
-    private func searchChanged() {
-        pendingSearch?.cancel()
-        guard !searchText.isEmpty else { return applyFilters() }
-        pendingSearch = Task.after(.milliseconds(150)) { [weak self] in
-            self?.applyFilters()
-        }
     }
 
     /// 並べ替えの比べ方の本体(画面の外で最初の行を組む `buildRows` と共有する)。
@@ -1233,9 +1186,26 @@ final class MetadataWorkspace {
         visiblePositions = plain ? sortedPositions : sortedPositions.filter { position in
             let book = books[position]
             guard matchesGenre(book) else { return false }
-            if let a = authorFilter, !Self.matches(book.metadata.authors, a) { return false }
-            guard stateFilter.contains(book) else { return false }
-            return query.map(book.matches) ?? true
+            if let a = authorFilter {
+                let values = book.metadata.authors
+                let matches: Bool = switch a {
+                case .empty: values.isEmpty
+                case .value(let value): values.contains(value)
+                }
+                if !matches { return false }
+            }
+            let contains: Bool = switch stateFilter {
+            case .all: true
+            case .unmatched: !book.matchedFormat
+            case .missing: book.isMissing
+            case .notLocked: !book.isLocked
+            case .locked: book.isLocked
+            case .notInSeries: book.seriesID == nil && book.metadata.series.isEmpty
+            case .noVolume: book.metadata.volume.isEmpty
+            case .edited: book.hasUnlockedEdits
+            }
+            guard contains else { return false }
+            return query?.matches(normalized: book.searchText) ?? true
         }
         // 選択を見えている行へ絞る(Finder と同じ。2026-10-04、監査 MD-4)。以前は選択を残したまま `selectedBooks` だけを見えている
         // 行にしていたので、帯は隠れた本も数えて「10 冊選択」と出し、ツールバーのロック・再生成は見えている 3 冊にだけ効き、
@@ -1263,18 +1233,6 @@ final class MetadataWorkspace {
     private struct Step {
         let name: String
         let states: [String: BookMetadataRowState]
-
-        /// 本が付け替えられた後の歩み(MD-2)。
-        func rekeyed(_ current: (String) -> String) -> Step {
-            Step(name: name, states: Dictionary(states.map { (current($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }))
-        }
-
-        /// その本を除いた歩み(残りが無ければ nil)。
-        func removing(_ ids: Set<String>) -> Step? {
-            let kept = states.filter { !ids.contains($0.key) }
-            guard !kept.isEmpty else { return nil }
-            return Step(name: name, states: kept)
-        }
     }
 
     private var history = UndoHistory<Step>()
@@ -1286,7 +1244,12 @@ final class MetadataWorkspace {
 
     /// その本の歩みを捨てる(ロック・削除・一覧から外したとき)。
     private func forgetUndo(for ids: Set<String>) {
-        history.compactMap { $0.removing(ids) }
+        history.compactMap {
+            // その本を除いた歩み(残りが無ければ nil)。
+            let kept = $0.states.filter { !ids.contains($0.key) }
+            guard !kept.isEmpty else { return nil }
+            return Step(name: $0.name, states: kept)
+        }
     }
 
     /// 本ごとの直した欄を書き換える操作を、取り消せる 1 歩として行う。**ロックした本は変えない**。書き換えたらその場で DB へ書く。
@@ -1296,7 +1259,15 @@ final class MetadataWorkspace {
         var previous: [String: BookMetadataRowState] = [:]
         var changed: [String] = []
         for id in ids.map(currentID) {
-            guard let before = editableState(id) else { continue }
+            // 書き換えてよい本(一覧にあり、ロックしていない)の今の形。
+            let editableState: BookMetadataRowState?
+            if positionByID[id] != nil {
+                let state = states[id] ?? BookMetadataRowState(isLocked: false)
+                editableState = state.isLocked ? nil : state
+            } else {
+                editableState = nil
+            }
+            guard let before = editableState else { continue }
             var after = before
             change(id, &after.edits)
             if let ruleSet { after.ruleSet = ruleSet }
@@ -1305,17 +1276,6 @@ final class MetadataWorkspace {
             states[id] = after
             changed.append(id)
         }
-        finishEdit(name, changed: changed, previous: previous)
-    }
-
-    /// 書き換えてよい本(一覧にあり、ロックしていない)の今の形。
-    private func editableState(_ id: String) -> BookMetadataRowState? {
-        guard positionByID[id] != nil else { return nil }
-        let state = states[id] ?? BookMetadataRowState(isLocked: false)
-        return state.isLocked ? nil : state
-    }
-
-    private func finishEdit(_ name: String, changed: [String], previous: [String: BookMetadataRowState]) {
         guard !changed.isEmpty else { return }
         history.push(Step(name: name, states: previous))
         refreshRegistration(changed)
@@ -1361,11 +1321,6 @@ nonisolated extension Confirmation {
 // あちらは QooMetaKit を読み込まない ―― `BookMetadata` の名前がぶつかる)
 
 extension MetadataWorkspace {
-    /// 鍵を外した直後の形: 全部の欄を直した欄にして、値を変えない(`narrowEditsAfterUnlock` が後で絞る)。
-    static func unlockedStateKeepingValues(_ values: BookMetadataValues, ruleSet: String?) -> BookMetadataRowState {
-        BookMetadataRowState(isLocked: false, edits: values.confirmation, ruleSet: ruleSet)
-    }
-
     /// 鍵を外した本の直した欄を、メタデータ生成の読み(ほかの本と見比べた読み)と違う欄だけに絞る(この窓の `unlock` と同じ。
     /// 2026-09-23 の 3 回目の監査の低 ―― 以前のシートはこの本だけを読んだ値と比べ、見比べで決まる欄の値が鍵を外しただけで
     /// 変わった)。書いた後で行の形が変わっていたら(ほかの画面の操作)何もしない。

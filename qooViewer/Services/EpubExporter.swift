@@ -127,10 +127,39 @@ nonisolated enum EpubExporter {
         return try await ZipWriter.export(.epub, to: destination) { archive in
             // mimetypeファイルはEPUB仕様上、zip内の最初のエントリかつ無圧縮(格納)である必要がある。
             try await archive.add("mimetype", Data("application/epub+zip".utf8), compressed: false)
-            try await archive.add("META-INF/container.xml", Data(makeContainerDocument().utf8))
-            let navXML = makeNavDocument(
-                title: bookTitle, tocEntries: tocEntries, fallbackHref: href(textDirectory, prepared[0].xhtmlFileName)
-            )
+            try await archive.add("META-INF/container.xml", Data("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+              <rootfiles>
+                <rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/>
+              </rootfiles>
+            </container>
+            """.utf8))
+            // EPUB3のnav文書。`<nav epub:type="toc">`にブックマークを目次として埋め込む(7.5節)。
+            // ブックマークが1件も無い場合は、目次自体を完全に空にはせず、先頭ページへのリンクを
+            // 1件だけ入れておく(有効なEPUBとして開けることを優先した、こちら側の判断)。
+            let navEntries = tocEntries.isEmpty ? [(href(textDirectory, prepared[0].xhtmlFileName), bookTitle)] : tocEntries
+            let listItems = navEntries
+                .map { "      <li><a href=\"\($0.href)\">\($0.title.escapedForXML())</a></li>" }
+                .joined(separator: "\n")
+            let navXML = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE html>
+            <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+            <head>
+              <meta charset="UTF-8"/>
+              <title>\(bookTitle.escapedForXML())</title>
+            </head>
+            <body>
+              <nav epub:type="toc" id="toc">
+                <h1>\(bookTitle.escapedForXML())</h1>
+                <ol>
+            \(listItems)
+                </ol>
+              </nav>
+            </body>
+            </html>
+            """
             try await archive.add("OEBPS/nav.xhtml", Data(navXML.utf8))
 
             // 画像の生データ(デコードなし、画質を落とさない)は、以前は全ページぶんを先に
@@ -140,7 +169,7 @@ nonisolated enum EpubExporter {
             // まとめることで、同時に保持する画像データを常に1ページぶんだけにする
             // (書き出されるzipの内容・順序はどちらの実装でも同一)。
             //
-            // package.opfのKindle向けoriginal-resolutionメタデータ(makePackageDocument参照)には
+            // package.opfのKindle向けoriginal-resolutionメタデータ(export参照)には
             // 全ページの実寸が要るため、ここで1ページずつ算出済みのピクセルサイズを集めておき、
             // package.opf自体はこのループの後で書き出す(サイズを得るためだけに画像をもう一度
             // 読み直すのは、ページ数の多い本では無駄が大きい)。zip内のエントリ順は
@@ -180,10 +209,183 @@ nonisolated enum EpubExporter {
 
             // package.opfは、上のページ書き出しループで集めたピクセルサイズが要るため最後に書く
             // (ループ冒頭のコメント参照)。
-            let opfXML = makePackageDocument(
-                input, title: bookTitle, pages: prepared, cover: cover, coverHref: href(textDirectory, coverXHTMLFileName),
-                originalResolution: representativeResolution(of: pageResolutions)
-            )
+            // Kindleのoriginal-resolutionメタデータに書く「この本の代表的なページ寸法」を求める。
+            //
+            // 判型が途中で変わる本(見開き結合ページ、巻末のおまけページなど)もあるため、
+            // 先頭ページを無条件に使うのではなく、最も多くのページで使われている寸法を採用する。
+            // 同数の場合は先に現れた(＝巻頭に近い)ほうを選び、出力を安定させる。
+            let sizes = pageResolutions
+            var counts: [PixelSize: Int] = [:]
+            for size in sizes { counts[size, default: 0] += 1 }
+            var best: PixelSize?
+            var bestCount = 0
+            for size in sizes where counts[size, default: 0] > bestCount {
+                best = size
+                bestCount = counts[size, default: 0]
+            }
+            let representativeResolution: PixelSize? = best
+            let opfXML: String
+            do {
+                let pages = prepared
+                let coverHref = href(textDirectory, coverXHTMLFileName)
+                let modified = Date().formatted(.iso8601)
+                // dc:languageはEPUB3の必須要素のため、値が渡ってこなかった場合も省略はせず"en"にする
+                // (BookExportInput.languageのコメント参照)。
+                let language = input.language?.nonBlank ?? "en"
+                var metadataLines = [
+                    "    <dc:identifier id=\"book-id\">urn:uuid:\(UUID().uuidString)</dc:identifier>",
+                    "    <dc:title>\(bookTitle.escapedForXML())</dc:title>",
+                    "    <dc:language>\(language.escapedForXML())</dc:language>",
+                    "    <meta property=\"dcterms:modified\">\(modified)</meta>",
+                    "    <meta property=\"rendition:layout\">pre-paginated</meta>"
+                ]
+                let epubRenditionSpread: String?
+                let mode: DisplayMode? = input.forcedDisplayMode
+                switch mode {
+                case .single:
+                    epubRenditionSpread = "none"
+                case .spread:
+                    epubRenditionSpread = "both"
+                case nil:
+                    epubRenditionSpread = nil
+                }
+                if let spread = epubRenditionSpread {
+                    metadataLines.append("    <meta property=\"rendition:spread\">\(spread)</meta>")
+                }
+                // Kindle互換性(ユーザー報告: Kindle Previewerが変換に失敗し、エラーE34002
+                // 「幅 x 高さの形式で、元の解像度のメタデータ値を指定してください」を返す)。
+                // Kindleはrendition:layout=pre-paginatedのEPUBを固定レイアウト本として扱うが、その際は
+                // EPUB2形式のname/content属性で書かれたKindle独自メタデータ、特にoriginal-resolution
+                // (基準となるページの実寸)を必須としており、無いと変換自体が失敗する。
+                // 他のEPUBリーダーはname/content属性のmetaを単に無視するため、併記しても害はない
+                // (calibre:seriesや<meta name="cover">と同じ扱い)。
+                //
+                // 値の内訳はKindle Comic Converterが出力するものに合わせている:
+                // - fixed-layout: 固定レイアウト本であることの明示。
+                // - original-resolution: 基準ページの「幅x高さ」(representativeResolution参照)。
+                // - book-type=comic: コミックとして扱わせる(ページ送り・表示の最適化)。
+                // - primary-writing-mode: ページ送り方向。右開き(rtl)ならhorizontal-rl。
+                //   縦書き(vertical-rl)は扱わない — 本アプリが書き出すのは画像だけのコミックEPUBで、
+                //   Kindleが見るのはページ送りの向きだけのため、これで足りる。
+                // - zero-gutter / zero-margin: ページ画像を余白なしで全画面に敷く(生成CSSと同じ意図)。
+                // - orientation-lock=none: 端末の向きを固定しない(横向きでの見開き表示を妨げない)。
+                let isRightToLeft = input.readingDirection == .rightToLeft
+                if let originalResolution = representativeResolution {
+                    metadataLines += [
+                        "    <meta name=\"fixed-layout\" content=\"true\"/>",
+                        "    <meta name=\"original-resolution\" content=\"\(originalResolution.width)x\(originalResolution.height)\"/>",
+                        "    <meta name=\"book-type\" content=\"comic\"/>",
+                        "    <meta name=\"primary-writing-mode\" content=\"\(isRightToLeft ? "horizontal-rl" : "horizontal-lr")\"/>",
+                        "    <meta name=\"zero-gutter\" content=\"true\"/>",
+                        "    <meta name=\"zero-margin\" content=\"true\"/>",
+                        "    <meta name=\"orientation-lock\" content=\"none\"/>",
+                    ]
+                }
+                // Apple Books互換性(ユーザー要望): タイトルに加えて著者名も設定できるようにしたい。
+                // id="creator"を付けたうえでrole(aut=著者)を明示しておく(EPUB3の推奨形式)。
+                // 2 人目以降の著者(qooMeta の欄)も、1 人ずつ dc:creator にする(EPUB3 の書き方)。
+                for (index, author) in ExportText.authors(input.author, additional: input.additionalAuthors).enumerated() {
+                    let id = index == 0 ? "creator" : "creator\(index + 1)"
+                    metadataLines += [
+                        "    <dc:creator id=\"\(id)\">\(author.escapedForXML())</dc:creator>",
+                        "    <meta refines=\"#\(id)\" property=\"role\" scheme=\"marc:relators\">aut</meta>",
+                    ]
+                }
+                // ジャンル(qooMeta の欄)。
+                if let subject = ExportText.cleaned(input.genre) {
+                    metadataLines.append("    <dc:subject>\(subject.escapedForXML())</dc:subject>")
+                }
+                // ユーザー要望: メタデータのシリーズ名と巻数を、2種類の形式の両方で埋め込む。
+                // 読み取る側のソフトによって対応している形式が違うため、片方だけでは取りこぼす。
+                //
+                // 1. EPUB3の標準形式。belongs-to-collectionにidを振り、collection-typeとgroup-positionを
+                //    refinesでそれに結び付ける(EpubStructureResolver.resolveMetadataIfReadableが読む形と同じ)。
+                // 2. Calibre独自の拡張メタデータ。EPUB2形式のname/content属性で書く。
+                //    Calibreをはじめ、この形式にしか対応していない読み手が多いため併記する。
+                if let series = ExportText.cleaned(input.series)?.escapedForXML() {
+                    let seriesIndex = ExportText.cleaned(input.seriesIndex)?.escapedForXML()
+                    metadataLines += [
+                        "    <meta property=\"belongs-to-collection\" id=\"series\">\(series)</meta>",
+                        "    <meta refines=\"#series\" property=\"collection-type\">series</meta>",
+                        seriesIndex.map { "    <meta refines=\"#series\" property=\"group-position\">\($0)</meta>" },
+                        "    <meta name=\"calibre:series\" content=\"\(series)\"/>",
+                        seriesIndex.map { "    <meta name=\"calibre:series_index\" content=\"\($0)\"/>" },
+                    ].compactMap { $0 }
+                }
+                var manifestLines = [
+                    "    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
+                ]
+                var spineLines: [String] = []
+                var coverItemID = "cover-image"
+                if case .page(let index) = cover { coverItemID = "img\(index)" }
+                for (index, page) in pages.enumerated() {
+                    let itemID = "page\(index)"
+                    let imageID = "img\(index)"
+                    let ext = (page.imageFileName as NSString).pathExtension
+                    // ユーザー要望: カバー画像を選択・変更できるようにしたい。既存ページがカバーに
+                    // 選ばれている場合(既定の先頭ページ、または明示的に選んだ既存ページ)は、新たに
+                    // ファイルを追加せず、その画像のmanifest項目にproperties="cover-image"を
+                    // 付け足すだけにする。
+                    let imageProperties = coverItemID == imageID ? " properties=\"cover-image\"" : ""
+                    manifestLines.append(
+                        "    <item id=\"\(itemID)\" href=\"\(href(textDirectory, page.xhtmlFileName))\" "
+                            + "media-type=\"application/xhtml+xml\"/>"
+                    )
+                    manifestLines.append(
+                        "    <item id=\"\(imageID)\" href=\"\(href(imagesDirectory, page.imageFileName))\" "
+                            + "media-type=\"\(ImageFileFormat.mediaType(forExtension: ext))\"\(imageProperties)/>"
+                    )
+                    let epubSpreadProperty: String?
+                    let position: PageSpreadPosition? = page.spreadPosition
+                    switch position {
+                    case .left:
+                        epubSpreadProperty = "page-spread-left"
+                    case .right:
+                        epubSpreadProperty = "page-spread-right"
+                    case .center:
+                        epubSpreadProperty = "rendition:page-spread-center"
+                    case nil:
+                        epubSpreadProperty = nil
+                    }
+                    let property = epubSpreadProperty.map { " properties=\"\($0)\"" } ?? ""
+                    spineLines.append("    <itemref idref=\"\(itemID)\"\(property)/>")
+                }
+                // カバー専用ファイル(本に含まれない専用ファイル、または除外設定によりspineに
+                // 含まれない既存ページをカバーに選んだ場合)を、通常のページとは別のmanifest項目として
+                // 追加する。spineには加えない(通常の読書対象ではなくカバーとしてのみ扱う)。
+                // 専用cover.xhtml(export側で生成済み)も同じく追加する。
+                if case .file(let name, _, let mediaType) = cover {
+                    manifestLines += [
+                        "    <item id=\"\(coverItemID)\" href=\"\(href(imagesDirectory, name))\" "
+                            + "media-type=\"\(mediaType)\" properties=\"cover-image\"/>",
+                        "    <item id=\"cover-page\" href=\"\(coverHref)\" media-type=\"application/xhtml+xml\"/>",
+                    ]
+                }
+                // EPUB2互換のカバー指定(<meta name="cover">)。EPUB3のproperties="cover-image"だけでは
+                // 認識しないリーダー向けの互換措置として両方書いておく。
+                metadataLines.append("    <meta name=\"cover\" content=\"\(coverItemID)\"/>")
+                // Apple Books互換性(ユーザー要望: カバー画像を認識しない): EPUB3のproperties=
+                // "cover-image"だけでなく、EPUB2互換の<guide><reference type="cover">も併記しておく。
+                // 一部のリーダー/カタログ表示(ライブラリのサムネイル生成)は、こちらの古い形式を
+                // 優先または併用して参照することが知られているため、両対応にしておくのが安全。
+                opfXML = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                \(metadataLines.joined(separator: "\n"))
+                  </metadata>
+                  <manifest>
+                \(manifestLines.joined(separator: "\n"))
+                  </manifest>
+                  <spine page-progression-direction="\(isRightToLeft ? "rtl" : "ltr")">
+                \(spineLines.joined(separator: "\n"))
+                  </spine>
+                  <guide>
+                    <reference type="cover" title="Cover" href="\(coverHref.escapedForXML())"/>
+                  </guide>
+                </package>
+                """
+            }
             try await archive.add("OEBPS/package.opf", Data(opfXML.utf8))
         }
     }
@@ -218,42 +420,6 @@ nonisolated enum EpubExporter {
         return ImageDecoder.pngData(from: data)
     }
 
-    // MARK: - qooViewer側 → EPUB側の語彙変換(7.4節の対応表)
-
-    private static func epubRenditionSpread(_ mode: DisplayMode?) -> String? {
-        switch mode {
-        case .single: return "none"
-        case .spread: return "both"
-        case nil: return nil
-        }
-    }
-
-    private static func epubSpreadProperty(_ position: PageSpreadPosition?) -> String? {
-        switch position {
-        case .left: return "page-spread-left"
-        case .right: return "page-spread-right"
-        case .center: return "rendition:page-spread-center"
-        case nil: return nil
-        }
-    }
-
-    /// Kindleのoriginal-resolutionメタデータに書く「この本の代表的なページ寸法」を求める。
-    ///
-    /// 判型が途中で変わる本(見開き結合ページ、巻末のおまけページなど)もあるため、
-    /// 先頭ページを無条件に使うのではなく、最も多くのページで使われている寸法を採用する。
-    /// 同数の場合は先に現れた(＝巻頭に近い)ほうを選び、出力を安定させる。
-    private static func representativeResolution(of sizes: [PixelSize]) -> PixelSize? {
-        var counts: [PixelSize: Int] = [:]
-        for size in sizes { counts[size, default: 0] += 1 }
-        var best: PixelSize?
-        var bestCount = 0
-        for size in sizes where counts[size, default: 0] > bestCount {
-            best = size
-            bestCount = counts[size, default: 0]
-        }
-        return best
-    }
-
     // MARK: - XML生成
 
     /// エンコードせずに残す文字(RFC 3986のunreserved)。CharacterSet.alphanumericsは日本語などの
@@ -267,218 +433,19 @@ nonisolated enum EpubExporter {
         return set
     }()
 
-    /// OPFのhref・XHTMLのsrcに書くための、ファイル名1つ分のパーセントエンコード。
-    ///
-    /// 連番リネームがOFFのときは元のファイル名をそのまま使うため、名前に空白や記号、非ASCII文字が
-    /// 入りうる。エンコードせずに書くと、実測で次のように壊れる:
-    /// - "&"を含む名前: OPFがXMLとして壊れる(EPUBCheckはRSC-016のFATAL)。Kindle Previewerは
-    ///   その画像を見つけられず、W14010の警告を出したうえでページが空のまま変換される。
-    /// - 空白を含む名前: EPUBCheckが「有効なURLではない」(RSC-020)としてエラーにする。
-    ///
-    /// zip内のエントリ名は元のファイル名のままにし、参照側だけをエンコードする(リーダーがURLとして
-    /// 解決すると元の名前に戻るため、両者は一致する)。
-    private static func urlPathComponent(_ fileName: String) -> String {
-        fileName.addingPercentEncoding(withAllowedCharacters: urlPathAllowedCharacters) ?? fileName
-    }
-
     /// ディレクトリ名 + パーセントエンコードしたファイル名。OPF・XHTML・目次のすべてで使う。
     private static func href(_ directory: String, _ fileName: String) -> String {
-        "\(directory)/\(urlPathComponent(fileName))"
-    }
-
-    private static func makeContainerDocument() -> String {
-        """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-          <rootfiles>
-            <rootfile full-path="OEBPS/package.opf" media-type="application/oebps-package+xml"/>
-          </rootfiles>
-        </container>
-        """
-    }
-
-    private static func makePackageDocument(
-        _ input: BookExportInput, title: String, pages: [PreparedPage], cover: ResolvedCover, coverHref: String,
-        originalResolution: PixelSize?
-    ) -> String {
-        let modified = Date().formatted(.iso8601)
-
-        // dc:languageはEPUB3の必須要素のため、値が渡ってこなかった場合も省略はせず"en"にする
-        // (BookExportInput.languageのコメント参照)。
-        let language = input.language?.nonBlank ?? "en"
-        var metadataLines = [
-            "    <dc:identifier id=\"book-id\">urn:uuid:\(UUID().uuidString)</dc:identifier>",
-            "    <dc:title>\(title.escapedForXML())</dc:title>",
-            "    <dc:language>\(language.escapedForXML())</dc:language>",
-            "    <meta property=\"dcterms:modified\">\(modified)</meta>",
-            "    <meta property=\"rendition:layout\">pre-paginated</meta>"
-        ]
-        if let spread = epubRenditionSpread(input.forcedDisplayMode) {
-            metadataLines.append("    <meta property=\"rendition:spread\">\(spread)</meta>")
-        }
-
-        // Kindle互換性(ユーザー報告: Kindle Previewerが変換に失敗し、エラーE34002
-        // 「幅 x 高さの形式で、元の解像度のメタデータ値を指定してください」を返す)。
-        // Kindleはrendition:layout=pre-paginatedのEPUBを固定レイアウト本として扱うが、その際は
-        // EPUB2形式のname/content属性で書かれたKindle独自メタデータ、特にoriginal-resolution
-        // (基準となるページの実寸)を必須としており、無いと変換自体が失敗する。
-        // 他のEPUBリーダーはname/content属性のmetaを単に無視するため、併記しても害はない
-        // (calibre:seriesや<meta name="cover">と同じ扱い)。
+        // OPFのhref・XHTMLのsrcに書くための、ファイル名1つ分のパーセントエンコード。
         //
-        // 値の内訳はKindle Comic Converterが出力するものに合わせている:
-        // - fixed-layout: 固定レイアウト本であることの明示。
-        // - original-resolution: 基準ページの「幅x高さ」(representativeResolution参照)。
-        // - book-type=comic: コミックとして扱わせる(ページ送り・表示の最適化)。
-        // - primary-writing-mode: ページ送り方向。右開き(rtl)ならhorizontal-rl。
-        //   縦書き(vertical-rl)は扱わない — 本アプリが書き出すのは画像だけのコミックEPUBで、
-        //   Kindleが見るのはページ送りの向きだけのため、これで足りる。
-        // - zero-gutter / zero-margin: ページ画像を余白なしで全画面に敷く(生成CSSと同じ意図)。
-        // - orientation-lock=none: 端末の向きを固定しない(横向きでの見開き表示を妨げない)。
-        let isRightToLeft = input.readingDirection == .rightToLeft
-        if let originalResolution {
-            metadataLines += [
-                "    <meta name=\"fixed-layout\" content=\"true\"/>",
-                "    <meta name=\"original-resolution\" content=\"\(originalResolution.width)x\(originalResolution.height)\"/>",
-                "    <meta name=\"book-type\" content=\"comic\"/>",
-                "    <meta name=\"primary-writing-mode\" content=\"\(isRightToLeft ? "horizontal-rl" : "horizontal-lr")\"/>",
-                "    <meta name=\"zero-gutter\" content=\"true\"/>",
-                "    <meta name=\"zero-margin\" content=\"true\"/>",
-                "    <meta name=\"orientation-lock\" content=\"none\"/>",
-            ]
-        }
-
-        // Apple Books互換性(ユーザー要望): タイトルに加えて著者名も設定できるようにしたい。
-        // id="creator"を付けたうえでrole(aut=著者)を明示しておく(EPUB3の推奨形式)。
-        // 2 人目以降の著者(qooMeta の欄)も、1 人ずつ dc:creator にする(EPUB3 の書き方)。
-        for (index, author) in ExportText.authors(input.author, additional: input.additionalAuthors).enumerated() {
-            let id = index == 0 ? "creator" : "creator\(index + 1)"
-            metadataLines += [
-                "    <dc:creator id=\"\(id)\">\(author.escapedForXML())</dc:creator>",
-                "    <meta refines=\"#\(id)\" property=\"role\" scheme=\"marc:relators\">aut</meta>",
-            ]
-        }
-        // ジャンル(qooMeta の欄)。
-        if let subject = ExportText.cleaned(input.genre) {
-            metadataLines.append("    <dc:subject>\(subject.escapedForXML())</dc:subject>")
-        }
-
-        // ユーザー要望: メタデータのシリーズ名と巻数を、2種類の形式の両方で埋め込む。
-        // 読み取る側のソフトによって対応している形式が違うため、片方だけでは取りこぼす。
+        // 連番リネームがOFFのときは元のファイル名をそのまま使うため、名前に空白や記号、非ASCII文字が
+        // 入りうる。エンコードせずに書くと、実測で次のように壊れる:
+        // - "&"を含む名前: OPFがXMLとして壊れる(EPUBCheckはRSC-016のFATAL)。Kindle Previewerは
+        //   その画像を見つけられず、W14010の警告を出したうえでページが空のまま変換される。
+        // - 空白を含む名前: EPUBCheckが「有効なURLではない」(RSC-020)としてエラーにする。
         //
-        // 1. EPUB3の標準形式。belongs-to-collectionにidを振り、collection-typeとgroup-positionを
-        //    refinesでそれに結び付ける(EpubStructureResolver.resolveMetadataIfReadableが読む形と同じ)。
-        // 2. Calibre独自の拡張メタデータ。EPUB2形式のname/content属性で書く。
-        //    Calibreをはじめ、この形式にしか対応していない読み手が多いため併記する。
-        if let series = ExportText.cleaned(input.series)?.escapedForXML() {
-            let seriesIndex = ExportText.cleaned(input.seriesIndex)?.escapedForXML()
-            metadataLines += [
-                "    <meta property=\"belongs-to-collection\" id=\"series\">\(series)</meta>",
-                "    <meta refines=\"#series\" property=\"collection-type\">series</meta>",
-                seriesIndex.map { "    <meta refines=\"#series\" property=\"group-position\">\($0)</meta>" },
-                "    <meta name=\"calibre:series\" content=\"\(series)\"/>",
-                seriesIndex.map { "    <meta name=\"calibre:series_index\" content=\"\($0)\"/>" },
-            ].compactMap { $0 }
-        }
-
-        var manifestLines = [
-            "    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
-        ]
-        var spineLines: [String] = []
-        var coverItemID = "cover-image"
-        if case .page(let index) = cover { coverItemID = "img\(index)" }
-        for (index, page) in pages.enumerated() {
-            let itemID = "page\(index)"
-            let imageID = "img\(index)"
-            let ext = (page.imageFileName as NSString).pathExtension
-            // ユーザー要望: カバー画像を選択・変更できるようにしたい。既存ページがカバーに
-            // 選ばれている場合(既定の先頭ページ、または明示的に選んだ既存ページ)は、新たに
-            // ファイルを追加せず、その画像のmanifest項目にproperties="cover-image"を
-            // 付け足すだけにする。
-            let imageProperties = coverItemID == imageID ? " properties=\"cover-image\"" : ""
-            manifestLines.append(
-                "    <item id=\"\(itemID)\" href=\"\(href(textDirectory, page.xhtmlFileName))\" "
-                    + "media-type=\"application/xhtml+xml\"/>"
-            )
-            manifestLines.append(
-                "    <item id=\"\(imageID)\" href=\"\(href(imagesDirectory, page.imageFileName))\" "
-                    + "media-type=\"\(ImageFileFormat.mediaType(forExtension: ext))\"\(imageProperties)/>"
-            )
-            let property = epubSpreadProperty(page.spreadPosition).map { " properties=\"\($0)\"" } ?? ""
-            spineLines.append("    <itemref idref=\"\(itemID)\"\(property)/>")
-        }
-
-        // カバー専用ファイル(本に含まれない専用ファイル、または除外設定によりspineに
-        // 含まれない既存ページをカバーに選んだ場合)を、通常のページとは別のmanifest項目として
-        // 追加する。spineには加えない(通常の読書対象ではなくカバーとしてのみ扱う)。
-        // 専用cover.xhtml(export側で生成済み)も同じく追加する。
-        if case .file(let name, _, let mediaType) = cover {
-            manifestLines += [
-                "    <item id=\"\(coverItemID)\" href=\"\(href(imagesDirectory, name))\" "
-                    + "media-type=\"\(mediaType)\" properties=\"cover-image\"/>",
-                "    <item id=\"cover-page\" href=\"\(coverHref)\" media-type=\"application/xhtml+xml\"/>",
-            ]
-        }
-        // EPUB2互換のカバー指定(<meta name="cover">)。EPUB3のproperties="cover-image"だけでは
-        // 認識しないリーダー向けの互換措置として両方書いておく。
-        metadataLines.append("    <meta name=\"cover\" content=\"\(coverItemID)\"/>")
-
-        // Apple Books互換性(ユーザー要望: カバー画像を認識しない): EPUB3のproperties=
-        // "cover-image"だけでなく、EPUB2互換の<guide><reference type="cover">も併記しておく。
-        // 一部のリーダー/カタログ表示(ライブラリのサムネイル生成)は、こちらの古い形式を
-        // 優先または併用して参照することが知られているため、両対応にしておくのが安全。
-        return """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id">
-          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-        \(metadataLines.joined(separator: "\n"))
-          </metadata>
-          <manifest>
-        \(manifestLines.joined(separator: "\n"))
-          </manifest>
-          <spine page-progression-direction="\(isRightToLeft ? "rtl" : "ltr")">
-        \(spineLines.joined(separator: "\n"))
-          </spine>
-          <guide>
-            <reference type="cover" title="Cover" href="\(coverHref.escapedForXML())"/>
-          </guide>
-        </package>
-        """
-    }
-
-    /// EPUB3のnav文書。`<nav epub:type="toc">`にブックマークを目次として埋め込む(7.5節)。
-    /// ブックマークが1件も無い場合は、目次自体を完全に空にはせず、先頭ページへのリンクを
-    /// 1件だけ入れておく(有効なEPUBとして開けることを優先した、こちら側の判断)。
-    private static func makeNavDocument(
-        title: String, tocEntries: [(href: String, title: String)], fallbackHref: String?
-    ) -> String {
-        let entries: [(href: String, title: String)]
-        if tocEntries.isEmpty, let fallbackHref {
-            entries = [(fallbackHref, title)]
-        } else {
-            entries = tocEntries
-        }
-        let listItems = entries
-            .map { "      <li><a href=\"\($0.href)\">\($0.title.escapedForXML())</a></li>" }
-            .joined(separator: "\n")
-
-        return """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE html>
-        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
-        <head>
-          <meta charset="UTF-8"/>
-          <title>\(title.escapedForXML())</title>
-        </head>
-        <body>
-          <nav epub:type="toc" id="toc">
-            <h1>\(title.escapedForXML())</h1>
-            <ol>
-        \(listItems)
-            </ol>
-          </nav>
-        </body>
-        </html>
-        """
+        // zip内のエントリ名は元のファイル名のままにし、参照側だけをエンコードする(リーダーがURLとして
+        // 解決すると元の名前に戻るため、両者は一致する)。
+        "\(directory)/\((fileName.addingPercentEncoding(withAllowedCharacters: urlPathAllowedCharacters) ?? fileName as String))"
     }
 
     /// ページ1枚分のXHTMLラッパー(7.4節)。画像を画面いっぱいに表示する最小限のインラインCSSのみ。

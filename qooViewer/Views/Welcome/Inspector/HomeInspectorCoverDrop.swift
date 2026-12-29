@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 ///
 /// ■ なぜ表紙そのものに `.onDrop` を付けないのか(実機で測った)
 /// インスペクタの縦のスクロール(`ScrollView`)の**内側**に付けた `.onDrop` は、ウインドウ全体の受け口(本を開く。
-/// ContentView.applyFileDropTarget)に負けて一度も呼ばれなかった ―― 表紙に落とした画像が本として開いた。表紙の修飾の並び
+/// ContentView.windowBody)に負けて一度も呼ばれなかった ―― 表紙に落とした画像が本として開いた。表紙の修飾の並び
 /// (`.popover`・`.id`・一番外側)、`GeometryReader`・`DropDelegate` への置き換えではどれも変わらず、スクロールを外した中身に付けても
 /// 変わらず、**インスペクタの列そのもの(スクロールの外)に付けた受け口は効いた**。同じ入れ子でもコレクションの札の受け口は効く
 /// (あちらのスクロールの中身には AppKit のマーキーの面が入っている)ので、原因は突き止めていない。
@@ -129,19 +129,6 @@ struct HomeInspectorDropDelegate: DropDelegate {
 
     private func setWindowTargeted(_ targeted: Bool) {
         if appState.isInnerFileDropTargeted != targeted { appState.isInnerFileDropTargeted = targeted }
-    }
-}
-
-extension View {
-    /// インスペクタの列に付ける受け口と、表紙の枠を測る座標空間。
-    func homeInspectorDropTarget(_ coverDrop: HomeInspectorCoverDrop, appState: AppState) -> some View {
-        environment(\.homeInspectorCoverDrop, coverDrop)
-            .coordinateSpace(.named(HomeInspectorCoverDrop.coordinateSpace))
-            .onDrop(of: [.fileURL], delegate: HomeInspectorDropDelegate(coverDrop: coverDrop, appState: appState))
-            // ドラッグの最中に列が消えたら(本を開いた・インスペクタを隠した)、離れた知らせが来ないことがあるので、縁の強調を下ろす。
-            .onDisappear { [weak appState] in
-                if appState?.isInnerFileDropTargeted == true { appState?.isInnerFileDropTargeted = false }
-            }
     }
 }
 
