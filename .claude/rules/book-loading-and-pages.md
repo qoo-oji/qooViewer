@@ -24,7 +24,8 @@ array is mutable so the viewer can reorder/exclude pages live without reopening 
 
 **A part that can't be read is skipped but not silent** (2026-12-29): when a nested archive, PDF, EPUB or subfolder can't be read, the book
 opens with the pages it has, `MangaBook.isIncomplete` is set and the viewer says so. Such a book is never a whole one: no page-list cache, no
-fingerprint (so not "replaced"), no export, and saved-data import treats it as unreadable. Nothing else special-cases it (user decision: warn and
+fingerprint (so not "replaced"), no export, no saved
+page order (`LayoutStore.setPageOrderOverride`), and saved-data import treats it as unreadable. Nothing else special-cases it (user decision: warn and
 stay safe, no per-feature handling of rare cases) — a new skip in `BookLoader` sets `context.tally.hasUnreadablePart`. Decide a book's format by
 name only through `MangaBook.sourceFileName` (nil for folders; a folder may be called `x.pdf`).
 

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import qooViewer
@@ -114,6 +114,58 @@ struct IncompleteBookTests {
         #expect(harness.readingState(for: book)?.lastPageKey == position)
         let again = await harness.open(try await FixtureBook.load(url))
         #expect(again.pageKey(at: again.currentIndex) == position)
+    }
+
+    @Test("欠けた本でレイアウトを変えても、読めなかったページを含む並びの指定は残る。初期化はできる")
+    func theOrderOfUnreadPagesIsKept() async throws {
+        let harness = try ViewerHarness(label: "incomplete-order")
+        defer { harness.close() }
+        let url = try makeBook(.archive, in: harness.temporary)
+        let book = try await FixtureBook.load(url)
+        let layouts = harness.library.layouts
+        func order() -> [String]? { layouts.bookLayoutSettings(forBookID: book.id)?.pageOrderOverride }
+        // 全部読めたときに保存した並び(読めなくなった章が先頭)と、除外したページ。
+        var whole = book
+        whole.isIncomplete = false
+        let keys = book.pages.map(\.sortKey)
+        let saved = [url.appendingPathComponent("ch2.cbz/001.png").path] + keys.reversed()
+        layouts.setPageOrderOverride(for: whole, saved, recording: .kept)
+        layouts.setPageLayoutState(for: whole, pageKey: keys[0], state: .excluded, recording: .kept)
+
+        let editor = BookLayoutEditorViewModel(
+            bookID: book.id, layoutStore: layouts, preferences: harness.preferences, bookmarkStore: harness.library.bookmarks)
+        editor.load(book: book, usesDiskCaches: false)
+        #expect(editor.canEdit && !editor.canReorder)
+        editor.clearPageLayout(pageKey: keys[0])
+        #expect(layouts.pageOverrides(forBookID: book.id).isEmpty)
+        #expect(order() == saved)
+        editor.resetOrder()
+        #expect(order() == nil)
+        editor.load(book: whole, usesDiskCaches: false)
+        #expect(editor.canReorder)
+    }
+
+    @Test("編集ウインドウ: 欠けた本では並べ替えられないことを知らせ、ページを選んでも「下へ」は押せない(全部読めた本では押せる)", arguments: [true, false])
+    func theEditorTellsThatPagesCannotBeReordered(isIncomplete: Bool) async throws {
+        let window = try WindowHarness(label: "incomplete-editor")
+        defer { window.close() }
+        let url = try makeBook(.archive, in: window.app.temporary)
+        if !isIncomplete { try FileManager.default.removeItem(at: url.appendingPathComponent("ch2.cbz")) }
+        window.stores.bookmarkStore.addBookmark(bookID: url.path, pageIndex: 0, name: "Mark A")
+        window.show(BookmarkEditorWindow().ownsDataUndoStack())
+        // 本体を読み終えると「しおりを足す」が押せる。
+        try await window.waitForScreen("本を読み終えない") { $0.button("Add Bookmark")?.isEnabled == true }
+        let notice = "Some of the files or folders in this book couldn't be read, so its pages can't be reordered."
+        #expect(window.screen().texts.contains(notice) == isIncomplete)
+        try await window.waitForScreen("選んだページの「下へ」 \(window.views(NSTableView.self).map(\.numberOfRows))") { screen in
+            // 行の並びは、本体を読み終えた後に組み直されることがあるので、毎回選び直す。
+            guard let pages = window.views(NSTableView.self).first(where: { $0.numberOfRows == 2 }) else { return false }
+            guard pages.selectedRow == 0 else {
+                pages.selectRowIndexes([0], byExtendingSelection: false)
+                return false
+            }
+            return screen.button("Move Selected Page Later")?.isEnabled == !isIncomplete
+        }
     }
 
     @Test("欠けた本は書き出さずに失敗にする", arguments: Part.allCases)

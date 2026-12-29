@@ -28256,6 +28256,22 @@
         }
       }
     },
+    "Some of the files or folders in this book couldn't be read, so its pages can't be reordered." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of the files or folders in this book couldn't be read, so its pages can't be reordered."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この本の中に読み込めないファイルまたはフォルダがあるため、ページを並べ替えられません。"
+          }
+        }
+      }
+    },
     "Some of the files or folders in this book couldn't be read, so their pages aren't shown." : {
       "localizations" : {
         "en" : {

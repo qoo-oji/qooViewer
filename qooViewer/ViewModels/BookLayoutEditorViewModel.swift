@@ -106,6 +106,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
     /// 追加・変更の操作を使えるか(淡色と「シークレットフォルダの本のため、保存しません。」の判定)。削除の操作はこれを見ない。
     var canEdit: Bool { recording == .kept }
+    /// ページを並べ替えられるか。一部を読めなかった本では並びを保存しない(`LayoutStore.setPageOrderOverride`)。
+    var canReorder: Bool { canEdit && book?.isIncomplete != true }
     private var secretFoldersObserver: AnyCancellable?
 
     /// load()で開いたセキュリティスコープ(窓口の `AccessScope`)。
