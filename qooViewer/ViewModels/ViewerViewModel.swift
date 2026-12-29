@@ -666,7 +666,7 @@ final class ViewerViewModel: ObservableObject {
             ?? (initialEdge == nil ? incomingBook.startPageKey : nil)
 
         var state: ReadingStateRow
-        /// 前からの行の id(下の `ReadingStates.open`)。
+        /// 前からの行の id(下で書くか、無ければ足す)。
         var stateID: RecordID?
         /// 読書状態を新しく作った(件数が増えた)ので、保持冊数の上限による整理が要るか(下の else のコメント)。
         var prunesTrackedBooksAfterFirstSpread = false

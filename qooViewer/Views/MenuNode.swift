@@ -83,7 +83,7 @@ struct MenuNodeItems: View {
                     action()
                 } label: {
                     if let image {
-                        // macOS 27 SDK ではメニューの画像が既定で隠れる(NSMenuItem.showsImageOnMacOS27 のコメント)。
+                        // macOS 27 SDK ではメニューの画像が既定で隠れる(上の NSMenu.add のコメント)。
                         // SwiftUI 側は`.titleAndIcon`で表示を指定する(macOS 27 のリリースノートが示す方法)。
                         Label { Text(verbatim: title) } icon: { Image(nsImage: image) }
                             .labelStyle(.titleAndIcon)

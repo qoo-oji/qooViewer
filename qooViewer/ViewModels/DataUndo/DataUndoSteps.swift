@@ -76,7 +76,7 @@ final class CollectionRemovalUndo: DataUndoStep {
     private weak var store: CollectionStore?
     // 下の 4 つは同じ控え(init の `record`)を握る。`relocate` が控えを新しい場所へ書き換えると、残りの 3 つもそれを使う。
     // 「ある」と分かっていた本の場所は古いので捨て、戻した後の確かめ直しに任せる(古いままだと、同期しているコレクションで
-    // 「フォルダの外」に見える ―― `CollectionStore.relocateFoundLocations` と同じ理由)。
+    // 「フォルダの外」に見える ―― `CollectionStore.relocateAutoFolders` と同じ理由)。
     private let restore: (CollectionStore) -> DataUndoOutcome
     private let reapply: (CollectionStore) -> DataUndoOutcome
     private let finalize: (CollectionStore) -> Void

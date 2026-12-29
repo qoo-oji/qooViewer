@@ -609,7 +609,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   フォルダか・ブックマーク(記録する本だけ)。入れるのは `BookOpening.open`(反映の前)、レイアウトの編集ウインドウ、カバーを選ぶ画面、
   保存データの取り込みの読み込み。書き込み側(`LayoutStore.existingOrNewSettings(for:)`・`ViewerViewModel.addBookmark`・
   `BookMetadataStore.backfillIdentifiers`・`ContentFingerprint`)はこの値だけを使う(`MangaBook.recordBookmarkData` ほか)。
-  **本を組み直す所は `sourceFacts` を引き継ぐ**(ビューアの `prepareBook` が落として、行を作るたびにメインで問い合わせていた ――
+  **本を組み直す所は `sourceFacts` を引き継ぐ**(ビューアの `ViewerViewModel.init` が落として、行を作るたびにメインで問い合わせていた ――
   2026-10-11 のレビュー)。事実の無い本で書き込みが走ると Debug ビルドが `BookSourceFacts` の fault ログを出す(テストは数えない)。
 - **本を開かずに作る行**(カバーの指定・メタデータの登録・表紙の zip の読み込み)は、呼び出し側が `BookRowAnchors.gather` で
   `FileSystem` の上で作ってから `anchors:` で渡す(以前の `sourceURL:` 引数は外した)。メタデータの編集ウインドウとインスペクタは、

@@ -998,7 +998,7 @@ actor FileItems {
             if isSameItemOrInside(source, target, access: access) {
                 throw FileOperationError.alreadyExists(target)
             }
-            // 書き始める前に断れるものはここで断る(置き換える直前に、`exchange` がもう一度見る)。元の項目にはまだ触らない。
+            // 書き始める前に断れるものはここで断る(置き換える直前に、`finishPlacing` がもう一度見る)。元の項目にはまだ触らない。
             if let refusal = changeRefusal(for: target, .replace, environment: environment, access: access) { return .refused(refusal) }
             let deletesImmediately = !environment.hasTrash(target.deletingLastPathComponent(), access)
             if !decision.unlockingLocked, replacingIsBlockedByLock(target, deletesImmediately: deletesImmediately, access: access) {

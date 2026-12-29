@@ -1673,7 +1673,7 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
 
     nonisolated(unsafe) private static var associationKey: UInt8 = 0
 
-    /// 閉じるウインドウから、このデリゲートを手放させる(retain(by:)の対)。
+    /// 閉じるウインドウから、このデリゲートを手放させる(installで持たせたものの対)。
     ///
     /// ウインドウに持たせたままだと、今度はSwiftUIのデリゲートがウインドウを強参照していた
     /// 場合に「ウインドウ → このデリゲート → originalDelegate → ウインドウ」の輪が残る。閉じた
@@ -1696,7 +1696,7 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Cmd+W(File>閉じる/タブを閉じる。closeButtonClicked(_:)→closeTab()経由)・タブバー自身の×ボタンで
+    /// Cmd+W(File>閉じる/タブを閉じる。closeButtonClicked(_:)経由)・タブバー自身の×ボタンで
     /// タブ1枚を閉じるときに通る。複数タブの確認は行わない(タブ1枚しか閉じないため)。
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // 本が開いている場合は、ウインドウを閉じる前に読書状態(最後に表示していたページなど)
@@ -1718,7 +1718,7 @@ final class BookClosingWindowDelegate: NSObject, NSWindowDelegate {
     /// - いま処理中のイベントが、このウインドウの閉じるボタンの上での左クリック → 赤いボタン →
     ///   `forceCloseWindow`(タブすべて、確認あり)
     /// - それ以外(Cmd+Wのキー入力、メニューのクリック=イベントはメニューのウインドウのもの、
-    ///   イベント無しのperformClose)→ `closeTab()`(このタブだけ、確認なし)
+    ///   イベント無しのperformClose)→ このタブだけ閉じる(確認なし)
     ///
     /// アクセシビリティ操作(AXPress)で閉じるボタンを押した場合も、クリックのイベントが無いので
     /// タブ1枚だけになる。

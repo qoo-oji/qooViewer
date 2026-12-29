@@ -40,7 +40,7 @@ nonisolated enum ContrastCorrector {
     /// あまり小さくしすぎると、細い罫線・文字ストローク(黒)が周囲の紙面(白/黄ばみ)と
     /// ブレンドされて中間調に薄まってしまい、「真の黒点・真の白点」がヒストグラムから
     /// 実質的に失われてオートレベル補正が弱く(効いていないように)なる不具合があったため、
-    /// downsampledRGBAPixels(of:)側で補間無し(ニアレストネイバー)の点サンプリングに
+    /// apply側で補間無し(ニアレストネイバー)の点サンプリングに
     /// している(コメント参照)ことと合わせて、この値自体もある程度余裕を持たせてある。
     private static let analysisMaxDimension = 512
 
@@ -151,7 +151,7 @@ nonisolated enum ContrastCorrector {
         // 3チャンネルとも実質的に無補正(scale=1,bias=0)なら、GPUパイプラインを起動するだけ
         // 無駄なので元の画像をそのまま返す。
         if scaleR != 1 || scaleG != 1 || scaleB != 1 || biasR != 0 || biasG != 0 || biasB != 0 {
-            // downsampledRGBAPixels(of:)側の分析(黒点・白点の計算)は、CGContextへ描画して得た
+            // apply側の分析(黒点・白点の計算)は、CGContextへ描画して得た
             // sRGBガンマ符号化のまま(リニア化しない)の0〜255の値を基準にしている。
             // 一方Core Imageは既定では色管理を行い、フィルタ内部の実際の演算をリニア(シーンリニア)
             // 空間で行う(sRGBガンマ符号化値をいったんリニアへ変換してから演算し、出力時に

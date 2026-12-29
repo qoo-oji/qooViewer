@@ -895,7 +895,7 @@ struct ContentView: View {
             // (Appleのドキュメントどおり、このスタイルではタイトルバーが下の内容を透かす
             // 描画になる: https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct/fullsizecontentview )
             window?.styleMask.remove(.fullSizeContentView)
-            // タブの結合の相手を WindowGroup ではなく「記録が残るかどうか」で決める(BookWindowGroup.tabbingIdentifier のコメント)。
+            // タブの結合の相手を WindowGroup ではなく「記録が残るかどうか」で決める(下のコメント)。
             // 起動時のウインドウ・⌘N・「新規ウインドウで開く」が別々の WindowGroup でも、「すべてのウインドウを結合」とタブのドラッグで
             // まとめられるように。
             // 本を表示するウインドウの`NSWindow.tabbingIdentifier`(2026-09-27、監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 7)。

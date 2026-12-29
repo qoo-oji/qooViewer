@@ -2088,7 +2088,7 @@ private struct SidePanelPageCell: View {
 /// ViewerView側にガードを入れてある(ViewerView.applyLifecycleHandlersの.keyDownケース参照)。
 ///
 /// フォーカスの外し方(欄の外のクリック・Return・Esc)は、他のウインドウの検索欄と共通の
-/// `releasesFocusOnOutsideClick()`に任せる(FocusReleasingField.swift参照。ユーザー要望)。
+/// `FocusReleasingField`に任せる(FocusReleasingField.swift参照。ユーザー要望)。
 private struct SidePanelSearchField: View {
     @Binding var text: String
 

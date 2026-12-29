@@ -67,7 +67,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
         let extraLength: Int
         /// ZIPFoundation の `Entry.path` と同じ文字列(補正前)。
         let mangledPath: String
-        /// Info-ZIP Unicode Path 拡張欄の名前(確かめたものだけ。`unicodePath(extra:rawName:)`)。あれば推定より優先する。
+        /// Info-ZIP Unicode Path 拡張欄の名前(確かめたものだけ。下の`init`の中)。あれば推定より優先する。
         let unicodePath: String?
         let kind: ArchiveEntryDescriptor.Kind
     }

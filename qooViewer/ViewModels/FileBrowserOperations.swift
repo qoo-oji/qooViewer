@@ -63,7 +63,7 @@ final class FileBrowserOperations: ObservableObject {
     /// 走っている・並んでいる操作の数。
     private var pendingWorkCount = 0
 
-    /// 操作が走っているか(並んでいるものを含む)。`FileBrowserState.handleFileSystemChange` が、自分の操作の途中の知らせで一覧を
+    /// 操作が走っているか(並んでいるものを含む)。`FileBrowserState`(init で張る変更の知らせ)が、自分の操作の途中の知らせで一覧を
     /// 読み直さないために見る。
     var isBusy: Bool { pendingWorkCount > 0 }
 
@@ -993,7 +993,7 @@ nonisolated final class ProgressRelay: @unchecked Sendable {
     /// 渡す間隔。帯の更新はこれで足りる(ProgressTracker の間引きと同じ桁)。
     static let interval: Duration = .milliseconds(50)
 
-    /// 届け先の帯の操作(`FileBrowserOperations.report`)。メインアクターだけが読み書きする。
+    /// 届け先の帯の操作(`FileBrowserOperations.progressSink`)。メインアクターだけが読み書きする。
     @MainActor var activityID: UUID?
 
     private let latest = Mutex<FileOperationProgress?>(nil)

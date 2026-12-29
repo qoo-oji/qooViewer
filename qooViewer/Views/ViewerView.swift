@@ -146,7 +146,7 @@ struct ViewerView: View {
     @State private var windowObservers: [AnyCancellable] = []
     /// Fileメニューの「閉じる」(Cmd+W)を「本を閉じる」動作に変更するためのウインドウデリゲート。
     /// NSWindow.delegateは弱参照のため、強参照をどこかで保持しておかないと解放されてしまう。
-    /// **所有者はウインドウ自身**(BookClosingWindowDelegate.retain(by:)。本を閉じたあとも
+    /// **所有者はウインドウ自身**(BookClosingWindowDelegate.install。本を閉じたあとも
     /// 生かしておく必要がある ―― そのコメント参照)。ここにあるのは、このViewerViewが被せた
     /// ものへの手元の参照だけ。
     @State private var bookClosingDelegate: BookClosingWindowDelegate?
@@ -1501,7 +1501,7 @@ struct ViewerView: View {
                     // pending.pageIndexを基準に、伝播範囲選択ダイアログ(applyLayoutAlerts参照)へ渡す選択肢を
                     // 絞り込む。規則そのものは`LayoutPropagationScope.available(forIndex:lastIndex:)`にあり、
                     // ここが決めるのは「どの空間の位置で見るか」だけ ―― この画面は**今開いている本の
-                    // ページ番号**で見る(BookmarkListView.availableScopes(forPageKey:)は読書順で見る)。
+                    // ページ番号**で見る(BookmarkListViewの同じ選択肢は読書順で見る)。
                     choices: LayoutPropagationScope.available(forIndex: pageIndex, lastIndex: self.viewModel.book.pages.count - 1).map { .init(id: $0, titleKey: $0.titleKey) }
                         + [.init(id: nil, titleKey: "Cancel")],
                     cancelID: nil

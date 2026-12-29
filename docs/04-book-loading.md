@@ -162,7 +162,7 @@
 **`pageOrderSource` は `MangaBook` を作り直すとき必ず引き継いでください。** `.document` の本
 (PDF/EPUB)を名前順に並べ替えてはいけません。`origin` も同様で、落とすとその場限りの本が
 通常の本と誤認され、右クリックの「本の書き出し」が有効になって1ページだけのファイルが黙って
-できます(`ViewerViewModel.prepareBook` のコメント)。
+できます(`ViewerViewModel.init` のコメント)。
 
 書庫の展開サイズには上限があります(コミット `f2a635f`。細工されたファイルでのクラッシュ防止。
 `ArchiveReading.data(at:limit:)` / `dataPrefix`)。

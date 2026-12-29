@@ -98,7 +98,7 @@ final class BookMetadataStore: ObservableObject {
 
     /// まとめて登録するための入り口(JSONインポート用)。取り込んだ件数を返す。
     ///
-    /// upsert(...)を1件ずつ呼ぶと、そのたびにsave()とbookMetadataDidChange通知が出る。
+    /// 1件ずつ登録すると、そのたびにsave()とbookMetadataDidChange通知が出る。
     /// 通知1件につき、それを購読しているウインドウ(「メタデータの編集」「EPUB出力」「PDF出力」・
     /// 開いている本のビューア)のreload()が1回走り、EPUB/PDF出力のreload()は対象の本ごとに
     /// セキュリティスコープ付きブックマークの解決まで行うため、件数の二乗に比例したディスクI/Oに
@@ -165,7 +165,7 @@ final class BookMetadataStore: ObservableObject {
         let bookID: String
         /// 登録する値。nil なら登録を外す。
         let values: BookMetadataValues?
-        /// 分かる場合は本の場所の手がかり(upsert(...)のanchorsと同じ意味。メインの外で作ったもの)。
+        /// 分かる場合は本の場所の手がかり(applyUpsert(...)のanchorsと同じ意味。メインの外で作ったもの)。
         var anchors: BookRowAnchors?
         /// 欄の版(BookMetadataRow.fieldsVersion)。以前の保存データの JSON から読んだ行は 0。
         var fieldsVersion = BookMetadataRow.currentFieldsVersion

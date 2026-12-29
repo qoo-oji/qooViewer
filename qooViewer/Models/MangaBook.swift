@@ -132,7 +132,7 @@ struct MangaBook: Identifiable, Hashable {
     /// 参照ファイルに書かれた値で、ページ数の正は開いたときの manifest ―― `pages` の数)。ページは StackNest の API から読み
     /// (StackNestReferenceReader)、読み進めたページを書き戻す(部品の StackNestProgressReporter)。
     /// **鍵を含むのでメモリの中だけに置く** ―― MangaBook は保存されない(DB・ページ一覧のキャッシュ・保存データの書き出しは
-    /// この値を読まない)。並びを組み直す所(ViewerViewModel.prepareBook)は必ず引き継ぐこと。
+    /// この値を読まない)。並びを組み直す所(ViewerViewModel.init)は必ず引き継ぐこと。
     var stackNestReference: StackNestBookReference? = nil
     /// StackNest が返したページの名前(StackNest の番号順。名前を返さない本は nil で、ページは番号の名前)。名前から番号を引く表の元
     /// (`StackNestSessions.book(opening:reference:)`)。セッションは参照ファイルごとに弱く共有され、開くときに manifest を読んだ
@@ -245,7 +245,7 @@ struct MangaBook: Identifiable, Hashable {
     /// 比べていて、開く位置だけ違うファイルでも読み込み直していた)。パスだけで比べていたときは、
     /// 施錠が変わった後に部品の案内どおり「StackNest から開き直し」ても、本を表示していたウインドウのビューアが古いセッション
     /// (恒久的な失敗の記録・止まった書き戻しの役・知らせを 1 度に絞る控え)のまま残り、ページは黒いまま案内も出なかった。
-    /// ページの並べ替え・除外で中身だけ変わった本は参照を引き継ぐ(ViewerViewModel.prepareBook)ので、同じ本のまま。
+    /// ページの並べ替え・除外で中身だけ変わった本は参照を引き継ぐ(ViewerViewModel.init)ので、同じ本のまま。
     /// シークレットフォルダかが変わった開き直しも別の本(ビューモデルの `skipsPersistence` は作るときに決まる)。
     var viewerIdentity: ViewerIdentity {
         ViewerIdentity(

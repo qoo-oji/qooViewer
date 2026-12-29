@@ -94,7 +94,7 @@ nonisolated struct BookMetadataRow: Equatable {
         }
     }
 
-    /// すべての欄が空かどうか(`BookMetadataStore.upsert` は、すべて空の内容で登録しようとしたら行を消す)。
+    /// すべての欄が空かどうか(`BookMetadataStore.applyUpsert` は、すべて空の内容で登録しようとしたら行を消す)。
     var isEmpty: Bool { values.isEmpty }
 
     /// 巻数の文字列を数として読む。数値として解釈できない場合はnil。

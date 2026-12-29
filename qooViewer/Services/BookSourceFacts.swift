@@ -51,7 +51,7 @@ nonisolated struct BookSourceFacts: Sendable {
 
     /// 事実を持たない本で、代わりの道へ落ちた(ブックマークは作らない、識別子はその場で問い合わせる ―― 段 4 で決める。Debug ビルドのアプリだけで知らせる。テストは事実の無い本を
     /// わざと組むので数えない)。アプリの中でここへ来るのは、本を組み直した所が `sourceFacts` を引き継ぎ忘れたとき
-    /// (2026-10-11 のレビューで、ビューアの `prepareBook` が落としていた)。落とすのではなくログに出す ―― 書き込み自体は正しく済む。
+    /// (2026-10-11 のレビューで、ビューアの `ViewerViewModel.init` が落としていた)。落とすのではなくログに出す ―― 書き込み自体は正しく済む。
     static func noteMissingFacts(_ book: MangaBook, _ caller: String) {
         #if DEBUG
         guard !RuntimeEnvironment.isRunningTests else { return }

@@ -145,8 +145,8 @@ nonisolated enum ComicInfoXML {
     /// <ComicInfo><Title>&xxe;</Title></ComicInfo>
     /// ```
     ///
-    /// 取り込まれた値はそのままDBへ登録され(BookMetadataStore.upsert)、さらにその本をCBZとして
-    /// 書き出すと出力ファイルへ書き戻される(CbzExporter.applyMetadata)ため、共有すれば外部へ
+    /// 取り込まれた値はそのままDBへ登録され(BookMetadataStore.importSourceMetadata)、さらにその本をCBZとして
+    /// 書き出すと出力ファイルへ書き戻される(CbzExporter.export)ため、共有すれば外部へ
     /// 出ていく。実体の展開自体(いわゆるbillion laughs)も同時に無効になる。
     /// `&amp;`のような定義済み実体は引き続き解決されるので、正常なファイルの読み取りには影響しない。
     static func parse(_ data: Data) -> ComicInfo? {

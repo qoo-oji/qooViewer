@@ -217,7 +217,7 @@ nonisolated extension FileSystem {
 
 nonisolated extension FileAccess {
     /// `url` のあるファイルシステムのパス全体の上限バイト数(`pathconf(_PC_PATH_MAX)`、終端の NUL を含む)。答えないファイルシステム
-    /// (exFAT/FAT は -1)では nil。利用者の項目の操作の下調べ(`FileOperationPreflight.maxPathBytes`)が使う(段 6)。
+    /// (exFAT/FAT は -1)では nil。利用者の項目の操作の下調べ(`FileOperationPreflight.checkFits`)が使う(段 6)。
     func pathLimit(at url: URL) -> Int? {
         let reported = url.withUnsafeFileSystemRepresentation { pointer -> Int in
             guard let pointer else { return -1 }

@@ -36,7 +36,7 @@ import SwiftUI
 ///
 /// ■ 選ぶものの鍵は`AnyHashable`(改善要望7 段階3、2026-09-13)
 /// 本棚の2画面は`UUID`、ファイルブラウザのアイコン表示はパス(`String`)で選ぶ。鍵の型の出し入れは
-/// ビュー側の修飾(`marqueeSelectable`、型引数付き)が受け持つ。
+/// ビュー側の修飾(`MarqueeSelectable`、型引数付き)が受け持つ。
 /// **このクラス自体を型引数付きにしてはいけない** ―― `MarqueeSelection<ID>`にしたところ、Release(-O)の
 /// ビルドでコンパイラが`deinit`の最適化(EarlyPerfInliner)中に落ちた(Swift 6.3.3、2026-09-13 実測)。
 /// Debug では通るので、CI の Release ジョブで初めて見つかる種類の壊れ方。

@@ -40,7 +40,7 @@ removed view's responders; `ProgressBarView.pointerTracker`, 2026-12-20). Leaks 
 never a dropped or rebuilt event — both were measured to leave the window non-key or the app inactive). New local monitors that act on
 clicks in book windows must skip `WindowActivationClickFilter.shared.isActivationClick(event)` — the press still reaches every monitor.
 **Windows and tabs (2026-09-27)**: book windows' `tabbingIdentifier` is set by privacy, not by WindowGroup
-(`BookWindowGroup.tabbingIdentifier`), so main/normal/book windows merge and private ones never do. New windows get their
+(`ContentView.applyWindowLifecycle`), so main/normal/book windows merge and private ones never do. New windows get their
 final frame *before* they appear: the one opener (`BookWindowOpener.presentNewWindow`; books, folders, Home via `openHome`, and the stand-in for
 the primary window via `actsAsPrimaryWindow` — `QooViewerApp` had three copies until 2026-12-20) calls `BookWindowOpener.expectNewWindow` right before `openWindow`, and the
 `didMove` (before it shows; the key notification comes too late while the app is in the background) and key-window notifications apply it (never `.defaultWindowPlacement`: such windows grow 32 pt on every full screen exit, 2026-12-20) — **new code that opens a

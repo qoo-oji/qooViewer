@@ -43,7 +43,7 @@ struct TableOfContentsEntry {
 /// EpubStructureResolver / PDFStructureResolver の resolveMetadataIfReadable が返す。
 ///
 /// 各項目は「ファイルに書かれていなければ空文字」。すべてが空の場合、呼び出し側は
-/// 「取り込むものが無かった」として何も登録しない(BookMetadataStore.upsertは、4項目すべてが
+/// 「取り込むものが無かった」として何も登録しない(BookMetadataStore.applyUpsertは、4項目すべてが
 /// 空の内容での登録を行として作らない)。
 nonisolated struct SourceBookMetadata: Equatable, Sendable {
     var title: String = ""

@@ -81,7 +81,7 @@ nonisolated enum MetadataParsing {
         return .series(name: new.series, volume: new.volume, fields: fields)
     }
 
-    /// 読み(`parsed`)と違う欄だけを直した欄にしたもの(鍵を外したとき。`MetadataWorkspace.unlock`・1 冊ぶんのシート)。
+    /// 読み(`parsed`)と違う欄だけを直した欄にしたもの(鍵を外したとき。`MetadataWorkspace.setLocked`・1 冊ぶんのシート)。
     static func edits(from parsed: BookMetadataValues, to values: BookMetadataValues) -> Confirmation {
         edits(changing: parsed, to: values, in: .none)
     }

@@ -51,7 +51,7 @@ final class TabbedWindowCloseMenuRouter: NSObject, NSMenuItemValidation {
         // 本のウインドウには BookClosingWindowDelegate が付いているので、赤い閉じるボタンと同じ forceCloseWindow(_:) を通す
         // (2026-09-27 からはウインドウができた時点で付く。それまでは本を一度も開いていないタブには付いていなかった)。付いていない
         // ウインドウ(念のための予備)でも、同じ確認のあとタブをすべて閉じる。
-        // 各タブはperformCloseで、それぞれのwindowShouldCloseを通す(デリゲートの付いたタブはcloseButtonClicked → closeTab())。
+        // 各タブはperformCloseで、それぞれのwindowShouldCloseを通す(デリゲートの付いたタブはcloseButtonClicked)。
         // (2026-09-26 までは「ウインドウ」メニューの自前の項目の中身だった。)
         let preferences: AppPreferences? = (NSApp.delegate as? AppDelegate)?.preferences
         if let delegate = window.delegate as? BookClosingWindowDelegate {

@@ -36,7 +36,7 @@ it, saved-data import included). The scanner only adds. **Sync has no existence 
 2026-12-06): it only ever adds automatically; everything it would remove goes through a review list.** After each existence refresh,
 while the sync folder exists at its path, books whose `BookLocation` is `.found` outside the folder or `.missing` (in the Trash included — 2026-12-18, user decision: to the user, trashed = deleted) are
 flagged (`syncReviewItems`), and the sync folder's situation comes from window C's `ItemStatus.judgeFolder` (2026-12-17; the same function
-decides auto rename's `AutoRenameTargetProbe.availability` and the settings field's `FolderExistenceProbe` — `syncFolderStatus` only maps its
+decides auto rename's `AutoRenameService.refreshAvailability` and the settings field's `FolderExistenceProbe` — `syncFolderStatus` only maps its
 answer): the recorded volume (the folder's item record `mountVolume` — `ItemRecords`; the old column `BookCollection.autoFolderVolume` was
 removed in store generation 11, unreleased) not connected there → nothing; no access
 → nothing; present → review books; absent with its bookmark resolving elsewhere (renamed/moved — the existing `FolderSettingBookmarks`

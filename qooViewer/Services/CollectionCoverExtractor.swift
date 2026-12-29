@@ -795,7 +795,7 @@ final class CollectionCoverExtractor: ObservableObject {
         for item in items { deferredItemIDs.remove(item.id) }
         collectionStore.markCoversPending(forBookID: bookID)
         // 抽出の最中(ブックマークの解決を含む)の本は、古い指定で読み始めているので、終わったらもう一度積む
-        // (redoAfterExtraction。refreshCovers と同じ)。積み直さないと、終わった抽出が古い絵で`.ready`にしてしまう。
+        // (redoAfterExtraction。一度きりの作り直しと同じ)。積み直さないと、終わった抽出が古い絵で`.ready`にしてしまう。
         for item in items where inFlightItemIDs.contains(item.id) || resolvingItemIDs.contains(item.id) {
             redoAfterExtraction.insert(item.id)
         }
@@ -862,7 +862,7 @@ final class CollectionCoverExtractor: ObservableObject {
     /// (フォルダ・書庫の中の PDF)。キャッシュの無い書庫・フォルダの本は分からないので飛ばす(その本は表紙を描き直したときに直る)。
     /// 利用者が用意した画像を表紙にしている本は PDF を描かないので飛ばす。
     ///
-    /// 作り直しの間も古い表紙は出したまま(refreshCovers)。済み印は積んだ時点で立てる(finishPreparing と同じ判断)。
+    /// 作り直しの間も古い表紙は出したまま。済み印は積んだ時点で立てる(finishPreparing と同じ判断)。
     /// キーが `qooViewer.pref.` で始まらないのは finishPreparing と同じ理由。
     static let pdfCoverRenderingFixDoneKey = "qooViewer.collections.pdfRotationCoverRefresh"
 
