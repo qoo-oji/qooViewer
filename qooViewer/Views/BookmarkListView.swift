@@ -1229,7 +1229,6 @@ private struct ResizableColumnDivider: View {
                 // (細い線そのものを正確に掴むのは難しいため)。
                 PaneWidthDragHandle(
                     currentWidth: width, range: minWidth...maxWidth, growth: .trailing,
-                    coordinateSpace: Self.coordinateSpace,
                     liveWidth: Binding(get: { liveWidth }, set: { liveWidth = $0; if let new = $0 { width = new } }),
                     onCommit: { _ in }
                 )
@@ -1240,8 +1239,6 @@ private struct ResizableColumnDivider: View {
     /// columnHeaderRowの高さ(固定値)に合わせる。columnHeaderRow側の.frame(height:)と
     /// 同じ値を共有する。
     static let height: CGFloat = 20
-    /// 見出しの行の座標空間(PaneWidthDragHandle)。
-    static let coordinateSpace = "pageListHeader"
 }
 
 /// 選択中の本1冊分のページ一覧(右ペイン、4.2節)。
@@ -1831,7 +1828,6 @@ private struct BookmarkDetailPane: View {
         // 高さを確保してしまって、その下のList行が表示されなくなっていた。行の高さを固定して
         // タイトル行だけがコンパクトに収まるようにする。
         .frame(height: ResizableColumnDivider.height)
-        .coordinateSpace(name: ResizableColumnDivider.coordinateSpace)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
         .background(.bar)

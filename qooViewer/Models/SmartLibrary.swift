@@ -411,15 +411,7 @@ nonisolated enum SmartFacetField: String, Codable, CaseIterable, Hashable, Senda
     static let arrangeable: [SmartFacetField] = allCases.filter { $0 != .tags }
 
     var titleKey: String {
-        switch self {
-        case .genre: "Genre"
-        case .authors: "Authors"
-        case .series: "Series"
-        case .source: "Source work"
-        case .event: "Event"
-        case .tags: "Tags"
-        case .kind: "Book Format"
-        }
+        SmartField(rawValue: rawValue)?.titleKey ?? rawValue
     }
 
     /// 本の値(並びの欄は複数)。空の値は「(空)」として数える。

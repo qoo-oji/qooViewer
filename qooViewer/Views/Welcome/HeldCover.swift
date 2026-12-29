@@ -1,5 +1,6 @@
 import CoreGraphics
 import Observation
+import SwiftUI
 
 /// 表紙のセルが持つ絵。ライブラリの表紙・スマートライブラリの表紙・表紙の編集が同じ約束で持つ。
 ///
@@ -53,9 +54,49 @@ final class HeldCover {
         return true
     }
 
+    /// ファイルブラウザの提供役から絵を読む(スマートライブラリの表紙・インスペクタの表紙)。
+    /// - Parameters:
+    ///   - kind: 絵の種類(作れない項目は nil)。
+    ///   - knownKey: 探したときに記録した鍵。あれば、ネットワークの本でもファイルを読みに行かずに、保存してある表紙が出る。
+    /// - Returns: 出せる絵が無いか。取り消されたら nil(印は、代わりに始まった読み込みのもの)。
+    func loadThumbnail(
+        _ key: String, of entry: FileBrowserEntry, kind: BookThumbnailer.Kind?, tier: CGFloat,
+        from thumbnails: FileBrowserThumbnailProvider, savesToDisk: Bool, knownKey: FileBrowserThumbnailKey?,
+        onRetained: (CGImage) -> Void = { _ in }
+    ) async -> Bool? {
+        guard let kind else { return true }
+        let isLoaded = await load(key, tier: tier, onRetained: onRetained) {
+            await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: tier, savesToDisk: savesToDisk, knownKey: knownKey)?.makeImage()
+        }
+        return Task.isCancelled ? nil : !isLoaded && image == nil
+    }
+
     /// 絵を捨てる(下地に戻す)。
     func discard() {
         if image != nil { image = nil }
+    }
+
+    /// 枠の比 `frameAspect` に合わせて描く絵: 切る(`anchor` の所を残して枠いっぱいに)か、余白の色で塗った枠の中央に収める。枠が
+    /// 無い(nil)ならそのまま。枠の大きさと角は呼び出し側が付ける。
+    @ViewBuilder
+    func artwork(
+        _ image: CGImage, in frameAspect: CGFloat?, fit: CoverFit, anchor: CoverCropAnchor, margin: Color
+    ) -> some View {
+        if let frameAspect {
+            // 「向きで切り替える」は表紙ごとに違うので、絵の比で決める(CoverFit.resolved)。
+            if fit.resolved(imageAspect: image.aspectRatio, frameAspect: frameAspect) == .crop {
+                // 切るのは表示のたび(CoverImageResolver.cropped のコメント)。切った後の端数は .fill と枠で吸収する。
+                Image.artwork(cropped(image, to: frameAspect, anchor: anchor), .fill)
+            } else {
+                // 余白の色が枠の大きさも決める(画像だけだと、枠が収めた画像の大きさに縮む)。
+                ZStack {
+                    margin
+                    Image.artwork(image)
+                }
+            }
+        } else {
+            Image.artwork(image)
+        }
     }
 
     /// 切った絵(画素は写さない)。

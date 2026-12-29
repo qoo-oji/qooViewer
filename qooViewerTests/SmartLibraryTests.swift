@@ -564,6 +564,14 @@ struct SmartLibraryTests {
         let unselected = state.gridItems[2]
         #expect(state.contextTargets(for: unselected).map(\.id) == [unselected.id])
         #expect(state.contextTargets(for: state.gridItems[0]).count == 2)
+        // メニューを組むときの「1 つだけか」は、押したときの相手の数と同じ答え。
+        for item in state.gridItems {
+            #expect(state.selection.isSingleContextTarget(clicked: item, among: state.gridItems) == (state.contextTargets(for: item).count == 1))
+        }
+        // 選んだ 2 つのうち、並びに出ているのが 1 つ・0 のとき。
+        let item = state.gridItems[0]
+        #expect(state.selection.isSingleContextTarget(clicked: item, among: [item]))
+        #expect(!state.selection.isSingleContextTarget(clicked: item, among: []))
 
         state.grouping = .series
         state.recompute(now: now)
@@ -575,7 +583,7 @@ struct SmartLibraryTests {
         state.openedGroup = "月の庭"
         state.recompute(now: now)
         #expect(state.selectedItems.isEmpty)
-        state.clearSelection()
+        state.selection.clear()
         state.openedGroup = nil
         state.recompute(now: now)
         #expect(state.selectedItems.map(\.id) == ["series|月の庭"])
@@ -597,7 +605,7 @@ struct SmartLibraryTests {
         ], shelves: [])
         state.grouping = .series
         state.recompute(now: now)
-        // グリッドはスクロールのたびに、いまの場面の鍵へ位置を控える(HomeScrollRestorer.observe)。
+        // グリッドはスクロールのたびに、いまの場面の鍵へ位置を控える(HomeShelfGrid)。
         state.scrollMemory.save(CGPoint(x: 0, y: 480), for: state.scrollKey(for: .grid))
         state.openedGroup = "月の庭"
         state.recompute(now: now)
@@ -615,7 +623,26 @@ struct SmartLibraryTests {
         #expect(state.revealRequest?.restoringY == nil)
     }
 
-    @Test("束の中から棚を替えたら、束から出た扱いにしない(新しい棚の位置の控えは使わず残し、出てきた束も選ばない。2026-11-29 のレビュー)")
+    @Test("検索・絞り込み・並べ替え・棚・束ね方を変えたら、0 件を挟んでも一覧は先頭から(控えの位置を捨てる。2026-12-28)", arguments: SmartLibraryViewMode.allCases)
+    func narrowingForgetsTheSavedPosition(mode: SmartLibraryViewMode) {
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let state = SmartLibraryViewState(defaults: suite.defaults)
+        let shelf = SmartShelf(name: "空の棚", conditions: SmartShelfConditions(rules: [SmartShelfRule(field: .title, op: .contains, text: "無い")]))
+        state.update(books: [book("/b/a.zip", title: "月の庭")], shelves: [shelf])
+        let changes: [(SmartLibraryViewState) -> Void] = [
+            { $0.searchText = "無い名前" }, { $0.searchText = "" }, { $0.sortAscending.toggle() }, { $0.quickFilter.addedWithinDays = 7 },
+            { $0.selectedShelfID = shelf.id }, { $0.selectedShelfID = nil }, { $0.grouping = .series },
+        ]
+        for change in changes {
+            state.scrollMemory.save(CGPoint(x: 0, y: 2_000), for: state.scrollKey(for: mode))
+            change(state)
+            state.recompute(now: now)
+            #expect(state.scrollMemory.peek(for: state.scrollKey(for: mode)) == nil)
+        }
+    }
+
+    @Test("束の中から棚を替えたら、束から出た扱いにしない(新しい棚は先頭から。控えの位置は使わず捨て、出てきた束も選ばない。2026-11-29 のレビュー)")
     func switchingShelvesInsideAGroupIsNotAGroupExit() {
         let suite = TestDefaultsPool.checkout()
         defer { suite.release() }
@@ -647,7 +674,7 @@ struct SmartLibraryTests {
         #expect(state.openedGroup == nil)
         #expect(state.revealRequest == before)
         #expect(state.scrollResetSerial != resetBefore)
-        #expect(state.scrollMemory.peek(for: shelf2Key)?.y == 1200)
+        #expect(state.scrollMemory.peek(for: shelf2Key) == nil)
     }
 
     @Test("リストで開いた束の中の本は選べたまま。グリッドへ移る・束を閉じると、その束の選択に置き換わる(2026-10-04、監査 SL-2)")
@@ -812,16 +839,79 @@ struct SmartLibraryTests {
             book("/b/2.zip", title: "Beta"),
             book("/b/3.zip", title: "Alps"),
         ], shelves: [])
+        // グリッド(HomeShelfGrid)と同じ呼び方。
+        var typeSelect = TypeSelect()
+        func type(_ characters: String, now: Date) -> String? {
+            guard let index = typeSelect.match(
+                characters, count: state.gridItems.count, current: state.selection.currentIndex(in: state.gridItemIDs), now: now,
+                name: { state.displayName(of: state.gridItems[$0]) }
+            ) else { return nil }
+            state.selection.select(state.gridItemIDs[index])
+            return state.gridItemIDs[index]
+        }
         let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
-        #expect(state.typeSelect("a", now: t0) == "book|/b/1.zip")
-        #expect(state.typeSelect("a", now: t0.addingTimeInterval(2)) == "book|/b/3.zip")
-        #expect(state.typeSelect("a", now: t0.addingTimeInterval(4)) == "book|/b/1.zip")
+        #expect(type("a", now: t0) == "book|/b/1.zip")
+        #expect(type("a", now: t0.addingTimeInterval(2)) == "book|/b/3.zip")
+        #expect(type("a", now: t0.addingTimeInterval(4)) == "book|/b/1.zip")
         // 続けて打った 2 文字は先頭から探す。
-        #expect(state.typeSelect("b", now: t0.addingTimeInterval(6)) == "book|/b/2.zip")
-        #expect(state.typeSelect("ALP", now: t0.addingTimeInterval(8)) == "book|/b/1.zip")
-        #expect(state.typeSelect("s", now: t0.addingTimeInterval(8.2)) == "book|/b/3.zip")
-        #expect(state.typeSelect("zz", now: t0.addingTimeInterval(10)) == nil)
+        #expect(type("b", now: t0.addingTimeInterval(6)) == "book|/b/2.zip")
+        #expect(type("ALP", now: t0.addingTimeInterval(8)) == "book|/b/1.zip")
+        #expect(type("s", now: t0.addingTimeInterval(8.2)) == "book|/b/3.zip")
+        #expect(type("zz", now: t0.addingTimeInterval(10)) == nil)
         #expect(state.selectedItems.map(\.id) == ["book|/b/3.zip"])
+    }
+
+    @Test("頭文字の起点は、最後に触ったものを ⌘ クリックで外していれば、並びの中で選んでいる最初のもの")
+    func typeSelectStartsAtTheFirstSelection() {
+        var selection = GridSelection<Int>()
+        let order = [10, 20, 30, 40]
+        #expect(selection.currentIndex(in: order) == nil)
+        selection.select(40)
+        #expect(selection.currentIndex(in: order) == 3)
+        for id in [30, 20, 40] { selection.click(id, .toggle, order: order) }   // 40 を外した
+        #expect(selection.ids == [20, 30])
+        #expect(selection.currentIndex(in: order) == 1)
+        var typeSelect = TypeSelect()
+        #expect(typeSelect.match("a", names: ["a1", "a2", "a3", "a4"], current: selection.currentIndex(in: order)) == 2)
+    }
+
+    @Test("帯で選び直した後の起点は、前の位置が残っていればそこ、残っていなければ並びで最初に選ばれたもの")
+    func replacingTheSelectionKeepsOrPicksTheStart() {
+        let order = Array(0..<100)
+        var selection = GridSelection<Int>()
+        selection.select(3)
+        selection.set(Set(40..<60), cursor: selection.cursor, order: order)
+        #expect(selection.cursor == 40)
+        selection.set(Set(20..<60), cursor: selection.cursor, order: order)
+        #expect(selection.cursor == 40)
+        #expect(selection.move(.right, extending: true, order: order, columns: 5) == 41)
+        #expect(selection.ids == [40, 41])
+        selection.set([], cursor: selection.cursor, order: order)
+        #expect(selection.cursor == nil)
+    }
+
+    @Test("棚・束・束ね方を変えたら、並びも同じ回に入れ替わる(後から入れ替えると、どちらでもない一覧が見える)")
+    func changingTheSceneReplacesTheListAtOnce() {
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let state = SmartLibraryViewState(defaults: suite.defaults)
+        let shelf = SmartShelf(name: "空", conditions: SmartShelfConditions())
+        state.update(books: [
+            book("/b/1.zip", series: "月の庭", volume: "1"), book("/b/2.zip", series: "月の庭", volume: "2"), book("/b/3.zip", title: "星の庭"),
+        ], shelves: [shelf])
+        #expect(state.gridItems.count == 3)
+        state.grouping = .series
+        #expect(state.gridItems.count == 2)
+        state.openedGroup = "月の庭"
+        #expect(state.gridItems.count == 2)
+        #expect(state.revealRequest == nil)
+        state.openedGroup = nil
+        #expect(state.revealRequest?.id == SmartGridItem.groupID(.series, name: "月の庭"))
+        // 棚を替えると、前の「この枠を見せて」は残らない(新しい棚の最初の位置に使われるため)。
+        let before = state.scrollResetSerial
+        state.selectedShelfID = shelf.id
+        #expect(state.scrollResetSerial == before + 1)
+        #expect(state.revealRequest == nil)
     }
 
     @Test("絞り込み・並べ替えを変えると先頭へ戻す合図が進み、本の一覧が届いただけでは進まない")

@@ -53,6 +53,48 @@ struct BookContentsBrowserStateTests {
         #expect(nestedBrowser.resolveImageClick(on: nestedKept, bookPages: nestedShown) == .jumpToPage(1))
     }
 
+    /// 画面もこれを見て、作り始める前に下段の有無を決める(2026-12-28。StackNest の本は StackNestOpeningTests)。
+    @Test("下段を出すのは、フォルダ(.epub という名でも)・書庫の本。PDF の本には出さない", arguments: [
+        ("pdf/pdf-plain.pdf", false), ("nested/nested-zip-in-zip.cbz", true),
+    ])
+    func documentBooksHaveNoContents(fixture: String, isShown: Bool) async throws {
+        #expect(BookContentsBrowserState.hasContents(try await FixtureBook.load(fixture: fixture)) == isShown)
+        let temporary = try TemporaryDirectory("contents-named-epub")
+        let folder = temporary.file("book.epub")
+        try FixtureFolder.make(at: folder, pages: [.init("001.png", number: 1)])
+        #expect(BookContentsBrowserState.hasContents(try await FixtureBook.load(folder)))
+    }
+
+    /// 本を替える間、手放した前の一覧をパネルに出しておく(2026-12-28)。押せなくするのは画面の側(SidePanelView)。
+    @Test("手放した後も一覧の行と見出しは残り、並び・今のページを渡しても動かない")
+    func aReleasedListingStaysVisible() async throws {
+        let temporary = try TemporaryDirectory("contents-released")
+        let directory = temporary.file("book")
+        try FixtureFolder.make(at: directory, pages: [.init("001.png", number: 1), .init("002.png", number: 2)])
+        let book = try await FixtureBook.load(directory)
+        let browser = try #require(await BookContentsBrowserState.make(book: book))
+        await browser.waitUntilListed()
+        let rows = browser.entries
+        #expect(rows.map(\.displayName) == ["001.png", "002.png"])
+        browser.releaseResources()
+        browser.pageOrder = [book.pages[1].sortKey: 0]
+        browser.revealCurrentPage(sortKeys: [book.pages[1].sortKey])
+        await browser.waitUntilListed()
+        #expect(browser.entries == rows)
+        #expect(browser.highlightedMatchKeys.isEmpty)
+        #expect(!browser.isExcludedPage(rows[0], bookPages: []))
+
+        // 章の中に居たら、見出し(章の名前)も残る ―― 消えると、残した一覧が 1 行ぶん上へずれる。続けて本を替えると 2 度手放される。
+        let nested = try #require(await BookContentsBrowserState.make(book: try await FixtureBook.load(fixture: "nested/nested-zip-in-zip.cbz")))
+        await nested.waitUntilListed()
+        nested.navigate(try #require(nested.entries.first { $0.displayName == "ch01.cbz" }))
+        await nested.waitUntilListed()
+        try #require(nested.currentLocationName == "ch01.cbz")
+        nested.releaseResources()
+        nested.releaseResources()
+        #expect(nested.currentLocationName == "ch01.cbz")
+    }
+
     /// 2026-10-04 の監査 SP-6。以前は踏み込みの失敗も一覧の代わりに出すエラー文にしていて、階層は動いていないのに一覧が消え、
     /// ルートでは戻る手段が無かった。
     @Test("踏み込めない行(読めない EPUB)を押しても、一覧はそのまま残り、知らせだけが出る")
@@ -242,7 +284,7 @@ struct BookContentsBrowserStateTests {
         browser.navigate(chapter)
         browser.releaseResources()
         await browser.waitUntilListed()
-        #expect(browser.entries.isEmpty)
+        #expect(browser.entries.map(\.displayName) == ["ch01.cbz", "ch02.cbz"], "手放した時点の一覧のまま")
         #expect(!browser.canGoBack)
     }
 }

@@ -9,7 +9,7 @@
 #   (起きないこと・周回・時刻・間隔・見立て など)。印の無いものは、起きたことを時間で待っている疑いがある。
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-unmarked=$(git ls-files 'qooViewerTests/*.swift' | grep -v '^qooViewerTests/Support/Eventually\.swift$' | while read -r file; do
+unmarked=$(git ls-files --cached --others --exclude-standard 'qooViewerTests/*.swift' | grep -v '^qooViewerTests/Support/Eventually\.swift$' | while read -r file; do
     awk -v file="$file" '
         { code = $0; sub(/^[ \t]+/, "", code) }
         code !~ /^\/\// && $0 ~ /Task\.(sleep|yield)\(/ && $0 !~ /\/\/ 待ち:/ && previous !~ /\/\/ 待ち:/ {
@@ -26,7 +26,7 @@ else
 fi
 
 # 締め切りを短く書いた待ち(TestPatience より短い秒数)。
-short=$(git ls-files 'qooViewerTests/*.swift' | xargs grep -nE '(eventually|eventuallyHere|\.wait)\(timeout: *\.(milliseconds\(|seconds\(([0-9]|[12][0-9])\))' || true)
+short=$(git ls-files --cached --others --exclude-standard 'qooViewerTests/*.swift' | xargs grep -nE '(eventually|eventuallyHere|\.wait)\(timeout: *\.(milliseconds\(|seconds\(([0-9]|[12][0-9])\))' || true)
 if [ -n "$short" ]; then
     fail "テストの待ちに短い締め切りを書いている(TestPatience.condition に任せる):"
     printf '%s\n' "$short" >&2

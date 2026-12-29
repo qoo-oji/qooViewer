@@ -143,6 +143,11 @@ struct LibraryJSONSchemaTests {
         #expect(decoded.settings?.values["qooViewer.pref.recentFilesLimit"] == .int(30))
         #expect(decoded.settings?.values["qooViewer.pref.displayLanguage"] == .string("ja"))
         #expect(decoded.settings?.values["qooViewer.keyBindings.v1"] == .data(Data([0x7b, 0x7d])))
+        // 取り込みの画面は、これで「入っている種類」を決める。中身の無い種類は選べない。
+        for category in LibraryImportExportService.Category.allCases {
+            #expect(category.isContained(in: decoded), "\(category)")
+            #expect(!category.isContained(in: QooLibraryExportFile()), "\(category)")
+        }
     }
 
     @Test("既定の formatVersion は 7(シークレットフォルダを足した)")

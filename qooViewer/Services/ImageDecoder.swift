@@ -395,10 +395,4 @@ nonisolated enum ImageDecoder {
         guard CGImageDestinationFinalize(destination) else { return nil }
         return output as Data
     }
-
-    /// pixelSize(of:)のファイルURL版(headerInfo(ofFileAt:)の薄いラッパー)。
-    static func pixelSize(ofFileAt url: URL) -> (width: Int, height: Int)? {
-        guard let info = headerInfo(ofFileAt: url) else { return nil }
-        return (info.pixelWidth, info.pixelHeight)
-    }
 }

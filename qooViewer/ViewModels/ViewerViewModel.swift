@@ -2667,7 +2667,10 @@ final class ViewerViewModel: ObservableObject {
         // shouldPairWithNextPageへ渡し、直前のページを再利用したペア化を防ぐために使う
         // (lastDisplayedPageRangeのコメント参照)。ignorePreviousDisplayedRangeがtrueの場合は
         // この制約自体を今回に限り適用しない(reloadAsyncのコメント参照)。
-        let previousRange = ignorePreviousDisplayedRange ? nil : lastDisplayedPageRange
+        // 同じ起点へ戻ってきたときも適用しない: 組み直しではなく、出ていた見開きをもう一度出すだけ。適用すると、別のページへ
+        // 移ってその絵が出る前に戻ったとき、相方を断って 1 ページだけになった(2026-12-29)。
+        let previousRange = ignorePreviousDisplayedRange || lastDisplayedPageRange?.lowerBound == targetIndex
+            ? nil : lastDisplayedPageRange
 
         guard !Task.isCancelled else { return }
 

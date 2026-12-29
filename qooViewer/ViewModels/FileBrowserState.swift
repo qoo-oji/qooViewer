@@ -163,6 +163,8 @@ final class FileBrowserState: ObservableObject {
     }
 
     private var savedTreeState: SavedTreeState?
+    /// ツリーが最後に読んだボリューム(並べた後)。作り直したツリーはここから始める ―― 読み終えるまで無いと、出てから下の行がずれる。
+    var treeVolumes: [FileBrowserEntry] = []
 
     /// 捨てるツリーの開き具合と位置を控える。
     func saveTreeState(_ saved: SavedTreeState) {
@@ -283,7 +285,7 @@ final class FileBrowserState: ObservableObject {
     /// 足した直後は一覧がそのフォルダの中へ移動するので、次の「＋」を今のフォルダから始めると「中に入った状態」で
     /// パネルが開いてしまう(2026-09-15、ユーザー指摘)。一覧がまだそのフォルダにいる間だけ親から始める。表示には使わないので
     /// @Published にしない。
-    var lastAddedFavoriteLocation: (added: URL, panelDirectory: URL)?
+    var lastAddedFavoriteLocation: PanelPlace?
 
     func requestSearchFocus() {
         requests.searchFocusSerial += 1
@@ -611,8 +613,7 @@ final class FileBrowserState: ObservableObject {
         get {
             if keptGridSelection.ids == selection { return keptGridSelection }
             var grid = GridSelection<String>()
-            grid.set(selection, cursor: selectionAnchor.flatMap { selection.contains($0) ? $0 : nil }
-                ?? entries.first { selection.contains($0.id) }?.id)
+            grid.set(selection, cursor: selectionAnchor, order: entries.map(\.id))
             return grid
         }
         set {
@@ -1107,7 +1108,7 @@ final class FileBrowserState: ObservableObject {
             pendingHistorySelection = nil
             applyFilter()
             let present = entries.filter { wanted.contains($0.id) }
-            gridSelection.set(Set(present.map(\.id)), cursor: present.first?.id)
+            gridSelection.set(Set(present.map(\.id)), cursor: nil, order: present.map(\.id))
             if let first = present.first {
                 requests.scroll = .init(id: first.id, placement: .centeredIfHidden)
             }
@@ -1126,7 +1127,7 @@ final class FileBrowserState: ObservableObject {
             applyFilter()
             let visible = entries.filter { present.contains($0.id) }
             if !visible.isEmpty {
-                gridSelection.set(Set(visible.map(\.id)), cursor: visible[0].id)
+                gridSelection.set(Set(visible.map(\.id)), cursor: nil, order: visible.map(\.id))
                 requests.scroll = .init(id: visible[0].id)
             }
         } else {

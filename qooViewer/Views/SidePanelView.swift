@@ -15,7 +15,7 @@ import AppKit
 /// 調整可能な形で追加表示する。画像ファイルの本は辿るべき階層が無いため、渡された画像
 /// そのものが平坦な1階層として並ぶ(BookEntryLevel.imageFileList参照)。
 /// PDF/EPUBはページがファイル単位で存在しない、またはzipコンテナの生の中身を見せても
-/// かえって分かりづらいため下段は非表示のまま(BookContentsBrowserState.init?がnilを返す)。
+/// かえって分かりづらいため下段は非表示のまま(BookContentsBrowserState.hasContents)。
 ///
 /// **ブックマークモード**: 上段は今開いている本のブックマーク一覧、下段はライブラリ → コレクション →
 /// 本のツリー(2026-09-13)。ブックマークの段は「追加」「編集ウインドウを開く」の2ボタンを
@@ -51,6 +51,8 @@ struct SidePanelView: View {
     @Environment(\.windowNotice) private var windowNotice
     @ObservedObject var folderState: SidePanelBrowserState
     var bookContentsState: BookContentsBrowserState?
+    /// 下段の一覧を用意している間(最初の 1 冊では `bookContentsState` がまだ無い)。上下の分かれ目を先に決めておく。
+    var isPreparingBookContents = false
     /// パネルの幅。ContentViewが@Stateとして保持し、Bindingで渡す(ドッキング表示・
     /// ホバーオーバーレイ表示のどちらでも同じ幅を共有するため)。ビューア側の端にある
     /// ドラッグハンドルでユーザーが調整できる。
@@ -106,21 +108,21 @@ struct SidePanelView: View {
     @State private var debugActions = DebugActionHolder()
     #endif
     @GestureState private var dragOffset: CGFloat = 0
-    @GestureState private var widthDragOffset: CGFloat = 0
+    /// 幅を変えるドラッグの間の幅(PaneWidthDragHandle)。
+    @State private var liveWidth: CGFloat?
 
     /// ドラッグ中、ContentView.body(HStack)がこのパネルのために確保する幅・パネル自身の
-    /// 中身(panelBody)の幅とも、ライブな値(effectiveWidth)に追随させている。以前は
+    /// 中身(panelBody)の幅とも、ドラッグ中の値(resizablePane の liveWidth)に追随させている。以前は
     /// どちらも確定値(width)のまま固定し、ドラッグ中はマテリアル背景だけを伸縮させていた
     /// (HStackの再レイアウトを通じてViewerView側のGeometryReaderによる画像再スケーリングや、
     /// panelBody自身のGeometryReader+ScrollView+LazyVStackが毎フレーム再計算されると
     /// 描画が追いつかず振動して見える不具合があったため)。ドラッグハンドル自体の震え
-    /// (widthDragHitAreaのコメント参照、ハンドルの位置が自分自身のジェスチャー出力に
+    /// (PaneWidthDragHandle参照、ハンドルの位置が自分自身のジェスチャー出力に
     /// 依存する自己参照ループが原因)を解決した後にあらためて試したところ問題なく追随できた
     /// ため、ライブ追従に戻した。実機で重さが気になるようなら、この2箇所を再びwidthへ
     /// 戻せば以前の(背景だけライブな)方式に戻せる。
     var body: some View {
         Color.clear
-            .frame(width: effectiveWidth)
             .frame(maxHeight: .infinity)
             .transaction { $0.animation = nil }
             .overlay(alignment: .leading) {
@@ -133,14 +135,11 @@ struct SidePanelView: View {
                     blendingMode: isDocked && appearance.sidePanelDockedGlass
                         ? .behindWindow : .withinWindow
                 )
-                    .frame(width: effectiveWidth)
-                    .frame(maxHeight: .infinity)
                     .transaction { $0.animation = nil }
             }
             .overlay(alignment: .leading) {
                 panelBody
-                    .frame(width: effectiveWidth)
-                    .frame(maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transaction { $0.animation = nil }
                     // 文字・アイコンの輪郭の太さを配る。他の4面はpanelSurfaceBackgroundが
                     // 背景と一緒に面倒を見てくれるが、この面だけは背景がbackgroundではなく
@@ -156,24 +155,13 @@ struct SidePanelView: View {
                     // ここが受け持つのは行の無い余白・見出し・モード切り替えの帯だけになる。
                     .panelPartContextMenu(for: .sidePanel)
             }
-            // ドラッグの当たり判定を持つビュー(widthDragHitArea)自体は、レイアウト上も
-            // 見た目上も一切動かさない(offsetも含めて)。ジェスチャーを載せているビュー
-            // 自身の位置・オフセットがそのジェスチャー自身の出力(widthDragOffset)に
-            // 依存してしまうと、値がわずかでも動くたびにジェスチャーの基準座標がずれて
-            // 再計算され、それがまた値を動かす……という自己参照ループになり、ドラッグの
-            // 方向・量に応じて震えて見える不具合になっていた(ユーザー報告: 縮小方向は
-            // 小刻みに、拡大方向は大きく震える ― offset(x: effectiveWidth - 3)という、
-            // ハンドル自身の出力に依存するoffsetを与えていたのが原因)。
-            .overlay(alignment: .leading) {
-                widthDragHitArea
-            }
-            // 見た目としてドラッグ位置を追従させる表示は、当たり判定を持たない別のビュー
-            // (widthDragIndicator)に分離する。こちらはジェスチャーを一切持たないため、
-            // 自己参照ループが起きようがない。
-            .overlay(alignment: .leading) {
+            .overlay(alignment: preferences.sidePanelPosition == .left ? .trailing : .leading) {
                 widthDragIndicator
             }
-            .zIndex(1)
+            // 動く線(上)は掴みどころを持たない別のビュー。掴みどころ(ビューア側の端)と幅は resizablePane が持つ。
+            .resizablePane(
+                width: $width, liveWidth: $liveWidth, range: Self.widthRange,
+                growth: preferences.sidePanelPosition == .left ? .trailing : .leading)
     }
 
     private var panelBody: some View {
@@ -219,11 +207,16 @@ struct SidePanelView: View {
     /// ブラウザモード(従来のサイドパネル)の中身。
     @ViewBuilder
     private var browserModeBody: some View {
-        if let bookContentsState {
-            splitSections(
-                $topSectionFraction, top: folderSection,
-                bottom: BookContentsSectionView(state: bookContentsState, onOpen: open, dismiss: dismiss)
-            )
+        if bookContentsState != nil || isPreparingBookContents {
+            splitSections($topSectionFraction, top: folderSection, bottom: ZStack {
+                if let bookContentsState {
+                    BookContentsSectionView(state: bookContentsState, onOpen: open, dismiss: dismiss)
+                        // 用意している間は前の本の行なので、押しても右クリックしても何も起きない(書庫の鍵は中のパスで、今の本に一致しうる)。
+                        .allowsHitTesting(!isPreparingBookContents)
+                        .id(ObjectIdentifier(bookContentsState))
+                }
+                if isPreparingBookContents { DelayedProgressIndicator(boxed: true) }
+            })
         } else {
             folderSection
         }
@@ -288,65 +281,19 @@ struct SidePanelView: View {
         )
     }
 
-    private var effectiveWidth: CGFloat {
-        Self.clampWidth(width + widthDragOffset)
-    }
-
-    private static func clampWidth(_ value: CGFloat) -> CGFloat {
-        widthRange.clamping(value)
-    }
-
-    /// パネルのビューア側の端(左配置なら右端、右配置なら左端)にある幅調整用の、ドラッグの
-    /// 当たり判定だけを持つ透明な領域。
-    /// 上下分割のdragHandleと違い、こちらは意図的に**見た目上・レイアウト上まったく
-    /// 動かさない**(常に確定済みのwidth基準の位置に固定)。DragGesture自身の出力
-    /// (widthDragOffset)にこのビュー自身の位置を依存させてしまうと、自己参照の
-    /// フィードバックループでドラッグ中に震えて見える不具合になるため(widthDragIndicator
-    /// 参照)。.overlay(alignment: .leading)の基準(x:0、パネル左端)から、確定済みの
-    /// width(ドラッグ中も変化しない値なのでフィードバックループの心配は無い)を使って
-    /// 境界へ移動させている(右配置ではパネル左端が境界のため、移動量は幅に依存しない)。
-    private var widthDragHitArea: some View {
-        Color.clear
-            .frame(width: 6)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .offset(x: preferences.sidePanelPosition == .left ? width - 3 : -3)
-            // push/popの対応はhoverCursorが取る(HoverCursor.swift参照)。
-            .hoverCursor(.resizeLeftRight)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($widthDragOffset) { value, state, _ in
-                        state = widthDelta(forDragTranslationWidth: value.translation.width)
-                    }
-                    .onEnded { value in
-                        width = Self.clampWidth(
-                            width + widthDelta(forDragTranslationWidth: value.translation.width)
-                        )
-                    }
-            )
-    }
-
-    /// 幅調整ハンドルの横移動量を、パネルの幅の増減量へ読み替える。左配置ではハンドルが
-    /// パネルの右端にあるため右へ動かすと広がるが、右配置ではハンドルが左端にあるため
-    /// 左へ動かすと広がる(符号が反転する)。
-    private func widthDelta(forDragTranslationWidth translation: CGFloat) -> CGFloat {
-        preferences.sidePanelPosition == .left ? translation : -translation
-    }
-
-    /// ドラッグ中、現在の確定予定位置を示す見た目だけの縦線。widthDragHitAreaとは別の
-    /// ビュー(ジェスチャーを持たない)にすることで、自己参照ループを避けている。
+    /// ドラッグ中、現在の確定予定位置を示す見た目だけの縦線(ジェスチャーを持たない)。
     ///
     /// 右配置のときはパネルの左端が境界になる。パネル自身はウインドウの右端に固定されたまま
     /// 左へ伸びるので、パネル座標系での境界の位置は幅に関わらず常にx:0(この縦線の中心が
     /// そこに来るようoffsetは-1)であり、線はドラッグに合わせて自然に追従する。
     @ViewBuilder
     private var widthDragIndicator: some View {
-        if widthDragOffset != 0 {
+        if liveWidth != nil {
             Rectangle()
                 .fill(Color.secondary.opacity(0.5))
                 .frame(width: 2)
                 .frame(maxHeight: .infinity)
-                .offset(x: preferences.sidePanelPosition == .left ? effectiveWidth - 1 : -1)
+                .offset(x: preferences.sidePanelPosition == .left ? 1 : -1)
                 .allowsHitTesting(false)
                 .transaction { $0.animation = nil }
         }
@@ -1791,7 +1738,7 @@ extension View {
 
 /// パネルの一覧(LazyVStack)で「対象の行が画面から外れていたら、見えるところまで最小限だけ
 /// スクロールする」を実測ベースで行うための控えと計算。サイドパネルの3つの一覧 ―― 上段の
-/// フォルダブラウザ・下段の本の中身ブラウザ・ページモード ―― で共有する。
+/// フォルダブラウザ・下段の本の中身ブラウザ・ページモード ―― と、ホームの表紙のグリッド(HomeShelfGrid)で共有する。
 ///
 /// 【なぜScrollViewReader(proxy.scrollTo)を使わないのか。macOS 26で実測して決めた】
 /// 120行のLazyVStackで測った、proxy.scrollToのanchorごとの挙動:
@@ -1852,8 +1799,8 @@ extension View {
     }
 
     /// 一覧の上下の余白と行間(一覧ごとに違うため、生成時に受け取る)。
-    private let verticalPadding: CGFloat
-    private let rowSpacing: CGFloat
+    let verticalPadding: CGFloat
+    let rowSpacing: CGFloat
 
     init(verticalPadding: CGFloat = 0, rowSpacing: CGFloat = 0) {
         self.verticalPadding = verticalPadding
@@ -1878,7 +1825,7 @@ extension View {
     #if DEBUG
     /// 実機の検証(Debug の制御口)が一覧を動かすための、裏の NSScrollView(`ScrollViewAccessor` が入れる)。
     weak var scrollView: NSScrollView?
-    /// グリッドの列の数(スマートライブラリのグリッドが入れる。制御口が枠の位置を割り出すため)。
+    /// グリッドの列の数(ホームの表紙のグリッドが入れる。制御口が枠の位置を割り出すため)。
     var columns = 1
 
     /// 制御口へ返す寸法: 位置・見える高さ・行数・縦に見えきっている行の範囲と、`highlightedRows` の行の縦位置(0 = 上端、1 = 下端)。
@@ -1971,9 +1918,11 @@ extension View {
         }
         hasPendingReveal = false
         guard pitch > rowSpacing else { return nil }
+        // 最小限に送るときは上下の余白ごと見せる(先頭の行で一番上まで戻る)。中央へ寄せるかの「見えているか」は行だけで決める。
+        let margin = mode == .minimal ? verticalPadding : 0
         return metrics.offsetToReveal(
-            top: verticalPadding + pitch * CGFloat(rows.lowerBound),
-            bottom: verticalPadding + pitch * CGFloat(rows.upperBound) + pitch - rowSpacing, mode: mode, fromOffset: base)
+            top: verticalPadding + pitch * CGFloat(rows.lowerBound) - margin,
+            bottom: verticalPadding + pitch * CGFloat(rows.upperBound) + pitch - rowSpacing + margin, mode: mode, fromOffset: base)
     }
 
     /// 目印の行の見せ方。
@@ -2062,13 +2011,6 @@ extension View {
     /// `PanelListScrollReporting`: 今 `rowCount` 行の一覧を測っているなら、その位置(場所を離れるときに履歴へ添える)。
     func scrollOffset(showingRowCount rowCount: Int) -> CGFloat? {
         measured(rowCount)?.metrics.offsetY
-    }
-
-    /// 1 画面に収まる行の数(PageUp / PageDown で動く行数。スマートライブラリのグリッド、2026-09-22)。寸法をまだ
-    /// 観測していない/控えが古ければ nil。
-    func rowsPerPage(rowCount: Int) -> Int? {
-        guard let (metrics, pitch) = measured(rowCount), pitch > 0 else { return nil }
-        return metrics.rowsPerPage(pitch: pitch, spacing: rowSpacing)
     }
 }
 

@@ -64,17 +64,16 @@ struct WelcomeView: View {
                 modeContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if state.showsInspector {
-                    let width = liveInspectorWidth ?? state.inspectorWidth
                     // 中央との境目。標準の Divider はすりガラスの上で薄い(WelcomeSeparator参照)。
                     WelcomeSeparator(axis: .vertical)
-                        .overlay { inspectorWidthDragHandle(currentWidth: width) }
                     HomeInspectorPane(
                         home: state, fileBrowser: fileBrowser, smartLibrary: smartLibrary, allowsEditing: allowsEditing
                     )
-                    .frame(width: width)
+                    .resizablePane(
+                        width: $state.inspectorWidth, liveWidth: $liveInspectorWidth, range: WelcomeLibraryState.inspectorWidthRange,
+                        growth: .leading)
                 }
             }
-            .coordinateSpace(.named(Self.inspectorCoordinateSpace))
             // ファイル操作の進捗の帯は、ふだんはファイルブラウザのペインの中(パスバーの上)に出る。**操作の最中にペインが消えても**
             // (本棚へ切り替えた・環境設定でファイルブラウザを OFF にした)操作は最後まで続くので、帯と中止ボタンはここへ引き継ぐ
             // (2026-09-21 の監査 .claude/plans/feature-toggle-audit.md §4 ―― 以前は進捗も中止の手段もペインごと消えた)。動いていなければ何も描かない。
@@ -172,17 +171,6 @@ struct WelcomeView: View {
         } else {
             Spacer(minLength: 0)
         }
-    }
-
-    private static let inspectorCoordinateSpace = "welcome.inspector"
-
-    /// インスペクタの左の区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle)。右のペインなので、左へ引くと広がる。
-    private func inspectorWidthDragHandle(currentWidth: CGFloat) -> some View {
-        PaneWidthDragHandle(
-            currentWidth: currentWidth, range: WelcomeLibraryState.inspectorWidthRange, growth: .leading,
-            coordinateSpace: Self.inspectorCoordinateSpace, liveWidth: $liveInspectorWidth,
-            onCommit: { [state] width in state.inspectorWidth = width }
-        )
     }
 
     private func showNotice(_ message: String) {

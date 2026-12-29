@@ -54,8 +54,6 @@ struct FileBrowserPane: View {
 
     /// 3つの一覧が共有する「開く」などの口。**ビューを捕まえない**(FileBrowserActionsの型コメント)。
     @State private var actions = FileBrowserActions()
-    /// 左の幅をドラッグしている間の幅(離したときに状態へ書く。毎フレーム保存しない)。
-    @State private var liveTreeWidth: CGFloat?
     /// 右ペインがドロップの受け口として反応しているか(表示中のフォルダへ落とす。段階4b)。
     @State private var isDropTargeted = false
     /// リスト・アイコン表示の全体が受け口になっている(FileBrowserListView.onWholeListDropTargetChange /
@@ -63,11 +61,7 @@ struct FileBrowserPane: View {
     @State private var isListDropTargeted = false
     @FocusState private var isSearchFocused: Bool
 
-    private static let coordinateSpace = "fileBrowser.pane"
-
     var body: some View {
-        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
-        let treeWidth = liveTreeWidth ?? home.leftPaneWidth
         HStack(spacing: 0) {
             // 最上部は 3 つの画面で共通のボタン列(HomeLeftPaneHeader)、その下にツリー。
             HomeLeftPane(home: home) {
@@ -82,11 +76,9 @@ struct FileBrowserPane: View {
                     wheelScrollRows: appearance.homeListWheelScrollRows
                 )
             }
-            .frame(width: treeWidth)
 
             // 左右の境目。標準の Divider はすりガラスの上で薄い(WelcomeSeparator参照)。
             WelcomeSeparator(axis: .vertical)
-                .overlay { widthDragHandle(currentWidth: treeWidth) }
 
             VStack(spacing: 0) {
                 header
@@ -125,7 +117,6 @@ struct FileBrowserPane: View {
                     shape: RoundedRectangle(cornerRadius: 6), isTarget: isDropTargeted || isListDropTargeted, lineWidth: 3)
             }
         }
-        .coordinateSpace(.named(Self.coordinateSpace))
         // トラックパッドの左右フリックとマウスのサイドボタンで戻る・進む(ユーザー要望 2026-09-21)。
         .fileBrowserNavigationGestures(appState: appState, actions: actions)
         .onAppear {
@@ -291,17 +282,6 @@ struct FileBrowserPane: View {
                 }
             }
         }
-    }
-
-    // MARK: - 左の幅
-
-    /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle。座標はペインの座標空間で読む)。
-    private func widthDragHandle(currentWidth: CGFloat) -> some View {
-        PaneWidthDragHandle(
-            currentWidth: currentWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
-            coordinateSpace: Self.coordinateSpace, liveWidth: $liveTreeWidth,
-            onCommit: { [home] width in home.leftPaneWidth = width }
-        )
     }
 }
 

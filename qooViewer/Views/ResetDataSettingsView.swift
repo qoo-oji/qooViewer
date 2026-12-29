@@ -46,10 +46,6 @@ import AppKit
 /// QooViewerApp.modelContainerが完全にまっさらな状態のストアを新規作成するため、
 /// 「壊れているデータも正常なデータも一切合切消える」ことが保証できる。
 struct ResetDataSettingsView: View {
-    @Environment(\.openWindow) private var openWindow
-    /// ボタン幅の実測に使う表示言語。環境設定で切り替わるので、OSのロケールではなくこれを見る
-    /// (メタデータの編集ウインドウ・3つの編集ダイアログのフッターと同じ理由・同じ書き方)。
-    @Environment(\.locale) private var locale
     /// 「最近開いたファイル」の履歴。この画面では、履歴が空のときに「開いたファイルの履歴の
     /// 削除…」を無効にするためと、performReset()で明示的に消すために参照する。
     /// SwiftDataではなくUserDefaultsに保存されているため、下の「すべて削除」が行う
@@ -88,24 +84,12 @@ struct ResetDataSettingsView: View {
             // サイドパネル「履歴」モードのゴミ箱ボタンと、ファイルメニューの
             // 「メニューを消去」に残っている。
             Section {
-                // 2つのボタンは幅を揃える(ユーザー指摘: 似た操作が隣り合っているのに、
-                // 文言の長さのぶんだけ幅が違って見えていた)。長いほうの文言が省略されずに
-                // 収まる幅を実測して両方に与える ―― 3つの編集ダイアログのフッターで
-                // 「初期化」「閉じる」の幅を揃えているのと同じ部品・同じやり方。
-                Button {
-                    openWindow(id: "libraryCleanup")
-                } label: {
-                    Label("Delete Saved Data…", systemImage: "trash.slash")
-                        .frame(width: cleanUpButtonWidth, alignment: .leading)
-                }
-
-                Button {
-                    openWindow(id: "historyCleanup")
-                } label: {
-                    Label("Delete History…", systemImage: "clock.arrow.circlepath")
-                        .frame(width: cleanUpButtonWidth, alignment: .leading)
-                }
-                .disabled(recentFiles.entries.isEmpty)
+                let buttons: [SettingsWindowButtons.Item] = [
+                    .init(title: "Delete Saved Data…", systemImage: "trash.slash", windowID: "libraryCleanup"),
+                    .init(title: "Delete History…", systemImage: "clock.arrow.circlepath", windowID: "historyCleanup",
+                          isDisabled: recentFiles.entries.isEmpty),
+                ]
+                SettingsWindowButtons(items: buttons, widthOf: buttons)
             } header: {
                 Text("Clean Up")
             } footer: {
@@ -223,25 +207,6 @@ struct ResetDataSettingsView: View {
 
     /// 断られた終了を頼み直すのを待っているか(`quitAfterReset`)。
     private static var isWaitingToRetryQuit = false
-
-    /// 「整理」セクションの2つのボタンの共通幅。`.frame`を当てるのはボタンではなくラベル
-    /// (Labelそのもの)なので、ボタン自身の左右の余白は足さず、アイコンとテキストの間隔ぶん
-    /// だけを上乗せする。
-    private var cleanUpButtonWidth: CGFloat {
-        MetadataButtonWidthEstimator.equalWidth(
-            for: [
-                locale.text("Delete Saved Data…"),
-                locale.text("Delete History…")
-            ],
-            minWidth: 0,
-            chrome: Self.labelIconChrome
-        )
-    }
-
-    /// Labelの先頭に付くSFシンボルと、その右の間隔ぶんの幅。実機のスクリーンショットを
-    /// 実測して合わせた値(MetadataButtonWidthEstimator.smallChromeと同じ決め方)。
-    /// 小さすぎると、長いほうの文言が「保存データの…」と省略される。
-    private static let labelIconChrome: CGFloat = 40
 
     private func performReset() {
         // ModelContext経由の個別delete()ではなく、ストアの実ファイルを直接削除する

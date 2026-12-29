@@ -242,13 +242,8 @@ final class MetadataWorkspace {
         var index: Int
     }
 
-    /// 「この本を見える位置へ」の頼み(画面が受けて一覧をスクロールする。`reveal`)。同じ本へ 2 度頼めるよう通し番号を持つ
-    /// (スマートライブラリの `SmartLibraryViewState.RevealRequest` と同じ形)。
-    private(set) var revealRequest: RevealRequest?
-    struct RevealRequest: Equatable {
-        let id: String
-        let serial: Int
-    }
+    /// 「この本を見える位置へ」の頼み(画面が受けて一覧をスクロールする。`reveal`)。同じ本へ 2 度頼めるよう通し番号を持つ。
+    private(set) var revealRequest: GridRevealRequest<String>?
     private var revealSerial = 0
     private(set) var visiblePositions: [Int] = []
     var rows: [MetadataBookRow] { visiblePositions.map { books[$0] } }
@@ -616,7 +611,7 @@ final class MetadataWorkspace {
             lineSelection = LineSelection(id: new, column: line.column, index: line.index)
         }
         if let request = revealRequest, let new = ready[request.id] {
-            revealRequest = RevealRequest(id: new, serial: request.serial)
+            revealRequest = GridRevealRequest(id: new, serial: request.serial)
         }
         let moved = Set(selection.map(current))
         if moved != selection { selection = moved }
@@ -868,7 +863,7 @@ final class MetadataWorkspace {
         }
         selection = [id]
         revealSerial += 1
-        revealRequest = RevealRequest(id: id, serial: revealSerial)
+        revealRequest = GridRevealRequest(id: id, serial: revealSerial)
         return true
     }
 

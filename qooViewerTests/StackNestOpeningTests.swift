@@ -562,6 +562,7 @@ struct StackNestOpeningTests {
         defer { fixture.close() }
         let book = try await FixtureBook.load(fixture.referenceURL)
         let requestsAfterLoad = fixture.requests.count
+        #expect(BookContentsBrowserState.hasContents(book))
         let state = try #require(await BookContentsBrowserState.make(book: book))
         defer { state.releaseResources() }
         await state.waitUntilListed()

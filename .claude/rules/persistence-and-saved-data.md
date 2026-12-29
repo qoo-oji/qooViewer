@@ -29,7 +29,7 @@ queues one save for the end of the main-actor turn it ran in (10k writes in one 
 `flush()`, stores' `save()`, `ItemRecords.save()`, the viewer's 0.4 s debounce and the executor's 15 s save were removed on 2026-12-16 —
 user decision, because whether a write got saved could only be told by tracing every caller). A context off main never autosaves. **Rows of the four tables that own identity records (layout, bookmark, metadata, collection item — `OwnedRow`) are
 created only with `Records.insert(_:anchors:)`**, which registers the book's record with the table's owner in the same call
-(2026-12-16; per-site `register` calls had been missed by undo restores); the plain `insert(_:)` takes only `UnownedRow`. Only code that uses the result (the migrations that delete their source — drafts, `BookListMigration` — and the
+(2026-12-16; per-site `register` calls had been missed by undo restores); the plain `insert(_:)` takes only `UnownedRow`. **Insert many rows of one book as one array** (`insert([…])`) — one call per page is quadratic in the book's pages (10,000 pages took 7–10 s until 2026-12-28). Only code that uses the result (the migrations that delete their source — drafts, `BookListMigration` — and the
 cover-separation migration), app termination (`finishWritesBeforeTermination`, which first posts `Records.willFinishWritesNotification` so
 late writers write before the wait — never write on `willTerminateNotification`) and tests wait, with `waitForWrites()`; a migration
 that deletes its source checks `allIfReadable`/`isReadable` first (2026-12-17 review). **Files the app keeps in its container** — settings.json, drafts.json, the smart-library catalog, the

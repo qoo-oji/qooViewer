@@ -1492,6 +1492,54 @@ struct FileBrowserIntegrationTests {
         ).message(locale: locale))
     }
 
+    @Test("名前の欄を変えずに確定したら(前後の空白だけの違いも)、何も始めない")
+    func unchangedNameStartsNothing() async throws {
+        let fixture = try Fixture("fb-unchanged-name")
+        defer { fixture.close() }
+        for name in ["book.cbz", " spaced.cbz"] {
+            let entry = fixture.entry(try fixture.archive(name))
+            for typed in [name, name == name.trimmed ? " \(name) " : name] {
+                fixture.state.operations.rename(entry, to: typed)
+                #expect(!fixture.state.operations.isBusy)
+            }
+            #expect(FileManager.default.fileExists(atPath: entry.url.path))
+        }
+        #expect(fixture.presenter.problems.isEmpty)
+    }
+
+    @Test("「本の書き出し」は、保存先を選ぶとその本のシートを出す。取り消せば出さない")
+    func exportsFromTheFileBrowser() async throws {
+        let fixture = try Fixture("fb-export")
+        defer { fixture.close() }
+        let book = fixture.entry(try fixture.archive("book.cbz"))
+        let output = try fixture.temporary.directory("out")
+        let responder = ScriptedSheetResponder(replies: [.cancel, .choose([output])])
+        SheetScripting.$responder.withValue(responder) { fixture.actions.exportBook([book], format: .epub) }
+        #expect(await eventuallyHere { responder.presentations.count == 1 })
+        #expect(fixture.state.bookSheet == nil)
+        SheetScripting.$responder.withValue(responder) { fixture.actions.exportBook([book], format: .epub) }
+        #expect(await eventuallyHere { fixture.state.bookSheet != nil })
+        let sheet = try #require(fixture.state.bookSheet)
+        #expect(sheet.book.id == book.url.path && sheet.format == .epub)
+        #expect(sheet.destination.url.path == output.path)
+    }
+
+    @Test("「コレクションに登録」のメニューは本棚と同じ並び順で、同期しているコレクションに印が付く")
+    func contextMenuFollowsTheShelfOrder() throws {
+        let fixture = try Fixture("fb-collection-menu")
+        defer { fixture.close() }
+        let store = fixture.library.collections
+        let target = try #require(store.libraries.first)
+        for name in ["B", "A", "C"] { _ = store.createCollection(name: name, in: target, items: []) }
+        for sort in [ItemSortOption.nameAscending, .nameDescending] {
+            var cache: CollectionMenuCache?
+            let menu = CollectionMenuLibrary.libraries(in: store, sort: sort, locale: Locale(identifier: "en"), cache: &cache)
+            #expect(menu.map(\.id) == store.libraries.map(\.id))
+            #expect(menu.first?.collections.map(\.name) == store.collections(in: target, sort: sort).map(\.name))
+            #expect(menu.first?.syncedCollectionIDs.isEmpty == true)
+        }
+    }
+
     @Test("「コレクションに登録」の知らせは、1 冊なら名前・複数なら冊数・入っていた本があればそれも伝える")
     func addedToCollectionMessageWording() {
         let ja = Locale(identifier: "ja")

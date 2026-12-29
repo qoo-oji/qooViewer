@@ -22,7 +22,7 @@ struct AutoRenameSettingsWindow: View {
     @State private var sheet: SheetKind?
     /// 「フォルダを追加…」で最後に足した対象(揃えたパス)と、パネルを閉じた時点で見ていた場所。規則の編集欄は規則ごとに
     /// 作り直す(`.id(selection)`)ので、ウインドウの側で持つ(AutoRenameRuleEditor.panelStartDirectory)。
-    @State private var lastAddedTarget: AutoRenameRuleEditor.AddedTarget?
+    @State private var lastAddedTarget: PanelPlace?
     /// このウインドウ自身の NSWindow(シートが下り切ったかを見る。`closeIfFileBrowserIsOff`)。body からは読まない。
     @State private var hostWindow = WeakWindowBox()
 
@@ -316,15 +316,9 @@ private struct AutoRenameRuleEditor: View {
     @EnvironmentObject private var favorites: FavoriteLocationStore
     @Environment(\.locale) private var locale
     let ruleID: UUID
-    @Binding var lastAddedTarget: AddedTarget?
+    @Binding var lastAddedTarget: PanelPlace?
 
     @State private var addProblem: String?
-
-    struct AddedTarget {
-        /// 揃えたパス(`PlaceKey.spelling(of:)`)。
-        let path: String
-        let panelDirectory: URL
-    }
 
     private var rule: AutoRenameRule {
         store.rule(withID: ruleID) ?? AutoRenameRule(id: ruleID)
@@ -455,14 +449,14 @@ private struct AutoRenameRuleEditor: View {
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
-            let panelDirectory = panel.directoryURL ?? url.deletingLastPathComponent()
+            let seen = panel.directoryURL
             Task {
                 let result = await service.addTarget(folder: url, toRule: ruleID)
                 addProblem = Self.message(for: result, locale: locale)
                 // 次の「フォルダを追加…」は、よく使う項目の「＋」と同じく**パネルを閉じた時点で見ていた場所**から始める
                 // (FileBrowserActions.addFavoriteLocation)。
                 if result == .added {
-                    lastAddedTarget = AddedTarget(path: PlaceKey.spelling(of: url), panelDirectory: panelDirectory)
+                    lastAddedTarget = PanelPlace(chosen: url, seen: seen)
                 }
             }
         }
@@ -477,10 +471,7 @@ private struct AutoRenameRuleEditor: View {
     ///   **ウインドウを閉じて開き直しても記憶は残る**(`Window` シーンは閉じてもビューの状態を保つ。2026-09-17 の実機で確認)。
     private func panelStartDirectory() -> URL? {
         guard let last = rule.targets.last else { return favorites.items.first?.url }
-        if let lastAddedTarget, lastAddedTarget.path == last.path {
-            return lastAddedTarget.panelDirectory
-        }
-        return last.url.deletingLastPathComponent()
+        return lastAddedTarget?.startDirectory(for: last.url) ?? last.url.deletingLastPathComponent()
     }
 
     static func message(for result: AutoRenameService.AddTargetResult, locale: Locale) -> String? {

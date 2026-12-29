@@ -277,6 +277,21 @@ struct ViewerViewModelTests {
         #expect(viewer.currentIndex == 1)
     }
 
+    @Test("見開きを離れてすぐ(次の絵が出る前に)戻っても、同じ見開きのまま")
+    func returningBeforeTheNextSpreadShowsKeepsThePair() async throws {
+        let harness = try ViewerHarness()
+        defer { harness.close() }
+        harness.preferences.defaultDisplayMode = .spread
+        let viewer = await harness.open(try await harness.makeBook(pageCount: 8))
+        await viewer.settle()
+        #expect(viewer.partnerPageIndex == 1)
+        viewer.jump(toPageIndex: 7)
+        viewer.jump(toPageIndex: 0)
+        await viewer.settle()
+        #expect(viewer.currentIndex == 0)
+        #expect(viewer.partnerPageIndex == 1)
+    }
+
     @Test("両端では、境界の設定が「何もしない」なら動かない")
     func thePageBoundariesHoldStill() async throws {
         let harness = try ViewerHarness()

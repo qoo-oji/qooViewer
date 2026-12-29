@@ -669,7 +669,7 @@ struct FileBrowserIconView: NSViewRepresentable {
             }
             // 今の一覧に無ければ(表示するフォルダが変わった)、始めた時点の姿で変える(黙って捨てない)。
             let entry = state?.entry(withID: current.entry.id) ?? current.entry
-            if commit, let state, name != entry.url.lastPathComponent {
+            if commit, let state {
                 state.operations.rename(entry, to: name)
             }
             if syncsAfterward, requests.needsSyncAfterEditing, let state {

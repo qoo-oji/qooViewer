@@ -238,6 +238,22 @@ struct SidePanelBrowserStateTests {
         #expect(fixture.state.takeArrivalOffsetIfMeasured(using: tracker, rowCount: rootCount) == 0)
     }
 
+    @Test("上下に余白のある一覧を最小限に動かすときは余白ごと見せ、見えているかは行だけで決める")
+    func revealsTheOuterMargin() {
+        let tracker = PanelListScrollTracker(verticalPadding: 24, rowSpacing: 16)
+        // 行 100pt・行間 16pt の 20 行(中身の高さ 24 × 2 + 116 × 20 − 16)。見える高さ 300pt。
+        func measure(_ y: CGFloat) {
+            _ = tracker.update(
+                .init(offsetY: y, visibleRect: CGRect(x: 0, y: y, width: 200, height: 300), contentHeight: 2_352), rowCount: 20)
+        }
+        measure(24)   // 先頭の行の上端ちょうど
+        #expect(tracker.offsetToReveal(rows: 0...0, rowCount: 20) == 0)
+        #expect(tracker.offsetToReveal(rows: 0...0, rowCount: 20, mode: .centerIfHidden) == nil)
+        // 5 行目は 604〜704。下の余白 24 まで見せる。
+        #expect(tracker.offsetToReveal(rows: 5...5, rowCount: 20) == 428)
+        #expect(tracker.offsetToReveal(rows: 19...19, rowCount: 20) == 2_052)
+    }
+
     @Test("見えていない行は、中央寄せなら縦の中央へ、そうでなければ端まで最小限に(見えていれば動かさない)")
     func trackerRevealsCenteredOrMinimal() {
         let tracker = PanelListScrollTracker()

@@ -27,24 +27,16 @@ struct SmartLibraryPane: View {
     @EnvironmentObject private var store: SmartLibraryStore
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var preferences: AppPreferences
-    @State private var liveSidebarWidth: CGFloat?
-
-    private static let coordinateSpace = "smartLibraryPane"
 
     var body: some View {
-        // 左ペインの幅は 3 つの画面で共通(WelcomeLibraryState.leftPaneWidth。2026-12-05)。
-        let width = liveSidebarWidth ?? home.leftPaneWidth
         HStack(spacing: 0) {
             // 最上部は 3 つの画面で共通のボタン列(HomeLeftPaneHeader)。
             HomeLeftPane(home: home) {
                 SmartLibrarySidebar(state: state, allowsEditing: allowsEditing)
             }
-            .frame(width: width)
             WelcomeSeparator(axis: .vertical)
-                .overlay { widthDragHandle(currentWidth: width) }
             SmartLibraryContent(home: home, state: state, allowsEditing: allowsEditing)
         }
-        .coordinateSpace(.named(Self.coordinateSpace))
         // シークレットウインドウに出している間は、並べた本を DB へ登録しない(SmartLibraryCatalog.persistingCount)。
         // 外側でも catalog と state を明示的に捕まえる(中の `[weak …]` と揃える。Swift 6.4 の #ImplicitStrongCapture)。
         .onAppear { [catalog, state] in
@@ -71,15 +63,6 @@ struct SmartLibraryPane: View {
         .onChange(of: store.shelves) { state.update(books: catalog.books, shelves: store.shelves) }
         // 環境設定「スマートライブラリ」→「先頭の著者だけを使う」(SmartLibraryViewState.usesFirstAuthorOnly)。
         .onChange(of: preferences.smartLibraryUsesFirstAuthorOnly) { _, value in state.usesFirstAuthorOnly = value }
-    }
-
-    /// 区切り線の上の、幅を変える掴みどころ(PaneWidthDragHandle。座標はペインの座標空間で読む)。
-    private func widthDragHandle(currentWidth: CGFloat) -> some View {
-        PaneWidthDragHandle(
-            currentWidth: currentWidth, range: WelcomeLibraryState.leftPaneWidthRange, growth: .trailing,
-            coordinateSpace: Self.coordinateSpace, liveWidth: $liveSidebarWidth,
-            onCommit: { [home] width in home.leftPaneWidth = width }
-        )
     }
 }
 
@@ -517,10 +500,7 @@ private struct SmartTagRefreshButton: View {
             HStack(spacing: 6) {
                 if isRefreshing {
                     // 地の色に関わらず白い回転表示にする(外観が明るいと黒くなり、この地では見えにくい)。
-                    ProgressView()
-                        .controlSize(.mini)
-                        .environment(\.colorScheme, .dark)
-                        .shownAfterWaitDelay()
+                    DelayedProgressIndicator(controlSize: .mini).environment(\.colorScheme, .dark)
                 } else {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
@@ -983,13 +963,6 @@ struct SmartLibraryContent: View {
     /// 文字の輪郭の太さ(リスト表示の AppKit のセルへ渡す。すりガラス面の決まりごと)。
     @Environment(\.panelContentOutlineWidth) private var outlineWidth
     @FocusState private var isSearchFocused: Bool
-    /// グリッドがキーの行き先か(矢印キー・Return を受ける。選択の枠の色もこれで決まる ―― `SelectionEmphasisBorder`)。
-    @FocusState private var isGridFocused: Bool
-    /// 余白から帯を引いてまとめて選ぶ(MarqueeSelection。`@State` で持つだけで購読しない理由は HomeShelfGrid の同じ宣言)。
-    @State private var marquee = MarqueeSelection()
-    /// 右クリックの相手の枠(TargetBorder)。
-    @StateObject private var contextHighlight = SidePanelContextMenuHighlight()
-
     /// 「本が見つかりません」の相手と理由(2026-10-04 の監査 O-5。以前はパスだけで、理由を書き分けなかった)。
     @State private var missingBook: MissingBook?
 
@@ -998,29 +971,6 @@ struct SmartLibraryContent: View {
         let reason: BookOpenFailure
     }
 
-    /// グリッドのスクロール位置。選んだ枠を見える位置へ動かすときは、行の位置を実測から割り出して pt で渡す
-    /// (`PanelListScrollTracker` の型コメント: Lazy コンテナの `scrollTo(id:anchor:)` は遠い行へ届かない)。
-    @State private var scrollPosition = ScrollPosition()
-    @State private var scrollTracker = PanelListScrollTracker(verticalPadding: Self.gridPadding, rowSpacing: Self.spacing)
-    /// 寸法を実測する前に頼まれた「見せる」相手(実測が届いたらやり直す)。
-    @State private var pendingReveal: Reveal?
-
-    /// 見せる相手と見せ方(束から出た: 戻す位置と、見えていなければ中央へ。`SmartLibraryViewState.RevealRequest`)。
-    private struct Reveal: Equatable {
-        let id: String
-        var restoringY: CGFloat?
-        var centered = false
-    }
-    /// 本を開いて戻ってきたとき・リストから切り替えたときに、離れたときの位置へ戻す段取り(HomeScrollMemory)。
-    @State private var scrollRestorer = HomeScrollRestorer()
-    /// 画面外の表紙を手放すための帳簿(型コメントは CollectionGridView「画面外のカバーを手放す」)。2026-09-22 の監査で指摘:
-    /// ここだけ帳簿が無く、表紙の CGImage はセルの `@State` に残る ―― 絵は提供役の mmap 領域を共有するので、提供役の
-    /// メモリの上限(96 MB)で追い出されても本体は残り、2,439 冊を端まで流すと 1.7 GB ほどがペインを閉じるまで残る計算だった。
-    var cellImageBudget = LazyCellImageBudget.ViewState(byteBudget: Self.coverByteBudget, memoryUsageRole: .smartLibraryCells)
-    /// グリッドの見えている大きさ(帳簿の下限セル数を見積もるためだけ)。
-    @State private var gridSize: CGSize = .zero
-    /// グリッドを描いている `NSScrollView` の入れ物(ホイール1ノッチのスクロール量。`HomeWheelScroll`)。
-    @State private var scrollBox = ScrollGeometryBox()
     /// 「コレクションに登録」のサブメニューの中身の控え(右クリックのメニューはセルの本体評価のたびに組まれる。
     /// CollectionMenuLibrary.libraries)。本体評価の中で書き換えるので `@State` の値ではなく入れ物に持つ。
     @State private var collectionMenuCache = CollectionMenuCacheBox()
@@ -1028,11 +978,6 @@ struct SmartLibraryContent: View {
     @State private var exportRequest: BookExportRequest?
     /// 本ごとの「切り取るときに残す位置」が変わったら描き直す(`cropAnchor(for:)`)。
     @StateObject private var layoutChange = LayoutChangeRedraw()
-
-    private static let spacing: CGFloat = 16
-    private static let gridPadding: CGFloat = 16
-    /// 画面外に残ってよい表紙の総量(コレクションの一覧と同じ)。
-    private static let coverByteBudget = 64 * 1024 * 1024
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1196,43 +1141,14 @@ struct SmartLibraryContent: View {
         layoutStore.coverCropAnchor(forBookID: book.id) ?? preferences.smartLibraryCoverCropAnchor
     }
 
-    /// 帳簿の下限セル数(HomeShelfGrid と同じ見積もり。表紙 + 下の 2 行)。
-    private var minimumCellCount: Int {
-        LazyCellImageBudget.minimumCellCount(
-            visibleSize: gridSize, cellWidth: state.coverSize,
-            cellHeight: state.coverSize * preferences.smartLibraryCoverShape.heightRatio + 30,
-            spacing: Self.spacing, padding: Self.gridPadding
-        )
-    }
-
-    /// セルが表紙を持った(帳簿に付ける)。
-    private func noteRetained(_ image: CGImage) {
-        cellImageBudget.note(retaining: image, minimumCellCount: minimumCellCount)
-    }
-
-    /// グリッドの作り直しの鍵。帳簿の世代に加えて、並ぶものが総入れ替えになる場面(棚の切り替え・束を開く/戻る)でも
-    /// 作り直す ―― Lazy コンテナは ForEach の中身が入れ替わっても前のセルを手放さない(HomeShelfGrid の gridID と同じ)。
-    private var gridID: String {
-        "\(cellImageBudget.epoch)|\(state.selectedShelfID?.uuidString ?? "")|\(state.openedGroup ?? "")"
-    }
-
-    /// 列の数(グリッドの割り付けと同じ式)。矢印キーの上下の移動量と、行の位置の割り出しに使う。
-    private var measuredColumns: FixedGridColumns { columns(in: gridSize.width) }
-
-    private func columns(in width: CGFloat) -> FixedGridColumns {
-        FixedGridColumns(availableWidth: width, itemWidth: state.coverSize, spacing: Self.spacing, padding: Self.gridPadding)
-    }
-
-    /// グリッド1行ぶんの間隔(表紙の高さ + 下の文字2行 + 行間)。ホイール1ノッチのスクロール量が使う。
+    /// 1 枠のおおよその高さ(表紙の高さ + 下の文字2行)。ホイール1ノッチのスクロール量と帳簿の下限セル数が使う。
     ///
     /// 実測ではなく見積もりである(`ThumbnailGridView.gridRowHeight` と同じ理由: 行の高さは LazyVGrid が
     /// 決めたあとでしか分からず、そのときにはホイールのイベントを処理し終えている)。下の文字は常に2行ぶん
-    /// (`SmartCaptionLines`)で、行間1pt + 表紙との間 4pt。既定の10ptでは 31pt ―― `minimumCellCount` が
-    /// 使っている概算の 30 とほぼ同じ。
-    static func gridRowPitch(coverSize: CGFloat, coverShape: SmartLibraryCoverShape, appearance: AppearanceSettings) -> CGFloat {
-        let fontSize = appearance.smartLibraryCaptionFontSize
-        let caption = fontSize.estimatedLineHeight * 2 + 1 + 4
-        return coverSize * coverShape.heightRatio + caption + Self.spacing
+    /// (`SmartCaptionLines`)で、行間1pt + 表紙との間 4pt。
+    private var itemHeight: CGFloat {
+        state.coverSize * preferences.smartLibraryCoverShape.heightRatio
+            + appearance.smartLibraryCaptionFontSize.estimatedLineHeight * 2 + 1 + 4
     }
 
     /// ■ 選択とキー操作(2026-09-22、利用者の指示。StackNest / ShelfRow の調査から)
@@ -1241,189 +1157,61 @@ struct SmartLibraryContent: View {
     /// - 矢印キー(⇧ で範囲)・Home / End・PageUp / PageDown・⌘A・文字のキーで頭文字の枠へ(type-select)。Return / Enter /
     ///   ⌘↓ で開く、⌘↑ で束から出る(Esc の「戻る」と同じ)
     /// - 絞り込み・検索・並べ替えを変えたら先頭へ戻す(`scrollResetSerial`。裏での集め直しでは戻さない)
-    /// - **キーは動かないグリッドの外枠で受ける**(ShelfRow が踏んだ罠: 使い回されるセルに焦点を持たせると、セルが
-    ///   手放された時点でキーの行き先が消え、矢印キーを押し続けると止まる)。外枠は `.id(gridID)` の外なので作り直されない
-    /// - スクロールは選択から一方向だけ(`reveal`)。見えていれば動かさず、はみ出したぶんだけ動かす
-    ///
     /// 行の位置を割り出せるよう、セルの高さは揃えてある(`SmartCaptionLines`。下の文字は常に 2 行ぶん)。
     private var grid: some View {
-        GeometryReader { proxy in
-            let columns = columns(in: proxy.size.width)
-            ScrollView {
-                LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: Self.spacing) {
-                    ForEach(state.gridItems) { item in
-                        let style = { (first: SmartBook?) in
-                            SmartCoverStyle(
-                                shape: preferences.smartLibraryCoverShape, fit: preferences.smartLibraryCoverFit,
-                                cropAnchor: first.map(cropAnchor(for:)) ?? .center,
-                                isSelected: state.selection.contains(item.id), isFocused: isGridFocused,
-                                isContextTarget: isContextTarget(item),
-                                savesToDisk: !appState.isPrivateWindow, onImageRetained: noteRetained
-                            )
-                        }
-                        switch item {
-                        case .book(let book):
-                            SmartBookCell(
-                                book: book, width: state.coverSize, style: style(book),
-                                // 著者でまとめている一覧では、束と同じく著者名だけを出す(2026-09-22、利用者の指示)。
-                                showsAuthorOnly: state.grouping == .author && state.openedGroup == nil
-                            )
-                                .onTapGesture { clicked(item) }
-                                .contextMenuHover(id: item.id, in: contextHighlight)
-                                .marqueeCell(in: marquee)
-                                // Finder などへ運ぶと本がコピーされる(2026-09-23。HomeBookTransfer.swift の冒頭)。
-                                .homeBookDragSource { beginDrag(from: item) }
-                                .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: state.contextTargets(for: item))) }
-                        case .group(let grouping, let name, let books):
-                            SmartGroupCell(grouping: grouping, name: name, books: books, width: state.coverSize,
-                                           style: style(books.first))
-                                .onTapGesture { clicked(item) }
-                                .contextMenuHover(id: item.id, in: contextHighlight)
-                                .marqueeCell(in: marquee)
-                                .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, targets: [item])) }
-                        }
-                    }
-                }
-                .frame(width: columns.contentWidth)
-                .frame(maxWidth: .infinity)
-                .padding(Self.gridPadding)
-                // 余白から帯を引いてまとめて選ぶ(2026-09-27、ホームの操作の統一。監査 #39。本棚と同じ MarqueeSelection)。
-                // ⌘ / ⇧ を押していなければ選び直し。余白のクリックは選択を外す(外枠の onTapGesture と同じ)。
-                .marqueeSelectable(
-                    marquee,
-                    isEnabled: true,
-                    minimumHeight: gridSize.height,
-                    selection: Binding(
-                        get: { state.selection.ids },
-                        set: { state.setSelection($0, cursor: state.selection.cursor) }
-                    ),
-                    order: { state.gridItemIDs }, columns: columns, padding: Self.gridPadding,
-                    mode: .replacing,
-                    onBackgroundClick: {
-                        state.clearSelection()
-                        isGridFocused = true
-                    }
-                )
-                // 画面外の表紙をまとめて手放す(`cellImageBudget`)。ScrollView の内側なのでスクロール位置は変わらない。
-                .id(gridID)
-                // ホイール1ノッチのスクロール量のために、裏の NSScrollView を控える(ScrollViewAccessor の
-                // コメント: **ScrollView の内側**に置くこと)。
-                .background(ScrollViewAccessor(onResolve: { [scrollTracker] in
-                    scrollBox.scrollView = $0
-                    #if DEBUG
-                    scrollTracker.scrollView = $0
-                    #endif
-                }))
-            }
-            .scrollPosition($scrollPosition)
-            // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker)。
-            .onPanelListScroll { newValue in
-                #if DEBUG
-                scrollTracker.columns = columns.count
-                state.debugGridScrollTracker = scrollTracker
-                if scrollTracker.debugScrollTo == nil {
-                    scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
-                }
-                #endif
-                if scrollTracker.update(newValue, rowCount: columns.rows(forItemCount: state.gridItems.count)), let pendingReveal {
-                    reveal(pendingReveal)
-                }
-            }
-            // 位置を控え、戻す途中なら届く高さになったところで戻す(HomeScrollRestorer)。
-            .onScrollGeometryChange(for: HomeScrollRestorer.Metrics.self) { geometry in
-                HomeScrollRestorer.Metrics(geometry)
-            } action: { [state] _, metrics in
-                if let y = scrollRestorer.observe(metrics, key: state.scrollKey(for: .grid), memory: state.scrollMemory) {
-                    scrollPosition.scrollTo(y: y)
-                }
-            }
-        }
-        // 離れたときの位置へ戻し終えるまで見せない(2026-09-27、表示の切り替えの監査。先頭で描いてから跳ぶのを見せない ――
-        // HomeScrollRestorer の型コメント「戻し終えるまで隠す」)。GeometryReader の中ではなくここで読む(戻し終えたことを
-        // Observation で確実にこの body へ届けるため)。
-        .opacity(scrollRestorer.conceals(memory: state.scrollMemory, key: state.scrollKey(for: .grid)) ? 0 : 1)
-        .welcomeGridPinch(scrollBox: scrollBox, resizing: state, \.coverSize, in: SmartLibraryViewState.coverSizeRange)
-        // 物理マウスホイール1ノッチで「設定したグリッドの行数」ぶん動かす(HomeWheelScroll)。
-        .homeGridWheelScroll(
-            scrollBox: scrollBox,
-            distancePerNotch: Self.gridRowPitch(coverSize: state.coverSize, coverShape: preferences.smartLibraryCoverShape,
-                                                appearance: appearance)
-                * CGFloat(appearance.homeGridWheelScrollRows)
+        HomeShelfGrid(
+            state: state, home: home, rows: state.gridItems, order: { [state] in state.gridItemIDs }, selection: $state.selection,
+            size: \.coverSize, sizeRange: SmartLibraryViewState.coverSizeRange,
+            itemHeight: itemHeight, scrollTracker: .init(verticalPadding: 16, rowSpacing: 16),
+            // 2026-09-22 の監査で指摘: ここだけ帳簿が無く、2,439 冊を端まで流すと 1.7 GB ほどがペインを閉じるまで残る計算だった。
+            cellImageBudget: .init(byteBudget: 64 * 1024 * 1024, memoryUsageRole: .smartLibraryCells),
+            scrollMemory: state.scrollMemory, scrollKey: state.scrollKey(for: .grid),
+            revealRequest: state.revealRequest, scrollResetSerial: state.scrollResetSerial,
+            name: state.displayName(of:), open: activate, rowID: { $0 },
+            // 束から出る(見出しの戻るボタンのコメント、監査 SL-5)。
+            leave: state.openedGroup == nil ? nil : { state.openedGroup = nil },
+            cell: cell
         )
-        // 余白のクリックで選択を外す(セルのクリックはセルの側が先に受ける)。
-        .contentShape(Rectangle())
-        .onTapGesture {
-            state.clearSelection()
-            isGridFocused = true
-        }
-        .focusable()
-        .focused($isGridFocused)
-        .onKeyPress(phases: [.down, .repeat]) { press in
-            handleKey(press)
-        }
-        // 「編集」▸「すべてを選択」(⌘A)。グリッドがキーの行き先のときだけ効く。
-        .onCommand(#selector(NSResponder.selectAll(_:))) {
-            state.selectAll()
-        }
         // 「編集」▸「コピー」(⌘C)。選んでいる本をコピーする(束は運ばない。右クリックと同じ)。
         .onCommand(#selector(NSText.copy(_:))) {
             copy(state.selectedItems)
         }
-        .onChange(of: state.revealRequest) { _, request in
-            // 束から出た(このときだけ届く)。束へ入る前の位置へ戻し、出てきた束が見えていなければ中央へ。
-            if let request { reveal(Reveal(id: request.id, restoringY: request.restoringY, centered: true)) }
-        }
-        // 本を開いて戻ってきたとき(状態はウインドウが持つので、選んでいた本も開いていた束も残っている)・リストから切り替えたときは、
-        // **離れたときの位置から**(2026-09-27。HomeScrollMemory)。控えが無ければ(初めて見る場面)、選んでいる枠が見える所から
-        // (2026-09-24。グリッドは作り直されて先頭から描かれるので、開いた本が画面の外に残っていた ―― 位置を控えるまでの手当て)。
-        .onAppear {
-            let saved = state.scrollMemory.take(for: state.scrollKey(for: .grid)).map(\.y).flatMap { $0 > 0.5 ? $0 : nil }
-            scrollRestorer.begin(saved) { y in scrollPosition.scrollTo(y: y) }
-            if saved != nil {
-                pendingReveal = nil
-                return
-            }
-            // 見えていなければ中央へ(2026-11-29、利用者の点検の依頼 ―― 以前は最小限で、選んでいた本が端に来た)。
-            if let id = state.selection.cursor.flatMap({ state.selection.contains($0) ? $0 : nil })
-                ?? state.gridItems.first(where: { state.selection.contains($0.id) })?.id {
-                reveal(Reveal(id: id, centered: true))
-            }
-        }
-        // 絞り込み・検索・並べ替え・棚・束ね方を変えたら先頭から(`SmartLibraryViewState.scrollResetSerial`)。
-        .onChange(of: state.scrollResetSerial) { _, _ in
-            pendingReveal = nil
-            scrollRestorer.begin(nil) { _ in }
-            scrollPosition.scrollTo(edge: .top)
-        }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            proxy.size
-        } action: { size in
-            gridSize = size
-            // 列の数はこの寸法から割り出す。寸法より先に届いた「見せて」は、寸法が決まってからやり直す。
-            if let pendingReveal { reveal(pendingReveal) }
-        }
     }
 
-    /// セルのクリック。2 回目のクリック(ダブルクリック)なら開く。修飾キーはクリックの出来事から読む
-    /// (SwiftUI の `TapGesture` は修飾キーもクリックの回数も渡さない。回数ごとに別の `TapGesture` を重ねると、
-    /// 1 回のクリックがダブルクリックの間隔ぶん待たされる)。
-    ///
-    /// 2026-09-27 からは読み方を本棚と共有する(`HomeGridInteraction`)。環境設定「クリック 1 回で開く」なら 1 回で開く。
-    private func clicked(_ item: SmartGridItem) {
-        isGridFocused = true
-        switch HomeGridInteraction.currentClickAction(opensWithSingleClick: preferences.homeOpensWithSingleClick) {
-        case .open: activate(item)
-        case .select(let click): state.click(item.id, click)
-        case .ignore: break
+    @ViewBuilder
+    private func cell(for item: SmartGridItem, in context: HomeShelfCellContext) -> some View {
+        let style = { (first: SmartBook?, isContextTarget: Bool) in
+            SmartCoverStyle(
+                shape: preferences.smartLibraryCoverShape, fit: preferences.smartLibraryCoverFit,
+                cropAnchor: first.map(cropAnchor(for:)) ?? .center,
+                isSelected: context.isSelected, isFocused: context.isFocused, isContextTarget: isContextTarget,
+                savesToDisk: !appState.isPrivateWindow, onImageRetained: { context.onImageRetained($0, 1) }
+            )
         }
-    }
-
-    /// この枠が右クリックの相手か(枠を描く)。本は、右クリックした本が選択の中なら選んだ本の全部(`contextTargets`)。
-    /// 束の右クリックは選択に関係なくその束だけが相手。
-    private func isContextTarget(_ item: SmartGridItem) -> Bool {
-        // 束は選択に入っていても、右クリックした本の組には枠を描かない(束は 1 つずつの相手)。
-        guard case .book = item else { return contextHighlight.highlightedRowID == item.id }
-        return state.selection.isContextTarget(item.id, highlighted: contextHighlight.highlightedRowID)
+        switch item {
+        case .book(let book):
+            SmartBookCell(
+                book: book, width: state.coverSize, style: style(book, context.isContextTarget), showsAuthorOnly: state.showsAuthorOnly
+            )
+                .onTapGesture(perform: context.onClick)
+                .contextMenuHover(id: item.id, in: context.contextHighlight)
+                // Finder などへ運ぶと本がコピーされる(2026-09-23。HomeBookTransfer.swift の冒頭)。
+                .homeBookDragSource { beginDrag(from: item) }
+                .contextMenu {
+                    MenuNodeItems(nodes: contextMenu(
+                        clicked: item, isSingle: state.selection.isSingleContextTarget(clicked: item, among: state.gridItems),
+                        targets: { state.contextTargets(for: item) }))
+                }
+        case .group(let grouping, let name, let books):
+            // 束の右クリックは選択に関係なくその束だけが相手(選択に入っていても、右クリックした本の組には枠を描かない)。
+            SmartGroupCell(
+                grouping: grouping, name: name, books: books, width: state.coverSize,
+                style: style(books.first, context.contextHighlight.highlightedRowID == item.id)
+            )
+                .onTapGesture(perform: context.onClick)
+                .contextMenuHover(id: item.id, in: context.contextHighlight)
+                .contextMenu { MenuNodeItems(nodes: contextMenu(clicked: item, isSingle: true, targets: { [item] })) }
+        }
     }
 
     /// 枠を開く: 本は開き、束はその中へ。
@@ -1434,80 +1222,12 @@ struct SmartLibraryContent: View {
         }
     }
 
-    /// Return / ⌘↓。開けるのは 1 つだけ選んでいるとき(複数のときに 1 つだけ開くと、どれが開いたのか読めない)。
-    private func openSelection() {
-        let items = state.selectedItems
-        guard !items.isEmpty else { return }
-        guard items.count == 1, let item = items.first else {
-            UserFeedback.beep()
-            return
-        }
-        activate(item)
-    }
-
-    private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        guard let command = HomeGridInteraction.keyCommand(
-            key: press.key, characters: press.characters, modifiers: press.modifiers
-        ) else { return .ignored }
-        let columns = measuredColumns
-        var target: String?
-        switch command {
-        case .open:
-            openSelection()
-        case .leave:
-            // 束から出る(焦点がグリッドにあるときだけ。見出しの戻るボタンのコメント、監査 SL-5)。
-            guard state.openedGroup != nil else { return .ignored }
-            state.openedGroup = nil
-        case .move(let direction, let extending):
-            target = state.moveSelection(direction, extending: extending, columns: columns.count)
-        case .jump(let kind, let extending):
-            target = state.jumpSelection(kind.gridJump(step: pageStep(columns: columns)), extending: extending)
-        case .typeSelect(let characters):
-            target = state.typeSelect(characters)
-        }
-        if let target { reveal(Reveal(id: target)) }
-        return .handled
-    }
-
-    /// PageUp / PageDown で動く件数(1 画面の行数 × 列数)。
-    private func pageStep(columns: FixedGridColumns) -> Int {
-        (scrollTracker.rowsPerPage(rowCount: columns.rows(forItemCount: state.gridItems.count)) ?? 1) * columns.count
-    }
-
-    /// 枠を見える位置へ(見えていれば動かさない。はみ出していればそのぶんだけ。アニメーションはしない ―― 矢印キーを
-    /// 押し続けたときに追いつかない)。寸法をまだ実測していなければ、届いたときにやり直す。
-    ///
-    /// 束から出たとき(`SmartLibraryViewState.RevealRequest`)は、`restoringY` があれば先にその位置へ置いたとして
-    ///   測り、見えていなければ中央へ寄せる(1 回の scrollTo で。2026-11-29 ―― 以前は束の中の位置のまま最小限に動かしたので、
-    ///   出てきた束がグリッドの一番下に来ていた)。`centered` でなければ最小限(矢印キーなど)。
-    private func reveal(_ request: Reveal) {
-        guard let index = state.gridItems.firstIndex(where: { $0.id == request.id }) else {
-            pendingReveal = nil
-            return
-        }
-        let columns = measuredColumns
-        let row = index / columns.count
-        let rows = columns.rows(forItemCount: state.gridItems.count)
-        var target: CGFloat?
-        if let restoringY = request.restoringY {
-            // 寸法が今の並びのものになるまで待つ(保留の旗が立ち、次の実測でやり直す)。
-            if let base = scrollTracker.scrollOffsetIfReady(restoringY, rowCount: rows) {
-                target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: .centerIfHidden, fromOffset: base) ?? base
-            }
-        } else {
-            target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rows, mode: request.centered ? .centerIfHidden : .minimal)
-        }
-        scrollTracker.scroll($scrollPosition, to: target)
-        let pending = scrollTracker.hasPendingReveal ? request : nil
-        if pendingReveal != pending { pendingReveal = pending }
-    }
-
     /// 「本の書き出し」▸ 形式。
     private func startExport(_ book: SmartBook, format: BookExportFormat) {
         guard exportRequest == nil else { return }
         withResolvedURL(for: book) { [weak appState] url in
             guard let appState else { return }
-            BookExportRequest.presentFromHome(
+            BookExportRequest.present(
                 $exportRequest, at: url, bookID: book.id, format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
         }
@@ -1519,7 +1239,12 @@ struct SmartLibraryContent: View {
     /// 1 冊を相手にする操作(開く・ファイルブラウザで表示・メタデータの編集)は、複数が相手のあいだ淡色にする
     /// (コレクションの中のカバーと同じ。押せてしまうと、どの 1 冊に効くのか画面から読めない)。
     /// 「情報を見る」はファイルブラウザの右クリックと同じ Finder の情報ウインドウ(2026-09-22、利用者の指示)。
-    private func contextMenu(clicked: SmartGridItem, targets: [SmartGridItem]) -> [MenuNode] {
+    ///
+    /// 相手の全部(`targets`)は**押したときに求める**。グリッドのメニューの中身はセルの body と一緒に組まれるので、組むときに求めると
+    /// すべて選択の後は見えているセルの数 × 全冊の絞り込みになった(2026-12-28。コレクションの中は 2026-10-05 に直してあった)。
+    private func contextMenu(
+        clicked: SmartGridItem, isSingle: Bool, targets: @escaping @MainActor () -> [SmartGridItem]
+    ) -> [MenuNode] {
         let locale = locale
         func title(_ key: String.LocalizationValue) -> String { locale.text(key) }
         if case .group(let grouping, let name, let books) = clicked {
@@ -1529,11 +1254,10 @@ struct SmartLibraryContent: View {
             if grouping == .series, let first = books.first { nodes.append(.item(title: title("Open First Volume")) { open(first) }) }
             return nodes
         }
-        let books = Self.books(in: targets)
-        guard let book = books.first else { return [] }
-        // 「1 つだけ」は束も数えて決める(2026-10-04、監査 SL-11。以前は本だけを数え、本と束をまとめて選ぶと、インスペクタは
+        guard case .book(let book) = clicked else { return [] }
+        let books = { @MainActor in Self.books(in: targets()) }
+        // 「1 つだけ」(`isSingle`)は束も数えて決める(2026-10-04、監査 SL-11。以前は本だけを数え、本と束をまとめて選ぶと、インスペクタは
         // 「2 項目」なのに「開く」「メタデータの編集…」が 1 冊に効いた)。
-        let isSingle = targets.count == 1 && books.count == 1
         var nodes: [MenuNode] = [
             .item(title: title("Open"), isEnabled: isSingle) { open(book) },
             .separator,
@@ -1553,13 +1277,14 @@ struct SmartLibraryContent: View {
                 let libraries = CollectionMenuLibrary.libraries(
                     in: collectionStore, sort: home.collectionSort, locale: locale, cache: &collectionMenuCache.cache
                 )
-                let creation = CollectionMenuLibrary.createMenuNodes(for: libraries) { createCollection(from: books, libraryID: $0) }
+                let creation = CollectionMenuLibrary.createMenuNodes(for: libraries) { createCollection(from: books(), libraryID: $0) }
                 nodes += [
                     creation.map { .submenu(title: title("Create Collection"), children: $0) }
-                        ?? .item(title: title("Create Collection")) { createCollection(from: books, libraryID: nil) },
+                        ?? .item(title: title("Create Collection")) { createCollection(from: books(), libraryID: nil) },
                     .submenu(title: title("Add to Collection"), children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: locale) { [weak appState] collectionID in
                         // 同じ本が既に入っていれば足さない(CollectionStore.add)。何が入ったかを短く知らせる。
                         guard allowsCollections else { return }
+                        let books = books()
                         withResolvedURLs(for: books) { [collectionAdding, weak appState] urls in
                             // 見つからなかった本の知らせを、登録の結果で消さない。
                             let skipped = urls.count < books.count ? appState?.viewerNotice?.message : nil
@@ -1578,15 +1303,15 @@ struct SmartLibraryContent: View {
         }
         nodes += [
             .separator,
-            .item(title: title("Copy")) { copy(books) },
+            .item(title: title("Copy")) { copy(books()) },
             .separator,
-            .item(title: title("Show in Finder")) { showInFinder(books) },
+            .item(title: title("Show in Finder")) { showInFinder(books()) },
         ]
         if revealInFileBrowser.isFeatureEnabled {
             nodes.append(.item(title: title("Show in File Browser"), isEnabled: isSingle) { showInFileBrowser(book) })
         }
         nodes += [
-            .item(title: title("Get Info")) { getInfo(books) },
+            .item(title: title("Get Info")) { getInfo(books()) },
             .separator,
             // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
             .item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle) { editMetadata(book) },
@@ -1737,7 +1462,7 @@ struct SmartLibraryContent: View {
                 state.openedGroup = nil
                 return true
             },
-            menu: contextMenu(clicked:targets:),
+            menu: { clicked, targets in contextMenu(clicked: clicked, isSingle: targets.count == 1, targets: { targets }) },
             onCopy: { items in copy(items) },
             onDragBegan: { [weak appState] urls in HomeBookDragTracker.begin(urls, from: appState) }
         )
@@ -1793,7 +1518,7 @@ private struct SmartCoverStyle {
     let isContextTarget: Bool
     /// 作った表紙をディスクキャッシュへ書くか(シークレットウインドウは false。FileBrowserThumbnailProvider の型コメント)。
     let savesToDisk: Bool
-    /// 表紙の絵をセルが持ったときに呼ぶ(グリッドの帳簿。SmartLibraryContent.cellImageBudget)。
+    /// 表紙の絵をセルが持ったときに呼ぶ(グリッドの帳簿。HomeShelfGrid.cellImageBudget)。
     let onImageRetained: (CGImage) -> Void
 }
 
@@ -1852,7 +1577,7 @@ private struct SmartBookCell: View {
 }
 
 /// 表紙の下の文字。**いつも 2 行ぶんの高さを取る**(2026-09-22): グリッドの行の高さが揃っていないと、キー操作で選んだ枠の
-/// 行の位置を実測から割り出せない(`SmartLibraryContent.reveal`)。StackNest も同じ理由で文字の高さを固定している。
+/// 行の位置を実測から割り出せない(`HomeShelfGrid.reveal`)。StackNest も同じ理由で文字の高さを固定している。
 /// 中身が 1 行なら上に寄せる。
 private struct SmartCaptionLines<Content: View>: View {
     let fontSize: CGFloat
@@ -1881,8 +1606,7 @@ private struct SmartCaptionLines<Content: View>: View {
 /// ので、描くのは表紙と同じ `SmartBookThumbnail`(`stack`)。下の文字はシリーズ名と著者(冊数はバッジにあるので書かない。
 /// 2026-09-22、利用者の指示)。押すと束の中の本が並ぶ(SmartLibraryViewState.openedGroup)。
 ///
-/// 著者の束(2026-09-22)も同じ形。下の文字は著者名と、2 行目にその著者のシリーズ(1 つならその名前、複数なら
-/// 「N シリーズ」、シリーズの無い本だけなら出さない)。
+/// 著者の束(2026-09-22)も同じ形。下の文字は著者名だけ(`subtitle`)。
 private struct SmartGroupCell: View {
     let grouping: SmartGrouping
     let name: String
@@ -1983,23 +1707,11 @@ private struct SmartBookThumbnail: View {
         let shape = RoundedRectangle(cornerRadius: CollectionCoverThumbnail.cornerRadius(forWidth: width), style: .continuous)
         ZStack(alignment: style.shape.uncroppedAlignment) {
             if let image = displayedImage {
-                // この表紙に実際に使う合わせ方(枠が無ければ nil = 切らずに収める)。
-                let mode = frameAspect.map {
-                    style.fit.resolved(imageAspect: image.aspectRatio, frameAspect: $0)
-                }
-                let cropAspect = mode == .crop ? frameAspect : nil
-                let padding = mode == .pad ? frameAspect.map { (aspect: $0, color: appearance.effectiveSmartLibraryCoverMargin) } : nil
-                // 絵を描く大きさ(紙とバッジをこの大きさに合わせる)。切らないなら絵を枠に収めた大きさ、切るならその比の枠。
-                let box = CGSize(width: width, height: height)
-                let size = CoverImageResolver.fittedSize(aspect: cropAspect ?? padding?.aspect ?? image.aspectRatio, in: box)
-                // 切るのは表示のたび(ライブラリのカバーと同じ。CoverImageResolver.cropped のコメント)。CGImage の切り出しは
-                // 画素を写さないので軽い。切った後の端数は下の .fill と枠で吸収する。
-                let drawn = cropAspect.map { held.cropped(image, to: $0, anchor: style.cropAnchor) } ?? image
-                ZStack {
-                    // 余白を付けるときは枠を余白の色で塗る(ライブラリの CollectionCoverThumbnail と同じ見た目)。
-                    if let padding { padding.color }
-                    Image.artwork(drawn, cropAspect == nil ? .fit : .fill)
-                }
+                // 絵を描く大きさ(紙とバッジをこの大きさに合わせる)。枠の比が無ければ、絵を枠に収めた大きさ。
+                let size = CoverImageResolver.fittedSize(
+                    aspect: frameAspect ?? image.aspectRatio, in: CGSize(width: width, height: height))
+                held.artwork(image, in: frameAspect, fit: style.fit, anchor: style.cropAnchor,
+                             margin: appearance.effectiveSmartLibraryCoverMargin)
                     .frame(width: size.width, height: size.height)
                     .clipShape(shape)
                     .shadow(color: .black.opacity(0.3), radius: 1.5, y: 0.5)
@@ -2032,7 +1744,10 @@ private struct SmartBookThumbnail: View {
         // 全セルが頼み直して使い捨ての CGImage を作り、帳簿(LazyCellImageBudget)に積んでグリッドの作り直しを呼び込んでいた。
         // 段が同じなら持っている絵を縮めて描けば足りる(`.resizable()`)。小さくする方向でも引き直さない(`load`)。
         .task(id: "\(contentKey)|\(Int(pixelSize))") {
-            await load(pixelSize: pixelSize, contentKey: contentKey)
+            if let failed = await held.loadThumbnail(
+                contentKey, of: entry, kind: thumbnailKind, tier: pixelSize, from: thumbnails, savesToDisk: style.savesToDisk,
+                knownKey: book.thumbnailKey, onRetained: style.onImageRetained
+            ) { didFail = failed }
         }
     }
 
@@ -2101,18 +1816,4 @@ private struct SmartBookThumbnail: View {
         }
     }
 
-    private func load(pixelSize: CGFloat, contentKey: String) async {
-        let entry = entry
-        guard let kind = thumbnailKind else {
-            didFail = true
-            return
-        }
-        // 探したときに記録した鍵で引く(ネットワークの本でもファイルを読みに行かずに、保存してある表紙が出る)。
-        let isLoaded = await held.load(contentKey, tier: pixelSize, onRetained: style.onImageRetained) {
-            await thumbnails.thumbnail(for: entry, kind: kind, pixelSize: pixelSize, savesToDisk: style.savesToDisk,
-                                       knownKey: book.thumbnailKey)?.makeImage()
-        }
-        guard !Task.isCancelled else { return }  // 印は、代わりに始まった読み込みのもの
-        didFail = !isLoaded && held.image == nil
-    }
 }

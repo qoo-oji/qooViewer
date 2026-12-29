@@ -13,35 +13,51 @@ struct HomeShelfCellContext {
     let onImageRetained: (CGImage, Int) -> Void
 }
 
-/// 本棚の 2 画面(コレクションの一覧・コレクションの中)のグリッド(2026-12-20)。
+/// ホームの表紙のグリッド(コレクションの一覧・コレクションの中・スマートライブラリ。2026-12-20、スマートライブラリは 2026-12-28 から)。
 ///
-/// 列の割り付け・余白から引く帯・焦点・クリックとキー・ピンチとホイール・位置の復元・画面外のセルの帳簿は 2 つの画面で同じなので、
+/// 列の割り付け・余白から引く帯・焦点・クリックとキー・ピンチとホイール・位置の復元・画面外のセルの帳簿はどの画面でも同じなので、
 /// ここに 1 つだけ置く。画面ごとに違うのは、並ぶもの・大きさ・セルの中身と、開く・Delete・出るときに何をするかだけ。
-/// スマートライブラリのグリッドは、行の位置の追い方(`PanelListScrollTracker`。束の出入りで元の位置へ戻す)が違うので別に持ち、
-/// クリックとキーの読み方(`HomeGridInteraction`)だけを共有する。
-struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
-    @ObservedObject var state: WelcomeLibraryState
+///
+/// - **キーは動かないグリッドの外枠で受ける**(ShelfRow が踏んだ罠: 使い回されるセルに焦点を持たせると、セルが手放された時点で
+///   キーの行き先が消え、矢印キーを押し続けると止まる)。外枠は `.id` の外なので作り直されない
+/// - スクロールは選択から一方向だけ(`reveal`)。行の位置を実測から割り出せるよう、1 つの画面のセルの高さは揃えておくこと
+struct HomeShelfGrid<Owner: ObservableObject, Row: Identifiable, Cell: View>: View where Row.ID: Sendable {
+    /// 項目の大きさの持ち主。
+    @ObservedObject var state: Owner
+    /// 焦点のやり取りの相手(左ペインの一覧・インスペクタ)。
+    @ObservedObject var home: WelcomeLibraryState
     /// いま出ているもの(検索で絞り込んだ後)。全選択・帯・キーの対象はすべてこれ ―― 見えていないものに手を出さない決まり。
     let rows: [Row]
-    @Binding var selection: GridSelection<UUID>
+    /// `rows` の識別子(並びの順)。10 万件でも操作のたびに作り直さないよう、控えを持つ画面は控えを渡す。
+    let order: () -> [Row.ID]
+    @Binding var selection: GridSelection<Row.ID>
     /// 1 項目の幅(スライダーの値。ピンチでも変わる)とその範囲。
-    let size: ReferenceWritableKeyPath<WelcomeLibraryState, CGFloat>
+    let size: ReferenceWritableKeyPath<Owner, CGFloat>
     let sizeRange: ClosedRange<CGFloat>
     /// 1 項目のおおよその高さ(下の文字を含み、行間を含まない)。
     let itemHeight: CGFloat
-    /// 項目の間隔。
-    let spacing: CGFloat
+    /// 行の位置を実測から割り出す控え。グリッドの外周の余白と項目の間隔もこれが持つ。
+    @State var scrollTracker: PanelListScrollTracker
     /// 1 項目が持つカバーの数(札なら中のカバーの数)。
     var cellsPerItem = 1
     /// 画面外に残ってよいカバーの総量の帳簿。
     var cellImageBudget: LazyCellImageBudget.ViewState
-    /// 位置の控えの鍵(`WelcomeLibraryState.scrollKey`)。**並ぶものが総入れ替えになる場面で変わる**ので、作り直しの鍵にも使う。
+    let scrollMemory: HomeScrollMemory
+    /// 位置の控えの鍵(`WelcomeLibraryState.scrollKey`・`SmartLibraryViewState.scrollKey`)。**並ぶものが総入れ替えになる場面で変わる**ので、作り直しの鍵にも使う。
     let scrollKey: String
+    /// 「この枠を見せて」の頼み(画面の外から選び直したとき)。
+    var revealRequest: GridRevealRequest<Row.ID>?
+    /// 進んだら先頭へ戻す(絞り込み・並べ替え・場面を変えた)。渡す画面は場面が変わっても先頭から出すので、控えの位置へは戻さない。
+    var scrollResetSerial: Int?
     /// 頭文字(type-select)で見る名前。
     let name: (Row) -> String
     let open: (Row) -> Void
-    /// Delete(⌫ / ⌦)。断るときは呼ばれた側が鳴らす。
-    let delete: () -> Void
+    /// 右クリックの相手の控え(`SidePanelContextMenuHighlight` の文字列)を、並びの識別子に読む。
+    let rowID: (String) -> Row.ID?
+    /// Delete(⌫ / ⌦)。断るときは呼ばれた側が鳴らす。nil なら受けない。
+    var delete: (() -> Void)?
+    /// Tab で左ペインの一覧へ焦点を移す(ファイルブラウザのツリー ⇄ 一覧と同じ。2026-12-05)。false なら標準のキーの巡回へ渡す。
+    var tabMovesToSidebar = false
     /// Esc・⌘↑(入れ物から出る)。nil ならいちばん外側で、Esc は検索欄などへ渡す。
     var leave: (() -> Void)?
     @ViewBuilder let cell: (Row, HomeShelfCellContext) -> Cell
@@ -61,13 +77,17 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
     /// 頭文字で選ぶ(type-select)の入力の控え。
     @State private var typeSelect = TypeSelect()
 
-    /// グリッドの外周の余白。
-    private var padding: CGFloat { 24 }
-
-    /// グリッドの作り直しの鍵(下の`.id`とマーキーの控えの捨て方の両方が使う)。
-    private var gridID: String { "\(scrollKey)-\(cellImageBudget.epoch)" }
+    /// グリッドのスクロール位置。選んだ枠を見える位置へ動かすときは、行の位置を実測から割り出して pt で渡す
+    /// (`PanelListScrollTracker` の型コメント: Lazy コンテナの `scrollTo(id:anchor:)` は遠い行へ届かない)。
+    @State private var scrollPosition = ScrollPosition()
+    /// いまの一覧に最初の位置を渡し終えた場面(`startingY`)。
+    @State private var placedKey: String?
+    /// 寸法を実測する前に頼まれた「見せる」相手(実測が届いたらやり直す)。
+    @State private var pendingReveal: GridRevealRequest<Row.ID>?
 
     private var itemWidth: CGFloat { state[keyPath: size] }
+    private var spacing: CGFloat { scrollTracker.rowSpacing }
+    private var padding: CGFloat { scrollTracker.verticalPadding }
 
     private func columns(in width: CGFloat) -> FixedGridColumns {
         FixedGridColumns(availableWidth: width, itemWidth: itemWidth, spacing: spacing, padding: padding)
@@ -79,10 +99,11 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
         // gridSizeは最初のフレームでは0で、1列で描いてから並び直すのが見えてしまう。
         GeometryReader { proxy in
             let columns = columns(in: proxy.size.width)
+            let highlighted = contextHighlight.highlightedRowID.flatMap(rowID)
             ScrollView {
                 LazyVGrid(columns: columns.gridItems(alignment: .top), spacing: spacing) {
                     ForEach(rows) { row in
-                        cell(row, context(for: row))
+                        cell(row, context(for: row, highlighted: highlighted))
                             // 帯の当たり判定に使う高さを知らせる(MarqueeSelection参照)。
                             .marqueeCell(in: marquee)
                     }
@@ -100,26 +121,51 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
                     marquee,
                     isEnabled: true,
                     minimumHeight: gridSize.height,
-                    selection: $selection.members,
-                    order: { rows.map(\.id) }, columns: columns, padding: padding,
+                    selection: Binding { selection.ids } set: { selection.set($0, cursor: selection.cursor, order: order()) },
+                    order: order, columns: columns, padding: padding,
                     mode: .replacing,
                     onBackgroundClick: {
                         selection.clear()
                         isFocused = true
                     }
                 )
-                // 作り直しの鍵は2つ。
-                //
-                // - `epoch` … 画面外セルの保持物をまとめて手放すため(LazyCellImageBudgetの型コメント参照)
-                // - `scrollKey` … ライブラリ・コレクションを切り替えたときに、**前のカバーを手放す**
-                //   ため。Lazyコンテナは ForEach の中身が総入れ替えになっても前に作ったセルを
-                //   解放しない(型コメントと同じ話)ので、切り替えるたびに前の棚のぶんが
-                //   `cellImageBudget` に乗ったまま積み上がる。並ぶものが全部変わる場面なので、
-                //   ここで作り直して失うものは無い。
-                .id(gridID)
+                // 画面外セルの保持物をまとめて手放すための作り直しの鍵(LazyCellImageBudgetの型コメント参照)。
+                .id(cellImageBudget.epoch)
             }
-            // 本を開いて戻ってきた・コレクションから一覧へ戻ったときは、離れたときの位置から(2026-09-27。HomeScrollMemory)。
-            .homeScrollRestoration(state.scrollMemory, key: scrollKey)
+            .scrollPosition(Binding {
+                placedKey == scrollKey ? scrollPosition : ScrollPosition(y: startingY(in: proxy.size))
+            } set: { scrollPosition = $0 })
+            // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker)。
+            .onPanelListScroll { newValue in
+                // 位置を控える(HomeScrollMemory)。中身の高さが 0 の実測(捨てる途中)は見ない。
+                if newValue.contentHeight > 0 { scrollMemory.save(CGPoint(x: 0, y: newValue.offsetY), for: scrollKey) }
+                #if DEBUG
+                scrollTracker.columns = columns.count
+                scrollMemory.debugGridTracker = scrollTracker
+                if scrollTracker.debugScrollTo == nil {
+                    scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
+                }
+                #endif
+                if scrollTracker.update(newValue, rowCount: columns.rows(forItemCount: rows.count)), pendingReveal != nil {
+                    // 並べている途中の scrollTo は無視されることがあるので、並べ終えた次の回に動かす(2026-12-28 の実機: 束から
+                    // 出たとき、ときどき先頭のままだった)。
+                    DispatchQueue.main.async { if let pendingReveal { reveal(pendingReveal) } }
+                }
+            }
+            .onAppear {
+                let y = startingY(in: proxy.size)
+                scrollPosition = ScrollPosition(y: y)
+                placedKey = scrollKey
+                pendingReveal = nil
+                // 作った時に渡した位置は、SwiftUI が持ち続ける: 中身がそこまで届かなくても・後から短くなっても直らず、何も描かれない
+                // ことがあった。置いた後に同じ位置へ動かし直すと手放し、届く所に収まる(2026-12-28 のレビュー。試験で測った)。
+                DispatchQueue.main.async { scrollPosition.scrollTo(y: y) }
+            }
+            // 場面(ライブラリ・コレクション・棚・束)が変わったら ScrollView ごと作り直す(2026-12-28、利用者の報告と実機)。
+            // - 最初の位置(`startingY`)を渡せるのは作った時だけ。後から動かすと、先頭のコマが見える
+            // - 同じ ScrollView のまま中身が短くなると、SwiftUI の覚えている位置だけが中身の下端より下に残り、何も描かれないことがあった
+            // - Lazy コンテナは中身が総入れ替えになっても前に作ったセルを手放さないので、前の場面のカバーもここで手放す
+            .id(scrollKey)
         }
         // ピンチで大きさを変える(ユーザー要望 2026-09-13。ページ一覧パネルと同じ操作)。
         .welcomeGridPinch(scrollBox: marquee.scrollBox, resizing: state, size, in: sizeRange)
@@ -133,18 +179,22 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
             proxy.size
         } action: { size in
             gridSize = size
+            // 列の数はこの寸法から割り出す。寸法より先に届いた「見せて」は、寸法が決まってからやり直す。
+            if let pendingReveal { reveal(pendingReveal) }
         }
-        // キーは動かない外枠で受ける(セルに焦点を持たせると、Lazy なセルが手放されたときに行き先が消える ――
-        // SmartLibraryPane.grid と同じ)。焦点の枠は描かない(選択の枠がある)。
+        // 焦点の枠は描かない(選択の枠がある)。
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
+        .onChange(of: isFocused) { _, focused in
+            if focused { home.hasFocusedShelfGrid = true }
+        }
         .onKeyPress(phases: [.down, .repeat]) { press in
             handleKey(press)
         }
         // 「編集」▸「すべてを選択」(⌘A)。いま出ているぶんだけ。
         .onCommand(#selector(NSResponder.selectAll(_:))) {
-            selection.selectAll(order: rows.map(\.id))
+            selection.selectAll(order: order())
         }
         // 選び直したら(帯・全選択も)、そのままキーが効くようにグリッドへ焦点を移す。
         // 右クリックの「メタデータの編集…」で選び直したときは移さない(インスペクタの題の欄が焦点を取る。2026-09-30)。
@@ -152,25 +202,65 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
             // 左の一覧にキーの行き先が在る間は取らない(左の矢印キーで移ってきたとき)。ただし**帯を引いて選んでいる最中**
             // (マウスのボタンを押したまま選択が変わった)なら取る ―― 左の行を押して入った後に帯で選ぶと、Delete・矢印・⌘A が
             // 左の一覧へ行ったままだった(15 回目のコードレビュー)。
-            let isMarqueeing = NSEvent.pressedMouseButtons & 1 != 0
-            if !ids.isEmpty, !state.isInspectorTakingFocus(), !state.isCollectionSidebarFocused || isMarqueeing {
-                isFocused = true
-            }
+            if !ids.isEmpty, mayTakeFocus(isMarqueeing: NSEvent.pressedMouseButtons & 1 != 0) { isFocused = true }
         }
-        // 画面に出たらキーの行き先にする(コレクションへ入った・一覧へ戻った直後から矢印キー・Return・⌘↑ が効くように。
-        // Finder がウインドウの一覧に焦点を置くのと同じ)。
-        // 左の一覧を矢印キーで動かして入ってきたときは取らない(WelcomeLibraryState.isCollectionSidebarFocused)。
-        .onAppear { if !state.isCollectionSidebarFocused { isFocused = true } }
+        .onAppear {
+            // 画面に出たらキーの行き先にする(コレクションへ入った・一覧へ戻った直後から矢印キー・Return・⌘↑ が効くように。
+            // Finder がウインドウの一覧に焦点を置くのと同じ)。
+            if mayTakeFocus() { isFocused = true }
+        }
+        .onChange(of: revealRequest) { _, request in
+            if let request { reveal(request) }
+        }
+        // 絞り込み・検索・並べ替え・棚・束ね方を変えたら先頭から。
+        .onChange(of: scrollResetSerial) { _, _ in
+            pendingReveal = nil
+            scrollPosition.scrollTo(edge: .top)
+        }
         // 左の一覧で Tab を押した(焦点をこちらへ)。
-        .onChange(of: state.collectionContentFocusSerial) { _, _ in isFocused = true }
+        .onChange(of: home.collectionContentFocusSerial) { _, _ in isFocused = true }
     }
 
-    private func context(for row: Row) -> HomeShelfCellContext {
+    /// 利用者がグリッドを触っていないのに、キーの行き先をこちらへ移してよいか。左の一覧を矢印キーで動かしているとき・文字を
+    /// 打っているとき(検索で一覧が空になってから出直すと、このグリッドは作り直される)・インスペクタが題の欄へ焦点を渡すとき
+    /// (右クリックの「メタデータの編集…」。2026-09-30)は取らない。
+    ///
+    /// ウインドウが開くと、macOS が検索欄へ焦点を入れる。グリッドがまだ一度も焦点を持っておらず、欄も空なら、利用者が打っているの
+    /// ではないので取る(2026-12-28 の実機: 起動の直後、矢印キーが検索欄へ行ったままだった)。
+    private func mayTakeFocus(isMarqueeing: Bool = false) -> Bool {
+        let isTyping = QooViewerApp.isEditingText
+            && (home.hasFocusedShelfGrid || (NSApp.keyWindow?.firstResponder as? NSTextView)?.string.isEmpty == false)
+        return !home.isInspectorTakingFocus() && (isMarqueeing || !home.isCollectionSidebarFocused && !isTyping)
+    }
+
+    /// 作り直した一覧を、最初のコマから見せる位置。離れたときの位置(本を開いて戻った・リストから切り替えた・一覧へ戻った)。控えが
+    /// 無ければ先頭から。先頭では選んでいる枠が見えないなら、その枠が中央に来る所(行の高さは見積もりでよい ―― 見えれば足りる)。
+    ///
+    /// 先頭から見せる画面(`scrollResetSerial`)の中で場面が変わったときは、選んでいるものが残っていても先頭から。束から出たとき
+    /// (`revealRequest`)だけ、入る前の位置から測って同じように見せる。
+    private func startingY(in size: CGSize) -> CGFloat {
+        var base: CGFloat = 0
+        if placedKey != nil, scrollResetSerial != nil {
+            guard let revealRequest else { return 0 }
+            base = revealRequest.restoringY ?? 0
+        } else if let saved = scrollMemory.peek(for: scrollKey)?.y, saved > 0.5 {
+            return saved
+        }
+        guard let index = selection.isEmpty ? nil : selection.currentIndex(in: order()) else { return base }
+        let columns = columns(in: size.width)
+        let pitch = itemHeight + spacing
+        let top = padding + CGFloat(index / columns.count) * pitch
+        return PanelListScrollTracker.Metrics(
+            offsetY: base, visibleHeight: size.height,
+            contentHeight: padding * 2 - spacing + CGFloat(columns.rows(forItemCount: rows.count)) * pitch
+        ).offsetToReveal(top: top, bottom: top + itemHeight, mode: .centerIfHidden) ?? base
+    }
+
+    private func context(for row: Row, highlighted: Row.ID?) -> HomeShelfCellContext {
         HomeShelfCellContext(
             isSelected: selection.contains(row.id),
             isFocused: isFocused,
-            isContextTarget: selection.isContextTarget(
-                row.id, highlighted: contextHighlight.highlightedRowID.flatMap(UUID.init(uuidString:))),
+            isContextTarget: selection.isContextTarget(row.id, highlighted: highlighted),
             contextHighlight: contextHighlight,
             onClick: { clicked(row) },
             onImageRetained: { image, count in
@@ -196,29 +286,29 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
         isFocused = true
         switch HomeGridInteraction.currentClickAction(opensWithSingleClick: preferences.homeOpensWithSingleClick) {
         case .open: open(row)
-        case .select(let click): selection.click(row.id, click, order: rows.map(\.id))
+        case .select(let click): selection.click(row.id, click, order: order())
         case .ignore: break
         }
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
         let plain = press.modifiers.isDisjoint(with: [.command, .option, .control, .shift])
-        // Tab は左ペインの一覧へ焦点を移す(ファイルブラウザのツリー ⇄ 一覧と同じ。2026-12-05)。⇧Tab は受けない(標準のキーの
+        // ⇧Tab は受けない(標準のキーの
         // 巡回へ渡す。Tab を全部ここで取ると、検索欄やインスペクタの欄へキーで行けなくなる ―― 8 回目のコードレビュー)。
-        if press.key == .tab, plain {
-            state.requestCollectionSidebarFocus()
+        if tabMovesToSidebar, press.key == .tab, plain {
+            home.requestCollectionSidebarFocus()
             return .handled
         }
-        if HomeGridInteraction.isDelete(press.key), plain {
+        if let delete, HomeGridInteraction.isDelete(press.key), plain {
             delete()
             return .handled
         }
         guard let command = HomeGridInteraction.keyCommand(
             key: press.key, characters: press.characters, modifiers: press.modifiers
         ) else { return .ignored }
-        let order = rows.map(\.id)
+        let order = order()
         let columnCount = columns(in: gridSize.width).count
-        var target: UUID?
+        var target: Row.ID?
         switch command {
         case .open:
             let selected = rows.filter { selection.contains($0.id) }
@@ -235,42 +325,50 @@ struct HomeShelfGrid<Row: Identifiable, Cell: View>: View where Row.ID == UUID {
         case .move(let direction, let extending):
             target = selection.move(direction, extending: extending, order: order, columns: columnCount)
         case .jump(let kind, let extending):
-            target = selection.jump(kind.gridJump(step: rowsPerPage * columnCount), extending: extending, order: order)
+            // 裏の `NSScrollView` とセルの高さから、いまの値で測る(`scrollTracker` は寸法が変わったときしか測り直さないので、全部が
+            // 画面に収まる一覧の行が増えただけでは古いまま)。
+            let rowsPerPage = ScrollViewBounds(marquee.scrollBox.scrollView).map {
+                PanelListScrollTracker.Metrics($0).rowsPerPage(pitch: max(1, marquee.cellHeight + spacing), spacing: spacing)
+            }
+            let step = (rowsPerPage ?? 1) * columnCount
+            target = selection.jump(kind.gridJump(step: step), extending: extending, order: order)
         case .typeSelect(let characters):
-            let current = selection.cursor.flatMap { order.firstIndex(of: $0) }
-            if let index = typeSelect.match(characters, names: rows.map(name), current: current) {
+            if let index = typeSelect.match(characters, count: rows.count, current: selection.currentIndex(in: order),
+                                            name: { name(rows[$0]) }) {
                 selection.select(order[index])
                 target = order[index]
             }
         }
-        if let index = target.flatMap({ order.firstIndex(of: $0) }) { reveal(row: index / columnCount) }
+        if let target { reveal(GridRevealRequest(id: target, centersIfHidden: false)) }
         return .handled
     }
 
-    /// 実際のセルの高さと、裏の `NSScrollView`(帯の `MarqueeSelection` が控えているもの)。
+    /// 枠を見える位置へ(見えていれば動かさない。アニメーションはしない ―― 矢印キーを押し続けたときに追いつかない)。寸法をまだ
+    /// 実測していなければ、届いたときにやり直す。
     ///
-    /// **どのセルも同じ高さ**(タイルは札 + 名前 1 行、コレクションの中はカバー + 文字 0〜1 行で、1 つの画面の中では揃う)なので、
-    /// 行の位置は「外周の余白 + 行 × (セルの高さ + 行間)」で決まる。セルの高さは作られたセルが知らせたもの(Lazy なので、
-    /// 行き先のセルはまだ作られていないことがある)。
-    private var measuredRows: (cellHeight: CGFloat, bounds: ScrollViewBounds)? {
-        guard marquee.cellHeight > 0, let bounds = ScrollViewBounds(marquee.scrollBox.scrollView) else { return nil }
-        return (marquee.cellHeight, bounds)
-    }
-
-    /// 選んだ枠を見える位置へ送る。見えていれば動かさず、はみ出したぶんだけ動かす(スマートライブラリと同じ)。
-    private func reveal(row: Int) {
-        guard let (cellHeight, bounds) = measuredRows else { return }
-        // 上下の余白ごと見せる。
-        let top = CGFloat(row) * (cellHeight + spacing)
-        if let y = PanelListScrollTracker.Metrics(bounds)
-            .offsetToReveal(top: top, bottom: top + cellHeight + padding * 2, mode: .minimal) {
-            bounds.scroll(to: CGPoint(x: bounds.position.x, y: y))
+    /// 束から出たときは、`restoringY` があれば先にその位置へ置いたとして測り、見えていなければ中央へ寄せる(1 回の scrollTo で。
+    /// 2026-11-29 ―― 以前は束の中の位置のまま最小限に動かしたので、出てきた束がグリッドの一番下に来ていた)。
+    private func reveal(_ request: GridRevealRequest<Row.ID>) {
+        // 保留している間に選択が外れていたら見せない(検索を消した一覧が、前に選んだ枠の所へ跳んだ。2026-12-28 のレビュー)。
+        guard selection.contains(request.id), let index = order().firstIndex(of: request.id) else {
+            pendingReveal = nil
+            return
         }
-    }
-
-    /// 1 画面に収まる行の数(PageUp / PageDown)。
-    private var rowsPerPage: Int {
-        guard let (cellHeight, bounds) = measuredRows else { return 1 }
-        return PanelListScrollTracker.Metrics(bounds).rowsPerPage(pitch: cellHeight + spacing, spacing: spacing)
+        let columns = columns(in: gridSize.width)
+        let row = index / columns.count
+        let rowCount = columns.rows(forItemCount: rows.count)
+        var target: CGFloat?
+        if let restoringY = request.restoringY {
+            // 寸法が今の並びのものになるまで待つ(保留の旗が立ち、次の実測でやり直す)。
+            if let base = scrollTracker.scrollOffsetIfReady(restoringY, rowCount: rowCount) {
+                target = scrollTracker.offsetToReveal(rows: row...row, rowCount: rowCount, mode: .centerIfHidden, fromOffset: base) ?? base
+            }
+        } else {
+            target = scrollTracker.offsetToReveal(
+                rows: row...row, rowCount: rowCount, mode: request.centersIfHidden ? .centerIfHidden : .minimal)
+        }
+        scrollTracker.scroll($scrollPosition, to: target)
+        let pending = scrollTracker.hasPendingReveal ? request : nil
+        if pendingReveal != pending { pendingReveal = pending }
     }
 }

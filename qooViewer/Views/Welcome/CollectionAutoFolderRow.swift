@@ -45,7 +45,7 @@ struct CollectionAutoFolderRow: View {
     /// メインが止まる。確認はメインアクターの外で行い、結果だけをここへ写す。
     @State private var folderExists: Bool?
     /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`panelStartDirectory`)。
-    @State private var lastChoice: (chosen: URL, panelDirectory: URL)?
+    @State private var lastChoice: PanelPlace?
 
     /// この行が出す注意書き。上から順に見て、最初に当てはまったものだけを1行出す。
     private enum Advice {
@@ -188,11 +188,11 @@ struct CollectionAutoFolderRow: View {
             guard let chosen = urls?.first else { return }
             // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
             // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
-            let start = panel.directoryURL ?? chosen.deletingLastPathComponent()
+            let seen = panel.directoryURL
             Task {
                 await folderAccess.add(url: chosen)
                 folder = chosen
-                lastChoice = (chosen, start)
+                lastChoice = PanelPlace(chosen: chosen, seen: seen)
             }
         }
     }
@@ -204,10 +204,7 @@ struct CollectionAutoFolderRow: View {
     /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
     private func panelStartDirectory() -> URL? {
         guard let folder else { return nil }
-        if let lastChoice, PlaceKey(lastChoice.chosen) == PlaceKey(folder) {
-            return lastChoice.panelDirectory
-        }
-        return folder.deletingLastPathComponent()
+        return lastChoice?.startDirectory(for: folder) ?? folder.deletingLastPathComponent()
     }
 
     /// 落とされたものからフォルダを1つだけ採る(ファイルは無視する ―― ここが受けるのは

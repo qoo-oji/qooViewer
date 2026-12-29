@@ -135,6 +135,9 @@ final class WelcomeLibraryState: ObservableObject {
     /// 見る(どちらも「画面に出たら・選び直したら自分へ焦点を移す」ので、放っておくと 1 回押すたびに焦点が中央へ移る)。
     var isCollectionSidebarFocused = false
 
+    /// 表紙のグリッドが、このウインドウで一度でもキーの行き先になったか(`HomeShelfGrid.mayTakeFocus`。publish しない)。
+    var hasFocusedShelfGrid = false
+
     /// 焦点を左の一覧 ⇄ 中央の画面へ移す頼み(Tab)。値は数えるだけ(変わったことが合図)。
     @Published private(set) var collectionSidebarFocusSerial = 0
     @Published private(set) var collectionContentFocusSerial = 0
@@ -204,8 +207,8 @@ final class WelcomeLibraryState: ObservableObject {
     /// 欄が頼みを拾った時刻。一覧が選択の変化で焦点を取り返さないために見る(`isInspectorTakingFocus`)。
     private var inspectorFocusTakenAt: Date?
 
-    /// インスペクタが焦点を取りにいっている最中か。コレクションの中のグリッドは、選択が変わると焦点を自分へ移す
-    /// (CollectionDetailView)ので、「メタデータの編集…」で選び直したときはそれを控えてもらう(控えないと題の欄から焦点を奪う)。
+    /// インスペクタが焦点を取りにいっている最中か。表紙のグリッドは、選択が変わると焦点を自分へ移す
+    /// (HomeShelfGrid)ので、「メタデータの編集…」で選び直したときはそれを控えてもらう(控えないと題の欄から焦点を奪う)。
     /// 拾われないまま古くなった頼みは数えない(`focusRequestLifetime`。2026-10-01 のレビュー: 数えていたので、拾われなかった頼みが
     /// 残ると、モードを移るかインスペクタを隠すまで、選び直してもグリッドへ焦点が戻らず ⌘C・矢印キーが届かなかった)。
     func isInspectorTakingFocus(now: Date = Date()) -> Bool {
@@ -273,8 +276,9 @@ final class WelcomeLibraryState: ObservableObject {
     @Published var openedCollectionID: UUID? {
         didSet {
             guard openedCollectionID != oldValue else { return }
-            // 出たコレクションの位置の控えは捨てる(入り直したら先頭から。一覧へ戻ったときは一覧の控えから ―― HomeScrollMemory)。
-            if let oldValue { scrollMemory.forget(Self.scrollKey(collection: oldValue)) }
+            // 入るコレクションの位置の控えを捨てる(入り直したら先頭から)。出たときに捨てると、閉じる途中の一覧が後から控えを書き直す
+            // ことがあり、先頭になったり前の位置になったりした(2026-12-28 の実機)。
+            if let openedCollectionID { scrollMemory.forget(Self.scrollKey(collection: openedCollectionID)) }
             // 画面が移ったら選択を捨てる(collectionSelectionのコメント参照)。
             clearSelection()
             // 検索はここでは触らない。一覧へ戻るときは残し、中へ入るときに残すかどうかは

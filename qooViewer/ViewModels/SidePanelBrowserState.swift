@@ -629,19 +629,12 @@ final class SidePanelBrowserState: ObservableObject {
         entries = DirectoryBrowser.sortedEntries(entries, sort: sort)
     }
 
-    /// 今見ようとしている場所の読み取りを許可してもらう(パネルは FolderAccessStore.requestAccess。許可が付いた・既に覆われていたら読み直す)。
+    /// 今見ようとしている場所の読み取りを許可してもらう(FolderAccessStore.requestAccess)。
     func requestFolderAccess(in opening: BookOpening) {
         guard let directory = currentDirectory else { return }
-        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        Task { [weak self, weak opening] in
-            guard let folderAccess = self?.folderAccess,
-                  await folderAccess.requestAccess(
-                      toFolder: directory, message: locale.text("Grant access to this folder."),
-                      locale: locale, in: opening
-                  )
-            else { return }
-            self?.reload()
-        }
+        folderAccess?.requestAccess(
+            toShow: directory, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent, in: opening
+        ) { [weak self] in self?.reload() }
     }
 
     /// 今表示中のフォルダをFinderで開く(ユーザー要望)。AppState.revealCurrentBookInFinder()の

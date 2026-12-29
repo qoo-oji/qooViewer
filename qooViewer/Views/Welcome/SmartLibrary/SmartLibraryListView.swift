@@ -34,7 +34,7 @@ struct SmartLibraryListView: NSViewRepresentable {
     let selection: SmartGridSelection
     let sortKey: SmartSortKey
     let sortAscending: Bool
-    let revealRequest: SmartLibraryViewState.RevealRequest?
+    let revealRequest: GridRevealRequest<String>?
     let scrollResetSerial: Int
     /// 文字の輪郭の太さ(すりガラス面の決まりごと。画面が環境値から渡す)。
     let outlineWidth: CGFloat
@@ -161,22 +161,7 @@ struct SmartLibraryListView: NSViewRepresentable {
 
         /// 見出しの言葉の鍵(条件の欄・並べ替えのメニューと同じ言葉)。
         var titleKey: String {
-            switch self {
-            case .title: "Title"
-            case .authors: "Authors"
-            case .series: "Series"
-            case .volume: "Volume"
-            case .genre: "Genre"
-            case .source: "Source work"
-            case .event: "Event"
-            case .kind: "Book Format"
-            case .progress: "Progress (%)"
-            case .readState: "Reading Status"
-            case .dateAdded: "Date Added"
-            case .lastRead: "Last Read"
-            case .dateModified: "Date Modified"
-            case .fileName: "File name"
-            }
+            SmartField(rawValue: rawValue)?.titleKey ?? "Date Modified"
         }
 
         /// 見出しを押したときの並べ替え(並べ替えのメニューにある基準の列だけ)。

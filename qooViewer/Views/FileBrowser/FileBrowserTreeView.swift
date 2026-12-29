@@ -378,6 +378,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
 
         func start() {
             guard let outline else { return }
+            applyVolumes()
             outline.reloadData()
             // グループの見出しは開いた状態で始める(中の行は閉じている ―― 型コメント)。
             for group in groups { outline.expandItem(group) }
@@ -834,6 +835,19 @@ struct FileBrowserTreeView: NSViewRepresentable {
             isApplyingSelection = false
         }
 
+        /// 読んであるボリューム(`FileBrowserState.treeVolumes`)を根に並べる。
+        private func applyVolumes() {
+            let volumes = state?.treeVolumes ?? []
+            unmountableMountPoints = Set(volumes.filter(\.isUnmountable).map(\.id))
+            // 残っているボリュームの行は同じ Node を使い回す(着脱のたびに作り直すと、ほかのボリュームの開いていた行が閉じた。
+            // 2026-09-14 の 2 回目の監査)。名前が変わったら作り直す(行の名前は Node が持つ)。
+            let previous = volumesGroup.children ?? []
+            volumesGroup.children = volumes.map { volume in
+                previous.first { $0.url == volume.url && $0.name == volume.displayName }
+                    ?? Node(kind: .volume, url: volume.url, name: volume.displayName)
+            }
+        }
+
         private func reloadVolumes() {
             volumeLoadGeneration += 1
             let mine = volumeLoadGeneration
@@ -842,16 +856,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
                     FileBrowserListing.volumeEntries(mountTable: FileSystem.volumes(), access: access)
                 }
                 guard let self, let outline = self.outline, self.volumeLoadGeneration == mine else { return }
-                self.unmountableMountPoints = Set(volumes.filter(\.isUnmountable).map(\.id))
                 // 起動ボリュームを先頭に、残りは名前順(Finderのサイドバーと同じ)。
-                let sorted = volumes.sortedByName(\.displayName) { $0.url.path == "/" }
-                // 残っているボリュームの行は同じ Node を使い回す(着脱のたびに作り直すと、ほかのボリュームの開いていた行が閉じた。
-                // 2026-09-14 の 2 回目の監査)。名前が変わったら作り直す(行の名前は Node が持つ)。
-                let previousVolumes = self.volumesGroup.children ?? []
-                self.volumesGroup.children = sorted.map { volume in
-                    previousVolumes.first { $0.url == volume.url && $0.name == volume.displayName }
-                        ?? Node(kind: .volume, url: volume.url, name: volume.displayName)
-                }
+                self.state?.treeVolumes = volumes.sortedByName(\.displayName) { $0.url.path == "/" }
+                self.applyVolumes()
                 outline.reloadItem(self.volumesGroup, reloadChildren: true)
                 outline.expandItem(self.volumesGroup)
                 self.watch.setNeedsUpdate()

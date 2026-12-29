@@ -32,6 +32,25 @@ struct AppStoresWiringTests {
         #expect(live.metadataRules?.folder.url.path.hasPrefix(FileManager.default.temporaryDirectory.path) == true)
     }
 
+    @Test("どのストアも、メニューバーを作り直す一覧に入れるか、入れないと決めてあるかのどちらか(足したストアの並べ忘れを見つける)")
+    func everyStoreIsListedOrExcluded() throws {
+        let harness = try AppStoresHarness(label: "wiring-publishers")
+        defer { harness.close() }
+        let listed = Set(harness.stores.allObjectWillChangePublishers.map(ObjectIdentifier.init))
+        var unlisted: Set<String> = []
+        for child in Mirror(reflecting: harness.stores).children {
+            guard let label = child.label, let store = child.value as? any ObservableObject else { continue }
+            let publisher = store.objectWillChange as any Publisher
+            if (publisher as? ObservableObjectPublisher).map({ listed.contains(ObjectIdentifier($0)) }) != true { unlisted.insert(label) }
+        }
+        // メニューバーが読まないもの(理由は AppStores の各宣言のコメント)。
+        #expect(unlisted == [
+            "resourceSampler", "secretFolderStore", "collectionStore", "collectionCoverExtractor", "collectionAutoFolderScanner",
+            "favoriteLocations", "smartLibraryStore", "smartLibraryCatalog", "fileBrowserThumbnails", "networkServers",
+            "autoRenameStore", "autoRenameLog", "autoRenameService",
+        ])
+    }
+
     // MARK: - アプリ自身がファイルを動かした知らせ
 
     @Test("ファイルの変化の知らせは、保存データ・よく使う項目・シークレットフォルダ・スマートライブラリの対象へ届く")

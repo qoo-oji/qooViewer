@@ -89,7 +89,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// revealCurrentPage(sortKeys:)が、現在どこにいるかに関わらず常に本の最初から
     /// たどり直せるようにするために保持する。
     /// varなのは、releaseResources()でここが握っている書庫のファイルハンドルも
-    /// その場で手放すため(以後この状態オブジェクトは使われない)。
+    /// その場で手放すため(以後は、残した一覧を次の本のぶんができるまで見せるだけ)。
     private var root: Place
     /// 入れ子の書庫を開く係。**この状態オブジェクト専用のインスタンス**で、ビューア側
     /// (PageLoader)のものとは共有しない(NestedArchiveResolverの型コメント参照 ――
@@ -149,7 +149,10 @@ final class BookContentsBrowserState: ObservableObject {
     /// reader を使う仕事(書庫・PDF/EPUB を開く・入れ子の書庫を書き出す)が裏で走っている間(型コメント)。
     private var readerWorkTask: Task<Void, Never>?
     /// `releaseResources` が呼ばれた。裏で reader を使う仕事が走っていれば、その結果は捨て、解決役はそれが終わってから手放す。
+    /// 一覧(`entries`)と見出し(`currentLocationName`)は残す ―― 次の本の一覧ができるまで、押せないままパネルに出しておく(ContentView.updateBookContentsBrowserForCurrentBook)。
     private var isReleased = false
+    /// 手放した時点の `currentLocationName`(残した一覧の見出し)。
+    private var releasedLocationName: String?
     /// 戻る・進むの回数。裏で踏み込んでいる間に利用者が戻る・進むを押したら、踏み込んだ結果は当てない(`finishNavigate`)。
     private var historyMoveSerial = 0
     /// 今のページを含む階層を裏で探している最中の仕事(`revealCurrentPage`)。
@@ -178,7 +181,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// nilならボタン下の名前表示を省略する)。ユーザー要望: 本の中の階層を移動しているときは、
     /// 今どこにいるか分かるようボタンの下にファイル名を表示したい。
     var currentLocationName: String? {
-        guard !isAtRootLevel else { return nil }
+        guard !isAtRootLevel else { return releasedLocationName }
         return Self.displayName(for: current.level)
     }
 
@@ -245,6 +248,10 @@ final class BookContentsBrowserState: ObservableObject {
         return nil
     }
 
+    /// 下段で中身を見せる本か(PDF・EPUB は見せない)。StackNest の本も並びはファイルが決める(`.document`)が、ページの一覧を見せる。
+    /// 書庫が開けるかまでは見ない(`make` が nil を返す)。
+    static func hasContents(_ book: MangaBook) -> Bool { book.pageOrderSource != .document || book.fetchesPagesOnDemand }
+
     /// 本の最上位の階層を、**メインスレッドを塞がずに**用意してから作る(ContentView はこちらを使う)。
     ///
     /// 書庫の本では最上位を作るのに書庫の一覧が要る。ZIPFoundation の一覧はエントリごとにローカルヘッダーを読むので、
@@ -253,6 +260,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// 遅れた。.claude/plans/network-volume-study.md §2.1)。一覧までを裏で済ませ、状態オブジェクトはメインで組み立てる。
     /// 階層を 1 段ずつ辿る以後の操作は、型コメントのとおりメインのまま(最上位の一覧に比べて軽い)。
     static func make(book: MangaBook) async -> BookContentsBrowserState? {
+        guard hasContents(book) else { return nil }
         if let root = rootWithoutFiles(of: book) { return BookContentsBrowserState(book: book, root: root) }
         // FileSystem で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
         let prepared = await FileSystem.run { access in
@@ -292,13 +300,13 @@ final class BookContentsBrowserState: ObservableObject {
     /// その間ずっと入れ子の書庫の一時ファイルとファイルハンドルが残るため
     /// (PageLoader.releaseAllResources / ViewerViewModel.releaseResourcesと同じ理由)。
     func releaseResources() {
+        releasedLocationName = currentLocationName
         // 階層のスタックが握っているOpenArchiveも手放す(これが最後の持ち主なら、
         // その場で一時ファイルが消える)。
         history = NavigationHistory()
         arrivalOffset = nil
         current = (.imageFileList([]), nil)
         root = current
-        entries = []
         // 裏の一覧・階層探しの結果は、戻ってきても当てない。
         listingGeneration &+= 1
         listingTask?.cancel()
@@ -356,6 +364,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// いまは頼まれた回を覚えるだけで、実際に作るのは次の回に 1 度だけ(その時点の階層と並び順で)。結果はまだその世代の
     /// ときだけ当てる(待つ間に踏み込んだ・戻った・本を閉じた、なら捨てる)。
     func reload() {
+        guard !isReleased else { return }
         listingGeneration &+= 1
         let generation = listingGeneration
         listingTask?.cancel()
@@ -430,7 +439,7 @@ final class BookContentsBrowserState: ObservableObject {
     /// reader を使う仕事は一度に 1 つ ―― 型コメント)。
     private var isListingPending: Bool { listingTask != nil || revealTask != nil || readerWorkTask != nil }
 
-    /// 一覧・階層探し・reader を使う仕事が済むまで待つ(テストが、踏み込んだ・戻った後の一覧を確かめるため)。
+    /// 一覧・階層探し・reader を使う仕事が済むまで待つ(画面は最初の一覧ができてから出す。テストは踏み込んだ・戻った後の一覧を確かめる)。
     func waitUntilListed() async {
         while let task = listingTask ?? revealTask ?? readerWorkTask {
             await task.value
@@ -629,7 +638,7 @@ final class BookContentsBrowserState: ObservableObject {
     ///   (`BookInternalBrowsing.walk`)、最後の段の一覧もそこで作ったものを使う(一覧を取り直さない)。書庫・PDF・EPUB を開く
     ///   必要が出たら、そこから先だけ従来どおりメインで辿る(reader はメインだけが触る。型コメント)。
     func revealCurrentPage(sortKeys: [String]) {
-        guard !sortKeys.isEmpty else { return }
+        guard !sortKeys.isEmpty, !isReleased else { return }
         if isListingPending {
             pendingRevealSortKeys = sortKeys
             return
@@ -799,7 +808,7 @@ final class BookContentsBrowserState: ObservableObject {
 
     /// 画像の行が、この本の**除外したページ**か(読み込んだときのページにあって、今の並び `bookPages` に無い)。一覧の行を淡く描く。
     func isExcludedPage(_ entry: BookInternalBrowsing.Entry, bookPages: [PageRef]) -> Bool {
-        entry.isImage && bookPageKeys.contains(entry.matchKey) && pageIndex(ofMatchKey: entry.matchKey, in: bookPages) == nil
+        !isReleased && entry.isImage && bookPageKeys.contains(entry.matchKey) && pageIndex(ofMatchKey: entry.matchKey, in: bookPages) == nil
     }
 
     /// entryのクリック(画像のみ意味を持つ)を解決する。bookPages(呼び出し元が

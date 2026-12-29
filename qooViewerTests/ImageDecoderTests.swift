@@ -47,7 +47,7 @@ struct ImageDecoderTests {
         #expect(fromFile.pixelWidth == fromData.pixelWidth)
         #expect(fromFile.pixelHeight == fromData.pixelHeight)
         #expect(fromFile.colorModel == fromData.colorModel)
-        #expect(ImageDecoder.pixelSize(ofFileAt: url)! == (8, 12))
+        #expect(fromFile.pixelWidth == 8 && fromFile.pixelHeight == 12)
     }
 
     @Test("ヘッダーには色の情報も入る")
@@ -158,7 +158,6 @@ struct ImageDecoderTests {
     func aMissingFileGivesNil() throws {
         let workspace = try TemporaryDirectory("missing")
         #expect(ImageDecoder.headerInfo(ofFileAt: workspace.file("ghost.png")) == nil)
-        #expect(ImageDecoder.pixelSize(ofFileAt: workspace.file("ghost.png")) == nil)
     }
 
     // MARK: - PNG への変換(EPUB 書き出し)

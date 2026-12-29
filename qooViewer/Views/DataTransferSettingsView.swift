@@ -18,28 +18,18 @@ import SwiftUI
 /// 上の書き出しには**コレクション表紙が含まれない**(画像はJSONに入れない)ので、その断りを
 /// footerに書いて、下のセクションへ目を移せるようにしてある。
 struct DataTransferSettingsView: View {
-    @Environment(\.openWindow) private var openWindow
-    /// ボタン幅の実測に使う表示言語(ResetDataSettingsViewと同じ理由・同じ書き方)。
-    @Environment(\.locale) private var locale
+    private static let items: [SettingsWindowButtons.Item] = [
+        .init(title: "Import Saved Data…", systemImage: "square.and.arrow.down", windowID: "libraryImport"),
+        .init(title: "Export Saved Data…", systemImage: "square.and.arrow.up", windowID: "libraryExport"),
+        .init(title: "Import Collection Covers…", systemImage: "square.and.arrow.down", windowID: "shelfCoverImport"),
+        .init(title: "Export Collection Covers…", systemImage: "square.and.arrow.up", windowID: "shelfCoverExport"),
+    ]
 
     var body: some View {
         SettingsPaneContainer {
-            // ボタンは4つとも幅を揃える(ResetDataSettingsViewの2つと同じ考え方 ――
-            // 似た操作が縦に並んでいるのに、文言の長さのぶんだけ幅が違うと不揃いに見える)。
+            // ボタンは4つとも幅を揃える。
             Section {
-                Button {
-                    openWindow(id: "libraryImport")
-                } label: {
-                    Label("Import Saved Data…", systemImage: "square.and.arrow.down")
-                        .frame(width: buttonWidth, alignment: .leading)
-                }
-
-                Button {
-                    openWindow(id: "libraryExport")
-                } label: {
-                    Label("Export Saved Data…", systemImage: "square.and.arrow.up")
-                        .frame(width: buttonWidth, alignment: .leading)
-                }
+                SettingsWindowButtons(items: Array(Self.items[..<2]), widthOf: Self.items)
             } header: {
                 Text("Saved Data")
             } footer: {
@@ -52,19 +42,7 @@ struct DataTransferSettingsView: View {
             }
 
             Section {
-                Button {
-                    openWindow(id: "shelfCoverImport")
-                } label: {
-                    Label("Import Collection Covers…", systemImage: "square.and.arrow.down")
-                        .frame(width: buttonWidth, alignment: .leading)
-                }
-
-                Button {
-                    openWindow(id: "shelfCoverExport")
-                } label: {
-                    Label("Export Collection Covers…", systemImage: "square.and.arrow.up")
-                        .frame(width: buttonWidth, alignment: .leading)
-                }
+                SettingsWindowButtons(items: Array(Self.items[2...]), widthOf: Self.items)
             } header: {
                 Text("Collection Covers")
             } footer: {
@@ -74,22 +52,4 @@ struct DataTransferSettingsView: View {
             }
         }
     }
-
-    /// 4つのボタンの共通幅。いちばん長い文言が省略されずに収まる幅を実測して全部に与える。
-    private var buttonWidth: CGFloat {
-        MetadataButtonWidthEstimator.equalWidth(
-            for: [
-                locale.text("Import Saved Data…"),
-                locale.text("Export Saved Data…"),
-                locale.text("Import Collection Covers…"),
-                locale.text("Export Collection Covers…"),
-            ],
-            minWidth: 0,
-            chrome: Self.labelIconChrome
-        )
-    }
-
-    /// Labelの先頭に付くSFシンボルと、その右の間隔ぶんの幅
-    /// (ResetDataSettingsView.labelIconChromeと同じ値・同じ決め方)。
-    private static let labelIconChrome: CGFloat = 40
 }

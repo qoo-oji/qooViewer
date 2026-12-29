@@ -366,15 +366,15 @@ struct CollectionDetailView: View {
 
     private var grid: some View {
         HomeShelfGrid(
-            state: state, rows: items, selection: $state.itemSelection,
+            state: state, home: state, rows: items, order: { items.map(\.id) }, selection: $state.itemSelection,
             size: \.coverSize, sizeRange: WelcomeLibraryState.coverSizeRange,
             itemHeight: state.coverSize / library.coverAspectRatio.value + captionHeight,
-            spacing: 16,
+            scrollTracker: .init(verticalPadding: 24, rowSpacing: 16),
             cellImageBudget: .init(byteBudget: 96 * 1024 * 1024, memoryUsageRole: .collectionItemCells),
-            scrollKey: WelcomeLibraryState.scrollKey(collection: collection.id),
+            scrollMemory: state.scrollMemory, scrollKey: WelcomeLibraryState.scrollKey(collection: collection.id),
             // 頭文字はカバーの下に出している文字(出していなければファイル名)で見る。
             name: { caption(for: $0) ?? $0.title },
-            open: open,
+            open: open, rowID: UUID.init(uuidString:),
             // Delete は、選んでいる本をコレクションから外す(⌘Z で取り消せる。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
             // 断る場合(シークレットウインドウ・同期しているコレクション・何も選んでいない)は removeItems が鳴らして理由を知らせる。
             delete: {
@@ -384,6 +384,7 @@ struct CollectionDetailView: View {
                     UserFeedback.beep()
                 }
             },
+            tabMovesToSidebar: true,
             leave: { state.leaveCollection() },
             cell: cell
         )
@@ -476,7 +477,7 @@ struct CollectionDetailView: View {
             // 1冊を相手にする操作は、複数選んでいる間は**選べないようにする**(ユーザー指摘
             // 2026-09-09)。押せてしまうと、右クリックした1冊だけに効くのか選んだ全部に効くのかが
             // 画面から読めない。まとめてできるのは「コレクションから削除」だけ。
-            let isSingle = isSingleContextTarget(item)
+            let isSingle = state.itemSelection.isSingleContextTarget(clicked: item, among: items)
             BookOpenContextMenuItems(
                 onOpen: { open(item) },
                 onOpenIn: { destination in
@@ -561,7 +562,7 @@ struct CollectionDetailView: View {
         guard exportRequest == nil, let item = collectionStore.item(withID: itemID) else { return }
         let bookID = item.bookID
         withExistingURL(of: item) { url in
-            BookExportRequest.presentFromHome(
+            BookExportRequest.present(
                 $exportRequest, at: url, bookID: bookID, format: format, preferences: preferences,
                 bookmarkStore: bookmarkStore, layoutStore: layoutStore, metadataStore: metadataStore, in: appState)
         }
@@ -631,18 +632,6 @@ struct CollectionDetailView: View {
     /// BookTitleResolverへ移した。**表示と並べ替えが同じ関数を通る**ようにもなる。
     private func metadataTitle(for item: CollectionItemRow) -> String {
         collectionStore.titleResolver.title(forBookID: item.bookID)
-    }
-
-    /// `contextTargets(for:)` がちょうど 1 冊か。選んだ本を 2 冊見つけたところで止める(全冊を絞らない)。
-    private func isSingleContextTarget(_ item: CollectionItemRow) -> Bool {
-        let selected = state.itemSelection
-        guard selected.ids.count > 1, selected.contains(item.id) else { return true }
-        var found = 0
-        for other in items where selected.contains(other.id) {
-            found += 1
-            if found > 1 { return false }
-        }
-        return found == 1
     }
 
     private func contextTargets(for item: CollectionItemRow) -> [CollectionItemRow] {

@@ -377,24 +377,8 @@ private struct HomeInspectorCollectionView: View {
         let side = min(width, HomeInspectorBookView.maxCoverHeight)
         VStack(spacing: 14) {
             CollectionTile(
-                collection: collection,
-                items: collectionStore.leadingItems(
-                    in: collection, sort: home.itemSort, limit: library.coverAspectRatio.tileCellCount
-                ),
-                exists: { collectionStore.cachedFileExists(for: $0) },
-                isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
-                cropAnchor: { layoutStore.coverCropAnchor(for: $0, in: library) },
-                coverRevision: { collectionStore.coverRevision(for: $0) },
-                coverStore: collectionStore.coverStore,
-                tileStore: collectionStore.tileStore,
-                aspectRatio: library.coverAspectRatio,
-                fit: library.coverFit,
-                backgroundColor: appearance.effectiveCollectionTileBackground,
-                size: side,
-                badgeSize: appearance.collectionTileBadgeSize,
-                showsName: false,
-                itemCount: collectionStore.itemCount(in: collection),
-                onClick: {}
+                collection, in: library, sort: home.itemSort, size: side, collectionStore: collectionStore,
+                coverExtractor: coverExtractor, layoutStore: layoutStore, appearance: appearance
             )
             .frame(width: side)
             .allowsHitTesting(false)

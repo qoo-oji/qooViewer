@@ -176,14 +176,7 @@ extension CollectionMenuLibrary {
            cached.localeIdentifier == locale.identifier {
             return cached.libraries
         }
-        let libraries = collectionStore.libraries.map { library in
-            CollectionMenuLibrary(
-                // 本棚の帯と同じ名前(既定のライブラリは表示言語の訳)。
-                id: library.id, name: library.displayName(language: locale),
-                collections: collectionStore.collections(in: library, sort: sort).map { ($0.id, $0.name) },
-                syncedCollectionIDs: Set(collectionStore.collections(in: library).filter(\.isSynced).map(\.id))
-            )
-        }
+        let libraries = libraries(from: HomeMenuDirectoryStore.makeDirectory(from: collectionStore, sort: sort), locale: locale)
         cache = CollectionMenuCache(
             revision: collectionStore.revision, sort: sort, localeIdentifier: locale.identifier, libraries: libraries
         )

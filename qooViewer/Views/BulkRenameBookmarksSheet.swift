@@ -117,16 +117,11 @@ struct BulkRenameBookmarksSheet: View {
     private func resolveCoverPageKey(for bookID: String) async -> String? {
         guard let cached = await diskCaches.pageLists.pageList(forBookID: bookID),
               !cached.pages.isEmpty else { return nil }
-        let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-        let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
         // キャッシュのEntryはpageOrderSourceを持たないため、bookID(パス)の拡張子から判定する
-        // (BookExportViewModel.resolveDefaultCoverNameと同じ)。
-        let pageOrderSource: PageOrderSource =
-            .assumed(forBookID: bookID)
-        return EffectivePageOrder.orderedPages(
-            for: cached.pages, pageOrderSource: pageOrderSource,
-            pageOrderOverride: settings?.pageOrderOverride, excludedKeys: excludedKeys
-        ).first?.sortKey
+        // (CoverOverrideController.resolveDefaultCoverNameと同じ)。
+        return CoverImageResolver.firstPage(
+            of: cached.pages, pageOrderSource: .assumed(forBookID: bookID), snapshot: layoutStore.pageOrderSnapshot(forBookID: bookID)
+        )?.sortKey
     }
 
     /// シートなので、独立ウインドウだった頃はタイトルバーの閉じるボタンが担っていた「やめる」を

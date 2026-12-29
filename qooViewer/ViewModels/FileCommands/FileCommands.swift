@@ -245,6 +245,31 @@ enum TransferUndo {
         return true
     }
 
+    /// 変えた名前を、後に変えたものから元へ戻す。変えたそのものでなくなった項目(FileIdentity の型コメント)には触らない。1 件も
+    /// 戻せなくても、名前は変わっていないので、原因(元の名前が埋まっている・権限)を片付ければ試し直せる。
+    static func renameBack(_ receipts: [RenameReceipt], fileOps: FileItems) async -> FileUndoResult {
+        guard !receipts.isEmpty else { return .impossible(reason: nothingToRestore) }
+        var restored = 0
+        var failures: [FailedItem] = []
+        var hasPermanentFailure = false
+        for receipt in receipts.reversed() {
+            if let reason = await changedReason(for: receipt.renamed, since: receipt.identity) {
+                failures.append(FailedItem(url: receipt.renamed, reason: reason))
+                hasPermanentFailure = true
+                continue
+            }
+            do {
+                _ = try await fileOps.rename(
+                    receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true, keepsNameExactly: true
+                )
+                restored += 1
+            } catch {
+                failures.append(FailedItem(url: receipt.renamed, reason: error.localizedDescription))
+            }
+        }
+        return .of(succeeded: restored, failures: failures, canRetry: !hasPermanentFailure)
+    }
+
     static var nothingToRestore: String {
         AppLanguage.currentLocale.text("There’s nothing to undo.")
     }
@@ -500,18 +525,7 @@ final class RenameFileCommand: FileCommand {
     }
 
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
-        guard let receipt else { return .impossible(reason: TransferUndo.nothingToRestore) }
-        // 名前を変えたそのものか(FileIdentity の型コメント)。
-        if let reason = await TransferUndo.changedReason(for: receipt.renamed, since: receipt.identity) {
-            return .impossible(reason: reason)
-        }
-        do {
-            _ = try await fileOps.rename(receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true)
-            return .complete
-        } catch {
-            // 名前は変わっていない。元の名前が埋まっている・権限なら、片付けてから試し直せる。
-            return .impossible(reason: error.localizedDescription, canRetry: true)
-        }
+        await TransferUndo.renameBack(receipt.map { [$0] } ?? [], fileOps: fileOps)
     }
 }
 
@@ -571,28 +585,8 @@ final class BulkRenameFileCommand: FileCommand {
         return .of(succeeded: receipts.count, failures: failures)
     }
 
-    /// 後に変えたものから元の名前へ戻す。変えたそのものでなくなった項目(FileIdentity の型コメント)には触らない。
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
-        guard !receipts.isEmpty else { return .impossible(reason: TransferUndo.nothingToRestore) }
-        var restored = 0
-        var failures: [FailedItem] = []
-        var hasPermanentFailure = false
-        for receipt in receipts.reversed() {
-            if let reason = await TransferUndo.changedReason(for: receipt.renamed, since: receipt.identity) {
-                failures.append(FailedItem(url: receipt.renamed, reason: reason))
-                hasPermanentFailure = true
-                continue
-            }
-            do {
-                _ = try await fileOps.rename(
-                    receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true, keepsNameExactly: true
-                )
-                restored += 1
-            } catch {
-                failures.append(FailedItem(url: receipt.renamed, reason: error.localizedDescription))
-            }
-        }
-        return .of(succeeded: restored, failures: failures, canRetry: !hasPermanentFailure)
+        await TransferUndo.renameBack(receipts, fileOps: fileOps)
     }
 }
 

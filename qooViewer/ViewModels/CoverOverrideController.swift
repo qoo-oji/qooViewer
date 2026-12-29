@@ -248,8 +248,7 @@ final class CoverOverrideController: ObservableObject {
     /// キャッシュを埋めるため、次回以降は読み込み無しで解決できる)。
     private func resolveDefaultCoverName(forBookID bookID: String, generation: Int) async {
         // 行の値は待つ前に写し取る(待っている間に行が消えうる。本の場所の解決が非同期になって待ちが増えた ―― 2026-10-11 の規約監査)。
-        let pageOrderOverride = layoutStore.bookLayoutSettings(forBookID: bookID)?.pageOrderOverride
-        let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
+        let snapshot = layoutStore.pageOrderSnapshot(forBookID: bookID)
 
         if cachesPageList(forBookID: bookID),
            let cached = await diskCaches.pageLists.pageList(forBookID: bookID), !cached.pages.isEmpty {
@@ -258,13 +257,9 @@ final class CoverOverrideController: ObservableObject {
             // (.document)なので名前順に並べ替えてはいけない(MangaBook.pageOrderSource参照。
             // 現状はPDF/EPUBのsortKeyがゼロ埋め連番(%06d)のため並べ替えても偶然同じ順に
             // なるが、その偶然に依存しないための明示)。
-            let pageOrderSource: PageOrderSource =
-                .assumed(forBookID: bookID)
-            let ordered = EffectivePageOrder.orderedPages(
-                for: cached.pages, pageOrderSource: pageOrderSource,
-                pageOrderOverride: pageOrderOverride, excludedKeys: excludedKeys
-            )
-            if let first = ordered.first {
+            if let first = CoverImageResolver.firstPage(
+                of: cached.pages, pageOrderSource: .assumed(forBookID: bookID), snapshot: snapshot
+            ) {
                 // 書庫の中のフォルダ・入れ子の書庫の中にある画像は、ファイル名だけでは
                 // どのページか区別できないため、本の直下からの相対パスで表示する
                 // (PageLocation参照)。folderPathを持たない古いキャッシュではnilになり、
@@ -283,10 +278,8 @@ final class CoverOverrideController: ObservableObject {
         }
 
         guard let book = await loadBookForCoverName(bookID: bookID) else { return }
-        let ordered = EffectivePageOrder.orderedPages(
-            for: book, pageOrderOverride: pageOrderOverride, excludedKeys: excludedKeys
-        )
-        guard let first = ordered.first else { return }
+        guard let first = CoverImageResolver.firstPage(of: book.pages, pageOrderSource: book.pageOrderSource, snapshot: snapshot)
+        else { return }
         storeCoverName(first.location(inBookAt: book.sourceURL).fullPath, forBookID: bookID, generation: generation)
     }
 
@@ -310,18 +303,11 @@ final class CoverOverrideController: ObservableObject {
             // 保管庫の画像はアプリ自身の領域なので、アクセスの開始は要らない(OverrideSnapshotのコメント)。
             snapshot = layoutStore.shelfCoverSnapshot(forBookID: bookID)
         case .coverImage:
-            let settings = layoutStore.bookLayoutSettings(forBookID: bookID)
-            let excludedKeys = layoutStore.excludedPageKeys(forBookID: bookID)
             // 行の値は待つ前に読む(待っている間に書き換わりうる)。
-            let coverPageKey = settings?.coverPageKey
-            let pageOrderOverride = settings?.pageOrderOverride
-            snapshot = CoverImageResolver.OverrideSnapshot(
-                coverPageKey: coverPageKey,
-                chosenImage: await layoutStore.resolvedExternalCoverURL(forBookID: bookID).map { .external($0) },
-                pageOrderOverride: pageOrderOverride,
-                excludedKeys: excludedKeys,
-                pageRotations: layoutStore.pageRotations(forBookID: bookID)
-            )
+            var values = layoutStore.pageOrderSnapshot(forBookID: bookID)
+            values.coverPageKey = layoutStore.bookLayoutSettings(forBookID: bookID)?.coverPageKey
+            values.chosenImage = await layoutStore.resolvedExternalCoverURL(forBookID: bookID).map { .external($0) }
+            snapshot = values
         }
         var scopes: [AccessScope] = []
         defer { scopes.forEach { $0.end() } }

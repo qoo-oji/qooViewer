@@ -170,20 +170,21 @@ struct CollectionGridView: View {
 
     private var grid: some View {
         HomeShelfGrid(
-            state: state, rows: collections, selection: $state.collectionSelection,
+            state: state, home: state, rows: collections, order: { collections.map(\.id) }, selection: $state.collectionSelection,
             size: \.tileSize, sizeRange: WelcomeLibraryState.tileSizeRange,
             // 札の高さ = 絵(ほぼ正方形。CoverAspectRatio.tileColumnsの計算)+ 名前の1行。
             itemHeight: state.tileSize + nameLineHeight,
-            spacing: 24, cellsPerItem: library.coverAspectRatio.tileCellCount,
+            scrollTracker: .init(verticalPadding: 24, rowSpacing: 24), cellsPerItem: library.coverAspectRatio.tileCellCount,
             cellImageBudget: .init(byteBudget: 64 * 1024 * 1024, memoryUsageRole: .collectionGridCells),
-            scrollKey: WelcomeLibraryState.scrollKey(library: library.id),
+            scrollMemory: state.scrollMemory, scrollKey: WelcomeLibraryState.scrollKey(library: library.id),
             name: \.name,
-            open: open,
+            open: open, rowID: UUID.init(uuidString:),
             // Delete は、選んでいるコレクションの削除(確認を出す。2026-12-05 ―― 編集モードのゴミ箱の代わり)。
             delete: {
                 guard allowsEditing, !selectedShownCollectionIDs.isEmpty else { return UserFeedback.beep() }
                 deletingCollectionIDs = selectedShownCollectionIDs
             },
+            tabMovesToSidebar: true,
             cell: tile
         )
     }
@@ -191,30 +192,8 @@ struct CollectionGridView: View {
     @ViewBuilder
     private func tile(for collection: CollectionRow, in context: HomeShelfCellContext) -> some View {
         let tile = CollectionTile(
-            collection: collection,
-            // 先頭の数冊だけを控えから引く(札ごとに全冊を並べ直さない。2026-09-27、表示の切り替えの監査。
-            // CollectionStore.leadingItems のコメント)。
-            items: collectionStore.leadingItems(
-                in: collection, sort: state.itemSort, limit: library.coverAspectRatio.tileCellCount
-            ),
-            exists: { collectionStore.cachedFileExists(for: $0) },
-            isExtracting: { coverExtractor.inFlightItemIDs.contains($0.id) },
-            cropAnchor: { layoutStore.coverCropAnchor(for: $0, in: library) },
-            coverRevision: { collectionStore.coverRevision(for: $0) },
-            coverStore: collectionStore.coverStore,
-            tileStore: collectionStore.tileStore,
-            aspectRatio: library.coverAspectRatio,
-            fit: library.coverFit,
-            backgroundColor: appearance.effectiveCollectionTileBackground,
-            size: state.tileSize,
-            nameFontSize: appearance.collectionTileNameFontSize,
-            badgeSize: appearance.collectionTileBadgeSize,
-            itemCount: collectionStore.itemCount(in: collection),
-            onImageRetained: context.onImageRetained,
-            isSelected: context.isSelected,
-            isFocused: context.isFocused,
-            isContextTarget: context.isContextTarget,
-            onClick: context.onClick
+            collection, in: library, sort: state.itemSort, size: state.tileSize, collectionStore: collectionStore,
+            coverExtractor: coverExtractor, layoutStore: layoutStore, appearance: appearance, context: context
         )
         let targets = state.collectionSelection.contextTargets(clicked: collection, among: collections)
         // 右クリックのメニューは**いつでも付ける**(2026-09-27、ホームの操作の統一。監査 #30)。「削除…」もいつでも出す
