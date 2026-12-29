@@ -155,6 +155,7 @@ nonisolated enum FileSystem {
     /// 期限は**1 件も進まない時間**で数える(中の `run` の読み取りが返るたびに数え直す。`ReadProgress`)。既定は場所が応答しないと見切る時間。
     /// 期限を過ぎたら `ItemProblem.timedOut` を投げ、`operation` の結果は捨てる。
     ///
+    /// - Parameter countsProgress: false なら、読み取りが進んでいても `limit` で切る(場所が応答しないかではなく、待つ合計を決めている所)。
     /// - Note: **タイマーは `DispatchSource`**。`Task.sleep` も `DispatchQueue.asyncAfter`(global)も、
     ///   プールが塞がっていると 5 秒待っても発火しなかった ―― 期限が要るのはまさにその場面
     ///   (qooLibrary 実測)。
@@ -164,15 +165,15 @@ nonisolated enum FileSystem {
     ///   走るので、以前は呼び出し側(一覧の絵を頼んだセル)が取り消されても期限まで走り続けた。待つのは `run` と同じく
     ///   やめない(区切りを持つ処理はすぐ降りてくる)。
     static func withDeadline<T: Sendable>(
-        _ limit: Duration = stallLimit,
+        _ limit: Duration = stallLimit, countsProgress: Bool = true,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await race(limit, operation) as! T
+        try await race(limit, countsProgress, operation) as! T
     }
 
     /// `withDeadline` の本体(結果の型を消す理由は `perform` と同じ)。
     private static func race(
-        _ limit: Duration, _ operation: @escaping @Sendable () async throws -> any Sendable
+        _ limit: Duration, _ countsProgress: Bool, _ operation: @escaping @Sendable () async throws -> any Sendable
     ) async throws -> any Sendable {
         let box = SingleResume<any Sendable, any Error>()
         let relay = TaskCancellationRelay()
@@ -192,7 +193,7 @@ nonisolated enum FileSystem {
                 let idle = Mutex((seen: 0, ticks: 0))
                 let check = { @Sendable in
                     guard idle.withLock({ idle in
-                        let value = progress.value
+                        let value = countsProgress ? progress.value : 0
                         idle = value == idle.seen ? (value, idle.ticks + 1) : (value, 0)
                         return idle.ticks >= ticksPerDeadline
                     }) else { return }
@@ -307,7 +308,9 @@ nonisolated final class Cancellation: @unchecked Sendable {
     static func noteProgress() { currentProgress?.note() }
 
     static var currentProgress: ReadProgress? {
-        pthread_getspecific(key).flatMap { Unmanaged<Cancellation>.fromOpaque($0).takeUnretainedValue().progress }
+        // `run` の外で読む仕事(`PageLoader` は書庫のページを actor の上で読む)の進みは、タスクの値から数える。
+        guard let raw = pthread_getspecific(key) else { return ReadProgress.current }
+        return Unmanaged<Cancellation>.fromOpaque(raw).takeUnretainedValue().progress
     }
 
     /// 取り消しを要求する。何度呼んでもよい。

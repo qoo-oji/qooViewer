@@ -71,9 +71,10 @@ nonisolated extension FileAccess {
     /// - それ以外 → `enumerator`(APFS で `contentsOfDirectory` の約 3 倍速く、途中で打ち切れ、根の失敗を拾える。1 階層でも
     ///   `.skipsSubdirectoryDescendants` で)
     ///
-    /// 根が無い・フォルダでない・読めないときは `ItemProblem` を投げる。
+    /// 根が無い・フォルダでない・読めないときは `ItemProblem` を投げる。`.skip` で飛ばした、読めない下の階層ごとに `childFailed` を呼ぶ
+    /// (欠けた一覧を全部と思ってはいけない所が使う)。
     func forEachItem(
-        in folder: URL, _ options: ListOptions = ListOptions(), _ fields: ItemFields = [],
+        in folder: URL, _ options: ListOptions = ListOptions(), _ fields: ItemFields = [], childFailed: (() -> Void)? = nil,
         _ visit: (ListedItem) throws -> ListVisit
     ) throws {
         var counter = 0
@@ -144,6 +145,7 @@ nonisolated extension FileAccess {
                         stack.append(try entries(of: url).makeIterator())
                     } catch let problem as ItemProblem where options.childFailure == .skip {
                         _ = problem
+                        childFailed?()
                     }
                 }
             }
@@ -187,7 +189,7 @@ nonisolated extension FileAccess {
                 at: folder, includingPropertiesForKeys: Array(reading.keys), options: enumeratorOptions,
                 errorHandler: { url, error in
                     // 子の 1 件が読めないだけなら続ける(その項目は欄の欠けた項目になる)。
-                    if PlaceKey(url) == PlaceKey(folder) { rootError = error }
+                    if PlaceKey(url) == PlaceKey(folder) { rootError = error } else { childFailed?() }
                     _ = ItemProblem(foundationError: error)  // 場所の失敗なら `FileSystem.each` に伝わる(途中までの一覧を全部と思わない)
                     return true
                 }

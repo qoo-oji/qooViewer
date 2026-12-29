@@ -373,9 +373,10 @@ final class CoverOverrideController: ObservableObject {
             let scope = FileSystem.beginAccess(url)
             if scope.isOpen { pickerScopedURLByBookID[bookID] = scope }
         }
-        var book = try? await BookLoader.load(
-            from: url, cachesPageList: usesPageListCache, caches: diskCaches
-        )
+        let (cachesPageList, caches) = (usesPageListCache, diskCaches)
+        var book = try? await FileSystem.withDeadline {
+            try await BookLoader.load(from: url, cachesPageList: cachesPageList, caches: caches)
+        }
         if let sourceURL = book?.sourceURL {
             book?.sourceFacts = await BookSourceFacts.gather(sourceURL, makesBookmark: allowsCoverChanges(forBookID: bookID))
         }

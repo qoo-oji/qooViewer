@@ -1080,7 +1080,7 @@ final class ViewerViewModel: ObservableObject {
         if Self.registersMetadata(for: book, skipsPersistence: skipsPersistence) {
             MetadataGenerator.appWide?.noteBookOpened(book.id, anchors: book.recordAnchors)
         }
-        let sourceFileName = book.sourceURL.lastPathComponent
+        let sourceFileName = book.sourceFileName ?? ""
         let isEpub = isEpubFile(sourceFileName)
         if isDocumentFileName(sourceFileName) {
             if !hasAnyBookmark {
@@ -1759,7 +1759,9 @@ final class ViewerViewModel: ObservableObject {
                 return await loader.cachedPageImage(at: page)
             case .decodesBriefly:
                 if let cached = await loader.cachedPageImage(at: page) { return cached }
-                return try? await FileSystem.withDeadline(Self.transitDecodeBudget) { await loader.pageImage(at: page) }
+                return try? await FileSystem.withDeadline(Self.transitDecodeBudget, countsProgress: false) {
+                    await loader.pageImage(at: page)
+                }
             }
         }
         let loadedFirst = await transitImage(at: index)
@@ -2055,7 +2057,8 @@ final class ViewerViewModel: ObservableObject {
     /// そちらへ委譲する。書き出す拡張子も一緒に返るため、呼び出し側は
     /// PDFのときだけ拡張子を読み替える、といった場合分けを持たずに済む。
     func exportableImage(at index: Int) async throws -> (data: Data, fileExtension: String)? {
-        try await pageLoader.exportableImage(at: index)
+        // 応答しなくなったら見切る(下の 2 つも)。待ち続けると、書き出しが何も知らせないまま終わらない。
+        try await FileSystem.withDeadline { [pageLoader] in try await pageLoader.exportableImage(at: index) }
     }
 
     /// 上が返すであろう拡張子だけを、画像データを読まずに求める。
@@ -2065,13 +2068,13 @@ final class ViewerViewModel: ObservableObject {
     /// **中身と拡張子が食い違う**(PNGのデータが.jpgという名前で保存される)。
     func exportableImageFileExtension(at index: Int) async throws -> String? {
         guard book.pages.indices.contains(index) else { return nil }
-        return try await pageLoader.exportableImageFileExtension(at: index)
+        return try await FileSystem.withDeadline { [pageLoader] in try await pageLoader.exportableImageFileExtension(at: index) }
     }
 
     /// 「見開きを結合してエクスポート」で、2枚の画像を合成するために使う、ダウンサンプリング
     /// しないフルサイズの画像。
     func fullResolutionImage(at index: Int) async -> CGImage? {
-        await pageLoader.image(at: index, maxPixelSize: ImageDecoder.exportMaxPixelSize)
+        try? await FileSystem.withDeadline { [pageLoader] in await pageLoader.image(at: index, maxPixelSize: ImageDecoder.exportMaxPixelSize) }
     }
 
     /// 「原寸大」のウインドウに出す、表示用より大きい元の寸法の画像(PageLoader.actualSizeImage)。表示用と同じなら nil。
@@ -2249,7 +2252,7 @@ final class ViewerViewModel: ObservableObject {
         // 伸長器が末尾へ進むので次のページが「後方読み」になってブロックの先頭からやり直す。7z だけは従来どおり、actor の外で
         // 別の reader(書庫順に読む)で読む。一覧の読み直しは、ネットワーク上なら読み込み層の共有で手元から済む。
         let lookup: ComicInfoResolver.Lookup
-        if isArchiveFile(sourceURL.lastPathComponent), archiveKind(forFileName: sourceURL.lastPathComponent) != .sevenZip {
+        if let name = book.sourceFileName, isArchiveFile(name), archiveKind(forFileName: name) != .sevenZip {
             lookup = await pageLoader.bookArchiveComicInfo()
         } else {
             lookup = await FileSystem.run(urgency: .soon) { access -> ComicInfoResolver.Lookup in
@@ -3277,7 +3280,7 @@ final class ViewerViewModel: ObservableObject {
         reloadLayoutData()
         // ComicInfo.xml の向きも、疑いがある間は見送っていた(V-13。importComicInfoIfNeeded)。EPUB/PDF 以外の本だけ読み直す
         // (取り込み済みなら中で何もしない)。
-        if !skipsPersistence, !isDocumentFileName(book.sourceURL.lastPathComponent) {
+        if !skipsPersistence, !isDocumentFileName(book.sourceFileName ?? "") {
             startupTasks.append(Task { [weak self] in await self?.importComicInfoIfNeeded() })
         }
     }

@@ -386,7 +386,9 @@ final class LayoutStore: ObservableObject {
         return pinned
     }
 
+    /// 一部を読めなかった本(`MangaBook.isIncomplete`)の並びは保存しない ―― 読めなかったページの位置が失われる(初期化はできる)。
     func setPageOrderOverride(for book: MangaBook, _ order: [String]?, recording: Recording) {
+        guard order == nil || !book.isIncomplete else { return }
         changeSettings(for: book, recording: recording) { $0.pageOrderOverride = order }
     }
 

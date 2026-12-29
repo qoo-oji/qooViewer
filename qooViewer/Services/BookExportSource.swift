@@ -129,13 +129,19 @@ nonisolated struct BookExportSource {
     /// (書き込みのループで初めて気付くと、途中まで書いたファイルが残る)。
     func imageFileExtension(of page: PageRef) async throws -> String {
         guard let index = originalIndexByKey[page.sortKey] else { throw unavailable(page) }
-        return try await pageLoader.exportableImageFileExtension(at: index)
+        return try await read(page) { [pageLoader] in try await pageLoader.exportableImageFileExtension(at: index) }
     }
 
     func image(of page: PageRef) async throws -> (data: Data, fileExtension: String) {
-        guard let index = originalIndexByKey[page.sortKey], let image = try await pageLoader.exportableImage(at: index)
+        guard let index = originalIndexByKey[page.sortKey],
+              let image = try await read(page, { [pageLoader] in try await pageLoader.exportableImage(at: index) })
         else { throw unavailable(page) }
         return image
+    }
+
+    /// `page` を読む。途中で応答しなくなったら、読めなかったページとして投げる(待ち続けると残りの本を書き出せず、中止も効かない)。
+    func read<Value: Sendable>(_ page: PageRef, _ body: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        do { return try await FileSystem.withDeadline { try await body() } } catch is ItemProblem { throw unavailable(page) }
     }
 
     /// カバーに選んだが書き出すページに無い(除外した)ページの画像。読めない・本からもう無くなっているなら投げる
@@ -234,6 +240,8 @@ enum BookExportError: LocalizedError {
     /// document(OPF)の manifest を全ページぶん先に組み立ててあるため、画像だけ書き込まずに進むと実体の無いファイルを参照する
     /// 不正な EPUB になる(リーダーによってはファイル自体を開けなくなる)。PDF も同じ(2026-12-27 まで黙って飛ばしていた)。
     case pageImageUnavailable(pageName: String)
+    /// 本の一部(中の書庫・PDF・EPUB・フォルダ)を読めなかった(`MangaBook.isIncomplete`)。理由は上と同じ。
+    case bookIncomplete
     /// カバーに選んだ画像を用意できなかった(ファイルが無い・ゴミ箱の中・ボリュームが繋がっていない・読めない、選んだページが本に無い)。
     case coverImageUnavailable
     /// PDFコンテキスト自体の作成に失敗した(書き込み先に書き込めない等)。
@@ -246,6 +254,8 @@ enum BookExportError: LocalizedError {
             return AppLanguage.currentLocale.text("This book has no pages to export (all pages may be excluded).")
         case .pageImageUnavailable(let pageName):
             return AppLanguage.currentLocale.text("Couldn't read the image for page “%@”, so this book can't be exported.", pageName)
+        case .bookIncomplete:
+            return AppLanguage.currentLocale.text("Some of the files or folders in this book couldn't be read, so it can't be exported.")
         case .coverImageUnavailable:
             return AppLanguage.currentLocale.text("Couldn't read the cover image, so this book can't be exported. Check where the image is, or choose it again.")
         case .creationFailed:

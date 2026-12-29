@@ -539,7 +539,7 @@ struct MetadataEditorContent: View {
         }
         .alert(isPresented: Binding(get: { rulesStore.storageIssueText != nil },
                                     set: { if !$0 { rulesStore.dismissStorageIssue() } })) {
-            Alert(title: Text(verbatim: rulesStore.storageIssueText ?? ""))
+            Alert(title: Text(verbatim: (rulesStore.storageIssueText ?? "").quotedForDialog(locale: AppLanguage.currentLocale)))
         }
     }
 
@@ -929,7 +929,7 @@ struct MetadataBookTableView: View {
                     let folders = found.compactMap { $0 ?? nil }.uniqued(by: \.self)
                     let stalled = zip(paths, found).filter { $1 == nil }.map { URL(filePath: $0.0) }
                     if let message = BookOpenFailure.notRespondingMessage(stalled, locale: locale) {
-                        toast.show(message.quotedForToast(locale: locale))
+                        toast.show(message)
                     } else if folders.isEmpty {
                         UserFeedback.beep()
                     }

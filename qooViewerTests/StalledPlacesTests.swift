@@ -17,7 +17,8 @@ struct StalledPlacesTests {
         let stall: StallTesting
 
         /// - Parameter fails: 戻らない代わりに失敗を返す共有(`StallTesting`)。
-        init(_ label: String, fails: Bool = false) throws {
+        /// - Parameter holding: 止める場所(省けば `stalled` のあるフォルダ)。
+        init(_ label: String, fails: Bool = false, holding: URL? = nil) throws {
             temporary = try TemporaryDirectory(label)
             stalled = try temporary.directory("stalled").appendingPathComponent("a.cbz")
             plain = temporary.file("b.cbz")
@@ -26,7 +27,7 @@ struct StalledPlacesTests {
                 builder.add("001.png", PageImageFactory.png(number: 1))
                 try builder.write(to: book)
             }
-            stall = StallTesting(holding: stalled.deletingLastPathComponent(), fails: fails)
+            stall = StallTesting(holding: holding ?? stalled.deletingLastPathComponent(), fails: fails)
             if fails { NetworkVolumeReading.treatAsRemoteForTesting(stalled.deletingLastPathComponent()) }
         }
 
@@ -68,6 +69,197 @@ struct StalledPlacesTests {
             #expect(await eventuallyHere { !store.isRefreshing })
             #expect(store.entries.map(\.path) == [places.stalled.path])
         }
+    }
+
+    @Test("履歴の記録: 応答しない・触れない本の前からの行は残り、次に開いた本は記録される", arguments: [false, true])
+    func recordingKeepsTheRowOfAStalledBook(fails: Bool) async throws {
+        let places = try Places("stalled-record", fails: fails)
+        let suite = PreferencesSuite(label: "stalled-record")
+        let records = try TestItemRecords.make()
+        records.records.insert(RecentBookRow(bookID: places.stalled.path, openedAt: Date(), isDirectory: false), anchors: .probe(places.stalled))
+        await places.run {
+            let store = RecentFilesStore(defaults: suite.defaults, records: records)
+            store.recordInBackground(url: places.stalled, recording: .kept)
+            await store.recordInBackground(url: places.plain, recording: .kept).value
+            #expect(store.entries.map(\.path) == [places.plain.path, places.stalled.path])
+        }
+    }
+
+    @Test("履歴の記録: 親フォルダに一時的に入れないだけの本の行は消さない")
+    func recordingKeepsTheRowOfAnUnreachableBook() async throws {
+        let places = try Places("unreachable-record")
+        let suite = PreferencesSuite(label: "unreachable-record")
+        let records = try TestItemRecords.make()
+        let store = RecentFilesStore(defaults: suite.defaults, records: records)
+        await store.recordInBackground(url: places.stalled, recording: .kept).value
+        let folder = places.stalled.deletingLastPathComponent().path
+        chmod(folder, 0)
+        defer { chmod(folder, 0o755) }
+        await store.recordInBackground(url: places.stalled, recording: .kept).value
+        #expect(records.records.all(RecentBookRow.self).map(\.row.bookID) == [places.stalled.path])
+    }
+
+    @Test("付け替え: 移った先が応答しなくても済み、次の付け替えへ進む")
+    func relocationGoesOnPastAStalledDestination() async throws {
+        guard let volume = DisposableVolume.make(.tiny, "stalled-relocation") else { return }
+        let library = try InMemoryLibrary(label: "stalled-relocation")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("stalled-relocation")
+        let old = [temporary.file("a.cbz"), temporary.file("b.cbz")]
+        let new = [volume.url.appendingPathComponent("a.cbz"), temporary.file("c.cbz")]
+        for book in old { library.records.insert(ReadingStateRow(bookID: book.path)) }
+        let relocator = BookRecordRelocator(
+            bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            collectionStore: library.collections, records: library.records)
+        let places = try Places("stalled-relocation-place", holding: volume.url)
+        await places.run {
+            for (from, to) in zip(old, new) { relocator.apply(FileSystemChange(relocations: [.init(from: from, to: to)])) }
+            await relocator.tail?.value
+        }
+        #expect(places.stall.askedCount > 0)
+        #expect(Set(library.records.all(ReadingStateRow.self).map(\.row.bookID)) == Set(new.map(\.path)))
+    }
+
+    /// 開こうとすると、書く側が現れるまで戻らない書庫(名前付きパイプ)を持つフォルダの本。`each` の外の読み取りが止まる形。
+    private func bookThatNeverOpens(_ temporary: TemporaryDirectory) throws -> (book: URL, pipe: URL) {
+        let book = try temporary.directory("never")
+        try PageImageFactory.png(number: 1).write(to: book.appendingPathComponent("001.png"))
+        let pipe = book.appendingPathComponent("002.cbz")
+        #expect(mkfifo(pipe.path, 0o644) == 0)
+        return (book, pipe)
+    }
+
+    /// 止まっているスレッドを戻す。
+    private func release(_ pipe: URL) async {
+        let descriptor = open(pipe.path, O_RDWR | O_NONBLOCK)
+        try? await Task.sleep(for: .milliseconds(100))  // 待ち: 読む側が開き終える間だけ書く側を開けておく(後始末)
+        close(descriptor)
+    }
+
+    /// `work` が終わるまで、`isReading` の間だけ見切るまでの時間を進める。
+    private func finishes(_ stall: StallTesting, while isReading: @escaping () -> Bool, _ work: @escaping @MainActor () async -> Void) async {
+        var isDone = false
+        Task { await FileSystem.$stalling.withValue(stall) { await work() }; isDone = true }
+        #expect(await eventuallyHere {
+            if !isDone, isReading() { stall.passStallLimit() }
+            return isDone
+        })
+    }
+
+    @Test("表紙の抽出: 読んでいる途中で応答しなくなった本は後回しにして、次の本へ進む")
+    func coversGoOnPastABookThatStopsWhileLoading() async throws {
+        let library = try InMemoryLibrary(label: "stopped-covers")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "stopped-covers")
+        let places = try Places("stopped-covers")
+        let never = try bookThatNeverOpens(places.temporary)
+        let shelf = try collection(library, [never.book, places.plain])
+        let items = library.collections.items(in: shelf).sorted { $0.bookID == never.book.path && $1.bookID != never.book.path }
+        let extractor = CollectionCoverExtractor(
+            collectionStore: library.collections, coverStore: library.collectionCovers, layoutStore: library.layouts,
+            cachesPageList: false, defaults: suite.defaults)
+        defer { extractor.releaseResources() }
+        await finishes(places.stall, while: { extractor.inFlightItemIDs == [items[0].id] }) {
+            extractor.enqueue(items)
+            await extractor.waitUntilIdle()
+        }
+        await release(never.pipe)
+        let states = Dictionary(uniqueKeysWithValues: items.map { ($0.bookID, library.collections.current($0)?.coverState) })
+        #expect(states == [never.book.path: .pending, places.plain.path: .ready])
+    }
+
+    @Test("書き出し: 読んでいる途中で応答しなくなった本は失敗にして終わる")
+    func exportingABookThatStopsFails() async throws {
+        let library = try InMemoryLibrary(label: "stopped-export")
+        defer { library.close() }
+        let places = try Places("stopped-export")
+        let never = try bookThatNeverOpens(places.temporary)
+        let output = try places.temporary.directory("out")
+        let model = BookExportViewModel(
+            format: .cbz, bookmarkStore: library.bookmarks, layoutStore: library.layouts, metadataStore: library.metadata,
+            preferences: PreferencesSuite(label: "stopped-export").makePreferences(), loadsEligibleRows: false)
+        model.fileOperations = FileItems()
+        model.usesPageListCache = false
+        var failure: String?
+        await finishes(places.stall, while: { model.isExporting }) {
+            failure = await model.exportOpenBook(
+                MangaBook(id: never.book.path, title: "never", sourceURL: never.book, pages: []), displayState: nil, to: output)
+        }
+        await release(never.pipe)
+        #expect(failure == ItemProblem.timedOut(seconds: FileSystem.stallLimit.fileIOSeconds).localizedDescription)
+        #expect(!model.isExporting && model.successCount == 0)
+    }
+
+    @Test("書き出し: 本を読み込んだ後、ページを読む途中で応答しなくなっても、読めなかったページを言って終わる", arguments: BookExportFormat.allCases)
+    func exportingAPageThatStopsFails(_ format: BookExportFormat) async throws {
+        let places = try Places("stopped-page")
+        let folder = try places.temporary.directory("book")
+        let page = folder.appendingPathComponent("001.png")
+        try PageImageFactory.png(number: 1).write(to: page)
+        let book = try await FixtureBook.load(folder)
+        try FileManager.default.removeItem(at: page)
+        #expect(mkfifo(page.path, 0o644) == 0)
+        let input = BookExportInput(
+            book: book, pageOrderOverride: nil, pageOverrides: [:], readingDirection: .rightToLeft, bookmarks: [],
+            titleOverride: nil, author: nil, series: nil, seriesIndex: nil)
+        let output = places.temporary.file("out")
+        var problem: (any Error)?
+        await finishes(places.stall, while: { true }) {
+            do {
+                switch format {
+                case .cbz: try await CbzExporter.export(input, options: BookExportOptions(), to: output)
+                case .epub: try await EpubExporter.export(input, options: BookExportOptions(), to: output)
+                case .pdf: try await PDFExporter.export(input, options: BookExportOptions(), to: output)
+                }
+            } catch { problem = error }
+        }
+        await release(page)
+        let expected = BookExportError.pageImageUnavailable(pageName: book.pages[0].location(inBookAt: folder).fullPath)
+        // CBZ はページより先に ComicInfo.xml を探す。混んでいると、進めた時計でそちらが先に見切られる(どちらも正しい知らせ)。
+        let whileLookingForComicInfo = ItemProblem.timedOut(seconds: FileSystem.stallLimit.fileIOSeconds)
+        #expect(problem?.localizedDescription == expected.localizedDescription
+            || (format == .cbz && problem?.localizedDescription == whileLookingForComicInfo.localizedDescription))
+    }
+
+    @Test("ビューアからの画像の書き出し: ページを読む途中で応答しなくなったら、理由を知らせて終わる", arguments: [false, true])
+    func exportingAnImageThatStopsIsReported(mergesSpread: Bool) async throws {
+        let harness = try ViewerHarness(label: "stopped-image")
+        defer { harness.close() }
+        harness.preferences.prefetchPageCount = 0
+        let places = try Places("stopped-image")
+        let book = try await harness.makeBook(pageCount: 10)
+        let viewer = await harness.open(book)
+        guard case .file(let page) = book.pages[8].source else { return #expect(Bool(false)) }
+        try FileManager.default.removeItem(at: page)
+        #expect(mkfifo(page.path, 0o644) == 0)
+        let export = ViewerExport()
+        await finishes(places.stall, while: { true }) {
+            SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [.choose([places.temporary.file("out.png")])])) {
+                export.exportImage(
+                    mergesSpread ? .mergedSpread(leftIndex: 8, rightIndex: 7) : .singlePage(index: 8),
+                    from: viewer, preferences: harness.preferences, window: WeakWindowBox())
+            }
+            _ = await eventuallyHere { !export.isExportingImage }
+        }
+        #expect(!export.isExportingImage && export.imageErrorMessage != nil)
+        await release(page)
+    }
+
+    @Test("保存データの読み込み: 読んでいる途中で応答しなくなった本は、鍵のまま足して終わる")
+    func importingABookThatStopsGoesOn() async throws {
+        let library = try InMemoryLibrary(label: "stopped-import")
+        defer { library.close() }
+        let places = try Places("stopped-import")
+        let never = try bookThatNeverOpens(places.temporary)
+        let key = never.book.appendingPathComponent("001.png").path
+        await finishes(places.stall, while: { true }) {
+            _ = await library.apply(
+                QooLibraryExportFile(bookmarks: [ExportedBookmarkEntry(
+                    bookID: never.book.path, bookmarks: [ExportedBookmark(page: key, name: "mark")])]),
+                policies: .all(.merge))
+        }
+        await release(never.pipe)
+        #expect(library.bookmarks.bookmarks(forBookID: never.book.path).map(\.pageKey) == [key])
     }
 
     @Test("コレクションの確かめ: 応答しない本は前に分かっていた様子のまま、ほかの本は今の様子になる", arguments: [false, true])

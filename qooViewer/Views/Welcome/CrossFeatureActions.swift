@@ -163,7 +163,7 @@ enum SmartLibraryTargetAdding {
                     refusedSecret, one: "“%@” is in a secret folder, so it wasn’t added to the smart library.",
                     many: "%lld folders are in secret folders, so they weren’t added to the smart library."),
                 BookOpenFailure.notRespondingMessage(notResponding, locale: locale),
-            ].compactMap(\.self) + unusable.map { $1.message(name: $0.lastPathComponent, locale: locale) }
+            ].compactMap(\.self) + unusable.map { $1.toast(name: $0.lastPathComponent, locale: locale) }
             guard parts.isEmpty else { return parts.joined(separator: "\n") }
             return added.isEmpty && !alreadyListed.isEmpty
                 ? locale.text("Already in the smart library’s target folders.") : nil

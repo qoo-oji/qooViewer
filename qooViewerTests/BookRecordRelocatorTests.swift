@@ -196,6 +196,24 @@ struct BookRecordRelocatorTests {
         #expect(library.collections.records.anchorsNow(for: [book.path]).isEmpty, "古いパスの記録が残った")
     }
 
+    @Test("別ボリュームの同じ行き先へ 2 冊の記録が来ても、付け替えは終わる(古いパスの名前順で先の 1 冊が移る)")
+    func twoRecordsForOneDestinationOnAnotherVolume() async throws {
+        guard let volume = DisposableVolume.make(.apfs, "relocator-shared") else { return }
+        let library = try InMemoryLibrary(label: "relocator-shared")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("relocator-shared")
+        let books = [temporary.file("book-a"), temporary.file("book-b")]
+        for book in books {
+            try makeBookFolder(at: book)
+            library.bookmarks.addBookmark(bookID: book.path, pageIndex: 0, pageKey: nil, name: book.lastPathComponent)
+        }
+        let destination = volume.url.appendingPathComponent("book")
+        try makeBookFolder(at: destination)
+        await makeRelocator(library).apply(FileSystemChange(relocations: books.map { .init(from: $0, to: destination) })).value
+        #expect(library.bookmarks.bookmarks(forBookID: destination.path).map(\.name) == ["book-a"])
+        #expect(library.bookmarks.bookmarks(forBookID: books[1].path).map(\.name) == ["book-b"])
+    }
+
     // MARK: - 付け替えの知らせ(2026-10-04 の監査 §1-7。BookRelocationNotice)
 
     /// 届いた付け替えの知らせを控える(並んで走るほかのテストの知らせも届くので、受け手は自分のパスで引く)。

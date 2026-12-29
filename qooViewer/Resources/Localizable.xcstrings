@@ -1253,7 +1253,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タグ“%@”を外す"
+            "value" : "タグ「%@」を外す"
           }
         }
       }
@@ -2621,7 +2621,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@”は本なので、対象フォルダにはできません。"
+            "value" : "「%@」は本なので、対象フォルダにはできません。"
           }
         }
       }
@@ -2653,7 +2653,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@”はシークレットフォルダの中にあるため、スマートライブラリに追加しませんでした。"
+            "value" : "「%@」はシークレットフォルダの中にあるため、スマートライブラリに追加しませんでした。"
           }
         }
       }
@@ -10434,7 +10434,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ページ「%@」の画像を読み込めなかったため、この本は書き出せません。"
+            "value" : "ページ“%@”の画像を読み込めなかったため、この本は書き出せません。"
           }
         }
       }
@@ -28240,6 +28240,54 @@
         }
       }
     },
+    "Some of the files or folders in this book couldn't be read, so it can't be exported." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of the files or folders in this book couldn't be read, so it can't be exported."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この本の中に読み込めないファイルまたはフォルダがあるため、書き出せません。"
+          }
+        }
+      }
+    },
+    "Some of the files or folders in this book couldn't be read, so its pages can't be reordered." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of the files or folders in this book couldn't be read, so its pages can't be reordered."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この本の中に読み込めないファイルまたはフォルダがあるため、ページを並べ替えられません。"
+          }
+        }
+      }
+    },
+    "Some of the files or folders in this book couldn't be read, so their pages aren't shown." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some of the files or folders in this book couldn't be read, so their pages aren't shown."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この本の中に読み込めないファイルまたはフォルダがあるため、一部のページを表示していません。"
+          }
+        }
+      }
+    },
     "Some of the original’s contents were already removed, so the copy was left where it is." : {
       "localizations" : {
         "en" : {
@@ -29447,7 +29495,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「%@」に加えた変更は、保存するまで反映されません。"
+            "value" : "“%@”に加えた変更は、保存するまで反映されません。"
           }
         }
       }
@@ -34650,6 +34698,22 @@
         }
       }
     },
+    "The contents of “%@” couldn’t be read, so they aren’t shown in the side panel." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The contents of “%@” couldn’t be read, so they aren’t shown in the side panel."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の中身を読めなかったため、サイドパネルに表示していません。"
+          }
+        }
+      }
+    },
     "The contents of this book may have changed." : {
       "localizations" : {
         "en" : {
@@ -36181,7 +36245,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“%@”をアンマウント"
+            "value" : "「%@」をアンマウント"
           }
         }
       }

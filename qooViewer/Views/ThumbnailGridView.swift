@@ -543,7 +543,9 @@ private struct ThumbnailCell: View {
                 }
                 loadedContentID = contentID
             }
-            image = await viewModel.loadGridThumbnail(at: index, maxPixelSize: pixelSize)
+            let loaded = await viewModel.loadGridThumbnail(at: index, maxPixelSize: pixelSize)
+            guard !Task.isCancelled else { return }
+            image = loaded
             if let image, image.height > 0 {
                 onAspectMeasured(image.aspectRatio)
             }

@@ -101,7 +101,8 @@ nonisolated enum CbzExporter {
         //
         // 書庫の場合は、上で作ったsource.pageLoaderが既に開いているReaderをそのまま使う
         // (同じ書庫を開き直さずに済ませるため。詳細はPageLoader.sourceComicInfo参照)。
-        var comicInfo = await source.pageLoader.sourceComicInfo(bookSourceURL: input.book.sourceURL) ?? ComicInfo()
+        let (pageLoader, sourceURL) = (source.pageLoader, input.book.sourceURL)
+        var comicInfo = try await FileSystem.withDeadline { await pageLoader.sourceComicInfo(bookSourceURL: sourceURL) } ?? ComicInfo()
 
         return try await ZipWriter.export(.cbz, to: destination) { archive in
             // ComicInfoの`Page@Image`は「アーカイブ内の画像を名前順に並べたときの位置」を

@@ -99,7 +99,7 @@ nonisolated enum PDFExporter {
                     // 窓口の読み手で読む(ネットワーク上なら読み込み層 ―― mmap しない。openPDFDocument のコメント。2026-09-27 の監査)。
                     if case .file(let url) = container { openPDFDocument(at: url) } else { nil }
                 }
-                if document == nil, let data = await pageLoader.rawPDFFileData(at: originalIndex) {
+                if document == nil, let data = try await source.read(page, { await pageLoader.rawPDFFileData(at: originalIndex) }) {
                     document = sourceDocuments.document(for: container) {
                         CGDataProvider(data: data as CFData).flatMap { CGPDFDocument($0) }
                     }
@@ -117,7 +117,8 @@ nonisolated enum PDFExporter {
                 // 見ておらず、`/Rotate 180` のページは出力した PDF でも天地逆だった)。
                 geometry.draw(pdfPage, in: context, scale: 1, onWhite: false)
             } else {
-                guard let rawData = await pageLoader.rawImageData(at: originalIndex) else { throw source.unavailable(page) }
+                guard let rawData = try await source.read(page, { await pageLoader.rawImageData(at: originalIndex) })
+                else { throw source.unavailable(page) }
                 // 向きは、利用者がビューアで記録した向き(PageRotationOverride)があればそれ、無ければファイルの指定(2026-11-23)。
                 // 埋め込む JPEG の指定は、どちらの場合も圧縮し直さずに 1 へ戻す(losslesslyResettingOrientation は指定の無い画像では nil)。
                 var imageSource = CGImageSourceCreateWithData(rawData as CFData, nil)

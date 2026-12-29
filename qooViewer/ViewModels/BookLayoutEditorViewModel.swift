@@ -106,6 +106,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
     /// 追加・変更の操作を使えるか(淡色と「シークレットフォルダの本のため、保存しません。」の判定)。削除の操作はこれを見ない。
     var canEdit: Bool { recording == .kept }
+    /// ページを並べ替えられるか。一部を読めなかった本では並びを保存しない(`LayoutStore.setPageOrderOverride`)。
+    var canReorder: Bool { canEdit && book?.isIncomplete != true }
     private var secretFoldersObserver: AnyCancellable?
 
     /// load()で開いたセキュリティスコープ(窓口の `AccessScope`)。
@@ -282,7 +284,11 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // 例外なし)。材料は本のパスと解決した場所の 2 つ: 解決した場所は BookLoader.load と PageLoader が、本のパスはここで
         // `Recording.of` に通す。
         let isSecret = Recording.of(bookID: bookID, leavesNoRecord: false) == .discarded
-        guard var loaded = try? await BookLoader.load(from: url, cachesPageList: !isSecret, caches: diskCaches) else {
+        let caches = diskCaches
+        let read = try? await FileSystem.withDeadline {
+            try await BookLoader.load(from: url, cachesPageList: !isSecret, caches: caches)
+        }
+        guard var loaded = read else {
             loadState = .failed
             return
         }

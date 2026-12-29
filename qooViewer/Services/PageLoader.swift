@@ -1247,7 +1247,7 @@ actor PageLoader {
     /// 指紋の問い合わせ(stat)は `FileSystem` の上で(2026-10-11 の規約監査。以前は actor の上 = 協調スレッドプールで問い合わせていた)。
     private func pageSizePersistenceFingerprint() async -> BookPageListCache.Entry.Fingerprint? {
         let url = book.sourceURL
-        guard isArchiveFile(url.lastPathComponent) else { return nil }
+        guard let name = book.sourceFileName, isArchiveFile(name) else { return nil }
         return await FileSystem.run(urgency: .soon) { access in BookPageListCache.Entry.Fingerprint.current(for: url, access: access) }
     }
 
@@ -1932,7 +1932,7 @@ actor PageLoader {
     func bookArchiveComicInfo() -> ComicInfoResolver.Lookup {
         guard !isReleased else { return .unreadable }
         let url = book.sourceURL
-        guard isArchiveFile(url.lastPathComponent), let reader = reader(for: ArchiveLocator(rootURL: url)) else { return .unreadable }
+        guard let name = book.sourceFileName, isArchiveFile(name), let reader = reader(for: ArchiveLocator(rootURL: url)) else { return .unreadable }
         return ComicInfoResolver.lookup(reader: reader)
     }
 

@@ -1340,6 +1340,11 @@ struct FileBrowserIntegrationTests {
         #expect(result.message(locale: locale) == "“pages” is a book, so it can’t be a target folder.\n"
             + "“秘密” is in a secret folder, so it wasn’t added to the smart library.")
         #expect(SmartLibraryTargetAdding.Result(added: [], refusedBooks: []).message(locale: locale) == nil)
+        // トーストに出す文なので、日本語の名前は「」で括る(docs/09「ダイアログとシートの作法」)。
+        let japanese = SmartLibraryTargetAdding.Result(
+            added: [], refusedBooks: books, refusedSecret: [secret], notResponding: books, unusable: [(secret, .missing)]
+        ).message(locale: Locale(identifier: "ja"))
+        #expect(japanese?.contains("“") == false && japanese?.split(separator: "\n").count(where: { $0.contains("「") }) == 4)
     }
 
     @Test("「パス名をコピー」はパスを文字列で載せる(複数なら 1 行に 1 つ)。読み取り専用でも使え、ペーストは淡色になる")

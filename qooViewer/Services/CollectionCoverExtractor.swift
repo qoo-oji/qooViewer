@@ -620,10 +620,21 @@ final class CollectionCoverExtractor: ObservableObject {
 
                     await extractor.willLoadCoverImageForTesting?()
                     let scope = url.map { FileSystem.beginAccess($0) }
-                    let image = await CoverImageResolver.coverImage(
-                        bookAt: url, snapshot: snapshot,
-                        maxPixelSize: CollectionCoverStore.maxPixelSize, cachesPageList: extractor.cachesPageList, caches: extractor.diskCaches
-                    )
+                    let (cachesPageList, caches) = (extractor.cachesPageList, extractor.diskCaches)
+                    let image: CGImage?
+                    /// 読んでいる途中で応答しなくなった(本が壊れているのではない)。
+                    let stalled: Bool
+                    do {
+                        image = try await FileSystem.withDeadline {
+                            await CoverImageResolver.coverImage(
+                                bookAt: url, snapshot: snapshot,
+                                maxPixelSize: CollectionCoverStore.maxPixelSize, cachesPageList: cachesPageList, caches: caches
+                            )
+                        }
+                        stalled = false
+                    } catch {
+                        (image, stalled) = (nil, true)
+                    }
                     scope?.end()
 
                     // 読み込みの最中に取り消された(`cancelAll()` ―― ライブラリ機能を OFF にした)なら、結果を見ずに`.pending`のまま置いて戻る。
@@ -631,6 +642,12 @@ final class CollectionCoverExtractor: ObservableObject {
                     // それを「本を開けなかった」と取り違えて`.failed`にし、表紙の指定を変えるまで灰色のままになった(2026-09-21 の監査
                     // .claude/plans/feature-toggle-audit.md の L1)。読めていた場合も、OFF の間に JPEG を書いて`.ready`にはしない。
                     guard !Task.isCancelled, extractor.runGeneration == generation, extractor.isLibraryFeatureEnabled else { break extract }
+
+                    // 場所を確かめる段(上)で応答しなかった本と同じに扱う。
+                    if stalled {
+                        extractor.deferredItemIDs.insert(itemID)
+                        break extract
+                    }
 
                     // 読み込んでいる間にコレクションから外された可能性があるので、書き戻す前に引き直す。
                     guard let current = extractor.collectionStore.item(withID: itemID) else { break extract }

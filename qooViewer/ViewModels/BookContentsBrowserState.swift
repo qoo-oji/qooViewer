@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import CoreGraphics
+import Synchronization
 
 /// サイドパネル下段(本の中身ブラウザ)の閲覧状態。本ごとに作り直す(ContentViewが
 /// `appState.currentBook?.id`の変化を見て新しいインスタンスに差し替える)。
@@ -247,9 +248,9 @@ final class BookContentsBrowserState: ObservableObject {
         guard hasContents(book) else { return nil }
         if let root = rootWithoutFiles(of: book) { return BookContentsBrowserState(book: book, root: root) }
         // FileSystem で(DirectoryBrowser.listingAsync のコメント。書庫を開いて一覧を取るのはブロッキングする I/O)。
-        let prepared = await FileSystem.run { access in
+        let prepared = await FileSystem.read(at: book.sourceURL) { access in
             prepareRoot(of: book, access: access).map(ReaderHandoff.init)
-        }
+        } ?? nil
         guard let prepared else { return nil }
         return BookContentsBrowserState(book: book, root: prepared.value)
     }
@@ -319,6 +320,34 @@ final class BookContentsBrowserState: ObservableObject {
         temporaryFiles.removeAll()
     }
 
+    /// reader を使う仕事を裏でする。reader はスレッド安全ではなく、仕事が返るまで放せないので、応答しなくても**待ち続け**、応答しないことだけを
+    /// 知らせる(ほかの読み取りのように見切って次へ進むと、同じ reader を 2 つの仕事が触る)。
+    private nonisolated static func runReaderWork<Output: Sendable>(
+        whenStalled: @MainActor (any Error) -> Void, _ work: @escaping @Sendable (borrowing FileAccess) -> Output
+    ) async -> Output {
+        // 仕事は 1 度だけ始める(期限の中で始まる前に期限が過ぎても、2 つにしない)。
+        let started = Mutex<Task<Output, Never>?>(nil)
+        let start = { @Sendable in
+            started.withLock { task in
+                if let task { return task }
+                let new = Task { await FileSystem.run(work) }
+                task = new
+                return new
+            }
+        }
+        do {
+            return try await FileSystem.withDeadline { await start().value }
+        } catch {
+            await whenStalled(error)
+            return await start().value
+        }
+    }
+
+    private func noteStalledReader(_ error: any Error) {
+        guard !isReleased else { return }
+        stepInFailure = ViewerNotice(message: localizedErrorMessage(for: error, fallback: "This item could not be opened."))
+    }
+
     /// 裏で reader を使う仕事が終わった(`readerWorkTask` の後始末)。`releaseResources` が待つ間に呼ばれていたら、解決役を手放して
     /// true(呼ぶ側は結果を捨てる)。
     private func finishReaderWork() -> Bool {
@@ -370,8 +399,15 @@ final class BookContentsBrowserState: ObservableObject {
                 owner.listingGeneration == generation
                     ? (source: BookInternalBrowsing.listingSource(for: owner.current.level), pageOrder: owner.pageOrder) : nil
             }) else { return }
-            let result: Result<[BookInternalBrowsing.Entry], Error> = await FileSystem.run { access in
-                Result { try BookInternalBrowsing.entries(from: input.source, pageOrder: input.pageOrder, access: access) }
+            let result: Result<[BookInternalBrowsing.Entry], Error>
+            do {
+                result = .success(try await FileSystem.withDeadline {
+                    try await FileSystem.run { access in
+                        try BookInternalBrowsing.entries(from: input.source, pageOrder: input.pageOrder, access: access)
+                    }
+                })
+            } catch {
+                result = .failure(error)
             }
             if let self {
                 guard listingGeneration == generation else { return }
@@ -446,7 +482,7 @@ final class BookContentsBrowserState: ObservableObject {
         let input = ReaderHandoff(value: (target: target, place: current, resolver: resolver))
         let serial = historyMoveSerial
         readerWorkTask = Task { [weak self] in
-            let output = await FileSystem.run { _ in
+            let output = await Self.runReaderWork(whenStalled: { self?.noteStalledReader($0) }) { _ in
                 ReaderHandoff(value: Result {
                     try Self.openContainer(input.value.target, from: input.value.place, resolver: input.value.resolver)
                 })
@@ -642,11 +678,13 @@ final class BookContentsBrowserState: ObservableObject {
         let order = pageOrder
         let matchKey = sortKeys[0]
         revealTask = Task { [weak self] in
-            let walk = await FileSystem.run { access in
-                BookInternalBrowsing.walk(
-                    from: start, toward: matchKey, pageOrder: order, maxDepth: BookContentsBrowserState.maxResolutionDepth,
-                    access: access
-                )
+            let walk = try? await FileSystem.withDeadline {
+                await FileSystem.run { access in
+                    BookInternalBrowsing.walk(
+                        from: start, toward: matchKey, pageOrder: order, maxDepth: BookContentsBrowserState.maxResolutionDepth,
+                        access: access
+                    )
+                }
             }
             // 裏で辿った結果を当てる(`revealCurrentPage`)。待つ間に利用者が踏み込んだ・戻った・並び順が変わった(世代が進んだ)なら
             // 何もしない ―― 以前も、ページ送りのとき以外に今の階層を動かすことは無かった。
@@ -655,7 +693,8 @@ final class BookContentsBrowserState: ObservableObject {
                 revealTask = nil
                 revealToken = nil
                 defer { applyPendingReveal() }
-                guard listingGeneration == generation else { return }
+                // 応答しなかったら、今の階層のまま(次のページ送りでまた探す)。
+                guard listingGeneration == generation, let walk else { return }
                 // 辿った段を階層へ戻す。裏で辿るのは実在するフォルダと、出発点の書庫の中の仮想フォルダだけなので、書庫の段は
                 // 出発点(本のルート)の書庫・座標をそのまま使う。
                 let places: [Place] = walk.steps.enumerated().map { index, source in
@@ -696,7 +735,9 @@ final class BookContentsBrowserState: ObservableObject {
                         // 開いた先(`start`。`path` はそこまでの段)から続きを辿る。最後の段の一覧も返す(切り替えるときに取り直さない)。
                         // 容器の中に入っているかの判定は `BookInternalBrowsing.matchKey(_:isContainedIn:)`(裏の `walk` と共用)。
                         // **裏で呼ぶ**(reader を使う)ので nonisolated。並び順と解決役は呼ぶ側のものを渡す。
-                        let output = await FileSystem.run { (access: borrowing FileAccess) -> ReaderHandoff<ResolvedPlace?> in
+                        let output = await Self.runReaderWork(
+                            whenStalled: { self?.noteStalledReader($0) }
+                        ) { (access: borrowing FileAccess) -> ReaderHandoff<ResolvedPlace?> in
                             let value = input.value
                             guard var place = try? Self.openContainer(value.target, from: value.last, resolver: value.resolver)
                             else { return ReaderHandoff(value: nil) }
@@ -808,7 +849,7 @@ final class BookContentsBrowserState: ObservableObject {
         guard locator.isNested else { return .openAsNewBook(locator.rootURL) }
         let input = ReaderHandoff(value: (locator: locator, resolver: resolver))
         readerWorkTask = Task { [weak self] in
-            let output = await FileSystem.run { _ in
+            let output = await Self.runReaderWork(whenStalled: { self?.noteStalledReader($0) }) { _ in
                 ReaderHandoff(value: (try? input.value.resolver.materializeToIndependentFile(input.value.locator)) ?? nil)
             }
             // 窓(この状態)がもう無いなら、書き出したものはここで手放され、窓口が消す。

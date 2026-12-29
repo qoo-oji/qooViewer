@@ -61,6 +61,18 @@ struct BookWindowBehaviorTests {
         try await window.waitForScreen("下段が戻らない") { hasContents($0) && $0.texts.contains("p1.png") }
     }
 
+    @Test("本の中身を読めなくなっていたら、サイドパネルの下段を黙って消さずに知らせる")
+    func unreadableContentsAreReported() async throws {
+        let window = try await WindowHarness.openBookWindow()
+        defer { window.close() }
+        window.state.hideSidePanel = true
+        let book = try Book(.folder, in: window.app.temporary)
+        try await window.open(book.url)
+        try FileManager.default.removeItem(at: book.url)
+        window.state.hideSidePanel = false
+        try await window.waitForTexts("The contents of “\(book.url.lastPathComponent)” couldn’t be read, so they aren’t shown in the side panel.")
+    }
+
     @Test("サイドパネルを隠す・機能を OFF にすると消え、戻すと本の中身ごと出る。右に置くとツールバーの右へ")
     func hidingAndMovingThePanel() async throws {
         let window = try await WindowHarness.openBookWindow()

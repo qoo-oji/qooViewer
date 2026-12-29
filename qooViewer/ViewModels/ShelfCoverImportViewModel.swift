@@ -157,8 +157,13 @@ final class ShelfCoverImportViewModel: ObservableObject {
         // 2026-10-04 のレビューの R8a-4)。
         let maxPixelSize = CollectionCoverSourceStore.maxPixelSize
         let scope = FileSystem.beginAccess(url)
-        let outcome = await FileSystem.run { _ in
-            Result { try ShelfCoverArchive.read(zipAt: url, maxPixelSize: maxPixelSize) }
+        let outcome: Result<ShelfCoverArchive.ReadResult, any Error>
+        do {
+            outcome = .success(try await FileSystem.withDeadline {
+                try await FileSystem.run { _ in try ShelfCoverArchive.read(zipAt: url, maxPixelSize: maxPixelSize) }
+            })
+        } catch {
+            outcome = .failure(error)
         }
         scope.end()
 
@@ -271,12 +276,15 @@ final class ShelfCoverImportViewModel: ObservableObject {
         for batch in batches {
             let paths = batch.map(\.entryPath)
             var dataByPath: [String: Data] = [:]
-            if let zipURL = loadedZipURL {
+            // 一度読めなければ残りも読まない(応答しない場所で、回ごとに待たない)。
+            if let zipURL = loadedZipURL, readFailure == nil {
                 let scope = FileSystem.beginAccess(zipURL)
                 // ブロッキングする読み出しは FileSystem の上で(CLAUDE.md の FileSystem の約束。以前は Task.detached で協調スレッドを塞いだ ――
                 // 決定 18 と同じ根で、監査 TW-18・TW-19 を直したときに一緒に移した)。
                 do {
-                    dataByPath = try await FileSystem.run { _ in try ShelfCoverArchive.readEntries(zipAt: zipURL, paths: paths) }
+                    dataByPath = try await FileSystem.withDeadline {
+                        try await FileSystem.run { _ in try ShelfCoverArchive.readEntries(zipAt: zipURL, paths: paths) }
+                    }
                 } catch {
                     readFailure = error
                 }

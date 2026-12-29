@@ -159,6 +159,19 @@
 | EPUB | `BookLoader.load`(`EpubStructureResolver`)。spine の順に画像を解決 | `.document` |
 | 画像ファイル群 | `load(imageFiles:)` | `.fileName` |
 
+**中の書庫・PDF・EPUB・子フォルダのどれかを読めなければ、読めた分のページで開き、`MangaBook.isIncomplete` を付けます**(2026-12-29)。
+以前は黙って飛ばすだけで、使う側には「ページの少ない本」と区別が付かず、NAS の瞬断の間に開いただけで、読めなかった章の
+ブックマークと読書位置が消え、欠けたままの書き出しが成功になり、欠けた一覧が構造キャッシュに残りました。欠けた本では:
+
+- 開いたときに、表示していないページがあると知らせる。
+- 書き出しは失敗にする([08](08-export-and-import.md))。
+- ページ一覧を控えない。読めないままの本は、開くたびに読み直す。
+- 差し替えとみなさない([06](06-persistence.md)「指紋と差し替え検知」)。
+- 保存データの読み込みでは、読み込めない本と同じに扱う([08](08-export-and-import.md))。
+- ページの並びを保存しない([07](07-page-order-layout-bookmarks.md)「編集ウインドウ」)。
+
+ほかは特別に扱いません(レイアウト・目次・表紙は、読めたページで作ります)。
+
 **`pageOrderSource` は `MangaBook` を作り直すとき必ず引き継いでください。** `.document` の本
 (PDF/EPUB)を名前順に並べ替えてはいけません。`origin` も同様で、落とすとその場限りの本が
 通常の本と誤認され、右クリックの「本の書き出し」が有効になって1ページだけのファイルが黙って
@@ -194,6 +207,8 @@
 | `pages` | `var`。除外・並べ替えの反映で差し替える |
 | `pageOrderSource` | `.fileName` / `.document` |
 | `sourceLayoutHint` | EPUB/PDF が持つ読み方向・見開き強制(`SourceLayoutHint`)。ComicInfo からも作る |
+| `isIncomplete` | 中の書庫・PDF・EPUB・子フォルダのどれかを読めず、ページが欠けている(「BookLoader ―― 形式ごとの分岐」) |
+| `sourceFileName` | ファイルの本の名前。フォルダの本は nil(`.pdf` で終わる名前のフォルダを PDF と取り違えない)。種類を名前で決める所はこれを通す |
 | `origin` | `.fileSystem` / `.imageFiles` |
 | `isTransient` | 画像群の本。DB へ書かない |
 | `leavesNoRecord` | 記録を残さない本か(画像群の本・一時コピー・シークレットフォルダの本・同一性の鍵の無い StackNest の本) |
@@ -355,6 +370,7 @@ Unicode 名を持たない古い RAR4 は文字化けします。unrar ライブ
 
 `BookLoader.load` の結果(ページの `sortKey` / `displayName` / `folderPath`、および下調べで分かった
 ページの寸法)を、bookID をキーにディスクへ保存します(`schemaVersion` 5、指紋は mtime+size)。
+一部を読めなかった本(`MangaBook.isIncomplete`)の一覧は控えません。
 
 使い道:
 

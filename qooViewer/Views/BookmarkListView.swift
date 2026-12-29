@@ -1712,8 +1712,8 @@ private struct BookmarkDetailPane: View {
             // toOffset:)側でインデックス空間の変換を行うように修正し、この制限を外した。
             // 並べ替えの保存にはMangaBookが必要なため、本体の読み込みが終わるまでは
             // ドラッグでの並べ替えも無効にする(viewModel.isBookReadyのコメント参照)。
-            // シークレットフォルダの本は並べ替えない(`viewModel.canEdit`。要求 Q38・例外なし)。
-            .moveDisabled(pageFilter != .all || !viewModel.isBookReady || !viewModel.canEdit)
+            // シークレットフォルダの本と、一部を読めなかった本は並べ替えない(`viewModel.canReorder`。要求 Q38・例外なし)。
+            .moveDisabled(pageFilter != .all || !viewModel.isBookReady || !viewModel.canReorder)
         }
         // 保持量が予算を超えたら一覧ごと作り直して、画面外の行が抱えたサムネイル・
         // プレビューをまとめて解放する(cellImageBudgetのコメント参照)。スクロール位置の
@@ -1748,6 +1748,19 @@ private struct BookmarkDetailPane: View {
         .safeAreaInset(edge: .top) {
             if !viewModel.canEdit {
                 SecretFolderNote("This book is in a secret folder, so changes are not saved.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+            }
+        }
+        // 一部を読めなかった本(MangaBook.isIncomplete)。
+        .safeAreaInset(edge: .top) {
+            if viewModel.book?.isIncomplete == true {
+                Label("Some of the files or folders in this book couldn't be read, so its pages can't be reordered.",
+                      systemImage: "exclamationmark.triangle")
+                    .secondaryNote()
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
@@ -2000,7 +2013,7 @@ private struct BookmarkDetailPane: View {
     /// 絞っている間は押せて、隣に見えていない行と入れ替えた(ドラッグの並べ替えと同じく、絞っている間は動かさない ――
     /// pageListContent の moveDisabled)。端の行(先頭の上へ・末尾の下へ)は黙って何もしなかった。
     private func canMoveSelectedPage(by offset: Int) -> Bool {
-        guard pageFilter == .all, viewModel.isBookReady, viewModel.canEdit, let selectedPageKey,
+        guard pageFilter == .all, viewModel.isBookReady, viewModel.canReorder, let selectedPageKey,
               displayedRows.contains(where: { $0.pageKey == selectedPageKey })
         else { return false }
         return viewModel.canMovePage(withKey: selectedPageKey, by: offset)

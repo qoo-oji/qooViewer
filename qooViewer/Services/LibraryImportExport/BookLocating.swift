@@ -123,7 +123,10 @@ extension LibraryImportExportService {
         guard let url = (await locateAll([hints], identifies: false, urgency: .soon))[0]?.url else { return (follower.current(of: bookID), nil) }
         let scope = FileSystem.beginAccess(url)
         defer { scope.end() }
-        guard var book = try? await BookLoader.load(from: url, cachesPageList: cachesPageList) else {
+        // 応答しなくなった本(1 冊のために書き出し・読み込みが終わらない)と、一部を読めなかった本(読めなかったページのブックマークが
+        // 落ちる)は、読み込めない本として扱う。
+        let loaded = try? await FileSystem.withDeadline { try await BookLoader.load(from: url, cachesPageList: cachesPageList) }
+        guard var book = loaded, !book.isIncomplete else {
             return (follower.current(of: bookID), nil)
         }
         let sourceURL = book.sourceURL

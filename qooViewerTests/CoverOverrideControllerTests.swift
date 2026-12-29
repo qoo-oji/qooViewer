@@ -22,8 +22,12 @@ struct CoverOverrideControllerTests {
 
         /// 表示名と、プレビューに写っているページの番号。
         func shown() async throws -> (name: String, number: Int?) {
-            await controller.refreshCoverName(forBookID: url.path)
             let preview = await controller.coverPreviewImage(forBookID: url.path, maxPixelSize: 200)
+            // 指定を変えた知らせが後から届くと名前の控えを捨てるので、画面(`coverNameTaskID`)と同じく求め直す。
+            #expect(await eventuallyHereAwaiting {
+                await controller.refreshCoverName(forBookID: url.path)
+                return controller.resolvedCoverNames[url.path] != nil
+            })
             return (controller.coverDisplayName(forBookID: url.path), PageColorReader.number(in: try #require(preview)))
         }
         #expect(try await shown() == ("001.png", 10))

@@ -128,8 +128,8 @@ nonisolated enum AutoRenameScanner {
         // `folder` から下を、**配下のフォルダを先に**(名前の順に)、その後でフォルダ自身の項目を決める。
         //
         // **再帰しない**(2026-10-25 のハング・クラッシュの監査 A3-3)。以前は 1 段ごとに自分を呼び直していて、短い名前の深い木
-        // (`opendir` の PATH_MAX で約 500 段)で FileSystem のスレッドのスタック(512KB)を使い切りえた。ほかの木の走査(`liftWriteProtection`・
-        // `firstUnremovableFolder`)と同じく、明示の積み上げで辿る。辿る順と決める順は再帰のときと同じ。
+        // (`opendir` の PATH_MAX で約 500 段)で FileSystem のスレッドのスタック(512KB)を使い切りえた。ほかの木の走査(`forEachItem`)
+        // と同じく、明示の積み上げで辿る。辿る順と決める順は再帰のときと同じ。
         func enter(_ folder: String, access: borrowing FileAccess) -> VisitFrame? {
             // 名前は付属の項目(`._*`)も含めてディスクにあるとおり(衝突の判定に使う)。
             let everything = ListOptions(includesHidden: true, includesSystemCompanions: true)
