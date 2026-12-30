@@ -82,7 +82,7 @@ checks the pin (docs/11). **Third-party license texts ship inside the app** as `
 About panel; generated from the checkouts by `scripts/dev/build-credits.py`) — regenerate it whenever a dependency is added or its pin
 moves, and add new packages (after checking their sources for bundled third-party code) to the script's `PACKAGES`;
 `scripts/ci/check-credits.sh` fails otherwise (docs/11「ライセンス表記」).
-**Sparkle** (`sparkle-project/Sparkle`, **`exactVersion` 2.11.0**, 2026-10-10; 2.11.0 since 2026-12-21) is the auto-updater (`Services/AppUpdater.swift`).
+**Sparkle** (`sparkle-project/Sparkle`, **`exactVersion` 2.11.1**, 2026-10-10; 2.11.1 since 2026-12-30) is the auto-updater (`Services/AppUpdater.swift`).
 Security rests on one Ed25519 key (the app is not Developer ID signed, so there is no Apple-signing fallback): the Info.plist
 requires `SUVerifyUpdateBeforeExtraction`, `SURequireSignedFeed`, `SURequireFeedBundleIdentifier` (since 2.11), `SUSignedFeedFailureExpirationInterval = 0`, an HTTPS
 `SUFeedURL` (pinned by the delegate; defaults' `SUFeedURL` is cleared) and a 32-byte `SUPublicEDKey`, and `UpdaterConfiguration`
