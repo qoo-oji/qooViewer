@@ -481,7 +481,8 @@ struct ToolSurfaceTests {
             "名前 \(shown.frame.width) 左の一覧 \(width) ウインドウ \(window.window.frame.width)")
     }
 
-    private static let longName = "A Fairly Long Sample Name That Needs More Room"
+    /// 下限の幅(220pt)では入らず、狭い画面(CI の macOS 15 は 1024pt)でも右ペインの下限を残して入る長さ。
+    private static let longName = "A Fairly Long Sample Name Here"
 
     @Test("シートと吹き出しの大きさ: 長いパスで広がらず、出ていない警告の場所を空けない")
     func sheetsTakeNoMoreRoomThanTheirContents() async throws {
@@ -644,19 +645,33 @@ struct ToolSurfaceTests {
         try #require(
             await eventuallyHere { !fieldTakesClicks() && table.selectedRowIndexes.count == 2 },
             "選択: \(Array(table.selectedRowIndexes)) 欄が受ける: \(fieldTakesClicks())")
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: first.convert(NSPoint(x: 10, y: first.bounds.midY), to: nil), modifierFlags: .command,
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.window.windowNumber, context: nil, eventNumber: 1,
-                clickCount: 1, pressure: 1))
+        /// `point`(ウインドウの座標)を⌘クリックし、選択の移り変わりを返す。
+        func commandClick(at point: NSPoint, until isDone: () -> Bool) async throws -> [[Int]] {
+            func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            // 押し下げを受けた一覧は、離すまで自分でイベントを読むので、離すほうを先に積んでおく。
+            NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+            window.window.sendEvent(try event(.leftMouseDown))
+            var seen: [[Int]] = []
+            _ = await eventuallyHere {
+                let now = Array(table.selectedRowIndexes)
+                if seen.last != now { seen.append(now) }
+                return isDone()
+            }
+            return seen
         }
-        // 押し下げを受けた一覧は、離すまで自分でイベントを読むので、離すほうを先に積んでおく。
-        NSApp.postEvent(try event(.leftMouseUp), atStart: false)
-        window.window.sendEvent(try event(.leftMouseDown))
-        let selectedAtOnce = Array(table.selectedRowIndexes)
-        #expect(
-            await eventuallyHere { table.selectedRowIndexes.count == 1 },
-            "選択: 直後 \(selectedAtOnce) いま \(Array(table.selectedRowIndexes)) 同じ欄: \(field("Shelf A") === first) 欄が受ける: \(fieldTakesClicks()) 出ている: \(table.window != nil)")
+        let seen = try await commandClick(at: first.convert(NSPoint(x: 10, y: first.bounds.midY), to: nil)) { table.selectedRowIndexes.count == 1 }
+        if table.selectedRowIndexes.count != 1 {
+            // 名前の欄のせいか、一覧そのものの動きかを見分ける: 同じことを、欄の無い列でする。
+            table.selectAll(nil)
+            _ = await eventuallyHere { table.selectedRowIndexes.count == 2 }
+            let row = table.rect(ofRow: 0)
+            let other = try await commandClick(at: table.convert(NSPoint(x: row.maxX - 12, y: row.midY), to: nil)) { table.selectedRowIndexes.count == 1 }
+            Issue.record("名前の上: \(seen) 欄の無い列: \(other)")
+        }
         #expect(first.currentEditor() == nil)
     }
 
