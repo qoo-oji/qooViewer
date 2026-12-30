@@ -540,7 +540,7 @@ struct ToolSurfaceTests {
         try await window.waitForScreen("許可しても印が消えない") { $0.texts.contains(folder.url.path) && !$0.texts.contains(mark) }
     }
 
-    @Test("コレクションの管理: 一覧のチェックボックスで、同期が入る")
+    @Test("コレクションの管理: 一覧のスイッチで、同期が入る。行を選ぶチェックボックスは変わらない")
     func syncFromTheCollectionManager() async throws {
         let (window, book) = try makeWindow()
         defer { window.close() }
@@ -549,8 +549,10 @@ struct ToolSurfaceTests {
         let collection = try #require(store.collections(in: group).first)
         store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
         window.show(CollectionManagerWindow())
-        try await window.press("Sync Shelf A")
+        try #require(await eventuallyHere { window.views(NSSwitch.self).first?.isEnabled == true })
+        try #require(window.views(NSSwitch.self).first).performClick(nil)
         #expect(await eventuallyHere { store.collection(withID: collection.id)?.isSynced == true })
+        #expect(window.screen().button("Delete Selected…")?.isEnabled == false)
     }
 
     @Test("コレクションの管理: 名前を一覧の欄で打ち直せる(焦点を外す・Return)。Esc と、空・使われている名前は元へ戻る")
@@ -564,32 +566,45 @@ struct ToolSurfaceTests {
         store.createCollection(name: "Shelf B", in: group, items: [item])
         window.show(CollectionManagerWindow())
         func field(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
-        // 焦点の出入りが SwiftUI(`@FocusState`)へ伝わったか。欄は、選んでいない行では焦点がある間だけクリックを受ける。
-        func isEditing(_ field: NSTextField) -> Bool {
-            guard let frame = window.window.contentView?.superview else { return false }
-            return frame.hitTest(frame.convert(NSPoint(x: 10, y: field.bounds.midY), from: field))?.isDescendant(of: field) == true
-        }
-        func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
-            // 前の回の焦点が抜けるのも待つ。抜ける前に始めると、遅れて届いた「外す」が今度の編集を終わらせ、打った文字が残る。
-            // 欄のエディタが外れるのは、焦点が抜けたことが SwiftUI に伝わるのとは別の時なので、両方を待つ。
-            try #require(await eventuallyHere { field(name).map { !isEditing($0) && $0.currentEditor() == nil } == true })
-            let target = try #require(field(name))
+        func type(_ text: String, into target: NSTextField) {
             // 焦点は、外されたら入れ直す。macOS 26 では、ウインドウを出した直後などに SwiftUI の側の更新が遅れて届き、入れた焦点が
-            // ウインドウへ戻された(2026-12-31、CI の記録。アプリはこの時点で焦点に触らない)。条件が揃った後は、離れるまで待たずに続ける。
-            try #require(
-                await eventuallyHere {
-                    if target.currentEditor() == nil { window.window.makeFirstResponder(target) }
-                    return isEditing(target) && target.currentEditor() != nil
-                },
-                "\(name) → \(text) 伝わった: \(isEditing(target)) エディタ: \(target.currentEditor() != nil) 同じ欄: \(field(name) === target) 受け手: \(String(describing: window.window.firstResponder))")
-            let editor = try #require(target.currentEditor() as? NSTextView)
+            // ウインドウへ戻された(2026-12-31、CI の記録)。
+            if target.currentEditor() == nil { window.window.makeFirstResponder(target) }
+            guard let editor = target.currentEditor() as? NSTextView else { return }
             editor.selectAll(nil)
             editor.insertText(text, replacementRange: editor.selectedRange())
-            #expect(target.stringValue == text)
-            leave(editor)
         }
-        try await type("Shelf D", over: "Shelf A") { _ in window.window.makeFirstResponder(nil) }
-        #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf D" })
+        func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
+            try #require(await eventuallyHere { field(name).map { $0.currentEditor() == nil } == true }, "\(name) → \(text)")
+            let target = try #require(field(name))
+            // 焦点を入れるのと打つのは、別の回にする(同じ回に済ませる人はいない。焦点が SwiftUI へ伝わる前に Return まで進んでしまう)。
+            try #require(await eventuallyHere {
+                if target.currentEditor() == nil {
+                    window.window.makeFirstResponder(target)
+                    return false
+                }
+                type(text, into: target)
+                return target.stringValue == text
+            }, "\(name) → \(text)")
+            leave(try #require(target.currentEditor() as? NSTextView))
+        }
+        // 焦点を外して書くには、入れた焦点が SwiftUI へ伝わっていること。外からは見えないので、書かれるまで、打つのと外すのを交互にする。
+        try #require(await eventuallyHere { field("Shelf A") != nil })
+        let first = try #require(field("Shelf A"))
+        #expect(await eventuallyHere {
+            if store.collection(withID: collection.id)?.name == "Shelf D" { return true }
+            if first.currentEditor() == nil { type("Shelf D", into: first) } else { window.window.makeFirstResponder(nil) }
+            return false
+        })
+        // 一覧の何も無い所を押しても、焦点が外れて書かれる。
+        let table = try #require(window.views(NSTableView.self).first { first.isDescendant(of: $0) })
+        try await type("Shelf F", over: "Shelf D") { _ in }
+        let blank = table.convert(NSPoint(x: table.bounds.midX, y: table.rect(ofRow: 1).maxY + 60), to: nil)
+        NSApp.sendEvent(try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: blank, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf F" })
+        try await type("Shelf D", over: "Shelf F") { $0.insertNewline(nil) }
         try await type("Shelf C", over: "Shelf D") { $0.insertNewline(nil) }
         #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf C" })
         try await type("Shelf E", over: "Shelf C") { $0.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
@@ -602,51 +617,35 @@ struct ToolSurfaceTests {
         }
     }
 
-    @Test("コレクションの管理: 右クリックの項目。「開く」と「名前を変更…」は出さない")
+    @Test("コレクションの管理: 右クリックの項目と相手(チェックした行の上ならチェックした全部、それ以外はその行だけ)")
     func contextMenuOfTheCollectionManager() async throws {
-        let (window, _) = try makeWindow()
-        defer { window.close() }
-        _ = window.stores.collectionStore.createLibrary(name: "Second Group")
-        window.show(CollectionManagerWindow())
-        func nameField() -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == "Shelf A" } }
-        try #require(await eventuallyHere { nameField() != nil })
-        let field = try #require(nameField())
-        let table = try #require(sequence(first: field as NSView, next: \.superview).first { $0 is NSTableView })
-        let event = try #require(NSEvent.mouseEvent(
-            with: .rightMouseDown, location: field.convert(NSPoint(x: 10, y: field.bounds.midY), to: nil), modifierFlags: [], timestamp: 0,
-            windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        let menu = try #require(table.menu(for: event))
-        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
-            == ["Add Books…", "Move to Collection Group", "Collection Settings…", "Delete…"])
-    }
-
-    @Test("コレクションの管理: まとめて選んでいる行の名前は、欄がクリックを受けない(⌘クリックで編集が始まらず、一覧が選択を変えられる)")
-    func namesLeaveClicksToTheListWhileSeveralAreSelected() async throws {
         let (window, book) = try makeWindow()
         defer { window.close() }
         let store = window.stores.collectionStore
-        let group = try #require(store.libraries.first)
+        _ = store.createLibrary(name: "Second Group")
         let item = try #require(CollectionStore.makePendingItem(for: book))
-        store.createCollection(name: "Shelf B", in: group, items: [item])
+        for name in ["Shelf B", "Shelf C"] { store.createCollection(name: name, in: try #require(store.libraries.first), items: [item]) }
         window.show(CollectionManagerWindow())
-        func field(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
-        try #require(await eventuallyHere { field("Shelf A") != nil && field("Shelf B") != nil })
-        let first = try #require(field("Shelf A"))
-        let table = try #require(sequence(first: first as NSView, next: \.superview).first { $0 is NSTableView } as? NSTableView)
-        let frame = try #require(window.window.contentView?.superview)
-        /// 名前の所のクリックを欄が受けるか。
-        func fieldTakesClicks() -> Bool {
-            frame.hitTest(frame.convert(NSPoint(x: 10, y: first.bounds.midY), from: first))?.isDescendant(of: first) == true
+        func nameField(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
+        /// その行の右クリックのメニュー。
+        func menu(on name: String) throws -> NSMenu {
+            let field = try #require(nameField(name))
+            let table = try #require(sequence(first: field as NSView, next: \.superview).first { $0 is NSTableView })
+            let event = try #require(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: field.convert(NSPoint(x: 10, y: field.bounds.midY), to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            return try #require(table.menu(for: event))
         }
-        // 1 行だけなら欄が受ける(選んでいることが行に伝わったのを、これで見る)。
-        table.selectRowIndexes([0], byExtendingSelection: false)
-        try #require(await eventuallyHere { fieldTakesClicks() })
-        table.selectAll(nil)
-        try #require(
-            await eventuallyHere { !fieldTakesClicks() && table.selectedRowIndexes.count == 2 },
-            "選択: \(Array(table.selectedRowIndexes)) 欄が受ける: \(fieldTakesClicks())")
-        // その先の、一覧が⌘クリックで選択を変えるところは見ない。疑似のクリックは離すイベントがアプリの列から後で配られ、CI の macOS 15・26 では
-        // 欄の無い列でも選択が違う形になった(2026-12-31)。
+        try #require(await eventuallyHere { nameField("Shelf C") != nil })
+        #expect(try menu(on: "Shelf A").items.filter { !$0.isSeparatorItem }.map(\.title)
+            == ["Add Books…", "Move to Collection Group", "Collection Settings…", "Delete…"])
+        // 「本を追加…」は相手が 1 つのときだけ押せる。
+        func isForOne(_ name: String) throws -> Bool { try #require(menu(on: name).item(withTitle: "Add Books…")).isEnabled }
+        #expect(try isForOne("Shelf A"))
+        for name in ["Shelf A", "Shelf B"] { try await window.press(name) }
+        #expect(await eventuallyHere { (try? isForOne("Shelf A")) == false })
+        try await window.waitForTexts("2 collections selected")
+        #expect(try isForOne("Shelf C"))
     }
 
     @Test("自動登録フォルダと同期は、設定の面からも一覧の「変更…」からも、同じ列で選んだ順に書く")

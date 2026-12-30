@@ -23,7 +23,7 @@ struct CollectionManagerWindow: View {
     @State private var searchText = ""
     /// 設定の面を出しているコレクション。
     @State private var editingCollectionID: UUID?
-    /// 選んでいるコレクション(削除の相手)。
+    /// チェックを入れたコレクション(削除・移動の相手)。
     @State private var selectedIDs: Set<UUID> = []
     /// 削除の確認を出しているコレクション。
     @State private var deletingIDs: [UUID] = []
@@ -73,7 +73,7 @@ struct CollectionManagerWindow: View {
                 }
             } status: {
                 Text("\(shown.count) of \(collections.count) collections shown")
-                ListWindowSelectedCount(count: selectedIDs.count)
+                ListWindowSelectedCount(count: selectedIDs.count, text: "\(selectedIDs.count) collections selected")
             } tools: {
                 SelectAllToggle(isOn: $selectedIDs[containsEvery: shown.map(\.id)])
                     .disabled(shown.isEmpty)
@@ -83,7 +83,7 @@ struct CollectionManagerWindow: View {
                     // 作っている間(フォルダを読む間)は次を始めない ―― 札と「中止」は 1 つ分しか無い。
                     .disabled(creating != nil)
                 DeleteSelectedButton(isDisabled: selectedIDs.isEmpty) {
-                    confirmDeletion(of: selectedIDs, among: shown)
+                    deletingIDs = shown.map(\.id).filter(selectedIDs.contains)
                 }
             }
             // 名前のシートとは別のビューに付ける(同じビューに `.sheet` を 2 つ付けると、後のものだけが効く)。
@@ -150,10 +150,6 @@ struct CollectionManagerWindow: View {
         .closesWhileOff(\.libraryFeatureEnabled, windowID: Self.windowID) { dropSheets() }
     }
 
-    private func confirmDeletion(of ids: Set<UUID>, among shown: [CollectionRow]) {
-        deletingIDs = shown.map(\.id).filter(ids.contains)
-    }
-
     private func dropSheets() {
         deletingIDs = []
         isNaming = false
@@ -161,9 +157,12 @@ struct CollectionManagerWindow: View {
     }
 
     private func table(_ collections: [CollectionRow], in group: LibraryRow) -> some View {
-        Table(collections, selection: $selectedIDs, columnCustomization: $columnCustomization) {
+        Table(of: CollectionRow.self, columnCustomization: $columnCustomization) {
+            listControlColumn(width: ListSelectionCell.width) { collection in
+                ListSelectionCell(name: collection.name, isOn: $selectedIDs[contains: collection.id])
+            }
             TableColumn("Collection") { collection in
-                CollectionNameField(collection: collection, isOnlySelection: selectedIDs == [collection.id]) { toast.show($0) }
+                CollectionNameField(collection: collection) { toast.show($0) }
             }
                 .listColumn("name", min: 120, ideal: nameColumnWidth)
             TableColumn("Auto-Add Folder") { collection in
@@ -197,35 +196,45 @@ struct CollectionManagerWindow: View {
             }
             .listColumn("folder", min: ExportColumnWidthEstimator.pathColumnMin, ideal: folderColumnWidth)
             TableColumn("Sync") { collection in
-                ListSelectionCell(name: "\(locale.text("Sync")) \(collection.name)", isOn: Binding(
+                // 行を選ぶチェックボックスと紛れないよう、こちらはスイッチ(2026-12-31、利用者の決定)。
+                Toggle(isOn: Binding(
                     get: { collection.isSynced },
                     set: {
                         collectionStore.setAutoFolderSyncs($0, for: collection)
                         autoFolderScanner.scheduleScan()
                     }
-                ))
+                )) { Text(verbatim: "\(locale.text("Sync")) \(collection.name)") }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
                 .disabled(collection.autoFolderPath == nil)
             }
-            .fixedListColumn(width: MetadataButtonWidthEstimator.equalWidth(for: [locale.text("Sync")], minWidth: 40, chrome: 12))
-        }
-        .contextMenu(forSelectionType: UUID.self) { ids in
-            let targets = collections.filter { ids.contains($0.id) }
-            if let collection = targets.first {
-                CollectionMenuItems(
-                    collection: collection, targets: targets, library: group, allowsEditing: true, addingBooks: $addingBooks,
-                    showSettings: { editingCollectionID = collection.id }, delete: { confirmDeletion(of: ids, among: collections) })
+            .fixedListColumn(width: MetadataButtonWidthEstimator.equalWidth(for: [locale.text("Sync")], minWidth: 48, chrome: 12))
+        } rows: {
+            ForEach(collections) { collection in
+                // チェックを入れた行の上ならチェックした全部、それ以外の行ならその 1 つが相手。
+                let targets = selectedIDs.contains(collection.id) ? collections.filter { selectedIDs.contains($0.id) } : [collection]
+                TableRow(collection).contextMenu {
+                    CollectionMenuItems(
+                        collection: collection, targets: targets, library: group, allowsEditing: true, addingBooks: $addingBooks,
+                        showSettings: { editingCollectionID = collection.id }, delete: { deletingIDs = targets.map(\.id) })
+                }
             }
         }
-        .onDeleteCommand { confirmDeletion(of: selectedIDs, among: collections) }
         .id(didAutoSizeColumns)
+        // 行を選ばない一覧は、押されても焦点を受け取らない。名前を打っている欄の外を押したら、焦点を外して書く(`FocusReleasingField` の
+        // 型コメントと同じ事情。欄ごとに付けると、行の数だけクリックを見張ることになる)。
+        .background(ClickWatch(events: [.leftMouseDown, .rightMouseDown]) { area, window, event in
+            guard area.contains(event.locationInWindow), let field = window.editedField else { return false }
+            return !field.convert(field.bounds, to: nil).contains(event.locationInWindow)
+        })
     }
 }
 
-/// 一覧でそのまま打ち直せるコレクションの名前。選んでいる行の名前を押すと編集に入る。Return・焦点が外れたとき・ウインドウを閉じたときに書き、Esc で元に戻す。
+/// 一覧でそのまま打ち直せるコレクションの名前。名前を押すと編集に入る。Return・焦点が外れたとき・ウインドウを閉じたときに書き、Esc で元に戻す。
 /// 空の名前と、同じグループで使われている名前は書かずに元へ戻す(後者は知らせる)。
 private struct CollectionNameField: View {
     let collection: CollectionRow
-    let isOnlySelection: Bool
     let notify: (String) -> Void
 
     @EnvironmentObject private var collectionStore: CollectionStore
@@ -233,9 +242,8 @@ private struct CollectionNameField: View {
     @State private var text: String
     @FocusState private var isFocused: Bool
 
-    init(collection: CollectionRow, isOnlySelection: Bool, notify: @escaping (String) -> Void) {
+    init(collection: CollectionRow, notify: @escaping (String) -> Void) {
         self.collection = collection
-        self.isOnlySelection = isOnlySelection
         self.notify = notify
         _text = State(initialValue: collection.name)
     }
@@ -244,9 +252,6 @@ private struct CollectionNameField: View {
         TextField("", text: $text)
             .textFieldStyle(.plain)
             .lineLimit(1)
-            // 選んでいない行の名前のクリックは行を選ぶ(Finder と同じ。受けると、名前を押しただけで編集に入り、行を選べない)。
-            // ほかの行も選んでいる間も受けない(⌘・⇧ のクリックが、選択を変えずに編集を始めた)。
-            .allowsHitTesting(isOnlySelection || isFocused)
             .toolTip(text)
             .accessibilityLabel(Text("Collection"))
             .focused($isFocused)

@@ -94,11 +94,13 @@ struct ListWindowStatusSeparator: View {
 /// そのため、選択があれば必ず出す。
 struct ListWindowSelectedCount: View {
     let count: Int
+    /// 本でないものを数えるときの文(既定は「◯冊を選択中」)。
+    var text: LocalizedStringKey?
 
     var body: some View {
         if count > 0 {
             ListWindowStatusSeparator()
-            Text("\(count) selected")
+            Text(text ?? "\(count) selected")
                 .monospacedDigit()
         }
     }

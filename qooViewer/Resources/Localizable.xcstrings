@@ -53,6 +53,22 @@
         }
       }
     },
+    "%lld collections selected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld collections selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld個のコレクションを選択中"
+          }
+        }
+      }
+    },
     "%lld more waiting" : {
       "localizations" : {
         "en" : {
