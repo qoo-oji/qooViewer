@@ -759,9 +759,9 @@ final class CollectionStore: ObservableObject {
     /// 「作ったのに何も起きない」ように見えるため(検討メモ §5)。名前が空・同じライブラリ内で
     /// 重複、または本が1冊も登録できなかった場合はnilを返し、行を残さない。
     ///
-    /// - Parameter allowsEmpty: 本が無くても作る。**フォルダと同期するコレクションを保存データから読み込むときだけ**
-    ///   (2026-12-05、4 回目のコードレビュー): 同期しているコレクションは、フォルダが空でも在る(中身はフォルダが決める)。
-    ///   画面から作るコレクションは今までどおり、空では作らない。
+    /// - Parameter allowsEmpty: 本が無くても作る。**フォルダと同期するコレクションだけ**(保存データの読み込み ―― 2026-12-05、
+    ///   4 回目のコードレビュー ―― と、名前のシートで同期を選んだとき): 同期しているコレクションは、フォルダが空でも在る
+    ///   (中身はフォルダが決める)。ほかのコレクションは、空では作らない。
     @discardableResult
     func createCollection(
         name: String, in library: LibraryRow, items: [PendingItem], allowsEmpty: Bool = false

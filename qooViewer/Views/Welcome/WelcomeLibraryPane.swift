@@ -64,18 +64,7 @@ struct WelcomeLibraryPane: View {
         // 「本を追加」パネル。WelcomeView側には既に名前入力のシートが付いているため、
         // **別のビューに**付ける(SwiftUIでは同じビューに複数の`.sheet`を付けると
         // 後から付けたほうだけが効く)。
-        .sheet(isPresented: $state.addingBooks.isPresent) {
-            if let target = state.addingBooks {
-                AddBooksPanel(
-                    target: Binding(
-                        get: { state.addingBooks ?? target },
-                        // 閉じた後に書き戻さない ―― 追加の途中(フォルダの振り分けを待っている間)に
-                        // 閉じると、終わった時点の書き戻しでパネルがもう一度開いていた。
-                        set: { if state.addingBooks != nil { state.addingBooks = $0 } }
-                    )
-                )
-            }
-        }
+        .addBooksSheet($state.addingBooks)
     }
 }
 

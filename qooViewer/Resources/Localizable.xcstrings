@@ -841,6 +841,38 @@
         }
       }
     },
+    "Manage Collections" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Collections"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションの管理"
+          }
+        }
+      }
+    },
+    "Manage Collections…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Collections…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションの管理…"
+          }
+        }
+      }
+    },
     "Memory Breakdown" : {
       "localizations" : {
         "en" : {
@@ -4037,6 +4069,22 @@
         }
       }
     },
+    "%lld of %lld collections shown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld of %lld collections shown"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld個 / %2$lld個のコレクションを表示中"
+          }
+        }
+      }
+    },
     "%lld of %lld images shown" : {
       "localizations" : {
         "en" : {
@@ -7210,6 +7258,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動リネームは、読み込んだ対象フォルダの中身をもう一度確認するまで名前を変えません。"
+          }
+        }
+      }
+    },
+    "Sync" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期"
           }
         }
       }

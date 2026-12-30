@@ -4,7 +4,7 @@ import SwiftUI
 // .claude/plans/duplicate-implementations-audit-2026-12-18.md の B11)。中央の札・左ペインの行・コレクションの中の画面が
 // 同じものをそれぞれ書いていたのをまとめた。
 
-/// コレクションの右クリックのメニュー(中央の札と左ペインの行)。
+/// コレクションの右クリックのメニュー(中央の札・左ペインの行・「コレクションの管理」ウインドウの行)。
 /// 1つを相手にする操作は、複数選んでいる間は**選べないようにする**(ユーザー指摘
 /// 2026-09-09)。押せてしまうと、右クリックした1つだけに効くのか選んだ全部に効くのかが
 /// 画面から読めない。
@@ -13,19 +13,26 @@ struct CollectionMenuItems: View {
     /// 移す・消す相手(右クリックした `collection` を含む)。
     let targets: [CollectionRow]
     let library: LibraryRow
-    let state: WelcomeLibraryState
     let allowsEditing: Bool
-    let open: () -> Void
-    let rename: () -> Void
+    /// 「本を追加」パネルの相手。
+    @Binding var addingBooks: WelcomeLibraryState.AddBooksTarget?
+    /// 別のグループへ移した後(`CollectionMoveMenu.onMoved`)。
+    var onMoved: (Set<UUID>) -> Void = { _ in }
+    /// 開く・名前を変えるシート・設定の面。その場に無いものは渡さない(項目ごと出さない)。
+    var open: (() -> Void)?
+    var rename: (() -> Void)?
+    var showSettings: (() -> Void)?
     let delete: () -> Void
 
     var body: some View {
         let isSingle = targets.count == 1
-        Button("Open", action: open)
-            .disabled(!isSingle)
-        Divider()
+        if let open {
+            Button("Open", action: open)
+                .disabled(!isSingle)
+            Divider()
+        }
         Button("Add Books…") {
-            state.addingBooks = .init(collection, libraryID: library.id)
+            addingBooks = .init(collection, libraryID: library.id)
         }
         // フォルダと同期しているコレクションには手で足せない(CollectionRow.isSynced)。
         .disabled(!isSingle || !allowsEditing || collection.isSynced)
@@ -33,12 +40,16 @@ struct CollectionMenuItems: View {
         // 移したものは今見えていないので選択から外す(見えていないものをゴミ箱が消さないための決まり)。
         // 選択の外のタイルを右クリックして移したときは、関係ない選択を残す(2026-10-04 の監査 H-13。以前は
         // 選択を丸ごと捨てていた。ホーム ▸ 別のライブラリへ移動と共通の WelcomeLibraryState.collectionsMovedAway)。
-        CollectionMoveMenu(targets: targets, library: library, allowsEditing: allowsEditing) {
-            state.collectionsMovedAway($0)
-        }
+        CollectionMoveMenu(targets: targets, library: library, allowsEditing: allowsEditing, onMoved: onMoved)
         Divider()
-        Button("Rename…", action: rename)
-            .disabled(!isSingle || !allowsEditing)
+        if let rename {
+            Button("Rename…", action: rename)
+                .disabled(!isSingle || !allowsEditing)
+        }
+        if let showSettings {
+            Button("Collection Settings…", action: showSettings)
+                .disabled(!isSingle || !allowsEditing)
+        }
         Button("Delete…", role: .destructive, action: delete)
             .disabled(!allowsEditing)
     }
@@ -114,7 +125,54 @@ struct CollectionRenameSheet: View {
     }
 }
 
+/// コレクションの削除の確認(`collectionDeletionAlert`)。
+private struct CollectionDeletionAlert: ViewModifier {
+    @Binding var ids: [UUID]
+    let library: LibraryRow
+    let willDelete: ([CollectionRow]) -> Void
+
+    @EnvironmentObject private var collectionStore: CollectionStore
+    @Environment(\.dataUndoStack) private var dataUndo
+    @Environment(\.locale) private var locale
+
+    /// 確認を出している間に別のウインドウが消している・移していることがあるので、id から引き直す。このグループにあるものだけ
+    /// (見えないまま消さない。監査 H-1)。
+    private var targets: [CollectionRow] {
+        ids.compactMap { collectionStore.collection(withID: $0) }.filter { $0.libraryID == library.id }
+    }
+
+    func body(content: Content) -> some View {
+        let targets = targets
+        content
+            .confirmationAlert(
+                // 1件のときは名指し、まとめて消すときは冊数入りの文言。英語では「1 collections」になってしまうので、単数・複数で
+                // 鍵を分けている。題は消す相手を名指しする(Finder の「タグ“…”を削除しますか?」と同じ形。ダイアログの作法 ―― docs/09)。
+                Text(verbatim: locale.text(
+                    count: targets.count, name: targets.first?.name ?? "",
+                    one: "Delete the collection “%@”?", many: "Delete %lld collections?")),
+                isPresented: Binding(get: { !targets.isEmpty }, set: { if !$0 { ids = [] } }),
+                message: Text("Book files aren’t deleted.")
+            ) {
+                let targets = self.targets
+                guard !targets.isEmpty else { return }
+                willDelete(targets)
+                DataUndoStack.deleteCollections(targets, in: collectionStore, recordingOn: dataUndo)
+            }
+            .onChange(of: !ids.isEmpty && targets.isEmpty) { _, isStale in
+                if isStale { ids = [] }
+            }
+    }
+}
+
 extension View {
+    /// コレクションの削除の確認。`ids` が空でない間、そのうちこのグループにあるものを相手に出す(中央の札・左ペインの行・
+    /// 「コレクションの管理」ウインドウ)。
+    func collectionDeletionAlert(
+        _ ids: Binding<[UUID]>, in library: LibraryRow, willDelete: @escaping ([CollectionRow]) -> Void = { _ in }
+    ) -> some View {
+        modifier(CollectionDeletionAlert(ids: ids, library: library, willDelete: willDelete))
+    }
+
     /// 名前を変えるシート。相手を解決できる間だけ出す(監査 H-3。以前は id の有無だけで出し、別のウインドウが消した・選択に
     /// 残った消えた棚だと、中身の無いシートが出た)。このグループにあるものだけを相手にし、解決できなくなったら id も捨てる。
     func collectionRenameSheet(

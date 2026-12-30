@@ -51,10 +51,12 @@ struct CollectionNameSheet: View {
         }
     }
 
-    /// 自動登録フォルダの欄の設定。
+    /// 自動登録フォルダの欄の値(初期値と、確定で渡す値)。
     struct AutoFolderField {
-        /// 欄の初期値。ドロップ由来なら落とされた場所、「＋」からならnil(空欄)。
-        var initial: URL?
+        /// 初期値は、ドロップ由来なら落とされた場所、「＋」からならnil(空欄)。
+        var folder: URL?
+        /// そのフォルダと同期するか。
+        var syncs = false
     }
 
     let kind: Kind
@@ -70,9 +72,9 @@ struct CollectionNameSheet: View {
     /// (WelcomeLibraryState.PendingCollectionCreation.autoFolder参照)。
     var autoFolder: AutoFolderField?
 
-    /// 確定。前後の空白を除いた名前と、選ばれている自動登録フォルダ(欄を出していなければ
-    /// 常にnil)が渡る。
-    let onCommit: (String, URL?) -> Void
+    /// 確定。前後の空白を除いた名前と、自動登録フォルダの欄の値(欄を出していなければ
+    /// 常に未選択)が渡る。
+    let onCommit: (String, AutoFolderField) -> Void
     /// 取り消し。待ち行列の先頭を取り除くために、Cancelでも呼び出し側へ返す必要がある
     /// (WelcomeLibraryState.pendingCreations参照)。
     var onCancel: () -> Void = {}
@@ -86,8 +88,8 @@ struct CollectionNameSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var name: String = ""
-    /// 選ばれている自動登録フォルダ(欄を出しているときだけ意味がある)。
-    @State private var selectedAutoFolder: URL?
+    /// 自動登録フォルダの欄の値(欄を出しているときだけ意味がある)。
+    @State private var chosen = AutoFolderField()
     /// 初期値をonAppearで入れるため、最初の1回だけ検証メッセージを出さない
     /// (開いた瞬間に赤い文字が出ているのは、まだ何も間違えていないので不親切)。
     @State private var didEdit = false
@@ -136,12 +138,7 @@ struct CollectionNameSheet: View {
             }
 
             if autoFolder != nil {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Auto-Add Folder")
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                    CollectionAutoFolderRow(folder: $selectedAutoFolder)
-                }
+                CollectionAutoFolderRow(folder: $chosen.folder, syncs: $chosen.syncs)
             }
 
             SheetButtons(confirm: kind.confirmKey, isDisabled: validationMessage != nil) {
@@ -163,7 +160,7 @@ struct CollectionNameSheet: View {
         .frame(width: 360)
         .onAppear {
             name = initialName
-            selectedAutoFolder = autoFolder?.initial
+            if let autoFolder { chosen = autoFolder }
             // 初期値が入っているだけの状態を「編集した」と見なさない(didEditのコメント参照)。
             DispatchQueue.main.async { didEdit = false }
         }
@@ -171,7 +168,7 @@ struct CollectionNameSheet: View {
 
     private func commitIfPossible() {
         guard validationMessage == nil else { return }
-        onCommit(trimmedName, autoFolder == nil ? nil : selectedAutoFolder)
+        onCommit(trimmedName, chosen)
         if dismissesOnFinish { dismiss() }
     }
 }

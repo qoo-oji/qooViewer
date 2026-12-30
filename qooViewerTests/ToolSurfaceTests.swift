@@ -243,7 +243,7 @@ struct ToolSurfaceTests {
 
     enum Tool: String, CaseIterable {
         case bookmarkEditor, metadataEditor, fileNameRules, seriesRules, exportEPUB, exportPDF, exportCBZ
-        case savedDataExport, savedDataImport, coverExport, coverImport, cleanup, historyCleanup, autoRename
+        case savedDataExport, savedDataImport, coverExport, coverImport, cleanup, historyCleanup, autoRename, collections
 
         @MainActor @ViewBuilder
         func content(_ stores: AppStores) -> some View {
@@ -262,6 +262,7 @@ struct ToolSurfaceTests {
             case .cleanup: LibraryCleanupWindow()
             case .historyCleanup: HistoryCleanupWindow().ownsDataUndoStack()
             case .autoRename: AutoRenameSettingsWindow()
+            case .collections: CollectionManagerWindow()
             }
         }
 
@@ -284,6 +285,7 @@ struct ToolSurfaceTests {
             case .cleanup: ["Sample Book", "Found", "1 of 1 books shown"]
             case .historyCleanup: ["No History Entries", "0 of 0 books shown"]
             case .autoRename: ["Untitled Rule", "Applied from top to bottom", "Rename By", "Target Folders", "1 of 1 rules on"]
+            case .collections: ["Collection Group", "None (no auto-add)", "1 of 1 collections shown"]
             }
         }
 
@@ -305,6 +307,7 @@ struct ToolSurfaceTests {
             case .cleanup: (["Select All", "Delete", "Filter Books"], ["Delete Selected…"])
             case .historyCleanup: ([], ["Select All", "Delete Selected…"])
             case .autoRename: (["Add Rule", "Delete Rule", "Replace Text", "Add Text", "Add Folder…", "Activity Log"], [])
+            case .collections: (["Select All", "New Collection…", "Change…"], ["Sync Shelf A", "Delete Selected…"])
             }
         }
     }
@@ -369,7 +372,8 @@ struct ToolSurfaceTests {
             case .addBooks: (["Add Books…", "Done"], [])
             case .smartCollection: (["Add Condition", "Cancel"], ["Save"])
             case .missingBooks: (["Gone Book, /x/Gone Book, Shelf A", "Cancel", "Remove"], [])
-            case .newCollection, .newGroup: (["Cancel"], ["Create"])
+            case .newCollection: (["Cancel", "Choose…"], ["Create", "Sync with This Folder"])
+            case .newGroup: (["Cancel"], ["Create"])
             case .renameCollection, .renameGroup: (["Cancel"], ["Rename"])
             case .autoRenameConfirmation: (["Not Now"], [])
             case .autoRenameMoves: (["Cancel"], [])
@@ -393,7 +397,7 @@ struct ToolSurfaceTests {
             MissingBooksCleanupSheet(
                 sweep: .init(books: [.init(id: UUID(), title: "Gone Book", path: "/x/Gone Book", collectionName: "Shelf A")]),
                 onRemove: { _, _ in }, onCancel: {})
-        case .newCollection: nameSheet(.newCollection)
+        case .newCollection: nameSheet(.newCollection, autoFolder: .init())
         case .renameCollection: nameSheet(.renameCollection)
         case .newGroup: nameSheet(.newLibrary)
         case .renameGroup: nameSheet(.renameLibrary)
@@ -408,8 +412,8 @@ struct ToolSurfaceTests {
     }
 
     /// 名前がもう使われているとき。
-    private func nameSheet(_ kind: CollectionNameSheet.Kind) -> some View {
-        CollectionNameSheet(kind: kind, initialName: "Shelf A", isDuplicate: { $0 == "Shelf A" }, onCommit: { _, _ in })
+    private func nameSheet(_ kind: CollectionNameSheet.Kind, autoFolder: CollectionNameSheet.AutoFolderField? = nil) -> some View {
+        CollectionNameSheet(kind: kind, initialName: "Shelf A", isDuplicate: { $0 == "Shelf A" }, autoFolder: autoFolder, onCommit: { _, _ in })
     }
 
     @Test("シートと吹き出し: 中身の文字と、押せる・押せないボタン", arguments: Panel.allCases)
@@ -426,6 +430,181 @@ struct ToolSurfaceTests {
             panel.texts.allSatisfy(screen.texts.contains)
                 && enabled.allSatisfy { screen.button($0)?.isEnabled == true } && dimmed.allSatisfy { screen.button($0)?.isEnabled == false }
         }
+    }
+
+    @Test("自動登録フォルダの欄: 名前が「%」や空白で終わるフォルダも、在るフォルダとして扱う")
+    func autoFolderNameEndingWithSymbols() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let folder = window.app.temporary.file("Shelf 100% ")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(folder), for: collection)
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        // 在ると分かったときだけ「アクセスを許可」が押せる(見つからなければ「見つかりません」になる)。
+        try await window.waitForScreen("フォルダが見つからない扱い") { $0.button("Grant Access")?.isEnabled == true }
+    }
+
+    @Test("コレクションの管理: 一覧のチェックボックスで、同期が入る")
+    func syncFromTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
+        window.show(CollectionManagerWindow())
+        try await window.press("Sync Shelf A")
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.isSynced == true })
+    }
+
+    @Test("コレクションの管理: 名前を一覧の欄で打ち直せる(焦点を外す・Return)。Esc と、空・使われている名前は元へ戻る")
+    func renameInTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let item = try #require(CollectionStore.makePendingItem(for: book))
+        store.createCollection(name: "Shelf B", in: group, items: [item])
+        window.show(CollectionManagerWindow())
+        func field(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
+        func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
+            try #require(await eventuallyHere { field(name) != nil })
+            let target = try #require(field(name))
+            #expect(window.window.makeFirstResponder(target))
+            let editor = try #require(target.currentEditor() as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            try await Task.sleep(for: .milliseconds(500)) // 待ち: 焦点が入ったことが SwiftUI(`@FocusState`)へ伝わるまで
+            leave(editor)
+        }
+        try await type("Shelf D", over: "Shelf A") { _ in window.window.makeFirstResponder(nil) }
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf D" })
+        try await type("Shelf C", over: "Shelf D") { $0.insertNewline(nil) }
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf C" })
+        try await type("Shelf E", over: "Shelf C") { $0.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+        #expect(await eventuallyHere { field("Shelf C") != nil })
+        #expect(store.collection(withID: collection.id)?.name == "Shelf C")
+        for refused in ["Shelf B", " "] {
+            try await type(refused, over: "Shelf C") { $0.insertNewline(nil) }
+            #expect(await eventuallyHere { field("Shelf C") != nil })
+            #expect(store.collection(withID: collection.id)?.name == "Shelf C")
+        }
+    }
+
+    @Test("コレクションの管理: 右クリックの項目。「開く」と「名前を変更…」は出さない")
+    func contextMenuOfTheCollectionManager() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        _ = window.stores.collectionStore.createLibrary(name: "Second Group")
+        window.show(CollectionManagerWindow())
+        func nameField() -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == "Shelf A" } }
+        try #require(await eventuallyHere { nameField() != nil })
+        let field = try #require(nameField())
+        let table = try #require(sequence(first: field as NSView, next: \.superview).first { $0 is NSTableView })
+        let event = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: field.convert(NSPoint(x: 10, y: field.bounds.midY), to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let menu = try #require(table.menu(for: event))
+        #expect(menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+            == ["Add Books…", "Move to Collection Group", "Collection Settings…", "Delete…"])
+    }
+
+    @Test("コレクションの管理: 「変更…」で選んだ後の書き込みは、フォルダだけを替え、同期はそのまま")
+    func changeTheFolderFromTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let first = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(first, for: collection)
+        store.setAutoFolderSyncs(true, for: collection)
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        await CollectionSettingsPopover.write(
+            folder: second, syncs: nil, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
+        let changed = try #require(store.collection(withID: collection.id))
+        #expect(changed.autoFolderPath == (await CollectionStore.AutoFolder.canonical(second)).url.path)
+        #expect(changed.isSynced)
+    }
+
+    @Test("コレクションの設定: 開いている間に一覧で変えた同期を、閉じるときの古い下書きで戻さない")
+    func closingTheSettingsKeepsTheSyncOfTheList() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        try await window.waitForScreen("設定が出ない") { $0.button("Sync with This Folder")?.isEnabled == true }
+        store.setAutoFolderSyncs(true, for: collection)
+        window.show(Text("Closed"))
+        try await window.waitForTexts("Closed")
+        try await Task.sleep(for: .seconds(1)) // 待ち: 起きないこと(閉じたときの書き込みが同期を戻す)を見る
+        #expect(store.collection(withID: collection.id)?.isSynced == true)
+    }
+
+    @Test("同期を選んで作るコレクションは、フォルダが空でもでき、同期が入っている。選ばなければ、空では作らない")
+    func createSyncedCollection() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let folder = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        func create(_ name: String, syncs: Bool) -> CollectionRow? {
+            CollectionBookAdding.create(
+                name: name, in: group, items: [], autoFolder: folder, syncs: syncs,
+                collectionStore: store, coverExtractor: window.stores.collectionCoverExtractor)?.collection
+        }
+        let created = try #require(create("Synced", syncs: true))
+        #expect(store.collection(withID: created.id)?.isSynced == true)
+        #expect(create("Not Synced", syncs: false) == nil)
+    }
+
+    @Test("名前のシートからの作成: フォルダの本が入り、「本を追加」パネルへ渡る。同期ならパネルは出さず、残りの本もすぐ入る", arguments: [false, true])
+    func createFromTheNameSheet(syncs: Bool) async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let stores = window.stores
+        let store = stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let folder = window.app.temporary.file("archives")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let books = ["First.cbz", "Second.cbz"].map(folder.appendingPathComponent)
+        for (index, book) in books.enumerated() {
+            var builder = ZipFixtureBuilder()
+            builder.add("001.png", PageImageFactory.png(number: UInt8(index + 1)))
+            try builder.write(to: book)
+        }
+        #expect(await stores.folderAccess.add(url: folder))
+        let target = await CollectionBookAdding.create(
+            // 同期の回は、1 冊だけ落として作る(残りはフォルダの走査が入れる)。
+            .init(defaultName: "", books: syncs ? [books[0]] : [], fromShelf: false, fromDrop: false), name: "Shelf B",
+            autoFolder: .init(folder: folder, syncs: syncs), in: group, preferences: stores.preferences, folderAccess: stores.folderAccess,
+            collectionStore: store, coverExtractor: stores.collectionCoverExtractor, autoFolderScanner: stores.collectionAutoFolderScanner,
+            isCancelled: { false }, notify: { _ in })
+        let created = try #require(store.collections(in: group).first { $0.name == "Shelf B" })
+        #expect(created.isSynced == syncs)
+        #expect(target?.addedItemIDs.count == (syncs ? nil : 2))
+        #expect(await eventuallyHere { store.items(in: created).count == 2 })
+    }
+
+    @Test("「本を追加」パネル: 作った時点で入った本は、はじめから一覧に並ぶ")
+    func addBooksPanelListsTheBooksOfTheNewCollection() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        window.show(AddBooksPanel(target: .constant(.init(
+            collectionID: collection.id, name: collection.name, libraryID: group.id, addedItemIDs: store.items(in: collection).map(\.id)))))
+        let screen = try await window.waitForTexts("Sample Book")
+        #expect(!screen.texts.contains("Drag books here, or use “Add Books…”."))
     }
 
     // MARK: - 書き出し・色・行き先

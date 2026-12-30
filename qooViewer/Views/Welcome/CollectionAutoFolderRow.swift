@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// 自動登録フォルダを1つ選ぶための行(ユーザー要望 2026-09-09)。
+/// 自動登録フォルダを1つ選び、同期するかを決める欄(見出し・パス・チェックボックス。ユーザー要望 2026-09-09)。
 ///
 /// コレクションを作るときの名前入力シート(CollectionNameSheet)と、コレクションの中の
 /// 歯車(CollectionSettingsPopover)の両方が同じ部品を使う ―― 選び方・解除の仕方・
@@ -31,12 +31,14 @@ import SwiftUI
 /// (CLAUDE.md)。
 struct CollectionAutoFolderRow: View {
     @Binding var folder: URL?
+    /// このフォルダと同期するか(BookCollection.autoFolderSyncs)。フォルダが未設定の間は押せない。
+    @Binding var syncs: Bool
 
     @EnvironmentObject private var folderAccess: FolderAccessStore
     @Environment(\.locale) private var locale
     @State private var isDropTargeted = false
     /// 欄に見えている文字列。**打っている途中の状態を持つのはこちら**で、`folder`へは
-    /// 前後の空白を除いたものを書き戻す(空なら自動登録なし = nil)。
+    /// `derivedPath` を通したものを書き戻す(空なら自動登録なし = nil)。
     @State private var pathText = ""
     /// `folder`の場所に実際にフォルダがあるか。nil = まだ確かめていない。
     ///
@@ -44,7 +46,7 @@ struct CollectionAutoFolderRow: View {
     /// 1文字ごとに描き直されるので、落ちたネットワーク共有のパスを打つと1文字ごとに
     /// メインが止まる。確認はメインアクターの外で行い、結果だけをここへ写す。
     @State private var folderExists: Bool?
-    /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`panelStartDirectory`)。
+    /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`choose`)。
     @State private var lastChoice: PanelPlace?
 
     /// この行が出す注意書き。上から順に見て、最初に当てはまったものだけを1行出す。
@@ -62,75 +64,61 @@ struct CollectionAutoFolderRow: View {
         return folderAccess.isPathCovered(folder) ? nil : .needsAccess
     }
 
-    /// 注意書きの文言。**`advice`がnilのときも出す**(見えないだけ。高さを予約するため)。
-    private var adviceKey: LocalizedStringKey {
-        advice == .notFound
-            ? "That folder could not be found."
-            : "qooViewer needs permission to read this folder."
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            Text("Auto-Add Folder")
+                .font(.subheadline)
+                .fontWeight(.semibold)
             HStack(spacing: 8) {
                 pathField
                 Button("Choose…") {
-                    // 「選択…」のパネルをどこから始めるか。
-                    //
-                    // 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
-                    // よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、この欄のフォルダが直前にパネルで選んだままなら
-                    // そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
-                    let panelStartDirectory: URL?
-                    if let folder {
-                        panelStartDirectory = lastChoice?.startDirectory(for: folder) ?? folder.deletingLastPathComponent()
-                    } else {
-                        panelStartDirectory = nil
-                    }
-                    let panel = ChoosingPanel.open(
-                        .folders,
-                        prompt: locale.text("Choose"),
-                        message: locale.text("Choose a folder whose new books are added to this collection."),
-                        startingAt: panelStartDirectory
-                    )
-                    WindowSheet.beginChoosing(panel) { urls in
-                        guard let chosen = urls?.first else { return }
-                        // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
-                        // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
-                        let seen = panel.directoryURL
-                        Task {
-                            await folderAccess.add(url: chosen)
-                            folder = chosen
-                            lastChoice = PanelPlace(chosen: chosen, seen: seen)
-                        }
+                    Self.choose(from: folder, lastChoice: lastChoice, locale: locale, folderAccess: folderAccess) {
+                        folder = $0
+                        lastChoice = $1
                     }
                 }
                     .fixedSize()
             }
 
+            // 足すだけ(既定)か、フォルダと同期するか(2026-12-05、利用者の決定。BookCollection.autoFolderSyncs)。
+            // 何が起きるかはツールチップで(この面には説明文を置かない)。フォルダの欄のすぐ下に置く。
+            Toggle("Sync with This Folder", isOn: $syncs)
+                .disabled(folder == nil)
+                .toolTip("Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand.")
+
             // 注意書きは「何が起きていないか」を1行で。ここだけは文章を置く ―― 設定は
             // 入っているのに何も起きない状態を、画面から読めるようにするためで、飾りの説明
             // ではない。
             //
-            // **高さは常に予約しておく**(名前欄の検証メッセージと同じ扱い)。パスを打っている
-            // 最中は「見つかりません」が1文字ごとに出たり消えたりするので、そのたびに面の高さが
-            // 跳ねると読めない。`reservesSpace`で2行ぶん取るのは、訳の長さや文字サイズで
-            // 1行に収まるかどうかが変わるため ―― 収まる/収まらないでも跳ねさせない。
-            HStack(spacing: 8) {
-                Label(adviceKey, systemImage: "exclamationmark.triangle")
+            // 高さは予約しない ―― 予約した2行分が、出ていない間ずっと余白に見えた(2026-12-30、利用者の指摘)。打っている最中は
+            // 出ない(有無は入力が止まってから確かめる)ので、1文字ごとに高さが跳ねることはない。
+            if let advice {
+                HStack(spacing: 8) {
+                    Label(
+                        advice == .notFound
+                            ? "That folder could not be found."
+                            : "qooViewer needs permission to read this folder.",
+                        systemImage: "exclamationmark.triangle"
+                    )
                     .secondaryNote()
-                    .lineLimit(2, reservesSpace: true)
                     .fixedSize(horizontal: false, vertical: true)
-                // 「アクセスを許可」は**フォルダが実在するときだけ**押せる。無い場所への
-                // 許可を求めるパネルは開いても意味が無い。場所は空けたまま隠す(上と同じ理由)。
-                GrantAccessButton(title: "Grant Access", folder: folder, message: locale.text("Grant access to this folder."))
-                    .font(.caption)
-                    .fixedSize()
-                    .disabled(advice != .needsAccess)
-                    .opacity(advice == .needsAccess ? 1 : 0)
-                Spacer(minLength: 0)
+                    // 「アクセスを許可」は**フォルダが実在するときだけ**。無い場所への
+                    // 許可を求めるパネルは開いても意味が無い。
+                    if advice == .needsAccess {
+                        GrantAccessButton(title: "Grant Access", folder: folder, message: locale.text("Grant access to this folder."))
+                            .font(.caption)
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 0)
+                }
             }
-            .opacity(advice == nil ? 0 : 1)
         }
         .onAppear { pathText = folder?.path ?? "" }
+        // フォルダを外したら、同期の下書きも外す(押せない間も ON のまま残ると、別のフォルダを選び直したときに、選んでいない
+        // 同期が入る)。
+        .onChange(of: folder == nil) { _, isEmpty in
+            if isEmpty { syncs = false }
+        }
         // フォルダの有無をメインアクターの外で確かめる(folderExistsのコメント参照)。
         // パスが変わるたびにやり直し、前の確認は取り消される。
         //
@@ -184,6 +172,33 @@ struct CollectionAutoFolderRow: View {
         }
     }
 
+    /// フォルダを選ぶパネルを出し、選んだフォルダの許可を預けてから渡す(この欄の「選択…」と、「コレクションの管理」の一覧の「変更…」)。
+    ///
+    /// 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
+    /// よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、いまのフォルダが直前にパネルで選んだままなら
+    /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
+    static func choose(
+        from folder: URL?, lastChoice: PanelPlace? = nil, locale: Locale, folderAccess: FolderAccessStore,
+        onChoose: @escaping (URL, PanelPlace) -> Void
+    ) {
+        let panel = ChoosingPanel.open(
+            .folders,
+            prompt: locale.text("Choose"),
+            message: locale.text("Choose a folder whose new books are added to this collection."),
+            startingAt: folder.flatMap { lastChoice?.startDirectory(for: $0) ?? $0.deletingLastPathComponent() }
+        )
+        WindowSheet.beginChoosing(panel) { urls in
+            guard let chosen = urls?.first else { return }
+            // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
+            // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
+            let place = PanelPlace(chosen: chosen, seen: panel.directoryURL)
+            Task {
+                await folderAccess.add(url: chosen)
+                onChoose(chosen, place)
+            }
+        }
+    }
+
     /// パスの欄。**直接打てる**(型コメント参照)。空にすれば自動登録なし。
     ///
     /// `.textFieldStyle(.plain)`にして地と枠を自前で描くのは、標準のベゼルがフォーカスリング用の
@@ -213,10 +228,11 @@ struct CollectionAutoFolderRow: View {
         .toolTip(folder?.path ?? "")
     }
 
-    /// 欄の文字列を`folder`へ入れるときに通る正規化(前後の空白を落とし、URLを一度通す)。
+    /// 欄の文字列を`folder`へ入れるときに通る正規化(`typedPath` にし、URLを一度通す)。
     /// 書き戻しの判定を同じ経路で行うために切り出してある(上のonChangeのコメント参照)。
     private func derivedPath(from text: String) -> String {
-        text.nonBlank.map { URL(fileURLWithPath: $0, isDirectory: true).path } ?? ""
+        let typed = text.typedPath
+        return typed.isEmpty ? "" : URL(fileURLWithPath: typed, isDirectory: true).path
     }
 }
 

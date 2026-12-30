@@ -40,6 +40,9 @@ struct CollectionSettingsPopover: View {
     @State private var draftFolder: URL?
     /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return で書く)。
     @State private var draftSyncs = false
+    /// 下書きの元の値。この面で変えていなければ書かない ―― 「コレクションの管理」の一覧では、面を出したまま行のチェックボックスで
+    /// 同期を変えられるので、閉じるときの古い下書きがそれを戻していた。
+    @State private var loadedSyncs = false
     /// 前の書き込み(Return と閉じたときの 2 回が続きうる)。次の書き込みはこれを待ってから決める ―― 書く順を確定した順に揃える
     /// (2026-12-06 のコードレビュー。以前はそれぞれが別々に実体のパスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。
     @State private var commits = SerialWork()
@@ -60,27 +63,12 @@ struct CollectionSettingsPopover: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Auto-Add Folder")
-                    .font(.subheadline)
-                    .fontWeight(.semibold)
-                CollectionAutoFolderRow(folder: $draftFolder)
-                // 足すだけ(既定)か、フォルダと同期するか(2026-12-05、利用者の決定。BookCollection.autoFolderSyncs)。
-                // 何が起きるかはツールチップで(この面には説明文を置かない)。フォルダが未設定の間は押せない。
-                Toggle("Sync with This Folder", isOn: $draftSyncs)
-                    .disabled(draftFolder == nil)
-                    .toolTip("Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand.")
-                    .padding(.top, 4)
-            }
-        }
-        // フォルダを外したら、同期の下書きも外す(押せない間も ON のまま残ると、別のフォルダを選び直したときに、選んでいない
-        // 同期が入る)。
-        .onChange(of: draftFolder == nil) { _, isEmpty in
-            if isEmpty { draftSyncs = false }
+            CollectionAutoFolderRow(folder: $draftFolder, syncs: $draftSyncs)
         }
         .onAppear {
             draftFolder = collection?.autoFolderURL
             draftSyncs = collection?.autoFolderSyncs ?? false
+            loadedSyncs = draftSyncs
         }
         // 打ち終わりの合図は2つ ―― Returnと、この面が閉じたとき。`.onSubmit`は下にある
         // TextFieldの確定を拾う(SwiftUIの確定は親へ伝わる)。パネルやドロップで選んだ場合も
@@ -102,26 +90,34 @@ struct CollectionSettingsPopover: View {
     /// LibrarySettingsPopoverのラジオは`@State`に写さず毎回DBを読んでいるが、こちらは
     /// 打っている途中という中間状態があるので下書きを持つ(draftFolderのコメント参照)。
     private func commitDraft() {
-        guard collection != nil else { return }
-        // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
-        let syncs = draftSyncs && draftFolder != nil
-        // フォルダは実体のパスにしてから書く(CollectionStore.AutoFolder。リンクを解くのでメインの外で)。同期の印は同じ回に書く ――
-        // 実体のパスになる前のフォルダで同期を始めない。待つ間にコレクションが消えたら何もしない。変わったかどうかは、前の書き込みが
-        // 済んでから比べる(commits)。
+        let chosenSyncs = draftSyncs == loadedSyncs ? nil : draftSyncs
+        loadedSyncs = draftSyncs
         let id = collectionID
         let folder = draftFolder
         let store = collectionStore
         let scanner = autoFolderScanner
-        commits.add {
-            guard let current = store.collection(withID: id),
-                  folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:)) || syncs != current.autoFolderSyncs
-            else { return }
-            var canonical: CollectionStore.AutoFolder?
-            if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
-            guard let collection = store.collection(withID: id) else { return }
-            store.setAutoFolder(canonical, for: collection)
-            store.setAutoFolderSyncs(syncs, for: collection)
-            scanner.scheduleScan()
-        }
+        // 変わったかどうかは、前の書き込みが済んでから比べる(commits)。
+        commits.add { await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner) }
+    }
+
+    /// フォルダと同期を書き、走査を予約する。変わっていなければ何もしない(「コレクションの管理」の一覧の「変更…」も使う)。
+    ///
+    /// フォルダは実体のパスにしてから書く(CollectionStore.AutoFolder。リンクを解くのでメインの外で)。同期の印は同じ回に書く ――
+    /// 実体のパスになる前のフォルダで同期を始めない。待つ間にコレクションが消えたら何もしない。
+    /// - Parameter syncs: nil なら今のまま。
+    static func write(
+        folder: URL?, syncs: Bool?, to id: UUID, in store: CollectionStore, scanner: CollectionAutoFolderScanner
+    ) async {
+        guard let current = store.collection(withID: id) else { return }
+        // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
+        let syncs = (syncs ?? current.autoFolderSyncs) && folder != nil
+        guard folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:)) || syncs != current.autoFolderSyncs
+        else { return }
+        var canonical: CollectionStore.AutoFolder?
+        if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
+        guard let collection = store.collection(withID: id) else { return }
+        store.setAutoFolder(canonical, for: collection)
+        store.setAutoFolderSyncs(syncs, for: collection)
+        scanner.scheduleScan()
     }
 }

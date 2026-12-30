@@ -18,14 +18,11 @@ import SwiftUI
 /// (ユーザー報告 2026-09-09)。
 struct CollectionGridView: View {
     @EnvironmentObject private var collectionStore: CollectionStore
-    /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
-    @Environment(\.dataUndoStack) private var dataUndo
     @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var appState: AppState
     /// 外観タブの設定。本のウインドウではそのウインドウの揃い(ノーマル/シークレット。ContentView が渡す)。
     @EnvironmentObject private var appearance: AppearanceSettings
-    @Environment(\.locale) private var locale
     @ObservedObject var state: WelcomeLibraryState
     let library: LibraryRow
     let allowsEditing: Bool
@@ -106,20 +103,7 @@ struct CollectionGridView: View {
             state.showCollections(order)
         }
         .collectionRenameSheet(renamingID: $renamingCollectionID, in: library, collectionStore: collectionStore)
-        .confirmationAlert(
-            deletionTitle,
-            isPresented: Binding(get: { !deletingCollectionIDs.isEmpty }, set: { if !$0 { deletingCollectionIDs = [] } }),
-            message: Text("Book files aren’t deleted.")
-        ) {
-            // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。**いま一覧に出ているものだけ**
-            // (確認の間に別のウインドウが別のライブラリへ移した棚を、見えないまま消さない。監査 H-1)。
-            let shown = Set(collections.map(\.id))
-            let targets = deletingCollectionIDs.filter(shown.contains).compactMap { collectionStore.collection(withID: $0) }
-            deletingCollectionIDs = []
-            guard !targets.isEmpty else { return }
-            DataUndoStack.deleteCollections(targets, in: collectionStore, recordingOn: dataUndo)
-            state.clearSelection()
-        }
+        .collectionDeletionAlert($deletingCollectionIDs, in: library) { _ in state.clearSelection() }
         // メニューバーの「ホーム」メニューから(WelcomeLibraryState.menuRequestのコメント)。右クリック・ゴミ箱と同じ状態を立てる。
         .onChange(of: state.menuRequest) { _, _ in
             guard let kind = state.takeMenuRequest(where: {
@@ -143,16 +127,6 @@ struct CollectionGridView: View {
                 break
             }
         }
-    }
-
-    /// 1件のときは従来どおりの文言、まとめて消すときは冊数入りの文言。英語では
-    /// 「1 collections」になってしまうので、単数・複数で鍵を分けている。
-    /// 題は消す相手を名指しする(Finder の「タグ“…”を削除しますか?」と同じ形。ダイアログの作法 ―― docs/09)。
-    private var deletionTitle: Text {
-        Text(verbatim: locale.text(
-            count: deletingCollectionIDs.count,
-            name: deletingCollectionIDs.first.flatMap { collectionStore.collection(withID: $0)?.name } ?? "",
-            one: "Delete the collection “%@”?", many: "Delete %lld collections?"))
     }
 
     /// ゴミ箱の相手 = いま出ているもののうち選んでいるもの(表示順。WelcomeLibraryState.targetCollectionIDs と同じ交わり)。
@@ -204,7 +178,8 @@ struct CollectionGridView: View {
             // 2026-12-05 に編集モードを無くした。それまでは編集モードの間だけ、札の上に落とすとその札のコレクションへ足していた)。
             .contextMenu {
                 CollectionMenuItems(
-                    collection: collection, targets: targets, library: library, state: state, allowsEditing: allowsEditing,
+                    collection: collection, targets: targets, library: library, allowsEditing: allowsEditing,
+                    addingBooks: $state.addingBooks, onMoved: { state.collectionsMovedAway($0) },
                     open: { open(collection) }, rename: { renamingCollectionID = collection.id },
                     delete: { deletingCollectionIDs = targets.map(\.id) })
             }

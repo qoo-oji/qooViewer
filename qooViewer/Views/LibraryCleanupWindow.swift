@@ -81,7 +81,9 @@ private struct LibraryCleanupContentView: View {
             SelectAllToggle(isOn: $viewModel.isEveryShownRowSelected)
                 .disabled(viewModel.rows.isEmpty)
 
-            DeleteSelectedButton(selected: viewModel.selectedBookIDs, pendingDeletion: $pendingDeletion)
+            DeleteSelectedButton(isDisabled: viewModel.selectedBookIDs.isEmpty) {
+                pendingDeletion = PendingListDeletion(name: nil, ids: Array(viewModel.selectedBookIDs))
+            }
         }
         .autoSizesColumns(rowCount: viewModel.totalRowCount, isDone: $didAutoSizeColumns) {
             pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: viewModel.rows.map(\.path))
@@ -188,8 +190,8 @@ private struct LibraryCleanupContentView: View {
             }
             .fixedListColumn(width: savedDataColumnWidth)
 
-            listControlColumn(width: ListRowDeleteButton.columnWidth(locale)) { row in
-                ListRowDeleteButton {
+            listControlColumn(width: ListRowButton.columnWidth("Delete", locale: locale)) { row in
+                ListRowButton(title: "Delete", role: .destructive) {
                     pendingDeletion = PendingListDeletion(name: row.fileName, ids: [row.bookID])
                 }
             }

@@ -71,7 +71,7 @@ struct CollectionDetailView: View {
     @FocusState private var isSearchFocused: Bool
     /// このコレクションそのものの削除の確認を出しているか(メニューバーの「ホーム」▸「コレクションを削除…」。
     /// 一覧の右クリックと違い、中にいるときは開いているコレクションが相手)。
-    @State private var isDeletingCollection = false
+    @State private var deletingCollectionIDs: [UUID] = []
     /// コレクションの設定のポップオーバー(LibraryPaneControls.isShowingSettingsのコメント)。
     @State private var isShowingSettings = false
     /// 出している「本の書き出し」のシート(2026-09-23)。
@@ -177,7 +177,7 @@ struct CollectionDetailView: View {
             case .renameCollection where allowsEditing:
                 isRenaming = true
             case .deleteCollections where allowsEditing:
-                isDeletingCollection = true
+                deletingCollectionIDs = [collection.id]
             case .removeItems(let ids) where allowsEditing:
                 removeItems(ids)
             case .focusSearch:
@@ -284,18 +284,11 @@ struct CollectionDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // 「本が見つかりません」(body)・本の削除(header)とは別の階層に付ける ―― 同じビューに`.alert`を2つ
-        // 重ねると片方しか出ないことがある。文言は一覧の右クリックの「削除…」と同じ(CollectionGridView)。
-        .confirmationAlert(
-            Text("Delete the collection “\(collection.name)”?"), isPresented: $isDeletingCollection, message: Text("Book files aren’t deleted.")
-        ) {
+        // 重ねると片方しか出ないことがある。確認は一覧の右クリックの「削除…」と同じもの。
+        .collectionDeletionAlert($deletingCollectionIDs, in: library) { _ in
             // 先に一覧へ戻す(WelcomeLibraryPaneは消えたコレクションなら黙って一覧を出すが、消した行を
             // この画面が描き直しで読まないよう、idを先に外しておく)。
-            let id = collection.id
             state.openedCollectionID = nil
-            // 確認を出している間に別のウインドウが消していることがあるので、idから引き直す。
-            if let target = collectionStore.collection(withID: id) {
-                DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
-            }
         }
     }
 
