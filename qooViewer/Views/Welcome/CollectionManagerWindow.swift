@@ -116,16 +116,17 @@ struct CollectionManagerWindow: View {
                             guard !Task.isCancelled else { return }
                             creating = nil
                             // 閉じかけのシートの上へ次のシートを重ねないよう、1 回だけ遅らせる(WelcomeView と同じ)。
-                            DispatchQueue.main.async { addingBooks = target }
+                            if let target { DispatchQueue.main.async { addingBooks = target } }
                         }
                     })
             }
         }
-        // 選択と削除の確認の相手は、いま出ているものだけ(グループを替えた・絞り込んだ・消えたものを、見えないまま消さない)。確認は一覧に
-        // 付いているので、一覧が空になると自分では相手を捨てられず、移した先のグループを選んだときに勝手に出る。
+        // 選択・削除の確認・設定の面の相手は、いま出ているものだけ(グループを替えた・絞り込んだ・消えたものを、見えないまま消さない)。確認と設定の面は
+        // 一覧・行に付いているので、それが消えると自分では相手を捨てられず、また出たときに勝手に開く。
         .onChange(of: shown.map(\.id)) { _, ids in
             selectedIDs.formIntersection(ids)
             deletingIDs.removeAll { !ids.contains($0) }
+            if let editing = editingCollectionID, !ids.contains(editing) { editingCollectionID = nil }
         }
         // 左のペインの幅も一緒に測るので、選んでいるグループが空でも開いた時点で決める。
         .autoSizesColumns(rowCount: collectionStore.libraries.count, isDone: $didAutoSizeColumns) {

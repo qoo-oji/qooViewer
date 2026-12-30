@@ -118,12 +118,15 @@ struct CollectionSettingsPopover: View {
         guard let current = store.collection(withID: id) else { return }
         // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
         func newSyncs(_ collection: CollectionRow) -> Bool { (syncs ?? collection.autoFolderSyncs) && folder != nil }
-        guard folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:)) || newSyncs(current) != current.autoFolderSyncs
-        else { return }
-        var canonical: CollectionStore.AutoFolder?
-        if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
+        let changesFolder = folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:))
+        guard changesFolder || newSyncs(current) != current.autoFolderSyncs else { return }
+        // 同期だけを変えたときはフォルダを書かない(実体のパスを待つ間に変わったフォルダを、古い方へ戻さないように)。
+        if changesFolder {
+            var canonical: CollectionStore.AutoFolder?
+            if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
+            store.setAutoFolder(canonical, for: current)
+        }
         guard let collection = store.collection(withID: id) else { return }
-        store.setAutoFolder(canonical, for: collection)
         // 待つ間に一覧のチェックボックスで変えた同期を戻さないよう、引き直した値から決める。
         store.setAutoFolderSyncs(newSyncs(collection), for: collection)
         scanner.scheduleScan()

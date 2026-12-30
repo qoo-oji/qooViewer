@@ -559,6 +559,33 @@ struct ToolSurfaceTests {
         #expect(!changed.isSynced)
     }
 
+    @Test("コレクションの設定: 同期だけの書き込みは、その間に変わったフォルダを古い方へ戻さない")
+    func writingOnlyTheSyncKeepsTheFolderChangedMeanwhile() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let first = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(first, for: collection)
+        let folder = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let second = await CollectionStore.AutoFolder.canonical(folder)
+        var hasStarted = false
+        let writing = Task {
+            hasStarted = true
+            await CollectionSettingsPopover.write(
+                folder: first.url, syncs: true, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
+        }
+        // 待ち: 書き込みが始まった直後を捉える(eventuallyHere の間隔では、途中の待ちがあっても終わってしまう)
+        while !hasStarted { await Task.yield() }
+        store.setAutoFolder(second, for: collection)
+        await writing.value
+        let changed = try #require(store.collection(withID: collection.id))
+        #expect(changed.autoFolderPath == second.url.path)
+        #expect(changed.isSynced)
+    }
+
     @Test("コレクションの設定: 開いている間に外で変わったフォルダと同期を、閉じるときの古い下書きで戻さない")
     func closingTheSettingsKeepsWhatChangedOutside() async throws {
         let (window, book) = try makeWindow()
