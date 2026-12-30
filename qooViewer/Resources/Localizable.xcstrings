@@ -1498,6 +1498,22 @@
         }
       }
     },
+    "StackNest is preparing this book. It will open when it’s ready." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "StackNest is preparing this book. It will open when it’s ready."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "StackNest がこの本を用意しています。用意が済むと開きます。"
+          }
+        }
+      }
+    },
     "StackNest isn’t responding. Open the book from StackNest again." : {
       "localizations" : {
         "en" : {

@@ -1415,7 +1415,7 @@ struct ContentView: View {
                     // 実際に消費したかどうかに関わらず、ViewerViewのonAppearが
                     // appState.opening.clearPendingInitialPage()で必ず後始末する。
                     initialPageKey: appState.opening.pendingInitialPage
-                        .flatMap { $0.bookID == book.id ? $0.pageKey : nil },
+                        .flatMap { $0.isMeant(for: book) ? $0.pageKey : nil },
                     // 「次の本の最初のページへ」「前の本の最後のページへ」で来た場合の
                     // 着地先(BookOpening.pendingInitialEdge参照)。こちらは本のIDで
                     // 絞り込めない代わりに、読み込みを始めるたびにAppState側が

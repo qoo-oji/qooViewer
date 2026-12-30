@@ -60,9 +60,15 @@ nonisolated enum StoredBookLocator {
     }
 
     /// 記録の手がかりから 1 冊を確かめる。
+    /// - Parameter asksItsApp: ファイルでない本(渡された本)なら、渡したアプリに渡し直しを頼み、届いたものの場所を答える(2026-12-30)。
+    ///   利用者が開く操作だけが true にする ―― そのアプリを起動することがあり、最長 50 秒ほど待つ。
     @MainActor
-    static func status(forBookID bookID: String, records: ItemRecords, purpose: BookmarkPurpose, urgency: Urgency = .userIsWaiting) async -> ItemStatus {
-        await check(await materials(forBookIDs: [bookID], records: records), purpose: purpose, urgency: urgency)[0]
+    static func status(
+        forBookID bookID: String, records: ItemRecords, purpose: BookmarkPurpose, urgency: Urgency = .userIsWaiting, asksItsApp: Bool = false
+    ) async -> ItemStatus {
+        let status = await check(await materials(forBookIDs: [bookID], records: records), purpose: purpose, urgency: urgency)[0]
+        guard asksItsApp, case .opensFromItsApp = status, let ticket = await records.anchors(for: bookID)?.reopenTicket else { return status }
+        return await StackNestSessions.shared.reopen(ticket)
     }
 
     /// 1 冊ごとの答え(並びは `materials` と同じ)。応答しなかった本は `.notResponding`(待つ長さは `FileSystem.stallLimit`)。

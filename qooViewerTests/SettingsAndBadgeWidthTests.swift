@@ -24,7 +24,7 @@ struct SettingsAndBadgeWidthTests {
     @Test("形式のバッジの幅の見積もりは、描いたバッジより狭くない", arguments: ["ja", "en"])
     func badgeWidthCoversItsText(language: String) {
         let locale = Locale(identifier: language)
-        for bookID in ["/b/a.cbz", "/b/a.epub", "/b/folder"] {
+        for bookID in ["/b/a.cbz", "/b/a.epub", "/b/folder", "stacknest:b"] {
             let drawn = width(FormatBadgeView(bookID: bookID), locale)
             let estimated = FormatBadgeView.estimatedWidth(bookID: bookID, locale: locale)
             #expect(drawn > 10 && drawn <= estimated, "\(bookID): \(drawn) / \(estimated)")

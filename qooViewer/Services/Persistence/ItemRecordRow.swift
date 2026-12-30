@@ -15,6 +15,7 @@ nonisolated struct ItemRecordRow: Equatable, HoldsFileNode {
     var volumeUUID: String?
     var mountVolume: String?
     var name: String?
+    var reopenTicket: Data?
     var owners: String
     var updatedAt: Date
 
@@ -39,6 +40,7 @@ nonisolated extension ItemRecordRow: StoredRow, UnownedRow {
         volumeUUID = model.volumeUUID
         mountVolume = model.mountVolume
         name = model.name
+        reopenTicket = model.reopenTicket
         owners = model.owners
         updatedAt = model.updatedAt
     }
@@ -56,6 +58,7 @@ nonisolated extension ItemRecordRow: StoredRow, UnownedRow {
         if old == nil || old?.volumeUUID != volumeUUID { model.volumeUUID = volumeUUID }
         if old == nil || old?.mountVolume != mountVolume { model.mountVolume = mountVolume }
         if old == nil || old?.name != name { model.name = name }
+        if old == nil || old?.reopenTicket != reopenTicket { model.reopenTicket = reopenTicket }
         if old?.owners != owners { model.owners = owners }
         if old?.updatedAt != updatedAt { model.updatedAt = updatedAt }
     }

@@ -259,6 +259,12 @@ nonisolated extension StackNestSessions {
     func endUsingConfigurationForTesting(under folder: URL) {
         lock.withLock { testConfigurations[PlaceKey.trimmingTrailingSlashes(folder.path)] = nil }
     }
+
+    /// `ticket` の本の渡し直しを、`configuration`(部品の `StackNestStubServer.reopenConfiguration()`)で頼む。nil で外す。
+    /// 券は見立てごとに違うので、並行して走るほかの試験には効かない。
+    func useReopenConfigurationForTesting(_ configuration: StackNestReopener.Configuration?, for ticket: StackNestReopenTicket) {
+        lock.withLock { testReopenConfigurations[ticket] = configuration }
+    }
 }
 
 extension TemporaryCopyRegistry {

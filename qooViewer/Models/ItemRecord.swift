@@ -37,6 +37,9 @@ nonisolated final class ItemRecord {
     /// 鍵が名前を持たない項目(パスでない鍵 ―― StackNest から渡された本の `stacknest:<同一性>`)の、一覧に出す名前(2026-12-21)。
     /// 本を開いて行を書くときに本の題名から書く(`BookRowAnchors.name`)。ファイルを指す鍵の項目は nil(名前はパスから作る)。
     var name: String?
+    /// 渡したアプリへ渡し直しを頼む券(部品の `StackNestReopenTicket` の JSON。2026-12-30)。期限の無い**秘密**なので、保存データの書き出しにも
+    /// ログにも出さない。本を開くたびに新しい券で置き換え、券の付かない渡され方では前の券を残す。
+    var reopenTicket: Data?
     /// この記録を使っている機能の札(`ItemRecords.Owner` の rawValue を `,` で挟んだもの。例 `,layout,collection,`)。
     /// どの札にも残っていない記録は `ItemRecords.keep` が消す。
     var owners: String

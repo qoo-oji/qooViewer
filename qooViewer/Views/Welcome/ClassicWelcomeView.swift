@@ -49,6 +49,7 @@ struct ClassicWelcomeView: View {
                     id: entry.id,
                     title: entry.displayName,
                     bookID: entry.path,
+                    locationText: entry.locationText,
                     action: {
                         // 開けなければ理由を下に知らせる(2026-10-04 の監査 SP-7)。解決はメインの外で(監査 §2-4)。
                         // 待つ間にこの窓で別の本が頼まれたら開かない(BookOpening.Intent。2026-10-04 のレビューの R6-1)。
@@ -130,6 +131,8 @@ struct WelcomeQuickOpenItem: Identifiable {
     /// 拡張子バッジ(FormatBadgeView)で見分けられるようにするため保持する(ユーザー報告:
     /// タイトルは拡張子を除いた名前で表示するため、epubとcbzの見分けがつかない)。
     let bookID: String
+    /// ツールチップの文。
+    let locationText: String
     let action: () -> Void
     /// 非nilなら右クリックメニューに破壊的な項目を1つ出す(「最近開いたファイル」の
     /// 「履歴から削除」用。ユーザー要望)。
@@ -229,7 +232,7 @@ private struct WelcomeQuickOpenList: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.primary)
                 // 名前は中間を省略するので、指したときにパスごと出す(履歴の吹き出し・サイドパネルの履歴と同じ。2026-10-12)。
-                .toolTip(item.bookID)
+                .toolTip(item.locationText)
 
                 if let titleKey = item.destructiveActionTitleKey,
                    let destructiveAction = item.destructiveAction {

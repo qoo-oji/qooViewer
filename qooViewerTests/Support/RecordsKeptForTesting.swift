@@ -161,7 +161,9 @@ extension LastActiveBookStore {
 
 extension RecentFilesStore {
     @discardableResult
-    func recordInBackground(url: URL) -> Task<Void, Never> { recordInBackground(url: url, recording: .kept) }
+    func recordInBackground(url: URL, recording: Recording = .kept) -> Task<Void, Never> {
+        recordInBackground(book: MangaBook(id: url.path, title: "", sourceURL: url, pages: []), recording: recording)
+    }
 }
 
 extension LayoutStore {

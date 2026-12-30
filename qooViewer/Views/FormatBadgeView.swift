@@ -16,14 +16,11 @@ struct FormatBadgeView: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        // ファイルを指さない鍵の本(StackNest から渡された本)は形式を名前から読めないので出さない(2026-12-21)。
-        if PlaceKey.pointsToFile(bookID) { badge }
-    }
-
-    private var badge: some View {
         Text(verbatim: Self.label(bookID: bookID, locale: locale))
         .font(.caption2)
         .fontWeight(.semibold)
+        // 狭い一覧では名前の方を省く(「StackNest」が「S」に折り返した。2026-12-30 実測)。
+        .fixedSize()
         .padding(.horizontal, Self.horizontalPadding)
         .padding(.vertical, 1)
         .background(Color.secondary.opacity(0.15))
@@ -31,8 +28,11 @@ struct FormatBadgeView: View {
         .clipShape(Capsule())
     }
 
+    /// ファイルを指さない鍵の本(StackNest から渡された本)は形式が分からないので、渡したアプリの名前(2026-12-30、利用者の要望。履歴に
+    /// 載るようになり、同じ題名のファイルの本と見分けられなかった。以前は何も出さなかった)。
     /// 書庫・PDF・EPUB・画像の拡張子だけ(フォルダの名前の「.3」を形式と取り違えない。BookFileName)。拡張子の無い本はフォルダ。
     private static func label(bookID: String, locale: Locale) -> String {
+        guard PlaceKey.pointsToFile(bookID) else { return "StackNest" }
         let pathExtension = BookFileName.bookExtension(forBookID: bookID)
         return pathExtension.isEmpty ? locale.text("Folder") : pathExtension.uppercased()
     }

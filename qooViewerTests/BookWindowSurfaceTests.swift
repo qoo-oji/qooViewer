@@ -1,4 +1,5 @@
 import AppKit
+import StackNestViewerKitTesting
 import Testing
 
 @testable import qooViewer
@@ -113,6 +114,28 @@ struct BookWindowSurfaceTests {
         }
     }
 
+    @Test("開き直しの券が付いた StackNest の本は、履歴に題名と「StackNest」のバッジで載る。サイドパネルにも履歴の削除の一覧にも、記録の鍵は出ない")
+    func historyShowsTitlesOfHandedOverBooks() async throws {
+        let window = try await WindowHarness.openBookWindow(label: "surface-handed-over") { $0.stores.preferences.sidePanelMode = .history }
+        defer { window.close() }
+        let book = try StackNestTestBook(pageCount: 4)
+        defer { book.close() }
+        book.server.setBookIdentity("identity-surface")
+        try book.writeReference(pageCount: 4, startPage: 0, carriesReopenTicket: true)
+        try await window.open(book.referenceURL)
+        await window.stores.recentFiles.waitForPendingRecords()
+        #expect(window.stores.recentFiles.entries.map(\.path) == ["stacknest:identity-surface"])
+        try await window.waitForScreen("履歴に題名が出ない") { screen in
+            screen.texts.contains("Reference Title") && screen.texts.contains("StackNest")
+                && !screen.texts.contains { $0.contains("identity-surface") }
+        }
+        window.show(HistoryCleanupWindow().ownsDataUndoStack())
+        try await window.waitForScreen("履歴の削除の一覧に題名が出ない") { screen in
+            screen.texts.contains("1 of 1 books shown") && screen.texts.contains("Reference Title") && screen.texts.contains("StackNest")
+                && !screen.texts.contains { $0.contains("identity-surface") }
+        }
+    }
+
     @Test("サイドパネルのほかのモード・ツールバー・ページ一覧・題", arguments: Kind.allCases)
     func otherSurfaces(kind: Kind) async throws {
         try await withBook(kind, configure: { $0.stores.preferences.sidePanelMode = .pages }) { window in
@@ -136,7 +159,9 @@ struct BookWindowSurfaceTests {
             await window.stores.recentFiles.waitForPendingRecords()
             #expect(window.stores.recentFiles.entries.isEmpty == !isRecorded)
             window.preferences.sidePanelMode = .history
-            try await window.waitForScreen("履歴が合わない") { $0.texts.contains("(No Recent Files)") == !isRecorded }
+            try await window.waitForScreen("履歴が合わない") {
+                $0.texts.contains("(No Recent Files)") == !isRecorded && (kind != .zip || $0.texts.contains("CBZ"))
+            }
             // ブックマークのモード(この EPUB の目次は、開いたときにブックマークへ取り込まれる)。
             window.preferences.sidePanelMode = .bookmarks
             try await window.waitForTexts(kind == .epub ? "第1章" : "(No Bookmarks)")

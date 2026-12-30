@@ -8,7 +8,7 @@ extension RecentFilesStore {
         var opened: URL?
         await resolveForOpening(entry, reportingTo: window, replacesBook: false) { url, _ in opened = url }.value
         if let opened { return .success(opened) }
-        let reasons: [BookOpenFailure] = [.volumeNotConnected, .inTrash, .missing, .unreadable, .timedOut, .opensFromItsApp]
+        let reasons: [BookOpenFailure] = [.volumeNotConnected, .inTrash, .missing, .unreadable, .timedOut, .opensFromItsApp(reason: nil)]
         guard let reason = reasons.first(where: {
             $0.toast(name: entry.displayName, locale: AppLanguage.currentLocale) == window.viewerNotice?.message
         }) else { fatalError("開けなかったのに理由を知らせていない") }

@@ -145,14 +145,18 @@ struct MangaBook: Identifiable, Hashable {
     var stackNestPageNames: [String]? = nil
 
     // ■ 渡された本の性質(2026-12-21)。機能は StackNest を名指しせず、分岐の元の理由ごとの性質を見る(要求 Q46)。性質は理由ごとに
-    // 分け、まとめない(将来どれか 1 つの理由だけが変わったときに食い違わないように ―― 開き直しを頼めるようになったら `canBeReopened`
-    // だけが変わる。要求 Q47)。今はどれも StackNest から渡された本(`stackNestReference`)かで決まる。
+    // 分け、まとめない(どれか 1 つの理由だけが変わったときに食い違わないように ―― 渡し直しを頼めるようになった 2026-12-30 は、履歴だけが
+    // `entersHistory` に分かれた。要求 Q47)。どれも StackNest から渡された本(`stackNestReference`)とその中身で決まる。
 
     /// 記録の鍵を持つか(保存データを残せるか)。ファイルの本は鍵がパス。渡された本は、渡したアプリが本の同一性を付けたときだけ
     /// 鍵(`stacknest:<同一性>`)を持つ(BookLoader。同一性の付かない古い StackNest の本は持たない)。
     var hasRecordKey: Bool { stackNestReference == nil || !PlaceKey.pointsToFile(id) }
 
-    /// qooViewer から開き直せるか(履歴・前回の本・直前の本・コレクション)。渡された本は渡すたびに参照ファイルが作り直され鍵が
+    /// 履歴に載せるか。ファイルの本と、渡したアプリへ渡し直しを頼む券の付いた本(2026-12-30。履歴の行は利用者が選んだときだけ開くので、
+    /// 頼むのは利用者の操作からだけ、という部品の約束に収まる)。
+    var entersHistory: Bool { canBeReopened || stackNestReference?.reopenTicket != nil }
+
+    /// 渡したアプリに頼らずに開き直せるか(前回の本・直前の本・コレクション)。渡された本は渡すたびに参照ファイルが作り直され鍵が
     /// 切れるので、書いても開き直しに役立たない(AppState の LastOpenedBook のコメント)。
     var canBeReopened: Bool { stackNestReference == nil }
 
@@ -227,7 +231,7 @@ struct MangaBook: Identifiable, Hashable {
     ///
     /// StackNest の本(2026-10-18、利用者の決定「シークレットフォルダの本と同じ扱い」): 参照ファイルは開くたびに同じパスへ書き直され、
     /// 中身が前回と同じ本かを qooViewer から確かめる手段が無かった。2026-12-21 から、StackNest が manifest に本の同一性を付ける本は
-    /// それを記録の鍵にして残す(`hasRecordKey`。履歴・前回の本などは `canBeReopened` が別に止める)。同一性の付かない本は今までどおり
+    /// それを記録の鍵にして残す(`hasRecordKey`。前回の本などは `canBeReopened` が、履歴は `entersHistory` が別に決める)。同一性の付かない本は今までどおり
     /// 何も残さず、読む位置は StackNest が渡す開始ページに任せる。読書位置を StackNest へ書き戻すのは保存データではないので続ける
     /// (シークレットウインドウでは止める ―― `ViewerViewModel.init(writesBackToStackNest:)`)。
     var leavesNoRecord: Bool { isTransient || isTemporaryCopy || isInSecretFolder || !hasRecordKey }

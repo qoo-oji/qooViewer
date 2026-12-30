@@ -29,16 +29,19 @@ final class BookOpening: ObservableObject {
     /// ページ番号ではなくページの鍵(`PageRef.sortKey`。フォルダの本ではファイルのパス)で指定する。
     /// フォルダを読み直すとページ数も並びも変わるため、番号では意味を持たないため。
     ///
-    /// **bookIDとの組にしてある。** pageKeyだけだと「どの本向けの指定なのか」が失われ、
+    /// **本の場所との組にしてある。** pageKeyだけだと「どの本向けの指定なのか」が失われ、
     /// 読み込みに失敗したときや、待っている間にユーザーが別の本を開いたときに、
-    /// 関係のない本へ誤爆する。フォルダの本のidはフォルダのパスなので、開く前に確定できる。
+    /// 関係のない本へ誤爆する。照らすのは本の id ではなく場所(`MangaBook.sourceURL`): 渡された本の id は記録の鍵
+    /// (`stacknest:<同一性>`)で、読み込むまで分からない(2026-12-30。以前は開いたファイルのパスを id と比べ、渡された本では必ず捨てた)。
     ///
     /// 消費するのはViewerView(生成時にViewerViewModelへ渡し、onAppearでclearする)。
     @Published private(set) var pendingInitialPage: PendingInitialPage?
 
     struct PendingInitialPage: Equatable {
-        let bookID: String
+        let place: PlaceKey
         let pageKey: String
+
+        func isMeant(for book: MangaBook) -> Bool { place == PlaceKey(book.sourceURL) }
     }
 
     /// 次に開く本で、保存された読書位置や環境設定「開始ページ」より優先して着地させたい端。
@@ -372,7 +375,7 @@ final class BookOpening: ObservableObject {
         // 着地の付いた読み込みを中止すると(cancelOpen は消さない)残り、後で同じフォルダを履歴などから開いたときに読書位置ではなく
         // そのページへ着地した(2026-10-24 のコードレビュー)。別のウインドウを前面に出して終えたときは触れない(上の早期 return)。
         pendingInitialPage = request.initialPagePath.flatMap { pagePath in
-            request.primaryURL.map { PendingInitialPage(bookID: $0.path, pageKey: pagePath) }
+            request.primaryURL.map { PendingInitialPage(place: PlaceKey($0), pageKey: pagePath) }
         }
         // 一覧の並びも、実際に読み込みを始めるここで置き換える(別のウインドウを前面に出して終えた場合は触れない)。
         bookSequence = request.sequence
@@ -730,7 +733,7 @@ final class BookOpening: ObservableObject {
                     self.openingTemporaryCopies = []
                     self.releaseUnusedTemporaryCopies()
                     // 別の本向けだった指定(読み込み中にユーザーが他の本を開いた等)は捨てる。
-                    if self.pendingInitialPage?.bookID != book.id {
+                    if self.pendingInitialPage?.isMeant(for: book) != true {
                         self.pendingInitialPage = nil
                     }
                     // シークレットウインドウで開いた本は「最近開いたファイル」に残さない(ユーザー要望)。
@@ -742,10 +745,10 @@ final class BookOpening: ObservableObject {
                     //
                     // ブックマークの作成(ボリュームへの問い合わせ)はメインの外で行い、書き込みは頼んだ順に行う
                     // (RecentFilesStore.recordInBackground。2026-09-27、表示の切り替えの監査の 11)。
-                    // 開き直せない本(渡された本。MangaBook.canBeReopened)も積まない。
-                    if request.recordsInHistory, request.primaryURL != nil, book.canBeReopened {
+                    // 履歴から開けない本(渡し直しを頼めない渡された本。MangaBook.entersHistory)も積まない。
+                    if request.recordsInHistory, request.primaryURL != nil, book.entersHistory {
                         self.appState?.recentFiles?.recordInBackground(
-                            url: book.sourceURL, recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
+                            book: book, recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
                         )
                     }
                     self.appState?.reloadSiblingBooks()

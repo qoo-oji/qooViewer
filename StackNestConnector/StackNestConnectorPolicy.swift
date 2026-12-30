@@ -26,7 +26,7 @@ nonisolated enum StackNestConnectorPolicy {
     /// サービスへ渡すヘッダ(小文字)。鍵(`Authorization`)・名乗り・POST の本文の型だけ。
     static let forwardedRequestHeaders: Set<String> = ["authorization", "x-stacknest-viewer", "content-type"]
     /// アプリへ返すヘッダ。StackNestViewerKit が読むもの。
-    static let returnedResponseHeaders = ["Content-Type", "X-Library-Locked", "ETag"]
+    static let returnedResponseHeaders = ["Content-Type", "X-Library-Locked", "ETag", "Retry-After"]
     /// 名前に使ってよい文字(書庫の UUID・中継の ID)。
     private static let identifierCharacters = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
@@ -113,7 +113,7 @@ nonisolated enum StackNestConnectorPolicy {
         }
     }
 
-    /// `/api/v1/libraries/<書庫>/books/<番号>/<要求>` か `/api/v1/relay/<ID>/<要求>` なら、その要求の種類。
+    /// `/api/v1/libraries/<書庫>/books/<番号>/<要求>` か `/api/v1/relay/<ID>/<要求>` か `/api/v1/viewer/reopen` なら、その要求の種類。
     /// パーセント符号化を含むパスは通さない(StackNest の名前は符号化の要らない文字だけでできている。`%2F` などで区切りを
     /// ごまかさせない)。
     static func endpoint(ofPercentEncodedPath path: String) -> Endpoint? {
@@ -124,6 +124,8 @@ nonisolated enum StackNestConnectorPolicy {
         var rest = Array(parts.dropFirst())
         guard rest.count >= 2, rest[0] == "api", rest[1] == "v1" else { return nil }
         rest.removeFirst(2)
+        // 前に渡された本を渡し直す頼み(部品の `StackNestReopener`。2026-12-30)。どの本かは `Authorization` の券が決める。
+        if rest == ["viewer", "reopen"] { return Endpoint(method: "POST", query: .none) }
         if rest.first == "libraries" {
             guard rest.count >= 4, isIdentifier(rest[1]), rest[2] == "books", isDecimal(rest[3]) else { return nil }
             rest.removeFirst(4)

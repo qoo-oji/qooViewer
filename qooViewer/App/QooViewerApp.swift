@@ -1139,6 +1139,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// 渡された参照ファイル 1 つを開く(まとめ方は `application(_:open:)` のコメント)。
+    private func openHandedOver(_ url: URL) {
+        let now = Date()
+        if let burst = stackNestHandoffBurst, now.timeIntervalSince(burst.lastAt) < Self.externalOpenMergeWindow {
+            stackNestHandoffBurst = (url, now)
+            // 2 冊目以降の参照ファイルを、直前の本のタブの右に新しいタブで開く。直前の本の窓は、その本が読み込まれるまで分からない(新しい窓・
+            // タブで開いたときは SwiftUI が後から作る)ので、少し待って探す(application(_:open:) の `openedInNewWindowBookURL` と同じ)。見つからなければ
+            // 手前の窓の隣、それも無ければ新しい窓。
+            let previousURL = burst.previousURL
+            let request = BookOpenRequest(url)
+            let isPrivate = AppPreferences.isPrivateModeDefault
+            Task { @MainActor [weak self] in
+                let found = await self?.waitForWindow(showing: previousURL, isPrivate: isPrivate)
+                let parent = found ?? self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)
+                MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") { [weak self] in
+                    self?.openInNewWindowOrTab?(request, .newTab, parent, false)
+                }
+            }
+        } else {
+            stackNestHandoffBurst = (url, now)
+            runExternalOpen(BookOpenRequest(url), notice: nil, intent: nil)
+        }
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         // StackNest の参照ファイルは、ほかのものとまとめず 1 冊ずつ開く(application(_:open:) のコメント)。
         let references = urls.filter { isHandoffFile($0.lastPathComponent) && !$0.hasDirectoryPath }
@@ -1155,26 +1179,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 従い、その後 `externalOpenMergeWindow` の間に届いた 2 冊目以降は、直前の本のタブのすぐ右に新しいタブで開く(渡された順に並ぶ。
             // 2026-10-19 の実機: 最初の本の右に入れると、新しいタブが毎回そのすぐ右に割り込み、1・3・2 の順になった)。同じ本がもう開いていれば、
             // その窓を前へ出す(StackNest が新しい鍵で書き直していれば読み込み直す ―― reloadIfStackNestReferenceChanged)。
-            for url in references {
-                let now = Date()
-                if let burst = stackNestHandoffBurst, now.timeIntervalSince(burst.lastAt) < Self.externalOpenMergeWindow {
-                    stackNestHandoffBurst = (url, now)
-                    // 2 冊目以降の参照ファイルを、直前の本のタブの右に新しいタブで開く。直前の本の窓は、その本が読み込まれるまで分からない(新しい窓・
-                    // タブで開いたときは SwiftUI が後から作る)ので、少し待って探す(application(_:open:) の `openedInNewWindowBookURL` と同じ)。見つからなければ
-                    // 手前の窓の隣、それも無ければ新しい窓。
-                    let previousURL = burst.previousURL
-                    let request = BookOpenRequest(url)
-                    let isPrivate = AppPreferences.isPrivateModeDefault
-                    Task { @MainActor [weak self] in
-                        let found = await self?.waitForWindow(showing: previousURL, isPrivate: isPrivate)
-                        let parent = found ?? self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)
-                        MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") { [weak self] in
-                            self?.openInNewWindowOrTab?(request, .newTab, parent, false)
-                        }
+            let sessions = StackNestSessions.shared
+            if sessions.asks.isEmpty {
+                references.forEach(openHandedOver)
+            } else {
+                // 渡し直しを頼んでいる間は、届いた参照ファイルを読んで、頼んだ本なら頼んだ側(履歴)へ渡す。違えばいつもどおり開く。
+                Task {
+                    for url in references {
+                        let reference = await FileSystem.run { _ in try? StackNestBookReference.loadThroughFileSystem(url) }
+                        if let reference, sessions.receives(reference, at: url) { continue }
+                        openHandedOver(url)
                     }
-                } else {
-                    stackNestHandoffBurst = (url, now)
-                    runExternalOpen(BookOpenRequest(url), notice: nil, intent: nil)
                 }
             }
         }

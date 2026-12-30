@@ -1,4 +1,5 @@
 import Foundation
+import StackNestViewerKit
 import os
 
 /// 本の実体(フォルダ・書庫・PDF・EPUB)について、保存データの行を作る・照らし合わせるときに要る事実を、**メインの外で**
@@ -83,6 +84,9 @@ nonisolated struct BookRowAnchors: Sendable {
     /// 鍵が名前を持たない項目(パスでない鍵 ―― StackNest から渡された本)の、一覧に出す名前(`ItemRecord.name`)。本の題名から
     /// (`MangaBook.recordAnchors`)。nil は「渡さない」(記録の値を変えない)。
     var name: String?
+    /// 渡したアプリへ渡し直しを頼む券(`ItemRecord.reopenTicket`)。ファイルの項目のブックマークに当たる。**秘密**なので、値を伏せる
+    /// 部品の型で持つ(ログ・試験の失敗の文に出さない)。nil は「渡さない」(記録の値を変えない)。
+    var reopenTicket: StackNestReopenTicket?
 
     /// 求める本体(記録の手がかりを作る共通の手順)。**ブロッキングする**ので `FileSystem` の上で呼ぶ。ブックマークを作れなければ
     /// 識別子だけ(`bookmarkData` が nil)。
@@ -133,9 +137,9 @@ extension MangaBook {
     }
 
     /// 行を作るときの手がかり(同上)。ファイルでない本(鍵がパスでない ―― StackNest から渡された本)は、置き場所の事実を持たないのが
-    /// 正しいので事実を求めず(`noteMissingFacts` も鳴らさない)、一覧に出す名前だけを渡す(題名。2026-12-21)。
+    /// 正しいので事実を求めず(`noteMissingFacts` も鳴らさない)、一覧に出す名前(題名。2026-12-21)と、渡し直しを頼む券だけを渡す。
     var recordAnchors: BookRowAnchors {
-        guard PlaceKey.pointsToFile(id) else { return BookRowAnchors(name: title) }
+        guard PlaceKey.pointsToFile(id) else { return BookRowAnchors(name: title, reopenTicket: stackNestReference?.reopenTicket) }
         return BookRowAnchors(fileNodeIdentifier: recordFileNodeIdentifier, bookmarkData: recordBookmarkData)
     }
 }

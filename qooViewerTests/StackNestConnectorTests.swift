@@ -53,6 +53,23 @@ struct StackNestConnectorPolicyTests {
         #expect(Self.refusal(Self.request(manifest, body: Data("x".utf8))) == .body)
     }
 
+    @Test("渡し直しの頼みは、この Mac の決まった道への JSON の POST だけ通す。待ち時間のヘッダは返す")
+    func reopenRequestShapeIsAccepted() {
+        let url = "http://127.0.0.1:51234/api/v1/viewer/reopen"
+        let headers = Self.bearer.merging(["Content-Type": "application/json"]) { $1 }
+        func refusal(_ url: String, method: String = "POST", body: Data? = Data("{}".utf8)) -> StackNestConnectorPolicy.Refusal? {
+            Self.refusal(Self.request(url, method: method, headers: headers, body: body))
+        }
+        #expect(refusal(url) == nil)
+        #expect(refusal(url, method: "GET", body: nil) == .method)
+        #expect(refusal(url, body: nil) == .body)
+        #expect(refusal(url + "?page=1") != nil)
+        #expect(refusal(url + "/1") != nil)
+        #expect(refusal("http://127.0.0.1:51234/api/v1/viewer/close") != nil)
+        #expect(refusal("http://192.168.0.2:51234/api/v1/viewer/reopen") != nil)
+        #expect(StackNestConnectorPolicy.returnedResponseHeaders.contains("Retry-After"))
+    }
+
     @Test(
         "ほかの宛先・形は断る",
         arguments: [
@@ -151,6 +168,11 @@ private final class OversizeProtocol: StackNestConnectorURLProtocol, @unchecked 
     override class var transport: any StackNestConnectorTransport { oversizeTransport }
 }
 
+private let failingTransport = RecordingTransport()
+private final class FailingProtocol: StackNestConnectorURLProtocol, @unchecked Sendable {
+    override class var transport: any StackNestConnectorTransport { failingTransport }
+}
+
 private let stallingTransport = RecordingTransport()
 private final class StallingProtocol: StackNestConnectorURLProtocol, @unchecked Sendable {
     override class var transport: any StackNestConnectorTransport { stallingTransport }
@@ -210,6 +232,19 @@ struct StackNestConnectorURLProtocolTests {
         #expect(response.expectedContentLength == Int64(StackNestConnectorPolicy.maxResponseBytes + 1))
     }
 
+    @Test("接続を拒まれたときと、届いたか分からないときを、部品へ別のエラーで伝える(部品が送り直すかを決める)")
+    func refusedAndLostConnectionsAreToldApart() async {
+        let session = Self.session(FailingProtocol.self)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: Self.manifestURL)
+        request.setValue("Bearer test-token-0123456789", forHTTPHeaderField: "Authorization")
+        for (failure, code) in [(StackNestConnectorFailure.cannotConnect, URLError.Code.cannotConnectToHost), (.unavailable, .networkConnectionLost)] {
+            failingTransport.answer = .failure(failure)
+            let error = await #expect(throws: URLError.self) { _ = try await session.data(for: request) }
+            #expect(error?.code == code)
+        }
+    }
+
     @Test("取り消した要求は運び手にも取り消しを伝える")
     func cancellationReachesTheTransport() async throws {
         stallingTransport.answer = nil
@@ -234,20 +269,36 @@ struct StackNestConnectorURLProtocolTests {
     @Test("実物の StackNestConnector.xpc を通して、この Mac の見立てのサーバから応答が返る(手動)",
           .enabled(if: StackNestConnectorURLProtocolTests.probeBase != nil))
     func realServiceRoundTrip() async throws {
+        switch await Self.askRealService(try #require(Self.probeBase)) {
+        case .success(let (response, _)):
+            #expect(response.statusCode > 0)
+        case .failure(let failure):
+            Issue.record("サービスから応答が返らない: \(failure)")
+        }
+    }
+
+    /// 上と同じ手動の確かめ。待ち受けの無いポート(1)と、つないだ後に答えずに切るサーバ(基点の次のポート)。
+    @Test("実物の StackNestConnector.xpc は、拒まれた接続と途中で切れた接続を分ける(手動)",
+          .enabled(if: StackNestConnectorURLProtocolTests.probeBase != nil))
+    func realServiceTellsRefusedFromLost() async throws {
         let base = try #require(Self.probeBase)
+        for (port, expected) in [(1, StackNestConnectorFailure.cannotConnect), (try #require(base.port) + 1, .unavailable)] {
+            guard case .failure(let failure) = await Self.askRealService(try #require(URL(string: "http://127.0.0.1:\(port)"))) else {
+                Issue.record("応答が返った")
+                continue
+            }
+            #expect(failure == expected)
+        }
+    }
+
+    private static func askRealService(_ base: URL) async -> Result<(StackNestConnectorResponse, Data), StackNestConnectorFailure> {
         let client = StackNestConnectorClient(
             serviceName: Bundle.main.object(forInfoDictionaryKey: StackNestConnectorClient.serviceNameInfoKey) as? String)
         let request = StackNestConnectorRequest(
             id: UUID().uuidString, method: "GET", url: base.appending(path: "api/v1/relay/probe/manifest").absoluteString,
             headers: ["Authorization": "Bearer probe-token"], body: nil)
-        let result = await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             client.send(request) { continuation.resume(returning: $0) }
-        }
-        switch result {
-        case .success(let (response, _)):
-            #expect(response.statusCode > 0)
-        case .failure(let failure):
-            Issue.record("サービスから応答が返らない: \(failure)")
         }
     }
 }

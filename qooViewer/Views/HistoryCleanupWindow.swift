@@ -49,7 +49,7 @@ struct HistoryCleanupWindow: View {
         // 履歴は高々 200 件(AppPreferences.recentFilesLimitRange)なので、打つたびに畳む。
         guard let query = LibrarySearchQuery(searchText) else { return recentFiles.entries }
         return recentFiles.entries.filter {
-            query.matchesAny(normalized: [LibrarySearchQuery.normalized($0.displayName), LibrarySearchQuery.normalized($0.path)])
+            query.matchesAny(normalized: [LibrarySearchQuery.normalized($0.displayName), LibrarySearchQuery.normalized($0.locationText)])
         }
     }
 
@@ -79,7 +79,7 @@ struct HistoryCleanupWindow: View {
             DeleteSelectedButton(selected: selectedPaths, pendingDeletion: $pendingDeletion)
         }
         .autoSizesColumns(rowCount: recentFiles.entries.count, isDone: $didAutoSizeColumns) {
-            pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: recentFiles.entries.map(\.path))
+            pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: recentFiles.entries.map(\.locationText))
         }
         // 削除の結果として消えた項目のチェックを外す。ここで外しておかないと、次に開いた同じ
         // ファイルが履歴の先頭へ戻ってきたとき(パスが同じなのでidも同じ)、身に覚えのない
@@ -131,7 +131,7 @@ struct HistoryCleanupWindow: View {
             TableColumn("Path") { entry in
                 // フォルダとファイルの区別。entry.isDirectoryはキャッシュ済みの値で、
                 // 参照してもファイルアクセスは発生しない(RecentFilesStore.Entry参照)。
-                BookPathCell(bookID: entry.path, systemImage: entry.isDirectory ? "folder" : "doc")
+                BookPathCell(bookID: entry.locationText, systemImage: entry.isDirectory ? "folder" : "doc")
             }
             .listColumn("path", min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
 

@@ -14,6 +14,10 @@ nonisolated enum StackNestText {
     static func message(for error: StackNestViewerError, locale: Locale) -> String {
         error.message(language: StackNestLanguage(locale: locale), appName: appName)
     }
+
+    static func message(for error: StackNestReopenError, locale: Locale) -> String {
+        error.message(language: StackNestLanguage(locale: locale), appName: appName)
+    }
 }
 
 /// 参照ファイルの本を開けなかった理由。BookOpening.open はエラーの `errorDescription` をアラートに出すので、部品のエラーを

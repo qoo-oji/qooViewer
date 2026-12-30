@@ -85,7 +85,7 @@ nonisolated final class StackNestConnectorClient: StackNestConnectorTransport, @
             if let meta, let response = try? JSONDecoder().decode(StackNestConnectorResponse.self, from: meta) {
                 result = .success((response, body ?? Data()))
             } else {
-                result = .failure(failure.flatMap(StackNestConnectorFailure.init(rawValue:)) ?? .cannotConnect)
+                result = .failure(failure.flatMap(StackNestConnectorFailure.init(rawValue:)) ?? .unavailable)
             }
             self?.finish(id, with: result)
         }
@@ -205,7 +205,7 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
                     // 上限を超えた本文は届かない。上限を超える長さを申告する応答として渡すと、部品は自分の上限で `.responseTooLarge` にする。
                     headers["Content-Length"] = String(meta.exceededLimit ? StackNestConnectorPolicy.maxResponseBytes + 1 : body.count)
                     guard let response = HTTPURLResponse(url: url, statusCode: meta.statusCode, httpVersion: "HTTP/1.1", headerFields: headers)
-                    else { return fail(.cannotConnect) }
+                    else { return fail(.unavailable) }
                     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
                     if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
                     client?.urlProtocolDidFinishLoading(self)
@@ -235,7 +235,9 @@ nonisolated class StackNestConnectorURLProtocol: URLProtocol, @unchecked Sendabl
         case .refused: code = .unsupportedURL
         case .timedOut: code = .timedOut
         case .cancelled: code = .cancelled
-        case .cannotConnect, .unavailable: code = .cannotConnectToHost
+        // 部品は、拒まれた(届いていない)頼みは送り直し、届いたか分からない頼みは自分で StackNest を起動した直後のほかは送り直さない。本を読むセッションはどちらも `.cannotConnect` にする。
+        case .cannotConnect: code = .cannotConnectToHost
+        case .unavailable: code = .networkConnectionLost
         }
         client?.urlProtocol(self, didFailWithError: URLError(code))
     }

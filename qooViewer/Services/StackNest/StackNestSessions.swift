@@ -138,6 +138,11 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     private var gates: [String: StackNestRequestGate] = [:]
     /// 試験の差し込み: フォルダ(`PlaceKey.trimmingTrailingSlashes`)→ そのフォルダの下の参照ファイルから作るセッションの設定。
     var testConfigurations: [String: StackNestBookSession.Configuration] = [:]
+    /// 試験の差し込み: 開き直しの券 → 頼む役の設定(券には参照ファイルのフォルダが無いので、上と分ける)。
+    var testReopenConfigurations: [StackNestReopenTicket: StackNestReopener.Configuration] = [:]
+
+    /// 答えの出ていない開き直しの頼み(券 → 答えを待つ束)。
+    @MainActor private(set) var asks: [StackNestReopenTicket: ResultWaiters<ItemStatus>] = [:]
 
     init() {}
 
@@ -201,6 +206,56 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
         var configuration = StackNestBookSession.Configuration()
         configuration.makeURLSessionConfiguration = { StackNestConnectorURLProtocol.makeSessionConfiguration() }
         return configuration
+    }
+
+    // MARK: - 開き直し(部品 0.4.0。2026-12-30)
+
+    /// 保存しておいた券で、本を渡し直すよう StackNest に頼み、届いた参照ファイルの場所を答える(StackNest が動いていなければ起動して
+    /// 待つ。最長 50 秒ほど)。**利用者の操作からだけ呼ぶ**(部品の約束)。本が無ければ `.absent`、ほかの理由で開けなければその文を
+    /// 添えた `.opensFromItsApp`。
+    ///
+    /// 参照ファイルは応答とは別の道(`AppDelegate.application(_:open:)` → `receives`)で届き、応答より先のこともあるので、頼む前から
+    /// 待ち、先に出たほうを答えにする。同じ券の頼みが重なったら一緒に待つ。用意に 10 秒を超える本は、待つのをやめて知らせる ――
+    /// 後から届いた本は、StackNest から開いたのと同じに開く。利用者が待つのをやめても頼みは残し、届いた本を開かずに受け取る。
+    @MainActor
+    func reopen(_ ticket: StackNestReopenTicket) async -> ItemStatus {
+        let ask = asks[ticket] ?? ResultWaiters()
+        let status = await ask.wait(joined: {
+            guard asks[ticket] == nil else { return }
+            asks[ticket] = ask
+            Task {
+                var configuration = StackNestReopener.Configuration()
+                configuration.makeURLSessionConfiguration = { StackNestConnectorURLProtocol.makeSessionConfiguration() }
+                if let test = lock.withLock({ testReopenConfigurations[ticket] }) { configuration = test }
+                let locale = AppLanguage.currentLocale
+                var error = StackNestReopenError(.handoffFailed)
+                var reason: String?
+                do {
+                    if try await StackNestReopener(configuration: configuration).reopen(ticket) == .preparing {
+                        reason = locale.text("StackNest is preparing this book. It will open when it’s ready.")
+                    } else if asks[ticket] === ask {
+                        // 渡したと答えたのに届かなければ、場所が応答しないのと同じ長さで見切る。
+                        _ = try? await FileSystem.withDeadline { await ask.wait() }
+                    }
+                } catch let refusal as StackNestReopenError { error = refusal } catch {}
+                // もう届いていれば、答えは `receives` が返してある。
+                guard asks[ticket] === ask else { return }
+                asks[ticket] = nil
+                ask.resumeAll(returning: error.code == .bookNotFound
+                    ? .absent : .opensFromItsApp(reason: reason ?? StackNestText.message(for: error, locale: locale)))
+            }
+        })
+        // nil は待つのをやめたとき(呼んだ側は答えを捨てる)。
+        return status ?? .opensFromItsApp(reason: nil)
+    }
+
+    /// 届いた参照ファイルが待っている頼みの本なら、頼んだ側へ渡して true(頼んだ側が、選んだ行き先で開く)。StackNest は同じ本には
+    /// いつも同じ券を付けるので、券で見分ける(続けて頼んだ 2 冊の届く順は決まっていない)。
+    @MainActor
+    func receives(_ reference: StackNestBookReference, at url: URL) -> Bool {
+        guard let ticket = reference.reopenTicket, let ask = asks.removeValue(forKey: ticket) else { return false }
+        ask.resumeAll(returning: .present(url))
+        return true
     }
 }
 

@@ -193,10 +193,11 @@
     確定させていた)。一括登録(`upsertAll`、`setPageLayoutStates`、`clearPageLayoutStates`)は 1 回の処理の中で書き、通知を1回にする
     (JSON 読み込みが1行ごとに SQLite へ書いて非常に遅かった)。
 11. **モデルを変えたら、スキーマの世代を1つ足す**(`StoreSchemaGuard.generations`)。足し忘れは
-    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 12(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
+    `StoreSchemaGuardTests` が落とす。理由は次の節。いまの世代は 13(7: 2026-12-05、`BookCollection.autoFolderSyncs` と
     `autoFolderVolume`。8: 2026-12-13、項目ごとの記録 `ItemRecord`。9: 2026-12-13、記録の `mountVolume` と
     `BookLayoutSettings.externalCoverPath`。10: 2026-12-16、本ごとの 3 つの一覧の表。11: 2026-12-17、`autoFolderVolume` を外した。
-    12: 2026-12-21、`ItemRecord.name`。どの世代も 1.91 までにリリース済みなので、指紋はもう書き換えない ―― 次にモデルを変えたら 13 を足す)。
+    12: 2026-12-21、`ItemRecord.name`。ここまでは 1.91 までにリリース済みなので、指紋はもう書き換えない。
+    13: 2026-12-30、`ItemRecord.reopenTicket`)。
 12. **足した列は、ディスク上の使い捨てストアで「書く → 閉じる → 開き直す」を通す**
     (`StorePersistenceTests` / `DisposableStore`)。メモリ内のストア(`InMemoryLibrary`)は
     開き直しも移行も通らない。
@@ -522,7 +523,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 - 重複判定・削除の照合はパス同士(本ごとに 1 行。ブックマークは記録の側に 1 つ)。削除の取り消しは消す前の一覧の位置へ戻す
   (並びは開いた時刻なので、その位置の前後の行の間の時刻にする。段 11)。
 - **開けなかったら理由を知らせる**(2026-10-04 の監査 SP-7 = M-4・H-6)。`resolveForOpening` は `Result<URL, BookOpenFailure>`
-  (繋がっていないボリューム・応答しない・場所を読めない ―― 行は残す / ゴミ箱 / 見つからない ―― 行を削除)を返し、4 つの入口(サイドパネルの履歴・
+  (繋がっていないボリューム・応答しない・場所を読めない ―― 行は残す / ゴミ箱 / 見つからない ―― 行を削除 / StackNest の本を渡し直してもらえない ―― 部品の理由の文、行は残す)を返し、4 つの入口(サイドパネルの履歴・
   ホームの履歴の吹き出し・旧ウェルカム画面・ファイル ▸ 最近使った項目)は `resolveForOpening(_:reportingTo:replacesBook:purpose:then:)` を
   通して同じ文を出す(窓のトースト。メニューバーで本の窓が無ければアラート)。以前はどの入口も黙って何もせず、
   外したボリュームの本は何度押しても何も起きず、消えた本は行が黙って消えた。新しい入口もこれを通すこと。履歴からも、繋がっていない共有へ
@@ -532,6 +533,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   (`StoredBookLocator.check`、30 秒進まなければ)。入口は開けたら呼ぶ閉包を渡し(`resolveForOpening(_:reportingTo:replacesBook:purpose:then:)`)、その窓の本を
   置き換えるなら待ち始めるときに開く意図を進め、待つ間にその窓で別の本が頼まれていたら開かない(`BookOpening.Intent`。後から頼んだ方が
   勝つ。docs/04)。新しいタブ・ウインドウへ開くときは照合しない。期限切れは `.timedOut` で、行は残す(無いとは言い切れない)。
+  StackNest の本は渡し直しを頼むので、StackNest の起動を待つ分だけ長い(部品の上限で最長 50 秒ほど。「中止」できる)。
   **消えた本の行を取り除くのは、待った後で開くと決まってから**(2026-10-04 のレビューの R8a-3)。照合に落ちたときは取り除かない ――
   取り除くなら知らせる約束なので、次に押したときに取り除いて知らせる。
 
@@ -788,8 +790,11 @@ StackNest が本の同一性(manifest の `bookIdentity`)を付けた本は、�
 読書状態をファイルの本と同じ窓口で残す(2026-12-21。Q46「正規の窓口そのものを拡張する」)。鍵はファイルを指さない(`PlaceKey.pointsToFile`):
 同定の記録は「渡したアプリから開く」と答え(`ItemStatus.opensFromItsApp`)、一覧に出す名前を記録の列 `ItemRecord.name`(世代 12)に持つ。
 差し替えの確かめは出さず、知っている本の母体(`KnownBooks`)にも入らない。保存データの JSON はブックマーク・レイアウトとも、本を読み込め
-なくても記録の鍵のまま運ぶ(読書状態と同じ形。名前の欄 `name` はファイルを指さない鍵の本だけ)。開き直す口が無いので、履歴・前回の本・
-直前の本・コレクションは使わない(`MangaBook.canBeReopened`)。メタデータにも登録しない(鍵がファイルを指さない本 ――
+なくても記録の鍵のまま運ぶ(読書状態と同じ形。名前の欄 `name` はファイルを指さない鍵の本だけ)。前回の本・直前の本・コレクションは
+使わない(`MangaBook.canBeReopened`)。**履歴には、参照ファイルに開き直しの券(`reopenTicket`)が付いた本だけを載せる**(2026-12-30。
+`MangaBook.entersHistory`): 券は記録の列 `ItemRecord.reopenTicket`(世代 13)に持ち、本を開くたびに置き換え、券の付かない渡され方では前の券を
+残す。期限の無い秘密なので、保存データの JSON・ログには出さない。行には題名を出し、鍵は見せない(`Entry.locationText`)。選ばれたら
+StackNest に渡し直しを頼む(docs/10)。行を取り除くのは、StackNest が「本が無い」と答えたときだけ。メタデータにも登録しない(鍵がファイルを指さない本 ――
 `ViewerViewModel.registersMetadata` の `PlaceKey.pointsToFile`。依頼者の決定 2026-12-21「メタデータは今回非対応」)。
 
 同一性の付かない本(StackNest 0.17 以前)は今どおり**シークレットフォルダの本と同じく記録を残さない**(2026-10-18 の利用者の決定。

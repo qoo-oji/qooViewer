@@ -66,13 +66,13 @@ nonisolated final class StackNestTestBook: @unchecked Sendable {
     func writeReference(
         token: String = StackNestTestBook.token, pageCount: Int, startPage: Int,
         expiresAt: Date = Date().addingTimeInterval(86_400), title: String = "Reference Title",
-        bookURL: URL? = nil
+        bookURL: URL? = nil, carriesReopenTicket: Bool = false
     ) throws {
         // 見立ての `reference(token:)` は、期待する鍵を覚える(記録の `carriesExpectedToken` がこの鍵で判定される)。
         _ = try server.reference(token: token)
         try Self.referenceJSON(
             bookURL: bookURL ?? server.bookURL, token: token, pageCount: pageCount, startPage: startPage,
-            expiresAt: expiresAt, title: title
+            expiresAt: expiresAt, title: title, reopenTicket: carriesReopenTicket ? server.reopenTicketToken : nil
         ).write(to: referenceURL)
     }
 
@@ -102,13 +102,15 @@ nonisolated final class StackNestTestBook: @unchecked Sendable {
 
     /// 参照ファイルの中身(StackNest が書くものと同じ形。題名を変えられるよう、部品の `StackNestFixtures` ではなくここで組む)。
     static func referenceJSON(
-        bookURL: URL, token: String, pageCount: Int, startPage: Int, expiresAt: Date, title: String = "Reference Title"
+        bookURL: URL, token: String, pageCount: Int, startPage: Int, expiresAt: Date, title: String = "Reference Title",
+        reopenTicket: String? = nil
     ) -> Data {
-        let object: [String: Any] = [
+        var object: [String: Any] = [
             "format": "stacknest-book-reference", "version": 1, "title": title, "book": bookURL.absoluteString,
             "token": token, "expiresAt": expiresAt.formatted(.iso8601), "pageCount": pageCount, "direction": "rtl",
             "startPage": startPage,
         ]
+        object["reopenTicket"] = reopenTicket
         return try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 }

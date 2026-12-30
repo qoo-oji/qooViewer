@@ -9,7 +9,7 @@ qooViewer は6つの Swift パッケージに依存します(下の表の 5 つ�
 | SevenZip.swift | **`qoo-oji/SevenZip.swift`** ブランチ `streaming-extract` | revision `a829617` | 7z / cb7 の読み取り |
 | Unrar.swift | **`qoo-oji/Unrar.swift`** ブランチ `memory-archive` | revision `c3fb525` | rar / cbr の読み取り |
 | Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.11.0(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |
-| StackNestViewerKit | `shelfsmith/StackNestViewerKit`(フォークではない) | **正確な版** 0.3.0(`exactVersion`) | StackNest の本の参照ファイル(`.stacknestbook`)の読み取り・通信・読書位置の書き戻し(下の「StackNestViewerKit」) |
+| StackNestViewerKit | `shelfsmith/StackNestViewerKit`(フォークではない) | **正確な版** 0.4.0(`exactVersion`) | StackNest の本の参照ファイル(`.stacknestbook`)の読み取り・通信・読書位置の書き戻し(下の「StackNestViewerKit」) |
 
 フォークの作業ツリーは、開発機ではリポジトリの隣(`../SevenZip.swift`、`../Unrar.swift`)にあり、
 どちらも `origin` = qoo-oji、`upstream` = mtgto(本家)という remote 構成です。各フォークには
@@ -352,16 +352,18 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
 ## StackNestViewerKit
 
 StackNest の本の参照ファイル(`.stacknestbook`)を読む部品です(`https://github.com/shelfsmith/StackNestViewerKit`。MIT・依存ゼロ・
-Foundation だけ・macOS 14 以上)。StackNest の開発者が、外部ビューア向けに公開している Swift パッケージで、フォークではありません。
-**正確な版**(`exactVersion` 0.3.0。2026-10-19 に 0.1.0 から 0.2.0、2026-12-21 に 0.3.0 へ上げた)で使います(2026-10-18 のレビューで `upToNextMinorVersion` から変えた。`Package.resolved` が
+macOS 標準のフレームワークだけ(0.4.0 から AppKit も使う)・macOS 14 以上)。StackNest の開発者が、外部ビューア向けに公開している Swift パッケージで、フォークではありません。
+**正確な版**(`exactVersion` 0.4.0。2026-10-19 に 0.1.0 から 0.2.0、2026-12-21 に 0.3.0、2026-12-30 に 0.4.0 へ上げた)で使います(2026-10-18 のレビューで `upToNextMinorVersion` から変えた。`Package.resolved` が
 revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と版の一致を確かめる)。作者 1 人の新しいパッケージで、コードは
 ファイルの権限を持つアプリ本体の中で動くので、Sparkle と同じく、版を上げるのは新しい版の中身を読んでから手で行います
 (手順は Sparkle と同じ: project.pbxproj の版を書き換え → `xcodebuild -resolvePackageDependencies` → revision がそのタグの commit か
 確かめる → `build-credits.py` → テスト)。部品の不具合と改善の案は、作者へ PR で送りました(2026-10-18。shelfsmith/StackNestViewerKit
-#1〜#10。すべて 0.2.0 に入った。2026-10-19 の任意の拡張 #11〜#13 と修正 #15・#16 は 0.3.0 に入り、本を渡し直す要求の #14 は未マージ)。
+#1〜#10。すべて 0.2.0 に入った。2026-10-19 の任意の拡張 #11〜#13 と修正 #15・#16 は 0.3.0 に入った。本を渡し直す要求の #14 は、作者が形を変えて 0.4.0 の「開き直し」として実装した)。
 0.3.0 は足すだけの版(manifest の `bookIdentity`・`pageNames` と `requestsPageNames`、参照ファイルの `handoff`、書き戻しと先読みの修正)で、
 2026-12-21 から qooViewer は `bookIdentity`(記録の鍵 `stacknest:<同一性>`)と `pageNames`・`requestsPageNames`(ページの鍵と表示)を使う
 (docs/10「StackNest の本と通信」)。`handoff` はまだ使っていない(参照ファイルの比べ方は自前の `StackNestReferenceIdentity` なので、`==` が組を比べるようになった影響は無い)。
+0.4.0 も足すだけの版(参照ファイルの `reopenTicket`、StackNest に本を渡し直してもらう `StackNestReopener`)と、差し込んだ設定の
+`proxyConfigurations` も外す修正で、2026-12-30 から qooViewer は履歴から開き直すのに使う(docs/10「StackNest の本と通信」)。
 0.2.0 で qooViewer の側が変えたこと:
 - 終了のときの送り切りを、部品の `StackNestProgressRegistry.flushAllBlocking` に替えた(アプリ側の `StackNestQuitFlush` を消した。→ [10](10-sandbox-and-security.md))。
 - 書き戻しの役を作るときに登録簿を渡す(試験の役をプロセスで 1 つの `shared` に載せない)。

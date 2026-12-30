@@ -1,4 +1,5 @@
 import Foundation
+import StackNestViewerKit
 
 /// 同定・追従の共通部品の窓口 C: 項目ごとに 1 つの、居場所の手がかり(ブックマーク・ファイルノード識別子)の記録
 /// (.claude/plans/identity-complete-plan-2026-12-13.md)。
@@ -103,6 +104,11 @@ struct ItemRecords {
             // 名前はファイルを指さない鍵の記録だけ(ファイルの本の名前は鍵のパスから作る ―― `names(for:)`。手で書いた JSON の欄も入れない)。
             if let name = anchors?.name, !PlaceKey.pointsToFile(key), row.name != name {
                 row.name = name
+                rowChanged = true
+            }
+            // 渡し直しを頼む券も同じ(渡されたら置き換える。券の付かない渡され方では前の券を残す)。
+            if let ticket = anchors?.reopenTicket, !PlaceKey.pointsToFile(key), Self.ticket(of: row) != ticket {
+                row.reopenTicket = try? JSONEncoder().encode(ticket)
                 rowChanged = true
             }
             if let identifier = anchors?.fileNodeIdentifier,
@@ -286,14 +292,18 @@ struct ItemRecords {
         for key in keys {
             guard let row = rows[PlaceKey(path: key).value]?.row else { continue }
             result[key] = BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData,
-                                         mountVolume: row.mountVolume, name: row.name)
+                                         mountVolume: row.mountVolume, name: row.name, reopenTicket: Self.ticket(of: row))
         }
         return result
     }
 
+    private static func ticket(of row: ItemRecordRow) -> StackNestReopenTicket? {
+        row.reopenTicket.flatMap { try? JSONDecoder().decode(StackNestReopenTicket.self, from: $0) }
+    }
+
     /// 一覧に出す本の名前(鍵 → 名前。2026-12-21)。ファイルを指す鍵は今どおりパスから(`BookFileName.displayName`)、指さない鍵
     /// (StackNest から渡された本)は記録の名前(記録が無ければ鍵の文字列)。**同期の読み**: 呼ぶ所(編集ウインドウの行・ブックマークの
-    /// 本の一覧の組み立て・一括の名前変更)は今ある同期の流れ。記録を引くのはファイルを指さない鍵だけで、ほとんどの回は 0 件。
+    /// 本の一覧の組み立て・一括の名前変更・履歴の一覧)は今ある同期の流れ。記録を引くのはファイルを指さない鍵だけで、ほとんどの回は 0 件。
     func names(for keys: [String]) -> [String: String] {
         let nonFileKeys = keys.filter { !PlaceKey.pointsToFile($0) }
         let rows = nonFileKeys.isEmpty ? [:] : records(forKeys: nonFileKeys)

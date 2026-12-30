@@ -1428,7 +1428,7 @@ private struct SidePanelHistorySectionView: View {
                             HistoryEntryLabel(entry: entry, isCurrent: isCurrent)
                             .panelOutlinedContent()
                             // パスまで見せることで、同名の本が複数ある場合に見分けられるようにする。
-                            .sidePanelRow(isCurrent: isCurrent, help: entry.path)
+                            .sidePanelRow(isCurrent: isCurrent, help: entry.locationText)
                             // 開く直前に初めてブックマークを解決する(消えた本は履歴から取り除かれ、開けない理由は知らせる ―― open(_:))。
                             .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) {
                                 open(entry)
