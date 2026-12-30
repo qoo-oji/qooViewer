@@ -239,6 +239,25 @@ struct ToolSurfaceTests {
         }
     }
 
+    @Test("シリーズと巻数の抽出: 開いたときの大きさで、語の一覧を戻すボタンの題が切れない(題の長い日本語で)")
+    func resetListButtonIsNotCut() async throws {
+        let window = try WindowHarness(label: "tools", size: NSSize(width: 1080, height: 760))
+        defer { window.close() }
+        window.show(SeriesRulesView(settings: window.stores.metadataRulesStore), locale: "ja")
+        try await window.waitForTexts("詳しい設定")
+        let sidebar = try #require(window.views(NSOutlineView.self).first)
+        for row in (0..<sidebar.numberOfRows).reversed() { sidebar.expandItem(sidebar.item(atRow: row)) }
+        try await window.waitForTexts("タイトルの語の見分け方")
+        let row = try #require((0..<sidebar.numberOfRows).first { row in
+            sidebar.view(atColumn: 0, row: row, makeIfNecessary: true).map { window.texts(in: $0).contains("タイトルの語の見分け方") } == true
+        })
+        sidebar.selectRowIndexes([row], byExtendingSelection: false)
+        let title = "この一覧を初期設定に戻す"
+        let screen = try await window.waitForScreen("ボタンが出ない") { $0.button(title) != nil }
+        let width = try #require(screen.button(title)).frame.width
+        #expect(width >= title.width(in: .systemFont(ofSize: NSFont.systemFontSize)) + 16, "\(width)")
+    }
+
     // MARK: - 道具のウインドウ
 
     enum Tool: String, CaseIterable {

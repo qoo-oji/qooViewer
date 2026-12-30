@@ -1196,6 +1196,25 @@ private struct RuleListEditor: View {
     private var isPairs: Bool { list.kind == "pairs" || list.kind == "wordPairs" }
     private var isWordPairs: Bool { list.kind == "wordPairs" }
 
+    /// 足す語を打つ欄と「追加」。
+    @ViewBuilder private var entry: some View {
+        TextField(isWordPairs ? "Word".ui : isPairs ? "Left character".ui
+                    : list.kind == "characters" ? "One character".ui : "Word".ui, text: $newItem)
+            .frame(minWidth: 90, maxWidth: isWordPairs ? 140 : isPairs ? 90 : 240).onSubmit(add)
+        if isPairs {
+            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+            TextField(isWordPairs ? "Number".ui : "Right character".ui, text: $newValue)
+                .frame(width: 90).onSubmit(add)
+        }
+        Button("Add", action: add).disabled(newItem.isEmpty || (isPairs && newValue.isEmpty)).fixedSize()
+    }
+
+    private var resetButton: some View {
+        Button("Reset this list") { editing.change { $0.resetList(list.id) } }
+            .disabled(!list.isModified)
+            .fixedSize()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ChipList(items: list.items) { item in
@@ -1205,19 +1224,17 @@ private struct RuleListEditor: View {
                     }
                 }
             }
-            HStack {
-                TextField(isWordPairs ? "Word".ui : isPairs ? "Left character".ui
-                            : list.kind == "characters" ? "One character".ui : "Word".ui, text: $newItem)
-                    .frame(maxWidth: isWordPairs ? 140 : isPairs ? 90 : 240).onSubmit(add)
-                if isPairs {
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                    TextField(isWordPairs ? "Number".ui : "Right character".ui, text: $newValue)
-                        .frame(maxWidth: isWordPairs ? 90 : 90).onSubmit(add)
+            // 1 行に入らない幅では、戻すボタンを次の行へ移す(2026-12-30。押し縮められて題が途中で切れていた)。
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    entry
+                    Spacer()
+                    resetButton
                 }
-                Button("Add", action: add).disabled(newItem.isEmpty || (isPairs && newValue.isEmpty))
-                Spacer()
-                Button("Reset this list") { editing.change { $0.resetList(list.id) } }
-                    .disabled(!list.isModified)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack { entry }
+                    resetButton.frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
             if !list.removed.isEmpty {
                 Text("Bundled words you removed. Click one to put it back").secondaryNote()

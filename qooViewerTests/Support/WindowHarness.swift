@@ -47,9 +47,9 @@ final class WindowHarness {
         return harness
     }
 
-    func show(_ content: some View) {
+    func show(_ content: some View, locale: String = "en") {
         let size = window.contentLayoutRect.size
-        window.contentView = NSHostingView(rootView: content.appEnvironment(app.stores, locale: Locale(identifier: "en")))
+        window.contentView = NSHostingView(rootView: content.appEnvironment(app.stores, locale: Locale(identifier: locale)))
         window.setContentSize(size)
         TestWindows.show(window)
     }
