@@ -88,32 +88,7 @@ struct CollectionAutoFolderRow: View {
                 .disabled(folder == nil)
                 .toolTip("Keeps the collection identical to the folder: books that leave the folder and a folder that can’t be found are listed for you to review and remove. Books can no longer be added or removed by hand.")
 
-            // 注意書きは「何が起きていないか」を1行で。ここだけは文章を置く ―― 設定は
-            // 入っているのに何も起きない状態を、画面から読めるようにするためで、飾りの説明
-            // ではない。
-            //
-            // 高さは予約しない ―― 予約した2行分が、出ていない間ずっと余白に見えた(2026-12-30、利用者の指摘)。打っている最中は
-            // 出ない(有無は入力が止まってから確かめる)ので、1文字ごとに高さが跳ねることはない。
-            if let advice {
-                HStack(spacing: 8) {
-                    Label(
-                        advice == .notFound
-                            ? "That folder could not be found."
-                            : "qooViewer needs permission to read this folder.",
-                        systemImage: "exclamationmark.triangle"
-                    )
-                    .secondaryNote()
-                    .fixedSize(horizontal: false, vertical: true)
-                    // 「アクセスを許可」は**フォルダが実在するときだけ**。無い場所への
-                    // 許可を求めるパネルは開いても意味が無い。
-                    if advice == .needsAccess {
-                        GrantAccessButton(title: "Grant Access", folder: folder, message: locale.text("Grant access to this folder."))
-                            .font(.caption)
-                            .fixedSize()
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
+            adviceNote
         }
         .onAppear { pathText = folder?.path ?? "" }
         // フォルダを外したら、同期の下書きも外す(押せない間も ON のまま残ると、別のフォルダを選び直したときに、選んでいない
@@ -170,6 +145,36 @@ struct CollectionAutoFolderRow: View {
                 }
                 await folderAccess.add(url: dropped)
                 folder = dropped
+            }
+        }
+    }
+
+    /// 注意書きは「何が起きていないか」を1行で。ここだけは文章を置く ―― 設定は
+    /// 入っているのに何も起きない状態を、画面から読めるようにするためで、飾りの説明
+    /// ではない。
+    ///
+    /// 高さは予約しない ―― 予約した2行分が、出ていない間ずっと余白に見えた(2026-12-30、利用者の指摘)。打っている最中は
+    /// 出ない(有無は入力が止まってから確かめる)ので、1文字ごとに高さが跳ねることはない。
+    ///
+    /// `body` の中に続けて書くと、macOS 15 の CI(Xcode 26.3)が時間内に型を決められない(2026-12-31)。
+    @ViewBuilder
+    private var adviceNote: some View {
+        if let advice {
+            let note: LocalizedStringKey = advice == .notFound
+                ? "That folder could not be found."
+                : "qooViewer needs permission to read this folder."
+            HStack(spacing: 8) {
+                Label(note, systemImage: "exclamationmark.triangle")
+                    .secondaryNote()
+                    .fixedSize(horizontal: false, vertical: true)
+                // 「アクセスを許可」は**フォルダが実在するときだけ**。無い場所への
+                // 許可を求めるパネルは開いても意味が無い。
+                if advice == .needsAccess {
+                    GrantAccessButton(title: "Grant Access", folder: folder, message: locale.text("Grant access to this folder."))
+                        .font(.caption)
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
             }
         }
     }

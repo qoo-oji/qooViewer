@@ -254,9 +254,10 @@ struct ToolSurfaceTests {
             sidebar.view(atColumn: 0, row: row, makeIfNecessary: true).map { window.texts(in: $0).contains(page) } == true
         })
         sidebar.selectRowIndexes([row], byExtendingSelection: false)
-        // 絵だけのボタン(題は読み上げの名前)は除く。
+        // 絵だけのボタン(題は読み上げの名前)は除く。ツールバーの分は幅で見分けられない(macOS 26 では 48pt ある)ので、場所で除く。
+        let content = window.window.convertToScreen(window.window.contentLayoutRect)
         func controls(_ screen: [WindowHarness.Element]) -> [WindowHarness.Element] {
-            screen.filter { $0.role == role.rawValue && $0.text.count > 8 && $0.frame.width > 45 }
+            screen.filter { $0.role == role.rawValue && $0.text.count > 8 && $0.frame.width > 45 && $0.frame.intersects(content) }
         }
         let screen = try await window.waitForScreen("\(page) の中身が出ない") { window.window.subtitle == page && !controls($0).isEmpty }
         for control in controls(screen) {
@@ -566,10 +567,11 @@ struct ToolSurfaceTests {
         }
         func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
             // 前の回の焦点が抜けるのも待つ。抜ける前に始めると、遅れて届いた「外す」が今度の編集を終わらせ、打った文字が残る。
-            try #require(await eventuallyHere { field(name).map { !isEditing($0) } == true })
+            // 欄のエディタが外れるのは、焦点が抜けたことが SwiftUI に伝わるのとは別の時なので、両方を待つ。
+            try #require(await eventuallyHere { field(name).map { !isEditing($0) && $0.currentEditor() == nil } == true })
             let target = try #require(field(name))
             #expect(window.window.makeFirstResponder(target))
-            try #require(await eventuallyHere { isEditing(target) })
+            try #require(await eventuallyHere { isEditing(target) && target.currentEditor() != nil }, "\(name) → \(text)")
             let editor = try #require(target.currentEditor() as? NSTextView)
             editor.selectAll(nil)
             editor.insertText(text, replacementRange: editor.selectedRange())
