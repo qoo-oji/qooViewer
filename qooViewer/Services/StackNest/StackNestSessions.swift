@@ -141,8 +141,10 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     /// 試験の差し込み: 開き直しの券 → 頼む役の設定(券には参照ファイルのフォルダが無いので、上と分ける)。
     var testReopenConfigurations: [StackNestReopenTicket: StackNestReopener.Configuration] = [:]
 
-    /// 答えの出ていない開き直しの頼み(券 → 答えを待つ束)。
-    @MainActor private(set) var asks: [StackNestReopenTicket: ResultWaiters<ItemStatus>] = [:]
+    /// 答えの出ていない開き直しの頼み(券 → 答えを待つ束と、頼んでいる Task)。
+    @MainActor private(set) var asks: [StackNestReopenTicket: (waiters: ResultWaiters<ItemStatus>, task: Task<Void, Never>)] = [:]
+    /// シークレットウインドウで開くと頼まれ、まだ届いていない券。待つのをやめた後に届いても、ノーマルの窓で開いて記録を残さないための控え。
+    @MainActor private(set) var privateTickets: Set<StackNestReopenTicket> = []
 
     init() {}
 
@@ -215,15 +217,21 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     /// 添えた `.opensFromItsApp`。
     ///
     /// 参照ファイルは応答とは別の道(`AppDelegate.application(_:open:)` → `receives`)で届き、応答より先のこともあるので、頼む前から
-    /// 待ち、先に出たほうを答えにする。同じ券の頼みが重なったら一緒に待つ。用意に 10 秒を超える本は、待つのをやめて知らせる ――
-    /// 後から届いた本は、StackNest から開いたのと同じに開く。利用者が待つのをやめても頼みは残し、届いた本を開かずに受け取る。
+    /// 待ち、先に出たほうを答えにする。同じ券の頼みが重なったら一緒に待つ。用意に 10 秒を超える本は、待つのをやめて知らせる。
+    /// 待つ人が居なくなったら(札の「中止」)頼みも取り消す。それでも後から届いた本は、StackNest から開いたのと同じに開く
+    /// (部品の約束。以前は受け取って捨てたので、利用者が StackNest から開き直した本まで黙って消えた)。
+    /// - Parameter opensPrivately: シークレットウインドウで開く頼みか。後から届いたときも守る。
     @MainActor
-    func reopen(_ ticket: StackNestReopenTicket) async -> ItemStatus {
-        let ask = asks[ticket] ?? ResultWaiters()
-        let status = await ask.wait(joined: {
+    func reopen(_ ticket: StackNestReopenTicket, opensPrivately: Bool = false) async -> ItemStatus {
+        if opensPrivately {
+            privateTickets.insert(ticket)
+        } else if asks[ticket] == nil {
+            privateTickets.remove(ticket)
+        }
+        let waiters = asks[ticket]?.waiters ?? ResultWaiters()
+        let status = await waiters.wait(joined: {
             guard asks[ticket] == nil else { return }
-            asks[ticket] = ask
-            Task {
+            asks[ticket] = (waiters, Task {
                 var configuration = StackNestReopener.Configuration()
                 configuration.makeURLSessionConfiguration = { StackNestConnectorURLProtocol.makeSessionConfiguration() }
                 if let test = lock.withLock({ testReopenConfigurations[ticket] }) { configuration = test }
@@ -233,29 +241,43 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
                 do {
                     if try await StackNestReopener(configuration: configuration).reopen(ticket) == .preparing {
                         reason = locale.text("StackNest is preparing this book. It will open when it’s ready.")
-                    } else if asks[ticket] === ask {
-                        // 渡したと答えたのに届かなければ、場所が応答しないのと同じ長さで見切る。
-                        _ = try? await FileSystem.withDeadline { await ask.wait() }
+                    } else {
+                        // 渡したと答えたのに届かなければ、場所が応答しないのと同じ長さで見切る(届けば `receives` がこの Task を取り消す)。
+                        _ = try? await FileSystem.withDeadline { await ResultWaiters<Void>().wait() }
                     }
-                } catch let refusal as StackNestReopenError { error = refusal } catch {}
-                // もう届いていれば、答えは `receives` が返してある。
-                guard asks[ticket] === ask else { return }
+                } catch let refusal as StackNestReopenError {
+                    error = refusal
+                    // 断られた本は届かない(答えを待ちきれなかったときだけは、後から届きうる)。
+                    if refusal.code != .unreachable, asks[ticket]?.waiters === waiters { privateTickets.remove(ticket) }
+                } catch {}
+                // もう届いている・待つ人が居なくなったなら、答えは要らない。
+                guard asks[ticket]?.waiters === waiters else { return }
                 asks[ticket] = nil
-                ask.resumeAll(returning: error.code == .bookNotFound
+                waiters.resumeAll(returning: error.code == .bookNotFound
                     ? .absent : .opensFromItsApp(reason: reason ?? StackNestText.message(for: error, locale: locale)))
-            }
+            })
+        }, left: { [self] in
+            guard waiters.isEmpty, asks[ticket]?.waiters === waiters else { return }
+            asks.removeValue(forKey: ticket)?.task.cancel()
         })
         // nil は待つのをやめたとき(呼んだ側は答えを捨てる)。
         return status ?? .opensFromItsApp(reason: nil)
     }
 
-    /// 届いた参照ファイルが待っている頼みの本なら、頼んだ側へ渡して true(頼んだ側が、選んだ行き先で開く)。StackNest は同じ本には
-    /// いつも同じ券を付けるので、券で見分ける(続けて頼んだ 2 冊の届く順は決まっていない)。
+    /// 届いた参照ファイルの行き先。
+    enum Arrival { case delivered, opensPrivately, opensAsUsual }
+
+    /// 届いた参照ファイルが待っている頼みの本なら、頼んだ側へ渡す(頼んだ側が、選んだ行き先で開く)。StackNest は同じ本には
+    /// いつも同じ券を付けるので、券で見分ける(続けて頼んだ 2 冊の届く順は決まっていない)。渡したら頼みは取り消す(StackNest の起動を
+    /// 待つ送り直しが残ると、同じ本がもう一度届く)。
     @MainActor
-    func receives(_ reference: StackNestBookReference, at url: URL) -> Bool {
-        guard let ticket = reference.reopenTicket, let ask = asks.removeValue(forKey: ticket) else { return false }
-        ask.resumeAll(returning: .present(url))
-        return true
+    func receives(_ reference: StackNestBookReference, at url: URL) -> Arrival {
+        guard let ticket = reference.reopenTicket else { return .opensAsUsual }
+        let opensPrivately = privateTickets.remove(ticket) != nil
+        guard let ask = asks.removeValue(forKey: ticket) else { return opensPrivately ? .opensPrivately : .opensAsUsual }
+        ask.task.cancel()
+        ask.waiters.resumeAll(returning: .present(url))
+        return .delivered
     }
 }
 

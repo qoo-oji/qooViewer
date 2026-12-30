@@ -29,7 +29,8 @@ properties by reason (`canBeReopened`, `hasRecordKey`, `fetchesPagesOnDemand`, `
 and those properties name StackNest. **History keeps only books whose reference carries a `reopenTicket`**
 (2026-12-30, `MangaBook.entersHistory`; the ticket is a secret without expiry, stored in `ItemRecord.reopenTicket`, never exported or logged). Choosing
 the row asks StackNest to hand the book over again (`StoredBookLocator.status(asksItsApp:)` → `StackNestSessions.reopen`, user actions only), and
-the reference file that arrives in `application(_:open:)` goes back to the asker through `StackNestSessions.receives`, matched by ticket.
+the reference file that arrives in `application(_:open:)` goes back to the asker through `StackNestSessions.receives`, matched by ticket. Cancelling the wait or receiving the book cancels the
+request; a book that still arrives later opens like any handed-over one, except that a request made for a private window stays private (`privateTickets`).
 Last book, Return to Last Book, collections and book export stay off (`canBeReopened` / `canBeExported`); metadata is not registered for keys that do not point to a file (`ViewerViewModel.registersMetadata`). Page names come from the manifest (`requestsPageNames`; the connector policy allows only `manifest?pageNames=1`), mapped back
 to numbers by `StackNestSessions.Book.pageNumber(ofEntry:)`; the names travel with the book (`MangaBook.stackNestPageNames`) and reach the
 session through `StackNestSessions.book(opening:reference:)`, because the session that read the manifest can be released before the viewer starts. **A book without an identity (older StackNest) records nothing**

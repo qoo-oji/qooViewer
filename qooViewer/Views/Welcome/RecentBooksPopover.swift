@@ -64,7 +64,9 @@ struct RecentBooksPopover: View {
                                         dismiss()
                                         let (appState, launchCoordinator, openWindow) = (appState, launchCoordinator, openWindow)
                                         // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない(開く意図を進めない。BookOpening.Intent)。
-                                        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
+                                        recentFiles.resolveForOpening(
+                                            entry, reportingTo: appState, replacesBook: false, opensPrivately: destination == .newPrivateWindow
+                                        ) { url, _ in
                                             BookWindowOpener.open(
                                                 BookOpenRequest(url), to: destination, from: appState,
                                                 launchCoordinator: launchCoordinator, openWindow: openWindow

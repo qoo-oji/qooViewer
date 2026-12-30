@@ -223,10 +223,12 @@ final class RecentFilesStore: ObservableObject {
     ///   ウインドウへ開くなら(false)その窓の本と競わない。
     /// - Parameter purpose: 待つ間の札の文。場所を示すだけ(`.locating`。Finder・ファイルブラウザで表示)なら、場所を読めない本は記録した
     ///   パスを渡す(Finder へ頼むのに読む許可は要らない)。
+    /// - Parameter opensPrivately: シークレットウインドウで開く頼みか(待つのをやめた後に渡し直された本でも守る)。
     /// - Returns: 解決の Task(テストのための口)。
     @discardableResult
     func resolveForOpening(
         _ entry: Entry, reportingTo appState: AppState?, replacesBook: Bool, purpose: BookOpening.Wait.Purpose = .opening,
+        opensPrivately: Bool = false,
         then body: @escaping @MainActor (URL, BookOpening.Intent?) -> Void
     ) -> Task<Void, Never> {
         let intent = replacesBook ? appState?.opening.beginOpenIntent() : nil
@@ -238,7 +240,14 @@ final class RecentFilesStore: ObservableObject {
                 // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
                 guard !entry.path.isEmpty else { return .failure(.missing) }
                 // 利用者が頼んだ操作なので、繋がっていない共有へも繋ぎに行く(コレクションの本と同じ。2026-12-27)。
-                let status = await StoredBookLocator.status(forBookID: entry.path, records: records, purpose: .userOpen, asksItsApp: purpose == .opening)
+                // 札の「中止」では確かめも取り消す(StackNest への渡し直しの頼みを止める)。
+                let checking = Task {
+                    await StoredBookLocator.status(
+                        forBookID: entry.path, records: records, purpose: .userOpen, asksItsApp: purpose == .opening, opensPrivately: opensPrivately)
+                }
+                appState?.opening.cancellableChecks.insert(checking)
+                let status = await checking.value
+                appState?.opening.cancellableChecks.remove(checking)
                 if let url = status.usableURL { return .success(url) }
                 // 使えないブックマークの本も、ボリュームが繋がっていなければそう言う。
                 if FileSystem.volumes().isOnDisconnectedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {

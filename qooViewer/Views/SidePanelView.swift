@@ -1440,7 +1440,9 @@ private struct SidePanelHistorySectionView: View {
                                     onOpen: { open(entry) },
                                     onOpenIn: { destination in
                                         // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない。
-                                        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
+                                        recentFiles.resolveForOpening(
+                                            entry, reportingTo: appState, replacesBook: false, opensPrivately: destination == .newPrivateWindow
+                                        ) { url, _ in
                                             onOpenInNewWindow(url, destination)
                                         }
                                     }

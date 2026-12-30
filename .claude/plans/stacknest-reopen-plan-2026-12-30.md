@@ -19,7 +19,7 @@
 | 1 | StackNest の本は履歴に載らない | 同一性と開き直しの券を付けて渡された本は、ほかの本と同じく載る。券の付かない渡され方(StackNest の「外部ビューアからの開き直しを許可する」がオフ・リモートの本・0.18 以前)では載らない(前に載った行は残る)。シークレットの決まりは今どおり | 画面・保存データ | サイドパネルの履歴、ホームの履歴、ホームの最近開いた本、ファイル ▸ 最近使った項目、履歴の項目を削除 | MANUAL.md:210、docs/10-sandbox-and-security.md「開き直す記録は残さない」、docs/06-persistence.md:791、docs/12-verification-and-debugging.md:551、.claude/rules/stacknest-books.md:28 |
 | 2 | (載らない) | 行は題名で出す。形式のバッジは出さず、ツールチップ・パスの列・検索も題名を使う(内部の鍵を見せない) | 画面 | 番号 1 の 5 か所 | docs/09-ui-and-windows.md:895、MANUAL.md:2775 |
 | 3 | (載らない) | 行を選ぶと StackNest が本を渡し直し、ほかの本と同じ行き先(環境設定「履歴から」、右クリックの新規タブ・新規ウインドウ)で開く。開くページは StackNest の読書位置。その本をほかの窓で開いていれば、StackNest から開いたときと同じく、その窓を前へ出して読み込み直す | 画面 | 番号 1 の「履歴の項目を削除」を除く 4 か所 | docs/09-ui-and-windows.md:183、docs/06-persistence.md:525 |
-| 4 | (載らない) | StackNest が起動していなければ、前面に出さずに起動して待つ(部品の既定で最長 50 秒ほど)。起動した StackNest がその本のライブラリを開く設定(設定 ▸ 一般 ▸ 起動時)でなければ、またはロックされていれば、開けない理由を知らせる。待つ間は今の「開いています」の札を出す(ファイルの本と同じく、窓が 1 つも無いときは出ない)。待つ間に「中止」を押せば、届いた本は開かない(用意が 10 秒を超えた本だけは、番号 5 のとおり用意が済むと開く) | 画面 | 本のウインドウ・ホーム | docs/06-persistence.md:532 |
+| 4 | (載らない) | StackNest が起動していなければ、前面に出さずに起動して待つ(部品の既定で最長 50 秒ほど)。起動した StackNest がその本のライブラリを開く設定(設定 ▸ 一般 ▸ 起動時)でなければ、またはロックされていれば、開けない理由を知らせる。待つ間は今の「開いています」の札を出す(ファイルの本と同じく、窓が 1 つも無いときは出ない)。待つ間に「中止」を押せば頼みも取り消す。StackNest がもう受け付けていた本は届くので、StackNest から開いたのと同じに開く(2026-12-30 のレビューで変更、合意済み) | 画面 | 本のウインドウ・ホーム | docs/06-persistence.md:532 |
 | 5 | (載らない) | StackNest の用意が 10 秒を超えたら「StackNest がこの本を用意しています。用意が済むと開きます。」と知らせて待つのをやめる。用意が済むと、StackNest から開いたのと同じに開く | 画面 | ビューアとホームのトースト(窓が無ければアラート) | docs/06-persistence.md:525 |
 | 6 | (載らない) | 開けなければ理由を知らせる(許可がオフ・ライブラリが開いていない・ロック・StackNest で開くビューアを別のアプリに変えた・回数が多すぎる(1 分に 30 回まで)・接続できない・StackNest が無い など。文は部品のもの)。StackNest に本が無いときは、ファイルの本と同じ「“題名”が見つかりません。」で、行を取り除く。ほかは残す | 画面・保存データ | 番号 5 と同じ | docs/06-persistence.md:515・525 |
 | 7 | (載らない) | 「Finder で表示」「ファイルブラウザで表示」はグレーアウト | 画面 | 履歴の行の右クリック | MANUAL.md:217 |
@@ -126,7 +126,7 @@
 | 3・A・B・`status`・`reopen`・`receives` | historyReopensThroughTheHandingApp(部品の見立てで頼み → 参照ファイルが届く → 頼んだ窓で開く。応答より先に届く順も) | CI |
 | 12 | initialPageAppliesToAnIdentifiedBook | CI |
 | 3・B | unrelatedReferenceOpensAsBefore(待つ間に届いた別の本は今どおり) | CI |
-| 4 | cancellingTheWaitDropsTheLateBook(中止の後に届いた本は開かない) | CI |
+| 4 | cancellingTheWaitCancelsTheRequest(中止で頼みを取り消し、その後に届いた本はふつうに開く)・latePrivateBookStaysPrivate・deliveryStopsTheResending | CI |
 | 5・6・`opensFromItsApp` | refusalsAreReportedAndOnlyMissingBooksAreRemoved(理由ごと・用意中・渡したと答えたのに届かないとき) | CI |
 | 7 | revealIsDisabledForHandedOverRows(淡色の条件。場所を示す頼みで StackNest に頼まない) | CI |
 | 8・`BookRowAnchors.reopenTicket` | ticketIsKeptUntilReplacedAndNeverExported(nil で消えない・書き出した JSON に無い・`DisposableStore` で保存して閉じて開き直しても残る・文字列にしても券が出ない) | CI |
@@ -147,5 +147,5 @@
 | 根拠を求められた判断 | 使えなくなった券でも行を残す | 部品の文書の例は `invalidTicket` で券を捨てるが、捨てても行は残り、選んだときに言えることが減るだけなので捨てない。StackNest から一度開けば新しい券に替わる(ReopeningBooks.md)。行を消すのは「無い」と分かったときだけ、という今の決まり(docs/06-persistence.md:515) |
 | 根拠を求められた判断 | 通信の失敗の写し替えを直す | 今は途中で切れた接続も `cannotConnectToHost` にする(StackNestConnectorTransport.swift `fail`)。このまま開き直しに使うと、部品は「届いていない」とみなして同じ頼みを送り直す(StackNestReopener.swift `classify`)。本のセッションはどちらも `.cannotConnect` にするので、今の本の読み方は変わらない(SessionEngine.swift `transportError`) |
 | 根拠を求められた判断 | 途中で切れた接続を部品へ `networkConnectionLost` で返す | 部品はこのときアプリの中でポートにつなごうとするが、アプリに `network.client` が無いのでサンドボックスが断り、`unreachable` で終わる(ReopeningBooks.md が、この権限の無いビューアの動きとして書いている)。ほかの符号にすると、StackNest の起動の途中の送り直しが効かない。`.claude/rules/stacknest-books.md:12` の文を実装と一緒に直す |
-| 根拠を求められた判断 | 「中止」の後に届いた本を開かない | 部品の文書は「いつもの「開く」として扱ってください」と言うが、後から別の本を頼んでいればそれを置き換えてしまう。渡し直した本では StackNest の「読み込んでいません」は出ない(ExternalViewerHandoff.swift `deliverReporting`、BookReferenceFormat.md)。頼みそのものを止めるには 17 か所が使う `waitToOpen` を変える要がある |
+| 根拠を求められた判断 | 「中止」で頼みを取り消し、その後に届いた本はふつうに開く | はじめは「受け取るが開かない」にしたが、頼みが終わるまで、利用者が StackNest から同じ本を開いても何も起きなかった(ブランチのレビューの 2)。部品の文書どおり「いつもの「開く」」として扱う。取り消すのは履歴の確かめだけ(`BookOpening.cancellableChecks`)で、`waitToOpen` のほかの呼び出しは変えない |
 | 根拠を求められた判断 | 本文の上限を要求の種類ごとに分けない | 今の上限(全 POST で 64 KiB)のまま。1 KiB を超える本文は StackNest が 413 で断る(ViewerReopenRoute.swift `maxBodyBytes`)。アプリが送る本文は部品の固定の 13 バイト |

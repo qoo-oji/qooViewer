@@ -819,9 +819,8 @@ final class BookOpening: ObservableObject {
         noteOpenRequest(fulfilling: nil)
         // 開く前の確かめの札も下ろし、新しいタブ・ウインドウへ開く確かめの結果も捨てさせる(2026-10-06 の応答性の点検 R2)。
         openWaitsCancelledThrough = openWaitCounter
+        cancellableChecks.forEach { $0.cancel() }
         activeOpenWaits = []
-        // 中止した探索が期限まで残っていても、次の「次の本へ」を受け付ける(`openSibling` の重ね防止。コードレビュー)。
-        siblingProbeKey = nil
         // 本を表示している窓なら、スコープ・並び・着地の指定も表示中の本のぶんへ戻す(2026-10-05 の監査 A2-1。以前は読み込みをやめる
         // だけで、表示中の本のスコープは新しい本を読み始めたときに閉じたままになった)。
         if appState?.currentBook != nil, let loadRestorePoint {
@@ -1186,6 +1185,8 @@ final class BookOpening: ObservableObject {
     /// 札の「中止」で打ち切った印の番号(これ以下の印の結果は捨てる)。置き換える入口は開く意図(`isStillWanted`)で照合するので、
     /// これを見るのは新しいタブ・ウインドウへ開く入口(この窓の本と競わない)だけ。
     private var openWaitsCancelledThrough: UInt64 = 0
+    /// 札の「中止」で、結果を捨てるだけでなく取り消す確かめ(履歴の本)。
+    var cancellableChecks: Set<Task<ItemStatus, Never>> = []
 
     var isWaitingToOpen: Bool { !activeOpenWaits.isEmpty }
     /// 札に出す待ちの種類(開く入口が 1 つでもあれば「開いています」)。待っていなければ nil。
@@ -1290,6 +1291,9 @@ final class BookOpening: ObservableObject {
     /// 開く意図が先へ進んだ(この窓で別の本が頼まれた・中止した)ので、それより前の意図の札を下ろす。今の意図の札(読み込みへ移る
     /// 入口のもの)は残す ―― 読み込みの札へ途切れずに移るため(`endOpenWait` のコメント)。
     private func dropSupersededOpenWaits() {
+        // 結果を捨てる探索が期限まで残っていても、次の「次の本へ」を受け付ける(`openSibling` の重ね防止。以前は「中止」のときだけで、
+        // 待つ間に頼んだ別の本が開けなかった後は、押しても黙って何も起きなかった)。
+        siblingProbeKey = nil
         let superseded = activeOpenWaits.filter { ($0.intentSerial ?? .max) < latestOpenIntentSerial }
         guard !superseded.isEmpty else { return }
         activeOpenWaits.subtract(superseded)

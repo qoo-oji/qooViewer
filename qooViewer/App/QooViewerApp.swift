@@ -1180,15 +1180,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 2026-10-19 の実機: 最初の本の右に入れると、新しいタブが毎回そのすぐ右に割り込み、1・3・2 の順になった)。同じ本がもう開いていれば、
             // その窓を前へ出す(StackNest が新しい鍵で書き直していれば読み込み直す ―― reloadIfStackNestReferenceChanged)。
             let sessions = StackNestSessions.shared
-            if sessions.asks.isEmpty {
+            if sessions.asks.isEmpty, sessions.privateTickets.isEmpty {
                 references.forEach(openHandedOver)
             } else {
-                // 渡し直しを頼んでいる間は、届いた参照ファイルを読んで、頼んだ本なら頼んだ側(履歴)へ渡す。違えばいつもどおり開く。
+                // 渡し直しを頼んだ本がまだ届いていない間は、届いた参照ファイルを読んで、頼んだ本なら頼んだ側(履歴)へ渡す。違えばいつもどおり開く。
                 Task {
                     for url in references {
                         let reference = await FileSystem.run { _ in try? StackNestBookReference.loadThroughFileSystem(url) }
-                        if let reference, sessions.receives(reference, at: url) { continue }
-                        openHandedOver(url)
+                        switch reference.map({ sessions.receives($0, at: url) }) {
+                        case .delivered: break
+                        case .opensPrivately:
+                            // シークレットウインドウで開く頼みが、待つのをやめた後に届いた。
+                            MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") {
+                                self.openInNewWindowOrTab?(BookOpenRequest(url), .newPrivateWindow, nil, false)
+                            }
+                        case .opensAsUsual, nil: openHandedOver(url)
+                        }
                     }
                 }
             }
